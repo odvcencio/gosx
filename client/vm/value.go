@@ -556,6 +556,9 @@ func eqAtDepth(v, b Value, depth int) Value {
 	}
 	// Array comparison
 	if v.isList() || b.isList() {
+		if !v.isList() || !b.isList() {
+			return BoolVal(false)
+		}
 		left, right := v.list(), b.list()
 		if len(left) != len(right) {
 			return BoolVal(false)
@@ -568,6 +571,9 @@ func eqAtDepth(v, b Value, depth int) Value {
 		return BoolVal(true)
 	}
 	if v.isMap() || b.isMap() {
+		if !v.isMap() || !b.isMap() {
+			return BoolVal(false)
+		}
 		left, right := v.dict(), b.dict()
 		if len(left) != len(right) {
 			return BoolVal(false)

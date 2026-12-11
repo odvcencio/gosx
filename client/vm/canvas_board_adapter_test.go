@@ -741,3 +741,74 @@ func TestCanvasBoardAdapterUnknownBackendStaysPainter(t *testing.T) {
 		t.Errorf("unknown backend must not expand GPU geometry: WorldPositions=%d", len(b.WorldPositions))
 	}
 }
+
+// TestBoardSnapshotDoesNotConsumePendingCommands pins that a board
+// RenderBundle (snapshot read) does not swallow a pending transform.
+func TestBoardSnapshotDoesNotConsumePendingCommands(t *testing.T) {
+	prog := &rootengine.Program{
+		Name: "BoardPending",
+		EngineNodes: []rootengine.Node{{
+			Kind:  "rect",
+			Props: map[string]islandprogram.ExprID{"x": 0, "color": 1},
+		}},
+		Exprs: []islandprogram.Expr{
+			{Op: islandprogram.OpSignalGet, Value: "$board.x", Type: islandprogram.TypeFloat},
+			{Op: islandprogram.OpLitString, Value: "#ff5599", Type: islandprogram.TypeString},
+			{Op: islandprogram.OpLitFloat, Value: "0", Type: islandprogram.TypeFloat},
+		},
+		Signals: []islandprogram.SignalDef{{Name: "$board.x", Type: islandprogram.TypeFloat, Init: 2}},
+	}
+	rt := NewCanvasBoardAdapter(prog, `{}`)
+	xSig := signal.New(FloatVal(0))
+	rt.SetSharedSignal("$board.x", xSig)
+	if commands := rt.Reconcile(); len(commands) != 1 {
+		t.Fatalf("initial reconcile: got %d commands, want 1 create", len(commands))
+	}
+	xSig.Set(FloatVal(42))
+	rt.RenderBundle(320, 240, 0)
+	commands := rt.Reconcile()
+	if len(commands) == 0 || commands[0].Kind != rootengine.CommandSetTransform {
+		t.Fatalf("reconcile after RenderBundle: got %+v, want a CommandSetTransform", commands)
+	}
+	if again := rt.Reconcile(); len(again) != 0 {
+		t.Fatalf("second reconcile must not repeat the update, got %+v", again)
+	}
+}
+
+// TestBoardAdapterPreservesProgramFuncs pins that the board VM receives the
+// whole program, so an OpIndirectCall to a compiled helper resolves.
+func TestBoardAdapterPreservesProgramFuncs(t *testing.T) {
+	prog := &rootengine.Program{
+		Name: "BoardHelper",
+		EngineNodes: []rootengine.Node{{
+			Kind:  "rect",
+			Props: map[string]islandprogram.ExprID{"x": 1},
+		}},
+		Exprs: []islandprogram.Expr{
+			{Op: islandprogram.OpLitInt, Value: "7", Type: islandprogram.TypeInt},
+			{Op: islandprogram.OpIndirectCall, Value: "helper"},
+		},
+		Funcs: []islandprogram.FuncDef{{Name: "helper", Body: []islandprogram.ExprID{0}, Results: 1}},
+	}
+	rt := NewCanvasBoardAdapter(prog, `{}`)
+	if got := rt.EvalExpr(1); got.Int64() != 7 {
+		t.Fatalf("helper() via board adapter = %d, want 7", got.Int64())
+	}
+}
+
+// TestNumericPropReadsJSONNumbers pins that numericProp reads the
+// json.Number values parseRawProps now produces (UseNumber decoding for
+// integer precision), so props-derived camera and static-node bounds
+// survive the decode instead of falling back to zero.
+func TestNumericPropReadsJSONNumbers(t *testing.T) {
+	props := map[string]any{"zoom": json.Number("2.5"), "pan": json.Number("-50")}
+	if got, ok := numericProp(props, "zoom"); !ok || got != 2.5 {
+		t.Errorf("numericProp(zoom) = (%v, %v), want (2.5, true)", got, ok)
+	}
+	if got, ok := numericProp(props, "pan"); !ok || got != -50 {
+		t.Errorf("numericProp(pan) = (%v, %v), want (-50, true)", got, ok)
+	}
+	if _, ok := numericProp(map[string]any{"x": json.Number("bogus")}, "x"); ok {
+		t.Errorf("numericProp(bogus json.Number) ok = true, want false")
+	}
+}

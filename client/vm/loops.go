@@ -140,6 +140,9 @@ func (vm *VM) forValue(e *program.Expr) Value {
 		}
 		vm.Eval(e.Operands[2])
 	}
+	if vm.loopBudgetHit || !vm.Eval(e.Operands[1]).Truth() {
+		return last
+	}
 	vm.recordExprDiagnostic(
 		"loop_cap_exceeded",
 		fmt.Sprintf("OpFor exceeded iteration cap of %d; aborting", cap),

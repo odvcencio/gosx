@@ -145,6 +145,7 @@ type bakedSegment struct {
 type objectWorldBake struct {
 	generation uint64
 	litSig     uint64
+	matSig     uint64
 	segments   []bakedSegment
 	bounds     rootengine.RenderBounds
 	hasBounds  bool
@@ -416,7 +417,8 @@ func appendSceneObjectCached(bundle *rootengine.RenderBundle, camera *sceneCamer
 	// objects with no spin, no drift, AND no clip.
 	if bakeStore != nil && nodeIndex >= 0 && sceneObjectBakeEligible(object) && clipIsEmpty(clip) {
 		if gen, ok := bakeStore.generationFor(nodeIndex); ok {
-			if entry, found := bakeStore.load(nodeIndex); found && entry.generation == gen && entry.litSig == litSig {
+			matSig := materialBakeSignature(material)
+			if entry, found := bakeStore.load(nodeIndex); found && entry.generation == gen && entry.litSig == litSig && entry.matSig == matSig {
 				bakeStore.recordHit()
 				emitted := emitBakedSceneObject(bundle, camera, width, height, material, entry)
 				emitted.SpinQ = spinQ
@@ -426,6 +428,7 @@ func appendSceneObjectCached(bundle *rootengine.RenderBundle, camera *sceneCamer
 			entry := bakeSceneObjectWorld(object, material, lights, timeSeconds, litCtx)
 			entry.generation = gen
 			entry.litSig = litSig
+			entry.matSig = matSig
 			bakeStore.store(nodeIndex, entry)
 			bakeStore.recordMiss()
 			emitted := emitBakedSceneObject(bundle, camera, width, height, material, entry)
@@ -542,6 +545,26 @@ func emitBakedSceneObject(bundle *rootengine.RenderBundle, camera *sceneCameraFr
 		result.ViewCulled = camera.boundsOutsideFrustum(result.Bounds)
 	}
 	return result
+}
+
+// materialBakeSignature fingerprints the material inputs the world bake's
+// lit colors depend on (base color and emissive). Material motion updates
+// emissive without changing node generation or the lighting signature, so
+// without this the bake cache would serve stale colors.
+func materialBakeSignature(material rootengine.RenderMaterial) uint64 {
+	h := uint64(14695981039346656037)
+	mix := func(b byte) {
+		h ^= uint64(b)
+		h *= 1099511628211
+	}
+	for i := 0; i < len(material.Color); i++ {
+		mix(material.Color[i])
+	}
+	bits := math.Float64bits(material.Emissive)
+	for i := 0; i < 8; i++ {
+		mix(byte(bits >> (8 * i)))
+	}
+	return h
 }
 
 // lightingSignature fingerprints the per-frame lighting inputs that the baked lit
@@ -1273,11 +1296,11 @@ func buildRenderPassBundles(bundle rootengine.RenderBundle) []rootengine.RenderP
 		finalizeRenderPassBundle(passes["staticOpaque"]),
 		finalizeRenderPassBundle(passes["dynamicOpaque"]),
 	}
-	if passes["alpha"].VertexCount > 0 {
-		ordered = append(ordered, finalizeRenderPassBundle(passes["alpha"]))
+	if alpha := finalizeRenderPassBundle(passes["alpha"]); alpha.VertexCount > 0 {
+		ordered = append(ordered, alpha)
 	}
-	if passes["additive"].VertexCount > 0 {
-		ordered = append(ordered, finalizeRenderPassBundle(passes["additive"]))
+	if additive := finalizeRenderPassBundle(passes["additive"]); additive.VertexCount > 0 {
+		ordered = append(ordered, additive)
 	}
 	return ordered
 }
@@ -1791,12 +1814,77 @@ type geometryCacheKey struct {
 }
 
 // segmentGeometryCache and boxVertexCache memoize immutable local-space geometry.
-// sync.Map is used because buildRenderBundle runs single-threaded in WASM but may
-// run concurrently across requests in the native/SSR path; the stored values are
+// The caches are mutex-guarded and bounded (maxCachedGeometryEntries): when
+// full they clear rather than grow for the process lifetime, since mesh
+// dimensions can change per frame through signals. Stored values are
 // read-only slices shared by all callers (callers only ever read them).
+const maxCachedGeometryEntries = 256
+
+type segmentGeometryCacheT struct {
+	mu      sync.Mutex
+	entries map[geometryCacheKey][][2]point3
+}
+
+func (c *segmentGeometryCacheT) load(key geometryCacheKey) ([][2]point3, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.entries[key]
+	return v, ok
+}
+
+func (c *segmentGeometryCacheT) store(key geometryCacheKey, out [][2]point3) [][2]point3 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if existing, ok := c.entries[key]; ok {
+		return existing
+	}
+	if len(c.entries) >= maxCachedGeometryEntries {
+		c.entries = make(map[geometryCacheKey][][2]point3)
+	}
+	c.entries[key] = out
+	return out
+}
+
+func (c *segmentGeometryCacheT) len() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.entries)
+}
+
+type boxVertexCacheT struct {
+	mu      sync.Mutex
+	entries map[geometryCacheKey][]point3
+}
+
+func (c *boxVertexCacheT) load(key geometryCacheKey) ([]point3, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.entries[key]
+	return v, ok
+}
+
+func (c *boxVertexCacheT) store(key geometryCacheKey, out []point3) []point3 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if existing, ok := c.entries[key]; ok {
+		return existing
+	}
+	if len(c.entries) >= maxCachedGeometryEntries {
+		c.entries = make(map[geometryCacheKey][]point3)
+	}
+	c.entries[key] = out
+	return out
+}
+
+func (c *boxVertexCacheT) len() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.entries)
+}
+
 var (
-	segmentGeometryCache sync.Map // geometryCacheKey -> [][2]point3 (read-only)
-	boxVertexCache       sync.Map // geometryCacheKey -> []point3 (read-only)
+	segmentGeometryCache = &segmentGeometryCacheT{entries: make(map[geometryCacheKey][][2]point3)}
+	boxVertexCache       = &boxVertexCacheT{entries: make(map[geometryCacheKey][]point3)}
 )
 
 func sceneObjectSegments(object sceneObject) [][2]point3 {
@@ -1820,42 +1908,38 @@ func sceneObjectSegments(object sceneObject) [][2]point3 {
 
 func cachedBoxSegments(object sceneObject) [][2]point3 {
 	key := geometryCacheKey{kind: "box", width: object.Width, height: object.Height, depth: object.Depth}
-	if v, ok := segmentGeometryCache.Load(key); ok {
-		return v.([][2]point3)
+	if v, ok := segmentGeometryCache.load(key); ok {
+		return v
 	}
 	out := boxSegments(object)
-	actual, _ := segmentGeometryCache.LoadOrStore(key, out)
-	return actual.([][2]point3)
+	return segmentGeometryCache.store(key, out)
 }
 
 func cachedPlaneSegments(object sceneObject) [][2]point3 {
 	key := geometryCacheKey{kind: "plane", width: object.Width, depth: object.Depth}
-	if v, ok := segmentGeometryCache.Load(key); ok {
-		return v.([][2]point3)
+	if v, ok := segmentGeometryCache.load(key); ok {
+		return v
 	}
 	out := planeSegments(object)
-	actual, _ := segmentGeometryCache.LoadOrStore(key, out)
-	return actual.([][2]point3)
+	return segmentGeometryCache.store(key, out)
 }
 
 func cachedPyramidSegments(object sceneObject) [][2]point3 {
 	key := geometryCacheKey{kind: "pyramid", width: object.Width, height: object.Height, depth: object.Depth}
-	if v, ok := segmentGeometryCache.Load(key); ok {
-		return v.([][2]point3)
+	if v, ok := segmentGeometryCache.load(key); ok {
+		return v
 	}
 	out := pyramidSegments(object)
-	actual, _ := segmentGeometryCache.LoadOrStore(key, out)
-	return actual.([][2]point3)
+	return segmentGeometryCache.store(key, out)
 }
 
 func cachedSphereSegments(object sceneObject) [][2]point3 {
 	key := geometryCacheKey{kind: "sphere", radius: object.Radius, segments: object.Segments}
-	if v, ok := segmentGeometryCache.Load(key); ok {
-		return v.([][2]point3)
+	if v, ok := segmentGeometryCache.load(key); ok {
+		return v
 	}
 	out := sphereSegments(object)
-	actual, _ := segmentGeometryCache.LoadOrStore(key, out)
-	return actual.([][2]point3)
+	return segmentGeometryCache.store(key, out)
 }
 
 // cachedBoxVertices memoizes boxVertices. Callers (scenePlaneSurfaceCornersTrig,
@@ -1863,12 +1947,11 @@ func cachedSphereSegments(object sceneObject) [][2]point3 {
 // shared immutable slice is safe.
 func cachedBoxVertices(width, height, depth float64) []point3 {
 	key := geometryCacheKey{kind: "boxv", width: width, height: height, depth: depth}
-	if v, ok := boxVertexCache.Load(key); ok {
-		return v.([]point3)
+	if v, ok := boxVertexCache.load(key); ok {
+		return v
 	}
 	out := boxVertices(width, height, depth)
-	actual, _ := boxVertexCache.LoadOrStore(key, out)
-	return actual.([]point3)
+	return boxVertexCache.store(key, out)
 }
 
 func customLineSegments(object sceneObject) [][2]point3 {

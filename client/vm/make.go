@@ -29,6 +29,13 @@ import (
 	"m31labs.dev/gosx/island/program"
 )
 
+// makeSliceElementLimit bounds a single OpMake slice allocation, in
+// elements. A lowered make([]T, n) can carry an attacker-controlled n
+// (for example from a numeric prop); without a budget the allocation
+// itself can kill the WASM runtime before any diagnostic can be
+// recorded. It is a variable so tests can lower it to a small bound.
+var makeSliceElementLimit int64 = 1 << 20
+
 // evalMakeExpr dispatches OpMake by inspecting the Value kind tag and
 // either allocating an empty map (ObjectVal) or a length-n slice
 // (ArrayVal). Unknown tags record an "invalid_make" diagnostic and
@@ -74,6 +81,15 @@ func (vm *VM) makeSlice(e *program.Expr) Value {
 			e.Value,
 		)
 		n = 0
+	}
+	if n64 > makeSliceElementLimit {
+		vm.recordExprDiagnostic(
+			"invalid_make",
+			fmt.Sprintf("OpMake(slice) length %d exceeds allocation limit of %d elements", n64, makeSliceElementLimit),
+			e.Op,
+			e.Value,
+		)
+		return ArrayVal([]Value{})
 	}
 	items := make([]Value, n)
 	zero := ZeroValue(program.TypeAny)

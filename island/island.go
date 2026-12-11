@@ -2114,6 +2114,15 @@ func renderResolvedNode(resolved *vm.ResolvedTree, nodeIdx int, path string) str
 	return b.String()
 }
 
+func isHTMLVoidElement(tag string) bool {
+	switch strings.ToLower(tag) {
+	case "area", "base", "br", "col", "embed", "hr", "img", "input",
+		"link", "meta", "param", "source", "track", "wbr":
+		return true
+	}
+	return false
+}
+
 func renderResolvedNodeInto(b *strings.Builder, resolved *vm.ResolvedTree, nodeIdx int, path string) {
 	if resolved == nil || nodeIdx < 0 || nodeIdx >= len(resolved.Nodes) {
 		return
@@ -2154,6 +2163,9 @@ func renderResolvedNodeInto(b *strings.Builder, resolved *vm.ResolvedTree, nodeI
 	}
 
 	b.WriteByte('>')
+	if isHTMLVoidElement(node.Tag) {
+		return
+	}
 	if node.Text != "" {
 		b.WriteString(html.EscapeString(node.Text))
 	}

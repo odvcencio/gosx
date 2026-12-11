@@ -61,10 +61,23 @@ func (vm *VM) sortSliceValue(e *program.Expr) Value {
 		return coll
 	}
 	source := coll.list()
+	bodyID := e.Operands[1]
+
+	// Lowered Go supplies the comparator as an OpClosure. Invoke it with
+	// (i, j) and sort the caller's backing slice in place, matching Go:
+	// sort.Slice(xs, ...) mutates xs and its result is discarded.
+	if bodyID >= 0 && int(bodyID) < len(vm.exprs) && vm.exprs[bodyID].Op == program.OpClosure {
+		cv := vm.Eval(bodyID)
+		if IsClosure(cv) {
+			sort.SliceStable(source, func(i, j int) bool {
+				return vm.InvokeClosure(cv, []Value{IntVal(i), IntVal(j)}).Truth()
+			})
+			return ArrayVal(source)
+		}
+	}
+
 	items := make([]Value, len(source))
 	copy(items, source)
-
-	bodyID := e.Operands[1]
 	restore := vm.captureProps([]string{"_i", "_j", "_items"})
 	defer vm.restoreProps(restore)
 

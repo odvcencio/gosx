@@ -909,3 +909,31 @@ func TestToFloatVal(t *testing.T) {
 		t.Fatalf("invalid string should give 0, got %f", v.num)
 	}
 }
+
+// TestEqEmptyCollectionVsScalar pins that an empty array/object never
+// compares equal to an unrelated scalar (or to the other collection kind).
+func TestEqEmptyCollectionVsScalar(t *testing.T) {
+	emptyArr := ArrayVal([]Value{})
+	emptyObj := ObjectVal(map[string]Value{})
+	seven := IntVal(7)
+	pairs := []struct {
+		name string
+		a, b Value
+		want bool
+	}{
+		{"empty array vs int", emptyArr, seven, false},
+		{"int vs empty array", seven, emptyArr, false},
+		{"empty object vs int", emptyObj, seven, false},
+		{"int vs empty object", seven, emptyObj, false},
+		{"empty array vs empty object", emptyArr, emptyObj, false},
+		{"empty object vs empty array", emptyObj, emptyArr, false},
+		{"two empty arrays", emptyArr, ArrayVal([]Value{}), true},
+		{"two empty objects", emptyObj, ObjectVal(map[string]Value{}), true},
+	}
+	for _, tc := range pairs {
+		res := tc.a.Eq(tc.b)
+		if got := res.truth(); got != tc.want {
+			t.Errorf("%s: Eq = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

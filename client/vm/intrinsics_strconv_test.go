@@ -52,3 +52,16 @@ func TestStrconvParseFloat(t *testing.T) {
 		t.Errorf("ParseFloat(\"2.5\") = %f, want 2.5", v.num)
 	}
 }
+
+// TestStrconvFormatFloatIntegerFormatByte pins that a Go character literal
+// ('f' lowered as an integer) selects the format, not just a string "f".
+func TestStrconvFormatFloatIntegerFormatByte(t *testing.T) {
+	fn, _ := LookupIntrinsic("strconv.FormatFloat")
+	v, err := fn([]Value{FloatVal(12.75), IntVal('f'), IntVal(1), IntVal(64)})
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if v.Text() != "12.8" {
+		t.Errorf("FormatFloat(12.75, 'f', 1, 64) = %q, want %q", v.Text(), "12.8")
+	}
+}

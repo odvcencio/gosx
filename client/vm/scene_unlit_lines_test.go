@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	rootengine "m31labs.dev/gosx/engine"
 	islandprogram "m31labs.dev/gosx/island/program"
 )
 
@@ -72,5 +73,39 @@ func TestSceneLineLightingActivation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestRenderPassBundlesIncludeAlphaAndAdditiveLines pins that populated
+// alpha/additive passes survive finalization (their vertex counts are only
+// set by finalizeRenderPassBundle).
+func TestRenderPassBundlesIncludeAlphaAndAdditiveLines(t *testing.T) {
+	bundle := rootengine.RenderBundle{
+		Materials: []rootengine.RenderMaterial{
+			{Wireframe: true, Opacity: 1},
+			{Wireframe: true, Opacity: 0.5, RenderPass: "alpha"},
+			{Wireframe: true, Opacity: 0.7, RenderPass: "additive"},
+		},
+		Objects: []rootengine.RenderObject{
+			{Kind: "box", MaterialIndex: 0, RenderPass: "opaque", VertexOffset: 0, VertexCount: 2},
+			{Kind: "box", MaterialIndex: 1, RenderPass: "alpha", VertexOffset: 2, VertexCount: 2},
+			{Kind: "box", MaterialIndex: 2, RenderPass: "additive", VertexOffset: 4, VertexCount: 2},
+		},
+		WorldPositions: make([]float64, 18),
+		WorldColors:    make([]float64, 24),
+	}
+	passes := buildRenderPassBundles(bundle)
+	byName := map[string]rootengine.RenderPassBundle{}
+	for _, pass := range passes {
+		byName[pass.Name] = pass
+	}
+	for _, name := range []string{"dynamicOpaque", "alpha", "additive"} {
+		pass, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing pass %q in %+v", name, passes)
+		}
+		if pass.VertexCount != 2 || pass.VertexCount != len(pass.Positions)/3 {
+			t.Errorf("pass %q VertexCount = %d, len(Positions)/3 = %d, want 2", name, pass.VertexCount, len(pass.Positions)/3)
+		}
 	}
 }

@@ -38,6 +38,10 @@ type SceneAdapter struct {
 	// spinSc is the reusable spin-evaluation scratch, lazily initialised on first
 	// spinning object. It is reused every frame across all objects — zero per-frame alloc.
 	spinSc *spinScratch
+	// pendingCmds holds commands produced by snapshot() (RenderBundle)
+	// that Reconcile has not drained yet, so a render cannot acknowledge
+	// a change the command consumer never received.
+	pendingCmds []rootengine.Command
 
 	// nodeGen[i] increments every time rt.prev[i] is (re)resolved, giving each
 	// node a monotonic per-object change signal tied to the reconcile path. The
@@ -61,15 +65,10 @@ func NewSceneAdapter(prog *rootengine.Program, propsJSON string) *SceneAdapter {
 		prog = &rootengine.Program{}
 	}
 	rawProps := parseRawProps(propsJSON)
-	vmProg := &islandprogram.Program{
-		Exprs:     prog.Exprs,
-		Signals:   prog.Signals,
-		Computeds: prog.Computeds,
-	}
 	rt := &SceneAdapter{
 		program:        prog,
 		props:          rawProps,
-		vm:             NewVM(vmProg, vmProps(rawProps)),
+		vm:             NewVM(prog, vmProps(rawProps)),
 		dirty:          make([]bool, len(prog.EngineNodes)),
 		signalDeps:     buildSignalDeps(prog),
 		unsubs:         make(map[string]func()),
@@ -112,9 +111,13 @@ func (rt *SceneAdapter) Reconcile() []rootengine.Command {
 	if len(rt.prev) == 0 {
 		rt.prev = rt.resolveAll()
 		clearDirty(rt.dirty)
-		return createCommands(rt.prev)
+		cmds := append(rt.pendingCmds, createCommands(rt.prev)...)
+		rt.pendingCmds = nil
+		return cmds
 	}
-	return rt.syncDirty()
+	cmds := append(rt.pendingCmds, rt.syncDirty()...)
+	rt.pendingCmds = nil
+	return cmds
 }
 
 // Dispose releases the retained scene snapshot.
@@ -153,7 +156,7 @@ func parseRawProps(propsJSON string) map[string]any {
 		return map[string]any{}
 	}
 	var raw map[string]any
-	if err := json.Unmarshal([]byte(propsJSON), &raw); err != nil {
+	if err := decodeJSON(propsJSON, &raw); err != nil {
 		return map[string]any{}
 	}
 	if raw == nil {
@@ -200,9 +203,10 @@ func (rt *SceneAdapter) snapshot() []resolvedNode {
 	if len(rt.prev) == 0 {
 		rt.prev = rt.resolveAll()
 		clearDirty(rt.dirty)
+		rt.pendingCmds = append(rt.pendingCmds, createCommands(rt.prev)...)
 		return rt.prev
 	}
-	rt.syncDirty()
+	rt.pendingCmds = append(rt.pendingCmds, rt.syncDirty()...)
 	return rt.prev
 }
 

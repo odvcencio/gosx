@@ -986,3 +986,29 @@ func TestSingleChildWithoutIdentityAgainstLongerNextList(t *testing.T) {
 		}
 	}
 }
+
+// TestElementToTextReplacesNode pins that replacing an element with plain
+// text emits a node replacement (empty tag), not a SetText that would keep
+// the old element and its handlers in the DOM.
+func TestElementToTextReplacesNode(t *testing.T) {
+	prev := &ResolvedTree{Nodes: []ResolvedNode{
+		{Tag: "button", HasSource: true, Source: 0, Children: []int{1}},
+		{Text: "old"},
+	}}
+	next := &ResolvedTree{Nodes: []ResolvedNode{
+		{Text: "new"},
+	}}
+	ops := ReconcileTrees(prev, next, nil)
+	found := false
+	for _, op := range ops {
+		if op.Kind == PatchSetText {
+			t.Fatalf("element-to-text must not emit PatchSetText, got %+v in %+v", op, ops)
+		}
+		if op.Kind == PatchReplaceElement && op.Tag == "" && op.Text == "new" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected a PatchReplaceElement with empty tag and text %q, got %+v", "new", ops)
+	}
+}

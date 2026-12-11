@@ -276,7 +276,7 @@ func reconcileLeafNodePair(w *diffWalk, ops *[]PatchOp, pn, nn *ResolvedNode, ne
 			appendTextPatch(ops, &w.path, nn.Text)
 		}
 	case pn.Tag != "" && nn.Tag == "":
-		appendTextPatch(ops, &w.path, nn.Text)
+		*ops = append(*ops, PatchOp{Kind: PatchReplaceElement, Path: w.path.String(), Text: nn.Text})
 	default:
 		appendReplaceSubtree(w, ops, nextIdx)
 	}
@@ -724,7 +724,7 @@ func appendReplaceSubtree(w *diffWalk, ops *[]PatchOp, nodeIdx int) {
 	}
 	path := &w.path
 	if node.Tag == "" {
-		appendTextPatch(ops, path, node.Text)
+		*ops = append(*ops, PatchOp{Kind: PatchReplaceElement, Path: path.String(), Text: node.Text})
 		return
 	}
 
