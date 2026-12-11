@@ -56,6 +56,8 @@ type CRDTDocument struct {
 	unsubscribe func()
 	listeners   map[uint64]func(DocumentChange)
 	nextID      uint64
+	queue       []pendingChange
+	draining    bool
 }
 
 func NewCRDTDocument(content string, source ExternalOpSource) *CRDTDocument {
@@ -127,13 +129,29 @@ func (d *CRDTDocument) apply(operation Operation, remote bool) {
 	for _, listener := range d.listeners {
 		listeners = append(listeners, listener)
 	}
-	source := d.source
-	d.mu.Unlock()
-	if !remote && source != nil {
-		source.ApplyLocal(operation)
+	d.queue = append(d.queue, pendingChange{change: change, operation: operation, remote: remote, source: d.source, listeners: listeners})
+	if d.draining {
+		d.mu.Unlock()
+		return
 	}
-	for _, listener := range listeners {
-		listener(change)
+	d.draining = true
+	d.mu.Unlock()
+	for {
+		d.mu.Lock()
+		if len(d.queue) == 0 {
+			d.draining = false
+			d.mu.Unlock()
+			return
+		}
+		pending := d.queue[0]
+		d.queue = d.queue[1:]
+		d.mu.Unlock()
+		if !pending.remote && pending.source != nil {
+			pending.source.ApplyLocal(pending.operation)
+		}
+		for _, listener := range pending.listeners {
+			listener(pending.change)
+		}
 	}
 }
 
@@ -197,4 +215,12 @@ func offsetPosition(content string, offset int) Position {
 		column = offset - index - 1
 	}
 	return Position{Line: line, Col: column}
+}
+
+type pendingChange struct {
+	change    DocumentChange
+	operation Operation
+	remote    bool
+	source    ExternalOpSource
+	listeners []func(DocumentChange)
 }

@@ -121,7 +121,8 @@ func (c HullClass) Resistance(u float64) float64 {
 // water.
 func (c HullClass) PowerForSpeed(u float64) float64 {
 	u = det.Abs(u)
-	return float64(c.Resistance(u)*u) / (c.Efficiency * c.InstalledPower)
+	flow := det.Max(u, bollardShare*c.ServiceSpeed)
+	return float64(c.Resistance(u)*flow) / (c.Efficiency * c.InstalledPower)
 }
 
 // SteadySpeed returns the calm-water speed that a power setting holds. It

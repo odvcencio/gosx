@@ -2125,3 +2125,66 @@ func TestDeferredScene3DSkipsPreloadHints(t *testing.T) {
 		}
 	}
 }
+
+// TestRenderIslandFromProgramFragmentRootRendersAllSiblings is the
+// regression test for w1-vm-island-F7: RenderResolvedHTML rendered only
+// node zero, so a fragment root lost every sibling after the first.
+func TestRenderIslandFromProgramFragmentRootRendersAllSiblings(t *testing.T) {
+	r := NewRenderer("main")
+	r.SetBundle("main", "/gosx/runtime.wasm")
+	r.SetProgramDir("/gosx/islands")
+
+	prog := &program.Program{
+		Name: "FragmentRoot",
+		Nodes: []program.Node{
+			{Kind: program.NodeFragment, Children: []program.NodeID{1, 2}},
+			{Kind: program.NodeElement, Tag: "h1", Children: []program.NodeID{3}},
+			{Kind: program.NodeElement, Tag: "p", Children: []program.NodeID{4}},
+			{Kind: program.NodeText, Text: "Title"},
+			{Kind: program.NodeText, Text: "Body"},
+		},
+		Root: 0,
+	}
+	node := r.RenderIslandFromProgram(prog, nil)
+	html := gosx.RenderHTML(node)
+	if !strings.Contains(html, "<h1>Title</h1>") {
+		t.Fatalf("missing heading, got %s", html)
+	}
+	if !strings.Contains(html, "<p>Body</p>") {
+		t.Fatalf("missing paragraph (fragment root lost siblings after the first), got %s", html)
+	}
+}
+
+// TestExtractEventSlotsRejectsCyclicNodeGraph is the regression test for
+// w1-vm-island-F1 on the server walk: a child referring back to an ancestor
+// must stop the walk instead of recursing without bound.
+func TestExtractEventSlotsRejectsCyclicNodeGraph(t *testing.T) {
+	prog := &program.Program{
+		Name: "Cyclic",
+		Nodes: []program.Node{
+			{Kind: program.NodeElement, Tag: "div", Children: []program.NodeID{1},
+				Attrs: []program.Attr{{Kind: program.AttrEvent, Name: "onClick", Event: "pick"}}},
+			{Kind: program.NodeElement, Tag: "span", Children: []program.NodeID{0}},
+		},
+		Root: 0,
+	}
+	slots := extractEventSlots(prog)
+	if len(slots) != 1 || slots[0].HandlerName != "pick" {
+		t.Fatalf("slots = %+v, want the single pick slot from the ancestor", slots)
+	}
+
+	// Control: a shared child in separate branches stays legal.
+	shared := &program.Program{
+		Name: "Shared",
+		Nodes: []program.Node{
+			{Kind: program.NodeElement, Tag: "div", Children: []program.NodeID{1, 1}},
+			{Kind: program.NodeElement, Tag: "button", Children: []program.NodeID{2},
+				Attrs: []program.Attr{{Kind: program.AttrEvent, Name: "onClick", Event: "pick"}}},
+			{Kind: program.NodeText, Text: "x"},
+		},
+		Root: 0,
+	}
+	if slots := extractEventSlots(shared); len(slots) != 2 {
+		t.Fatalf("shared-child slots = %+v, want 2", slots)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"m31labs.dev/gosx"
 )
@@ -157,5 +158,51 @@ func TestResolveTheme_BuiltinAndCustom(t *testing.T) {
 	}
 	if custom.ColorScheme != "auto" {
 		t.Fatalf("custom color scheme = %q", custom.ColorScheme)
+	}
+}
+
+func TestAssetHandlerStripPrefixServesEditorScripts(t *testing.T) {
+	handler := http.StripPrefix("/editor/", AssetHandler())
+	for _, name := range []string{"mdpp-diagrams", "native-editor", "collaborative-editor", "code-intelligence"} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/editor/"+name+".js", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s.js status = %d, want 200", name, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+			t.Fatalf("%s.js Content-Type = %q, want javascript", name, ct)
+		}
+	}
+}
+
+func TestRenderTextareaLeadingNewlineCompensated(t *testing.T) {
+	for _, input := range []string{"package main", "\npackage main", "\n\npackage main"} {
+		ed := New("code", Options{Surface: SurfaceCode, Content: input})
+		html := gosx.RenderHTML(ed.Render())
+		idx := strings.Index(html, `id="editor-content"`)
+		if idx < 0 {
+			t.Fatalf("textarea not rendered for %q", input)
+		}
+		rest := html[idx:]
+		start := strings.Index(rest, ">")
+		end := strings.Index(rest, "</textarea>")
+		if start < 0 || end < 0 {
+			t.Fatalf("unterminated textarea for %q: %s", input, rest[:200])
+		}
+		got := rest[start+1 : end]
+		want := input
+		if strings.HasPrefix(input, "\n") {
+			want = "\n" + input
+		}
+		if got != want {
+			t.Fatalf("rendered textarea for %q = %q, want compensating %q", input, got, want)
+		}
+	}
+}
+
+func TestResolveThemeNonASCIIUppercase(t *testing.T) {
+	def := ResolveTheme(Theme("écru"))
+	if def.Label != "Écru" || !utf8.ValidString(def.Label) {
+		t.Fatalf("label = %q valid=%v, want Écru", def.Label, utf8.ValidString(def.Label))
 	}
 }

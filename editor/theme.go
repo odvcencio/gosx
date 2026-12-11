@@ -1,6 +1,10 @@
 package editor
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 // ThemeDefinition describes a built-in or consumer-provided theme.
 type ThemeDefinition struct {
@@ -65,7 +69,8 @@ func humanizeLabel(value string) string {
 			continue
 		}
 		lower := strings.ToLower(part)
-		parts[i] = strings.ToUpper(lower[:1]) + lower[1:]
+		first, size := utf8.DecodeRuneInString(lower)
+		parts[i] = string(unicode.ToUpper(first)) + lower[size:]
 	}
 
 	return strings.Join(parts, " ")

@@ -141,3 +141,20 @@ func TestAppendEventRacingDeleteDoesNotResurrectLog(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateWithMembersIsAtomicOnDuplicate(t *testing.T) {
+	r, st := newReg(t, t.TempDir())
+	defer st.Close()
+	if _, err := r.CreateWithMembers("spring", "Spring", nil, []Member{{ID: "red"}, {ID: "red"}}); !errors.Is(err, ErrMemberDup) {
+		t.Fatalf("err = %v, want ErrMemberDup", err)
+	}
+	if _, err := r.Get("spring"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("group after failed create: err = %v", err)
+	}
+	if _, err := r.CreateWithMembers("spring", "Spring", nil, []Member{{ID: "red"}, {ID: "blue"}}); err != nil {
+		t.Fatal(err)
+	}
+	if ms := r.Members("spring"); len(ms) != 2 {
+		t.Fatalf("members = %+v", ms)
+	}
+}
