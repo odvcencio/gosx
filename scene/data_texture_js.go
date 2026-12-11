@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"syscall/js"
 
 	"m31labs.dev/gosx/client/browser"
@@ -36,9 +37,16 @@ type TextureWriter struct {
 	loadErr                        error
 }
 
+// dataTextureRevisionSeq is shared by every TextureWriter: the browser keeps
+// the last revision per key even after a writer is disposed, so a recreated
+// writer must continue the sequence rather than restart at 1.
+var dataTextureRevisionSeq atomic.Uint64
+
 // NewTextureWriter returns a writer for the Scene3D mount with the given element id.
 func NewTextureWriter(target string) *TextureWriter {
-	return &TextureWriter{surface: NewSurface(target), encoder: NewDataTextureEncoder()}
+	encoder := NewDataTextureEncoder()
+	encoder.allocRevision = func() uint64 { return dataTextureRevisionSeq.Add(1) }
+	return &TextureWriter{surface: NewSurface(target), encoder: encoder}
 }
 
 // Prepare reports whether the renderer can take texture writes, and loads the
@@ -128,8 +136,18 @@ func (w *TextureWriter) Delete(key string) (bool, error) {
 }
 
 func (w *TextureWriter) send(key string, encode func() ([]byte, error)) (applied bool, err error) {
+	var snap dataTextureSnapshot
+	encoded := false
+	rollback := func() {
+		if encoded {
+			w.encoder.restore(key, snap)
+			encoded = false
+		}
+	}
 	defer func() {
 		if value := recover(); value != nil {
+			rollback()
+			applied = false
 			err = fmt.Errorf("scene: data texture %q: %v", key, value)
 		}
 	}()
@@ -141,14 +159,20 @@ func (w *TextureWriter) send(key string, encode func() ([]byte, error)) (applied
 	}
 	w.busy = true
 	defer func() { w.busy = false }()
+	snap = w.encoder.snapshot(key)
 	data, err := encode()
 	if err != nil {
 		return false, err
 	}
+	encoded = true
 	if scene := workerDataTextureScene3D(); scene.Truthy() {
 		// The worker transfers a fresh copy; the page reports rejections.
 		result := scene.Call("applyDataTexture", w.surface.target, jsutil.NewUint8ArrayFromBytes(data))
-		return result.Truthy() && result.Get("applied").Truthy(), nil
+		ok := result.Truthy() && result.Get("applied").Truthy()
+		if !ok {
+			rollback()
+		}
+		return ok, nil
 	}
 	if len(data) > w.capacity {
 		w.capacity = max(len(data), 2*w.capacity)
@@ -162,8 +186,10 @@ func (w *TextureWriter) send(key string, encode func() ([]byte, error)) (applied
 	js.CopyBytesToJS(w.view, data)
 	result := w.handle.Call("applyDataTexture", w.view)
 	if result.Truthy() && result.Get("applied").Truthy() {
+		encoded = false // committed: the encoder state stands
 		return true, nil
 	}
+	rollback()
 	if reason := result.Get("reason"); reason.Type() == js.TypeString {
 		return false, fmt.Errorf("scene: data texture %q: %s", key, reason.String())
 	}

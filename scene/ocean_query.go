@@ -87,8 +87,8 @@ func NewOceanQuery(o Ocean, quality string, floor func(x, z float64) float64) *O
 		q.data[0], q.data[3], q.data[19] = f32(o.Level), 1, f32(defaulted(clampOceanParam(o.Surf, 0, 1), .5))
 		return q
 	}
-	q.data[0], q.data[3], q.data[19], q.data[27] = f32(o.Level), f32(defaulted(o.Speed, 1)), f32(defaulted(o.Surf, .5)), float64(count)
-	h, l, c := defaulted(o.WaveHeight, .8), defaulted(o.WaveLength, 18), defaulted(o.Choppiness, .6)
+	q.data[0], q.data[3], q.data[19], q.data[27] = f32(o.Level), f32(defaulted(clampOceanParam(o.Speed, 0, 4), 1)), f32(defaulted(clampOceanParam(o.Surf, 0, 1), .5)), float64(count)
+	h, l, c := defaulted(clampOceanParam(o.WaveHeight, .05, 6), .8), defaulted(clampOceanParam(o.WaveLength, 2, 120), 18), defaulted(clampOceanParam(o.Choppiness, 0, 1), .6)
 	var weights float64
 	for i := 0; i < count; i++ {
 		weights += float64(oceanWaveTable.Weight[i] * oceanWaveTable.Weight[i])

@@ -199,3 +199,30 @@ f.scene3d.setCamera = (target, camera) => { f.cameras.push({ target, camera: Obj
 		t.Fatal("the page did not receive the camera values")
 	}
 }
+
+func TestCameraWriterRetriesPoseAfterDispatchFailure(t *testing.T) {
+	f := cameraFixture(t)
+	js.Global().Get("Function").New("f", `
+f.calls = 0;
+f.handle.setCamera = camera => {
+  f.calls++;
+  if (f.calls === 1) throw new Error("context lost");
+  f.cameras.push(Object.assign({}, camera));
+  return true;
+};
+`).Invoke(f)
+	w := NewCameraWriter("stage")
+	if !w.Prepare() {
+		t.Fatal("writer is not ready")
+	}
+	pose := IRCamera{X: 1, Y: 2, Z: 3, RotationX: -0.25, FOV: 50, Near: 0.25, Far: 400}
+	if applied, err := w.Apply(pose); applied || err == nil {
+		t.Fatalf("first Apply = %v, %v; want false, error", applied, err)
+	}
+	if applied, err := w.Apply(pose); err != nil || !applied {
+		t.Fatalf("retry Apply = %v, %v; want true, nil", applied, err)
+	}
+	if f.Get("calls").Int() != 2 || f.Get("cameras").Length() != 1 {
+		t.Fatalf("calls=%d cameras=%d, want the retry to reach the handle once", f.Get("calls").Int(), f.Get("cameras").Length())
+	}
+}

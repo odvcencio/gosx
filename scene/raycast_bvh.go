@@ -397,25 +397,57 @@ func (s *triangleSoup) triangleCount() int {
 	return len(s.positions) / 9
 }
 
-// triangleAt returns the three corners of one triangle. An index that reaches
-// past the position list yields the origin, which makes the triangle degenerate,
-// and triangleHit then rejects it. That mirrors expandBufferAttr, which skips
+// triangleAt returns the three corners of one triangle. A triangle with an
+// index outside the position list reports false, so callers skip it instead
+// of testing fabricated geometry. That mirrors expandBufferAttr, which skips
 // malformed indices instead of failing.
-func (s *triangleSoup) triangleAt(triangle int) (Vector3, Vector3, Vector3) {
+func (s *triangleSoup) triangleAt(triangle int) (Vector3, Vector3, Vector3, bool) {
+	if triangle < 0 {
+		return Vector3{}, Vector3{}, Vector3{}, false
+	}
 	if len(s.indices) > 0 {
 		base := triangle * 3
-		return s.vertexAt(s.indices[base]), s.vertexAt(s.indices[base+1]), s.vertexAt(s.indices[base+2])
+		if base+2 >= len(s.indices) {
+			return Vector3{}, Vector3{}, Vector3{}, false
+		}
+		first, ok := s.vertexAt(s.indices[base])
+		if !ok {
+			return Vector3{}, Vector3{}, Vector3{}, false
+		}
+		second, ok := s.vertexAt(s.indices[base+1])
+		if !ok {
+			return Vector3{}, Vector3{}, Vector3{}, false
+		}
+		third, ok := s.vertexAt(s.indices[base+2])
+		if !ok {
+			return Vector3{}, Vector3{}, Vector3{}, false
+		}
+		return first, second, third, true
 	}
 	base := triangle * 3
-	return s.vertexAt(base), s.vertexAt(base + 1), s.vertexAt(base + 2)
+	first, ok := s.vertexAt(base)
+	if !ok {
+		return Vector3{}, Vector3{}, Vector3{}, false
+	}
+	second, ok := s.vertexAt(base + 1)
+	if !ok {
+		return Vector3{}, Vector3{}, Vector3{}, false
+	}
+	third, ok := s.vertexAt(base + 2)
+	if !ok {
+		return Vector3{}, Vector3{}, Vector3{}, false
+	}
+	return first, second, third, true
 }
 
-func (s *triangleSoup) vertexAt(vertex int) Vector3 {
-	base := vertex * 3
-	if vertex < 0 || base+3 > len(s.positions) {
-		return Vector3{}
+func (s *triangleSoup) vertexAt(vertex int) (Vector3, bool) {
+	// Compare against the vertex count before multiplying, so a huge index
+	// cannot wrap vertex*3 to a negative offset.
+	if vertex < 0 || vertex >= len(s.positions)/3 {
+		return Vector3{}, false
 	}
-	return Vector3{X: s.positions[base], Y: s.positions[base+1], Z: s.positions[base+2]}
+	base := vertex * 3
+	return Vector3{X: s.positions[base], Y: s.positions[base+1], Z: s.positions[base+2]}, true
 }
 
 // intersect returns the nearest triangle the ray crosses. Both traversal modes
@@ -441,7 +473,10 @@ func (s *triangleSoup) intersect(ray Ray) (RayHit, bool) {
 
 // consider keeps one triangle when it beats the current nearest hit.
 func (s *triangleSoup) consider(ray Ray, triangle int, best *float64, bestTriangle *int, bestNormal *Vector3) {
-	first, second, third := s.triangleAt(triangle)
+	first, second, third, ok := s.triangleAt(triangle)
+	if !ok {
+		return
+	}
 	distance, normal, ok := triangleHit(ray, first, second, third)
 	if !ok {
 		return
@@ -505,7 +540,12 @@ func (s *triangleSoup) buildSoupTree() {
 	}
 	boxes := make([]aabb, count)
 	for triangle := 0; triangle < count; triangle++ {
-		first, second, third := s.triangleAt(triangle)
+		first, second, third, ok := s.triangleAt(triangle)
+		if !ok {
+			// Keep a zero box so triangle numbers stay aligned; consider()
+			// skips the invalid triangle when it is visited.
+			continue
+		}
 		boxes[triangle] = aabb{
 			Min: Vector3{
 				X: lowerOf(first.X, lowerOf(second.X, third.X)),
@@ -773,6 +813,8 @@ type soupBufferKey struct {
 	positionCount int
 	indices       *int
 	indexCount    int
+	segments      *[2]int
+	segmentCount  int
 }
 
 // NewSceneAccelerator flattens graph and builds a BVH over its raycastable
@@ -1126,7 +1168,10 @@ func (a *SceneAccelerator) exactGeometry(geometry Geometry, id string) Geometry 
 		if len(typed.Points) < 2 {
 			return geometry
 		}
-		key := soupBufferKey{positions: &typed.Points[0].X, positionCount: len(typed.Points) * 3}
+		key := soupBufferKey{positions: &typed.Points[0].X, positionCount: len(typed.Points) * 3, segmentCount: len(typed.Segments)}
+		if len(typed.Segments) > 0 {
+			key.segments = &typed.Segments[0]
+		}
 		if cached, ok := a.soups[key]; ok {
 			return cached
 		}

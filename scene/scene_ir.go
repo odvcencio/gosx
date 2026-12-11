@@ -3328,6 +3328,7 @@ func (ch AnimationChannelIR) legacyProps() map[string]any {
 		"targetNode": ch.TargetNode,
 		"property":   ch.Property,
 	}
+	setString(record, "targetID", ch.TargetID)
 	setString(record, "interpolation", ch.Interpolation)
 	if len(ch.CompressedTimes) > 0 {
 		record["compressedTimes"] = ch.CompressedTimes

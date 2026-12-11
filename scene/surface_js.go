@@ -17,11 +17,45 @@ type Surface struct {
 	mount              js.Value
 	disposed           bool
 	closed             chan struct{}
-	frameSubscriptions []func()
+	frameSubscriptions []*frameSubscription
 	frameRequestID     string
 }
 
 func NewSurface(target string) *Surface { return &Surface{target: target, closed: make(chan struct{})} }
+
+// frameSubscription is one tracked Surface subscription (see
+// trackFrameSubscription).
+type frameSubscription struct {
+	cancel func()
+	done   bool
+}
+
+// trackFrameSubscription registers cancel and returns a wrapper that
+// unregisters itself on first use, so canceled subscriptions do not
+// accumulate until Dispose.
+func (s *Surface) trackFrameSubscription(cancel func()) func() {
+	entry := &frameSubscription{}
+	wrapped := func() {
+		if entry.done {
+			return
+		}
+		entry.done = true
+		s.removeFrameSubscription(entry)
+		cancel()
+	}
+	entry.cancel = wrapped
+	s.frameSubscriptions = append(s.frameSubscriptions, entry)
+	return wrapped
+}
+
+func (s *Surface) removeFrameSubscription(entry *frameSubscription) {
+	for i, e := range s.frameSubscriptions {
+		if e == entry {
+			s.frameSubscriptions = append(s.frameSubscriptions[:i], s.frameSubscriptions[i+1:]...)
+			return
+		}
+	}
+}
 
 func (s *Surface) element() (js.Value, error) {
 	if s == nil || s.disposed || s.target == "" {
@@ -117,8 +151,7 @@ func (s *Surface) OnFrameSubmitted(handler func(MountFrameSubmission)) (cancel f
 			callback.Release()
 		}
 	}
-	s.frameSubscriptions = append(s.frameSubscriptions, cancel)
-	return cancel, nil
+	return s.trackFrameSubscription(cancel), nil
 }
 
 // OnGraphicsReset subscribes to GPU context and device resets on this mount.
@@ -158,8 +191,7 @@ func (s *Surface) OnGraphicsReset(handler func(GraphicsReset)) (cancel func(), e
 			callback.Release()
 		}
 	}
-	s.frameSubscriptions = append(s.frameSubscriptions, cancel)
-	return cancel, nil
+	return s.trackFrameSubscription(cancel), nil
 }
 
 // OnFirstCompleteFrame calls handler when the renderer submits a frame with
@@ -199,8 +231,7 @@ func (s *Surface) OnFirstCompleteFrame(handler func()) (cancel func(), err error
 			callback.Release()
 		}
 	}
-	s.frameSubscriptions = append(s.frameSubscriptions, cancel)
-	return cancel, nil
+	return s.trackFrameSubscription(cancel), nil
 }
 
 // FrameStats reads the mount's frame meter: frames a second, the main
@@ -374,10 +405,11 @@ func (s *Surface) Dispose() {
 		if s.frameRequestID != "" {
 			_ = s.CancelFrameRequest(s.frameRequestID)
 		}
-		for _, cancel := range s.frameSubscriptions {
-			cancel()
-		}
+		subs := s.frameSubscriptions
 		s.frameSubscriptions = nil
+		for _, sub := range subs {
+			sub.cancel()
+		}
 		if s.closed != nil {
 			close(s.closed)
 		}

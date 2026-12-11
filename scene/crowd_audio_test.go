@@ -110,3 +110,28 @@ func TestCrowdNoiseFollowsLoudness(t *testing.T) {
 	}
 	var _ CrowdBus = bus
 }
+
+func TestCrowdSyncRejectsNonfiniteTempoAndBeatsBounds(t *testing.T) {
+	d := mustDirector(t)
+	for _, bpm := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if err := d.Sync(10, CrowdClap, bpm, "lower-0"); err == nil {
+			t.Fatalf("Sync with bpm %v succeeded", bpm)
+		}
+	}
+	for _, at := range []float64{math.NaN(), math.Inf(1)} {
+		if err := d.Sync(at, CrowdClap, 120, "lower-0"); err == nil {
+			t.Fatalf("Sync at %v succeeded", at)
+		}
+	}
+	if err := d.Sync(10, CrowdClap, 120, "lower-0"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bounds := range [][2]float64{{math.NaN(), 1}, {0, math.NaN()}, {0, math.Inf(1)}, {math.Inf(-1), 1}} {
+		if beats := d.Beats(bounds[0], bounds[1]); len(beats) != 0 {
+			t.Fatalf("Beats(%v, %v) = %d beats, want none", bounds[0], bounds[1], len(beats))
+		}
+	}
+	if n := len(d.Beats(10, 12)); n != 4 {
+		t.Fatalf("beats in 2 s at 120 bpm: %d, want 4", n)
+	}
+}

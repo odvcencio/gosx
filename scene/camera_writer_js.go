@@ -110,13 +110,17 @@ func (w *CameraWriter) Apply(camera IRCamera) (applied bool, err error) {
 		return false, nil
 	}
 	w.write(c)
-	w.last, w.sent = c, true
 	if w.worker {
 		// The page applies it; the returned promise is not awaited.
 		workerScene3D().Call("setCamera", w.surface.target, w.camera)
+		w.last, w.sent = c, true
 		return true, nil
 	}
-	return w.handle.Call("setCamera", w.camera).Truthy(), nil
+	applied = w.handle.Call("setCamera", w.camera).Truthy()
+	// Commit only after dispatch succeeds, so a throwing renderer does not
+	// leave this pose marked sent and suppress its retry.
+	w.last, w.sent = c, true
+	return applied, nil
 }
 
 // ApplyPerspective is Apply for a PerspectiveCamera, the type the game

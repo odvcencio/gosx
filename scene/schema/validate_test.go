@@ -393,3 +393,24 @@ func hasCode(report Report, code string) bool {
 	}
 	return false
 }
+
+func TestValidateJSONRejectsTrailingData(t *testing.T) {
+	for _, data := range []string{"{} trailing", "{} {}"} {
+		report := ValidateJSON([]byte(data), Options{})
+		if report.Valid {
+			t.Fatalf("%q validated, want invalid_json", data)
+		}
+		found := false
+		for _, d := range report.Diagnostics {
+			if d.Code == "scene.schema.invalid_json" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("%q diagnostics = %+v, want scene.schema.invalid_json", data, report.Diagnostics)
+		}
+	}
+	if report := ValidateJSON([]byte("{} \n\t "), Options{}); !report.Valid {
+		t.Fatalf("object with trailing whitespace rejected: %+v", report.Diagnostics)
+	}
+}

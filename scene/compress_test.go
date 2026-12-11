@@ -867,3 +867,41 @@ func TestCompressInstancedTransformsRoundTrip(t *testing.T) {
 		t.Errorf("projective-lane error = %.6g, want ~0 (drift here causes projective shear / light-ray rendering)", projErr)
 	}
 }
+
+func TestDecompressFloat64ArrayRejectsTruncatedAndOversizedChunks(t *testing.T) {
+	valid := compressFloat64Array([]float64{1, 3}, 8)
+	if got := DecompressFloat64Array(valid); len(got) != 2 || math.Abs(got[0]-1) > 1e-6 || math.Abs(got[1]-3) > 1e-6 {
+		t.Fatalf("valid chunk decoded to %v", got)
+	}
+	truncated := []CompressedArray{{Packed: []byte{0}, Norm: 0, MaxVal: 1, BitWidth: 8, Count: 2}}
+	if got := DecompressFloat64Array(truncated); got != nil {
+		t.Fatalf("truncated chunk decoded to %v, want nil", got)
+	}
+	oversized := []CompressedArray{{Packed: []byte{0, 0}, Norm: 0, MaxVal: 1, BitWidth: 8, Count: 1 << 30}}
+	if got := DecompressFloat64Array(oversized); got != nil {
+		t.Fatalf("oversized chunk decoded to %v, want nil", got)
+	}
+	badWidth := []CompressedArray{{Packed: []byte{0, 0}, Norm: 0, MaxVal: 1, BitWidth: 31, Count: 2}}
+	if got := DecompressFloat64Array(badWidth); got != nil {
+		t.Fatalf("bad bit width decoded to %v, want nil", got)
+	}
+}
+
+func TestCompress4097TransformsKeepsLastMatrix(t *testing.T) {
+	transforms := make([]float64, 4097*16)
+	for i := range transforms {
+		transforms[i] = 0
+	}
+	// Last matrix: identity-ish with a distinct X translation (lane 12).
+	base := (4097 - 1) * 16
+	transforms[base+12] = 10
+	transforms[base+15] = 1
+	chunks := compressDeinterleavedTransforms(transforms, 12)
+	decoded := reinterleaveFloat64(DecompressFloat64Array(chunks), 16)
+	if len(decoded) != 4097*16 {
+		t.Fatalf("decoded length = %d, want %d", len(decoded), 4097*16)
+	}
+	if got := decoded[base+12]; math.Abs(got-10) > 0.01 {
+		t.Fatalf("last X translation = %v, want 10", got)
+	}
+}

@@ -72,8 +72,7 @@ const Schema = "gosx.scene3d.schema.validation.v1"
 func ValidateJSON(data []byte, opts Options) Report {
 	report := Report{Schema: Schema, Strict: opts.Strict, Valid: true}
 	var doc Document
-	dec := json.NewDecoder(bytes.NewReader(data))
-	if err := dec.Decode(&doc); err != nil {
+	if err := json.Unmarshal(data, &doc); err != nil {
 		report.add(Fatal, "scene.schema.invalid_json", "SceneIR JSON could not be decoded", "", "", map[string]any{"error": err.Error()})
 		report.Valid = false
 		return report

@@ -119,3 +119,27 @@ func TestComposeWGSLAndGLSLStructuredMarkersAndLegacyFallback(t *testing.T) {
 		t.Fatalf("legacy GLSL fallback composition failed:\n%s", composedGLSL)
 	}
 }
+
+func TestOverrideSpecsRejectReservedNamesAndOutOfRangeDefaults(t *testing.T) {
+	if _, err := EmitWGSLOverrides([]OverrideSpec{BoolOverride("fn", true, StageFragment)}, StageFragment); err == nil {
+		t.Fatal("emitter accepted WGSL keyword fn as override name")
+	}
+	big := OverrideSpec{Name: "STEP_COUNT", Type: OverrideU32, Default: 4294967296, Stage: StageFragment}
+	if _, err := EmitWGSLOverrides([]OverrideSpec{big}, StageFragment); err == nil {
+		t.Fatal("emitter accepted u32 default 4294967296")
+	}
+	maxU32 := U32Override("STEP_COUNT", 4294967295, StageFragment)
+	out, err := EmitWGSLOverrides([]OverrideSpec{maxU32}, StageFragment)
+	if err != nil {
+		t.Fatalf("emitter rejected max u32 default: %v", err)
+	}
+	if want := "override STEP_COUNT: u32 = 4294967295u;\n"; out != want {
+		t.Fatalf("emitted %q, want %q", out, want)
+	}
+	if _, err := StageConstants([]OverrideSpec{maxU32}, StageFragment, map[string]any{"STEP_COUNT": 4294967296.0}); err == nil {
+		t.Fatal("StageConstants accepted out-of-range u32 constant")
+	}
+	if _, err := StageConstants([]OverrideSpec{maxU32}, StageFragment, map[string]any{"STEP_COUNT": 4294967295.0}); err != nil {
+		t.Fatalf("StageConstants rejected max u32 constant: %v", err)
+	}
+}

@@ -3373,6 +3373,9 @@ func (l *graphLowerer) lowerPoints(pts Points, parent worldTransform) {
 }
 
 func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransform) {
+	if im.Count < 0 || im.Count > (int(^uint(0)>>1))/16 {
+		return // Rejected geometry fails closed; SpreadProps returns nil.
+	}
 	// An explicit parent owns the batch coordinate space. Structural groups
 	// are already part of that node's world pose and must not be baked twice.
 	if strings.TrimSpace(im.ParentNode) != "" {

@@ -377,6 +377,9 @@ func eliminateHoles(data []float64, holeIndices []int, outerNode *node, dims int
 			end = holeIndices[i+1] * dims
 		}
 		list := linkedList(data, start, end, dims, false)
+		if list == nil {
+			continue
+		}
 		if list == list.next {
 			list.steiner = true
 		}

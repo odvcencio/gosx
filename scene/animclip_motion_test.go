@@ -358,7 +358,8 @@ func TestAnimationClipMotionTimeline_CubicSplineDegrades(t *testing.T) {
 				Property:      "translation",
 				Interpolation: "CUBICSPLINE",
 				Times:         []float64{0, 1},
-				Values:        []float64{0, 0, 0, 10, 0, 0},
+				// Cubic layout per key: incoming tangent, value, outgoing tangent.
+				Values: []float64{0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0},
 			},
 		},
 	}
@@ -371,5 +372,14 @@ func TestAnimationClipMotionTimeline_CubicSplineDegrades(t *testing.T) {
 	tr := tl.Children[0].Track
 	if tr.Interp != motion.InterpLinear {
 		t.Errorf("CUBICSPLINE degraded to %v, want InterpLinear", tr.Interp)
+	}
+	if len(tr.Keys) != 2 || tr.Keys[0].Value.F[0] != 10 || tr.Keys[1].Value.F[0] != 20 {
+		t.Fatalf("cubic keys = %+v, want endpoint X values 10 and 20", tr.Keys)
+	}
+	buf := motion.NewWriteBuf(32)
+	motion.Eval(tl, 0.5, motion.Policy{}, buf)
+	got := buf.Writes()
+	if len(got) != 6 || math.Abs(got[3]-15) > animClipEps {
+		t.Fatalf("cubic midpoint writes = %v, want X=15", got)
 	}
 }

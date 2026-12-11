@@ -86,6 +86,23 @@ func resolveAssets(index *assetReferenceIndex, roots []string) AssetResolutionRe
 	sort.Strings(cleanRoots)
 	report.Roots = cleanRoots
 	report.Checked = len(cleanRoots) > 0
+	// Confine lookups to each root: os.Root refuses paths that escape via
+	// ".." or a symlink, so a scene cannot resolve files outside its roots.
+	rootHandles := make([]*os.Root, len(cleanRoots))
+	if report.Checked {
+		defer func() {
+			for _, handle := range rootHandles {
+				if handle != nil {
+					handle.Close()
+				}
+			}
+		}()
+		for i, root := range cleanRoots {
+			if handle, err := os.OpenRoot(root); err == nil {
+				rootHandles[i] = handle
+			}
+		}
+	}
 
 	sources := append([]string(nil), index.order...)
 	sort.Strings(sources)
@@ -104,8 +121,15 @@ func resolveAssets(index *assetReferenceIndex, roots []string) AssetResolutionRe
 			report.Assets = append(report.Assets, resolution)
 			continue
 		}
-		for _, candidate := range candidatePaths(src, cleanRoots) {
-			info, err := os.Stat(candidate)
+		candidates := candidatePaths(src, cleanRoots)
+		for i, candidate := range candidates {
+			handle := rootHandles[i]
+			if handle == nil {
+				resolution.Tried = append(resolution.Tried, candidate)
+				continue
+			}
+			rel, _ := confinedAssetRel(src)
+			info, err := handle.Stat(rel)
 			if err == nil && !info.IsDir() {
 				resolution.Resolved = true
 				resolution.File = candidate
@@ -129,14 +153,28 @@ func resolveAssets(index *assetReferenceIndex, roots []string) AssetResolutionRe
 // stable order. Absolute-looking sources are web-root paths, so they join each
 // root rather than reading from the machine root.
 func candidatePaths(src string, roots []string) []string {
+	rel, ok := confinedAssetRel(src)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(roots))
+	for _, root := range roots {
+		out = append(out, filepath.Join(root, rel))
+	}
+	return out
+}
+
+// confinedAssetRel returns the in-root relative path for src, or false when
+// the cleaned path would escape the root (".." segments or an absolute path).
+func confinedAssetRel(src string) (string, bool) {
 	clean := stripQuery(src)
 	clean = strings.TrimPrefix(clean, "./")
 	trimmed := strings.TrimPrefix(clean, "/")
-	out := make([]string, 0, len(roots))
-	for _, root := range roots {
-		out = append(out, filepath.Join(root, filepath.FromSlash(trimmed)))
+	rel := filepath.Clean(filepath.FromSlash(trimmed))
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
 	}
-	return out
+	return rel, true
 }
 
 func isRemoteSource(src string) bool {
