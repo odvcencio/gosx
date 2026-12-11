@@ -8,6 +8,9 @@ import "strings"
 // import, including explicit aliases. A similarly named application type
 // does not carry the framework action/CSRF contract.
 func isFormStateType(prog *Program, typeName string) bool {
+	if typeName == "route.FormState" {
+		return true
+	}
 	for _, imp := range prog.Imports {
 		if imp.Path != "m31labs.dev/gosx/route" || imp.Alias == "_" {
 			continue
@@ -47,6 +50,14 @@ func (l *lowerer) copyFormActionPaths(propsType string, reads map[string]strictR
 }
 
 func (l *lowerer) collectFormStateSchemas() {
+	// Canonical identity resolved from a companion file's own imports
+	// (see strictcomponent.ParseGoSchemaFile): always available so a
+	// consumer file need not import the route package itself.
+	l.structTypes["route.FormState"] = map[string]string{
+		"ActionURL": "string", "CSRFToken": "string", "Message": "string",
+		"OK": "bool", "Status": "int",
+		"Values": "map[string]string", "FieldErrors": "map[string]string", "Flash": "map[string]string",
+	}
 	for _, imp := range l.prog.Imports {
 		alias := imp.Alias
 		if alias == "" {

@@ -1,6 +1,7 @@
 package ir
 
 import (
+	"strings"
 	"testing"
 
 	"m31labs.dev/gosx/client/vm"
@@ -663,5 +664,41 @@ func TestParseChainDepthCap(t *testing.T) {
 	_, _, err := ParseExpr(`items.filter(func(i){ return i.a }).filter(func(i){ return i.b }).filter(func(i){ return i.c }).filter(func(i){ return i.d }).filter(func(i){ return i.e })`, scope)
 	if err == nil {
 		t.Fatal("expected error for 5-level method chain")
+	}
+}
+
+func TestParseExprProgramLimitBoundary(t *testing.T) {
+	sum := func(n int) string {
+		return strings.Repeat("1 + ", n-1) + "1"
+	}
+	exprs, rootID, err := ParseExpr(sum(32768), &ExprScope{})
+	if err != nil {
+		t.Fatalf("32768 literals (65,535 exprs) rejected: %v", err)
+	}
+	if len(exprs) != 65535 || int(rootID) >= len(exprs) {
+		t.Fatalf("last admissible sum: %d exprs, root %d", len(exprs), rootID)
+	}
+	if _, _, err := ParseExpr(sum(32769), &ExprScope{}); err == nil || !strings.Contains(err.Error(), "65,535") {
+		t.Fatalf("32769 literals error = %v, want 65,535 limit", err)
+	}
+	prog := &Program{
+		Nodes:      []Node{{Kind: NodeExpr, Text: sum(32769)}},
+		Components: []Component{{Name: "Root", Syntax: ComponentSyntaxStrict, Root: 0, IsIsland: true}},
+	}
+	if _, err := LowerIsland(prog, 0); err == nil || !strings.Contains(err.Error(), "65,535") {
+		t.Fatalf("island render lowering oversized error = %v, want 65,535 limit", err)
+	}
+}
+
+func TestParseExprQuotedChannelTextIsNotAnOperation(t *testing.T) {
+	exprs, rootID, err := ParseExpr(`"<-"`, &ExprScope{})
+	if err != nil {
+		t.Fatalf("quoted channel text rejected: %v", err)
+	}
+	if got := vm.NewVM(&program.Program{Exprs: exprs}, nil).Eval(rootID); got.Text() != "<-" {
+		t.Fatalf("quoted value = %q, want <-", got.Text())
+	}
+	if _, _, err := ParseExpr(`<-ch`, &ExprScope{}); err == nil || !strings.Contains(err.Error(), "channel operations are not allowed") {
+		t.Fatalf("actual receive error = %v, want channel diagnostic", err)
 	}
 }

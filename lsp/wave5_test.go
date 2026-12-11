@@ -54,6 +54,77 @@ func TestServerProtocolLifecycleUnknownMethodAndOversizedHeader(t *testing.T) {
 	}
 }
 
+func TestShutdownResponseHasNullResult(t *testing.T) {
+	var in bytes.Buffer
+	writeFramedJSON(&in, `{"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}`)
+	writeFramedJSON(&in, `{"jsonrpc":"2.0","method":"exit"}`)
+
+	var out bytes.Buffer
+	if err := Serve(&in, &out); err != nil {
+		t.Fatalf("Serve failed: %v", err)
+	}
+	payload, err := readMessage(bufio.NewReader(&out))
+	if err != nil {
+		t.Fatalf("readMessage: %v", err)
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(payload, &obj); err != nil {
+		t.Fatalf("unmarshal response: %v (%s)", err, payload)
+	}
+	result, ok := obj["result"]
+	if !ok {
+		t.Fatalf("shutdown response missing result key: %s", payload)
+	}
+	if string(result) != "null" {
+		t.Fatalf("shutdown result = %s, want null", result)
+	}
+	if _, ok := obj["error"]; ok {
+		t.Fatalf("shutdown response must not have error: %s", payload)
+	}
+}
+
+func TestDiagnosticsAndSymbolsUseUTF16ColumnsAfterNonASCII(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		prefix    string
+		wantDelta int
+	}{
+		{name: "e-acute", prefix: "/* ééé ", wantDelta: 3},
+		{name: "emoji", prefix: "/* 🚀🚀🚀 ", wantDelta: 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := "package app\n\n" + tc.prefix + "*/ func broken() Node {\n\treturn <div>ok</div>\n}\n"
+			diags := Analyze("page.gsx", []byte(source))
+			if len(diags) == 0 {
+				t.Fatalf("expected diagnostics")
+			}
+			wantDiag := positionForOffset(source, strings.Index(source, "func broken"))
+			found := false
+			for _, d := range diags {
+				if strings.Contains(d.Message, "uppercase") {
+					found = true
+					if d.Range.Start != wantDiag {
+						t.Fatalf("diagnostic start = %+v, want UTF-16 %+v (byte column would be %+v)", d.Range.Start, wantDiag, Position{Line: wantDiag.Line, Character: wantDiag.Character + tc.wantDelta})
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("no uppercase diagnostic in %+v", diags)
+			}
+
+			symSource := "package app\n\n" + tc.prefix + "*/ func Card() Node {\n\treturn <div>ok</div>\n}\n\nfunc Page() Node {\n\treturn <main><Card /></main>\n}\n"
+			symbols := DocumentSymbols("page.gsx", []byte(symSource))
+			if len(symbols) != 2 {
+				t.Fatalf("symbols = %#v", symbols)
+			}
+			wantSel := positionForOffset(symSource, strings.Index(symSource, "Card()"))
+			if symbols[0].SelectionRange.Start != wantSel {
+				t.Fatalf("selection start = %+v, want UTF-16 %+v", symbols[0].SelectionRange.Start, wantSel)
+			}
+		})
+	}
+}
+
 func TestUTF16PositionConversions(t *testing.T) {
 	src := "ab\U0001F680cd\nef\n"
 	// 🚀 occupies 4 UTF-8 bytes and 2 UTF-16 code units starting at UTF-16 char 2.

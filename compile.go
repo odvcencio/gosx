@@ -5,6 +5,7 @@ package gosx
 import (
 	"bytes"
 	"fmt"
+	"go/build"
 	"os"
 	"sync"
 
@@ -271,6 +272,12 @@ func ParseAndCompile(source []byte) (*gotreesitter.Tree, *gotreesitter.Language,
 // ParseAndCompileFile validates a source snapshot with access to companion Go
 // schemas beside path. Callers must release any returned tree.
 func ParseAndCompileFile(path string, source []byte) (*gotreesitter.Tree, *gotreesitter.Language, *ir.Program, error) {
+	return ParseAndCompileFileWithBuildContext(path, source, build.Default)
+}
+
+// ParseAndCompileFileWithBuildContext is ParseAndCompileFile with an explicit
+// build context for companion Go schema selection.
+func ParseAndCompileFileWithBuildContext(path string, source []byte, ctx build.Context) (*gotreesitter.Tree, *gotreesitter.Language, *ir.Program, error) {
 	tree, lang, err := Parse(source)
 	if err != nil {
 		return tree, lang, nil, err
@@ -284,7 +291,7 @@ func ParseAndCompileFile(path string, source []byte) (*gotreesitter.Tree, *gotre
 		return tree, lang, nil, err
 	}
 
-	prog, err := ir.LowerFile(root, source, lang, path)
+	prog, err := ir.LowerFileWithBuildContext(root, source, lang, path, ctx)
 	if err != nil {
 		return tree, lang, nil, err
 	}

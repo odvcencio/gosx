@@ -303,7 +303,7 @@ Notes:
 | `bool_and_nonbool_int_falsy` | `props.A && props.B` | unsupported | agrees: `false` | agrees: `false` |
 | `bool_not_nonbool_string_empty` | `!props.S` | unsupported | agrees: `true` | agrees: `true` |
 | `bool_not_nonbool_string_nonempty` | `!props.S` | unsupported | agrees: `false` | agrees: `false` |
-| `bool_or_nonbool_string_fallback` | `props.S || "fallback"` | unsupported | agrees: `true` | agrees: `true` |
+| `bool_or_nonbool_string_fallback` | `props.S \|\| "fallback"` | unsupported | agrees: `true` | agrees: `true` |
 | `bool_not_nonbool_string_word_false` | `!props.S` | unsupported | agrees: `true` | agrees: `true` |
 | `bool_and_nonbool_string_zero_literal` | `props.S && props.T` | unsupported | agrees: `false` | agrees: `false` |
 | `bool_literal_true` | `true` | agrees: `true` | agrees: `true` | agrees: `true` |

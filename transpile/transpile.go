@@ -82,7 +82,7 @@ func transpileCompiled(source []byte, opts Options, root *gotreesitter.Node, lan
 	if len(t.errs) > 0 {
 		return "", fmt.Errorf("transpile errors:\n%s", strings.Join(t.errs, "\n"))
 	}
-	result, err := projectIslandEvents(result, compiled, t.imports, t.gosxAlias)
+	result, err := projectIslandEvents(result, compiled, t.imports, t.gosxAlias, t.inlineHandlerEmitted)
 	if err != nil {
 		return "", err
 	}
@@ -150,13 +150,25 @@ type transpiler struct {
 	// <pre> nested inside the first still reads as "inside" after the
 	// inner one closes.
 	verbatimTextDepth int
-	errs              []string
-	hasStrict         bool
-	strict            int
-	gosxAlias         string
-	injectGosx        bool
-	strictProjection  bool
-	importNames       map[string]string
+	// omitSlotAttr identifies (by byte range) the opening/self-closing
+	// node of a direct child being emitted for slot routing; its static
+	// slot="Name" attribute is routing metadata, not rendered HTML.
+	omitSlotAttrActive bool
+	omitSlotAttrStart  int
+	omitSlotAttrEnd    int
+	// inlineHandlerEmitted maps an emitted inline-handler function
+	// literal's Go source to its original GSX source, recorded while
+	// emitting the attribute (see emitAttrWithMode). Ordinary
+	// transpilation rewrites operators, so projectIslandEvents cannot
+	// recover this association by comparing texts after the fact.
+	inlineHandlerEmitted map[string]string
+	errs                 []string
+	hasStrict            bool
+	strict               int
+	gosxAlias            string
+	injectGosx           bool
+	strictProjection     bool
+	importNames          map[string]string
 	// sharedImports resolves a shared import's raw source path text (e.g.
 	// "./ui") to its Go projection facts. See Options.SharedImports.
 	sharedImports map[string]SharedImport
@@ -1089,7 +1101,7 @@ func (t *transpiler) emitGSXElement(n *gotreesitter.Node) string {
 		}
 	}
 
-	if verbatim, ok := t.strictSpreadCallVerbatim(tag, openNode); ok {
+	if verbatim, ok := t.strictSpreadCallVerbatim(tag, openNode, children, slots); ok {
 		return verbatim
 	}
 
@@ -1330,7 +1342,7 @@ func strictStructBaseName(typeText string) string {
 // for this proven shape; every other spread shape (a legacy caller's tier-2
 // spread, or any shape the lowerer did not prove) still reaches that
 // rejection with its own message.
-func (t *transpiler) strictSpreadCallVerbatim(tag string, n *gotreesitter.Node) (string, bool) {
+func (t *transpiler) strictSpreadCallVerbatim(tag string, n *gotreesitter.Node, children []string, slots map[string]string) (string, bool) {
 	if t.strict == 0 {
 		return "", false
 	}
@@ -1355,7 +1367,14 @@ func (t *transpiler) strictSpreadCallVerbatim(tag string, n *gotreesitter.Node) 
 	if spreadCount != 1 || otherCount != 0 {
 		return "", false
 	}
-	return tag + "(" + spreadExpr + ")", true
+	args := []string{spreadExpr}
+	args = append(args, t.orderedSlotArgs(tag, slots)...)
+	for _, child := range children {
+		if child != "" {
+			args = append(args, child)
+		}
+	}
+	return tag + "(" + strings.Join(args, ", ") + ")", true
 }
 
 // emitRawTextElement emits <script>/<style>. Their bodies are script or
@@ -1427,7 +1446,7 @@ func (t *transpiler) emitSelfClosing(n *gotreesitter.Node) string {
 		}
 	}
 
-	if verbatim, ok := t.strictSpreadCallVerbatim(tag, n); ok {
+	if verbatim, ok := t.strictSpreadCallVerbatim(tag, n, nil, nil); ok {
 		return verbatim
 	}
 
@@ -2408,6 +2427,9 @@ func (t *transpiler) emitTypedAttrsWithAliases(tag string, aliases map[string]st
 				continue
 			}
 			name := t.text(nameNode)
+			if name == "slot" && t.omitSlotAttrFor(n) {
+				continue
+			}
 			field := name
 			if resolved, known := aliases[name]; known && resolved == "" {
 				t.errorf(child, "typed prop %q is ambiguous; use the exact exported Go field spelling", name)
@@ -2447,6 +2469,11 @@ func (t *transpiler) emitAttrsWithMode(n *gotreesitter.Node, typed, htmlElement 
 		child := n.NamedChild(i)
 		switch t.nodeType(child) {
 		case "jsx_attribute":
+			if t.omitSlotAttrFor(n) {
+				if nameNode := t.childByField(child, "name"); nameNode != nil && t.text(nameNode) == "slot" {
+					continue
+				}
+			}
 			attr := t.emitAttrWithMode(child, typed, htmlElement)
 			if attr != "" {
 				attrs = append(attrs, attr)
@@ -2480,9 +2507,38 @@ func (t *transpiler) emitAttrWithMode(n *gotreesitter.Node, typed, htmlElement b
 		}
 	}
 
+	originalHandler := ""
+	if valueNode := t.childByField(n, "value"); valueNode != nil {
+		switch t.nodeType(valueNode) {
+		case "jsx_expression_container":
+			if exprNode := t.childByField(valueNode, "expression"); exprNode != nil {
+				if fn := t.unwrapParens(exprNode); fn != nil && t.nodeType(fn) == "func_literal" {
+					originalHandler = strings.TrimSpace(t.text(fn))
+				}
+			}
+		case "jsx_attribute_expression":
+			inner := strings.TrimSpace(stripGSXAttributeExpressionText(t.text(valueNode)))
+			if strings.HasPrefix(inner, "(func") && strings.HasSuffix(inner, ")") {
+				inner = strings.TrimSpace(inner[1 : len(inner)-1])
+			}
+			if strings.HasPrefix(inner, "func") {
+				originalHandler = inner
+			}
+		}
+	}
 	value, boolAttr, ok := t.emitAttrValue(n)
 	if !ok {
 		return ""
+	}
+	if originalHandler != "" && !boolAttr {
+		if t.inlineHandlerEmitted == nil {
+			t.inlineHandlerEmitted = make(map[string]string)
+		}
+		emitted := strings.TrimSpace(value)
+		t.inlineHandlerEmitted[emitted] = originalHandler
+		if strings.HasPrefix(emitted, "(") && strings.HasSuffix(emitted, ")") {
+			t.inlineHandlerEmitted[strings.TrimSpace(emitted[1:len(emitted)-1])] = originalHandler
+		}
 	}
 	if boolAttr {
 		if typed {
@@ -2552,11 +2608,19 @@ func (t *transpiler) emitChildrenAndSlots(n *gotreesitter.Node) (children []stri
 			typ == "jsx_self_closing_element" ||
 			typ == "jsx_expression_container" || typ == "jsx_fragment" ||
 			typ == "jsx_text" {
+			slotName, isSlot := t.staticSlotName(child)
+			prevActive, prevStart, prevEnd := t.omitSlotAttrActive, t.omitSlotAttrStart, t.omitSlotAttrEnd
+			if isSlot {
+				if host := t.slotAttrsHost(child); host != nil {
+					t.omitSlotAttrActive, t.omitSlotAttrStart, t.omitSlotAttrEnd = true, int(host.StartByte()), int(host.EndByte())
+				}
+			}
 			result := t.emit(child)
+			t.omitSlotAttrActive, t.omitSlotAttrStart, t.omitSlotAttrEnd = prevActive, prevStart, prevEnd
 			if result == "" {
 				continue
 			}
-			if name, ok := t.staticSlotName(child); ok {
+			if name, ok := slotName, isSlot; ok {
 				if slots == nil {
 					slots = make(map[string]string)
 				}
@@ -2594,6 +2658,21 @@ func (t *transpiler) emitChildrenAndSlots(n *gotreesitter.Node) (children []stri
 // compiled (argument count and type both matched by coincidence whenever
 // the slot count matched the non-slot child count), so nothing caught it
 // except reading the generated source by hand.
+func (t *transpiler) omitSlotAttrFor(host *gotreesitter.Node) bool {
+	return t.omitSlotAttrActive && host != nil && int(host.StartByte()) == t.omitSlotAttrStart && int(host.EndByte()) == t.omitSlotAttrEnd
+}
+
+func (t *transpiler) slotAttrsHost(child *gotreesitter.Node) *gotreesitter.Node {
+	switch t.nodeType(child) {
+	case "jsx_element":
+		return t.childByField(child, "open")
+	case "jsx_self_closing_element":
+		return child
+	default:
+		return nil
+	}
+}
+
 func (t *transpiler) staticSlotName(child *gotreesitter.Node) (name string, ok bool) {
 	var attrsHost *gotreesitter.Node
 	switch t.nodeType(child) {

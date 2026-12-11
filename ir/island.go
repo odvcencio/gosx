@@ -62,7 +62,7 @@ func lowerIslandWithEvidence(prog *Program, compIdx int, evidence islandExprEvid
 }
 
 func islandComponent(prog *Program, compIdx int) (Component, error) {
-	if compIdx >= len(prog.Components) {
+	if compIdx < 0 || compIdx >= len(prog.Components) {
 		return Component{}, fmt.Errorf("component index %d out of range", compIdx)
 	}
 	comp := prog.Components[compIdx]
@@ -289,13 +289,22 @@ func (l *islandLowerer) emitComponentScope(scope *ComponentScope) error {
 func (l *islandLowerer) emitSignalDefs(signals []SignalInfo) error {
 	for _, sig := range signals {
 		l.origin = islandExprOrigin{declaration: "signal/" + sig.Local}
-		initID, err := l.parseExprOrFallback(sig.InitExpr, l.scope, program.Expr{
-			Op:    program.OpLitString,
-			Value: sig.InitExpr,
-			Type:  program.TypeAny,
-		})
-		if err != nil {
-			return fmt.Errorf("emit signal %s initializer: %w", sig.Name, err)
+		var initID program.ExprID
+		if strings.TrimSpace(sig.InitExpr) == "" {
+			id, err := l.addExprDirect(program.Expr{Op: program.OpLitString, Value: sig.InitExpr, Type: program.TypeAny})
+			if err != nil {
+				return fmt.Errorf("emit signal %s initializer: %w", sig.Name, err)
+			}
+			initID = id
+		} else {
+			exprs, rootID, err := ParseExpr(sig.InitExpr, l.scope)
+			if err != nil {
+				return fmt.Errorf("emit signal %s initializer: %w", sig.Name, err)
+			}
+			initID, err = l.appendExprs(exprs, rootID, sig.InitExpr)
+			if err != nil {
+				return fmt.Errorf("emit signal %s initializer: %w", sig.Name, err)
+			}
 		}
 		if err := l.completeSignalZero(initID, sig); err != nil {
 			return fmt.Errorf("emit signal %s initializer: %w", sig.Name, err)
@@ -407,14 +416,6 @@ var islandEventFields = []string{
 	"clientX", "clientY", "button", "buttons", "pressure", "width", "height",
 	"offsetX", "offsetY", "elementWidth", "elementHeight", "deltaX", "deltaY", "deltaMode",
 	"data", "eventData",
-}
-
-func (l *islandLowerer) parseExprOrFallback(source string, scope *ExprScope, fallback program.Expr) (program.ExprID, error) {
-	exprs, rootID, err := ParseExpr(source, scope)
-	if err != nil {
-		return l.addExprDirect(fallback)
-	}
-	return l.appendExprs(exprs, rootID, source)
 }
 
 func (l *islandLowerer) populateStaticMask() error {
@@ -712,11 +713,13 @@ func (l *islandLowerer) lowerNode(srcID NodeID, context *islandInlineContext, an
 	// Lower children
 	childScope := l.scope
 	childContext := context
+	childrenSrc := srcNode.Children
 	if node.Kind == program.NodeForEach {
 		childScope = l.scopeForEach(node)
 		childContext, node = l.scopeInlineForEach(context, node)
+		childrenSrc = l.eachRowChildren(childrenSrc)
 	}
-	children, err := l.lowerChildren(srcNode.Children, childScope, childContext, ancestry, physicalDepth)
+	children, err := l.lowerChildren(childrenSrc, childScope, childContext, ancestry, physicalDepth)
 	if err != nil {
 		return 0, err
 	}
@@ -724,6 +727,58 @@ func (l *islandLowerer) lowerNode(srcID NodeID, context *islandInlineContext, an
 
 	l.dst.Nodes[dstID] = node
 	return dstID, nil
+}
+
+// eachRowChildren strips only multiline formatting padding around a sole
+// row element (keyed, or structural so the VM can reuse the row root).
+// Same-line spaces are author-written and kept. Returns a subslice of ids.
+func (l *islandLowerer) eachRowChildren(ids []NodeID) []NodeID {
+	if len(ids) < 2 {
+		return ids
+	}
+	isPadding := func(id NodeID) bool {
+		idx := int(id)
+		if idx < 0 || idx >= len(l.src.Nodes) {
+			return false
+		}
+		n := l.src.NodeAt(id)
+		return n.Kind == NodeText && n.Text == " " && n.Span.EndLine > n.Span.StartLine
+	}
+	start, end := 0, len(ids)
+	for start < end && isPadding(ids[start]) {
+		start++
+	}
+	for end > start && isPadding(ids[end-1]) {
+		end--
+	}
+	if end-start != 1 {
+		return ids
+	}
+	idx := int(ids[start])
+	if idx < 0 || idx >= len(l.src.Nodes) {
+		return ids
+	}
+	child := l.src.NodeAt(ids[start])
+	if child.Kind != NodeElement {
+		return ids
+	}
+	switch child.Tag {
+	case "li", "tr", "td", "th", "option":
+		return ids[start:end]
+	}
+	if islandNodeHasKeyAttr(child) {
+		return ids[start:end]
+	}
+	return ids
+}
+
+func islandNodeHasKeyAttr(n *Node) bool {
+	for _, attr := range n.Attrs {
+		if attr.Name == "key" {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *islandLowerer) lowerNodeWithScope(srcID NodeID, scope *ExprScope, context *islandInlineContext, ancestry []string, physicalDepth int) (program.NodeID, error) {

@@ -57,7 +57,7 @@ func islandSliceTypes(p *ir.Program) map[string]map[string]string {
 // server's Go projection matching zero-valued locals inside that handler,
 // using the VM's resolved bindings and types rather than another name list.
 // No declarations or instructions are added to the island program.
-func projectIslandEvents(source string, p *ir.Program, imports map[string]string, qualifier string) (string, error) {
+func projectIslandEvents(source string, p *ir.Program, imports map[string]string, qualifier string, emittedHandlers map[string]string) (string, error) {
 	type candidate struct {
 		index   int
 		named   bool
@@ -213,6 +213,9 @@ func projectIslandEvents(source string, p *ir.Program, imports map[string]string
 					return true
 				}
 				expr := source[fset.Position(lit.Pos()).Offset:fset.Position(lit.End()).Offset]
+				if original, ok := emittedHandlers[expr]; ok {
+					expr = original
+				}
 				if fields := inline[expr]; len(fields) > 0 {
 					inlineErr = addLocals("inline", lit, fields)
 				}

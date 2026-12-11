@@ -542,20 +542,30 @@ func htmlSlotPlaceholders(opts FileLayoutOptions) []string {
 }
 
 func replaceHTMLPlaceholders(input string, replacements map[string]string, placeholders []string) (string, bool) {
-	output := input
 	replacement := replacements["Slot"]
 	if replacement == "" {
 		replacement = replacements["Outlet"]
 	}
 
+	// One pass over the original layout: inserted page content must not be
+	// rescanned for further placeholders.
+	pairs := make([]string, 0, len(placeholders)*2)
+	seen := make(map[string]bool, len(placeholders))
 	used := false
 	for _, placeholder := range placeholders {
-		if strings.Contains(output, placeholder) {
-			output = strings.ReplaceAll(output, placeholder, replacement)
+		if placeholder == "" || seen[placeholder] {
+			continue
+		}
+		seen[placeholder] = true
+		if strings.Contains(input, placeholder) {
 			used = true
 		}
+		pairs = append(pairs, placeholder, replacement)
 	}
-	return output, used
+	if len(pairs) == 0 {
+		return input, used
+	}
+	return strings.NewReplacer(pairs...).Replace(input), used
 }
 
 func scopeHTMLFragmentRoots(fragment, scopeID string) string {

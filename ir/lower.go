@@ -28,6 +28,7 @@ package ir
 
 import (
 	"fmt"
+	"go/build"
 	"html"
 	"sort"
 	"strconv"
@@ -48,11 +49,18 @@ func Lower(root *gotreesitter.Node, source []byte, lang *gotreesitter.Language) 
 
 // LowerFile allows strict components to use structs declared in companion Go files.
 func LowerFile(root *gotreesitter.Node, source []byte, lang *gotreesitter.Language, path string) (*Program, error) {
+	return LowerFileWithBuildContext(root, source, lang, path, build.Default)
+}
+
+// LowerFileWithBuildContext is LowerFile with an explicit build context for
+// companion-file selection (build tags, GOOS/GOARCH), matching the context
+// the caller's Go package check runs under.
+func LowerFileWithBuildContext(root *gotreesitter.Node, source []byte, lang *gotreesitter.Language, path string, ctx build.Context) (*Program, error) {
 	if path == "" {
 		return Lower(root, source, lang)
 	}
 	return LowerWithGoSchemas(root, source, lang, func(packageName string) (GoStructSchemas, error) {
-		return readGoStructSchemas(path, packageName)
+		return readGoStructSchemasWithContext(path, packageName, ctx)
 	})
 }
 
@@ -3411,6 +3419,9 @@ func (l *lowerer) validateStrictServerExpressions(root NodeID, componentName, pr
 			for _, child := range node.Children {
 				visit(child, childScope)
 			}
+			for _, name := range sortedNodeSlotNames(node.Slots) {
+				visit(node.Slots[name], childScope)
+			}
 			return
 		}
 		for _, attr := range node.Attrs {
@@ -3447,6 +3458,9 @@ func (l *lowerer) validateStrictServerExpressions(root NodeID, componentName, pr
 		}
 		for _, child := range node.Children {
 			visit(child, scope)
+		}
+		for _, name := range sortedNodeSlotNames(node.Slots) {
+			visit(node.Slots[name], scope)
 		}
 	}
 	visit(root, nil)
@@ -4123,7 +4137,7 @@ func (l *lowerer) lowerRawTextElement(n *gotreesitter.Node) NodeID {
 		Tag:      tag,
 		Attrs:    attrs,
 		Children: children,
-		IsStatic: l.isStaticAttrs(attrs),
+		IsStatic: l.isStaticNode(attrs, children),
 		Span:     l.span(n),
 	})
 }

@@ -2,6 +2,7 @@ package transpile
 
 import (
 	"fmt"
+	"go/build"
 	"go/parser"
 	"go/token"
 	"os"
@@ -60,8 +61,14 @@ func firstPackageFile(dir string) (string, error) {
 // package as path. The target file selects the package; an alphabetically
 // earlier route helper with a different package can never redirect the load.
 func LoadPackage(path string) ([]PackageFile, error) {
+	return LoadPackageWithBuildContext(path, build.Default)
+}
+
+// LoadPackageWithBuildContext is LoadPackage with an explicit build context
+// for companion Go schema selection.
+func LoadPackageWithBuildContext(path string, ctx build.Context) ([]PackageFile, error) {
 	return loadPackage(path, func(path string, source []byte) (*ir.Program, error) {
-		tree, _, program, err := gosx.ParseAndCompileFile(path, source)
+		tree, _, program, err := gosx.ParseAndCompileFileWithBuildContext(path, source, ctx)
 		tree.Release()
 		return program, err
 	})

@@ -3,13 +3,18 @@
 package ir
 
 import (
+	"go/build"
 	"path/filepath"
 
 	"m31labs.dev/gosx/internal/strictcomponent"
 )
 
 func readGoStructSchemas(path, packageName string) (GoStructSchemas, error) {
-	files, err := strictcomponent.ReadGoSchemaDir(filepath.Dir(path))
+	return readGoStructSchemasWithContext(path, packageName, build.Default)
+}
+
+func readGoStructSchemasWithContext(path, packageName string, ctx build.Context) (GoStructSchemas, error) {
+	files, err := strictcomponent.ReadGoSchemaDirWithContext(ctx, filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}

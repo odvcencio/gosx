@@ -93,7 +93,7 @@ func resolveSharedImports(ctx context.Context, files []transpile.PackageFile, op
 }
 
 func loadSharedProjection(ctx context.Context, dir string, opts Options) (map[string]string, map[string]transpile.SharedComponent, error) {
-	pkg, err := transpile.LoadParsedPackageDir(dir)
+	pkg, err := transpile.LoadParsedPackageDirWithBuildContext(dir, schemaBuildContext(opts))
 	if err != nil {
 		return nil, nil, err
 	}
