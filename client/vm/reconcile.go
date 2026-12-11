@@ -136,11 +136,37 @@ func reconcileTreesInto(w *diffWalk, prev, next *ResolvedTree, staticMask []bool
 	w.path.reset()
 	w.prev, w.next, w.static, w.spans = prev, next, staticMask, spans
 	var ops []PatchOp
-	reconcileNodePair(w, &ops, 0, 0)
+	prevRoots, nextRoots := rootIndices(prev), rootIndices(next)
+	if len(prevRoots) == 1 && len(nextRoots) == 1 {
+		reconcileNodePair(w, &ops, prevRoots[0], nextRoots[0])
+	} else {
+		// A fragment (or conditional / forEach) root produced several
+		// top-level nodes. Patch paths are relative to the island wrapper,
+		// so each root is addressed by its position among the roots and
+		// the usual child diff applies at that level. The single-root
+		// case above keeps the historical paths relative to the root node.
+		reconcileIndexPositional(w, &ops, prevRoots, nextRoots)
+	}
 	// Drop the borrowed references. A retired tree must not stay reachable
 	// through the walk after the island released it.
 	w.prev, w.next, w.static, w.spans = nil, nil, nil, nil
 	return ops
+}
+
+// rootIndices returns a tree's top-level resolved node indices. Trees the
+// VM evaluated carry Roots; hand-built trees that leave it empty fall back
+// to node 0, the historical single-root shape.
+func rootIndices(tree *ResolvedTree) []int {
+	if tree == nil {
+		return nil
+	}
+	if len(tree.Roots) > 0 {
+		return tree.Roots
+	}
+	if len(tree.Nodes) > 0 {
+		return []int{0}
+	}
+	return nil
 }
 
 // skipsSubtree reports whether the diff may stop at the pair of nodes at
@@ -202,15 +228,19 @@ func reconcileNodePair(w *diffWalk, ops *[]PatchOp, prevIdx, nextIdx int) {
 	if !ok {
 		return
 	}
+	// Leaf (text) pairs are compared before the static skip: a merged run
+	// can carry the same literal source in both trees while its resolved
+	// text differs (e.g. a repeated static token appears fewer times), so
+	// skipping on source identity alone would lose that change.
+	if isLeafNodePair(pair.prev, pair.next) {
+		reconcileLeafNodePair(w, ops, pair.prev, pair.next, nextIdx)
+		return
+	}
 	// The static mask says a program node never changes. That licenses
 	// skipping it against its own previous self only. When the index-by-index
 	// walk pairs it with a different program node (a sibling block grew or
 	// shrank ahead of it), the pair carries a real change.
 	if sameProgramNode(pair.prev, pair.next) && shouldSkipReconcileNode(pair.next, nextIdx, w.static) {
-		return
-	}
-	if isLeafNodePair(pair.prev, pair.next) {
-		reconcileLeafNodePair(w, ops, pair.prev, pair.next, nextIdx)
 		return
 	}
 	if pair.prev.Tag != pair.next.Tag {

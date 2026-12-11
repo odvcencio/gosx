@@ -259,3 +259,31 @@ func TestLastReasonVideoSync(t *testing.T) {
 		t.Error("LastReasonVideoSync after NaN Tick returned empty string; expected a reason")
 	}
 }
+
+// TestNewVideoSyncRejectsInvalidCapacities verifies that zero/negative
+// allocation-backed settings are rejected with an error (not a panic in a
+// later RTT), and that a rejected re-registration preserves the live engine.
+func TestNewVideoSyncRejectsInvalidCapacities(t *testing.T) {
+	b := New()
+	if err := b.NewVideoSync("video", ""); err != nil {
+		t.Fatalf("NewVideoSync defaults: %v", err)
+	}
+	b.IngestVideoSync("video", 1000, 10, true, 1000)
+	for _, cfgJSON := range []string{
+		`{"MaxLatencySamples":0}`,
+		`{"MaxLatencySamples":-3}`,
+		`{"MaxSeeksPerMinute":-1}`,
+	} {
+		if err := b.NewVideoSync("video", cfgJSON); err == nil {
+			t.Fatalf("NewVideoSync(%s): expected error, got nil", cfgJSON)
+		}
+		if b.VideoSyncCount() != 1 {
+			t.Fatalf("NewVideoSync(%s): count = %d, want preserved engine", cfgJSON, b.VideoSyncCount())
+		}
+	}
+	// The preserved default engine still accepts an RTT sample without panic.
+	b.RTTVideoSync("video", 20)
+	if _, err := b.StatsVideoSync("video", 1000); err != nil {
+		t.Fatalf("StatsVideoSync after rejected configs: %v", err)
+	}
+}

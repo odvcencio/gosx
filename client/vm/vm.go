@@ -5,6 +5,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 
 	"m31labs.dev/gosx/internal/exprsem"
@@ -37,6 +38,12 @@ type VM struct {
 	hostsMu        sync.RWMutex                // guards hosts: BindHost may run on a teardown goroutine concurrently with LookupHost / dispatch
 	diagnostics    []Diagnostic
 	diagnosticSink DiagnosticSink
+
+	// activeNodes is the set of program nodes on the current EvalTree
+	// ancestor chain. It guards appendNodeRefs against a cyclic node graph
+	// (a child referring back to an ancestor); the same node under two
+	// sibling branches is legal because entries leave the set on return.
+	activeNodes map[program.NodeID]struct{}
 
 	// reuse carries the subtree-reuse context for the current EvalTree
 	// call. The Island sets it before the walk and clears it after, so a
@@ -878,6 +885,19 @@ func (vm *VM) evalBinaryOp(e *program.Expr) Value {
 		return ZeroValue(program.TypeAny)
 	}
 	left := vm.Eval(e.Operands[0])
+	// Logical operators short-circuit: the right operand (which may call
+	// hosts or mutate signals) runs only when the left operand does not
+	// already decide the result. Go's && / || semantics.
+	switch e.Op {
+	case program.OpAnd:
+		if !left.Truth() {
+			return BoolVal(false)
+		}
+	case program.OpOr:
+		if left.Truth() {
+			return BoolVal(true)
+		}
+	}
 	right := vm.Eval(e.Operands[1])
 	switch e.Op {
 	case program.OpAdd:
@@ -977,15 +997,26 @@ func (vm *VM) callValue(e *program.Expr) Value {
 
 // toRunesValue evaluates OpToRunes.
 //
-// Slice Y.E.3: `[]rune(s)` / `[]byte(s)` — convert a string into an ArrayVal
-// whose Items are one-rune StringVals. Reading len() returns the rune count;
-// slicing returns a rune subsequence; OpToString concatenates back to a string
-// via the ToStringVal join path.
+// Slice Y.E.3: `[]rune(s)` — convert a string into an ArrayVal whose Items
+// are one-rune StringVals. Reading len() returns the rune count; slicing
+// returns a rune subsequence; OpToString concatenates back to a string via
+// the ToStringVal join path.
+//
+// The lowerer sets Expr.Value to "byte" for `[]byte(s)` / `[]uint8(s)`:
+// then Items are numeric UTF-8 bytes (IntVals), so len() returns the byte
+// count and indexing yields the byte value, matching Go.
 func (vm *VM) toRunesValue(e *program.Expr) Value {
 	if !vm.requireOperands(e, 1) {
 		return ArrayVal(nil)
 	}
 	src := vm.Eval(e.Operands[0]).Text()
+	if e.Value == "byte" {
+		items := make([]Value, 0, len(src))
+		for i := 0; i < len(src); i++ {
+			items = append(items, IntVal(int(src[i])))
+		}
+		return ArrayVal(items)
+	}
 	items := make([]Value, 0, len(src))
 	for _, r := range src {
 		items = append(items, StringVal(string(r)))
@@ -1284,7 +1315,8 @@ func (vm *VM) EvalTree() *ResolvedTree {
 	tree := &ResolvedTree{
 		Nodes: make([]ResolvedNode, 0, len(vm.program.Nodes)),
 	}
-	vm.appendNodeRefs(tree, nil, vm.program.Root)
+	roots := vm.appendNodeRefs(tree, nil, vm.program.Root)
+	tree.Roots = vm.mergeAdjacentText(tree, roots)
 	return tree
 }
 
@@ -1301,7 +1333,8 @@ func (vm *VM) EvalTreeInto(tree *ResolvedTree) {
 		return
 	}
 	tree.reset(len(vm.program.Nodes))
-	vm.appendNodeRefs(tree, nil, vm.program.Root)
+	roots := vm.appendNodeRefs(tree, nil, vm.program.Root)
+	tree.Roots = vm.mergeAdjacentText(tree, roots)
 	tree.releaseTail()
 }
 
@@ -1333,6 +1366,28 @@ func (vm *VM) resolveNodeWithSource(source int, node program.Node) ResolvedNode 
 // pattern so callers can grow a shared buffer without paying the per-node
 // []int{idx} allocation the previous implementation incurred.
 func (vm *VM) appendNodeRefs(tree *ResolvedTree, out []int, nodeID program.NodeID) []int {
+	if int(nodeID) < len(vm.program.Nodes) {
+		if vm.activeNodes == nil {
+			vm.activeNodes = make(map[program.NodeID]struct{})
+		}
+		if _, active := vm.activeNodes[nodeID]; active {
+			vm.recordDiagnostic(Diagnostic{
+				Severity: DiagnosticError,
+				Code:     "node_cycle",
+				Message:  fmt.Sprintf("node %d refers back to an ancestor in the node graph", nodeID),
+				NodeID:   diagnosticNodeID(nodeID),
+			})
+			return out
+		}
+		vm.activeNodes[nodeID] = struct{}{}
+		out = vm.appendNodeRefsWalk(tree, out, nodeID)
+		delete(vm.activeNodes, nodeID)
+		return out
+	}
+	return vm.appendNodeRefsWalk(tree, out, nodeID)
+}
+
+func (vm *VM) appendNodeRefsWalk(tree *ResolvedTree, out []int, nodeID program.NodeID) []int {
 	if int(nodeID) >= len(vm.program.Nodes) {
 		vm.recordDiagnostic(Diagnostic{
 			Severity: DiagnosticError,
@@ -1413,44 +1468,54 @@ func (vm *VM) resolveChildren(tree *ResolvedTree, children []program.NodeID) []i
 	return vm.mergeAdjacentText(tree, resolved)
 }
 
-// mergeAdjacentText collapses runs of consecutive resolved text nodes into a
-// single text node, mirroring how a browser parses the server's contiguous
-// HTML string: `text` + `{expr}` siblings, or the two whitespace runs left
-// around an empty conditional, all become ONE DOM text node. Without this the
-// client VDOM has more child nodes than the hydrated DOM, so reconcile patch
-// paths drift (the bug behind conditional/list reactivity and the "count is 34"
-// SetText append). Dropped members are left orphaned in tree.Nodes.
-//
-// Static identity matters: a static text node ("count is ") merged with a
-// dynamic expr ("{n.Get()}") must be reconciled on every change, so the merged
-// node adopts a DYNAMIC source whenever any absorbed member is dynamic —
-// otherwise staticMask would skip it and the text would never update.
+// mergeAdjacentText collapses runs of consecutive resolved text nodes into
+// the first, mirroring browser parsing of contiguous HTML; dropped members
+// are orphaned in tree.Nodes. A static head adopts the first dynamic
+// member's source, preserving source identity for mixed sibling
+// comparisons (leaf text pairs are text-compared before the static skip).
 func (vm *VM) mergeAdjacentText(tree *ResolvedTree, indices []int) []int {
 	if len(indices) < 2 {
 		return indices
 	}
-	merged := make([]int, 0, len(indices))
-	for _, idx := range indices {
-		if len(merged) > 0 {
-			prev := &tree.Nodes[merged[len(merged)-1]]
-			cur := &tree.Nodes[idx]
-			if isResolvedTextNode(prev) && isResolvedTextNode(cur) {
-				prev.Text += cur.Text
-				if vm.isDynamicSource(cur) && !vm.isDynamicSource(prev) {
-					prev.Source = cur.Source
-					prev.HasSource = cur.HasSource
-				}
-				continue
-			}
+	// Caller-owned indices: out writes never overtake read index i, and a
+	// no-merge run writes back the same values with no allocation.
+	out := indices[:0]
+	for i := 0; i < len(indices); {
+		first := &tree.Nodes[indices[i]]
+		out = append(out, indices[i])
+		i++
+		if !isResolvedTextNode(first) || i == len(indices) || !isResolvedTextNode(&tree.Nodes[indices[i]]) {
+			continue
 		}
-		merged = append(merged, idx)
+		runStart := i
+		total := len(first.Text)
+		dynamic := vm.isDynamicSource(first)
+		for i < len(indices) && isResolvedTextNode(&tree.Nodes[indices[i]]) {
+			cur := &tree.Nodes[indices[i]]
+			total += len(cur.Text)
+			if !dynamic && vm.isDynamicSource(cur) {
+				first.Source, first.HasSource = cur.Source, cur.HasSource
+				dynamic = true
+			}
+			i++
+		}
+		switch i - runStart {
+		case 1:
+			first.Text += tree.Nodes[indices[runStart]].Text
+		default:
+			var b strings.Builder
+			b.Grow(total)
+			b.WriteString(first.Text)
+			for k := runStart; k < i; k++ {
+				b.WriteString(tree.Nodes[indices[k]].Text)
+			}
+			first.Text = b.String()
+		}
 	}
-	return merged
+	return out
 }
 
-// isDynamicSource reports whether a resolved node would be reconciled (not
-// skipped by staticMask). A node with no source, or whose program source is not
-// flagged static, is dynamic.
+// isDynamicSource reports whether a node lacks a known static source.
 func (vm *VM) isDynamicSource(n *ResolvedNode) bool {
 	if !n.HasSource || n.Source < 0 {
 		return true

@@ -1012,3 +1012,74 @@ func TestElementToTextReplacesNode(t *testing.T) {
 		t.Fatalf("expected a PatchReplaceElement with empty tag and text %q, got %+v", "new", ops)
 	}
 }
+
+func TestMergedStaticTextRun(t *testing.T) {
+	prog := &program.Program{
+		Name: "MergedStaticText",
+		Nodes: []program.Node{
+			{Kind: program.NodeElement, Tag: "p", Children: []program.NodeID{1, 2, 4}},
+			{Kind: program.NodeText, Text: "Status"},
+			{Kind: program.NodeConditional, Expr: 0, Children: []program.NodeID{3}},
+			{Kind: program.NodeText, Text: " ready"},
+			{Kind: program.NodeText, Text: "."},
+		},
+		Root:       0,
+		StaticMask: []bool{false, true, false, true, true},
+		Exprs: []program.Expr{
+			{Op: program.OpPropGet, Value: "shown", Type: program.TypeBool},
+		},
+	}
+	eval := func(shown bool) *ResolvedTree {
+		return NewVM(prog, map[string]Value{"shown": BoolVal(shown)}).EvalTree()
+	}
+	check := func(prev, next *ResolvedTree, want string) {
+		t.Helper()
+		ops := ReconcileTrees(prev, next, prog.StaticMask)
+		if want == "" {
+			if len(ops) != 0 {
+				t.Fatalf("expected no ops, got %+v", ops)
+			}
+			return
+		}
+		if len(ops) != 1 || ops[0].Kind != PatchSetText || ops[0].Path != "0" || ops[0].Text != want {
+			t.Fatalf("expected one PatchSetText at path 0 with %q, got %+v", want, ops)
+		}
+	}
+	hidden, shown := eval(false), eval(true)
+	check(hidden, shown, "Status ready.")
+	check(shown, hidden, "Status.")
+	check(hidden, eval(false), "")
+	check(shown, eval(true), "")
+}
+
+// A repeated static literal (e.g. a NodeForEach token) merged into one text
+// run keeps the same source in both trees even when its count shrinks; the
+// resolved text must still be compared.
+func TestReconcileRepeatedStaticLiteralReduces(t *testing.T) {
+	mk := func(text string) *ResolvedTree {
+		return &ResolvedTree{Nodes: []ResolvedNode{
+			{Tag: "p", Children: []int{1}},
+			{Tag: "", Text: text, Source: 1, HasSource: true},
+		}}
+	}
+	ops := ReconcileTrees(mk("xxx"), mk("xx"), []bool{false, true})
+	if len(ops) != 1 || ops[0].Kind != PatchSetText || ops[0].Path != "0" || ops[0].Text != "xx" {
+		t.Fatalf("expected one PatchSetText at path 0 with %q, got %+v", "xx", ops)
+	}
+}
+
+func TestMergeAdjacentTextNoMergeAllocs(t *testing.T) {
+	tree := &ResolvedTree{Nodes: []ResolvedNode{
+		{Tag: "div"}, {Tag: "span", Text: "a"}, {Tag: "span", Text: "b"}, {Tag: "span", Text: "c"},
+	}}
+	indices := []int{0, 1, 2, 3}
+	vm := NewVM(&program.Program{}, nil)
+	if allocs := testing.AllocsPerRun(100, func() {
+		got := vm.mergeAdjacentText(tree, indices)
+		if len(got) != 4 {
+			t.Fatalf("expected 4 indices, got %v", got)
+		}
+	}); allocs != 0 {
+		t.Fatalf("expected 0 allocs for no-merge input, got %v", allocs)
+	}
+}
