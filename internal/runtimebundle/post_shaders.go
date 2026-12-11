@@ -44,7 +44,8 @@ func generateSelenaPostShaders(dir string, check bool) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", source, err)
 		}
-		if err := writeSharedWGSL(dir, check, "Selena post shader", source, post.browserFile, post.exportName, post.name+".wgsl", result.Artifacts[0].Source); err != nil {
+		wgsl := omitUnusedPostDepth(result.Artifacts[0].Source)
+		if err := writeSharedWGSL(dir, check, "Selena post shader", source, post.browserFile, post.exportName, post.name+".wgsl", wgsl); err != nil {
 			return err
 		}
 		if post.name == "compose-present" {
@@ -54,6 +55,22 @@ func generateSelenaPostShaders(dir string, check bool) error {
 		}
 	}
 	return nil
+}
+
+func omitUnusedPostDepth(wgsl string) string {
+	// Selena reserves these ABI bindings even for color-only post passes.
+	// The native HLSL compiler requires a descriptor for every declaration,
+	// while WebGPU's automatic layout drops globals the shader never reads.
+	// Drop the unused declarations while keeping the ABI's binding numbers.
+	for _, binding := range []struct{ name, declaration string }{
+		{"_sceneDepthTex", "@group(0) @binding(2) var _sceneDepthTex  : texture_depth_2d;\n"},
+		{"_sceneDepthSamp", "@group(0) @binding(3) var _sceneDepthSamp : sampler;\n"},
+	} {
+		if strings.Count(wgsl, binding.name) == 1 {
+			wgsl = strings.Replace(wgsl, binding.declaration, "", 1)
+		}
+	}
+	return wgsl
 }
 
 // Read constants from Selena's parsed functions, including aliases. Shader

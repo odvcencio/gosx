@@ -35,10 +35,17 @@ func buildBox(width, height, depth float64, want Attribute) *Mesh {
 		{[4]vec3{{-hx, -hy, -hz}, {-hx, -hy, hz}, {-hx, hy, hz}, {-hx, hy, -hz}}, vec3{-1, 0, 0}, vec3{0.2, 0.9, 0.9}}, // -X
 	}
 
-	cornerUVs := [4]vec2{{0, 1}, {1, 1}, {1, 0}, {0, 0}}
+	horizontalUVs := [4]vec2{{0, 1}, {1, 1}, {1, 0}, {0, 0}}
+	// The browser box mesh starts the vertical faces at the opposite lower
+	// corner. Carry its UVs in our vertex order without changing winding.
+	verticalUVs := [4]vec2{{1, 0}, {0, 0}, {0, 1}, {1, 1}}
 	b := newBuilder(want, 6*6)
 	tris := [][3]int{{0, 1, 2}, {0, 2, 3}}
 	for _, face := range faces {
+		cornerUVs := verticalUVs
+		if face.normal.Y != 0 {
+			cornerUVs = horizontalUVs
+		}
 		for _, tri := range tris {
 			for _, idx := range tri {
 				b.emit(vertex{
@@ -60,7 +67,8 @@ func buildPlane(width, height float64, want Attribute) *Mesh {
 	hx := PositiveOr(width, 2) * 0.5
 	hz := PositiveOr(height, 2) * 0.5
 	corners := [4]vec3{{-hx, 0, -hz}, {hx, 0, -hz}, {hx, 0, hz}, {-hx, 0, hz}}
-	cornerUVs := [4]vec2{{0, 0}, {1, 0}, {1, 1}, {0, 1}}
+	// Scene3D puts the top of an albedo image at the +Z edge.
+	cornerUVs := [4]vec2{{0, 1}, {1, 1}, {1, 0}, {0, 0}}
 	normal := vec3{0, 1, 0}
 	color := vec3{0.7, 0.72, 0.75}
 	tris := [][3]int{{0, 2, 1}, {0, 3, 2}}
