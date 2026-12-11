@@ -3,6 +3,7 @@ package signal
 import (
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestSignalGetSet(t *testing.T) {
@@ -151,5 +152,89 @@ func TestSignalString(t *testing.T) {
 	s.Set("world")
 	if s.Get() != "world" {
 		t.Errorf("expected world, got %s", s.Get())
+	}
+}
+
+func TestSignalSetWithIncomparableInterfaceContents(t *testing.T) {
+	type boxed struct{ Value any }
+	s := New(boxed{Value: []int{1}})
+	// Equality of dynamically incomparable values panics (see
+	// TestComputedEqualityPanicDoesNotPoisonRefresh); the panic must
+	// propagate without leaving the signal locked.
+	var caught any
+	func() {
+		defer func() { caught = recover() }()
+		s.Set(boxed{Value: []int{2}})
+	}()
+	if caught == nil {
+		t.Fatal("expected equality of dynamically incomparable values to panic")
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = s.Get()
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Get with incomparable interface contents blocked (mutex left locked?)")
+	}
+}
+
+func TestSignalSetRecoversFromPanickingComparator(t *testing.T) {
+	s := NewWithEqual(0, func(a, b int) bool { panic("comparator boom") })
+	func() {
+		defer func() { _ = recover() }()
+		s.Set(1)
+	}()
+	done := make(chan int)
+	go func() { done <- s.Get() }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Get blocked after panicking comparator (mutex left locked)")
+	}
+}
+
+func TestWatchObservesUpdateBetweenReadAndSubscribe(t *testing.T) {
+	s := New(0)
+	read := make(chan struct{})
+	release := make(chan struct{})
+	observed := make(chan int, 4)
+	var first atomic.Int32
+	watchDone := make(chan *Effect, 1)
+	go func() {
+		watchDone <- Watch(func() {
+			v := s.Get()
+			observed <- v
+			if first.CompareAndSwap(0, 1) {
+				close(read)
+				<-release
+			}
+		})
+	}()
+
+	<-read
+	s.Set(1)
+	close(release)
+
+	var effect *Effect
+	select {
+	case effect = <-watchDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Watch did not return after the effect was released")
+	}
+	defer effect.Dispose()
+
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case v := <-observed:
+			if v == 1 {
+				return
+			}
+		case <-deadline:
+			t.Fatal("effect never observed the update made before subscription")
+		}
 	}
 }

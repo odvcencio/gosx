@@ -701,3 +701,31 @@ func TestManifestAddLocalInputRunsWithoutSocket(t *testing.T) {
 		t.Fatalf("base path invented a socket path %q", prefixed.Hubs[0].Path)
 	}
 }
+
+func TestManifestEngineIDNumericMountDoesNotCollideWithPositional(t *testing.T) {
+	m := NewManifest()
+	positional, err := m.AddEngineWithRuntimeRequirements("First", "surface", "", "", "", nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authored, err := m.AddEngineWithRuntimeRequirements("Second", "surface", "", "0", "", nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if positional != "gosx-engine-0" {
+		t.Fatalf("positional id = %s, want gosx-engine-0", positional)
+	}
+	if authored == positional {
+		t.Fatalf("authored numeric mount id collides with positional id %s", authored)
+	}
+
+	// The authored ID stays stable when entry order changes.
+	other := NewManifest()
+	authoredFirst, err := other.AddEngineWithRuntimeRequirements("Second", "surface", "", "0", "", nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if authoredFirst != authored {
+		t.Fatalf("authored id unstable across order: %s vs %s", authoredFirst, authored)
+	}
+}

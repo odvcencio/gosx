@@ -141,8 +141,18 @@ func (s *Signal[T]) Revision() uint64 {
 // Set updates the value and notifies subscribers if the value changed.
 func (s *Signal[T]) Set(value T) {
 	s.mu.Lock()
+	// The deferred unlock also runs when a comparator panics, so the signal
+	// mutex is never left locked; locked is cleared once the normal unlock
+	// below has run. Keeping this guard in Set (instead of a sub-closure
+	// capturing the snapshot slices) keeps stable recomputation at zero
+	// allocations.
+	locked := true
+	defer func() {
+		if locked {
+			s.mu.Unlock()
+		}
+	}()
 	if s.equal != nil && s.equal(s.value, value) {
-		s.mu.Unlock()
 		return
 	}
 	s.value = value
@@ -152,6 +162,7 @@ func (s *Signal[T]) Set(value T) {
 	s.rev.Add(1)
 	invalidators, subs := s.snapshotSubscribersLocked()
 	s.mu.Unlock()
+	locked = false
 
 	for _, fn := range invalidators {
 		fn()
@@ -495,8 +506,20 @@ func (e *Effect) run() {
 			e.unsubs = append(e.unsubs, dep.source.subscribe(e.run, nil))
 		}
 	}
+	stale := false
+	if !e.dead {
+		for _, dep := range deps {
+			if dep.source.revision() != dep.revision {
+				stale = true
+				break
+			}
+		}
+	}
 	e.mu.Unlock()
 	recycleDependencies(deps)
+	if stale {
+		e.run()
+	}
 }
 
 // Keep live subscriptions when a recomputation reads the same ordered sources.

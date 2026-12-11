@@ -6,6 +6,7 @@ import (
 	"errors"
 	"go/parser"
 	"go/token"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -164,5 +165,100 @@ func TestTypedCallAndHTTPZeroReflectCodec(t *testing.T) {
 	reg.ServeHTTP(wBadQuery, badQuery)
 	if wBadQuery.Code != http.StatusBadRequest || !strings.Contains(wBadQuery.Body.String(), "page") {
 		t.Fatalf("expected 400 naming field page, got %d body=%s", wBadQuery.Code, wBadQuery.Body.String())
+	}
+}
+
+func TestTypedQueryHidesInternalErrors(t *testing.T) {
+	const sentinel = "internal-db-host-sentinel"
+	q := NewTyped[searchInput, searchOutput]("search", func(ctx context.Context, in searchInput) (searchOutput, error) {
+		return searchOutput{}, errors.New("database at " + sentinel + " unreachable")
+	})
+	req := httptest.NewRequest(http.MethodGet, "/gosx/query/search?q=x", nil)
+	w := httptest.NewRecorder()
+	q.ServeHTTP(w, req)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", w.Code)
+	}
+	if strings.Contains(w.Body.String(), sentinel) {
+		t.Fatalf("internal error leaked to client: %s", w.Body.String())
+	}
+	var envelope struct {
+		OK      bool   `json:"ok"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if envelope.OK || envelope.Message != "internal error" {
+		t.Fatalf("envelope = %+v", envelope)
+	}
+
+	validated := NewTyped[searchInput, searchOutput]("search", func(ctx context.Context, in searchInput) (searchOutput, error) {
+		return searchOutput{}, nil
+	}, WithValidator[searchInput, searchOutput](func(in searchInput) error {
+		return errors.New("field q is required")
+	}))
+	w = httptest.NewRecorder()
+	validated.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/gosx/query/search", nil))
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("validation status = %d, want 422", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "field q") {
+		t.Fatalf("validation message lost: %s", w.Body.String())
+	}
+}
+
+func TestTypedQueryUnencodableResultReturns500(t *testing.T) {
+	nanQuery := NewTyped[searchInput, float64]("ratio", func(ctx context.Context, in searchInput) (float64, error) {
+		return math.NaN(), nil
+	})
+	w := httptest.NewRecorder()
+	nanQuery.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/gosx/query/ratio", nil))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("NaN status = %d, want 500: %s", w.Code, w.Body.String())
+	}
+	var envelope struct {
+		OK      bool   `json:"ok"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("500 body is not a decodable envelope: %v", err)
+	}
+	if envelope.OK {
+		t.Fatalf("envelope = %+v", envelope)
+	}
+
+	okQuery := NewTyped[searchInput, float64]("ratio", func(ctx context.Context, in searchInput) (float64, error) {
+		return 1.5, nil
+	})
+	w = httptest.NewRecorder()
+	okQuery.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/gosx/query/ratio", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("finite status = %d, want 200", w.Code)
+	}
+}
+
+func TestTypedEncodeURLInsertsParamsBeforeFragment(t *testing.T) {
+	q := NewTyped[searchInput, searchOutput]("search", func(ctx context.Context, in searchInput) (searchOutput, error) {
+		return searchOutput{}, nil
+	})
+	for _, base := range []string{"/search#results", "/search?view=list#results"} {
+		encoded, err := q.EncodeURL(base, searchInput{Q: "shoes"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := url.Parse(encoded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if parsed.Fragment != "results" {
+			t.Fatalf("base %q: fragment = %q, want results (%s)", base, parsed.Fragment, encoded)
+		}
+		if parsed.Query().Get("q") != "shoes" {
+			t.Fatalf("base %q: query = %q (%s)", base, parsed.RawQuery, encoded)
+		}
+		if strings.Contains(base, "view=list") && parsed.Query().Get("view") != "list" {
+			t.Fatalf("base %q: existing query lost (%s)", base, encoded)
+		}
 	}
 }

@@ -270,3 +270,29 @@ func TestMagicLinkNilSenderFuncFailsBeforeIssuingToken(t *testing.T) {
 		t.Fatalf("nil sender function issued a token: delivery = %+v, err = %v, tokens = %d", delivery, err, len(store.tokens))
 	}
 }
+
+func TestMagicLinkRequestRejectsOversizedJSONBody(t *testing.T) {
+	sessions := session.MustNew("magic-link-body-limit-secret", session.Options{})
+	authn := New(sessions, Options{})
+	sent := false
+	magic := authn.MagicLinks(MagicLinkOptions{
+		BaseURL: "https://app.example",
+		Sender: MagicLinkSenderFunc(func(_ context.Context, _ MagicLinkDelivery) error {
+			sent = true
+			return nil
+		}),
+	})
+	body := `{"email":"` + strings.Repeat("a", 20000) + `@example.com"}`
+	req := httptest.NewRequest(http.MethodPost, "/auth/magic-link/request", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.TransferEncoding = []string{"chunked"}
+	res := httptest.NewRecorder()
+	sessions.Middleware(magic.RequestHandler()).ServeHTTP(res, req)
+	if res.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized magic link request status = %d, want 413", res.Code)
+	}
+	if sent {
+		t.Fatal("sender called for oversized request")
+	}
+}

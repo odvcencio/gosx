@@ -238,7 +238,7 @@ func (a *Typed[In, Out]) RegisterOn(r *Registry) {
 	if r == nil || a == nil || a.name == "" {
 		return
 	}
-	r.RegisterWithTags(a.name, a.Handler(), a.tags...)
+	r.registerTyped(a.name, a.Handler(), a.tags, a.maxBodyBytes, a.invalidator)
 }
 
 // ServeHTTP serves POST HTTP requests for the typed action RPC.

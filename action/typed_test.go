@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -179,5 +181,165 @@ func TestTypedServeHTTPRedirectErrorInvalidatesTags(t *testing.T) {
 	}
 	if inv.counts["posts"] != 1 {
 		t.Fatalf("revalidations = %v", inv.counts)
+	}
+}
+
+func TestTypedRegisterOnRetainsBodyLimitAndInvalidator(t *testing.T) {
+	inv := &spyInvalidator{}
+	act := NewTyped[likeInput, likeOutput]("limited", func(ctx *Context, in likeInput) (likeOutput, error) {
+		return likeOutput{PostID: in.PostID, Likes: 1}, nil
+	},
+		WithTypedTags[likeInput, likeOutput]("feed"),
+		WithTypedInvalidator[likeInput, likeOutput](inv),
+		WithTypedMaxBodyBytes[likeInput, likeOutput](128),
+	)
+	reg := NewRegistry()
+	act.RegisterOn(reg)
+
+	oversized := `{"postId":"` + strings.Repeat("a", 200) + `","delta":1}`
+	for name, serve := range map[string]func(http.ResponseWriter, *http.Request){
+		"direct":   act.ServeHTTP,
+		"registry": reg.ServeHTTP,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/gosx/action/limited", strings.NewReader(oversized))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		w := httptest.NewRecorder()
+		serve(w, req)
+		if w.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("%s oversized status = %d, want 413", name, w.Code)
+		}
+	}
+	if inv.counts["feed"] != 0 {
+		t.Fatalf("oversized requests invalidated tags: %+v", inv.counts)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/gosx/action/limited", strings.NewReader(`{"postId":"p1","delta":1}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	w := httptest.NewRecorder()
+	reg.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("registry valid status = %d body=%s", w.Code, w.Body.String())
+	}
+	if inv.counts["feed"] != 1 {
+		t.Fatalf("per-action invalidator counts = %+v, want feed=1", inv.counts)
+	}
+}
+
+type syncInvalidator struct {
+	mu     sync.Mutex
+	counts map[string]int
+}
+
+func (s *syncInvalidator) RevalidateTag(tag string) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.counts == nil {
+		s.counts = make(map[string]int)
+	}
+	s.counts[tag]++
+	return uint64(s.counts[tag])
+}
+
+func (s *syncInvalidator) snapshot() map[string]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]int, len(s.counts))
+	for k, v := range s.counts {
+		out[k] = v
+	}
+	return out
+}
+
+func TestTypedRegisterOnConcurrentReplacementIsAtomic(t *testing.T) {
+	invA := &syncInvalidator{}
+	invB := &syncInvalidator{}
+	newAct := func(who, tag string, inv TagInvalidator) *Typed[likeInput, likeOutput] {
+		return NewTyped[likeInput, likeOutput](
+			"race-act",
+			func(ctx *Context, in likeInput) (likeOutput, error) {
+				return likeOutput{PostID: who, Likes: 1}, nil
+			},
+			WithTypedTags[likeInput, likeOutput](tag),
+			WithTypedInvalidator[likeInput, likeOutput](inv),
+			WithTypedMessage[likeInput, likeOutput](func(out likeOutput) string { return out.PostID }),
+		)
+	}
+	actA := newAct("A", "tag-a", invA)
+	actB := newAct("B", "tag-b", invB)
+	reg := NewRegistry()
+	actA.RegisterOn(reg)
+
+	var stop atomic.Bool
+	var countA, countB atomic.Int64
+	var badStatus atomic.Int64
+	var wg sync.WaitGroup
+	// Registrars repeatedly replace the same action name.
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for !stop.Load() {
+				actA.RegisterOn(reg)
+				actB.RegisterOn(reg)
+			}
+		}()
+	}
+	// Servers exercise complete registrations only: handler A's tags must
+	// reach A's invalidator and handler B's tags B's, never the other way
+	// (and never nobody, which the intermediate state would produce).
+	var serveWG sync.WaitGroup
+	for range 4 {
+		serveWG.Add(1)
+		go func() {
+			defer serveWG.Done()
+			for range 600 {
+				req := httptest.NewRequest(http.MethodPost, "/gosx/action/race-act", strings.NewReader(`{"postId":"p","delta":1}`))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", "application/json")
+				req.SetPathValue("name", "race-act")
+				w := httptest.NewRecorder()
+				reg.ServeHTTP(w, req)
+				if w.Code != http.StatusOK {
+					badStatus.Add(1)
+					continue
+				}
+				var res Result
+				if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+					badStatus.Add(1)
+					continue
+				}
+				switch res.Message {
+				case "A":
+					countA.Add(1)
+				case "B":
+					countB.Add(1)
+				default:
+					badStatus.Add(1)
+				}
+			}
+		}()
+	}
+	serveWG.Wait()
+	stop.Store(true)
+	wg.Wait()
+
+	if badStatus.Load() != 0 {
+		t.Fatalf("unexpected responses during concurrent replacement: %d", badStatus.Load())
+	}
+	if countA.Load() == 0 || countB.Load() == 0 {
+		t.Fatalf("expected both handlers to serve, got A=%d B=%d", countA.Load(), countB.Load())
+	}
+	gotA := invA.snapshot()
+	gotB := invB.snapshot()
+	if gotA["tag-b"] != 0 || gotB["tag-a"] != 0 {
+		t.Fatalf("invalidator received another handler's tags: A=%v B=%v", gotA, gotB)
+	}
+	if int64(gotA["tag-a"]) != countA.Load() {
+		t.Fatalf("handler A served %d requests but its invalidator saw tag-a %d times (B=%v)", countA.Load(), gotA["tag-a"], gotB)
+	}
+	if int64(gotB["tag-b"]) != countB.Load() {
+		t.Fatalf("handler B served %d requests but its invalidator saw tag-b %d times (A=%v)", countB.Load(), gotB["tag-b"], gotA)
 	}
 }

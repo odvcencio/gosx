@@ -120,3 +120,74 @@ func contains(s, sub string) bool {
 	}
 	return false
 }
+
+func TestDecodeRejectsOutOfRangeNumbers(t *testing.T) {
+	type bounds struct {
+		Count  uint8   `query:"count"`
+		Signed int8    `query:"signed"`
+		Ratio  float32 `query:"ratio"`
+	}
+	cases := []struct {
+		name   string
+		values url.Values
+		err    bool
+	}{
+		{"uint8 overflow", url.Values{"count": {"256"}}, true},
+		{"uint8 max", url.Values{"count": {"255"}}, false},
+		{"int8 overflow", url.Values{"signed": {"128"}}, true},
+		{"int8 min", url.Values{"signed": {"-128"}}, false},
+		{"float32 overflow", url.Values{"ratio": {"1e39"}}, true},
+		{"float32 finite", url.Values{"ratio": {"1.5"}}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got bounds
+			err := Decode(tc.values, &got)
+			if tc.err && err == nil {
+				t.Fatalf("Decode(%v) = %#v, want error", tc.values, got)
+			}
+			if !tc.err && err != nil {
+				t.Fatalf("Decode(%v) error: %v", tc.values, err)
+			}
+		})
+	}
+	var got bounds
+	if err := Decode(url.Values{"count": {"255"}, "signed": {"-128"}, "ratio": {"1.5"}}, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Count != 255 || got.Signed != -128 || got.Ratio != 1.5 {
+		t.Fatalf("decoded bounds = %#v", got)
+	}
+}
+
+func TestStringSliceNamedTypesRoundTrip(t *testing.T) {
+	type Tags []string
+	type Tag string
+	type filters struct {
+		Tags Tags  `query:"tags"`
+		List []Tag `query:"list"`
+	}
+	in := filters{Tags: Tags{"red", "blue"}, List: []Tag{"one", "two"}}
+	encoded, err := Encode(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out filters
+	if err := Decode(encoded, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Tags) != 2 || out.Tags[0] != "red" || out.Tags[1] != "blue" {
+		t.Fatalf("decoded Tags = %#v", out.Tags)
+	}
+	if len(out.List) != 2 || out.List[0] != Tag("one") || out.List[1] != Tag("two") {
+		t.Fatalf("decoded List = %#v", out.List)
+	}
+	// Decode directly from repeated params as well.
+	var direct filters
+	if err := Decode(url.Values{"tags": {"a", "b"}, "list": {"tag=a"}}, &direct); err != nil {
+		t.Fatal(err)
+	}
+	if len(direct.List) != 1 || direct.List[0] != Tag("tag=a") {
+		t.Fatalf("direct List = %#v", direct.List)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -745,5 +746,92 @@ func TestFormValues(t *testing.T) {
 	all := fv.All()
 	if len(all) != 1 {
 		t.Fatalf("expected 1 entry, got %d", len(all))
+	}
+}
+
+func TestActionPrivateKeyValuesAreNotReturnedOrFlashed(t *testing.T) {
+	const sentinelLower = "sentinel-private-key-lower"
+	const sentinelUpper = "sentinel-private-key-upper"
+	form := url.Values{
+		"name":         {"Ada"},
+		"private_key":  {sentinelLower},
+		"PRIVATE_KEY":  {sentinelUpper},
+		"display_name": {"Ada Lovelace"},
+	}
+
+	// JSON validation result must not carry the submitted values.
+	jsonReq := httptest.NewRequest(http.MethodPost, "/gosx/action/save", strings.NewReader(form.Encode()))
+	jsonReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	jsonReq.Header.Set("Accept", "application/json")
+	jsonRes := httptest.NewRecorder()
+	ServeHandler(jsonRes, jsonReq, func(ctx *Context) error {
+		ctx.ValidationFailure("Check the form", map[string]string{"display_name": "is required"})
+		return nil
+	})
+	if jsonRes.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("validation status = %d, want 422: %s", jsonRes.Code, jsonRes.Body.String())
+	}
+	if strings.Contains(jsonRes.Body.String(), sentinelLower) || strings.Contains(jsonRes.Body.String(), sentinelUpper) {
+		t.Fatalf("validation JSON leaked private_key value: %s", jsonRes.Body.String())
+	}
+	var validation Result
+	if err := json.Unmarshal(jsonRes.Body.Bytes(), &validation); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := validation.Values["private_key"]; ok {
+		t.Fatalf("validation result carried private_key: %#v", validation.Values)
+	}
+	if _, ok := validation.Values["PRIVATE_KEY"]; ok {
+		t.Fatalf("validation result carried PRIVATE_KEY: %#v", validation.Values)
+	}
+	if validation.Values["name"] != "Ada" {
+		t.Fatalf("validation result dropped harmless value: %#v", validation.Values)
+	}
+
+	// Flashed native redirect state must not carry them either.
+	sessions := session.MustNew("private-key-flash-secret", session.Options{})
+	handler := sessions.Middleware(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodPost {
+			ServeHandler(w, req, func(ctx *Context) error {
+				ctx.RedirectWithMessage("/account", "Saved.")
+				return nil
+			})
+			return
+		}
+		view, ok := State(req, "save")
+		if !ok {
+			t.Fatal("expected flashed redirect state")
+		}
+		if got := view.Value("private_key"); got != "" {
+			t.Fatalf("flashed private_key value = %q, want omitted", got)
+		}
+		if got := view.Value("PRIVATE_KEY"); got != "" {
+			t.Fatalf("flashed PRIVATE_KEY value = %q, want omitted", got)
+		}
+		if got := view.Value("name"); got != "Ada" {
+			t.Fatalf("flashed name value = %q, want Ada", got)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	postReq := httptest.NewRequest(http.MethodPost, "/account/__actions/save", strings.NewReader(form.Encode()))
+	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	postRes := httptest.NewRecorder()
+	handler.ServeHTTP(postRes, postReq)
+	if postRes.Code != http.StatusSeeOther {
+		t.Fatalf("POST status = %d, want 303", postRes.Code)
+	}
+	for _, cookie := range postRes.Result().Cookies() {
+		if strings.Contains(cookie.String(), sentinelLower) || strings.Contains(cookie.String(), sentinelUpper) {
+			t.Fatal("submitted private_key persisted in session cookie")
+		}
+	}
+	getReq := httptest.NewRequest(http.MethodGet, "/account", nil)
+	for _, cookie := range postRes.Result().Cookies() {
+		getReq.AddCookie(cookie)
+	}
+	getRes := httptest.NewRecorder()
+	handler.ServeHTTP(getRes, getReq)
+	if getRes.Code != http.StatusNoContent {
+		t.Fatalf("GET status = %d", getRes.Code)
 	}
 }
