@@ -175,8 +175,8 @@ test("direct Scene3D translation clips move collider poses without accumulating 
   const objects = [{ id: "floor" }, { id: "plate", x: 0, y: 2, z: 0 }];
   const channel = { targetID: "plate", targetNode: 4, property: "translation", interpolation: "LINEAR",
     times: [0, 1, 2], values: [0, 0, 0, 0, -1, 0, 0, 0, 0] };
-  state.animations = [{ duration: 2, channels: [channel] }];
-  const pose = time => context.sceneMotionObjects(objects, state, time);
+  const scene = { ...state, animations: [{ duration: 2, channels: [channel] }] };
+  const pose = (time: number) => context.sceneMotionObjects(objects, scene, time);
   assert.equal(pose(.5)[1].y, 1.5);
   assert.equal(pose(1)[1].y, 1);
   assert.equal(pose(2.5)[1].y, 1.5);

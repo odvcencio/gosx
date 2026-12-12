@@ -945,6 +945,7 @@ test("world-baked indexed shells start at their rendered height and retain pin o
     worldMeshPositions,
     meshObjects: [{ id: "arch", kind: "buffer", vertices: { positions, indices },
       _worldBakedBounds: true, vertexOffset: 0, vertexCount: indices.length,
+      _worldBakedMatrix: new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,2,0,1]),
       bounds: { minX: 0, minY: 2, minZ: 0, maxX: 1, maxY: 3, maxZ: 1 } }],
     deformables: [{ id: "shell", targetObjectId: "arch", kind: "shell", pinnedVertices: [0, 3] }],
   }, 1 / 60, {});

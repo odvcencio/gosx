@@ -3140,7 +3140,11 @@
       // every declared-animation consumer below samples the frozen time.
       const frameDeltaSeconds = !Number.isFinite(clockLastFrameMS) ? 0 : Math.max(0, Math.min(0.25, (now - clockLastFrameMS) / 1000));
       clockLastFrameMS = now;
-      if (!animationPaused && !motion.reducedMotion) clockSeconds += frameDeltaSeconds;
+      // The deformable host can advance at most three 60 Hz ticks per frame.
+      // Keep driven colliders on that clock after a stall or a cold GPU start.
+      if (!animationPaused && !motion.reducedMotion) {
+        clockSeconds += sceneState.deformables?.length ? Math.min(frameDeltaSeconds, 3 / 60) : frameDeltaSeconds;
+      }
       const timeSeconds = clockSeconds;
       if (dayCycle) dayCycle.advance(timeSeconds);
       if (exploration) exploration.advance(timeSeconds);
