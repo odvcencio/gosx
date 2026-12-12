@@ -15,7 +15,36 @@ const transport = {play: 1, stop: 2, seek: 3, target: 255, ticksPerBeat: 1, tick
   seekBarOffset: 4, seekTickOffset: 8, boundaryTickOffset: 8, quantizedOpcodes: [9]};
 const command = op => { const bytes = new Uint8Array(16); bytes[0] = op; return bytes; };
 
-async function fixture({b = backend, rate = 1000, tempo = 120000, capabilities = 0, grow = false, required = 0, failRender = false, poll = false} = {}) {
+const exportTransport = {play: 1, stop: 2, seek: 3, target: 255, ticksPerBeat: 960, ticksPerBar: 0,
+  seekBarOffset: 4, seekTickOffset: 8, boundaryTickOffset: 16, clock: 'exports-v1', seekUnit: 3840,
+  barMatch: {offset: 4, value: 2}, quantizedOpcodes: [9, 10]};
+const exportBackend = {...backend, commandBytes: 24};
+const command24 = (op, arg0 = 0) => { const bytes = new Uint8Array(24); bytes[0] = op;
+  new DataView(bytes.buffer).setUint32(4, arg0, true); return bytes; };
+const seekCommand = (bar, tick) => { const bytes = command24(3); const view = new DataView(bytes.buffer);
+  view.setUint32(4, bar, true); view.setUint32(8, tick, true); return bytes; };
+const batch24 = parts => { const bytes = new Uint8Array(parts.length * 24);
+  parts.forEach((part, i) => bytes.set(part, i * 24)); return bytes; };
+const u32 = (bytes, at) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(at, true);
+const u64 = (bytes, at) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(at, true);
+const until = async (messages, type, r) => {
+  for (let i = 0; i < 50 && !messages.some(m => m.t === type && (r === undefined || m.r === r)); i++) await tick();
+};
+// At 48 kHz the tick_frames fake below integrates three tempo steps (180, 120
+// then 90 BPM in successive 960-tick beats), so tick 2880 lands at frame 72000.
+const steppedFrames = t => t <= 960 ? t * 16000 / 960 : t <= 1920 ? 16000 + (t - 960) * 24000 / 960
+  : 40000 + (t - 1920) * 32000 / 960;
+const steppedClock = {
+  nextBar: (tick, x) => { const bar = new Uint8Array(x.memory.buffer)[2048] >= 50 ? 2400 : 2880;
+    return (Math.floor(tick / bar) + 1) * bar; },
+  tickFrames: (from, to) => Math.ceil(steppedFrames(to) - steppedFrames(from)),
+};
+const steadyClock = {
+  nextBar: tick => (Math.floor(tick / 2880) + 1) * 2880,
+  tickFrames: (from, to) => (to - from) * 25,
+};
+
+async function fixture({b = backend, rate = 1000, tempo = 120000, capabilities = 0, grow = false, required = 0, failRender = false, poll = false, nextBar = null, tickFrames = null, omitClock = ''} = {}) {
   const messages = [], reactors = [];
   let Processor, closed = false;
   const port = {
@@ -53,10 +82,14 @@ async function fixture({b = backend, rate = 1000, tempo = 120000, capabilities =
     };
     // The optional msg_fault export: true reports `faulted`, a function replaces it, anything else is passed as given.
     if (poll) x.test_msg_fault = poll === true ? () => { x.polls++; return x.faulted; } : poll;
+    if (nextBar || tickFrames) {
+      if (!omitClock.includes('next')) x.test_next_bar = typeof nextBar === 'function' ? tick => nextBar(tick, x) : nextBar;
+      if (!omitClock.includes('frames')) x.test_tick_frames = typeof tickFrames === 'function' ? (from, to) => tickFrames(from, to, x) : tickFrames;
+    }
     reactors.push({x, calls});
     return {exports: x};
   }};
-  const context = {sampleRate: rate, performance, WebAssembly: wasm, Uint8Array, Uint32Array, Float32Array,
+  const context = {sampleRate: rate, currentFrame: 0, performance, WebAssembly: wasm, Uint8Array, Uint32Array, Float32Array,
     ArrayBuffer, DataView, Date, Math, Number, Error, Promise, String,
     AudioWorkletProcessor: class {constructor() {this.port = port;}},
     registerProcessor(name, cls) {assert.equal(name, 'gosx-wasm-audio'); Processor = cls;}};
@@ -64,8 +97,9 @@ async function fixture({b = backend, rate = 1000, tempo = 120000, capabilities =
   const p = new Processor({processorOptions: {m: {}, backend: b, info: {tempoMilli: tempo, requiredCapabilities: required}}});
   for (let i = 0; i < 10 && !messages.some(m => m.t === 'r' || m.t === 'e'); i++) await tick();
   const send = data => port.onmessage?.({data});
-  const render = frames => {const output = new Float32Array(frames); const alive = p.process([], [[output]]); return {output, alive};};
-  return {p, port, messages, reactors, send, render, isClosed: () => closed};
+  const render = frames => {const output = new Float32Array(frames); const alive = p.process([], [[output]]);
+    context.currentFrame += frames; return {output, alive};};
+  return {p, port, messages, reactors, send, render, isClosed: () => closed, currentFrame: () => context.currentFrame};
 }
 
 // A scripted page for the message path. The engine emits [1, seq low, seq high, 0] and a fault is
@@ -392,4 +426,150 @@ test('message batches and timing replies report the engine position in frames', 
   assert.equal(f.messages.find(m => m.t === 'm').f, 8 * 128);
   f.send({t: 'q', l: 0});
   assert.equal(f.messages.find(m => m.t === 'q').f, 8 * 128);
+});
+
+test('exports-v1 swaps a 3/4 reactor for a 5/8 reactor at tick 2880, frame 72000, inside a quantum', async () => {
+  const f = await fixture({b: {...exportBackend, transport: exportTransport}, rate: 48000, tempo: 180000,
+    nextBar: steppedClock.nextBar, tickFrames: steppedClock.tickFrames});
+  const ready = f.messages.find(m => m.t === 'r');
+  assert.equal(ready.clock, 'exports-v1');
+  f.send({t: 'c', bytes: batch24([seekCommand(0, 0), command24(1)])});
+  // Play most of the first 3/4 bar, then stage the 5/8 image.
+  for (let i = 0; i < 327; i++) f.render(128);
+  f.send({t: 'i', i: new Uint8Array([75]).buffer, info: {tempoMilli: 120000, requiredCapabilities: 0}, r: 'next'});
+  await until(f.messages, 't', 'next');
+  assert.ok(f.messages.some(m => m.t === 't' && m.r === 'next'), 'acceptance is reported before promotion');
+  assert.ok(!f.messages.some(m => m.t === 'a'), 'no active event before the bar line');
+  // A quantized command that is not a bar request goes to the active reactor now, unstamped.
+  f.send({t: 'c', bytes: command24(9, 1)});
+  const immediate = f.reactors[0].calls[f.reactors[0].calls.length - 1];
+  assert.equal(immediate[0], 9);
+  assert.equal(u64(immediate, 16), 0n);
+  // A bar request (Arg0 at offset 4 equals 2) queues for the incoming reactor.
+  f.send({t: 'c', bytes: command24(9, 2)});
+  for (let i = 0; i < 1000 && !f.messages.some(m => m.t === 'a'); i++) f.render(128);
+  assert.deepEqual(f.messages.find(m => m.t === 'a'), {t: 'a', r: 'next', tick: 2880, epoch: 1, contextFrame: 72000});
+  const incoming = f.reactors[1].calls;
+  assert.equal(incoming[0][0], 3, 'seek precedes play');
+  assert.equal(u32(incoming[0], 4), 0, 'seek quotient at seekBarOffset');
+  assert.equal(u32(incoming[0], 8), 2880, 'seek remainder at seekTickOffset');
+  assert.equal(incoming[0][24], 1, 'play follows the seek pair');
+  assert.equal(incoming[1][0], 9);
+  assert.equal(u64(incoming[1], 16), 4800n, 'the queued bar request is stamped at the next incoming 5/8 line');
+  assert.ok(!f.messages.some(m => m.t === 'x' || m.t === 'e'));
+});
+
+test('exports-v1 rechecks tick_frames before each slice, so a live tempo step can pull the bar line behind the playhead', async () => {
+  let fast = false;
+  const f = await fixture({b: {...exportBackend, transport: exportTransport}, rate: 48000, tempo: 60000,
+    nextBar: steadyClock.nextBar, tickFrames: (from, to) => (to - from) * (fast ? 25 : 50)});
+  f.send({t: 'c', bytes: batch24([seekCommand(0, 0), command24(1)])});
+  for (let i = 0; i < 625; i++) f.render(128); // 80000 frames at the slow tempo: bar 2880 sits at 144000.
+  f.send({t: 'i', i: new Uint8Array([75]).buffer, info: {tempoMilli: 120000, requiredCapabilities: 0}, r: 'next'});
+  await until(f.messages, 't', 'next');
+  fast = true; // The same bar line now sits at frame 72000, behind the playhead.
+  for (let i = 0; i < 10 && !f.messages.some(m => m.t === 'a'); i++) f.render(128);
+  assert.deepEqual(f.messages.find(m => m.t === 'a'), {t: 'a', r: 'next', tick: 2880, epoch: 1, contextFrame: 80000});
+  assert.ok(!f.messages.some(m => m.t === 'x' || m.t === 'e'));
+});
+
+test('exports-v1 advances bar lines while an image is still loading, then swaps at the following line', async () => {
+  const f = await fixture({b: {...exportBackend, transport: exportTransport}, rate: 48000, tempo: 120000,
+    nextBar: steadyClock.nextBar, tickFrames: steadyClock.tickFrames});
+  f.send({t: 'c', bytes: batch24([seekCommand(0, 0), command24(1)])});
+  f.send({t: 'i', i: new Uint8Array([75]).buffer, info: {tempoMilli: 120000, requiredCapabilities: 0}, r: 'late'});
+  // Render past the first bar line before the staged image finishes loading.
+  while (f.currentFrame() < 100000) f.render(128);
+  assert.equal(f.reactors[1].calls.length, 0, 'nothing was promoted while loading was pending');
+  await until(f.messages, 't', 'late');
+  for (let i = 0; i < 1000 && !f.messages.some(m => m.t === 'a'); i++) f.render(128);
+  assert.deepEqual(f.messages.find(m => m.t === 'a'), {t: 'a', r: 'late', tick: 5760, epoch: 1, contextFrame: 144000});
+  assert.ok(!f.messages.some(m => m.t === 'x' || m.t === 'e'));
+});
+
+test('exports-v1 without barMatch stamps every quantized opcode at the incoming line', async () => {
+  const transportNoMatch = {...exportTransport};
+  delete transportNoMatch.barMatch;
+  const f = await fixture({b: {...exportBackend, transport: transportNoMatch}, rate: 48000, tempo: 120000,
+    nextBar: steadyClock.nextBar, tickFrames: steadyClock.tickFrames});
+  f.send({t: 'c', bytes: batch24([seekCommand(0, 0), command24(1)])});
+  f.send({t: 'i', i: new Uint8Array([75]).buffer, info: {tempoMilli: 120000, requiredCapabilities: 0}, r: 'next'});
+  await until(f.messages, 't', 'next');
+  f.send({t: 'c', bytes: command24(10, 7)});
+  for (let i = 0; i < 1000 && !f.messages.some(m => m.t === 'a'); i++) f.render(128);
+  assert.ok(f.messages.some(m => m.t === 'a'));
+  const queued = f.reactors[1].calls[1];
+  assert.equal(queued[0], 10);
+  assert.equal(u64(queued, 16), 5760n, 'stamped at the incoming reactor next line, tick 2880 + one 2880 bar');
+});
+
+test('exports-v1 rejects a staged reactor whose clock stops progressing at promotion and flushes to the survivor', async () => {
+  const f = await fixture({b: {...exportBackend, transport: exportTransport}, rate: 48000, tempo: 120000,
+    nextBar: (tick, x) => { const byte = new Uint8Array(x.memory.buffer)[2048];
+      if (byte === 99 && tick >= 2880) return tick;
+      return (Math.floor(tick / 2880) + 1) * 2880; },
+    tickFrames: steadyClock.tickFrames});
+  f.send({t: 'c', bytes: batch24([seekCommand(0, 0), command24(1)])});
+  f.send({t: 'i', i: new Uint8Array([99]).buffer, info: {tempoMilli: 120000, requiredCapabilities: 0}, r: 'next'});
+  await until(f.messages, 't', 'next');
+  f.send({t: 'c', bytes: command24(9, 2)});
+  for (let i = 0; i < 1000 && !f.messages.some(m => m.t === 'x' && m.r === 'next'); i++) f.render(128);
+  assert.ok(f.messages.some(m => m.t === 'x' && m.r === 'next' && /transport clock/.test(m.e)));
+  assert.ok(!f.messages.some(m => m.t === 'a'), 'the invalid reactor never became active');
+  assert.equal(f.reactors[1].calls.length, 0, 'no seek was committed to the invalid reactor');
+  const survivor = f.reactors[0].calls[f.reactors[0].calls.length - 1];
+  assert.equal(survivor[0], 9);
+  assert.equal(u64(survivor, 16), 5760n, 'the queued launch was flushed against the survivor at its next line');
+  assert.ok(f.render(128).output.every(v => v === .25), 'the survivor keeps playing');
+  assert.ok(!f.messages.some(m => m.t === 'e'));
+});
+
+test('exports-v1 stopped promotion reports active at tick zero without a seek', async () => {
+  const f = await fixture({b: {...exportBackend, transport: exportTransport}, rate: 48000, tempo: 120000,
+    nextBar: steadyClock.nextBar, tickFrames: steadyClock.tickFrames});
+  assert.equal(f.messages.find(m => m.t === 'r').clock, 'exports-v1');
+  f.render(128); f.render(128);
+  f.send({t: 'i', i: new Uint8Array([75]).buffer, info: {tempoMilli: 120000, requiredCapabilities: 0}, r: 'stopped'});
+  await until(f.messages, 't', 'stopped');
+  assert.deepEqual(f.messages.find(m => m.t === 'a'), {t: 'a', r: 'stopped', tick: 0, epoch: 1, contextFrame: 256});
+  assert.equal(f.reactors[1].calls.length, 0, 'a stopped promotion commits no commands');
+  f.send({t: 'c', bytes: batch24([seekCommand(0, 0), command24(1)])});
+  assert.equal(f.reactors[1].calls[0][0], 3);
+  assert.ok(f.render(128).output.some(v => v > 0), 'the promoted reactor renders');
+});
+
+test('exports-v1 refuses images with missing or invalid clock exports', async () => {
+  const cases = [
+    [{omitClock: 'next'}, /missing export test_next_bar/],
+    [{omitClock: 'frames'}, /missing export test_tick_frames/],
+    [{nextBar: () => 0}, /invalid next bar tick/],
+    [{nextBar: () => 1.5}, /invalid next bar tick/],
+    [{tickFrames: () => Number.NaN}, /invalid tick frames/],
+    [{tickFrames: () => 1.5}, /invalid tick frames/],
+    [{tickFrames: () => -4}, /invalid tick frames/],
+  ];
+  for (const [extra, pattern] of cases) {
+    const f = await fixture({b: {...exportBackend, transport: exportTransport}, rate: 48000, tempo: 120000,
+      nextBar: steadyClock.nextBar, tickFrames: steadyClock.tickFrames, ...extra});
+    assert.ok(f.messages.some(m => m.t === 'e' && pattern.test(m.e)), String(pattern) + ': ' + JSON.stringify(f.messages));
+    assert.equal(f.render(128).alive, false);
+  }
+});
+
+test('exports-v1 stops instead of wedging when tick_frames reports a zero interval', async () => {
+  const f = await fixture({b: {...exportBackend, transport: exportTransport}, rate: 48000, tempo: 120000,
+    nextBar: steadyClock.nextBar, tickFrames: () => 0});
+  f.send({t: 'c', bytes: batch24([seekCommand(0, 0), command24(1)])});
+  const result = f.render(128);
+  assert.equal(result.alive, false);
+  assert.ok(f.messages.some(m => m.t === 'e' && /did not progress/.test(m.e)));
+});
+
+test('nil transport keeps the legacy ready message and sends no active event', async () => {
+  const f = await fixture();
+  const ready = f.messages.find(m => m.t === 'r');
+  assert.ok(ready && !('clock' in ready));
+  f.send({t: 'i', i: new Uint8Array([75]).buffer, info: {tempoMilli: 120000, requiredCapabilities: 0}, r: 'next'});
+  await until(f.messages, 't', 'next');
+  assert.ok(!f.messages.some(m => m.t === 'a'));
 });

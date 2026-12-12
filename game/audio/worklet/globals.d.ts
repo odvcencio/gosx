@@ -10,3 +10,4 @@ declare function registerProcessor(
   processor: { readonly prototype: AudioWorkletProcessor },
 ): void;
 declare const sampleRate: number;
+declare const currentFrame: number;

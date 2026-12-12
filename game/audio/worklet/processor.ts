@@ -5,6 +5,7 @@ interface AudioTransport {
   ticksPerBeat: number; ticksPerBar: number;
   seekBarOffset: number; seekTickOffset: number; boundaryTickOffset: number;
   quantizedOpcodes?: number[];
+  clock?: 'exports-v1'; seekUnit?: number; barMatch?: {offset: number; value: number};
 }
 interface AudioBackend {
   prefix?: string; maxFrames: number; channels: number; commandBytes: number;
@@ -24,10 +25,12 @@ interface ReactorOptions {
 type ReactorFunction = (...args: number[]) => number;
 type ReactorExportName = 'init' | 'render' | 'out_ptr' | 'cmd_ptr' | 'cmd_cap' |
   'cmd_commit' | 'msg_ptr' | 'msg_drain' | 'msg_fault' | 'capabilities' |
-  'project_alloc' | 'pcm_alloc' | 'bank_alloc' | 'bank_install' | 'bank_image_ptr' | 'bank_image_len';
+  'project_alloc' | 'pcm_alloc' | 'bank_alloc' | 'bank_install' | 'bank_image_ptr' | 'bank_image_len' |
+  'next_bar' | 'tick_frames';
 // Required exports are checked in create; bank exports are checked when sharedBank is enabled.
-type ReactorExports = Record<Exclude<ReactorExportName, 'msg_fault' | 'capabilities'>, ReactorFunction> & {
+type ReactorExports = Record<Exclude<ReactorExportName, 'msg_fault' | 'capabilities' | 'next_bar' | 'tick_frames'>, ReactorFunction> & {
   memory: WebAssembly.Memory; msg_fault?: ReactorFunction; capabilities?: ReactorFunction;
+  next_bar?: ReactorFunction; tick_frames?: ReactorFunction;
 };
 interface AudioReactor {
   x: ReactorExports; capabilities: number; tempo: number; capacity: number;
@@ -50,6 +53,9 @@ const SAMPLE_POOL_LIMIT = 192 << 20;
 // this size took 4.5 us at p50 and 14 us at p99; a cold copy in a browser has not been measured.
 const SAMPLE_COPY_STEP = 1 << 18;
 const SAMPLE_ID = /^[0-9a-f]{16}$/;
+// Bar lines a single render slice may catch up past. A clock that keeps
+// reporting a boundary at or behind the playhead stops the node instead.
+const MAX_BAR_CATCH_UP = 32;
 type AudioRequest =
   | { t: 'close' | 'p' }
   | { t: 'b'; bytes: ArrayBuffer }
@@ -99,6 +105,10 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
   declare parked: Uint8Array;
   declare parkedBytes: number;
   declare faultMessage: { t: string; a: number };
+  declare exportsClock: boolean;
+  declare epoch: number;
+  declare pendingRequest: string | undefined;
+  declare activeMessage: { t: string; r: string | undefined; tick: number; epoch: number; contextFrame: number };
   declare quantized: Uint8Array;
   declare required: Uint32Array;
   // These views are prepared before the first command/render callback that uses them.
@@ -112,11 +122,14 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     this.o = o;
     this.b = o.backend;
     this.t = this.b.transport;
+    this.exportsClock = this.t?.clock === 'exports-v1';
     this.active = this.previous = this.pending = this.bankCopy = null;
     this.copies = [];
     this.bank = null;
     this.closed = this.playing = this.stranded = false;
     this.deferredCount = this.engineSample = this.anchorSample = this.anchorTick = 0;
+    this.epoch = 0;
+    this.pendingRequest = undefined;
     this.nextBarTick = this.t?.ticksPerBar || 0;
     this.fadeTotal = Math.max(1, Math.floor(sampleRate / 200));
     this.fadeLeft = 0;
@@ -136,6 +149,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     this.parked = new Uint8Array(this.messageBuffer.byteLength);
     this.parkedBytes = 0;
     this.faultMessage = {t: 'f', a: 0};
+    this.activeMessage = {t: 'a', r: undefined, tick: 0, epoch: 0, contextFrame: 0};
     this.quantized = new Uint8Array(256);
     this.required = new Uint32Array(256);
     for (const rule of this.b.opcodeCapabilities || []) this.required[rule.opcode] = rule.mask;
@@ -164,7 +178,8 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
       this.active = next;
       this.bpm = next.tempo;
       this.playing = !this.t;
-      this.post({t: 'r', r: o.r, mem: next.x.memory.buffer.byteLength, c: this.preciseClock, p: next.capabilities});
+      this.post({t: 'r', r: o.r, mem: next.x.memory.buffer.byteLength, c: this.preciseClock, p: next.capabilities,
+        ...(this.exportsClock ? {clock: 'exports-v1' as const} : {})});
     }, error => this.fail(error));
   }
 
@@ -179,6 +194,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     this.closed = true;
     this.playing = false;
     this.active = this.previous = this.pending = null;
+    this.pendingRequest = undefined;
     if (this.bankCopy) { this.bankCopy.reject(new Error('audio: processor closed')); this.bankCopy = null; }
     for (const copy of this.copies.splice(0)) copy.reject(new Error('audio: processor closed'));
     this.port.onmessage = null;
@@ -186,6 +202,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
   }
 
   async create(image: ArrayBuffer | undefined, info: AudioImageInfo) {
+    this.validateClock();
     const b = this.b;
     if (!info || !Number.isInteger(info.requiredCapabilities) || info.requiredCapabilities < 0 || info.requiredCapabilities > 0xffffffff ||
         (info.requiredCapabilities & ~b.supportedCapabilities) || this.t && !(info.tempoMilli > 0)) {
@@ -199,7 +216,8 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     const prefix = b.prefix || 'gosx_audio_';
     x.memory = exports.memory as WebAssembly.Memory;
     for (const name of ['init', 'render', 'out_ptr', 'cmd_ptr', 'cmd_cap', 'cmd_commit', 'msg_ptr', 'msg_drain', 'msg_fault',
-      'capabilities', 'project_alloc', 'pcm_alloc', 'bank_alloc', 'bank_install', 'bank_image_ptr', 'bank_image_len'] as const) {
+      'capabilities', 'project_alloc', 'pcm_alloc', 'bank_alloc', 'bank_install', 'bank_image_ptr', 'bank_image_len',
+      'next_bar', 'tick_frames'] as const) {
       x[name] = exports[prefix + name] as ReactorFunction;
     }
     for (const name of ['init', 'render', 'out_ptr', 'cmd_ptr', 'cmd_cap', 'cmd_commit', 'msg_ptr', 'msg_drain'] as const) {
@@ -263,6 +281,12 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
       new Uint8Array(x.memory.buffer, ptr, bytes.length).set(bytes);
     }
     if (x.init(sampleRate, b.maxFrames, b.channels) !== 0) throw new Error('audio: reactor initialization failed');
+    if (this.exportsClock) {
+      for (const name of ['next_bar', 'tick_frames'] as const) {
+        if (typeof x[name] !== 'function') throw new Error('audio: missing export ' + prefix + name);
+      }
+      this.framesBetween(x, 0, this.lineAfter(x, 0));
+    }
     if (b.sharedBank && !this.bank) {
       const ptr = x.bank_image_ptr(), length = x.bank_image_len();
       if (!ptr || !length) throw new Error('audio: bank export failed');
@@ -288,6 +312,57 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     target.buffer = buffer;
   }
 
+  frameNow() {
+    return typeof currentFrame === 'number' && Number.isSafeInteger(currentFrame) && currentFrame >= 0 ? currentFrame : 0;
+  }
+
+  validateClock() {
+    if (!this.t) return;
+    const t = this.t;
+    if (t.clock && t.clock !== 'exports-v1') throw new Error('audio: unknown transport clock');
+    if (!this.exportsClock) return;
+    if (!Number.isSafeInteger(t.seekUnit) || t.seekUnit! < 1 || t.seekUnit! > 0xffffffff || t.ticksPerBar !== 0) {
+      throw new Error('audio: invalid transport clock');
+    }
+    const match = t.barMatch;
+    if (match && (!Number.isSafeInteger(match.offset) || match.offset < 0 || match.offset + 4 > this.b.commandBytes ||
+        !Number.isSafeInteger(match.value) || match.value < 0 || match.value > 0xffffffff)) {
+      throw new Error('audio: invalid transport bar match');
+    }
+  }
+
+  lineAfter(x: ReactorExports, tick: number) {
+    if (!this.t) return tick;
+    if (!this.exportsClock) return (Math.floor(tick / this.t.ticksPerBar) + 1) * this.t.ticksPerBar;
+    const next = x.next_bar!(tick);
+    if (!Number.isSafeInteger(next) || next <= tick) throw new Error('audio: invalid next bar tick');
+    return next;
+  }
+
+  framesBetween(x: ReactorExports, from: number, to: number) {
+    const frames = x.tick_frames!(from, to);
+    if (!Number.isSafeInteger(frames) || frames < 0) throw new Error('audio: invalid tick frames');
+    return frames;
+  }
+
+  barRequest(bytes: Uint8Array, at: number, op: number) {
+    if (!this.quantized[op]) return false;
+    if (!this.exportsClock || !this.t?.barMatch) return true;
+    const offset = at + this.t.barMatch.offset;
+    const value = (bytes[offset] | bytes[offset + 1] << 8 | bytes[offset + 2] << 16 | bytes[offset + 3] << 24) >>> 0;
+    return value === this.t.barMatch.value >>> 0;
+  }
+
+  activate(request: string | undefined, tick: number, contextFrame: number) {
+    if (!this.exportsClock) return;
+    this.epoch++;
+    this.activeMessage.r = request;
+    this.activeMessage.tick = tick;
+    this.activeMessage.epoch = this.epoch;
+    this.activeMessage.contextFrame = contextFrame;
+    this.post(this.activeMessage);
+  }
+
   receive(data: AudioRequest) {
     switch (data.t) {
       case 'close': this.shutdown(); break;
@@ -304,16 +379,27 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
       case 'i': {
         if (this.o.pool) return this.reject('audio: a pool node takes no image', data.r);
         if (this.pending === true) return this.reject('audio: image load in progress', data.r);
-        const staged = this.pending;
+        const staged = this.pending, stagedRequest = this.pendingRequest;
         this.pending = true;
+        this.pendingRequest = data.r;
         this.create(data.i, data.info).then(next => {
           if (this.closed) return;
-          if (this.playing && this.t) this.pending = next;
-          else this.promote(next);
-          this.post({t: 't', r: data.r});
+          if (this.playing && this.t) {
+            this.pending = next;
+            this.post({t: 't', r: data.r});
+          } else if (this.promote(next, false)) {
+            this.post({t: 't', r: data.r});
+            this.activate(data.r, 0, this.frameNow());
+          } else {
+            this.pending = staged;
+            this.pendingRequest = stagedRequest;
+            if (!this.pending) this.flush();
+            this.reject('audio: invalid transport clock', data.r);
+          }
         }, error => {
           if (this.closed) return;
           this.pending = staged;
+          this.pendingRequest = stagedRequest;
           if (!this.pending) this.flush();
           this.reject(String(error), data.r);
         });
@@ -370,25 +456,30 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     if (!target || !(bytes instanceof Uint8Array) || !Number.isInteger(length) || length < 0 || length % size ||
         length > target.commands.length || start < 0 || start + length > bytes.byteLength) return this.reject('audio: invalid command batch');
     const count = length / size;
-    let queued = 0;
+    let queued = 0, seekTick: number | null = null;
     for (let i = 0; i < count; i++) {
-      const op = bytes[start + i * size], mask = this.required[op];
+      const at = start + i * size, op = bytes[at], mask = this.required[op];
       if (((target.capabilities & mask) >>> 0) !== mask) return this.reject('audio: unsupported command opcode ' + op);
-      if (this.pending && this.quantized[op]) queued++;
+      if (this.t && target === this.active && op === this.t!.seek) {
+        const u32 = (offset: number) => (bytes[offset] | bytes[offset + 1] << 8 | bytes[offset + 2] << 16 | bytes[offset + 3] << 24) >>> 0;
+        const bar = u32(at + this.t!.seekBarOffset), within = u32(at + this.t!.seekTickOffset);
+        if (this.exportsClock) {
+          if (within >= this.t!.seekUnit!) return this.reject('audio: invalid seek tick');
+          seekTick = bar * this.t!.seekUnit! + within;
+          if (!Number.isSafeInteger(seekTick)) return this.reject('audio: invalid seek tick');
+        } else seekTick = bar * this.t!.ticksPerBar + within;
+      }
+      if (this.pending && this.barRequest(bytes, at, op)) queued++;
     }
     if (this.deferredCount + queued > this.deferred.byteLength / size) return this.reject('audio: command queue full');
-    let seekTick = null, starts = false, stops = false, committed = 0;
+    let starts = false, stops = false, committed = 0;
     for (let i = 0; i < count; i++) {
       const at = start + i * size, op = bytes[at];
       if (this.t && target === this.active) {
-        if (op === this.t!.seek) {
-          const u32 = (offset: number) => (bytes[offset] | bytes[offset + 1] << 8 | bytes[offset + 2] << 16 | bytes[offset + 3] << 24) >>> 0;
-          seekTick = u32(at + this.t!.seekBarOffset) * this.t!.ticksPerBar + u32(at + this.t!.seekTickOffset);
-        }
         starts ||= op === this.t!.play;
         stops ||= op === this.t!.stop;
       }
-      const launch = this.quantized[op], queue = launch && this.pending;
+      const launch = this.barRequest(bytes, at, op), queue = launch && this.pending;
       const destination = queue ? this.deferred : target.commands;
       const to = (queue ? this.deferredCount++ : committed++) * size;
       for (let j = 0; j < size; j++) destination[to + j] = bytes[at + j];
@@ -397,16 +488,23 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     if (committed) target.x.cmd_commit(committed);
     if (target === this.active && this.t) {
       if (seekTick !== null) {
+        const line = this.lineAfter(target.x, seekTick);
         this.anchorSample = this.engineSample;
         this.anchorTick = seekTick;
-        this.nextBarTick = (Math.floor(seekTick / this.t!.ticksPerBar) + 1) * this.t!.ticksPerBar;
+        this.nextBarTick = line;
         if (starts) { this.previous = null; this.fadeLeft = this.fadeTotal; }
       }
       if (starts) { this.playing = true; this.stranded = false; this.post({t: 's', p: true}); }
       if (stops) {
         this.playing = false;
         this.post({t: 's', p: false});
-        if (this.pending && this.pending !== true) this.promote(this.pending);
+        if (this.pending && this.pending !== true && !this.promote(this.pending)) {
+          const request = this.pendingRequest;
+          this.pending = null;
+          this.pendingRequest = undefined;
+          this.flush();
+          this.reject('audio: invalid transport clock', request);
+        }
       }
     }
   }
@@ -415,26 +513,63 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     for (let i = 0; i < this.deferredCount; i++) this.commit(this.active, this.deferred, i * this.b.commandBytes, this.b.commandBytes);
     this.deferredCount = 0;
   }
-  promote(next: AudioReactor) {
+  promote(next: AudioReactor, emitActive = true) {
+    let line = 0;
+    if (this.t) {
+      try {
+        line = this.lineAfter(next.x, 0);
+        if (this.exportsClock) this.framesBetween(next.x, 0, line);
+      } catch { return false; }
+    }
+    const request = this.pendingRequest;
     this.pending = null;
+    this.pendingRequest = undefined;
     this.stranded = false;
     this.previous = this.playing ? this.active : null;
     this.fadeLeft = this.previous ? this.fadeTotal : 0;
     this.active = next;
     this.bpm = next.tempo;
     this.engineSample = this.anchorSample = this.anchorTick = 0;
-    this.nextBarTick = this.t?.ticksPerBar || 0;
+    this.nextBarTick = line;
+    if (emitActive) this.activate(request, 0, this.frameNow());
     this.flush();
+    return true;
   }
   sampleAtTick(tick: number) {
+    if (this.exportsClock) return this.anchorSample + this.framesBetween(this.active!.x, this.anchorTick, tick);
     return this.anchorSample + Math.ceil(Math.max(0, tick - this.anchorTick) * 60000 * sampleRate / (this.bpm * this.t!.ticksPerBeat));
   }
-  swapAtBoundary(tick: number) {
-    if (!this.pending || this.pending === true) { this.nextBarTick += this.t!.ticksPerBar; return; }
-    const next = this.pending;
+  swapAtBoundary(tick: number, contextFrame: number) {
+    if (!this.pending || this.pending === true) {
+      this.nextBarTick = this.lineAfter(this.active!.x, tick);
+      return true;
+    }
+    const next = this.pending, request = this.pendingRequest;
+    let line = 0, barWord = 0, tickWord = 0;
+    try {
+      line = this.lineAfter(next.x, tick);
+      if (this.exportsClock) {
+        this.framesBetween(next.x, tick, line);
+        barWord = Math.floor(tick / this.t!.seekUnit!);
+        tickWord = tick % this.t!.seekUnit!;
+        if (barWord > 0xffffffff || tickWord > 0xffffffff) throw new Error('audio: invalid seek tick');
+      } else {
+        barWord = Math.floor(tick / this.t!.ticksPerBar);
+        tickWord = tick % this.t!.ticksPerBar;
+      }
+    } catch {
+      this.pending = null;
+      this.pendingRequest = undefined;
+      this.nextBarTick = this.lineAfter(this.active!.x, tick);
+      this.flush();
+      this.reject('audio: invalid transport clock', request);
+      return false;
+    }
     this.pending = null;
+    this.pendingRequest = undefined;
     this.refresh(next);
-    this.swapView.setUint32(this.t!.seekBarOffset, tick / this.t!.ticksPerBar, true);
+    this.swapView.setUint32(this.t!.seekBarOffset, barWord, true);
+    this.swapView.setUint32(this.t!.seekTickOffset, tickWord, true);
     next.commands.set(this.swap);
     next.x.cmd_commit(2);
     this.previous = this.active;
@@ -442,8 +577,9 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     this.bpm = next.tempo;
     this.engineSample = this.anchorSample = 0;
     this.anchorTick = tick;
-    this.nextBarTick = tick + this.t!.ticksPerBar;
+    this.nextBarTick = line;
     this.fadeLeft = this.fadeTotal;
+    this.activate(request, tick, contextFrame);
     for (let i = 0; i < this.deferredCount; i++) {
       const at = i * this.b.commandBytes;
       for (let j = 0; j < this.b.commandBytes; j++) next.commands[at + j] = this.deferred[at + j];
@@ -451,6 +587,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     }
     if (this.deferredCount) next.x.cmd_commit(this.deferredCount);
     this.deferredCount = 0;
+    return true;
   }
 
   deliver(from: Uint8Array, length: number) {
@@ -525,10 +662,15 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
         if (channels.length !== this.b.channels) throw new Error('audio: output channel count changed');
         let offset = 0;
         while (offset < channels[0].length) {
-          let boundary = this.t ? this.sampleAtTick(this.nextBarTick) : Infinity;
-          if (this.t && this.engineSample === boundary) {
-            this.swapAtBoundary(this.nextBarTick);
+          let boundary = Infinity;
+          if (this.t) {
             boundary = this.sampleAtTick(this.nextBarTick);
+            for (let caught = 0; this.engineSample >= boundary;) {
+              if (++caught > MAX_BAR_CATCH_UP) throw new Error('audio: transport clock did not progress');
+              if (this.pending && this.pending !== true) this.swapAtBoundary(this.nextBarTick, this.frameNow() + offset);
+              else this.nextBarTick = this.lineAfter(this.active!.x, this.nextBarTick);
+              boundary = this.sampleAtTick(this.nextBarTick);
+            }
           }
           const frames = Math.min(this.b.maxFrames, channels[0].length - offset,
             this.pending && this.t ? Math.max(1, boundary - this.engineSample) : Infinity);
@@ -546,8 +688,6 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
           }
           this.engineSample += frames;
           offset += frames;
-          if (this.t && this.pending && this.engineSample === boundary) this.swapAtBoundary(this.nextBarTick);
-          else if (this.t && !this.pending && this.engineSample >= boundary) this.nextBarTick += this.t!.ticksPerBar;
         }
         if (!(this.callbacks & 7)) {
           if (this.previous) this.drain(this.previous, false);
