@@ -11,14 +11,12 @@ import (
 	"m31labs.dev/gosx/motion"
 )
 
-// mixerSlot bundles a live *motion.Mixer with its reusable per-mixer byte
-// scratch. The Mixer pools its blend accumulators and float writes internally;
-// here we keep only the byte scratch holding the LE float64 encoding for the
-// single js.CopyBytesToJS boundary copy, so the update hot path stays
-// allocation-free after warmup.
+// mixerSlot reuses byte scratch for the single js.CopyBytesToJS boundary copy.
 type mixerSlot struct {
 	mixer       *motion.Mixer
 	byteScratch []byte
+	// Only overflow needs a private copy. Nonempty until a retry succeeds.
+	pending []float64
 }
 
 // mixerTable is the handle table mapping integer handles (>=1) to live mixers.
@@ -147,8 +145,8 @@ func mixerAddClip(args []js.Value) bool {
 	return true
 }
 
-// mixerPlay(mixerHandle, name, fadeIn, loop bool, speed, weight). Unknown
-// handle is a no-op.
+// mixerPlay(mixerHandle, name, fadeIn, loop, speed, weight[, endFadesOnCompletion]).
+// Model selections opt in. Six-argument callers retain independent fades.
 func mixerPlay(args []js.Value) {
 	if len(args) < 6 {
 		return
@@ -157,11 +155,14 @@ func mixerPlay(args []js.Value) {
 	if !ok {
 		return
 	}
-	slot.mixer.Play(args[1].String(), motion.PlayOptions{
-		FadeIn: args[2].Float(),
-		Loop:   args[3].Bool(),
-		Speed:  args[4].Float(),
-		Weight: args[5].Float(),
+	// The adapter has already resolved defaults. Both zeros are meaningful.
+	speed, weight := args[4].Float(), args[5].Float()
+	slot.mixer.PlayWithOptions(args[1].String(), motion.PlaybackOptions{
+		FadeIn:               args[2].Float(),
+		Loop:                 args[3].Bool(),
+		Speed:                &speed,
+		Weight:               &weight,
+		EndFadesOnCompletion: len(args) > 6 && args[6].Type() == js.TypeBoolean && args[6].Bool(),
 	})
 }
 
@@ -182,8 +183,13 @@ func mixerStop(args []js.Value) {
 // Advances and blends the mixer by dt, encoding the blended packed writes as
 // little-endian float64 into the JS Uint8Array out. Returns the FULL float
 // count produced (grow-and-retick contract): when the count exceeds out's
-// capacity only the floats that fit are written and the caller must grow out and
-// re-update. Returns 0 on an unknown handle or missing args (no panic).
+// capacity only the floats that fit are written, but the complete evaluated
+// packet is retained per mixer and re-delivered by the next call — at
+// whatever dt the retry passes, since playback already advanced for that
+// packet — until it has been copied out in full. A retry therefore neither
+// loses terminal poses (completing clips are already retired by then) nor
+// advances surviving clips twice. Returns 0 on an unknown handle or
+// missing args (no panic).
 func mixerUpdate(args []js.Value) int {
 	if len(args) < 4 {
 		return 0
@@ -199,13 +205,20 @@ func mixerUpdate(args []js.Value) int {
 		return 0
 	}
 
-	mixerWriteBuf.Reset()
-	slot.mixer.Update(dt, motion.Policy{ReducedMotion: reduced}, mixerWriteBuf)
-	writes := mixerWriteBuf.Writes()
-	n := len(writes)
-
 	// Capacity in float64s the JS buffer can hold.
 	capFloats := out.Get("length").Int() / 8
+
+	writes := slot.pending
+	if len(writes) == 0 {
+		slot.mixer.Update(dt, motion.Policy{ReducedMotion: reduced}, mixerWriteBuf)
+		writes = mixerWriteBuf.Writes()
+		if len(writes) > capFloats {
+			// A different mixer can reuse mixerWriteBuf before the retry.
+			slot.pending = append(slot.pending[:0], writes...)
+		}
+	}
+	n := len(writes)
+
 	copied := n
 	if copied > capFloats {
 		copied = capFloats
@@ -224,6 +237,12 @@ func mixerUpdate(args []js.Value) int {
 	}
 	if need > 0 {
 		js.CopyBytesToJS(out, slot.byteScratch[:need])
+	}
+
+	// Release the packet only once it has been copied in full; otherwise
+	// the next call re-delivers it without advancing playback again.
+	if copied == n {
+		slot.pending = slot.pending[:0]
 	}
 
 	// Return the FULL count so JS knows whether to grow and re-update.

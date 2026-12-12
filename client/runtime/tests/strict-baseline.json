@@ -41,7 +41,7 @@
   "../js/19a-scene-animation.test.mts": 11,
   "../js/19a-scene-ktx2-renderer-upload.test.mts": 139,
   "../js/19a-scene-ktx2.test.mts": 126,
-  "../js/19b-scene-gltf-morph.test.mts": 63,
+  "../js/19b-scene-gltf-morph.test.mts": 61,
   "../js/26-runtime-blocks.test.mts": 50,
   "../js/26-runtime-dom.test.mts": 99,
   "../js/26-runtime-stream.test.mts": 42,

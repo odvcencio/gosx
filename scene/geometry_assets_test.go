@@ -129,3 +129,19 @@ func TestCachedSmallMeshStaysInline(t *testing.T) {
 		t.Fatal("small retained mesh externalized", u)
 	}
 }
+
+func TestCheckedGeometryDelivery(t *testing.T) {
+	g := BufferGeometry{Immutable: true, Revision: 1, Positions: make([]float64, 9000)}
+	p := Props{Graph: NewGraph(Mesh{ID: "static", Geometry: g, Material: StandardMaterial{}}), GeometryAssets: NewGeometryAssets("/gosx/geometry", 1<<20)}
+	checked, err := p.CheckedSpreadProps()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(checked["scene"].(json.RawMessage))
+	if !strings.Contains(got, "verticesURL") || strings.Contains(got, "positions") {
+		t.Fatal("checked spread inlined external geometry")
+	}
+	if want := string(p.GoSXSpreadProps()["scene"].(json.RawMessage)); got != want {
+		t.Fatal("checked and fast geometry delivery differ")
+	}
+}

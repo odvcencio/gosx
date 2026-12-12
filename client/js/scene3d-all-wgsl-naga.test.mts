@@ -563,7 +563,7 @@ function collectGovernedWebGPUBackendShaders(collected) {
 function collectBatch1ShaderVariants(collected, backend) {
   const { ctx, windowObj, device } = backend;
   const load = (file) => vm.runInContext(transpileTS(fs.readFileSync(path.join(scene3DDir, file), "utf8"), file), ctx);
-  for (const file of ["asset-ext.ts", "terrain-wgsl.ts", "gi-wgpu.ts", "taau-wgpu.ts"]) load(file);
+  for (const file of ["asset-ext.ts", "terrain-wgsl.ts", "gi-wgpu.ts", "temporal-camera.ts", "taau-wgpu.ts"]) load(file);
 
   const pbr = ctx.WGSL_PBR_FRAGMENT;
   assert.ok(pbr, "the full PBR source loaded");

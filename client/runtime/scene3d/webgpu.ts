@@ -152,8 +152,8 @@
 
   function wgpuDeferredCanvasView(guard: any, context: any): any {
     guard.canvasContext = context;
-    if (guard.framePipelinesReady) return context.getCurrentTexture().createView();
-    return guard.canvasView || (guard.canvasView = {});
+    guard.canvasTexture = guard.framePipelinesReady ? context.getCurrentTexture() : null;
+    return guard.canvasTexture?.createView() ?? (guard.canvasView ??= {});
   }
 
   function wgpuReplayFrameCommands(encoder: any, guard: any, commands: any[], view: any) {
@@ -2108,8 +2108,9 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     var postPrecisionMode = sceneWebGPUPostPrecisionMode(device);
     var postUsesF16 = postPrecisionMode === "f16";
     var disposed = false;
-    var sceneTex = null, sceneTexView = null;
-    var postColors: any[] = [], postColorWidth = 0, postColorHeight = 0;
+    var sceneTex: any = null, sceneTexView: any = null;
+    const texUsage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+    const postColors = wgpuCreatePostColors(createPostColor);
     var pingPongA: any = null, pingPongAView: any = null;
     var pingPongB: any = null, pingPongBView: any = null;
     var pingPongWidth = 0, pingPongHeight = 0;
@@ -2325,23 +2326,15 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       return postParamBuffers[name];
     }
 
-    function releasePostColors() {
-      for (const color of postColors) color.texture.destroy();
-      postColors = []; postColorWidth = postColorHeight = 0;
+    function createPostColor(width: number, height: number) {
+      const texture = device.createTexture({ label: "gosx-post-color", size: [width, height, 1], format: targetFormat,
+        usage: texUsage });
+      return { texture, view: texture.createView() };
     }
 
     function nextColorTarget(source: any, width: number, height: number) {
-      if (width === currentWidth && height === currentHeight && source !== sceneTexView) return sceneTexView;
-      if (width !== postColorWidth || height !== postColorHeight) {
-        releasePostColors(); postColorWidth = width; postColorHeight = height;
-      }
-      const slot = source === postColors[0]?.view ? 1 : 0;
-      if (!postColors[slot]) {
-        const texture = device.createTexture({ label: "gosx-post-color", size: [width, height, 1], format: targetFormat,
-          usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
-        postColors[slot] = { texture, view: texture.createView() };
-      }
-      return postColors[slot].view;
+      const nativeSize = width === currentWidth && height === currentHeight;
+      return postColors.next(source, width, height, nativeSize ? sceneTexView : null);
     }
 
     function ensureFBOs(width, height) {
@@ -2349,7 +2342,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       // Destroy old.
       mipBloom.dispose(); atmospherePost.dispose();
       if (sceneTex) sceneTex.destroy();
-      releasePostColors();
+      postColors.release();
       if (depthTex) depthTex.destroy();
 
       // Guard allocation with an out-of-memory error scope: createTexture()
@@ -2366,13 +2359,12 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
         try { device.pushErrorScope("out-of-memory"); } catch (_err) { scopedAlloc = false; }
       }
 
-      var texUsage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
       sceneTex = device.createTexture({ size: [width, height, 1], format: targetFormat, usage: texUsage });
       sceneTexView = sceneTex.createView();
       depthTex = device.createTexture({
         size: [width, height, 1],
         format: "depth24plus",
-        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+        usage: texUsage,
       });
       depthTexView = depthTex.createView();
 
@@ -2402,9 +2394,9 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     // tears them down when the target resolution changes.
     function ensureBloomPingPong(w, h) {
       if (w === pingPongWidth && h === pingPongHeight && pingPongA) return;
-      if (pingPongA) pingPongA.destroy();
-      if (pingPongB) pingPongB.destroy();
-      var texUsage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+      releaseBloomPingPong();
+
+      // These are fallback attachments. The graph pools its own bloom pair.
       pingPongA = device.createTexture({ size: [w, h, 1], format: targetFormat, usage: texUsage });
       pingPongAView = pingPongA.createView();
       pingPongB = device.createTexture({ size: [w, h, 1], format: targetFormat, usage: texUsage });
@@ -2497,9 +2489,17 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       }
     }
     function preparePostGraph(effects: any, scaledW: number, scaledH: number, canvasW: number, canvasH: number, atmosphereContext: any, currentTexView: any, finalView: any) {
-      var rgActive = postRG.ensure(effects, scaledW, scaledH, canvasW, canvasH, Boolean(atmosphereContext.inlineTiming), device.__gosxPipelineGuard.disabled.has("directOutput"));
-      if (rgActive) { postRG.setExternals(currentTexView, finalView); if (currentTexView !== postColors[0]?.view && currentTexView !== postColors[1]?.view) releasePostColors(); releaseBloomPingPong(); }
-      return rgActive;
+      try {
+        if (!postRG.ensure(effects, scaledW, scaledH, canvasW, canvasH, Boolean(atmosphereContext.inlineTiming), device.__gosxPipelineGuard.disabled.has("directOutput"))) return false;
+        const input = postColors.graphInput(currentTexView);
+        const texture = currentTexView === sceneTexView ? sceneTex : input ?? atmosphereContext.reconstructedTexture;
+        postRG.setExternals(currentTexView, finalView, texture, atmosphereContext.canvasTexture);
+        releaseBloomPingPong();
+        return true;
+      } catch (error) {
+        onAllocationError?.(String(error));
+        throw error;
+      }
     }
 
     return {
@@ -2679,7 +2679,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
         return stats;
       },
 
-      trimTargets: function() { releasePostColors(); releaseBloomPingPong(); mipBloom.dispose(); postRG.dispose(); for (const r of [sceneTex, depthTex]) r?.destroy?.(); sceneTex = sceneTexView = depthTex = depthTexView = null; currentWidth = currentHeight = 0; },
+      trimTargets: function() { postColors.release(); releaseBloomPingPong(); mipBloom.dispose(); postRG.dispose(); for (const r of [sceneTex, depthTex]) r?.destroy?.(); sceneTex = sceneTexView = depthTex = depthTexView = null; currentWidth = currentHeight = 0; },
       dispose: function() {
         wgpuDepthFxDispose(depthFx); disposed = true; this.trimTargets();
         for (const r of [atmospherePost, gtaoPost, ssrPost, wboitPass, volumetricsPost]) r?.dispose?.();
@@ -4406,7 +4406,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   function wgpuCompositeFrameTransparency(post: any, encoder: any, colorView: any, f: any) {
     if (!f.wboitAccumulated) return colorView;
     var effect = f.postEffects.find(e => e.kind === "wboit" && e.enabled !== false);
-    var output = post.wboitPass.ensureCompositeView(f.scaledW, f.scaledH, f.targetFormat);
+    var output = post.nextColorTarget?.(colorView, f.scaledW, f.scaledH) ?? post.wboitPass.ensureCompositeView(f.scaledW, f.scaledH, f.targetFormat);
     return post.wboitPass.resolve(encoder, colorView, output, effect, f.scaledW, f.scaledH, f.targetFormat) ? output : colorView;
   }
   function encodeWebGPUPostAndFrameEnd(s: any, encoder: any, usePostProcessing: any, f: any) {
@@ -4430,7 +4430,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         if (expT.outputColorView) rec = expT.outputColorView;
       }
       var inlineTiming = Boolean(s.timingState?.gpuTiming && !s.timingState.gpuFrameTimerUnusable), sr = s.skyResources?.renderer;
-      var postStats = pp.apply(encoder, chain, f.scaledW, f.scaledH, f.width, f.height, screenView, b.camera, { lights: b.lights, environment: b.environment, camera: f.cam, proj: s.uniformState.scratchProjMatrix, viewMatrix: f.viewMatrix, viewProj: f.viewProj, depthView: rdv, depthResolved: dr, samples: f.samples, meta: f.meta, normalRoughnessView: f.normalRoughnessView, sceneColorView: hdrColor, shadowView: f.shadowView, shadowSampler: f.shadowSampler, shadowMatrix: f.shadowMatrix, skyTransmittanceLUT: sr?.transmittanceView?.(), skyViewLUT: sr?.skyViewLUT?.(), reconstructedColor: rec, motion: { velocityView: ta.velocityView() }, inlineTiming, computeBudgetScale: typeof b.computeBudgetScale === "number" ? b.computeBudgetScale : 1 });
+      var postStats = pp.apply(encoder, chain, f.scaledW, f.scaledH, f.width, f.height, screenView, b.camera, { lights: b.lights, environment: b.environment, camera: f.cam, proj: s.uniformState.scratchProjMatrix, viewMatrix: f.viewMatrix, viewProj: f.viewProj, depthView: rdv, depthResolved: dr, samples: f.samples, meta: f.meta, normalRoughnessView: f.normalRoughnessView, sceneColorView: hdrColor, shadowView: f.shadowView, shadowSampler: f.shadowSampler, shadowMatrix: f.shadowMatrix, skyTransmittanceLUT: sr?.transmittanceView?.(), skyViewLUT: sr?.skyViewLUT?.(), reconstructedColor: rec, reconstructedTexture: rec && ta.reconstructedTexture?.(), canvasTexture: s.pipelineGuard?.canvasTexture, motion: { velocityView: ta.velocityView() }, inlineTiming, computeBudgetScale: typeof b.computeBudgetScale === "number" ? b.computeBudgetScale : 1 });
       if (postStats && Array.isArray(postStats.postExecutedPasses)) {
         if (Array.isArray(s.telemetryState?.executedPasses)) Array.prototype.push.apply(s.telemetryState.executedPasses, postStats.postExecutedPasses);
         delete postStats.postExecutedPasses;
@@ -5661,17 +5661,17 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   function webGPUMaterialSignature(material: any): string {
     var counters = window.__gosx_scene3d_counters;
     var mat = material || {}, last = material && typeof material === "object" ? webGPUSignatureReads.get(material) : undefined;
-    var values = new Array(materialCacheFields.length), same = Boolean(last);
-    for (var i = 0; i < values.length; i++) {
+    var values = last ? null : new Array(materialCacheFields.length), same = Boolean(last);
+    for (var i = 0; i < materialCacheFields.length; i++) {
       var value = mat[materialCacheFields[i]];
       if (value !== null && typeof value === "object") value = JSON.stringify(value);
-      values[i] = value;
-      if (same && !Object.is(value, last.values[i])) same = false;
+      if (same && !Object.is(value, last.values[i])) { same = false; values = last.values.slice(0, i); }
+      if (values) values[i] = value;
     }
     if (same) return last.signature;
     if (counters) counters.materialSignatures = (counters.materialSignatures || 0) + 1;
     var signature = JSON.stringify(materialCacheFields.map(key => mat[key]));
-    if (material && typeof material === "object") webGPUSignatureReads.set(material, { values: values, signature: signature });
+    if (material && typeof material === "object") webGPUSignatureReads.set(material, { values: values || [], signature: signature });
     return signature;
   }
   function webGPUPrepareMaterialFrame(materialFrame: any, device: any, bundle: any, epoch: number, createBuffer: any, buffers: Set<any>) {
@@ -5679,24 +5679,16 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var objects = Array.isArray(bundle.meshObjects) ? bundle.meshObjects : [];
     var alignment = Math.max(16, sceneNumber(device.limits && device.limits.minUniformBufferOffsetAlignment, 256));
     materialFrame.stride = Math.ceil(SCENE_WEBGPU_CUTAWAY_SLOT_BYTES / alignment) * alignment;
-    var required = 1 + objects.filter(webGPUCutawayHasSlot).length;
-    var resized = !materialFrame.buffer || required > materialFrame.capacity;
-    if (resized) {
-      var capacity = Math.max(1, materialFrame.capacity);
-      while (capacity < required) capacity *= 2;
-      if (materialFrame.buffer) {
-        buffers.delete(materialFrame.buffer);
-        destroyRendererGPUResource(materialFrame.buffer);
-      }
-      materialFrame.capacity = capacity;
-      materialFrame.buffer = createBuffer(GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-        capacity * materialFrame.stride);
-      materialFrame.data = new Float32Array(capacity * materialFrame.stride / 4);
-      materialFrame.words = new Uint32Array(materialFrame.data.buffer);
-      for (var mi = 0; mi < 16; mi++) materialFrame.data[mi] = mi % 5 === 0 ? 1 : 0;
-      device.queue.writeBuffer(materialFrame.buffer, 0, materialFrame.data.subarray(0, 16));
-    }
-    var slotIndex = 0, dirtySlots = materialFrame.dirtySlots || (materialFrame.dirtySlots = []), dirtyBytes = materialFrame.dirtyBytes || (materialFrame.dirtyBytes = []), dirtyCount = 0;
+    var materials = Array.isArray(bundle.materials) ? bundle.materials : [];
+    var scan = webGPUMaterialFrameObjectScan(objects, materials);
+    var resized = webGPUMaterialFrameEnsureBuffer(materialFrame, device, createBuffer, buffers, scan.required);
+    var slotIndex = 0;
+    var cutState = materialFrame.cutState && materialFrame.cutState.length >= materialFrame.capacity
+      ? materialFrame.cutState
+      : (materialFrame.cutState = new Uint8Array(materialFrame.capacity));
+    var dirtySlots = materialFrame.dirtySlots || (materialFrame.dirtySlots = []);
+    var dirtyBytes = materialFrame.dirtyBytes || (materialFrame.dirtyBytes = []);
+    var dirtyCount = 0;
     for (var i = 0; i < objects.length; i++) {
       var object = objects[i];
       if (!webGPUCutawayHasSlot(object)) continue;
@@ -5704,28 +5696,88 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       var offset = ++slotIndex * materialFrame.stride;
       var slotKey = webGPUCutawayKey(object, matrix);
       if (slotKey) materialFrame.offsets.set(slotKey, offset);
-      var changed = resized;
-      for (var column = 0; column < 16; column++) {
-        var index = offset / 4 + column, before = materialFrame.words[index];
-        materialFrame.data[index] = matrix
-          ? webGPUFiniteOr(matrix[column], column % 5 === 0 ? 1 : 0) : (column % 5 === 0 ? 1 : 0);
-        // Compare stored float32 bits, including the rounding of wire numbers.
-        if (materialFrame.words[index] !== before) changed = true;
-      }
-      var cutChanged = webGPUCutawayWrite(materialFrame, offset, object.cut);
+      var changed = webGPUMaterialFrameWriteMatrix(materialFrame, matrix, offset, resized);
+      var cutChanged = webGPUMaterialFrameWriteCutaway(materialFrame, object, offset, slotIndex, cutState);
       if (changed || cutChanged) { dirtySlots[dirtyCount] = slotIndex; dirtyBytes[dirtyCount++] = cutChanged || resized ? SCENE_WEBGPU_CUTAWAY_SLOT_BYTES : 64; }
     }
     wgpuWriteDirtyRuns(device, materialFrame.buffer, materialFrame.data, materialFrame.stride, dirtySlots, dirtyBytes, dirtyCount);
-    var materials = Array.isArray(bundle.materials) ? bundle.materials : [];
+    webGPUMaterialFrameRefreshSignatures(materialFrame, materials, scan.missingMaterial, epoch);
+  }
+  function webGPUMaterialFrameObjectScan(objects: any, materials: any): any {
+    var required = 1, missingMaterial = false;
+    for (var oi = 0; oi < objects.length; oi++) {
+      if (webGPUCutawayHasSlot(objects[oi])) required++;
+      if (objects[oi] && !materials[objects[oi].materialIndex]) missingMaterial = true;
+    }
+    return { required: required, missingMaterial: missingMaterial };
+  }
+  function webGPUMaterialFrameEnsureBuffer(materialFrame: any, device: any, createBuffer: any, buffers: Set<any>, required: number): boolean {
+    var resized = !materialFrame.buffer || required > materialFrame.capacity;
+    if (!resized) return false;
+    var capacity = Math.max(1, materialFrame.capacity);
+    while (capacity < required) capacity *= 2;
+    if (materialFrame.buffer) {
+      buffers.delete(materialFrame.buffer);
+      destroyRendererGPUResource(materialFrame.buffer);
+    }
+    materialFrame.capacity = capacity;
+    materialFrame.buffer = createBuffer(GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      capacity * materialFrame.stride);
+    materialFrame.data = new Float32Array(capacity * materialFrame.stride / 4);
+    materialFrame.words = new Uint32Array(materialFrame.data.buffer);
+    materialFrame.cutState = new Uint8Array(capacity);
+    for (var mi = 0; mi < 16; mi++) materialFrame.data[mi] = mi % 5 === 0 ? 1 : 0;
+    device.queue.writeBuffer(materialFrame.buffer, 0, materialFrame.data.subarray(0, 16));
+    return true;
+  }
+  function webGPUMaterialFrameWriteMatrix(materialFrame: any, matrix: any, offset: number, resized: boolean): boolean {
+    var changed = resized;
+    // Object.is distinguishes -0 from 0; re-reading catches in-place
+    // edits to a retained Float32Array matrix.
+    var column = 0;
+    if (!resized && matrix instanceof Float32Array) {
+      for (; column < 16; column++) {
+        var value = matrix[column];
+        if (!Number.isFinite(value) || !Object.is(value, materialFrame.data[offset / 4 + column])) break;
+      }
+    }
+    for (; column < 16; column++) {
+      var index = offset / 4 + column, before = materialFrame.words[index];
+      materialFrame.data[index] = matrix
+        ? webGPUFiniteOr(matrix[column], column % 5 === 0 ? 1 : 0) : (column % 5 === 0 ? 1 : 0);
+      // Compare stored float32 bits, including the rounding of wire numbers.
+      if (materialFrame.words[index] !== before) changed = true;
+    }
+    return changed;
+  }
+  function webGPUMaterialFrameWriteCutaway(materialFrame: any, object: any, offset: number, slotIndex: number, cutState: any): boolean {
+    var cutChanged = false;
+    // Physical slots are reused between objects, so a previously cut slot
+    // must be cleared when its new object is uncut. An uncut slot with no
+    // previous cut is already zero in the buffer and needs no cutaway write;
+    // a changed matrix still uploads via `changed` below.
+    if (object.cut || cutState[slotIndex]) {
+      cutChanged = webGPUCutawayWrite(materialFrame, offset, object.cut);
+      cutState[slotIndex] = object.cut ? 1 : 0;
+    }
+    return cutChanged;
+  }
+  function webGPUMaterialFrameRefreshSignatures(materialFrame: any, materials: any, missingMaterial: boolean, epoch: number) {
     var signatures = materialFrame.signatures;
     signatures.length = materials.length;
-    if (objects.some(object => object && !materials[object.materialIndex])) signatures.length++;
-    materialFrame.groups = [];
+    if (missingMaterial) signatures.length++;
+    var groups = materialFrame.groups || (materialFrame.groups = []);
+    var groupKeys = materialFrame.groupKeys || (materialFrame.groupKeys = []);
+    groups.length = signatures.length; groupKeys.length = signatures.length;
     for (var index = 0; index < signatures.length; index++) {
+      var previous = signatures[index];
       var signature = signatures[index] = webGPUMaterialSignature(materials[index]);
+      var group = groups[index] || (groups[index] = []); group.length = 0;
+      var keys = previous === signature ? groupKeys[index] : null;
+      if (!keys) { keys = groupKeys[index] = [signature + ":0", signature + ":1", signature + ":2", signature + ":3"]; }
       // Full and lean layouts each retain a lit and an unlit material binding.
       for (var slot = 0; slot < 4; slot++) {
-        var record = materialFrame.resources.get(signature + ":" + slot);
+        var record = materialFrame.resources.get(keys[slot]);
         if (record) record.seenEpoch = epoch;
       }
     }
@@ -5740,7 +5792,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   function webGPUFrameMaterialGroup(materialFrame: any, index: number, material: any, receiveShadow: boolean, lean: boolean, createGroup: any): any {
     var slot = (receiveShadow ? 1 : 0) + (lean ? 2 : 0), groups = materialFrame.groups[index] || (materialFrame.groups[index] = []);
     if (groups[slot]) return groups[slot];
-    var key = (materialFrame.signatures[index] || webGPUMaterialSignature(material)) + ":" + slot, record = materialFrame.resources.get(key);
+    var cachedKeys = materialFrame.groupKeys && materialFrame.groupKeys[index];
+    var key = cachedKeys ? cachedKeys[slot] : (materialFrame.signatures[index] || webGPUMaterialSignature(material)) + ":" + slot, record = materialFrame.resources.get(key);
     if (!record) { record = { owner: {}, bg: null, textureRevision: -1, modelBuffer: null, seenEpoch: materialFrame.epoch }; materialFrame.resources.set(key, record); }
     record.seenEpoch = materialFrame.epoch;
     if (!record.bg || record.textureRevision !== materialFrame.textureRevision || record.modelBuffer !== materialFrame.buffer) {

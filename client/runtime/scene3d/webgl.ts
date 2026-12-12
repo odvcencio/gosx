@@ -4082,27 +4082,46 @@
       return api.PIPELINE_MISSING;
     }
 
-	    // Bind a target FBO, set viewport, activate a program, and bind the
-	    // input texture to unit 0 as u_texture. Callers set effect-specific
-	    // uniforms afterwards, then call drawSceneFullscreenQuad.
-	    function clearPostTextureBindings() {
-	      for (var unit = 0; unit < 4; unit++) {
-	        gl.activeTexture(gl.TEXTURE0 + unit);
-	        gl.bindTexture(gl.TEXTURE_2D, null);
-	      }
-	    }
+    // Clear all five temporal texture units before rebinding a previous output.
+    function clearPostTextureBindings() {
+      for (var unit = 0; unit < 5; unit++) {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+      }
+    }
 
-	    function beginPostPass(prog, inputTex, targetFBO, w, h) {
-	      if (targetFBO && "fbo" in targetFBO) targetFBO = targetFBO.fbo;
-	      if (targetFBO) clearPostTextureBindings();
-	      gl.bindFramebuffer(gl.FRAMEBUFFER, targetFBO || null);
-	      // Bind wrapper FBO, raw WebGLFramebuffer, or default framebuffer.
-          gl.drawBuffers(targetFBO ? [gl.COLOR_ATTACHMENT0] : [gl.BACK]);
-	      gl.viewport(0, 0, w, h);
-	      gl.useProgram(prog.program);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, inputTex);
-      gl.uniform1i(sceneWaterUniformLocation(gl, prog.program, "u_texture"), 0);
+    function bindPostTexture(prog: any, unit: number, name: string, texture: any) {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.uniform1i(location(prog, name), unit);
+    }
+
+    function finishPostPass(targetFBO: any) {
+      drawSceneFullscreenQuad(gl, quad.vao);
+      return targetFBO ? targetFBO.colorTex : null;
+    }
+
+    function location(prog: any, name: string) {
+      return sceneWaterUniformLocation(gl, prog.program, name);
+    }
+
+    function scalar(prog: any, name: string, value: number) {
+      gl.uniform1f(location(prog, name), value);
+    }
+
+    function beginPostPass(
+      prog, inputTex, targetFBO, w, h, depth?: any,
+      colorSampler = "u_texture",
+      depthSampler = "u_depthTexture",
+    ) {
+      if (targetFBO && "fbo" in targetFBO) targetFBO = targetFBO.fbo;
+      if (targetFBO) clearPostTextureBindings();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, targetFBO || null);
+      gl.drawBuffers(targetFBO ? [gl.COLOR_ATTACHMENT0] : [gl.BACK]);
+      gl.viewport(0, 0, w, h);
+      gl.useProgram(prog.program);
+      bindPostTexture(prog, 0, colorSampler, inputTex);
+      if (depth) bindPostTexture(prog, 1, depthSampler, depth);
     }
 
     // Run a complete fullscreen pass and return the resulting color texture
@@ -4110,8 +4129,7 @@
     function postPass(prog, inputTex, targetFBO, w, h) {
       if (!scenePBRPassReady(gl, prog)) return inputTex;
       beginPostPass(prog, inputTex, targetFBO, w, h);
-      drawSceneFullscreenQuad(gl, quad.vao);
-      return targetFBO ? targetFBO.colorTex : null;
+      return finishPostPass(targetFBO);
     }
 
     function withScenePostScissor(w, h, bounds, draw) {
@@ -4145,27 +4163,21 @@
       if (customPostFailed[cacheKey]) return inputTex;
       if (!(cacheKey in customPostPrograms)) {
         var prog = createSceneCustomPostProgram(gl, vertSrc, fragSrc);
-        if (!prog) { customPostCompileFailed(cacheKey); customPostPrograms[cacheKey] = null; return inputTex; }
+        if (!prog) {
+          customPostCompileFailed(cacheKey);
+          customPostPrograms[cacheKey] = null;
+          return inputTex;
+        }
         customPostPrograms[cacheKey] = prog;
       }
       var p = customPostPrograms[cacheKey];
       if (!scenePBRCustomPostPassReady(gl, p, cacheKey, customPostCompileFailed)) return inputTex;
 
-      gl.bindFramebuffer(gl.FRAMEBUFFER, targetFBO ? targetFBO.fbo : null);
-      gl.viewport(0, 0, w, h);
-      gl.useProgram(p.program);
-
-      // Bind sceneColor to unit 0.
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, inputTex);
-      gl.uniform1i(sceneWaterUniformLocation(gl, p.program, "_sceneColor"), 0);
-
-      // Bind sceneDepth to unit 1 (if available).
-      if (depthTex) {
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, depthTex);
-        gl.uniform1i(sceneWaterUniformLocation(gl, p.program, "_sceneDepth"), 1);
-      }
+      // A custom shader can read the same scene inputs as the built-in
+      // depth passes, but declares its own sampler names.
+      beginPostPass(
+        p, inputTex, targetFBO, w, h, depthTex,
+        "_sceneColor", "_sceneDepth");
 
       // Upload uniforms by name from shaderLayout. Every declared field is
       // resolved through the SAME resolver the mesh path and the WebGPU post
@@ -4183,7 +4195,7 @@
       for (var fi = 0; fi < fields.length; fi++) {
         var field = fields[fi];
         if (!field || typeof field.name !== "string") continue;
-        var loc = sceneWaterUniformLocation(gl, p.program, field.name);
+        var loc = location(p, field.name);
         if (!loc) continue;
         var val = typeof resolveSelenaUniform === "function"
           ? resolveSelenaUniform(material, layout, field, null)
@@ -4203,12 +4215,11 @@
       var prog = getProgram("toneMapping", SCENE_POST_TONEMAPPING_SOURCE);
       if (!prog) return inputTex;
       beginPostPass(prog, inputTex, targetFBO, w, h);
-      gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_exposure"), sceneNumber(effect.exposure, 1.0));
-      gl.uniform1i(sceneWaterUniformLocation(gl, prog.program, "u_toneMapMode"), scenePostToneMapMode(effect.mode));
-      gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_toneContrast"), sceneNumber(effect.contrast, 1.0));
-      gl.uniform4fv(sceneWaterUniformLocation(gl, prog.program, "u_background"), effect.background || [0, 0, 0, -1]);
-      drawSceneFullscreenQuad(gl, quad.vao);
-      return targetFBO ? targetFBO.colorTex : null;
+      scalar(prog, "u_exposure", sceneNumber(effect.exposure, 1.0));
+      gl.uniform1i(location(prog, "u_toneMapMode"), scenePostToneMapMode(effect.mode));
+      gl.uniform1f(location(prog, "u_toneContrast"), sceneNumber(effect.contrast, 1.0));
+      gl.uniform4fv(location(prog, "u_background"), effect.background || [0, 0, 0, -1]);
+      return finishPostPass(targetFBO);
     }
 
     // Apply bloom: bright pass, horizontal blur, vertical blur, composite.
@@ -4246,23 +4257,23 @@
       var intensity = sceneNumber(effect.intensity, 0.5);
 
       beginPostPass(brightProg, bloomSource, pingPong.a.fbo, halfW, halfH);
-      gl.uniform1f(sceneWaterUniformLocation(gl, brightProg.program, "u_threshold"), threshold);
+      scalar(brightProg, "u_threshold", threshold);
       drawSceneFullscreenQuad(gl, quad.vao);
-      beginPostPass(blurProg, pingPong.a.colorTex, pingPong.b.fbo, halfW, halfH);
-      gl.uniform2f(sceneWaterUniformLocation(gl, blurProg.program, "u_direction"), 1.0, 0.0);
-      gl.uniform1f(sceneWaterUniformLocation(gl, blurProg.program, "u_radius"), radius);
-      drawSceneFullscreenQuad(gl, quad.vao);
-      beginPostPass(blurProg, pingPong.b.colorTex, pingPong.a.fbo, halfW, halfH);
-      gl.uniform2f(sceneWaterUniformLocation(gl, blurProg.program, "u_direction"), 0.0, 1.0);
-      gl.uniform1f(sceneWaterUniformLocation(gl, blurProg.program, "u_radius"), radius);
-      drawSceneFullscreenQuad(gl, quad.vao);
+
+      // The vertical blur restores the result to A for compositing.
+      for (let axis = 0; axis < 2; ++axis) {
+        const from = axis ? pingPong.b : pingPong.a;
+        const to = axis ? pingPong.a : pingPong.b;
+        beginPostPass(blurProg, from.colorTex, to.fbo, halfW, halfH);
+        gl.uniform2f(location(blurProg, "u_direction"), 1 - axis, axis);
+        scalar(blurProg, "u_radius", radius);
+        drawSceneFullscreenQuad(gl, quad.vao);
+      }
+
       beginPostPass(compositeProg, inputTex, targetFBO, passW, passH);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, pingPong.a.colorTex);
-      gl.uniform1i(sceneWaterUniformLocation(gl, compositeProg.program, "u_bloomTexture"), 1);
-      gl.uniform1f(sceneWaterUniformLocation(gl, compositeProg.program, "u_intensity"), intensity);
-      drawSceneFullscreenQuad(gl, quad.vao);
-      return targetFBO ? targetFBO.colorTex : null;
+      bindPostTexture(compositeProg, 1, "u_bloomTexture", pingPong.a.colorTex);
+      scalar(compositeProg, "u_intensity", intensity);
+      return finishPostPass(targetFBO);
     }
 
     // Apply vignette darkening.
@@ -4270,9 +4281,8 @@
       var prog = getProgram("vignette", SCENE_POST_VIGNETTE_SOURCE);
       if (!prog) return inputTex;
       beginPostPass(prog, inputTex, targetFBO, w, h);
-      gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_intensity"), sceneNumber(effect.intensity, 1.0));
-      drawSceneFullscreenQuad(gl, quad.vao);
-      return targetFBO ? targetFBO.colorTex : null;
+      scalar(prog, "u_intensity", sceneNumber(effect.intensity, 1.0));
+      return finishPostPass(targetFBO);
     }
 
     // Apply color grading.
@@ -4280,11 +4290,10 @@
       var prog = getProgram("colorGrade", SCENE_POST_COLORGRADE_SOURCE);
       if (!prog) return inputTex;
       beginPostPass(prog, inputTex, targetFBO, w, h);
-      gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_exposure"), sceneNumber(effect.exposure, 1.0));
-      gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_contrast"), sceneNumber(effect.contrast, 1.0));
-      gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_saturation"), sceneNumber(effect.saturation, 1.0));
-      drawSceneFullscreenQuad(gl, quad.vao);
-      return targetFBO ? targetFBO.colorTex : null;
+      scalar(prog, "u_exposure", sceneNumber(effect.exposure, 1.0));
+      scalar(prog, "u_contrast", sceneNumber(effect.contrast, 1.0));
+      scalar(prog, "u_saturation", sceneNumber(effect.saturation, 1.0));
+      return finishPostPass(targetFBO);
     }
 
     // Apply FXAA edge anti-aliasing. Chain-end pass — no ping-pong FBOs, no
@@ -4293,56 +4302,47 @@
       var prog = getProgram("fxaa", SCENE_POST_FXAA_SOURCE);
       if (!prog) return inputTex;
       beginPostPass(prog, inputTex, targetFBO, w, h);
-      drawSceneFullscreenQuad(gl, quad.vao);
-      return targetFBO ? targetFBO.colorTex : null;
+      return finishPostPass(targetFBO);
     }
 
     function applySSAO(inputTex: WebGLTexture | null, effect, targetFBO, w, h, projection: Float32Array) {
       if (!sceneFBO || !sceneFBO.depthTex) return inputTex;
       var prog = getProgram("ssao", SCENE_POST_SSAO_SOURCE);
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO, w, h);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, sceneFBO.depthTex);
-      gl.uniform1i(sceneWaterUniformLocation(gl, prog.program, "u_depthTexture"), 1);
-      gl.uniformMatrix4fv(sceneWaterUniformLocation(gl, prog.program, "u_projection"), false, projection);
-      gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_bias"), Math.max(0, sceneNumber(effect.bias, 0.01)));
-      gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_radius"), sceneNumber(effect.radius, 4.0));
-      gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_intensity"), sceneNumber(effect.intensity, 0.55));
-      drawSceneFullscreenQuad(gl, quad.vao);
-      return targetFBO ? targetFBO.colorTex : null;
+      beginPostPass(prog, inputTex, targetFBO, w, h, sceneFBO.depthTex);
+
+      gl.uniformMatrix4fv(location(prog, "u_projection"), false, projection);
+      scalar(prog, "u_bias", Math.max(0, sceneNumber(effect.bias, 0.01)));
+      scalar(prog, "u_radius", sceneNumber(effect.radius, 4.0));
+      scalar(prog, "u_intensity", sceneNumber(effect.intensity, 0.55));
+      return finishPostPass(targetFBO);
     }
 
     function applyContactShadows(inputTex: any, effect: any, targetFBO: any, w: number, h: number, frame: any) {
       if (!sceneFBO || !sceneFBO.depthTex || !frame) return inputTex;
       var prog = getProgram("contactShadows", SCENE_POST_CONTACT_SHADOWS_SOURCE);
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO, w, h);
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, sceneFBO.depthTex);
-      gl.uniform1i(sceneWaterUniformLocation(gl, prog.program, "u_depthTexture"), 1);
-      gl.uniformMatrix4fv(sceneWaterUniformLocation(gl, prog.program, "u_projection"), false, frame.projection);
+      beginPostPass(prog, inputTex, targetFBO, w, h, sceneFBO.depthTex);
+
+      gl.uniformMatrix4fv(location(prog, "u_projection"), false, frame.projection);
       var light = sceneContactShadowLight(effect, frame.lights, frame.view);
-      gl.uniform3f(sceneWaterUniformLocation(gl, prog.program, "u_lightDirection"), light[0], light[1], light[2]);
-      gl.uniform4fv(sceneWaterUniformLocation(gl, prog.program, "u_contactParams"), sceneContactShadowParams(effect));
-      drawSceneFullscreenQuad(gl, quad.vao);
-      return targetFBO ? targetFBO.colorTex : null;
+      gl.uniform3f(location(prog, "u_lightDirection"), light[0], light[1], light[2]);
+      gl.uniform4fv(location(prog, "u_contactParams"), sceneContactShadowParams(effect));
+      return finishPostPass(targetFBO);
     }
 
     function applyDOF(inputTex, effect, targetFBO, w, h, camera) {
       if (!sceneFBO || !sceneFBO.depthTex) return inputTex;
       var prog = getProgram("dof", sceneWebGLPostfxDOFSource());
       if (!prog) return inputTex;
-      beginPostPass(prog, inputTex, targetFBO, w, h);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, sceneFBO.depthTex);
-      gl.uniform1i(sceneWaterUniformLocation(gl, prog.program, "u_depthTexture"), 1);
-      gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_focusDistance"), sceneNumber(effect.focusDistance, 8.0));
-      gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_aperture"), sceneNumber(effect.aperture, 0.04));
-      gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_maxBlur"), sceneNumber(effect.maxBlur, 8.0));
-      gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_near"), Math.max(0.0001, sceneNumber(camera && camera.near, 0.05)));
-      gl.uniform1f(sceneWaterUniformLocation(gl, prog.program, "u_far"), Math.max(0.1, sceneNumber(camera && camera.far, 128)));
-      drawSceneFullscreenQuad(gl, quad.vao);
-      return targetFBO ? targetFBO.colorTex : null;
+      beginPostPass(prog, inputTex, targetFBO, w, h, sceneFBO.depthTex);
+
+      scalar(prog, "u_focusDistance", sceneNumber(effect.focusDistance, 8.0));
+      scalar(prog, "u_aperture", sceneNumber(effect.aperture, 0.04));
+      scalar(prog, "u_maxBlur", sceneNumber(effect.maxBlur, 8.0));
+      scalar(prog, "u_near", Math.max(0.0001, sceneNumber(camera && camera.near, 0.05)));
+      scalar(prog, "u_far", Math.max(0.1, sceneNumber(camera && camera.far, 128)));
+      return finishPostPass(targetFBO);
     }
 
     // Simple blit — copy a texture to the screen without any processing.
@@ -4352,7 +4352,7 @@
       if (!blitProg) {
         blitProg = createScenePostProgram(gl, SCENE_POST_BLIT_SOURCE);
       }
-      if (!scenePBRPassReady(gl, blitProg)) return;
+      // postPass checks program readiness before binding the framebuffer.
       postPass(blitProg, inputTex, null, w, h);
     }
 
@@ -4405,7 +4405,7 @@
       releaseSpecular: function() { if (sceneFBO) sceneWebGLSpecularTarget(gl, sceneFBO, false); },
       prepareTemporal: function(effects: any[], projection: Float32Array, view: Float32Array, canJitter: boolean, lights: any) {
         if (!canJitter) { if (temporal) temporal.reset(); temporalEnabled = false; return false; }
-        if (!temporal) temporal = sceneWebGLPostfxTemporal(gl, quad);
+        if (!temporal) temporal = sceneWebGLPostfxTemporal(gl, { vao: quad.vao, getProgram, beginPostPass, bindPostTexture, clearPostTextureBindings });
         temporalEnabled = temporal.prepare(effects, { width: currentWidth, height: currentHeight }, projection, view, canJitter, lights);
         gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFBO.fbo);
         return temporalEnabled;
@@ -4418,7 +4418,7 @@
           hdrIntermediate: hdrSupported,
           intermediateFormat: sceneFBO ? sceneFBO.colorFormat : "unallocated",
           degraded: Boolean(sceneFBO && !hdrSupported),
-          degradationReason: sceneFBO && !hdrSupported ? "missing-ext-color-buffer-float" : "",
+          degradationReason: sceneFBO && !hdrSupported ? "missing-ext-color-buffer-float" : "", taaHistoryValid: temporal?.valid() ?? false, taaResets: temporal?.resetCount() ?? 0, taaResetReason: temporal?.resetReason() ?? "",
         };
       },
 
@@ -4463,14 +4463,14 @@
 
           var targetFBO = null;
           if (!isLast) {
-            targetFBO = (currentTexture === sceneFBO.colorTex) ? auxFBO : sceneFBO;
-            if (sceneWebGLPostReadsDepth(effect.kind)) {
-              if (currentTexture === auxFBO.colorTex && (!scratchFBO || scratchFBO.width !== scaledW || scratchFBO.height !== scaledH)) {
-                if (scratchFBO) disposeScenePostFBO(gl, scratchFBO);
-                scratchFBO = createScenePostFBO(gl, scaledW, scaledH);
-              }
-              targetFBO = currentTexture === auxFBO.colorTex ? scratchFBO : auxFBO;
+            var readsDepth = sceneWebGLPostReadsDepth(effect.kind);
+            if (readsDepth && auxFBO && currentTexture === auxFBO.colorTex && (!scratchFBO || scratchFBO.width !== scaledW || scratchFBO.height !== scaledH)) {
+              if (scratchFBO) disposeScenePostFBO(gl, scratchFBO);
+              scratchFBO = createScenePostFBO(gl, scaledW, scaledH);
             }
+            // History textures are protected destinations (see the selector):
+            // they hold last frame's resolve, never ordinary ping-pong targets.
+            targetFBO = sceneWebGLPostSelectTarget(currentTexture, sceneFBO, auxFBO, scratchFBO, readsDepth, temporal?.protectedTextures());
           }
 
           // Intermediate passes run at scaled dims; the final pass targets

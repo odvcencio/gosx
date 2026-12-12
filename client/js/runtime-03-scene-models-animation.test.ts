@@ -781,7 +781,7 @@ test("bootstrap replays Scene3D GLB model animations when live sequence changes"
     ["play", "bend", { loop: true, speed: 1, weight: 1, fadeIn: 0 }],
     ["stop", "bend", { fadeOut: 0 }],
     ["play", "bend", { loop: true, speed: 1, weight: 1, fadeIn: 0 }],
-    ["stop", "bend", { fadeOut: 0.06 }],
+    ["stop", "bend", { fadeOut: 0 }],
     ["play", "bend", { loop: true, speed: 1.75, weight: 0.65, fadeIn: 0.08 }],
   ]);
   assert.equal(env.consoleLogs.error.length, 0);
@@ -866,7 +866,7 @@ test("scene3d.live feeds the same Live path as a hub event without a document ev
     ["play", "bend", { loop: true, speed: 1, weight: 1, fadeIn: 0 }],
     ["stop", "bend", { fadeOut: 0 }],
     ["play", "bend", { loop: true, speed: 1, weight: 1, fadeIn: 0 }],
-    ["stop", "bend", { fadeOut: 0.06 }],
+    ["stop", "bend", { fadeOut: 0 }],
     ["play", "bend", { loop: true, speed: 1.75, weight: 0.65, fadeIn: 0.08 }],
   ]);
   assert.equal(env.consoleLogs.error.length, 0);

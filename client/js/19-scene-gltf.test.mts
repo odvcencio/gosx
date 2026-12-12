@@ -1988,25 +1988,26 @@ test("failed extraction revokes embedded-image blob URLs it created, on every at
     nodes: [{ mesh: 0 }],
     meshes: [{ primitives: [{
       mode: 4, material: 0,
-      attributes: { POSITION: 5 },
+      attributes: { POSITION: 0 },
     }] }],
-    materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
-    textures: [{ source: 0 }],
-    images: [{ bufferView: 0, mimeType: "image/png" }],
-    accessors: [],
-    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 8 }],
-    buffers: [{ byteLength: 8 }],
+    // Fail after resolving base color. Invalid geometry fails before any URL exists.
+    materials: [{ normalTexture: { index: 1 }, pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
+    textures: [{ source: 0 }, { source: 1 }],
+    images: [{ bufferView: 0, mimeType: "image/png" }, { bufferView: 5 }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3" }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }],
+    buffers: [{ byteLength: 36 }],
   });
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = plain(call(context, `
       (() => {
         try {
-          gltfExtractScene(${docFor()}, new ArrayBuffer(8));
+          gltfExtractScene(${docFor()}, new ArrayBuffer(36));
           return { error: "" };
         } catch (e) { return { error: String(e && e.message || e) }; }
       })()
     `));
-    assert.match(result.error, /accessor 5 is unavailable/);
+    assert.match(result.error, /unavailable bufferView 5/);
   }
   assert.equal(created.length, 2, "each attempt allocates one image URL");
   assert.deepEqual(revoked, created, "every allocated URL is revoked before the next attempt");

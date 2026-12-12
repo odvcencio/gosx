@@ -308,6 +308,7 @@ test("4. AMD RCAS Sharpen & Opt-In WBOIT (McGuire-Bavoil)", () => {
     sceneMat4Multiply() { return new Float32Array(16); },
   });
   vm.runInContext(transpile("client/runtime/scene3d/webgpu-postfx.ts"), ctx);
+  vm.runInContext(transpile("client/runtime/scene3d/temporal-camera.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/taa-wgpu.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/wboit-wgpu.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/webgl-postfx.ts"), ctx);

@@ -78,6 +78,18 @@ type fileRenderEnv struct {
 	// localComponentProps' single-spread branch.
 	strictSpreadSource any
 
+	// Validation belongs to this component's props, never a sibling.
+	spreadFrame *componentSpreadFrame
+	// spreadCache, when set, memoizes checked spread evaluation per
+	// spread attribute for ONE engine component render (S3D-01 R8):
+	// identity, config and capability lookups all read spreads through
+	// attrValue, and each read used to re-run the provider's
+	// CheckedSpreadProps (compile + marshal). engineComponentConfig
+	// installs a fresh cache on its env copy, so loop iterations that
+	// re-render the same node with different bindings never see a stale
+	// entry.
+	spreadCache *spreadAttrCache
+
 	// propsFrame records which component category owns the "props" binding
 	// currently in scope (gosx#240). strictSpreadSource alone no longer
 	// answers that: a typed legacy frame now carries a raw source too, and
@@ -442,6 +454,13 @@ func evalIdent(name string, env fileRenderEnv) any {
 		return nil
 	}
 	if value, ok := env.lookupValue(name); ok {
+		switch binding := value.(type) {
+		case *componentSpreadError:
+			binding.renderer.renderError(binding.cause)
+			return nil
+		case *scenePropsBinding:
+			return binding.props
+		}
 		return value
 	}
 	if env.funcs != nil {

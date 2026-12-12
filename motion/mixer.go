@@ -2,13 +2,25 @@ package motion
 
 import "math"
 
-// PlayOptions configures a Play call. Zero values mean: no fade-in, no loop.
-// Speed and Weight default to 1.0 when left at their zero value (see Play).
+// PlayOptions configures Play. A zero Speed or Weight defaults to 1.
+// Use PlaybackOptions with PlayWithOptions to pass explicit zeros.
 type PlayOptions struct {
 	FadeIn float64 // seconds to ramp weight 0→Weight; <=0 starts at full weight
 	Loop   bool    // wrap time at duration when true; clamp+remove otherwise
 	Speed  float64 // time scale; 0 → treated as 1.0
 	Weight float64 // target weight; 0 → treated as 1.0
+}
+
+// PlaybackOptions configures PlayWithOptions. Nil Speed and Weight each
+// default to 1. The mixer reads both values at the time of the call.
+type PlaybackOptions struct {
+	FadeIn float64  // fade-in duration in seconds
+	Loop   bool     // wrap at the end of the clip
+	Speed  *float64 // zero freezes clip time while fades continue
+	Weight *float64 // zero silences the clip while playback continues
+	// EndFadesOnCompletion removes outgoing fades before sampling this
+	// clip's terminal pose. It has no effect if this clip is itself stopped.
+	EndFadesOnCompletion bool
 }
 
 // StopOptions configures a Stop call.
@@ -23,21 +35,21 @@ type clipDef struct {
 }
 
 // activeEntry is one playing clip with its mutable playback state.
-// Mirrors the JS mixer's active-entry fields {clip, time, weight, targetWeight,
-// fadeIn, fadeOut, fadeTime, speed, loop, stopping}.
+// Fade progress is independent of the target, even while the clip is muted.
 type activeEntry struct {
-	name         string
-	clip         *clipDef
-	time         float64
-	weight       float64
-	targetWeight float64
-	fadeFrom     float64
-	speed        float64
-	loop         bool
-	fadeIn       float64
-	fadeOut      float64
-	fadeTime     float64
-	stopping     bool
+	name                 string
+	clip                 *clipDef
+	time                 float64
+	fadeFraction         float64
+	targetWeight         float64
+	fadeFrom             float64
+	speed                float64
+	loop                 bool
+	fadeIn               float64
+	fadeOut              float64
+	fadeTime             float64
+	stopping             bool
+	endFadesOnCompletion bool
 }
 
 // blendAccum is the per-key running accumulator used by the incremental
@@ -92,52 +104,58 @@ func (m *Mixer) findActive(name string) *activeEntry {
 	return nil
 }
 
-// Play starts (or re-tunes) a clip. FadeIn>0 ramps its weight from 0→Weight over
-// FadeIn seconds; otherwise the clip starts at full Weight. Speed and Weight
-// default to 1.0 when zero. Mirrors the JS play().
+// Play starts or retunes a clip. Zero speed and weight each default to 1.
+// Retuning preserves clip time and fade progress, including an ongoing
+// fade-out. To restart, call Stop with zero FadeOut before playing again.
 func (m *Mixer) Play(name string, opts PlayOptions) {
+	if opts.Speed == 0 {
+		opts.Speed = 1
+	}
+	if opts.Weight == 0 {
+		opts.Weight = 1
+	}
+	m.play(name, opts, false)
+}
+
+// PlayWithOptions behaves like Play but distinguishes explicit zero speed
+// and weight from omitted values.
+func (m *Mixer) PlayWithOptions(name string, opts PlaybackOptions) {
+	resolved := PlayOptions{FadeIn: opts.FadeIn, Loop: opts.Loop, Speed: 1, Weight: 1}
+	if opts.Speed != nil {
+		resolved.Speed = *opts.Speed
+	}
+	if opts.Weight != nil {
+		resolved.Weight = *opts.Weight
+	}
+	m.play(name, resolved, opts.EndFadesOnCompletion)
+}
+
+func (m *Mixer) play(name string, opts PlayOptions, endFadesOnCompletion bool) {
 	clip, ok := m.clips[name]
 	if !ok {
-		return // unknown clip: no-op (JS warns)
+		return
 	}
-
-	speed := opts.Speed
-	if speed == 0 {
-		speed = 1.0
-	}
-	weight := opts.Weight
-	if weight == 0 {
-		weight = 1.0
-	}
-	fadeIn := opts.FadeIn
-
-	// Already playing: update mutable options and return (JS findActive branch).
 	if e := m.findActive(name); e != nil {
-		e.speed = speed
+		e.speed = opts.Speed
 		e.loop = opts.Loop
-		e.targetWeight = weight
-		if !e.stopping {
-			e.weight = weight
-		}
+		e.targetWeight = opts.Weight
+		e.endFadesOnCompletion = endFadesOnCompletion
 		return
 	}
 
-	startWeight := weight
-	if fadeIn > 0 {
-		startWeight = 0
+	fraction := 1.0
+	if opts.FadeIn > 0 {
+		fraction = 0
 	}
 	m.active = append(m.active, &activeEntry{
-		name:         name,
-		clip:         clip,
-		time:         0,
-		weight:       startWeight,
-		targetWeight: weight,
-		speed:        speed,
-		loop:         opts.Loop,
-		fadeIn:       fadeIn,
-		fadeOut:      0,
-		fadeTime:     0,
-		stopping:     false,
+		name:                 name,
+		clip:                 clip,
+		fadeFraction:         fraction,
+		targetWeight:         opts.Weight,
+		speed:                opts.Speed,
+		loop:                 opts.Loop,
+		fadeIn:               opts.FadeIn,
+		endFadesOnCompletion: endFadesOnCompletion,
 	})
 }
 
@@ -151,7 +169,7 @@ func (m *Mixer) Stop(name string, opts StopOptions) {
 	if opts.FadeOut > 0 {
 		e.stopping = true
 		e.fadeOut = opts.FadeOut
-		e.fadeFrom = e.weight
+		e.fadeFrom = e.fadeFraction
 		e.fadeTime = 0
 	} else {
 		m.remove(name)
@@ -179,6 +197,14 @@ func (m *Mixer) IsPlaying(name string) bool {
 // writes one blended packed write per key into out. Mirrors the JS update() +
 // sceneAnimBlendValue.
 //
+// Playback endpoints mirror the JS mixer exactly: a looping clip wraps its
+// time modulo the duration (landing exactly on the duration starts the next
+// loop at t=0); a non-looping clip that reaches or overshoots its duration is
+// clamped to the terminal key, evaluated on that completing update, and only
+// then removed. A clip stopped mid-fade-in fades out from its actual current
+// weight, not its target weight. Re-playing a clip after it completed (or was
+// stopped) starts a fresh entry at t=0.
+//
 // Reduced motion is honored by forwarding policy to Eval, which collapses each
 // track to its rest/final state.
 //
@@ -190,7 +216,9 @@ func (m *Mixer) IsPlaying(name string) bool {
 func (m *Mixer) Update(dt float64, policy Policy, out *WriteBuf) {
 	out.Reset()
 
-	// 1. Advance time and handle fading for every active entry (JS step 1).
+	// A model's selected clip can end before its outgoing fades. Resolve
+	// this before blending, even when both clips reach their ends together.
+	endFades := false
 	for _, e := range m.active {
 		e.time += float64(dt * e.speed)
 
@@ -199,35 +227,38 @@ func (m *Mixer) Update(dt float64, policy Policy, out *WriteBuf) {
 			e.time = math.Mod(e.time, e.clip.duration)
 		}
 		// Non-looping: clamp to the terminal key so it is evaluated below.
-		if !e.loop && e.clip.duration > 0 && e.time > e.clip.duration {
+		if !e.loop && e.clip.duration > 0 && e.time >= e.clip.duration {
 			e.time = e.clip.duration
+			if e.endFadesOnCompletion && !e.stopping {
+				endFades = true
+			}
 		}
 
-		// Fade-in: ramp weight 0→targetWeight over fadeIn seconds.
+		// Fade in from zero to full influence.
 		if e.fadeIn > 0 && !e.stopping && e.fadeTime < e.fadeIn {
 			e.fadeTime += dt
 			r := e.fadeTime / e.fadeIn
 			if r > 1.0 {
 				r = 1.0
 			}
-			e.weight = float64(r * e.targetWeight)
+			e.fadeFraction = r
 		}
 
-		// Fade-out (stopping): ramp weight →0 over fadeOut seconds.
+		// Fade out from the fraction reached when Stop was called.
 		if e.stopping && e.fadeOut > 0 {
 			e.fadeTime += dt
 			r := 1.0 - e.fadeTime/e.fadeOut
 			if r < 0 {
 				r = 0
 			}
-			e.weight = float64(r * e.fadeFrom)
+			e.fadeFraction = float64(r * e.fadeFrom)
 		}
 	}
 
 	// 2. Remove finished entries (JS step 2). Iterate backwards for safe removal.
 	for i := len(m.active) - 1; i >= 0; i-- {
 		e := m.active[i]
-		if e.stopping && (e.fadeOut <= 0 || e.fadeTime >= e.fadeOut) {
+		if e.stopping && (endFades || e.fadeTime >= e.fadeOut) {
 			m.active = append(m.active[:i], m.active[i+1:]...)
 			continue
 		}
@@ -237,12 +268,13 @@ func (m *Mixer) Update(dt float64, policy Policy, out *WriteBuf) {
 	m.clearResults()
 
 	for _, e := range m.active {
-		if e.weight <= 0 {
+		weight := float64(e.fadeFraction * e.targetWeight)
+		if weight <= 0 {
 			continue
 		}
 		m.scratch.Reset()
 		Eval(e.clip.tl, e.time, policy, m.scratch)
-		m.blendInto(e.weight)
+		m.blendInto(weight)
 	}
 
 	// Remove naturally completing non-looping clips after evaluating their

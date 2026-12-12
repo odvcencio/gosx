@@ -1286,7 +1286,10 @@ type EnvironmentIR struct {
 
 // SceneIR lowers typed scene props into a typed intermediate representation.
 func (p Props) SceneIR() SceneIR {
-	ir := p.Graph.SceneIR()
+	return p.completeSceneIR(p.Graph.SceneIR(), nil)
+}
+
+func (p Props) completeSceneIR(ir SceneIR, composition *Composition) SceneIR {
 	ir.Environment = p.Environment.sceneIR()
 	applyPropsLazyConfigs(&ir.Environment, p)
 	ir.PostEffects = p.PostFX.sceneIR()
@@ -1340,27 +1343,89 @@ func (p Props) SceneIR() SceneIR {
 	// Compute the honesty-gate verdict now that the wire records are assembled
 	// AND the author-side gates (RequireWebGL / RequiredCapabilities) are in
 	// scope. The verdict ships on the SceneIR so the JS runtime can obey it.
-	ir.BackendCaps = ptrTo(capability.Verdict(collectFeatures(ir), requiredBackends(p), capability.DefaultPolicy()))
+	features := collectFeatures(ir)
+	required := requiredBackends(p)
+	excluded := customShaderUnservedBackends(ir, defaultShaderResolver)
+	if composition != nil {
+		composition.base = ir
+		composition.features, composition.required, composition.excluded = features, required, excluded
+	}
+	ir.BackendCaps = sceneBackendCaps(features, required, excluded)
+	return ir
+}
 
-	// Post-filter: remove backends that no custom-shader material can serve.
-	// This is a post-filter (not fed into Verdict) because custom-shader
-	// exclusion is per-material, not a flat feature-matrix entry.
-	for _, b := range customShaderUnservedBackends(ir, defaultShaderResolver) {
-		caps := ir.BackendCaps
-		newCapable := caps.Capable[:0:len(caps.Capable)]
-		for _, c := range caps.Capable {
-			if c != b {
-				newCapable = append(newCapable, c)
+// BackendCaps recomputes the verdict with features added by composable
+// children. The serialized verdict alone cannot recover the author's hard
+// gates or the features supported on all previously eligible backends.
+func (c *Composition) BackendCaps(additional []capability.Feature) *capability.BackendCaps {
+	seen := make(map[capability.Feature]bool, len(c.features)+len(additional))
+	for _, feature := range c.features {
+		seen[feature] = true
+	}
+	for _, feature := range additional {
+		seen[feature] = true
+	}
+	return sceneBackendCaps(orderedSceneFeatures(seen), c.required, c.excluded)
+}
+
+// MergedBackendCaps evaluates additional records with the compiled graph.
+// Pass the effective environment after applying child overrides. With a nil
+// receiver, records describes the complete scene supplied by a raw override.
+func (c *Composition) MergedBackendCaps(records SceneIR) *capability.BackendCaps {
+	var required []capability.Backend
+	if c != nil {
+		required = c.required
+		// Keep typed geometry in memory only once. The two aggregate tests
+		// (light count and data-texture-only scenes) span both sets of nodes.
+		base := c.base
+		records.Objects = joinSceneRecords(base.Objects, records.Objects)
+		records.Models = joinSceneRecords(base.Models, records.Models)
+		records.Points = joinSceneRecords(base.Points, records.Points)
+		records.Sprites = joinSceneRecords(base.Sprites, records.Sprites)
+		records.InstancedMeshes = joinSceneRecords(base.InstancedMeshes, records.InstancedMeshes)
+		records.InstancedGLBMeshes = joinSceneRecords(base.InstancedGLBMeshes, records.InstancedGLBMeshes)
+		records.Lights = joinSceneRecords(base.Lights, records.Lights)
+		records.ComputeParticles = joinSceneRecords(base.ComputeParticles, records.ComputeParticles)
+		records.WaterSystems = joinSceneRecords(base.WaterSystems, records.WaterSystems)
+		records.PostEffects = joinSceneRecords(base.PostEffects, records.PostEffects)
+	} else if caps := records.BackendCaps; caps != nil {
+		// A raw verdict has no separate gate field. A backend omitted
+		// without an exclusion reason was outside the candidate set.
+		candidates := slices.Clone(caps.Capable)
+		for _, reason := range caps.Reasons {
+			if reason.Excludes != "" && !slices.Contains(candidates, reason.Excludes) {
+				candidates = append(candidates, reason.Excludes)
 			}
 		}
-		caps.Capable = newCapable
+		for _, backend := range capability.Verdict(nil, nil, capability.DefaultPolicy()).Capable {
+			if slices.Contains(candidates, backend) {
+				required = append(required, backend)
+			}
+		}
+	}
+	return sceneBackendCaps(collectFeatures(records), required, customShaderUnservedBackends(records, defaultShaderResolver))
+}
+
+func joinSceneRecords[T any](base, extra []T) []T {
+	if len(extra) == 0 {
+		return base
+	}
+	if len(base) == 0 {
+		return extra
+	}
+	return slices.Concat(base, extra)
+}
+
+func sceneBackendCaps(features []capability.Feature, required, excluded []capability.Backend) *capability.BackendCaps {
+	caps := capability.Verdict(features, required, capability.DefaultPolicy())
+	// Custom-shader exclusions are per material, outside the feature matrix.
+	for _, b := range excluded {
+		caps.Capable = slices.DeleteFunc(caps.Capable, func(candidate capability.Backend) bool { return candidate == b })
 		caps.Reasons = append(caps.Reasons, capability.CapReason{
-			Feature:  capability.FeatureCustomShader,
-			Excludes: b,
+			Feature: capability.FeatureCustomShader, Excludes: b,
 		})
 	}
-
-	return ir
+	return &caps
 }
 
 // defaultShaderResolver is the package-level ShaderResolver used by
@@ -1442,10 +1507,6 @@ func bindsSceneDataTexture(uniforms map[string]any) bool {
 	}
 	return false
 }
-
-// ptrTo returns the address of v. Used to store capability.Verdict's value
-// result as the *capability.BackendCaps the wire format carries.
-func ptrTo[T any](v T) *T { return &v }
 
 // requiredBackends maps a Props' author-declared hard gates onto the backend
 // set the verdict must restrict itself to. An empty result means no hard gate
@@ -1541,12 +1602,19 @@ func (g Graph) SceneIR() SceneIR {
 	// countGraphNodes walks the same tree with no allocation. A wrong
 	// count only costs speed: append still grows, and spare capacity is
 	// still spare.
-	counts := countGraphNodes(g.Nodes)
+	return g.lowerScene(countGraphNodes(g.Nodes), nil)
+}
+
+func (g Graph) lowerScene(counts graphNodeCounts, validation *graphValidation) SceneIR {
+	if len(g.Nodes) == 0 {
+		return SceneIR{}
+	}
 	lowerer := &graphLowerer{
-		anchors:   make(map[string]worldTransform, counts.total),
-		objects:   make([]ObjectIR, 0, counts.objectLike),
-		lights:    make([]LightIR, 0, counts.lights),
-		rootNodes: g.Nodes,
+		validation: validation,
+		anchors:    make(map[string]worldTransform, counts.total),
+		objects:    make([]ObjectIR, 0, counts.objectLike),
+		lights:     make([]LightIR, 0, counts.lights),
+		rootNodes:  g.Nodes,
 	}
 	for _, node := range g.Nodes {
 		lowerer.lowerNode(node, identityTransform())
@@ -1568,6 +1636,12 @@ func (g Graph) SceneIR() SceneIR {
 		Lights:             lowerer.lights,
 		SpinTracks:         lowerer.spinTracks,
 		MaterialTracks:     lowerer.materialTracks,
+	}
+	if validation != nil {
+		validation.err = validation.finish(lowerer.anchors)
+		if validation.err != nil {
+			return SceneIR{}
+		}
 	}
 	populateSceneTextureDescriptors(&ir)
 
@@ -1640,7 +1714,7 @@ func countNode(node Node, counts *graphNodeCounts, depth int) {
 	if node == nil || depth > countNodeDepthLimit {
 		return
 	}
-	counts.total++
+	counts.add(node)
 	switch current := node.(type) {
 	case Group:
 		countNodeSlice(current.Children, counts, depth+1)
@@ -1649,11 +1723,9 @@ func countNode(node Node, counts *graphNodeCounts, depth int) {
 			countNodeSlice(current.Children, counts, depth+1)
 		}
 	case Mesh:
-		counts.objectLike++
 		countNodeSlice(current.Children, counts, depth+1)
 	case *Mesh:
 		if current != nil {
-			counts.objectLike++
 			countNodeSlice(current.Children, counts, depth+1)
 		}
 	case LODGroup:
@@ -1666,7 +1738,14 @@ func countNode(node Node, counts *graphNodeCounts, depth int) {
 				countNode(level.Node, counts, depth+1)
 			}
 		}
-	case Decal, *Decal:
+	}
+}
+
+// add is shared by the allocation-only walk and Compile's validating walk.
+func (counts *graphNodeCounts) add(node Node) {
+	counts.total++
+	switch node.(type) {
+	case Mesh, *Mesh, Decal, *Decal:
 		counts.objectLike++
 	case AmbientLight, *AmbientLight,
 		DirectionalLight, *DirectionalLight,
@@ -4075,6 +4154,10 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 		seen[capability.FeatureMipStreaming] = true
 	}
 
+	return orderedSceneFeatures(seen)
+}
+
+func orderedSceneFeatures(seen map[capability.Feature]bool) []capability.Feature {
 	features := make([]capability.Feature, 0, len(seen))
 	for _, f := range collectFeatureOrder {
 		if seen[f] {

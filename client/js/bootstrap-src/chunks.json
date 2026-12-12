@@ -644,6 +644,7 @@
       "sourceMap": "debug-only",
       "sources": [
         "bootstrap-src/26o-feature-scene3d-postfx-webgpu-prefix.ts",
+        "../runtime/scene3d/temporal-camera.ts",
         "../runtime/scene3d/taa-wgpu.ts",
         "../runtime/scene3d/dof-wgpu.ts",
         "../runtime/scene3d/exposure-wgpu.ts",
@@ -659,6 +660,7 @@
       "name": "bootstrap-feature-scene3d-postfx-webgl.js",
       "sources": [
         "bootstrap-src/26o-feature-scene3d-postfx-webgl-prefix.ts",
+        "../runtime/scene3d/temporal-camera.ts",
         "../runtime/scene3d/taa-motion-gl.ts",
         "../runtime/scene3d/taa-gl.ts",
         "../runtime/scene3d/dof-gl.ts",
@@ -702,6 +704,7 @@
     {
       "name": "bootstrap-feature-scene3d-taau.js",
       "sources": [
+        "../runtime/scene3d/temporal-camera.ts",
         "../runtime/scene3d/taau-wgpu.ts"
       ]
     },

@@ -168,6 +168,12 @@ func TestWaterPageKeepsDiagnosticKnobsPerRequest(t *testing.T) {
 		if code != http.StatusOK {
 			t.Fatalf("%s answered %d", target, code)
 		}
+		if target == "/demos/water" {
+			caps := regexp.MustCompile(`"backendCaps":\{"capable":\[([^]]*)\]`).FindStringSubmatch(body)
+			if len(caps) != 2 || !strings.Contains(caps[1], `"webgl"`) || !strings.Contains(caps[1], `"webgpu"`) {
+				t.Fatalf("water lost a Selena backend: %v", caps)
+			}
+		}
 		want[i] = body
 	}
 	if want[0] == want[1] || want[0] == want[2] || want[1] == want[2] {

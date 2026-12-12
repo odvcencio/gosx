@@ -159,7 +159,7 @@ test("1. RenderGraph DAG compiles topological order, prunes dead passes, detects
       { name: "hdr-a", format: "rgba16float", scale: 0.5 },
       { name: "hdr-b", format: "rgba16float", scale: 0.5 },
       { name: "hdr-c", format: "rgba16float", scale: 0.5 },
-      { name: "dead-tex", format: "rgba16float", scale: 0.5 },
+      { name: "dead-tex", format: "rgba16float", scale: 0.5, usage: ["storage-binding", "texture-binding"] },
       { name: "backbuffer", format: "bgra8unorm", lifetime: "external", scale: 1.0 },
     ],
     passes: [
@@ -184,8 +184,8 @@ test("1. RenderGraph DAG compiles topological order, prunes dead passes, detects
   assert.throws(() => {
     api.compile({
       targets: [
-        { name: "x", format: "rgba16float", width: 64, height: 64 },
-        { name: "y", format: "rgba16float", width: 64, height: 64 },
+        { name: "x", format: "rgba16float", width: 64, height: 64, usage: ["storage-binding", "texture-binding"] },
+        { name: "y", format: "rgba16float", width: 64, height: 64, usage: ["storage-binding", "texture-binding"] },
       ],
       passes: [
         { name: "p1", kind: "compute", edges: [{ target: "y", access: "read" }, { target: "x", access: "write" }] },
@@ -210,6 +210,13 @@ test("1. RenderGraph DAG compiles topological order, prunes dead passes, detects
   assert.equal(exec.isDisposed(), true);
   assert.equal(calls.destroyed.length, 6, "dispose destroys all owned textures");
 });
+
+function renderDescriptor(record: { passDesc: {
+  colorAttachments: { view: unknown; loadOp: string }[];
+  depthStencilAttachment: { view: unknown; depthLoadOp: string };
+} }) {
+  return record.passDesc;
+}
 
 test("2. RenderGraph executor runs render & compute passes and strips compute timestampWrites under host.inlineTiming", () => {
   const { ctx, device, calls } = loadWaveCContext();
@@ -256,10 +263,41 @@ test("2. RenderGraph executor runs render & compute passes and strips compute ti
   assert.equal(calls.renderPasses[0].ended, true);
 
   const enc2 = device.createCommandEncoder({ label: "inline-timing-off" });
-  exec.execute(enc2, { host: { inlineTiming: false } });
+  assert.equal(renderDescriptor(calls.renderPasses[0]).colorAttachments[0].view, outView);
+  const frameView = {};
+  exec.execute(enc2, { host: { inlineTiming: false }, external: { out: { view: frameView } } });
+  assert.equal(renderDescriptor(calls.renderPasses[1]).colorAttachments[0].view, frameView);
+  assert.equal(exec.getView("out"), outView);
   assert.equal(calls.computePasses[1].hasTimestampWrites, true, "compute pass preserves timestampWrites when inlineTiming is inactive");
   exec.dispose();
 });
+
+for (const kind of ["color", "depth"]) {
+  for (const route of ["explicit render", "precompiled", "direct executor"]) {
+    test("RenderGraph loads a render-attachment-only " + kind + " target via " + route, () => {
+      const { ctx, device, calls } = loadWaveCContext();
+      const api = Reflect.get(ctx.window, "__gosx_scene3d_rendergraph_wgpu_api");
+      const target = { name: "out", kind, format: kind === "depth" ? "depth24plus" : "rgba16float",
+        lifetime: "external", usage: ["render-attachment"] };
+      const edge = { target: "out", access: "readwrite", loadOp: "load" };
+      const spec = { targets: [target], passes: [{ name: "overlay", kind: "render", edges: [edge] }], outputs: ["out"] };
+      const plan = api.compile(spec, 64, 64);
+      if (route !== "explicit render") delete plan.orderedPasses[0].pass.kind;
+      const exec = api.createExecutor(device, route === "precompiled" ? api.compile(plan) : plan);
+      assert.equal(api.validateAcyclicOrder(plan), true);
+      const view = {};
+      exec.setExternal("out", { view, texture: { usage: ctx.GPUTextureUsage.RENDER_ATTACHMENT } });
+      exec.execute(device.createCommandEncoder({}));
+      const desc = renderDescriptor(calls.renderPasses[0]);
+      const attachment = kind === "depth" ? desc.depthStencilAttachment : desc.colorAttachments[0];
+      assert.equal(attachment.view, view);
+      assert.equal("depthLoadOp" in attachment ? attachment.depthLoadOp : attachment.loadOp, "load");
+      exec.dispose();
+      edge.access = "read";
+      assert.throws(() => api.compile(spec, 64, 64), /texture-binding/);
+    });
+  }
+}
 
 test("3. 3D Froxel Volumetrics WGSL shaders, 3D volume pipeline, temporal ping-pong & inlineTiming guard", () => {
   const { ctx, device, calls } = loadWaveCContext();

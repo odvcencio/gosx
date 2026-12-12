@@ -2,6 +2,7 @@ package scene
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"math"
 	"slices"
@@ -1925,21 +1926,28 @@ type worldTransform struct {
 }
 
 type pendingLabel struct {
+	path   *graphPath
 	label  Label
 	parent worldTransform
 }
 
 type pendingSprite struct {
+	path   *graphPath
 	sprite Sprite
 	parent worldTransform
 }
 
 type pendingHTML struct {
+	path   *graphPath
 	html   HTML
 	parent worldTransform
 }
 
 type graphLowerer struct {
+	// Only Compile supplies validation. path is the current occurrence
+	// in the same depth-first order used by the validation/counting walk.
+	validation         *graphValidation
+	path               *graphPath
 	groups             []GroupIR
 	nextGroupID        int
 	objects            []ObjectIR
@@ -2628,6 +2636,20 @@ func (p Props) cameraLegacyProps() map[string]any {
 }
 
 func (l *graphLowerer) lowerNode(node Node, parent worldTransform) {
+	if v := l.validation; v != nil {
+		if v.err != nil || nilNode(node) {
+			return
+		}
+		if len(v.paths) == 0 {
+			v.err = fmt.Errorf("scene: graph changed during lowering")
+			return
+		}
+		l.path, v.paths = v.paths[0], v.paths[1:]
+	}
+	l.lowerNodeValue(node, parent)
+}
+
+func (l *graphLowerer) lowerNodeValue(node Node, parent worldTransform) {
 	switch current := node.(type) {
 	case Group:
 		l.lowerGroup(current, parent)
@@ -2690,10 +2712,10 @@ func (l *graphLowerer) lowerNode(node Node, parent worldTransform) {
 			l.lowerWaterSystem(*current)
 		}
 	case Label:
-		l.pending = append(l.pending, pendingLabel{label: current, parent: parent})
+		l.pending = append(l.pending, pendingLabel{path: l.path, label: current, parent: parent})
 	case *Label:
 		if current != nil {
-			l.pending = append(l.pending, pendingLabel{label: *current, parent: parent})
+			l.pending = append(l.pending, pendingLabel{path: l.path, label: *current, parent: parent})
 		}
 	case Ribbon:
 		l.lowerRibbon(current)
@@ -2702,33 +2724,33 @@ func (l *graphLowerer) lowerNode(node Node, parent worldTransform) {
 			l.lowerRibbon(*current)
 		}
 	case Sprite:
-		l.pendingSprites = append(l.pendingSprites, pendingSprite{sprite: current, parent: parent})
+		l.pendingSprites = append(l.pendingSprites, pendingSprite{path: l.path, sprite: current, parent: parent})
 	case *Sprite:
 		if current != nil {
-			l.pendingSprites = append(l.pendingSprites, pendingSprite{sprite: *current, parent: parent})
+			l.pendingSprites = append(l.pendingSprites, pendingSprite{path: l.path, sprite: *current, parent: parent})
 		}
 	case HTML:
-		l.pendingHTML = append(l.pendingHTML, pendingHTML{html: current, parent: parent})
+		l.pendingHTML = append(l.pendingHTML, pendingHTML{path: l.path, html: current, parent: parent})
 	case Text3D:
 		if surface, err := current.Surface(); err == nil {
 			if parent.Rotation != (quaternion{W: 1}) {
 				surface.Rotation = eulerFromQuaternion(parent.Rotation.mul(quaternionFromEuler(surface.Rotation)).normalized())
 			}
-			l.pendingHTML = append(l.pendingHTML, pendingHTML{html: surface, parent: parent})
+			l.pendingHTML = append(l.pendingHTML, pendingHTML{path: l.path, html: surface, parent: parent})
 		}
 	case *Text3D:
 		if current != nil {
-			l.lowerNode(*current, parent)
+			l.lowerNodeValue(*current, parent)
 		}
 	case *HTML:
 		if current != nil {
-			l.pendingHTML = append(l.pendingHTML, pendingHTML{html: *current, parent: parent})
+			l.pendingHTML = append(l.pendingHTML, pendingHTML{path: l.path, html: *current, parent: parent})
 		}
 	case HTMLSurface:
-		l.pendingHTML = append(l.pendingHTML, pendingHTML{html: htmlSurfaceFallback(current), parent: parent})
+		l.pendingHTML = append(l.pendingHTML, pendingHTML{path: l.path, html: htmlSurfaceFallback(current), parent: parent})
 	case *HTMLSurface:
 		if current != nil {
-			l.pendingHTML = append(l.pendingHTML, pendingHTML{html: htmlSurfaceFallback(*current), parent: parent})
+			l.pendingHTML = append(l.pendingHTML, pendingHTML{path: l.path, html: htmlSurfaceFallback(*current), parent: parent})
 		}
 	case Model:
 		l.lowerModel(current, parent)
@@ -2880,8 +2902,18 @@ func htmlSurfaceWorldSize(surface HTMLSurface, textureWidth, textureHeight int) 
 	return width, height
 }
 
+func retainedGroupID(raw string, next *int) string {
+	if id := strings.TrimSpace(raw); id != "" {
+		return id
+	}
+	*next++
+	return "scene-group-" + intString(*next)
+}
+
 func (l *graphLowerer) lowerGroup(group Group, parent worldTransform) {
 	if group.Spin != (Euler{}) || parent.ParentNode != "" {
+		group.ID = retainedGroupID(group.ID, &l.nextGroupID)
+		l.validation.record(l.path, group.ID, true)
 		l.lowerRetainedGroup(group, parent)
 		return
 	}
@@ -2894,6 +2926,17 @@ func (l *graphLowerer) lowerGroup(group Group, parent worldTransform) {
 	}
 }
 
+// Sort indices instead of moving the authored levels. Both walks use
+// this order and can still report the original level in diagnostics.
+func lodOrder(levels []LODLevel) []int {
+	order := make([]int, len(levels))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool { return levels[order[i]].Distance < levels[order[j]].Distance })
+	return order
+}
+
 func (l *graphLowerer) lowerLODGroup(group LODGroup, parent worldTransform) {
 	if len(group.Levels) == 0 {
 		return
@@ -2904,12 +2947,11 @@ func (l *graphLowerer) lowerLODGroup(group LODGroup, parent worldTransform) {
 		l.nextObjectID++
 		id = "scene-lod-group-" + intString(l.nextObjectID)
 	}
+	l.validation.record(l.path, id, false)
 	l.anchors[id] = world
-	levels := append([]LODLevel(nil), group.Levels...)
-	sort.SliceStable(levels, func(i, j int) bool {
-		return levels[i].Distance < levels[j].Distance
-	})
-	for index, level := range levels {
+	order := lodOrder(group.Levels)
+	for index, authored := range order {
+		level := group.Levels[authored]
 		if level.Node == nil {
 			continue
 		}
@@ -2921,8 +2963,8 @@ func (l *graphLowerer) lowerLODGroup(group LODGroup, parent worldTransform) {
 			minDistance = 0
 		}
 		maxDistance := 0.0
-		if index+1 < len(levels) {
-			maxDistance = levels[index+1].Distance
+		if index+1 < len(order) {
+			maxDistance = group.Levels[order[index+1]].Distance
 			if maxDistance < minDistance {
 				maxDistance = 0
 			}
@@ -3137,6 +3179,9 @@ func (l *graphLowerer) lowerTransformControls(control TransformControls, parent 
 	if target := strings.TrimSpace(control.Target); target != "" {
 		if anchor, ok := l.anchors[target]; ok {
 			position = anchor.Position
+		} else if l.validation != nil {
+			l.validation.err = fmt.Errorf("scene: unresolved reference %q at %s: target must name an anchored node that appears before the controls", target, l.path)
+			return
 		}
 	}
 	id := l.nextSceneHelperID("scene-transform-controls", control.ID)
@@ -3320,6 +3365,7 @@ func (l *graphLowerer) lowerMesh(mesh Mesh, parent worldTransform) {
 	record.OutState = mesh.OutState.legacyProps()
 	record.Live = normalizeLive(mesh.Live)
 	record.QualityGroup = strings.TrimSpace(mesh.QualityGroup)
+	l.validation.record(l.path, id, true)
 	l.objects = append(l.objects, record)
 	l.anchors[id] = world
 	for _, child := range mesh.Children {
@@ -3385,6 +3431,7 @@ func (l *graphLowerer) lowerPoints(pts Points, parent worldTransform) {
 	if pts.Material != nil {
 		applyMaterialToPointsIR(&record, *pts.Material)
 	}
+	l.validation.record(l.path, id, true)
 	l.points = append(l.points, record)
 }
 
@@ -3629,6 +3676,7 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 		transforms = append(transforms, mat4FromTRS(worldPos, instanceRot, scl)...)
 	}
 	record.Transforms = transforms
+	l.validation.record(l.path, id, true)
 	l.instancedMeshes = append(l.instancedMeshes, record)
 }
 
@@ -3701,6 +3749,7 @@ func (l *graphLowerer) lowerComputeParticles(cp ComputeParticles, parent worldTr
 	if cp.RenderMaterial != nil {
 		applyMaterialToComputeParticlesIR(&record, *cp.RenderMaterial)
 	}
+	l.validation.record(l.path, id, false)
 	l.computeParticles = append(l.computeParticles, record)
 }
 
@@ -3802,6 +3851,7 @@ func (l *graphLowerer) lowerWaterSystem(w WaterSystem) {
 			ObjectDisplacementSpheres: waterDisplacementSphereIRs(event.ObjectDisplacementSpheres),
 		})
 	}
+	l.validation.record(l.path, id, false)
 	l.waterSystems = append(l.waterSystems, WaterSystemIR{
 		ID:                           id,
 		InteractionProfile:           strings.TrimSpace(w.InteractionProfile),
@@ -4050,6 +4100,7 @@ func (l *graphLowerer) lowerModel(model Model, parent worldTransform) {
 	record.MorphWeights = finiteMorphWeights(model.MorphWeights)
 	record.Attachments = lowerAttachments(model.Attachments)
 	record.JointScales = positiveJointScales(model.JointScales)
+	l.validation.record(l.path, id, false)
 	l.models = append(l.models, record)
 	l.anchors[id] = world
 }
@@ -4112,6 +4163,7 @@ func (l *graphLowerer) lowerInstancedGLBMesh(igm InstancedGLBMesh, parent worldT
 		Instances:        instances,
 	}
 	applyMaterialToInstancedGLBIR(&record, igm.Material)
+	l.validation.record(l.path, id, true)
 	l.instancedGLBMeshes = append(l.instancedGLBMeshes, record)
 }
 
@@ -4170,6 +4222,7 @@ func (l *graphLowerer) resolveLabels() []LabelIR {
 	out := make([]LabelIR, 0, len(l.pending))
 	for _, item := range l.pending {
 		if record, ok := l.resolveLabel(item); ok {
+			l.validation.record(item.path, record.ID, false)
 			out = append(out, record)
 		}
 	}
@@ -4183,6 +4236,7 @@ func (l *graphLowerer) resolveSprites() []SpriteIR {
 	out := make([]SpriteIR, 0, len(l.pendingSprites))
 	for _, item := range l.pendingSprites {
 		if record, ok := l.resolveSprite(item); ok {
+			l.validation.record(item.path, record.ID, false)
 			out = append(out, record)
 		}
 	}
@@ -4196,6 +4250,7 @@ func (l *graphLowerer) resolveHTML() []HTMLIR {
 	out := make([]HTMLIR, 0, len(l.pendingHTML))
 	for _, item := range l.pendingHTML {
 		if record, ok := l.resolveHTMLNode(item); ok {
+			l.validation.record(item.path, record.ID, false)
 			out = append(out, record)
 		}
 	}
@@ -4345,7 +4400,7 @@ func (l *graphLowerer) lowerAnimationClip(clip AnimationClip) {
 		return
 	}
 	channels := make([]AnimationChannelIR, 0, len(clip.Channels))
-	for _, ch := range clip.Channels {
+	for index, ch := range clip.Channels {
 		prop := strings.TrimSpace(ch.Property)
 		if prop == "" || len(ch.Times) == 0 || len(ch.Values) == 0 {
 			continue
@@ -4354,9 +4409,15 @@ func (l *graphLowerer) lowerAnimationClip(clip AnimationClip) {
 		if interp == "" {
 			interp = "LINEAR"
 		}
+		target := animationTargetIDFor(l.rootNodes, ch.TargetNode)
+		if v := l.validation; v != nil {
+			v.animations = append(v.animations, animationReference{
+				sceneReference: sceneReference{target, l.path}, channel: index, root: ch.TargetNode,
+			})
+		}
 		channels = append(channels, AnimationChannelIR{
 			TargetNode:    ch.TargetNode,
-			TargetID:      animationTargetIDFor(l.rootNodes, ch.TargetNode),
+			TargetID:      target,
 			Property:      prop,
 			Interpolation: interp,
 			Times:         append([]float64(nil), ch.Times...),
@@ -4565,11 +4626,12 @@ func (l *graphLowerer) nextSceneHTMLID(raw string) string {
 
 func (l *graphLowerer) nextSceneLightID(prefix, raw string) string {
 	id := strings.TrimSpace(raw)
-	if id != "" {
-		return id
+	if id == "" {
+		l.nextLightID++
+		id = prefix + "-" + intString(l.nextLightID)
 	}
-	l.nextLightID += 1
-	return prefix + "-" + intString(l.nextLightID)
+	l.validation.record(l.path, id, false)
+	return id
 }
 
 func (l *graphLowerer) nextSceneModelID(raw string) string {

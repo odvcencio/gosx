@@ -5,7 +5,7 @@
   "scene3d/command-bridge.ts": 7,
   "scene3d/command-runtime.ts": 10,
   "scene3d/compute.ts": 68,
-  "scene3d/gltf.ts": 322,
+  "scene3d/gltf.ts": 233,
   "scene3d/model-hydration.ts": 1,
   "scene3d/mount-backend.ts": 119,
   "scene3d/mount-controls.ts": 142,
@@ -26,9 +26,9 @@
   "scene3d/vessel-physics.ts": 21,
   "scene3d/vessel-wake.ts": 7,
   "scene3d/walk-surfaces.ts": 1,
-  "scene3d/webgl.ts": 1001,
+  "scene3d/webgl.ts": 1000,
   "scene3d/webgpu-helpers.ts": 191,
   "scene3d/webgpu-passes.ts": 181,
   "scene3d/webgpu-water.ts": 378,
-  "scene3d/webgpu.ts": 432
+  "scene3d/webgpu.ts": 421
 }

@@ -283,7 +283,20 @@ func TestNoUnexpectedSourceFileShipsInTwoLazyChunks(t *testing.T) {
 		"bootstrap-src/30c2-tail-arcade-audio.ts":        "the hubs chunk's fight controller calls the synth as in-scope functions, and a page without hubs (a Go WASM engine playing arcade cues) requires the standalone arcade-audio chunk instead; the chunk keeps an already published synth, and a page needing both is rare and pays 8 KB",
 		"bootstrap-src/16c3-scene-data-texture-shims.ts": "both renderer chunks request the data-texture chunk and bind its textures through the same 0.6 KB shim; a page loads both backends only after a WebGPU device loss, and the upload code itself ships once in the data-texture chunk",
 	}
-	for rel, chunks := range filesInMoreThanOneLazyChunk() {
+	current := filesInMoreThanOneLazyChunk()
+	// The temporal resolves load independently. Pin the precise sharing
+	// here as well as in the governed renderer rosters.
+	owners := current[temporalCameraSource]
+	if len(owners) != 3 {
+		t.Errorf("unexpected temporal camera owners: %v", owners)
+	}
+	for _, chunk := range owners {
+		if !allowedTemporalCameraChunk(chunk) {
+			t.Errorf("unexpected temporal camera owner: %s", chunk)
+		}
+	}
+	delete(current, temporalCameraSource)
+	for rel, chunks := range current {
 		if _, ok := allowed[rel]; ok {
 			continue
 		}
@@ -293,7 +306,6 @@ func TestNoUnexpectedSourceFileShipsInTwoLazyChunks(t *testing.T) {
 	}
 	// Keep the allowlist honest: an entry that no longer describes the table is
 	// stale documentation, and stale documentation outlives the split it named.
-	current := filesInMoreThanOneLazyChunk()
 	for rel := range allowed {
 		if _, ok := current[rel]; !ok {
 			t.Errorf("the allowlist in this test still names %s, which no longer ships in two lazy chunks; remove the entry", rel)
