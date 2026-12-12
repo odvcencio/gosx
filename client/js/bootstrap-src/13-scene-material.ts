@@ -669,9 +669,19 @@
     if (!value || !snapshot || typeof value !== "object" || typeof snapshot !== "object") return false;
     if (Array.isArray(value) !== Array.isArray(snapshot)) return false;
     const keys = Object.keys(value);
-    if (keys.length !== Object.keys(snapshot).length) return false;
-    for (const key of keys) {
-      if (!Object.prototype.hasOwnProperty.call(snapshot, key) || !sceneMaterialInputEqual(value[key], snapshot[key])) return false;
+    const priorKeys = Object.keys(snapshot);
+    if (keys.length !== priorKeys.length) return false;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (key !== priorKeys[i] && !Object.prototype.propertyIsEnumerable.call(snapshot, key)) return false;
+      const child = value[key], prior = snapshot[key];
+      if (child === prior) {
+        if (child !== 0 || 1 / child === 1 / prior) continue;
+        return false;
+      }
+      if (child !== child && prior !== prior) continue;
+      if (!child || !prior || typeof child !== "object" || typeof prior !== "object") return false;
+      if (!sceneMaterialInputEqual(child, prior)) return false;
     }
     return true;
   }
