@@ -62,3 +62,11 @@ func TestSelenaCloudLinkRejectsChangedEntryPoint(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactCloudGLSLPreservesLinesAndOperators(t *testing.T) {
+	const source = "  vec2 p = vec2(0.0, 1.0);\n\tif (x >= y) { i += 1; }\n"
+	const want = "vec2 p=vec2(0.0,1.0);\nif (x >= y) { i+=1; }\n"
+	if got := compactCloudGLSL(source); got != want {
+		t.Fatalf("packed cloud shader = %q, want %q", got, want)
+	}
+}
