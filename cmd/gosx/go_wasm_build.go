@@ -60,7 +60,7 @@ func buildGoWASMAssetsWithOptions(projectDir, distDir string, entries map[string
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	env := goWASMBuildEnv()
+	env := goWASMBuildEnv(root)
 	// Validate every package before emitting any module. In particular, go build
 	// succeeds for a library package but emits an archive rather than WASM.
 	for _, name := range names {
@@ -138,9 +138,16 @@ func buildGoWASMAssetsWithOptions(projectDir, distDir string, entries map[string
 	return assets, nil
 }
 
-func goWASMBuildEnv() []string {
+// goWASMBuildEnv builds application WASM with automatic VCS stamping so
+// debug.ReadBuildInfo() reports the project revision; only an empty .git
+// placeholder (which Go would reject) disables stamping.
+func goWASMBuildEnv(projectDir string) []string {
 	env := execEnvWithoutGoFlags()
-	for key, value := range map[string]string{"GOOS": "js", "GOARCH": "wasm", "CGO_ENABLED": "0", "GOWORK": "off", "GOFLAGS": goModuleCommandFlags} {
+	goFlags := "-mod=mod"
+	if installerBuildHasEmptyGitPlaceholder(projectDir) {
+		goFlags += " -buildvcs=false"
+	}
+	for key, value := range map[string]string{"GOOS": "js", "GOARCH": "wasm", "CGO_ENABLED": "0", "GOWORK": "off", "GOFLAGS": goFlags} {
 		env = setEnv(env, key, value)
 	}
 	return env
@@ -148,7 +155,7 @@ func goWASMBuildEnv() []string {
 
 func readProjectStandardGoWASMExec(projectDir string) ([]byte, error) {
 	cmd := exec.Command("go", "env", "GOROOT")
-	cmd.Dir, cmd.Env = projectDir, goWASMBuildEnv()
+	cmd.Dir, cmd.Env = projectDir, goWASMBuildEnv(projectDir)
 	output, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("resolve application Go WASM toolchain: %w", err)
