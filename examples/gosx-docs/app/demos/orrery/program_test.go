@@ -68,6 +68,7 @@ func TestLodestarMeridianHasAStableWorldInventory(t *testing.T) {
 		"orrery-planet-verdigris",
 		"orrery-transit-moon",
 		"orrery-starfield",
+		"orrery-dial",
 		"clip:meridian-procession",
 	}
 	got := make([]string, 0, len(props.Graph.Nodes))
@@ -80,8 +81,8 @@ func TestLodestarMeridianHasAStableWorldInventory(t *testing.T) {
 	if props.Controls != scene.ControlOrbit || props.AutoRotate == nil || *props.AutoRotate || props.FillHeight == nil || !*props.FillHeight {
 		t.Fatal("the meridian must stay user-directed orbit inside a bounded fill-height stage")
 	}
-	if props.ControlMinDistance != 6.5 || props.ControlMaxDistance != 20 {
-		t.Fatalf("orbit bounds = %.1f..%.1f, want 6.5..20", props.ControlMinDistance, props.ControlMaxDistance)
+	if props.ControlMinDistance != 8.5 || props.ControlMaxDistance != 20 {
+		t.Fatalf("orbit bounds = %.1f..%.1f, want 8.5..20", props.ControlMinDistance, props.ControlMaxDistance)
 	}
 }
 
@@ -94,6 +95,8 @@ func orreryNodeID(node scene.Node) string {
 	case scene.HemisphereLight:
 		return node.ID
 	case scene.Mesh:
+		return node.ID
+	case scene.InstancedMesh:
 		return node.ID
 	case scene.Points:
 		return node.ID
@@ -191,27 +194,26 @@ func TestLodestarMeridianChoreographyIsStableAndDeterministic(t *testing.T) {
 		_ = want.samplesPerRevolution
 	}
 
-	// The transit moon parks below the dais, rises at 12 s, aligns at 13.2 s,
-	// exits behind the armature at 14.4 s, and parks again by 14.7 s.
 	moon := clip.Channels[3]
 	if got := moon.TargetNode; got != meshIndex["orrery-transit-moon"] {
 		t.Errorf("transit moon targets node %d, want stable index %d", got, meshIndex["orrery-transit-moon"])
 	}
-	wantTimes := []float64{0, orreryTransitRise - 0.3, orreryTransitRise, orreryTransitMid, orreryTransitExit, orreryTransitExit + 0.3, orreryCycleSeconds}
-	if !reflect.DeepEqual(moon.Times, wantTimes) {
-		t.Fatalf("transit key times = %#v, want %#v", moon.Times, wantTimes)
+	origin := props.Graph.Nodes[moon.TargetNode].(scene.Mesh).Position
+	mid := -1
+	for i, ts := range moon.Times {
+		if ts == orreryTransitMid {
+			mid = i
+		}
 	}
-	// Compose the moon's mid-transit key with its authored parking pose: the
-	// rendered pose must align with the heart at 13.2 s.
-	parkX, parkY, parkZ := orreryMoonPark().X, orreryMoonPark().Y, orreryMoonPark().Z
-	midX, midY, midZ := parkX+moon.Values[3*3], parkY+moon.Values[3*3+1], parkZ+moon.Values[3*3+2]
-	if midX != -0.18 || midY != orreryHeartY+0.08 || midZ != 0.52 {
-		t.Errorf("mid-transit pose = (%.3f, %.3f, %.3f)", midX, midY, midZ)
+	if mid < 0 || !reflect.DeepEqual(moon.Values[:3], moon.Values[len(moon.Values)-3:]) {
+		t.Fatal("moon must complete a closed orbit with an exact transit key")
 	}
-	parkFirst := moon.Values[0:3]
-	parkLast := moon.Values[len(moon.Values)-3:]
-	if !reflect.DeepEqual(parkFirst, parkLast) {
-		t.Errorf("transit parking poses differ: %v vs %v", parkFirst, parkLast)
+	x := origin.X + moon.Values[3*mid]
+	y := origin.Y + moon.Values[3*mid+1] - orreryHeartY
+	z := origin.Z + moon.Values[3*mid+2]
+	eye := props.Camera.Position
+	if math.Abs(x) > 1e-9 || z <= 0 || math.Abs(y*eye.Z-z*(eye.Y-orreryHeartY)) > 1e-9 {
+		t.Errorf("moon misses the eye-to-heart ray at transit: (%.3f, %.3f, %.3f)", x, y, z)
 	}
 
 	// Light answers alignment on the same beat: the heart flare and halo
@@ -254,7 +256,7 @@ func TestLodestarMeridianChoreographyIsStableAndDeterministic(t *testing.T) {
 			t.Errorf("%s has no key pinned to the %.1fs transit beat", track.name, orreryTransitMid)
 		}
 	}
-	if flare.Times[3] != orreryTransitMid || pulse.Times[2] != orreryTransitMid || moon.Times[3] != orreryTransitMid {
+	if flare.Times[3] != orreryTransitMid || pulse.Times[2] != orreryTransitMid {
 		t.Error("flare, halo pulse, and mid-transit keys must share the same instant")
 	}
 
@@ -368,5 +370,81 @@ func TestLodestarMeridianShedsMotionBlurAndTAAFirst(t *testing.T) {
 	}
 	if !has(ladder[0], "taa") || !has(ladder[0], "motionBlur") || has(ladder[1], "taa") || has(ladder[1], "motionBlur") || len(ladder[2].PostEffects) != 0 {
 		t.Errorf("ladder = %#v", ladder)
+	}
+}
+
+// Bound each entire linear segment, including the inward sag between keys.
+// Rotating a centered ring cannot take it outside its radial interval.
+func TestLodestarMeridianClearance(t *testing.T) {
+	props := LodestarMeridianProgram()
+	nodes := props.Graph.Nodes
+	index := lodestarMeridianMeshIndex(t, props)
+	mesh := func(id string) scene.Mesh { return nodes[index["orrery-"+id]].(scene.Mesh) }
+	step := mesh("dais-step")
+	top := step.Position.Y + step.Geometry.(scene.CylinderGeometry).Height/2
+	for _, n := range nodes {
+		if dial, ok := n.(scene.InstancedMesh); ok {
+			if dial.Count != 96 || len(dial.Positions) != dial.Count || len(dial.Scales) != dial.Count || len(dial.Rotations) != dial.Count {
+				t.Fatal("dial must have four divisions per second")
+			}
+			for i, p := range dial.Positions {
+				scale := dial.Scales[i]
+				if math.Abs(p.Y-scale.Y/2-top) > 1e-9 || math.Hypot(p.X, p.Z)+math.Hypot(scale.X, scale.Z)/2 >= step.Geometry.(scene.CylinderGeometry).RadiusTop {
+					t.Fatalf("dial mark %d misses the step", i)
+				}
+			}
+			top = dial.Positions[0].Y + dial.Scales[0].Y/2
+		}
+	}
+	inner := mesh("heart").Geometry.(scene.SphereGeometry).Radius
+	clip := props.SceneIR().Animations[0]
+	for _, layer := range []struct {
+		ring    string
+		channel int
+	}{
+		{"heart-halo", 3}, {"armillary-alpha", 0}, {"armillary-beta", 1},
+		{"armillary-gamma", 2}, {"ecliptic-ring", -1},
+	} {
+		name := layer.ring
+		ring := mesh(name)
+		g := ring.Geometry.(scene.TorusGeometry)
+		rim := (g.Radius - g.Tube) * math.Cos(math.Pi/float64(g.RadialSegments))
+		drop := g.Radius
+		if ring.Spin == (scene.Euler{}) {
+			// A fixed band only descends by the vertical projection of its radius.
+			tilt := math.Abs(ring.Rotation.X) + math.Abs(ring.Rotation.Z)
+			drop *= math.Sin(math.Min(tilt, math.Pi/2))
+		}
+		if ring.Position != mesh("heart").Position || ring.Position.Y-drop-g.Tube <= top || rim <= inner {
+			t.Fatalf("%s has no clearance from its center, inner neighbor or pedestal", name)
+		}
+		if layer.channel < 0 {
+			break
+		}
+		inner = g.Radius + g.Tube
+		ch := clip.Channels[layer.channel]
+		body := nodes[ch.TargetNode].(scene.Mesh)
+		radius := body.Geometry.(scene.SphereGeometry).Radius
+		var prev [3]float64
+		var orbit float64
+		for k := range ch.Times {
+			v := ch.Values[3*k:]
+			p := [3]float64{body.Position.X + v[0], body.Position.Y + v[1] - orreryHeartY, body.Position.Z + v[2]}
+			r := math.Sqrt(p[0]*p[0] + p[1]*p[1] + p[2]*p[2])
+			if k == 0 {
+				orbit = r
+			} else {
+				// Equal endpoint radii put the closest point at the chord midpoint.
+				if math.Abs(r-orbit) > 1e-9 {
+					t.Fatalf("%s changes orbital radius at key %d", body.ID, k)
+				}
+				x, y, z := (prev[0]+p[0])/2, (prev[1]+p[1])/2, (prev[2]+p[2])/2
+				if math.Sqrt(x*x+y*y+z*z)-radius <= g.Radius+g.Tube {
+					t.Fatalf("%s crosses %s on segment %d", body.ID, name, k)
+				}
+			}
+			inner = max(inner, r+radius)
+			prev = p
+		}
 	}
 }
