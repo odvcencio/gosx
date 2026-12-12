@@ -471,7 +471,7 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 	if opts.HasFriction && opts.Friction >= 0 && opts.Friction <= 1.0 {
 		friction = opts.Friction
 	}
-	wind := 0.85
+	wind := 0.12
 	if preset != PresetHeroCape {
 		wind = 0.0
 	}
@@ -796,7 +796,8 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 			},
 			Solver: scene.DeformableSolverConfig{
 				OptimizerModel: weightsURL,
-				Substeps:       2,
+				// Two substeps let the rotating arm stretch the cape into spikes.
+				Substeps:       4,
 				Iterations:     iters,
 				TierIterations: tiers,
 				CollisionMode:  collisionMode,
@@ -831,7 +832,7 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 				Geometry:      scene.CylinderGeometry{RadiusTop: 0.15, RadiusBottom: 0.15, Height: 1.84, Segments: 28},
 				Position:      scene.Vec3(-0.72, 1.12, 0.11),
 				Rotation:      scene.Euler{Z: 0.3},
-				Spin:          scene.Euler{Z: -1.6},
+				Spin:          scene.Euler{Z: -0.72},
 				Material:      scene.StandardMaterial{Color: "#d3a456", Roughness: 0.26, Metalness: 0.65},
 				CastShadow:    true,
 				ReceiveShadow: true,
@@ -846,7 +847,7 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 				Values: []float64{0, 0, 0, 0, 0.15, -0.82, 0, 0.15, -0.82, 0, 0, 0},
 			}},
 		})
-		camPos = scene.Vec3(2.25, 2.04, 4.35)
+		camPos = scene.Vec3(2.25, 2.04, 5.35)
 		camTarget = scene.Vec3(0.0, 1.14, 0.0)
 	}
 

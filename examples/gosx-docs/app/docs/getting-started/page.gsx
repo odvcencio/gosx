@@ -10,9 +10,7 @@ func Page() Node {
 			<div class="quickstart__grid">
 				<div class="quickstart__commands">
 					<h2 id="quickstart-heading">Start in three commands</h2>
-					{CodeBlock("bash", data.sample001)}
-					{CodeBlock("bash", data.sample002)}
-					{CodeBlock("bash", data.sample003)}
+					{CodeBlock("bash", data.commands)}
 				</div>
 				<figure class="quickstart__preview">
 					<img

@@ -4,8 +4,8 @@
 
 .quickstart__grid {
   display: grid;
-  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
-  align-items: start;
+  grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr);
+  align-items: center;
   gap: var(--space-md);
 }
 
@@ -27,8 +27,8 @@
 }
 
 .quickstart__commands .code-sample__body pre {
-  padding: 0.35rem var(--space-xs);
-  font-size: 0.73rem;
+  padding: .85rem .65rem;
+  font-size: .83rem;
   line-height: 1.35;
 }
 
@@ -49,18 +49,19 @@
   object-fit: cover;
   object-position: top;
   border: 1px solid var(--border);
+  border-radius: var(--radius-md);
 }
 
 .quickstart__preview figcaption {
   margin-top: var(--space-xs);
-  color: var(--text-primary);
+  color: var(--text-secondary);
   font-size: var(--text-small);
   line-height: var(--lh-body);
 }
 
 .quickstart__tutorial {
   margin: var(--space-sm) 0 0;
-  color: var(--text-primary);
+  color: var(--text-secondary);
 }
 
 .quickstart__tutorial a {
@@ -78,7 +79,7 @@
   }
 
   .prose .quickstart__commands h2 {
-    font-size: var(--text-h4);
+    font-size: var(--type-xl);
   }
 
   .quickstart__commands .code-sample__head {
@@ -86,8 +87,8 @@
   }
 
   .quickstart__commands .code-sample__body pre {
-    padding: 0.25rem 0.35rem;
-    font-size: 0.68rem;
+    padding: .7rem .45rem;
+    font-size: .82rem;
     line-height: 1.25;
   }
 
@@ -99,7 +100,12 @@
   }
 
   .quickstart__preview figcaption {
-    font-size: 0.65rem;
+    font-size: var(--text-small);
     line-height: 1.25;
   }
+}
+
+@media (max-width: 32rem) {
+  .quickstart__commands .code-sample__gutter { display: none; }
+  .quickstart__commands .code-block { white-space: pre-wrap; overflow-wrap: anywhere; }
 }
