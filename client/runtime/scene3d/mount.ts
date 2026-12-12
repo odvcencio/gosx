@@ -214,6 +214,9 @@
       if (runtimeScene) {
         return { wants: true, reason: "runtime-program" };
       }
+      if (sceneState.animations?.some((clip: any) => clip.channels.some((channel: any) => channel.property === "translation" && (clip.duration > 0 || clockSeconds < channel.times.at(-1))))) {
+        return { wants: true, reason: "translation" };
+      }
       const materialProgram = sceneMotionProgram("materialMotionProgram");
       if (materialProgram && (wasmMatMotionHandle >= 0 || materialProgram !== wasmMatMotionSource)) {
         return { wants: true, reason: "material-motion" };
@@ -3211,7 +3214,7 @@
         viewport.cssHeight,
         sceneState.background,
         activeCamera,
-        sceneFilterObjectsByQualityGroups(sceneMotionObjects.call(null, sceneStateObjectsWithMaterials(sceneState), sceneState), sceneQualityLadderAdmittedGroups(adaptiveQuality)),
+        sceneFilterObjectsByQualityGroups(sceneMotionObjects.call(null, sceneStateObjectsWithMaterials(sceneState), sceneState, timeSeconds), sceneQualityLadderAdmittedGroups(adaptiveQuality)),
         sceneStateLabels(sceneState),
         sceneStateSprites(sceneState),
         sceneStateHTML(sceneState),

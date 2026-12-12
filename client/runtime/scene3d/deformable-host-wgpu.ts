@@ -305,7 +305,9 @@
     if (hasDirectRichMesh) {
       const count = (rawPos.length / 3) | 0;
       const pos = new Float32Array(count * 3);
-      const m = obj.modelMatrix;
+      // World-baked records retain local indexed positions without a
+      // modelMatrix. Recover the transform without reordering authored pins.
+      const m = obj.modelMatrix || deformableBakedColliderMatrix(obj, bundle?.worldMeshPositions);
       if (m && m.length >= 16) {
         for (let i = 0; i < count; i++) {
           const lx = Number(rawPos[i * 3]) || 0;

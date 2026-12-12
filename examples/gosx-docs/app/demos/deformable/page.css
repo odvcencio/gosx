@@ -148,3 +148,21 @@
 @media (max-width: 48rem) {
   .deformable-demo { --preview-columns: minmax(0, 1fr); }
 }
+.deformable-workspace .demo-orbit a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: .85rem;
+  background: var(--accent);
+  color: #112119;
+  font-weight: 650;
+  text-decoration: none;
+  border-radius: .5rem;
+}
+@media (min-width: 52.01rem) and (min-height: 40rem) {
+  .deformable-workspace > div {
+    position: sticky;
+    top: 5rem;
+    align-self: start;
+  }
+}
