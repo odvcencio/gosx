@@ -19,7 +19,7 @@ func HTMLSurfaceProgram() scene.Props {
 		FillHeight: scene.Bool(true),
 		Controls:   "orbit",
 		Camera: scene.PerspectiveCamera{
-			Position: scene.Vector3{X: 0, Y: 0.75, Z: 4.6},
+			Position: scene.Vector3{X: 0, Y: 1.35, Z: 5.95},
 			FOV:      52,
 			Near:     0.1,
 			Far:      120,

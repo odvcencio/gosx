@@ -33,7 +33,7 @@ section.water-demo {
 
 .water-demo::before {
   background:
-    linear-gradient(90deg, var(--color-water-vignette) 0, transparent 36%),
+    radial-gradient(ellipse 44rem 29rem at left top, var(--color-canvas), var(--color-water-vignette) 45%, transparent),
     linear-gradient(0deg, var(--color-water-shadow) 0, transparent 28%);
 }
 
@@ -557,7 +557,7 @@ section.water-demo {
 
 .water-demo__intro { top: var(--space-xl); left: var(--space-xl); width: min(31rem, calc(100vw - 9rem)); }
 .water-demo__intro h1 { font-size: clamp(var(--type-2xl), 3.5vw, var(--type-3xl)); line-height: 1; }
-.water-demo__lede { max-width: 30rem; font-size: var(--type-base); line-height: 1.6; }
+.water-demo__lede { max-width: 32ch; font-size: var(--type-base); line-height: 1.5; color: var(--color-text); text-shadow: 0 1px 4px var(--color-canvas); }
 .water-demo__proofs span { border-radius: var(--radius-pill); backdrop-filter: none; }
 .water-demo__quality { margin-top: var(--space-md); border-radius: var(--radius-pill); backdrop-filter: none; }
 .water-demo__quality a { min-height: 2.25rem; }
