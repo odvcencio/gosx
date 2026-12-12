@@ -796,7 +796,7 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 			},
 			Solver: scene.DeformableSolverConfig{
 				OptimizerModel: weightsURL,
-				// Two substeps let the rotating arm stretch the cape into spikes.
+				// Resolve the moving contacts in smaller steps.
 				Substeps:       4,
 				Iterations:     iters,
 				TierIterations: tiers,
@@ -822,7 +822,7 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 			scene.Mesh{
 				ID:            "collision-sphere-mesh",
 				Geometry:      scene.SphereGeometry{Radius: 0.42, Segments: 36},
-				Position:      scene.Vec3(0.15, 1.08, 0.32),
+				Position:      scene.Vec3(0.32, 1.08, 0.72),
 				Material:      scene.StandardMaterial{Color: "#64748b", Roughness: 0.18, Metalness: 0.88},
 				CastShadow:    true,
 				ReceiveShadow: true,
@@ -830,7 +830,7 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 			scene.Mesh{
 				ID:            "hero-capsule-mesh",
 				Geometry:      scene.CylinderGeometry{RadiusTop: 0.15, RadiusBottom: 0.15, Height: 1.84, Segments: 28},
-				Position:      scene.Vec3(-0.72, 1.12, 0.11),
+				Position:      scene.Vec3(-1.20, 1.12, 0.16),
 				Rotation:      scene.Euler{Z: 0.3},
 				Spin:          scene.Euler{Z: -0.72},
 				Material:      scene.StandardMaterial{Color: "#d3a456", Roughness: 0.26, Metalness: 0.65},
@@ -838,7 +838,7 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 				ReceiveShadow: true,
 			},
 		)
-		// Animate the sphere along a fixed path through the drape.
+		// Start clear of the drape and keep the sphere outside the arm’s sweep.
 		nodes = append(nodes, scene.AnimationClip{
 			Name: "cloth-contact", Duration: 5,
 			Channels: []scene.AnimationChannel{{
