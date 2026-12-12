@@ -1004,23 +1004,24 @@
 
   function expandInstancedBounds(bounds, mesh, transformData, count) {
     var b = instancedLocalBounds(mesh);
-    var xs = [b.minX, b.maxX];
-    var ys = [b.minY, b.maxY];
-    var zs = [b.minZ, b.maxZ];
+    var minX = b.minX, maxX = b.maxX;
+    var minY = b.minY, maxY = b.maxY;
+    var minZ = b.minZ, maxZ = b.maxZ;
     for (var ii = 0; ii < count; ii++) {
       var base = ii * 16;
-      for (var xi = 0; xi < 2; xi++) {
-        for (var yi = 0; yi < 2; yi++) {
-          for (var zi = 0; zi < 2; zi++) {
-            var x = xs[xi], y = ys[yi], z = zs[zi];
-            bounds = expandBoundsPoint(bounds,
-              transformData[base + 0] * x + transformData[base + 4] * y + transformData[base + 8] * z + transformData[base + 12],
-              transformData[base + 1] * x + transformData[base + 5] * y + transformData[base + 9] * z + transformData[base + 13],
-              transformData[base + 2] * x + transformData[base + 6] * y + transformData[base + 10] * z + transformData[base + 14]
-            );
-          }
-        }
-      }
+      var a00 = transformData[base + 0], a01 = transformData[base + 4], a02 = transformData[base + 8], tx = transformData[base + 12];
+      var a10 = transformData[base + 1], a11 = transformData[base + 5], a12 = transformData[base + 9], ty = transformData[base + 13];
+      var a20 = transformData[base + 2], a21 = transformData[base + 6], a22 = transformData[base + 10], tz = transformData[base + 14];
+      bounds = expandBoundsPoint(bounds,
+        a00 * (a00 >= 0 ? minX : maxX) + a01 * (a01 >= 0 ? minY : maxY) + a02 * (a02 >= 0 ? minZ : maxZ) + tx,
+        a10 * (a10 >= 0 ? minX : maxX) + a11 * (a11 >= 0 ? minY : maxY) + a12 * (a12 >= 0 ? minZ : maxZ) + ty,
+        a20 * (a20 >= 0 ? minX : maxX) + a21 * (a21 >= 0 ? minY : maxY) + a22 * (a22 >= 0 ? minZ : maxZ) + tz
+      );
+      bounds = expandBoundsPoint(bounds,
+        a00 * (a00 >= 0 ? maxX : minX) + a01 * (a01 >= 0 ? maxY : minY) + a02 * (a02 >= 0 ? maxZ : minZ) + tx,
+        a10 * (a10 >= 0 ? maxX : minX) + a11 * (a11 >= 0 ? maxY : minY) + a12 * (a12 >= 0 ? maxZ : minZ) + ty,
+        a20 * (a20 >= 0 ? maxX : minX) + a21 * (a21 >= 0 ? maxY : minY) + a22 * (a22 >= 0 ? maxZ : minZ) + tz
+      );
     }
     return bounds;
   }
