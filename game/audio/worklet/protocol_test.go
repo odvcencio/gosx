@@ -36,11 +36,40 @@ func TestStateFaultStopsPlaybackAndErrorClosesNode(t *testing.T) {
 }
 
 func TestStateOnlyMessageBatchesNeedTheBufferBack(t *testing.T) {
-	for _, typ := range []string{MsgReady, MsgState, MsgFault, MsgError, MsgReject, MsgSwapped, MsgTiming} {
+	for _, typ := range []string{MsgReady, MsgState, MsgFault, MsgError, MsgReject, MsgSwapped, MsgActive, MsgTiming} {
 		var s State
 		if s.Apply(Event{Type: typ}) {
 			t.Errorf("%q must not request a buffer return", typ)
 		}
+	}
+}
+
+func TestActiveRequest(t *testing.T) {
+	var s State
+	s.Apply(Event{Type: MsgReady, Clock: "exports-v1"})
+	if !s.Ready {
+		t.Fatal("not ready")
+	}
+	// Acceptance (MsgSwapped) is not promotion: the active request stays unset
+	// until the processor reports the replacement actually went active.
+	s.Apply(Event{Type: MsgSwapped, Request: "swap-1"})
+	if s.ActiveRequest != "" {
+		t.Fatalf("acceptance set ActiveRequest = %q", s.ActiveRequest)
+	}
+	if s.Apply(Event{Type: MsgActive, Request: "swap-1", Tick: 2880, Epoch: 3, ContextFrame: 72000}) {
+		t.Fatal("an active event must not request a buffer return")
+	}
+	if s.ActiveRequest != "swap-1" {
+		t.Fatalf("ActiveRequest = %q, want swap-1", s.ActiveRequest)
+	}
+	// A later acceptance does not replace the active request either.
+	s.Apply(Event{Type: MsgSwapped, Request: "swap-2"})
+	if s.ActiveRequest != "swap-1" {
+		t.Fatalf("second acceptance set ActiveRequest = %q", s.ActiveRequest)
+	}
+	s.Apply(Event{Type: MsgActive, Request: "swap-2", Tick: 5760, Epoch: 4, ContextFrame: 144000})
+	if s.ActiveRequest != "swap-2" {
+		t.Fatalf("ActiveRequest = %q, want swap-2", s.ActiveRequest)
 	}
 }
 

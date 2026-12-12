@@ -10,6 +10,12 @@ import (
 
 const ProcessorName = "gosx-wasm-audio"
 
+// ClockExportsV1 names the transport clock driven by the reactor's own
+// next_bar and tick_frames exports. A transport with this Clock echoes it in
+// the ready message before any command is sent; an empty Clock keeps the
+// fixed ticks-per-bar clock.
+const ClockExportsV1 = "exports-v1"
+
 // Backend describes the gosx_audio reactor ABI without teaching the processor
 // an engine's project format. ExportPrefix defaults to "gosx_audio_". Reactors
 // export memory, _initialize, init(rate, maxFrames, channels), render(frames),
@@ -56,17 +62,34 @@ type OpcodeCapability struct {
 // rendering starts when initialization completes and commands stay opaque.
 // Offsets address little-endian fields within each command. A replacement
 // receives a seek/play pair with Target in byte 1, then queued launch commands.
+// Clock selects who owns musical time. Empty keeps the fixed clock:
+// TicksPerBar is positive and every QuantizedOpcodes command is stamped at
+// the next bar. ClockExportsV1 requires a positive SeekUnit and zero
+// TicksPerBar; the reactor's exports drive bar lines and seek words, and
+// BarMatch, when set, limits bar stamping to matching commands (without it
+// every listed opcode is stamped). In export mode SeekBarOffset and
+// SeekTickOffset address the quotient and remainder seek words.
 type Transport struct {
-	Play               uint8   `json:"play"`
-	Stop               uint8   `json:"stop"`
-	Seek               uint8   `json:"seek"`
-	Target             uint8   `json:"target"`
-	TicksPerBeat       int     `json:"ticksPerBeat"`
-	TicksPerBar        int     `json:"ticksPerBar"`
-	SeekBarOffset      int     `json:"seekBarOffset"`
-	SeekTickOffset     int     `json:"seekTickOffset"`
-	BoundaryTickOffset int     `json:"boundaryTickOffset"`
-	QuantizedOpcodes   []uint8 `json:"quantizedOpcodes,omitempty"`
+	Play               uint8         `json:"play"`
+	Stop               uint8         `json:"stop"`
+	Seek               uint8         `json:"seek"`
+	Target             uint8         `json:"target"`
+	TicksPerBeat       int           `json:"ticksPerBeat"`
+	TicksPerBar        int           `json:"ticksPerBar"`
+	SeekBarOffset      int           `json:"seekBarOffset"`
+	SeekTickOffset     int           `json:"seekTickOffset"`
+	BoundaryTickOffset int           `json:"boundaryTickOffset"`
+	QuantizedOpcodes   []uint8       `json:"quantizedOpcodes,omitempty"`
+	Clock              string        `json:"clock,omitempty"`
+	SeekUnit           uint32        `json:"seekUnit,omitempty"`
+	BarMatch           *CommandMatch `json:"barMatch,omitempty"`
+}
+
+// CommandMatch identifies a bar request in a quantized launch command: the
+// little-endian uint32 at Offset equals Value.
+type CommandMatch struct {
+	Offset int    `json:"offset"`
+	Value  uint32 `json:"value"`
 }
 
 // ImageInfo is extracted and validated by the backend before image upload.
@@ -128,19 +151,43 @@ func (b Backend) Validate() error {
 		}
 	}
 	if t := b.Transport; t != nil {
-		if t.Play == t.Stop || t.Play == t.Seek || t.Stop == t.Seek || t.TicksPerBeat < 1 || t.TicksPerBar < 1 || b.CommandBytes < 2 ||
+		exports := t.Clock == ClockExportsV1
+		if t.Clock != "" && !exports {
+			return fmt.Errorf("audio: unknown WASM transport clock %q", t.Clock)
+		}
+		if exports != (t.SeekUnit > 0) {
+			return fmt.Errorf("audio: invalid WASM transport clock")
+		}
+		if exports && t.TicksPerBar != 0 || !exports && t.TicksPerBar < 1 {
+			return fmt.Errorf("audio: invalid WASM transport layout")
+		}
+		if !exports && t.BarMatch != nil {
+			return fmt.Errorf("audio: invalid WASM transport bar match")
+		}
+		if t.BarMatch != nil && (t.BarMatch.Offset < 2 || t.BarMatch.Offset+4 > b.CommandBytes) {
+			return fmt.Errorf("audio: invalid WASM transport bar match")
+		}
+		if t.Play == t.Stop || t.Play == t.Seek || t.Stop == t.Seek || t.TicksPerBeat < 1 || b.CommandBytes < 2 ||
 			t.SeekBarOffset < 2 || t.SeekBarOffset+4 > b.CommandBytes ||
 			t.SeekTickOffset < 2 || t.SeekTickOffset+4 > b.CommandBytes ||
 			t.BoundaryTickOffset < 2 || t.BoundaryTickOffset+8 > b.CommandBytes {
 			return fmt.Errorf("audio: invalid WASM transport layout")
 		}
-		if t.SeekBarOffset < t.SeekTickOffset+4 && t.SeekTickOffset < t.SeekBarOffset+4 {
-			return fmt.Errorf("audio: overlapping WASM seek fields")
+		overlap := func(a, aWidth, b, bWidth int) bool {
+			return a < b+bWidth && b < a+aWidth
 		}
+		if overlap(t.SeekBarOffset, 4, t.SeekTickOffset, 4) ||
+			overlap(t.SeekBarOffset, 4, t.BoundaryTickOffset, 8) ||
+			overlap(t.SeekTickOffset, 4, t.BoundaryTickOffset, 8) ||
+			t.BarMatch != nil && overlap(t.BarMatch.Offset, 4, t.BoundaryTickOffset, 8) {
+			return fmt.Errorf("audio: overlapping WASM transport fields")
+		}
+		var seen [256]bool
 		for _, op := range t.QuantizedOpcodes {
-			if op == t.Play || op == t.Stop || op == t.Seek {
+			if seen[op] || op == t.Play || op == t.Stop || op == t.Seek {
 				return fmt.Errorf("audio: quantized WASM transport opcode")
 			}
+			seen[op] = true
 		}
 	}
 	return nil
@@ -172,6 +219,19 @@ func (b Backend) Options() (map[string]any, error) {
 		return nil, err
 	}
 	var options map[string]any
-	err = json.Unmarshal(raw, &options)
-	return options, err
+	if err := json.Unmarshal(raw, &options); err != nil {
+		return nil, err
+	}
+	// encoding/json writes a []uint8 as a base64 string, but the processor
+	// iterates quantizedOpcodes as numbers; replace it with numeric entries.
+	if b.Transport != nil && len(b.Transport.QuantizedOpcodes) > 0 {
+		if tr, ok := options["transport"].(map[string]any); ok {
+			opcodes := make([]any, len(b.Transport.QuantizedOpcodes))
+			for i, op := range b.Transport.QuantizedOpcodes {
+				opcodes[i] = float64(op)
+			}
+			tr["quantizedOpcodes"] = opcodes
+		}
+	}
+	return options, nil
 }

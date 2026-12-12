@@ -51,6 +51,22 @@ replacement, queues launch commands and crossfades the old/new instances for
 5 ms. Without it, rendering starts after initialization and commands stay
 opaque. Image replacement metadata must be validated by the backend again.
 
+A transport keeps musical time with one of two clocks:
+
+- **Fixed** (empty `Clock`): `TicksPerBar` is positive, bar lines fall every
+  `TicksPerBar` ticks at the image's tempo, and every command whose opcode is in
+  `QuantizedOpcodes` is stamped with the next bar line.
+- **Reactor exports** (`Clock: "exports-v1"`): the reactor owns bar lines and
+  tempo through `next_bar(tick)` and `tick_frames(from, to)` under the export
+  prefix, both taking and returning doubles. `TicksPerBar` must be zero and
+  `SeekUnit` positive; a seek carries its tick as a quotient and remainder of
+  `SeekUnit` at `SeekBarOffset` and `SeekTickOffset`. When `BarMatch` is set,
+  only quantized commands whose little-endian `uint32` at `BarMatch.Offset`
+  equals `BarMatch.Value` are stamped. The processor echoes the clock in its
+  ready message (`{t:"r", clock:"exports-v1"}`); send no command before it.
+
+`Backend.Options` writes `quantizedOpcodes` as a list of numbers.
+
 Messages retain a small transferable protocol: `c` submits a `Uint8Array` of
 commands; `i` supplies a new image and `info`; `r` acknowledges initialization;
 `m` transfers engine messages (`n` valid bytes, `f` the engine position in sample frames since the last play); `b` returns that buffer. `e`

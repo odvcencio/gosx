@@ -15,6 +15,7 @@ const (
 	MsgError   = "e" // the processor stopped on a host error
 	MsgReject  = "x" // a request was refused
 	MsgSwapped = "t" // an image replacement was accepted
+	MsgActive  = "a" // an accepted image replacement became active (promotion)
 	MsgTiming  = "q" // timing histogram, memory and underruns
 	MsgStored  = "k" // a recording is in the sample pool (Request holds its key)
 	MsgHave    = "h" // the pool's answer to a query: the keys it holds
@@ -34,7 +35,7 @@ type Event struct {
 	// Fault is the reactor's 16-bit fault argument for MsgFault.
 	Fault uint16
 	// Err is the text of a MsgError or MsgReject event; Request echoes the
-	// request id a MsgReject or MsgSwapped answers.
+	// request id a MsgReject, MsgSwapped or MsgActive answers.
 	Err     string
 	Request string
 	// Underruns, MemoryBytes and Histogram come with MsgTiming. Histogram has
@@ -48,6 +49,12 @@ type Event struct {
 	// bytes. A MsgStored event names its key in Request.
 	Keys      []string
 	PoolBytes int
+	// Clock comes with MsgReady in export mode; empty in legacy mode.
+	Clock string
+	// Tick, Epoch and ContextFrame come with MsgActive at promotion.
+	Tick         int64
+	Epoch        uint64
+	ContextFrame uint64
 }
 
 // State is what the page knows about one kernel node. It is a plain value
@@ -65,6 +72,9 @@ type State struct {
 	// render quantum, so it lags the audio clock by up to 8*128 frames.
 	Frames    float64
 	Underruns int
+	// ActiveRequest is the request id of the last MsgActive promotion. A
+	// MsgSwapped acceptance alone does not set it.
+	ActiveRequest string
 }
 
 // Apply updates the state for ev. It returns true when the event carried the
@@ -89,6 +99,8 @@ func (s *State) Apply(ev Event) (returnBuffer bool) {
 		s.Playing = false
 	case MsgTiming:
 		s.Underruns = ev.Underruns
+	case MsgActive:
+		s.ActiveRequest = ev.Request
 	}
 	return false
 }
