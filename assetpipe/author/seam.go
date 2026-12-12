@@ -93,6 +93,9 @@ func (m *Mesh) seamGroups() [][]int {
 		at := map[Vec3][]int{}
 		for _, u := range unit {
 			for i := u.First; i < u.End && i < len(m.P); i++ {
+				if m.keepSplit[i] {
+					continue
+				}
 				at[m.P[i]] = append(at[m.P[i]], i)
 			}
 		}
