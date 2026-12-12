@@ -17,6 +17,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
+import { execFileSync } from "node:child_process";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -186,6 +188,35 @@ test("the mixer blends a weights channel at its true width", () => {
   assert.equal(applied[0].targetID, 3);
   assert.equal(applied[0].property, "weights");
   assert.deepEqual(applied[0].value, [0.5, 0.5, 0.5, 0.5]);
+});
+
+test("wide morph channels deliver independent arrays without iterating typed scratch", () => {
+  const { context } = createMixerContext();
+  const result = run(context, `(() => {
+    const mixer = createSceneAnimationMixer();
+    // Count iterator starts instead of enforcing a machine-specific time budget.
+    let iterations = 0;
+    const channels = Array.from({ length: 60 }, (_, targetID) => {
+      const channel = { targetID, property: "weights", componentCount: 8,
+        times: [0, 1], values: new Float32Array(16).fill(1, 8) };
+      const scratch = sceneAnimChannelScratch(channel, 8);
+      scratch[Symbol.iterator] = function () { iterations++; return this.values(); };
+      return channel;
+    });
+    mixer.addClip("morph", { duration: 1, channels });
+    mixer.play("morph", { fadeIn: 0 });
+    const samples = [];
+    const collect = (_, property, value) => samples.push(value);
+    mixer.update(0.25, collect);
+    mixer.update(0.5, collect);
+    return { iterations, unique: new Set(samples).size, plain: samples.every(Array.isArray),
+      first: samples[0], last: samples.at(-1) };
+  })()`);
+  assert.equal(result.unique, 120);
+  assert.equal(result.plain, true);
+  assert.deepEqual(result.first, Array(8).fill(0.25));
+  assert.deepEqual(result.last, Array(8).fill(0.75));
+  assert.equal(result.iterations, 0);
 });
 
 test("a rotation channel still slerps four values", () => {
@@ -844,7 +875,9 @@ test("active clip ownership preserves order, mutable playback and removal lifecy
   assert.deepEqual(result.afterFade.map(value => value[0]), [1, 3], "deleting a finished entry must not skip its successor");
   assert.equal(result.removed, false);
   assert.deepEqual(result.stopped, []);
-  assert.deepEqual(result.finished, []);
+  // A non-looping clip that overshoots emits its terminal key on the
+  // completing update (matching the Go mixer), then leaves.
+  assert.deepEqual(result.finished, [[3, 10]]);
   assert.equal(result.hasClips, false);
 });
 
@@ -856,7 +889,7 @@ test("STEP interpolation takes the new value exactly at an interior key (mixer a
         property: "translation", componentCount: 3, interpolation: "STEP",
         times: new Float32Array([0, 1, 2]),
         values: new Float32Array([0, 0, 0, 10, 0, 0, 20, 0, 0]),
-        _lastIndex: 0, _ci: 0,
+        _lastIndex: 0,
       });
       const mixed = [], sampled = [];
       const buf = new Float64Array(1), out = new Float64Array(3);
@@ -875,4 +908,439 @@ test("STEP interpolation takes the new value exactly at an interior key (mixer a
   // backward and forward again must not resurrect the previous interval.
   assert.deepEqual(out.mixed, [0, 10, 10, 20, 10, 0, 10]);
   assert.deepEqual(out.sampled, [0, 10, 10, 20, 10, 0, 10]);
+});
+
+// Shared playback vectors (S3D-04): the Go mixer tests in motion/mixer_test.go
+// assert the same sequences, poses and active-clip membership with explicit
+// options, so omitted-option defaults play no part here.
+
+test("shared vector: non-looping clip emits its terminal key at the exact endpoint, then leaves", () => {
+  const { context } = createMixerContext();
+  const out = run(context, `(() => {
+    const mixer = createSceneAnimationMixer();
+    mixer.addClip("a", { duration: 1, channels: [{ targetID: 1, property: "translation",
+      times: [0, 1], values: [0, 0, 0, 10, 0, 0], interpolation: "LINEAR" }] });
+    const sample = dt => { const v = []; mixer.update(dt, (id, p, val) => v.push([id, val[0]])); return v; };
+    mixer.play("a", { fadeIn: 0, loop: false, speed: 1, weight: 1 });
+    const atHalf = sample(0.5);
+    const atEnd = sample(0.5);
+    const playing = mixer.isPlaying("a");
+    const after = sample(0.5);
+    return { atHalf, atEnd, playing, after };
+  })()`) as { atHalf: number[][]; atEnd: number[][]; playing: boolean; after: number[][] };
+  assert.deepEqual(out.atHalf, [[1, 5]]);
+  assert.deepEqual(out.atEnd, [[1, 10]], "the completing update samples the terminal key");
+  assert.equal(out.playing, false);
+  assert.deepEqual(out.after, []);
+});
+
+test("shared vector: non-looping overshoot clamps to the terminal key", () => {
+  const { context } = createMixerContext();
+  const out = run(context, `(() => {
+    const mixer = createSceneAnimationMixer();
+    mixer.addClip("a", { duration: 1, channels: [{ targetID: 1, property: "translation",
+      times: [0, 1], values: [0, 0, 0, 10, 0, 0], interpolation: "LINEAR" }] });
+    const sample = dt => { const v = []; mixer.update(dt, (id, p, val) => v.push([id, val[0]])); return v; };
+    mixer.play("a", { fadeIn: 0, loop: false, speed: 1, weight: 1 });
+    const overshot = sample(2.5);
+    const playing = mixer.isPlaying("a");
+    const after = sample(0.5);
+    return { overshot, playing, after };
+  })()`) as { overshot: number[][]; playing: boolean; after: number[][] };
+  assert.deepEqual(out.overshot, [[1, 10]]);
+  assert.equal(out.playing, false);
+  assert.deepEqual(out.after, []);
+});
+
+test("shared vector: looping clip wraps at the exact endpoint", () => {
+  const { context } = createMixerContext();
+  const out = run(context, `(() => {
+    const mixer = createSceneAnimationMixer();
+    mixer.addClip("a", { duration: 1, channels: [{ targetID: 1, property: "translation",
+      times: [0, 1], values: [0, 0, 0, 10, 0, 0], interpolation: "LINEAR" }] });
+    const sample = dt => { const v = []; mixer.update(dt, (id, p, val) => v.push([id, val[0]])); return v; };
+    mixer.play("a", { fadeIn: 0, loop: true, speed: 1, weight: 1 });
+    const atEnd = sample(1);
+    const playing = mixer.isPlaying("a");
+    const after = sample(0.5);
+    return { atEnd, playing, after };
+  })()`) as { atEnd: number[][]; playing: boolean; after: number[][] };
+  assert.deepEqual(out.atEnd, [[1, 0]], "landing exactly on the duration wraps to t=0");
+  assert.equal(out.playing, true);
+  assert.deepEqual(out.after, [[1, 5]]);
+});
+
+test("shared vector: explicit zero speed pauses, and re-tuning resumes in place", () => {
+  const { context } = createMixerContext();
+  const out = run(context, `(() => {
+    const mixer = createSceneAnimationMixer();
+    mixer.addClip("a", { duration: 2, channels: [{ targetID: 1, property: "translation",
+      times: [0, 2], values: [0, 0, 0, 10, 0, 0], interpolation: "LINEAR" }] });
+    const sample = dt => { const v = []; mixer.update(dt, (id, p, val) => v.push([id, val[0]])); return v; };
+    mixer.play("a", { fadeIn: 0, loop: false, speed: 0, weight: 1 });
+    const paused = sample(1);
+    const stillPaused = sample(1);
+    const playing = mixer.isPlaying("a");
+    mixer.play("a", { fadeIn: 0, loop: false, speed: 1, weight: 1 });
+    const resumed = sample(0.5);
+    return { paused, stillPaused, playing, resumed };
+  })()`) as { paused: number[][]; stillPaused: number[][]; playing: boolean; resumed: number[][] };
+  assert.deepEqual(out.paused, [[1, 0]]);
+  assert.deepEqual(out.stillPaused, [[1, 0]]);
+  assert.equal(out.playing, true);
+  assert.deepEqual(out.resumed, [[1, 2.5]]);
+});
+
+test("shared vector: explicit zero weight stays active but contributes nothing", () => {
+  const { context } = createMixerContext();
+  const out = run(context, `(() => {
+    const mixer = createSceneAnimationMixer();
+    mixer.addClip("a", { duration: 2, channels: [{ targetID: 1, property: "translation",
+      times: [0, 2], values: [0, 0, 0, 10, 0, 0], interpolation: "LINEAR" }] });
+    const sample = dt => { const v = []; mixer.update(dt, (id, p, val) => v.push([id, val[0]])); return v; };
+    mixer.play("a", { fadeIn: 0, loop: false, speed: 1, weight: 0 });
+    const silent = sample(0.5);
+    const playing = mixer.isPlaying("a");
+    mixer.play("a", { fadeIn: 0, loop: false, speed: 1, weight: 1 });
+    const restored = sample(0);
+    return { silent, playing, restored };
+  })()`) as { silent: number[][]; playing: boolean; restored: number[][] };
+  assert.deepEqual(out.silent, []);
+  assert.equal(out.playing, true);
+  assert.deepEqual(out.restored, [[1, 2.5]], "time advanced to 0.5 while the clip was silent");
+});
+
+test("shared vector: replay after natural completion starts from t=0", () => {
+  const { context } = createMixerContext();
+  const out = run(context, `(() => {
+    const mixer = createSceneAnimationMixer();
+    mixer.addClip("a", { duration: 1, channels: [{ targetID: 1, property: "translation",
+      times: [0, 1], values: [0, 0, 0, 10, 0, 0], interpolation: "LINEAR" }] });
+    const sample = dt => { const v = []; mixer.update(dt, (id, p, val) => v.push([id, val[0]])); return v; };
+    mixer.play("a", { fadeIn: 0, loop: false, speed: 1, weight: 1 });
+    const completed = sample(1);
+    const wasPlaying = mixer.isPlaying("a");
+    mixer.play("a", { fadeIn: 0, loop: false, speed: 1, weight: 1 });
+    const replayed = sample(0.5);
+    return { completed, wasPlaying, replayed, playing: mixer.isPlaying("a") };
+  })()`) as { completed: number[][]; wasPlaying: boolean; replayed: number[][]; playing: boolean };
+  assert.deepEqual(out.completed, [[1, 10]]);
+  assert.equal(out.wasPlaying, false);
+  assert.deepEqual(out.replayed, [[1, 5]]);
+  assert.equal(out.playing, true);
+});
+
+test("shared vector: stopping during fade-in fades from the actual weight", () => {
+  const { context } = createMixerContext();
+  const out = run(context, `(() => {
+    const mixer = createSceneAnimationMixer();
+    const chan = v => [{ targetID: 1, property: "translation", times: [0, 10],
+      values: [v, 0, 0, v, 0, 0], interpolation: "LINEAR" }];
+    mixer.addClip("a", { duration: 10, channels: chan(10) });
+    mixer.addClip("b", { duration: 10, channels: chan(0) });
+    const sample = dt => { const v = []; mixer.update(dt, (id, p, val) => v.push(val[0])); return v; };
+    mixer.play("a", { fadeIn: 1, loop: false, speed: 1, weight: 1 });
+    mixer.play("b", { fadeIn: 0, loop: false, speed: 1, weight: 1 });
+    const midFade = sample(0.25);
+    mixer.stop("a", { fadeOut: 1 });
+    const interrupted = sample(0.1);
+    const done = sample(0.9);
+    return { midFade, interrupted, done, playing: mixer.isPlaying("a") };
+  })()`) as { midFade: number[]; interrupted: number[]; done: number[]; playing: boolean };
+  assert.deepEqual(out.midFade, [2]);
+  const want = 10 + (0 - 10) * (1 / 1.225);
+  assert.equal(out.interrupted.length, 1);
+  assert.ok(Math.abs((out.interrupted[0] as number) - want) < 1e-9,
+    `interrupted fade blend=${out.interrupted[0]}, want ${want}`);
+  assert.deepEqual(out.done, [0], "a leaves when its fade-out completes; b remains");
+  assert.equal(out.playing, false);
+});
+
+test("shared vector: speed-only retune during fade-in preserves the fade fraction", () => {
+  const { context } = createMixerContext();
+  const out = run(context, `(() => {
+    const mixer = createSceneAnimationMixer();
+    const chan = v => [{ targetID: 1, property: "translation", times: [0, 10],
+      values: [v, 0, 0, v, 0, 0], interpolation: "LINEAR" }];
+    mixer.addClip("a", { duration: 10, channels: chan(10) });
+    mixer.addClip("b", { duration: 10, channels: chan(0) });
+    const sample = dt => { const v = []; mixer.update(dt, (id, p, val) => v.push(val[0])); return v; };
+    mixer.play("a", { fadeIn: 1, loop: false, speed: 1, weight: 1 });
+    mixer.play("b", { fadeIn: 0, loop: false, speed: 1, weight: 1 });
+    const midFade = sample(0.25);
+    mixer.play("a", { fadeIn: 0, loop: false, speed: 2, weight: 1 });
+    mixer.stop("a", { fadeOut: 1 });
+    const interrupted = sample(0.1);
+    return { midFade, interrupted };
+  })()`) as { midFade: number[]; interrupted: number[] };
+  assert.deepEqual(out.midFade, [2]);
+  const want = 10 + (0 - 10) * (1 / 1.225);
+  assert.equal(out.interrupted.length, 1);
+  assert.ok(Math.abs((out.interrupted[0] as number) - want) < 1e-9,
+    `retuned interrupted fade blend=${out.interrupted[0]}, want ${want}`);
+});
+
+test("shared vector: explicit zero weight during fade-out silences the stopping clip", () => {
+  const { context } = createMixerContext();
+  const out = run(context, `(() => {
+    const mixer = createSceneAnimationMixer();
+    const chan = v => [{ targetID: 1, property: "translation", times: [0, 10],
+      values: [v, 0, 0, v, 0, 0], interpolation: "LINEAR" }];
+    mixer.addClip("a", { duration: 10, channels: chan(10) });
+    mixer.addClip("b", { duration: 10, channels: chan(0) });
+    const sample = dt => { const v = []; mixer.update(dt, (id, p, val) => v.push(val[0])); return v; };
+    mixer.play("a", { fadeIn: 0, loop: false, speed: 1, weight: 1 });
+    mixer.play("b", { fadeIn: 0, loop: false, speed: 1, weight: 1 });
+    sample(0.25);
+    mixer.stop("a", { fadeOut: 1 });
+    sample(0.25);
+    mixer.play("a", { fadeIn: 0, loop: false, speed: 1, weight: 0 });
+    const silenced = sample(0.1);
+    const playing = mixer.isPlaying("a");
+    sample(0.65);
+    return { silenced, playing, stillPlaying: mixer.isPlaying("a") };
+  })()`) as { silenced: number[]; playing: boolean; stillPlaying: boolean };
+  assert.deepEqual(out.silenced, [0], "the silenced stopping clip contributes nothing; b remains");
+  assert.equal(out.playing, true, "still active until its fade-out completes");
+  assert.equal(out.stillPlaying, false, "removed when its fade-out completes");
+});
+
+test("shared vector: restoring a muted interrupted fade preserves the original ramp", () => {
+  const { context } = createMixerContext();
+  const mixer = context.__gosx_scene3d_animation_api.createMixer();
+  for (const [name, x] of [["a", 10], ["b", 0]] as const) {
+    mixer.addClip(name, { duration: 10, channels: [{ targetID: 1, property: "translation",
+      times: [0, 10], values: [x, 0, 0, x, 0, 0], interpolation: "LINEAR" }] });
+    mixer.play(name, { fadeIn: name === "a" ? 1 : 0, loop: false, speed: 1, weight: 1 });
+  }
+  const check = (dt: number, weight: number) => {
+    const poses: number[] = [];
+    mixer.update(dt, (_id: number, _prop: string, value: number[]) => poses.push(value[0]));
+    const want = 10 * weight / (1 + weight);
+    assert.equal(poses.length, 1);
+    assert.ok(Math.abs(poses[0] - want) < 1e-9, `blend=${poses[0]}, want ${want}`);
+    assert.equal(mixer.isPlaying("a"), true);
+  };
+  check(0.25, 0.25);
+  mixer.stop("a", { fadeOut: 1 });
+  check(0.25, 0.25 * 0.75);
+  mixer.play("a", { loop: false, weight: 0 });
+  check(0, 0);
+  mixer.play("a", { loop: false, weight: 1 });
+  check(0, 0.25 * 0.75);
+  check(0.25, 0.25 * 0.5);
+  mixer.update(0.5, () => {});
+  assert.equal(mixer.isPlaying("a"), false);
+});
+
+test("terminal callback observes retired clips and its replay survives the update", () => {
+  const { context } = createMixerContext();
+  const out = run(context, `(() => {
+    const mixer = createSceneAnimationMixer();
+    mixer.addClip("a", { duration: 1, channels: [{ targetID: 1, property: "translation",
+      times: [0, 1], values: [0, 0, 0, 10, 0, 0], interpolation: "LINEAR" }] });
+    mixer.addClip("z", { duration: 1, channels: [{ targetID: 2, property: "translation",
+      times: [0, 1], values: [0, 0, 0, 10, 0, 0], interpolation: "LINEAR" }] });
+    mixer.play("a", { fadeIn: 0, loop: false, speed: 1, weight: 1 });
+    mixer.play("z", { fadeIn: 0, loop: false, speed: 1, weight: 0 });
+    let seen = null;
+    const first = [];
+    mixer.update(1, (id, p, val) => {
+      first.push([id, val[0]]);
+      if (!seen) {
+        seen = { a: mixer.isPlaying("a"), z: mixer.isPlaying("z") };
+        mixer.play("a", { fadeIn: 0, loop: false, speed: 1, weight: 1 });
+      }
+    });
+    const after = [];
+    mixer.update(0.5, (id, p, val) => after.push([id, val[0]]));
+    return { first, seen, after, playing: mixer.isPlaying("a") };
+  })()`) as { first: number[][]; seen: { a: boolean; z: boolean }; after: number[][]; playing: boolean };
+  assert.deepEqual(out.first, [[1, 10]]);
+  assert.deepEqual(out.seen, { a: false, z: false },
+    "contributing and zero-weight completing clips are retired before callbacks");
+  assert.deepEqual(out.after, [[1, 5]], "a callback-triggered replay starts fresh and survives");
+  assert.equal(out.playing, true);
+});
+
+// Load the checkout's mixer exports in the same isolated global as the
+// animation and mount code. The Go runtime yields once registration is done.
+async function createWasmMixerContext() {
+  const { context } = createMixerContext();
+  const cwd = path.resolve(__dirname, "../..");
+  const env = { ...process.env, GOWORK: "off", GOOS: "js", GOARCH: "wasm" };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gosx-mixer-"));
+  try {
+    const binary = path.join(dir, "client.wasm");
+    execFileSync("go", ["build", "-o", binary, "./client/wasm"], { cwd, env, stdio: "inherit" });
+    const goroot = execFileSync("go", ["env", "GOROOT"], {
+      cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
+    }).trim();
+    const shim = path.join(goroot, "lib", "wasm", "wasm_exec.js");
+    Object.assign(context, { WebAssembly, crypto, performance, TextEncoder, TextDecoder, setTimeout, clearTimeout });
+    vm.runInContext(fs.readFileSync(shim, "utf8"), context, { filename: shim });
+    const go = new context.Go();
+    const { instance } = await WebAssembly.instantiate(fs.readFileSync(binary), go.importObject);
+    const ready = new Promise<void>(resolve => { context.__gosx_runtime_ready = resolve; });
+    await Promise.race([ready, go.run(instance)]);
+    assert.equal(typeof context.__gosx_motion_mixer_create, "function");
+    context.__gosx_motion_wasm = true;
+    return context;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+type TestContext = {
+  test(name: string, body: (tc: TestContext) => void): Promise<void>;
+  after(cleanup: () => void): void;
+};
+
+test("model adapter playback through JS and Go WASM", async (t: TestContext) => {
+  const context = await createWasmMixerContext();
+  vm.runInContext(readSource("10-runtime-scene-utils.ts"), context);
+  vm.runInContext(ts.transpileModule(readSource("../runtime/scene3d/mount-webgl.ts"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText, context);
+  const api = context.__gosx_scene3d_animation_api;
+  const createModel = (testCase: TestContext, wasm: boolean) => {
+    const mixer = wasm ? null : api.createMixer();
+    const handle = wasm ? context.__gosx_motion_mixer_create() : 0;
+    if (wasm) testCase.after(() => { context.__gosx_motion_mixer_destroy(handle); });
+    const addClip = (name: string, clip: object) => {
+      if (wasm) assert.equal(context.__gosx_motion_mixer_add_clip(handle, name, api.wasmClipJSON(clip)), true);
+      else mixer.addClip(name, clip);
+    };
+    for (const [name, start, end] of [["a", 0, 10], ["b", 20, 20]] as const) {
+      addClip(name, { duration: 1, channels: [{ targetID: 1, property: "translation",
+        times: [0, 1], values: [start, 0, 0, end, 0, 0], interpolation: "LINEAR" }] });
+    }
+    const skin = { joints: [1], jointMatrices: new Float32Array(16) };
+    const record = {
+      model: { loop: false, animationFadeInMS: 0, animationFadeOutMS: 250 },
+      animation: "", animationSeq: "", animationApi: api, mixer, wasmMixerActive: wasm, wasmMixer: handle,
+      nodes: [{ children: [1] }, { translation: [2, 0, 0] }], skins: [skin], animatedTransforms: new Map(),
+    };
+    const state = { _modelAnimations: [record] };
+    const playing = (name: string) => wasm ? context.__gosx_motion_mixer_is_playing(handle, name) : mixer.isPlaying(name);
+    const active = () => context.sceneHasActiveModelAnimations(state);
+    const advance = (dt: number) => context.sceneAdvanceModelAnimations(state, dt, false);
+    const sample = (dt: number) => {
+      assert.equal(active(), true, "frame loop must keep ticking");
+      advance(dt);
+      return [record.animatedTransforms.get(1)?.translation[0], playing("a"), playing("b")];
+    };
+    const apply = (patch: object) => api.applyModelAnimation(record, patch);
+    return { record, addClip, apply, active, advance, sample, playing, jointX: () => skin.jointMatrices[12] };
+  };
+  for (const wasm of [false, true]) {
+    const backend = wasm ? "Go WASM" : "JS";
+    for (const loop of [false, true]) {
+      await t.test(backend + " derives missing duration for " + (loop ? "looping" : "one-shot") + " playback", (tc) => {
+        const { addClip, apply, sample, active, jointX } = createModel(tc, wasm);
+        for (const duration of [0, -1, undefined]) {
+          addClip("a", { duration, channels: [
+            { targetID: 1, property: "translation", times: [0, 1], values: [0, 0, 0, 10, 0, 0] },
+            { targetID: 1, property: "scale", times: [0, 0.5], values: [1, 1, 1, 2, 2, 2] },
+          ] });
+          apply({ animation: "a", animationSeq: String(duration), loop });
+          const x = loop ? 2.5 : 10;
+          assert.deepEqual(sample(1.25), [x, loop, false]);
+          assert.equal(jointX(), x);
+          assert.equal(active(), loop);
+        }
+      });
+    }
+    await t.test(backend + " outgoing endpoint leaves the selection running until its own last key", (tc) => {
+      const { addClip, apply, sample, active, jointX } = createModel(tc, wasm);
+      addClip("b", { duration: 0.25, channels: [{ targetID: 1, property: "translation",
+        times: [0, 0.25], values: [20, 0, 0, 30, 0, 0], interpolation: "LINEAR" }] });
+      apply({ animation: "a" });
+      sample(0.875);
+      apply({ animation: "b", animationFadeOutMS: 500 });
+      // A reaches x=10 at 75% influence while B reaches x=25 at full weight.
+      const [x, outgoing, selected] = sample(0.125);
+      assert.ok(Math.abs(x - (10 * 0.75 + 25) / 1.75) < 1e-5);
+      assert.deepEqual([outgoing, selected], [false, true]);
+      assert.deepEqual(sample(0.125), [30, false, false]);
+      assert.equal(jointX(), 30);
+      assert.equal(active(), false);
+    });
+    for (const start of [0.25, 0.75, 0.875]) {
+      await t.test(backend + " holds the short selection across a 500 ms fade starting at " + start, (tc) => {
+        for (const steps of [[0.5], [0.125, 0.125, 0.25]]) {
+          const { addClip, apply, sample, active, advance, jointX } = createModel(tc, wasm);
+          addClip("b", { duration: 0.125, channels: [{ targetID: 1, property: "translation",
+            times: [0, 0.125], values: [20, 0, 0, 30, 0, 0], interpolation: "LINEAR" }] });
+          apply({ animation: "a" });
+          sample(start);
+          apply({ animation: "b", animationFadeOutMS: 500 });
+          // A can outlive the fade, end during it, or end on B's last tick.
+          assert.deepEqual(sample(steps[0]), [30, false, false]);
+          for (const dt of steps.slice(1)) advance(dt);
+          assert.equal(jointX(), 30);
+          assert.equal(active(), false);
+          apply({ animation: "" });
+          advance(0);
+          assert.equal(jointX(), 2, "clearing the held selection restores the bind pose");
+        }
+      });
+    }
+    for (const endFirst of [false, true]) {
+      await t.test(backend + " clear restores the joint when " + (endFirst ? "the clip ends first" : "the fade ends first"), (tc) => {
+        const { apply, active, sample, jointX } = createModel(tc, wasm);
+        apply({ animation: "a" });
+        sample(endFirst ? 0.9 : 0.5);
+        assert.equal(jointX(), endFirst ? 9 : 5);
+        apply({ animation: "" });
+        assert.deepEqual(sample(0.1), [endFirst ? 10 : 6, !endFirst, false]);
+        assert.equal(jointX(), endFirst ? 10 : 6);
+        assert.deepEqual(sample(0.15), [undefined, false, false]);
+        assert.equal(jointX(), 2);
+        assert.equal(active(), false, "no further frame after restoring defaults");
+      });
+    }
+    await t.test(backend + " controls after completion preserve the terminal pose and sequence until replay", (tc) => {
+      const { record, apply, active, advance, sample, playing, jointX } = createModel(tc, wasm);
+      apply({ animation: "a", animationSeq: "s1" });
+      assert.deepEqual(sample(1), [10, false, false]);
+      assert.equal(active(), false);
+      apply({ animationSpeed: 0 });
+      advance(0.1);
+      assert.equal(jointX(), 10);
+      assert.equal(playing("a"), false);
+      assert.equal(record.animationSeq, "s1");
+      assert.equal(active(), false);
+      apply({ animation: "a", animationSeq: "s2" });
+      assert.deepEqual(sample(0.25), [0, true, false], "replay uses the saved zero speed");
+      apply({ animationSpeed: 1 });
+      assert.deepEqual(sample(0.25), [2.5, true, false]);
+    });
+  }
+  await t.test("replay and rapid reselection", (tc) => {
+    const scenario = (wasm: boolean, next: "replay" | "switch" | "clear" | "speed") => {
+      const { record, apply, sample } = createModel(tc, wasm);
+      apply(next === "replay" ? { animation: "a", animationSeq: "s1" } : { animation: "a" });
+      const frames = [sample(0.5)];
+      if (next === "replay") {
+        apply({ animation: "a", animationSeq: "s2" });
+      } else {
+        apply({ animation: next === "switch" ? "b" : "" });
+        frames.push(sample(0.1));
+        apply(next === "speed" ? { animation: "a", animationSpeed: 2 } : { animation: "a" });
+      }
+      frames.push(sample(0.25));
+      assert.equal(record.animation, "a");
+      return frames;
+    };
+    for (const next of ["replay", "switch", "clear", "speed"] as const) {
+      const js = scenario(false, next);
+      const wasm = scenario(true, next);
+      assert.deepEqual(wasm, js, next + " decoded poses and active clips");
+      const expected = [[5, true, false]];
+      if (next === "switch") expected.push([14.75, true, true]);
+      else if (next !== "replay") expected.push([6, true, false]);
+      assert.deepEqual(js, [...expected, [next === "speed" ? 5 : 2.5, true, false]], next);
+    }
+  });
 });

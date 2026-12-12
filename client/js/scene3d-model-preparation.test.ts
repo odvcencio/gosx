@@ -166,8 +166,6 @@ test('preparation is separately gated and has a fixed new-chunk size bound', () 
   for (const base of ['bootstrap.js', 'bootstrap-feature-scene3d.js', 'bootstrap-feature-scene3d-command.js']) {
     assert.ok(!chunks.find(chunk => chunk.name === base).sources.includes('../runtime/scene3d/model-preparation.ts'));
   }
-  // Profile-aware preparation emits 1,292 measured Brotli bytes; the optional
-  // chunk remains isolated and its other fixed limits are unchanged.
   for (const [suffix, limit] of [['', 4096], ['.gz', 1536], ['.br', 1292]]) {
     assert.ok(fs.statSync(require('./built-runtime.ts').builtFile(chunk.name + suffix)).size <= limit, 'new optional chunk budget ' + suffix);
   }
@@ -241,4 +239,35 @@ test('rigid preparation failure is explicit and opt-out leaves it untouched',asy
  await rejected;
  assert.equal(h.listeners.size,0);
  assert.throws(()=>h.prepare([{id:'bad',src:'/bad.glb',rigidGeometry:1}]),/preparation/);
+});
+
+test('preparation bounds concurrent preloads, passes signal and mount scope, and handles 32 models', async () => {
+  const h: any = boundary(null), controller: any = new AbortController();
+  const requests: any[] = Array.from({ length: 32 }, (_unused: any, i: number): any => ({ id: 'm' + i, src: '/m' + i + '.glb' }));
+  const wait: any = h.prepare(requests, controller);
+  await tick(); await tick();
+  assert.ok(h.calls.length >= 1 && h.calls.length <= 4, 'bounded preload batch, got ' + h.calls.length);
+  assert.ok(h.calls.every((call: any) => call.meta && call.meta.signal === controller.signal), 'signal reaches every preload');
+  assert.ok(h.calls.every((call: any) => call.meta && call.meta.scope === h.mount), 'mount scope reaches every preload');
+  for (let wave = 0; wave < 40; wave++) {
+    for (const call of [...h.calls]) {
+      if (h.pending.has(call.src)) { h.pending.get(call.src).resolve({ objects: [{}] }); h.pending.delete(call.src); }
+    }
+    await tick();
+    if (h.calls.length >= 32 && [...h.pending.keys()].length === 0) break;
+  }
+  assert.deepEqual({ ...(await wait) }, { models: 32, textures: 0 });
+});
+
+test('preparation cancellation aborts the signal handed to preloads', async () => {
+  const h: any = boundary(null), controller: any = new AbortController();
+  const wait: any = h.prepare(undefined, controller);
+  const rejected: any = assert.rejects(wait, /canceled/);
+  await tick();
+  assert.equal(h.calls.length, 1);
+  const signal: any = h.calls[0].meta.signal;
+  assert.ok(signal, 'preload received a signal');
+  controller.abort();
+  await rejected;
+  assert.equal(signal.aborted, true, 'preload signal aborted with preparation');
 });

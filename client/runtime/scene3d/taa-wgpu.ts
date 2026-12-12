@@ -20,40 +20,37 @@
 // resolve, and velocityView() hands the mover velocities to the blur.
 //
 // History resets on resize, sample-count or post-chain change, a projection change, a camera cut (more than 2 units or 60 degrees in one
-// frame), a gap over 250 ms, and renderer replacement (a new renderer owns new history).
+// frame), a gap over 250 ms, and renderer replacement (a new renderer owns new history); stats().taaResetReason records why.
 
-const WGSL_TAA_VELOCITY = `struct MoverUniforms { current: mat4x4f, previous: mat4x4f, jitter: vec4f };
+const WGSL_TAA_MOVER = `struct MoverUniforms { current: mat4x4f, previous: mat4x4f, jitter: vec4f };
 @group(0) @binding(0) var<uniform> mover: MoverUniforms;
 struct VelocityOut { @builtin(position) clip: vec4f, @location(0) current: vec4f, @location(1) previous: vec4f };
-@vertex fn vertexMain(@location(0) position: vec3f, @location(1) previousPosition: vec3f) -> VelocityOut {
-var out: VelocityOut; out.current = mover.current * vec4f(position, 1.0);
-out.clip = out.current + vec4f(mover.jitter.xy * out.current.w, 0.0, 0.0); out.previous = mover.previous * vec4f(previousPosition, 1.0); return out; }
+`;
+const WGSL_TAA_VECTOR = `
 fn uvOf(clip: vec4f) -> vec2f { let n = clip.xy / clip.w; return vec2f(n.x * 0.5 + 0.5, 0.5 - n.y * 0.5); }
 @fragment fn fragmentMain(in: VelocityOut) -> @location(0) vec4f {
 if (in.previous.w <= 0.0) { return vec4f(0.0, 0.0, in.current.w, -0.0001); }
 return vec4f(uvOf(in.previous) - uvOf(in.current), in.current.w, -min(in.previous.w, 65504.0)); }`;
+const WGSL_TAA_VELOCITY = WGSL_TAA_MOVER + `@vertex fn vertexMain(@location(0) position: vec3f, @location(1) previousPosition: vec3f) -> VelocityOut {
+    var out: VelocityOut;
+    out.current = mover.current * vec4f(position, 1.0);
+    out.clip = out.current + vec4f(mover.jitter.xy * out.current.w, 0.0, 0.0);
+    out.previous = mover.previous * vec4f(previousPosition, 1.0);
+    return out;
+}` + WGSL_TAA_VECTOR;
 
 // An instanced mesh's velocity: the camera's current and previous view-projection with each instance's current and previous matrix, four
 // vec4 attributes each. Instance steps are per instance; slots 1 to 4 are this frame's matrices, 5 to 8 last frame's.
-const WGSL_TAA_VELOCITY_INSTANCED = `
-struct MoverUniforms { current: mat4x4f, previous: mat4x4f, jitter: vec4f };
-@group(0) @binding(0) var<uniform> mover: MoverUniforms;
-struct VelocityOut { @builtin(position) clip: vec4f, @location(0) current: vec4f, @location(1) previous: vec4f };
-@vertex fn vertexMain(@location(0) position: vec3f,
+const WGSL_TAA_VELOCITY_INSTANCED = WGSL_TAA_MOVER + `@vertex fn vertexMain(@location(0) position: vec3f,
     @location(1) c0: vec4f, @location(2) c1: vec4f, @location(3) c2: vec4f, @location(4) c3: vec4f,
     @location(5) p0: vec4f, @location(6) p1: vec4f, @location(7) p2: vec4f, @location(8) p3: vec4f) -> VelocityOut {
     var out: VelocityOut;
-    out.clip = mover.current * (mat4x4f(c0, c1, c2, c3) * vec4f(position, 1.0));
-    out.current = out.clip;
-    out.clip += vec4f(mover.jitter.xy * out.current.w, 0.0, 0.0);
+    out.current = mover.current * (mat4x4f(c0, c1, c2, c3) * vec4f(position, 1.0));
+    out.clip = out.current + vec4f(mover.jitter.xy * out.current.w, 0.0, 0.0);
     out.previous = mover.previous * (mat4x4f(p0, p1, p2, p3) * vec4f(position, 1.0));
     return out;
-}
-fn uvOf(clip: vec4f) -> vec2f { let n = clip.xy / clip.w; return vec2f(n.x * 0.5 + 0.5, 0.5 - n.y * 0.5); }
-@fragment fn fragmentMain(in: VelocityOut) -> @location(0) vec4f {
-    if (in.previous.w <= 0.0) { return vec4f(0.0, 0.0, in.current.w, -0.0001); }
-    return vec4f(uvOf(in.previous) - uvOf(in.current), in.current.w, -min(in.previous.w, 65504.0));
-}`;
+}` + WGSL_TAA_VECTOR;
+
 // A blended instanced mover marks its pixels reactive (a = 2), where the scene depth shows it: an occluded mover discards, as a particle does.
 const WGSL_TAA_INSTANCED_MASK = `
 struct MoverUniforms { current: mat4x4f, previous: mat4x4f, jitter: vec4f };
@@ -66,6 +63,9 @@ struct MoverUniforms { current: mat4x4f, previous: mat4x4f, jitter: vec4f };
     if (fragCoord.z > textureLoad(sceneDepth, vec2i(fragCoord.xy), 0)) { discard; }
     return vec4f(0.0, 0.0, 0.0, 2.0);
 }`;
+
+// Blit and sharpening cover a single fullscreen triangle.
+const WGSL_TAA_FULLSCREEN = `@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0)); return vec4f(p[i], 0.0, 1.0); }`;
 
 function wgpuTAAResolveWGSL(multisampled: boolean, upscale: boolean): string {
   return `
@@ -356,7 +356,7 @@ return ResolveOut(color, pkC(cf, 0u));
 
 function wgpuTAABlitWGSL(): string {
   return `@group(0) @binding(0) var source: texture_2d<f32>;
-@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0)); return vec4f(p[i], 0.0, 1.0); }
+${WGSL_TAA_FULLSCREEN}
 @fragment fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f { return textureLoad(source, vec2i(position.xy), 0); }`;
 }
 
@@ -364,7 +364,7 @@ function wgpuTAABlitWGSL(): string {
 function wgpuTAARCASWGSL(): string {
   return `struct TAARCASParams { strength: f32, clampLimit: f32, _p0: f32, _p1: f32 };
 @group(0) @binding(0) var source: texture_2d<f32>; @group(0) @binding(1) var<uniform> rcas: TAARCASParams;
-@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0)); return vec4f(p[i], 0.0, 1.0); }
+${WGSL_TAA_FULLSCREEN}
 fn rcT(p: vec2i, dm: vec2i) -> vec3f { return clamp(textureLoad(source, clamp(p, vec2i(0), dm), 0).rgb, vec3f(0.0), vec3f(1.0)); }
 @fragment fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
 let dm = vec2i(textureDimensions(source)) - vec2i(1); let px = clamp(vec2i(position.xy), vec2i(0), dm);
@@ -402,17 +402,24 @@ function sceneWebGPUTAAJitter(projection: Float32Array, offset: number, width: n
 }
 
 function sceneWebGPUInvertMat4(m: Float32Array, out: Float32Array): boolean {
-  const a = new Float32Array(m); out.fill(0); for (let i = 0; i < 4; i++) out[i * 5] = 1;
+  const a = new Float32Array(m);
+  out.set(SCENE_WEBGPU_TAA_IDENTITY);
+  const matrices = [a, out];
   for (let i = 0; i < 4; i++) {
     let p = i; for (let r = i + 1; r < 4; r++) if (Math.abs(a[r * 4 + i]!) > Math.abs(a[p * 4 + i]!)) p = r;
     const d = a[p * 4 + i]!; if (!d || !isFinite(d)) return false;
-    for (let c = 0; c < 4; c++) {
-      let t = a[i * 4 + c]!; a[i * 4 + c] = a[p * 4 + c]! / d; if (p !== i) a[p * 4 + c] = t;
-      t = out[i * 4 + c]!; out[i * 4 + c] = out[p * 4 + c]! / d; if (p !== i) out[p * 4 + c] = t;
+    for (const matrix of matrices) {
+      for (let c = 0; c < 4; c++) {
+        const row = i * 4 + c, pivot = p * 4 + c;
+        const value = matrix[pivot]! / d;
+        matrix[pivot] = matrix[row]!;
+        matrix[row] = value;
+      }
     }
-    for (let r = 0; r < 4; r++) if (r !== i) {
+    for (let r = 0; r < 4; r++) {
+      if (r === i) continue;
       const f = a[r * 4 + i]!;
-      for (let c = 0; c < 4; c++) { a[r * 4 + c] -= f * a[i * 4 + c]!; out[r * 4 + c] -= f * out[i * 4 + c]!; }
+      for (const matrix of matrices) for (let c = 0; c < 4; c++) matrix[r * 4 + c] -= f * matrix[i * 4 + c]!;
     }
   }
   return true;
@@ -420,28 +427,31 @@ function sceneWebGPUInvertMat4(m: Float32Array, out: Float32Array): boolean {
 
 // sceneWebGPUTAAWaterRegions packs the ocean band and up to four pools.
 function sceneWebGPUTAAWaterRegions(bundle: any, out: Float32Array, offset: number) {
-  var ocean = bundle && bundle.environment && bundle.environment.ocean;
-  out[offset] = ocean ? sceneNumber(ocean.level, 0) : 0;
-  out[offset + 1] = ocean ? Math.max(0.05, sceneNumber(ocean.waveHeight, 0.8) * 0.75) : 0;
-  out[offset + 2] = ocean ? 1 : 0;
-  out[offset + 3] = 0;
-  var pools = Array.isArray(bundle && bundle.waterSystems) ? bundle.waterSystems : [];
-  for (var k = 0; k < 4; k++) {
-    var pool = pools[k], base = offset + 4 + k * 4;
-    out[base] = pool ? Math.max(0.001, sceneNumber(pool.poolWidth, 1)) : 0;
-    out[base + 1] = pool ? Math.max(0.001, sceneNumber(pool.poolLength, 1)) : 0;
-    out[base + 2] = pool ? 0.2 * Math.max(0.001, sceneNumber(pool.poolHeight, 1)) + 0.02 : 0;
-    out[base + 3] = pool ? 1 : 0;
+  const ocean = bundle?.environment?.ocean;
+  out.fill(0, offset, offset + 20);
+  if (ocean) {
+    out[offset] = sceneNumber(ocean.level, 0);
+    out[offset + 1] = Math.max(0.05, sceneNumber(ocean.waveHeight, 0.8) * 0.75);
+    out[offset + 2] = 1;
+  }
+  for (let i = 0; i < 4; i++) {
+    const pool = bundle?.waterSystems?.[i];
+    if (!pool) continue;
+    const base = offset + 4 + i * 4;
+    out[base] = Math.max(0.001, sceneNumber(pool.poolWidth, 1));
+    out[base + 1] = Math.max(0.001, sceneNumber(pool.poolLength, 1));
+    out[base + 2] = 0.2 * Math.max(0.001, sceneNumber(pool.poolHeight, 1)) + 0.02;
+    out[base + 3] = 1;
   }
 }
 
 function taaDestroyTargets(st: any) {
-  for (var i = 0; i < st.history.length; i++) {
-    st.history[i].texture.destroy();
-    st.history[i].confidenceTexture.destroy();
+  for (const { texture, confidenceTexture } of st.history) {
+    texture.destroy();
+    confidenceTexture.destroy();
   }
-  if (st.velocity) st.velocity.destroy();
-  if (st.velocityDepth) st.velocityDepth.destroy();
+  st.velocity?.destroy();
+  st.velocityDepth?.destroy();
   st.history = []; st.reconstructed = st.velocity = st.velocityDepth = st.velocityView = null; st.valid = false;
   taaReleaseDepthHistory(st);
 }
@@ -463,39 +473,39 @@ function taaEnsureTargets(st: any, r: any, w: number, h: number, outputWidth: nu
   if (st.velocity && st.taa === (st.history.length > 0) && w === st.width && h === st.height &&
       outputWidth === st.outputWidth && outputHeight === st.outputHeight) return;
   taaDestroyTargets(st);
+  const attachment = GPUTextureUsage.RENDER_ATTACHMENT, sampled = attachment | GPUTextureUsage.TEXTURE_BINDING;
+  const target = (label: string, format: string, width: number, height: number, usage = sampled) =>
+    r.device.createTexture({ label: "gosx-taa-" + label, format, size: [width, height, 1], usage });
   for (var i = 0; st.taa && i < 2; i++) {
-    var texture = r.device.createTexture({ label: "gosx-taa-history", size: [outputWidth, outputHeight, 1], format: "rgba16float",
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
-    var confidence = r.device.createTexture({ label: "gosx-taa-confidence", size: [outputWidth, outputHeight, 1], format: st.upscale ? "rgba8unorm" : "r8unorm",
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
-    st.history.push({ texture: texture, view: texture.createView(), confidenceTexture: confidence, confidenceView: confidence.createView() });
+    const texture = target("history", "rgba16float", outputWidth, outputHeight);
+    const confidence = target("confidence", st.upscale ? "rgba8unorm" : "r8unorm", outputWidth, outputHeight);
+    st.history.push({ texture, view: texture.createView(), confidenceTexture: confidence, confidenceView: confidence.createView() });
   }
-  st.velocity = r.device.createTexture({ label: "gosx-taa-velocity", size: [w, h, 1], format: "rgba16float",
-    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
-  st.velocityDepth = r.device.createTexture({ label: "gosx-taa-velocity-depth", size: [w, h, 1], format: "depth24plus",
-    usage: GPUTextureUsage.RENDER_ATTACHMENT });
+  st.velocity = target("velocity", "rgba16float", w, h, sampled | GPUTextureUsage.COPY_SRC);
+  st.velocityDepth = target("velocity-depth", "depth24plus", w, h, attachment);
   st.velocityView = st.velocity.createView();
   st.width = w; st.height = h; st.outputWidth = outputWidth; st.outputHeight = outputHeight;
 }
 function taaPipeline(st: any, r: any, key: string, build: () => any) { return st.pipelines[key] || (st.pipelines[key] = build()); }
-function taaBuildPass(r: any, label: string, wgslLabel: string, code: string, entries: any[], targets: any[], bglLabel?: string, geometry?: { buffers: any[]; depthStencil: any }) {
-  const layout = r.device.createBindGroupLayout({ label: bglLabel || label, entries });
+function taaBuildPass(r: any, label: string, wgslLabel: string, code: string, entries: any[], targets: any[], bglLabel?: string, geometry?: { buffers: any[]; depthStencil: any; layout?: any; depthLayout?: any }) {
+  const layout = geometry?.layout || r.device.createBindGroupLayout({ label: bglLabel || label, entries });
+  const depthLayout = geometry?.depthLayout;
   const mod = r.device.createShaderModule({ label: wgslLabel, code });
-  const desc: any = { label, layout: r.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+  const desc: any = { label, layout: r.device.createPipelineLayout({ bindGroupLayouts: depthLayout ? [layout, depthLayout] : [layout] }),
     vertex: { module: mod, entryPoint: "vertexMain" }, fragment: { module: mod, entryPoint: "fragmentMain", targets }, primitive: { topology: "triangle-list" } };
   if (geometry) {
     desc.vertex.buffers = geometry.buffers;
     desc.depthStencil = geometry.depthStencil;
   }
-  return { layout, pipeline: wgpuCreateValidatedPipeline(r.device, "render", desc) };
+  return { layout, depthLayout, pipeline: wgpuCreateValidatedPipeline(r.device, "render", desc) };
 }
 function taaResolvePipeline(st: any, r: any, ms: boolean, upscale: boolean) {
   return taaPipeline(st, r, (upscale ? "upscale" : "resolve") + (ms ? "ms" : ""), function() {
-    const F = GPUShaderStage.FRAGMENT, dm = { sampleType: "depth", multisampled: ms }, fl = { sampleType: "float" }, uf = { sampleType: "unfilterable-float" };
+    const depth = { texture: { sampleType: "depth", multisampled: ms } };
+    const color = { texture: { sampleType: "float" } }, data = { texture: { sampleType: "unfilterable-float" } };
+    const entries = [color, color, depth, data, { sampler: { type: "filtering" } }, { buffer: { type: "uniform" } }, depth, data];
     return taaBuildPass(r, "gosx-taa-resolve", upscale ? "taa-upscale-resolve" : "taa-resolve", wgpuTAAResolveWGSL(ms, upscale),
-      [{ binding: 0, visibility: F, texture: fl }, { binding: 1, visibility: F, texture: fl }, { binding: 2, visibility: F, texture: dm },
-       { binding: 3, visibility: F, texture: uf }, { binding: 4, visibility: F, sampler: { type: "filtering" } }, { binding: 5, visibility: F, buffer: { type: "uniform" } },
-       { binding: 6, visibility: F, texture: dm }, { binding: 7, visibility: F, texture: uf }],
+      entries.map((entry, binding) => ({ binding, visibility: GPUShaderStage.FRAGMENT, ...entry })),
       [{ format: "rgba16float" }, { format: upscale ? "rgba8unorm" : "r8unorm" }]);
   });
 }
@@ -512,6 +522,15 @@ function taaVelocityPipeline(st: any, r: any) {
       { buffers: [pos(0), pos(1)], depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" } });
   });
 }
+const taaMaskTarget = { format: "rgba16float", blend: {
+  color: { operation: "add", srcFactor: "zero", dstFactor: "one" },
+  alpha: { operation: "max", srcFactor: "one", dstFactor: "one" },
+} };
+function taaMaskDepth(device: any, ms: boolean) {
+  return device.createBindGroupLayout({ label: "gosx-taa-mask-depth", entries: [
+    { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", multisampled: ms } },
+  ] });
+}
 function taaMaskPipeline(st: any, r: any, ms: boolean) {
   return taaPipeline(st, r, "mask" + (ms ? "ms" : ""), function() {
     var code = [WGSL_FRAME_STRUCTS, "@group(0) @binding(0) var<uniform> frame: FrameUniforms;", "struct PointsUniforms {", WGSL_POINTS_UNIFORM_FIELDS, "};",
@@ -520,17 +539,14 @@ function taaMaskPipeline(st: any, r: any, ms: boolean) {
       "    if (pointsShade(in).a < 0.05 || fragCoord.z > textureLoad(sceneDepth, vec2i(fragCoord.xy), 0)) { discard; }",
       "    return vec4f(0.0, 0.0, 0.0, 2.0);",
       "}"].join("\n");
-    var depthLayout = r.device.createBindGroupLayout({ label: "gosx-taa-mask-depth", entries: [
-      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", multisampled: ms } },
-    ] });
+    const depthLayout = taaMaskDepth(r.device, ms);
     var emptyLayout = r.device.createBindGroupLayout({ label: "gosx-taa-mask-empty", entries: [] });
     var emptyGroup = r.device.createBindGroup({ label: "gosx-taa-mask-empty", layout: emptyLayout, entries: [] });
     var module = r.device.createShaderModule({ label: "taa-particle-mask", code: code });
     return { depthLayout: depthLayout, emptyGroup: emptyGroup, pipeline: wgpuCreateValidatedPipeline(r.device, "render", { label: "gosx-taa-particle-mask",
       layout: r.device.createPipelineLayout({ bindGroupLayouts: [r.frameLayout, emptyLayout, r.pointsLayout, depthLayout] }),
       vertex: { module: r.pointsVertex, entryPoint: "vertexMain", buffers: [] },
-      fragment: { module: module, entryPoint: "fragmentMain", targets: [{ format: "rgba16float",
-        blend: { color: { operation: "add", srcFactor: "zero", dstFactor: "one" }, alpha: { operation: "max", srcFactor: "one", dstFactor: "one" } } }] },
+      fragment: { module: module, entryPoint: "fragmentMain", targets: [taaMaskTarget] },
       primitive: { topology: "triangle-list" }, depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "always" } }) };
   });
 }
@@ -538,37 +554,28 @@ function taaMaskPipeline(st: any, r: any, ms: boolean) {
 function taaMatrixAttributes(first: number) {
   return [0, 1, 2, 3].map(function(k: number) { return { shaderLocation: first + k, offset: k * 16, format: "float32x4" }; });
 }
-function taaInstancedVelocityPipeline(st: any, r: any) {
-  return taaPipeline(st, r, "velocity-instanced", function() {
-    var module = r.device.createShaderModule({ label: "taa-velocity-instanced", code: WGSL_TAA_VELOCITY_INSTANCED });
-    var layout = taaVelocityPipeline(st, r).layout;
-    var matrices = function(first: number) { return { arrayStride: 64, stepMode: "instance", attributes: taaMatrixAttributes(first) }; };
-    return { layout: layout, pipeline: wgpuCreateValidatedPipeline(r.device, "render", { label: "gosx-taa-velocity-instanced", layout: r.device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-      vertex: { module: module, entryPoint: "vertexMain", buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] }, matrices(1), matrices(5)] },
-      fragment: { module: module, entryPoint: "fragmentMain", targets: [{ format: "rgba16float" }] },
-      primitive: { topology: "triangle-list" }, depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less" } }) };
+function taaInstancePipeline(st: any, r: any, mask = false, ms = false) {
+  const name = mask ? "taa-instanced-mask" : "taa-velocity-instanced";
+  return taaPipeline(st, r, name + ms, () => {
+    const layout = taaVelocityPipeline(st, r).layout;
+    const depthLayout = mask && taaMaskDepth(r.device, ms);
+    const code = mask ? WGSL_TAA_INSTANCED_MASK.replace("DEPTH_TYPE", ms ? "texture_depth_multisampled_2d" : "texture_depth_2d") : WGSL_TAA_VELOCITY_INSTANCED;
+    const target = mask ? taaMaskTarget : { format: "rgba16float" };
+    const buffers: any[] = [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] }];
+    for (const first of mask ? [1] : [1, 5]) buffers.push({ arrayStride: 64, stepMode: "instance", attributes: taaMatrixAttributes(first) });
+    return taaBuildPass(r, "gosx-" + name, name, code, [], [target], undefined, {
+      layout, depthLayout, buffers, depthStencil: { format: "depth24plus", depthWriteEnabled: !mask, depthCompare: mask ? "always" : "less" },
+    });
   });
 }
-function taaInstancedMaskPipeline(st: any, r: any, ms: boolean) {
-  return taaPipeline(st, r, "instanced-mask" + (ms ? "ms" : ""), function() {
-    var module = r.device.createShaderModule({ label: "taa-instanced-mask", code: WGSL_TAA_INSTANCED_MASK.replace("DEPTH_TYPE", ms ? "texture_depth_multisampled_2d" : "texture_depth_2d") });
-    var layout = taaVelocityPipeline(st, r).layout;
-    var depthLayout = r.device.createBindGroupLayout({ label: "gosx-taa-instanced-mask-depth", entries: [
-      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", multisampled: ms } },
-    ] });
-    return { layout: layout, depthLayout: depthLayout, pipeline: wgpuCreateValidatedPipeline(r.device, "render", { label: "gosx-taa-instanced-mask",
-      layout: r.device.createPipelineLayout({ bindGroupLayouts: [layout, depthLayout] }),
-      vertex: { module: module, entryPoint: "vertexMain", buffers: [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] }, { arrayStride: 64, stepMode: "instance", attributes: taaMatrixAttributes(1) }] },
-      fragment: { module: module, entryPoint: "fragmentMain", targets: [{ format: "rgba16float",
-        blend: { color: { operation: "add", srcFactor: "zero", dstFactor: "one" }, alpha: { operation: "max", srcFactor: "one", dstFactor: "one" } } }] },
-      primitive: { topology: "triangle-list" }, depthStencil: { format: "depth24plus", depthWriteEnabled: false, depthCompare: "always" } }) };
-  });
-}
-function taaEnsureMoverBuffer(st: any, r: any, count: number) {
-  if (st.moverBuffer && st.moverCapacity >= count) return;
-  if (st.moverBuffer) st.moverBuffer.destroy();
-  st.moverCapacity = Math.max(16, count * 2);
-  st.moverBuffer = r.device.createBuffer({ label: "gosx-taa-movers", size: st.moverCapacity * 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+// Velocity draws use dynamic uniforms with 256-byte alignment. Instance
+// streams and uniform buffers both grow geometrically as movers appear.
+function taaGrowBuffer(r: any, owner: any, key: string, label: string, bytes: number, uniform = false) {
+  const buffer = owner[key];
+  if (buffer?.size >= bytes) return buffer;
+  buffer?.destroy();
+  const usage = uniform ? GPUBufferUsage.UNIFORM : GPUBufferUsage.VERTEX;
+  return owner[key] = r.device.createBuffer({ label, size: Math.max(256, bytes * 2), usage: usage | GPUBufferUsage.COPY_DST });
 }
 // drawMovers renders every retained or skinned mesh that moved since the
 // previous frame and returns how many it drew.
@@ -590,7 +597,7 @@ function taaDrawMovers(st: any, r: any, pass: any, objects: any[], skipIds?: Set
   }
   st.movers.forEach(function(_value: any, id: any) { if (!seen.has(id)) st.movers.delete(id); });
   if (!list.length) return 0;
-  taaEnsureMoverBuffer(st, r, list.length);
+  taaGrowBuffer(r, st, "moverBuffer", "gosx-taa-movers", list.length * 256, true);
   var vp = taaVelocityPipeline(st, r), data = new Float32Array(64);
   data[32] = 2 * st.jitter[0]; data[33] = -2 * st.jitter[1];
   var group = r.device.createBindGroup({ layout: vp.layout, entries: [{ binding: 0, resource: { buffer: st.moverBuffer, size: 144 } }] });
@@ -612,26 +619,9 @@ function taaDrawMovers(st: any, r: any, pass: any, objects: any[], skipIds?: Set
   }
   return drawn;
 }
-// taaInstancedLists is every instanced mesh the frame draws, with the blend of the list it came from.
-function taaInstancedLists(frame: any): any[] {
-  var lists = frame.instancedDrawList || {}, out: any[] = [];
-  ["opaque", "alpha", "additive"].forEach(function(blend: string) { (lists[blend] || []).forEach(function(mesh: any) { out.push({ mesh: mesh, blend: blend }); }); });
-  return out;
-}
-// taaGrowInstanceBuffer returns a vertex buffer of at least bytes, keeping the one it has when it is big enough.
-function taaGrowInstanceBuffer(r: any, owner: any, key: string, label: string, bytes: number) {
-  var buffer = owner[key];
-  if (buffer && buffer.size >= bytes) return buffer;
-  if (buffer) buffer.destroy();
-  return owner[key] = r.device.createBuffer({ label: label, size: Math.max(256, bytes * 2), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
-}
-// taaPreviousInstanceMatrices is last frame's matrices for count instances: the ones kept for the slots that existed, and for slots a count
-// change added their own current matrix, so a new instance moves with the camera alone.
-function taaPreviousInstanceMatrices(record: any, current: Float32Array, count: number): Float32Array {
-  var previous = new Float32Array(count * 16);
-  previous.set(current.subarray(0, count * 16));
-  previous.set(record.data.subarray(0, Math.min(record.count, count) * 16));
-  return previous;
+function taaReleaseInstance(record: any) {
+  record.previousBuffer?.destroy();
+  record.currentBuffer?.destroy();
 }
 // taaInstancedMover is one instanced mesh's current matrices and position buffer, for its motion vectors, from the renderer's instancing
 // helpers (r.instanced); null while its geometry cannot draw.
@@ -646,64 +636,77 @@ function taaInstancedMover(r: any, mesh: any) {
 // frame's matrices kept here, and marks the reactive mask for a blended one. With trackInstances off it draws nothing and only counts the
 // movers it left untracked. It returns the draws made.
 function taaDrawInstancedMovers(st: any, r: any, pass: any, frame: any, ms: boolean, drawNow: boolean): number {
-  var entries = taaInstancedLists(frame), seen = new Set(), draws: any[] = [];
+  const seen = new Set(), draws: any[] = [];
   st.untrackedMovers = 0;
-  for (var i = 0; i < entries.length; i++) {
-    var mesh = entries[i].mesh, info = mesh && mesh.id && !mesh.viewCulled ? taaInstancedMover(r, mesh) : null;
-    if (!info || info.count <= 0 || !info.matrices || info.matrices.length < info.count * 16) continue;
-    seen.add(mesh.id);
-    var record = st.instanced.get(mesh.id), count = info.count, current = info.matrices;
-    if (!record) { st.instanced.set(mesh.id, { data: new Float32Array(current.subarray(0, count * 16)), count: count, previous: null, currentBuffer: null }); continue; }
-    var changed = record.count !== count;
-    for (var k = 0, n = Math.min(record.count, count) * 16; !changed && k < n; k++) changed = record.data[k] !== current[k];
-    if (!changed) continue;
-    if (!st.trackInstances || !drawNow) { if (!st.trackInstances) st.untrackedMovers += 1; record.data = new Float32Array(current.subarray(0, count * 16)); record.count = count; continue; }
-    draws.push({ info: info, record: record, blend: entries[i].blend, previous: taaPreviousInstanceMatrices(record, current, count) });
-    record.data = new Float32Array(current.subarray(0, count * 16)); record.count = count;
+  for (const blend of ["opaque", "alpha", "additive"]) {
+    for (const mesh of frame.instancedDrawList?.[blend] || []) {
+      const info = mesh?.id && !mesh.viewCulled && taaInstancedMover(r, mesh);
+      if (!info || info.count <= 0 || info.matrices.length < info.count * 16) continue;
+      seen.add(mesh.id);
+      const current = info.matrices.subarray(0, info.count * 16);
+      const record = st.instanced.get(mesh.id);
+      if (!record) {
+        st.instanced.set(mesh.id, { data: current.slice() });
+        continue;
+      }
+      const prior = record.data;
+      let changed = prior.length !== current.length;
+      for (let i = 0; !changed && i < current.length; i++) changed = prior[i] !== current[i];
+      if (!changed) continue;
+      record.data = current.slice();
+      if (!st.trackInstances) { st.untrackedMovers++; continue; }
+      if (!drawNow) continue;
+      // New slots move with the camera alone. Retained slots use their
+      // previous matrices even if the instance count changed.
+      let previous = prior;
+      if (prior.length < current.length) {
+        previous = current.slice();
+        previous.set(prior);
+      }
+      draws.push({ info, record, blend, previous });
+    }
   }
-  st.instanced.forEach(function(value: any, id: any) { if (!seen.has(id)) { if (value.previousBuffer) value.previousBuffer.destroy(); if (value.currentBuffer) value.currentBuffer.destroy(); st.instanced.delete(id); } });
+  for (const [id, record] of st.instanced) if (!seen.has(id)) {
+    taaReleaseInstance(record);
+    st.instanced.delete(id);
+  }
   st.instancedVelocityDraws = 0; st.instancedMaskDraws = 0;
   if (!draws.length) return 0;
-  var vp = taaInstancedVelocityPipeline(st, r), mask = null, data = new Float32Array(36);
-  if (!st.instUniform || st.instUniformCapacity < draws.length) {
-    if (st.instUniform) st.instUniform.destroy();
-    st.instUniformCapacity = Math.max(8, draws.length * 2);
-    st.instUniform = r.device.createBuffer({ label: "gosx-taa-instanced-movers", size: st.instUniformCapacity * 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-  }
+  var vp = taaInstancePipeline(st, r), mask = null, data = new Float32Array(36);
+  taaGrowBuffer(r, st, "instUniform", "gosx-taa-instanced-movers", draws.length * 256, true);
   var group = r.device.createBindGroup({ layout: vp.layout, entries: [{ binding: 0, resource: { buffer: st.instUniform, size: 144 } }] });
   for (var d = 0; d < draws.length; d++) {
     var item = draws[d], bytes = item.info.count * 64, blended = item.blend !== "opaque";
     data.set(blended ? st.jitteredViewProjection : st.viewProjection, 0); data.set(st.previousViewProjection, 16);
     data[32] = 2 * st.jitter[0]; data[33] = -2 * st.jitter[1];
     r.device.queue.writeBuffer(st.instUniform, d * 256, data, 0, 36);
-    var currentBuffer = taaGrowInstanceBuffer(r, item.record, "currentBuffer", "gosx-taa-current-instances", bytes);
+    var currentBuffer = taaGrowBuffer(r, item.record, "currentBuffer", "gosx-taa-current-instances", bytes);
     r.device.queue.writeBuffer(currentBuffer, 0, item.info.matrices, 0, item.info.count * 16);
     if (blended) {
-      if (!mask) { mask = taaInstancedMaskPipeline(st, r, ms); pass.setPipeline(wgpuRequirePipeline(mask.pipeline)); pass.setBindGroup(1, r.device.createBindGroup({ layout: mask.depthLayout, entries: [{ binding: 0, resource: frame.depthView }] })); }
-      pass.setBindGroup(0, group, [d * 256]);
-      pass.setVertexBuffer(0, r.instanced.positions(item.info.geometry)); pass.setVertexBuffer(1, currentBuffer);
-      pass.draw(item.info.vertexCount, item.info.count);
-      st.instancedMaskDraws += 1;
-      continue;
+      if (!mask) { mask = taaInstancePipeline(st, r, true, ms); pass.setPipeline(wgpuRequirePipeline(mask.pipeline)); pass.setBindGroup(1, r.device.createBindGroup({ layout: mask.depthLayout, entries: [{ binding: 0, resource: frame.depthView }] })); }
+      st.instancedMaskDraws++;
+    } else {
+      var previousBuffer = taaGrowBuffer(r, item.record, "previousBuffer", "gosx-taa-previous-instances", bytes);
+      r.device.queue.writeBuffer(previousBuffer, 0, item.previous, 0, item.info.count * 16);
+      pass.setPipeline(wgpuRequirePipeline(vp.pipeline));
+      mask = null;
+      pass.setVertexBuffer(2, previousBuffer);
+      st.instancedVelocityDraws++;
     }
-    var previousBuffer = taaGrowInstanceBuffer(r, item.record, "previousBuffer", "gosx-taa-previous-instances", bytes);
-    r.device.queue.writeBuffer(previousBuffer, 0, item.previous, 0, item.info.count * 16);
-    pass.setPipeline(wgpuRequirePipeline(vp.pipeline));
-    mask = null;
     pass.setBindGroup(0, group, [d * 256]);
-    pass.setVertexBuffer(0, r.instanced.positions(item.info.geometry)); pass.setVertexBuffer(1, currentBuffer); pass.setVertexBuffer(2, previousBuffer);
+    pass.setVertexBuffer(0, r.instanced.positions(item.info.geometry));
+    pass.setVertexBuffer(1, currentBuffer);
     pass.draw(item.info.vertexCount, item.info.count);
-    st.instancedVelocityDraws += 1;
   }
   return st.instancedVelocityDraws + st.instancedMaskDraws;
 }
 function taaDrawParticleMask(st: any, r: any, pass: any, records: any[], depthView: any, ms: boolean, frameGroup: any) {
   var mp = null, drawn = 0;
-  for (var i = 0; i < (records || []).length; i++) {
-    var system = records[i] && records[i].system;
-    var cached = system && (system._gosxWGPUCPPointsBG || system._gosxWGPUCPSoftPointsBG);
-    var blend = system && system.entry && system.entry.material && String(system.entry.material.blendMode || "").toLowerCase();
-    if (!cached || !cached.bg || system.count <= 0 || (blend !== "alpha" && blend !== "additive")) continue;
+  for (const record of records || []) {
+    const system = record?.system;
+    const cached = system?._gosxWGPUCPPointsBG || system?._gosxWGPUCPSoftPointsBG;
+    const blend = String(system?.entry?.material?.blendMode || "").toLowerCase();
+    if (!cached?.bg || system.count <= 0 || (blend !== "alpha" && blend !== "additive")) continue;
     if (!mp) {
       mp = taaMaskPipeline(st, r, ms);
       pass.setPipeline(wgpuRequirePipeline(mp.pipeline));
@@ -731,33 +734,51 @@ function taaBeginFrame(st: any, effects: any[], frame: any): boolean {
   var outputHeight = effect?.upscale === true ? Math.max(frame.height, frame.outputHeight || frame.height) : frame.height;
   st.upscale = outputWidth > frame.width || outputHeight > frame.height;
   st.jitterPhases = Math.min(32, Math.ceil(8 * outputWidth * outputHeight / (frame.width * frame.height)));
-  var nextStamp = JSON.stringify([effects, frame.width, frame.height, outputWidth, outputHeight, frame.samples]);
-  var view = frame.view, eye = [-(view[0] * view[12] + view[1] * view[13] + view[2] * view[14]), -(view[4] * view[12] + view[5] * view[13] + view[6] * view[14]), -(view[8] * view[12] + view[9] * view[13] + view[10] * view[14])];
-  var forward = [-view[2], -view[6], -view[10]];
-  var cut = Math.hypot(eye[0] - st.previousEye[0], eye[1] - st.previousEye[1], eye[2] - st.previousEye[2]) > 2 ||
-    forward[0] * st.previousForward[0] + forward[1] * st.previousForward[1] + forward[2] * st.previousForward[2] < 0.5;
-  var projectionChanged = [0, 5, 10, 11, 14].some(function(k) { return Math.abs(frame.projection[frame.projectionOffset + k] - st.previousProjection[k]) > 1e-5; });
-  if (st.stamp !== nextStamp || frame.now - st.lastAt > 250 || cut || projectionChanged || st.samples !== frame.samples) { if (st.valid) st.resets += 1; st.valid = false; }
+  const offset = frame.projectionOffset || 0;
+  sceneTemporalCameraSnapshot(st.pending, frame.view, frame.projection, offset, frame.now);
+  const stamp = JSON.stringify(effects);
+  const resized = st.width !== frame.width || st.height !== frame.height || st.outputWidth !== outputWidth || st.outputHeight !== outputHeight;
+  const reason = sceneTemporalCameraResetReason(st.cameraState, st.pending) ||
+    (resized ? "resize" : st.samples !== frame.samples ? "samples-change" : st.stamp !== stamp ? "chain-change" : "");
+  if (reason) {
+    if (st.valid) st.resets++;
+    st.lastResetReason = reason;
+    st.valid = false;
+  }
   if (st.samples !== frame.samples || !st.taa) taaReleaseDepthHistory(st);
-  st.stamp = nextStamp; st.lastAt = frame.now; st.samples = frame.samples;
-  st.previousEye = eye; st.previousForward = forward;
-  st.params[76] = st.valid ? st.previousProjection[10] : frame.projection[frame.projectionOffset + 10];
-  st.params[77] = st.valid ? st.previousProjection[14] : frame.projection[frame.projectionOffset + 14];
-  st.previousProjection.set(frame.projection.subarray(frame.projectionOffset, frame.projectionOffset + 16));
+  st.stamp = stamp; st.samples = frame.samples;
+  const depthProjection = (st.valid ? st.cameraState : st.pending).projection;
+  st.params[76] = depthProjection[10]; st.params[77] = depthProjection[14];
   taaEnsureTargets(st, r, frame.width, frame.height, outputWidth, outputHeight);
-  st.stationary = st.upscale && st.valid && st.viewProjection.every((value: number, index: number) => value === frame.viewProjection[index]);
-  st.previousViewProjection.set(st.viewProjection);
+  st.stationary = st.upscale && st.valid && st.previousViewProjection.every((value: number, index: number) => value === frame.viewProjection[index]);
   st.viewProjection.set(frame.viewProjection);
-  st.previousJitter = st.jitter;
-  st.jitter = st.valid && st.taa ? sceneWebGPUTAAJitter(frame.projection, frame.projectionOffset, frame.width, frame.height, st.frameIndex, st.jitterPhases) : [0, 0];
-  sceneMat4MultiplyInto(st.jitteredViewProjection, frame.projection.subarray(frame.projectionOffset, frame.projectionOffset + 16), frame.view);
+  st.jitter = st.valid && st.taa ? sceneWebGPUTAAJitter(frame.projection, offset, frame.width, frame.height, st.frameIndex, st.jitterPhases) : frame.velocityJitter || [0, 0];
+  sceneMat4MultiplyInto(st.jitteredViewProjection, frame.projection.subarray(offset, offset + 16), frame.view);
   return st.valid && st.taa;
 }
 
-// taaResolve writes native history back into the scene target. Temporal
-// upsampling hands its read-only, output-sized history view to post effects.
+function taaCommitCamera(st: any) {
+  const prior = st.cameraState;
+  st.cameraState = st.pending;
+  st.pending = prior;
+  st.previousViewProjection.set(st.viewProjection);
+  st.previousJitter = st.jitter;
+  st.valid = true;
+}
+
+// All fullscreen passes use consecutive bindings and the same triangle.
+function taaFullscreen(r: any, encoder: any, label: string, pipeline: any, resources: any[], colorAttachments: any[]) {
+  const entries = resources.map((resource, binding) => ({ binding, resource }));
+  const pass = encoder.beginRenderPass({ label, colorAttachments });
+  pass.setPipeline(wgpuRequirePipeline(pipeline.pipeline));
+  pass.setBindGroup(0, r.device.createBindGroup({ layout: pipeline.layout, entries }));
+  pass.draw(3);
+  pass.end();
+}
+
+// Native TAA blits to the scene. Upsampling passes read-only history to post.
 function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
-  if (!st.active || !st.velocity || (st.taa && !st.history.length)) return effects;
+  if (!encoder || !st.active || !st.velocity || (st.taa && (!st.history.length || !frame.colorView || !frame.depthView))) return effects;
   var r = st.resources(), ms = frame.samples > 1;
   // Create every pipeline this frame may need at once, so they validate together and cost at most one pending frame.
   if (st.taa) { taaResolvePipeline(st, r, ms, st.upscale); if (!st.upscale) taaBlitPipeline(st, r, frame.colorFormat); }
@@ -765,17 +786,18 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
   if (Array.isArray(frame.particles) && frame.particles.length) taaMaskPipeline(st, r, ms);
   var effect = effects.find(function(e: any) { return e && e.kind === "taa"; }) || {};
   const clr = (view: any) => ({ view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } });
-  var vpass = encoder.beginRenderPass({ label: "gosx-taa-velocity", colorAttachments: [clr(st.velocity.createView())],
+  var vpass = encoder.beginRenderPass({ label: "gosx-taa-velocity", colorAttachments: [clr(st.velocityView)],
     depthStencilAttachment: { view: st.velocityDepth.createView(), depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "discard" } });
   var defHost = frame.deformableHost;
   st.moverCount = taaDrawMovers(st, r, vpass, frame.objects || [], defHost?.activeTargetIds?.());
   if (defHost?.hasActive?.()) st.moverCount += defHost.drawVelocity(vpass, st.viewProjection, st.previousViewProjection, st.jitter, st.previousJitter);
+  if (st.valid) st.moverCount += frame.proceduralGeometry?.drawVelocity?.(vpass, st.viewProjection, st.previousViewProjection, st.jitter, st.previousJitter) ?? 0;
   st.trackInstances = effect.trackInstances === true;
   var instanced = taaDrawInstancedMovers(st, r, vpass, frame, ms, st.valid);
   var masked = st.valid ? taaDrawParticleMask(st, r, vpass, frame.particles, frame.depthView, ms, frame.frameGroup) : 0;
   vpass.end();
   taaReadback(st, r, encoder);
-  if (!st.taa) { st.valid = true; return effects; } // velocity only, for motion blur
+  if (!st.taa) { taaCommitCamera(st); return effects; } // velocity only, for motion blur
   if (!sceneWebGPUInvertMat4(st.viewProjection, st.inverse)) st.valid = false;
   if (st.valid && st.upscale && !st.stationary) {
     if (sceneWebGPUInvertMat4(st.previousViewProjection, st.previousInverse)) {
@@ -796,26 +818,15 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
   r.device.queue.writeBuffer(st.paramBuffer, 0, st.params);
   var target = st.history[st.historyIndex % 2], previous = st.history[(st.historyIndex + 1) % 2];
   var rp = taaResolvePipeline(st, r, ms, st.upscale);
-  var group = r.device.createBindGroup({ layout: rp.layout, entries: [
-    { binding: 0, resource: frame.colorView }, { binding: 1, resource: previous.view }, { binding: 2, resource: frame.depthView },
-    { binding: 3, resource: st.velocity.createView() }, { binding: 4, resource: r.linearSampler }, { binding: 5, resource: { buffer: st.paramBuffer } },
-    { binding: 6, resource: st.valid && st.previousDepthView ? st.previousDepthView : frame.depthView },
-    { binding: 7, resource: previous.confidenceView },
-  ] });
-  var pass = encoder.beginRenderPass({ label: "gosx-taa-resolve", colorAttachments: [clr(target.view), clr(target.confidenceView)] });
-  pass.setPipeline(wgpuRequirePipeline(rp.pipeline)); pass.setBindGroup(0, group); pass.draw(3); pass.end();
-  if (st.upscale) {
-    st.reconstructed = target.view;
-  } else {
-    var bp = taaBlitPipeline(st, r, frame.colorFormat);
-    var blit = encoder.beginRenderPass({ label: "gosx-taa-copy", colorAttachments: [{ view: frame.colorView, loadOp: "load", storeOp: "store" }] });
-    blit.setPipeline(wgpuRequirePipeline(bp.pipeline));
-    blit.setBindGroup(0, r.device.createBindGroup({ layout: bp.layout, entries: [{ binding: 0, resource: target.view }] }));
-    blit.draw(3); blit.end();
-  }
+  const inputs = [frame.colorView, previous.view, frame.depthView, st.velocityView, r.linearSampler,
+    { buffer: st.paramBuffer }, st.valid && st.previousDepthView || frame.depthView, previous.confidenceView];
+  taaFullscreen(r, encoder, "gosx-taa-resolve", rp, inputs, [clr(target.view), clr(target.confidenceView)]);
+  if (st.upscale) st.reconstructed = target;
+  else taaFullscreen(r, encoder, "gosx-taa-copy", taaBlitPipeline(st, r, frame.colorFormat), [target.view],
+    [{ view: frame.colorView, loadOp: "load", storeOp: "store" }]);
   var resolved = st.valid;
   st.previousDepthView = frame.depthView;
-  st.valid = true; st.historyIndex += 1; st.frameIndex += 1;
+  taaCommitCamera(st); st.historyIndex += 1; st.frameIndex += 1;
   return resolved || st.upscale ? effects.filter(function(e: any) { return !e || e.kind !== "taa"; }) : effects;
 }
 
@@ -837,9 +848,9 @@ function taaReadback(st: any, r: any, encoder: any) {
     };
     for (var y = 0; y < height; y++) for (var x = 0; x < width * 4; x++) data[y * width * 4 + x] = unhalf(half[y * row / 2 + x]);
     buffer.unmap(); buffer.destroy();
-    var mount = r.canvas && r.canvas() && r.canvas().parentNode;
+    var mount = r.canvas?.()?.parentNode;
     if (mount) mount.__gosxScene3DWebGPUTAAReadback = { frame: frame, width: width, height: height, format: "rgba16float", rowsTopFirst: true, read: "texture copy", data: data,
-      channels: { r: "uv x offset, previous frame minus this frame (x grows rightward)", g: "uv y offset, previous frame minus this frame (y grows downward)", b: "clip w of the moving surface", a: "negative previous clip w for a mover, 2 the reactive mask, 0 nothing drawn" } };
+      channels: { r: "previous minus current U (right)", g: "previous minus current V (down)", b: "clip w of the moving surface", a: "mover: -previous clip w, reactive mask: 2, empty: 0" } };
   }).catch(function() { buffer.destroy(); }); }, 50);
 }
 
@@ -854,7 +865,7 @@ function taaCapturePreviousSkins(st: any, encoder: any, objects: any[]) {
     if (!previous || previous.size !== size || owner._gosxTAAPreviousSkinDevice !== r.device) {
       previous?.destroy(); previous = owner._gosxTAAPreviousSkin = r.device.createBuffer({ label: "gosx-taa-previous-skin", size, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); owner._gosxTAAPreviousSkinDevice = r.device;
     }
-    if (st.previousSkinOwners) st.previousSkinOwners.add(owner);
+    st.previousSkinOwners.add(owner);
     encoder.copyBufferToBuffer(skin.outputBuffer, 0, previous, 0, size);
   }
 }
@@ -866,14 +877,14 @@ function wgpuCreateTemporalAA(resources: () => any) {
   var st: any = {
     resources: resources, history: [], historyIndex: 0, width: 0, height: 0, samples: 0, valid: false,
     taa: false, upscale: false, reconstructed: null, outputWidth: 0, outputHeight: 0, jitterPhases: 8,
-    velocityView: null, stamp: "", lastAt: -Infinity, frameIndex: 0, active: false, resets: 0, jitter: [0, 0], previousJitter: [0, 0],
+    velocityView: null, stamp: "", frameIndex: 0, active: false, resets: 0, jitter: [0, 0], previousJitter: [0, 0],
     viewProjection: new Float32Array(16), jitteredViewProjection: new Float32Array(16), previousViewProjection: new Float32Array(16), inverse: new Float32Array(16),
     previousInverse: new Float32Array(16), previousToCurrent: new Float32Array(16),
-    previousEye: [0, 0, 0], previousForward: [0, 0, -1], previousProjection: new Float32Array(16),
-    params: new Float32Array(96), paramBuffer: null, moverBuffer: null, moverCapacity: 0,
+    cameraState: sceneTemporalCameraState(), pending: sceneTemporalCameraState(), lastResetReason: "",
+    params: new Float32Array(96), paramBuffer: null, moverBuffer: null,
     spareDepth: null, spareDepthView: null, previousDepthView: null,
     velocity: null, velocityDepth: null, movers: new Map(), moverCount: 0, previousSkinOwners: new Set(), pipelines: {},
-    instanced: new Map(), trackInstances: false, instancedVelocityDraws: 0, instancedMaskDraws: 0, untrackedMovers: 0, instUniform: null, instUniformCapacity: 0,
+    instanced: new Map(), trackInstances: false, instancedVelocityDraws: 0, instancedMaskDraws: 0, untrackedMovers: 0, instUniform: null,
   };
   return {
     // prepare creates the TAA pipelines with the frame's other pipelines, so
@@ -881,7 +892,7 @@ function wgpuCreateTemporalAA(resources: () => any) {
     prepare: function(effects: any[], postProcessing: boolean, samples: number, upscale = false, particleMask = false) {
       if (!postProcessing || !Array.isArray(effects) || !effects.some(function(e: any) { return e && (e.kind === "taa" || e.kind === "motionBlur"); })) return;
       var r = st.resources(); taaVelocityPipeline(st, r);
-      if (effects.some((e: any) => e?.kind === "taa" && e.trackInstances === true)) { taaInstancedVelocityPipeline(st, r); taaInstancedMaskPipeline(st, r, samples > 1); }
+      if (effects.some((e: any) => e?.kind === "taa" && e.trackInstances === true)) { taaInstancePipeline(st, r); taaInstancePipeline(st, r, true, samples > 1); }
       if (effects.some(function(e: any) { return e && e.kind === "taa"; })) {
         taaResolvePipeline(st, r, samples > 1, upscale);
         if (!upscale) taaBlitPipeline(st, r, "rgba16float");
@@ -891,7 +902,7 @@ function wgpuCreateTemporalAA(resources: () => any) {
     beginFrame: function(effects: any[], frame: any): boolean { return taaBeginFrame(st, effects, frame); },
     selectDepthView: function(main: any) { return taaMainDepthView(st, main); },
     resolve: function(encoder: any, effects: any[], frame: any) { return taaResolve(st, encoder, effects, frame); },
-    reconstructedView: function() { return st.reconstructed; },
+    reconstructedView: function() { return st.reconstructed?.view ?? null; }, reconstructedTexture: () => st.reconstructed?.texture ?? null,
     applyRCAS: function(encoder: any, inputView: any, outputView: any, strength = 0.5, clampLimit = 0.25, format = "rgba16float") {
       if (!encoder || !inputView || !outputView) return false;
       var r = st.resources();
@@ -901,19 +912,17 @@ function wgpuCreateTemporalAA(resources: () => any) {
       ], [{ format }], "gosx-taa-rcas"));
       if (!st.rcasBuffer) st.rcasBuffer = r.device.createBuffer({ label: "gosx-taa-rcas-params", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       r.device.queue.writeBuffer(st.rcasBuffer, 0, new Float32Array([Math.max(0, Math.min(1, sceneNumber(strength, 0.5))), Math.max(0, Math.min(1, sceneNumber(clampLimit, 0.25))), 0, 0]));
-      var pass = encoder.beginRenderPass({ label: "gosx-taa-rcas", colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
-      pass.setPipeline(wgpuRequirePipeline(rp.pipeline));
-      pass.setBindGroup(0, r.device.createBindGroup({ layout: rp.layout, entries: [{ binding: 0, resource: inputView }, { binding: 1, resource: { buffer: st.rcasBuffer } }] }));
-      pass.draw(3); pass.end();
+      taaFullscreen(r, encoder, "gosx-taa-rcas", rp, [inputView, { buffer: st.rcasBuffer }],
+        [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }]);
       return true;
     },
     capturePreviousSkins: function(encoder: any, objects: any[]) { taaCapturePreviousSkins(st, encoder, objects); },
     velocityView: function() { return st.active && st.valid ? st.velocityView : null; },
     stats: function() { return {
-      taaActive: st.active ? 1 : 0, taaHistoryValid: st.valid ? 1 : 0, taaMovers: st.moverCount, taaInstancedVelocityDraws: st.instancedVelocityDraws, taaInstancedMaskDraws: st.instancedMaskDraws, taaUntrackedMovers: st.untrackedMovers, taaResets: st.resets,
+      taaActive: st.active ? 1 : 0, taaHistoryValid: st.valid ? 1 : 0, taaMovers: st.moverCount, taaInstancedVelocityDraws: st.instancedVelocityDraws, taaInstancedMaskDraws: st.instancedMaskDraws, taaUntrackedMovers: st.untrackedMovers, taaResets: st.resets, taaResetReason: st.lastResetReason || "",
       taaUpscaled: st.upscale ? 1 : 0, taaRenderWidth: st.width, taaRenderHeight: st.height,
       taaOutputWidth: st.outputWidth, taaOutputHeight: st.outputHeight, taaJitterPhases: st.jitterPhases,
     }; },
-    dispose: function() { taaDestroyTargets(st); for (const b of [st.paramBuffer, st.moverBuffer, st.rcasBuffer, st.instUniform]) b?.destroy(); st.paramBuffer = st.moverBuffer = st.rcasBuffer = null; st.movers.clear(); st.instanced.forEach((record: any) => { record.previousBuffer?.destroy(); record.currentBuffer?.destroy(); }); st.instanced.clear(); st.instUniform = null; st.instUniformCapacity = 0; st.previousSkinOwners?.forEach((owner: any) => { try { owner?._gosxTAAPreviousSkin?.destroy(); } catch (_e) {} if (owner) owner._gosxTAAPreviousSkin = owner._gosxTAAPreviousSkinDevice = null; }); st.previousSkinOwners?.clear(); },
+    dispose: function() { taaDestroyTargets(st); for (const b of [st.paramBuffer, st.moverBuffer, st.rcasBuffer, st.instUniform]) b?.destroy(); st.paramBuffer = st.moverBuffer = st.rcasBuffer = null; st.movers.clear(); st.instanced.forEach(taaReleaseInstance); st.instanced.clear(); st.instUniform = null; st.previousSkinOwners?.forEach((owner: any) => { try { owner?._gosxTAAPreviousSkin?.destroy(); } catch (_e) {} if (owner) owner._gosxTAAPreviousSkin = owner._gosxTAAPreviousSkinDevice = null; }); st.previousSkinOwners?.clear(); },
   };
 }

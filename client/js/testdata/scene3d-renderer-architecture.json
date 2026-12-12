@@ -1574,16 +1574,6 @@
   },
   "functionExceptions": [
     {
-      "source": "../runtime/scene3d/model-preparation.ts",
-      "name": "scenePrepareModels@37:1",
-      "lines": 52,
-      "cyclomatic": 41,
-      "cognitive": 45,
-      "maxNesting": 2,
-      "parameters": 4,
-      "reason": "Preparation owns one cancellation and cleanup lifecycle. For an atomic texture-profile commit, it conditionally returns staged record handles while preserving the ordinary public result shape. That bounded conditional raises cyclomatic complexity by one branch."
-    },
-    {
       "source": "../runtime/scene3d/mount-vessel.ts",
       "name": "anonymous@2:2",
       "lines": 120,
@@ -2433,6 +2423,7 @@
       "chunk": "bootstrap-feature-scene3d-postfx-webgpu.js",
       "sources": [
         "bootstrap-src/26o-feature-scene3d-postfx-webgpu-prefix.ts",
+        "../runtime/scene3d/temporal-camera.ts",
         "../runtime/scene3d/taa-wgpu.ts",
         "../runtime/scene3d/dof-wgpu.ts",
         "../runtime/scene3d/exposure-wgpu.ts",
@@ -2448,6 +2439,7 @@
       "chunk": "bootstrap-feature-scene3d-postfx-webgl.js",
       "sources": [
         "bootstrap-src/26o-feature-scene3d-postfx-webgl-prefix.ts",
+        "../runtime/scene3d/temporal-camera.ts",
         "../runtime/scene3d/taa-motion-gl.ts",
         "../runtime/scene3d/taa-gl.ts",
         "../runtime/scene3d/dof-gl.ts",

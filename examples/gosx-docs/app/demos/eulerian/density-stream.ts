@@ -150,7 +150,7 @@ function install(): void {
   const ready = new MutationObserver(() => {
     const pending = waiting;
     const handle = pending?.mount.__gosxScene3DHandle;
-    if (!pending || !handle) return;
+    if (!pending || typeof handle?.applyDataTexture !== "function") return;
     stopWaiting();
     accept(pending.mount, handle, pending.target, pending.source);
   });
@@ -217,10 +217,16 @@ function install(): void {
   });
 
   function useDensity(mount: Mount, encoded: string, source: Playback["source"]): void {
+    if (mount.dataset.gosxScene3dRenderer === "unsupported") {
+      stopWaiting();
+      if (playback?.mount === mount) retire(playback);
+      if (experiment) stopExperiment();
+      return;
+    }
     const target = decode(encoded);
     if (!target) return;
     const handle = mount.__gosxScene3DHandle;
-    if (handle) {
+    if (typeof handle?.applyDataTexture === "function") {
       stopWaiting();
       accept(mount, handle, target, source);
       return;

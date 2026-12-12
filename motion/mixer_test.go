@@ -536,3 +536,270 @@ func TestMixerNonLoopingEmitsTerminalKeyOnCompletingUpdate(t *testing.T) {
 		t.Fatalf("update after completion emitted %d writes, want 0", got)
 	}
 }
+
+// Shared playback vectors (S3D-04): the JS mixer tests in
+// client/js/19a-scene-animation.test.mts assert the same sequences, poses and
+// active-clip membership. Explicit options are passed on both sides so the
+// vectors do not depend on either mixer's omitted-option defaults.
+
+func TestMixerPlayOptionsPositionalCompatibility(t *testing.T) {
+	m := NewMixer()
+	m.AddClip("a", scalarClip(1, 0, 0, 10, 1), 1)
+	m.AddClip("b", scalarClip(1, 0, 0, 0, 1), 1)
+	// Keep these positional to pin the original field order and defaults.
+	m.Play("a", PlayOptions{0, true, 2, 0.5})
+	m.Play("b", PlayOptions{0, true, 0, 0})
+	out := NewWriteBuf(16)
+	m.Update(0.75, Policy{}, out)
+	_, v, ok := findWrite(out, 1, 0)
+	// a wraps to t=0.5 at double speed, b has default weight 1.
+	if !ok || math.Abs(v[0]-5.0/3) > tol {
+		t.Fatalf("positional options blend=%v ok=%v, want 5/3", v, ok)
+	}
+}
+
+func TestMixerSelectionCompletionEndsOnlyOutgoingFades(t *testing.T) {
+	for _, selected := range []bool{false, true} {
+		m := NewMixer()
+		for i, name := range []string{"first", "second", "layer", "short"} {
+			m.AddClip(name, scalarClip(i, 0, 0, 10, 1), 1)
+			m.Play(name, PlayOptions{Loop: true})
+		}
+		m.Stop("first", StopOptions{FadeOut: 2})
+		m.Stop("second", StopOptions{FadeOut: 3})
+		// A silent selection still completes. Independent layers keep playing,
+		// and ordinary mixer playback leaves unrelated fades alone.
+		m.PlayWithOptions("short", PlaybackOptions{Weight: new(float64), EndFadesOnCompletion: selected})
+		out := NewWriteBuf(16)
+		m.Update(1, Policy{}, out)
+		for i, name := range []string{"first", "second", "layer", "short"} {
+			want := name == "layer" || (!selected && i < 2)
+			_, _, wrote := findWrite(out, i, 0)
+			if wrote != want || m.IsPlaying(name) != want {
+				t.Errorf("selected=%t %s: wrote=%t playing=%t, want both %t", selected, name, wrote, m.IsPlaying(name), want)
+			}
+		}
+	}
+}
+
+func TestMixerExplicitZeroSpeedPauses(t *testing.T) {
+	m := NewMixer()
+	m.AddClip("a", scalarClip(1, 0, 0, 10, 2), 2)
+	m.PlayWithOptions("a", PlaybackOptions{Speed: new(float64)})
+	out := NewWriteBuf(16)
+	m.Update(1.0, Policy{}, out)
+	_, v, ok := findWrite(out, 1, 0)
+	if !ok || math.Abs(v[0]-0) > tol {
+		t.Fatalf("paused clip value=%v ok=%v, want 0 (time frozen at start)", v, ok)
+	}
+	if !m.IsPlaying("a") {
+		t.Fatal("paused clip should still be active")
+	}
+	m.Update(1.0, Policy{}, out)
+	_, v, _ = findWrite(out, 1, 0)
+	if math.Abs(v[0]-0) > tol {
+		t.Fatalf("paused clip advanced to %v, want 0", v[0])
+	}
+	// Re-tuning the playing entry with a non-zero speed resumes in place.
+	m.Play("a", PlayOptions{Speed: 1})
+	m.Update(0.5, Policy{}, out)
+	_, v, _ = findWrite(out, 1, 0)
+	if math.Abs(v[0]-2.5) > tol {
+		t.Fatalf("resumed clip value=%v, want 2.5", v[0])
+	}
+}
+
+func TestMixerExplicitZeroWeightContributesNothing(t *testing.T) {
+	m := NewMixer()
+	m.AddClip("a", scalarClip(1, 0, 0, 10, 2), 2)
+	m.PlayWithOptions("a", PlaybackOptions{Weight: new(float64)})
+	out := NewWriteBuf(16)
+	m.Update(0.5, Policy{}, out)
+	if n := countWrites(out); n != 0 {
+		t.Fatalf("zero-weight clip emitted %d writes, want 0", n)
+	}
+	if !m.IsPlaying("a") {
+		t.Fatal("zero-weight clip should still be active")
+	}
+	// Time advanced while silent; restoring weight reveals t=0.5.
+	m.Play("a", PlayOptions{Weight: 1})
+	m.Update(0, Policy{}, out)
+	_, v, ok := findWrite(out, 1, 0)
+	if !ok || math.Abs(v[0]-2.5) > tol {
+		t.Fatalf("restored clip value=%v ok=%v, want 2.5", v, ok)
+	}
+}
+
+func TestMixerNonLoopOvershootEmitsTerminalKey(t *testing.T) {
+	m := NewMixer()
+	m.AddClip("a", scalarClip(1, 0, 0, 10, 1), 1)
+	m.Play("a", PlayOptions{Loop: false})
+	out := NewWriteBuf(16)
+	m.Update(2.5, Policy{}, out)
+	_, v, ok := findWrite(out, 1, 0)
+	if !ok || math.Abs(v[0]-10) > tol {
+		t.Fatalf("overshoot value=%v ok=%v, want terminal 10", v, ok)
+	}
+	if m.IsPlaying("a") {
+		t.Fatal("overshot non-loop clip should be removed after its terminal update")
+	}
+	m.Update(0.5, Policy{}, out)
+	if n := countWrites(out); n != 0 {
+		t.Fatalf("update after completion emitted %d writes, want 0", n)
+	}
+}
+
+func TestMixerLoopExactEndpointWrapsToStart(t *testing.T) {
+	m := NewMixer()
+	m.AddClip("a", scalarClip(1, 0, 0, 10, 1), 1)
+	m.Play("a", PlayOptions{Loop: true})
+	out := NewWriteBuf(16)
+	m.Update(1.0, Policy{}, out)
+	_, v, ok := findWrite(out, 1, 0)
+	if !ok || math.Abs(v[0]-0) > tol {
+		t.Fatalf("exact loop endpoint value=%v ok=%v, want 0 (wrapped)", v, ok)
+	}
+	if !m.IsPlaying("a") {
+		t.Fatal("looping clip should still be active at the wrapped endpoint")
+	}
+	m.Update(0.5, Policy{}, out)
+	_, v, _ = findWrite(out, 1, 0)
+	if math.Abs(v[0]-5) > tol {
+		t.Fatalf("after wrap value=%v, want 5", v[0])
+	}
+}
+
+func TestMixerReplayAfterNaturalCompletion(t *testing.T) {
+	m := NewMixer()
+	m.AddClip("a", scalarClip(1, 0, 0, 10, 1), 1)
+	m.Play("a", PlayOptions{Loop: false})
+	out := NewWriteBuf(16)
+	m.Update(1.0, Policy{}, out)
+	if m.IsPlaying("a") {
+		t.Fatal("clip should be complete")
+	}
+	m.Play("a", PlayOptions{Loop: false})
+	m.Update(0.5, Policy{}, out)
+	_, v, ok := findWrite(out, 1, 0)
+	if !ok || math.Abs(v[0]-5) > tol {
+		t.Fatalf("replayed clip value=%v ok=%v, want 5 (fresh from t=0)", v, ok)
+	}
+	if !m.IsPlaying("a") {
+		t.Fatal("replayed clip should be active")
+	}
+}
+
+func TestMixerStopDuringFadeInExactVector(t *testing.T) {
+	m := NewMixer()
+	m.AddClip("a", scalarClip(1, 0, 10, 10, 10), 10)
+	m.AddClip("b", scalarClip(1, 0, 0, 0, 10), 10)
+	m.Play("a", PlayOptions{FadeIn: 1, Loop: false})
+	m.Play("b", PlayOptions{Loop: false})
+	out := NewWriteBuf(16)
+	m.Update(0.25, Policy{}, out)
+	_, v, _ := findWrite(out, 1, 0)
+	if math.Abs(v[0]-2) > 1e-9 {
+		t.Fatalf("mid-fade-in blend=%v, want 2", v[0])
+	}
+	m.Stop("a", StopOptions{FadeOut: 1})
+	m.Update(0.1, Policy{}, out)
+	_, v, _ = findWrite(out, 1, 0)
+	// a fades from its actual weight 0.25: after 0.1s of a 1s fade-out its
+	// weight is 0.225; b (0) then blends with t = 1/(1+0.225).
+	want := 10 + (0-10)*(1.0/(1+0.225))
+	if math.Abs(v[0]-want) > 1e-9 {
+		t.Fatalf("interrupted fade blend=%v, want %v", v[0], want)
+	}
+	m.Update(0.9, Policy{}, out)
+	if m.IsPlaying("a") {
+		t.Fatal("a should be removed when its fade-out completes")
+	}
+	_, v, ok := findWrite(out, 1, 0)
+	if !ok || math.Abs(v[0]-0) > tol {
+		t.Fatalf("after fade-out value=%v ok=%v, want b alone (0)", v, ok)
+	}
+}
+
+// R2: a speed-only retune during fade-in must preserve the current fade
+// fraction. The retune passes weight 1 (the same target), so under the old
+// code it set weight=1 immediately and a stop before the next update captured
+// 1 instead of the actual 0.25, blending to 4.736842 instead of 1.836735.
+func TestMixerRetuneDuringFadeInPreservesFraction(t *testing.T) {
+	m := NewMixer()
+	m.AddClip("a", scalarClip(1, 0, 10, 10, 10), 10)
+	m.AddClip("b", scalarClip(1, 0, 0, 0, 10), 10)
+	m.Play("a", PlayOptions{FadeIn: 1, Loop: false})
+	m.Play("b", PlayOptions{Loop: false})
+	out := NewWriteBuf(16)
+	m.Update(0.25, Policy{}, out)
+	_, v, _ := findWrite(out, 1, 0)
+	if math.Abs(v[0]-2) > 1e-9 {
+		t.Fatalf("mid-fade-in blend=%v, want 2", v[0])
+	}
+	// Speed-only retune (weight resolves to the same target 1), then stop
+	// before any further update: fade-out must start from the actual
+	// weight 0.25, not the target.
+	m.Play("a", PlayOptions{Speed: 2, Weight: 1})
+	m.Stop("a", StopOptions{FadeOut: 1})
+	m.Update(0.1, Policy{}, out)
+	_, v, _ = findWrite(out, 1, 0)
+	want := 10 + (0-10)*(1.0/(1+0.225))
+	if math.Abs(v[0]-want) > 1e-9 {
+		t.Fatalf("retuned interrupted-fade blend=%v, want %v", v[0], want)
+	}
+}
+
+func TestMixerRestoreWeightDuringInterruptedFade(t *testing.T) {
+	m := NewMixer()
+	m.AddClip("a", scalarClip(1, 0, 10, 10, 10), 10)
+	m.AddClip("b", scalarClip(1, 0, 0, 0, 10), 10)
+	m.Play("a", PlayOptions{FadeIn: 1})
+	m.Play("b", PlayOptions{})
+	out := NewWriteBuf(16)
+	check := func(dt, weight float64) {
+		t.Helper()
+		m.Update(dt, Policy{}, out)
+		_, v, ok := findWrite(out, 1, 0)
+		want := 10 * weight / (1 + weight)
+		if !ok || math.Abs(v[0]-want) > tol || !m.IsPlaying("a") {
+			t.Fatalf("blend=%v ok=%v playing=%v, want %v and a still active", v[0], ok, m.IsPlaying("a"), want)
+		}
+	}
+	check(0.25, 0.25)
+	m.Stop("a", StopOptions{FadeOut: 1})
+	check(0.25, 0.25*0.75)
+	m.PlayWithOptions("a", PlaybackOptions{Weight: new(float64)})
+	check(0, 0)
+	m.Play("a", PlayOptions{Weight: 1})
+	check(0, 0.25*0.75)
+	check(0.25, 0.25*0.5)
+	m.Update(0.5, Policy{}, out)
+	if m.IsPlaying("a") {
+		t.Fatal("restoring weight extended the fade-out")
+	}
+}
+
+func TestMixerZeroWeightDuringFadeOutSilences(t *testing.T) {
+	m := NewMixer()
+	m.AddClip("a", scalarClip(1, 0, 10, 10, 10), 10)
+	m.AddClip("b", scalarClip(1, 0, 0, 0, 10), 10)
+	m.Play("a", PlayOptions{Loop: false})
+	m.Play("b", PlayOptions{Loop: false})
+	out := NewWriteBuf(16)
+	m.Update(0.25, Policy{}, out)
+	m.Stop("a", StopOptions{FadeOut: 1})
+	m.Update(0.25, Policy{}, out) // a weight now 0.75
+	m.PlayWithOptions("a", PlaybackOptions{Weight: new(float64)})
+	m.Update(0.1, Policy{}, out)
+	_, v, ok := findWrite(out, 1, 0)
+	if !ok || math.Abs(v[0]-0) > tol {
+		t.Fatalf("zero-weight stopping clip blend=%v ok=%v, want b alone (0)", v, ok)
+	}
+	if !m.IsPlaying("a") {
+		t.Fatal("silenced stopping clip should stay active until its fade-out completes")
+	}
+	m.Update(0.65, Policy{}, out) // fade-out total reaches 1.0s
+	if m.IsPlaying("a") {
+		t.Fatal("silenced stopping clip should be removed when its fade-out completes")
+	}
+}

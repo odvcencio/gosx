@@ -217,7 +217,7 @@ type PtApi = {
   WGSL_PT_PROMOTE_QUEUE: string; WGSL_PT_WAVEFRONT_EXTEND: string; WGSL_PT_RAYGEN_PRIMARY: string;
 };
 type RendergraphSpec = {
-  targets: Array<{ name: string; format: string; scale?: number; width?: number; height?: number }>;
+  targets: Array<{ name: string; format: string; scale?: number; width?: number; height?: number; usage?: string[] }>;
   passes: Array<{ name: string; kind: string; edges: Array<{ target: string; access: string }> }>;
   outputs: string[];
 };
@@ -385,8 +385,8 @@ test("F6 rendergraph prebuilt resize rebuilds transient slot dimensions", () => 
   const mock = createMockWebGPUDevice();
   const plan = rg.compile({
     targets: [
-      { name: "scaled", format: "rgba16float", scale: 1 },
-      { name: "fixed", format: "rgba16float", width: 32, height: 32, scale: 0 },
+      { name: "scaled", format: "rgba16float", scale: 1, usage: ["storage-binding", "texture-binding"] },
+      { name: "fixed", format: "rgba16float", width: 32, height: 32, scale: 0, usage: ["storage-binding", "texture-binding"] },
     ],
     passes: [
       { name: "p-scaled", kind: "compute", edges: [{ target: "scaled", access: "write" }] },
@@ -411,7 +411,7 @@ test("F16 rendergraph accepts Object.prototype names and rejects real duplicates
   const ctx = loadContext();
   const rg = ctx.__gosx_scene3d_rendergraph_wgpu_api;
   const plan = rg.compile({
-    targets: [{ name: "toString", format: "rgba16float", scale: 1 }],
+    targets: [{ name: "toString", format: "rgba16float", scale: 1, usage: ["storage-binding", "texture-binding"] }],
     passes: [{ name: "constructor", kind: "compute", edges: [{ target: "toString", access: "write" }] }],
     outputs: ["toString"],
   }, 32, 32);
@@ -422,7 +422,7 @@ test("F16 rendergraph accepts Object.prototype names and rejects real duplicates
   assert.deepEqual(Array.from(report.executedPasses), ["constructor"]);
   exec.dispose();
   assert.throws(() => rg.compile({
-    targets: [{ name: "toString", format: "rgba16float", scale: 1 }],
+    targets: [{ name: "toString", format: "rgba16float", scale: 1, usage: ["storage-binding", "texture-binding"] }],
     passes: [
       { name: "constructor", kind: "compute", edges: [{ target: "toString", access: "write" }] },
       { name: "constructor", kind: "compute", edges: [{ target: "toString", access: "write" }] },

@@ -17,6 +17,7 @@ function extract(file, name) {
 
 function loadTAA() {
   const source = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "taa-wgpu.ts"), "utf8");
+  const cameraSource = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "temporal-camera.ts"), "utf8");
   const context = { GPUTextureUsage: { RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4 }, GPUBufferUsage: { UNIFORM: 64, COPY_DST: 8, VERTEX: 32 }, GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 }, Float32Array, Math, JSON, Map, Set };
   vm.createContext(context);
   vm.runInContext([
@@ -25,6 +26,7 @@ function loadTAA() {
     "function wgpuRequirePipeline(p) { return p; }",
     "var WGSL_FRAME_STRUCTS = '', WGSL_POINTS_UNIFORM_FIELDS = '', WGSL_POINTS_SHADE = '';",
     extract("bootstrap-src/11-scene-math.ts", "sceneMat4MultiplyInto"),
+    ts.transpileModule(cameraSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
     ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
     "globalThis.taa = { wgpuCreateTemporalAA, sceneWebGPUTAAJitter, sceneWebGPUInvertMat4, sceneWebGPUTAAWaterRegions };",
   ].join("\n"), context);
@@ -262,7 +264,14 @@ test("color and confidence history rotate together with the previous depth", () 
 });
 
 test("WebGPU renders the temporal resolve once history exists and falls back to FXAA before", async () => {
-  const h = await createBoardWebGPUHarness({ fresh: true });
+  // Match the GPUTexture usage flags the graph checks on imported targets.
+  const h = await createBoardWebGPUHarness({ fresh: true, configureDevice(device: any) {
+    const create = device.createTexture.bind(device);
+    device.createTexture = (desc: any) => Object.assign(create(desc), { usage: desc.usage });
+  } });
+  const canvas = h.canvas.getContext("webgpu");
+  const acquire = canvas.getCurrentTexture.bind(canvas);
+  canvas.getCurrentTexture = () => Object.assign(acquire(), { usage: h.env.context.GPUTextureUsage.RENDER_ATTACHMENT });
   try {
     const bundle = makePointsBundle({ id: "p", count: 1, positions: [0, 0, 0] });
     bundle.postEffects = [{ kind: "toneMapping" }, { kind: "taa", historyWeight: 0.9 }];

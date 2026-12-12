@@ -248,14 +248,9 @@
       return scratch;
     }
 
-    // Find the pair of keyframes surrounding `time`.
-    // Start from _lastIndex — time advances monotonically within a loop
-    // iteration, so the common case is O(1). Reset on wrap (time < cached).
-    var i = channel._lastIndex || 0;
-    if (i >= times.length - 1 || times[i] > time) i = 0;
-    while (i < times.length - 1 && times[i + 1] <= time) i++;
-    channel._lastIndex = i;
-
+    // Use the same cached seek for live, sampled and looping playback.
+    sceneAnimSeekChannel(channel, time);
+    var i = channel._lastIndex;
     var t0 = times[i];
     var t1 = times[i + 1];
     var alpha = (time - t0) / (t1 - t0);
@@ -356,13 +351,12 @@
   // the channel. The caller's clip, channels and typed arrays are never
   // mutated or aliased.
   function sceneAnimWasmClipJSON(clip) {
-    var channels = clip && Array.isArray(clip.channels) ? clip.channels : [];
-    var out = { duration: clip && typeof clip.duration === "number" ? clip.duration : 0, channels: [] };
-    for (var i = 0; i < channels.length; i++) {
-      var ch = channels[i];
+    const channels = Array.isArray(clip?.channels) ? clip.channels : [];
+    var out = { duration: typeof clip?.duration === "number" ? clip.duration : 0, channels: [] };
+    for (const ch of channels) {
       if (!ch) continue;
       var record = {
-        node: ch.targetID != null ? ch.targetID : ch.targetNode,
+        node: sceneClipChannelTarget(ch),
         property: typeof ch.property === "string" ? ch.property : "translation",
         interpolation: typeof ch.interpolation === "string" && ch.interpolation ? ch.interpolation : "LINEAR",
         times: Array.from(ch.times || []),
@@ -556,17 +550,18 @@
     function addClip(name, clip) {
       // Pre-compute composite keys on channels to avoid per-frame string concat.
       // Initialize _lastIndex for monotonic keyframe search caching.
-      if (clip && clip.channels) {
-        for (var ci = 0; ci < clip.channels.length; ci++) {
-          var ch = clip.channels[ci];
-          if (ch.targetID == null && ch.targetNode != null) {
-            ch.targetID = ch.targetNode;
-          }
-          ch._key = ch.targetID + ":" + ch.property;
-          ch._lastIndex = 0;
-        }
+      const channels = clip?.channels;
+      if (!channels) return;
+      let duration = 0;
+      for (const ch of channels) {
+        ch.targetID ??= ch.targetNode;
+        ch._key = ch.targetID + ":" + ch.property;
+        ch._lastIndex = 0;
+        const times = ch.times;
+        if (times?.length) duration = Math.max(duration, times[times.length - 1]);
       }
-      clips.set(name, clip);
+      // Match BuildClipTimeline without changing the shared asset's duration.
+      clips.set(name, { channels, duration: clip.duration > 0 ? clip.duration : duration });
     }
 
     function removeClip(name) {
@@ -574,57 +569,38 @@
       clips.delete(name);
     }
 
-    function play(name, options) {
+    function play(name, options, endFades = false) {
       var clip = clips.get(name);
       if (!clip) {
         console.warn("[gosx] animation clip not found:", name);
         return;
       }
 
-      var opts = options || {};
-      var loop = opts.loop !== undefined ? opts.loop : true;
-      var speed = opts.speed !== undefined ? opts.speed : 1.0;
-      var fadeIn = opts.fadeIn !== undefined ? opts.fadeIn : 0.3;
-      var weight = opts.weight !== undefined ? opts.weight : 1.0;
-
-      // If already playing, update mutable options and return.
-      var existing = active.get(name);
-      if (existing) {
-        existing.speed = speed;
-        existing.loop = loop;
-        existing.targetWeight = weight;
-        if (!existing.stopping) {
-          existing.weight = weight;
-        }
-        return;
+      const { loop = true, speed = 1, fadeIn = 0.3, weight = 1 } = options || {};
+      let entry = active.get(name);
+      if (!entry) {
+        entry = {
+          name, clip, fadeIn, time: 0, fadeTime: 0, fadeOut: 0,
+          finished: false, fraction: fadeIn > 0 ? 0 : 1,
+        };
+        active.set(name, entry);
       }
-
-      var entry = {
-        name: name,
-        clip: clip,
-        time: 0,
-        weight: fadeIn > 0 ? 0 : weight,
-        targetWeight: weight,
-        speed: speed,
-        loop: loop,
-        fadeIn: fadeIn,
-        fadeOut: 0,
-        fadeTime: 0,
-        stopping: false,
-      };
-      active.set(name, entry);
+      // Retuning preserves the clock and fade fraction, even when muted.
+      entry.speed = speed;
+      entry.loop = loop;
+      entry.weight = weight;
+      entry.endFades = endFades;
     }
 
     function stop(name, options) {
       var entry = active.get(name);
       if (!entry) return;
 
-      var opts = options || {};
-      var fadeOut = opts.fadeOut !== undefined ? opts.fadeOut : 0.3;
-
+      const { fadeOut = 0.3 } = options || {};
       if (fadeOut > 0) {
-        entry.stopping = true;
         entry.fadeOut = fadeOut;
+        // Capture progress independently of the mutable target weight.
+        entry.fadeFrom = entry.fraction;
         entry.fadeTime = 0;
       } else {
         active.delete(name);
@@ -636,66 +612,67 @@
     }
 
     function update(deltaTime, applyTransform) {
-      var channel, value, key, existing;
+      var value, key, existing;
 
-      // 1. Advance time, handle fading, and retire finished entries in one pass.
+      // Decide whether to end outgoing fades before blending any of them.
+      // A fading clip can itself reach its last key on this same tick.
+      let endFades = false;
       for (const entry of active.values()) {
         entry.time += deltaTime * entry.speed;
-
-        // Looping.
-        if (entry.loop && entry.clip.duration > 0 && entry.time >= entry.clip.duration) {
-          entry.time = entry.time % entry.clip.duration;
-        }
-
-        // Fade-in.
-        if (entry.fadeIn > 0 && !entry.stopping && entry.fadeTime < entry.fadeIn) {
-          entry.fadeTime += deltaTime;
-          entry.weight = Math.min(1.0, entry.fadeTime / entry.fadeIn) * entry.targetWeight;
-        }
-
-        // Fade-out (stopping).
-        if (entry.stopping && entry.fadeOut > 0) {
-          entry.fadeTime += deltaTime;
-          entry.weight = Math.max(0, 1.0 - entry.fadeTime / entry.fadeOut) * entry.targetWeight;
-        }
-
-        // Deleting the current map entry leaves surviving blend order intact.
-        if ((entry.stopping && (entry.fadeOut <= 0 || entry.fadeTime >= entry.fadeOut))
-          || (!entry.loop && entry.clip.duration > 0 && entry.time >= entry.clip.duration)) {
-          active.delete(entry.name);
-        }
-      }
-
-      // 2. Interpolate channels and blend per target+property.
-      _mixerResults.clear();
-
-      for (const entry of active.values()) {
-        if (entry.weight <= 0) continue;
-
-        for (var c = 0; c < entry.clip.channels.length; c++) {
-          channel = entry.clip.channels[c];
-          value = sceneAnimInterpolateChannel(channel, entry.time);
-          key = channel._key;
-
-          existing = _mixerResults.get(key);
-          if (!existing) {
-            // Copy scratch array — it will be overwritten by the next interpolation.
-            var componentCount = channel.property === "rotation" ? 4 : sceneAnimChannelWidth(channel);
-            var copied = new Array(componentCount);
-            for (var vi = 0; vi < componentCount; vi++) copied[vi] = value[vi];
-            _mixerResults.set(key, {
-              targetID: channel.targetID,
-              property: channel.property,
-              value: copied,
-              totalWeight: entry.weight,
-            });
-          } else {
-            sceneAnimBlendValue(existing, value, entry.weight, channel.property);
+        const duration = entry.clip.duration;
+        if (duration > 0 && entry.time >= duration) {
+          if (entry.loop) entry.time %= duration;
+          else {
+            entry.time = duration;
+            entry.finished = true;
+            if (entry.endFades && !entry.fadeOut) endFades = true;
           }
         }
       }
 
-      // 3. Apply blended transforms.
+      _mixerResults.clear();
+      for (const entry of active.values()) {
+        // Only a positive fade-out keeps a stopped entry in the mixer.
+        // Finish it before sampling, even if its clip ends this frame.
+        if (entry.fadeOut > 0) {
+          entry.fadeTime += deltaTime;
+          if (endFades || entry.fadeTime >= entry.fadeOut) {
+            active.delete(entry.name);
+            continue;
+          }
+          entry.fraction = (1 - entry.fadeTime / entry.fadeOut) * entry.fadeFrom;
+        } else if (entry.fadeTime < entry.fadeIn) {
+          entry.fadeTime += deltaTime;
+          entry.fraction = Math.min(1, entry.fadeTime / entry.fadeIn);
+        }
+
+        const weight = entry.fraction * entry.weight;
+        if (weight > 0) {
+          for (const channel of entry.clip.channels) {
+            value = sceneAnimInterpolateChannel(channel, entry.time);
+            key = channel._key;
+
+            existing = _mixerResults.get(key);
+            if (!existing) {
+              // Own the sample before scratch is reused. Indexing avoids the
+              // typed-array iterator for wide morph channels.
+              const sample = new Array(value.length);
+              for (let i = 0; i < value.length; i++) sample[i] = value[i];
+              _mixerResults.set(key, {
+                targetID: channel.targetID,
+                property: channel.property,
+                value: sample,
+                totalWeight: weight,
+              });
+            } else {
+              sceneAnimBlendValue(existing, value, weight, channel.property);
+            }
+          }
+        }
+        // Sample the terminal key before retirement. Silent clips retire too.
+        if (entry.finished) active.delete(entry.name);
+      }
+
       _mixerResults.forEach(function(result) {
         applyTransform(result.targetID, result.property, result.value);
       });
@@ -735,10 +712,8 @@
   // of the layers and the (immutable) clip data: the same layers always write
   // the same transforms, in any call order, including after a jump backwards.
   // Two details keep that true:
-  //  - Keyframe search is stateless. The mixer caches channel._lastIndex, and a
-  //    cached start index changes which key a time exactly on a key boundary
-  //    picks (visible with STEP). The sampler recomputes the index by binary
-  //    search before every interpolation.
+  //  - The mixer and sampler validate the cached key interval on every
+  //    seek, so even a STEP at an exact key is independent of seek order.
   //  - Blending runs in layer order over reused result slots that are fully
   //    rewritten each call, so no value survives from an earlier call.
   // Time past the clip end follows the layer's loop flag via
@@ -746,7 +721,7 @@
 
   // Smallest i in [0, n-2] with times[i + 1] > time. This is the index a scan
   // from zero reaches, so the result does not depend on any earlier call. The
-  // previous result (channel._ci) is only a hint: it is accepted when it, or a
+  // previous result (channel._lastIndex) is a hint. It is accepted when it or a
   // neighbour, satisfies the same rule (times[i + 1] > time and, for i > 0,
   // times[i] <= time); otherwise a binary search finds the canonical index.
   // Time that moves a little per frame therefore costs O(1) per channel.
@@ -762,8 +737,8 @@
       channel._lastIndex = 0;
       return;
     }
-    var i = channel._ci | 0;
-    if (i >= last) i = 0;
+    var i = channel._lastIndex | 0;
+    if (i < 0 || i >= last) i = 0;
     if (!(times[i + 1] > time && (i === 0 || times[i] <= time))) {
       if (i + 1 < last && times[i + 2] > time && times[i + 1] <= time) {
         i++;
@@ -778,7 +753,6 @@
         i = lo;
       }
     }
-    channel._ci = i;
     channel._lastIndex = i;
   }
 
@@ -874,7 +848,7 @@
       return;
     }
     sceneClipSeekBuf(channel, buf);
-    var i = channel._ci;
+    var i = channel._lastIndex;
     var t0 = times[i];
     var t1 = times[i + 1];
     var alpha = (time - t0) / (t1 - t0);
@@ -918,7 +892,7 @@
   }
 
   function sceneClipChannelTarget(channel: any) {
-    return channel.targetID != null ? channel.targetID : channel.targetNode;
+    return channel.targetID ?? channel.targetNode;
   }
 
   // Authored horizontal translation of a root node (used when root motion is off).
@@ -1088,14 +1062,13 @@
           var target = sceneClipChannelTarget(channel);
           var key = channel._skey;
           if (key === undefined) key = channel._skey = target + ":" + channel.property;
-          sceneAnimSeekChannel(channel, time);
           var value = sceneAnimInterpolateChannel(channel, time);
           var slot = results.get(key);
           if (!slot) {
             slot = slots[used];
             if (!slot) slot = slots[used] = { targetID: 0, property: "", value: [], totalWeight: 0 };
             used++;
-            var width = channel.property === "rotation" ? 4 : sceneAnimChannelWidth(channel);
+            var width = value.length;
             slot.targetID = target;
             slot.property = channel.property;
             slot.value.length = width;
@@ -1348,7 +1321,7 @@
   const sceneModelAnimationControlFields = ["loop", "animationSpeed", "animationWeight", "animationFadeInMS", "animationFadeOutMS"];
 
   function sceneAnimationOwns(source: any, key: string): boolean {
-    return Boolean(source && Object.prototype.hasOwnProperty.call(source, key));
+    return !!source && Object.prototype.hasOwnProperty.call(source, key);
   }
 
   function sceneModelAnimationValue(model: any, key: string, fallback: number, divisor = 1) {
@@ -1368,42 +1341,39 @@
     };
   }
 
-  // Route a clip play through the active mixer. opts is the JS-mixer options
-  // shape ({loop, speed, weight, fadeIn}); the WASM mixer takes the same values
-  // as positional arguments.
+  // Model selections end outgoing fades on natural completion. Ordinary
+  // multi-clip playback leaves independent fades alone on both mixers.
   function sceneModelRecordPlay(record: any, name: string, options: ReturnType<typeof sceneModelAnimationPlayOptions>) {
-    if (record && record.wasmMixerActive) {
-      if (typeof window !== "undefined" && typeof window.__gosx_motion_mixer_play === "function") {
-        window.__gosx_motion_mixer_play(
-          record.wasmMixer,
-          name,
-          options.fadeIn, options.loop, options.speed, options.weight
-        );
+    if (record?.wasmMixerActive) {
+      const play = typeof window !== "undefined" && window.__gosx_motion_mixer_play;
+      if (typeof play === "function") {
+        play(record.wasmMixer, name, options.fadeIn, options.loop, options.speed, options.weight, true);
       }
-      return;
-    }
-    if (record && record.mixer) {
-      record.mixer.play(name, options);
+    } else {
+      record?.mixer?.play(name, options, true);
     }
   }
 
   // Route a clip stop through the active mixer. opts is the JS-mixer options
   // shape ({fadeOut}); the WASM mixer takes fadeOut positionally.
   function sceneModelRecordStop(record: any, name: string, fadeOut: number) {
-    if (record && record.wasmMixerActive) {
-      if (typeof window !== "undefined" && typeof window.__gosx_motion_mixer_stop === "function") {
-        window.__gosx_motion_mixer_stop(record.wasmMixer, name, fadeOut);
-      }
-    } else if (record && record.mixer) {
+    if (record?.wasmMixerActive) {
+      const stop = typeof window !== "undefined" && window.__gosx_motion_mixer_stop;
+      if (typeof stop === "function") stop(record.wasmMixer, name, fadeOut);
+    } else if (record?.mixer) {
       record.mixer.stop(name, { fadeOut });
     } else {
       return;
     }
-    // One final pose tick restores morph and node defaults after stopping.
-    if ((record.morphTargets && record.morphTargets.length > 0)
-      || (record.nodeAnimTargets && record.nodeAnimTargets.length > 0)) {
-      record.poseDirty = true;
+    // A cleared or replaced selection can still need frames. Several clips
+    // may be fading simultaneously after rapid selections.
+    if (fadeOut > 0) {
+      (record.fadingClips ??= new Set()).add(name);
+    } else {
+      record.fadingClips?.delete(name);
     }
+    // An immediate stop needs a pose tick even with no active clips.
+    record.poseDirty = true;
   }
 
   // Whether a named clip is playing on the record's active mixer, routed to the
@@ -1413,28 +1383,43 @@
       return false;
     }
     if (record.wasmMixerActive) {
-      return Boolean(
-        typeof window !== "undefined" &&
-        typeof window.__gosx_motion_mixer_is_playing === "function" &&
-        window.__gosx_motion_mixer_is_playing(record.wasmMixer, name)
-      );
+      const playing = typeof window !== "undefined" && window.__gosx_motion_mixer_is_playing;
+      return typeof playing === "function" && !!playing(record.wasmMixer, name);
     }
-    return Boolean(record.mixer && record.mixer.isPlaying(name));
+    return !!record.mixer?.isPlaying(name);
   }
 
-  // Whether a record's currently-selected animation is playing.
+  // Keep the frame loop running until the last outgoing clip retires.
   function sceneModelRecordIsPlaying(record: any) {
-    return record ? sceneModelRecordWasPlaying(record, record.animation) : false;
+    if (!record) return false;
+    if (sceneModelRecordWasPlaying(record, record.animation)) return true;
+    const fading = record.fadingClips;
+    if (fading?.size) {
+      // A cleared clip can write its terminal key before its fade expires.
+      // Keep requesting a frame until the pose pass clears those writes.
+      // Natural completion retains the selection and holds its last pose.
+      if (!record.animation && record.animatedTransforms?.size) return true;
+      for (const name of fading) {
+        if (sceneModelRecordWasPlaying(record, name)) return true;
+        fading.delete(name);
+      }
+    }
+    return false;
   }
 
-  function sceneInitializeModelPlayback(record: any, model: any) {
-    const animation = typeof model.animation === "string" ? model.animation.trim() : "";
-    if (!animation) return;
-    sceneModelRecordPlay(record, animation, sceneModelAnimationPlayOptions(model));
+  function sceneInitializeModelPlayback(record: any, model: any,
+    animation = typeof model.animation === "string" ? model.animation.trim() : "",
+    sequence = typeof model.animationSeq === "string" ? model.animationSeq : "", fadeIn = 0) {
+    if (!animation) return false;
+    // Replay, A→B→A and A→clear→A must all restart at time zero.
     if (sceneModelRecordWasPlaying(record, animation)) {
-      record.animation = animation;
-      record.animationSeq = typeof model.animationSeq === "string" ? model.animationSeq : "";
+      sceneModelRecordStop(record, animation, 0);
     }
+    sceneModelRecordPlay(record, animation, sceneModelAnimationPlayOptions(model, fadeIn));
+    if (!sceneModelRecordWasPlaying(record, animation)) return false;
+    record.animation = animation;
+    record.animationSeq = sequence;
+    return true;
   }
 
   function sceneApplyModelLiveAnimation(record: any, patch: any) {
@@ -1442,53 +1427,42 @@
       return false;
     }
     const hasAnimation = sceneAnimationOwns(patch, "animation");
-    const hasControls = sceneModelAnimationControlFields.some(key => sceneAnimationOwns(patch, key));
+    let hasControls = false;
+    for (const key of sceneModelAnimationControlFields) {
+      if (!sceneAnimationOwns(patch, key)) continue;
+      hasControls = true;
+      if (record.model) record.model[key] = patch[key];
+    }
     if (!hasAnimation && !hasControls) {
       return false;
     }
     const animation = hasAnimation
       ? (typeof patch.animation === "string" ? patch.animation.trim() : "")
       : record.animation;
-    const hasSeq = sceneAnimationOwns(patch, "animationSeq");
-    const animationSeq = hasSeq ? String(patch.animationSeq == null ? "" : patch.animationSeq) : "";
-    const replay = Boolean(hasSeq && animationSeq && record.animation === animation && record.animationSeq !== animationSeq);
-    if (record.model) {
-      for (const key of sceneModelAnimationControlFields) {
-        if (sceneAnimationOwns(patch, key)) record.model[key] = patch[key];
-      }
-    }
+    const animationSeq = sceneAnimationOwns(patch, "animationSeq") ? String(patch.animationSeq ?? "") : "";
+    const replay = animationSeq && record.animation === animation && record.animationSeq !== animationSeq;
     const model = record.model || patch;
-    if (!animation) {
-      if (record.animation && sceneModelRecordIsPlaying(record)) {
-        const fadeOut = sceneModelAnimationValue(model, "animationFadeOutMS", 0.05, 1000);
-        sceneModelRecordStop(record, record.animation, fadeOut);
-        if (fadeOut <= 0) {
-          record.animation = "";
-        }
-      }
-      record.animationSeq = animationSeq;
+    const playing = sceneModelRecordWasPlaying(record, record.animation);
+    // Controls are saved on the model above. Leave a completed selection
+    // and its sequence alone until playback is explicitly requested.
+    if (!hasAnimation && !playing && !replay) return true;
+    if (animation && playing && record.animation === animation && !replay) {
+      if (!hasControls) return false;
+      sceneModelRecordPlay(record, animation, sceneModelAnimationPlayOptions(model));
       record.poseDirty = true;
       return true;
     }
-    if (record.animation === animation && sceneModelRecordIsPlaying(record) && !replay) {
-      if (hasControls) {
-        sceneModelRecordPlay(record, animation, sceneModelAnimationPlayOptions(model));
-        record.poseDirty = true;
-        return true;
-      }
-      return false;
+    if (playing) {
+      // A sequence replay always removes the old entry immediately.
+      sceneModelRecordStop(record, record.animation, replay ? 0 : sceneModelAnimationValue(model, "animationFadeOutMS", 0.05, 1000));
     }
-    if (record.animation && sceneModelRecordIsPlaying(record)) {
-      sceneModelRecordStop(record, record.animation, sceneModelAnimationValue(model, "animationFadeOutMS", replay ? 0 : 0.05, 1000));
-    }
-    sceneModelRecordPlay(record, animation, sceneModelAnimationPlayOptions(model, replay ? 0 : 0.04));
-    if (!sceneModelRecordWasPlaying(record, animation)) {
-      return false;
-    }
-    record.animation = animation;
-    record.animationSeq = animationSeq;
+    record.animation = "";
     record.poseDirty = true;
-    return true;
+    if (!animation) {
+      record.animationSeq = animationSeq;
+      return true;
+    }
+    return sceneInitializeModelPlayback(record, model, animation, animationSeq, replay ? 0 : 0.04);
   }
 
   // Publish the animation API onto window for the legacy monolithic

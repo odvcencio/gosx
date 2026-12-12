@@ -15,19 +15,22 @@ interface TAAUConfig {
 }
 
 interface TAAUFrameInput {
-  renderWidth: number;
-  renderHeight: number;
-  outputWidth: number;
-  outputHeight: number;
+  width?: number;
+  height?: number;
+  renderWidth?: number;
+  renderHeight?: number;
+  outputWidth?: number;
+  outputHeight?: number;
+  renderScale?: number;
   colorView: any;
   depthView: any;
   velocityView?: any;
   reactiveView?: any;
-  viewProjection: ArrayLike<number>;
-  projection: ArrayLike<number>;
+  viewProjection?: ArrayLike<number>;
+  projection?: ArrayLike<number>;
   projectionOffset?: number;
   applyJitter?: boolean;
-  view: ArrayLike<number>;
+  view?: ArrayLike<number>;
   bundle?: any;
   samples?: number;
   depthResolved?: boolean;
@@ -40,14 +43,21 @@ interface TAAUFrameInput {
 interface TAAUController {
   prepare: (renderW: number, renderH: number, outputW: number, outputH: number) => boolean;
   beginFrame: (frame: TAAUFrameInput) => {
+    renderWidth: number;
+    renderHeight: number;
+    outputWidth: number;
+    outputHeight: number;
+    renderScale: number;
     jitter: [number, number];
+    projection: ArrayLike<number>;
     mipBias: number;
     jitterPhases: number;
     historyValid: boolean;
+    resetReason: string;
     upscaled: boolean;
-  };
+  } | null;
   resolve: (encoder: any, frame: TAAUFrameInput) => boolean;
-  outputView: () => any;
+  outputView: () => any; outputTexture: () => any;
   reactiveView: () => any;
   dilatedVelocityView: () => any;
   stats: () => Record<string, unknown>;
@@ -139,7 +149,7 @@ fn tLuma(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 @compute @workgroup_size(8, 8, 1) fn buildReactiveMask(@builtin(global_invocation_id) gid: vec3u) {
 let dm = textureDimensions(colorTex); if (gid.x >= dm.x || gid.y >= dm.y) { return; } let px = vec2i(gid.xy);
 let col = textureLoad(colorTex, px, 0).rgb; let vd = vec2i(textureDimensions(velT)); let vel = textureLoad(velT, clamp(px, vec2i(0), vd - vec2i(1)), 0);
-let lL = log2(max(tLuma(col), 1e-4)); let pUV = (vec2f(gid.xy) + vec2f(0.5)) * params.renderSize.zw + vel.xy; var inst = 0.0;
+let lL = log2(max(tLuma(col), 1e-4)); let pUV = (vec2f(gid.xy) + vec2f(0.5)) * params.renderSize.zw - params.jitter.xy * vec2f(0.5, -0.5) + vel.xy; var inst = 0.0;
 if (params.flags.x != 0u && all(pUV >= vec2f(0.0)) && all(pUV <= vec2f(1.0))) { inst = clamp(abs(lL - textureSampleLevel(pLum, smp, pUV, 0.0).r) * 0.5, 0.0, 1.0); }
 var auth = select(0.0, clamp((vel.a - 1.5) * 2.0, 0.0, 1.0), vel.a > 1.5);
 if (params.flags.z != 0u) { let rd = vec2i(textureDimensions(authTex)); auth = max(auth, textureLoad(authTex, clamp(px, vec2i(0), rd - vec2i(1)), 0).r); }
@@ -150,7 +160,13 @@ textureStore(outR, px, vec4f(clamp(max(auth, inst * 0.65) * params.settings.z, 0
 let dm = textureDimensions(depthTex); if (gid.x >= dm.x || gid.y >= dm.y) { return; } let px = vec2i(gid.xy); var bd = 1.0; var bo = vec2i(0);
 for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) { let d = textureLoad(depthTex, clamp(px + vec2i(dx, dy), vec2i(0), vec2i(dm) - vec2i(1)), 0); if (d < bd) { bd = d; bo = vec2i(dx, dy); } } }
 let np = clamp(px + bo, vec2i(0), vec2i(dm) - vec2i(1)); let vd = vec2i(textureDimensions(velT)); let mv0 = textureLoad(velT, clamp(np, vec2i(0), vd - vec2i(1)), 0); var mv = mv0.xy;
-if (abs(mv0.z) <= 1e-5 && bd < 0.99999) { let uv = (vec2f(np) + vec2f(0.5)) * params.renderSize.zw; let wp = params.invViewProj * vec4f(uv.x * 2.0 - 1.0 - params.jitter.x, 1.0 - uv.y * 2.0 - params.jitter.y, bd, 1.0); let pc = params.prevViewProj * (wp / max(abs(wp.w), 1e-5)); if (pc.w > 1e-5) { let pn = pc.xy / pc.w; mv = vec2f(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5) - uv; } }
+if (abs(mv0.z) <= 1e-5 && bd < 0.99999) {
+  let uv = (vec2f(np) + vec2f(0.5)) * params.renderSize.zw;
+  let ndc = vec2f(uv.x, 1.0 - uv.y) * 2.0 - 1.0 - params.jitter.xy;
+  let wp = params.invViewProj * vec4f(ndc, bd, 1.0);
+  let pc = params.prevViewProj * wp;
+  if (pc.w > 1e-5) { mv = (pc.xy / pc.w - ndc) * vec2f(0.5, -0.5); }
+}
 textureStore(outV, px, vec4f(mv, bd, mv0.a)); }`;
   const WGSL_TAAU_ACCUMULATE_CS = `${WGSL_TAAU_PARAMS}
 @group(0) @binding(0) var<uniform> params: TAAUParams; @group(0) @binding(1) var colorTex: texture_2d<f32>; @group(0) @binding(2) var hTex: texture_2d<f32>; @group(0) @binding(3) var dVelTex: texture_2d<f32>; @group(0) @binding(4) var rTex: texture_2d<f32>; @group(0) @binding(5) var smp: sampler; @group(0) @binding(6) var outH: texture_storage_2d<rgba16float, write>; @group(0) @binding(7) var outL: texture_storage_2d<rgba16float, write>;
@@ -165,7 +181,7 @@ for (var k = lidx; k < 100u; k = k + 64u) { let rp = clamp(wgO + vec2i(i32(k % 1
 workgroupBarrier(); if (i32(gid.x) >= oD.x || i32(gid.y) >= oD.y) { return; }
 let oPx = vec2i(gid.xy); let uv = (vec2f(oPx) + vec2f(0.5)) * params.outputSize.zw; let rUV = clamp(uv + params.jitter.xy * vec2f(0.5, -0.5), vec2f(0.0), vec2f(1.0));
 let cS = max(textureSampleLevel(colorTex, smp, rUV, 0.0).rgb, vec3f(0.0)); let cY = toYCoCg(cS);
-let rC = clamp(vec2i(uv * params.renderSize.xy), vec2i(0), rD - vec2i(1)); let lC = clamp(rC - wgO, vec2i(1), vec2i(8)); var m1 = vec3f(0.0); var m2 = vec3f(0.0);
+let rC = clamp(vec2i(rUV * params.renderSize.xy), vec2i(0), rD - vec2i(1)); let lC = clamp(rC - wgO, vec2i(1), vec2i(8)); var m1 = vec3f(0.0); var m2 = vec3f(0.0);
 for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) { let s = tileYCoCg[u32((lC.y + dy) * 10 + (lC.x + dx))].rgb; m1 = m1 + s; m2 = m2 + s * s; } }
 let mu = m1 / 9.0; let sg = sqrt(max(m2 / 9.0 - mu * mu, vec3f(0.0))); let gm = params.settings.y; let mn = min(cY, mu - gm * sg); let mx = max(cY, mu + gm * sg);
 let dl = textureLoad(dVelTex, rC, 0); let rD2 = textureLoad(rTex, rC, 0); let pUV = uv + dl.xy;
@@ -196,6 +212,17 @@ textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec
     return out;
   }
 
+  const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+  // The standalone lazy chunk can run without the renderer's math helpers.
+  function projectView(out: Float32Array, p: Float32Array, v: Float32Array) {
+    for (let i = 0; i < 16; i++) {
+      let value = 0;
+      for (let j = 0; j < 4; j++) value += p[(i % 4) + 4 * j]! * v[(i & ~3) + j]!;
+      out[i] = value;
+    }
+  }
+
   function createTAAUController(resources: any, opts?: { labelPrefix?: string }): TAAUController {
     const resolveDevice = (): any =>
       typeof resources === "function" ? resources().device : (resources && resources.device) || resources;
@@ -209,12 +236,13 @@ textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec
     let historyValid = false;
     let historyIdx = 0;
     let frameIndex = 0;
+    let active = false, phases = 8;
+    let pendingConfig: TAAUConfig | undefined;
     let resets = 0;
-    let lastNow = -Infinity;
-    let prevEye = [0, 0, 0];
-    let prevForward = [0, 0, -1];
-    let prevProj = new Float32Array(16);
-    let prevVP = new Float32Array(16);
+    let cameraState = sceneTemporalCameraState(), pending = sceneTemporalCameraState();
+    const pendingVP = new Float32Array(16);
+    let lastResetReason = "";
+    const prevVP = new Float32Array(16);
     let currJitter: [number, number] = [0, 0];
     let prevJitter: [number, number] = [0, 0];
 
@@ -234,7 +262,7 @@ textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec
     let lumaViews: any[] = [];
     let rcasTex: any = null;
     let rcasViewObj: any = null;
-    let finalOutputView: any = null;
+    let finalOutputView: any = null, finalOutputTexture: any = null;
 
     let reactiveLayout: any = null;
     let reactivePipeline: any = null;
@@ -293,7 +321,7 @@ textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec
       for (const t of historyTexs) kill(t);
       for (const t of lumaTexs) kill(t);
       reactiveTex = reactiveViewObj = fallbackReactiveTex = fallbackReactiveViewObj = fallbackVelTex = fallbackVelViewObj = null;
-      dilatedVelTex = dilatedVelViewObj = rcasTex = rcasViewObj = finalOutputView = msaaDepthTex = msaaDepthViewObj = null;
+      dilatedVelTex = dilatedVelViewObj = rcasTex = rcasViewObj = finalOutputView = finalOutputTexture = msaaDepthTex = msaaDepthViewObj = null;
       msaaDepthW = msaaDepthH = 0;
       historyTexs = [];
       historyViews = [];
@@ -305,7 +333,11 @@ textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec
     function prepare(rw: number, rh: number, ow: number, oh: number): boolean {
       if (disposed) return false;
       const device = resolveDevice();
-      if (!device || typeof device.createComputePipeline !== "function") return false;
+      if (!device || typeof device.createComputePipeline !== "function") {
+        active = false;
+        pending.at = NaN;
+        return false;
+      }
 
       const nrw = Math.max(1, rw | 0);
       const nrh = Math.max(1, rh | 0);
@@ -328,14 +360,18 @@ textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec
         const pipe = device.createComputePipeline({ label: labelPrefix + tag + "-pipe", layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }), compute: { module: device.createShaderModule({ label: labelPrefix + tag + "-wgsl", code }), entryPoint } });
         return [layout, pipe];
       };
-      if (!reactiveLayout) [reactiveLayout, reactivePipeline] = mkComp("reactive", [{ buffer: { type: "uniform" } }, { texture: { sampleType: "float" } }, { texture: { sampleType: "float" } }, { texture: { sampleType: "float" } }, { texture: { sampleType: "float" } }, { storageTexture: { access: "write-only", format: "rgba8unorm" } }, { sampler: {} }], WGSL_TAAU_REACTIVE_MASK_CS, "buildReactiveMask");
-      if (!dilateLayout) [dilateLayout, dilatePipeline] = mkComp("dilate", [{ buffer: { type: "uniform" } }, { texture: { sampleType: "depth" } }, { texture: { sampleType: "float" } }, { storageTexture: { access: "write-only", format: "rgba16float" } }], WGSL_TAAU_DILATE_VELOCITY_CS, "dilateVelocity");
-      if (!accumLayout) [accumLayout, accumPipeline] = mkComp("accum", [{ buffer: { type: "uniform" } }, { texture: { sampleType: "float" } }, { texture: { sampleType: "float" } }, { texture: { sampleType: "float" } }, { texture: { sampleType: "float" } }, { sampler: {} }, { storageTexture: { access: "write-only", format: "rgba16float" } }, { storageTexture: { access: "write-only", format: "rgba16float" } }], WGSL_TAAU_ACCUMULATE_CS, "accumulateTAAU");
-      if (!rcasLayout) [rcasLayout, rcasPipeline] = mkComp("rcas", [{ buffer: { type: "uniform" } }, { texture: { sampleType: "float" } }, { storageTexture: { access: "write-only", format: "rgba16float" } }], WGSL_TAAU_RCAS_CS, "sharpenRCAS");
+      const uniform = { buffer: { type: "uniform" } }, sampled = { texture: { sampleType: "float" } };
+      const storage = { storageTexture: { access: "write-only", format: "rgba16float" } };
+      if (!reactiveLayout) [reactiveLayout, reactivePipeline] = mkComp("reactive", [uniform, sampled, sampled, sampled, sampled, { storageTexture: { access: "write-only", format: "rgba8unorm" } }, { sampler: {} }], WGSL_TAAU_REACTIVE_MASK_CS, "buildReactiveMask");
+      if (!dilateLayout) [dilateLayout, dilatePipeline] = mkComp("dilate", [uniform, { texture: { sampleType: "depth" } }, sampled, storage], WGSL_TAAU_DILATE_VELOCITY_CS, "dilateVelocity");
+      if (!accumLayout) [accumLayout, accumPipeline] = mkComp("accum", [uniform, sampled, sampled, sampled, sampled, { sampler: {} }, storage, storage], WGSL_TAAU_ACCUMULATE_CS, "accumulateTAAU");
+      if (!rcasLayout) [rcasLayout, rcasPipeline] = mkComp("rcas", [uniform, sampled, storage], WGSL_TAAU_RCAS_CS, "sharpenRCAS");
 
       if (renderW !== nrw || renderH !== nrh || outputW !== now || outputH !== noh) {
         if (historyValid) resets++;
         historyValid = false;
+        pending.at = NaN;
+        lastResetReason = "resize";
         destroyTargets();
         renderW = nrw; renderH = nrh; outputW = now; outputH = noh;
         const U = GPUTextureUsage, rwUsage = U.STORAGE_BINDING | U.TEXTURE_BINDING;
@@ -357,51 +393,56 @@ textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec
     }
 
     function beginFrame(frame: TAAUFrameInput) {
-      const bundleEnv = frame.bundle && frame.bundle.environment && frame.bundle.environment.taau ? frame.bundle.environment.taau : null;
-      const cfgScale = (frame.config && frame.config.renderScale !== undefined ? frame.config.renderScale : undefined) ?? (bundleEnv && bundleEnv.renderScale);
-      const ow = Math.max(1, (frame.outputWidth || frame.renderWidth) | 0);
-      const oh = Math.max(1, (frame.outputHeight || frame.renderHeight) | 0);
-      let rw = Math.max(1, (frame.renderWidth || ow) | 0);
-      let rh = Math.max(1, (frame.renderHeight || oh) | 0);
-      if (typeof cfgScale === "number" && Number.isFinite(cfgScale) && cfgScale > 0 && cfgScale < 1 && rw === ow && rh === oh) {
-        const scaled = computeScaledDimensions(ow, oh, cfgScale);
-        rw = scaled.renderWidth; rh = scaled.renderHeight;
-      }
-      prepare(rw, rh, Math.max(rw, ow), Math.max(rh, oh));
+      active = false;
+      pending.at = NaN;
+      const dims = computeScaledDimensions(frame.outputWidth || frame.width || frame.renderWidth || 1,
+        frame.outputHeight || frame.height || frame.renderHeight || 1,
+        frame.renderScale ?? frame.config?.renderScale ?? frame.bundle?.environment?.taau?.renderScale);
+      // A reduced viewport already includes the pixel cap and render scale.
+      const width = frame.renderWidth || Math.min(frame.width || dims.outputWidth, dims.outputWidth);
+      const height = frame.renderHeight || Math.min(frame.height || dims.outputHeight, dims.outputHeight);
+      const fullSize = width === dims.outputWidth && height === dims.outputHeight;
+      if (!prepare(fullSize ? dims.renderWidth : width, fullSize ? dims.renderHeight : height,
+        dims.outputWidth, dims.outputHeight)) return null;
+      const rw = renderW, rh = renderH, ow = outputW, oh = outputH;
+      pendingConfig = frame.config;
+      active = true;
 
-      const idMat = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-      const bCam = frame.bundle && frame.bundle.camera ? frame.bundle.camera : null;
-      const v = frame.view && frame.view.length >= 16 ? frame.view : (bCam && bCam.view && bCam.view.length >= 16 ? bCam.view : idMat);
-      const proj = frame.projection && frame.projection.length >= 16 ? frame.projection : (bCam && bCam.projection && bCam.projection.length >= 16 ? bCam.projection : idMat);
-      const eye = [
-        -(v[0]! * v[12]! + v[1]! * v[13]! + v[2]! * v[14]!),
-        -(v[4]! * v[12]! + v[5]! * v[13]! + v[6]! * v[14]!),
-        -(v[8]! * v[12]! + v[9]! * v[13]! + v[10]! * v[14]!),
-      ];
-      const forward = [-v[2]!, -v[6]!, -v[10]!];
-      const cut =
-        Math.hypot(eye[0]! - prevEye[0]!, eye[1]! - prevEye[1]!, eye[2]! - prevEye[2]!) > 2.0 ||
-        forward[0]! * prevForward[0]! + forward[1]! * prevForward[1]! + forward[2]! * prevForward[2]! < 0.5;
-      const projChanged = [0, 5, 10, 11, 14].some((k) => Math.abs((proj[k] || 0) - (prevProj[k] || 0)) > 1e-5);
-      const gapReset = frame.nowMs !== undefined && frame.nowMs - lastNow > 250;
-      if (cut || projChanged || gapReset) {
+      const cam = frame.bundle?.camera;
+      const view = frame.view && frame.view.length >= 16 ? frame.view : cam?.view?.length >= 16 ? cam.view : identity;
+      const start = frame.projectionOffset ?? 0;
+      const source = frame.projection ?? cam?.projection;
+      const segment = Number.isInteger(start) && start >= 0 && source?.length >= start + 16;
+      const offset = segment ? start : 0;
+      // A retained camera can share the packed buffer. Copy it without
+      // changing the segment that the renderer and camera comparison use.
+      const matrix = segment ? source : cam?.projection?.length >= 16 ? cam.projection : identity;
+      const retained = cam?.projection;
+      const shared = matrix === retained || (ArrayBuffer.isView(matrix) && ArrayBuffer.isView(retained) &&
+        matrix.buffer === retained.buffer && matrix.byteOffset < retained.byteOffset + retained.byteLength &&
+        retained.byteOffset < matrix.byteOffset + matrix.byteLength);
+      const projection = shared || matrix === identity ? new Float32Array(matrix) : matrix;
+      sceneTemporalCameraSnapshot(pending, view, projection, offset, frame.nowMs ?? globalThis.performance?.now() ?? Date.now());
+      const reason = sceneTemporalCameraResetReason(cameraState, pending);
+      if (reason) {
         if (historyValid) resets++;
         historyValid = false;
+        lastResetReason = reason;
       }
-      if (frame.nowMs !== undefined) lastNow = frame.nowMs;
-      prevEye = eye;
-      prevForward = forward;
-      for (let i = 0; i < 16; i++) prevProj[i] = proj[i] || 0;
-
-      const phases = computeJitterPhases(rw, rh, ow, oh);
-      prevJitter = currJitter;
-      const pj = frame.applyJitter === true || (frame.bundle && frame.applyJitter !== false) ? (frame.projection || bCam?.projection) : null;
-      currJitter = pj ? applyProjectionJitter(pj as any, frame.projectionOffset || 0, frameIndex, phases, rw, rh).jitter : haltonJitter(frameIndex, phases, rw, rh);
+      // The renderer reuses its VP scratch for the jittered draw. Snapshot
+      // the unjittered value before that write, not at resolve time.
+      const vp = frame.viewProjection || (!offset && matrix === cam?.projection && !frame.view && cam?.viewProjection);
+      if (vp?.length === 16) pendingVP.set(vp);
+      else projectView(pendingVP, pending.projection, pending.view);
+      phases = computeJitterPhases(rw, rh, ow, oh);
+      currJitter = frame.applyJitter ?? !!frame.bundle
+        ? applyProjectionJitter(projection as Float32Array, offset, frameIndex, phases, rw, rh).jitter : [0, 0];
       return {
-        jitter: currJitter,
+        ...dims, renderWidth: rw, renderHeight: rh, outputWidth: ow, outputHeight: oh, jitter: currJitter, projection,
         mipBias: computeMipBias(rw, ow),
         jitterPhases: phases,
         historyValid,
+        resetReason: lastResetReason,
         upscaled: ow > rw || oh > rh,
       };
     }
@@ -414,19 +455,19 @@ textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec
     }
 
     function resolve(encoder: any, frame: TAAUFrameInput): boolean {
-      if (disposed || !encoder || !frame) return false;
-      const rw = Math.max(1, frame.renderWidth | 0);
-      const rh = Math.max(1, frame.renderHeight | 0);
-      const ow = Math.max(rw, frame.outputWidth | 0);
-      const oh = Math.max(rh, frame.outputHeight | 0);
-      if (!prepare(rw, rh, ow, oh)) return false;
+      if (disposed || !encoder || !frame?.colorView || !frame.depthView || isNaN(pending.at)) {
+        active = false;
+        pending.at = NaN;
+        return false;
+      }
+      const rw = renderW, rh = renderH, ow = outputW, oh = outputH;
 
       const device = resolveDevice();
-      const cfg = frame.config || {};
+      const cfg = frame.config || pendingConfig || {};
       const buf = new ArrayBuffer(256);
       const f32 = new Float32Array(buf);
       const u32 = new Uint32Array(buf);
-      f32.set(invertMat4(frame.viewProjection), 0);
+      f32.set(invertMat4(pendingVP), 0);
       f32.set(prevVP, 16);
       f32.set([
         rw, rh, 1 / rw, 1 / rh, ow, oh, 1 / ow, 1 / oh,
@@ -455,12 +496,17 @@ textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec
       runPass("accumulate", accumPipeline, accumLayout, [pb, frame.colorView, historyViews[prevIdx], dilatedVelViewObj, reactiveViewObj, linearSampler, historyViews[dstIdx], lumaViews[dstIdx]], ow, oh);
       if (cfg.enableRCAS !== false) {
         runPass("rcas", rcasPipeline, rcasLayout, [pb, historyViews[dstIdx], rcasViewObj], ow, oh);
-        finalOutputView = rcasViewObj;
+        finalOutputView = rcasViewObj; finalOutputTexture = rcasTex;
       } else {
-        finalOutputView = historyViews[dstIdx];
+        finalOutputView = historyViews[dstIdx]; finalOutputTexture = historyTexs[dstIdx];
       }
 
-      for (let i = 0; i < 16; i++) prevVP[i] = frame.viewProjection[i] || 0;
+      prevVP.set(pendingVP);
+      prevJitter = currJitter;
+      const previous = cameraState;
+      cameraState = pending;
+      pending = previous;
+      pending.at = NaN;
       historyValid = true;
       historyIdx++;
       frameIndex++;
@@ -471,10 +517,12 @@ textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec
       prepare,
       beginFrame,
       resolve,
-      outputView: () => finalOutputView,
-      reactiveView: () => reactiveViewObj,
-      dilatedVelocityView: () => dilatedVelViewObj,
+      outputView: () => active ? finalOutputView : null, outputTexture: () => active ? finalOutputTexture : null,
+      reactiveView: () => active ? reactiveViewObj : null,
+      dilatedVelocityView: () => active ? dilatedVelViewObj : null,
       stats: () => ({
+        taaActive: +active, taauActive: +active, taaHistoryValid: +historyValid,
+        taaResets: resets, taaResetReason: lastResetReason, taaUpscaled: +(outputW > renderW || outputH > renderH), taaJitterPhases: phases,
         renderWidth: renderW,
         renderHeight: renderH,
         outputWidth: outputW,
@@ -484,10 +532,12 @@ textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec
         historyValid,
         frameIndex,
         resets,
+        resetReason: lastResetReason,
       }),
       dispose: () => {
         if (disposed) return;
         disposed = true;
+        active = false;
         destroyTargets();
         if (paramBuf && typeof paramBuf.destroy === "function") paramBuf.destroy();
         paramBuf = linearSampler = null;
@@ -515,33 +565,22 @@ textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec
     const taauCfg = ctx.config || ctx.taau || (ctx.bundle && ctx.bundle.environment && ctx.bundle.environment.taau) || {};
     if (taauCfg.enabled === false) return { rendered: false, reason: "disabled" };
 
-    const outW = Math.max(1, (ctx.outputWidth ?? ctx.width ?? 1280) | 0);
-    const outH = Math.max(1, (ctx.outputHeight ?? ctx.height ?? 720) | 0);
-    const dims = computeScaledDimensions(outW, outH, ctx.renderScale ?? taauCfg.renderScale);
-    const rw = ctx.renderWidth ? Math.max(1, ctx.renderWidth | 0) : dims.renderWidth;
-    const rh = ctx.renderHeight ? Math.max(1, ctx.renderHeight | 0) : dims.renderHeight;
-
     let ctrl = deviceTAAUState.get(owner);
     if (!ctrl || ctrl.isDisposed()) {
       ctrl = createTAAUController({ device });
       deviceTAAUState.set(owner, ctrl);
     }
 
-    const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
     const frameIn: TAAUFrameInput = {
-      renderWidth: rw, renderHeight: rh, outputWidth: outW, outputHeight: outH,
-      colorView: ctx.colorView, depthView: ctx.depthView, velocityView: ctx.velocityView, reactiveView: ctx.reactiveView,
-      viewProjection: ctx.viewProjection || identity, projection: ctx.projection || identity,
-      projectionOffset: ctx.projectionOffset || 0, applyJitter: ctx.applyJitter === true || (Boolean(ctx.bundle) && ctx.applyJitter !== false),
-      view: ctx.view || identity, bundle: ctx.bundle, samples: ctx.samples, depthResolved: ctx.depthResolved,
-      nowMs: ctx.nowMs, config: taauCfg, inlineTiming: Boolean(ctx.inlineTiming), timestampWrites: ctx.timestampWrites,
+      ...ctx, outputWidth: ctx.outputWidth ?? ctx.width ?? 1280, outputHeight: ctx.outputHeight ?? ctx.height ?? 720, config: taauCfg,
+      applyJitter: ctx.applyJitter ?? Boolean(ctx.bundle),
     };
     const begin = ctrl.beginFrame(frameIn);
-    const resolved = Boolean(ctx.encoder && ctx.colorView && ctx.depthView) && ctrl.resolve(ctx.encoder, frameIn);
+    if (!begin) return { rendered: false, reason: "prepare-failed", outputView: null, reactiveView: null, dilatedVelocityView: null, controller: ctrl, stats: ctrl.stats() };
+    const resolved = ctrl.resolve(ctx.encoder, frameIn);
 
     return Object.assign(begin, {
       rendered: resolved,
-      renderWidth: rw, renderHeight: rh, outputWidth: outW, outputHeight: outH, renderScale: dims.renderScale,
       outputView: ctrl.outputView(), reactiveView: ctrl.reactiveView(), dilatedVelocityView: ctrl.dilatedVelocityView(),
       controller: ctrl, stats: ctrl.stats(),
     });

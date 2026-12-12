@@ -28,7 +28,6 @@ import (
 	"m31labs.dev/gosx/ir"
 	islandprogram "m31labs.dev/gosx/island/program"
 	gosxscene "m31labs.dev/gosx/scene"
-	"m31labs.dev/gosx/scene/capability"
 	"m31labs.dev/gosx/server"
 	"m31labs.dev/gosx/textlayout"
 )
@@ -38,6 +37,7 @@ type fileProgramRenderer struct {
 	components     map[string]*ir.Component
 	componentIndex map[string]int
 	islandPrograms map[string]*islandprogram.Program
+	islandLower    func(int) (*islandprogram.Program, error)
 	opts           fileRenderOptions
 	replaced       bool
 	err            error
@@ -996,6 +996,9 @@ func (r *fileProgramRenderer) renderScene3D(node *ir.Node, env fileRenderEnv) st
 
 func (r *fileProgramRenderer) renderEngineComponent(node *ir.Node, env fileRenderEnv, kind engine.Kind, defaults fileEngineDefaults) string {
 	cfg, fallback := r.engineComponentConfig(node, env, kind, defaults)
+	if r.err != nil {
+		return ""
+	}
 	return gosx.RenderHTML(env.engine(cfg, fallback))
 }
 
@@ -1025,11 +1028,20 @@ func (r *fileProgramRenderer) renderError(err error) string {
 }
 
 func (r *fileProgramRenderer) engineComponentConfig(node *ir.Node, env fileRenderEnv, kind engine.Kind, defaults fileEngineDefaults) (engine.Config, gosx.Node) {
-	props, mountAttrs := engineComponentProps(node.Attrs, env, kind == engine.KindSurface)
+	// One checked-spread evaluation per spread attribute for this
+	// component render: every attrValue lookup below (identity, mount,
+	// wasm path, capabilities, runtime) reads the same spreads.
+	scoped := env.withSpreadFrame()
+	scoped.spreadCache = &spreadAttrCache{byAttr: make(map[*ir.Attr]spreadCacheEntry)}
+	props, mountAttrs, spreadErr := engineComponentProps(node.Attrs, scoped, kind == engine.KindSurface)
+	if spreadErr != nil || r.err != nil {
+		r.renderError(spreadErr)
+		return engine.Config{}, gosx.Node{}
+	}
 	props, transport := splitEngineTransportProps(props)
-	name := engineComponentIdentity(node.Attrs, env, defaults, transport)
+	name := engineComponentIdentity(node.Attrs, scoped, defaults, transport)
 	mountID := firstNonEmptyString(
-		stringValue(attrValue(node.Attrs, env, "mountId", "id")),
+		stringValue(attrValue(node.Attrs, scoped, "mountId", "id")),
 		stringValue(transport.MountID),
 	)
 	if kind == engine.KindSurface {
@@ -1041,17 +1053,48 @@ func (r *fileProgramRenderer) engineComponentConfig(node *ir.Node, env fileRende
 	if scene3D {
 		wireProps = nil
 	}
-	cfg := engineComponentConfigValue(node.Attrs, env, kind, defaults, transport, name, mountID, wireProps, mountAttrs)
+	cfg, cfgErr := engineComponentConfigValue(node.Attrs, scoped, kind, defaults, transport, name, mountID, wireProps, mountAttrs)
+	r.renderError(cfgErr)
 	if scene3D {
-		props = canonicalizeEnginePropsMap(props)
+		var err error
+		scoped.spreadFrame = scoped.sceneFrame(props)
+		// Compile named scenes before canonicalization erases typed nils.
+		// Only the scene payload belongs here, not the spread's settings.
+		switch value := props["scene"].(type) {
+		case gosxscene.Props, *gosxscene.Props:
+			scoped.spreadFrame = new(componentSpreadFrame)
+			values, err := scoped.checkedProps(value)
+			if err != nil {
+				r.renderError(fmt.Errorf("scene3d: scene attribute: %w", err))
+				return cfg, gosx.Node{}
+			}
+			setComponentProp(props, "scene", values["scene"])
+		}
+		props, err = canonicalizeEnginePropsMap(props)
+		if err != nil {
+			r.renderError(fmt.Errorf("scene3d: props serialization failed: %w", err))
+			return cfg, gosx.Node{}
+		}
 		if props == nil {
 			props = map[string]any{}
 		}
 		normalizeScene3DScalarValues(props)
-		props = r.applyScene3DComposableValues(props, node, env)
+		// Children have their own bindings. Only repeated reads of this
+		// invocation's attributes may reuse the engine spread cache.
+		r.applyScene3DComposableValues(props, node, env, scoped.spreadFrame)
+		if r.err != nil {
+			return cfg, gosx.Node{}
+		}
 		defaultScene3DValues(props, cfg.WASMPath)
-		cfg.Props = marshalEngineProps(props)
-		cfg.Props = r.applyScene3DStyles(cfg.Props, node, env)
+		// The final marshal is checked too: an unserializable override
+		// (NaN attr, channel value, ...) must fail the render instead of
+		// silently losing the whole scene payload.
+		wire, wireErr := marshalEnginePropsChecked(props)
+		if wireErr != nil {
+			r.renderError(wireErr)
+			return cfg, gosx.Node{}
+		}
+		cfg.Props = r.applyScene3DStyles(wire, node, scoped)
 		cfg.Scene3DProbe = sceneprobe.Decode(cfg.Props)
 		if cfg.Scene3DProbe.Err == nil {
 			cfg.RequiredCapabilities = scene3DRequiredCapabilitiesValue(cfg.Scene3DProbe.RequireWebGL, cfg.RequiredCapabilities)
@@ -1187,21 +1230,22 @@ func withDefaultMountAttrs(mountAttrs map[string]any, defaults map[string]any) m
 	return mountAttrs
 }
 
-func engineComponentConfigValue(attrs []ir.Attr, env fileRenderEnv, kind engine.Kind, defaults fileEngineDefaults, transport fileEngineTransport, name, mountID string, props, mountAttrs map[string]any) engine.Config {
+func engineComponentConfigValue(attrs []ir.Attr, env fileRenderEnv, kind engine.Kind, defaults fileEngineDefaults, transport fileEngineTransport, name, mountID string, props, mountAttrs map[string]any) (engine.Config, error) {
+	wireProps, wireErr := marshalEnginePropsChecked(props)
 	return engine.Config{
 		Name:         name,
 		Kind:         kind,
 		WASMPath:     firstNonEmptyString(stringValue(attrValue(attrs, env, "wasmPath", "wasm", "programRef", "program")), stringValue(transport.WASMPath), defaults.WASMPath),
 		MountID:      mountID,
 		MountAttrs:   mountAttrs,
-		Props:        marshalEngineProps(props),
+		Props:        wireProps,
 		Capabilities: engineCapabilitiesValue(firstNonEmptyValue(attrValue(attrs, env, "capabilities"), transport.Capabilities), defaults.Capabilities),
 		RequiredCapabilities: engineCapabilitiesValue(firstNonEmptyValue(
 			attrValue(attrs, env, "requiredCapabilities", "requireCapabilities", "requires"),
 			transport.RequiredCapabilities,
 		), defaults.RequiredCapabilities),
 		Runtime: engine.Runtime(firstNonEmptyString(stringValue(attrValue(attrs, env, "runtime")), stringValue(transport.Runtime), string(defaults.Runtime))),
-	}
+	}, wireErr
 }
 
 func splitEngineTransportProps(props map[string]any) (map[string]any, fileEngineTransport) {
@@ -1259,7 +1303,10 @@ func (r *fileProgramRenderer) renderBoundComponent(node *ir.Node, env fileRender
 
 	childrenHTML := r.renderChildren(node.Children, env)
 	childrenNode := gosx.RawHTML(childrenHTML)
-	props := componentProps(node.Attrs, env, childrenNode)
+	props, err := componentProps(node.Attrs, env, childrenNode)
+	if err != nil || r.err != nil {
+		return true, r.renderError(err)
+	}
 	candidates := [][]any{
 		componentCallArgs(node.Attrs, env),
 		{props},
@@ -1346,12 +1393,27 @@ func (r *fileProgramRenderer) renderCallSlots(slots map[string]ir.NodeID, env fi
 // each entry is one opaque gosx.Node the caller already rendered, bound the
 // same way and proved nothing about, the same way.
 func (r *fileProgramRenderer) writeLocalComponentWithChildren(b *strings.Builder, comp *ir.Component, node *ir.Node, env fileRenderEnv, childrenNode gosx.Node, slotNodes map[string]gosx.Node) {
+	env = env.withSpreadFrame()
 	props, rawSource, err := localComponentProps(comp, node.Attrs, env, childrenNode)
-	if err != nil {
-		r.err = fmt.Errorf("render strict component %s: %w", comp.Name, err)
+	if r.err != nil {
 		return
 	}
-	scope := env.withValue("props", props)
+	var binding any = props
+	if failure, ok := err.(*componentSpreadError); ok {
+		// A generic wrapper may ignore its input entirely. Bind the failure
+		// instead of a partial map so any read (including a selector or an
+		// index) reports the original cause before forwarding the value.
+		failure.renderer = r
+		binding = failure
+	} else if err != nil {
+		r.renderError(fmt.Errorf("render strict component %s: %w", comp.Name, err))
+		return
+	}
+	if frame := env.sceneFrame(props); err == nil && frame.composition != nil {
+		binding = &scenePropsBinding{props: props, frame: *frame}
+	}
+	scope := env.withValue("props", binding)
+	scope.spreadFrame = nil
 	scope = scope.withValue("children", childrenNode)
 	// gosx#249: each caller-supplied named slot, bound beside children.
 	// validateStrictCalleeSlots (ir/lower.go) already proved every key here
@@ -1766,7 +1828,8 @@ func (r *fileProgramRenderer) profileErrorf(format string, args ...any) {
 
 func (r *fileProgramRenderer) componentAttrMap(attrs []ir.Attr, env fileRenderEnv) map[string]any {
 	values := make(map[string]any, len(attrs))
-	for _, attr := range attrs {
+	for i := range attrs {
+		attr := &attrs[i]
 		switch attr.Kind {
 		case ir.AttrStatic:
 			values[attr.Name] = attr.Value
@@ -1775,7 +1838,14 @@ func (r *fileProgramRenderer) componentAttrMap(attrs []ir.Attr, env fileRenderEn
 		case ir.AttrBool:
 			values[attr.Name] = true
 		case ir.AttrSpread:
-			mergeComponentProps(values, evalFileExpr(attr.Expr, env))
+			entry := env.checkedSpreadForAttr(attr)
+			if entry.err != nil {
+				r.renderError(locateAttrError(entry.err, *attr))
+				return nil
+			}
+			for key, item := range entry.props {
+				setComponentProp(values, key, item)
+			}
 		}
 	}
 	return values
@@ -1980,8 +2050,21 @@ func attrValue(attrs []ir.Attr, env fileRenderEnv, names ...string) any {
 		if !htmlattr.SafeSpreadName(normalizeFileAttrName(name)) {
 			continue
 		}
-		for _, attr := range attrs {
+		for i := range attrs {
+			attr := &attrs[i]
 			if attr.Kind != ir.AttrSpread {
+				continue
+			}
+			if env.spreadCache != nil {
+				entry := env.checkedSpreadForAttr(attr)
+				if len(entry.props) > 0 {
+					if item, ok := lookupTemplatePropValue(entry.props, name); ok {
+						return item
+					}
+				}
+				if value, ok := spreadValueFallback(entry.value, name); ok {
+					return value
+				}
 				continue
 			}
 			if value, ok := spreadValue(evalFileExpr(attr.Expr, env), name); ok {
@@ -2026,11 +2109,14 @@ func intSliceValue(value any) []int {
 	return out
 }
 
-func componentProps(attrs []ir.Attr, env fileRenderEnv, children gosx.Node) map[string]any {
+func componentProps(attrs []ir.Attr, env fileRenderEnv, children gosx.Node) (map[string]any, error) {
+	var firstErr error
 	props := make(map[string]any, len(attrs)+4)
 	for _, attr := range attrs {
 		if attr.Kind == ir.AttrSpread {
-			mergeComponentProps(props, evalFileExpr(attr.Expr, env))
+			if err := mergeComponentProps(env, props, evalFileExpr(attr.Expr, env)); err != nil && firstErr == nil {
+				firstErr = err
+			}
 			continue
 		}
 		value := attrValue([]ir.Attr{attr}, env, attr.Name)
@@ -2040,7 +2126,7 @@ func componentProps(attrs []ir.Attr, env fileRenderEnv, children gosx.Node) map[
 		setComponentProp(props, "children", children)
 		setComponentProp(props, "Children", children)
 	}
-	return props
+	return props, firstErr
 }
 
 // componentPropsFrameKind classifies the render frame a local component
@@ -2080,7 +2166,8 @@ func componentPropsFrameKind(comp *ir.Component) propsFrameKind {
 // a way anyone can see.
 func typedLegacyComponentProps(comp *ir.Component, attrs []ir.Attr, env fileRenderEnv, children gosx.Node) (map[string]any, any, error) {
 	if !comp.PropsTyped || len(attrs) != 1 || attrs[0].Kind != ir.AttrSpread {
-		return componentProps(attrs, env, children), nil, nil
+		props, err := componentProps(attrs, env, children)
+		return props, nil, err
 	}
 	source := evalFileExpr(attrs[0].Expr, env)
 	if strings.TrimSpace(attrs[0].Expr) == "props" && env.propsFrame == propsFrameStrict {
@@ -2090,12 +2177,12 @@ func typedLegacyComponentProps(comp *ir.Component, attrs []ir.Attr, env fileRend
 		source = env.strictSpreadSource
 	}
 	props := make(map[string]any, 8)
-	mergeComponentProps(props, source)
+	err := mergeComponentProps(env, props, source)
 	if !children.IsZero() {
 		setComponentProp(props, "children", children)
 		setComponentProp(props, "Children", children)
 	}
-	return props, structSpreadSource(source), nil
+	return props, structSpreadSource(source), err
 }
 
 // structSpreadSource returns value when it indirects to a Go struct, and nil
@@ -2128,7 +2215,8 @@ func structSpreadSource(value any) any {
 // typedLegacyComponentProps instead.
 func localComponentProps(comp *ir.Component, attrs []ir.Attr, env fileRenderEnv, children gosx.Node) (map[string]any, any, error) {
 	if comp == nil {
-		return componentProps(attrs, env, children), nil, nil
+		props, err := componentProps(attrs, env, children)
+		return props, nil, err
 	}
 	if comp.Syntax != ir.ComponentSyntaxStrict {
 		return typedLegacyComponentProps(comp, attrs, env, children)
@@ -2197,7 +2285,8 @@ func localComponentProps(comp *ir.Component, attrs []ir.Attr, env fileRenderEnv,
 		// lowering time (cross-component, and potentially cyclic) — out of
 		// scope for this fix. It still fails closed (a clear boundary
 		// error), never silently wrong; no test exercises this shape.
-		return componentProps(attrs, env, children), nil, nil
+		props, err := componentProps(attrs, env, children)
+		return props, nil, err
 	}
 	props := make(map[string]any, len(attrs)+4)
 	for _, attr := range attrs {
@@ -3168,10 +3257,103 @@ func stripManagedFormShorthandAttr(attrs []ir.Attr) []ir.Attr {
 	return out
 }
 
-func mergeComponentProps(props map[string]any, value any) {
-	for key, item := range spreadProps(value) {
+// An invocation collects scene provenance while evaluating its attributes.
+// A wrapper binds that provenance alongside its props, so named and whole
+// forwards can both reuse it without leaking it to unrelated children.
+type scenePropsBinding struct {
+	props map[string]any
+	frame componentSpreadFrame
+}
+
+type componentSpreadFrame struct {
+	wire        json.RawMessage
+	composition *gosxscene.Composition
+}
+
+func (env fileRenderEnv) withSpreadFrame() fileRenderEnv {
+	env.spreadFrame = new(componentSpreadFrame)
+	return env
+}
+
+// Resolve named and spread forwards against the effective scene after all
+// attributes have been evaluated. Reading a sibling setting cannot select it.
+func (env fileRenderEnv) sceneFrame(props map[string]any) *componentSpreadFrame {
+	if scene, present := props["scene"]; present {
+		value, _ := env.lookupValue("props")
+		if binding, ok := value.(*scenePropsBinding); ok && binding.frame.compiled(scene) != nil {
+			return &binding.frame
+		}
+	}
+	return env.spreadFrame
+}
+
+func (frame *componentSpreadFrame) compiled(value any) *gosxscene.Composition {
+	// A graph of flattened groups alone may have anchors but no wire records.
+	if value == nil && frame.wire == nil {
+		return frame.composition
+	}
+	raw, ok := value.(json.RawMessage)
+	if ok && len(raw) > 0 && len(raw) == len(frame.wire) && &raw[0] == &frame.wire[0] {
+		return frame.composition
+	}
+	return nil
+}
+
+// A failed spread stays local to the props binding that consumed it.
+type componentSpreadError struct {
+	cause    error
+	renderer *fileProgramRenderer
+}
+
+func (e *componentSpreadError) Error() string { return e.cause.Error() }
+func (e *componentSpreadError) Unwrap() error { return e.cause }
+
+func (env fileRenderEnv) checkedProps(value any) (map[string]any, error) {
+	if frame := env.spreadFrame; frame != nil {
+		switch p := value.(type) {
+		case map[string]any:
+			// Flattened groups can have no scene field. In that case only
+			// spreading the wrapper's actual props map forwards its anchors.
+			parent, _ := env.lookupValue("props")
+			if binding, ok := parent.(*scenePropsBinding); ok && binding.frame.wire == nil && frame.wire == nil &&
+				reflect.ValueOf(p).Pointer() == reflect.ValueOf(binding.props).Pointer() {
+				*frame = binding.frame
+			}
+		case gosxscene.Props:
+			return frame.compile(p)
+		case *gosxscene.Props:
+			if p != nil {
+				return frame.compile(*p)
+			}
+		}
+	}
+	return spreadPropsChecked(value)
+}
+
+func (frame *componentSpreadFrame) compile(p gosxscene.Props) (map[string]any, error) {
+	props, composition, err := gosxscene.CompileSpread(p)
+	if err != nil {
+		return nil, err
+	}
+	// A settings-only spread doesn't replace the scene in the merged props.
+	// Keep its namespace too, including anchors with no serialized records.
+	wire, _ := props["scene"].(json.RawMessage)
+	if wire != nil || frame.composition == nil || (frame.wire == nil && len(p.Graph.Nodes) != 0) {
+		frame.wire = wire
+		frame.composition = composition
+	}
+	return props, nil
+}
+
+func mergeComponentProps(env fileRenderEnv, props map[string]any, value any) error {
+	values, err := env.checkedProps(value)
+	if err != nil {
+		return &componentSpreadError{cause: err}
+	}
+	for key, item := range values {
 		setComponentProp(props, key, item)
 	}
+	return nil
 }
 
 func fileRenderActionPath(env fileRenderEnv, name string) string {
@@ -3426,15 +3608,33 @@ func imageExtraAttrs(attrs []ir.Attr, env fileRenderEnv) []any {
 	return out
 }
 
-func engineComponentProps(attrs []ir.Attr, env fileRenderEnv, surface bool) (map[string]any, map[string]any) {
+// engineComponentProps collects an engine component's props. Spreads are
+// read through the checked spread path: a checked provider
+// such as scene.Props is validated and serialized there,
+// and a failure is returned instead of silently losing the spread's
+// content. The first such error wins; other spreads still collect.
+func engineComponentProps(attrs []ir.Attr, env fileRenderEnv, surface bool) (map[string]any, map[string]any, error) {
 	props := map[string]any{}
 	mountAttrs := map[string]any{}
-	propsAttr := attrValue(attrs, env, "props")
-	mergeEngineProps(props, propsAttr)
+	var firstErr error
+	noteErr := func(err error) {
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	initial, err := env.checkedProps(attrValue(attrs, env, "props"))
+	noteErr(err)
+	for _, entry := range sortedStringAnyMap(initial) {
+		setComponentProp(props, entry.Key, entry.Value)
+	}
 
-	for _, attr := range attrs {
+	for i := range attrs {
+		attr := &attrs[i]
 		if attr.Kind == ir.AttrSpread {
-			for _, entry := range sortedSpreadProps(evalFileExpr(attr.Expr, env)) {
+			entry := env.checkedSpreadForAttr(attr)
+			noteErr(entry.err)
+			entries := sortedStringAnyMap(entry.props)
+			for _, entry := range entries {
 				key := entry.Key
 				value := entry.Value
 				normalized := normalizeSurfaceMountAttr(key)
@@ -3456,7 +3656,7 @@ func engineComponentProps(attrs []ir.Attr, env fileRenderEnv, surface bool) (map
 			continue
 		}
 
-		value := attrValue([]ir.Attr{attr}, env, attr.Name)
+		value := attrValue([]ir.Attr{*attr}, env, attr.Name)
 		if surface {
 			if normalized := normalizeSurfaceMountAttr(attr.Name); normalized != "" {
 				mountAttrs[normalized] = value
@@ -3472,13 +3672,7 @@ func engineComponentProps(attrs []ir.Attr, env fileRenderEnv, surface bool) (map
 	if len(mountAttrs) == 0 {
 		mountAttrs = nil
 	}
-	return props, mountAttrs
-}
-
-func mergeEngineProps(dst map[string]any, value any) {
-	for _, entry := range sortedSpreadProps(value) {
-		setComponentProp(dst, entry.Key, entry.Value)
-	}
+	return props, mountAttrs, firstErr
 }
 
 func stylesheetContractForAttrs(attrs []ir.Attr, env fileRenderEnv) (string, server.StylesheetOptions) {
@@ -3633,7 +3827,10 @@ func (r *fileProgramRenderer) textContentNode(nodeID ir.NodeID, env fileRenderEn
 		}
 		childrenHTML := r.renderChildren(node.Children, env)
 		childrenNode := gosx.RawHTML(childrenHTML)
-		props := componentProps(node.Attrs, env, childrenNode)
+		props, err := componentProps(node.Attrs, env, childrenNode)
+		if err != nil || r.err != nil {
+			return r.renderError(err)
+		}
 		scope := env.withValue("props", props)
 		scope = scope.withValue("children", childrenNode)
 		return r.textContentNode(comp.Root, scope)
@@ -3711,26 +3908,51 @@ func hoistEngineSceneShaderLib(normalized map[string]any) {
 }
 
 func marshalEngineProps(props map[string]any) json.RawMessage {
+	data, _ := marshalEnginePropsChecked(props)
+	return data
+}
+
+// marshalEnginePropsChecked is marshalEngineProps with the serialization
+// failure reported: returning nil on a marshal error would silently drop
+// the whole engine payload (a valid checked scene plus one unserializable
+// override attribute lost everything). Engine component paths propagate
+// the error through renderError instead.
+func marshalEnginePropsChecked(props map[string]any) (json.RawMessage, error) {
 	if len(props) == 0 {
-		return nil
+		return nil, nil
 	}
-	normalized := canonicalizeEnginePropsMap(props)
+	normalized, err := canonicalizeEnginePropsMap(props)
+	if err != nil {
+		return nil, fmt.Errorf("scene3d: props serialization failed: %w", err)
+	}
 	if len(normalized) == 0 {
-		return nil
+		return nil, nil
 	}
 	hoistEngineSceneShaderLib(normalized)
 	data, err := json.Marshal(normalized)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("scene3d: props serialization failed: %w", err)
 	}
-	return data
+	return data, nil
 }
 
-func canonicalizeEnginePropsMap(props map[string]any) map[string]any {
-	if len(props) == 0 {
-		return nil
-	}
+// Track the original container before making a copy. A shared value is
+// legal once the first branch has returned, as are shorter subslices.
+type enginePropRef struct {
+	typ    reflect.Type
+	ptr    uintptr
+	length int
+}
 
+type enginePropStack map[enginePropRef]bool
+
+func canonicalizeEnginePropsMap(props map[string]any) (map[string]any, error) {
+	return make(enginePropStack).canonicalMap(props, 0)
+}
+
+// A nil stack canonicalizes only the keys. Composable children need those
+// names before lowering, while helper inputs still have their authored types.
+func (active enginePropStack) canonicalMap(props map[string]any, depth int) (map[string]any, error) {
 	groups := map[string]map[string]any{}
 	for key, value := range props {
 		key = strings.TrimSpace(key)
@@ -3741,13 +3963,18 @@ func canonicalizeEnginePropsMap(props map[string]any) map[string]any {
 		if groups[canonical] == nil {
 			groups[canonical] = map[string]any{}
 		}
-		groups[canonical][key] = canonicalizeEnginePropValue(value)
+		if active != nil {
+			item, err := active.canonicalValue(value, depth+1)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", key, err)
+			}
+			value = item
+		}
+		groups[canonical][key] = value
 	}
-
-	if len(groups) == 0 {
-		return nil
+	if len(groups) == 0 && active != nil {
+		return nil, nil
 	}
-
 	out := make(map[string]any, len(groups))
 	for canonical, candidates := range groups {
 		if value, ok := candidates[canonical]; ok {
@@ -3764,70 +3991,65 @@ func canonicalizeEnginePropsMap(props map[string]any) map[string]any {
 			out[canonical] = candidates[bestKey]
 		}
 	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
+	return out, nil
 }
 
-func canonicalizeEnginePropValue(value any) any {
-	if value == nil {
-		return nil
-	}
-
-	// Pre-marshaled JSON bytes pass through unchanged. The scene package's
-	// spreadPropsFast() wraps the Scene3D IR in json.RawMessage to skip the
-	// legacy map-tree build — if we let the default reflect.Slice branch
-	// below iterate over those bytes, each byte would get canonicalized into
-	// a separate interface{} and the whole optimization would evaporate
-	// (and produce corrupt JSON downstream). json.Marshal handles
-	// json.RawMessage natively so passing the value straight through is
-	// both correct and fast.
+func (active enginePropStack) canonicalValue(value any, depth int) (any, error) {
+	// A typed scene has already been serialized. Never expand it into bytes.
 	if _, ok := value.(json.RawMessage); ok {
-		return value
+		return value, nil
 	}
-
-	if typed := mapStringAnyValue(value); len(typed) > 0 {
-		return canonicalizeEnginePropsMap(typed)
-	}
-
+	const maxEnginePropDepth = 256
 	rv := reflect.ValueOf(value)
-	for rv.IsValid() && rv.Kind() == reflect.Pointer {
+	for rv.Kind() == reflect.Pointer || rv.Kind() == reflect.Interface {
 		if rv.IsNil() {
-			return nil
+			return nil, nil
 		}
+		if depth >= maxEnginePropDepth {
+			return nil, fmt.Errorf("property depth exceeds %d", maxEnginePropDepth)
+		}
+		depth++
 		rv = rv.Elem()
 	}
-	if !rv.IsValid() {
-		return nil
+	if depth > maxEnginePropDepth {
+		return nil, fmt.Errorf("property depth exceeds %d", maxEnginePropDepth)
 	}
-
+	switch rv.Kind() {
+	case reflect.Map, reflect.Slice:
+		key := enginePropRef{rv.Type(), rv.Pointer(), rv.Len()}
+		if active[key] {
+			return nil, fmt.Errorf("property cycle through %s", rv.Type())
+		}
+		active[key] = true
+		defer delete(active, key)
+	}
 	switch rv.Kind() {
 	case reflect.Map:
 		if rv.Type().Key().Kind() != reflect.String {
-			return value
+			return value, nil
 		}
-		out := make(map[string]any, rv.Len())
-		iter := rv.MapRange()
-		for iter.Next() {
-			if !iter.Value().IsValid() || !iter.Value().CanInterface() {
-				continue
-			}
-			out[iter.Key().String()] = canonicalizeEnginePropValue(iter.Value().Interface())
+		// Preserve empty objects as writable merge destinations. A nil map
+		// would serialize as null and fail Scene3D composition.
+		if rv.Len() == 0 && !rv.IsNil() {
+			return map[string]any{}, nil
 		}
-		return canonicalizeEnginePropsMap(out)
+		m, ok := rv.Interface().(map[string]any)
+		if !ok {
+			m = mapStringAnyValue(rv.Interface())
+		}
+		return active.canonicalMap(m, depth)
 	case reflect.Array, reflect.Slice:
-		out := make([]any, 0, rv.Len())
-		for i := 0; i < rv.Len(); i++ {
-			if !rv.Index(i).IsValid() || !rv.Index(i).CanInterface() {
-				out = append(out, nil)
-				continue
+		out := make([]any, rv.Len())
+		for i := range out {
+			item, err := active.canonicalValue(rv.Index(i).Interface(), depth+1)
+			if err != nil {
+				return nil, fmt.Errorf("[%d]: %w", i, err)
 			}
-			out = append(out, canonicalizeEnginePropValue(rv.Index(i).Interface()))
+			out[i] = item
 		}
-		return out
+		return out, nil
 	default:
-		return value
+		return value, nil
 	}
 }
 
@@ -4126,7 +4348,12 @@ func (r *fileProgramRenderer) applyScene3DStyles(raw json.RawMessage, node *ir.N
 	if !propsChanged {
 		return raw
 	}
-	return marshalEngineProps(props)
+	styled, err := marshalEnginePropsChecked(props)
+	if err != nil {
+		r.renderError(err)
+		return raw
+	}
+	return styled
 }
 
 type scene3DStyleTarget struct {
@@ -4761,125 +4988,205 @@ func scene3DCapabilityNodes(values map[string]any) []gosxscene.IRNode {
 	return nodes
 }
 
-func (r *fileProgramRenderer) applyScene3DComposableValues(props map[string]any, node *ir.Node, env fileRenderEnv) map[string]any {
-	if node == nil || len(node.Children) == 0 {
-		return props
-	}
-	childProps := r.lowerScene3DComposableChildren(node.Children, env)
-	if len(childProps) == 0 {
-		return props
-	}
-	if camera, ok := childProps["camera"]; ok {
-		if mapped := mapStringAnyValue(camera); mapped != nil {
-			mergeStringAnyMapValue(props, "camera", mapped)
-		} else {
-			props["camera"] = camera
+func (r *fileProgramRenderer) applyScene3DComposableValues(props map[string]any, node *ir.Node, env fileRenderEnv, frame *componentSpreadFrame) {
+	value := props["scene"]
+	typed := frame.compiled(value)
+	var sceneMap map[string]any
+	var err error
+	if typed == nil && value != nil {
+		sceneMap, err = scene3DMergeScene(value)
+		if err != nil {
+			r.renderError(fmt.Errorf("scene3d: merging scene: %w", err))
+			return
 		}
 	}
-	if sceneValue, ok := childProps["scene"].(map[string]any); ok {
-		sceneMap := scene3DMergeMapValue(props["scene"])
-		if sceneMap == nil {
-			sceneMap = map[string]any{}
+	children := scene3DChildren{typed: typed, base: sceneMap, records: map[string]any{}}
+	if node != nil && len(node.Children) > 0 {
+		r.lowerScene3DChildList(node.Children, env, &children)
+		if r.err != nil {
+			return
 		}
-		mergeScene3DSceneMap(sceneMap, sceneValue)
-		annotateScene3DComposableBackendCaps(sceneMap)
+	}
+	if children.camera != nil {
+		if err := mergeStringAnyMapValue(props, "camera", children.camera); err != nil {
+			r.renderError(fmt.Errorf("scene3d: merging camera: %w", err))
+			return
+		}
+	}
+	if len(children.records) == 0 && sceneMap == nil {
+		return
+	}
+	// Keep the pre-serialized typed scene untouched until a child actually
+	// contributes records. Controls can use the compiler's anchors directly.
+	if sceneMap == nil {
+		sceneMap, err = scene3DMergeScene(value)
+	}
+	if err == nil {
+		err = mergeScene3DSceneMap(sceneMap, &children)
+	}
+	if err != nil {
+		r.renderError(fmt.Errorf("scene3d: merging scene: %w", err))
+		return
+	}
+	if len(children.records) > 0 {
+		if err := children.annotateBackendCaps(sceneMap); err != nil {
+			r.renderError(fmt.Errorf("scene3d: computing backend capabilities: %w", err))
+			return
+		}
 		props["scene"] = sceneMap
 	}
-	return props
 }
 
-func annotateScene3DComposableBackendCaps(sceneMap map[string]any) {
-	if len(sceneMap) == 0 {
-		return
+// Decode only additions to a checked scene. Its composition already has
+// the lowered records, including buffers that can be expensive to decode.
+func (children *scene3DChildren) annotateBackendCaps(merged map[string]any) error {
+	source := merged
+	if children.typed != nil {
+		source = children.records
 	}
-	if _, ok := sceneMap["backendCaps"]; ok {
-		return
-	}
-	features := scene3DComposableBackendFeatures(sceneMap)
-	if len(features) == 0 {
-		return
-	}
-	sceneMap["backendCaps"] = capability.Verdict(features, nil, capability.DefaultPolicy())
-}
-
-func scene3DComposableBackendFeatures(sceneMap map[string]any) []capability.Feature {
-	seen := map[capability.Feature]bool{}
-	for _, water := range scene3DRecordList(sceneMap["waterSystems"]) {
-		if scene3DWaterSystemUsesObjectTexturePass(water) {
-			seen[capability.FeatureWaterObjectTexturePass] = true
+	// Declarative records also carry CSS expressions and geometry aliases
+	// (for example, a helper's segments is an array, not a segment count).
+	// Project the inputs read by the IR capability checks without changing
+	// the records sent to the runtime.
+	input := map[string]any{}
+	for _, key := range []string{"backendCaps", "modelTemplates"} {
+		if v := source[key]; v != nil {
+			input[key] = v
 		}
-		if scene3DWaterSystemUsesObjectMeshShadowPass(water) {
-			seen[capability.FeatureWaterObjectMeshShadowPass] = true
+	}
+	env, err := scene3DMergeMapValue(merged["environment"])
+	if err != nil {
+		return err
+	}
+	input["environment"] = scene3DCapFields(env, "envMap", "ibl", "probes", "clusteredLighting", "sky", "ocean")
+	materials := map[string]map[string]any{}
+	for _, m := range scene3DRecordList(source["materials"]) {
+		for _, key := range []string{"id", "name"} {
+			if name := stringValue(m[key]); name != "" {
+				materials[name] = m
+			}
 		}
-		seen[capability.FeatureWaterSim] = true
 	}
-	if len(seen) == 0 {
-		return nil
+	for _, key := range []string{"objects", "models", "instancedMeshes", "instancedGLBMeshes", "lights", "postEffects", "computeParticles", "points", "sprites", "waterSystems"} {
+		items, err := scene3DMergeRecords(source[key])
+		if err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			continue
+		}
+		var records []map[string]any
+		for _, item := range items {
+			if key == "points" || key == "sprites" || key == "computeParticles" {
+				// Only the presence of these collections matters.
+				records = append(records, map[string]any{})
+				break
+			}
+			m, err := scene3DMergeMapValue(item)
+			if err != nil {
+				return err
+			}
+			switch key {
+			case "waterSystems":
+				// Only the object texture and mesh shadow passes affect the verdict.
+				records = append(records, scene3DCapFields(m,
+					"objectTextureResolution", "objectTextureResolutionMode", "objectTexturePixelBudget", "objectShadowResolution",
+					"objectKind", "activeObject", "interactionObject", "objectDisplacementSpheres", "objectDisplacementEvents",
+					"objectMeshShadowVertexWGSL", "objectMeshShadowFragmentWGSL", "objectMeshShadowVertexWGSLRef", "objectMeshShadowFragmentWGSLRef"))
+			case "lights":
+				records = append(records, scene3DCapFields(m, "kind"))
+			case "postEffects":
+				if m["kind"] == gosxscene.PostEffectKindTAA {
+					records = append(records, scene3DCapFields(m, "kind", "upscale"))
+				}
+			default:
+				material := materials[stringValue(m["material"])]
+				record := scene3DMaterialCapFields(m, material)
+				records = append(records, record)
+			}
+		}
+		input[key] = records
 	}
-	out := make([]capability.Feature, 0, len(seen))
-	for feature := range seen {
-		out = append(out, feature)
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return err
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out
+	var records gosxscene.SceneIR
+	if err := json.Unmarshal(raw, &records); err != nil {
+		return err
+	}
+	merged["backendCaps"] = children.typed.MergedBackendCaps(records)
+	return nil
 }
 
-func scene3DWaterSystemUsesObjectTexturePass(water map[string]any) bool {
-	if numericValue(water["objectTextureResolution"]) > 0 || scene3DNonEmptyString(water["objectTextureResolutionMode"]) || numericValue(water["objectShadowResolution"]) > 0 {
-		return true
+func scene3DMaterialCapFields(m, material map[string]any) map[string]any {
+	record := scene3DCapFields(m, "src", "template", "pickable", "cullKernelWGSL", "cullKernelWGSLRef")
+	for _, field := range []string{
+		"transmission", "lineDash", "shaderLayout", "customUniforms",
+		"customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL",
+		"customVertexRef", "customFragmentRef", "customVertexWGSLRef", "customFragmentWGSLRef",
+	} {
+		if v, ok := material[field]; ok {
+			record[field] = scene3DCapScalar(field, v)
+		} else if v, ok := m[field]; ok {
+			record[field] = scene3DCapScalar(field, v)
+		}
 	}
-	if scene3DWaterObjectKindUsesTexturePass(water["objectKind"]) || scene3DWaterObjectKindUsesTexturePass(water["activeObject"]) || scene3DWaterObjectKindUsesTexturePass(water["interactionObject"]) {
-		return true
+	// Only custom data surfaces need the distinction between lines and solids.
+	if record["customUniforms"] != nil {
+		for _, field := range []string{"points", "lineSegments"} {
+			if v, ok := m[field]; ok {
+				record[field] = v
+			}
+		}
 	}
-	return len(scene3DRecordList(water["objectDisplacementSpheres"])) > 0
+	return record
 }
 
-func scene3DWaterSystemUsesObjectMeshShadowPass(water map[string]any) bool {
-	if scene3DNonEmptyString(water["objectMeshShadowVertexWGSL"]) ||
-		scene3DNonEmptyString(water["objectMeshShadowFragmentWGSL"]) ||
-		scene3DNonEmptyString(water["objectMeshShadowVertexWGSLRef"]) ||
-		scene3DNonEmptyString(water["objectMeshShadowFragmentWGSLRef"]) {
-		return true
-	}
-	return scene3DWaterObjectKindUsesMeshProjectedPass(water["objectKind"]) ||
-		scene3DWaterObjectKindUsesMeshProjectedPass(water["activeObject"]) ||
-		scene3DWaterObjectKindUsesMeshProjectedPass(water["interactionObject"])
-}
-
-func scene3DWaterObjectKindUsesTexturePass(value any) bool {
-	return scene3DWaterObjectKindUsesMeshProjectedPass(value)
-}
-
-func scene3DWaterObjectKindUsesMeshProjectedPass(value any) bool {
-	text := strings.ToLower(strings.TrimSpace(fmt.Sprint(value)))
-	if text == "" || text == "none" || text == "off" || text == "disabled" || text == "no_object" || text == "<nil>" {
-		return false
-	}
-	return strings.Contains(text, "compound") ||
-		strings.Contains(text, "mesh") ||
-		strings.Contains(text, "torus") ||
-		strings.Contains(text, "duck") ||
-		strings.Contains(text, "gltf") ||
-		strings.Contains(text, "glb")
-}
-
-func scene3DNonEmptyString(value any) bool {
-	text := strings.ToLower(strings.TrimSpace(fmt.Sprint(value)))
-	return text != "" && text != "none" && text != "off" && text != "disabled" && text != "<nil>"
-}
-
-func (r *fileProgramRenderer) lowerScene3DComposableChildren(children []ir.NodeID, env fileRenderEnv) map[string]any {
-	sceneMap := map[string]any{}
+func scene3DCapFields(src map[string]any, keys ...string) map[string]any {
 	out := map[string]any{}
-	r.lowerScene3DChildList(children, env, sceneMap, out)
-	if len(sceneMap) > 0 {
-		out["scene"] = sceneMap
+	for _, key := range keys {
+		if v, ok := src[key]; ok {
+			out[key] = scene3DCapScalar(key, v)
+		}
 	}
 	return out
 }
 
-func (r *fileProgramRenderer) lowerScene3DChildList(children []ir.NodeID, env fileRenderEnv, sceneMap, out map[string]any) {
+// Quoted JSX attributes are strings. Convert only the capability projection,
+// leaving the manifest unchanged and unsupported values for the IR decoder.
+func scene3DCapScalar(key string, value any) any {
+	s, ok := value.(string)
+	if !ok {
+		return value
+	}
+	switch key {
+	case "objectTextureResolution", "objectTexturePixelBudget", "objectShadowResolution", "transmission":
+		if n, ok := parseFloatOK(strings.TrimSpace(s)); ok {
+			return n
+		}
+	case "pickable", "lineDash", "clusteredLighting", "upscale":
+		if b, ok := scene3DCSSBool(s); ok {
+			return b
+		}
+	}
+	return value
+}
+
+// The typed graph or override precedes every child. The records map only
+// contains earlier siblings, including those produced by Each and If.
+type scene3DChildren struct {
+	helperIDs             map[string]string
+	helperCounts          map[string]int
+	typed                 *gosxscene.Composition
+	base, records, camera map[string]any
+}
+
+func (r *fileProgramRenderer) lowerScene3DChildList(children []ir.NodeID, env fileRenderEnv, dst *scene3DChildren) {
 	for _, childID := range children {
+		if r.err != nil {
+			return
+		}
 		child := r.prog.NodeAt(childID)
 		if child == nil {
 			continue
@@ -4889,24 +5196,24 @@ func (r *fileProgramRenderer) lowerScene3DChildList(children []ir.NodeID, env fi
 		if child.Kind == ir.NodeComponent {
 			switch child.Tag {
 			case "Each", "For":
-				r.lowerScene3DEach(child, env, sceneMap, out)
+				r.lowerScene3DEach(child, env, dst)
 				continue
 			case "If", "Show", "When":
 				condition := attrValue(child.Attrs, env, "when", "if", "cond", "test")
 				if truthy(condition) {
-					r.lowerScene3DChildList(child.Children, env, sceneMap, out)
+					r.lowerScene3DChildList(child.Children, env, dst)
 				}
 				continue
 			}
 			if !isScene3DComposableTag(child.Tag) {
 				continue
 			}
-			r.lowerScene3DComposableNode(child, env, sceneMap, out)
+			r.lowerScene3DComposableNode(child, env, dst)
 		}
 	}
 }
 
-func (r *fileProgramRenderer) lowerScene3DEach(node *ir.Node, env fileRenderEnv, sceneMap, out map[string]any) {
+func (r *fileProgramRenderer) lowerScene3DEach(node *ir.Node, env fileRenderEnv, dst *scene3DChildren) {
 	collection := attrValue(node.Attrs, env, "of", "each", "items")
 	if collection == nil {
 		return
@@ -4924,12 +5231,37 @@ func (r *fileProgramRenderer) lowerScene3DEach(node *ir.Node, env fileRenderEnv,
 		if entry.Key != nil {
 			scope = scope.withValue(itemName+"Key", entry.Key)
 		}
-		r.lowerScene3DChildList(node.Children, scope, sceneMap, out)
+		r.lowerScene3DChildList(node.Children, scope, dst)
+		if r.err != nil {
+			return
+		}
 	}
 }
 
-func (r *fileProgramRenderer) lowerScene3DComposableNode(child *ir.Node, env fileRenderEnv, sceneMap, out map[string]any) {
+func (r *fileProgramRenderer) lowerScene3DComposableNode(child *ir.Node, env fileRenderEnv, dst *scene3DChildren) {
+	sceneMap := dst.records
 	attrs := r.componentAttrMap(child.Attrs, env)
+	if r.err != nil {
+		return
+	}
+	attrs, _ = enginePropStack(nil).canonicalMap(attrs, 0)
+	// These helpers emit suffixed mesh IDs instead of a record for their
+	// own name. Check the base name as well as the generated records.
+	if child.Tag == "AxesHelper" || child.Tag == "TransformControls" {
+		if id := strings.TrimSpace(stringValue(attrs["id"])); id != "" {
+			if dst.helperIDs == nil {
+				dst.helperIDs = make(map[string]string)
+			}
+			if first, exists := dst.helperIDs[id]; exists || (dst.typed != nil && dst.typed.Reserved(id)) {
+				if !exists {
+					first = "typed scene"
+				}
+				r.renderError(fmt.Errorf("scene3d: duplicate node id %q in %s and %s", id, first, child.Tag))
+				return
+			}
+			dst.helperIDs[id] = child.Tag
+		}
+	}
 	switch child.Tag {
 	case "Mesh":
 		appendScene3DSceneRecord(sceneMap, "objects", attrs)
@@ -4964,9 +5296,9 @@ func (r *fileProgramRenderer) lowerScene3DComposableNode(child *ir.Node, env fil
 		}
 		appendScene3DSceneRecord(sceneMap, "lights", attrs)
 	case "Environment":
-		mergeStringAnyMapValue(sceneMap, "environment", attrs)
+		r.renderError(mergeStringAnyMapValue(sceneMap, "environment", attrs))
 	case "Camera":
-		out["camera"] = attrs
+		dst.camera = attrs
 	case "Material":
 		appendScene3DSceneRecord(sceneMap, "materials", attrs)
 	case "LineBasicMaterial":
@@ -4976,17 +5308,17 @@ func (r *fileProgramRenderer) lowerScene3DComposableNode(child *ir.Node, env fil
 	case "CustomMaterial":
 		appendScene3DSceneRecord(sceneMap, "materials", scene3DMaterialAttrs(attrs, "custom"))
 	case "AxesHelper":
-		lowerScene3DAxesHelper(sceneMap, attrs)
+		lowerScene3DAxesHelper(sceneMap, attrs, dst.helperID(attrs, "scene-axes-helper"))
 	case "GridHelper":
-		lowerScene3DGridHelper(sceneMap, attrs)
+		dst.lowerScene3DGridHelper(attrs)
 	case "BoxHelper":
-		lowerScene3DBoxHelper(sceneMap, attrs)
+		dst.lowerScene3DBoxHelper(attrs)
 	case "BoundingBoxHelper":
-		lowerScene3DBoundingBoxHelper(sceneMap, attrs)
+		dst.lowerScene3DBoundingBoxHelper(attrs)
 	case "SkeletonHelper":
-		lowerScene3DSkeletonHelper(sceneMap, attrs)
+		dst.lowerScene3DSkeletonHelper(attrs)
 	case "TransformControls":
-		lowerScene3DTransformControls(sceneMap, attrs)
+		r.renderError(dst.lowerTransformControls(attrs))
 	case "PostFX.SSAO":
 		appendScene3DSceneRecord(sceneMap, "postEffects", withDefaultKind(attrs, "ssao"))
 	case "PostFX.DOF":
@@ -5076,6 +5408,16 @@ func scene3DMaterialAttrs(attrs map[string]any, kind string) map[string]any {
 				out["customFragment"] = value
 			}
 		}
+		if value, ok := out["vertexWGSL"]; ok {
+			if _, exists := out["customVertexWGSL"]; !exists {
+				out["customVertexWGSL"] = value
+			}
+		}
+		if value, ok := out["fragmentWGSL"]; ok {
+			if _, exists := out["customFragmentWGSL"]; !exists {
+				out["customFragmentWGSL"] = value
+			}
+		}
 		if _, ok := out["customUniforms"]; !ok {
 			if value, ok := out["uniforms"]; ok {
 				out["customUniforms"] = value
@@ -5085,10 +5427,9 @@ func scene3DMaterialAttrs(attrs map[string]any, kind string) map[string]any {
 	return out
 }
 
-func lowerScene3DAxesHelper(sceneMap map[string]any, attrs map[string]any) {
+func lowerScene3DAxesHelper(sceneMap map[string]any, attrs map[string]any, base string) {
 	size := scene3DNumber(attrs, 1, "size")
 	width := scene3DNumber(attrs, 1.5, "lineWidth", "widthPx", "width")
-	base := scene3DHelperID(attrs, "scene-axes-helper")
 	appendScene3DSceneRecord(sceneMap, "objects", scene3DLineObject(attrs, base+"-x", "#ef4444", width,
 		[]map[string]any{scene3DPoint(0, 0, 0), scene3DPoint(size, 0, 0)}, [][2]int{{0, 1}}))
 	appendScene3DSceneRecord(sceneMap, "objects", scene3DLineObject(attrs, base+"-y", "#22c55e", width,
@@ -5097,7 +5438,7 @@ func lowerScene3DAxesHelper(sceneMap map[string]any, attrs map[string]any) {
 		[]map[string]any{scene3DPoint(0, 0, 0), scene3DPoint(0, 0, size)}, [][2]int{{0, 1}}))
 }
 
-func lowerScene3DGridHelper(sceneMap map[string]any, attrs map[string]any) {
+func (dst *scene3DChildren) lowerScene3DGridHelper(attrs map[string]any) {
 	size := scene3DNumber(attrs, 10, "size")
 	divisions := int(scene3DNumber(attrs, 10, "divisions"))
 	if divisions <= 0 {
@@ -5120,72 +5461,78 @@ func lowerScene3DGridHelper(sceneMap map[string]any, attrs map[string]any) {
 	}
 	width := scene3DNumber(attrs, 1, "lineWidth", "widthPx", "width")
 	color := scene3DString(attrs, "#9ca3af", "color")
-	record := scene3DLineObject(attrs, scene3DHelperID(attrs, "scene-grid-helper"), color, width, points, segments)
+	record := scene3DLineObject(attrs, dst.helperID(attrs, "scene-grid-helper"), color, width, points, segments)
 	if _, ok := record["opacity"]; !ok {
 		record["opacity"] = 0.72
 	}
 	if _, ok := record["blendMode"]; !ok {
 		record["blendMode"] = "alpha"
 	}
-	appendScene3DSceneRecord(sceneMap, "objects", record)
+	appendScene3DSceneRecord(dst.records, "objects", record)
 }
 
-func lowerScene3DBoxHelper(sceneMap map[string]any, attrs map[string]any) {
+func (dst *scene3DChildren) lowerScene3DBoxHelper(attrs map[string]any) {
 	width := scene3DNumber(attrs, 1, "width")
 	height := scene3DNumber(attrs, width, "height")
 	depth := scene3DNumber(attrs, width, "depth")
 	lineWidth := scene3DNumber(attrs, 0, "lineWidth", "widthPx")
 	points, segments := scene3DBoxLineGeometry(width, height, depth)
-	appendScene3DSceneRecord(sceneMap, "objects", scene3DLineObject(attrs, scene3DHelperID(attrs, "scene-box-helper"),
+	appendScene3DSceneRecord(dst.records, "objects", scene3DLineObject(attrs, dst.helperID(attrs, "scene-box-helper"),
 		scene3DString(attrs, "#f59e0b", "color"), lineWidth, points, segments))
 }
 
-func lowerScene3DBoundingBoxHelper(sceneMap map[string]any, attrs map[string]any) {
+func (dst *scene3DChildren) lowerScene3DBoundingBoxHelper(attrs map[string]any) {
 	min := scene3DVectorFromAttrs(attrs, "min", scene3DPointValue(attrs["min"]))
 	max := scene3DVectorFromAttrs(attrs, "max", scene3DPointValue(attrs["max"]))
 	width := math.Abs(max[0] - min[0])
 	height := math.Abs(max[1] - min[1])
 	depth := math.Abs(max[2] - min[2])
 	points, segments := scene3DBoxLineGeometry(width, height, depth)
-	record := scene3DLineObject(attrs, scene3DHelperID(attrs, "scene-bounds-helper"),
+	record := scene3DLineObject(attrs, dst.helperID(attrs, "scene-bounds-helper"),
 		scene3DString(attrs, "#f59e0b", "color"), scene3DNumber(attrs, 0, "lineWidth", "widthPx"), points, segments)
 	record["x"] = (min[0] + max[0]) / 2
 	record["y"] = (min[1] + max[1]) / 2
 	record["z"] = (min[2] + max[2]) / 2
-	appendScene3DSceneRecord(sceneMap, "objects", record)
+	appendScene3DSceneRecord(dst.records, "objects", record)
 }
 
-func lowerScene3DSkeletonHelper(sceneMap map[string]any, attrs map[string]any) {
+func (dst *scene3DChildren) lowerScene3DSkeletonHelper(attrs map[string]any) {
 	points := scene3DPointListValue(firstNonEmptyValue(attrs["joints"], attrs["points"]))
 	segments := scene3DSegmentListValue(firstNonEmptyValue(attrs["bones"], attrs["segments"]))
 	if len(points) == 0 || len(segments) == 0 {
 		return
 	}
-	appendScene3DSceneRecord(sceneMap, "objects", scene3DLineObject(attrs, scene3DHelperID(attrs, "scene-skeleton-helper"),
+	appendScene3DSceneRecord(dst.records, "objects", scene3DLineObject(attrs, dst.helperID(attrs, "scene-skeleton-helper"),
 		scene3DString(attrs, "#e879f9", "color"), scene3DNumber(attrs, 1.25, "lineWidth", "widthPx", "width"), points, segments))
 }
 
-func lowerScene3DTransformControls(sceneMap map[string]any, attrs map[string]any) {
+func (dst *scene3DChildren) lowerTransformControls(attrs map[string]any) error {
+	sceneMap := dst.records
 	positioned := cloneStringAnyMap(attrs)
 	if target := strings.TrimSpace(stringValue(attrs["target"])); target != "" {
-		if targetAttrs := scene3DFindObject(sceneMap, target); targetAttrs != nil {
-			for _, key := range []string{"x", "y", "z"} {
-				if _, ok := positioned[key]; !ok {
-					if value, exists := targetAttrs[key]; exists && value != nil {
-						positioned[key] = value
-					}
-				}
+		position, parent, ok := dst.anchorFrame(target)
+		if !ok {
+			return fmt.Errorf("scene3d: unresolved reference %q in TransformControls: target must name an anchored node that appears before the controls", target)
+		}
+		for axis, value := range map[string]float64{"x": position.X, "y": position.Y, "z": position.Z} {
+			if _, authored := positioned[axis]; !authored {
+				positioned[axis] = value
 			}
 		}
+		if parent != "" {
+			positioned["parentNode"] = parent
+		}
 	}
-	lowerScene3DAxesHelper(sceneMap, positioned)
+	base := dst.helperID(attrs, "scene-transform-controls")
+	lowerScene3DAxesHelper(sceneMap, positioned, base)
 	if strings.EqualFold(strings.TrimSpace(stringValue(attrs["mode"])), "rotate") {
 		size := scene3DNumber(attrs, 1.25, "size")
 		lineWidth := scene3DNumber(attrs, 2, "lineWidth", "widthPx", "width")
 		points, segments := scene3DRingLineGeometry(size, 48)
-		appendScene3DSceneRecord(sceneMap, "objects", scene3DLineObject(positioned, scene3DHelperID(attrs, "scene-transform-controls")+"-ring",
+		appendScene3DSceneRecord(sceneMap, "objects", scene3DLineObject(positioned, base+"-ring",
 			"#facc15", lineWidth, points, segments))
 	}
+	return nil
 }
 
 func scene3DLineObject(attrs map[string]any, id, color string, width float64, points []map[string]any, segments [][2]int) map[string]any {
@@ -5205,7 +5552,7 @@ func scene3DLineObject(attrs map[string]any, id, color string, width float64, po
 func scene3DTransformAttrs(attrs map[string]any) map[string]any {
 	out := map[string]any{}
 	for _, key := range []string{
-		"x", "y", "z",
+		"parentNode", "x", "y", "z",
 		"rotationX", "rotationY", "rotationZ",
 		"scaleX", "scaleY", "scaleZ",
 		"spinX", "spinY", "spinZ",
@@ -5218,9 +5565,18 @@ func scene3DTransformAttrs(attrs map[string]any) map[string]any {
 	return out
 }
 
-func scene3DHelperID(attrs map[string]any, fallback string) string {
+func (dst *scene3DChildren) helperID(attrs map[string]any, fallback string) string {
 	if id := strings.TrimSpace(stringValue(attrs["id"])); id != "" {
 		return id
+	}
+	// Keep the original first ID. Use a separate namespace from the typed
+	// lowerer's numeric suffixes for repeated composable helpers.
+	if dst.helperCounts == nil {
+		dst.helperCounts = make(map[string]int)
+	}
+	dst.helperCounts[fallback]++
+	if n := dst.helperCounts[fallback]; n > 1 {
+		return fallback + "-child-" + strconv.Itoa(n)
 	}
 	return fallback
 }
@@ -5419,13 +5775,30 @@ func fieldValueByName(value reflect.Value, name string) any {
 	return field.Interface()
 }
 
-func scene3DFindObject(sceneMap map[string]any, id string) map[string]any {
-	for _, record := range scene3DRecordList(sceneMap["objects"]) {
-		if strings.TrimSpace(stringValue(record["id"])) == id {
-			return record
+func (dst *scene3DChildren) anchorFrame(id string) (gosxscene.Vector3, string, bool) {
+	if dst.typed != nil {
+		if pos, parent, ok := dst.typed.AnchorFrame(id); ok {
+			return pos, parent, true
 		}
 	}
-	return nil
+	for _, records := range []map[string]any{dst.base, dst.records} {
+		for _, kind := range []string{"objects", "models", "groups"} {
+			for _, record := range scene3DRecordList(records[kind]) {
+				if strings.TrimSpace(stringValue(record["id"])) != id {
+					continue
+				}
+				if kind == "models" && scene3DString(record, "", "src", "fullSrc", "previewSrc") == "" {
+					continue
+				}
+				if kind == "groups" {
+					return gosxscene.Vector3{}, id, true
+				}
+				pos := gosxscene.Vec3(numericValue(record["x"]), numericValue(record["y"]), numericValue(record["z"]))
+				return pos, strings.TrimSpace(stringValue(record["parentNode"])), true
+			}
+		}
+	}
+	return gosxscene.Vector3{}, "", false
 }
 
 func scene3DLightKind(tag string) string {
@@ -5457,20 +5830,150 @@ func appendScene3DSceneRecord(sceneMap map[string]any, key string, record map[st
 	sceneMap[key] = append(current, cloneStringAnyMap(record))
 }
 
-func mergeScene3DSceneMap(dst, src map[string]any) {
-	for key, value := range src {
-		switch key {
-		case "objects", "models", "points", "instancedMeshes", "computeParticles", "waterSystems", "lights", "materials", "postEffects":
-			for _, item := range scene3DRecordList(value) {
-				appendScene3DSceneRecord(dst, key, item)
-			}
-		case "environment":
-			if mapped := mapStringAnyValue(value); mapped != nil {
-				mergeStringAnyMapValue(dst, key, mapped)
-			}
-		default:
-			dst[key] = value
+// Only materialize collections involved in a merge. In particular, a raw
+// record can contribute its ID without decoding its vertex buffers.
+func scene3DMergeScene(value any) (map[string]any, error) {
+	raw, ok := value.(json.RawMessage)
+	if !ok {
+		return scene3DMergeMapValue(value)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	if fields == nil {
+		return nil, fmt.Errorf("expected a scene object")
+	}
+	out := make(map[string]any, len(fields))
+	for key, field := range fields {
+		out[canonicalEnginePropKey(key)] = field
+	}
+	// ApplyShaderLib merges new entries with the existing dictionary.
+	if lib, ok := out["shaderLib"]; ok {
+		dictionary, err := scene3DMergeMapValue(lib)
+		if err != nil {
+			return nil, fmt.Errorf("shaderLib: %w", err)
 		}
+		out["shaderLib"] = dictionary
+	}
+	return out, nil
+}
+
+// These collections share the scene node namespace. Other arrays (for
+// example, animation channels) do not introduce addressable scene nodes.
+var scene3DRecordKeys = []string{
+	"groups", "objects", "models", "points", "instancedMeshes", "instancedGLBMeshes",
+	"computeParticles", "waterSystems", "lights", "labels", "sprites", "ribbons", "html",
+	"materials", "postEffects", "nodes",
+}
+
+func mergeScene3DSceneMap(dst map[string]any, additions *scene3DChildren) error {
+	src, typed := additions.records, additions.typed
+	seen := additions.helperIDs
+	if seen == nil {
+		seen = make(map[string]string)
+	}
+	for _, key := range scene3DRecordKeys {
+		if typed != nil && src[key] == nil {
+			continue // already validated, no new records to append
+		}
+		existing, err := scene3DMergeRecords(dst[key])
+		if err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		children, err := scene3DMergeRecords(src[key])
+		if err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+		for index, list := range [][]any{existing, children} {
+			// The compiler already checked the typed records. Its namespace
+			// also covers names absent from the serialized collections.
+			if index == 0 && typed != nil {
+				continue
+			}
+			for i, record := range list {
+				id, err := scene3DRecordID(record)
+				if err != nil {
+					return fmt.Errorf("%s[%d]: %w", key, i, err)
+				}
+				if id == "" {
+					continue
+				}
+				if typed != nil && typed.Reserved(id) {
+					return fmt.Errorf("duplicate node id %q in typed scene and %s[%d]", id, key, i)
+				}
+				if first, dup := seen[id]; dup {
+					return fmt.Errorf("duplicate node id %q in merged scene records (%s and %s)", id, first, key)
+				}
+				seen[id] = key
+			}
+		}
+		if len(children) > 0 {
+			dst[key] = append(existing, children...)
+		}
+	}
+	if env, ok := src["environment"].(map[string]any); ok {
+		return mergeStringAnyMapValue(dst, "environment", env)
+	}
+	return nil
+}
+
+func scene3DMergeRecords(value any) ([]any, error) {
+	switch records := value.(type) {
+	case nil:
+		return nil, nil
+	case []any:
+		return records, nil
+	case []map[string]any:
+		out := make([]any, len(records))
+		for i, item := range records {
+			out[i] = item
+		}
+		return out, nil
+	case json.RawMessage:
+		var raw []json.RawMessage
+		if err := json.Unmarshal(records, &raw); err != nil {
+			return nil, err
+		}
+		if raw == nil {
+			return nil, fmt.Errorf("expected a record array")
+		}
+		out := make([]any, len(raw))
+		for i, item := range raw {
+			out[i] = item
+		}
+		return out, nil
+	default:
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		return scene3DMergeRecords(json.RawMessage(raw))
+	}
+}
+
+func scene3DRecordID(record any) (string, error) {
+	switch item := record.(type) {
+	case json.RawMessage:
+		var header *struct{ ID any }
+		if err := json.Unmarshal(item, &header); err != nil {
+			return "", err
+		}
+		if header == nil {
+			return "", fmt.Errorf("expected a record object")
+		}
+		return strings.TrimSpace(stringValue(header.ID)), nil
+	case map[string]any:
+		if item == nil {
+			return "", fmt.Errorf("expected a record object")
+		}
+		return strings.TrimSpace(stringValue(item["id"])), nil
+	default:
+		raw, err := json.Marshal(item)
+		if err != nil {
+			return "", err
+		}
+		return scene3DRecordID(json.RawMessage(raw))
 	}
 }
 
@@ -5479,12 +5982,18 @@ func scene3DRecordList(value any) []map[string]any {
 		return nil
 	}
 	switch items := value.(type) {
+	case json.RawMessage:
+		var out []map[string]any
+		if err := json.Unmarshal(items, &out); err != nil {
+			return nil
+		}
+		return out
 	case []map[string]any:
 		return items
 	case []any:
 		out := make([]map[string]any, 0, len(items))
 		for _, item := range items {
-			if mapped := scene3DMergeMapValue(item); mapped != nil {
+			if mapped, err := scene3DMergeMapValue(item); err == nil && item != nil {
 				out = append(out, mapped)
 			}
 		}
@@ -5509,7 +6018,11 @@ func scene3DRecordList(value any) []map[string]any {
 			return nil
 		}
 		for i, record := range out {
-			out[i] = canonicalizeEnginePropsMap(record)
+			item, err := canonicalizeEnginePropsMap(record)
+			if err != nil {
+				return nil
+			}
+			out[i] = item
 		}
 		return out
 	}
@@ -5518,37 +6031,44 @@ func scene3DRecordList(value any) []map[string]any {
 // Materialize typed JSON objects only when a child must merge into them.
 // This preserves their JSON field names and custom marshalers without putting
 // the full props tree back through JSON on every request.
-func scene3DMergeMapValue(value any) map[string]any {
-	if mapped := mapStringAnyValue(value); mapped != nil {
-		return mapped
-	}
+func scene3DMergeMapValue(value any) (map[string]any, error) {
 	if value == nil {
-		return nil
+		return map[string]any{}, nil
+	}
+	if mapped := mapStringAnyValue(value); mapped != nil {
+		return mapped, nil
 	}
 	raw, ok := value.(json.RawMessage)
 	if !ok {
 		var err error
 		raw, err = json.Marshal(value)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 	}
 	var mapped map[string]any
 	if err := json.Unmarshal(raw, &mapped); err != nil {
-		return nil
+		return nil, err
+	}
+	if mapped == nil {
+		return nil, fmt.Errorf("expected an object")
+	}
+	if len(mapped) == 0 {
+		return mapped, nil
 	}
 	return canonicalizeEnginePropsMap(mapped)
 }
 
-func mergeStringAnyMapValue(target map[string]any, key string, values map[string]any) {
-	current := scene3DMergeMapValue(target[key])
-	if current == nil {
-		current = map[string]any{}
+func mergeStringAnyMapValue(target map[string]any, key string, values map[string]any) error {
+	current, err := scene3DMergeMapValue(target[key])
+	if err != nil {
+		return fmt.Errorf("%s: %w", key, err)
 	}
 	for itemKey, itemValue := range values {
 		current[itemKey] = itemValue
 	}
 	target[key] = current
+	return nil
 }
 
 func cloneStringAnyMap(values map[string]any) map[string]any {
@@ -5573,6 +6093,14 @@ func spreadValue(value any, name string) (any, bool) {
 			return item, true
 		}
 	}
+	return spreadValueFallback(value, name)
+}
+
+// spreadValueFallback is spreadValue's struct/map field lookup, without
+// re-reading the spread props: the cached checked-spread path calls it
+// on the already-evaluated source value so a cache hit never re-runs
+// CheckedSpreadProps.
+func spreadValueFallback(value any, name string) (any, bool) {
 	for _, candidate := range []string{name, exportedPropAlias(name), unexportedPropAlias(name)} {
 		if candidate == "" {
 			continue
@@ -5587,7 +6115,128 @@ func spreadValue(value any, name string) (any, bool) {
 	return nil, false
 }
 
+// checkedSpreadPropsProvider is the checked counterpart of the
+// GoSXSpreadProps hook in spreadPropsUnchecked below: it returns an
+// error instead of a partial prop bag when the value does not validate
+// or serialize.
+type checkedSpreadPropsProvider interface {
+	CheckedSpreadProps() (map[string]any, error)
+}
+
+var checkedSpreadPropsProviderType = reflect.TypeOf((*checkedSpreadPropsProvider)(nil)).Elem()
+
+// spreadAttrCache memoizes one engine component render's checked spread
+// evaluations, keyed by the spread attribute's identity in the node's
+// attribute slice. See fileRenderEnv.spreadCache.
+type spreadAttrCache struct {
+	byAttr map[*ir.Attr]spreadCacheEntry
+}
+
+type spreadCacheEntry struct {
+	value any
+	props map[string]any
+	err   error
+}
+
+// checkedSpreadForAttr evaluates one spread attribute through the
+// checked path, once per cache (one engine component render). Without a
+// cache it evaluates directly.
+func (env fileRenderEnv) checkedSpreadForAttr(attr *ir.Attr) spreadCacheEntry {
+	if env.spreadCache != nil {
+		if entry, ok := env.spreadCache.byAttr[attr]; ok {
+			return entry
+		}
+	}
+	value := evalFileExpr(attr.Expr, env)
+	props, err := env.checkedProps(value)
+	entry := spreadCacheEntry{value: value, props: props, err: err}
+	if env.spreadCache != nil {
+		env.spreadCache.byAttr[attr] = entry
+	}
+	return entry
+}
+
+// checkedProviderOf resolves the checked provider a spread value offers,
+// dereferencing pointers. A typed nil pointer that implements the
+// checked interface is reported before any method dispatch: calling a
+// value-receiver CheckedSpreadProps through it would panic. Other typed
+// nil pointers keep the historical empty-spread behavior.
+func checkedProviderOf(value any) (checkedSpreadPropsProvider, bool, error) {
+	if value == nil {
+		return nil, false, nil
+	}
+	rv := reflect.ValueOf(value)
+	for rv.Kind() == reflect.Pointer {
+		if rv.IsNil() {
+			if rv.Type().Implements(checkedSpreadPropsProviderType) {
+				return nil, true, fmt.Errorf("typed nil checked spread provider %T: cannot read props from a nil pointer", value)
+			}
+			return nil, false, nil
+		}
+		if provider, ok := rv.Interface().(checkedSpreadPropsProvider); ok {
+			return provider, true, nil
+		}
+		rv = rv.Elem()
+	}
+	if provider, ok := value.(checkedSpreadPropsProvider); ok {
+		return provider, true, nil
+	}
+	return nil, false, nil
+}
+
+// Embedding scene.Props promotes CheckedSpreadProps even when a wrapper
+// overrides GoSXSpreadProps. Dual providers opt in explicitly so the
+// promoted method cannot silently replace their existing spread.
+func useCheckedSpread(provider checkedSpreadPropsProvider) bool {
+	switch provider.(type) {
+	case gosxscene.Props, *gosxscene.Props, interface{ GoSXUseCheckedSpread() }:
+		return true
+	}
+	_, legacy := provider.(interface{ GoSXSpreadProps() map[string]any })
+	return !legacy
+}
+
+// spreadPropsChecked evaluates the selected hook once.
+func spreadPropsChecked(value any) (map[string]any, error) {
+	provider, found, err := checkedProviderOf(value)
+	if err != nil {
+		return nil, err
+	}
+	if found && useCheckedSpread(provider) {
+		props, err := provider.CheckedSpreadProps()
+		if err != nil {
+			return nil, err
+		}
+		return cloneSpreadProps(props), nil
+	}
+	if isNilSpreadValue(value) {
+		return map[string]any{}, nil
+	}
+	return spreadPropsUnchecked(value), nil
+}
+
+func isNilSpreadValue(value any) bool {
+	if value == nil {
+		return true
+	}
+	rv := reflect.ValueOf(value)
+	return rv.Kind() == reflect.Pointer && rv.IsNil()
+}
+
 func spreadProps(value any) map[string]any {
+	props, err := spreadPropsChecked(value)
+	if err != nil {
+		return map[string]any{}
+	}
+	return props
+}
+
+// spreadPropsUnchecked is the historical spread reading: the
+// GoSXSpreadProps hook, maps, and exported struct fields. Callers must
+// route checked providers through spreadPropsChecked first (as
+// spreadPropsChecked itself does); reading one here could lose content
+// or fail to terminate on a cyclic scene graph.
+func spreadPropsUnchecked(value any) map[string]any {
 	out := map[string]any{}
 	if value == nil {
 		return out

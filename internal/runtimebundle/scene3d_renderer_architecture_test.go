@@ -215,7 +215,26 @@ func rendererChunkRoleAuthorities(backend string, governedSources []string) map[
 	return authorities
 }
 
-// Standalone authorities stay outside renderer chunks and the monolith.
+// Each temporal resolve must also work when its chunk loads alone. Only
+// these three outputs may carry the common camera comparison.
+const temporalCameraSource = "../runtime/scene3d/temporal-camera.ts"
+
+func allowedTemporalCameraChunk(chunk string) bool {
+	switch chunk {
+	case "bootstrap-feature-scene3d-postfx-webgl.js", "bootstrap-feature-scene3d-postfx-webgpu.js", "bootstrap-feature-scene3d-taau.js":
+		return true
+	}
+	return false
+}
+
+func TestTemporalCameraChunkOwnership(t *testing.T) {
+	for _, chunk := range []string{"bootstrap.js", "bootstrap-feature-scene3d-crowd.js"} {
+		if allowedTemporalCameraChunk(chunk) {
+			t.Errorf("temporal camera must not ship in %s", chunk)
+		}
+	}
+}
+
 func TestScene3DGovernedModulesAreLazy(t *testing.T) {
 	_, baseline := loadRendererArchitectureBaseline(t)
 	for name, module := range baseline.GovernedModules {
@@ -223,9 +242,13 @@ func TestScene3DGovernedModulesAreLazy(t *testing.T) {
 		for _, output := range outputs {
 			for _, source := range output.sources {
 				for _, expected := range module.Sources {
-					if source.rel == expected && output.name != module.Chunk {
-						t.Errorf("%s ships eagerly in %s", name, output.name)
+					if source.rel != expected || output.name == module.Chunk {
+						continue
 					}
+					if expected == temporalCameraSource && allowedTemporalCameraChunk(output.name) {
+						continue
+					}
+					t.Errorf("%s source %s unexpectedly ships in %s", name, expected, output.name)
 				}
 				if output.name == module.Chunk {
 					roster = append(roster, source.rel)

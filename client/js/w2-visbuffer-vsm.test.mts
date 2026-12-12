@@ -217,6 +217,7 @@ function loadWave2Context(deviceOpts = {}) {
     "client/runtime/scene3d/gpu-scene-wgpu.ts",
     "client/runtime/scene3d/visbuffer-wgpu.ts",
     "client/runtime/scene3d/vsm-wgpu.ts",
+    "client/runtime/scene3d/temporal-camera.ts",
     "client/runtime/scene3d/taau-wgpu.ts",
     "client/runtime/scene3d/hair-sss-wgpu.ts",
   ]) {
