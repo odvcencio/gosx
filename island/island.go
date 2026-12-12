@@ -2197,13 +2197,39 @@ func renderResolvedNodeInto(b *strings.Builder, resolved *vm.ResolvedTree, nodeI
 	if strings.EqualFold(node.Tag, "table") {
 		renderTableChildrenInto(b, resolved, node.Children, path)
 	} else {
+		markEmptyText := !isRawTextOrRCDATATag(node.Tag)
 		for idx, childIdx := range node.Children {
+			if markEmptyText && idx < len(node.Children)-1 && isEmptyTextNode(resolved, childIdx) {
+				b.WriteString("<!--" + EmptyTextMarker + "-->")
+				continue
+			}
 			renderResolvedNodeInto(b, resolved, childIdx, childProgramPath(path, idx))
 		}
 	}
 	b.WriteString("</")
 	b.WriteString(safeTag)
 	b.WriteByte('>')
+}
+
+// EmptyTextMarker is the HTML comment placeholder emitted during SSR for an
+// empty text node that has following siblings. HTML parsers drop empty text
+// nodes between tags, which would shift later sibling indices relative to the
+// Go VDOM's child list; the patch applier counts this marker as a placeholder
+// child and replaces it with a real Text node on SetText.
+const EmptyTextMarker = "gosx-empty-text"
+
+func isEmptyTextNode(resolved *vm.ResolvedTree, childIdx int) bool {
+	return resolved != nil && childIdx >= 0 && childIdx < len(resolved.Nodes) &&
+		resolved.Nodes[childIdx].Tag == "" && resolved.Nodes[childIdx].Text == ""
+}
+
+func isRawTextOrRCDATATag(tag string) bool {
+	switch strings.ToLower(tag) {
+	case "script", "style", "textarea", "title", "xmp", "iframe", "noembed", "noframes", "plaintext":
+		return true
+	default:
+		return false
+	}
 }
 
 // ImplicitTbodyAttr marks a <tbody> the renderer added around table rows. It
@@ -2233,9 +2259,16 @@ func renderTableChildrenInto(b *strings.Builder, resolved *vm.ResolvedTree, chil
 		idx := children[i]
 		return idx >= 0 && idx < len(resolved.Nodes) && resolved.Nodes[idx].Tag == ""
 	}
+	renderChild := func(i int) {
+		if i < len(children)-1 && isEmptyTextNode(resolved, children[i]) {
+			b.WriteString("<!--" + EmptyTextMarker + "-->")
+			return
+		}
+		renderResolvedNodeInto(b, resolved, children[i], childProgramPath(path, i))
+	}
 	for i := 0; i < len(children); i++ {
 		if !isRow(i) {
-			renderResolvedNodeInto(b, resolved, children[i], childProgramPath(path, i))
+			renderChild(i)
 			continue
 		}
 		last := i
@@ -2246,7 +2279,7 @@ func renderTableChildrenInto(b *strings.Builder, resolved *vm.ResolvedTree, chil
 		}
 		b.WriteString("<tbody " + ImplicitTbodyAttr + `="">`)
 		for k := i; k <= last; k++ {
-			renderResolvedNodeInto(b, resolved, children[k], childProgramPath(path, k))
+			renderChild(k)
 		}
 		b.WriteString("</tbody>")
 		i = last

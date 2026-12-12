@@ -47,6 +47,43 @@
     return typeof raw === "string" && /"labels":\[\{|"label":\{|"kind":"label"/.test(raw);
   }
 
+  const pendingManifestLoads = typeof WeakMap === "function" ? new WeakMap() : null;
+
+  function manifestExternalSrc(el) {
+    if (!el || typeof el.getAttribute !== "function") return "";
+    return String(el.getAttribute("data-gosx-manifest-src") || "").trim();
+  }
+
+  function parseAndMemoizeManifest(el, raw, publishMainDoc) {
+    const value = JSON.parse(raw);
+    if (publishMainDoc) {
+      window.__gosx_manifest = {
+        element: el,
+        value: value,
+        textHasLabel: gosxManifestTextHasSceneLabel(raw),
+      };
+      if (el.hasAttribute && el.hasAttribute("data-gosx-release")) {
+        el.textContent = "";
+      }
+    }
+    return value;
+  }
+
+  function reportManifestError(el, e) {
+    console.error("[gosx] failed to parse manifest:", e);
+    if (window.__gosx && typeof window.__gosx.reportIssue === "function") {
+      window.__gosx.reportIssue({
+        scope: "bootstrap",
+        type: "manifest",
+        source: "gosx-manifest",
+        element: el,
+        message: "failed to parse gosx manifest",
+        error: e,
+        fallback: "server",
+      });
+    }
+  }
+
   function loadManifest() {
     const el = document.getElementById("gosx-manifest");
     if (!el) return null;
@@ -56,33 +93,70 @@
       return memo.value;
     }
 
-    try {
-      const raw = el.textContent;
-      const value = JSON.parse(raw);
-      window.__gosx_manifest = {
-        element: el,
-        value: value,
-        textHasLabel: gosxManifestTextHasSceneLabel(raw),
-      };
-      if (el.hasAttribute && el.hasAttribute("data-gosx-release")) {
-        el.textContent = "";
-      }
-      return value;
-    } catch (e) {
-      console.error("[gosx] failed to parse manifest:", e);
-      if (window.__gosx && typeof window.__gosx.reportIssue === "function") {
-        window.__gosx.reportIssue({
-          scope: "bootstrap",
-          type: "manifest",
-          source: "gosx-manifest",
-          element: el,
-          message: "failed to parse gosx manifest",
-          error: e,
-          fallback: "server",
-        });
-      }
+    if (manifestExternalSrc(el)) {
       return null;
     }
+
+    try {
+      return parseAndMemoizeManifest(el, el.textContent, true);
+    } catch (e) {
+      reportManifestError(el, e);
+      return null;
+    }
+  }
+
+  function loadManifestAsync(targetDoc) {
+    const doc = targetDoc || document;
+    const isMainDoc = !targetDoc || targetDoc === document;
+    const el = doc && typeof doc.getElementById === "function" ? doc.getElementById("gosx-manifest") : null;
+    if (!el) return Promise.resolve(null);
+
+    if (isMainDoc) {
+      const memo = window.__gosx_manifest;
+      if (memo && memo.element === el) {
+        return Promise.resolve(memo.value);
+      }
+    }
+
+    const src = manifestExternalSrc(el);
+    if (!src) {
+      if (isMainDoc) return Promise.resolve(loadManifest());
+      try {
+        return Promise.resolve(parseAndMemoizeManifest(el, el.textContent, false));
+      } catch (_e) {
+        return Promise.resolve(null);
+      }
+    }
+
+    if (pendingManifestLoads && pendingManifestLoads.has(el)) {
+      return pendingManifestLoads.get(el);
+    }
+
+    const pending = Promise.resolve().then(function() {
+      if (typeof fetch !== "function") {
+        throw new Error("fetch unavailable for external manifest " + src);
+      }
+      return fetch(src);
+    }).then(function(res) {
+      if (!res || res.ok === false) {
+        throw new Error("failed to fetch manifest " + src + (res && res.status ? " (HTTP " + res.status + ")" : ""));
+      }
+      return res.text();
+    }).then(function(raw) {
+      return parseAndMemoizeManifest(el, raw, isMainDoc);
+    }).catch(function(e) {
+      if (isMainDoc) reportManifestError(el, e);
+      return null;
+    }).finally(function() {
+      if (pendingManifestLoads && pendingManifestLoads.get(el) === pending) {
+        pendingManifestLoads.delete(el);
+      }
+    });
+
+    if (pendingManifestLoads) {
+      pendingManifestLoads.set(el, pending);
+    }
+    return pending;
   }
 
   // --------------------------------------------------------------------------
@@ -1330,6 +1404,7 @@
       browserCapabilitySupported,
       gosxApplyCurrentScriptNonce,
       loadManifest,
+      loadManifestAsync,
       cancelEngineFrame,
       engineCapabilityStatus,
       engineFrame,

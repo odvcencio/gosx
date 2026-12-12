@@ -2026,7 +2026,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     // pixels of depth or velocity keep their render-resolution inputs.
     if (effect?.kind === SCENE_POST_CUSTOM_POST) { const req = effect.shaderLayout?.requires, tex = effect.shaderLayout?.textures; return !(req?.sceneDepth || Array.isArray(tex) && tex.some((t: any) => t && (t.dimension === "depth2d" || t.engine === "opaqueDepth"))); }
     return ["taa", SCENE_POST_TONE_MAPPING, SCENE_POST_BLOOM, SCENE_POST_COLOR_GRADE,
-      SCENE_POST_VIGNETTE, SCENE_POST_FXAA, "smaa"].includes(effect.kind);
+      SCENE_POST_VIGNETTE, SCENE_POST_FXAA, "smaa", "sharpen"].includes(effect.kind);
   }
   function wgpuDepthFxPass(state: any, effect: any, i: number, ...rest: any[]) { var api = effect.kind === "smaa" ? window.__gosx_scene3d_smaa_api : window.__gosx_scene3d_depthfx_api; return api ? api.webgpuRun(state, effect, i, ...rest) : rest[1]; } // decals, motion blur (depthfx.ts) and SMAA (smaa.ts)
   function wgpuDepthFxDispose(state: any) { window.__gosx_scene3d_smaa_api?.dispose(state); window.__gosx_scene3d_depthfx_api?.dispose(state); }
@@ -2035,7 +2035,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
   function wgpuWarmPostOutputs(name: string, source: string, layout: any, canvasVariant: boolean, presentation: string, target: string, getPipeline: any) {
     // Create both variants and the blit together so resize reuses ready paths.
     if (name !== "present") getPipeline("present", WGSL_POST_BLIT_FRAGMENT, layout);
-    if (["toneMapping", "colorGrade", "fxaa", "vignette"].includes(name) && presentation !== target) {
+    if (["toneMapping", "colorGrade", "fxaa", "vignette", "sharpen"].includes(name) && presentation !== target) {
       getPipeline(name, source, layout, canvasVariant ? target : presentation);
     }
   }
@@ -2044,8 +2044,11 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     const res = () => ({ device });
     return { gtaoPost: wgpuPostfxGTAO(res), ssrPost: wgpuPostfxSSR(res), wboitPass: wgpuPostfxWBOIT(res) };
   }
-  function wgpuPrepareExtendedPostEffect(effect: any, getPipeline: any, getPostParamsLayout: any) {
-    if (effect && effect.kind === "sharpen") getPipeline("sharpen", wgpuPostfxRCASFragment(), getPostParamsLayout());
+  function wgpuPrepareExtendedPostEffect(effect: any, getPipeline: any, postParamsLayout: any) {
+    if (effect && effect.kind === "sharpen") {
+      var layout = typeof postParamsLayout === "function" ? postParamsLayout() : postParamsLayout;
+      getPipeline("sharpen", wgpuPostfxRCASFragment(), layout);
+    }
   }
   function wgpuPostfxApplySSAOOrGTAO(ext: any, effect: any, encoder: any, currentTexView: any, outputView: any, depthTexView: any, opts: any) {
     var ac = opts.atmosphereContext || {};

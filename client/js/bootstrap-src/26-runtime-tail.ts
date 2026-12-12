@@ -465,8 +465,7 @@
     }
     let nextManifest = null;
     try {
-      const el = typeof nextDoc.getElementById === "function" ? nextDoc.getElementById("gosx-manifest") : null;
-      if (el) nextManifest = JSON.parse(el.textContent);
+      nextManifest = await loadManifestAsync(nextDoc);
     } catch (_e) {
       return reusable;
     }
@@ -568,7 +567,7 @@
       }
     }
 
-    const manifest = loadManifest();
+    const manifest = loadManifest() || await loadManifestAsync();
     const connectHubs = gosxHost.hubs?.connectAll;
     if (!manifest?.hubs?.length && connectHubs) await connectHubs(manifest);
     if (!manifest) {

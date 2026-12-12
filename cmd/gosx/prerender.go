@@ -62,6 +62,7 @@ type staticExportOptions struct {
 	OutputDir    string
 	BinaryPath   string
 	BundlePolicy bundlepolicy.Config
+	PublicAssets map[string]HashedAsset
 	StageAssets  func(outputDir string, manifest exportManifest) error
 	// StaticOnly marks an export that ships without a server. The exporter
 	// prerenders loader pages once, and fails when a page cannot be exported
@@ -69,6 +70,12 @@ type staticExportOptions struct {
 	// reference) instead of dropping it.
 	StaticOnly bool
 }
+
+// staticExternalManifestThreshold is the inline #gosx-manifest payload size
+// above which static folder exports emit a content-hashed external JSON file
+// under gosx/assets/manifest.<hash>.json so the HTML stays small and cacheable.
+// --single-file re-inlines the manifest when packing.
+const staticExternalManifestThreshold = 64 * 1024
 
 var errPrivateExportPage = errors.New("response is not shared-cacheable")
 var errDynamicExportPage = errors.New("route requires request-time rendering")
@@ -188,10 +195,24 @@ func prerenderStaticBundle(opts staticExportOptions) (exportManifest, error) {
 	fileCSSAssets := map[string]bool{}
 	exportedRoutes := make([]exportRoute, 0, len(routes))
 	var unexportable []string
-	rewriteOpts := staticRewriteOptions{Prefix: mount.prefix, TelemetryOff: opts.StaticOnly, AssetExists: func(rel string) bool {
-		info, err := os.Stat(filepath.Join(contentDir, filepath.FromSlash(strings.TrimPrefix(rel, "/"))))
-		return err == nil && info.Mode().IsRegular()
-	}}
+	publicAssets := opts.PublicAssets
+	if len(publicAssets) == 0 {
+		if data, readErr := os.ReadFile(filepath.Join(appRoot, "build.json")); readErr == nil {
+			var bm buildmanifest.Manifest
+			if json.Unmarshal(data, &bm) == nil && len(bm.PublicAssets) > 0 {
+				publicAssets = bm.PublicAssets
+			}
+		}
+	}
+	rewriteOpts := staticRewriteOptions{
+		Prefix:       mount.prefix,
+		PublicAssets: publicAssets,
+		TelemetryOff: opts.StaticOnly,
+		AssetExists: func(rel string) bool {
+			info, err := os.Stat(filepath.Join(contentDir, filepath.FromSlash(strings.TrimPrefix(rel, "/"))))
+			return err == nil && info.Mode().IsRegular()
+		},
+	}
 	for _, entry := range routes {
 		internalPath := entry.Path
 		entry.Path = mount.publicPath(internalPath)
@@ -242,6 +263,10 @@ func prerenderStaticBundle(opts staticExportOptions) (exportManifest, error) {
 		if err != nil {
 			return exportManifest{}, fmt.Errorf("rewrite %s: %w", entry.Path, err)
 		}
+		pageHTML, err = externalizeLargeStaticManifest(contentDir, entry.Path, mount.prefix, pageHTML, staticExternalManifestThreshold)
+		if err != nil {
+			return exportManifest{}, fmt.Errorf("externalize manifest %s: %w", entry.Path, err)
+		}
 		if err := writeExportPage(contentDir, internalPath, pageHTML); err != nil {
 			return exportManifest{}, err
 		}
@@ -250,19 +275,33 @@ func prerenderStaticBundle(opts staticExportOptions) (exportManifest, error) {
 	}
 
 	if missingHTML, status, err := fetchExportPageWithStatus(client, baseURL+mount.upstreamURL(mount.publicPath("/__gosx_export_missing__"))); err == nil && status == http.StatusNotFound {
-		if err := stageExportFileCSS(client, baseURL, outputDir, missingHTML, fileCSSAssets, mount); err != nil {
-			return exportManifest{}, fmt.Errorf("export 404 stylesheets: %w", err)
-		}
-		if caps, capErr := routeCapabilitiesFromHTML(missingHTML); capErr == nil {
-			missingHTML = dropDormantRuntime(missingHTML, caps)
-		}
-		addExportRuntimeAssetRefs(assetRefs, missingHTML)
-		missingHTML, err = rewriteStaticExportHTMLWith(mount.publicPath("/"), missingHTML, rewriteOpts)
-		if err != nil {
-			return exportManifest{}, fmt.Errorf("rewrite 404 page: %w", err)
-		}
-		if err := os.WriteFile(filepath.Join(contentDir, "404.html"), []byte(missingHTML), 0644); err != nil {
-			return exportManifest{}, fmt.Errorf("write 404.html: %w", err)
+		// Single-page 3D/game exports often render their full SceneIR layout into
+		// the default 404 route (several MB). Emit a compact static 404 document
+		// instead of duplicating the scene payload on disk.
+		if len(pages) == 1 && len(missingHTML) > 256*1024 {
+			compact404 := fmt.Sprintf("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Not found</title></head><body><p>Page not found. <a href=%q>Return home</a>.</p></body></html>\n", mount.publicPath("/"))
+			if err := os.WriteFile(filepath.Join(contentDir, "404.html"), []byte(compact404), 0644); err != nil {
+				return exportManifest{}, fmt.Errorf("write 404.html: %w", err)
+			}
+		} else {
+			if err := stageExportFileCSS(client, baseURL, outputDir, missingHTML, fileCSSAssets, mount); err != nil {
+				return exportManifest{}, fmt.Errorf("export 404 stylesheets: %w", err)
+			}
+			if caps, capErr := routeCapabilitiesFromHTML(missingHTML); capErr == nil {
+				missingHTML = dropDormantRuntime(missingHTML, caps)
+			}
+			addExportRuntimeAssetRefs(assetRefs, missingHTML)
+			missingHTML, err = rewriteStaticExportHTMLWith(mount.publicPath("/"), missingHTML, rewriteOpts)
+			if err != nil {
+				return exportManifest{}, fmt.Errorf("rewrite 404 page: %w", err)
+			}
+			missingHTML, err = externalizeLargeStaticManifest(contentDir, mount.publicPath("/"), mount.prefix, missingHTML, staticExternalManifestThreshold)
+			if err != nil {
+				return exportManifest{}, fmt.Errorf("externalize 404 manifest: %w", err)
+			}
+			if err := os.WriteFile(filepath.Join(contentDir, "404.html"), []byte(missingHTML), 0644); err != nil {
+				return exportManifest{}, fmt.Errorf("write 404.html: %w", err)
+			}
 		}
 	}
 
@@ -668,7 +707,11 @@ func rewriteStaticExportHTMLWith(routePath, input string, opts staticRewriteOpti
 				key := strings.ToLower(node.Attr[i].Key)
 				switch key {
 				case "href", "src", "action", "poster":
-					node.Attr[i].Val = rewriteStaticExportURL(routePath, node.Attr[i].Val)
+					val := node.Attr[i].Val
+					if key == "href" && node.Data == "link" && isStaticStylesheetLink(node.Attr) {
+						val = resolveHashedPublicStylesheet(val, opts)
+					}
+					node.Attr[i].Val = rewriteStaticExportURL(routePath, val)
 				case "srcset":
 					node.Attr[i].Val = rewriteStaticExportSrcset(routePath, node.Attr[i].Val)
 				case "content":
@@ -712,6 +755,220 @@ func isGoSXJSONScript(node *html.Node) bool {
 		}
 	}
 	return false
+}
+
+func isStaticStylesheetLink(attrs []html.Attribute) bool {
+	var hasStylesheet, hasPreload, asStyle bool
+	for _, a := range attrs {
+		switch strings.ToLower(a.Key) {
+		case "rel":
+			for _, tok := range strings.Fields(strings.ToLower(a.Val)) {
+				if tok == "stylesheet" {
+					hasStylesheet = true
+				} else if tok == "preload" {
+					hasPreload = true
+				}
+			}
+		case "as":
+			if strings.EqualFold(strings.TrimSpace(a.Val), "style") {
+				asStyle = true
+			}
+		}
+	}
+	return hasStylesheet || (hasPreload && asStyle)
+}
+
+func resolveHashedPublicStylesheet(raw string, opts staticRewriteOptions) string {
+	if len(opts.PublicAssets) == 0 {
+		return raw
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "data:") || strings.HasPrefix(trimmed, "//") {
+		return raw
+	}
+	parsed, err := neturl.Parse(trimmed)
+	if err != nil || parsed == nil || parsed.Scheme != "" || parsed.Host != "" {
+		return raw
+	}
+	if !strings.HasPrefix(parsed.Path, "/") {
+		return raw
+	}
+	rel := parsed.Path
+	if opts.Prefix != "" && strings.HasPrefix(rel, opts.Prefix+"/") {
+		rel = strings.TrimPrefix(rel, opts.Prefix)
+	}
+	key := path.Clean("/" + strings.TrimLeft(rel, "/"))
+	asset, ok := opts.PublicAssets[key]
+	if !ok || strings.TrimSpace(asset.File) == "" {
+		return raw
+	}
+	hashedRel := "/" + strings.TrimLeft(filepath.ToSlash(strings.TrimSpace(asset.File)), "/")
+	if opts.AssetExists != nil && !opts.AssetExists(hashedRel) {
+		return raw
+	}
+	parsed.Path = opts.Prefix + hashedRel
+	return parsed.String()
+}
+
+type manifestScriptSpan struct {
+	openStart  int
+	openEnd    int
+	closeStart int
+	closeEnd   int
+	attrs      []html.Attribute
+}
+
+// findGoSXManifestScript locates <script ... id="gosx-manifest" ...>...</script>
+// in page and returns its byte spans and parsed opening-tag attributes.
+func findGoSXManifestScript(page string) (manifestScriptSpan, bool) {
+	lower := strings.ToLower(page)
+	searchFrom := 0
+	for {
+		rel := strings.Index(lower[searchFrom:], "<script")
+		if rel < 0 {
+			return manifestScriptSpan{}, false
+		}
+		openStart := searchFrom + rel
+		// Ensure "<script" is followed by whitespace or '>'.
+		afterName := openStart + len("<script")
+		if afterName >= len(page) || (page[afterName] != '>' && page[afterName] != ' ' && page[afterName] != '\t' && page[afterName] != '\n' && page[afterName] != '\r' && page[afterName] != '/') {
+			searchFrom = afterName
+			continue
+		}
+		// Find the end of the opening tag, respecting quoted attribute values.
+		quote := byte(0)
+		openEnd := -1
+		for i := afterName; i < len(page); i++ {
+			ch := page[i]
+			if quote != 0 {
+				if ch == quote {
+					quote = 0
+				}
+				continue
+			}
+			if ch == '"' || ch == '\'' {
+				quote = ch
+			} else if ch == '>' {
+				openEnd = i + 1
+				break
+			}
+		}
+		if openEnd < 0 {
+			return manifestScriptSpan{}, false
+		}
+		z := html.NewTokenizer(strings.NewReader(page[openStart:openEnd]))
+		tt := z.Next()
+		if tt == html.StartTagToken || tt == html.SelfClosingTagToken {
+			tok := z.Token()
+			if tok.Data == "script" {
+				isManifest := false
+				for _, a := range tok.Attr {
+					if strings.EqualFold(a.Key, "id") && a.Val == "gosx-manifest" {
+						isManifest = true
+						break
+					}
+				}
+				if isManifest {
+					closeRel := strings.Index(lower[openEnd:], "</script>")
+					if closeRel < 0 {
+						return manifestScriptSpan{}, false
+					}
+					closeStart := openEnd + closeRel
+					closeEnd := closeStart + len("</script>")
+					return manifestScriptSpan{
+						openStart:  openStart,
+						openEnd:    openEnd,
+						closeStart: closeStart,
+						closeEnd:   closeEnd,
+						attrs:      tok.Attr,
+					}, true
+				}
+			}
+		}
+		searchFrom = openEnd
+	}
+}
+
+func renderScriptOpenTag(attrs []html.Attribute) string {
+	var b strings.Builder
+	b.WriteString("<script")
+	for _, a := range attrs {
+		b.WriteByte(' ')
+		b.WriteString(a.Key)
+		if a.Val != "" || !strings.HasPrefix(strings.ToLower(a.Key), "data-gosx-release") {
+			b.WriteString(`="`)
+			b.WriteString(html.EscapeString(a.Val))
+			b.WriteByte('"')
+		}
+	}
+	b.WriteByte('>')
+	return b.String()
+}
+
+func renderScriptOpenTagWithoutAttr(attrs []html.Attribute, dropKey string) string {
+	filtered := make([]html.Attribute, 0, len(attrs))
+	for _, a := range attrs {
+		if strings.EqualFold(a.Key, dropKey) {
+			continue
+		}
+		filtered = append(filtered, a)
+	}
+	return renderScriptOpenTag(filtered)
+}
+
+// externalizeLargeStaticManifest moves an inline #gosx-manifest payload whose
+// byte size meets or exceeds threshold into a content-hashed external asset at
+// gosx/assets/manifest.<hash>.json, replaces the inline script body with "{}"
+// plus data-gosx-manifest-src, and adds a fetch preload hint in <head>.
+func externalizeLargeStaticManifest(contentDir, routePath, mountPrefix, pageHTML string, threshold int) (string, error) {
+	if threshold <= 0 {
+		return pageHTML, nil
+	}
+	span, ok := findGoSXManifestScript(pageHTML)
+	if !ok {
+		return pageHTML, nil
+	}
+	for _, a := range span.attrs {
+		if strings.EqualFold(a.Key, "data-gosx-manifest-src") && strings.TrimSpace(a.Val) != "" {
+			return pageHTML, nil
+		}
+	}
+	rawJSON := pageHTML[span.openEnd:span.closeStart]
+	if len(rawJSON) < threshold {
+		return pageHTML, nil
+	}
+
+	hash := contentHash([]byte(rawJSON))
+	assetRel := path.Join("gosx", "assets", "manifest."+hash+".json")
+	dst := filepath.Join(contentDir, filepath.FromSlash(assetRel))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return "", fmt.Errorf("create external manifest dir: %w", err)
+	}
+	if err := os.WriteFile(dst, []byte(rawJSON), 0o644); err != nil {
+		return "", fmt.Errorf("write external manifest %s: %w", assetRel, err)
+	}
+
+	publicTarget := path.Clean("/" + strings.TrimLeft(mountPrefix+"/"+assetRel, "/"))
+	href := relativeStaticExportPath(routePath, publicTarget)
+
+	attrs := make([]html.Attribute, 0, len(span.attrs)+1)
+	for _, a := range span.attrs {
+		if strings.EqualFold(a.Key, "data-gosx-manifest-src") {
+			continue
+		}
+		attrs = append(attrs, a)
+	}
+	attrs = append(attrs, html.Attribute{Key: "data-gosx-manifest-src", Val: href})
+	replacement := renderScriptOpenTag(attrs) + "{}</script>"
+	updated := pageHTML[:span.openStart] + replacement + pageHTML[span.closeEnd:]
+
+	preloadTag := `<link rel="preload" as="fetch" href="` + html.EscapeString(href) + `" crossorigin="anonymous">`
+	if !strings.Contains(updated, preloadTag) {
+		if headClose := strings.Index(strings.ToLower(updated), "</head>"); headClose >= 0 {
+			updated = updated[:headClose] + preloadTag + updated[headClose:]
+		}
+	}
+	return updated, nil
 }
 
 func hasStaticTelemetryMeta(head *html.Node) bool {

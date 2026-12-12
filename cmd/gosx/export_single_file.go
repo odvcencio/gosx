@@ -50,6 +50,10 @@ func writeSingleFile(dir, outPath string) (singleFileResult, error) {
 	if err != nil {
 		return res, fmt.Errorf("single file: %w", err)
 	}
+	pageText, inlinedManifestRel, err := inlineSingleFileExternalManifest(dir, string(pageBytes))
+	if err != nil {
+		return res, fmt.Errorf("single file: %w", err)
+	}
 	var rels []string
 	err = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -60,6 +64,9 @@ func writeSingleFile(dir, outPath string) (singleFileResult, error) {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
+		if inlinedManifestRel != "" && rel == inlinedManifestRel {
+			return nil
+		}
 		switch strings.ToLower(path.Ext(rel)) {
 		case ".map":
 			return nil
@@ -82,7 +89,7 @@ func writeSingleFile(dir, outPath string) (singleFileResult, error) {
 	sort.Strings(rels)
 	sort.Strings(res.OtherPages)
 
-	payload := singleFilePayload{Page: string(pageBytes), Assets: make(map[string][2]string, len(rels))}
+	payload := singleFilePayload{Page: pageText, Assets: make(map[string][2]string, len(rels))}
 	for _, rel := range rels {
 		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
 		if err != nil {
@@ -109,7 +116,7 @@ func writeSingleFile(dir, outPath string) (singleFileResult, error) {
 		return res, err
 	}
 
-	shell := renderSingleFileShell(string(pageBytes), base64.StdEncoding.EncodeToString(packed.Bytes()))
+	shell := renderSingleFileShell(pageText, base64.StdEncoding.EncodeToString(packed.Bytes()))
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return res, err
 	}
@@ -122,11 +129,58 @@ func writeSingleFile(dir, outPath string) (singleFileResult, error) {
 
 var (
 	singleFileTagPattern  = regexp.MustCompile(`(?is)<meta\b[^>]*>`)
+	singleFileLinkPattern = regexp.MustCompile(`(?is)<link\b[^>]*>`)
 	singleFileAttrPattern = regexp.MustCompile(`(?is)([a-z][a-z0-9:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))`)
 	singleFileTitle       = regexp.MustCompile(`(?is)<title\b[^>]*>(.*?)</title>`)
 	singleFileHTMLTag     = regexp.MustCompile(`(?is)<html\b[^>]*>`)
 	singleFileColor       = regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$`)
 )
+
+// inlineSingleFileExternalManifest restores an externalized #gosx-manifest
+// back into index.html for --single-file exports so the single-file shell's
+// markup rewriter resolves all manifest URLs to blob URLs directly and avoids
+// bundling an extra manifest asset file.
+func inlineSingleFileExternalManifest(dir, page string) (string, string, error) {
+	span, ok := findGoSXManifestScript(page)
+	if !ok {
+		return page, "", nil
+	}
+	rawSrc := ""
+	for _, a := range span.attrs {
+		if strings.EqualFold(a.Key, "data-gosx-manifest-src") {
+			rawSrc = strings.TrimSpace(a.Val)
+			break
+		}
+	}
+	if rawSrc == "" {
+		return page, "", nil
+	}
+	cleanSrc := rawSrc
+	if i := strings.IndexAny(cleanSrc, "?#"); i >= 0 {
+		cleanSrc = cleanSrc[:i]
+	}
+	rel := path.Clean(strings.TrimPrefix(strings.TrimPrefix(cleanSrc, "./"), "/"))
+	if rel == "." || rel == "" || strings.HasPrefix(rel, "..") {
+		return page, "", nil
+	}
+	data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+	if err != nil {
+		return "", "", fmt.Errorf("read external manifest %s: %w", rel, err)
+	}
+	body := string(data)
+	if strings.Contains(strings.ToLower(body), "</script") {
+		body = strings.ReplaceAll(body, "</", `<\/`)
+	}
+	updated := page[:span.openStart] + renderScriptOpenTagWithoutAttr(span.attrs, "data-gosx-manifest-src") + body + "</script>" + page[span.closeEnd:]
+	updated = singleFileLinkPattern.ReplaceAllStringFunc(updated, func(tag string) string {
+		a := singleFileAttrs(tag)
+		if strings.EqualFold(a["rel"], "preload") && strings.EqualFold(a["as"], "fetch") && strings.TrimSpace(a["href"]) == rawSrc {
+			return ""
+		}
+		return tag
+	})
+	return updated, rel, nil
+}
 
 func singleFileAttrs(tag string) map[string]string {
 	attrs := map[string]string{}

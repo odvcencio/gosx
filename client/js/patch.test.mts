@@ -307,6 +307,12 @@ const BOOL_PROPS = new Set(["checked", "selected", "disabled"]);
 
 // A <tbody> the server marked data-gosx-implicit is transparent: a table's
 // children are the marked <tbody>'s children in its place.
+// An SSR <!--gosx-empty-text--> comment placeholder counts as an effective
+// child so empty text nodes before element siblings preserve indices.
+function refIsEmptyTextMarker(node: any): boolean {
+  return Boolean(node && node.nodeType === COMMENT_NODE && node.data === "gosx-empty-text");
+}
+
 function refEffectiveChildren(node) {
   const out = [];
   for (const kid of node.kids || []) {
@@ -317,7 +323,11 @@ function refEffectiveChildren(node) {
       kid.attrs.has("data-gosx-implicit")
     ) {
       out.push(...refEffectiveChildren(kid));
-    } else if (kid.nodeType === ELEMENT_NODE || kid.nodeType === TEXT_NODE) {
+    } else if (
+      kid.nodeType === ELEMENT_NODE ||
+      kid.nodeType === TEXT_NODE ||
+      refIsEmptyTextMarker(kid)
+    ) {
       out.push(kid);
     }
   }
@@ -360,7 +370,11 @@ function refApplyOne(doc, root, op) {
 
   switch (op.kind) {
     case 0:
-      target.textContent = op.text;
+      if (refIsEmptyTextMarker(target) && target.parentNode) {
+        target.parentNode.replaceChild(doc.createTextNode(op.text == null ? "" : String(op.text)), target);
+      } else {
+        target.textContent = op.text;
+      }
       break;
     case 1:
       refSetAttr(target, op.attrName, op.text);
@@ -855,6 +869,64 @@ for (const [label, source] of [["authority", patchAuthoritySource], ["bundle", p
     for (const text of ["/news", "/news/details?q=1#top"]) {
       scene.apply("island", JSON.stringify([{kind: 1, path: "0", attrName: "href", text}]));
       assert.equal(scene.root.kids[0].getAttribute("href"), "/news" + text);
+    }
+  });
+
+  test(`empty SSR text marker before element sibling preserves indices across SetAttr, RemoveAttr, and SetText (${label})`, () => {
+    const buildCrest = (root: any, doc: any, stats: any) => {
+      const wrap = doc.createElement("div");
+      const outer = doc.createElement("div");
+      const spacer = doc.createElement("span");
+      const crest = doc.createElement("span");
+      crest.setAttribute("class", "crest");
+      const rank = doc.createElement("b");
+      rank.setAttribute("class", "rank");
+      const marker = new FakeComment("gosx-empty-text", stats);
+      const svg = doc.createElement("svg");
+      svg.setAttribute("data-mark", "false");
+      svg.setAttribute("hidden", "");
+      const pathEl = doc.createElement("path");
+      svg.appendChild(pathEl);
+      // Ordinary comments remain ignored while the SSR empty-text marker holds index 1.
+      crest.appendChild(new FakeComment("ignored", stats));
+      crest.appendChild(rank);
+      crest.appendChild(marker);
+      crest.appendChild(svg);
+      outer.appendChild(spacer);
+      outer.appendChild(crest);
+      root.appendChild(wrap);
+      root.appendChild(outer);
+    };
+
+    const scene: any = buildScene(buildCrest, source);
+    const ops: any[] = [
+      // SetAttr and RemoveAttr on 1/1/2 hit <svg> even before SetText materializes 1/1/1.
+      { kind: 1, path: "1/1/2", attrName: "data-mark", text: "true" },
+      { kind: 2, path: "1/1/2", attrName: "hidden" },
+      { kind: 1, path: "1/1/2/0", attrName: "d", text: "M0 0 L10 10" },
+      // SetText on 1/1/1 replaces <!--gosx-empty-text--> with a real Text node without disturbing <svg>.
+      { kind: 0, path: "1/1/1", text: "BHU" },
+      // Subsequent patches on both 1/1/1 and 1/1/2 in the same batch remain aligned.
+      { kind: 1, path: "1/1/2", attrName: "data-ready", text: "yes" },
+      { kind: 0, path: "1/1/1", text: "OSC" },
+    ];
+    scene.apply("island", JSON.stringify(ops));
+    assert.deepEqual(scene.warnings, [], "no unresolved path warnings");
+
+    const crest = scene.root.kids[1].kids[1];
+    // kids: [<!--ignored-->, <b>, Text("OSC"), <svg>]
+    assert.equal(crest.kids[2].nodeType, TEXT_NODE);
+    assert.equal(crest.kids[2].data, "OSC");
+    const svg = crest.kids[3];
+    assert.equal(svg.tagName, "SVG");
+    assert.equal(svg.getAttribute("data-mark"), "true");
+    assert.equal(svg.getAttribute("hidden"), null);
+    assert.equal(svg.getAttribute("data-ready"), "yes");
+    assert.equal(svg.kids[0].getAttribute("d"), "M0 0 L10 10");
+
+    if (label === "authority") {
+      // Also verify cache equivalence against the uncached reference oracle.
+      assertMatchesOracles("empty-text marker before element sibling", buildCrest, ops);
     }
   });
 }

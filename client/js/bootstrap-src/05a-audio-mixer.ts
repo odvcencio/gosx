@@ -41,6 +41,8 @@
         node: null,
         filter: null,
         filterNode: null,
+        limiter: null,
+        limiterNode: null,
         reverbSend: 0,
         reverbSendNode: null,
       };
@@ -124,6 +126,7 @@
     if (!context || !bus.node || !target) return;
     bus.node.disconnect();
     if (bus.filterNode) bus.filterNode.disconnect();
+    if (bus.limiterNode) bus.limiterNode.disconnect();
     let out = bus.node;
     const f = bus.filter;
     if (f && typeof context.createBiquadFilter === "function") {
@@ -132,10 +135,23 @@
       if (fn.frequency) fn.frequency.value = gosxNumber(f.frequency, 1000);
       if (fn.Q && f.Q !== undefined) fn.Q.value = gosxNumber(f.Q, 1);
       if (fn.gain && f.gain !== undefined) fn.gain.value = gosxNumber(f.gain, 0);
-      bus.node.connect(fn);
+      out.connect(fn);
       out = fn;
     } else {
       bus.filterNode = null;
+    }
+    const lim = bus.limiter;
+    if (lim && typeof context.createDynamicsCompressor === "function") {
+      const ln = bus.limiterNode || (bus.limiterNode = context.createDynamicsCompressor());
+      if (ln.threshold) ln.threshold.value = gosxNumber(lim.threshold, -3);
+      if (ln.knee) ln.knee.value = gosxNumber(lim.knee, 6);
+      if (ln.ratio) ln.ratio.value = gosxNumber(lim.ratio, 12);
+      if (ln.attack) ln.attack.value = gosxNumber(lim.attack, 0.002);
+      if (ln.release) ln.release.value = gosxNumber(lim.release, 0.12);
+      out.connect(ln);
+      out = ln;
+    } else {
+      bus.limiterNode = null;
     }
     out.connect(target);
     const rs = bus.reverbSendNode;
@@ -220,6 +236,19 @@
     return true;
   }
 
+  function gosxMixerSetBusLimiter(id, options) {
+    const bus = gosxMixerBus(id, "master");
+    bus.limiter = !options ? null : {
+      threshold: Math.max(-100, Math.min(0, gosxNumber(options.threshold, -3))),
+      knee: Math.max(0, Math.min(40, gosxNumber(options.knee, 6))),
+      ratio: Math.max(1, Math.min(20, gosxNumber(options.ratio, 12))),
+      attack: Math.max(0, Math.min(1, gosxNumber(options.attack, 0.002))),
+      release: Math.max(0, Math.min(1, gosxNumber(options.release, 0.12))),
+    };
+    if (bus.node) gosxMixerWireBus(bus);
+    return true;
+  }
+
   function gosxMixerSetBusReverbSend(id, amount) {
     const bus = gosxMixerBus(id, "master");
     if (bus.id === "master") return (bus.reverbSend = 0);
@@ -250,7 +279,7 @@
         gosxMixerState.compressor = compressor;
       }
       tail.connect(context.destination);
-      if (bus.filter || bus.reverbSend > 0) {
+      if (bus.filter || bus.limiter || bus.reverbSend > 0) {
         gosxMixerWireBus(bus);
       }
       return;
@@ -258,7 +287,7 @@
     const parent = gosxMixerBus(bus.parent || "master");
     gosxMixerBuildNode(parent);
     if (parent.node) {
-      if (bus.filter || bus.reverbSend > 0) {
+      if (bus.filter || bus.limiter || bus.reverbSend > 0) {
         gosxMixerWireBus(bus);
       } else {
         bus.node.connect(parent.node);
@@ -471,6 +500,10 @@
     setBusFilter: gosxMixerSetBusFilter,
     clearBusFilter: function(id) {
       return gosxMixerSetBusFilter(id, null);
+    },
+    setBusLimiter: gosxMixerSetBusLimiter,
+    clearBusLimiter: function(id) {
+      return gosxMixerSetBusLimiter(id, null);
     },
     configureReverb: gosxMixerConfigureReverb,
     setBusReverbSend: gosxMixerSetBusReverbSend,

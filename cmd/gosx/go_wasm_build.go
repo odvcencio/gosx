@@ -110,6 +110,13 @@ func buildGoWASMAssetsWithOptions(projectDir, distDir string, entries map[string
 		if output, err := cmd.CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("build.goWASM %q: %w: %s", name, err, strings.TrimSpace(string(output)))
 		}
+		if production {
+			if optimized, optErr := optimizeWASMWithWasmOptDiagnostics(target, os.Stderr); optErr != nil {
+				fmt.Fprintf(os.Stderr, "warning: wasm-opt skipped for Go WASM %q: %v\n", name, optErr)
+			} else if optimized {
+				fmt.Printf("    Applied wasm-opt -Oz (go-wasm:%s)\n", name)
+			}
+		}
 		data, err := os.ReadFile(target)
 		if err != nil {
 			return nil, err

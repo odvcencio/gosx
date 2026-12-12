@@ -608,11 +608,24 @@ function sceneWebGLBindDirectVAO(gl: any, program: object | null, obj: any, attr
   if (!(Number.isFinite(attribs.uv1) && attribs.uv1 >= 0) && map.uvs1 && program && typeof gl.getAttribLocation === "function") {
     attribs.uv1 = gl.getAttribLocation(program, "a_uv1");
   }
+  const verts = obj.vertices, minVerts = Math.max(1, obj.vertexCount || 0);
   const attrs: SceneWebGLVAOAttributeSpec[] = [];
   for (const row of "positions:position:3 normals:normal:3 uvs:uv:2 uvs1:uv1:2 tangents:tangent:4 joints:joints:4 weights:weights:4".split(" ")) {
     const [k, ak, sz] = row.split(":"), rec = map[k], loc = attribs[ak];
-    if (rec?.buffer && Number.isFinite(loc) && loc >= 0) attrs.push({ location: loc, buffer: rec.buffer, size: +sz, byteLength: rec.byteLength });
+    if (!(Number.isFinite(loc) && loc >= 0)) continue;
+    if (rec?.buffer) {
+      attrs.push({ location: loc, buffer: rec.buffer, size: +sz, byteLength: rec.byteLength });
+      continue;
+    }
+    // Shadow-pass casters only populate positions (+ joints/weights when skinned).
+    // Refuse to cache/bind a partial VAO while color-pass attributes are still
+    // unuploaded so the slow path uploads normals/uvs/tangents once first.
+    if (k === "uvs1" || ((k === "joints" || k === "weights") && !obj.skin)) continue;
+    const src = verts[k];
+    if (src instanceof Float32Array && src.length >= minVerts * +sz) return false;
   }
+  const idx = verts.indices;
+  if (idx instanceof Uint32Array && idx.length >= 3 && idx.length % 3 === 0 && !map.indices?.buffer) return false;
   if (!attrs.length) return false;
   return Boolean(sceneWebGLAcquireVAO(gl, state.vaoCache, attrs, map.indices?.buffer || null, map.indices?.byteLength, false, program || state.activeProgram));
 }

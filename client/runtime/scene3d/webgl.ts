@@ -7000,7 +7000,7 @@
         bindUnit(record ? record.texture : (cube ? scenePBRPlaceholderCube(gl, textureCache).texture : selenaPlaceholderTexture), cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D);
         continue;
       }
-      var url = sceneSelenaTextureURL(material, tex, i), record = url ? scenePBRLoadTexture(gl, url, textureCache, null) : null, cube = tex.dimension === "cube";
+      var url = sceneSelenaTextureURL(material, tex, i), cube = tex.dimension === "cube", record = sceneWebGLLoadSelenaTexWithPrev(gl, textureCache, material, tex, i, url, cube);
       bindUnit(record?.texture || (cube ? scenePBRPlaceholderCube(gl, textureCache).texture : selenaPlaceholderTexture), cube ? gl.TEXTURE_CUBE_MAP : gl.TEXTURE_2D);
     }
   }
@@ -8010,7 +8010,7 @@
       uploadMaterial(uniforms, material);
       sceneWebGLSafeSyncMaterialUBO(gl, program, material, materialIndex, textureCache, uniforms._uboLobeMapMask);
     }
-
+    let lastMaterialUnitOwner: any = null;
     function uploadMaterial(uniforms: any, material: any) {
 
       const mat = material || {};
@@ -8018,13 +8018,14 @@
       if (uniforms.transmissionScene) transmissionResources.upload(uniforms, mat, scratchViewMatrix, scratchProjMatrix, selenaPlaceholderTexture);
       // Reuse consecutive material uploads while their texture bindings
       // remain valid. Materials are stable bundle objects; post passes
-      // advance the epoch whenever they replace the shared texture units.
-      if (uniforms._lastMaterial === material && uniforms._lastMaterialTexturesReady && uniforms._lastMaterialTextureEpoch === textureEpoch) {
+      // advance the epoch whenever they replace the shared texture units,
+      // and switching programs invalidates the unit owner.
+      if (lastMaterialUnitOwner === uniforms && uniforms._lastMaterial === material && uniforms._lastMaterialTexturesReady && uniforms._lastMaterialTextureEpoch === textureEpoch) {
         if (textureCache) textureCache._gosxLoadedMask = uniforms._uboLoadedMask;
         uploadCustomUniforms(gl, uniforms, mat.customUniforms);
         return;
       }
-      uniforms._lastMaterial = material;
+      lastMaterialUnitOwner = uniforms; uniforms._lastMaterial = material;
       uniforms._lastMaterialTexturesReady = true;
       uniforms._lastMaterialTextureEpoch = textureEpoch;
       if (!uniforms._hasMaterialUBO) scenePBRUploadLegacyMaterial(gl, uniforms, mat);
@@ -8051,17 +8052,16 @@
           ? descriptor.uri.trim()
           : mat[tm.prop];
         if (sceneWebGLBindDataTextureSlot(gl, mat, tm, descriptor, url, uniforms, selenaPlaceholderTexture, textureCache)) { if (ti < 8) loadedMask |= 1 << ti; continue; }
-        var record = url ? scenePBRLoadTexture(gl, url, textureCache, descriptor, tm.role, tm.colorSpace) : null;
-        var loaded = Boolean(record && record.texture && record.loaded);
-        if (record && !record.loaded && !record.failed) {
+        var rawRec = url ? scenePBRLoadTexture(gl, url, textureCache, descriptor, tm.role, tm.colorSpace) : null;
+        if (rawRec && !rawRec.loaded && !rawRec.failed) {
           uniforms._lastMaterialTexturesReady = false;
         }
+        var record = sceneWebGLRetainPrevPBRTex(gl, textureCache, mat, tm, url, rawRec), loaded = Boolean(record && record.texture && record.loaded);
         if (ti < 8 && loaded) loadedMask |= 1 << ti;
         if (!uniforms._hasMaterialUBO || ti >= 8) gl.uniform1i(uniforms[tm.has], loaded ? 1 : 0);
-        if (loaded) {
-          scenePBRBindTexture(gl, tm.unit, record.texture, record.target);
-          gl.uniform1i(uniforms[tm.sampler], tm.unit);
-        }
+        // Bind pending/placeholder textures on each slot's own unit so Selena
+        // surface shaders never sample aliased unit 0 before images finish loading.
+        scenePBRBindMaterialSlot(gl, uniforms, tm, record, selenaPlaceholderTexture);
       }
       uniforms._uboLoadedMask = loadedMask; if (textureCache) textureCache._gosxLoadedMask = loadedMask;
       const lobeReady = { ready: true };
@@ -10513,4 +10513,27 @@
       spatialRequested = spatialRequested || postEffects[postIndex].kind === "fxaa";
     }
     return { temporalRequested, spatialRequested };
+  }
+  function scenePBRBindMaterialSlot(gl: any, uniforms: any, tm: any, record: any, placeholder: any) {
+    const tex = (record && record.texture) || (uniforms[tm.sampler] ? placeholder : null);
+    if (!tex) return;
+    scenePBRBindTexture(gl, tm.unit, tex, record && record.texture ? record.target : gl.TEXTURE_2D);
+    gl.uniform1i(uniforms[tm.sampler], tm.unit);
+  }
+  function sceneWebGLLoadSelenaTexWithPrev(gl: any, textureCache: any, material: any, tex: any, index: number, url: string, cube: boolean): any {
+    var record = url ? scenePBRLoadTexture(gl, url, textureCache, null) : null;
+    if (!record || record.loaded || record.failed || cube || !material || !material._previousMaterial) return record;
+    var prevUrl = sceneSelenaTextureURL(material._previousMaterial, tex, index);
+    if (!prevUrl || prevUrl === url) return record;
+    var prevRec = scenePBRLoadTexture(gl, prevUrl, textureCache, null);
+    return prevRec && prevRec.texture && prevRec.loaded && !prevRec.failed ? prevRec : record;
+  }
+  function sceneWebGLRetainPrevPBRTex(gl: any, textureCache: any, mat: any, tm: any, url: any, record: any): any {
+    if (!record || record.loaded || record.failed || !mat || !mat._previousMaterial) return record;
+    var prevMat = mat._previousMaterial;
+    var prevDesc = prevMat.textureDescriptors && prevMat.textureDescriptors[tm.descriptor];
+    var prevUrl = prevDesc && typeof prevDesc.uri === "string" && prevDesc.uri.trim() ? prevDesc.uri.trim() : prevMat[tm.prop];
+    if (!prevUrl || typeof prevUrl !== "string" || prevUrl === url || prevUrl.indexOf("gosx:data:") === 0) return record;
+    var prevRec = scenePBRLoadTexture(gl, prevUrl, textureCache, prevDesc, tm.role, tm.colorSpace);
+    return prevRec && prevRec.texture && prevRec.loaded && !prevRec.failed ? prevRec : record;
   }

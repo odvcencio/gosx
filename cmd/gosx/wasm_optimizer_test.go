@@ -33,6 +33,32 @@ func TestOptionalWASMOptimizerMissingWarnsAndPreservesInput(t *testing.T) {
 	}
 }
 
+// The standard Go toolchain emits i64.extend32_s, including in game
+// WebAssembly builds. Exercise the actual validator when it is installed.
+func TestOptionalWASMOptimizerSignExtension(t *testing.T) {
+	var diagnostics bytes.Buffer
+	optimizer := newOptionalWASMOptimizer(&diagnostics)
+	if optimizer.tool == "" {
+		t.Skip("wasm-opt is not installed")
+	}
+	// (module (func (export "extend") (param i64) (result i64)
+	//   local.get 0 i64.extend32_s))
+	body := []byte{
+		0, 'a', 's', 'm', 1, 0, 0, 0,
+		1, 6, 1, 0x60, 1, 0x7e, 1, 0x7e,
+		3, 2, 1, 0,
+		7, 10, 1, 6, 'e', 'x', 't', 'e', 'n', 'd', 0, 0,
+		10, 7, 1, 5, 0, 0x20, 0, 0xc4, 0x0b,
+	}
+	path := filepath.Join(t.TempDir(), "extend.wasm")
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := optimizer.optimize(path); err != nil || !applied {
+		t.Fatalf("sign-extension WASM not optimized: %v %s", err, &diagnostics)
+	}
+}
+
 func TestOptionalWASMOptimizerSubprocess(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake wasm-opt command requires a POSIX shell")
@@ -46,15 +72,15 @@ func TestOptionalWASMOptimizerSubprocess(t *testing.T) {
 			bin := t.TempDir()
 			tool := filepath.Join(bin, "wasm-opt")
 			script := `#!/bin/sh
-if [ "$1 $2 $3 $4 $5" != "-Oz --enable-bulk-memory --enable-nontrapping-float-to-int --strip-debug --strip-producers" ] || [ "$7" != "-o" ]; then
+if [ "$1 $2 $3 $4 $5 $6" != "-Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --strip-debug --strip-producers" ] || [ "$8" != "-o" ]; then
   printf '%s\n' 'unexpected optimizer flags' >&2
   exit 91
 fi
 `
 			if fail {
-				script += "printf '%s' 'partial' > \"$8\"\nprintf '%s\\n' 'fixture optimizer failure' >&2\nexit 7\n"
+				script += "printf '%s' 'partial' > \"$9\"\nprintf '%s\\n' 'fixture optimizer failure' >&2\nexit 7\n"
 			} else {
-				script += "printf '\\000asm\\001\\000\\000\\000\\000\\012\\011optimized' > \"$8\"\n"
+				script += "printf '\\000asm\\001\\000\\000\\000\\000\\012\\011optimized' > \"$9\"\n"
 			}
 			if err := os.WriteFile(tool, []byte(script), 0755); err != nil {
 				t.Fatal(err)

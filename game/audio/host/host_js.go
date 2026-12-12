@@ -219,6 +219,11 @@ func (n *compressorNodeJS) Configure(threshold, ratio, attack, release float64) 
 	n.value.Get("attack").Set("value", attack)
 	n.value.Get("release").Set("value", release)
 }
+func (n *compressorNodeJS) SetKnee(db float64) {
+	if knee := n.value.Get("knee"); knee.Truthy() {
+		knee.Set("value", db)
+	}
+}
 
 type sourceNodeJS struct {
 	value    js.Value

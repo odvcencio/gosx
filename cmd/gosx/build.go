@@ -935,6 +935,7 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 			OutputDir:    filepath.Join(distDir, "static"),
 			BinaryPath:   serverBinaryPath,
 			BundlePolicy: cfg.Build.Bundle,
+			PublicAssets: manifest.PublicAssets,
 			StageAssets: func(outputDir string, exportManifest exportManifest) error {
 				return stageStaticBuildAssets(distDir, &manifest, outputDir, exportManifest)
 			},
@@ -1290,7 +1291,9 @@ func (optimizer *optionalWASMOptimizer) optimize(path string) (bool, error) {
 	if err := os.Remove(optTmp); err != nil && !os.IsNotExist(err) {
 		return false, fmt.Errorf("clear owned optimizer output: %w", err)
 	}
-	optCmd := exec.Command(optimizer.tool, "-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--strip-debug", "--strip-producers", path, "-o", optTmp)
+	// Go emits sign-extension opcodes such as i64.extend32_s. Binaryen
+	// 108 otherwise rejects valid input and leaves the Go module uncompressed.
+	optCmd := exec.Command(optimizer.tool, "-Oz", "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext", "--strip-debug", "--strip-producers", path, "-o", optTmp)
 	output, err := optCmd.CombinedOutput()
 	if err != nil {
 		message := fmt.Sprintf("warning: optional wasm-opt optimization skipped for %s: %s failed: %v; keeping compiled WASM. Check this optimizer's version against your CI toolchain.\n", filepath.Base(path), optimizer.tool, err)

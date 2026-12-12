@@ -604,6 +604,7 @@ interface GoSXHostManifest {
   computeIslands?: unknown[];
 }
 declare let pendingManifest: GoSXHostManifest | null;
+declare function loadManifestAsync(targetDoc?: Document | null): Promise<GoSXHostManifest | null>;
 declare function inflateManifestShaderLibs(manifest: GoSXHostManifest, options?: { publish?: boolean }): void;
 declare function runtimeSceneNavigationTryReuse(record: GoSXHostEngineRecord, previousProps: unknown, nextProps: unknown): Promise<boolean>;
 declare function fetchProgram(ref: string, format?: string): Promise<Uint8Array | string | null>;

@@ -16,6 +16,7 @@ type StubHost struct {
 	Delays      []*StubDelay
 	Panners     []*StubPanner
 	Gains       []*StubGain
+	Compressors []*StubCompressor
 	ListenerPos [3]float64
 	ListenerFwd [3]float64
 	ListenerUp  [3]float64
@@ -46,7 +47,9 @@ func (h *StubHost) CreateGain() GainNode {
 }
 
 func (h *StubHost) CreateCompressor() CompressorNode {
-	return &StubCompressor{StubNode: &StubNode{Name: "compressor"}}
+	c := &StubCompressor{StubNode: &StubNode{Name: "compressor"}}
+	h.Compressors = append(h.Compressors, c)
+	return c
 }
 
 func (h *StubHost) CreateSource(buffer Buffer) SourceNode {
@@ -100,11 +103,15 @@ func (g *StubGain) SetGain(v float64) { g.Gain = v }
 
 type StubCompressor struct {
 	*StubNode
-	Threshold, Ratio, Attack, Release float64
+	Threshold, Knee, Ratio, Attack, Release float64
 }
 
 func (c *StubCompressor) Configure(threshold, ratio, attack, release float64) {
 	c.Threshold, c.Ratio, c.Attack, c.Release = threshold, ratio, attack, release
+}
+
+func (c *StubCompressor) SetKnee(db float64) {
+	c.Knee = db
 }
 
 type StubSource struct {

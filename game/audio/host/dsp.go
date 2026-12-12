@@ -47,6 +47,67 @@ type ReverbConfig struct {
 	Wet      float64 // Aux return level in [0, 1].
 }
 
+// LimiterConfig configures a WebAudio DynamicsCompressorNode acting as a bus
+// or master peak limiter.
+type LimiterConfig struct {
+	Threshold float64 // Compression threshold in dB, in [-100, 0] (default -3).
+	Knee      float64 // Soft knee width in dB, in [0, 40] (default 6).
+	Ratio     float64 // Compression ratio, in [1, 20] (default 12).
+	Attack    float64 // Attack time in seconds, in [0, 1] (default 0.002).
+	Release   float64 // Release time in seconds, in [0, 1] (default 0.12).
+}
+
+// DefaultLimiterConfig returns broadcast-safe peak-limiter defaults that stop
+// stacked impacts, whistles, announcements, and crowd roars from clipping
+// without audibly pumping normal mix headroom.
+func DefaultLimiterConfig() LimiterConfig {
+	return LimiterConfig{
+		Threshold: -3,
+		Knee:      6,
+		Ratio:     12,
+		Attack:    0.002,
+		Release:   0.12,
+	}
+}
+
+// ValidateLimiterConfig checks that cfg falls within WebAudio's
+// DynamicsCompressorNode bounds.
+func ValidateLimiterConfig(cfg LimiterConfig) error {
+	for _, v := range []float64{cfg.Threshold, cfg.Knee, cfg.Ratio, cfg.Attack, cfg.Release} {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return errors.New("audio: invalid limiter parameter")
+		}
+	}
+	if cfg.Threshold < -100 || cfg.Threshold > 0 {
+		return errors.New("audio: limiter threshold must be in [-100, 0] dB")
+	}
+	if cfg.Knee < 0 || cfg.Knee > 40 {
+		return errors.New("audio: limiter knee must be in [0, 40] dB")
+	}
+	if cfg.Ratio < 1 || cfg.Ratio > 20 {
+		return errors.New("audio: limiter ratio must be in [1, 20]")
+	}
+	if cfg.Attack < 0 || cfg.Attack > 1 {
+		return errors.New("audio: limiter attack must be in [0, 1] s")
+	}
+	if cfg.Release < 0 || cfg.Release > 1 {
+		return errors.New("audio: limiter release must be in [0, 1] s")
+	}
+	return nil
+}
+
+// NormalizeLimiterConfig replaces an all-zero LimiterConfig with
+// DefaultLimiterConfig and validates all parameters.
+func NormalizeLimiterConfig(cfg LimiterConfig) (LimiterConfig, error) {
+	if cfg == (LimiterConfig{}) {
+		return DefaultLimiterConfig(), nil
+	}
+	if err := ValidateLimiterConfig(cfg); err != nil {
+		return LimiterConfig{}, err
+	}
+	return cfg, nil
+}
+
 // DSPHost is an optional Host capability for BiquadFilterNode, ConvolverNode,
 // and procedural AudioBuffer creation.
 type DSPHost interface {

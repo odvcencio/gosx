@@ -23,6 +23,13 @@ type CompressorNode interface {
 	Configure(threshold, ratio, attack, release float64)
 }
 
+// KneeCompressorNode is an optional CompressorNode capability for configuring
+// the WebAudio DynamicsCompressorNode knee width in dB.
+type KneeCompressorNode interface {
+	CompressorNode
+	SetKnee(db float64)
+}
+
 // SourceNode is one playback of one Buffer — a WebAudio
 // AudioBufferSourceNode. A SourceNode is single-use: once started and
 // stopped, or once it reaches its natural end, it cannot be restarted.
