@@ -37,3 +37,17 @@ test('geometry rejects cross origin, script URLs, credentials and oversized resp
  assert.equal(calls,0);
  await assert.rejects(api.resolveObjects([{verticesURL:'/too-big'}]),/budget/);
 });
+test('mount resolves vertex URLs on instanced meshes as it does on objects',async()=>{
+ const api=runtime(async()=>new Response(JSON.stringify(vertices)));
+ const life=fs.readFileSync(new URL('../runtime/scene3d/mount-lifecycle.ts', import.meta.url),'utf8');
+ const lifeCode=ts.transpileModule(life,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+ const ctx:any={window:{__gosx_scene3d_assets:api},Promise,Number,Math};
+ vm.runInNewContext(lifeCode,ctx);
+ const props:any={scene:{objects:[{id:'inline',vertices:{count:0}}],instancedMeshes:[{id:'vm-gun',verticesURL:'/gosx/geometry/gun.json',count:1}]}};
+ const out=await ctx.sceneResolveMountGeometry(props,null);
+ assert.equal(out.props.scene.instancedMeshes[0].vertices.count,3);
+ assert.equal(out.props.scene.instancedMeshes[0].id,'vm-gun');
+ assert.equal(out.props.scene.objects,props.scene.objects);
+ assert.equal(props.scene.instancedMeshes[0].vertices,undefined);
+ assert.equal(ctx.sceneResolveMountGeometry({scene:{instancedMeshes:[{vertices:{count:3}}]}},null),null);
+});

@@ -574,3 +574,18 @@ test("crowd agents with different planar-mirror participation never share a batc
   // A crowd that never said anything participates.
   assert.deepEqual(Array.from(batchRecords(build(api, makeCrowd(api, 3))), record => [record.planarReflection, record.instanceCount]), [[true, 3]]);
 });
+
+test("an InstancedGLB batch that casts shadows hands castShadow to every instance model", async () => {
+  const api = await makeSceneApiEnv();
+  const cast = api.normalizeSceneInstancedGLBMeshEntry({ id: "riders", src: "/p.glb", castShadow: true, instances: [{ id: "a" }, { id: "b" }] }, 0, null);
+  assert.equal(cast.castShadow, true);
+  const castModels = api.sceneInstancedGLBModelsFromBatches([cast]);
+  assert.equal(castModels.length, 2);
+  for (const model of castModels) assert.equal(model.castShadow, true, "each instance model asks to cast");
+
+  const plain = api.normalizeSceneInstancedGLBMeshEntry({ id: "walkers", src: "/p.glb", instances: [{ id: "a" }] }, 0, null);
+  const plainModels = api.sceneInstancedGLBModelsFromBatches([plain]);
+  assert.notEqual(plainModels[0].castShadow, true, "a batch that does not ask stays off");
+  const off = api.normalizeSceneInstancedGLBMeshEntry({ id: "off", src: "/p.glb", castShadow: false, instances: [{ id: "a" }] }, 0, null);
+  assert.notEqual(api.sceneInstancedGLBModelsFromBatches([off])[0].castShadow, true);
+});

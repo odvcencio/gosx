@@ -153,7 +153,13 @@ func compileScene(p Props, composition *Composition) (CompiledScene, json.RawMes
 		composition.anchors = validation.anchors
 	}
 	ir = p.completeSceneIR(ir, composition)
-	wire, err := ir.marshalWire()
+	// Keep the checked IR available to callers while applying the same
+	// delivery policy as Props.MarshalJSON to the serialized scene.
+	delivery := ir
+	if p.GeometryAssets != nil {
+		delivery = p.GeometryAssets.externalize(ir)
+	}
+	wire, err := delivery.marshalWire()
 	if err != nil {
 		return CompiledScene{}, nil, fmt.Errorf("scene: serialization failed: %w", err)
 	}

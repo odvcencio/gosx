@@ -14,14 +14,13 @@ func Layout() Node {
 			<If cond={showDemoChrome}>
 				<nav id="demo-dock" class="demo-dock" aria-label="Demos">
 					<div class="demo-dock__header">
-						<p>Explore the demos</p>
 						<a
 							class="demo-dock__overview"
 							href="/demos"
 							data-gosx-native={demoNativeNavigation("")}
 							data-gosx-link="true"
 						>
-							All studies
+							All demos
 							<span aria-hidden="true">↗</span>
 						</a>
 					</div>

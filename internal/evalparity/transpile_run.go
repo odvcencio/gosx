@@ -77,7 +77,7 @@ func setupTranspileModule(t *testing.T) *transpileModule {
 	dir := t.TempDir()
 
 	root := gosxModuleRoot()
-	goMod := fmt.Sprintf("module example.test/gosx-evalparity-harness\n\ngo 1.26.4\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => %s\n", filepath.ToSlash(root))
+	goMod := fmt.Sprintf("module example.test/gosx-evalparity-harness\n\ngo 1.26\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => %s\n", filepath.ToSlash(root))
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatalf("write go.mod: %v", err)
 	}

@@ -166,6 +166,8 @@ func Page() Node {
 					name="water-object-material"
 					kind="custom"
 					shaderBackend="selena"
+					customVertex={data.waterObjectPassVertexGLES}
+					customFragment={data.waterObjectPassFragmentGLES}
 					customVertexWGSL={data.waterObjectPassSelenaWGSL}
 					customFragmentWGSL={data.waterObjectPassSelenaWGSL}
 					shaderLayout={data.waterObjectMaterialSelenaLayout}
@@ -175,6 +177,8 @@ func Page() Node {
 					name="water-duck-material"
 					kind="custom"
 					shaderBackend="selena"
+					customVertex={data.waterDuckPassVertexGLES}
+					customFragment={data.waterDuckPassFragmentGLES}
 					customVertexWGSL={data.waterDuckPassSelenaWGSL}
 					customFragmentWGSL={data.waterDuckPassSelenaWGSL}
 					shaderLayout={data.waterDuckMaterialSelenaLayout}

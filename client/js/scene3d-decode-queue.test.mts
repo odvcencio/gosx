@@ -706,8 +706,10 @@ test("meshopt decoded size must match the parent bufferView declaration in both 
   const fixture: any = fs.readFileSync(path.join(__dirname, "testdata", "meshopt", "cmp.glb"));
   const jsonLength: number = fixture.readUInt32LE(12);
   const json: any = JSON.parse(fixture.subarray(20, 20 + jsonLength).toString());
-  const binOffset: number = 20 + jsonLength + 8;
+  const binOffset: number = 20 + jsonLength;
+  assert.equal(fixture.readUInt32LE(binOffset + 4), 0x004e4942, "expected BIN after JSON");
   const binLength: number = fixture.readUInt32LE(binOffset);
+  assert.ok(binOffset + 8 + binLength <= fixture.byteLength);
   const bin: Uint8Array = new Uint8Array(fixture.buffer.slice(fixture.byteOffset + binOffset + 8, fixture.byteOffset + binOffset + 8 + binLength));
   const viewIndex: number = json.bufferViews.findIndex((view: any) => view.extensions?.EXT_meshopt_compression);
   assert.ok(viewIndex >= 0);

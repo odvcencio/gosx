@@ -39,7 +39,12 @@ func newRuntimeTestApp(t *testing.T) *App {
 	manifest := buildmanifest.Manifest{Runtime: buildmanifest.RuntimeAssets{Scripts: map[string]buildmanifest.HashedAsset{}}}
 	for _, asset := range assets {
 		file := asset.Name + "." + buildmanifest.ContentHash(asset.Source) + ".js"
-		for suffix, body := range map[string][]byte{"": asset.Source, ".gz": asset.Gzip, ".br": asset.Brotli} {
+		// Write the source first so sidecars are never older than the source.
+		for _, item := range []struct {
+			suffix string
+			body   []byte
+		}{{"", asset.Source}, {".gz", asset.Gzip}, {".br", asset.Brotli}} {
+			suffix, body := item.suffix, item.body
 			if len(body) != 0 {
 				if err := os.WriteFile(filepath.Join(dir, file+suffix), body, 0o644); err != nil {
 					t.Fatal(err)

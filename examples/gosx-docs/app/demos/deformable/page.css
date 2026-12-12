@@ -18,6 +18,7 @@
   gap: 1rem;
   margin-block-end: 1.25rem;
 }
+.deformable-head > a { flex-shrink: 0; }
 .deformable-head h1 {
   font-size: clamp(1.9rem, 4.5vw, 3.6rem);
   line-height: 1.05;
@@ -66,7 +67,8 @@
   margin-block-start: .9rem;
 }
 .deformable-viewport {
-  block-size: clamp(27rem, 68vh, 46rem);
+  aspect-ratio: 4 / 3;
+  max-block-size: min(66svh, 46rem);
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: .8rem;
@@ -84,13 +86,13 @@
   font-size: .82rem;
   margin-block: 1.2rem .6rem;
 }
-@media (max-width: 52rem) {
+@media (max-width: 52rem), (min-width: 901px) and (max-width: 72rem) {
   .deformable-workspace { grid-template-columns: minmax(0, 1fr); }
-  .deformable-viewport { block-size: clamp(21rem, 54vh, 33rem); }
+  .deformable-viewport { aspect-ratio: 6 / 5; max-block-size: 33rem; }
 }
 .deformable-workspace > div { min-inline-size: 0; }
 .deformable-controls .deformable-nav a { padding-inline: .6rem; font-size: .875rem; }
-@media (min-width: 52.01rem) {
+@media (min-width: 72.01rem) and (min-height: 40rem) {
   .deformable-workspace > div {
     position: sticky;
     inset-block-start: calc(var(--site-nav-offset) + 1rem);
@@ -159,10 +161,8 @@
   text-decoration: none;
   border-radius: .5rem;
 }
-@media (min-width: 52.01rem) and (min-height: 40rem) {
-  .deformable-workspace > div {
-    position: sticky;
-    top: 5rem;
-    align-self: start;
-  }
+@media (max-width: 32rem) {
+  .deformable-head h1 { font-size: var(--type-xl); }
+  .deformable-demo > .deformable-nav { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .deformable-demo > .deformable-nav a { justify-content: center; padding: .25rem; font-size: var(--type-sm); }
 }

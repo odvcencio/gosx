@@ -186,6 +186,9 @@ type InstancedGLBMeshIR struct {
 	// ParentNode names the scene node whose world matrix carries the batch;
 	// see InstancedGLBMesh.ParentNode.
 	ParentNode string `json:"parentNode,omitempty"`
+	// CastShadow asks the renderer to draw the batch into shadow passes; see
+	// InstancedGLBMesh.CastShadow.
+	CastShadow bool `json:"castShadow,omitempty"`
 	// Palette lists the distinct instance colours of the batch, in first-use
 	// order. MeshInstanceIR.Tint indexes it, 1-based.
 	Palette []string `json:"palette,omitempty"`
@@ -719,23 +722,26 @@ type PointsIR struct {
 // InstancedMeshIR is the typed compatibility record for one instanced mesh.
 type InstancedMeshIR struct {
 	// ParentNode names a retained group or scene node carrying this batch.
-	ParentNode              string                     `json:"parentNode,omitempty"`
-	Detail                  *Detail                    `json:"detail,omitempty"`
-	ID                      string                     `json:"id"`
-	Count                   int                        `json:"count"`
-	Kind                    string                     `json:"kind"`
-	Size                    float64                    `json:"size,omitempty"`
-	Width                   float64                    `json:"width,omitempty"`
-	Height                  float64                    `json:"height,omitempty"`
-	Depth                   float64                    `json:"depth,omitempty"`
-	Radius                  float64                    `json:"radius,omitempty"`
-	RadiusTop               float64                    `json:"radiusTop,omitempty"`
-	RadiusBottom            float64                    `json:"radiusBottom,omitempty"`
-	Tube                    float64                    `json:"tube,omitempty"`
-	Segments                int                        `json:"segments,omitempty"`
-	RadialSegments          int                        `json:"radialSegments,omitempty"`
-	TubularSegments         int                        `json:"tubularSegments,omitempty"`
-	Vertices                *MeshVertices              `json:"vertices,omitempty"`
+	ParentNode      string        `json:"parentNode,omitempty"`
+	Detail          *Detail       `json:"detail,omitempty"`
+	ID              string        `json:"id"`
+	Count           int           `json:"count"`
+	Kind            string        `json:"kind"`
+	Size            float64       `json:"size,omitempty"`
+	Width           float64       `json:"width,omitempty"`
+	Height          float64       `json:"height,omitempty"`
+	Depth           float64       `json:"depth,omitempty"`
+	Radius          float64       `json:"radius,omitempty"`
+	RadiusTop       float64       `json:"radiusTop,omitempty"`
+	RadiusBottom    float64       `json:"radiusBottom,omitempty"`
+	Tube            float64       `json:"tube,omitempty"`
+	Segments        int           `json:"segments,omitempty"`
+	RadialSegments  int           `json:"radialSegments,omitempty"`
+	TubularSegments int           `json:"tubularSegments,omitempty"`
+	Vertices        *MeshVertices `json:"vertices,omitempty"`
+	// VerticesURL references immutable MeshVertices JSON served by
+	// GeometryAssets, in place of Vertices (see Props.GeometryAssets).
+	VerticesURL             string                     `json:"verticesURL,omitempty"`
 	MaterialKind            string                     `json:"materialKind,omitempty"`
 	Color                   string                     `json:"color,omitempty"`
 	Texture                 string                     `json:"texture,omitempty"`
@@ -2301,17 +2307,17 @@ func legacyMeshVertices(v *MeshVertices) map[string]any {
 		return nil
 	}
 	vert := map[string]any{
-		"positions": append([]float64(nil), v.Positions...),
+		"positions": vertexStream(append([]float64(nil), v.Positions...)),
 		"count":     v.Count,
 	}
 	if len(v.Normals) > 0 {
-		vert["normals"] = append([]float64(nil), v.Normals...)
+		vert["normals"] = vertexStream(append([]float64(nil), v.Normals...))
 	}
 	if len(v.UVs) > 0 {
-		vert["uvs"] = append([]float64(nil), v.UVs...)
+		vert["uvs"] = vertexStream(append([]float64(nil), v.UVs...))
 	}
 	if len(v.Tangents) > 0 {
-		vert["tangents"] = append([]float64(nil), v.Tangents...)
+		vert["tangents"] = vertexStream(append([]float64(nil), v.Tangents...))
 	}
 	// Indexed BufferGeometry keeps UNIQUE vertices in the streams above, so
 	// the index list must travel with them. Dropping it made the browser

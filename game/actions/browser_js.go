@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall/js"
+
+	"m31labs.dev/gosx/internal/browserdom"
 )
 
 // BrowserConfig tunes Attach.
@@ -228,11 +230,11 @@ func clicksAgain(ev js.Value) bool {
 }
 
 // RequestPointerLock asks the browser to lock the pointer to el, which must
-// happen inside a user gesture such as a click.
+// happen inside a user gesture such as a click. A refused request leaves the
+// pointer free and raises nothing. A game that holds a browser.Element calls
+// its RequestPointerLock method instead, and needs no js.Value.
 func RequestPointerLock(el js.Value) {
-	if el.Truthy() && el.Get("requestPointerLock").Type() == js.TypeFunction {
-		el.Call("requestPointerLock")
-	}
+	browserdom.FromJS(el).RequestPointerLock()
 }
 
 // ExitPointerLock releases the pointer.

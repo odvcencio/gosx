@@ -801,6 +801,51 @@ placement-only model). `frame-aim.golden.hex` pins a frame with a palm aim,
 and `ik_end_aim.golden.json` holds the inputs and outputs of `AimEnd` that the
 browser step must reproduce.
 
+### Clip playback endpoints, fades and pauses
+
+The Go mixer (`motion.Mixer`), the WASM mixer and the browser mixer all play a
+clip the same way, so a model poses identically on WebGPU and WebGL2:
+
+- A non-looping clip that reaches its end — exactly, or by overshooting in one
+  update — poses its final key on that completing update, then leaves the
+  active set. The next update emits nothing for it.
+- A looping clip wraps at its duration; landing exactly on the duration
+  starts the next loop at time zero.
+- Stopping a clip mid-fade-in fades it out from the weight it has actually
+  reached, not from its target weight, so its influence only decreases.
+- Playing a clip again after it completed (or after an immediate stop) starts
+  it fresh from time zero.
+- Replaying a clip on a model — the same `animation` with a new
+  `animationSeq` — always restarts it from time zero, even when the model
+  sets a long `animationFadeOutMS`. Rapidly switching A→B→A likewise restarts
+  A fresh instead of leaving it to finish fading out, on both the browser
+  and WASM playback paths (so WebGPU and WebGL2 agree).
+- Re-tuning a playing clip (a speed or weight change) preserves the fade it
+  is already part-way through: a clip still fading in keeps its current
+  fraction of the new weight rather than jumping to full weight, and setting
+  the weight to zero while a clip is fading out silences it at once. In the
+  Go mixer, `Play` on a clip that is fading out retunes that fade-out; to
+  restart the clip, `Stop` it with `FadeOut: 0` first, then `Play` it.
+- A pose callback runs only after finished clips have left the active set,
+  so replaying a clip from inside the callback starts a fresh playback that
+  survives the update.
+
+With `mixer.Play`, a zero `Speed` or `Weight` in `motion.PlayOptions` still
+defaults to 1. To set either value to zero explicitly, use
+`mixer.PlayWithOptions`. In `motion.PlaybackOptions`, both fields are
+`*float64` pointers. Each nil pointer defaults to 1.
+
+```go
+mixer.PlayWithOptions("idle", motion.PlaybackOptions{Speed: new(float64)})
+```
+
+This freezes clip time while fades continue. Use `Weight: new(float64)`
+instead to keep the clip playing without contributing to the pose.
+
+On a model, the equivalent explicit zeros are `AnimationSpeed` and
+`AnimationWeight` pointers to 0: the speed-0 model holds its first pose while
+the clip stays playing, and the weight-0 model contributes no pose.
+
 ### Limits
 
 - **Root motion stays in the renderer.** By default the hips' horizontal clip

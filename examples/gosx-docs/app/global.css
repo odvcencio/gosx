@@ -12,7 +12,7 @@
   src: url('/fonts/SpaceGrotesk-Bold.woff2') format('woff2');
   font-weight: 700;
   font-style: normal;
-  font-display: optional;
+  font-display: swap;
 }
 
 @font-face {
@@ -31,7 +31,7 @@
   src: url('/fonts/Inter-400.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
-  font-display: optional;
+  font-display: swap;
 }
 
 @font-face {
@@ -39,7 +39,7 @@
   src: url('/fonts/Inter-500.woff2') format('woff2');
   font-weight: 500;
   font-style: normal;
-  font-display: optional;
+  font-display: swap;
 }
 
 @font-face {
@@ -47,7 +47,7 @@
   src: url('/fonts/Inter-600.woff2') format('woff2');
   font-weight: 600;
   font-style: normal;
-  font-display: optional;
+  font-display: swap;
 }
 
 @font-face {
@@ -88,7 +88,7 @@
   src: url('/fonts/JetBrainsMono-Regular.woff2') format('woff2');
   font-weight: 400;
   font-style: normal;
-  font-display: optional;
+  font-display: swap;
 }
 
 @font-face {
@@ -110,25 +110,25 @@
   color-scheme: dark;
 
   /* Color */
-  --color-canvas: #070809;
-  --color-surface: #101214;
-  --color-surface-raised: #181b1e;
-  --color-text: #f7f7f4;
-  --color-text-secondary: #c7c7c2;
-  --color-text-muted: #a5a6a3;
-  --color-accent: #d4af37;
-  --color-accent-deep: #c9a227;
-  --color-accent-soft: rgba(212, 175, 55, 0.12);
-  --color-accent-line: rgba(212, 175, 55, 0.42);
+  --color-canvas: #090e16;
+  --color-surface: #101925;
+  --color-surface-raised: #182535;
+  --color-text: #f4f7fb;
+  --color-text-secondary: #c6d1df;
+  --color-text-muted: #9cacbf;
+  --color-accent: #ffcb68;
+  --color-accent-deep: #f2ae42;
+  --color-accent-soft: rgba(255, 203, 104, 0.12);
+  --color-accent-line: rgba(255, 203, 104, 0.42);
   --color-border: rgba(255, 255, 255, 0.1);
   --color-border-strong: rgba(255, 255, 255, 0.18);
   --color-backdrop: rgba(0, 0, 0, 0.72);
   --color-stage: #090b0d;
-  --color-stage-text: #f7f7f4;
-  --color-stage-muted: #c7c7c2;
-  --color-stage-accent: #d4af37;
-  --chrome-dark: #c0c0c0;
-  --chrome-light: #e8e8e8;
+  --color-stage-text: #f4f7fb;
+  --color-stage-muted: #c6d1df;
+  --color-stage-accent: #ffcb68;
+  --chrome-dark: #b6cee0;
+  --chrome-light: #f8fbff;
 
   /* Typography */
   --font-display: 'Space Grotesk', 'Space Grotesk Fallback', sans-serif;
@@ -208,16 +208,16 @@
   --text-small: var(--type-sm);
 
   /* Existing syntax palette is part of the shared code surface. */
-  --code-bg: rgba(10, 10, 10, 0.95);
-  --code-border: rgba(255, 255, 255, 0.08);
+  --code-bg: #080e17;
+  --code-border: #283748;
   --code-text: rgba(255, 255, 255, 0.85);
   --code-keyword: #ffb36b;
-  --code-string: #b8e986;
+  --code-string: #91e4bb;
   --code-number: #8ddae8;
   --code-type: #ffd88f;
   --code-comment: #9ca6af;
-  --code-function: #d4af37;
-  --code-property: #e8e8e8;
+  --code-function: #83cefa;
+  --code-property: #f8fbff;
   --code-operator: rgba(255, 255, 255, 0.7);
   --code-punctuation: rgba(255, 255, 255, 0.65);
 
@@ -232,23 +232,23 @@
   --demo-site-nav-offset: var(--site-nav-offset);
 
   /* Additive v0.61.0 Dark Elegance surface, glass, capability, and showcase type tokens */
-  --color-surface-elevated: #14171b;
-  --color-surface-glass: rgba(16, 18, 20, 0.8);
-  --color-surface-glass-strong: rgba(12, 14, 17, 0.92);
-  --color-accent-bright: #e6c656;
-  --color-accent-wash: rgba(212, 175, 55, 0.06);
-  --color-accent-glow-soft: rgba(212, 175, 55, 0.16);
+  --color-surface-elevated: #13202e;
+  --color-surface-glass: rgba(16, 25, 37, 0.8);
+  --color-surface-glass-strong: rgba(11, 18, 28, 0.92);
+  --color-accent-bright: #ffde96;
+  --color-accent-wash: rgba(255, 203, 104, 0.06);
+  --color-accent-glow-soft: rgba(255, 203, 104, 0.16);
   --color-border-subtle: rgba(255, 255, 255, 0.07);
   --color-webgpu-bg: rgba(95, 180, 255, 0.11);
   --color-webgpu-border: rgba(95, 180, 255, 0.32);
   --color-webgpu-text: #a8d8ff;
   --color-webgl-bg: rgba(255, 255, 255, 0.045);
   --color-webgl-border: rgba(255, 255, 255, 0.15);
-  --elevation-featured: 0 1.75rem 4.5rem rgba(0, 0, 0, 0.64), 0 0 0 1px rgba(212, 175, 55, 0.2), 0 0 3.5rem rgba(212, 175, 55, 0.08);
+  --elevation-featured: 0 1.75rem 4.5rem rgba(0, 0, 0, 0.64), 0 0 0 1px rgba(255, 203, 104, 0.2), 0 0 3.5rem rgba(255, 203, 104, 0.08);
   --elevation-dock-active: 0 0.5rem 1.25rem rgba(0, 0, 0, 0.36);
-  --gradient-featured-sheen: linear-gradient(135deg, rgba(212, 175, 55, 0.16) 0%, rgba(255, 255, 255, 0.04) 45%, rgba(95, 180, 255, 0.08) 100%);
+  --gradient-featured-sheen: linear-gradient(135deg, rgba(255, 203, 104, 0.16) 0%, rgba(255, 255, 255, 0.04) 45%, rgba(95, 180, 255, 0.08) 100%);
   --gradient-poster-vignette: linear-gradient(180deg, rgba(7, 8, 9, 0) 52%, rgba(7, 8, 9, 0.74) 100%);
-  --gradient-poster-sheen: linear-gradient(115deg, transparent 25%, rgba(255, 255, 255, 0.09) 48%, rgba(212, 175, 55, 0.12) 54%, transparent 72%);
+  --gradient-poster-sheen: linear-gradient(115deg, transparent 25%, rgba(255, 255, 255, 0.09) 48%, rgba(255, 203, 104, 0.12) 54%, transparent 72%);
   --type-display-hero: clamp(2.6rem, 5.2vw, 4.2rem);
   --type-display-section: clamp(1.7rem, 3vw, 2.4rem);
   --type-card-title: clamp(1.28rem, 1.7vw, 1.65rem);
@@ -390,8 +390,9 @@ video {
   display: inline-flex;
   align-items: center;
   gap: 0.5em;
-  padding: 0.7em 1.6em;
-  border-radius: 999px;
+  min-height: 2.875rem;
+  padding: .72em 1.4em;
+  border-radius: var(--radius-sm);
   font-family: var(--font-body);
   font-weight: 600;
   font-size: var(--text-small);
@@ -413,8 +414,7 @@ video {
 }
 
 .btn--gold:hover {
-  background: #e6c352;
-  box-shadow: 0 0 32px var(--accent-glow);
+  background: var(--color-accent-bright);
 }
 
 .btn--ghost {
@@ -450,7 +450,7 @@ video {
   justify-content: space-between;
   padding: 0.5rem var(--space-sm);
   border-bottom: 1px solid var(--code-border);
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--color-surface);
 }
 
 .code-sample__label {
@@ -463,18 +463,20 @@ video {
 
 .code-sample__body {
   display: flex;
+  scrollbar-color: var(--border-hover) transparent;
+  overscroll-behavior-x: contain;
   overflow-x: auto;
 }
 
 .code-sample__body:focus-visible {
   outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
 .code-sample__gutter {
   padding: var(--space-sm) 0.75rem;
   text-align: right;
-  color: rgba(255, 255, 255, 0.28);
+  color: var(--text-muted);
   user-select: none;
   -webkit-user-select: none;
   min-width: 3ch;
@@ -540,7 +542,7 @@ pre code {
 
 .stat-card:hover {
   border-color: var(--accent-line);
-  box-shadow: 0 0 40px rgba(212, 175, 55, 0.08);
+  box-shadow: 0 0 40px rgba(255, 203, 104, 0.08);
 }
 
 .stat-card__value {
@@ -618,19 +620,19 @@ pre code {
    Link & card hover micro-interactions
    ------------------------------------------------------------ */
 
-/* Link underline draw */
-.prose a, .nav-link, .showcase__link {
+/* Links in running text can wrap across lines. */
+.nav-link, .showcase__link {
   position: relative;
   text-decoration: none;
 }
-.prose a::after, .showcase__link::after {
+.showcase__link::after {
   content: '';
   position: absolute; bottom: -1px; left: 0;
   width: 0; height: 1px;
   background: var(--accent);
   transition: width 300ms var(--ease-out-expo);
 }
-.prose a:hover::after, .showcase__link:hover::after {
+.showcase__link:hover::after {
   width: 100%;
 }
 
@@ -645,7 +647,7 @@ button:active, .btn:active, [type="submit"]:active {
 }
 
 /* All hover effects also on focus-visible */
-.prose a:focus-visible::after, .showcase__link:focus-visible::after { width: 100%; }
+.showcase__link:focus-visible::after { width: 100%; }
 
 /* ------------------------------------------------------------
    Reduced motion
