@@ -286,6 +286,7 @@ function loadWave2AndPostfxSandbox(extraGlobals = {}) {
     "gpu-bvh-wgpu.ts",
     "gi-wgpu.ts",
     "pathtracer-wgpu.ts",
+    "temporal-camera.ts",
     "taau-wgpu.ts",
     "hair-sss-wgpu.ts",
   ];
@@ -375,6 +376,7 @@ test("Strict + noImplicitAny TypeScript compilation & naga WGSL validation acros
     path.join(scene3dDir, "gpu-bvh-wgpu.ts"),
     path.join(scene3dDir, "gi-wgpu.ts"),
     path.join(scene3dDir, "pathtracer-wgpu.ts"),
+    path.join(scene3dDir, "temporal-camera.ts"),
     path.join(scene3dDir, "taau-wgpu.ts"),
     path.join(scene3dDir, "hair-sss-wgpu.ts"),
   ];

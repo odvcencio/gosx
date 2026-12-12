@@ -146,6 +146,57 @@ PostFX: scene.PostFX{Effects: []scene.PostEffect{
 | WebGPU | Resolves the linear HDR image before the post chain. Static surfaces reproject through depth; moving retained meshes and skinned meshes draw motion vectors. Blended particles and pixels near an ocean or pool surface keep less history, because they move without depth. |
 | WebGL2 | Resolves inside the post chain. Static surfaces reproject through depth; moving retained meshes and skinned meshes draw motion vectors (skinned ones need 528 vertex uniform vectors, which most desktop GPUs have). Pixels near an ocean or pool surface keep less history. It has no particle mask and turns itself off over composited water. |
 
+Temporal history is owned by the anti-aliasing pass. Later effects such as
+bloom, colour grading and tone mapping read the resolved image but write to
+their own alternating intermediate targets; they never write into the
+history texture itself. WebGL2 accumulates effects placed before `taa`.
+WebGPU resolves temporal AA before the post chain regardless of where
+`taa` appears in the list. Place bloom, colour grading and tone mapping
+after `taa` for consistent results across backends.
+
+Temporal upsampling only switches on when the post pipeline actually runs
+below canvas resolution, which the `MaxPixels` cap decides, and every
+effect in the chain must be upsampling-eligible. A standalone sharpening
+pass is not eligible, so adding `scene.Sharpen` to this chain turns
+temporal upsampling off (the scene still renders at the capped resolution
+and `taa` behaves as plain temporal anti-aliasing). The compute TAAU path
+is different: its own RCAS sharpening is built in and writes a separate
+output texture, so it needs no `Sharpen` effect — leave that effect out of
+a TAAU chain.
+
+```go
+PostFX: scene.PostFX{
+    MaxPixels: scene.PostFXMaxPixels720p, // below this cap nothing upscales; above it, TAA reconstructs to canvas size
+    Effects: []scene.PostEffect{
+        scene.TAA{Upscale: true, HistoryWeight: 0.9},
+        scene.Bloom{Strength: 0.5},
+        scene.ColorGrade{Exposure: 1.05},
+        scene.Tonemap{Mode: scene.TonemapACES},
+    },
+},
+```
+
+History resets when the camera cuts (a jump of more than 2 world units or a
+turn of more than 60 degrees in one frame), when the field of view changes,
+when the render size changes, or after a gap of more than 250 ms. Slow
+movement and small turns keep accumulating. What counts as a chain change
+depends on the backend: WebGPU's `taa` fingerprints the whole effect
+chain, WebGL2 fingerprints the effects up to and including `taa`, and the
+compute TAAU path has no post-chain fingerprint at all — changing bloom or
+grading after it does not reset its history, because it never reads post
+output. The frame statistics report the reset count and the reason for
+the most recent reset (`taaResets` and `taaResetReason` in both renderers'
+diagnostics), for example `projection-change` after a sudden field-of-view
+change and `camera-cut` after a teleport. Without WebGPU's render graph,
+WebGL2 enforces the same ownership by excluding the history targets from
+its ordinary post targets.
+
+For imported WebGPU targets, the graph checks declared usage flags and
+any flags exposed by the bound texture. Omitted flags are unknown. When a
+graph protects read-only history, supply the parent textures for the
+history and output views so the graph can reject two views of the same
+texture. The renderer reports validation errors before drawing the chain.
+
 WebGPU uses a five-sample Catmull–Rom filter for reprojected history. It
 preserves more fine detail through repeated sub-pixel shifts. The resolve
 bounds history with the current frame's neighborhood to limit ringing.

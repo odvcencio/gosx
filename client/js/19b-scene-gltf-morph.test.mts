@@ -577,42 +577,18 @@ test("non-uniform node scale transforms primitive-local baked morph data", () =>
 
 // --- malformed accessors and length bounds ------------------------------------
 
-test("malformed target accessors and short delta lengths stay safe", () => {
-  // Target 0's channels are malformed (skipped below); target 1 carries the
-  // short POSITION accessor that must degrade safely.
+test("morph preflight rejects missing and short vertex streams before folding", () => {
   const { context } = createLoaderContext();
   loadFixture(context, { mesh: [0, 1], node: null });
-  const result = plain(call(context, `
-    // Target 0 names an accessor that does not exist: its channels are
-    // skipped instead of poisoning the streams. Target 1's POSITION points
-    // at a deliberately short two-vertex accessor; its NORMAL stays valid.
-    morphDoc.meshes[0].primitives[0].targets[0] = { POSITION: 99, NORMAL: 99, TANGENT: 99 };
-    morphDoc.accessors.push({
-      bufferView: 0, byteOffset: 144, componentType: 5126, count: 2, type: "VEC3",
-    });
-    morphDoc.meshes[0].primitives[0].targets[1].POSITION = 10;
-    var scene = gltfExtractScene(morphDoc, buffer);
-    var positions = Array.from(scene.objects[0].vertices.positions);
-    var normals = Array.from(scene.objects[0].vertices.normals);
-    ({
-      indices: scene.objects[0].vertices.indices ? Array.from(scene.objects[0].vertices.indices) : null,
-      positions: positions,
-      allFinite: positions.every(function(v) { return isFinite(v); })
-        && normals.every(function(v) { return isFinite(v); }),
-    });
-  `));
-  const round6 = (arr) => arr.map((v) => Math.round(v * 1e6) / 1e6);
-
-  // Accessor 10 holds two vertices over TARGET0_POSITIONS bytes: v0=(0.5,0,0),
-  // v1=(0,0.5,0). With indices [1,2,0]: corner 0 reads d=1 (+0,0.5,0),
-  // corner 1 reads d=2 which is past the short accessor and is LEFT UNTOUCHED,
-  // corner 2 reads d=0 (+0.5,0,0).
-  assert.equal(result.allFinite, true);
-  assert.deepEqual(round6(cornerStream(result, "positions", 3)), [
-    1, 0.5, 0,
-    0, 1, 0,
-    0.5, 0, 0,
-  ]);
+  for (const id of [99, 10]) {
+    assert.throws(() => call(context, `
+      morphDoc.accessors[10] = {
+        bufferView: 0, byteOffset: 144, componentType: 5126, count: 2, type: "VEC3",
+      };
+      morphDoc.meshes[0].primitives[0].targets[0].POSITION = ${id};
+      gltfExtractScene(morphDoc, buffer);
+    `), new RegExp("targets\\[0\\].POSITION invalid morph accessor " + id));
+  }
 });
 
 // --- incomplete destination vertices ------------------------------------------

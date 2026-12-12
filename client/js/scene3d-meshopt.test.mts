@@ -106,6 +106,10 @@ test("the octahedral filter restores unit normals close to the source", () => {
 
 test("malformed input fails with a named error", () => {
   const api = meshopt();
+  assert.throws(() => api.validate("3", 4, "ATTRIBUTES"), /invalid count/);
+  assert.throws(() => api.validate(3, "4", "ATTRIBUTES"), /invalid byteStride/);
+  assert.throws(() => api.validate(3, 7, "ATTRIBUTES"), /multiple of 4/);
+  assert.throws(() => api.validate(4, 2, "TRIANGLES"), /multiple of 3/);
   assert.throws(() => api.decode(4, 12, new Uint8Array(40), "ATTRIBUTES", "NONE"), /bad vertex buffer header/);
   assert.throws(() => api.decode(3, 2, new Uint8Array(40), "TRIANGLES", "NONE"), /bad index buffer header/);
   assert.throws(() => api.decode(4, 6, new Uint8Array(40), "ATTRIBUTES", "NONE"), /multiple of 4/);
@@ -261,7 +265,8 @@ function fakeWorkerAPI(control: FakeWorkerControl = {}): FakeGltfWorkerAPI {
     Blob: FakeBlob,
     URL: { createObjectURL: () => "blob:worker", revokeObjectURL: () => {} },
   };
-  new Function("window", transpile("gltf-decode-worker.ts"))(window);
+  new Function("window", transpile("asset-meshopt.ts"))(window);
+  new Function("window", transpile("gltf-decode-worker.ts") + "\n" + gltfSource)(window);
   return (window as unknown as { __gosx_scene3d_gltf_worker: FakeGltfWorkerAPI }).__gosx_scene3d_gltf_worker;
 }
 
@@ -342,7 +347,8 @@ test("index sequences use predictor selection and shifted deltas for both versio
 test("disposing the glTF worker settles in-flight decodes and a later decode can start", async () => {
   const control = { hold: true, instances: [] };
   const worker = fakeWorkerAPI(control);
-  const json = Buffer.from(JSON.stringify({ asset: { version: "2.0" }, scenes: [{ nodes: [0] }], nodes: [{}] }));
+  const text = JSON.stringify({ asset: { version: "2.0" }, scenes: [{ nodes: [0] }], nodes: [{}] });
+  const json = Buffer.from(text.padEnd(Math.ceil(text.length / 4) * 4));
   const bin = new Uint8Array([1, 2, 3, 4]);
   const total = 12 + 8 + json.length + 8 + bin.length;
   const glb = new Uint8Array(total);
@@ -369,5 +375,39 @@ test("disposing the glTF worker settles in-flight decodes and a later decode can
   const second = await worker.decodeGLB(glb.buffer.slice(0), { keepInput: true });
   assert.equal(second.usedWorker, true, "a later decode starts a fresh worker");
   assert.equal(second.json.asset.version, "2.0");
+  worker.dispose();
+});
+
+test("the shared codec factory rebuilds an identical decoder (the worker's single source)", () => {
+  type Decode = (count: number, stride: number, source: Uint8Array, mode: string, filter: string) => Uint8Array;
+  const api = meshopt() as unknown as { decode: Decode; factory?: () => { decode: Decode } };
+  assert.equal(typeof api.factory, "function", "meshopt exposes the codec factory the worker serializes");
+  const factory = api.factory as () => { decode: Decode };
+  const rebuilt = new Function("return (" + factory.toString() + ")()")() as { decode: Decode };
+  const c = V1_CASES[2];
+  assert.deepEqual(Array.from(rebuilt.decode(c.count, c.stride, Uint8Array.from(c.encoded), "ATTRIBUTES", "NONE")), c.expected());
+});
+
+test("mode and filter combinations are rejected by the shared codec before decoding", () => {
+  type Decode = (count: number, stride: number, source: Uint8Array, mode: string, filter: string) => Uint8Array;
+  const api = meshopt() as unknown as { decode: Decode };
+  const source = new Uint8Array(64);
+  assert.throws(() => api.decode(3, 2, source, "TRIANGLES", "OCTAHEDRAL"), /filter.*ATTRIBUTES|OCTAHEDRAL.*only/);
+  assert.throws(() => api.decode(3, 2, source, "INDICES", "EXPONENTIAL"), /filter.*ATTRIBUTES|EXPONENTIAL.*only/);
+  assert.throws(() => api.decode(3, 6, source, "TRIANGLES", "NONE"), /index size|byteStride/);
+});
+
+test("oversized counts are rejected by the shared codec before allocation", () => {
+  type Decode = (count: number, stride: number, source: Uint8Array, mode: string, filter: string) => Uint8Array;
+  const api = meshopt() as unknown as { decode: Decode };
+  assert.throws(() => api.decode(30000000, 12, new Uint8Array(64), "ATTRIBUTES", "NONE"), /decoded size|budget/);
+});
+
+test("worker task failures name the task instead of falling back silently", async () => {
+  const worker = fakeWorkerAPI();
+  await assert.rejects(
+    worker.decodeMeshoptBatch([{ count: 3, byteStride: 2, bytes: new Uint8Array(32), mode: "UNKNOWN_MODE" }]),
+    /tasks\[0\].*unknown mode/,
+  );
   worker.dispose();
 });

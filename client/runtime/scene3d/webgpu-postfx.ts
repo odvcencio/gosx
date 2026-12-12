@@ -16,96 +16,68 @@ function wgpuPostfxModule(name: string, inert: any, resources: () => any) {
   return out;
 }
 function wgpuPostfxTAAUScaledSize(width: number, height: number, cfg?: any) {
-  var api = (window as any).__gosx_scene3d_taau_wgpu_api, c = cfg && (cfg.TAAU || cfg.taau) ? (cfg.TAAU || cfg.taau) : cfg;
-  var rs = c && (typeof c.renderScale === "number" ? c.renderScale : c.RenderScale);
-  if (api && typeof api.computeScaledDimensions === "function") return api.computeScaledDimensions(width, height, rs);
-  var ow = Math.max(1, width | 0), oh = Math.max(1, height | 0), raw = typeof rs === "number" && Number.isFinite(rs) && rs > 0 ? rs : 1;
-  var s = Math.max(0.5, Math.min(1, raw)), rw = Math.max(1, Math.min(ow, Math.round(ow * s))), rh = Math.max(1, Math.min(oh, Math.round(oh * s)));
-  return { renderWidth: rw, renderHeight: rh, outputWidth: ow, outputHeight: oh, renderScale: s, upscaled: ow > rw || oh > rh };
+  const c = cfg?.TAAU || cfg?.taau || cfg;
+  const api = (window as any).__gosx_scene3d_taau_wgpu_api;
+  if (api?.computeScaledDimensions) return api.computeScaledDimensions(width, height, c?.renderScale ?? c?.RenderScale);
+  return { renderWidth: width, renderHeight: height, outputWidth: width, outputHeight: height, renderScale: 1, upscaled: false };
 }
 function wgpuPostfxFindTAAUConfig(effects: any[], frame?: any): any {
-  var envCfg = frame && (frame.taau || (frame.bundle && frame.bundle.environment && frame.bundle.environment.taau));
-  if (envCfg && envCfg.enabled) return envCfg;
-  if (!Array.isArray(effects)) return null;
-  for (var i = 0; i < effects.length; i++) {
-    var e = effects[i];
-    if (e && ((e.kind === "taau" && e.enabled !== false) || (e.kind === "taa" && e.taau === true))) return e;
-  }
-  return null;
+  var envCfg = frame?.taau || frame?.bundle?.environment?.taau;
+  return envCfg?.enabled ? envCfg : effects?.find(e =>
+    (e?.kind === "taau" && e.enabled !== false) || (e?.kind === "taa" && e.taau === true));
 }
 function wgpuPostfxTAAU(resources: () => any) {
-  var ctrl: any = null, lf: any = null, lp = 8;
-  var ensureCtrl = () => { const a = (window as any).__gosx_scene3d_taau_wgpu_api; return !ctrl && a?.createTAAUController ? (ctrl = a.createTAAUController(resources)) : ctrl; };
-  var mkFrame = (f: any, rw: number, rh: number, ow: number, oh: number, extra?: any) => Object.assign({
-    renderWidth: rw, renderHeight: rh, outputWidth: ow, outputHeight: oh, colorView: f.colorView, depthView: f.depthView,
-    velocityView: f.velocityView, reactiveView: f.reactiveView, viewProjection: f.viewProjection, projection: f.projection,
-    view: f.view, bundle: f.bundle, samples: f.samples, depthResolved: f.depthResolved, nowMs: f.nowMs ?? f.now,
-  }, extra);
+  let ctrl: any;
   return {
-    beginFrame: (frame: any, cfg?: any) => {
-      var c = ensureCtrl(); if (!c || !frame) return null;
-      var k = cfg || frame.taau, ow = Math.max(1, (frame.outputWidth || frame.width || 1) | 0), oh = Math.max(1, (frame.outputHeight || frame.height || 1) | 0);
-      var dims = wgpuPostfxTAAUScaledSize(ow, oh, k), useScaled = k && typeof k.renderScale === "number" && k.renderScale < 1 && !frame.renderWidth && frame.width === ow;
-      var rw = frame.renderWidth ? Math.max(1, frame.renderWidth | 0) : (!useScaled && frame.width && frame.width <= ow ? Math.max(1, frame.width | 0) : dims.renderWidth);
-      var rh = frame.renderHeight ? Math.max(1, frame.renderHeight | 0) : (!useScaled && frame.height && frame.height <= oh ? Math.max(1, frame.height | 0) : dims.renderHeight);
-      var info = c.beginFrame(mkFrame(frame, rw, rh, ow, oh, { projectionOffset: frame.projectionOffset || 0, applyJitter: frame.applyJitter !== false }));
-      lp = info.jitterPhases; lf = { rw, rh, ow, oh, viewProjection: frame.viewProjection, projection: frame.projection, view: frame.view, cfg: k };
-      return Object.assign({}, info, { renderWidth: rw, renderHeight: rh, outputWidth: ow, outputHeight: oh, renderScale: dims.renderScale });
+    beginFrame(frame: any, config = frame?.taau) {
+      ctrl ||= (window as any).__gosx_scene3d_taau_wgpu_api?.createTAAUController?.(resources);
+      return frame && ctrl ? ctrl.beginFrame({ ...frame, config, nowMs: frame.nowMs ?? frame.now, applyJitter: frame.applyJitter !== false }) : null;
     },
-    resolve: (encoder: any, frame: any) => {
-      var c = ensureCtrl();
-      return c && lf && frame?.colorView && frame?.depthView ? c.resolve(encoder, mkFrame(frame, lf.rw, lf.rh, lf.ow, lf.oh, {
-        viewProjection: frame.viewProjection || lf.viewProjection, projection: frame.projection || lf.projection,
-        view: frame.view || lf.view, config: frame.config || lf.cfg, inlineTiming: Boolean(frame.inlineTiming),
-      })) : false;
-    },
-    outputView: () => ctrl?.outputView() ?? null,
+    resolve: (encoder: any, frame: any) => ctrl?.resolve(encoder, frame) ?? false,
+    outputView: () => ctrl?.outputView() ?? null, outputTexture: () => ctrl?.outputTexture() ?? null,
     dilatedVelocityView: () => ctrl?.dilatedVelocityView() ?? null,
-    stats: () => { const st = ctrl?.stats(); return Object.assign({ taaActive: ctrl ? 1 : 0, taauActive: ctrl ? 1 : 0, taaHistoryValid: st?.historyValid ? 1 : 0, taaResets: st?.resets || 0, taaUpscaled: st?.upscaled ? 1 : 0, taaJitterPhases: lp }, st); },
-    dispose: () => { ctrl?.dispose?.(); ctrl = lf = null; },
+    stats: () => ctrl?.stats() ?? { taaActive: 0, taauActive: 0 },
+    dispose() { ctrl?.dispose(); ctrl = null; },
   };
 }
 function wgpuPostfxTemporalAA(resources: () => any) {
   var legacy = wgpuPostfxModule("temporalAA", { prepare: function() {}, beginFrame: function() { return false; },
     resolve: function(_encoder: any, effects: any[]) { return effects; }, capturePreviousSkins: function() {}, velocityView: function(): any { return null; },
-    reconstructedView: function(): any { return null; }, selectDepthView: function(main: any) { return main; },
+    reconstructedView: function(): any { return null; }, reconstructedTexture: (): any => null, selectDepthView: function(main: any) { return main; },
     stats: function() { return { taaActive: 0, taaHistoryValid: 0, taaMovers: 0, taaResets: 0 }; }, dispose: function() {} }, resources);
-  var taau = wgpuPostfxTAAU(resources), taauActive = false, taauApi = () => (window as any).__gosx_scene3d_taau_wgpu_api;
+  const taau = wgpuPostfxTAAU(resources), motion = [{ kind: "motionBlur" }];
+  let taauActive = false;
   return {
     prepare: function(effects: any[], postProcessing: boolean, samples: number, upscale?: boolean, bundle?: any) {
-      var cfg = postProcessing ? wgpuPostfxFindTAAUConfig(effects, bundle ? { bundle: bundle } : undefined) : null;
-      if (cfg && taauApi()) { taauActive = true; legacy.prepare([{ kind: "motionBlur" }], postProcessing, samples, false); return; }
-      taauActive = false; legacy.prepare(effects, postProcessing, samples, upscale);
+      const compute = postProcessing && wgpuPostfxFindTAAUConfig(effects, { bundle }) &&
+        (window as any).__gosx_scene3d_taau_wgpu_api && typeof resources()?.device?.createComputePipeline === "function";
+      legacy.prepare(compute ? motion : effects, postProcessing, samples, compute ? false : upscale);
     },
     beginFrame: function(effects: any[], frame: any) {
-      var cfg = frame && frame.postProcessing && frame.perspective ? wgpuPostfxFindTAAUConfig(effects, frame) : null;
-      if (cfg && taauApi()) {
-        taauActive = true;
-        var res = taau.beginFrame(frame, cfg);
-        legacy.beginFrame([{ kind: "motionBlur" }], Object.assign({}, frame, { width: res ? res.renderWidth : frame.width, height: res ? res.renderHeight : frame.height }));
-        return Boolean(res);
-      }
-      taauActive = false; return legacy.beginFrame(effects, frame);
+      const cfg = frame?.postProcessing && frame.perspective && wgpuPostfxFindTAAUConfig(effects, frame);
+      const res = cfg && taau.beginFrame(frame, cfg);
+      taauActive = !!res;
+      if (!res) return legacy.beginFrame(effects, frame);
+      // Movers rasterize at the same jitter as the color pass, while writing
+      // velocities in unjittered UV space.
+      legacy.beginFrame(motion, { ...frame, width: res.renderWidth, height: res.renderHeight,
+        velocityJitter: res.jitter && [res.jitter[0] / 2, -res.jitter[1] / 2] });
+      return true;
     },
     resolve: function(encoder: any, effects: any[], frame: any) {
-      var cfg = wgpuPostfxFindTAAUConfig(effects, frame);
-      if ((taauActive || cfg) && taauApi()) {
-        if (!frame.velocityView) legacy.resolve(encoder, [{ kind: "motionBlur" }], frame);
-        var vel = frame.velocityView || legacy.velocityView();
-        var depthView = frame.resolvedDepthView || frame.depthView;
-        var samples = frame.resolvedDepthView ? 1 : frame.samples;
-        if (taau.resolve(encoder, { ...frame, depthView, samples, config: cfg || undefined, velocityView: vel })) {
-          return Array.isArray(effects) ? effects.filter(function(e: any) { return !e || (e.kind !== "taa" && e.kind !== "taau"); }) : effects;
-        }
-      }
-      return legacy.resolve(encoder, effects, frame);
+      if (!taauActive) return legacy.resolve(encoder, effects, frame);
+      if (!frame.velocityView) legacy.resolve(encoder, motion, frame);
+      taauActive = taau.resolve(encoder, { ...frame, depthView: frame.resolvedDepthView || frame.depthView,
+        samples: frame.resolvedDepthView ? 1 : frame.samples, velocityView: frame.velocityView || legacy.velocityView() });
+      return taauActive ? effects.filter(e => e?.kind !== "taa" && e?.kind !== "taau") : effects;
     },
     capturePreviousSkins: function(encoder: any, objs: any[]) { legacy.capturePreviousSkins(encoder, objs); },
     velocityView: function() { return (taauActive && taau.dilatedVelocityView()) || legacy.velocityView(); },
     reconstructedView: function() { return taauActive ? taau.outputView() : legacy.reconstructedView(); },
+    reconstructedTexture: () => taauActive ? taau.outputTexture() : legacy.reconstructedTexture(),
     selectDepthView: function(main: any) { return legacy.selectDepthView(main); },
     taau: function() { return taau; },
-    stats: function() { return taauActive ? taau.stats() : legacy.stats(); },
+    stats: function() { return taauActive ? taau.stats() : { ...legacy.stats(), taauActive: 0 }; },
     dispose: function() { taauActive = false; taau.dispose(); legacy.dispose(); },
   };
 }
@@ -206,63 +178,115 @@ function wgpuPostfxVolumetrics(resources: () => any) {
   };
 }
 function wgpuBuildPostRenderGraphSpec(effects: any[], opts: { targetFormat: string; presentationFormat: string; scaledW: number; scaledH: number; canvasW: number; canvasH: number; directDisabled: boolean }): { key: string; spec: any } {
-  var targets: any[] = [{ name: "scene-input", format: opts.targetFormat, lifetime: "external", scale: 1 }, { name: "final-output", format: opts.presentationFormat, lifetime: "external", width: opts.canvasW, height: opts.canvasH }];
-  var passes: any[] = [], keyParts: string[] = [opts.targetFormat, opts.presentationFormat], currentName = "scene-input", wroteFinal = false;
-  const mkE = (t: string, a = "read") => ({ target: t, access: a });
+  // scene-input is imported read-only: it may be the TAA/TAAU history
+  // texture, and no post pass may ever write it. final-output is writable.
+  var targets: any[] = [{ name: "scene-input", format: opts.targetFormat, lifetime: "external", externalAccess: "read-only", usage: ["texture-binding"], scale: 1 },
+    { name: "final-output", format: opts.presentationFormat, lifetime: "external", externalAccess: "writable", usage: ["render-attachment"], width: opts.canvasW, height: opts.canvasH }];
+  const passes: any[] = [], keyParts = [opts.targetFormat, opts.presentationFormat];
+  let currentName = "scene-input";
+  function transient(name: string, scale = 1, aliasGroup = "") {
+    targets.push({ name, format: opts.targetFormat, lifetime: "transient", aliasGroup, scale });
+    return name;
+  }
+  function pass(name: string, input: string, output: string, bloom?: string) {
+    const edges = [{ target: input, access: "read" }];
+    if (bloom) edges.push({ target: bloom, access: "read" });
+    edges.push({ target: output, access: "write" });
+    passes.push({ name, kind: "copy", edges });
+  }
   for (var i = 0; i < effects.length; i++) {
     var eff = effects[i] || {}, direct = wgpuPostCanPresent(eff.kind, opts.scaledW, opts.scaledH, opts.canvasW, opts.canvasH, opts.presentationFormat, i === effects.length - 1, opts.directDisabled);
-    var outName = direct ? "final-output" : (currentName !== "scene-input" ? "scene-input" : "post-step-" + i);
-    if (!direct && outName !== "scene-input") targets.push({ name: outName, format: opts.targetFormat, lifetime: "transient", scale: 1 });
+    // Give each logical output its own lifetime. The allocator alternates
+    // two color slots. Either can still be live after a skipped effect or
+    // an extra volumetric composite, so bloom pools only with other bloom.
+    const outName = direct ? "final-output" : transient("post-step-" + i);
     var isLegacyBloom = eff.kind === "bloom" && eff.mode !== "mip", bloomScale = isLegacyBloom ? ((eff.scale > 0 && eff.scale <= 1) ? eff.scale : 0.5) : 0;
     keyParts.push((eff.kind || "") + ":" + (eff.mode || "") + ":" + (direct ? 1 : 0) + ":" + bloomScale);
     if (isLegacyBloom) {
-      var ba = "bloom-a-" + i, bb = "bloom-b-" + i;
-      targets.push({ name: ba, format: opts.targetFormat, lifetime: "transient", scale: bloomScale }, { name: bb, format: opts.targetFormat, lifetime: "transient", scale: bloomScale });
-      passes.push({ name: "bloom-" + i + "-bright", kind: "copy", edges: [mkE(currentName), mkE(ba, "write")] },
-        { name: "bloom-" + i + "-blur-h", kind: "copy", edges: [mkE(ba), mkE(bb, "write")] },
-        { name: "bloom-" + i + "-blur-v", kind: "copy", edges: [mkE(bb), mkE(ba, "write")] },
-        { name: "bloom-" + i + "-composite", kind: "copy", edges: [mkE(currentName), mkE(ba), mkE(outName, "write")] });
-    } else passes.push({ name: "post-pass-" + i, kind: "copy", edges: [mkE(currentName), mkE(outName, "write")] });
-    currentName = outName; if (direct) wroteFinal = true;
+      const ba = transient("bloom-a-" + i, bloomScale, "bloom"), bb = transient("bloom-b-" + i, bloomScale, "bloom");
+      const prefix = "bloom-" + i + "-";
+      pass(prefix + "bright", currentName, ba);
+      pass(prefix + "blur-h", ba, bb);
+      pass(prefix + "blur-v", bb, ba);
+      pass(prefix + "composite", currentName, outName, ba);
+    } else pass("post-pass-" + i, currentName, outName);
+    currentName = outName;
   }
-  if (!wroteFinal && effects.length > 0) passes.push({ name: "post-present", kind: "copy", edges: [mkE(currentName), mkE("final-output", "write")] });
+  if (effects.length && currentName !== "final-output") pass("post-present", currentName, "final-output");
   return { key: keyParts.join("|"), spec: { targets: targets, passes: passes, outputs: ["final-output"] } };
 }
+function wgpuCreatePostColors(create: (width: number, height: number) => { texture: any; view: any }) {
+  // TAAU can still reference the WBOIT composite when exposure resizes
+  // the output pair or the graph takes over. Retire it with the scene.
+  let composite: ReturnType<typeof create> | null = null;
+  const outputs: ReturnType<typeof create>[] = [];
+  let width = 0, height = 0;
+  function releaseOutputs() {
+    for (const color of outputs) color.texture.destroy();
+    outputs.length = 0;
+  }
+  return {
+    next(source: any, w: number, h: number, sceneView: any) {
+      if (sceneView) {
+        if (source !== sceneView) return sceneView;
+        return (composite ??= create(w, h)).view;
+      }
+      if (w !== width || h !== height) {
+        releaseOutputs();
+        width = w;
+        height = h;
+      }
+      const slot = source === outputs[0]?.view ? 1 : 0;
+      return (outputs[slot] ??= create(w, h)).view;
+    },
+    graphInput(view: any) {
+      const output = outputs.find(color => color.view === view);
+      if (output) return output.texture;
+      releaseOutputs();
+      return composite?.view === view ? composite?.texture : null;
+    },
+    release() {
+      releaseOutputs();
+      composite?.texture.destroy();
+      composite = null;
+    },
+  };
+}
 function wgpuCreatePostRenderGraphManager(device: any, presentationFormat: string, targetFormat: string) {
-  var executor: any = null, planKey = "", stepCount = 0;
-  function dispose() { if (executor && typeof executor.dispose === "function") executor.dispose(); executor = null; planKey = ""; stepCount = 0; }
+  var executor: any = null, planKey = "";
+  function otherColorView(input: any) {
+    const first = executor?.getView("post-step-0");
+    return first === input ? executor.getView("post-step-1") : first;
+  }
+  function dispose() { executor?.dispose?.(); executor = null; planKey = ""; }
   return {
     ensure: function(effects: any[], scaledW: number, scaledH: number, canvasW: number, canvasH: number, inlineTiming: boolean, directDisabled: boolean): boolean {
-      var rgApi = typeof window !== "undefined" ? (window as any).__gosx_scene3d_rendergraph_wgpu_api : null;
-      if (!rgApi || typeof rgApi.compile !== "function" || typeof rgApi.createExecutor !== "function" || !effects || effects.length === 0) { dispose(); return false; }
+      const rgApi = (globalThis as any).window?.__gosx_scene3d_rendergraph_wgpu_api;
+      if (!effects?.length || typeof rgApi?.compile !== "function" || typeof rgApi.createExecutor !== "function") { dispose(); return false; }
       var built = wgpuBuildPostRenderGraphSpec(effects, { targetFormat: targetFormat, presentationFormat: presentationFormat, scaledW: scaledW, scaledH: scaledH, canvasW: canvasW, canvasH: canvasH, directDisabled: directDisabled });
       if (!executor || executor.isDisposed() || planKey !== built.key) {
         dispose(); executor = rgApi.createExecutor(device, rgApi.compile(built.spec, scaledW, scaledH), { host: { inlineTiming: inlineTiming }, labelPrefix: "gosx-post-rg-" });
-        planKey = built.key; stepCount = effects.length;
+        planKey = built.key;
       } else executor.resize(scaledW, scaledH);
       return Boolean(executor);
     },
-    setExternals: function(sceneInputView: any, finalView: any) { if (executor) { executor.setExternal("scene-input", sceneInputView ? { view: sceneInputView } : null); executor.setExternal("final-output", finalView ? { view: finalView } : null); } },
+    setExternals(sceneInputView: any, finalView: any, sceneTexture: any, finalTexture: any) {
+      executor?.setExternal("scene-input", { view: sceneInputView, texture: sceneTexture });
+      // The pipeline guard owns this placeholder until replay acquires the canvas.
+      const deferred = finalView && finalView === device.__gosxPipelineGuard?.canvasView;
+      executor?.setExternal("final-output", deferred ? null : { view: finalView, texture: finalTexture });
+    },
     outputViewForPass: function(passIndex: number, currentTexView: any, finalView: any, directPresent: boolean): any {
       if (directPresent) return finalView;
-      if (!executor) return null;
-      var sceneView = executor.getView("scene-input"); if (sceneView && sceneView !== currentTexView) return sceneView;
-      var view = executor.getView("post-step-" + passIndex); if (view && view !== currentTexView) return view;
-      for (var k = 0; k < stepCount; k++) { var alt = executor.getView("post-step-" + k); if (alt && alt !== currentTexView) return alt; }
-      return view;
+      return otherColorView(currentTexView);
     },
-    otherColorView: function(sourceView: any): any {
-      if (!executor) return null;
-      var sceneView = executor.getView("scene-input"); if (sceneView && sceneView !== sourceView) return sceneView;
-      for (var k = 0; k < stepCount; k++) { var view = executor.getView("post-step-" + k); if (view && view !== sourceView) return view; }
-      return null;
-    },
+    otherColorView,
     bloomTargets: function(passIndex: number): { aView: any; bView: any } | null {
       if (!executor) return null;
       var aView = executor.getView("bloom-a-" + passIndex), bView = executor.getView("bloom-b-" + passIndex);
       return aView && bView ? { aView: aView, bView: bView } : null;
     },
-    stats: function() { return executor ? executor.getSlotStats() : null; }, dispose: dispose,
+    stats: () => executor?.getSlotStats() ?? null, dispose,
   };
 }
 // AMD FidelityFX RCAS (Robust Contrast-Adaptive Sharpening) for WebGPU postfx.

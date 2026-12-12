@@ -191,6 +191,7 @@ test("5. TAAU fixes: accepts bundle, honors renderScale, resolves MSAA depth, wi
     GPUShaderStage: { COMPUTE: 4, FRAGMENT: 2 },
   };
   vm.createContext(ctx);
+  vm.runInContext(transpile("client/runtime/scene3d/temporal-camera.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/taau-wgpu.ts"), ctx);
   const api = ctx.window.__gosx_scene3d_taau_wgpu_api;
   const ownerA = { id: "sceneA" }, ownerB = { id: "sceneB" };

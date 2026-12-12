@@ -6,7 +6,7 @@ interface RenderGraphTargetSpec {
   kind?: string;
   format: string;
   dimension?: string;
-  lifetime?: string;
+  lifetime?: string; externalAccess?: string; aliasGroup?: string; // imported ownership: "read-only" | "writable" | "readwrite" (unspecified: legacy)
   width?: number;
   height?: number;
   depthOrArrayLayers?: number;
@@ -61,7 +61,7 @@ interface NormalizedTargetDesc {
   kind: string;
   format: string;
   dimension: string;
-  lifetime: string;
+  lifetime: string; externalAccess: string; aliasGroup: string;
   width: number;
   height: number;
   depthOrArrayLayers: number;
@@ -185,23 +185,23 @@ function rgOwnValue(record: any, key: string): any {
   return record && Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
 }
 
-function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing: any): void {
-  state.plan.viewportWidth = w; state.plan.viewportHeight = h;
-  const passSpecs = state.plan.orderedPasses.map((cp: any) => cp.pass);
-  const allTargetsKnown = passSpecs.every((ps: any) => (ps.edges || []).every((e: any) => Object.prototype.hasOwnProperty.call(state.plan.targets, e.target)));
-  if (allTargetsKnown) {
-    const aliasing = planAliasing(passSpecs, passSpecs.map((_: any, i: number) => i), state.plan.targets, w, h);
-    state.plan.lifetimes = aliasing.lifetimes;
-    state.plan.aliasedSlots = aliasing.slots;
-    state.plan.unaliasedBytes = aliasing.unaliasedBytes;
-    state.plan.aliasedBytes = aliasing.aliasedBytes;
-    state.plan.memorySavedBytes = aliasing.unaliasedBytes - aliasing.aliasedBytes;
-    for (let pi = 0; pi < state.plan.orderedPasses.length; pi++) {
-      state.plan.orderedPasses[pi]!.releaseAfter = (aliasing.releaseByPass[pi] || []).slice().sort();
-    }
-  }
+// GPUTextureUsage flags are also needed during offline planning.
+const rgFlags: Record<string, number> = {
+  "copy-src": 1, "copy-dst": 2, "texture-binding": 4, "storage-binding": 8, "render-attachment": 16,
+};
+
+function rgUsageMask(usages: string[]): number {
+  return usages.reduce((mask, name) => mask | (rgFlags[name] || 0), 0);
 }
 
+// Snapshot both identities. A handler may change an override for the next
+// frame, but this draw must keep the view and texture that passed preflight.
+function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
+  if (!binding?.view) throw new Error("missing external view");
+  const { view, texture } = binding, parent = (view as any).texture;
+  if (parent && texture && parent !== texture) throw new Error("external texture mismatch");
+  return { view, texture: texture ?? parent };
+}
 (function () {
   const DEPTH_FORMATS: Record<string, boolean> = {
     "depth24plus": true,
@@ -210,57 +210,18 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
     "depth32float-stencil8": true,
   };
 
+  // Most formats occupy four bytes. Only the exceptions need entries.
   const BPP_BY_FORMAT: Record<string, number> = {
-    "r8unorm": 1,
-    "r16float": 2,
-    "rgba8unorm": 4,
-    "bgra8unorm": 4,
-    "rg16float": 4,
-    "r32float": 4,
-    "depth24plus": 4,
-    "depth24plus-stencil8": 4,
-    "depth32float": 4,
-    "rgba16float": 8,
-    "depth32float-stencil8": 8,
-    "rgba32float": 16,
+    r8unorm: 1, r16float: 2, rgba16float: 8, "depth32float-stencil8": 8, rgba32float: 16,
   };
 
-  function rgUsageMask(usages: string[]): number {
-    const texUsage = typeof GPUTextureUsage !== "undefined" ? GPUTextureUsage : {
-      COPY_SRC: 1,
-      COPY_DST: 2,
-      TEXTURE_BINDING: 4,
-      STORAGE_BINDING: 8,
-      RENDER_ATTACHMENT: 16,
-    };
-    const flagMap: Record<string, number> = {
-      "render-attachment": texUsage.RENDER_ATTACHMENT,
-      "texture-binding": texUsage.TEXTURE_BINDING,
-      "storage-binding": texUsage.STORAGE_BINDING,
-      "copy-src": texUsage.COPY_SRC,
-      "copy-dst": texUsage.COPY_DST,
-    };
-    let mask = 0;
-    for (let i = 0; i < usages.length; i++) {
-      mask |= flagMap[usages[i]!] || 0;
-    }
-    return mask || (texUsage.TEXTURE_BINDING | texUsage.RENDER_ATTACHMENT);
-  }
-
   function rgResolveDims(t: NormalizedTargetDesc, vw: number, vh: number): [number, number, number] {
-    const safeW = Math.max(1, vw | 0);
-    const safeH = Math.max(1, vh | 0);
-    const w = t.scale > 0 ? Math.max(1, Math.round(safeW * t.scale)) : Math.max(1, t.width | 0);
-    const h = t.scale > 0 ? Math.max(1, Math.round(safeH * t.scale)) : Math.max(1, t.height | 0);
-    const d = Math.max(1, t.depthOrArrayLayers | 0);
-    return [w, h, d];
+    const size = (pixels: number, fixed: number) => Math.max(1, t.scale > 0 ? Math.round(pixels * t.scale) : fixed);
+    return [size(vw, t.width), size(vh, t.height), Math.max(1, t.depthOrArrayLayers)];
   }
 
   function rgEstimateBytes(t: NormalizedTargetDesc, vw: number, vh: number): number {
-    const dims = rgResolveDims(t, vw, vh);
-    let mw = dims[0];
-    let mh = dims[1];
-    let md = dims[2];
+    let [mw, mh, md] = rgResolveDims(t, vw, vh);
     const bpp = BPP_BY_FORMAT[t.format] || 4;
     let total = 0;
     for (let m = 0; m < t.mipLevelCount; m++) {
@@ -273,29 +234,30 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
   }
 
   function rgNormalizeTarget(raw: RenderGraphTargetSpec): NormalizedTargetDesc {
-    const name = String(raw && raw.name ? raw.name : "").trim();
-    if (!name) throw new Error("rendergraph-wgpu: target name must not be empty");
+    const name = String(raw?.name || "").trim();
+    if (!name) throw new Error("target name must not be empty");
     const format = String(raw.format || "rgba16float");
     const isDepth = !!DEPTH_FORMATS[format];
     const dim = raw.dimension || (raw.kind === "volume3d" ? "3d" : "2d");
     const kind = raw.kind || (isDepth ? "depth" : dim === "3d" ? "volume3d" : "color");
-    if (kind === "depth" && !isDepth) throw new Error("rendergraph-wgpu: depth target " + name + " cannot use " + format);
-    if (kind !== "depth" && isDepth) throw new Error("rendergraph-wgpu: " + kind + " target " + name + " cannot use depth format " + format);
+    if (kind === "depth" && !isDepth) throw new Error("depth target " + name + " cannot use " + format);
+    if (kind !== "depth" && isDepth) throw new Error("" + kind + " target " + name + " cannot use depth format " + format);
     const sampleCount = raw.sampleCount ? raw.sampleCount | 0 : 1;
     const mipLevelCount = raw.mipLevelCount ? raw.mipLevelCount | 0 : 1;
-    if (sampleCount !== 1 && sampleCount !== 4) throw new Error("rendergraph-wgpu: invalid sampleCount on " + name);
-    if (sampleCount > 1 && mipLevelCount > 1) throw new Error("rendergraph-wgpu: MSAA target " + name + " cannot use mipmaps");
-    const defaultUsage = (kind === "storage" || kind === "volume3d")
+    if (sampleCount !== 1 && sampleCount !== 4) throw new Error("invalid sampleCount on " + name);
+    if (sampleCount > 1 && mipLevelCount > 1) throw new Error("MSAA target " + name + " cannot use mipmaps");
+    const defaultUsage = raw.lifetime === "external" ? [] : (kind === "storage" || kind === "volume3d")
       ? ["storage-binding", "texture-binding"]
       : ["render-attachment", "texture-binding"];
-    const usageSet = new Set<string>(raw.usage && raw.usage.length ? raw.usage : defaultUsage);
-    const usage = Array.from(usageSet).sort();
+    const usage = [...new Set(raw.usage?.length ? raw.usage : defaultUsage)].sort();
+    const externalAccess = raw.externalAccess || "";
+    if (externalAccess && externalAccess !== "read-only" && externalAccess !== "writable" && externalAccess !== "readwrite") throw new Error("invalid externalAccess " + externalAccess + " on " + name);
     return {
       name,
       kind,
       format,
       dimension: dim,
-      lifetime: raw.lifetime || "transient",
+      lifetime: raw.lifetime || "transient", externalAccess, aliasGroup: raw.aliasGroup || "",
       width: raw.width ? raw.width | 0 : 0,
       height: raw.height ? raw.height | 0 : 0,
       depthOrArrayLayers: raw.depthOrArrayLayers ? raw.depthOrArrayLayers | 0 : 1,
@@ -303,15 +265,14 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
       sampleCount,
       mipLevelCount,
       usage,
-      clearColor: raw.clearColor,
+      clearColor: raw.clearColor?.slice(),
       clearDepth: raw.clearDepth,
     };
   }
 
   function rgAliasKey(t: NormalizedTargetDesc, vw: number, vh: number): string {
     const dims = rgResolveDims(t, vw, vh);
-    return t.dimension + "|" + dims[0] + "x" + dims[1] + "x" + dims[2] + "|" +
-      t.format + "|s" + t.sampleCount + "|m" + t.mipLevelCount + "|" + t.usage.join(",");
+    return [t.dimension, ...dims, t.format, t.sampleCount, t.mipLevelCount, t.usage, t.aliasGroup].join("|");
   }
 
   function rgBuildDependencies(
@@ -320,49 +281,36 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
     targets: Record<string, NormalizedTargetDesc>
   ): { adj: number[][]; deps: number[][]; writersByTarget: Record<string, number[]> } {
     const n = passes.length;
-    const adjSets: Set<number>[] = [];
-    const depSets: Set<number>[] = [];
-    for (let i = 0; i < n; i++) {
-      adjSets.push(new Set<number>());
-      depSets.push(new Set<number>());
-    }
+    const adjSets = passes.map(() => new Set<number>());
+    const depSets = passes.map(() => new Set<number>());
     const addEdge = (from: number, to: number): void => {
       if (from === to) return;
       adjSets[from]!.add(to);
       depSets[to]!.add(from);
     };
 
-    for (let i = 0; i < n; i++) {
-      const explicit = passes[i]!.dependsOn || [];
-      for (let d = 0; d < explicit.length; d++) {
-        const depName = explicit[d]!;
-        const depIdx = indexByName[depName];
-        if (depIdx === undefined) throw new Error("rendergraph-wgpu: unknown dependency " + depName);
-        if (depIdx === i) throw new Error("rendergraph-wgpu: self cycle on " + depName);
-        addEdge(depIdx, i);
-      }
-    }
-
     const writersByTarget: Record<string, number[]> = Object.create(null);
-    const refsByTarget: Record<string, { passIdx: number; access: string }[]> = Object.create(null);
+    const refs: Record<string, { passIdx: number; access: string }[]> = Object.create(null);
     for (let i = 0; i < n; i++) {
-      const edges = passes[i]!.edges || [];
-      for (let e = 0; e < edges.length; e++) {
-        const edge = edges[e]!;
-        if (!Object.prototype.hasOwnProperty.call(targets, edge.target)) throw new Error("rendergraph-wgpu: unknown target " + edge.target);
-        if (!refsByTarget[edge.target]) refsByTarget[edge.target] = [];
-        refsByTarget[edge.target]!.push({ passIdx: i, access: edge.access });
-        if (edge.access === "write" || edge.access === "readwrite") {
-          if (!writersByTarget[edge.target]) writersByTarget[edge.target] = [];
-          writersByTarget[edge.target]!.push(i);
-        }
+      const pass = passes[i]!;
+      for (const name of pass.dependsOn || []) {
+        const dep = indexByName[name];
+        if (dep === undefined) throw new Error("unknown dependency " + name);
+        if (dep === i) throw new Error("self cycle on " + name);
+        addEdge(dep, i);
+      }
+      rgValidateTargetAccess(pass, targets);
+      for (const { target, access } of pass.edges || []) {
+        (refs[target] ||= []).push({ passIdx: i, access });
+        if (access !== "read") (writersByTarget[target] ||= []).push(i);
       }
     }
-
-    rgLinkResourceEdges(targets, refsByTarget, writersByTarget, addEdge);
+    for (const name of Object.keys(refs)) {
+      rgLinkSingleTarget(targets[name]!, refs[name]!, writersByTarget[name] || [], addEdge);
+    }
     return {
-      adj: adjSets.map((s) => Array.from(s).sort((a, b) => a - b)),
-      deps: depSets.map((s) => Array.from(s).sort((a, b) => a - b)),
+      adj: adjSets.map((s) => Array.from(s)),
+      deps: depSets.map((s) => Array.from(s)),
       writersByTarget,
     };
   }
@@ -377,136 +325,45 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
       !refs.some((r) => r.passIdx === writers[0] && r.access === "readwrite");
     if (pureTransientWrite) {
       const w = writers[0]!;
-      for (let ri = 0; ri < refs.length; ri++) {
-        if (refs[ri]!.passIdx !== w && refs[ri]!.access === "read") addEdge(w, refs[ri]!.passIdx);
-      }
+      for (const ref of refs) if (ref.access === "read") addEdge(w, ref.passIdx);
       return;
     }
     let lastWriter = -1;
     let readersSinceWrite: number[] = [];
-    for (let ri = 0; ri < refs.length; ri++) {
-      const r = refs[ri]!;
+    for (const r of refs) {
       if (lastWriter >= 0 && lastWriter !== r.passIdx) addEdge(lastWriter, r.passIdx);
       if (r.access === "read") {
         readersSinceWrite.push(r.passIdx);
         continue;
       }
-      for (let k = 0; k < readersSinceWrite.length; k++) addEdge(readersSinceWrite[k]!, r.passIdx);
+      for (const reader of readersSinceWrite) addEdge(reader, r.passIdx);
       lastWriter = r.passIdx;
       readersSinceWrite = [];
     }
   }
 
-  function rgLinkResourceEdges(
-    targets: Record<string, NormalizedTargetDesc>,
-    refsByTarget: Record<string, { passIdx: number; access: string }[]>,
-    writersByTarget: Record<string, number[]>,
-    addEdge: (from: number, to: number) => void
-  ): void {
-    const names = Object.keys(refsByTarget).sort();
-    for (let ni = 0; ni < names.length; ni++) {
-      const tName = names[ni]!;
-      rgLinkSingleTarget(targets[tName]!, refsByTarget[tName]!, writersByTarget[tName] || [], addEdge);
-    }
-  }
-
-  function rgDetectCycle(passes: RenderGraphPassSpec[], adj: number[][]): void {
-    const state = new Int8Array(passes.length);
-    const stack: number[] = [];
-    const visit = (u: number): void => {
-      state[u] = 1;
-      stack.push(u);
-      const next = adj[u]!;
-      for (let i = 0; i < next.length; i++) {
-        const v = next[i]!;
-        if (state[v] === 1) {
-          const start = stack.indexOf(v);
-          const path = stack.slice(start).map((idx) => passes[idx]!.name);
-          path.push(passes[v]!.name);
-          throw new Error("rendergraph-wgpu: cycle detected: " + path.join(" -> "));
-        }
-        if (state[v] === 0) visit(v);
-      }
-      stack.pop();
-      state[u] = 2;
-    };
-    for (let i = 0; i < passes.length; i++) {
-      if (state[i] === 0) visit(i);
-    }
-  }
-
-  function rgComputeLiveMask(
-    passes: RenderGraphPassSpec[],
-    deps: number[][],
-    writersByTarget: Record<string, number[]>,
-    targets: Record<string, NormalizedTargetDesc>,
-    outputs: string[]
-  ): boolean[] {
-    const live = new Array<boolean>(passes.length).fill(false);
-    const queue: number[] = [];
-    const enqueue = (idx: number): void => {
-      if (idx >= 0 && idx < passes.length && !live[idx]) {
-        live[idx] = true;
-        queue.push(idx);
-      }
-    };
-    for (let i = 0; i < passes.length; i++) {
-      if (passes[i]!.sideEffect) enqueue(i);
-    }
-    const roots = outputs.length > 0
-      ? outputs
-      : Object.keys(targets).filter((n) => targets[n]!.lifetime === "external" || targets[n]!.lifetime === "persistent");
-    for (let r = 0; r < roots.length; r++) {
-      const ws = writersByTarget[roots[r]!] || [];
-      for (let wi = 0; wi < ws.length; wi++) enqueue(ws[wi]!);
-    }
-    for (let head = 0; head < queue.length; head++) {
-      const ds = deps[queue[head]!]!;
-      for (let i = 0; i < ds.length; i++) enqueue(ds[i]!);
-    }
-    return live;
-  }
-
-  function rgTopoSortLive(
-    passes: RenderGraphPassSpec[],
-    adj: number[][],
-    deps: number[][],
-    live: boolean[]
-  ): number[] {
-    const inDeg = new Int32Array(passes.length);
-    const ready: number[] = [];
-    for (let i = 0; i < passes.length; i++) {
-      if (!live[i]) continue;
-      let deg = 0;
-      const ds = deps[i]!;
-      for (let d = 0; d < ds.length; d++) {
-        if (live[ds[d]!]) deg++;
-      }
-      inDeg[i] = deg;
-      if (deg === 0) ready.push(i);
-    }
-    ready.sort((a, b) => a - b);
-    const ordered: number[] = [];
-    while (ready.length > 0) {
-      const u = ready.shift()!;
-      ordered.push(u);
-      const next = adj[u]!;
-      for (let i = 0; i < next.length; i++) {
-        const v = next[i]!;
-        if (!live[v]) continue;
-        inDeg[v]!--;
-        if (inDeg[v] === 0) {
-          ready.push(v);
+  // Sort the entire graph once, including dead passes, so pruning cannot
+  // hide a cycle. Every dependency of a live pass is itself live.
+  function rgOrder(passes: RenderGraphPassSpec[], adj: number[][], deps: number[][]) {
+    const degree = deps.map(d => d.length);
+    const ready = passes.map((_, i) => i).filter(i => !degree[i]);
+    const order: number[] = [];
+    while (ready.length) {
+      const i = ready.shift()!;
+      order.push(i);
+      for (const next of adj[i]!) {
+        if (--degree[next]! === 0) {
+          ready.push(next);
           ready.sort((a, b) => a - b);
         }
       }
     }
-    return ordered;
+    if (order.length < passes.length) throw new Error("cycle detected at " + passes[degree.findIndex(Boolean)]!.name);
+    return order;
   }
 
   function rgPlanAliasing(
     passes: RenderGraphPassSpec[],
-    orderedIndices: number[],
     targets: Record<string, NormalizedTargetDesc>,
     vw: number,
     vh: number
@@ -517,143 +374,87 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
     unaliasedBytes: number;
     aliasedBytes: number;
   } {
-    const firstUse: Record<string, number> = Object.create(null);
-    const lastUse: Record<string, number> = Object.create(null);
-    for (let pos = 0; pos < orderedIndices.length; pos++) {
-      const edges = passes[orderedIndices[pos]!]!.edges || [];
-      for (let ei = 0; ei < edges.length; ei++) {
-        const t = edges[ei]!.target;
-        if (firstUse[t] === undefined) firstUse[t] = pos;
-        lastUse[t] = pos;
+    const used: Record<string, RenderGraphLifetime> = Object.create(null);
+    passes.forEach((pass, pos) => {
+      for (const { target: name } of pass.edges || []) {
+        used[name] ||= { name, lifetime: targets[name]!.lifetime, firstPass: pos, lastPass: pos, aliasedSlot: -1 };
+        used[name]!.lastPass = pos;
       }
-    }
+    });
 
-    const usedNames = Object.keys(firstUse).sort();
-    const lifetimesByName: Record<string, RenderGraphLifetime> = Object.create(null);
-    const transients: { name: string; desc: NormalizedTargetDesc; firstPass: number; lastPass: number; aliasKey: string; bytes: number }[] = [];
-    let unaliasedBytes = 0;
-    let nonAliasedBytes = 0;
-
-    for (let i = 0; i < usedNames.length; i++) {
-      const name = usedNames[i]!;
-      const desc = targets[name]!;
-      const bytes = rgEstimateBytes(desc, vw, vh);
-      if (desc.lifetime === "transient") {
-        unaliasedBytes += bytes;
-        transients.push({ name, desc, firstPass: firstUse[name]!, lastPass: lastUse[name]!, aliasKey: rgAliasKey(desc, vw, vh), bytes });
-      } else {
-        if (desc.lifetime === "persistent") {
-          unaliasedBytes += bytes;
-          nonAliasedBytes += bytes;
-        }
-        lifetimesByName[name] = { name, lifetime: desc.lifetime, firstPass: firstUse[name]!, lastPass: lastUse[name]!, aliasedSlot: -1 };
-      }
-    }
-
-    transients.sort((a, b) => (a.firstPass - b.firstPass) || (a.lastPass - b.lastPass) || a.name.localeCompare(b.name));
+    const lifetimes = Object.values(used).sort((a, b) => a.firstPass - b.firstPass || a.name.localeCompare(b.name));
     const slots: RenderGraphAliasedSlot[] = [];
     const releaseByPass: Record<number, string[]> = {};
-
-    for (let i = 0; i < transients.length; i++) {
-      const tr = transients[i]!;
-      let slotIdx = slots.findIndex((s) => s.aliasKey === tr.aliasKey && s.lastPass < tr.firstPass);
-      if (slotIdx < 0) {
-        const dims = rgResolveDims(tr.desc, vw, vh);
-        slotIdx = slots.length;
-        slots.push({
-          slotIndex: slotIdx,
-          aliasKey: tr.aliasKey,
-          kind: tr.desc.kind,
-          format: tr.desc.format,
-          dimension: tr.desc.dimension,
-          width: dims[0],
-          height: dims[1],
-          depthOrArrayLayers: dims[2],
-          sampleCount: tr.desc.sampleCount,
-          mipLevelCount: tr.desc.mipLevelCount,
-          usage: tr.desc.usage.slice(),
-          estimatedBytes: tr.bytes,
-          firstPass: tr.firstPass,
-          lastPass: tr.lastPass,
-          resources: [tr.name],
-        });
-      } else {
-        slots[slotIdx]!.lastPass = tr.lastPass;
-        slots[slotIdx]!.resources.push(tr.name);
+    let unaliasedBytes = 0, aliasedBytes = 0;
+    for (const lt of lifetimes) {
+      const { name, lifetime, firstPass, lastPass } = lt;
+      if (lifetime === "external") continue;
+      const desc = targets[name]!;
+      const estimatedBytes = rgEstimateBytes(desc, vw, vh);
+      unaliasedBytes += estimatedBytes;
+      if (lifetime === "persistent") {
+        aliasedBytes += estimatedBytes;
+        continue;
       }
-      lifetimesByName[tr.name] = { name: tr.name, lifetime: tr.desc.lifetime, firstPass: tr.firstPass, lastPass: tr.lastPass, aliasedSlot: slotIdx };
-      if (!releaseByPass[tr.lastPass]) releaseByPass[tr.lastPass] = [];
-      releaseByPass[tr.lastPass]!.push(tr.name);
+      const aliasKey = rgAliasKey(desc, vw, vh);
+      let slot = slots.find(s => s.aliasKey === aliasKey && s.lastPass < firstPass);
+      if (!slot) {
+        const [width, height, depthOrArrayLayers] = rgResolveDims(desc, vw, vh);
+        const { kind, format, dimension, sampleCount, mipLevelCount, usage } = desc;
+        slot = { slotIndex: slots.length, aliasKey, kind, format, dimension, width, height, depthOrArrayLayers,
+          sampleCount, mipLevelCount, usage: usage.slice(), estimatedBytes, firstPass, lastPass, resources: [] };
+        slots.push(slot);
+        aliasedBytes += estimatedBytes;
+      }
+      lt.aliasedSlot = slot.slotIndex;
+      slot.lastPass = lastPass;
+      slot.resources.push(name);
+      (releaseByPass[lastPass] ||= []).push(name);
     }
-
-    let aliasedBytes = nonAliasedBytes;
-    for (let i = 0; i < slots.length; i++) aliasedBytes += slots[i]!.estimatedBytes;
-    const lifetimes = usedNames.map((n) => lifetimesByName[n]!).sort((a, b) => (a.firstPass - b.firstPass) || a.name.localeCompare(b.name));
     return { lifetimes, slots, releaseByPass, unaliasedBytes, aliasedBytes };
   }
 
-  function validateAcyclicOrder(plan: CompiledRenderGraphPlan): boolean {
-    const posByName: Record<string, number> = Object.create(null);
-    for (let i = 0; i < plan.orderedPasses.length; i++) {
-      const cp = plan.orderedPasses[i]!;
-      const name = cp.pass.name;
-      if (posByName[name] !== undefined) throw new Error("rendergraph-wgpu: duplicate pass in compiled plan: " + name);
-      posByName[name] = i;
-    }
-    for (let i = 0; i < plan.orderedPasses.length; i++) {
-      const deps = plan.orderedPasses[i]!.dependsOn || [];
-      for (let d = 0; d < deps.length; d++) {
-        const depPos = posByName[deps[d]!];
-        if (depPos === undefined || depPos >= i) {
-          throw new Error("rendergraph-wgpu: invalid topological order for " + plan.orderedPasses[i]!.pass.name + " <- " + deps[d]);
-        }
+  function validateAcyclicOrder(plan: Pick<CompiledRenderGraphPlan, "orderedPasses" | "targets">): boolean {
+    const seen = new Set<string>();
+    for (const { pass, dependsOn } of plan.orderedPasses) {
+      if (seen.has(pass.name)) throw new Error("duplicate pass: " + pass.name);
+      for (const dep of dependsOn || []) {
+        if (!seen.has(dep)) throw new Error("invalid topological order for " + pass.name + " <- " + dep);
       }
+      seen.add(pass.name);
+      rgValidateTargetAccess(pass, plan.targets);
     }
     return true;
   }
 
-  function rgCompilePrebuilt(input: RenderGraphInput, vw: number, vh: number): CompiledRenderGraphPlan {
-    const rawTargets = input.targets as Record<string, RenderGraphTargetSpec>;
-    const targets: Record<string, NormalizedTargetDesc> = {};
-    const tKeys = Object.keys(rawTargets || {});
-    for (let i = 0; i < tKeys.length; i++) {
-      const key = tKeys[i]!;
-      const t = rawTargets[key]!;
-      targets[key] = rgNormalizeTarget(Object.assign({ name: t.name || key }, t));
-    }
-    const plan: CompiledRenderGraphPlan = {
-      viewportWidth: input.viewportWidth || vw,
-      viewportHeight: input.viewportHeight || vh,
-      orderedPasses: (input.orderedPasses || []).map((cp, idx) => ({
-        index: idx,
-        pass: cp.pass,
-        dependsOn: cp.dependsOn || [],
-        releaseAfter: cp.releaseAfter || [],
-      })),
-      prunedPasses: input.prunedPasses || [],
-      targets,
-      lifetimes: input.lifetimes || [],
-      aliasedSlots: input.aliasedSlots || [],
-      unaliasedBytes: input.unaliasedBytes || 0,
-      aliasedBytes: input.aliasedBytes || 0,
-      memorySavedBytes: input.memorySavedBytes || 0,
-    };
-    validateAcyclicOrder(plan);
-    return plan;
+  // A precompiled plan supplies the execution order, never allocation
+  // authority. Reconstruct ownership, usage, sizes and releases together.
+  function rgPlan(targets: Record<string, NormalizedTargetDesc>, orderedPasses: CompiledGraphPass[], prunedPasses: string[],
+    viewportWidth: number, viewportHeight: number, rawSpec?: RenderGraphInput): CompiledRenderGraphPlan {
+    const order = { targets, orderedPasses };
+    if (!rawSpec) validateAcyclicOrder(order);
+    const passes = orderedPasses.map(cp => cp.pass);
+    const { lifetimes, slots, releaseByPass, unaliasedBytes, aliasedBytes } =
+      rgPlanAliasing(passes, targets, viewportWidth, viewportHeight);
+    orderedPasses.forEach((cp, i) => { cp.releaseAfter = (releaseByPass[i] || []).sort(); });
+    return { ...order, viewportWidth, viewportHeight, prunedPasses, lifetimes, aliasedSlots: slots,
+      unaliasedBytes, aliasedBytes, memorySavedBytes: unaliasedBytes - aliasedBytes, rawSpec };
   }
 
   function compile(input: RenderGraphInput, viewportW: number = 1280, viewportH: number = 720): CompiledRenderGraphPlan {
     const vw = Math.max(1, viewportW | 0);
     const vh = Math.max(1, viewportH | 0);
-    if (Array.isArray(input.orderedPasses) && !Array.isArray(input.targets)) {
-      return rgCompilePrebuilt(input, vw, vh);
+    const targets: Record<string, NormalizedTargetDesc> = Object.create(null);
+    if (input.orderedPasses && !Array.isArray(input.targets)) {
+      for (const [name, desc] of Object.entries(input.targets || {})) {
+        targets[name] = rgNormalizeTarget({ ...desc, name });
+      }
+      const order = input.orderedPasses.map((cp, index) => ({ index, pass: rgPassCopy(cp.pass), dependsOn: cp.dependsOn?.slice() }));
+      return rgPlan(targets, order, input.prunedPasses?.slice() || [], input.viewportWidth || vw, input.viewportHeight || vh);
     }
-
-    const rawTargets = Array.isArray(input.targets) ? input.targets : [];
-    const targets: Record<string, NormalizedTargetDesc> = {};
-    for (let i = 0; i < rawTargets.length; i++) {
-      const norm = rgNormalizeTarget(rawTargets[i]!);
-      if (Object.prototype.hasOwnProperty.call(targets, norm.name)) throw new Error("rendergraph-wgpu: duplicate target " + norm.name);
+    for (const raw of Array.isArray(input.targets) ? input.targets : []) {
+      const norm = rgNormalizeTarget(raw);
+      if (targets[norm.name]) throw new Error("duplicate target " + norm.name);
       targets[norm.name] = norm;
     }
 
@@ -662,39 +463,25 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
     const indexByName: Record<string, number> = Object.create(null);
     for (let i = 0; i < rawPasses.length; i++) {
       const p = rawPasses[i]!;
-      const name = String(p && p.name ? p.name : "").trim();
-      if (!name) throw new Error("rendergraph-wgpu: empty pass name at " + i);
-      if (indexByName[name] !== undefined) throw new Error("rendergraph-wgpu: duplicate pass " + name);
-      passes.push(Object.assign({}, p, { name, kind: p.kind || "render" }));
+      const name = String(p?.name || "").trim();
+      if (!name) throw new Error("empty pass name at " + i);
+      if (indexByName[name] !== undefined) throw new Error("duplicate pass " + name);
+      passes.push({ ...rgPassCopy(p), name });
       indexByName[name] = i;
     }
 
     const { adj, deps, writersByTarget } = rgBuildDependencies(passes, indexByName, targets);
-    rgDetectCycle(passes, adj);
-    const live = rgComputeLiveMask(passes, deps, writersByTarget, targets, input.outputs || []);
-    const orderedIndices = rgTopoSortLive(passes, adj, deps, live);
-    const prunedPasses = passes.filter((_, i) => !live[i]).map((p) => p.name);
-    const aliasing = rgPlanAliasing(passes, orderedIndices, targets, vw, vh);
-
-    const orderedPasses: CompiledGraphPass[] = orderedIndices.map((origIdx, pos) => {
-      const depNames = deps[origIdx]!.filter((d) => live[d]).map((d) => passes[d]!.name).sort();
-      const rel = (aliasing.releaseByPass[pos] || []).slice().sort();
-      return { index: pos, pass: passes[origIdx]!, dependsOn: depNames, releaseAfter: rel };
-    });
-
-    return {
-      viewportWidth: vw,
-      viewportHeight: vh,
-      orderedPasses,
-      prunedPasses,
-      targets,
-      lifetimes: aliasing.lifetimes,
-      aliasedSlots: aliasing.slots,
-      unaliasedBytes: aliasing.unaliasedBytes,
-      aliasedBytes: aliasing.aliasedBytes,
-      memorySavedBytes: aliasing.unaliasedBytes - aliasing.aliasedBytes,
-      rawSpec: input,
-    };
+    const sorted = rgOrder(passes, adj, deps);
+    const live = new Set<number>();
+    const roots = input.outputs?.length ? input.outputs : Object.keys(targets).filter(n => targets[n]!.lifetime !== "transient");
+    for (const name of roots) for (const writer of writersByTarget[name] || []) live.add(writer);
+    passes.forEach((p, i) => { if (p.sideEffect) live.add(i); });
+    for (const i of live) for (const dep of deps[i]!) live.add(dep);
+    const prunedPasses = passes.filter((_, i) => !live.has(i)).map(p => p.name);
+    const order = sorted.filter(i => live.has(i)).map((i, index): CompiledGraphPass => ({
+      index, pass: passes[i]!, dependsOn: deps[i]!.map(d => passes[d]!.name).sort(),
+    }));
+    return rgPlan(targets, order, prunedPasses, vw, vh, input);
   }
 
   function rgCreateTexture(device: any, label: string, desc: {
@@ -707,78 +494,55 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
     mipLevelCount: number;
     usage: string[];
   }): { texture: any; view: any } {
-    const texDim = desc.dimension === "3d" ? "3d" : "2d";
-    const viewDim = desc.dimension;
-    const size = desc.dimension === "2d" ? [desc.width, desc.height, 1] : [desc.width, desc.height, desc.depthOrArrayLayers];
-    const texture = device.createTexture(Object.assign(
-      { label, dimension: texDim, size, format: desc.format, mipLevelCount: desc.mipLevelCount, usage: rgUsageMask(desc.usage) },
-      ({ 2: { sampleCount: 2 }, 4: { sampleCount: 4 }, 8: { sampleCount: 8 } } as Record<number, any>)[desc.sampleCount],
-    ));
-    const view = texture.createView({ dimension: viewDim });
-    return { texture, view };
+    const { width, height, depthOrArrayLayers, dimension, format, mipLevelCount, sampleCount, usage } = desc;
+    const size = [width, height, dimension === "2d" ? 1 : depthOrArrayLayers];
+    const texture = device.createTexture({ label, dimension: dimension === "3d" ? "3d" : "2d", size,
+      format, mipLevelCount, sampleCount, usage: rgUsageMask(usage) });
+    return { texture, view: texture.createView({ dimension }) };
   }
 
   interface ExecutorState {
     disposed: boolean;
     prefix: string;
     plan: CompiledRenderGraphPlan;
-    slotTextures: { texture: any; view: any }[];
-    persistentTextures: Record<string, { texture: any; view: any }>;
+    textures: { texture: any; view: any }[];
+    owned: Set<unknown>;
+    protectsHistory: boolean;
+    bindings: Record<string, { texture: any; view: any }>;
     externalTargets: Record<string, ExternalTargetBinding>;
-    targetSlotMap: Record<string, number>;
   }
 
   function rgAllocateAll(state: ExecutorState, device: any): void {
-    state.targetSlotMap = Object.create(null);
-    for (let i = 0; i < state.plan.lifetimes.length; i++) {
-      const lt = state.plan.lifetimes[i]!;
-      if (lt.aliasedSlot >= 0) state.targetSlotMap[lt.name] = lt.aliasedSlot;
+    const { plan, prefix, textures, bindings, owned } = state;
+    for (const slot of plan.aliasedSlots)
+      textures.push(rgCreateTexture(device, prefix + "slot-" + slot.slotIndex, slot));
+    for (const { name, aliasedSlot } of plan.lifetimes) {
+      if (aliasedSlot >= 0) bindings[name] = textures[aliasedSlot]!;
     }
-    state.slotTextures = state.plan.aliasedSlots.map((slot) => rgCreateTexture(device, state.prefix + "slot-" + slot.slotIndex, slot));
-    const names = Object.keys(state.plan.targets).sort();
-    for (let i = 0; i < names.length; i++) {
-      const desc = state.plan.targets[names[i]!]!;
+    for (const desc of Object.values(plan.targets)) {
       if (desc.lifetime !== "persistent") continue;
-      const dims = rgResolveDims(desc, state.plan.viewportWidth, state.plan.viewportHeight);
-      state.persistentTextures[desc.name] = rgCreateTexture(device, state.prefix + desc.name, {
-        dimension: desc.dimension,
-        width: dims[0],
-        height: dims[1],
-        depthOrArrayLayers: dims[2],
-        format: desc.format,
-        sampleCount: desc.sampleCount,
-        mipLevelCount: desc.mipLevelCount,
-        usage: desc.usage,
-      });
+      const [width, height, depthOrArrayLayers] = rgResolveDims(desc, plan.viewportWidth, plan.viewportHeight);
+      const binding = rgCreateTexture(device, prefix + desc.name, { ...desc, width, height, depthOrArrayLayers });
+      bindings[desc.name] = binding;
+      textures.push(binding);
+    }
+    for (const { texture, view } of textures) {
+      owned.add(texture);
+      owned.add(view);
     }
   }
 
   function rgReleaseOwned(state: ExecutorState): void {
-    for (let i = 0; i < state.slotTextures.length; i++) {
-      const s = state.slotTextures[i];
-      if (s && s.texture && s.texture.destroy) s.texture.destroy();
-    }
-    state.slotTextures = [];
-    const pNames = Object.keys(state.persistentTextures);
-    for (let i = 0; i < pNames.length; i++) {
-      const p = state.persistentTextures[pNames[i]!];
-      if (p && p.texture && p.texture.destroy) p.texture.destroy();
-    }
-    state.persistentTextures = Object.create(null);
+    for (const binding of state.textures) binding.texture.destroy?.();
+    state.textures.length = 0;
+    state.owned.clear();
+    state.bindings = Object.create(null);
   }
 
-  function rgLookupBinding(
-    state: ExecutorState,
-    name: string,
-    frameExt?: Record<string, ExternalTargetBinding>
-  ): { texture: any; view: any } | null {
-    const ext = rgOwnValue(frameExt, name); if (ext) return { texture: ext.texture || null, view: ext.view };
-    if (state.externalTargets[name]) return { texture: state.externalTargets[name]!.texture || null, view: state.externalTargets[name]!.view };
-    const p = state.persistentTextures[name];
-    if (p) return p;
-    const slotIdx = state.targetSlotMap[name];
-    if (slotIdx !== undefined && state.slotTextures[slotIdx]) return state.slotTextures[slotIdx]!;
-    return null;
+  function rgLookupBinding(state: ExecutorState, name: string, frameExt?: Record<string, ExternalTargetBinding>) {
+    if (state.plan.targets[name]?.lifetime === "external")
+      return rgOwnValue(frameExt, name) || state.externalTargets[name];
+    return state.bindings[name];
   }
 
   function rgMakePassContext(
@@ -790,7 +554,7 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
     frameCtx: RenderGraphFrameContext | undefined,
     inlineTiming: boolean
   ): RenderGraphPassContext {
-    const ext = frameCtx && frameCtx.external;
+    const ext = frameCtx?.external;
     return {
       device,
       encoder,
@@ -798,8 +562,8 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
       pass: cp.pass,
       passIndex: cp.index,
       inlineTiming,
-      getView: (n: string) => { const b = rgLookupBinding(state, n, ext); return b ? b.view : null; },
-      getTexture: (n: string) => { const b = rgLookupBinding(state, n, ext); return b ? b.texture : null; },
+      getView: (n: string) => rgLookupBinding(state, n, ext)?.view ?? null,
+      getTexture: (n: string) => rgLookupBinding(state, n, ext)?.texture ?? null,
     };
   }
 
@@ -808,15 +572,13 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
     pass: RenderGraphPassSpec,
     frameExt: Record<string, ExternalTargetBinding> | undefined
   ): Record<string, unknown> {
-    const edges = pass.edges || [];
     const colorAttachments: any[] = [];
     let depthStencilAttachment: any = undefined;
-    for (let i = 0; i < edges.length; i++) {
-      const edge = edges[i]!;
+    for (const edge of pass.edges || []) {
       if (edge.access === "read") continue;
-      const desc = Object.prototype.hasOwnProperty.call(state.plan.targets, edge.target) ? state.plan.targets[edge.target] : undefined;
+      const desc = state.plan.targets[edge.target];
       const binding = rgLookupBinding(state, edge.target, frameExt);
-      if (!desc || !binding || !binding.view) continue;
+      if (!desc || !binding?.view) throw new Error("missing attachment: " + edge.target);
       if (desc.kind === "depth") {
         depthStencilAttachment = {
           view: binding.view,
@@ -825,12 +587,12 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
           depthClearValue: typeof desc.clearDepth === "number" ? desc.clearDepth : 1.0,
         };
       } else {
-        const cc = desc.clearColor || [0, 0, 0, 1];
+        const [r = 0, g = 0, b = 0, a = 1] = desc.clearColor || [];
         colorAttachments.push({
           view: binding.view,
           loadOp: edge.loadOp || "clear",
           storeOp: edge.storeOp || "store",
-          clearValue: { r: cc[0] || 0, g: cc[1] || 0, b: cc[2] || 0, a: cc[3] !== undefined ? cc[3] : 1 },
+          clearValue: { r, g, b, a },
         });
       }
     }
@@ -848,44 +610,42 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
     inlineTiming: boolean
   ): void {
     const pass = cp.pass;
-    const handler = rgOwnValue(frameCtx && frameCtx.handlers, pass.name);
-    if (pass.kind === "copy") {
-      if (handler) handler(rgMakePassContext(state, device, encoder, null, cp, frameCtx, inlineTiming));
-      return;
-    }
+    const handler = rgOwnValue(frameCtx?.handlers, pass.name);
+    let passEncoder = null;
     if (pass.kind === "compute") {
       const passDesc: Record<string, unknown> = { label: pass.label || (state.prefix + pass.name) };
-      const tsWrites = rgOwnValue(frameCtx && frameCtx.timestampWrites, pass.name) || pass.timestampWrites;
-      // CRITICAL: Compute pass encoders MUST NEVER attach timestampWrites when host.inlineTiming is active.
-      if (tsWrites && !inlineTiming) passDesc.timestampWrites = tsWrites;
-      const passEncoder = encoder.beginComputePass(passDesc);
-      try {
-        if (handler) handler(rgMakePassContext(state, device, encoder, passEncoder, cp, frameCtx, inlineTiming));
-      } finally {
-        passEncoder.end();
-      }
-      return;
+      const writes = rgOwnValue(frameCtx?.timestampWrites, pass.name) || pass.timestampWrites;
+      if (writes && !inlineTiming) passDesc.timestampWrites = writes;
+      passEncoder = encoder.beginComputePass(passDesc);
+    } else if (pass.kind !== "copy") {
+      passEncoder = encoder.beginRenderPass(rgBuildRenderPassDesc(state, pass, frameCtx?.external));
     }
-    const renderDesc = rgBuildRenderPassDesc(state, pass, frameCtx && frameCtx.external);
-    const passEncoder = encoder.beginRenderPass(renderDesc);
     try {
       if (handler) handler(rgMakePassContext(state, device, encoder, passEncoder, cp, frameCtx, inlineTiming));
     } finally {
-      passEncoder.end();
+      passEncoder?.end();
     }
+  }
+
+  function executorPlan(input: CompiledRenderGraphPlan) {
+    const plan = compile(input);
+    delete plan.rawSpec;
+    return rgFreezePlan(plan);
   }
 
   function createExecutor(deviceOrResources: any, initialPlan: CompiledRenderGraphPlan, opts?: RenderGraphExecutorOptions): RenderGraphExecutor {
     const resolveDevice = (): any => (typeof deviceOrResources === "function" ? deviceOrResources().device : (deviceOrResources.device || deviceOrResources));
-    validateAcyclicOrder(initialPlan);
+
+    const plan = executorPlan(initialPlan);
     const state: ExecutorState = {
       disposed: false,
       prefix: (opts && opts.labelPrefix) || "gosx-rg-",
-      plan: initialPlan,
-      slotTextures: [],
-      persistentTextures: Object.create(null),
+      plan,
+      protectsHistory: Object.values(plan.targets).some(t => t.lifetime === "external" && t.externalAccess === "read-only"),
+      textures: [],
+      owned: new Set(),
+      bindings: Object.create(null),
       externalTargets: Object.create(null),
-      targetSlotMap: Object.create(null),
     };
     rgAllocateAll(state, resolveDevice());
 
@@ -893,13 +653,17 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
       plan: () => state.plan,
       setExternal: (name: string, binding: ExternalTargetBinding | null) => {
         if (!binding) delete state.externalTargets[name];
-        else state.externalTargets[name] = binding;
+        else {
+          const next = rgImport(binding);
+          rgCheckExternals(state, { ...state.externalTargets, [name]: next });
+          state.externalTargets[name] = next;
+        }
       },
-      getView: (name: string) => { const b = rgLookupBinding(state, name); return b ? b.view : null; },
-      getTexture: (name: string) => { const b = rgLookupBinding(state, name); return b ? b.texture : null; },
+      getView: (name: string) => rgLookupBinding(state, name)?.view ?? null,
+      getTexture: (name: string) => rgLookupBinding(state, name)?.texture ?? null,
       getSlotStats: () => ({
-        slotCount: state.slotTextures.length,
-        textureCount: state.slotTextures.length + Object.keys(state.persistentTextures).length,
+        slotCount: state.disposed ? 0 : state.plan.aliasedSlots.length,
+        textureCount: state.textures.length,
         aliasedBytes: state.plan.aliasedBytes,
         unaliasedBytes: state.plan.unaliasedBytes,
         savedBytes: state.plan.memorySavedBytes,
@@ -910,22 +674,23 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
         const h = Math.max(1, height | 0);
         if (w === state.plan.viewportWidth && h === state.plan.viewportHeight) return;
         rgReleaseOwned(state);
-        if (state.plan.rawSpec) state.plan = compile(state.plan.rawSpec, w, h);
-        else {
-          rgReplanViewportAliasing(state, w, h, rgPlanAliasing);
-        }
+        state.plan = executorPlan({ ...state.plan, viewportWidth: w, viewportHeight: h });
         rgAllocateAll(state, resolveDevice());
       },
       execute: (encoder: any, frameCtx?: RenderGraphFrameContext): RenderGraphExecutionReport => {
         if (state.disposed || !encoder) return { executedPasses: [], skippedPasses: [], passCount: 0 };
         validateAcyclicOrder(state.plan);
+        const external = { ...state.externalTargets, ...frameCtx?.external };
+        for (const name of Object.keys(frameCtx?.external || {})) external[name] = rgImport(external[name]!);
+        frameCtx = { ...frameCtx, external, skipPasses: { ...frameCtx?.skipPasses } };
+        rgCheckExternals(state, external, frameCtx);
         const device = resolveDevice();
-        const inlineTiming = Boolean((frameCtx && frameCtx.host && frameCtx.host.inlineTiming) || (opts && opts.host && opts.host.inlineTiming));
+        const inlineTiming = Boolean(frameCtx?.host?.inlineTiming || opts?.host?.inlineTiming);
         const executedPasses: string[] = [];
         const skippedPasses: string[] = [];
         for (let i = 0; i < state.plan.orderedPasses.length; i++) {
           const cp = state.plan.orderedPasses[i]!;
-          if (rgOwnValue(frameCtx && frameCtx.skipPasses, cp.pass.name)) {
+          if (rgOwnValue(frameCtx?.skipPasses, cp.pass.name)) {
             skippedPasses.push(cp.pass.name);
             continue;
           }
@@ -939,7 +704,6 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
         state.disposed = true;
         rgReleaseOwned(state);
         state.externalTargets = Object.create(null);
-        state.targetSlotMap = Object.create(null);
       },
       isDisposed: () => state.disposed,
     };
@@ -951,3 +715,91 @@ function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing
     createExecutor,
   };
 })();
+
+// Detach descriptors before validation. The timestamp dictionary is shallow
+// so the device's GPUQuerySet stays live and retains its identity.
+function rgPassCopy(p: RenderGraphPassSpec): RenderGraphPassSpec {
+  return { ...p, kind: p.kind || "render", edges: p.edges?.map(edge => ({ ...edge })), dependsOn: p.dependsOn?.slice(),
+    workgroupSize: p.workgroupSize?.slice(), dispatch: p.dispatch?.slice(),
+    params: p.params && { ...p.params },
+    timestampWrites: p.timestampWrites && Object.freeze(Object.assign({}, p.timestampWrites)) };
+}
+
+function rgFreezePlan<T>(value: T): T {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) rgFreezePlan(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+// Validate aliases before checking individual edges. setExternal installs
+// one binding at a time. Only execution needs the full set of live imports.
+function rgCheckExternals(state: { plan: CompiledRenderGraphPlan; owned: Set<unknown>; protectsHistory: boolean },
+  bindings: Record<string, ExternalTargetBinding>, frame?: RenderGraphFrameContext): void {
+  const seen = new Map<unknown, boolean>();
+  for (const [name, { view, texture }] of Object.entries(bindings)) {
+    const target = state.plan.targets[name];
+    if (target?.lifetime !== "external") throw new Error("not an external target: " + name);
+    const readOnly = target.externalAccess === "read-only";
+    for (const resource of [view, texture]) {
+      if (!resource) continue;
+      if (state.owned.has(resource) || (seen.has(resource) && seen.get(resource) !== readOnly))
+        throw new Error("external target aliases read-only input: " + name);
+      seen.set(resource, readOnly);
+    }
+  }
+  for (const [name, binding] of Object.entries(bindings)) {
+    if (!binding.texture && state.plan.targets[name]!.externalAccess === "read-only")
+      throw new Error("missing external texture identity for history protection: " + name);
+  }
+  for (const { pass } of state.plan.orderedPasses) {
+    if (rgOwnValue(frame?.skipPasses, pass.name)) continue;
+    for (const edge of pass.edges || []) {
+      const desc = state.plan.targets[edge.target]!;
+      if (desc.lifetime !== "external") continue;
+      const binding = rgOwnValue(bindings, edge.target);
+      if (!binding && frame) throw new Error("missing external binding: " + edge.target);
+      // Opaque sibling views can alias a protected texture even when their identities differ.
+      if (binding && !binding.texture && state.protectsHistory && edge.access !== "read")
+        throw new Error("missing external texture identity for history protection: " + edge.target);
+      if (binding) rgCheckUsage(pass, edge, desc, binding);
+    }
+  }
+}
+
+// Copy-kind handlers may encode a render, storage or copy operation.
+function rgValidateTargetAccess(pass: RenderGraphPassSpec, targets: Record<string, NormalizedTargetDesc>): void {
+  for (const edge of pass.edges || []) {
+    const { target, access } = edge;
+    const desc: NormalizedTargetDesc = rgOwnValue(targets, target);
+    const fail = (message: string): never => { throw new Error(pass.name + ": " + message + " on " + target); };
+    if (!desc) throw new Error("unknown target " + target);
+    if (!["read", "write", "readwrite"].includes(access)) fail("unknown access " + access);
+    if (access !== "read" && desc.externalAccess === "read-only") fail("write to read-only target");
+    if (access !== "write" && desc.externalAccess === "writable") fail("read from writable-only target");
+    rgCheckUsage(pass, edge, desc);
+  }
+}
+
+function rgCheckUsage(pass: RenderGraphPassSpec, { target, access, loadOp }: RenderGraphEdgeSpec, desc: NormalizedTargetDesc, binding?: ExternalTargetBinding): void {
+  const copy = pass.kind === "copy";
+  let mask = desc.usage.length ? rgUsageMask(desc.usage) : undefined;
+  // Imported views may narrow their parent's usage. Opaque wrappers
+  // contribute no restriction, but a readable zero mask permits nothing.
+  if (binding) for (const resource of [binding.texture, binding.view]) {
+    let usage: unknown;
+    try { usage = (resource as any)?.usage; } catch { continue; }
+    if (typeof usage === "number" && Number.isSafeInteger(usage))
+      mask = mask === undefined ? usage : mask & usage;
+  }
+  const require = (bits: number, label: string) => {
+    if (mask !== undefined && !(mask & bits)) throw new Error(pass.name + ": missing " + label + " usage on " + target);
+  };
+  if (access !== "read") {
+    const kind = pass.kind === "compute" ? "storage-binding" : "render-attachment";
+    require(copy ? 16 | 8 | 2 : rgFlags[kind]!, copy ? "render-attachment, storage-binding or copy-dst" : kind);
+  }
+  const attachmentLoad = (pass.kind || "render") === "render" && access === "readwrite" && loadOp === "load";
+  if (access !== "write" && !attachmentLoad) require(copy ? 4 | 8 | 1 : 4 | 8, "texture-binding or storage-binding");
+}

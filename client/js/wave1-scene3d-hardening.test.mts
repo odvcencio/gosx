@@ -229,6 +229,7 @@ test("wave1 1A-c: TAA dispose destroys _gosxTAAPreviousSkin buffers registered o
     WGSL_POINTS_SHADE: "",
     sceneMat4MultiplyInto: () => {},
   }));
+  vm.runInContext(transpileScene3DSource("../runtime/scene3d/temporal-camera.ts"), ctx);
   vm.runInContext(transpileScene3DSource("../runtime/scene3d/taa-wgpu.ts"), ctx);
   const taa = ctx.wgpuCreateTemporalAA(() => ({
     device,

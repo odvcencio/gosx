@@ -760,6 +760,7 @@ function createSceneModelHydration(host: any) {
   }
 
   async function loadSceneModelAsset(src: string, mount: any, hydrationMeta: any) {
+    const signal = hydrationMeta?.signal || modelGenerationSignal(hydrationMeta?.state, hydrationMeta?.generation);
     const key = String(src || "").trim();
     if (!key) {
       return parseSceneModelAsset({}, key);
@@ -794,8 +795,16 @@ function createSceneModelHydration(host: any) {
       publishSceneModelAssetStatus(mount, "loading", key, cached, "", statusMeta);
     }
     if (!cached) {
+      const controller = typeof AbortController === "undefined" ? null : new AbortController();
+      const sharedLoadOptions = {
+        signal: controller?.signal,
+        scope: hydrationMeta?.scope ?? mount ?? hydrationMeta?.state?._modelStatusMount ?? hydrationMeta?.state,
+      };
       const loadPromise = (async function() {
+        let release;
         try {
+          release = await acquireModelLoad(sharedLoadOptions.scope, controller?.signal);
+          if (controller?.signal.aborted) throw controller.signal.reason;
           if (format === "glb" || format === "gltf") {
             // GLTF parsing lives in a sub-feature chunk that's fetched
             // on demand — the first .glb/.gltf request on a page pays
@@ -805,7 +814,7 @@ function createSceneModelHydration(host: any) {
             var gltfApi = await ensureGLTFFeatureLoaded();
             const variantContext = variantScope ? variantScope.ready : null;
             const asset = parseSceneModelAsset(gltfApi.gltfSceneToModelAsset(
-              await gltfApi.sceneLoadGLTFModel(key, variantContext, retainMorphs),
+              await gltfApi.sceneLoadGLTFModel(key, variantContext, retainMorphs, sharedLoadOptions),
               key
             ), key);
             // Explicit WebGL scene prewarms include palette/bounds work before
@@ -821,25 +830,32 @@ function createSceneModelHydration(host: any) {
                 asset._crowdUnsupported = String(error && error.message || error);
               }
             }
-            if (!variantScope || !variantScope.retired) sceneModelAssetReady.add(cacheKey);
+            if (!controller?.signal.aborted && !variantScope?.retired) sceneModelAssetReady.add(cacheKey);
             return { asset, error: null };
           }
-          const response = await fetch(key, { credentials: "same-origin" });
+          const response = await fetch(key, { credentials: "same-origin", signal: controller?.signal });
           if (!response || !response.ok) {
             throw new Error("HTTP " + String(response && response.status || 0));
           }
           const asset = parseSceneModelAsset(await response.json(), key);
-          if (!variantScope || !variantScope.retired) sceneModelAssetReady.add(cacheKey);
+          if (!controller?.signal.aborted && !variantScope?.retired) sceneModelAssetReady.add(cacheKey);
           return { asset, error: null };
         } catch (error) {
-          console.warn("[gosx] failed to load Scene3D model asset:", key, error && error.message ? error.message : error);
-          gosxSceneEmit("warn", "model-asset-load-failed", {
-            asset: String(key || ""),
-            error: error && error.message ? String(error.message) : String(error),
-          });
+          if (!controller?.signal.aborted) {
+            console.warn("[gosx] failed to load Scene3D model asset:", key, error && error.message ? error.message : error);
+            gosxSceneEmit("warn", "model-asset-load-failed", {
+              asset: String(key || ""),
+              error: error && error.message ? String(error.message) : String(error),
+            });
+          }
           return { asset: parseSceneModelAsset({}, key), error };
+        } finally {
+          release?.();
         }
       })();
+      // Consumer ownership belongs to this exact promise. A retry gets its
+      // own controller even while an aborted request is still unwinding.
+      Object.assign(loadPromise, { controller, consumers: 0 });
       sceneModelAssetCache.set(cacheKey, loadPromise);
       // Failed entries must not poison the page for its lifetime. Keep the
       // in-flight Promise long enough to deduplicate current waiters, then
@@ -851,7 +867,25 @@ function createSceneModelHydration(host: any) {
         }
       });
     }
-    const result = await sceneModelAssetCache.get(cacheKey);
+    const pending = sceneModelAssetCache.get(cacheKey);
+    pending.consumers++;
+    const cancel = () => {
+      if (!--pending.consumers && pending.controller) {
+        if (sceneModelAssetCache.get(cacheKey) === pending) {
+          sceneModelAssetCache.delete(cacheKey);
+          sceneModelAssetReady.delete(cacheKey);
+        }
+        pending.controller.abort();
+      }
+    };
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener("abort", cancel, { once: true });
+    let result;
+    try {
+      result = await pending;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
     if (sceneModelHydrationIsCurrent(hydrationMeta)) {
       if (result.error) {
         publishSceneModelAssetStatus(mount, "error", key, cached,
@@ -862,6 +896,61 @@ function createSceneModelHydration(host: any) {
     }
     return result.asset;
   }
+
+  // Limit cache misses, not subscriptions. Every stage must be able to join
+  // its pending promise before the old generation releases its subscriptions.
+  const modelLoads = new Map<any, { running: number; waiting: Set<() => void> }>();
+  async function acquireModelLoad(scope: any, signal?: AbortSignal) {
+    const pool = modelLoads.get(scope) || { running: 0, waiting: new Set<() => void>() };
+    modelLoads.set(scope, pool);
+    if (pool.running < 4) pool.running++;
+    else await new Promise<void>((resolve, reject) => {
+      const start = () => {
+        signal?.removeEventListener("abort", cancel);
+        pool.waiting.delete(start);
+        resolve();
+      };
+      const cancel = () => {
+        pool.waiting.delete(start);
+        reject(signal?.reason);
+      };
+      pool.waiting.add(start);
+      signal?.addEventListener("abort", cancel, { once: true });
+    });
+    return () => {
+      const next = pool.waiting.values().next().value;
+      if (next) next();
+      else if (!--pool.running) modelLoads.delete(scope);
+    };
+  }
+
+  // All model stages subscribe synchronously before their first await.
+  // Retire the previous generation after that fan-out, including when all
+  // replacements were ready or reused and no new fetch was necessary.
+  const modelGenerations = new WeakMap<object, any>();
+  function modelGenerationSignal(state: any, generation: number) {
+    if (!state || generation == null || typeof AbortController === "undefined") return;
+    const prior = modelGenerations.get(state);
+    if (prior?.generation === generation) return prior.controller.signal;
+    const controller = new AbortController();
+    if (generation < prior?.generation) {
+      controller.abort();
+      return controller.signal;
+    }
+    modelGenerations.set(state, { generation, controller });
+    if (prior) Promise.resolve().then(() => prior.controller.abort());
+
+    // The mount commits an empty selection without entering hydrateGeneration.
+    const mount = state._modelStatusMount;
+    const event = "gosx:scene3d:model-hydration-status";
+    const committed = (e: any) => {
+      if (e.target === mount && e.detail?.committed && e.detail.generation > generation) controller.abort();
+    };
+    mount?.addEventListener?.(event, committed);
+    controller.signal.addEventListener("abort", () => mount?.removeEventListener?.(event, committed), { once: true });
+    return controller.signal;
+  }
+
   async function sceneStageModelHydration(state: any, model: any, modelIndex: any, generation: any) {
     const staged = {
       model,
@@ -1066,6 +1155,7 @@ function createSceneModelHydration(host: any) {
   }
 
   async function hydrateGeneration(state: any, generation: number, models: any[], counts: any) {
+    if (typeof AbortController !== "undefined") modelGenerationSignal(state, generation);
     const previousStaticModels = state._hydratedModelRecords && state._hydratedModelRecords.staticModels;
     const previousRigidInstances = state._hydratedModelRecords && state._hydratedModelRecords.rigidInstances;
     const previousAnimated = state._hydratedModelRecords && state._hydratedModelRecords.animatedModels;
