@@ -862,7 +862,7 @@ function createSceneModelHydration(host: any) {
     }
     return result.asset;
   }
-  async function sceneStageModelHydration(state: any, model: any, modelIndex: any, generation: any) {
+  async function sceneStageModelHydration(state: any, model: any, modelIndex: any, generation: any, _sampledClipSnapshots?: WeakMap<object, any[]>) {
     const staged = {
       model,
       modelIndex,
@@ -879,6 +879,7 @@ function createSceneModelHydration(host: any) {
     const stageState = {
       _modelAnimations: staged.modelAnimations,
       _modelSkins: staged.modelSkins,
+      _sampledClipSnapshots,
       _clipFrameLayers: state && (state._clipFrameLayers || (state._clipFrameLayers = new Map())),
     };
     let stage = "load";
@@ -1066,6 +1067,7 @@ function createSceneModelHydration(host: any) {
   }
 
   async function hydrateGeneration(state: any, generation: number, models: any[], counts: any) {
+    const sampledClipSnapshots = new WeakMap<object, any[]>();
     const previousStaticModels = state._hydratedModelRecords && state._hydratedModelRecords.staticModels;
     const previousRigidInstances = state._hydratedModelRecords && state._hydratedModelRecords.rigidInstances;
     const previousAnimated = state._hydratedModelRecords && state._hydratedModelRecords.animatedModels;
@@ -1097,7 +1099,7 @@ function createSceneModelHydration(host: any) {
           _pendingRigidPoseRevision: rigid._poseRevision || 0,
         }) };
       }
-      return sceneStageModelHydration(state, model, modelIndex, generation);
+      return sceneStageModelHydration(state, model, modelIndex, generation, sampledClipSnapshots);
     }));
 
     if (!sceneModelHydrationIsCurrent({ state, generation })) {

@@ -928,7 +928,7 @@ test("bonePins: late skin hydration, joint*modelMatrix targets, no-tick/catch-up
   host.syncAndStep(enc, bundle, { sceneTime: 10 });
   host.syncAndStep(enc, bundle, { sceneTime: 10 + 1 / 60 });
   const rest = boneLastTarget(state) ?? boneRestPositions(state);
-  assert.ok(rest, "rest positions must be observable for static/free vertex comparison");
+  if (!rest) throw new Error("rest positions must be observable for static/free vertex comparison");
   assert.ok(Array.from(rest).every((v: number) => Number.isFinite(v)));
 
   // Late-arriving skin at the same palette array; a no-tick frame writes no targets.
@@ -1005,7 +1005,7 @@ test("bonePins: invalid vertex/joint indices and malformed/non-finite binds are 
   fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 30 });
   fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 30 + 1 / 60 });
   const vals = boneLastTarget(fx.state);
-  assert.ok(vals, "valid bone pin must still produce a target upload");
+  if (!vals) throw new Error("valid bone pin must still produce a target upload");
   assert.ok(Array.from(vals).every((v: number) => Number.isFinite(v)), "invalid pins must never write non-finite targets");
   assert.deepEqual(boneVertex(vals, 1), [6, 22, 34], "valid pin must be unaffected by invalid siblings");
   assert.equal(boneHasTargets(fx.state), 1);
@@ -1118,7 +1118,7 @@ test("bonePins: noncontiguous last-vertex pin on explicit indexed quad, inverse 
 
   // Last vertex (3) is bone-pinned (noncontiguous with any static pin): invMass 0 there, positive elsewhere.
   const invMass = boneLastInvMass(state);
-  assert.ok(invMass, "target-pos/inv-mass writes must be recorded by the mock device");
+  if (!invMass) throw new Error("target-pos/inv-mass writes must be recorded by the mock device");
   assert.equal(invMass.length, 4, "explicit indexed quad must produce exactly 4 vertices");
   assert.equal(invMass[3], 0, "bone-pinned last vertex must have inverse mass 0");
   for (const v of [0, 1, 2]) assert.ok(invMass[v] > 0, `free vertex ${v} must have positive inverse mass`);
@@ -1145,6 +1145,7 @@ test("bonePins: noncontiguous last-vertex pin on explicit indexed quad, inverse 
   assert.ok(state.destroyed.length > destroyedBeforeRebind, "changing bonePin joint index must rebuild the solver");
   assert.ok(state.buffers.length > buffersBeforeRebind, "changing bonePin joint index must allocate replacement GPU buffers");
   const rebuiltInvMass = boneLastInvMass(state);
+  if (!rebuiltInvMass) throw new Error("target-pos/inv-mass writes must be recorded by the mock device after rebind");
   assert.equal(rebuiltInvMass[3], 0, "rebound last vertex must remain pinned (inverse mass 0)");
   for (const v of [0, 1, 2]) assert.ok(rebuiltInvMass[v] > 0, `free vertex ${v} must keep positive inverse mass after rebind`);
   // bind(1,1,0) through joint0 identity+(10,0,0), then identity modelMatrix -> (11,1,0).

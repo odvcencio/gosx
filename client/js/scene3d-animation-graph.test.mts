@@ -38,6 +38,7 @@ type AgDeferredGltf = {
 };
 type AgTestGlobals = {
   __gosx_test_agBindChannel: (channel: AgChannelSpec, nodeCount: number) => AgBoundChannel | null;
+  __gosx_test_agBindClips: (clips: unknown[], nodeCount: number, into: { list: AgBoundClip[]; byName: Map<string, number> }) => { list: AgBoundClip[]; byName: Map<string, number> };
   __gosx_test_agEvalChannel: (channel: AgBoundChannel, time: number, out: Float64Array) => void;
   __gosx_test_agAttachSources: (model: AgFakeModel, sources: { src: string }[], targetMap: unknown) => void;
   __gosx_test_rigMapHumanoid: (nodes: AgFakeNode[], skins: unknown[], scheme: string, overrides: unknown) => unknown;
@@ -60,6 +61,7 @@ export function loadChunk(extra = {}) {
     // Test-only: bound-channel evaluation and source attachment for the
     // morph-weight width and clip-source ordering regressions below.
     "window.__gosx_test_agBindChannel = agBindChannel;",
+    "window.__gosx_test_agBindClips = agBindClips;",
     "window.__gosx_test_agEvalChannel = agEvalChannel;",
     "window.__gosx_test_agAttachSources = agAttachSources;",
     "window.__gosx_test_rigMapHumanoid = rigMapHumanoid;",
@@ -68,9 +70,48 @@ export function loadChunk(extra = {}) {
   vm.runInContext(transpile(source), context, { filename: "bootstrap-feature-scene3d-animation-graph.js" });
   const testGlobals = sandbox as unknown as AgTestGlobals;
   return { sandbox, context, api: sandbox.__gosx_scene3d_animation_graph_api, aimEnd: sandbox.__gosx_test_ikAimEnd,
-    agBindChannel: testGlobals.__gosx_test_agBindChannel, agEvalChannel: testGlobals.__gosx_test_agEvalChannel,
+    agBindChannel: testGlobals.__gosx_test_agBindChannel, agBindClips: testGlobals.__gosx_test_agBindClips, agEvalChannel: testGlobals.__gosx_test_agEvalChannel,
     agAttachSources: testGlobals.__gosx_test_agAttachSources, rigMapHumanoid: testGlobals.__gosx_test_rigMapHumanoid };
 }
+
+// --- agBindClips lazy sampled channels -----------------------------------------
+test("agBindClips lazy sampled channels", () => {
+  const agLazyAssert = (condition: boolean, message: string): void => { assert.ok(condition, message); };
+  const { agBindClips } = loadChunk();
+  const rotationChannel = (): AgChannelSpec => ({ targetID: 1, property: "rotation", interpolation: "LINEAR", times: [0, 1], values: [0, 0, 0, 1, 0, 0, 0, 1] });
+  let lazyReads = 0;
+  const lazyClip = { _gosxLazySampledChannels: true, name: "Rig|Flick", duration: 1, get channels() { lazyReads++; return [rotationChannel()]; } };
+  const intoA: { list: AgBoundClip[]; byName: Map<string, number> } = { list: [], byName: new Map() };
+  const intoB: { list: AgBoundClip[]; byName: Map<string, number> } = { list: [], byName: new Map() };
+  const boundA = agBindClips([lazyClip], 2, intoA);
+  const boundB = agBindClips([lazyClip], 2, intoB);
+  agLazyAssert(boundA === intoA && boundB === intoB, "agBindClips must mutate and return into");
+  agLazyAssert(lazyReads === 0, "binding a lazy clip must not read channels");
+  agLazyAssert(intoA.byName.get("Rig|Flick") === 0 && intoA.byName.get("Flick") === 0, "lazy clip must register full name and alias");
+  agLazyAssert(intoB.byName.get("Rig|Flick") === 0 && intoB.byName.get("Flick") === 0, "second lazy binding must register full name and alias");
+  agLazyAssert(lazyReads === 0, "byName alias lookup must not read channels");
+  const channelsA = intoA.list[0]!.channels;
+  agLazyAssert(lazyReads === 1, "first channels access must read source channels once");
+  agLazyAssert(channelsA.length === 1 && channelsA[0]!.node === 1 && channelsA[0]!.code === 1 && channelsA[0]!.width === 4, "lazy rotation channel must bind on demand");
+  agLazyAssert(intoA.list[0]!.channels === channelsA && lazyReads === 1, "repeated channels access must be memoized");
+  const channelsB = intoB.list[0]!.channels;
+  agLazyAssert(lazyReads === 2, "second binding must read source channels once on demand");
+  agLazyAssert(intoB.list[0]!.channels === channelsB && lazyReads === 2, "second binding channels access must be memoized");
+  agLazyAssert(channelsA !== channelsB && channelsA[0] !== channelsB[0], "bindings must not share channel objects");
+  agLazyAssert(channelsA[0]!.times !== channelsB[0]!.times && channelsA[0]!.values !== channelsB[0]!.values && channelsA[0]!.ref !== channelsB[0]!.ref, "bindings must not share channel arrays");
+  channelsA[0]!.hint = 1; channelsA[0]!.times[0] = 9; channelsA[0]!.values[0] = 9;
+  agLazyAssert(channelsB[0]!.hint === 0 && channelsB[0]!.times[0] === 0 && channelsB[0]!.values[0] === 0, "bound channels and hints must be isolated across bindings");
+  let eagerReads = 0;
+  const eagerClip = { name: "Plain", duration: 1, get channels() { eagerReads++; return [rotationChannel()]; } };
+  const intoEager: { list: AgBoundClip[]; byName: Map<string, number> } = { list: [], byName: new Map() };
+  agBindClips([eagerClip], 2, intoEager);
+  agLazyAssert(eagerReads === 1, "unmarked clip channels must be read eagerly at bind time");
+  const eagerChannels = intoEager.list[0]!.channels;
+  agLazyAssert(eagerReads === 1 && eagerChannels.length === 1 && eagerChannels[0]!.code === 1, "unmarked clip must bind eagerly");
+  const intoInvalid: { list: AgBoundClip[]; byName: Map<string, number> } = { list: [], byName: new Map() };
+  agBindClips([null, { name: "BadChannels", duration: 1, channels: "nope" }, { name: "MissingChannels", duration: 1 }], 2, intoInvalid);
+  agLazyAssert(intoInvalid.list.length === 0 && intoInvalid.byName.size === 0, "invalid unmarked clips must be skipped");
+});
 
 // --- GSA1 encoder mirroring motion/animgraph.FrameEncoder ---------------------
 export function encodeFrame(models) {
