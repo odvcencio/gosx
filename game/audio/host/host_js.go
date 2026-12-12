@@ -13,14 +13,19 @@ import (
 
 // HostJS is the real browser Host, backed by a WebAudio AudioContext.
 type HostJS struct {
-	ctx      js.Value
-	mixer    js.Value // window.__gosx.audioMixer when shared
-	shared   bool
-	closed   bool
-	lifetime context.Context
-	cancel   context.CancelFunc
-	worklets map[*WorkletNodeJS]struct{}
-	sources  map[*sourceNodeJS]struct{}
+	ctx                      js.Value
+	mixer                    js.Value // window.__gosx.audioMixer when shared
+	shared                   bool
+	closed                   bool
+	lifetime                 context.Context
+	cancel                   context.CancelFunc
+	worklets                 map[*WorkletNodeJS]struct{}
+	sources                  map[*sourceNodeJS]struct{}
+	inputs                   map[*InputJS]struct{}
+	inputHandlers            []func()
+	deviceChange             js.Func
+	hasDeviceChange          bool
+	deviceListenerRegistered bool
 }
 
 // NewHostJS creates an AudioContext-backed Host. It fails if neither
@@ -45,7 +50,7 @@ func NewHostJSWithOptions(options HostOptions) (host *HostJS, err error) {
 		}
 		if !mixer.IsUndefined() {
 			lifetime, cancel := context.WithCancel(context.Background())
-			return &HostJS{ctx: ctx, mixer: mixer, shared: true, lifetime: lifetime, cancel: cancel, worklets: make(map[*WorkletNodeJS]struct{}), sources: make(map[*sourceNodeJS]struct{})}, nil
+			return &HostJS{ctx: ctx, mixer: mixer, shared: true, lifetime: lifetime, cancel: cancel, worklets: make(map[*WorkletNodeJS]struct{}), sources: make(map[*sourceNodeJS]struct{}), inputs: make(map[*InputJS]struct{})}, nil
 		}
 	}
 	ctor := js.Global().Get("AudioContext")
@@ -64,7 +69,7 @@ func NewHostJSWithOptions(options HostOptions) (host *HostJS, err error) {
 	}
 	audioContext := ctor.New(settings)
 	lifetime, cancel := context.WithCancel(context.Background())
-	return &HostJS{ctx: audioContext, lifetime: lifetime, cancel: cancel, worklets: make(map[*WorkletNodeJS]struct{}), sources: make(map[*sourceNodeJS]struct{})}, nil
+	return &HostJS{ctx: audioContext, lifetime: lifetime, cancel: cancel, worklets: make(map[*WorkletNodeJS]struct{}), sources: make(map[*sourceNodeJS]struct{}), inputs: make(map[*InputJS]struct{})}, nil
 }
 
 func (h *HostJS) CurrentTime() float64 { return h.ctx.Get("currentTime").Float() }
@@ -180,6 +185,8 @@ func jsValueOf(n Node) js.Value {
 		return v.value
 	case *WorkletNodeJS:
 		return v.value
+	case *InputJS:
+		return v.source
 	case *oscillatorNodeJS:
 		return v.value
 	case *pannerNodeJS:

@@ -60,7 +60,8 @@ func (h *HostJS) transition(method string) (err error) {
 }
 
 // Close immediately disables owned worklet ports and releases their handlers,
-// then waits for the context to close. It is idempotent. Call from a goroutine.
+// stops and releases every open input, then waits for the context to close.
+// It is idempotent. Call from a goroutine.
 func (h *HostJS) Close() (err error) {
 	defer recoverAudio("close", &err)
 	if h.closed {
@@ -76,6 +77,10 @@ func (h *HostJS) Close() (err error) {
 		source.Disconnect()
 		delete(h.sources, source)
 	}
+	for input := range h.inputs {
+		_ = input.Close()
+	}
+	h.releaseDeviceListener()
 	if h.shared || h.ctx.Get("state").String() == "closed" {
 		// The shared context belongs to the page, not to this host.
 		return nil
