@@ -861,7 +861,7 @@
         const matIn = def.material && typeof def.material === "object" ? def.material : {};
         const solverIn = def.solver && typeof def.solver === "object" ? def.solver : {};
         const selfContactRadius = Number(solverIn.selfContactRadius ?? def.selfContactRadius) || undefined;
-        const drawBothSides = (defKind === "cloth" && Number(selfContactRadius) > 0) ||
+        const drawBothSides = defKind === "shell" || (defKind === "cloth" && Number(selfContactRadius) > 0) ||
           (defKind === "softbody" ? Boolean(obj.doubleSided) : obj.doubleSided !== false);
         let entry = entries.get(item.key);
         const peekKey = entry ? peekDeformableGeometryKey(obj, bundle, defKind, def, num) : null;

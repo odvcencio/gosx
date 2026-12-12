@@ -3143,7 +3143,7 @@
       // The deformable host can advance at most three 60 Hz ticks per frame.
       // Keep driven colliders on that clock after a stall or a cold GPU start.
       if (!animationPaused && !motion.reducedMotion) {
-        clockSeconds += sceneState.deformables?.length ? Math.min(frameDeltaSeconds, 3 / 60) : frameDeltaSeconds;
+        clockSeconds += sceneState.deformables?.length ? (readySent ? Math.min(frameDeltaSeconds, 3 / 60) : 0) : frameDeltaSeconds;
       }
       const timeSeconds = clockSeconds;
       if (dayCycle) dayCycle.advance(timeSeconds);
