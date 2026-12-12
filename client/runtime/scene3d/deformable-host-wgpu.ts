@@ -621,6 +621,102 @@
     return count;
   }
 
+  interface BonePinDef { vertex: number; joint: number; bind: [number, number, number]; }
+  function isStrictFiniteNumber(value: any): value is number {
+    return typeof value === "number" && Number.isFinite(value);
+  }
+  function validBonePin(p: any): boolean {
+    if (!p || typeof p !== "object") return false;
+    const vertex = p.vertex, joint = p.joint, bind = p.bind;
+    return typeof vertex === "number" && Number.isInteger(vertex) && vertex >= 0
+      && typeof joint === "number" && Number.isInteger(joint) && joint >= 0
+      && Array.isArray(bind) && bind.length >= 3
+      && isStrictFiniteNumber(bind[0]) && isStrictFiniteNumber(bind[1]) && isStrictFiniteNumber(bind[2]);
+  }
+  function parseBonePins(def: any): BonePinDef[] {
+    const raw = def && Array.isArray(def.bonePins) ? def.bonePins : null;
+    if (!raw || raw.length === 0) return [];
+    const out: BonePinDef[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      const p: any = raw[i];
+      if (!validBonePin(p)) continue;
+      out.push({ vertex: p.vertex, joint: p.joint, bind: [p.bind[0], p.bind[1], p.bind[2]] });
+    }
+    return out;
+  }
+  function bonePinKeyPart(def: any): string {
+    const raw = def && Array.isArray(def.bonePins) ? def.bonePins : null;
+    if (!raw || raw.length === 0) return "";
+    let part = String(def.skinnedBodyId || "") + "#";
+    let valid = 0;
+    for (let i = 0; i < raw.length; i++) {
+      const p: any = raw[i];
+      if (!validBonePin(p)) continue;
+      if (valid++ > 0) part += ";";
+      part += p.vertex + ":" + p.joint + ":" + p.bind[0] + "," + p.bind[1] + "," + p.bind[2];
+    }
+    return valid > 0 ? part : "";
+  }
+  // targets is DENSE: indexed by actual vertex (vertex*3), holding every
+  // vertex xyz. Only entries for bone-pinned vertices are overwritten;
+  // all other vertices keep their bind-pose copy from geom.positions.
+  function applyBonePinsToDenseTargets(
+    pins: readonly BonePinDef[],
+    jointMatrices: ArrayLike<number>,
+    bodyMatrix: ArrayLike<number> | null,
+    targets: Float32Array,
+  ): boolean {
+    let hasTargets = false;
+    const jmLength = jointMatrices.length;
+    const hasBody = !!bodyMatrix && bodyMatrix.length >= 16;
+    for (let bi = 0; bi < pins.length; bi++) {
+      const pin = pins[bi]!;
+      const off = pin.joint * 16;
+      if (!Number.isInteger(pin.joint) || pin.joint < 0 || off < 0 || off + 16 > jmLength) continue;
+      let ok = true;
+      for (let a = 0; a < 16; a++) {
+        if (!isStrictFiniteNumber(jointMatrices[off + a])) { ok = false; break; }
+      }
+      if (!ok) continue;
+      if (hasBody) {
+        for (let a = 0; a < 16; a++) {
+          if (!isStrictFiniteNumber(bodyMatrix![a])) { ok = false; break; }
+        }
+        if (!ok) continue;
+      }
+      const bx = pin.bind[0], by = pin.bind[1], bz = pin.bind[2];
+      if (!isStrictFiniteNumber(bx) || !isStrictFiniteNumber(by) || !isStrictFiniteNumber(bz)) continue;
+      let tx = jointMatrices[off]! * bx + jointMatrices[off + 4]! * by + jointMatrices[off + 8]! * bz + jointMatrices[off + 12]!;
+      let ty = jointMatrices[off + 1]! * bx + jointMatrices[off + 5]! * by + jointMatrices[off + 9]! * bz + jointMatrices[off + 13]!;
+      let tz = jointMatrices[off + 2]! * bx + jointMatrices[off + 6]! * by + jointMatrices[off + 10]! * bz + jointMatrices[off + 14]!;
+      if (hasBody) {
+        const mm = bodyMatrix!;
+        const wx = mm[0]! * tx + mm[4]! * ty + mm[8]! * tz + mm[12]!;
+        const wy = mm[1]! * tx + mm[5]! * ty + mm[9]! * tz + mm[13]!;
+        const wz = mm[2]! * tx + mm[6]! * ty + mm[10]! * tz + mm[14]!;
+        tx = wx; ty = wy; tz = wz;
+      }
+      const rx = Math.fround(tx), ry = Math.fround(ty), rz = Math.fround(tz);
+      if (!Number.isFinite(rx) || !Number.isFinite(ry) || !Number.isFinite(rz)) continue;
+      const voff = pin.vertex * 3;
+      if (voff < 0 || voff + 3 > targets.length) continue;
+      targets[voff] = rx; targets[voff + 1] = ry; targets[voff + 2] = rz;
+      hasTargets = true;
+    }
+    return hasTargets;
+  }
+  function resolveSkinnedBody(objectMap: Map<string, any>, bodyId: string): any {
+    if (!bodyId) return null;
+    const direct = objectMap.get(bodyId);
+    if (direct && direct.skin && direct.skin.jointMatrices && direct.skin.jointMatrices.length >= 16) return direct;
+    const prefix = bodyId + "/";
+    let found: any = null;
+    objectMap.forEach((o: any) => {
+      if (found || !o || !o.id || String(o.id).indexOf(prefix) !== 0) return;
+      if (o.skin && o.skin.jointMatrices && o.skin.jointMatrices.length >= 16) found = o;
+    });
+    return found;
+  }
   function buildStructuralConfigKey(geomKey: string, targetId: string, defKind: string, def: any, matIn: any, solverIn: any, num: (v: any, f: number) => number): string {
     const pinned = Array.isArray(def.pinnedVertices) ? def.pinnedVertices.join(",") : "";
     const solverMode = (solverIn.mode || solverIn.solverMode || (typeof def.solver === "string" ? def.solver : "")) === "gd" ? "gd" : "nedo";
@@ -654,6 +750,7 @@
       num(solverIn.selfContactRadius ?? def.selfContactRadius, 0),
       num(solverIn.queryRadius ?? def.queryRadius, 0),
       num(solverIn.datRelaxation ?? def.datRelaxation, 0),
+      bonePinKeyPart(def),
     ].join("|");
   }
 
@@ -786,6 +883,7 @@
       liftCoeff: number;
       grav: [number, number, number];
       damping: number | undefined;
+      pinTargets: Float32Array | null;
     }> = [];
     const FIXED_STEP_DT = 1 / 60;
     const MAX_TICKS_PER_FRAME = 3;
@@ -887,7 +985,29 @@
           const densityVal = Number(matIn.density ?? def.density);
           const thicknessVal = Number(matIn.thickness ?? def.thickness);
           const dampingVal = Number(def.damping ?? matIn.damping);
-          const pinned = Array.isArray(def.pinnedVertices) ? def.pinnedVertices : undefined;
+          const staticPinned: any[] = Array.isArray(def.pinnedVertices) ? def.pinnedVertices : [];
+          const geomVertCount = (geom.positions.length / 3) | 0;
+          const bonePins = parseBonePins(def).filter((p) => p.vertex < geomVertCount);
+          const densePinned: number[] = [];
+          let pinTargets: Float32Array | null = null;
+          if (bonePins.length > 0) {
+            // Dense buffer: a full copy of every vertex position, indexed by
+            // actual cloth vertex. The solver reads target_pos[vertex], so a
+            // pin-slot-compacted array would scramble non-contiguous pins.
+            pinTargets = new Float32Array(geom.positions);
+            const seenPins = new Set<number>();
+            for (let pi = 0; pi < staticPinned.length; pi++) {
+              const pv = Number(staticPinned[pi]);
+              if (!Number.isInteger(pv) || pv < 0 || seenPins.has(pv)) continue;
+              seenPins.add(pv); densePinned.push(pv);
+            }
+            for (let bi = 0; bi < bonePins.length; bi++) {
+              const bv = bonePins[bi]!.vertex;
+              if (seenPins.has(bv)) continue;
+              seenPins.add(bv); densePinned.push(bv);
+            }
+          }
+          const pinned = pinTargets ? densePinned : (Array.isArray(def.pinnedVertices) ? def.pinnedVertices : undefined);
           const meshData: any = geom.mode === "tet" && typeof api.buildTetMeshData === "function"
             ? api.buildTetMeshData(geom.positions, geom.tets, pinned, {
                 density: Number.isFinite(densityVal) && densityVal > 0 ? densityVal : undefined,
@@ -1000,6 +1120,9 @@
             optimizerModel: modelUrl,
             weightsAppliedUrl: cachedW && cachedW.state === "ready" ? modelUrl : "",
             geometryKey: geom.geometryKey,
+            pinTargets,
+            bonePins: pinTargets ? bonePins : null,
+            bonePinBodyId: pinTargets ? String(def.skinnedBodyId || "") : "",
           };
           entries.set(item.key, entry);
           if (modelUrl && !entry.weightsAppliedUrl) requestWeights(modelUrl);
@@ -1140,6 +1263,21 @@
         const grav: [number, number, number] = Array.isArray(d.gravity) && d.gravity.length >= 3
           ? [Number(d.gravity[0]) || 0, Number(d.gravity[1]) || 0, Number(d.gravity[2]) || 0]
           : [0, -9.81, 0];
+        let framePinTargets: Float32Array | null = null;
+        if (entry.pinTargets && entry.bonePins && entry.bonePins.length > 0) {
+          const body = resolveSkinnedBody(objectMap, String(entry.bonePinBodyId || ""));
+          const jm = body && body.skin ? body.skin.jointMatrices : null;
+          if (body && jm && jm.length >= 16) {
+            const mm = body.modelMatrix && body.modelMatrix.length >= 16 ? body.modelMatrix : null;
+            // Dense target buffer already holds bind pose for every vertex;
+            // overwrite only pinned vertices at their actual offsets. When
+            // no pin produced a valid live point this frame, leave
+            // framePinTargets null so nothing is uploaded and pins hold.
+            if (applyBonePinsToDenseTargets(entry.bonePins, jm, mm, entry.pinTargets)) {
+              framePinTargets = entry.pinTargets;
+            }
+          }
+        }
         stepQueue.push({
           entry,
           windVec,
@@ -1147,6 +1285,7 @@
           liftCoeff,
           grav,
           damping: Number.isFinite(Number(d.damping ?? matIn.damping)) ? Number(d.damping ?? matIn.damping) : undefined,
+          pinTargets: framePinTargets,
         });
       });
 
@@ -1181,6 +1320,7 @@
             inlineTiming,
             sharedComputePass,
             skipSubstepCopy: true,
+            pinTargets: item.pinTargets || undefined,
           });
           if (ok) {
             steppedAny = true;

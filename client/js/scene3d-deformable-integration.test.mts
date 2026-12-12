@@ -856,6 +856,162 @@ test("shared compute pass, zero steady-state geometry rebuilds, and cached parse
   host.dispose();
 });
 
+// Bone-pin (skinnedBodyId/bonePins) fixtures: skin.jointMatrices is column-major
+// with inverse bind included; host applies it, then the live modelMatrix.
+function bonePinSetup(opts: any = {}) {
+  const { device, state } = makeMockWebGPUDevice();
+  const ctx = loadDeformableHostSandbox();
+  const { s } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  // Rz(90deg) + translation (2,3,4), column-major.
+  const joint = new Float32Array([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 2, 3, 4, 1]);
+  const skinOwner: any = { id: "hero/body", kind: "buffer" };
+  if (opts.hydrated !== false) skinOwner.skin = { jointMatrices: joint };
+  // Rz(90deg) + translation (10,20,30), column-major.
+  skinOwner.modelMatrix = new Float32Array([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 10, 20, 30, 1]);
+  const bundle: any = {
+    meshObjects: [
+      { id: "banner", kind: "plane", bounds: { minX: -1, minY: 0, minZ: 0, maxX: 1, maxY: 2, maxZ: 0.01 } },
+      skinOwner,
+    ],
+    deformables: [{
+      id: "b1",
+      targetObjectId: "banner",
+      kind: "cloth",
+      skinnedBodyId: opts.skinnedBodyId ?? "hero",
+      pinnedVertices: [0],
+      bonePins: opts.bonePins ?? [
+        { vertex: 1, joint: 0, bind: [1, 0, 0] },
+        { vertex: 2, joint: 0, bind: [0, 1, 0] },
+      ],
+      solver: { iterations: 1, substeps: 1 },
+    }],
+  };
+  return { device, state, host, joint, skinOwner, bundle, enc: device.createCommandEncoder() };
+}
+function boneTargetWrites(state: any) {
+  return state.writeBufferCalls.filter((w: any) => String(w.buf.label).endsWith("-target-pos"));
+}
+function boneFloats(w: any) {
+  return w ? new Float32Array(w.bytes.buffer, w.bytes.byteOffset, w.bytes.byteLength / 4) : null;
+}
+function boneLastTarget(state: any) {
+  return boneFloats(boneTargetWrites(state).at(-1));
+}
+function boneRestPositions(state: any) {
+  const w = state.writeBufferCalls.find((x: any) => String(x.buf.label).endsWith("-positions"));
+  return boneFloats(w);
+}
+function boneInvMassWrites(state: any) {
+  return state.writeBufferCalls.filter((w: any) => String(w.buf.label).endsWith("-inv-mass"));
+}
+function boneLastInvMass(state: any) {
+  return boneFloats(boneInvMassWrites(state).at(-1));
+}
+function boneVertex(vals: any, v: number) {
+  return [vals[v * 3], vals[v * 3 + 1], vals[v * 3 + 2]];
+}
+function boneHasTargets(state: any) {
+  const ws = state.writeBufferCalls.filter((w: any) => {
+    const label = String(w.buf.label);
+    return label.endsWith("-u-inertial") || label === "u-inertial";
+  });
+  if (!ws.length) return null;
+  const w = ws.at(-1);
+  return new DataView(w.bytes.buffer, w.bytes.byteOffset).getUint32(12, true);
+}
+
+test("bonePins: late skin hydration, joint*modelMatrix targets, no-tick/catch-up upload counts, in-place palette update without rebuild", () => {
+  const fx = bonePinSetup({ hydrated: false });
+  const { state, host, bundle, enc } = fx;
+  // Unhydrated: baseline ticks must not throw; rest positions are the fallback.
+  host.syncAndStep(enc, bundle, { sceneTime: 10 });
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 1 / 60 });
+  const rest = boneLastTarget(state) ?? boneRestPositions(state);
+  assert.ok(rest, "rest positions must be observable for static/free vertex comparison");
+  assert.ok(Array.from(rest).every((v: number) => Number.isFinite(v)));
+
+  // Late-arriving skin at the same palette array; a no-tick frame writes no targets.
+  fx.skinOwner.skin = { jointMatrices: fx.joint };
+  const writesBeforeNoTick = boneTargetWrites(state).length;
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 1 / 60 });
+  assert.equal(boneTargetWrites(state).length, writesBeforeNoTick, "paused/no-tick frame must not upload bone targets");
+
+  // One tick: joint*(bind) then modelMatrix. bind(1,0,0)->(2,4,4)->(6,22,34);
+  // bind(0,1,0)->(1,3,4)->(7,21,34). v1 and v2 are bone-pinned and move;
+  // static pin v0 and free v3 stay at rest.
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 2 / 60 });
+  const writesAfterTick = boneTargetWrites(state);
+  assert.equal(writesAfterTick.length, writesBeforeNoTick + 1, "one stepped tick must upload targets exactly once");
+  assert.equal(boneHasTargets(state), 1, "valid bone pins must set hasTargets (u32 word 3)");
+  let vals = boneLastTarget(state);
+  assert.deepEqual(boneVertex(vals, 1), [6, 22, 34]);
+  assert.deepEqual(boneVertex(vals, 2), [7, 21, 34]);
+  assert.deepEqual(boneVertex(vals, 0), boneVertex(rest, 0), "static pinned vertex must remain at rest (full xyz)");
+  assert.deepEqual(boneVertex(vals, 3), boneVertex(rest, 3), "free vertex must remain at rest in target buffer");
+
+  // In-place palette translation change + next modelMatrix: live read, no rebuild.
+  const buffersBefore = state.buffers.length;
+  const destroyedBefore = state.destroyed.length;
+  fx.joint[12] = 5; fx.joint[13] = 3; fx.joint[14] = 4;
+  fx.skinOwner.modelMatrix = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 0, 0, 1]);
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 3 / 60 });
+  assert.equal(state.buffers.length, buffersBefore, "palette/modelMatrix change must not allocate new GPU buffers");
+  assert.equal(state.destroyed.length, destroyedBefore, "palette/modelMatrix change must not rebuild the solver");
+  vals = boneLastTarget(state);
+  assert.deepEqual(boneVertex(vals, 1), [105, 4, 4]);
+  assert.deepEqual(boneVertex(vals, 2), [104, 3, 4]);
+
+  // Two catch-up ticks in one frame upload targets only once.
+  const writesBeforeCatchUp = boneTargetWrites(state).length;
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 3 / 60 + 1 / 30 });
+  assert.equal(boneTargetWrites(state).length, writesBeforeCatchUp + 1, "multiple catch-up ticks must upload targets only once");
+  host.dispose();
+});
+
+test("bonePins: same-prefix wrong skinnedBodyId is rejected; exact mesh ID matches", () => {
+  // "her" is a naive string prefix of "hero/body" but not exact, nor "her/".
+  const wrong = bonePinSetup({ skinnedBodyId: "her" });
+  wrong.host.syncAndStep(wrong.enc, wrong.bundle, { sceneTime: 20 });
+  wrong.host.syncAndStep(wrong.enc, wrong.bundle, { sceneTime: 20 + 1 / 60 });
+  assert.equal(boneHasTargets(wrong.state), 0, "unresolved skinnedBodyId must leave hasTargets clear");
+  const rest = boneRestPositions(wrong.state);
+  const vals = boneLastTarget(wrong.state) ?? rest;
+  assert.ok(vals);
+  if (rest) assert.deepEqual(boneVertex(vals, 1), boneVertex(rest, 1), "wrong-prefix skin must not move bone-pinned vertices");
+  wrong.host.dispose();
+
+  const exact = bonePinSetup({ skinnedBodyId: "hero/body" });
+  exact.host.syncAndStep(exact.enc, exact.bundle, { sceneTime: 20 });
+  exact.host.syncAndStep(exact.enc, exact.bundle, { sceneTime: 20 + 1 / 60 });
+  assert.equal(boneHasTargets(exact.state), 1, "exact skinnedBodyId must resolve the skin palette");
+  assert.deepEqual(boneVertex(boneLastTarget(exact.state), 1), [6, 22, 34]);
+  exact.host.dispose();
+});
+
+test("bonePins: invalid vertex/joint indices and malformed/non-finite binds are safely ignored", () => {
+  const fx = bonePinSetup({
+    skinnedBodyId: "hero/body",
+    bonePins: [
+      { vertex: 1, joint: 0, bind: [1, 0, 0] },
+      { vertex: 9999, joint: 0, bind: [0, 0, 0] },
+      { vertex: -1, joint: 0, bind: [0, 0, 0] },
+      { vertex: 2, joint: 99, bind: [0, 1, 0] },
+      { vertex: 3, joint: 0, bind: [Infinity, 1, 0] },
+      { vertex: 4, joint: 0, bind: [1, 2] },
+      { vertex: 5, joint: 0, bind: null },
+    ],
+  });
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 30 });
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 30 + 1 / 60 });
+  const vals = boneLastTarget(fx.state);
+  assert.ok(vals, "valid bone pin must still produce a target upload");
+  assert.ok(Array.from(vals).every((v: number) => Number.isFinite(v)), "invalid pins must never write non-finite targets");
+  assert.deepEqual(boneVertex(vals, 1), [6, 22, 34], "valid pin must be unaffected by invalid siblings");
+  assert.equal(boneHasTargets(fx.state), 1);
+  fx.host.dispose();
+});
+
 test("fixed-step sceneTime accumulator advances identically at 30/60/120 Hz, holds when paused, and draws velocity into open pass", () => {
   const ctx = loadDeformableHostSandbox();
   const { device, state } = makeMockWebGPUDevice();
@@ -923,5 +1079,75 @@ test("fixed-step sceneTime accumulator advances identically at 30/60/120 Hz, hol
   assert.equal(state.renderPasses[0].draws.length, 1);
   velPass.end();
 
+  host.dispose();
+});
+
+test("bonePins: noncontiguous last-vertex pin on explicit indexed quad, inverse mass, pose-only vs joint-index rebuild", () => {
+  const { device, state } = makeMockWebGPUDevice();
+  const ctx = loadDeformableHostSandbox();
+  const { s } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  // Joint 0: identity + translation (10,0,0). Joint 1: Rz(90deg) + (2,3,4), column-major each.
+  const joints = new Float32Array([
+    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1,
+    0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 2, 3, 4, 1,
+  ]);
+  const skinOwner: any = { id: "hero/body", kind: "buffer", skin: { jointMatrices: joints }, modelMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) };
+  const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]);
+  const indices = [0, 1, 2, 1, 3, 2];
+  const worldMeshPositions = new Float32Array(indices.flatMap(i => [positions[3 * i], positions[3 * i + 1] + 2, positions[3 * i + 2]]));
+  const bundle: any = {
+    worldMeshPositions,
+    meshObjects: [
+      { id: "quad", kind: "buffer", vertices: { positions, indices }, _worldBakedBounds: true, vertexOffset: 0, vertexCount: indices.length, _worldBakedMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 2, 0, 1]), bounds: { minX: 0, minY: 2, minZ: 0, maxX: 1, maxY: 3, maxZ: 0.01 } },
+      skinOwner,
+    ],
+    deformables: [{
+      id: "quad-skin",
+      targetObjectId: "quad",
+      kind: "cloth",
+      skinnedBodyId: "hero",
+      pinnedVertices: [],
+      bonePins: [{ vertex: 3, joint: 1, bind: [1, 1, 0] }],
+      solver: { iterations: 1, substeps: 1 },
+    }],
+  };
+  const enc = device.createCommandEncoder();
+  host.syncAndStep(enc, bundle, { sceneTime: 40 });
+  host.syncAndStep(enc, bundle, { sceneTime: 40 + 1 / 60 });
+
+  // Last vertex (3) is bone-pinned (noncontiguous with any static pin): invMass 0 there, positive elsewhere.
+  const invMass = boneLastInvMass(state);
+  assert.ok(invMass, "target-pos/inv-mass writes must be recorded by the mock device");
+  assert.equal(invMass.length, 4, "explicit indexed quad must produce exactly 4 vertices");
+  assert.equal(invMass[3], 0, "bone-pinned last vertex must have inverse mass 0");
+  for (const v of [0, 1, 2]) assert.ok(invMass[v] > 0, `free vertex ${v} must have positive inverse mass`);
+
+  // bind(1,1,0) through joint1 Rz90+(2,3,4), then identity modelMatrix -> (1,4,4).
+  assert.equal(boneHasTargets(state), 1, "u-inertial hasTargets must be set for the valid bone pin");
+  assert.deepEqual(boneVertex(boneLastTarget(state), 3), [1, 4, 4]);
+
+  // Pose-only edit (in-place joint translation): live target update, no rebuild.
+  joints[16 + 12] = 5;
+  const buffersBeforePose = state.buffers.length;
+  const destroyedBeforePose = state.destroyed.length;
+  host.syncAndStep(enc, bundle, { sceneTime: 40 + 2 / 60 });
+  assert.equal(state.buffers.length, buffersBeforePose, "pose-only joint edit must not allocate new GPU buffers");
+  assert.equal(state.destroyed.length, destroyedBeforePose, "pose-only joint edit must not rebuild the solver");
+  assert.deepEqual(boneVertex(boneLastTarget(state), 3), [4, 4, 4]);
+
+  // Joint-index change (1 -> 0): structural rebuild, then the last vertex follows joint 0.
+  bundle.deformables[0].bonePins[0].joint = 0;
+  const buffersBeforeRebind = state.buffers.length;
+  const destroyedBeforeRebind = state.destroyed.length;
+  host.syncAndStep(enc, bundle, { sceneTime: 40 + 3 / 60 });
+  host.syncAndStep(enc, bundle, { sceneTime: 40 + 4 / 60 });
+  assert.ok(state.destroyed.length > destroyedBeforeRebind, "changing bonePin joint index must rebuild the solver");
+  assert.ok(state.buffers.length > buffersBeforeRebind, "changing bonePin joint index must allocate replacement GPU buffers");
+  const rebuiltInvMass = boneLastInvMass(state);
+  assert.equal(rebuiltInvMass[3], 0, "rebound last vertex must remain pinned (inverse mass 0)");
+  for (const v of [0, 1, 2]) assert.ok(rebuiltInvMass[v] > 0, `free vertex ${v} must keep positive inverse mass after rebind`);
+  // bind(1,1,0) through joint0 identity+(10,0,0), then identity modelMatrix -> (11,1,0).
+  assert.deepEqual(boneVertex(boneLastTarget(state), 3), [11, 1, 0]);
   host.dispose();
 });

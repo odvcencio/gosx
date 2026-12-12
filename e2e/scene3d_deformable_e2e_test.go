@@ -87,6 +87,11 @@ const deformableStagePage = `<!doctype html><html><head><meta charset="utf-8"><s
  data-gosx-scene3d-terrain-url="/gosx/bootstrap-feature-scene3d-terrain.js"
  data-gosx-scene3d-postfx-webgpu-url="/gosx/bootstrap-feature-scene3d-postfx-webgpu.js"
  data-gosx-scene3d-command-url="/gosx/bootstrap-feature-scene3d-command.js"
+ data-gosx-scene3d-model-hydration-url="/gosx/bootstrap-feature-scene3d-model-hydration.js"
+ data-gosx-scene3d-model-preparation-url="/gosx/bootstrap-feature-scene3d-model-preparation.js"
+ data-gosx-scene3d-gltf-url="/gosx/bootstrap-feature-scene3d-gltf.js"
+ data-gosx-scene3d-animation-url="/gosx/bootstrap-feature-scene3d-animation.js"
+ data-gosx-scene3d-animation-graph-url="/gosx/bootstrap-feature-scene3d-animation-graph.js"
  src="/gosx/bootstrap-feature-scene3d.js"></script>
 <script>
 window.__gosx_scene3d_render_truth = true;

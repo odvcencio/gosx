@@ -618,6 +618,48 @@ func validateDeformables(report *Report, items []scene.DeformableIR, addID func(
 				report.add(Error, "scene.deformable.invalid_pinned_vertex", "Deformable pinnedVertices indices must not be negative", fmt.Sprintf("%s.pinnedVertices[%d]", path, j), d.ID, map[string]any{"index": v})
 			}
 		}
+		if len(d.BonePins) > 0 {
+			skinnedBodyID := strings.TrimSpace(d.SkinnedBodyID)
+			if skinnedBodyID == "" {
+				report.add(Error, "scene.deformable.bone_pin_missing_skinned_body", "Deformable bonePins require a non-empty skinnedBodyId", path+".skinnedBodyId", d.ID, nil)
+			} else if _, ok := targetIDs[skinnedBodyID]; !ok {
+				// A hydrated child (e.g. "model/primitive") is known when its
+				// parent/root body is known.
+				root := skinnedBodyID
+				if slash := strings.Index(skinnedBodyID, "/"); slash >= 0 {
+					root = strings.TrimSpace(skinnedBodyID[:slash])
+				}
+				if _, ok := targetIDs[root]; !ok {
+					severity := Warn
+					if opts.Strict {
+						severity = Error
+					}
+					report.add(severity, "scene.deformable.unknown_skinned_body", "Deformable skinnedBodyId does not match any object, model, or instanced mesh in this SceneIR", path+".skinnedBodyId", d.ID, map[string]any{"skinnedBodyId": skinnedBodyID})
+				}
+			}
+			seenBoneVertices := make(map[int]struct{}, len(d.BonePins))
+			for j, pin := range d.BonePins {
+				pinPath := fmt.Sprintf("%s.bonePins[%d]", path, j)
+				if pin.Vertex < 0 {
+					report.add(Error, "scene.deformable.bone_pin_invalid_vertex", "Deformable bonePins vertex indices must not be negative", pinPath+".vertex", d.ID, map[string]any{"vertex": pin.Vertex})
+				}
+				if pin.Joint < 0 {
+					report.add(Error, "scene.deformable.bone_pin_invalid_joint", "Deformable bonePins joint indices must not be negative", pinPath+".joint", d.ID, map[string]any{"joint": pin.Joint})
+				}
+				for axis, coord := range pin.Bind {
+					if math.IsNaN(coord) || math.IsInf(coord, 0) {
+						report.add(Error, "scene.deformable.bone_pin_invalid_bind", "Deformable bonePins bind coordinates must be finite", fmt.Sprintf("%s.bind[%d]", pinPath, axis), d.ID, map[string]any{"vertex": pin.Vertex, "joint": pin.Joint, "axis": axis, "value": coord})
+					}
+				}
+				if _, dup := seenBoneVertices[pin.Vertex]; dup {
+					report.add(Error, "scene.deformable.bone_pin_duplicate_vertex", "Deformable bonePins must not bind the same vertex more than once", pinPath+".vertex", d.ID, map[string]any{"vertex": pin.Vertex})
+				} else {
+					seenBoneVertices[pin.Vertex] = struct{}{}
+				}
+				// A vertex may appear in both pinnedVertices and bonePins;
+				// that static+bone coincidence is not an error.
+			}
+		}
 	}
 }
 

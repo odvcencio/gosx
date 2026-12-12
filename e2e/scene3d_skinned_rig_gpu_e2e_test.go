@@ -30,8 +30,18 @@ const skinnedRigJoints = 128
 // animation lifts both joints by 2 units, so a renderer that skins both quads
 // puts them at the same height and one that drops joints above 63 leaves the
 // right quad on the ground.
+// skinnedRigGLB preserves the original fixture exactly: samples at times
+// 0 and 1 holding a constant +2 Y lift on the selected joints.
 func skinnedRigGLB(t *testing.T) []byte {
 	t.Helper()
+	return skinnedRigGLBWithLift(t, liftedJoint(t), []float32{0, 1}, []float32{2, 2})
+}
+
+// skinnedRigGLBWithLift builds the same rig with a translation animation
+// sampling yOffsets (Y components of vec3 translations) at times.
+func skinnedRigGLBWithLift(t *testing.T, lifted int, times, yOffsets []float32) []byte {
+	t.Helper()
+	var views []map[string]any
 	var bin bytes.Buffer
 	view := func(data any, target int) int {
 		for bin.Len()%4 != 0 {
@@ -73,8 +83,12 @@ func skinnedRigGLB(t *testing.T) []byte {
 		ibm[j*16], ibm[j*16+5], ibm[j*16+10], ibm[j*16+15] = 1, 1, 1, 1
 	}
 	ibmAccessor := add(view(ibm, 0), 5126, skinnedRigJoints, "MAT4", nil)
-	times := add(view([]float32{0, 1}, 0), 5126, 2, "SCALAR", map[string]any{"min": []float32{0}, "max": []float32{1}})
-	lift := add(view([]float32{0, 2, 0, 0, 2, 0}, 0), 5126, 2, "VEC3", nil)
+	timesAcc := add(view(times, 0), 5126, len(times), "SCALAR", map[string]any{"min": []float32{times[0]}, "max": []float32{times[len(times)-1]}})
+	liftVals := make([]float32, 0, len(yOffsets)*3)
+	for _, y := range yOffsets {
+		liftVals = append(liftVals, 0, y, 0)
+	}
+	lift := add(view(liftVals, 0), 5126, len(yOffsets), "VEC3", nil)
 
 	prim := func(a map[string]int, material int) map[string]any {
 		return map[string]any{
@@ -104,10 +118,10 @@ func skinnedRigGLB(t *testing.T) []byte {
 		},
 		"skins": []map[string]any{{"joints": joints, "inverseBindMatrices": ibmAccessor}},
 		"animations": []map[string]any{{"name": "lift",
-			"samplers": []map[string]any{{"input": times, "output": lift, "interpolation": "LINEAR"}},
+			"samplers": []map[string]any{{"input": timesAcc, "output": lift, "interpolation": "LINEAR"}},
 			"channels": []map[string]any{
 				{"sampler": 0, "target": map[string]any{"node": joints[5], "path": "translation"}},
-				{"sampler": 0, "target": map[string]any{"node": joints[liftedJoint(t)], "path": "translation"}},
+				{"sampler": 0, "target": map[string]any{"node": joints[lifted], "path": "translation"}},
 			}}},
 		"accessors":   accessors,
 		"bufferViews": views,
@@ -148,9 +162,6 @@ func liftedJoint(t *testing.T) int {
 	return 120
 }
 
-// views is shared by the closures above; declared here to keep the helper flat.
-var views []map[string]any
-
 type rigReading struct {
 	Backend                  string `json:"backend"`
 	Fallback                 string `json:"fallback"`
@@ -178,7 +189,6 @@ func TestSkinnedRigBeyond64JointsOnTheGPU(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	views = nil
 	glb := skinnedRigGLB(t)
 
 	for _, backend := range []string{"webgpu", "webgl"} {

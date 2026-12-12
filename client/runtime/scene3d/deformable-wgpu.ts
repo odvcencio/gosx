@@ -242,6 +242,13 @@ interface DeformableFrameInput {
   damping?: number;
   targetStiffness?: number;
   hasTargets?: boolean;
+  /**
+   * Per-vertex xyz target positions for pinned vertices (rest positions for
+   * static pins; valid replacements only for bound pins). Full length
+   * (numVerts*3) when supplied; uploaded once per frame on tick 0 so the
+   * inertial pass reads them on every substep/tick of the frame unchanged.
+   */
+  pinTargets?: Float32Array;
   colliders?: Float32Array | Uint8Array | ArrayBuffer | null;
   colliderCount?: number;
   planes?: Float32Array | number[];
@@ -2102,7 +2109,8 @@ interface DeformableSystem {
     "      kx = target_pos[b]; ky = target_pos[b + 1u]; kz = target_pos[b + 2u];",
     "    }",
     "    pos_y[b] = kx; pos_y[b + 1u] = ky; pos_y[b + 2u] = kz;",
-    "    if (params.initPosToY != 0u) { pos[b] = kx; pos[b + 1u] = ky; pos[b + 2u] = kz; }",
+    "    // With targets active, kx/ky/kz already hold target_pos: snap pos to it even in default init mode (initPosToY==0), so bound pins track replacements on every substep. Static pins see kx==px, so pos is unchanged there.",
+    "    if (params.initPosToY != 0u || params.hasTargets != 0u) { pos[b] = kx; pos[b + 1u] = ky; pos[b + 2u] = kz; }",
     "    return;",
     "  }",
     "  let dt = params.dt;",
@@ -6047,6 +6055,22 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       if (frameInput.planes !== undefined) {
         setPlanes(frameInput.planes, frameInput.planeCount);
       }
+      // Pin targets: validate once (exact full-xyz length, all finite) and
+      // upload only on tick 0 / standalone steps into the existing buffer,
+      // so every substep and later tick of this frame reads the same values
+      // via the existing hasTargets uniform flag (old hasTargets users keep
+      // working via the fallback below). Invalid input is ignored.
+      const pinTargets = frameInput.pinTargets;
+      let pinTargetsValid = false;
+      if (pinTargets !== undefined && pinTargets.length === numVerts * 3) {
+        pinTargetsValid = true;
+        for (let i = 0; i < pinTargets.length; i++) {
+          if (!Number.isFinite(pinTargets[i])) { pinTargetsValid = false; break; }
+        }
+      }
+      if (pinTargetsValid && pinTargets !== undefined && (frameInput.tickIndex === undefined || frameInput.tickIndex === 0)) {
+        device.queue.writeBuffer(targetPosBuf, 0, pinTargets);
+      }
 
       const pipeInertial = resolvePipeline(host, pInertial);
       const pipeGradInertial = resolvePipeline(host, pGradInertial);
@@ -6153,7 +6177,7 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       uInertialU32[0] = numVerts >>> 0;
       uInertialU32[1] = initMode === "adaptive-gravity" ? 1 : initMode === "inertia-velocity-only" ? 2 : 0;
       uInertialU32[2] = initMode === "default" ? 0 : 1; // initPosToY
-      uInertialU32[3] = frameInput.hasTargets ? 1 : 0;
+      uInertialU32[3] = frameInput.hasTargets || pinTargetsValid ? 1 : 0;
       uInertialF32[4] = subDT;
       uInertialF32[5] = damping;
       uInertialF32[6] = gravity[0];

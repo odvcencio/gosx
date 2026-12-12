@@ -218,6 +218,23 @@ func (s DeformableSolverConfig) legacyProps() map[string]any {
 	return out
 }
 
+// DeformableBonePin attaches one deformable vertex to a joint of the skinned
+// mesh selected by Deformable.SkinnedBodyID. The skinned body is a skinned
+// primitive or model instance, not a deformable. Joint is a column-major
+// palette index; Bind is the model-local bind-pose point, transformed by the
+// current skin for that joint and then by the model's transform. A deformable
+// with no BonePins is unaffected, and BonePins can coexist with PinnedVertices.
+type DeformableBonePin struct {
+	// Vertex is the zero-based cloth vertex index.
+	Vertex int `json:"vertex"`
+	// Joint is the zero-based column-major skinned palette index (not a glTF
+	// node index).
+	Joint int `json:"joint"`
+	// Bind is the bind-pose point in the skinned model's local frame,
+	// transformed by the current skin for Joint and then the model transform.
+	Bind [3]float64 `json:"bind"`
+}
+
 // Deformable declares a GPU-simulated cloth, soft-body, or thin-shell mesh
 // coupled to a scene object via the compute bus (RoleVertex).
 type Deformable struct {
@@ -234,7 +251,9 @@ type Deformable struct {
 	WindCoupling        float64 `json:"windCoupling,omitempty"`
 	OceanCoupling       float64 `json:"oceanCoupling,omitempty"`
 	PinnedVertices      []int   `json:"pinnedVertices,omitempty"`
-	Enabled             *bool   `json:"enabled,omitempty"`
+	// BonePins optionally pins vertices to joints of the mesh named by SkinnedBodyID.
+	BonePins []DeformableBonePin `json:"bonePins,omitempty"`
+	Enabled  *bool               `json:"enabled,omitempty"`
 }
 
 // DeformableIR is the lowered wire representation of one Deformable declaration.
@@ -252,7 +271,9 @@ type DeformableIR struct {
 	WindCoupling        float64 `json:"windCoupling,omitempty"`
 	OceanCoupling       float64 `json:"oceanCoupling,omitempty"`
 	PinnedVertices      []int   `json:"pinnedVertices,omitempty"`
-	Enabled             *bool   `json:"enabled,omitempty"`
+	// BonePins optionally pins vertices to joints of the mesh named by SkinnedBodyID.
+	BonePins []DeformableBonePin `json:"bonePins,omitempty"`
+	Enabled  *bool               `json:"enabled,omitempty"`
 }
 
 // IsEnabled reports whether d is active (Enabled defaults to true when nil).
@@ -278,6 +299,9 @@ func (d Deformable) sceneIR() DeformableIR {
 	}
 	if len(d.PinnedVertices) > 0 {
 		ir.PinnedVertices = append([]int(nil), d.PinnedVertices...)
+	}
+	if len(d.BonePins) > 0 {
+		ir.BonePins = append([]DeformableBonePin(nil), d.BonePins...)
 	}
 	if d.Enabled != nil {
 		v := *d.Enabled
@@ -330,6 +354,9 @@ func legacyDeformables(items []DeformableIR) []map[string]any {
 		}
 		if len(d.PinnedVertices) > 0 {
 			entry["pinnedVertices"] = append([]int(nil), d.PinnedVertices...)
+		}
+		if len(d.BonePins) > 0 {
+			entry["bonePins"] = append([]DeformableBonePin(nil), d.BonePins...)
 		}
 		if d.Enabled != nil {
 			entry["enabled"] = *d.Enabled
