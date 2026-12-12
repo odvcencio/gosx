@@ -47,6 +47,19 @@ func (b *InstanceBatch) Place(i int, at, scale Vector3, yaw, tilt float64) {
 	PlaceInstance(b.grow(i), at, scale, yaw, tilt)
 }
 
+// PlaceRoll sets instance i's transform like Place, with an additional roll
+// of roll radians about the instance's local Z axis. The rotation is
+// Y(yaw)*X(tilt)*Z(roll)*Scale, so the roll spins the instance about its
+// (tilted) long axis. A zero roll uses the same path as Place. The batch
+// grows to hold i.
+func (b *InstanceBatch) PlaceRoll(i int, at, scale Vector3, yaw, tilt, roll float64) {
+	if roll == 0 {
+		b.Place(i, at, scale, yaw, tilt)
+		return
+	}
+	PlaceInstanceRoll(b.grow(i), at, scale, yaw, tilt, roll)
+}
+
 // Color sets instance i's RGBA color, for a TransformColor batch.
 func (b *InstanceBatch) Color(i int, rgba [4]float64) {
 	if b.Kind != InstanceStreamTransformColor {
@@ -81,6 +94,31 @@ func PlaceInstance(dst []float32, at, scale Vector3, yaw, tilt float64) {
 		float64(cy * scale.X), 0, float64(-sy * scale.X), 0,
 		float64(sy * s * scale.Y), float64(c * scale.Y), float64(cy * s * scale.Y), 0,
 		float64(sy * c * scale.Z), float64(-s * scale.Z), float64(cy * c * scale.Z), 0,
+		at.X, at.Y, at.Z, 1,
+	}
+	for k, v := range m {
+		dst[k] = float32(v)
+	}
+}
+
+// PlaceInstanceRoll writes one column-major instance matrix into dst[:16]:
+// the rotation Y(yaw)*X(tilt)*Z(roll) applied to the scaled local axes,
+// then the position at. The local Z roll is applied first, so it spins the
+// instance about the axis that the tilt (and yaw) then carry into world
+// space: the tilted long axis. A zero roll writes exactly what
+// PlaceInstance writes.
+func PlaceInstanceRoll(dst []float32, at, scale Vector3, yaw, tilt, roll float64) {
+	if roll == 0 {
+		PlaceInstance(dst, at, scale, yaw, tilt)
+		return
+	}
+	cy, sy := det.Cos(yaw), det.Sin(yaw)
+	ct, st := det.Cos(tilt), det.Sin(tilt)
+	cr, sr := det.Cos(roll), det.Sin(roll)
+	m := [16]float64{
+		float64((cy*cr + sy*sr*st) * scale.X), float64(sr * ct * scale.X), float64((-sy*cr + cy*sr*st) * scale.X), 0,
+		float64((-cy*sr + sy*cr*st) * scale.Y), float64(cr * ct * scale.Y), float64((sy*sr + cy*cr*st) * scale.Y), 0,
+		float64(sy * ct * scale.Z), float64(-st * scale.Z), float64(cy * ct * scale.Z), 0,
 		at.X, at.Y, at.Z, 1,
 	}
 	for k, v := range m {
