@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	orreryNodeBudget = 17
+	orreryNodeBudget = 18
 	// orreryExpandedVertexBudget bounds the renderer-facing expanded geometry,
 	// measured the same way as the Blackglass Coast budget (instanced meshes
 	// count their geometry once).
@@ -112,15 +112,14 @@ func orreryNodes() []scene.Node {
 			ID: "orrery-horizon", SkyColor: "#6680a0", GroundColor: "#28313b", Intensity: 0.45,
 		},
 
-		// Observatory dais: two stepped iron tiers carrying the engraved
-		// ecliptic band. These anchor the foreground silhouette.
+		// The iron dial receives the moving shadows of the armatures.
 		scene.Mesh{
 			ID: "orrery-dais-base", Geometry: scene.CylinderGeometry{RadiusTop: 2.98, RadiusBottom: 3.25, Height: 0.5, Segments: 48},
 			Material: iron, Position: scene.Vec3(0, 0.25, 0), CastShadow: true, ReceiveShadow: true,
 		},
 		scene.Mesh{
 			ID: "orrery-dais-step", Geometry: scene.CylinderGeometry{RadiusTop: 2.48, RadiusBottom: 2.68, Height: 0.32, Segments: 48},
-			Material: brass, Position: scene.Vec3(0, 0.66, 0), CastShadow: true, ReceiveShadow: true,
+			Material: iron, Position: scene.Vec3(0, 0.66, 0), CastShadow: true, ReceiveShadow: true,
 		},
 		scene.Mesh{
 			ID:       "orrery-ecliptic-ring",
@@ -203,6 +202,7 @@ func orreryNodes() []scene.Node {
 		// Depth layer: a seeded, deterministic star dome. Fixed LCG seed, no
 		// textures, no assets.
 		orreryStars(),
+		orreryDial(brass),
 	}
 
 	nodes = append(nodes, orreryProcessionClip(indexOfOrreryNode(nodes)))
@@ -210,6 +210,32 @@ func orreryNodes() []scene.Node {
 		panic("lodestar meridian exceeds its scene node budget")
 	}
 	return nodes
+}
+
+// Each long brass mark denotes one second of the procession. All 96
+// divisions share one box geometry, with longer hands at the quarters.
+func orreryDial(brass scene.StandardMaterial) scene.InstancedMesh {
+	const ticks = 96
+	dial := scene.InstancedMesh{
+		ID: "orrery-dial", Count: ticks, Material: brass, ReceiveShadow: true,
+		Geometry:  scene.BoxGeometry{Width: 1, Height: 1, Depth: 1},
+		Positions: make([]scene.Vector3, ticks), Rotations: make([]scene.Euler, ticks), Scales: make([]scene.Vector3, ticks),
+	}
+	for i := range dial.Positions {
+		width, length := 0.032, 0.14
+		switch {
+		case i%24 == 0:
+			width, length = 0.074, 0.78
+		case i%4 == 0:
+			width, length = 0.056, 0.39
+		}
+		a := 2 * math.Pi * float64(i) / ticks
+		r := 2.39 - length/2
+		dial.Positions[i] = scene.Vec3(r*math.Sin(a), 0.84, r*math.Cos(a))
+		dial.Rotations[i] = scene.Rotate(0, a, 0)
+		dial.Scales[i] = scene.Vec3(width, 0.04, length)
+	}
+	return dial
 }
 
 // orreryProcessionClip declares the four transform channels of the

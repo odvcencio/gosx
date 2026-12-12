@@ -68,6 +68,7 @@ func TestLodestarMeridianHasAStableWorldInventory(t *testing.T) {
 		"orrery-planet-verdigris",
 		"orrery-transit-moon",
 		"orrery-starfield",
+		"orrery-dial",
 		"clip:meridian-procession",
 	}
 	got := make([]string, 0, len(props.Graph.Nodes))
@@ -94,6 +95,8 @@ func orreryNodeID(node scene.Node) string {
 	case scene.HemisphereLight:
 		return node.ID
 	case scene.Mesh:
+		return node.ID
+	case scene.InstancedMesh:
 		return node.ID
 	case scene.Points:
 		return node.ID
@@ -379,6 +382,20 @@ func TestLodestarMeridianClearance(t *testing.T) {
 	mesh := func(id string) scene.Mesh { return nodes[index["orrery-"+id]].(scene.Mesh) }
 	step := mesh("dais-step")
 	top := step.Position.Y + step.Geometry.(scene.CylinderGeometry).Height/2
+	for _, n := range nodes {
+		if dial, ok := n.(scene.InstancedMesh); ok {
+			if dial.Count != 96 || len(dial.Positions) != dial.Count || len(dial.Scales) != dial.Count || len(dial.Rotations) != dial.Count {
+				t.Fatal("dial must have four divisions per second")
+			}
+			for i, p := range dial.Positions {
+				scale := dial.Scales[i]
+				if math.Abs(p.Y-scale.Y/2-top) > 1e-9 || math.Hypot(p.X, p.Z)+math.Hypot(scale.X, scale.Z)/2 >= step.Geometry.(scene.CylinderGeometry).RadiusTop {
+					t.Fatalf("dial mark %d misses the step", i)
+				}
+			}
+			top = dial.Positions[0].Y + dial.Scales[0].Y/2
+		}
+	}
 	inner := mesh("heart").Geometry.(scene.SphereGeometry).Radius
 	clip := props.SceneIR().Animations[0]
 	for _, layer := range []struct {
