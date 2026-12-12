@@ -44,7 +44,7 @@ const steadyClock = {
   tickFrames: (from, to) => (to - from) * 25,
 };
 
-async function fixture({b = backend, rate = 1000, tempo = 120000, capabilities = 0, grow = false, required = 0, failRender = false, poll = false, nextBar = null, tickFrames = null, omitClock = ''} = {}) {
+async function fixture({b = backend, rate = 1000, tempo = 120000, capabilities = 0, capsList = null, capList = null, grow = false, required = 0, failRender = false, poll = false, nextBar = null, tickFrames = null, omitClock = ''} = {}) {
   const messages = [], reactors = [];
   let Processor, closed = false;
   const port = {
@@ -56,10 +56,10 @@ async function fixture({b = backend, rate = 1000, tempo = 120000, capabilities =
     const memory = new WebAssembly.Memory({initial: 1}), calls = [];
     let level = .25, once = false;
     const x = {
-      memory, _initialize() {}, test_capabilities() { return capabilities; },
+      memory, _initialize() {}, test_capabilities() { return capsList ? (capsList[reactors.length - 1] ?? capabilities) : capabilities; },
       test_init(r, frames, channels) { assert.equal(frames, b.maxFrames); assert.equal(channels, 1); return 0; },
       test_project_alloc() { return 2048; },
-      test_out_ptr() { return 4096; }, test_cmd_ptr() { return 1024; }, test_cmd_cap() { return 8; },
+      test_out_ptr() { return 4096; }, test_cmd_ptr() { return 1024; }, test_cmd_cap() { return capList ? (capList[reactors.length - 1] ?? 8) : 8; },
       test_msg_ptr() { return 3072; },
       // `ring` queues records as an engine does: one call moves at most messageCapacity of them into the
       // region and the rest wait. Tests that fill the region by hand set `messages` instead.
@@ -572,4 +572,104 @@ test('nil transport keeps the legacy ready message and sends no active event', a
   f.send({t: 'i', i: new Uint8Array([75]).buffer, info: {tempoMilli: 120000, requiredCapabilities: 0}, r: 'next'});
   await until(f.messages, 't', 'next');
   assert.ok(!f.messages.some(m => m.t === 'a'));
+});
+
+test('exports-v1 stamps launches after an earlier seek in the same batch and preserves explicit ticks', async () => {
+  const f = await fixture({b: {...exportBackend, transport: exportTransport}, rate: 48000, tempo: 120000,
+    nextBar: steadyClock.nextBar, tickFrames: steadyClock.tickFrames});
+  f.send({t: 'c', bytes: batch24([seekCommand(0, 0), command24(1)])});
+  const explicit = command24(9, 1);
+  new DataView(explicit.buffer).setBigUint64(16, 12345n, true);
+  // Launch, seek to tick 5760, then a bar launch and an explicit-tick command.
+  f.send({t: 'c', bytes: batch24([command24(9, 2), seekCommand(1, 1920), command24(9, 2), explicit, command24(10, 2)])});
+  const calls = f.reactors[0].calls;
+  const batch = calls[calls.length - 1];
+  assert.equal(batch[0], 9);
+  assert.equal(u64(batch, 16), 2880n, 'the launch before the seek keeps the old line');
+  assert.equal(batch[24], 3, 'seek follows');
+  assert.equal(u64(batch, 48 + 16), 8640n, 'the launch after the seek is stamped at the line after the seek tick');
+  assert.equal(batch[72], 9);
+  assert.equal(u64(batch, 72 + 16), 12345n, 'an explicit tick is preserved');
+  assert.equal(batch[96], 10);
+  assert.equal(u64(batch, 96 + 16), 8640n);
+  assert.ok(!f.messages.some(m => m.t === 'x' || m.t === 'e'));
+  // The CPU timing clock stays distinct from the transport clock mode.
+  f.send({t: 'q', l: 0});
+  const timing = f.messages.find(m => m.t === 'q');
+  assert.ok(timing && timing.d.length === 256, 'timing replies still arrive in export mode');
+});
+
+test('exports-v1 rejects a whole batch whose seek line stops progressing, before committing anything', async () => {
+  const f = await fixture({b: {...exportBackend, transport: exportTransport}, rate: 48000, tempo: 120000,
+    nextBar: tick => tick >= 5760 ? tick : (Math.floor(tick / 2880) + 1) * 2880, tickFrames: steadyClock.tickFrames});
+  f.send({t: 'c', bytes: batch24([seekCommand(0, 0), command24(1)])});
+  const before = f.reactors[0].calls.length;
+  f.send({t: 'c', bytes: batch24([command24(9, 2), seekCommand(1, 1920)])});
+  assert.equal(f.reactors[0].calls.length, before, 'no record of the rejected batch was committed');
+  assert.ok(f.messages.some(m => m.t === 'x' && /transport clock/.test(m.e)));
+  assert.ok(!f.messages.some(m => m.t === 'e'), 'a rejected batch does not stop the node');
+  let out;
+  for (let i = 0; i < 4; i++) out = f.render(128);
+  assert.ok(out.output.every(v => v === .25), 'the survivor keeps playing');
+});
+
+test('exports-v1 bounds the deferred queue and rejects the overflowing batch whole', async () => {
+  const f = await fixture({b: {...exportBackend, transport: exportTransport}, rate: 48000, tempo: 120000,
+    nextBar: steadyClock.nextBar, tickFrames: steadyClock.tickFrames});
+  f.send({t: 'c', bytes: batch24([seekCommand(0, 0), command24(1)])});
+  f.send({t: 'i', i: new Uint8Array([75]).buffer, info: {tempoMilli: 120000, requiredCapabilities: 0}, r: 'next'});
+  await until(f.messages, 't', 'next');
+  const launches = n => batch24(Array.from({length: n}, () => command24(9, 2)));
+  f.send({t: 'c', bytes: launches(5)});
+  f.send({t: 'c', bytes: launches(4)});
+  assert.ok(f.messages.some(m => m.t === 'x' && /command queue full/.test(m.e)), 'the batch that would overflow is refused whole');
+  for (let i = 0; i < 1000 && !f.messages.some(m => m.t === 'a'); i++) f.render(128);
+  assert.ok(f.messages.some(m => m.t === 'a' && m.r === 'next'));
+  const incoming = f.reactors[1].calls;
+  assert.equal(incoming.length, 2, 'seek/play pair plus the five queued launches');
+  assert.equal(incoming[1].length / 24, 5, 'only the accepted launches were deferred');
+  assert.ok(!f.messages.some(m => m.t === 'e'));
+});
+
+for (const [name, extra, pattern] of [
+  ['an opcode the incoming reactor lacks', {capsList: [1, 0], b: {...exportBackend, opcodeCapabilities: [{opcode: 9, mask: 1}], transport: exportTransport}}, /unsupported command opcode 9/],
+  ['more launches than the incoming reactor can hold', {capList: [8, 2]}, /command queue full/],
+]) {
+  test(`exports-v1 revalidates deferred commands at promotion: ${name}`, async () => {
+    const f = await fixture({rate: 48000, tempo: 120000, nextBar: steadyClock.nextBar, tickFrames: steadyClock.tickFrames,
+      b: extra.b || {...exportBackend, transport: exportTransport}, capsList: extra.capsList || null, capList: extra.capList || null});
+    f.send({t: 'c', bytes: batch24([seekCommand(0, 0), command24(1)])});
+    f.send({t: 'i', i: new Uint8Array([75]).buffer, info: {tempoMilli: 120000, requiredCapabilities: 0}, r: 'next'});
+    await until(f.messages, 't', 'next');
+    const queued = extra.capList ? 3 : 1;
+    f.send({t: 'c', bytes: batch24(Array.from({length: queued}, () => command24(9, 2)))});
+    for (let i = 0; i < 1000 && !f.messages.some(m => m.t === 'x' && m.r === 'next'); i++) f.render(128);
+    assert.ok(f.messages.some(m => m.t === 'x' && m.r === 'next' && pattern.test(m.e)), JSON.stringify(f.messages.filter(m => m.t === 'x')));
+    assert.ok(!f.messages.some(m => m.t === 'a'), 'the rejected reactor never became active');
+    assert.equal(f.reactors[1].calls.length, 0, 'nothing was committed to the rejected reactor');
+    const flushed = f.reactors[0].calls[f.reactors[0].calls.length - 1];
+    assert.equal(flushed[0], 9, 'the queued launch was flushed against the survivor');
+    assert.equal(u64(flushed, 16), 5760n);
+    assert.ok(f.render(128).output.every(v => v === .25), 'the survivor keeps playing');
+    assert.ok(!f.messages.some(m => m.t === 'e'));
+  });
+}
+
+test('exports-v1 refuses a transport whose opcode list or field offsets are not numeric and in range', async () => {
+  const cases = [
+    [{quantizedOpcodes: 'CQo='}, /quantized/],
+    [{quantizedOpcodes: [9, 999]}, /quantized/],
+    [{quantizedOpcodes: [1]}, /quantized/],
+    [{seekBarOffset: 22}, /transport layout|bar match/],
+    [{boundaryTickOffset: 20}, /transport layout/],
+    [{seekTickOffset: 4}, /transport layout/],
+    [{barMatch: {offset: 22, value: 2}}, /bar match|transport layout/],
+    [{barMatch: {offset: 0, value: 2}}, /bar match|transport layout/],
+  ];
+  for (const [patch, pattern] of cases) {
+    const f = await fixture({b: {...exportBackend, transport: {...exportTransport, ...patch}}, rate: 48000, tempo: 120000,
+      nextBar: steadyClock.nextBar, tickFrames: steadyClock.tickFrames});
+    assert.ok(f.messages.some(m => m.t === 'e' && pattern.test(m.e)), String(pattern) + ': ' + JSON.stringify(f.messages));
+    assert.equal(f.render(128).alive, false);
+  }
 });

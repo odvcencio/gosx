@@ -72,6 +72,9 @@ type Node struct {
 	onFault   func(code uint16)
 	onTiming  func(worklet.Event)
 	nextReq   int
+	// clock is the transport clock the processor echoed in its ready
+	// message (worklet.ClockExportsV1 in export mode, empty otherwise).
+	clock string
 	// latency is Config.LatencyMS. A timing request carries it, because the
 	// processor takes the request's latency as its gap budget from then on.
 	latency float64
@@ -136,6 +139,10 @@ func Start(cfg Config) (*Node, error) {
 	node.OnError(func(err error) { n.fail(err.Error()) })
 	select {
 	case <-n.ready:
+		if err := clockEchoError(cfg.Backend.Transport, n.clockEcho()); err != nil {
+			_ = node.Close()
+			return nil, err
+		}
 	case <-n.failed:
 		_ = node.Close()
 		return nil, errors.New("audio/kernel: " + n.State().Error)
@@ -194,11 +201,50 @@ func (n *Node) fail(text string) {
 	}
 }
 
+// clockEchoError reports a missing or wrong transport-clock echo from the
+// processor's ready message. A node whose backend asks for the exports clock
+// must not be handed to the caller until the processor proves it is running
+// that clock; legacy and unclocked backends echo nothing and always pass.
+func clockEchoError(transport *worklet.Transport, got string) error {
+	if transport == nil || transport.Clock != worklet.ClockExportsV1 {
+		return nil
+	}
+	if got != worklet.ClockExportsV1 {
+		return errors.New("audio/kernel: processor did not echo the exports-v1 clock")
+	}
+	return nil
+}
+
+func (n *Node) clockEcho() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.clock
+}
+
 // decode turns a processor message into an Event. Binary payloads are copied
 // out of the transferred buffer before the buffer goes back to the processor.
 func decode(data js.Value) worklet.Event {
 	ev := worklet.Event{Type: data.Get("t").String()}
 	switch ev.Type {
+	case worklet.MsgReady:
+		if c := data.Get("clock"); c.Type() == js.TypeString {
+			ev.Clock = c.String()
+		}
+	case worklet.MsgSwapped, worklet.MsgActive:
+		if r := data.Get("r"); r.Type() == js.TypeString {
+			ev.Request = r.String()
+		}
+		if ev.Type == worklet.MsgActive {
+			if v := data.Get("tick"); v.Type() == js.TypeNumber {
+				ev.Tick = int64(v.Int())
+			}
+			if v := data.Get("epoch"); v.Type() == js.TypeNumber {
+				ev.Epoch = uint64(v.Int())
+			}
+			if v := data.Get("contextFrame"); v.Type() == js.TypeNumber {
+				ev.ContextFrame = uint64(v.Int())
+			}
+		}
 	case worklet.MsgMessage:
 		count := data.Get("n").Int()
 		ev.Frames = data.Get("f").Float()
@@ -241,6 +287,9 @@ func histogram(d js.Value) []uint32 {
 func (n *Node) onMessage(data js.Value) {
 	ev := decode(data)
 	n.mu.Lock()
+	if ev.Type == worklet.MsgReady {
+		n.clock = ev.Clock
+	}
 	giveBack := n.state.Apply(ev)
 	records, fault, timing := n.onRecords, n.onFault, n.onTiming
 	n.mu.Unlock()

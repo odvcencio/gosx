@@ -21,8 +21,10 @@ func TestProcessorAsset(t *testing.T) {
 	z := gzip.NewWriter(&compressed)
 	_, _ = z.Write(data)
 	_ = z.Close()
-	if compressed.Len() > 6*1024 {
-		t.Fatalf("processor exceeds 6 KiB gzip budget: %d", compressed.Len())
+	// 7 KiB since the export clock and its per-reactor command checks
+	// (about 6.1 KiB then); it was 6 KiB with only the fixed clock.
+	if compressed.Len() > 7*1024 {
+		t.Fatalf("processor exceeds 7 KiB gzip budget: %d", compressed.Len())
 	}
 	data[0] ^= 1
 	if bytes.Equal(data, Source()) {
