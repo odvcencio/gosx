@@ -1351,8 +1351,8 @@
     },
     {
       "path": "game/boot/bootpage/watchdog.js",
-      "sha256": "86e8a4d0799bb3e44cb91efbbf949f983e7d456fc3338bef1d3c4ba8be51db82",
-      "size": 1832,
+      "sha256": "d343024fcf732b9f65e65bac675923759f2ca035470682449c039aec8c7c8659",
+      "size": 5389,
       "gzipSize": 0,
       "brotliSize": 0
     },
