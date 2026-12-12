@@ -345,6 +345,103 @@ test("comparisons never mutate user data", () => {
   assert.deepEqual(clone(mutated), mutatedBefore);
 });
 
+test("sceneObjectMaterialProfile revalidates a rev-bumped successor by deep equality", () => {
+  const fnStart = source.indexOf("function sceneObjectMaterialProfile(");
+  assert.notEqual(fnStart, -1, "sceneObjectMaterialProfile declaration not found");
+  const nextStart = source.indexOf("\n  function ", fnStart);
+  assert.notEqual(nextStart, -1, "following declaration not found");
+  const extractedProfile = source.slice(fnStart, nextStart).trimEnd();
+
+  const profiles = new WeakMap<object, unknown>();
+  const profileContext: Record<string, unknown> = {
+    sceneMaterialInputEqual,
+    sceneObjectMaterialProfiles: profiles,
+    sceneMaterialProfileRegistryVersion: 7,
+    sceneObjectMaterialInputKeys: ["customUniforms"],
+    normalizeSceneMaterialKind: (kind: unknown) => {
+      throw new Error(`scene-material-cache-miss:${String(kind)}`);
+    },
+  };
+  vm.runInNewContext(
+    `${extractedProfile}\n;globalThis.sceneObjectMaterialProfile = sceneObjectMaterialProfile;`,
+    profileContext,
+  );
+  const sceneObjectMaterialProfile = profileContext.sceneObjectMaterialProfile as (
+    material: unknown,
+  ) => unknown;
+  assert.equal(typeof sceneObjectMaterialProfile, "function");
+
+  type Uniforms = { uColor: number[]; nested: { values: number[] } };
+  const uniforms: Uniforms = { uColor: [0.25, 0.5, 1], nested: { values: [1, 2, 3] } };
+  const marker = { id: "cached-profile" };
+  const seededInputs = deepFreeze([structuredClone(uniforms)]);
+  const seededEntry = Object.freeze({
+    registryVersion: 7,
+    rev: 1,
+    inputs: seededInputs,
+    profile: marker,
+  });
+
+  // The renderer hands the predecessor's exact entry to its successor.
+  const predecessor: Record<string, unknown> = { _matRev: 1 };
+  const successor: Record<string, unknown> = { _matRev: 2 };
+  profiles.set(predecessor, seededEntry);
+  profiles.set(successor, seededEntry);
+
+  const liveUniforms = structuredClone(uniforms);
+  let uniformReads = 0;
+  Object.defineProperty(successor, "customUniforms", {
+    enumerable: true,
+    get() {
+      uniformReads += 1;
+      return liveUniforms;
+    },
+  });
+
+  assert.equal(sceneObjectMaterialProfile(successor), marker);
+  assert.ok(uniformReads > 0, "rev bump must revalidate the nested uniforms");
+
+  const upgraded = profiles.get(successor) as {
+    registryVersion: number;
+    rev: number;
+    inputs: unknown[];
+    profile: unknown;
+  };
+  assert.notEqual(upgraded, seededEntry);
+  assert.equal(upgraded.registryVersion, 7);
+  assert.equal(upgraded.rev, 2);
+  assert.equal(upgraded.inputs, seededInputs);
+  assert.equal(upgraded.profile, marker);
+  assert.ok(Object.isFrozen(seededEntry));
+  assert.equal(profiles.get(predecessor), seededEntry);
+  assert.equal(seededEntry.rev, 1);
+
+  const readsAfterUpgrade = uniformReads;
+  assert.equal(sceneObjectMaterialProfile(successor), marker);
+  assert.equal(uniformReads, readsAfterUpgrade);
+  assert.equal(profiles.get(successor), upgraded);
+  assert.ok(Object.isFrozen(seededEntry));
+
+  successor._matRev = 3;
+  liveUniforms.uColor[2] = 0.999;
+  assert.throws(() => sceneObjectMaterialProfile(successor), /scene-material-cache-miss/);
+
+  const unrevisedUniforms = structuredClone(uniforms);
+  const unrevised: Record<string, unknown> = { customUniforms: unrevisedUniforms };
+  profiles.set(
+    unrevised,
+    Object.freeze({
+      registryVersion: 7,
+      rev: 1,
+      inputs: deepFreeze([structuredClone(uniforms)]),
+      profile: marker,
+    }),
+  );
+  assert.equal(sceneObjectMaterialProfile(unrevised), marker);
+  unrevisedUniforms.nested.values[0] = 99;
+  assert.throws(() => sceneObjectMaterialProfile(unrevised), /scene-material-cache-miss/);
+});
+
 if (process.env.GOSX_MAT_PROFILE_BENCH === "1") {
   test("informational sceneMaterialInputEqual timing (opt-in)", () => {
     const value = makeMaterial();

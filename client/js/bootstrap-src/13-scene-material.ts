@@ -718,7 +718,11 @@
         if (value === prior || value !== value && prior !== prior) continue;
         if (!value || typeof value !== "object" || !sceneMaterialInputEqual(value, prior)) { same = false; break; }
       }
-      if (same) return cached.profile;
+      if (same) {
+        // Acknowledge an equal-valued patch's new revision for the fast path; copy-on-write because the old entry may be shared.
+        if (object._matRev >= 0 && object._matRev !== cached.rev) sceneObjectMaterialProfiles.set(object, { ...cached, rev: object._matRev });
+        return cached.profile;
+      }
     }
     const kind = normalizeSceneMaterialKind(object && object.materialKind);
     const opacity = clamp01(sceneNumber(object && object.opacity, sceneDefaultMaterialOpacity(kind)));
