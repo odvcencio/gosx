@@ -42,19 +42,20 @@ interface BankCopy {
   offset: number; resolve(): void; reject(error: Error): void;
 }
 // One preallocated capture transfer slot: its PCM view, header view, the
-// packet object and transfer list sent with them. Buffers are replaced only
-// when a slot is returned, never in process().
+// packet object and transfer list sent with them. The PCM buffer is
+// transferred to the page and the slot's views are rebuilt from the buffer
+// the page returns, never in process().
 interface CaptureSlot {
-  a: Float32Array; v: Uint32Array;
+  a: Float32Array; v: Uint32Array; t: ArrayBuffer[];
   m: {t: string; id: number; seq: number; header: ArrayBuffer; pcm: ArrayBuffer};
 }
 // One capture session's cursors: a = live, s = next chunk sequence,
 // m = frame cap (0 = unlimited), r = raw frames counted (gaps included),
 // p = period, e = next engine frame, g = pending gap, d = discontinuity
-// pending.
+// pending, df = device frame just after the last chunk (-1 before the first).
 interface Capture {
   a: boolean; s: number; m: number; r: number; p: number;
-  e: number; g: number; d: boolean;
+  e: number; g: number; d: boolean; df: number;
 }
 
 // The sample pool belongs to the audio worklet's global scope, so every node of one audio context shares it and
@@ -140,6 +141,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
   declare cs: Capture | null;
   declare ce: {t?: string; id: number; seq?: number; reason?: string; trailingGap?: number; incomplete?: boolean; message?: string};
   declare csq: {[k: number]: CaptureSlot};
+  declare cde: number;
 
   constructor({processorOptions: o}: { processorOptions: ReactorOptions }) {
     super();
@@ -155,6 +157,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     this.closed = this.playing = this.stranded = false;
     this.deferredCount = this.engineSample = this.anchorSample = this.anchorTick = 0;
     this.epoch = 0;
+    this.cde = 0;
     this.pendingRequest = undefined;
     this.nextBarTick = this.t?.ticksPerBar || 0;
     this.fadeTotal = Math.max(1, Math.floor(sampleRate / 200));
@@ -530,32 +533,40 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
   }
 
   commit(target: AudioReactor | null, bytes: Uint8Array, start = 0, length = bytes?.byteLength) {
+    const error = this.commitChecked(target, bytes, start, length);
+    if (error !== null) return this.reject(error);
+  }
+
+  // The checked path behind commit(): it returns the refusal instead of
+  // posting it, so capture begin can fail its own begin with the same checks
+  // the main port batches get, and start nothing.
+  commitChecked(target: AudioReactor | null, bytes: Uint8Array, start = 0, length = bytes?.byteLength) {
     const size = this.b.commandBytes;
     if (target) this.refresh(target);
     if (!target || !(bytes instanceof Uint8Array) || !Number.isInteger(length) || length < 0 || length % size ||
-        length > target.commands.length || start < 0 || start + length > bytes.byteLength) return this.reject('audio: invalid command batch');
+        length > target.commands.length || start < 0 || start + length > bytes.byteLength) return 'audio: invalid command batch';
     const count = length / size;
     let queued = 0, seekTick: number | null = null, seekLine = 0, stampLine = this.nextBarTick;
     const stamps = new Float64Array(count);
     for (let i = 0; i < count; i++) {
       const at = start + i * size, op = bytes[at], mask = this.required[op];
-      if (((target.capabilities & mask) >>> 0) !== mask) return this.reject('audio: unsupported command opcode ' + op);
+      if (((target.capabilities & mask) >>> 0) !== mask) return 'audio: unsupported command opcode ' + op;
       if (this.t && target === this.active && op === this.t!.seek) {
         const u32 = (offset: number) => (bytes[offset] | bytes[offset + 1] << 8 | bytes[offset + 2] << 16 | bytes[offset + 3] << 24) >>> 0;
         const bar = u32(at + this.t!.seekBarOffset), within = u32(at + this.t!.seekTickOffset);
         if (this.exportsClock) {
-          if (within >= this.t!.seekUnit!) return this.reject('audio: invalid seek tick');
+          if (within >= this.t!.seekUnit!) return 'audio: invalid seek tick';
           seekTick = bar * this.t!.seekUnit! + within;
         } else seekTick = bar * this.t!.ticksPerBar + within;
-        if (!Number.isSafeInteger(seekTick)) return this.reject('audio: invalid seek tick');
+        if (!Number.isSafeInteger(seekTick)) return 'audio: invalid seek tick';
         try { seekLine = this.lineAfter(target.x, seekTick); }
-        catch { return this.reject('audio: invalid transport clock'); }
+        catch { return 'audio: invalid transport clock'; }
         stampLine = seekLine;
       }
       stamps[i] = stampLine;
       if (this.pending && this.barRequest(bytes, at, op)) queued++;
     }
-    if (this.deferredCount + queued > this.deferred.byteLength / size) return this.reject('audio: command queue full');
+    if (this.deferredCount + queued > this.deferred.byteLength / size) return 'audio: command queue full';
     let starts = false, stops = false, committed = 0;
     for (let i = 0; i < count; i++) {
       const at = start + i * size, op = bytes[at];
@@ -589,11 +600,14 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
             this.pending = null;
             this.pendingRequest = undefined;
             this.flush();
+            // The failure belongs to the image load that is waiting, not to
+            // this batch, which is already committed.
             this.reject(promoteError, request);
           }
         }
       }
     }
+    return null;
   }
 
   // Deferred launches were checked against the reactor that was active when
@@ -751,9 +765,10 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
   }
 
   // Capture: input.attach on the main port transfers a dedicated port. The
-  // pool (32 slots of 2048 stereo frames) is allocated there. Chunk packets
-  // are cloned to the page and a slot is reused on its return by sequence,
-  // so process() allocates neither packets nor views. A missing backend
+  // pool (32 slots of 2048 stereo frames), packet objects and transfer lists
+  // are allocated there. Each chunk's PCM buffer is transferred to the page
+  // and the slot is rebuilt from the buffer the page returns by sequence, so
+  // process() allocates neither buffers, views nor packets. A missing backend
   // (or explicit captureOnly) makes this node silent: capture is its only work.
 
   at(data: Extract<AudioRequest, {t: 'input.attach'}>) {
@@ -765,17 +780,23 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     this.ce = {id: data.id};
     for (let i = 0; i < 32; i++) {
       const pcm = new ArrayBuffer(16384), h = new ArrayBuffer(72);
-      this.cfs.push({a: new Float32Array(pcm), v: new Uint32Array(h),
+      this.cfs.push({a: new Float32Array(pcm), v: new Uint32Array(h), t: [pcm],
         m: {t: 'chunk', id: this.ci, header: h, pcm}} as CaptureSlot);
     }
     port.onmessage = (event: MessageEvent) => this.cm(event.data); // setting onmessage starts the port
+    port.postMessage({t: 'armed', id: this.ci, seq: 0});
   }
 
-  dt() {
+  // Teardown posts detach on the port being closed, so the page seals any
+  // live session as detached: a new attach and shutdown notify, while a
+  // detach the page itself sent does not echo back.
+  dt(notify = true) {
     const port = this.cp;
     if (this.cs) this.cs.a = false;
     this.cp = null;
     if (!port) return;
+    if (notify) port.postMessage({t: 'detach', id: this.ci, seq: this.cs ? this.cs.s - 1 : 0});
+    port.onmessage = null;
     port.close();
   }
 
@@ -796,21 +817,63 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
 
   cm(d: any) {
     if (d.id !== this.ci || !this.cp) return;
-    if (d.t === 'detach') return this.dt();
+    if (d.t === 'detach') return this.dt(false);
     if (d.t === 'return') {
       const slot = this.csq[d.seq];
       if (!slot) return;
       delete this.csq[d.seq];
+      // The page transferred the chunk PCM back: rebuild the slot's view over
+      // that buffer. A return without a usable buffer gets a fresh one, so a
+      // lost transfer can shrink nothing here; allocation stays off process().
+      let pcm = d.pcm;
+      if (!(pcm instanceof ArrayBuffer) && pcm?.buffer !== undefined) pcm = pcm.buffer;
+      if (!pcm || typeof pcm.slice !== 'function' || pcm.byteLength !== 16384) pcm = new ArrayBuffer(16384);
+      slot.a = new Float32Array(pcm);
+      slot.t[0] = slot.m.pcm = pcm;
       this.cfs.push(slot);
+      return;
     }
     if (d.t === 'stop') return this.en('stop');
     if (d.t !== 'begin') return;
-    if (d.v !== 1 || d.maxFrames < 0 || d.leadFrames < 0) {
-      this.ce.message = 'bad';
-      return this.ps('error', this.cs ? this.cs.s - 1 : 0);
+    const refuse = (message: string) => { this.ce.message = message; this.ps('error', this.cs ? this.cs.s - 1 : 0); };
+    if (d.v !== 1 || !Number.isSafeInteger(d.maxFrames) || d.maxFrames < 0 ||
+        !Number.isSafeInteger(d.leadFrames) || d.leadFrames < 0) {
+      return refuse('audio: capture begin invalid');
+    }
+    const clicks = d.clicks ?? [];
+    if (!Array.isArray(clicks)) return refuse('audio: capture begin clicks invalid');
+    if (clicks.length > 256) return refuse('audio: capture begin has too many clicks');
+    let prevEnd = 0;
+    for (let i = 0; i < clicks.length; i++) {
+      const c = clicks[i];
+      if (!Number.isInteger(c?.pulseFrames) || c.pulseFrames < 1 || c.pulseFrames > 2048) {
+        return refuse('audio: capture click pulse frames out of range');
+      }
+      if (typeof c.amplitude !== 'number' || !Number.isFinite(c.amplitude) || c.amplitude === 0 ||
+          c.amplitude < -1 || c.amplitude > 1) {
+        return refuse('audio: capture click amplitude out of range');
+      }
+      if (!Number.isSafeInteger(c.frame) || c.frame < -d.leadFrames || c.frame + c.pulseFrames > 0) {
+        return refuse('audio: capture click outside preroll');
+      }
+      if (i > 0 && c.frame < prevEnd) return refuse('audio: capture clicks out of order or overlapping');
+      prevEnd = c.frame + c.pulseFrames;
+    }
+    const commands = d.commands ?? new Uint8Array(0);
+    if (!(commands instanceof Uint8Array) || commands.byteLength > 65536) {
+      return refuse('audio: capture begin commands invalid');
+    }
+    if (commands.byteLength) {
+      // Start commands apply at the frame capture starts, through the same
+      // checked path as main-port batches: a refused batch fails this begin
+      // and no session (or playback) starts.
+      let error: string | null;
+      try { error = this.commitChecked(this.active, commands); }
+      catch (e) { error = String(e); }
+      if (error !== null) return refuse('audio: capture begin commands refused: ' + error);
     }
     this.cs = {a: true, s: 1, m: d.maxFrames, r: 0, p: 0, e: -d.leadFrames,
-      g: 0, d: false};
+      g: 0, d: false, df: -1};
     this.ps('started', d.seq);
   }
 
@@ -844,16 +907,23 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
         if (!slot) { s.g += n; continue; }
         const src = at + done - n, v = slot.v;
         for (let i = 0; i < n; i++) for (let c = 0; c < this.cc; c++) slot.a[i * this.cc + c] = ins![c][src + i];
-        // The seq hi word stays zero: a session never reaches 2^32 chunks.
-        v[0] = s.s; v[2] = this.epoch;
+        const dev = this.frameNow() + src;
+        if (dev < s.df) { this.cde++; s.d = true; } // the device clock went backwards: a new epoch
+        s.df = dev + n;
+        // Every header word is written: a recycled header carries no stale
+        // high words, epochs or reserved word into the next chunk.
+        v[0] = s.s; v[1] = Math.floor(s.s / 4294967296);
+        v[2] = this.epoch; v[3] = Math.floor(this.epoch / 4294967296);
+        v[4] = this.cde; v[5] = Math.floor(this.cde / 4294967296);
         v[6] = s.e - n; v[7] = Math.floor((s.e - n) / 4294967296);
-        v[8] = this.frameNow() + src; v[9] = (this.frameNow() + src) / 4294967296;
-        v[10] = s.g; v[11] = s.g / 4294967296;
+        v[8] = dev; v[9] = Math.floor(dev / 4294967296);
+        v[10] = s.g; v[11] = Math.floor(s.g / 4294967296);
         v[12] = sampleRate; v[13] = s.p; v[14] = n; v[15] = this.cc;
         v[16] = (s.g ? 1 : 0) | (s.d ? 2 : 0) | (s.e - n < 0 ? 4 : 0);
+        v[17] = 0;
         this.csq[slot.m.seq = s.s++] = slot;
         s.g = 0; s.d = false;
-        this.cp!.postMessage(slot.m);
+        this.cp!.postMessage(slot.m, slot.t);
       }
       if (s.m && s.r >= s.m) this.en('limit');
     } catch {} // a failed post strands its slot; the session ends by stop/limit

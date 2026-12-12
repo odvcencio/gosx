@@ -19,7 +19,7 @@ const i64 = (bytes, at) => new DataView(bytes.buffer, bytes.byteOffset, bytes.by
 const u64 = (bytes, at) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getBigUint64(at, true);
 
 async function fixture({captureOnly = false, b = backend, rate = 48000} = {}) {
-  const messages = [], reactors = [], counts = {ab: 0, f32: 0, dv: 0};
+  const messages = [], reactors = [], commits = [], counts = {ab: 0, f32: 0, dv: 0};
   class CountingArrayBuffer extends ArrayBuffer { constructor(n) { super(n); counts.ab++; } }
   class CountingFloat32 extends Float32Array { constructor(...a) { super(...a); counts.f32++; } }
   class CountingDataView extends DataView { constructor(...a) { super(...a); counts.dv++; } }
@@ -37,7 +37,7 @@ async function fixture({captureOnly = false, b = backend, rate = 48000} = {}) {
       test_project_alloc() { return 2048; },
       test_out_ptr() { return 4096; }, test_cmd_ptr() { return 1024; }, test_cmd_cap() { return 8; },
       test_msg_ptr() { return 3072; }, test_msg_drain() { return 0; },
-      test_cmd_commit() { return 0; },
+      test_cmd_commit(n) { commits.push(n); return 0; },
       test_render(n) { new Float32Array(memory.buffer, 4096, b.maxFrames).fill(.25, 0, n); },
     };
     reactors.push({x});
@@ -60,7 +60,7 @@ async function fixture({captureOnly = false, b = backend, rate = 48000} = {}) {
     context.currentFrame += frames;
     return {outputs, alive};
   };
-  return {p, port, messages, reactors, send, render, context, counts, isClosed: () => closed};
+  return {p, port, messages, reactors, commits, send, render, context, counts, isClosed: () => closed};
 }
 
 function capPortFake() {
@@ -68,10 +68,19 @@ function capPortFake() {
   const port = {
     onmessage: null, closed: false, starts: 0,
     postMessage(message, transfer = []) {
+      // Emulate a transferable: a transferred PCM buffer detaches in the
+      // sender and the page holds the live copy it received.
+      let livePcm = message.pcm ?? null, detached = false;
+      const transferPcm = transfer?.length ? transfer[0] : null;
+      if (message.pcm && transfer?.includes(message.pcm)) {
+        livePcm = message.pcm.transfer();
+        detached = message.pcm.byteLength === 0;
+      }
       rec.push({t: message.t, id: message.id, seq: message.seq, reason: message.reason,
         trailingGap: message.trailingGap, incomplete: message.incomplete, message: message.message,
         header: message.header ? new Uint8Array(message.header).slice() : null,
-        pcm: message.pcm ? new Float32Array(message.pcm).slice() : null,
+        pcm: livePcm ? new Float32Array(livePcm).slice() : null,
+        livePcm, transferPcm, detached, returned: false,
         transfers: transfer ? transfer.length : 0});
     },
     start() { this.starts++; },
@@ -83,16 +92,21 @@ function capPortFake() {
 function attach(f, cp, id, channels) {
   f.send({t: 'input.attach', v: 1, id, channels, port: cp.port});
 }
-function begin(cp, {id = 1, seq = 1, lead = 0, maxFrames = 0, freeRun = false} = {}) {
+function begin(cp, {id = 1, seq = 1, lead = 0, maxFrames = 0, freeRun = false, clicks = [], commands = new Uint8Array(0)} = {}) {
   cp.port.onmessage({data: {t: 'begin', v: 1, id, seq, maxFrames, leadFrames: lead, freeRun,
-    clicks: [], commands: new Uint8Array(0)}});
+    clicks, commands}});
 }
 function stop(cp, id = 1) { cp.port.onmessage({data: {t: 'stop', id, seq: 900}}); }
 function detach(cp, id = 1) { cp.port.onmessage({data: {t: 'detach', id, seq: 900}}); }
 const chunks = cp => cp.rec.filter(m => m.t === 'chunk');
 const ends = cp => cp.rec.filter(m => m.t === 'end');
+const errors = cp => cp.rec.filter(m => m.t === 'error');
 function returnAll(cp, id = 1) {
-  for (const c of chunks(cp)) cp.port.onmessage({data: {t: 'return', id, seq: c.seq}});
+  for (const c of chunks(cp)) {
+    if (c.returned) continue;
+    c.returned = true;
+    cp.port.onmessage({data: {t: 'return', id, seq: c.seq, pcm: c.livePcm}});
+  }
 }
 function headerOf(c) {
   const v = new DataView(c.header.buffer, c.header.byteOffset, c.header.byteLength);
@@ -132,7 +146,8 @@ test('mono ramp in rendering mode: stamped slices, header fixture, no echo', asy
   assert.deepEqual(cs.map(c => u32(c.header, 64)), [4, 4, 0]); // lead-in, lead-in, onset
   assert.deepEqual([...cs[0].pcm.slice(0, 4)], [0, 1, 2, 3]);
   assert.deepEqual([...cs[2].pcm.slice(0, 3)], [256, 257, 258]);
-  assert.equal(cs[0].transfers, 0, 'packets are cloned; slots recycle by sequence on return');
+  assert.equal(cs[0].transfers, 1, 'the PCM buffer is transferred, not cloned');
+  assert.equal(cs[0].detached, true, 'transfer detaches the sender buffer');
   const want = fixtureHeader({seq: 1, engineEpoch: 0, deviceEpoch: 0, engine: -256, device: 0, gap: 0,
     rate: 48000, period: 128, frames: 128, channels: 1, flags: 4});
   assert.deepEqual([...cs[0].header], [...want]);
@@ -326,7 +341,7 @@ test('close detaches the capture port and stops rendering', async () => {
   f.send({t: 'close'});
   assert.equal(f.isClosed(), true);
   assert.equal(cp.port.closed, true);
-  assert.equal(cp.rec.filter(m => m.t === 'detach').length, 0, 'the host seals its session on its own teardown');
+  assert.deepEqual(cp.rec.filter(m => m.t === 'detach').map(m => m.id), [1], 'close posts detach before closing the port');
   const alive = f.render([ramp(128)], 128).alive;
   assert.equal(alive, false);
   assert.equal(chunks(cp).length, 1);
@@ -341,4 +356,122 @@ test('an invalid begin is refused with an error and starts nothing', async () =>
   assert.equal(errs.length, 1);
   f.render([ramp(128)], 128);
   assert.equal(chunks(cp).length, 0);
+});
+
+test('chunk PCM is transferred and the returned buffer is the recycled slot', async () => {
+  const f = await fixture({captureOnly: true});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  begin(cp, {});
+  f.render([ramp(128)], 128);
+  const first = chunks(cp)[0];
+  assert.equal(first.transfers, 1);
+  assert.equal(first.detached, true, 'the sender buffer was detached by the transfer');
+  assert.equal(first.transferPcm.byteLength, 0, 'the processor slot buffer really detached');
+  returnAll(cp); // hands the live transferred buffer back
+  f.render([ramp(128, 128)], 128);
+  const second = chunks(cp)[1];
+  assert.equal(second.transferPcm, first.livePcm, 'the returned buffer is reused, not a fresh allocation');
+  assert.equal(second.detached, true);
+  assert.deepEqual([...second.pcm.slice(0, 3)], [128, 129, 130]);
+  stop(cp);
+});
+
+test('attach posts armed and a new attach posts detach on the old port', async () => {
+  const f = await fixture({captureOnly: true});
+  const a = capPortFake(); attach(f, a, 1, 1);
+  assert.deepEqual(a.rec.filter(m => m.t === 'armed').map(m => m.id), [1]);
+  const b = capPortFake(); attach(f, b, 2, 1);
+  assert.deepEqual(a.rec.filter(m => m.t === 'detach').map(m => m.id), [1]);
+  assert.equal(a.port.closed, true);
+  assert.deepEqual(b.rec.filter(m => m.t === 'armed').map(m => m.id), [2]);
+  f.send({t: 'close'});
+  assert.deepEqual(b.rec.filter(m => m.t === 'detach').map(m => m.id), [2]);
+  assert.equal(b.port.closed, true);
+});
+
+test('begin commands go through the checked path and start playback', async () => {
+  const b = {...backend, transport};
+  const f = await fixture({b});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  const play = new Uint8Array(16); play[0] = transport.play;
+  begin(cp, {commands: play});
+  assert.equal(cp.rec.filter(m => m.t === 'started').length, 1);
+  assert.deepEqual(f.commits, [1], 'the batch was committed to the reactor once');
+  assert.ok(f.messages.some(m => m.t === 's' && m.p === true), 'play took effect at the capture start');
+  const {outputs} = f.render([ramp(128)], 128); returnAll(cp);
+  assert.ok(outputs[0].every(v => v === .25), 'playback renders the reactor, never the input');
+  assert.equal(chunks(cp).length, 1);
+  stop(cp);
+});
+
+test('a begin batch the reactor refuses fails the begin and starts nothing', async () => {
+  const b = {...backend, transport};
+  const f = await fixture({b});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  // Nine 16-byte records against a capacity-eight reactor: invalid batch.
+  begin(cp, {commands: new Uint8Array(16 * 9)});
+  assert.equal(cp.rec.filter(m => m.t === 'started').length, 0);
+  assert.deepEqual(errors(cp).map(m => m.message), ['audio: capture begin commands refused: audio: invalid command batch']);
+  assert.deepEqual(f.commits, []);
+  const {outputs} = f.render([ramp(128)], 128);
+  assert.equal(chunks(cp).length, 0);
+  assert.ok(outputs[0].every(v => v === 0), 'nothing started playing');
+  // A capture-only node has no reactor to take a batch either.
+  const g = await fixture({captureOnly: true});
+  const gp = capPortFake(); attach(g, gp, 1, 1);
+  const play = new Uint8Array(16); play[0] = 1;
+  begin(gp, {commands: play});
+  assert.equal(gp.rec.filter(m => m.t === 'started').length, 0);
+  assert.equal(errors(gp).length, 1);
+});
+
+test('clicks are validated in the processor and refused by name', async () => {
+  const f = await fixture({captureOnly: true});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  const click = (frame, pulseFrames = 16, amplitude = .5) => ({frame, amplitude, pulseFrames});
+  const refused = (opts, message) => {
+    const before = errors(cp).length;
+    begin(cp, opts);
+    assert.equal(errors(cp).length, before + 1, message);
+    assert.equal(errors(cp).at(-1).message, message);
+    assert.equal(cp.rec.filter(m => m.t === 'started').length, 0);
+  };
+  refused({lead: 128, clicks: [click(-32), click(-128)]}, 'audio: capture clicks out of order or overlapping');
+  refused({lead: 128, clicks: [click(-128, 32), click(-112)]}, 'audio: capture clicks out of order or overlapping');
+  refused({lead: 128, clicks: [click(-129)]}, 'audio: capture click outside preroll');
+  refused({lead: 128, clicks: [click(-8)]}, 'audio: capture click outside preroll');
+  refused({lead: 128, clicks: [click(-128, 0)]}, 'audio: capture click pulse frames out of range');
+  refused({lead: 128, clicks: [click(-128, 16, 0)]}, 'audio: capture click amplitude out of range');
+  refused({lead: 4096, clicks: Array.from({length: 257}, (_, i) => click(-4096 + i * 16))},
+    'audio: capture begin has too many clicks');
+  f.render([ramp(128)], 128);
+  assert.equal(chunks(cp).length, 0, 'no refused begin started a session');
+  // Adjacent clicks (the next starts where the previous ends) are accepted.
+  begin(cp, {lead: 128, clicks: [click(-128, 32), click(-96)]});
+  assert.equal(cp.rec.filter(m => m.t === 'started').length, 1);
+  f.render([ramp(128)], 128); returnAll(cp);
+  assert.equal(chunks(cp).length, 1);
+  stop(cp);
+});
+
+test('header carries device epoch, sequence high word and a zero reserved word', async () => {
+  const f = await fixture({captureOnly: true});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  begin(cp, {});
+  f.render([ramp(128)], 128); returnAll(cp);
+  const h0 = headerOf(chunks(cp)[0]);
+  assert.equal(h0.seq, 1n); assert.equal(h0.deviceEpoch, 0n); assert.equal(h0.engineEpoch, 0n);
+  const raw = new DataView(chunks(cp)[0].header.buffer, chunks(cp)[0].header.byteOffset, chunks(cp)[0].header.byteLength);
+  assert.equal(raw.getUint32(4, true), 0, 'sequence high word');
+  assert.equal(raw.getUint32(12, true), 0, 'engine epoch high word');
+  assert.equal(raw.getUint32(20, true), 0, 'device epoch high word');
+  assert.equal(raw.getUint32(68, true), 0, 'reserved word');
+  // A device clock that goes backwards starts a new device epoch, flagged.
+  f.context.currentFrame = 0;
+  f.render([ramp(128, 128)], 128); returnAll(cp);
+  const h1 = headerOf(chunks(cp)[1]);
+  assert.equal(h1.deviceEpoch, 1n);
+  assert.equal(h1.device, 0n);
+  assert.ok(h1.flags & 2, 'device epoch change is a discontinuity');
+  stop(cp);
 });

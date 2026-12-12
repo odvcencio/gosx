@@ -878,5 +878,8 @@ func (inp *InputJS) returnCaptureBuffer(seq uint64, buffer js.Value) {
 	}
 	list := make([]any, 1)
 	list[0] = transfer
-	port.Call("postMessage", map[string]any{"t": "return", "id": attachID, "seq": seq}, list)
+	// The buffer goes in the message as well as the transfer list: a
+	// transferred buffer the message does not reference never reaches the
+	// processor, which then allocates a new one.
+	port.Call("postMessage", map[string]any{"t": "return", "id": attachID, "seq": seq, "pcm": transfer}, list)
 }

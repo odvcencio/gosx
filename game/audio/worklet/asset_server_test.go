@@ -14,17 +14,16 @@ import (
 
 func TestProcessorAsset(t *testing.T) {
 	data := Source()
-	if len(data) > 24*1024 {
-		t.Fatalf("processor exceeds 24 KiB raw budget: %d", len(data))
+	if len(data) > 28*1024 {
+		t.Fatalf("processor exceeds 28 KiB raw budget: %d", len(data))
 	}
 	var compressed bytes.Buffer
 	z := gzip.NewWriter(&compressed)
 	_, _ = z.Write(data)
 	_ = z.Close()
-	// 7 KiB since the export clock and its per-reactor command checks
-	// (about 6.1 KiB then); it was 6 KiB with only the fixed clock.
-	if compressed.Len() > 7*1024 {
-		t.Fatalf("processor exceeds 7 KiB gzip budget: %d", compressed.Len())
+	// Input capture (the transfer pool, click checks and begin commands) needs them.
+	if compressed.Len() > 8*1024 {
+		t.Fatalf("processor exceeds 8 KiB gzip budget: %d", compressed.Len())
 	}
 	data[0] ^= 1
 	if bytes.Equal(data, Source()) {

@@ -1344,8 +1344,8 @@
     },
     {
       "path": "game/audio/worklet/processor.js",
-      "sha256": "b4df65dd268f321896bc3d47551a20d272465b1d88e2d52f69e1da15b617161b",
-      "size": 23284,
+      "sha256": "532fe7ed0dba3b31cf3fabc643ab4a5bbf42088cbf3e27529823424c56303612",
+      "size": 25026,
       "gzipSize": 0,
       "brotliSize": 0
     },

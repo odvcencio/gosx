@@ -653,6 +653,23 @@ for (const [name, extra, pattern] of [
     assert.ok(f.render(128).output.every(v => v === .25), 'the survivor keeps playing');
     assert.ok(!f.messages.some(m => m.t === 'e'));
   });
+
+  test(`a stop that promotes at once reports the refusal to the image request: ${name}`, async () => {
+    const f = await fixture({rate: 48000, tempo: 120000, nextBar: steadyClock.nextBar, tickFrames: steadyClock.tickFrames,
+      b: extra.b || {...exportBackend, transport: exportTransport}, capsList: extra.capsList || null, capList: extra.capList || null});
+    f.send({t: 'c', bytes: batch24([seekCommand(0, 0), command24(1)])});
+    f.send({t: 'i', i: new Uint8Array([75]).buffer, info: {tempoMilli: 120000, requiredCapabilities: 0}, r: 'next'});
+    await until(f.messages, 't', 'next');
+    const queued = extra.capList ? 3 : 1;
+    f.send({t: 'c', bytes: batch24(Array.from({length: queued}, () => command24(9, 2)))});
+    f.send({t: 'c', bytes: command24(2)}); // stop: the staged image promotes now, not at the bar line
+    const refused = f.messages.filter(m => m.t === 'x');
+    assert.equal(refused.length, 1, JSON.stringify(refused));
+    assert.equal(refused[0].r, 'next', 'the refusal names the waiting image request');
+    assert.match(refused[0].e, pattern);
+    assert.ok(!f.messages.some(m => m.t === 'a'), 'the rejected reactor never became active');
+    assert.equal(f.reactors[1].calls.length, 0, 'nothing was committed to the rejected reactor');
+  });
 }
 
 test('exports-v1 refuses a transport whose opcode list or field offsets are not numeric and in range', async () => {
