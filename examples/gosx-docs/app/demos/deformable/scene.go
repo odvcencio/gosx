@@ -109,7 +109,7 @@ type PresetConfig struct {
 }
 
 // DefaultTierIterations returns the canonical QualityLadder iteration table
-// shared across all three NeDO deformable showcase presets.
+// shared across all NeDO deformable showcase presets.
 func DefaultTierIterations() map[string]int {
 	return map[string]int{
 		"low":    2,
@@ -434,7 +434,9 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 	preset := NormalizePreset(opts.Preset)
 
 	iters := opts.Iterations
-	if iters < 2 || iters > 20 {
+	switch iters {
+	case 2, 5, 10, 20:
+	default:
 		iters = 10
 	}
 	solverMode := strings.ToLower(strings.TrimSpace(opts.Solver))
@@ -522,9 +524,9 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 			Direction:      keyDir,
 			CastShadow:     true,
 			ShadowBias:     -0.0008,
-			ShadowSize:     2048,
-			ShadowCascades: 3,
-			ShadowDistance: 24,
+			ShadowSize:     1024,
+			ShadowCascades: 1,
+			ShadowDistance: 12,
 		},
 		scene.DirectionalLight{
 			ID:        "studio-rim",
@@ -559,7 +561,6 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 			UsePhysicsColliders: true,
 			PinnedVertices:      pins,
 		}
-		heroMat.Color = "#38a694"
 		nodes = append(studioNodes, scene.Mesh{
 			ID: PresetClothFold, Geometry: geom, Material: heroMat, CastShadow: true, ReceiveShadow: true,
 		})
@@ -569,7 +570,7 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 	case PresetTrampolineDrop:
 		title = "Trampoline Impact"
 
-		summary = "Taut circular silk drum tensioned in a brushed-brass ring catching a heavy falling chrome cannonball with radiating shockwaves and penetration-free DAT bounce."
+		summary = "The sphere follows a fixed drop and rebound. Watch the fabric dip under it and the ripples travel to the pinned rim."
 		geom, pins := buildTrampolineGeometry(24)
 
 		def = scene.Deformable{
@@ -616,13 +617,14 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 				ReceiveShadow: true,
 			},
 		)
+		nodes = append(nodes, verticalMotion(len(nodes)-1, [][2]float64{{0, 0}, {.45, 0}, {.7, -.09}, {.95, -.36}, {1.2, -.81}, {1.32, -.95}, {1.44, -.81}, {1.69, -.36}, {1.94, -.09}, {2.19, 0}, {2.7, 0}}))
 		camPos = scene.Vec3(2.35, 2.25, 3.85)
 		camTarget = scene.Vec3(0.0, 1.02, 0.0)
 
 	case PresetJellyDrop:
 		title = "Bouncing Jelly Cube"
 
-		summary = "Free-falling 3D Neo-Hookean optical amber jelly cube dropping corner-first onto the obsidian turntable with dramatic volumetric squash, rebound wobble, and chromatic refraction."
+		summary = "Watch the free cube flatten on the floor, then recover its shape. Replay to compare the landing at different solver budgets."
 		geom, pins := buildJellyCubeGeometry(6)
 
 		def = scene.Deformable{
@@ -667,7 +669,7 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 	case PresetSquishyBar:
 		title = "3D Volumetric Soft Body"
 
-		summary = "Tetrahedral Stable Neo-Hookean elastic bar (μ = 5000, λ = 10000) flexing under gravity and analytical sphere/floor contact."
+		summary = "The left end stays clamped. A rising sphere bends the free end, then drops away to let the bar settle."
 		geom, pins := buildSoftBodyBarGeometry(10, 4, 4)
 
 		def = scene.Deformable{
@@ -714,13 +716,14 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 				ReceiveShadow: true,
 			},
 		)
+		nodes = append(nodes, verticalMotion(len(nodes)-1, [][2]float64{{0, 0}, {.45, 0}, {1.4, .36}, {1.7, .4}, {2, .4}, {2.9, 0}, {4, 0}}))
 		camPos = scene.Vec3(2.45, 1.98, 4.18)
 		camTarget = scene.Vec3(0.0, 1.06, 0.0)
 
 	case PresetCrushShell:
 		title = "Elastoplastic Crush Shell"
 
-		summary = "Thin metallic shell (yield = 0.18 rad, hardening = 0.35) retaining permanent creases and dents under a descending rigid crush plate."
+		summary = "The plate presses the arch and lifts away. Look for creases that remain after the load is gone."
 		geom, pins := buildCrushShellGeometry(22, 12)
 
 		def = scene.Deformable{
@@ -731,7 +734,7 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 				Density:           2.4,
 				Mu:                8200,
 				Lambda:            12400,
-				BendingStiffness:  0.65,
+				BendingStiffness:  1.3,
 				Friction:          friction,
 				PlasticYieldAngle: 0.18,
 				PlasticHardening:  0.35,
@@ -769,6 +772,7 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 				ReceiveShadow: true,
 			},
 		)
+		nodes = append(nodes, verticalMotion(len(nodes)-1, [][2]float64{{0, 0}, {.3, 0}, {1.4, -.72}, {1.7, -.8}, {2.2, -.8}, {3.4, 0}, {4, 0}}))
 		camPos = scene.Vec3(2.55, 1.85, 3.92)
 		camTarget = scene.Vec3(0.0, 0.78, 0.0)
 
@@ -849,7 +853,7 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 	sceneProps := scene.Props{
 		Width:            1200,
 		Height:           720,
-		Label:            "NeDO Deformable Physics Studio — " + title,
+		Label:            "Scene3D — " + title,
 		AriaLabel:        "Interactive GoSX NeDO deformable WebGPU simulation stage",
 		Background:       "#070b11",
 		Responsive:       scene.Bool(true),
@@ -899,6 +903,17 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 		Tabs:        TabsForPreset(preset),
 		TierButtons: tierButtons,
 	}
+}
+
+// verticalMotion moves the rendered collider and its contact bounds together.
+// Each key contains elapsed seconds and a Y offset from the authored pose.
+func verticalMotion(target int, keys [][2]float64) scene.AnimationClip {
+	ch := scene.AnimationChannel{TargetNode: target, Property: "translation"}
+	for _, key := range keys {
+		ch.Times = append(ch.Times, key[0])
+		ch.Values = append(ch.Values, 0, key[1], 0)
+	}
+	return scene.AnimationClip{Name: "load-cycle", Duration: keys[len(keys)-1][0], Channels: []scene.AnimationChannel{ch}}
 }
 
 func tierForIterations(k int) string {
@@ -1141,7 +1156,13 @@ func buildSoftBodyBarGeometry(nx, ny, nz int) (scene.BufferGeometry, []int) {
 	halfX, halfY, halfZ := 0.95, 0.28, 0.30
 	var positions, normals, uvs []float64
 	var indices []int
-	var pinned []int
+	// The WebGPU tet fallback subdivides each axis into five cells.
+	// Pins index that volume (X fastest), not the duplicated render faces.
+	const side = 6
+	pinned := make([]int, side*side)
+	for row := range pinned {
+		pinned[row] = row * side
+	}
 
 	addFace := func(
 		uSteps, vSteps int,
@@ -1157,10 +1178,7 @@ func buildSoftBodyBarGeometry(nx, ny, nz int) (scene.BufferGeometry, []int) {
 				positions = append(positions, x, y, z)
 				normals = append(normals, n[0], n[1], n[2])
 				uvs = append(uvs, u, v)
-				// Pin left cantilever end so the volumetric bar flexes under gravity.
-				if x <= -halfX+1e-4 {
-					pinned = append(pinned, base+j*(uSteps+1)+i)
-				}
+
 			}
 		}
 		stride := uSteps + 1

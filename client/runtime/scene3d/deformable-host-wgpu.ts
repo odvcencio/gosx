@@ -305,7 +305,9 @@
     if (hasDirectRichMesh) {
       const count = (rawPos.length / 3) | 0;
       const pos = new Float32Array(count * 3);
-      const m = obj.modelMatrix;
+      // World-baked records retain local indexed positions without a
+      // modelMatrix. Recover the transform without reordering authored pins.
+      const m = obj.modelMatrix || obj._worldBakedMatrix;
       if (m && m.length >= 16) {
         for (let i = 0; i < count; i++) {
           const lx = Number(rawPos[i * 3]) || 0;
@@ -513,7 +515,7 @@
   }
 
   function deformableCapsuleSegment(obj: any, world: ArrayLike<number> | undefined, center: [number, number, number], fallback: [number, number, number]): [number, number, number, number] {
-    const m = obj.modelMatrix || deformableBakedColliderMatrix(obj, world);
+    const m = obj.modelMatrix || obj._worldBakedMatrix || deformableBakedColliderMatrix(obj, world);
     const positions = obj.vertices?.positions;
     if (!m || m.length < 16) {
       const radius = Math.max(0.02, fallback[0], fallback[2]);
@@ -859,7 +861,7 @@
         const matIn = def.material && typeof def.material === "object" ? def.material : {};
         const solverIn = def.solver && typeof def.solver === "object" ? def.solver : {};
         const selfContactRadius = Number(solverIn.selfContactRadius ?? def.selfContactRadius) || undefined;
-        const drawBothSides = (defKind === "cloth" && Number(selfContactRadius) > 0) ||
+        const drawBothSides = defKind === "shell" || (defKind === "cloth" && Number(selfContactRadius) > 0) ||
           (defKind === "softbody" ? Boolean(obj.doubleSided) : obj.doubleSided !== false);
         let entry = entries.get(item.key);
         const peekKey = entry ? peekDeformableGeometryKey(obj, bundle, defKind, def, num) : null;

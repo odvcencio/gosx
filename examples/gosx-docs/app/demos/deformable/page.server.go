@@ -38,6 +38,11 @@ func loadDeformableDemo(ctx *route.RouteContext, _ route.FilePage) (any, error) 
 		Lighting:       ctx.Query("lighting"),
 	}
 	config := SceneConfigForOptions(opts)
+	// A selected K is a fixed comparison budget. Adaptive tiers would
+	// silently change the experiment as the browser frame rate fluctuates.
+	config.Scene.QualityLadder = nil
+	config.Scene.QualityStartRung = 0
+	config.Scene.Deformables[0].Solver.TierIterations = nil
 	config.Scene.Label = config.Title
 	config.Scene.AriaLabel = config.Title + ", live Scene3D simulation"
 	config.Scene.Deformables[0].Solver.OptimizerModel = config.WeightsURL
@@ -87,6 +92,7 @@ func loadDeformableDemo(ctx *route.RouteContext, _ route.FilePage) (any, error) 
 	}
 
 	return map[string]any{
+		"replay":   selection(config.Preset, model, config.Iterations, material, lighting),
 		"surfaces": surfaces, "lights": lights,
 		"scene": config.Scene, "title": config.Title, "summary": config.Summary,
 		"model": model, "presets": presets, "budgets": budgets,

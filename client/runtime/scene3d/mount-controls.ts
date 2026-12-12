@@ -73,7 +73,35 @@
 
   function sceneMotionObjects() {
     const motion = window.__gosx && window.__gosx.motion;
-    return motion && motion._sceneObjects ? motion._sceneObjects(arguments[0], arguments[1]) : arguments[0];
+    let objects = arguments[0];
+    const state = arguments[1], clock = arguments[2];
+    // Direct mounts bypass the VM clip sampler. Resolve translations before
+    // baking bounds so the renderer and physics see the same world pose.
+    if (Number.isFinite(clock) && state?.animations?.length) {
+      for (const clip of state.animations) {
+        const time = clip.duration > 0 ? clock % clip.duration : clock;
+        for (const channel of clip.channels) {
+          const { property, interpolation, times, values, targetID } = channel;
+          if (property !== "translation" || (interpolation !== "LINEAR" && interpolation !== "STEP") ||
+              !times.length || values.length !== 3 * times.length) continue;
+          const index = typeof targetID === "number" ? targetID : objects.findIndex((object = { id: "" }) => object.id === targetID);
+          const base = arguments[0][index];
+          if (!base) continue;
+          let lo = 0, hi = times.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (times[mid] <= time) lo = mid + 1;
+            else hi = mid;
+          }
+          const a = Math.max(0, lo - 1), b = Math.min(lo, times.length - 1);
+          const mix = interpolation === "STEP" || a === b ? 0 : (time - times[a]) / (times[b] - times[a]);
+          const offset = (axis = 0) => values[3 * a + axis] + mix * (values[3 * b + axis] - values[3 * a + axis]);
+          if (objects === arguments[0]) objects = objects.slice();
+          objects[index] = { ...base, x: base.x + offset(0), y: base.y + offset(1), z: base.z + offset(2) };
+        }
+      }
+    }
+    return motion && motion._sceneObjects ? motion._sceneObjects(objects, state) : objects;
   }
 
   function applyMotionBindingsToRuntimeBundle() {

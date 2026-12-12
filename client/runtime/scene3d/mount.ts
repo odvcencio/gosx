@@ -214,6 +214,9 @@
       if (runtimeScene) {
         return { wants: true, reason: "runtime-program" };
       }
+      if (sceneState.animations?.some((clip: any) => clip.channels.some((channel: any) => channel.property === "translation" && (clip.duration > 0 || clockSeconds < channel.times.at(-1))))) {
+        return { wants: true, reason: "translation" };
+      }
       const materialProgram = sceneMotionProgram("materialMotionProgram");
       if (materialProgram && (wasmMatMotionHandle >= 0 || materialProgram !== wasmMatMotionSource)) {
         return { wants: true, reason: "material-motion" };
@@ -3137,7 +3140,11 @@
       // every declared-animation consumer below samples the frozen time.
       const frameDeltaSeconds = !Number.isFinite(clockLastFrameMS) ? 0 : Math.max(0, Math.min(0.25, (now - clockLastFrameMS) / 1000));
       clockLastFrameMS = now;
-      if (!animationPaused && !motion.reducedMotion) clockSeconds += frameDeltaSeconds;
+      // The deformable host can advance at most three 60 Hz ticks per frame.
+      // Keep driven colliders on that clock after a stall or a cold GPU start.
+      if (!animationPaused && !motion.reducedMotion) {
+        clockSeconds += sceneState.deformables?.length ? (readySent ? Math.min(frameDeltaSeconds, 3 / 60) : 0) : frameDeltaSeconds;
+      }
       const timeSeconds = clockSeconds;
       if (dayCycle) dayCycle.advance(timeSeconds);
       if (exploration) exploration.advance(timeSeconds);
@@ -3211,7 +3218,7 @@
         viewport.cssHeight,
         sceneState.background,
         activeCamera,
-        sceneFilterObjectsByQualityGroups(sceneMotionObjects.call(null, sceneStateObjectsWithMaterials(sceneState), sceneState), sceneQualityLadderAdmittedGroups(adaptiveQuality)),
+        sceneFilterObjectsByQualityGroups(sceneMotionObjects.call(null, sceneStateObjectsWithMaterials(sceneState), sceneState, timeSeconds), sceneQualityLadderAdmittedGroups(adaptiveQuality)),
         sceneStateLabels(sceneState),
         sceneStateSprites(sceneState),
         sceneStateHTML(sceneState),
