@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/bits"
 	"sync/atomic"
 	"unsafe"
 )
@@ -486,8 +487,10 @@ func (r *Ring) PopBytes(dst []byte) bool {
 // header word therefore goes through sync/atomic: the producer fills a slot and
 // then publishes it with a release store of Head; the consumer loads Head with
 // acquire semantics before it reads the slot, and releases the slot back with a
-// store of Tail. On a big-endian host the words are read and written with
-// encoding/binary instead, because the shared format is little-endian.
+// store of Tail. On a big-endian host the same aligned atomic accesses
+// are used with the value byte-swapped, because the shared format is
+// little-endian; addition there is a compare-and-swap loop on the
+// swapped representation.
 //
 // On js/wasm the Go toolchain compiles sync/atomic to plain loads and stores,
 // because Go runs on one wasm thread. That is correct for Go-only use. Ordering
@@ -503,24 +506,30 @@ func ringBufAligned(buf []byte) bool {
 }
 
 func (r *Ring) loadWord(word int) uint32 {
+	v := atomic.LoadUint32((*uint32)(unsafe.Pointer(&r.buf[word*4])))
 	if !nativeLittleEndian {
-		return binary.LittleEndian.Uint32(r.buf[word*4:])
+		return bits.ReverseBytes32(v)
 	}
-	return atomic.LoadUint32((*uint32)(unsafe.Pointer(&r.buf[word*4])))
+	return v
 }
 
 func (r *Ring) storeWord(word int, v uint32) {
 	if !nativeLittleEndian {
-		binary.LittleEndian.PutUint32(r.buf[word*4:], v)
-		return
+		v = bits.ReverseBytes32(v)
 	}
 	atomic.StoreUint32((*uint32)(unsafe.Pointer(&r.buf[word*4])), v)
 }
 
 func (r *Ring) addWord(word int, delta uint32) {
 	if !nativeLittleEndian {
-		binary.LittleEndian.PutUint32(r.buf[word*4:], binary.LittleEndian.Uint32(r.buf[word*4:])+delta)
-		return
+		ptr := (*uint32)(unsafe.Pointer(&r.buf[word*4]))
+		for {
+			old := atomic.LoadUint32(ptr)
+			next := bits.ReverseBytes32(bits.ReverseBytes32(old) + delta)
+			if atomic.CompareAndSwapUint32(ptr, old, next) {
+				return
+			}
+		}
 	}
 	atomic.AddUint32((*uint32)(unsafe.Pointer(&r.buf[word*4])), delta)
 }

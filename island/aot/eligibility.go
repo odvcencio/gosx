@@ -671,10 +671,11 @@ func classifyESModule(u Unit) *rejection {
 		if !validESModuleType(s.Type) || !validESModuleKind(c.Signals[i].Kind) {
 			return reject("type_unsupported", "signals", i)
 		}
-		if s.Name == "" || states[s.Name] != 0 || (i > 0 && p.Signals[0].Name == s.Name) {
-			if _, exists := states[s.Name]; exists || s.Name == "" {
-				return reject("duplicate_name", "signals", i)
-			}
+		if s.Name == "" {
+			return reject("duplicate_name", "signals", i)
+		}
+		if _, exists := states[s.Name]; exists {
+			return reject("duplicate_name", "signals", i)
 		}
 		if int(s.Init) >= len(p.Exprs) {
 			return reject("reference", "signals", i)

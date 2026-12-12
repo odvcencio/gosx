@@ -376,6 +376,48 @@ func TestVMOr(t *testing.T) {
 	}
 }
 
+// TestVMLogicalShortCircuitSkipsRightOperand is the regression test for
+// w1-vm-island-F5: OpAnd/OpOr evaluated both operands, so a side-effecting
+// right operand ran even when the left operand already decided the result.
+func TestVMLogicalShortCircuitSkipsRightOperand(t *testing.T) {
+	cases := []struct {
+		name      string
+		op        program.OpCode
+		left      bool
+		wantCalls int
+		want      bool
+	}{
+		{"false && record", program.OpAnd, false, 0, false},
+		{"true && record", program.OpAnd, true, 1, true},
+		{"true || record", program.OpOr, true, 0, true},
+		{"false || record", program.OpOr, false, 1, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			left := "false"
+			if tc.left {
+				left = "true"
+			}
+			prog := progFromExprs([]program.Expr{
+				{Op: program.OpLitBool, Value: left, Type: program.TypeBool},
+				{Op: program.OpHostCall, Value: "rec.Record"},
+				{Op: tc.op, Operands: []program.ExprID{0, 1}, Type: program.TypeBool},
+			})
+			machine := NewVM(prog, nil)
+			rec := NewHostRecorder()
+			rec.ReturnFor = map[string]Value{"Record": BoolVal(true)}
+			machine.BindHost("rec", rec)
+			got := machine.Eval(2)
+			if got.Truth() != tc.want {
+				t.Fatalf("result = %v, want %v", got.Truth(), tc.want)
+			}
+			if len(rec.Calls) != tc.wantCalls {
+				t.Fatalf("host calls = %d, want %d (%+v)", len(rec.Calls), tc.wantCalls, rec.Calls)
+			}
+		})
+	}
+}
+
 func TestVMNot(t *testing.T) {
 	prog := progFromExprs([]program.Expr{
 		{Op: program.OpLitBool, Value: "true", Type: program.TypeBool},
@@ -995,5 +1037,93 @@ func TestResolveForEachRestoresScopedProps(t *testing.T) {
 	}
 	if vm.props["rowIndex"].num != 42 {
 		t.Fatalf("expected rowIndex restored, got %f", vm.props["rowIndex"].num)
+	}
+}
+
+// TestEvalTreeRejectsCyclicNodeGraph is the regression test for
+// w1-vm-island-F1: a child referring back to an ancestor made EvalTree
+// recurse without bound. The walk must stop at the cyclic edge and record
+// a diagnostic instead.
+func TestEvalTreeRejectsCyclicNodeGraph(t *testing.T) {
+	prog := &program.Program{
+		Name: "cyclic",
+		Nodes: []program.Node{
+			{Kind: program.NodeElement, Tag: "div", Children: []program.NodeID{1}},
+			{Kind: program.NodeElement, Tag: "span", Children: []program.NodeID{0}},
+		},
+		Root: 0,
+	}
+	machine := NewVM(prog, nil)
+	tree := machine.EvalTree()
+	if len(tree.Nodes) != 2 {
+		t.Fatalf("resolved nodes = %d, want 2 (div, span): %+v", len(tree.Nodes), tree.Nodes)
+	}
+	found := false
+	for _, d := range machine.Diagnostics() {
+		if d.Code == "node_cycle" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected node_cycle diagnostic, got %+v", machine.Diagnostics())
+	}
+}
+
+// TestEvalTreeSharedChildInSeparateBranchesIsLegal is the F1 control: the
+// same program node appearing under two siblings is not a cycle.
+func TestEvalTreeSharedChildInSeparateBranchesIsLegal(t *testing.T) {
+	prog := &program.Program{
+		Name: "shared",
+		Nodes: []program.Node{
+			{Kind: program.NodeElement, Tag: "div", Children: []program.NodeID{1, 1}},
+			{Kind: program.NodeElement, Tag: "span", Children: []program.NodeID{2}},
+			{Kind: program.NodeText, Text: "x"},
+		},
+		Root: 0,
+	}
+	machine := NewVM(prog, nil)
+	tree := machine.EvalTree()
+	for _, d := range machine.Diagnostics() {
+		if d.Code == "node_cycle" {
+			t.Fatalf("shared child reported as cycle: %+v", machine.Diagnostics())
+		}
+	}
+	if len(tree.Nodes) == 0 || len(tree.Nodes[0].Children) != 2 {
+		t.Fatalf("expected div with two span children, got %+v", tree.Nodes)
+	}
+}
+
+// TestFragmentRootRetainsSiblingsAndReconciles is the regression test for
+// w1-vm-island-F7: EvalTree discarded the root indices appendNodeRefs
+// returned, so a fragment root lost every sibling after the first and
+// reconcile never visited them.
+func TestFragmentRootRetainsSiblingsAndReconciles(t *testing.T) {
+	prog := &program.Program{
+		Name: "fragment-root",
+		Exprs: []program.Expr{
+			{Op: program.OpPropGet, Value: "body", Type: program.TypeString},
+		},
+		Nodes: []program.Node{
+			{Kind: program.NodeFragment, Children: []program.NodeID{1, 2}},
+			{Kind: program.NodeElement, Tag: "h1", Children: []program.NodeID{3}},
+			{Kind: program.NodeElement, Tag: "p", Children: []program.NodeID{4}},
+			{Kind: program.NodeText, Text: "Title"},
+			{Kind: program.NodeExpr, Expr: 0},
+		},
+		Root: 0,
+	}
+	machine := NewVM(prog, map[string]Value{"body": StringVal("Body")})
+	prev := machine.EvalTree()
+	if len(prev.Roots) != 2 {
+		t.Fatalf("roots = %v, want two roots (h1, p)", prev.Roots)
+	}
+	if prev.Nodes[prev.Roots[0]].Tag != "h1" || prev.Nodes[prev.Roots[1]].Tag != "p" {
+		t.Fatalf("root tags = %q, %q, want h1, p", prev.Nodes[prev.Roots[0]].Tag, prev.Nodes[prev.Roots[1]].Tag)
+	}
+	machine.SetProp("body", StringVal("Updated"))
+	next := machine.EvalTree()
+	ops := ReconcileTrees(prev, next, nil)
+	if len(ops) != 1 || ops[0].Kind != PatchSetText || ops[0].Path != "1/0" || ops[0].Text != "Updated" {
+		t.Fatalf("ops = %+v, want one SetText at 1/0 with %q", ops, "Updated")
 	}
 }

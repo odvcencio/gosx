@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -184,7 +185,7 @@ func TestUnsyncDocReleasesBindingPrefixAndPeerState(t *testing.T) {
 		t.Fatalf("registered docs=%d", len(h.syncDocs))
 	}
 	prefix := h.syncDocName["doc-100"]
-	client.syncStates.docState(prefix)
+	client.syncStates.docState(h.syncDocs[prefix])
 	if !h.UnsyncDoc("doc-100") {
 		t.Fatal("registered document was not removed")
 	}
@@ -579,5 +580,109 @@ func TestHubBinaryChangeAuthorizerRejectsActorSubstitutionBeforeMerge(t *testing
 	value, _, err = serverDoc.Get(crdt.Root, "title")
 	if err != nil || value.Str != "client" {
 		t.Fatalf("authorized frame not merged: value=%q err=%v", value.Str, err)
+	}
+}
+
+func TestDroppedSyncFrameIsRetriedAfterQueueDrains(t *testing.T) {
+	h := New("syncdrop")
+	doc := crdt.NewDoc()
+	h.SyncDoc("dropped-doc", doc)
+
+	client := &Client{
+		ID:         "sync-client",
+		Hub:        h,
+		send:       make(chan []byte, 256),
+		binarySend: make(chan []byte, 256),
+		syncStates: newPeerSyncState(),
+	}
+	h.mu.Lock()
+	h.clients[client.ID] = client
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.clients, client.ID)
+		h.mu.Unlock()
+		h.Close(context.Background())
+	}()
+
+	// Fill the binary queue so the next sync enqueue drops.
+	for i := 0; i < 256; i++ {
+		client.binarySend <- []byte{0}
+	}
+	if err := doc.Put(crdt.Root, "title", crdt.StringValue("final")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := doc.Commit("final edit"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Drain one slot; the retry must then deliver the dropped frame without
+	// any further document mutation.
+	<-client.binarySend
+	peer := crdt.NewDoc()
+	state := crdtsync.NewState()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		select {
+		case frame := <-client.binarySend:
+			if len(frame) < 2 {
+				continue // filler
+			}
+			if err := peer.ReceiveSyncMessage(state, frame[1:]); err != nil {
+				t.Fatalf("apply retried sync frame: %v", err)
+			}
+			v, _, err := peer.Get(crdt.Root, "title")
+			if err != nil {
+				t.Fatalf("peer missing synced title: %v", err)
+			}
+			if v.Str != "final" {
+				t.Fatalf("peer title = %q, want final", v.Str)
+			}
+			goto delivered
+		case <-time.After(time.Until(deadline)):
+			t.Fatal("dropped sync frame was never retried")
+		}
+	}
+delivered:
+}
+
+func TestSyncRetryHandoffAndReplacement(t *testing.T) {
+	h := New("retry")
+	defer h.Close(context.Background())
+	h.SyncDoc("a", crdt.NewDoc())
+	prefix := h.syncDocName["a"]
+	old := h.syncDocs[prefix]
+	p := newPeerSyncState()
+	if !p.beginRetry(old) || p.beginRetry(old) || p.finishRetry(old) {
+		t.Fatal("drop during retry must keep exactly one worker active")
+	}
+	if !p.finishRetry(old) {
+		t.Fatal("idle retry worker not released")
+	}
+	prior := p.docState(old)
+	h.SyncDoc("a", crdt.NewDoc())
+	current := h.syncDocs[prefix]
+	if !p.beginRetry(old) || !p.beginRetry(current) {
+		t.Fatal("old retry suppressed the replacement")
+	}
+	next := p.docState(current)
+	if prior == next {
+		t.Fatal("replacement inherited stale peer state")
+	}
+	client := &Client{syncStates: p, binarySend: make(chan []byte, 1)}
+	if result := h.queueSyncMessageResult(client, old); result != syncDone || len(client.binarySend) != 0 {
+		t.Fatal("retired binding sent a frame")
+	}
+	h.clients["test"] = client
+	calls := 0
+	h.SetBinaryReadAuthorizer(func(*Client, string) bool { calls++; return false })
+	h.broadcastSyncDoc(old)
+	if calls != 0 {
+		t.Fatal("retired document triggered replacement broadcast")
+	}
+	delete(h.clients, "test")
+	p.forget(old)
+	if next != p.docState(current) {
+		t.Fatal("late cleanup removed the replacement")
 	}
 }

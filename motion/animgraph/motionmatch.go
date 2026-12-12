@@ -341,7 +341,7 @@ func UnmarshalMotionDatabase(data []byte) (*MotionDatabase, error) {
 		if err != nil {
 			return "", err
 		}
-		if off+int(n) > len(data) {
+		if uint64(n) > uint64(len(data)-off) {
 			return "", errors.New("animgraph: truncated string in motion database")
 		}
 		s := string(data[off : off+int(n)])
@@ -378,6 +378,28 @@ func UnmarshalMotionDatabase(data []byte) (*MotionDatabase, error) {
 		return nil, err
 	}
 
+	// Reject counts the remaining bytes cannot contain before allocating
+	// any slice sized by them. Each string needs at least its 4-byte length,
+	// each horizon 8 bytes, each clip 21 bytes (string length + duration +
+	// start + count + flag), and each frame at least its 44-byte header.
+	remaining := uint64(len(data) - off)
+	if uint64(nBonesU) > remaining/4 || uint64(nFeatBonesU) > remaining/4 ||
+		uint64(nHorizU) > remaining/8 || uint64(nClipsU) > remaining/21 ||
+		uint64(nFramesU) > remaining/44 {
+		return nil, errors.New("animgraph: motion database counts exceed remaining data")
+	}
+	if dimU > 0 && nFramesU > 0 {
+		if uint64(dimU) > remaining/16 || uint64(nFramesU) > (remaining/8)/uint64(dimU) {
+			return nil, errors.New("animgraph: motion database feature counts exceed remaining data")
+		}
+	}
+	if uint64(dimU) > uint64(int(^uint(0)>>1)) {
+		return nil, errors.New("animgraph: motion database feature dimension is not representable")
+	}
+	perFrameBytes := uint64(44) + 8*(4*uint64(nHorizU)+6*uint64(nFeatBonesU)+7*uint64(nBonesU))
+	if perFrameBytes > 0 && uint64(nFramesU) > remaining/perFrameBytes {
+		return nil, errors.New("animgraph: motion database frame count exceeds remaining data")
+	}
 	nBones := int(nBonesU)
 	nFeatBones := int(nFeatBonesU)
 	nHoriz := int(nHorizU)
@@ -538,6 +560,9 @@ func UnmarshalMotionDatabase(data []byte) (*MotionDatabase, error) {
 	}
 	if off != len(data) {
 		return nil, fmt.Errorf("animgraph: unexpected %d trailing bytes in motion database", len(data)-off)
+	}
+	if err := db.validateClipRefs(); err != nil {
+		return nil, err
 	}
 	return db, nil
 }
@@ -728,6 +753,7 @@ type MotionMatcher struct {
 	RootYaw      float64
 
 	searchTimer float64
+	frameAccum  float64
 	inertial    *Inertializer
 	prevT       [][3]float64
 	prevR       [][4]float64
@@ -738,6 +764,33 @@ type MotionMatcher struct {
 	queryVec    []float64
 }
 
+// validateClipRefs checks that every clip range lies inside Frames and
+// every frame belongs to the clip it names.
+func (db *MotionDatabase) validateClipRefs() error {
+	if db == nil {
+		return errors.New("animgraph: nil MotionDatabase")
+	}
+	for ci, cl := range db.Clips {
+		if cl.StartFrame < 0 || cl.FrameCount < 0 {
+			return fmt.Errorf("animgraph: clip %d has a negative frame range", ci)
+		}
+		if cl.StartFrame > len(db.Frames)-cl.FrameCount {
+			return fmt.Errorf("animgraph: clip %d frame range [%d,%d) exceeds %d frames", ci, cl.StartFrame, cl.StartFrame+cl.FrameCount, len(db.Frames))
+		}
+	}
+	for fi := range db.Frames {
+		ci := db.Frames[fi].ClipIndex
+		if ci < 0 || ci >= len(db.Clips) {
+			return fmt.Errorf("animgraph: frame %d references missing clip %d", fi, ci)
+		}
+		cl := db.Clips[ci]
+		if fi < cl.StartFrame || fi >= cl.StartFrame+cl.FrameCount {
+			return fmt.Errorf("animgraph: frame %d is outside clip %d range [%d,%d)", fi, ci, cl.StartFrame, cl.StartFrame+cl.FrameCount)
+		}
+	}
+	return nil
+}
+
 // NewMotionMatcher constructs a deterministic MotionMatcher for db and skel.
 func NewMotionMatcher(db *MotionDatabase, skel *Skeleton) (*MotionMatcher, error) {
 	if db == nil || len(db.Frames) == 0 {
@@ -746,10 +799,19 @@ func NewMotionMatcher(db *MotionDatabase, skel *Skeleton) (*MotionMatcher, error
 	if skel == nil {
 		return nil, errors.New("animgraph: MotionMatcher requires a non-nil Skeleton")
 	}
-	if len(db.Features) != len(db.Frames)*db.FeatureDim {
+	if err := db.validateClipRefs(); err != nil {
+		return nil, err
+	}
+	expectedDim := len(db.TrajectoryHorizons)*4 + len(db.FeatureBones)*6
+	if db.FeatureDim != expectedDim || len(db.FeatureMean) != expectedDim ||
+		len(db.FeatureInvStd) != expectedDim || len(db.Features) != len(db.Frames)*expectedDim {
 		if err := db.ComputeFeatureStats(); err != nil {
 			return nil, err
 		}
+	}
+	if db.FeatureDim != expectedDim || len(db.FeatureMean) != expectedDim ||
+		len(db.FeatureInvStd) != expectedDim || len(db.Features) != len(db.Frames)*expectedDim {
+		return nil, errors.New("animgraph: motion database feature statistics do not match its schema")
 	}
 	n := skel.Len()
 	if n != len(db.BoneNames) {
@@ -880,79 +942,133 @@ func (m *MotionMatcher) Search(q MotionQuery) MotionMatchResult {
 
 // Step advances the motion matcher by dt, searches the database when the search
 // timer expires, triggers inertialization on non-adjacent frame switches, and
-// writes the resulting pose into dst.
+// writes the resulting pose into dst. Playback consumes database intervals at
+// the database SampleRate, carrying fractional intervals between calls, and a
+// sequential advance applies the departing frame's root delta (the baker
+// stores each frame's displacement to its successor).
 func (m *MotionMatcher) Step(dt float64, desiredTrajPos, desiredTrajDir [][2]float64, dst *WorldPose) MotionMatchResult {
 	if m == nil || m.DB == nil || len(m.DB.Frames) == 0 {
 		return MotionMatchResult{}
 	}
-	if dt <= 0 {
-		dt = 1.0 / maxFloat64(m.DB.SampleRate, 30)
-	}
 	db := m.DB
+	sampleRate := db.SampleRate
+	if !(sampleRate > 0) || math.IsInf(sampleRate, 0) {
+		sampleRate = 30
+	}
+	sampleDt := 1.0 / sampleRate
+	if !(dt > 0) || math.IsInf(dt, 0) {
+		dt = sampleDt
+	}
 	n := len(m.currT)
+	if m.CurrentFrame < 0 || m.CurrentFrame >= len(db.Frames) {
+		m.CurrentFrame = 0
+	}
+	clipName := func(fr *MotionDBFrame) string {
+		if fr.ClipIndex >= 0 && fr.ClipIndex < len(db.Clips) {
+			return db.Clips[fr.ClipIndex].Name
+		}
+		return ""
+	}
 
-	// Advance along current clip by one sample step.
-	nextFrame := m.advanceFrame(m.CurrentFrame)
-	curFr := &db.Frames[m.CurrentFrame]
+	m.frameAccum += dt
+	steps := 0
+	for m.frameAccum+1e-9 >= sampleDt {
+		steps++
+		m.frameAccum -= sampleDt
+	}
+	if m.frameAccum < 0 {
+		m.frameAccum = 0
+	}
 
 	m.searchTimer += dt
 	var res MotionMatchResult
-	if m.searchTimer >= m.SearchInterval || !m.hasPrev {
-		m.searchTimer = 0
-		q := MotionQuery{
-			TrajPos:      desiredTrajPos,
-			TrajDir:      desiredTrajDir,
-			BonePos:      curFr.BonePos,
-			BoneVel:      curFr.BoneVel,
-			CurrentFrame: m.CurrentFrame,
-		}
-		res = m.Search(q)
-		if res.FrameIndex != m.CurrentFrame && res.FrameIndex != nextFrame {
-			targetFr := &db.Frames[res.FrameIndex]
-			afterIdx := m.advanceFrame(res.FrameIndex)
-			afterFr := &db.Frames[afterIdx]
-			sampleDt := 1.0 / maxFloat64(db.SampleRate, 30)
-			if m.hasPrev {
-				m.inertial.TriggerTransition(
-					m.prevT, m.currT, targetFr.LocalT, afterFr.LocalT,
-					m.prevR, m.currR, targetFr.LocalR, afterFr.LocalR,
-					m.prevDt, sampleDt, m.BlendDuration,
-				)
+	if steps > 0 {
+		nextFrame := m.advanceFrame(m.CurrentFrame)
+		switchedTo := -1
+		if m.searchTimer >= m.SearchInterval || !m.hasPrev {
+			m.searchTimer = 0
+			curFr := &db.Frames[m.CurrentFrame]
+			q := MotionQuery{
+				TrajPos:      desiredTrajPos,
+				TrajDir:      desiredTrajDir,
+				BonePos:      curFr.BonePos,
+				BoneVel:      curFr.BoneVel,
+				CurrentFrame: m.CurrentFrame,
 			}
-			nextFrame = res.FrameIndex
-			res.Switched = true
+			res = m.Search(q)
+			if res.FrameIndex != m.CurrentFrame && res.FrameIndex != nextFrame {
+				targetFr := &db.Frames[res.FrameIndex]
+				afterIdx := m.advanceFrame(res.FrameIndex)
+				afterFr := &db.Frames[afterIdx]
+				if m.hasPrev {
+					m.inertial.TriggerTransition(
+						m.prevT, m.currT, targetFr.LocalT, afterFr.LocalT,
+						m.prevR, m.currR, targetFr.LocalR, afterFr.LocalR,
+						m.prevDt, sampleDt, m.BlendDuration,
+					)
+				}
+				switchedTo = res.FrameIndex
+				res.Switched = true
+			}
+		} else {
+			nf := &db.Frames[nextFrame]
+			res = MotionMatchResult{
+				FrameIndex: nextFrame,
+				ClipIndex:  nf.ClipIndex,
+				ClipName:   clipName(nf),
+				Time:       nf.Time,
+			}
+		}
+
+		for i := 0; i < steps; i++ {
+			copy(m.prevT, m.currT)
+			copy(m.prevR, m.currR)
+			m.hasPrev = true
+			m.prevDt = sampleDt
+			if i == 0 && switchedTo >= 0 {
+				// Land on the searched frame without traversing an interval.
+				m.CurrentFrame = switchedTo
+			} else {
+				departIdx := m.CurrentFrame
+				departing := &db.Frames[departIdx]
+				nextIdx := m.advanceFrame(departIdx)
+				looping := departing.ClipIndex >= 0 && departing.ClipIndex < len(db.Clips) && db.Clips[departing.ClipIndex].Loop
+				if nextIdx != departIdx || looping {
+					s, c := det.Sincos(m.RootYaw)
+					dx := float64(departing.RootDeltaPos[0]*c) + float64(departing.RootDeltaPos[2]*s)
+					dz := float64(departing.RootDeltaPos[2]*c) - float64(departing.RootDeltaPos[0]*s)
+					m.RootPos[0] += dx
+					m.RootPos[1] += departing.RootDeltaPos[1]
+					m.RootPos[2] += dz
+					m.RootYaw += departing.RootDeltaYaw
+				}
+				m.CurrentFrame = nextIdx
+			}
+			chosenFr := &db.Frames[m.CurrentFrame]
+			copy(m.currT[:n], chosenFr.LocalT[:n])
+			copy(m.currR[:n], chosenFr.LocalR[:n])
 		}
 	} else {
-		clName := ""
-		if curFr.ClipIndex >= 0 && curFr.ClipIndex < len(db.Clips) {
-			clName = db.Clips[curFr.ClipIndex].Name
+		if !m.hasPrev {
+			copy(m.prevT, m.currT)
+			copy(m.prevR, m.currR)
+			m.hasPrev = true
+			m.prevDt = dt
 		}
+		curFr := &db.Frames[m.CurrentFrame]
 		res = MotionMatchResult{
-			FrameIndex: nextFrame,
-			ClipIndex:  db.Frames[nextFrame].ClipIndex,
-			ClipName:   clName,
-			Time:       db.Frames[nextFrame].Time,
+			FrameIndex: m.CurrentFrame,
+			ClipIndex:  curFr.ClipIndex,
+			ClipName:   clipName(curFr),
+			Time:       curFr.Time,
 		}
 	}
 
-	copy(m.prevT, m.currT)
-	copy(m.prevR, m.currR)
-	m.hasPrev = true
-	m.prevDt = dt
-
-	m.CurrentFrame = nextFrame
-	chosen := &db.Frames[nextFrame]
-	copy(m.currT[:n], chosen.LocalT[:n])
-	copy(m.currR[:n], chosen.LocalR[:n])
-
-	// Integrate root trajectory in world space.
-	s, c := det.Sincos(m.RootYaw)
-	dx := float64(chosen.RootDeltaPos[0]*c) + float64(chosen.RootDeltaPos[2]*s)
-	dz := float64(chosen.RootDeltaPos[2]*c) - float64(chosen.RootDeltaPos[0]*s)
-	m.RootPos[0] += dx
-	m.RootPos[1] += chosen.RootDeltaPos[1]
-	m.RootPos[2] += dz
-	m.RootYaw += chosen.RootDeltaYaw
+	chosen := &db.Frames[m.CurrentFrame]
+	res.FrameIndex = m.CurrentFrame
+	res.ClipIndex = chosen.ClipIndex
+	res.ClipName = clipName(chosen)
+	res.Time = chosen.Time
 
 	if dst != nil {
 		dst.hasRoot = true

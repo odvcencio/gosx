@@ -181,3 +181,45 @@ func buildBundleKTX2(vkFormat int, width, height, depth, layers, faces uint32, l
 	}
 	return buf.Bytes()
 }
+
+func TestLoadKTX2TextureRejectsShortPayloadBeforeCreateTexture(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	// Declares 100x100 RGBA but carries one texel.
+	data := buildBundleKTX2(ktx2.VkFormatR8G8B8A8Unorm, 100, 100, 1, 1, 1, [][]byte{{255, 0, 0, 255}})
+	texturesBefore := len(d.textures)
+	if _, err := r.LoadKTX2Texture(data); err == nil {
+		t.Fatal("short-payload KTX2 must be rejected")
+	}
+	if got := len(d.textures) - texturesBefore; got != 0 {
+		t.Fatalf("CreateTexture calls = %d, want 0 before payload validation", got)
+	}
+}
+
+func TestRegisterKTX2CubeArrayFeedsEnvironmentAsSingleCube(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	payload := make([]byte, 12*4)
+	data := buildBundleKTX2(ktx2.VkFormatR8G8B8A8Unorm, 1, 1, 1, 2, 6, [][]byte{payload})
+	if err := r.RegisterKTX2Texture("studio2.ktx2", data); err != nil {
+		t.Fatalf("RegisterKTX2Texture: %v", err)
+	}
+	if err := r.ensureEnvironmentBindGroups(engine.RenderEnvironment{EnvMap: "studio2.ktx2"}); err != nil {
+		t.Fatalf("ensureEnvironmentBindGroups: %v", err)
+	}
+	bg := r.litBindGrp.(*fakeBindGroup)
+	view := bg.desc.Entries[3].TextureView.(*fakeTextureView)
+	if view.desc.Dimension != gpu.TextureViewDimensionCube || view.desc.ArrayLayerCount != 6 {
+		t.Fatalf("environment view desc = %+v, want single-cube view over 6 layers", view.desc)
+	}
+}

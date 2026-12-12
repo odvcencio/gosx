@@ -10,6 +10,7 @@ import (
 	"html"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -189,6 +190,13 @@ func (s *Server) ListenAndServe(addr string) error {
 	}
 	s.SetProxyTarget(s.ProxyTarget)
 
+	// Bind before starting the watcher: a failed bind must not leave a
+	// watcher (and its OnChange callbacks) running behind.
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+
 	stopWatch := make(chan struct{})
 	srv := &http.Server{
 		Addr:              addr,
@@ -214,7 +222,21 @@ func (s *Server) ListenAndServe(addr string) error {
 
 	go s.watchLoop(stopWatch)
 	s.logf("listening at http://localhost%s", addr)
-	return srv.ListenAndServe()
+	err = srv.Serve(ln)
+	select {
+	case <-stopWatch:
+	default:
+		close(stopWatch)
+	}
+	s.mu.Lock()
+	if s.stopWatch == stopWatch {
+		s.stopWatch = nil
+	}
+	if s.server == srv {
+		s.server = nil
+	}
+	s.mu.Unlock()
+	return err
 }
 
 // Shutdown stops the HTTP server and file watcher.
@@ -382,13 +404,9 @@ func (s *Server) serveAssetFile(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			continue
 		}
-		info, err := os.Stat(path)
-		if err != nil || info.IsDir() {
-			continue
+		if serveFileUnderRoot(w, r, root, path) {
+			return
 		}
-		setDevNoCache(w.Header())
-		http.ServeFile(w, r, path)
-		return
 	}
 	// A dev page may not declare the optional feature the inspector needs.
 	// The dev build also stages these chunks under their compatibility names.
@@ -421,6 +439,33 @@ func safeDevAssetPath(root, rel string) (string, bool) {
 	return cleanTarget, true
 }
 
+// serveFileUnderRoot serves target only when it stays inside root when
+// opened through os.Root, so neither a leaf symlink nor an intermediate
+// directory symlink can expose files outside the asset root.
+func serveFileUnderRoot(w http.ResponseWriter, r *http.Request, root, target string) bool {
+	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(target))
+	if err != nil || rel == "." || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	rootFS, err := os.OpenRoot(root)
+	if err != nil {
+		return false
+	}
+	defer rootFS.Close()
+	file, err := rootFS.Open(filepath.ToSlash(rel))
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || info.IsDir() || !info.Mode().IsRegular() {
+		return false
+	}
+	setDevNoCache(w.Header())
+	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
+	return true
+}
+
 func (s *Server) serveProxy(w http.ResponseWriter, r *http.Request) {
 	s.refreshStaleApp(r)
 	targetURL, err := s.proxyURL()
@@ -451,7 +496,7 @@ func (s *Server) serveProxy(w http.ResponseWriter, r *http.Request) {
 		_ = resp.Body.Close()
 
 		injected := s.injectDevScripts(string(body))
-		s.recordHealthyProxyPage(r.URL.RequestURI(), resp.StatusCode, injected)
+		s.recordHealthyProxyPage(r, resp, injected)
 		resp.Body = io.NopCloser(strings.NewReader(injected))
 		resp.ContentLength = int64(len(injected))
 		resp.Header.Del("Content-Encoding")
@@ -468,8 +513,15 @@ func (s *Server) serveProxy(w http.ResponseWriter, r *http.Request) {
 	proxy.ServeHTTP(w, r)
 }
 
-func (s *Server) recordHealthyProxyPage(uri string, status int, body string) {
-	if uri == "" || status < 200 || status >= 300 {
+func (s *Server) recordHealthyProxyPage(req *http.Request, resp *http.Response, body string) {
+	if req == nil || req.URL == nil || resp == nil || resp.StatusCode != http.StatusOK {
+		return
+	}
+	if !shareableProxyPage(req, resp) {
+		return
+	}
+	uri := req.URL.RequestURI()
+	if uri == "" {
 		return
 	}
 	s.mu.Lock()
@@ -482,8 +534,51 @@ func (s *Server) recordHealthyProxyPage(uri string, status int, body string) {
 			break
 		}
 	}
-	s.lastHealthy[uri] = cachedProxyPage{statusCode: status, body: body}
+	s.lastHealthy[uri] = cachedProxyPage{statusCode: resp.StatusCode, body: body}
 	s.mu.Unlock()
+}
+
+// credentialedRequest reports whether the request carries credentials
+// whose personalized response must never be cached or replayed.
+func credentialedRequest(r *http.Request) bool {
+	return r != nil && (r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "")
+}
+
+func cacheControlHas(value string, names ...string) bool {
+	for _, part := range strings.Split(value, ",") {
+		part = strings.TrimSpace(part)
+		if i := strings.IndexByte(part, '='); i >= 0 {
+			part = strings.TrimSpace(part[:i])
+		}
+		for _, name := range names {
+			if strings.EqualFold(part, name) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// shareableProxyPage admits only complete responses that may be replayed
+// to a different session: no credentials in the request, no private or
+// no-store response, no Set-Cookie, and no Vary dimension we cannot honor.
+func shareableProxyPage(req *http.Request, resp *http.Response) bool {
+	if credentialedRequest(req) {
+		return false
+	}
+	if cacheControlHas(req.Header.Get("Cache-Control"), "no-store") {
+		return false
+	}
+	if cacheControlHas(resp.Header.Get("Cache-Control"), "private", "no-store") {
+		return false
+	}
+	if len(resp.Header.Values("Set-Cookie")) > 0 {
+		return false
+	}
+	if strings.TrimSpace(strings.Join(resp.Header.Values("Vary"), ",")) != "" {
+		return false
+	}
+	return true
 }
 
 func (s *Server) serveProxyFallback(w http.ResponseWriter, r *http.Request) bool {
@@ -503,7 +598,7 @@ func (s *Server) serveProxyFallback(w http.ResponseWriter, r *http.Request) bool
 		_, _ = io.WriteString(w, page)
 		return true
 	}
-	if hasCached {
+	if hasCached && !credentialedRequest(r) && !cacheControlHas(r.Header.Get("Cache-Control"), "no-store") {
 		setDevNoCache(w.Header())
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("X-GoSX-Dev-Healthy-Fallback", "1")
@@ -535,6 +630,26 @@ func (s *Server) proxyURL() (*url.URL, error) {
 	return url.Parse(target)
 }
 
+// rejectForeignDevWrite guards state-changing dev endpoints (studio
+// source commits, Elio uniform patches) against foreign browser origins.
+// A browser on another origin can reach a loopback dev listener; its
+// Origin/Sec-Fetch-Site metadata must not match the dev Host. Requests
+// with no browser origin metadata (non-browser clients) are unaffected.
+func rejectForeignDevWrite(w http.ResponseWriter, r *http.Request) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		http.Error(w, "foreign dev write origin", http.StatusForbidden)
+		return true
+	}
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
+			http.Error(w, "foreign dev write origin", http.StatusForbidden)
+			return true
+		}
+	}
+	return false
+}
+
 func shouldInjectReloadScript(req *http.Request, resp *http.Response) bool {
 	if req == nil || resp == nil {
 		return false
@@ -545,7 +660,9 @@ func shouldInjectReloadScript(req *http.Request, resp *http.Response) bool {
 	if req.Header.Get("X-GoSX-Navigation") != "" {
 		return false
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	// Only a complete 200 document may be rewritten or cached as a
+	// healthy fallback; a 206 fragment keeps its bytes and Content-Range.
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Range") != "" {
 		return false
 	}
 	contentType := strings.ToLower(resp.Header.Get("Content-Type"))

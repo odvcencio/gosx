@@ -908,7 +908,7 @@ test("gpu-cull T3: extractFrustumPlanesJS source exists in 11-scene-math.ts (sha
   const webgpu = readSceneRendererBackendSrc("webgpu");
 
   // Function lives in the shared math module.
-  assert.match(math, /function extractFrustumPlanesJS\(vp\)/,
+  assert.match(math, /function extractFrustumPlanesJS\(vp[^)]*\)/,
     "extractFrustumPlanesJS must be defined in 11-scene-math.ts (shared)");
   assert.match(math, /near.*R2|R2.*near/,
     "near plane formula must reference R2 (Gribb-Hartmann near=R2)");
@@ -918,7 +918,7 @@ test("gpu-cull T3: extractFrustumPlanesJS source exists in 11-scene-math.ts (sha
     "instancePassesCullTest must be defined in 11-scene-math.ts");
 
   // 16a must NOT redefine it (hoisted away) — it only carries the comment pointer.
-  assert.doesNotMatch(webgpu, /function extractFrustumPlanesJS\(vp\)/,
+  assert.doesNotMatch(webgpu, /function extractFrustumPlanesJS\(vp[^)]*\)/,
     "extractFrustumPlanesJS must NOT be redefined in 16a (hoisted to 11)");
 
   // 16a still has the dispatch hook.
@@ -953,10 +953,10 @@ test("gpu-cull T3-golden: extractFrustumPlanesJS matches native Go cull.go outpu
   const mathSrc = fs.readFileSync(
     path.join(__dirname, "bootstrap-src", "11-scene-math.ts"), "utf8");
 
-  const match = mathSrc.match(/function extractFrustumPlanesJS\(vp\)\s*\{([\s\S]*?)\n  \}/);
+  const match = mathSrc.match(/function extractFrustumPlanesJS\(vp[^)]*\)\s*\{([\s\S]*?)\n  \}/);
   assert.ok(match, "extractFrustumPlanesJS must be extractable from 11-scene-math.ts source (check indentation)");
 
-  const fnSrc = "function extractFrustumPlanesJS(vp) {" + match[1] + "\n  }";
+  const fnSrc = "function extractFrustumPlanesJS(vp, glClipDepth) {" + match[1] + "\n  }";
   const extractFn = new Function("return (" + fnSrc + ")")();
 
   // Identity VP (column-major Float32Array).
@@ -1262,8 +1262,8 @@ test("cpu-cull S3-T4: 16-scene-webgl.js contains CPU cull path with correct stru
     "hasCullConfig must check cullKernelWGSL");
 
   // Must call the shared frustum + test functions.
-  assert.match(webgl, /extractFrustumPlanesJS\(scratchSelenaViewProjection\)/,
-    "CPU cull must call extractFrustumPlanesJS(scratchSelenaViewProjection)");
+  assert.match(webgl, /extractFrustumPlanesJS\(scratchSelenaViewProjection,\s*true\)/,
+    "CPU cull must call extractFrustumPlanesJS(scratchSelenaViewProjection, true) (GL clip depth)");
   assert.match(webgl, /instancePassesCullTest\(/,
     "CPU cull must call instancePassesCullTest");
 
@@ -1372,7 +1372,7 @@ test("cpu-cull S3-T6: WebGPU path (16a) does NOT redefine extractFrustumPlanesJS
   const webgpu = readSceneRendererBackendSrc("webgpu");
 
   // Must not redefine the function (it was hoisted to 11).
-  assert.doesNotMatch(webgpu, /function extractFrustumPlanesJS\(vp\)/,
+  assert.doesNotMatch(webgpu, /function extractFrustumPlanesJS\(vp[^)]*\)/,
     "16a must not redefine extractFrustumPlanesJS (hoisted to 11-scene-math.ts)");
 
   // The GPU cull path must remain intact: updateInstancedCullSystems + drawIndirect.
@@ -1391,7 +1391,7 @@ test("cpu-cull S3-T7: 11-scene-math.ts defines extractFrustumPlanesJS and instan
   const math = fs.readFileSync(
     path.join(__dirname, "bootstrap-src", "11-scene-math.ts"), "utf8");
 
-  assert.match(math, /function extractFrustumPlanesJS\(vp\)/,
+  assert.match(math, /function extractFrustumPlanesJS\(vp[^)]*\)/,
     "extractFrustumPlanesJS must be defined in 11-scene-math.ts");
   assert.match(math, /function instancePassesCullTest\(transforms, instanceIndex, planes, radius\)/,
     "instancePassesCullTest must be defined in 11-scene-math.ts");
@@ -1879,4 +1879,39 @@ test("color T1: 16a materialUniformData sets unlit=1 for kind:flat and materialK
     /u\[12\].*mat\.materialKind\s*===\s*["']flat["']/,
     "u[12] (unlit uniform) must be derived from mat.materialKind === 'flat'"
   );
+});
+
+test("w2-F9: WebGL clip-depth near plane keeps geometry just inside the near plane", () => {
+  const { extractFrustumPlanesJS, instancePassesCullTest } = loadCullFunctions();
+  const near = 1;
+  const far = 100;
+  // Column-major perspective, fovY 90 degrees, aspect 1.
+  const glVP = new Float32Array([
+    1, 0, 0, 0,
+    0, 1, 0, 0,
+    0, 0, (far + near) / (near - far), -1,
+    0, 0, (2 * far * near) / (near - far), 0,
+  ]);
+  const wgpuVP = new Float32Array([
+    1, 0, 0, 0,
+    0, 1, 0, 0,
+    0, 0, far / (near - far), -1,
+    0, 0, (far * near) / (near - far), 0,
+  ]);
+  function instanceAt(z: number) {
+    const t = new Float32Array(16);
+    t[0] = 1; t[5] = 1; t[10] = 1; t[15] = 1;
+    t[14] = z;
+    return t;
+  }
+  const glPlanes = extractFrustumPlanesJS(glVP, true);
+  const wgpuPlanes = extractFrustumPlanesJS(wgpuVP);
+  assert.equal(instancePassesCullTest(instanceAt(-1.5), 0, glPlanes, 0.05), true,
+    "instance just beyond the GL near plane must survive");
+  assert.equal(instancePassesCullTest(instanceAt(-1.5), 0, wgpuPlanes, 0.05), true,
+    "instance just beyond the WebGPU near plane must survive");
+  assert.equal(instancePassesCullTest(instanceAt(-0.5), 0, glPlanes, 0.05), false,
+    "instance wholly in front of the GL near plane must be culled");
+  assert.equal(instancePassesCullTest(instanceAt(-0.5), 0, wgpuPlanes, 0.05), false,
+    "instance wholly in front of the WebGPU near plane must be culled");
 });

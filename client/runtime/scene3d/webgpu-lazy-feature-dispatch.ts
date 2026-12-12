@@ -31,8 +31,13 @@ function wgpuLazyVisVSM(s: any, encoder: any, bundle: any, env: any, frame: any)
       const shadow = vsmApi.rendererFrameInputs(base, frame.pbrBuffers, {
         computeBounds: webGPUShadowComputeBounds, castsShadow: wgpuShadowCaster, fitLight: sceneShadowLightSpaceMatrix,
         depthMatrix: sceneWebGPUShadowDepthMatrix, drawCasters: wgpuDrawShadowCasters,
+        flushCasters: (state: any) => wgpuShadowArenaFlush(state, s.device),
       });
-      vsmApi.renderVSMFrame({
+      // No eligible light yet: creating the controller now would cache its
+      // default depth format ahead of the renderer's depth24plus pools.
+      if (Array.isArray(shadow?.vsmLights) && shadow.vsmLights.length === 0) {
+        vsmBindings = vsmApi.getBindings?.(s);
+      } else vsmApi.renderVSMFrame({
         ...base, ...shadow, options: shadow?.options || env.vsm,
         visiblePages: shadow?.bounds && ((lights: any, stats: any) => vsmApi.visiblePageRequests(base.invViewProj, shadow.bounds, lights, stats)),
       });

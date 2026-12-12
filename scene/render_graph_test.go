@@ -1,6 +1,8 @@
 package scene
 
 import (
+	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -175,5 +177,34 @@ func TestRenderGraphDeterminismRepeatedCompile(t *testing.T) {
 				t.Fatalf("non-deterministic pass order at %d: %s vs %s", i, next.OrderedPasses[i].Pass.Name, first.OrderedPasses[i].Pass.Name)
 			}
 		}
+	}
+}
+
+// TestCompileRenderGraphIndependentPassesAllocateLinearly guards against an
+// n x n dependency matrix: 8192 independent passes must compile in linear
+// allocations and all prune away.
+func TestCompileRenderGraphIndependentPassesAllocateLinearly(t *testing.T) {
+	const count = 8192
+	passes := make([]RenderPassNode, count)
+	for i := range passes {
+		passes[i] = RenderPassNode{Name: fmt.Sprintf("pass-%d", i)}
+	}
+	graph := RenderGraph{Passes: passes}
+
+	runtime.GC()
+	var before runtime.MemStats
+	runtime.ReadMemStats(&before)
+	compiled, err := CompileRenderGraph(graph, 64, 64)
+	var after runtime.MemStats
+	runtime.ReadMemStats(&after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(compiled.PrunedPasses) != count {
+		t.Fatalf("pruned %d passes, want all %d", len(compiled.PrunedPasses), count)
+	}
+	allocated := after.TotalAlloc - before.TotalAlloc
+	if allocated > 16<<20 {
+		t.Fatalf("compiling %d independent passes allocated %d bytes, want linear (< %d)", count, allocated, 16<<20)
 	}
 }

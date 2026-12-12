@@ -65,6 +65,15 @@
   // Any outer-prop/remount-field change or command error falls back to the
   // original dispose+remount behavior. Runtime-only camera/simulation/quality
   // state survives only on a successful reuse.
+  function engineMountConfigIdentical(outgoingEntry: { id?: string; component?: string; mountId?: string; props?: unknown; litSurface?: unknown; pixelSurface?: unknown }, incomingEntry: { id?: string; component?: string; mountId?: string; props?: unknown; litSurface?: unknown; pixelSurface?: unknown }) {
+    try {
+      return JSON.stringify(outgoingEntry.litSurface || null) === JSON.stringify(incomingEntry.litSurface || null)
+        && JSON.stringify(outgoingEntry.pixelSurface || null) === JSON.stringify(incomingEntry.pixelSurface || null);
+    } catch (_e) {
+      return false;
+    }
+  }
+
   function scenePayloadIdentical(outgoingEntry, incomingEntry) {
     try {
       return JSON.stringify(outgoingEntry.props || null) === JSON.stringify(incomingEntry.props || null);
@@ -104,7 +113,8 @@
       if (String(outgoingEntry.mountId || outgoingEntry.id || "") !== String(incomingEntry.mountId || incomingEntry.id || "")) continue;
       if (String(outgoingEntry.component || "") === "GoSXScene3D") {
         if (!await runtimeSceneNavigationTryReuse(record, outgoingEntry.props || null, incomingEntry.props || null)) continue;
-      } else if (!scenePayloadIdentical(outgoingEntry, incomingEntry)) {
+      } else if (!scenePayloadIdentical(outgoingEntry, incomingEntry)
+        || !engineMountConfigIdentical(outgoingEntry, incomingEntry)) {
         continue;
       }
       reusable.add(engineID);

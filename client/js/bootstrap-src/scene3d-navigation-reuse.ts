@@ -246,6 +246,26 @@
     if (recordsChanged && (!sceneNavigationRecordCollectionsValid(previous) || !sceneNavigationRecordCollectionsValid(next))) {
       return { safe: false, commands: [] };
     }
+    // An ID that moves between record collections cannot be diffed command
+    // by command: the remove command deletes the ID from every collection,
+    // so a later collection's remove would delete the record an earlier
+    // collection just created under the same ID. Remount instead.
+    if (recordsChanged) {
+      const previousFieldByID = new Map();
+      for (const descriptor of SCENE_NAVIGATION_RECORDS) {
+        for (const record of sceneNavigationNullableArray(previous, descriptor.field).value || []) {
+          previousFieldByID.set(record.id, descriptor.field);
+        }
+      }
+      for (const descriptor of SCENE_NAVIGATION_RECORDS) {
+        for (const record of sceneNavigationNullableArray(next, descriptor.field).value || []) {
+          const previousField = previousFieldByID.get(record.id);
+          if (previousField !== undefined && previousField !== descriptor.field) {
+            return { safe: false, commands: [] };
+          }
+        }
+      }
+    }
 
     const commands = [];
     for (const descriptor of SCENE_NAVIGATION_RECORDS) {

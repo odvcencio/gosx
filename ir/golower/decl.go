@@ -43,16 +43,22 @@ func (c *lowerCtx) lowerFuncDecl(fn *ast.FuncDecl) {
 	// carrier or stay on the single-return path.
 	prevResults := c.currentResults
 	prevClosureLocals := c.closureLocals
+	prevBreaks := c.breaks
+	c.breaks = nil
 	c.currentResults = countResults(fn.Type.Results)
 	// Populate the per-handler closure-local set so
 	// lowerCallExpr can route `f()` where f is a local holding a
 	// ClosureVal through OpIndirectCall instead of the legacy
 	// "unsupported user function" diagnostic.
 	c.closureLocals = scanClosureLocals(fn.Body)
+	c.pushScope()
+	c.bindSourceNames(paramNames(fn.Type.Params))
 	defer func() {
+		c.popScope()
 		c.handler = ""
 		c.currentResults = prevResults
 		c.closureLocals = prevClosureLocals
+		c.breaks = prevBreaks
 	}()
 
 	if fn.Body == nil {
@@ -145,6 +151,93 @@ func (c *lowerCtx) lowerValueSpec(vs *ast.ValueSpec) {
 			Init: initID,
 		})
 	}
+}
+
+// orderPackageSignals reorders prog.Signals so every initializer
+// runs after the package variables it reads, preserving declaration
+// order among initializers that are simultaneously ready. Go
+// initializes package variables in dependency order, including
+// references reached transitively through called user functions;
+// references that form a cycle keep declaration order (the Go
+// checker rejects true initialization cycles upstream).
+func (c *lowerCtx) orderPackageSignals() {
+	signals := c.prog.Signals
+	if len(signals) < 2 {
+		return
+	}
+	indexByName := make(map[string]int, len(signals))
+	for i, sig := range signals {
+		if _, exists := indexByName[sig.Name]; !exists {
+			indexByName[sig.Name] = i
+		}
+	}
+	funcBodies := make(map[string][]program.ExprID, len(c.prog.Funcs))
+	for _, fn := range c.prog.Funcs {
+		if _, exists := funcBodies[fn.Name]; !exists {
+			funcBodies[fn.Name] = fn.Body
+		}
+	}
+	deps := make([]map[int]bool, len(signals))
+	for i, sig := range signals {
+		found := make(map[int]bool)
+		visited := make(map[program.ExprID]bool)
+		var walk func(program.ExprID)
+		walk = func(id program.ExprID) {
+			if id < 0 || int(id) >= len(c.exprs) || visited[id] {
+				return
+			}
+			visited[id] = true
+			e := c.exprs[id]
+			if e.Op == program.OpLocalGet {
+				if dep, ok := indexByName[e.Value]; ok && dep != i {
+					found[dep] = true
+				}
+			}
+			if e.Op == program.OpIndirectCall {
+				for _, bodyID := range funcBodies[e.Value] {
+					walk(bodyID)
+				}
+			}
+			for _, operand := range e.Operands {
+				walk(operand)
+			}
+		}
+		walk(sig.Init)
+		deps[i] = found
+	}
+
+	ordered := make([]program.SignalDef, 0, len(signals))
+	done := make([]bool, len(signals))
+	for len(ordered) < len(signals) {
+		progress := false
+		for i, sig := range signals {
+			if done[i] {
+				continue
+			}
+			ready := true
+			for dep := range deps[i] {
+				if !done[dep] {
+					ready = false
+					break
+				}
+			}
+			if ready {
+				ordered = append(ordered, sig)
+				done[i] = true
+				progress = true
+				break
+			}
+		}
+		if !progress {
+			for i, sig := range signals {
+				if !done[i] {
+					ordered = append(ordered, sig)
+				}
+			}
+			break
+		}
+	}
+	c.prog.Signals = ordered
 }
 
 // goExprType maps a Go AST type expression to a program.ExprType for

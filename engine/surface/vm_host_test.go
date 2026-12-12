@@ -364,3 +364,38 @@ func TestCanvasHostReceiver_DispatchesCanvasMethods(t *testing.T) {
 		t.Errorf("Height = %v, want 768", got.Number())
 	}
 }
+
+// TestCanvasHostReceiver_RunFramesTimingAcrossCalls verifies that
+// successive single-frame RunFrames calls (the browser rAF cadence)
+// advance time: only the first frame of an installed loop reports
+// zero, later frames report positive millisecond deltas, and
+// replacing the loop resets the timing.
+func TestCanvasHostReceiver_RunFramesTimingAcrossCalls(t *testing.T) {
+	machine, ticks := newTestVMWithFunc(t, "__test_timing_across_calls")
+	recv := NewCanvasHostReceiver(machine, newNoopCanvas())
+	if _, err := recv.Call("StartLoop", []vm.Value{closureForFunc("__test_timing_across_calls")}); err != nil {
+		t.Fatalf("StartLoop: %v", err)
+	}
+	for i := 0; i < 3; i++ {
+		recv.RunFrames(1)
+	}
+	if len(*ticks) != 3 {
+		t.Fatalf("ticks = %d, want 3", len(*ticks))
+	}
+	if (*ticks)[0] != 0 {
+		t.Errorf("first tick dt = %v, want 0", (*ticks)[0])
+	}
+	for i := 1; i < 3; i++ {
+		if (*ticks)[i] <= 0 {
+			t.Errorf("tick[%d] dt = %v, want positive millisecond delta", i, (*ticks)[i])
+		}
+	}
+	// Replacing the loop resets timing: next first frame is zero again.
+	if _, err := recv.Call("StartLoop", []vm.Value{closureForFunc("__test_timing_across_calls")}); err != nil {
+		t.Fatalf("second StartLoop: %v", err)
+	}
+	recv.RunFrames(1)
+	if len(*ticks) != 4 || (*ticks)[3] != 0 {
+		t.Errorf("ticks after loop replacement = %v, want a fresh zero-delta frame", *ticks)
+	}
+}

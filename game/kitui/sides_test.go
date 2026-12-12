@@ -455,3 +455,34 @@ func TestReleaseAllRearmsKeys(t *testing.T) {
 		t.Fatal("input stuck after ReleaseAll")
 	}
 }
+
+func TestSetRemoteInvalidSlotRendersAsSpectator(t *testing.T) {
+	m := NewSideSelect(SideConfig{})
+	m.SetRemote([]Seat{
+		{ID: "r1", Name: "Ana", Slot: SlotB},
+		{ID: "r2", Name: "Bo", Slot: Slot(2)},
+		{ID: "r3", Name: "Cy", Slot: Slot(-9)},
+	})
+	html := gosx.RenderHTML(SideSelectPanel(SideSelectProps{Model: m}))
+	if !strings.Contains(html, "Ana") {
+		t.Fatalf("valid remote seat did not render: %s", html)
+	}
+	if st, ok := m.Seat("r2"); !ok || st.Slot != SlotMiddle {
+		t.Fatalf("out-of-range seat = %+v, %v; want spectator", st, ok)
+	}
+}
+
+func TestDisconnectUnassignsRouter(t *testing.T) {
+	p := []*actions.Map{actions.NewMap(), actions.NewMap()}
+	r := actions.NewRouter(p...)
+	m := NewSideSelect(SideConfig{Router: r, PlayerSlots: [2][]int{{0}, {1}}})
+	m.Connect("pad:0", "Gamepad 1", SeatGamepad)
+	padBtn(m, 0, 14) // middle -> side A, assigned player 0
+	if got := r.PlayersFor("pad:0"); !reflect.DeepEqual(got, []int{0}) {
+		t.Fatalf("pad:0 should be assigned before disconnect: %v", got)
+	}
+	m.SyncPads(&fakePads{}) // pad unplugged
+	if got := r.PlayersFor("pad:0"); len(got) != 0 {
+		t.Fatalf("pad:0 kept its player route after disconnect: %v", got)
+	}
+}

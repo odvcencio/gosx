@@ -6,11 +6,13 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 )
@@ -209,5 +211,90 @@ func TestEmbeddedLockIsValid(t *testing.T) {
 		if !hasLicense {
 			t.Fatalf("%s does not ship its LICENSE", p.Name)
 		}
+	}
+}
+
+// barrierFetcher blocks both concurrent fetches until both have entered,
+// so the two Resolve calls race publication from the same cold miss.
+type barrierFetcher struct {
+	url     string
+	entered atomic.Int32
+	both    chan struct{}
+}
+
+func (b *barrierFetcher) Fetch(ctx context.Context, url string) ([]byte, error) {
+	if b.entered.Add(1) == 2 {
+		close(b.both)
+	}
+	select {
+	case <-b.both:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	resp, err := http.Get(b.url)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	return io.ReadAll(resp.Body)
+}
+
+func TestVendorConcurrentColdResolveBothStage(t *testing.T) {
+	fx := newFixture(t, demoBody)
+	cache := t.TempDir()
+	bf := &barrierFetcher{url: fx.url + "/demo-1.0.0.tgz", both: make(chan struct{})}
+	var wg sync.WaitGroup
+	results := make([]Resolved, 2)
+	errs := make([]error, 2)
+	for i := range results {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i], errs[i] = Resolve(context.Background(), cache, fx.pkg, bf)
+		}(i)
+	}
+	wg.Wait()
+	for i := range errs {
+		if errs[i] != nil {
+			t.Fatalf("concurrent resolve %d: %v", i, errs[i])
+		}
+		dest, err := results[i].Stage(t.TempDir())
+		if err != nil {
+			t.Fatalf("stage %d: %v", i, err)
+		}
+		data, err := os.ReadFile(filepath.Join(dest, "a.js"))
+		if err != nil || string(data) != demoBody["package/a.js"] {
+			t.Fatalf("stage %d a.js = %q, err %v", i, data, err)
+		}
+	}
+}
+
+// An oversized (sparse) cache file is a miss decided by size alone; the
+// resolver must not read the whole file before refetching it.
+func TestVendorOversizedCacheEntryIsMiss(t *testing.T) {
+	fx := newFixture(t, demoBody)
+	cache := t.TempDir()
+	got, err := Resolve(context.Background(), cache, fx.pkg, httpFetcher())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(got.Path("a.js"), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(2 << 30); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	got2, err := Resolve(context.Background(), cache, fx.pkg, httpFetcher())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fx.hits.Load() != 2 {
+		t.Fatalf("oversized entry was not refetched: %d hits, want 2", fx.hits.Load())
+	}
+	data, err := os.ReadFile(got2.Path("a.js"))
+	if err != nil || string(data) != demoBody["package/a.js"] {
+		t.Fatalf("refetched a.js = %q, err %v", data, err)
 	}
 }

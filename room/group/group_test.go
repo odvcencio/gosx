@@ -103,3 +103,58 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+func TestAppendEventRacingDeleteDoesNotResurrectLog(t *testing.T) {
+	dir := t.TempDir()
+	r, st := newReg(t, dir)
+	defer st.Close()
+	for i := 0; i < 100; i++ {
+		if _, err := r.Create("race-group", "x", nil); err != nil {
+			t.Fatalf("iter %d create: %v", i, err)
+		}
+		start := make(chan struct{})
+		done := make(chan struct{}, 2)
+		go func() {
+			<-start
+			_, _ = r.AppendEvent("race-group", []byte("stale"))
+			done <- struct{}{}
+		}()
+		go func() {
+			<-start
+			_ = r.Delete("race-group")
+			done <- struct{}{}
+		}()
+		close(start)
+		<-done
+		<-done
+		// The append either landed before the delete (and was removed with
+		// the group) or after it (and failed the existence check). Either
+		// way the recreated group must start with an empty log.
+		if _, err := r.Create("race-group", "y", nil); err != nil {
+			t.Fatalf("iter %d recreate: %v", i, err)
+		}
+		if events := r.Events("race-group", 0, 10); len(events) != 0 {
+			t.Fatalf("iter %d: recreated group inherited %d events", i, len(events))
+		}
+		if err := r.Delete("race-group"); err != nil {
+			t.Fatalf("iter %d cleanup delete: %v", i, err)
+		}
+	}
+}
+
+func TestCreateWithMembersIsAtomicOnDuplicate(t *testing.T) {
+	r, st := newReg(t, t.TempDir())
+	defer st.Close()
+	if _, err := r.CreateWithMembers("spring", "Spring", nil, []Member{{ID: "red"}, {ID: "red"}}); !errors.Is(err, ErrMemberDup) {
+		t.Fatalf("err = %v, want ErrMemberDup", err)
+	}
+	if _, err := r.Get("spring"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("group after failed create: err = %v", err)
+	}
+	if _, err := r.CreateWithMembers("spring", "Spring", nil, []Member{{ID: "red"}, {ID: "blue"}}); err != nil {
+		t.Fatal(err)
+	}
+	if ms := r.Members("spring"); len(ms) != 2 {
+		t.Fatalf("members = %+v", ms)
+	}
+}

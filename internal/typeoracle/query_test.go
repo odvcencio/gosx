@@ -1,6 +1,7 @@
 package typeoracle
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 )
@@ -157,5 +158,87 @@ component Page() {
 
 	if _, err := session.AssignableToField("42", "CardProps", "Missing"); err == nil {
 		t.Fatal("AssignableToField against an unknown field = nil error, want one naming it")
+	}
+}
+
+// TestSessionAssignableToFieldRejectsOverflowingConstant covers untyped
+// constants whose type is assignable but whose value is not
+// representable in the field type: go/types alone would accept 256 and
+// -1 for a uint8 field, yet neither assignment compiles.
+func TestSessionAssignableToFieldRejectsOverflowingConstant(t *testing.T) {
+	dir := newTestModule(t)
+	mustWrite(t, filepath.Join(dir, "page.gsx"), `package main
+
+type CardProps struct {
+	Count uint8
+}
+
+component Card(props: CardProps) {
+	return <div>hi</div>
+}
+
+component Page() {
+	return <Card />
+}
+`)
+	session := loadTestSession(t, dir)
+	for expr, want := range map[string]bool{"255": true, "256": false, "-1": false, "0": true} {
+		ok, err := session.AssignableToField(expr, "CardProps", "Count")
+		if err != nil {
+			t.Fatalf("AssignableToField(%s, CardProps, Count): %v", expr, err)
+		}
+		if ok != want {
+			t.Fatalf("AssignableToField(%s, CardProps, Count) = %v, want %v", expr, ok, want)
+		}
+	}
+}
+
+// TestSessionSiblingSelectionHonorsBuildTags: a props type defined in
+// sibling files guarded by build tags must resolve to the variant the
+// configured `go list` (GOFLAGS=-tags=preview) selects, not the
+// untagged default.
+func TestSessionSiblingSelectionHonorsBuildTags(t *testing.T) {
+	dir := newTestModule(t)
+	mustWrite(t, filepath.Join(dir, "page.gsx"), `package main
+
+component Card(props: CardProps) {
+	return <div>{props.Title}</div>
+}
+
+component Page() {
+	return <Card title="hi" />
+}
+`)
+	mustWrite(t, filepath.Join(dir, "props_preview.go"), "//go:build preview\n\npackage main\n\ntype CardProps struct {\n\tTitle string\n\tPreview bool\n}\n")
+	mustWrite(t, filepath.Join(dir, "props_default.go"), "//go:build !preview\n\npackage main\n\ntype CardProps struct {\n\tTitle string\n}\n")
+
+	load := func(goflags string) *Session {
+		t.Helper()
+		session, err := LoadWithOptions(context.Background(), dir, Options{GOWORK: "off", GOFLAGS: goflags})
+		if err != nil {
+			t.Fatalf("LoadWithOptions(GOFLAGS=%q): %v", goflags, err)
+		}
+		if len(session.Diagnostics) != 0 {
+			t.Fatalf("GOFLAGS=%q Diagnostics = %#v, want none", goflags, session.Diagnostics)
+		}
+		return session
+	}
+	hasField := func(session *Session, field string) bool {
+		fields, ok := session.FieldSet("CardProps")
+		if !ok {
+			t.Fatal("CardProps FieldSet not ok")
+		}
+		for _, f := range fields {
+			if f.Name == field {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasField(load("-tags=preview"), "Preview") {
+		t.Fatal("with -tags=preview, CardProps is missing the Preview field from the tagged sibling")
+	}
+	if hasField(load(""), "Preview") {
+		t.Fatal("without the preview tag, CardProps wrongly gained the Preview field")
 	}
 }

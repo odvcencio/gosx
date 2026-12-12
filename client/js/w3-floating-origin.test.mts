@@ -428,3 +428,167 @@ test("world-stream API decodes binary manifests, streams/evicts cells lazily, an
   assert.equal(ctrl.stats().residentCount, 0);
   assert.ok(evictedKeys.includes("6,0,0"));
 });
+
+type WsCellObject = { id: string; assetUri: string; cellOffset: number[]; radius: number; importance: number; triangleCount: number; byteSize: number; hlodLevel: number; tags: string[] };
+type WsCell = {
+  key: string; coord: { x: number; y: number; z: number }; origin: number[]; center: number[];
+  boundsMin: number[]; boundsMax: number[]; radius: number; totalTriangles: number; totalBytes: number; priority: number;
+  objects: WsCellObject[];
+};
+type WsManifest = {
+  schemaVersion: number; cellSize: number; loadRadius: number; unloadRadius: number; hlodDistance: number; impostorDistance: number;
+  worldMin: number[]; worldMax: number[]; cells: WsCell[]; totalObjects: number; totalTriangles: number; totalBytes: number; digestHex: string;
+};
+type WsPayload = { key: string; tier: string };
+type WsEntry = { payload: WsPayload };
+type WsDeferred = { promise: Promise<WsPayload>; resolve: (value: WsPayload) => void; reject: (err: Error) => void };
+type WsControllerOptions = {
+  manifest: WsManifest;
+  maxResidentCells?: number;
+  loadCell: (cell: WsCell, tier: string) => Promise<WsPayload>;
+  evictCell?: (key: string, entry: WsEntry) => void;
+};
+type WsController = {
+  update(position: number[], direction: number[]): Promise<{ tierChanged: Set<string> }>;
+  getCellState(key: string): { state: string; tier: string; entry: WsEntry };
+  getResidentCells(): Array<{ key: string }>;
+  stats(): { residentCount: number };
+  dispose(): void;
+};
+type WsStreamApi = {
+  createWorldStreamController(opts: WsControllerOptions): WsController;
+  stepFrame(ctx: { worldStreamOptions: WsControllerOptions }, owner: unknown, position: number[], direction: number[]): { controller: WsController; streamPromise: Promise<unknown> };
+};
+function loadWsApi(): WsStreamApi {
+  return (loadWave3WorldContext() as unknown as { __gosx_scene3d_world_stream_api: WsStreamApi }).__gosx_scene3d_world_stream_api;
+}
+
+function wsCell(key: string, x: number): WsCell {
+  return {
+    key, coord: { x, y: 0, z: 0 }, origin: [x - 5, -5, -5], center: [x, 0, 0],
+    boundsMin: [x - 5, -5, -5], boundsMax: [x + 5, 5, 5], radius: 5,
+    totalTriangles: 10, totalBytes: 100, priority: 1,
+    objects: [{ id: key + "-o", assetUri: "a.glb", cellOffset: [0, 0, 0], radius: 1, importance: 1, triangleCount: 10, byteSize: 100, hlodLevel: 0, tags: [] }],
+  };
+}
+function wsManifest(cells: WsCell[]): WsManifest {
+  return { schemaVersion: 1, cellSize: 512, loadRadius: 2000, unloadRadius: 3000, hlodDistance: 400, impostorDistance: 900, worldMin: [0, 0, 0], worldMax: [1000, 100, 100], cells, totalObjects: cells.length, totalTriangles: 10, totalBytes: 100, digestHex: "x" };
+}
+function wsDeferred(): WsDeferred {
+  let resolve: (value: WsPayload) => void = () => {};
+  let reject: (err: Error) => void = () => {};
+  const promise = new Promise<WsPayload>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+test("world-stream: a stationary camera does not reload a cell that cannot win a resident slot", async () => {
+  const wsApi = loadWsApi();
+  const loads: string[] = [], evictions: string[] = [];
+  const ctrl = wsApi.createWorldStreamController({
+    manifest: wsManifest([wsCell("A", 0), wsCell("B", 100)]),
+    maxResidentCells: 1,
+    loadCell: async (cell, tier) => { loads.push(cell.key); return { key: cell.key, tier }; },
+    evictCell: (key) => { evictions.push(key); },
+  });
+  for (let i = 0; i < 3; i++) await ctrl.update([0, 0, 0], [1, 0, 0]);
+  assert.deepEqual(loads, ["A"], "B is never loaded while A outranks it for the only slot");
+  assert.equal(ctrl.getCellState("A").state, "resident");
+  await ctrl.update([100, 0, 0], [-1, 0, 0]);
+  assert.deepEqual(loads, ["A", "B"], "moving closer to B lets B replace A");
+  assert.equal(ctrl.getCellState("B").state, "resident");
+  assert.equal(ctrl.getCellState("A").state, "unloaded");
+  assert.deepEqual(evictions, ["A"]);
+  ctrl.dispose();
+});
+
+test("world-stream: a rejected stale load does not erase its replacement", async () => {
+  const wsApi = loadWsApi();
+  const calls: Array<WsDeferred & { key: string; tier: string }> = [];
+  const ctrl = wsApi.createWorldStreamController({
+    manifest: wsManifest([wsCell("A", 0)]),
+    loadCell: (cell, tier) => { const d = wsDeferred(); calls.push({ ...d, key: cell.key, tier }); return d.promise; },
+  });
+  const first = ctrl.update([0, 0, 0], [1, 0, 0]);
+  await ctrl.update([10000, 0, 0], [1, 0, 0]); // outside unloadRadius: cancels the first load
+  const replacement = ctrl.update([0, 0, 0], [1, 0, 0]);
+  assert.equal(calls.length, 2);
+  calls[0].reject(new Error("first load failed"));
+  await assert.rejects(first, /first load failed/);
+  assert.equal(ctrl.getCellState("A").state, "loading", "the replacement load is still pending");
+  await ctrl.update([0, 0, 0], [1, 0, 0]);
+  assert.equal(calls.length, 2, "no third load is started");
+  calls[1].resolve({ key: "A", tier: "full" });
+  await replacement;
+  assert.equal(ctrl.getCellState("A").state, "resident");
+  ctrl.dispose();
+});
+
+test("world-stream: a partially failed batch still enforces the resident cap before rejecting", async () => {
+  const wsApi = loadWsApi();
+  const deferreds = new Map<string, WsDeferred>(), evictions: Array<[string, string]> = [];
+  let failing = new Set<string>();
+  const ctrl = wsApi.createWorldStreamController({
+    manifest: wsManifest([wsCell("A", 0), wsCell("B", 100), wsCell("C", 200), wsCell("D", 300)]),
+    maxResidentCells: 2,
+    loadCell: (cell, tier) => {
+      if (failing.has(cell.key)) { const d = wsDeferred(); deferreds.set(cell.key, d); return d.promise; }
+      return Promise.resolve({ key: cell.key, tier });
+    },
+    evictCell: (key, entry) => { evictions.push([key, entry.payload && entry.payload.key]); },
+  });
+  await ctrl.update([0, 0, 0], [1, 0, 0]);
+  assert.deepEqual(ctrl.getResidentCells().map((e) => e.key).sort(), ["A", "B"]);
+  failing = new Set(["C", "D"]);
+  const batch = ctrl.update([300, 0, 0], [-1, 0, 0]);
+  deferreds.get("C")!.reject(new Error("C failed"));
+  await new Promise((r) => setTimeout(r, 0));
+  deferreds.get("D")!.resolve({ key: "D", tier: "full" });
+  await assert.rejects(batch, /C failed/);
+  assert.ok(ctrl.stats().residentCount <= 2, "resident count stays within the cap");
+  assert.equal(ctrl.getCellState("D").state, "resident");
+  assert.equal(evictions.filter(([k]) => k === "A").length, 1, "the surplus payload is evicted exactly once");
+  ctrl.dispose();
+});
+
+test("world-stream: crossing a tier threshold reloads the payload instead of relabelling it", async () => {
+  const wsApi = loadWsApi();
+  const released: WsPayload[] = [];
+  const ctrl = wsApi.createWorldStreamController({
+    manifest: wsManifest([wsCell("A", 0)]),
+    loadCell: async (cell, tier) => ({ key: cell.key, tier }),
+    evictCell: (key, entry) => { released.push(entry.payload); },
+  });
+  await ctrl.update([0, 0, 0], [1, 0, 0]);
+  assert.equal(ctrl.getCellState("A").entry.payload.tier, "full");
+  const report = await ctrl.update([600, 0, 0], [-1, 0, 0]);
+  const away = ctrl.getCellState("A");
+  assert.equal(away.tier, "hlod");
+  assert.equal(away.entry.payload.tier, "hlod", "the installed payload matches the reported tier");
+  assert.deepEqual(Array.from(report.tierChanged), ["A"]);
+  assert.deepEqual(released.map((p) => p.tier), ["full"], "the replaced payload is released once");
+  await ctrl.update([0, 0, 0], [1, 0, 0]);
+  const back = ctrl.getCellState("A");
+  assert.equal(back.tier, "full");
+  assert.equal(back.entry.payload.tier, "full");
+  assert.deepEqual(released.map((p) => p.tier), ["full", "hlod"]);
+  ctrl.dispose();
+});
+
+test("world-stream: stepFrame retains the ownerless default controller for identical options", async () => {
+  const wsApi = loadWsApi();
+  let loads = 0; const evictions: string[] = [];
+  const opts: WsControllerOptions = {
+    manifest: wsManifest([wsCell("A", 0)]),
+    loadCell: async (cell, tier) => { loads++; return { key: cell.key, tier }; },
+    evictCell: (key) => { evictions.push(key); },
+  };
+  const ctx = { worldStreamOptions: opts };
+  const first = wsApi.stepFrame(ctx, null, [0, 0, 0], [1, 0, 0]);
+  await first.streamPromise;
+  const second = wsApi.stepFrame(ctx, null, [0, 0, 0], [1, 0, 0]);
+  await second.streamPromise;
+  assert.equal(second.controller, first.controller, "the same options object reuses the controller");
+  assert.equal(loads, 1);
+  assert.deepEqual(evictions, []);
+  second.controller.dispose();
+});

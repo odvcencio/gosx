@@ -182,18 +182,22 @@ func loadFiles(ctx context.Context, dir string, files []transpile.PackageFile, o
 		astFiles = append(astFiles, file)
 	}
 
-	siblings, err := siblingGoFiles(session.Fset, dir, packageName)
+	// Resolve export data first: the same configured `go list` invocation
+	// also reports the target package's selected Go files (honoring the
+	// caller's build tags and environment), which sibling selection must
+	// use instead of guessing with build.Default.
+	lookup, selectedGoFiles, err := newExportLookup(ctx, dir, generated, opts)
+	if err != nil {
+		return nil, fmt.Errorf("typeoracle: resolve dependency export data: %w", err)
+	}
+
+	siblings, err := siblingGoFiles(session.Fset, dir, packageName, selectedGoFiles)
 	if err != nil {
 		return nil, fmt.Errorf("typeoracle: read sibling .go files: %w", err)
 	}
 	astFiles = append(astFiles, siblings...)
 	if len(astFiles) == 0 {
 		return session, nil
-	}
-
-	lookup, err := newExportLookup(ctx, dir, generated, opts)
-	if err != nil {
-		return nil, fmt.Errorf("typeoracle: resolve dependency export data: %w", err)
 	}
 
 	info := &types.Info{
@@ -327,19 +331,24 @@ func setEnvVar(env []string, key, value string) []string {
 }
 
 // siblingGoFiles parses every hand-written .go file of dir that belongs to
-// package packageName and builds for the current platform — the file set
+// package packageName and is selected for the target build — the file set
 // go/types must join with the .gsx projection for a same-package sibling
 // type (a props struct declared beside its component, gosx#230's own
 // scenario) to resolve at all. Test files are excluded: a strict
-// component's own package build never includes them. Platform matching
-// (a "_linux.go" suffix, a "//go:build" constraint) uses go/build.Default,
-// the identical rule strictcheck/collision.go's siblingGoDecls applies for
-// the identical reason: a file this platform's real build would skip must
-// not contribute a phantom declaration or a phantom conflict here either.
-func siblingGoFiles(fset *token.FileSet, dir, packageName string) ([]*ast.File, error) {
+// component's own package build never includes them. Selection comes from
+// the configured `go list` invocation (selectedGoFiles, basenames as
+// reported for the target package) so build tags supplied through
+// Options are honored; when that list is unavailable it falls back to
+// go/build.Default platform matching.
+func siblingGoFiles(fset *token.FileSet, dir, packageName string, selectedGoFiles []string) ([]*ast.File, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
+	}
+	selected := selectedGoFiles != nil
+	selectedSet := make(map[string]bool, len(selectedGoFiles))
+	for _, name := range selectedGoFiles {
+		selectedSet[filepath.Base(name)] = true
 	}
 	buildContext := build.Default
 	buildContext.UseAllFiles = false
@@ -349,9 +358,15 @@ func siblingGoFiles(fset *token.FileSet, dir, packageName string) ([]*ast.File, 
 		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		matched, err := buildContext.MatchFile(dir, name)
-		if err != nil || !matched {
-			continue
+		if selected {
+			if !selectedSet[name] {
+				continue
+			}
+		} else {
+			matched, err := buildContext.MatchFile(dir, name)
+			if err != nil || !matched {
+				continue
+			}
 		}
 		path := filepath.Join(dir, name)
 		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
@@ -369,6 +384,9 @@ func siblingGoFiles(fset *token.FileSet, dir, packageName string) ([]*ast.File, 
 type exportEntry struct {
 	ImportPath string
 	Export     string
+	Dir        string
+	GoFiles    []string
+	CgoFiles   []string
 }
 
 // newExportLookup runs `go list -export -deps -json .` once for dir and
@@ -389,10 +407,10 @@ type exportEntry struct {
 // removed before this function returns: every Export path `go list` reports
 // back points into the Go build cache, never into the overlay itself, so
 // nothing under it needs to survive past this one command.
-func newExportLookup(ctx context.Context, dir string, generated map[string]string, opts Options) (func(path string) (io.ReadCloser, error), error) {
+func newExportLookup(ctx context.Context, dir string, generated map[string]string, opts Options) (func(path string) (io.ReadCloser, error), []string, error) {
 	overlayPath, commandDir, commandArg, cleanup, err := writeOverlay(dir, generated)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer cleanup()
 
@@ -413,14 +431,15 @@ func newExportLookup(ctx context.Context, dir string, generated map[string]strin
 	out, err := cmd.Output()
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
+			return nil, nil, ctxErr
 		}
 		if exitErr, ok := err.(*exec.ExitError); ok {
-			return nil, fmt.Errorf("go list -export: %w\n%s", err, strings.TrimSpace(string(exitErr.Stderr)))
+			return nil, nil, fmt.Errorf("go list -export: %w\n%s", err, strings.TrimSpace(string(exitErr.Stderr)))
 		}
-		return nil, fmt.Errorf("go list -export: %w", err)
+		return nil, nil, fmt.Errorf("go list -export: %w", err)
 	}
 	exports := make(map[string]string)
+	var selectedGoFiles []string
 	// `go list -json` with several packages in scope (-deps here) prints
 	// one JSON object per package back to back, not a JSON array — decode
 	// it as a stream. exportEntry reads only ImportPath and Export, so
@@ -429,8 +448,12 @@ func newExportLookup(ctx context.Context, dir string, generated map[string]strin
 	for dec.More() {
 		var entry exportEntry
 		if err := dec.Decode(&entry); err != nil {
-			return nil, fmt.Errorf("decode go list -export output: %w", err)
+			return nil, nil, fmt.Errorf("decode go list -export output: %w", err)
 		}
+		// `go list -deps` reports dependencies before the target package,
+		// so the last entry's file list is the target package's selection
+		// under this invocation's build configuration.
+		selectedGoFiles = append(append([]string(nil), entry.GoFiles...), entry.CgoFiles...)
 		if entry.ImportPath == "" || entry.Export == "" {
 			// A package with no compiled export data (e.g. the target
 			// package itself before compilation, or a package with build
@@ -446,7 +469,7 @@ func newExportLookup(ctx context.Context, dir string, generated map[string]strin
 			return nil, fmt.Errorf("no export data for %q (not a dependency of %s, or it failed to build)", path, dir)
 		}
 		return os.Open(file)
-	}, nil
+	}, selectedGoFiles, nil
 }
 
 // writeOverlay writes every generated projection to a real temp file and

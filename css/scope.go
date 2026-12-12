@@ -264,19 +264,35 @@ func splitSelectorList(selectorList string) []string {
 func replaceGlobalWrappers(selector string) string {
 	var out strings.Builder
 	for i := 0; i < len(selector); i++ {
-		if strings.HasPrefix(selector[i:], ":global(") {
+		switch {
+		case selector[i] == '"' || selector[i] == '\'':
+			end := advanceCSSString(selector, i)
+			out.WriteString(selector[i : end+1])
+			i = end
+		case strings.HasPrefix(selector[i:], "/*"):
+			end := findCSSCommentEnd(selector, i)
+			out.WriteString(selector[i:end])
+			i = end - 1
+		case selector[i] == '[':
+			end := advanceCSSBracket(selector, i, '[', ']')
+			if end < 0 {
+				out.WriteString(selector[i:])
+				return out.String()
+			}
+			out.WriteString(selector[i : end+1])
+			i = end
+		case strings.HasPrefix(selector[i:], ":global("):
 			start := i + len(":global")
 			end := advanceCSSBracket(selector, start, '(', ')')
 			if end < 0 {
 				out.WriteString(selector[i:])
-				break
+				return out.String()
 			}
-			content := selector[start+1 : end]
-			out.WriteString(content)
+			out.WriteString(selector[start+1 : end])
 			i = end
-			continue
+		default:
+			out.WriteByte(selector[i])
 		}
-		out.WriteByte(selector[i])
 	}
 	return out.String()
 }

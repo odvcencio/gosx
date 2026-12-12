@@ -35,7 +35,12 @@ interface BootRoot extends HTMLElement { __gosxBoot?: boolean; }
       // The Go gate may already have used the automatic reload.
       if (store.get() !== 'retried' && store.set()) {
         show('recovering'); stop();
-        setTimeout(() => { if (root.isConnected) location.reload(); }, 250);
+        setTimeout(() => {
+          // Boot may have succeeded during the delay, after stop() took the
+          // observer offline: honour a ready root instead of reloading it.
+          if (root.dataset.boot === 'ready') { store.del(); return; }
+          if (root.isConnected) location.reload();
+        }, 250);
       } else {
         spent = true; clearTimeout(timer); began = 0;
         show('failed');

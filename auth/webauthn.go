@@ -5,9 +5,11 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
@@ -37,6 +39,13 @@ var (
 	// GoSX never reads it from request headers. Set WebAuthnOptions.Origin.
 	ErrWebAuthnOriginRequired = fmt.Errorf("auth: webauthn needs WebAuthnOptions.Origin: %w", ErrOriginNotConfigured)
 )
+
+const (
+	webAuthnOptionsMaxBodyBytes = 16 << 10
+	webAuthnFinishMaxBodyBytes  = 64 << 10
+)
+
+var errWebAuthnBodyTooLarge = errors.New("webauthn request body too large")
 
 type webAuthnStateKind string
 
@@ -172,10 +181,20 @@ func (s *MemoryWebAuthnStore) UpdateCounter(id string, signCount uint32, usedAt 
 	if !ok {
 		return ErrWebAuthnCredentialNotFound
 	}
+	if signCountInvalid(credential.SignCount, signCount) {
+		return ErrWebAuthnCounterInvalid
+	}
 	credential.SignCount = signCount
 	credential.LastUsedAt = usedAt
 	s.credentials[id] = credential
 	return nil
+}
+
+// signCountInvalid reports a non-monotonic signature counter. A stored
+// positive count only advances; zero-to-zero stays valid for authenticators
+// without a counter.
+func signCountInvalid(stored, incoming uint32) bool {
+	return stored > 0 && incoming <= stored
 }
 
 // WebAuthnOptions configures the built-in WebAuthn/passkey flow.
@@ -547,7 +566,8 @@ func (w *WebAuthn) FinishRegistration(r *http.Request, payload WebAuthnRegistrat
 		return WebAuthnCredential{}, "", ErrWebAuthnVerificationFailed
 	}
 	if w.signatureVerifier == nil {
-		if _, err := x509.ParsePKIXPublicKey(publicKey); err != nil {
+		parsed, err := x509.ParsePKIXPublicKey(publicKey)
+		if err != nil || !webAuthnPublicKeyMatchesAlgorithm(parsed, payload.Response.PublicKeyAlgorithm) {
 			return WebAuthnCredential{}, "", ErrWebAuthnVerificationFailed
 		}
 	}
@@ -707,20 +727,48 @@ func (w *WebAuthn) FinishAuthentication(r *http.Request, payload WebAuthnAuthent
 	if err := w.verifySignature(credential.PublicKey, credential.Algorithm, signed, signature); err != nil {
 		return User{}, "", err
 	}
-	if authData.SignCount > 0 && credential.SignCount > 0 && authData.SignCount <= credential.SignCount {
+	if signCountInvalid(credential.SignCount, authData.SignCount) {
 		return User{}, "", ErrWebAuthnCounterInvalid
 	}
 	if err := w.store.UpdateCounter(credential.ID, authData.SignCount, w.now()); err != nil {
 		return User{}, "", err
 	}
-	if w.manager == nil || !w.manager.SignIn(r, credential.User) {
+	currentUser, err := w.currentAuthUser(r.Context(), credential.User)
+	if err != nil {
+		return User{}, "", err
+	}
+	if w.manager == nil || !w.manager.SignIn(r, currentUser) {
 		return User{}, "", fmt.Errorf("session middleware required before webauthn authentication")
 	}
 	target := state.Next
 	if target == "" {
 		target = w.successPath
 	}
-	return credential.User, target, nil
+	return currentUser, target, nil
+}
+
+// currentAuthUser resolves the credential owner's current claims instead of
+// restoring the roles captured at enrollment. Without a resolver there is no
+// authoritative lookup, so mutable authorization claims are omitted.
+func (w *WebAuthn) currentAuthUser(ctx context.Context, stored User) (User, error) {
+	stored = normalizeWebAuthnUser(stored)
+	if w == nil || w.resolver == nil {
+		stored.Roles = nil
+		stored.Meta = nil
+		return stored, nil
+	}
+	resolved, err := w.resolver.ResolveWebAuthn(ctx, stored.ID)
+	if err != nil {
+		return User{}, err
+	}
+	resolved = normalizeWebAuthnUser(resolved)
+	if resolved.ID == "" {
+		return User{}, ErrWebAuthnVerificationFailed
+	}
+	if resolved.ID != stored.ID {
+		return User{}, ErrWebAuthnVerificationFailed
+	}
+	return resolved, nil
 }
 
 // RegisterOptionsHandler returns creation options for navigator.credentials.create.
@@ -741,8 +789,12 @@ func (w *WebAuthn) RegisterOptionsHandler() http.Handler {
 				return
 			}
 		}
-		payload, err := readWebAuthnUserRequest(r)
+		payload, err := readWebAuthnUserRequest(wr, r)
 		if err != nil {
+			if errors.Is(err, errWebAuthnBodyTooLarge) {
+				writeWebAuthnError(wr, http.StatusRequestEntityTooLarge, err)
+				return
+			}
 			writeWebAuthnError(wr, http.StatusBadRequest, err)
 			return
 		}
@@ -752,8 +804,9 @@ func (w *WebAuthn) RegisterOptionsHandler() http.Handler {
 			return
 		}
 		writeWebAuthnJSON(wr, http.StatusOK, map[string]any{
-			"ok":      true,
-			"options": options,
+			"ok":        true,
+			"options":   options,
+			"csrfToken": session.Token(r),
 		})
 	})
 }
@@ -762,7 +815,12 @@ func (w *WebAuthn) RegisterOptionsHandler() http.Handler {
 func (w *WebAuthn) RegisterHandler() http.Handler {
 	return http.HandlerFunc(func(wr http.ResponseWriter, r *http.Request) {
 		var payload WebAuthnRegistrationResponse
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(wr, r.Body, webAuthnFinishMaxBodyBytes)).Decode(&payload); err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				writeWebAuthnError(wr, http.StatusRequestEntityTooLarge, errWebAuthnBodyTooLarge)
+				return
+			}
 			writeWebAuthnError(wr, http.StatusBadRequest, ErrWebAuthnVerificationFailed)
 			return
 		}
@@ -786,8 +844,12 @@ func (w *WebAuthn) RegisterHandler() http.Handler {
 // LoginOptionsHandler returns request options for navigator.credentials.get.
 func (w *WebAuthn) LoginOptionsHandler() http.Handler {
 	return http.HandlerFunc(func(wr http.ResponseWriter, r *http.Request) {
-		payload, err := readWebAuthnLoginRequest(r)
+		payload, err := readWebAuthnLoginRequest(wr, r)
 		if err != nil {
+			if errors.Is(err, errWebAuthnBodyTooLarge) {
+				writeWebAuthnError(wr, http.StatusRequestEntityTooLarge, err)
+				return
+			}
 			writeWebAuthnError(wr, http.StatusBadRequest, err)
 			return
 		}
@@ -797,8 +859,9 @@ func (w *WebAuthn) LoginOptionsHandler() http.Handler {
 			return
 		}
 		writeWebAuthnJSON(wr, http.StatusOK, map[string]any{
-			"ok":      true,
-			"options": options,
+			"ok":        true,
+			"options":   options,
+			"csrfToken": session.Token(r),
 		})
 	})
 }
@@ -807,7 +870,12 @@ func (w *WebAuthn) LoginOptionsHandler() http.Handler {
 func (w *WebAuthn) LoginHandler() http.Handler {
 	return http.HandlerFunc(func(wr http.ResponseWriter, r *http.Request) {
 		var payload WebAuthnAuthenticationResponse
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(wr, r.Body, webAuthnFinishMaxBodyBytes)).Decode(&payload); err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				writeWebAuthnError(wr, http.StatusRequestEntityTooLarge, errWebAuthnBodyTooLarge)
+				return
+			}
 			writeWebAuthnError(wr, http.StatusBadRequest, ErrWebAuthnVerificationFailed)
 			return
 		}
@@ -1042,32 +1110,66 @@ func (w *WebAuthn) verifySignature(publicKey []byte, algorithm int, signed, sign
 	return verifyWebAuthnSignature(publicKey, algorithm, signed, signature)
 }
 
+// webAuthnPublicKeyMatchesAlgorithm reports whether a parsed public key has
+// the type and curve the COSE algorithm declares.
+func webAuthnPublicKeyMatchesAlgorithm(publicKey crypto.PublicKey, algorithm int) bool {
+	switch algorithm {
+	case -7: // ES256
+		key, ok := publicKey.(*ecdsa.PublicKey)
+		return ok && key.Curve == elliptic.P256()
+	case -35: // ES384
+		key, ok := publicKey.(*ecdsa.PublicKey)
+		return ok && key.Curve == elliptic.P384()
+	case -36: // ES512
+		key, ok := publicKey.(*ecdsa.PublicKey)
+		return ok && key.Curve == elliptic.P521()
+	case -257: // RS256
+		_, ok := publicKey.(*rsa.PublicKey)
+		return ok
+	case -8: // EdDSA
+		_, ok := publicKey.(ed25519.PublicKey)
+		return ok
+	}
+	return false
+}
+
 func verifyWebAuthnSignature(publicKeyDER []byte, algorithm int, signed, signature []byte) error {
 	publicKey, err := x509.ParsePKIXPublicKey(publicKeyDER)
-	if err != nil {
+	if err != nil || !webAuthnPublicKeyMatchesAlgorithm(publicKey, algorithm) {
 		return ErrWebAuthnVerificationFailed
 	}
-	hash := sha256.Sum256(signed)
-	switch key := publicKey.(type) {
-	case *ecdsa.PublicKey:
-		if !ecdsa.VerifyASN1(key, hash[:], signature) {
+	switch algorithm {
+	case -7, -35, -36:
+		key := publicKey.(*ecdsa.PublicKey)
+		var hash []byte
+		switch algorithm {
+		case -7:
+			sum := sha256.Sum256(signed)
+			hash = sum[:]
+		case -35:
+			sum := sha512.Sum384(signed)
+			hash = sum[:]
+		default:
+			sum := sha512.Sum512(signed)
+			hash = sum[:]
+		}
+		if !ecdsa.VerifyASN1(key, hash, signature) {
 			return ErrWebAuthnVerificationFailed
 		}
 		return nil
-	case *rsa.PublicKey:
-		if err := rsa.VerifyPKCS1v15(key, crypto.SHA256, hash[:], signature); err != nil {
+	case -257:
+		hash := sha256.Sum256(signed)
+		if err := rsa.VerifyPKCS1v15(publicKey.(*rsa.PublicKey), crypto.SHA256, hash[:], signature); err != nil {
 			return ErrWebAuthnVerificationFailed
 		}
 		return nil
-	case ed25519.PublicKey:
-		if !ed25519.Verify(key, signed, signature) {
+	case -8:
+		if !ed25519.Verify(publicKey.(ed25519.PublicKey), signed, signature) {
 			return ErrWebAuthnVerificationFailed
 		}
 		return nil
-	default:
-		_ = algorithm
-		return ErrWebAuthnVerificationFailed
 	}
+	return ErrWebAuthnVerificationFailed
 }
 
 func writeWebAuthnJSON(w http.ResponseWriter, status int, payload any) {
@@ -1091,13 +1193,17 @@ type webAuthnLoginRequest struct {
 	Next  string `json:"next"`
 }
 
-func readWebAuthnUserRequest(r *http.Request) (webAuthnUserRequest, error) {
+func readWebAuthnUserRequest(w http.ResponseWriter, r *http.Request) (webAuthnUserRequest, error) {
 	if r == nil || r.Body == nil {
 		return webAuthnUserRequest{}, nil
 	}
 	var payload webAuthnUserRequest
 	if requestWantsJSON(r) {
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, webAuthnOptionsMaxBodyBytes)).Decode(&payload); err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				return webAuthnUserRequest{}, errWebAuthnBodyTooLarge
+			}
 			return webAuthnUserRequest{}, fmt.Errorf("invalid webauthn registration request")
 		}
 		return payload, nil
@@ -1109,13 +1215,17 @@ func readWebAuthnUserRequest(r *http.Request) (webAuthnUserRequest, error) {
 	return payload, nil
 }
 
-func readWebAuthnLoginRequest(r *http.Request) (webAuthnLoginRequest, error) {
+func readWebAuthnLoginRequest(w http.ResponseWriter, r *http.Request) (webAuthnLoginRequest, error) {
 	if r == nil || r.Body == nil {
 		return webAuthnLoginRequest{}, nil
 	}
 	var payload webAuthnLoginRequest
 	if requestWantsJSON(r) {
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, webAuthnOptionsMaxBodyBytes)).Decode(&payload); err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				return webAuthnLoginRequest{}, errWebAuthnBodyTooLarge
+			}
 			return webAuthnLoginRequest{}, fmt.Errorf("invalid webauthn login request")
 		}
 		return payload, nil

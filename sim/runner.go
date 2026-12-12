@@ -61,6 +61,11 @@ func (r *Runner) Frame() uint64 {
 // ticks within the time budget. With defaults this is one tick per wake and
 // dropped periods only count as lag.
 func (r *Runner) tickLoop(stop <-chan struct{}) {
+	// A fresh run starts with no wake reference and no debt: time spent
+	// stopped must not be charged as missed ticks on the first wake.
+	r.haveWake = false
+	r.lastWake = 0
+	r.owed = 0
 	ticker := r.clock.NewTicker(r.period)
 	defer ticker.Stop()
 	for {
@@ -75,7 +80,7 @@ func (r *Runner) tickLoop(stop <-chan struct{}) {
 			if r.observer != nil || r.catchUp > 0 {
 				scheduled = ticker.Stamp(received).Monotonic
 			}
-			r.wake(scheduled)
+			r.wakeStop(scheduled, stop)
 		}
 	}
 }
@@ -85,6 +90,12 @@ const owedEpsilon = 1e-9
 // wake runs the ticks due at one loop wake. scheduled is the ticker deadline
 // and is only read when an observer or catch-up is configured.
 func (r *Runner) wake(scheduled time.Duration) {
+	r.wakeStop(scheduled, nil)
+}
+
+// wakeStop is wake with a shutdown channel checked between ticks, so Stop
+// can interrupt a wake running a large backlog.
+func (r *Runner) wakeStop(scheduled time.Duration, stop <-chan struct{}) {
 	periods := 1.0
 	if r.catchUp > 0 {
 		if r.haveWake {
@@ -99,16 +110,25 @@ func (r *Runner) wake(scheduled time.Duration) {
 		return
 	}
 	r.owed += periods * r.Speed()
-	if r.catchUp > 0 {
-		if limit := float64(r.tickRate); r.owed > limit {
-			r.owed = limit
-		}
+	// Bound work per wake at one second of ticks, with or without catch-up:
+	// a huge finite speed must not produce an effectively unbounded loop
+	// (at 2^54, subtracting one tick of debt makes no progress at all).
+	if limit := float64(r.tickRate); r.owed > limit {
+		r.owed = limit
 	}
 	var begin time.Duration
 	if r.catchUp > 0 {
 		begin = r.clock.Now().Monotonic
 	}
 	for ran := 0; r.owed >= 1-owedEpsilon; ran++ {
+		if stop != nil {
+			select {
+			case <-stop:
+				r.owed = 0
+				return
+			default:
+			}
+		}
 		if ran > 0 && r.catchUp > 0 && r.clock.Now().Monotonic-begin >= r.catchUp {
 			return
 		}
@@ -116,7 +136,13 @@ func (r *Runner) wake(scheduled time.Duration) {
 			r.owed = 0
 			return
 		}
+		before := r.owed
 		r.owed--
+		if r.owed >= before {
+			// Float precision swallowed the decrement; drop the debt
+			// rather than spin forever.
+			r.owed = 0
+		}
 		if r.owed < 0 {
 			r.owed = 0
 		}

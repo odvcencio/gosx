@@ -2777,3 +2777,30 @@ test("standard material commands use the SceneIR solid default", async () => {
   assert.equal(api.normalizeSceneObject({id:"bone",kind:"gltf-mesh",materialKind:"standard"},0).wireframe,false);
   assert.equal(api.normalizeSceneObject({id:"outline",kind:"cube",materialKind:"standard",wireframe:true},0).wireframe,true);
 });
+
+test("w2-F15: Radiance HDR orientation signs and axis order decode to canonical pixels", () => {
+  const env = createContext({});
+  runScript(bootstrapSource, env.context, "bootstrap.js");
+  const api = env.context.window.__gosx_scene3d_resource_api;
+  assert.equal(typeof api.parseRadianceHDR, "function");
+  // Canonical 2x2 image (top row first, left to right), red channel only:
+  // A=16 B=32 / C=48 D=64, encoded with exponent 129 (scale 2^-7).
+  const px = (r: number) => [r, 0, 0, 129];
+  const canonical = [16, 32, 48, 64].map((r) => r / 128);
+  const cases: [string, number[]][] = [
+    ["-Y 2 +X 2", [16, 32, 48, 64]],
+    ["-Y 2 -X 2", [32, 16, 64, 48]],
+    ["+Y 2 +X 2", [48, 64, 16, 32]],
+    ["+X 2 -Y 2", [16, 48, 32, 64]],
+  ];
+  for (const [resolution, storedReds] of cases) {
+    const raw = Buffer.concat([
+      Buffer.from("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n" + resolution + "\n", "ascii"),
+      Buffer.from(storedReds.flatMap((r) => px(r))),
+    ]);
+    const parsed = api.parseRadianceHDR(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+    assert.equal(parsed.width, 2, resolution + " width");
+    assert.equal(parsed.height, 2, resolution + " height");
+    assert.deepEqual([parsed.data[0], parsed.data[3], parsed.data[6], parsed.data[9]], canonical, resolution + " canonical red order");
+  }
+});

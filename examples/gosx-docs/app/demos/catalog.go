@@ -319,6 +319,13 @@ func RelatedGuides(demoSlug string) []docsapp.DocEntry {
 // demoNativeNavigation marks demos whose page-owned scripts require a fresh
 // document. These scripts are not managed runtime modules and do not replay
 // when enhanced navigation adopts their HTML.
+// DemoNativeNavigation reports whether a demo's page-owned scripts require
+// a fresh document (see demoNativeNavigation), for cross-package callers
+// such as the docs layout's live-demo link.
+func DemoNativeNavigation(slug string) any {
+	return demoNativeNavigation(slug)
+}
+
 func demoNativeNavigation(slug string) any {
 	switch slug {
 	case "checkers", "playground", "fluid", "livesim", "collab", "cms", "scene3d-bench":

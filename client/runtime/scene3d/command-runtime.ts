@@ -874,7 +874,12 @@
     n = isFn(fn) ? decodeCommandRing(s, fn.bind(h), o?.byteOffset, o?.byteLength) : -1;
     if (n < 0) return (s = o?.fallbackCommands || isArr(s) && s) ? dispatchCommands(t, s, o) : -1;
     o = () => (cmds?.length && h.applyCommands(cmds), n);
-    return commandQueues.get(h) ? chainCmd(h, o) : o();
+    var res = commandQueues.get(h) ? chainCmd(h, o) : o();
+    // The ring is already decoded and its consumer tail advanced above,
+    // synchronously. Expose that consumption on a queued (promise) result so
+    // a synchronous caller can sync its tail now and observe completion later.
+    if (res && (typeof res === "object" || typeof res === "function")) { res.binary = true; res.count = n; }
+    return res;
   };
 
   var applyCommandScripts = (root: any) => {

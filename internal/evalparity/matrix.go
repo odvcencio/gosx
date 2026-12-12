@@ -24,8 +24,12 @@ func backendStatus(c Case, b Backend) status {
 	return status{kind: "agrees", detail: c.Want}
 }
 
+func escapeTableCell(s string) string {
+	return strings.ReplaceAll(s, "|", `\|`)
+}
+
 func (s status) cell() string {
-	detail := s.detail
+	detail := escapeTableCell(s.detail)
 	if detail == "" {
 		detail = "(empty)"
 	}
@@ -65,7 +69,7 @@ func GenerateMatrix(cases []Case) string {
 		b.WriteString("|---|---|---|---|---|\n")
 		for _, c := range list {
 			fmt.Fprintf(&b, "| `%s` | `%s` | %s | %s | %s |\n",
-				c.ID, c.Expr,
+				escapeTableCell(c.ID), escapeTableCell(c.Expr),
 				backendStatus(c, Transpile).cell(),
 				backendStatus(c, Route).cell(),
 				backendStatus(c, VM).cell(),

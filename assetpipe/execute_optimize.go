@@ -181,6 +181,9 @@ func gltfBufferResolver(ctx *executeContext, assetPath string) func(string) ([]b
 			return nil, fmt.Errorf("buffer URI %q leaves the asset directory", uri)
 		}
 		path := filepath.Join(sourceDir, filepath.FromSlash(uri))
+		if payload, ok := ctx.externalCache[path]; ok {
+			return payload, nil
+		}
 		info, err := os.Stat(path)
 		if err != nil {
 			return nil, err
@@ -192,6 +195,10 @@ func gltfBufferResolver(ctx *executeContext, assetPath string) func(string) ([]b
 		if err != nil {
 			return nil, err
 		}
+		if ctx.externalCache == nil {
+			ctx.externalCache = map[string][]byte{}
+		}
+		ctx.externalCache[path] = payload
 		ctx.sourceBytes += int64(len(payload))
 		if int64(len(payload)) > ctx.peakReadBytes {
 			ctx.peakReadBytes = int64(len(payload))
@@ -426,12 +433,17 @@ func optimizeDocument(document *gltfedit.Document, opts OptimizeOptions) (*optim
 				return summary, err
 			}
 			summary.changed++
+			for name, stream := range item.streams {
+				if stream.quantized && (name == "POSITION" || name == "NORMAL" || name == "TANGENT") {
+					document.DeclareRequiredExtension("KHR_mesh_quantization")
+				}
+			}
 		}
 		if grid != nil {
 			if err := applyPositionFold(document, meshIndex, *grid, foldNodes); err != nil {
 				return summary, err
 			}
-			document.DeclareExtension("KHR_mesh_quantization")
+			document.DeclareRequiredExtension("KHR_mesh_quantization")
 		}
 	}
 
@@ -983,6 +995,35 @@ func intsToFloats(values []int32) []float64 {
 	return out
 }
 
+// storedCodes converts decoded accessor values back to the integer codes
+// they were read from. A normalized value v came from round(v*max), so the
+// inverse restores the exact code; rounding v itself would collapse 128/255
+// to 1.
+func storedCodes(stream attributeStream) []int32 {
+	out := make([]int32, len(stream.values))
+	for i, v := range stream.values {
+		code := v
+		if stream.normalized {
+			switch stream.componentType {
+			case gltfedit.ComponentUnsignedByte:
+				code = math.Round(clampFloat(v, 0, 1) * 255)
+			case gltfedit.ComponentByte:
+				code = math.Round(clampFloat(v, -1, 1) * 127)
+			case gltfedit.ComponentUnsignedShort:
+				code = math.Round(clampFloat(v, 0, 1) * 65535)
+			case gltfedit.ComponentShort:
+				code = math.Round(clampFloat(v, -1, 1) * 32767)
+			}
+		}
+		out[i] = int32(math.Round(code))
+	}
+	return out
+}
+
+func clampFloat(v, low, high float64) float64 {
+	return math.Max(low, math.Min(high, v))
+}
+
 func floatsToInts(values []float64) []int32 {
 	out := make([]int32, len(values))
 	for i, value := range values {
@@ -998,11 +1039,18 @@ func writePrimitive(document *gltfedit.Document, item *primitiveWork, uses map[i
 		stream := item.streams[name]
 		summary.attributeBytesAfter += stream.elementBytes() * item.vertices
 		writeInts := stream.quantized || stream.componentType != gltfedit.ComponentFloat
+		// Streams this pass converted hold raw codes as floats. Streams it
+		// left untouched hold decoded values, so their codes must be
+		// restored through the normalization inverse, not rounded.
+		ints := floatsToInts(stream.values)
+		if !stream.quantized && stream.componentType != gltfedit.ComponentFloat {
+			ints = storedCodes(stream)
+		}
 		if uses[stream.accessorIndex] > 1 {
 			var index int
 			var err error
 			if writeInts {
-				index, err = document.AddAccessorInts(floatsToInts(stream.values), stream.accessorType, stream.componentType, stream.normalized, gltfedit.TargetArrayBuffer)
+				index, err = document.AddAccessorInts(ints, stream.accessorType, stream.componentType, stream.normalized, gltfedit.TargetArrayBuffer)
 			} else {
 				index, err = document.AddAccessor(stream.values, stream.accessorType, stream.componentType, stream.normalized, gltfedit.TargetArrayBuffer)
 			}
@@ -1014,7 +1062,7 @@ func writePrimitive(document *gltfedit.Document, item *primitiveWork, uses map[i
 		}
 		var err error
 		if writeInts {
-			err = document.SetAccessorInts(stream.accessorIndex, floatsToInts(stream.values), stream.accessorType, stream.componentType, stream.normalized, gltfedit.TargetArrayBuffer)
+			err = document.SetAccessorInts(stream.accessorIndex, ints, stream.accessorType, stream.componentType, stream.normalized, gltfedit.TargetArrayBuffer)
 		} else {
 			err = document.SetAccessorData(stream.accessorIndex, stream.values, stream.accessorType, stream.componentType, stream.normalized, gltfedit.TargetArrayBuffer)
 		}

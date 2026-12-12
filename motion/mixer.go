@@ -31,6 +31,7 @@ type activeEntry struct {
 	time         float64
 	weight       float64
 	targetWeight float64
+	fadeFrom     float64
 	speed        float64
 	loop         bool
 	fadeIn       float64
@@ -150,6 +151,7 @@ func (m *Mixer) Stop(name string, opts StopOptions) {
 	if opts.FadeOut > 0 {
 		e.stopping = true
 		e.fadeOut = opts.FadeOut
+		e.fadeFrom = e.weight
 		e.fadeTime = 0
 	} else {
 		m.remove(name)
@@ -196,6 +198,10 @@ func (m *Mixer) Update(dt float64, policy Policy, out *WriteBuf) {
 		if e.loop && e.clip.duration > 0 && e.time >= e.clip.duration {
 			e.time = math.Mod(e.time, e.clip.duration)
 		}
+		// Non-looping: clamp to the terminal key so it is evaluated below.
+		if !e.loop && e.clip.duration > 0 && e.time > e.clip.duration {
+			e.time = e.clip.duration
+		}
 
 		// Fade-in: ramp weight 0→targetWeight over fadeIn seconds.
 		if e.fadeIn > 0 && !e.stopping && e.fadeTime < e.fadeIn {
@@ -214,7 +220,7 @@ func (m *Mixer) Update(dt float64, policy Policy, out *WriteBuf) {
 			if r < 0 {
 				r = 0
 			}
-			e.weight = float64(r * e.targetWeight)
+			e.weight = float64(r * e.fadeFrom)
 		}
 	}
 
@@ -222,10 +228,6 @@ func (m *Mixer) Update(dt float64, policy Policy, out *WriteBuf) {
 	for i := len(m.active) - 1; i >= 0; i-- {
 		e := m.active[i]
 		if e.stopping && (e.fadeOut <= 0 || e.fadeTime >= e.fadeOut) {
-			m.active = append(m.active[:i], m.active[i+1:]...)
-			continue
-		}
-		if !e.loop && e.clip.duration > 0 && e.time >= e.clip.duration {
 			m.active = append(m.active[:i], m.active[i+1:]...)
 			continue
 		}
@@ -241,6 +243,15 @@ func (m *Mixer) Update(dt float64, policy Policy, out *WriteBuf) {
 		m.scratch.Reset()
 		Eval(e.clip.tl, e.time, policy, m.scratch)
 		m.blendInto(e.weight)
+	}
+
+	// Remove naturally completing non-looping clips after evaluating their
+	// terminal key above. Explicitly stopped clips were removed in step 2.
+	for i := len(m.active) - 1; i >= 0; i-- {
+		e := m.active[i]
+		if !e.loop && e.clip.duration > 0 && e.time >= e.clip.duration {
+			m.active = append(m.active[:i], m.active[i+1:]...)
+		}
 	}
 
 	// 4. Emit blended transforms in deterministic key order (JS step 4).

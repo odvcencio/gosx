@@ -177,3 +177,19 @@ func TestTickPreloadMerge(t *testing.T) {
 		t.Errorf("expected PreloadPhase=PhaseBuffering, got %d", dec.PreloadPhase)
 	}
 }
+
+// TestTickBeforeFirstHeartbeatDoesNotSeek verifies that drift correction is
+// deferred until a heartbeat arrives, while a real heartbeat at position
+// zero still permits correction.
+func TestTickBeforeFirstHeartbeatDoesNotSeek(t *testing.T) {
+	e := New(DefaultConfig())
+	dec := e.Tick(60, 1000, 10, false)
+	if dec.Kind == ActionSeek {
+		t.Fatalf("pre-heartbeat Tick sought to %v, want no seek", dec.SeekTo)
+	}
+	e.Ingest(1000, 0, false, 1000)
+	dec = e.Tick(60, 1000, 10, false)
+	if dec.Kind != ActionSeek {
+		t.Fatalf("post-heartbeat Tick at zero position: kind = %d (reason %q), want seek", dec.Kind, dec.Reason)
+	}
+}

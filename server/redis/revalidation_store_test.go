@@ -2,6 +2,7 @@ package redis
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/alicebob/miniredis/v2"
@@ -59,4 +60,50 @@ func TestReadyCheckPingsRedis(t *testing.T) {
 	if err := ReadyCheck(client).CheckReady(context.Background()); err == nil {
 		t.Fatal("expected readiness check to fail after redis shutdown")
 	}
+}
+
+// TestRevalidationKeysShareRedisClusterSlot guards the multi-key operations in
+// RevalidatePath/RevalidateTag (the seq+target Lua script) and PathVersion (the
+// ancestor MGET): on Redis Cluster every key in one operation must hash to the
+// same slot or the server rejects it with CROSSSLOT. miniredis does not enforce
+// slots, so this recomputes the slot (CRC16 of the hash tag, when present)
+// exactly as a cluster does.
+func TestRevalidationKeysShareRedisClusterSlot(t *testing.T) {
+	for _, prefix := range []string{"", "gosx:test", "app{evil}"} {
+		opts := Options{Prefix: prefix}.normalized()
+		keys := []string{opts.revalidationSeqKey(), opts.revalidationTagKey("docs-pages")}
+		for _, candidate := range pathCandidates("/news/item") {
+			keys = append(keys, opts.revalidationPathKey(candidate))
+		}
+		slot := redisClusterSlot(keys[0])
+		for _, key := range keys[1:] {
+			if got := redisClusterSlot(key); got != slot {
+				t.Fatalf("prefix %q: revalidation keys must share one cluster slot; %q hashes to %d, want %d (keys: %q)", prefix, key, got, slot, keys)
+			}
+		}
+	}
+}
+
+// redisClusterSlot mirrors Redis Cluster key hashing: CRC16 (XMODEM) of the
+// substring between the first '{' and the next '}' (the whole key when there is
+// no such substring), modulo 16384.
+func redisClusterSlot(key string) uint16 {
+	tag := key
+	if start := strings.Index(key, "{"); start >= 0 {
+		if end := strings.Index(key[start+1:], "}"); end > 0 {
+			tag = key[start+1 : start+1+end]
+		}
+	}
+	var crc uint16
+	for i := 0; i < len(tag); i++ {
+		crc ^= uint16(tag[i]) << 8
+		for j := 0; j < 8; j++ {
+			if crc&0x8000 != 0 {
+				crc = (crc << 1) ^ 0x1021
+			} else {
+				crc <<= 1
+			}
+		}
+	}
+	return crc % 16384
 }

@@ -230,3 +230,13 @@ func TestSliceByClaps(t *testing.T) {
 		}
 	}
 }
+
+func TestMeasureLowRateClipsTerminates(t *testing.T) {
+	for _, rate := range []int{1, 5, 9} {
+		a := Audio{Rate: rate, Samples: []float64{0.5, -0.5, 0.25, -0.25}}
+		rep := Measure(a)
+		if math.IsNaN(rep.LUFS) || math.IsInf(rep.LUFS, 0) {
+			t.Fatalf("rate %d: LUFS = %v", rate, rep.LUFS)
+		}
+	}
+}

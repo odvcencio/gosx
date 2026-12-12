@@ -63,8 +63,15 @@ func (e *Engine) Tick(currentTime, perfNowMs, bufferedAhead float64, paused bool
 	// Project server target forward to now.
 	target := e.sync.ProjectedTarget(perfNowMs)
 
-	// Drift correction decision.
-	dec := e.drift.Calculate(currentTime, target, perfNowMs, !paused)
+	// Drift correction decision. Deferred until a heartbeat has been
+	// accepted: ProjectedTarget is 0 before then, indistinguishable from
+	// a real server position of zero.
+	var dec Decision
+	if e.sync.hasHeartbeat {
+		dec = e.drift.Calculate(currentTime, target, perfNowMs, !paused)
+	} else {
+		dec = none("awaiting heartbeat")
+	}
 
 	// Preload phase (positionError is always finite here; bufferedAhead guard above).
 	positionError := math.Abs(currentTime - target)

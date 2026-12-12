@@ -422,14 +422,26 @@ func DecodeKTX2(data []byte) ([]*Image, ColorSpace, int, error) {
 	if err != nil {
 		return nil, Linear, 0, err
 	}
-	channels := ktx2.BytesPerPixel(img.Format)
-	if channels < 1 || channels > 4 {
-		return nil, Linear, 0, fmt.Errorf("texture: vkFormat %d is not an 8-bit unorm format", img.Format)
-	}
+	// Only the 8-bit unorm/sRGB formats this package writes decode here.
+	// BytesPerPixel alone would mistake a half-float RG pair for four
+	// byte channels.
+	var channels int
 	space := Linear
 	switch img.Format {
-	case ktx2.VkFormatR8G8B8SRGB, ktx2.VkFormatR8G8B8A8SRGB:
-		space = SRGB
+	case ktx2.VkFormatR8Unorm, ktx2.VkFormatR8SRGB:
+		channels = 1
+	case ktx2.VkFormatR8G8Unorm, ktx2.VkFormatR8G8SRGB:
+		channels = 2
+	case ktx2.VkFormatR8G8B8Unorm:
+		channels = 3
+	case ktx2.VkFormatR8G8B8SRGB:
+		channels, space = 3, SRGB
+	case ktx2.VkFormatR8G8B8A8Unorm:
+		channels = 4
+	case ktx2.VkFormatR8G8B8A8SRGB:
+		channels, space = 4, SRGB
+	default:
+		return nil, Linear, 0, fmt.Errorf("texture: vkFormat %d is not an 8-bit unorm format", img.Format)
 	}
 	out := make([]*Image, len(img.Levels))
 	for i, level := range img.Levels {

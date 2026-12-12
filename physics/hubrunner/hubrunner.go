@@ -17,16 +17,31 @@
 package hubrunner
 
 import (
+	"encoding/json"
+
 	"m31labs.dev/gosx/hub"
 	"m31labs.dev/gosx/physics"
 	"m31labs.dev/gosx/sim"
 )
 
-// Options configures hubrunner.Simulation snapshot serialization.
+// Options configures hubrunner.Simulation snapshot serialization and network
+// input authorization.
 type Options struct {
 	// JSONSnapshots opts into legacy JSON snapshots instead of the default GSXP
 	// binary format.
 	JSONSnapshots bool
+	// InputAuthorizer decides whether the named sender may command the resolved
+	// body. It is consulted after the command's body is resolved from the
+	// payload and before the command applies, so a client cannot redirect its
+	// own command to another player's body. When InputAuthorizer is nil and
+	// AllowUnrestrictedInputs is false, the adapter fails closed: network
+	// commands are dropped (the world still steps).
+	InputAuthorizer physics.InputAuthorizer
+	// AllowUnrestrictedInputs explicitly opts into the historical behavior in
+	// which any sender may command any body. Only set it for genuinely shared
+	// control (for example a single cooperative body); it overrides
+	// InputAuthorizer.
+	AllowUnrestrictedInputs bool
 }
 
 // Simulation adapts a physics world to the sim.Simulation interface.
@@ -36,6 +51,10 @@ type Options struct {
 type Simulation struct {
 	World         *physics.World
 	JSONSnapshots bool
+	// InputAuthorizer and AllowUnrestrictedInputs carry the Options policy for
+	// a Simulation built by struct literal. The zero value fails closed.
+	InputAuthorizer         physics.InputAuthorizer
+	AllowUnrestrictedInputs bool
 }
 
 // New returns a Simulation for world using GSXP binary snapshots by default. A
@@ -50,15 +69,29 @@ func NewWithOptions(world *physics.World, opts Options) *Simulation {
 	if world == nil {
 		world = physics.NewWorld(physics.WorldConfig{})
 	}
-	return &Simulation{World: world, JSONSnapshots: opts.JSONSnapshots}
+	return &Simulation{
+		World:                   world,
+		JSONSnapshots:           opts.JSONSnapshots,
+		InputAuthorizer:         opts.InputAuthorizer,
+		AllowUnrestrictedInputs: opts.AllowUnrestrictedInputs,
+	}
 }
 
 // Tick applies the collected inputs and advances the world one fixed step.
+// Unless AllowUnrestrictedInputs was explicitly set, each command is applied
+// only when InputAuthorizer grants the sender (the input map key, which the
+// sim runner fills from the hub client identity) the resolved body; with no
+// authorizer every network command is dropped.
 func (s *Simulation) Tick(inputs map[string]sim.Input) {
 	if s == nil || s.World == nil {
 		return
 	}
-	s.World.Tick(convertInputs(inputs))
+	converted := convertInputs(inputs)
+	if s.AllowUnrestrictedInputs {
+		s.World.Tick(converted)
+		return
+	}
+	s.World.TickAuthorized(converted, s.InputAuthorizer)
 }
 
 // Snapshot returns a physics checkpoint for rollback or replay (GSXP binary by
@@ -85,6 +118,24 @@ func (s *Simulation) Restore(snapshot []byte) {
 	s.World.Restore(snapshot)
 }
 
+// RestoreSnapshot is Restore for sim.CheckedRestorer: it reports a snapshot
+// the world cannot decode and then leaves the world unchanged, so the
+// runner does not commit a frame or replay baseline for state it never took.
+func (s *Simulation) RestoreSnapshot(snapshot []byte) error {
+	if s == nil || s.World == nil {
+		return nil
+	}
+	if len(snapshot) >= 4 && string(snapshot[:4]) == "GSXP" {
+		return s.World.UnmarshalBinary(snapshot)
+	}
+	var state physics.WorldState
+	if err := json.Unmarshal(snapshot, &state); err != nil {
+		return err
+	}
+	s.World.ApplyState(state)
+	return nil
+}
+
 // State returns the current authoritative world state for broadcast (GSXP binary
 // by default, or JSON when JSONSnapshots is enabled).
 func (s *Simulation) State() []byte {
@@ -101,10 +152,19 @@ func (s *Simulation) State() []byte {
 	return data
 }
 
-// NewRunner wires a physics world into the server-authoritative sim runner.
+// NewRunner wires a physics world into the server-authoritative sim runner
+// with the fail-closed default input policy: no network command applies until
+// the caller opts in. Use NewRunnerWithOptions to grant per-body ownership
+// (Options.InputAuthorizer) or to explicitly allow unrestricted shared
+// control (Options.AllowUnrestrictedInputs).
 // Leave opts.TickRate zero to take the rate from the world's fixed timestep.
 func NewRunner(h *hub.Hub, world *physics.World, opts sim.Options) *sim.Runner {
-	simulation := New(world)
+	return NewRunnerWithOptions(h, world, opts, Options{})
+}
+
+// NewRunnerWithOptions is NewRunner with an explicit hubrunner input policy.
+func NewRunnerWithOptions(h *hub.Hub, world *physics.World, opts sim.Options, hubOpts Options) *sim.Runner {
+	simulation := NewWithOptions(world, hubOpts)
 	if opts.TickRate <= 0 {
 		opts.TickRate = simulation.World.TickRate()
 	}

@@ -327,7 +327,10 @@ const (
 	// it back into a string (via the ToStringVal join path).
 	//
 	//   Operands — Operands[0] evaluates to the source string.
-	//   Value    — unused.
+	//   Value    — element kind: "rune" (the default for legacy programs)
+	//              or "byte" for `[]byte(s)`/`[]uint8(s)`, whose result
+	//              Items are numeric UTF-8 bytes instead of one-rune
+	//              StringVals.
 	//
 	// Backwards-compatible — programs that never emit
 	// OpToRunes keep evaluating exactly as before.

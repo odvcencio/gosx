@@ -352,3 +352,12 @@ func TestOpenOnTheHostReportsUnsupported(t *testing.T) {
 		t.Fatalf("Open returned device %v and surface %v alongside its error", device, surface)
 	}
 }
+
+func TestEncodeTextureFormatNarrowUnorm(t *testing.T) {
+	if got := encodeTextureFormat(gpu.FormatR8Unorm); got != "r8unorm" {
+		t.Errorf("R8Unorm encoded as %q, want r8unorm", got)
+	}
+	if got := encodeTextureFormat(gpu.FormatRG8Unorm); got != "rg8unorm" {
+		t.Errorf("RG8Unorm encoded as %q, want rg8unorm", got)
+	}
+}

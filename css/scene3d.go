@@ -205,17 +205,25 @@ func scene3DPropertyAt(source string, pos int, name string) bool {
 	}
 	if pos > 0 {
 		prev := pos - 1
-		for prev >= 0 && isScene3DSpace(rune(source[prev])) {
-			prev--
+		for {
+			for prev >= 0 && isScene3DSpace(rune(source[prev])) {
+				prev--
+			}
+			if prev >= 1 && source[prev] == '/' && source[prev-1] == '*' {
+				start := strings.LastIndex(source[:prev-1], "/*")
+				if start < 0 {
+					return false
+				}
+				prev = start - 1
+				continue
+			}
+			break
 		}
 		if prev >= 0 && source[prev] != '{' && source[prev] != ';' {
 			return false
 		}
 	}
-	next := pos + len(name)
-	for next < len(source) && isScene3DSpace(rune(source[next])) {
-		next++
-	}
+	next := skipScene3DTrivia(source, pos+len(name))
 	return next < len(source) && source[next] == ':'
 }
 
@@ -578,8 +586,8 @@ func parseScene3DDeclaration(source string) (Scene3DDeclaration, bool) {
 	if colon < 0 {
 		return Scene3DDeclaration{}, false
 	}
-	name := strings.ToLower(strings.TrimSpace(source[:colon]))
-	value := strings.TrimSpace(source[colon+1:])
+	name := strings.ToLower(strings.TrimSpace(stripScene3DComments(source[:colon])))
+	value := strings.TrimSpace(stripScene3DComments(source[colon+1:]))
 	if strings.HasSuffix(strings.ToLower(value), "!important") {
 		value = strings.TrimSpace(value[:len(value)-len("!important")])
 	}
@@ -587,6 +595,28 @@ func parseScene3DDeclaration(source string) (Scene3DDeclaration, bool) {
 		return Scene3DDeclaration{}, false
 	}
 	return Scene3DDeclaration{Name: name, Value: value}, true
+}
+
+// stripScene3DComments removes CSS comments (declaration trivia) while
+// leaving quoted strings untouched.
+func stripScene3DComments(source string) string {
+	var out strings.Builder
+	out.Grow(len(source))
+	for pos := 0; pos < len(source); {
+		if strings.HasPrefix(source[pos:], "/*") {
+			pos = findScene3DCommentEnd(source, pos)
+			continue
+		}
+		if source[pos] == '"' || source[pos] == '\'' {
+			end := findScene3DStringEnd(source, pos)
+			out.WriteString(source[pos:end])
+			pos = end
+			continue
+		}
+		out.WriteByte(source[pos])
+		pos++
+	}
+	return out.String()
 }
 
 func findScene3DDeclarationColon(source string) int {

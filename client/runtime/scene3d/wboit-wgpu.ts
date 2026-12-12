@@ -52,7 +52,7 @@ const WGSL_WBOIT_RESOLVE_FRAGMENT = [
   "    let safeAccum = clamp(accum, vec4f(0.0), vec4f(65000.0));",
   "    let avgColor = safeAccum.rgb / max(safeAccum.a, 1e-5);",
   "    let coverage = clamp((1.0 - revealage) * clamp(params.opacity, 0.0, 1.0), 0.0, 1.0);",
-  "    return vec4f(mix(opaque.rgb, avgColor, coverage), opaque.a);",
+  "    return vec4f(mix(opaque.rgb, avgColor, coverage), clamp(coverage + opaque.a * (1.0 - coverage), 0.0, 1.0));",
   "}",
 ].join("\n");
 

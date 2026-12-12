@@ -77,6 +77,44 @@ func (r *RenderPassEncoder) postDestination() (postTarget, bool) {
 // one. Sampling by destination uv keeps that case right with no special case.
 //
 // Alpha is one. Every bundle post shader returns vec4(colour, 1.0).
+//
+// The store applies the sRGB transfer when the destination attachment is an
+// sRGB texture (see encodesSRGB), as hardware would on store.
+// encodesSRGB reports whether storing into this destination performs the
+// sRGB transfer on real hardware: a texture does exactly when it was created
+// with an sRGB format. The surface framebuffer does not — the device
+// advertises a non-sRGB surface format (see PreferredSurfaceFormat), so
+// bundle's software encoding is the display transfer there, and intermediate
+// linear attachments (HDR, LDR post-FX) store verbatim.
+func (dst postTarget) encodesSRGB() bool {
+	if dst.tex != nil {
+		return isSRGBFormat(dst.tex.format)
+	}
+	return false
+}
+
+// encodeSRGBChannel applies the sRGB transfer to one linear channel.
+func encodeSRGBChannel(v float32) float32 {
+	if v <= 0.0031308 {
+		return float32(v * 12.92)
+	}
+	return float32(1.055*det.Pow(float64(v), 1.0/2.4)) - 0.055
+}
+
+// srgbEncodeByte is encodeSRGBChannel for an already-quantized linear byte.
+func srgbEncodeByte(b uint8) uint8 {
+	return clampByte(encodeSRGBChannel(float32(b) / 255))
+}
+
+// isSRGBFormat reports whether a texture format carries the sRGB transfer.
+func isSRGBFormat(f gpu.TextureFormat) bool {
+	switch f {
+	case gpu.FormatRGBA8UnormSRGB, gpu.FormatBGRA8UnormSRGB:
+		return true
+	}
+	return false
+}
+
 func runPostPass(dst postTarget, shade postFragment) {
 	if dst.w <= 0 || dst.h <= 0 || shade == nil {
 		return
@@ -87,6 +125,11 @@ func runPostPass(dst postTarget, shade postFragment) {
 		v := float32((float32(y) + 0.5) * invH)
 		for x := 0; x < dst.w; x++ {
 			rgb := shade([2]float32{float32((float32(x) + 0.5) * invW), v})
+			if dst.encodesSRGB() {
+				for i := range rgb {
+					rgb[i] = encodeSRGBChannel(rgb[i])
+				}
+			}
 			out := color.RGBA{
 				R: clampByte(rgb[0]),
 				G: clampByte(rgb[1]),

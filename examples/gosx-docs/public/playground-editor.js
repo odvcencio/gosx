@@ -272,23 +272,6 @@
       preview.replaceChildren(content);
     }
 
-    function previewEventSlots() {
-      var prefix = "data-gosx-on-";
-      var seen = new Set();
-      var slots = [];
-      var elements = [preview].concat(Array.from(preview.querySelectorAll("*")));
-      elements.forEach(function (element) {
-        Array.from(element.attributes || []).forEach(function (attr) {
-          if (attr.name.indexOf(prefix) !== 0) return;
-          var eventType = attr.name.slice(prefix.length);
-          if (!eventType || seen.has(eventType)) return;
-          seen.add(eventType);
-          slots.push({ eventType: eventType });
-        });
-      });
-      return slots;
-    }
-
     function registerPreviewEvents(component) {
       var host = runtimeHost();
       var registry = window.__gosx && window.__gosx.islands;
@@ -296,10 +279,11 @@
           !registry || typeof registry.set !== "function") {
         throw new Error("GoSX island event host is unavailable");
       }
-      // The playground accepts freshly compiled programs, so derive the same
-      // selective listener slots a normal build manifest would carry from the
-      // validated, generated data-gosx-on-* markers.
-      var listeners = host.events.setup(preview, islandID, previewEventSlots());
+      // The playground accepts freshly compiled programs: a handler may
+      // exist only in a branch that is not visible yet, so slots derived
+      // from the current DOM would miss its event type forever. Passing
+      // null asks the host for its full delegated event set.
+      var listeners = host.events.setup(preview, islandID, null);
       registry.set(islandID, {
         component: component,
         root: preview,

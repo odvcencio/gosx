@@ -156,11 +156,15 @@ type legacyPreload struct {
 func decodeFallback(raw json.RawMessage, original *Probe) *Probe {
 	var preload legacyPreload
 	preloadErr := json.Unmarshal(raw, &preload)
-	p := new(Probe)
+	// Start from the fields the primary decode read successfully so
+	// independent features the legacy readers do not know (for example
+	// TextAtlases) survive an unrelated malformed field. The legacy
+	// filtered decode below still governs the fields it covers.
+	p := *original
 	p.MaterialMotion = original.NeedsMaterialMotion()
 	if preloadErr == nil {
 		filtered, _ := json.Marshal(preload)
-		_ = json.Unmarshal(filtered, p)
+		_ = json.Unmarshal(filtered, &p)
 	}
 	p.Err = original.Err
 	p.PreloadErr = preloadErr
@@ -210,5 +214,5 @@ func decodeFallback(raw json.RawMessage, original *Probe) *Probe {
 	if json.Unmarshal(raw, &vessel) == nil {
 		p.Vessel = vessel.Vessel
 	}
-	return p
+	return &p
 }

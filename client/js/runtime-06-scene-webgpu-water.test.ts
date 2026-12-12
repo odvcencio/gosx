@@ -342,7 +342,7 @@ test("Scene3D WebGPU water supports compound sphere object displacement", () => 
   // when Selena's WGSL+descriptor aren't present on the entry.
   assert.match(webgpu, /dispatchWaterComputeStage\(encoder, system, entry, "seed", seedCompute\.pipeline, undefined, waterState, device\)/);
   assert.match(webgpu, /dispatchWaterComputeStage\(encoder, system, entry, "drop", dropCompute\.pipeline, undefined, waterState, device\)/);
-  assert.match(webgpu, /return \{ dispatches: dispatchWaterPass\(encoder, system, fallbackPipeline, sharedPass\), selena: 0, selenaFallback: 0 \};/);
+  assert.match(webgpu, /return \{ dispatches: dispatchWaterPass\(encoder, system, fallbackPipeline, sharedPass, eventBindGroup\), selena: 0, selenaFallback: 0 \};/);
   assert.match(webgpu, /if \(dropDispatches > 0\) \{\s*system\.lastDropEventID = dropEventID;/s);
   assert.match(webgpu, /system\.dropDispatchCount = Math\.max/);
   assert.match(webgpu, /entry\.dropEventID/);

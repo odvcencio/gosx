@@ -134,8 +134,8 @@ func Compare(reference, candidate image.Image, opts Options) (Result, error) {
 	diff := image.NewRGBA(image.Rect(0, 0, maxInt(width, 1), maxInt(height, 1)))
 	result.ComparedPixels = width * height
 
-	tilesX := (width + opts.TileSize - 1) / opts.TileSize
-	tilesY := (height + opts.TileSize - 1) / opts.TileSize
+	tilesX := tileCount(width, opts.TileSize)
+	tilesY := tileCount(height, opts.TileSize)
 	tiles := make([]tileStat, maxInt(tilesX*tilesY, 0))
 
 	var deltaSum float64
@@ -193,6 +193,14 @@ func Compare(reference, candidate image.Image, opts Options) (Result, error) {
 	result.Image = diff
 	result.DiffSHA256 = pixelHash(diff)
 	return result, nil
+}
+
+// tileCount is ceiling division that cannot overflow for a huge tile size.
+func tileCount(dimension, tileSize int) int {
+	if dimension <= 0 {
+		return 0
+	}
+	return 1 + (dimension-1)/tileSize
 }
 
 // ComparePNG decodes two PNG payloads and compares them.

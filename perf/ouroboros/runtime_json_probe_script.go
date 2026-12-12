@@ -393,9 +393,19 @@ const runtimeJSONProbeJS = `
     var current = desc && "value" in desc ? desc.value : undefined;
     var enumerable = desc ? !!desc.enumerable : true;
     var writable = !desc || desc.writable !== false;
+    // Accessor descriptors keep their original getter/setter (called with
+    // the access receiver); replacing them with a value cell would destroy
+    // the accessor's behavior on the first rescan.
+    var origGet = desc && "get" in desc ? desc.get : undefined;
+    var origSet = desc && "set" in desc ? desc.set : undefined;
+    var isAccessor = !!desc && ("get" in desc || "set" in desc);
     try {
-      var getter = function(){ return typeof current === "function" ? wrapRuntimeFunction(name, current) : current; };
-      var setter = function(value){ if (writable) current = value; };
+      var getter = isAccessor
+        ? function(){ var v = typeof origGet === "function" ? origGet.call(this) : undefined; return typeof v === "function" ? wrapRuntimeFunction(name, v) : v; }
+        : function(){ return typeof current === "function" ? wrapRuntimeFunction(name, current) : current; };
+      var setter = isAccessor
+        ? function(value){ if (typeof origSet === "function") origSet.call(this, value); }
+        : function(value){ if (writable) current = value; };
       nativeDefineProperty(g, name, {
         configurable: true,
         enumerable: enumerable,

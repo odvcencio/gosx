@@ -233,3 +233,25 @@ func TestStreamShellSharedCacheStripsNonce(t *testing.T) {
 		t.Fatalf("expected deferred chunk in output, got %q", body)
 	}
 }
+
+func TestRenderDeferredChunkEscapesCallerSuppliedID(t *testing.T) {
+	slotID := "part&amp;two"
+	chunk := renderDeferredChunk(slotID, "<p>resolved</p>", "")
+	for _, want := range []string{
+		`id="part&amp;amp;two-content"`,
+		`data-gosx-stream-target="part&amp;amp;two"`,
+		`"part\u0026amp;two"`,
+		`"part\u0026amp;two-content"`,
+	} {
+		if !strings.Contains(chunk, want) {
+			t.Fatalf("chunk missing %q in %q", want, chunk)
+		}
+	}
+	registry := NewDeferredRegistry()
+	placeholder := gosx.RenderHTML(registry.DeferWithOptions(DeferredOptions{ID: slotID}, gosx.Text("fallback"), func() (gosx.Node, error) {
+		return gosx.Text("resolved"), nil
+	}))
+	if !strings.Contains(placeholder, `id="part&amp;amp;two"`) {
+		t.Fatalf("placeholder missing escaped id in %q", placeholder)
+	}
+}

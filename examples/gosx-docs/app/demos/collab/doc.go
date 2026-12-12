@@ -23,16 +23,17 @@ type DocState struct {
 
 // Doc is an in-memory LWW document store.
 type Doc struct {
-	mu       sync.RWMutex
-	text     string
-	version  uint64
-	html     string
-	utf16Len int
+	mu        sync.RWMutex
+	text      string
+	version   uint64
+	updatedAt int64
+	html      string
+	utf16Len  int
 }
 
 // NewDoc creates a new document seeded with the given text at version 0.
 func NewDoc(seed string) *Doc {
-	return &Doc{text: seed, html: documentPreview(seed), utf16Len: utf16Length(seed)}
+	return &Doc{text: seed, updatedAt: time.Now().UnixMilli(), html: documentPreview(seed), utf16Len: utf16Length(seed)}
 }
 
 // State returns a consistent snapshot of the document.
@@ -47,7 +48,7 @@ func (d *Doc) stateLocked() DocState {
 		Text:      d.text,
 		HTML:      d.html,
 		Version:   d.version,
-		UpdatedAt: time.Now().UnixMilli(),
+		UpdatedAt: d.updatedAt,
 	}
 }
 
@@ -119,5 +120,6 @@ func (d *Doc) Apply(incomingText string, incomingVersion uint64) (DocState, bool
 	d.html = preview
 	d.utf16Len = length
 	d.version++
+	d.updatedAt = time.Now().UnixMilli()
 	return d.stateLocked(), true
 }

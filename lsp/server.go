@@ -33,6 +33,13 @@ type response struct {
 	Error   *responseError  `json:"error,omitempty"`
 }
 
+// successResponse always serializes result, including null for shutdown.
+type successResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Result  any             `json:"result"`
+}
+
 type responseError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
@@ -445,7 +452,7 @@ func (s *server) notify(method string, params any) error {
 }
 
 func (s *server) respond(id json.RawMessage, result any) error {
-	return writeMessage(s.writer, response{
+	return writeMessage(s.writer, successResponse{
 		JSONRPC: "2.0",
 		ID:      id,
 		Result:  result,

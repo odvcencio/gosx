@@ -253,7 +253,7 @@
     // iteration, so the common case is O(1). Reset on wrap (time < cached).
     var i = channel._lastIndex || 0;
     if (i >= times.length - 1 || times[i] > time) i = 0;
-    while (i < times.length - 1 && times[i + 1] < time) i++;
+    while (i < times.length - 1 && times[i + 1] <= time) i++;
     channel._lastIndex = i;
 
     var t0 = times[i];
@@ -744,11 +744,11 @@
   // Time past the clip end follows the layer's loop flag via
   // sceneAnimationSampleTime: loop wraps (modulo duration), once clamps.
 
-  // Smallest i in [0, n-2] with times[i + 1] >= time. This is the index a scan
+  // Smallest i in [0, n-2] with times[i + 1] > time. This is the index a scan
   // from zero reaches, so the result does not depend on any earlier call. The
   // previous result (channel._ci) is only a hint: it is accepted when it, or a
-  // neighbour, satisfies the same rule (times[i + 1] >= time and, for i > 0,
-  // times[i] < time); otherwise a binary search finds the canonical index.
+  // neighbour, satisfies the same rule (times[i + 1] > time and, for i > 0,
+  // times[i] <= time); otherwise a binary search finds the canonical index.
   // Time that moves a little per frame therefore costs O(1) per channel.
   //
   // The hot path passes time through a Float64Array slot (buf[0]) instead of a
@@ -764,16 +764,16 @@
     }
     var i = channel._ci | 0;
     if (i >= last) i = 0;
-    if (!(times[i + 1] >= time && (i === 0 || times[i] < time))) {
-      if (i + 1 < last && times[i + 2] >= time && times[i + 1] < time) {
+    if (!(times[i + 1] > time && (i === 0 || times[i] <= time))) {
+      if (i + 1 < last && times[i + 2] > time && times[i + 1] <= time) {
         i++;
-      } else if (i > 0 && times[i] >= time && (i === 1 || times[i - 1] < time)) {
+      } else if (i > 0 && times[i] > time && (i === 1 || times[i - 1] <= time)) {
         i--;
       } else {
         var lo = 0, hi = last - 1;
         while (lo < hi) {
           var mid = (lo + hi) >> 1;
-          if (times[mid + 1] >= time) hi = mid; else lo = mid + 1;
+          if (times[mid + 1] > time) hi = mid; else lo = mid + 1;
         }
         i = lo;
       }

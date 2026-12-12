@@ -1829,3 +1829,185 @@ test("a node without EXT_mesh_gpu_instancing keeps its single object id", () => 
   `));
   assert.deepEqual(ids, ["tri-prim-0"]);
 });
+
+test("a zero-initialized accessor over the decoded-byte budget fails before allocating", () => {
+  const { context } = createLoaderContext();
+  call(context, "GLTF_MAX_DECODED_ACCESSOR_BYTES = 24;");
+  const result = plain(call(context, `
+    (() => {
+      const out = {};
+      try {
+        gltfReadAccessor({ accessors: [{ componentType: 5126, count: 3, type: "VEC3" }] }, 0, null);
+        out.over = "no throw";
+      } catch (e) { out.over = String(e && e.message || e); }
+      out.within = Array.from(gltfReadAccessor({ accessors: [{ componentType: 5126, count: 2, type: "VEC3" }] }, 0, null));
+      return out;
+    })()
+  `));
+  assert.match(result.over, /budget/);
+  assert.deepEqual(result.within, [0, 0, 0, 0, 0, 0]);
+});
+
+test("indexed POINTS primitives draw only the indexed points, before and after a pose", () => {
+  const { context } = createLoaderContext();
+  const result = plain(call(context, `
+    (() => {
+      var buffer = new ArrayBuffer(88);
+      var f32 = new Float32Array(buffer);
+      f32.set([0,0,0, 1,0,0, 0,1,0], 0);          // A B C positions
+      f32.set([1,0,0, 0,1,0, 0,0,1], 9);          // A B C colors
+      f32.set([5, 6, 7], 18);                     // A B C sizes
+      new Uint16Array(buffer).set([2, 0], 42);    // indices C, A
+      var doc = {
+        asset: { version: "2.0" },
+        scenes: [{ nodes: [0] }],
+        nodes: [{ mesh: 0 }],
+        meshes: [{ primitives: [{
+          mode: 0, indices: 3,
+          attributes: { POSITION: 0, COLOR_0: 1, _POINT_SIZE: 2 },
+        }] }],
+        accessors: [
+          { bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0,0,0], max: [1,1,0] },
+          { bufferView: 1, componentType: 5126, count: 3, type: "VEC3" },
+          { bufferView: 2, componentType: 5126, count: 3, type: "SCALAR" },
+          { bufferView: 3, componentType: 5123, count: 2, type: "SCALAR" },
+        ],
+        bufferViews: [
+          { buffer: 0, byteOffset: 0, byteLength: 36 },
+          { buffer: 0, byteOffset: 36, byteLength: 36 },
+          { buffer: 0, byteOffset: 72, byteLength: 12 },
+          { buffer: 0, byteOffset: 84, byteLength: 4 },
+        ],
+        buffers: [{ byteLength: 88 }],
+      };
+      var result = { objects: [], points: [], materials: [], skins: [], instancedMeshes: [] };
+      var identity = new Float32Array(SCENE_IDENTITY_MAT4);
+      gltfExtractMeshNode(doc, 0, buffer, identity, result, null, doc.nodes[0], "", 0, null, true);
+      var entry = result.points[0];
+      var before = {
+        count: entry.count,
+        positions: Array.from(entry.positions),
+        colors: Array.from(entry.colors),
+        sizes: Array.from(entry.sizes),
+        basePositions: Array.from(entry._nodeAnim.basePositions),
+      };
+      var live = {
+        kind: "points", nodeIndex: 0, instanceMatrix: null,
+        nodeMatrix: entry._nodeAnim.nodeMatrix,
+        basePositions: entry._nodeAnim.basePositions,
+        object: entry, modelBase: {}, modelMatrix: null,
+      };
+      var moved = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 10,0,0,1]);
+      var transforms = new Map();
+      transforms.set(0, moved);
+      gltfApplyNodeAnimPose([live], transforms);
+      return { before: before, afterPositions: Array.from(entry.positions) };
+    })()
+  `));
+  assert.equal(result.before.count, 2);
+  assert.deepEqual(result.before.positions, [0, 1, 0, 0, 0, 0], "points are C then A");
+  assert.deepEqual(result.before.colors, [0, 0, 1, 1, 1, 0, 0, 1], "colors follow the same order");
+  assert.deepEqual(result.before.sizes, [7, 5], "sizes follow the same order");
+  assert.deepEqual(result.before.basePositions, [0, 1, 0, 0, 0, 0], "retained animation positions are indexed too");
+  assert.deepEqual(result.afterPositions, [10, 1, 0, 10, 0, 0], "the pose moves C then A");
+});
+
+test("rigid playback of a mirrored triangle does not flip its corrected winding twice", () => {
+  const { context } = createLoaderContext();
+  const result = plain(call(context, `
+    (() => {
+      var buffer = new ArrayBuffer(104);
+      var f32 = new Float32Array(buffer);
+      f32.set([0,0,0, 1,0,0, 0,1,0], 0);
+      f32.set([0,0,1, 0,0,1, 0,0,1], 9);
+      f32.set([0,0, 1,0, 0,1], 18);
+      new Uint16Array(buffer).set([0, 1, 2], 48);
+      var doc = {
+        asset: { version: "2.0" },
+        scenes: [{ nodes: [0] }],
+        nodes: [{ mesh: 0 }],
+        meshes: [{ primitives: [{
+          mode: 4, indices: 3,
+          attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 },
+        }] }],
+        accessors: [
+          { bufferView: 0, byteOffset: 0, componentType: 5126, count: 3, type: "VEC3", min: [0,0,0], max: [1,1,0] },
+          { bufferView: 0, byteOffset: 36, componentType: 5126, count: 3, type: "VEC3" },
+          { bufferView: 0, byteOffset: 72, componentType: 5126, count: 3, type: "VEC2" },
+          { bufferView: 0, byteOffset: 96, componentType: 5123, count: 3, type: "SCALAR" },
+        ],
+        bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 102 }],
+        buffers: [{ byteLength: 102 }],
+      };
+      var mirror = new Float32Array([-1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+      var result = { objects: [], points: [], materials: [], skins: [], instancedMeshes: [] };
+      gltfExtractMeshNode(doc, 0, buffer, mirror, result, null, doc.nodes[0], "", 0, null, true);
+      var object = result.objects[0];
+      var show = function(c) { return Array.from(c || []); };
+      var initial = {
+        indices: show(object.vertices.indices),
+        positions: show(object.vertices.positions),
+        uvs: show(object.vertices.uvs),
+        baseIndices: show(object._nodeAnim.baseIndices),
+      };
+      var live = {
+        kind: "mesh", meta: object._nodeAnim, nodeIndex: 0, instanceMatrix: null,
+        nodeMatrix: object._nodeAnim.nodeMatrix, vertices: object.vertices,
+        modelLocalVertices: null, modelMatrix: null,
+        lastNodeMatrix: null, lastModelMatrix: null,
+      };
+      var transforms = new Map();
+      transforms.set(0, new Float32Array(mirror));
+      gltfApplyNodeAnimPose([live], transforms);
+      return {
+        initial: initial,
+        afterIndices: show(object.vertices.indices),
+        afterPositions: show(object.vertices.positions),
+        afterUVs: show(object.vertices.uvs),
+      };
+    })()
+  `));
+  assert.deepEqual(result.initial.indices, [0, 2, 1], "extraction corrects the winding once");
+  assert.deepEqual(result.initial.baseIndices, [0, 1, 2], "playback retains the authored indices");
+  assert.deepEqual(result.afterIndices, result.initial.indices, "playback matches the extracted winding");
+  assert.deepEqual(result.afterPositions, result.initial.positions);
+  assert.deepEqual(result.afterUVs, result.initial.uvs);
+});
+
+test("failed extraction revokes embedded-image blob URLs it created, on every attempt", () => {
+  const created: string[] = [], revoked: string[] = [];
+  let seq = 0;
+  const urlAPI = {
+    createObjectURL: () => { const u = "blob:img-" + (++seq); created.push(u); return u; },
+    revokeObjectURL: (u: string) => revoked.push(u),
+  };
+  const { context } = createLoaderContext({ urlAPI });
+  const docFor = () => JSON.stringify({
+    asset: { version: "2.0" },
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0 }],
+    meshes: [{ primitives: [{
+      mode: 4, material: 0,
+      attributes: { POSITION: 5 },
+    }] }],
+    materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
+    textures: [{ source: 0 }],
+    images: [{ bufferView: 0, mimeType: "image/png" }],
+    accessors: [],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 8 }],
+    buffers: [{ byteLength: 8 }],
+  });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = plain(call(context, `
+      (() => {
+        try {
+          gltfExtractScene(${docFor()}, new ArrayBuffer(8));
+          return { error: "" };
+        } catch (e) { return { error: String(e && e.message || e) }; }
+      })()
+    `));
+    assert.match(result.error, /accessor 5 is unavailable/);
+  }
+  assert.equal(created.length, 2, "each attempt allocates one image URL");
+  assert.deepEqual(revoked, created, "every allocated URL is revoked before the next attempt");
+});

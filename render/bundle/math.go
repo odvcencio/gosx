@@ -171,6 +171,9 @@ func computeMVP(cam engine.RenderCamera, width, height int) mat4 {
 	if cam.Mode == orthoCamera2DModeString {
 		return computeOrthoCamera2DMVP(cam, width, height)
 	}
+	if cam.Mode == "orthographic" {
+		return computeOrthographicMVP(cam)
+	}
 	aspect := float32(1)
 	if height > 0 {
 		aspect = float32(width) / float32(height)
@@ -188,6 +191,34 @@ func computeMVP(cam engine.RenderCamera, width, height int) mat4 {
 		far = 100
 	}
 	proj := mat4Perspective(fov, aspect, near, far)
+	return mat4Mul(proj, cameraViewMatrix(cam))
+}
+
+// computeOrthographicMVP builds the projection*view matrix for a plain
+// "orthographic" camera, using the same Left/Right/Top/Bottom/Zoom
+// definition pickRayForCamera uses, so rendering and picking agree.
+func computeOrthographicMVP(cam engine.RenderCamera) mat4 {
+	zoom := float32(cam.Zoom)
+	if zoom <= 0 {
+		zoom = 1
+	}
+	left, right := float32(cam.Left)/zoom, float32(cam.Right)/zoom
+	bottom, top := float32(cam.Bottom)/zoom, float32(cam.Top)/zoom
+	if right <= left {
+		left, right = -1, 1
+	}
+	if top <= bottom {
+		bottom, top = -1, 1
+	}
+	near := float32(cam.Near)
+	if near == 0 {
+		near = 0.1
+	}
+	far := float32(cam.Far)
+	if far == 0 {
+		far = 100
+	}
+	proj := mat4OrthographicAsym(left, right, bottom, top, near, far)
 	return mat4Mul(proj, cameraViewMatrix(cam))
 }
 

@@ -91,12 +91,19 @@ func TestLiveCollectionTypedInlineRowCaptureOnRealFile(t *testing.T) {
 	}
 	patches := island.Dispatch(marker, `{"type":"click"}`)
 	found := false
+	foundAttr := false
 	for _, patch := range patches {
 		if patch.Kind == vm.PatchSetText && patch.Text == "alpha" {
 			found = true
 		}
+		if patch.Kind == vm.PatchSetAttr && patch.AttrName == "aria-current" && patch.Text == "true" {
+			foundAttr = true
+		}
 	}
 	if !found {
 		t.Fatalf("click patches = %#v, want SetText(alpha)", patches)
+	}
+	if !foundAttr {
+		t.Fatalf("click patches = %#v, want PatchSetAttr aria-current=true", patches)
 	}
 }

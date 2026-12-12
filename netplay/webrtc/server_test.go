@@ -1,6 +1,8 @@
 package webrtc
 
 import (
+	"fmt"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -150,5 +152,89 @@ func TestClientBySessionFollowsHelloAndReconnect(t *testing.T) {
 	}
 	if len(got) != 4 || got[2] != [2]string{"c3", "seat-a"} {
 		t.Fatalf("OnHello calls %v", got)
+	}
+}
+
+func TestConcurrentOffersDoNotExceedMaxPeers(t *testing.T) {
+	for round := 0; round < 30; round++ {
+		s, err := NewServer(Config{MaxPeers: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		collectors := [2]*collector{{}, {}}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := 0; i < 2; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				<-start
+				s.Handle(fmt.Sprintf("client-%d", i), &signal.Offer{Session: "x", SDP: "v=0\r\n"}, collectors[i].reply)
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+
+		busy, internal := 0, 0
+		for _, c := range collectors {
+			f, ok := c.last().(*signal.Failure)
+			if !ok {
+				s.Close()
+				t.Fatalf("round %d: reply %T, want *signal.Failure", round, c.last())
+			}
+			switch f.Code {
+			case signal.CodeBusy:
+				busy++
+			case signal.CodeInternal:
+				internal++
+			}
+		}
+		s.mu.Lock()
+		held := len(s.conns) + len(s.reserved)
+		s.mu.Unlock()
+		s.Close()
+		if busy != 1 || internal != 1 {
+			t.Fatalf("round %d: busy=%d internal=%d, want exactly one busy admission refusal", round, busy, internal)
+		}
+		if held != 0 {
+			t.Fatalf("round %d: %d connections/reservations leaked after failed offers", round, held)
+		}
+	}
+}
+
+// TestOfferSetupRacingRemoveAndTimeout is exercised under -race: it races
+// offer construction (including timer installation) against Remove.
+func TestOfferSetupRacingRemoveAndTimeout(t *testing.T) {
+	s, err := NewServer(Config{ConnectTimeout: 2 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	for i := 0; i < 100; i++ {
+		id := fmt.Sprintf("race-%d", i)
+		c := &collector{}
+		done := make(chan struct{})
+		go func() {
+			s.Handle(id, &signal.Offer{Session: "x", SDP: "v=0\r\n"}, c.reply)
+			close(done)
+		}()
+	loop:
+		for {
+			s.Remove(id)
+			select {
+			case <-done:
+				break loop
+			default:
+				runtime.Gosched()
+			}
+		}
+	}
+
+	s.mu.Lock()
+	held := len(s.conns) + len(s.reserved)
+	s.mu.Unlock()
+	if held != 0 {
+		t.Fatalf("%d connections/reservations leaked", held)
 	}
 }

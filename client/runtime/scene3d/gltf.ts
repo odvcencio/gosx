@@ -74,6 +74,18 @@
   };
   var GLTF_FLOAT32_FORMAT = [4, Float32Array, "getFloat32"];
 
+  // Per-accessor decoded-byte budget, charged before any typed-array
+  // allocation. A zero-initialised accessor (no bufferView) otherwise
+  // allocates count * componentCount elements from the document alone,
+  // so a tiny file could exhaust memory before any other validation.
+  // Tests may lower it through the context global of the same name.
+  var GLTF_MAX_DECODED_ACCESSOR_BYTES = 256 * 1024 * 1024;
+  function gltfChargeDecodedBytes(label: string, bytes: number) {
+    if (!isFinite(bytes) || bytes > GLTF_MAX_DECODED_ACCESSOR_BYTES) {
+      throw new Error("glTF " + label + " decoded size " + bytes + " exceeds the per-accessor budget " + GLTF_MAX_DECODED_ACCESSOR_BYTES);
+    }
+  }
+
   // Elements per accessor record by glTF type name; anything unlisted reads
   // as one scalar component.
   var GLTF_TYPE_COUNTS = {
@@ -315,6 +327,7 @@
     if (!isFinite(totalElements)) {
       throw new Error("glTF " + label + " has an oversized element count");
     }
+    gltfChargeDecodedBytes(label, totalElements * componentSize);
     if (accessor.bufferView == null) {
       return new componentFormat[1](totalElements);
     }
@@ -365,6 +378,24 @@
       throw new Error("glTF accessor " + accessorIndex + " is unavailable");
     }
     var accessor = gltf.accessors[accessorIndex];
+    var sparsePre = accessor.sparse;
+    if (sparsePre && typeof sparsePre === "object" && gltfNonnegativeInteger(sparsePre.count) && sparsePre.count <= accessor.count) {
+      // Component size by componentType, mirroring GLTF_COMPONENT_FORMATS
+      // (5125 and the Float32 fallback are both 4 bytes).
+      var preComponentSize: number = 4;
+      if (accessor.componentType === 5120 || accessor.componentType === 5121) {
+        preComponentSize = 1;
+      } else if (accessor.componentType === 5122 || accessor.componentType === 5123) {
+        preComponentSize = 2;
+      }
+      var preComponents = gltfAccessorTypeCount(accessor.type);
+      var baseBytes = accessor.count * preComponents * preComponentSize;
+      var sparseBytes = sparsePre.count * preComponents * preComponentSize + sparsePre.count * 4 * 4;
+      // Base copy + sparse values/indices + the sparse result copy (and a
+      // normalized copy of the same size when requested) all charge here,
+      // before the base allocation and before sparse validation below.
+      gltfChargeDecodedBytes("accessor " + accessorIndex, baseBytes + sparseBytes + baseBytes + (accessor.normalized ? baseBytes : 0));
+    }
     var result = gltfReadAccessorBase(gltf, accessor, "accessor " + accessorIndex, binaryBuffer);
     var sparse = accessor.sparse;
     if (sparse && typeof sparse === "object") {
@@ -2554,6 +2585,32 @@
     return { positions: transformed, count: Math.floor(transformed.length / 3) };
   }
 
+  function gltfIndexedPointOrder(gltf: unknown, primitive: { indices?: number | null }, binaryBuffer: unknown, vertexCount: number): number[] | null {
+    if (primitive.indices == null) {
+      return null;
+    }
+    var indices = gltfReadAccessor(gltf, primitive.indices, binaryBuffer);
+    var order: number[] = [];
+    for (var i = 0; i < indices.length; i++) {
+      var idx = Math.floor(indices[i]);
+      if (idx >= 0 && idx < vertexCount) {
+        order.push(idx);
+      }
+    }
+    return order;
+  }
+
+  function gltfGatherPointStream(values: ArrayLike<number>, order: ArrayLike<number>, componentCount: number): Float32Array<ArrayBuffer> {
+    var gathered = new Float32Array(order.length * componentCount);
+    for (var i = 0; i < order.length; i++) {
+      var src = order[i] * componentCount;
+      for (var c = 0; c < componentCount; c++) {
+        gathered[i * componentCount + c] = values[src + c];
+      }
+    }
+    return gathered;
+  }
+
   function gltfExtractMeshNode(gltf, meshIndex, binaryBuffer, worldTransform, result, skinIndex, node, idSuffix, nodeIndex, instanceMatrix, animateTRSFlag, instanceBatch?: any) {
     var mesh = gltf.meshes[meshIndex];
     if (!mesh) {
@@ -2582,8 +2639,19 @@
         }
         var pointPositions = pointStream.positions;
         var pointCount = pointStream.count;
+        var pointOrder = gltfIndexedPointOrder(gltf, primitive, binaryBuffer, pointCount);
         var pointColors = gltfPointColorBuffer(gltf, primitive, binaryBuffer, pointCount);
         var pointSizes = gltfPointSizeBuffer(gltf, primitive, binaryBuffer, pointCount);
+        if (pointOrder) {
+          pointPositions = gltfGatherPointStream(pointPositions, pointOrder, 3);
+          if (pointColors) {
+            pointColors = gltfGatherPointStream(pointColors, pointOrder, 4);
+          }
+          if (pointSizes) {
+            pointSizes = gltfGatherPointStream(pointSizes, pointOrder, 1);
+          }
+          pointCount = pointOrder.length;
+        }
         var pointID = gltfPrimitiveID(mesh, meshIndex, "points", p, suffix);
         var pointEntry = {
           id: pointID,
@@ -2615,7 +2683,7 @@
               nodeIndex: nodeIndex,
               instanceMatrix: instanceMatrix ? gltfCopyMat4(instanceMatrix) : null,
               nodeMatrix: gltfCopyMat4(worldTransform),
-              basePositions: new Float32Array(pointLocal.values),
+              basePositions: pointOrder ? gltfGatherPointStream(pointLocal.values, pointOrder, 3) : new Float32Array(pointLocal.values),
             };
           }
         }
@@ -2693,6 +2761,13 @@
       var objectPositions;
       var objectNormals;
       var objectTangents;
+      // Pristine primitive-local streams for rigid playback. The transform
+      // below replaces geometry.uvs/colors/indices with reflection-corrected
+      // copies; retaining the originals here keeps playback from applying
+      // that correction a second time.
+      var animBaseUVs = geometry.uvs;
+      var animBaseColors = geometry.colors;
+      var animBaseIndices = geometry.indices;
 
       if (primitiveSkinned) {
         objectPositions = new Float32Array(geometry.positions);
@@ -2795,9 +2870,9 @@
           basePositions: new Float32Array(geometry.positions),
           baseNormals: new Float32Array(geometry.normals),
           baseTangents: new Float32Array(geometry.tangents),
-          baseUVs: new Float32Array(geometry.uvs),
-          baseIndices: geometry.indices ? new Uint32Array(geometry.indices) : null,
-          baseColors: geometry.colors ? new Float32Array(geometry.colors) : null,
+          baseUVs: new Float32Array(animBaseUVs),
+          baseIndices: animBaseIndices ? new Uint32Array(animBaseIndices) : null,
+          baseColors: animBaseColors ? new Float32Array(animBaseColors) : null,
         };
       }
 
@@ -3176,44 +3251,54 @@
     var blobKeeper = {};
     gltfEmbeddedImageURLs.set(gltf, embedded);
     gltfBlobURLKeepers.set(gltf, blobKeeper);
-    gltfCheckExtensions(gltf);
-    var result = {
-      objects: [],
-      instancedMeshes: [],
-      points: [],
-      materials: [],
-      lights: [],
-      labels: [],
-      sprites: [],
-      animations: [],
-      skins: [],
-      nodes: Array.isArray(gltf.nodes) ? gltf.nodes : [],
-    };
+    try {
+      gltfCheckExtensions(gltf);
+      var result = {
+        objects: [],
+        instancedMeshes: [],
+        points: [],
+        materials: [],
+        lights: [],
+        labels: [],
+        sprites: [],
+        animations: [],
+        skins: [],
+        nodes: Array.isArray(gltf.nodes) ? gltf.nodes : [],
+      };
 
-    var sceneIndex = gltf.scene != null ? gltf.scene : 0;
-    var scene = gltf.scenes && gltf.scenes[sceneIndex];
-    if (!scene || !scene.nodes) {
-      return result;
-    }
-
-    // Extract skins.
-    if (gltf.skins) {
-      for (var s = 0; s < gltf.skins.length; s++) {
-        var skin = gltfExtractSkin(gltf, s, binaryBuffer);
-        result.skins[s] = skin;
+      var sceneIndex = gltf.scene != null ? gltf.scene : 0;
+      var scene = gltf.scenes && gltf.scenes[sceneIndex];
+      if (!scene || !scene.nodes) {
+        return result;
       }
-    }
 
-    var identity = new Float32Array(SCENE_IDENTITY_MAT4);
-    var animatedTRS = gltfDirectTRSNodes(gltf);
-    var sharedMeshes = gltfSharedMeshMap(gltf, scene);
-    for (var i = 0; i < scene.nodes.length; i++) {
-      gltfWalkNode(gltf, scene.nodes[i], binaryBuffer, identity, result, animatedTRS, false, sharedMeshes);
-    }
+      // Extract skins.
+      if (gltf.skins) {
+        for (var s = 0; s < gltf.skins.length; s++) {
+          var skin = gltfExtractSkin(gltf, s, binaryBuffer);
+          result.skins[s] = skin;
+        }
+      }
 
-    // Extract animations.
-    result.animations = gltfExtractAnimations(gltf, binaryBuffer);
-    if (embedded.size && gltfEmbeddedBlobRegistry) gltfEmbeddedBlobRegistry.register(blobKeeper, embedded);
+      var identity = new Float32Array(SCENE_IDENTITY_MAT4);
+      var animatedTRS = gltfDirectTRSNodes(gltf);
+      var sharedMeshes = gltfSharedMeshMap(gltf, scene);
+      for (var i = 0; i < scene.nodes.length; i++) {
+        gltfWalkNode(gltf, scene.nodes[i], binaryBuffer, identity, result, animatedTRS, false, sharedMeshes);
+      }
+
+      // Extract animations.
+      result.animations = gltfExtractAnimations(gltf, binaryBuffer);
+      if (embedded.size && gltfEmbeddedBlobRegistry) gltfEmbeddedBlobRegistry.register(blobKeeper, embedded);
+    } catch (error) {
+      embedded.forEach(function(url: any) {
+        try { URL.revokeObjectURL(url); } catch (_e) {}
+      });
+      embedded.clear();
+      gltfEmbeddedImageURLs.delete(gltf);
+      gltfBlobURLKeepers.delete(gltf);
+      throw error;
+    }
     return result;
   }
 

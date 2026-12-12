@@ -2,6 +2,9 @@ package main
 
 import (
 	"go/format"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -21,5 +24,28 @@ func TestRenderModulesPackageIsFormatted(t *testing.T) {
 		if got != string(want) {
 			t.Errorf("%s: generated source is not gofmt output:\n got %q\nwant %q", name, got, want)
 		}
+	}
+}
+
+func TestSyncModulesPackageReadsModuleDirectiveVariants(t *testing.T) {
+	for name, moduleLine := range map[string]string{
+		"trailing comment": "module example.org/demo // application",
+		"tab separator":    "module\texample.org/demo",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			mustWriteFile(t, filepath.Join(dir, "go.mod"), moduleLine+"\n\ngo 1.24\n")
+			mustWriteFile(t, filepath.Join(dir, "app", "home", "page.server.go"), "package home\n")
+			if err := syncModulesPackage(dir); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(filepath.Join(dir, "modules", "modules.go"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(got), `_ "example.org/demo/app/home"`) {
+				t.Fatalf("generated import missing/wrong:\n%s", got)
+			}
+		})
 	}
 }

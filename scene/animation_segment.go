@@ -32,7 +32,11 @@ func SegmentAnimation(clip AnimationClipIR, start, end, duration float64) (Anima
 		times = append(times, end)
 		for _, at := range times {
 			v := sampleTransformTrack(track, at)
-			next.Times = append(next.Times, (at-start)*duration/(end-start))
+			mapped := float64((at - start) / (end - start) * duration)
+			if at == end {
+				mapped = duration
+			}
+			next.Times = append(next.Times, mapped)
 			next.Values = append(next.Values, v[:]...)
 		}
 		out.Channels = append(out.Channels, next)

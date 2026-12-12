@@ -86,8 +86,15 @@ type Surface struct {
 
 // Satisfaction of gpu.Device ------------------------------------------------
 
-func (d *Device) Queue() gpu.Queue                          { return d.queue }
-func (d *Device) PreferredSurfaceFormat() gpu.TextureFormat { return gpu.FormatRGBA8UnormSRGB }
+func (d *Device) Queue() gpu.Queue { return d.queue }
+
+// PreferredSurfaceFormat returns the linear Unorm format, matching the
+// preferred canvas format a real WebGPU device reports. render/bundle
+// encodes sRGB in software for a non-sRGB surface (when SRGBColors is on),
+// so advertising sRGB here instead would skip that encoding while this
+// backend stored raw linear bytes — darkening SRGBColors frames. Explicit
+// sRGB textures still encode on store (see encodesSRGB in postfx.go).
+func (d *Device) PreferredSurfaceFormat() gpu.TextureFormat { return gpu.FormatRGBA8Unorm }
 func (d *Device) SupportsTextureFormat(format gpu.TextureFormat) bool {
 	switch format {
 	case gpu.FormatRGBA8Unorm, gpu.FormatRGBA8UnormSRGB,
@@ -432,7 +439,6 @@ func (e *CommandEncoder) BeginComputePass() gpu.ComputePassEncoder {
 
 func (e *CommandEncoder) CopyTextureToBuffer(
 	src gpu.TextureCopyInfo, dst gpu.BufferCopyInfo, w, h, d int) {
-	_ = d
 	tex, ok := src.Texture.(*Texture)
 	buf, bufOK := dst.Buffer.(*Buffer)
 	if !ok || !bufOK || tex == nil || buf == nil {
@@ -442,30 +448,46 @@ func (e *CommandEncoder) CopyTextureToBuffer(
 	if bpp == 0 || dst.BytesPerRow <= 0 || w <= 0 || h <= 0 {
 		return
 	}
+	if d <= 0 {
+		d = 1
+	}
 	level := src.MipLevel
 	if level < 0 || level >= tex.mipLevels {
 		return
 	}
 	levelW, levelH := mipSize(tex.width, tex.height, level)
 	data := tex.levelData(level)
-	layer := textureLayer(tex, src.Origin[2])
-	for y := 0; y < h; y++ {
-		sy := src.Origin[1] + y
-		if sy < 0 || sy >= levelH {
+	rowsPerImage := dst.RowsPerImage
+	if rowsPerImage <= 0 {
+		rowsPerImage = h
+	}
+	// Each requested image advances one source layer and one
+	// destination image stride (bytesPerRow * rowsPerImage), with
+	// every offset bounds-checked before copying.
+	for image := 0; image < d; image++ {
+		srcLayer := src.Origin[2] + image
+		if srcLayer < 0 || srcLayer >= tex.layers {
 			continue
 		}
-		for x := 0; x < w; x++ {
-			sx := src.Origin[0] + x
-			if sx < 0 || sx >= levelW {
+		imageOffset := dst.Offset + image*dst.BytesPerRow*rowsPerImage
+		for y := 0; y < h; y++ {
+			sy := src.Origin[1] + y
+			if sy < 0 || sy >= levelH {
 				continue
 			}
-			srcOff := ((layer*levelH+sy)*levelW + sx) * bpp
-			dstOff := dst.Offset + y*dst.BytesPerRow + x*bpp
-			if srcOff < 0 || srcOff+bpp > len(data) ||
-				dstOff < 0 || dstOff+bpp > len(buf.data) {
-				continue
+			for x := 0; x < w; x++ {
+				sx := src.Origin[0] + x
+				if sx < 0 || sx >= levelW {
+					continue
+				}
+				srcOff := ((srcLayer*levelH+sy)*levelW + sx) * bpp
+				dstOff := imageOffset + y*dst.BytesPerRow + x*bpp
+				if srcOff < 0 || srcOff+bpp > len(data) ||
+					dstOff < 0 || dstOff+bpp > len(buf.data) {
+					continue
+				}
+				copy(buf.data[dstOff:dstOff+bpp], data[srcOff:srcOff+bpp])
 			}
-			copy(buf.data[dstOff:dstOff+bpp], data[srcOff:srcOff+bpp])
 		}
 	}
 }
@@ -837,6 +859,9 @@ func copyTextureToFramebuffer(src *Texture, dst *image.RGBA) {
 	bounds := dst.Bounds()
 	w := min(src.width, bounds.Dx())
 	h := min(src.height, bounds.Dy())
+	// The framebuffer is the non-sRGB surface (see PreferredSurfaceFormat),
+	// so sources store verbatim; bundle's software encoding already happened
+	// in the present pass when SRGBColors is on.
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			srcOff := (y*src.width + x) * 4
@@ -856,15 +881,24 @@ func copyTextureToTexture(src, dst *Texture) {
 	}
 	w := min(src.width, dst.width)
 	h := min(src.height, dst.height)
+	// A linear source landing in an sRGB destination encodes on store, as
+	// hardware would; every other pairing copies verbatim.
+	encode := isSRGBFormat(dst.format) && !isSRGBFormat(src.format)
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			srcOff := (y*src.width + x) * 4
-			writeTextureRGBA(dst, -1, x, y, color.RGBA{
+			col := color.RGBA{
 				R: src.rgba[srcOff+0],
 				G: src.rgba[srcOff+1],
 				B: src.rgba[srcOff+2],
 				A: src.rgba[srcOff+3],
-			})
+			}
+			if encode {
+				col.R = srgbEncodeByte(col.R)
+				col.G = srgbEncodeByte(col.G)
+				col.B = srgbEncodeByte(col.B)
+			}
+			writeTextureRGBA(dst, -1, x, y, col)
 		}
 	}
 }
@@ -1499,8 +1533,12 @@ func projectClip(clip [4]float32, width, height int) (float32, float32, float32,
 		math.IsInf(float64(ndcY), 0) || math.IsInf(float64(ndcZ), 0) {
 		return 0, 0, 0, false
 	}
-	sx := float32((ndcX*0.5 + 0.5) * float32(width-1))
-	sy := float32((1 - (ndcY*0.5 + 0.5)) * float32(height-1))
+	// Map NDC to viewport edges: -1 is the left/top edge (0) and +1 is
+	// the right/bottom edge (width/height). Rasterization samples at
+	// pixel centres, so mapping to width-1/height-1 would leave the
+	// last column and row outside a full-viewport quad.
+	sx := float32((ndcX*0.5 + 0.5) * float32(width))
+	sy := float32((1 - (ndcY*0.5 + 0.5)) * float32(height))
 	return sx, sy, ndcZ, true
 }
 
@@ -1569,7 +1607,21 @@ func (r *RenderPassEncoder) rasterizeParticles(instanceCount, firstInstance int)
 			continue
 		}
 		size := mix(sizeStart, sizeEnd, t)
-		radius := max(1, int(math.Ceil(float64(float64(size)*float64(min(target.width, target.height))*0.06))))
+		// Clamp the radius to the target extent before converting to
+		// int: an oversized particle can visit at most width*height
+		// pixels, and an unbounded float-to-int conversion of a huge
+		// size would overflow.
+		radiusF := math.Ceil(float64(float64(size) * float64(min(target.width, target.height)) * 0.06))
+		maxRadius := float64(max(target.width, target.height))
+		radius := 1
+		if radiusF >= 1 {
+			if radiusF > maxRadius {
+				radius = int(maxRadius)
+			} else {
+				radius = int(radiusF)
+			}
+		}
+		radiusSq := float64(float64(radius) * float64(radius))
 		col := color.RGBA{
 			R: clampByte(float32(mix(colorStart[0], colorEnd[0], t) * alpha)),
 			G: clampByte(float32(mix(colorStart[1], colorEnd[1], t) * alpha)),
@@ -1578,14 +1630,18 @@ func (r *RenderPassEncoder) rasterizeParticles(instanceCount, firstInstance int)
 		}
 		cx := int(math.Round(float64(x)))
 		cy := int(math.Round(float64(y)))
-		for py := cy - radius; py <= cy+radius; py++ {
-			for px := cx - radius; px <= cx+radius; px++ {
-				if px < 0 || px >= target.width || py < 0 || py >= target.height {
-					continue
-				}
+		// Intersect the particle bounds with the target before
+		// entering either loop, so work stays proportional to the
+		// visible pixels rather than the projected diameter squared.
+		minPX := max(0, cx-radius)
+		maxPX := min(target.width-1, cx+radius)
+		minPY := max(0, cy-radius)
+		maxPY := min(target.height-1, cy+radius)
+		for py := minPY; py <= maxPY; py++ {
+			for px := minPX; px <= maxPX; px++ {
 				dx := float64(px - cx)
 				dy := float64(py - cy)
-				if float64(dx*dx)+float64(dy*dy) > float64(radius*radius) {
+				if float64(dx*dx)+float64(dy*dy) > radiusSq {
 					continue
 				}
 				if depthPasses(target, px, py, depth) {
@@ -1902,8 +1958,8 @@ func transformToScreen(m [16]float32, p [3]float32, width, height int) (float32,
 		math.IsInf(float64(ndcY), 0) || math.IsInf(float64(ndcZ), 0) {
 		return 0, 0, 0, false
 	}
-	sx := float32((ndcX*0.5 + 0.5) * float32(width-1))
-	sy := float32((1 - (ndcY*0.5 + 0.5)) * float32(height-1))
+	sx := float32((ndcX*0.5 + 0.5) * float32(width))
+	sy := float32((1 - (ndcY*0.5 + 0.5)) * float32(height))
 	return sx, sy, ndcZ, true
 }
 
@@ -2244,6 +2300,10 @@ func (m materialState) resolve(vertex [3]float32, uv [2]float32) [4]float32 {
 }
 
 type sceneLighting struct {
+	// viewProj is the camera view-projection from the Scene uniform. The PCF
+	// cascade selection reads view depth from its w lane, exactly as litWGSL
+	// reads out.pos.w; the single-tap path selects by radial distance instead.
+	viewProj       [16]float32
 	lightViewProjs [3][16]float32
 	cameraPos      [3]float32
 	lightDir       [3]float32
@@ -2390,6 +2450,7 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 			if offset < 0 || offset+sceneUniformSize > len(buf.data) {
 				continue
 			}
+			state.viewProj = readMat4At(buf, offset)
 			for i := range state.lightViewProjs {
 				state.lightViewProjs[i] = readMat4At(buf, offset+64+i*64)
 			}
@@ -3017,8 +3078,39 @@ func (l sceneLighting) sampleShadow(worldPos [3]float32) float32 {
 	return minF(l.sampleCascadeShadow(worldPos), l.sampleStaticShadow(worldPos))
 }
 
+// sampleCascadeShadow mirrors sampleShadow in litWGSL. With PCF off it
+// selects a cascade by radial distance from the camera and takes one tap.
+// With PCF on (lightParams.z) it selects by view depth (the clip-space w the
+// vertex shader emits), blends across the far edge of the selected cascade
+// band, and takes the four rotated taps of sampleShadowCascade.
 func (l sceneLighting) sampleCascadeShadow(worldPos [3]float32) float32 {
-	cascade := l.pickCascade(worldPos)
+	if l.lightParams[2] <= 0 {
+		return l.sampleCascadeTap(worldPos, l.pickCascade(worldPos))
+	}
+	viewZ := transformToClip(l.viewProj, worldPos)[3]
+	idx := l.pickCascadeViewZ(viewZ)
+	if l.cascadeSplits[2] > 0 && viewZ >= l.cascadeSplits[2] {
+		return 1
+	}
+	far := l.cascadeSplits[idx]
+	var near float32
+	if idx > 0 {
+		near = l.cascadeSplits[idx-1]
+	}
+	band := maxF(float32((far-near)*0.12), 0.0001)
+	t := clamp01f((viewZ - (far - band)) / band)
+	current := l.sampleCascadePCF(worldPos, idx)
+	if t <= 0 {
+		return current
+	}
+	if idx == 2 {
+		return mix(current, 1, t)
+	}
+	return mix(current, l.sampleCascadePCF(worldPos, idx+1), t)
+}
+
+// sampleCascadeTap is the single comparison tap of sampleShadowCascade.
+func (l sceneLighting) sampleCascadeTap(worldPos [3]float32, cascade int) float32 {
 	proj, ok := transformToNDC(l.lightViewProjs[cascade], worldPos)
 	if !ok || pointOutsideClip(proj[2]) {
 		return 1
@@ -3036,6 +3128,49 @@ func (l sceneLighting) sampleCascadeShadow(worldPos [3]float32) float32 {
 	// depth has to travel through the same mapping the raster write uses.
 	bias := float32(0.003 + float32(0.003*float32(cascade)))
 	return sampleShadowCompare(l.shadow, layer, u, v, ndcToDepth(proj[2])-bias)
+}
+
+// sampleCascadePCF is the four-tap branch of sampleShadowCascade: the same
+// bias, applied inside the depth remap as the shader applies it, sampled at
+// the two rotated texel offsets and their negations.
+func (l sceneLighting) sampleCascadePCF(worldPos [3]float32, cascade int) float32 {
+	proj, ok := transformToNDC(l.lightViewProjs[cascade], worldPos)
+	if !ok || pointOutsideClip(proj[2]) {
+		return 1
+	}
+	u := proj[0]*0.5 + 0.5
+	v := 0.5 - proj[1]*0.5
+	if u < 0 || u > 1 || v < 0 || v > 1 {
+		return 1
+	}
+	layer := cascade
+	if l.shadowLayer >= 0 {
+		layer = l.shadowLayer
+	}
+	bias := float32(0.003 + float32(0.003*float32(cascade)))
+	depthRef := (proj[2]-bias)*0.5 + 0.5
+	texelX := 1 / float32(l.shadow.width)
+	texelY := 1 / float32(l.shadow.height)
+	aU, aV := float32(0.85*texelX), float32(0.35*texelY)
+	bU, bV := float32(-0.35*texelX), float32(0.85*texelY)
+	return 0.25 * (sampleShadowCompare(l.shadow, layer, u+aU, v+aV, depthRef) +
+		sampleShadowCompare(l.shadow, layer, u-aU, v-aV, depthRef) +
+		sampleShadowCompare(l.shadow, layer, u+bU, v+bV, depthRef) +
+		sampleShadowCompare(l.shadow, layer, u-bU, v-bV, depthRef))
+}
+
+// pickCascadeViewZ selects a cascade by view depth, the PCF path's measure.
+func (l sceneLighting) pickCascadeViewZ(viewZ float32) int {
+	if l.cascadeSplits[0] > 0 && viewZ < l.cascadeSplits[0] {
+		return 0
+	}
+	if l.cascadeSplits[1] > 0 && viewZ < l.cascadeSplits[1] {
+		return 1
+	}
+	if l.cascadeSplits[2] > 0 {
+		return 2
+	}
+	return 0
 }
 
 // sampleStaticShadow reads the static layer, the way sampleStaticShadow in

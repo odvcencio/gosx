@@ -773,14 +773,15 @@
   //
   // Plane layout: [nx, ny, nz, d]. Half-space "inside" = dot(n, p) + d >= 0.
   // Planes: left(R3+R0), right(R3-R0), bottom(R3+R1), top(R3-R1),
-  //         near(R2), far(R3-R2).
+  //         near, far(R3-R2).
   //
-  // The WebGPU renderer passes a depth-remapped VP (WebGPU [0,1] clip space)
-  // so near=R2 is the correct half-depth form. The WebGL2 renderer passes the
-  // standard GL VP; the near-plane formula is slightly conservative there but
-  // the four side planes and far plane are exact. Both paths share this function.
+  // The near plane depends on the clip-depth convention: WebGPU clip space
+  // is [0,1], so near=R2. Standard GL clip space is [-1,1], so near=R3+R2
+  // (using R2 there rejects geometry just inside the near plane). Callers
+  // with a GL projection pass glClipDepth=true; the default keeps the
+  // WebGPU form for existing callers.
 
-  function extractFrustumPlanesJS(vp) {
+  function extractFrustumPlanesJS(vp, glClipDepth) {
     // vp is a Float32Array[16] in column-major order.
     // row(r) = (vp[0*4+r], vp[1*4+r], vp[2*4+r], vp[3*4+r])
     var r0 = [vp[0], vp[4], vp[8],  vp[12]];
@@ -801,7 +802,7 @@
       norm(subRow(r3, r0)), // right:  R3-R0
       norm(addRow(r3, r1)), // bottom: R3+R1
       norm(subRow(r3, r1)), // top:    R3-R1
-      norm(r2),             // near:   R2  (WebGPU half-depth; conservative on GL VP)
+      norm(glClipDepth ? addRow(r3, r2) : r2), // near: R3+R2 for GL [-1,1], R2 for WebGPU [0,1]
       norm(subRow(r3, r2)), // far:    R3-R2
     ];
   }

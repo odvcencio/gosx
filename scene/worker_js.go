@@ -75,8 +75,7 @@ func (s *Surface) workerOnFrameSubmitted(bridge js.Value, handler func(MountFram
 			callback.Release()
 		}
 	}
-	s.frameSubscriptions = append(s.frameSubscriptions, cancel)
-	return cancel, nil
+	return s.trackFrameSubscription(cancel), nil
 }
 
 func (s *Surface) workerCancelFrameRequest(bridge js.Value, id string) error {

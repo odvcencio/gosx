@@ -497,16 +497,20 @@
         continue;
       }
       if (browserTextLayoutLineStartProhibited(token.text)) {
+        if (pending) {
+          // Flush held opening punctuation first, in source order, so a
+          // closing delimiter attaches to it rather than jumping ahead of
+          // it onto an earlier token (A()B must not become A)(B).
+          const held = pending;
+          pending = null;
+          emit(held, emitted);
+        }
         const previous = tokens.length > 0 ? tokens[tokens.length - 1] : null;
         if (previous && previous.kind === "word") {
           previous.text += token.text;
           previous.byteEnd = token.byteEnd;
           previous.runeEnd = token.runeEnd;
           emitted = true;
-          continue;
-        }
-        if (pending) {
-          appendPending(token);
           continue;
         }
         emit(token, emitted);
@@ -1534,7 +1538,7 @@
 
   function textLayoutCacheKey(text, font, maxWidth, whiteSpace, lineHeight, options) {
     const normalized = normalizeTextLayoutRunOptions(options);
-    return [
+    return JSON.stringify([
       gosxTextLayoutRevision(),
       String(text == null ? "" : text),
       String(font == null ? "" : font),
@@ -1545,12 +1549,12 @@
       normalized.overflow,
       normalized.locale,
       currentTextLayoutImpl() ? "external" : "browser",
-    ].join("\n");
+    ]);
   }
 
   function textLayoutMetricsCacheKey(text, font, maxWidth, whiteSpace, lineHeight, options) {
     const normalized = normalizeTextLayoutRunOptions(options);
-    return [
+    return JSON.stringify([
       gosxTextLayoutRevision(),
       String(text == null ? "" : text),
       String(font == null ? "" : font),
@@ -1561,12 +1565,12 @@
       normalized.overflow,
       normalized.locale,
       textLayoutMetricsExternalImpl ? "external" : "derived",
-    ].join("\n");
+    ]);
   }
 
   function textLayoutRangesCacheKey(text, font, maxWidth, whiteSpace, lineHeight, options) {
     const normalized = normalizeTextLayoutRunOptions(options);
-    return [
+    return JSON.stringify([
       gosxTextLayoutRevision(),
       String(text == null ? "" : text),
       String(font == null ? "" : font),
@@ -1577,7 +1581,7 @@
       normalized.overflow,
       normalized.locale,
       textLayoutRangesExternalImpl ? "external" : "browser",
-    ].join("\n");
+    ]);
   }
 
   function normalizeTextLayoutLine(line, index, textByteLen, textRuneCount) {

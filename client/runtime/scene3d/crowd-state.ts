@@ -108,8 +108,11 @@ function sceneCrowdStore(mount: any, ir: any): any {
   const key = mount && mount.id;
   const pending = key && sceneCrowdPending.get(key);
   if (pending) {
-    sceneCrowdPending.delete(key);
-    for (const frame of pending) sceneCrowdApplyDecoded(mount, frame);
+    const retained = pending.filter(function(frame: any) { return frame.crowd !== ir.id; });
+    if (retained.length) sceneCrowdPending.set(key, retained); else sceneCrowdPending.delete(key);
+    for (const frame of pending) {
+      if (frame.crowd === ir.id) sceneCrowdApplyDecoded(mount, frame);
+    }
   }
   return store;
 }

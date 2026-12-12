@@ -132,11 +132,13 @@ func ValidateOverrideSpecs(specs []OverrideSpec) error {
 		default:
 			return fmt.Errorf("shadergraph: override %q has unsupported stage %q", name, spec.Stage)
 		}
-		if math.IsNaN(spec.Default) || math.IsInf(spec.Default, 0) {
-			return fmt.Errorf("shadergraph: override %q default must be finite", name)
+		if err := validateOverrideNumber(name, spec.Type, spec.Default); err != nil {
+			return err
 		}
-		if spec.Value != nil && (math.IsNaN(*spec.Value) || math.IsInf(*spec.Value, 0)) {
-			return fmt.Errorf("shadergraph: override %q value must be finite", name)
+		if spec.Value != nil {
+			if err := validateOverrideNumber(name, spec.Type, *spec.Value); err != nil {
+				return err
+			}
 		}
 		if spec.ID != nil {
 			if prev, dup := seenIDs[*spec.ID]; dup {
@@ -148,8 +150,52 @@ func ValidateOverrideSpecs(specs []OverrideSpec) error {
 	return nil
 }
 
+// wgslReservedIdents are WGSL keywords, reserved words, and predeclared
+// type names that cannot be declared as override constants.
+var wgslReservedIdents = map[string]bool{
+	"alias": true, "array": true, "atomic": true, "bool": true,
+	"break": true, "const": true, "const_assert": true, "continue": true,
+	"continuing": true, "diagnostic": true, "discard": true, "do": true,
+	"else": true, "f32": true, "false": true, "final": true, "fn": true,
+	"for": true, "i32": true, "if": true, "implements": true,
+	"instance": true, "interface": true, "let": true, "loop": true,
+	"mat2x2": true, "mat2x3": true, "mat2x4": true,
+	"mat3x2": true, "mat3x3": true, "mat3x4": true,
+	"mat4x2": true, "mat4x3": true, "mat4x4": true,
+	"namespace": true, "override": true, "ptr": true, "requires": true,
+	"return": true, "struct": true, "switch": true, "true": true,
+	"u32": true, "var": true, "vec2": true, "vec3": true, "vec4": true,
+	"while": true, "with": true,
+}
+
+// validateOverrideNumber reports whether v is representable as typ.
+func validateOverrideNumber(name string, typ OverrideType, v float64) error {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return fmt.Errorf("shadergraph: override %q value must be finite", name)
+	}
+	switch normalizedType(typ) {
+	case OverrideBool:
+		if v != 0 && v != 1 {
+			return fmt.Errorf("shadergraph: override %q bool value %v must be 0 or 1", name, v)
+		}
+	case OverrideU32:
+		if v < 0 || v > 4294967295 || math.Trunc(v) != v {
+			return fmt.Errorf("shadergraph: override %q u32 value %v out of range", name, v)
+		}
+	case OverrideI32:
+		if v < -2147483648 || v > 2147483647 || math.Trunc(v) != v {
+			return fmt.Errorf("shadergraph: override %q i32 value %v out of range", name, v)
+		}
+	default:
+		if math.Abs(v) > math.MaxFloat32 {
+			return fmt.Errorf("shadergraph: override %q f32 value %v out of range", name, v)
+		}
+	}
+	return nil
+}
+
 func isWGSLIdent(s string) bool {
-	if s == "" {
+	if s == "" || wgslReservedIdents[s] {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
@@ -278,6 +324,9 @@ func StageConstants(specs []OverrideSpec, stage OverrideStage, values map[string
 		if raw, exists := values[name]; exists {
 			parsed, err := coerceConstantValue(name, raw)
 			if err != nil {
+				return nil, err
+			}
+			if err := validateOverrideNumber(name, spec.Type, parsed); err != nil {
 				return nil, err
 			}
 			val = parsed

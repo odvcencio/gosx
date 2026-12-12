@@ -362,6 +362,9 @@ func (c *Compiled) bind(v *cvariant, ev *Event, u *Utterance) bool {
 			if u.N == 0 {
 				continue
 			}
+			if int32(u.Frags[u.N-1].GapMs)+int32(pt.pauseMs) > math.MaxInt16 {
+				return false
+			}
 			u.Frags[u.N-1].GapMs += pt.pauseMs
 		case partPool:
 			id, ok := pt.pool.resolve(ev, pt.field)

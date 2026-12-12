@@ -120,14 +120,11 @@ type Texture3DPackOptions struct {
 // DefaultFormatForField selects a compact, filterable GPU 3D texture format
 // appropriate for a Field's component count and grid kind.
 func DefaultFormatForField(components int, kind VoxelGridKind) Texture3DFormat {
-	if components == 1 {
-		if kind == VoxelGridSDF {
-			return Tex3DR32Float
-		}
-		return Tex3DR16Float
-	}
-	if components == 2 {
-		return Tex3DRG16Float
+	// Only formats with a canonical gpu.TextureFormat are defaults: the
+	// scalar r16/rg16/r32 layouts have none, so the bus would silently
+	// re-register them as rgba16float while the upload stayed narrow.
+	if components == 1 && kind == VoxelGridSDF {
+		return Tex3DRGBA32Float
 	}
 	return Tex3DRGBA16Float
 }
@@ -145,6 +142,15 @@ func DescribeTexture3D(f *Field, opts Texture3DPackOptions) (GPUTexture3DDesc, e
 	format := opts.Format
 	if format == "" {
 		format = DefaultFormatForField(f.Components, kind)
+	}
+	// Scalar layouts without a canonical GPU format are widened to their
+	// supported equivalent before packing, so the descriptor, the upload
+	// byte width, and the bus registration always agree.
+	switch format {
+	case Tex3DR16Float, Tex3DRG16Float:
+		format = Tex3DRGBA16Float
+	case Tex3DR32Float:
+		format = Tex3DRGBA32Float
 	}
 	bpt := format.BytesPerTexel()
 	if bpt <= 0 {
@@ -275,6 +281,30 @@ func UnpackTexture3DData(data []byte, desc GPUTexture3DDesc) (*Field, error) {
 	if err := validateNewArgs("field.UnpackTexture3DData", desc.Resolution, desc.Components); err != nil {
 		return nil, err
 	}
+	// The descriptor must describe one consistent layout: texel width
+	// from the format, a row stride that holds a row, an image stride of
+	// RowsPerImage rows, and a total covering every slice. Slicing by
+	// unchecked descriptor values would panic on a corrupt descriptor.
+	bpt := desc.Format.BytesPerTexel()
+	if bpt <= 0 || desc.BytesPerTexel != bpt {
+		return nil, fieldError("field.UnpackTexture3DData", "bytes per texel %d does not match format %q (%d)", desc.BytesPerTexel, desc.Format, bpt)
+	}
+	rx, ry, rz := desc.Resolution[0], desc.Resolution[1], desc.Resolution[2]
+	if desc.RowsPerImage != ry {
+		return nil, fieldError("field.UnpackTexture3DData", "rows per image %d does not match resolution height %d", desc.RowsPerImage, ry)
+	}
+	if int64(desc.BytesPerRow) < int64(rx)*int64(bpt) {
+		return nil, fieldError("field.UnpackTexture3DData", "bytes per row %d cannot hold a row of %d texels", desc.BytesPerRow, rx)
+	}
+	imageStride := int64(desc.BytesPerRow) * int64(desc.RowsPerImage)
+	expectedTotal := imageStride * int64(rz)
+	if expectedTotal < 0 || int64(desc.TotalUploadBytes) != expectedTotal {
+		return nil, fieldError("field.UnpackTexture3DData", "total upload bytes %d does not match layout %d", desc.TotalUploadBytes, expectedTotal)
+	}
+	lastByte := int64(rz-1)*imageStride + int64(ry-1)*int64(desc.BytesPerRow) + int64(rx-1)*int64(bpt) + int64(bpt)
+	if lastByte < 0 || int64(len(data)) < lastByte {
+		return nil, fieldError("field.UnpackTexture3DData", "buffer too small: %d < %d", len(data), lastByte)
+	}
 	if len(data) < desc.TotalUploadBytes {
 		return nil, fieldError("field.UnpackTexture3DData", "buffer too small: %d < %d", len(data), desc.TotalUploadBytes)
 	}
@@ -282,7 +312,6 @@ func UnpackTexture3DData(data []byte, desc GPUTexture3DDesc) (*Field, error) {
 	if err != nil {
 		return nil, err
 	}
-	rx, ry, rz := desc.Resolution[0], desc.Resolution[1], desc.Resolution[2]
 	for k := 0; k < rz; k++ {
 		for j := 0; j < ry; j++ {
 			rowBase := (k*ry + j) * desc.BytesPerRow

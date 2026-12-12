@@ -68,3 +68,19 @@ func TestResolvedHTMLKeepsEventPathsAcrossImplicitTbody(t *testing.T) {
 		t.Fatalf("html = %s, want it to contain %s", got, want)
 	}
 }
+
+// TestResolvedHTMLVoidElementHasNoEndTag pins that void elements such as
+// <br> render without an end tag: an HTML parser reads </br> as a second
+// <br>, shifting every following sibling's patch path.
+func TestResolvedHTMLVoidElementHasNoEndTag(t *testing.T) {
+	tree := &vm.ResolvedTree{Nodes: []vm.ResolvedNode{
+		{Tag: "div", Children: []int{1, 2}},
+		{Tag: "br"},
+		{Tag: "span", Text: "after"},
+	}}
+	got := RenderResolvedHTML(nil, tree)
+	want := `<div><br><span>after</span></div>`
+	if got != want {
+		t.Fatalf("html = %s, want %s", got, want)
+	}
+}

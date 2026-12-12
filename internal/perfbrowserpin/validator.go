@@ -132,7 +132,7 @@ rm -rf -- "${RUNNER_TEMP}/gosx-adapter-proof"
 `
 )
 
-var changeDomains = []string{"desktop", "js_client", "scene3d", "wasm", "browser", "nested_mods"}
+var changeDomains = []string{"desktop", "js_client", "scene3d", "wasm", "browser", "nested_mods", "fuzz"}
 
 var baseAggregateNeeds = []string{
 	"changes",
@@ -160,6 +160,10 @@ var baseAggregateNeeds = []string{
 	"browser-tests",
 	"browser-tests-b",
 	"browser-tests-c",
+	// water-webgpu-certification is opt-in on a self-hosted GPU runner and
+	// only runs on main/master pushes; the aggregate assertion accepts its
+	// skip only while the runner is disabled or the ref cannot run it.
+	"water-webgpu-certification",
 }
 
 // cliShardJobs are the CLI test lanes in citest shard order. Each runs exactly
@@ -1140,8 +1144,10 @@ func validateAggregateStep(node *yaml.Node, needs []string) error {
 		return err
 	}
 	expectedEnv := map[string]string{
-		"EVENT_NAME": "${{ github.event_name }}",
-		draftEnvName: draftEnvBinding,
+		"EVENT_NAME":                  "${{ github.event_name }}",
+		draftEnvName:                  draftEnvBinding,
+		"WATER_WEBGPU_RUNNER_ENABLED": "${{ vars.WATER_WEBGPU_RUNNER != '' }}",
+		"REF":                         "${{ github.ref }}",
 	}
 	for _, domain := range changeDomains {
 		expectedEnv[strings.ToUpper(domain)] = fmt.Sprintf("${{ needs.changes.outputs.%s }}", domain)
@@ -1193,7 +1199,9 @@ for result in \
     *=skipped)
       if [ "$EVENT_NAME" = pull_request ]; then
         case "${result%=*}" in
-          desktop-macos|go-desktop-fuzz) [ "$DESKTOP" = false ] && continue ;;
+          desktop-macos) [ "$DESKTOP" = false ] && continue ;;
+          go-desktop-fuzz) [ "$DESKTOP" = false ] && [ "$FUZZ" = false ] && continue ;;
+          water-webgpu-certification) continue ;;
           js-tests|js-tests-b) [ "$JS_CLIENT" = false ] && continue ;;
           js-tests-scene3d|js-tests-scene3d-b|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof) [ "$SCENE3D" = false ] && continue ;;
           wasm-tests) [ "$WASM" = false ] && continue ;;
@@ -1201,6 +1209,15 @@ for result in \
           browser-tests|browser-tests-b|browser-tests-c) continue ;;
           go-nested-modules) [ "$NESTED_MODS" = false ] && continue ;;
           go-race-cli|go-runtime-without-bundles) continue ;;
+        esac
+      fi
+      if [ "${result%=*}" = water-webgpu-certification ]; then
+        # Trusted-refs-only job: a skip is fine when the runner is
+        # disabled or this ref/event cannot run it.
+        if [ "$WATER_WEBGPU_RUNNER_ENABLED" != true ]; then continue; fi
+        case "$REF" in
+          refs/heads/main|refs/heads/master) ;;
+          *) continue ;;
         esac
       fi
       ;;

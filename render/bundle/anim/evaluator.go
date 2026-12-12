@@ -150,7 +150,7 @@ func sampleChannel(ch engine.RenderAnimationChannel, stride int, timeSeconds flo
 	}
 
 	hi := 1
-	for hi < frameCount && ch.Times[hi] < timeSeconds {
+	for hi < frameCount && ch.Times[hi] <= timeSeconds {
 		hi++
 	}
 	lo := hi - 1

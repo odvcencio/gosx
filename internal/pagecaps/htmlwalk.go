@@ -42,7 +42,7 @@ func WalkHTML(root *html.Node, visit func(*html.Node, HTMLState) error) error {
 				state.Script = node.DataAtom == atom.Script && ScriptExecutes(node.Namespace, state.Attributes)
 				state.Executable = state.Script
 				for key, value := range state.Attributes {
-					if strings.HasPrefix(key, "on") && len(key) > 2 || strings.HasPrefix(scriptASCIILower(strings.TrimSpace(value)), "javascript:") {
+					if strings.HasPrefix(key, "on") && len(key) > 2 || (javascriptURLAttribute(node.Data, key) && strings.HasPrefix(scriptASCIILower(strings.TrimSpace(value)), "javascript:")) {
 						state.Executable = true
 					}
 				}

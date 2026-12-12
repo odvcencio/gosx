@@ -294,3 +294,54 @@ func TestLookupIndexAllocatesNothing(t *testing.T) {
 		t.Fatalf("LookupIndex allocated %.1f times, want 0", allocs)
 	}
 }
+
+// TestConcurrentFirstLookupAfterLoadAfterRebuild is a regression test for
+// concurrent readers racing a lazy Fenwick rebuild after Load. Run with
+// -race: before the fix, concurrent first reads rebuilt the tree under a
+// read lock.
+func TestConcurrentFirstLookupAfterLoad(t *testing.T) {
+	doc := NewDoc()
+	list, err := doc.MakeList(Root, "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 500; i++ {
+		if err := doc.InsertAt(list, uint64(i), IntValue(int64(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := doc.Commit("seed"); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := doc.Save()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for round := 0; round < 20; round++ {
+		loaded, err := Load(saved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		errs := make(chan string, 8)
+		for g := 0; g < 8; g++ {
+			go func() {
+				<-start
+				for _, idx := range []int{0, 127, 128, 255, 499} {
+					v, _, ok := loaded.LookupIndex(list, idx)
+					if !ok || v.Int != int64(idx) {
+						errs <- "bad lookup"
+						return
+					}
+				}
+				errs <- ""
+			}()
+		}
+		close(start)
+		for g := 0; g < 8; g++ {
+			if msg := <-errs; msg != "" {
+				t.Fatalf("round %d: %s", round, msg)
+			}
+		}
+	}
+}

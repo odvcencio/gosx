@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/gosx/examples/turbofan/cycle"
 	"m31labs.dev/gosx/island"
 	"m31labs.dev/gosx/runtimetest"
 )
@@ -47,7 +48,16 @@ func TestMappedProfileServerFallback(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatal(w.Code)
 	}
-	for _, s := range []string{`data-cycle-mode="mapped"`, `data-cycle-output="net-thrust">213.5`, `ICAO 1PW026`, `SCALED NASA MAPS`, `unfitted check`, `data-render-output="n1">3944 rpm`, `data-map-dot="LPT"`, `data-public-limit="d-n1"`, `EXCEEDS published maximum`, `speed-incompatible`, `data-public-comparison="hot-turbine-inlet"`} {
+	mapped, err := cycle.JT9D()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := mapped.Solve(cycle.MappedInputs{FuelFlowKGS: 2.055})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vals := cycle.FormatMapped(r, err).Values
+	for _, s := range []string{`data-cycle-mode="mapped"`, `data-cycle-model="mapped" aria-pressed="true"`, `data-cycle-model="generic" aria-pressed="false"`, `data-cycle-output="n1">` + vals["n1"] + `<`, `data-cycle-output="n2">` + vals["n2"] + `<`, `data-cycle-output="mapped-opr">` + vals["mapped-opr"] + `<`, `data-cycle-output="mapped-bypass">` + vals["mapped-bypass"] + `<`, `data-cycle-output="net-thrust">213.5`, `ICAO 1PW026`, `SCALED NASA MAPS`, `unfitted check`, `data-render-output="n1">3944 rpm`, `data-map-dot="LPT"`, `data-public-limit="d-n1"`, `EXCEEDS published maximum`, `speed-incompatible`, `data-public-comparison="hot-turbine-inlet"`} {
 		if !strings.Contains(w.Body.String(), s) {
 			t.Errorf("mapped server page missing %q", s)
 		}

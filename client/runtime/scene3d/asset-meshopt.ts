@@ -22,28 +22,33 @@
     throw new Error("meshopt: " + message);
   }
 
-  // One byte group: 16 values in 0, 2, 4 or 8 bit form. A packed value equal to
+  // One byte group: 16 values in 0, 1, 2, 4 or 8 bit form. A packed value equal to
   // the form's maximum is an escape; the real byte follows the packed bits.
-  function decodeGroup(src: Uint8Array, pos: number, mode: number, out: Uint8Array, outPos: number): number {
+  function decodeGroup(src: Uint8Array, pos: number, modeBits: number, out: Uint8Array, outPos: number): number {
     var i: number;
-    if (mode === 0) {
+    if (modeBits === 0) {
       for (i = 0; i < GROUP; i++) out[outPos + i] = 0;
       return pos;
     }
-    if (mode === 3) {
+    if (modeBits === 8) {
       if (pos + GROUP > src.length) fail("truncated vertex data");
       for (i = 0; i < GROUP; i++) out[outPos + i] = src[pos + i];
       return pos + GROUP;
     }
-    var bits = mode === 1 ? 2 : 4;
+    var bits = modeBits;
     var packed = (GROUP * bits) >> 3;
     var sentinel = (1 << bits) - 1;
     var escape = pos + packed;
     if (escape > src.length) fail("truncated vertex data");
     for (i = 0; i < GROUP; i++) {
-      var byte = src[pos + ((i * bits) >> 3)];
-      var shift = 8 - bits - ((i * bits) & 7);
-      var value = (byte >> shift) & sentinel;
+      var value: number;
+      if (bits === 1) {
+        value = (src[pos + (i >> 3)] >> (i & 7)) & 1;
+      } else {
+        var byte = src[pos + ((i * bits) >> 3)];
+        var shift = 8 - bits - ((i * bits) & 7);
+        value = (byte >> shift) & sentinel;
+      }
       if (value === sentinel) {
         if (escape >= src.length) fail("truncated vertex data");
         value = src[escape++];
@@ -76,16 +81,33 @@
       var aligned = (n + GROUP - 1) & ~(GROUP - 1);
       var groups = aligned / GROUP;
       var headerSize = (groups + 3) >> 2;
+      var controlPos = pos;
+      if (version === 1) {
+        if (pos + (stride >> 2) > end) fail("truncated vertex data");
+        pos += stride >> 2;
+      }
       for (var c = 0; c < (stride >> 2); c++) {
         var kBase = c * 4;
         var ch = channels ? channels[c] : 0;
         var chMode = ch & 0x0f;
         for (var j = 0; j < 4; j++) {
-          if (pos + headerSize > end) fail("truncated vertex data");
-          var header = pos;
-          pos += headerSize;
-          for (var g = 0; g < groups; g++) {
-            pos = decodeGroup(src, pos, (src[header + (g >> 2)] >> ((g & 3) * 2)) & 3, cols[j], g * GROUP);
+          var byteIndex = kBase + j;
+          var controlMode = version === 1 ? (src[controlPos + (byteIndex >> 2)] >> ((byteIndex & 3) * 2)) & 3 : 0;
+          if (version === 1 && controlMode === 2) {
+            cols[j].fill(0);
+          } else if (version === 1 && controlMode === 3) {
+            if (pos + n > end) fail("truncated vertex data");
+            cols[j].set(src.subarray(pos, pos + n));
+            pos += n;
+          } else {
+            if (pos + headerSize > end) fail("truncated vertex data");
+            var header = pos;
+            pos += headerSize;
+            for (var g = 0; g < groups; g++) {
+              var groupMode = (src[header + (g >> 2)] >> ((g & 3) * 2)) & 3;
+              var modeBits = version === 0 ? [0, 2, 4, 8][groupMode] : controlMode === 0 ? [0, 1, 2, 4][groupMode] : [1, 2, 4, 8][groupMode];
+              pos = decodeGroup(src, pos, modeBits, cols[j], g * GROUP);
+            }
           }
         }
         if (chMode === 0) {
@@ -214,6 +236,7 @@
         pushEdge(b, a); pushEdge(c, b); pushEdge(a, c);
       } else {
         var packed = src[state.pos++];
+        if (packed === 0) next = 0;
         var f0 = tri === 0xfe ? 0 : 15;
         var f1 = packed >> 4, f2 = packed & 15;
         a = f0 === 0 ? next++ : 0;
@@ -245,17 +268,11 @@
     var state = { pos: 1 };
     for (var i = 0; i < count; i++) {
       var v = readVByte(src, state);
-      if (version === 0) {
-        var d0 = ((v >>> 1) ^ -(v & 1)) | 0;
-        last[0] = (last[0] + d0) >>> 0;
-        writeIndex(out, i, size, last[0]);
-      } else {
-        var c = v & 1;
-        var vv = v >>> 1;
-        var d1 = ((vv >>> 1) ^ -(vv & 1)) | 0;
-        last[c] = (last[c] + d1) >>> 0;
-        writeIndex(out, i, size, last[c]);
-      }
+      var c = v & 1;
+      var vv = v >>> 1;
+      var d = ((vv >>> 1) ^ -(vv & 1)) | 0;
+      last[c] = (last[c] + d) >>> 0;
+      writeIndex(out, i, size, last[c]);
     }
     return out;
   }

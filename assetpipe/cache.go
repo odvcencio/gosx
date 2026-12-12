@@ -120,7 +120,10 @@ func (c *buildCache) materializeBlobs(outDir string, blobs []cachedBlobRef) erro
 		if strings.HasPrefix(clean, "../") || clean == ".." || path.IsAbs(clean) {
 			return fmt.Errorf("cached URI %q leaves output directory", b.URI)
 		}
-		target := filepath.Join(outDir, filepath.FromSlash(clean))
+		target, err := rootedOutputPath(outDir, clean)
+		if err != nil {
+			return err
+		}
 		if info, err := os.Stat(target); err == nil && info.Size() == b.Bytes {
 			if existing, err := os.ReadFile(target); err == nil {
 				sum := sha256.Sum256(existing)

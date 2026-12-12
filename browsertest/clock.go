@@ -1,6 +1,7 @@
 package browsertest
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
@@ -94,20 +95,27 @@ func (c *Clock) Step(n int) error {
 	if n < 0 {
 		return fmt.Errorf("capture clock: cannot grant %d frames", n)
 	}
-	c.granted += uint64(n)
-	want := strconv.FormatUint(c.granted, 10)
-	if err := c.write("data-gosx-capture-grant", want); err != nil {
-		return err
-	}
 	bound := c.Bound
 	if bound == 0 {
 		bound = ClockBound
 	}
+	// Bound the whole step, grant write included: a stalled renderer must
+	// not hold Step past Bound just because CDP never answers.
+	ctx, cancel := context.WithTimeout(c.p.Ctx, bound)
+	defer cancel()
+	c.granted += uint64(n)
+	want := strconv.FormatUint(c.granted, 10)
 	start := time.Now()
+	if err := c.writeContext(ctx, "data-gosx-capture-grant", want); err != nil {
+		if ctx.Err() != nil && c.p.Ctx.Err() == nil {
+			return fmt.Errorf("capture clock: granted %d frames, the page reported %s done after %v (is the page built with the gosx_capture tag, and has Take run?)", c.granted, "none", time.Since(start).Round(time.Millisecond))
+		}
+		return err
+	}
 	last := "none"
 	for {
 		var done string
-		if err := chromedp.Run(c.p.Ctx, chromedp.Evaluate(`document.documentElement.getAttribute("data-gosx-capture-done") ?? ""`, &done)); err == nil && done != "" {
+		if err := chromedp.Run(ctx, chromedp.Evaluate(`document.documentElement.getAttribute("data-gosx-capture-done") ?? ""`, &done)); err == nil && done != "" {
 			last = done
 		}
 		if done == want || (done == "" && c.granted == 0) {
@@ -116,7 +124,7 @@ func (c *Clock) Step(n int) error {
 		if err := c.p.Ctx.Err(); err != nil {
 			return fmt.Errorf("capture clock: granted %d frames, the page reported %s done, and the page ended after %v: %w", c.granted, last, time.Since(start).Round(time.Millisecond), err)
 		}
-		if time.Since(start) >= bound {
+		if ctx.Err() != nil || time.Since(start) >= bound {
 			return fmt.Errorf("capture clock: granted %d frames, the page reported %s done after %v (is the page built with the gosx_capture tag, and has Take run?)", c.granted, last, time.Since(start).Round(time.Millisecond))
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -171,8 +179,12 @@ func (c *Clock) StepWhile(change func()) error {
 }
 
 func (c *Clock) write(attr, value string) error {
+	return c.writeContext(c.p.Ctx, attr, value)
+}
+
+func (c *Clock) writeContext(ctx context.Context, attr, value string) error {
 	js := fmt.Sprintf(`document.documentElement.setAttribute(%q, %q)`, attr, value)
-	if err := chromedp.Run(c.p.Ctx, chromedp.Evaluate(js, nil)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Evaluate(js, nil)); err != nil {
 		return fmt.Errorf("capture clock: write %s=%s: %w", attr, value, err)
 	}
 	return nil

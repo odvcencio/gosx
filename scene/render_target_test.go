@@ -147,3 +147,29 @@ func TestRenderTargetAliasKeyDeterminism(t *testing.T) {
 		t.Fatalf("expected different formats to produce different alias keys: %q", ka)
 	}
 }
+
+func TestScaledRenderTargetMipLevelsCheckedAtViewport(t *testing.T) {
+	t.Parallel()
+
+	desc := RenderTargetDesc{Name: "scaled", Format: RenderTargetFormatRGBA8Unorm, Scale: 1, MipLevelCount: 2}
+	if got := EstimateTargetBytes(desc, 1, 1); got != 0 {
+		t.Fatalf("EstimateTargetBytes at 1x1 = %d, want 0 for 2 mip levels", got)
+	}
+	graph := RenderGraph{
+		Targets: []RenderTargetDesc{desc},
+		Passes: []RenderPassNode{{
+			Name:       "pass",
+			SideEffect: true,
+			Edges:      []ResourceEdge{{Target: "scaled", Access: ResourceAccessWrite}},
+		}},
+	}
+	if _, err := CompileRenderGraph(graph, 1, 1); err == nil {
+		t.Fatal("CompileRenderGraph accepted 2 mip levels at 1x1 viewport")
+	}
+	if _, err := CompileRenderGraph(graph, 2, 2); err != nil {
+		t.Fatalf("CompileRenderGraph rejected 2 mip levels at 2x2 viewport: %v", err)
+	}
+	if got := EstimateTargetBytes(desc, 2, 2); got != 20 {
+		t.Fatalf("EstimateTargetBytes at 2x2 = %d, want 20", got)
+	}
+}

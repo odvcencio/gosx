@@ -295,15 +295,36 @@ func (g *Gate) Update(dt time.Duration) {
 	}
 	var reload func()
 	var retries []func()
+	// Poll progress callbacks outside the lock: a callback may call gate
+	// methods such as Phase or Snapshot, which need the same mutex.
+	type pollResult struct {
+		t           *taskState
+		done, total float64
+	}
 	g.mu.Lock()
 	g.clock += dt
+	var polls []pollResult
+	var fns []func() (float64, float64)
 	for _, t := range g.tasks {
 		if t.Progress == nil || t.complete {
 			continue
 		}
-		done, total := t.Progress()
-		if done != t.done || total != t.total {
-			t.done, t.total = done, total
+		polls = append(polls, pollResult{t: t})
+		fns = append(fns, t.Progress)
+	}
+	g.mu.Unlock()
+	for i, fn := range fns {
+		done, total := fn()
+		polls[i].done, polls[i].total = done, total
+	}
+	g.mu.Lock()
+	for _, pr := range polls {
+		t := pr.t
+		if t.complete {
+			continue
+		}
+		if pr.done != t.done || pr.total != t.total {
+			t.done, t.total = pr.done, pr.total
 			g.lastMove = g.clock
 		}
 	}

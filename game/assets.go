@@ -368,7 +368,7 @@ func cloneAssetRef(ref AssetRef) AssetRef {
 	if len(ref.Variants) > 0 {
 		ref.Variants = cloneAssetVariants(ref.Variants)
 	}
-	if len(ref.Metadata) > 0 {
+	if ref.Metadata != nil {
 		meta := make(map[string]string, len(ref.Metadata))
 		for key, value := range ref.Metadata {
 			meta[key] = value
@@ -392,7 +392,7 @@ func normalizeAssetVariants(variants []AssetVariant) ([]AssetVariant, error) {
 		variant.Quality = strings.TrimSpace(variant.Quality)
 		variant.Compression = strings.TrimSpace(variant.Compression)
 		variant.RequiredCapabilities = normalizeCapabilityStrings(variant.RequiredCapabilities)
-		if len(variant.Metadata) > 0 {
+		if variant.Metadata != nil {
 			variant.Metadata = cloneStringMap(variant.Metadata)
 		}
 		out = append(out, variant)
@@ -410,7 +410,7 @@ func cloneAssetVariants(in []AssetVariant) []AssetVariant {
 		if len(out[i].RequiredCapabilities) > 0 {
 			out[i].RequiredCapabilities = append([]string(nil), out[i].RequiredCapabilities...)
 		}
-		if len(out[i].Metadata) > 0 {
+		if out[i].Metadata != nil {
 			out[i].Metadata = cloneStringMap(out[i].Metadata)
 		}
 	}

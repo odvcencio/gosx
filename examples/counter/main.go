@@ -8,6 +8,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -128,12 +129,7 @@ func counterPage(counterProgram *program.Program, count int, runtimeHash string,
 				gosx.Text("The server renders the first count. A small compiled program takes over in the browser. Without JavaScript, plain links take its place."),
 			),
 			islands.RenderIslandFromProgram(counterProgram, initialProps{Initial: count}),
-			gosx.RawHTML(fmt.Sprintf(
-				`<noscript><div class="counter no-js-counter"><a href="/?count=%d">-</a><span class="count">%d</span><a href="/?count=%d">+</a></div></noscript>`,
-				count-1,
-				count,
-				count+1,
-			)),
+			gosx.RawHTML(noscriptCounter(count)),
 			gosx.El("a", gosx.Attrs(gosx.Attr("class", "docs-link"), gosx.Attr("href", "https://gosx.m31labs.dev/docs/islands")), gosx.Text("How islands work")),
 		),
 	)
@@ -146,4 +142,17 @@ func counterPage(counterProgram *program.Program, count int, runtimeHash string,
 		),
 		Body: body,
 	})
+}
+
+// noscriptCounter renders the no-JavaScript fallback links, omitting the
+// direction that would overflow at the int limits.
+func noscriptCounter(count int) string {
+	prev, next := "-", "+"
+	if count > math.MinInt {
+		prev = fmt.Sprintf(`<a href="/?count=%d">-</a>`, count-1)
+	}
+	if count < math.MaxInt {
+		next = fmt.Sprintf(`<a href="/?count=%d">+</a>`, count+1)
+	}
+	return fmt.Sprintf(`<noscript><div class="counter no-js-counter">%s<span class="count">%d</span>%s</div></noscript>`, prev, count, next)
 }

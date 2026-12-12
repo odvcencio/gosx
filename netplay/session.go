@@ -301,6 +301,9 @@ func NewSession[I any](cfg Config[I]) (*Session[I], error) {
 	if cfg.PredictionWindow == 0 {
 		cfg.PredictionWindow = 8
 	}
+	if cfg.PredictionWindow < 0 {
+		return nil, errors.New("netplay: PredictionWindow must not be negative")
+	}
 	if cfg.StallTimeout == 0 {
 		cfg.StallTimeout = 5 * time.Second
 	}
@@ -341,6 +344,9 @@ func NewSession[I any](cfg Config[I]) (*Session[I], error) {
 		cfg.CatchUpTimeout = time.Second
 	}
 	nring := cfg.PredictionWindow + cfg.MaxInputDelay + 4
+	if nring < cfg.PredictionWindow || nring <= 0 {
+		return nil, errors.New("netplay: PredictionWindow and MaxInputDelay overflow the history ring size")
+	}
 	s := &Session[I]{
 		cfg: cfg, me: cfg.LocalPlayer, peer: 1 - cfg.LocalPlayer,
 		codec: cfg.Codec, isz: cfg.Codec.Size(), game: cfg.Game, pred: cfg.Predictor,

@@ -686,19 +686,39 @@
   function agAttachSources(m: any, sources: any[], targetMap: any) {
     if (m.sourcesRequested) return;
     m.sourcesRequested = true;
+    const pending: any[] = [];
     for (const source of sources) {
       const src = source && typeof source.src === "string" ? source.src : "";
-      if (!src) continue;
-      agLoadSource(src).then(function(asset: any) {
+      if (src) pending.push({ source, src });
+    }
+    const settled: any[] = new Array(pending.length);
+    let flushed = 0;
+    const flush = function() {
+      while (flushed < pending.length && settled[flushed]) {
+        const entry = pending[flushed];
+        const result = settled[flushed];
+        flushed += 1;
+        if (result.error) {
+          console.warn("[gosx] animation graph clip source failed:", entry.src, result.error && result.error.message ? result.error.message : result.error);
+          continue;
+        }
+        const asset = result.asset;
         const nodes = asset && Array.isArray(asset.nodes) ? asset.nodes : [];
-        const sourceMap = rigMapHumanoid(nodes, asset.skins || [], String(source.humanoid || "auto"), null);
-        const clips = rigRetargetClips({ nodes, animations: asset.animations || [] }, sourceMap, { nodes: m.nodes }, targetMap, String(source.prefix || ""));
+        const sourceMap = rigMapHumanoid(nodes, asset.skins || [], String(entry.source.humanoid || "auto"), null);
+        const clips = rigRetargetClips({ nodes, animations: asset.animations || [] }, sourceMap, { nodes: m.nodes }, targetMap, String(entry.source.prefix || ""));
         const next = { list: m.clips.list.slice(), byName: new Map(m.clips.byName) };
         agBindClips(clips, m.n, next);
         m.clips = next;
         m.record.poseDirty = true;
+      }
+    };
+    pending.forEach(function(entry: any, index: number) {
+      agLoadSource(entry.src).then(function(asset: any) {
+        settled[index] = { asset };
+        flush();
       }, function(error: any) {
-        console.warn("[gosx] animation graph clip source failed:", src, error && error.message ? error.message : error);
+        settled[index] = { error };
+        flush();
       });
-    }
+    });
   }

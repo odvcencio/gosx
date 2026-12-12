@@ -137,6 +137,7 @@
   // bucketed data). PAGE_CACHE_TTL_MS bounds how long a cached page answers
   // before the next lookup treats it as a miss and refetches.
   const PAGE_CACHE_TTL_MS = 5 * 60 * 1000;
+  const PAGE_CACHE_MAX_ENTRIES = 50;
   const PAGE_CACHE_OPT_OUT_META = "gosx-page-cache";
   const PAGE_CACHE_OPT_OUT_VALUE = "no-store";
   const scriptCache = gosxHost.navigationScriptCache || new Map();
@@ -1190,6 +1191,10 @@
 
   function submitAction(action, fields, options) {
     const opts = options || {};
+    const actionURL = String(action || window.location.href);
+    if (!isSameOriginNavigation(actionURL, windowLocationHref())) {
+      throw new Error("blocked cross-origin managed action: " + actionURL);
+    }
     const host = actionFormHost(opts);
     const form = document.createElement("form");
     const method = normalizeManagedFormMode(opts.method) || "post";
@@ -1241,17 +1246,17 @@
     if (!fields) {
       return entries;
     }
-    if (typeof fields.forEach === "function") {
-      fields.forEach(function(value, key) {
-        entries.push([String(key), value]);
-      });
-      return entries;
-    }
     if (Array.isArray(fields)) {
       for (const entry of fields) {
         if (!entry || entry.length < 1) continue;
         entries.push([String(entry[0]), entry.length > 1 ? entry[1] : ""]);
       }
+      return entries;
+    }
+    if (typeof fields.forEach === "function") {
+      fields.forEach(function(value, key) {
+        entries.push([String(key), value]);
+      });
       return entries;
     }
     for (const key of Object.keys(fields)) {
@@ -2285,7 +2290,7 @@
   }
 
   function serializeForm(form, submitter) {
-    const formData = new FormData(form);
+    const formData = submitter ? new FormData(form, submitter) : new FormData(form);
     const submitterName = submitter && (submitter.name || (typeof submitter.getAttribute === "function" ? submitter.getAttribute("name") : ""));
     const submitterValue = submitter && (submitter.value || (typeof submitter.getAttribute === "function" ? submitter.getAttribute("value") : "") || "");
     if (submitterName && !formData.has(submitterName)) {
@@ -2584,16 +2589,25 @@
 
   async function submitManagedActionForm(url, method, formData, form) {
     const csrfToken = formCSRFToken(formData);
-    const response = await gosxRuntimeRequest(url.href, {
-      method: method,
-      headers: {
-        Accept: "application/json",
-        "X-Requested-With": "XMLHttpRequest",
-        ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
-      },
-      body: formData,
-      redirect: "follow",
-    });
+    let response;
+    try {
+      response = await gosxRuntimeRequest(url.href, {
+        method: method,
+        headers: {
+          Accept: "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+          ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
+        },
+        body: formData,
+        redirect: "follow",
+      });
+    } catch (err) {
+      // A rejected request may already have committed server-side; mark it
+      // so callers surface an indeterminate result instead of resubmitting.
+      if (err && typeof err === "object") (err as { __gosxActionDispatched?: boolean }).__gosxActionDispatched = true;
+      else throw Object.assign(new Error(String(err)), { __gosxActionDispatched: true });
+      throw err;
+    }
     const conflict = window.__gosx && window.__gosx.editConflict;
     if (form && conflict && response.status === 409) return conflict(form, response, url.href, method);
     let result = null;
@@ -2695,7 +2709,13 @@
         source: url.href,
         telemetry: { url: url.href, method: method },
       });
-      nativeSubmitForm(form, submitter);
+      // Only failures known to precede dispatch (or idempotent GETs) may
+      // fall back to a native resubmission; a failed POST may already
+      // have committed, so a second submission could apply it twice.
+      const dispatched = method !== "GET" || !!(err && (err as { __gosxActionDispatched?: boolean }).__gosxActionDispatched);
+      if (!dispatched) {
+        nativeSubmitForm(form, submitter);
+      }
       return;
     } finally {
       try {
@@ -2812,6 +2832,16 @@
 
   async function fetchPage(url, signal, trackFetch) {
     const key = String(url);
+    // Evict every expired entry as new work arrives, not only the
+    // requested key, and bound the retained HTML.
+    for (const [cachedKey, entry] of pageCache) {
+      if (pageCacheEntryExpired(entry)) pageCache.delete(cachedKey);
+    }
+    while (pageCache.size >= PAGE_CACHE_MAX_ENTRIES && !pageCache.has(key)) {
+      const oldest = pageCache.keys().next().value;
+      if (oldest === undefined) break;
+      pageCache.delete(oldest);
+    }
     const cached = pageCache.get(key);
     if (cached) {
       if (pageCacheEntryExpired(cached)) {
@@ -4300,6 +4330,13 @@
     event.preventDefault();
     submitForm(form, event.submitter || null).catch(function(err) {
       console.error("[gosx] form submit failed:", err);
+      if (err && err.__gosxActionDispatched) {
+        reportNavigationFailure("form action", err, {
+          source: formSubmissionAction(form, event.submitter || null),
+          telemetry: { method: formSubmissionMethod(form, event.submitter || null) },
+        });
+        return;
+      }
       form.submit();
     });
   }

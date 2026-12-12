@@ -233,9 +233,22 @@ func (s *Sim) Pin(i int) { s.PinAt(i, s.X[i], s.Y[i]) }
 
 // PinAt moves point i to (x, y) with no velocity and fixes it there.
 func (s *Sim) PinAt(i int, x, y float64) {
+	s.removeAnchors(i)
 	s.invMass[i] = 0
 	s.X[i], s.PX[i] = x, x
 	s.Y[i], s.PY[i] = y, y
+}
+
+// removeAnchors drops every anchor binding for point i.
+func (s *Sim) removeAnchors(i int) {
+	k := 0
+	for _, a := range s.anchors {
+		if a.i != i {
+			s.anchors[k] = a
+			k++
+		}
+	}
+	s.anchors = s.anchors[:k]
 }
 
 // Unpin releases a pinned or attached point with the given mass (at or below
@@ -245,14 +258,7 @@ func (s *Sim) Unpin(i int, mass float64) {
 		mass = 1
 	}
 	s.invMass[i] = 1 / mass
-	k := 0
-	for _, a := range s.anchors {
-		if a.i != i {
-			s.anchors[k] = a
-			k++
-		}
-	}
-	s.anchors = s.anchors[:k]
+	s.removeAnchors(i)
 }
 
 // Attach glues point i to a moving anchor: every step it is placed at the

@@ -404,3 +404,38 @@ test("dev elioSwapScript hot-swaps computeGraphs/computeParticles/waterSystems a
   assert.equal(patchCmds[1].data.customUniforms.windSpeed, 22.5);
   assert.equal(patchCmds[1].data.customUniforms.gain, 1);
 });
+
+test("dev elio material-only uniform patch does not touch graphs or particles", () => {
+  const goSource = fs.readFileSync(path.join(__dirname, "../../dev/elio.go"), "utf8");
+  const script = goSource.match(/const elioSwapScript = `<script[^>]*>([\s\S]*?)<\/script>`/)[1];
+  type DispatchedCommand = { kind: number; data: { customUniforms: Record<string, number> } };
+  type Dispatched = { target: unknown; commands: DispatchedCommand[] };
+  const dispatched: Dispatched[] = [];
+  const mount = {
+    __gosxScene3DState: {
+      objects: new Map([["rock", { id: "rock", shaderLayout: { material: "paint" }, customUniforms: { gain: 1 } }]]),
+      points: [],
+      computeGraphs: [{ id: "wind", module: { name: "wind" }, params: { gain: 1 } }],
+      computeParticles: [{ id: "embers", computeBackend: "elio", renderUniforms: { gain: 1 } }],
+      waterSystems: [],
+      postEffects: [],
+    },
+  };
+  const window: {
+    __gosx: { scene3d: { dispatchCommands(target: unknown, commands: DispatchedCommand[]): Promise<void> } };
+    __gosxDevEvents: { addEventListener(): void };
+    __gosx_dev_elio_patch_uniforms?: (patch: { material: string; params: Record<string, number> }) => number;
+  } = {
+    __gosx: { scene3d: { dispatchCommands(target: unknown, commands: DispatchedCommand[]) { dispatched.push({ target, commands }); return Promise.resolve(); } } },
+    __gosxDevEvents: { addEventListener() {} },
+  };
+  const ctx = vm.createContext({ window, document: { querySelectorAll: () => [mount] }, console: { debug() {}, error() {} }, JSON, EventSource: function () {} });
+  vm.runInContext(script, ctx);
+  const patched = window.__gosx_dev_elio_patch_uniforms!({ material: "paint", params: { gain: 3 } });
+  assert.equal(patched, 1, "only the matching material object is patched");
+  assert.equal(dispatched.length, 1);
+  const commands = dispatched[0].commands;
+  assert.equal(commands.length, 1, "no kind:6 graph/particle command for a material-only patch");
+  assert.equal(commands[0].kind, 3);
+  assert.equal(commands[0].data.customUniforms.gain, 3);
+});

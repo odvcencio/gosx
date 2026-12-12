@@ -285,16 +285,23 @@ func extractAllTriangleMeshes(doc *gltfedit.Document, modelName string) []hlod.S
 	var out []hlod.SourceMesh
 	visitedMeshes := map[int]bool{}
 
-	appendMeshPrims := func(nodePrefix string, meshIdx int, worldMat mat4) {
+	appendMeshPrims := func(nodePrefix string, meshIdx int, worldMat mat4, node *gltfedit.Node) {
 		if meshIdx < 0 || meshIdx >= len(doc.Meshes) {
 			return
 		}
 		visitedMeshes[meshIdx] = true
 		mesh := doc.Meshes[meshIdx]
+		worlds := instanceWorldMatrices(doc, node, worldMat)
 		for primIdx, prim := range mesh.Primitives {
-			src, ok := extractPrimitiveSource(doc, prim, worldMat, fmt.Sprintf("%s#%sm%d.p%d", modelName, nodePrefix, meshIdx, primIdx))
-			if ok {
-				out = append(out, src)
+			for instIdx, world := range worlds {
+				id := fmt.Sprintf("%s#%sm%d.p%d", modelName, nodePrefix, meshIdx, primIdx)
+				if len(worlds) > 1 {
+					id += fmt.Sprintf(".i%d", instIdx)
+				}
+				src, ok := extractPrimitiveSource(doc, prim, world, id)
+				if ok {
+					out = append(out, src)
+				}
 			}
 		}
 	}
@@ -329,7 +336,7 @@ func extractAllTriangleMeshes(doc *gltfedit.Document, modelName string) []hlod.S
 			node := doc.Nodes[nodeIdx]
 			worldMat := parentMat.mul(localNodeMat4(node.Matrix, node.Translation, node.Rotation, node.Scale))
 			if node.Mesh != nil {
-				appendMeshPrims(fmt.Sprintf("n%d.", nodeIdx), *node.Mesh, worldMat)
+				appendMeshPrims(fmt.Sprintf("n%d.", nodeIdx), *node.Mesh, worldMat, &node)
 			}
 			for _, child := range node.Children {
 				walk(child, worldMat)
@@ -342,10 +349,68 @@ func extractAllTriangleMeshes(doc *gltfedit.Document, modelName string) []hlod.S
 
 	for meshIdx := range doc.Meshes {
 		if !visitedMeshes[meshIdx] {
-			appendMeshPrims("", meshIdx, identityMat4())
+			appendMeshPrims("", meshIdx, identityMat4(), nil)
 		}
 	}
 	return out
+}
+
+// instanceWorldMatrices expands EXT_mesh_gpu_instancing transforms composed
+// with the holder node's world transform, one matrix per instance.
+func instanceWorldMatrices(doc *gltfedit.Document, node *gltfedit.Node, world mat4) []mat4 {
+	if doc == nil || node == nil {
+		return []mat4{world}
+	}
+	attrs := gltfedit.InstanceAttributes(*node)
+	if len(attrs) == 0 {
+		return []mat4{world}
+	}
+	read := func(name string, components int) []float64 {
+		index, ok := attrs[name]
+		if !ok {
+			return nil
+		}
+		values, got, err := doc.ReadAccessor(index)
+		if err != nil || got != components {
+			return nil
+		}
+		return values
+	}
+	translations := read("TRANSLATION", 3)
+	rotations := read("ROTATION", 4)
+	scales := read("SCALE", 3)
+	count := 0
+	for si, set := range [][]float64{translations, rotations, scales} {
+		if len(set) > 0 {
+			n := len(set)
+			if si == 1 {
+				n /= 4
+			} else {
+				n /= 3
+			}
+			if n > count {
+				count = n
+			}
+		}
+	}
+	if count == 0 {
+		return []mat4{world}
+	}
+	worlds := make([]mat4, 0, count)
+	for i := 0; i < count; i++ {
+		var t, r, s []float64
+		if len(translations) >= (i+1)*3 {
+			t = translations[i*3 : (i+1)*3]
+		}
+		if len(rotations) >= (i+1)*4 {
+			r = rotations[i*4 : (i+1)*4]
+		}
+		if len(scales) >= (i+1)*3 {
+			s = scales[i*3 : (i+1)*3]
+		}
+		worlds = append(worlds, world.mul(localNodeMat4(nil, t, r, s)))
+	}
+	return worlds
 }
 
 func normalMatrixUpper3x3(m mat4) [9]float64 {

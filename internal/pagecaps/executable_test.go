@@ -55,3 +55,20 @@ func TestPageCapsBoundsNestedSrcdocParsing(t *testing.T) {
 		}
 	}
 }
+
+func TestPageCapsInertAttributeJavascriptTextIsStatic(t *testing.T) {
+	caps, err := FromHTML([]byte(`<p title="javascript:example">Help</p>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if caps.Runtime != "none" {
+		t.Fatalf("tooltip javascript: text classified runtime=%q, want none (static)", caps.Runtime)
+	}
+	caps, err = FromHTML([]byte(`<a href="javascript:run()">Run</a>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if caps.Runtime != "js" {
+		t.Fatalf("executable link runtime=%q, want js", caps.Runtime)
+	}
+}

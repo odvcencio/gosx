@@ -168,11 +168,13 @@ func EmitUnitESModule(u Unit) (ESModuleArtifact, error) {
 	b.WriteString("function _sub(k,f){let m=_G.s.get(k);if(!m){m=new Set();_G.s.set(k,m);}m.add(f);return()=>m.delete(f);}\n")
 	b.WriteString("function _pub(k){const m=_G.s.get(k);if(m)for(const f of m)f();}\n")
 	b.WriteString("function _prop(o,p){let c=o;for(const k of p){if(c==null)return undefined;c=c[k];}return c;}\n")
-	b.WriteString("function _idx(c,i){if(c==null)return undefined;if(Array.isArray(c)||typeof c==='string')return c[i|0];return c[i];}\n")
+	b.WriteString("function _bytes(s){const o=[];for(const c of String(s)){const p=c.codePointAt(0);if(p<128)o.push(p);else if(p<2048)o.push(192|(p>>6),128|(p&63));else if(p<65536)o.push(224|(p>>12),128|((p>>6)&63),128|(p&63));else o.push(240|(p>>18),128|((p>>12)&63),128|((p>>6)&63),128|(p&63));}return o;}\n")
+	b.WriteString("function _idx(c,i){if(c==null)return undefined;if(typeof c==='string'){const b=_bytes(c);const n=i|0;return n>=0&&n<b.length?b[n]:0;}if(Array.isArray(c))return c[i|0];return c[i];}\n")
 	b.WriteString("function _rng(a,b){const r=[];for(let i=a|0;i<(b|0);i++)r.push(i);return r;}\n")
-	b.WriteString("function _fmt(f,...a){let i=0;return String(f).replace(/%[sdvfv]/g,()=>i<a.length?String(a[i++]):'');}\n")
+	b.WriteString("function _truth(v){if(v==null)return false;if(typeof v==='boolean')return v;if(typeof v==='number')return v!==0;if(typeof v==='string')return v!==''&&v!=='0'&&v!=='false';if(Array.isArray(v))return v.length>0;if(typeof v==='object')return Object.keys(v).length>0;return true;}\n")
+	b.WriteString("function _str(v){if(v==null)return '';if(Array.isArray(v))return '['+v.map(_str).join(', ')+']';if(typeof v==='object')return '{'+Object.keys(v).sort().map(k=>k+':'+_str(v[k])).join(', ')+'}';return String(v);}\n")
 	b.WriteString("function _url(v){const raw=String(v);const n=raw.replace(/[\\u0000-\\u001f\\u007f]/g,'').trim();const c=n.indexOf(':');if(c>=0&&!/[/?#]/.test(n.slice(0,c))){const p=n.slice(0,c).toLowerCase();if(p!=='http'&&p!=='https'&&p!=='mailto'&&p!=='tel')return'#';}return raw;}\n")
-	b.WriteString("function _ev(e,k){if(!e)return '';const t=e.target;switch(k){case 'value':return t&&'value'in t?String(t.value):'';case 'checked':return !!(t&&t.checked);case 'key':return e.key||'';default:return t&&k in t?t[k]:'';}}\n")
+	b.WriteString("function _ev(e,k,ct){if(!e)return '';const t=e.target;switch(k){case 'value':return t&&'value'in t?String(t.value):'';case 'checked':return !!(t&&t.checked);case 'key':return e.key||'';case 'targetID':return t&&t.id?String(t.id):'';case 'currentTargetID':{const c=ct||e.currentTarget;return c&&c.id?String(c.id):'';}default:if(k in e)return e[k]==null?'':e[k];return t&&k in t?t[k]:'';}}\n")
 
 	b.WriteString("export function mount(root,props={},opts={}){\n")
 	b.WriteString("let P=props||{};\n")
@@ -204,7 +206,7 @@ func EmitUnitESModule(u Unit) (ESModuleArtifact, error) {
 	}
 
 	// Declare expression evaluator helper E(id, ev, scope)
-	b.WriteString("function E(id,ev,sc){\n")
+	b.WriteString("function E(id,ev,sc,ct){\n")
 	b.WriteString("switch(id){\n")
 	for i, expr := range p.Exprs {
 		jsExpr := emitESMExpr(p, expr)
@@ -213,9 +215,9 @@ func EmitUnitESModule(u Unit) (ESModuleArtifact, error) {
 	b.WriteString("default:return '';\n}\n}\n")
 
 	// Emit computeds
-	b.WriteString("function C(k,ev,sc){\nswitch(k){\n")
+	b.WriteString("function C(k,ev,sc,ct){\nswitch(k){\n")
 	for _, comp := range p.Computeds {
-		fmt.Fprintf(&b, "case %s:return E(%d,ev,sc);\n", jsJSON(comp.Name), comp.Expr)
+		fmt.Fprintf(&b, "case %s:return E(%d,ev,sc,ct);\n", jsJSON(comp.Name), comp.Expr)
 	}
 	b.WriteString("default:return get(k);\n}\n}\n")
 
@@ -231,9 +233,9 @@ func EmitUnitESModule(u Unit) (ESModuleArtifact, error) {
 	// Emit handlers
 	b.WriteString("const H={\n")
 	for _, h := range p.Handlers {
-		fmt.Fprintf(&b, "%s:(ev,sc)=>{", jsJSON(h.Name))
+		fmt.Fprintf(&b, "%s:(ev,sc,ct)=>{", jsJSON(h.Name))
 		for _, exprID := range h.Body {
-			fmt.Fprintf(&b, "E(%d,ev,sc);", exprID)
+			fmt.Fprintf(&b, "E(%d,ev,sc,ct);", exprID)
 		}
 		b.WriteString("},\n")
 	}
@@ -250,7 +252,7 @@ func EmitUnitESModule(u Unit) (ESModuleArtifact, error) {
 	}
 	b.WriteString("default:return doc.createTextNode('');\n}\n}\n")
 
-	fmt.Fprintf(&b, "function render(){const f=S(%d,null);while(root.firstChild)root.removeChild(root.firstChild);root.appendChild(f);if(opts.onRender)opts.onRender(root);}\n", p.Root)
+	fmt.Fprintf(&b, "function render(){const _doc=root.ownerDocument||document;const _ae=_doc.activeElement;let _ap=null,_as=null,_at=null;if(_ae&&root.contains&&root.contains(_ae)){_ap=[];let _n=_ae;while(_n&&_n!==root){_ap.unshift(Array.prototype.indexOf.call(_n.parentNode.childNodes,_n));_n=_n.parentNode;}if(_n!==root)_ap=null;else{_at=_ae.tagName;try{_as=[_ae.selectionStart,_ae.selectionEnd];}catch(err){}}}const f=S(%d,null);while(root.firstChild)root.removeChild(root.firstChild);root.appendChild(f);if(_ap){let _t=root;for(const _i of _ap){_t=_t&&_t.childNodes?_t.childNodes[_i]:null;if(!_t)break;}if(_t&&_t.tagName===_at){try{_t.focus({preventScroll:true});}catch(err){try{_t.focus();}catch(err2){}}if(_as&&typeof _t.setSelectionRange==='function'){try{_t.setSelectionRange(_as[0],_as[1]);}catch(err){}}}}if(opts.onRender)opts.onRender(root);}\n", p.Root)
 	b.WriteString("render();\n")
 	b.WriteString("return{render,update(np){P=np||{};render();},signal(k){return C(k,null,null);},unmount(){_dead=true;for(const u of unsubs)u();}};\n")
 	b.WriteString("}\n")
@@ -288,7 +290,7 @@ func emitESMNodeCase(b *strings.Builder, p *program.Program, n program.Node) {
 		}
 		b.WriteString("return f;\n")
 	case program.NodeConditional:
-		b.WriteString("if(E(" + strconv.Itoa(int(n.Expr)) + ",null,sc)){\n")
+		b.WriteString("if(_truth(E(" + strconv.Itoa(int(n.Expr)) + ",null,sc))){\n")
 		if len(n.Children) == 1 {
 			fmt.Fprintf(b, "return S(%d,sc);\n", n.Children[0])
 		} else {
@@ -327,12 +329,12 @@ func emitESMNodeCase(b *strings.Builder, p *program.Program, n program.Node) {
 			b.WriteString("return doc.createComment('each');\n")
 		}
 		b.WriteString("}\n")
-		b.WriteString("const entries=Array.isArray(col)?col.map((v,i)=>[i,v]):Object.entries(col);\n")
-		b.WriteString("for(const [k,v] of entries){\n")
-		b.WriteString("const ls=Object.assign({},sc||{},{_item:v,_key:k,_index:k")
+		b.WriteString("const entries=Array.isArray(col)?col.map((v,i)=>[i,i,v]):Object.keys(col).sort((x,y)=>{const bx=_bytes(x),by=_bytes(y);for(let q=0;q<Math.min(bx.length,by.length);q++){if(bx[q]!==by[q])return bx[q]-by[q];}return bx.length-by.length;}).map((k,i)=>[k,i,col[k]]);\n")
+		b.WriteString("for(const [k,ord,v] of entries){\n")
+		b.WriteString("const ls=Object.assign({},sc||{},{_item:v,_key:k,_index:ord")
 		fmt.Fprintf(b, ",%s:v,%s:k", jsJSON(itemName), jsJSON(itemName+"Key"))
 		if indexName != "" {
-			fmt.Fprintf(b, ",%s:k", jsJSON(indexName))
+			fmt.Fprintf(b, ",%s:ord", jsJSON(indexName))
 		}
 		b.WriteString("});\n")
 		for _, child := range n.Children {
@@ -342,14 +344,25 @@ func emitESMNodeCase(b *strings.Builder, p *program.Program, n program.Node) {
 	case program.NodeElement:
 		fmt.Fprintf(b, "const el=doc.createElement(%s);\n", jsJSON(n.Tag))
 		hasTypeAttr := false
+		hasSelVal := false
+		if strings.EqualFold(n.Tag, "select") {
+			for _, a := range n.Attrs {
+				if a.Kind == program.AttrExpr && strings.EqualFold(a.Name, "value") {
+					hasSelVal = true
+				}
+			}
+		}
+		if hasSelVal {
+			b.WriteString("let _selVal='';\n")
+		}
 		for _, a := range n.Attrs {
 			if a.Kind == program.AttrEvent {
 				evType := bindingEventType(a.Name)
 				handlerLit := jsJSON(a.Event)
 				if strings.EqualFold(n.Tag, "form") && evType == "submit" {
-					fmt.Fprintf(b, "el.addEventListener('submit',ev=>{if(ev&&ev.preventDefault)ev.preventDefault();H[%s](ev,sc);});\n", handlerLit)
+					fmt.Fprintf(b, "el.addEventListener('submit',ev=>{if(ev&&ev.preventDefault)ev.preventDefault();H[%s](ev,sc,el);});\n", handlerLit)
 				} else {
-					fmt.Fprintf(b, "el.addEventListener(%s,ev=>H[%s](ev,sc));\n", jsJSON(evType), handlerLit)
+					fmt.Fprintf(b, "el.addEventListener(%s,ev=>H[%s](ev,sc,el));\n", jsJSON(evType), handlerLit)
 				}
 				continue
 			}
@@ -366,7 +379,11 @@ func emitESMNodeCase(b *strings.Builder, p *program.Program, n program.Node) {
 			case program.AttrExpr:
 				fmt.Fprintf(b, "{const av=E(%d,null,sc);", a.Expr)
 				if a.Name == "value" && (n.Tag == "input" || n.Tag == "textarea" || n.Tag == "select") {
-					b.WriteString("const sv=av==null?'':String(av);el.value=sv;el.setAttribute('value',sv);")
+					if n.Tag == "select" {
+						b.WriteString("const sv=av==null?'':String(av);_selVal=sv;el.setAttribute('value',sv);")
+					} else {
+						b.WriteString("const sv=av==null?'':String(av);el.value=sv;el.setAttribute('value',sv);")
+					}
 				} else if isBooleanHTMLAttr(a.Name) {
 					fmt.Fprintf(b, "if(av)el.setAttribute(%s,'');else el.removeAttribute(%s);", attrName, attrName)
 				} else if htmlattr.IsURLAttr(a.Name) {
@@ -383,6 +400,9 @@ func emitESMNodeCase(b *strings.Builder, p *program.Program, n program.Node) {
 		for _, child := range n.Children {
 			fmt.Fprintf(b, "el.appendChild(S(%d,sc));\n", child)
 		}
+		if hasSelVal {
+			b.WriteString("el.value=_selVal;\n")
+		}
 		b.WriteString("return el;\n")
 	}
 }
@@ -393,14 +413,14 @@ func isBooleanHTMLAttr(name string) bool {
 
 func emitESMExpr(p *program.Program, e program.Expr) string {
 	op := func(i int) string {
-		return fmt.Sprintf("E(%d,ev,sc)", e.Operands[i])
+		return fmt.Sprintf("E(%d,ev,sc,ct)", e.Operands[i])
 	}
 	switch e.Op {
 	case program.OpLitString:
 		return jsJSON(e.Value)
 	case program.OpLitInt:
-		if _, err := strconv.ParseInt(e.Value, 10, 64); err == nil {
-			return e.Value
+		if n, err := strconv.ParseInt(e.Value, 0, 64); err == nil {
+			return strconv.FormatInt(n, 10)
 		}
 		return "0"
 	case program.OpLitFloat:
@@ -426,14 +446,14 @@ func emitESMExpr(p *program.Program, e program.Expr) string {
 	case program.OpSignalGet:
 		for _, comp := range p.Computeds {
 			if comp.Name == e.Value {
-				return fmt.Sprintf("C(%s,ev,sc)", jsJSON(e.Value))
+				return fmt.Sprintf("C(%s,ev,sc,ct)", jsJSON(e.Value))
 			}
 		}
 		return fmt.Sprintf("get(%s)", jsJSON(e.Value))
 	case program.OpSignalSet:
 		return fmt.Sprintf("set(%s,%s)", jsJSON(e.Value), op(0))
 	case program.OpEventGet:
-		return fmt.Sprintf("_ev(ev,%s)", jsJSON(e.Value))
+		return fmt.Sprintf("_ev(ev,%s,ct)", jsJSON(e.Value))
 	case program.OpAdd:
 		if e.Type == program.TypeString {
 			return fmt.Sprintf("(String(%s)+String(%s))", op(0), op(1))
@@ -447,7 +467,7 @@ func emitESMExpr(p *program.Program, e program.Expr) string {
 		if e.Type == program.TypeFloat {
 			return fmt.Sprintf("((()=>{const a=%s,b=%s;return b===0?0:a/b;})())", op(0), op(1))
 		}
-		return fmt.Sprintf("((()=>{const a=%s,b=%s;return b===0?0:((a/b)|0);})())", op(0), op(1))
+		return fmt.Sprintf("((()=>{const a=%s,b=%s;return b===0?0:Math.trunc(a/b);})())", op(0), op(1))
 	case program.OpMod:
 		return fmt.Sprintf("((()=>{const a=%s,b=%s;return b===0?0:(a%%b);})())", op(0), op(1))
 	case program.OpNeg:
@@ -465,26 +485,23 @@ func emitESMExpr(p *program.Program, e program.Expr) string {
 	case program.OpGte:
 		return fmt.Sprintf("(%s>=%s)", op(0), op(1))
 	case program.OpAnd:
-		return fmt.Sprintf("(Boolean(%s&&%s))", op(0), op(1))
+		return fmt.Sprintf("(_truth(%s)?_truth(%s):false)", op(0), op(1))
 	case program.OpOr:
-		return fmt.Sprintf("(Boolean(%s||%s))", op(0), op(1))
+		return fmt.Sprintf("(_truth(%s)?true:_truth(%s))", op(0), op(1))
 	case program.OpNot:
-		return fmt.Sprintf("(!%s)", op(0))
+		return fmt.Sprintf("(!_truth(%s))", op(0))
 	case program.OpConcat:
 		return fmt.Sprintf("(String(%s)+String(%s))", op(0), op(1))
 	case program.OpFormat:
-		args := make([]string, 0, len(e.Operands))
+		parts := []string{jsJSON(e.Value)}
 		for i := range e.Operands {
-			args = append(args, op(i))
+			parts = append(parts, "_str("+op(i)+")")
 		}
-		if len(args) == 0 {
-			return fmt.Sprintf("_fmt(%s)", jsJSON(e.Value))
-		}
-		return fmt.Sprintf("_fmt(%s,%s)", jsJSON(e.Value), strings.Join(args, ","))
+		return "(" + strings.Join(parts, "+") + ")"
 	case program.OpCond:
-		return fmt.Sprintf("(%s?%s:%s)", op(0), op(1), op(2))
+		return fmt.Sprintf("(_truth(%s)?%s:%s)", op(0), op(1), op(2))
 	case program.OpLen:
-		return fmt.Sprintf("((()=>{const c=%s;return c==null?0:Array.isArray(c)||typeof c==='string'?c.length:Object.keys(c).length;})())", op(0))
+		return fmt.Sprintf("((()=>{const c=%s;return c==null?0:typeof c==='string'?_bytes(c).length:Array.isArray(c)?c.length:Object.keys(c).length;})())", op(0))
 	case program.OpIndex:
 		if len(e.Operands) == 2 {
 			return fmt.Sprintf("_idx(%s,%s)", op(0), op(1))
@@ -501,7 +518,7 @@ func emitESMExpr(p *program.Program, e program.Expr) string {
 	case program.OpToString:
 		return fmt.Sprintf("String(%s)", op(0))
 	case program.OpToInt:
-		return fmt.Sprintf("((%s)|0)", op(0))
+		return fmt.Sprintf("(Math.trunc(Number(%s))||0)", op(0))
 	case program.OpToFloat:
 		return fmt.Sprintf("Number(%s)", op(0))
 	case program.OpToUpper:

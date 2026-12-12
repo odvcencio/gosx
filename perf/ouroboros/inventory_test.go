@@ -559,7 +559,10 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		// Lazy Scene3D ribbon chunk API (client/runtime/scene3d/ribbon.ts).
 		"__gosx_scene3d_ribbon_api",
 		// Lazy Scene3D deformable solver and model-loading API.
-		"__gosx_scene3d_deformable_api"))
+		"__gosx_scene3d_deformable_api",
+		// Host-set trusted preview-relay pairs read by the WASM runtime
+		// (client/wasm/cross_frame.go); absent entries authorize nothing.
+		"__gosx_preview_trusted_relays"))
 	if !equalStrings(audit.Reconciliation.MissingFromAnchor, wantReceiptOnly) {
 		t.Fatalf("receipt-only names = %+v, want %+v", audit.Reconciliation.MissingFromAnchor, wantReceiptOnly)
 	}

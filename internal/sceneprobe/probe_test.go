@@ -40,6 +40,15 @@ func TestMalformedOptionalFieldKeepsIndependentReaders(t *testing.T) {
 	if !p.Timelines || p.ControlZoom || p.Poster != "/scene.png" || p.ComputeChunk || p.DecompressChunk || p.Scene.Models[0].Src != "/model.glb" || p.Scene.Models[0].Textures()[0] != "/texture.ktx2" {
 		t.Fatalf("fallback changed decisions: %+v", p)
 	}
+	// An unrelated malformed field must not drop independent feature
+	// requirements the legacy fallback readers do not cover.
+	p = Decode(json.RawMessage(`{"controlZoom":"bad","textAtlases":[{}]}`))
+	if p.Err == nil {
+		t.Fatal("expected zoom decode error")
+	}
+	if !p.NeedsTextAtlases() {
+		t.Fatal("malformed controlZoom dropped TextAtlases requirement")
+	}
 }
 
 func TestProbePreservesLegacyNormalization(t *testing.T) {

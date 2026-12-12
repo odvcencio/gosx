@@ -7,6 +7,31 @@ import (
 	"time"
 )
 
+func TestProgressCallbackMayCallGateMethods(t *testing.T) {
+	var g *Gate
+	g = New(Config{}, Task{
+		Name: "load",
+		Progress: func() (float64, float64) {
+			_ = g.Phase()
+			_ = g.Snapshot()
+			return 1, 1
+		},
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		g.Update(time.Second)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Update deadlocked inside progress callback")
+	}
+	if !g.Ready() {
+		t.Fatalf("gate phase = %v, want ready", g.Phase())
+	}
+}
+
 type memMarker struct {
 	mu      sync.Mutex
 	m       map[string]string

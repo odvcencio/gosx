@@ -214,10 +214,8 @@ func Validate(r *Recipe) error {
 	}
 
 	// Validate outputs.
-	if r.Outputs.HeightNode == "" || byID[r.Outputs.HeightNode] < 0 {
-		if _, ok := byID[r.Outputs.HeightNode]; !ok {
-			return fmt.Errorf("synth: outputs.heightNode %q does not exist", r.Outputs.HeightNode)
-		}
+	if _, ok := byID[r.Outputs.HeightNode]; !ok {
+		return fmt.Errorf("synth: outputs.heightNode %q does not exist", r.Outputs.HeightNode)
 	}
 	if _, ok := byID[r.Outputs.AlbedoNode]; !ok {
 		return fmt.Errorf("synth: outputs.albedoNode %q does not exist", r.Outputs.AlbedoNode)
@@ -948,33 +946,59 @@ func EvaluateSample(c *CompiledRecipe, u, v float32) SampleOutput {
 	hU := evalGraph(u, v+eps)[c.HeightSlot][0]
 	hD := evalGraph(u, v-eps)[c.HeightSlot][0]
 
-	str := c.Recipe.Outputs.NormalStrength
-	if str <= 0 {
-		str = 2.0
+	slotValue := func(slot int) ([4]float32, bool) {
+		if slot < 0 || slot >= len(regs) {
+			return [4]float32{}, false
+		}
+		return regs[slot], true
 	}
-	nx := (hL - hR) * str
-	ny := (hD - hU) * str
-	nz := float32(1.0)
-	invLen := 1.0 / float32(math.Sqrt(float64(nx*nx+ny*ny+nz*nz)))
-	normal := [3]float32{nx * invLen, ny * invLen, nz * invLen}
+	var normal [3]float32
+	if sv, ok := slotValue(c.NormalSlot); c.Recipe.Outputs.NormalNode != "" && ok {
+		length := float32(math.Sqrt(float64(sv[0]*sv[0] + sv[1]*sv[1] + sv[2]*sv[2])))
+		if length > 1e-6 {
+			normal = [3]float32{sv[0] / length, sv[1] / length, sv[2] / length}
+		} else {
+			normal = [3]float32{0, 0, 1}
+		}
+	} else {
+		str := c.Recipe.Outputs.NormalStrength
+		if str <= 0 {
+			str = 2.0
+		}
+		nx := (hL - hR) * str
+		ny := (hD - hU) * str
+		nz := float32(1.0)
+		invLen := 1.0 / float32(math.Sqrt(float64(nx*nx+ny*ny+nz*nz)))
+		normal = [3]float32{nx * invLen, ny * invLen, nz * invLen}
+	}
 
-	slope := clamp01(1.0 - normal[2])
-	rLo := c.Recipe.Outputs.RoughnessRange[0]
-	rHi := c.Recipe.Outputs.RoughnessRange[1]
-	if rHi <= rLo {
-		rLo, rHi = 0.35, 0.85
+	var rough float32
+	if sv, ok := slotValue(c.RoughnessSlot); c.Recipe.Outputs.RoughnessNode != "" && ok {
+		rough = clamp01(sv[0])
+	} else {
+		slope := clamp01(1.0 - normal[2])
+		rLo := c.Recipe.Outputs.RoughnessRange[0]
+		rHi := c.Recipe.Outputs.RoughnessRange[1]
+		if rHi <= rLo {
+			rLo, rHi = 0.35, 0.85
+		}
+		rough = clamp01(rLo + (1.0-hC)*(rHi-rLo)*0.75 + slope*0.25)
 	}
-	rough := clamp01(rLo + (1.0-hC)*(rHi-rLo)*0.75 + slope*0.25)
 
-	aoRad := c.Recipe.Outputs.AORadius
-	if aoRad <= 0 {
-		aoRad = eps * 4
+	var occ float32
+	if sv, ok := slotValue(c.AOSlot); c.Recipe.Outputs.AONode != "" && ok {
+		occ = clamp01(sv[0])
+	} else {
+		aoRad := c.Recipe.Outputs.AORadius
+		if aoRad <= 0 {
+			aoRad = eps * 4
+		}
+		hAvg := 0.25 * (evalGraph(u+aoRad, v)[c.HeightSlot][0] +
+			evalGraph(u-aoRad, v)[c.HeightSlot][0] +
+			evalGraph(u, v+aoRad)[c.HeightSlot][0] +
+			evalGraph(u, v-aoRad)[c.HeightSlot][0])
+		occ = clamp01(1.0 - float32(math.Max(0, float64(hAvg-hC)))*c.Recipe.Outputs.AOStrength*4.0)
 	}
-	hAvg := 0.25 * (evalGraph(u+aoRad, v)[c.HeightSlot][0] +
-		evalGraph(u-aoRad, v)[c.HeightSlot][0] +
-		evalGraph(u, v+aoRad)[c.HeightSlot][0] +
-		evalGraph(u, v-aoRad)[c.HeightSlot][0])
-	occ := clamp01(1.0 - float32(math.Max(0, float64(hAvg-hC)))*c.Recipe.Outputs.AOStrength*4.0)
 
 	metal := clamp01(c.Recipe.Outputs.MetalnessValue)
 	if c.MetalnessSlot >= 0 {

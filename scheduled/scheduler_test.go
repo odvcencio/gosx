@@ -502,3 +502,122 @@ func TestScheduler_StartIdempotent(t *testing.T) {
 		t.Errorf("Start not idempotent: got %d runs (expected single-loop cadence)", got)
 	}
 }
+
+var errStoreSave = errors.New("disk full")
+
+// flakyStore fails saves while fail is set, then delegates to a memory store.
+type flakyStore struct {
+	mu   sync.Mutex
+	fail bool
+	mem  Store
+}
+
+func (f *flakyStore) Save(st TaskStatus) error {
+	f.mu.Lock()
+	fail := f.fail
+	f.mu.Unlock()
+	if fail {
+		return errStoreSave
+	}
+	return f.mem.Save(st)
+}
+func (f *flakyStore) Load(name string) (TaskStatus, bool) { return f.mem.Load(name) }
+func (f *flakyStore) List() []TaskStatus                  { return f.mem.List() }
+func (f *flakyStore) setFail(v bool) {
+	f.mu.Lock()
+	f.fail = v
+	f.mu.Unlock()
+}
+
+type captureHandler struct {
+	mu      sync.Mutex
+	records []string
+}
+
+func (h *captureHandler) Enabled(_ context.Context, _ slog.Level) bool { return true }
+func (h *captureHandler) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	h.records = append(h.records, r.Message)
+	h.mu.Unlock()
+	return nil
+}
+func (h *captureHandler) WithAttrs(_ []slog.Attr) slog.Handler { return h }
+func (h *captureHandler) WithGroup(_ string) slog.Handler      { return h }
+func (h *captureHandler) has(msg string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, m := range h.records {
+		if m == msg {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRegisterSurfacesStoreFailureAndCanRetry(t *testing.T) {
+	store := &flakyStore{fail: true, mem: newMemStore()}
+	s := New(Options{Store: store, Logger: discardLogger()})
+	task := Task{Name: "persisted", Schedule: Interval(time.Hour), Fn: func(context.Context, TickHandle) error { return nil }}
+	if err := s.Register(task); !errors.Is(err, errStoreSave) {
+		t.Fatalf("Register err = %v, want wrapped disk-full error", err)
+	}
+	if _, ok := statusFor(s, "persisted"); ok {
+		t.Fatal("task remained registered after failed status seed")
+	}
+	store.setFail(false)
+	if err := s.Register(task); err != nil {
+		t.Fatalf("retry Register: %v", err)
+	}
+	if _, ok := statusFor(s, "persisted"); !ok {
+		t.Fatal("task missing after successful retry")
+	}
+}
+
+func TestStatusSaveFailureIsLogged(t *testing.T) {
+	store := &flakyStore{mem: newMemStore()}
+	handler := &captureHandler{}
+	s := New(Options{Store: store, Logger: slog.New(handler)})
+	task := Task{Name: "logged", Schedule: Interval(time.Hour), Fn: func(context.Context, TickHandle) error { return nil }}
+	if err := s.Register(task); err != nil {
+		t.Fatal(err)
+	}
+	store.setFail(true)
+	s.updateStatus(task, func(st *TaskStatus) { st.LastSuccessAt = time.Now() })
+	if !handler.has("task_status_save_failed") {
+		t.Fatal("status save failure was not logged")
+	}
+}
+
+func TestConcurrentStatusUpdatesDoNotOverwriteEachOther(t *testing.T) {
+	successAt := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	dueAt := successAt.Add(time.Hour)
+	for iter := 0; iter < 200; iter++ {
+		s := New(Options{Logger: discardLogger()})
+		task := Task{Name: "racey", Schedule: Interval(time.Hour), Fn: func(context.Context, TickHandle) error { return nil }}
+		if err := s.Register(task); err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			s.updateStatus(task, func(st *TaskStatus) { st.LastSuccessAt = successAt })
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			s.storeNextDue(task.Name, dueAt)
+		}()
+		close(start)
+		wg.Wait()
+		st, ok := s.opts.Store.Load(task.Name)
+		if !ok {
+			t.Fatal("status row missing")
+		}
+		if !st.LastSuccessAt.Equal(successAt) || !st.NextDueAt.Equal(dueAt) {
+			t.Fatalf("iter %d: concurrent updates overwrote each other: %+v", iter, st)
+		}
+	}
+}

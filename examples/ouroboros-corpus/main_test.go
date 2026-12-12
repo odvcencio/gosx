@@ -1366,3 +1366,22 @@ func firstBytes(body string, n int) string {
 	}
 	return b.String()
 }
+
+func TestServeFixtureVideoHonorsRange(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/media/ouroboros-placeholder.mp4", nil)
+	req.Header.Set("Range", "bytes=0-3")
+	rec := httptest.NewRecorder()
+	serveFixtureVideo(rec, req)
+	if rec.Code != http.StatusPartialContent {
+		t.Fatalf("status = %d, want 206", rec.Code)
+	}
+	want := fixtureMP4()[:4]
+	if !bytes.Equal(rec.Body.Bytes(), want) {
+		t.Fatalf("body = %v, want %v", rec.Body.Bytes(), want)
+	}
+	cr := rec.Header().Get("Content-Range")
+	prefix := fmt.Sprintf("bytes 0-3/%d", len(fixtureMP4()))
+	if cr != prefix {
+		t.Fatalf("Content-Range = %q, want %q", cr, prefix)
+	}
+}

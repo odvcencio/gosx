@@ -3,6 +3,7 @@ package replay
 import (
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"m31labs.dev/gosx/sim/simcore"
@@ -54,8 +55,15 @@ func NewPlayer(sim simcore.Simulation, rec *Recording) (*Player, error) {
 	p := &Player{sim: sim, rec: rec, speed: 1, paused: true, inputs: map[string]simcore.Input{}}
 	p.check, _ = sim.(simcore.CheckedRestorer)
 	p.step = time.Second / 60
-	if hz := rec.TickRate(); hz > 0 {
-		p.step = time.Duration(float64(time.Second) / hz)
+	if hz := rec.TickRate(); hz != 0 {
+		d := float64(time.Second) / hz
+		if hz < 0 || math.IsNaN(hz) || math.IsInf(hz, 0) || d < 1 || d > float64(math.MaxInt64) {
+			return nil, fmt.Errorf("replay: tick rate %v does not give a positive tick duration", hz)
+		}
+		p.step = time.Duration(d)
+		if p.step <= 0 {
+			return nil, fmt.Errorf("replay: tick rate %v does not give a positive tick duration", hz)
+		}
 	}
 	if err := p.Seek(rec.Start()); err != nil {
 		return nil, err

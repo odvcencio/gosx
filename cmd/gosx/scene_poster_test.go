@@ -265,3 +265,33 @@ func TestScenePosterUsageIsReachable(t *testing.T) {
 		t.Fatalf("scene usage does not list the poster subcommand:\n%s", root.String())
 	}
 }
+
+func TestRunScenePosterRejectsCollidingOutDirDestinations(t *testing.T) {
+	dir := t.TempDir()
+	day := filepath.Join(dir, "day", "scene.json")
+	night := filepath.Join(dir, "night", "scene.json")
+	mustWriteFile(t, day, posterableScene)
+	mustWriteFile(t, night, posterableScene)
+	outDir := filepath.Join(dir, "posters")
+	var stdout bytes.Buffer
+	err := runScenePosterCommand([]string{"--out-dir", outDir, "--width", "64", "--height", "64", day, night}, &stdout)
+	if err == nil {
+		t.Fatalf("colliding poster destinations accepted:\n%s", stdout.String())
+	}
+	for _, want := range []string{day, night, "scene.poster.png"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("collision error %q does not name %q", err, want)
+		}
+	}
+	if _, statErr := os.Stat(filepath.Join(outDir, "scene.poster.png")); !os.IsNotExist(statErr) {
+		t.Fatalf("a poster was written before the collision check: %v", statErr)
+	}
+}
+
+func TestFindScenePosterCollisionIgnoresCaseOnlyDifferences(t *testing.T) {
+	files := []string{filepath.Join("a", "Intro.scene.json"), filepath.Join("b", "intro.scene.json")}
+	outDir := filepath.Join(t.TempDir(), "posters")
+	if got := findScenePosterCollision(files, outDir); got == "" {
+		t.Fatal("destinations differing only by case were not reported as a collision")
+	}
+}

@@ -909,9 +909,13 @@
    * op.text — optional text content for the replacement.
    */
   function applyReplaceElement(target, op) {
-    var newEl = createElementIn(target.parentNode, op.tag);
+    // An empty tag replaces the target with a text node (element-to-text
+    // transition); creating an element would keep the old tag's semantics.
+    var newEl = op.tag
+      ? createElementIn(target.parentNode, op.tag)
+      : document.createTextNode(op.text == null ? "" : String(op.text));
 
-    if (op.text) {
+    if (op.tag && op.text) {
       newEl.textContent = op.text;
     }
 

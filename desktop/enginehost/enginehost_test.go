@@ -644,3 +644,57 @@ func TestReplacementRejectsStaleSessionTraffic(t *testing.T) {
 	p.post("e1", map[string]any{"t": "visibility", "hidden": true})
 	waitFor(t, "replacement remains alive", func() bool { return current.ViewSink().Hidden() })
 }
+
+func TestViewRetiresAcknowledgementsAfterTimeout(t *testing.T) {
+	p := newFakePage(t)
+	h := newHost(t, p)
+	views := make(chan *host.View, 1)
+	_ = h.Register("Sim", func(in *Instance) (host.Handle, error) {
+		v := host.NewView(in, host.ViewOptions{MinInterval: time.Millisecond, AckTimeout: 100 * time.Millisecond})
+		views <- v
+		return v, nil
+	})
+	p.attach("e1", "Sim", false)
+	mountEngine(t, p, "e1")
+	v := <-views
+
+	ackCount := func() int {
+		h.mu.Lock()
+		sess := h.sessions["e1"]
+		h.mu.Unlock()
+		if sess == nil {
+			return -1
+		}
+		sess.mu.Lock()
+		defer sess.mu.Unlock()
+		return len(sess.acks)
+	}
+
+	_ = v.Set(map[string]any{"$n": 1})
+	p.waitMsg("e1", "signals", 1)
+	// Let the ack timeout free the view, then publish again. The first
+	// (unacknowledged) callback must be retired, not retained.
+	time.Sleep(160 * time.Millisecond)
+	_ = v.Set(map[string]any{"$n": 2})
+	p.waitMsg("e1", "signals", 2)
+	if got := ackCount(); got != 1 {
+		t.Fatalf("retained ack callbacks = %d, want 1 (superseded callback retired)", got)
+	}
+	// A late ack for the retired batch must not complete the current
+	// one: with the current batch still awaiting its ack (inside its
+	// timeout window), no third batch may go out.
+	p.post("e1", map[string]any{"t": "ack", "seq": 1, "ok": true})
+	_ = v.Set(map[string]any{"$n": 3})
+	time.Sleep(30 * time.Millisecond)
+	if got := p.count("e1", "signals"); got != 2 {
+		t.Fatalf("a batch went out before the current acknowledgement: signals = %d, want 2", got)
+	}
+	p.post("e1", map[string]any{"t": "ack", "seq": 2, "ok": true})
+	third := p.waitMsg("e1", "signals", 3)[2]
+	if third.str("text") != `{"$n":3}` {
+		t.Fatalf("batch after current ack = %v, want $n=3", third)
+	}
+	if got := ackCount(); got != 1 {
+		t.Fatalf("ack callbacks after retirement = %d, want 1 (only the current batch)", got)
+	}
+}

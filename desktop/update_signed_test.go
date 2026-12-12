@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type updateRoundTripFunc func(*http.Request) (*http.Response, error)
@@ -341,5 +342,43 @@ func TestSignedUpdateManifestDigestAlgorithms(t *testing.T) {
 		if err := validateSignedUpdateManifest(manifest, options); (err == nil) != tc.valid {
 			t.Errorf("digest %q: %v", tc.digest, err)
 		}
+	}
+}
+
+func TestCheckSignedUpdateVerifierCanNestASecondCheck(t *testing.T) {
+	_, publicKey, manifestBytes, signature := signedUpdateFixture(t, "2.0.0", "wb.test", "stable")
+	transport := signedUpdateTransport(manifestBytes, signature)
+
+	inner := signedUpdateOptions(t, publicKey, transport)
+	outer := signedUpdateOptions(t, nil, transport)
+	// The outer verifier runs a complete second check (separate state
+	// file) while the outer check is mid-verification. If the outer
+	// check held the state mutex across verification this deadlocks.
+	outer.SignatureVerifier = func(message, got []byte) error {
+		result, err := CheckSignedUpdate(context.Background(), inner)
+		if err != nil {
+			return err
+		}
+		if result.Status != SignedUpdateAvailable {
+			return fmt.Errorf("nested check status = %q, want available", result.Status)
+		}
+		return nil
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		result, err := CheckSignedUpdate(context.Background(), outer)
+		if err != nil {
+			t.Errorf("outer check: %v", err)
+			return
+		}
+		if result.Status != SignedUpdateAvailable {
+			t.Errorf("outer status = %q, want available", result.Status)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("nested update check deadlocked against the outer check")
 	}
 }

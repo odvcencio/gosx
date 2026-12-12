@@ -129,6 +129,12 @@ func (o *Options) applyFrontMatter() {
 	}
 	if o.ExtraFields == nil {
 		o.ExtraFields = map[string]string{}
+	} else {
+		cloned := make(map[string]string, len(o.ExtraFields))
+		for k, v := range o.ExtraFields {
+			cloned[k] = v
+		}
+		o.ExtraFields = cloned
 	}
 	for k, v := range meta {
 		if _, isKnown := known[k]; isKnown {

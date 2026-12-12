@@ -61,7 +61,7 @@ func El(tag string, args ...any) Node {
 		switch v := arg.(type) {
 		case AttrList:
 			if n.attrs == nil {
-				n.attrs = v
+				n.attrs = v[:len(v):len(v)]
 			} else {
 				n.attrs = append(n.attrs, v...)
 			}

@@ -643,6 +643,18 @@
         }
         if (!sceneStrictPackedValue(chunk.packed)) {
           pushSceneStrictDiagnostic(diagnostics, "error", "scene.compression.invalid_packed", "Compressed chunk packed payload must be base64, byte array, or Uint8Array", chunkPath + ".packed", id);
+        } else if (sceneStrictIsNonNegativeInteger(chunk.count) && chunk.count >= 2
+          && sceneStrictIsNonNegativeInteger(chunk.bitWidth) && chunk.bitWidth >= 1 && chunk.bitWidth <= 30) {
+          // The packed payload must hold every declared index: a short
+          // payload would otherwise decode missing bytes as zero.
+          var packedLength = sceneStrictPackedLength(chunk.packed);
+          var requiredBytes = Math.ceil(chunk.count * chunk.bitWidth / 8);
+          if (packedLength != null && packedLength < requiredBytes) {
+            pushSceneStrictDiagnostic(diagnostics, "error", "scene.compression.packed_truncated", "Compressed chunk packed payload is too short for its count and bitWidth", chunkPath + ".packed", id, { count: chunk.count, bitWidth: chunk.bitWidth, requiredBytes: requiredBytes, actualBytes: packedLength });
+          }
+          if (chunk.count > 16777216) {
+            pushSceneStrictDiagnostic(diagnostics, "error", "scene.compression.count_exceeds_budget", "Compressed chunk count exceeds the decoded-size budget", chunkPath + ".count", id, { count: chunk.count });
+          }
         }
       });
       return total;
@@ -941,6 +953,21 @@
 
     function sceneStrictArrayLikeLength(value) {
       return sceneStrictIsArrayLike(value) ? value.length : 0;
+    }
+
+    function sceneStrictPackedLength(value) {
+      if (Array.isArray(value) || (typeof Uint8Array !== "undefined" && value instanceof Uint8Array)) {
+        return value.length;
+      }
+      if (typeof value === "string" && value.length > 0) {
+        // Base64 decoded length from the encoded length and padding,
+        // without materializing the bytes during validation.
+        var padding = 0;
+        if (value.endsWith("==")) padding = 2;
+        else if (value.endsWith("=")) padding = 1;
+        return Math.max(0, Math.floor(value.length * 3 / 4) - padding);
+      }
+      return null;
     }
 
     function sceneStrictPackedValue(value) {

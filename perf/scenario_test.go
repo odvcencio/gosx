@@ -278,3 +278,39 @@ func TestPollSceneFrameSamplesWrappedInternalContextErrorsAreExhausted(t *testin
 		})
 	}
 }
+
+func TestInteractionDriverAppliesFreshTimeout(t *testing.T) {
+	d := &Driver{ctx: context.Background()}
+	interactionD, cancel := interactionDriver(d, 60*time.Millisecond)
+	defer cancel()
+	deadline, ok := interactionD.Context().Deadline()
+	if !ok {
+		t.Fatal("interaction driver has no deadline; a missing target could wait forever")
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 || remaining > 60*time.Millisecond {
+		t.Fatalf("interaction deadline remaining=%s, want within (0, 60ms]", remaining)
+	}
+	select {
+	case <-interactionD.Context().Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("interaction context did not expire at its timeout")
+	}
+	if !errors.Is(interactionD.Context().Err(), context.DeadlineExceeded) {
+		t.Fatalf("interaction context error = %v, want deadline exceeded", interactionD.Context().Err())
+	}
+}
+
+func TestParseScrollPixelsRejectsInvalidValues(t *testing.T) {
+	for _, value := range []string{"abc", "12px", "", "1.5", "12 34"} {
+		if pixels, err := parseScrollPixels(value); err == nil {
+			t.Fatalf("parseScrollPixels(%q) = %d, want error", value, pixels)
+		}
+	}
+	for value, want := range map[string]int{"0": 0, "120": 120, "-12": -12} {
+		got, err := parseScrollPixels(value)
+		if err != nil || got != want {
+			t.Fatalf("parseScrollPixels(%q) = %d, %v; want %d", value, got, err, want)
+		}
+	}
+}

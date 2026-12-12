@@ -957,7 +957,7 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 			return err
 		}
 		if opts.StaticOnly && opts.ZipPath != "" {
-			n, err := writeStaticZip(filepath.Join(distDir, "static"), opts.ZipPath)
+			n, err := writeStaticZip(staticContentDir(filepath.Join(distDir, "static"), exportManifest.BasePath), opts.ZipPath)
 			if err != nil {
 				return err
 			}

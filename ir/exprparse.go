@@ -48,6 +48,9 @@ func parseIslandExpr(source string, scope *ExprScope, htmlAttr bool) ([]program.
 	if err != nil {
 		return nil, 0, err
 	}
+	if p.err != nil {
+		return nil, 0, p.err
+	}
 	if p.peek().kind != tokenEOF {
 		return nil, 0, fmt.Errorf("unexpected token %q", p.peek().text)
 	}
@@ -78,6 +81,7 @@ type exprParser struct {
 	pos          int
 	closureAlias map[string]string // parameter name → underlying magic prop (e.g. "_item")
 	chainDepth   int               // method-chain depth tracker for the cap
+	err          error
 }
 
 // maxMethodChainDepth is the sanity cap on chained .foo().bar()... calls
@@ -86,6 +90,12 @@ type exprParser struct {
 const maxMethodChainDepth = 4
 
 func (p *exprParser) addExpr(e program.Expr) program.ExprID {
+	if len(p.exprs) >= maxIslandProgramEntries {
+		if p.err == nil {
+			p.err = fmt.Errorf("island expression exceeds the 65,535 expression limit")
+		}
+		return 0
+	}
 	id := program.ExprID(len(p.exprs))
 	p.exprs = append(p.exprs, e)
 	return id
@@ -983,7 +993,7 @@ func eventFieldType(name string) program.ExprType {
 }
 
 func (p *exprParser) literalNumber(text string) (program.ExprID, error) {
-	if strings.Contains(text, ".") {
+	if isFloatLiteral(text) {
 		return p.addExpr(program.Expr{
 			Op:    program.OpLitFloat,
 			Value: text,
@@ -1053,7 +1063,7 @@ func (p *exprParser) expect(kind exprTokenKind) (exprToken, error) {
 
 // rejectDisallowed rejects expressions that are outside the island subset.
 func islandExprRestrictionError(source string) error {
-	source = strings.TrimSpace(source)
+	source = stripExprLiterals(strings.TrimSpace(source))
 	switch {
 	case source == "":
 		return nil
@@ -1068,6 +1078,56 @@ func islandExprRestrictionError(source string) error {
 	default:
 		return nil
 	}
+}
+
+// stripExprLiterals blanks string, rune, and raw-string literals
+// (delimiters included), preserving length and adjacency outside them.
+// Restriction checks run on the result so quoted text such as "<-" is not
+// mistaken for a channel operation, while a real <- keeps its adjacency.
+func stripExprLiterals(source string) string {
+	b := []byte(source)
+	for i := 0; i < len(b); {
+		c := b[i]
+		if c == '"' || c == '\'' {
+			b[i] = ' '
+			i++
+			for i < len(b) {
+				ch := b[i]
+				if ch != '\n' {
+					b[i] = ' '
+				}
+				i++
+				if ch == '\\' && i < len(b) {
+					if b[i] != '\n' {
+						b[i] = ' '
+					}
+					i++
+					continue
+				}
+				if ch == c {
+					break
+				}
+			}
+			continue
+		}
+		if c == '`' {
+			b[i] = ' '
+			i++
+			for i < len(b) && b[i] != '`' {
+				if b[i] != '\n' {
+					b[i] = ' '
+				}
+				i++
+			}
+			if i < len(b) {
+				b[i] = ' '
+				i++
+			}
+			continue
+		}
+		i++
+	}
+	return string(b)
 }
 
 func disallowedGoroutineExpr(source string) bool {
@@ -1283,13 +1343,20 @@ func lexExpr(source string) ([]exprToken, error) {
 				goto nextToken
 			}
 			hasDot := false
+			hasExp := false
 			for i < len(source) {
 				switch {
 				case isDigit(source[i]) || source[i] == '_':
 					i++
-				case source[i] == '.' && !hasDot:
+				case source[i] == '.' && !hasDot && !hasExp:
 					hasDot = true
 					i++
+				case (source[i] == 'e' || source[i] == 'E') && !hasExp:
+					hasExp = true
+					i++
+					if i < len(source) && (source[i] == '+' || source[i] == '-') {
+						i++
+					}
 				default:
 					tokens = append(tokens, exprToken{kind: tokenNumber, text: source[start:i]})
 					goto nextToken

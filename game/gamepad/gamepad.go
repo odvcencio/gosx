@@ -87,9 +87,12 @@ func (p *Poller) Poll(source Source, input *game.Input) {
 		seen[pad.Index] = true
 		if p.connectedID[pad.Index] != pad.ID {
 			// A different physical pad took this slot (or it just connected).
-			// Drop stale edge state so held buttons on the old pad cannot
-			// report a spurious release, and so the new pad's resting state
-			// is not compared against garbage.
+			// Release the old pad's held values under its own device ID so
+			// they do not stay down forever, then drop its edge state so the
+			// new pad's resting state is not compared against garbage.
+			if oldID, had := p.connectedID[pad.Index]; had {
+				p.releasePad(pad.Index, oldID, input)
+			}
 			delete(p.buttons, pad.Index)
 			delete(p.axes, pad.Index)
 			p.connectedID[pad.Index] = pad.ID
@@ -245,10 +248,11 @@ func applyRadialDeadzone(x, y, deadzone float64) (float64, float64) {
 	if magnitude < deadzone {
 		return 0, 0
 	}
-	if magnitude > 1 {
-		magnitude = 1
+	clamped := magnitude
+	if clamped > 1 {
+		clamped = 1
 	}
-	scale := (magnitude - deadzone) / (1 - deadzone) / magnitude
+	scale := (clamped - deadzone) / (1 - deadzone) / magnitude
 	return x * scale, y * scale
 }
 

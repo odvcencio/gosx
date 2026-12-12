@@ -14,7 +14,10 @@
       try { codes = JSON.parse(script.textContent); callback(); } catch(e) {}
       return;
     }
-    fetch("/_gosx/emoji-codes.json").then(function(r) { return r.json(); }).then(function(data) {
+    var basePath = "";
+    var baseMeta = document.querySelector('meta[name="gosx-base-path"]');
+    if (baseMeta) { basePath = (baseMeta.getAttribute("content") || "").replace(/\/$/, ""); }
+    fetch(basePath + "/_gosx/emoji-codes.json").then(function(r) { return r.json(); }).then(function(data) {
       codes = data;
       callback();
     }).catch(function() {});

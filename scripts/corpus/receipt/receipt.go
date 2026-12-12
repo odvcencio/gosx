@@ -186,7 +186,9 @@ func Validate(r *Receipt, commit, tag string, manifest []ManifestRow) []string {
 		byName[r.Consumers[i].Name] = &r.Consumers[i]
 	}
 	for _, m := range manifest {
-		if m.Set != "games" && byName[m.Name] == nil {
+		// A library is required only when the receipt selected it (the
+		// libraries or all selections); the games set is always required.
+		if m.Set != "games" && r.Selection != "libraries" && r.Selection != "all" && byName[m.Name] == nil {
 			continue
 		}
 		c := byName[m.Name]

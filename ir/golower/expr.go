@@ -116,7 +116,7 @@ func (c *lowerCtx) lowerIdent(id *ast.Ident) program.ExprID {
 		// well-defined in the bytecode set today.
 		return c.addExpr(program.Expr{Op: program.OpLitString, Value: "", Type: program.TypeAny})
 	default:
-		return c.addExpr(program.Expr{Op: program.OpLocalGet, Value: id.Name})
+		return c.addExpr(program.Expr{Op: program.OpLocalGet, Value: c.resolvedName(id.Name)})
 	}
 }
 
@@ -231,7 +231,34 @@ func (c *lowerCtx) lowerCallExpr(call *ast.CallExpr) program.ExprID {
 			}
 			argA := c.lowerExpr(call.Args[0])
 			argB := c.lowerExpr(call.Args[1])
-			return c.addExpr(program.Expr{Op: program.OpAppend, Operands: []program.ExprID{argA, argB}})
+			if call.Ellipsis == token.NoPos {
+				return c.addExpr(program.Expr{Op: program.OpAppend, Operands: []program.ExprID{argA, argB}})
+			}
+			// append(dst, src...): bind both operands once, then
+			// append each source element through a range loop.
+			// OpAppend alone would nest src as a single element.
+			dstName := c.freshLocal("appendDst", call.Pos())
+			srcName := c.freshLocal("appendSrc", call.Pos())
+			eltName := dstName + "_elt"
+			eltDeclID := c.addExpr(program.Expr{Op: program.OpLocalDecl, Value: eltName})
+			eltReadID := c.addExpr(program.Expr{Op: program.OpPropGet, Value: "_item"})
+			eltAssignID := c.addExpr(program.Expr{Op: program.OpAssign, Value: eltName, Operands: []program.ExprID{eltReadID}})
+			dstReadID := c.addExpr(program.Expr{Op: program.OpLocalGet, Value: dstName})
+			eltGetID := c.addExpr(program.Expr{Op: program.OpLocalGet, Value: eltName})
+			appendID := c.addExpr(program.Expr{Op: program.OpAppend, Operands: []program.ExprID{dstReadID, eltGetID}})
+			dstAssignID := c.addExpr(program.Expr{Op: program.OpAssign, Value: dstName, Operands: []program.ExprID{appendID}})
+			bodyID := c.addExpr(program.Expr{Op: program.OpSeq, Operands: []program.ExprID{eltDeclID, eltAssignID, dstAssignID}})
+			srcReadID := c.addExpr(program.Expr{Op: program.OpLocalGet, Value: srcName})
+			rangeID := c.addExpr(program.Expr{Op: program.OpForRange, Operands: []program.ExprID{srcReadID, bodyID}})
+			ops := []program.ExprID{
+				c.addExpr(program.Expr{Op: program.OpLocalDecl, Value: dstName}),
+				c.addExpr(program.Expr{Op: program.OpAssign, Value: dstName, Operands: []program.ExprID{argA}}),
+				c.addExpr(program.Expr{Op: program.OpLocalDecl, Value: srcName}),
+				c.addExpr(program.Expr{Op: program.OpAssign, Value: srcName, Operands: []program.ExprID{argB}}),
+				rangeID,
+				c.addExpr(program.Expr{Op: program.OpLocalGet, Value: dstName}),
+			}
+			return c.addExpr(program.Expr{Op: program.OpSeq, Operands: ops})
 		case "int":
 			if len(call.Args) != 1 {
 				c.addIssue(call, "int conversion requires 1 argument", escapeHatchSuggestion)
@@ -272,11 +299,12 @@ func (c *lowerCtx) lowerCallExpr(call *ast.CallExpr) program.ExprID {
 			// Unregistered bare identifiers that aren't tracked as
 			// closure-holders still emit the legacy diagnostic so
 			// typo'd callees and deleted helpers get a clear pointer.
-			if _, ok := c.lookupUserFunc(id.Name); ok {
-				return c.emitIndirectCall(id.Name, call.Args)
+			calleeName := c.resolvedName(id.Name)
+			if _, ok := c.lookupUserFunc(calleeName); ok {
+				return c.emitIndirectCall(calleeName, call.Args)
 			}
-			if c.isClosureLocal(id.Name) {
-				return c.emitIndirectCall(id.Name, call.Args)
+			if c.isClosureLocal(id.Name) || c.isClosureLocal(calleeName) {
+				return c.emitIndirectCall(calleeName, call.Args)
 			}
 			c.addIssue(call, fmt.Sprintf("calls to user-defined function %q are not supported", id.Name), escapeHatchSuggestion)
 			return c.addExpr(program.Expr{Op: program.OpLitInt, Value: "0", Type: program.TypeInt})

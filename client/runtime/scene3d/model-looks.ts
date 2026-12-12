@@ -149,7 +149,7 @@
         const object = sceneModelHydrationAPI().instantiateObject(sceneAttachmentBound(raw, bind), owner, prefix + "/" + attach.name, i, skinInstances);
         if (!object) continue;
         if (merging && !attach.material) {
-          const pieces = host._gearPieces || (host._gearPieces = {});
+          const pieces = host._gearPieces || (host._gearPieces = Object.create(null));
           (pieces[attach.name] || (pieces[attach.name] = [])).push(object.vertices);
           continue;
         }

@@ -234,3 +234,23 @@ func TestWorldStreamAndFloatingOriginEnabledJSONOmission(t *testing.T) {
 		t.Fatalf("unexpected WorldStreamConfig JSON (expected zero FloatingOrigin omitted): %s", b)
 	}
 }
+
+func TestFloatingOriginStationaryCameraDoesNotReportShift(t *testing.T) {
+	state := NewFloatingOriginState(FloatingOriginConfig{
+		Enabled: true, CellSize: 100, SnapToCell: true, ShiftThreshold: 10,
+	})
+	state.SetOrigin([3]float64{})
+	shifts := state.ShiftCount
+	for i := 0; i < 2; i++ {
+		shifted, delta := state.Update([3]float64{20, 0, 0})
+		if shifted || delta != ([3]float64{}) {
+			t.Fatalf("update %d: shifted=%v delta=%v, want false/[0 0 0]", i, shifted, delta)
+		}
+	}
+	if state.ShiftCount != shifts {
+		t.Fatalf("ShiftCount = %d, want unchanged %d", state.ShiftCount, shifts)
+	}
+	if state.CameraLocal[0] != 20 {
+		t.Fatalf("CameraLocal.X = %v, want 20", state.CameraLocal[0])
+	}
+}

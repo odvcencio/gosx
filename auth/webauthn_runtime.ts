@@ -83,6 +83,10 @@
     };
     if (response.clientDataJSON) payload.response.clientDataJSON = bytesToB64(response.clientDataJSON);
     if (response.authenticatorData) payload.response.authenticatorData = bytesToB64(response.authenticatorData);
+    else if (typeof response.getAuthenticatorData === "function") {
+      var authenticatorData = response.getAuthenticatorData();
+      if (authenticatorData) payload.response.authenticatorData = bytesToB64(authenticatorData);
+    }
     if (response.signature) payload.response.signature = bytesToB64(response.signature);
     if (response.userHandle) payload.response.userHandle = bytesToB64(response.userHandle);
     if (typeof response.getPublicKey === "function") {
@@ -99,19 +103,25 @@
   }
 
   async function register(optionsURL, finishURL, payload) {
+    var csrfToken = (payload && (payload.csrfToken || payload.csrf_token)) || "";
     var begin = await fetchJSON(optionsURL, payload);
     var credential = await navigator.credentials.create({
       publicKey: normalizeCreateOptions(begin.options),
     });
-    return fetchJSON(finishURL, credentialToJSON(credential));
+    var finish = credentialToJSON(credential);
+    finish.csrfToken = (begin && begin.csrfToken) || csrfToken;
+    return fetchJSON(finishURL, finish);
   }
 
   async function authenticate(optionsURL, finishURL, payload) {
+    var csrfToken = (payload && (payload.csrfToken || payload.csrf_token)) || "";
     var begin = await fetchJSON(optionsURL, payload);
     var credential = await navigator.credentials.get({
       publicKey: normalizeRequestOptions(begin.options),
     });
-    return fetchJSON(finishURL, credentialToJSON(credential));
+    var finish = credentialToJSON(credential);
+    finish.csrfToken = (begin && begin.csrfToken) || csrfToken;
+    return fetchJSON(finishURL, finish);
   }
 
   function declarativePayload(element) {
@@ -159,7 +169,7 @@
               ? await register(optionsURL, finishURL, declarativePayload(element))
               : await authenticate(optionsURL, finishURL, declarativePayload(element));
             setDeclarativeStatus(element, "Passkey accepted.", false);
-            window.location.assign(result.redirect || element.getAttribute("data-gosx-webauthn-success") || "/");
+            window.location.assign(result.target || result.redirect || element.getAttribute("data-gosx-webauthn-success") || "/");
           } catch (error) {
             setDeclarativeStatus(element, error && error.message ? error.message : "Passkey request failed.", true);
             element.disabled = false;

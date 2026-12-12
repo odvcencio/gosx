@@ -72,16 +72,12 @@ type transpileModule struct {
 
 func setupTranspileModule(t *testing.T) *transpileModule {
 	t.Helper()
-	dir := filepath.Join(os.TempDir(), "gosx-evalparity-harness")
-	if err := os.RemoveAll(dir); err != nil {
-		t.Fatalf("clear temp module dir: %v", err)
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatalf("create temp module dir: %v", err)
-	}
+	// Per-test temp dir: concurrent test processes must not share (and
+	// recursively delete) one fixed directory under os.TempDir().
+	dir := t.TempDir()
 
 	root := gosxModuleRoot()
-	goMod := fmt.Sprintf("module example.test/gosx-evalparity-harness\n\ngo 1.26.4\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => %s\n", filepath.ToSlash(root))
+	goMod := fmt.Sprintf("module example.test/gosx-evalparity-harness\n\ngo 1.26\n\nrequire m31labs.dev/gosx v0.0.0\nreplace m31labs.dev/gosx => %s\n", filepath.ToSlash(root))
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(goMod), 0o644); err != nil {
 		t.Fatalf("write go.mod: %v", err)
 	}

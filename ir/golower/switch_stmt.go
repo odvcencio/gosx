@@ -43,6 +43,15 @@ import (
 // so each case comparison can re-read it without re-evaluating
 // side-effectful tag expressions.
 func (c *lowerCtx) lowerSwitchStmt(s *ast.SwitchStmt) program.ExprID {
+	c.pushScope()
+	defer c.popScope()
+	// Breaks inside the cases target this switch: route them to a
+	// synthetic flag local (declared and cleared below, checked
+	// between case statements by guardForSwitchBreak) instead of
+	// the VM's OpBreak, which would escape to an enclosing loop.
+	breakFlag := "__y_e_switch_break_" + posToString(s.Pos())
+	c.pushBreakTarget(true, breakFlag)
+	defer c.popBreakTarget()
 	var seqOps []program.ExprID
 
 	// Init clause (`switch x := f(); tag { ... }`) lowers as a
@@ -69,6 +78,10 @@ func (c *lowerCtx) lowerSwitchStmt(s *ast.SwitchStmt) program.ExprID {
 		}))
 		tagRefID = c.addExpr(program.Expr{Op: program.OpLocalGet, Value: tagName})
 	}
+
+	seqOps = append(seqOps, c.addExpr(program.Expr{Op: program.OpLocalDecl, Value: breakFlag}))
+	falseID := c.addExpr(program.Expr{Op: program.OpLitBool, Value: "false", Type: program.TypeBool})
+	seqOps = append(seqOps, c.addExpr(program.Expr{Op: program.OpAssign, Value: breakFlag, Operands: []program.ExprID{falseID}}))
 
 	// Build the case chain from the bottom up so the final else is
 	// the default case body (or an OpSeq noop when no default).

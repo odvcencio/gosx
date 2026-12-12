@@ -3,6 +3,7 @@ package speech
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -127,6 +128,13 @@ func (m *RenderManifest) Validate() error {
 	if len(m.Voices) == 0 {
 		return fmt.Errorf("speech: render manifest has no voices")
 	}
+	for name := range m.Voices {
+		// A voice name becomes a file name and a directory below the output
+		// root, so it must be one plain path component.
+		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") || strings.ContainsRune(name, 0) {
+			return fmt.Errorf("speech: voice name %q must be a plain name", name)
+		}
+	}
 	for name, tpl := range m.Variants {
 		if _, ok := ParseVariant(name); !ok {
 			return fmt.Errorf("speech: unknown variant %q (want start, mid or end)", name)
@@ -177,9 +185,12 @@ func (m *RenderManifest) Validate() error {
 				return fmt.Errorf("speech: phrase %q has unknown variant %q", p.Key, v)
 			}
 		}
-		for v := range p.Override {
+		for v, text := range p.Override {
 			if _, ok := ParseVariant(v); !ok {
 				return fmt.Errorf("speech: phrase %q overrides unknown variant %q", p.Key, v)
+			}
+			if strings.TrimSpace(text) == "" {
+				return fmt.Errorf("speech: phrase %q overrides variant %q with empty text", p.Key, v)
 			}
 		}
 	}
@@ -360,7 +371,8 @@ func ParseClipManifest(data []byte) (*ClipManifest, error) {
 		if _, ok := ParseVariant(c.Variant); !ok {
 			return nil, fmt.Errorf("speech: clip %q has unknown variant %q", c.Key, c.Variant)
 		}
-		if c.Offset < 0 || c.Frames <= 0 || c.Offset+c.Frames > m.Atlases[c.Atlas].Frames {
+		atlas := m.Atlases[c.Atlas]
+		if c.Offset < 0 || c.Frames <= 0 || c.Frames > math.MaxInt32 || c.Offset > atlas.Frames || c.Frames > atlas.Frames-c.Offset {
 			return nil, fmt.Errorf("speech: clip %q (%s) lies outside atlas %q", c.Key, c.Variant, m.Atlases[c.Atlas].File)
 		}
 	}
@@ -382,8 +394,15 @@ func (l *Library) Attach(m *ClipManifest, handle func(a *Atlas, c *ClipEntry) an
 			ignored = append(ignored, c.Key)
 			continue
 		}
+		if c.Atlas < 0 || c.Atlas >= len(m.Atlases) {
+			return 0, nil, fmt.Errorf("speech: clip %q names atlas %d of %d", c.Key, c.Atlas, len(m.Atlases))
+		}
+		atlas := &m.Atlases[c.Atlas]
+		if c.Offset < 0 || c.Frames <= 0 || c.Frames > math.MaxInt32 || c.Offset > atlas.Frames || c.Frames > atlas.Frames-c.Offset {
+			return 0, nil, fmt.Errorf("speech: clip %q (%s) lies outside atlas %q", c.Key, c.Variant, atlas.File)
+		}
 		pos, _ := ParseVariant(c.Variant)
-		l.Set(id, pos, Clip{Frames: int32(c.Frames), Handle: handle(&m.Atlases[c.Atlas], c)})
+		l.Set(id, pos, Clip{Frames: int32(c.Frames), Handle: handle(atlas, c)})
 		attached++
 	}
 	return attached, ignored, nil

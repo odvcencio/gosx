@@ -41,7 +41,7 @@
   // One decoder serves every string in every mailbox: constructing a
   // TextDecoder per string cost more than decoding it. decode() without
   // stream:true keeps no state between calls.
-  const sharedDecoder = typeof TextDecoder === "function" ? new TextDecoder() : null;
+  const sharedDecoder = typeof TextDecoder === "function" ? new TextDecoder("utf-8", { ignoreBOM: true }) : null;
 
   function decodeUTF8(bytes) {
     if (sharedDecoder) return sharedDecoder.decode(bytes);

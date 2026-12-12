@@ -709,21 +709,26 @@ func UnmarshalGPUBVHPack(data []byte) (*GPUBVHPack, error) {
 		return nil, errors.New("scene: unsupported GPUBVHPack version")
 	}
 	flags := binary.LittleEndian.Uint32(data[8:12])
-	nodeCount := int(binary.LittleEndian.Uint32(data[12:16]))
-	idxCount := int(binary.LittleEndian.Uint32(data[16:20]))
-	triCount := int(binary.LittleEndian.Uint32(data[20:24]))
-	matCount := int(binary.LittleEndian.Uint32(data[24:28]))
+	nodeCount32 := binary.LittleEndian.Uint32(data[12:16])
+	idxCount32 := binary.LittleEndian.Uint32(data[16:20])
+	triCount32 := binary.LittleEndian.Uint32(data[20:24])
+	matCount32 := binary.LittleEndian.Uint32(data[24:28])
 	digest := binary.LittleEndian.Uint64(data[32:40])
 
+	// Compute the expected length in uint64 so hostile counts cannot wrap
+	// host int arithmetic before the length check.
+	idxBytes64 := (uint64(idxCount32)*4 + 15) &^ 15
+	expected := uint64(GPUBVHHeaderBytes) + uint64(nodeCount32)*GPUBVHNodeStrideBytes + idxBytes64 +
+		uint64(triCount32)*GPUBVHTriangleStrideBytes + uint64(triCount32)*GPUBVHShadingStrideBytes +
+		uint64(matCount32)*GPUBVHMaterialStrideBytes
+	if uint64(len(data)) != expected {
+		return nil, errors.New("scene: GPUBVHPack byte length mismatch")
+	}
+	nodeCount, idxCount, triCount, matCount := int(nodeCount32), int(idxCount32), int(triCount32), int(matCount32)
 	nodeBytes := nodeCount * GPUBVHNodeStrideBytes
 	idxBytes := align16(idxCount * 4)
 	triBytes := triCount * GPUBVHTriangleStrideBytes
 	shadeBytes := triCount * GPUBVHShadingStrideBytes
-	matBytes := matCount * GPUBVHMaterialStrideBytes
-	expected := GPUBVHHeaderBytes + nodeBytes + idxBytes + triBytes + shadeBytes + matBytes
-	if len(data) != expected {
-		return nil, errors.New("scene: GPUBVHPack byte length mismatch")
-	}
 	if fnv1a64(data[GPUBVHHeaderBytes:]) != digest {
 		return nil, errors.New("scene: GPUBVHPack digest mismatch")
 	}
@@ -764,9 +769,51 @@ func UnmarshalGPUBVHPack(data []byte) (*GPUBVHPack, error) {
 	for i := 0; i < matCount; i++ {
 		pack.Materials[i] = readMaterialAt(data, off+i*GPUBVHMaterialStrideBytes)
 	}
+	if err := validateGPUBVHTopology(pack); err != nil {
+		return nil, err
+	}
 	pack.TotalSurfaceArea = boxSurfaceArea32(pack.WorldMin, pack.WorldMax)
 	pack.SAHCost = computeBVHSAHCost(pack.Nodes, pack.TotalSurfaceArea)
 	return pack, nil
+}
+
+// validateGPUBVHTopology rejects packs whose node links or leaf spans would
+// panic or stall traversal: every referenced triangle index must exist,
+// every leaf span must fit in TriIndices, and every interior skip link must
+// advance to a valid right child inside its own subtree.
+func validateGPUBVHTopology(pack *GPUBVHPack) error {
+	for _, triIdx := range pack.TriIndices {
+		if int64(triIdx) >= int64(len(pack.Triangles)) {
+			return errors.New("scene: GPUBVHPack triangle index out of range")
+		}
+	}
+	nodes := uint64(len(pack.Nodes))
+	for i, node := range pack.Nodes {
+		if node.IsLeaf() {
+			if uint64(node.Meta0)+uint64(node.Meta1) > uint64(len(pack.TriIndices)) {
+				return errors.New("scene: GPUBVHPack leaf span out of range")
+			}
+			continue
+		}
+		// Interior: left child is i+1 and Meta0 is the skip (miss) link.
+		if uint64(i)+1 >= nodes {
+			return errors.New("scene: GPUBVHPack interior node has no left child")
+		}
+		if uint64(node.Meta0) <= uint64(i) || uint64(node.Meta0) > nodes {
+			return errors.New("scene: GPUBVHPack interior skip link does not advance")
+		}
+		left := pack.Nodes[i+1]
+		var right uint64
+		if left.IsLeaf() {
+			right = uint64(i) + 2
+		} else {
+			right = uint64(left.Meta0)
+		}
+		if right <= uint64(i)+1 || right >= nodes || right >= uint64(node.Meta0) {
+			return errors.New("scene: GPUBVHPack interior right child link out of range")
+		}
+	}
+	return nil
 }
 
 // Intersect traces a ray using the indexed stack traversal against the packed BVH.

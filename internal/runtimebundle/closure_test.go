@@ -118,6 +118,21 @@ func TestChunkClosureTreatsTypeofAsOptional(t *testing.T) {
 	if len(free) != 0 {
 		t.Fatalf("guarded chunk reports %v, want none: a typeof probe is a deliberate optional symbol", free)
 	}
+
+	unguarded := f.writeSource("31-unguarded.js", `(function () {
+  if (typeof optionalHelper === "function") {
+    optionalHelper();
+  }
+  optionalHelper();
+})();
+`)
+	free, err = chunkFreeIdentifiers(f.dir, chunk("unguarded.js", unguarded))
+	if err != nil {
+		t.Fatalf("unguarded chunk: %v", err)
+	}
+	if len(free) != 1 || free[0] != "optionalHelper" {
+		t.Fatalf("chunk with unconditional second call reports %v, want [optionalHelper]", free)
+	}
 }
 
 // TestChunkClosureAcceptsBrowserGlobalsAndIgnoresComments states the two other

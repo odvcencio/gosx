@@ -17,13 +17,17 @@ function wgpuCreateBuiltinSelenaPost(host: any) {
       ],
     }));
   }
-  function run(encoder: any, name: string, src: string, data: number[], inV: any, outV: any, format?: string) {
+  function run(encoder: any, name: string, src: string, data: number[], inV: any, outV: any, format?: string, key?: string) {
     const compose = name === "toneMapping", bgl = layout(compose);
-    const buf = host.getParamBuffer(name, data.length * 4);
-    const previous = uploads.get(name);
+    // Repeated occurrences in one chain need distinct parameter buffers:
+    // every write lands before submission, so a shared buffer would make
+    // all passes read the last occurrence's values.
+    const slot = key || name;
+    const buf = host.getParamBuffer(slot, data.length * 4);
+    const previous = uploads.get(slot);
     if (!previous || previous.buffer !== buf || data.some((value, i) => !Object.is(value, previous.values[i]))) {
       host.device.queue.writeBuffer(buf, 0, new Float32Array(data));
-      uploads.set(name, { buffer: buf, values: data });
+      uploads.set(slot, { buffer: buf, values: data });
     }
     const entries: any[] = [{ binding: 0, resource: inV }, { binding: 1, resource: host.sampler }, { binding: 4, resource: { buffer: buf } }];
     // Browser bloom is already composed. Bind a valid sampled input to

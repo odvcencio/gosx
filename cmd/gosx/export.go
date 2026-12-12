@@ -53,6 +53,7 @@ func RunExportWithOptions(dir string, opts ExportOptions) error {
 		return fmt.Errorf("load env: %w", err)
 	}
 	buildOpts := BuildOptions{StaticOnly: true, GoTags: opts.GoTags}
+	zipPath := ""
 	if z := strings.TrimSpace(opts.Zip); z != "" {
 		if z == "-" || z == "auto" {
 			z = filepath.Join(absDir, "dist", "static.zip")
@@ -62,6 +63,7 @@ func RunExportWithOptions(dir string, opts ExportOptions) error {
 			}
 		}
 		buildOpts.ZipPath = z
+		zipPath = z
 	}
 	staticDir := filepath.Join(absDir, "dist", "static")
 	outDir := ""
@@ -83,11 +85,30 @@ func RunExportWithOptions(dir string, opts ExportOptions) error {
 			}
 		}
 	}
+	if err := checkExportArtifactsDistinct(zipPath, singlePath); err != nil {
+		return err
+	}
+	if outDir != "" {
+		if err := checkExportArtifactNotInOut(zipPath, outDir, "--zip"); err != nil {
+			return err
+		}
+		if err := checkExportArtifactNotInOut(singlePath, outDir, "--single-file"); err != nil {
+			return err
+		}
+	}
 	if err := RunBuildWithOptions(absDir, buildOpts); err != nil {
 		return err
 	}
 	if singlePath != "" {
-		res, err := writeSingleFile(staticDir, singlePath)
+		exported, err := loadExportManifestIfPresent(filepath.Join(absDir, "dist"))
+		if err != nil {
+			return err
+		}
+		basePath := ""
+		if exported != nil {
+			basePath = exported.BasePath
+		}
+		res, err := writeSingleFile(staticContentDir(staticDir, basePath), singlePath)
 		if err != nil {
 			return err
 		}
@@ -122,11 +143,13 @@ func RunExportWithOptions(dir string, opts ExportOptions) error {
 // wipe a source folder, and it refuses the project folder, its parents, and
 // the build's own dist/static.
 func checkExportOutDir(out, projectDir string) error {
-	staticDir := filepath.Join(projectDir, "dist", "static")
-	if out == projectDir || strings.HasPrefix(projectDir, out+string(filepath.Separator)) {
+	resolvedOut := resolveExportPath(out)
+	resolvedProject := resolveExportPath(projectDir)
+	staticDir := filepath.Join(resolvedProject, "dist", "static")
+	if resolvedOut == resolvedProject || strings.HasPrefix(resolvedProject, resolvedOut+string(filepath.Separator)) {
 		return fmt.Errorf("--out %s is the project folder or one of its parents", out)
 	}
-	if out == staticDir || strings.HasPrefix(out, staticDir+string(filepath.Separator)) {
+	if resolvedOut == staticDir || strings.HasPrefix(resolvedOut, staticDir+string(filepath.Separator)) {
 		return fmt.Errorf("--out %s is inside the build's own dist/static; choose another folder", out)
 	}
 	info, err := os.Stat(out)
@@ -151,6 +174,91 @@ func checkExportOutDir(out, projectDir string) error {
 	}
 	if _, err := os.Stat(filepath.Join(out, "go.mod")); err == nil {
 		return fmt.Errorf("--out %s holds a go.mod, so it looks like a source folder, not an export", out)
+	}
+	return nil
+}
+
+// resolveExportPath resolves symlinks in the longest existing prefix of p
+// and rejoins the missing remainder, so a directory alias cannot disguise
+// the real location of --out or of an artifact inside it.
+func resolveExportPath(p string) string {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return filepath.Clean(p)
+	}
+	existing := abs
+	var rest []string
+	for {
+		if _, err := os.Lstat(existing); err == nil {
+			break
+		}
+		parent := filepath.Dir(existing)
+		if parent == existing {
+			break
+		}
+		rest = append([]string{filepath.Base(existing)}, rest...)
+		existing = parent
+	}
+	resolved, err := filepath.EvalSymlinks(existing)
+	if err != nil {
+		resolved = existing
+	}
+	if len(rest) > 0 {
+		resolved = filepath.Join(append([]string{resolved}, rest...)...)
+	}
+	return resolved
+}
+
+// staticContentDir is the directory under the static bundle that holds the
+// entry page: a mounted export (BasePath "/games/demo") nests its pages
+// under dist/static/games/demo.
+func staticContentDir(staticDir, basePath string) string {
+	return filepath.Join(staticDir, filepath.FromSlash(strings.TrimPrefix(basePath, "/")))
+}
+
+// checkExportArtifactNotInOut rejects a --zip/--single-file artifact inside
+// --out: refreshing --out (copyStaticBundle) runs after those artifacts are
+// written and would silently delete them.
+func checkExportArtifactNotInOut(artifact, outDir, flag string) error {
+	if artifact == "" || outDir == "" {
+		return nil
+	}
+	resolvedOut := resolveExportPath(outDir)
+	if isPathWithin(exportArtifactEntryPath(artifact), resolvedOut) || isPathWithin(resolveExportPath(artifact), resolvedOut) {
+		return fmt.Errorf("%s %s is inside --out %s; refreshing --out would delete it, choose a path outside --out", flag, artifact, outDir)
+	}
+	return nil
+}
+
+// exportArtifactEntryPath resolves symlinks in the artifact's directory but
+// not in its final component, so a symlink entry inside --out is seen at the
+// location copyStaticBundle would delete it from, even when its target lies
+// elsewhere.
+func exportArtifactEntryPath(artifact string) string {
+	abs, err := filepath.Abs(artifact)
+	if err != nil {
+		return filepath.Clean(artifact)
+	}
+	return filepath.Join(resolveExportPath(filepath.Dir(abs)), filepath.Base(abs))
+}
+
+// checkExportArtifactsDistinct rejects coincident --zip and --single-file
+// destinations: the build writes the ZIP first, then the single-file writer
+// would truncate the same file, silently leaving only HTML.
+func checkExportArtifactsDistinct(zipPath, singlePath string) error {
+	if zipPath == "" || singlePath == "" {
+		return nil
+	}
+	same := resolveExportPath(zipPath) == resolveExportPath(singlePath)
+	if !same {
+		if zipInfo, zipErr := os.Stat(zipPath); zipErr == nil {
+			if singleInfo, singleErr := os.Stat(singlePath); singleErr == nil && os.SameFile(zipInfo, singleInfo) {
+				same = true
+			}
+		}
+	}
+	if same {
+		return fmt.Errorf("--zip %s and --single-file %s name the same file; choose distinct artifact paths", zipPath, singlePath)
 	}
 	return nil
 }

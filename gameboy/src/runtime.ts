@@ -214,7 +214,8 @@ listen(root.querySelector<HTMLInputElement>("[data-rom]")!,"change",async event=
 });
 listen(root.querySelector<HTMLInputElement>("[data-import-save]")!,"change",async event=>{
   const file=(event.target as HTMLInputElement).files![0];if(!file||!gb)return;
-  try{if(file.size!==gb!.ram_data_eager().length)throw new Error("That save has a different cartridge RAM size.");const ram=new Uint8Array(await file.arrayBuffer());await load(romBytes!,romName,ram);save();note("Save imported. Cartridge restarted from your battery save.");}
+  const capturedGeneration=activeLoad,capturedBytes=romBytes,capturedName=romName,capturedHash=romHash;
+  try{if(file.size!==gb!.ram_data_eager().length)throw new Error("That save has a different cartridge RAM size.");const ram=new Uint8Array(await file.arrayBuffer());if(activeLoad!==capturedGeneration||romBytes!==capturedBytes||romHash!==capturedHash)return;await load(capturedBytes!,capturedName,ram);if(romBytes!==capturedBytes||romHash!==capturedHash)return;save();note("Save imported. Cartridge restarted from your battery save.");}
   catch(error){note((error as Error).message);}finally{(event.target as HTMLInputElement).value="";}
 });
 listen(root.querySelector<HTMLElement>("[data-save]")!,"click",()=>{
@@ -256,7 +257,11 @@ try{
     if(config.available && activeLoad===defaultGeneration && new URL(config.url,location.href).origin===location.origin && /^[a-f0-9]{64}$/.test(config.sha256) && config.bytes<=maxROM){
       const cartridgeResponse=await fetch(config.url,{signal});
       if(!cartridgeResponse.ok)throw new Error("The deployment cartridge is unavailable. Load a local cartridge.");
-      const bytes=new Uint8Array(await cartridgeResponse.arrayBuffer());
+      const reader=cartridgeResponse.body?.getReader();
+      if(!reader)throw new Error("The deployment cartridge is unavailable. Load a local cartridge.");
+      const chunks:Uint8Array[]=[];let received=0;
+      for(;;){const{done,value}=await reader.read();if(done)break;received+=value.length;if(received>maxROM){await reader.cancel();throw new Error("The deployment cartridge exceeds the 8 MB limit.");}chunks.push(value);}
+      const bytes=new Uint8Array(received);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
       if(activeLoad===defaultGeneration)await load(bytes,config.name,null,config.sha256);
     }
   }

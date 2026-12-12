@@ -45,8 +45,28 @@
         reverbSendNode: null,
       };
       gosxMixerState.buses.set(key, bus);
-    } else if (parent && key !== "master") {
-      bus.parent = gosxMixerBusID(parent);
+    }
+    // An existing bus keeps its registered parent: ordinary lookups
+    // (volume, mute, duck, filter, input) pass "master" here and must not
+    // reparent a nested bus. Registration goes through
+    // gosxMixerRegisterBus below.
+    return bus;
+  }
+
+  // gosxMixerRegisterBus is the registration path: it creates the bus (with
+  // the given parent) or, when the parent actually changes, updates it and
+  // rewires an already-built node to the new parent.
+  function gosxMixerRegisterBus(id, parent) {
+    const bus = gosxMixerBus(id, parent);
+    const key = gosxMixerBusID(id);
+    if (key !== "master" && parent) {
+      const newParent = gosxMixerBusID(parent);
+      if (newParent !== bus.parent) {
+        bus.parent = newParent;
+        if (bus.node) {
+          gosxMixerWireBus(bus);
+        }
+      }
     }
     return bus;
   }
@@ -436,7 +456,7 @@
     context: gosxMixerContext,
     input: gosxMixerInput,
     registerBus: function(id, parent) {
-      gosxMixerBus(id, parent);
+      gosxMixerRegisterBus(id, parent);
     },
     setVolume: gosxMixerSetVolume,
     volume: function(id) {

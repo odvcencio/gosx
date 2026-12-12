@@ -64,3 +64,24 @@ func TestExtractScene3DStylesMirrorsSceneFilterForBrowserCSS(t *testing.T) {
 		t.Fatalf("expected selector text preserved in %q", cssText)
 	}
 }
+
+func TestScene3DCommentsAreDeclarationTrivia(t *testing.T) {
+	plain := ".a { scene-cam-x: 2; }\n@scene3d { Scene3D.hero { camera-x: 2; } }"
+	commented := ".a { /* note */ scene-cam-x: 2; }\n@scene3d { Scene3D.hero { /* note */ camera-x: 2; } }"
+	for name, source := range map[string]string{"plain": plain, "commented": commented} {
+		cssText, sheet := ExtractScene3DStyles(source)
+		if !strings.Contains(cssText, "--scene-cam-x: 2") {
+			t.Errorf("%s: native property not mirrored: %q", name, cssText)
+		}
+		if len(sheet.Rules) != 1 || len(sheet.Rules[0].Declarations) != 1 {
+			t.Fatalf("%s: rules = %#v", name, sheet.Rules)
+		}
+		if decl := sheet.Rules[0].Declarations[0]; decl.Name != "camera-x" || decl.Value != "2" {
+			t.Errorf("%s: declaration = %#v, want camera-x: 2", name, decl)
+		}
+		bindings := sheet.UniformBindings()
+		if len(bindings) != 1 || bindings[0].Target != Scene3DUniformCamera || bindings[0].Uniform != "x" || bindings[0].Numeric != 2 {
+			t.Errorf("%s: bindings = %#v", name, bindings)
+		}
+	}
+}

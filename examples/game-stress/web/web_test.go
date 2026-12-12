@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -115,5 +116,102 @@ func TestHarnessRecordLayoutMatchesStage(t *testing.T) {
 	}
 	if want := fmt.Sprintf("var REC = %d,", stage.GoRecordFloats); !strings.Contains(harnessJS, want) {
 		t.Errorf("harness JS lacks %q: stage.GoRecordFloats changed", want)
+	}
+}
+
+func TestPageCacheIsBoundedAndKeyedByRun(t *testing.T) {
+	a := ParseRun(url.Values{"crowd": {"100"}, "ignored": {"x"}})
+	b := ParseRun(url.Values{"crowd": {"100"}, "ignored": {"y"}})
+	if a != b {
+		t.Fatalf("equivalent queries parsed differently: %+v != %+v", a, b)
+	}
+	c := newPageCache(100)
+	body := bytes.Repeat([]byte("a"), 60)
+	c.put(a, body)
+	if got, ok := c.get(b); !ok || !bytes.Equal(got, body) {
+		t.Fatal("equivalent run did not hit the cache")
+	}
+	for i := 0; i < 10; i++ {
+		run := a
+		run.Crowd = 100 + i
+		c.put(run, bytes.Repeat([]byte("b"), 60))
+		if c.bytes > 100 {
+			t.Fatalf("cache retained %d bytes over the 100 byte limit", c.bytes)
+		}
+	}
+}
+
+func TestHandlerServesEquivalentAndDistinctRuns(t *testing.T) {
+	root := t.TempDir()
+	wasmExec := filepath.Join(root, "wasm_exec.js")
+	if err := os.WriteFile(wasmExec, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := Handler(Options{RuntimeDir: root, WASMExec: wasmExec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	first := get("/?crowd=100&bogus=1")
+	if again := get("/?crowd=100&bogus=2"); again != first {
+		t.Fatal("equivalent queries rendered different pages")
+	}
+	for i := 0; i < 5; i++ {
+		get(fmt.Sprintf("/?crowd=%d", 100+i))
+	}
+}
+
+func TestHarnessBoundsRetainedGoRecords(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available")
+	}
+	script := `
+globalThis.window = globalThis;
+globalThis.Worker = function() {};
+globalThis.document = { addEventListener: function() {}, getElementById: function() { return null; } };
+globalThis.addEventListener = function() {};
+globalThis.requestAnimationFrame = function() { return 0; };
+performance.getEntriesByType = function() { return []; };
+performance.clearMeasures = function() {};
+` + harnessJS + `
+var views = __stressGoSlots.map(function(u) { return new Float64Array(u.buffer, u.byteOffset, u.length / 8); });
+for (var i = 0; i < 25000; i++) {
+  var v = views[i % views.length];
+  for (var k = 0; k < v.length; k++) v[k] = 0;
+  v[0] = i + 1;
+  if (i === 4) v[17] = 300; // checkpoint hash row
+  if (i % 997 === 0) __stress.running();
+}
+__stress.running();
+var go = __stress.go;
+if (go.length > 20001) { console.error("retained", go.length); process.exit(1); }
+for (var j = 1; j < go.length; j++) if (go[j][0] < go[j-1][0]) { console.error("unsorted at", j); process.exit(1); }
+if (!__stress.hasHash(300)) { console.error("checkpoint row lost"); process.exit(1); }
+var before = go.length;
+__stress.running();
+if (__stress.go.length !== before) { console.error("empty drain changed records", before, __stress.go.length); process.exit(1); }
+console.log("retained", go.length);
+process.exit(0);
+`
+	path := filepath.Join(t.TempDir(), "harness-check.js")
+	if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(node, path)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node harness check: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "retained") {
+		t.Fatalf("node harness check output: %s", out)
 	}
 }

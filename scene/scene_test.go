@@ -4556,3 +4556,14 @@ func TestInstancedGLBMeshCastShadowReachesTheWire(t *testing.T) {
 		t.Fatalf("castShadow should be omitted when off: %s", off)
 	}
 }
+
+func TestNegativeInstancedMeshCountRejected(t *testing.T) {
+	im := InstancedMesh{Count: -1, Geometry: BoxGeometry{}}
+	if props := im.SpreadProps(); props != nil {
+		t.Fatalf("SpreadProps with negative count = %#v, want nil", props)
+	}
+	ir := Props{Graph: NewGraph(im)}.SceneIR()
+	if len(ir.InstancedMeshes) != 0 {
+		t.Fatalf("SceneIR lowered %d instanced meshes for negative count, want 0", len(ir.InstancedMeshes))
+	}
+}

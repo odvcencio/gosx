@@ -47,6 +47,14 @@ func (r *Rand) Uint64() uint64 {
 	return Mix64(r.state)
 }
 
+// Skip advances the stream by n draws without producing values, in O(1):
+// the state is a counter incremented by a constant per draw, so skipping
+// is one multiplication. Callers that must preserve the draw sequence for
+// work they do not perform (dropped spawns) use it instead of looping.
+func (r *Rand) Skip(n uint64) {
+	r.state += n * increment
+}
+
 // Float64 draws a value in [0, 1).
 func (r *Rand) Float64() float64 { return Unit(r.Uint64()) }
 

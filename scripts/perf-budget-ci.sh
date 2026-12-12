@@ -13,21 +13,29 @@ go_cmd="${GO:-go}"
 mkdir -p "$(dirname "$out")" "$(dirname "$log")"
 rm -f "$log"
 
+# Build and launch the dev server directly: `go run` spawns the real
+# server as a child, so signalling the go tool would leave it bound to
+# the port. The built binary's PID is the server's PID.
+server_bin_dir="$(mktemp -d)"
+server_pid=""
+cleanup() {
+	if [ -n "$server_pid" ] && kill -0 "$server_pid" 2>/dev/null; then
+		kill "$server_pid" 2>/dev/null || true
+		wait "$server_pid" 2>/dev/null || true
+	fi
+	rm -rf "$server_bin_dir"
+}
+trap cleanup EXIT INT TERM
+
+"$go_cmd" build -o "$server_bin_dir/gosx" ./cmd/gosx
+
 local_secret="$(openssl rand -hex 32)"
 PORT="127.0.0.1:$port" \
 GOSX_LISTEN_ADDR="127.0.0.1:$port" \
 PUBLIC_URL="$base_url" \
 SESSION_SECRET="$local_secret" \
-	"$go_cmd" run ./cmd/gosx dev ./examples/gosx-docs >"$log" 2>&1 &
+	"$server_bin_dir/gosx" dev ./examples/gosx-docs >"$log" 2>&1 &
 server_pid=$!
-
-cleanup() {
-	if kill -0 "$server_pid" 2>/dev/null; then
-		kill "$server_pid" 2>/dev/null || true
-		wait "$server_pid" 2>/dev/null || true
-	fi
-}
-trap cleanup EXIT INT TERM
 
 deadline=$(( $(date +%s) + 45 ))
 ready=""

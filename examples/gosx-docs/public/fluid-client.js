@@ -197,8 +197,10 @@
       return;
     }
 
-    // Estimate wire size from base64 length (base64 ≈ 4/3 of binary).
-    var wireBytes = Math.ceil(q.Packed.length * 0.75);
+    // Wire size is the serialized JSON payload actually transmitted: the
+    // base64 text of Packed plus q's metadata fields, not the decoded
+    // binary payload length.
+    var wireBytes = JSON.stringify(q).length;
     wireBytesEma = wireBytesEma * 0.9 + wireBytes * 0.1;
     var now = performance.now();
     if (lastStreamAt) streamHz = streamHz * 0.8 + (1000 / (now - lastStreamAt)) * 0.2;

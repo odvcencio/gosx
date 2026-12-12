@@ -223,10 +223,15 @@ func (a *ShadowAtlasAllocator) Plan(requests []ShadowAtlasRequest, maxPixels int
 	}
 
 	invAtlas := float32(1.0) / float32(a.atlasSize)
+	allocatedPixels := 0
 	for _, item := range sorted {
 		size := item.tileSize
 		var lightTiles []ShadowAtlasTile
 		for size >= ShadowAtlasMinTileSize {
+			if allocatedPixels+item.tileCount*size*size > totalBudgetPixels {
+				size /= 2
+				continue
+			}
 			// Snapshot by restarting cleanly from current placements only on retry:
 			// allocate all tiles for this light at `size`; if any fails, retry at size/2.
 			// Because quadtree nodes split monotonically, checking feasibility or falling
@@ -256,6 +261,9 @@ func (a *ShadowAtlasAllocator) Plan(requests []ShadowAtlasRequest, maxPixels int
 			size /= 2
 		}
 		if len(lightTiles) == item.tileCount {
+			if len(lightTiles) > 0 {
+				allocatedPixels += item.tileCount * lightTiles[0].Size * lightTiles[0].Size
+			}
 			plan.Tiles = append(plan.Tiles, lightTiles...)
 			plan.AllocatedLights++
 		} else {

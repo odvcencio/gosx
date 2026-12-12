@@ -166,10 +166,53 @@ func putUint32(buf *bytes.Buffer, val uint32) {
 	buf.WriteByte(byte(val >> 24))
 }
 
+// validateBinaryWireRanges rejects values the version-1 binary format
+// cannot represent in its 16-bit counts and string lengths. Without this
+// check a 65536-byte string would encode its length as zero and DecodeBinary
+// would silently lose the text.
+func validateBinaryWireRanges(p *Program, st *stringTable) error {
+	if len(st.strings) > 65535 {
+		return fmt.Errorf("program string table exceeds binary version-1 range")
+	}
+	for _, s := range st.strings {
+		if len(s) > 65535 {
+			return fmt.Errorf("program string exceeds binary version-1 range")
+		}
+	}
+	counts := []int{len(p.Props), len(p.Nodes), len(p.Exprs), len(p.Signals), len(p.Computeds), len(p.Handlers), len(p.StaticMask), len(p.Funcs), len(p.EngineNodes)}
+	for _, n := range p.Nodes {
+		counts = append(counts, len(n.Attrs), len(n.Children))
+	}
+	for _, e := range p.Exprs {
+		counts = append(counts, len(e.Operands))
+	}
+	for _, h := range p.Handlers {
+		counts = append(counts, len(h.Body))
+	}
+	for _, fn := range p.Funcs {
+		counts = append(counts, len(fn.Params), len(fn.Body))
+	}
+	for _, node := range p.EngineNodes {
+		counts = append(counts, len(node.Props))
+	}
+	for _, count := range counts {
+		if count > 65535 {
+			return fmt.Errorf("program count exceeds binary version-1 range")
+		}
+	}
+	return nil
+}
+
 // EncodeBinary serializes an IslandProgram to a compact binary format.
 func EncodeBinary(p *Program) ([]byte, error) {
+	if p == nil {
+		return nil, fmt.Errorf("program is nil")
+	}
 	st := newStringTable()
 	st.internAll(p)
+	if err := validateBinaryWireRanges(p, st); err != nil {
+		return nil, err
+	}
 
 	// Pre-size the main buffer to something reasonable for a typical
 	// counter/form-sized program — avoids several regrows during the

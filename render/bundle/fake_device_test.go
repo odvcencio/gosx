@@ -166,6 +166,7 @@ func (q *fakeQueue) WriteTextureLevel(_ gpu.Texture, mipLevel int, data []byte, 
 		rowsPerImage: height,
 		width:        width,
 		height:       height,
+		data:         append([]byte(nil), data...),
 	})
 }
 
@@ -186,6 +187,7 @@ func (q *fakeQueue) Submit(cmds ...gpu.CommandBuffer) {
 }
 
 type textureWrite struct {
+	data         []byte
 	mipLevel     int
 	layer        int
 	bytes        int
@@ -238,6 +240,7 @@ func (b *fakeBindGroup) Destroy() { b.destroyed = true }
 
 // fakeEncoder and fakeRenderPass record calls.
 type fakeEncoder struct {
+	textureCopies int
 	passes        []*fakeRenderPass
 	computePasses []*fakeComputePass
 }
@@ -255,6 +258,7 @@ func (e *fakeEncoder) BeginComputePass() gpu.ComputePassEncoder {
 }
 
 func (e *fakeEncoder) CopyTextureToBuffer(gpu.TextureCopyInfo, gpu.BufferCopyInfo, int, int, int) {
+	e.textureCopies++
 }
 
 func (e *fakeEncoder) Finish() gpu.CommandBuffer { return &fakeCommandBuffer{} }

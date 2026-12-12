@@ -5,6 +5,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -382,5 +383,157 @@ func TestFallbackWriteFailureKeepsDurableValue(t *testing.T) {
 				t.Fatalf("Get after Delete found %q", got)
 			}
 		})
+	}
+}
+
+func TestConcurrentSetsKeepCacheAndBackendInOrder(t *testing.T) {
+	ctx := context.Background()
+	fb := NewMemoryBackend()
+	s, err := OpenIndexedDB(ctx, "order-race", IndexedDBOptions{Fallback: fb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var wg sync.WaitGroup
+	for g := 0; g < 16; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < 25; i++ {
+				_ = s.Set("k", fmt.Sprintf("g%d-i%d", g, i))
+			}
+		}(g)
+	}
+	wg.Wait()
+	if err := s.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cached, _ := s.Get("k")
+	durable, ok := fb.Get("k")
+	if !ok {
+		t.Fatal("backend has no value after Flush")
+	}
+	if cached != durable {
+		t.Fatalf("cache %q and backend %q disagree after Flush", cached, durable)
+	}
+}
+
+func TestSetRacingCloseNeverAcknowledgesLostWrite(t *testing.T) {
+	ctx := context.Background()
+	fb := NewMemoryBackend()
+	s, err := OpenIndexedDB(ctx, "close-race", IndexedDBOptions{Fallback: fb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n = 64
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			errs[i] = s.Set(fmt.Sprintf("k%d", i), fmt.Sprintf("v%d", i))
+		}(i)
+	}
+	closeErr := s.Close()
+	_ = closeErr
+	wg.Wait()
+	for i, err := range errs {
+		if err == nil {
+			v, ok := fb.Get(fmt.Sprintf("k%d", i))
+			if !ok || v != fmt.Sprintf("v%d", i) {
+				t.Fatalf("Set k%d returned nil but backend holds %q (ok=%v)", i, v, ok)
+			}
+		} else if !errors.Is(err, errIndexedDBClosed) {
+			t.Fatalf("Set k%d error = %v, want closed error", i, err)
+		}
+	}
+}
+
+func TestEnqueueHonorsContextDeadlines(t *testing.T) {
+	ctx := context.Background()
+	fb := newHoldBackend()
+	s, err := OpenIndexedDB(ctx, "enqueue-ctx", IndexedDBOptions{Fallback: fb})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	fb.arm("block", "")
+	if err := s.Set("block", "x"); err != nil {
+		t.Fatal(err)
+	}
+	<-fb.entered // writer is stalled inside the backend
+	for i := 0; i < cap(s.opCh); i++ {
+		if err := s.Set(fmt.Sprintf("fill%d", i), "v"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blocked := make(chan error, 1)
+	go func() { blocked <- s.Set("overflow", "v") }()
+	for len(s.opCh) < cap(s.opCh) {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // let the extra Set reach its enqueue wait
+
+	flushCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	flushDone := make(chan error, 1)
+	go func() { flushDone <- s.Flush(flushCtx) }()
+	select {
+	case err := <-flushDone:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Flush err = %v, want DeadlineExceeded", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Flush did not honor its context deadline")
+	}
+
+	readCtx, cancel2 := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel2()
+	readDone := make(chan error, 1)
+	go func() {
+		_, _, err := s.ReadFresh(readCtx, "fill0")
+		readDone <- err
+	}()
+	select {
+	case err := <-readDone:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("ReadFresh err = %v, want DeadlineExceeded", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ReadFresh did not honor its context deadline")
+	}
+
+	close(fb.release)
+	if err := <-blocked; err != nil {
+		t.Fatalf("queued Set after release: %v", err)
+	}
+	if err := s.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFallbackDurableWritesAfterCloseFail(t *testing.T) {
+	ctx := context.Background()
+	fb := NewMemoryBackend()
+	_ = fb.Set("k", "v1")
+	s := fallbackOnlyStore(fb)
+	if err := s.SetDurable(ctx, "k", "v2"); err != nil {
+		t.Fatalf("SetDurable before close: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDurable(ctx, "k", "v3"); !errors.Is(err, errIndexedDBClosed) {
+		t.Fatalf("SetDurable after close err = %v, want closed", err)
+	}
+	if v, _ := fb.Get("k"); v != "v2" {
+		t.Fatalf("fallback changed after close: %q, want v2", v)
+	}
+	if _, _, err := s.SwapIfMatch(ctx, "k", "v2", true, "v4"); !errors.Is(err, errIndexedDBClosed) {
+		t.Fatalf("SwapIfMatch after close err = %v, want closed", err)
+	}
+	if v, _ := fb.Get("k"); v != "v2" {
+		t.Fatalf("fallback changed by swap after close: %q, want v2", v)
 	}
 }

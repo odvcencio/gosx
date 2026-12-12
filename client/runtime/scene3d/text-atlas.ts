@@ -14,6 +14,10 @@
 (function() {
 const sceneTextAtlasImages = new Map<string, string>();
 const sceneTextAtlasCanvases = new Map<string, any>();
+// Refcounted per mount: a revision's canvas and PNG stay only while some mount
+// still lists it, so a long-lived page does not retain every past revision.
+const sceneTextAtlasRefs = new Map<string, number>();
+const sceneTextAtlasMounts = new WeakMap<object, Set<string>>();
 const SCENE_TEXT_ATLAS_SCHEME = "gosx-text-atlas:";
 const num = function(value: any, fallback: number): number { const n = Number(value); return value == null || value === "" || !Number.isFinite(n) ? fallback : n; };
 
@@ -60,18 +64,53 @@ function sceneTextAtlasDraw(spec: any): any {
   return canvas;
 }
 
-// sceneTextAtlasRegister draws the listed atlases that are not drawn yet.
-function sceneTextAtlasRegister(list: any): void {
-  if (!Array.isArray(list)) return;
+function sceneTextAtlasReleaseKey(key: string): void {
+  const refs = (sceneTextAtlasRefs.get(key) || 0) - 1;
+  if (refs > 0) { sceneTextAtlasRefs.set(key, refs); return; }
+  sceneTextAtlasRefs.delete(key);
+  sceneTextAtlasImages.delete(key);
+  sceneTextAtlasCanvases.delete(key);
+}
+
+function sceneTextAtlasOwner(owner: any): object | null {
+  return owner && (typeof owner === "object" || typeof owner === "function") ? owner : null;
+}
+
+// sceneTextAtlasRelease drops every key the owner mount currently holds.
+function sceneTextAtlasRelease(owner: any): void {
+  const mount = sceneTextAtlasOwner(owner);
+  if (!mount) return;
+  const keys = sceneTextAtlasMounts.get(mount);
+  if (!keys) return;
+  sceneTextAtlasMounts.delete(mount);
+  keys.forEach((key) => sceneTextAtlasReleaseKey(key));
+}
+
+// sceneTextAtlasRegister draws the listed atlases that are not drawn yet. With
+// an owner, the mount's key set is replaced: keys it no longer lists are
+// released (and forgotten when their last mount lets go).
+function sceneTextAtlasRegister(list: any, owner?: any): void {
+  const mount = sceneTextAtlasOwner(owner);
+  if (!Array.isArray(list)) { if (mount) sceneTextAtlasRelease(mount); return; }
+  const keys = new Set<string>();
   for (const spec of list) {
     const key = spec && typeof spec.texture === "string" ? spec.texture : "";
-    if (!key || sceneTextAtlasImages.has(key)) continue;
+    if (!key) continue;
+    keys.add(key);
+    if (sceneTextAtlasImages.has(key)) continue;
     const canvas = sceneTextAtlasDraw(spec);
     let url = "";
     try { url = canvas && typeof canvas.toDataURL === "function" ? canvas.toDataURL("image/png") : ""; } catch (_error) { url = ""; }
     sceneTextAtlasImages.set(key, url);
     if (canvas) sceneTextAtlasCanvases.set(key, canvas);
   }
+  if (!mount) return;
+  const previous = sceneTextAtlasMounts.get(mount) || new Set<string>();
+  previous.forEach((key) => { if (!keys.has(key)) sceneTextAtlasReleaseKey(key); });
+  keys.forEach((key) => {
+    if (!previous.has(key)) sceneTextAtlasRefs.set(key, (sceneTextAtlasRefs.get(key) || 0) + 1);
+  });
+  sceneTextAtlasMounts.set(mount, keys);
 }
 
 // sceneTextAtlasResolve returns the drawn image of an atlas URL, or "" when the
@@ -82,6 +121,7 @@ function sceneTextAtlasResolve(url: string): string {
 
 (window as any).__gosx_scene3d_text_atlas_api = {
   register: sceneTextAtlasRegister,
+  release: sceneTextAtlasRelease,
   url: sceneTextAtlasResolve,
   canvas: function(url: string): any { return sceneTextAtlasCanvases.get(url) || null; },
 };

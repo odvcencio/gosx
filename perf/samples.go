@@ -60,6 +60,91 @@ func TimingSampleOf(p PageReport) TimingSample {
 	}
 }
 
+// timingSampleMeasured carries one sample's per-metric availability next to
+// its values, so a median over samples never turns an unavailable reading
+// into a measured zero. Legacy pages without MetricAvailability infer
+// availability from nonzero values via pageMetricAvailability.
+type timingSampleMeasured struct {
+	sample     TimingSample
+	navigation bool
+	lcp        bool
+	longTasks  bool
+	hydration  bool
+}
+
+func timingSampleMeasuredOf(p PageReport) timingSampleMeasured {
+	available := pageMetricAvailability(&p)
+	return timingSampleMeasured{
+		sample:     TimingSampleOf(p),
+		navigation: available.Navigation,
+		lcp:        available.LCP,
+		longTasks:  available.LongTasks,
+		hydration:  available.Hydration,
+	}
+}
+
+// medianTimingMeasured medians each metric over its available readings only
+// and reports which metrics had any available reading. Load timings keep
+// MedianTiming's drop-zero rule among available readings; blocking time and
+// hydration keep genuine measured zeros.
+func medianTimingMeasured(samples []timingSampleMeasured) (TimingSample, timingSampleMeasured) {
+	var avail timingSampleMeasured
+	pick := func(measured func(timingSampleMeasured) bool, get func(TimingSample) float64) float64 {
+		values := make([]float64, 0, len(samples))
+		for _, s := range samples {
+			if measured(s) {
+				values = append(values, get(s.sample))
+			}
+		}
+		if len(values) == 0 {
+			return 0
+		}
+		positive := values[:0]
+		for _, v := range values {
+			if v > 0 {
+				positive = append(positive, v)
+			}
+		}
+		if len(positive) > 0 {
+			return median(positive)
+		}
+		return median(values)
+	}
+	pickAll := func(measured func(timingSampleMeasured) bool, get func(TimingSample) float64) float64 {
+		values := make([]float64, 0, len(samples))
+		for _, s := range samples {
+			if measured(s) {
+				values = append(values, get(s.sample))
+			}
+		}
+		if len(values) == 0 {
+			return 0
+		}
+		return median(values)
+	}
+	anyMeasured := func(measured func(timingSampleMeasured) bool) bool {
+		for _, s := range samples {
+			if measured(s) {
+				return true
+			}
+		}
+		return false
+	}
+	avail.navigation = anyMeasured(func(s timingSampleMeasured) bool { return s.navigation })
+	avail.lcp = anyMeasured(func(s timingSampleMeasured) bool { return s.lcp })
+	avail.longTasks = anyMeasured(func(s timingSampleMeasured) bool { return s.longTasks })
+	avail.hydration = anyMeasured(func(s timingSampleMeasured) bool { return s.hydration })
+	out := TimingSample{
+		TTFBMs:        pick(func(s timingSampleMeasured) bool { return s.navigation }, func(s TimingSample) float64 { return s.TTFBMs }),
+		DCLMs:         pick(func(s timingSampleMeasured) bool { return s.navigation }, func(s TimingSample) float64 { return s.DCLMs }),
+		FullyLoadedMs: pick(func(s timingSampleMeasured) bool { return s.navigation }, func(s TimingSample) float64 { return s.FullyLoadedMs }),
+		LCPMs:         pick(func(s timingSampleMeasured) bool { return s.lcp }, func(s TimingSample) float64 { return s.LCPMs }),
+		TBTMs:         pickAll(func(s timingSampleMeasured) bool { return s.longTasks }, func(s TimingSample) float64 { return s.TBTMs }),
+		HydrationMs:   pickAll(func(s timingSampleMeasured) bool { return s.hydration }, func(s TimingSample) float64 { return s.HydrationMs }),
+	}
+	return out, avail
+}
+
 // MedianTiming returns the per-metric median of samples. Each metric is
 // ordered on its own, so the result may combine values from different
 // samples. For an even count the median is the mean of the two middle values.
@@ -112,15 +197,30 @@ func median(values []float64) float64 {
 
 // applyMedianTiming records samples on the page and replaces only its timing
 // fields with the median. Every other field keeps the first measurement.
-func applyMedianTiming(page *PageReport, samples []TimingSample) {
-	m := MedianTiming(samples)
-	page.TimingSamples = samples
+// Availability follows the readings the median was taken over, so a metric
+// no sample measured stays unavailable instead of passing as a zero.
+func applyMedianTiming(page *PageReport, samples []timingSampleMeasured) {
+	m, avail := medianTimingMeasured(samples)
+	plain := make([]TimingSample, len(samples))
+	for i, s := range samples {
+		plain[i] = s.sample
+	}
+	// Snapshot inferred availability before overwriting the timing fields.
+	inferred := pageMetricAvailability(page)
+	page.TimingSamples = plain
 	page.TTFBMs = m.TTFBMs
 	page.DCLMs = m.DCLMs
 	page.FullyLoadedMs = m.FullyLoadedMs
 	page.LargestContentfulPaintMs = m.LCPMs
 	page.TotalBlockingTimeMs = m.TBTMs
 	page.IslandHydrationMs = m.HydrationMs
+	if page.MetricAvailability == nil {
+		page.MetricAvailability = &inferred
+	}
+	page.MetricAvailability.Navigation = avail.navigation
+	page.MetricAvailability.LCP = avail.lcp
+	page.MetricAvailability.LongTasks = avail.longTasks
+	page.MetricAvailability.Hydration = avail.hydration
 }
 
 // SampleTimings measures every page of report n-1 more times, each in a fresh
@@ -147,7 +247,7 @@ func sampleTimings(s *Scenario, report *Report, n int, run func(*Scenario) (*Rep
 		if RendererRecovery(*page) != "" {
 			continue
 		}
-		samples := []TimingSample{TimingSampleOf(*page)}
+		samples := []timingSampleMeasured{timingSampleMeasuredOf(*page)}
 		for k := 1; k < n; k++ {
 			extra := *s
 			extra.URLs = []string{page.URL}
@@ -163,12 +263,12 @@ func sampleTimings(s *Scenario, report *Report, n int, run func(*Scenario) (*Rep
 				fmt.Fprintf(diagnostics, "gosx perf: route %s timing sample %d/%d recovered the renderer (%s); dropped\n", page.URL, k+1, n, reason)
 				continue
 			}
-			samples = append(samples, TimingSampleOf(again.Pages[0]))
+			samples = append(samples, timingSampleMeasuredOf(again.Pages[0]))
 		}
 		applyMedianTiming(page, samples)
 		sampled = true
 		fmt.Fprintf(diagnostics, "gosx perf: route %s %d timing sample(s): lcp %s ms, median %.0f ms\n",
-			page.URL, len(samples), joinSamples(samples, func(s TimingSample) float64 { return s.LCPMs }), page.LargestContentfulPaintMs)
+			page.URL, len(samples), joinSamples(page.TimingSamples, func(s TimingSample) float64 { return s.LCPMs }), page.LargestContentfulPaintMs)
 	}
 	if sampled {
 		finalizeScenarioReport(report)

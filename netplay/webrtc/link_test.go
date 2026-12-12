@@ -2,12 +2,14 @@ package webrtc
 
 import (
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
+	pion "github.com/pion/webrtc/v4"
 
 	"m31labs.dev/gosx/hub"
 	"m31labs.dev/gosx/netplay"
@@ -189,4 +191,51 @@ func TestMatchOverWebSocketFallbackHasZeroDesyncs(t *testing.T) {
 		}
 	}
 	runMatchOn(t, "fallback", 240, [2]netplay.Transport{conns[0], conns[1]}, links)
+}
+
+func TestLinkSendRacingPeerCloseDoesNotPanic(t *testing.T) {
+	s, err := NewServer(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	link := s.Link("race-client")
+
+	pc, err := pion.NewPeerConnection(pion.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	dc, err := pc.CreateDataChannel(ChannelLabel, channelInit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newPeer("race-client", "race", pc, dc, 16)
+	link.peer.Store(p)
+
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		for i := 0; i < 200000; i++ {
+			runtime.Gosched()
+		}
+		close(p.done)
+	}()
+
+	// The peer disconnects at an arbitrary point during this loop. Before
+	// the fix, Link.Send could load the peer in its route check and then
+	// dereference nil from the second lookup.
+loop:
+	for {
+		_ = link.Send([]byte("x"))
+		select {
+		case <-closed:
+			break loop
+		default:
+		}
+	}
+
+	if err := link.Send([]byte("x")); err != nil {
+		t.Fatalf("send after peer close: %v", err)
+	}
 }

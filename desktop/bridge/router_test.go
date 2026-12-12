@@ -369,3 +369,59 @@ func TestRouterInvalidJSON(t *testing.T) {
 		t.Fatalf("error = %+v", got.Error)
 	}
 }
+
+func TestRouterEmptyStreamEndSendsVoidResponse(t *testing.T) {
+	s := &sink{}
+	r := NewRouter(s.send, Limit{})
+	r.Register("empty", func(ctx *Context) error { return ctx.End() })
+
+	if err := r.Dispatch(`{"op":"req","id":"end-1","method":"empty"}`); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	if s.len() != 1 {
+		t.Fatalf("frames = %d, want exactly one terminal response", s.len())
+	}
+	got := s.frameAt(0)
+	if got.Op != OpResponse || got.ID != "end-1" {
+		t.Fatalf("frame = %+v, want one void response carrying the request id", got)
+	}
+}
+
+func TestRouterLimitFaultsPreserveRequestID(t *testing.T) {
+	s := &sink{}
+	r := NewRouter(s.send, Limit{MaxBytes: 32})
+	r.Register("echo", func(ctx *Context) error { return ctx.Respond("ok") })
+
+	big := `{"op":"req","id":"big-1","method":"echo","payload":"` + strings.Repeat("x", 64) + `"}`
+	_ = r.Dispatch(big)
+	got := s.frameAt(0)
+	if got.ID != "big-1" || got.Error == nil || got.Error.Code != CodeTooLarge {
+		t.Fatalf("oversized fault = %+v %+v, want id big-1 with CodeTooLarge", got, got.Error)
+	}
+
+	s2 := &sink{}
+	r2 := NewRouter(s2.send, Limit{Rate: 1, Burst: 1})
+	raw := `{"op":"req","id":"burst-1","method":"echo"}`
+	_ = r2.Dispatch(raw)
+	_ = r2.Dispatch(raw)
+	fault := s2.frameAt(1)
+	if fault.ID != "burst-1" || fault.Error == nil || fault.Error.Code != CodeRateLimited {
+		t.Fatalf("rate fault = %+v %+v, want id burst-1 with CodeRateLimited", fault, fault.Error)
+	}
+}
+
+func TestRouterFractionalRateAdmitsFirstMessage(t *testing.T) {
+	if got := (Limit{Rate: 0.5}).withDefaults(); got.Burst != 1 {
+		t.Fatalf("burst for rate 0.5 = %d, want implicit burst of at least 1", got.Burst)
+	}
+	s := &sink{}
+	r := NewRouter(s.send, Limit{Rate: 0.5})
+	r.Register("echo", func(ctx *Context) error { return ctx.Respond("ok") })
+	if err := r.Dispatch(`{"op":"req","id":"frac-1","method":"echo"}`); err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	got := s.frameAt(0)
+	if got.Op != OpResponse || got.ID != "frac-1" {
+		t.Fatalf("frame = %+v, want the first fractional-rate message admitted", got)
+	}
+}

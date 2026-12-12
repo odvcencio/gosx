@@ -373,3 +373,60 @@ func BenchmarkSceneAcceleratorBuildInstanced10000(b *testing.B) {
 }
 
 var accelSink *SceneAccelerator
+
+func TestRaycastMalformedIndicesDoNotFabricateHit(t *testing.T) {
+	positions := []float64{
+		1, 0, 0, 0, 1, 0, 1, 1, 0, // vertices 0-2
+		-2, 0, 0, 0, -2, 0, -2, -2, 0, // vertices 3-5: the valid triangle
+	}
+	for _, bad := range []int{99, math.MaxInt / 2} {
+		graph := NewGraph(Mesh{
+			ID: "mesh",
+			Geometry: BufferGeometry{
+				Positions: positions,
+				Indices:   []int{0, 1, bad, 3, 4, 5},
+			},
+		})
+		fabricated := Ray{Origin: Vec3(0.25, 0.25, 1), Direction: Vec3(0, 0, -1)}
+		if hit, ok := RaycastGraph(graph, fabricated); ok {
+			t.Fatalf("index %d: direct picking fabricated a hit at %#v", bad, hit)
+		}
+		accel := NewSceneAccelerator(graph)
+		if trace := accel.Trace(fabricated); trace.Closest != nil {
+			t.Fatalf("index %d: accelerated picking fabricated a hit at %#v", bad, *trace.Closest)
+		}
+		validRay := Ray{Origin: Vec3(-1.5, -1, 1), Direction: Vec3(0, 0, -1)}
+		hit, ok := RaycastGraph(graph, validRay)
+		if !ok || hit.ID != "mesh" {
+			t.Fatalf("index %d: valid triangle missed by direct picking: %#v ok=%v", bad, hit, ok)
+		}
+		if trace := accel.Trace(validRay); trace.Closest == nil || trace.Closest.ID != "mesh" {
+			t.Fatalf("index %d: valid triangle missed by accelerated picking: %#v", bad, trace.Closest)
+		}
+	}
+}
+
+func TestAcceleratedLinePickingHonoursSegmentSelection(t *testing.T) {
+	points := []Vector3{Vec3(0, 0, 0), Vec3(2, 0, 0), Vec3(0, 2, 0), Vec3(2, 2, 0)}
+	graph := NewGraph(
+		Mesh{ID: "first", Geometry: LinesGeometry{Points: points, Segments: [][2]int{{0, 1}}}},
+		Mesh{ID: "second", Geometry: LinesGeometry{Points: points, Segments: [][2]int{{2, 3}}}},
+	)
+	accel := NewSceneAccelerator(graph)
+	for _, tc := range []struct {
+		ray  Ray
+		want string
+	}{
+		{Ray{Origin: Vec3(1, 0, 1), Direction: Vec3(0, 0, -1)}, "first"},
+		{Ray{Origin: Vec3(1, 2, 1), Direction: Vec3(0, 0, -1)}, "second"},
+	} {
+		hit, ok := RaycastGraph(graph, tc.ray)
+		if !ok || hit.ID != tc.want {
+			t.Fatalf("direct picking = %#v ok=%v, want %q", hit, ok, tc.want)
+		}
+		trace := accel.Trace(tc.ray)
+		if trace.Closest == nil || trace.Closest.ID != tc.want {
+			t.Fatalf("accelerated picking = %#v, want %q", trace.Closest, tc.want)
+		}
+	}
+}

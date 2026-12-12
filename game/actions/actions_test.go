@@ -512,6 +512,15 @@ func TestLabels(t *testing.T) {
 	}
 }
 
+func TestPadRadialDiagonalFullDeflection(t *testing.T) {
+	for _, c := range []struct{ x, y float64 }{{1, 0}, {1, 1}, {0.6, 0.8}} {
+		x, y := radial(c.x, c.y, 0.2)
+		if got := x*x + y*y; got > 1+1e-9 || got < 1-1e-9 {
+			t.Errorf("(%v,%v): |out|^2 = %v, want 1", c.x, c.y, got)
+		}
+	}
+}
+
 func TestRouterLocalMultiplayer(t *testing.T) {
 	p1, p2 := NewMap(), NewMap()
 	for i, m := range []*Map{p1, p2} {
@@ -566,6 +575,105 @@ func TestRouterLocalMultiplayer(t *testing.T) {
 		t.Fatal("broadcast")
 	}
 	r.ReleaseAll()
+}
+
+type errReadBackend struct{ err error }
+
+func (b errReadBackend) Get(string) (string, bool)         { return "", false }
+func (b errReadBackend) Set(string, string) error          { return nil }
+func (b errReadBackend) Delete(string) error               { return nil }
+func (b errReadBackend) Read(string) (string, bool, error) { return "", false, b.err }
+
+func TestRouterUnassignReleasesOnlyRemovedDevice(t *testing.T) {
+	m := NewMap()
+	m.Define(Context{Name: "g", Actions: []ActionDef{
+		{Name: "jump", Bindings: []Binding{{Source: PadButton(0)}, {Source: Key("Space")}}},
+	}})
+	m.Push("g")
+	r := NewRouter(m)
+	if err := r.Assign(PadDevice(0), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Assign(DeviceKeyboard, 0); err != nil {
+		t.Fatal(err)
+	}
+	r.Feed(Event{Device: PadDevice(0), Source: PadButton(0), Value: 1})
+	m.Update(frame)
+	if !m.Down("jump") {
+		t.Fatal("pad press should hold jump")
+	}
+	// Unassigning the pad releases its contribution; the later keyboard
+	// release must not be needed to drop the action.
+	r.Unassign(PadDevice(0), 0)
+	m.Update(frame)
+	if m.Down("jump") {
+		t.Fatal("jump stayed down after its only device was unassigned")
+	}
+
+	// Removing a nonexistent route must not release an unaffected player.
+	r.Feed(Event{Device: DeviceKeyboard, Source: Key("Space"), Value: 1})
+	m.Update(frame)
+	if !m.Down("jump") {
+		t.Fatal("keyboard press should hold jump")
+	}
+	r.Unassign(PadDevice(1), 0)
+	m.Update(frame)
+	if !m.Down("jump") {
+		t.Fatal("unassigning a nonexistent route released the keyboard hold")
+	}
+
+	// A second device still holding the same action preserves it.
+	r.Feed(Event{Device: PadDevice(0), Source: PadButton(0), Value: 1})
+	if err := r.Assign(PadDevice(0), 0); err != nil {
+		t.Fatal(err)
+	}
+	r.Feed(Event{Device: PadDevice(0), Source: PadButton(0), Value: 1})
+	m.Update(frame)
+	r.Unassign(DeviceKeyboard, 0)
+	m.Update(frame)
+	if !m.Down("jump") {
+		t.Fatal("jump dropped while pad still held it")
+	}
+	r.ReleaseAll()
+}
+
+func TestRebindUnboundSlotKeepsDefaultClass(t *testing.T) {
+	m := newMap()
+	if err := m.Unbind("gameplay", "jump", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Rebind("gameplay", "jump", 0, PadButton(1), ConflictReject); !errors.Is(err, ErrWrongClass) {
+		t.Fatalf("gamepad into unbound keyboard slot: err = %v, want ErrWrongClass", err)
+	}
+	if _, err := m.Rebind("gameplay", "jump", 0, Key("KeyJ"), ConflictReject); err != nil {
+		t.Fatalf("keyboard replacement: %v", err)
+	}
+	fresh := newMap()
+	if _, err := fresh.Import(m.Export()); err != nil {
+		t.Fatal(err)
+	}
+	got := fresh.Bindings("gameplay", "jump")
+	if len(got) == 0 || got[0].Source != Key("KeyJ") {
+		t.Fatalf("imported jump bindings = %v, want first KeyJ", got)
+	}
+}
+
+func TestMapLoadPropagatesReadError(t *testing.T) {
+	sentinel := errors.New("backend denied read")
+	m := newMap()
+	before := m.Export()
+	store := storage.New("test", errReadBackend{err: sentinel})
+	found, err := m.Load(store, "bindings")
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("Load err = %v, want sentinel", err)
+	}
+	if found {
+		t.Fatal("Load reported found on read error")
+	}
+	after := m.Export()
+	if len(after.Contexts) != len(before.Contexts) {
+		t.Fatalf("bindings changed on read error: %v -> %v", before, after)
+	}
 }
 
 type fakePads struct{ pads []host.GamepadState }

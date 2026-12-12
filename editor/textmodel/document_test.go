@@ -82,3 +82,26 @@ func TestDocument_Version(t *testing.T) {
 		t.Fatal("version should increment after edit")
 	}
 }
+
+func TestDocumentInvalidRangesRejected(t *testing.T) {
+	doc := NewDocument("abc")
+	doc.Insert(Position{Line: 0, Col: -1}, "X")
+	if doc.Content() != "Xabc" {
+		t.Fatalf("negative-col insert = %q, want Xabc (clamped)", doc.Content())
+	}
+	v := doc.Version()
+	doc.Delete(Range{Start: Position{Line: 0, Col: 2}, End: Position{Line: 0, Col: 1}})
+	if doc.Content() != "Xabc" || doc.Version() != v {
+		t.Fatalf("reversed delete mutated: %q v=%d want v=%d", doc.Content(), doc.Version(), v)
+	}
+	doc.Delete(Range{Start: Position{Line: 9, Col: 0}, End: Position{Line: 9, Col: 1}})
+	doc.Replace(Range{Start: Position{Line: 0, Col: 3}, End: Position{Line: 0, Col: 1}}, "Y")
+	doc.Replace(Range{Start: Position{Line: -1, Col: 0}, End: Position{Line: 0, Col: 1}}, "Y")
+	if doc.Content() != "Xabc" || doc.Version() != v {
+		t.Fatalf("out-of-range edits mutated: %q v=%d want v=%d", doc.Content(), doc.Version(), v)
+	}
+	doc.Replace(Range{Start: Position{Line: 0, Col: -5}, End: Position{Line: 0, Col: 1}}, "Z")
+	if doc.Content() != "Zabc" {
+		t.Fatalf("negative-col replace = %q, want Zabc", doc.Content())
+	}
+}

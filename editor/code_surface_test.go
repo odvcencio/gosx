@@ -341,3 +341,22 @@ func TestCodeOptionsRenderTypedRuntimeContract(t *testing.T) {
 		}
 	}
 }
+
+func TestReadOnlyCodeToolbarDisablesMutatingCommands(t *testing.T) {
+	ed := New("code", Options{Surface: SurfaceCode, ReadOnly: true, AutoSaveURL: "/save", Content: "x"})
+	html := gosx.RenderHTML(ed.Render())
+	for _, want := range []string{
+		`data-code-command="comment" aria-label="Toggle line comment" disabled`,
+		`data-code-find-action="replace" disabled`,
+		`data-code-find-action="replace-all" disabled`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("read-only toolbar missing %q in %s", want, html)
+		}
+	}
+	for _, want := range []string{`data-code-command="find"`, `data-code-command="goto"`, `data-code-command="bracket"`} {
+		if !strings.Contains(html, want) {
+			t.Fatalf("read-only toolbar lost navigation %q", want)
+		}
+	}
+}

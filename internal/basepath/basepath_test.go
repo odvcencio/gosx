@@ -87,3 +87,15 @@ func TestExportDiscoveryDoesNotExposeUnprefixedPages(t *testing.T) {
 		}
 	}
 }
+
+func TestHTMLSrcsetPreservesCommasInURLs(t *testing.T) {
+	got := HTML("/app", `<img srcset="/images/a,b.png 2x">`)
+	if want := `srcset="/app/images/a,b.png 2x"`; !strings.Contains(got, want) {
+		t.Fatalf("srcset comma URL: got %s want %s", got, want)
+	}
+	// Ordinary multi-candidate still works.
+	got = HTML("/app", `<img srcset="/a.png 1x, /b.png 2x">`)
+	if want := `srcset="/app/a.png 1x, /app/b.png 2x"`; !strings.Contains(got, want) {
+		t.Fatalf("srcset ordinary: got %s want %s", got, want)
+	}
+}

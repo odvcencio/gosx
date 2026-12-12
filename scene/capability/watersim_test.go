@@ -87,7 +87,7 @@ func TestWaterSimWebGPURunsTheSameFiveStages(t *testing.T) {
 	}
 	webgpu := readRenderer(t, webgpuWaterChunkPath)
 	for _, symbol := range []string{
-		"function dispatchWaterComputeStage(encoder, system, entry, stage, fallbackPipeline, sharedPass, waterState: any, device: any) {",
+		"function dispatchWaterComputeStage(encoder, system, entry, stage, fallbackPipeline, sharedPass, waterState: any, device: any, eventBindGroup?: any) {",
 		`encoder.beginComputePass({ label: "gosx-water-sim-normal-pass" })`,
 		`dispatchWaterComputeStage(encoder, system, entry, "simulation", simulationCompute.pipeline, waterSimPass, waterState, device)`,
 		`dispatchWaterComputeStage(encoder, system, entry, "normal", normalCompute.pipeline, waterSimPass, waterState, device)`,

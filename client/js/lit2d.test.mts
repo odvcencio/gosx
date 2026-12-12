@@ -191,3 +191,49 @@ test("lit2d shipped sources are confined to their optional chunk", () => {
   assert.equal(fs.existsSync(new URL("./bootstrap-feature-lit2d.js", import.meta.url)), false, "no bundle is committed under client/js");
   assert.match(readBuilt("bootstrap-feature-lit2d.js"), /MIT License, Copyright \(c\) 2026 Shikhar\. See THIRD_PARTY_NOTICES\.md\./);
 });
+
+test("lit2d WebGL2 depth-write-only passes enable depth testing with ALWAYS", async () => {
+  const run = runtime("webgl2");
+  const result = plain(await run(`(async () => {
+    const calls = [];
+    const constants = new Map();
+    let nextConst = 1000;
+    const constant = (name) => { if (!constants.has(name)) constants.set(name, nextConst++); return constants.get(name); };
+    const generic = new Map();
+    const methods = {
+      getExtension: () => null,
+      getParameter: (name) => name === constant("MAX_TEXTURE_SIZE") ? 4096 : 16,
+      createSampler: () => ({}),
+      createShader: () => ({}),
+      createProgram: () => ({}),
+      createTexture: () => ({}),
+      createFramebuffer: () => ({}),
+      getShaderParameter: () => true,
+      getProgramParameter: () => true,
+      getError: () => constant("NO_ERROR"),
+      checkFramebufferStatus: () => constant("FRAMEBUFFER_COMPLETE"),
+    };
+    const gl = new Proxy({}, { get(t, p) {
+      if (p in methods) return methods[p];
+      if (typeof p !== "string") return undefined;
+      if (/^[A-Z0-9_]+$/.test(p)) return constant(p);
+      if (!generic.has(p)) generic.set(p, (...args) => { calls.push([p, ...args]); });
+      return generic.get(p);
+    }});
+    const canvas = { width: 2, height: 2, getContext: () => gl };
+    const driver = litCreateWebGL2(canvas);
+    const material = (pipeline) => ({ vertex: "void main(){}", fragment: "void main(){}", layout: { kind: "screen", wgsl: { group: 0 }, textures: [], pipeline, uniformBlock: { size: 16, fields: [] } } });
+    const target = { width: 2, height: 2, format: "rgba8unorm", framebuffer: {} };
+    const depth = { width: 2, height: 2, format: "depth24plus", glTexture: {} };
+    await driver.run(material({ depthWrite: true, depthTest: false, blend: "opaque" }), target, {}, {}, depth);
+    const writeOnlyFuncs = calls.filter(c => c[0] === "depthFunc").map(c => c[1]);
+    const writeOnlyEnabled = calls.filter(c => c[0] === "enable").map(c => c[1]);
+    calls.length = 0;
+    await driver.run(material({ depthWrite: false, depthTest: true, blend: "opaque" }), target, {}, {}, depth);
+    const testedFuncs = calls.filter(c => c[0] === "depthFunc").map(c => c[1]);
+    return { writeOnlyFuncs, writeOnlyEnabled, testedFuncs, depthTest: constant("DEPTH_TEST"), always: constant("ALWAYS"), lequal: constant("LEQUAL") };
+  })()`)) as { writeOnlyFuncs: number[]; writeOnlyEnabled: number[]; testedFuncs: number[]; depthTest: number; always: number; lequal: number };
+  assert.deepEqual(result.writeOnlyFuncs, [result.always], "depth-write-only pass must use ALWAYS so its writes land");
+  assert.ok(result.writeOnlyEnabled.includes(result.depthTest), "depth-write-only pass must enable DEPTH_TEST");
+  assert.deepEqual(result.testedFuncs, [result.lequal], "tested pass keeps LEQUAL");
+});

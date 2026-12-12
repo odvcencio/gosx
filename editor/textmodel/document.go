@@ -58,6 +58,9 @@ func (d *LocalDocument) Insert(pos Position, text string) {
 	}
 	line := d.lines[pos.Line]
 	col := pos.Col
+	if col < 0 {
+		col = 0
+	}
 	if col > len(line) {
 		col = len(line)
 	}
@@ -96,16 +99,28 @@ func (d *LocalDocument) Delete(rng Range) {
 	if rng.Empty() {
 		return
 	}
+	if !d.validRange(rng) {
+		return
+	}
 	startLine := d.lines[rng.Start.Line]
 	endLine := d.lines[rng.End.Line]
 
 	startCol := rng.Start.Col
+	if startCol < 0 {
+		startCol = 0
+	}
 	if startCol > len(startLine) {
 		startCol = len(startLine)
 	}
 	endCol := rng.End.Col
+	if endCol < 0 {
+		endCol = 0
+	}
 	if endCol > len(endLine) {
 		endCol = len(endLine)
+	}
+	if rng.Start.Line == rng.End.Line && startCol > endCol {
+		return
 	}
 
 	merged := make([]byte, 0, startCol+len(endLine)-endCol)
@@ -121,6 +136,16 @@ func (d *LocalDocument) Delete(rng Range) {
 }
 
 func (d *LocalDocument) Replace(rng Range, text string) {
+	if !d.validRange(rng) {
+		return
+	}
 	d.Delete(rng)
 	d.Insert(rng.Start, text)
+}
+
+func (d *LocalDocument) validRange(rng Range) bool {
+	if rng.End.Before(rng.Start) {
+		return false
+	}
+	return rng.Start.Line >= 0 && rng.Start.Line < len(d.lines) && rng.End.Line >= 0 && rng.End.Line < len(d.lines)
 }

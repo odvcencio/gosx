@@ -91,6 +91,9 @@ function createSceneWebGPUWater(host: any) {
     SCENE_WATER_OBJECT_MESH_SHADOW_FRAGMENT_SOURCE, sceneWaterObjectMeshFragmentSource,
   } = sceneWebGPUWaterShaders(host);
   var WATER_MAX_DISPLACEMENT_SPHERES = 32;
+  var WATER_EVENT_UNIFORM_BYTES = 256;
+  var WATER_EVENT_SPHERE_BYTES = WATER_MAX_DISPLACEMENT_SPHERES * 16;
+  var WATER_EVENT_UNIFORM_SLOTS = 64;
   var WATER_CAUSTICS_TEXTURE_FORMAT = "rgba8unorm";
   var WATER_CAUSTICS_TEXTURE_SIZE = 1024;
   var WATER_OBJECT_TEXTURE_FORMAT = "rgba8unorm";
@@ -552,12 +555,12 @@ function createSceneWebGPUWater(host: any) {
   // whether they're in the same pass or different passes, so batching
   // dispatches into a shared pass changes nothing about visibility -- only
   // the number of beginComputePass/end() calls encoded.
-  function dispatchWaterPass(encoder, system, pipeline, sharedPass) {
+  function dispatchWaterPass(encoder, system, pipeline, sharedPass, bindGroupOverride?: unknown) {
     if (!system || !pipeline) return 0;
     var pass = sharedPass || (encoder && encoder.beginComputePass({ label: "gosx-water-pass" }));
     if (!pass) return 0;
     pass.setPipeline(wgpuRequirePipeline(pipeline));
-    pass.setBindGroup(0, system.computeBindGroups[system.activeIndex]);
+    pass.setBindGroup(0, bindGroupOverride || system.computeBindGroups[system.activeIndex]);
     pass.dispatchWorkgroups(Math.ceil(system.cellCount / 64));
     if (!sharedPass) pass.end();
     system.activeIndex = system.activeIndex === 0 ? 1 : 0;
@@ -1281,7 +1284,7 @@ function createSceneWebGPUWater(host: any) {
     var dropRadius = Math.max(0.0001, Math.min(0.5, sceneNumber(entry && entry.dropEventRadius, sceneNumber(entry && entry.dropRadius, 0.03))));
     var dropStrength = Math.max(-1, Math.min(1, sceneNumber(entry && entry.dropEventStrength, sceneNumber(entry && entry.dropStrength, 0.01))));
     return {
-      uniformSlotSuffix: "water-drop-" + String((system && system.id) || "water"),
+      uniformSlotSuffix: "water-drop-" + String((system && system.id) || "water") + (entry && entry._waterEventSlot !== undefined ? "-" + entry._waterEventSlot : ""),
       uniforms: {
         dropCenter: [dropX, dropZ],
         dropRadius: dropRadius,
@@ -1308,7 +1311,7 @@ function createSceneWebGPUWater(host: any) {
     var half = state.halfSize || { x: 0, y: 0, z: 0 };
     var spheres = Array.isArray(state.spheres) ? state.spheres : [];
     return {
-      uniformSlotSuffix: "water-displacement-" + String((system && system.id) || "water"),
+      uniformSlotSuffix: "water-displacement-" + String((system && system.id) || "water") + (system && system._waterEventSlotCurrent !== undefined ? "-" + system._waterEventSlotCurrent : ""),
       uniforms: {
         objectKind: sceneNumber(state.kind, 0),
         displacementScale: sceneNumber(state.displacementScale, 0),
@@ -1498,6 +1501,78 @@ function createSceneWebGPUWater(host: any) {
     };
   }
 
+  // Per-event arena slots: every queued event in one tick writes its own
+  // uniform (and sphere snapshot) slot and dispatches through a bind group
+  // bound to that slot, so later events cannot overwrite the uniforms an
+  // earlier recorded dispatch will read at submission time. Slots are
+  // reset each tick in updateWaterSystems; queue order makes next-tick
+  // reuse safe. Retired (grown-past) arenas are destroyed at the next reset.
+  type WaterEventBufferLike = { destroy: () => void };
+  type WaterEventDeviceLike = {
+    createBuffer(descriptor: { label: string; size: number; usage: number }): WaterEventBufferLike;
+  };
+  type WaterEventSystemLike = {
+    _waterEventSlot?: number;
+    _waterEventUniformBuffer?: WaterEventBufferLike | null;
+    _waterEventSphereBuffer?: WaterEventBufferLike | null;
+    _waterEventUniformCapacity?: number;
+    _waterEventSphereCapacity?: number;
+    _waterEventRetiredBuffers?: WaterEventBufferLike[];
+    activeIndex?: number;
+    bufferA?: unknown;
+    bufferB?: unknown;
+  };
+  function waterEventSlot(system: WaterEventSystemLike): number {
+    var slot = Math.max(0, Math.floor(sceneNumber(system && system._waterEventSlot, 0)));
+    system._waterEventSlot = slot + 1;
+    return slot;
+  }
+  function ensureWaterEventArena(system: WaterEventSystemLike, device: WaterEventDeviceLike, uniform: boolean, slotsNeeded: number) {
+    var bufKey: "_waterEventUniformBuffer" | "_waterEventSphereBuffer" = uniform ? "_waterEventUniformBuffer" : "_waterEventSphereBuffer";
+    var capKey: "_waterEventUniformCapacity" | "_waterEventSphereCapacity" = uniform ? "_waterEventUniformCapacity" : "_waterEventSphereCapacity";
+    var bytes = uniform ? WATER_EVENT_UNIFORM_BYTES : WATER_EVENT_SPHERE_BYTES;
+    var capacity = Math.max(0, Math.floor(sceneNumber(system[capKey], 0)));
+    if (system[bufKey] && capacity >= slotsNeeded) return;
+    var next = Math.max(WATER_EVENT_UNIFORM_SLOTS, capacity);
+    while (next < slotsNeeded) next *= 2;
+    if (system[bufKey]) (system._waterEventRetiredBuffers || (system._waterEventRetiredBuffers = [])).push(system[bufKey]);
+    system[bufKey] = device.createBuffer({
+      label: uniform ? "gosx-water-event-uniforms" : "gosx-water-event-spheres",
+      size: next * bytes,
+      usage: (uniform ? GPUBufferUsage.UNIFORM : GPUBufferUsage.STORAGE) | GPUBufferUsage.COPY_DST,
+    });
+    system[capKey] = next;
+  }
+  function ensureWaterEventArenas(system: WaterEventSystemLike, device: WaterEventDeviceLike, slotsNeeded: number) {
+    ensureWaterEventArena(system, device, true, slotsNeeded);
+    ensureWaterEventArena(system, device, false, slotsNeeded);
+  }
+  function destroyRetiredWaterEventArenas(system: WaterEventSystemLike) {
+    var retired = system && system._waterEventRetiredBuffers;
+    if (!Array.isArray(retired)) return;
+    for (var i = 0; i < retired.length; i++) if (retired[i] && typeof retired[i].destroy === "function") retired[i].destroy();
+    system._waterEventRetiredBuffers = [];
+  }
+  function createWaterEventComputeBindGroup(system: WaterEventSystemLike, waterState: any, device: any, uniformSlot: number, sphereSlot: number) {
+    var readBuffer = system.activeIndex === 0 ? system.bufferA : system.bufferB;
+    var writeBuffer = system.activeIndex === 0 ? system.bufferB : system.bufferA;
+    return device.createBindGroup({
+      label: "gosx-water-event-compute-bg",
+      layout: waterState.waterComputeBindGroupLayout,
+      entries: [
+        { binding: 0, resource: { buffer: system._waterEventUniformBuffer, offset: uniformSlot * WATER_EVENT_UNIFORM_BYTES, size: WATER_EVENT_UNIFORM_BYTES } },
+        { binding: 1, resource: { buffer: readBuffer } },
+        { binding: 2, resource: { buffer: writeBuffer } },
+        { binding: 3, resource: { buffer: system._waterEventSphereBuffer, offset: sphereSlot * WATER_EVENT_SPHERE_BYTES, size: WATER_EVENT_SPHERE_BYTES } },
+      ],
+    });
+  }
+  function snapshotWaterEventSpheres(system: WaterEventSystemLike, waterState: any, device: any, sphereSlot: number) {
+    if (!system._waterEventSphereBuffer || !waterState.waterObjectSphereScratch) return;
+    var data = waterState.waterObjectSphereScratch;
+    device.queue.writeBuffer(system._waterEventSphereBuffer, sphereSlot * WATER_EVENT_SPHERE_BYTES, data.slice ? data.slice() : data);
+  }
+
   function dispatchWaterObjectDisplacementEvents(system, entry, encoder, pipeline, currentTime, waterState: any, device: any) {
     if (!system || !encoder || !pipeline) {
       return { dispatches: 0, selena: 0, selenaFallback: 0, lastID: Math.max(0, Math.floor(sceneNumber(system && system.lastObjectDisplacementEventID, 0))) };
@@ -1521,14 +1596,20 @@ function createSceneWebGPUWater(host: any) {
         nextLastID = Math.max(nextLastID, id);
         continue;
       }
-      device.queue.writeBuffer(system.uniformBuffer, 0, sceneWaterUniformData(system, eventEntry, 0, currentTime, { transientObject: true }, waterState, device));
+      var slot = waterEventSlot(system);
+      ensureWaterEventArenas(system, device, slot + 1);
+      device.queue.writeBuffer(system._waterEventUniformBuffer, slot * WATER_EVENT_UNIFORM_BYTES, sceneWaterUniformData(system, eventEntry, 0, currentTime, { transientObject: true }, waterState, device));
+      snapshotWaterEventSpheres(system, waterState, device, slot);
+      eventEntry._waterEventSlot = slot;
+      system._waterEventSlotCurrent = slot;
       // Routed through dispatchWaterComputeStage (not dispatchWaterPass
       // directly) so a per-event displacement dispatch ALSO gets the
       // descriptor-driven Selena compute path, using system.
       // _waterComputeObjectState -- freshly stashed by the
       // sceneWaterUniformData call immediately above -- for this event's
       // own object state (see sceneWaterDisplacementSelenaRenderContext).
-      var eventResult = dispatchWaterComputeStage(encoder, system, eventEntry, "displacement", pipeline, undefined, waterState, device);
+      var eventResult = dispatchWaterComputeStage(encoder, system, eventEntry, "displacement", pipeline, undefined, waterState, device, createWaterEventComputeBindGroup(system, waterState, device, slot, slot));
+      system._waterEventSlotCurrent = undefined;
       var eventDispatches = eventResult.dispatches;
       selenaDispatches += eventResult.selena;
       selenaFallbacks += eventResult.selenaFallback;
@@ -1571,8 +1652,12 @@ function createSceneWebGPUWater(host: any) {
       var id = sceneWaterDropEventID(event);
       if (id <= lastID) continue;
       var eventEntry = sceneWaterDropEventEntry(entry, event);
-      device.queue.writeBuffer(system.uniformBuffer, 0, sceneWaterUniformData(system, eventEntry, 0, currentTime, { transientObject: true }, waterState, device));
-      var eventResult = dispatchWaterComputeStage(encoder, system, eventEntry, "drop", pipeline, undefined, waterState, device);
+      var slot = waterEventSlot(system);
+      ensureWaterEventArenas(system, device, slot + 1);
+      device.queue.writeBuffer(system._waterEventUniformBuffer, slot * WATER_EVENT_UNIFORM_BYTES, sceneWaterUniformData(system, eventEntry, 0, currentTime, { transientObject: true }, waterState, device));
+      snapshotWaterEventSpheres(system, waterState, device, slot);
+      eventEntry._waterEventSlot = slot;
+      var eventResult = dispatchWaterComputeStage(encoder, system, eventEntry, "drop", pipeline, undefined, waterState, device, createWaterEventComputeBindGroup(system, waterState, device, slot, slot));
       var eventDispatches = eventResult.dispatches;
       selenaDispatches += eventResult.selena;
       selenaFallbacks += eventResult.selenaFallback;
@@ -2200,6 +2285,8 @@ function createSceneWebGPUWater(host: any) {
       waterRestEnergy: 1.0,
       waterLastDisturbanceMS: 0,
       waterAtRest: false,
+      _waterEventUniformBuffer: null as WaterEventBufferLike | null,
+      _waterEventSphereBuffer: null as WaterEventBufferLike | null,
       /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ dispose: function() {
         /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (system._gosxDisposed) return;
         system._gosxDisposed = true;
@@ -2221,6 +2308,9 @@ function createSceneWebGPUWater(host: any) {
           meshState.pointsEntryGPUBuffers.delete(objectSphereBuffer);
           objectSphereBuffer.destroy();
         }
+        if (system._waterEventUniformBuffer && typeof system._waterEventUniformBuffer.destroy === "function") system._waterEventUniformBuffer.destroy();
+        if (system._waterEventSphereBuffer && typeof system._waterEventSphereBuffer.destroy === "function") system._waterEventSphereBuffer.destroy();
+        destroyRetiredWaterEventArenas(system);
         if (objectTextureMatrixBuffer && typeof objectTextureMatrixBuffer.destroy === "function") {
           meshState.pointsEntryGPUBuffers.delete(objectTextureMatrixBuffer);
           objectTextureMatrixBuffer.destroy();
@@ -2907,7 +2997,7 @@ function createSceneWebGPUWater(host: any) {
   // The P3 water-sim/normal fusion (see the runWaterSim block below) is the
   // sole caller that passes sharedPass, batching the tick's 2 simulation
   // substeps plus the trailing normal reconstruction into one pass.
-  function dispatchWaterComputeStage(encoder, system, entry, stage, fallbackPipeline, sharedPass, waterState: any, device: any) {
+  function dispatchWaterComputeStage(encoder, system, entry, stage, fallbackPipeline, sharedPass, waterState: any, device: any, eventBindGroup?: any) {
     if (!encoder && !sharedPass) return { dispatches: 0, selena: 0, selenaFallback: 0 };
     if (!system) return { dispatches: 0, selena: 0, selenaFallback: 0 };
     if (sceneWaterComputeStageUsesSelena(entry, stage)) {
@@ -2918,9 +3008,9 @@ function createSceneWebGPUWater(host: any) {
         var n = dispatchWaterPassSelena(encoder, system, draw, sharedPass);
         return { dispatches: n, selena: n, selenaFallback: 0 };
       }
-      return { dispatches: dispatchWaterPass(encoder, system, fallbackPipeline, sharedPass), selena: 0, selenaFallback: 1 };
+      return { dispatches: dispatchWaterPass(encoder, system, fallbackPipeline, sharedPass, eventBindGroup), selena: 0, selenaFallback: 1 };
     }
-    return { dispatches: dispatchWaterPass(encoder, system, fallbackPipeline, sharedPass), selena: 0, selenaFallback: 0 };
+    return { dispatches: dispatchWaterPass(encoder, system, fallbackPipeline, sharedPass, eventBindGroup), selena: 0, selenaFallback: 0 };
   }
 
   // getWaterPoolPipeline: builtin-only now. The hand-written
@@ -3855,6 +3945,8 @@ function createSceneWebGPUWater(host: any) {
     for (var i = 0; i < records.length; i++) {
       var system = records[i].system;
       if (!system) continue;
+      system._waterEventSlot = 0;
+      destroyRetiredWaterEventArenas(system);
       if (qualityProfile && typeof qualityProfile === "object") {
         applySceneWaterQualityProfile(system, qualityProfile, qualityRevision, width, height, waterState, waterState.timingState, device);
       }

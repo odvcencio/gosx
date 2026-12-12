@@ -98,7 +98,8 @@
     var kind = dv.getUint8(5);
     var stride = STRIDE_BY_KIND[kind];
     if (!stride) return null;
-    var revision = readUint64LE(dv, 8);
+    var revisionLo = dv.getUint32(8, true), revisionHi = dv.getUint32(12, true);
+    var revision = revisionHi * 4294967296 + revisionLo;
     var count = dv.getUint32(16, true);
     var idLen = dv.getUint16(20, true);
     var idEnd = HEADER_BYTES + idLen;
@@ -121,7 +122,7 @@
       data = new Float32Array(floatCount);
       for (var i = 0; i < floatCount; i++) data[i] = dv.getFloat32(payloadOffset + i * 4, true);
     }
-    return { batchId: batchId, revision: revision, kind: kind, stride: stride, count: count, data: data };
+    return { batchId: batchId, revision: revision, revisionLo: revisionLo, revisionHi: revisionHi, kind: kind, stride: stride, count: count, data: data };
   }
 
   // --- apply (called through mount.ts's handle.applyInstanceStream) ---
@@ -173,8 +174,9 @@
     // declaration never inherits an old stream revision or retains old entries.
     var revisions = sceneState._instanceStreamRevisions;
     if (!(revisions instanceof WeakMap)) sceneState._instanceStreamRevisions = revisions = new WeakMap();
-    var lastRevision = revisions.get(entry) || 0;
-    if (!Number.isFinite(frame.revision) || frame.revision <= 0 || frame.revision <= lastRevision) return { applied: false, reason: "stale-revision" };
+    var lastRevision = revisions.get(entry) || [0, 0];
+    if (!Number.isFinite(frame.revisionLo) || !Number.isFinite(frame.revisionHi) || (frame.revisionHi === 0 && frame.revisionLo === 0) ||
+        frame.revisionHi < lastRevision[0] || (frame.revisionHi === lastRevision[0] && frame.revisionLo <= lastRevision[1])) return { applied: false, reason: "stale-revision" };
     if (frame.kind === 0 && frame.count !== entry.count) {
       return reportFailure(mount, "instance-stream count " + frame.count + " does not match mounted batch count " + entry.count, frame.batchId);
     }
@@ -186,10 +188,11 @@
     }
     entry._instanceStreamBuffer.set(frame.data.subarray(0, floatsNeeded));
     entry._cachedTransforms = entry.transforms;
-    revisions.set(entry, frame.revision);
-    // The buffer above keeps its identity across frames, so stamp the entry:
-    // indirect-instancing.ts re-uploads a batch's instance records when this changes.
-    entry._instanceStreamRevision = frame.revision;
+    revisions.set(entry, [frame.revisionHi, frame.revisionLo]);
+    // The buffer above keeps its identity across frames, so stamp the entry
+    // with a local change counter (the wire revision can exceed the exact
+    // integer range): indirect-instancing.ts re-uploads when this changes.
+    entry._instanceStreamRevision = (entry._instanceStreamChangeCounter = (entry._instanceStreamChangeCounter || 0) + 1);
     scheduleRender("instance-stream");
     return { applied: true, revision: frame.revision };
   }
@@ -221,8 +224,8 @@
     entry.colors = entry._cachedInstanceColors = storage.colorView;
     entry._instanceStreamBuffer = storage.transformView;
     entry.count = frame.count;
-    entry._instanceStreamRevision = frame.revision;
-    revisions.set(entry, frame.revision);
+    entry._instanceStreamRevision = (entry._instanceStreamChangeCounter = (entry._instanceStreamChangeCounter || 0) + 1);
+    revisions.set(entry, [frame.revisionHi, frame.revisionLo]);
     scheduleRender("instance-stream");
     return { applied: true, revision: frame.revision };
   }

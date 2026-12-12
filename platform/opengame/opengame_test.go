@@ -114,8 +114,8 @@ func TestMuteReleasesWhenTheHostSaysItIsNotInOpenGame(t *testing.T) {
 		t.Fatal("not held muted before the host answered")
 	}
 	h.say("active", "false")
-	if a.HostMuted() || len(got) != 1 || got[0] {
-		t.Fatalf("muted %v callbacks %v after the host said it is not in OpenGame", a.HostMuted(), got)
+	if a.HostMuted() || len(got) != 2 || got[0] != true || got[1] {
+		t.Fatalf("muted %v callbacks %v, want [true false]: Init mutes while awaiting the host, then the inactive answer releases", a.HostMuted(), got)
 	}
 }
 
@@ -332,5 +332,29 @@ func TestPackageFunctionsAreNoopsWithoutAHost(t *testing.T) {
 	}
 	if err := Track("a", nil); err != ErrUnavailable {
 		t.Fatalf("Track = %v", err)
+	}
+}
+
+func TestMuteSubscribersSeeStartupMuteBeforeHostAnswers(t *testing.T) {
+	h := &fakeHost{} // answers nothing until told
+	a := New(h)
+	var got []bool
+	var agree []bool
+	a.OnHostMute(func(m bool) {
+		got = append(got, m)
+		agree = append(agree, a.HostMuted() == m)
+	})
+	a.Init()
+	if !a.HostMuted() {
+		t.Fatal("not muted while awaiting the host")
+	}
+	h.say("active", "false")
+	if len(got) != 2 || got[0] != true || got[1] != false {
+		t.Fatalf("callbacks = %v, want [true false]", got)
+	}
+	for i, ok := range agree {
+		if !ok {
+			t.Fatalf("callback %d value %v disagrees with HostMuted() at delivery", i, got[i])
+		}
 	}
 }

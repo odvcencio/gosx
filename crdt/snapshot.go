@@ -1192,10 +1192,10 @@ func (r *snapReader) readChange(existing []Change, previousTime int64) (Change, 
 			change.Deps = append(change.Deps, hash)
 			continue
 		}
-		at := int(ref - 1)
-		if at >= len(existing) {
-			return Change{}, 0, fmt.Errorf("dependency index %d out of range", at)
+		if ref-1 >= uint64(len(existing)) {
+			return Change{}, 0, fmt.Errorf("dependency index %d out of range", ref-1)
 		}
+		at := int(ref - 1)
 		change.Deps = append(change.Deps, existing[at].Hash)
 	}
 

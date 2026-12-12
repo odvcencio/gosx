@@ -1786,12 +1786,12 @@
 
   function pbrKeyPrefix(pipeState: any, detail: boolean, lean: boolean = false) {
     if (pipeState._nrP) return (pipeState._sssP ? "nr-sss|" : "nr|") + (lean && !detail ? "lean|" : "");
-    return (lean && !detail ? "lean|" : "") + (pipeState.wboitActive ? "wboit|" : "") + (pipeState.selectiveBloom ? "specular|" : "") + (detail || pipeState.pbrShadowsActive ? "" : "unshadowed|");
+    return (lean && !detail ? "lean|" : "") + (pipeState.wboitActive ? "wboit|" + (pipeState.wboitWeightPower ?? 3) + ":" + (pipeState.wboitDepthScale ?? 1) + "|" : "") + (pipeState.selectiveBloom ? "specular|" : "") + (detail || pipeState.pbrShadowsActive ? "" : "unshadowed|");
   }
 
   function wgpuActivePBRTarget(pipeState: any, doubleSided: boolean): any {
     if (pipeState._nrP) return { format: "rgba16float", normalRoughness: true, sssMask: pipeState._sssP, doubleSided: doubleSided, pbrShader: true };
-    if (pipeState.wboitActive && Array.isArray(pipeState.wboitTargets) && pipeState.wboitTargets.length === 2) return { wboit: true, targets: pipeState.wboitTargets, doubleSided: doubleSided };
+    if (pipeState.wboitActive && Array.isArray(pipeState.wboitTargets) && pipeState.wboitTargets.length === 2) return { wboit: true, targets: pipeState.wboitTargets, doubleSided: doubleSided, wboitParams: { weightPower: pipeState.wboitWeightPower ?? 3, depthScale: pipeState.wboitDepthScale ?? 1 } };
     return wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided);
   }
 

@@ -71,7 +71,10 @@ if [ -n "$stale_installs" ]; then
 	printf '%s\n' "$stale_installs" >&2
 	exit 1
 fi
-if ! grep -E "^##[[:space:]]+\\[?${release_tag}\\]?([[:space:]]|$)" "${repo_root}/CHANGELOG.md" >/dev/null; then
+# Compare heading version tokens literally: interpolating the tag into
+# an extended regex would let its dots match any character (v1x2x3).
+changelog_versions="$(grep -E '^##[[:space:]]+' "${repo_root}/CHANGELOG.md" | sed -E 's/^##[[:space:]]+\[?([^][:space:]]+)\]?([[:space:]].*)?$/\1/' || true)"
+if ! printf '%s\n' "$changelog_versions" | grep -Fx "$release_tag" >/dev/null; then
 	echo "check-release-source-truth: CHANGELOG.md must contain section ${release_tag}" >&2
 	exit 1
 fi

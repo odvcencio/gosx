@@ -105,13 +105,17 @@ func (c *Context) Stream(frame any) error {
 	return c.sendEnvelope(env)
 }
 
-// End terminates a streaming exchange. No-op if no Stream frame was
-// sent (the exchange terminates via Respond in that case) or if the
-// exchange already closed.
+// End terminates a streaming exchange. If no Stream frame was sent,
+// End leaves the exchange unresolved so the dispatcher sends its
+// automatic void response; if the exchange already closed, End is a
+// no-op.
 func (c *Context) End() error {
 	c.mu.Lock()
-	if c.responded || !c.streaming {
-		c.responded = true
+	if c.responded {
+		c.mu.Unlock()
+		return nil
+	}
+	if !c.streaming {
 		c.mu.Unlock()
 		return nil
 	}
@@ -255,14 +259,15 @@ func (r *Router) Emit(method string, payload any) error {
 // only when the bridge itself failed — e.g. the Sender returned an
 // error while trying to deliver a fault frame.
 func (r *Router) Dispatch(raw string) error {
+	id := correlatedRequestID(raw)
 	if !r.limiter.allow() {
-		return r.sendBridgeFault("", &Error{
+		return r.sendBridgeFault(id, &Error{
 			Code:    CodeRateLimited,
 			Message: "inbound message rate exceeded",
 		})
 	}
 	if r.limit.MaxBytes > 0 && len(raw) > r.limit.MaxBytes {
-		return r.sendBridgeFault("", &Error{
+		return r.sendBridgeFault(id, &Error{
 			Code:    CodeTooLarge,
 			Message: fmt.Sprintf("inbound message exceeds %d bytes", r.limit.MaxBytes),
 		})
@@ -272,9 +277,9 @@ func (r *Router) Dispatch(raw string) error {
 	if err != nil {
 		var be *Error
 		if ok := asBridgeError(err, &be); ok {
-			return r.sendBridgeFault("", be)
+			return r.sendBridgeFault(id, be)
 		}
-		return r.sendBridgeFault("", &Error{
+		return r.sendBridgeFault(id, &Error{
 			Code:    CodeDecode,
 			Message: err.Error(),
 		})
@@ -377,6 +382,33 @@ func (r *Router) sendBridgeFault(id string, bridgeErr *Error) error {
 		return err
 	}
 	return r.sender(raw)
+}
+
+// correlatedRequestID extracts a bounded request ID from a raw inbound
+// envelope so limit and decode faults can be correlated to the caller's
+// promise. It returns "" when the envelope carries no usable ID: not
+// valid JSON, an empty ID, an ID over 128 bytes, or characters outside
+// the bootstrap's ID alphabet.
+func correlatedRequestID(raw string) string {
+	var env struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(raw), &env); err != nil {
+		return ""
+	}
+	id := env.ID
+	if id == "" || len(id) > 128 {
+		return ""
+	}
+	for _, ch := range id {
+		switch {
+		case ch >= 'a' && ch <= 'z', ch >= 'A' && ch <= 'Z', ch >= '0' && ch <= '9':
+		case ch == '-' || ch == '_' || ch == '.':
+		default:
+			return ""
+		}
+	}
+	return id
 }
 
 // asBridgeError mirrors errors.As for *Error without importing errors

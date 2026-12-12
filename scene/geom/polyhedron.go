@@ -48,10 +48,10 @@ func Polyhedron(vertices []float64, indices []int, radius float64, detail int, w
 	b := newBuilder(want, faces*cols*cols*3)
 
 	pointAt := func(index int) vec3 {
-		base := index * 3
-		if index < 0 || base+3 > len(vertices) {
+		if index < 0 || index >= len(vertices)/3 {
 			return vec3{}
 		}
+		base := index * 3
 		return vec3{X: vertices[base], Y: vertices[base+1], Z: vertices[base+2]}
 	}
 	onSphere := func(v vec3) vec3 { return scaleVec(normalize(v), radius) }

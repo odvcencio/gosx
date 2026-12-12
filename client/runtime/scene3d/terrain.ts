@@ -345,26 +345,40 @@ function sceneTerrainSplat(ir: any): any {
 }
 
 function sceneTerrainKey(ir: any): string {
-  return [ir.id, ir.columns, ir.rows, ir.src || "", ir.heights ? ir.heights.length : 0, ir.minX, ir.minZ, ir.sizeX, ir.sizeZ, ir.baseY, ir.heightScale, ir.levels].join("|");
+  return [ir.id, ir.columns, ir.rows, ir.src || "", ir.heights ? ir.heights.length : 0, ir.minX, ir.minZ, ir.sizeX, ir.sizeZ, ir.baseY, ir.heightScale, ir.levels, ir.spacing].join("|");
 }
 
 // sceneTerrainModelFor caches the decoded model on the backend resource record.
 // A src terrain fetches its samples once and reports "pending" until they land.
+// The structural key cannot see replacement heights of the same length, so the
+// retained source text is compared too: changed heights rebuild the model (a
+// new object, which makes both backends re-upload their height textures).
 function sceneTerrainModelFor(res: any, ir: any): any {
   const key = sceneTerrainKey(ir);
-  if (res.modelKey === key && res.model) return res.model;
-  if (res.modelKey !== key) {
-    res.modelKey = key; res.model = null; res.modelError = "";
+  const source = typeof ir.heights === "string" && ir.heights ? ir.heights : "";
+  if (res.modelKey === key && res.modelSource === source) return res.model;
+  {
+    res.modelKey = key; res.modelSource = source; res.model = null; res.modelError = "";
     const count = Math.floor(ir.columns) * Math.floor(ir.rows);
-    if (typeof ir.heights === "string" && ir.heights) {
-      const samples = sceneTerrainSamples(sceneTerrainBytes(ir.heights), count);
-      if (samples) res.model = sceneTerrainBuild(ir, samples); else res.modelError = "heights";
+    if (source) {
+      try {
+        const samples = sceneTerrainSamples(sceneTerrainBytes(source), count);
+        if (samples) res.model = sceneTerrainBuild(ir, samples); else res.modelError = "heights";
+      } catch (_error) {
+        res.modelError = "heights";
+      }
     } else if (typeof ir.src === "string" && ir.src && typeof fetch === "function") {
-      fetch(ir.src).then(function(response: any) { return response.arrayBuffer(); }).then(function(buffer: ArrayBuffer) {
-        if (res.modelKey !== key) return;
+      fetch(ir.src).then(function(response: any) {
+        const status = response && typeof response.status === "number" ? response.status : 0;
+        if (!response || response.ok === false || (status !== 0 && (status < 200 || status >= 300))) {
+          throw new Error("terrain src HTTP " + (status || "error"));
+        }
+        return response.arrayBuffer();
+      }).then(function(buffer: ArrayBuffer) {
+        if (res.modelKey !== key || res.modelSource !== source) return;
         const samples = sceneTerrainSamples(new Uint8Array(buffer), count);
         if (samples) res.model = sceneTerrainBuild(ir, samples); else res.modelError = "src";
-      }, function() { if (res.modelKey === key) res.modelError = "src"; });
+      }, function() { if (res.modelKey === key && res.modelSource === source) res.modelError = "src"; });
     } else {
       res.modelError = "heights";
     }

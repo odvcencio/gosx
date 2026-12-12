@@ -66,8 +66,8 @@
     43:  ["rgba8unorm-srgb", 0x8C43, 1, 1, 4, "", false, 0x1908, 0x1401],
     // VK_FORMAT_R16G16_SFLOAT / VK_FORMAT_R16G16B16A16_SFLOAT. WebGL enum
     // values are RG16F/RG and RGBA16F/RGBA; HALF_FLOAT is 0x140B.
-    83:  ["rg16float", 0x822F, 1, 1, 4, "OES_texture_float_linear", false, 0x8227, 0x140B],
-    97:  ["rgba16float", 0x881A, 1, 1, 8, "OES_texture_float_linear", false, 0x1908, 0x140B],
+    83:  ["rg16float", 0x822F, 1, 1, 4, "", false, 0x8227, 0x140B],
+    97:  ["rgba16float", 0x881A, 1, 1, 8, "", false, 0x1908, 0x140B],
     131: ["bc1-rgba-unorm", 0x83F0, 4, 4, 8, "WEBGL_compressed_texture_s3tc", true, 0, 0],
     132: ["bc1-rgba-unorm-srgb", 0x8C4C, 4, 4, 8, "WEBGL_compressed_texture_s3tc_srgb", true, 0, 0],
     133: ["bc1-rgba-unorm", 0x83F1, 4, 4, 8, "WEBGL_compressed_texture_s3tc", true, 0, 0],
@@ -237,6 +237,42 @@
       return Promise.reject(sceneKTX2Error("inflate", "no DecompressionStream, so scheme 3 cannot be read"));
     }
     var stream = new Response(bytes).body.pipeThrough(new DecompressionStream("deflate"));
+    // Read incrementally and cancel as soon as the output passes the
+    // permitted size, instead of buffering the whole inflated payload
+    // first. A malformed level must not be able to exhaust tab memory
+    // before the size check runs.
+    if (expected != null && stream && typeof stream.getReader === "function") {
+      var reader = stream.getReader();
+      var chunks = [];
+      var total = 0;
+      var readNext = function() {
+        return reader.read().then(function(result) {
+          if (result.done) {
+            if (total !== expected) {
+              throw sceneKTX2Error("inflate", "inflated to " + total + " bytes, index says " + expected);
+            }
+            var out = new Uint8Array(total);
+            var offset = 0;
+            for (var i = 0; i < chunks.length; i++) {
+              out.set(chunks[i], offset);
+              offset += chunks[i].byteLength;
+            }
+            return out;
+          }
+          var chunk = result.value instanceof Uint8Array ? result.value : new Uint8Array(result.value);
+          total += chunk.byteLength;
+          if (total > expected) {
+            if (typeof reader.cancel === "function") {
+              reader.cancel().catch(function() {});
+            }
+            throw sceneKTX2Error("inflate", "inflated past " + expected + " bytes, the permitted size for this level");
+          }
+          chunks.push(chunk);
+          return readNext();
+        });
+      };
+      return readNext();
+    }
     return new Response(stream).arrayBuffer().then(function(buffer) {
       var out = new Uint8Array(buffer);
       if (expected && out.byteLength !== expected) {
@@ -273,17 +309,28 @@
     image.layout = layout;
     var pending = Promise.resolve();
     image.levels.forEach(function(level, index) {
+      // Bound each level by its block arithmetic before any inflation:
+      // the permitted decoded size comes from the shape and format, not
+      // from the payload the file claims.
+      var blockColumns = Math.ceil(level.width / layout.blockWidth);
+      var blockRows = Math.ceil(level.height / layout.blockHeight);
+      var slices = image.layers * image.faces * Math.max(1, image.depth >> index);
+      var want = blockColumns * blockRows * layout.bytesPerBlock * slices;
+      level.blockColumns = blockColumns;
+      level.blockRows = blockRows;
       pending = pending.then(function() {
         if (scheme !== KTX2_SCHEME_ZLIB) {
           return level.bytes;
         }
-        return sceneKTX2Inflate(level.bytes, level.uncompressedByteLength);
+        // A declared length of 0 means "unknown" (as in the Go reader);
+        // any other declaration must agree with the block arithmetic or
+        // the level is refused before a byte is inflated.
+        if (level.uncompressedByteLength > 0 && level.uncompressedByteLength !== want) {
+          throw sceneKTX2Error("level-size", "level " + index + " declares " + level.uncompressedByteLength + " uncompressed bytes, want " + want);
+        }
+        return sceneKTX2Inflate(level.bytes, want);
       }).then(function(decoded) {
         level.bytes = decoded;
-        level.blockColumns = Math.ceil(level.width / layout.blockWidth);
-        level.blockRows = Math.ceil(level.height / layout.blockHeight);
-        var slices = image.layers * image.faces * Math.max(1, image.depth >> index);
-        var want = level.blockColumns * level.blockRows * layout.bytesPerBlock * slices;
         // Trust the file, and fail loudly when it lies. A level that disagrees
         // with its own block arithmetic uploads as garbage on every backend.
         if (decoded.byteLength !== want) {
@@ -323,6 +370,18 @@
     var layout = sceneKTX2DecodedLayout(image);
     if (!layout.webgpuFormat) {
       throw sceneKTX2Error("format", "vkFormat " + image.vkFormat + " has no WebGPU upload format");
+    }
+    if ((image.depth || 1) !== 1) {
+      throw sceneKTX2Error("shape", "WebGPU upload is 2d and takes no volume depth, got depth " + image.depth);
+    }
+    // Without texture-compression-unaligned, createTexture requires
+    // block-aligned base dimensions for compressed formats. Refuse
+    // before allocation instead of letting GPU validation fail behind
+    // a record already marked loaded.
+    if (layout.compressed && device && device.features && typeof device.features.has === "function" &&
+        !device.features.has("texture-compression-unaligned") &&
+        (image.width % layout.blockWidth !== 0 || image.height % layout.blockHeight !== 0)) {
+      throw sceneKTX2Error("unaligned", "compressed base size " + image.width + "x" + image.height + " is not block-aligned and the device lacks texture-compression-unaligned");
     }
     var opts = options || {};
     var slices = image.layers * image.faces;
@@ -380,6 +439,9 @@
   function sceneKTX2UploadWebGL2(gl, image, options) {
     var layout = sceneKTX2DecodedLayout(image);
     var opts = options || {};
+    if ((image.depth || 1) !== 1) {
+      throw sceneKTX2Error("shape", "WebGL2 upload is 2d and takes no volume depth, got depth " + image.depth);
+    }
     if (layout.webglExtension && (typeof gl.getExtension !== "function" || !gl.getExtension(layout.webglExtension))) {
       throw sceneKTX2Error("extension", "this context has no " + layout.webglExtension);
     }

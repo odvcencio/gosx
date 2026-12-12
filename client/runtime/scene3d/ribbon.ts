@@ -118,7 +118,9 @@ function sceneRibbonBuildStrip(points: ArrayLike<number>, n: number, spec: any, 
     const x = points[b], y = points[b + 1], z = points[b + 2];
     const a = i > 0 ? i - 1 : 0, c = i < last ? i + 1 : last;
     const tx = points[c * 3] - points[a * 3], ty = points[c * 3 + 1] - points[a * 3 + 1], tz = points[c * 3 + 2] - points[a * 3 + 2];
-    const vx = cx - x, vy = cy - y, vz = cz - z;
+    // Orthographic view rays are parallel, so use the constant camera-backward
+    // axis (the view matrix's third row) instead of the per-point direction.
+    const vx = ortho ? view[2] : cx - x, vy = ortho ? view[6] : cy - y, vz = ortho ? view[10] : cz - z;
     let sx = ty * vz - tz * vy, sy = tz * vx - tx * vz, sz = tx * vy - ty * vx;
     let sl = Math.sqrt(sx * sx + sy * sy + sz * sz);
     // Tangent zero, or parallel to the view ray: fall back to camera right.

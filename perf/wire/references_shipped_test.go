@@ -199,8 +199,12 @@ func TestShippedJavaScriptDiscoverySkipsRetainedWorktrees(t *testing.T) {
 // Each permitted literal must be an actual fetching expression, rather than an
 // event/class/attribute string. Dynamic framework targets stay unresolved; they
 // do not justify treating any ordinary call's strings as URLs.
+//
+// server/emoji_complete.ts has no entry here: its fetch is
+// fetch(basePath + "/_gosx/emoji-codes.json") with basePath read from the
+// gosx-base-path meta element, a nonliteral the scanner leaves unresolved by
+// design. TestReferencesShippedAllowlistCitesFetch audits that literal suffix.
 var shippedReferenceAllowlist = map[string][]Reference{
-	"server/emoji_complete.ts": {{URL: "/_gosx/emoji-codes.json", Kind: KindOther}}, // fetch at server/emoji_complete.ts:17
 	// The dev-only motion studio posts edits back to the dev server
 	// (fetch at dev/devtools_inspector_motion.js:688). It is embedded only by
 	// package dev and served only under `gosx dev`.
@@ -441,7 +445,10 @@ func readShippedJavaScript(t *testing.T, path string) []byte {
 func TestReferencesShippedAllowlistCitesFetch(t *testing.T) {
 	body := readShippedJavaScript(t, "server/emoji_complete.ts")
 	lines := strings.Split(string(body), "\n")
-	if len(lines) < 17 || !strings.Contains(lines[16], `fetch("/_gosx/emoji-codes.json")`) {
+	// The fetch is prefixed at runtime with the document's base path, so the
+	// scanner cannot resolve it; audit the literal target on the fetching
+	// line instead (server/emoji_complete.ts:20).
+	if len(lines) < 20 || !strings.Contains(lines[19], `fetch(basePath + "/_gosx/emoji-codes.json")`) {
 		t.Fatal("emoji allowlist fetching line moved or changed; audit the literal target")
 	}
 }

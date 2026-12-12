@@ -3394,7 +3394,7 @@
       scheduleSceneIdleTask(function() {
         var upgrade = sceneDecompressAPIFunction("sceneUpgradeProgressive");
         if (!upgrade) return;
-        upgrade(props);
+        upgrade(props, sceneState);
         // Force a re-render with upgraded data
         if ((sceneAnimationState().wants && sceneCanRender())) {
           // Animation loop will pick it up
@@ -3812,6 +3812,7 @@
       sceneControlHandle.dispose();
       if (typeof mount.removeEventListener === "function") mount.removeEventListener("gosx:scene3d:program-ready", onSceneProgramsReady);
       renderer.dispose();
+      if (typeof (sceneReleaseTextAtlases as any) === "function") sceneReleaseTextAtlases(mount);
       retireSceneModelTextureVariantScopes(sceneState);
       overlay.dispose();
       if (typeof releaseTextureLoadListener === "function") releaseTextureLoadListener();

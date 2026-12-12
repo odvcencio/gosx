@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"m31labs.dev/gosx/hub"
+	"m31labs.dev/gosx/telemetry/telemetrytest"
 )
 
 // stepClock is a manual clock; sims advance it to model tick cost.
@@ -200,5 +201,120 @@ func TestRunningRunnerPauseResumeAndSpeed(t *testing.T) {
 	// 20 ticks speed 1 allows.
 	if got := r.Frame() - f; got < 40 {
 		t.Fatalf("only %d ticks at 4x", got)
+	}
+}
+
+func TestWakeLargeFiniteSpeedIsBoundedAndStoppable(t *testing.T) {
+	s := &slowSim{clock: &stepClock{}}
+	r := New(hub.New("speed-bound"), s, Options{TickRate: 60, Clock: s.clock, DisableReplay: true})
+	r.SetSpeed(1 << 54)
+	done := make(chan struct{})
+	go func() {
+		r.wake(0)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("wake at speed 2^54 did not return")
+	}
+	if s.ticks > 60 {
+		t.Fatalf("ticks in one wake = %d, want at most one second of ticks (60)", s.ticks)
+	}
+
+	// A closed stop channel interrupts between ticks.
+	stop := make(chan struct{})
+	close(stop)
+	before := s.ticks
+	r.wakeStop(0, stop)
+	if s.ticks != before {
+		t.Fatalf("wakeStop with closed stop ran %d ticks, want 0", s.ticks-before)
+	}
+}
+
+// recordingClock records the period Start passes to its ticker; its ticker
+// never fires.
+type recordingClock struct {
+	periodCh chan time.Duration
+}
+
+func (c *recordingClock) Now() Instant { return Instant{} }
+func (c *recordingClock) NewTicker(d time.Duration) Ticker {
+	select {
+	case c.periodCh <- d:
+	default:
+	}
+	return recordingTicker{ch: make(chan time.Time)}
+}
+
+type recordingTicker struct{ ch chan time.Time }
+
+func (t recordingTicker) C() <-chan time.Time     { return t.ch }
+func (t recordingTicker) Stamp(time.Time) Instant { return Instant{} }
+func (t recordingTicker) Stop()                   {}
+
+func TestTickRateBoundedToPositivePeriod(t *testing.T) {
+	for _, rate := range []int{1_000_000_000, 1_000_000_001} {
+		clock := &recordingClock{periodCh: make(chan time.Duration, 1)}
+		r := New(hub.New("rate-bound"), &mockSim{}, Options{TickRate: rate, Clock: clock, DisableReplay: true})
+		if r.TickRate() != 1_000_000_000 {
+			t.Fatalf("rate %d: TickRate() = %d, want clamped 1000000000", rate, r.TickRate())
+		}
+		r.Start()
+		select {
+		case period := <-clock.periodCh:
+			if period != time.Nanosecond {
+				t.Fatalf("rate %d: ticker period = %v, want 1ns", rate, period)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("ticker never created")
+		}
+		r.Stop()
+	}
+}
+
+func waitForFrame(t *testing.T, r *Runner, want uint64) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for r.Frame() < want {
+		if time.Now().After(deadline) {
+			t.Fatalf("frame = %d, want at least %d", r.Frame(), want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestRestartDoesNotChargeStoppedTimeAsMissedTicks(t *testing.T) {
+	clock := telemetrytest.NewClock(time.Unix(0, 0))
+	r := New(hub.New("restart"), &mockSim{}, Options{
+		TickRate: 60, Clock: clock, CatchUpBudget: time.Hour, DisableReplay: true,
+	})
+	period := time.Second / 60
+	r.Start()
+	for clock.PendingTimers() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	if err := clock.Advance(period); err != nil {
+		t.Fatal(err)
+	}
+	waitForFrame(t, r, 1)
+	r.Stop()
+
+	if err := clock.Advance(time.Second); err != nil { // stopped for a second
+		t.Fatal(err)
+	}
+	r.Start()
+	defer r.Stop()
+	for clock.PendingTimers() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	before := r.Frame()
+	if err := clock.Advance(period); err != nil {
+		t.Fatal(err)
+	}
+	waitForFrame(t, r, before+1)
+	time.Sleep(50 * time.Millisecond) // let any bogus catch-up burst land
+	if got := r.Frame(); got != before+1 {
+		t.Fatalf("frame advanced %d ticks on first wake after restart, want 1", got-before)
 	}
 }

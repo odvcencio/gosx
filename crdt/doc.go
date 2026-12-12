@@ -206,30 +206,31 @@ func Load(data []byte) (*Doc, error) {
 	return doc, nil
 }
 
+// Save flushes pending operations and encodes one consistent snapshot under
+// the same lock, then fires change hooks. Hooks therefore cannot leave
+// snapshot values with no corresponding change history.
 func (d *Doc) Save() ([]byte, error) {
-	hooks, patches, err := d.flushPendingForSnapshot()
+	d.mu.Lock()
+	hooks, patches, _, err := d.commitPendingLocked("", "")
 	if err != nil {
+		d.mu.Unlock()
 		return nil, err
 	}
+	data := enc.EncodeDocument(d.encodeSnapshotV2())
+	d.mu.Unlock()
 	fireHooks(hooks, patches)
-
-	d.mu.RLock()
-	defer d.mu.RUnlock()
-
-	return enc.EncodeDocument(d.encodeSnapshotV2()), nil
+	return data, nil
 }
 
 // saveLegacyJSON writes the older JSON snapshot. Load still reads that form, so
 // this exists to prove the compatibility path stays working.
 func (d *Doc) saveLegacyJSON() ([]byte, error) {
-	hooks, patches, err := d.flushPendingForSnapshot()
+	d.mu.Lock()
+	hooks, patches, _, err := d.commitPendingLocked("", "")
 	if err != nil {
+		d.mu.Unlock()
 		return nil, err
 	}
-	fireHooks(hooks, patches)
-
-	d.mu.RLock()
-	defer d.mu.RUnlock()
 
 	snap := snapshot{
 		ActorID: d.actorID.String(),
@@ -243,9 +244,11 @@ func (d *Doc) saveLegacyJSON() ([]byte, error) {
 		snap.Objects[id] = *cloneObject(obj)
 	}
 	body, err := marshalJSON(snap)
+	d.mu.Unlock()
 	if err != nil {
 		return nil, fmt.Errorf("encode document snapshot: %w", err)
 	}
+	fireHooks(hooks, patches)
 	return enc.EncodeDocument(body), nil
 }
 
@@ -711,7 +714,20 @@ func (d *Doc) Fork() (*Doc, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Load(saved)
+	forked, err := Load(saved)
+	if err != nil {
+		return nil, err
+	}
+	// A fork is a new writer: give it a fresh actor (and actor-local change
+	// sequence) so two writable forks never mint identical operation IDs.
+	// Load keeps the saved actor so resuming the original writer still works.
+	actor, err := NewActorID()
+	if err != nil {
+		actor = fallbackActorID()
+	}
+	forked.actorID = actor
+	forked.seq = 0
+	return forked, nil
 }
 
 func (d *Doc) GenerateSyncMessage(state *crdtsync.State) ([]byte, bool) {
@@ -842,14 +858,14 @@ func (d *Doc) ActorID() ActorID {
 	return d.actorID
 }
 
-func (d *Doc) flushPendingForSnapshot() ([]func([]Patch), []Patch, error) {
-	hooks, patches, _, err := d.commitPending("", "")
-	return hooks, patches, err
-}
-
 func (d *Doc) commitPending(msg, changeGroupID string) ([]func([]Patch), []Patch, ChangeHash, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.commitPendingLocked(msg, changeGroupID)
+}
+
+// commitPendingLocked is commitPending for a caller already holding d.mu.
+func (d *Doc) commitPendingLocked(msg, changeGroupID string) ([]func([]Patch), []Patch, ChangeHash, error) {
 	if len(d.pending) == 0 {
 		return nil, nil, ChangeHash{}, nil
 	}
@@ -893,10 +909,38 @@ func (d *Doc) applyRemoteChangeLocked(change Change) ([]Patch, error) {
 		change.Hash = hash
 	}
 
+	// Stage the change: clone each pre-existing object before its first
+	// mutation in this change, and roll every clone (plus any object the
+	// change created, and the op clock) back if a later op fails. A rejected
+	// change must leave the document exactly as it was, however often it is
+	// retried.
+	savedMaxOp := d.maxOp
+	// Record only touched objects. A nil backup means this change
+	// introduced the object, so rollback must remove it.
+	backups := make(map[ObjID]*object)
+	rollback := func() {
+		for id, backup := range backups {
+			if backup == nil {
+				delete(d.objects, id)
+			} else {
+				d.objects[id] = backup
+			}
+		}
+		d.maxOp = savedMaxOp
+	}
 	var patches []Patch
 	for _, op := range change.Ops {
+		if _, done := backups[op.Obj]; !done {
+			if orig := d.objects[op.Obj]; orig != nil {
+				backups[op.Obj] = cloneObject(orig)
+			}
+		}
+		if op.Value.IsObject() && d.objects[op.Value.Obj] == nil {
+			backups[op.Value.Obj] = nil
+		}
 		patch, err := d.applyOpLocked(op)
 		if err != nil {
+			rollback()
 			return nil, err
 		}
 		if patch.Action != "" {
@@ -1122,7 +1166,9 @@ func (d *Doc) applyDeleteLocked(target *object, op Op) (Patch, error) {
 	case objectKindMap:
 		current := target.Map[string(op.Prop)]
 		if current.ID.Actor == "" || op.ID.Greater(current.ID) {
-			target.Map[string(op.Prop)] = mapEntry{ID: op.ID, Deleted: true}
+			// Retain the value on the tombstone so a concurrent increment that
+			// wins the ordering can resurrect the same value in either order.
+			target.Map[string(op.Prop)] = mapEntry{Value: current.Value.Clone(), ID: op.ID, Deleted: true}
 			return Patch{Obj: op.Obj, Prop: op.Prop, Action: "delete"}, nil
 		}
 		return Patch{}, nil
@@ -1155,6 +1201,11 @@ func (d *Doc) applyIncrementLocked(target *object, op Op) (Patch, error) {
 	switch target.Kind {
 	case objectKindMap:
 		current := target.Map[string(op.Prop)]
+		if current.Deleted && current.ID.Actor != "" && !op.ID.Greater(current.ID) {
+			// The deletion this increment races with has the greater ID, so
+			// the increment must not resurrect the key (in either order).
+			return Patch{}, nil
+		}
 		next := current
 		if current.ID.Actor == "" || op.ID.Greater(current.ID) {
 			next.ID = op.ID

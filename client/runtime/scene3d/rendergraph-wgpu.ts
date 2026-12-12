@@ -181,6 +181,27 @@ interface RenderGraphExecutor {
   isDisposed: () => boolean;
 }
 
+function rgOwnValue(record: any, key: string): any {
+  return record && Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+}
+
+function rgReplanViewportAliasing(state: any, w: number, h: number, planAliasing: any): void {
+  state.plan.viewportWidth = w; state.plan.viewportHeight = h;
+  const passSpecs = state.plan.orderedPasses.map((cp: any) => cp.pass);
+  const allTargetsKnown = passSpecs.every((ps: any) => (ps.edges || []).every((e: any) => Object.prototype.hasOwnProperty.call(state.plan.targets, e.target)));
+  if (allTargetsKnown) {
+    const aliasing = planAliasing(passSpecs, passSpecs.map((_: any, i: number) => i), state.plan.targets, w, h);
+    state.plan.lifetimes = aliasing.lifetimes;
+    state.plan.aliasedSlots = aliasing.slots;
+    state.plan.unaliasedBytes = aliasing.unaliasedBytes;
+    state.plan.aliasedBytes = aliasing.aliasedBytes;
+    state.plan.memorySavedBytes = aliasing.unaliasedBytes - aliasing.aliasedBytes;
+    for (let pi = 0; pi < state.plan.orderedPasses.length; pi++) {
+      state.plan.orderedPasses[pi]!.releaseAfter = (aliasing.releaseByPass[pi] || []).slice().sort();
+    }
+  }
+}
+
 (function () {
   const DEPTH_FORMATS: Record<string, boolean> = {
     "depth24plus": true,
@@ -322,13 +343,13 @@ interface RenderGraphExecutor {
       }
     }
 
-    const writersByTarget: Record<string, number[]> = {};
-    const refsByTarget: Record<string, { passIdx: number; access: string }[]> = {};
+    const writersByTarget: Record<string, number[]> = Object.create(null);
+    const refsByTarget: Record<string, { passIdx: number; access: string }[]> = Object.create(null);
     for (let i = 0; i < n; i++) {
       const edges = passes[i]!.edges || [];
       for (let e = 0; e < edges.length; e++) {
         const edge = edges[e]!;
-        if (!targets[edge.target]) throw new Error("rendergraph-wgpu: unknown target " + edge.target);
+        if (!Object.prototype.hasOwnProperty.call(targets, edge.target)) throw new Error("rendergraph-wgpu: unknown target " + edge.target);
         if (!refsByTarget[edge.target]) refsByTarget[edge.target] = [];
         refsByTarget[edge.target]!.push({ passIdx: i, access: edge.access });
         if (edge.access === "write" || edge.access === "readwrite") {
@@ -496,8 +517,8 @@ interface RenderGraphExecutor {
     unaliasedBytes: number;
     aliasedBytes: number;
   } {
-    const firstUse: Record<string, number> = {};
-    const lastUse: Record<string, number> = {};
+    const firstUse: Record<string, number> = Object.create(null);
+    const lastUse: Record<string, number> = Object.create(null);
     for (let pos = 0; pos < orderedIndices.length; pos++) {
       const edges = passes[orderedIndices[pos]!]!.edges || [];
       for (let ei = 0; ei < edges.length; ei++) {
@@ -508,7 +529,7 @@ interface RenderGraphExecutor {
     }
 
     const usedNames = Object.keys(firstUse).sort();
-    const lifetimesByName: Record<string, RenderGraphLifetime> = {};
+    const lifetimesByName: Record<string, RenderGraphLifetime> = Object.create(null);
     const transients: { name: string; desc: NormalizedTargetDesc; firstPass: number; lastPass: number; aliasKey: string; bytes: number }[] = [];
     let unaliasedBytes = 0;
     let nonAliasedBytes = 0;
@@ -572,7 +593,7 @@ interface RenderGraphExecutor {
   }
 
   function validateAcyclicOrder(plan: CompiledRenderGraphPlan): boolean {
-    const posByName: Record<string, number> = {};
+    const posByName: Record<string, number> = Object.create(null);
     for (let i = 0; i < plan.orderedPasses.length; i++) {
       const cp = plan.orderedPasses[i]!;
       const name = cp.pass.name;
@@ -632,13 +653,13 @@ interface RenderGraphExecutor {
     const targets: Record<string, NormalizedTargetDesc> = {};
     for (let i = 0; i < rawTargets.length; i++) {
       const norm = rgNormalizeTarget(rawTargets[i]!);
-      if (targets[norm.name]) throw new Error("rendergraph-wgpu: duplicate target " + norm.name);
+      if (Object.prototype.hasOwnProperty.call(targets, norm.name)) throw new Error("rendergraph-wgpu: duplicate target " + norm.name);
       targets[norm.name] = norm;
     }
 
     const rawPasses = input.passes || [];
     const passes: RenderGraphPassSpec[] = [];
-    const indexByName: Record<string, number> = {};
+    const indexByName: Record<string, number> = Object.create(null);
     for (let i = 0; i < rawPasses.length; i++) {
       const p = rawPasses[i]!;
       const name = String(p && p.name ? p.name : "").trim();
@@ -708,7 +729,7 @@ interface RenderGraphExecutor {
   }
 
   function rgAllocateAll(state: ExecutorState, device: any): void {
-    state.targetSlotMap = {};
+    state.targetSlotMap = Object.create(null);
     for (let i = 0; i < state.plan.lifetimes.length; i++) {
       const lt = state.plan.lifetimes[i]!;
       if (lt.aliasedSlot >= 0) state.targetSlotMap[lt.name] = lt.aliasedSlot;
@@ -743,7 +764,7 @@ interface RenderGraphExecutor {
       const p = state.persistentTextures[pNames[i]!];
       if (p && p.texture && p.texture.destroy) p.texture.destroy();
     }
-    state.persistentTextures = {};
+    state.persistentTextures = Object.create(null);
   }
 
   function rgLookupBinding(
@@ -751,7 +772,7 @@ interface RenderGraphExecutor {
     name: string,
     frameExt?: Record<string, ExternalTargetBinding>
   ): { texture: any; view: any } | null {
-    if (frameExt && frameExt[name]) return { texture: frameExt[name]!.texture || null, view: frameExt[name]!.view };
+    const ext = rgOwnValue(frameExt, name); if (ext) return { texture: ext.texture || null, view: ext.view };
     if (state.externalTargets[name]) return { texture: state.externalTargets[name]!.texture || null, view: state.externalTargets[name]!.view };
     const p = state.persistentTextures[name];
     if (p) return p;
@@ -793,7 +814,7 @@ interface RenderGraphExecutor {
     for (let i = 0; i < edges.length; i++) {
       const edge = edges[i]!;
       if (edge.access === "read") continue;
-      const desc = state.plan.targets[edge.target];
+      const desc = Object.prototype.hasOwnProperty.call(state.plan.targets, edge.target) ? state.plan.targets[edge.target] : undefined;
       const binding = rgLookupBinding(state, edge.target, frameExt);
       if (!desc || !binding || !binding.view) continue;
       if (desc.kind === "depth") {
@@ -827,14 +848,14 @@ interface RenderGraphExecutor {
     inlineTiming: boolean
   ): void {
     const pass = cp.pass;
-    const handler = frameCtx && frameCtx.handlers && frameCtx.handlers[pass.name];
+    const handler = rgOwnValue(frameCtx && frameCtx.handlers, pass.name);
     if (pass.kind === "copy") {
       if (handler) handler(rgMakePassContext(state, device, encoder, null, cp, frameCtx, inlineTiming));
       return;
     }
     if (pass.kind === "compute") {
       const passDesc: Record<string, unknown> = { label: pass.label || (state.prefix + pass.name) };
-      const tsWrites = (frameCtx && frameCtx.timestampWrites && frameCtx.timestampWrites[pass.name]) || pass.timestampWrites;
+      const tsWrites = rgOwnValue(frameCtx && frameCtx.timestampWrites, pass.name) || pass.timestampWrites;
       // CRITICAL: Compute pass encoders MUST NEVER attach timestampWrites when host.inlineTiming is active.
       if (tsWrites && !inlineTiming) passDesc.timestampWrites = tsWrites;
       const passEncoder = encoder.beginComputePass(passDesc);
@@ -862,9 +883,9 @@ interface RenderGraphExecutor {
       prefix: (opts && opts.labelPrefix) || "gosx-rg-",
       plan: initialPlan,
       slotTextures: [],
-      persistentTextures: {},
-      externalTargets: {},
-      targetSlotMap: {},
+      persistentTextures: Object.create(null),
+      externalTargets: Object.create(null),
+      targetSlotMap: Object.create(null),
     };
     rgAllocateAll(state, resolveDevice());
 
@@ -890,7 +911,9 @@ interface RenderGraphExecutor {
         if (w === state.plan.viewportWidth && h === state.plan.viewportHeight) return;
         rgReleaseOwned(state);
         if (state.plan.rawSpec) state.plan = compile(state.plan.rawSpec, w, h);
-        else { state.plan.viewportWidth = w; state.plan.viewportHeight = h; }
+        else {
+          rgReplanViewportAliasing(state, w, h, rgPlanAliasing);
+        }
         rgAllocateAll(state, resolveDevice());
       },
       execute: (encoder: any, frameCtx?: RenderGraphFrameContext): RenderGraphExecutionReport => {
@@ -902,7 +925,7 @@ interface RenderGraphExecutor {
         const skippedPasses: string[] = [];
         for (let i = 0; i < state.plan.orderedPasses.length; i++) {
           const cp = state.plan.orderedPasses[i]!;
-          if (frameCtx && frameCtx.skipPasses && frameCtx.skipPasses[cp.pass.name]) {
+          if (rgOwnValue(frameCtx && frameCtx.skipPasses, cp.pass.name)) {
             skippedPasses.push(cp.pass.name);
             continue;
           }
@@ -915,8 +938,8 @@ interface RenderGraphExecutor {
         if (state.disposed) return;
         state.disposed = true;
         rgReleaseOwned(state);
-        state.externalTargets = {};
-        state.targetSlotMap = {};
+        state.externalTargets = Object.create(null);
+        state.targetSlotMap = Object.create(null);
       },
       isDisposed: () => state.disposed,
     };

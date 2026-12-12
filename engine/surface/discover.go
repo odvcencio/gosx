@@ -93,6 +93,10 @@ var (
 	handlerMu   sync.RWMutex
 	handlerMux  *http.ServeMux
 	handlerOnce sync.Once
+	// handlerURLs records bytecode URLs already registered on
+	// handlerMux, so a repeated Discover does not panic on duplicate
+	// ServeMux patterns.
+	handlerURLs = map[string]bool{}
 )
 
 func ensureHandler() *http.ServeMux {
@@ -280,15 +284,20 @@ func discoverComponentBytecode(sp *ir.SurfaceProgram, gszPath, cacheDir string, 
 		SurfaceKind:  res.SurfaceKind.String(),
 	}
 
-	// Register an http route that serves the JSON bytecode.
+	// Register an http route that serves the JSON bytecode. Discover
+	// is idempotent: a content-addressed URL seen again keeps its
+	// existing route instead of panicking on a duplicate pattern.
 	localPath := res.JSONPath
 	handlerMu.Lock()
-	mux.HandleFunc(res.JSONURL, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		http.ServeFile(w, r, localPath)
-	})
-	handlerMu.Unlock()
+	defer handlerMu.Unlock()
+	if !handlerURLs[res.JSONURL] {
+		mux.HandleFunc(res.JSONURL, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			http.ServeFile(w, r, localPath)
+		})
+		handlerURLs[res.JSONURL] = true
+	}
 
 	registry.register(sp.Name, &registryEntry{
 		hash:         entry.Hash,

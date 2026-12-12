@@ -3,7 +3,6 @@ package livesim
 import (
 	"encoding/json"
 	"math"
-	"math/rand"
 	"sync"
 	"sync/atomic"
 
@@ -66,13 +65,38 @@ type spawnEvent struct {
 	Burst    bool
 }
 
+// simRNG is a splitmix64 generator with a single uint64 of serializable
+// state, so Snapshot/Restore can reproduce the exact random sequence.
+type simRNG struct{ state uint64 }
+
+func newSimRNG(seed uint64) *simRNG { return &simRNG{state: seed} }
+
+func (r *simRNG) nextUint64() uint64 {
+	r.state += 0x9e3779b97f4a7c15
+	z := r.state
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+	return z ^ (z >> 31)
+}
+
+func (r *simRNG) Float64() float64 {
+	return float64(r.nextUint64()>>11) * (1.0 / (1 << 53))
+}
+
+func (r *simRNG) Intn(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	return int(r.nextUint64() % uint64(n))
+}
+
 // game implements sim.Simulation for the 2D gravity sandbox.
 type game struct {
 	mu       sync.Mutex
 	circles  []*circle
 	frame    uint64
 	nextID   uint32
-	rng      *rand.Rand
+	rng      *simRNG
 	contacts []contactEvent
 	spawns   []spawnEvent
 
@@ -85,7 +109,7 @@ type game struct {
 
 func newGame() *game {
 	return &game{
-		rng: rand.New(rand.NewSource(42)),
+		rng: newSimRNG(42),
 	}
 }
 
@@ -106,15 +130,18 @@ func (g *game) Tick(inputs map[string]sim.Input) {
 	g.contacts = g.contacts[:0]
 	g.spawns = g.spawns[:0]
 
-	// 1. Apply inputs — spawn circles (or a burst cluster of them).
-	for playerID, inp := range inputs {
+	// 1. Apply inputs — spawn circles (or a burst cluster of them). Inputs
+	// are processed in ascending player ID order: map iteration order is
+	// random, and spawn order assigns circle IDs and consumes the RNG, so
+	// unordered processing would make simultaneous inputs nondeterministic.
+	sim.EachInput(inputs, func(playerID string, inp sim.Input) {
 		var click struct {
 			X     float64 `json:"x"`
 			Y     float64 `json:"y"`
 			Burst bool    `json:"burst"`
 		}
 		if err := json.Unmarshal(inp.Data, &click); err != nil {
-			continue
+			return
 		}
 		if click.Burst {
 			n := burstMinCircles + g.rng.Intn(burstMaxCircles-burstMinCircles+1)
@@ -124,11 +151,11 @@ func (g *game) Tick(inputs map[string]sim.Input) {
 				g.spawnOne(jx, jy)
 			}
 			g.spawns = append(g.spawns, spawnEvent{PlayerID: playerID, X: click.X, Y: click.Y, Burst: true})
-			continue
+			return
 		}
 		g.spawnOne(click.X, click.Y)
 		g.spawns = append(g.spawns, spawnEvent{PlayerID: playerID, X: click.X, Y: click.Y})
-	}
+	})
 
 	// 2. Integrate each circle.
 	for _, c := range g.circles {
@@ -192,11 +219,16 @@ func (g *game) Tick(inputs map[string]sim.Input) {
 			dy := b.Y - a.Y
 			dist := math.Sqrt(dx*dx + dy*dy)
 			minDist := a.R + b.R
-			if dist < minDist && dist > 1e-6 {
-				// Separation: push apart.
+			if dist < minDist {
+				// Separation: push apart. Coincident centers have no geometric
+				// normal; use a deterministic axis so overlapping spawns still
+				// separate instead of travelling together forever.
 				overlap := minDist - dist
-				nx := dx / dist
-				ny := dy / dist
+				nx, ny := 1.0, 0.0
+				if dist > 1e-6 {
+					nx = dx / dist
+					ny = dy / dist
+				}
 				a.X -= nx * overlap * 0.5
 				a.Y -= ny * overlap * 0.5
 				b.X += nx * overlap * 0.5
@@ -256,11 +288,13 @@ func (g *game) Snapshot() []byte {
 	type snap struct {
 		Frame   uint64    `json:"frame"`
 		NextID  uint32    `json:"nextID"`
+		RNG     uint64    `json:"rng"`
 		Circles []*circle `json:"circles"`
 	}
 	b, _ := json.Marshal(snap{
 		Frame:   g.frame,
 		NextID:  g.nextID,
+		RNG:     g.rng.state,
 		Circles: g.circles,
 	})
 	return b
@@ -273,6 +307,7 @@ func (g *game) Restore(raw []byte) {
 	type snap struct {
 		Frame   uint64    `json:"frame"`
 		NextID  uint32    `json:"nextID"`
+		RNG     uint64    `json:"rng"`
 		Circles []*circle `json:"circles"`
 	}
 	var s snap
@@ -281,6 +316,7 @@ func (g *game) Restore(raw []byte) {
 	}
 	g.frame = s.Frame
 	g.nextID = s.NextID
+	g.rng.state = s.RNG
 	g.circles = s.Circles
 }
 

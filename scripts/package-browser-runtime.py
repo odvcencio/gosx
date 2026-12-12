@@ -72,6 +72,31 @@ def browser_js_paths(source):
     return paths
 
 
+def historical_layout(source):
+    """True for tags that committed their bundles under client/js.
+
+    Those trees have a committed client/js/bootstrap.js, may lack
+    THIRD_PARTY_NOTICES.md, and omit some production chunk source maps.
+    """
+    return (Path(source) / JS_DIR / "bootstrap.js").is_file()
+
+
+def expected_browser_js_paths(source):
+    paths = browser_js_paths(source)
+    if historical_layout(source):
+        paths = [
+            path for path in paths
+            if not path.endswith(".map") or (Path(source) / path).is_file()
+        ]
+    return paths
+
+
+def expected_notices(source):
+    if historical_layout(source) and not (Path(source) / "THIRD_PARTY_NOTICES.md").is_file():
+        return set()
+    return {"THIRD_PARTY_NOTICES.md"}
+
+
 def browser_files(source, wasm_dir, js_dir):
     """Read the runtime files.
 
@@ -79,7 +104,7 @@ def browser_files(source, wasm_dir, js_dir):
     `go run ./cmd/buildbootstrap --emit DIR`. The vendored hls.js and the
     embedded host scripts still come from the source checkout.
     """
-    paths = browser_js_paths(source)
+    paths = expected_browser_js_paths(source)
     js_dir = Path(js_dir)
     files = {f"wasm/{name}": read_regular(wasm_dir / name) for name in WASM_FILES}
     # build-runtime writes these only when compression reduces transfer size.
@@ -96,7 +121,8 @@ def browser_files(source, wasm_dir, js_dir):
         (path, read_regular(js_dir / path.removeprefix(js_prefix) if path.startswith(js_prefix) and not path.startswith(vendor_prefix) else source / path))
         for path in paths
     )
-    files["THIRD_PARTY_NOTICES.md"] = read_regular(source / "THIRD_PARTY_NOTICES.md")
+    for name in expected_notices(source):
+        files[name] = read_regular(source / name)
     return files
 
 
@@ -159,7 +185,7 @@ def verify(args):
         expected = set(manifest.get("files", {})) | {"manifest.json"}
         if set(names) != expected or not set(f"wasm/{name}" for name in WASM_FILES) <= expected:
             raise ValueError("runtime bundle file set mismatch")
-        missing = (set(browser_js_paths(Path(args.source))) | {"THIRD_PARTY_NOTICES.md"}) - expected
+        missing = (set(expected_browser_js_paths(Path(args.source))) | expected_notices(Path(args.source))) - expected
         if missing:
             raise ValueError("runtime bundle is missing browser assets: " + ", ".join(sorted(missing)))
         for name, entry in manifest["files"].items():

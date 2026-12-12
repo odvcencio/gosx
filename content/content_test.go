@@ -132,3 +132,25 @@ func TestLoadInfersCollectionNameFromDir(t *testing.T) {
 		t.Fatal("expected inferred notes collection")
 	}
 }
+
+func TestLoadCollectionUppercaseExtensionSlug(t *testing.T) {
+	root := t.TempDir()
+	posts := filepath.Join(root, "content", "posts")
+	if err := os.MkdirAll(posts, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(posts, "Guide.MD"), []byte("# Guide\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	library, err := Load(root, Collection{Name: "posts", Dir: "content/posts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, ok := library.BySlug("posts", "Guide")
+	if !ok {
+		t.Fatalf("Guide.MD was not indexed under slug Guide: %#v", library.Collection("posts"))
+	}
+	if doc.Ext != ".md" {
+		t.Fatalf("Ext = %q, want .md", doc.Ext)
+	}
+}

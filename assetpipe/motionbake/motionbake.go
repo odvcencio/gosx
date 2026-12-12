@@ -124,6 +124,11 @@ func Bake(cfg BakeConfig) (*animgraph.MotionDatabase, error) {
 			dur = dt
 		}
 		frameCount := int(math.Floor(dur*rate)) + 1
+		if float64(frameCount-1)*dt < dur-1e-9 {
+			// The last tick falls before the endpoint; add a sample
+			// clamped to dur so the endpoint is represented.
+			frameCount++
+		}
 		if frameCount < 2 {
 			frameCount = 2
 		}
@@ -220,19 +225,26 @@ func Bake(cfg BakeConfig) (*animgraph.MotionDatabase, error) {
 			p, y := interpRootSamples(startPos, endPos, func(i int) (float64, [3]float64, float64) {
 				return samples[i].t, samples[i].rootPos, samples[i].rootYaw
 			}, len(samples), rem)
-			// Rotate cycle delta per loop if yaw turned; for linear cycles accumulate directly.
-			if math.Abs(cycleYaw) < 1e-6 {
-				p[0] += cycles * cycleDelta[0]
-				p[1] += cycles * cycleDelta[1]
-				p[2] += cycles * cycleDelta[2]
-			} else {
-				for c := 0; c < int(cycles); c++ {
-					s, csY := det.Sincos(float64(c) * cycleYaw)
-					p[0] += cycleDelta[0]*csY + cycleDelta[2]*s
-					p[2] += cycleDelta[2]*csY - cycleDelta[0]*s
-				}
+			// Compose the accumulated cycle transform with the
+			// remainder pose relative to the cycle start. The
+			// remainder runs in this cycle's frame, which the yaw
+			// accumulated so far has rotated.
+			rotate := func(v [3]float64, angle float64) [3]float64 {
+				s, co := det.Sincos(angle)
+				return [3]float64{v[0]*co + v[2]*s, v[1], v[2]*co - v[0]*s}
 			}
-			return p, y + cycles*cycleYaw
+			rel := [3]float64{p[0] - startPos[0], p[1] - startPos[1], p[2] - startPos[2]}
+			out := rotate(rel, cycles*cycleYaw)
+			out[0] += startPos[0]
+			out[1] += startPos[1]
+			out[2] += startPos[2]
+			for c := 0; c < int(cycles); c++ {
+				rotated := rotate(cycleDelta, float64(c)*cycleYaw)
+				out[0] += rotated[0]
+				out[1] += rotated[1]
+				out[2] += rotated[2]
+			}
+			return out, y + cycles*cycleYaw
 		}
 
 		startFrame := len(db.Frames)
@@ -283,15 +295,15 @@ func Bake(cfg BakeConfig) (*animgraph.MotionDatabase, error) {
 				if fi > 0 && fi+1 < frameCount {
 					prevB = samples[fi-1].boneW[bi]
 					nextB = samples[fi+1].boneW[bi]
-					span = 2 * dt
+					span = samples[fi+1].t - samples[fi-1].t
 				} else if fi+1 < frameCount {
 					prevB = cur.boneW[bi]
 					nextB = samples[fi+1].boneW[bi]
-					span = dt
+					span = samples[fi+1].t - samples[fi].t
 				} else if fi > 0 {
 					prevB = samples[fi-1].boneW[bi]
 					nextB = cur.boneW[bi]
-					span = dt
+					span = samples[fi].t - samples[fi-1].t
 				}
 				if span > 0 {
 					boneVel[bi] = [3]float64{
@@ -463,20 +475,32 @@ func evalChannel(ch animgraph.BoneChannel, t float64) ([4]float64, bool) {
 	if ch.Property == animgraph.TrackRotation {
 		width = 4
 	}
-	if len(values) < len(times)*width {
+	cubic := ch.Interpolation == "CUBICSPLINE"
+	stride, off := width, 0
+	if cubic {
+		// Each key stores an incoming tangent, the value, and an
+		// outgoing tangent, matching the runtime FK evaluator.
+		stride, off = width*3, width
+	}
+	if len(values) < len(times)*stride {
 		return [4]float64{}, false
+	}
+	valueAt := func(key int) [4]float64 {
+		var out [4]float64
+		copy(out[:width], values[key*stride+off:key*stride+off+width])
+		return out
 	}
 	var out [4]float64
 	last := len(times) - 1
 	if last < 1 || t <= times[0] {
-		copy(out[:width], values[:width])
+		out = valueAt(0)
 		if width == 4 {
 			out = normQuat(out)
 		}
 		return out, true
 	}
 	if t >= times[last] {
-		copy(out[:width], values[last*width:last*width+width])
+		out = valueAt(last)
 		if width == 4 {
 			out = normQuat(out)
 		}
@@ -492,15 +516,35 @@ func evalChannel(ch animgraph.BoneChannel, t float64) ([4]float64, bool) {
 		}
 	}
 	if ch.Interpolation == "STEP" {
-		copy(out[:width], values[lo*width:lo*width+width])
+		out = valueAt(lo)
 		if width == 4 {
 			out = normQuat(out)
 		}
 		return out, true
 	}
+	dt := times[hi] - times[lo]
 	u := 0.0
-	if dt := times[hi] - times[lo]; dt > 0 {
+	if dt > 0 {
 		u = (t - times[lo]) / dt
+	}
+	if cubic {
+		a := valueAt(lo)
+		b := valueAt(hi)
+		m0 := lo*stride + 2*width
+		m1 := hi * stride
+		u2 := u * u
+		u3 := u2 * u
+		h00 := 2*u3 - 3*u2 + 1
+		h10 := u3 - 2*u2 + u
+		h01 := -2*u3 + 3*u2
+		h11 := u3 - u2
+		for k := 0; k < width; k++ {
+			out[k] = h00*a[k] + h10*(values[m0+k]*dt) + h01*b[k] + h11*(values[m1+k]*dt)
+		}
+		if width == 4 {
+			out = normQuat(out)
+		}
+		return out, true
 	}
 	s0, s1 := lo*width, hi*width
 	if width == 4 {

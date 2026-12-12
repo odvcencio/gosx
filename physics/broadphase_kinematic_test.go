@@ -47,3 +47,16 @@ func TestStaticGridDoesNotGrowWithMovingKinematicBodies(t *testing.T) {
 		t.Fatalf("20000 rebuilds with a shuttling kinematic body allocated %d bytes in the quietest of 3 windows", least)
 	}
 }
+
+func TestMovingKinematicColliderDoesNotRetainEmptyStaticBuckets(t *testing.T) {
+	w := NewWorld(WorldConfig{FixedTimestep: 1.0 / 60, BroadPhaseCell: 1})
+	mover := w.AddBody(BodyConfig{IsKinematic: true})
+	mover.AddCollider(ColliderConfig{Shape: ShapeBox, Width: 1, Height: 1, Depth: 1})
+	for i := 0; i < 2000; i++ {
+		mover.Position = Vec3{X: float64(i) * 4}
+		w.broadphase.Rebuild(w.colliders)
+	}
+	if got := len(w.broadphase.staticCells); got > 64 {
+		t.Fatalf("static buckets retained = %d after touring 2000 disjoint cells, want bounded by current footprint", got)
+	}
+}

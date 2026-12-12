@@ -120,7 +120,7 @@ func (rg *runtimeGuard) onClick(e browser.Event) {
 	}
 	anchor := target.Closest("a[href]")
 	if !anchor.Valid() || e.CtrlKey() || e.MetaKey() || e.ShiftKey() || e.AltKey() ||
-		e.Button() > 0 || anchor.HasAttr("download") {
+		e.Button() > 0 || anchor.HasAttr("download") || linkTargetKeepsDocument(anchor.Attr("target")) {
 		return
 	}
 	href := anchor.Attr("href")

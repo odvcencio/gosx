@@ -157,6 +157,19 @@ func TestConfidence(t *testing.T) {
 	}
 }
 
+// TestConfidenceNeverExceedsOne verifies that a timestamp earlier than the
+// heartbeat receipt time (the wrappers' omitted-timestamp default of 0)
+// clamps elapsed time instead of reporting confidence above 1.
+func TestConfidenceNeverExceedsOne(t *testing.T) {
+	se := NewSyncEngine(DefaultConfig())
+	se.Ingest(1000, 5.0, true, 30000)
+	for perfNow, want := range map[float64]float64{0: 1, 30000: 1, 45000: 0.5} {
+		if got := se.Confidence(perfNow); !almostEqual(got, want, eps) {
+			t.Errorf("Confidence(%v): got %v, want %v", perfNow, got, want)
+		}
+	}
+}
+
 // Test 8: Non-finite position is dropped — prior state unchanged
 func TestNonFinitePositionDropped(t *testing.T) {
 	se := NewSyncEngine(DefaultConfig())

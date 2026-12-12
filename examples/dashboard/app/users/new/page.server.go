@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"m31labs.dev/gosx/action"
+	"m31labs.dev/gosx/examples/dashboard/app/users"
 	"m31labs.dev/gosx/route"
 	"m31labs.dev/gosx/server"
 )
@@ -75,6 +76,7 @@ func init() {
 				if len(fieldErrors) > 0 {
 					return action.Validation("Please correct the highlighted fields.", fieldErrors, ctx.FormData)
 				}
+				users.AddUser(name, email, ctx.FormData["role"])
 				ctx.Redirect("/users")
 				return nil
 			},

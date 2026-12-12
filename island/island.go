@@ -1990,11 +1990,21 @@ func extractEventSlots(prog *program.Program) []hydrate.EventSlot {
 
 	slots := make([]hydrate.EventSlot, 0)
 
+	active := make(map[program.NodeID]struct{})
 	var walk func(nodeID program.NodeID, path string)
 	walk = func(nodeID program.NodeID, path string) {
 		if int(nodeID) >= len(prog.Nodes) {
 			return
 		}
+		if _, onChain := active[nodeID]; onChain {
+			// Cyclic node graph: a child refers back to an ancestor.
+			// Stop this branch instead of recursing without bound. The
+			// same node under a sibling branch stays legal because the
+			// chain entry is removed on return.
+			return
+		}
+		active[nodeID] = struct{}{}
+		defer delete(active, nodeID)
 
 		node := prog.Nodes[nodeID]
 		for _, attr := range node.Attrs {
@@ -2097,7 +2107,22 @@ func RenderResolvedHTML(prog *program.Program, resolved *vm.ResolvedTree) string
 	if resolved == nil || len(resolved.Nodes) == 0 {
 		return ""
 	}
-	return renderResolvedNode(resolved, 0, "0")
+	roots := resolved.Roots
+	if len(roots) == 0 {
+		roots = []int{0}
+	}
+	var b strings.Builder
+	for i, idx := range roots {
+		path := "0"
+		if len(roots) > 1 {
+			// Fragment-root siblings keep the program-path shape the event
+			// slots use: the root program node is "0" and each resolved
+			// root is its child position.
+			path = childProgramPath("0", i)
+		}
+		renderResolvedNodeInto(&b, resolved, idx, path)
+	}
+	return b.String()
 }
 
 // renderResolvedNode walks a resolved VM tree and produces its HTML
@@ -2112,6 +2137,15 @@ func renderResolvedNode(resolved *vm.ResolvedTree, nodeIdx int, path string) str
 	b.Grow(256)
 	renderResolvedNodeInto(&b, resolved, nodeIdx, path)
 	return b.String()
+}
+
+func isHTMLVoidElement(tag string) bool {
+	switch strings.ToLower(tag) {
+	case "area", "base", "br", "col", "embed", "hr", "img", "input",
+		"link", "meta", "param", "source", "track", "wbr":
+		return true
+	}
+	return false
 }
 
 func renderResolvedNodeInto(b *strings.Builder, resolved *vm.ResolvedTree, nodeIdx int, path string) {
@@ -2154,6 +2188,9 @@ func renderResolvedNodeInto(b *strings.Builder, resolved *vm.ResolvedTree, nodeI
 	}
 
 	b.WriteByte('>')
+	if isHTMLVoidElement(node.Tag) {
+		return
+	}
 	if node.Text != "" {
 		b.WriteString(html.EscapeString(node.Text))
 	}

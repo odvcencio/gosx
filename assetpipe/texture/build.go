@@ -429,7 +429,10 @@ func Build(data []byte, opts BuildOptions) (BuildResult, error) {
 	// would suit nothing else. No GoSX renderer reconstructs Z today, so
 	// emitting rg8unorm would ship a file the runtime reads wrong.
 	portableChannels := 4
-	if opts.PruneConstantAlpha && alpha.Opaque && gray {
+	// Only a single-channel linear role may spend green and blue: pruning
+	// a base-colour map to r8unorm would sample it as linear red with
+	// zero green and blue.
+	if opts.PruneConstantAlpha && alpha.Opaque && gray && role == RoleMask {
 		portableChannels = 1
 		result.PrunedChannel = "green,blue,alpha"
 	}
@@ -454,9 +457,21 @@ func Build(data []byte, opts BuildOptions) (BuildResult, error) {
 		tierStart := time.Now()
 		base := img
 		if width != img.Width || height != img.Height {
-			base, err = Resize(img, width, height, opts.Filter)
+			resizeSrc := img
+			if !alpha.Constant && img.Alpha == AlphaStraight {
+				// Filter premultiplied colour, or invisible texels
+				// bleed into the resized base level. MipChain
+				// premultiplies again for its own levels, so
+				// restore straight alpha first.
+				resizeSrc = img.Clone()
+				Premultiply(resizeSrc)
+			}
+			base, err = Resize(resizeSrc, width, height, opts.Filter)
 			if err != nil {
 				return BuildResult{}, err
+			}
+			if resizeSrc != img {
+				Unpremultiply(base)
 			}
 		}
 		chain, err := MipChain(base, MipOptions{Filter: opts.Filter, AlphaAware: !alpha.Constant})

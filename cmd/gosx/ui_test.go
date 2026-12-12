@@ -116,12 +116,13 @@ func TestInstalledRecipeSourcesPassCLIFormatCompileCheckAndSharedRender(t *testi
 		t.Fatal(err)
 	}
 	root := uiTestAppRoot(t)
-	for _, name := range []string{"button", "card", "input"} {
+	names := []string{"button", "card", "input", "tabs"}
+	for _, name := range names {
 		if _, err := catalog.Add(root, name, uirecipe.AddOptions{}); err != nil {
 			t.Fatalf("add %s: %v", name, err)
 		}
 	}
-	for _, name := range []string{"button", "card", "input"} {
+	for _, name := range names {
 		path := filepath.Join(root, "app", "ui", name+".gsx")
 		if _, err := RunFmtCheck(path, io.Discard); err != nil {
 			t.Fatalf("gosx fmt --check %s: %v", name, err)

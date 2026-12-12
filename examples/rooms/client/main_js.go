@@ -44,23 +44,19 @@ func main() {
 		m = roomtest.Mode(roomtest.Options{Name: "round", Seats: 2, Props: 6, Countdown: 3 * time.Second, Duration: 30 * time.Second})
 	}
 
-	var held byte
-	keys := map[string]byte{"ArrowLeft": roomtest.Left, "a": roomtest.Left, "ArrowRight": roomtest.Right, "d": roomtest.Right,
-		"ArrowUp": roomtest.Up, "w": roomtest.Up, "ArrowDown": roomtest.Down, "s": roomtest.Down, "Shift": roomtest.Boost}
+	tracker := newKeyTracker()
 	key := func(down bool) js.Func {
 		return js.FuncOf(func(_ js.Value, args []js.Value) any {
-			if bit, ok := keys[args[0].Get("key").String()]; ok {
-				if down {
-					held |= bit
-				} else {
-					held &^= bit
-				}
-			}
+			tracker.event(args[0].Get("code").String(), down)
 			return nil
 		})
 	}
 	js.Global().Call("addEventListener", "keydown", key(true))
 	js.Global().Call("addEventListener", "keyup", key(false))
+	js.Global().Call("addEventListener", "blur", js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		tracker.blur()
+		return nil
+	}))
 
 	// Remote bodies render from the interpolation buffer, two ticks behind
 	// the server; the local body renders from the prediction.
@@ -69,8 +65,11 @@ func main() {
 		URL:   server,
 		Mode:  m,
 		Join:  netsync.Join{Code: get("code", ""), Private: get("private", "") == "1", Name: get("name", "")},
-		Input: func(_ uint64, dst []byte) []byte { return append(dst, held) },
-		Store: storage.New("rooms-example", storage.Session()), // per tab: two tabs are two players
+		Input: func(_ uint64, dst []byte) []byte { return append(dst, tracker.mask()) },
+		// Scope the reconnect token to this endpoint and mode: the same tab
+		// pointed at another server must not offer the previous server's token.
+		StoreKey: reconnectStoreKey(server, m.Name),
+		Store:    storage.New("rooms-example", storage.Session()), // per tab: two tabs are two players
 		// Optional tuning from the page URL, for example ?reconnectTimeout=3s.
 		ConnectTimeout:   duration("connectTimeout"),
 		ReconnectTimeout: duration("reconnectTimeout"),

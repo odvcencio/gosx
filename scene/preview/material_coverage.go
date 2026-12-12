@@ -2,6 +2,7 @@ package preview
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -169,11 +170,49 @@ func newTextureResolver(roots []string) *textureResolver {
 	clean := make([]string, 0, len(roots))
 	for _, root := range roots {
 		if trimmed := strings.TrimSpace(root); trimmed != "" {
+			// Canonicalize each root (absolute, symlinks resolved) so
+			// containment checks compare like with like.
+			if abs, err := filepath.Abs(trimmed); err == nil {
+				trimmed = abs
+			}
+			if resolved, err := filepath.EvalSymlinks(trimmed); err == nil {
+				trimmed = resolved
+			}
 			clean = append(clean, filepath.Clean(trimmed))
 		}
 	}
 	sort.Strings(clean)
 	return &textureResolver{roots: clean, misses: map[string]string{}, rewrote: map[string]string{}}
+}
+
+// containedInRoots reports whether path (resolved through symlinks) lies
+// inside one of the canonical roots. A path that cannot be resolved on
+// disk is not contained.
+func containedInRoots(roots []string, path string) (string, bool) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", false
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", false
+	}
+	for _, root := range roots {
+		rel, err := filepath.Rel(root, resolved)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return resolved, true
+		}
+	}
+	return "", false
+}
+
+// rejectedTextureSource is rewritten in place of a texture that no asset
+// root may supply. The gosx-html scheme is treated as remote downstream,
+// so the rasterizer shows its placeholder checker instead of reading a
+// host file outside the configured roots.
+func rejectedTextureSource(source string) string {
+	base := filepath.Base(strings.TrimSpace(source))
+	return "gosx-html://unresolved-texture/" + base
 }
 
 // resolve returns the on-disk path for a texture source when one root holds it.
@@ -185,7 +224,8 @@ func (r *textureResolver) resolve(source string) string {
 		return source
 	}
 	lowered := strings.ToLower(trimmed)
-	for _, prefix := range []string{"http://", "https://", "data:", "blob:", "gosx-html://", "file://", "var("} {
+	// Remote and inline sources never reach the host filesystem.
+	for _, prefix := range []string{"http://", "https://", "data:", "blob:", "gosx-html://", "var("} {
 		if strings.HasPrefix(lowered, prefix) {
 			return source
 		}
@@ -193,21 +233,62 @@ func (r *textureResolver) resolve(source string) string {
 	if cached, ok := r.rewrote[trimmed]; ok {
 		return cached
 	}
+	reject := func() string {
+		r.misses[trimmed] = trimmed
+		rejected := rejectedTextureSource(trimmed)
+		r.rewrote[trimmed] = rejected
+		return rejected
+	}
+	// A file URL names a host path directly; it is honoured only when
+	// the resolved path is contained in an asset root.
+	if strings.HasPrefix(lowered, "file://") {
+		path := strings.TrimPrefix(trimmed, "file://")
+		if u, err := parseFileURLPath(trimmed); err == nil {
+			path = u
+		}
+		if resolved, ok := containedInRoots(r.roots, path); ok {
+			r.rewrote[trimmed] = resolved
+			return resolved
+		}
+		return reject()
+	}
+	// A source that already names an existing file is honoured only
+	// when that file is contained in an asset root. Without roots the
+	// resolver returned earlier, preserving trusted local loading.
 	if info, err := os.Stat(trimmed); err == nil && !info.IsDir() {
-		r.rewrote[trimmed] = trimmed
-		return trimmed
+		if resolved, ok := containedInRoots(r.roots, trimmed); ok {
+			r.rewrote[trimmed] = resolved
+			return resolved
+		}
+		return reject()
 	}
 	relative := strings.TrimPrefix(strings.TrimPrefix(stripTextureQuery(trimmed), "./"), "/")
 	for _, root := range r.roots {
 		candidate := filepath.Join(root, filepath.FromSlash(relative))
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			r.rewrote[trimmed] = candidate
-			return candidate
+			// The joined candidate may escape the root via ".." or a
+			// symlink; only a contained resolution is supplied. An
+			// existing candidate outside every root is rejected
+			// outright rather than passed through for the rasterizer
+			// to open relative to the process working directory.
+			if resolved, ok := containedInRoots(r.roots, candidate); ok {
+				r.rewrote[trimmed] = resolved
+				return resolved
+			}
+			return reject()
 		}
 	}
 	r.misses[trimmed] = trimmed
 	r.rewrote[trimmed] = source
 	return source
+}
+
+func parseFileURLPath(raw string) (string, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	return parsed.Path, nil
 }
 
 // diagnostics reports every base colour texture that no root could supply. The

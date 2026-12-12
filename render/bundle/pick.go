@@ -48,12 +48,20 @@ const pickRowAlignment = 256
 // pickRequest tracks one queued pick from QueuePick until its staging
 // buffer has been copied to + read back.
 type pickRequest struct {
-	x, y        int
-	cb          PickResultCallback
-	targets     *pickTargets
-	staging     gpu.Buffer
-	inFlight    bool
-	submitFrame bool // flagged on the frame we enqueued the copy
+	x, y     int
+	cb       PickResultCallback
+	targets  *pickTargets
+	staging  gpu.Buffer
+	inFlight bool
+	// submitFrame is set when a copy has been recorded on an encoder.
+	// It does NOT mean the encoder was submitted: Frame can still fail
+	// afterwards and discard the encoder.
+	submitFrame bool
+	// submitted is set only by finishPickReadback, which Frame calls
+	// after a successful Submit. A recorded-but-unsubmitted request is
+	// re-recorded on the next frame instead of being read back from a
+	// staging buffer no submitted command ever wrote.
+	submitted bool
 }
 
 // QueuePick schedules a one-pixel readback from the id buffer at the given
@@ -85,7 +93,7 @@ func (r *Renderer) QueuePickResult(x, y int, cb PickResultCallback) {
 		// or a map/read goroutine still owns it.
 		if r.pendingPick.inFlight {
 			// The readback goroutine owns cleanup from here.
-		} else if r.pendingPick.submitFrame {
+		} else if r.pendingPick.submitted {
 			r.retiredPicks = append(r.retiredPicks, r.pendingPick)
 		} else {
 			r.pendingPick.staging.Destroy()
@@ -101,7 +109,7 @@ func (r *Renderer) QueuePickResult(x, y int, cb PickResultCallback) {
 func (r *Renderer) recordPickCopy(enc gpu.CommandEncoder, b engine.RenderBundle, surfaceWidth, surfaceHeight int) {
 	r.pickMu.Lock()
 	req := r.pendingPick
-	if req == nil || req.submitFrame {
+	if req == nil || req.inFlight || req.submitted {
 		r.pickMu.Unlock()
 		return
 	}
@@ -120,11 +128,18 @@ func (r *Renderer) recordPickCopy(enc gpu.CommandEncoder, b engine.RenderBundle,
 		return
 	}
 
-	staging, err := r.device.CreateBuffer(gpu.BufferDesc{
-		Size:  pickRowAlignment, // 256 bytes — smallest valid copy target
-		Usage: gpu.BufferUsageMapRead | gpu.BufferUsageCopyDst,
-		Label: "bundle.pick.staging",
-	})
+	// Reuse the staging buffer from a recorded-but-unsubmitted attempt:
+	// its copy was discarded with the failed frame's encoder, so it is
+	// still owned by this request and safe to record onto again.
+	staging := req.staging
+	var err error
+	if staging == nil {
+		staging, err = r.device.CreateBuffer(gpu.BufferDesc{
+			Size:  pickRowAlignment, // 256 bytes — smallest valid copy target
+			Usage: gpu.BufferUsageMapRead | gpu.BufferUsageCopyDst,
+			Label: "bundle.pick.staging",
+		})
+	}
 	if err != nil {
 		// Staging allocation failed. Treat as background and drop.
 		r.pickMu.Lock()
@@ -139,9 +154,11 @@ func (r *Renderer) recordPickCopy(enc gpu.CommandEncoder, b engine.RenderBundle,
 		return
 	}
 	r.pickMu.Lock()
-	if r.pendingPick != req || req.submitFrame {
+	if r.pendingPick != req || req.submitted || req.inFlight {
 		r.pickMu.Unlock()
-		staging.Destroy()
+		if staging != req.staging {
+			staging.Destroy()
+		}
 		return
 	}
 	req.staging = staging
@@ -163,6 +180,11 @@ func (r *Renderer) recordPickCopy(enc gpu.CommandEncoder, b engine.RenderBundle,
 func (r *Renderer) finishPickReadback() {
 	r.pickMu.Lock()
 	var starts []pickReadbackStart
+	// Frame only reaches here after Submit succeeded, so a recorded
+	// copy has genuinely been submitted now.
+	if r.pendingPick != nil && r.pendingPick.submitFrame {
+		r.pendingPick.submitted = true
+	}
 	if start, ok := markPickReadbackLocked(r.pendingPick, true); ok {
 		starts = append(starts, start)
 	}
@@ -563,21 +585,40 @@ func raySphereIntersects(ray pickRay, model mat4, radius float32) bool {
 func pickRayForCamera(cam engine.RenderCamera, x, y, width, height int) pickRay {
 	nxNorm := (float32(x)+0.5)/float32(max(1, width))*2 - 1
 	nyNorm := 1 - (float32(y)+0.5)/float32(max(1, height))*2
+	if cam.Mode == orthoCamera2DModeString {
+		// Mirror computeOrthoCamera2DMVP: zoom is carried in cam.Z,
+		// pan in cam.X/Y, and the frustum is the framebuffer extent
+		// divided by zoom, centred on the pan point.
+		zoom := float32(cam.Z)
+		if zoom <= 0 {
+			zoom = 1
+		}
+		halfWidth := float32(max(1, width)) / (2 * zoom)
+		halfHeight := float32(max(1, height)) / (2 * zoom)
+		return pickRay{
+			origin: [3]float32{float32(cam.X) + float32(nxNorm*halfWidth), float32(cam.Y) + float32(nyNorm*halfHeight), 1},
+			dir:    [3]float32{0, 0, -1},
+		}
+	}
 	if cam.Mode == "orthographic" {
 		zoom := float32(cam.Zoom)
 		if zoom <= 0 {
 			zoom = 1
 		}
-		halfWidth := float32(cam.Right-cam.Left) / 2 / zoom
-		halfHeight := float32(cam.Top-cam.Bottom) / 2 / zoom
-		if halfWidth <= 0 {
-			halfWidth = 1
+		left, right := float32(cam.Left)/zoom, float32(cam.Right)/zoom
+		bottom, top := float32(cam.Bottom)/zoom, float32(cam.Top)/zoom
+		if right <= left {
+			left, right = -1, 1
 		}
-		if halfHeight <= 0 {
-			halfHeight = 1
+		if top <= bottom {
+			bottom, top = -1, 1
 		}
+		halfWidth := (right - left) / 2
+		halfHeight := (top - bottom) / 2
+		centerX := (right + left) / 2
+		centerY := (top + bottom) / 2
 		invRot := mat4Mul(mat4RotateY(-float32(cam.RotationY)), mat4RotateX(-float32(cam.RotationX)))
-		offset := transformVector(invRot, [3]float32{float32(nxNorm * halfWidth), float32(nyNorm * halfHeight), 0})
+		offset := transformVector(invRot, [3]float32{float32(centerX + nxNorm*halfWidth), float32(centerY + nyNorm*halfHeight), 0})
 		forward := transformVector(invRot, [3]float32{0, 0, -1})
 		forward = normalize3(forward[0], forward[1], forward[2])
 		return pickRay{

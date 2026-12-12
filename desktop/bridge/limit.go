@@ -37,6 +37,9 @@ func (l Limit) withDefaults() Limit {
 	}
 	if l.Rate > 0 && l.Burst == 0 {
 		l.Burst = int(l.Rate)
+		if l.Burst < 1 {
+			l.Burst = 1
+		}
 	}
 	return l
 }

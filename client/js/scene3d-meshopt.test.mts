@@ -197,3 +197,177 @@ test("decoding is fast enough to run at load time", () => {
   // 825 vertices of 12 bytes. The bound is loose; it catches a quadratic mistake, not a regression of a few percent.
   assert.ok(perDecode < 5, "one view took " + perDecode.toFixed(3) + " ms");
 });
+
+// --- Regression vectors produced by the reference meshoptimizer encoder ---
+
+type FakeWorkerSelf = {
+  postMessage: (msg: unknown) => void;
+  onmessage?: (event: { data: unknown }) => void;
+};
+type FakeWorkerInstance = {
+  url: string;
+  self: FakeWorkerSelf;
+  onmessage?: (event: { data: unknown }) => void;
+  held?: unknown;
+  terminated: boolean;
+  postMessage: (msg: unknown) => void;
+  releaseHeld: () => void;
+  terminate: () => void;
+};
+type FakeWorkerControl = { hold?: boolean; instances?: FakeWorkerInstance[] };
+type FakeGltfWorkerAPI = {
+  decodeMeshoptBatch: (tasks: { count: number; byteStride: number; bytes: Uint8Array; mode: string }[]) => Promise<{ decoded: Uint8Array[]; usedWorker: boolean }>;
+  decodeGLB: (arrayBuffer: ArrayBuffer, options: { keepInput: boolean }) => Promise<{ usedWorker: boolean; json: { asset: { version: string } } }>;
+  dispose: () => void;
+};
+
+function fakeWorkerAPI(control: FakeWorkerControl = {}): FakeGltfWorkerAPI {
+  const blobs: FakeBlob[] = [];
+  class FakeBlob {
+    parts: string[];
+    type: string | undefined;
+    constructor(parts: string[], opts?: { type?: string }) { this.parts = parts; this.type = opts?.type; blobs.push(this); }
+  }
+  class FakeWorker {
+    url: string;
+    self: FakeWorkerSelf;
+    onmessage?: (event: { data: unknown }) => void;
+    held?: unknown;
+    terminated = false;
+    constructor(url: string) {
+      this.url = url;
+      const worker = this;
+      const self = {
+        postMessage(msg: unknown) {
+          if (worker.onmessage) worker.onmessage({ data: msg });
+        },
+      };
+      this.self = self;
+      (control.instances = control.instances || []).push(this);
+      const ctx = vm.createContext({ self, console, Uint8Array, Uint32Array, DataView, Math, Error, JSON, TextDecoder });
+      vm.runInContext(blobs[blobs.length - 1].parts[0], ctx);
+    }
+    postMessage(msg: unknown) {
+      if (control.hold) { this.held = msg; return; }
+      this.self.onmessage!({ data: msg });
+    }
+    releaseHeld() {
+      if (this.held) this.self.onmessage!({ data: this.held });
+    }
+    terminate() { this.terminated = true; }
+  }
+  const window = {
+    Worker: FakeWorker,
+    Blob: FakeBlob,
+    URL: { createObjectURL: () => "blob:worker", revokeObjectURL: () => {} },
+  };
+  new Function("window", transpile("gltf-decode-worker.ts"))(window);
+  return (window as unknown as { __gosx_scene3d_gltf_worker: FakeGltfWorkerAPI }).__gosx_scene3d_gltf_worker;
+}
+
+const V1_CASES = [
+  {
+    name: "single vertex, all lanes zero-coded",
+    count: 1, stride: 4,
+    encoded: [161, 170, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 8, 9, 10, 0],
+    expected: () => [7, 8, 9, 10],
+  },
+  {
+    name: "sixteen identical vertices",
+    count: 16, stride: 4,
+    encoded: [161, 170, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 8, 9, 10, 0],
+    expected: () => Array.from({ length: 16 }, () => [7, 8, 9, 10]).flat(),
+  },
+  {
+    name: "mixed packed widths in one block",
+    count: 16, stride: 4,
+    encoded: [161, 214, 1, 42, 170, 170, 170, 2, 4, 68, 68, 68, 68, 68, 68, 68, 0, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    expected: () => Array.from({ length: 16 }, (_, i) => [0, i, i * 2, i * 8]).flat(),
+  },
+  {
+    name: "three vertices, literal lanes",
+    count: 3, stride: 4,
+    encoded: [161, 255, 0, 13, 18, 0, 252, 249, 0, 5, 6, 0, 10, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 0],
+    expected: () => [1, 2, 3, 4, 250, 128, 0, 9, 3, 3, 3, 3],
+  },
+  {
+    name: "sixteen stride-12 vertices, 1-bit packed lanes",
+    count: 16, stride: 12,
+    encoded: [161, 85, 85, 85, 2, 14, 238, 238, 238, 238, 238, 238, 238, 2, 14, 238, 238, 238, 238, 238, 238, 238, 2, 14, 238, 238, 238, 238, 238, 238, 238, 2, 14, 238, 238, 238, 238, 238, 238, 238, 2, 14, 238, 238, 238, 238, 238, 238, 238, 2, 14, 238, 238, 238, 238, 238, 238, 238, 2, 14, 238, 238, 238, 238, 238, 238, 238, 2, 14, 238, 238, 238, 238, 238, 238, 238, 2, 14, 238, 238, 238, 238, 238, 238, 238, 2, 14, 238, 238, 238, 238, 238, 238, 238, 2, 14, 238, 238, 238, 238, 238, 238, 238, 2, 14, 238, 238, 238, 238, 238, 238, 238, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 13, 26, 39, 52, 65, 78, 91, 104, 117, 130, 143, 0, 0, 0],
+    expected: () => Array.from({ length: 16 * 12 }, (_, k) => ((k / 12 | 0) * 7 + (k % 12) * 13) % 251),
+  },
+];
+
+test("version-1 vertex blocks decode through the control-byte layout (inline and worker)", async () => {
+  const inline = meshopt();
+  const worker = fakeWorkerAPI();
+  for (const c of V1_CASES) {
+    const source = Uint8Array.from(c.encoded);
+    assert.deepEqual(Array.from(inline.decode(c.count, c.stride, source, "ATTRIBUTES", "NONE")), c.expected(), c.name + " (inline)");
+    const res = await worker.decodeMeshoptBatch([{ count: c.count, byteStride: c.stride, bytes: source, mode: "ATTRIBUTES" }]);
+    assert.equal(res.usedWorker, true, c.name);
+    assert.deepEqual(Array.from(res.decoded[0]), c.expected(), c.name + " (worker)");
+  }
+  worker.dispose();
+});
+
+test("triangle restart codes reset the implicit vertex sequence (inline and worker)", async () => {
+  // Reference-encoded [0,1,2] then a restart-coded [0,1,2] again.
+  const encoded = Uint8Array.from([225, 240, 254, 0, 0, 118, 135, 86, 103, 120, 169, 134, 101, 137, 104, 152, 1, 105, 0, 0]);
+  const want = [0, 1, 2, 0, 1, 2];
+  const inline = meshopt().decode(6, 2, encoded, "TRIANGLES", "NONE");
+  assert.deepEqual(Array.from(new Uint16Array(inline.buffer)), want, "inline");
+  const worker = fakeWorkerAPI();
+  const res = await worker.decodeMeshoptBatch([{ count: 6, byteStride: 2, bytes: encoded, mode: "TRIANGLES" }]);
+  assert.deepEqual(Array.from(new Uint16Array(res.decoded[0].buffer)), want, "worker");
+  worker.dispose();
+});
+
+test("index sequences use predictor selection and shifted deltas for both versions (inline and worker)", async () => {
+  // Reference-encoded [0,1,51,2,49,1000]: predictors alternate.
+  const payload = [209, 0, 4, 205, 1, 4, 7, 152, 31, 0, 0, 0, 0];
+  const want = [0, 1, 51, 2, 49, 1000];
+  const worker = fakeWorkerAPI();
+  for (const header of [209, 208]) {
+    const encoded = Uint8Array.from(payload);
+    encoded[0] = header;
+    const inline = meshopt().decode(6, 2, encoded, "INDICES", "NONE");
+    assert.deepEqual(Array.from(new Uint16Array(inline.buffer)), want, "inline header " + header);
+    const res = await worker.decodeMeshoptBatch([{ count: 6, byteStride: 2, bytes: encoded, mode: "INDICES" }]);
+    assert.deepEqual(Array.from(new Uint16Array(res.decoded[0].buffer)), want, "worker header " + header);
+  }
+  worker.dispose();
+});
+
+test("disposing the glTF worker settles in-flight decodes and a later decode can start", async () => {
+  const control = { hold: true, instances: [] };
+  const worker = fakeWorkerAPI(control);
+  const json = Buffer.from(JSON.stringify({ asset: { version: "2.0" }, scenes: [{ nodes: [0] }], nodes: [{}] }));
+  const bin = new Uint8Array([1, 2, 3, 4]);
+  const total = 12 + 8 + json.length + 8 + bin.length;
+  const glb = new Uint8Array(total);
+  const dv = new DataView(glb.buffer);
+  dv.setUint32(0, 0x46546c67, true);
+  dv.setUint32(4, 2, true);
+  dv.setUint32(8, total, true);
+  dv.setUint32(12, json.length, true);
+  dv.setUint32(16, 0x4e4f534a, true);
+  glb.set(json, 20);
+  const binAt = 20 + json.length;
+  dv.setUint32(binAt, bin.length, true);
+  dv.setUint32(binAt + 4, 0x004e4942, true);
+  glb.set(bin, binAt + 8);
+
+  const pendingDecode = worker.decodeGLB(glb.buffer.slice(0), { keepInput: true });
+  assert.equal(control.instances.length, 1, "the worker was created and holds the reply");
+  worker.dispose();
+  const settled = await pendingDecode;
+  assert.equal(settled.usedWorker, false, "the retained input falls back inline after disposal");
+  assert.equal(settled.json.asset.version, "2.0");
+
+  control.hold = false;
+  const second = await worker.decodeGLB(glb.buffer.slice(0), { keepInput: true });
+  assert.equal(second.usedWorker, true, "a later decode starts a fresh worker");
+  assert.equal(second.json.asset.version, "2.0");
+  worker.dispose();
+});

@@ -142,3 +142,47 @@ func TestLineCount(t *testing.T) {
 		t.Fatal("expected 1 line for empty")
 	}
 }
+
+func stripHighlightTags(t *testing.T, htmlText string) string {
+	t.Helper()
+	var b strings.Builder
+	for i := 0; i < len(htmlText); {
+		if htmlText[i] == '<' {
+			end := strings.IndexByte(htmlText[i:], '>')
+			if end < 0 {
+				t.Fatalf("unterminated tag in %q", htmlText)
+			}
+			i += end + 1
+			continue
+		}
+		b.WriteByte(htmlText[i])
+		i++
+	}
+	return b.String()
+}
+
+func TestGoHighlightPreservesNonASCIIIdentifiers(t *testing.T) {
+	source := "var π = 1\nvar 数据 = 2"
+	if got := stripHighlightTags(t, Go(source)); got != source {
+		t.Fatalf("highlighted text = %q, want %q", got, source)
+	}
+}
+
+func TestGoHighlightCommentOnlyAfterStringLiteral(t *testing.T) {
+	result := Go(`u := "https://example.org" // comment`)
+	if got := strings.Count(result, "ts-comment"); got != 1 {
+		t.Fatalf("ts-comment spans = %d, want 1: %s", got, result)
+	}
+	if !strings.Contains(result, "https://example.org") {
+		t.Fatalf("URL literal missing from highlighted output: %s", result)
+	}
+	if !strings.Contains(result, "// comment") {
+		t.Fatalf("trailing comment missing from highlighted output: %s", result)
+	}
+	stringAt := strings.Index(result, "ts-string")
+	urlAt := strings.Index(result, "https://example.org")
+	commentAt := strings.Index(result, "ts-comment")
+	if !(stringAt >= 0 && stringAt < urlAt && urlAt < commentAt) {
+		t.Fatalf("expected URL inside string span before the comment span: %s", result)
+	}
+}

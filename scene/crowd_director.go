@@ -2,6 +2,7 @@ package scene
 
 import (
 	"fmt"
+	"math"
 	"sort"
 
 	"m31labs.dev/gosx/det"
@@ -203,8 +204,11 @@ func (d *CrowdDirector) Sync(t float64, action CrowdAction, bpm float64, selecto
 	if !ok || info.Index == crowdActions[len(crowdActions)-1].Index {
 		return fmt.Errorf("scene: %q is not a section action", action)
 	}
-	if bpm <= 0 {
+	if math.IsNaN(bpm) || math.IsInf(bpm, 0) || bpm <= 0 {
 		return fmt.Errorf("scene: crowd sync needs a positive tempo, got %v", bpm)
+	}
+	if math.IsNaN(t) || math.IsInf(t, 0) {
+		return fmt.Errorf("scene: crowd sync needs a finite time, got %v", t)
 	}
 	rate := crowdMul(bpm/60, info.Cycle)
 	return d.each(selectors, func(s *crowdSectionState) {

@@ -483,3 +483,56 @@ func TestMixerCrossClipBlend(t *testing.T) {
 		t.Errorf("expected 3 writes (nodes 2,5,9), got %d", n)
 	}
 }
+
+func TestMixerStopDuringFadeInDecreasesWeight(t *testing.T) {
+	m := NewMixer()
+	m.AddClip("a", scalarClip(1, 0, 10, 10, 10), 10)
+	m.AddClip("b", scalarClip(1, 0, 0, 0, 10), 10)
+	m.Play("a", PlayOptions{FadeIn: 1})
+	m.Play("b", PlayOptions{})
+	out := NewWriteBuf(16)
+	m.Update(0.25, Policy{}, out)
+	_, v, ok := findWrite(out, 1, 0)
+	if !ok {
+		t.Fatalf("no write after fade-in update")
+	}
+	// a at weight 0.25 (value 10), b at weight 1 (value 0): blended 2.
+	if math.Abs(v[0]-2) > 1e-9 {
+		t.Fatalf("blended value = %v, want 2", v[0])
+	}
+	before := v[0]
+	m.Stop("a", StopOptions{FadeOut: 1})
+	m.Update(0.1, Policy{}, out)
+	_, v, ok = findWrite(out, 1, 0)
+	if !ok {
+		t.Fatalf("no write after stop update")
+	}
+	// a's weight must fall from 0.25 (to 0.225), pulling the blend below 2.
+	if v[0] >= before {
+		t.Fatalf("stopped clip contribution rose: before %v after %v", before, v[0])
+	}
+}
+
+func TestMixerNonLoopingEmitsTerminalKeyOnCompletingUpdate(t *testing.T) {
+	m := NewMixer()
+	m.AddClip("a", scalarClip(1, 0, 0, 10, 1), 1)
+	m.Play("a", PlayOptions{})
+	out := NewWriteBuf(16)
+	m.Update(0.5, Policy{}, out)
+	_, v, ok := findWrite(out, 1, 0)
+	if !ok || math.Abs(v[0]-5) > tol {
+		t.Fatalf("at 0.5s value = %v ok=%v, want 5", v, ok)
+	}
+	m.Update(0.5, Policy{}, out)
+	_, v, ok = findWrite(out, 1, 0)
+	if !ok || math.Abs(v[0]-10) > tol {
+		t.Fatalf("completing update value = %v ok=%v, want terminal 10", v, ok)
+	}
+	if m.IsPlaying("a") {
+		t.Fatal("clip still playing after completing update")
+	}
+	m.Update(0.5, Policy{}, out)
+	if got := countWrites(out); got != 0 {
+		t.Fatalf("update after completion emitted %d writes, want 0", got)
+	}
+}

@@ -759,7 +759,7 @@ func (s *SignalRing) PushVec32(signalID uint32, vec []float32, targets uint8) bo
 		return false
 	}
 	maxFloats := int(s.ring.RecordWords() - 4)
-	if len(vec) == 0 || len(vec) > maxFloats || len(vec) > 255 {
+	if len(vec) == 0 || len(vec) > maxFloats || len(vec) > GSXRMaxVecFloats {
 		return false
 	}
 	for _, f := range vec {
@@ -962,19 +962,24 @@ func (s *SignalRing) DrainToBridge(b *Bridge) (uint32, error) {
 		clear(s.scratch)
 	}
 	var count uint32
-	var missingErr error
-	s.Drain(func(rec *SignalRingRecord) bool {
+	var rec SignalRingRecord
+	for offset := uint32(0); ; offset++ {
+		slot, ok := s.ring.PeekReadSlotAt(offset)
+		if !ok {
+			break
+		}
+		decodeSignalRingSlot(slot, &rec)
 		name, ok := s.table.Name(rec.SignalID)
 		if !ok {
-			missingErr = fmt.Errorf("%w: %d", errGSXRUnknownSignal, rec.SignalID)
-			return false
+			// Preserve the queue: nothing is consumed or applied until
+			// every pending record validates.
+			return 0, fmt.Errorf("%w: %d", errGSXRUnknownSignal, rec.SignalID)
 		}
 		s.scratch[name] = rec.ToValue()
 		count++
-		return true
-	})
-	if missingErr != nil {
-		return count, missingErr
+	}
+	if count > 0 {
+		s.ring.AdvanceTail(count)
 	}
 	if len(s.scratch) > 0 {
 		defer b.beginBatchNotify()()
@@ -997,7 +1002,6 @@ func (b *Bridge) ApplyGSXRFrame(frameBytes []byte, table *SignalTable) error {
 		return nil
 	}
 	values := make(map[string]vm.Value, len(frame.Entries))
-	changedOnly := frame.Flags&GSXRFrameFlagChangedOnly != 0
 	for i := range frame.Entries {
 		e := &frame.Entries[i]
 		name := strings.TrimSpace(e.Name)
@@ -1012,12 +1016,16 @@ func (b *Bridge) ApplyGSXRFrame(frameBytes []byte, table *SignalTable) error {
 			}
 			return errors.New("shared signal name required")
 		}
-		if changedOnly {
-			if cur, ok := b.store.Get(name); ok && vm.EqualJSON(cur, e.Value) {
-				continue
+		// Collect the last value per signal first: an earlier staged
+		// change must not survive a later entry restoring the original.
+		values[name] = e.Value
+	}
+	if frame.Flags&GSXRFrameFlagChangedOnly != 0 {
+		for name, value := range values {
+			if cur, ok := b.store.Get(name); ok && vm.EqualJSON(cur, value) {
+				delete(values, name)
 			}
 		}
-		values[name] = e.Value
 	}
 	if len(values) == 0 {
 		return nil

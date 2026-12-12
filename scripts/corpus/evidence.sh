@@ -19,7 +19,7 @@ digest() { jq -cS . "$1" | sha256sum | cut -d' ' -f1; }
 
 case "${1:-}" in
   digest) digest "${2:?receipt}";;
-  status) printf 'receipt sha256=%s\n' "$(digest "${2:?receipt}")";;
+  status) d="$(digest "${2:?receipt}")"; printf 'receipt sha256=%s\n' "$d";;
   verify)
     receipt="${2:?receipt}"; statuses="${3:?statuses json}"; commit="${4:?commit}"; tag="${5:?tag}"; manifest="${6:?manifest}"
     want="$(digest "$receipt")"

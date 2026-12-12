@@ -325,3 +325,38 @@ func TestRootGoldenFrame(t *testing.T) {
 		t.Fatalf("encoder output drifted from %s:\n got %s\nwant %s", path, got, strings.TrimSpace(string(want)))
 	}
 }
+
+func TestSampledLayerLoopingCurveAndMorphFollowPoseTime(t *testing.T) {
+	p := mustProgram(t, Graph{
+		Clips: []Clip{{
+			Name:     "move",
+			Duration: 1,
+			Loop:     true,
+			Curves:   []Curve{{Name: "drive", Keys: []CurveKey{{0, 0}, {1, 1}}}},
+			Morphs: []MorphTrack{{
+				Node:        "Head",
+				TargetCount: 1,
+				Times:       []float64{0, 1},
+				Values:      []float64{0, 1},
+			}},
+		}},
+		Layers: []Layer{{
+			Name:    "base",
+			Machine: StateMachine{States: []State{{Name: "move", Clip: "move"}}},
+		}},
+	})
+	in := p.New("hero")
+	move := p.ClipID("move")
+
+	in.SetLayerSamples(0, Sample{Clip: move, Time: 0.25, Weight: 1, Loop: true})
+	near(t, "curve at 0.25s", in.Curve("drive"), 0.25, 1e-9)
+	if mw := in.MorphWeights("Head"); len(mw) != 1 || mw[0] != 0.25 {
+		t.Fatalf("morph at 0.25s = %v, want [0.25]", mw)
+	}
+
+	in.SetLayerSamples(0, Sample{Clip: move, Time: 1.25, Weight: 1, Loop: true})
+	near(t, "curve at 1.25s looping", in.Curve("drive"), 0.25, 1e-9)
+	if mw := in.MorphWeights("Head"); len(mw) != 1 || mw[0] != 0.25 {
+		t.Fatalf("morph at 1.25s looping = %v, want [0.25]", mw)
+	}
+}

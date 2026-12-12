@@ -3,6 +3,7 @@ package lsp
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -26,17 +27,19 @@ import (
 func AnalyzeProject(path string) []Diagnostic {
 	var warnings []ir.Diagnostic
 	err := strictcheck.CheckFileWithOptions(context.Background(), path, strictcheck.Options{Warnings: &warnings})
+	sourceBytes, _ := os.ReadFile(path)
+	source := string(sourceBytes)
 
 	diags := make([]Diagnostic, 0, len(warnings))
 	if err != nil {
-		diags = append(diags, diagnosticsFromProjectErr(path, err)...)
+		diags = append(diags, diagnosticsFromProjectErr(path, source, err)...)
 	}
 	for _, diag := range warnings {
 		if diag.Span.File != "" && !sameDiagnosticFile(diag.Span.File, path) {
 			continue
 		}
 		diags = append(diags, Diagnostic{
-			Range:    rangeFromSpan(diag.Span),
+			Range:    rangeFromSpan(source, diag.Span),
 			Severity: SeverityWarning,
 			Source:   diagnosticSource(path),
 			Message:  diagnosticMessage(diag),
@@ -45,7 +48,7 @@ func AnalyzeProject(path string) []Diagnostic {
 	return diags
 }
 
-func diagnosticsFromProjectErr(path string, err error) []Diagnostic {
+func diagnosticsFromProjectErr(path, source string, err error) []Diagnostic {
 	if err == nil {
 		return nil
 	}
@@ -57,7 +60,7 @@ func diagnosticsFromProjectErr(path string, err error) []Diagnostic {
 		if joined, ok := err.(interface{ Unwrap() []error }); ok {
 			var out []Diagnostic
 			for _, sub := range joined.Unwrap() {
-				out = append(out, diagnosticsFromProjectErr(path, sub)...)
+				out = append(out, diagnosticsFromProjectErr(path, source, sub)...)
 			}
 			return out
 		}
@@ -67,7 +70,7 @@ func diagnosticsFromProjectErr(path string, err error) []Diagnostic {
 				continue
 			}
 			out = append(out, Diagnostic{
-				Range:    rangeFromSpan(raw.Span),
+				Range:    rangeFromSpan(source, raw.Span),
 				Severity: SeverityError,
 				Source:   diagnosticSource(path),
 				Message:  diagnosticMessage(raw),
@@ -79,7 +82,7 @@ func diagnosticsFromProjectErr(path string, err error) []Diagnostic {
 	if joined, ok := err.(interface{ Unwrap() []error }); ok {
 		var out []Diagnostic
 		for _, sub := range joined.Unwrap() {
-			out = append(out, diagnosticsFromProjectErr(path, sub)...)
+			out = append(out, diagnosticsFromProjectErr(path, source, sub)...)
 		}
 		return out
 	}

@@ -14,18 +14,29 @@ cat >"$fake_go" <<'EOF'
 #!/usr/bin/env sh
 set -eu
 
+if [ "$#" -ge 4 ] && [ "$1" = "build" ] && [ "$2" = "-o" ] && [ "$4" = "./cmd/gosx" ]; then
+	cat >"$3" <<'SRV'
+#!/usr/bin/env sh
+set -eu
+if [ "$*" != "dev ./examples/gosx-docs" ]; then
+	echo "unexpected built-binary invocation: $*" >&2
+	exit 98
+fi
+if [ "${#SESSION_SECRET}" -ne 64 ] || [ "${PORT}" != "127.0.0.1:3971" ] || [ "${GOSX_LISTEN_ADDR:-}" != "127.0.0.1:3971" ]; then
+	echo "local perf server did not receive a disposable secret and loopback binding" >&2
+	exit 96
+fi
+trap 'if [ -n "${FAKE_SERVER_STOP_FILE:-}" ]; then echo stopped >"$FAKE_SERVER_STOP_FILE"; fi; exit 0' TERM INT
+echo "fake docs server starting"
+while :; do sleep 1; done
+SRV
+	chmod 700 "$3"
+	exit 0
+fi
+
 if [ "$#" -ge 4 ] && [ "$1" = "run" ] && [ "$2" = "./cmd/gosx" ] && [ "$3" = "dev" ]; then
-	if [ "${#SESSION_SECRET}" -ne 64 ] || [ "${PORT}" != "127.0.0.1:3971" ] || [ "${GOSX_LISTEN_ADDR:-}" != "127.0.0.1:3971" ]; then
-		echo "local perf server did not receive a disposable secret and loopback binding" >&2
-		exit 96
-	fi
-	if [ "$*" != "run ./cmd/gosx dev ./examples/gosx-docs" ]; then
-		echo "unexpected dev invocation: $*" >&2
-		exit 98
-	fi
-	trap 'if [ -n "${FAKE_SERVER_STOP_FILE:-}" ]; then echo stopped >"$FAKE_SERVER_STOP_FILE"; fi; exit 0' TERM INT
-	echo "fake docs server starting"
-	while :; do sleep 1; done
+	echo "dev server must be launched from the built binary, not go run" >&2
+	exit 98
 fi
 
 if [ "$#" -ge 4 ] && [ "$1" = "run" ] && [ "$2" = "./cmd/gosx" ] && [ "$3" = "perf" ]; then

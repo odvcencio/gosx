@@ -15,6 +15,11 @@
 	  var detectedGPU = "unavailable";
 	  var selectedBackend = "starting";
 	  var syncBackend = function() { return null; };
+	  var disposed = false;
+	  var rafID = 0;
+	  var overlayTimer = 0;
+	  var perfObserver = null;
+	  var galleryObserver = null;
 
 	  // 16.7ms == one frame at 60fps. Used only to colour-code the p95/max/
 	  // rAF-p95 readouts; CPU submit is a fraction of a frame so this is a
@@ -270,6 +275,7 @@
 	  }
 
 	  function sampleRAF(now) {
+	    if (disposed) return;
 	    if (lastRAF) {
 	      var interval = now - lastRAF;
 	      rafBuf[rafIdx] = interval;
@@ -278,7 +284,7 @@
 	      pushFPS(now, interval);
 	    }
 	    lastRAF = now;
-	    requestAnimationFrame(sampleRAF);
+	    rafID = requestAnimationFrame(sampleRAF);
 	  }
 
 	  function snapshot() {
@@ -354,8 +360,8 @@
 	      return;
 	    }
 	    try {
-	      var observer = new PerformanceObserver(function(list) { onEntries(list.getEntries()); });
-	      observer.observe({ entryTypes: ["measure"] });
+	      perfObserver = new PerformanceObserver(function(list) { onEntries(list.getEntries()); });
+	      perfObserver.observe({ entryTypes: ["measure"] });
 	    } catch (err) {
 	      console.warn("[bench3d] PerformanceObserver.observe failed:", err);
 	    }
@@ -538,7 +544,7 @@
 	          var active = playback;
 	          var panMarked = false;
 	          var tickExhibits = function() {
-	            if (playback !== active) return;
+	            if (disposed || playback !== active) return;
 	            if (!active.paused) {
 	              if (wirePan && !panMarked && active.timeSeconds >= 18) {
 	                performance.mark("gosx:gallery:pan");
@@ -588,6 +594,7 @@
 	      }
 	    }
 	    var availability = new MutationObserver(reportUnavailable);
+	    galleryObserver = availability;
 	    availability.observe(stage, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-gosx-scene3d-renderer"] });
 	    reportUnavailable();
 
@@ -612,7 +619,18 @@
 	    mountReady(stage.querySelector("[data-gosx-scene3d-mounted]"));
 	  }
 
+	  function dispose() {
+	    if (disposed) return;
+	    disposed = true;
+	    if (rafID) cancelAnimationFrame(rafID);
+	    if (overlayTimer) clearInterval(overlayTimer);
+	    if (perfObserver) perfObserver.disconnect();
+	    if (galleryObserver) galleryObserver.disconnect();
+	    document.removeEventListener("gosx:navigate", dispose);
+	  }
+
 	  function boot() {
+	    document.addEventListener("gosx:navigate", dispose, { once: true });
 	    mountOverlay();
 	    wireGallery();
 	    installObserver();
@@ -620,8 +638,8 @@
 	    markActiveWorkload();
 	    restorePrevSnapshot();
 	    wireWorkloadNav();
-	    requestAnimationFrame(sampleRAF);
-	    setInterval(updateOverlay, 250);
+	    rafID = requestAnimationFrame(sampleRAF);
+	    overlayTimer = setInterval(updateOverlay, 250);
 	  }
 
 	  if (document.readyState === "loading") {

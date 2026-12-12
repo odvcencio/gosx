@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogVersion": "1.0.0",
+  "catalogVersion": "1.0.1",
   "source": "https://github.com/odvcencio/gosx/tree/main/internal/uirecipe/recipes/v1",
   "license": "MIT",
   "provenance": "GoSX source-owned UI recipe catalog",
@@ -67,7 +67,7 @@
     },
     {
       "name": "tabs",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "description": "Plain tab links that the workbench chunk upgrades to roving tabindex.",
       "dependencies": ["tokens"],
       "files": [

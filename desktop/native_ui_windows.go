@@ -38,6 +38,8 @@ const (
 
 	wmLButtonUp = 0x0202
 	wmRButtonUp = 0x0205
+	// NIN_SELECT (WM_USER + 0x400): the version-4 left-select event.
+	ninSelect = 0x0800
 
 	dragQueryFileCount = 0xffffffff
 )
@@ -63,10 +65,11 @@ var (
 )
 
 type windowsTray struct {
-	options TrayOptions
-	hicon   uintptr
-	menu    uintptr
-	uid     uint32
+	options    TrayOptions
+	hicon      uintptr
+	menu       uintptr
+	uid        uint32
+	commandIDs []uint16
 }
 
 type guid struct {
@@ -157,20 +160,26 @@ func (a *windowsApp) SetMenuBar(menu Menu) error {
 }
 
 func (a *windowsApp) applyMenuBar(hwnd uintptr, menu Menu) error {
-	handle, actions, err := a.buildWindowsMenu(menu, true)
+	handle, actions, ids, err := a.buildWindowsMenu(menu, true)
 	if err != nil {
 		return err
 	}
 	ret, _, callErr := procSetMenu.Call(hwnd, handle)
 	if ret == 0 {
 		destroyMenu(handle)
+		a.mu.Lock()
+		a.releaseMenuCommandIDsLocked(ids)
+		a.mu.Unlock()
 		return fmt.Errorf("SetMenu: %w", callErr)
 	}
 	procDrawMenuBar.Call(hwnd)
 
 	a.mu.Lock()
 	old := a.menuBar
+	oldIDs := a.menuBarCommandIDs
 	a.menuBar = handle
+	a.menuBarCommandIDs = ids
+	a.retireMenuCommandIDsLocked(oldIDs)
 	a.mergeMenuActionsLocked(actions)
 	a.mu.Unlock()
 	if old != 0 {
@@ -183,7 +192,7 @@ func (a *windowsApp) setWindowContextMenu(hwnd uintptr, menu Menu) error {
 	if _, err := BuildMenuPlan(menu); err != nil {
 		return err
 	}
-	handle, actions, err := a.buildWindowsMenu(menu, false)
+	handle, actions, ids, err := a.buildWindowsMenu(menu, false)
 	if err != nil {
 		return err
 	}
@@ -191,8 +200,14 @@ func (a *windowsApp) setWindowContextMenu(hwnd uintptr, menu Menu) error {
 	if a.contextMenus == nil {
 		a.contextMenus = map[uintptr]uintptr{}
 	}
+	if a.contextMenuCommandIDs == nil {
+		a.contextMenuCommandIDs = map[uintptr][]uint16{}
+	}
 	old := a.contextMenus[hwnd]
+	oldIDs := a.contextMenuCommandIDs[hwnd]
 	a.contextMenus[hwnd] = handle
+	a.contextMenuCommandIDs[hwnd] = ids
+	a.retireMenuCommandIDsLocked(oldIDs)
 	a.mergeMenuActionsLocked(actions)
 	a.mu.Unlock()
 	if old != 0 {
@@ -201,27 +216,88 @@ func (a *windowsApp) setWindowContextMenu(hwnd uintptr, menu Menu) error {
 	return nil
 }
 
-func (a *windowsApp) buildWindowsMenu(menu Menu, menuBar bool) (uintptr, map[uint16]func(), error) {
-	a.mu.Lock()
-	start := a.nextNativeCommandID
-	if start == 0 {
-		start = firstNativeCommandID
-	}
-	plan, err := buildMenuPlan(menu, start)
+func (a *windowsApp) buildWindowsMenu(menu Menu, menuBar bool) (uintptr, map[uint16]func(), []uint16, error) {
+	plan, err := buildMenuPlan(menu, firstNativeCommandID)
 	if err != nil {
-		a.mu.Unlock()
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
-	a.nextNativeCommandID = plan.NextCommandID
+	leaves := menuPlanLeaves(plan.Items)
+	a.mu.Lock()
+	ids, err := a.allocateMenuCommandIDsLocked(len(leaves))
 	a.mu.Unlock()
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	for i, leaf := range leaves {
+		leaf.CommandID = ids[i]
+	}
 
 	handle, err := createMenuHandle(plan.Items, menuBar)
 	if err != nil {
-		return 0, nil, err
+		a.mu.Lock()
+		a.releaseMenuCommandIDsLocked(ids)
+		a.mu.Unlock()
+		return 0, nil, nil, err
 	}
 	actions := map[uint16]func(){}
 	collectMenuActions(plan.Items, menu.Items, actions)
-	return handle, actions, nil
+	return handle, actions, ids, nil
+}
+
+// menuPlanLeaves returns the plan items that carry command IDs, in
+// assignment order.
+func menuPlanLeaves(items []MenuPlanItem) []*MenuPlanItem {
+	var leaves []*MenuPlanItem
+	for i := range items {
+		if len(items[i].Items) > 0 {
+			leaves = append(leaves, menuPlanLeaves(items[i].Items)...)
+		} else if items[i].CommandID != 0 {
+			leaves = append(leaves, &items[i])
+		}
+	}
+	return leaves
+}
+
+// allocateMenuCommandIDsLocked hands out count command IDs, reusing
+// retired IDs before advancing the allocator. The caller must hold
+// a.mu (windowsApp). On exhaustion the partially allocated IDs are
+// returned to the pool.
+func (a *windowsApp) allocateMenuCommandIDsLocked(count int) ([]uint16, error) {
+	ids := make([]uint16, 0, count)
+	for len(ids) < count {
+		if n := len(a.freeCommandIDs); n > 0 {
+			id := a.freeCommandIDs[n-1]
+			a.freeCommandIDs = a.freeCommandIDs[:n-1]
+			ids = append(ids, id)
+			continue
+		}
+		next := a.nextNativeCommandID
+		if next == 0 {
+			next = firstNativeCommandID
+		}
+		if next > maxNativeCommandID {
+			a.freeCommandIDs = append(a.freeCommandIDs, ids...)
+			return nil, fmt.Errorf("%w: menu command id space exhausted", ErrInvalidOptions)
+		}
+		a.nextNativeCommandID = next + 1
+		ids = append(ids, next)
+	}
+	return ids, nil
+}
+
+// releaseMenuCommandIDsLocked returns IDs that were never installed
+// (a failed build) to the pool. The caller must hold a.mu.
+func (a *windowsApp) releaseMenuCommandIDsLocked(ids []uint16) {
+	a.freeCommandIDs = append(a.freeCommandIDs, ids...)
+}
+
+// retireMenuCommandIDsLocked drops a replaced menu's callbacks and
+// reclaims its IDs for reuse. The caller must hold a.mu.
+func (a *windowsApp) retireMenuCommandIDsLocked(ids []uint16) {
+	for _, id := range ids {
+		delete(a.menuActions, id)
+	}
+	a.releaseMenuCommandIDsLocked(ids)
 }
 
 func createMenuHandle(items []MenuPlanItem, menuBar bool) (uintptr, error) {
@@ -346,7 +422,7 @@ func (a *windowsApp) SetTray(options TrayOptions) error {
 }
 
 func (a *windowsApp) installTray(hwnd uintptr, options TrayOptions) error {
-	menu, actions, err := a.buildWindowsMenu(options.Menu, false)
+	menu, actions, ids, err := a.buildWindowsMenu(options.Menu, false)
 	if err != nil {
 		return err
 	}
@@ -355,6 +431,9 @@ func (a *windowsApp) installTray(hwnd uintptr, options TrayOptions) error {
 		if menu != 0 {
 			destroyMenu(menu)
 		}
+		a.mu.Lock()
+		a.releaseMenuCommandIDsLocked(ids)
+		a.mu.Unlock()
 		return err
 	}
 	a.mu.Lock()
@@ -363,9 +442,12 @@ func (a *windowsApp) installTray(hwnd uintptr, options TrayOptions) error {
 	a.mu.Unlock()
 	if old != nil {
 		old.close(hwnd)
+		a.mu.Lock()
+		a.retireMenuCommandIDsLocked(old.commandIDs)
+		a.mu.Unlock()
 	}
 
-	tray := &windowsTray{options: options, hicon: hicon, menu: menu, uid: 1}
+	tray := &windowsTray{options: options, hicon: hicon, menu: menu, uid: 1, commandIDs: ids}
 	data := trayNotifyData(hwnd, tray)
 	data.UFlags = nifMessage | nifIcon | nifTip
 	data.UCallbackMessage = wmAppTray
@@ -373,6 +455,9 @@ func (a *windowsApp) installTray(hwnd uintptr, options TrayOptions) error {
 	ret, _, callErr := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&data)))
 	if ret == 0 {
 		tray.close(hwnd)
+		a.mu.Lock()
+		a.releaseMenuCommandIDsLocked(ids)
+		a.mu.Unlock()
 		return fmt.Errorf("Shell_NotifyIconW(NIM_ADD): %w", callErr)
 	}
 	data.UVersion = notifyIconVersion4
@@ -394,6 +479,9 @@ func (a *windowsApp) CloseTray() error {
 	a.mu.Unlock()
 	if tray != nil {
 		tray.close(hwnd)
+		a.mu.Lock()
+		a.retireMenuCommandIDsLocked(tray.commandIDs)
+		a.mu.Unlock()
 	}
 	return nil
 }
@@ -436,6 +524,35 @@ func (a *windowsApp) Notify(notification Notification) error {
 	return nil
 }
 
+// decodeTrayNotification decodes a version-4 tray callback: one word
+// of lParam carries the icon ID and the other the mouse event. Both
+// packings are accepted (the documented v4 layout puts the icon ID in
+// the low word; some stacks swap them), as is a bare pre-v4 mouse
+// message. It reports the tray event, whether the context menu
+// should show, and whether the notification was recognized at all.
+func decodeTrayNotification(lparam uintptr, uid uint32) (TrayEvent, bool, bool) {
+	lo := uint32(lparam & 0xffff)
+	hi := uint32((lparam >> 16) & 0xffff)
+	var event uint32
+	switch {
+	case lo == uid:
+		event = hi
+	case hi == uid:
+		event = lo
+	case lparam <= 0xffff:
+		event = lo
+	default:
+		return "", false, false
+	}
+	switch event {
+	case wmLButtonUp, ninSelect:
+		return TrayEventClick, false, true
+	case wmRButtonUp, wmContextMenu:
+		return TrayEventContext, true, true
+	}
+	return "", false, false
+}
+
 func (a *windowsApp) handleTrayMessage(lparam uintptr) bool {
 	a.mu.Lock()
 	hwnd := a.hwnd
@@ -444,26 +561,20 @@ func (a *windowsApp) handleTrayMessage(lparam uintptr) bool {
 	if tray == nil {
 		return false
 	}
-	switch uint32(lparam) {
-	case wmLButtonUp:
-		if tray.options.OnClick != nil {
-			tray.options.OnClick(TrayEventClick)
-		}
-		return true
-	case wmRButtonUp:
-		if tray.options.OnClick != nil {
-			tray.options.OnClick(TrayEventContext)
-		}
-		if tray.menu != 0 {
-			var pt point
-			procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
-			procSetForegroundWindow.Call(hwnd)
-			procTrackPopupMenu.Call(tray.menu, tpmRightButton, uintptr(uint32(pt.X)), uintptr(uint32(pt.Y)), 0, hwnd, 0)
-		}
-		return true
-	default:
+	event, showMenu, handled := decodeTrayNotification(lparam, tray.uid)
+	if !handled {
 		return false
 	}
+	if tray.options.OnClick != nil {
+		tray.options.OnClick(event)
+	}
+	if showMenu && tray.menu != 0 {
+		var pt point
+		procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+		procSetForegroundWindow.Call(hwnd)
+		procTrackPopupMenu.Call(tray.menu, tpmRightButton, uintptr(uint32(pt.X)), uintptr(uint32(pt.Y)), 0, hwnd, 0)
+	}
+	return true
 }
 
 func (t *windowsTray) close(hwnd uintptr) {
@@ -589,8 +700,19 @@ func (a *windowsApp) disposeNativeUI() {
 	a.tray = nil
 	menuBar := a.menuBar
 	a.menuBar = 0
+	menuBarIDs := a.menuBarCommandIDs
+	a.menuBarCommandIDs = nil
 	contextMenus := a.contextMenus
 	a.contextMenus = nil
+	contextMenuIDs := a.contextMenuCommandIDs
+	a.contextMenuCommandIDs = nil
+	a.retireMenuCommandIDsLocked(menuBarIDs)
+	for _, ids := range contextMenuIDs {
+		a.retireMenuCommandIDsLocked(ids)
+	}
+	if tray != nil {
+		a.retireMenuCommandIDsLocked(tray.commandIDs)
+	}
 	a.mu.Unlock()
 
 	if tray != nil {

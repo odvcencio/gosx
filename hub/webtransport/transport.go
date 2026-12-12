@@ -244,6 +244,20 @@ const (
 	wsFrameStreamReset byte = 0x05
 )
 
+// Fallback receive budgets. The sender side chunks stream writes into
+// fallbackStreamChunk-sized frames, so legitimate large writes still work;
+// the receiver bounds how much unread data it retains per stream and per
+// session, and resets a stream (rather than buffering without limit) when
+// a peer exceeds the budget. fallbackMaxMessageBytes bounds a single
+// WebSocket message materialized by ReadMessage (including frames from
+// older peers that do not chunk).
+const (
+	fallbackStreamChunk      = 32 << 10
+	fallbackMaxMessageBytes  = 1 << 20
+	fallbackMaxStreamBuffer  = 1 << 20
+	fallbackMaxSessionBuffer = 4 << 20
+)
+
 type dgramQueue struct {
 	mu      sync.Mutex
 	items   []Datagram
@@ -278,11 +292,15 @@ func (q *dgramQueue) push(d Datagram) bool {
 		q.items = append(q.items, d)
 	}
 	q.mu.Unlock()
+	// Evictions are counted exactly once, by q.dropped above. The return
+	// value reports only whether the datagram was queued (false when the
+	// queue is closed), so callers do not double-count an eviction.
+	_ = droppedOld
 	select {
 	case q.notify <- struct{}{}:
 	default:
 	}
-	return !droppedOld
+	return true
 }
 
 func (q *dgramQueue) pop(ctx context.Context, sessionClosed <-chan struct{}) (Datagram, error) {
@@ -332,6 +350,11 @@ type wsStream struct {
 	writeClose bool
 	closed     bool
 	readable   chan struct{}
+	// maxBuf bounds unread buffered bytes (0 = fallbackMaxStreamBuffer);
+	// owner, when set, additionally enforces the session-wide budget.
+	// Both are only accessed under mu (owner is set before publication).
+	maxBuf int
+	owner  *FallbackWebSocket
 }
 
 func newWSStream(id uint32, sendFn func(byte, uint32, []byte) error, removeFn func(uint32)) *wsStream {
@@ -345,12 +368,40 @@ func newWSStream(id uint32, sendFn func(byte, uint32, []byte) error, removeFn fu
 
 func (s *wsStream) ID() uint32 { return s.id }
 
-func (s *wsStream) pushData(data []byte) {
+// pushData buffers inbound stream data. It reports whether the stream
+// overflowed its receive budget and was reset (buffer dropped), in which
+// case the caller should send a reset frame to the peer.
+func (s *wsStream) pushData(data []byte) bool {
 	s.mu.Lock()
-	if !s.closed && !s.eof && !s.reset {
-		s.buf = append(s.buf, data...)
+	if s.closed || s.eof || s.reset {
+		s.mu.Unlock()
+		s.notifyReadable()
+		return false
 	}
+	limit := s.maxBuf
+	if limit <= 0 {
+		limit = fallbackMaxStreamBuffer
+	}
+	overflow := len(s.buf)+len(data) > limit ||
+		(s.owner != nil && !s.owner.tryReserveRecv(len(data)))
+	if overflow {
+		dropped := len(s.buf)
+		s.buf = nil
+		s.reset = true
+		s.mu.Unlock()
+		if s.owner != nil {
+			s.owner.releaseRecv(dropped)
+		}
+		s.notifyReadable()
+		return true
+	}
+	s.buf = append(s.buf, data...)
 	s.mu.Unlock()
+	s.notifyReadable()
+	return false
+}
+
+func (s *wsStream) notifyReadable() {
 	select {
 	case s.readable <- struct{}{}:
 	default:
@@ -381,6 +432,9 @@ func (s *wsStream) Read(p []byte) (int, error) {
 			n := copy(p, s.buf)
 			copy(s.buf, s.buf[n:])
 			s.buf = s.buf[:len(s.buf)-n]
+			if s.owner != nil {
+				s.owner.releaseRecv(n)
+			}
 			s.mu.Unlock()
 			return n, nil
 		}
@@ -469,6 +523,13 @@ type FallbackWebSocket struct {
 	closeOnce sync.Once
 	closeErr  error
 
+	// recvMu guards recvBuffered, the total unread stream bytes retained
+	// across all streams of this session. maxRecvBuffered overrides the
+	// default session budget when > 0.
+	recvMu          sync.Mutex
+	recvBuffered    int
+	maxRecvBuffered int
+
 	dgramSent atomic.Uint64
 	dgramRecv atomic.Uint64
 	dgramDrop atomic.Uint64
@@ -497,11 +558,43 @@ func NewFallbackWebSocket(conn *websocket.Conn, isClient bool, cfg SessionConfig
 		acceptCh: make(chan Stream, cfg.AcceptQueue),
 		closed:   make(chan struct{}),
 	}
+	// Bound a single inbound WebSocket message so a peer cannot make the
+	// reader materialize unbounded messages in memory.
+	readLimit := int64(fallbackMaxMessageBytes)
+	if want := int64(cfg.MaxDatagramSize) + 64; want > readLimit {
+		readLimit = want
+	}
+	conn.SetReadLimit(readLimit)
 	go fb.readLoop()
 	return fb
 }
 
 func (f *FallbackWebSocket) Mode() Mode { return ModeWebSocket }
+
+// tryReserveRecv accounts n newly buffered stream bytes against the
+// session budget, reporting false when the budget would be exceeded.
+func (f *FallbackWebSocket) tryReserveRecv(n int) bool {
+	limit := f.maxRecvBuffered
+	if limit <= 0 {
+		limit = fallbackMaxSessionBuffer
+	}
+	f.recvMu.Lock()
+	defer f.recvMu.Unlock()
+	if f.recvBuffered+n > limit {
+		return false
+	}
+	f.recvBuffered += n
+	return true
+}
+
+func (f *FallbackWebSocket) releaseRecv(n int) {
+	f.recvMu.Lock()
+	f.recvBuffered -= n
+	if f.recvBuffered < 0 {
+		f.recvBuffered = 0
+	}
+	f.recvMu.Unlock()
+}
 
 func (f *FallbackWebSocket) Closed() <-chan struct{} { return f.closed }
 
@@ -515,33 +608,57 @@ func (f *FallbackWebSocket) isClosed() bool {
 }
 
 func (f *FallbackWebSocket) sendFrame(kind byte, id uint32, payload []byte) error {
+	return f.sendFrameDeadline(kind, id, payload, time.Time{})
+}
+
+// sendFrameDeadline writes one frame (chunking large stream payloads) with
+// the deadline set, used, and cleared entirely under writeMu: Gorilla's
+// write deadline is mutable connection state, so setting it outside the
+// lock races with concurrent writers.
+func (f *FallbackWebSocket) sendFrameDeadline(kind byte, id uint32, payload []byte, deadline time.Time) error {
 	if f.isClosed() {
 		return ErrClosed
 	}
-	var hdr [5]byte
-	hdr[0] = kind
-	var frame []byte
-	if kind == wsFrameDatagram {
-		frame = make([]byte, 1+len(payload))
-		frame[0] = kind
-		copy(frame[1:], payload)
-	} else {
-		binary.BigEndian.PutUint32(hdr[1:5], id)
-		frame = make([]byte, 5+len(payload))
-		copy(frame[:5], hdr[:])
-		copy(frame[5:], payload)
-	}
-
 	f.writeMu.Lock()
 	defer f.writeMu.Unlock()
 	if f.isClosed() {
 		return ErrClosed
 	}
-	if err := f.conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
-		return err
+	if !deadline.IsZero() {
+		if err := f.conn.SetWriteDeadline(deadline); err != nil {
+			return err
+		}
+		defer func() { _ = f.conn.SetWriteDeadline(time.Time{}) }()
+	}
+	chunks := [][]byte{payload}
+	if kind == wsFrameStreamData && len(payload) > fallbackStreamChunk {
+		chunks = chunks[:0]
+		for len(payload) > 0 {
+			n := min(len(payload), fallbackStreamChunk)
+			chunks = append(chunks, payload[:n])
+			payload = payload[n:]
+		}
+	}
+	total := 0
+	for _, chunk := range chunks {
+		var frame []byte
+		if kind == wsFrameDatagram {
+			frame = make([]byte, 1+len(chunk))
+			frame[0] = kind
+			copy(frame[1:], chunk)
+		} else {
+			frame = make([]byte, 5+len(chunk))
+			frame[0] = kind
+			binary.BigEndian.PutUint32(frame[1:5], id)
+			copy(frame[5:], chunk)
+		}
+		if err := f.conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+			return err
+		}
+		total += len(chunk)
 	}
 	if kind == wsFrameStreamData || kind == wsFrameDatagram {
-		f.bytesSent.Add(uint64(len(payload)))
+		f.bytesSent.Add(uint64(total))
 	}
 	return nil
 }
@@ -557,15 +674,11 @@ func (f *FallbackWebSocket) SendDatagram(ctx context.Context, data []byte) error
 		f.dgramDrop.Add(1)
 		return ErrDatagramTooLarge
 	}
+	var deadline time.Time
 	if dl, ok := ctx.Deadline(); ok {
-		_ = f.conn.SetWriteDeadline(dl)
-		defer func() {
-			if !f.isClosed() {
-				_ = f.conn.SetWriteDeadline(time.Time{})
-			}
-		}()
+		deadline = dl
 	}
-	if err := f.sendFrame(wsFrameDatagram, 0, data); err != nil {
+	if err := f.sendFrameDeadline(wsFrameDatagram, 0, data, deadline); err != nil {
 		f.dgramDrop.Add(1)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -597,6 +710,7 @@ func (f *FallbackWebSocket) OpenStream(ctx context.Context) (Stream, error) {
 	id := f.nextID
 	f.nextID += 2
 	st := newWSStream(id, f.sendFrame, f.removeStream)
+	st.owner = f
 	f.streams[id] = st
 	f.mu.Unlock()
 
@@ -644,6 +758,10 @@ func (f *FallbackWebSocket) readLoop() {
 		switch data[0] {
 		case wsFrameDatagram:
 			payload := append([]byte(nil), data[1:]...)
+			if len(payload) > f.cfg.MaxDatagramSize {
+				f.dgramDrop.Add(1)
+				continue
+			}
 			f.bytesRecv.Add(uint64(len(payload)))
 			if !f.dgrams.push(Datagram{Data: payload, ReceivedAt: time.Now()}) {
 				f.dgramDrop.Add(1)
@@ -657,6 +775,7 @@ func (f *FallbackWebSocket) readLoop() {
 			_, exists := f.streams[id]
 			if !exists && !f.isClosed() {
 				st := newWSStream(id, f.sendFrame, f.removeStream)
+				st.owner = f
 				f.streams[id] = st
 				f.mu.Unlock()
 				select {
@@ -677,8 +796,10 @@ func (f *FallbackWebSocket) readLoop() {
 			f.mu.Lock()
 			st := f.streams[id]
 			f.mu.Unlock()
-			if st != nil {
-				st.pushData(payload)
+			if st != nil && st.pushData(payload) {
+				// Receive budget exceeded: tell the peer to reset
+				// its sender side instead of buffering without limit.
+				_ = f.sendFrame(wsFrameStreamReset, id, nil)
 			}
 		case wsFrameStreamClose, wsFrameStreamReset:
 			if len(data) < 5 {
@@ -699,7 +820,8 @@ func (f *FallbackWebSocket) Close() error {
 	f.closeOnce.Do(func() {
 		close(f.closed)
 		f.dgrams.close()
-		_ = f.conn.SetWriteDeadline(time.Now())
+		// No SetWriteDeadline here: it races with a writer holding
+		// writeMu. conn.Close below interrupts any blocked writer.
 		if f.writeMu.TryLock() {
 			_ = f.conn.WriteControl(
 				websocket.CloseMessage,

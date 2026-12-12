@@ -35,10 +35,11 @@ type Total struct{ Total int }
 // publishes through a host.Publisher and its calls are plain methods, so the
 // same type can sit behind a WASM worker as well as behind desktop IPC.
 type Counter struct {
-	mu    sync.Mutex
-	count int
-	ticks int
-	pub   host.Publisher
+	mu     sync.Mutex
+	count  int
+	ticks  int
+	source string
+	pub    host.Publisher
 
 	stop chan struct{}
 	done chan struct{}
@@ -47,7 +48,11 @@ type Counter struct {
 // NewCounter starts the engine's clock. It publishes the first view at once and
 // a new one every tick; the view's pacing keeps the page from being flooded.
 func NewCounter(pub host.Publisher, tick time.Duration) *Counter {
-	c := &Counter{pub: pub, stop: make(chan struct{}), done: make(chan struct{})}
+	return newCounter(pub, tick, "native")
+}
+
+func newCounter(pub host.Publisher, tick time.Duration, source string) *Counter {
+	c := &Counter{pub: pub, source: source, stop: make(chan struct{}), done: make(chan struct{})}
 	c.publish()
 	go c.run(tick)
 	return c
@@ -72,8 +77,8 @@ func (c *Counter) run(tick time.Duration) {
 
 func (c *Counter) publish() {
 	c.mu.Lock()
-	v := View{Count: c.count, Ticks: c.ticks, Source: "native"}
-	c.mu.Unlock()
+	defer c.mu.Unlock()
+	v := View{Count: c.count, Ticks: c.ticks, Source: c.source}
 	_ = c.pub.Set(map[string]any{viewSignal: v})
 }
 

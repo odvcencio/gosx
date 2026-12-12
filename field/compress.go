@@ -102,12 +102,12 @@ func (q *Quantized) DecompressChecked() (*Field, error) {
 	if len(q.Mins) < q.Components || len(q.Maxs) < q.Components {
 		return nil, fieldError("field.Decompress", "mins/maxs length must be at least components (%d/%d < %d)", len(q.Mins), len(q.Maxs), q.Components)
 	}
-	totalVoxels := q.Resolution[0] * q.Resolution[1] * q.Resolution[2]
-	requiredBits := totalVoxels * q.Components * q.BitWidth
-	if len(q.Packed)*8 < requiredBits {
-		return nil, fieldError("field.Decompress", "packed payload has %d bits, need %d", len(q.Packed)*8, requiredBits)
+	elements, _ := checkedElementCount(q.Resolution, q.Components)
+	requiredBits := elements * int64(q.BitWidth)
+	if int64(len(q.Packed))*8 < requiredBits {
+		return nil, fieldError("field.Decompress", "packed payload has %d bits, need %d", int64(len(q.Packed))*8, requiredBits)
 	}
-	indices := unpackBits(q.Packed, totalVoxels*q.Components, q.BitWidth)
+	indices := unpackBits(q.Packed, int(elements), q.BitWidth)
 	out, err := NewChecked(q.Resolution, q.Components, q.Bounds)
 	if err != nil {
 		return nil, err
@@ -181,7 +181,8 @@ func perComponentRange(f *Field) (mins, maxs []float32) {
 		mins[c] = f.Data[c]
 		maxs[c] = f.Data[c]
 	}
-	for i := 0; i < len(f.Data); i += f.Components {
+	want, _ := checkedElementCount(f.Resolution, f.Components)
+	for i := 0; i < int(want); i += f.Components {
 		for c := 0; c < f.Components; c++ {
 			v := f.Data[i+c]
 			if v < mins[c] {
@@ -202,15 +203,19 @@ func quantizeIndices(f *Field, mins, maxs []float32, bitWidth int) []int {
 	totalVoxels := f.Resolution[0] * f.Resolution[1] * f.Resolution[2]
 	out := make([]int, totalVoxels*f.Components)
 	for c := 0; c < f.Components; c++ {
-		rangeVal := maxs[c] - mins[c]
-		if rangeVal < 1e-12 {
-			rangeVal = 1e-12
+		// Span in float64: float32 subtraction overflows to +Inf for
+		// [-MaxFloat32, +MaxFloat32], and a fixed minimum span would
+		// collapse channels narrower than it. A constant channel
+		// (span 0) maps everything to bin 0.
+		span := float64(maxs[c]) - float64(mins[c])
+		scale := 0.0
+		if span > 0 {
+			scale = float64(levels) / span
 		}
-		scale := float32(levels) / rangeVal
 		base := c * totalVoxels
 		for v := 0; v < totalVoxels; v++ {
-			val := f.Data[v*f.Components+c]
-			idx := int((val-mins[c])*scale + 0.5)
+			val := float64(f.Data[v*f.Components+c])
+			idx := int((val-float64(mins[c]))*scale + 0.5)
 			if idx < 0 {
 				idx = 0
 			}
@@ -228,11 +233,13 @@ func dequantize(indices []int, mins, maxs []float32, bitWidth, components int, d
 	levels := (1 << uint(bitWidth)) - 1
 	totalVoxels := len(indices) / components
 	for c := 0; c < components; c++ {
-		rangeVal := maxs[c] - mins[c]
-		step := rangeVal / float32(levels)
+		// Same float64 span as quantizeIndices so the endpoints
+		// reconstruct instead of collapsing through +Inf.
+		span := float64(maxs[c]) - float64(mins[c])
+		step := span / float64(levels)
 		base := c * totalVoxels
 		for v := 0; v < totalVoxels; v++ {
-			dst[v*components+c] = mins[c] + float32(indices[base+v])*step
+			dst[v*components+c] = float32(float64(mins[c]) + float64(indices[base+v])*step)
 		}
 	}
 }
@@ -277,7 +284,7 @@ func unpackBits(packed []byte, count, bitWidth int) []int {
 // subtractFields returns a new field equal to a - b (used for delta encoding).
 func subtractFields(a, b *Field) *Field {
 	out := New(a.Resolution, a.Components, a.Bounds)
-	for i := range a.Data {
+	for i := range out.Data {
 		out.Data[i] = a.Data[i] - b.Data[i]
 	}
 	return out

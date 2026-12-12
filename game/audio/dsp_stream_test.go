@@ -1,9 +1,11 @@
 package audio
 
 import (
+	"errors"
 	"math"
 	"runtime"
 	"testing"
+	"time"
 
 	"m31labs.dev/gosx/game"
 	audiohost "m31labs.dev/gosx/game/audio/host"
@@ -362,5 +364,95 @@ func TestStreamTrackLifecycle(t *testing.T) {
 	tr.Close()
 	if tr.Routed() || tr.Play() == nil {
 		t.Fatalf("expected Play after Close to fail")
+	}
+}
+
+type nonSharedStreamHost struct{ *dspFakeHost }
+
+func (nonSharedStreamHost) Shared() bool { return false }
+
+type sharedStreamHost struct{ *dspFakeHost }
+
+func (sharedStreamHost) Shared() bool { return true }
+
+func TestMixerOpenStreamNeedsSharedHost(t *testing.T) {
+	private := NewMixer(nonSharedStreamHost{newDSPFakeHost()})
+	if _, err := private.OpenStream(StreamOptions{URL: "/music/x.ogg"}); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("private mixer stream err = %v, want ErrUnsupported", err)
+	}
+	shared := NewMixer(sharedStreamHost{newDSPFakeHost()})
+	tr, err := shared.OpenStream(StreamOptions{URL: "/music/x.ogg"})
+	if runtime.GOOS == "js" {
+		// A shared host reaches the streaming backend. Node has no DOM.
+		if err == nil || err.Error() != "audio: document unavailable for streaming" {
+			t.Fatalf("shared mixer did not reach the DOM backend: %v", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("shared mixer stream: %v", err)
+	}
+	tr.Close()
+}
+
+func TestNilStreamTrackIsSafe(t *testing.T) {
+	var tr *StreamTrack
+	if err := tr.Play(); err == nil {
+		t.Fatal("nil track Play reported success")
+	}
+	tr.Pause()
+	tr.Stop()
+	tr.Close()
+	tr.SetLoop(true)
+	tr.SetVolume(0.5)
+	tr.SetPlaybackRate(2)
+	tr.Seek(3)
+	if tr.URL() != "" || tr.Bus() != "" || tr.Position() != 0 || tr.Duration() != 0 || tr.Playing() || tr.Routed() {
+		t.Fatal("nil track getters returned non-zero values")
+	}
+}
+
+type pendingPlayback struct {
+	streamBackend
+	track            *StreamTrack
+	started, release chan struct{}
+}
+
+func (p *pendingPlayback) beginPlay() (func() error, error) {
+	if p.track.mu.TryLock() {
+		p.track.mu.Unlock()
+		return nil, errors.New("unsynchronized playback start")
+	}
+	return func() error { close(p.started); <-p.release; return nil }, nil
+}
+func (p *pendingPlayback) Close() {}
+
+func TestStreamPlaySerializesStartButCanCloseWhilePending(t *testing.T) {
+	tr := new(StreamTrack)
+	b := &pendingPlayback{track: tr, started: make(chan struct{}), release: make(chan struct{})}
+	tr.backend = b
+	done := make(chan error, 1)
+	go func() { done <- tr.Play() }()
+	select {
+	case err := <-done:
+		t.Fatalf("play returned before settlement: %v", err)
+	case <-b.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("play never started")
+	}
+	closed := make(chan struct{})
+	go func() { tr.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
+		close(b.release)
+		t.Fatal("Close blocked on playback promise")
+	}
+	close(b.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if tr.Play() == nil {
+		t.Fatal("restarted a closed stream")
 	}
 }

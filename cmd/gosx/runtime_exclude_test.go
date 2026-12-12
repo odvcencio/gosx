@@ -307,3 +307,15 @@ func TestRunBuildDefaultRuntimeConfigMatchesLegacyOutputShape(t *testing.T) {
 		t.Fatal("build.json manifest.runtime.bootstrapFeatureScene3dInstanceStream is empty; the instance-stream chunk built on disk but the manifest never recorded it")
 	}
 }
+
+func TestLoadProjectConfigTrimsRuntimeExcludeRoles(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "gosx.config.json"), `{"build":{"runtime":{"exclude":[" video "]}}}`)
+	cfg, err := loadProjectConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Build.Runtime.excludesRole("video") {
+		t.Fatalf("padded exclude did not exclude video: %q", cfg.Build.Runtime.Exclude)
+	}
+}

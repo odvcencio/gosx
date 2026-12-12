@@ -764,10 +764,13 @@ func reflectNilValue(value any, target reflect.Type) (reflect.Value, bool) {
 }
 
 func reflectNonNilValue(value any, target reflect.Type) (reflect.Value, bool) {
+	rv := reflect.ValueOf(value)
+	if rv.IsValid() && rv.Type().AssignableTo(target) {
+		return rv, true
+	}
 	if out, ok := reflectPointerTargetValue(value, target); ok {
 		return out, true
 	}
-	rv := reflect.ValueOf(value)
 	return reflectDynamicValue(value, rv, target)
 }
 

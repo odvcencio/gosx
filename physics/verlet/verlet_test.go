@@ -447,3 +447,16 @@ func FuzzGraph(f *testing.F) {
 		finiteAll(t, s)
 	})
 }
+
+func TestPinAtAfterAttachDetachesAnchor(t *testing.T) {
+	s := New(Config{GravityY: 100}, 1)
+	p := s.AddPoint(0, 0, PointOptions{})
+	target := &Anchor{X: 1, Y: 2}
+	s.Attach(p, target, 0, 0)
+	s.PinAt(p, 8, 9)
+	target.X, target.Y = 100, 100
+	s.Step(dt60, Env{})
+	if s.X[p] != 8 || s.Y[p] != 9 {
+		t.Fatalf("re-pinned point at (%v,%v), want (8,9): old anchor still active", s.X[p], s.Y[p])
+	}
+}

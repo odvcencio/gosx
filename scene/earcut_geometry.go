@@ -24,6 +24,9 @@ func PolygonGeometry(polygon []float64, holes [][]float64, y float64) BufferGeom
 	vertices := append([]float64(nil), polygon...)
 	holeIndices := make([]int, 0, len(holes))
 	for _, hole := range holes {
+		if len(hole) == 0 {
+			continue
+		}
 		holeIndices = append(holeIndices, len(vertices)/2)
 		vertices = append(vertices, hole...)
 	}

@@ -1,6 +1,7 @@
 package lsp
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -135,7 +136,13 @@ func (s *server) updateGoFile(path string) error {
 		}
 		return nil
 	}
-	cache.files[name] = strictcomponent.ReadGoSchemaFile(path)
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		// Removed/renamed away: drop the disk entry so former filenames do
+		// not accumulate. Any editor overlay in cache.overlays is retained.
+		delete(cache.files, name)
+	} else {
+		cache.files[name] = strictcomponent.ReadGoSchemaFile(path)
+	}
 	if cache.rebuild() {
 		return s.publishDirDiagnostics(dir)
 	}

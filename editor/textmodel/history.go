@@ -44,7 +44,10 @@ func (h *History) shouldCoalesce(op Operation) bool {
 		return false
 	}
 	lastOp := last.ops[len(last.ops)-1]
-	if lastOp.Origin != "user" || lastOp.Kind != OpInsert {
+	if lastOp.Origin != "user" || lastOp.Kind != OpInsert || len(lastOp.Content) != 1 {
+		return false
+	}
+	if op.Range.Start.Line != lastOp.Range.Start.Line || op.Range.Start.Col != lastOp.Range.Start.Col+len(lastOp.Content) {
 		return false
 	}
 	return true

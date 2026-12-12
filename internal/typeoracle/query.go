@@ -3,9 +3,11 @@ package typeoracle
 import (
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"strconv"
 )
 
 // Field is one exported fact about a struct field: its name and its
@@ -109,8 +111,16 @@ func (s *Session) FieldType(typeName, field string) (types.Type, bool) {
 // a const, or a reference to another package-level value assign to a given
 // field's type), not general expression evaluation inside a component body.
 func (s *Session) EvalExpr(exprSrc string) (types.Type, error) {
+	tv, err := s.evalExpr(exprSrc)
+	if err != nil {
+		return nil, err
+	}
+	return tv.Type, nil
+}
+
+func (s *Session) evalExpr(exprSrc string) (types.TypeAndValue, error) {
 	if s == nil || s.Package == nil {
-		return nil, fmt.Errorf("typeoracle: no checked package to evaluate %q against", exprSrc)
+		return types.TypeAndValue{}, fmt.Errorf("typeoracle: no checked package to evaluate %q against", exprSrc)
 	}
 	// Parsed against s.Fset itself, not a fresh FileSet: go/types.CheckExpr
 	// resolves expr's own token.Pos values against the fset it is given,
@@ -124,17 +134,17 @@ func (s *Session) EvalExpr(exprSrc string) (types.Type, error) {
 	// until something did.
 	expr, err := parser.ParseExprFrom(s.Fset, "<typeoracle expression>", exprSrc, 0)
 	if err != nil {
-		return nil, fmt.Errorf("typeoracle: parse expression %q: %w", exprSrc, err)
+		return types.TypeAndValue{}, fmt.Errorf("typeoracle: parse expression %q: %w", exprSrc, err)
 	}
 	info := &types.Info{Types: make(map[ast.Expr]types.TypeAndValue)}
 	if err := types.CheckExpr(s.Fset, s.Package, token.NoPos, expr, info); err != nil {
-		return nil, err
+		return types.TypeAndValue{}, err
 	}
 	tv, ok := info.Types[expr]
 	if !ok {
-		return nil, fmt.Errorf("typeoracle: expression %q produced no type", exprSrc)
+		return types.TypeAndValue{}, fmt.Errorf("typeoracle: expression %q produced no type", exprSrc)
 	}
-	return tv.Type, nil
+	return tv, nil
 }
 
 // AssignableToField reports whether the Go expression exprSrc's type is
@@ -147,9 +157,91 @@ func (s *Session) AssignableToField(exprSrc, typeName, field string) (bool, erro
 	if !ok {
 		return false, fmt.Errorf("typeoracle: %s has no field %s", typeName, field)
 	}
-	exprType, err := s.EvalExpr(exprSrc)
+	tv, err := s.evalExpr(exprSrc)
 	if err != nil {
 		return false, err
 	}
-	return types.AssignableTo(exprType, fieldType), nil
+	if !types.AssignableTo(tv.Type, fieldType) {
+		return false, nil
+	}
+	// go/types.AssignableTo is type-level only: an untyped constant such
+	// as 256 is assignable to uint8 as a type, but the assignment does
+	// not compile because the value is not representable. Constant
+	// values must also fit the destination (see EvalExpr's note that
+	// CheckExpr ignores assignment context).
+	if tv.Value != nil {
+		return constFitsField(tv.Value, fieldType), nil
+	}
+	return true, nil
+}
+
+// constFitsField reports whether constant value v is representable by
+// target, restricting (never widening) the type-level assignability
+// answer for the basic kinds where overflow is possible.
+func constFitsField(v constant.Value, target types.Type) bool {
+	basic, ok := target.Underlying().(*types.Basic)
+	if !ok {
+		return true
+	}
+	info := basic.Info()
+	switch {
+	case info&types.IsBoolean != 0:
+		return v.Kind() == constant.Bool
+	case info&types.IsString != 0:
+		return v.Kind() == constant.String
+	case info&types.IsInteger != 0:
+		iv := v
+		if iv.Kind() == constant.Float {
+			iv = constant.ToInt(iv)
+			if !constant.Compare(v, token.EQL, iv) {
+				return false
+			}
+		}
+		if iv.Kind() != constant.Int {
+			return false
+		}
+		if info&types.IsUnsigned != 0 {
+			if constant.Sign(iv) < 0 {
+				return false
+			}
+			max := constant.MakeUint64(^uint64(0))
+			switch basic.Kind() {
+			case types.Uint8:
+				max = constant.MakeUint64(1<<8 - 1)
+			case types.Uint16:
+				max = constant.MakeUint64(1<<16 - 1)
+			case types.Uint32:
+				max = constant.MakeUint64(1<<32 - 1)
+			case types.Uint:
+				if strconv.IntSize == 32 {
+					max = constant.MakeUint64(1<<32 - 1)
+				}
+			}
+			return constant.Compare(iv, token.LEQ, max)
+		}
+		var min, max constant.Value
+		switch basic.Kind() {
+		case types.Int8:
+			min, max = constant.MakeInt64(-1<<7), constant.MakeInt64(1<<7-1)
+		case types.Int16:
+			min, max = constant.MakeInt64(-1<<15), constant.MakeInt64(1<<15-1)
+		case types.Int32:
+			min, max = constant.MakeInt64(-1<<31), constant.MakeInt64(1<<31-1)
+		case types.Int:
+			if strconv.IntSize == 32 {
+				min, max = constant.MakeInt64(-1<<31), constant.MakeInt64(1<<31-1)
+			} else {
+				min, max = constant.MakeInt64(-1<<63), constant.MakeInt64(1<<63-1)
+			}
+		default:
+			return true
+		}
+		return constant.Compare(iv, token.GEQ, min) && constant.Compare(iv, token.LEQ, max)
+	case info&types.IsFloat != 0:
+		return v.Kind() == constant.Int || v.Kind() == constant.Float
+	case info&types.IsComplex != 0:
+		return v.Kind() == constant.Int || v.Kind() == constant.Float || v.Kind() == constant.Complex
+	default:
+		return true
+	}
 }

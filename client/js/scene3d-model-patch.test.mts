@@ -249,3 +249,19 @@ test('the WebGPU material signature is rebuilt only when a field of the material
   assert.notEqual(sign(material), second, 'an edit of a nested descriptor shows');
   assert.equal(builds(), 3);
 });
+
+test('an attachment named constructor hydrates and toggles like any other name', async () => {
+  const run = attachFixture();
+  run([
+    "window.__gosx_scene3d_gltf_api = { mergeGear: function(meta, pieces) { window.__mergedCounts = pieces.map(p => p.count); } };",
+    "model.attachments = [{ name: 'constructor', src: '/gear.glb', mesh: 'mask-cage', joint: 'head', hidden: false, material: null }];",
+    "var host = { _morphAnim: {}, skin: skins[0], vertices: { count: 99, positions: new Float32Array(9) } };",
+    "staged.objects.push(host);",
+  ].join('\n'));
+  await run('sceneInstantiateModelAttachments({}, 1, model, asset, skins, "home-00", staged, ids)');
+  assert.deepEqual([...run('window.__mergedCounts')], [3], 'the constructor-named gear merged into the host');
+  run("model.attachments[0].hidden = true; sceneMergeModelGear(host, model.attachments);");
+  assert.deepEqual([...run('window.__mergedCounts')], [], 'hidden gear leaves the merged body');
+  run("model.attachments[0].hidden = false; sceneMergeModelGear(host, model.attachments);");
+  assert.deepEqual([...run('window.__mergedCounts')], [3], 'shown gear restores its vertex count');
+});

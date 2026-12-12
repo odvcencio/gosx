@@ -94,14 +94,19 @@ func (s *InMemoryISRStore) ReadArtifact(staticDir, pagePath, file string) (ISRAr
 	if !ok {
 		return ISRArtifact{}, errors.New("isr artifact path is invalid")
 	}
-	body, err := os.ReadFile(target)
+	f, err := os.Open(target)
 	if os.IsNotExist(err) {
 		return ISRArtifact{}, ErrISRArtifactNotFound
 	}
 	if err != nil {
 		return ISRArtifact{}, err
 	}
-	info, err := os.Stat(target)
+	defer f.Close()
+	body, err := io.ReadAll(f)
+	if err != nil {
+		return ISRArtifact{}, err
+	}
+	info, err := f.Stat()
 	if err != nil {
 		return ISRArtifact{}, err
 	}

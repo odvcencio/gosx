@@ -309,7 +309,7 @@ func writeStaticZip(dir, zipPath string) (int, error) {
 		if err != nil || info.IsDir() {
 			return err
 		}
-		if strings.HasSuffix(p, ".gz") || strings.HasSuffix(p, ".br") {
+		if isPrecompressedCopy(p) {
 			return nil
 		}
 		rel, err := filepath.Rel(dir, p)

@@ -102,6 +102,12 @@ type IndexedDBStore struct {
 	loopDone chan struct{}
 	opCh     chan idbOp
 	closeMu  sync.Mutex
+	// submitSem (token channel, not a Mutex, so acquisition can observe a
+	// caller's context) serializes cache publication with queue admission
+	// and coordinates submission with Close: whoever holds the token has
+	// its publishes and its enqueue ordered as one step, and Close cannot
+	// set closed until every admitted operation is in the queue.
+	submitSem chan struct{}
 }
 
 var errIndexedDBClosed = errors.New("storage: indexedDB store closed")
@@ -131,6 +137,7 @@ func newIndexedDBStore(dbName string, opts ...IndexedDBOptions) *IndexedDBStore 
 		closeCh:   make(chan struct{}),
 		loopDone:  make(chan struct{}),
 		opCh:      make(chan idbOp, 256),
+		submitSem: make(chan struct{}, 1),
 	}
 }
 
@@ -239,6 +246,13 @@ func (s *IndexedDBStore) Set(key, value string) error {
 	if s == nil {
 		return ErrNoBackend
 	}
+	// Hold the submission token across cache publication and queue
+	// admission so the writer receives operations in the order they became
+	// visible in the cache, and Close cannot interleave between the two.
+	if err := s.acquireSubmit(context.Background()); err != nil {
+		return err
+	}
+	defer s.releaseSubmit()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -264,7 +278,7 @@ func (s *IndexedDBStore) Set(key, value string) error {
 		}
 		return ErrStorageUnavailable
 	}
-	if err := s.enqueue(idbOp{kind: idbOpSet, key: key, value: value}); err != nil {
+	if err := s.enqueueLocked(context.Background(), idbOp{kind: idbOpSet, key: key, value: value}); err != nil {
 		s.endMutation(key, true)
 		return err
 	}
@@ -276,6 +290,10 @@ func (s *IndexedDBStore) Delete(key string) error {
 	if s == nil {
 		return ErrNoBackend
 	}
+	if err := s.acquireSubmit(context.Background()); err != nil {
+		return err
+	}
+	defer s.releaseSubmit()
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -301,7 +319,7 @@ func (s *IndexedDBStore) Delete(key string) error {
 		}
 		return ErrStorageUnavailable
 	}
-	if err := s.enqueue(idbOp{kind: idbOpDelete, key: key}); err != nil {
+	if err := s.enqueueLocked(context.Background(), idbOp{kind: idbOpDelete, key: key}); err != nil {
 		s.endMutation(key, true)
 		return err
 	}
@@ -372,12 +390,51 @@ func (s *IndexedDBStore) Keys(prefix string, limit int) ([]string, error) {
 	return nil, ErrStorageUnavailable
 }
 
-func (s *IndexedDBStore) enqueue(op idbOp) error {
+// acquireSubmit takes the submission token (see submitSem), honoring ctx
+// while waiting. The caller must release it with releaseSubmit.
+func (s *IndexedDBStore) acquireSubmit(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	select {
+	case s.submitSem <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *IndexedDBStore) releaseSubmit() { <-s.submitSem }
+
+// enqueueCtx admits op to the writer queue under the submission token, so
+// admission is ordered against cache publication and Close. It observes ctx
+// while waiting for the token or for queue space.
+func (s *IndexedDBStore) enqueueCtx(ctx context.Context, op idbOp) error {
+	if err := s.acquireSubmit(ctx); err != nil {
+		return err
+	}
+	defer s.releaseSubmit()
+	return s.enqueueLocked(ctx, op)
+}
+
+// enqueueLocked admits op; the caller must hold the submission token.
+func (s *IndexedDBStore) enqueueLocked(ctx context.Context, op idbOp) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.mu.RLock()
+	closed := s.closed
+	s.mu.RUnlock()
+	if closed {
+		return errIndexedDBClosed
+	}
 	select {
 	case s.opCh <- op:
 		return nil
 	case <-s.closeCh:
 		return errIndexedDBClosed
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -399,7 +456,7 @@ func (s *IndexedDBStore) dispatchOp(ctx context.Context, op idbOp) (idbOpResult,
 	}
 	resCh := make(chan idbOpResult, 1)
 	op.resCh = resCh
-	if err := s.enqueue(op); err != nil {
+	if err := s.enqueueCtx(ctx, op); err != nil {
 		return idbOpResult{}, err
 	}
 	select {
@@ -503,6 +560,16 @@ func (s *IndexedDBStore) SetDurable(ctx context.Context, key, value string) erro
 			}
 			return ErrStorageUnavailable
 		}
+		if err := s.acquireSubmit(ctx); err != nil {
+			return err
+		}
+		defer s.releaseSubmit()
+		s.mu.RLock()
+		closed := s.closed
+		s.mu.RUnlock()
+		if closed {
+			return errIndexedDBClosed
+		}
 		err := setDurableOnBackend(ctx, fb, key, value)
 		if err == nil {
 			s.mu.Lock()
@@ -541,6 +608,10 @@ func (s *IndexedDBStore) SwapIfMatch(ctx context.Context, key, expectVal string,
 			}
 			return "", false, ErrStorageUnavailable
 		}
+		if err := s.acquireSubmit(ctx); err != nil {
+			return "", false, err
+		}
+		defer s.releaseSubmit()
 		return s.swapOnFallback(ctx, key, expectVal, expectExists, newVal)
 	}
 	res, err := s.dispatchOp(ctx, idbOp{
@@ -556,6 +627,9 @@ func (s *IndexedDBStore) SwapIfMatch(ctx context.Context, key, expectVal string,
 func (s *IndexedDBStore) swapOnFallback(ctx context.Context, key, expectVal string, expectExists bool, newVal string) (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return "", false, errIndexedDBClosed
+	}
 	fb := s.fallback
 	if fb == nil {
 		return "", false, ErrStorageUnavailable
@@ -653,7 +727,7 @@ func (s *IndexedDBStore) Flush(ctx context.Context) error {
 		return err
 	}
 	done := make(chan error, 1)
-	if err := s.enqueue(idbOp{kind: idbOpFlush, done: done}); err != nil {
+	if err := s.enqueueCtx(ctx, idbOp{kind: idbOpFlush, done: done}); err != nil {
 		return err
 	}
 	select {
@@ -674,15 +748,21 @@ func (s *IndexedDBStore) Close() error {
 	s.closeMu.Lock()
 	defer s.closeMu.Unlock()
 
+	// Take the submission token so every admitted operation is already in
+	// the queue when the closed flag lands; the writer then drains them
+	// all, and later submissions see closed and fail.
+	_ = s.acquireSubmit(context.Background())
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
+		s.releaseSubmit()
 		return nil
 	}
 	s.closed = true
 	s.mu.Unlock()
 
 	close(s.closeCh)
+	s.releaseSubmit()
 	<-s.loopDone
 	if s.closeErr != nil {
 		return s.closeErr

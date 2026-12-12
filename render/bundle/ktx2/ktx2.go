@@ -169,9 +169,11 @@ func Parse(data []byte) (*Image, error) {
 	faces := normalizedCount(h.faceCount)
 
 	// Level index: 24 bytes per level, starting at byte 80.
+	// Check the count against the available bytes before converting to
+	// int: a huge declared count would overflow int on 32-bit platforms
+	// and wrap the size check below.
 	indexStart := 80
-	indexBytes := int(h.levelCount) * 24
-	if len(data) < indexStart+indexBytes {
+	if uint64(h.levelCount) > uint64(len(data)-indexStart)/24 {
 		return nil, fmt.Errorf("%w: level index out of range", ErrTruncated)
 	}
 	levels := make([]levelEntry, h.levelCount)
@@ -194,20 +196,28 @@ func Parse(data []byte) (*Image, error) {
 		Levels: make([]Level, h.levelCount),
 	}
 
+	var inflatedTotal uint64
 	for i, entry := range levels {
 		lvlWidth := max1(int(h.pixelWidth) >> i)
 		lvlHeight := max1(int(h.pixelHeight) >> i)
 		lvlDepth := max1(baseDepth >> i)
 
-		if uint64(len(data)) < entry.byteOffset+entry.byteLength {
+		// Check offset, then length against the remaining bytes, so an
+		// offset+length pair that wraps uint64 cannot pass the check.
+		if entry.byteOffset > uint64(len(data)) || entry.byteLength > uint64(len(data))-entry.byteOffset {
 			return nil, fmt.Errorf("%w: level %d data out of range", ErrTruncated, i)
 		}
 		raw := data[entry.byteOffset : entry.byteOffset+entry.byteLength]
 
-		decoded, err := decompress(h.supercompressionScheme, raw, entry.uncompressedByteLength, int(h.vkFormat), lvlWidth, lvlHeight)
+		remaining := uint64(0)
+		if inflatedTotal < uint64(maxInflatedBytes) {
+			remaining = uint64(maxInflatedBytes) - inflatedTotal
+		}
+		decoded, err := decompress(h.supercompressionScheme, raw, entry.uncompressedByteLength, int(h.vkFormat), lvlWidth, lvlHeight, remaining)
 		if err != nil {
 			return nil, fmt.Errorf("level %d: %w", i, err)
 		}
+		inflatedTotal += uint64(len(decoded))
 		img.Levels[i] = Level{
 			Width:  lvlWidth,
 			Height: lvlHeight,
@@ -359,7 +369,12 @@ type levelEntry struct {
 	uncompressedByteLength uint64
 }
 
-func decompress(scheme uint32, raw []byte, uncompressedLen uint64, vkFormat, width, height int) ([]byte, error) {
+// maxInflatedBytes caps total decompressed level bytes across one Parse.
+// It is a variable so tests can shrink it; production callers get the
+// 512 MiB ceiling.
+var maxInflatedBytes = 512 << 20
+
+func decompress(scheme uint32, raw []byte, uncompressedLen uint64, vkFormat, width, height int, limit uint64) ([]byte, error) {
 	switch scheme {
 	case schemeNone:
 		if !IsSupportedFormat(vkFormat) {
@@ -368,20 +383,32 @@ func decompress(scheme uint32, raw []byte, uncompressedLen uint64, vkFormat, wid
 		return raw, nil
 
 	case schemeZlib:
+		// Reject an excessive declared length before allocating or
+		// inflating anything, then bound the inflater to the allowed
+		// size plus one byte so an over-producing stream fails fast
+		// instead of consuming memory for its full output.
+		allowed := limit
+		if uncompressedLen != 0 {
+			if uncompressedLen > allowed {
+				return nil, fmt.Errorf("%w: zlib uncompressed length %d exceeds limit %d", ErrTruncated, uncompressedLen, allowed)
+			}
+			allowed = uncompressedLen
+		}
 		zr, err := zlib.NewReader(bytes.NewReader(raw))
 		if err != nil {
 			return nil, fmt.Errorf("zlib reader: %w", err)
 		}
 		defer zr.Close()
-		buf := make([]byte, 0, uncompressedLen)
-		out, err := io.ReadAll(zr)
+		out, err := io.ReadAll(io.LimitReader(zr, int64(allowed)+1))
 		if err != nil {
 			return nil, fmt.Errorf("zlib read: %w", err)
+		}
+		if uint64(len(out)) > allowed {
+			return nil, fmt.Errorf("zlib: output exceeds permitted %d bytes", allowed)
 		}
 		if uncompressedLen != 0 && uint64(len(out)) != uncompressedLen {
 			return nil, fmt.Errorf("zlib: expected %d bytes, got %d", uncompressedLen, len(out))
 		}
-		_ = buf
 		return out, nil
 
 	case schemeBasisLZ:

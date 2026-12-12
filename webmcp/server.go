@@ -124,7 +124,7 @@ func marshalSchema(schema any) json.RawMessage {
 	case nil:
 		return json.RawMessage(`{"type":"object","additionalProperties":false}`)
 	case json.RawMessage:
-		if len(v) > 0 {
+		if len(v) > 0 && json.Valid(v) {
 			return v
 		}
 		return json.RawMessage(`{"type":"object","additionalProperties":false}`)
@@ -166,9 +166,14 @@ func (s *Server[C]) ServeManifest(w http.ResponseWriter, r *http.Request, caller
 		Context:     ctxMap,
 		Tools:       s.ToolsFor(caller),
 	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		http.Error(w, "Failed to encode manifest", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(payload)
+	_, _ = w.Write(body)
 }
 
 // ServeRPC handles one Streamable HTTP JSON-RPC 2.0 MCP request or notification.
@@ -315,14 +320,19 @@ func (s *Server[C]) handleCall(w http.ResponseWriter, r *http.Request, caller C,
 }
 
 func writeRPCResult(w http.ResponseWriter, id json.RawMessage, result any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(wire.RPCResponse{
+	body, err := json.Marshal(wire.RPCResponse{
 		JSONRPC: "2.0",
 		ID:      id,
 		Result:  result,
 	})
+	if err != nil {
+		writeRPCError(w, http.StatusOK, id, wire.CodeInternalError, "Failed to serialize result")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
 }
 
 func writeRPCError(w http.ResponseWriter, status int, id json.RawMessage, code int, message string) {

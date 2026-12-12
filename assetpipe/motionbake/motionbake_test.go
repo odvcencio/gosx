@@ -108,3 +108,102 @@ func TestMotionBakeRoundTripAndDeterminism(t *testing.T) {
 		t.Fatalf("expected cached skip with matching digest, got %+v", res2)
 	}
 }
+
+func TestBakeCubicTranslationChannel(t *testing.T) {
+	skel := buildTestSkeleton(t)
+	// CUBICSPLINE keys store incoming tangent, value, outgoing tangent.
+	values := []float64{
+		0, 0, 0, 2, 0, 0, 0, 0, 0,
+		0, 0, 0, 4, 0, 0, 0, 0, 0,
+	}
+	db, err := motionbake.Bake(motionbake.BakeConfig{
+		Skeleton:   skel,
+		SampleRate: 2,
+		Clips: []motionbake.ClipSpec{{
+			Clip: animgraph.SkeletonClip{
+				Name:     "cubic",
+				Duration: 1,
+				Channels: []animgraph.BoneChannel{{
+					Bone:          "leftUpperLeg",
+					Property:      animgraph.TrackTranslation,
+					Interpolation: "CUBICSPLINE",
+					Times:         []float64{0, 1},
+					Values:        values,
+				}},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []float64{2, 3, 4}
+	for i, w := range want {
+		if len(db.Frames) != 3 {
+			t.Fatalf("frames = %d, want 3", len(db.Frames))
+		}
+		got := db.Frames[i].LocalT[1][0]
+		if got < w-1e-9 || got > w+1e-9 {
+			t.Fatalf("frame %d x = %v, want %v", i, got, w)
+		}
+	}
+}
+
+func TestBakeNonIntegralDurationSamplesEndpoint(t *testing.T) {
+	skel := buildTestSkeleton(t)
+	db, err := motionbake.Bake(motionbake.BakeConfig{
+		Skeleton:           skel,
+		SampleRate:         2,
+		TrajectoryHorizons: []float64{2.5},
+		Clips: []motionbake.ClipSpec{{
+			Loop: true,
+			Clip: animgraph.SkeletonClip{Name: "walk", Duration: 1.25},
+			RootMotion: []animgraph.RootMotionKey{
+				{T: 0, X: 0},
+				{T: 1.25, X: 1.25},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if db.Clips[0].FrameCount != 4 {
+		t.Fatalf("frame count = %d, want 4 (endpoint sampled)", db.Clips[0].FrameCount)
+	}
+	total := 0.0
+	for i := 0; i < 3; i++ {
+		total += db.Frames[i].RootDeltaPos[0]
+	}
+	if total < 1.24 || total > 1.26 {
+		t.Fatalf("endpoint displacement = %v, want 1.25", total)
+	}
+	traj := db.Frames[0].TrajPos[0]
+	if traj[0] < 2.49 || traj[0] > 2.51 {
+		t.Fatalf("two-cycle trajectory x = %v, want 2.5", traj)
+	}
+}
+
+func TestBakeLoopingTrajectoryRotatesRemainder(t *testing.T) {
+	skel := buildTestSkeleton(t)
+	db, err := motionbake.Bake(motionbake.BakeConfig{
+		Skeleton:           skel,
+		SampleRate:         2,
+		TrajectoryHorizons: []float64{1.5},
+		Clips: []motionbake.ClipSpec{{
+			Loop: true,
+			Clip: animgraph.SkeletonClip{Name: "turn", Duration: 1},
+			RootMotion: []animgraph.RootMotionKey{
+				{T: 0, X: 0, Z: 0, Yaw: 0},
+				{T: 1, X: 0, Z: 1, Yaw: det.Pi / 2},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	traj := db.Frames[0].TrajPos[0]
+	// At 1.5s the second cycle's half-second runs along +X after the
+	// 90-degree turn, on top of the first cycle's +Z step: (0.5, 1).
+	if traj[0] < 0.49 || traj[0] > 0.51 || traj[1] < 0.99 || traj[1] > 1.01 {
+		t.Fatalf("trajectory at 1.5s = %v, want [0.5 1]", traj)
+	}
+}

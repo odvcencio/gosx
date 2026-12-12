@@ -293,7 +293,7 @@ func (e *Editor) renderNativeBody() gosx.Node {
 				gosx.El(
 					"textarea",
 					sourceAttrs,
-					gosx.Text(e.doc.Content()),
+					gosx.Text(textareaContent(e.doc.Content())),
 				),
 			),
 		),
@@ -318,7 +318,7 @@ func (e *Editor) renderNativeToolbar() gosx.Node {
 		),
 			gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-code-command", "find"), gosx.Attr("aria-label", "Find and replace")), gosx.Text("Find")),
 			gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-code-command", "goto"), gosx.Attr("aria-label", "Go to line")), gosx.Text("Go to line")),
-			gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-code-command", "comment"), gosx.Attr("aria-label", "Toggle line comment")), gosx.Text("Comment")),
+			gosx.El("button", append(gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-code-command", "comment"), gosx.Attr("aria-label", "Toggle line comment")), e.readOnlyDisabledAttr()...), gosx.Text("Comment")),
 			gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-code-command", "bracket"), gosx.Attr("aria-label", "Go to matching bracket")), gosx.Text("Bracket")),
 			gosx.El("div", gosx.Attrs(gosx.Attr("class", "editor-code-goto"), gosx.BoolAttr("data-code-goto-panel"), gosx.Attr("role", "group"), gosx.Attr("aria-label", "Go to line"), gosx.BoolAttr("hidden")),
 				gosx.El("input", gosx.Attrs(gosx.Attr("type", "text"), gosx.Attr("data-code-goto", "query"), gosx.Attr("aria-label", "Line and column"), gosx.Attr("placeholder", "line:column"), gosx.Attr("autocomplete", "off"), gosx.Attr("spellcheck", "false"))),
@@ -332,8 +332,8 @@ func (e *Editor) renderNativeToolbar() gosx.Node {
 				gosx.El("span", gosx.Attrs(gosx.Attr("class", "editor-code-find-status"), gosx.Attr("aria-live", "polite")), gosx.Text("0 / 0")),
 				gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-code-find-action", "previous"), gosx.Attr("aria-label", "Previous match")), gosx.Text("↑")),
 				gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-code-find-action", "next"), gosx.Attr("aria-label", "Next match")), gosx.Text("↓")),
-				gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-code-find-action", "replace")), gosx.Text("Replace")),
-				gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-code-find-action", "replace-all")), gosx.Text("All")),
+				gosx.El("button", append(gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-code-find-action", "replace")), e.readOnlyDisabledAttr()...), gosx.Text("Replace")),
+				gosx.El("button", append(gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-code-find-action", "replace-all")), e.readOnlyDisabledAttr()...), gosx.Text("All")),
 				gosx.El("button", gosx.Attrs(gosx.Attr("type", "button"), gosx.Attr("data-code-find-action", "close"), gosx.Attr("aria-label", "Close find and replace")), gosx.Text("×")),
 			),
 		)
@@ -566,7 +566,7 @@ func (e *Editor) renderNativeLabelTextarea(label, name, value, placeholder strin
 		"label",
 		nil,
 		gosx.El("span", nil, gosx.Text(label)),
-		gosx.El("textarea", e.nativeTextareaAttrs("editor-"+name, name, "", placeholder, rows), gosx.Text(value)),
+		gosx.El("textarea", e.nativeTextareaAttrs("editor-"+name, name, "", placeholder, rows), gosx.Text(textareaContent(value))),
 	)
 }
 
@@ -627,6 +627,22 @@ func (e *Editor) renderNativeFormButtons(buttons []FormButton) []gosx.Node {
 		nodes = append(nodes, gosx.El("button", attrs, gosx.Text(button.Label)))
 	}
 	return nodes
+}
+
+// textareaContent compensates for the HTML parser consuming the first
+// newline immediately after a <textarea> start tag.
+func textareaContent(value string) string {
+	if strings.HasPrefix(value, "\n") || strings.HasPrefix(value, "\r\n") {
+		return "\n" + value
+	}
+	return value
+}
+
+func (e *Editor) readOnlyDisabledAttr() gosx.AttrList {
+	if e.Options.ReadOnly {
+		return gosx.Attrs(gosx.BoolAttr("disabled"))
+	}
+	return nil
 }
 
 func appendStringAttr(attrs gosx.AttrList, name, value string) gosx.AttrList {

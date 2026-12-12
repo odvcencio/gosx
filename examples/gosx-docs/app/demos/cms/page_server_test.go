@@ -2,6 +2,8 @@ package docs
 
 import (
 	"net/http"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -131,15 +133,66 @@ func TestCMSBlocksFromFormRejectsUnknownKind(t *testing.T) {
 	}
 }
 
-func TestCMSBlocksFromFormClampsExcessiveBlockCount(t *testing.T) {
-	blocks, errs := cmsBlocksFromForm(map[string]string{
-		"block_count": "999999",
-	})
-	if len(blocks) != 0 {
-		t.Fatalf("expected no valid blocks, got %v", blocks)
+func TestCMSBlocksFromFormRejectsExcessiveBlockCount(t *testing.T) {
+	values := map[string]string{"block_count": "61"}
+	for i := 0; i < 61; i++ {
+		values["block_"+strconv.Itoa(i)+"_kind"] = "hero"
+		values["block_"+strconv.Itoa(i)+"_title"] = "Title"
 	}
-	if len(errs) != cmsMaxBlocks {
-		t.Fatalf("expected block_count to clamp to cmsMaxBlocks (%d) missing-kind errors, got %d", cmsMaxBlocks, len(errs))
+	blocks, errs := cmsBlocksFromForm(values)
+	if blocks != nil {
+		t.Fatalf("expected no blocks for an over-cap submission, got %d blocks", len(blocks))
+	}
+	if errs["block_count"] == "" {
+		t.Fatalf("expected a block_count validation error, got %v", errs)
+	}
+}
+
+func TestCMSBlocksFromFormCountsUTF16Units(t *testing.T) {
+	title := func(s string) map[string]string {
+		return map[string]string{
+			"block_count":   "1",
+			"block_0_kind":  "hero",
+			"block_0_title": s,
+		}
+	}
+	accented := strings.Repeat("\u00e9", 120)
+	if _, errs := cmsBlocksFromForm(title(accented)); errs["block_0_title"] != "" {
+		t.Fatalf("120 accented characters (120 UTF-16 units) rejected: %v", errs)
+	}
+	if _, errs := cmsBlocksFromForm(title(accented + "\u00e9")); errs["block_0_title"] == "" {
+		t.Fatal("121 accented characters accepted")
+	}
+	emoji := strings.Repeat("\U0001F600", 60)
+	if _, errs := cmsBlocksFromForm(title(emoji)); errs["block_0_title"] != "" {
+		t.Fatalf("60 emoji (120 UTF-16 units) rejected: %v", errs)
+	}
+	if _, errs := cmsBlocksFromForm(title(emoji + "\U0001F600")); errs["block_0_title"] == "" {
+		t.Fatal("61 emoji (122 UTF-16 units) accepted")
+	}
+}
+
+func TestPublishStoreSaveReceiptMatchesItsOwnBlocks(t *testing.T) {
+	var store publishStore
+	oneHero := []map[string]string{{"kind": "hero", "title": "A"}}
+	threeQuotes := []map[string]string{
+		{"kind": "quote", "text": "1"},
+		{"kind": "quote", "text": "2"},
+		{"kind": "quote", "text": "3"},
+	}
+	firstCount, _ := store.save(oneHero)
+	secondCount, _ := store.save(threeQuotes)
+	for _, receipt := range []struct {
+		count  int
+		blocks []map[string]string
+	}{{firstCount, oneHero}, {secondCount, threeQuotes}} {
+		sum := 0
+		for _, n := range cmsSummarizeBlocks(receipt.blocks) {
+			sum += n
+		}
+		if receipt.count != sum {
+			t.Fatalf("receipt count %d does not match its byKind sum %d", receipt.count, sum)
+		}
 	}
 }
 
@@ -168,7 +221,9 @@ func TestCMSStorePublishesDefensiveSnapshot(t *testing.T) {
 	if len(errs) != 0 {
 		t.Fatalf("unexpected validation errors: %v", errs)
 	}
-	store.save(blocks)
+	if n, _ := store.save(blocks); n != 3 {
+		t.Fatalf("save receipt count = %d, want 3", n)
+	}
 	got, count, status := store.snapshot()
 	if count != 3 || status == "Not published yet" {
 		t.Fatalf("snapshot count/status = %d/%q", count, status)

@@ -392,3 +392,43 @@ func TestHLODMultiPrimitiveNodeTransformsAndEncoderCacheKey(t *testing.T) {
 		t.Fatalf("expected encoder binary content change to invalidate cache identity: %q", idA)
 	}
 }
+
+func TestExtractAllTriangleMeshesExpandsInstances(t *testing.T) {
+	d := gltfedit.New("test")
+	pos, err := d.AddAccessor([]float64{0, 0, 0, 1, 0, 0, 0, 1, 0}, "VEC3", gltfedit.ComponentFloat, false, gltfedit.TargetArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, err := d.AddAccessorInts([]int32{0, 1, 2}, "SCALAR", gltfedit.ComponentUnsignedByte, false, gltfedit.TargetElementArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trans, err := d.AddAccessor([]float64{0, 0, 0, 100, 0, 0}, "VEC3", gltfedit.ComponentFloat, false, gltfedit.TargetArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meshIdx := 0
+	d.Meshes = []gltfedit.Mesh{{Primitives: []gltfedit.Primitive{{
+		Attributes: map[string]int{"POSITION": pos},
+		Indices:    &idx,
+	}}}}
+	node := gltfedit.Node{Mesh: &meshIdx}
+	if err := gltfedit.SetInstanceAttributes(&node, map[string]int{"TRANSLATION": trans}); err != nil {
+		t.Fatal(err)
+	}
+	d.Nodes = []gltfedit.Node{node}
+	d.Scenes = []gltfedit.Scene{{Nodes: []int{0}}}
+	d.DeclareExtension(gltfedit.InstancingExtension)
+
+	sources := extractAllTriangleMeshes(d, "m")
+	if len(sources) != 2 {
+		t.Fatalf("sources = %d, want 2 (one per instance)", len(sources))
+	}
+	if sources[0].ID == sources[1].ID {
+		t.Fatalf("instance source IDs collide: %q", sources[0].ID)
+	}
+	xs := []float64{sources[0].WorldPosition[0], sources[1].WorldPosition[0]}
+	if xs[0] < 0 || xs[0] > 1 || xs[1] < 100 || xs[1] > 101 {
+		t.Fatalf("instance centers x = %v, want about 0.5 and 100.5", xs)
+	}
+}

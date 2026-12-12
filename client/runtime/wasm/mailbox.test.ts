@@ -14,7 +14,7 @@ function load(constructed) {
     window: window,
     gosxRuntime: {},
     Uint8Array, ArrayBuffer, DataView, Error, TypeError, String,
-    TextDecoder: function() { constructed.count++; return new RealDecoder(); },
+    TextDecoder: function(...args: [label?: string, options?: TextDecoderOptions]) { constructed.count++; return new RealDecoder(...args); },
   };
   vm.createContext(context);
   vm.runInContext(generatedSource, context);
@@ -74,7 +74,7 @@ test("mailbox strings decode like a fresh TextDecoder", () => {
   patches.push({ kind: 1, path: bad, tag: "p", text: bad, attrName: "", children: [] });
   const decoded = mailbox.decodePatchMailbox(build(contract, "islé", patches));
   assert.equal(decoded.islandID, "islé");
-  const ref = (b) => new TextDecoder().decode(b);
+  const ref = (b) => new TextDecoder("utf-8", { ignoreBOM: true }).decode(b);
   decoded.patches.forEach((p, i) => {
     const want = i < texts.length ? ref(enc.encode(texts[i])) : ref(bad);
     assert.equal(p.path, want);

@@ -40,7 +40,7 @@ function gosxHeadersObject(headers) {
     const options = Object.assign({}, init);
     const csrf = options.csrf !== false;
     delete options.csrf;
-    const headers = gosxHeadersObject(options.headers);
+    const headers = gosxHeadersObject(options.headers || (input && input.headers));
     const method = options.method || (input && input.method) || "GET";
     if (csrf && sameOrigin && /^(POST|PUT|PATCH|DELETE)$/i.test(method) && !Object.keys(headers).some((key) => key.toLowerCase() === "x-csrf-token")) {
       const token = gosxRequestToken();

@@ -248,6 +248,11 @@ func (s *SideSelect) connect(id, name string, kind SeatKind) {
 func (s *SideSelect) Disconnect(id string) {
 	for i, st := range s.seats {
 		if st.ID == id && st.Local() {
+			// Unassign before removal: applyRouter only unassigns seats that
+			// are still present, so the departing device would keep its route.
+			if s.cfg.Router != nil {
+				s.cfg.Router.Unassign(id, -1)
+			}
 			s.seats = append(s.seats[:i], s.seats[i+1:]...)
 			for k := range s.held {
 				if strings.HasPrefix(k, id+"|") {
@@ -299,10 +304,13 @@ func (s *SideSelect) SetRemote(remote []Seat) {
 	}
 	s.seats = local
 	for _, r := range remote {
+		if r.Slot < SlotA || r.Slot > SlotB {
+			r.Slot = SlotMiddle
+		}
 		r.Kind = SeatRemote
 		r.Focus = -1
 		r.Prev = r.Slot
-		if prev, ok := old[r.ID]; ok {
+		if prev, ok := old[r.ID]; ok && prev >= SlotA && prev <= SlotB {
 			r.Prev = prev
 		}
 		cp := r

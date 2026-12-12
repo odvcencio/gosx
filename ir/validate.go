@@ -950,6 +950,8 @@ func validateIslandExprs(prog *Program, comp *Component) []Diagnostic {
 		}
 	}
 	scope := mergedIslandScope(prog, *comp)
+	validated := make(map[int]bool)
+	depthSkips := 0
 	checker := newIslandLowerer(prog, comp.Name, scope)
 	if comp.AcceptsChildren || len(comp.AcceptsSlots) > 0 {
 		diags = append(diags, Diagnostic{
@@ -1055,6 +1057,7 @@ func validateIslandExprs(prog *Program, comp *Component) []Diagnostic {
 			// Physical composition depth can differ from definition ancestry
 			// when caller projections pass through multiple wrappers. The
 			// actual lowerer below is the sole exact authority for the cap.
+			depthSkips++
 			return
 		}
 		if err := checker.composableCalleeError(target); err != nil {
@@ -1071,10 +1074,15 @@ func validateIslandExprs(prog *Program, comp *Component) []Diagnostic {
 		for _, name := range sortedNodeSlotNames(node.Slots) {
 			walk(node.Slots[name], stack)
 		}
-		if !callInvalid {
+		if !callInvalid && !validated[targetIdx] {
+			skipsBefore := depthSkips
 			walk(target.Root, append(stack, target.Name))
+			if depthSkips == skipsBefore {
+				validated[targetIdx] = true
+			}
 		}
 	}
+	diagsBeforeLower := len(diags)
 	walk(comp.Root, []string{comp.Name})
 	if compIdx, ok := checker.componentIndex[comp.Name]; ok {
 		if _, err := LowerIsland(prog, compIdx); err != nil {
@@ -1084,6 +1092,8 @@ func validateIslandExprs(prog *Program, comp *Component) []Diagnostic {
 			if errors.As(err, &inlineErr) {
 				diags = append(diags, Diagnostic{Span: inlineErr.span, Message: inlineErr.Error()})
 			} else if errors.As(err, &expansionErr) || errors.As(err, &callbackErr) {
+				diags = append(diags, Diagnostic{Span: comp.Span, Message: err.Error()})
+			} else if len(diags) == diagsBeforeLower {
 				diags = append(diags, Diagnostic{Span: comp.Span, Message: err.Error()})
 			}
 		}

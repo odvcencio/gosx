@@ -199,3 +199,86 @@ func TestDevScriptsIncludeWSAndRollbackHooks(t *testing.T) {
 		}
 	}
 }
+
+func TestBroadcastWSClosesClientConcurrentlyDoesNotPanic(t *testing.T) {
+	// Regression: broadcastWS snapshots clients under the mutex, then
+	// sends after unlocking; a client closing in between must not panic.
+	for range 200 {
+		c := &wsClient{send: make(chan []byte, 32), done: make(chan struct{})}
+		s := &Server{wsClients: map[*wsClient]struct{}{c: {}}}
+		go c.close()
+		s.broadcastWS("selena", 1, map[string]any{"v": 1})
+		// Also race shutdown-style close after broadcast starts.
+		c.close()
+	}
+	time.Sleep(50 * time.Millisecond)
+}
+
+func TestWebSocketRejectsForeignOriginAndAllowsSameOrigin(t *testing.T) {
+	s := &Server{Dir: t.TempDir()}
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/gosx/dev/ws"
+	host := strings.TrimPrefix(ts.URL, "http://")
+
+	foreign := http.Header{}
+	foreign.Set("Origin", "https://evil.example")
+	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, foreign)
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("foreign-origin WebSocket upgrade succeeded")
+	}
+	if resp != nil {
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("foreign origin status = %d, want 403", resp.StatusCode)
+		}
+	}
+
+	same := http.Header{}
+	same.Set("Origin", "http://"+host)
+	conn2, resp2, err := websocket.DefaultDialer.Dial(wsURL, same)
+	if err != nil {
+		t.Fatalf("same-origin WebSocket dial failed: %v", err)
+	}
+	if resp2 != nil {
+		_ = resp2.Body.Close()
+	}
+	defer conn2.Close()
+	_ = conn2.SetReadDeadline(time.Now().Add(3 * time.Second))
+	_, data, err := conn2.ReadMessage()
+	if err != nil {
+		t.Fatalf("same-origin read: %v", err)
+	}
+	var frame map[string]any
+	if err := json.Unmarshal(data, &frame); err != nil || frame["event"] != "connected" {
+		t.Fatalf("same-origin hello = %s (%v)", data, err)
+	}
+}
+
+func TestWebSocketReadLimitClosesOnlyOversizeClient(t *testing.T) {
+	old := devWSMaxMessageBytes
+	devWSMaxMessageBytes = 8
+	defer func() { devWSMaxMessageBytes = old }()
+
+	s := &Server{Dir: t.TempDir()}
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+
+	chatty := dialDevTestWS(t, ts)
+	_ = readWSFrameWithEvent(t, chatty, "connected")
+	quiet := dialDevTestWS(t, ts)
+	_ = readWSFrameWithEvent(t, quiet, "connected")
+
+	if err := chatty.WriteMessage(websocket.TextMessage, []byte("0123456789abcdef")); err != nil {
+		t.Fatalf("write oversize: %v", err)
+	}
+	_ = chatty.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, _, err := chatty.ReadMessage(); err == nil {
+		t.Fatal("oversize client connection stayed open")
+	}
+
+	// The other subscriber still receives events.
+	s.broadcastWS("selena", 9, map[string]any{"ok": true})
+	_ = readWSFrameWithEvent(t, quiet, "selena")
+}

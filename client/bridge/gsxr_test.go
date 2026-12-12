@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"m31labs.dev/gosx/client/vm"
+	rootengine "m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/island/program"
 )
 
@@ -343,5 +344,129 @@ process.stdout.write(Buffer.from(reply).toString("hex"));
 	}
 	if got, _ := b.GetSharedSignalJSON("$gpu.pose"); got != "[4.5,5.5,6.5]" {
 		t.Fatalf("JS->Go $gpu.pose = %s, want [4.5,5.5,6.5]", got)
+	}
+}
+
+// TestApplyGSXRFrameChangedOnlyRestoredValue verifies that a later entry
+// restoring the pre-frame value wins over an earlier staged change.
+func TestApplyGSXRFrameChangedOnlyRestoredValue(t *testing.T) {
+	tbl := NewSignalTable()
+	id := tbl.Register("x")
+	b := New()
+	raw, err := EncodeGSXRFrame(1, GSXRFrameFlagChangedOnly, []GSXREntry{
+		{SignalID: id, Name: "x", Targets: GSXRTargetAll, Value: vm.Int64Val(1)},
+		{SignalID: id, Name: "x", Targets: GSXRTargetAll, Value: vm.Int64Val(0)},
+	})
+	if err != nil {
+		t.Fatalf("EncodeGSXRFrame: %v", err)
+	}
+	notified := 0
+	b.SetSharedSignalBatchCallback(func(updates []SignalUpdate) { notified += len(updates) })
+	// Seed x=0 without counting the seed as a frame notification.
+	if err := b.ApplyGSXRFrame(mustEncodeGSXRFrame(t, GSXRFrameFlagChangedOnly, []GSXREntry{
+		{SignalID: id, Name: "x", Targets: GSXRTargetAll, Value: vm.Int64Val(0)},
+	}), tbl); err != nil {
+		t.Fatalf("seed ApplyGSXRFrame: %v", err)
+	}
+	base := notified
+	if err := b.ApplyGSXRFrame(raw, tbl); err != nil {
+		t.Fatalf("ApplyGSXRFrame: %v", err)
+	}
+	if got, _ := b.GetSharedSignalJSON("x"); got != "0" {
+		t.Fatalf("x = %s, want 0", got)
+	}
+	if notified != base {
+		t.Fatalf("restored value notified %d updates, want none", notified-base)
+	}
+}
+
+func mustEncodeGSXRFrame(t *testing.T, flags uint32, entries []GSXREntry) []byte {
+	t.Helper()
+	raw, err := EncodeGSXRFrame(0, flags, entries)
+	if err != nil {
+		t.Fatalf("EncodeGSXRFrame: %v", err)
+	}
+	return raw
+}
+
+// TestDrainToBridgeUnknownSignalPreservesQueue verifies that an unknown
+// signal id fails the whole batch atomically: nothing is consumed or
+// applied, and registering the id makes a retry deliver both records.
+func TestDrainToBridgeUnknownSignalPreservesQueue(t *testing.T) {
+	tbl := NewSignalTable()
+	idKnown := tbl.Register("known")
+	ring, err := NewSignalRing(4, tbl)
+	if err != nil {
+		t.Fatalf("NewSignalRing: %v", err)
+	}
+	if !ring.PushInt64(idKnown, 7, GSXRTargetAll) {
+		t.Fatal("PushInt64 known failed")
+	}
+	if !ring.PushInt64(999, 8, GSXRTargetAll) {
+		t.Fatal("PushInt64 unknown failed")
+	}
+	b := New()
+	count, err := ring.DrainToBridge(b)
+	if err == nil {
+		t.Fatal("DrainToBridge with unknown signal: expected error, got nil")
+	}
+	if count != 0 {
+		t.Fatalf("failed DrainToBridge count = %d, want 0", count)
+	}
+	if got, _ := b.GetSharedSignalJSON("known"); got == "7" {
+		t.Fatalf("known signal applied despite failed batch: %s", got)
+	}
+	if err := tbl.RegisterID(999, "late"); err != nil {
+		t.Fatalf("RegisterID: %v", err)
+	}
+	count, err = ring.DrainToBridge(b)
+	if err != nil || count != 2 {
+		t.Fatalf("retry DrainToBridge = %d, err=%v, want 2, nil", count, err)
+	}
+	if got, _ := b.GetSharedSignalJSON("known"); got != "7" {
+		t.Fatalf("known = %s, want 7", got)
+	}
+	if got, _ := b.GetSharedSignalJSON("late"); got != "8" {
+		t.Fatalf("late = %s, want 8", got)
+	}
+}
+
+// TestPushVec32RejectsBeyondReaderCeiling verifies that a custom-stride
+// ring rejects vectors the fixed reader destination would truncate, without
+// advancing the head, while the maximum supported vector round-trips.
+func TestPushVec32RejectsBeyondReaderCeiling(t *testing.T) {
+	rawRing, err := rootengine.NewRing(4, 21)
+	if err != nil {
+		t.Fatalf("NewRing: %v", err)
+	}
+	tbl := NewSignalTable()
+	id := tbl.Register("vec")
+	ring, err := OpenSignalRing(rawRing.Bytes(), tbl)
+	if err != nil {
+		t.Fatalf("OpenSignalRing: %v", err)
+	}
+	big := make([]float32, GSXRMaxVecFloats+1)
+	for i := range big {
+		big[i] = float32(i)
+	}
+	if ring.PushVec32(id, big, GSXRTargetAll) {
+		t.Fatal("PushVec32 accepted vector beyond shared ceiling")
+	}
+	var rec SignalRingRecord
+	if ring.Pop(&rec) {
+		t.Fatal("rejected PushVec32 advanced the ring")
+	}
+	max := make([]float32, GSXRMaxVecFloats)
+	for i := range max {
+		max[i] = float32(i) + 0.5
+	}
+	if !ring.PushVec32(id, max, GSXRTargetAll) {
+		t.Fatal("PushVec32 rejected maximum supported vector")
+	}
+	if !ring.Pop(&rec) {
+		t.Fatal("Pop failed")
+	}
+	if int(rec.Count) != GSXRMaxVecFloats || rec.Floats[GSXRMaxVecFloats-1] != max[GSXRMaxVecFloats-1] {
+		t.Fatalf("round-trip mismatch: count=%d last=%v", rec.Count, rec.Floats[GSXRMaxVecFloats-1])
 	}
 }

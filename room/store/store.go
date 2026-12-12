@@ -185,6 +185,16 @@ type genFiles struct {
 	snaps, wals []uint64
 }
 
+// isSnapTmpName reports whether name is a compaction temp file
+// (snapName(gen) + ".tmp"), the only ".tmp" files the store itself creates.
+func isSnapTmpName(name string) bool {
+	if !strings.HasPrefix(name, "snap-") || !strings.HasSuffix(name, ".snap.tmp") {
+		return false
+	}
+	_, err := strconv.ParseUint(name[5:len(name)-9], 10, 64)
+	return err == nil
+}
+
 func listGens(dir string) (genFiles, error) {
 	var g genFiles
 	ents, err := os.ReadDir(dir)
@@ -194,7 +204,7 @@ func listGens(dir string) (genFiles, error) {
 	for _, e := range ents {
 		name := e.Name()
 		switch {
-		case strings.HasSuffix(name, ".tmp"):
+		case isSnapTmpName(name):
 			_ = os.Remove(filepath.Join(dir, name)) // interrupted compaction
 		case strings.HasPrefix(name, "snap-") && strings.HasSuffix(name, ".snap"):
 			if n, err := strconv.ParseUint(name[5:len(name)-5], 10, 64); err == nil {
@@ -504,7 +514,40 @@ func (s *Store) commitLocked(ops []op) (uint64, error) {
 	}
 	var delta int64
 	frame := 0
-	seen := map[string]bool{}
+	// Price the batch in order against the state it would produce, using
+	// the same replacement, deletion and log-retention rules as
+	// state.apply, so repeated writes and log eviction are charged once.
+	type kvCharge struct {
+		charge  int64
+		present bool
+	}
+	virtKV := make(map[string]kvCharge)
+	kvOf := func(key string) kvCharge {
+		if c, ok := virtKV[key]; ok {
+			return c
+		}
+		c := kvCharge{}
+		if old, ok := s.st.kv[key]; ok {
+			c = kvCharge{charge: int64(len(key) + len(old)), present: true}
+		}
+		virtKV[key] = c
+		return c
+	}
+	virtLogs := make(map[string][]int64)
+	logOf := func(key string) []int64 {
+		if charges, ok := virtLogs[key]; ok {
+			return charges
+		}
+		var charges []int64
+		if l := s.st.logs[key]; l != nil {
+			charges = make([]int64, len(l.entries))
+			for i, e := range l.entries {
+				charges[i] = int64(len(e)) + entryOverhead
+			}
+		}
+		virtLogs[key] = charges
+		return charges
+	}
 	for _, o := range ops {
 		if o.key == "" {
 			return 0, ErrBadKey
@@ -519,24 +562,30 @@ func (s *Store) commitLocked(ops []op) (uint64, error) {
 		}
 		switch o.kind {
 		case opPut:
-			delta += int64(len(o.key) + len(o.val))
-			if old, ok := s.st.kv[o.key]; ok && !seen["k"+o.key] {
-				delta -= int64(len(o.key) + len(old))
-			}
-			seen["k"+o.key] = true
+			old := kvOf(o.key)
+			charge := int64(len(o.key) + len(o.val))
+			delta += charge - old.charge
+			virtKV[o.key] = kvCharge{charge: charge, present: true}
 		case opDropLog:
-			if l := s.st.logs[o.key]; l != nil {
-				for _, e := range l.entries {
-					delta -= int64(len(e)) + entryOverhead
-				}
+			for _, c := range logOf(o.key) {
+				delta -= c
 			}
+			virtLogs[o.key] = nil
 		case opDel:
-			if old, ok := s.st.kv[o.key]; ok && !seen["k"+o.key] {
-				delta -= int64(len(o.key) + len(old))
+			old := kvOf(o.key)
+			if old.present {
+				delta -= old.charge
 			}
-			seen["k"+o.key] = true
+			virtKV[o.key] = kvCharge{}
 		case opAppend:
-			delta += int64(len(o.val)) + entryOverhead
+			charge := int64(len(o.val)) + entryOverhead
+			delta += charge
+			charges := append(logOf(o.key), charge)
+			for s.st.maxLog > 0 && len(charges) > s.st.maxLog {
+				delta -= charges[0]
+				charges = charges[1:]
+			}
+			virtLogs[o.key] = charges
 		default:
 			return 0, errOps
 		}

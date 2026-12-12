@@ -785,3 +785,64 @@ func BenchmarkStep(b *testing.B) {
 		_, _ = enc.Encode(in)
 	}
 }
+
+func TestFrameEncodeRejectsOverlongUint16Lengths(t *testing.T) {
+	mkNameProg := func(nameLen int) (*Program, int) {
+		name := strings.Repeat("a", nameLen)
+		p := mustProgram(t, Graph{
+			Clips:  []Clip{{Name: name, Duration: 1, Loop: true}},
+			Layers: []Layer{{Name: "base", Machine: StateMachine{States: []State{{Name: "s", Clip: name}}}}},
+		})
+		return p, p.ClipID(name)
+	}
+	// 65,535-byte clip name: encodable and decodable.
+	prog, clip := mkNameProg(math.MaxUint16)
+	in := prog.New("hero")
+	if !in.SetLayerSamples(0, Sample{Clip: clip, Time: 0, Weight: 1, Loop: true}) {
+		t.Fatal("valid sample rejected")
+	}
+	data, err := EncodeFrame(in)
+	if err != nil {
+		t.Fatalf("Encode with %d-byte name: %v", math.MaxUint16, err)
+	}
+	f := decodeFrame(t, data)
+	if got := f.Models[0].Layers[0].Samples[0].Clip; len(got) != math.MaxUint16 {
+		t.Fatalf("decoded clip name length = %d, want %d", len(got), math.MaxUint16)
+	}
+	// 65,536-byte clip name: rejected before a truncated length is written.
+	prog, clip = mkNameProg(math.MaxUint16 + 1)
+	in = prog.New("hero")
+	if !in.SetLayerSamples(0, Sample{Clip: clip, Time: 0, Weight: 1, Loop: true}) {
+		t.Fatal("valid sample rejected")
+	}
+	if _, err := EncodeFrame(in); err == nil {
+		t.Fatal("Encode with 65536-byte name succeeded, want error")
+	}
+
+	mkMorphProg := func(targets int) *Program {
+		return mustProgram(t, Graph{
+			Clips: []Clip{{
+				Name:     "move",
+				Duration: 1,
+				Loop:     true,
+				Morphs: []MorphTrack{{
+					Node:        "Head",
+					TargetCount: targets,
+					Times:       []float64{0, 1},
+					Values:      make([]float64, 2*targets),
+				}},
+			}},
+			Layers: []Layer{{Name: "base", Machine: StateMachine{States: []State{{Name: "s", Clip: "move"}}}}},
+		})
+	}
+	in = mkMorphProg(math.MaxUint16).New("hero")
+	in.Step(frameDT)
+	if _, err := EncodeFrame(in); err != nil {
+		t.Fatalf("Encode with %d morph weights: %v", math.MaxUint16, err)
+	}
+	in = mkMorphProg(math.MaxUint16 + 1).New("hero")
+	in.Step(frameDT)
+	if _, err := EncodeFrame(in); err == nil {
+		t.Fatal("Encode with 65536 morph weights succeeded, want error")
+	}
+}

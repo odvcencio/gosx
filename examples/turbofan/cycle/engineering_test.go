@@ -65,6 +65,7 @@ func TestEngineeringGenericAndInvalidPoint(t *testing.T) {
 		t.Fatal("generic sonic threshold missing")
 	}
 	near(t, "perfect-gas entropy", d.Numbers["station/9/entropy.J_kgK"], d.Numbers["station/5/entropy.J_kgK"], 1e-8)
+	near(t, "generic whole engine enthalpy ledger", d.Numbers["power/exhaust-total-enthalpy.W"]+d.Numbers["power/shaft-loss.W"]-d.Numbers["power/inlet-total-enthalpy.W"]-d.Numbers["fuel/heat-to-gas.W"], r.EnergyResidualW, 1e-3)
 	if _, ok := d.Numbers["power/lp-torque.Nm"]; ok {
 		t.Fatal("generic model invented shaft RPM/torque")
 	}
