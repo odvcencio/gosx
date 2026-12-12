@@ -19,6 +19,10 @@ func TestLodestarMeridianStaysWithinDeclaredBudgets(t *testing.T) {
 	if len(props.Graph.Nodes) != orreryNodeBudget {
 		t.Fatalf("node count = %d, want %d", len(props.Graph.Nodes), orreryNodeBudget)
 	}
+	key, ok := props.Graph.Nodes[0].(scene.DirectionalLight)
+	if !ok || !key.CastShadow || key.ShadowSize != 1024 {
+		t.Error("the Orrery key must cast shadows with a 1024px map")
+	}
 	if props.MaxFPS != 60 || props.MaxDevicePixelRatio != 1.5 || props.MaxPixels != orreryMaxPixels {
 		t.Errorf("render budget = fps %.0f, dpr %.1f, pixels %d", props.MaxFPS, props.MaxDevicePixelRatio, props.MaxPixels)
 	}

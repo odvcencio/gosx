@@ -602,3 +602,36 @@ test("WebGL2 live turbo wires uboFrame/uboLights, per-(geometry,program) VAO poo
   for (const ub of uboBufs) assert.equal(gl.buffers.has(ub), false, "turbo UBO buffers must be deleted on dispose");
   assert.equal(gl.vaos.size, 0);
 });
+
+test("a retained shadow caster must upload its shading streams before the first color VAO", () => {
+  const ctx = createTurboContext();
+  const gl = createMockWebGL2();
+  const state = ctx.sceneWebGLGetTurboState(gl);
+  const depth = { id: 41 }, color = { id: 42 };
+  for (const indexed of [false, true]) {
+    const vertices = {
+      positions: new Float32Array(9), normals: new Float32Array(9),
+      uvs: new Float32Array(6), tangents: new Float32Array(12),
+      ...(indexed ? { indices: new Uint32Array([0, 1, 2]) } : {}),
+    };
+    const obj = { vertices };
+    const record = (byteLength: number) => ({ buffer: gl.createBuffer(), byteLength });
+    const attributes = { positions: record(36), ...(indexed ? { indices: record(12) } : {}) };
+    const cache = new WeakMap([[vertices, { attributes }]]);
+    const lit = { position: 0, normal: 1, uv: 2, tangent: 3 };
+    assert.equal(ctx.sceneWebGLBindDirectVAO(gl, depth, obj, { position: 0 }, cache), true);
+    ctx.sceneWebGLResetVAO(gl);
+    const misses = state.vaoCache.stats.misses;
+    for (const key of ["normals", "uvs", "tangents"] as const) {
+      assert.equal(ctx.sceneWebGLBindDirectVAO(gl, color, obj, lit, cache), false, key);
+      assert.equal(state.vaoCache.stats.misses, misses, "partial VAO must never enter the cache");
+      Object.assign(attributes, { [key]: record(vertices[key].byteLength) });
+    }
+    assert.equal(ctx.sceneWebGLBindDirectVAO(gl, color, obj, lit, cache), true);
+    ctx.sceneWebGLResetVAO(gl);
+    const hits = state.vaoCache.stats.hits;
+    assert.equal(ctx.sceneWebGLBindDirectVAO(gl, color, obj, lit, cache), true);
+    assert.equal(state.vaoCache.stats.hits, hits + 1);
+    ctx.sceneWebGLResetVAO(gl);
+  }
+});
