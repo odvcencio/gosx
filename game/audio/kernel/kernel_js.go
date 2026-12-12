@@ -50,6 +50,11 @@ type Config struct {
 	InlineProcessor bool
 	// LatencyMS is the output latency the processor adds to its gap budget.
 	LatencyMS float64
+	// InputChannels is the channel count of the kernel node's single input:
+	// 0 (the default) keeps no input, so attached sources change nothing,
+	// and 1 or 2 creates one explicit discrete input, independent of the
+	// output count. Connect an opened input with Node.ConnectInput.
+	InputChannels int
 	// ReadyTimeout bounds initialization. Default 10 seconds.
 	ReadyTimeout time.Duration
 }
@@ -97,6 +102,9 @@ func Start(cfg Config) (*Node, error) {
 	if err := cfg.Backend.Validate(); err != nil {
 		return nil, err
 	}
+	if cfg.InputChannels < 0 || cfg.InputChannels > 2 {
+		return nil, errors.New("audio/kernel: Config.InputChannels must be 0, 1 or 2")
+	}
 	if cfg.Bus == "" {
 		cfg.Bus = audio.MusicBus
 	}
@@ -118,7 +126,7 @@ func Start(cfg Config) (*Node, error) {
 	n := &Node{host: host, b: cfg.Backend, latency: cfg.LatencyMS, ready: make(chan struct{}), failed: make(chan struct{})}
 	node, err := host.NewWASMWorklet(audiohost.WASMWorkletOptions{
 		Module: module, Image: cfg.Image, Backend: cfg.Backend, Info: cfg.Info,
-		ID: "kernel", LatencyMS: cfg.LatencyMS,
+		ID: "kernel", LatencyMS: cfg.LatencyMS, InputChannels: cfg.InputChannels,
 	})
 	if err != nil {
 		return nil, err
@@ -264,6 +272,20 @@ func (n *Node) onMessage(data js.Value) {
 			timing(ev)
 		}
 	}
+}
+
+// ConnectInput wires an opened browser input directly into the kernel
+// node's single input. It is checked: the input must be open, must belong
+// to the same audio context as the kernel, and the channel count it
+// delivered must match Config.InputChannels exactly. A kernel started with
+// InputChannels 0 has no input and refuses every connection, leaving its
+// output untouched. Closing the kernel or the input disconnects the source
+// exactly once.
+func (n *Node) ConnectInput(input *audiohost.InputJS) error {
+	if n == nil || n.node == nil {
+		return errors.New("audio/kernel: node is not started")
+	}
+	return input.ConnectWorklet(n.node)
 }
 
 // OnMessages sets the handler for engine message records. fn runs inside a

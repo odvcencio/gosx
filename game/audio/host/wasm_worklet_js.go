@@ -14,13 +14,20 @@ import (
 // WASMWorkletOptions supplies a compiled reactor and an optional opaque image.
 // Validate the image with the backend before calling NewWASMWorklet. Module is
 // shared across nodes; each node owns a separate reactor instance and buffers.
+//
+// InputChannels is the channel count of the node's single input. Zero keeps
+// the historical layout: no inputs, and the output channel count as the node
+// channel count. A positive value (1 or 2) creates exactly one explicit,
+// discrete input with that many channels, independent of the output count:
+// a mono input can feed a stereo node without changing its output layout.
 type WASMWorkletOptions struct {
-	Module    js.Value
-	Image     []byte
-	Backend   worklet.Backend
-	Info      worklet.ImageInfo
-	ID        string
-	LatencyMS float64
+	Module        js.Value
+	Image         []byte
+	Backend       worklet.Backend
+	Info          worklet.ImageInfo
+	ID            string
+	LatencyMS     float64
+	InputChannels int
 }
 
 // CompileWASM compiles a reactor once for reuse by multiple worklet nodes.
@@ -55,12 +62,22 @@ func (h *HostJS) NewWASMWorklet(o WASMWorkletOptions) (node *WorkletNodeJS, err 
 	if !nonnegative(o.LatencyMS) || o.Module.Type() != js.TypeObject || !o.Module.InstanceOf(js.Global().Get("WebAssembly").Get("Module")) {
 		return nil, errors.New("audio: invalid WASM worklet options")
 	}
+	if o.InputChannels < 0 || o.InputChannels > 2 {
+		return nil, errors.New("audio: WASM worklet input channels must be 0, 1 or 2")
+	}
 	var image any
 	if len(o.Image) != 0 {
 		image = jsutil.NewUint8ArrayFromBytes(o.Image).Get("buffer")
 	}
+	numberOfInputs := 0
+	channelCount := o.Backend.Channels
+	if o.InputChannels > 0 {
+		numberOfInputs = 1
+		channelCount = o.InputChannels
+	}
 	node, err = h.NewWorklet(worklet.ProcessorName, WorkletOptions{
-		NumberOfOutputs: 1, ChannelCount: o.Backend.Channels,
+		NumberOfInputs:  numberOfInputs,
+		NumberOfOutputs: 1, ChannelCount: channelCount,
 		ChannelCountMode: "explicit", ChannelInterpretation: "discrete",
 		OutputChannelCount: []int{o.Backend.Channels},
 		ProcessorOptions: map[string]any{
@@ -70,6 +87,7 @@ func (h *HostJS) NewWASMWorklet(o WASMWorkletOptions) (node *WorkletNodeJS, err 
 	})
 	if err == nil {
 		node.wasmProcessor = true
+		node.inputChannels = o.InputChannels
 	}
 	return node, err
 }

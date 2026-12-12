@@ -37,6 +37,9 @@ type WorkletNodeJS struct {
 	processorError        js.Func
 	hasMessage, hasError  bool
 	wasmProcessor         bool
+	numberOfInputs        int
+	inputChannels         int
+	connectedInputs       map[*InputJS]struct{}
 }
 
 func (h *HostJS) NewWorklet(name string, options WorkletOptions) (node *WorkletNodeJS, err error) {
@@ -80,7 +83,10 @@ func (h *HostJS) NewWorklet(name string, options WorkletOptions) (node *WorkletN
 		settings["parameterData"] = parameters
 	}
 	value := constructor.New(h.ctx, name, settings)
-	node = &WorkletNodeJS{host: h, value: value, port: value.Get("port")}
+	node = &WorkletNodeJS{host: h, value: value, port: value.Get("port"), numberOfInputs: options.NumberOfInputs}
+	if options.NumberOfInputs == 1 {
+		node.inputChannels = options.ChannelCount
+	}
 	h.worklets[node] = struct{}{}
 	return node, nil
 }
@@ -181,6 +187,14 @@ func (n *WorkletNodeJS) Close() (err error) {
 	n.OnMessage(nil)
 	n.OnError(nil)
 	delete(n.host.worklets, n)
+	// Disconnect any checked input wired into this node, exactly once. The
+	// input's own Close then finds no connection left to release.
+	for input := range n.connectedInputs {
+		func() {
+			defer func() { _ = recover() }()
+			input.disconnectFromWorklet(n)
+		}()
+	}
 	// Release callbacks even if a device has already disconnected the node.
 	var disconnectErr error
 	func() {

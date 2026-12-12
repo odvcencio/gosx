@@ -27,6 +27,7 @@ type InputJS struct {
 	requestedDeviceID string
 	state             InputState
 	connected         bool
+	worklet           *WorkletNodeJS
 	closed            bool
 	stopped           bool
 }
@@ -599,6 +600,13 @@ func (inp *InputJS) OnState(fn func(InputState)) {
 // choice: connect it only to a silent capture path unless monitoring the
 // performer is intended.
 func (inp *InputJS) Connect(dst Node) {
+	if worklet, ok := dst.(*WorkletNodeJS); ok {
+		// A worklet destination always goes through the checked path, so the
+		// generic Node wiring cannot silently attach this source to a
+		// zero-input, mismatched or cross-context processor.
+		_ = inp.ConnectWorklet(worklet)
+		return
+	}
 	if inp.closed || inp.host.closed || dst == nil {
 		return
 	}
@@ -616,6 +624,10 @@ func (inp *InputJS) Disconnect() {
 		return
 	}
 	inp.connected = false
+	if inp.worklet != nil {
+		delete(inp.worklet.connectedInputs, inp)
+		inp.worklet = nil
+	}
 	inp.source.Call("disconnect")
 }
 
@@ -638,6 +650,10 @@ func (inp *InputJS) close() error {
 		handler(InputStateClosed)
 	}
 	inp.clearTrackEnded()
+	if inp.worklet != nil {
+		delete(inp.worklet.connectedInputs, inp)
+		inp.worklet = nil
+	}
 	if inp.connected {
 		inp.connected = false
 		inp.source.Call("disconnect")
