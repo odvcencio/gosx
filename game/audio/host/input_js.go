@@ -30,6 +30,37 @@ type InputJS struct {
 	worklet           *WorkletNodeJS
 	closed            bool
 	stopped           bool
+
+	// Capture port state; see capture_js.go.
+	onChunk            func(Chunk)
+	capMu              sync.Mutex
+	capPort            js.Value
+	capMessage         js.Func
+	capMessageError    js.Func
+	capHasMessage      bool
+	capHasMessageError bool
+	capAttached        bool
+	capAttachID        uint64
+	capMsgSeq          uint64
+	capNode            *WorkletNodeJS
+	capStandalone      *WorkletNodeJS
+	capStandaloneURL   string
+	capSession         *CaptureSession
+	capActive          bool
+	capDraining        bool
+	capBeginCh         chan error
+	capStopDone        chan struct{}
+	capStopEnd         End
+	capStopErr         error
+	capLastEnd         *End
+	capLastEndErr      error
+	capEndReason       CaptureEndReason
+	capLastSeq         uint64
+	capRing            [][]byte
+	capRingNext        int
+	capHeader          [CaptureHeaderSize]byte
+	capBroken          error
+	capCallbackErr     error
 }
 
 func inputSecureContext() bool {
@@ -650,6 +681,7 @@ func (inp *InputJS) close() error {
 		handler(InputStateClosed)
 	}
 	inp.clearTrackEnded()
+	inp.releaseCapture()
 	if inp.worklet != nil {
 		delete(inp.worklet.connectedInputs, inp)
 		inp.worklet = nil
