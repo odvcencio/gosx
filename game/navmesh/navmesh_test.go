@@ -477,7 +477,7 @@ func TestFindPathStartSnapSkipsDisconnectedScrap(t *testing.T) {
 		},
 	}
 	m.RecomputeBoundsAndAdjacency()
-	start := navmesh.Vec3{X: 2.5, Y: 0, Z: 4.3} // 0.2 m past the main floor, 0.2 m from the scrap's edge
+	start := navmesh.Vec3{X: 2.5, Y: 0, Z: 4.3} // 0.3 m past the main floor, 0.2 m from the scrap's edge
 	goal := navmesh.Vec3{X: 9, Y: 0, Z: 2}
 	// The nearest polygon to start is the main floor (distance 0.3) or the scrap (0.2).
 	idx, _, _ := m.FindNearestPoly(start, navmesh.Vec3{X: 4, Y: 6, Z: 4}, navmesh.DefaultFilter())
@@ -492,7 +492,11 @@ func TestFindPathStartSnapSkipsDisconnectedScrap(t *testing.T) {
 	if math.Abs(last.X-goal.X) > 1e-6 || math.Abs(last.Z-goal.Z) > 1e-6 {
 		t.Fatalf("path ends at %+v, want %+v", last, goal)
 	}
-	// A goal that no polygon near the start reaches stays partial.
+	// A reachable polygon across a gap cannot replace a valid start.
+	if r, ok := m.FindPath(navmesh.Vec3{X: 2.5, Z: 5}, goal, navmesh.DefaultFilter()); !ok || !r.Partial || r.Polys[0] != 2 {
+		t.Fatalf("disconnected start moved off island: %+v", r)
+	}
+	// The same island remains reachable.
 	m2 := *m
 	res2, found2 := m2.FindPath(navmesh.Vec3{X: 2.5, Y: 0, Z: 5}, navmesh.Vec3{X: 2.5, Y: 0, Z: 5.4}, navmesh.DefaultFilter())
 	if !found2 || res2.Partial {

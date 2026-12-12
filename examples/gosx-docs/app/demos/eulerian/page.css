@@ -1,0 +1,323 @@
+.eulerian {
+  --smoke-bg: #100d1b;
+  --smoke-ink: #fff1e9;
+  --smoke-muted: #c5b5c5;
+  --smoke-accent: #ffbe85;
+  display: grid;
+  grid-template-columns: minmax(16rem, 1fr) minmax(0, 29rem);
+  gap: clamp(2rem, 6vw, 7rem);
+  align-items: start;
+  max-inline-size: 76rem;
+  margin-inline: auto;
+  padding: clamp(1.5rem, 5vw, 4.5rem);
+  color: var(--smoke-ink);
+}
+
+.eulerian-copy {
+  align-self: center;
+  padding-block: .5rem;
+}
+
+.eulerian-copy h1 {
+  margin: 0;
+  max-inline-size: 9ch;
+  font-size: clamp(2.7rem, 7vw, 6rem);
+  font-weight: 650;
+  line-height: .97;
+  letter-spacing: -.055em;
+  text-wrap: balance;
+}
+
+.eulerian-copy p {
+  max-inline-size: 29ch;
+  margin: 1.25rem 0 0;
+  color: var(--smoke-muted);
+  font-size: clamp(1rem, 2vw, 1.2rem);
+  line-height: 1.55;
+}
+
+.eulerian-copy a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+  color: var(--smoke-accent);
+  text-underline-offset: .24em;
+}
+
+.eulerian-specs {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: .75rem 1.5rem;
+  margin: 2.25rem 0 1rem;
+  padding-block: 1rem;
+  border-block: 1px solid #ffffff1c;
+  font-size: .91rem;
+}
+
+.eulerian-specs dt {
+  margin-block-end: .22rem;
+  color: var(--smoke-muted);
+}
+
+.eulerian-specs dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.eulerian-controls {
+  max-inline-size: 26rem;
+  margin-block: 1.75rem .75rem;
+}
+
+.eulerian-controls h2 {
+  margin: 0 0 .65rem;
+  font-size: 1.15rem;
+  font-weight: 650;
+}
+
+.eulerian-controls button {
+  min-block-size: 2.75rem;
+  padding: .5rem .85rem;
+  border: 1px solid #f8cdc14a;
+  border-radius: .35rem;
+  background: #181118;
+  color: var(--smoke-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.eulerian-controls [data-smoke-start] {
+  border-color: var(--smoke-accent);
+  color: var(--smoke-accent);
+}
+
+.eulerian-controls button:hover:not(:disabled) {
+  background: #32212b;
+}
+
+.eulerian-controls button:focus-visible,
+.eulerian-controls input:focus-visible {
+  outline: 2px solid var(--smoke-accent);
+  outline-offset: 3px;
+}
+
+.eulerian-controls button:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+.eulerian-controls .eulerian-control-status {
+  margin: .5rem 0;
+  font-size: .85rem;
+}
+
+.eulerian-slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  margin-block-start: .5rem;
+}
+
+.eulerian-slider output {
+  color: var(--smoke-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.eulerian-slider input {
+  grid-column: 1 / -1;
+  inline-size: 100%;
+  min-block-size: 2.75rem;
+  margin: 0;
+  accent-color: var(--smoke-accent);
+  cursor: pointer;
+}
+
+.eulerian-control-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-block: .6rem;
+}
+
+.eulerian:has([data-smoke-settings]:not([hidden])) .eulerian-study {
+  position: sticky;
+  inset-block-start: 5rem;
+  align-self: start;
+  z-index: 1;
+  background: #0a0a0a;
+}
+
+@media (min-width: 48.01rem) {
+  .eulerian:has([data-smoke-settings]:not([hidden])) h1 {
+    max-inline-size: 11ch;
+    font-size: clamp(2.7rem, 5vw, 4rem);
+  }
+}
+
+.eulerian-study {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.eulerian-stage {
+  position: relative;
+  aspect-ratio: 96 / 136;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--smoke-bg);
+  border: 1px solid #f8cdc12b;
+  border-radius: .75rem;
+}
+
+#eulerian-plume {
+  position: absolute !important;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+#eulerian-plume canvas {
+  height: 100% !important;
+}
+
+.eulerian-preview {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  gap: .625rem;
+  background: var(--smoke-bg);
+  color: var(--smoke-ink);
+  text-align: center;
+}
+
+.eulerian-preview img {
+  inline-size: 100%;
+  block-size: auto;
+}
+
+.eulerian-preview p {
+  margin: 0 .75rem;
+  color: var(--smoke-muted);
+}
+
+.eulerian-preview a {
+  justify-self: center;
+  padding: .75rem;
+  color: var(--smoke-accent);
+  text-underline-offset: .25em;
+}
+
+.eulerian:has([data-gosx-scene3d-renderer="unsupported"], [data-gosx-engine-unsupported]) :is(.eulerian-controls, .eulerian-connection, .eulerian-study figcaption) {
+  display: none;
+}
+
+.eulerian-connection {
+  position: absolute;
+  inset-inline: 1rem;
+  inset-block-end: 1rem;
+  margin: 0;
+  color: var(--smoke-muted);
+  text-align: center;
+  font-size: .85rem;
+  pointer-events: none;
+}
+
+.eulerian-study figcaption,
+.eulerian-legend {
+  display: flex;
+  align-items: center;
+  color: var(--smoke-muted);
+  font-size: .85rem;
+}
+
+.eulerian-study figcaption {
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .7rem .1rem 0;
+}
+
+.eulerian-legend {
+  gap: .45rem;
+}
+
+.eulerian-legend i {
+  inline-size: clamp(3rem, 9vw, 5.25rem);
+  block-size: .47rem;
+  border-radius: 1rem;
+  background: linear-gradient(90deg, #39318a, #bd3c96, #f77956, #fff2bf);
+}
+
+@media (max-width: 48rem) {
+  .eulerian {
+    grid-template-columns: 1fr;
+    gap: 1.15rem;
+    padding: 1.35rem clamp(1rem, 4vw, 2.5rem) 2.5rem;
+  }
+
+  .eulerian-copy {
+    display: contents;
+  }
+
+  .eulerian-copy header {
+    order: -2;
+  }
+
+  .eulerian-copy h1 {
+    max-inline-size: 13ch;
+  }
+
+  .eulerian-copy p {
+    margin-block-start: .75rem;
+  }
+
+  .eulerian-study {
+    order: -1;
+    inline-size: min(100%, 29rem);
+    margin-inline: auto;
+  }
+
+  .eulerian-specs {
+    margin: .25rem 0 0;
+  }
+
+  .eulerian-controls {
+    inline-size: 100%;
+    margin: .25rem auto 0;
+  }
+
+  .eulerian:has([data-smoke-settings]:not([hidden])) .eulerian-study {
+    inline-size: min(100%, clamp(11rem, calc((100svh - 22rem) * .706), 25rem));
+    inset-block-start: 4rem;
+  }
+}
+
+.eulerian:has([data-smoke-settings]:not([hidden])) #eulerian-plume {
+  touch-action: none;
+}
+
+.eulerian:has([data-smoke-settings]:not([hidden])) #eulerian-plume canvas {
+  cursor: crosshair;
+}
+
+.eulerian-controls [data-smoke-puff] {
+  color: var(--smoke-bg);
+  background: var(--smoke-accent);
+}
+
+.eulerian-controls [data-smoke-puff]:hover:not(:disabled) {
+  background: var(--smoke-ink);
+}
+
+@media (min-width: 48.01rem) {
+  .eulerian:has([data-smoke-settings]:not([hidden])) {
+    padding-block: 1.5rem;
+  }
+  .eulerian:has([data-smoke-settings]:not([hidden])) .eulerian-specs {
+    margin-block: .85rem;
+    padding-block: .65rem;
+  }
+  .eulerian:has([data-smoke-settings]:not([hidden])) .eulerian-controls {
+    margin-block: 1rem .25rem;
+  }
+}

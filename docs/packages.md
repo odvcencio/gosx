@@ -215,6 +215,7 @@ Four nested modules keep optional dependencies out of the core module: `editor`,
 | `room/store` | experimental | yes | A small durable key-value and append-log store built on the Go standard library. |
 | `room/wire` | experimental | yes | The binary protocol between a room server (package room) and its clients (package game/netsync). |
 | `sim` | experimental | yes | Provides server-authoritative game simulation over gosx hubs. |
+| `sim/fluid` | experimental | yes | Implements an incompressible Eulerian grid for fixed-step simulations. |
 | `sim/simcore` | experimental | yes | Holds the parts of package sim that need no hub: the Simulation contract, the per-player Input a tick receives, and deterministic input ordering. |
 
 ## Browser side

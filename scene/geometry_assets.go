@@ -149,8 +149,11 @@ func (a *GeometryAssets) internLarge(v *MeshVertices) string {
 	}
 	name := GeometryHash(v)
 	a.mu.Lock()
-	if _, ok := a.geometry[name]; ok {
+	if entry, ok := a.geometry[name]; ok {
 		a.mu.Unlock()
+		if len(entry.data) < GeometryAssetMinBytes {
+			return ""
+		}
 		return a.prefix + name
 	}
 	a.mu.Unlock()

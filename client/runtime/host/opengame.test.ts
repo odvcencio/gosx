@@ -20,16 +20,7 @@ class FakeBridge {
     this.handler = handler;
     if (handler) { handler("event", 0, "pause", "false"); handler("event", 0, "mute", "false"); }
   }
-  // answerInside makes request deliver its answer before it returns.
-  answerInside: unknown = undefined;
-  // noID makes request return nothing, as a bridge from before request ids would.
-  noID = false;
-  request(op: string, args: string) {
-    const id = this.nextID++;
-    this.requests.push({ op, args, id });
-    if (this.answerInside !== undefined && op !== "init") this.result(id, this.answerInside);
-    return this.noID && op !== "init" ? (undefined as unknown as number) : id;
-  }
+  request(op: string, args: string) { const id = this.nextID++; this.requests.push({ op, args, id }); return id; }
   ready() { this.readies++; }
   event(name: string, value: unknown) { this.handler?.("event", 0, name, JSON.stringify(value)); }
   result(id: number, value: unknown) { this.handler?.("result", id, "", JSON.stringify(value)); }
@@ -75,18 +66,8 @@ type Api = {
   ready(): void;
   fullscreen(): boolean;
   track(name: string, propsJSON: string): boolean;
-  request(id: number, op: string, argsJSON: string): boolean;
 };
 const tick = () => new Promise(resolve => setImmediate(resolve));
-const CONNECTED = { embedded: true, connected: true, preview: false, sdkVersion: "0.5.1", capabilities: [] };
-// opened boots a game inside a frame and waits until its session has opened.
-async function opened(opts: Boot = {}) {
-  const t = boot({ inFrame: true, ...opts });
-  t.api.open({ onEvent: t.sink });
-  await tick();
-  t.bridge.result(t.bridge.find("init")!.id, { ok: true, value: CONNECTED });
-  return t;
-}
 const kinds = (events: Array<[string, unknown]>, kind: string) => events.filter(e => e[0] === kind).map(e => e[1]);
 
 test("outside a frame every call is a no-op and the SDK is never asked for", async () => {
@@ -280,141 +261,4 @@ test("an SDK load completed after disposal cannot attach the old game", async ()
   await tick();
   assert.equal(t.bridge.handler, null);
   assert.equal(t.bridge.requests.length, 0);
-});
-
-test("a request reaches the bridge and its answer comes back under the caller's id", async () => {
-  const t = await opened();
-  assert.equal(t.api.request(7, "board.submit", '{"key":"rounds","score":14,"meta":{"mode":"coop"}}'), true);
-  assert.equal(t.api.request(8, "achievements.unlock", '{"id":"first_win"}'), true);
-  const submit = t.bridge.find("board.submit")!;
-  const unlock = t.bridge.find("achievements.unlock")!;
-  assert.equal(submit.args, '{"key":"rounds","score":14,"meta":{"mode":"coop"}}');
-  assert.equal(unlock.args, '{"id":"first_win"}');
-  // The answers arrive in the other order, and each finds its own caller.
-  t.bridge.result(unlock.id, { ok: false, error: "unavailable_in_preview" });
-  t.bridge.result(submit.id, { ok: true, value: { score: 14, state: "ok", best: true, preview: false } });
-  assert.deepEqual(kinds(t.events, "result"), [
-    { id: 8, result: { ok: false, error: "unavailable_in_preview" } },
-    { id: 7, result: { ok: true, value: { score: 14, state: "ok", best: true, preview: false } } },
-  ]);
-  // An answer is delivered once.
-  t.bridge.result(submit.id, { ok: true, value: null });
-  assert.equal(kinds(t.events, "result").length, 2);
-});
-
-test("a request is refused outside OpenGame, for an operation the adapter does not carry, or with arguments that are not an object", async () => {
-  const outside = boot();
-  outside.api.open({ onEvent: outside.sink });
-  assert.equal(outside.api.request(1, "board.submit", '{"key":"rounds","score":1}'), false);
-  const unopened = boot({ inFrame: true });
-  assert.equal(unopened.api.request(1, "board.submit", '{"key":"rounds","score":1}'), false, "open was never called");
-
-  const t = await opened();
-  assert.equal(t.api.request(2, "openLink", '{"url":"https://example.com"}'), false);
-  assert.equal(t.api.request(3, "init", "{}"), false);
-  assert.equal(t.api.request(4, "board.submit", "not json"), false);
-  assert.equal(t.api.request(5, "board.submit", "[1]"), false);
-  assert.equal(t.bridge.requests.filter(r => r.op !== "init").length, 0);
-  assert.deepEqual(kinds(t.events, "result"), []);
-});
-
-test("a request made before the session opens is held, then sent when init settles", async () => {
-  const t = boot({ inFrame: true });
-  t.api.open({ onEvent: t.sink });
-  // The SDK has not loaded yet.
-  assert.equal(t.api.request(1, "achievements.unlock", '{"id":"first_win"}'), true);
-  await tick();
-  // Loaded and attached, but init has not answered: the SDK would refuse it now.
-  assert.equal(t.api.request(2, "board.submit", '{"key":"rounds","score":3}'), true);
-  assert.equal(t.bridge.requests.filter(r => r.op !== "init").length, 0);
-  t.bridge.result(t.bridge.find("init")!.id, { ok: true, value: CONNECTED });
-  const sent = t.bridge.requests.filter(r => r.op !== "init");
-  assert.deepEqual(sent.map(r => r.op), ["achievements.unlock", "board.submit"]);
-  t.bridge.result(sent[1].id, { ok: true, value: null });
-  t.bridge.result(sent[0].id, { ok: true, value: null });
-  assert.deepEqual(kinds(t.events, "result"), [
-    { id: 2, result: { ok: true, value: null } },
-    { id: 1, result: { ok: true, value: null } },
-  ]);
-});
-
-test("a held request is answered unavailable when the SDK cannot load", async () => {
-  const t = boot({ inFrame: true, ensure: () => Promise.reject(new Error("offline")) });
-  t.api.open({ onEvent: t.sink });
-  assert.equal(t.api.request(4, "achievements.unlock", '{"id":"first_win"}'), true);
-  await tick();
-  assert.deepEqual(kinds(t.events, "result"), [{ id: 4, result: { ok: false, error: "unavailable" } }]);
-  // Nothing is held once the outcome is known.
-  assert.equal(t.api.request(5, "achievements.unlock", '{"id":"first_win"}'), false);
-});
-
-test("held requests are bounded", async () => {
-  const t = boot({ inFrame: true });
-  t.api.open({ onEvent: t.sink });
-  for (let i = 1; i <= 16; i++) assert.equal(t.api.request(i, "achievements.unlock", '{"id":"first_win"}'), true, "request " + i);
-  assert.equal(t.api.request(17, "achievements.unlock", '{"id":"first_win"}'), false);
-  await tick();
-  t.bridge.result(t.bridge.find("init")!.id, { ok: true, value: CONNECTED });
-  assert.equal(t.bridge.requests.filter(r => r.op !== "init").length, 16);
-});
-
-test("a held request is answered unavailable when its game leaves the page", async () => {
-  const t = boot({ inFrame: true });
-  t.api.open({ onEvent: t.sink });
-  assert.equal(t.api.request(6, "board.submit", '{"key":"rounds","score":3}'), true);
-  t.feature.disposePage();
-  assert.deepEqual(kinds(t.events, "result"), [{ id: 6, result: { ok: false, error: "unavailable" } }]);
-  await tick();
-  assert.equal(t.bridge.requests.length, 0);
-});
-
-test("an answer the bridge gives before request returns still reaches the caller", async () => {
-  const t = await opened();
-  t.bridge.answerInside = { ok: true, value: null };
-  assert.equal(t.api.request(12, "achievements.unlock", '{"id":"first_win"}'), true);
-  assert.deepEqual(kinds(t.events, "result"), [{ id: 12, result: { ok: true, value: null } }]);
-  // The early answer is not kept for a later request that reuses nothing.
-  t.bridge.answerInside = undefined;
-  assert.equal(t.api.request(13, "achievements.unlock", '{"id":"first_win"}'), true);
-  assert.equal(kinds(t.events, "result").length, 1);
-});
-
-test("a request the bridge took without giving an id counts as sent", async () => {
-  const t = await opened();
-  t.bridge.noID = true;
-  assert.equal(t.api.request(14, "achievements.unlock", '{"id":"first_win"}'), true);
-  assert.equal(t.bridge.requests.filter(r => r.op !== "init").length, 1);
-  assert.deepEqual(kinds(t.events, "result"), []);
-});
-
-test("unanswered requests are bounded", async () => {
-  const t = await opened();
-  for (let i = 1; i <= 64; i++) assert.equal(t.api.request(i, "achievements.unlock", '{"id":"first_win"}'), true, "request " + i);
-  assert.equal(t.api.request(65, "achievements.unlock", '{"id":"first_win"}'), false);
-  assert.equal(t.bridge.requests.filter(r => r.op !== "init").length, 64);
-  // An answer makes room.
-  t.bridge.result(t.bridge.requests.filter(r => r.op !== "init")[0].id, { ok: true, value: null });
-  assert.equal(t.api.request(66, "achievements.unlock", '{"id":"first_win"}'), true);
-});
-
-test("an answer the bridge garbles reaches the caller as a failure, and init is not mistaken for a request", async () => {
-  const t = await opened();
-  t.api.request(9, "achievements.unlock", '{"id":"first_win"}');
-  const unlock = t.bridge.find("achievements.unlock")!;
-  t.bridge.handler!("result", unlock.id, "", "{not json");
-  assert.deepEqual(kinds(t.events, "result"), [{ id: 9, result: { ok: false, error: "invalid_response" } }]);
-  t.bridge.result(t.bridge.find("init")!.id, { ok: true, value: CONNECTED });
-  assert.equal(kinds(t.events, "result").length, 1);
-});
-
-test("a game that leaves the page gets no answer meant for it", async () => {
-  const t = await opened();
-  t.api.request(11, "board.submit", '{"key":"rounds","score":3}');
-  const submit = t.bridge.find("board.submit")!;
-  t.feature.disposePage();
-  const next: Array<[string, unknown]> = [];
-  t.api.open({ onEvent: (kind: string, json: string) => next.push([kind, JSON.parse(json)]) });
-  await tick();
-  t.bridge.result(submit.id, { ok: true, value: null });
-  assert.deepEqual(kinds(next, "result"), []);
 });

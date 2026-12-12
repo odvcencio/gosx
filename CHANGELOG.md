@@ -20,16 +20,6 @@
   promise rejection), and `FocusWith(browser.FocusOptions{PreventScroll: true})`.
   `browser.Document` gains `PointerLockElement` and `ExitPointerLock`.
   `actions.RequestPointerLock` now takes the same safe path.
-- OpenGame leaderboards and achievements from Go. `opengame.SubmitScore` and
-  `opengame.UnlockAchievement` (`platform/opengame`) check the SDK's limits,
-  return at once, and deliver the platform's answer to an optional callback as
-  an `opengame.Result`. A `Host` carries them through the new optional
-  `Requester` interface, so an existing `Host` keeps compiling and reports
-  `ErrUnavailable`. The browser chunk gains `request(id, op, argsJSON)` for the
-  bridge operations `board.submit` and `achievements.unlock`; its `version` is
-  now 2. A request made while the session is still opening is held and sent
-  when it opens, and a request with no answer after 30 seconds reports
-  `timeout` to its callback. See `docs/opengame.md`.
 - Animated glTF crowds can cast shadows. Set `scene.InstancedGLBMesh.CastShadow`
   (off by default) and each instance in the batch draws into the shadow passes
   on WebGPU and WebGL, at the cost of one extra instanced skinned draw per batch
@@ -47,8 +37,8 @@
 - `navmesh.FindPath` no longer returns a `Partial` path just because the start
   point snapped to a polygon cut off from the rest of the mesh (a body standing
   a little off the mesh edge, next to the walled-in floor inside a solid box).
-  When the nearest polygon cannot reach the goal, it tries the next nearest
-  polygons around the start (up to eight) and keeps the first that does.
+  For starts just outside the mesh, it tries the nearest
+  polygons within one agent diameter (up to eight).
 
 - `assetpipe/navbake` no longer bakes polygons over obstacles or splits a floor
   into disconnected pieces. When a walkable region had two or more holes, the

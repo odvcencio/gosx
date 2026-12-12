@@ -1,0 +1,41 @@
+fn smokeColor(d: float) -> vec3 {
+    let night = vec3f(0.014, 0.011, 0.035)
+    let indigo = vec3f(0.21, 0.13, 0.56)
+    let orchid = vec3f(0.82, 0.16, 0.65)
+    let ember = vec3f(1.0, 0.25, 0.29)
+    let honey = vec3f(1.0, 0.64, 0.12)
+    let core = vec3f(1.0, 0.99, 0.88)
+    let c0 = mix(night, indigo, smoothstep(0.033, 0.145, d))
+    let c1 = mix(c0, orchid, smoothstep(0.095, 0.27, d))
+    let c2 = mix(c1, ember, smoothstep(0.21, 0.40, d))
+    let c3 = mix(c2, honey, smoothstep(0.34, 0.55, d))
+    return mix(c3, core, smoothstep(0.47, 0.78, d))
+}
+
+material EulerianDye {
+    param densityField : texture2d format rgba8unorm
+    param fieldSize : vec2
+    param obstacle : vec3
+
+    surface(geo) -> color {
+        let p = geo.worldPos.xy + fieldSize * 0.5
+        let sd = length(p - obstacle.xy) - obstacle.z
+        let coords = clamp(p - vec2f(0.5, 0.5), vec2f(0.0, 0.0), fieldSize - vec2f(1.0, 1.0))
+        let cell = floor(coords)
+        let f = coords - cell
+        var smoke = 0.0
+        if (size(densityField).x > 1.0) {
+            let texel = load(densityField, int(cell.x), int(cell.y))
+            smoke = mix(mix(texel.r, texel.g, f.x), mix(texel.b, texel.a, f.x), f.y)
+        }
+        let fluid = smokeColor(smoke)
+        let localPos = (p - obstacle.xy) / obstacle.z
+        let light = clamp(0.5 + 0.36 * localPos.y - 0.32 * localPos.x, 0.0, 1.0)
+        let disk = mix(vec3f(0.055, 0.049, 0.105), vec3f(0.28, 0.29, 0.4), light)
+        let edgeColor = mix(vec3f(0.22, 0.17, 0.26), vec3f(0.84, 0.88, 1.0), light)
+        let bevel = mix(disk, edgeColor, smoothstep(-0.95, -0.31, sd))
+        let rim = mix(bevel, vec3f(1.0, 0.67, 0.35), smoothstep(-0.38, -0.06, sd) * smoke)
+        let c = mix(rim, fluid, smoothstep(-0.06, 0.14, sd))
+        return rgb(c.r, c.g, c.b, 1.0)
+    }
+}

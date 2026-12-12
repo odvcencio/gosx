@@ -3,8 +3,7 @@
 // OpenGame has to do: say when it is playable (Ready), stop when the page
 // pauses it (OnPause), go silent when the page mutes it (OnHostMute), learn
 // who is playing (OnPlayerChange) and ask for fullscreen (RequestFullscreen).
-// It also sends analytics events (Track), submits scores to the game's
-// leaderboards (SubmitScore) and unlocks its achievements (UnlockAchievement).
+// It also sends analytics events (Track).
 //
 // The game writes no JavaScript. The page opts in with
 //
@@ -19,9 +18,8 @@
 //
 // Three rules hold on every platform:
 //
-//   - Nothing waits on the platform. Init, Ready, RequestFullscreen, Track,
-//     SubmitScore and UnlockAchievement return at once. Answers arrive later
-//     through the callbacks, and a refusal is an answer like any other.
+//   - Nothing waits on the platform. Init, Ready, RequestFullscreen and Track
+//     return at once. Answers arrive later through the callbacks.
 //   - Outside OpenGame (a native build, a browser tab outside a frame, a page
 //     that did not opt in) every call is a no-op and the game is never held
 //     paused or muted.

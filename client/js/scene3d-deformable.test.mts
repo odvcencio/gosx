@@ -837,7 +837,7 @@ test("cloth system dispatches all 8 NeDO + Elio cloth/DAT/collider passes, expor
   assert.equal(st.modelArch, "nedo_v1");
   assert.equal(st.latentDim, 32);
   assert.equal(st.colliderCount, 2);
-  assert.equal(st.lastPassesEncoded, 56);
+  assert.equal(st.lastPassesEncoded, 57);
   assert.equal(st.chunkCount, 2);
   assert.equal(st.submittedCommandBuffers, 2);
   assert.equal(st.inlineTimingGuarded, true);
@@ -858,10 +858,10 @@ test("cloth system dispatches all 8 NeDO + Elio cloth/DAT/collider passes, expor
   const gdStats = sys.stats();
   assert.equal(gdStats.solverMode, "gd");
   assert.equal(gdStats.collisionMode, "analytical");
-  assert.equal(gdStats.lastPassesEncoded, 14);
+  assert.equal(gdStats.lastPassesEncoded, 15);
   assert.equal(gdStats.chunkCount, 1);
   const newPasses = mock.state.computePasses.slice(prevPasses);
-  assert.equal(newPasses.length, 14);
+  assert.equal(newPasses.length, 15);
   assert.ok(!newPasses.some((p) => String(p.pipeline?.entryPoint).startsWith("nedo_")));
 
   const mll64 = buildSyntheticNeDOMLL(64, "q8");
@@ -1136,4 +1136,75 @@ test("fused tet+contact, zero-alloc buffers(), live UV tangents, and drawVelocit
   openPass.end();
 
   sys.dispose();
+});
+
+test("swept warm start follows stable collider IDs across reordering and runs once", () => {
+  const { api, mock } = loadDeformableChunk();
+  const { positions, triangles, pinned } = makeClothGrid3x3();
+  const cloth = api.buildClothMeshData(positions, triangles, pinned);
+  const system = api.createDeformableSystem(mock.device, cloth, { substeps: 2, iterations: 0 });
+  const plane = [0, 1, 0, 0, 0, 0, 0, 0, 1000, 0.3, 0, 0];
+  const capsule = (x: number) => [x, 0.2, 0, 2, x, 1.6, 0, 0.2, 1000, 0.3, 0, 0];
+  system.setColliders(new Float32Array([...plane, ...capsule(-1)]), 2, ["floor", "actor"]);
+  system.step(mock.device.createCommandEncoder(), { dt: 1 / 60 });
+  assert.ok(!mock.state.computePasses.some((pass) => pass.pipeline?.entryPoint === "contact_swept_warm_start"));
+
+  system.setColliders(new Float32Array([...capsule(1), ...plane]), 2, ["actor", "floor"]);
+  const upload = mock.state.writeBufferCalls.find((write) => write.buf.label?.endsWith("collider-motion"));
+  if (!upload) throw new Error("expected the collider motion upload");
+  assert.deepEqual([...new Float32Array(upload.bytes.buffer)], [
+    ...new Float32Array([...capsule(-1).slice(0, 11), 1]), ...new Float32Array(12),
+  ]);
+  const start = mock.state.computePasses.length;
+  system.step(mock.device.createCommandEncoder(), { dt: 1 / 60 });
+  system.step(mock.device.createCommandEncoder(), { dt: 1 / 60 });
+  const passes = mock.state.computePasses.slice(start).map((pass) => pass.pipeline?.entryPoint);
+  assert.deepEqual(passes.filter((entry) => entry?.includes("warm_start")), [
+    "contact_swept_warm_start", "contact_warm_start", "contact_warm_start", "contact_warm_start",
+  ]);
+});
+
+
+test("rotated capsule records keep their local radius and transformed axis", () => {
+  const { api } = loadDeformableChunk();
+  const objects = [{
+    id: "arm", kind: "cylinder",
+    modelMatrix: new Float32Array([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 2, 1, 0, 1]),
+    vertices: { positions: new Float32Array([-.2, -1, -.2, .2, 1, .2]) },
+    bounds: { minX: 1, maxX: 3, minY: .8, maxY: 1.2, minZ: -.2, maxZ: .2 },
+  }];
+  const records = new Float32Array(12);
+  assert.equal(api._packDeformableColliders({ meshObjects: objects }, new Set(), records, [], 1, .2, .01, [0, 0, 0]), 1);
+  const capsule = [...new Float32Array([2.8, 1, 0, 2, 1.2, 1, 0, .2])];
+  assert.deepEqual([...records.subarray(0, 8)], capsule);
+  const arm = objects[0]!;
+  const localPoints = [[-.2, -1, -.2], [.2, -1, -.2], [-.2, 1, -.2], [-.2, -1, .2], [.2, 1, .2]];
+  const indices = new Uint32Array([0, 1, 2, 1, 2, 3, 2, 1, 4, 3, 2, 4]);
+  const bakedPositions = [
+    0, 0, 0,
+    ...[...indices].flatMap((index) => {
+      const [x, y, z] = localPoints[index]!;
+      return [2 - y!, 1 + x!, z!];
+    }),
+  ];
+  const baked = {
+    id: arm.id, kind: arm.kind, bounds: arm.bounds,
+    vertexCount: indices.length, vertexOffset: 1, _worldBakedBounds: true,
+    vertices: { positions: new Float32Array(localPoints.flat()), indices },
+  };
+  assert.equal(api._packDeformableColliders({ meshObjects: [baked], worldMeshPositions: bakedPositions }, new Set(), records, [], 1, .2, .01, [0, 0, 0]), 1);
+  assert.deepEqual([...records.subarray(0, 8)], capsule, "recover the authored transform from the baked triangles");
+});
+
+test("enabled cloth contact runs refit, gather and apply before velocity reconstruction", () => {
+  const { api, mock } = loadDeformableChunk();
+  const { positions, triangles, pinned } = makeClothGrid3x3();
+  const mesh = api.buildClothMeshData(positions, triangles, pinned);
+  const system = api.createDeformableSystem(mock.device, mesh, { solverMode: "gd", selfContactRadius: .045 });
+  assert.equal(system.step(mock.device.createCommandEncoder(), { dt: 1 / 60 }), true);
+  const entries = mock.state.computePasses.map((pass) => pass.pipeline?.entryPoint);
+  assert.deepEqual(entries.filter((name) => name?.startsWith("cloth_")), Array.from({ length: 4 }, () => [
+    "cloth_refit", "cloth_gather", "cloth_apply",
+  ]).flat());
+  assert.ok(entries.lastIndexOf("cloth_apply") < entries.indexOf("velocity_normal_update"));
 });

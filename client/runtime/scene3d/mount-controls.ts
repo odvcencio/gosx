@@ -73,7 +73,35 @@
 
   function sceneMotionObjects() {
     const motion = window.__gosx && window.__gosx.motion;
-    return motion && motion._sceneObjects ? motion._sceneObjects(arguments[0], arguments[1]) : arguments[0];
+    let objects = arguments[0];
+    const state = arguments[1], clock = arguments[2];
+    // Direct mounts bypass the VM clip sampler. Resolve translations before
+    // baking bounds so the renderer and physics see the same world pose.
+    if (Number.isFinite(clock) && state?.animations?.length) {
+      for (const clip of state.animations) {
+        const time = clip.duration > 0 ? clock % clip.duration : clock;
+        for (const channel of clip.channels) {
+          const { property, interpolation, times, values, targetID } = channel;
+          if (property !== "translation" || (interpolation !== "LINEAR" && interpolation !== "STEP") ||
+              !times.length || values.length !== 3 * times.length) continue;
+          const index = typeof targetID === "number" ? targetID : objects.findIndex((object = { id: "" }) => object.id === targetID);
+          const base = arguments[0][index];
+          if (!base) continue;
+          let lo = 0, hi = times.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (times[mid] <= time) lo = mid + 1;
+            else hi = mid;
+          }
+          const a = Math.max(0, lo - 1), b = Math.min(lo, times.length - 1);
+          const mix = interpolation === "STEP" || a === b ? 0 : (time - times[a]) / (times[b] - times[a]);
+          const offset = (axis = 0) => values[3 * a + axis] + mix * (values[3 * b + axis] - values[3 * a + axis]);
+          if (objects === arguments[0]) objects = objects.slice();
+          objects[index] = { ...base, x: base.x + offset(0), y: base.y + offset(1), z: base.z + offset(2) };
+        }
+      }
+    }
+    return motion && motion._sceneObjects ? motion._sceneObjects(objects, state) : objects;
   }
 
   function applyMotionBindingsToRuntimeBundle() {
@@ -867,33 +895,46 @@
     syncSceneControlsFromCamera(controls, sourceCamera);
   }
 
-  function sceneOrbitStartDrag(controls, canvas, props, readViewport, readSourceCamera, attachDocumentListeners, event) {
-    if (controls.active || !scenePointerCanStartDrag(controls, event)) {
-      return;
-    }
-    syncSceneControlsFromSource(controls, readSourceCamera);
+  // Pointer and wheel gestures belong to the active canvas. Cancellation
+  // during disposal can finish a drag without a corresponding DOM event.
+  function consumeScenePointer(event = Object.create(null)) {
+    if (typeof event?.preventDefault === "function") event.preventDefault();
+    if (typeof event?.stopPropagation === "function") event.stopPropagation();
+  }
+
+  function startSceneDrag(controls, canvas, props, readViewport, attachDocumentListeners, event, fly) {
     controls.active = true;
     controls.touched = true;
     controls.pointerId = event.pointerId;
-    sceneOrbitStopInertia(controls);
-    controls.orbitLastMoveMS = sceneNumber(event && event.timeStamp, sceneNowMilliseconds());
     const metrics = sceneControlsMetrics(readViewport, props);
     const point = sceneLocalPointerPoint(event, canvas, metrics.width, metrics.height);
     controls.lastX = point.x;
     controls.lastY = point.y;
     canvas.style.cursor = "grabbing";
+    if (fly && typeof canvas.focus === "function") {
+      canvas.focus({ preventScroll: true });
+    }
     attachDocumentListeners();
+    if (fly && controls.pointerLock) {
+      sceneRequestPointerLock(canvas);
+      controls.pointerLocked = scenePointerLockActive(canvas);
+    }
     if (event.isTrusted === true && event.pointerType !== "" && typeof canvas.setPointerCapture === "function" && event.pointerId != null) {
       try {
         canvas.setPointerCapture(event.pointerId);
       } catch (_) {}
     }
-    if (typeof event.preventDefault === "function") {
-      event.preventDefault();
+    consumeScenePointer(event);
+  }
+
+  function sceneOrbitStartDrag(controls, canvas, props, readViewport, readSourceCamera, attachDocumentListeners, event) {
+    if (controls.active || !scenePointerCanStartDrag(controls, event)) {
+      return;
     }
-    if (typeof event.stopPropagation === "function") {
-      event.stopPropagation();
-    }
+    syncSceneControlsFromSource(controls, readSourceCamera);
+    sceneOrbitStopInertia(controls);
+    controls.orbitLastMoveMS = sceneNumber(event && event.timeStamp, sceneNowMilliseconds());
+    startSceneDrag(controls, canvas, props, readViewport, attachDocumentListeners, event, false);
   }
 
   function sceneOrbitMoveDrag(controls, canvas, props, readViewport, readSourceCamera, scheduleRender, event) {
@@ -925,12 +966,7 @@
     controls.orbitVelocityYaw = sceneClamp(deltaYaw / seconds, -SCENE_ORBIT_MAX_SPEED, SCENE_ORBIT_MAX_SPEED);
     controls.orbitVelocityPitch = sceneClamp(deltaPitch / seconds, -SCENE_ORBIT_MAX_SPEED, SCENE_ORBIT_MAX_SPEED);
     controls.orbitLastMoveMS = now;
-    if (typeof event.preventDefault === "function") {
-      event.preventDefault();
-    }
-    if (typeof event.stopPropagation === "function") {
-      event.stopPropagation();
-    }
+    consumeScenePointer(event);
     scheduleRender("controls");
   }
 
@@ -953,12 +989,7 @@
         canvas.releasePointerCapture(pointerId);
       } catch (_error) {}
     }
-    if (event && typeof event.preventDefault === "function") {
-      event.preventDefault();
-    }
-    if (event && typeof event.stopPropagation === "function") {
-      event.stopPropagation();
-    }
+    consumeScenePointer(event);
     if (typeof scheduleOrbitInertia === "function") {
       scheduleOrbitInertia();
     }
@@ -971,12 +1002,7 @@
     controls.orbit.radius = sceneOrbitClampRadius(controls.orbit, controls.orbit.target,
       controls.orbit.radius * Math.exp(sceneNumber(event && event.deltaY, 0) * 0.001 * controls.zoomSpeed));
     controls.orbit.pitch = sceneOrbitClampPitch(controls, controls.orbit, controls.orbit.pitch);
-    if (event && typeof event.preventDefault === "function") {
-      event.preventDefault();
-    }
-    if (event && typeof event.stopPropagation === "function") {
-      event.stopPropagation();
-    }
+    consumeScenePointer(event);
     scheduleRender("controls");
   }
 
@@ -991,40 +1017,6 @@
       controls.fly.position = { x: 0, y: 0, z: -6 };
     }
     return controls.fly;
-  }
-
-  function sceneFlyStartDrag(controls, canvas, props, readViewport, readSourceCamera, attachDocumentListeners, event) {
-    if (controls.active || !scenePointerCanStartDrag(controls, event)) {
-      return;
-    }
-    sceneFlyEnsureState(controls, readSourceCamera);
-    controls.active = true;
-    controls.touched = true;
-    controls.pointerId = event.pointerId;
-    const metrics = sceneControlsMetrics(readViewport, props);
-    const point = sceneLocalPointerPoint(event, canvas, metrics.width, metrics.height);
-    controls.lastX = point.x;
-    controls.lastY = point.y;
-    canvas.style.cursor = "grabbing";
-    if (typeof canvas.focus === "function") {
-      canvas.focus({ preventScroll: true });
-    }
-    attachDocumentListeners();
-    if (controls.pointerLock) {
-      sceneRequestPointerLock(canvas);
-      controls.pointerLocked = scenePointerLockActive(canvas);
-    }
-    if (event.isTrusted === true && event.pointerType !== "" && typeof canvas.setPointerCapture === "function" && event.pointerId != null) {
-      try {
-        canvas.setPointerCapture(event.pointerId);
-      } catch (_) {}
-    }
-    if (typeof event.preventDefault === "function") {
-      event.preventDefault();
-    }
-    if (typeof event.stopPropagation === "function") {
-      event.stopPropagation();
-    }
   }
 
   function sceneFlyMoveDrag(controls, canvas, props, readViewport, readSourceCamera, scheduleRender, event) {
@@ -1045,12 +1037,7 @@
       -1.52,
       1.52,
     );
-    if (typeof event.preventDefault === "function") {
-      event.preventDefault();
-    }
-    if (typeof event.stopPropagation === "function") {
-      event.stopPropagation();
-    }
+    consumeScenePointer(event);
     scheduleRender("controls");
   }
 
@@ -1059,12 +1046,7 @@
       return;
     }
     if (controls.pointerLock && scenePointerLockActive(canvas) && event && event.type !== "pointerlockchange") {
-      if (typeof event.preventDefault === "function") {
-        event.preventDefault();
-      }
-      if (typeof event.stopPropagation === "function") {
-        event.stopPropagation();
-      }
+      consumeScenePointer(event);
       return;
     }
     const pointerId = controls.pointerId;
@@ -1078,12 +1060,7 @@
         canvas.releasePointerCapture(pointerId);
       } catch (_error) {}
     }
-    if (event && typeof event.preventDefault === "function") {
-      event.preventDefault();
-    }
-    if (event && typeof event.stopPropagation === "function") {
-      event.stopPropagation();
-    }
+    consumeScenePointer(event);
   }
 
   function sceneFlyKeyCode(event) {
@@ -1381,11 +1358,13 @@
     }
 
     function onPointerDown(event) {
-      if (event && event.defaultPrevented) {
+      if (event?.defaultPrevented) {
         return;
       }
       if (flyMode) {
-        sceneFlyStartDrag(controls, canvas, props, readViewport, readSourceCamera, attachDocumentListeners, event);
+        if (controls.active || !scenePointerCanStartDrag(controls, event)) return;
+        sceneFlyEnsureState(controls, readSourceCamera);
+        startSceneDrag(controls, canvas, props, readViewport, attachDocumentListeners, event, true);
       } else {
         cancelOrbitInertia();
         sceneOrbitStartDrag(controls, canvas, props, readViewport, readSourceCamera, attachDocumentListeners, event);
@@ -1438,21 +1417,32 @@
       flyFrame = sceneMotionRequestFrame.call(null, step);
     }
 
+    // Keep buttons and keyboard on the same camera path, including authored
+    // bounds, camera moves, optical zoom reset and inertia cancellation.
+    function applyOrbitAction(orbitKey = "") {
+      // A reused render bundle may already contain the orbited pose.
+      const source = orbitKey === "reset" && sceneState?.camera ? () => sceneState.camera : readSourceCamera;
+      if (!sceneOrbitApplyKey(controls, source, orbitKey)) return false;
+      cancelOrbitInertia();
+      sceneCameraMoveStop(sceneState);
+      scheduleRender(orbitKey === "reset" ? "controls-reset" : "controls-keyboard");
+      return true;
+    }
+
+    const scopeSelector = "[data-gosx-scene3d-control-scope]";
+    const orbitScope = !flyMode && canvas.closest?.(scopeSelector);
+    function onOrbitClick(event = Object.create(null)) {
+      const button = event.target?.closest?.("button[data-gosx-scene3d-orbit]");
+      if (!button || button.disabled || button.closest(scopeSelector) !== orbitScope) return;
+      const action = button.getAttribute("data-gosx-scene3d-orbit");
+      if (!["left", "right", "up", "down", "zoom-in", "zoom-out", "reset"].includes(action)) return;
+      if (applyOrbitAction(action)) event.preventDefault();
+    }
+
     function onKeyDown(event) {
       if (!flyMode) {
-        if (document.activeElement !== canvas) {
-          return;
-        }
-        const orbitKey = sceneOrbitKeyCode(event);
-        if (!sceneOrbitApplyKey(controls, readSourceCamera, orbitKey)) {
-          return;
-        }
-        cancelOrbitInertia();
-        sceneCameraMoveStop(sceneState);
-        scheduleRender(orbitKey === "reset" ? "controls-reset" : "controls-keyboard");
-        if (typeof event.preventDefault === "function") {
-          event.preventDefault();
-        }
+        if (document.activeElement !== canvas) return;
+        if (applyOrbitAction(sceneOrbitKeyCode(event))) event.preventDefault?.();
         return;
       }
       if (document.activeElement !== canvas && !controls.touched) {
@@ -1467,9 +1457,7 @@
       sceneFlyApplyMovement(controls, readSourceCamera, 1 / 60);
       scheduleFlyMovement();
       scheduleRender("controls");
-      if (typeof event.preventDefault === "function") {
-        event.preventDefault();
-      }
+      event.preventDefault?.();
     }
 
     function onKeyUp(event) {
@@ -1481,29 +1469,36 @@
         return;
       }
       controls.keys.delete(key);
-      if (typeof event.preventDefault === "function") {
-        event.preventDefault();
+      event.preventDefault?.();
+    }
+
+    // Registration and disposal must cover the same targets, including an
+    // outer control scope that outlives this mount.
+    function bindInputs(add = true) {
+      const method = add ? "addEventListener" : "removeEventListener";
+      canvas[method]("pointerdown", onPointerDown);
+      canvas[method]("pointermove", onPointerMove);
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+        canvas[method](type, finishPointerDrag);
+      }
+      canvas[method]("wheel", onWheel, { passive: false });
+      if (orbitScope) orbitScope[method]("click", onOrbitClick);
+      if (flyMode) {
+        document[method]("keyup", onKeyUp);
+        if (controls.pointerLock) {
+          for (const type of ["pointerlockchange", "mozpointerlockchange", "webkitpointerlockchange"]) {
+            document[method](type, onPointerLockChange);
+          }
+        }
       }
     }
 
-    canvas.addEventListener("pointerdown", onPointerDown);
-    canvas.addEventListener("pointermove", onPointerMove);
-    canvas.addEventListener("pointerup", finishPointerDrag);
-    canvas.addEventListener("pointercancel", finishPointerDrag);
-    canvas.addEventListener("lostpointercapture", finishPointerDrag);
-    canvas.addEventListener("wheel", onWheel, { passive: false });
+    bindInputs();
     document.addEventListener("keydown", onKeyDown);
-    if (flyMode) {
-      document.addEventListener("keyup", onKeyUp);
-      if (controls.pointerLock) {
-        document.addEventListener("pointerlockchange", onPointerLockChange);
-        document.addEventListener("mozpointerlockchange", onPointerLockChange);
-        document.addEventListener("webkitpointerlockchange", onPointerLockChange);
-      }
-    }
 
     return {
       controller: controls,
+      reset: flyMode ? undefined : () => applyOrbitAction("reset"),
       cancelTouch() { controls.active = false; controls.pointerId = null; detachDocumentListeners(); cancelOrbitInertia(); sceneOrbitStopInertia(controls); },
       // stopInertia cancels an orbit glide. The managed control-forms camera
       // callback used to read flyMode, cancelOrbitInertia and controls
@@ -1523,22 +1518,9 @@
           sceneMotionCancelFrame.call(null, flyFrame);
           flyFrame = 0;
         }
-        canvas.removeEventListener("pointerdown", onPointerDown);
-        canvas.removeEventListener("pointermove", onPointerMove);
-        canvas.removeEventListener("pointerup", finishPointerDrag);
-        canvas.removeEventListener("pointercancel", finishPointerDrag);
-        canvas.removeEventListener("lostpointercapture", finishPointerDrag);
-        canvas.removeEventListener("wheel", onWheel);
+        bindInputs(false);
         document.removeEventListener("keydown", onKeyDown);
-        if (flyMode) {
-          sceneExitPointerLock(canvas);
-          document.removeEventListener("keyup", onKeyUp);
-          if (controls.pointerLock) {
-            document.removeEventListener("pointerlockchange", onPointerLockChange);
-            document.removeEventListener("mozpointerlockchange", onPointerLockChange);
-            document.removeEventListener("webkitpointerlockchange", onPointerLockChange);
-          }
-        }
+        if (flyMode) sceneExitPointerLock(canvas);
       },
     };
   }

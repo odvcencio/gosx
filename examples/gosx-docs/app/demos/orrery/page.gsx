@@ -33,6 +33,13 @@ func Page() Node {
 				 />
 				<Scene3D {...data.scene} stats={false} />
 			</div>
+			<div class="demo-orbit" role="group" aria-label="Camera controls">
+				<button type="button" data-gosx-scene3d-orbit="left" aria-label="Orbit left">←</button>
+				<button type="button" data-gosx-scene3d-orbit="right" aria-label="Orbit right">→</button>
+				<button type="button" data-gosx-scene3d-orbit="zoom-out" aria-label="Zoom out">−</button>
+				<button type="button" data-gosx-scene3d-orbit="zoom-in" aria-label="Zoom in">+</button>
+				<button type="button" data-gosx-scene3d-orbit="reset">Reset view</button>
+			</div>
 			<div class="orrery__overlay">
 				<ol class="orrery__phases" aria-label="Demonstration cycle phases">
 					<li>
@@ -56,7 +63,7 @@ func Page() Node {
 					<details class="orrery__technical">
 						<summary>Motion and render notes</summary>
 						<ul class="orrery__budgets" aria-label="Declared rendering and animation budgets">
-							<li>17 stable nodes</li>
+							<li>18 stable nodes</li>
 							<li>4 animation channels in 1 clip</li>
 							<li>2 material key tracks</li>
 							<li>220 seeded stars</li>

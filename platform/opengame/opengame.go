@@ -58,8 +58,7 @@ type Host interface {
 	// Open starts the session and returns at once. The host reports through
 	// sink, now or later and from any goroutine: "active" ("true" when this
 	// page can talk to OpenGame, "false" when every call is a no-op), "env",
-	// "player", "pause", "mute" and "fullscreen", each with a JSON payload. A
-	// Host that is also a Requester reports "result" as well.
+	// "player", "pause", "mute" and "fullscreen", each with a JSON payload.
 	Open(sink func(kind, payload string))
 	// Ready tells the platform the game is playable.
 	Ready()
@@ -69,18 +68,11 @@ type Host interface {
 	Track(name, propsJSON string) bool
 }
 
-// Errors from Track, SubmitScore and UnlockAchievement.
+// Track errors.
 var (
-	// ErrUnavailable means the page cannot talk to OpenGame: the game runs
-	// outside it, or the host could not send.
-	ErrUnavailable = errors.New("opengame: not running inside OpenGame")
-	// ErrInvalidEvent means Track was given a name or a property the SDK
-	// refuses.
+	ErrUnavailable  = errors.New("opengame: not running inside OpenGame")
 	ErrInvalidEvent = errors.New("opengame: invalid event")
-	// ErrRateLimited means too much was sent too fast: more than the SDK's
-	// events a minute for Track, or 64 unanswered requests for SubmitScore
-	// and UnlockAchievement.
-	ErrRateLimited = errors.New("opengame: rate limited")
+	ErrRateLimited  = errors.New("opengame: too many events")
 )
 
 // SDK limits for Track (README, "Events"; SDK errors invalid_event and
@@ -105,9 +97,6 @@ var allowedProps = map[string]bool{
 type Adapter struct {
 	host Host
 	now  func() time.Time
-	// after starts a timer and returns its stop function; nil means the real
-	// clock. Tests replace it.
-	after func(d time.Duration, f func()) (stop func() bool)
 
 	mu         sync.Mutex
 	opened     bool
@@ -124,9 +113,6 @@ type Adapter struct {
 	playerSubs subs[Player]
 	fullSubs   subs[bool]
 	events     []time.Time
-
-	nextRequest int
-	pending     map[int]pendingRequest
 }
 
 // New returns an Adapter over host. A nil host gives an adapter whose every
@@ -362,8 +348,6 @@ func (a *Adapter) deliver(kind, payload string) {
 		a.setMute(payload)
 	case "fullscreen":
 		a.setBool(payload, func() *bool { return &a.full }, &a.fullSubs)
-	case "result":
-		a.answer(payload)
 	}
 }
 

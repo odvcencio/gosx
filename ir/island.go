@@ -120,7 +120,7 @@ func buildIslandScope(prog *Program, comp Component) *ExprScope {
 		}
 		node := prog.Nodes[id]
 		for _, attr := range node.Attrs {
-			if attr.IsEvent {
+			if attr.IsEvent && attr.InlineHandler == nil {
 				scope.Handlers[attr.Expr] = true
 			}
 		}
@@ -187,6 +187,7 @@ type islandLowerer struct {
 	signalTypes         map[string]types.Type
 	signalTypesResolved bool
 	inlineHandlerIndex  int
+	inlineHandlers      map[string]bool
 	componentIndex      map[string]int
 	calleeErrors        map[int]error
 	compositionIndex    int
@@ -347,32 +348,39 @@ func (l *islandLowerer) emitComputedDefs(computeds []ComputedInfo) error {
 func (l *islandLowerer) emitHandlerDefs(handlers []HandlerInfo) error {
 	handlerScope := handlerExprScope(l.scope)
 	for _, handler := range handlers {
-		h := program.Handler{Name: handler.Name}
-		l.origin = islandExprOrigin{declaration: "handler/" + handler.Name}
-		body, structured, err := l.lowerHandlerStatements(handler.Statements, handlerScope)
+		origin := islandExprOrigin{declaration: "handler/" + handler.Name}
+		body, err := l.lowerHandlerBody("handler "+handler.Name, handler.Statements, handlerScope, origin)
 		if err != nil {
-			return fmt.Errorf("parse handler %s: %w", handler.Name, err)
+			return err
 		}
-		if structured {
-			h.Body = body
-			l.dst.Handlers = append(l.dst.Handlers, h)
-			continue
-		}
-		for stmtIndex, stmtSource := range handler.Statements {
-			l.origin = islandExprOrigin{declaration: "handler/" + handler.Name, statement: stmtIndex}
-			stmtExprs, stmtID, err := ParseExpr(stmtSource, handlerScope)
-			if err != nil {
-				return fmt.Errorf("parse handler %s statement %q: %w", handler.Name, stmtSource, err)
-			}
-			bodyID, err := l.appendExprs(stmtExprs, stmtID, stmtSource)
-			if err != nil {
-				return fmt.Errorf("emit handler %s statement: %w", handler.Name, err)
-			}
-			h.Body = append(h.Body, bodyID)
-		}
-		l.dst.Handlers = append(l.dst.Handlers, h)
+		l.dst.Handlers = append(l.dst.Handlers, program.Handler{Name: handler.Name, Body: body})
 	}
 	return nil
+}
+
+func (l *islandLowerer) lowerHandlerBody(label string, statements []string, scope *ExprScope, origin islandExprOrigin) ([]program.ExprID, error) {
+	l.origin = origin
+	body, structured, err := l.lowerHandlerStatements(statements, scope)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", label, err)
+	}
+	if structured {
+		return body, nil
+	}
+	for i, source := range statements {
+		l.origin = origin
+		l.origin.statement = i
+		exprs, root, err := ParseExpr(source, scope)
+		if err != nil {
+			return nil, fmt.Errorf("parse %s statement %q: %w", label, source, err)
+		}
+		id, err := l.appendExprs(exprs, root, source)
+		if err != nil {
+			return nil, fmt.Errorf("emit %s statement: %w", label, err)
+		}
+		body = append(body, id)
+	}
+	return body, nil
 }
 
 func handlerExprScope(scope *ExprScope) *ExprScope {
@@ -1128,7 +1136,7 @@ func (l *islandLowerer) lowerAttr(attr Attr, context *islandInlineContext) (prog
 			if !ok {
 				return program.Attr{}, fmt.Errorf("island event attribute %q is not supported", attr.Name)
 			}
-			return l.lowerInlineEvent(eventType, attr.Value)
+			return l.lowerInlineEvent(eventType, attr.Value, context)
 		}
 		return program.Attr{
 			Kind:  program.AttrStatic,
@@ -1142,6 +1150,9 @@ func (l *islandLowerer) lowerAttr(attr Attr, context *islandInlineContext) (prog
 		}, nil
 	case AttrExpr:
 		if attr.IsEvent {
+			if attr.InlineHandler != nil {
+				return l.lowerTypedInlineEvent(attr, context)
+			}
 			handler := attr.Expr
 			if context != nil && context.component != "" {
 				var err error
@@ -1160,7 +1171,7 @@ func (l *islandLowerer) lowerAttr(attr Attr, context *islandInlineContext) (prog
 		}
 		// Expression attribute -- add to expr table, substituting any
 		// compile-time pure-view prop bindings before the opcode graph lands.
-		exprID, err := l.addExprWithContext(attr.Expr, context, l.scope)
+		exprID, err := l.addIslandExpr(attr.Expr, context, l.scope, attr.Name != "key")
 		if err != nil {
 			return program.Attr{}, err
 		}
@@ -1174,6 +1185,56 @@ func (l *islandLowerer) lowerAttr(attr Attr, context *islandInlineContext) (prog
 	default:
 		return program.Attr{}, fmt.Errorf("unknown attr kind: %d", attr.Kind)
 	}
+}
+
+type islandInlineHandlerError struct {
+	span Span
+	err  error
+}
+
+func (e *islandInlineHandlerError) Error() string { return e.err.Error() }
+func (e *islandInlineHandlerError) Unwrap() error { return e.err }
+
+func (l *islandLowerer) lowerTypedInlineEvent(attr Attr, context *islandInlineContext) (program.Attr, error) {
+	handler := attr.InlineHandler
+	name := handler.Name
+	if l.inlineHandlers[name] {
+		name += ":" + strconv.Itoa(len(l.dst.Handlers))
+	}
+	origin := islandExprOrigin{span: attr.Span, declaration: "inline/"}
+	scope := handlerExprScope(l.scope)
+	var captures []string
+	if context != nil && len(context.identAliases) > 0 {
+		scope.rowCapture = func(name string) (int, bool) {
+			binding := context.identAliases[name]
+			if binding == "" {
+				switch name {
+				case "_item", "_index", "_key":
+					binding = name
+				default:
+					return 0, false
+				}
+			}
+			for i, existing := range captures {
+				if existing == binding {
+					return i, true
+				}
+			}
+			index := len(captures)
+			captures = append(captures, binding)
+			return index, true
+		}
+	}
+	body, err := l.lowerHandlerBody("inline "+attr.Name, handler.Statements, scope, origin)
+	if err != nil {
+		return program.Attr{}, &islandInlineHandlerError{attr.Span, err}
+	}
+	l.dst.Handlers = append(l.dst.Handlers, program.Handler{Name: name, Body: body})
+	if l.inlineHandlers == nil {
+		l.inlineHandlers = make(map[string]bool)
+	}
+	l.inlineHandlers[handler.Name] = true
+	return program.Attr{Kind: program.AttrEvent, Name: attr.Name, Event: name, Value: strings.Join(captures, ",")}, nil
 }
 
 // islandEventTypes maps each supported island handler attribute to its DOM
@@ -1329,7 +1390,7 @@ func legacyInlineEventSupported(eventType string) bool {
 	return false
 }
 
-func (l *islandLowerer) lowerInlineEvent(eventType, source string) (program.Attr, error) {
+func (l *islandLowerer) lowerInlineEvent(eventType, source string, context *islandInlineContext) (program.Attr, error) {
 	expression := strings.TrimSpace(source)
 	// JSX string literals retain Go-style escapes in the IR so ordinary static
 	// attributes round-trip exactly. Inline event source is code, however, and
@@ -1342,11 +1403,33 @@ func (l *islandLowerer) lowerInlineEvent(eventType, source string) (program.Attr
 	}
 
 	handlerName := l.nextInlineHandlerName()
+	var captures []string
+	scope := handlerExprScope(l.scope)
+	if context != nil && len(context.identAliases) > 0 {
+		scope.rowCapture = func(name string) (int, bool) {
+			binding := context.identAliases[name]
+			if binding == "" {
+				switch name {
+				case "_item", "_index", "_key":
+					binding = name
+				default:
+					return 0, false
+				}
+			}
+			for i, existing := range captures {
+				if existing == binding {
+					return i, true
+				}
+			}
+			captures = append(captures, binding)
+			return len(captures) - 1, true
+		}
+	}
 	var body []program.ExprID
 	for statement, source := range islandInlineStatements(expression) {
 		l.origin.declaration = "inline/"
 		l.origin.statement = statement
-		exprs, rootID, err := ParseExpr(source, handlerExprScope(l.scope))
+		exprs, rootID, err := ParseExpr(source, scope)
 		if err != nil {
 			return program.Attr{}, fmt.Errorf("parse data-on-%s expression %q: %w", eventType, expression, err)
 		}
@@ -1365,6 +1448,7 @@ func (l *islandLowerer) lowerInlineEvent(eventType, source string) (program.Attr
 		Kind:  program.AttrEvent,
 		Name:  eventType,
 		Event: handlerName,
+		Value: strings.Join(captures, ","),
 	}, nil
 }
 
@@ -1475,7 +1559,11 @@ func forEachStaticAttr(attrs []program.Attr, name string) string {
 // The rewrite happens on the opcode graph, not by source-text replacement, so
 // identifiers with matching substrings and string literals remain untouched.
 func (l *islandLowerer) addExprWithContext(source string, context *islandInlineContext, scope *ExprScope) (program.ExprID, error) {
-	exprs, rootID, err := ParseExpr(source, scope)
+	return l.addIslandExpr(source, context, scope, false)
+}
+
+func (l *islandLowerer) addIslandExpr(source string, context *islandInlineContext, scope *ExprScope, htmlAttr bool) (program.ExprID, error) {
+	exprs, rootID, err := parseIslandExpr(source, scope, htmlAttr)
 	if err != nil {
 		return 0, fmt.Errorf("parse island expression %q: %w", source, err)
 	}

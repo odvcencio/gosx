@@ -278,7 +278,12 @@ func ignoreRejection() js.Func {
 
 // PointerLockElement returns the element that holds the pointer lock, or the
 // zero Element when the pointer is free.
-func (d Document) PointerLockElement() Element { return FromJS(d.value.Get("pointerLockElement")) }
+func (d Document) PointerLockElement() Element {
+	if !d.value.Truthy() {
+		return Element{}
+	}
+	return FromJS(d.value.Get("pointerLockElement"))
+}
 
 // ExitPointerLock gives the pointer back to the player.
 func (d Document) ExitPointerLock() {

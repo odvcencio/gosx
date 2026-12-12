@@ -4,7 +4,7 @@
 // fullscreen state back to Go. Applications write no JavaScript. The Go half is
 // package platform/opengame.
 //
-// Five rules shape it:
+// Four rules shape it:
 //   1. A top-level page fetches the SDK only when local development opts in.
 //   2. Nothing waits on the platform. open() returns at once; the SDK loads,
 //      initializes and answers later, and every answer reaches Go as an event.
@@ -12,10 +12,6 @@
 //   4. Inside a frame the game is held muted until init settles: the SDK reports
 //      "not muted" until the page first says otherwise, so an early false is
 //      not a player's choice.
-//   5. A request with an answer (a score, an achievement) carries the caller's
-//      own id. The answer reaches Go as a "result" event under that id, once.
-//      A request made while the session is still opening is held and sent
-//      when init settles, because the SDK refuses requests before then.
 (function() {
   "use strict";
 
@@ -31,9 +27,6 @@
   interface OpenConfig { onEvent?: Sink; sdk?: boolean }
 
   const EVENT_NAMES: Record<string, boolean> = { player: true, pause: true, mute: true, fullscreen: true };
-  // The bridge operations a caller may send through request. The others either
-  // have their own call here (init, track, fullscreen) or no Go API yet.
-  const REQUEST_OPS: Record<string, boolean> = { "board.submit": true, "achievements.unlock": true };
 
   const host = window.__gosx;
   if (!host) return;
@@ -50,16 +43,6 @@
   let initSettled = false;
   let heldMute: boolean | null = null;
   let lastMute: boolean | null = null;
-  // Bridge request id to the caller's id, for the requests still unanswered.
-  const callers = new Map<number, number>();
-  const MAX_CALLERS = 64;
-  // Requests made before init settled, in order, to send when it does.
-  const held: Array<{ id: number; op: string; args: string }> = [];
-  const MAX_HELD = 16;
-  // While a request is being handed to the bridge its id is not known yet. An
-  // answer that arrives in that moment waits here for the id.
-  let sending = false;
-  const early = new Map<number, string>();
 
   function embedded(): boolean {
     try { return window.parent !== window; } catch (_) { return true; }
@@ -109,67 +92,13 @@
     if (initSettled) return;
     initSettled = true;
     // Embedded in a page that is not OpenGame: nothing owns the speakers.
-    if (!connected) emitMute(false);
+    if (!connected) { emitMute(false); return; }
     // Connected: the latest value the page gave is now a player's choice.
-    else emitMute(heldMute === null ? false : heldMute);
-    releaseHeld();
-  }
-
-  function refuse(caller: number) {
-    emit("result", JSON.stringify({ id: caller, result: { ok: false, error: "unavailable" } }));
-  }
-
-  // releaseHeld sends the requests that waited for init. With no bridge, or a
-  // bridge that takes no more, each caller is told the platform is unavailable.
-  function releaseHeld() {
-    const waiting = held.splice(0, held.length);
-    for (const w of waiting) {
-      if (!send(w.id, w.op, w.args)) refuse(w.id);
-    }
-  }
-
-  function onAnswer(id: number, json: string) {
-    const caller = callers.get(id);
-    if (caller === undefined) {
-      if (sending) early.set(id, json);
-      return;
-    }
-    callers.delete(id);
-    let result: unknown = null;
-    try { result = JSON.parse(json); } catch (_) { /* reported as a failure below */ }
-    if (!result || typeof result !== "object" || Array.isArray(result)) result = { ok: false, error: "invalid_response" };
-    emit("result", JSON.stringify({ id: caller, result }));
-  }
-
-  // send hands one request to the bridge and records who asked. It returns
-  // false when nothing was sent.
-  function send(caller: number, op: string, args: string): boolean {
-    if (!bridge || callers.size >= MAX_CALLERS) return false;
-    let sent: unknown;
-    sending = true;
-    try {
-      sent = bridge.request(op, args);
-    } catch (_) {
-      sending = false;
-      early.clear();
-      return false;
-    }
-    sending = false;
-    // A bridge that gives no id has still taken the request; its answer cannot
-    // be matched, so the caller's own time limit reports it.
-    if (typeof sent === "number") {
-      callers.set(sent, caller);
-      const answered = early.get(sent);
-      early.clear();
-      if (answered !== undefined) onAnswer(sent, answered);
-    } else {
-      early.clear();
-    }
-    return true;
+    emitMute(heldMute === null ? false : heldMute);
   }
 
   function onResult(id: number, json: string) {
-    if (id !== initID) { onAnswer(id, json); return; }
+    if (id !== initID) return;
     let result: { ok?: boolean; value?: unknown } = {};
     try { result = JSON.parse(json); } catch (_) { /* treated as a failed init */ }
     if (result && result.ok && result.value && typeof result.value === "object") {
@@ -226,8 +155,6 @@
     if (bridge) {
       try { bridge.setHandler(null); } catch (_) { /* already gone */ }
     }
-    // The game that is leaving still hears that its held requests went nowhere.
-    for (const w of held.splice(0, held.length)) refuse(w.id);
     sink = null;
     bridge = null;
     opened = false;
@@ -236,7 +163,6 @@
     initID = 0;
     initSettled = false;
     heldMute = lastMute = null;
-    callers.clear();
   }
 
   // open connects the current game to the frame's OpenGame session.
@@ -278,25 +204,7 @@
     return request("track", { name: String(name), props });
   }
 
-  // call sends one of REQUEST_OPS with a JSON object of arguments. id is the
-  // caller's name for the request. It returns true when the request was sent
-  // or is held until the session opens; the answer then arrives as the event
-  // "result" with {id, result}. It returns false when the request went nowhere
-  // and no answer will come.
-  function call(id: number, op: string, argsJSON: string): boolean {
-    if (!opened || !REQUEST_OPS[op] || typeof id !== "number") return false;
-    let args: unknown = null;
-    try { args = JSON.parse(String(argsJSON)); } catch (_) { return false; }
-    if (!args || typeof args !== "object" || Array.isArray(args)) return false;
-    if (!initSettled) {
-      if (held.length >= MAX_HELD) return false;
-      held.push({ id, op, args: String(argsJSON) });
-      return true;
-    }
-    return send(id, op, String(argsJSON));
-  }
-
-  const api = { version: 2, open, ready, fullscreen, track, request: call };
+  const api = { version: 1, open, ready, fullscreen, track };
   host.opengame = api;
 
   const register = window.__gosx_register_bootstrap_feature;

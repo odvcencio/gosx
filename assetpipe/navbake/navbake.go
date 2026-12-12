@@ -1342,18 +1342,18 @@ func bridgeHolesIntoOuter(outer []gridContourPt, holes [][]gridContourPt) []grid
 			}
 		}
 		if bestOuter < 0 {
-			// No fully visible vertex (degenerate contours): fall back to the nearest vertex
-			// the polygon and this hole can see.
-			bestOuter = 0
-			bestDist = math.Inf(1)
-			for oi, op := range poly {
-				dx := float64(op.x) - hx
-				dz := float64(op.z) - hz
-				d := dx*dx + dz*dz
-				if d < bestDist && bridgeClear(poly, hole, nil, oi, hi) {
-					bestDist = d
-					bestOuter = oi
+			// Another hole can hide the rightmost corner. Try other corners
+			// without relaxing visibility or crossing any pending hole.
+			for h := range hole {
+				for oi, op := range poly {
+					dx, dz := float64(op.x-hole[h].x), float64(op.z-hole[h].z)
+					if d := dx*dx + dz*dz; d < bestDist && bridgeClear(poly, hole, holes[hn+1:], oi, h) {
+						bestDist, bestOuter, hi = d, oi, h
+					}
 				}
+			}
+			if bestOuter < 0 {
+				return nil
 			}
 		}
 		// Splice hole into outer at bestOuter <-> hi.

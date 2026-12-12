@@ -43,6 +43,7 @@ func oracleFieldPolicies() map[string]string {
 	groups := []struct{ fields, reason string }{
 		{"Program.Package Program.PackagePath Program.Dir", "compilation identity and source directory, not expression source"},
 		{"Program.Imports Import.Alias Import.Path", "import binding names and paths"},
+		{"Program.GoStructSchemas", "companion field type declarations used by strict component projection"},
 		{"Program.aotBindings aotSourceBindings.source aotSourceBindings.project aotSourceBindings.lower", "source name-resolution evidence, not node or expression payloads"},
 		{"Component.Name Component.PropsType Component.PropsName", "component and parameter binding names"},
 		{"Component.PropsFields Component.PropsPaths Component.PropsSlices SlicePropSchema.Elem SlicePropSchema.Reads ComponentScope.SourcePropsPaths Program.aotScalarShadows Component.ClientProps Component.ClientTypes ClientValueSchema.Type ClientValueSchema.Ref ClientValueSchema.Element ClientValueSchema.Fields", "declared type evidence; scalar kinds are checked separately"},
@@ -53,6 +54,7 @@ func oracleFieldPolicies() map[string]string {
 		{"HandlerInfo.HasParameters HandlerInfo.HasResults", "signature admission flags; callback signatures are proved from authored Go"},
 		{"Node.Kind Node.syntheticConditional Node.Tag Node.IsStatic Node.IsIslandRoot", "node discriminants, component binding name and hydration metadata"},
 		{"Attr.Kind Attr.Name Attr.IsEvent", "attribute discriminant/name and handler classification"},
+		{"Attr.InlineHandler", "typed inline handler payload; AOT evidence validates InlineHandler.Statements via HandlerInfo.Statements and rejects VM-only captures"},
 		{"Component.Span Node.Span Attr.Span Span.File Span.StartLine Span.StartCol Span.EndLine Span.EndCol", "diagnostic source coordinates"},
 	}
 	policies := map[string]string{}

@@ -43,6 +43,8 @@ var expressionOpcodeAllowlist = map[program.OpCode]string{
 	program.OpHostCall:     "Requires runtime-bound host receivers or handler-only browser capabilities.",
 	program.OpToRunes:      "Go slice conversions use golower; the expression parser only accepts slice literals.",
 	program.OpClosure:      "DSL map/filter/find closures inline their body; only Go function literals emit OpClosure.",
+	program.OpOmitAttr:     "Only conditional HTML attributes emit omission; the Beacon hydration test covers both DOM patches.",
+	program.OpRowCapture:   "Row captures are bound only inside keyed Each row event handlers; the collections real-file test covers the capture round-trip.",
 }
 
 // TestScalarOpcodeParityCoverage requires every declared opcode to have a

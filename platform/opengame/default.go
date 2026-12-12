@@ -44,15 +44,3 @@ func RequestFullscreen() bool { return std.RequestFullscreen() }
 
 // Track sends an analytics event; see Adapter.Track for the limits.
 func Track(event string, props map[string]any) error { return std.Track(event, props) }
-
-// SubmitScore sends a score to a leaderboard that opengame.json declares; see
-// Adapter.SubmitScore for the limits and the answer.
-func SubmitScore(board string, score float64, meta map[string]any, done func(Result)) error {
-	return std.SubmitScore(board, score, meta, done)
-}
-
-// UnlockAchievement unlocks an achievement that opengame.json declares; see
-// Adapter.UnlockAchievement.
-func UnlockAchievement(id string, done func(Result)) error {
-	return std.UnlockAchievement(id, done)
-}

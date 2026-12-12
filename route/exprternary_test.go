@@ -1,6 +1,10 @@
 package route
 
-import "testing"
+import (
+	"testing"
+
+	"m31labs.dev/gosx/internal/gsxexpr"
+)
 
 func TestSplitTopLevelTernary(t *testing.T) {
 	cases := []struct {
@@ -62,22 +66,22 @@ func TestSplitTopLevelTernary(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cond, cons, alt, ok := splitTopLevelTernary(tc.src)
+			cond, cons, alt, ok := gsxexpr.SplitTernary(tc.src)
 			if ok != tc.wantOK {
-				t.Fatalf("splitTopLevelTernary(%q) ok = %v, want %v (cond=%q cons=%q alt=%q)", tc.src, ok, tc.wantOK, cond, cons, alt)
+				t.Fatalf("gsxexpr.SplitTernary(%q) ok = %v, want %v (cond=%q cons=%q alt=%q)", tc.src, ok, tc.wantOK, cond, cons, alt)
 			}
 			if !ok {
 				return
 			}
 			if cond != tc.wantCond || cons != tc.wantCons || alt != tc.wantAlt {
-				t.Fatalf("splitTopLevelTernary(%q) = (%q, %q, %q), want (%q, %q, %q)",
+				t.Fatalf("gsxexpr.SplitTernary(%q) = (%q, %q, %q), want (%q, %q, %q)",
 					tc.src, cond, cons, alt, tc.wantCond, tc.wantCons, tc.wantAlt)
 			}
 		})
 	}
 }
 
-// TestEvalFileExprChainedTernary proves splitTopLevelTernary's
+// TestEvalFileExprChainedTernary proves gsxexpr.SplitTernary's
 // right-associative matching rule end to end: `a ? b : c ? d : e` must
 // select "d" when a is falsy and c is truthy, exercising the alternative's
 // own recursive re-split through compiledFileExpr.

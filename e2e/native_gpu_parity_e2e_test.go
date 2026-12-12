@@ -190,7 +190,7 @@ func nativeGPUFixtures() []nativeGPUFixture {
 	lit := base
 	lit.Graph = scene.NewGraph(light, scene.Mesh{ID: "box", Geometry: scene.BoxGeometry{Width: 1.8, Height: 1.8, Depth: 1.8}, Rotation: scene.Euler{X: 0.25, Y: 0.45}, Material: material})
 	shadowed := base
-	shadowed.Camera = scene.PerspectiveCamera{Position: scene.Vector3{Y: 6, Z: 8}, Rotation: scene.Euler{X: math.Atan(6.0 / 8)}, FOV: 50, Near: 0.1, Far: 40}
+	shadowed.Camera = scene.PerspectiveCamera{Position: scene.Vector3{Y: 6, Z: 8}, Rotation: scene.Euler{X: -math.Atan2(6, 8)}, FOV: 50, Near: 0.1, Far: 40}
 	shadowLight := light
 	shadowLight.Direction = scene.Vector3{X: 0.6, Y: -1, Z: -0.3}
 	shadowLight.CastShadow = true

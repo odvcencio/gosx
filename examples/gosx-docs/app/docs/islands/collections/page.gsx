@@ -12,6 +12,9 @@ type LiveCollectionProps struct {
 //gosx:island
 component LiveCollection(props: LiveCollectionProps) {
 	items := signal.New(props.Initial)
+	picker := signal.New([]string{"alpha", "beta", "gamma"})
+	picked := signal.New("")
+	reorderPicker := func() { picker.Set([]string{"gamma", "beta", "alpha"}) }
 	draft := signal.New("")
 	edit := func() { draft.Set(value) }
 	focusDraft := func() { browser.Focus("#island-collection-draft") }
@@ -44,6 +47,15 @@ component LiveCollection(props: LiveCollectionProps) {
 			<Each of={items.Get()} as="item"><li>{item}</li></Each>
 		</ul>
 		<p>{len(items.Get())} of 12 building blocks.</p>
+		<button id="picker-reorder" type="button" onClick={reorderPicker}>Reorder picker</button>
+		<p id="picker-picked">{picked.Get()}</p>
+		<ul>
+			<Each of={picker.Get()} as="item">
+				<li key={item}>
+					<button type="button" onClick={func() { picked.Set(item) }}>{item}</button>
+				</li>
+			</Each>
+		</ul>
 	</section>
 }
 
@@ -63,7 +75,8 @@ func Page() Node {
 		<p>The loader supplies Initial as []string, and signal.New(props.Initial) keeps its element type through server rendering and hydration. Island props support scalar builtins, slices, string-keyed maps, and same-file records with explicitly named exported fields. The boundary checks types even for empty or nil collections, copies only declared client fields, and uses Go field names consistently. Recursive record types are supported; cyclic values and data deeper than 64 levels fail with an error.</p>
 		<p>The handler uses a Go if guard and bare return to reject empty drafts and keep the collection within its limit, even when a submission bypasses the disabled button. Nested if, else if, and else branches use the same shared VM. Handler-local assignments, loops, if initializers, and return values remain outside this subset.</p>
 		<p>Share behavior with named func() helpers inside the island. Add and Clear call the same focusDraft helper. Helpers share the current event and signal state; a bare return exits the helper while its caller continues. Calls must be standalone handler statements, and helpers cannot declare parameters or results. Rendering and signal initializers cannot call them.</p>
-		<p>This intrinsic supports individual elements. Variadic slice expansion with ... remains outside the island expression subset. The example uses the shared VM and introduces no browser feature module or runtime opcode.</p>
+		<p>Append supports individual elements; variadic slice expansion with ... remains outside the island expression subset.</p>
+		<p>In a keyed Each, a typed inline handler captures the current row value. The picker uses func() { picked.Set(item) } to select the clicked row, even after it moves.</p>
 		<p><a href="/docs/islands/integers/">Try an exact 64-bit counter</a> with typed server props and the shared island VM.</p>
 		<h2 id="collection-source">Source</h2>
 		{CodeBlock("gosx", data.collectionSample)}

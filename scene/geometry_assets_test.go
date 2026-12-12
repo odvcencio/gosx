@@ -118,3 +118,14 @@ func TestPropsGeometryAssetsExternaliseLargeImmutableMeshes(t *testing.T) {
 		t.Error("a second marshal differs: externalising changed the props")
 	}
 }
+
+func TestCachedSmallMeshStaysInline(t *testing.T) {
+	a := NewGeometryAssets("/gosx/geometry", 1<<20)
+	v := &MeshVertices{Positions: []float64{0, 0, 0, 1, 0, 0, 0, 1, 0}, Count: 3, Immutable: true}
+	if u, _ := a.Intern(v); u == "" {
+		t.Fatal("expected retained geometry")
+	}
+	if u := a.internLarge(v); u != "" {
+		t.Fatal("small retained mesh externalized", u)
+	}
+}

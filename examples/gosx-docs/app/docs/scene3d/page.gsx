@@ -5,25 +5,25 @@ import ui "../../ui"
 func Page() Node {
 	return <div>
 		<section id="scene-graph">
-			<h2>Scene Graph</h2>
+			<h2>Scene graph</h2>
 			<p>
-				Scene3D is a Go-first 3D layer. You declare a scene as typed Go structs. The server lowers those structs into a compact intermediate representation (IR) and ships it on the wire (or drives live updates through a zero-copy binary <span class="inline-code">CommandRing</span>). A browser-side engine executes the scene across a declarative WebGPU <span class="inline-code">RenderGraph</span>, a VAO/UBO-accelerated WebGL2 parity backend, or a 2D canvas. No JavaScript scene code runs on your server.
+				Describe the camera, lights, meshes and materials in Go. The server converts that scene into a compact
+				representation for the browser. Scene3D chooses a renderer based on the features the scene needs and
+				the device supports.
 			</p>
 			<p>
-				Scene3D is not a wrapper around three.js or Babylon.js. It carries its own renderers, extended physically based rendering (PBR) and Selena Surface v2 shaders, Elio <span class="inline-code">ComputeGraph</span> runner, and indexed glTF/Meshopt loader. Read
-				<a href="/docs/scene3d-vs-threejs" data-gosx-link="true">Scene3D vs three.js</a>
-				for a v0.61.0 feature-by-feature comparison, including where three.js wins.
+				Follow a changing scene from simulation to pixels. In
+				<a href="/docs/guides/smoke" data-gosx-link="true">Simulate smoke</a>,
+				a Go solver feeds a density texture to a Selena shader. In
+				<a href="/docs/guides/deformables" data-gosx-link="true">Cloth and contact</a>,
+				WebGPU updates the mesh as it hits a moving collider.
 			</p>
 			<p>
-				Read
-				<a href="/docs/scene3d-performance" data-gosx-link="true">Scene3D performance</a>
-				for automatic preloads, <span class="inline-code">GoSXMipChain</span> streaming, <span class="inline-code">RenderGraph</span> resource aliasing, WebGL2 VAO/UBO turbo, binary command rings, and phone DPR limits.
+				See <a href="/docs/scene3d-performance" data-gosx-link="true">Scene3D performance</a>
+				for asset loading, render passes and resolution limits on phones. For a comparison of rendering and authoring features, read
+				<a href="/docs/scene3d-vs-threejs" data-gosx-link="true">Scene3D vs three.js</a>.
 			</p>
-			<p>
-				A scene starts with
-				<span class="inline-code">scene.Props</span>
-				. It carries more than 70 fields. They cover:
-			</p>
+			<p>Start with <span class="inline-code">scene.Props</span>. Its fields cover the following parts of a scene.</p>
 			<ul>
 				<li>
 					canvas size, background, and responsiveness;

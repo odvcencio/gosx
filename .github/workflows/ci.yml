@@ -549,7 +549,8 @@ jobs:
   js-tests:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.js_client == 'true') }}
-    runs-on: ubuntu-latest
+    # Keep the OSMesa rasterizer on the LTS runner.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
 
     steps:

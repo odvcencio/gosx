@@ -189,6 +189,7 @@ func buildDocsApp(root, port string) (*server.App, error) {
 	app.Mount("/demos/collab/ws", collab.Hub)
 	app.Mount("/demos/checkers/ws", checkers.Hub)
 	app.Mount("/demos/fluid/ws", fluid.Hub)
+	mountEulerian(app)
 	app.Mount("/demos/livesim/ws", livesim.Hub)
 	// The rooms demo: a bounded room.Server for the WebSocket, and the Go/WASM
 	// client page, which loads only on /demos/rooms.

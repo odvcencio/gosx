@@ -5,33 +5,42 @@ import (
 	"strings"
 
 	docsapp "m31labs.dev/gosx/examples/gosx-docs/app"
+	demos "m31labs.dev/gosx/examples/gosx-docs/app/demos"
 	"m31labs.dev/gosx/route"
 )
 
 func init() {
 	docsapp.RegisterStaticDocsPage(
 		"Documentation",
-		"Search the complete GoSX guide and follow a server-first learning path from components to realtime and GPU systems.",
+		"Find guides, source code and live demos for GoSX.",
 		route.FileModuleOptions{
 			Load: func(ctx *route.RouteContext, page route.FilePage) (any, error) {
 				query := normalizedDocsQuery(ctx.Query("q"))
 				results := docsapp.SearchDocsCatalog(query)
+				examples := matchingDemos(query)
+				sections := docsapp.DocsCatalog()
+				toc := []map[string]string{{"href": "#search", "label": "Search"}}
+				if query == "" {
+					toc = append(toc, map[string]string{"href": "#start-here", "label": "Start here"})
+				}
+				for _, section := range sections {
+					toc = append(toc, map[string]string{"href": "#" + section.ID, "label": section.Title})
+				}
 				return map[string]any{
-					"mode":        "",
-					"title":       "Documentation",
-					"description": "Search the complete GoSX guide or follow a server-first path from typed components to realtime and GPU systems.",
-					"tags":        []string{"guides", "server search", "source linked"},
-					"toc": []map[string]string{
-						{"href": "#search", "label": "Search"},
-						{"href": "#browse", "label": "Browse all guides"},
-					},
+					"mode":              "",
+					"title":             "Documentation",
+					"description":       "Build a Go app, add interactivity or take a scene from code to the GPU.",
+					"toc":               toc,
+					"demos":             examples,
+					"hasDemos":          len(examples) > 0,
+					"startHere":         query == "",
 					"query":             query,
 					"hasQuery":          query != "",
 					"hasResults":        len(results) > 0,
-					"noResults":         query != "" && len(results) == 0,
-					"resultSummary":     docsResultSummary(query, len(results)),
+					"noResults":         query != "" && len(results) == 0 && len(examples) == 0,
+					"resultSummary":     docsMatchSummary(query, len(results), len(examples)),
 					"results":           docsSearchResultData(results),
-					"directorySections": docsDirectoryData(docsapp.DocsCatalog()),
+					"directorySections": docsDirectoryData(sections),
 				}, nil
 			},
 		},
@@ -45,6 +54,23 @@ func normalizedDocsQuery(query string) string {
 		query = string(runes[:80])
 	}
 	return query
+}
+
+func docsMatchSummary(query string, guides, demos int) string {
+	if demos == 0 {
+		if query != "" && guides == 0 {
+			return fmt.Sprintf("No guides or demos match %q.", query)
+		}
+		return docsResultSummary(query, guides)
+	}
+	guideLabel, demoLabel := "guides", "demos"
+	if guides == 1 {
+		guideLabel = "guide"
+	}
+	if demos == 1 {
+		demoLabel = "demo"
+	}
+	return fmt.Sprintf("%d %s and %d %s for %q.", guides, guideLabel, demos, demoLabel, query)
 }
 
 func docsResultSummary(query string, count int) string {
@@ -105,4 +131,31 @@ func docSectionTitles(sections []docsapp.DocSection) map[string]string {
 		titles[section.ID] = section.Title
 	}
 	return titles
+}
+
+// Keep the index server-rendered and independent of GPU capability probes.
+// A demo matches only if every word appears in its public catalog metadata.
+func matchingDemos(query string) []demos.DemoDefinition {
+	terms := strings.Fields(strings.ToLower(query))
+	if len(terms) == 0 {
+		return nil
+	}
+	var matches []demos.DemoDefinition
+	for _, demo := range demos.Demos() {
+		text := strings.ToLower(strings.Join([]string{
+			demo.Slug, demo.Title, demo.Tag, demo.Promise, demo.Lesson, demo.RenderMode, demo.Summary, demo.Shows, demo.DocTitle,
+			strings.Join(demo.Facets, " "), strings.Join(demo.Packages, " "),
+		}, " "))
+		matched := true
+		for _, term := range terms {
+			if !strings.Contains(text, term) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			matches = append(matches, demo)
+		}
+	}
+	return matches
 }

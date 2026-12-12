@@ -16,7 +16,6 @@ type fakeAPI struct {
 	readies int
 	fulls   int
 	tracks  []string
-	asks    []string
 	funcs   []js.Func
 }
 
@@ -58,18 +57,6 @@ func (f *fakeAPI) install(t *testing.T, active bool) {
 		f.mu.Lock()
 		f.tracks = append(f.tracks, a[0].String()+" "+a[1].String())
 		f.mu.Unlock()
-		return true
-	}))
-	api.Set("request", fn(func(a []js.Value) any {
-		f.mu.Lock()
-		f.asks = append(f.asks, a[1].String()+" "+a[2].String())
-		f.mu.Unlock()
-		// The chunk answers later, under the caller's id.
-		id := a[0].Int()
-		js.Global().Call("setTimeout", fn(func([]js.Value) any {
-			f.onEvent.Invoke("result", `{"id":`+itoa(id)+`,"result":{"ok":true,"value":{"best":true}}}`)
-			return nil
-		}), 0)
 		return true
 	}))
 	host.Set("opengame", api)
@@ -153,42 +140,4 @@ func TestJSHostChunkArrivesLate(t *testing.T) {
 	time.Sleep(30 * time.Millisecond)
 	f.install(t, true)
 	waitFor(t, "late attach", a.Active)
-}
-
-func TestJSHostCarriesARequestAndItsAnswer(t *testing.T) {
-	f := &fakeAPI{}
-	f.install(t, true)
-	a := New(platformHost())
-	a.Init()
-	waitFor(t, "active", a.Active)
-	var mu sync.Mutex
-	var got []Result
-	if err := a.SubmitScore("rounds", 14, map[string]any{"mode": "coop"}, func(r Result) {
-		mu.Lock()
-		got = append(got, r)
-		mu.Unlock()
-	}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "the answer", func() bool { mu.Lock(); defer mu.Unlock(); return len(got) == 1 })
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.asks) != 1 || f.asks[0] != `board.submit {"key":"rounds","meta":{"mode":"coop"},"score":14}` {
-		t.Fatalf("asks = %v", f.asks)
-	}
-	if !got[0].OK || string(got[0].Value) != `{"best":true}` {
-		t.Fatalf("answer = %+v", got[0])
-	}
-}
-
-func TestJSHostWithAChunkFromBeforeRequestsIsUnavailable(t *testing.T) {
-	f := &fakeAPI{}
-	f.install(t, true)
-	js.Global().Get("__gosx").Get("opengame").Delete("request")
-	a := New(platformHost())
-	a.Init()
-	waitFor(t, "active", a.Active)
-	if err := a.UnlockAchievement("first_win", nil); err != ErrUnavailable {
-		t.Fatalf("err = %v, want ErrUnavailable", err)
-	}
 }

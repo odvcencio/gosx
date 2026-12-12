@@ -23,6 +23,8 @@ type VM struct {
 	attrFlags      [][]uint8                   // per-node attribute verdicts computed at load (attrflags.go); nil entries fall back to checking on render
 	lits           []litSlot                   // numeric literals decoded once, indexed by ExprID
 	eventData      map[string]Value            // current event data (set during handler dispatch)
+	eventCaptures  []Value                     // lexical row bindings for the current event
+	rowCaptures    map[string][]string         // names to capture, indexed by static handler name
 	frame          *frame                      // locals table for the current handler evaluation (X.A)
 	forCap         int                         // per-loop AND per-dispatch total iteration cap (X.C, loops.go); 0 → default
 	funcs          map[string]*program.FuncDef // user-function registry (Y.D)
@@ -86,6 +88,7 @@ func NewVM(prog *program.Program, props map[string]Value) *VM {
 	vm.exprs = prog.Exprs
 	vm.lits = buildLiteralTable(prog.Exprs)
 	vm.attrFlags = buildAttrFlags(prog)
+	vm.rowCaptures = buildRowCaptures(prog)
 	// Slice Y.D: build a fast funcDef lookup so OpIndirectCall is one
 	// map probe. Programs without user functions (Funcs nil/empty)
 	// pay nothing — the map stays nil and the dispatcher records the
@@ -178,6 +181,7 @@ func (vm *VM) SwapProgram(p *program.Program) {
 	vm.exprs = p.Exprs
 	vm.lits = buildLiteralTable(p.Exprs)
 	vm.attrFlags = buildAttrFlags(p)
+	vm.rowCaptures = buildRowCaptures(p)
 	vm.funcs = nil
 	if len(p.Funcs) > 0 {
 		vm.funcs = make(map[string]*program.FuncDef, len(p.Funcs))
@@ -351,6 +355,8 @@ func (vm *VM) evalExpr(e *program.Expr) Value {
 		return vm.parseFloatLiteral(e)
 	case program.OpLitBool:
 		return BoolVal(e.Value == "true")
+	case program.OpOmitAttr:
+		return Value{Type: program.TypeOmittedAttr}
 
 	// --- props, signals, event data ---
 	case program.OpPropGet:
@@ -364,6 +370,12 @@ func (vm *VM) evalExpr(e *program.Expr) Value {
 		return ZeroValue(program.TypeAny)
 	case program.OpEventGet:
 		return vm.eventValue(e.Value, e.Type)
+	case program.OpRowCapture:
+		index, err := strconv.Atoi(e.Value)
+		if err == nil && uint(index) < uint(len(vm.eventCaptures)) {
+			return vm.eventCaptures[index]
+		}
+		return ZeroValue(e.Type)
 
 	// --- two-operand arithmetic, comparison, boolean and string joins ---
 	case program.OpAdd, program.OpSub, program.OpMul, program.OpDiv,
@@ -1310,7 +1322,7 @@ func (vm *VM) resolveNodeWithSource(source int, node program.Node) ResolvedNode 
 	case program.NodeExpr:
 		rn.Text = vm.Eval(node.Expr).String()
 	case program.NodeElement:
-		vm.resolveElementNode(&rn, source, node)
+		vm.resolveElementNode(&rn, source, -1, node)
 	}
 
 	return rn
@@ -1366,7 +1378,7 @@ func (vm *VM) appendResolvedNode(tree *ResolvedTree, source int, node program.No
 	case program.NodeExpr:
 		tree.Nodes[idx].Text = vm.Eval(node.Expr).String()
 	case program.NodeElement:
-		vm.resolveElementNode(&tree.Nodes[idx], source, node)
+		vm.resolveElementNode(&tree.Nodes[idx], source, idx, node)
 		// resolveChildren recurses back into appendNodeRefs for every
 		// descendant, and each one can append to tree.Nodes. An append
 		// past capacity moves the backing array, so tree.Nodes[idx] must
@@ -1454,8 +1466,8 @@ func isResolvedTextNode(n *ResolvedNode) bool {
 	return n.Tag == "" && len(n.Children) == 0
 }
 
-func (vm *VM) resolveElementNode(rn *ResolvedNode, source int, node program.Node) {
-	resolved, domAttrs, events, key, explicitKey := vm.resolveElementAttrs(node.Attrs, vm.attrFlagsFor(source, len(node.Attrs)))
+func (vm *VM) resolveElementNode(rn *ResolvedNode, source, index int, node program.Node) {
+	resolved, domAttrs, events, key, explicitKey := vm.resolveElementAttrs(node.Attrs, vm.attrFlagsFor(source, len(node.Attrs)), index)
 	rn.Attrs = resolved
 	rn.DOMAttrs = domAttrs
 	rn.Key = key
@@ -1484,7 +1496,7 @@ func (vm *VM) resolveElementNode(rn *ResolvedNode, source int, node program.Node
 // single []ResolvedAttr slice instead of the two the earlier fused
 // implementation used. Elements with only statics (resolved == domAttrs)
 // and elements with no attrs at all (both nil) stay the same.
-func (vm *VM) resolveElementAttrs(attrs []program.Attr, flags []uint8) (resolved, domAttrs []ResolvedAttr, events []ResolvedEvent, key string, explicitKey bool) {
+func (vm *VM) resolveElementAttrs(attrs []program.Attr, flags []uint8, index int) (resolved, domAttrs []ResolvedAttr, events []ResolvedEvent, key string, explicitKey bool) {
 	// Two-pass: first count what we need so we can allocate exactly once.
 	// Counting is cheap (it's the same loop body minus the writes) and
 	// lets us avoid the lazy-init branches the earlier version used.
@@ -1538,6 +1550,9 @@ func (vm *VM) resolveElementAttrs(attrs []program.Attr, flags []uint8) (resolved
 			domAttrs = append(domAttrs, ResolvedAttr{Name: attr.Name, Value: filterURLFlag(flags[i], attr.Name, attr.Value)})
 		case program.AttrExpr:
 			value := vm.Eval(attr.Expr)
+			if value.Type == program.TypeOmittedAttr {
+				continue
+			}
 			if attr.Name == "key" {
 				key = value.String()
 				explicitKey = true
@@ -1553,7 +1568,11 @@ func (vm *VM) resolveElementAttrs(attrs []program.Attr, flags []uint8) (resolved
 		case program.AttrBool:
 			domAttrs = append(domAttrs, ResolvedAttr{Name: attr.Name, Bool: true})
 		case program.AttrEvent:
-			events = append(events, ResolvedEvent{Name: attr.Name, Handler: attr.Event})
+			event := ResolvedEvent{Name: attr.Name, Handler: attr.Event}
+			if attr.Value != "" {
+				event = vm.captureRowEvent(event, index)
+			}
+			events = append(events, event)
 		}
 	}
 

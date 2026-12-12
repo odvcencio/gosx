@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	_ "m31labs.dev/gosx/examples/dashboard/modules"
 	"m31labs.dev/gosx/island"
 	"m31labs.dev/gosx/route"
+	"m31labs.dev/gosx/strictcheck"
 )
 
 // dashboardConversionGolden is the dashboard root page's rendered output,
@@ -84,5 +86,87 @@ func TestDashboardHandwrittenIslandMarkersRender(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDashboardNewUserFormKeepsSelectedRoleAndLinksErrors(t *testing.T) {
+	if err := strictcheck.CheckFile(t.Context(), "app/users/new/page.gsx"); err != nil {
+		t.Fatal(err)
+	}
+	router := route.NewRouter()
+	if err := router.AddDir("app", route.FileRoutesOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	routes, err := router.BuildChecked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := dashboardSessionRoutes(routes)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	initial := httptest.NewRecorder()
+	handler.ServeHTTP(initial, httptest.NewRequest("GET", "http://dashboard.test/users/new", nil))
+	if initial.Code != http.StatusOK || !strings.Contains(initial.Body.String(), `<label for="new-user-role">Role</label>`) ||
+		strings.Contains(initial.Body.String(), `aria-invalid=`) {
+		t.Fatalf("initial form: %d %s", initial.Code, initial.Body.String())
+	}
+
+	values := url.Values{"email": {"a@example.test"}, "role": {"admin"}}
+	post := httptest.NewRequest("POST", "http://dashboard.test/users/new/__actions/createUser", strings.NewReader(values.Encode()))
+	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	post.Header.Set("Origin", "http://dashboard.test")
+	for _, cookie := range initial.Result().Cookies() {
+		post.AddCookie(cookie)
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, post)
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("submit: %d %s", response.Code, response.Body.String())
+	}
+
+	get := httptest.NewRequest("GET", "http://dashboard.test/users/new", nil)
+	for _, cookie := range response.Result().Cookies() {
+		get.AddCookie(cookie)
+	}
+	page := httptest.NewRecorder()
+	handler.ServeHTTP(page, get)
+	if page.Code != http.StatusOK {
+		t.Fatalf("form after validation: %d %s", page.Code, page.Body.String())
+	}
+	body := page.Body.String()
+	for _, want := range []string{
+		`<option value="admin" selected`,
+		`aria-invalid="true" aria-describedby="new-user-name-error"`,
+		`<p id="new-user-name-error" class="form-error">Name is required.</p>`,
+		`value="a@example.test"`,
+		`name="csrf_token"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("form after validation is missing %s: %s", want, body)
+		}
+	}
+
+	token := regexp.MustCompile(`name="csrf_token" value="([^"]+)"`).FindStringSubmatch(body)
+	if len(token) != 2 {
+		t.Fatal("validation form is missing a CSRF token")
+	}
+	values.Set("name", "Ada")
+	values.Set("csrf_token", token[1])
+	retry := httptest.NewRequest("POST", post.URL.String(), strings.NewReader(values.Encode()))
+	retry.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	retry.Header.Set("Origin", "http://dashboard.test")
+	cookies := page.Result().Cookies()
+	if len(cookies) == 0 {
+		cookies = response.Result().Cookies()
+	}
+	for _, cookie := range cookies {
+		retry.AddCookie(cookie)
+	}
+	result := httptest.NewRecorder()
+	handler.ServeHTTP(result, retry)
+	if result.Code != http.StatusSeeOther || result.Header().Get("Location") != "/users" {
+		t.Fatalf("resubmit: %d %s", result.Code, result.Body.String())
 	}
 }

@@ -54,13 +54,12 @@ func (BufferGeometry) legacyGeometry() (string, map[string]any) {
 // every entry in [0, Count), length divisible by three. The browser runtime
 // uploads Indices as a Uint32Array element buffer and draws indexed.
 type MeshVertices struct {
-	// The four streams are written at float32 precision (see vertexStream).
-	Positions vertexStream `json:"positions,omitempty"`
-	Normals   vertexStream `json:"normals,omitempty"`
-	UVs       vertexStream `json:"uvs,omitempty"`
-	Tangents  vertexStream `json:"tangents,omitempty"`
-	Indices   []uint32     `json:"indices,omitempty"`
-	Count     int          `json:"count"`
+	Positions []float64 `json:"positions,omitempty"`
+	Normals   []float64 `json:"normals,omitempty"`
+	UVs       []float64 `json:"uvs,omitempty"`
+	Tangents  []float64 `json:"tangents,omitempty"`
+	Indices   []uint32  `json:"indices,omitempty"`
+	Count     int       `json:"count"`
 
 	// Attributes carries optional named custom float streams, each exactly
 	// Count*ItemSize finite values (see MeshAttribute). Absent for meshes

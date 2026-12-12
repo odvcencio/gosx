@@ -501,9 +501,13 @@ func (r *Renderer) configureToneMap(cfg toneMapConfig) {
 		exposure = 1
 	}
 	bloom := r.bloom.paramsCache.value
+	var encodeSRGB float32
+	if r.srgbColors && (r.surfaceFormat == gpu.FormatBGRA8Unorm || r.surfaceFormat == gpu.FormatRGBA8Unorm) {
+		encodeSRGB = 1
+	}
 	next := [12]float32{bloom[0], bloom[1], bloom[2], bloom[3],
 		toneMapModeCode(cfg.mode), float32(exposure), 0, 0,
-		0, 1, 1, 0} // linear output, clamp negative inputs, opaque alpha
+		encodeSRGB, 1, 1, 0} // display encoding, clamp negative inputs, opaque alpha
 	if r.bloom.presentValid && r.bloom.presentCache == next {
 		return
 	}

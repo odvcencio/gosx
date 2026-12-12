@@ -8,6 +8,22 @@ const assert = require("node:assert/strict");
 const { flushAsyncWork, bootstrapFeatureScene3DCommandSource, runScript } = require("./runtime-test-harness.ts");
 const { SET_CAMERA, mountScene, drag, distance, aimError } = require("./runtime-camera-test-helpers.ts");
 
+test("orbit ignores a pointer gesture claimed by a pick, then accepts the next drag", async () => {
+  const { mounted, canvas } = await mountScene({ controls: "orbit", controlTarget: { x: 0, y: 0, z: 0 } });
+  mounted.handle.setCamera({ kind: "perspective", x: 0, y: 5, z: 30, fov: 60 });
+  await flushAsyncWork();
+  const before = mounted.handle.getCamera();
+  const base = { button: 0, pointerId: 4, preventDefault() {}, stopPropagation() {} };
+  canvas.dispatchEvent({ ...base, type: "pointerdown", clientX: 320, clientY: 180, defaultPrevented: true });
+  canvas.dispatchEvent({ ...base, type: "pointermove", buttons: 1, clientX: 420, clientY: 160 });
+  canvas.dispatchEvent({ ...base, type: "pointerup", clientX: 420, clientY: 160 });
+  await flushAsyncWork();
+  assert.deepEqual(mounted.handle.getCamera(), before);
+  drag(canvas, [320, 180], [420, 160]);
+  await flushAsyncWork();
+  assert.ok(Math.abs(mounted.handle.getCamera().x - before.x) > 0.1);
+});
+
 test("a camera with an orbit target is aimed at it and orbits around it", async () => {
   const { mounted, canvas } = await mountScene({ controls: "orbit", controlTarget: { x: 0, y: 0.2, z: 0 }, controlMinDistance: 1, controlMaxDistance: 400 });
   const target = { x: 0, y: 20, z: -260 };
@@ -218,4 +234,33 @@ test("camera batches preserve earlier orbit updates when a later camera omits or
   await flushAsyncWork();
   assert.equal(JSON.stringify(mounted.handle.getTelemetry().orbit.target), JSON.stringify(target));
   assert.ok(aimError(mounted.handle.getCamera(), target) < 1e-6);
+});
+
+test("scoped orbit buttons honor camera bounds, ignore unknown actions and reset", async () => {
+  const { mount, mounted } = await mountScene({ controls: "orbit", controlMinDistance: 5.9 }, {}, (env: {
+    context: { document: { getElementById(id: string): { setAttribute(name: string, value: string): void } } };
+  }) => {
+    env.context.document.getElementById("scene-camera-commands").setAttribute("data-gosx-scene3d-control-scope", "");
+  });
+  const button = mount.ownerDocument.createElement("button");
+  mount.appendChild(button);
+  const press = async (action: string) => {
+    button.setAttribute("data-gosx-scene3d-orbit", action);
+    mount.dispatchEvent({ type: "click", target: button, preventDefault() {} });
+    await flushAsyncWork();
+    return mounted.handle.getCamera();
+  };
+  const start = mounted.handle.getCamera();
+  assert.deepEqual(await press("typo"), start);
+  assert.ok(Math.abs((await press("right")).x - start.x) > 0.1);
+  const zoomed = await press("zoom-in");
+  assert.ok(Math.abs(Math.hypot(zoomed.x, zoomed.y, zoomed.z) - 5.9) < 1e-5);
+  const reset = await press("reset");
+  assert.ok(distance(start, reset) < 1e-6, JSON.stringify({start, reset}));
+  await press("left");
+  assert.equal(mounted.handle.resetCamera(), true);
+  await flushAsyncWork();
+  assert.ok(distance(start, mounted.handle.getCamera()) < 1e-6);
+  button.setAttribute("data-gosx-scene3d-control-scope", "");
+  assert.deepEqual(await press("left"), reset);
 });

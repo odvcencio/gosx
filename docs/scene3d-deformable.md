@@ -55,13 +55,12 @@ Update deformable time scaling and wind impulses on a mounted WebGPU surface wit
 - `(*scene.Surface).SetDeformableTimeScale(scale float64) error` — scales simulation `dt` in `[0, 4]` (`0` freezes deformable stepping while paused).
 - `(*scene.Surface).SetDeformableWind(x, y, z float64) error` — sets an additive world-space wind impulse vector (m/s) combined with `Environment.Wind` according to `WindCoupling`.
 
-### Serve an EOS optimizer model
+### Serve an Eos optimizer model
 
-The GoSX docs app serves `/models/nedo/gosx-nedo-32.mll` from its `public/`
-directory. The file is an EOS weights-only export of the 32-wide optimizer
-defined by GoSX's `buildDefaultNeDOWeights`. It contains the same Float32
-weights as the built-in fallback. The WebGPU solver and model execution are
-implemented in GoSX.
+The [Scene3D Deformables demo](https://gosx.m31labs.dev/demos/deformable) defaults
+to a 96-wide checkpoint trained by the Eos Go/CUDA trainer. It also offers a
+32-wide checkpoint. Both sealed FP16 MLL files are served from the docs app
+and loaded by the native Scene3D WebGPU host.
 
 For your own app, copy the model into `public/models/nedo/` and set
 `Solver.OptimizerModel` to its URL. The browser fetches it only when a WebGPU
@@ -96,3 +95,13 @@ The built-in `WGSL_DEFORMABLE_CLOTH_SURFACE` shader adapts to material propertie
 ### Analytical & DAT Colliders
 
 `UsePhysicsColliders` is **opt-in and defaults to `false`**. When enabled (`UsePhysicsColliders: true`), active collidable shapes (`planes` first, then non-plane spheres/capsules/boxes sorted nearest to the deformable mesh center, up to 64 records) are packed onto the GPU alongside `physics.World.ExportGPUColliders` / `physics.MarshalGPUCollidersBytes`.
+
+
+At each substep GoSX recovers overlap with the current analytical colliders
+before it clips the inertial update. DAT uses the recovered anchor while
+velocity and energy evaluation retain their original inputs. For translating
+spheres and capsules the Scene3D host also supplies the previous pose by
+object ID. The first substep searches the full relative segment for contact,
+including crossings where both endpoint poses are clear. Rotating or
+resizing colliders still use end-pose recovery. This path does not perform
+swept mesh self-contact.

@@ -7,7 +7,10 @@ import (
 	"io"
 	"strings"
 
+	"github.com/fsnotify/fsnotify"
+
 	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/internal/strictcomponent"
 	sellsp "m31labs.dev/selena/lsp"
 )
 
@@ -36,11 +39,13 @@ type responseError struct {
 }
 
 type server struct {
-	docs map[string]string
+	docs       map[string]string
+	schemaDirs map[string]*goSchemaDir
+	goBuffers  map[string]strictcomponent.GoSchemaFile
+	watcher    *fsnotify.Watcher
 	// selena serves .sel documents: Selena compiler diagnostics, hover,
 	// completion and definition (m31labs.dev/selena/lsp).
 	selena            *sellsp.Session
-	reader            *bufio.Reader
 	writer            io.Writer
 	shutdownRequested bool
 	exited            bool
@@ -108,33 +113,90 @@ type textEdit struct {
 
 // Serve runs a minimal LSP server over stdio.
 func Serve(stdin io.Reader, stdout io.Writer) error {
+	watcher, _ := fsnotify.NewWatcher()
+	var events <-chan fsnotify.Event
+	var watchErrors <-chan error
+	if watcher != nil {
+		defer watcher.Close()
+		events, watchErrors = watcher.Events, watcher.Errors
+	}
 	s := &server{
-		docs:   make(map[string]string),
-		selena: sellsp.NewSession(sellsp.Options{}),
-		reader: bufio.NewReader(stdin),
-		writer: stdout,
+		docs:       make(map[string]string),
+		schemaDirs: make(map[string]*goSchemaDir),
+		goBuffers:  make(map[string]strictcomponent.GoSchemaFile),
+		watcher:    watcher,
+		selena:     sellsp.NewSession(sellsp.Options{}),
+		writer:     stdout,
 	}
 
-	for {
-		payload, err := readMessage(s.reader)
-		if err != nil {
-			if err == io.EOF {
+	type message struct {
+		payload []byte
+		err     error
+	}
+	requests := make(chan message)
+	nextRequest := make(chan struct{}, 1)
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		reader := bufio.NewReader(stdin)
+		for {
+			payload, err := readMessage(reader)
+			select {
+			case requests <- message{payload: payload, err: err}:
+			case <-done:
+				return
+			}
+			if err != nil {
+				return
+			}
+			// Wait for dispatch before reading again, since an exit
+			// request may leave stdin open.
+			select {
+			case <-nextRequest:
+			case <-done:
+				return
+			}
+		}
+	}()
+
+	// Serialize file notifications, document changes, and protocol writes.
+	for !s.exited {
+		select {
+		case update := <-requests:
+			if update.err == io.EOF {
 				return nil
 			}
-			return err
-		}
-
-		var req request
-		if err := json.Unmarshal(payload, &req); err != nil {
-			continue
-		}
-		if err := s.handle(req); err != nil {
-			return err
-		}
-		if s.exited {
-			return nil
+			if update.err != nil {
+				return update.err
+			}
+			var req request
+			if json.Unmarshal(update.payload, &req) == nil {
+				if err := s.handle(req); err != nil {
+					return err
+				}
+			}
+			if !s.exited {
+				nextRequest <- struct{}{}
+			}
+		case event, ok := <-events:
+			if !ok {
+				events = nil
+			} else if !s.shutdownRequested {
+				if err := s.handleSchemaEvent(event); err != nil {
+					return err
+				}
+			}
+		case _, ok := <-watchErrors:
+			if !ok {
+				watchErrors = nil
+			} else if !s.shutdownRequested {
+				if err := s.refreshSchemaDirs(); err != nil {
+					return err
+				}
+			}
 		}
 	}
+	return nil
 }
 
 func (s *server) handle(req request) error {
@@ -191,8 +253,13 @@ func (s *server) handle(req request) error {
 		if sellsp.IsSelena(params.TextDocument.URI) {
 			return s.publishSelena(params.TextDocument.URI, params.TextDocument.Text)
 		}
-		s.docs[params.TextDocument.URI] = params.TextDocument.Text
-		return s.publishDiagnostics(params.TextDocument.URI)
+		uri := params.TextDocument.URI
+		if path, ok := goDocumentPath(uri); ok {
+			return s.updateGoBuffer(path, &params.TextDocument.Text)
+		}
+		s.docs[uri] = params.TextDocument.Text
+		s.openSchemaDir(uri)
+		return s.publishDiagnostics(uri)
 	case "textDocument/didChange":
 		var params didChangeParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -205,9 +272,15 @@ func (s *server) handle(req request) error {
 			return s.publishSelena(params.TextDocument.URI, params.ContentChanges[len(params.ContentChanges)-1].Text)
 		}
 		if len(params.ContentChanges) > 0 {
-			s.docs[params.TextDocument.URI] = params.ContentChanges[len(params.ContentChanges)-1].Text
+			uri := params.TextDocument.URI
+			text := params.ContentChanges[len(params.ContentChanges)-1].Text
+			if path, ok := goDocumentPath(uri); ok {
+				return s.updateGoBuffer(path, &text)
+			}
+			s.docs[uri] = text
+			return s.publishDiagnostics(uri)
 		}
-		return s.publishDiagnostics(params.TextDocument.URI)
+		return nil
 	case "textDocument/didSave":
 		var params didSaveParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -216,13 +289,23 @@ func (s *server) handle(req request) error {
 		if sellsp.IsSelena(params.TextDocument.URI) {
 			return nil // didChange already published the compiler's diagnostics
 		}
+		if path, ok := goDocumentPath(params.TextDocument.URI); ok {
+			return s.updateGoFile(path)
+		}
 		return s.publishProjectDiagnostics(params.TextDocument.URI)
 	case "textDocument/didClose":
 		var params didCloseParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
 			return s.respondError(req.ID, -32602, err.Error())
 		}
+		if path, ok := goDocumentPath(params.TextDocument.URI); ok {
+			if err := s.updateGoFile(path); err != nil {
+				return err
+			}
+			return s.updateGoBuffer(path, nil)
+		}
 		delete(s.docs, params.TextDocument.URI)
+		s.closeSchemaDir(params.TextDocument.URI)
 		s.selena.Close(params.TextDocument.URI)
 		return s.notify("textDocument/publishDiagnostics", map[string]any{
 			"uri":         params.TextDocument.URI,
@@ -257,7 +340,8 @@ func (s *server) handle(req request) error {
 		if !ok {
 			return s.respond(req.ID, []DocumentSymbol{})
 		}
-		return s.respond(req.ID, DocumentSymbols(URIToPath(params.TextDocument.URI), []byte(source)))
+		idx, _ := s.indexDocument(params.TextDocument.URI, source)
+		return s.respond(req.ID, idx.documentSymbols())
 	case "textDocument/hover":
 		var params textDocumentPositionParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -270,7 +354,8 @@ func (s *server) handle(req request) error {
 		if !ok {
 			return s.respond(req.ID, nil)
 		}
-		return s.respond(req.ID, HoverAt(URIToPath(params.TextDocument.URI), []byte(source), params.Position))
+		idx, _ := s.indexDocument(params.TextDocument.URI, source)
+		return s.respond(req.ID, idx.hoverAt(URIToPath(params.TextDocument.URI), []byte(source), params.Position))
 	case "textDocument/definition":
 		var params textDocumentPositionParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -283,7 +368,9 @@ func (s *server) handle(req request) error {
 		if !ok {
 			return s.respond(req.ID, nil)
 		}
-		return s.respond(req.ID, DefinitionAt(params.TextDocument.URI, URIToPath(params.TextDocument.URI), []byte(source), params.Position))
+		idx, _ := s.indexDocument(params.TextDocument.URI, source)
+		uri := params.TextDocument.URI
+		return s.respond(req.ID, idx.definitionAt(uri, URIToPath(uri), []byte(source), params.Position))
 	case "textDocument/completion":
 		var params textDocumentPositionParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -296,7 +383,8 @@ func (s *server) handle(req request) error {
 		if !ok {
 			return s.respond(req.ID, []CompletionItem{})
 		}
-		return s.respond(req.ID, CompleteAt(URIToPath(params.TextDocument.URI), []byte(source), params.Position))
+		uri := params.TextDocument.URI
+		return s.respond(req.ID, completeWithSchemas(URIToPath(uri), []byte(source), params.Position, s.schemaLookup(uri)))
 	default:
 		return s.respondError(req.ID, -32601, "method not found: "+req.Method)
 	}
@@ -311,9 +399,12 @@ func (s *server) publishSelena(uri, text string) error {
 	})
 }
 
+func (s *server) indexDocument(uri, source string) (sourceIndex, []Diagnostic) {
+	return indexSourceWithSchemas(URIToPath(uri), []byte(source), s.schemaLookup(uri))
+}
+
 func (s *server) publishDiagnostics(uri string) error {
-	source := s.docs[uri]
-	diags := Analyze(URIToPath(uri), []byte(source))
+	_, diags := s.indexDocument(uri, s.docs[uri])
 	return s.notify("textDocument/publishDiagnostics", map[string]any{
 		"uri":         uri,
 		"diagnostics": diags,
@@ -332,7 +423,11 @@ func (s *server) publishDiagnostics(uri string) error {
 func (s *server) publishProjectDiagnostics(uri string) error {
 	source := s.docs[uri]
 	path := URIToPath(uri)
-	diags := Analyze(path, []byte(source))
+	if dir, ok := gsxDocumentDir(uri); ok && s.schemaDirs[dir] != nil {
+		// Refresh on save as a fallback for directories that cannot be watched.
+		s.schemaDirs[dir].reload(dir)
+	}
+	_, diags := s.indexDocument(uri, source)
 	diags = append(diags, AnalyzeProject(path)...)
 	return s.notify("textDocument/publishDiagnostics", map[string]any{
 		"uri":         uri,

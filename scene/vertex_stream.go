@@ -12,9 +12,7 @@ import (
 // encoding/json writes for a float32. Writing the float64 digits doubled the
 // size of a scene's page and none of them reached the GPU.
 //
-// A []float64 is assignable to a vertexStream, so authored geometry, hashing
-// and diffing keep working on the float64 values; only the JSON changes. A
-// value outside float32's range is written at float64 precision rather than
+// A value outside float32's range is written at float64 precision rather than
 // as an infinity, and NaN or an infinity fails to encode as it always has.
 type vertexStream []float64
 
@@ -31,4 +29,17 @@ func (s vertexStream) MarshalJSON() ([]byte, error) {
 		narrow[i] = f
 	}
 	return json.Marshal(narrow)
+}
+
+// MarshalJSON narrows only the encoded streams. The public slices keep
+// their []float64 types for Go callers, including those using reflection.
+func (v MeshVertices) MarshalJSON() ([]byte, error) {
+	type fields MeshVertices
+	return json.Marshal(struct {
+		Positions vertexStream `json:"positions,omitempty"`
+		Normals   vertexStream `json:"normals,omitempty"`
+		UVs       vertexStream `json:"uvs,omitempty"`
+		Tangents  vertexStream `json:"tangents,omitempty"`
+		*fields
+	}{v.Positions, v.Normals, v.UVs, v.Tangents, (*fields)(&v)})
 }

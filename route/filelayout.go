@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 
 	"m31labs.dev/gosx"
 	gosxcss "m31labs.dev/gosx/css"
+	"m31labs.dev/gosx/internal/strictcomponent"
 	"m31labs.dev/gosx/ir"
 )
 
@@ -48,6 +50,7 @@ type gsxFileProgram struct {
 	size        int64
 	prog        *ir.Program
 	err         error
+	goSources   []goSourceStamp
 }
 
 func init() {
@@ -73,7 +76,7 @@ func loadCachedGSXProgram(path string) (*ir.Program, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", path, err)
 		}
-		prog, err := compileCachedGSX(data)
+		prog, err := compileCachedGSXFile(path, data)
 		if err != nil {
 			return nil, fmt.Errorf("compile %s:%w", path, err)
 		}
@@ -86,7 +89,8 @@ func loadCachedGSXProgram(path string) (*ir.Program, error) {
 	gsxCompileCache.mu.RLock()
 	entry, ok := gsxCompileCache.files[path]
 	gsxCompileCache.mu.RUnlock()
-	if ok && entry.modTimeNano == modTimeNano && entry.size == size {
+	if ok && entry.modTimeNano == modTimeNano && entry.size == size &&
+		(entry.goSources == nil || slices.Equal(entry.goSources, companionGoStamps(path))) {
 		return entry.prog, entry.err
 	}
 
@@ -94,9 +98,12 @@ func loadCachedGSXProgram(path string) (*ir.Program, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	prog, compileErr := compileCachedGSX(data)
+	goSources := companionGoStamps(path)
+	prog, compileErr := compileCachedGSXFile(path, data)
 	if compileErr != nil {
 		compileErr = fmt.Errorf("compile %s:%w", path, compileErr)
+	} else if prog.GoStructSchemas == nil {
+		goSources = nil
 	}
 
 	gsxCompileCache.mu.Lock()
@@ -105,6 +112,7 @@ func loadCachedGSXProgram(path string) (*ir.Program, error) {
 		size:        size,
 		prog:        prog,
 		err:         compileErr,
+		goSources:   goSources,
 	}
 	gsxCompileCache.mu.Unlock()
 
@@ -162,7 +170,32 @@ func loadCachedHTMLSource(path string) (string, error) {
 	return source, nil
 }
 
+type goSourceStamp struct {
+	name    string
+	size    int64
+	modTime int64
+}
+
+func companionGoStamps(path string) []goSourceStamp {
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	stamps := make([]goSourceStamp, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strictcomponent.IsCompanionGoFile(name) {
+			continue
+		}
+		if info, err := entry.Info(); err == nil {
+			stamps = append(stamps, goSourceStamp{name, info.Size(), info.ModTime().UnixNano()})
+		}
+	}
+	return stamps
+}
+
 func compileCachedGSX(data []byte) (*ir.Program, error) {
+	return compileCachedGSXFile("", data)
+}
+
+func compileCachedGSXFile(path string, data []byte) (*ir.Program, error) {
 	hash := fmt.Sprintf("%x", sha256.Sum256(data))
 
 	gsxCompileCache.mu.RLock()
@@ -181,7 +214,8 @@ func compileCachedGSX(data []byte) (*ir.Program, error) {
 		return prog, nil
 	}
 
-	prog, err := gosx.Compile(data)
+	tree, _, prog, err := gosx.ParseAndCompileFile(path, data)
+	tree.Release()
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +224,9 @@ func compileCachedGSX(data []byte) (*ir.Program, error) {
 	prewarmFileProgramExprs(prog)
 
 	gsxCompileCache.mu.Lock()
-	gsxCompileCache.progs[hash] = prog
+	if prog.GoStructSchemas == nil {
+		gsxCompileCache.progs[hash] = prog
+	}
 	gsxCompileCache.mu.Unlock()
 
 	return prog, nil

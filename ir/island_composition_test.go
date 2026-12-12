@@ -329,7 +329,7 @@ func TestIslandExpressionAllocationsFailClosedAtCapacity(t *testing.T) {
 			return l.emitHandlerDefs([]HandlerInfo{{Name: "tap", Statements: []string{"0"}}})
 		},
 		"inline event": func(l *islandLowerer) error {
-			_, err := l.lowerInlineEvent("click", "0")
+			_, err := l.lowerInlineEvent("click", "0", nil)
 			return err
 		},
 	}

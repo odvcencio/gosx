@@ -438,7 +438,9 @@ test("opt-in usePhysicsColliders defaults to false and spatial sorting packs pla
     { id: "near-sphere", kind: "sphere", bounds: { minX: 1.5, minY: 0.5, minZ: -0.5, maxX: 2.5, maxY: 1.5, maxZ: 0.5 } },
     { id: "floor-plane", kind: "plane", bounds: { minX: -10, minY: -0.02, minZ: -10, maxX: 10, maxY: 0, maxZ: 10 } },
   ];
-  const count = pack({ meshObjects: objs }, activeTargets, out, 64, 0.35, 0.015, [0, 1, 0]);
+  const ids: string[] = [];
+  const count = pack({ meshObjects: objs }, activeTargets, out, ids, 64, 0.35, 0.015, [0, 1, 0]);
+  assert.deepEqual(ids, ["floor-plane", "near-sphere", "far-box"]);
   assert.equal(count, 3, "hidden and collidable:false objects must be skipped");
   assert.equal(out[3], 0, "planes must be packed first (kind=0)");
   assert.equal(out[12 + 3], 1, "nearest sphere (dist2=4) must precede far box (kind=1)");
@@ -449,7 +451,7 @@ test("opt-in usePhysicsColliders defaults to false and spatial sorting packs pla
   for (let i = 0; i < 80; i++) {
     manyObjs.push({ id: "s" + i, kind: "sphere", bounds: { minX: i, minY: 0, minZ: 0, maxX: i + 1, maxY: 1, maxZ: 1 } });
   }
-  assert.equal(pack({ meshObjects: manyObjs }, activeTargets, out, 64, 0.35, 0.015, [0, 0, 0]), 64);
+  assert.equal(pack({ meshObjects: manyObjs }, activeTargets, out, ids, 64, 0.35, 0.015, [0, 0, 0]), 64);
 
   // Host integration: omitted usePhysicsColliders packs 0 colliders; true packs colliders
   const encoder = device.createCommandEncoder();
@@ -922,4 +924,31 @@ test("fixed-step sceneTime accumulator advances identically at 30/60/120 Hz, hol
   velPass.end();
 
   host.dispose();
+});
+
+test("world-baked indexed shells start at their rendered height and retain pin order", () => {
+  const ctx = loadDeformableHostSandbox();
+  const api = ctx.__gosx_scene3d_deformable_api;
+  const build = api.buildClothMeshData;
+  let initial: number[] = [];
+  api.buildClothMeshData = (...args: unknown[]) => {
+    initial = Array.from(args[0] as Float32Array);
+    return build(...args);
+  };
+  const { device } = makeMockWebGPUDevice();
+  const { s } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  const positions = new Float32Array([0,0,0, 1,0,0, 0,1,0, 0,0,1]);
+  const indices = [0,1,2, 1,3,2, 3,0,2, 0,3,1];
+  const worldMeshPositions = new Float32Array(indices.flatMap(i => [positions[3*i], positions[3*i+1] + 2, positions[3*i+2]]));
+  host.syncAndStep(device.createCommandEncoder(), {
+    worldMeshPositions,
+    meshObjects: [{ id: "arch", kind: "buffer", vertices: { positions, indices },
+      _worldBakedBounds: true, vertexOffset: 0, vertexCount: indices.length,
+      _worldBakedMatrix: new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,2,0,1]),
+      bounds: { minX: 0, minY: 2, minZ: 0, maxX: 1, maxY: 3, maxZ: 1 } }],
+    deformables: [{ id: "shell", targetObjectId: "arch", kind: "shell", pinnedVertices: [0, 3] }],
+  }, 1 / 60, {});
+  host.dispose();
+  assert.deepEqual(initial, [0,2,0, 1,2,0, 0,3,0, 0,2,1]);
 });

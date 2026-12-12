@@ -1,5 +1,8 @@
 {
   "build": {
+    "goWASM": {
+      "smoke-worker": "./cmd/smoke-worker"
+    },
     "selena": {
       "disabled": true
     }

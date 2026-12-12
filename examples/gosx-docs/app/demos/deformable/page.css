@@ -1,0 +1,168 @@
+.deformable-demo {
+  --surface: #111b21;
+  --line: #30424b;
+  --text: #eaf2ef;
+  --muted: #adc2c2;
+  --accent: #c7ffca;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 96rem;
+  margin-inline: auto;
+  padding: clamp(1rem, 3vw, 2.5rem);
+  color: var(--text);
+}
+.deformable-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-block-end: 1.25rem;
+}
+.deformable-head > a { flex-shrink: 0; }
+.deformable-head h1 {
+  font-size: clamp(1.9rem, 4.5vw, 3.6rem);
+  line-height: 1.05;
+  letter-spacing: -.045em;
+  margin: 0;
+}
+.deformable-head p, .deformable-controls p {
+  color: var(--muted);
+  line-height: 1.55;
+  margin: .6rem 0;
+}
+.deformable-head > a, .deformable-controls > a {
+  color: var(--accent);
+  text-underline-offset: .2em;
+}
+.deformable-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.deformable-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+  padding-inline: .8rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  color: var(--text);
+  text-decoration: none;
+  background: var(--surface);
+}
+.deformable-nav a[aria-current] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #112119;
+  font-weight: 650;
+}
+.deformable-nav a:hover, .deformable-nav a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.deformable-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(14rem, 19rem);
+  gap: .9rem;
+  margin-block-start: .9rem;
+}
+.deformable-viewport {
+  aspect-ratio: 4 / 3;
+  max-block-size: min(66svh, 46rem);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: .8rem;
+  background: #070b11;
+}
+.deformable-controls {
+  align-self: start;
+  padding: 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: .8rem;
+  background: var(--surface);
+}
+.deformable-controls h2, .deformable-controls h3 { margin: 0; }
+.deformable-controls h3 {
+  font-size: .82rem;
+  margin-block: 1.2rem .6rem;
+}
+@media (max-width: 52rem), (min-width: 901px) and (max-width: 72rem) {
+  .deformable-workspace { grid-template-columns: minmax(0, 1fr); }
+  .deformable-viewport { aspect-ratio: 6 / 5; max-block-size: 33rem; }
+}
+.deformable-workspace > div { min-inline-size: 0; }
+.deformable-controls .deformable-nav a { padding-inline: .6rem; font-size: .875rem; }
+@media (min-width: 72.01rem) and (min-height: 40rem) {
+  .deformable-workspace > div {
+    position: sticky;
+    inset-block-start: calc(var(--site-nav-offset) + 1rem);
+    align-self: start;
+  }
+}
+
+.deformable-viewport { position: relative; }
+#eos-deformable-scene {
+  position: absolute !important;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+}
+#eos-deformable-scene canvas { height: 100% !important; }
+.deformable-loading {
+  position: absolute;
+  inset: 50% 1rem auto;
+  margin: 0;
+  color: var(--muted);
+  text-align: center;
+  pointer-events: none;
+}
+#eos-deformable-scene[data-gosx-scene3d-mounted="true"] + .deformable-loading {
+  display: none;
+}
+
+/* The engine can reject a missing API before Scene3D starts. Both failure
+   paths should replace the pending stage and its controls together. */
+.deformable-preview { display: none; }
+.deformable-demo:has([data-gosx-engine-unsupported], [data-gosx-scene3d-unsupported], [data-gosx-scene3d-renderer="unsupported"]) > .deformable-preview {
+  display: grid;
+  grid-template-columns: var(--preview-columns, 1.6fr 1fr);
+  align-items: center;
+  gap: clamp(1rem, 3vw, 3rem);
+}
+.deformable-demo:has([data-gosx-engine-unsupported], [data-gosx-scene3d-unsupported], [data-gosx-scene3d-renderer="unsupported"]) > :is(.deformable-nav, .deformable-workspace) {
+  display: none;
+}
+.deformable-preview img {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: .8rem;
+}
+.deformable-preview h2 { margin: 0; font-size: clamp(1.45rem, 2.6vw, 2.25rem); }
+.deformable-preview p { color: var(--muted); line-height: 1.55; max-width: 36ch; }
+.deformable-preview a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent);
+  text-underline-offset: .2em;
+}
+@media (max-width: 48rem) {
+  .deformable-demo { --preview-columns: minmax(0, 1fr); }
+}
+.deformable-workspace .demo-orbit a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: .85rem;
+  background: var(--accent);
+  color: #112119;
+  font-weight: 650;
+  text-decoration: none;
+  border-radius: .5rem;
+}
+@media (max-width: 32rem) {
+  .deformable-head h1 { font-size: var(--type-xl); }
+  .deformable-demo > .deformable-nav { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .deformable-demo > .deformable-nav a { justify-content: center; padding: .25rem; font-size: var(--type-sm); }
+}

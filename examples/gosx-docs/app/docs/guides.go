@@ -42,6 +42,7 @@ var (
 	guideHeading = regexp.MustCompile(`(?s)<(h[23])>(.*?)</h[23]>`)
 	guideTag     = regexp.MustCompile(`<[^>]*>`)
 	guideHref    = regexp.MustCompile(`href="([^"]*)"`)
+	guideFence   = regexp.MustCompile(`<pre><code(?: class="language-([a-zA-Z0-9_+.-]+)")?>([^<]*)</code></pre>`)
 	guideCache   sync.Map // slug -> renderedGuide; the Markdown is embedded, so it never changes
 )
 
@@ -172,7 +173,17 @@ func renderGuide(entry docsapp.DocEntry) (renderedGuide, error) {
 		href := html.UnescapeString(guideHref.FindStringSubmatch(match)[1])
 		return `href="` + html.EscapeString(guideLink(href)) + `"`
 	})
-	return renderedGuide{html: body, toc: toc}, nil
+	return renderedGuide{html: guideCodeSamples(body), toc: toc}, nil
+}
+
+// Only upgrade plain escaped fences from the sanitized Markdown. Decode once
+// and pass the text through the same highlighting and escaping as GSX guides.
+// Existing markup inside code is left alone.
+func guideCodeSamples(body string) string {
+	return guideFence.ReplaceAllStringFunc(body, func(fence string) string {
+		parts := guideFence.FindStringSubmatch(fence)
+		return gosx.RenderHTML(docsapp.CodeBlock(parts[1], html.UnescapeString(parts[2])))
+	})
 }
 
 // guideLink maps a link written for GitHub onto the site: a link to another

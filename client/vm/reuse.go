@@ -590,7 +590,7 @@ func (plan *reusePlan) watchBit(key watchKey, fields []string) (uint64, bool) {
 //   - OpSignalUpdate, which both reads and writes.
 func isPureOp(op program.OpCode) bool {
 	switch op {
-	case program.OpLitString, program.OpLitInt, program.OpLitFloat, program.OpLitBool,
+	case program.OpLitString, program.OpLitInt, program.OpLitFloat, program.OpLitBool, program.OpOmitAttr,
 		program.OpAdd, program.OpSub, program.OpMul, program.OpDiv, program.OpMod, program.OpNeg,
 		program.OpEq, program.OpNeq, program.OpLt, program.OpGt, program.OpLte, program.OpGte,
 		program.OpAnd, program.OpOr, program.OpNot,
@@ -1028,6 +1028,9 @@ func (vm *VM) reuseResolvedNode(tree *ResolvedTree, nodeID int) (int, bool) {
 	if delta := base - int(span.start); delta != 0 {
 		for i := base; i < len(tree.Nodes); i++ {
 			node := &tree.Nodes[i]
+			if vm.rowCaptures != nil {
+				node.rebaseRowEvents(i)
+			}
 			if len(node.Children) == 0 {
 				continue
 			}
@@ -1154,6 +1157,9 @@ func (vm *VM) tryReuseRow(tree *ResolvedTree, out []int, source, i int, item, ke
 		backing := make([]int, total)
 		for n := base; n < len(tree.Nodes); n++ {
 			node := &tree.Nodes[n]
+			if vm.rowCaptures != nil {
+				node.rebaseRowEvents(n)
+			}
 			if len(node.Children) == 0 {
 				continue
 			}

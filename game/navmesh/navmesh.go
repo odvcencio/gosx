@@ -1170,12 +1170,15 @@ func (m *NavMesh) FindPath(start, end Vec3, filter QueryFilter) (PathResult, boo
 	if len(corridor) == 0 {
 		return PathResult{}, false
 	}
-	if !reached {
+	// Only retry an off-mesh start close to an edge. A valid start on a
+	// separate island must stay there, even if another island reaches the goal.
+	snap := 2 * max(m.AgentRadius, filter.AgentRadius)
+	if !reached && snap > 0 && start.Distance(startPt) <= snap && (start.X != startPt.X || start.Z != startPt.Z) {
 		// The nearest polygon to start may be a scrap cut off from the rest of the mesh (a body that
 		// stands a little off the mesh edge snaps to whatever is closest, such as the walled-in floor
 		// inside a solid box). Before settling for a partial path, try the other polygons near start
 		// from the closest outward and keep the first that reaches the goal.
-		for _, cand := range m.nearbyPolys(start, searchExt, filter, startPoly) {
+		for _, cand := range m.nearbyPolys(start, snap, filter, startPoly) {
 			cCorridor, cLinks, cCost, cReached := m.astarCorridor(cand.poly, endPoly, cand.pt, endPt, extraRadius, filter)
 			if cReached && len(cCorridor) > 0 {
 				startPoly, startPt = cand.poly, cand.pt
@@ -1208,7 +1211,8 @@ type nearbyPoly struct {
 
 // nearbyPolys lists the passable polygons whose bounds overlap the box around pos, closest first,
 // leaving out skip. At most eight are returned.
-func (m *NavMesh) nearbyPolys(pos, halfExtents Vec3, filter QueryFilter, skip int) []nearbyPoly {
+func (m *NavMesh) nearbyPolys(pos Vec3, radius float64, filter QueryFilter, skip int) []nearbyPoly {
+	halfExtents := Vec3{radius, radius, radius}
 	qmin, qmax := pos.Sub(halfExtents), pos.Add(halfExtents)
 	var out []nearbyPoly
 	for pi := range m.Polys {
@@ -1217,7 +1221,9 @@ func (m *NavMesh) nearbyPolys(pos, halfExtents Vec3, filter QueryFilter, skip in
 			continue
 		}
 		cp, _ := m.ClosestPointOnPoly(pos, pi)
-		out = append(out, nearbyPoly{poly: pi, pt: cp, d2: cp.Sub(pos).Len2()})
+		if d2 := cp.Sub(pos).Len2(); d2 <= radius*radius {
+			out = append(out, nearbyPoly{poly: pi, pt: cp, d2: d2})
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].d2 != out[j].d2 {
