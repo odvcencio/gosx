@@ -842,3 +842,40 @@ func TestStartButtonDefaults(t *testing.T) {
 		t.Fatal("back bindings")
 	}
 }
+
+func TestMouseAndWheelDeltaReportWhatWasFedSinceTheLastUpdate(t *testing.T) {
+	m := NewMap()
+	m.Define(Context{Name: "g", Actions: []ActionDef{
+		{Name: "look_x", Kind: Axis, Bindings: []Binding{{Source: Motion(CodeMouseDX)}}},
+	}})
+	m.Push("g")
+
+	m.Feed(Event{Device: DeviceMouse, Source: Motion(CodeMouseDX), Value: -42.5})
+	m.Feed(Event{Device: DeviceMouse, Source: Motion(CodeMouseDX), Value: -17.5})
+	m.Feed(Event{Device: DeviceMouse, Source: Motion(CodeMouseDY), Value: 88})
+	m.Feed(Event{Device: DeviceMouse, Source: Motion(CodeWheelX), Value: 3})
+	m.Feed(Event{Device: DeviceMouse, Source: Motion(CodeWheelY), Value: -120})
+	if dx, dy := m.MouseDelta(); dx != 0 || dy != 0 {
+		t.Fatalf("MouseDelta before Update = (%v, %v), want (0, 0)", dx, dy)
+	}
+	m.Update(frame)
+
+	if dx, dy := m.MouseDelta(); dx != -60 || dy != 88 {
+		t.Fatalf("MouseDelta = (%v, %v), want (-60, 88)", dx, dy)
+	}
+	if wx, wy := m.WheelDelta(); wx != 3 || wy != -120 {
+		t.Fatalf("WheelDelta = (%v, %v), want (3, -120)", wx, wy)
+	}
+	// The action keeps its limit; the raw reading does not have one.
+	if v := m.Value("look_x"); v != -1 {
+		t.Fatalf("look_x = %v, want -1", v)
+	}
+
+	m.Update(frame)
+	if dx, dy := m.MouseDelta(); dx != 0 || dy != 0 {
+		t.Fatalf("MouseDelta on a still frame = (%v, %v), want (0, 0)", dx, dy)
+	}
+	if wx, wy := m.WheelDelta(); wx != 0 || wy != 0 {
+		t.Fatalf("WheelDelta on a still frame = (%v, %v), want (0, 0)", wx, wy)
+	}
+}

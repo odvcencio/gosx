@@ -4397,7 +4397,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var mix = (h: number, v: number) => ((h ^ v) * 16777619) >>> 0, sc = 0, dc = 0, sh = 0, dh = 0;
     for (var o of bundle?.meshObjects || []) if (o?.castShadow) {
       var h = (o.id ? String(o.id).length : 1) + (o.vertexOffset | 0) * 31 + (o.vertexCount | 0) * 7;
-      if (o.isDynamic || o.skin || o.computedMorph || o.dynamic) { dc++; dh = mix(dh, h); } else { sc++; sh = mix(sh, h); }
+      if (o.isDynamic || o.skin || o.computedMorph || o.dynamic || o._crowdBatch) { dc++; dh = mix(dh, h); } else { sc++; sh = mix(sh, h); }
     }
     var inst = wgpuShadowAtlasInstancedHash(bundle, mix, sc, dc, sh, dh);
     sc = inst.sc; dc = inst.dc; sh = inst.sh; dh = inst.dh;

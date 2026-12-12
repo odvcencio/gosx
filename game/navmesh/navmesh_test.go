@@ -457,6 +457,86 @@ func TestAStarAdmissibleHeuristicFindsOptimalShortcutPortal(t *testing.T) {
 	}
 }
 
+// A start point that stands off the mesh edge snaps to the nearest polygon. When that polygon is a
+// scrap cut off from the rest of the mesh, FindPath must use the next polygon that reaches the goal
+// instead of returning a partial path.
+func TestFindPathStartSnapSkipsDisconnectedScrap(t *testing.T) {
+	m := &navmesh.NavMesh{
+		Version:     1,
+		AgentRadius: 0.2,
+		AgentHeight: 1.0,
+		Verts: []navmesh.Vec3{
+			// Main floor [0..10] x [0..4] as two polygons.
+			{0, 0, 0}, {5, 0, 0}, {5, 0, 4}, {0, 0, 4}, {10, 0, 0}, {10, 0, 4},
+			// Scrap [2..3] x [4.5..5.5], not touching the main floor.
+			{2, 0, 4.5}, {3, 0, 4.5}, {3, 0, 5.5}, {2, 0, 5.5},
+		},
+		Polys: []navmesh.Poly{
+			{Verts: []int32{0, 1, 2, 3}, Area: 1, Flags: 1},
+			{Verts: []int32{1, 4, 5, 2}, Area: 1, Flags: 1},
+			{Verts: []int32{6, 7, 8, 9}, Area: 1, Flags: 1},
+		},
+	}
+	m.RecomputeBoundsAndAdjacency()
+	start := navmesh.Vec3{X: 2.5, Y: 0, Z: 4.3} // 0.3 m past the main floor, 0.2 m from the scrap's edge
+	goal := navmesh.Vec3{X: 9, Y: 0, Z: 2}
+	// The nearest polygon to start is the main floor (distance 0.3) or the scrap (0.2).
+	idx, _, _ := m.FindNearestPoly(start, navmesh.Vec3{X: 4, Y: 6, Z: 4}, navmesh.DefaultFilter())
+	if idx != 2 {
+		t.Fatalf("setup: nearest polygon = %d, want the scrap (2)", idx)
+	}
+	res, found := m.FindPath(start, goal, navmesh.DefaultFilter())
+	if !found || res.Partial {
+		t.Fatalf("FindPath found=%v partial=%v, want a full path", found, res.Partial)
+	}
+	last := res.Waypoints[len(res.Waypoints)-1]
+	if math.Abs(last.X-goal.X) > 1e-6 || math.Abs(last.Z-goal.Z) > 1e-6 {
+		t.Fatalf("path ends at %+v, want %+v", last, goal)
+	}
+	// A reachable polygon across a gap cannot replace a valid start.
+	if r, ok := m.FindPath(navmesh.Vec3{X: 2.5, Z: 5}, goal, navmesh.DefaultFilter()); !ok || !r.Partial || r.Polys[0] != 2 {
+		t.Fatalf("disconnected start moved off island: %+v", r)
+	}
+	// The same island remains reachable.
+	m2 := *m
+	res2, found2 := m2.FindPath(navmesh.Vec3{X: 2.5, Y: 0, Z: 5}, navmesh.Vec3{X: 2.5, Y: 0, Z: 5.4}, navmesh.DefaultFilter())
+	if !found2 || res2.Partial {
+		t.Fatalf("same-scrap path found=%v partial=%v", found2, res2.Partial)
+	}
+}
+
+// The funnel must pick the corner of the portal that the straight line misses. This is a gallery
+// from a shipped map: a convex room (A) borders a long thin triangle (B) along the edge
+// (4.36,-13.80)-(14.08,-14.16). The line between the two polygon centers runs past that edge,
+// which used to flip left and right and put the path corner at the far end of the edge.
+func TestFindPathFunnelCornerWithThinNeighbour(t *testing.T) {
+	m := &navmesh.NavMesh{
+		Version:     1,
+		AgentRadius: 0.2,
+		AgentHeight: 1.0,
+		Verts: []navmesh.Vec3{
+			{14.08, 0, -14.16}, {14.08, 0, -10.92}, {9.04, 0, -10.92}, {4.36, 0, -11.28}, {4.36, 0, -13.80}, // A
+			{-10.76, 0, -14.16}, // B tip
+		},
+		Polys: []navmesh.Poly{
+			{Verts: []int32{0, 1, 2, 3, 4}, Area: 1, Flags: 1},
+			{Verts: []int32{5, 0, 4}, Area: 1, Flags: 1},
+		},
+	}
+	m.RecomputeBoundsAndAdjacency()
+	start := navmesh.Vec3{X: 8.1, Y: 0, Z: -13.0}
+	goal := navmesh.Vec3{X: -2, Y: 0, Z: -14.1}
+	res, found := m.FindPath(start, goal, navmesh.DefaultFilter())
+	if !found || res.Partial {
+		t.Fatalf("found=%v partial=%v", found, res.Partial)
+	}
+	for _, w := range res.Waypoints[1 : len(res.Waypoints)-1] {
+		if w.X > 4.5 {
+			t.Fatalf("path has a corner at the far end of the portal: %+v", res.Waypoints)
+		}
+	}
+}
+
 func twoSquareMesh() *navmesh.NavMesh {
 	m := &navmesh.NavMesh{
 		Version:     1,

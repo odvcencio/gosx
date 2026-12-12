@@ -290,8 +290,8 @@ test("A.4: Meshopt decodes INDICES (0xd0 & 0xd1), QUATERNION filter, and vertex 
   const m = ctx.window.__gosx_scene3d_asset_ext.meshopt;
 
   // 1) INDICES v0 (0xd0): deltas [0, +1, +1] -> [0, 1, 2]
-  // zigzag(0)=0, zigzag(1)=2, zigzag(1)=2
-  const seqV0 = new Uint8Array([0xd0, 0x00, 0x02, 0x02, 0, 0, 0, 0]);
+  // Both versions reserve bit zero for predictor selection: zigzag(+1) << 1 = 4.
+  const seqV0 = new Uint8Array([0xd0, 0x00, 0x04, 0x04, 0, 0, 0, 0]);
   const decV0 = new Uint16Array(m.decode(3, 2, seqV0, "INDICES", "NONE").buffer);
   assert.deepEqual(Array.from(decV0), [0, 1, 2]);
 
@@ -303,8 +303,8 @@ test("A.4: Meshopt decodes INDICES (0xd0 & 0xd1), QUATERNION filter, and vertex 
   assert.deepEqual(Array.from(decV1), [0, 10, 1, 11]);
 
   // 3) Vertex v1 (0xa1) with 4-byte channel mode 2 (32-bit XOR) + identity block:
-  // 1 vertex, stride 4, mode=32-bit XOR (channel byte = 0x02), header groups=1 mode=0 (zeros).
-  const v1Stream = new Uint8Array(1 + 4 * 1 + 24);
+  // 1 vertex, stride 4, mode=32-bit XOR (channel byte = 0x02), one control byte and four zero group headers.
+  const v1Stream = new Uint8Array(1 + 1 + 4 + 24);
   v1Stream[0] = 0xa1;
   // tail: last vertex = [0x11, 0x22, 0x33, 0x44] at len - 5 .. len - 1, channel mode = 0x02 at len - 1
   const tBase = v1Stream.length - 5;

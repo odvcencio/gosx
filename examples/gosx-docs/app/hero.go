@@ -6,7 +6,7 @@ import (
 	"m31labs.dev/gosx/scene"
 )
 
-// HeroScene is the home-page hero: gold and silver solids in a field of drifting
+// HeroScene is the home-page hero: brass and blue enamel solids in a field of drifting
 // motes. Its Scene3D work is held by a down-only budget (perf/budgets), so this
 // scene gets its finish from material choices that add no draws or passes: a
 // clearcoat on the gold ring and pyramid.
@@ -14,7 +14,7 @@ func HeroScene() scene.Props {
 	return scene.Props{
 		Width:      1920,
 		Height:     1080,
-		Background: "#000000",
+		Background: "#090e16",
 		Responsive: scene.Bool(true),
 		FillHeight: scene.Bool(true),
 		Controls:   "orbit",
@@ -25,37 +25,37 @@ func HeroScene() scene.Props {
 			Far:      1000,
 		},
 		Environment: scene.Environment{
-			AmbientColor:     "#ffffff",
-			AmbientIntensity: 0.15,
+			AmbientColor:     "#d0e7ff",
+			AmbientIntensity: 0.34,
 			Exposure:         1.2,
 			ToneMapping:      "aces",
-			FogColor:         "#000000",
+			FogColor:         "#090e16",
 			FogDensity:       0.008,
 		},
 		Graph: scene.NewGraph(
 			scene.DirectionalLight{
 				Color:      "#fff1d6",
-				Intensity:  1.2,
-				Direction:  scene.Vec3(0.3, -1, -0.5),
+				Intensity:  1.8,
+				Direction:  scene.Vec3(0.65, -1, -0.75),
 				CastShadow: true,
 			},
 			scene.PointLight{
-				Color:     "#D4AF37",
-				Intensity: 0.8,
-				Position:  scene.Vec3(-3, 4, 2),
+				Color:     "#72c5ff",
+				Intensity: 4.5,
+				Position:  scene.Vec3(4, 3, 1),
 				Range:     20,
 			},
 			scene.Mesh{
 				Geometry: scene.TorusGeometry{
 					Radius:          2.5,
-					Tube:            0.08,
+					Tube:            0.11,
 					RadialSegments:  64,
 					TubularSegments: 128,
 				},
 				Material: scene.StandardMaterial{
-					Color:     "#D4AF37",
+					Color:     "#ffb950",
 					Roughness: 0.2,
-					Metalness: 0.9,
+					Metalness: 0.53,
 					Clearcoat: 0.4,
 				},
 				Position:      scene.Vec3(2.4, 1.5, 0),
@@ -67,9 +67,9 @@ func HeroScene() scene.Props {
 			scene.Mesh{
 				Geometry: scene.SphereGeometry{Segments: 48},
 				Material: scene.StandardMaterial{
-					Color:     "#E8E8E8",
+					Color:     "#59baff",
 					Roughness: 0.1,
-					Metalness: 1.0,
+					Metalness: 0.32,
 				},
 				Position:      scene.Vec3(2.4, 1.5, 0),
 				CastShadow:    true,
@@ -78,27 +78,27 @@ func HeroScene() scene.Props {
 			scene.Mesh{
 				Geometry: scene.BoxGeometry{Width: 0.6, Height: 0.6, Depth: 0.6},
 				Material: scene.StandardMaterial{
-					Color:     "#C0C0C0",
+					Color:     "#b6d5f1",
 					Roughness: 0.3,
 					Metalness: 0.8,
 				},
 				Position:      scene.Vec3(5.0, 0.9, -1.5),
-				Spin:          scene.Rotate(0, 0.005, 0),
+				Spin:          scene.Rotate(0.12, 0.24, 0),
 				Drift:         scene.Vec3(0, 0.3, 0),
 				DriftSpeed:    0.8,
 				CastShadow:    true,
 				ReceiveShadow: true,
 			},
 			scene.Mesh{
-				Geometry: scene.PyramidGeometry{},
+				Geometry: scene.PyramidGeometry{Width: 1.05, Height: 1.3, Depth: 1.05},
 				Material: scene.StandardMaterial{
-					Color:     "#c9a227",
+					Color:     "#f48147",
 					Roughness: 0.34,
-					Metalness: 0.7,
+					Metalness: 0.42,
 					Clearcoat: 0.3,
 				},
-				Position:      scene.Vec3(0.8, 0.45, 2.2),
-				Spin:          scene.Rotate(0, -0.004, 0),
+				Position:      scene.Vec3(0.6, 1.32, 3.25),
+				Spin:          scene.Rotate(0, -0.15, 0),
 				Drift:         scene.Vec3(0, 0.2, 0),
 				DriftSpeed:    1.2,
 				CastShadow:    true,

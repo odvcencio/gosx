@@ -611,7 +611,14 @@ function sceneWebGLBindDirectVAO(gl: any, program: object | null, obj: any, attr
   const attrs: SceneWebGLVAOAttributeSpec[] = [];
   for (const row of "positions:position:3 normals:normal:3 uvs:uv:2 uvs1:uv1:2 tangents:tangent:4 joints:joints:4 weights:weights:4".split(" ")) {
     const [k, ak, sz] = row.split(":"), rec = map[k], loc = attribs[ak];
-    if (rec?.buffer && Number.isFinite(loc) && loc >= 0) attrs.push({ location: loc, buffer: rec.buffer, size: +sz, byteLength: rec.byteLength });
+    if (!Number.isFinite(loc) || loc < 0) continue;
+    // A shadow pass can seed the cache with just positions and indices.
+    // Let the draw path upload missing streams before acquiring a color VAO.
+    if (!rec?.buffer) {
+      if (obj.vertices[k]?.length) return false;
+      continue;
+    }
+    attrs.push({ location: loc, buffer: rec.buffer, size: +sz, byteLength: rec.byteLength });
   }
   if (!attrs.length) return false;
   return Boolean(sceneWebGLAcquireVAO(gl, state.vaoCache, attrs, map.indices?.buffer || null, map.indices?.byteLength, false, program || state.activeProgram));

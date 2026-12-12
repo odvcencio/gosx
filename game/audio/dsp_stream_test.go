@@ -5,6 +5,7 @@ import (
 	"math"
 	"runtime"
 	"testing"
+	"time"
 
 	"m31labs.dev/gosx/game"
 	audiohost "m31labs.dev/gosx/game/audio/host"
@@ -381,6 +382,13 @@ func TestMixerOpenStreamNeedsSharedHost(t *testing.T) {
 	}
 	shared := NewMixer(sharedStreamHost{newDSPFakeHost()})
 	tr, err := shared.OpenStream(StreamOptions{URL: "/music/x.ogg"})
+	if runtime.GOOS == "js" {
+		// A shared host reaches the streaming backend. Node has no DOM.
+		if err == nil || err.Error() != "audio: document unavailable for streaming" {
+			t.Fatalf("shared mixer did not reach the DOM backend: %v", err)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatalf("shared mixer stream: %v", err)
 	}
@@ -401,5 +409,50 @@ func TestNilStreamTrackIsSafe(t *testing.T) {
 	tr.Seek(3)
 	if tr.URL() != "" || tr.Bus() != "" || tr.Position() != 0 || tr.Duration() != 0 || tr.Playing() || tr.Routed() {
 		t.Fatal("nil track getters returned non-zero values")
+	}
+}
+
+type pendingPlayback struct {
+	streamBackend
+	track            *StreamTrack
+	started, release chan struct{}
+}
+
+func (p *pendingPlayback) beginPlay() (func() error, error) {
+	if p.track.mu.TryLock() {
+		p.track.mu.Unlock()
+		return nil, errors.New("unsynchronized playback start")
+	}
+	return func() error { close(p.started); <-p.release; return nil }, nil
+}
+func (p *pendingPlayback) Close() {}
+
+func TestStreamPlaySerializesStartButCanCloseWhilePending(t *testing.T) {
+	tr := new(StreamTrack)
+	b := &pendingPlayback{track: tr, started: make(chan struct{}), release: make(chan struct{})}
+	tr.backend = b
+	done := make(chan error, 1)
+	go func() { done <- tr.Play() }()
+	select {
+	case err := <-done:
+		t.Fatalf("play returned before settlement: %v", err)
+	case <-b.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("play never started")
+	}
+	closed := make(chan struct{})
+	go func() { tr.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
+		close(b.release)
+		t.Fatal("Close blocked on playback promise")
+	}
+	close(b.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if tr.Play() == nil {
+		t.Fatal("restarted a closed stream")
 	}
 }

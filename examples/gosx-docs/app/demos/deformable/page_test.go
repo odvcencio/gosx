@@ -1,6 +1,7 @@
 package deformable
 
 import (
+	"math"
 	"net/http/httptest"
 	"strconv"
 	"testing"
@@ -132,5 +133,46 @@ func TestReplayKeepsFixedBudgetAndFoldSurface(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestHeroCapeStartsClearAndReceivesContact(t *testing.T) {
+	cfg := SceneConfigForOptions(DemoOptions{Preset: PresetHeroCape})
+	ir := cfg.Scene.SceneIR()
+	objects := map[string]scene.ObjectIR{}
+	for _, obj := range ir.Objects {
+		objects[obj.ID] = obj
+	}
+	ball, arm, cape := objects["collision-sphere-mesh"], objects["hero-capsule-mesh"], objects[PresetHeroCape]
+	if ball.Radius <= 0 || arm.Height <= 0 || cape.Vertices == nil || len(cape.Vertices.Positions) == 0 {
+		t.Fatal("missing cape or moving colliders")
+	}
+	// An XY spin and a YZ translation must stay in separate X ranges.
+	if arm.X+arm.Height/2+arm.RadiusTop >= ball.X-ball.Radius {
+		t.Fatal("arm sweep overlaps the sphere lane")
+	}
+	ch := ir.Animations[0].Channels[0]
+	if ch.TargetID != ball.ID || len(ch.Values) < 6 {
+		t.Fatal("missing sphere motion")
+	}
+	margin := cfg.Scene.Deformables[0].Solver.ContactRadius
+	hit := false
+	p := cape.Vertices.Positions
+	for i := 0; i < len(p); i += 3 {
+		x, y, z := p[i], p[i+1], p[i+2]
+		if z+margin >= ball.Z-ball.Radius {
+			t.Fatalf("sphere starts inside the cape at vertex %d", i/3)
+		}
+		dx, dy := -math.Sin(arm.RotationZ), math.Cos(arm.RotationZ)
+		u := max(-arm.Height/2, min(arm.Height/2, (x-arm.X)*dx+(y-arm.Y)*dy))
+		if math.Hypot(math.Hypot(x-arm.X-u*dx, y-arm.Y-u*dy), z-arm.Z) <= arm.RadiusTop+margin {
+			t.Fatalf("arm starts inside the cape at vertex %d", i/3)
+		}
+		if math.Hypot(math.Hypot(x-ball.X-ch.Values[3], y-ball.Y-ch.Values[4]), z-ball.Z-ch.Values[5]) < ball.Radius {
+			hit = true
+		}
+	}
+	if !hit {
+		t.Fatal("sphere no longer reaches the drape")
 	}
 }
