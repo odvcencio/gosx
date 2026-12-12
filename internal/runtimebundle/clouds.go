@@ -57,6 +57,16 @@ func cloudLibrary(source string, wgsl bool) (string, error) {
 	return "vec4 gosxCloudSurface(vec3 ray,vec3 eye,vec4 settings,vec4 drift,vec3 ambient,vec3 sunLight,vec3 sun,vec3 horizon) {\n" + body + "}\n", nil
 }
 
+// Keep line numbers and identifiers intact for shader diagnostics. Only
+// strip formatting around complete operators emitted by Selena.
+func compactCloudLibrary(source string) string {
+	lines := strings.Split(source, "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimLeft(line, " \t")
+	}
+	return strings.NewReplacer(", ", ",", " = ", "=", " += ", "+=").Replace(strings.Join(lines, "\n"))
+}
+
 func generateCloudLibrary(dir string, check bool) error {
 	requested := map[string]bool{}
 	for _, entry := range outputs {
@@ -91,6 +101,7 @@ func generateCloudLibrary(dir string, check bool) error {
 		if err != nil {
 			return err
 		}
+		library = compactCloudLibrary(library)
 		block := "// BEGIN SELENA CLOUDS: generated from scene/clouds.sel; do not edit.\n" + fmt.Sprintf("const SCENE_CLOUD_LIBRARY_%s = %s;\n", strings.ToUpper(string(a.Target)), strconv.Quote(library)) + "// END SELENA CLOUDS\n"
 		path := filepath.Join(dir, "../runtime/scene3d/"+backend+"-atmosphere.ts")
 		current, err := os.ReadFile(path)
