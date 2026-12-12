@@ -104,10 +104,8 @@ func orreryNodes() []scene.Node {
 
 	nodes := []scene.Node{
 		scene.DirectionalLight{
-			// The WebGL shadow pass blows out the iron steps under this key.
-			// Keep the brass highlights and let the heart supply the glow.
 			ID: "orrery-key", Color: "#fff1db", Intensity: 1.7,
-			Direction: scene.Vec3(-0.5, -1, -0.42),
+			Direction: scene.Vec3(-0.5, -1, -0.42), CastShadow: true, ShadowBias: -0.001, ShadowSize: 1024, ShadowSoftness: 0.1,
 		},
 		scene.PointLight{
 			ID: "orrery-heart-light", Color: "#ccb9ff", Intensity: 1.8,
