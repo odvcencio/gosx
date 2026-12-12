@@ -5,6 +5,7 @@ package audiohost
 import (
 	"context"
 	"slices"
+	"strings"
 	"syscall/js"
 	"testing"
 	"time"
@@ -336,10 +337,21 @@ func TestCapturePort(t *testing.T) {
 		t.Fatalf("end reason = %v, want stop", input.CaptureEndReason())
 	}
 
+	// BeginLimited refuses a limit below the lead by name, before any
+	// message is sent.
+	beginsBefore := len(pair.messages("begin"))
+	if err := input.BeginLimited(Start{LeadFrames: 512}, 100); err == nil || !strings.Contains(err.Error(), "frame limit 100 is below lead frames 512") {
+		t.Fatalf("BeginLimited(lead 512, limit 100) = %v, want the named frame-limit refusal", err)
+	}
+	if got := len(pair.messages("begin")); got != beginsBefore {
+		t.Fatalf("refused BeginLimited sent a begin message: %d, want %d", got, beginsBefore)
+	}
+
 	// BeginLimited: a limit round-trip. The automatic end (reason limit)
 	// ends the session, is exposed as state, and a following Stop returns
-	// the intact end without another stop message.
-	if _, err := rig.beginAsync(t, 256, start); err != nil {
+	// the intact end without another stop message. The limit (256) covers
+	// the lead (128), as BeginLimited requires.
+	if _, err := rig.beginAsync(t, 256, Start{LeadFrames: 128}); err != nil {
 		t.Fatalf("begin limited: %v", err)
 	}
 	begins := pair.messages("begin")
@@ -527,6 +539,14 @@ func TestCapturePortStandalone(t *testing.T) {
 		mainSent = append(mainSent, args[0])
 		return nil
 	})
+	var nodeConnects []js.Value
+	fixture.method(fixture.worklet, "connect", func(args []js.Value) any {
+		if len(args) > 0 {
+			nodeConnects = append(nodeConnects, args[0])
+			return args[0]
+		}
+		return nil
+	})
 	_ = rig
 
 	host2, err := NewHostJS()
@@ -560,5 +580,11 @@ func TestCapturePortStandalone(t *testing.T) {
 	}
 	if rig.fake.sourceConnects == 0 {
 		t.Fatal("standalone input source was never connected to its node")
+	}
+	if len(nodeConnects) != 1 {
+		t.Fatalf("standalone node connects = %d, want 1 to the host destination", len(nodeConnects))
+	}
+	if !nodeConnects[0].Equal(jsValueOf(host2.Destination())) {
+		t.Fatal("standalone node was not connected to the host destination")
 	}
 }

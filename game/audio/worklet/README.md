@@ -110,8 +110,28 @@ ring fills now stops playback when a stall outlasts the ring, where the music
 used to go on and the messages were lost. The processor cannot see a reactor that
 drops messages without a fault.
 
-Validation runs in Go and the processor. Native asset tests enforce 24 KiB raw
-and 6 KiB gzip limits. The Node suite exercises a separate mono backend with
+Capture preroll: a `begin` with `leadFrames` stamps the first captured frame
+`-leadFrames`. While the engine cursor is negative the processor captures the
+input but does not render the reactor (unless the begin is free-run, where no
+onset is expected): only the validated count-in clicks sound - mixed into the
+backing on a playing free-run node, and in place of the backing on a stopped
+or capture-only node - and the reactor's first sample lands exactly at capture
+frame zero. A session that ends during a non-free-run lead keeps withholding
+the onset, silent and with no further clicks, until frame zero; a transport
+stop, start or seek drops that leftover lead so a later play is not delayed,
+and a session that ends while the transport is stopped leaves no lead behind
+at all. A `begin` on a node without a transport is treated as free-run, so
+the backing keeps playing and the clicks mix into it. A non-free-run `begin`
+on a running transport cuts the backing at once and fades it back in at frame
+zero; a seek, a stopped transport or free-run avoids the cut. No chunk spans frame zero, lead frames count toward the caller's frame
+cap, a frame limit below `leadFrames` is refused, and a seek or promotion
+during the lead flags exactly one discontinuity on the next chunk. Input is
+never echoed to the output. The standalone capture node built by
+`ConnectStandalone` is connected to the host destination; its output carries
+only the count-in clicks, never input.
+
+Validation runs in Go and the processor. Native asset tests enforce 28 KiB raw
+and 8 KiB gzip limits. The Node suite exercises a separate mono backend with
 different record sizes and export names. Applications should additionally test
 their actual kernel and listen/check PCM in a browser.
 

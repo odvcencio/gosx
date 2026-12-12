@@ -38,7 +38,8 @@ async function fixture({captureOnly = false, b = backend, rate = 48000} = {}) {
       test_out_ptr() { return 4096; }, test_cmd_ptr() { return 1024; }, test_cmd_cap() { return 8; },
       test_msg_ptr() { return 3072; }, test_msg_drain() { return 0; },
       test_cmd_commit(n) { commits.push(n); return 0; },
-      test_render(n) { new Float32Array(memory.buffer, 4096, b.maxFrames).fill(.25, 0, n); },
+      test_render(n) { const out = new Float32Array(memory.buffer, 4096, b.channels * b.maxFrames);
+        for (let c = 0; c < b.channels; c++) out.fill(.25, c * b.maxFrames, c * b.maxFrames + n); },
     };
     reactors.push({x});
     return {exports: x};
@@ -130,12 +131,13 @@ function fixtureHeader({seq, engineEpoch, deviceEpoch, engine, device, gap, rate
 test('mono ramp in rendering mode: stamped slices, header fixture, no echo', async () => {
   const f = await fixture({});
   const cp = capPortFake(); attach(f, cp, 1, 1);
-  begin(cp, {lead: 256});
+  begin(cp, {lead: 256}); // no clicks, and no transport: the begin is free-run, backing renders through the lead
   assert.equal(cp.rec.filter(m => m.t === 'started').length, 1);
   for (let q = 0; q < 3; q++) {
     const {outputs, alive} = f.render([ramp(128, q * 128)], 128);
     assert.equal(alive, true);
-    assert.ok(outputs[0].every(v => v === .25), 'playback is the reactor output, never the input');
+    assert.ok(outputs[0].every(v => v === .25),
+      'playback is the reactor output, never the input, and a node without a transport is not withheld');
     returnAll(cp);
   }
   const cs = chunks(cp);
@@ -277,7 +279,9 @@ test('preroll before play splits at playback onset; a seek flags discontinuity',
   f.render([ramp(128)], 128); returnAll(cp); // preroll while stopped: engine -192..-65
   const play = new Uint8Array(16); play[0] = transport.play;
   f.send({t: 'c', bytes: play});
-  f.render([ramp(128, 128)], 128); returnAll(cp); // playing: splits at engine 0
+  const split = f.render([ramp(128, 128)], 128); returnAll(cp); // playing: splits at engine 0
+  assert.ok(split.outputs[0].slice(0, 64).every(v => v === 0), 'lead frames of the onset quantum stay silent');
+  assert.ok(split.outputs[0].slice(64).every(v => v === .25), 'first backing sample is exactly at frame zero');
   const cs = chunks(cp);
   assert.deepEqual(cs.map(c => Number(i64(c.header, 24))), [-192, -64, 0]);
   assert.deepEqual(cs.map(c => u32(c.header, 56)), [128, 64, 64]);
@@ -449,7 +453,9 @@ test('clicks are validated in the processor and refused by name', async () => {
   // Adjacent clicks (the next starts where the previous ends) are accepted.
   begin(cp, {lead: 128, clicks: [click(-128, 32), click(-96)]});
   assert.equal(cp.rec.filter(m => m.t === 'started').length, 1);
-  f.render([ramp(128)], 128); returnAll(cp);
+  const clicked = f.render([ramp(128)], 128); returnAll(cp);
+  assert.ok(clicked.outputs[0].slice(0, 48).every(v => v === .5), 'both pulses sound on a stopped capture-only node');
+  assert.ok(clicked.outputs[0].slice(48).every(v => v === 0), 'silence between the last click and onset');
   assert.equal(chunks(cp).length, 1);
   stop(cp);
 });
@@ -474,4 +480,371 @@ test('header carries device epoch, sequence high word and a zero reserved word',
   assert.equal(h1.device, 0n);
   assert.ok(h1.flags & 2, 'device epoch change is a discontinuity');
   stop(cp);
+});
+
+function assertFrames(actual, want, label) {
+  assert.equal(actual.length, want.length, label + ': length');
+  for (let i = 0; i < want.length; i++) assert.equal(actual[i], want[i], `${label}: frame ${i}`);
+}
+
+test('leads 0, 1, 127, 128 and 129: clicks only before onset, first backing sample exactly at the lead', async () => {
+  for (const lead of [0, 1, 127, 128, 129]) {
+    const f = await fixture({b: {...backend, transport}});
+    const cp = capPortFake(); attach(f, cp, 1, 1);
+    const clicks = [];
+    if (lead === 1) clicks.push({frame: -1, amplitude: -.5, pulseFrames: 1});
+    if (lead > 1) {
+      clicks.push({frame: -lead, amplitude: -.5, pulseFrames: 2});
+      clicks.push({frame: -1, amplitude: .75, pulseFrames: 1}); // impulse one frame before onset
+    }
+    const play = new Uint8Array(16); play[0] = transport.play;
+    begin(cp, {lead, clicks, commands: play}); // begin and its play are consumed atomically
+    assert.equal(cp.rec.filter(m => m.t === 'started').length, 1, `lead ${lead} started`);
+    const quanta = Math.ceil((lead + 300) / 128), total = quanta * 128, outs = [];
+    for (let q = 0; q < quanta; q++) {
+      const {outputs} = f.render([ramp(128, q * 128)], 128);
+      outs.push(...outputs[0]);
+      returnAll(cp);
+    }
+    const want = new Float32Array(total);
+    for (const c of clicks) for (let i = 0; i < c.pulseFrames; i++) want[c.frame + lead + i] = c.amplitude;
+    want.fill(.25, lead);
+    assertFrames(outs, want, `lead ${lead} output`);
+    assert.ok(outs.every(v => v === 0 || v === -.5 || v === .75 || v === .25), `lead ${lead}: no input echo`);
+    const cs = chunks(cp), hs = cs.map(headerOf);
+    assert.equal(hs.reduce((n, h) => n + h.frames, 0), total, `lead ${lead}: exact frame count`);
+    assert.equal(hs[0].engine, BigInt(-lead), `lead ${lead}: first stamp is -remaining`);
+    let device = 0n;
+    for (const h of hs) {
+      assert.equal(h.device, device, `lead ${lead}: device time consecutive, never backwards`);
+      device += BigInt(h.frames);
+      assert.ok(!(h.engine < 0n && h.engine + BigInt(h.frames) > 0n), `lead ${lead}: no packet spans the onset`);
+      if (h.engine < 0n) assert.ok(h.flags & 4, `lead ${lead}: preroll flagged`);
+    }
+    assert.ok(hs.some(h => h.engine === 0n), `lead ${lead}: an onset chunk starts at frame zero`);
+    const pcm = cs.flatMap(c => [...c.pcm.slice(0, u32(c.header, 56))]); // mono: frames only, not the whole slot
+    assert.deepEqual(pcm, [...ramp(total)], `lead ${lead}: captured impulses at lead-1/lead/lead+1 are the input`);
+    stop(cp);
+    assert.deepEqual(ends(cp).map(e => [e.seq, e.trailingGap, e.incomplete, e.reason]),
+      [[cs.length, 0, false, 'stop']], `lead ${lead}: exact final count`);
+  }
+});
+
+test('a full 3/4 bar of preroll sounds only its clicks before frame zero', async () => {
+  const lead = 72000; // 3 beats at 120 BPM and 48 kHz: 3 * 24000 frames
+  const f = await fixture({b: {...backend, transport}});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  const clicks = [
+    {frame: -72000, amplitude: .5, pulseFrames: 16},
+    {frame: -48000, amplitude: -.25, pulseFrames: 16},
+    {frame: -24000, amplitude: .75, pulseFrames: 16},
+    {frame: -16, amplitude: -.75, pulseFrames: 16}, // ends exactly at onset
+  ];
+  const play = new Uint8Array(16); play[0] = transport.play;
+  begin(cp, {lead, clicks, commands: play});
+  const quanta = Math.ceil((lead + 64) / 128), total = quanta * 128, outs = [];
+  for (let q = 0; q < quanta; q++) {
+    const {outputs} = f.render([ramp(128, q * 128)], 128);
+    outs.push(...outputs[0]);
+    returnAll(cp);
+  }
+  const want = new Float32Array(total);
+  for (const c of clicks) for (let i = 0; i < c.pulseFrames; i++) want[c.frame + lead + i] = c.amplitude;
+  want.fill(.25, lead);
+  assertFrames(outs, want, '3/4 bar preroll output');
+  const hs = chunks(cp).map(headerOf);
+  assert.equal(hs.reduce((n, h) => n + h.frames, 0), total);
+  const leadLast = hs.find(h => h.engine === -64n), onset = hs.find(h => h.engine === 0n);
+  assert.deepEqual([leadLast.frames, leadLast.flags], [64, 4], 'last preroll chunk ends at onset');
+  assert.deepEqual([onset.frames, onset.flags], [64, 0], 'onset chunk starts at frame zero');
+  stop(cp);
+  assert.equal(ends(cp).at(-1).seq, hs.length);
+});
+
+test('a seek and a pause during the lead: exactly one discontinuity, clicks stay in the lead', async () => {
+  // The seek and the pause/resume both land inside the 384-frame lead:
+  // quantum 1 leads, the seek flags quantum 2, the stop pauses quantum 3
+  // (still leading, still capturing, its click at -16 sounds), and play
+  // resumes exactly at frame zero in quantum 4.
+  const f = await fixture({b: {...backend, transport}});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  const clicks = [{frame: -384, amplitude: .5, pulseFrames: 16}, {frame: -256, amplitude: -.5, pulseFrames: 16},
+    {frame: -16, amplitude: -.5, pulseFrames: 16}];
+  const play = new Uint8Array(16); play[0] = transport.play;
+  begin(cp, {lead: 384, clicks, commands: play});
+  const first = f.render([ramp(128)], 128); returnAll(cp);
+  assert.ok(first.outputs[0].slice(0, 16).every(v => v === .5));
+  assert.ok(first.outputs[0].slice(16).every(v => v === 0), 'no backing in the first lead quantum');
+  const seek = new Uint8Array(16); seek[0] = transport.seek;
+  new DataView(seek.buffer).setUint32(4, 2, true);
+  f.send({t: 'c', bytes: seek});
+  const second = f.render([ramp(128, 128)], 128); returnAll(cp);
+  assert.ok(second.outputs[0].slice(0, 16).every(v => v === -.5), 'second click sounds after the seek, still in the lead');
+  assert.ok(second.outputs[0].slice(16).every(v => v === 0), 'no backing in the second lead quantum');
+  // Pause inside the lead: the count-in keeps running, captures and clicks on.
+  const stopCmd = new Uint8Array(16); stopCmd[0] = transport.stop;
+  f.send({t: 'c', bytes: stopCmd});
+  const paused = f.render([ramp(128, 256)], 128); returnAll(cp);
+  assert.ok(paused.outputs[0].slice(0, 112).every(v => v === 0), 'paused lead quantum has no backing');
+  assert.ok(paused.outputs[0].slice(112).every(v => v === -.5), 'click ending at onset sounds while paused');
+  // Resume: the backing lands exactly at frame zero, the pause adds no flag.
+  f.send({t: 'c', bytes: play});
+  const onset = f.render([ramp(128, 384)], 128); returnAll(cp);
+  assert.ok(onset.outputs[0].every(v => v === .25), 'backing starts exactly at frame zero after the resume');
+  const resumed = f.render([ramp(128, 512)], 128); returnAll(cp);
+  assert.ok(resumed.outputs[0].every(v => v === .25), 'play keeps rendering past the onset');
+  const all = chunks(cp).map(headerOf);
+  assert.deepEqual(all.map(h => [Number(h.engine), h.frames, h.flags]),
+    [[-384, 128, 4], [-256, 128, 6], [-128, 128, 4], [0, 128, 0], [128, 128, 0]]);
+  assert.equal(all.filter(h => h.flags & 2).length, 1, 'exactly one discontinuity, for the seek; pause and resume add none');
+  stop(cp); // stop in the middle of the session seals exact final counts
+  assert.deepEqual(ends(cp).map(e => [e.seq, e.trailingGap, e.incomplete]), [[5, 0, false]]);
+});
+
+test('a promotion during the lead re-anchors at frame zero with one discontinuity', async () => {
+  const f = await fixture({b: {...backend, transport}});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  const play = new Uint8Array(16); play[0] = transport.play;
+  begin(cp, {lead: 256, clicks: [{frame: -256, amplitude: .5, pulseFrames: 16}], commands: play});
+  const first = f.render([ramp(128)], 128); returnAll(cp);
+  assert.ok(first.outputs[0].every(v => v === 0 || v === .5), 'only the click before promotion');
+  f.send({t: 'i', i: new Uint8Array([75]).buffer, info: {tempoMilli: 120000, requiredCapabilities: 0}, r: 'next'});
+  for (let i = 0; i < 20 && !(f.p.pending && f.p.pending !== true); i++) await tick();
+  assert.ok(f.p.pending && f.p.pending !== true, 'replacement staged while playing');
+  const stopCmd = new Uint8Array(16); stopCmd[0] = transport.stop;
+  f.send({t: 'c', bytes: stopCmd}); // a stop promotes the staged image at once
+  f.render([ramp(128, 128)], 128); returnAll(cp);
+  f.render([ramp(128, 256)], 128); returnAll(cp);
+  const hs = chunks(cp).map(headerOf);
+  assert.deepEqual(hs.map(h => [Number(h.engine), h.frames]), [[-256, 128], [0, 128], [128, 128]]);
+  assert.equal(hs.filter(h => h.flags & 2).length, 1, 'exactly one discontinuity for the promotion');
+  assert.ok(hs[1].flags & 2, 'the re-anchored chunk carries it');
+  stop(cp);
+  assert.deepEqual(ends(cp).map(e => [e.seq, e.trailingGap, e.incomplete]), [[3, 0, false]]);
+});
+
+test('a stalled bank copy still advances during the lead, without rendering the reactor', async () => {
+  const f = await fixture({b: {...backend, transport}});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  const play = new Uint8Array(16); play[0] = transport.play;
+  begin(cp, {lead: 128, clicks: [{frame: -128, amplitude: .5, pulseFrames: 16}], commands: play});
+  const srcs = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6])];
+  const dsts = [new Uint8Array(3), new Uint8Array(3)];
+  let resolved = false;
+  f.p.bankCopy = {chunks: [[srcs[0], dsts[0]], [srcs[1], dsts[1]]], offset: 0,
+    resolve() { resolved = true; }, reject() { assert.fail('bank copy rejected'); }};
+  const leadQ = f.render([ramp(128)], 128); returnAll(cp);
+  assert.deepEqual([...dsts[0]], [1, 2, 3], 'one bank chunk copied during the lead quantum');
+  assert.equal(resolved, false, 'the copy is stalled, not finished');
+  assert.ok(leadQ.outputs[0].slice(0, 16).every(v => v === .5));
+  assert.ok(leadQ.outputs[0].slice(16).every(v => v === 0), 'no backing while the bank copy stalls');
+  const onsetQ = f.render([ramp(128, 128)], 128); returnAll(cp);
+  assert.equal(resolved, true, 'the second quantum finishes the copy');
+  assert.deepEqual([...dsts[1]], [4, 5, 6]);
+  assert.ok(onsetQ.outputs[0].every(v => v === .25), 'backing from frame zero on');
+  stop(cp);
+});
+
+test('lead frames count toward the caller limit', async () => {
+  const f = await fixture({b: {...backend, transport}});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  const play = new Uint8Array(16); play[0] = transport.play;
+  begin(cp, {lead: 128, maxFrames: 192, commands: play});
+  f.render([ramp(128)], 128); returnAll(cp);
+  const second = f.render([ramp(128, 128)], 128); returnAll(cp);
+  assert.ok(second.outputs[0].slice(0, 64).every(v => v === .25), 'onset renders after the lead');
+  const cs = chunks(cp);
+  assert.equal(cs.reduce((n, c) => n + u32(c.header, 56), 0), 192, '128 lead + 64 played frames');
+  assert.deepEqual(ends(cp).map(e => [e.seq, e.reason, e.trailingGap]), [[2, 'limit', 0]]);
+  f.render([ramp(128, 256)], 128);
+  assert.equal(chunks(cp).length, 2, 'nothing captured past the limit');
+});
+
+test('free-run does not withhold the reactor, but a stopped free-run still sounds its clicks', async () => {
+  const f = await fixture({b: {...backend, transport}});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  const play = new Uint8Array(16); play[0] = transport.play;
+  begin(cp, {lead: 128, freeRun: true, clicks: [{frame: -128, amplitude: .9, pulseFrames: 16}], commands: play});
+  const r = f.render([ramp(128)], 128); returnAll(cp);
+  assert.ok(r.outputs[0].slice(0, 16).every(v => Math.abs(v - 1.15) < 1e-6),
+    'free-run click mixes into the playing backing');
+  assert.ok(r.outputs[0].slice(16).every(v => v === .25), 'free-run renders through the lead region');
+  assert.deepEqual(chunks(cp).map(c => Number(i64(c.header, 24))), [-128], 'session frames still stamp the lead');
+  stop(cp);
+  const g = await fixture({captureOnly: true});
+  const gp = capPortFake(); attach(g, gp, 1, 1);
+  begin(gp, {lead: 128, freeRun: true, clicks: [{frame: -128, amplitude: .5, pulseFrames: 16}]});
+  const s = g.render([ramp(128)], 128); returnAll(gp);
+  assert.ok(s.outputs[0].slice(0, 16).every(v => v === .5), 'stopped free-run clicks sound');
+  assert.ok(s.outputs[0].slice(16).every(v => v === 0));
+  stop(gp);
+});
+
+test('a session ending during the lead holds the onset silent until the transport stops', async () => {
+  for (const endIt of [stop, detach]) {
+    const f = await fixture({b: {...backend, transport}});
+    const cp = capPortFake(); attach(f, cp, 1, 1);
+    const clicks = [{frame: -512, amplitude: .5, pulseFrames: 16}, {frame: -256, amplitude: .75, pulseFrames: 16}];
+    const play = new Uint8Array(16); play[0] = transport.play;
+    begin(cp, {lead: 512, clicks, commands: play});
+    const first = f.render([ramp(128)], 128); returnAll(cp);
+    assert.ok(first.outputs[0].slice(0, 16).every(v => v === .5), 'first click sounds while live');
+    assert.ok(first.outputs[0].slice(16).every(v => v === 0));
+    endIt(cp); // the session ends at cursor -384, the transport is still playing
+    const held = f.render([ramp(128, 128)], 128); returnAll(cp);
+    assert.ok(held.outputs[0].every(v => v === 0), 'no backing and no click after the session ended');
+    const stopCmd = new Uint8Array(16); stopCmd[0] = transport.stop;
+    f.send({t: 'c', bytes: stopCmd}); // the transport stop drops the leftover lead
+    const stopped = f.render([ramp(128, 256)], 128); returnAll(cp);
+    assert.ok(stopped.outputs[0].every(v => v === 0), 'silent once the transport stopped');
+    f.send({t: 'c', bytes: play});
+    const resumed = f.render([ramp(128, 384)], 128); returnAll(cp);
+    assert.ok(resumed.outputs[0].every(v => v === .25), 'a later play is not delayed by the leftover lead');
+    assert.equal(chunks(cp).length, 1, 'nothing is captured after the session ended');
+  }
+});
+
+test('a session ending while stopped leaves no lead behind for a later play', async () => {
+  for (const endIt of [stop, detach]) {
+    const f = await fixture({b: {...backend, transport}});
+    const cp = capPortFake(); attach(f, cp, 1, 1);
+    begin(cp, {lead: 256, clicks: [{frame: -256, amplitude: .5, pulseFrames: 16}]});
+    const first = f.render([ramp(128)], 128); returnAll(cp);
+    assert.ok(first.outputs[0].slice(0, 16).every(v => v === .5), 'stopped count-in click sounds');
+    endIt(cp); // ends at cursor -128 while the transport is stopped
+    const play = new Uint8Array(16); play[0] = transport.play;
+    f.send({t: 'c', bytes: play});
+    const played = f.render([ramp(128, 128)], 128); returnAll(cp);
+    assert.ok(played.outputs[0].every(v => v === .25), 'the later play starts at once, no withheld lead');
+  }
+});
+
+test('begin refuses a frame limit below the lead', async () => {
+  const f = await fixture({b: {...backend, transport}});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  const play = new Uint8Array(16); play[0] = transport.play;
+  begin(cp, {lead: 512, maxFrames: 100, clicks: [{frame: -512, amplitude: .5, pulseFrames: 16}], commands: play});
+  assert.equal(cp.rec.filter(m => m.t === 'started').length, 0, 'no session started');
+  assert.ok(errors(cp).some(m => /frame limit below lead/.test(m.message)), 'a named refusal is posted');
+  const r = f.render([ramp(128)], 128); returnAll(cp);
+  assert.ok(r.outputs[0].every(v => v === 0), 'the refused begin starts no playback or count-in');
+});
+
+test('a free-run count-in keeps its clicks when play arrives mid-lead', async () => {
+  const f = await fixture({b: {...backend, transport}});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  const clicks = [{frame: -256, amplitude: .5, pulseFrames: 16}, {frame: -128, amplitude: .75, pulseFrames: 16}];
+  begin(cp, {lead: 256, freeRun: true, clicks});
+  const first = f.render([ramp(128)], 128); returnAll(cp);
+  assert.ok(first.outputs[0].slice(0, 16).every(v => v === .5), 'first click sounds on the stopped node');
+  assert.ok(first.outputs[0].slice(16).every(v => v === 0));
+  const play = new Uint8Array(16); play[0] = transport.play;
+  f.send({t: 'c', bytes: play});
+  const second = f.render([ramp(128, 128)], 128); returnAll(cp);
+  assert.ok(second.outputs[0].slice(0, 16).every(v => v === 1), 'second click mixes into the playing free-run backing');
+  assert.ok(second.outputs[0].slice(16).every(v => v === .25), 'backing renders through the free-run lead');
+  stop(cp);
+});
+
+test('a begin on an already playing transport fades the backing in at frame zero', async () => {
+  const f = await fixture({b: {...backend, transport}});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  const play = new Uint8Array(16); play[0] = transport.play;
+  f.send({t: 'c', bytes: play});
+  const before = f.render([ramp(128)], 128); returnAll(cp);
+  assert.ok(before.outputs[0].every(v => v === .25), 'backing playing before the begin');
+  begin(cp, {lead: 128, clicks: [{frame: -128, amplitude: .5, pulseFrames: 16}], commands: play});
+  const leadQ = f.render([ramp(128, 128)], 128); returnAll(cp);
+  assert.ok(leadQ.outputs[0].slice(0, 16).every(v => v === .5), 'count-in click sounds in the lead');
+  assert.ok(leadQ.outputs[0].slice(16).every(v => v === 0), 'backing is withheld for the whole lead quantum');
+  const onset = f.render([ramp(128, 256)], 128); returnAll(cp);
+  const total = f.p.fadeTotal;
+  const want = new Float32Array(128);
+  for (let i = 0; i < 128; i++) want[i] = .25 * (i + 1) / total;
+  assertFrames(onset.outputs[0], want, 'onset fades in from silence, no step at frame zero');
+  assert.ok(onset.outputs[0][0] < .01, 'first onset sample is near silence');
+  assert.ok(onset.outputs[0][127] < .25, 'onset is still fading in at the quantum edge');
+  stop(cp);
+});
+
+test('a click crossing a quantum edge lands on both stereo outputs', async () => {
+  const f = await fixture({b: {...backend, transport, channels: 2}});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  const play = new Uint8Array(16); play[0] = transport.play;
+  // Frame -132 with 8 pulses spans the quantum edge at -128.
+  begin(cp, {lead: 256, clicks: [{frame: -132, amplitude: .5, pulseFrames: 8}], commands: play});
+  const first = f.render([ramp(128)], 128, 2); returnAll(cp);
+  const second = f.render([ramp(128, 128)], 128, 2); returnAll(cp);
+  const third = f.render([ramp(128, 256)], 128, 2); returnAll(cp);
+  for (let ch = 0; ch < 2; ch++) {
+    assert.ok(first.outputs[ch].slice(0, 124).every(v => v === 0), `ch${ch} silent before the crossing click`);
+    assert.ok(first.outputs[ch].slice(124).every(v => v === .5), `ch${ch} click starts at output frame 124`);
+    assert.ok(second.outputs[ch].slice(0, 4).every(v => v === .5), `ch${ch} click finishes at output frame 3`);
+    assert.ok(second.outputs[ch].slice(4).every(v => v === 0), `ch${ch} silent after the click, still in the lead`);
+    assert.ok(third.outputs[ch].every(v => v === .25), `ch${ch} backing starts exactly at frame zero`);
+  }
+  stop(cp);
+});
+
+test('a seek and play batch drops an ended session leftover lead at once', async () => {
+  const f = await fixture({b: {...backend, transport}});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  const play = new Uint8Array(16); play[0] = transport.play;
+  begin(cp, {lead: 512, clicks: [{frame: -512, amplitude: .5, pulseFrames: 16}], commands: play});
+  const first = f.render([ramp(128)], 128); returnAll(cp);
+  assert.ok(first.outputs[0].slice(0, 16).every(v => v === .5), 'first click sounds while live');
+  assert.ok(first.outputs[0].slice(16).every(v => v === 0));
+  stop(cp); // session ends at cursor -384, the transport never stops
+  const batch = new Uint8Array(32);
+  batch[0] = transport.seek; // seek to bar 0 (both words already zero)
+  batch[16] = transport.play;
+  f.send({t: 'c', bytes: batch});
+  const next = f.render([ramp(128, 128)], 128); returnAll(cp);
+  const total = f.p.fadeTotal;
+  const want = new Float32Array(128);
+  for (let i = 0; i < 128; i++) want[i] = .25 * (i + 1) / total;
+  assertFrames(next.outputs[0], want, 'backing fades in from the first sample after the seek and play, no withheld lead');
+  assert.ok(next.outputs[0][0] > 0, 'backing sounds in the next quantum, not three quanta later');
+});
+
+test('a node without a transport treats a begin as free-run', async () => {
+  const f = await fixture({b: backend});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  const before = f.render(null, 128);
+  assert.ok(before.outputs[0].every(v => v === .25), 'backing plays from load without a transport');
+  begin(cp, {lead: 128, clicks: [{frame: -128, amplitude: .5, pulseFrames: 16}]});
+  const lead = f.render([ramp(128)], 128); returnAll(cp);
+  assert.ok(lead.outputs[0].slice(0, 16).every(v => v === .75), 'click mixes into the backing through the begin');
+  assert.ok(lead.outputs[0].slice(16).every(v => v === .25), 'backing is not withheld or cut on a node without a transport');
+  stop(cp);
+});
+
+test('an ended lead releases the backing at frame zero on its first sample', async () => {
+  const f = await fixture({b: {...backend, transport}});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  const play = new Uint8Array(16); play[0] = transport.play;
+  begin(cp, {lead: 512, clicks: [{frame: -512, amplitude: .5, pulseFrames: 16}], commands: play});
+  const first = f.render([ramp(128)], 128); returnAll(cp);
+  assert.ok(first.outputs[0].slice(0, 16).every(v => v === .5), 'first click sounds while live');
+  stop(cp); // session ends at cursor -384, the transport keeps playing
+  for (let q = 0; q < 3; q++) {
+    const held = f.render([ramp(128, 128 * (q + 1))], 128); returnAll(cp);
+    assert.ok(held.outputs[0].every(v => v === 0), `silent while the leftover lead runs out (quantum ${q + 1})`);
+  }
+  const onset = f.render([ramp(128, 512)], 128); returnAll(cp);
+  assert.ok(onset.outputs[0].every(v => v === .25), 'backing starts at full level on the first sample at frame zero');
+});
+
+test('an input period change ends a playing lead without sounding its pending click', async () => {
+  const f = await fixture({b: {...backend, transport}});
+  const cp = capPortFake(); attach(f, cp, 1, 1);
+  const play = new Uint8Array(16); play[0] = transport.play;
+  begin(cp, {lead: 256, clicks: [{frame: -128, amplitude: .75, pulseFrames: 16}], commands: play});
+  const first = f.render([ramp(128)], 128); returnAll(cp);
+  assert.ok(first.outputs[0].every(v => v === 0), 'no click due in the first slice, no backing in the lead');
+  // A 64-frame input quantum changes the period: sl() seals the session
+  // without consuming frames, so the click due at -128 must not sound.
+  const refused = f.render([ramp(64, 128)], 64); returnAll(cp);
+  assert.ok(refused.outputs[0].every(v => v === 0), 'the refused slice sounds no click and no backing');
+  assert.ok(ends(cp).some(e => e.reason === 'stop'), 'the period change ended the session');
 });

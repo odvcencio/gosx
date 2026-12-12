@@ -110,6 +110,9 @@ func (inp *InputJS) BeginLimited(start Start, maxRawFrames uint64) (err error) {
 	if err != nil {
 		return err
 	}
+	if maxRawFrames > 0 && start.LeadFrames > 0 && maxRawFrames < uint64(start.LeadFrames) {
+		return fmt.Errorf("audio: capture: frame limit %d is below lead frames %d", maxRawFrames, start.LeadFrames)
+	}
 
 	inp.capMu.Lock()
 	if inp.capActive {
@@ -315,10 +318,11 @@ func (inp *InputJS) abandonStop(done chan struct{}, cause error) (End, error) {
 	return result, resultErr
 }
 
-// ConnectStandalone attaches this input to a silent capture-only processor
+// ConnectStandalone attaches this input to a capture-only processor
 // node loaded from processorURL, instead of a rendering worklet node: the
-// node has one input, its output is never connected anywhere, and capture
-// attaches to it on first use. It is an error to call it while the input is
+// node has one input connected to it, its output is connected to the host
+// destination (it carries only validated count-in clicks, never input),
+// and capture attaches to it on first use. It is an error to call it while the input is
 // connected to a worklet node, or twice with different URLs; repeating it
 // with the same URL is a no-op. Closing the input closes the standalone
 // node. Call it from a goroutine (it loads the module).
@@ -370,6 +374,7 @@ func (inp *InputJS) ConnectStandalone(processorURL string) (err error) {
 		_ = node.Close()
 		return err
 	}
+	node.Connect(inp.host.Destination())
 	inp.capMu.Lock()
 	inp.capStandalone = node
 	inp.capStandaloneURL = processorURL

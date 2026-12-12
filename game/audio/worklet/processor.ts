@@ -52,10 +52,12 @@ interface CaptureSlot {
 // One capture session's cursors: a = live, s = next chunk sequence,
 // m = frame cap (0 = unlimited), r = raw frames counted (gaps included),
 // p = period, e = next engine frame, g = pending gap, d = discontinuity
-// pending, df = device frame just after the last chunk (-1 before the first).
+// pending, df = device frame just after the last chunk (-1 before the first),
+// k = validated count-in clicks, f = free-run (no withheld playback onset).
 interface Capture {
   a: boolean; s: number; m: number; r: number; p: number;
   e: number; g: number; d: boolean; df: number;
+  k: {frame: number; amplitude: number; pulseFrames: number}[]; f: boolean;
 }
 
 // The sample pool belongs to the audio worklet's global scope, so every node of one audio context shares it and
@@ -590,8 +592,17 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
         if (starts) { this.previous = null; this.fadeLeft = this.fadeTotal; }
       }
       if (starts) { this.playing = true; this.stranded = false; this.post({t: 's', p: true}); }
+      // Starting, seeking or stopping the transport also drops an ended
+      // session's leftover lead, so a restart on a still-playing transport
+      // (seek and play with no stop between) is not held silent until the
+      // old lead would have reached frame zero. A live session keeps its lead.
+      if ((starts || seekTick !== null || stops) && this.cs && !this.cs.a && !this.cs.f && this.cs.e < 0) this.cs.e = 0;
       if (stops) {
         this.playing = false;
+        // A session that ended during its lead keeps withholding the onset
+        // until frame zero, but a transport stop drops that leftover lead,
+        // so a later unrelated play is not delayed by it.
+        if (this.cs && !this.cs.a && !this.cs.f && this.cs.e < 0) this.cs.e = 0;
         this.post({t: 's', p: false});
         if (this.pending && this.pending !== true) {
           const promoteError = this.promote(this.pending);
@@ -769,7 +780,8 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
   // are allocated there. Each chunk's PCM buffer is transferred to the page
   // and the slot is rebuilt from the buffer the page returns by sequence, so
   // process() allocates neither buffers, views nor packets. A missing backend
-  // (or explicit captureOnly) makes this node silent: capture is its only work.
+  // (or explicit captureOnly) makes this node sound only the validated
+  // count-in clicks: capture is its only work, and input is never echoed.
 
   at(data: Extract<AudioRequest, {t: 'input.attach'}>) {
     const port = data.port as MessagePort;
@@ -792,7 +804,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
   // detach the page itself sent does not echo back.
   dt(notify = true) {
     const port = this.cp;
-    if (this.cs) this.cs.a = false;
+    if (this.cs) { this.cs.a = false; if (!this.playing && this.cs.e < 0) this.cs.e = 0; }
     this.cp = null;
     if (!port) return;
     if (notify) port.postMessage({t: 'detach', id: this.ci, seq: this.cs ? this.cs.s - 1 : 0});
@@ -810,6 +822,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     const s = this.cs;
     if (!s?.a) return;
     s.a = false;
+    if (!this.playing && s.e < 0) s.e = 0;
     const e = this.ce;
     e.reason = reason; e.trailingGap = s.g; e.incomplete = s.g > 0 || s.d;
     this.ps('end', s.s - 1);
@@ -840,6 +853,9 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
         !Number.isSafeInteger(d.leadFrames) || d.leadFrames < 0) {
       return refuse('audio: capture begin invalid');
     }
+    if (d.maxFrames > 0 && d.maxFrames < d.leadFrames) {
+      return refuse('audio: capture frame limit below lead frames');
+    }
     const clicks = d.clicks ?? [];
     if (!Array.isArray(clicks)) return refuse('audio: capture begin clicks invalid');
     if (clicks.length > 256) return refuse('audio: capture begin has too many clicks');
@@ -859,6 +875,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
       if (i > 0 && c.frame < prevEnd) return refuse('audio: capture clicks out of order or overlapping');
       prevEnd = c.frame + c.pulseFrames;
     }
+    const wasPlaying = this.playing;
     const commands = d.commands ?? new Uint8Array(0);
     if (!(commands instanceof Uint8Array) || commands.byteLength > 65536) {
       return refuse('audio: capture begin commands invalid');
@@ -873,8 +890,29 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
       if (error !== null) return refuse('audio: capture begin commands refused: ' + error);
     }
     this.cs = {a: true, s: 1, m: d.maxFrames, r: 0, p: 0, e: -d.leadFrames,
-      g: 0, d: false, df: -1};
+      g: 0, d: false, df: -1, k: clicks, f: !!d.freeRun};
+    // A non-free-run lead beginning on a running transport cuts the backing
+    // for the lead; fade it back in at frame zero instead of stepping.
+    if (wasPlaying && this.playing && this.t && !d.freeRun && d.leadFrames > 0) {
+      this.previous = null; this.fadeLeft = this.fadeTotal;
+    }
     this.ps('started', d.seq);
+  }
+
+  // Count-in clicks for one slice: only the part of a pulse overlapping
+  // [cursor, cursor + n) reaches the output at offset. Pulses were validated
+  // non-overlapping inside the preroll at begin, so nothing sounds at or
+  // after frame zero, and input is never echoed.
+  clicks(channels: Float32Array[], offset: number, cursor: number, n: number) {
+    if (cursor >= 0) return;
+    const k = this.cs!.k;
+    for (let j = 0; j < k.length; j++) {
+      const c = k[j];
+      if (c.frame >= cursor + n) break;
+      const from = Math.max(c.frame, cursor), to = Math.min(c.frame + c.pulseFrames, cursor + n);
+      for (let i = from; i < to; i++)
+        for (let ch = 0; ch < channels.length; ch++) channels[ch][offset + i - cursor] += c.amplitude;
+    }
   }
 
   // Capture one render slice (or one whole quantum when not playing). The
@@ -954,6 +992,25 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
         if (channels.length !== this.b.channels) throw new Error('audio: output channel count changed');
         let offset = 0;
         while (offset < channels[0].length) {
+          // Preroll of a playing capture: capture the input and sound only
+          // the count-in clicks. The reactor is neither rendered nor does
+          // engineSample advance, so its first sample lands exactly at
+          // capture frame zero, whenever the lead ends inside this quantum.
+          // A node without a transport has no onset to align, so a begin
+          // there is treated as free-run and never withholds playback here.
+          if (this.t && this.cs && !this.cs.f && this.cs.e < 0) {
+            const n = Math.min(channels[0].length - offset, -this.cs.e);
+            const cursor = this.cs.e;
+            if (this.cs.a) {
+              const counted = this.cs.r;
+              this.sl(inputs, offset, n);
+              const done = Math.min(n, this.cs.r - counted);
+              if (done > 0) this.clicks(channels, offset, cursor, done);
+            }
+            this.cs.e = cursor + n;
+            offset += n;
+            continue;
+          }
           let boundary = Infinity;
           if (this.t) {
             boundary = this.sampleAtTick(this.nextBarTick);
@@ -966,7 +1023,13 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
           }
           const frames = Math.min(this.b.maxFrames, channels[0].length - offset,
             this.pending && this.t ? Math.max(1, boundary - this.engineSample) : Infinity);
-          if (this.cs?.a) this.sl(inputs, offset, frames);
+          let clickCursor = 0, clickFrames = 0;
+          if (this.cs?.a) {
+            clickCursor = this.cs.e;
+            const counted = this.cs.r;
+            this.sl(inputs, offset, frames);
+            clickFrames = Math.min(frames, this.cs.r - counted);
+          }
           this.active!.x.render(frames);
           this.refresh(this.active!);
           if (this.previous && this.fadeLeft > 0) { this.previous.x.render(frames); this.refresh(this.previous); }
@@ -979,6 +1042,10 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
             }
             if (this.fadeLeft > 0 && !--this.fadeLeft) this.previous = null;
           }
+          // Free-run clicks mix into the playing backing (the copy above
+          // assigns, so clicks must come after it); a non-free-run cursor
+          // here is at or past frame zero, where clicks() returns at once.
+          if (clickFrames > 0) this.clicks(channels, offset, clickCursor, clickFrames);
           this.engineSample += frames;
           offset += frames;
         }
@@ -990,7 +1057,11 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
           }
         }
       } else if (this.cs?.a) {
-        this.sl(inputs, 0, inputs?.[0]?.[0]?.length || channels?.[0]?.length || 0);
+        const frames = inputs?.[0]?.[0]?.length || channels?.[0]?.length || 0;
+        const cursor = this.cs.e, counted = this.cs.r;
+        this.sl(inputs, 0, frames);
+        const done = Math.min(frames, this.cs.r - counted);
+        if (channels && done > 0) this.clicks(channels, 0, cursor, done);
       } else if (this.stranded && this.messageReady && !(this.callbacks & 7)) {
         // A polled fault stopped playback with messages still in the reactor's ring. Send them, one batch for each
         // buffer the page returns; an empty ring ends it.
