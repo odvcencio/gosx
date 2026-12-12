@@ -61,18 +61,19 @@ func LodestarMeridianProgram() scene.Props {
 		AdaptiveQuality: scene.Bool(true), AdaptiveTargetFrameMS: 16.7, AdaptiveWarmupFrames: 18, AdaptivePostFX: scene.Bool(true),
 		Camera: scene.PerspectiveCamera{Position: scene.Vec3(0, 3.4, 9.8), FOV: 45, Near: 0.1, Far: 90},
 		Environment: scene.Environment{
-			AmbientColor: "#adc5cf", AmbientIntensity: 0.68,
+			AmbientColor: "#adc5cf", AmbientIntensity: 0.38,
 			FogColor: "#050d18", FogDensity: 0.012,
+			Sky: &scene.Sky{Mode: "gradient", TopColor: "#030610", HorizonColor: "#0b1323", BottomColor: "#030510"},
 			// The transit flare brightens the whole frame for a second; auto
 			// exposure eases the exposure down and back, as an eye would.
-			AutoExposure: &scene.AutoExposure{MinExposure: 0.75, MaxExposure: 1.4, Key: 0.2, SpeedUp: 1.5, SpeedDown: 2.5},
+			AutoExposure: &scene.AutoExposure{MinExposure: 0.75, MaxExposure: 1, Key: 0.14, SpeedUp: 1.5, SpeedDown: 2.5},
 		},
 		// Motion blur streaks the planets along their orbits, and TAA (last)
 		// keeps the thin armatures unbroken as they turn.
 		PostFX: scene.PostFX{MaxPixels: orreryMaxPixels, Effects: []scene.PostEffect{
 			scene.MotionBlur{Strength: 0.35},
-			scene.Bloom{Mode: "mip", Threshold: 0.8, Strength: 0.42, Radius: 10, Scale: 0.5},
-			scene.Tonemap{Mode: scene.TonemapACES, Exposure: 1.18},
+			scene.Bloom{Mode: "mip", Threshold: 0.98, Strength: 0.16, Radius: 10, Scale: 0.5},
+			scene.Tonemap{Mode: scene.TonemapACES, Exposure: 0.83},
 			scene.Vignette{Intensity: 0.16},
 			scene.TAA{HistoryWeight: 0.9, ClampGamma: 1.25},
 		}},
@@ -103,15 +104,17 @@ func orreryNodes() []scene.Node {
 
 	nodes := []scene.Node{
 		scene.DirectionalLight{
-			ID: "orrery-key", Color: "#fff1db", Intensity: 2.1,
-			Direction: scene.Vec3(-0.5, -1, -0.42), CastShadow: true, ShadowBias: -0.001, ShadowSize: 1024, ShadowSoftness: 0.1,
+			// The WebGL shadow pass blows out the iron steps under this key.
+			// Keep the brass highlights and let the heart supply the glow.
+			ID: "orrery-key", Color: "#fff1db", Intensity: 1.7,
+			Direction: scene.Vec3(-0.5, -1, -0.42),
 		},
 		scene.PointLight{
-			ID: "orrery-heart-light", Color: "#ccb9ff", Intensity: 4.1,
+			ID: "orrery-heart-light", Color: "#ccb9ff", Intensity: 1.8,
 			Position: scene.Vec3(0, orreryHeartY, 0), Range: 16, Decay: 2,
 		},
 		scene.HemisphereLight{
-			ID: "orrery-horizon", SkyColor: "#6680a0", GroundColor: "#28313b", Intensity: 0.8,
+			ID: "orrery-horizon", SkyColor: "#6680a0", GroundColor: "#28313b", Intensity: 0.45,
 		},
 
 		// Observatory dais: two stepped iron tiers carrying the engraved

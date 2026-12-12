@@ -49,7 +49,7 @@ func Layout() Node {
 					aria-label="Close navigation menu"
 					autofocus
 				>Close</button>
-				<form class="overlay-search" action="/docs" method="get" role="search">
+				<form class="overlay-search" action="/docs" method="get" role="search" data-gosx-native="true">
 					<label for="overlay-site-search">Search guides and demos</label>
 					<div>
 						<input

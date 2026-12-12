@@ -8215,6 +8215,9 @@
       // These bounds cover the emitted world-space triangle soup. Consumers
       // can round its extrema to Float32 instead of rescanning every vertex.
       _worldBakedBounds: true,
+      // Retain the transform for physics using the original indexed mesh.
+      // modelMatrix itself would double-transform baked render vertices.
+      _worldBakedMatrix: modelMatrix,
       depthNear: depth.near,
       depthFar: depth.far,
       depthCenter: depth.center,

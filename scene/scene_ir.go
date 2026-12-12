@@ -1391,13 +1391,22 @@ func SetSkinLookup(l SkinLookup) { skinLookup = l }
 // who sets a Ref field directly, without an inline source.
 func customShaderUnservedBackends(ir SceneIR, r capability.ShaderResolver) []capability.Backend {
 	seen := map[capability.Backend]bool{}
+	// Canvas can draw a scene's line and point layers, but it cannot shade
+	// a mesh from a streamed texture. A scene consisting only of those
+	// surfaces needs the authored fallback if neither GPU backend starts.
+	onlyDataSurfaces := len(ir.Objects) > 0 && len(ir.Points) == 0 && len(ir.Sprites) == 0 &&
+		len(ir.Models) == 0 && len(ir.InstancedMeshes) == 0 && len(ir.InstancedGLBMeshes) == 0
 	for _, obj := range ir.Objects {
 		hasGLSL := obj.CustomVertex != "" || obj.CustomFragment != "" ||
 			obj.CustomVertexRef != "" || obj.CustomFragmentRef != ""
 		hasWGSL := obj.CustomVertexWGSL != "" || obj.CustomFragmentWGSL != "" ||
 			obj.CustomVertexWGSLRef != "" || obj.CustomFragmentWGSLRef != ""
 		if !hasGLSL && !hasWGSL {
+			onlyDataSurfaces = false
 			continue
+		}
+		if onlyDataSurfaces {
+			onlyDataSurfaces = len(obj.Points) == 0 && len(obj.LineSegments) == 0 && bindsSceneDataTexture(obj.CustomUniforms)
 		}
 		src := capability.CustomMaterialSources{GLSL: hasGLSL, WGSL: hasWGSL}
 		served := r.Serves(src)
@@ -1408,11 +1417,24 @@ func customShaderUnservedBackends(ir SceneIR, r capability.ShaderResolver) []cap
 			}
 		}
 	}
+	if onlyDataSurfaces {
+		seen[capability.BackendCanvas2D] = true
+	}
 	if len(seen) == 0 {
 		return nil
 	}
 	out := slices.Sorted(maps.Keys(seen))
 	return out
+}
+
+func bindsSceneDataTexture(uniforms map[string]any) bool {
+	//gosx:allow map-range presence check is independent of iteration order
+	for _, value := range uniforms {
+		if ref, ok := value.(string); ok && strings.HasPrefix(ref, DataTextureRefPrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // ptrTo returns the address of v. Used to store capability.Verdict's value

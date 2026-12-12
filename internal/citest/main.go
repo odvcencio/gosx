@@ -669,7 +669,14 @@ func (l shardLayout) split(names []string) ([][]string, error) {
 // leaves them lumpy (run 37910090971: lane 0 ran 582s of tests, lane 1 313s).
 // Seconds are the measured test durations from that run. Re-measure with the
 // -v output of a full run before moving a pin.
+//
+// Two more export builds hashed to lane 2 together with the prerender test.
+// In main run 48915432408 they cost 484s and 477s under -race, exhausting
+// the 40-minute alarm. Lanes 0 and 1 each take one of those exports.
 var cliLayout = shardLayout{name: "CLI", cutoffs: []int{28, 64}, pins: map[string]int{
+	"TestRunExportWritesOutFolderWithoutPrecompressedCopiesAndSingleFile": 0,
+	"TestRunExportWritesStaticBundleForStarterApp":                        1,
+
 	"TestRunBuildProdPreservesFileModuleHooksInStaticExport": 0, // 214s
 	"TestRunBuildProdPrerenderDisabledKeepsServerAndAssets":  0, // 163s
 	"TestDefaultBuildWritesProductionStarterBundle":          1, // 229s

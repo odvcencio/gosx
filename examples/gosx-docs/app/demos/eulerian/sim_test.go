@@ -11,6 +11,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"m31labs.dev/gosx/hub"
+	"m31labs.dev/gosx/scene/capability"
 )
 
 func TestDyeFramesComeFromProjectedFlow(t *testing.T) {
@@ -145,6 +146,10 @@ func TestDyeMaterialCompilesForBothRenderers(t *testing.T) {
 	if !strings.Contains(material.FragmentWGSL, "textureLoad") ||
 		!strings.Contains(material.FragmentGLSL, "texelFetch") || material.Uniforms["densityField"] != "gosx:data:eulerian-smoke" {
 		t.Fatal("want both native density texture renderers")
+	}
+	caps := fluidScene(material).SceneIR().BackendCaps
+	if !slices.Equal(caps.Capable, []capability.Backend{capability.BackendWebGPU, capability.BackendWebGL}) {
+		t.Fatalf("smoke must not select an unshaded canvas: %+v", caps)
 	}
 }
 
