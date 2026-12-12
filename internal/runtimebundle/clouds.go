@@ -59,7 +59,7 @@ func cloudLibrary(source string, wgsl bool) (string, error) {
 
 // Keep line numbers and identifiers intact for shader diagnostics. Only
 // strip formatting around complete operators emitted by Selena.
-func compactCloudLibrary(source string) string {
+func compactCloudGLSL(source string) string {
 	lines := strings.Split(source, "\n")
 	for i, line := range lines {
 		lines[i] = strings.TrimLeft(line, " \t")
@@ -101,7 +101,9 @@ func generateCloudLibrary(dir string, check bool) error {
 		if err != nil {
 			return err
 		}
-		library = compactCloudLibrary(library)
+		if !wgsl {
+			library = compactCloudGLSL(library)
+		}
 		block := "// BEGIN SELENA CLOUDS: generated from scene/clouds.sel; do not edit.\n" + fmt.Sprintf("const SCENE_CLOUD_LIBRARY_%s = %s;\n", strings.ToUpper(string(a.Target)), strconv.Quote(library)) + "// END SELENA CLOUDS\n"
 		path := filepath.Join(dir, "../runtime/scene3d/"+backend+"-atmosphere.ts")
 		current, err := os.ReadFile(path)
