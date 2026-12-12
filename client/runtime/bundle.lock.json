@@ -1035,8 +1035,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-webgl.js",
-      "sha256": "e50636c1c840348d1fa608bc0a6ab72ad0c920645fff7fc533ddfbe93a804117",
-      "size": 367503,
+      "sha256": "2fe87ceb4cd0bf3eb99dda816099f68102208b882d2b438ac1bf49adf21d910e",
+      "size": 367498,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1210,16 +1210,16 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "6251d00bcbf621dedfb371488776f848e5aa142f4d429741f20ffb993b5ab1bd",
-      "size": 2434458,
+      "sha256": "194f5f18a04f13574079f6f82385f61b0e3e99df950803b35dcc96372bd50192",
+      "size": 2434453,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap.js.map",
-      "sha256": "4a6312cb20bdb5e048c56947ed67f5b5d5b40a2a9c6b020650724697b774f93f",
-      "size": 8892463,
+      "sha256": "b0c5322e68344c13118ae9d63808113f978b1c2d8eb4b93562401afb650ffb09",
+      "size": 8892458,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
