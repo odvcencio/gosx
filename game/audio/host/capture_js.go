@@ -787,8 +787,10 @@ func (inp *InputJS) deliverCaptureChunk(data js.Value, seq uint64) {
 	if err != nil {
 		return
 	}
+	// A processor transfers its whole slot buffer, so the payload may be
+	// longer than the chunk; the header says how many bytes are PCM.
 	want, err := CapturePCMBytes(chunk.Frames, chunk.Channels)
-	if err != nil || captureBufferLength(buffer) != want {
+	if n := captureBufferLength(buffer); err != nil || n < want || n > CaptureSlotBytes {
 		return
 	}
 
@@ -808,7 +810,7 @@ func (inp *InputJS) deliverCaptureChunk(data js.Value, seq uint64) {
 	inp.capRingNext++
 	inp.capMu.Unlock()
 
-	if !copyCaptureBytes(slot[:want], buffer) {
+	if !copyCapturePrefix(slot[:want], buffer) {
 		return
 	}
 	chunk.PCM = slot[:want]
@@ -852,8 +854,27 @@ func copyCaptureBytes(dst []byte, value js.Value) (ok bool) {
 	} else {
 		view = js.Global().Get("Uint8Array").New(value)
 	}
-	js.CopyBytesToGo(dst, view)
-	return true
+	return js.CopyBytesToGo(dst, view) == len(dst)
+}
+
+// copyCapturePrefix copies the first len(dst) bytes of an ArrayBuffer (or
+// typed-array view) payload into dst. The payload may be longer than dst.
+func copyCapturePrefix(dst []byte, value js.Value) (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	if captureBufferLength(value) < len(dst) {
+		return false
+	}
+	var view js.Value
+	if value.Get("BYTES_PER_ELEMENT").Type() == js.TypeNumber {
+		view = js.Global().Get("Uint8Array").New(value.Get("buffer"), value.Get("byteOffset"), len(dst))
+	} else {
+		view = js.Global().Get("Uint8Array").New(value, 0, len(dst))
+	}
+	return js.CopyBytesToGo(dst, view) == len(dst)
 }
 
 // returnCaptureBuffer hands a chunk's transferred buffer back to the

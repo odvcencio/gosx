@@ -133,6 +133,26 @@ func captureSendChunk(t *testing.T, pair *fakeCapturePair, attachID uint64, chun
 	return pcmBuf
 }
 
+// captureSendSlotChunk sends chunk as a real processor does: its PCM at the
+// start of a whole CaptureSlotBytes buffer, the header giving its length.
+func captureSendSlotChunk(t *testing.T, pair *fakeCapturePair, attachID uint64, chunk Chunk) {
+	t.Helper()
+	header, err := chunk.MarshalHeader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot := make([]byte, CaptureSlotBytes)
+	copy(slot, chunk.PCM)
+	for i := len(chunk.PCM); i < len(slot); i++ {
+		slot[i] = 0xA5 // bytes past the chunk must never reach the consumer
+	}
+	headerBuf, pcmBuf := captureChunkBuffer(header[:], slot)
+	pair.deliver(map[string]any{
+		"t": "chunk", "id": float64(attachID), "seq": float64(chunk.Seq),
+		"header": headerBuf, "pcm": pcmBuf,
+	})
+}
+
 // captureRig is one input connected to a manually built worklet node whose
 // main port the test records, plus the fake capture channel.
 type captureRig struct {
@@ -277,8 +297,10 @@ func TestCapturePort(t *testing.T) {
 	}
 
 	// Two chunks delivered; a main-port message interleaves harmlessly.
+	// The first chunk arrives in a whole slot buffer, as from the real
+	// processor; the second in a buffer of exactly its length.
 	c1 := captureValidChunk(1, -128, 0)
-	captureSendChunk(t, pair, 1, c1)
+	captureSendSlotChunk(t, pair, 1, c1)
 	rig.main.Get("onmessage").Invoke(map[string]any{"data": map[string]any{"t": "m"}})
 	if err := node.PostMessage(map[string]any{"t": "b", "bytes": js.Global().Get("ArrayBuffer").New(4)}); err != nil {
 		t.Fatal(err)
@@ -422,6 +444,23 @@ func TestCapturePortLostReturnsPanicAndBadChunks(t *testing.T) {
 	header[68] = 1 // reserved word must be zero
 	headerBuf, badPCM := captureChunkBuffer(header[:], bad.PCM)
 	pair.deliver(map[string]any{"t": "chunk", "id": float64(1), "seq": float64(7), "header": headerBuf, "pcm": badPCM})
+	// A payload shorter than the header's PCM length, or longer than a
+	// slot, is dropped too.
+	returnsBefore := len(pair.messages("return"))
+	for _, size := range []int{len(bad.PCM) - 4, CaptureSlotBytes + 4} {
+		header, err := captureValidChunk(7, 640, 768).MarshalHeader()
+		if err != nil {
+			t.Fatal(err)
+		}
+		headerBuf, pcmBuf := captureChunkBuffer(header[:], make([]byte, size))
+		pair.deliver(map[string]any{"t": "chunk", "id": float64(1), "seq": float64(7), "header": headerBuf, "pcm": pcmBuf})
+		if len(delivered) != 6 {
+			t.Fatalf("a %d-byte payload for a %d-byte chunk was delivered: %v", size, len(bad.PCM), delivered)
+		}
+	}
+	if got := len(pair.messages("return")) - returnsBefore; got != 2 {
+		t.Fatalf("returns for the two size-refused payloads = %d, want 2 (each slot goes back to the pool)", got)
+	}
 	good := captureValidChunk(7, 640, 768)
 	captureSendChunk(t, pair, 1, good)
 	if len(delivered) != 7 || delivered[6] != 7 {

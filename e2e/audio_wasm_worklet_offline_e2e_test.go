@@ -169,6 +169,71 @@ window.runOffline = async function(wasmBase64, commandRecords) {
   }
   return JSON.stringify(out);
 };
+window.runOfflineCapture = async function(freeRun) {
+  const out = { messages: [], headers: [], tap: [], out: [] };
+  try {
+    const total = 2048, rate = 48000;
+    const expected = [];
+    for (let i = 0; i < total; i++) expected.push(((i * 37) % 251 - 125) / 250 * 0.5);
+    const ctx = new OfflineAudioContext(2, total, rate);
+    await ctx.audioWorklet.addModule('/processor.js');
+    const node = new AudioWorkletNode(ctx, 'gosx-wasm-audio', { numberOfInputs: 1, numberOfOutputs: 1,
+      channelCount: 1, channelCountMode: 'explicit', channelInterpretation: 'discrete', outputChannelCount: [1],
+      processorOptions: { captureOnly: true } });
+    const ch = new MessageChannel();
+    // waitFor resolves when the processor posts a message of type t, and
+    // rejects on its 'error' message or after 5 s. Register before posting.
+    const waiters = {};
+    const waitFor = (t) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('timed out waiting for ' + t)), 5000);
+      waiters[t] = { resolve: () => { clearTimeout(timer); resolve(); }, reject: (e) => { clearTimeout(timer); reject(e); } };
+    });
+    const decode64 = (lo, hi) => { let v = BigInt(hi) * 4294967296n + BigInt(lo); if (v >= 9223372036854775808n) v -= 18446744073709551616n; return Number(v); };
+    ch.port1.onmessage = ({ data }) => {
+      out.messages.push(data.t);
+      if (data.t === 'chunk') {
+        const h = new Uint32Array(data.header);
+        out.headers.push({ seq: decode64(h[0], h[1]), engine: decode64(h[6], h[7]), device: decode64(h[8], h[9]),
+          gap: h[10], rate: h[12], period: h[13], frames: h[14], channels: h[15], flags: h[16] });
+        out.tap.push(...Array.from(new Float32Array(data.pcm).subarray(0, h[14] * h[15])));
+        ch.port1.postMessage({ t: 'return', id: data.id, seq: data.seq, pcm: data.pcm }, [data.pcm]);
+      }
+      if (data.t === 'end') { out.endReason = data.reason; out.endSeq = data.seq; out.trailingGap = data.trailingGap; }
+      if (data.t === 'error') {
+        out.captureError = data.message;
+        for (const k of Object.keys(waiters)) { waiters[k].reject(new Error(data.message)); delete waiters[k]; }
+      }
+      const w = waiters[data.t];
+      if (w) { delete waiters[data.t]; w.resolve(); }
+    };
+    const armed = waitFor('armed');
+    node.port.postMessage({ t: 'input.attach', v: 1, id: 7, channels: 1, port: ch.port2 }, [ch.port2]);
+    await armed;
+    const lead = freeRun ? 0 : 200;
+    const clicks = freeRun ? [] : [{ frame: -200, amplitude: 0.5, pulseFrames: 16 }];
+    const started = waitFor('started');
+    ch.port1.postMessage({ t: 'begin', v: 1, id: 7, seq: 1, maxFrames: 0, leadFrames: lead,
+      freeRun: !!freeRun, clicks, commands: new Uint8Array(0) });
+    await started;
+    if (out.captureError) throw new Error(out.captureError);
+    const buffer = ctx.createBuffer(1, total, rate);
+    const d = buffer.getChannelData(0);
+    for (let i = 0; i < total; i++) d[i] = expected[i];
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(node);
+    node.connect(ctx.destination);
+    src.start();
+    const rendered = await ctx.startRendering();
+    const ended = waitFor('end');
+    ch.port1.postMessage({ t: 'stop', id: 7, seq: 2 });
+    await ended;
+    out.out = Array.from(rendered.getChannelData(0));
+  } catch (error) {
+    out.error = String(error && error.message || error);
+  }
+  return JSON.stringify(out);
+};
 window.pageReady = true;
 </script>`
 
@@ -260,4 +325,160 @@ func jsNumber(n int) string {
 
 func awaitPromise(p *cdpruntime.EvaluateParams) *cdpruntime.EvaluateParams {
 	return p.WithAwaitPromise(true)
+}
+
+type offlineCaptureHeader struct {
+	Seq      int64  `json:"seq"`
+	Engine   int64  `json:"engine"`
+	Device   int64  `json:"device"`
+	Gap      uint32 `json:"gap"`
+	Rate     uint32 `json:"rate"`
+	Period   uint32 `json:"period"`
+	Frames   uint32 `json:"frames"`
+	Channels uint32 `json:"channels"`
+	Flags    uint32 `json:"flags"`
+}
+
+type offlineCaptureResult struct {
+	Error        string                 `json:"error"`
+	CaptureError string                 `json:"captureError"`
+	Headers      []offlineCaptureHeader `json:"headers"`
+	Tap          []float64              `json:"tap"`
+	Out          []float64              `json:"out"`
+	EndReason    string                 `json:"endReason"`
+	EndSeq       int64                  `json:"endSeq"`
+	TrailingGap  uint32                 `json:"trailingGap"`
+}
+
+func offlineExpectedSample(i int) float64 {
+	return float64(float32(float64((i*37)%251-125) / 250 * 0.5))
+}
+
+// TestAudioInputOfflineTapAndSplit is the deterministic offline capture
+// check: a buffer source with known samples feeds the real generated
+// processor's input in an OfflineAudioContext. The synchronous tap must
+// reproduce the source frame for frame. With a 200-frame lead the tap splits
+// at engine frame 0 (128 + 72 lead-in frames, then a 56-frame chunk opening
+// at 0 inside the second quantum), the count-in click sounds only in the
+// first 16 output frames, and the input itself is never echoed to playback.
+// In free-run there is no lead split and the output stays silent.
+func TestAudioInputOfflineTapAndSplit(t *testing.T) {
+	chrome := e2eChromePath(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(offlineWorkletHTML))
+	})
+	mux.HandleFunc("/processor.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write(runtimetest.ReadFile(t, "processor.js"))
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	ctx, cancel := newChromeContext(t, chrome)
+	defer cancel()
+	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL), chromedp.WaitReady("body")); err != nil {
+		if browserUnavailable(err) {
+			skipOrFailChrome(t, chromeRequired(), "chrome could not start in this environment: %v", err)
+		}
+		t.Fatalf("navigate: %v", err)
+	}
+
+	run := func(freeRun bool) offlineCaptureResult {
+		t.Helper()
+		var raw string
+		call := `window.runOfflineCapture(` + map[bool]string{true: "true", false: "false"}[freeRun] + `)`
+		evalCtx, evalCancel := context.WithTimeout(ctx, 20*time.Second)
+		defer evalCancel()
+		if err := chromedp.Run(evalCtx, chromedp.Evaluate(call, &raw, awaitPromise)); err != nil {
+			t.Fatalf("run offline capture (freeRun=%v): %v", freeRun, err)
+		}
+		var result offlineCaptureResult
+		if err := json.Unmarshal([]byte(raw), &result); err != nil {
+			t.Fatalf("decode result %q: %v", raw, err)
+		}
+		if result.Error != "" || result.CaptureError != "" {
+			t.Fatalf("offline capture (freeRun=%v): error %q capture %q", freeRun, result.Error, result.CaptureError)
+		}
+		return result
+	}
+
+	checkTap := func(r offlineCaptureResult) {
+		t.Helper()
+		if len(r.Tap) != 2048 {
+			t.Fatalf("tap has %d frames, want exactly 2048", len(r.Tap))
+		}
+		for i, v := range r.Tap {
+			if want := offlineExpectedSample(i); v != want {
+				t.Fatalf("tap[%d] = %v, want exact source sample %v", i, v, want)
+			}
+		}
+		var total uint32
+		for i, h := range r.Headers {
+			if h.Seq != int64(i+1) {
+				t.Fatalf("header %d seq = %d, want %d", i, h.Seq, i+1)
+			}
+			if h.Rate != 48000 || h.Period != 128 || h.Channels != 1 || h.Gap != 0 {
+				t.Fatalf("header %d = rate %d period %d channels %d gap %d, want 48000/128/1/0", i, h.Rate, h.Period, h.Channels, h.Gap)
+			}
+			total += h.Frames
+		}
+		if total != 2048 {
+			t.Fatalf("headers sum to %d frames, want 2048", total)
+		}
+		if r.EndReason != "stop" {
+			t.Fatalf("capture end reason = %q, want stop", r.EndReason)
+		}
+	}
+
+	lead := run(false)
+	checkTap(lead)
+	if len(lead.Headers) != 17 {
+		t.Fatalf("lead-in capture has %d chunks, want 17 (128+72 split at frame 0, then 56+14*128)", len(lead.Headers))
+	}
+	wantEngine := []int64{-200, -72, 0}
+	wantFrames := []uint32{128, 72, 56}
+	for i := range wantEngine {
+		h := lead.Headers[i]
+		if h.Engine != wantEngine[i] || h.Frames != wantFrames[i] {
+			t.Fatalf("boundary chunk %d = engine %d frames %d, want %d/%d", i, h.Engine, h.Frames, wantEngine[i], wantFrames[i])
+		}
+	}
+	for i, h := range lead.Headers[:2] {
+		if h.Flags&4 == 0 {
+			t.Fatalf("lead chunk %d flags = %d, want the lead-in flag (4)", i, h.Flags)
+		}
+	}
+	if lead.Headers[2].Flags&4 != 0 {
+		t.Fatalf("chunk at engine 0 flags = %d, want no lead-in flag", lead.Headers[2].Flags)
+	}
+	if len(lead.Out) != 2048 {
+		t.Fatalf("rendered output has %d frames, want 2048", len(lead.Out))
+	}
+	for i, v := range lead.Out {
+		want := 0.0
+		if i < 16 {
+			want = 0.5
+		}
+		if v != want {
+			t.Fatalf("lead output[%d] = %v, want %v (click only, input never echoed)", i, v, want)
+		}
+	}
+
+	free := run(true)
+	checkTap(free)
+	if len(free.Headers) != 16 {
+		t.Fatalf("free-run capture has %d chunks, want 16", len(free.Headers))
+	}
+	for i, h := range free.Headers {
+		if h.Engine != int64(i*128) || h.Flags&4 != 0 {
+			t.Fatalf("free-run chunk %d = engine %d flags %d, want engine %d without lead-in", i, h.Engine, h.Flags, i*128)
+		}
+	}
+	for i, v := range free.Out {
+		if v != 0 {
+			t.Fatalf("free-run output[%d] = %v, want silence (input never echoed)", i, v)
+		}
+	}
 }
