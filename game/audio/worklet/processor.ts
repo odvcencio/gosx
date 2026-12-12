@@ -20,7 +20,7 @@ interface AudioImageInfo { tempoMilli: number; requiredCapabilities: number; nee
 interface PoolEntry { rate: number; frames: number; stereo: boolean; pcm: Float32Array; }
 interface ReactorOptions {
   backend: AudioBackend; m: WebAssembly.Module; i?: ArrayBuffer;
-  info: AudioImageInfo; l?: number; r?: string; pool?: boolean;
+  info: AudioImageInfo; l?: number; r?: string; pool?: boolean; captureOnly?: boolean;
 }
 type ReactorFunction = (...args: number[]) => number;
 type ReactorExportName = 'init' | 'render' | 'out_ptr' | 'cmd_ptr' | 'cmd_cap' |
@@ -40,6 +40,21 @@ interface AudioReactor {
 interface BankCopy {
   chunks: [Uint8Array, Uint8Array][];
   offset: number; resolve(): void; reject(error: Error): void;
+}
+// One preallocated capture transfer slot: its PCM view, header view, the
+// packet object and transfer list sent with them. Buffers are replaced only
+// when a slot is returned, never in process().
+interface CaptureSlot {
+  a: Float32Array; v: Uint32Array;
+  m: {t: string; id: number; seq: number; header: ArrayBuffer; pcm: ArrayBuffer};
+}
+// One capture session's cursors: a = live, s = next chunk sequence,
+// m = frame cap (0 = unlimited), r = raw frames counted (gaps included),
+// p = period, e = next engine frame, g = pending gap, d = discontinuity
+// pending.
+interface Capture {
+  a: boolean; s: number; m: number; r: number; p: number;
+  e: number; g: number; d: boolean;
 }
 
 // The sample pool belongs to the audio worklet's global scope, so every node of one audio context shares it and
@@ -64,6 +79,7 @@ type AudioRequest =
   | { t: 's'; id: string; rate: number; frames: number; stereo: boolean; pcm: ArrayBuffer }
   | { t: 'h'; ids?: string[]; r?: string }
   | { t: 'd'; ids: string[] }
+  | { t: 'input.attach'; v: number; id: number; channels: number; port: MessagePort }
   | { t: 'q'; l: number };
 
 // GoSX WASM audio reactor host. Backend data defines record/transport layouts;
@@ -116,11 +132,21 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
   declare swapView: DataView;
   declare deferred: Uint8Array;
   declare bpm: number;
+  declare co: boolean;
+  declare cp: MessagePort | null;
+  declare ci: number;
+  declare cc: number;
+  declare cfs: CaptureSlot[];
+  declare cs: Capture | null;
+  declare ce: {t?: string; id: number; seq?: number; reason?: string; trailingGap?: number; incomplete?: boolean; message?: string};
+  declare csq: {[k: number]: CaptureSlot};
 
   constructor({processorOptions: o}: { processorOptions: ReactorOptions }) {
     super();
+    o = o || ({} as ReactorOptions);
+    this.co = !o.backend || o.captureOnly === true;
     this.o = o;
-    this.b = o.backend;
+    this.b = o.backend || ({} as AudioBackend);
     this.t = this.b.transport;
     this.exportsClock = this.t?.clock === 'exports-v1';
     this.active = this.previous = this.pending = this.bankCopy = null;
@@ -168,8 +194,9 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
         catch (error) { this.fail(error); }
       }
     };
-    if (o.pool) {
-      // A pool node holds no reactor. The page uses its port to fill the scope's sample pool before any score starts.
+    if (o.pool || this.co) {
+      // A pool or capture-only node holds no reactor: the page fills the sample pool through a pool
+      // node's port before any score starts, and attaches capture input to a capture-only node's.
       this.post({t: 'r', r: o.r, mem: 0, c: this.preciseClock, p: 0});
       return;
     }
@@ -197,6 +224,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     this.pendingRequest = undefined;
     if (this.bankCopy) { this.bankCopy.reject(new Error('audio: processor closed')); this.bankCopy = null; }
     for (const copy of this.copies.splice(0)) copy.reject(new Error('audio: processor closed'));
+    this.dt();
     this.port.onmessage = null;
     this.port.close();
   }
@@ -424,6 +452,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
       case 'c': this.commit(this.active, data.bytes); break;
       case 'i': {
         if (this.o.pool) return this.reject('audio: a pool node takes no image', data.r);
+        if (this.co) return this.reject('audio: a capture-only node takes no image', data.r);
         if (this.pending === true) return this.reject('audio: image load in progress', data.r);
         const staged = this.pending, stagedRequest = this.pendingRequest;
         this.pending = true;
@@ -473,6 +502,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
         this.post({t: 'q', f: this.engineSample, u: this.underruns, dl: this.durationLimit, gl: this.gapLimit,
           m: this.active?.x.memory.buffer.byteLength || 0, d: this.histogram.slice()});
         break;
+      case 'input.attach': this.at(data); break;
     }
   }
 
@@ -545,6 +575,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
         this.anchorSample = this.engineSample;
         this.anchorTick = seekTick;
         this.nextBarTick = seekLine;
+        if (this.cs?.a) this.cs.d = true;
         if (starts) { this.previous = null; this.fadeLeft = this.fadeTotal; }
       }
       if (starts) { this.playing = true; this.stranded = false; this.post({t: 's', p: true}); }
@@ -601,6 +632,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     this.active = next;
     this.bpm = next.tempo;
     this.engineSample = this.anchorSample = this.anchorTick = 0;
+    if (this.cs) { this.cs.d = true; this.cs.e = 0; }
     this.nextBarTick = line;
     if (emitActive) this.activate(request, 0, this.frameNow());
     this.flush();
@@ -656,6 +688,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     this.active = next;
     this.bpm = next.tempo;
     this.engineSample = this.anchorSample = 0;
+    if (this.cs) { this.cs.d = true; this.cs.e = 0; }
     this.anchorTick = tick;
     this.nextBarTick = line;
     this.fadeLeft = this.fadeTotal;
@@ -717,6 +750,115 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     return fault;
   }
 
+  // Capture: input.attach on the main port transfers a dedicated port. The
+  // pool (32 slots of 2048 stereo frames) is allocated there. Chunk packets
+  // are cloned to the page and a slot is reused on its return by sequence,
+  // so process() allocates neither packets nor views. A missing backend
+  // (or explicit captureOnly) makes this node silent: capture is its only work.
+
+  at(data: Extract<AudioRequest, {t: 'input.attach'}>) {
+    const port = data.port as MessagePort;
+    if (data.v !== 1 || !port) return;
+    this.dt();
+    this.ci = data.id; this.cc = data.channels;
+    this.cp = port; this.cfs = []; this.csq = {};
+    this.ce = {id: data.id};
+    for (let i = 0; i < 32; i++) {
+      const pcm = new ArrayBuffer(16384), h = new ArrayBuffer(72);
+      this.cfs.push({a: new Float32Array(pcm), v: new Uint32Array(h),
+        m: {t: 'chunk', id: this.ci, header: h, pcm}} as CaptureSlot);
+    }
+    port.onmessage = (event: MessageEvent) => this.cm(event.data); // setting onmessage starts the port
+  }
+
+  dt() {
+    const port = this.cp;
+    if (this.cs) this.cs.a = false;
+    this.cp = null;
+    if (!port) return;
+    port.close();
+  }
+
+  ps(kind: string, seq: number) {
+    const e = this.ce;
+    e.t = kind; e.seq = seq;
+    this.cp!.postMessage(e);
+  }
+
+  en(reason: string) {
+    const s = this.cs;
+    if (!s?.a) return;
+    s.a = false;
+    const e = this.ce;
+    e.reason = reason; e.trailingGap = s.g; e.incomplete = s.g > 0 || s.d;
+    this.ps('end', s.s - 1);
+  }
+
+  cm(d: any) {
+    if (d.id !== this.ci || !this.cp) return;
+    if (d.t === 'detach') return this.dt();
+    if (d.t === 'return') {
+      const slot = this.csq[d.seq];
+      if (!slot) return;
+      delete this.csq[d.seq];
+      this.cfs.push(slot);
+    }
+    if (d.t === 'stop') return this.en('stop');
+    if (d.t !== 'begin') return;
+    if (d.v !== 1 || d.maxFrames < 0 || d.leadFrames < 0) {
+      this.ce.message = 'bad';
+      return this.ps('error', this.cs ? this.cs.s - 1 : 0);
+    }
+    this.cs = {a: true, s: 1, m: d.maxFrames, r: 0, p: 0, e: -d.leadFrames,
+      g: 0, d: false};
+    this.ps('started', d.seq);
+  }
+
+  // Capture one render slice (or one whole quantum when not playing). The
+  // first slice of a quantum validates it: a changed or
+  // oversized period seals the session incomplete, disconnected or
+  // malformed input (wrong channel count) counts as gap frames, and input
+  // is never echoed to output. Sub-slices split at engine frame 0 and at
+  // the caller's frame cap; frames beyond the pool count as gap. The
+  // engine stamp is the pre-render cursor: on an epoch change or
+  // engine-sample reset (swap, promotion, seek) the next chunk is a
+  // discontinuity re-anchored at that cursor, and raw frames including
+  // gaps count against the cap.
+  sl(inputs: Float32Array[][], at: number, frames: number) {
+    const s = this.cs;
+    try {
+      const ins = inputs?.[0]?.length === this.cc ? inputs[0] : null;
+      if (ins) {
+        const len = ins[0].length;
+        if (len > 2048 || (s.p && len !== s.p)) { s.d = true; this.en('stop'); return; }
+        s.p = len;
+      }
+      let done = 0;
+      while (done < frames && s.a) {
+        let n = frames - done;
+        if (s.m) n = Math.min(n, s.m - s.r);
+        if (n <= 0) break;
+        if (s.e < 0) n = Math.min(n, -s.e);
+        const slot = ins ? this.cfs.pop() : undefined;
+        s.r += n; done += n; s.e += n;
+        if (!slot) { s.g += n; continue; }
+        const src = at + done - n, v = slot.v;
+        for (let i = 0; i < n; i++) for (let c = 0; c < this.cc; c++) slot.a[i * this.cc + c] = ins![c][src + i];
+        // The seq hi word stays zero: a session never reaches 2^32 chunks.
+        v[0] = s.s; v[2] = this.epoch;
+        v[6] = s.e - n; v[7] = Math.floor((s.e - n) / 4294967296);
+        v[8] = this.frameNow() + src; v[9] = (this.frameNow() + src) / 4294967296;
+        v[10] = s.g; v[11] = s.g / 4294967296;
+        v[12] = sampleRate; v[13] = s.p; v[14] = n; v[15] = this.cc;
+        v[16] = (s.g ? 1 : 0) | (s.d ? 2 : 0) | (s.e - n < 0 ? 4 : 0);
+        this.csq[slot.m.seq = s.s++] = slot;
+        s.g = 0; s.d = false;
+        this.cp!.postMessage(slot.m);
+      }
+      if (s.m && s.r >= s.m) this.en('limit');
+    } catch {} // a failed post strands its slot; the session ends by stop/limit
+  }
+
   process(inputs: Float32Array[][], outputs: Float32Array[][]) {
     const channels = outputs[0];
     if (channels) for (let c = 0; c < channels.length; c++) channels[c].fill(0);
@@ -754,6 +896,7 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
           }
           const frames = Math.min(this.b.maxFrames, channels[0].length - offset,
             this.pending && this.t ? Math.max(1, boundary - this.engineSample) : Infinity);
+          if (this.cs?.a) this.sl(inputs, offset, frames);
           this.active!.x.render(frames);
           this.refresh(this.active!);
           if (this.previous && this.fadeLeft > 0) { this.previous.x.render(frames); this.refresh(this.previous); }
@@ -776,6 +919,8 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
             for (let c = 0; c < channels.length; c++) channels[c].fill(0);
           }
         }
+      } else if (this.cs?.a) {
+        this.sl(inputs, 0, inputs?.[0]?.[0]?.length || channels?.[0]?.length || 0);
       } else if (this.stranded && this.messageReady && !(this.callbacks & 7)) {
         // A polled fault stopped playback with messages still in the reactor's ring. Send them, one batch for each
         // buffer the page returns; an empty ring ends it.
