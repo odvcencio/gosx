@@ -278,7 +278,8 @@ func TestMeshSpreadPropsCarriesIndicesAndTangents(t *testing.T) {
 	if !ok || !slices.Equal(indices, []uint32{0, 1, 2, 0, 2, 3}) {
 		t.Fatalf("vertices.indices = %#v, want [0 1 2 0 2 3]", vertices["indices"])
 	}
-	if tangents, ok := vertices["tangents"].([]float64); !ok || len(tangents) != 16 {
+	// Streams travel as vertexStream, written at float32 precision.
+	if tangents, ok := vertices["tangents"].(vertexStream); !ok || len(tangents) != 16 {
 		t.Fatalf("vertices.tangents = %#v, want 16 floats", vertices["tangents"])
 	}
 }

@@ -2,6 +2,64 @@
 
 ## Unreleased
 
+### Added
+
+- Large meshes can stay out of the page. Set `scene.Props.GeometryAssets` to a
+  `scene.NewGeometryAssets` store and mount it (`app.Mount("/gosx/geometry/",
+  store)`): every immutable object or instanced mesh whose vertex data is at
+  least 8 KiB (`scene.GeometryAssetMinBytes`) is written as a `verticesURL` to
+  a content-addressed file the store serves, and the browser fetches the files
+  before the scene mounts. `InstancedMeshIR` gains `VerticesURL`, the mount
+  resolves it as it already did for objects, and `gosx export` stages each
+  referenced file under `/gosx/geometry/`. See `docs/game-performance.md`.
+- First-person input without `syscall/js` in the game. `Map.MouseDelta` and
+  `Map.WheelDelta` (`game/actions`) return the pointer and wheel movement the
+  most recent `Update` took in, in the units the events carried; an axis action
+  bound to mouse motion stays limited to [-1, 1]. `browser.Element` gains
+  `RequestPointerLock`, which swallows a refused request (no panic, no unhandled
+  promise rejection), and `FocusWith(browser.FocusOptions{PreventScroll: true})`.
+  `browser.Document` gains `PointerLockElement` and `ExitPointerLock`.
+  `actions.RequestPointerLock` now takes the same safe path.
+- Animated glTF crowds can cast shadows. Set `scene.InstancedGLBMesh.CastShadow`
+  (off by default) and each instance in the batch draws into the shadow passes
+  on WebGPU and WebGL, at the cost of one extra instanced skinned draw per batch
+  primitive per pass. A casting crowd also redraws cached shadow-atlas tiles
+  every frame, so its shadows follow the animation.
+
+### Fixed
+
+- `navmesh.FindPath` no longer routes a path corner to the wrong end of a
+  shared edge when a wide polygon borders a long thin one. The funnel ordered
+  each portal's left and right ends by the line between the two polygon
+  centers, which can run past the edge; it now looks from inside the first
+  polygon toward the edge midpoint.
+
+- `navmesh.FindPath` no longer returns a `Partial` path just because the start
+  point snapped to a polygon cut off from the rest of the mesh (a body standing
+  a little off the mesh edge, next to the walled-in floor inside a solid box).
+  For starts just outside the mesh, it tries the nearest
+  polygons within one agent diameter (up to eight).
+
+- `assetpipe/navbake` no longer bakes polygons over obstacles or splits a floor
+  into disconnected pieces. When a walkable region had two or more holes, the
+  bridge that joins a hole to the outer contour could cross a hole not yet
+  joined, could end at the wrong copy of a repeated vertex, and the ear clipper
+  rejected valid ears next to a repeated vertex, so it filled holes with
+  triangles and left rooms joined by a wide doorway unconnected (`FindPath`
+  returned a `Partial` path). Bridges are now checked against every hole and
+  against the angle at both ends, and repeated vertices no longer veto an ear.
+
+### Changed
+
+- Mesh vertex streams (positions, normals, UVs, tangents) are written into
+  the page at float32 precision, the precision the browser uploads them at:
+  each value is the shortest decimal that reads back to the same float32.
+  Nothing drawn changes. A scene with large procedural meshes serialises
+  about a third smaller (one game's page went from 16.06 to 10.50 MiB, back
+  under the 16 MiB limit `gosx export` analyses). Go code keeps
+  the float64 values; a value outside float32's range keeps float64
+  precision.
+
 ## v0.63.0
 
 ### Fixed

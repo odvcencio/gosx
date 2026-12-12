@@ -219,3 +219,88 @@ func TestMessageDataAcceptsOnlyStrings(t *testing.T) {
 		t.Fatal("string message lost")
 	}
 }
+
+func TestRequestPointerLockSwallowsARefusedRequest(t *testing.T) {
+	// A browser that answers with a promise: the rejection must get a handler,
+	// or the page reports an unhandled rejection.
+	target, promise := domObject(), domObject()
+	requests, handlers := 0, 0
+	domMethod(t, promise, "catch", func(args []js.Value) any {
+		if len(args) == 1 && args[0].Type() == js.TypeFunction {
+			handlers++
+			args[0].Invoke(js.Global().Get("Error").New("not allowed"))
+		}
+		return promise
+	})
+	domMethod(t, target, "requestPointerLock", func(args []js.Value) any {
+		requests++
+		if len(args) != 0 {
+			t.Errorf("request carried %d arguments, want none", len(args))
+		}
+		return promise
+	})
+	FromJS(target).RequestPointerLock()
+	FromJS(target).RequestPointerLock()
+	if requests != 2 || handlers != 2 {
+		t.Fatalf("requests=%d handlers=%d, want 2 and 2", requests, handlers)
+	}
+
+	// An older browser that returns nothing.
+	plain := domObject()
+	domMethod(t, plain, "requestPointerLock", func([]js.Value) any { requests++; return nil })
+	FromJS(plain).RequestPointerLock()
+	if requests != 3 {
+		t.Fatalf("requests=%d, want 3", requests)
+	}
+
+	// A browser that throws must not take the program down.
+	throwing := domObject()
+	throwing.Set("requestPointerLock", js.Global().Get("Function").New("throw new Error('refused')"))
+	FromJS(throwing).RequestPointerLock()
+
+	// No such feature, and no element.
+	FromJS(domObject()).RequestPointerLock()
+	var missing Element
+	missing.RequestPointerLock()
+}
+
+func TestPointerLockElementAndExit(t *testing.T) {
+	doc, holder := domObject(), domObject()
+	exits := 0
+	domMethod(t, doc, "exitPointerLock", func([]js.Value) any { exits++; doc.Set("pointerLockElement", js.Null()); return nil })
+	d := Document{doc}
+	if d.PointerLockElement().Valid() {
+		t.Fatal("a free pointer reported a lock element")
+	}
+	doc.Set("pointerLockElement", holder)
+	if got := d.PointerLockElement(); !got.Valid() || !got.Equal(FromJS(holder)) {
+		t.Fatal("the lock element is not the element that holds the lock")
+	}
+	d.ExitPointerLock()
+	if exits != 1 || d.PointerLockElement().Valid() {
+		t.Fatalf("exits=%d, want 1 and a free pointer", exits)
+	}
+	// A document without the feature.
+	Document{domObject()}.ExitPointerLock()
+}
+
+func TestFocusWithPassesPreventScroll(t *testing.T) {
+	target := domObject()
+	var seen []bool
+	domMethod(t, target, "focus", func(args []js.Value) any {
+		if len(args) != 1 || args[0].Type() != js.TypeObject {
+			t.Errorf("focus got %d arguments, want one options object", len(args))
+			return nil
+		}
+		// Truthy, not Bool: a missing option must fail the check below, not panic here.
+		seen = append(seen, args[0].Get("preventScroll").Truthy())
+		return nil
+	})
+	FromJS(target).FocusWith(FocusOptions{PreventScroll: true})
+	FromJS(target).FocusWith(FocusOptions{})
+	if len(seen) != 2 || !seen[0] || seen[1] {
+		t.Fatalf("preventScroll values = %v, want [true false]", seen)
+	}
+	var missing Element
+	missing.FocusWith(FocusOptions{PreventScroll: true})
+}

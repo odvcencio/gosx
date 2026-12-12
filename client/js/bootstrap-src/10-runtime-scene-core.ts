@@ -1853,6 +1853,7 @@
         ? sceneBool(raw.visible, true)
         : (Object.prototype.hasOwnProperty.call(current, "visible") ? sceneBool(current.visible, true) : true),
       static: Object.prototype.hasOwnProperty.call(raw, "static") ? sceneBool(raw.static, false) : current.static,
+      castShadow: "castShadow" in raw ? sceneBool(raw.castShadow, false) : current.castShadow,
       sharedAppearance: Object.prototype.hasOwnProperty.call(raw, "sharedAppearance")
         ? sceneBool(raw.sharedAppearance, false)
         : sceneBool(current.sharedAppearance, false),
@@ -1970,7 +1971,7 @@
     // identity and pose vary here. Do not share these across command batches:
     // material/lifecycle changes must still participate in hydration.
     const raw = { src: batch.src };
-    for (const key of ["material", "materialKind", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "roughness", "metalness", "ior", "specularIntensity", "specularColor", "unlit", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles", "pickable", "visible", "static"]) {
+    for (const key of ["material", "materialKind", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "roughness", "metalness", "ior", "specularIntensity", "specularColor", "unlit", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles", "pickable", "visible", "static", "castShadow"]) {
       if (batch[key] !== undefined && batch[key] !== null && batch[key] !== "") raw[key] = batch[key];
     }
     // Preserve an explicit null, which disables masking, as well as a numeric

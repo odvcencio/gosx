@@ -278,9 +278,18 @@ func prerenderStaticBundle(opts staticExportOptions) (exportManifest, error) {
 	return completeStaticExport(opts, outputDir, manifest)
 }
 
+// exportGeometryPrefix is where scene.GeometryAssets serves the mesh data a
+// page references by verticesURL (scene.Props.GeometryAssets). The export
+// fetches each such file the page names from the running app and stages it.
+const exportGeometryPrefix = "/gosx/geometry/"
+
+func isExportGeometryRef(ref string) bool {
+	return strings.HasPrefix(ref, exportGeometryPrefix) && strings.HasSuffix(ref, ".json") && !strings.Contains(ref, "..")
+}
+
 func stageEmbeddedRuntimeAssets(contentDir string, refs []string, fetch func(string) (string, error)) error {
 	for _, ref := range refs {
-		if _, ok := runtimehost.LookupRuntimeAsset(ref); !ok {
+		if _, ok := runtimehost.LookupRuntimeAsset(ref); !ok && !isExportGeometryRef(ref) {
 			continue
 		}
 		data, err := fetch(ref)

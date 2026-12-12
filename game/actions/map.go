@@ -726,6 +726,20 @@ func (m *Map) Vec2(x, y string) (float64, float64) {
 	return vx, vy
 }
 
+// MouseDelta returns the pointer movement the most recent Update took in: the
+// sum of what was fed between the Update before it and that one, in the units
+// the events carried (CSS pixels from Attach). Movement fed after the most
+// recent Update shows after the next one. An axis action bound to mouse motion
+// is limited to [-1, 1] like every other action; a camera that turns by the
+// distance the mouse moved reads this instead. It is zero on a frame with no
+// movement.
+func (m *Map) MouseDelta() (dx, dy float64) { return m.dx, m.dy }
+
+// WheelDelta returns the wheel movement the most recent Update took in, in the
+// units the events carried. Attach reports a turn away from the player as a
+// positive wy. It is zero on a frame with no wheel movement.
+func (m *Map) WheelDelta() (wx, wy float64) { return m.wx, m.wy }
+
 // Capture arms the Map to record the next press instead of acting on it.
 // Pressing Escape cancels. A captured press does not trigger any action.
 func (m *Map) Capture() { m.capturing, m.haveCap, m.captured = true, false, Source{} }
