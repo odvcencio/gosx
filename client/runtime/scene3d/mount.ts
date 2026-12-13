@@ -3200,9 +3200,8 @@
         }
       }
       if (perfEnabled) performance.mark("scene3d-bundle-start");
-      const activeCamera = sceneViewportCamera(sceneCurrentControlCamera(sceneControlHandle.controller, sceneState.camera, sceneState._scrollCamera), sceneState.camera, viewport), bundleSerial = frameOwner.serial; const audioMixer = window.__gosx && window.__gosx.audioMixer; if (audioMixer && audioMixer.updateCamera) audioMixer.updateCamera(activeCamera);
-      //
-      if (sceneFrameOwnerCanReuse(frameOwner, latestBundle, renderer, viewport, activeCamera, () => sceneState._scrollCamera || sceneState._gosxMotionController?.active || sceneControlHandle?.advance || sceneOwnAnimationState().wants)) return renderMountedFrame(Object.assign(latestBundle, { timeSeconds, simAlpha: frameOwner.alpha }), now, frameStart, true);
+      const activeCamera = sceneViewportCamera(sceneCurrentControlCamera(sceneControlHandle.controller, sceneState.camera, sceneState._scrollCamera), sceneState.camera, viewport), bundleSerial = frameOwner.serial; const audioMixer = window.__gosx && window.__gosx.audioMixer; if (audioMixer && audioMixer.updateCamera) audioMixer.updateCamera(activeCamera); const expensivePassCadence = sceneAdaptiveExpensivePassCadence(adaptiveQuality);
+      if (sceneFrameOwnerCanReuse(frameOwner, latestBundle, renderer, viewport, activeCamera, () => sceneState._scrollCamera || sceneState._gosxMotionController?.active || sceneControlHandle?.advance || sceneOwnAnimationState().wants)) return renderMountedFrame(Object.assign(latestBundle, { timeSeconds, simAlpha: frameOwner.alpha, expensivePassCadence }), now, frameStart, true);
       overlay.applyTextures(sceneState);
       const pointQualityGroups = sceneQualityLadderAdmittedGroups(adaptiveQuality);
       const pointBudgetScale = sceneQualityLadderPointBudgetScale(adaptiveQuality);
@@ -3245,7 +3244,7 @@
       sceneFrameOwnerRetain(frameOwner, bundleSerial, renderer, viewport, activeCamera);
       latestBundle.ribbons = sceneStateRibbons(sceneState);
       latestBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : [];
-      latestBundle.simAlpha = frameOwner.alpha; latestBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); latestBundle.waterShaderSourcesByID = mountedWaterShaderSources; latestBundle.gpuDriven = sceneState.gpuDriven; latestBundle.computeBudgetScale = computeQualityScale; latestBundle.computeGraphs = Array.isArray(sceneState.computeGraphs) ? sceneState.computeGraphs : []; sceneHydrateBundleWaterShaderSources(latestBundle, latestBundle.waterShaderSourcesByID);
+      latestBundle.simAlpha = frameOwner.alpha; latestBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); latestBundle.waterShaderSourcesByID = mountedWaterShaderSources; latestBundle.gpuDriven = sceneState.gpuDriven; latestBundle.computeBudgetScale = computeQualityScale; latestBundle.expensivePassCadence = expensivePassCadence; latestBundle.computeGraphs = Array.isArray(sceneState.computeGraphs) ? sceneState.computeGraphs : []; sceneHydrateBundleWaterShaderSources(latestBundle, latestBundle.waterShaderSourcesByID);
       publishMountedSceneCamera(latestBundle.camera, reason || "render");
       // point-quality-skipped: entries dropped by sceneFilterPointsByQualityGroups
       // this frame (0 when no ladder is active or nothing was tagged). Same

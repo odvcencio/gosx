@@ -3548,7 +3548,8 @@ function createAdaptiveQualityHarness(extraProps) {
     qualityTier: "balanced",
     adaptiveTargetFrameMS: 16,
     adaptiveWarmupFrames: 0,
-    adaptiveCooldownMS: 5000,
+    adaptiveCooldownMS: 1500,
+    adaptiveSevereCooldownMS: 750,
     adaptivePostFX: true,
   }, extraProps || {});
   const state = loaded.api.createSceneAdaptiveQualityState(props, { explicitMaxDevicePixelRatio: 1.6 }, { tier: "full" });
@@ -3587,7 +3588,8 @@ function createQualityLadderHarness(qualityLadder, extraProps) {
     scene: { qualityLadder },
     adaptiveTargetFrameMS: 16,
     adaptiveWarmupFrames: 0,
-    adaptiveCooldownMS: 5000,
+    adaptiveCooldownMS: 1500,
+    adaptiveSevereCooldownMS: 750,
   }, extraProps || {});
   const state = loaded.api.createSceneAdaptiveQualityState(props, { explicitMaxDevicePixelRatio: 1.6 }, { tier: "full" });
   const mount = new FakeElement("div", null);
@@ -3633,7 +3635,8 @@ function createQualityLadderRAFHarness(qualityLadder, extraProps) {
     scene: { qualityLadder },
     adaptiveTargetFrameMS: 16,
     adaptiveWarmupFrames: 0,
-    adaptiveCooldownMS: 5000,
+    adaptiveCooldownMS: 1500,
+    adaptiveSevereCooldownMS: 750,
   }, extraProps || {});
   const state = loaded.api.createSceneAdaptiveQualityState(props, { explicitMaxDevicePixelRatio: 1.6 }, { tier: "full" });
   const mount = new FakeElement("div", null);

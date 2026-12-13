@@ -410,24 +410,28 @@
   }
 
   function destroyGPUPassTimingResources(timingState: any) {
-    var timing = timingState.gpuPassTiming;
-    timingState.gpuPassTiming = null;
-    timingState.gpuPassTimingSlot = null;
-    destroyGPUTimingResources(timing);
+    var timing = timingState.gpuPassTiming; timingState.gpuPassTiming = null; timingState.gpuPassTimingSlot = null; destroyGPUTimingResources(timing);
   }
 
   function pollPerformanceSample(timingState: any, device: any) {
-    pollGPUTimingReadback(timingState, device);
-    pollGPUPassTimingReadback(timingState);
-    var sample = timingState.lastGPUPerformanceSample;
-    timingState.lastGPUPerformanceSample = null;
-    return sample;
+    pollGPUTimingReadback(timingState, device); pollGPUPassTimingReadback(timingState); var sample = timingState.lastGPUPerformanceSample; timingState.lastGPUPerformanceSample = null; return sample;
+  }
+
+  // Expensive-pass cadence (GOSX-01): throttles the shadow and normal/roughness (AO/SSR) passes to every Nth GPU frame — a WORK reduction only, never a resolution reduction. Cadence arrives on bundle.expensivePassCadence, else the mount quality attrs, cached per frame seq; skipped frames reuse the previous texture.
+  function wgpuExpensivePassCadence(source: any): number { const n = Math.floor(sceneNumber(source && source.expensivePassCadence, 1)); return !Number.isFinite(n) || n < 1 ? 1 : Math.min(8, n); }
+  function wgpuExpensivePassDue(frameSeq: any, cadence: any, neverDrawn?: boolean): boolean { const c = wgpuExpensivePassCadence({ expensivePassCadence: cadence }); return c <= 1 || neverDrawn === true || Math.max(0, Math.floor(sceneNumber(frameSeq, 0))) % c === 0; }
+  function wgpuActiveExpensivePassCadence(drawState: any, bundle: any): number {
+    if (bundle && Number(bundle.expensivePassCadence) > 0) return wgpuExpensivePassCadence(bundle);
+    var timingState = drawState && drawState.timingState, seq = timingState ? sceneNumber(timingState.gpuTimingFrameSeq, 0) : 0, cached = drawState && drawState._expensiveCadenceCache;
+    if (cached && cached.seq === seq) return cached.value;
+    var value = 1, mount = timingState && timingState.mount;
+    if (mount && typeof mount.getAttribute === "function") { var raw = mount.getAttribute("data-gosx-scene3d-quality-rung-cadence") || mount.getAttribute("data-gosx-scene3d-quality-expensive-pass-cadence"), parsed = Math.floor(sceneNumber(raw, 1)); if (Number.isFinite(parsed) && parsed >= 1) value = Math.min(8, parsed); }
+    if (drawState) drawState._expensiveCadenceCache = { seq: seq, value: value };
+    return value;
   }
 
   function getFrameTiming(timingState: any, device: any, lastDeviceLostInfo: any) {
-    pollGPUTimingReadback(timingState, device);
-    //
-    return sceneWebGPUCompletionSnapshot(getPerformanceTimingStatus(timingState, device), timingState.lastGPUCompletionSample, timingState.gpuTimingDisposed, lastDeviceLostInfo);
+    pollGPUTimingReadback(timingState, device); return sceneWebGPUCompletionSnapshot(getPerformanceTimingStatus(timingState, device), timingState.lastGPUCompletionSample, timingState.gpuTimingDisposed, lastDeviceLostInfo);
   }
 
   function getPerformanceTimingStatus(timingState: any, device: any) {
@@ -444,22 +448,10 @@
   }
 
   function ensureScratch(meshState: any, name: any, length: any) {
-    if (name === "positions") {
-      if (!meshState.scratchPositions || meshState.scratchPositions.length < length) meshState.scratchPositions = new Float32Array(length);
-      return meshState.scratchPositions;
-    }
-    if (name === "normals") {
-      if (!meshState.scratchNormals || meshState.scratchNormals.length < length) meshState.scratchNormals = new Float32Array(length);
-      return meshState.scratchNormals;
-    }
-    if (name === "uvs") {
-      if (!meshState.scratchUVs || meshState.scratchUVs.length < length) meshState.scratchUVs = new Float32Array(length);
-      return meshState.scratchUVs;
-    }
-    if (name === "tangents") {
-      if (!meshState.scratchTangents || meshState.scratchTangents.length < length) meshState.scratchTangents = new Float32Array(length);
-      return meshState.scratchTangents;
-    }
+    if (name === "positions") { if (!meshState.scratchPositions || meshState.scratchPositions.length < length) meshState.scratchPositions = new Float32Array(length); return meshState.scratchPositions; }
+    if (name === "normals") { if (!meshState.scratchNormals || meshState.scratchNormals.length < length) meshState.scratchNormals = new Float32Array(length); return meshState.scratchNormals; }
+    if (name === "uvs") { if (!meshState.scratchUVs || meshState.scratchUVs.length < length) meshState.scratchUVs = new Float32Array(length); return meshState.scratchUVs; }
+    if (name === "tangents") { if (!meshState.scratchTangents || meshState.scratchTangents.length < length) meshState.scratchTangents = new Float32Array(length); return meshState.scratchTangents; }
     return new Float32Array(length);
   }
 
@@ -2160,6 +2152,10 @@
   }
 
   function renderShadowPass(drawState: any, device: any, encoder: any, lightMatrix: any, bundle: any, shadowResource: any, pbrBuffers: any) {
+    // GOSX-01 cadence gate: skipped frames return before encoding; the first-ever shadow draw always runs (typeof guards keep this pass safe when extracted standalone).
+    var cadence = typeof wgpuActiveExpensivePassCadence === "function" ? wgpuActiveExpensivePassCadence(drawState, bundle) : 1, frameSeq = drawState && drawState.timingState ? drawState.timingState.gpuTimingFrameSeq : 0;
+    if (!(typeof wgpuExpensivePassDue === "function" ? wgpuExpensivePassDue(frameSeq, cadence, !(drawState && drawState._expensiveShadowDrawn)) : true)) return 0;
+    if (drawState) drawState._expensiveShadowDrawn = true;
     var shadowPassDescriptor: any = {
       colorAttachments: [],
       depthStencilAttachment: {

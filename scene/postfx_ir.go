@@ -607,7 +607,7 @@ func (ir SMAAIR) legacyProps() map[string]any {
 func (ir SMAAIR) MarshalJSON() ([]byte, error) { return json.Marshal(ir.legacyProps()) }
 
 func (s SMAA) lower() SMAAIR {
-	ir := SMAAIR{Threshold: 0.1, MaxSearchSteps: 16, CornerRounding: 0.25}
+	ir := SMAAIR{Threshold: 0.05, MaxSearchSteps: 32, CornerRounding: 0.25}
 	if s.Threshold > 0 {
 		ir.Threshold = float64(max(0.02, min(0.5, s.Threshold)))
 	}

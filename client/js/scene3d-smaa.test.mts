@@ -26,7 +26,7 @@ function load(files = ['smaa', 'smaa-wgpu', 'smaa-gl']) {
 
 test('settings take the Go defaults and clamp to the documented ranges', () => {
   const api = load(['smaa']);
-  assert.deepEqual({ ...api.settings({ kind: 'smaa' }) }, { threshold: 0.1, steps: 16, corner: 0.25 });
+  assert.deepEqual({ ...api.settings({ kind: 'smaa' }) }, { threshold: 0.05, steps: 32, corner: 0.25 });
   assert.deepEqual({ ...api.settings({ threshold: 0.9, maxSearchSteps: 99, cornerRounding: 3 }) }, { threshold: 0.5, steps: 32, corner: 1 });
   assert.deepEqual({ ...api.settings({ threshold: 0.001, maxSearchSteps: 1, cornerRounding: -1 }) }, { threshold: 0.02, steps: 4, corner: 0.25 });
 });
@@ -90,7 +90,7 @@ test('shader sources: every pass reads whole pixels and the two backends share o
 
 // ---- CPU model of the three passes (rows top to bottom, as in the WGSL) ----
 
-function smaaModel(img, W, H, { threshold = 0.1, steps = 16, corner = 0.25 } = {}) {
+function smaaModel(img, W, H, { threshold = 0.05, steps = 32, corner = 0.25 } = {}) {
   const clampi = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const luma = (x, y) => Math.max(0, Math.min(1, img[clampi(y, 0, H - 1) * W + clampi(x, 0, W - 1)]));
   const edges = new Float32Array(W * H * 2);

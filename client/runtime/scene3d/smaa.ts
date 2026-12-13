@@ -30,8 +30,8 @@
   // settings reads one effect's fields with the Go defaults and ranges.
   function settings(effect: any): { threshold: number; steps: number; corner: number } {
     return {
-      threshold: num(effect && effect.threshold, 0.1, 0.02, 0.5),
-      steps: Math.round(num(effect && effect.maxSearchSteps, 16, 4, 32)),
+      threshold: num(effect && effect.threshold, 0.05, 0.02, 0.5),
+      steps: Math.round(num(effect && effect.maxSearchSteps, 32, 4, 32)),
       corner: num(effect && effect.cornerRounding, 0.25, 0, 1),
     };
   }

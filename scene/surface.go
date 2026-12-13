@@ -19,6 +19,16 @@ type SurfaceOptions struct {
 	// QualityRung pins the authored ladder to this zero-based rung.
 	// Set it to -1 to resume automatic selection.
 	QualityRung *int
+	// AdaptiveCooldownMS retunes the auto governor's sustained
+	// demotion/promotion cooldown live, in milliseconds. Must be >= 0;
+	// 0 restores the governor default (1500 ms).
+	AdaptiveCooldownMS *float64
+	// AdaptiveSevereCooldownMS retunes the severe-miss fast-path cooldown
+	// live. Must be >= 0; 0 restores the default (750 ms).
+	AdaptiveSevereCooldownMS *float64
+	// AutoQualityGovernor retunes the whole governor live; it is resolved
+	// (defaults filled, ranges clamped) before being sent to the runtime.
+	AutoQualityGovernor *AutoQualityGovernor
 }
 
 // FrameStats is what a Scene3D mount measured over its last drawn frames (up
@@ -93,4 +103,7 @@ type FrameDiagnostics struct {
 	PipelinesCreated uint64   `json:"pipelinesCreated"`
 	// ComputeBudgetScale is the budget sent in the current render bundle.
 	ComputeBudgetScale float64 `json:"computeBudgetScale"`
+	// ExpensivePassCadence is the active rung's expensive-pass cadence
+	// (1 = every frame, N = every Nth frame) for shadow/AO/SSR passes.
+	ExpensivePassCadence int `json:"expensivePassCadence"`
 }

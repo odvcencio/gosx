@@ -90,19 +90,24 @@
     state.lastMeasurement = sample;
     state.validSamples += 1;
     state.ewmaFrameMS = state.ewmaFrameMS > 0
-      ? state.ewmaFrameMS * 0.84 + frameMS * 0.16
+      ? state.ewmaFrameMS * 0.65 + frameMS * 0.35
       : frameMS;
     if (state.sampleWindow.length < 120) state.sampleWindow.push(frameMS);
     else {
       state.sampleWindow[state.sampleCursor] = frameMS;
       state.sampleCursor = (state.sampleCursor + 1) % 120;
     }
-    if (state.validSamples === 1 || state.validSamples % 10 === 0) state.p95FrameMS = sceneAdaptiveP95(state);
+    // p95 recomputed on EVERY sample (GOSX-01): the old every-10th-sample
+    // cadence over a 120-sample window let stale pre-transition frames
+    // keep the governor miss-classifying long after the scene changed.
+    state.p95FrameMS = sceneAdaptiveP95(state);
 
     const cpuMeasured = isRAFMeasured || sample.source.indexOf("cpu-work+") === 0;
     const target = sceneAdaptiveTarget(state, cpuMeasured);
     const missesBudget = state.ewmaFrameMS > target * 1.15 || state.p95FrameMS > target * 1.35;
-    const severeMiss = frameMS > target * 2;
+    // Severe (GOSX-01): a >2x-budget frame OR an absolute >50 ms stall.
+    // At a 33.3 ms Auto target the 50 ms arm fires well before 2x (66 ms).
+    const severeMiss = frameMS > target * 2 || frameMS >= 50;
     // rungPromoteRule: which promotion rule this frame's measurement source
     // uses — published on data-gosx-scene3d-quality-promote-rule below.
     state.rungPromoteRule = isRAFMeasured ? "raf-cadence" : "gpu-headroom";
@@ -137,10 +142,16 @@
     state.severeFrames = severeMiss ? state.severeFrames + 1 : 0;
 
     let changed = false;
-    if (now >= state.cooldownUntilMS && (state.badFrames >= 20 || state.severeFrames >= 3)) {
-      // DEMOTE: the SAME sustained-miss condition the dprCap-tier controller
-      // uses (badFrames >= 20 || severeFrames >= 3).
-      changed = sceneQualityLadderSetRung(state, state.rungIndex - 1, severeMiss ? "severe" : "sustained", now);
+    // Demotion (GOSX-01): sustained misses keep the badFrames>=20 rule on
+    // the (now 1500 ms default) cooldown, but severe misses run on their
+    // own 750 ms clock and bypass that cooldown, and an egregious miss
+    // (>=50 ms while the EWMA already exceeds 1.6x target) drops two
+    // rungs at once. Promotion below keeps its long hysteresis untouched.
+    const severeReady = state.severeFrames >= 3 && now >= sceneNumber(state.severeCooldownUntilMS, 0);
+    const sustainedReady = state.badFrames >= 20 && now >= state.cooldownUntilMS;
+    if (severeReady || sustainedReady) {
+      const steps = severeReady && frameMS >= 50 && state.ewmaFrameMS > target * 1.6 ? 2 : 1;
+      changed = sceneQualityLadderSetRung(state, state.rungIndex - steps, severeReady ? "severe" : "sustained", now);
     } else if (now >= state.cooldownUntilMS && state.goodFrames >= sceneAdaptivePromotionFrames(state, state.rungPromoteFrames)) {
       // PROMOTE: N (default ~120) consecutive headroom frames — NOT gated on
       // a 300-sample floor like the dprCap-tier controller, since the ladder
@@ -181,6 +192,15 @@
   // sceneAdaptiveSetTier's `state.activeTier === tier` guard — so a
   // saturated ladder at the floor doesn't spam cooldown/counter resets every
   // frame.
+  // sceneAdaptiveTransitionCooldownMS: severe transitions cool down on the
+  // short severe clock (default 750 ms); every other transition uses the
+  // sustained cooldown (default 1500 ms, authored props.adaptiveCooldownMS
+  // wins — never a hard 5000 ms floor, GOSX-01).
+  function sceneAdaptiveTransitionCooldownMS(state: any, reason: any) {
+    if (reason === "severe") return Math.max(100, sceneNumber(state && state.severeCooldownMS, 750));
+    return Math.max(250, sceneNumber(state && state.cooldownMS, 1500));
+  }
+
   function sceneQualityLadderSetRung(state: any, nextIndexRaw: any, reason: any, nowMS: any) {
     const nextIndex = Math.max(0, Math.min(state.ladder.length - 1, nextIndexRaw));
     if (nextIndex === state.rungIndex) {
@@ -190,10 +210,18 @@
     state.rungIndex = nextIndex;
     state.rungRevision += 1;
     state.rungReason = reason;
-    state.cooldownUntilMS = nowMS + state.cooldownMS;
+    state.cooldownUntilMS = nowMS + sceneAdaptiveTransitionCooldownMS(state, reason);
+    state.severeCooldownUntilMS = nowMS + Math.max(100, sceneNumber(state.severeCooldownMS, 750));
     state.badFrames = 0;
     state.goodFrames = 0;
     state.severeFrames = 0;
+    // The rung change changed the cost model: discard the timing window so
+    // stale samples from the old rung cannot force overshoot demotions to
+    // the floor (or block promotion) for the next 120 samples (GOSX-01).
+    if (Array.isArray(state.sampleWindow)) state.sampleWindow.length = 0;
+    state.sampleCursor = 0;
+    state.ewmaFrameMS = sceneNumber(state.lastFrameMS, 0);
+    state.p95FrameMS = state.ewmaFrameMS;
     return true;
   }
 
@@ -635,6 +663,18 @@
     return Math.max(0, Math.min(1, sceneNumber(rung.computeBudgetScale, 1)));
   }
 
+  // sceneAdaptiveExpensivePassCadence resolves the cadence the WebGPU
+  // renderer throttles shadow / AO-SSR prepasses by (GOSX-01): the active
+  // ladder rung's expensivePassCadence wins; in tier mode the active
+  // profile's cadence applies. Clamped to [1, 8]; 1 = every frame.
+  function sceneAdaptiveExpensivePassCadence(adaptiveQuality: any) {
+    if (!adaptiveQuality) return 1;
+    const rung = sceneQualityLadderActiveRung(adaptiveQuality);
+    if (rung) return Math.max(1, Math.min(8, Math.floor(sceneNumber(rung.expensivePassCadence, 1))));
+    const profile = adaptiveQuality.activeProfile;
+    return Math.max(1, Math.min(8, Math.floor(sceneNumber(profile && profile.expensivePassCadence, 1))));
+  }
+
   function sceneComputeParticlesInstanceCount(computeParticles: any) {
     if (!Array.isArray(computeParticles) || computeParticles.length === 0) {
       return 0;
@@ -779,10 +819,15 @@
     state.currentMaxDevicePixelRatio = Math.max(state.minDevicePixelRatio, state.activeProfile.dprCap);
     state.qualityRevision += 1;
     state.transitionReason = reason;
-    state.cooldownUntilMS = nowMS + state.cooldownMS;
+    state.cooldownUntilMS = nowMS + sceneAdaptiveTransitionCooldownMS(state, reason);
+    state.severeCooldownUntilMS = nowMS + Math.max(100, sceneNumber(state.severeCooldownMS, 750));
     state.badFrames = 0;
     state.goodFrames = 0;
     state.severeFrames = 0;
+    if (Array.isArray(state.sampleWindow)) state.sampleWindow.length = 0;
+    state.sampleCursor = 0;
+    state.ewmaFrameMS = sceneNumber(state.lastFrameMS, 0);
+    state.p95FrameMS = state.ewmaFrameMS;
     return true;
   }
 

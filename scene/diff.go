@@ -281,6 +281,15 @@ func environmentJSONChanged(a, b EnvironmentIR) bool {
 // policy table would move both complete SceneIR values to the heap.
 func sceneIRRemountFieldsDirect(previous, next *SceneIR) []string {
 	var changed []string
+	if previous.AdaptiveCooldownMS != next.AdaptiveCooldownMS {
+		changed = append(changed, "AdaptiveCooldownMS")
+	}
+	if previous.AdaptiveSevereCooldownMS != next.AdaptiveSevereCooldownMS {
+		changed = append(changed, "AdaptiveSevereCooldownMS")
+	}
+	if pointerJSONChanged(previous.AutoQualityGovernor, next.AutoQualityGovernor) {
+		changed = append(changed, "AutoQualityGovernor")
+	}
 	if pointerJSONChanged(previous.BackendCaps, next.BackendCaps) {
 		changed = append(changed, "BackendCaps")
 	}

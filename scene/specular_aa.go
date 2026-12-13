@@ -43,10 +43,14 @@ func specularAAFromValue(value any) *GeometricSpecularAA {
 
 // SelenaSpecularAASource provides gsxSpecularRoughness(normalWorld,
 // perceptualRoughness, variance, threshold) for authored BRDFs. Prepend it before
-// linking materials. Pass a normalized, smoothly interpolated geometric normal;
-// call before divergent fragment control flow, and use its result consistently
-// for direct specular, coat and environment sampling. Zero controls preserve
-// the authored roughness exactly. Derivatives make this fragment-only.
+// linking materials. Pass a smoothly interpolated geometric normal; the
+// function normalizes it before taking screen-space derivatives, so the
+// variance kernel measures direction change only — not interpolated-length
+// drift across curved or oblique surfaces. Call before divergent fragment
+// control flow, and use its result consistently for direct specular, coat and
+// environment sampling. Zero controls (and any non-finite kernel) preserve the
+// authored roughness clamped to [0,1] exactly. Derivatives make this
+// fragment-only.
 //
 //go:embed selena_specular_aa.sel
 var SelenaSpecularAASource string

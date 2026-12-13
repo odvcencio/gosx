@@ -1,6 +1,10 @@
 package scene
 
-import "strings"
+import (
+	"math"
+	"slices"
+	"strings"
+)
 
 // QualityRungIR is the typed compatibility record for one QualityRung,
 // lowered from Props.QualityLadder into the legacy scene.qualityLadder[i]
@@ -79,11 +83,12 @@ type QualityRung struct {
 	// This is a WORK reduction (allowed by the design law), not a
 	// resolution reduction. Values below 1 are clamped to 1 at lowering.
 	//
-	// v1 note: same pass-through caveat as ComputeBudgetScale — see the G2
-	// report. The value ships on the rung telemetry/attrs; it is not yet
-	// wired into the water/shadow expensive-pass cadence machinery (that
-	// lives in the WebGL/WebGPU backend files, out of scope here to avoid
-	// touching renderer internals owned by concurrent work).
+	// The WebGPU renderer honors this value: the mount publishes the active
+	// rung's cadence on the render bundle (bundle.expensivePassCadence) and
+	// the shadow and normal/roughness (AO/SSR prepass) passes run only on
+	// frames where frameSeq % cadence == 0, reusing the previous frame's
+	// texture on skipped frames. See wgpuExpensivePassDue in the
+	// WebGPU passes module.
 	ExpensivePassCadence int
 }
 
@@ -239,3 +244,367 @@ func qualityLadderWarnings(rungs []QualityRung, startRung int, adaptiveQuality *
 	}
 	return warnings
 }
+
+// ---------------------------------------------------------------------------
+// AutoQualityGovernor (GOSX-01): the deterministic Go mirror of the client
+// runtime's adaptive-quality governors (sceneUpdateQualityLadder in
+// mount-quality.ts and the dprCap-tier body in the WebGL mount module).
+//
+// Diagnosis this encodes: at Quality ultra/Auto on Chrome WebGPU the scene
+// ran 12-19 fps (GPU 47-70 ms) because demotion needed 20 sustained misses
+// behind a hard 5000 ms cooldown floor per rung, the EWMA (0.84 decay) and
+// the p95 (recomputed every 10th sample) lagged badly, and more than ten
+// seconds could pass before the governor reached a rung whose cost fits the
+// frame budget. The fix, mirrored here and in the TS governors:
+//
+//   - fast EWMA (0.65 decay) and p95 recomputed on every sample;
+//   - a severe-miss fast path: frames over the severe threshold (50 ms, or
+//     2x target when that is lower) demote after SevereFrames samples on a
+//     short SevereCooldownMS clock, bypassing the sustained cooldown;
+//   - an egregious miss (>= 50 ms while the EWMA already exceeds 1.6x
+//     target) drops two rungs at once, so a 70 ms rung converges in one
+//     decision instead of walking down rung by rung;
+//   - the sustained/promote cooldown defaults to 1500 ms (authored
+//     Props.AdaptiveCooldownMS wins), never a hard 5000 ms floor;
+//   - a rung change discards the timing window (the cost model just
+//     changed), which stops stale 70 ms samples from forcing overshoot
+//     demotions to the floor;
+//   - promotion stays hysteretic: PromoteFrames consecutive headroom
+//     frames, further multiplied by 2^backoff after each demotion.
+// ---------------------------------------------------------------------------
+
+// AutoQualityGovernorDefaults are the resolved defaults for a zero
+// AutoQualityGovernor. TargetFrameMS defaults to 33.3 ms: the Auto shipping
+// budget from the GOSX-01 acceptance check (p95 <= 33.3 ms, >= 30 fps).
+// Authors targeting a locked 60 fps should set TargetFrameMS to ~16.7.
+const (
+	AutoQualityDefaultTargetMS          = 33.3
+	AutoQualityDefaultSevereMS          = 50.0
+	AutoQualityDefaultCooldownMS        = 1500.0
+	AutoQualityDefaultSevereCooldownMS  = 750.0
+	AutoQualityDefaultBadFrames         = 20
+	AutoQualityDefaultSevereFrames      = 3
+	AutoQualityDefaultPromoteFrames     = 120
+	AutoQualityDefaultPromoteThreshold  = 0.7
+)
+
+// AutoQualityGovernor is the authored configuration for the auto quality
+// governor. The zero value is valid and resolves to the defaults above;
+// attach it as Props.AutoQualityGovernor or tune Props.AdaptiveCooldownMS /
+// Props.AdaptiveSevereCooldownMS directly.
+type AutoQualityGovernor struct {
+	// TargetFrameMS is the frame budget samples are judged against.
+	TargetFrameMS float64
+	// SevereFrameMS is the absolute stall threshold; the effective severe
+	// threshold is min(SevereFrameMS, 2*TargetFrameMS) so a 60 fps target
+	// keeps its historical >2x severe rule.
+	SevereFrameMS float64
+	// CooldownMS gates sustained demotions and promotions.
+	CooldownMS float64
+	// SevereCooldownMS gates consecutive severe demotions (the fast path).
+	SevereCooldownMS float64
+	// BadFrames is the sustained-miss count that demotes on CooldownMS.
+	BadFrames int
+	// SevereFrames is the severe-miss count that demotes on
+	// SevereCooldownMS.
+	SevereFrames int
+	// PromoteFrames is the consecutive headroom-frame count that promotes
+	// one rung (before the demotion backoff multiplier).
+	PromoteFrames int
+	// PromoteThreshold is the headroom fraction of TargetFrameMS a frame
+	// must beat to count toward promotion.
+	PromoteThreshold float64
+}
+
+// Resolve returns the governor config with defaults filled and ranges
+// clamped: non-finite or non-positive fields take their defaults, cooldowns
+// clamp to [100, 10000] ms with the severe cooldown never above the
+// sustained cooldown, counts clamp to >= 1, and PromoteThreshold clamps to
+// (0, 0.95].
+func (g AutoQualityGovernor) Resolve() AutoQualityGovernor {
+	out := g
+	if !(out.TargetFrameMS > 0) || math.IsInf(out.TargetFrameMS, 0) {
+		out.TargetFrameMS = AutoQualityDefaultTargetMS
+	}
+	if !(out.SevereFrameMS > 0) || math.IsInf(out.SevereFrameMS, 0) {
+		out.SevereFrameMS = AutoQualityDefaultSevereMS
+	}
+	if !(out.CooldownMS > 0) || math.IsInf(out.CooldownMS, 0) {
+		out.CooldownMS = AutoQualityDefaultCooldownMS
+	} else {
+		out.CooldownMS = math.Max(100, math.Min(10000, out.CooldownMS))
+	}
+	if !(out.SevereCooldownMS > 0) || math.IsInf(out.SevereCooldownMS, 0) {
+		out.SevereCooldownMS = math.Min(AutoQualityDefaultSevereCooldownMS, out.CooldownMS)
+	} else {
+		out.SevereCooldownMS = math.Max(50, math.Min(10000, out.SevereCooldownMS))
+	}
+	if out.SevereCooldownMS > out.CooldownMS {
+		out.SevereCooldownMS = out.CooldownMS
+	}
+	if out.BadFrames < 1 {
+		out.BadFrames = AutoQualityDefaultBadFrames
+	}
+	if out.SevereFrames < 1 {
+		out.SevereFrames = AutoQualityDefaultSevereFrames
+	}
+	if out.PromoteFrames < 1 {
+		out.PromoteFrames = AutoQualityDefaultPromoteFrames
+	}
+	if !(out.PromoteThreshold > 0) || math.IsInf(out.PromoteThreshold, 0) {
+		out.PromoteThreshold = AutoQualityDefaultPromoteThreshold
+	} else if out.PromoteThreshold > 0.95 {
+		out.PromoteThreshold = 0.95
+	}
+	return out
+}
+
+// severeThresholdMS is the effective severe-miss threshold for a resolved
+// config: min(SevereFrameMS, 2*target), floored at 1.5*target so a tiny
+// target cannot make ordinary frames severe.
+func (g AutoQualityGovernor) severeThresholdMS() float64 {
+	sev := math.Min(g.SevereFrameMS, 2*g.TargetFrameMS)
+	if sev <= g.TargetFrameMS {
+		sev = 1.5 * g.TargetFrameMS
+	}
+	return sev
+}
+
+// AutoQualityGovernorIR is the wire shape of a resolved governor.
+type AutoQualityGovernorIR struct {
+	TargetFrameMS     float64 `json:"targetFrameMS,omitempty"`
+	SevereFrameMS     float64 `json:"severeFrameMS,omitempty"`
+	CooldownMS        float64 `json:"cooldownMS,omitempty"`
+	SevereCooldownMS  float64 `json:"severeCooldownMS,omitempty"`
+	BadFrames         int     `json:"badFrames,omitempty"`
+	SevereFrames      int     `json:"severeFrames,omitempty"`
+	PromoteFrames     int     `json:"promoteFrames,omitempty"`
+	PromoteThreshold  float64 `json:"promoteThreshold,omitempty"`
+}
+
+func autoQualityGovernorSceneIR(g AutoQualityGovernor) *AutoQualityGovernorIR {
+	g = g.Resolve()
+	return &AutoQualityGovernorIR{
+		TargetFrameMS: g.TargetFrameMS, SevereFrameMS: g.SevereFrameMS,
+		CooldownMS: g.CooldownMS, SevereCooldownMS: g.SevereCooldownMS,
+		BadFrames: g.BadFrames, SevereFrames: g.SevereFrames,
+		PromoteFrames: g.PromoteFrames, PromoteThreshold: g.PromoteThreshold,
+	}
+}
+
+func (g AutoQualityGovernorIR) legacyProps() map[string]any {
+	out := map[string]any{}
+	setNumeric(out, "targetFrameMS", g.TargetFrameMS)
+	setNumeric(out, "severeFrameMS", g.SevereFrameMS)
+	setNumeric(out, "cooldownMS", g.CooldownMS)
+	setNumeric(out, "severeCooldownMS", g.SevereCooldownMS)
+	setInt(out, "badFrames", g.BadFrames)
+	setInt(out, "severeFrames", g.SevereFrames)
+	setInt(out, "promoteFrames", g.PromoteFrames)
+	setNumeric(out, "promoteThreshold", g.PromoteThreshold)
+	return out
+}
+
+// autoQualityGovernorAuthored reports whether any governor knob was set on
+// Props, so the IR/legacy props stay byte-identical for scenes that author
+// nothing (the client defaults then apply, which are these same defaults).
+func (p Props) autoQualityGovernorAuthored() bool {
+	return p.AutoQualityGovernor != nil || p.AdaptiveCooldownMS > 0 || p.AdaptiveSevereCooldownMS > 0
+}
+
+// autoQualityGovernorConfig resolves the effective governor for these
+// Props: an authored AutoQualityGovernor wins field by field over the
+// Adaptive* props, and AdaptiveTargetFrameMS supplies the target when the
+// governor itself does not set one.
+func (p Props) autoQualityGovernorConfig() AutoQualityGovernor {
+	var g AutoQualityGovernor
+	if p.AutoQualityGovernor != nil {
+		g = *p.AutoQualityGovernor
+	}
+	if g.TargetFrameMS <= 0 && p.AdaptiveTargetFrameMS > 0 {
+		g.TargetFrameMS = p.AdaptiveTargetFrameMS
+	}
+	if g.CooldownMS <= 0 && p.AdaptiveCooldownMS > 0 {
+		g.CooldownMS = p.AdaptiveCooldownMS
+	}
+	if g.SevereCooldownMS <= 0 && p.AdaptiveSevereCooldownMS > 0 {
+		g.SevereCooldownMS = p.AdaptiveSevereCooldownMS
+	}
+	return g.Resolve()
+}
+
+// AutoQualityGovernorState is the deterministic governor state machine.
+// Feed it measured frame times (GPU ms when available, else frame ms) and
+// a monotonic millisecond clock via Observe; it steps RungIndex down on
+// sustained/severe misses and up after sustained headroom, exactly like
+// the TS ladder governor. Rung 0 is the floor; higher indexes are richer.
+type AutoQualityGovernorState struct {
+	Config AutoQualityGovernor
+	// RungCount is the ladder length; demotion never goes below 0 and
+	// promotion never above RungCount-1.
+	RungCount int
+	RungIndex int
+
+	LastFrameMS   float64
+	EWMAFrameMS   float64
+	P95FrameMS    float64
+	ValidSamples  int
+	BadFrames     int
+	GoodFrames    int
+	SevereFrames  int
+	// CooldownUntilMS gates sustained demotions and promotions.
+	CooldownUntilMS float64
+	// SevereCooldownUntilMS gates the severe fast path; it is shorter than
+	// CooldownUntilMS after a severe demotion, so consecutive severe rungs
+	// converge in ~750 ms steps instead of 5 s wall-clock traps.
+	SevereCooldownUntilMS float64
+	// PromotionBackoff doubles the required headroom frames per demotion
+	// (capped at 2^3) and decays by one on each promotion.
+	PromotionBackoff int
+	// Transitions counts rung changes (diagnostics/tests).
+	Transitions int
+
+	samples [120]float64
+	n       int
+	cursor  int
+}
+
+// NewAutoQualityGovernorState builds a governor for a ladder of rungCount
+// rungs starting at startRung (clamped). A zero config resolves to the
+// GOSX-01 defaults (33.3 ms target, 1500/750 ms cooldowns).
+func NewAutoQualityGovernorState(cfg AutoQualityGovernor, rungCount, startRung int) *AutoQualityGovernorState {
+	if rungCount < 1 {
+		rungCount = 1
+	}
+	if startRung < 0 {
+		startRung = 0
+	} else if startRung >= rungCount {
+		startRung = rungCount - 1
+	}
+	return &AutoQualityGovernorState{Config: cfg.Resolve(), RungCount: rungCount, RungIndex: startRung}
+}
+
+func (s *AutoQualityGovernorState) recordSample(frameMS float64) {
+	s.LastFrameMS = frameMS
+	s.ValidSamples++
+	if s.EWMAFrameMS > 0 {
+		s.EWMAFrameMS = s.EWMAFrameMS*0.65 + frameMS*0.35
+	} else {
+		s.EWMAFrameMS = frameMS
+	}
+	if s.n < len(s.samples) {
+		s.samples[s.n] = frameMS
+		s.n++
+	} else {
+		s.samples[s.cursor] = frameMS
+		s.cursor = (s.cursor + 1) % len(s.samples)
+	}
+	// p95 is recomputed on every sample: the old every-10th-sample cadence
+	// let a stale window keep the governor miss-classifying for ~120 stale
+	// samples after a weather/pass transition.
+	sorted := make([]float64, s.n)
+	copy(sorted, s.samples[:s.n])
+	slices.Sort(sorted)
+	idx := int(math.Ceil(float64(s.n)*0.95)) - 1
+	if idx < 0 {
+		idx = 0
+	} else if idx >= s.n {
+		idx = s.n - 1
+	}
+	s.P95FrameMS = sorted[idx]
+}
+
+func (s *AutoQualityGovernorState) resetWindow() {
+	// A rung change changes the cost model; stale samples from the old rung
+	// must not force further demotions (overshoot to the floor) or block
+	// promotion. Mirror of the TS governors' SetRung window reset.
+	s.n = 0
+	s.cursor = 0
+	s.EWMAFrameMS = s.LastFrameMS
+	s.P95FrameMS = s.LastFrameMS
+}
+
+func (s *AutoQualityGovernorState) setRung(next int, reason string, nowMS float64) (bool, string) {
+	if next < 0 {
+		next = 0
+	} else if next >= s.RungCount {
+		next = s.RungCount - 1
+	}
+	if next == s.RungIndex {
+		return false, ""
+	}
+	demoting := next < s.RungIndex
+	if demoting && s.PromotionBackoff < 3 {
+		s.PromotionBackoff++
+	}
+	if !demoting && s.PromotionBackoff > 0 {
+		s.PromotionBackoff--
+	}
+	s.RungIndex = next
+	s.Transitions++
+	cooldown := s.Config.CooldownMS
+	if reason == "severe" {
+		cooldown = s.Config.SevereCooldownMS
+	}
+	s.CooldownUntilMS = nowMS + cooldown
+	s.SevereCooldownUntilMS = nowMS + s.Config.SevereCooldownMS
+	s.BadFrames = 0
+	s.GoodFrames = 0
+	s.SevereFrames = 0
+	s.resetWindow()
+	return true, reason
+}
+
+// Observe feeds one measured frame time. It returns changed=true and the
+// reason ("severe", "sustained", or "recovered") when the rung moved.
+// Non-positive or non-finite samples are ignored (no timing source).
+func (s *AutoQualityGovernorState) Observe(frameMS, nowMS float64) (changed bool, reason string) {
+	if !(frameMS > 0) || math.IsInf(frameMS, 0) || math.IsNaN(frameMS) {
+		return false, ""
+	}
+	s.recordSample(frameMS)
+	cfg := s.Config
+	target := cfg.TargetFrameMS
+	severe := frameMS > cfg.severeThresholdMS()
+	misses := s.EWMAFrameMS > target*1.15 || s.P95FrameMS > target*1.35
+	promoteEligible := frameMS < target*cfg.PromoteThreshold
+	switch {
+	case misses:
+		s.BadFrames++
+		s.GoodFrames = 0
+	case promoteEligible:
+		s.GoodFrames++
+		s.BadFrames = 0
+	default:
+		s.BadFrames = 0
+		s.GoodFrames = 0
+	}
+	if severe {
+		s.SevereFrames++
+	} else {
+		s.SevereFrames = 0
+	}
+
+	severeReady := s.SevereFrames >= cfg.SevereFrames && nowMS >= s.SevereCooldownUntilMS
+	sustainedReady := s.BadFrames >= cfg.BadFrames && nowMS >= s.CooldownUntilMS
+	if severeReady || sustainedReady {
+		steps := 1
+		if severeReady && frameMS >= AutoQualityDefaultSevereMS && s.EWMAFrameMS > target*1.6 {
+			steps = 2
+		}
+		reason = "sustained"
+		if severeReady {
+			reason = "severe"
+		}
+		return s.setRung(s.RungIndex-steps, reason, nowMS)
+	}
+	promoteNeed := cfg.PromoteFrames
+	if s.PromotionBackoff > 0 {
+		promoteNeed *= 1 << s.PromotionBackoff
+	}
+	if nowMS >= s.CooldownUntilMS && s.GoodFrames >= promoteNeed {
+		return s.setRung(s.RungIndex+1, "recovered", nowMS)
+	}
+	return false, ""
+}
+
