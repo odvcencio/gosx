@@ -310,8 +310,8 @@ func TestSelenaSurfaceV2DisplacementOnlyOutputs(t *testing.T) {
 	res := result.Result{
 		Layout: bindings.Layout{
 			Material: "disp",
-			Kind: bindings.SurfaceKindSurface,
-			Surface: &bindings.SurfaceHook{ABI: SelenaSurfaceABIv2, Outputs: nil},
+			Kind:     bindings.SurfaceKindSurface,
+			Surface:  &bindings.SurfaceHook{ABI: SelenaSurfaceABIv2, Outputs: nil},
 		},
 		Artifacts: []result.Artifact{
 			{Target: result.TargetWGSL, Source: "wgsl hook", Vertex: "vertex wgsl"},
@@ -319,13 +319,19 @@ func TestSelenaSurfaceV2DisplacementOnlyOutputs(t *testing.T) {
 		},
 	}
 	mat, err := selenaSurfaceMaterial(res, SelenaMaterialOptions{Standard: StandardMaterial{BlendMode: BlendOpaque}})
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	surface := mat.ShaderLayout["surface"].(map[string]any)
 	if outs, ok := surface["outputs"].([]string); !ok || outs == nil || len(outs) != 0 {
 		t.Fatalf("outputs = %#v want non-nil empty []string{}", surface["outputs"])
 	}
-	if surface["displace"] != true { t.Fatalf("displace = %v want true", surface["displace"]) }
-	if surface["version"] != SelenaSurfaceV2Version { t.Fatalf("version = %v", surface["version"]) }
+	if surface["displace"] != true {
+		t.Fatalf("displace = %v want true", surface["displace"])
+	}
+	if surface["version"] != SelenaSurfaceV2Version {
+		t.Fatalf("version = %v", surface["version"])
+	}
 }
 
 func TestValidateSelenaSurfaceUniformsIntUintBool(t *testing.T) {
@@ -346,26 +352,37 @@ func TestValidateSelenaSurfaceUniformsIntUintBool(t *testing.T) {
 		},
 	}}
 	good := map[string]any{"f": 1.5, "i": int32(-2), "iarr": []any{1, 2.0, int64(3)}, "u": uint32(4), "uarr": []uint32{1, 2}, "b": true, "barr": []any{1, 0.0}}
-	if err := validateSelenaSurfaceUniforms(layout, good); err != nil { t.Fatal(err) }
-	bad := []struct{name string; mutate func(map[string]any)}{
-		{"int fraction", func(m map[string]any){ m["i"]=1.5 }},
-		{"int nan", func(m map[string]any){ m["i"]=math.NaN() }},
-		{"int inf", func(m map[string]any){ m["i"]=math.Inf(1) }},
-		{"int string", func(m map[string]any){ m["i"]="x" }},
-		{"int bool", func(m map[string]any){ m["i"]=true }},
-		{"int array len", func(m map[string]any){ m["iarr"]=[]int{1,2} }},
-		{"int array elem", func(m map[string]any){ m["iarr"]=[]any{1, "x", 3} }},
-		{"uint negative", func(m map[string]any){ m["u"]=-1 }},
-		{"uint fraction", func(m map[string]any){ m["u"]=1.2 }},
-		{"uint array len", func(m map[string]any){ m["uarr"]=[]uint32{1} }},
-		{"bool two", func(m map[string]any){ m["b"]=2 }},
-		{"bool string", func(m map[string]any){ m["b"]="true" }},
-		{"bool array len", func(m map[string]any){ m["barr"]=[]bool{true} }},
-		{"bool array elem", func(m map[string]any){ m["barr"]=[]any{true, 2} }},
-		{"missing int", func(m map[string]any){ delete(m, "i") }},
+	if err := validateSelenaSurfaceUniforms(layout, good); err != nil {
+		t.Fatal(err)
+	}
+	bad := []struct {
+		name   string
+		mutate func(map[string]any)
+	}{
+		{"int fraction", func(m map[string]any) { m["i"] = 1.5 }},
+		{"int nan", func(m map[string]any) { m["i"] = math.NaN() }},
+		{"int inf", func(m map[string]any) { m["i"] = math.Inf(1) }},
+		{"int string", func(m map[string]any) { m["i"] = "x" }},
+		{"int bool", func(m map[string]any) { m["i"] = true }},
+		{"int array len", func(m map[string]any) { m["iarr"] = []int{1, 2} }},
+		{"int array elem", func(m map[string]any) { m["iarr"] = []any{1, "x", 3} }},
+		{"uint negative", func(m map[string]any) { m["u"] = -1 }},
+		{"uint fraction", func(m map[string]any) { m["u"] = 1.2 }},
+		{"uint array len", func(m map[string]any) { m["uarr"] = []uint32{1} }},
+		{"bool two", func(m map[string]any) { m["b"] = 2 }},
+		{"bool string", func(m map[string]any) { m["b"] = "true" }},
+		{"bool array len", func(m map[string]any) { m["barr"] = []bool{true} }},
+		{"bool array elem", func(m map[string]any) { m["barr"] = []any{true, 2} }},
+		{"missing int", func(m map[string]any) { delete(m, "i") }},
 	}
 	for _, tc := range bad {
-		m := map[string]any{}; for k,v := range good { m[k]=v }; tc.mutate(m)
-		if err := validateSelenaSurfaceUniforms(layout, m); err == nil { t.Errorf("%s: want error", tc.name) }
+		m := map[string]any{}
+		for k, v := range good {
+			m[k] = v
+		}
+		tc.mutate(m)
+		if err := validateSelenaSurfaceUniforms(layout, m); err == nil {
+			t.Errorf("%s: want error", tc.name)
+		}
 	}
 }

@@ -116,8 +116,8 @@ func PlaceInstanceRoll(dst []float32, at, scale Vector3, yaw, tilt, roll float64
 	ct, st := det.Cos(tilt), det.Sin(tilt)
 	cr, sr := det.Cos(roll), det.Sin(roll)
 	m := [16]float64{
-		float64((cy*cr + sy*sr*st) * scale.X), float64(sr * ct * scale.X), float64((-sy*cr + cy*sr*st) * scale.X), 0,
-		float64((-cy*sr + sy*cr*st) * scale.Y), float64(cr * ct * scale.Y), float64((sy*sr + cy*cr*st) * scale.Y), 0,
+		float64((float64(cy*cr) + float64(sy*sr*st)) * scale.X), float64(sr * ct * scale.X), float64((float64(-sy*cr) + float64(cy*sr*st)) * scale.X), 0,
+		float64((float64(-cy*sr) + float64(sy*cr*st)) * scale.Y), float64(cr * ct * scale.Y), float64((float64(sy*sr) + float64(cy*cr*st)) * scale.Y), 0,
 		float64(sy * ct * scale.Z), float64(-st * scale.Z), float64(cy * ct * scale.Z), 0,
 		at.X, at.Y, at.Z, 1,
 	}

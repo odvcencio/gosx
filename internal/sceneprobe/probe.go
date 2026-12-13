@@ -57,12 +57,12 @@ type Record struct {
 	// only the parts that gate the Selena lighting chunk are decoded.
 	ShaderLayout *ShaderLayout `json:"shaderLayout"`
 	// CustomUniforms is read only to find "gosx:data:<key>" texture references.
-	CustomUniforms map[string]json.RawMessage `json:"customUniforms"`
-	Uniforms map[string]json.RawMessage `json:"uniforms"`
-	MaterialOverride *Record `json:"materialOverride"`
-	RenderShaderLayout *ShaderLayout `json:"renderShaderLayout"`
-	RenderUniforms map[string]json.RawMessage `json:"renderUniforms"`
-	CustomPost *Record `json:"customPost"`
+	CustomUniforms     map[string]json.RawMessage `json:"customUniforms"`
+	Uniforms           map[string]json.RawMessage `json:"uniforms"`
+	MaterialOverride   *Record                    `json:"materialOverride"`
+	RenderShaderLayout *ShaderLayout              `json:"renderShaderLayout"`
+	RenderUniforms     map[string]json.RawMessage `json:"renderUniforms"`
+	CustomPost         *Record                    `json:"customPost"`
 	// LODGroup marks an instanced mesh in a scatter level-of-detail band,
 	// which the terrain chunk selects.
 	LODGroup Presence `json:"lodGroup"`

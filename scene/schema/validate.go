@@ -43,31 +43,31 @@ type Report struct {
 }
 
 type Document struct {
-	Groups             []scene.GroupIR            `json:"groups,omitempty"`
-	Schema             string                     `json:"schema,omitempty"`
-	Objects            []scene.ObjectIR           `json:"objects,omitempty"`
-	Models             []scene.ModelIR            `json:"models,omitempty"`
-	Points             []scene.PointsIR           `json:"points,omitempty"`
-	InstancedMeshes    []scene.InstancedMeshIR    `json:"instancedMeshes,omitempty"`
-	InstancedGLBMeshes []scene.InstancedGLBMeshIR `json:"instancedGLBMeshes,omitempty"`
-	ComputeParticles   []scene.ComputeParticlesIR `json:"computeParticles,omitempty"`
-	WaterSystems       []scene.WaterSystemIR      `json:"waterSystems,omitempty"`
-	Animations         []scene.AnimationClipIR    `json:"animations,omitempty"`
-	Labels             []scene.LabelIR            `json:"labels,omitempty"`
-	Sprites            []scene.SpriteIR           `json:"sprites,omitempty"`
-	HTML               []scene.HTMLIR             `json:"html,omitempty"`
-	Lights             []scene.LightIR            `json:"lights,omitempty"`
-	Environment        scene.EnvironmentIR        `json:"environment,omitzero"`
-	PostEffects        []json.RawMessage          `json:"postEffects,omitempty"`
-	ComputeGraphs      []scene.ComputeGraphIR     `json:"computeGraphs,omitempty"`
-	Deformables        []scene.DeformableIR       `json:"deformables,omitempty"`
-	PostFXMaxPixels    int                        `json:"postFXMaxPixels,omitempty"`
-	ShadowMaxPixels    int                        `json:"shadowMaxPixels,omitempty"`
-	ShadowAtlas        bool                       `json:"shadowAtlas,omitempty"`
-	ShadowAtlasSize    int                        `json:"shadowAtlasSize,omitempty"`
-	ShadowAtlasMaxPixels int                      `json:"shadowAtlasMaxPixels,omitempty"`
-	GPUDriven          json.RawMessage            `json:"gpuDriven,omitempty"`
-	BackendCaps        *capability.BackendCaps    `json:"backendCaps,omitempty"`
+	Groups               []scene.GroupIR            `json:"groups,omitempty"`
+	Schema               string                     `json:"schema,omitempty"`
+	Objects              []scene.ObjectIR           `json:"objects,omitempty"`
+	Models               []scene.ModelIR            `json:"models,omitempty"`
+	Points               []scene.PointsIR           `json:"points,omitempty"`
+	InstancedMeshes      []scene.InstancedMeshIR    `json:"instancedMeshes,omitempty"`
+	InstancedGLBMeshes   []scene.InstancedGLBMeshIR `json:"instancedGLBMeshes,omitempty"`
+	ComputeParticles     []scene.ComputeParticlesIR `json:"computeParticles,omitempty"`
+	WaterSystems         []scene.WaterSystemIR      `json:"waterSystems,omitempty"`
+	Animations           []scene.AnimationClipIR    `json:"animations,omitempty"`
+	Labels               []scene.LabelIR            `json:"labels,omitempty"`
+	Sprites              []scene.SpriteIR           `json:"sprites,omitempty"`
+	HTML                 []scene.HTMLIR             `json:"html,omitempty"`
+	Lights               []scene.LightIR            `json:"lights,omitempty"`
+	Environment          scene.EnvironmentIR        `json:"environment,omitzero"`
+	PostEffects          []json.RawMessage          `json:"postEffects,omitempty"`
+	ComputeGraphs        []scene.ComputeGraphIR     `json:"computeGraphs,omitempty"`
+	Deformables          []scene.DeformableIR       `json:"deformables,omitempty"`
+	PostFXMaxPixels      int                        `json:"postFXMaxPixels,omitempty"`
+	ShadowMaxPixels      int                        `json:"shadowMaxPixels,omitempty"`
+	ShadowAtlas          bool                       `json:"shadowAtlas,omitempty"`
+	ShadowAtlasSize      int                        `json:"shadowAtlasSize,omitempty"`
+	ShadowAtlasMaxPixels int                        `json:"shadowAtlasMaxPixels,omitempty"`
+	GPUDriven            json.RawMessage            `json:"gpuDriven,omitempty"`
+	BackendCaps          *capability.BackendCaps    `json:"backendCaps,omitempty"`
 }
 
 const Schema = "gosx.scene3d.schema.validation.v1"

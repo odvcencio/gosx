@@ -50,30 +50,30 @@ type CompressedArray struct {
 // SceneIR.UnmarshalJSON on the Go side, restore the inline fields
 // before any renderer sees them.
 type SceneIR struct {
-	Schema             string               `json:"schema,omitempty"`
-	Groups             []GroupIR            `json:"groups,omitempty"`
-	Objects            []ObjectIR           `json:"objects,omitempty"`
-	Models             []ModelIR            `json:"models,omitempty"`
-	Points             []PointsIR           `json:"points,omitempty"`
-	InstancedMeshes    []InstancedMeshIR    `json:"instancedMeshes,omitempty"`
-	InstancedGLBMeshes []InstancedGLBMeshIR `json:"instancedGLBMeshes,omitempty"`
-	ComputeParticles   []ComputeParticlesIR `json:"computeParticles,omitempty"`
-	ComputeGraphs      []ComputeGraphIR     `json:"computeGraphs,omitempty"`
-	Deformables        []DeformableIR       `json:"deformables,omitempty"`
-	WaterSystems       []WaterSystemIR      `json:"waterSystems,omitempty"`
-	Animations         []AnimationClipIR    `json:"animations,omitempty"`
-	Labels             []LabelIR            `json:"labels,omitempty"`
-	Sprites            []SpriteIR           `json:"sprites,omitempty"`
-	Ribbons            []RibbonIR           `json:"ribbons,omitempty"`
-	HTML               []HTMLIR             `json:"html,omitempty"`
-	Lights             []LightIR            `json:"lights,omitempty"`
-	Environment        EnvironmentIR        `json:"environment,omitzero"`
-	PostEffects        []PostEffectIR       `json:"postEffects,omitempty"`
-	PostFXMaxPixels       int  `json:"postFXMaxPixels,omitempty"`
-	ShadowMaxPixels       int  `json:"shadowMaxPixels,omitempty"`
-	ShadowAtlas           bool `json:"shadowAtlas,omitempty"`
-	ShadowAtlasSize       int  `json:"shadowAtlasSize,omitempty"`
-	ShadowAtlasMaxPixels int  `json:"shadowAtlasMaxPixels,omitempty"`
+	Schema               string               `json:"schema,omitempty"`
+	Groups               []GroupIR            `json:"groups,omitempty"`
+	Objects              []ObjectIR           `json:"objects,omitempty"`
+	Models               []ModelIR            `json:"models,omitempty"`
+	Points               []PointsIR           `json:"points,omitempty"`
+	InstancedMeshes      []InstancedMeshIR    `json:"instancedMeshes,omitempty"`
+	InstancedGLBMeshes   []InstancedGLBMeshIR `json:"instancedGLBMeshes,omitempty"`
+	ComputeParticles     []ComputeParticlesIR `json:"computeParticles,omitempty"`
+	ComputeGraphs        []ComputeGraphIR     `json:"computeGraphs,omitempty"`
+	Deformables          []DeformableIR       `json:"deformables,omitempty"`
+	WaterSystems         []WaterSystemIR      `json:"waterSystems,omitempty"`
+	Animations           []AnimationClipIR    `json:"animations,omitempty"`
+	Labels               []LabelIR            `json:"labels,omitempty"`
+	Sprites              []SpriteIR           `json:"sprites,omitempty"`
+	Ribbons              []RibbonIR           `json:"ribbons,omitempty"`
+	HTML                 []HTMLIR             `json:"html,omitempty"`
+	Lights               []LightIR            `json:"lights,omitempty"`
+	Environment          EnvironmentIR        `json:"environment,omitzero"`
+	PostEffects          []PostEffectIR       `json:"postEffects,omitempty"`
+	PostFXMaxPixels      int                  `json:"postFXMaxPixels,omitempty"`
+	ShadowMaxPixels      int                  `json:"shadowMaxPixels,omitempty"`
+	ShadowAtlas          bool                 `json:"shadowAtlas,omitempty"`
+	ShadowAtlasSize      int                  `json:"shadowAtlasSize,omitempty"`
+	ShadowAtlasMaxPixels int                  `json:"shadowAtlasMaxPixels,omitempty"`
 	// GPUDriven: see Props.GPUDriven (scene/gpu_driven.go). Nil when the scene
 	// does not opt in, so the wire carries nothing.
 	GPUDriven *GPUDrivenIR `json:"gpuDriven,omitempty"`

@@ -558,4 +558,3 @@ func (look VisualLook) ApplyToProps(base Props) Props {
 	}
 	return out
 }
-

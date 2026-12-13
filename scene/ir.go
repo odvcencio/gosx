@@ -362,7 +362,7 @@ type IRMeshNode struct {
 	ClipSampled        bool               `json:"clipSampled,omitempty"`
 	RootMotion         bool               `json:"rootMotion,omitempty"`
 	MorphWeights       map[string]float64 `json:"morphWeights,omitempty"`
-	DoubleSided       *bool              `json:"doubleSided,omitempty"`
+	DoubleSided        *bool              `json:"doubleSided,omitempty"`
 }
 
 // IRPointsNode describes a static point cloud.

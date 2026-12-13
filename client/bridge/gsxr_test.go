@@ -277,6 +277,7 @@ func TestGSXRCrossLanguageGoAndJSRoundTrip(t *testing.T) {
 	script := `
 const fs = require("node:fs");
 const vm = require("node:vm");
+const { stripTypeScriptTypes } = require("node:module");
 const src = fs.readFileSync(process.argv[1], "utf8");
 const frameHex = process.argv[2];
 const ringHex = process.argv[3];
@@ -284,7 +285,7 @@ const ctx = { console, Uint8Array, Float32Array, Uint32Array, DataView, ArrayBuf
 ctx.globalThis = ctx;
 ctx.window = ctx;
 vm.createContext(ctx);
-vm.runInContext(src, ctx);
+vm.runInContext(stripTypeScriptTypes(src), ctx);
 
 const gsxr = ctx.window.__gosx.gsxr;
 const gpuOut = new Float32Array(3);

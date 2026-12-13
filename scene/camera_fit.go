@@ -97,8 +97,8 @@ func CameraRay(c IRCamera, x, y, width, height float64) (Ray, error) {
 			}
 		}
 		left, right, bottom, top := scenelens.OrthoBounds(c.Left, c.Right, c.Bottom, c.Top, c.Zoom, width, height)
-		lx := left + x/width*(right-left)
-		ly := top - y/height*(top-bottom)
+		lx := left + float64(x/width*(right-left))
+		ly := top - float64(y/height*(top-bottom))
 		rot := Rotate(c.RotationX, c.RotationY, c.RotationZ)
 		originOff := rotateControlPoint(Vec3(lx, ly, 0), rot)
 		origin := Vec3(c.X+originOff.X, c.Y+originOff.Y, c.Z+originOff.Z)

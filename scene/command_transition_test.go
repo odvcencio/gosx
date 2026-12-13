@@ -256,4 +256,3 @@ func TestCommandTransitionDiscreteAndHexInterpolation(t *testing.T) {
 		}
 	}
 }
-

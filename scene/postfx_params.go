@@ -26,13 +26,13 @@ const (
 // postEffectPatchable: per-kind wire parameters with bounds. Parameters omitted
 // would change shader text or a render target size.
 var postEffectPatchable = map[string]map[string]postParamBound{
-	PostEffectKindDOF:           {"aperture": strictPositive, "focusDistance": strictPositive, "maxBlur": strictPositive},
-	PostEffectKindTonemap:       {"exposure": strictPositive},
-	PostEffectKindBloom:         {"threshold": nonNegative, "intensity": nonNegative, "radius": strictPositive},
-	PostEffectKindVignette:      {"intensity": nonNegative},
-	PostEffectKindColorGrade:    {"exposure": strictPositive, "contrast": nonNegative, "saturation": nonNegative},
-	PostEffectKindSSAO:          {"radius": strictPositive, "intensity": nonNegative, "bias": nonNegative},
-	PostEffectKindSharpen:       {"strength": nonNegative, "clamp": strictPositive},
+	PostEffectKindDOF:            {"aperture": strictPositive, "focusDistance": strictPositive, "maxBlur": strictPositive},
+	PostEffectKindTonemap:        {"exposure": strictPositive},
+	PostEffectKindBloom:          {"threshold": nonNegative, "intensity": nonNegative, "radius": strictPositive},
+	PostEffectKindVignette:       {"intensity": nonNegative},
+	PostEffectKindColorGrade:     {"exposure": strictPositive, "contrast": nonNegative, "saturation": nonNegative},
+	PostEffectKindSSAO:           {"radius": strictPositive, "intensity": nonNegative, "bias": nonNegative},
+	PostEffectKindSharpen:        {"strength": nonNegative, "clamp": strictPositive},
 	PostEffectKindContactShadows: {"distance": strictPositive, "thickness": strictPositive, "bias": nonNegative, "intensity": nonNegative},
 }
 
@@ -57,8 +57,8 @@ func SetPostEffectParamsCommand(patches []PostEffectPatch) (Command, error) {
 			return Command{}, fmt.Errorf("scene: post effect kind %q has no patchable parameters (patchable kinds: %s)", p.Kind, patchableKinds())
 		}
 		params := make(map[string]float64, len(p.Params))
-		for k, v := range p.Params {
-			params[k] = v
+		for _, k := range slices.Sorted(maps.Keys(p.Params)) {
+			params[k] = p.Params[k]
 		}
 		// Bloom strength is an alias for canonical wire key intensity.
 		if p.Kind == PostEffectKindBloom {

@@ -105,10 +105,10 @@ func TestScene3DScriptPreloadIntegrity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := NewRenderer("main")
 			manifest := &buildmanifest.Manifest{Runtime: buildmanifest.RuntimeAssets{
-				Bootstrap:                buildmanifest.HashedAsset{File: "bootstrap.js", Hash: "boot"},
-				BootstrapRuntime:         buildmanifest.HashedAsset{File: "bootstrap-runtime.js", Hash: "runtime"},
-				BootstrapFeatureEngines:  buildmanifest.HashedAsset{File: "bootstrap-feature-engines.js", Hash: tc.enginesHash},
-				BootstrapFeatureScene3D:  buildmanifest.HashedAsset{File: "bootstrap-feature-scene3d.js", Hash: "scene"},
+				Bootstrap:                    buildmanifest.HashedAsset{File: "bootstrap.js", Hash: "boot"},
+				BootstrapRuntime:             buildmanifest.HashedAsset{File: "bootstrap-runtime.js", Hash: "runtime"},
+				BootstrapFeatureEngines:      buildmanifest.HashedAsset{File: "bootstrap-feature-engines.js", Hash: tc.enginesHash},
+				BootstrapFeatureScene3D:      buildmanifest.HashedAsset{File: "bootstrap-feature-scene3d.js", Hash: "scene"},
 				BootstrapFeatureScene3DWebGL: buildmanifest.HashedAsset{File: "bootstrap-feature-scene3d-webgl.js", Hash: tc.webGLHash},
 				BootstrapFeatureScene3DGLTF:  buildmanifest.HashedAsset{File: "bootstrap-feature-scene3d-gltf.js", Hash: tc.gltfHash},
 			}}
@@ -173,10 +173,10 @@ func TestScene3DBackendPreloadIntegrity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := NewRenderer("main")
 			manifest := &buildmanifest.Manifest{Runtime: buildmanifest.RuntimeAssets{
-				Bootstrap:                   buildmanifest.HashedAsset{File: "bootstrap.js", Hash: "boot"},
-				BootstrapRuntime:            buildmanifest.HashedAsset{File: "bootstrap-runtime.js", Hash: "runtime"},
-				BootstrapFeatureEngines:     buildmanifest.HashedAsset{File: "bootstrap-feature-engines.js", Hash: "engines"},
-				BootstrapFeatureScene3D:     buildmanifest.HashedAsset{File: "bootstrap-feature-scene3d.js", Hash: "scene"},
+				Bootstrap:                     buildmanifest.HashedAsset{File: "bootstrap.js", Hash: "boot"},
+				BootstrapRuntime:              buildmanifest.HashedAsset{File: "bootstrap-runtime.js", Hash: "runtime"},
+				BootstrapFeatureEngines:       buildmanifest.HashedAsset{File: "bootstrap-feature-engines.js", Hash: "engines"},
+				BootstrapFeatureScene3D:       buildmanifest.HashedAsset{File: "bootstrap-feature-scene3d.js", Hash: "scene"},
 				BootstrapFeatureScene3DWebGPU: buildmanifest.HashedAsset{File: "bootstrap-feature-scene3d-webgpu.js", Hash: tc.webGPUHash},
 				BootstrapFeatureScene3DWebGL:  buildmanifest.HashedAsset{File: "bootstrap-feature-scene3d-webgl.js", Hash: tc.webGLHash},
 			}}

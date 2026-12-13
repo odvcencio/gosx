@@ -2,8 +2,10 @@ package scene
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -23,10 +25,10 @@ const (
 
 // UniformPatch patches uniform values on one existing target in place.
 type UniformPatch struct {
-	Target     UniformTargetKind  `json:"target"`
-	ID         string             `json:"id"`
-	Attachment string             `json:"attachment,omitempty"`
-	Uniforms   map[string]any     `json:"uniforms"`
+	Target     UniformTargetKind `json:"target"`
+	ID         string            `json:"id"`
+	Attachment string            `json:"attachment,omitempty"`
+	Uniforms   map[string]any    `json:"uniforms"`
 }
 
 func knownUniformTarget(t UniformTargetKind) bool {
@@ -145,7 +147,8 @@ func PatchUniformsCommand(patches []UniformPatch) (Command, error) {
 			return Command{}, fmt.Errorf("scene: uniform patch %d (%s %q): uniforms must be non-empty", i, p.Target, id)
 		}
 		uniforms := make(map[string]any, len(p.Uniforms))
-		for key, val := range p.Uniforms {
+		for _, key := range slices.Sorted(maps.Keys(p.Uniforms)) {
+			val := p.Uniforms[key]
 			if strings.TrimSpace(key) == "" {
 				return Command{}, fmt.Errorf("scene: uniform patch %d (%s %q): uniform name must be non-empty", i, p.Target, id)
 			}

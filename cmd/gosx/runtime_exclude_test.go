@@ -283,7 +283,11 @@ func TestRunBuildDefaultRuntimeConfigMatchesLegacyOutputShape(t *testing.T) {
 		// These release chunks use a second minifier without composable maps.
 		// Debug generator builds provide maps; releases must omit stale ones.
 		switch prefix {
-		case "bootstrap-feature-scene3d.", "bootstrap-feature-scene3d-webgpu.", "bootstrap-feature-scene3d-webgl.":
+		case "bootstrap.", "bootstrap-lite.", "bootstrap-runtime.",
+			"bootstrap-feature-engines.", "bootstrap-feature-hubs.",
+			"bootstrap-feature-scene3d.", "bootstrap-feature-scene3d-command.",
+			"bootstrap-feature-scene3d-webgpu.", "bootstrap-feature-scene3d-webgl.",
+			"bootstrap-feature-scene3d-gltf.", "bootstrap-feature-scene3d-animation.":
 			if foundMap {
 				t.Fatalf("release build retained an inaccurate .map sidecar for %q", prefix)
 			}

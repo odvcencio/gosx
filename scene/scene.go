@@ -1920,7 +1920,7 @@ type StandardMaterial struct {
 	// Wireframe opts a standard PBR surface into edge-only rendering. A nil
 	// value is solid; use Bool(true) to request the compatibility wireframe
 	// presentation explicitly.
-	Wireframe   *bool
+	Wireframe *bool
 	// DoubleSided renders both faces of the surface. Nil is the default
 	// (front faces only); use Bool(true) to request double-sided rendering.
 	DoubleSided *bool

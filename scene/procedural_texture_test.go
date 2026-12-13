@@ -349,8 +349,14 @@ func TestProceduralTextureInvalidInputs(t *testing.T) {
 		{"ramp non-RGBA format", func() error { _, e := BuildColorRampDataTexture("k", 1, 4, stops, TextureR16Float); return e }},
 		{"ramp revision 0", func() error { _, e := BuildColorRampDataTexture("k", 0, 4, stops, TextureRGBA8Unorm); return e }},
 		{"ramp empty key", func() error { _, e := BuildColorRampDataTexture("", 1, 4, stops, TextureRGBA8Unorm); return e }},
-		{"lut size 1", func() error { _, e := BuildColorLUTStripDataTexture("k", 1, 1, DefaultColorLUTTransform(), TextureRGBA8Unorm); return e }},
-		{"lut size 65", func() error { _, e := BuildColorLUTStripDataTexture("k", 1, 65, DefaultColorLUTTransform(), TextureRGBA8Unorm); return e }},
+		{"lut size 1", func() error {
+			_, e := BuildColorLUTStripDataTexture("k", 1, 1, DefaultColorLUTTransform(), TextureRGBA8Unorm)
+			return e
+		}},
+		{"lut size 65", func() error {
+			_, e := BuildColorLUTStripDataTexture("k", 1, 65, DefaultColorLUTTransform(), TextureRGBA8Unorm)
+			return e
+		}},
 		{"lut NaN transform", func() error {
 			xf := DefaultColorLUTTransform()
 			xf.Exposure = math.NaN()
@@ -1097,7 +1103,7 @@ func TestProceduralSDFShapeInversionAndDataTextureEncoding(t *testing.T) {
 	if v := px[8*17+8][3]; math.Abs(v-0.15) > 1e-6 {
 		t.Errorf("circle center A = %v, want 0.15", v)
 	}
-	wantCornerA := 0.5 + (math.Hypot(8, 8) - 0.35*17) / 17
+	wantCornerA := 0.5 + (math.Hypot(8, 8)-0.35*17)/17
 	if v := px[0][3]; math.Abs(v-wantCornerA) > 1e-6 {
 		t.Errorf("circle corner A = %v, want %v", v, wantCornerA)
 	}
@@ -1180,7 +1186,7 @@ func TestProceduralSDFShapeInvalidConfigs(t *testing.T) {
 
 func TestProceduralBlueNoiseDataTextureDeterminismBoundsAndChannels(t *testing.T) {
 	cases := []struct {
-		format TextureFormat
+		format  TextureFormat
 		meanTol float64
 	}{
 		{TextureRGBA8Unorm, 0.01},
@@ -1432,7 +1438,11 @@ func TestProceduralBlueNoiseInvalidSizesFormatsAndSpeed(t *testing.T) {
 	}
 	elapsed := time.Since(start)
 	t.Logf("10x 64x64 blue noise builds took %v (avg %v/build)", elapsed, elapsed/10)
-	if elapsed > 2*time.Second {
-		t.Errorf("10x 64x64 blue noise took %v, want < 2s", elapsed)
+	budget := 2 * time.Second
+	if raceDetectorEnabled {
+		budget = 10 * time.Second
+	}
+	if elapsed > budget {
+		t.Errorf("10x 64x64 blue noise took %v, want < %v", elapsed, budget)
 	}
 }

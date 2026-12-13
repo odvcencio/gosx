@@ -18,7 +18,7 @@ type Scene3DProps struct {
 }
 
 type MeshElementProps struct {
-	DoubleSided          *bool
+	DoubleSided        *bool
 	ID                 string
 	MaterialIndex      int
 	Transform          IRTransform

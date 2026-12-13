@@ -393,4 +393,3 @@ func vlCloneProps(base Props) Props {
 	}
 	return out
 }
-

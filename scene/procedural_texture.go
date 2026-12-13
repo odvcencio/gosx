@@ -2,6 +2,7 @@ package scene
 
 import (
 	"fmt"
+	"m31labs.dev/gosx/det"
 	"math"
 	"sort"
 )
@@ -25,7 +26,7 @@ func clamp01(v float64) float64 {
 	}
 	return v
 }
-func lerp(a, b, t float64) float64 { return a + (b-a)*t }
+func lerp(a, b, t float64) float64 { return a + float64((b-a)*t) }
 
 func encodeFrame(key string, rev uint64, w, h int, format TextureFormat, texels []byte) ([]byte, error) {
 	f := DataTextureFrame{Key: key, Revision: rev, Op: DataTextureWrite, Format: format, Width: w, Height: h, OriginX: 0, OriginY: 0, RectWidth: w, RectHeight: h, Texels: texels}
@@ -39,7 +40,7 @@ func encodeRGBA(pixels [][4]float64, format TextureFormat) ([]byte, error) {
 		out := make([]byte, 0, len(pixels)*4)
 		for _, p := range pixels {
 			for _, c := range p {
-				out = append(out, uint8(math.Round(clamp01(c)*255)))
+				out = append(out, uint8(math.Round(float64(clamp01(c)*255))))
 			}
 		}
 		return out, nil
@@ -164,26 +165,26 @@ func DefaultColorLUTTransform() ColorLUTTransform {
 // split-tone tint by luma vs SplitBalance.
 func (xf ColorLUTTransform) apply(r, g, b float64) [3]float64 {
 	in := [3]float64{r, g, b}
-	lumaIn := 0.2126*r + 0.7152*g + 0.0722*b
+	lumaIn := float64(0.2126*r) + float64(0.7152*g) + float64(0.0722*b)
 	// split weight: 0 at/below balance-0.5? Use smooth: w = clamp((luma-(balance-0.5)),0,1) if balance in [0,1]... Simpler: w=clamp(luma - SplitBalance +0.5,0,1) gives 0.5 at balance. But identity must hold when tints zero regardless.
 	var out [3]float64
 	for i := 0; i < 3; i++ {
-		v := in[i] * xf.Exposure
+		v := float64(in[i] * xf.Exposure)
 		v = v + xf.Lift[i]
 		gamma := xf.Gamma[i]
 		if gamma == 0 {
 			gamma = 1
 		}
 		if v > 0 {
-			v = math.Pow(v, 1.0/gamma)
+			v = det.Pow(v, 1.0/gamma)
 		} else if v < 0 {
-			v = -math.Pow(-v, 1.0/gamma)
+			v = -det.Pow(-v, 1.0/gamma)
 		}
-		v *= xf.Gain[i]
-		v = (v-0.5)*xf.Contrast + 0.5
+		v = float64(v * xf.Gain[i])
+		v = float64((v-0.5)*xf.Contrast) + 0.5
 		out[i] = v
 	}
-	luma := 0.2126*out[0] + 0.7152*out[1] + 0.0722*out[2]
+	luma := float64(0.2126*out[0]) + float64(0.7152*out[1]) + float64(0.0722*out[2])
 	for i := 0; i < 3; i++ {
 		out[i] = lerp(luma, out[i], xf.Saturation)
 	}
@@ -192,7 +193,7 @@ func (xf ColorLUTTransform) apply(r, g, b float64) [3]float64 {
 	wLo := 1 - wHi
 	// When SplitBalance==0 default, wHi approx luma+0.5; with zero tints no effect.
 	for i := 0; i < 3; i++ {
-		out[i] += xf.ShadowTint[i]*wLo + xf.HighlightTint[i]*wHi
+		out[i] += float64(xf.ShadowTint[i]*wLo) + float64(xf.HighlightTint[i]*wHi)
 		_ = lumaIn
 	}
 	return [3]float64{clamp01(out[0]), clamp01(out[1]), clamp01(out[2])}
@@ -250,7 +251,7 @@ type NoiseFieldConfig struct {
 
 func hash2(seed uint64, x, y int64) uint64 {
 	h := seed ^ 0x9e3779b97f4a7c15
-	h ^= uint64(x) * 0xbf58476d1ce4e5b9 + 0x94d049bb133111eb
+	h ^= uint64(x)*0xbf58476d1ce4e5b9 + 0x94d049bb133111eb
 	h ^= uint64(y) * 0x2545f4914f6cdd1d
 	h ^= h >> 30
 	h *= 0xbf58476d1ce4e5b9
@@ -272,7 +273,7 @@ func modPos(v, m int64) int64 {
 	}
 	return r
 }
-func smooth(t float64) float64 { return t * t * (3 - 2*t) }
+func smooth(t float64) float64 { return float64(float64(t*t) * (3 - 2*t)) }
 func valueNoise(seed uint64, x, y float64, periodX, periodY int64, tileable bool) float64 {
 	x0 := int64(math.Floor(x))
 	y0 := int64(math.Floor(y))
@@ -312,7 +313,7 @@ func worley(seed uint64, x, y float64, periodX, periodY int64, tileable bool) fl
 					dy2 += float64(periodY)
 				}
 			}
-			d := dx2*dx2 + dy2*dy2
+			d := float64(dx2*dx2) + float64(dy2*dy2)
 			if d < best {
 				best = d
 			}
@@ -359,8 +360,8 @@ func GenerateNoiseFieldFloats(cfg NoiseFieldConfig) ([]float32, error) {
 	out := make([]float32, cfg.Width*cfg.Height)
 	for y := 0; y < cfg.Height; y++ {
 		for x := 0; x < cfg.Width; x++ {
-			nx := float64(x) / float64(cfg.Width) * scale
-			ny := float64(y) / float64(cfg.Height) * scale
+			nx := float64(float64(x) / float64(cfg.Width) * scale)
+			ny := float64(float64(y) / float64(cfg.Height) * scale)
 			// Per-octave periods for tileability: period = round(scale * freq) at least 1, and sample coords scaled so wrap aligns.
 			// Use base coords in units where width maps to scale cells. For tileable, wrap period per octave = round(scale*freq)
 			fbm := 0.0
@@ -369,18 +370,18 @@ func GenerateNoiseFieldFloats(cfg NoiseFieldConfig) ([]float32, error) {
 			for o := 0; o < oct; o++ {
 				var px, py int64
 				if cfg.Tileable {
-					px = int64(math.Max(1, math.Round(scale*freq)))
+					px = int64(math.Max(1, math.Round(float64(scale*freq))))
 					py = px
 					// coordinates for this octave: nx*freq but scaled to period... Use nx * (px/scale) ??? Simpler: octave coords = (x/W)*px
-					ox := float64(x) / float64(cfg.Width) * float64(px)
-					oy := float64(y) / float64(cfg.Height) * float64(py)
-					fbm += amp * valueNoise(cfg.Seed+uint64(o)*0x1234, ox, oy, px, py, true)
+					ox := float64(float64(x) / float64(cfg.Width) * float64(px))
+					oy := float64(float64(y) / float64(cfg.Height) * float64(py))
+					fbm += float64(amp * valueNoise(cfg.Seed+uint64(o)*0x1234, ox, oy, px, py, true))
 				} else {
-					fbm += amp * valueNoise(cfg.Seed+uint64(o)*0x1234, nx*freq, ny*freq, 0, 0, false)
+					fbm += float64(amp * valueNoise(cfg.Seed+uint64(o)*0x1234, float64(nx*freq), float64(ny*freq), 0, 0, false))
 				}
 				norm += amp
-				amp *= gain
-				freq *= lac
+				amp = float64(amp * gain)
+				freq = float64(freq * lac)
 			}
 			fbm /= norm
 			wv := fbm
@@ -391,7 +392,7 @@ func GenerateNoiseFieldFloats(cfg NoiseFieldConfig) ([]float32, error) {
 					w = worley(cfg.Seed^0xdeadbeef, nx, ny, period, period, true)
 				} else if cfg.Tileable {
 					period := int64(math.Max(1, math.Round(scale)))
-					w = worley(cfg.Seed^0xdeadbeef, float64(x)/float64(cfg.Width)*float64(period), float64(y)/float64(cfg.Height)*float64(period), period, period, true)
+					w = worley(cfg.Seed^0xdeadbeef, float64(float64(x)/float64(cfg.Width)*float64(period)), float64(float64(y)/float64(cfg.Height)*float64(period)), period, period, true)
 				} else {
 					w = worley(cfg.Seed^0xdeadbeef, nx, ny, 0, 0, false)
 				}
@@ -453,12 +454,12 @@ func BuildNormalMapFromHeight(key string, revision uint64, width, height int, he
 	px := make([][4]float64, width*height)
 	for y := 0; y < height; y++ {
 		for x := 0; x < width; x++ {
-			dx := (get(x+1, y) - get(x-1, y)) * strength
-			dy := (get(x, y+1) - get(x, y-1)) * strength
+			dx := float64((get(x+1, y) - get(x-1, y)) * strength)
+			dy := float64((get(x, y+1) - get(x, y-1)) * strength)
 			// Tangent-space normal: (-dx, -dy, 1) with y down rows; note dy sign convention documented: row increases downward, so normal Y is -d/drow? Use (-dx, dy?) Common height-to-normal with image rows top-down uses normal.y = dy (since G increases downwards in OpenGL-style?). Keep (-dx, -dy,1)?? Choose (-dx, dy,1)?? Tests: flat -> (0.5,0.5,1 normalized). Slope checks only magnitude. Use (-dx, -dy,1) consistent derivative wrt row index treated as +v.
 			nx, ny, nz := -dx, -dy, 1.0
 			_ = ny
-			length := math.Sqrt(nx*nx + ny*ny + nz*nz)
+			length := math.Sqrt(float64(nx*nx) + float64(ny*ny) + float64(nz*nz))
 			if length == 0 {
 				nx, ny, nz = 0, 0, 1
 			} else {
@@ -676,16 +677,16 @@ func GenerateCurlFlowFloats(cfg CurlFlowConfig) ([]float32, error) {
 		for o := 0; o < cfg.Octaves; o++ {
 			seed := cfg.Seed + uint64(o)*0x1234
 			if cfg.Tileable {
-				period := int64(math.Max(1, math.Round(cfg.Scale*freq)))
-				ox := px / float64(cfg.Width) * float64(period)
-				oy := py / float64(cfg.Height) * float64(period)
-				fbm += amp * valueNoise(seed, ox, oy, period, period, true)
+				period := int64(math.Max(1, math.Round(float64(cfg.Scale*freq))))
+				ox := float64(px / float64(cfg.Width) * float64(period))
+				oy := float64(py / float64(cfg.Height) * float64(period))
+				fbm += float64(amp * valueNoise(seed, ox, oy, period, period, true))
 			} else {
-				fbm += amp * valueNoise(seed, px/float64(cfg.Width)*cfg.Scale*freq, py/float64(cfg.Height)*cfg.Scale*freq, 0, 0, false)
+				fbm += float64(amp * valueNoise(seed, float64(float64(px/float64(cfg.Width)*cfg.Scale)*freq), float64(float64(py/float64(cfg.Height)*cfg.Scale)*freq), 0, 0, false))
 			}
 			norm += amp
-			amp *= cfg.Gain
-			freq *= cfg.Lacunarity
+			amp = float64(amp * cfg.Gain)
+			freq = float64(freq * cfg.Lacunarity)
 		}
 		return fbm / norm
 	}
@@ -694,7 +695,7 @@ func GenerateCurlFlowFloats(cfg CurlFlowConfig) ([]float32, error) {
 		for x := 0; x < cfg.Width; x++ {
 			flowX := (psi(float64(x), float64(y)+1) - psi(float64(x), float64(y)-1)) / 2
 			flowY := -(psi(float64(x)+1, float64(y)) - psi(float64(x)-1, float64(y))) / 2
-			speed := math.Hypot(flowX, flowY)
+			speed := det.Hypot(flowX, flowY)
 			o := (y*cfg.Width + x) * 4
 			out[o+0] = float32(clamp01(0.5 + 0.5*clampSigned(flowX/cfg.MaxSpeed)))
 			out[o+1] = float32(clamp01(0.5 + 0.5*clampSigned(flowY/cfg.MaxSpeed)))
@@ -824,21 +825,21 @@ func resolveSDFShapeConfig(cfg SDFShapeConfig) (SDFShapeConfig, error) {
 	switch cfg.Kind {
 	case SDFShapeCircle:
 		if cfg.Radius == 0 {
-			cfg.Radius = 0.35 * minDim
+			cfg.Radius = float64(0.35 * minDim)
 		}
 	case SDFShapeRing:
 		if cfg.Radius == 0 {
-			cfg.Radius = 0.35 * minDim
+			cfg.Radius = float64(0.35 * minDim)
 		}
 		if cfg.Thickness == 0 {
 			cfg.Thickness = 0.5 * cfg.Radius
 		}
 	case SDFShapeRoundedBox:
 		if cfg.HalfSize[0] == 0 {
-			cfg.HalfSize[0] = 0.35 * float64(cfg.Width)
+			cfg.HalfSize[0] = float64(0.35 * float64(cfg.Width))
 		}
 		if cfg.HalfSize[1] == 0 {
-			cfg.HalfSize[1] = 0.35 * float64(cfg.Height)
+			cfg.HalfSize[1] = float64(0.35 * float64(cfg.Height))
 		}
 		if cfg.CornerRadius == 0 {
 			cfg.CornerRadius = 0.25 * math.Min(cfg.HalfSize[0], cfg.HalfSize[1])
@@ -851,21 +852,21 @@ func resolveSDFShapeConfig(cfg SDFShapeConfig) (SDFShapeConfig, error) {
 			cfg.HalfSize[0] = 0.25 * float64(cfg.Width)
 		}
 		if cfg.Radius == 0 {
-			cfg.Radius = 0.15 * minDim
+			cfg.Radius = float64(0.15 * minDim)
 		}
 	case SDFShapeCross:
 		if cfg.HalfSize[0] == 0 {
-			cfg.HalfSize[0] = 0.35 * float64(cfg.Width)
+			cfg.HalfSize[0] = float64(0.35 * float64(cfg.Width))
 		}
 		if cfg.HalfSize[1] == 0 {
-			cfg.HalfSize[1] = 0.35 * float64(cfg.Height)
+			cfg.HalfSize[1] = float64(0.35 * float64(cfg.Height))
 		}
 		if cfg.Thickness == 0 {
-			cfg.Thickness = 0.3 * minDim
+			cfg.Thickness = float64(0.3 * minDim)
 		}
 	}
 	if cfg.Softness == 0 {
-		cfg.Softness = math.Max(1, 0.03*minDim)
+		cfg.Softness = math.Max(1, float64(0.03*minDim))
 	}
 	return cfg, nil
 }
@@ -875,7 +876,7 @@ func resolveSDFShapeConfig(cfg SDFShapeConfig) (SDFShapeConfig, error) {
 func sdfBoxDistance(px, py, hx, hy float64) float64 {
 	qx := math.Abs(px) - hx
 	qy := math.Abs(py) - hy
-	outside := math.Hypot(math.Max(qx, 0), math.Max(qy, 0))
+	outside := det.Hypot(math.Max(qx, 0), math.Max(qy, 0))
 	inside := math.Min(math.Max(qx, qy), 0)
 	return outside + inside
 }
@@ -888,20 +889,20 @@ func sdfShapeDistance(cfg SDFShapeConfig, x, y int) float64 {
 	py := float64(y) - (float64(cfg.Height)-1)/2
 	switch cfg.Kind {
 	case SDFShapeRing:
-		return math.Abs(math.Hypot(px, py)-cfg.Radius) - cfg.Thickness/2
+		return math.Abs(det.Hypot(px, py)-cfg.Radius) - cfg.Thickness/2
 	case SDFShapeRoundedBox:
 		r := cfg.CornerRadius
 		return sdfBoxDistance(px, py, cfg.HalfSize[0]-r, cfg.HalfSize[1]-r) - r
 	case SDFShapeCapsule:
 		seg := cfg.HalfSize[0]
 		cx := math.Max(-seg, math.Min(seg, px))
-		return math.Hypot(px-cx, py) - cfg.Radius
+		return det.Hypot(px-cx, py) - cfg.Radius
 	case SDFShapeCross:
 		vertical := sdfBoxDistance(px, py, cfg.Thickness/2, cfg.HalfSize[1])
 		horizontal := sdfBoxDistance(px, py, cfg.HalfSize[0], cfg.Thickness/2)
 		return math.Min(vertical, horizontal)
 	default: // SDFShapeCircle
-		return math.Hypot(px, py) - cfg.Radius
+		return det.Hypot(px, py) - cfg.Radius
 	}
 }
 
@@ -1028,42 +1029,42 @@ func blueNoiseToroidalNeighbors(width, height int) [][]blueNoiseNeighbor {
 					if dx == 0 && dy == 0 {
 						continue
 					}
-				nx := (x + dx) % width
+					nx := (x + dx) % width
 					if nx < 0 {
 						nx += width
 					}
-				ny := (y + dy) % height
+					ny := (y + dy) % height
 					if ny < 0 {
 						ny += height
 					}
-				idx := ny*width + nx
-				if idx == self {
-					continue
-				}
-				// Minimal toroidal displacement from (x,y) to (nx,ny).
-				wx := nx - x
-				if wx > width/2 {
-					wx -= width
-				} else if wx < -width/2 {
-					wx += width
-				}
-				wy := ny - y
-				if wy > height/2 {
-					wy -= height
-				} else if wy < -height/2 {
-					wy += height
-				}
-				seen := false
-				for _, nb := range list {
-					if nb.idx == idx {
-						seen = true
-						break
+					idx := ny*width + nx
+					if idx == self {
+						continue
+					}
+					// Minimal toroidal displacement from (x,y) to (nx,ny).
+					wx := nx - x
+					if wx > width/2 {
+						wx -= width
+					} else if wx < -width/2 {
+						wx += width
+					}
+					wy := ny - y
+					if wy > height/2 {
+						wy -= height
+					} else if wy < -height/2 {
+						wy += height
+					}
+					seen := false
+					for _, nb := range list {
+						if nb.idx == idx {
+							seen = true
+							break
+						}
+					}
+					if !seen {
+						list = append(list, blueNoiseNeighbor{idx: idx, w: det.Exp(-float64(wx*wx+wy*wy) / 2)})
 					}
 				}
-				if !seen {
-					list = append(list, blueNoiseNeighbor{idx: idx, w: math.Exp(-float64(wx*wx+wy*wy) / 2)})
-				}
-			}
 			}
 			out[self] = list
 		}
@@ -1076,7 +1077,7 @@ func blueNoiseLocalEnergy(values []float64, idx int, neighbors [][]blueNoiseNeig
 	sum := 0.0
 	for _, nb := range neighbors[idx] {
 		diff := 1 - math.Abs(v-values[nb.idx])
-		sum += nb.w * diff * diff
+		sum += float64(float64(nb.w*diff) * diff)
 	}
 	return sum
 }
@@ -1121,8 +1122,8 @@ func blueNoiseChannel(width, height int, seed uint64, channel int, neighbors [][
 	}
 	occupied := make([]bool, n)
 	for rank := 0; rank < n; rank++ {
-		fx := offsetX + float64(rank*mult)*incX
-		fy := offsetY + float64(rank*mult)*incY
+		fx := offsetX + float64(float64(rank*mult)*incX)
+		fy := offsetY + float64(float64(rank*mult)*incY)
 		px := fx - math.Floor(fx)
 		py := fy - math.Floor(fy)
 		if channel&1 != 0 {

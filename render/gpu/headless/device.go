@@ -1335,13 +1335,13 @@ func skinVertex(palette *Buffer, paletteOffset, paletteCount int, pos, normal [3
 		m := readMat4At(palette, paletteOffset+int(joints[i])*64)
 		p := mulMat4Vec4(m, baseP)
 		n := mulMat4Vec4(m, baseN)
-		outPos[0] += p[0] * wgt
-		outPos[1] += p[1] * wgt
-		outPos[2] += p[2] * wgt
-		outPos[3] += p[3] * wgt
-		outNrm[0] += n[0] * wgt
-		outNrm[1] += n[1] * wgt
-		outNrm[2] += n[2] * wgt
+		outPos[0] += float32(p[0] * wgt)
+		outPos[1] += float32(p[1] * wgt)
+		outPos[2] += float32(p[2] * wgt)
+		outPos[3] += float32(p[3] * wgt)
+		outNrm[0] += float32(n[0] * wgt)
+		outNrm[1] += float32(n[1] * wgt)
+		outNrm[2] += float32(n[2] * wgt)
 	}
 	return outPos, normalize3(outNrm), true
 }

@@ -30,7 +30,8 @@ func loadRequestGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	js.Global().Call("eval", string(source))
+	stripped := js.Global().Call("require", "node:module").Call("stripTypeScriptTypes", string(source))
+	js.Global().Call("eval", stripped)
 }
 
 func TestRequestGuardSuppressesPathsAndPreservesCallShape(t *testing.T) {

@@ -2,8 +2,10 @@ package scene
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
+	"slices"
 	"strings"
 
 	"m31labs.dev/selena/bindings"
@@ -786,7 +788,8 @@ func validateSelenaLayoutUniforms(layout bindings.Layout, values map[string]any,
 			packBlock.Size = end
 		}
 	}
-	for name, f := range intLike {
+	for _, name := range slices.Sorted(maps.Keys(intLike)) {
+		f := intLike[name]
 		value, ok := normalized[name]
 		if !ok {
 			d, has := defaultVals[name]

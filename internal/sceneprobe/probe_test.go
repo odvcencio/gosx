@@ -346,7 +346,10 @@ func TestNeedsDeformableReadsBothShapes(t *testing.T) {
 }
 
 func TestSelenaGatesInspectNestedRecords(t *testing.T) {
-	for _, tc := range []struct{ raw string; lighting, data bool }{
+	for _, tc := range []struct {
+		raw            string
+		lighting, data bool
+	}{
 		{`{"postEffects":[{"kind":"customPost","uniforms":{"lut":"gosx:data:grade"}}]}`, false, true},
 		{`{"postEffects":[{"customPost":{"uniforms":{"lut":"gosx:data:grade"}}}]}`, false, true},
 		{`{"scene":{"models":[{"materialOverride":{"shaderLayout":{"context":["lights"]}}}]} }`, true, false},
