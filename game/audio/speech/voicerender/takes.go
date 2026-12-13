@@ -23,6 +23,12 @@ import (
 // write into it.
 type Takes struct{ Dir string }
 
+// validVoiceName reports whether name is one plain path component, safe to
+// use as a directory and file-name stem below Takes.Dir.
+func validVoiceName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\") && !strings.ContainsRune(name, 0)
+}
+
 // Name implements Provider.
 func (t *Takes) Name() string { return "takes" }
 
@@ -41,6 +47,9 @@ func (t *Takes) path(voice, key, variant string) string {
 
 // Take implements RequestProvider.
 func (t *Takes) Take(req speech.Request) (loudness.Audio, bool, error) {
+	if !validVoiceName(req.Voice) {
+		return loudness.Audio{}, false, fmt.Errorf("voicerender: voice name %q must be a plain name", req.Voice)
+	}
 	for _, p := range []string{t.path(req.Voice, req.Key, req.Variant), t.path(req.Voice, req.Key, "")} {
 		data, err := os.ReadFile(p)
 		if errors.Is(err, os.ErrNotExist) {
@@ -60,6 +69,9 @@ func (t *Takes) Take(req speech.Request) (loudness.Audio, bool, error) {
 
 // Has reports whether a take exists for req (its own file or the shared read).
 func (t *Takes) Has(req speech.Request) bool {
+	if !validVoiceName(req.Voice) {
+		return false
+	}
 	for _, p := range []string{t.path(req.Voice, req.Key, req.Variant), t.path(req.Voice, req.Key, "")} {
 		if _, err := os.Stat(p); err == nil {
 			return true
@@ -71,6 +83,9 @@ func (t *Takes) Has(req speech.Request) bool {
 // Save stores a take for one variant, replacing an earlier one. The audio is
 // kept at its recorded rate, as 16-bit mono.
 func (t *Takes) Save(req speech.Request, a loudness.Audio) error {
+	if !validVoiceName(req.Voice) {
+		return fmt.Errorf("voicerender: voice name %q must be a plain name", req.Voice)
+	}
 	if len(a.Samples) == 0 {
 		return errors.New("voicerender: empty take")
 	}
@@ -104,6 +119,9 @@ type ImportReport struct {
 // are matched. Nothing is written when the directory holds no usable file.
 func (t *Takes) ImportDir(m *speech.RenderManifest, voice, src string) (ImportReport, error) {
 	var rep ImportReport
+	if !validVoiceName(voice) {
+		return rep, fmt.Errorf("voicerender: voice name %q must be a plain name", voice)
+	}
 	if _, ok := m.Voices[voice]; !ok {
 		return rep, fmt.Errorf("voicerender: unknown voice %q", voice)
 	}

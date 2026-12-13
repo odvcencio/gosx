@@ -33,7 +33,7 @@ func TestWebGLEnvironmentPathConsumesPrefilteredIBL(t *testing.T) {
 		"vec3 FssEss = F0 * dfg.x + vec3(F90) * dfg.y;",
 		"textureLod(u_iblRadiance, Rr, roughness * u_iblRadianceMaxLod).rgb * FssEss + irradiance * gosxMultiscatter(FssEss, F0, dfg)",
 		"irradiance * albedo * kD * (1.0 - transmission)",
-		"scenePBRLinearHDRPixels",
+		"api.linear(api.parse(buffer))",
 		"gl.RGBA16F || 0x881A",
 		"OES_texture_float_linear",
 	} {
@@ -41,8 +41,15 @@ func TestWebGLEnvironmentPathConsumesPrefilteredIBL(t *testing.T) {
 			t.Errorf("the WebGL IBL consumer is missing %q in %s", marker, webglRendererPath)
 		}
 	}
+	hdrSrc, err := os.ReadFile("../../client/js/bootstrap-src/16b-scene-hdr.ts")
+	if err != nil {
+		t.Fatalf("read ../../client/js/bootstrap-src/16b-scene-hdr.ts: %v", err)
+	}
+	if !strings.Contains(string(hdrSrc), "function scenePBRLinearHDRPixels(parsed)") {
+		t.Errorf("expected shared helper %q in ../../client/js/bootstrap-src/16b-scene-hdr.ts", "function scenePBRLinearHDRPixels(parsed)")
+	}
 	for _, marker := range []string{
-		"function scenePBRHDRIBLTextureMinimum(detail) { return detail ? 17 : 16; }",
+		"function scenePBRHDRIBLTextureMinimum(detail: any) { return detail ? 17 : 16; }",
 		"maxUnits >= scenePBRHDRIBLTextureMinimum(detail)",
 		`"fragment-texture-units<" + scenePBRHDRIBLTextureMinimum(Boolean(uniforms.detail))`,
 	} {

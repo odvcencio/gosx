@@ -34,10 +34,13 @@ func init() {
 		if len(args) != 4 {
 			return Value{}, errors.New("strconv.FormatFloat expects 4 arguments")
 		}
-		// fmt byte is encoded as a single-char string.
+		// fmt byte arrives as a single-char string from hand-built programs
+		// and as an integer from the Go lowerer (a character literal).
 		var format byte = 'g'
 		if spec := args[1].text(); spec != "" {
 			format = spec[0]
+		} else if n := args[1].integer(); n != 0 {
+			format = byte(n)
 		}
 		return StringVal(strconv.FormatFloat(args[0].number(), format, int(args[2].integer()), int(args[3].integer()))), nil
 	})

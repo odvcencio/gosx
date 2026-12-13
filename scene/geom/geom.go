@@ -106,10 +106,10 @@ func expandAttr(src []float64, indices []int, stride int) []float64 {
 	}
 	out := make([]float64, 0, len(indices)*stride)
 	for _, index := range indices {
-		base := index * stride
-		if index < 0 || base+stride > len(src) {
+		if index < 0 || index >= len(src)/stride {
 			continue
 		}
+		base := index * stride
 		out = append(out, src[base:base+stride]...)
 	}
 	return out

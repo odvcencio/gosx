@@ -2511,10 +2511,17 @@ func summarizeTrace(path string, data []byte) TraceSampleSummary {
 	if len(data) == 0 {
 		return TraceSampleSummary{}
 	}
-	events, _ := perf.SummarizeTrace(data, 20, 0)
+	// Sum every matching event first; the displayed list is only the
+	// twenty longest. Totals built from the display slice alone would
+	// silently drop every event below the cut.
+	all, _ := perf.SummarizeTrace(data, 0, 0)
 	totals := map[string]float64{}
-	for _, e := range events {
+	for _, e := range all {
 		totals[e.Name] += e.Duration
+	}
+	events := all
+	if len(events) > 20 {
+		events = events[:20]
 	}
 	return TraceSampleSummary{Captured: true, Ref: path, Events: events, TotalsMs: totals}
 }
@@ -3488,7 +3495,7 @@ func CollectBrowserEnvironment(ctx context.Context, opts BrowserBaselineOptions)
 		Browser:                browser,
 		Viewport:               map[string]any{"width": opts.ViewportWidth, "height": opts.ViewportHeight, "deviceScaleFactor": opts.DPR},
 		GPU:                    map[string]any{"webgpu": "unknown", "webgl": "unknown"},
-		Server:                 map[string]any{"command": "go run .", "port": opts.Port, "buildMode": "dev", "runtimeRoot": "unknown", "assetManifestHash": "unknown"},
+		Server:                 map[string]any{"command": "go build (fixture binary)", "port": opts.Port, "buildMode": "dev", "runtimeRoot": "unknown", "assetManifestHash": "unknown"},
 		Network:                map[string]string{"mode": "localhost", "cacheMode": "cold-and-warm", "localhost": "true"},
 		RuntimeManifest:        map[string]string{"identity": "unknown"},
 		HardwareClassification: "headless-logic",
@@ -3789,7 +3796,16 @@ type fixtureServer struct {
 	dir     string
 	args    []string
 	pid     int
+	// binDir holds the built fixture executable; removed on Close.
+	binDir string
+	// waitOnce ensures cmd.Wait runs exactly once, on whichever exit
+	// path (Close or startup timeout) gets there first.
+	waitOnce sync.Once
 }
+
+// fixtureReadyTimeout bounds how long startGoRunFixtureServer waits for the
+// fixture to answer a ready path. A variable so tests can shrink it.
+var fixtureReadyTimeout = 30 * time.Second
 
 func (s *fixtureServer) Close() {
 	if s == nil {
@@ -3800,7 +3816,14 @@ func (s *fixtureServer) Close() {
 	}
 	if s.cmd != nil && s.cmd.Process != nil {
 		_ = s.cmd.Process.Kill()
-		_, _ = s.cmd.Process.Wait()
+	}
+	s.waitOnce.Do(func() {
+		if s.cmd != nil && s.cmd.Process != nil {
+			_ = s.cmd.Wait()
+		}
+	})
+	if s.binDir != "" {
+		_ = os.RemoveAll(s.binDir)
 	}
 }
 
@@ -3851,22 +3874,50 @@ func startGoRunFixtureServer(ctx context.Context, app string, port int, readyPat
 		port = p
 	}
 	serverCtx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(serverCtx, "go", "run", ".")
+	// Build the fixture and run the binary directly. Under `go run` the
+	// compiled server is a child of the go launcher, so killing the
+	// launcher left the server listening past Close.
+	binDir, err := os.MkdirTemp("", "gosx-fixture-*")
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	binName := "fixture"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	binPath := filepath.Join(binDir, binName)
+	build := exec.CommandContext(serverCtx, "go", "build", "-buildvcs=false", "-o", binPath, ".")
+	build.Dir = app
+	build.Stdout = log
+	build.Stderr = log
+	if err := build.Run(); err != nil {
+		cancel()
+		_ = os.RemoveAll(binDir)
+		return nil, fmt.Errorf("build fixture server in %s: %w", app, err)
+	}
+	cmd := exec.CommandContext(serverCtx, binPath)
 	cmd.Dir = app
 	localEnv, err := localapp.Environment(os.Environ(), strconv.Itoa(port))
 	if err != nil {
 		cancel()
+		_ = os.RemoveAll(binDir)
 		return nil, err
 	}
 	cmd.Env = append(localEnv, fmt.Sprintf("PUBLIC_URL=http://127.0.0.1:%d", port))
 	cmd.Stdout = log
 	cmd.Stderr = log
+	server := &fixtureServer{cancel: cancel, dir: app, binDir: binDir, args: []string{binPath}}
 	if err := cmd.Start(); err != nil {
 		cancel()
+		_ = os.RemoveAll(binDir)
 		return nil, err
 	}
+	server.cmd = cmd
+	server.pid = cmd.Process.Pid
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
-	deadline := time.Now().Add(30 * time.Second)
+	server.baseURL = baseURL
+	deadline := time.Now().Add(fixtureReadyTimeout)
 	for time.Now().Before(deadline) {
 		for _, readyPath := range readyPaths {
 			req, _ := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+readyPath, nil)
@@ -3874,14 +3925,15 @@ func startGoRunFixtureServer(ctx context.Context, app string, port int, readyPat
 			if err == nil {
 				_ = resp.Body.Close()
 				if resp.StatusCode < 500 {
-					return &fixtureServer{cmd: cmd, baseURL: baseURL, cancel: cancel, dir: app, args: []string{"go", "run", "."}, pid: cmd.Process.Pid}, nil
+					return server, nil
 				}
 			}
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	cancel()
-	_ = cmd.Process.Kill()
+	// Timeout path goes through Close so the process is killed and waited
+	// exactly once, like every other exit.
+	server.Close()
 	return nil, fmt.Errorf("fixture server did not become ready at %s", baseURL)
 }
 

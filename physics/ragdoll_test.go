@@ -1,6 +1,7 @@
 package physics
 
 import (
+	"encoding/binary"
 	"math"
 	"testing"
 )
@@ -199,5 +200,124 @@ func BenchmarkActiveRagdoll22(b *testing.B) {
 			rag.StepPD(1.0 / 60.0)
 		}
 		w.Step(1.0 / 60.0)
+	}
+}
+
+func TestNewActiveRagdollFailureLeavesWorldUnchanged(t *testing.T) {
+	w := NewWorld(WorldConfig{Gravity: Vec3{Y: -9.81}, FixedTimestep: 1.0 / 60.0})
+	bodiesBefore := len(w.Bodies())
+	collidersBefore := len(w.Colliders())
+	spec := RagdollSpec{Bones: []RagdollBoneSpec{
+		{Name: "root", Parent: -1, Body: BodyConfig{Mass: 1}, HasCollider: true,
+			Collider: ColliderConfig{Shape: ShapeSphere, Radius: 0.5}},
+		{Name: "root", Parent: 0, Body: BodyConfig{Mass: 1}, HasCollider: true,
+			Collider: ColliderConfig{Shape: ShapeSphere, Radius: 0.5}},
+	}}
+	for attempt := 0; attempt < 2; attempt++ {
+		if _, err := NewActiveRagdoll(w, spec); err == nil {
+			t.Fatal("duplicate bone name accepted")
+		}
+		if got := len(w.Bodies()); got != bodiesBefore {
+			t.Fatalf("attempt %d: bodies = %d, want unchanged %d", attempt, got, bodiesBefore)
+		}
+		if got := len(w.Colliders()); got != collidersBefore {
+			t.Fatalf("attempt %d: colliders = %d, want unchanged %d", attempt, got, collidersBefore)
+		}
+	}
+}
+
+// TestActiveRagdollRollbackPreservesPendingForceAndTorque captures between
+// ApplyForce/ApplyTorque and the next step, restores in world-then-ragdoll
+// order, and requires the re-run step to match the first bit for bit.
+func TestActiveRagdollRollbackPreservesPendingForceAndTorque(t *testing.T) {
+	w := NewWorld(WorldConfig{Gravity: Vec3{}, FixedTimestep: 0.5, SolverIterations: 1})
+	rag, err := NewActiveRagdoll(w, RagdollSpec{Bones: []RagdollBoneSpec{{
+		Name:        "root",
+		Parent:      -1,
+		Body:        BodyConfig{Mass: 2},
+		Collider:    ColliderConfig{Shape: ShapeBox, Width: 1, Height: 1, Depth: 1},
+		HasCollider: true,
+	}}})
+	if err != nil {
+		t.Fatalf("NewActiveRagdoll: %v", err)
+	}
+	root := rag.Bones[0]
+	root.ApplyForce(Vec3{X: 8})
+	root.ApplyTorque(Vec3{Z: 4})
+
+	worldSnap, err := w.MarshalBinary()
+	if err != nil {
+		t.Fatalf("world.MarshalBinary: %v", err)
+	}
+	ragSnap, err := rag.MarshalBinary()
+	if err != nil {
+		t.Fatalf("ragdoll.MarshalBinary: %v", err)
+	}
+	state := rag.CaptureState()
+
+	rag.Step()
+	wantVel, wantPos, wantAngVel := root.Velocity, root.Position, root.AngularVelocity
+	if wantVel.X == 0 || wantAngVel.Z == 0 {
+		t.Fatalf("pending force/torque had no effect: vel=%+v angVel=%+v", wantVel, wantAngVel)
+	}
+	assertSameAfterStep := func(label string) {
+		t.Helper()
+		if math.Float64bits(root.Velocity.X) != math.Float64bits(wantVel.X) ||
+			math.Float64bits(root.Position.X) != math.Float64bits(wantPos.X) ||
+			math.Float64bits(root.AngularVelocity.Z) != math.Float64bits(wantAngVel.Z) {
+			t.Fatalf("%s: got vel=%+v pos=%+v angVel=%+v, want vel=%+v pos=%+v angVel=%+v",
+				label, root.Velocity, root.Position, root.AngularVelocity, wantVel, wantPos, wantAngVel)
+		}
+	}
+
+	if err := w.UnmarshalBinary(worldSnap); err != nil {
+		t.Fatalf("world.UnmarshalBinary: %v", err)
+	}
+	if err := rag.RestoreState(state); err != nil {
+		t.Fatalf("ragdoll.RestoreState: %v", err)
+	}
+	rag.Step()
+	assertSameAfterStep("world-then-ragdoll CaptureState restore")
+
+	if err := w.UnmarshalBinary(worldSnap); err != nil {
+		t.Fatalf("world.UnmarshalBinary (binary): %v", err)
+	}
+	if err := rag.UnmarshalBinary(ragSnap); err != nil {
+		t.Fatalf("ragdoll.UnmarshalBinary: %v", err)
+	}
+	rag.Step()
+	assertSameAfterStep("world-then-ragdoll binary restore")
+}
+
+func TestActiveRagdollUnmarshalBinaryAcceptsVersion1(t *testing.T) {
+	w := NewWorld(WorldConfig{Gravity: Vec3{}, FixedTimestep: 0.5, SolverIterations: 1})
+	rag, err := NewActiveRagdoll(w, RagdollSpec{Bones: []RagdollBoneSpec{{
+		Name:        "root",
+		Parent:      -1,
+		Body:        BodyConfig{Mass: 1},
+		Collider:    ColliderConfig{Shape: ShapeBox, Width: 1, Height: 1, Depth: 1},
+		HasCollider: true,
+	}}})
+	if err != nil {
+		t.Fatalf("NewActiveRagdoll: %v", err)
+	}
+	// Version 1 layout: no per-body force/torque.
+	buf := append([]byte(ragdollBinaryMagic), 1, 0, 0, 0)
+	buf = appendFloat64LE(buf, 1)
+	buf = binary.LittleEndian.AppendUint32(buf, 1)
+	buf = binary.LittleEndian.AppendUint32(buf, 0)
+	buf = appendVec3LE(buf, Vec3{X: 1, Y: 2, Z: 3})
+	buf = appendQuatLE(buf, IdentityQuat())
+	buf = appendVec3LE(buf, Vec3{X: 4})
+	buf = appendVec3LE(buf, Vec3{})
+	buf = appendFloat64LE(buf, 0)
+	buf = append(buf, 0)
+
+	if err := rag.UnmarshalBinary(buf); err != nil {
+		t.Fatalf("version 1 ragdoll binary rejected: %v", err)
+	}
+	root := rag.Bones[0]
+	if root.Position != (Vec3{X: 1, Y: 2, Z: 3}) || root.Velocity != (Vec3{X: 4}) {
+		t.Fatalf("version 1 restore: pos=%+v vel=%+v", root.Position, root.Velocity)
 	}
 }

@@ -1,6 +1,8 @@
 package bundle
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 
@@ -188,7 +190,7 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
   let aperture = max(dof.params.y, 0.0);
   let maxBlur = max(dof.params.z, 0.0);
   let blur = clamp(abs(depth - focusDepth) * aperture * maxBlur, 0.0, maxBlur);
-  var color = textureSample(srcTexture, srcSampler, in.uv).rgb * 0.30;
+  var color = textureSample(srcTexture, srcSampler, in.uv).rgb * 0.22;
   color = color + textureSample(srcTexture, srcSampler, in.uv + inv * vec2<f32>( blur, 0.0)).rgb * 0.14;
   color = color + textureSample(srcTexture, srcSampler, in.uv + inv * vec2<f32>(-blur, 0.0)).rgb * 0.14;
   color = color + textureSample(srcTexture, srcSampler, in.uv + inv * vec2<f32>(0.0,  blur)).rgb * 0.14;
@@ -407,11 +409,8 @@ func (r *Renderer) ensureCustomPostPipeline(effect nativePostFXEffect) *nativeCu
 	if r.customPostCache == nil {
 		r.customPostCache = make(map[string]*nativeCustomPostResources)
 	}
-	keyLen := 128
-	if len(effect.customWGSL) < keyLen {
-		keyLen = len(effect.customWGSL)
-	}
-	cacheKey := effect.customName + "\x00" + effect.customWGSL[:keyLen]
+	sum := sha256.Sum256([]byte(effect.customWGSL))
+	cacheKey := effect.customName + "\x00" + hex.EncodeToString(sum[:])
 	if res, ok := r.customPostCache[cacheKey]; ok {
 		return res // may be nil (previously failed)
 	}
@@ -547,35 +546,42 @@ func (r *Renderer) rebuildNativePostFXBindGroups(depthView gpu.TextureView) erro
 	if err != nil {
 		return err
 	}
-	res.vignetteFromHDR, err = r.createNativePostFXBindGroup(r.vignetteBGLayout, r.hdrView, depthView, res.vignetteUniform, "bundle.postfx.vignette.bg.hdr")
+	res.vignetteFromHDR, err = r.createNativePostFXBindGroup(r.vignetteBGLayout, r.hdrView, nil, res.vignetteUniform, "bundle.postfx.vignette.bg.hdr")
 	if err != nil {
 		return err
 	}
-	res.vignetteFromScratch, err = r.createNativePostFXBindGroup(r.vignetteBGLayout, res.view, depthView, res.vignetteUniform, "bundle.postfx.vignette.bg.scratch")
+	res.vignetteFromScratch, err = r.createNativePostFXBindGroup(r.vignetteBGLayout, res.view, nil, res.vignetteUniform, "bundle.postfx.vignette.bg.scratch")
 	if err != nil {
 		return err
 	}
-	res.colorGradeFromHDR, err = r.createNativePostFXBindGroup(r.colorGradeBGLayout, r.hdrView, depthView, res.colorGradeUniform, "bundle.postfx.colorGrade.bg.hdr")
+	res.colorGradeFromHDR, err = r.createNativePostFXBindGroup(r.colorGradeBGLayout, r.hdrView, nil, res.colorGradeUniform, "bundle.postfx.colorGrade.bg.hdr")
 	if err != nil {
 		return err
 	}
-	res.colorGradeFromScratch, err = r.createNativePostFXBindGroup(r.colorGradeBGLayout, res.view, depthView, res.colorGradeUniform, "bundle.postfx.colorGrade.bg.scratch")
+	res.colorGradeFromScratch, err = r.createNativePostFXBindGroup(r.colorGradeBGLayout, res.view, nil, res.colorGradeUniform, "bundle.postfx.colorGrade.bg.scratch")
 	if err != nil {
 		return err
 	}
 	return nil
 }
 
+// createNativePostFXBindGroup builds one post-FX bind group. Binding 2
+// (depth) is included only when depth is non-nil: only the SSAO and DOF
+// shaders read it, so the vignette and color-grade automatic layouts do
+// not contain it and a group supplying it would be incompatible.
 func (r *Renderer) createNativePostFXBindGroup(layout gpu.BindGroupLayout, source, depth gpu.TextureView, uniform gpu.Buffer, label string) (gpu.BindGroup, error) {
+	entries := []gpu.BindGroupEntry{
+		{Binding: 0, TextureView: source},
+		{Binding: 1, Sampler: r.presentSampler},
+	}
+	if depth != nil {
+		entries = append(entries, gpu.BindGroupEntry{Binding: 2, TextureView: depth})
+	}
+	entries = append(entries, gpu.BindGroupEntry{Binding: 3, Buffer: uniform, Size: 16})
 	bg, err := r.device.CreateBindGroup(gpu.BindGroupDesc{
-		Layout: layout,
-		Entries: []gpu.BindGroupEntry{
-			{Binding: 0, TextureView: source},
-			{Binding: 1, Sampler: r.presentSampler},
-			{Binding: 2, TextureView: depth},
-			{Binding: 3, Buffer: uniform, Size: 16},
-		},
-		Label: label,
+		Layout:  layout,
+		Entries: entries,
+		Label:   label,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("bundle.createNativePostFXBindGroup: %w", err)

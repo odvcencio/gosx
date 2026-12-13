@@ -30,8 +30,12 @@ func TestEmbeddedCatalogIsCanonicalAndDeterministic(t *testing.T) {
 	var names []string
 	for _, item := range first.List() {
 		names = append(names, item.Name)
-		if item.Version != "1.0.0" {
-			t.Fatalf("%s version = %q", item.Name, item.Version)
+		want := "1.0.0"
+		if item.Name == "tabs" {
+			want = "1.0.1"
+		}
+		if item.Version != want {
+			t.Fatalf("%s version = %q, want %q", item.Name, item.Version, want)
 		}
 	}
 	if !reflect.DeepEqual(names, wantNames) {
@@ -238,6 +242,37 @@ func TestUpdateAdvancesOnlyPreviouslyUnmodifiedFiles(t *testing.T) {
 	manifest := string(mustRead(t, filepath.Join(root, filepath.FromSlash(installedManifestPath))))
 	if !strings.Contains(manifest, "public/ui/button-addon.css") {
 		t.Fatal("additive catalog file was not recorded in the installed manifest")
+	}
+}
+
+func TestTabsRecipeUpdateFromV1(t *testing.T) {
+	current := mustCatalog(t)
+	root := testAppRoot(t)
+	old := cloneCatalog(current)
+	old.version = "1.0.0"
+	tabs := old.recipes["tabs"]
+	tabs.Version = "1.0.0"
+	tabs.Summary.Version = "1.0.0"
+	for i := range tabs.files {
+		if tabs.files[i].Target == "app/ui/tabs.gsx" {
+			tabs.files[i].Content = append([]byte("// tabs 1.0.0\n"), tabs.files[i].Content...)
+			tabs.files[i].SHA256 = contentHash(tabs.files[i].Content)
+		}
+	}
+	old.recipes["tabs"] = tabs
+	if _, err := old.Add(root, "tabs", AddOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	want := recipeContent(t, current, "tabs", ".gsx")
+	if _, err := current.Add(root, "tabs", AddOptions{Update: true}); err != nil {
+		t.Fatal(err)
+	}
+	got := mustRead(t, filepath.Join(root, "app", "ui", "tabs.gsx"))
+	if !bytes.Equal(got, want) {
+		t.Fatal("tabs update did not install current source")
+	}
+	if n := strings.Count(string(got), `aria-current={props.Selected ? "page" : nil}`); n != 1 {
+		t.Fatalf("aria-current occurrences = %d, want 1", n)
 	}
 }
 

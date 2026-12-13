@@ -21,9 +21,9 @@ test("current patch chunk accepts ABI-3 markers through the published runtime co
     const env = createContext({ elements: [wrapper] });
     if (abiVersion !== undefined) {
       runScript(transpileRuntimeSource("../runtime/host/compatibility.ts"), env.context, "compatibility.ts");
-      runScript(fs.readFileSync(path.join(__dirname, "../runtime/generated/runtime-abi.ts"), "utf8"), env.context, "runtime-abi.ts");
+      runScript(transpileRuntimeSource("../runtime/generated/runtime-abi.ts"), env.context, "runtime-abi.ts");
       env.context.__gosx_runtime_contract = { ...env.context.__gosx_runtime_contract, abiVersion };
-      runScript("const gosxRuntime = window.__gosx.runtime;\n" + fs.readFileSync(path.join(__dirname, "../runtime/wasm/abi.ts"), "utf8"), env.context, "abi.ts");
+      runScript(transpileRuntimeSource("../runtime/wasm/abi.ts", "const gosxRuntime = window.__gosx.runtime;\n" + fs.readFileSync(path.join(__dirname, "../runtime/wasm/abi.ts"), "utf8")), env.context, "abi.ts");
       assert.equal(env.context.__gosx.runtime.support.abiVersion, abiVersion);
     }
     runScript(patchSource, env.context, "patch.ts");
@@ -137,9 +137,9 @@ test("current bootstrap rejects pre-dispatch-op WASM in the handshake", () => {
  const fs = require("node:fs");
  const path = require("node:path");
  const env = createContext({});
- runScript(fs.readFileSync(path.join(__dirname, "../runtime/generated/runtime-abi.ts"), "utf8"), env.context, "runtime-abi.ts");
+ runScript(transpileRuntimeSource("../runtime/generated/runtime-abi.ts"), env.context, "runtime-abi.ts");
  runScript(transpileRuntimeSource("../runtime/host/compatibility.ts"), env.context, "compatibility.ts");
- runScript("const gosxRuntime = window.__gosx.runtime;\n" + fs.readFileSync(path.join(__dirname, "../runtime/wasm/abi.ts"), "utf8"), env.context, "abi.ts");
+ runScript(transpileRuntimeSource("../runtime/wasm/abi.ts", "const gosxRuntime = window.__gosx.runtime;\n" + fs.readFileSync(path.join(__dirname, "../runtime/wasm/abi.ts"), "utf8")), env.context, "abi.ts");
  const contract = env.context.__gosx_runtime_contract;
  const handshake = { abiVersion: 3, mailboxVersion: contract.mailboxVersion, manifestHash: contract.manifestHash, variant: "core", featureMask: contract.variants.core };
  assert.equal(env.context.__gosx.runtime.support.validationError(handshake), "runtime ABI version mismatch");

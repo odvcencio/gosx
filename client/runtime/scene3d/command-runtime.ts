@@ -22,6 +22,7 @@
   var commandQueues = new WeakMap<object, Promise<any>>();
   var isFn = (v: any) => typeof v === "function";
   var isArr = Array.isArray;
+  var mountedBatches = (state: any) => isArr(state.instancedGLBMeshes) ? state.instancedGLBMeshes : [];
   var S3 = "Scene3D ";
   var noIdSfx = " has no stable id";
   var evtPfx = "gosx:scene3d:";
@@ -54,53 +55,61 @@
     frameDV: DataView | null = null,
     getDV = (b: Uint8Array) => frameDV?.buffer === b.buffer ? frameDV : (frameDV = new DataView(b.buffer));
 
+  // One synchronous reader for every binary frame. Module-level state avoids
+  // a fresh set of closures per decoder/frame; decoding never re-enters.
+  var rb: Uint8Array, ro = 0, rdv: DataView;
+  var rNeed = (n: number) => { if (n > rb.length - ro) errR("truncated data"); };
+  var rU16 = () => (rNeed(2), rb[ro++] | (rb[ro++] << 8));
+  var rOpen = (input: any, kind: string) => { rb = toBytes(input, kind); rdv = getDV(rb); ro = 0; rNeed(6); };
+  var rStr = (cache: any) => {
+    var length = rU16();
+    if (!length) errT("invalid ID");
+    rNeed(length);
+    if (cache) for (var i = 0; i < cache.length; i++) {
+      var known = cache[i].bytes;
+      if (known.length !== length) continue;
+      var j = 0;
+      while (j < length && known[j] === rb[ro + j]) j++;
+      if (j === length) { ro += length; return cache[i].text; }
+    }
+    var value = utf8().decode(rb.subarray(ro, ro + length));
+    if (cache && cache.length < 512) cache.push({ bytes: rb.slice(ro, ro + length), text: value });
+    ro += length;
+    return value;
+  };
+  var rNum = () => {
+    rNeed(4);
+    var value = gf(rdv, rb.byteOffset + ro);
+    ro += 4;
+    if (!Number.isFinite(value)) errT("non-finite value");
+    return value;
+  };
+
   var decodeInstanceFrame = (input: any, motion: boolean) => {
     var kind = S3 + (motion ? "motion" : "pose");
-    var bytes = toBytes(input, kind);
-    var view = getDV(bytes);
-    var decoder = utf8();
-    var offset = 0;
-    var need = (size: number) => {
-      if (size > bytes.length - offset) errR("truncated data");
-    };
-    var u16 = () => (need(2), bytes[offset++] | (bytes[offset++] << 8));
-    var id = () => {
-      var length = u16();
-      if (!length) errT("invalid ID");
-      need(length);
-      var value = decoder.decode(bytes.subarray(offset, offset + length));
-      offset += length;
-      return value;
-    };
-    var number = () => {
-      need(4);
-      var value = gf(view, bytes.byteOffset + offset);
-      offset += 4;
-      if (!Number.isFinite(value)) errT("non-finite value");
-      return value;
-    };
-    need(6);
+    rOpen(input, kind);
+    var bytes = rb;
     var version = bytes[3];
     var partial = motion && version === 53;
     if (!(magic(bytes, motion ? 51 : 50) || partial)) {
       errT("unsupported " + kind + " version");
     }
-    offset = 4;
-    var clipCount = u16();
+    ro = 4;
+    var clipCount = rU16();
     var clips = [""];
     for (var c = 0; c < clipCount; c++) {
-      var clip = id();
+      var clip = rStr(null);
       if (clips.indexOf(clip, 1) > 0) errT("duplicate");
       clips.push(clip);
     }
-    var count = u16();
+    var count = rU16();
     var batches = [];
     var batchIDs = new Set();
     for (var i = 0; i < count; i++) {
-      var batchID = id();
+      var batchID = rStr(null);
       addUnique(batchIDs, batchID, kind + " batch ID");
-      var batchSize = partial ? u16() : 0;
-      var instanceCount = u16();
+      var batchSize = partial ? rU16() : 0;
+      var instanceCount = rU16();
       if (partial && instanceCount > batchSize) errR("more instances than batch");
       var instances = [];
       var instanceIDs = new Set();
@@ -108,43 +117,43 @@
       for (var j = 0; j < instanceCount; j++) {
         var instance: any;
         if (partial) {
-          var slot = u16();
+          var slot = rU16();
           if (slot <= lastSlot) errR("slots must ascend strictly");
           if (slot >= batchSize) errR("slot outside its batch");
           lastSlot = slot;
           instance = { slot: slot };
         } else {
-          var instanceID = id();
+          var instanceID = rStr(null);
           addUnique(instanceIDs, instanceID, kind + " instance ID");
           instance = { id: instanceID };
         }
         if (motion) {
-          readFields(motionPrevFields, instance, number);
-          instance.tPrev = number();
-          readFields(motionNextFields, instance, number);
-          instance.tNext = number();
+          readFields(motionPrevFields, instance, rNum);
+          instance.tPrev = rNum();
+          readFields(motionNextFields, instance, rNum);
+          instance.tNext = rNum();
           if (!(instance.tNext > instance.tPrev)) errR("requires tNext after tPrev");
         } else {
-          readFields(poseTransformFields, instance, number);
-          instance.animationTime = number();
+          readFields(poseTransformFields, instance, rNum);
+          instance.animationTime = rNum();
           if (instance.animationTime < 0) errT("negative value");
         }
-        var clipIndex = u16();
+        var clipIndex = rU16();
         if (clipIndex >= clips.length) errR("unknown clip");
         instance.animation = clips[clipIndex];
-        if (motion) instance.clipStartTime = number();
-        need(1);
-        var loop = bytes[offset++];
+        if (motion) instance.clipStartTime = rNum();
+        rNeed(1);
+        var loop = rb[ro++];
         if (loop > 1) errT("invalid loop");
         instance.animationLoop = loop === 1;
-        if (motion) instance.playbackRate = number();
+        if (motion) instance.playbackRate = rNum();
         instances.push(instance);
       }
       var batchEntry: any = { id: batchID, instances };
       if (partial) batchEntry.partial = true, batchEntry.size = batchSize;
       batches.push(batchEntry);
     }
-    if (offset !== bytes.length) errR("trailing data");
+    if (ro !== bytes.length) errR("trailing data");
     return batches;
   }
 
@@ -254,8 +263,8 @@
   var whenReady = (target: any, opts: any = {}) =>
     waitForCommandMount(target, { timeoutMS: 0, ...opts }, "readiness", (_rec, resolve) => resolve(true));
 
-  var mountSetter = (format: string, method: string) =>
-    (target: any, value: any, opts: any = {}) => waitForCommandMount(target, opts, format, (rec, resolve, reject) => {
+  var mountSetter = (format: string, method: string) => (target: any, value: any, opts: any = {}) =>
+    waitForCommandMount(target, opts, format, (rec: any, resolve: any, reject: any) => {
       aborted(opts);
       if (!isFn(rec.handle[method])) return reject(new Error(format + " unavailable"));
       rec.handle[method](value);
@@ -276,10 +285,10 @@
   var live = (target: any, eventName: any, data: any, options?: any) => {
     if (!strTrim(eventName)) return Promise.reject(new TypeError("live event required"));
     var opts = options || {};
-    return waitForCommandMount(target, opts, "live event", (rec, resolve, reject) => {
+    return waitForCommandMount(target, opts, "live event", (rec: any, resolve: any, reject: any) => {
       aborted(opts);
       if (!isFn(rec.handle.applyLive)) return reject(new Error("live unavailable"));
-      return Promise.resolve(rec.handle.applyLive(eventName, data)).then(resolve, reject);
+      Promise.resolve(rec.handle.applyLive(eventName, data)).then(resolve, reject);
     });
   };
 
@@ -342,19 +351,27 @@
   var noId = (kind: string) => Promise.reject(new Error(S3 + kind + " frame target" + noIdSfx));
   var noSupport = (kind: string) => new Error(kind + " frames unsupported");
 
-  var dispatchPoseFrame = (target: any, frame: any, options?: any) => {
+  // Timed poses live in the optional pose-interp chunk: a preloaded chunk is
+  // used synchronously; otherwise one shared load is awaited (registration
+  // order on the shared promise) and load failures reject, never fall back.
+  var timedPoses: any, timedPoseLoad: Promise<any> | undefined;
+  var initTimed = (api: any) => timedPoses ||= api.create({ record, decode: decodePoseFrame });
+
+  var dispatchPoseFrame = (target: any, frame: any, options?: any): Promise<any> => {
     var opts = options || {};
-    // Timed frames (options.at, options.step) are interpolated by pose-interp.ts
-    // once the mount takes commands; until then they queue like any frame.
-    if (opts.at != null && timedPoses) {
-      try {
-        var timed = timedPoses.push(target, frame, opts);
-        if (timed) return Promise.resolve(timed);
-      } catch (error) {
-        return Promise.reject(error);
+    if (opts.at == null) return enqueueFrame(poseQueues, false, target, frame, opts);
+    try {
+      if (!timedPoses) {
+        if (timedPoseLoad || !window.__gosx_scene3d_pose_interpolation) {
+          timedPoseLoad ||= window.__gosx_load_pose_interp().then(initTimed).finally(() => { timedPoseLoad = undefined; });
+          return timedPoseLoad.then(() => dispatchPoseFrame(target, frame, opts));
+        }
+        initTimed(window.__gosx_scene3d_pose_interpolation);
       }
+      return Promise.resolve(timedPoses.push(target, frame, opts) || enqueueFrame(poseQueues, false, target, frame, opts));
+    } catch (error) {
+      return Promise.reject(error);
     }
-    return enqueueFrame(poseQueues, false, target, frame, opts);
   };
 
   function enqueueFrame(queues: Map<any, any>, motion: boolean, target: any, frame: any, opts: any) {
@@ -499,7 +516,7 @@
     var {scopeKey: sceneRigidMembershipScopeKey, templates: sceneInstancedGLBHydrationTemplates, expand: sceneInstancedGLBMeshToModels,
       clone: sceneCloneHydrationModel, matrix: sceneModelTransformMatrix, eligible: sceneRigidInstanceHydrationEligible,
       prepare: scenePrepareRigidInstancePatch, commit: sceneCommitRigidInstancePatch, number: sceneNumber, local: localPose} = bindings;
-    var mounted: any[] = isArr(state.instancedGLBMeshes) ? state.instancedGLBMeshes : [];
+    var mounted: any[] = mountedBatches(state);
     var memberships = records.rigidInstancesByID;
     if (!(memberships instanceof Map)) return null;
     var scope = sceneRigidMembershipScopeKey(state);
@@ -517,7 +534,7 @@
       var batchIndex = mounted.findIndex((c: any) => c.id === batch.id);
       var current = mounted[batchIndex];
       var ci = current?.instances;
-      var drop = () => (held.batches.delete(current), null);
+      var drop = (): any => (held.batches.delete(current), null);
       if (!current || !isArr(ci) || ci.length !== batch.instances.length) return false;
       if (!ci.length) return drop();
       if (current.parentNode || current.palette?.length) return drop();
@@ -587,17 +604,18 @@
       if (pending) return MOTION_FRAME_PENDING;
       reject("renderer-not-ready");
     }
-    var mounted = isArr(state.instancedGLBMeshes) ? state.instancedGLBMeshes : [];
-    var targets = [];
+    var mounted = mountedBatches(state);
+    var targets: any[] = [];
     var selected = pending ? [] : batches;
     for (var batch of batches) {
       var current = mounted.find((c: any) => c.id === batch.id);
       if (!isArr(batch.instances)) reject("membership-changed");
       if (pending) {
         if (!current) continue;
-        var instances = [], poses = [];
+        var instances = [], poses = [], byId = new Map();
+        for (var committed of current.instances) { var cid = committed.id; if (!byId.has(cid)) byId.set(cid, committed); }
         for (var pose of batch.instances) {
-          var instance = current.instances.find((x: any) => x.id === pose.id);
+          var instance = byId.get(pose.id);
           if (!instance) continue;
           instances.push(instance);
           poses.push(pose);
@@ -619,7 +637,17 @@
       for (var off = 0, b = 0; b < batches.length; b++) {
         for (var i = 0, bi = batches[b].instances, ti = targets[b].instances; i < bi.length; i++) {
           var inst = ti[i], p = bi[i];
-          for (var f of poseFields) write ? (previous[off++] = inst[f], inst[f] = p[f]) : (inst[f] = previous[off++]);
+          // Save into the reusable rollback buffer. Fixed property writes
+          // keep the accepted path out of the generic keyed store loop.
+          for (var f of poseFields) {
+            if (write) previous[off++] = inst[f];
+            else inst[f] = previous[off++];
+          }
+          if (!write) continue;
+          inst.x = p.x; inst.y = p.y; inst.z = p.z;
+          inst.rotationX = p.rotationX; inst.rotationY = p.rotationY; inst.rotationZ = p.rotationZ;
+          inst.scaleX = p.scaleX; inst.scaleY = p.scaleY; inst.scaleZ = p.scaleZ;
+          inst.animation = p.animation; inst.animationTime = p.animationTime; inst.animationLoop = p.animationLoop;
         }
       }
       return off;
@@ -647,75 +675,50 @@
   // decoder, so a caller must consume it before decoding again. Strings are
   // interned by byte content, so steady-state decoding allocates nothing.
   var createClipDecoder = () => {
-    var textDecoder = utf8();
-    var dv: DataView;
     var strings: any[] = [];
     var names: string[] = [];
     var models: any[] = [];
     var pools: any[][] = [];
-    var bytes: Uint8Array = new Uint8Array(0);
-    var offset = 0;
-    var need = (size: number) => {
-      if (size > bytes.length - offset) errR("truncated data");
-    };
-    var u16 = () => (need(2), bytes[offset++] | (bytes[offset++] << 8));
-    var text = () => {
-      var length = u16();
-      if (!length) errT("invalid ID");
-      need(length);
-      for (var i = 0; i < strings.length; i++) {
-        var known = strings[i].bytes;
-        if (known.length !== length) continue;
-        var j = 0;
-        while (j < length && known[j] === bytes[offset + j]) j++;
-        if (j === length) { offset += length; return strings[i].text; }
-      }
-      var value = textDecoder.decode(bytes.subarray(offset, offset + length));
-      if (strings.length < 512) strings.push({ bytes: bytes.slice(offset, offset + length), text: value });
-      offset += length;
-      return value;
-    };
     return (input: any) => {
-      bytes = toBytes(input, "Scene3D clip");
-      dv = getDV(bytes);
-      offset = 0;
-      need(6);
-      if (!magic(bytes, 52)) errT("unsupported version");
-      offset = 4;
-      var nameCount = u16();
-      for (var n = 0; n < nameCount; n++) names[n] = text();
-      var count = u16();
+      rOpen(input, "Scene3D clip");
+      var bytes = rb;
+      if (!magic(rb, 52)) errT("unsupported version");
+      ro = 4;
+      var nameCount = rU16();
+      for (var n = 0; n < nameCount; n++) names[n] = rStr(strings);
+      var count = rU16();
       for (var i = 0; i < count; i++) {
         var model = models[i] || (models[i] = { id: "", layers: [] });
         var pool = pools[i] || (pools[i] = []);
-        var modelID = text();
+        var modelID = rStr(strings);
         for (var d = 0; d < i; d++) if (models[d].id === modelID) errT("duplicate");
         model.id = modelID;
-        need(1);
-        var layerCount = bytes[offset++];
+        rNeed(1);
+        var layerCount = rb[ro++];
         if (layerCount > 4) errR("too many layers");
         for (var j = 0; j < layerCount; j++) {
           // One bounds check per 11-byte layer. The floats are read inline: a
           // helper that returns a double would box it into a heap number.
-          need(11);
-          var ref = bytes[offset] | (bytes[offset + 1] << 8);
+          rNeed(11);
+          var ref = rb[ro] | (rb[ro + 1] << 8);
+          ro += 2;
           var layer = pool[j] || (pool[j] = { name: "", index: 0, time: 0, weight: 0, loop: false });
           if (ref & 0x8000) { layer.index = ref & 0x7fff; layer.name = ""; }
           else if (ref < nameCount) { layer.index = 0; layer.name = names[ref]; }
           else errR("unknown clip");
-          layer.time = gf(dv, bytes.byteOffset + offset + 2);
-          layer.weight = gf(dv, bytes.byteOffset + offset + 6);
+          layer.time = gf(rdv, rb.byteOffset + ro); ro += 4;
+          layer.weight = gf(rdv, rb.byteOffset + ro); ro += 4;
           if (!Number.isFinite(layer.time) || !Number.isFinite(layer.weight)) errT("non-finite value");
           if (layer.time < 0 || layer.weight < 0) errR("negative value");
-          if (bytes[offset + 10] > 1) errT("invalid flags");
-          layer.loop = bytes[offset + 10] === 1;
-          offset += 11;
+          if (rb[ro] > 1) errT("invalid flags");
+          layer.loop = rb[ro] === 1;
+          ro++;
           model.layers[j] = layer;
         }
         model.layers.length = layerCount;
       }
       models.length = count;
-      if (offset !== bytes.length) errR("trailing data");
+      if (ro !== bytes.length) errR("trailing data");
       return models;
     };
   };
@@ -739,7 +742,7 @@
         return Promise.reject(fail(error));
       }
     }
-    var models;
+    var models: any;
     try { models = decodeClipFrame(frame); } catch (error) { return Promise.reject(error); }
     return waitForCommandMount(target, opts, "clip frame", (rec, resolve, reject) => {
       if (!isFn(rec.handle.applyClipFrame)) return reject(noSupport("clip"));
@@ -770,13 +773,13 @@
   var motionQueues = new Map();
   var MOTION_FRAME_PENDING = { applied: false, binary: true, pending: true };
 
-  function decodeMotionFrame(input) { return decodeInstanceFrame(input, true); }
+  function decodeMotionFrame(input: any) { return decodeInstanceFrame(input, true); }
 
   // A GSP5 frame carries only the instances that changed. Superseding one
   // with a newer frame would lose the older frame's movers, so the motion
   // queue merges partial frames and never drops one for a full frame.
-  // @ts-ignore TS7006 -- untyped, matching this file's convention.
-  function isPartialMotionFrame(frame) {
+  //
+  function isPartialMotionFrame(frame: any) {
     var bytes = frame instanceof ArrayBuffer ? new Uint8Array(frame, 0, Math.min(4, frame.byteLength)) : frame;
     return bytes instanceof Uint8Array && bytes.length >= 4 && magic(bytes, 53);
   }
@@ -785,8 +788,8 @@
   // an older one: per batch and slot the newer entry wins. A batch whose size
   // changed between the two frames is replaced whole by the newer entry, since
   // its older slots refer to a membership that no longer exists.
-  // @ts-ignore TS7006 -- untyped, matching this file's convention.
-  function mergePartialMotionBatches(older, newer) {
+  //
+  function mergePartialMotionBatches(older: any, newer: any) {
     var merged = new Map();
     for (var group of [older, newer]) {
       for (var batch of group) {
@@ -815,7 +818,7 @@
       if (state._modelHydrationPromise || state._modelHydrationUncommitted && !state._modelHydrationFailed) return MOTION_FRAME_PENDING;
       reject("renderer-not-ready");
     }
-    var mounted = isArr(state.instancedGLBMeshes) ? state.instancedGLBMeshes : [];
+    var mounted = mountedBatches(state);
     for (var batch of batches) {
       var current = mounted.find((c: any) => c.id === batch.id);
       if (batch && batch.partial === true) {
@@ -874,13 +877,18 @@
     n = isFn(fn) ? decodeCommandRing(s, fn.bind(h), o?.byteOffset, o?.byteLength) : -1;
     if (n < 0) return (s = o?.fallbackCommands || isArr(s) && s) ? dispatchCommands(t, s, o) : -1;
     o = () => (cmds?.length && h.applyCommands(cmds), n);
-    return commandQueues.get(h) ? chainCmd(h, o) : o();
+    var res = commandQueues.get(h) ? chainCmd(h, o) : o();
+    // The ring is already decoded and its consumer tail advanced above,
+    // synchronously. Expose that consumption on a queued (promise) result so
+    // a synchronous caller can sync its tail now and observe completion later.
+    if (res && (typeof res === "object" || typeof res === "function")) { res.binary = true; res.count = n; }
+    return res;
   };
 
   var applyCommandScripts = (root: any) => {
     if (!isFn(root?.querySelectorAll) || !window.__gosx?.engines) return;
     for (var t of root.querySelectorAll(selector)) {
-      var commands;
+      var commands: any;
       try {
         commands = JSON.parse(t.textContent || "[]");
       } catch (err) {
@@ -895,29 +903,13 @@
     }
   }
 
-  var timedPoses = window.__gosx_scene3d_pose_interpolation
-    ? window.__gosx_scene3d_pose_interpolation.create({ record: record, decode: decodePoseFrame })
-    : null;
 
   window.__gosx_scene3d_command_bridge = {
-    dispatchCommands: dispatchCommands,
-    live: live,
-    getCamera, oceanWater, setCamera, setOrbit, whenReady, setAnimationClock,
-    playTimeline: playTimeline,
-    burstParticles: burstParticles,
-    dispatchPoseFrame: dispatchPoseFrame,
-    decodePoseFrame: decodePoseFrame,
-    applyMountedPoseFrame: applyMountedPoseFrame,
-    tryRetainedBinaryInstancePoses: sceneTryRetainedBinaryInstancePoses,
-    dispatchClipFrame: dispatchClipFrame,
-    decodeClipFrame: decodeClipFrame,
-    createClipDecoder: createClipDecoder,
-    applyMountedClipFrame: applyMountedClipFrame,
-    dispatchMotionFrame: dispatchMotionFrame,
-    decodeMotionFrame: decodeMotionFrame,
-    applyMountedMotionFrame: applyMountedMotionFrame,
-    decodeCommandRing: decodeCommandRing,
-    applyCommandRing: applyCommandRing,
-    applyCommandScripts: applyCommandScripts,
+    dispatchCommands, live, getCamera, oceanWater, setCamera, setOrbit, whenReady,
+    setAnimationClock, playTimeline, burstParticles, dispatchPoseFrame, decodePoseFrame,
+    applyMountedPoseFrame, tryRetainedBinaryInstancePoses: sceneTryRetainedBinaryInstancePoses,
+    dispatchClipFrame, decodeClipFrame, createClipDecoder, applyMountedClipFrame,
+    dispatchMotionFrame, decodeMotionFrame, applyMountedMotionFrame, decodeCommandRing,
+    applyCommandRing, applyCommandScripts,
   };
 })();

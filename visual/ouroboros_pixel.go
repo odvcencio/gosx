@@ -475,6 +475,11 @@ func validatePixelOptions(opts PixelEvidenceOptions) error {
 	if opts.Mode == PixelModeCandidateComparison && strings.TrimSpace(opts.BaselineRoot) == "" {
 		return fmt.Errorf("visual: candidate comparison requires BaselineRoot")
 	}
+	if opts.Mode == PixelModeCandidateComparison {
+		if err := validatePixelRootsDistinct(opts.ArtifactRoot, opts.BaselineRoot); err != nil {
+			return err
+		}
+	}
 	if err := validatePixelSourceIdentity("source", opts.Source); err != nil {
 		return err
 	}
@@ -482,6 +487,47 @@ func validatePixelOptions(opts PixelEvidenceOptions) error {
 		return fmt.Errorf("visual: --ouroboros-force-webgl requires --require-backend webgl")
 	}
 	return nil
+}
+
+// validatePixelRootsDistinct rejects a candidate run whose artifact root
+// resolves to its baseline root (directly or through symlinks): candidate
+// PNGs and the manifest are written there before each baseline is reopened,
+// which would overwrite the baseline and compare it against itself.
+func validatePixelRootsDistinct(artifactRoot, baselineRoot string) error {
+	artifact, err := resolvePixelRoot(artifactRoot)
+	if err != nil {
+		return fmt.Errorf("visual: resolve artifact root %s: %w", artifactRoot, err)
+	}
+	baseline, err := resolvePixelRoot(baselineRoot)
+	if err != nil {
+		return fmt.Errorf("visual: resolve baseline root %s: %w", baselineRoot, err)
+	}
+	if artifact == baseline {
+		return fmt.Errorf("visual: candidate artifact root %s resolves to baseline root %s", artifactRoot, baselineRoot)
+	}
+	return nil
+}
+
+func resolvePixelRoot(root string) (string, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return "", err
+	}
+	for p := abs; ; p = filepath.Dir(p) {
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			rel, err := filepath.Rel(p, abs)
+			if err != nil {
+				return "", err
+			}
+			if rel == "." {
+				return resolved, nil
+			}
+			return filepath.Join(resolved, rel), nil
+		}
+		if filepath.Dir(p) == p {
+			return filepath.Clean(abs), nil
+		}
+	}
 }
 
 func validatePixelSourceIdentity(label string, source PixelSourceIdentity) error {

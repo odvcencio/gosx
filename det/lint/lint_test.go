@@ -19,3 +19,7 @@ func TestOptOutReportsNothing(t *testing.T) {
 func TestSuggestedFix(t *testing.T) {
 	analysistest.RunWithSuggestedFixes(t, analysistest.TestData(), lint.Analyzer, "fixme")
 }
+
+func TestDotImports(t *testing.T) {
+	analysistest.Run(t, analysistest.TestData(), lint.Analyzer, "dotimports")
+}

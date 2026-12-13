@@ -55,10 +55,21 @@ func (r *Router) Assign(device string, player int) error {
 // of the device.
 func (r *Router) Unassign(device string, player int) {
 	list := r.devices[device]
+	var removed []int
 	out := list[:0]
 	for _, p := range list {
 		if player >= 0 && p != player {
 			out = append(out, p)
+		} else {
+			removed = append(removed, p)
+		}
+	}
+	// Release only the removed routes' device contributions, and only for
+	// routes that actually existed. Other devices holding the same action
+	// keep it held.
+	for _, p := range removed {
+		if m := r.Player(p); m != nil {
+			m.releaseDevice(device)
 		}
 	}
 	if len(out) == 0 {
@@ -66,9 +77,6 @@ func (r *Router) Unassign(device string, player int) {
 		return
 	}
 	r.devices[device] = out
-	if m := r.Player(player); m != nil {
-		m.ReleaseAll()
-	}
 }
 
 // Devices returns the devices assigned to player, in no particular order.

@@ -158,6 +158,9 @@ func (s *WebAuthnStore) UpdateCounter(id string, signCount uint32, usedAt time.T
 			if err != nil {
 				return err
 			}
+			if credential.SignCount > 0 && signCount <= credential.SignCount {
+				return auth.ErrWebAuthnCounterInvalid
+			}
 			credential.SignCount = signCount
 			if !usedAt.IsZero() {
 				credential.LastUsedAt = usedAt.UTC()

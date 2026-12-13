@@ -20,6 +20,7 @@ function extract(file, name) {
 const pageSwitches = {};
 function loadTAA() {
   const source = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "taa-wgpu.ts"), "utf8");
+  const cameraSource = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "temporal-camera.ts"), "utf8");
   const context = { GPUTextureUsage: { RENDER_ATTACHMENT: 16, TEXTURE_BINDING: 4, COPY_SRC: 1 }, GPUBufferUsage: { UNIFORM: 64, COPY_DST: 8, VERTEX: 32, MAP_READ: 1 }, GPUMapMode: { READ: 1 }, window: pageSwitches, setTimeout: (fn) => fn(), GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 }, Float32Array, Math, JSON, Map, Set, Array, Number, Object };
   vm.createContext(context);
   vm.runInContext([
@@ -28,6 +29,7 @@ function loadTAA() {
     "function wgpuRequirePipeline(p) { return p; }",
     "var WGSL_FRAME_STRUCTS = '', WGSL_POINTS_UNIFORM_FIELDS = '', WGSL_POINTS_SHADE = '';",
     extract("bootstrap-src/11-scene-math.ts", "sceneMat4MultiplyInto"),
+    ts.transpileModule(cameraSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
     ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
     "globalThis.taa = { wgpuCreateTemporalAA };",
   ].join("\n"), context);

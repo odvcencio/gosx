@@ -528,8 +528,9 @@ func buildRagdollBatchInstances(ragdoll *physics.ActiveRagdoll, prefix string, m
 }
 
 type syncedPoseKey struct {
-	pos physics.Vec3
-	rot physics.Quat
+	pos   physics.Vec3
+	rot   physics.Quat
+	scale Vector3
 }
 
 // PhysicsSceneBridge tracks last-synced rigid body and ragdoll bone poses so
@@ -589,15 +590,15 @@ func (b *PhysicsSceneBridge) SyncWorld(world *physics.World, scales map[string]V
 		if body == nil || body.ID == "" {
 			continue
 		}
-		cur := syncedPoseKey{pos: body.Position, rot: body.Rotation}
-		if prev, seen := b.last[body.ID]; seen && prev == cur {
-			continue
-		}
-		b.last[body.ID] = cur
 		var scale Vector3
 		if scales != nil {
 			scale = scales[body.ID]
 		}
+		cur := syncedPoseKey{pos: body.Position, rot: body.Rotation, scale: resolvedSceneScale(scale)}
+		if prev, seen := b.last[body.ID]; seen && prev == cur {
+			continue
+		}
+		b.last[body.ID] = cur
 		cmds = append(cmds, SetTransformCommand(body.ID, BodyTransformPatch(body, scale)))
 	}
 	return cmds
@@ -618,11 +619,6 @@ func (b *PhysicsSceneBridge) SyncRagdoll(ragdoll *physics.ActiveRagdoll, batchID
 			continue
 		}
 		id := ragdollBoneSceneID(ragdoll, i, prefix)
-		cur := syncedPoseKey{pos: bone.Position, rot: bone.Rotation}
-		if prev, seen := b.last[id]; seen && prev == cur {
-			continue
-		}
-		b.last[id] = cur
 		var scale Vector3
 		if scales != nil {
 			if s, ok := scales[id]; ok {
@@ -631,6 +627,11 @@ func (b *PhysicsSceneBridge) SyncRagdoll(ragdoll *physics.ActiveRagdoll, batchID
 				scale = scales[ragdoll.BoneNames[i]]
 			}
 		}
+		cur := syncedPoseKey{pos: bone.Position, rot: bone.Rotation, scale: resolvedSceneScale(scale)}
+		if prev, seen := b.last[id]; seen && prev == cur {
+			continue
+		}
+		b.last[id] = cur
 		cmds = append(cmds, SetTransformCommand(id, BodyTransformPatch(bone, scale)))
 	}
 	if frame != nil && strings.TrimSpace(batchID) != "" {

@@ -1,6 +1,8 @@
 package impostor
 
 import (
+	"encoding/binary"
+	"hash/fnv"
 	"math"
 	"reflect"
 	"testing"
@@ -97,5 +99,25 @@ func TestOctahedralGridQuantizedLookupAndCodecs(t *testing.T) {
 	}
 	if !reflect.DeepEqual(fromBin, grid) {
 		t.Fatal("Binary round-trip mismatch")
+	}
+}
+
+func TestUnmarshalGridBinaryRejectsInflatedViewCount(t *testing.T) {
+	data, err := MarshalGridBinary(OctahedralGrid{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// viewCount follows seven u32 header fields, the f64/f32 fields, and
+	// the digest string: offset 92 in a zero grid.
+	payload := data[:len(data)-8]
+	if len(payload) < 96 {
+		t.Fatalf("payload too short: %d bytes", len(payload))
+	}
+	binary.LittleEndian.PutUint32(payload[92:96], 0xffffffff)
+	h := fnv.New64a()
+	_, _ = h.Write(payload)
+	binary.LittleEndian.PutUint64(data[len(data)-8:], h.Sum64())
+	if _, err := UnmarshalGridBinary(data); err == nil {
+		t.Fatal("inflated view count was accepted")
 	}
 }

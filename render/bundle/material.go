@@ -367,27 +367,27 @@ func (r *Renderer) ensureMaterial(fp materialFingerprint) (*materialResources, e
 	}
 	r.device.Queue().WriteBuffer(buf, 0, materialUniformBytes(upload))
 
-	tex, err := r.ensureMaterialTexture(fp.textureURL)
+	tex, err := r.ensureMaterialTexture(fp.textureURL, false)
 	if err != nil {
 		buf.Destroy()
 		return nil, fmt.Errorf("bundle: resolve material texture: %w", err)
 	}
-	normalTex, err := r.ensureMaterialTexture(fp.normalURL)
+	normalTex, err := r.ensureMaterialTexture(fp.normalURL, true)
 	if err != nil {
 		buf.Destroy()
 		return nil, fmt.Errorf("bundle: resolve material normal map: %w", err)
 	}
-	roughTex, err := r.ensureMaterialTexture(fp.roughnessURL)
+	roughTex, err := r.ensureMaterialTexture(fp.roughnessURL, true)
 	if err != nil {
 		buf.Destroy()
 		return nil, fmt.Errorf("bundle: resolve roughness map: %w", err)
 	}
-	metalTex, err := r.ensureMaterialTexture(fp.metalnessURL)
+	metalTex, err := r.ensureMaterialTexture(fp.metalnessURL, true)
 	if err != nil {
 		buf.Destroy()
 		return nil, fmt.Errorf("bundle: resolve metalness map: %w", err)
 	}
-	emissiveTex, err := r.ensureMaterialTexture(fp.emissiveURL)
+	emissiveTex, err := r.ensureMaterialTexture(fp.emissiveURL, false)
 	if err != nil {
 		buf.Destroy()
 		return nil, fmt.Errorf("bundle: resolve emissive map: %w", err)

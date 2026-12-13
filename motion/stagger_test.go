@@ -136,3 +136,55 @@ func TestStaggerPurityNoMutation(t *testing.T) {
 	}
 	_ = tracks
 }
+
+func TestExpandStaggerDeepCopiesMutableFields(t *testing.T) {
+	tangent := ScalarV(0.25)
+	easeArg := 0.5
+	template := Track{
+		Prop: "opacity",
+		Ease: Ease{Args: []float64{0.75}},
+		Gen:  &Generator{Kind: GenSpin, Spin: [3]float64{1, 0, 0}},
+		Keys: []Key{{
+			T:          0,
+			Value:      ScalarV(0),
+			Ease:       &Ease{Args: []float64{easeArg}},
+			OutTangent: &tangent,
+		}, {
+			T:     1,
+			Value: ScalarV(1),
+		}},
+		Interp: InterpCubicSpline,
+	}
+	tracks := ExpandStagger(template, []int{10, 11}, StaggerSpec{From: FromFirst, Delay: 0.1})
+	if len(tracks) != 2 {
+		t.Fatalf("got %d tracks, want 2", len(tracks))
+	}
+	tracks[0].Keys[0].OutTangent.F[0] = 99
+	tracks[0].Keys[0].Ease.Args[0] = 99
+	tracks[0].Ease.Args[0] = 99
+	tracks[0].Gen.Spin[0] = 99
+	if got := tracks[1].Keys[0].OutTangent.F[0]; got != 0.25 {
+		t.Fatalf("second track tangent = %v, want 0.25", got)
+	}
+	if got := tracks[1].Keys[0].Ease.Args[0]; got != 0.5 {
+		t.Fatalf("second track ease arg = %v, want 0.5", got)
+	}
+	if got := tracks[1].Ease.Args[0]; got != 0.75 {
+		t.Fatalf("second track track-ease arg = %v, want 0.75", got)
+	}
+	if got := tracks[1].Gen.Spin[0]; got != 1 {
+		t.Fatalf("second track generator spin = %v, want 1", got)
+	}
+	if got := template.Keys[0].OutTangent.F[0]; got != 0.25 {
+		t.Fatalf("template tangent changed to %v", got)
+	}
+	if got := template.Keys[0].Ease.Args[0]; got != 0.5 {
+		t.Fatalf("template ease arg changed to %v", got)
+	}
+	if got := template.Ease.Args[0]; got != 0.75 {
+		t.Fatalf("template track-ease arg changed to %v", got)
+	}
+	if got := template.Gen.Spin[0]; got != 1 {
+		t.Fatalf("template generator spin changed to %v", got)
+	}
+}

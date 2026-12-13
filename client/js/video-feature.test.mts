@@ -4,7 +4,8 @@ import test from "node:test";
 import { readBuilt } from "./built-runtime.mts";
 import {
   appendManagedHead, bootstrapFeatureEnginesSource, bootstrapRuntimeSource, bootstrapSource,
-  createContext, FakeElement, flushAsyncWork, hostCompatibilityBundle, runScript,
+  createContext, FakeElement, flushAsyncWork, freshFeatureBundleSource, hostCompatibilityBundle,
+  installManualTimers, runScript, sharedSignalValue,
   VIDEO_PRIMITIVES_FAKE_HLS_SCRIPT,
 } from "./runtime-test-harness.ts";
 
@@ -14,24 +15,41 @@ const integrity = "sha384-test-video-integrity";
 const nonce = "test-video-nonce";
 const playerScript = readBuilt("bootstrap-feature-video.js");
 
-function lazyVideoFixture(mode, options = {}) {
+type LazyVideoFixtureOptions = {
+  native?: boolean;
+  canPlayTypes?: Record<string, string>;
+  noSrc?: boolean;
+  hls?: boolean;
+  props?: Record<string, unknown>;
+  hlsScript?: string;
+  fetchRoutes?: Record<string, unknown>;
+  delayVendor?: boolean;
+  fresh?: boolean;
+};
+function lazyVideoFixture(mode, options: LazyVideoFixtureOptions = {}) {
   const mount = new FakeElement("div", null);
   mount.id = "lazy-video";
   const fallback = new FakeElement("video", null);
   fallback.id = "server-video";
   if (options.native) fallback.setCanPlayType("application/vnd.apple.mpegurl", "probably");
+  for (const [type, answer] of Object.entries(options.canPlayTypes || {})) {
+    fallback.setCanPlayType(type, answer);
+  }
   mount.appendChild(fallback);
   const env = createContext({
     elements: [mount],
     hostCompatibility: false,
     manifest: { engines: [{
       id: "lazy-video", component: "GoSXVideo", kind: "video", mountId: mount.id,
-      props: { src: options.hls ? "/video/live.m3u8" : "/video/clip.mp4" },
+      props: Object.assign(
+        options.noSrc ? {} : { src: options.hls ? "/video/live.m3u8" : "/video/clip.mp4" },
+        options.props || {},
+      ),
     }] },
-    fetchRoutes: {
+    fetchRoutes: Object.assign({
       "/gosx/bootstrap-feature-engines.js": { text: bootstrapFeatureEnginesSource },
-      [lazyHLSPath]: { text: VIDEO_PRIMITIVES_FAKE_HLS_SCRIPT },
-    },
+      [lazyHLSPath]: { text: options.hlsScript || VIDEO_PRIMITIVES_FAKE_HLS_SCRIPT },
+    }, options.fetchRoutes || {}),
   });
   const contract = env.document.createElement("script");
   contract.id = "gosx-document";
@@ -67,7 +85,7 @@ function lazyVideoFixture(mode, options = {}) {
   return {
     env, queued, fallback, mount, vendorRequests,
     deliver() {
-      runScript(playerScript, env.context, lazyVideoPath);
+      runScript(options.fresh ? freshFeatureBundleSource("video") : playerScript, env.context, lazyVideoPath);
       queued.at(-1).onload();
     },
   };
@@ -180,3 +198,103 @@ for (const mode of ["selective", "monolithic"]) {
     await env.context.__gosx_dispose_page();
   });
 }
+
+test("authored source lists leave the video src attribute absent for selection", async () => {
+  const { env, fallback, deliver } = lazyVideoFixture("monolithic", {
+    fresh: true,
+    noSrc: true,
+    canPlayTypes: { "video/mp4": "probably" },
+    props: { sources: [{ src: "/video/clip.mp4", type: "video/mp4" }] },
+  });
+  await flushAsyncWork();
+  deliver();
+  await flushAsyncWork();
+  await flushAsyncWork();
+  assert.ok(env.context.__gosx.engines.get("lazy-video")?.handle.video);
+  const source = fallback.children.find((child: { tagName: string }) => child.tagName === "SOURCE");
+  assert.ok(source, "the authored <source> child is installed");
+  assert.equal(source.getAttribute("src"), "/video/clip.mp4");
+  // A present-but-empty src attribute fails the browser's resource
+  // selection before it considers <source> children. The fake element
+  // records the property assignment the built code makes, so assert both
+  // the attribute and that no empty assignment happened.
+  assert.equal(fallback.getAttribute("src"), null);
+  assert.notEqual(fallback.src, "", "applySource must not assign an empty src");
+  assert.ok(fallback.loadCalls.length >= 1, "load() runs selection over the source children");
+});
+
+test("HLS subtitle selection uses the prototype subtitleTrack setter and real track index", async () => {
+  const hlsScript = [
+    "window.__hlsInstances = [];",
+    "window.Hls = class FakeHls {",
+    "  constructor(config) {",
+    "    this.config = config; this.handlers = {}; this._subtitleTrack = -1;",
+    '    this.subtitleTracks = [{ name: "English" }, { name: "Francais" }];',
+    "    this.subtitleTrackSets = []; window.__hlsInstances.push(this);",
+    "  }",
+    "  set subtitleTrack(value) { this._subtitleTrack = value; this.subtitleTrackSets.push(value); }",
+    "  get subtitleTrack() { return this._subtitleTrack; }",
+    "  attachMedia(video) { this.video = video; }",
+    "  loadSource(src) { this.src = src; }",
+    "  on(event, handler) { this.handlers[event] = handler; }",
+    "  destroy() {}",
+    "};",
+    "window.Hls.isSupported = function() { return true; };",
+    'window.Hls.Events = { MANIFEST_PARSED: "hlsManifestParsed", SUBTITLE_TRACKS_UPDATED: "hlsSubtitleTracksUpdated", ERROR: "hlsError", AUDIO_TRACKS_UPDATED: "hlsAudioTracksUpdated", AUDIO_TRACK_SWITCHED: "hlsAudioTrackSwitched", LEVELS_UPDATED: "hlsLevelsUpdated", LEVEL_SWITCHED: "hlsLevelSwitched", LEVEL_LOADED: "hlsLevelLoaded" };',
+  ].join("\n");
+  const { env, deliver } = lazyVideoFixture("monolithic", {
+    fresh: true,
+    hls: true,
+    hlsScript,
+    props: {
+      subtitleTrack: "Francais",
+      subtitleTracks: [
+        { id: "English", src: "/subs/en.vtt" },
+        { id: "Francais", src: "/subs/fr.vtt" },
+      ],
+    },
+    fetchRoutes: {
+      "/subs/en.vtt": { text: "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello\n" },
+      "/subs/fr.vtt": { text: "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nBonjour\n" },
+    },
+  });
+  await flushAsyncWork();
+  deliver();
+  await flushAsyncWork();
+  await flushAsyncWork();
+  assert.equal(env.context.__hlsInstances.length, 1);
+  assert.deepEqual(Array.from(env.context.__hlsInstances[0].subtitleTrackSets), [1]);
+});
+
+test("an expired subtitle retry does not overwrite a newer track's ready state", async () => {
+  const { env, deliver } = lazyVideoFixture("monolithic", {
+    fresh: true,
+    props: {
+      subtitleTrack: "en",
+      subtitles: { retryLimit: 1 },
+      subtitleTracks: [
+        { id: "en", src: "/subs/en.vtt" },
+        { id: "fr", src: "/subs/fr.vtt" },
+      ],
+    },
+    fetchRoutes: {
+      "/subs/en.vtt": () => ({ status: 202, headers: { "Retry-After": "0.5" } }),
+      "/subs/fr.vtt": { text: "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nBonjour\n" },
+    },
+  });
+  const timers = installManualTimers(env.context);
+  await flushAsyncWork();
+  deliver();
+  await flushAsyncWork();
+  await flushAsyncWork();
+  assert.equal(sharedSignalValue(env, "$video.subtitleStatus"), "warming");
+  env.context.__gosx_notify_shared_signal("$video.subtitleTrack", JSON.stringify("fr"));
+  await flushAsyncWork();
+  await flushAsyncWork();
+  assert.equal(sharedSignalValue(env, "$video.subtitleStatus"), "ready");
+  // Track en's retry timer expires after fr already loaded: its terminal
+  // timeout must not overwrite fr's ready state.
+  assert.ok(timers.runDelay(500) >= 1, "expected en's retry timer to be pending");
+  await flushAsyncWork();
+  assert.equal(sharedSignalValue(env, "$video.subtitleStatus"), "ready");
+});

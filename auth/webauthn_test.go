@@ -2,16 +2,18 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -466,14 +468,295 @@ func webAuthnSignInCookie(t *testing.T, sessions *session.Manager, authn *Manage
 }
 
 func TestWebAuthnVerifyHelperUsesExpectedCurve(t *testing.T) {
+	signed := []byte("signed assertion bytes")
+
+	validKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validDER, err := x509.MarshalPKIXPublicKey(&validKey.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(signed)
+	signature, err := ecdsa.SignASN1(rand.Reader, validKey, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyWebAuthnSignature(validDER, -7, signed, signature); err != nil {
+		t.Fatalf("valid P-256 ES256 signature rejected: %v", err)
+	}
+
+	wrongCurveKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongCurveDER, err := x509.MarshalPKIXPublicKey(&wrongCurveKey.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongCurveSig, err := ecdsa.SignASN1(rand.Reader, wrongCurveKey, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyWebAuthnSignature(wrongCurveDER, -7, signed, wrongCurveSig); err == nil {
+		t.Fatal("P-384 key accepted for ES256")
+	}
+
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaDER, err := x509.MarshalPKIXPublicKey(&rsaKey.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyWebAuthnSignature(rsaDER, -7, signed, signature); err == nil {
+		t.Fatal("RSA key accepted for ES256")
+	}
+	if err := verifyWebAuthnSignature(validDER, -257, signed, signature); err == nil {
+		t.Fatal("ECDSA key accepted for RS256")
+	}
+}
+
+func TestWebAuthnFinishAuthenticationUsesCurrentRoles(t *testing.T) {
+	login := func(t *testing.T, resolver WebAuthnResolver) (User, *http.Cookie, *session.Manager, *Manager) {
+		t.Helper()
+		sessions := session.MustNew("webauthn-current-roles-secret", session.Options{})
+		authn := New(sessions, Options{LoginPath: "/login"})
+		store := NewMemoryWebAuthnStore()
+		webauthn := authn.WebAuthn(WebAuthnOptions{
+			RPID: "localhost", Origin: "http://localhost:8080", Store: store, Resolver: resolver,
+		})
+		privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		publicKeyDER, err := x509.MarshalPKIXPublicKey(&privateKey.PublicKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rawID := mustRandomBytes(t, 32)
+		if err := store.SaveCredential(WebAuthnCredential{
+			ID:        encodeWebAuthnBytes(rawID),
+			User:      User{ID: "user_ada", Email: "ada@example.com", Name: "Ada", Roles: []string{"admin"}},
+			PublicKey: publicKeyDER, Algorithm: -7,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		var options WebAuthnRequestOptions
+		begin := sessions.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var err error
+			options, err = webauthn.BeginAuthentication(r, "", "/")
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		beginRes := httptest.NewRecorder()
+		begin.ServeHTTP(beginRes, httptest.NewRequest(http.MethodPost, "/begin", nil))
+		loginCookie := firstCookie(beginRes)
+		if loginCookie == nil {
+			t.Fatal("expected login cookie")
+		}
+
+		clientDataJSON := mustJSONBytes(t, webAuthnClientData{Type: "webauthn.get", Challenge: options.Challenge, Origin: "http://localhost:8080"})
+		authData := webAuthnAuthData("localhost", 0x05, 1)
+		payload := WebAuthnAuthenticationResponse{ID: encodeWebAuthnBytes(rawID), RawID: encodeWebAuthnBytes(rawID), Type: "public-key"}
+		payload.Response.ClientDataJSON = encodeWebAuthnBytes(clientDataJSON)
+		payload.Response.AuthenticatorData = encodeWebAuthnBytes(authData)
+		payload.Response.Signature = encodeWebAuthnBytes(signWebAuthnAssertion(t, privateKey, authData, clientDataJSON))
+
+		req := httptest.NewRequest(http.MethodPost, "/finish", bytes.NewBuffer(mustJSONBytes(t, payload)))
+		req.AddCookie(loginCookie)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		res := httptest.NewRecorder()
+		sessions.Middleware(authn.Middleware(webauthn.LoginHandler())).ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("login status = %d: %s", res.Code, res.Body.String())
+		}
+		var decoded struct {
+			User User `json:"user"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		authCookie := firstCookie(res)
+		if authCookie == nil {
+			t.Fatal("expected auth cookie")
+		}
+		return decoded.User, authCookie, sessions, authn
+	}
+
+	assertNotAdmin := func(t *testing.T, user User, cookie *http.Cookie, sessions *session.Manager, authn *Manager) {
+		t.Helper()
+		if len(user.Roles) != 0 {
+			t.Fatalf("roles restored from enrollment: %#v", user.Roles)
+		}
+		protected := sessions.Middleware(authn.Middleware(authn.RequireRole("admin")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))))
+		req := httptest.NewRequest(http.MethodGet, "/admin", nil)
+		req.AddCookie(cookie)
+		req.Header.Set("Accept", "application/json")
+		res := httptest.NewRecorder()
+		protected.ServeHTTP(res, req)
+		if res.Code == http.StatusOK {
+			t.Fatal("former admin role still passes RequireRole")
+		}
+	}
+
+	t.Run("resolver demotes the user", func(t *testing.T) {
+		resolver := WebAuthnResolverFunc(func(_ context.Context, login string) (User, error) {
+			if login != "user_ada" {
+				t.Fatalf("resolver login = %q, want stable user ID", login)
+			}
+			return User{ID: "user_ada", Email: "ada@example.com", Name: "Ada"}, nil
+		})
+		user, cookie, sessions, authn := login(t, resolver)
+		assertNotAdmin(t, user, cookie, sessions, authn)
+	})
+
+	t.Run("without a resolver roles are omitted", func(t *testing.T) {
+		user, cookie, sessions, authn := login(t, nil)
+		assertNotAdmin(t, user, cookie, sessions, authn)
+	})
+}
+
+func TestWebAuthnFinishAuthenticationFailsWhenResolverReturnsNoUser(t *testing.T) {
+	sessions := session.MustNew("webauthn-empty-resolver-secret", session.Options{})
+	authn := New(sessions, Options{LoginPath: "/login"})
+	store := NewMemoryWebAuthnStore()
+	webauthn := authn.WebAuthn(WebAuthnOptions{
+		RPID: "localhost", Origin: "http://localhost:8080", Store: store,
+		Resolver: WebAuthnResolverFunc(func(_ context.Context, _ string) (User, error) {
+			return User{}, nil
+		}),
+	})
 	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if privateKey.Curve.Params().BitSize != 256 {
-		t.Fatalf("expected P-256 curve, got %d", privateKey.Curve.Params().BitSize)
+	publicKeyDER, err := x509.MarshalPKIXPublicKey(&privateKey.PublicKey)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if privateKey.X.Cmp(big.NewInt(0)) == 0 || privateKey.Y.Cmp(big.NewInt(0)) == 0 {
-		t.Fatal("expected public key coordinates")
+	rawID := mustRandomBytes(t, 32)
+	if err := store.SaveCredential(WebAuthnCredential{
+		ID:        encodeWebAuthnBytes(rawID),
+		User:      User{ID: "user_ada", Email: "ada@example.com", Name: "Ada", Roles: []string{"admin"}},
+		PublicKey: publicKeyDER, Algorithm: -7,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var options WebAuthnRequestOptions
+	begin := sessions.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var err error
+		options, err = webauthn.BeginAuthentication(r, "", "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	beginRes := httptest.NewRecorder()
+	begin.ServeHTTP(beginRes, httptest.NewRequest(http.MethodPost, "/begin", nil))
+	loginCookie := firstCookie(beginRes)
+	if loginCookie == nil {
+		t.Fatal("expected login cookie")
+	}
+
+	clientDataJSON := mustJSONBytes(t, webAuthnClientData{Type: "webauthn.get", Challenge: options.Challenge, Origin: "http://localhost:8080"})
+	authData := webAuthnAuthData("localhost", 0x05, 1)
+	payload := WebAuthnAuthenticationResponse{ID: encodeWebAuthnBytes(rawID), RawID: encodeWebAuthnBytes(rawID), Type: "public-key"}
+	payload.Response.ClientDataJSON = encodeWebAuthnBytes(clientDataJSON)
+	payload.Response.AuthenticatorData = encodeWebAuthnBytes(authData)
+	payload.Response.Signature = encodeWebAuthnBytes(signWebAuthnAssertion(t, privateKey, authData, clientDataJSON))
+
+	req := httptest.NewRequest(http.MethodPost, "/finish", bytes.NewBuffer(mustJSONBytes(t, payload)))
+	req.AddCookie(loginCookie)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	res := httptest.NewRecorder()
+	sessions.Middleware(authn.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		webauthn.LoginHandler().ServeHTTP(w, r)
+		var user User
+		if session.Current(r).Decode(authn.sessionKey, &user) {
+			t.Fatalf("session stored user %q after resolver returned no user", user.ID)
+		}
+	}))).ServeHTTP(res, req)
+	if res.Code != http.StatusUnauthorized {
+		t.Fatalf("login status = %d, want 401: %s", res.Code, res.Body.String())
+	}
+}
+
+func TestWebAuthnLoginOptionsReturnsCSRFTokenForFinish(t *testing.T) {
+	sessions := session.MustNew("webauthn-csrf-token-secret", session.Options{})
+	authn := New(sessions, Options{})
+	webauthn := authn.WebAuthn(WebAuthnOptions{RPID: "localhost", Origin: "http://localhost:8080"})
+
+	optionsReq := httptest.NewRequest(http.MethodPost, "/login/options", bytes.NewBufferString(`{}`))
+	optionsReq.Header.Set("Content-Type", "application/json")
+	optionsReq.Header.Set("Accept", "application/json")
+	optionsRes := httptest.NewRecorder()
+	sessions.Middleware(authn.Middleware(webauthn.LoginOptionsHandler())).ServeHTTP(optionsRes, optionsReq)
+	if optionsRes.Code != http.StatusOK {
+		t.Fatalf("login options status = %d: %s", optionsRes.Code, optionsRes.Body.String())
+	}
+	var payload struct {
+		CSRFToken string `json:"csrfToken"`
+	}
+	if err := json.Unmarshal(optionsRes.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.CSRFToken == "" {
+		t.Fatal("login options response omitted csrfToken for the anonymous finish request")
+	}
+	cookie := firstCookie(optionsRes)
+	if cookie == nil {
+		t.Fatal("expected login state cookie")
+	}
+
+	finishReq := httptest.NewRequest(http.MethodPost, "/login", bytes.NewBufferString(`{}`))
+	finishReq.AddCookie(cookie)
+	finishReq.Header.Set("Content-Type", "application/json")
+	finishReq.Header.Set("Accept", "application/json")
+	finishReq.Header.Set("X-CSRF-Token", payload.CSRFToken)
+	finishRes := httptest.NewRecorder()
+	sessions.Middleware(authn.Middleware(sessions.Protect(webauthn.LoginHandler()))).ServeHTTP(finishRes, finishReq)
+	if finishRes.Code == http.StatusForbidden {
+		t.Fatalf("finish request rejected by CSRF protection despite returned token: %d", finishRes.Code)
+	}
+}
+
+func TestWebAuthnHandlersRejectOversizedBodies(t *testing.T) {
+	sessions := session.MustNew("webauthn-body-limit-secret", session.Options{})
+	authn := New(sessions, Options{})
+	webauthn := authn.WebAuthn(WebAuthnOptions{RPID: "localhost", Origin: "http://localhost:8080"})
+
+	oversizedOptions := `{"login":"` + strings.Repeat("a", 20000) + `"}`
+	req := httptest.NewRequest(http.MethodPost, "/login/options", strings.NewReader(oversizedOptions))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.TransferEncoding = []string{"chunked"}
+	res := httptest.NewRecorder()
+	sessions.Middleware(authn.Middleware(webauthn.LoginOptionsHandler())).ServeHTTP(res, req)
+	if res.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized login options status = %d, want 413", res.Code)
+	}
+
+	oversizedFinish := `{"id":"` + strings.Repeat("a", 70000) + `"}`
+	for name, handler := range map[string]http.Handler{"register": webauthn.RegisterHandler(), "login": webauthn.LoginHandler()} {
+		req := httptest.NewRequest(http.MethodPost, "/finish", strings.NewReader(oversizedFinish))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		req.TransferEncoding = []string{"chunked"}
+		res := httptest.NewRecorder()
+		sessions.Middleware(authn.Middleware(handler)).ServeHTTP(res, req)
+		if res.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("oversized %s finish status = %d, want 413", name, res.Code)
+		}
 	}
 }

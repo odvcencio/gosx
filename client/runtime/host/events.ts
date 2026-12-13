@@ -39,8 +39,8 @@
   const MAX_EXTERNAL_DROP_TEXT_BYTES = 64 * 1024;
 
   // Extract a small payload from a DOM event for forwarding to WASM.
-  function extractEventData(e, handlerElement) {
-    const data = { type: e.type };
+  function extractEventData(e: any, handlerElement: any) {
+    const data: Record<string, any> = { type: e.type };
     const target = e.target;
 
     switch (e.type) {
@@ -142,14 +142,14 @@
     return data;
   }
 
-  function copyNumberField(data, event, sourceName, targetName, preserveZero) {
+  function copyNumberField(data: any, event: any, sourceName: any, targetName: any, preserveZero?: any) {
     const value = event && event[sourceName];
     if (typeof value === "number" && Number.isFinite(value) && (preserveZero || value !== 0)) {
       data[targetName] = value;
     }
   }
 
-  function externalDropTextWithinLimit(text) {
+  function externalDropTextWithinLimit(text: any) {
     let bytes = 0;
     for (let index = 0; index < text.length; index++) {
       const code = text.charCodeAt(index);
@@ -165,27 +165,27 @@
     return true;
   }
 
-  function eventTargetEditable(target) {
+  function eventTargetEditable(target: any) {
     if (!target) return false;
     if (target.isContentEditable || target.contentEditable === "true") return true;
     const tag = String(target.tagName || "").toLowerCase();
     return tag === "input" || tag === "textarea" || tag === "select";
   }
 
-  function handlerDataset(element) {
+  function handlerDataset(element: any) {
     if (!element || !element.dataset) return null;
     // Framework-owned data-gosx-* markers describe wiring, not application
     // data. Excluding them keeps application datasets compact and intentional.
-    const keys = Object.keys(element.dataset).filter(function(key) {
+    const keys = Object.keys(element.dataset).filter(function(key: any) {
       return !key.startsWith("gosx");
     });
     if (keys.length === 0) return null;
-    const data = {};
+    const data: Record<string, any> = {};
     for (const key of keys) data[key] = String(element.dataset[key]);
     return data;
   }
 
-  function findHandlerForEvent(target, root, eventType) {
+  function findHandlerForEvent(target: any, root: any, eventType: any) {
     if (!elementOwnedByIslandRoot(target, root)) return null;
     const specificAttr = handlerAttrName(eventType);
     let el = target;
@@ -198,7 +198,7 @@
     return null;
   }
 
-  function elementOwnedByIslandRoot(element, root) {
+  function elementOwnedByIslandRoot(element: any, root: any) {
     let current = element;
     while (current) {
       if (current === root) return true;
@@ -208,11 +208,11 @@
     return false;
   }
 
-  function handlerAttrName(eventType) {
+  function handlerAttrName(eventType: any) {
     return "data-gosx-on-" + eventType;
   }
 
-  function elementHandlerName(el, eventType, specificAttr) {
+  function elementHandlerName(el: any, eventType: any, specificAttr: any) {
     if (hasAttributeName(el, specificAttr)) return el.getAttribute(specificAttr);
     if (eventType === "click" && hasAttributeName(el, "data-gosx-handler")) {
       return el.getAttribute("data-gosx-handler");
@@ -220,11 +220,11 @@
     return null;
   }
 
-  function hasAttributeName(el, attr) {
+  function hasAttributeName(el: any, attr: any) {
     return Boolean(el && el.hasAttribute && el.hasAttribute(attr));
   }
 
-  function addDelegatedListener(islandRoot, islandID, eventType, passive) {
+  function addDelegatedListener(islandRoot: any, islandID: any, eventType: any, passive: any) {
     const listener = createDelegatedListener(islandRoot, islandID, eventType);
     const capture = delegatedEventCapture(eventType);
     // passive: false lets a wheel handler call browser.PreventDefault(); it
@@ -234,8 +234,8 @@
     return { target: islandRoot, type: eventType, listener, capture };
   }
 
-  function setupEventDelegation(islandRoot, islandID, eventSlots) {
-    const entries = [];
+  function setupEventDelegation(islandRoot: any, islandID: any, eventSlots: any) {
+    const entries: any[] = [];
     const declared = delegatedEventSet(eventSlots);
 
     // Canvas gestures can suppress a browser's compatibility click. A completed
@@ -265,14 +265,14 @@
     return entries;
   }
 
-  function setupButtonTapDelegation(root) {
-    let tap = null;
-    const entries = [];
-    function listen(type, listener) {
+  function setupButtonTapDelegation(root: any) {
+    let tap: any = null;
+    const entries: any[] = [];
+    function listen(type: any, listener: any) {
       root.addEventListener(type, listener, {capture:true,passive:false});
       entries.push({target:root,type,listener,capture:true});
     }
-    listen("pointerdown", event => {
+    listen("pointerdown", (event: any) => {
       tap = null;
       root.__gosxButtonTap = null;
       if (event.pointerType !== "touch" || event.defaultPrevented || event.button > 0) return;
@@ -281,7 +281,7 @@
       tap = {button,id:event.pointerId,x:event.clientX,y:event.clientY};
     });
     listen("pointercancel", () => {tap=null;});
-    listen("pointerup", event => {
+    listen("pointerup", (event: any) => {
       const current=tap;tap=null;
       if (!current || current.id!==event.pointerId || event.defaultPrevented || Math.hypot(event.clientX-current.x,event.clientY-current.y)>12 || current.button.disabled || current.button.hasAttribute("disabled")) return;
       const rect=current.button.getBoundingClientRect();
@@ -294,9 +294,9 @@
 
   // A missing events property means a pre-selective-listener manifest. An
   // explicit array, including an empty one, is authoritative and de-duplicated.
-  function delegatedEventSet(eventSlots) {
+  function delegatedEventSet(eventSlots: any) {
     if (!Array.isArray(eventSlots)) return null;
-    const declared = new Set();
+    const declared: Set<any> = new Set();
     for (const slot of eventSlots) {
       const eventType = normalizeDelegatedEventName(slot && slot.eventType);
       if (eventType) declared.add(eventType);
@@ -304,7 +304,7 @@
     return declared;
   }
 
-  function normalizeDelegatedEventName(value) {
+  function normalizeDelegatedEventName(value: any) {
     const eventType = String(value || "").trim().replace(/[_\s]+/g, "-").toLowerCase();
     const compact = eventType.replace(/-/g, "");
     if (compact === "documentkeydown") return "document-keydown";
@@ -313,7 +313,7 @@
     return eventType;
   }
 
-  function findGlobalHandler(root, marker) {
+  function findGlobalHandler(root: any, marker: any) {
     const attr = "data-gosx-on-" + marker;
     let element = hasAttributeName(root, attr) ? root : null;
     if (!element && root && typeof root.querySelectorAll === "function") {
@@ -334,12 +334,12 @@
     return name ? { name, element } : null;
   }
 
-  function delegatedEventCapture(eventType) {
+  function delegatedEventCapture(eventType: any) {
     return eventType === "focus" || eventType === "blur";
   }
 
-  function createDelegatedListener(islandRoot, islandID, eventType) {
-    return function(e) {
+  function createDelegatedListener(islandRoot: any, islandID: any, eventType: any) {
+    return function(e: any) {
       if (e.__gosx_handled) return;
       const tap=islandRoot.__gosxButtonTap;
       // A Go update may replace the tapped button before the browser emits its
@@ -355,8 +355,8 @@
     };
   }
 
-  function createGlobalDelegatedListener(islandRoot, islandID, config) {
-    return function(e) {
+  function createGlobalDelegatedListener(islandRoot: any, islandID: any, config: any) {
+    return function(e: any) {
       // Global conventions fan out to every registered island. A regular
       // __gosx_handled marker only prevents duplicate root delegation; an
       // explicit browser.StopPropagation sets this separate fanout stop bit.
@@ -368,7 +368,7 @@
     };
   }
 
-  function runWithCurrentEvent(event, handlerElement, fn) {
+  function runWithCurrentEvent(event: any, handlerElement: any, fn: any) {
     const previousEvent = gosxHostCompatibility.read("__gosx_current_event");
     const previousHandler = gosxHostCompatibility.read("__gosx_current_handler");
     gosxHostCompatibility.install("__gosx_current_event", event);
@@ -383,7 +383,7 @@
     }
   }
 
-  function lookupIslandRecord(islandID) {
+  function lookupIslandRecord(islandID: any) {
     const islands = window.__gosx && window.__gosx.islands;
     if (islands && typeof islands.get === "function") {
       return islands.get(islandID) || null;
@@ -391,12 +391,12 @@
     return null;
   }
 
-  function dispatchIslandAction(islandID, handlerName, eventData, event, handlerElement) {
+  function dispatchIslandAction(islandID: any, handlerName: any, eventData: any, event: any, handlerElement: any) {
     const record = lookupIslandRecord(islandID);
-    if (record && typeof record.dispatch === "function") {
+    if (record && typeof (record as any).dispatch === "function") {
       return runWithCurrentEvent(event, handlerElement, function() {
         try {
-          const result = record.dispatch(handlerName, eventData, event, handlerElement);
+          const result = (record as any).dispatch(handlerName, eventData, event, handlerElement);
           if (typeof result === "string" && result !== "") {
             console.error(`[gosx] action error (${islandID}/${handlerName}):`, result);
           }
@@ -405,13 +405,13 @@
         }
       });
     }
-    if (record && typeof record.resume === "function") {
-      return Promise.resolve(record.resume()).then(function(resumed) {
+    if (record && typeof (record as any).resume === "function") {
+      return Promise.resolve((record as any).resume()).then(function(resumed: any) {
         const nextRecord = resumed || lookupIslandRecord(islandID);
-        if (!nextRecord || typeof nextRecord.dispatch !== "function") return;
+        if (!nextRecord || typeof (nextRecord as any).dispatch !== "function") return;
         return runWithCurrentEvent(event, handlerElement, function() {
           try {
-            const result = nextRecord.dispatch(handlerName, eventData, event, handlerElement);
+            const result = (nextRecord as any).dispatch(handlerName, eventData, event, handlerElement);
             if (typeof result === "string" && result !== "") {
               console.error(`[gosx] action error (${islandID}/${handlerName}):`, result);
             }
@@ -419,7 +419,7 @@
             console.error(`[gosx] action error (${islandID}/${handlerName}):`, err);
           }
         });
-      }).catch(function(err) {
+      }).catch(function(err: any) {
         console.error(`[gosx] resume error (${islandID}/${handlerName}):`, err);
       });
     }

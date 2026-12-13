@@ -118,10 +118,15 @@ func compressFloat64Array(data []float64, bitWidth int) []CompressedArray {
 	}
 
 	var chunks []CompressedArray
-	for offset := 0; offset < len(data); offset += sceneChunkSize {
+	for offset := 0; offset < len(data); {
 		end := offset + sceneChunkSize
 		if end > len(data) {
 			end = len(data)
+		}
+		if len(data)-end == 1 {
+			// A one-value remainder cannot form a chunk; shrink this chunk
+			// by one so the final chunk holds two values.
+			end--
 		}
 		chunk := data[offset:end]
 		count := len(chunk)
@@ -178,6 +183,7 @@ func compressFloat64Array(data []float64, bitWidth int) []CompressedArray {
 			Count:    count,
 			MaxVal:   float32(maxVal),
 		})
+		offset = end
 	}
 	return chunks
 }
@@ -188,6 +194,13 @@ func DecompressFloat64Array(chunks []CompressedArray) []float64 {
 	for _, chunk := range chunks {
 		if chunk.Count < 2 {
 			continue
+		}
+		if chunk.BitWidth < 1 || chunk.BitWidth > 30 {
+			return nil
+		}
+		// Overflow-safe packed-length check before allocating or indexing.
+		if needed := (uint64(chunk.Count)*uint64(chunk.BitWidth) + 7) / 8; needed > uint64(len(chunk.Packed)) {
+			return nil
 		}
 		minVal := float64(chunk.Norm)
 		maxVal := float64(chunk.MaxVal)

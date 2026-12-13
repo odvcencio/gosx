@@ -63,13 +63,51 @@ func (c *lowerCtx) lowerSelectorOrIndexAssign(s *ast.AssignStmt) program.ExprID 
 	//   OpFieldSet target.X = (OpFieldGet target.X) op rhs
 	// where the read uses the existing OpIndex lowering path and the
 	// write uses OpFieldSet / OpIndexSet.
-	var rhsID program.ExprID
+	// Compound forms evaluate the receiver (and key, for indexed
+	// destinations) exactly once: bind them to temporaries reused
+	// for both the read and the write, in Go's order (destination
+	// operands first, then the RHS).
 	if isCompoundAssign(s.Tok) {
 		op := compoundOpcode(s.Tok)
-		readID := c.lowerExpr(s.Lhs[0]) // re-uses OpIndex-style read.
-		valueID := c.lowerExpr(s.Rhs[0])
-		rhsID = c.addExpr(program.Expr{Op: op, Operands: []program.ExprID{readID, valueID}})
-	} else if s.Tok == token.ASSIGN {
+		switch lhs := s.Lhs[0].(type) {
+		case *ast.IndexExpr:
+			base := c.freshLocal("lhsIdx", s.Pos())
+			collName, keyName := base+"_coll", base+"_key"
+			collID := c.lowerExpr(lhs.X)
+			keyID := c.lowerExpr(lhs.Index)
+			ops := []program.ExprID{
+				c.addExpr(program.Expr{Op: program.OpLocalDecl, Value: collName}),
+				c.addExpr(program.Expr{Op: program.OpAssign, Value: collName, Operands: []program.ExprID{collID}}),
+				c.addExpr(program.Expr{Op: program.OpLocalDecl, Value: keyName}),
+				c.addExpr(program.Expr{Op: program.OpAssign, Value: keyName, Operands: []program.ExprID{keyID}}),
+			}
+			collReadID := c.addExpr(program.Expr{Op: program.OpLocalGet, Value: collName})
+			keyReadID := c.addExpr(program.Expr{Op: program.OpLocalGet, Value: keyName})
+			readID := c.addExpr(program.Expr{Op: program.OpIndex, Operands: []program.ExprID{collReadID, keyReadID}})
+			valueID := c.lowerExpr(s.Rhs[0])
+			rhsID := c.addExpr(program.Expr{Op: op, Operands: []program.ExprID{readID, valueID}})
+			ops = append(ops, c.addExpr(program.Expr{Op: program.OpIndexSet, Operands: []program.ExprID{collReadID, keyReadID, rhsID}}))
+			return c.addExpr(program.Expr{Op: program.OpSeq, Operands: ops})
+		case *ast.SelectorExpr:
+			targetName := c.freshLocal("lhsSel", s.Pos())
+			targetID := c.lowerExpr(lhs.X)
+			ops := []program.ExprID{
+				c.addExpr(program.Expr{Op: program.OpLocalDecl, Value: targetName}),
+				c.addExpr(program.Expr{Op: program.OpAssign, Value: targetName, Operands: []program.ExprID{targetID}}),
+			}
+			targetReadID := c.addExpr(program.Expr{Op: program.OpLocalGet, Value: targetName})
+			fieldKeyID := c.addExpr(program.Expr{Op: program.OpLitString, Value: lhs.Sel.Name, Type: program.TypeString})
+			readID := c.addExpr(program.Expr{Op: program.OpIndex, Operands: []program.ExprID{targetReadID, fieldKeyID}})
+			valueID := c.lowerExpr(s.Rhs[0])
+			rhsID := c.addExpr(program.Expr{Op: op, Operands: []program.ExprID{readID, valueID}})
+			ops = append(ops, c.addExpr(program.Expr{Op: program.OpFieldSet, Value: lhs.Sel.Name, Operands: []program.ExprID{targetReadID, rhsID}}))
+			return c.addExpr(program.Expr{Op: program.OpSeq, Operands: ops})
+		}
+		c.addIssue(s.Lhs[0], fmt.Sprintf("unsupported LHS expression %T", s.Lhs[0]), escapeHatchSuggestion)
+		return c.addExpr(program.Expr{Op: program.OpSeq})
+	}
+	var rhsID program.ExprID
+	if s.Tok == token.ASSIGN {
 		rhsID = c.lowerExpr(s.Rhs[0])
 	} else {
 		c.addIssue(s, fmt.Sprintf("LHS selector/index assignment with operator %s is not supported", s.Tok), escapeHatchSuggestion)

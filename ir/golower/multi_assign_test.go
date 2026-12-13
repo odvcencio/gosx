@@ -329,3 +329,26 @@ func F() int {
 		t.Errorf("F() = %d, want 1", int(got.Number()))
 	}
 }
+
+// TestLowerParallelAssignIndexedSwap verifies that parallel assignment
+// to indexed destinations writes both destinations (after evaluating
+// every RHS), rather than silently dropping the writes.
+func TestLowerParallelAssignIndexedSwap(t *testing.T) {
+	src := []byte(`package handlers
+
+func F() int {
+	a := []int{1, 2}
+	a[0], a[1] = a[1], a[0]
+	return a[0]*10 + a[1]
+}`)
+	prog, err := LowerFile(src)
+	if err != nil {
+		t.Fatalf("LowerFile: %v", err)
+	}
+	handler := findHandler(t, prog.Handlers, "F")
+	machine := vm.NewVM(prog, nil)
+	got := machine.EvalWithFrame(handler.Body[0])
+	if int(got.Number()) != 21 {
+		t.Errorf("F() = %d, want 21 (indexed swap must exchange both elements)", int(got.Number()))
+	}
+}

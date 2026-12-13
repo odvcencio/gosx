@@ -199,6 +199,102 @@ func (c *recordConn) Poll(fn func([]byte)) wire.ConnState {
 func (c *recordConn) Close(int, string)          {}
 func (c *recordConn) CloseStatus() (int, string) { return 0, "" }
 
+func TestAOIDoesNotSuppressEqualTickSnapshot(t *testing.T) {
+	now := time.Duration(0)
+	m := mode.Mode{Name: "count", Seats: 2, TickRate: 60, InputSize: 1,
+		NewSim: func(uint64) sim.Simulation { return &countSim{} }}
+	conn := &scriptConn{}
+	var snaps []uint64
+	var snapStates [][]byte
+	c, err := New(Config{URL: "ws://x/ws", Mode: m, Now: func() time.Duration { return now }, CatchUpBudget: -1,
+		Dial: func(string) (Conn, error) { return conn, nil },
+		OnSnapshot: func(tick uint64, s sim.Simulation) {
+			snaps = append(snaps, tick)
+			snapStates = append(snapStates, append([]byte(nil), s.Snapshot()...))
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := wire.Welcome{Version: wire.Version, Seat: 0, Seats: 2, TickRate: 60, InputDelay: 2, SnapshotEvery: 1, Mode: "count", Code: "ABCDE"}
+	room := wire.Room{Phase: wire.PhaseRunning, Seats: []wire.SeatInfo{{Kind: wire.SeatHuman, Connected: true}, {Kind: wire.SeatBot}}}
+	conn.queue = append(conn.queue, w.Append(nil), room.Append(nil), snapshotFrame(true, 1, 10, nil, [2]uint64{10, 20}))
+	for range 5 {
+		now += 16 * time.Millisecond
+		c.Frame(16 * time.Millisecond)
+	}
+	if len(snaps) == 0 || snaps[len(snaps)-1] != 10 {
+		t.Fatalf("after tick-10 keyframe, OnSnapshot ticks = %v, want last 10", snaps)
+	}
+	conn.queue = append(conn.queue,
+		wire.AppendAOISnapshot(nil, 12, nil),
+		snapshotFrame(true, 1, 12, nil, [2]uint64{12, 24}),
+	)
+	for range 5 {
+		now += 16 * time.Millisecond
+		c.Frame(16 * time.Millisecond)
+	}
+	last := snaps[len(snaps)-1]
+	if last != 12 {
+		t.Fatalf("tick-12 keyframe suppressed by AOI at 12: OnSnapshot ticks = %v", snaps)
+	}
+	state := snapStates[len(snapStates)-1]
+	if got := binary.LittleEndian.Uint64(state[8:]); got != 12 {
+		t.Fatalf("tick-12 snapshot sum[0] = %d, want 12 (state %v)", got, state)
+	}
+	if got := binary.LittleEndian.Uint64(state[16:]); got != 24 {
+		t.Fatalf("tick-12 snapshot sum[1] = %d, want 24", got)
+	}
+}
+
+func TestWelcomeTickRateMismatchFallsBack(t *testing.T) {
+	now := time.Duration(0)
+	m := mode.Mode{Name: "count", Seats: 2, TickRate: 60, InputSize: 1, NewSim: func(uint64) sim.Simulation { return &countSim{} }}
+	conn := &closingConn{}
+	c, _ := New(Config{URL: "ws://x/ws", Mode: m, Now: func() time.Duration { return now }, CatchUpBudget: -1,
+		Dial: func(string) (Conn, error) { return conn, nil }})
+	w := wire.Welcome{Version: wire.Version, Seat: 0, Seats: 2, TickRate: 30, SnapshotEvery: 1, Mode: "count", Code: "ABCDE"}
+	room := wire.Room{Phase: wire.PhaseLobby, Seats: make([]wire.SeatInfo, 2)}
+	conn.queue = [][]byte{w.Append(nil), room.Append(nil)}
+	now += 16 * time.Millisecond
+	c.Frame(16 * time.Millisecond)
+	if c.Status() == StatusOnline {
+		t.Fatal("client went online with a mismatched server tick rate")
+	}
+	if c.Status() != StatusOffline {
+		t.Fatalf("status %v, want offline fallback", c.Status())
+	}
+}
+
+func TestFrameQueueBounds(t *testing.T) {
+	q := &frameQueue{maxFrames: 2, maxBytes: 10}
+	if !q.push([]byte("12345")) || !q.push([]byte("678")) {
+		t.Fatal("pushes within budget rejected")
+	}
+	if q.push([]byte("9")) {
+		t.Fatal("push beyond frame budget accepted")
+	}
+	if !q.overflow {
+		t.Fatal("overflow not latched")
+	}
+	if q.bytes > 10 || len(q.frames) > 2 {
+		t.Fatalf("queued storage unbounded: %d bytes in %d frames", q.bytes, len(q.frames))
+	}
+	frames := q.take(nil)
+	q.recycle(frames)
+	burst := make([][]byte, 0, 200)
+	for i := 0; i < 200; i++ {
+		burst = append(burst, make([]byte, 100))
+	}
+	q.recycle(burst)
+	if len(q.free) > maxFreeFrames || q.freeBytes > maxFreeBytes {
+		t.Fatalf("recycled storage unbounded: %d buffers, %d bytes", len(q.free), q.freeBytes)
+	}
+	big := &frameQueue{maxBytes: 4}
+	if big.push([]byte("12345")) || !big.overflow {
+		t.Fatal("single oversized frame not rejected as overflow")
+	}
+}
+
 // TestWelcomeMismatchFallsBack: a server that runs another mode is refused
 // cleanly, even when more frames follow the Welcome in the same poll.
 func TestWelcomeMismatchFallsBack(t *testing.T) {

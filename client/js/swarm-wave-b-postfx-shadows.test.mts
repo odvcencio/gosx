@@ -118,6 +118,8 @@ function loadWaveBContext(extraGlobals = {}) {
     Uint8Array,
     ArrayBuffer,
     Map,
+    WeakMap,
+    WeakRef,
     Set,
     Object,
     Array,
@@ -236,7 +238,8 @@ test("3. N-Light Shadow Atlas & Alpha-Cutout Depth-Discard Shadow Pass", () => {
   vm.runInContext(transpile("client/runtime/scene3d/webgpu-shadows.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/webgpu-shadow-atlas.ts"), ctx);
 
-  // Plan 1 directional (4 cascades) + 4 spot lights + 1 cube6 point light + 1 paraboloid point light = 16 tiles.
+  // Plan 1 directional (4 cascades) + 4 spot lights + 1 cube6 point light + 1 paraboloid point light = 20 tiles.
+  // A requested paraboloid has no caster shader yet, so it falls back to the six-face cube path.
   const lights = [
     { kind: "directional", castShadow: true, shadowCascades: 4, shadowSize: 1024, directionX: 0, directionY: -1, directionZ: 0 },
     { kind: "spot", castShadow: true, shadowSize: 512, x: 2, y: 5, z: 0, range: 20, intensity: 4 },
@@ -253,7 +256,7 @@ test("3. N-Light Shadow Atlas & Alpha-Cutout Depth-Discard Shadow Pass", () => {
   const bounds = { minX: -20, minY: -5, minZ: -20, maxX: 20, maxY: 15, maxZ: 20 };
   const plan = ctx.wgpuPlanShadowAtlas(lights, { fov: 60, near: 0.1, far: 100, x: 0, y: 0, z: 0 }, view, bounds, 16 / 9, 2048, 0);
   assert.equal(plan.lights.length, 7);
-  assert.equal(plan.tiles.length, 16);
+  assert.equal(plan.tiles.length, 20);
 
   // Verify zero tile overlaps.
   for (let i = 0; i < plan.tiles.length; i++) {
@@ -271,16 +274,16 @@ test("3. N-Light Shadow Atlas & Alpha-Cutout Depth-Discard Shadow Pass", () => {
   assert.equal(packed.byteLength, 6672);
   const u32 = new Uint32Array(packed);
   assert.equal(u32[0], 7);
-  assert.equal(u32[1], 16);
+  assert.equal(u32[1], 20);
 
   const atlasRenderer = ctx.wgpuCreateShadowAtlasRenderer(device, 2048);
   const encoder = device.createCommandEncoder({ label: "atlas" });
   const renderedCount = atlasRenderer.renderTiles(encoder, plan, () => {}, { staticHash: "s1", dynamicHash: "d0", hasDynamicCasters: false });
-  assert.equal(renderedCount, 16);
+  assert.equal(renderedCount, 20);
   assert.equal(calls.renderPasses[0].label, "gosx-shadow-atlas-clear");
   // Static cache hit on identical signature -> 0 tiles rendered.
   assert.equal(atlasRenderer.renderTiles(encoder, plan, () => {}, { staticHash: "s1", dynamicHash: "d0", hasDynamicCasters: false }), 0);
-  assert.equal(atlasRenderer.stats().cachedTiles, 16);
+  assert.equal(atlasRenderer.stats().cachedTiles, 20);
   // Dirty/dynamic tile -> viewport+scissor tile clear & draw only dirty tile.
   plan.tiles[3].dynamic = true;
   const drew = [];
@@ -302,11 +305,68 @@ test("3. N-Light Shadow Atlas & Alpha-Cutout Depth-Discard Shadow Pass", () => {
   assert.match(passesSrc, /setScissorRect/);
 });
 
+test("3b. Shadow alpha-cutout cache: per-device buffers, dirty-only writes, placeholder refresh, cleanup", () => {
+  type ShadowBufferMock = { size: number; destroy(): void };
+  type ShadowWriteMock = { buf: ShadowBufferMock; off: number; data: number[] };
+  type ShadowBindGroupMock = { desc: unknown };
+  type ShadowDeviceMock = {
+    writes: ShadowWriteMock[];
+    buffers: ShadowBufferMock[];
+    destroyed: ShadowBufferMock[];
+    bgs: ShadowBindGroupMock[];
+    createBuffer(desc: { size: number }): ShadowBufferMock;
+    createBindGroup(desc: unknown): ShadowBindGroupMock;
+    queue: { writeBuffer(buf: ShadowBufferMock, off: number, data: ArrayLike<number>): void };
+  };
+  type ShadowMaterialMock = { texture: string; opacity: number; doubleSided: boolean; _gosxShadowAlphaBuf?: unknown };
+  type DestroyableMock = { destroy?: () => void };
+  const record = { loaded: false, view: { id: "loaded-view" } };
+  const samp = { id: "samp" };
+  const { ctx } = loadWaveBContext({
+    wgpuLoadTexture() { return record; },
+    wgpuMaterialSampler() { return samp; },
+    destroyRendererGPUResource(r: DestroyableMock | null | undefined) { r?.destroy?.(); },
+  });
+  vm.runInContext(transpile("client/runtime/scene3d/webgpu-passes.ts"), ctx);
+  type ShadowRuntimeCtx = typeof ctx & {
+    wgpuShadowAlphaCutoutBindGroup(drawState: unknown, device: ShadowDeviceMock, mat: ShadowMaterialMock, opacity: number): unknown;
+    wgpuDisposeShadowAlphaCutoutCache(gpuRes: unknown): void;
+  };
+  const shadowCtx = ctx as ShadowRuntimeCtx;
+  const fakeDevice = (): ShadowDeviceMock => {
+    const writes: ShadowWriteMock[] = [], buffers: ShadowBufferMock[] = [], destroyed: ShadowBufferMock[] = [], bgs: ShadowBindGroupMock[] = [];
+    return { writes, buffers, destroyed, bgs, createBuffer(d: { size: number }): ShadowBufferMock { const b: ShadowBufferMock = { size: d.size, destroy() { destroyed.push(this); } }; buffers.push(b); return b; }, createBindGroup(d: unknown): ShadowBindGroupMock { const b: ShadowBindGroupMock = { desc: d }; bgs.push(b); return b; }, queue: { writeBuffer(buf: ShadowBufferMock, off: number, data: ArrayLike<number>) { writes.push({ buf, off, data: Array.from(data) }); } } };
+  };
+  const d1 = fakeDevice(), d2 = fakeDevice();
+  const gpuRes = { textureCache: new Map(), placeholderView: { id: "placeholder" }, linearSampler: {}, owner: {}, defaultMaterialOwner: {} };
+  const drawState = { gpuRes, pipeState: { shadowAlphaCutoutLayout: { id: "layout" } } };
+  const mat: ShadowMaterialMock = { texture: "tex", opacity: 0.5, doubleSided: false };
+  const bg1 = shadowCtx.wgpuShadowAlphaCutoutBindGroup(drawState, d1, mat, 0.4);
+  shadowCtx.wgpuShadowAlphaCutoutBindGroup(drawState, d1, mat, 0.4); // cascade 2
+  shadowCtx.wgpuShadowAlphaCutoutBindGroup(drawState, d1, mat, 0.4); // cascade 3
+  assert.equal(d1.writes.length, 1, "single write across cascades");
+  const bg2 = shadowCtx.wgpuShadowAlphaCutoutBindGroup(drawState, d2, mat, 0.4);
+  assert.notEqual(d2.buffers[0], d1.buffers[0], "no cross-device buffer");
+  assert.equal(d2.writes[0].buf, d2.buffers[0]);
+  assert.notEqual(bg1, bg2);
+  mat.opacity = 0.500000001; // below Float32-visible change, raw dirty check must still write
+  shadowCtx.wgpuShadowAlphaCutoutBindGroup(drawState, d1, mat, 0.4);
+  assert.equal(d1.writes.length, 2);
+  record.loaded = true;
+  const bgLoaded = shadowCtx.wgpuShadowAlphaCutoutBindGroup(drawState, d1, mat, 0.4);
+  assert.notEqual(bgLoaded, bg1, "placeholder->loaded refreshes bind group");
+  assert.equal(d1.writes.length, 2, "texture change alone does not rewrite uniform");
+  shadowCtx.wgpuDisposeShadowAlphaCutoutCache(gpuRes);
+  assert.deepEqual(d1.destroyed, d1.buffers); assert.deepEqual(d2.destroyed, d2.buffers);
+  assert.equal("_gosxShadowAlphaBuf" in mat, false);
+});
+
 test("4. AMD RCAS Sharpen & Opt-In WBOIT (McGuire-Bavoil)", () => {
   const { ctx, device, calls } = loadWaveBContext({
     sceneMat4Multiply() { return new Float32Array(16); },
   });
   vm.runInContext(transpile("client/runtime/scene3d/webgpu-postfx.ts"), ctx);
+  vm.runInContext(transpile("client/runtime/scene3d/temporal-camera.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/taa-wgpu.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/wboit-wgpu.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/webgl-postfx.ts"), ctx);

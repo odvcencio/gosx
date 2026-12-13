@@ -104,7 +104,7 @@ const bootstrapScript = `(function () {
       pending.set(id, {
         resolve: function (payload) {
           if (queryGeneration === methodQueryGeneration && methodRevision === capturedRevision && payload && Array.isArray(payload.methods)) {
-            setMethodCapabilities({ methods: payload.methods, revision: methodRevision + 1 });
+            registeredMethods = new Set(payload.methods);
           }
           resolve(sortedMethods());
         },
@@ -174,6 +174,11 @@ const bootstrapScript = `(function () {
     var id = env.id;
     var request = id ? pending.get(id) : null;
     if (!request) {
+      if (env.op === "err" && !id && pending.size === 1) {
+        var only = pending.entries().next().value;
+        pending.delete(only[0]);
+        only[1].reject(makeError(env));
+      }
       return;
     }
 

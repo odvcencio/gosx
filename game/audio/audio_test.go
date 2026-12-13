@@ -431,3 +431,112 @@ func TestFadeOutWithoutAutomationStopsAtOnce(t *testing.T) {
 		t.Fatalf("stop times %v, want an immediate stop at 4", src.stopped)
 	}
 }
+
+func TestPlayerExplicitHandleCollisionRejected(t *testing.T) {
+	host := newFakeHost()
+	graph := NewBusGraph(host, game.AudioManifest{})
+	player := NewPlayer(host, graph, nil)
+	player.RegisterBuffer(game.AudioClip{ID: "hit"}, "buf")
+	first, err := player.Play(game.AudioPlayback{Clip: "hit", Handle: "voice-1"})
+	if err != nil || first != "voice-1" {
+		t.Fatalf("first Play = %q, %v", first, err)
+	}
+	if _, err := player.Play(game.AudioPlayback{Clip: "hit", Handle: "voice-1"}); err == nil {
+		t.Fatal("second Play with the same explicit handle accepted")
+	}
+	if player.Playing() != 1 {
+		t.Fatalf("Playing() = %d, want the original voice only", player.Playing())
+	}
+	// A generated handle must skip the claimed "voice-1" name.
+	second, err := player.Play(game.AudioPlayback{Clip: "hit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second == "voice-1" {
+		t.Fatalf("generated handle collided with the explicit one: %q", second)
+	}
+	if player.Playing() != 2 {
+		t.Fatalf("Playing() = %d, want 2", player.Playing())
+	}
+	player.Stop("voice-1")
+	if player.Playing() != 1 {
+		t.Fatalf("Playing() after stopping the first = %d, want 1", player.Playing())
+	}
+	player.Stop(second)
+	if player.Playing() != 0 {
+		t.Fatalf("Playing() after stopping both = %d, want 0", player.Playing())
+	}
+}
+
+type uriLoader struct {
+	data     map[string][]byte
+	requests []string
+	block    map[string]chan struct{}
+	started  chan string
+}
+
+func (l *uriLoader) Load(uri string) ([]byte, error) {
+	l.requests = append(l.requests, uri)
+	if l.started != nil {
+		l.started <- uri
+	}
+	if ch := l.block[uri]; ch != nil {
+		<-ch
+	}
+	return l.data[uri], nil
+}
+
+func TestPlayerReloadedManifestUsesNewURI(t *testing.T) {
+	host := newFakeHost()
+	graph := NewBusGraph(host, game.AudioManifest{})
+	loader := &uriLoader{data: map[string][]byte{"a.wav": []byte("A"), "b.wav": []byte("B")}}
+	player := NewPlayer(host, graph, loader)
+	clip := func(uri string) game.AudioManifest {
+		return game.AudioManifest{Clips: []game.AudioClip{{ID: "intro", URI: uri, Preload: true}}}
+	}
+	if err := player.LoadManifest(clip("a.wav")); err != nil {
+		t.Fatal(err)
+	}
+	if err := player.LoadManifest(clip("b.wav")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := player.Play(game.AudioPlayback{Clip: "intro"}); err != nil {
+		t.Fatal(err)
+	}
+	if host.lastSource.buffer != "B" {
+		t.Fatalf("played buffer = %v, want the b.wav decode", host.lastSource.buffer)
+	}
+}
+
+func TestPlayerStaleDecodeDoesNotOverwriteNewerRegistration(t *testing.T) {
+	host := newFakeHost()
+	graph := NewBusGraph(host, game.AudioManifest{})
+	release := make(chan struct{})
+	loader := &uriLoader{
+		data:    map[string][]byte{"a.wav": []byte("A"), "b.wav": []byte("B")},
+		block:   map[string]chan struct{}{"a.wav": release},
+		started: make(chan string, 4),
+	}
+	player := NewPlayer(host, graph, loader)
+	clip := func(uri string) game.AudioManifest {
+		return game.AudioManifest{Clips: []game.AudioClip{{ID: "intro", URI: uri, Preload: true}}}
+	}
+	old := make(chan error, 1)
+	go func() { old <- player.LoadManifest(clip("a.wav")) }()
+	if uri := <-loader.started; uri != "a.wav" {
+		t.Fatalf("first load = %q, want a.wav in flight", uri)
+	}
+	if err := player.LoadManifest(clip("b.wav")); err != nil {
+		t.Fatal(err)
+	}
+	close(release) // the stale a.wav decode finishes last
+	if err := <-old; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := player.Play(game.AudioPlayback{Clip: "intro"}); err != nil {
+		t.Fatal(err)
+	}
+	if host.lastSource.buffer != "B" {
+		t.Fatalf("played buffer = %v, want the newer b.wav decode", host.lastSource.buffer)
+	}
+}

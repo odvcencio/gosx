@@ -43,6 +43,10 @@ func (c *lowerCtx) lowerMultiAssign(s *ast.AssignStmt) program.ExprID {
 	// single Rhs that is an *ast.IndexExpr.
 	if len(s.Lhs) >= 2 && len(s.Rhs) == 1 {
 		if idx, ok := s.Rhs[0].(*ast.IndexExpr); ok && len(s.Lhs) == 2 {
+			if unsupportedMultiAssignDestination(s) {
+				c.addIssue(s, "comma-ok assignment to an indexed or field destination is not supported", escapeHatchSuggestion)
+				return c.addExpr(program.Expr{Op: program.OpSeq})
+			}
 			return c.lowerCommaOkMapIndex(s, idx)
 		}
 		// User-function multi-return — `a, b := f()`.
@@ -54,6 +58,10 @@ func (c *lowerCtx) lowerMultiAssign(s *ast.AssignStmt) program.ExprID {
 		if call, ok := s.Rhs[0].(*ast.CallExpr); ok {
 			if id, idOK := call.Fun.(*ast.Ident); idOK {
 				if info, regOK := c.lookupUserFunc(id.Name); regOK && info.results == len(s.Lhs) {
+					if unsupportedMultiAssignDestination(s) {
+						c.addIssue(s, "multi-return assignment to an indexed or field destination is not supported", escapeHatchSuggestion)
+						return c.addExpr(program.Expr{Op: program.OpSeq})
+					}
 					return c.lowerUserFnMultiReturn(s, call, id.Name)
 				}
 			}
@@ -108,10 +116,10 @@ func (c *lowerCtx) lowerCommaOkMapIndex(s *ast.AssignStmt, idx *ast.IndexExpr) p
 
 	// Bind each LHS to the corresponding field of the tmp result.
 	if name, isBlank := lhsTarget(s.Lhs[0]); !isBlank {
-		ops = append(ops, c.bindFromTmp(name, tmpName, "value", s.Tok))
+		ops = append(ops, c.bindFromTmp(name, tmpName, "value", s.Tok, s.Lhs[0].Pos()))
 	}
 	if name, isBlank := lhsTarget(s.Lhs[1]); !isBlank {
-		ops = append(ops, c.bindFromTmp(name, tmpName, "ok", s.Tok))
+		ops = append(ops, c.bindFromTmp(name, tmpName, "ok", s.Tok, s.Lhs[1].Pos()))
 	}
 
 	return c.addExpr(program.Expr{Op: program.OpSeq, Operands: ops})
@@ -148,12 +156,34 @@ func (c *lowerCtx) lowerParallelAssign(s *ast.AssignStmt) program.ExprID {
 	}
 
 	// Phase 2: assign each tmp to its LHS binding (skipping blanks).
+	// Indexed and field destinations write through the selector /
+	// index-set path; their receiver and key expressions evaluate
+	// here, after every RHS has been materialized.
 	for i, lhs := range s.Lhs {
+		switch lhs.(type) {
+		case *ast.IndexExpr, *ast.SelectorExpr:
+			if s.Tok == token.DEFINE {
+				c.addIssue(lhs, "indexed or field destination cannot be declared with :=", escapeHatchSuggestion)
+				continue
+			}
+			valueReadID := c.addExpr(program.Expr{Op: program.OpLocalGet, Value: tmpNames[i]})
+			switch dest := lhs.(type) {
+			case *ast.IndexExpr:
+				ops = append(ops, c.emitIndexSet(dest, valueReadID))
+			case *ast.SelectorExpr:
+				ops = append(ops, c.emitFieldSet(dest, valueReadID))
+			}
+			continue
+		}
 		name, isBlank := lhsTarget(lhs)
+		if _, isIdent := lhs.(*ast.Ident); !isIdent {
+			c.addIssue(lhs, fmt.Sprintf("unsupported multi-assignment destination %T", lhs), escapeHatchSuggestion)
+			continue
+		}
 		if isBlank {
 			continue
 		}
-		ops = append(ops, c.bindFromLocal(name, tmpNames[i], s.Tok))
+		ops = append(ops, c.bindFromLocal(name, tmpNames[i], s.Tok, lhs.Pos()))
 	}
 
 	return c.addExpr(program.Expr{Op: program.OpSeq, Operands: ops})
@@ -163,32 +193,34 @@ func (c *lowerCtx) lowerParallelAssign(s *ast.AssignStmt) program.ExprID {
 // that binds an LHS name to a field of a synthetic tmp ObjectVal.
 // The field read happens via OpIndex against the tmp's local — same
 // machinery as a struct field access.
-func (c *lowerCtx) bindFromTmp(lhsName, tmpName, field string, tok token.Token) program.ExprID {
+func (c *lowerCtx) bindFromTmp(lhsName, tmpName, field string, tok token.Token, pos token.Pos) program.ExprID {
 	tmpReadID := c.addExpr(program.Expr{Op: program.OpLocalGet, Value: tmpName})
 	keyID := c.addExpr(program.Expr{Op: program.OpLitString, Value: field, Type: program.TypeString})
 	fieldReadID := c.addExpr(program.Expr{Op: program.OpIndex, Operands: []program.ExprID{tmpReadID, keyID}})
-	return c.bindLHS(lhsName, fieldReadID, tok)
+	return c.bindLHS(lhsName, fieldReadID, tok, pos)
 }
 
 // bindFromLocal emits the OpLocalDecl (for `:=`) + OpAssign sequence
 // that binds an LHS name to the current value of another local. Used
 // by parallel assignment's phase 2.
-func (c *lowerCtx) bindFromLocal(lhsName, sourceLocal string, tok token.Token) program.ExprID {
+func (c *lowerCtx) bindFromLocal(lhsName, sourceLocal string, tok token.Token, pos token.Pos) program.ExprID {
 	readID := c.addExpr(program.Expr{Op: program.OpLocalGet, Value: sourceLocal})
-	return c.bindLHS(lhsName, readID, tok)
+	return c.bindLHS(lhsName, readID, tok, pos)
 }
 
 // bindLHS is the shared tail for the `:=` vs `=` distinction across
 // the multi-assign helpers. For `:=` it emits an OpLocalDecl + OpAssign
 // pair wrapped in OpSeq; for `=` it emits the OpAssign alone (signal
 // or local resolution happens at runtime).
-func (c *lowerCtx) bindLHS(name string, valueID program.ExprID, tok token.Token) program.ExprID {
+func (c *lowerCtx) bindLHS(name string, valueID program.ExprID, tok token.Token, pos token.Pos) program.ExprID {
 	if tok == token.DEFINE {
-		declID := c.addExpr(program.Expr{Op: program.OpLocalDecl, Value: name})
-		assignID := c.addExpr(program.Expr{Op: program.OpAssign, Value: name, Operands: []program.ExprID{valueID}})
+		bound := c.bindName(name, pos)
+		declID := c.addExpr(program.Expr{Op: program.OpLocalDecl, Value: bound})
+		assignID := c.addExpr(program.Expr{Op: program.OpAssign, Value: bound, Operands: []program.ExprID{valueID}})
 		return c.addExpr(program.Expr{Op: program.OpSeq, Operands: []program.ExprID{declID, assignID}})
 	}
-	return c.addExpr(program.Expr{Op: program.OpAssign, Value: name, Operands: []program.ExprID{valueID}})
+	bound := c.resolvedName(name)
+	return c.addExpr(program.Expr{Op: program.OpAssign, Value: bound, Operands: []program.ExprID{valueID}})
 }
 
 // lhsTarget is the package-level helper that classifies an LHS slot
@@ -199,6 +231,18 @@ func (c *lowerCtx) bindLHS(name string, valueID program.ExprID, tok token.Token)
 // identifier" issue from the existing single-assign path. The caller
 // is responsible for catching non-ident LHS before reaching here when
 // possible.
+// unsupportedMultiAssignDestination reports whether any LHS of s is
+// neither a named identifier nor the blank identifier — the shapes
+// the comma-ok and multi-return helpers cannot write through.
+func unsupportedMultiAssignDestination(s *ast.AssignStmt) bool {
+	for _, lhs := range s.Lhs {
+		if _, ok := lhs.(*ast.Ident); !ok {
+			return true
+		}
+	}
+	return false
+}
+
 func lhsTarget(e ast.Expr) (string, bool) {
 	id, ok := e.(*ast.Ident)
 	if !ok {
@@ -256,7 +300,7 @@ func (c *lowerCtx) lowerUserFnMultiReturn(s *ast.AssignStmt, call *ast.CallExpr,
 		if isBlank {
 			continue
 		}
-		ops = append(ops, c.bindFromTmp(name, tmpName, returnKey(i), s.Tok))
+		ops = append(ops, c.bindFromTmp(name, tmpName, returnKey(i), s.Tok, s.Lhs[i].Pos()))
 	}
 
 	return c.addExpr(program.Expr{Op: program.OpSeq, Operands: ops})

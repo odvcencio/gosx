@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 
 const ts = createRequire(new URL('../runtime/package.json', import.meta.url))('typescript');
+const { readSceneRendererBackendSrc } = createRequire(import.meta.url)('./scene3d-renderer-source-set.ts');
 const source = fs.readFileSync(new URL('../runtime/scene3d/ribbon.ts', import.meta.url), 'utf8');
 
 function load(extra = {}) {
@@ -29,7 +30,7 @@ function perspective(fovY = Math.PI / 3, aspect = 16 / 9, near = 0.1, far = 100)
 function straight(n: number, spacing = 1) { const p: number[] = []; for (let i = 0; i < n; i++) p.push(i * spacing, 0, 0); return Float32Array.from(p); }
 const vertex = (out: Float32Array, i: number) => ({ x: out[i * 4], y: out[i * 4 + 1], z: out[i * 4 + 2], a: out[i * 4 + 3] });
 const dist = (a: any, b: any) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-const near = (a: number, b: number, eps = 1e-5) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`);
+const near = (a: number, b: number, eps = 1e-5, message?: string) => assert.ok(Math.abs(a - b) <= eps, message ?? `${a} != ${b}`);
 
 test('strip has two vertices per point and nothing for fewer than two points', () => {
   const api = load();
@@ -276,4 +277,43 @@ test('an overlay ribbon draws after ordinary ribbons with its own depth function
   assert.ok(gl.depthFuncs.includes(19), 'the always ribbon turns the depth test off');
   assert.ok(gl.offsets.length === 1 && gl.offsets[0][0] < 0 && gl.offsets[0][1] < 0, 'the bias ribbon applies a negative polygon offset');
   assert.equal(gl.depthFuncs.at(-1), 13, 'depth func is restored');
+});
+
+test('orthographic screen width is the same on and off the camera axis', () => {
+  const api = load();
+  const proj = new Float32Array(16); proj[0] = 1; proj[5] = 1; proj[10] = -0.02; proj[15] = 1;
+  const spec = { headWidth: 10, tailWidth: 10, headAlpha: 1, tailAlpha: 1, widthMode: 'screen' };
+  const projectedWidth = (x: number) => {
+    const out = new Float32Array(2 * 2 * 4);
+    api.buildStrip(Float32Array.from([x, 0, -1, x, 1, -1]), 2, spec, identity(), proj, 200, out);
+    const px = (i: number) => (proj[0] * out[i * 4] * 0.5 + 0.5) * 200;
+    const py = (i: number) => (proj[5] * out[i * 4 + 1] * 0.5 + 0.5) * 200;
+    return Math.hypot(px(0) - px(1), py(0) - py(1));
+  };
+  near(projectedWidth(0), 10, 1e-4);
+  near(projectedWidth(1), 10, 1e-4);
+});
+
+test('screen ribbons are sized in displayed CSS pixels, not render pixels', () => {
+  const api = load();
+  const proj = perspective(), view = lookDownZ(10);
+  const ribbon = ribbonEntry({ widthMode: 'screen', headWidth: 10, tailWidth: 10, count: 2, points: [0, 0, 0, 1, 0, 0] });
+  // The caller passes the displayed (CSS) height; measure the uploaded strip
+  // in CSS pixels at backing scales 1 and 2 and with a halved post target.
+  const cssWidth = (renderH: number) => {
+    const out = new Float32Array(16);
+    api.buildStrip(Float32Array.from([0, 0, 0, 1, 0, 0]), 2, ribbon, view, proj, 600, out);
+    const renderPx = Math.abs(out[1] - out[5]) * proj[5] * (renderH / 2) / 10;
+    return renderPx * (600 / renderH);
+  };
+  near(cssWidth(600), 10, 1e-3, 'backing scale 1');
+  near(cssWidth(1200), 10, 1e-3, 'backing scale 2');
+  near(cssWidth(300), 10, 1e-3, 'post target at half resolution');
+  const webglSrc = readSceneRendererBackendSrc('webgl');
+  const webglCall = webglSrc.slice(webglSrc.indexOf('__gosx_scene3d_ribbon_api?.webgl'), webglSrc.indexOf('__gosx_scene3d_ribbon_api?.webgl') + 200);
+  assert.match(webglCall, /height:\s*canvas\.clientHeight/, 'WebGL caller passes the displayed canvas height');
+  const webgpuSrc = readSceneRendererBackendSrc('webgpu');
+  const gpuAt = webgpuSrc.indexOf('__gosx_scene3d_ribbon_api?.webgpu');
+  const webgpuCall = webgpuSrc.slice(gpuAt, gpuAt + 400);
+  assert.match(webgpuCall, /height:\s*s\.canvas\.clientHeight/, 'WebGPU caller passes the displayed canvas height');
 });

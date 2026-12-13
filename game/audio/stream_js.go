@@ -4,8 +4,11 @@ package audio
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"syscall/js"
+
+	"m31labs.dev/gosx/client/jsutil"
 )
 
 type jsStreamBackend struct {
@@ -60,7 +63,12 @@ func (b *jsStreamBackend) tryRoute() {
 	}
 }
 
-func (b *jsStreamBackend) Play() error {
+func (b *jsStreamBackend) beginPlay() (wait func() error, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("audio: stream play: %v", r)
+		}
+	}()
 	b.tryRoute()
 	gosx := js.Global().Get("__gosx")
 	if !gosx.IsUndefined() && !gosx.IsNull() {
@@ -73,21 +81,18 @@ func (b *jsStreamBackend) Play() error {
 		}
 	}
 	promise := b.elem.Call("play")
-	if !promise.IsUndefined() && !promise.IsNull() && promise.Get("catch").Type() == js.TypeFunction {
-		noop := js.FuncOf(func(js.Value, []js.Value) any { return nil })
-		promise.Call("catch", noop)
-		// Release callback asynchronously once settled via finally when present.
-		if promise.Get("finally").Type() == js.TypeFunction {
-			var rel js.Func
-			rel = js.FuncOf(func(js.Value, []js.Value) any {
-				noop.Release()
-				rel.Release()
-				return nil
-			})
-			promise.Call("finally", rel)
-		}
+	if promise.IsUndefined() || promise.IsNull() {
+		return nil, nil
 	}
-	return nil
+	// Observe the one play() promise to settlement: a rejection (autoplay
+	// policy, bad resource) reaches the caller instead of surfacing as an
+	// unhandled rejection on a finally-chain nobody kept.
+	return func() error {
+		if _, err := jsutil.AwaitPromise(promise); err != nil {
+			return fmt.Errorf("audio: stream play: %w", err)
+		}
+		return nil
+	}, nil
 }
 
 func (b *jsStreamBackend) Pause() {

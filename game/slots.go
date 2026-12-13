@@ -207,9 +207,13 @@ func (s *SlotStore) saveCtx(ctx context.Context, name string, kind SaveKind, lab
 	if expect != nil && seq-1 != *expect {
 		return 0, ErrSaveConflict
 	}
+	normalized, err := json.Marshal(json.RawMessage(payload))
+	if err != nil {
+		return 0, err
+	}
 	env := slotEnvelope{
 		Format: SlotFormat, Seq: seq, Kind: kind, Version: s.cfg.Version, Label: label,
-		SavedAt: s.cfg.Now().UnixMilli(), Sum: sumOf(payload), Payload: append(json.RawMessage(nil), payload...),
+		SavedAt: s.cfg.Now().UnixMilli(), Sum: sumOf(normalized), Payload: normalized,
 	}
 	data, err := json.Marshal(env)
 	if err != nil {

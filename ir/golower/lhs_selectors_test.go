@@ -215,3 +215,35 @@ func F() float64 {
 		t.Errorf("F() = %f, want 99.0", got.Number())
 	}
 }
+
+// TestLowerCompoundIndexAssignEvaluatesKeyOnce verifies that a
+// compound indexed assignment evaluates the receiver and key once,
+// so a side-effectful key expression is called a single time.
+func TestLowerCompoundIndexAssignEvaluatesKeyOnce(t *testing.T) {
+	src := []byte(`package handlers
+
+var nextIdx int
+
+func next() int {
+	v := nextIdx
+	nextIdx = nextIdx + 1
+	return v
+}
+
+func F() int {
+	a := []int{10, 20}
+	a[next()] += 1
+	return a[0]*100 + a[1]*10 + nextIdx
+}`)
+	prog, err := LowerFile(src)
+	if err != nil {
+		t.Fatalf("LowerFile: %v", err)
+	}
+	handler := findHandler(t, prog.Handlers, "F")
+	machine := vm.NewVM(prog, nil)
+	vm.InitSignals(machine, prog)
+	got := machine.EvalWithFrame(handler.Body[0])
+	if int(got.Number()) != 1301 {
+		t.Errorf("F() = %d, want 1301 (a == [11 20] and next() called once)", int(got.Number()))
+	}
+}

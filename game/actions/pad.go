@@ -154,9 +154,10 @@ func radial(x, y, dz float64) (float64, float64) {
 	if mag < dz {
 		return 0, 0
 	}
-	if mag > 1 {
-		mag = 1
+	clamped := mag
+	if clamped > 1 {
+		clamped = 1
 	}
-	s := (mag - dz) / (1 - dz) / mag
+	s := (clamped - dz) / (1 - dz) / mag
 	return x * s, y * s
 }

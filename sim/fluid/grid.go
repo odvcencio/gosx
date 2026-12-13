@@ -174,10 +174,12 @@ func (g *Grid) VelocityField() *field.Field {
 }
 
 func (g *Grid) fieldBounds() field.AABB {
+	// Outer faces, not cell centers: field sampling expects the full
+	// extent (and a one-cell axis would otherwise have zero extent).
 	var bounds field.AABB
 	for axis, n := range g.size {
-		bounds.Min[axis] = .5 * g.cellWidth
-		bounds.Max[axis] = (float32(n) - .5) * g.cellWidth
+		bounds.Min[axis] = 0
+		bounds.Max[axis] = float32(n) * g.cellWidth
 	}
 	return bounds
 }

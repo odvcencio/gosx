@@ -167,10 +167,12 @@ func Atan2(y, x float64) float64 {
 	// Call atan and determine the quadrant.
 	q := Atan(y / x)
 	if x < 0 {
-		if q <= 0 {
-			return q + Pi
+		// Choose the quadrant from y's sign, not q's: y/x can underflow
+		// to signed zero and erase it.
+		if y < 0 {
+			return q - Pi
 		}
-		return q - Pi
+		return q + Pi
 	}
 	return q
 }

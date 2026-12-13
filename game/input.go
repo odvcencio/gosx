@@ -86,10 +86,22 @@ type fixedEdgeState struct {
 	released bool
 }
 
+// contribution is one physical source currently driving an action: a key, a
+// pad button, a pointer button, or a direct action event. An action stays
+// down while any contribution is active, so releasing one binding never
+// drops an action another binding still holds.
+type contribution struct {
+	value  float64
+	source string
+	x, y   float64
+	seq    uint64
+}
+
 // Input stores current action state plus the raw events delivered this frame.
 type Input struct {
 	bindings      []Binding
 	actions       map[string]ActionState
+	contribs      map[string]map[contribKey]contribution
 	fixedEdges    map[string]fixedEdgeState
 	inFixedStep   bool
 	events        []InputEvent
@@ -213,50 +225,98 @@ func (in *Input) Apply(event InputEvent) {
 	}
 }
 
-func (in *Input) trigger(action string, down bool, value float64, event InputEvent) {
+// contribKey identifies one physical source. A struct key keeps Apply
+// allocation-free in steady state, unlike a concatenated string key.
+type contribKey struct {
+	group, player, device, code string
+}
+
+func contributionKey(event InputEvent) contribKey {
+	// Down and up spellings of one physical source share a contribution, so
+	// the kind is grouped before it joins the key.
+	group := string(event.Kind)
+	switch event.Kind {
+	case EventKeyDown, EventKeyUp:
+		group = "key"
+	case EventPointerDown, EventPointerUp:
+		group = "pointer"
+	case EventActionDown, EventActionUp, EventActionValue:
+		group = "action"
+	}
+	return contribKey{group: group, player: event.PlayerID, device: event.DeviceID, code: event.Code}
+}
+
+// applyContribution records one physical source's state for action and derives
+// the action's visible state from every active contribution. It returns after
+// storing the combined state; Pressed/Released edges fire only on the combined
+// down transition.
+func (in *Input) applyContribution(action string, active bool, value float64, event InputEvent) {
 	action = normalizeAction(action)
 	if action == "" {
 		return
 	}
+	if in.contribs == nil {
+		in.contribs = map[string]map[contribKey]contribution{}
+	}
+	perAction := in.contribs[action]
+	if perAction == nil {
+		perAction = map[contribKey]contribution{}
+		in.contribs[action] = perAction
+	}
+	key := contributionKey(event)
+	if active {
+		perAction[key] = contribution{value: value, source: event.Code, x: event.X, y: event.Y, seq: in.sequence}
+	} else {
+		delete(perAction, key)
+	}
 	state := in.actions[action]
-	if down && !state.Down {
+	wasDown := state.Down
+	if len(perAction) == 0 {
+		if wasDown {
+			state.Released = true
+			in.setFixedEdge(action, false, true)
+		}
+		state.Down = false
+		state.Value = 0
+		state.X = event.X
+		state.Y = event.Y
+		state.Source = event.Code
+		state.Sequence = in.sequence
+		in.actions[action] = state
+		return
+	}
+	// The contribution this event just set is the primary source (last event
+	// wins, as before); when it was just removed, the newest remaining one is.
+	primary, ok := perAction[key]
+	if !active || !ok {
+		// Pick the remaining contribution with the highest sequence.
+		var bestSeq uint64
+		first := true
+		for _, c := range perAction {
+			if first || c.seq > bestSeq {
+				bestSeq, primary, first = c.seq, c, false
+			}
+		}
+	}
+	if !wasDown {
 		state.Pressed = true
 		in.setFixedEdge(action, true, false)
 	}
-	if !down && state.Down {
-		state.Released = true
-		in.setFixedEdge(action, false, true)
-	}
-	state.Down = down
-	state.Value = value
-	state.X = event.X
-	state.Y = event.Y
-	state.Source = event.Code
+	state.Down = true
+	state.Value = primary.value
+	state.X = primary.x
+	state.Y = primary.y
+	state.Source = primary.source
 	state.Sequence = in.sequence
 	in.actions[action] = state
 }
 
+func (in *Input) trigger(action string, down bool, value float64, event InputEvent) {
+	in.applyContribution(action, down, value, event)
+}
+
 func (in *Input) value(action string, value float64, event InputEvent) {
-	action = normalizeAction(action)
-	if action == "" {
-		return
-	}
-	state := in.actions[action]
-	if value != 0 && !state.Down {
-		state.Pressed = true
-		in.setFixedEdge(action, true, false)
-	}
-	if value == 0 && state.Down {
-		state.Released = true
-		in.setFixedEdge(action, false, true)
-	}
-	state.Down = value != 0
-	state.Value = value
-	state.X = event.X
-	state.Y = event.Y
-	state.Source = event.Code
-	state.Sequence = in.sequence
-	in.actions[action] = state
+	in.applyContribution(action, value != 0, value, event)
 }
 
 func (in *Input) setFixedEdge(action string, pressed, released bool) {

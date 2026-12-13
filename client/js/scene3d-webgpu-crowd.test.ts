@@ -463,7 +463,7 @@ test("gpuDriven with occlusion splits the main pass and builds a Hi-Z pyramid fr
   const passes = mainRenderPasses(harness.fake);
   const frame = passes.slice(-2);
   assert.equal(frame[0].descriptor.depthStencilAttachment.depthLoadOp, "clear", "early pass");
-  assert.equal(frame[1].descriptor.label, "gosx-crowd-late", "late pass");
+  assert.equal(frame[1].descriptor.label, "gosx-main-late", "late pass");
   assert.equal(frame[1].descriptor.colorAttachments[0].loadOp, "load");
   assert.equal(frame[1].descriptor.depthStencilAttachment.depthLoadOp, "load");
   assert.equal(frame[0].ended, true);

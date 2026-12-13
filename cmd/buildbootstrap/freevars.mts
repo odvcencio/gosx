@@ -122,10 +122,55 @@ const GLOBAL = new Set([
   "DecompressionStream","DOMException","indexedDB","caches","cancelIdleCallback","self",
 ]);
 
-// typeofGuarded collects every name the script feeds to the `typeof` operator.
-// `typeof X` never throws for an undeclared X, so those names are optional by
-// construction and must not be reported as latent ReferenceErrors.
-const typeofGuarded = new Set();
+// Reads under a `typeof X` guard are suppressed per occurrence, not per
+// name: `typeof X` itself never throws, but an unguarded read of X elsewhere
+// still can. guardedRanges records the nodes a guard controls (an if branch,
+// the right side of &&/||, a ternary branch); guardedMisses collects the
+// suppressed reads for --show-guarded reporting.
+const guardedMisses = new Map();
+const guardedRanges = [];
+function typeofComparison(node) {
+  if (!node || node.type !== "BinaryExpression") return null;
+  if (!["===", "!==", "==", "!="].includes(node.operator)) return null;
+  const sides = [[node.left, node.right], [node.right, node.left]];
+  for (const [probe, other] of sides) {
+    if (probe.type === "UnaryExpression" && probe.operator === "typeof" &&
+        probe.argument.type === "Identifier" &&
+        other.type === "Literal" && typeof other.value === "string") {
+      const equality = node.operator === "===" || node.operator === "==";
+      // The comparison is true exactly when typeof X matches the literal;
+      // matching anything but "undefined" implies X is defined.
+      return { name: probe.argument.name, definedWhenTrue: other.value === "undefined" ? !equality : equality };
+    }
+  }
+  return null;
+}
+function guardNames(node, whenTrue) {
+  const names = new Set();
+  if (!node) return names;
+  const comparison = typeofComparison(node);
+  if (comparison && comparison.definedWhenTrue === whenTrue) names.add(comparison.name);
+  if (node.type === "LogicalExpression") {
+    const parts = node.operator === "&&" ? [guardNames(node.left, whenTrue), guardNames(node.right, whenTrue)]
+      : node.operator === "||" ? [guardNames(node.left, !whenTrue), guardNames(node.right, !whenTrue)] : [];
+    for (const part of parts) for (const name of part) names.add(name);
+  }
+  if (node.type === "UnaryExpression" && node.operator === "!") {
+    for (const name of guardNames(node.argument, !whenTrue)) names.add(name);
+  }
+  return names;
+}
+function addGuardedRange(names, node) {
+  if (!node) return;
+  for (const name of names) guardedRanges.push({ name, start: node.start, end: node.end });
+}
+function isGuarded(name, pos) {
+  return guardedRanges.some((r) => r.name === name && pos >= r.start && pos < r.end);
+}
+function recordMiss(map, name, pos) {
+  if (!map.has(name)) map.set(name, []);
+  map.get(name).push(pos);
+}
 
 // --- scope construction -----------------------------------------------------
 function newScope(parent, kind) {
@@ -171,11 +216,12 @@ function childNodes(node) {
   return out;
 }
 
-// Pre-pass: hoist declarations found directly in a scope body.
+// Pre-pass: hoist declarations found directly in a scope body. Lexical
+// declarations (let/const/class) bind only in their owning scope, which the
+// block-aware walk registers; here only direct statements are hoisted.
+// `var` additionally hoists through nested blocks to the function scope.
 function hoist(scope, body) {
-  const stack = [...body];
-  while (stack.length) {
-    const n = stack.shift();
+  for (const n of body) {
     if (!n) continue;
     switch (n.type) {
       case "VariableDeclaration":
@@ -183,16 +229,30 @@ function hoist(scope, body) {
         break;
       case "FunctionDeclaration":
         if (n.id) declare(scope, n.id.name, "function");
-        continue; // do not descend: its body is its own scope
+        break;
       case "ClassDeclaration":
         if (n.id) declare(scope, n.id.name, "let");
-        continue;
+        break;
       case "ImportDeclaration":
-        for (const s of n.specifiers) declare(scope, s.local.name, "let");
-        continue;
+        for (const sp of n.specifiers) declare(scope, sp.local.name, "let");
+        break;
       default: break;
     }
-    // descend through statements that share the scope for `var`
+  }
+  const stack = [...body];
+  while (stack.length) {
+    const n = stack.shift();
+    if (!n) continue;
+    if (n.type === "FunctionDeclaration" || n.type === "FunctionExpression" ||
+        n.type === "ArrowFunctionExpression" || n.type === "ClassDeclaration" ||
+        n.type === "ClassExpression") {
+      // A boundary supplied directly in `body` still stops the hoist:
+      // `var` inside it belongs to that nested scope, not this one.
+      continue;
+    }
+    if (n.type === "VariableDeclaration" && n.kind === "var") {
+      for (const d of n.declarations) bindPattern(scope, d.id, "var");
+    }
     for (const [, c] of childNodes(n)) {
       if (c.type === "FunctionDeclaration" || c.type === "FunctionExpression" ||
           c.type === "ArrowFunctionExpression" || c.type === "ClassDeclaration" ||
@@ -205,14 +265,70 @@ function hoist(scope, body) {
   }
 }
 
+// walkPatternExpressions walks the expressions a binding pattern evaluates:
+// default values and computed keys. They are read in the scope the pattern
+// binds into, before the body-local declarations are collected.
+function walkPatternExpressions(node, scope) {
+  if (!node) return;
+  switch (node.type) {
+    case "AssignmentPattern":
+      walkPatternExpressions(node.left, scope);
+      walk(node.right, scope);
+      break;
+    case "ObjectPattern":
+      for (const prop of node.properties) {
+        if (prop.type === "RestElement") {
+          walkPatternExpressions(prop.argument, scope);
+        } else {
+          if (prop.computed) walk(prop.key, scope);
+          walkPatternExpressions(prop.value, scope);
+        }
+      }
+      break;
+    case "ArrayPattern":
+      for (const el of node.elements) walkPatternExpressions(el, scope);
+      break;
+    case "RestElement":
+      walkPatternExpressions(node.argument, scope);
+      break;
+    default: break;
+  }
+}
+
 function walk(node, scope, parentKey) {
   if (!node) return;
   switch (node.type) {
     case "UnaryExpression": {
       if (node.operator === "typeof" && node.argument && node.argument.type === "Identifier") {
-        typeofGuarded.add(node.argument.name);
+        recordMiss(guardedMisses, node.argument.name, node.argument.start);
+        return;
       }
       walk(node.argument, scope, "argument");
+      return;
+    }
+    case "IfStatement": {
+      walk(node.test, scope);
+      addGuardedRange(guardNames(node.test, true), node.consequent);
+      walk(node.consequent, scope);
+      if (node.alternate) {
+        addGuardedRange(guardNames(node.test, false), node.alternate);
+        walk(node.alternate, scope);
+      }
+      return;
+    }
+    case "LogicalExpression": {
+      walk(node.left, scope, "left");
+      if (node.operator === "&&") addGuardedRange(guardNames(node.left, true), node.right);
+      else if (node.operator === "||") addGuardedRange(guardNames(node.left, false), node.right);
+      walk(node.right, scope, "right");
+      return;
+    }
+    case "ConditionalExpression": {
+      walk(node.test, scope);
+      addGuardedRange(guardNames(node.test, true), node.consequent);
+      walk(node.consequent, scope);
+      addGuardedRange(guardNames(node.test, false), node.alternate);
+      walk(node.alternate, scope);
       return;
     }
     case "Program": {
@@ -227,6 +343,7 @@ function walk(node, scope, parentKey) {
       if (node.type === "FunctionExpression" && node.id) inner.vars.add(node.id.name);
       inner.vars.add("arguments");
       for (const p of node.params) bindPattern(inner, p, "let");
+      for (const p of node.params) walkPatternExpressions(p, inner);
       if (node.body.type === "BlockStatement") {
         hoist(inner, node.body.body);
         for (const s of node.body.body) walk(s, inner);
@@ -253,6 +370,24 @@ function walk(node, scope, parentKey) {
         }
       }
       for (const s of node.body) walk(s, inner);
+      return;
+    }
+    case "SwitchStatement": {
+      walk(node.discriminant, scope);
+      const inner = newScope(scope, "block");
+      for (const switchCase of node.cases) {
+        for (const s of switchCase.consequent) {
+          if (s.type === "FunctionDeclaration" && s.id) inner.vars.add(s.id.name);
+          if (s.type === "ClassDeclaration" && s.id) inner.vars.add(s.id.name);
+          if (s.type === "VariableDeclaration" && s.kind !== "var") {
+            for (const d of s.declarations) bindPattern(inner, d.id, s.kind);
+          }
+        }
+      }
+      for (const switchCase of node.cases) {
+        if (switchCase.test) walk(switchCase.test, inner);
+        for (const s of switchCase.consequent) walk(s, inner);
+      }
       return;
     }
     case "ForStatement": case "ForInStatement": case "ForOfStatement": {
@@ -292,8 +427,8 @@ function walk(node, scope, parentKey) {
       let s = scope;
       while (s) { if (s.vars.has(name)) return; s = s.parent; }
       if (GLOBAL.has(name)) return;
-      if (!misses.has(name)) misses.set(name, []);
-      misses.get(name).push(node.start);
+      if (isGuarded(name, node.start)) recordMiss(guardedMisses, name, node.start);
+      else recordMiss(misses, name, node.start);
       return;
     }
     default: {
@@ -310,23 +445,22 @@ walk(ast, global);
 // a real loss: 16z-scene-webgpu-probe.ts reads loadManifest behind a guard, so
 // dropping the file that declares it turned a crash into a silently wrong
 // WebGPU adapter request.
-const all = [...misses.keys()].sort();
-const guarded = all.filter((n) => typeofGuarded.has(n));
-const names = all.filter((n) => !typeofGuarded.has(n));
+const names = [...misses.keys()].sort();
+const guarded = [...guardedMisses.keys()].filter((n) => !misses.has(n)).sort();
 
-function line(n) {
-  const pos = misses.get(n)[0];
-  return `  ${n.padEnd(42)} x${String(misses.get(n).length).padStart(4)}  first at ${fileOf(pos)}`;
+function line(map, n) {
+  const pos = map.get(n)[0];
+  return `  ${n.padEnd(42)} x${String(map.get(n).length).padStart(4)}  first at ${fileOf(pos)}`;
 }
 
 if (showGuarded && guarded.length) {
   console.log(`TYPEOF-GUARDED, not crashes (${guarded.length}):`);
-  for (const n of guarded) console.log(line(n));
+  for (const n of guarded) console.log(line(guardedMisses, n));
 }
 if (!names.length) {
   console.log("no free identifiers — chunk is closed over its own scope plus real globals");
   process.exit(0);
 }
 console.log(`FREE IDENTIFIERS (${names.length}):`);
-for (const n of names) console.log(line(n));
+for (const n of names) console.log(line(misses, n));
 process.exit(1);

@@ -16,10 +16,10 @@
   // pagereveal, so catching that event's promises cannot make the path safe.
   // Own the outbound promises, then synchronously skip the native animation;
   // document navigation itself proceeds normally. Never filter global errors.
-  function observeNativeViewTransition(event) {
+  function observeNativeViewTransition(event: any) {
     const transition = event && event.viewTransition;
     if (!transition) return;
-    const settled = function(error) {
+    const settled = function(error: any) {
       if (error && (error.name === "AbortError" || error.name === "InvalidStateError")) return;
       if (typeof console !== "undefined" && typeof console.warn === "function") console.warn("[gosx] native view transition failed", error);
     };
@@ -137,10 +137,11 @@
   // bucketed data). PAGE_CACHE_TTL_MS bounds how long a cached page answers
   // before the next lookup treats it as a miss and refetches.
   const PAGE_CACHE_TTL_MS = 5 * 60 * 1000;
+  const PAGE_CACHE_MAX_ENTRIES = 50;
   const PAGE_CACHE_OPT_OUT_META = "gosx-page-cache";
   const PAGE_CACHE_OPT_OUT_VALUE = "no-store";
-  const scriptCache = gosxHost.navigationScriptCache || new Map();
-  const pageCache = gosxHost.navigationPageCache || new Map();
+  const scriptCache: any = gosxHost.navigationScriptCache || new Map();
+  const pageCache: any = gosxHost.navigationPageCache || new Map();
   // The CSP header authorizes the nonce from the document that booted this
   // runtime. A fetched document's nonce belongs to a response header the live
   // document never received, so it must never become the authorization source
@@ -156,9 +157,9 @@
   let navigationSequence = 0;
   let navigationFetchStarted = 0;
   let navigationFetchApplied = 0;
-  let activeNavigationController = null;
+  let activeNavigationController: any = null;
   let activeNavigationURL = "";
-  let activeNavigationCommit = null;
+  let activeNavigationCommit: any = null;
   let announceSeq = 0;
   let formErrorSeq = 0;
   let toastSeq = 0;
@@ -168,13 +169,13 @@
   // navigationOrFormSubmissionInFlight below. submitForm's try/finally keeps
   // every entry reliably removed once its submission settles.
   // form -> outstanding submissions (more than one only for queued forms).
-  const pendingManagedForms = new Map();
-  const managedFormSubmissions = new WeakMap();
-  const sentNavigationBeacons = new Set();
-  let revalidateTimerHandle = null;
+  const pendingManagedForms: Map<any, any> = new Map();
+  const managedFormSubmissions: WeakMap<any, any> = new WeakMap();
+  const sentNavigationBeacons: Set<any> = new Set();
+  let revalidateTimerHandle: any = null;
   let revalidateSrc = "";
   let revalidateHasBaseline = false;
-  let revalidateLastBody = null;
+  let revalidateLastBody: any = null;
   // revalidateGeneration is bumped every time setupPageRevalidation runs
   // (page boot and every soft navigation). pollRevalidateSrc captures it
   // before its fetch and re-checks it after: a poll that started on the
@@ -185,7 +186,7 @@
   let revalidateIntervalMs = 0;
   // Set the instant the document goes hidden, cleared on the next visible
   // transition. Backs the visibilitychange catch-up tick below.
-  let revalidateHiddenSince = null;
+  let revalidateHiddenSince: any = null;
   // True while pollRevalidateSrc's own fetch/text() awaits are unresolved.
   // Guards against an interval tick or visibility catch-up starting a
   // second overlapping poll before the first one has settled.
@@ -195,14 +196,14 @@
   gosxHostCompatibility.install("__gosx_loaded_scripts", scriptCache);
   gosxHostCompatibility.install("__gosx_page_cache", pageCache);
 
-  function gosxRuntimeRequest(input, init) {
+  function gosxRuntimeRequest(input: any, init: any) {
     if (window.__gosx && typeof window.__gosx.request === "function") {
       return window.__gosx.request(input, init);
     }
     return fetch(input, init);
   }
 
-  function gosxRuntimeFrame(callback) {
+  function gosxRuntimeFrame(callback: any) {
     const motionScheduler = window.__gosx && window.__gosx.motion && window.__gosx.motion.scheduler;
     if (motionScheduler && typeof motionScheduler.request === "function") {
       return motionScheduler.request(callback);
@@ -218,19 +219,19 @@
     return setTimeout(callback, 16);
   }
 
-  function toArray(listLike) {
+  function toArray(listLike: any) {
     return Array.prototype.slice.call(listLike || []);
   }
 
-  function isElement(node, tagName) {
+  function isElement(node: any, tagName: any) {
     return !!node && node.nodeType === 1 && String(node.tagName || "").toUpperCase() === tagName;
   }
 
-  function isMarker(node, name) {
+  function isMarker(node: any, name: any) {
     return isElement(node, "META") && node.getAttribute("name") === name;
   }
 
-  function childIndex(parent, child) {
+  function childIndex(parent: any, child: any) {
     const children = toArray(parent && parent.childNodes);
     return children.indexOf(child);
   }
@@ -239,7 +240,7 @@
     return String(window.location && window.location.href || "");
   }
 
-  function scriptNonceValue(script) {
+  function scriptNonceValue(script: any) {
     if (!script) return "";
     return String(script.nonce || script.getAttribute && script.getAttribute("nonce") || "");
   }
@@ -269,7 +270,7 @@
     return activeDocumentNonce;
   }
 
-  function setScriptNonce(script, nonce) {
+  function setScriptNonce(script: any, nonce: any) {
     if (!script) return;
     // Clear any nonce copied from a fetched document before applying the
     // active document's authorization. Assigning both the property and the
@@ -283,7 +284,7 @@
     }
   }
 
-  function applyCurrentNonce(script) {
+  function applyCurrentNonce(script: any) {
     setScriptNonce(script, currentDocumentNonce());
   }
 
@@ -292,11 +293,11 @@
   // head replacement to win discovery.
   currentDocumentNonce();
 
-  function keepsLiteralURL(value) {
+  function keepsLiteralURL(value: any) {
     return !value || value[0] === "#" || value.startsWith("data:") || value.startsWith("javascript:");
   }
 
-  function absolutizeURL(value, baseURL) {
+  function absolutizeURL(value: any, baseURL: any) {
     if (!value) return value;
     const trimmed = String(value).trim();
     if (!trimmed || keepsLiteralURL(trimmed)) {
@@ -304,14 +305,14 @@
     }
     try {
       return new URL(trimmed, baseURL || windowLocationHref()).toString();
-    } catch (_) {
+    } catch (_: any) {
       return value;
     }
   }
 
-  function absolutizeSrcset(value, baseURL) {
+  function absolutizeSrcset(value: any, baseURL: any) {
     if (!value) return value;
-    return String(value).split(",").map(function(candidate) {
+    return String(value).split(",").map(function(candidate: any) {
       const trimmed = candidate.trim();
       if (!trimmed) return trimmed;
 
@@ -322,7 +323,7 @@
     }).join(", ");
   }
 
-  function normalizeNodeURLs(node, baseURL) {
+  function normalizeNodeURLs(node: any, baseURL: any) {
     if (!node || node.nodeType !== 1) {
       return;
     }
@@ -342,7 +343,7 @@
     }
   }
 
-  function cloneIntoDocument(node, baseURL) {
+  function cloneIntoDocument(node: any, baseURL: any) {
     if (node && typeof node.cloneNode === "function") {
       const clone = node.cloneNode(true);
       normalizeNodeURLs(clone, baseURL);
@@ -351,10 +352,10 @@
     return node;
   }
 
-  function findHeadMarkers(head) {
+  function findHeadMarkers(head: any) {
     const children = toArray(head && head.childNodes);
-    let start = null;
-    let end = null;
+    let start: any = null;
+    let end: any = null;
     for (const child of children) {
       if (isMarker(child, HEAD_START)) start = child;
       if (isMarker(child, HEAD_END)) end = child;
@@ -362,8 +363,8 @@
     return { start, end };
   }
 
-  function walkElements(root, visit) {
-    const stack = [];
+  function walkElements(root: any, visit: any) {
+    const stack: any[] = [];
     if (root) {
       stack.push(root);
     }
@@ -399,7 +400,7 @@
     return { start, end };
   }
 
-  function collectManagedHeadNodes(head) {
+  function collectManagedHeadNodes(head: any) {
     const markers = findHeadMarkers(head);
     if (!markers.start || !markers.end) return [];
 
@@ -410,7 +411,7 @@
     return children.slice(startIdx + 1, endIdx);
   }
 
-  function serializeNodeSignature(node) {
+  function serializeNodeSignature(node: any) {
     if (!node) return "";
     if (node.nodeType !== 1) {
       return String(node.nodeType) + ":" + String(node.textContent || "");
@@ -418,16 +419,16 @@
 
     const tagName = String(node.tagName || node.nodeName || "").toLowerCase();
     const attrs = attributeEntries(node)
-      .map(function(entry) {
+      .map(function(entry: any) {
         return [String(entry.name), String(entry.value)];
       })
-      .sort(function(a, b) {
+      .sort(function(a: any, b: any) {
         if (a[0] === b[0]) {
           return a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0;
         }
         return a[0] < b[0] ? -1 : 1;
       })
-      .map(function(entry) {
+      .map(function(entry: any) {
         return entry[0] + "=" + JSON.stringify(entry[1]);
       })
       .join(" ");
@@ -443,7 +444,7 @@
     return "<" + tagName + (attrs ? " " + attrs : "") + ">" + content + "</" + tagName + ">";
   }
 
-  function headNodeSignature(node, baseURL) {
+  function headNodeSignature(node: any, baseURL: any) {
     if (!node) return "";
     if (node.nodeType !== 1) {
       return String(node.nodeType) + ":" + String(node.textContent || "");
@@ -476,7 +477,7 @@
   // body" (it publishes non-writable globals and registers engine factories,
   // which then log "engine factory already registered"). Empty string means
   // "not a managed script": fall back to the exact-signature match.
-  function managedScriptModuleKey(node, baseURL) {
+  function managedScriptModuleKey(node: any, baseURL: any) {
     if (!isElement(node, "SCRIPT")) return "";
     if (!node.hasAttribute || !node.hasAttribute(SCRIPT_ROLE)) return "";
     const src = node.getAttribute("src");
@@ -484,7 +485,7 @@
     return "managed-script:" + absolutizeURL(src, baseURL);
   }
 
-  function headNodeMatchKey(node, baseURL) {
+  function headNodeMatchKey(node: any, baseURL: any) {
     return managedScriptModuleKey(node, baseURL) || headNodeSignature(node, baseURL);
   }
 
@@ -497,15 +498,15 @@
   // previous route never listed would resolve an empty URL. src is left
   // alone: the module key already proved it equal, and re-pointing a live
   // script element is meaningless (a script executes once).
-  function syncManagedScriptConfig(liveNode, nextNode) {
+  function syncManagedScriptConfig(liveNode: any, nextNode: any) {
     if (!isElement(liveNode, "SCRIPT") || !isElement(nextNode, "SCRIPT")) return;
     if (!liveNode.setAttribute || !liveNode.removeAttribute) return;
     const owned = new Set(MANAGED_SCRIPT_RUNTIME_ATTRS);
-    const desired = new Map();
-    for (const entry of attributeEntries(nextNode)) {
+    const desired: Map<any, any> = new Map();
+    for (const entry of attributeEntries(nextNode) as any[]) {
       desired.set(entry.name, entry.value);
     }
-    for (const entry of attributeEntries(liveNode)) {
+    for (const entry of attributeEntries(liveNode) as any[]) {
       if (owned.has(entry.name) || entry.name === "src" || desired.has(entry.name)) continue;
       liveNode.removeAttribute(entry.name);
     }
@@ -516,20 +517,20 @@
     }
   }
 
-  function isStylesheetLink(node) {
+  function isStylesheetLink(node: any) {
     return isElement(node, "LINK")
       && /\bstylesheet\b/i.test(String(node.getAttribute("rel") || ""))
       && !!node.getAttribute("href");
   }
 
-  function isDOMLoadedManagedScript(node) {
+  function isDOMLoadedManagedScript(node: any) {
     return isElement(node, "SCRIPT")
       && node.hasAttribute(SCRIPT_ROLE)
       && !!node.getAttribute("src")
       && node.getAttribute("data-gosx-script-load") === "dom";
   }
 
-  function waitForStylesheet(node) {
+  function waitForStylesheet(node: any) {
     if (!isStylesheetLink(node)) {
       return Promise.resolve();
     }
@@ -537,7 +538,7 @@
       return Promise.resolve();
     }
 
-    return new Promise(function(resolve, reject) {
+    return new Promise<void>(function(resolve: any, reject: any) {
       let settled = false;
       const cleanup = function() {
         if (settled) return;
@@ -567,14 +568,14 @@
     });
   }
 
-  async function replaceManagedHead(nextDoc, baseURL) {
+  async function replaceManagedHead(nextDoc: any, baseURL: any) {
     const documentNonce = currentDocumentNonce();
     document.title = nextDoc.title || "";
 
     const currentMarkers = ensureHeadMarkers();
     const head = document.head;
     const currentNodes = collectManagedHeadNodes(head);
-    const currentBuckets = new Map();
+    const currentBuckets: Map<any, any> = new Map();
     for (const node of currentNodes) {
       const key = headNodeMatchKey(node, window.location.href);
       if (!currentBuckets.has(key)) {
@@ -584,8 +585,8 @@
     }
 
     const nextNodes = collectManagedHeadNodes(nextDoc.head);
-    const orderedNodes = [];
-    const insertedNodes = [];
+    const orderedNodes: any[] = [];
+    const insertedNodes: any[] = [];
     for (const node of nextNodes) {
       const key = headNodeMatchKey(node, baseURL);
       const bucket = currentBuckets.get(key);
@@ -636,17 +637,17 @@
     }
   }
 
-  function attributeEntries(element) {
+  function attributeEntries(element: any) {
     if (!element || !element.attributes) return [];
     if (typeof element.attributes.entries === "function") {
-      return Array.from(element.attributes.entries()).map(([name, value]) => ({ name, value }));
+      return (Array.from(element.attributes.entries()) as any[]).map(([name, value]: [any, any]) => ({ name, value }));
     }
-    return Array.from(element.attributes).map((attr) => ({ name: attr.name, value: attr.value }));
+    return Array.from(element.attributes as any).map((attr: any) => ({ name: attr.name, value: attr.value }));
   }
 
-  function findElement(root, predicate) {
-    let found = null;
-    walkElements(root, function(node) {
+  function findElement(root: any, predicate: any) {
+    let found: any = null;
+    walkElements(root, function(node: any) {
       if (!predicate(node)) {
         return true;
       }
@@ -656,11 +657,11 @@
     return found;
   }
 
-  function normalizeTextValue(value) {
+  function normalizeTextValue(value: any) {
     return String(value || "").replace(/\s+/g, " ").trim();
   }
 
-  function setOptionalAttr(node, name, value) {
+  function setOptionalAttr(node: any, name: any, value: any) {
     if (!node || !node.setAttribute || !name) {
       return;
     }
@@ -673,16 +674,16 @@
     node.setAttribute(name, String(value));
   }
 
-  function parsedNavigationURL(value) {
+  function parsedNavigationURL(value: any) {
     if (!value) return null;
     try {
       return new URL(value, windowLocationHref());
-    } catch (_error) {
+    } catch (_error: any) {
       return null;
     }
   }
 
-  function normalizedNavigationPath(pathname) {
+  function normalizedNavigationPath(pathname: any) {
     let path = String(pathname || "/");
     if (!path.startsWith("/")) {
       path = "/" + path;
@@ -693,7 +694,7 @@
     return path || "/";
   }
 
-  function navigationURLParts(value) {
+  function navigationURLParts(value: any) {
     const parsed = parsedNavigationURL(value);
     if (!parsed) {
       return null;
@@ -713,7 +714,7 @@
   // same-origin response URL while allowing an HTTP redirect to change the
   // destination path and query. A response fragment remains authoritative
   // only when the original request did not name one.
-  function mergeNavigationResponseHash(requestURL, responseURL) {
+  function mergeNavigationResponseHash(requestURL: any, responseURL: any) {
     const requested = navigationURLParts(requestURL);
     const response = navigationURLParts(responseURL || requestURL);
     if (!response) {
@@ -727,18 +728,18 @@
     return merged.href;
   }
 
-  function isHTTPNavigationURL(url) {
+  function isHTTPNavigationURL(url: any) {
     return !!url && (url.protocol === "http:" || url.protocol === "https:");
   }
 
-  function sameNavigationURL(left, right) {
+  function sameNavigationURL(left: any, right: any) {
     return !!left && !!right && left.origin === right.origin && left.path === right.path && left.search === right.search;
   }
 
   // A queryless managed link names the page route, not only the empty-query
   // representation of that route. An authored query remains exact so tabs,
   // filters, and other query-addressed views do not all claim aria-current.
-  function sameManagedCurrentURL(target, current) {
+  function sameManagedCurrentURL(target: any, current: any) {
     return !!target && !!current && target.origin === current.origin &&
       target.path === current.path && (target.search === "" || target.search === current.search);
   }
@@ -758,7 +759,7 @@
     }
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    const hex = Array.prototype.map.call(bytes, function(byte) {
+    const hex = Array.prototype.map.call(bytes, function(byte: any) {
       return byte.toString(16).padStart(2, "0");
     }).join("");
     return [
@@ -771,15 +772,15 @@
   }
 
   function navigationBeaconConfigs() {
-    return collectElements(document.head, function(node) {
+    return collectElements(document.head, function(node: any) {
       return isElement(node, "SCRIPT")
         && node.hasAttribute
         && node.hasAttribute(NAVIGATION_BEACON_ATTR);
-    }).map(function(node) {
+    }).map(function(node: any) {
       try {
         const config = JSON.parse(String(node.textContent || ""));
         return config && typeof config === "object" ? config : null;
-      } catch (error) {
+      } catch (error: any) {
         reportNavigationFailure("navigation beacon config", error, {
           source: NAVIGATION_BEACON_ATTR,
         });
@@ -788,7 +789,7 @@
     }).filter(Boolean);
   }
 
-  function sendNavigationBeacons(url) {
+  function sendNavigationBeacons(url: any) {
     const parsed = parsedNavigationURL(url);
     if (!parsed) return;
     const path = String(parsed.pathname || "/") + String(parsed.search || "");
@@ -808,7 +809,7 @@
       sentNavigationBeacons.add(key);
 
       const navigationID = navigationUUID();
-      const payload = {};
+      const payload: Record<string, any> = {};
       payload[String(config.pathField || "path")] = path;
       payload[String(config.navigationIDField || "navigation_id")] = navigationID;
       gosxRuntimeRequest(endpoint, {
@@ -817,7 +818,7 @@
         keepalive: config.keepalive !== false,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
-      }).then(function(response) {
+      }).then(function(response: any) {
         if (!response || !response.ok) {
           throw new Error("navigation beacon failed with status " + String(response && response.status || 0));
         }
@@ -826,7 +827,7 @@
           path: path,
           navigationID: navigationID,
         });
-      }).catch(function(error) {
+      }).catch(function(error: any) {
         reportNavigationFailure("navigation beacon", error, {
           source: endpoint,
           telemetry: {
@@ -839,7 +840,7 @@
     }
   }
 
-  function ancestorNavigationURL(parent, child) {
+  function ancestorNavigationURL(parent: any, child: any) {
     if (!parent || !child || parent.origin !== child.origin) {
       return false;
     }
@@ -849,9 +850,9 @@
     return child.path === parent.path || child.path.startsWith(parent.path + "/");
   }
 
-  function collectElements(root, predicate) {
-    const found = [];
-    walkElements(root, function(node) {
+  function collectElements(root: any, predicate?: any) {
+    const found: any[] = [];
+    walkElements(root, function(node: any) {
       if (!predicate || predicate(node)) {
         found.push(node);
       }
@@ -860,8 +861,8 @@
     return found;
   }
 
-  function managedLinks(root) {
-    return collectElements(root || document.body, function(node) {
+  function managedLinks(root?: any) {
+    return collectElements(root || document.body, function(node: any) {
       return isManagedNavigationLink(node);
     });
   }
@@ -870,7 +871,7 @@
     return navigationURLParts(navigationState.currentURL || windowLocationHref()) || navigationURLParts(windowLocationHref());
   }
 
-  function mediaQueryMatches(query) {
+  function mediaQueryMatches(query: any) {
     return typeof window.matchMedia === "function" && window.matchMedia(query).matches;
   }
 
@@ -889,7 +890,7 @@
   }
 
   function currentNavigationSnapshot() {
-    const current = currentNavigationURL();
+    const current: any = currentNavigationURL();
     return {
       phase: navigationState.phase || "idle",
       currentURL: current ? current.href : windowLocationHref(),
@@ -914,7 +915,7 @@
     refreshManagedForms();
   }
 
-  function dispatchNavigationState(reason) {
+  function dispatchNavigationState(reason?: any) {
     dispatchManagedEvent("gosx:navigation:state", {
       detail: {
         reason: reason || "navigation",
@@ -923,25 +924,25 @@
     });
   }
 
-  function setNavigationState(next, reason) {
+  function setNavigationState(next: any, reason?: any) {
     navigationState = Object.assign({}, navigationState, next || {});
     applyNavigationState();
     dispatchNavigationState(reason);
   }
 
-  function dispatchManagedEvent(type, init) {
+  function dispatchManagedEvent(type: any, init?: any) {
     if (typeof document.dispatchEvent !== "function" || typeof CustomEvent !== "function") {
       return;
     }
     document.dispatchEvent(new CustomEvent(type, init || {}));
   }
 
-  function observeNavigation(level, message, fields) {
+  function observeNavigation(level: any, message: any, fields?: any) {
     if (typeof window.__gosx_emit !== "function") return;
     window.__gosx_emit(level, "navigation", message, fields || {});
   }
 
-  function reportNavigationFailure(operation, error, fields) {
+  function reportNavigationFailure(operation: any, error: any, fields?: any) {
     if (error && String(error.name || "") === "AbortError") return null;
     const options = fields || {};
     if (window.__gosx && typeof window.__gosx.reportFailure === "function") {
@@ -965,14 +966,14 @@
     return null;
   }
 
-  function linkPrefetchMode(anchor) {
+  function linkPrefetchMode(anchor: any) {
     const value = String(anchor && anchor.getAttribute && anchor.getAttribute(PREFETCH_ATTR) || "").trim().toLowerCase();
     return value || "intent";
   }
 
-  function shouldPrefetchLink(anchor, trigger) {
+  function shouldPrefetchLink(anchor: any, trigger?: any) {
     if (!isManagedNavigationLink(anchor) || !anchor.getAttribute) return false;
-    const target = navigationURLParts(anchor.getAttribute("href"));
+    const target: any = navigationURLParts(anchor.getAttribute("href"));
     if (!isSameOriginNavigation(target && target.href, windowLocationHref())) return false;
     if (sameNavigationURL(target, currentNavigationURL())) return false;
     const mode = linkPrefetchMode(anchor);
@@ -990,7 +991,7 @@
     return mode === "intent" || mode === "render" || mode === "force";
   }
 
-  function normalizeManagedLinkRelation(value, allowAuto) {
+  function normalizeManagedLinkRelation(value: any, allowAuto?: any) {
     const relation = String(value || "").trim().toLowerCase();
     if (!relation) {
       return "";
@@ -1004,10 +1005,10 @@
     return "none";
   }
 
-  function managedAutoCurrentRelation(anchor, currentURL) {
+  function managedAutoCurrentRelation(anchor: any, currentURL?: any) {
     const href = anchor && anchor.getAttribute ? anchor.getAttribute("href") : "";
-    const target = navigationURLParts(href);
-    const current = navigationURLParts(currentURL || window.location.href);
+    const target: any = navigationURLParts(href);
+    const current: any = navigationURLParts(currentURL || window.location.href);
     if (!target || !current || target.origin !== current.origin) {
       return "none";
     }
@@ -1020,7 +1021,7 @@
     return "none";
   }
 
-  function managedCurrentPolicy(anchor, currentURL) {
+  function managedCurrentPolicy(anchor: any, currentURL?: any) {
     if (!anchor || !anchor.getAttribute) {
       return "auto";
     }
@@ -1035,7 +1036,7 @@
     return legacy === auto ? "auto" : legacy;
   }
 
-  function managedCurrentRelation(anchor, currentURL) {
+  function managedCurrentRelation(anchor: any, currentURL?: any) {
     const policy = managedCurrentPolicy(anchor, currentURL);
     if (anchor && anchor.setAttribute) {
       anchor.setAttribute(LINK_CURRENT_POLICY_ATTR, policy);
@@ -1046,7 +1047,7 @@
     return managedAutoCurrentRelation(anchor, currentURL);
   }
 
-  function syncManagedAriaCurrent(anchor, relation) {
+  function syncManagedAriaCurrent(anchor: any, relation: any) {
     if (!anchor || !anchor.setAttribute) {
       return;
     }
@@ -1063,11 +1064,11 @@
     }
   }
 
-  function refreshManagedLinks(currentURL) {
-    const current = navigationURLParts(currentURL || window.location.href);
-    const pending = navigationURLParts(navigationState.pendingURL);
+  function refreshManagedLinks(currentURL?: any) {
+    const current: any = navigationURLParts(currentURL || window.location.href);
+    const pending: any = navigationURLParts(navigationState.pendingURL);
     for (const anchor of managedLinks(document.body)) {
-      const href = navigationURLParts(anchor.getAttribute("href"));
+      const href: any = navigationURLParts(anchor.getAttribute("href"));
       const relation = managedCurrentRelation(anchor, current && current.href);
       anchor.setAttribute(LINK_CURRENT_ATTR, relation);
       syncManagedAriaCurrent(anchor, relation);
@@ -1089,7 +1090,7 @@
   // `data-gosx-managed="true"` all opt in. A null value (the attribute is
   // absent) is falsy; isManagedFormElement below only calls this after
   // confirming the attribute exists, so that branch is defensive only.
-  function managedFormShorthandTruthy(value) {
+  function managedFormShorthandTruthy(value: any) {
     if (value == null) return false;
     const trimmed = String(value).trim();
     if (trimmed === "") return true;
@@ -1110,19 +1111,19 @@
   // data-gosx-form-state) from refreshManagedForms. FORM_ATTR is left
   // unguarded: it is a framework-written attribute, never hand-authored on
   // a non-form element, so no equivalent risk exists there.
-  function hasNativeNavigationOptOut(node) {
+  function hasNativeNavigationOptOut(node: any) {
     return !!node && !!node.hasAttribute && node.hasAttribute(NATIVE_ATTR);
   }
 
-  function isFrameworkActionURL(value) {
-    const parsed = navigationURLParts(value || windowLocationHref());
+  function isFrameworkActionURL(value: any) {
+    const parsed: any = navigationURLParts(value || windowLocationHref());
     if (!isHTTPNavigationURL(parsed)) return false;
-    const current = navigationURLParts(windowLocationHref());
+    const current: any = navigationURLParts(windowLocationHref());
     if (!isHTTPNavigationURL(current) || parsed.origin !== current.origin) return false;
     return /\/__actions\/[^/]+(?:\/)?$/.test(String(parsed.path || parsed.pathname || ""));
   }
 
-  function isAutoManagedFormElement(form, submitter) {
+  function isAutoManagedFormElement(form: any, submitter?: any) {
     if (!isElement(form, "FORM")) return false;
     if (hasNativeNavigationOptOut(form) || hasNativeNavigationOptOut(submitter)) return false;
     if (formSubmitTarget(form, submitter)) return false;
@@ -1132,7 +1133,7 @@
     return isFrameworkActionURL(formSubmissionAction(form, submitter));
   }
 
-  function isManagedFormElement(node, submitter) {
+  function isManagedFormElement(node: any, submitter?: any) {
     if (!node || !node.hasAttribute || hasNativeNavigationOptOut(node) || hasNativeNavigationOptOut(submitter)) {
       return false;
     }
@@ -1145,11 +1146,11 @@
     return isAutoManagedFormElement(node, submitter);
   }
 
-  function managedForms(root) {
+  function managedForms(root: any) {
     return collectElements(root, isManagedFormElement);
   }
 
-  function normalizeManagedFormMode(value) {
+  function normalizeManagedFormMode(value: any) {
     const mode = String(value || "").trim().toLowerCase();
     if (mode === "get" || mode === "post") {
       return mode;
@@ -1157,7 +1158,7 @@
     return "";
   }
 
-  function managedFormMode(form, submitter) {
+  function managedFormMode(form: any, submitter?: any) {
     const submitterMethod = submitterAttribute(submitter, "formMethod");
     if (submitterMethod) {
       return normalizeManagedFormMode(submitterMethod);
@@ -1188,9 +1189,13 @@
     }
   }
 
-  function submitAction(action, fields, options) {
+  function submitAction(action: any, fields?: any, options?: any) {
     const opts = options || {};
-    const host = actionFormHost(opts);
+    const actionURL = String(action || window.location.href);
+    if (!isSameOriginNavigation(actionURL, windowLocationHref())) {
+      throw new Error("blocked cross-origin managed action: " + actionURL);
+    }
+    const host: any = actionFormHost(opts);
     const form = document.createElement("form");
     const method = normalizeManagedFormMode(opts.method) || "post";
     form.setAttribute("method", method);
@@ -1206,7 +1211,7 @@
       appendActionField(form, entry[0], entry[1]);
     }
 
-    if (!entries.some(function(entry) { return entry[0] === "csrf_token"; })) {
+    if (!entries.some(function(entry: any) { return entry[0] === "csrf_token"; })) {
       const csrfToken = resolveActionCSRFToken(host, opts);
       if (csrfToken) {
         appendActionField(form, "csrf_token", csrfToken);
@@ -1224,11 +1229,11 @@
         form.parentNode.removeChild(form);
       }
     });
-    form.__gosxSubmitPromise = done;
+    (form as any).__gosxSubmitPromise = done;
     return form;
   }
 
-  function actionFormHost(options) {
+  function actionFormHost(options?: any) {
     const root = options && options.root;
     if (root && typeof root.appendChild === "function") {
       return root;
@@ -1236,15 +1241,9 @@
     return resolveMainTarget(document.body) || document.body;
   }
 
-  function actionFieldEntries(fields) {
-    const entries = [];
+  function actionFieldEntries(fields?: any) {
+    const entries: any[] = [];
     if (!fields) {
-      return entries;
-    }
-    if (typeof fields.forEach === "function") {
-      fields.forEach(function(value, key) {
-        entries.push([String(key), value]);
-      });
       return entries;
     }
     if (Array.isArray(fields)) {
@@ -1254,13 +1253,19 @@
       }
       return entries;
     }
+    if (typeof fields.forEach === "function") {
+      fields.forEach(function(value: any, key: any) {
+        entries.push([String(key), value]);
+      });
+      return entries;
+    }
     for (const key of Object.keys(fields)) {
       entries.push([String(key), fields[key]]);
     }
     return entries;
   }
 
-  function appendActionField(form, name, value) {
+  function appendActionField(form: any, name: any, value: any) {
     if (Array.isArray(value)) {
       for (const item of value) {
         appendActionField(form, name, item);
@@ -1275,7 +1280,7 @@
     form.appendChild(input);
   }
 
-  function resolveActionCSRFToken(host, options) {
+  function resolveActionCSRFToken(host: any, options?: any) {
     if (options && options.csrf != null) {
       return String(options.csrf);
     }
@@ -1286,7 +1291,7 @@
       || csrfTokenFromMeta();
   }
 
-  function csrfTokenFromElement(element) {
+  function csrfTokenFromElement(element: any) {
     if (!element || !element.getAttribute) {
       return "";
     }
@@ -1298,15 +1303,15 @@
     );
   }
 
-  function csrfTokenFromInput(root) {
-    const input = findElement(root, function(node) {
+  function csrfTokenFromInput(root: any) {
+    const input: any = findElement(root, function(node: any) {
       return isElement(node, "INPUT") && node.getAttribute && node.getAttribute("name") === "csrf_token";
     });
     return input ? String(input.value || input.getAttribute("value") || "") : "";
   }
 
   function csrfTokenFromMeta() {
-    const meta = findElement(document.head, function(node) {
+    const meta: any = findElement(document.head, function(node: any) {
       return isElement(node, "META")
         && node.getAttribute
         && (node.getAttribute("name") === "csrf-token" || node.getAttribute("name") === "gosx-csrf-token");
@@ -1314,20 +1319,20 @@
     return meta ? String(meta.getAttribute("content") || "") : "";
   }
 
-  function prefetchManagedLinks(trigger) {
+  function prefetchManagedLinks(trigger?: any) {
     for (const anchor of managedLinks(document.body)) {
       prefetchLink(anchor, trigger);
     }
   }
 
-  function findElementByID(root, id) {
+  function findElementByID(root: any, id: any) {
     if (!id) return null;
-    return findElement(root, function(node) {
+    return findElement(root, function(node: any) {
       return node.getAttribute && node.getAttribute("id") === id;
     });
   }
 
-  function isNaturallyFocusable(node) {
+  function isNaturallyFocusable(node: any) {
     if (!node || node.nodeType !== 1) {
       return false;
     }
@@ -1353,7 +1358,7 @@
     }
   }
 
-  function ensureFocusable(node) {
+  function ensureFocusable(node: any) {
     if (!node || !node.setAttribute || isNaturallyFocusable(node)) {
       return;
     }
@@ -1363,7 +1368,7 @@
     }
   }
 
-  function focusElement(node, preventScroll) {
+  function focusElement(node: any, preventScroll?: any) {
     if (!node || typeof node.focus !== "function") {
       return;
     }
@@ -1377,14 +1382,14 @@
   }
 
   function ensureNavigationAnnouncer() {
-    const existing = findElement(document.body, function(node) {
+    const existing: any = findElement(document.body, function(node: any) {
       return node.hasAttribute && node.hasAttribute(ANNOUNCER_ATTR);
     });
     if (existing) {
       return existing;
     }
 
-    const region = document.createElement("div");
+    const region: any = document.createElement("div");
     region.setAttribute(ANNOUNCER_ATTR, "");
     region.setAttribute("role", "status");
     region.setAttribute("aria-live", "polite");
@@ -1394,7 +1399,7 @@
     return region;
   }
 
-  function announceNavigation(message) {
+  function announceNavigation(message: any) {
     const text = normalizeTextValue(message);
     if (!text) {
       return "";
@@ -1414,12 +1419,12 @@
   }
 
   function managedToastHost() {
-    return findElement(document.body, function(node) {
+    return findElement(document.body, function(node: any) {
       return node.hasAttribute && node.hasAttribute(TOAST_HOST_ATTR);
     });
   }
 
-  function removeManagedToast(toast, reason) {
+  function removeManagedToast(toast: any, reason?: any) {
     if (!toast || !toast.parentNode) return false;
     const host = toast.parentNode;
     host.removeChild(toast);
@@ -1432,8 +1437,8 @@
     return true;
   }
 
-  function managedToastDismissTarget(node) {
-    let current = node;
+  function managedToastDismissTarget(node: any) {
+    let current: any = node;
     while (current && current !== document.body) {
       if (current.hasAttribute && current.hasAttribute(TOAST_DISMISS_ATTR)) return current;
       current = current.parentNode;
@@ -1441,8 +1446,8 @@
     return null;
   }
 
-  function managedToastForDismiss(button) {
-    let current = button;
+  function managedToastForDismiss(button: any) {
+    let current: any = button;
     while (current && current !== document.body) {
       if (current.hasAttribute && current.hasAttribute(TOAST_ATTR)) return current;
       current = current.parentNode;
@@ -1450,8 +1455,8 @@
     return null;
   }
 
-  function presentManagedFormToast(response, result) {
-    const host = managedToastHost();
+  function presentManagedFormToast(response: any, result: any) {
+    const host: any = managedToastHost();
     if (!host) return null;
 
     const failed = managedActionFailed(response, result);
@@ -1481,7 +1486,7 @@
     toast.appendChild(dismiss);
     host.appendChild(toast);
 
-    const visible = collectElements(host, function(node) {
+    const visible: any[] = collectElements(host, function(node: any) {
       return node.hasAttribute && node.hasAttribute(TOAST_ATTR);
     });
     while (visible.length > TOAST_MAX_VISIBLE) {
@@ -1499,8 +1504,8 @@
     return toast;
   }
 
-  function customAnnouncement(root) {
-    const node = findElement(root, function(candidate) {
+  function customAnnouncement(root: any) {
+    const node: any = findElement(root, function(candidate: any) {
       return candidate.hasAttribute && candidate.hasAttribute(ANNOUNCE_ATTR);
     });
     if (!node) {
@@ -1514,19 +1519,19 @@
     return normalizeTextValue(node.textContent);
   }
 
-  function resolveMainTarget(root) {
-    return findElement(root, function(node) {
+  function resolveMainTarget(root: any) {
+    return findElement(root, function(node: any) {
       return node.hasAttribute && node.hasAttribute(MAIN_ATTR);
-    }) || findElement(root, function(node) {
+    }) || findElement(root, function(node: any) {
       return isElement(node, "MAIN");
-    }) || findElement(root, function(node) {
+    }) || findElement(root, function(node: any) {
       return String((node.getAttribute && node.getAttribute("role")) || "").toLowerCase() === "main";
-    }) || findElement(root, function(node) {
+    }) || findElement(root, function(node: any) {
       return isElement(node, "H1");
     }) || document.body;
   }
 
-  function resolveHashTarget(url) {
+  function resolveHashTarget(url: any) {
     const hash = String(url && url.hash || "");
     if (hash.length <= 1) {
       return null;
@@ -1540,10 +1545,10 @@
     return findElementByID(document.body, targetID);
   }
 
-  function resolveNavigationA11y(nextURL) {
+  function resolveNavigationA11y(nextURL: any) {
     const url = new URL(nextURL, window.location.href);
-    const hashTarget = resolveHashTarget(url);
-    const focusTarget = hashTarget || resolveMainTarget(document.body);
+    const hashTarget: any = resolveHashTarget(url);
+    const focusTarget: any = hashTarget || resolveMainTarget(document.body);
     const announcement = customAnnouncement(document.body)
       || normalizeTextValue(document.title)
       || normalizeTextValue(focusTarget && focusTarget.textContent);
@@ -1566,7 +1571,7 @@
   // the "full re-mount" behavior reuse is meant to skip. Recurses so a
   // reusable element nested inside a freshly-cloned wrapper (its ancestor
   // isn't itself reused) still gets adopted.
-  function adoptOrClone(node, baseURL, reused) {
+  function adoptOrClone(node: any, baseURL: any, reused?: any) {
     if (!reused || reused.size === 0) {
       return cloneIntoDocument(node, baseURL);
     }
@@ -1577,7 +1582,7 @@
       }
     }
     if (node && typeof node.cloneNode === "function") {
-      const shallow = node.cloneNode(false);
+      const shallow: any = node.cloneNode(false);
       normalizeNodeURLs(shallow, baseURL);
       for (const child of toArray(node.childNodes)) {
         shallow.appendChild(adoptOrClone(child, baseURL, reused));
@@ -1587,7 +1592,7 @@
     return node;
   }
 
-  function navigationNodeKey(node) {
+  function navigationNodeKey(node: any) {
     if (!node || node.nodeType !== 1 || !node.getAttribute) return "";
     const id = String(node.getAttribute("id") || "");
     if (id) return "id:" + id;
@@ -1595,7 +1600,7 @@
     return key ? "key:" + key : "";
   }
 
-  function navigationRuntimeUnsafe(node) {
+  function navigationRuntimeUnsafe(node: any) {
     if (!node || node.nodeType !== 1) return false;
     const tag = String(node.tagName || "").toUpperCase();
     // Custom elements and browser media/canvas containers carry opaque state;
@@ -1616,7 +1621,7 @@
     return false;
   }
 
-  function navigationNodesCanReconcile(current, incoming) {
+  function navigationNodesCanReconcile(current: any, incoming: any) {
     if (!current || !incoming || current.nodeType !== incoming.nodeType) return false;
     if (current.nodeType === 3) return true;
     if (current.nodeType !== 1) return false;
@@ -1660,21 +1665,21 @@
     return true;
   }
 
-  function navigationAttributeValue(name, value, baseURL) {
+  function navigationAttributeValue(name: any, value: any, baseURL: any) {
     if (URL_ATTRS.indexOf(name) >= 0) return absolutizeURL(value, baseURL);
     if (name === "srcset") return absolutizeSrcset(value, baseURL);
     return value;
   }
 
-  function reconcileNavigationAttributes(current, incoming, baseURL) {
-    const incomingEntries = attributeEntries(incoming).filter(function(entry) {
+  function reconcileNavigationAttributes(current: any, incoming: any, baseURL: any) {
+    const incomingEntries = attributeEntries(incoming).filter(function(entry: any) {
       return !gosxHost.attributes.isReservedDispatchName(entry.name);
     });
-    const incomingNames = new Set(incomingEntries.map(function(entry) { return entry.name; }));
-    for (const entry of attributeEntries(current)) {
+    const incomingNames = new Set(incomingEntries.map(function(entry: any) { return entry.name; }));
+    for (const entry of attributeEntries(current) as any) {
       if (!gosxHost.attributes.isReservedDispatchName(entry.name) && !incomingNames.has(entry.name)) current.removeAttribute(entry.name);
     }
-    for (const entry of incomingEntries) {
+    for (const entry of incomingEntries as any) {
       const value = navigationAttributeValue(entry.name, entry.value, baseURL);
       if (current.getAttribute(entry.name) !== value) {
         current.setAttribute(entry.name, value);
@@ -1682,7 +1687,7 @@
     }
   }
 
-  function navigationControlKind(node) {
+  function navigationControlKind(node: any) {
     const tag = String(node && node.tagName || "").toUpperCase();
     if (node && (node.isContentEditable === true
         || String(node.getAttribute && node.getAttribute("contenteditable") || "").toLowerCase() === "true")) {
@@ -1700,13 +1705,13 @@
     return "text";
   }
 
-  function navigationDefaultValue(node) {
+  function navigationDefaultValue(node: any) {
     if (typeof node.defaultValue === "string") return node.defaultValue;
     if (isElement(node, "TEXTAREA")) return String(node.textContent || "");
     return String(node.getAttribute && node.getAttribute("value") || "");
   }
 
-  function navigationSelectDirty(node) {
+  function navigationSelectDirty(node: any) {
     const options = node && typeof node.querySelectorAll === "function"
       ? toArray(node.querySelectorAll("option"))
       : [];
@@ -1720,8 +1725,8 @@
     return false;
   }
 
-  function navigationSelectedValues(node) {
-    const values = [];
+  function navigationSelectedValues(node: any) {
+    const values: any[] = [];
     const options = node && typeof node.querySelectorAll === "function"
       ? toArray(node.querySelectorAll("option"))
       : [];
@@ -1735,7 +1740,7 @@
     return values;
   }
 
-  function captureNavigationControlState(node) {
+  function captureNavigationControlState(node: any) {
     const kind = navigationControlKind(node);
     if (!kind) return null;
     const focused = document.activeElement === node;
@@ -1770,7 +1775,7 @@
     return state;
   }
 
-  function incomingNavigationControlValue(node) {
+  function incomingNavigationControlValue(node: any) {
     if (isElement(node, "INPUT") && node.hasAttribute("value")) {
       return String(node.getAttribute("value") || "");
     }
@@ -1782,7 +1787,7 @@
     return node.value;
   }
 
-  function restoreNavigationSelection(node, state) {
+  function restoreNavigationSelection(node: any, state: any) {
     if (!state || !state.focused || typeof state.selectionStart !== "number" || typeof state.selectionEnd !== "number") {
       return;
     }
@@ -1797,7 +1802,7 @@
     } catch (_) {}
   }
 
-  function applyNavigationControlState(current, incoming, state) {
+  function applyNavigationControlState(current: any, incoming: any, state: any) {
     if (!state) return;
     if (state.preserve) {
       if (state.kind === "editable") {
@@ -1836,7 +1841,7 @@
     }
   }
 
-  function reconcileNavigationNode(current, incoming, baseURL, reused) {
+  function reconcileNavigationNode(current: any, incoming: any, baseURL: any, reused: any) {
     if (current.nodeType === 3) {
       const text = String(incoming.textContent || "");
       if (current.textContent !== text) current.textContent = text;
@@ -1852,7 +1857,7 @@
     return current;
   }
 
-  function uniqueNavigationChildrenByKey(parent) {
+  function uniqueNavigationChildrenByKey(parent: any) {
     const keyed = new Map();
     const duplicate = new Set();
     for (const child of toArray(parent && parent.childNodes)) {
@@ -1868,13 +1873,13 @@
     return keyed;
   }
 
-  function reusableNavigationNode(incoming, reused) {
+  function reusableNavigationNode(incoming: any, reused: any) {
     if (!incoming || incoming.nodeType !== 1 || !incoming.getAttribute || !reused) return null;
     const id = String(incoming.getAttribute("id") || "");
     return id && reused.has(id) ? reused.get(id) : null;
   }
 
-  function navigatedBodyChildIncluded(child) {
+  function navigatedBodyChildIncluded(child: any) {
     return !(isElement(child, "SCRIPT") && child.hasAttribute(SCRIPT_ROLE) && child.getAttribute("src"));
   }
 
@@ -1882,7 +1887,7 @@
   // identity; unkeyed nodes are reused only in the same position and only
   // when their element type is safe. This intentionally avoids a fuzzy global
   // match that could attach old listeners/state to unrelated route content.
-  function reconcileNavigationChildren(parent, incomingParent, baseURL, reused) {
+  function reconcileNavigationChildren(parent: any, incomingParent: any, baseURL: any, reused: any) {
     const keyed = uniqueNavigationChildrenByKey(parent);
     const seenIncomingKeys = new Set();
     const incomingChildren = toArray(incomingParent && incomingParent.childNodes).filter(navigatedBodyChildIncluded);
@@ -1892,7 +1897,7 @@
       const atPosition = parent.childNodes[outputIndex] || null;
       const key = navigationNodeKey(incoming);
       const adopted = reusableNavigationNode(incoming, reused);
-      let current = null;
+      let current: any = null;
 
       if (adopted) {
         current = adopted;
@@ -1923,17 +1928,17 @@
     }
   }
 
-  function navigationNodeConnected(node) {
+  function navigationNodeConnected(node: any) {
     const root = document.documentElement || document.body;
     return !!node && !!root && (!root.contains || root.contains(node));
   }
 
-  function navigationEditableFocus(node) {
+  function navigationEditableFocus(node: any) {
     if (!node || node.nodeType !== 1) return false;
     return !!navigationControlKind(node);
   }
 
-  function replaceBody(nextDoc, baseURL, reuseIDs) {
+  function replaceBody(nextDoc: any, baseURL: any, reuseIDs: any) {
     const body = document.body;
     const nextBody = nextDoc.body;
     const activeElement = document.activeElement;
@@ -1948,9 +1953,9 @@
     // record.mount.id sidesteps that distinction entirely by using whatever
     // id the live element actually has.
     const reused = new Map();
-    if (reuseIDs && typeof reuseIDs.forEach === "function" && window.__gosx && window.__gosx.engines) {
-      reuseIDs.forEach(function(engineID) {
-        const record = window.__gosx.engines.get(engineID);
+    if (reuseIDs && typeof reuseIDs.forEach === "function" && window.__gosx && (window.__gosx as any).engines) {
+      reuseIDs.forEach(function(engineID: any) {
+        const record = (window.__gosx as any).engines.get(engineID);
         const el = record && record.mount;
         if (el && el.id) reused.set(el.id, el);
       });
@@ -1964,7 +1969,7 @@
     };
   }
 
-  function inlineNavigationScriptCanReplay(script) {
+  function inlineNavigationScriptCanReplay(script: any) {
     if (!isElement(script, "SCRIPT")) return false;
     if (!script.hasAttribute(NAV_INLINE_REPLAY_ATTR)) return false;
     if (script.hasAttribute(SCRIPT_ROLE)) return false;
@@ -1981,12 +1986,12 @@
   // "pre-bootstrap" runs before managed scripts load and before the engine
   // bootstrap consumes the manifest. Every other value replays after
   // bootstrap completes.
-  function inlineNavigationReplayPhase(script) {
+  function inlineNavigationReplayPhase(script: any) {
     const value = String(script.getAttribute(NAV_INLINE_REPLAY_ATTR) || "").trim().toLowerCase();
     return value === "pre-bootstrap" ? "pre-bootstrap" : "post";
   }
 
-  function replayInlineNavigationScripts(root, phase) {
+  function replayInlineNavigationScripts(root: any, phase: any) {
     if (!root || typeof root.querySelectorAll !== "function") return;
     const activePhase = phase === "pre-bootstrap" ? "pre-bootstrap" : "post";
     const scripts = root.querySelectorAll("script[" + NAV_INLINE_REPLAY_ATTR + "]");
@@ -1998,7 +2003,7 @@
         continue;
       }
       const executable = document.createElement("script");
-      for (const attr of attributeEntries(script)) {
+      for (const attr of attributeEntries(script) as any) {
         // The fetched document is untrusted with respect to the current
         // response's authorization. Never carry its nonce into the live
         // document; the active document's nonce is the only one that can
@@ -2016,13 +2021,13 @@
     }
   }
 
-  function collectManagedScripts(root, baseURL) {
-    const found = [];
-    function walk(node) {
+  function collectManagedScripts(root: any, baseURL: any) {
+    const found: any[] = [];
+    function walk(node: any) {
       if (!node || !node.childNodes) return;
       for (const child of toArray(node.childNodes)) {
         if (isElement(child, "SCRIPT") && child.hasAttribute(SCRIPT_ROLE) && child.getAttribute("src")) {
-          const attributes = {};
+          const attributes: Record<string, any> = {};
           for (const name of ["type", "integrity", "crossorigin", "referrerpolicy"]) {
             if (child.hasAttribute(name)) attributes[name] = child.getAttribute(name) || "";
           }
@@ -2039,9 +2044,9 @@
     return found;
   }
 
-  function findLoadedScript(src, includePending) {
+  function findLoadedScript(src: any, includePending?: any) {
     const scripts = document.querySelectorAll("script[src]");
-    for (const script of scripts) {
+    for (const script of scripts as any) {
       if (absolutizeURL(script.getAttribute("src"), windowLocationHref()) === src) {
         if (!includePending && script.getAttribute("data-gosx-script-loaded") === "pending") {
           continue;
@@ -2052,13 +2057,13 @@
     return null;
   }
 
-  function loadManagedScriptTag(role, src, attributes) {
+  function loadManagedScriptTag(role: any, src: any, attributes?: any) {
     const existing = findLoadedScript(src);
     if (existing) {
       existing.setAttribute(SCRIPT_ROLE, existing.getAttribute(SCRIPT_ROLE) || role || "managed");
       return Promise.resolve(false);
     }
-    return gosxHost.scripts.load({
+    return (gosxHost as any).scripts.load({
       src, role: role || "managed", async: false, nonce: applyCurrentNonce, integrity: attributes && attributes.integrity,
       attributes: {
         type: attributes && attributes.type || "text/javascript",
@@ -2066,12 +2071,12 @@
         referrerpolicy: attributes && attributes.referrerpolicy || "no-referrer",
         "data-gosx-script-load": "dom", "data-gosx-script-loaded": "pending",
       },
-      ready(script) { script.setAttribute("data-gosx-script-loaded", "true"); return false; },
+      ready(script: any) { script.setAttribute("data-gosx-script-loaded", "true"); return false; },
       failure() { return new Error("script load failed: " + src); },
     });
   }
 
-  async function loadManagedScript(role, src, attributes) {
+  async function loadManagedScript(role: any, src?: any, attributes?: any) {
     if (!src) return false;
     // gosxHost.lifecycle.bootstrapPage is a forwarding shim installed by
     // compatibility.ts on every page (see compatibility.ts), so it is always
@@ -2108,15 +2113,15 @@
     return role === "bootstrap";
   }
 
-  async function ensureManagedScripts(nextDoc, baseURL, collectedScripts) {
+  async function ensureManagedScripts(nextDoc: any, baseURL: any, collectedScripts: any) {
     const scripts = Array.isArray(collectedScripts)
       ? collectedScripts
       : collectManagedScripts(nextDoc.head, baseURL).concat(collectManagedScripts(nextDoc.body, baseURL));
-    scripts.sort(function(a, b) {
+    scripts.sort(function(a: any, b: any) {
       // The wrapped standard-Go shim captures its Go constructor without
       // replacing TinyGo's shared constructor. Load it first, then TinyGo,
       // before any bootstrap can instantiate either runtime.
-      const order = {
+      const order: Record<string, number> = {
         "host-compat": -2,
         relay: -1,
         "standard-go-wasm-exec": 0,
@@ -2150,17 +2155,17 @@
   // window.__gosx_bootstrap_page/__gosx_dispose_page live at call time — would
   // then be silently skipped. Forwarding through
   // gosxHostCompatibility keeps every later installer live, matching main.
-  async function disposeCurrentPage(reuseIDs, nextDoc) {
+  async function disposeCurrentPage(reuseIDs: any, nextDoc: any) {
     await gosxHostCompatibility.forward("__gosx_dispose_page", [reuseIDs, nextDoc]);
   }
 
-  async function bootstrapCurrentPage(bootstrapLoadedNow, reuseIDs) {
+  async function bootstrapCurrentPage(bootstrapLoadedNow: any, reuseIDs: any) {
     if (!bootstrapLoadedNow) {
       await gosxHostCompatibility.forward("__gosx_bootstrap_page", [reuseIDs]);
     }
   }
 
-  function updateHistory(url, replace) {
+  function updateHistory(url: any, replace: any) {
     if (!window.history) return;
     if (replace && typeof window.history.replaceState === "function") {
       window.history.replaceState({}, "", url);
@@ -2171,14 +2176,14 @@
     }
   }
 
-  function shouldHandleLink(anchor, event) {
+  function shouldHandleLink(anchor: any, event: any) {
     if (!isManagedNavigationLink(anchor)) return false;
     if (!isPrimaryNavigationEvent(event)) return false;
     if (!allowsManagedLinkHandling(anchor)) return false;
     return isSameOriginNavigation(anchor.getAttribute("href"), windowLocationHref());
   }
 
-  function isManagedNavigationLink(anchor) {
+  function isManagedNavigationLink(anchor: any) {
     if (!anchor || !anchor.hasAttribute || hasNativeNavigationOptOut(anchor)) return false;
     if (anchor.hasAttribute(LINK_ATTR)) return true;
     // Explicit markers remain supported for compatibility and policy
@@ -2189,7 +2194,7 @@
       && isSameOriginNavigation(anchor.getAttribute("href"), windowLocationHref());
   }
 
-  function isPrimaryNavigationEvent(event) {
+  function isPrimaryNavigationEvent(event: any) {
     return !!event
       && !event.defaultPrevented
       && event.button === 0
@@ -2199,7 +2204,7 @@
       && !event.altKey;
   }
 
-  function allowsManagedLinkHandling(anchor) {
+  function allowsManagedLinkHandling(anchor: any) {
     if (!anchor) {
       return false;
     }
@@ -2210,13 +2215,13 @@
     return !!href && href[0] !== "#";
   }
 
-  function isSameOriginNavigation(value, baseURL) {
+  function isSameOriginNavigation(value: any, baseURL: any) {
     const url = navigationURLParts(value);
     const current = navigationURLParts(baseURL || windowLocationHref());
-    return isHTTPNavigationURL(url) && isHTTPNavigationURL(current) && url.origin === current.origin;
+    return isHTTPNavigationURL(url) && isHTTPNavigationURL(current) && (url as any).origin === (current as any).origin;
   }
 
-  function closestLink(node) {
+  function closestLink(node: any) {
     let current = node;
     while (current) {
       if (isManagedNavigationLink(current)) {
@@ -2227,7 +2232,7 @@
     return null;
   }
 
-  function shouldHandleForm(form, event) {
+  function shouldHandleForm(form: any, event: any) {
     if (event.defaultPrevented) return false;
     const submitter = event && event.submitter ? event.submitter : null;
     if (!isManagedFormElement(form, submitter)) return false;
@@ -2240,7 +2245,7 @@
     return isSameOriginNavigation(action, windowLocationHref());
   }
 
-  function submitterAttribute(submitter, name) {
+  function submitterAttribute(submitter: any, name: any) {
     if (!submitter) return "";
     const attrName = submitterAttributeName(name);
     if (!submitter.hasAttribute || !submitter.hasAttribute(attrName)) {
@@ -2253,22 +2258,22 @@
     return typeof submitter.getAttribute === "function" ? String(submitter.getAttribute(attrName) || "") : "";
   }
 
-  function submitterProperty(submitter, name) {
+  function submitterProperty(submitter: any, name: any) {
     if (!submitter || !name) return "";
     const value = submitter[name];
     return typeof value === "string" && value ? value : "";
   }
 
-  function submitterAttributeName(name) {
+  function submitterAttributeName(name: any) {
     const key = String(name || "").trim();
-    return SUBMITTER_ATTRS[key] || key.toLowerCase();
+    return (SUBMITTER_ATTRS as { formAction: string; formMethod: string; formTarget: string } as Record<string, string>)[key] || key.toLowerCase();
   }
 
-  function formSubmissionMethod(form, submitter) {
+  function formSubmissionMethod(form: any, submitter: any) {
     return managedFormMode(form, submitter).toUpperCase();
   }
 
-  function formSubmissionAction(form, submitter) {
+  function formSubmissionAction(form: any, submitter: any) {
     return String(
       submitterAttribute(submitter, "formAction")
       || (form && form.getAttribute ? form.getAttribute("action") : "")
@@ -2276,7 +2281,7 @@
     );
   }
 
-  function formSubmitTarget(form, submitter) {
+  function formSubmitTarget(form: any, submitter: any) {
     return String(
       submitterAttribute(submitter, "formTarget")
       || (form && form.getAttribute ? form.getAttribute("target") : "")
@@ -2284,8 +2289,8 @@
     ).trim();
   }
 
-  function serializeForm(form, submitter) {
-    const formData = new FormData(form);
+  function serializeForm(form: any, submitter: any) {
+    const formData = submitter ? new FormData(form, submitter) : new FormData(form);
     const submitterName = submitter && (submitter.name || (typeof submitter.getAttribute === "function" ? submitter.getAttribute("name") : ""));
     const submitterValue = submitter && (submitter.value || (typeof submitter.getAttribute === "function" ? submitter.getAttribute("value") : "") || "");
     if (submitterName && !formData.has(submitterName)) {
@@ -2294,14 +2299,14 @@
     return formData;
   }
 
-  function formCSRFToken(formData) {
+  function formCSRFToken(formData: any) {
     if (!formData || typeof formData.get !== "function") return "";
     const token = formData.get("csrf_token");
     if (token == null) return "";
     return String(token);
   }
 
-  function captureManagedFormState(form) {
+  function captureManagedFormState(form: any) {
     if (!form || !form.getAttribute) {
       return { pending: null, state: null };
     }
@@ -2311,7 +2316,7 @@
     };
   }
 
-  function setManagedFormPending(form) {
+  function setManagedFormPending(form: any) {
     if (!form || !form.setAttribute) {
       return;
     }
@@ -2319,7 +2324,7 @@
     form.setAttribute(FORM_STATE_ATTR, "pending");
   }
 
-  function restoreManagedFormState(form, snapshot) {
+  function restoreManagedFormState(form: any, snapshot: any) {
     if (!form) {
       return;
     }
@@ -2340,7 +2345,7 @@
     }
   }
 
-  function dispatchManagedFormNavigate(action, method) {
+  function dispatchManagedFormNavigate(action: any, method: any) {
     dispatchManagedEvent("gosx:form:navigate", {
       detail: {
         action: action,
@@ -2349,7 +2354,7 @@
     });
   }
 
-  function dispatchManagedFormResult(action, method, response, result) {
+  function dispatchManagedFormResult(action: any, method: any, response: any, result: any) {
     dispatchManagedEvent("gosx:form:result", {
       detail: {
         action: action,
@@ -2366,7 +2371,7 @@
   // action contract says {ok:true}, so the parsed result is authoritative when
   // it carries a boolean ok field. Transport status remains the fallback for
   // non-action or malformed responses; field errors always fail the action.
-  function managedActionFailed(response, result) {
+  function managedActionFailed(response: any, result: any) {
     const fieldErrors = result && result.fieldErrors && typeof result.fieldErrors === "object"
       ? Object.keys(result.fieldErrors)
       : [];
@@ -2375,7 +2380,7 @@
     return !response || !response.ok;
   }
 
-  async function parseJSONResponse(response) {
+  async function parseJSONResponse(response: any) {
     if (window.__gosx && window.__gosx.transport && typeof window.__gosx.transport.json === "function") {
       return window.__gosx.transport.json(response);
     }
@@ -2386,48 +2391,48 @@
     }
   }
 
-  function applyManagedFormData(result) {
+  function applyManagedFormData(result: any) {
     if (result && result.data && typeof window.__gosx_set_input_batch === "function") {
       window.__gosx_set_input_batch(JSON.stringify(result.data));
     }
   }
 
-  function hasClass(node, className) {
+  function hasClass(node: any, className: any) {
     const value = String(node && node.getAttribute && node.getAttribute("class") || "");
     return value.split(/\s+/).indexOf(className) >= 0;
   }
 
-  function managedFormControls(form) {
-    return collectElements(form, function(node) {
+  function managedFormControls(form: any) {
+    return collectElements(form, function(node: any) {
       const tag = String(node.tagName || "").toUpperCase();
       return (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA")
         && !!node.getAttribute("name");
     });
   }
 
-  function managedFormFieldControls(form, name, controls) {
+  function managedFormFieldControls(form: any, name: any, controls: any) {
     const fieldName = String(name);
     const css = window.CSS;
     if (form && typeof form.querySelectorAll === "function" && css && typeof css.escape === "function") {
       try {
-        const matches = toArray(form.querySelectorAll('[name="' + css.escape(fieldName) + '"]')).filter(function(control) {
+        const matches = toArray(form.querySelectorAll('[name="' + css.escape(fieldName) + '"]')).filter(function(control: any) {
           return !form.contains || form.contains(control);
         });
         if (matches.length > 0) return matches;
       } catch (_) {}
     }
-    return controls.filter(function(control) {
+    return controls.filter(function(control: any) {
       return String(control.getAttribute("name") || "") === fieldName;
     });
   }
 
-  function managedFormErrorNodes(form) {
-    return collectElements(form, function(node) {
+  function managedFormErrorNodes(form: any) {
+    return collectElements(form, function(node: any) {
       return hasClass(node, "form-error");
     });
   }
 
-  function describedFormError(form, control) {
+  function describedFormError(form: any, control: any) {
     const ids = String(control && control.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
     for (const id of ids) {
       const node = document.getElementById(id);
@@ -2436,7 +2441,7 @@
     return null;
   }
 
-  function managedFieldError(form, controls, fieldName, errors) {
+  function managedFieldError(form: any, controls: any, fieldName: any, errors: any) {
     for (const control of controls) {
       const described = describedFormError(form, control);
       if (described) return described;
@@ -2449,7 +2454,7 @@
     return errors.length === 1 ? errors[0] : null;
   }
 
-  function linkControlDescription(control, errorNode) {
+  function linkControlDescription(control: any, errorNode: any) {
     if (!control || !errorNode) return;
     let id = errorNode.getAttribute("id");
     if (!id) {
@@ -2467,10 +2472,10 @@
     }
   }
 
-  function clearManagedControlDescription(control) {
+  function clearManagedControlDescription(control: any) {
     const managed = String(control.getAttribute(FORM_ERROR_DESCRIPTION_ATTR) || "").split(/\s+/).filter(Boolean);
     if (managed.length === 0) return;
-    const ids = String(control.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean).filter(function(id) {
+    const ids = String(control.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean).filter(function(id: any) {
       return managed.indexOf(id) < 0;
     });
     if (ids.length > 0) {
@@ -2481,13 +2486,13 @@
     control.removeAttribute(FORM_ERROR_DESCRIPTION_ATTR);
   }
 
-  function managedFormStatus(form) {
-    return findElement(form, function(node) {
+  function managedFormStatus(form: any) {
+    return findElement(form, function(node: any) {
       return hasClass(node, "form-status") || hasClass(node, "action-message");
     });
   }
 
-  function managedFormControlFocusable(control, form) {
+  function managedFormControlFocusable(control: any, form: any) {
     if (!control || control.disabled === true || control.hasAttribute("disabled")) return false;
     if (String(control.tagName || "").toUpperCase() === "INPUT"
         && String(control.getAttribute("type") || "").toLowerCase() === "hidden") return false;
@@ -2504,7 +2509,7 @@
     return true;
   }
 
-  function projectManagedFormResult(form, response, result) {
+  function projectManagedFormResult(form: any, response: any, result: any) {
     if (!form || String(form.getAttribute(FORM_PROJECT_ATTR) || "").toLowerCase() === "off") return;
     const controls = managedFormControls(form);
     const errorNodes = managedFormErrorNodes(form);
@@ -2533,7 +2538,7 @@
       }
     }
 
-    let firstInvalid = null;
+    let firstInvalid: any = null;
     for (const control of controls) {
       if (control.getAttribute("aria-invalid") === "true" && managedFormControlFocusable(control, form)) {
         firstInvalid = control;
@@ -2558,12 +2563,12 @@
     }
   }
 
-  async function submitManagedGetForm(url, method, formData) {
+  async function submitManagedGetForm(url: any, method: any, formData?: any) {
     await navigate(formNavigationURL(url, formData).href, { replace: false });
     dispatchManagedFormNavigate(url.href, method);
   }
 
-  function hardNavigate(url, replace) {
+  function hardNavigate(url: any, replace?: any) {
     const location = window.location;
     if (replace && typeof location.replace === "function") {
       location.replace(url);
@@ -2574,7 +2579,7 @@
     }
   }
 
-  function reportManagedActionResponseFailure(operation, error, url, method) {
+  function reportManagedActionResponseFailure(operation: any, error: any, url: any, method?: any) {
     console.error("[gosx] " + operation + " failed:", error);
     reportNavigationFailure(operation, error, {
       source: url,
@@ -2582,21 +2587,30 @@
     });
   }
 
-  async function submitManagedActionForm(url, method, formData, form) {
+  async function submitManagedActionForm(url: any, method: any, formData: any, form?: any) {
     const csrfToken = formCSRFToken(formData);
-    const response = await gosxRuntimeRequest(url.href, {
-      method: method,
-      headers: {
-        Accept: "application/json",
-        "X-Requested-With": "XMLHttpRequest",
-        ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
-      },
-      body: formData,
-      redirect: "follow",
-    });
+    let response: any;
+    try {
+      response = await gosxRuntimeRequest(url.href, {
+        method: method,
+        headers: {
+          Accept: "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+          ...(csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
+        },
+        body: formData,
+        redirect: "follow",
+      });
+    } catch (err) {
+      // A rejected request may already have committed server-side; mark it
+      // so callers surface an indeterminate result instead of resubmitting.
+      if (err && typeof err === "object") (err as { __gosxActionDispatched?: boolean }).__gosxActionDispatched = true;
+      else throw Object.assign(new Error(String(err)), { __gosxActionDispatched: true });
+      throw err;
+    }
     const conflict = window.__gosx && window.__gosx.editConflict;
-    if (form && conflict && response.status === 409) return conflict(form, response, url.href, method);
-    let result = null;
+    if (form && conflict && response.status === 409) return (conflict as any)(form, response, url.href, method);
+    let result: any = null;
     try {
       result = await parseJSONResponse(response);
       applyManagedFormData(result);
@@ -2650,7 +2664,7 @@
     return { response: response, result: result, redirected: redirected };
   }
 
-  async function submitForm(form, submitter) {
+  async function submitForm(form: any, submitter?: any) {
     if (!form) return;
     const queue = window.__gosx && window.__gosx.editQueue;
     const queued = queue && form.hasAttribute(FORM_QUEUE_ATTR);
@@ -2662,7 +2676,7 @@
     // are counted per form: one settling submission must not release another.
     pendingManagedForms.set(form, (pendingManagedForms.get(form) || 0) + 1);
     try {
-      return await (queued ? queue.submit(form, submitter, snapshot, submitFormWith) : submitFormWith(form, submitter, snapshot));
+      return await (queued ? (queue as any).submit(form, submitter, snapshot, submitFormWith) : submitFormWith(form, submitter, snapshot));
     } finally {
       const holds = pendingManagedForms.get(form) - 1;
       if (holds) pendingManagedForms.set(form, holds);
@@ -2670,15 +2684,15 @@
     }
   }
 
-  async function submitFormWith(form, submitter, formData) {
+  async function submitFormWith(form: any, submitter: any, formData?: any) {
 
     const method = formSubmissionMethod(form, submitter);
     const action = formSubmissionAction(form, submitter) || window.location.href;
     const url = new URL(action, window.location.href);
     const previous = captureManagedFormState(form);
-    const submission = {};
+    const submission: any = {};
     managedFormSubmissions.set(form, submission);
-    let outcome = null;
+    let outcome: any = null;
 
     setManagedFormPending(form);
 
@@ -2695,13 +2709,19 @@
         source: url.href,
         telemetry: { url: url.href, method: method },
       });
-      nativeSubmitForm(form, submitter);
+      // Only failures known to precede dispatch (or idempotent GETs) may
+      // fall back to a native resubmission; a failed POST may already
+      // have committed, so a second submission could apply it twice.
+      const dispatched = method !== "GET" || !!(err && (err as { __gosxActionDispatched?: boolean }).__gosxActionDispatched);
+      if (!dispatched) {
+        nativeSubmitForm(form, submitter);
+      }
       return;
     } finally {
       try {
         if (managedFormSubmissions.get(form) === submission) {
           const acceptedRedirect = outcome && outcome.redirected && !managedActionFailed(outcome.response, outcome.result);
-          const current = acceptedRedirect ? captureManagedFormState(form) : previous;
+          const current: any = acceptedRedirect ? captureManagedFormState(form) : previous;
           // The destination can retain this form and render fresh lifecycle
           // state. Do not resurrect the previous validation error after an
           // accepted redirect, or overwrite a newer submission's feedback.
@@ -2722,11 +2742,11 @@
     }
   }
 
-  function formNavigationURL(url, formData) {
+  function formNavigationURL(url: any, formData?: any) {
     const next = new URL(url.href);
     const params = new URLSearchParams();
     if (formData && typeof formData.forEach === "function") {
-      formData.forEach(function(value, key) {
+      formData.forEach(function(value: any, key: any) {
         params.append(String(key), value == null ? "" : String(value));
       });
     }
@@ -2734,7 +2754,7 @@
     return next;
   }
 
-  function nativeSubmitForm(form, submitter) {
+  function nativeSubmitForm(form: any, submitter?: any) {
     if (!form || !isManagedFormElement(form, submitter)) return;
     // Strip every attribute that makes isManagedFormElement true — FORM_ATTR
     // and/or the shorthand — and temporarily install the universal native
@@ -2743,11 +2763,11 @@
     // form.requestSubmit() dispatch a fresh event that shouldHandleForm lets
     // through natively instead of re-intercepting its own fallback.
     const hadForm = form.hasAttribute(FORM_ATTR);
-    const previousForm = hadForm ? form.getAttribute(FORM_ATTR) : null;
+    const previousForm: any = hadForm ? form.getAttribute(FORM_ATTR) : null;
     const hadShorthand = form.hasAttribute(FORM_MANAGED_SHORTHAND_ATTR);
-    const previousShorthand = hadShorthand ? form.getAttribute(FORM_MANAGED_SHORTHAND_ATTR) : null;
+    const previousShorthand: any = hadShorthand ? form.getAttribute(FORM_MANAGED_SHORTHAND_ATTR) : null;
     const hadNative = form.hasAttribute(NATIVE_ATTR);
-    const previousNative = hadNative ? form.getAttribute(NATIVE_ATTR) : null;
+    const previousNative: any = hadNative ? form.getAttribute(NATIVE_ATTR) : null;
     if (hadForm) form.removeAttribute(FORM_ATTR);
     if (hadShorthand) form.removeAttribute(FORM_MANAGED_SHORTHAND_ATTR);
     form.setAttribute(NATIVE_ATTR, "");
@@ -2765,7 +2785,7 @@
         return;
       }
       if (typeof form.submit === "function") {
-        form.submit();
+        (form as any).submit();
       }
     } finally {
       if (hadForm) form.setAttribute(FORM_ATTR, previousForm);
@@ -2775,7 +2795,7 @@
     }
   }
 
-  function parseDocument(html) {
+  function parseDocument(html: any) {
     if (typeof DOMParser === "undefined") {
       throw new Error("DOMParser is not available");
     }
@@ -2786,14 +2806,14 @@
   // document's — a page opts its own HTML out of pageCache with <meta
   // name="gosx-page-cache" content="no-store">, the same meta/attribute
   // lookup shape as csrfTokenFromMeta above.
-  function pageCacheOptsOut(html) {
-    let doc;
+  function pageCacheOptsOut(html: any) {
+    let doc: any;
     try {
       doc = parseDocument(html);
     } catch (_e) {
       return false;
     }
-    const meta = findElement(doc && doc.head, function(node) {
+    const meta: any = findElement(doc && doc.head, function(node: any) {
       return isElement(node, "META")
         && node.getAttribute
         && node.getAttribute("name") === PAGE_CACHE_OPT_OUT_META;
@@ -2805,13 +2825,23 @@
   // (__gosxCachedAt) rather than wrapped in a {value, insertedAt} record, so
   // the map keeps its original Map<string, Promise<{html,url}>> shape for
   // any code outside this module that already reads window.__gosx_page_cache.
-  function pageCacheEntryExpired(entry) {
-    return typeof entry.__gosxCachedAt === "number"
-      && (Date.now() - entry.__gosxCachedAt) > PAGE_CACHE_TTL_MS;
+  function pageCacheEntryExpired(entry: any) {
+    return typeof (entry as any).__gosxCachedAt === "number"
+      && (Date.now() - (entry as any).__gosxCachedAt) > PAGE_CACHE_TTL_MS;
   }
 
-  async function fetchPage(url, signal, trackFetch) {
+  async function fetchPage(url: any, signal?: any, trackFetch?: any) {
     const key = String(url);
+    // Evict every expired entry as new work arrives, not only the
+    // requested key, and bound the retained HTML.
+    for (const [cachedKey, entry] of pageCache) {
+      if (pageCacheEntryExpired(entry)) pageCache.delete(cachedKey);
+    }
+    while (pageCache.size >= PAGE_CACHE_MAX_ENTRIES && !pageCache.has(key)) {
+      const oldest = pageCache.keys().next().value;
+      if (oldest === undefined) break;
+      pageCache.delete(oldest);
+    }
     const cached = pageCache.get(key);
     if (cached) {
       if (pageCacheEntryExpired(cached)) {
@@ -2823,11 +2853,11 @@
 
     const fetchID = trackFetch ? ++navigationFetchStarted : 0;
     const request = (async function() {
-      const request = {
+      const request: RequestInit = {
         headers: {
           Accept: "text/html",
           "X-GoSX-Navigation": "1",
-        },
+        } as Record<string, string>,
       };
       if (signal) request.signal = signal;
       const response = await gosxRuntimeRequest(url, request);
@@ -2846,7 +2876,7 @@
     })();
 
     pageCache.set(key, request);
-    request.__gosxCachedAt = Date.now();
+    (request as any).__gosxCachedAt = Date.now();
     try {
       const page = await request;
       if (pageCacheOptsOut(page.html) && pageCache.get(key) === request) {
@@ -2859,7 +2889,7 @@
     }
   }
 
-  function prefetchLink(anchor, trigger) {
+  function prefetchLink(anchor: any, trigger?: any) {
     if (!anchor || !anchor.getAttribute) return Promise.resolve(false);
     if (!shouldPrefetchLink(anchor, trigger || "intent")) return Promise.resolve(false);
     const url = navigationURLParts(anchor.getAttribute("href"));
@@ -2874,11 +2904,11 @@
     });
   }
 
-  function navigationIsCurrent(sequence) {
+  function navigationIsCurrent(sequence: any) {
     return sequence === navigationSequence;
   }
 
-  function navigationAbortError(error) {
+  function navigationAbortError(error: any) {
     return !!error && String(error.name || "") === "AbortError";
   }
 
@@ -2886,14 +2916,14 @@
   // before page disposal or replacement started.
   const navigationPreApplyFailures = new WeakSet();
 
-  async function navigate(url, options) {
+  async function navigate(url: any, options?: any) {
     const opts = options || {};
     while (activeNavigationCommit) await activeNavigationCommit;
-    const target = navigationURLParts(url);
+    const target: any = navigationURLParts(url);
     if (!isHTTPNavigationURL(target)) {
       throw new Error("blocked unsafe navigation URL");
     }
-    const current = navigationURLParts(windowLocationHref());
+    const current: any = navigationURLParts(windowLocationHref());
     if (!isHTTPNavigationURL(current) || target.origin !== current.origin) {
       ++navigationSequence;
       if (activeNavigationController && typeof activeNavigationController.abort === "function") {
@@ -2914,7 +2944,7 @@
       }
       if (opts.revalidate) pageCache.delete(target.href);
     }
-    const currentNavigation = currentNavigationURL();
+    const currentNavigation: any = currentNavigationURL();
     const sameDocument = sameNavigationURL(target, currentNavigation);
     if (!sharesPendingFetch && !opts.force && sameDocument && target.hash !== currentNavigation.hash) {
       activeNavigationController = null;
@@ -2948,8 +2978,8 @@
     const signal = activeNavigationController ? activeNavigationController.signal : null;
     startNavigation(target.href);
     let beforeApply = true;
-    let finishCommit;
-    let pageRequest;
+    let finishCommit: any;
+    let pageRequest: any;
     try {
       const loading = resolveNavigationPage(target.href, signal);
       pageRequest = pageCache.get(target.href);
@@ -2971,7 +3001,7 @@
         !!opts.replace,
         () => {
           if (!navigationIsCurrent(sequence)) return false;
-          activeNavigationCommit = new Promise(resolve => { finishCommit = resolve; });
+          activeNavigationCommit = new Promise((resolve: any) => { finishCommit = resolve; }) as any;
           return true;
         },
         opts.viewTransition === true && !opts.revalidate,
@@ -2982,7 +3012,7 @@
       }
       completeNavigation(page.nextURL);
       if (page.fetchID > navigationFetchApplied) navigationFetchApplied = page.fetchID;
-      const a11y = resolveNavigationA11y(page.nextURL);
+      const a11y = resolveNavigationA11y(page.nextURL) as Record<string, any>;
       if (reconciliation && navigationEditableFocus(reconciliation.focusElement)
           && navigationNodeConnected(reconciliation.focusElement)) {
         a11y.preservedFocus = reconciliation.focusElement;
@@ -2999,12 +3029,12 @@
       }
       // Preserve rejections for programmatic callers; only a managed link's
       // primitive rejection needs a wrapper to mark its pre-apply phase.
-      let failure = err;
+      let failure: any = err;
       if (stayOnPage) {
         if (!failure || (typeof failure !== "object" && typeof failure !== "function")) {
           failure = new Error(String(failure));
         }
-        navigationPreApplyFailures.add(failure);
+        navigationPreApplyFailures.add(failure as any);
       }
       failNavigation(failure, url, stayOnPage);
       throw failure;
@@ -3015,12 +3045,12 @@
       }
       if (finishCommit) {
         activeNavigationCommit = null;
-        finishCommit();
+        (finishCommit as any)();
       }
     }
   }
 
-  function startNavigation(url) {
+  function startNavigation(url: any) {
     setNavigationState({
       phase: "pending",
       pendingURL: String(url || ""),
@@ -3028,7 +3058,7 @@
     observeNavigation("info", "navigation started", { url: String(url || "") });
   }
 
-  function completeNavigation(url) {
+  function completeNavigation(url: any) {
     setNavigationState({
       phase: "idle",
       currentURL: String(url),
@@ -3039,7 +3069,7 @@
     prefetchManagedLinks("render");
   }
 
-  function failNavigation(error, url, stayOnPage) {
+  function failNavigation(error: any, url: any, stayOnPage?: any) {
     setNavigationState({
       phase: "idle",
       pendingURL: "",
@@ -3052,7 +3082,7 @@
     observeNavigation("error", "navigation failed", {});
   }
 
-  async function resolveNavigationPage(url, signal) {
+  async function resolveNavigationPage(url: any, signal?: any) {
     const page = await fetchPage(url, signal, true);
     const nextURL = mergeNavigationResponseHash(url, page.url || url);
     return {
@@ -3069,19 +3099,19 @@
   // that function's doc comment for the full (deliberately conservative)
   // rule. Absent in older bootstrap bundles or non-Scene3D pages, in which
   // case navigation behaves exactly as before (dispose + remount).
-  async function reusableEngineIDs(nextDoc) {
+  async function reusableEngineIDs(nextDoc: any) {
     if (typeof window.__gosx_reusable_engines !== "function") {
       return new Set();
     }
     try {
-      const ids = await Promise.resolve(window.__gosx_reusable_engines(nextDoc));
+      const ids = await Promise.resolve(((window as any).__gosx_reusable_engines as any)(nextDoc));
       return ids instanceof Set ? ids : new Set();
     } catch (_e) {
       return new Set();
     }
   }
 
-  async function applyNavigatedPage(nextDoc, nextURL, replace, beginCommit, viewTransition) {
+  async function applyNavigatedPage(nextDoc: any, nextURL: any, replace: any, beginCommit: any, viewTransition?: any) {
     discoverNavigationCompanions(nextDoc, nextURL);
     // Computed BEFORE disposal — it compares the OUTGOING (still-live)
     // engines against the INCOMING manifest parsed from nextDoc.
@@ -3089,10 +3119,10 @@
     // Head/body replacement adopts nodes out of the parsed document. Capture
     // managed scripts first so head-owned patch/lifecycle chunks are not lost
     // before the ordered loader sees them.
-    const managedScripts = collectManagedScripts(nextDoc.head, nextURL)
+    const managedScripts: any[] = collectManagedScripts(nextDoc.head, nextURL)
       .concat(collectManagedScripts(nextDoc.body, nextURL));
-    let reconciliation;
-    let committing;
+    let reconciliation: any;
+    let committing: any;
     function commit() {
       if (committing || !beginCommit()) return committing;
       committing = (async function() {
@@ -3106,11 +3136,11 @@
       return committing;
     }
 
-    if (viewTransition && typeof document.startViewTransition === "function"
+    if (viewTransition && typeof (document as any).startViewTransition === "function"
         && !window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
-      let transition;
+      let transition: any;
       try {
-        transition = document.startViewTransition(commit);
+        transition = ((document as any).startViewTransition as any)(commit);
       } catch (_error) {}
       if (transition) {
         transition.ready?.catch(function() {});
@@ -3119,7 +3149,7 @@
           await transition.updateCallbackDone;
         } catch (error) {
           if (committing) await committing;
-          if (!navigationAbortError(error) && error?.name !== "InvalidStateError") throw error;
+          if (!navigationAbortError(error) && (error as any)?.name !== "InvalidStateError") throw error;
         }
       }
     }
@@ -3136,7 +3166,7 @@
     return reconciliation;
   }
 
-  function applyNavigationScroll(a11y, preserveScroll) {
+  function applyNavigationScroll(a11y: any, preserveScroll?: any) {
     if (preserveScroll) {
       return;
     }
@@ -3147,7 +3177,7 @@
     }
   }
 
-  function dispatchNavigate(url, replace, announcement, focusTarget) {
+  function dispatchNavigate(url: any, replace: any, announcement: any, focusTarget?: any) {
     dispatchManagedEvent("gosx:navigate", {
       detail: {
         announcement: announcement,
@@ -3158,7 +3188,7 @@
     });
   }
 
-  function finalizeNavigation(url, options, a11y) {
+  function finalizeNavigation(url: any, options: any, a11y: any) {
     const opts = options || {};
     applyNavigationScroll(a11y, !!opts.preserveScroll);
     const focusTarget = a11y.preservedFocus || a11y.focusTarget;
@@ -3265,7 +3295,7 @@
   // declarative subset, not a general Go duration parser. Anything else, a
   // duration under one second, or a duration past the 32-bit timer bound,
   // is invalid.
-  function parseRevalidateInterval(value) {
+  function parseRevalidateInterval(value: any) {
     const trimmed = String(value == null ? "" : value).trim();
     const match = /^([0-9]+)(s|m)$/.exec(trimmed);
     if (!match) return null;
@@ -3277,7 +3307,7 @@
   }
 
   function findRevalidateElement() {
-    return findElement(document.body, function(node) {
+    return findElement(document.body, function(node: any) {
       return node.hasAttribute && node.hasAttribute(REVALIDATE_INTERVAL_ATTR);
     });
   }
@@ -3295,7 +3325,7 @@
   }
 
   function triggerPeriodicRevalidation() {
-    revalidateNavigation().catch(function(error) {
+    revalidateNavigation().catch(function(error: any) {
       reportNavigationFailure("periodic revalidation", error, {
         source: revalidateSrc || windowLocationHref(),
       });
@@ -3312,13 +3342,13 @@
     revalidatePollInFlight = true;
     const generation = revalidateGeneration;
     try {
-      let response;
+      let response: any;
       try {
         response = await gosxRuntimeRequest(revalidateSrc, {
           headers: { Accept: "application/json" },
           cache: "no-store",
         });
-      } catch (_error) {
+      } catch (_error: any) {
         return; // Fetch errors skip silently; the next tick tries again.
       }
       if (generation !== revalidateGeneration) {
@@ -3330,10 +3360,10 @@
       if (!response || !response.ok) {
         return;
       }
-      let body;
+      let body: any;
       try {
         body = await response.text();
-      } catch (_error) {
+      } catch (_error: any) {
         return;
       }
       if (generation !== revalidateGeneration) {
@@ -3405,7 +3435,7 @@
     // revalidation. See revalidateGeneration's declaration for why.
     revalidateGeneration += 1;
     teardownPageRevalidation();
-    const target = findRevalidateElement();
+    const target: Element | any = findRevalidateElement();
     if (!target) {
       return;
     }
@@ -3467,7 +3497,7 @@
   // ---------------------------------------------------------------------
 
   const AUDIO_CUE_NAMES = { beep: true, chime: true };
-  let audioCueContext = null;
+  let audioCueContext: any = null;
 
   // Cue mute (D1 item 7, gosx#217 extension): a runtime-wide switch that
   // silences every cue playCountdownCue would otherwise play, without
@@ -3498,19 +3528,19 @@
     try {
       const storage = typeof window !== "undefined" ? window.localStorage : null;
       return !!storage && storage.getItem(CUE_MUTED_STORAGE_KEY) === "1";
-    } catch (_e) { return false; }
+    } catch (_e: any) { return false; }
   }
 
-  function writeStoredCueMute(muted) {
+  function writeStoredCueMute(muted: any) {
     try {
       const storage = typeof window !== "undefined" ? window.localStorage : null;
       if (storage) storage.setItem(CUE_MUTED_STORAGE_KEY, muted ? "1" : "0");
-    } catch (_e) { /* the in-memory state is authoritative for this page */ }
+    } catch (_e: any) { /* the in-memory state is authoritative for this page */ }
   }
 
   function findCueToggleElements() {
-    const found = [];
-    walkElements(document.body, function(node) {
+    const found: any[] = [];
+    walkElements(document.body, function(node: any) {
       if (node.hasAttribute && node.hasAttribute(CUE_TOGGLE_ATTR)) found.push(node);
       return true;
     });
@@ -3538,7 +3568,7 @@
     }
   }
 
-  function setCuesMuted(muted) {
+  function setCuesMuted(muted: any) {
     const next = !!muted;
     if (next === audioCuesMuted) return;
     audioCuesMuted = next;
@@ -3550,7 +3580,7 @@
     }
   }
 
-  function onCueToggleClick(event) {
+  function onCueToggleClick(event: any) {
     for (let node = event && event.target; node && node !== document; node = node.parentNode) {
       if (!node.hasAttribute || !node.hasAttribute(CUE_TOGGLE_ATTR)) continue;
       // NavigationCueToggleAttr's own doc comment asks for a dedicated
@@ -3570,7 +3600,7 @@
   }
 
   function audioCueMixer() {
-    const mixer = typeof window !== "undefined" && window.__gosx && window.__gosx.audioMixer;
+    const mixer: any = typeof window !== "undefined" && window.__gosx && window.__gosx.audioMixer;
     return mixer && typeof mixer.context === "function" && typeof mixer.input === "function" ? mixer : null;
   }
 
@@ -3591,11 +3621,11 @@
     // Share the page's mixer context when one is installed, so countdown cues
     // obey the ui bus; otherwise construct a private context.
     const mixer = audioCueMixer();
-    const Ctor = audioCueContextConstructor();
+    const Ctor: any = audioCueContextConstructor();
     if (!Ctor && !mixer) return;
     try {
       audioCueContext = (mixer && mixer.context()) || new Ctor();
-    } catch (_e) {
+    } catch (_e: any) {
       audioCueContext = null;
       return;
     }
@@ -3614,7 +3644,7 @@
     if (audioCueContext.state === "suspended" && typeof audioCueContext.resume === "function") {
       try {
         audioCueContext.resume()?.catch(function() {});
-      } catch (_e) {
+      } catch (_e: any) {
         // Best-effort: a later gesture or cue attempt tries again.
       }
     }
@@ -3637,7 +3667,7 @@
   // no-op here: Math.floor(y / 400) alone gives the identical result for
   // every reachable input. Verified against the reference formula across
   // the full reachable range with no divergence.
-  function daysFromCivil(year, month, day) {
+  function daysFromCivil(year: any, month: any, day: any) {
     const y = month <= 2 ? year - 1 : year;
     const era = Math.floor(y / 400);
     const yoe = y - era * 400;
@@ -3651,7 +3681,7 @@
   // `month` and the first day of the next one — instead of a separate
   // 28/29/30/31 table with its own leap-year rule to keep in sync with the
   // civil math above.
-  function daysInMonth(year, month) {
+  function daysInMonth(year: any, month: any) {
     const nextMonth = month === 12 ? 1 : month + 1;
     const nextYear = month === 12 ? year + 1 : year;
     return daysFromCivil(nextYear, nextMonth, 1) - daysFromCivil(year, month, 1);
@@ -3684,7 +3714,7 @@
   // eight years, every offset edge case, every case/whitespace variant):
   // zero acceptance or value mismatches beyond the documented sub-millisecond
   // fraction rounding.
-  function parseCountdownInstant(value) {
+  function parseCountdownInstant(value: any) {
     const trimmed = String(value == null ? "" : value);
     const match = COUNTDOWN_INSTANT_RE.exec(trimmed);
     if (!match) return null;
@@ -3721,11 +3751,11 @@
   // token that could never work as one attribute-value class (embedded
   // whitespace would silently become two class names, or none, once
   // written through setAttribute("class", ...)).
-  function isValidCountdownWarnClassToken(token) {
+  function isValidCountdownWarnClassToken(token: any) {
     return !/\s/.test(token);
   }
 
-  function elementClassNames(el) {
+  function elementClassNames(el: any) {
     return String((el.getAttribute && el.getAttribute("class")) || "").split(/\s+/).filter(Boolean);
   }
 
@@ -3746,7 +3776,7 @@
   // and re-serialize the class attribute (author whitespace collapsed to
   // single spaces) even though nothing changed. A real toggle still
   // normalizes the attribute the same way it always did.
-  function setElementClassActive(el, className, active) {
+  function setElementClassActive(el: any, className: any, active: any) {
     if (!el || typeof el.getAttribute !== "function" || typeof el.setAttribute !== "function") return;
     const classes = elementClassNames(el);
     const idx = classes.indexOf(className);
@@ -3767,8 +3797,8 @@
   }
 
   function findCountdownRootElements() {
-    const found = [];
-    walkElements(document.body, function(node) {
+    const found: any[] = [];
+    walkElements(document.body, function(node: any) {
       if (node.hasAttribute && node.hasAttribute(COUNTDOWN_ATTR)) {
         found.push(node);
       }
@@ -3793,7 +3823,7 @@
   // 0 places the dragged item before rects[0], rects.length places it after
   // the last one. An empty `rects` (a single-item list, dragging the only
   // item) always returns 0 — there is nowhere else it could go.
-  function reorderTargetIndex(pointerY, rects) {
+  function reorderTargetIndex(pointerY: any, rects: any) {
     const list = rects || [];
     for (let i = 0; i < list.length; i += 1) {
       const rect = list[i];
@@ -3805,7 +3835,7 @@
     return list.length;
   }
 
-  function addManagedClass(node, className) {
+  function addManagedClass(node: any, className: any) {
     if (!node || !node.setAttribute || !node.getAttribute) return;
     const current = String(node.getAttribute("class") || "").split(/\s+/).filter(Boolean);
     if (current.indexOf(className) < 0) {
@@ -3814,22 +3844,22 @@
     }
   }
 
-  function removeManagedClass(node, className) {
+  function removeManagedClass(node: any, className: any) {
     if (!node || !node.setAttribute || !node.getAttribute) return;
     const current = String(node.getAttribute("class") || "").split(/\s+/).filter(Boolean);
-    const next = current.filter(function(name) { return name !== className; });
+    const next = current.filter(function(name: any) { return name !== className; });
     if (next.length !== current.length) {
       node.setAttribute("class", next.join(" "));
     }
   }
 
-  function reorderContainerTruthy(value) {
+  function reorderContainerTruthy(value: any) {
     // Mirrors managedFormShorthandTruthy's rule (gosx#179): a bare attribute
     // and "" are truthy, "false" opts out, anything else is truthy.
     return managedFormShorthandTruthy(value);
   }
 
-  function isReorderContainer(node) {
+  function isReorderContainer(node: any) {
     return !!(node
       && node.hasAttribute
       && node.hasAttribute(REORDER_CONTAINER_ATTR)
@@ -3841,8 +3871,8 @@
   // that attribute stripped at creation (see beginReorderPointerDrag), so it
   // never appears here — every caller below can treat this list as "the
   // real, identity-bearing items" with no further filtering.
-  function reorderItems(container) {
-    return toArray(container && container.children).filter(function(child) {
+  function reorderItems(container: any) {
+    return toArray(container && container.children).filter(function(child: any) {
       return child.nodeType === 1 && child.hasAttribute && child.hasAttribute(REORDER_ITEM_ATTR);
     });
   }
@@ -3851,7 +3881,7 @@
   // closestLink above walks up to find a managed link — this file's
   // established idiom for "nearest ancestor with attribute X" — rather than
   // the native Element.closest(), which not every embedding DOM guarantees.
-  function closestReorderAncestor(node, attrName) {
+  function closestReorderAncestor(node: any, attrName: any) {
     let current = node;
     while (current) {
       if (current.hasAttribute && current.hasAttribute(attrName)) {
@@ -3862,15 +3892,15 @@
     return null;
   }
 
-  function reorderHandleFromTarget(target) {
+  function reorderHandleFromTarget(target: any) {
     return closestReorderAncestor(target, REORDER_HANDLE_ATTR);
   }
 
-  function reorderItemFromHandle(handle) {
+  function reorderItemFromHandle(handle: any) {
     return closestReorderAncestor(handle, REORDER_ITEM_ATTR);
   }
 
-  function reorderContainerFromItem(item) {
+  function reorderContainerFromItem(item: any) {
     return item && item.parentNode && item.parentNode.nodeType === 1 ? item.parentNode : null;
   }
 
@@ -3881,7 +3911,7 @@
   // is the handle ONLY when it declares no dedicated handle anywhere in its
   // subtree — a click on an item's body text is not a drag gesture when that
   // item has its own handle element elsewhere.
-  function reorderHandleForTarget(target) {
+  function reorderHandleForTarget(target: any) {
     const explicitHandle = reorderHandleFromTarget(target);
     if (explicitHandle) {
       const item = reorderItemFromHandle(explicitHandle);
@@ -3902,7 +3932,7 @@
 
   // autoScrollAxisDelta is shared by reorder and fixed-target transfer. The
   // edge is capped at half a short container so its two zones never overlap.
-  function autoScrollAxisDelta(pointer, start, end, edgePx, maxPx) {
+  function autoScrollAxisDelta(pointer: any, start: any, end: any, edgePx: any, maxPx: any) {
     const coordinate = Number(pointer);
     const from = Number(start);
     const to = Number(end);
@@ -3928,7 +3958,7 @@
     return 0;
   }
 
-  function reorderAutoScrollDelta(clientY, containerRect) {
+  function reorderAutoScrollDelta(clientY: any, containerRect: any) {
     if (!containerRect) return 0;
     return autoScrollAxisDelta(
       clientY,
@@ -3946,18 +3976,18 @@
   gosxHost.reorder = reorderAPI;
   window.__gosx.reorder = Object.assign(window.__gosx.reorder || {}, reorderAPI);
 
-  function transferTruthy(value) {
+  function transferTruthy(value: any) {
     return managedFormShorthandTruthy(value);
   }
 
-  function isTransferRoot(node) {
+  function isTransferRoot(node: any) {
     return !!(node
       && node.hasAttribute
       && node.hasAttribute(TRANSFER_ROOT_ATTR)
       && transferTruthy(node.getAttribute(TRANSFER_ROOT_ATTR)));
   }
 
-  function closestTransferAncestor(node, attrName) {
+  function closestTransferAncestor(node: any, attrName: any) {
     let current = node;
     while (current) {
       if (current.hasAttribute && current.hasAttribute(attrName)) {
@@ -3968,20 +3998,20 @@
     return null;
   }
 
-  function transferRootForNode(node) {
+  function transferRootForNode(node: any) {
     const root = closestTransferAncestor(node, TRANSFER_ROOT_ATTR);
     return root && isTransferRoot(root) ? root : null;
   }
 
-  function transferSourceID(source) {
+  function transferSourceID(source: any) {
     return String((source && source.getAttribute && source.getAttribute(TRANSFER_SOURCE_ATTR)) || "").trim();
   }
 
-  function transferTargetID(target) {
+  function transferTargetID(target: any) {
     return String((target && target.getAttribute && target.getAttribute(TRANSFER_TARGET_ATTR)) || "").trim();
   }
 
-  function transferNodeDisabled(node, target) {
+  function transferNodeDisabled(node: any, target: any) {
     if (!node) return true;
     if (node.disabled === true || (node.hasAttribute && node.hasAttribute("disabled"))) return true;
     if (node.getAttribute && String(node.getAttribute("aria-disabled") || "").trim().toLowerCase() === "true") {
@@ -4002,8 +4032,8 @@
     return false;
   }
 
-  function transferSources(root) {
-    return collectElements(root, function(node) {
+  function transferSources(root: any) {
+    return collectElements(root, function(node: any) {
       return !!(node.hasAttribute
         && node.hasAttribute(TRANSFER_SOURCE_ATTR)
         && transferSourceID(node)
@@ -4011,8 +4041,8 @@
     });
   }
 
-  function transferTargets(root) {
-    return collectElements(root, function(node) {
+  function transferTargets(root: any) {
+    return collectElements(root, function(node: any) {
       return !!(node.hasAttribute
         && node.hasAttribute(TRANSFER_TARGET_ATTR)
         && transferTargetID(node)
@@ -4020,17 +4050,17 @@
     });
   }
 
-  function transferTargetEligibleForSource(target, source) {
+  function transferTargetEligibleForSource(target: any, source: any) {
     const raw = String((target && target.getAttribute && target.getAttribute(TRANSFER_ELIGIBLE_FOR_ATTR)) || "").trim();
     if (!raw) return true;
     const sourceID = transferSourceID(source);
-    return raw.split(/[\s,]+/).filter(Boolean).some(function(candidate) {
+    return raw.split(/[\s,]+/).filter(Boolean).some(function(candidate: any) {
       return candidate === "*" || (!!sourceID && candidate === sourceID);
     });
   }
 
-  function transferAvailableTargets(root, source) {
-    return transferTargets(root).filter(function(target) {
+  function transferAvailableTargets(root: any, source: any) {
+    return transferTargets(root).filter(function(target: any) {
       return !transferNodeDisabled(target, true) && transferTargetEligibleForSource(target, source);
     });
   }
@@ -4039,7 +4069,7 @@
   // the author has chosen the exact grip that starts a transfer. If no grip
   // exists, the source itself is the handle, which keeps simple card markup
   // declarative and keyboard reachable.
-  function transferResolvedSource(target) {
+  function transferResolvedSource(target: any) {
     const explicitHandle = closestTransferAncestor(target, TRANSFER_HANDLE_ATTR);
     if (explicitHandle) {
       const source = closestTransferAncestor(explicitHandle, TRANSFER_SOURCE_ATTR);
@@ -4057,7 +4087,7 @@
     return { handle: source, source: source, root: root };
   }
 
-  function transferTargetAtPoint(root, clientX, clientY, source) {
+  function transferTargetAtPoint(root: any, clientX: any, clientY: any, source: any) {
     const x = Number(clientX);
     const y = Number(clientY);
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
@@ -4081,7 +4111,7 @@
   window.__gosx.transfer = Object.assign(window.__gosx.transfer || {}, transferAPI);
 
   const countdownAPI = {
-    retarget: function(root, instant) {
+    retarget: function(root: any, instant: any) {
       if (root) return retargetCountdownRoot(root, instant);
       let changed = false;
       for (const root of countdownTargets.keys()) changed = retargetCountdownRoot(root) || changed;
@@ -4166,7 +4196,7 @@
     window.addEventListener("load", checkRegionBootstrapDiagnostic);
   }
 
-  function revalidateNavigation(options) {
+  function revalidateNavigation(options?: any) {
     // Force a same-URL revalidation through the normal navigation lifecycle.
     // The returned promise rejects without mutating the current document when
     // fetch fails, so callers can choose an appropriate hard-load fallback.
@@ -4201,7 +4231,7 @@
     setupPageWatchers();
     setupLiveRegions();
     setupPageFilters();
-    const actions = window.__gosx && window.__gosx.actions;
+    const actions = ((window.__gosx as any) && (window.__gosx as any).actions) || (gosxHost.actions as any);
     if (actions && typeof actions.refreshBindings === "function") {
       actions.refreshBindings();
     }
@@ -4214,7 +4244,7 @@
     };
   }
 
-  function onClick(event) {
+  function onClick(event: any) {
     const toastDismiss = managedToastDismissTarget(event.target);
     if (toastDismiss) {
       event.preventDefault();
@@ -4229,7 +4259,7 @@
       replace: false,
       sourceLink: anchor,
       viewTransition: anchor.hasAttribute("data-gosx-view-transition"),
-    }).catch(function(err) {
+    }).catch(function(err: any) {
       console.error("[gosx] navigation failed:", err);
       if (navigationPreApplyFailures.has(err)) {
         navigationPreApplyFailures.delete(err);
@@ -4238,7 +4268,7 @@
         // into a full-page load that can discard that state.
         const message = "Could not open the page. Try the link again.";
         if (!presentManagedFormToast({ ok: false }, { message: message })) {
-          const previous = findElement(document.body, function(node) {
+          const previous = findElement(document.body, function(node: any) {
             return node.hasAttribute && node.hasAttribute("data-gosx-navigation-error");
           });
           if (previous) removeManagedToast(previous, "replaced");
@@ -4274,9 +4304,9 @@
     });
   }
 
-  function dismissNavigationErrorOnEscape(event) {
+  function dismissNavigationErrorOnEscape(event: any) {
     if (event.key !== "Escape" || event.defaultPrevented) return;
-    const notice = findElement(document.body, function(node) {
+    const notice = findElement(document.body, function(node: any) {
       return node.hasAttribute && node.hasAttribute("data-gosx-navigation-error");
     });
     if (notice) {
@@ -4288,29 +4318,36 @@
     }
   }
 
-  function onMouseOver(event) {
+  function onMouseOver(event: any) {
     const anchor = closestLink(event.target);
     if (!isManagedNavigationLink(anchor)) return;
     prefetchLink(anchor, "hover");
   }
 
-  function onSubmit(event) {
+  function onSubmit(event: any) {
     const form = event.target;
     if (!shouldHandleForm(form, event)) return;
     event.preventDefault();
-    submitForm(form, event.submitter || null).catch(function(err) {
+    submitForm(form, event.submitter || null).catch(function(err: any) {
       console.error("[gosx] form submit failed:", err);
+      if (err && err.__gosxActionDispatched) {
+        reportNavigationFailure("form action", err, {
+          source: formSubmissionAction(form, event.submitter || null),
+          telemetry: { method: formSubmissionMethod(form, event.submitter || null) },
+        });
+        return;
+      }
       form.submit();
     });
   }
 
-  function onFocusIn(event) {
+  function onFocusIn(event: any) {
     const anchor = closestLink(event.target);
     if (!isManagedNavigationLink(anchor)) return;
     prefetchLink(anchor, "focus");
   }
 
-  function onPopState(event) {
+  function onPopState(event: any) {
     // Local application state can own a history entry without replacing the
     // document. Emit the intent before starting navigation so handler order
     // cannot force an unnecessary page morph (for example, editor selection).
@@ -4321,7 +4358,7 @@
       });
       if (!document.dispatchEvent(intent)) return;
     }
-    navigate(window.location.href, { replace: true, preserveScroll: true }).catch(function(err) {
+    navigate(window.location.href, { replace: true, preserveScroll: true }).catch(function(err: any) {
       console.error("[gosx] popstate navigation failed:", err);
       // The browser already moved the URL. A soft-nav failure here would
       // leave the old DOM under the new URL, so fall back to a hard load
@@ -4334,20 +4371,20 @@
   // A loaded script registers a factory. Installation belongs to the live
   // document, so preloading from a parsed response cannot touch outgoing DOM.
   let navigationDocumentGeneration = 0;
-  let pendingNavigationGesture = null;
-  const companionLoads = new Map();
+  let pendingNavigationGesture: any = null;
+  const companionLoads: Map<any, any> = new Map();
   const navScript = document.currentScript || document.querySelector?.("script[data-gosx-navigation]");
   const navigationRuntimeSrc = navScript?.getAttribute("src");
   const navigationRuntimeURL = navigationRuntimeSrc ? absolutizeURL(navigationRuntimeSrc, windowLocationHref()) : "";
-  const navigationCompanionURLs = new Map();
-  const companionDefinitions = {
+  const navigationCompanionURLs: Map<any, any> = new Map();
+  const companionDefinitions: Record<string, any> = {
     cues: {
-      matches: node => node.hasAttribute("data-gosx-countdown-cue")
+      matches: (node: any) => node.hasAttribute("data-gosx-countdown-cue")
         || /(?:^|,)\s*cue:/.test(node.getAttribute(WATCH_EFFECT_ATTR) || ""),
       api: () => ({ audioCueMixer, cueContextForPlayback }),
     },
     countdown: {
-      matches: node => node.hasAttribute(COUNTDOWN_ATTR),
+      matches: (node: any) => node.hasAttribute(COUNTDOWN_ATTR),
       api: () => ({
         AUDIO_CUE_NAMES, COUNTDOWN_ATTR, COUNTDOWN_THEN_ATTR, countdownTarget,
         findCountdownRootElements, isValidCountdownWarnClassToken,
@@ -4357,7 +4394,7 @@
     },
     reorder: {
       matches: isReorderContainer,
-      handle: target => reorderHandleForTarget(target)?.handle,
+      handle: (target: any) => reorderHandleForTarget(target)?.handle,
       api: () => ({
         AUTOSCROLL_TICK_MS, FORM_PENDING_ATTR, FORM_STATE_ATTR, REORDER_HANDLE_ATTR,
         REORDER_ITEM_ATTR, addManagedClass, announceNavigation, captureManagedFormState,
@@ -4371,7 +4408,7 @@
     },
     transfer: {
       matches: isTransferRoot,
-      handle(target) {
+      handle(target: any) {
         const resolved = transferResolvedSource(target);
         if (resolved && !transferNodeDisabled(resolved.handle, false) && !transferNodeDisabled(resolved.source, false)) {
           return resolved.handle;
@@ -4392,7 +4429,7 @@
   const companionNames = Object.keys(companionDefinitions);
   const gestureCompanions = ["reorder", "transfer"];
   gosxHost.navigationCompanions = {
-    register(name, install) {
+    register(name: any, install: any) {
       if (!Object.prototype.hasOwnProperty.call(companionDefinitions, name) || typeof install !== "function") return;
       const src = document.currentScript?.getAttribute("src");
       if (!src) return;
@@ -4404,13 +4441,13 @@
     },
   };
 
-  function scriptCompanionURL(doc, script, name, baseURL) {
+  function scriptCompanionURL(doc: any, script: any, name: any, baseURL: any) {
     const url = script?.getAttribute("data-gosx-navigation-" + name + "-url")
       || doc.querySelector?.('script[data-gosx-navigation-companion="' + name + '"][src]')?.getAttribute("src");
     return url ? absolutizeURL(url, baseURL) : "";
   }
 
-  function captureNavigationCompanionURLs(doc, script, baseURL) {
+  function captureNavigationCompanionURLs(doc: any, script: any, baseURL: any) {
     navigationCompanionURLs.clear();
     for (const name of companionNames) {
       const url = scriptCompanionURL(doc, script, name, baseURL);
@@ -4420,7 +4457,7 @@
 
   captureNavigationCompanionURLs(document, navScript, windowLocationHref());
 
-  function navigationCompanionURL(name, doc, baseURL) {
+  function navigationCompanionURL(name: any, doc: any, baseURL: any) {
     const configured = doc === document
       ? navigationCompanionURLs.get(name)
       : scriptCompanionURL(doc, doc.querySelector?.("script[data-gosx-navigation]"), name, baseURL);
@@ -4429,14 +4466,14 @@
       || absolutizeURL(prefix + "/gosx/assets/runtime/navigation-" + name + ".js", baseURL);
   }
 
-  function loadNavigationCompanion(name, doc, baseURL) {
+  function loadNavigationCompanion(name: any, doc: any, baseURL: any) {
     const url = navigationCompanionURL(name, doc, baseURL);
     const feature = companionDefinitions[name];
     if (feature.factories?.has(url)) return Promise.resolve();
     const pending = companionLoads.get(url);
     if (pending) return pending;
     const initial = findLoadedScript(url, true);
-    const promise = gosxHost.scripts.load({
+    const promise = (gosxHost as any).scripts.load({
       src: url, existing: initial, policy: false, nonce: applyCurrentNonce,
       attributes: { "data-gosx-navigation-companion": name },
       ready() { if (!feature.factories?.has(url)) throw new Error("navigation companion failed to load: " + url); },
@@ -4449,18 +4486,18 @@
     return promise;
   }
 
-  function installNavigationCompanion(name) {
+  function installNavigationCompanion(name: any) {
     const feature = companionDefinitions[name];
     const install = feature.factories?.get(feature.url);
     if (!install || feature.instance || feature.generation !== navigationDocumentGeneration) return;
-    if (!findElement(document.body, node => node.hasAttribute && feature.matches(node))) return;
+    if (!findElement(document.body, (node: any) => node.hasAttribute && feature.matches(node))) return;
     if (name === "countdown") registerCountdownRoots();
     feature.instance = install(feature.api());
     feature.instance.scan?.();
     if (pendingNavigationGesture?.name === name) replayNavigationGesture(feature);
   }
 
-  function activateNavigationCompanion(name) {
+  function activateNavigationCompanion(name: any) {
     const feature = companionDefinitions[name];
     feature.url = navigationCompanionURL(name, document, windowLocationHref());
     feature.generation = navigationDocumentGeneration;
@@ -4470,7 +4507,7 @@
       installNavigationCompanion(name);
     } else {
       const generation = navigationDocumentGeneration;
-      loadNavigationCompanion(name, document, windowLocationHref()).catch(function(error) {
+      loadNavigationCompanion(name, document, windowLocationHref()).catch(function(error: any) {
         if (pendingNavigationGesture?.name === name && pendingNavigationGesture.generation === generation) clearNavigationGesture();
         if (generation === navigationDocumentGeneration) {
           reportNavigationFailure("navigation companion", error, { source: name });
@@ -4479,12 +4516,12 @@
     }
   }
 
-  function discoverNavigationCompanions(doc, baseURL) {
+  function discoverNavigationCompanions(doc: any, baseURL: any) {
     const live = doc === document;
     if (live) registerCountdownRoots();
     for (const name of companionNames) {
       const feature = companionDefinitions[name];
-      if (findElement(doc.body, node => node.hasAttribute && feature.matches(node))) {
+      if (findElement(doc.body, (node: any) => node.hasAttribute && feature.matches(node))) {
         if (live) activateNavigationCompanion(name);
         else loadNavigationCompanion(name, doc, baseURL).catch(function() {});
       } else if (live) {
@@ -4502,7 +4539,7 @@
     }
   }
 
-  function resetNavigationCompanions(nextURL) {
+  function resetNavigationCompanions(nextURL: any) {
     navigationDocumentGeneration += 1;
     clearNavigationGesture();
     countdownTargets.clear();
@@ -4513,7 +4550,7 @@
     }
   }
 
-  const countdownTargets = new Map();
+  const countdownTargets: Map<any, any> = new Map();
 
   function registerCountdownRoots() {
     const roots = new Set(findCountdownRootElements());
@@ -4529,11 +4566,11 @@
     }
   }
 
-  function countdownTarget(root) {
+  function countdownTarget(root: any) {
     return countdownTargets.get(root)?.instant;
   }
 
-  function retargetCountdownRoot(root, explicitInstant) {
+  function retargetCountdownRoot(root: any, explicitInstant?: any) {
     const state = countdownTargets.get(root);
     if (!state || state.instant == null || !navigationNodeConnected(root)) return false;
     const authored = root.getAttribute(COUNTDOWN_ATTR);
@@ -4548,7 +4585,7 @@
 
   let countdownLastRevalidatedAt = -Infinity;
 
-  function requestCountdownRevalidation(onError) {
+  function requestCountdownRevalidation(onError: any) {
     if (revalidateTimerHandle == null || revalidationSuspended() || documentIsHidden()
         || focusedControlBlocksRevalidation() || navigationOrFormSubmissionInFlight()) return false;
     const now = Date.now();
@@ -4564,7 +4601,7 @@
     return audioCueContext;
   }
 
-  function playCountdownCue(name) {
+  function playCountdownCue(name: any) {
     if (!audioCueContext || audioCuesMuted) return;
     const feature = companionDefinitions.cues;
     if (feature.instance) {
@@ -4580,20 +4617,20 @@
   }
 
   function gestureInUse() {
-    return !!pendingNavigationGesture || gestureCompanions.some(name => companionDefinitions[name].instance?.active());
+    return !!pendingNavigationGesture || gestureCompanions.some((name: any) => companionDefinitions[name].instance?.active());
   }
 
   function clearNavigationGesture() {
     const gesture = pendingNavigationGesture;
     pendingNavigationGesture = null;
     if (gesture?.pointerId != null) {
-      try { gesture.handle.releasePointerCapture?.(gesture.pointerId); } catch (_) {}
+      try { gesture.handle.releasePointerCapture?.(gesture.pointerId); } catch (_: any) {}
     }
     gesture?.release();
     return gesture;
   }
 
-  function snapshotNavigationInput(event) {
+  function snapshotNavigationInput(event: any) {
     // Keep the original target and coordinates without retaining the DOM event
     // or depending on its defaultPrevented state after we consume it.
     return {
@@ -4604,14 +4641,14 @@
     };
   }
 
-  function replayNavigationGesture(feature) {
+  function replayNavigationGesture(feature: any) {
     const gesture = clearNavigationGesture();
     if (gesture.generation !== navigationDocumentGeneration || !navigationNodeConnected(gesture.handle)
         || feature.handle(gesture.events[0].target) !== gesture.handle) return;
     for (const event of gesture.events) feature.instance[event.type](event);
   }
 
-  function onNavigationGesture(event) {
+  function onNavigationGesture(event: any) {
     if (event.defaultPrevented) return;
     const key = event.key;
     const pending = pendingNavigationGesture;
@@ -4626,7 +4663,7 @@
       }
       return;
     }
-    const active = gestureCompanions.find(name => companionDefinitions[name].instance?.active());
+    const active = gestureCompanions.find((name: any) => companionDefinitions[name].instance?.active());
     if (active) {
       if (event.type === "keydown") companionDefinitions[active].instance.keydown(event);
       return;
@@ -4649,7 +4686,7 @@
           release: suspendRevalidation(),
         };
         if (!keyboard) {
-          try { handle.setPointerCapture?.(event.pointerId); } catch (_) {}
+          try { handle.setPointerCapture?.(event.pointerId); } catch (_: any) {}
         }
         activateNavigationCompanion(name);
       }
@@ -4657,7 +4694,7 @@
     }
   }
 
-  function onPendingNavigationPointer(event) {
+  function onPendingNavigationPointer(event: any) {
     const gesture = pendingNavigationGesture;
     if (!gesture || gesture.pointerId == null || gesture.pointerId !== event.pointerId || gesture.ended) return;
     if (event.type === "pointercancel" || event.type === "lostpointercapture" || !navigationNodeConnected(gesture.handle)) {
@@ -4814,7 +4851,7 @@
       // debugWatchActive is the same kind of hook for gosx#214: whether
       // watchActiveState currently remembers `key` (a watch record's own
       // "id:<id>" or "pos:<index>" key, see buildWatchState) as active.
-      debugWatchActive: function(key) {
+      debugWatchActive: function(key: any) {
         return watchActiveState.get(key) === true;
       },
       // debugParseLiveBindPairs is the same kind of hook for gosx#217's
@@ -4822,7 +4859,7 @@
       // parseLiveBindPairs, so a test can pin its exact first-colon split
       // (see that function's own doc comment) without re-implementing the
       // parser.
-      debugParseLiveBindPairs: function(spec) {
+      debugParseLiveBindPairs: function(spec: any) {
         return parseLiveBindPairs(spec);
       },
     };
@@ -4830,8 +4867,8 @@
     // navigation runtime through the shared GoSX namespace. This lets optional
     // surfaces observe or initiate navigation without depending on a private
     // global name.
-    gosxHost.navigation = navigationAPI;
-    window.__gosx.navigation = navigationAPI;
-    gosxHostCompatibility.install("__gosx_page_nav", navigationAPI);
-    gosxHostCompatibility.install("__gosx_submit_action", submitAction);
+    gosxHost.navigation = navigationAPI as any;
+    window.__gosx.navigation = navigationAPI as any;
+    gosxHostCompatibility.install("__gosx_page_nav", navigationAPI as any);
+    gosxHostCompatibility.install("__gosx_submit_action", submitAction as any);
   }

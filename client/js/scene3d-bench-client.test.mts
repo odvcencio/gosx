@@ -23,6 +23,8 @@ function bench({ workload = 'mixed', renderer = 'webgpu', mounted = true } = {})
     navigator: { userAgent: 'unit-fixture', clipboard: { writeText: async text => { copied = JSON.parse(text); } } },
     document: {
       readyState: 'complete',
+      addEventListener() {},
+      removeEventListener() {},
       getElementById: id => elements.get(id) ?? null,
       querySelector: () => mount,
       querySelectorAll: () => [],

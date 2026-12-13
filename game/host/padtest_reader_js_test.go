@@ -23,6 +23,7 @@ func TestGamepadReaderUsesTheOverrideAndNeverTheNavigator(t *testing.T) {
 	t.Cleanup(read.Release)
 	replaceGlobal(t, "navigator", map[string]any{"getGamepads": read})
 	reader := NewGamepadReader()
+	t.Cleanup(reader.Release)
 	if got := reader.Gamepads(); len(got) != 1 || got[0].ID != "real" {
 		t.Fatalf("real path: %+v", got)
 	}

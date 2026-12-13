@@ -17,6 +17,7 @@ import (
 	"encoding/binary"
 	"math"
 	"runtime/metrics"
+	"sync"
 	"syscall/js"
 	"time"
 
@@ -57,7 +58,8 @@ func mount(ctx wasm.Context) (wasm.Handle, error) {
 		props.Target = stage.MountID
 	}
 	_, inWorker := ctx.Port()
-	e := &stressEngine{ctx: ctx, props: props, worker: inWorker, done: make(chan struct{})}
+	runCtx, cancel := context.WithCancel(context.Background())
+	e := &stressEngine{ctx: ctx, props: props, worker: inWorker, done: make(chan struct{}), runCtx: runCtx, cancel: cancel}
 	e.marker = newMarker(inWorker)
 	scripted := stress.ScriptedInput(7)
 	e.game = stress.NewGame(stress.GameConfig{
@@ -85,6 +87,11 @@ type stressEngine struct {
 	driver *loop.Driver
 	done   chan struct{}
 
+	mu      sync.Mutex
+	stopped bool
+	runCtx  context.Context
+	cancel  context.CancelFunc
+
 	anim    animator
 	ids     []string
 	poses   []scene.MeshInstanceIR
@@ -96,21 +103,46 @@ type stressEngine struct {
 }
 
 func (e *stressEngine) stop() {
-	select {
-	case <-e.done:
-	default:
-		close(e.done)
+	e.mu.Lock()
+	if e.stopped {
+		e.mu.Unlock()
+		return
 	}
-	if e.driver != nil {
-		e.driver.Stop()
+	e.stopped = true
+	driver := e.driver
+	e.mu.Unlock()
+	close(e.done)
+	if e.cancel != nil {
+		e.cancel()
+	}
+	if driver != nil {
+		driver.Stop()
+	}
+	if e.marker != nil {
+		e.marker.dispose()
 	}
 }
 
+func (e *stressEngine) isStopped() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.stopped
+}
+
 func (e *stressEngine) run() {
-	readyCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	parent := e.runCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	readyCtx, cancel := context.WithTimeout(parent, 60*time.Second)
 	defer cancel()
 	if err := e.ctx.Scene3DByID(e.props.Target).Ready(readyCtx); err != nil {
-		report(e.ctx, "error", map[string]any{"error": "scene not ready: " + err.Error()})
+		if !e.isStopped() {
+			report(e.ctx, "error", map[string]any{"error": "scene not ready: " + err.Error()})
+		}
+		return
+	}
+	if e.isStopped() {
 		return
 	}
 	n := e.props.Players
@@ -133,11 +165,20 @@ func (e *stressEngine) run() {
 		source = host.NewSceneFrameSource(e.props.Target) // the renderer's frame
 	}
 	timed := &timedSource{FrameSource: source}
-	e.driver = loop.New(e.game.Runtime(), timed)
-	e.driver.RunWhileHidden = e.worker
-	e.driver.OnError = func(err error) { report(e.ctx, "error", map[string]any{"error": err.Error()}) }
+	driver := loop.New(e.game.Runtime(), timed)
+	driver.RunWhileHidden = e.worker
+	driver.OnError = func(err error) { report(e.ctx, "error", map[string]any{"error": err.Error()}) }
+	// Install and start under mu: stop either runs first (and this returns
+	// without starting) or runs after and finds the driver to stop.
+	e.mu.Lock()
+	if e.stopped {
+		e.mu.Unlock()
+		return
+	}
+	e.driver = driver
 	report(e.ctx, "running", map[string]any{"players": n, "crowd": e.props.Crowd})
-	e.driver.Start(func(alpha float64, f game.Frame) { e.frameDone(timed.start, alpha, f) })
+	driver.Start(func(alpha float64, f game.Frame) { e.frameDone(timed.start, alpha, f) })
+	e.mu.Unlock()
 }
 
 // frameDone runs after Step in every frame: animate, write the poses and
@@ -396,6 +437,10 @@ func value(s metrics.Sample) float64 {
 type marker struct {
 	forwarded *host.ForwardedInput
 	down      bool
+	keyDown   js.Func
+	keyUp     js.Func
+	listening bool
+	disposed  bool
 }
 
 func newMarker(worker bool) *marker {
@@ -412,9 +457,30 @@ func newMarker(worker bool) *marker {
 			return nil
 		})
 	}
-	js.Global().Call("addEventListener", "keydown", key(true))
-	js.Global().Call("addEventListener", "keyup", key(false))
+	m.listening = true
+	m.keyDown = key(true)
+	m.keyUp = key(false)
+	js.Global().Call("addEventListener", "keydown", m.keyDown)
+	js.Global().Call("addEventListener", "keyup", m.keyUp)
 	return m
+}
+
+// dispose removes the window listeners and releases their callbacks, and
+// closes the worker input binding. Safe to call more than once.
+func (m *marker) dispose() {
+	if m == nil || m.disposed {
+		return
+	}
+	m.disposed = true
+	if m.forwarded != nil {
+		m.forwarded.Close()
+	}
+	if m.listening {
+		js.Global().Call("removeEventListener", "keydown", m.keyDown)
+		m.keyDown.Release()
+		js.Global().Call("removeEventListener", "keyup", m.keyUp)
+		m.keyUp.Release()
+	}
 }
 
 func (m *marker) held() bool {

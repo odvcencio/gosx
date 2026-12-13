@@ -214,7 +214,7 @@ func TestStackNormalUVsPreserveFullHeight(t *testing.T) {
 	// Samples above eight metres used to clamp to the same final texel.
 	// Their vertical separation must survive encoding and sampler tiling.
 	a, b := 40*49, 56*49
-	va, vb := float64(encoded[a*2+1])/255, float64(encoded[b*2+1])/255
+	va, vb := float64(encoded[a*uvStride+1])/255, float64(encoded[b*uvStride+1])/255
 	height := g.positions[b*3+1] - g.positions[a*3+1]
 	if got := (vb - va) * 9; math.Abs(got-height*3/8) > 9.0/255 {
 		t.Fatalf("normal map repeats %g times over %gm of rock", got, height)
@@ -521,5 +521,93 @@ func TestAlbedoIsJPEG(t *testing.T) {
 	}
 	if b := img.Bounds(); b.Dx() != 1024 || b.Dy() != 1024 {
 		t.Fatalf("albedo is %dx%d", b.Dx(), b.Dy())
+	}
+}
+
+func TestGLBVertexAccessorsAlignedStridedAndBounded(t *testing.T) {
+	mesh := &geometry{
+		positions: []float64{0, 0, 0, 10, 2, -4, -3, 8, 5},
+		normals:   []float64{0, 1, 0, 1, 0, 0, 0, 0, 1},
+		uvs:       []float64{0, 0, 1, 0, 0, 1},
+		indices:   []uint16{0, 1, 2},
+	}
+	terrain, err := writeGLB(mesh, solidMaterial([4]float64{1, 1, 1, 1}, 1, 0), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ship, err := writeShipGLB([]shipPart{{name: "hull", mesh: mesh, material: 0}}, []map[string]any{solidMaterial([4]float64{1, 1, 1, 1}, 1, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"terrain": terrain, "ship": ship} {
+		doc := mustParse(t, data)
+		var root struct {
+			Accessors []struct {
+				Min []float64 `json:"min"`
+				Max []float64 `json:"max"`
+			} `json:"accessors"`
+			BufferViews []struct {
+				ByteOffset int `json:"byteOffset"`
+				ByteStride int `json:"byteStride"`
+			} `json:"bufferViews"`
+		}
+		if err := json.Unmarshal(glbJSON(t, data), &root); err != nil {
+			t.Fatal(err)
+		}
+		prim := doc.Meshes[0].Primitives[0]
+		// glTF aligns elements to their component size, not to four bytes:
+		// tight int16x3 (6-byte) and single-byte streams satisfy that, and an
+		// omitted byteStride means tightly packed. Padding to 8/4/4 inflated
+		// the baked assets past their budgets, so assert the tight stride
+		// and its component alignment instead.
+		wantStrides := map[string]struct{ stride, component int }{
+			"POSITION":   {positionStride, 2},
+			"NORMAL":     {normalStride, 1},
+			"TEXCOORD_0": {uvStride, 1},
+		}
+		for attr, want := range wantStrides {
+			accIdx := prim.Attributes[attr]
+			viewPtr := doc.Accessors[accIdx].BufferView
+			if viewPtr == nil || *viewPtr < 0 || *viewPtr >= len(root.BufferViews) {
+				t.Fatalf("%s %s: invalid bufferView %v", name, attr, viewPtr)
+			}
+			view := root.BufferViews[*viewPtr]
+			if view.ByteOffset%want.component != 0 {
+				t.Errorf("%s %s bufferView byteOffset = %d, not a multiple of component size %d", name, attr, view.ByteOffset, want.component)
+			}
+			got := view.ByteStride
+			if got == 0 {
+				got = want.stride // An omitted byteStride means tightly packed.
+			}
+			if got != want.stride {
+				t.Errorf("%s %s effective byteStride = %d, want tight %d", name, attr, got, want.stride)
+			}
+			if got%want.component != 0 {
+				t.Errorf("%s %s byteStride = %d, not a multiple of component size %d", name, attr, got, want.component)
+			}
+		}
+		posAcc := prim.Attributes["POSITION"]
+		if len(root.Accessors[posAcc].Min) != 3 || len(root.Accessors[posAcc].Max) != 3 {
+			t.Fatalf("%s POSITION accessor missing min/max: %+v", name, root.Accessors[posAcc])
+		}
+		// Accessor bounds must match the extrema of the decoded samples.
+		positions, _, err := doc.ReadAccessor(posAcc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		low := [3]float64{math.Inf(1), math.Inf(1), math.Inf(1)}
+		high := [3]float64{math.Inf(-1), math.Inf(-1), math.Inf(-1)}
+		for i := 0; i+2 < len(positions); i += 3 {
+			for axis := 0; axis < 3; axis++ {
+				low[axis] = math.Min(low[axis], positions[i+axis])
+				high[axis] = math.Max(high[axis], positions[i+axis])
+			}
+		}
+		for axis := 0; axis < 3; axis++ {
+			if math.Abs(root.Accessors[posAcc].Min[axis]-low[axis]) > 1e-6 || math.Abs(root.Accessors[posAcc].Max[axis]-high[axis]) > 1e-6 {
+				t.Errorf("%s POSITION bounds axis %d = [%v, %v], decoded samples [%v, %v]",
+					name, axis, root.Accessors[posAcc].Min[axis], root.Accessors[posAcc].Max[axis], low[axis], high[axis])
+			}
+		}
 	}
 }

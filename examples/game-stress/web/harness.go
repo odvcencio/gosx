@@ -26,23 +26,48 @@ var buf = new ArrayBuffer(RING * REC * 8), slots = [];
 for (var i = 0; i < RING; i++) slots.push(new Uint8Array(buf, i * REC * 8, REC * 8));
 window.__stressGoSlots = slots;
 var goView = new Float64Array(buf), goSeen = 0;
+// Retained Go frame records are bounded, like S.frames below. Checkpoint
+// hash rows (RecHashTick at index 17) survive trimming so a late collect
+// still finds them.
+var MAXGO = 20000, HASH_TICK_IDX = 17;
+function trimGo() {
+  if (S.go.length <= MAXGO) return;
+  var drop = S.go.length - MAXGO, keep = [];
+  for (var i = 0; i < drop; i++) {
+    if (S.go[i][HASH_TICK_IDX] === 300 || S.go[i][HASH_TICK_IDX] === 600) keep.push(S.go[i]);
+  }
+  S.go = keep.concat(S.go.slice(drop));
+}
+// addGo incorporates only the incoming batch: records at or below goSeen
+// were already incorporated, and incoming timestamps exceed every retained
+// one, so sorting and deduplicating the batch alone keeps S.go sorted.
+function addGo(batch) {
+  var fresh = [];
+  for (var i = 0; i < batch.length; i++) if (batch[i][0] > goSeen) fresh.push(batch[i]);
+  if (!fresh.length) return;
+  fresh.sort(function(a, b) { return a[0] - b[0]; });
+  goSeen = fresh[fresh.length - 1][0];
+  for (var k = 0; k < fresh.length; k++) {
+    if (k && fresh[k][0] === fresh[k - 1][0]) continue;
+    S.go.push(fresh[k]);
+  }
+  trimGo();
+}
 function drainMainGo() {
+  var batch = [];
   for (var i = 0; i < RING; i++) {
     var f = goView[i * REC];
-    if (f > goSeen) S.go.push(Array.prototype.slice.call(goView, i * REC, (i + 1) * REC));
+    if (f > goSeen) batch.push(Array.prototype.slice.call(goView, i * REC, (i + 1) * REC));
   }
-  S.go.sort(function(a, b) { return a[0] - b[0]; });
-  var dedup = [];
-  for (var k = 0; k < S.go.length; k++) if (!dedup.length || dedup[dedup.length - 1][0] !== S.go[k][0]) dedup.push(S.go[k]);
-  S.go = dedup;
-  if (dedup.length) goSeen = dedup[dedup.length - 1][0];
+  addGo(batch);
 }
 setInterval(drainMainGo, 500);
 document.addEventListener("gosx:engine:message", function(e) {
   var d = e.detail || {};
   if (d.name !== "stress.frames" || !(d.data instanceof ArrayBuffer)) return;
-  var v = new Float64Array(d.data);
-  for (var i = 0; i + REC <= v.length; i += REC) S.go.push(Array.prototype.slice.call(v, i, i + REC));
+  var v = new Float64Array(d.data), batch = [];
+  for (var i = 0; i + REC <= v.length; i += REC) batch.push(Array.prototype.slice.call(v, i, i + REC));
+  addGo(batch);
 });
 var names = { "scene3d-bundle": "bundle", "scene3d-model-animations": "anim", "scene3d-render": "render" };
 var raf = window.requestAnimationFrame.bind(window);

@@ -1,8 +1,9 @@
 'use strict';
 const test = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+const { stripTypeScriptTypes } = require('node:module');
 const root = path.join(__dirname, '../..'), context = { window: {} };
-for (const name of ['ocean-waves', 'ocean-query']) vm.runInNewContext(fs.readFileSync(path.join(root, 'client/runtime/scene3d', name + '.ts'), 'utf8'), context);
+for (const name of ['ocean-waves', 'ocean-query']) vm.runInNewContext(stripTypeScriptTypes(fs.readFileSync(path.join(root, 'client/runtime/scene3d', name + '.ts'), 'utf8'), { mode: 'strip' }), context);
 const api = context.window.__gosx_scene3d_ocean_query;
 const near = (a, b, eps = 1e-4) => assert.ok(Math.abs(a-b) <= eps, `${a} != ${b}`);
 // Independent GLSL/WGSL vertex arithmetic, including the texture shoal and surge.

@@ -259,3 +259,17 @@ func Page() Node {
 		t.Fatalf("explicit zero struct fields lost during forwarding: %+v", merged)
 	}
 }
+
+func TestReplaceHTMLPlaceholdersDoesNotRescanInsertedPage(t *testing.T) {
+	got, used := replaceHTMLPlaceholders("<div>{{slot}}</div>", map[string]string{"Slot": "<code>{{outlet}}</code>"}, defaultLayoutHTMLPlaceholders)
+	if !used {
+		t.Fatalf("expected placeholder to be reported used")
+	}
+	want := "<div><code>{{outlet}}</code></div>"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if strings.Count(got, "{{outlet}}") != 1 {
+		t.Fatalf("got %q, want exactly one {{outlet}}", got)
+	}
+}

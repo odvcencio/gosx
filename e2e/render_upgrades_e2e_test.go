@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -70,12 +71,13 @@ func renderUpgradeServer(t *testing.T, root string, page []byte) string {
 func renderUpgradeServerWithAssets(t *testing.T, root string, page []byte, assets map[string][]byte) string {
 	bundles := renderUpgradeBundles(t)
 	public := filepath.Join(root, "examples", "gosx-docs", "public")
-	server := httptest.NewServer(withHostCompat(t, root, func(w http.ResponseWriter, r *http.Request) {
+	// Serve every runtime source, including host-compat.js, from the pinned bundles.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/":
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write(page)
-		case r.URL.Path == "/bootstrap.js" || strings.HasPrefix(r.URL.Path, "/gosx/bootstrap-feature-") && strings.HasSuffix(r.URL.Path, ".js"):
+		case r.URL.Path == "/bootstrap.js" || r.URL.Path == "/host-compat.js" || r.URL.Path == "/gosx/host-compat.js" || strings.HasPrefix(r.URL.Path, "/gosx/bootstrap-feature-") && strings.HasSuffix(r.URL.Path, ".js"):
 			w.Header().Set("Content-Type", "application/javascript")
 			http.ServeFile(w, r, filepath.Join(bundles, filepath.Base(r.URL.Path)))
 		case assets[r.URL.Path] != nil:
@@ -310,16 +312,25 @@ const frameCostProbe = `(() => {
 // backend and variant, with adaptive quality pinned. It records numbers; it
 // fails on page errors, a renderer that never mounts, or (WebGPU "features")
 // TAA or auto exposure that never runs.
+//
+// Opt-in budgets (positive finite ms, no defaults): set
+// GOSX_BEACON_CPU_P95_MS and/or GOSX_BEACON_GPU_P95_MS to fail when any
+// measured p95 exceeds the bound or the requested samples are missing.
+//
+// When GOSX_RENDER_BUNDLES names custom bundles, only the baseline variant
+// runs by default. Set GOSX_RENDER_ALL_VARIANTS=1 to opt in to running both
+// the baseline and features variants with those bundles.
 func TestBeaconFrameCost(t *testing.T) {
 	if os.Getenv("GOSX_RENDER_FRAMES") != "1" {
 		t.Skip("set GOSX_RENDER_FRAMES=1 on a GPU runner")
 	}
 	root := e2eRepoRoot(t)
 	variants := []string{"baseline", "features"}
-	if os.Getenv("GOSX_RENDER_BUNDLES") != "" {
+	if os.Getenv("GOSX_RENDER_BUNDLES") != "" && os.Getenv("GOSX_RENDER_ALL_VARIANTS") != "1" {
 		variants = []string{"baseline"}
 	}
 	var results []frameCost
+	var cpuCounts, gpuCounts []int
 	for _, backend := range renderUpgradeBackends() {
 		for _, variant := range variants {
 			t.Run(backend+"/"+variant, func(t *testing.T) {
@@ -362,6 +373,8 @@ func TestBeaconFrameCost(t *testing.T) {
 					CPUP50: percentile(raw.CPU, 0.5), CPUP95: percentile(raw.CPU, 0.95), GPUP50: percentile(raw.GPU, 0.5), GPUP95: percentile(raw.GPU, 0.95),
 					GPUSource: raw.GPUSource, TAA: raw.TAA, TAAActive: raw.TAAActive, Exposure: raw.Exposure, Tier: raw.Tier, PostFX: raw.PostFX}
 				results = append(results, cost)
+				cpuCounts = append(cpuCounts, len(raw.CPU))
+				gpuCounts = append(gpuCounts, len(raw.GPU))
 				t.Logf("%+v", cost)
 				if out := os.Getenv("GOSX_RENDER_OUT"); out != "" {
 					var shot []byte
@@ -383,6 +396,31 @@ func TestBeaconFrameCost(t *testing.T) {
 		data, _ := json.MarshalIndent(results, "", "  ")
 		_ = os.MkdirAll(out, 0o755)
 		_ = os.WriteFile(filepath.Join(out, "frame-cost.json"), data, 0o644)
+	}
+	// Budgets are checked only after every result above has been logged.
+	var failures []string
+	checkBudget := func(env string, counts []int, p95 func(frameCost) float64, label string) {
+		rawBudget := os.Getenv(env)
+		if rawBudget == "" {
+			return
+		}
+		budget, err := strconv.ParseFloat(rawBudget, 64)
+		if err != nil || budget <= 0 || math.IsNaN(budget) || math.IsInf(budget, 0) {
+			failures = append(failures, fmt.Sprintf("%s must be a positive finite number, got %q", env, rawBudget))
+			return
+		}
+		for i, cost := range results {
+			if counts[i] == 0 {
+				failures = append(failures, fmt.Sprintf("%s/%s: %s samples missing, cannot check %s budget %.3gms", cost.Backend, cost.Variant, label, env, budget))
+			} else if got := p95(cost); got > budget {
+				failures = append(failures, fmt.Sprintf("%s/%s: %s p95 %.3gms > %s budget %.3gms", cost.Backend, cost.Variant, label, got, env, budget))
+			}
+		}
+	}
+	checkBudget("GOSX_BEACON_CPU_P95_MS", cpuCounts, func(c frameCost) float64 { return c.CPUP95 }, "cpu")
+	checkBudget("GOSX_BEACON_GPU_P95_MS", gpuCounts, func(c frameCost) float64 { return c.GPUP95 }, "gpu")
+	if len(failures) != 0 {
+		t.Fatalf("beacon frame-cost budgets: %s", strings.Join(failures, "; "))
 	}
 }
 

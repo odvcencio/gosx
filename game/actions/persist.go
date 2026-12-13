@@ -109,7 +109,13 @@ func (m *Map) Save(store *storage.Namespaced, key string) error {
 // an error and returns (false, nil). Stored data that does not decode is
 // reported as an error and leaves the bindings unchanged.
 func (m *Map) Load(store *storage.Namespaced, key string) (bool, error) {
-	raw, ok := store.Get(key)
+	if store == nil {
+		return false, nil
+	}
+	raw, ok, err := store.Read(key)
+	if err != nil {
+		return false, err
+	}
 	if !ok {
 		return false, nil
 	}
@@ -117,6 +123,6 @@ func (m *Map) Load(store *storage.Namespaced, key string) (bool, error) {
 	if err := json.Unmarshal([]byte(raw), &saved); err != nil {
 		return false, fmt.Errorf("actions: decode bindings: %w", err)
 	}
-	_, err := m.Import(saved)
+	_, err = m.Import(saved)
 	return err == nil, err
 }

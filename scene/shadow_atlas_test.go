@@ -71,3 +71,17 @@ func TestShadowAtlasBuildRequestsFromLights(t *testing.T) {
 		t.Fatalf("expected directional light first, got %#v", plan.Tiles[0])
 	}
 }
+
+func TestShadowAtlasPlanHonoursPixelBudgetAtMinimumTile(t *testing.T) {
+	alloc := NewShadowAtlasAllocator(512)
+	plan := alloc.Plan([]ShadowAtlasRequest{
+		{LightIndex: 7, Kind: "spot", Priority: 20, RequestedSize: 128},
+		{LightIndex: 3, Kind: "spot", Priority: 10, RequestedSize: 128},
+	}, 16384)
+	if plan.AllocatedLights != 1 || plan.DroppedLights != 1 {
+		t.Fatalf("allocated=%d dropped=%d, want 1/1 (plan %+v)", plan.AllocatedLights, plan.DroppedLights, plan)
+	}
+	if len(plan.Tiles) != 1 || plan.Tiles[0].LightIndex != 7 {
+		t.Fatalf("tiles = %#v, want only higher-priority light 7", plan.Tiles)
+	}
+}

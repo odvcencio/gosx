@@ -98,6 +98,13 @@ type DeformableSolverConfig struct {
 	// OptimizerModel identifies the precompiled Eos NeDO model asset
 	// (for example, "nedo-96-fp16.mll").
 	OptimizerModel string `json:"optimizerModel,omitempty"`
+	// WaitForOptimizer is an opt-in setting for a fetchable NeDO model.
+	// When it is true rendering and controls continue while solver stepping
+	// waits for the model. The built in fallback starts after eight seconds
+	// or after a fetch or apply failure. A late successful model can still
+	// take over. When it is false simulation starts at once with the
+	// built in fallback if no fetched model is ready yet.
+	WaitForOptimizer bool `json:"waitForOptimizer,omitempty"`
 	// Substeps is the number of simulation substeps per frame.
 	Substeps int `json:"substeps,omitempty"`
 	// Iterations is the baseline per-substep NeDO iteration count K.
@@ -130,6 +137,7 @@ type DeformableSolverConfig struct {
 // IsZero reports whether all solver configuration fields are unset.
 func (s DeformableSolverConfig) IsZero() bool {
 	return strings.TrimSpace(s.OptimizerModel) == "" &&
+		!s.WaitForOptimizer &&
 		s.Substeps == 0 &&
 		s.Iterations == 0 &&
 		len(s.TierIterations) == 0 &&
@@ -146,6 +154,7 @@ func (s DeformableSolverConfig) IsZero() bool {
 func (s DeformableSolverConfig) normalized() DeformableSolverConfig {
 	out := DeformableSolverConfig{
 		OptimizerModel:     strings.TrimSpace(s.OptimizerModel),
+		WaitForOptimizer:   s.WaitForOptimizer,
 		Substeps:           s.Substeps,
 		Iterations:         s.Iterations,
 		CollisionMode:      DeformableCollisionMode(strings.ToLower(strings.TrimSpace(string(s.CollisionMode)))),
@@ -177,6 +186,9 @@ func (s DeformableSolverConfig) legacyProps() map[string]any {
 	out := make(map[string]any, 8)
 	if s.OptimizerModel != "" {
 		out["optimizerModel"] = s.OptimizerModel
+	}
+	if s.WaitForOptimizer {
+		out["waitForOptimizer"] = true
 	}
 	if s.Substeps != 0 {
 		out["substeps"] = s.Substeps
@@ -218,6 +230,45 @@ func (s DeformableSolverConfig) legacyProps() map[string]any {
 	return out
 }
 
+// DeformableBonePin attaches one deformable vertex to a joint of the skinned
+// mesh selected by Deformable.SkinnedBodyID. The skinned body is a skinned
+// primitive or model instance, not a deformable. Joint is a column-major
+// palette index; Bind is the model-local bind-pose point, transformed by the
+// current skin for that joint and then by the model's transform. A deformable
+// with no BonePins is unaffected, and BonePins can coexist with PinnedVertices.
+type DeformableBonePin struct {
+	// Vertex is the zero-based cloth vertex index.
+	Vertex int `json:"vertex"`
+	// Joint is the zero-based column-major skinned palette index (not a glTF
+	// node index).
+	Joint int `json:"joint"`
+	// Bind is the bind-pose point in the skinned model's local frame,
+	// transformed by the current skin for Joint and then the model transform.
+	Bind [3]float64 `json:"bind"`
+}
+
+// DeformableBoneCapsule declares a rigid capsule collider attached to one
+// joint of the skinned mesh selected by Deformable.SkinnedBodyID. Endpoints A
+// and B are in the skinned model's local bind space; the capsule is
+// transformed by the current skin for Joint and then by the model transform.
+// Radius is in model units and follows the largest axis scale of that
+// transform. Coincident endpoints (A == B) are allowed and act as a sphere.
+// At most 64 bone capsules may be declared per deformable; they work without
+// BonePins or UsePhysicsColliders and share the 64 analytical collider slots,
+// taking priority before ambient scene colliders.
+type DeformableBoneCapsule struct {
+	// Joint is the zero-based column-major skinned palette index (not a glTF
+	// node index).
+	Joint int `json:"joint"`
+	// A is one capsule endpoint in bind space (model-local frame).
+	A [3]float64 `json:"a"`
+	// B is the other capsule endpoint in bind space (model-local frame).
+	B [3]float64 `json:"b"`
+	// Radius is the capsule radius in model units, scaled by the largest
+	// axis scale of the model transform.
+	Radius float64 `json:"radius"`
+}
+
 // Deformable declares a GPU-simulated cloth, soft-body, or thin-shell mesh
 // coupled to a scene object via the compute bus (RoleVertex).
 type Deformable struct {
@@ -234,7 +285,14 @@ type Deformable struct {
 	WindCoupling        float64 `json:"windCoupling,omitempty"`
 	OceanCoupling       float64 `json:"oceanCoupling,omitempty"`
 	PinnedVertices      []int   `json:"pinnedVertices,omitempty"`
-	Enabled             *bool   `json:"enabled,omitempty"`
+	// BonePins optionally pins vertices to joints of the mesh named by SkinnedBodyID.
+	BonePins []DeformableBonePin `json:"bonePins,omitempty"`
+	// BoneCapsules optionally declares rigid capsules on joints of the mesh
+	// named by SkinnedBodyID (max 64; works without BonePins or
+	// UsePhysicsColliders; shares the 64 analytical collider slots with
+	// priority before ambient scene colliders).
+	BoneCapsules []DeformableBoneCapsule `json:"boneCapsules,omitempty"`
+	Enabled      *bool                   `json:"enabled,omitempty"`
 }
 
 // DeformableIR is the lowered wire representation of one Deformable declaration.
@@ -252,7 +310,14 @@ type DeformableIR struct {
 	WindCoupling        float64 `json:"windCoupling,omitempty"`
 	OceanCoupling       float64 `json:"oceanCoupling,omitempty"`
 	PinnedVertices      []int   `json:"pinnedVertices,omitempty"`
-	Enabled             *bool   `json:"enabled,omitempty"`
+	// BonePins optionally pins vertices to joints of the mesh named by SkinnedBodyID.
+	BonePins []DeformableBonePin `json:"bonePins,omitempty"`
+	// BoneCapsules optionally declares rigid capsules on joints of the mesh
+	// named by SkinnedBodyID (max 64; works without BonePins or
+	// UsePhysicsColliders; shares the 64 analytical collider slots with
+	// priority before ambient scene colliders).
+	BoneCapsules []DeformableBoneCapsule `json:"boneCapsules,omitempty"`
+	Enabled      *bool                   `json:"enabled,omitempty"`
 }
 
 // IsEnabled reports whether d is active (Enabled defaults to true when nil).
@@ -278,6 +343,12 @@ func (d Deformable) sceneIR() DeformableIR {
 	}
 	if len(d.PinnedVertices) > 0 {
 		ir.PinnedVertices = append([]int(nil), d.PinnedVertices...)
+	}
+	if len(d.BonePins) > 0 {
+		ir.BonePins = append([]DeformableBonePin(nil), d.BonePins...)
+	}
+	if len(d.BoneCapsules) > 0 {
+		ir.BoneCapsules = append([]DeformableBoneCapsule(nil), d.BoneCapsules...)
 	}
 	if d.Enabled != nil {
 		v := *d.Enabled
@@ -330,6 +401,12 @@ func legacyDeformables(items []DeformableIR) []map[string]any {
 		}
 		if len(d.PinnedVertices) > 0 {
 			entry["pinnedVertices"] = append([]int(nil), d.PinnedVertices...)
+		}
+		if len(d.BonePins) > 0 {
+			entry["bonePins"] = append([]DeformableBonePin(nil), d.BonePins...)
+		}
+		if len(d.BoneCapsules) > 0 {
+			entry["boneCapsules"] = append([]DeformableBoneCapsule(nil), d.BoneCapsules...)
 		}
 		if d.Enabled != nil {
 			entry["enabled"] = *d.Enabled

@@ -39,24 +39,26 @@
 
     for (const r of graph.resources) {
       if (r.kind === "buffer") {
-        const ext = host.externalBuffers && host.externalBuffers[r.name];
-        if (ext) { resources[r.name] = { name: r.name, id: ++seq, buffer: ext }; continue; }
-        const elemBytes = r.elementBytes || r.stride || ELEMENT_BYTES[r.elementType] || 16;
-        const size = Math.max(16, Math.ceil(r.count * elemBytes / 4) * 4);
-        let usage = STORAGE;
-        const u = Array.isArray(r.usage) ? r.usage : (typeof r.usage === "string" ? [r.usage] : []);
-        if (u.includes("vertex")) usage |= GPUBufferUsage.VERTEX;
-        if (u.includes("indirect")) usage |= GPUBufferUsage.INDIRECT;
-        if (u.includes("uniform")) usage |= GPUBufferUsage.UNIFORM;
-        const buffer = device.createBuffer({ label: prefix + r.name, size: size, usage: usage });
-        owned.push(buffer);
+        let buffer = host.externalBuffers && host.externalBuffers[r.name];
+        if (!buffer) {
+          const elemBytes = r.elementBytes || r.stride || ELEMENT_BYTES[r.elementType] || 16;
+          const size = Math.max(16, Math.ceil(r.count * elemBytes / 4) * 4);
+          let usage = STORAGE;
+          const u = Array.isArray(r.usage) ? r.usage : (typeof r.usage === "string" ? [r.usage] : []);
+          if (u.includes("vertex")) usage |= GPUBufferUsage.VERTEX;
+          if (u.includes("indirect")) usage |= GPUBufferUsage.INDIRECT;
+          if (u.includes("uniform")) usage |= GPUBufferUsage.UNIFORM;
+          buffer = device.createBuffer({ label: prefix + r.name, size: size, usage: usage });
+          owned.push(buffer);
+        }
         resources[r.name] = { name: r.name, id: ++seq, buffer: buffer };
       } else {
-        const extTex = host.externalTextures && host.externalTextures[r.name];
-        if (extTex) { resources[r.name] = { name: r.name, id: ++seq, texture: extTex, w: r.width, h: r.height, levels: r.mipLevels || 1, format: r.format, levelViews: [] }; continue; }
-        const texture = device.createTexture({ label: prefix + r.name, size: [r.width, r.height, 1], format: r.format, mipLevelCount: r.mipLevels || 1,
-          usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
-        owned.push(texture);
+        let texture = host.externalTextures && host.externalTextures[r.name];
+        if (!texture) {
+          texture = device.createTexture({ label: prefix + r.name, size: [r.width, r.height, 1], format: r.format, mipLevelCount: r.mipLevels || 1,
+            usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING });
+          owned.push(texture);
+        }
         resources[r.name] = { name: r.name, id: ++seq, texture: texture, w: r.width, h: r.height, levels: r.mipLevels || 1, format: r.format, levelViews: [] };
       }
     }
@@ -97,11 +99,11 @@
     }
 
     const plans = ctx.steps.map(function (step: any) {
-      const pass = step.pass;
+      const pass = step.pass, noUniform = function (name: string): never { throw new Error("elio-graph: pass " + pass.name + " has no uniform block " + name); };
       const p = pipelines[pass.kernel + "/" + pass.entry];
       const blocks = (pass.uniforms || []).map(function (u: any) {
         const lay = p.kernel.uniforms.find(function (x: any) { return x.name === u.name; });
-        if (!lay) throw new Error("elio-graph: pass " + pass.name + " has no uniform block " + u.name);
+        if (!lay) noUniform(u.name);
         const size = Math.max(16, Math.ceil(lay.size / 16) * 16), buf = new ArrayBuffer(size);
         const buffer = device.createBuffer({ label: prefix + pass.name + "-" + u.name, size: size, usage: UNIFORM });
         owned.push(buffer);
@@ -110,7 +112,7 @@
       const bindings = p.kernel.bindings.map(function (b: any) {
         if (b.kind === "uniform") {
           const block = blocks.find(function (x: any) { return x.name === b.name; });
-          if (!block) throw new Error("elio-graph: pass " + pass.name + " has no uniform block " + b.name);
+          if (!block) noUniform(b.name);
           return { slot: b.binding, uniform: { buffer: block.buffer } };
         }
         const bound = pass.bindings.find(function (x: any) { return x.name === b.name; });

@@ -24,6 +24,11 @@ type World struct {
 	dt       float64
 	carrying bool
 	scratch  []*Actor
+	// solidMoves counts Solid.Move calls in progress (nested included).
+	// RemoveActor during a move only marks the actor; the slice is
+	// compacted when the outermost move finishes, so the move loops never
+	// range over a shifted slice with a cleared tail slot.
+	solidMoves int
 }
 
 // NewWorld returns a world over m.
@@ -46,16 +51,38 @@ func (w *World) AddActor(x, y, aw, ah int) *Actor {
 	return a
 }
 
-// RemoveActor unregisters a, keeping the order of the others.
+// RemoveActor unregisters a, keeping the order of the others. Called from
+// a Squish callback (i.e. during Solid.Move) it only marks a for removal;
+// the compaction runs when the outermost move returns.
 func (w *World) RemoveActor(a *Actor) {
 	for i, b := range w.actors {
 		if b == a {
+			if w.solidMoves > 0 {
+				a.removed = true
+				return
+			}
 			copy(w.actors[i:], w.actors[i+1:])
 			w.actors[len(w.actors)-1] = nil
 			w.actors = w.actors[:len(w.actors)-1]
 			return
 		}
 	}
+}
+
+// flushRemovedActors compacts away actors marked during a Solid.Move.
+func (w *World) flushRemovedActors() {
+	out := w.actors[:0]
+	for _, a := range w.actors {
+		if a.removed {
+			a.removed = false
+			continue
+		}
+		out = append(out, a)
+	}
+	for i := len(out); i < len(w.actors); i++ {
+		w.actors[i] = nil
+	}
+	w.actors = out
 }
 
 // SolidOpts configure AddSolid.

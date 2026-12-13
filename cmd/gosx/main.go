@@ -639,17 +639,16 @@ func cmdCheck() {
 		fatal("check requires a file argument")
 	}
 	file := fs.Arg(0)
-	if err := runCheck(file, os.Stderr); err != nil {
+	if err := runPackageCheck(file, os.Stderr, *withTypes); err != nil {
 		fatal("check: %v", err)
-	}
-	if *withTypes {
-		if err := runCheckTypes(file, os.Stderr); err != nil {
-			fatal("check: %v", err)
-		}
 	}
 }
 
 func runCheck(file string, stderr io.Writer) error {
+	return runPackageCheck(file, stderr, false)
+}
+
+func runPackageCheck(file string, stderr io.Writer, withTypes bool) error {
 	if err := checkVersionSkew(filepath.Dir(file)); err != nil {
 		return err
 	}
@@ -695,6 +694,9 @@ func runCheck(file string, stderr io.Writer) error {
 			fmt.Fprintf(stderr, "(%s)", c.PropsType)
 		}
 		fmt.Fprintln(stderr)
+	}
+	if withTypes {
+		return checkParsedTypes(file, pkg, stderr)
 	}
 	return nil
 }

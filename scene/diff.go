@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -39,6 +40,8 @@ const (
 	// CommandSetRibbonPoints replaces the points of one existing ribbon
 	// (SetRibbonPointsCommand). DiffScene emits it when only a ribbon's points changed.
 	CommandSetRibbonPoints
+	// CommandPatchUniforms patches uniform values in place (PatchUniformsCommand).
+	CommandPatchUniforms
 	// commandKindCount is one past the last declared kind. It lets a test walk
 	// every kind and prove each one is either emitted by a Diff function or
 	// recorded as constructor-only. Keep it last.
@@ -98,6 +101,7 @@ var commandKindOrigins = map[CommandKind]struct {
 	CommandPatchModels: {originConstructorOnly, "A model patch changes a mounted model without loading it " +
 		"again. A diff of two scenes sees a new model record and cannot tell a reload from an in-place " +
 		"change, so only the caller may claim one."},
+	CommandPatchUniforms: {originConstructorOnly, "An in-place uniform patch preserves compiled shader pipelines and geometry buffers across scene targets; only the caller knows that nothing outside uniform values changed."},
 	CommandSetPostEffectParams: {originConstructorOnly, "A parameter patch keeps the chain, its shader " +
 		"modules and its targets. A diff of two whole post chains cannot prove that nothing but numbers " +
 		"changed, so only the caller may claim it."},
@@ -186,7 +190,7 @@ func DiffCommands(previous, next SceneIR) []Command {
 // changed fields the command protocol cannot carry.
 func DiffScene(previous, next SceneIR, options DiffOptions) Diff {
 	var commands []Command
-	if !sceneRecordJSONEqual(previous.Groups, next.Groups) {
+	if sliceJSONChanged(previous.Groups, next.Groups) {
 		commands = append(commands, SetGroupsCommand(next.Groups))
 	}
 	var objectPatch func(previous, next *ObjectIR) (Command, bool)
@@ -225,229 +229,105 @@ func DiffScene(previous, next SceneIR, options DiffOptions) Diff {
 	}, func(record *LightIR) Command {
 		return CreateLightCommand(*record)
 	}, nil)
-	if !sceneRecordJSONEqual(previous.Environment, next.Environment) {
+	if environmentJSONChanged(previous.Environment, next.Environment) {
 		commands = append(commands, SetSceneEnvironmentCommand(next.Environment))
 	}
-	if !sceneRecordJSONEqual(previous.Models, next.Models) {
+	if sliceJSONChanged(previous.Models, next.Models) {
 		commands = append(commands, SetModelsCommand(next.Models))
 	}
-	if !sceneRecordJSONEqual(previous.Points, next.Points) || !sceneRecordJSONEqual(previous.ComputeParticles, next.ComputeParticles) || !sceneRecordJSONEqual(previous.WaterSystems, next.WaterSystems) {
+	if sliceJSONChanged(previous.Points, next.Points) || sliceJSONChanged(previous.ComputeParticles, next.ComputeParticles) || sliceJSONChanged(previous.WaterSystems, next.WaterSystems) {
 		commands = append(commands, SetParticlesCommand(next.Points, next.ComputeParticles, next.WaterSystems))
 	}
-	if !sceneRecordJSONEqual(previous.InstancedMeshes, next.InstancedMeshes) {
+	if sliceJSONChanged(previous.InstancedMeshes, next.InstancedMeshes) {
 		commands = append(commands, SetInstancedMeshesCommand(next.InstancedMeshes))
 	}
-	if !sceneRecordJSONEqual(previous.InstancedGLBMeshes, next.InstancedGLBMeshes) {
+	if sliceJSONChanged(previous.InstancedGLBMeshes, next.InstancedGLBMeshes) {
 		commands = append(commands, SetInstancedGLBMeshesCommand(next.InstancedGLBMeshes))
 	}
-	if !sceneRecordJSONEqual(previous.Animations, next.Animations) {
+	if sliceJSONChanged(previous.Animations, next.Animations) {
 		commands = append(commands, SetAnimationsCommand(next.Animations))
 	}
-	if !sceneRecordJSONEqual(previous.PostEffects, next.PostEffects) || previous.PostFXMaxPixels != next.PostFXMaxPixels {
+	if sliceJSONChanged(previous.PostEffects, next.PostEffects) || previous.PostFXMaxPixels != next.PostFXMaxPixels {
 		commands = append(commands, SetPostEffectsCommand(next.PostEffects, next.PostFXMaxPixels))
 	}
-	return Diff{Commands: commands, RemountFields: sceneIRRemountFields(&previous, &next)}
+	return Diff{Commands: commands, RemountFields: sceneIRRemountFieldsDirect(&previous, &next)}
 }
 
-// sceneIRDiffPolicy says how DiffScene treats one SceneIR field.
-type sceneIRDiffPolicy int
-
-const (
-	// sceneIRDiffed: a command kind carries the field, and DiffScene emits it.
-	sceneIRDiffed sceneIRDiffPolicy = iota
-	// sceneIRRemount: no command kind carries the field. DiffScene names it in
-	// Diff.RemountFields when it changes, so a caller resends the whole scene
-	// instead of losing the change.
-	sceneIRRemount
-	// sceneIRDerived: the field is computed, never authored. DiffScene ignores it,
-	// because the authored field it comes from is diffed or reported already.
-	sceneIRDerived
-)
-
-// sceneIRFieldPolicy is one field's entry in sceneIRFieldPolicies.
-type sceneIRFieldPolicy struct {
-	policy sceneIRDiffPolicy
-	// reason explains a policy other than sceneIRDiffed.
-	reason string
-	// changed reports whether the field differs. Set it only for sceneIRRemount.
-	changed func(previous, next *SceneIR) bool
-}
-
-// sceneIRFieldPolicies classifies every SceneIR field for the diff protocol.
-//
-// The table exists because a missing entry used to be invisible. Nine fields
-// produced no command and no diagnostic when they changed, so a collaborator who
-// changed the quality ladder or the motion program lost the edit with no way to
-// find out. Now every field is named, and
-// TestSceneIRFieldPoliciesCoverEveryField walks SceneIR by reflection and fails
-// when a new field joins without a decision.
-//
-// The reason is the same for most non-diffed fields: the client command protocol
-// has no kind that carries the field, and the numeric kinds are a wire contract
-// the browser runtime switches on. Adding one needs a matching runtime change, so
-// the honest answer today is to report the change and let the caller remount.
-var sceneIRFieldPolicies = map[string]sceneIRFieldPolicy{
-	"Groups":             {policy: sceneIRDiffed},
-	"Objects":            {policy: sceneIRDiffed},
-	"Models":             {policy: sceneIRDiffed},
-	"Points":             {policy: sceneIRDiffed},
-	"InstancedMeshes":    {policy: sceneIRDiffed},
-	"InstancedGLBMeshes": {policy: sceneIRDiffed},
-	"ComputeParticles":   {policy: sceneIRDiffed},
-	"WaterSystems":       {policy: sceneIRDiffed},
-	"Animations":         {policy: sceneIRDiffed},
-	"Labels":             {policy: sceneIRDiffed},
-	"Sprites":            {policy: sceneIRDiffed},
-	"Ribbons":            {policy: sceneIRDiffed},
-	"HTML":               {policy: sceneIRDiffed},
-	"Lights":             {policy: sceneIRDiffed},
-	"Environment":        {policy: sceneIRDiffed},
-	"PostEffects":        {policy: sceneIRDiffed},
-	"PostFXMaxPixels":    {policy: sceneIRDiffed},
-
-	"Schema": {
-		policy: sceneIRRemount,
-		reason: "The schema names the payload contract itself. A different schema means the " +
-			"records may not mean what this build reads, so no command sequence is safe.",
-		changed: func(previous, next *SceneIR) bool { return previous.Schema != next.Schema },
-	},
-	"ShadowMaxPixels": {
-		policy: sceneIRRemount,
-		reason: "A shadow atlas budget. The runtime sizes the atlas once at mount and no command " +
-			"kind resizes it.",
-		changed: func(previous, next *SceneIR) bool { return previous.ShadowMaxPixels != next.ShadowMaxPixels },
-	},
-	"GPUDriven": {
-		policy: sceneIRRemount,
-		reason: "A WebGPU renderer mode the client reads from the scene at mount. No command kind " +
-			"carries it.",
-		changed: func(previous, next *SceneIR) bool {
-			return !sceneRecordJSONEqual(previous.GPUDriven, next.GPUDriven)
-		},
-	},
-	"QualityLadder": {
-		policy: sceneIRRemount,
-		reason: "The client quality governor reads the ladder at mount. No command kind replaces it.",
-		changed: func(previous, next *SceneIR) bool {
-			return !sceneRecordJSONEqual(previous.QualityLadder, next.QualityLadder)
-		},
-	},
-	"QualityStartRung": {
-		policy:  sceneIRRemount,
-		reason:  "The governor's starting rung, read at mount with the ladder.",
-		changed: func(previous, next *SceneIR) bool { return previous.QualityStartRung != next.QualityStartRung },
-	},
-	"PointQualityGroups": {
-		policy: sceneIRRemount,
-		reason: "Maps a runtime-extracted points layer to a ladder group. The governor reads it at " +
-			"mount, and no command kind replaces it.",
-		changed: func(previous, next *SceneIR) bool {
-			return !sceneRecordJSONEqual(previous.PointQualityGroups, next.PointQualityGroups)
-		},
-	},
-	"ComputeGraphs": {
-		policy: sceneIRRemount,
-		reason: "Custom Elio compute graphs require loading the gated graph runner chunk at mount " +
-			"and compiling GPU pipelines; no incremental client command kind replaces them.",
-		changed: func(previous, next *SceneIR) bool {
-			return !sceneRecordJSONEqual(previous.ComputeGraphs, next.ComputeGraphs)
-		},
-	},
-	"Deformables": {
-		policy: sceneIRRemount,
-		reason: "Deformable simulation passes require loading the gated deformable runtime chunk " +
-			"and allocating GPU vertex and solver buffers at mount; no incremental client command kind replaces them.",
-		changed: func(previous, next *SceneIR) bool {
-			return !sceneRecordJSONEqual(previous.Deformables, next.Deformables)
-		},
-	},
-	"BackendCaps": {
-		policy: sceneIRRemount,
-		reason: "The honesty-gate verdict: which backends can render this scene faithfully. The " +
-			"server computes it from the scene and ships it once, and the client picks a backend from " +
-			"it at mount. A live surface cannot re-gate itself, so a changed verdict means the mounted " +
-			"backend may no longer be honest for the scene it now shows. Two scenes lowered by the same " +
-			"build agree here, so this reports nothing on a normal edit.",
-		changed: func(previous, next *SceneIR) bool {
-			return !sceneRecordJSONEqual(previous.BackendCaps, next.BackendCaps)
-		},
-	},
-	"ShaderLib": {
-		policy: sceneIRRemount,
-		reason: "A content-addressed side table for shader sources hoisted out of records. " +
-			"UnmarshalJSON inflates every ref back into its record and clears the table, so a decoded " +
-			"scene never reaches here with entries. A hand-built scene can, and then the records hold " +
-			"refs whose meaning lives only in this table: comparing records alone would call two " +
-			"different shaders equal.",
-		changed: func(previous, next *SceneIR) bool {
-			return !sceneRecordJSONEqual(previous.ShaderLib, next.ShaderLib)
-		},
-	},
-	"ModelTemplates": {
-		policy: sceneIRRemount,
-		reason: "A content-addressed side table for the uniforms, shader layout and attachments " +
-			"that models share. UnmarshalJSON inflates every model's template back into the model " +
-			"and clears the table, so a decoded scene never reaches here with entries. A hand-built " +
-			"scene can, and then the models hold template names whose meaning lives only in this " +
-			"table: comparing models alone would call two different templates equal.",
-		changed: func(previous, next *SceneIR) bool {
-			return !sceneRecordJSONEqual(previous.ModelTemplates, next.ModelTemplates)
-		},
-	},
-	"MotionProgram": {
-		policy: sceneIRRemount,
-		reason: "The encoded transform motion timeline. No command kind carries it. A spin edit also " +
-			"changes the owning object record, which does produce a command, but the timeline the " +
-			"runtime plays arrives only with the scene.",
-		changed: func(previous, next *SceneIR) bool {
-			return !bytes.Equal(previous.MotionProgram, next.MotionProgram)
-		},
-	},
-	"MaterialMotionProgram": {
-		policy: sceneIRRemount,
-		reason: "The encoded material-uniform motion timeline. No command kind carries it, and no " +
-			"record field mirrors it, so a change here is invisible in every other field.",
-		changed: func(previous, next *SceneIR) bool {
-			return !bytes.Equal(previous.MaterialMotionProgram, next.MaterialMotionProgram)
-		},
-	},
-
-	"SpinTracks": {
-		policy: sceneIRDerived,
-		reason: "An in-memory facade over motion core, tagged json:\"-\". Graph.SceneIR encodes it " +
-			"into MotionProgram, which is reported, so diffing both would report one change twice.",
-	},
-	"MaterialTracks": {
-		policy: sceneIRDerived,
-		reason: "An in-memory facade, tagged json:\"-\". MaterialMotionProgram carries its encoded " +
-			"form and is reported.",
-	},
-}
-
-// sceneIRRemountFieldNames lists every sceneIRRemount field in sorted order, so
-// Diff.RemountFields is stable across calls and across builds. Map iteration
-// order is random, and a caller that compares two diffs needs a stable list.
-var sceneIRRemountFieldNames = sortedRemountFieldNames()
-
-func sortedRemountFieldNames() []string {
-	names := make([]string, 0, len(sceneIRFieldPolicies))
-	//gosx:allow map-range keys are sorted on the next lines
-	for name, policy := range sceneIRFieldPolicies {
-		if policy.policy == sceneIRRemount {
-			names = append(names, name)
-		}
+// Keep null distinct from [] and {}. For populated fields use the full
+// wire comparison, including custom encoders and non-finite numbers.
+func sliceJSONChanged[T any](a, b []T) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return (a == nil) != (b == nil)
 	}
-	sort.Strings(names)
-	return names
+	return !sceneRecordJSONEqual(a, b)
 }
 
-// sceneIRRemountFields returns the changed fields no command kind can carry.
-func sceneIRRemountFields(previous, next *SceneIR) []string {
+func mapJSONChanged[K comparable, V any](a, b map[K]V) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return (a == nil) != (b == nil)
+	}
+	return !sceneRecordJSONEqual(a, b)
+}
+
+func pointerJSONChanged[T any](a, b *T) bool {
+	return (a != nil || b != nil) && !sceneRecordJSONEqual(a, b)
+}
+
+func environmentJSONChanged(a, b EnvironmentIR) bool {
+	return (!a.IsZero() || !b.IsZero()) && !sceneRecordJSONEqual(a, b)
+}
+
+// Compare fields directly in lexical order. Indirect calls through the test
+// policy table would move both complete SceneIR values to the heap.
+func sceneIRRemountFieldsDirect(previous, next *SceneIR) []string {
 	var changed []string
-	for _, name := range sceneIRRemountFieldNames {
-		if sceneIRFieldPolicies[name].changed(previous, next) {
-			changed = append(changed, name)
-		}
+	if pointerJSONChanged(previous.BackendCaps, next.BackendCaps) {
+		changed = append(changed, "BackendCaps")
+	}
+	if sliceJSONChanged(previous.ComputeGraphs, next.ComputeGraphs) {
+		changed = append(changed, "ComputeGraphs")
+	}
+	if sliceJSONChanged(previous.Deformables, next.Deformables) {
+		changed = append(changed, "Deformables")
+	}
+	if pointerJSONChanged(previous.GPUDriven, next.GPUDriven) {
+		changed = append(changed, "GPUDriven")
+	}
+	if !bytes.Equal(previous.MaterialMotionProgram, next.MaterialMotionProgram) {
+		changed = append(changed, "MaterialMotionProgram")
+	}
+	if mapJSONChanged(previous.ModelTemplates, next.ModelTemplates) {
+		changed = append(changed, "ModelTemplates")
+	}
+	if !bytes.Equal(previous.MotionProgram, next.MotionProgram) {
+		changed = append(changed, "MotionProgram")
+	}
+	if mapJSONChanged(previous.PointQualityGroups, next.PointQualityGroups) {
+		changed = append(changed, "PointQualityGroups")
+	}
+	if sliceJSONChanged(previous.QualityLadder, next.QualityLadder) {
+		changed = append(changed, "QualityLadder")
+	}
+	if previous.QualityStartRung != next.QualityStartRung {
+		changed = append(changed, "QualityStartRung")
+	}
+	if previous.Schema != next.Schema {
+		changed = append(changed, "Schema")
+	}
+	if mapJSONChanged(previous.ShaderLib, next.ShaderLib) {
+		changed = append(changed, "ShaderLib")
+	}
+	if previous.ShadowAtlas != next.ShadowAtlas {
+		changed = append(changed, "ShadowAtlas")
+	}
+	if previous.ShadowAtlasMaxPixels != next.ShadowAtlasMaxPixels {
+		changed = append(changed, "ShadowAtlasMaxPixels")
+	}
+	if previous.ShadowAtlasSize != next.ShadowAtlasSize {
+		changed = append(changed, "ShadowAtlasSize")
+	}
+	if previous.ShadowMaxPixels != next.ShadowMaxPixels {
+		changed = append(changed, "ShadowMaxPixels")
 	}
 	return changed
 }
@@ -891,29 +771,86 @@ func MarshalCommands(commands []Command) ([]byte, error) {
 	return json.Marshal(commands)
 }
 
-// diffSceneRecords compares two record collections by ID.
+// appendRecordChange emits nothing for an equal matched record, a patch
+// command when patch proves one suffices, otherwise remove (if matched) +
+// create. Callbacks take pointers: records are large structs (ObjectIR alone
+// carries about a hundred fields), so passing by value would copy them.
+func appendRecordChange[T any](commands *[]Command, previousRecord, record *T, recordID string, create func(*T) Command, patch func(previous, next *T) (Command, bool)) {
+	if previousRecord != nil {
+		if sceneRecordPointerJSONEqual(previousRecord, record) {
+			return
+		}
+		if patch != nil {
+			if command, ok := patch(previousRecord, record); ok {
+				*commands = append(*commands, command)
+				return
+			}
+		}
+		*commands = append(*commands, RemoveObjectCommand(recordID))
+	}
+	*commands = append(*commands, create(record))
+}
+
+// alignedSceneRecords reports whether previous and next have the same length,
+// nonempty IDs, strictly increasing IDs, and pairwise identical IDs. Strict
+// increase proves uniqueness, so pairing by index matches pairing by ID. It
+// emits nothing; callers must complete this proof before emitting commands.
+func alignedSceneRecords[T any](previous, next []T, id func(*T) string) bool {
+	if len(previous) == 0 || len(previous) != len(next) {
+		return false
+	}
+	lastID := ""
+	for i := range next {
+		key := id(&next[i])
+		if key <= lastID || key != id(&previous[i]) {
+			return false
+		}
+		lastID = key
+	}
+	return true
+}
+
+// diffSceneRecords compares two record collections by ID. It delegates to the
+// aligned fast path when alignedSceneRecords proves both sides share identical,
+// unique IDs; otherwise it uses the ID-map path (duplicate/reorder/empty-ID
+// semantics).
 //
-// Every callback takes a pointer. A lowered record is a large struct — ObjectIR
-// alone carries about a hundred fields — so passing one by value copied it into
-// the ID map, into the comparison, and into the interface the comparison boxed.
-// Pointers remove all three copies and leave the emitted commands unchanged.
+// patch is optional. When it returns a command, that command replaces the
+// remove plus create pair for one record. Pass nil to keep the pair.
 //
-// patch is optional. When it returns a command, that command replaces the remove
-// plus create pair for one record. Pass nil to keep the pair.
-//
-// One table holds next identities and their last matching previous records.
-// Nil entries denote creations. Sort and deduplicate missing identities before
-// visiting next records in input order, including repeated IDs.
+// In the map path, one table holds next identities and their last matching
+// previous records; nil entries denote creations. Missing identities are
+// sorted and deduplicated before visiting next records in input order,
+// including repeated IDs.
 func diffSceneRecords[T any](commands *[]Command, previous, next []T, id func(*T) string, create func(*T) Command, patch func(previous, next *T) (Command, bool)) {
+	if len(previous) == 0 {
+		// Reserve once at the first real creation. Empty IDs still produce
+		// no commands and an entirely empty diff keeps its nil slice.
+		reserved := false
+		for i := range next {
+			if id(&next[i]) == "" {
+				continue
+			}
+			if !reserved {
+				*commands = slices.Grow(*commands, len(next)-i)
+				reserved = true
+			}
+			*commands = append(*commands, create(&next[i]))
+		}
+		return
+	}
+	if alignedSceneRecords(previous, next, id) {
+		for i := range next {
+			appendRecordChange(commands, &previous[i], &next[i], id(&next[i]), create, patch)
+		}
+		return
+	}
 	// Seed next identities, then retain the last matching previous record.
 	// A nil value denotes a new identity. No table is needed for creation only.
-	var matchingPrevious map[string]*T
-	if len(previous) != 0 {
-		matchingPrevious = make(map[string]*T, len(next))
-		for index := range next {
-			if recordID := id(&next[index]); recordID != "" {
-				matchingPrevious[recordID] = nil
-			}
+	matchingPrevious := make(map[string]*T, len(next))
+	for index := range next {
+		if recordID := id(&next[index]); recordID != "" {
+			matchingPrevious[recordID] = nil
 		}
 	}
 	var removed []string
@@ -925,15 +862,20 @@ func diffSceneRecords[T any](commands *[]Command, previous, next []T, id func(*T
 		if _, exists := matchingPrevious[recordID]; exists {
 			matchingPrevious[recordID] = &previous[index]
 		} else {
+			if removed == nil && len(previous) > len(next) {
+				removed = make([]string, 0, len(previous)-len(next))
+			}
 			removed = append(removed, recordID)
 		}
 	}
 	sort.Strings(removed)
-	for index, recordID := range removed {
-		// A repeated missing identity still emits one removal, as in the ID map.
-		if index == 0 || recordID != removed[index-1] {
-			*commands = append(*commands, RemoveObjectCommand(recordID))
-		}
+	removed = slices.Compact(removed)
+	// Extra distinct IDs must be creations. Avoid reserving space for
+	// unchanged entries, duplicates, or an ordinary reorder.
+	extra := len(removed) + max(0, len(matchingPrevious)-len(previous))
+	*commands = slices.Grow(*commands, extra)
+	for _, recordID := range removed {
+		*commands = append(*commands, RemoveObjectCommand(recordID))
 	}
 	for index := range next {
 		record := &next[index]
@@ -942,19 +884,7 @@ func diffSceneRecords[T any](commands *[]Command, previous, next []T, id func(*T
 			continue
 		}
 		previousRecord := matchingPrevious[recordID]
-		if previousRecord != nil {
-			if sceneRecordPointerJSONEqual(previousRecord, record) {
-				continue
-			}
-			if patch != nil {
-				if command, ok := patch(previousRecord, record); ok {
-					*commands = append(*commands, command)
-					continue
-				}
-			}
-			*commands = append(*commands, RemoveObjectCommand(recordID))
-		}
-		*commands = append(*commands, create(record))
+		appendRecordChange(commands, previousRecord, record, recordID, create, patch)
 	}
 }
 
@@ -1122,6 +1052,9 @@ func provenJSONEqual(a, b reflect.Value) bool {
 		if a.Len() != b.Len() {
 			return false
 		}
+		if a.Len() == 0 {
+			return true
+		}
 		entries := a.MapRange()
 		for entries.Next() {
 			other := b.MapIndex(entries.Key())
@@ -1230,7 +1163,7 @@ func provenNumericSliceEqual(a, b reflect.Value) (equal, decided bool) {
 	// boxes the slice header into an interface, which allocates, and most slice
 	// fields on a lowered record hold structs this function would decline anyway.
 	switch a.Type().Elem().Kind() {
-	case reflect.Uint8, reflect.Float32, reflect.Float64:
+	case reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Int, reflect.Int32, reflect.Int64, reflect.Float32, reflect.Float64:
 	default:
 		return false, false
 	}
@@ -1240,6 +1173,16 @@ func provenNumericSliceEqual(a, b reflect.Value) (equal, decided bool) {
 	switch left := a.Interface().(type) {
 	case []byte:
 		return bytes.Equal(left, b.Interface().([]byte)), true
+	case []uint32:
+		return slices.Equal(left, b.Interface().([]uint32)), true
+	case []uint16:
+		return slices.Equal(left, b.Interface().([]uint16)), true
+	case []int:
+		return slices.Equal(left, b.Interface().([]int)), true
+	case []int32:
+		return slices.Equal(left, b.Interface().([]int32)), true
+	case []int64:
+		return slices.Equal(left, b.Interface().([]int64)), true
 	case []float64:
 		right := b.Interface().([]float64)
 		for index, value := range left {

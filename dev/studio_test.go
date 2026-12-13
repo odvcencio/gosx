@@ -404,3 +404,55 @@ func fastestStudioTiming(n int, measure func() time.Duration) time.Duration {
 	}
 	return fastest
 }
+
+func TestStudioHandlerRejectsForeignOriginAndAllowsSameOrigin(t *testing.T) {
+	dir := t.TempDir()
+	orig := []byte("package main\n\nimport \"m31labs.dev/gosx/scene\"\n\nvar hero = scene.Mesh{\n\tID:        \"hero\",\n\tRoughness: 0.2,\n\tMetalness: 0.1,\n}\n")
+	writeTestFile(t, filepath.Join(dir, "scene.go"), orig)
+	srv := &Server{Dir: dir}
+	handler := srv.StudioHandler()
+	body := `{"file":"scene.go","nodeId":"hero","field":"Roughness","value":0.65}`
+
+	foreign := httptest.NewRequest(http.MethodPost, "http://dev.test"+StudioCommitPath, strings.NewReader(body))
+	foreign.Header.Set("Origin", "https://evil.example")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, foreign)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("foreign-origin studio commit status = %d, want 403 (body %s)", rec.Code, rec.Body.String())
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "scene.go"))
+	if err != nil || !bytes.Equal(got, orig) {
+		t.Fatalf("foreign-origin commit changed source: %q (err %v)", got, err)
+	}
+
+	same := httptest.NewRequest(http.MethodPost, "http://dev.test"+StudioCommitPath, strings.NewReader(body))
+	same.Header.Set("Origin", "http://dev.test")
+	rec2 := httptest.NewRecorder()
+	handler.ServeHTTP(rec2, same)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("same-origin studio commit status = %d (body %s)", rec2.Code, rec2.Body.String())
+	}
+
+	// Elio uniform patch gets the same foreign-origin guard.
+	elioReq := httptest.NewRequest(http.MethodPost, "http://dev.test/gosx/dev/elio/uniforms", strings.NewReader(`{"material":"paint","params":{"gain":3}}`))
+	elioReq.Header.Set("Origin", "https://evil.example")
+	rec3 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec3, elioReq)
+	if rec3.Code != http.StatusForbidden {
+		t.Fatalf("foreign-origin elio patch status = %d, want 403", rec3.Code)
+	}
+}
+
+func TestStudioEditIntegerLiteralSpellings(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "scene.go"), []byte("package main\n\nimport \"m31labs.dev/gosx/scene\"\n\nvar hero = scene.Mesh{\n\tID: \"hero\",\n\tRoughness: 010,\n\tMetalness: 0x10,\n\tClearcoatRoughness: -0b10,\n}\n"))
+	for _, edit := range []StudioEdit{
+		{File: "scene.go", NodeID: "hero", Field: "Roughness", Value: 0.5, Expected: 8.0},
+		{File: "scene.go", NodeID: "hero", Field: "Metalness", Value: 0.5, Expected: 16.0},
+		{File: "scene.go", NodeID: "hero", Field: "ClearcoatRoughness", Value: 0.5, Expected: -2.0},
+	} {
+		if _, err := ApplyStudioEdit(dir, edit); err != nil {
+			t.Fatalf("edit %s with expected %v: %v", edit.Field, edit.Expected, err)
+		}
+	}
+}

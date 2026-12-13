@@ -383,6 +383,13 @@ func (a *App) shouldAttemptISR(r *http.Request, dispatch func(http.ResponseWrite
 	if hasISRBypass(r) {
 		return false
 	}
+	// ISR artifacts are keyed by path only, with no locale dimension. When
+	// locale middleware has selected a locale (including via a stripped
+	// prefix), serving the path-only artifact could return another
+	// language's page, so let the origin render this request.
+	if RequestLocale(r) != "" {
+		return false
+	}
 	// Static HTML is the anonymous representation. Session visitors must
 	// render their own token, flash state and identity through the origin.
 	if r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" || session.HasState(r) {
@@ -838,6 +845,11 @@ func (c *isrConfig) regenerate(artifact isrArtifact, revalidator *Revalidator, d
 		return ISRArtifactInfo{}, fmt.Errorf("isr regenerate: dispatch and store required")
 	}
 
+	// Snapshot the versions the render will be based on before dispatching:
+	// an invalidation that lands while the renderer runs must not be
+	// recorded as already reflected in the artifact it produces.
+	snapshotPathVersion, snapshotTagVersions := isrVersionSnapshot(artifact, revalidator)
+
 	req, err := http.NewRequestWithContext(withISRBypass(context.Background()), http.MethodGet, "http://gosx.local"+artifact.page.Path, nil)
 	if err != nil {
 		return ISRArtifactInfo{}, err
@@ -868,7 +880,9 @@ func (c *isrConfig) regenerate(artifact isrArtifact, revalidator *Revalidator, d
 		c.variants[artifact.variantKey()] = variants
 	}
 	c.variantsMu.Unlock()
-	c.updateState(artifact, info.ModTime, revalidator)
+	if err := c.updateStateSnapshot(artifact, info.ModTime, snapshotPathVersion, snapshotTagVersions); err != nil {
+		return info, err
+	}
 	return info, nil
 }
 
@@ -885,21 +899,35 @@ func responseDisallowsSharedCache(headers http.Header) bool {
 	return false
 }
 
-func (c *isrConfig) updateState(artifact isrArtifact, generatedAt time.Time, revalidator *Revalidator) {
+func isrVersionSnapshot(artifact isrArtifact, revalidator *Revalidator) (uint64, map[string]uint64) {
+	tagVersions := make(map[string]uint64, len(artifact.page.Tags))
+	if revalidator == nil {
+		return 0, tagVersions
+	}
+	for _, tag := range artifact.page.Tags {
+		tagVersions[tag] = revalidator.tagVersion(tag)
+	}
+	return revalidator.pathVersion(artifact.page.Path), tagVersions
+}
+
+func (c *isrConfig) updateState(artifact isrArtifact, generatedAt time.Time, revalidator *Revalidator) error {
+	pathVersion, tagVersions := isrVersionSnapshot(artifact, revalidator)
+	return c.updateStateSnapshot(artifact, generatedAt, pathVersion, tagVersions)
+}
+
+func (c *isrConfig) updateStateSnapshot(artifact isrArtifact, generatedAt time.Time, pathVersion uint64, tagVersions map[string]uint64) error {
 	if c == nil || artifact.store == nil {
-		return
+		return nil
 	}
 	state := ISRPageState{
 		GeneratedAt: generatedAt.UTC(),
-		TagVersions: make(map[string]uint64, len(artifact.page.Tags)),
+		PathVersion: pathVersion,
+		TagVersions: tagVersions,
 	}
-	if revalidator != nil {
-		state.PathVersion = revalidator.pathVersion(artifact.page.Path)
-		for _, tag := range artifact.page.Tags {
-			state.TagVersions[tag] = revalidator.tagVersion(tag)
-		}
+	if state.TagVersions == nil {
+		state.TagVersions = map[string]uint64{}
 	}
-	_ = artifact.store.SaveState(artifact.bundleRoot, artifact.page.Path, state)
+	return artifact.store.SaveState(artifact.bundleRoot, artifact.page.Path, state)
 }
 
 func (c *isrConfig) serve(w http.ResponseWriter, r *http.Request, artifact isrArtifact, mode string, compression bool) {

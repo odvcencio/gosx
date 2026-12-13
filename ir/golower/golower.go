@@ -144,6 +144,7 @@ func LowerASTFiles(fset *token.FileSet, files []*ast.File) (*program.Program, er
 			ctx.lowerTopLevelDecl(decl)
 		}
 	}
+	ctx.orderPackageSignals()
 
 	prog.Exprs = ctx.exprs
 
@@ -162,6 +163,19 @@ type lowerCtx struct {
 	exprs           []program.Expr
 	handler         string // name of the handler currently being lowered (for diagnostics)
 	expressionLimit bool
+
+	// scopes is the lexical scope stack used to resolve declaration
+	// and reference names during lowering. Each entry maps a source
+	// name to the VM slot name for the binding visible in that
+	// scope; shadowing declarations in inner scopes get distinct
+	// slot names (see bindName in stmt.go).
+	scopes []map[string]string
+
+	// breaks is the stack of enclosing break targets (loops and
+	// switches) used to route each break to its Go target. Switch
+	// targets carry a synthetic flag local that switch lowering
+	// checks between statements (see lowerSwitchStmt).
+	breaks []breakTarget
 
 	// currentResults is the declared return-value count of the function
 	// whose body is currently being lowered. Used by lowerReturnStmt

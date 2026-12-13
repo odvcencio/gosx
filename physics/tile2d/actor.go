@@ -75,7 +75,8 @@ type Actor struct {
 	// ridden; they stay valid while LiftTimer > 0.
 	LiftVX, LiftVY, LiftTimer float64
 
-	rider bool
+	rider   bool
+	removed bool // marked by RemoveActor during a Solid.Move; compacted when it ends
 }
 
 // Right returns X+W.

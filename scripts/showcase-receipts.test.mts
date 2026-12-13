@@ -148,3 +148,21 @@ for (const [id, value] of invalidValues) {
     assert.equal(fs.existsSync(f.output), false);
   });
 }
+
+test('showcase-receipts rejects a null category score instead of publishing 0', (t: TestContext) => {
+  const f = fixture(t);
+  f.mutate('/', 1, report => { (report as any).categories.accessibility.score = null; });
+  const result = f.run();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /invalid Lighthouse category score accessibility/);
+  assert.equal(fs.existsSync(f.output), false);
+});
+
+test('showcase-receipts accepts a numeric zero category score', (t: TestContext) => {
+  const f = fixture(t);
+  f.mutate('/', 1, report => { (report as any).categories.accessibility.score = 0; });
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr);
+  const page = JSON.parse(fs.readFileSync(f.output, 'utf8')).lighthouse.pages[0];
+  assert.equal(page.runs[0].accessibility, 0);
+});

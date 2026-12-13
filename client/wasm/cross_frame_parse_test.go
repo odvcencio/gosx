@@ -148,3 +148,30 @@ func TestDecodeQueryComponentInvalidHex(t *testing.T) {
 		t.Fatal("expected error for invalid hex digits")
 	}
 }
+
+// TestPreviewRelayAuthorizationRequiresTrustedPair verifies that URL-supplied
+// origin/prefix values only activate the relay when they exactly match an
+// application-configured trusted pair.
+func TestPreviewRelayAuthorizationRequiresTrustedPair(t *testing.T) {
+	trusted := []trustedPreviewRelay{{prefix: "$preview.", origin: "https://editor.example"}}
+	cases := []struct {
+		query string
+		want  bool
+	}{
+		{"?gosx-preview=1&gosx-preview-origin=https%3A%2F%2Feditor.example", true},
+		{"?gosx-preview=1&gosx-preview-origin=https%3A%2F%2Fevil.example", false},
+		{"?gosx-preview=1&gosx-preview-origin=https%3A%2F%2Feditor.example&gosx-preview-prefix=%24custom.", false},
+	}
+	for _, tc := range cases {
+		query := inspectPreviewModeQuery(tc.query)
+		if !query.enabled {
+			t.Fatalf("query %q not enabled by parser", tc.query)
+		}
+		if got := previewRelayAuthorized(query, trusted); got != tc.want {
+			t.Errorf("previewRelayAuthorized(%q) = %v, want %v", tc.query, got, tc.want)
+		}
+		if previewRelayAuthorized(query, nil) {
+			t.Errorf("previewRelayAuthorized(%q, nil) = true, want disabled with no trusted pair", tc.query)
+		}
+	}
+}

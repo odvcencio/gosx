@@ -387,7 +387,7 @@ func installPayload(payload *verifiedPayload, overrides installOverrides, silent
 	}
 	registryKey := overrides.registryKey
 	if registryKey == "" {
-		registryKey = "GoSX_" + strings.NewReplacer(".", "_", "-", "_").Replace(config.AppID)
+		registryKey = uninstallRegistryKey(config.AppID)
 	}
 	oldRecord, err := inspectInstallRootForUpgrade(installRoot, config.AppID)
 	if err != nil {
@@ -468,6 +468,16 @@ func installPayload(payload *verifiedPayload, overrides installOverrides, silent
 		}
 		record.DesktopLink = filepath.Join(publicDesktop, config.Name+".lnk")
 	}
+	startMenuBackup, err := backupShortcutFile(filepath.Join(startMenu, config.Name+".lnk"))
+	if err != nil {
+		return fmt.Errorf("preserve Start menu shortcut: %w", err)
+	}
+	var desktopBackup shortcutFileBackup
+	if record.DesktopLink != "" {
+		if desktopBackup, err = backupShortcutFile(record.DesktopLink); err != nil {
+			return fmt.Errorf("preserve desktop shortcut: %w", err)
+		}
+	}
 	recordBytes, err := json.MarshalIndent(record, "", "  ")
 	if err != nil {
 		return err
@@ -499,6 +509,7 @@ func installPayload(payload *verifiedPayload, overrides installOverrides, silent
 	stageReady = true
 	shortcutPath := filepath.Join(startMenu, config.Name+".lnk")
 	if err := createShellShortcut(shortcutPath, filepath.Join(installRoot, config.HostExe), installRoot, config.IconPath(installRoot), config.Name); err != nil {
+		startMenuBackup.restore()
 		_ = os.RemoveAll(installRoot)
 		if oldMoved {
 			_ = os.Rename(backupRoot, installRoot)
@@ -507,7 +518,8 @@ func installPayload(payload *verifiedPayload, overrides installOverrides, silent
 	}
 	if record.DesktopLink != "" {
 		if err := createShellShortcut(record.DesktopLink, filepath.Join(installRoot, config.HostExe), installRoot, config.IconPath(installRoot), config.Name); err != nil {
-			_ = os.Remove(shortcutPath)
+			startMenuBackup.restore()
+			desktopBackup.restore()
 			_ = os.RemoveAll(installRoot)
 			if oldMoved {
 				_ = os.Rename(backupRoot, installRoot)
@@ -515,17 +527,24 @@ func installPayload(payload *verifiedPayload, overrides installOverrides, silent
 			return fmt.Errorf("create desktop shortcut: %w", err)
 		}
 	}
+	priorUninstallEntry := snapshotUninstallEntry(registryKey)
 	if err := writeUninstallEntry(record); err != nil {
-		_ = deleteUninstallEntry(registryKey)
-		_ = os.Remove(shortcutPath)
-		if record.DesktopLink != "" {
-			_ = os.Remove(record.DesktopLink)
-		}
+		_ = rollbackUninstallEntry(priorUninstallEntry,
+			func(snapshot uninstallEntrySnapshot) error { return restoreUninstallEntry(registryKey, snapshot) },
+			func() error { return deleteUninstallEntry(registryKey) })
+		startMenuBackup.restore()
+		desktopBackup.restore()
 		_ = os.RemoveAll(installRoot)
 		if oldMoved {
 			_ = os.Rename(backupRoot, installRoot)
 		}
 		return fmt.Errorf("write current-user uninstall entry: %w", err)
+	}
+	if oldRecord.UninstallKey != "" && oldRecord.UninstallKey != registryKey && overrides.registryKey == "" {
+		location := registryString(hkeyCurrentUser, `Software\Microsoft\Windows\CurrentVersion\Uninstall\`+oldRecord.UninstallKey, "InstallLocation")
+		if location != "" && sameInstallPath(location, installRoot) {
+			_ = deleteUninstallEntry(oldRecord.UninstallKey)
+		}
 	}
 	if oldMoved {
 		_ = os.RemoveAll(backupRoot)
@@ -831,6 +850,9 @@ func validateDataDirectory(dataDirectory, installRoot string) error {
 	rootAbs, err := filepath.Abs(installRoot)
 	if err != nil {
 		return fmt.Errorf("resolve install root: %w", err)
+	}
+	if isFilesystemRoot(dataAbs) {
+		return fmt.Errorf("player data directory cannot be a filesystem root")
 	}
 	if pathWithin(dataAbs, rootAbs) || pathWithin(rootAbs, dataAbs) {
 		return fmt.Errorf("player data directory must be separate from the install root")

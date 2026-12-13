@@ -10,6 +10,8 @@ on:
       - 'scripts/test-desktop-scene-parity.ps1'
       - 'examples/native-webgpu/**'
       - 'render/**'
+      - 'internal/runtimebundle/**'
+      - 'cmd/buildbootstrap/**'
       - 'engine/**'
       - 'scene/**'
       - 'desktop/**'

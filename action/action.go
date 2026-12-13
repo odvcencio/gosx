@@ -309,7 +309,7 @@ func (v View) Redirect() string {
 // SetResult replaces the structured action result.
 func (c *Context) SetResult(result Result) {
 	if result.Values == nil && len(c.FormData) > 0 {
-		result.Values = cloneStrings(c.FormData)
+		result.Values = cloneResultFormValues(c.FormData)
 	}
 	c.result = &result
 }
@@ -324,7 +324,7 @@ func (c *Context) Success(message string, data any) error {
 	res := Result{
 		OK:      true,
 		Message: message,
-		Values:  cloneStrings(c.FormData),
+		Values:  cloneResultFormValues(c.FormData),
 	}
 	if data != nil {
 		raw, err := json.Marshal(data)
@@ -347,7 +347,7 @@ func (c *Context) Redirect(url string) {
 	c.result = &Result{
 		OK:       true,
 		Redirect: url,
-		Values:   cloneStrings(c.FormData),
+		Values:   cloneResultFormValues(c.FormData),
 	}
 	if c.status == 0 {
 		c.status = http.StatusSeeOther
@@ -366,7 +366,7 @@ func (c *Context) RedirectWithMessage(url, message string) {
 		OK:       true,
 		Message:  strings.TrimSpace(message),
 		Redirect: url,
-		Values:   cloneStrings(c.FormData),
+		Values:   cloneResultFormValues(c.FormData),
 	}
 	if c.status == 0 {
 		c.status = http.StatusSeeOther
@@ -388,7 +388,7 @@ func (c *Context) RedirectBackWithMessage(fallback, message string) {
 		OK:       true,
 		Message:  strings.TrimSpace(message),
 		Redirect: redirectBackTarget(c.Request, fallback),
-		Values:   cloneStrings(c.FormData),
+		Values:   cloneResultFormValues(c.FormData),
 	}
 	if c.status == 0 {
 		c.status = http.StatusSeeOther
@@ -401,24 +401,28 @@ func (c *Context) ValidationFailure(message string, fieldErrors map[string]strin
 		OK:          false,
 		Message:     message,
 		FieldErrors: cloneStrings(fieldErrors),
-		Values:      cloneStrings(c.FormData),
+		Values:      cloneResultFormValues(c.FormData),
 	}
 	c.status = http.StatusUnprocessableEntity
 }
 
 // Registry maps action names to handlers.
 type Registry struct {
-	mu          sync.RWMutex
-	handlers    map[string]Handler
-	tags        map[string][]string
-	invalidator TagInvalidator
+	mu           sync.RWMutex
+	handlers     map[string]Handler
+	tags         map[string][]string
+	maxBodyBytes map[string]int64
+	invalidators map[string]TagInvalidator
+	invalidator  TagInvalidator
 }
 
 // NewRegistry creates an empty action registry.
 func NewRegistry() *Registry {
 	return &Registry{
-		handlers: make(map[string]Handler),
-		tags:     make(map[string][]string),
+		handlers:     make(map[string]Handler),
+		tags:         make(map[string][]string),
+		maxBodyBytes: make(map[string]int64),
+		invalidators: make(map[string]TagInvalidator),
 	}
 }
 
@@ -437,6 +441,8 @@ func (r *Registry) SetInvalidator(inv TagInvalidator) {
 func (r *Registry) Register(name string, handler Handler) {
 	r.mu.Lock()
 	r.handlers[name] = handler
+	delete(r.maxBodyBytes, name)
+	delete(r.invalidators, name)
 	r.mu.Unlock()
 }
 
@@ -444,6 +450,9 @@ func (r *Registry) Register(name string, handler Handler) {
 // upon commit.
 func (r *Registry) RegisterWithTags(name string, handler Handler, tags ...string) {
 	r.mu.Lock()
+	r.ensureOptionMapsLocked()
+	delete(r.maxBodyBytes, name)
+	delete(r.invalidators, name)
 	r.handlers[name] = handler
 	if len(tags) > 0 {
 		r.tags[name] = compactActionTags(tags)
@@ -451,6 +460,41 @@ func (r *Registry) RegisterWithTags(name string, handler Handler, tags ...string
 		delete(r.tags, name)
 	}
 	r.mu.Unlock()
+}
+
+func (r *Registry) ensureOptionMapsLocked() {
+	if r.maxBodyBytes == nil {
+		r.maxBodyBytes = make(map[string]int64)
+	}
+	if r.invalidators == nil {
+		r.invalidators = make(map[string]TagInvalidator)
+	}
+}
+
+// registerTyped installs a typed action's handler, tags, and per-action
+// serving options together under one lock acquisition, so a concurrent
+// ServeHTTP (or a same-name replacement) can never observe one action's
+// handler paired with another's options.
+func (r *Registry) registerTyped(name string, handler Handler, tags []string, maxBodyBytes int64, inv TagInvalidator) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ensureOptionMapsLocked()
+	r.handlers[name] = handler
+	if len(tags) > 0 {
+		r.tags[name] = compactActionTags(tags)
+	} else {
+		delete(r.tags, name)
+	}
+	if maxBodyBytes > 0 {
+		r.maxBodyBytes[name] = maxBodyBytes
+	} else {
+		delete(r.maxBodyBytes, name)
+	}
+	if inv != nil {
+		r.invalidators[name] = inv
+	} else {
+		delete(r.invalidators, name)
+	}
 }
 
 // Invoke calls a named action handler.
@@ -511,6 +555,10 @@ func (r *Registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	handler, ok := r.handlers[name]
 	tags := append([]string(nil), r.tags[name]...)
 	inv := r.invalidator
+	if perActionInv := r.invalidators[name]; perActionInv != nil {
+		inv = perActionInv
+	}
+	maxBodyBytes := r.maxBodyBytes[name]
 	r.mu.RUnlock()
 	if !ok {
 		http.Error(w, fmt.Sprintf("action %q not found", name), http.StatusNotFound)
@@ -518,6 +566,7 @@ func (r *Registry) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 
 	ServeHandlerWithOptions(w, req, handler, ServeHandlerOptions{
+		MaxBodyBytes:   maxBodyBytes,
 		Invalidator:    inv,
 		InvalidateTags: tags,
 	})
@@ -881,7 +930,7 @@ func resultFromContext(ctx *Context) (Result, int) {
 
 	result := *ctx.result
 	if result.Values == nil && len(ctx.FormData) > 0 {
-		result.Values = cloneStrings(ctx.FormData)
+		result.Values = cloneResultFormValues(ctx.FormData)
 	}
 	if ctx.status != 0 {
 		return result, ctx.status
@@ -898,6 +947,37 @@ func resultFromContext(ctx *Context) (Result, int) {
 	return result, http.StatusOK
 }
 
+// cloneResultFormValues copies automatically populated form values for a
+// result, omitting fields that must never be persisted or flashed back to
+// the browser, such as submitted passwords.
+func cloneResultFormValues(values map[string]string) map[string]string {
+	if len(values) == 0 {
+		return cloneStrings(values)
+	}
+	out := make(map[string]string, len(values))
+	for key, value := range values {
+		if isSensitiveResultValueKey(key) {
+			continue
+		}
+		out[key] = value
+	}
+	return out
+}
+
+var sensitiveKeySeparatorReplacer = strings.NewReplacer("_", "", "-", "")
+
+func isSensitiveResultValueKey(key string) bool {
+	// Normalize separator variants (private_key, PRIVATE-KEY, api_key, ...)
+	// so every spelling of a sensitive name matches the same marker.
+	lower := sensitiveKeySeparatorReplacer.Replace(strings.ToLower(key))
+	for _, marker := range []string{"password", "passwd", "pwd", "secret", "token", "apikey", "authorization", "credential", "privatekey"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 func sanitizeResult(result Result) Result {
 	result.Redirect = sanitizeExplicitRedirect(result.Redirect)
 	if len(result.Values) == 0 {
@@ -905,7 +985,7 @@ func sanitizeResult(result Result) Result {
 	}
 	values := make(map[string]string, len(result.Values))
 	for key, value := range result.Values {
-		if key == ReturnTargetField {
+		if key == ReturnTargetField || isSensitiveResultValueKey(key) {
 			continue
 		}
 		values[key] = value

@@ -101,3 +101,45 @@ func TestLoweredMaterialAnimsShipStableMeshRefs(t *testing.T) {
 		t.Fatalf("material program target refs %v missing mesh ID %q", targetRefs, "orrery-heart")
 	}
 }
+
+func TestLegacyPropsPreserveAnimationTargetID(t *testing.T) {
+	clip := AnimationClip{
+		Name:     "hero-move",
+		Duration: 2,
+		Channels: []AnimationChannel{
+			{TargetNode: 2, Property: "translation", Times: []float64{0, 1}, Values: []float64{0, 0, 0, 1, 0, 0}},
+		},
+	}
+	props := Props{Graph: NewGraph(
+		DirectionalLight{ID: "key-light", Intensity: 1},
+		PointLight{ID: "fill-light", Intensity: 1},
+		Mesh{ID: "hero", Geometry: BoxGeometry{Width: 1, Height: 1, Depth: 1}},
+		clip,
+	)}
+	ir := props.SceneIR()
+	if len(ir.Animations) != 1 || len(ir.Animations[0].Channels) != 1 {
+		t.Fatalf("unexpected animations: %#v", ir.Animations)
+	}
+	if ch := ir.Animations[0].Channels[0]; ch.TargetID != "hero" || ch.TargetNode != 2 {
+		t.Fatalf("SceneIR channel = targetID %q targetNode %d, want hero/2", ch.TargetID, ch.TargetNode)
+	}
+
+	scene, ok := props.LegacyProps()["scene"].(map[string]any)
+	if !ok {
+		t.Fatalf("LegacyProps scene has type %T", props.LegacyProps()["scene"])
+	}
+	animations, ok := scene["animations"].([]map[string]any)
+	if !ok || len(animations) != 1 {
+		t.Fatalf("LegacyProps animations = %#v", scene["animations"])
+	}
+	channels, ok := animations[0]["channels"].([]map[string]any)
+	if !ok || len(channels) != 1 {
+		t.Fatalf("LegacyProps channels = %#v", animations[0]["channels"])
+	}
+	if got := channels[0]["targetID"]; got != "hero" {
+		t.Fatalf("LegacyProps channel targetID = %#v, want hero", got)
+	}
+	if got := channels[0]["targetNode"]; got != 2 {
+		t.Fatalf("LegacyProps channel targetNode = %#v, want 2", got)
+	}
+}

@@ -172,3 +172,28 @@ test("a replaced context refuses to trim a mailbox", () => {
   assert.throws(() => ctx.trimCalls("$bv.cmd", 1), /disposed/);
   assert.deepEqual(values.get("$bv.cmd"), [{ID: 1}]);
 });
+
+test("w2-F17: reading a staged signal first does not change Map iteration order", () => {
+  const source00 = fs.readFileSync(new URL("./bootstrap-src/00-textlayout.ts", import.meta.url), "utf8");
+  const start = source00.indexOf("class SharedSignalValues extends Map {");
+  assert.notEqual(start, -1, "SharedSignalValues class must exist in 00-textlayout.ts");
+  const end = source00.indexOf("\n  if (!gosxNamespace.navigation)", start);
+  assert.notEqual(end, -1, "SharedSignalValues class slice must terminate");
+  const sandbox = {
+    parseSharedSignalJSON(text: string, fallback: unknown) {
+      try { return JSON.parse(text); } catch { return fallback; }
+    },
+  };
+  vm.createContext(sandbox);
+  const SharedSignalValues = vm.runInContext(source00.slice(start, end) + "\n;SharedSignalValues;", sandbox);
+  const values = new SharedSignalValues();
+  values.stage("a", "1");
+  values.stage("b", "2");
+  assert.equal(values.get("b"), 2, "reading b first settles b");
+  assert.deepEqual([...values.keys()], ["a", "b"], "keys keep staging order");
+  assert.deepEqual([...values.values()], [1, 2], "values keep staging order");
+  assert.deepEqual(JSON.parse(JSON.stringify([...values.entries()])), [["a", 1], ["b", 2]], "entries keep staging order");
+  const seen: string[] = [];
+  values.forEach((value: unknown, key: string) => { seen.push(key); });
+  assert.deepEqual(seen, ["a", "b"], "forEach keeps staging order");
+});

@@ -123,10 +123,18 @@ func Run(t *testing.T, url string, opts ...RunOption) *perf.Report {
 // every test that calls Run would report a green pass over zero executed work.
 const requireChromeEnv = "GOSX_REQUIRE_CHROME"
 
+// chromePreflightErr resolves the browser the driver would actually use:
+// a remote CHROME_WS_URL endpoint counts as a usable browser even when no
+// local Chrome executable exists.
+func chromePreflightErr() error {
+	_, err := perf.ResolveAllocatorSelection("")
+	return err
+}
+
 // requireChrome skips, or fails when a browser was promised.
 func requireChrome(t *testing.T) {
 	t.Helper()
-	_, err := perf.FindChrome()
+	err := chromePreflightErr()
 	if err == nil {
 		return
 	}

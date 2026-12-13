@@ -292,6 +292,11 @@ test("command-bridge serializes applyCommandRing behind pending async dispatchCo
   pushRecord(ring, OP_VISIBILITY, 42, 1, 0);
   const queuedRing = api.applyCommandRing("asyncMount", ring.ab);
   assert.equal(typeof queuedRing?.then, "function");
+  // Synchronous consumption is exposed on the queued result: the tail has
+  // already advanced even though application is still behind the gate.
+  assert.equal(queuedRing.binary, true);
+  assert.equal(queuedRing.count, 1);
+  assert.equal(new Uint32Array(ring.ab, 0, 6)[5], 1);
   assert.equal(order.length, 0);
   releaseResolve();
   const [jsonOut, ringCount] = await Promise.all([pendingJson, queuedRing]);

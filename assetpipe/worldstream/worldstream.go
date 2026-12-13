@@ -580,6 +580,9 @@ func UnmarshalManifestBinary(data []byte) (Manifest, error) {
 		return Manifest{}, err
 	}
 
+	if uint64(cellCount) > uint64(len(r.data)-r.off)/160 {
+		return Manifest{}, errors.New("worldstream: cell count exceeds the remaining payload")
+	}
 	m.Cells = make([]WorldCell, cellCount)
 	for cIdx := uint32(0); cIdx < cellCount; cIdx++ {
 		var cell WorldCell
@@ -642,6 +645,9 @@ func UnmarshalManifestBinary(data []byte) (Manifest, error) {
 		if err != nil {
 			return Manifest{}, err
 		}
+		if uint64(objCount) > uint64(len(r.data)-r.off)/56 {
+			return Manifest{}, errors.New("worldstream: object count exceeds the remaining payload")
+		}
 		cell.Objects = make([]CellObject, objCount)
 		for oIdx := uint32(0); oIdx < objCount; oIdx++ {
 			var obj CellObject
@@ -683,6 +689,9 @@ func UnmarshalManifestBinary(data []byte) (Manifest, error) {
 				return Manifest{}, err
 			}
 			if tagCount > 0 {
+				if uint64(tagCount) > uint64(len(r.data)-r.off)/4 {
+					return Manifest{}, errors.New("worldstream: tag count exceeds the remaining payload")
+				}
 				obj.Tags = make([]string, tagCount)
 				for tIdx := uint32(0); tIdx < tagCount; tIdx++ {
 					if obj.Tags[tIdx], err = r.str(); err != nil {

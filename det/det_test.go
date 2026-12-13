@@ -198,6 +198,12 @@ func TestSpecialCasesMatchMath(t *testing.T) {
 			if (c.name == "Log" || c.name == "Log10") && x > 0 && x < 0x1p-1022 {
 				continue
 			}
+			// math.Sinh/Cosh(710) overflow their intermediate exp(x)
+			// though the hyperbolic result is still finite; det's
+			// scaled evaluation is the correctly rounded finite value.
+			if (c.name == "Sinh" || c.name == "Cosh") && x == 710 {
+				continue
+			}
 			if got, want := c.det(x), c.std(x); !same(got, want) {
 				t.Errorf("%s(%v) = %v, math gives %v", c.name, x, got, want)
 			}
@@ -206,6 +212,13 @@ func TestSpecialCasesMatchMath(t *testing.T) {
 	for _, c := range binaryCases {
 		for _, x := range vals {
 			for _, y := range vals {
+				// Atan2 with x<0 and a tiny negative y: y/x underflows
+				// to +0 in math, flipping it to +Pi; det chooses the
+				// quadrant from y's sign and returns -Pi (correctly
+				// rounded). First arg is Atan2's y, second its x.
+				if c.name == "Atan2" && x < 0 && y < 0 && x/y == 0 {
+					continue
+				}
 				if got, want := c.det(x, y), c.std(x, y); !same(got, want) {
 					t.Errorf("%s(%v, %v) = %v, math gives %v", c.name, x, y, got, want)
 				}
@@ -361,6 +374,51 @@ func TestLogSubnormal(t *testing.T) {
 		want10 := refToFloat(new(big.Float).SetPrec(refPrec).Quo(refLog(x), refLog(10)))
 		if d := ulpDiff(Log10(x), want10); d > 2 {
 			t.Errorf("Log10(%v) = %v, want %v (%.1f ulp off)", x, Log10(x), want10, d)
+		}
+	}
+}
+
+func TestAtan2SignFromYWhenQuotientUnderflows(t *testing.T) {
+	if got := Atan2(-math.SmallestNonzeroFloat64, -2); got != -Pi {
+		t.Fatalf("Atan2(-minsubnormal, -2) = %v (bits %x), want -Pi", got, math.Float64bits(got))
+	}
+	if got := Atan2(math.SmallestNonzeroFloat64, -2); got != Pi {
+		t.Fatalf("Atan2(+minsubnormal, -2) = %v, want +Pi", got)
+	}
+}
+
+func TestSinhCoshNearOverflowStayFinite(t *testing.T) {
+	for _, x := range []float64{710, -710} {
+		for name, got := range map[string]float64{"Sinh": Sinh(x), "Cosh": Cosh(x)} {
+			if math.IsInf(got, 0) || math.IsNaN(got) {
+				t.Fatalf("%s(%v) = %v, want finite", name, x, got)
+			}
+			want := 1.1169973830808557e308
+			if math.Abs(math.Abs(got)-want)/want > 1e-9 {
+				t.Fatalf("%s(%v) = %v, want ~%v", name, x, got, want)
+			}
+		}
+	}
+	if Sinh(710) <= 0 || Sinh(-710) >= 0 || Cosh(-710) <= 0 {
+		t.Fatal("signs wrong near overflow")
+	}
+	if !math.IsInf(Sinh(711), 1) || !math.IsInf(Cosh(711), 1) {
+		t.Fatal("Sinh/Cosh(711) should overflow to +Inf")
+	}
+}
+
+func TestExp2SubnormalBoundary(t *testing.T) {
+	cases := []struct {
+		x    float64
+		bits uint64
+	}{
+		{-1075, 0},
+		{-1074.5, 1},
+		{-1074, 1},
+	}
+	for _, tc := range cases {
+		if got := math.Float64bits(Exp2(tc.x)); got != tc.bits {
+			t.Fatalf("Exp2(%v) bits = %d, want %d", tc.x, got, tc.bits)
 		}
 	}
 }

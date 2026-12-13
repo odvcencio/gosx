@@ -2,6 +2,7 @@ package scene
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"m31labs.dev/selena/bindings"
@@ -248,10 +249,15 @@ func selenaSurfaceMaterial(res result.Result, opts SelenaMaterialOptions) (Custo
 	if hook.ABI == SelenaSurfaceABIv2 {
 		if surfaceMap, ok := layout["surface"].(map[string]any); ok {
 			surfaceMap["version"] = SelenaSurfaceV2Version
-			if _, hasOutputs := surfaceMap["outputs"]; !hasOutputs {
+			hasVertexHook := strings.TrimSpace(gles.Vertex) != "" || strings.TrimSpace(wgsl.Vertex) != "" || strings.Contains(wgsl.Source, "selenaDisplace")
+			if len(hook.Outputs) > 0 {
+				surfaceMap["outputs"] = slices.Clone(hook.Outputs)
+			} else if hasVertexHook {
+				surfaceMap["outputs"] = []string{}
+			} else if _, hasOutputs := surfaceMap["outputs"]; !hasOutputs {
 				surfaceMap["outputs"] = SelenaSurfaceV2WaveBLobeNames()
 			}
-			if strings.TrimSpace(gles.Vertex) != "" || strings.TrimSpace(wgsl.Vertex) != "" || strings.Contains(wgsl.Source, "selenaDisplace") {
+			if hasVertexHook {
 				surfaceMap["displace"] = true
 			}
 		}
@@ -279,10 +285,14 @@ func selenaSurfaceMaterial(res result.Result, opts SelenaMaterialOptions) (Custo
 			return CustomMaterial{}, fmt.Errorf("selena surface material %q: Standard.%s is not sampled by a surface hook; declare a texture2d param and sample it", res.Layout.Material, slot.name)
 		}
 	}
-	if _, err := bindings.PackUniformsWithDefaults(res.Layout, selenaSurfaceValidationValues(res.Layout, uniforms)); err != nil {
+	if err := validateSelenaSurfaceUniforms(res.Layout, selenaSurfaceValidationValues(res.Layout, uniforms)); err != nil {
 		return CustomMaterial{}, fmt.Errorf("Selena material %s: %w", res.Layout.Material, err)
 	}
 	return material, nil
+}
+
+func validateSelenaSurfaceUniforms(layout bindings.Layout, values map[string]any) error {
+	return validateSelenaLayoutUniforms(layout, values, true)
 }
 
 // selenaSurfaceTexture reads one texture binding from a uniform value.
@@ -395,18 +405,19 @@ func ApplySelenaSurfaceV2(mat CustomMaterial, opts SelenaSurfaceV2Options) (Cust
 	}
 
 	if hasLobes {
-		fragGLSL, err := upgradeSelenaSurfaceFragment(mat.FragmentGLSL, opts, false)
+		authored := selenaSurfaceOutputs(surfaceRaw)
+		fragGLSL, err := upgradeSelenaSurfaceFragment(mat.FragmentGLSL, opts, false, authored)
 		if err != nil {
 			return CustomMaterial{}, fmt.Errorf("selena surface v2 GLSL: %w", err)
 		}
-		fragWGSL, err := upgradeSelenaSurfaceFragment(mat.FragmentWGSL, opts, true)
+		fragWGSL, err := upgradeSelenaSurfaceFragment(mat.FragmentWGSL, opts, true, authored)
 		if err != nil {
 			return CustomMaterial{}, fmt.Errorf("selena surface v2 WGSL: %w", err)
 		}
 		mat.FragmentGLSL = fragGLSL
 		mat.FragmentWGSL = fragWGSL
 		surfaceCopy["version"] = SelenaSurfaceV2Version
-		surfaceCopy["outputs"] = selenaSurfaceV2ActiveOutputs(opts.Lobes, opts.Standard)
+		surfaceCopy["outputs"] = selenaSurfaceV2MergedOutputs(authored, selenaSurfaceV2ActiveOutputs(opts.Lobes, opts.Standard))
 	}
 
 	if hasDisplace {
@@ -417,6 +428,58 @@ func ApplySelenaSurfaceV2(mat CustomMaterial, opts SelenaSurfaceV2Options) (Cust
 		surfaceCopy["displace"] = true
 	}
 	return mat, nil
+}
+
+func selenaSurfaceOutputs(surface map[string]any) []string {
+	if surface == nil {
+		return nil
+	}
+	switch v := surface["outputs"].(type) {
+	case []string:
+		return append([]string(nil), v...)
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, e := range v {
+			if s, ok := e.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case string:
+		if v != "" {
+			return []string{v}
+		}
+	}
+	return nil
+}
+
+func selenaSurfaceV2MergedOutputs(existing, requested []string) []string {
+	want := map[string]bool{}
+	for _, n := range existing {
+		want[n] = true
+	}
+	for _, n := range requested {
+		want[n] = true
+	}
+	out := make([]string, 0, len(want))
+	canonical := map[string]bool{}
+	for _, n := range selenaSurfaceV2WaveBLobeNames {
+		canonical[n] = true
+		if want[n] {
+			out = append(out, n)
+		}
+	}
+	seen := map[string]bool{}
+	for _, n := range append(append([]string(nil), existing...), requested...) {
+		if !canonical[n] && want[n] && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	if len(out) == 0 {
+		return SelenaSurfaceV2WaveBLobeNames()
+	}
+	return out
 }
 
 func selenaSurfaceHasV2Lobes(lobes SelenaSurfaceV2Lobes, std StandardMaterial) bool {
@@ -475,61 +538,7 @@ func selenaSurfaceDefaultExpr(expr *SelenaSurfaceExpr, fallback *SelenaSurfaceEx
 	return strings.TrimSpace(chosen.GLSL), nil
 }
 
-func selenaSurfaceResolvedExtraExprs(opts SelenaSurfaceV2Options, wgsl bool) ([]string, []string, error) {
-	std := opts.Standard
-	lobes := opts.Lobes
-	sheenColorDef := SelenaSurfaceVec3(0, 0, 0)
-	if std.SheenColor != nil {
-		sheenColorDef = SelenaSurfaceVec3(std.SheenColor[0], std.SheenColor[1], std.SheenColor[2])
-	}
-	sheenRoughDef := 0.5
-	if std.SheenRoughness != nil {
-		sheenRoughDef = *std.SheenRoughness
-	}
-	iridIORDef := 1.3
-	if std.IridescenceIOR != nil {
-		iridIORDef = *std.IridescenceIOR
-	}
-	iridThickDef := 400.0
-	if std.IridescenceThicknessMax != nil {
-		iridThickDef = *std.IridescenceThicknessMax
-	}
-
-	specs := []struct {
-		name     string
-		typ      string
-		expr     *SelenaSurfaceExpr
-		fallback *SelenaSurfaceExpr
-	}{
-		{"sheenColor", "vec3", lobes.SheenColor, sheenColorDef},
-		{"sheenRoughness", "float", lobes.SheenRoughness, SelenaSurfaceFloat(sheenRoughDef)},
-		{"iridescence", "float", lobes.Iridescence, SelenaSurfaceFloat(std.Iridescence)},
-		{"iridescenceIOR", "float", lobes.IridescenceIOR, SelenaSurfaceFloat(iridIORDef)},
-		{"iridescenceThickness", "float", lobes.IridescenceThickness, SelenaSurfaceFloat(iridThickDef)},
-		{"anisotropy", "float", lobes.Anisotropy, SelenaSurfaceFloat(std.Anisotropy)},
-		{"anisotropyRotation", "float", lobes.AnisotropyRotation, SelenaSurfaceFloat(std.AnisotropyRotation)},
-		{"dispersion", "float", lobes.Dispersion, SelenaSurfaceFloat(std.Dispersion)},
-	}
-	decls := make([]string, 0, len(specs)+1)
-	args := make([]string, 0, len(specs))
-	for _, s := range specs {
-		val, err := selenaSurfaceDefaultExpr(s.expr, s.fallback, wgsl)
-		if err != nil {
-			return nil, nil, fmt.Errorf("field %s: %w", s.name, err)
-		}
-		localName := "selenaOut_" + s.name
-		if wgsl {
-			decls = append(decls, fmt.Sprintf("  let %s = %s;", localName, val))
-		} else {
-			typName := s.typ
-			decls = append(decls, fmt.Sprintf("  %s %s = %s;", typName, localName, val))
-		}
-		args = append(args, localName)
-	}
-	return decls, args, nil
-}
-
-func upgradeSelenaSurfaceFragment(source string, opts SelenaSurfaceV2Options, wgsl bool) (string, error) {
+func upgradeSelenaSurfaceFragment(source string, opts SelenaSurfaceV2Options, wgsl bool, authoredOutputs []string) (string, error) {
 	const structMarker = "struct SelenaSurface {"
 	structStart := strings.Index(source, structMarker)
 	if structStart < 0 {
@@ -570,33 +579,150 @@ func upgradeSelenaSurfaceFragment(source string, opts SelenaSurfaceV2Options, wg
 	retEnd := retIdx + retEndRel
 	retArgs := out[retIdx+len(retMarker) : retEnd]
 
-	decls, extraArgs, err := selenaSurfaceResolvedExtraExprs(opts, wgsl)
-	if err != nil {
-		return "", err
+	args := splitSelenaSurfaceArgs(retArgs)
+	fields := SelenaSurfaceV2Fields()
+	if len(args) != len(selenaSurfaceV1Fields) && len(args) != len(fields) {
+		return "", fmt.Errorf("return SelenaSurface(...) has %d fields, want %d or %d", len(args), len(selenaSurfaceV1Fields), len(fields))
 	}
-
+	authored := map[string]bool{}
+	for _, n := range authoredOutputs {
+		authored[n] = true
+	}
 	var preReturn strings.Builder
-	if opts.Lobes.ClearcoatRoughness != nil {
-		crExpr, err := selenaSurfaceDefaultExpr(opts.Lobes.ClearcoatRoughness, SelenaSurfaceFloat(opts.Standard.ClearcoatRoughness), wgsl)
-		if err != nil {
-			return "", fmt.Errorf("field clearcoatRoughness: %w", err)
-		}
+	decl := func(name, typ, val string) string {
 		if wgsl {
-			preReturn.WriteString("  let selenaOutV2_clearcoatRoughness = " + crExpr + ";\n")
-			retArgs = strings.Replace(retArgs, "selenaOut_clearcoatRoughness", "selenaOutV2_clearcoatRoughness", 1)
-		} else {
-			preReturn.WriteString("  selenaOut_clearcoatRoughness = " + crExpr + ";\n")
+			return "  let " + name + " = " + val + ";\n"
+		}
+		return "  " + typ + " " + name + " = " + val + ";\n"
+	}
+	inject := func(idx int, f SelenaSurfaceField, expr, fallback *SelenaSurfaceExpr) error {
+		if idx >= len(args) {
+			return nil
+		}
+		name := "selenaOutV2_" + f.Name
+		if args[idx] == name {
+			if expr == nil {
+				return nil
+			}
+			val, err := selenaSurfaceDefaultExpr(expr, fallback, wgsl)
+			if err != nil {
+				return fmt.Errorf("field %s: %w", f.Name, err)
+			}
+			marker := name + " = "
+			if at := strings.LastIndex(out[:retIdx], marker); at >= 0 {
+				start := at + len(marker)
+				if rel := strings.Index(out[start:], ";"); rel >= 0 {
+					out = out[:start] + val + out[start+rel:]
+					retIdx = strings.LastIndex(out, retMarker)
+					retEnd = retIdx + strings.Index(out[retIdx:], ");")
+					return nil
+				}
+			}
+			preReturn.WriteString(decl(name, f.Type, val))
+			return nil
+		}
+		val, err := selenaSurfaceDefaultExpr(expr, fallback, wgsl)
+		if err != nil {
+			return fmt.Errorf("field %s: %w", f.Name, err)
+		}
+		preReturn.WriteString(decl(name, f.Type, val))
+		args[idx] = name
+		return nil
+	}
+	if len(args) == len(fields) {
+		for idx, f := range fields {
+			if idx != 8 && idx < len(selenaSurfaceV1Fields) {
+				continue
+			}
+			lobe, fallback, stdActive := selenaSurfaceV2FieldExprs(f.Name, opts)
+			if lobe != nil {
+				if err := inject(idx, f, lobe, fallback); err != nil {
+					return "", err
+				}
+			} else if !authored[f.Name] && stdActive && authoredOutputs != nil {
+				if err := inject(idx, f, nil, fallback); err != nil {
+					return "", err
+				}
+			}
+		}
+		return out[:retIdx] + preReturn.String() + retMarker + strings.Join(args, ", ") + out[retEnd:], nil
+	}
+	if opts.Lobes.ClearcoatRoughness != nil {
+		if err := inject(8, fields[8], opts.Lobes.ClearcoatRoughness, SelenaSurfaceFloat(opts.Standard.ClearcoatRoughness)); err != nil {
+			return "", err
 		}
 	}
+	for _, f := range selenaSurfaceV2ExtraFields {
+		lobe, fallback, _ := selenaSurfaceV2FieldExprs(f.Name, opts)
+		val, err := selenaSurfaceDefaultExpr(lobe, fallback, wgsl)
+		if err != nil {
+			return "", fmt.Errorf("field %s: %w", f.Name, err)
+		}
+		name := "selenaOutV2_" + f.Name
+		preReturn.WriteString(decl(name, f.Type, val))
+		args = append(args, name)
+	}
+	return out[:retIdx] + preReturn.String() + retMarker + strings.Join(args, ", ") + out[retEnd:], nil
+}
 
-	if !strings.Contains(retArgs, "selenaOut_sheenColor") {
-		for _, d := range decls {
-			preReturn.WriteString(d)
-			preReturn.WriteByte('\n')
+func splitSelenaSurfaceArgs(s string) []string {
+	var out []string
+	depth := 0
+	start := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				out = append(out, strings.TrimSpace(s[start:i]))
+				start = i + 1
+			}
 		}
-		retArgs = retArgs + ", " + strings.Join(extraArgs, ", ")
 	}
-	return out[:retIdx] + preReturn.String() + retMarker + retArgs + out[retEnd:], nil
+	if tail := strings.TrimSpace(s[start:]); tail != "" || len(out) > 0 {
+		out = append(out, tail)
+	}
+	return out
+}
+
+func selenaSurfaceV2FieldExprs(field string, opts SelenaSurfaceV2Options) (*SelenaSurfaceExpr, *SelenaSurfaceExpr, bool) {
+	std, lobes := opts.Standard, opts.Lobes
+	switch field {
+	case "clearcoatRoughness":
+		return lobes.ClearcoatRoughness, SelenaSurfaceFloat(std.ClearcoatRoughness), std.ClearcoatRoughness != 0
+	case "sheenColor":
+		if std.SheenColor != nil {
+			return lobes.SheenColor, SelenaSurfaceVec3(std.SheenColor[0], std.SheenColor[1], std.SheenColor[2]), true
+		}
+		return lobes.SheenColor, SelenaSurfaceVec3(0, 0, 0), false
+	case "sheenRoughness":
+		if std.SheenRoughness != nil {
+			return lobes.SheenRoughness, SelenaSurfaceFloat(*std.SheenRoughness), true
+		}
+		return lobes.SheenRoughness, SelenaSurfaceFloat(0.5), false
+	case "iridescence":
+		return lobes.Iridescence, SelenaSurfaceFloat(std.Iridescence), std.Iridescence != 0
+	case "iridescenceIOR":
+		if std.IridescenceIOR != nil {
+			return lobes.IridescenceIOR, SelenaSurfaceFloat(*std.IridescenceIOR), true
+		}
+		return lobes.IridescenceIOR, SelenaSurfaceFloat(1.3), false
+	case "iridescenceThickness":
+		if std.IridescenceThicknessMax != nil {
+			return lobes.IridescenceThickness, SelenaSurfaceFloat(*std.IridescenceThicknessMax), true
+		}
+		return lobes.IridescenceThickness, SelenaSurfaceFloat(400.0), false
+	case "anisotropy":
+		return lobes.Anisotropy, SelenaSurfaceFloat(std.Anisotropy), std.Anisotropy != 0
+	case "anisotropyRotation":
+		return lobes.AnisotropyRotation, SelenaSurfaceFloat(std.AnisotropyRotation), std.AnisotropyRotation != 0
+	case "dispersion":
+		return lobes.Dispersion, SelenaSurfaceFloat(std.Dispersion), std.Dispersion != 0
+	}
+	return nil, nil, false
 }
 
 func applySelenaSurfaceDisplace(mat *CustomMaterial, displace *SelenaVertexDisplacement) error {

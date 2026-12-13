@@ -3,6 +3,7 @@
 package rooms
 
 import (
+	"bytes"
 	"compress/gzip"
 	"io"
 	"net/http"
@@ -170,5 +171,46 @@ func TestClientSrcPointsAtTheSitesOwnRoomServer(t *testing.T) {
 	if !strings.HasPrefix(src, "/demos/rooms/client/?") || !strings.Contains(src, "mode=round") ||
 		!strings.Contains(src, "wss%3A%2F%2Fgosx.m31labs.dev%2Fdemos%2Frooms%2Fplay%2Fws") {
 		t.Fatalf("clientSrc = %q", src)
+	}
+}
+
+func TestServeAssetRespectsGzipQualityZero(t *testing.T) {
+	dir := t.TempDir()
+	wasm := []byte("\x00asm-original-wasm-bytes")
+	if err := os.WriteFile(filepath.Join(dir, "main.wasm"), wasm, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var gzBuf bytes.Buffer
+	zw := gzip.NewWriter(&gzBuf)
+	if _, err := zw.Write(wasm); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.wasm.gz"), gzBuf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/demos/rooms/client/main.wasm", nil)
+	req.Header.Set("Accept-Encoding", "gzip;q=0, identity;q=1")
+	rec := httptest.NewRecorder()
+	serveAsset(rec, req, dir, "main.wasm")
+	if enc := rec.Result().Header.Get("Content-Encoding"); enc != "" {
+		t.Fatalf("Content-Encoding = %q with gzip;q=0, want none", enc)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), wasm) {
+		t.Fatalf("body = %q, want original wasm bytes", rec.Body.Bytes())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/demos/rooms/client/main.wasm", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec = httptest.NewRecorder()
+	serveAsset(rec, req, dir, "main.wasm")
+	if enc := rec.Result().Header.Get("Content-Encoding"); enc != "gzip" {
+		t.Fatalf("Content-Encoding = %q with gzip accepted, want gzip", enc)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), gzBuf.Bytes()) {
+		t.Fatal("body is not the staged gzip bytes")
 	}
 }

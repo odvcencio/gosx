@@ -202,3 +202,25 @@ func Parent() Node {
 		t.Fatalf("dotted component should not become a literal element:\n%s", out)
 	}
 }
+
+func TestTranspileInlineIslandEventFieldAfterOperatorRewrite(t *testing.T) {
+	source := []byte(`package app
+
+//gosx:island
+component Toggle() {
+	active := signal.New(false)
+	enabled := signal.New(true)
+	return <input type="checkbox" onChange={func() { active.Set(checked && enabled.Get()) }} />
+}
+`)
+	out, err := Transpile(source, Options{SourceFile: "page.gsx"})
+	if err != nil {
+		t.Fatalf("Transpile: %v", err)
+	}
+	if !strings.Contains(out, "ExprLogical") {
+		t.Fatalf("expected ordinary && rewrite in output:\n%s", out)
+	}
+	if !strings.Contains(out, "var checked bool;") {
+		t.Fatalf("implicit event field declaration missing from inline handler:\n%s", out)
+	}
+}

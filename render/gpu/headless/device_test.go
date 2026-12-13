@@ -956,3 +956,146 @@ func float32Bytes(values []float32) []byte {
 	}
 	return out
 }
+
+func TestProjectClipMapsToViewportEdges(t *testing.T) {
+	cases := []struct {
+		clip [4]float32
+		w, h int
+		x, y float32
+	}{
+		{[4]float32{-1, -1, 0, 1}, 4, 4, 0, 4},
+		{[4]float32{1, 1, 0, 1}, 4, 4, 4, 0},
+		{[4]float32{-1, 1, 0, 1}, 1, 1, 0, 0},
+		{[4]float32{1, -1, 0, 1}, 1, 1, 1, 1},
+	}
+	for _, tc := range cases {
+		x, y, _, ok := projectClip(tc.clip, tc.w, tc.h)
+		if !ok || x != tc.x || y != tc.y {
+			t.Errorf("projectClip(%v, %dx%d) = (%v,%v,ok=%v), want (%v,%v)", tc.clip, tc.w, tc.h, x, y, ok, tc.x, tc.y)
+		}
+	}
+	// A 1x1 full-viewport triangle must not degenerate to a point.
+	x0, y0, _, _ := projectClip([4]float32{-1, -1, 0, 1}, 1, 1)
+	x1, y1, _, _ := projectClip([4]float32{1, 1, 0, 1}, 1, 1)
+	if x0 == x1 || y0 == y1 {
+		t.Errorf("1x1 viewport corners collapsed: (%v,%v) vs (%v,%v)", x0, y0, x1, y1)
+	}
+}
+
+func TestCopyTextureToBufferCopiesEveryLayer(t *testing.T) {
+	d, _ := New(4, 4)
+	tex, err := d.CreateTexture(gpu.TextureDesc{
+		Width: 1, Height: 1, DepthOrArrayLayers: 2,
+		Format: gpu.FormatRGBA8Unorm, Usage: gpu.TextureUsageCopySrc | gpu.TextureUsageCopyDst,
+	})
+	if err != nil {
+		t.Fatalf("CreateTexture: %v", err)
+	}
+	d.Queue().WriteTextureLevelLayer(tex, 0, 0, []byte{255, 0, 0, 255}, 4, 1, 1, 1)
+	d.Queue().WriteTextureLevelLayer(tex, 0, 1, []byte{0, 0, 255, 255}, 4, 1, 1, 1)
+
+	buf, err := d.CreateBuffer(gpu.BufferDesc{Size: 1024, Usage: gpu.BufferUsageCopyDst | gpu.BufferUsageMapRead})
+	if err != nil {
+		t.Fatalf("CreateBuffer: %v", err)
+	}
+	enc := d.CreateCommandEncoder()
+	enc.CopyTextureToBuffer(
+		gpu.TextureCopyInfo{Texture: tex, Origin: [3]int{0, 0, 0}},
+		gpu.BufferCopyInfo{Buffer: buf, Offset: 8, BytesPerRow: 256, RowsPerImage: 1},
+		1, 1, 2,
+	)
+	data := buf.(*Buffer).data
+	if got := data[8:12]; got[0] != 255 || got[2] != 0 {
+		t.Fatalf("layer 0 texel at offset 8 = %v, want red", got)
+	}
+	second := 8 + 256
+	if got := data[second : second+4]; got[2] != 255 || got[0] != 0 {
+		t.Fatalf("layer 1 texel at offset %d = %v, want blue", second, got)
+	}
+}
+
+func TestOversizedParticleCoversSmallTargetPromptly(t *testing.T) {
+	d, surface := New(32, 32)
+	r, err := bundle.New(bundle.Config{Device: d, Surface: surface})
+	if err != nil {
+		t.Fatalf("bundle.New: %v", err)
+	}
+	defer r.Destroy()
+
+	b := engine.RenderBundle{
+		Background: "#000020",
+		Camera:     engine.RenderCamera{Z: 5, FOV: 1, Near: 0.1, Far: 100},
+		ComputeParticles: []engine.RenderComputeParticles{{
+			ID:    "huge",
+			Count: 1,
+			Emitter: engine.RenderParticleEmitter{
+				Kind: "point", Radius: 0.001, Lifetime: 0.1, Scatter: 0.01,
+			},
+			Material: engine.RenderParticleMaterial{
+				Color: "#00ff88", ColorEnd: "#00ff88",
+				Size: 100000, SizeEnd: 100000, Opacity: 1, OpacityEnd: 1,
+			},
+		}},
+	}
+	if err := r.Frame(b, 32, 32, 0); err != nil {
+		t.Fatalf("Frame first: %v", err)
+	}
+	if err := r.Frame(b, 32, 32, 1.0/60.0); err != nil {
+		t.Fatalf("Frame second: %v", err)
+	}
+	// The oversized particle covers the whole 32x32 target, corners included.
+	for _, pt := range [][2]int{{0, 0}, {31, 0}, {0, 31}, {31, 31}, {16, 16}} {
+		c := d.Framebuffer().RGBAAt(pt[0], pt[1])
+		if c.G == 0 {
+			t.Errorf("pixel %v = %+v, want particle coverage", pt, c)
+		}
+	}
+}
+
+// TestHeadlessShadowPCFHonorsLightParams covers the headless PCF omission:
+// Renderer.Frame writes Config.ShadowPCF into lightParams.z, and litWGSL
+// switches to four rotated taps (plus view-depth cascade selection) when it
+// is set. The headless sampler used to ignore the lane and always take the
+// single radial tap, so toggling ShadowPCF changed nothing headlessly.
+func TestHeadlessShadowPCFHonorsLightParams(t *testing.T) {
+	// 15x15 depth map: the centre texel column is lit (depth 1), every other
+	// column is fully occluding (depth 0). A receiver at the centre samples
+	// lit with the single tap, but the PCF taps straddle the lit column and
+	// blend in shadowed texels on both sides.
+	shadow := &Texture{
+		width:  15,
+		height: 15,
+		layers: 3,
+		format: gpu.FormatDepth32Float,
+		depth:  make([]float32, 15*15*3),
+	}
+	for y := 0; y < 15; y++ {
+		writeDepth(shadow, 0, 7, y, 1)
+	}
+
+	lighting := func(pcf float32) sceneLighting {
+		id := identityMat4()
+		return sceneLighting{
+			viewProj:       id,
+			lightViewProjs: [3][16]float32{id, id, id},
+			cameraPos:      [3]float32{0, 0, -5},
+			cascadeSplits:  [3]float32{10, 20, 30},
+			lightParams:    [4]float32{1, 0, pcf, 0},
+			shadow:         shadow,
+			shadowLayer:    -1,
+		}
+	}
+	receiver := [3]float32{0, 0, 0.2}
+
+	single := lighting(0).sampleCascadeShadow(receiver)
+	if single != 1 {
+		t.Fatalf("single-tap shadow = %v, want 1 (centre texel is lit)", single)
+	}
+	pcf := lighting(1).sampleCascadeShadow(receiver)
+	if pcf == single {
+		t.Fatalf("PCF shadow = %v, want a distinct partial value (the PCF lane was ignored)", pcf)
+	}
+	if pcf <= 0.05 || pcf >= 0.95 {
+		t.Fatalf("PCF shadow = %v, want partial coverage strictly between the taps", pcf)
+	}
+}

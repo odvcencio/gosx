@@ -276,3 +276,51 @@ func TestCSSSaveWhileBuildErroredPreservesOverlayAndLastError(t *testing.T) {
 		t.Fatal("CSS-only save cleared pending build/startup error while server was still errored")
 	}
 }
+
+func TestRemovingLastServerComponentTriggersReload(t *testing.T) {
+	dir := t.TempDir()
+	pagePath := filepath.Join(dir, "page.gsx")
+	mixed := []byte("package page\n\nimport \"m31labs.dev/gosx\"\nimport \"m31labs.dev/gosx/signal\"\n\nfunc Page() gosx.Node {\n\treturn <main><h1>Home</h1><Counter/></main>\n}\n\n//gosx:island\nfunc Counter() gosx.Node {\n\tcount := signal.New(1)\n\tinc := func() { count.Set(count.Get() + 1) }\n\treturn <button onClick={inc}>Count: {count.Get()}</button>\n}\n")
+	if err := os.WriteFile(pagePath, mixed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	restarts := 0
+	s := &Server{Dir: dir, OnChange: func() error { restarts++; return nil }}
+	s.RecordBaselineGSX(pagePath)
+	events := captureEvents(t, s)
+
+	islandOnly := []byte("package page\n\nimport \"m31labs.dev/gosx\"\nimport \"m31labs.dev/gosx/signal\"\n\n//gosx:island\nfunc Counter() gosx.Node {\n\tcount := signal.New(1)\n\tinc := func() { count.Set(count.Get() + 1) }\n\treturn <button onClick={inc}>Count: {count.Get()}</button>\n}\n")
+	if err := os.WriteFile(pagePath, islandOnly, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.emitChange([]string{pagePath})
+	if restarts != 1 {
+		t.Fatalf("removing last server component restarts = %d, want 1 (full reload)", restarts)
+	}
+	if _, ok := drainEvents(events)["reload"]; !ok {
+		t.Fatalf("expected reload event after server component removal, got %v", keys(drainEvents(events)))
+	}
+}
+
+func TestClassifyChangeCompanionBackedServerPageRequestsFullReload(t *testing.T) {
+	dir := t.TempDir()
+	pagePath := filepath.Join(dir, "page.gsx")
+	writeTestFile(t, filepath.Join(dir, "props.go"), []byte(`package app
+
+type PageProps struct { Title string }
+`))
+	writeTestFile(t, pagePath, []byte(`package app
+
+component Page(props: PageProps) {
+	return <main>Edited {props.Title}</main>
+}
+`))
+	s := &Server{Dir: dir}
+	_, fullReload, err := s.classifyChange([]string{pagePath})
+	if err != nil {
+		t.Fatalf("classifyChange with companion-backed page: %v", err)
+	}
+	if !fullReload {
+		t.Fatal("server-only companion-backed page must request a full reload")
+	}
+}

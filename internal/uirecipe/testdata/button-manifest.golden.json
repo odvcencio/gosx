@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogVersion": "1.0.0",
+  "catalogVersion": "1.0.1",
   "source": "https://github.com/odvcencio/gosx/tree/main/internal/uirecipe/recipes/v1",
   "license": "MIT",
   "provenance": "GoSX source-owned UI recipe catalog",

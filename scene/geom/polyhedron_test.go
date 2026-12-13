@@ -234,3 +234,15 @@ func TestPolyhedronSeamAndPoleUVsStayUsable(t *testing.T) {
 		}
 	}
 }
+
+func TestOutOfRangeMaxIntIndicesDoNotPanic(t *testing.T) {
+	mesh := &Mesh{Positions: []float64{0, 0, 0, 1, 0, 0, 0, 1, 0}, Indices: []int{0, math.MaxInt, 1}}
+	got := mesh.Expanded()
+	if got == nil || len(got.Positions) != 6 {
+		t.Fatalf("expanded positions = %v, want only the two valid vertices", got)
+	}
+	poly := Polyhedron([]float64{1, 0, 0, 0, 1, 0, 0, 0, 1}, []int{0, 1, math.MaxInt}, 1, 0, PositionsOnly)
+	if poly == nil {
+		t.Fatal("Polyhedron with a MaxInt index returned nil")
+	}
+}

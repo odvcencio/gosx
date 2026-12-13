@@ -226,9 +226,48 @@ against the unit conversions Blender's exporter applies in each lighting mode.
 | `KHR_mesh_quantization` | Supported. `gosx assets build` writes it. |
 | `EXT_mesh_gpu_instancing` | Supported. |
 | `KHR_texture_transform` | Supported, one transform per material (base color). |
-| `EXT_meshopt_compression` | Supported: vertex attributes (version 0 codec), triangle lists (index codec 0 and 1), and the octahedral and exponential filters. The quaternion filter and the `INDICES` mode throw a named error. Run `gosx assets build --meshopt` to write it. |
+| `EXT_meshopt_compression` | Supported: vertex attributes (codec versions 0 and 1), triangle lists (index codec versions 0 and 1), index sequences, and the octahedral, quaternion and exponential filters. Run `gosx assets build --meshopt` to write it. |
 | Draco (`KHR_draco_mesh_compression`) | Rejected at load. |
 | `KHR_texture_basisu` | Maps are dropped with a warning. Use the KTX2 files from `gosx assets build` through variants instead. |
+
+### Bounded decoding
+
+Both the worker and the inline loader check the document before decoding
+meshopt data or extracting geometry. Errors identify the affected entry,
+such as `meshes[0].primitives[1].indices` and its accessor.
+
+- The decoded limit is 256 MiB per accessor or meshopt view and 512 MiB
+  per document. The estimate includes normalized, interleaved and sparse
+  copies, generated triangle streams, transformed geometry for each node
+  or expanded instance, and instance matrices. Batched instances share
+  geometry. Point and line primitives have separate estimates.
+- Meshopt ranges must fit the declared source buffer. BIN padding cannot
+  extend a buffer. The decoded size must match the parent view.
+- Nodes can be roots in multiple scenes. Each node can have at most one
+  parent. Cycles, duplicate children or roots within a scene, and hierarchies
+  deeper than 1,024 nodes are rejected.
+- Instance attributes must agree on a count of at most 1,048,576.
+  Translation and scale use float `VEC3` accessors. Rotation uses a float
+  or normalized signed byte or short `VEC4`. Custom attributes such as
+  `_ID` participate in count checks even when the renderer ignores them.
+- Morph targets must reference existing accessors with the same vertex
+  count as the base primitive. Missing or short streams fail preflight.
+- Vertex streams must agree on their vertex count. Before preserving or
+  expanding indices, the loader checks that each unsigned scalar index
+  addresses a vertex.
+
+Preparation starts up to four preloads at a time. Preparation and hydration
+share one decode slot per mount, with two slots across the page and up to
+64 waiting jobs per mount. The worker transfers static triangle streams
+directly. The loader handles external buffers, sparse data, morph targets,
+strips and fans after their inputs are available. WebGPU and WebGL2 receive
+the same validated geometry.
+
+When a hydration generation changes, replacement models join pending loads
+before the previous generation releases them. Canceling the last consumer
+aborts the load. If a worker fails after taking ownership of the input,
+the URL loader fetches it once more and retries inline. Asset errors and
+empty responses are final.
 
 ## Build exports with `gosx assets build`
 

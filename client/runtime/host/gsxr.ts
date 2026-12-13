@@ -9,9 +9,9 @@
 (function () {
   "use strict";
 
-  var root = typeof window !== "undefined" ? window : globalThis;
-  var gosxNamespace = root.__gosx || (root.__gosx = {});
-  var gosxHostNamespace = gosxNamespace.host || (gosxNamespace.host = {});
+  var root: any = typeof window !== "undefined" ? window : globalThis;
+  var gosxNamespace: any = root.__gosx || (root.__gosx = {});
+  var gosxHostNamespace: any = gosxNamespace.host || (gosxNamespace.host = {});
   if (gosxNamespace.gsxr && gosxNamespace.gsxr.version === 2) return;
 
   var GSXR_MAGIC = 0x52585347; // "GSXR" little-endian
@@ -46,16 +46,16 @@
 
   var MAX_DEPTH = 128;
   var utf8Encoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
-  var utf8Decoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8") : null;
+  var utf8Decoder = typeof TextDecoder !== "undefined" ? new TextDecoder("utf-8", { ignoreBOM: true }) : null;
 
-  function encodeUTF8(str) {
+  function encodeUTF8(str: any) {
     if (utf8Encoder) return utf8Encoder.encode(str);
     var out = new Uint8Array(str.length);
     for (var i = 0; i < str.length; i++) out[i] = str.charCodeAt(i) & 0xff;
     return out;
   }
 
-  function decodeUTF8(view, start, end) {
+  function decodeUTF8(view: any, start: any, end: any) {
     if (start >= end) return "";
     if (utf8Decoder) {
       var sub = view.subarray(start, end);
@@ -69,7 +69,7 @@
     return out;
   }
 
-  function toUint8View(bytes, byteOffset, byteLength) {
+  function toUint8View(bytes: any, byteOffset?: any, byteLength?: any) {
     if (!bytes) return null;
     if (bytes instanceof Uint8Array && byteOffset == null && byteLength == null) {
       return bytes;
@@ -90,11 +90,11 @@
   }
 
   function createSignalTable() {
-    var byName = new Map();
-    var byID = new Map();
+    var byName: any = new Map();
+    var byID: any = new Map();
     var nextID = 1;
     return {
-      register: function (name) {
+      register: function (name: any) {
         var key = String(name || "").trim();
         if (!key) return 0;
         if (byName.has(key)) return byName.get(key);
@@ -105,33 +105,39 @@
         byID.set(id, key);
         return id;
       },
-      registerID: function (id, name) {
+      registerID: function (id: any, name: any) {
         var numID = id >>> 0;
         var key = String(name || "").trim();
         if (!numID || !key) return false;
+        var existingID = byName.get(key);
+        var existingName = byID.get(numID);
+        if ((existingID !== undefined && existingID !== numID) ||
+            (existingName !== undefined && existingName !== key)) {
+          return false;
+        }
         byName.set(key, numID);
         byID.set(numID, key);
         if (numID >= nextID) nextID = (numID + 1) >>> 0;
         return true;
       },
-      id: function (name) {
+      id: function (name: any) {
         return byName.get(String(name || "")) || 0;
       },
-      name: function (id) {
+      name: function (id: any) {
         return byID.get(id >>> 0) || "";
       },
     };
   }
 
   var defaultTable = createSignalTable();
-  var gpuSinks = new Map(); // string name or number id -> Set<Float32Array | Function>
+  var gpuSinks: any = new Map(); // string name or number id -> Set<Float32Array | Function>
 
   function ensureSharedSignalStore() {
     var current = gosxNamespace.sharedSignals;
     if (current && current.values instanceof Map && current.subscribers instanceof Map) {
       return current;
     }
-    var store = {
+    var store: any = {
       values: new Map(),
       subscribers: new Map(),
       nextID: 0,
@@ -140,17 +146,17 @@
     return store;
   }
 
-  function publishDOMSignal(name, value) {
+  function publishDOMSignal(name: any, value: any) {
     var signalName = String(name || "").trim();
     if (!signalName) return false;
     var store = ensureSharedSignalStore();
     store.values.set(signalName, value);
     var listeners = store.subscribers.get(signalName);
     if (!listeners || listeners.size === 0) return true;
-    var snapshot = Array.from(listeners.values());
+    var snapshot: any[] = Array.from(listeners.values());
     for (var i = 0; i < snapshot.length; i++) {
       try {
-        snapshot[i](value, signalName);
+        (snapshot[i] as any)(value, signalName);
       } catch (err) {
         if (typeof console !== "undefined" && console.error) {
           console.error("[gosx:gsxr] DOM signal subscriber failed:", err);
@@ -160,7 +166,7 @@
     return true;
   }
 
-  function writeToGPUSink(sink, value, name, id) {
+  function writeToGPUSink(sink: any, value: any, name: any, id: any) {
     if (typeof sink === "function") {
       sink(value, name, id);
       return true;
@@ -179,16 +185,16 @@
     return false;
   }
 
-  function publishGPUSignal(name, id, value) {
+  function publishGPUSignal(name: any, id: any, value: any) {
     var delivered = false;
     if (name && gpuSinks.has(name)) {
-      var byName = Array.from(gpuSinks.get(name));
+      var byName: any[] = Array.from(gpuSinks.get(name));
       for (var i = 0; i < byName.length; i++) {
         if (writeToGPUSink(byName[i], value, name, id)) delivered = true;
       }
     }
     if (id && gpuSinks.has(id)) {
-      var byID = Array.from(gpuSinks.get(id));
+      var byID: any[] = Array.from(gpuSinks.get(id));
       for (var j = 0; j < byID.length; j++) {
         if (writeToGPUSink(byID[j], value, name, id)) delivered = true;
       }
@@ -196,7 +202,7 @@
     return delivered;
   }
 
-  function bindGPUSink(signalNameOrId, sink) {
+  function bindGPUSink(signalNameOrId: any, sink: any) {
     if (!signalNameOrId || (typeof sink !== "function" && !(sink instanceof Float32Array))) {
       return function () {};
     }
@@ -218,7 +224,7 @@
 
   var skipMask = 0;
 
-  function deliverSignalUpdate(name, id, targets, value, table) {
+  function deliverSignalUpdate(name: any, id: any, targets: any, value: any, table: any) {
     var resolvedName = name;
     if (!resolvedName && id) {
       resolvedName = (table && table.name(id)) || defaultTable.name(id) || "";
@@ -233,11 +239,11 @@
   }
 
   // Dynamic growable binary writer with zero JSON allocations.
-  function createWriter(initialCap) {
+  function createWriter(initialCap: any) {
     var buf = new Uint8Array(initialCap || 256);
     var dv = new DataView(buf.buffer);
     var len = 0;
-    function ensure(extra) {
+    function ensure(extra: any) {
       var needed = len + extra;
       if (needed <= buf.length) return;
       var nextCap = buf.length * 2;
@@ -248,10 +254,10 @@
       dv = new DataView(buf.buffer);
     }
     return {
-      u8: function (v) { ensure(1); buf[len++] = v & 0xff; },
-      u16: function (v) { ensure(2); dv.setUint16(len, v & 0xffff, true); len += 2; },
-      u32: function (v) { ensure(4); dv.setUint32(len, v >>> 0, true); len += 4; },
-      i64: function (v) {
+      u8: function (v: any) { ensure(1); buf[len++] = v & 0xff; },
+      u16: function (v: any) { ensure(2); dv.setUint16(len, v & 0xffff, true); len += 2; },
+      u32: function (v: any) { ensure(4); dv.setUint32(len, v >>> 0, true); len += 4; },
+      i64: function (v: any) {
         ensure(8);
         if (typeof v === "bigint") {
           var lo = Number(v & BigInt(0xffffffff));
@@ -267,22 +273,22 @@
         }
         len += 8;
       },
-      f32: function (v) { ensure(4); dv.setFloat32(len, Number(v), true); len += 4; },
-      f64: function (v) { ensure(8); dv.setFloat64(len, Number(v), true); len += 8; },
-      bytes: function (arr) {
+      f32: function (v: any) { ensure(4); dv.setFloat32(len, Number(v), true); len += 4; },
+      f64: function (v: any) { ensure(8); dv.setFloat64(len, Number(v), true); len += 8; },
+      bytes: function (arr: any) {
         if (!arr || !arr.length) return;
         ensure(arr.length);
         buf.set(arr, len);
         len += arr.length;
       },
-      reserve: function (n) { ensure(n); var off = len; len += n; return off; },
-      patchU32: function (off, v) { dv.setUint32(off, v >>> 0, true); },
+      reserve: function (n: any) { ensure(n); var off = len; len += n; return off; },
+      patchU32: function (off: any, v: any) { dv.setUint32(off, v >>> 0, true); },
       length: function () { return len; },
       finish: function () { return buf.slice(0, len); },
     };
   }
 
-  function writeBinaryValue(w, val, forceVec32, depth) {
+  function writeBinaryValue(w: any, val: any, forceVec32: any, depth: any) {
     if (depth > MAX_DEPTH) throw new Error("[gosx:gsxr] max nesting depth exceeded");
     if (forceVec32 || val instanceof Float32Array) {
       var vecLen = val.length >>> 0;
@@ -352,7 +358,7 @@
     w.u8(KIND_NULL);
   }
 
-  function readBinaryValue(view, dv, pos, end, depth) {
+  function readBinaryValue(view: any, dv: any, pos: any, end: any, depth: any) {
     if (depth > MAX_DEPTH || pos >= end) return null;
     var kind = view[pos++];
     switch (kind) {
@@ -367,7 +373,7 @@
         var lo = dv.getUint32(pos, true);
         var hi = dv.getInt32(pos + 4, true);
         pos += 8;
-        var num = hi * 4294967296 + lo;
+        var num: any = hi * 4294967296 + lo;
         if (!Number.isSafeInteger(num) && typeof BigInt === "function") {
           num = (BigInt(hi) << BigInt(32)) | BigInt(lo);
         }
@@ -412,7 +418,7 @@
         var arrCount = dv.getUint32(pos, true);
         pos += 4;
         if (arrCount > end - pos) return null;
-        var items = new Array(arrCount);
+        var items: any[] = new Array(arrCount);
         for (var ai = 0; ai < arrCount; ai++) {
           var elem = readBinaryValue(view, dv, pos, end, depth + 1);
           if (!elem) return null;
@@ -426,7 +432,7 @@
         var mapCount = dv.getUint32(pos, true);
         pos += 4;
         if (mapCount * 5 > end - pos) return null;
-        var obj = {};
+        var obj: any = {};
         for (var mi = 0; mi < mapCount; mi++) {
           if (pos + 4 > end) return null;
           var keyLen = dv.getUint32(pos, true);
@@ -436,7 +442,7 @@
           pos += keyLen;
           var mapped = readBinaryValue(view, dv, pos, end, depth + 1);
           if (!mapped) return null;
-          obj[key] = mapped.value;
+          Object.defineProperty(obj, key, { value: mapped.value, enumerable: true, writable: true, configurable: true });
           pos = mapped.next;
         }
         return { value: obj, next: pos, isVec32: false };
@@ -446,15 +452,15 @@
     }
   }
 
-  function encodeFrame(entriesOrMap, options) {
+  function encodeFrame(entriesOrMap: any, options?: any) {
     var opts = options || {};
     var seq = (opts.sequence || 0) >>> 0;
     var flags = (opts.flags || 0) >>> 0;
-    var entries;
+    var entries: any;
     if (Array.isArray(entriesOrMap)) {
       entries = entriesOrMap;
     } else if (entriesOrMap && typeof entriesOrMap === "object") {
-      entries = Object.keys(entriesOrMap).sort().map(function (name) {
+      entries = Object.keys(entriesOrMap).sort().map(function (name: any) {
         return { name: name, value: entriesOrMap[name], targets: TARGET_ALL };
       });
     } else {
@@ -493,7 +499,7 @@
     return w.finish();
   }
 
-  function decodeFrame(bytes, table) {
+  function decodeFrame(bytes: any, table?: any) {
     var view = toUint8View(bytes);
     if (!view || view.byteLength < FRAME_HEADER_BYTES) return null;
     var dv = new DataView(view.buffer, view.byteOffset, view.byteLength);
@@ -507,7 +513,7 @@
     if (FRAME_HEADER_BYTES + payloadBytes !== view.byteLength) return null;
     if (count * 9 > payloadBytes) return null;
 
-    var entries = new Array(count);
+    var entries: any[] = new Array(count);
     var pos = FRAME_HEADER_BYTES;
     var end = view.byteLength;
     for (var i = 0; i < count; i++) {
@@ -545,11 +551,11 @@
     };
   }
 
-  function createRingReader(table) {
-    var cachedBuf = null, cachedOff = -1, cachedLen = -1;
-    var u32 = null, f32 = null, u8 = null, dv = null, isSAB = false;
-    var vecScratch = [];
-    function attach(buf, byteOffset, byteLength) {
+  function createRingReader(table: any) {
+    var cachedBuf: any = null, cachedOff: any = -1, cachedLen: any = -1;
+    var u32: any = null, f32: any = null, u8: any = null, dv: any = null, isSAB: any = false;
+    var vecScratch: any[] = [];
+    function attach(buf: any, byteOffset?: any, byteLength?: any) {
       var view = ArrayBuffer.isView(buf);
       var ab = view ? buf.buffer : buf;
       var off = byteOffset == null ? (view ? buf.byteOffset : 0) : (byteOffset >>> 0);
@@ -568,7 +574,7 @@
       }
       return true;
     }
-    function decodeSlot(slotWordOffset, strideWords) {
+    function decodeSlot(slotWordOffset: any, strideWords: any) {
       var op = u32[slotWordOffset] >>> 0;
       var sigID = u32[slotWordOffset + 1] >>> 0;
       var meta = u32[slotWordOffset + 2] >>> 0;
@@ -578,7 +584,7 @@
       var batchSeq = (meta >>> 16) & 0xffff;
       var payloadWord = slotWordOffset + 4;
       var payloadByte = payloadWord * 4;
-      var value = null;
+      var value: any = null;
       switch (op) {
         case OP_SET_BOOL:
           value = (u32[payloadWord] >>> 0) !== 0;
@@ -586,7 +592,7 @@
         case OP_SET_INT64: {
           var lo = dv.getUint32(payloadByte, true);
           var hi = dv.getInt32(payloadByte + 4, true);
-          var num = hi * 4294967296 + lo;
+          var num: any = hi * 4294967296 + lo;
           if (!Number.isSafeInteger(num) && typeof BigInt === "function") {
             num = (BigInt(hi) << BigInt(32)) | BigInt(lo);
           }
@@ -633,7 +639,7 @@
       };
     }
     return {
-      header: function (buf, byteOffset, byteLength) {
+      header: function (buf: any, byteOffset?: any, byteLength?: any) {
         if (!attach(buf, byteOffset, byteLength)) return null;
         var useAtomics = isSAB && typeof Atomics === "object";
         return {
@@ -647,7 +653,7 @@
           flags: u32[7] >>> 0,
         };
       },
-      drain: function (buf, visitor, byteOffset, byteLength) {
+      drain: function (buf: any, visitor: any, byteOffset?: any, byteLength?: any) {
         if (typeof visitor !== "function" || !attach(buf, byteOffset, byteLength)) return -1;
         if ((u32[0] >>> 0) !== GSXR_MAGIC || (u32[1] >>> 0) !== GSXR_RING_VERSION) return -1;
         var cap = u32[2] >>> 0, stride = u32[3] >>> 0;
@@ -675,10 +681,10 @@
         else u32[5] = tail;
         return consumed;
       },
-      drainToSignals: function (buf, options) {
+      drainToSignals: function (this: any, buf: any, options?: any) {
         var opts = options || {};
         var tbl = opts.table || table || defaultTable;
-        return this.drain(buf, function (rec) {
+        return this.drain(buf, function (rec: any) {
           var val = rec.value instanceof Float32Array && (rec.targets & TARGET_DOM) !== 0
             ? new Float32Array(rec.value)
             : rec.value;
@@ -689,7 +695,7 @@
     };
   }
 
-  function createRingWriter(buf, capacityRecords, recordWords) {
+  function createRingWriter(buf: any, capacityRecords?: any, recordWords?: any) {
     var view = toUint8View(buf);
     if (!view || (view.byteOffset & 3) !== 0 || view.byteLength < 64) {
       throw new Error("[gosx:gsxr] ring buffer must be 4-byte aligned and >= 64 bytes");
@@ -741,7 +747,7 @@
       else u32[4] = head;
     }
 
-    function writeSlotHeader(slot, op, sigID, targets, count) {
+    function writeSlotHeader(slot: any, op: any, sigID: any, targets: any, count: any) {
       rev = (rev + 1) >>> 0;
       var t = targets ? (targets & 0xff) : TARGET_ALL;
       u32[slot] = op >>> 0;
@@ -752,7 +758,7 @@
     }
 
     return {
-      pushBool: function (sigID, val, targets) {
+      pushBool: function (sigID: any, val: any, targets?: any) {
         var slot = acquireSlot();
         if (slot < 0 || !sigID) return false;
         writeSlotHeader(slot, OP_SET_BOOL, sigID, targets, 1);
@@ -760,7 +766,7 @@
         commitSlot();
         return true;
       },
-      pushInt64: function (sigID, val, targets) {
+      pushInt64: function (sigID: any, val: any, targets?: any) {
         var slot = acquireSlot();
         if (slot < 0 || !sigID) return false;
         writeSlotHeader(slot, OP_SET_INT64, sigID, targets, 1);
@@ -778,7 +784,7 @@
         commitSlot();
         return true;
       },
-      pushFloat32: function (sigID, val, targets) {
+      pushFloat32: function (sigID: any, val: any, targets?: any) {
         if (!Number.isFinite(val)) return false;
         var slot = acquireSlot();
         if (slot < 0 || !sigID) return false;
@@ -787,7 +793,7 @@
         commitSlot();
         return true;
       },
-      pushFloat64: function (sigID, val, targets) {
+      pushFloat64: function (sigID: any, val: any, targets?: any) {
         if (!Number.isFinite(val)) return false;
         var slot = acquireSlot();
         if (slot < 0 || !sigID) return false;
@@ -796,8 +802,8 @@
         commitSlot();
         return true;
       },
-      pushVec32: function (sigID, vec, targets) {
-        if (!vec || !vec.length || vec.length > stride - 4 || !sigID) return false;
+      pushVec32: function (sigID: any, vec: any, targets?: any) {
+        if (!vec || !vec.length || vec.length > stride - 4 || vec.length > 16 || !sigID) return false;
         var slot = acquireSlot();
         if (slot < 0) return false;
         writeSlotHeader(slot, OP_SET_VEC32, sigID, targets, vec.length);
@@ -805,14 +811,14 @@
         commitSlot();
         return true;
       },
-      pushString: function (sigID, text, targets) {
+      pushString: function (sigID: any, text: any, targets?: any) {
         var bytes = encodeUTF8(String(text || ""));
         var maxBytes = (stride - 4) * 4;
         if (bytes.length > maxBytes || bytes.length > 255 || !sigID) return false;
         var slot = acquireSlot();
         if (slot < 0) return false;
         writeSlotHeader(slot, OP_SET_STRING, sigID, targets, bytes.length);
-        view.set(bytes, (slot + 4) * 4);
+        view!.set(bytes, (slot + 4) * 4);
         commitSlot();
         return true;
       },
@@ -821,7 +827,7 @@
 
   var sharedRingReader = createRingReader(defaultTable);
 
-  function applyFrame(bytes, options) {
+  function applyFrame(bytes: any, options?: any) {
     var opts = options || {};
     var tbl = opts.table || defaultTable;
     var frame = decodeFrame(bytes, tbl);
@@ -833,18 +839,19 @@
     return frame.entries.length;
   }
 
-  function applyBytes(bytes, options) {
+  function applyBytes(bytes: any, options?: any) {
     var view = toUint8View(bytes);
     if (!view || view.byteLength < 8) return -1;
     var dv = new DataView(view.buffer, view.byteOffset, view.byteLength);
     if (dv.getUint32(0, true) !== GSXR_MAGIC) return -1;
     var version = dv.getUint32(4, true);
+    var previousSkipMask = skipMask;
     skipMask = ((options && options.skipTargets) || 0) & 0xff;
     try {
       if (version === GSXR_RING_VERSION) return sharedRingReader.drainToSignals(view, options);
       if (version === GSXR_FRAME_VERSION) return applyFrame(view, options);
     } finally {
-      skipMask = 0;
+      skipMask = previousSkipMask;
     }
     return -1;
   }

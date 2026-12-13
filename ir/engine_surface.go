@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"go/build"
 	"os"
 	"path/filepath"
 	"sort"
@@ -193,8 +194,9 @@ func lowerOnPrefix(name string) string {
 	return strings.ToLower(rest[:1]) + rest[1:]
 }
 
-// readPackageSourceFiles reads every *.go file in dir that is not a _test.go
-// file. Files are returned sorted by relative path.
+// readPackageSourceFiles reads every *.go file in dir that the Go build
+// context selects for this target and that is not a _test.go file.
+// Files are returned sorted by relative path.
 func readPackageSourceFiles(dir string) ([]SurfaceSourceFile, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -211,6 +213,13 @@ func readPackageSourceFiles(dir string) ([]SurfaceSourceFile, error) {
 			continue
 		}
 		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		selected, err := build.Default.MatchFile(dir, name)
+		if err != nil {
+			return nil, fmt.Errorf("match %s: %w", name, err)
+		}
+		if !selected {
 			continue
 		}
 		content, err := os.ReadFile(filepath.Join(dir, name))

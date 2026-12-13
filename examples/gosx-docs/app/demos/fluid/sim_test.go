@@ -2,6 +2,8 @@ package fluid
 
 import (
 	"math"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -180,5 +182,19 @@ func TestQuantizedWireSizeStaysTiny(t *testing.T) {
 	ratio := float64(rawBytes) / float64(wireBytes)
 	if ratio < 4.0 {
 		t.Errorf("compression ratio = %.2fx; want >= 4x to match the 6-bit-vs-32-bit claim", ratio)
+	}
+}
+
+func TestFluidHUDWireSizeMeasuresSerializedPayload(t *testing.T) {
+	source, err := os.ReadFile("../../../public/fluid-client.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	if strings.Contains(text, "q.Packed.length * 0.75") {
+		t.Fatal("fluid HUD still converts base64 length back to packed binary bytes")
+	}
+	if !strings.Contains(text, "wireBytes = JSON.stringify(q).length") {
+		t.Fatal("fluid HUD does not measure the serialized JSON payload")
 	}
 }

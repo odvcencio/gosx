@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestDocInitialState(t *testing.T) {
@@ -88,5 +89,33 @@ func TestDocConcurrentSafe(t *testing.T) {
 	}
 	if final.Version == 0 {
 		t.Error("no edits were accepted; expected at least one")
+	}
+}
+
+func TestDocUpdatedAtOnlyChangesOnAcceptedEdit(t *testing.T) {
+	d := NewDoc("initial")
+	created := d.State().UpdatedAt
+	if created == 0 {
+		t.Fatal("initial UpdatedAt is zero")
+	}
+	accepted, ok := d.Apply("step1", 0)
+	if !ok {
+		t.Fatal("first apply should be accepted")
+	}
+	if accepted.UpdatedAt < created {
+		t.Fatalf("UpdatedAt went backwards: %d < %d", accepted.UpdatedAt, created)
+	}
+	// A later read of the same version must report the same timestamp.
+	time.Sleep(3 * time.Millisecond)
+	if again := d.State().UpdatedAt; again != accepted.UpdatedAt {
+		t.Fatalf("read changed UpdatedAt: %d != %d", again, accepted.UpdatedAt)
+	}
+	// A rejected stale edit must not change it either.
+	stale, ok := d.Apply("stale", 0)
+	if ok {
+		t.Fatal("stale edit should be rejected")
+	}
+	if stale.UpdatedAt != accepted.UpdatedAt {
+		t.Fatalf("rejected edit changed UpdatedAt: %d != %d", stale.UpdatedAt, accepted.UpdatedAt)
 	}
 }

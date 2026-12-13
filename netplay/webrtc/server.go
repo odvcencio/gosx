@@ -54,9 +54,10 @@ type Server struct {
 	cfg Config
 	api *pion.API
 
-	mu    sync.Mutex
-	conns map[string]*serverConn
-	links map[string]*Link
+	mu       sync.Mutex
+	conns    map[string]*serverConn
+	reserved map[string]*serverConn // offers under construction, counted against MaxPeers
+	links    map[string]*Link
 	// announced maps the session each hub client named in its hello, in both
 	// directions. A later hello for a session replaces the earlier owner.
 	// superseded holds, per session, the previous owner after a newer hello
@@ -116,7 +117,7 @@ func NewServer(cfg Config) (*Server, error) {
 	}
 	return &Server{
 		cfg: cfg, api: newAPI(cfg.ConfigureICE),
-		conns: map[string]*serverConn{}, links: map[string]*Link{}, accept: make(chan *Peer, 16),
+		conns: map[string]*serverConn{}, reserved: map[string]*serverConn{}, links: map[string]*Link{}, accept: make(chan *Peer, 16),
 	}, nil
 }
 
@@ -237,25 +238,65 @@ func (s *Server) offer(clientID string, m *signal.Offer, reply func(signal.Messa
 		s.mu.Unlock()
 		return errors.New("netplay/webrtc: server closed")
 	}
+	if s.reserved == nil {
+		s.reserved = make(map[string]*serverConn)
+	}
 	old := s.conns[clientID]
-	if old == nil && len(s.conns) >= s.cfg.MaxPeers {
+	oldReserved := s.reserved[clientID]
+	if old == nil && oldReserved == nil && len(s.conns)+len(s.reserved) >= s.cfg.MaxPeers {
 		s.mu.Unlock()
 		return errBusy
 	}
-	delete(s.conns, clientID)
+	// Reserve capacity before construction so concurrent offers cannot both
+	// pass the MaxPeers check while a connection is being built.
+	c := &serverConn{s: s, id: clientID, session: m.Session, reply: reply}
+	s.reserved[clientID] = c
+	if old != nil {
+		delete(s.conns, clientID)
+	}
 	s.mu.Unlock()
 	if old != nil {
 		old.close(nil)
 	}
+	if oldReserved != nil {
+		oldReserved.close(nil)
+	}
+
+	// Arm the connect timeout and publish it under c.mu before the
+	// connection can be torn down, so close/Open never race the assignment.
+	timer := time.AfterFunc(s.cfg.ConnectTimeout, func() {
+		c.mu.Lock()
+		open := c.peer != nil
+		c.mu.Unlock()
+		if !open {
+			c.close(errors.New("netplay/webrtc: connect timeout"))
+		}
+	})
+	c.mu.Lock()
+	c.timer = timer
+	alreadyClosed := c.closed
+	c.mu.Unlock()
+	if alreadyClosed {
+		timer.Stop()
+		return errors.New("netplay/webrtc: connection closed during setup")
+	}
 
 	pc, err := s.api.NewPeerConnection(pion.Configuration{ICEServers: pionServers(s.cfg.ICEServers)})
 	if err != nil {
+		c.close(err)
 		return err
 	}
-	c := &serverConn{s: s, id: clientID, session: m.Session, pc: pc, reply: reply}
+	c.mu.Lock()
+	c.pc = pc
+	closedNow := c.closed
+	c.mu.Unlock()
+	if closedNow {
+		_ = pc.Close()
+		return errors.New("netplay/webrtc: connection closed during setup")
+	}
 	dc, err := pc.CreateDataChannel(ChannelLabel, channelInit())
 	if err != nil {
-		_ = pc.Close()
+		c.close(err)
 		return err
 	}
 	peer := newPeer(clientID, m.Session, pc, dc, s.cfg.QueueLen)
@@ -271,19 +312,17 @@ func (s *Server) offer(clientID string, m *signal.Offer, reply func(signal.Messa
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		_ = pc.Close()
+		c.close(errors.New("netplay/webrtc: server closed"))
 		return errors.New("netplay/webrtc: server closed")
 	}
+	if s.reserved[clientID] != c {
+		s.mu.Unlock()
+		c.close(nil)
+		return errBusy
+	}
+	delete(s.reserved, clientID)
 	s.conns[clientID] = c
 	s.mu.Unlock()
-	c.timer = time.AfterFunc(s.cfg.ConnectTimeout, func() {
-		c.mu.Lock()
-		open := c.peer != nil
-		c.mu.Unlock()
-		if !open {
-			c.close(errors.New("netplay/webrtc: connect timeout"))
-		}
-	})
 
 	fail := func(err error) error { c.close(err); return err }
 	if err := pc.SetRemoteDescription(pion.SessionDescription{Type: pion.SDPTypeOffer, SDP: m.SDP}); err != nil {
@@ -330,9 +369,10 @@ func (c *serverConn) opened(p *Peer) {
 		return
 	}
 	c.peer = p
+	timer := c.timer
 	c.mu.Unlock()
-	if c.timer != nil {
-		c.timer.Stop()
+	if timer != nil {
+		timer.Stop()
 	}
 	c.s.Link(c.ID()).peer.Store(p)
 	select {
@@ -356,7 +396,12 @@ func (s *Server) candidate(clientID string, m *signal.Candidate) {
 	if over {
 		return
 	}
-	_ = c.pc.AddICECandidate(candidateInit(m))
+	c.mu.Lock()
+	pc := c.pc
+	c.mu.Unlock()
+	if pc != nil {
+		_ = pc.AddICECandidate(candidateInit(m))
+	}
 }
 
 // detach removes c from the server's table.
@@ -364,6 +409,9 @@ func (c *serverConn) detach() {
 	c.s.mu.Lock()
 	if c.s.conns[c.id] == c {
 		delete(c.s.conns, c.id)
+	}
+	if c.s.reserved[c.id] == c {
+		delete(c.s.reserved, c.id)
 	}
 	c.s.mu.Unlock()
 }
@@ -376,16 +424,20 @@ func (c *serverConn) close(cause error) {
 	}
 	c.closed = true
 	peer := c.peer
+	timer := c.timer
+	pc := c.pc
 	c.mu.Unlock()
-	if c.timer != nil {
-		c.timer.Stop()
+	if timer != nil {
+		timer.Stop()
 	}
 	c.detach()
 	if peer != nil {
 		peer.shutdown(cause)
 		return
 	}
-	_ = c.pc.Close()
+	if pc != nil {
+		_ = pc.Close()
+	}
 }
 
 // Errors returned by Rebind.
@@ -515,7 +567,9 @@ func (s *Server) Rebind(oldID, newID string) error {
 func (s *Server) Remove(clientID string) {
 	s.mu.Lock()
 	c := s.conns[clientID]
+	reservedConn := s.reserved[clientID]
 	delete(s.conns, clientID)
+	delete(s.reserved, clientID)
 	delete(s.links, clientID)
 	delete(s.left, clientID)
 	if sess, ok := s.byClient[clientID]; ok {
@@ -535,6 +589,9 @@ func (s *Server) Remove(clientID string) {
 	if c != nil {
 		c.close(nil)
 	}
+	if reservedConn != nil && reservedConn != c {
+		reservedConn.close(nil)
+	}
 }
 
 // Close closes every connection and stops accepting offers.
@@ -543,8 +600,13 @@ func (s *Server) Close() error {
 	s.closed = true
 	conns := s.conns
 	s.conns = map[string]*serverConn{}
+	reserved := s.reserved
+	s.reserved = map[string]*serverConn{}
 	s.mu.Unlock()
 	for _, c := range conns {
+		c.close(nil)
+	}
+	for _, c := range reserved {
 		c.close(nil)
 	}
 	return nil

@@ -65,6 +65,7 @@ const FIXTURE_SOURCE = [
   "    [0.05,0.05,0.05, 0.05,0.05,0.05, 0.05,0.05,0.05]",
   "  ];",
   "  if (malformed) { targetPos.push([9,9,9, 9,9,9]); }",
+  "  if (opts.extra) { targetPos.push([9,9,9, 9,9,9, 0,0,0]); }",
   "  var targetNormal = [0,0,0.25, 0,0,0.25, 0,0,0.25];",
   "  var targetTangent = [0,1,0, 0,1,0, 0,1,0];",
   "  var floats = [];",
@@ -106,6 +107,7 @@ const FIXTURE_SOURCE = [
   "    var target = { POSITION: (malformed && t === 5) ? pushAccessor(targetPos[t], 'VEC3', 2) : pushAccessor(targetPos[t], 'VEC3', 3) };",
   "    if (withNormals && t === 0) { target.NORMAL = pushAccessor(targetNormal, 'VEC3', 3); }",
   "    if (malformed && withNormals && t === 5) { target.NORMAL = pushAccessor([0,0,1, 0,0,1], 'VEC3', 2); }",
+  "    if (opts.extra && withNormals && t === 5) { target.NORMAL = pushAccessor([0,0,1, 0,0,1, 0,0,0], 'VEC3', 3); }",
   "    if (withTangents && t === 0) { target.TANGENT = pushAccessor(targetTangent, 'VEC3', 3); }",
   "    targets.push(target);",
   "  }",
@@ -550,23 +552,23 @@ test("completed fade-out through the real mixer restores defaults, then replay r
   assert.equal(env.consoleLogs.error.length, 0);
 });
 
-test("malformed targets and >5 weights degrade safely", async () => {
+test("animated morph preflight rejects short targets and valid sixth weights still fold", async () => {
   const env = createContextWithFetch();
-  const { asset, fixture, api } = await parseMorphAsset(env.context, { malformed: true });
+  await assert.rejects(parseMorphAsset(env.context, { malformed: true }), /targets\[5\].POSITION invalid morph accessor/);
+  const { asset, fixture, api } = await parseMorphAsset(env.context, { extra: true });
   const weights = fixture.finalWeights;
-  assert.equal(weights.length, 8);
+  assert.equal(weights.length, 6);
   // Skinned entry: primitive-local streams, no node/model transform applied.
   const entry = makeEntry(asset.objects[0], null, true);
   api.applyMorphPose([entry], weightsMap(0, weights));
-  // Short POSITION target (count 2, weight 8) covers exactly corners 0-1;
-  // corner 2 stays pristine. Missing/null targets contribute nothing.
+  // The sixth target has zero delta at corner 2.
   assertTriangle(Array.from(entry.vertices.positions), [
     [72.1125, 72.1625, 72.0375],
     [73.1625, 72.1125, 72.0375],
     [0.0375, 1.0375, 0.2375],
-  ], "missing/short/null targets skip cleanly");
-  assertClose(Array.from(entry.vertices.normals.slice(0, 3)), [0, 0, 9.25], "short normal deltas apply only in-range corners");
-  assertClose(Array.from(entry.vertices.normals.slice(6, 9)), [0, 0, 1.25], "out-of-range corner untouched");
+  ], "sixth target contributes");
+  assertClose(Array.from(entry.vertices.normals.slice(0, 3)), [0, 0, 9.25], "sixth normal delta applies");
+  assertClose(Array.from(entry.vertices.normals.slice(6, 9)), [0, 0, 1.25], "zero delta leaves corner untouched");
   assertClose(Array.from(entry.vertices.tangents.slice(0, 4)), [1, 1, 0, 1], "tangent w preserved");
   assert.equal(env.consoleLogs.error.length, 0);
 });

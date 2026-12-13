@@ -459,7 +459,17 @@ test("the person figure's low tier and impostor match in area and colour at the 
   }
 });
 
-function crowdFrame({ crowd = "bowl", now = 0, sections = [], waves = [], replace = false, palettes = [] }) {
+type CrowdFrameSection = {
+  section: number; from: number; to: number; blendStart: number; blend: number;
+  excitementFrom: number; excitementTo: number; rate: number; epoch: number; jitter: number; flags: number;
+  excitementStart?: number; excitementRamp?: number;
+};
+type CrowdFrameWave = { start: number; origin: number; speed: number; width: number; laps: number };
+type CrowdFramePalette = { section: number; colors?: string[]; accents?: string[] };
+
+function crowdFrame({ crowd = "bowl", now = 0, sections = [], waves = [], replace = false, palettes = [] }: {
+  crowd?: string; now?: number; sections?: CrowdFrameSection[]; waves?: CrowdFrameWave[]; replace?: boolean; palettes?: CrowdFramePalette[];
+}) {
   const id = new TextEncoder().encode(crowd);
   const paletteBytes = palettes.reduce((n, p) => n + 2 + 2 + 3 * ((p.colors || []).length + (p.accents || []).length), 0);
   const size = 4 + 2 + id.length + 8 + 2 + sections.length * 42 + 2 + waves.length * 20 + 2 + paletteBytes;
@@ -813,4 +823,25 @@ test("wgpuCrowdEnsureBatchBuffers keeps state.params alive across initial alloc 
   while (pendingDone.length) pendingDone.shift()();
   await Promise.resolve();
   assert.equal(paramsBuf.destroyed, true, "stale eviction / dispose must destroy params buffer");
+});
+
+test("initializing one crowd keeps queued frames for another crowd, in either order", () => {
+  for (const order of [["crowd-a", "crowd-b"], ["crowd-b", "crowd-a"]] as const) {
+    const { c } = runtime();
+    const mount = { id: "multi-" + order.join("-"), getAttribute() { return null; } };
+    const base = bowl().ir;
+    const irs = {
+      "crowd-a": { ...base, id: "crowd-a" },
+      "crowd-b": { ...base, id: "crowd-b" },
+    };
+    assert.equal(c.sceneCrowdApply(mount, crowdFrame({ crowd: "crowd-a", now: 1, palettes: [{ section: 0, colors: ["#ff0000"] }] })), false);
+    assert.equal(c.sceneCrowdApply(mount, crowdFrame({ crowd: "crowd-b", now: 1, palettes: [{ section: 0, colors: ["#00ff00"] }] })), false);
+    const stores: Record<string, { sections: Float32Array; version: number }> = {};
+    for (const id of order) stores[id] = c.sceneCrowdStore(mount, irs[id]);
+    const shirt = (id: string) => Array.from(stores[id].sections.slice(12, 15)).map((v: number) => Math.round(v * 1000) / 1000);
+    assert.deepEqual(shirt("crowd-a"), [1, 0, 0], `A keeps its red palette (${order})`);
+    assert.deepEqual(shirt("crowd-b"), [0, 1, 0], `B keeps its green palette (${order})`);
+    assert.equal(stores["crowd-a"].version, 2, "A's queued frame applied exactly once");
+    assert.equal(stores["crowd-b"].version, 2, "B's queued frame applied exactly once");
+  }
 });

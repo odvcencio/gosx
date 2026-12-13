@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { createRequire } from "node:module";
+const { transpileRuntimeSource } = createRequire(import.meta.url)("./runtime-source.ts");
 
-const core = fs.readFileSync(new URL("./bootstrap-src/06-motion-core.ts", import.meta.url), "utf8");
-const svgSource = fs.readFileSync(new URL("../runtime/motion/easing.ts", import.meta.url), "utf8") + fs.readFileSync(new URL("../runtime/motion/svg.ts", import.meta.url), "utf8");
-const transport = fs.readFileSync(new URL("../runtime/motion/transport.ts", import.meta.url), "utf8");
+const core = transpileRuntimeSource("./bootstrap-src/06-motion-core.ts", fs.readFileSync(new URL("./bootstrap-src/06-motion-core.ts", import.meta.url), "utf8"));
+const svgSource = transpileRuntimeSource("../runtime/motion/easing.ts", fs.readFileSync(new URL("../runtime/motion/easing.ts", import.meta.url), "utf8")) + transpileRuntimeSource("../runtime/motion/svg.ts", fs.readFileSync(new URL("../runtime/motion/svg.ts", import.meta.url), "utf8"));
+const transport = transpileRuntimeSource("../runtime/motion/transport.ts", fs.readFileSync(new URL("../runtime/motion/transport.ts", import.meta.url), "utf8"));
 
 class Element {
   constructor(tag, attrs = {}, children = []) {

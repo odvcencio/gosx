@@ -112,6 +112,10 @@ func New(h *hub.Hub, s Simulation, opts Options) *Runner {
 	if rate <= 0 {
 		rate = 60
 	}
+	const maxTickRate = 1_000_000_000 // period of 1ns; above this the period truncates to zero
+	if rate > maxTickRate {
+		rate = maxTickRate
+	}
 	var recorder *replayRecorder
 	if !opts.DisableReplay {
 		recorder = newReplayRecorder()
@@ -204,6 +208,13 @@ func (r *Runner) RestoreSnapshot(frame uint64, snapshot []byte) error {
 	r.frame.Store(frame)
 	if r.recorder != nil {
 		r.recorder.begin(frame, snapshot)
+	}
+	if r.snapshots != nil {
+		// Snapshots from the abandoned timeline must not survive a restore.
+		r.snapshots.clear()
+		if frame%r.snapEvery == 0 {
+			r.snapshots.Push(frame, snapshot)
+		}
 	}
 	return nil
 }

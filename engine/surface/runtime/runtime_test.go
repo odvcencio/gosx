@@ -10,6 +10,7 @@ package runtime
 import (
 	"bufio"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -156,4 +157,25 @@ func parseBootstrapJSKinds(path string) (map[string]int, error) {
 		out[name] = n
 	}
 	return out, nil
+}
+
+// TestBootstrapSurfaceBehavior drives bootstrap.ts in Node against a
+// fake DOM: missing-canvas fallback painting without a runtime load,
+// UTF-8 props, stable high-DPI sizing, single mount under overlapping
+// discovery, and disposal when an ancestor is removed.
+func TestBootstrapSurfaceBehavior(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node unavailable")
+	}
+	pkgDir := thisPackageDir(t)
+	src, err := os.ReadFile(filepath.Join(pkgDir, "bootstrap.ts"))
+	if err != nil {
+		t.Fatalf("read bootstrap.ts: %v", err)
+	}
+	cmd := exec.Command(node, filepath.Join(pkgDir, "testdata", "bootstrap.cts"))
+	cmd.Stdin = strings.NewReader(string(src))
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("bootstrap behavior: %v\n%s", err, output)
+	}
 }

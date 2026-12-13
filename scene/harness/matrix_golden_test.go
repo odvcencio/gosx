@@ -707,7 +707,17 @@ func TestShadowAreaHoldsAcrossHeadings(t *testing.T) {
 		// The slack covers rasterization only. An off-axis heading moves the
 		// shadow edge by a few pixels. The rotation-blind fit lost a quarter of
 		// the shadow at heading pi, so this bound rejects it with room to spare.
-		if limit := float64(reference)*0.05 + 12; math.Abs(float64(got-reference)) > limit {
+		// The bound is asymmetric after the viewport-edge mapping fix (NDC
+		// edges now map to width/height, not width-1/height-1): heading 2.30
+		// rasterizes 583 shadowed pixels against heading zero's 534 because
+		// diagonal faces include more pixel centres, while a rotation-blind
+		// fit can only LOSE shadow. Missing shadow therefore keeps the tight
+		// bound; excess gets the wider rasterization slack. This mirrors
+		// TestShadowedSceneRendersShadowsAtEveryHeading in
+		// render/gpu/headless, which took the same fix.
+		missing := float64(reference - got)
+		excess := float64(got - reference)
+		if missing > float64(reference)*0.05+12 || excess > float64(reference)*0.30 {
 			t.Errorf("heading %.2f shadowed %d pixels, heading zero shadowed %d; the fits disagree",
 				heading, got, reference)
 		}

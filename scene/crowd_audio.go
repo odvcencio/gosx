@@ -1,6 +1,7 @@
 package scene
 
 import (
+	"math"
 	"sort"
 
 	"m31labs.dev/gosx/det"
@@ -100,6 +101,9 @@ func crowdJoinShare(e float64) float64 {
 // (CrowdActionInfo.Beat >= 0) produce beats; free-running sections are a
 // texture of sound, not beats.
 func (d *CrowdDirector) Beats(from, to float64) []CrowdBeat {
+	if math.IsNaN(from) || math.IsInf(from, 0) || math.IsNaN(to) || math.IsInf(to, 0) {
+		return nil
+	}
 	total := 0
 	for _, l := range d.layout {
 		total += l.Count
@@ -111,9 +115,15 @@ func (d *CrowdDirector) Beats(from, to float64) []CrowdBeat {
 			continue
 		}
 		period := info.Cycle / s.rate
+		if math.IsNaN(period) || math.IsInf(period, 0) || period <= 0 || math.IsNaN(s.epoch) || math.IsInf(s.epoch, 0) || math.IsNaN(s.blendStart) || math.IsInf(s.blendStart, 0) {
+			continue
+		}
 		start := det.Max(from, s.blendStart)
 		k := det.Ceil((start-s.epoch)/period - info.Beat)
 		for ; ; k++ {
+			if k+1 <= k {
+				break
+			}
 			at := s.epoch + crowdMul(k+info.Beat, period)
 			if at >= to {
 				break

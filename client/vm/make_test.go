@@ -128,3 +128,29 @@ func TestEvalOpMakeMapIsFreshAllocation(t *testing.T) {
 		t.Errorf("each OpMake(map) eval must allocate a fresh Fields map; got aliased storage")
 	}
 }
+
+// TestMakeSliceAllocationLimitBoundary pins the allocation budget: a
+// request at the limit succeeds, one element over returns an empty slice
+// with a diagnostic instead of attempting the huge allocation.
+func TestMakeSliceAllocationLimitBoundary(t *testing.T) {
+	old := makeSliceElementLimit
+	makeSliceElementLimit = 3
+	defer func() { makeSliceElementLimit = old }()
+
+	mk := func(n string) *VM {
+		prog := &program.Program{Exprs: []program.Expr{
+			{Op: program.OpLitInt, Value: n, Type: program.TypeInt},
+			{Op: program.OpMake, Value: "slice", Operands: []program.ExprID{0}},
+		}}
+		return NewVM(prog, nil)
+	}
+	if got := mk("3").Eval(1); len(got.List()) != 3 {
+		t.Fatalf("make at limit: len = %d, want 3", len(got.List()))
+	}
+	vm := mk("4")
+	got := vm.Eval(1)
+	if len(got.List()) != 0 {
+		t.Fatalf("make over limit: len = %d, want 0 (no allocation)", len(got.List()))
+	}
+	requireDiag(t, vm, "invalid_make")
+}

@@ -42,7 +42,11 @@ func (f *Flow) Admit(l *Layout, portal, from, to, n int, now float64) (start, ar
 		f.FreeAt[portal] = start + busy
 		return start, start + busy + trip, true
 	}
-	cars := (n + int(p.Capacity) - 1) / int(det.Max(p.Capacity, 1))
+	capacity := int(p.Capacity)
+	if capacity < 1 {
+		return 0, 0, false
+	}
+	cars := 1 + (n-1)/capacity
 	last := start + float64(float64(cars-1)*float64(2*trip))
 	f.FreeAt[portal] = last + float64(2*trip)
 	return start, last + trip, true

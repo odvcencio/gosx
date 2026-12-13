@@ -240,3 +240,58 @@ func hasGreenDominantPixel(img *image.RGBA) bool {
 	}
 	return false
 }
+
+func TestAssetRootsRejectOutsideTextures(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "public")
+	outsideDir := filepath.Join(base, "secret")
+	outsidePath := filepath.Join(outsideDir, "skin.png")
+	insidePath := filepath.Join(root, "textures", "skin.png")
+	writeTexture(t, insidePath, color.RGBA{R: 20, G: 220, B: 90, A: 255})
+	writeTexture(t, outsidePath, color.RGBA{R: 230, G: 20, B: 20, A: 255})
+	// A symlink inside the root pointing at the outside image.
+	linkPath := filepath.Join(root, "textures", "linked.png")
+	if err := os.Symlink(outsidePath, linkPath); err != nil {
+		t.Fatal(err)
+	}
+
+	options := preview.Options{Width: 96, Height: 64, Background: "#000000",
+		AssetRoots: []string{root}, Camera: cameraAt(0, 0, 6), DisableShadows: true, DisablePostFX: true}
+
+	renderWithTexture := func(texture string) *preview.Result {
+		t.Helper()
+		sceneJSON := strings.Replace(texturedScene, "/textures/skin.png", texture, 1)
+		result, err := preview.RenderJSON([]byte(sceneJSON), options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+
+	// Inside the root: renders green and is not reported unresolved.
+	inside := renderWithTexture("/textures/skin.png")
+	if len(diagnosticsByCode(inside, "scene.preview.unresolved_texture")) != 0 {
+		t.Fatalf("inside texture reported unresolved: %+v", inside.Bundle.Diagnostics)
+	}
+	if !hasGreenDominantPixel(inside.Image) {
+		t.Fatal("inside texture did not reach the pixels")
+	}
+
+	// Absolute, file-URL, relative-escape, and symlink references to the
+	// outside image must never render its red pixels.
+	outsideRefs := []string{
+		outsidePath,
+		"file://" + outsidePath,
+		"../secret/skin.png",
+		"/textures/linked.png",
+	}
+	for _, ref := range outsideRefs {
+		result := renderWithTexture(ref)
+		if len(result.Bundle.Materials) == 0 || !strings.HasPrefix(result.Bundle.Materials[0].Texture, "gosx-html://") {
+			t.Fatalf("outside texture %q was passed through as %q, want a rejected placeholder source", ref, result.Bundle.Materials[0].Texture)
+		}
+		if len(diagnosticsByCode(result, "scene.preview.unresolved_texture")) != 1 {
+			t.Fatalf("outside texture %q must be reported unresolved: %+v", ref, result.Bundle.Diagnostics)
+		}
+	}
+}

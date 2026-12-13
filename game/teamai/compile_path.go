@@ -81,6 +81,9 @@ func compilePath(is *issues, path string, ps *PathSpec, b *Book, marks *markTabl
 		return p
 	}
 	labels := func(name string) int {
+		if name == "" {
+			return -1 // an omitted goto never matches an unlabeled segment
+		}
 		for i := range ps.Segments {
 			if ps.Segments[i].Label == name {
 				return i

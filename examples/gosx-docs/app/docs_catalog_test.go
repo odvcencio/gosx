@@ -128,6 +128,70 @@ func TestSearchDocsCatalogRanksAndRequiresEveryTerm(t *testing.T) {
 	}
 }
 
+func TestSearchDocsCatalogExactRouteSourceAndQualifiedIdentifiers(t *testing.T) {
+	for _, query := range []string{"/docs/scene3d-performance", "/docs/scene3d-performance/", "examples/gosx-docs/app/docs/scene3d-performance/page.gsx"} {
+		results := SearchDocsCatalog(query)
+		if len(results) == 0 || results[0].Entry.Href != "/docs/scene3d-performance" {
+			t.Fatalf("exact search %q top = %#v", query, results)
+		}
+	}
+	for _, query := range []string{"scene.DiffScene", "DiffOptions.PatchTransforms", "patch-transforms"} {
+		found := false
+		for _, result := range SearchDocsCatalog(query) {
+			if result.Entry.Href == "/docs/scene3d-performance" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("qualified search %q did not find scene3d-performance", query)
+		}
+	}
+	if got := SearchDocsCatalog("scene.DiffSceneUnrelatedThing"); len(got) != 0 {
+		t.Fatalf("unrelated qualified search = %#v", got)
+	}
+	if got := SearchDocsCatalog("page.gsx"); len(got) == 0 {
+		t.Fatal("filename search page.gsx returned no results")
+	}
+}
+
+func TestSearchDocsCatalogResultIsolation(t *testing.T) {
+	results := SearchDocsCatalog("strict typed props")
+	if len(results) == 0 {
+		t.Fatal("no results")
+	}
+	results[0].Entry.Title = "mutated"
+	if len(results[0].Entry.Keywords) > 0 {
+		results[0].Entry.Keywords[0] = "mutated"
+	}
+	again := SearchDocsCatalog("strict typed props")
+	if len(again) == 0 || again[0].Entry.Title == "mutated" || (len(again[0].Entry.Keywords) > 0 && again[0].Entry.Keywords[0] == "mutated") || again[0].Entry.Href != "/docs/typed-live" {
+		t.Fatalf("search after mutating a result = %#v", again)
+	}
+}
+
+func BenchmarkSearchDocsCatalog(b *testing.B) {
+	queries := []string{"strict typed props", "webgpu fallback", "/docs/scene3d-performance", "scene.DiffScene", "DiffOptions.PatchTransforms", "patch transforms", "definitely-not-a-guide"}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_ = SearchDocsCatalog(queries[i%len(queries)])
+	}
+}
+
+func TestSearchDocsCatalogFindsScene3DPerformanceGuide(t *testing.T) {
+	for _, query := range []string{"webgpu cpu", "frame time", "blackglass", "material updates", "patch transforms", "/demos/beacon/"} {
+		results := SearchDocsCatalog(query)
+		found := false
+		for _, result := range results {
+			if result.Entry.Href == "/docs/scene3d-performance" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("search %q did not find the Scene3D performance guide in %#v", query, results)
+		}
+	}
+}
+
 func TestDocsNavigationMarksOnlyCurrentRoute(t *testing.T) {
 	navigation := DocsNavigation("/docs/forms")
 	current := 0

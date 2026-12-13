@@ -16,11 +16,7 @@ func Page() Node {
 		<div class="page-topper">
 			<span class="eyebrow">Authoring model</span>
 			<p class="lede">
-				GoSX teaches one component spelling: a strict, typed form. Declare a
-				<span class="inline-code">.gsx</span>
-				component with
-				<span class="inline-code">component Name(props: Type)</span>
-				, and the project-aware CLI checks its props as Go types.
+				GoSX teaches one component spelling. Declare a strict <span class="inline-code">.gsx</span> component with <span class="inline-code">component Name(props: Type)</span> and project-aware CLI commands check the props as Go types. You can try that spelling in the <a href="/demos/playground" data-gosx-native="true">live compiler playground</a> before you install anything.
 			</p>
 		</div>
 		<h2 id="two-styles">One authoring style</h2>

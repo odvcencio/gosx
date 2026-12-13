@@ -291,3 +291,20 @@ func TestParticleRenderOverrideSkipsSelenaBackend(t *testing.T) {
 		t.Error("ensureParticleRenderOverride: want nil for selena backend, got a pipeline")
 	}
 }
+
+func TestParticleRenderOverrideKeyUsesFullSource(t *testing.T) {
+	prefix := ""
+	for len(prefix) < 200 {
+		prefix += "// padding padding padding\n"
+	}
+	a := engine.RenderComputeParticles{RenderVertexWGSL: prefix + "red", RenderFragmentWGSL: "frag"}
+	b := engine.RenderComputeParticles{RenderVertexWGSL: prefix + "blue", RenderFragmentWGSL: "frag"}
+	ka := particleRenderOverrideKey(a)
+	kb := particleRenderOverrideKey(b)
+	if ka == "" || kb == "" {
+		t.Fatal("override keys must be non-empty for complete sources")
+	}
+	if ka == kb {
+		t.Fatal("override shaders sharing a 128-byte prefix aliased to one key")
+	}
+}

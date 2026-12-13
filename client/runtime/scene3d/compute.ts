@@ -147,12 +147,10 @@
     "}",
     "",
     "fn emitParticle(index: u32, p: SimParams) -> Particle {",
-    "    switch (p.emitterKind) {",
-    "        case 1u: { return emitSphere(index, p); }",
-    "        case 2u: { return emitDisc(index, p); }",
-    "        case 3u: { return emitSpiral(index, p); }",
-    "        default: { return emitPoint(index, p); }",
-    "    }",
+    "    if (p.emitterKind == 1u) { return emitSphere(index, p); }",
+    "    else if (p.emitterKind == 2u) { return emitDisc(index, p); }",
+    "    else if (p.emitterKind == 3u) { return emitSpiral(index, p); }",
+    "    return emitPoint(index, p);",
     "}",
     "",
     "fn particleLifetime(index: u32, p: SimParams) -> f32 {",
@@ -288,15 +286,12 @@
     "",
     "    for (var fi = 0u; fi < params.forceCount; fi++) {",
     "        let f = forces[fi];",
-    "        switch (f.kind) {",
-    "            case 0u: { let dv = applyGravity(p, f, params.deltaTime); p.velX += dv.x; p.velY += dv.y; p.velZ += dv.z; }",
-    "            case 1u: { let dv = applyWind(p, f, params.deltaTime); p.velX += dv.x; p.velY += dv.y; p.velZ += dv.z; }",
-    "            case 2u: { let dv = applyTurbulence(p, f, params.deltaTime, params.totalTime); p.velX += dv.x; p.velY += dv.y; p.velZ += dv.z; }",
-    "            case 3u: { let dv = applyOrbit(p, f, params.deltaTime); p.velX += dv.x; p.velY += dv.y; p.velZ += dv.z; }",
-    "            case 4u: { let dv = applyDrag(p, f, params.deltaTime); p.velX += dv.x; p.velY += dv.y; p.velZ += dv.z; }",
-    "            case 5u: { let dv = applyRadial(p, f, params.deltaTime); p.velX += dv.x; p.velY += dv.y; p.velZ += dv.z; }",
-    "            default: {}",
-    "        }",
+    "        if (f.kind == 0u) { let dv = applyGravity(p, f, params.deltaTime); p.velX += dv.x; p.velY += dv.y; p.velZ += dv.z; }",
+    "        else if (f.kind == 1u) { let dv = applyWind(p, f, params.deltaTime); p.velX += dv.x; p.velY += dv.y; p.velZ += dv.z; }",
+    "        else if (f.kind == 2u) { let dv = applyTurbulence(p, f, params.deltaTime, params.totalTime); p.velX += dv.x; p.velY += dv.y; p.velZ += dv.z; }",
+    "        else if (f.kind == 3u) { let dv = applyOrbit(p, f, params.deltaTime); p.velX += dv.x; p.velY += dv.y; p.velZ += dv.z; }",
+    "        else if (f.kind == 4u) { let dv = applyDrag(p, f, params.deltaTime); p.velX += dv.x; p.velY += dv.y; p.velZ += dv.z; }",
+    "        else if (f.kind == 5u) { let dv = applyRadial(p, f, params.deltaTime); p.velX += dv.x; p.velY += dv.y; p.velZ += dv.z; }",
     "    }",
     "",
     "    p.posX += p.velX * params.deltaTime;",
@@ -515,7 +510,7 @@
     device.queue.writeBuffer(buffer, 0, buf, 0, 256);
   }
 
-  function sceneComputeUploadForces(device, buffer, forces) {
+  function sceneComputeUploadForces(device: any, buffer: any, forces: any) {
     var byteLen = Math.max(32, forces.length * 32);
     var buf = new ArrayBuffer(byteLen);
     var view = new DataView(buf);
@@ -588,7 +583,7 @@
   // reported by any of the given shader modules, or null. Never rejects and
   // never reports an error it cannot attribute: a module that does not
   // implement getCompilationInfo simply contributes nothing.
-  function sceneShaderModuleError(modules) {
+  function sceneShaderModuleError(modules: any) {
     var pending = [];
     for (var i = 0; i < modules.length; i++) {
       var mod = modules[i];
@@ -611,7 +606,7 @@
         }
       }
       return null;
-    }).catch(function() { return null; });
+    }).catch(function(): any { return null; });
   }
 
   // sceneComputeTruth reaches the render-truth publisher (15a) across chunk
@@ -626,7 +621,7 @@
   // sceneReportPipelineFailure publishes a rejected pipeline to render
   // truth so an authored kernel the driver refused is a counter read rather
   // than a console.warn nobody was watching.
-  function sceneReportPipelineFailure(stage, id, reason) {
+  function sceneReportPipelineFailure(stage: any, id: any, reason: any) {
     var truth = sceneComputeTruth();
     if (truth && typeof truth.pipelineFailure === "function") {
       truth.pipelineFailure(stage, id, reason);
@@ -693,7 +688,7 @@
     return cached.promise;
   }
 
-  function createSceneComputeParticleSystem(device, entry) {
+  function createSceneComputeParticleSystem(device: any, entry: any) {
     var count = entry.count || 0;
     if (count <= 0) return null;
 
@@ -733,8 +728,8 @@
     sceneComputeUploadForces(device, forceBuffer, entry.forces || []);
 
     // Compile compute pipeline (async, sharing invariant builtin per device).
-    var computePipeline = null;
-    var bindGroup = null;
+    var computePipeline: any = null;
+    var bindGroup: any = null;
     var ready = false;
     var disposed = false;
     var payloadKernelFailed = false;
@@ -743,7 +738,7 @@
     var bindGroupLayout = builtinShared.bindGroupLayout;
     var pipelineLayout = builtinShared.pipelineLayout;
 
-    function markComputePipelineReady(pipeline) {
+    function markComputePipelineReady(pipeline: any) {
       if (disposed) return;
       computePipeline = pipeline;
       bindGroup = device.createBindGroup({
@@ -758,7 +753,7 @@
       ready = true;
     }
 
-    function buildPipelineFromSource(wgslSource, entryPoint, label) {
+    function buildPipelineFromSource(wgslSource: any, entryPoint: any, label: any) {
       var mod = device.createShaderModule({ label: label, code: wgslSource });
       return {
         module: mod,
@@ -788,7 +783,7 @@
         return;
       }
       var built = buildPipelineFromSource(SCENE_COMPUTE_PARTICLE_SOURCE, "simulate", "compute-particle-builtin");
-      builtinShared.promise = device.createComputePipelineAsync(built.descriptor).then(function(pipeline) {
+      builtinShared.promise = device.createComputePipelineAsync(built.descriptor).then(function(pipeline: any) {
         return sceneShaderModuleError([built.module]).then(function(compileErr) {
           if (compileErr) {
             builtinShared.error = compileErr;
@@ -802,7 +797,7 @@
           markComputePipelineReady(pipeline);
           return builtinShared;
         });
-      }).catch(function(err) {
+      }).catch(function(err: any) {
         return sceneShaderModuleError([built.module]).then(function(compileErr) {
           var reason = compileErr || err;
           builtinShared.error = reason;
@@ -815,7 +810,7 @@
       });
     }
 
-    function failPayloadKernel(reason) {
+    function failPayloadKernel(reason: any) {
       // Published, not just logged. An authored kernel the driver refuses used
       // to leave nothing behind but this console.warn while the scene ran on
       // the builtin fallback and every counter read healthy.
@@ -830,7 +825,7 @@
     function tryBuildPayloadPipelineAsync() {
       if (disposed) return;
       var built = buildPipelineFromSource(payloadWGSL, payloadEntry, "compute-particle-payload");
-      device.createComputePipelineAsync(built.descriptor).then(function(pipeline) {
+      device.createComputePipelineAsync(built.descriptor).then(function(pipeline: any) {
         return sceneShaderModuleError([built.module]).then(function(compileErr) {
           if (disposed) return;
           if (compileErr) {
@@ -839,7 +834,7 @@
           }
           markComputePipelineReady(pipeline);
         });
-      }).catch(function(err) {
+      }).catch(function(err: any) {
         return sceneShaderModuleError([built.module]).then(function(compileErr) {
           if (disposed) return;
           failPayloadKernel(compileErr || err);
@@ -861,7 +856,7 @@
         return ready;
       },
 
-      update: function(device, encoder, deltaTime, totalTime) {
+      update: function(device: any, encoder: any, deltaTime: any, totalTime: any) {
         if (!ready) return;
 
         sceneComputeUploadSimParams(device, paramsBuffer, entry, deltaTime, totalTime);
@@ -890,7 +885,7 @@
   // Mirrors the WGSL compute shader logic in plain JS for WebGL2 environments.
   // Produces positions/sizes/colors arrays compatible with drawPointsEntries.
 
-  function createSceneCPUParticleSystem(entry) {
+  function createSceneCPUParticleSystem(entry: any) {
     var count = Math.min(entry.count || 0, 10000);
     if (count <= 0) return null;
 
@@ -909,7 +904,7 @@
     }
 
     // Deterministic hash RNG (same as WGSL).
-    function hash(seed) {
+    function hash(seed: any) {
       var s = seed >>> 0;
       s = s ^ (s >>> 16);
       s = Math.imul(s, 0x45d9f3b) >>> 0;
@@ -919,12 +914,12 @@
       return (s >>> 0) / 0xffffffff;
     }
 
-    function hash2(a, b) {
+    function hash2(a: any, b: any) {
       return hash(Math.imul(a >>> 0, 1597334677) + Math.imul(b >>> 0, 3812015801));
     }
 
     // Emitter kind map.
-    var kindMap = { point: 0, sphere: 1, disc: 2, spiral: 3 };
+    var kindMap: Record<string, any> = { point: 0, sphere: 1, disc: 2, spiral: 3 };
 
     function currentEmitterConfig() {
       var emitter = entry && entry.emitter && typeof entry.emitter === "object" ? entry.emitter : {};
@@ -963,12 +958,12 @@
       return Array.isArray(entry && entry.forces) ? entry.forces : [];
     }
 
-    function particleLifetime(index, emitterConfig) {
+    function particleLifetime(index: any, emitterConfig: any) {
       var base = Math.max(sceneNumber(emitterConfig.lifetime, 0), 0.001);
       return base * (0.64 + hash2(index, 44) * 0.92);
     }
 
-    function particleDelay(index, emitterConfig) {
+    function particleDelay(index: any, emitterConfig: any) {
       var base = Math.max(sceneNumber(emitterConfig.lifetime, 0), 0.001);
       if (emitterConfig.once) {
         return Math.pow(hash2(index, 47), 1.8) * Math.max(0.08, base * 0.12);
@@ -983,30 +978,30 @@
       return Math.min(windowSeconds, (wave + jitter) * windowSeconds);
     }
 
-    function smoothstep(edge0, edge1, x) {
+    function smoothstep(edge0: any, edge1: any, x: any) {
       var t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
       return t * t * (3 - 2 * t);
     }
 
-    function particleEnvelope(t) {
+    function particleEnvelope(t: any) {
       return smoothstep(0, 0.11, t) * (1 - smoothstep(0.66, 1, t));
     }
 
-    function makeDormant(index, base, emitterConfig) {
+    function makeDormant(index: any, base: any, emitterConfig: any) {
       base[0] = 0; base[1] = 0; base[2] = 0;
       base[3] = 0; base[4] = 0; base[5] = 0;
       base[6] = -particleDelay(index, emitterConfig);
       base[7] = particleLifetime(index, emitterConfig);
     }
 
-    function makeFinished(base) {
+    function makeFinished(base: any) {
       base[0] = 0; base[1] = 0; base[2] = 0;
       base[3] = 0; base[4] = 0; base[5] = 0;
       base[6] = -1;
       base[7] = -1;
     }
 
-    function writeDormantOutput(index) {
+    function writeDormantOutput(index: any) {
       var pbase = index * 3;
       positions[pbase] = 0;
       positions[pbase + 1] = 0;
@@ -1018,7 +1013,7 @@
       opacities[index] = 0;
     }
 
-    function emitParticle(index, base, emitterConfig) {
+    function emitParticle(index: any, base: any, emitterConfig: any) {
       // All emitters produce LOCAL coordinates (origin-centered). The render
       // pipeline applies the emitter's world position, rotation, and spin via
       // the model matrix on the Points entry.
@@ -1076,7 +1071,7 @@
       opacities: opacities,
       entry: entry,
 
-      update: function(deltaTime, totalTime) {
+      update: function(deltaTime: any, totalTime: any) {
         var emitterConfig = currentEmitterConfig();
         var materialConfig = currentMaterialConfig();
         var forces = currentForces();
@@ -1295,14 +1290,14 @@
   // Creates either a GPU compute system (when WebGPU device is available) or
   // a CPU fallback that feeds into the existing Points/WebGL2 renderer.
 
-  function createSceneParticleSystem(device, entry) {
+  function createSceneParticleSystem(device: any, entry: any) {
     if (device) {
       return createSceneComputeParticleSystem(device, entry);
     }
     return createSceneCPUParticleSystem(entry);
   }
 
-  function sceneComputeSystemSignature(entry) {
+  function sceneComputeSystemSignature(entry: any) {
     var emitter = entry && entry.emitter && typeof entry.emitter === "object" ? entry.emitter : {};
     return JSON.stringify({
       count: Math.max(0, Math.floor(sceneNumber(entry && entry.count, 0))),
@@ -1359,7 +1354,7 @@
 
   // Kept under its public name for compatibility; now returns the Frobenius
   // bound required for non-orthogonal (sheared) columns.
-  function sceneInstanceColumnScale(transforms, base) {
+  function sceneInstanceColumnScale(transforms: any, base: any) {
     if (!transforms || base < 0 || base + 11 >= transforms.length) return 0;
     var x0 = transforms[base + 0], y0 = transforms[base + 1], z0 = transforms[base + 2];
     var x1 = transforms[base + 4], y1 = transforms[base + 5], z1 = transforms[base + 6];
@@ -1370,7 +1365,7 @@
   // sceneInstanceCullRadius scales one base radius by one instance transform.
   // A scale of zero or less keeps the base radius, so a degenerate transform
   // never collapses the sphere to nothing.
-  function sceneInstanceCullRadius(baseRadius, transforms, base) {
+  function sceneInstanceCullRadius(baseRadius: any, transforms: any, base: any) {
     var scale = sceneInstanceColumnScale(transforms, base);
     if (!(scale > 0)) return baseRadius;
     return baseRadius * scale;
@@ -1381,7 +1376,7 @@
   // entirely, so the JS side inflates the uniform radius by this bound. The
   // result over-includes instances, which keeps the image right; it never
   // drops one.
-  function sceneInstancedMaxTransformScale(transforms, count) {
+  function sceneInstancedMaxTransformScale(transforms: any, count: any) {
     if (!transforms || !(count > 0)) return 1;
     var limit = Math.min(count, Math.floor(transforms.length / 16));
     var max = 0;
@@ -1401,7 +1396,7 @@
   // Four lanes instead of one: a single 32-bit lane collides often on float
   // data that differs in one component. Four lanes over interleaved strides
   // make an undetected change far less likely, and they cost the same pass.
-  function sceneInstanceTransformFingerprint(transforms, count) {
+  function sceneInstanceTransformFingerprint(transforms: any, count: any) {
     if (!transforms || !(count > 0)) return "0:0:0:0:0";
     var limit = Math.min(count * 16, transforms.length);
     var view = _sceneFingerprintView(transforms, limit);
@@ -1417,7 +1412,7 @@
     return limit + ":" + h0 + ":" + h1 + ":" + h2 + ":" + h3;
   }
 
-  var _sceneFingerprintScratch = null;
+  var _sceneFingerprintScratch: any = null;
 
   // _sceneFingerprintView exposes the raw bits of the float data as u32 without
   // copying when the source is a Float32Array. A plain Array falls back to a
@@ -1748,7 +1743,7 @@
 
   // cullSystemSignature returns a string key for the cull system. The system
   // is recreated when the kernel WGSL, entry point, radius, or capacity changes.
-  function cullSystemSignature(mesh) {
+  function cullSystemSignature(mesh: any) {
     return JSON.stringify({
       cullKernelWGSL:  (typeof mesh.cullKernelWGSL  === "string") ? mesh.cullKernelWGSL  : "",
       cullKernelEntry: (typeof mesh.cullKernelEntry  === "string") ? mesh.cullKernelEntry  : "",

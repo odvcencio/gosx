@@ -255,7 +255,13 @@ func mipStreamVariantCapabilities(codec string, supercompress bool) []string {
 // The function writes nothing. Execute writes the bytes; a CLI that needs
 // non-default settings writes them itself.
 func BuildTexture(relPath string, data []byte, opts TextureOptions) (texture.BuildResult, []Variant, error) {
+	// A known role decides the transfer function: a normal map's pixels are
+	// data, never sRGB, whatever its generated file name happens to say.
+	// The explicit ColorSpace option below still wins.
 	space := texture.ColorSpaceForName(relPath)
+	if roleSpace, ok := texture.ColorSpaceForRole(texture.Role(strings.ToLower(strings.TrimSpace(opts.Role)))); ok {
+		space = roleSpace
+	}
 	switch strings.ToLower(strings.TrimSpace(opts.ColorSpace)) {
 	case "srgb":
 		space = texture.SRGB

@@ -59,11 +59,13 @@ type HLODBuildOptions struct {
 // clustering is enabled.
 const HLODManifestFileName = "hlod.manifest.json"
 
-// CompressGLB compresses glb according to opts. When opts.Mode is CompressDraco
-// or CompressAuto, it checks for an external GLB transcoder (`draco_transcoder`
-// for Draco, or `gltfpack` for meshopt when allowed) and runs it when present;
-// if unavailable, it falls back gracefully to pure-Go EXT_meshopt_compression
-// without failing.
+// CompressGLB compresses glb according to opts. An explicit EncoderBin is
+// honoured for any mode and explicit CompressDraco looks for
+// `draco_transcoder` on PATH. CompressAuto without an explicit EncoderBin
+// deterministically uses the built-in pure-Go EXT_meshopt_compression
+// encoder regardless of PATH (browser loaders reject Draco): it never
+// probes for draco_transcoder/gltfpack. Unavailable external tools fall
+// back gracefully to pure-Go EXT_meshopt_compression without failing.
 func CompressGLB(glb []byte, opts CompressOptions) (CompressResult, error) {
 	mode := opts.Mode
 	if mode == CompressNone {
@@ -137,16 +139,18 @@ func resolveExternalEncoder(mode CompressMode, explicit string) (string, string)
 		}
 		return "", ""
 	}
+	if mode == CompressAuto {
+		// Deterministic built-in meshopt: ignore PATH entirely so a stray
+		// draco_transcoder/gltfpack cannot make output non-reproducible or
+		// Draco-encoded (rejected by browser loaders). An explicit
+		// EncoderBin was already handled above and is preserved.
+		return "", "meshopt-builtin"
+	}
 	if mode == CompressMeshopt {
 		return "", ""
 	}
 	if p, err := exec.LookPath("draco_transcoder"); err == nil {
 		return p, "draco"
-	}
-	if mode == CompressAuto {
-		if p, err := exec.LookPath("gltfpack"); err == nil {
-			return p, "meshopt"
-		}
 	}
 	return "", ""
 }
@@ -157,7 +161,11 @@ func compressionCacheIdentity(opts CompressOptions) string {
 	}
 	bin, kind := resolveExternalEncoder(opts.Mode, opts.EncoderBin)
 	if bin == "" {
-		return fmt.Sprintf("mode=%s|tool=none|fallback=meshopt-go", opts.Mode)
+		tool := "meshopt-go"
+		if kind != "" {
+			tool = kind
+		}
+		return fmt.Sprintf("mode=%s|tool=%s|fallback=meshopt-go", opts.Mode, tool)
 	}
 	data, err := os.ReadFile(bin)
 	if err != nil {
@@ -285,16 +293,23 @@ func extractAllTriangleMeshes(doc *gltfedit.Document, modelName string) []hlod.S
 	var out []hlod.SourceMesh
 	visitedMeshes := map[int]bool{}
 
-	appendMeshPrims := func(nodePrefix string, meshIdx int, worldMat mat4) {
+	appendMeshPrims := func(nodePrefix string, meshIdx int, worldMat mat4, node *gltfedit.Node) {
 		if meshIdx < 0 || meshIdx >= len(doc.Meshes) {
 			return
 		}
 		visitedMeshes[meshIdx] = true
 		mesh := doc.Meshes[meshIdx]
+		worlds := instanceWorldMatrices(doc, node, worldMat)
 		for primIdx, prim := range mesh.Primitives {
-			src, ok := extractPrimitiveSource(doc, prim, worldMat, fmt.Sprintf("%s#%sm%d.p%d", modelName, nodePrefix, meshIdx, primIdx))
-			if ok {
-				out = append(out, src)
+			for instIdx, world := range worlds {
+				id := fmt.Sprintf("%s#%sm%d.p%d", modelName, nodePrefix, meshIdx, primIdx)
+				if len(worlds) > 1 {
+					id += fmt.Sprintf(".i%d", instIdx)
+				}
+				src, ok := extractPrimitiveSource(doc, prim, world, id)
+				if ok {
+					out = append(out, src)
+				}
 			}
 		}
 	}
@@ -329,7 +344,7 @@ func extractAllTriangleMeshes(doc *gltfedit.Document, modelName string) []hlod.S
 			node := doc.Nodes[nodeIdx]
 			worldMat := parentMat.mul(localNodeMat4(node.Matrix, node.Translation, node.Rotation, node.Scale))
 			if node.Mesh != nil {
-				appendMeshPrims(fmt.Sprintf("n%d.", nodeIdx), *node.Mesh, worldMat)
+				appendMeshPrims(fmt.Sprintf("n%d.", nodeIdx), *node.Mesh, worldMat, &node)
 			}
 			for _, child := range node.Children {
 				walk(child, worldMat)
@@ -342,10 +357,68 @@ func extractAllTriangleMeshes(doc *gltfedit.Document, modelName string) []hlod.S
 
 	for meshIdx := range doc.Meshes {
 		if !visitedMeshes[meshIdx] {
-			appendMeshPrims("", meshIdx, identityMat4())
+			appendMeshPrims("", meshIdx, identityMat4(), nil)
 		}
 	}
 	return out
+}
+
+// instanceWorldMatrices expands EXT_mesh_gpu_instancing transforms composed
+// with the holder node's world transform, one matrix per instance.
+func instanceWorldMatrices(doc *gltfedit.Document, node *gltfedit.Node, world mat4) []mat4 {
+	if doc == nil || node == nil {
+		return []mat4{world}
+	}
+	attrs := gltfedit.InstanceAttributes(*node)
+	if len(attrs) == 0 {
+		return []mat4{world}
+	}
+	read := func(name string, components int) []float64 {
+		index, ok := attrs[name]
+		if !ok {
+			return nil
+		}
+		values, got, err := doc.ReadAccessor(index)
+		if err != nil || got != components {
+			return nil
+		}
+		return values
+	}
+	translations := read("TRANSLATION", 3)
+	rotations := read("ROTATION", 4)
+	scales := read("SCALE", 3)
+	count := 0
+	for si, set := range [][]float64{translations, rotations, scales} {
+		if len(set) > 0 {
+			n := len(set)
+			if si == 1 {
+				n /= 4
+			} else {
+				n /= 3
+			}
+			if n > count {
+				count = n
+			}
+		}
+	}
+	if count == 0 {
+		return []mat4{world}
+	}
+	worlds := make([]mat4, 0, count)
+	for i := 0; i < count; i++ {
+		var t, r, s []float64
+		if len(translations) >= (i+1)*3 {
+			t = translations[i*3 : (i+1)*3]
+		}
+		if len(rotations) >= (i+1)*4 {
+			r = rotations[i*4 : (i+1)*4]
+		}
+		if len(scales) >= (i+1)*3 {
+			s = scales[i*3 : (i+1)*3]
+		}
+		worlds = append(worlds, world.mul(localNodeMat4(nil, t, r, s)))
+	}
+	return worlds
 }
 
 func normalMatrixUpper3x3(m mat4) [9]float64 {

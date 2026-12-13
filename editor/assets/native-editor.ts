@@ -305,6 +305,7 @@
     let autosaveInFlight = false;
     let autosavePending = false;
     let lastAutosaveFingerprint = "";
+    let autosaveFailedFingerprint = null;
     let emojiPicker = null;
     let emojiSearch = null;
     let emojiGrid = null;
@@ -321,6 +322,9 @@
     let preserveWhitespaceOnlyLines = false;
     let composing = false;
     const codeSurface = form.dataset.editorSurface === "code";
+    const readOnly = form.hasAttribute("data-readonly");
+    const externalUndo = form.hasAttribute("data-code-external-undo");
+    const hasCodeIntelligence = Boolean(form.dataset.codeIntelligenceServer || form.dataset.codeIntelligenceRuntime);
     const tabWidth = Math.max(1, Math.min(16, Number.parseInt(form.dataset.codeTabWidth, 10) || 4));
     const indentUnit = form.hasAttribute("data-code-insert-spaces") ? " ".repeat(tabWidth) : "\t";
     const macPlatform = /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform || "");
@@ -637,6 +641,7 @@
     };
 
     const rebuildOutline = () => {
+      if (codeSurface && hasCodeIntelligence) return;
       const nav = form.querySelector("#editor-outline-headings");
       if (!nav) return;
       const headings = [];
@@ -661,6 +666,7 @@
       const url = form.dataset.previewUrl;
       if (!preview || !url) return;
       const source = textarea.value;
+      const submittedFingerprint = autosaveFingerprint();
       previewPending = false;
       if (source === lastPreviewSource) return;
       const request = ++previewRequest;
@@ -689,7 +695,7 @@
           preview.innerHTML = html || '<p class="editor-preview-empty">No content yet.</p>';
           void renderPreviewDiagrams(preview);
           lastPreviewSource = source;
-          if (data && data.saved === true) {
+          if (data && data.saved === true && submittedFingerprint === autosaveFingerprint()) {
             clearTimeout(autosaveTimer);
             autosavePending = false;
             lastAutosaveFingerprint = autosaveFingerprint();
@@ -700,7 +706,7 @@
         // Keep the current server-rendered preview if the request fails.
       } finally {
         previewInFlight = false;
-        if (selectedPanel() === "preview" && textarea.value !== lastPreviewSource) {
+        if (selectedPanel() === "preview" && previewPending) {
           updatePreview();
         }
       }
@@ -807,8 +813,10 @@
     };
 
     const scheduleAutosave = () => {
+      if (readOnly) return;
       if (!live() || updateManualCodeStatus() || !form.dataset.autosaveUrl) return;
       if (autosaveFingerprint() === lastAutosaveFingerprint) {
+        autosavePending = false;
         if (!autosaveInFlight) setSaveStatus("saved", "Saved");
         return;
       }
@@ -849,17 +857,25 @@
         if (!live()) return;
         const data = json.data || json;
         lastAutosaveFingerprint = fingerprint;
-        setSaveStatus("saved", "Saved");
+        if (autosaveFingerprint() === lastAutosaveFingerprint) {
+          autosavePending = false;
+          autosaveFailedFingerprint = null;
+          setSaveStatus("saved", "Saved");
+        } else {
+          autosavePending = true;
+          setSaveStatus("unsaved", "Unsaved");
+        }
         if (data && typeof data.redirect === "string" && data.redirect !== "") {
           window.location.href = data.redirect;
         }
       } catch (_) {
         if (!live()) return;
-        autosavePending = autosaveFingerprint() !== fingerprint;
+        autosavePending = autosaveFingerprint() !== lastAutosaveFingerprint;
         setSaveStatus("error", navigator.onLine === false ? "Offline" : "Save failed");
+        autosaveFailedFingerprint = fingerprint;
       } finally {
         autosaveInFlight = false;
-        if (autosavePending) queueAutosaveTimer();
+        if (autosavePending && autosaveFingerprint() !== autosaveFailedFingerprint) queueAutosaveTimer();
       }
     }
 
@@ -920,6 +936,7 @@
     };
 
     const restoreLocalHistory = (undo) => {
+      if (externalUndo || readOnly) return false;
       const source = undo ? localUndo : localRedo;
       const destination = undo ? localRedo : localUndo;
       const snapshot = source.pop();
@@ -976,7 +993,7 @@
 
     const addAdjacentCursor = (direction) => {
       const anchor = secondaryCursors.length > 0
-        ? secondaryCursors[secondaryCursors.length - 1]
+        ? (direction < 0 ? secondaryCursors[0] : secondaryCursors[secondaryCursors.length - 1])
         : (textarea.selectionEnd || 0);
       const offset = adjacentLineOffset(anchor, direction);
       if (offset === null || offset === textarea.selectionEnd || secondaryCursors.includes(offset)) return;
@@ -1003,13 +1020,32 @@
       edits.push({start: primaryStart, end: primaryEnd, primary: true});
       edits.sort((a, b) => b.start - a.start || Number(a.primary) - Number(b.primary));
       let value = textarea.value;
+      const segmenter = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter(undefined, {granularity: "grapheme"}) : null;
+      const backwardBoundary = (text, offset) => {
+        if (offset <= 0) return 0;
+        if (segmenter) {
+          let start = 0;
+          for (const part of segmenter.segment(text.slice(0, offset))) start = part.index;
+          return start;
+        }
+        const last = Array.from(text.slice(0, offset)).pop();
+        return last ? offset - last.length : offset;
+      };
+      const forwardBoundary = (text, offset) => {
+        if (offset >= text.length) return text.length;
+        if (segmenter) {
+          for (const part of segmenter.segment(text.slice(offset))) return offset + part.index + part.segment.length;
+        }
+        const first = Array.from(text.slice(offset))[0];
+        return first ? offset + first.length : offset;
+      };
       const resulting = [];
       for (const edit of edits) {
         let start = edit.start;
         let end = edit.end;
         if (supportedDelete && start === end) {
-          if (type === "deleteContentBackward") start = Math.max(0, start - 1);
-          else end = Math.min(value.length, end + 1);
+          if (type === "deleteContentBackward") start = backwardBoundary(value, start);
+          else end = forwardBoundary(value, end);
         }
         const replacement = supportedInsert ? String(inserted ?? "") : "";
         value = value.slice(0, start) + replacement + value.slice(end);
@@ -1029,7 +1065,7 @@
     };
 
     const insertAtSelection = (snippet) => {
-      if (!snippet) return;
+      if (!snippet || readOnly) return;
       const start = textarea.selectionStart || 0;
       const end = textarea.selectionEnd || start;
       rememberLocalEdit();
@@ -1118,6 +1154,7 @@
     };
 
     const toggleLineComment = () => {
+      if (readOnly) return;
       const marker = lineCommentMarker();
       const start = textarea.selectionStart || 0;
       const end = textarea.selectionEnd || start;
@@ -1239,13 +1276,16 @@
       textarea.focus();
     };
 
-    const replaceFindMatch = () => keepFindControlFocus(() => {
+    const replaceFindMatch = () => {
+      if (readOnly) return;
+      return keepFindControlFocus(() => {
       if (!findQuery || !findReplacement || !selectFindMatch(0, false)) return;
       rememberLocalEdit();
       textarea.setRangeText(findReplacement.value, textarea.selectionStart, textarea.selectionEnd, "end");
       dispatchEditorInput({ preserveWhitespaceOnlyLines: true });
       rebuildFindMatches();
-    });
+      });
+    };
 
     const openGoToLine = () => {
       if (!codeSurface || !gotoPanel || !gotoQuery) return;
@@ -1298,6 +1338,7 @@
     };
 
     const replaceAllFindMatches = () => {
+      if (readOnly) return;
       if (!findQuery || !findReplacement || rebuildFindMatches() === 0) return;
       rememberLocalEdit();
       textarea.value = textarea.value.split(findQuery.value).join(findReplacement.value);
@@ -1430,6 +1471,7 @@
     };
 
     const insertEmojiItem = (item) => {
+      if (readOnly) return;
       const start = emojiReplaceRange ? emojiReplaceRange.from : (textarea.selectionStart || 0);
       const end = emojiReplaceRange ? emojiReplaceRange.to : (textarea.selectionEnd || start);
       textarea.setRangeText(item.glyph, start, end, "end");
@@ -1539,14 +1581,23 @@
           grid.innerHTML = '<p class="editor-preview-empty">No uploaded images yet.</p>';
           return;
         }
-        grid.innerHTML = images.map((img) => {
-          const url = escapeHTML(img.url || img.URL || "");
-          const name = escapeHTML(img.filename || img.Filename || url);
-          return `<button type="button" class="editor-gallery-thumb" data-url="${url}" data-name="${name}">
-            <img src="${url}" alt="">
-            <span>${name}</span>
-          </button>`;
-        }).join("");
+        grid.replaceChildren();
+        for (const img of images) {
+          const url = String(img.url || img.URL || "");
+          const name = String(img.filename || img.Filename || img.url || img.URL || "");
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "editor-gallery-thumb";
+          button.dataset.url = url;
+          button.dataset.name = name;
+          const image = document.createElement("img");
+          image.src = url;
+          image.alt = "";
+          const caption = document.createElement("span");
+          caption.textContent = name;
+          button.append(image, caption);
+          grid.appendChild(button);
+        }
       } catch (_) {
         grid.innerHTML = '<p class="editor-preview-empty">Failed to load images.</p>';
       }
@@ -1625,7 +1676,7 @@
       }
 
       const outlineItem = event.target.closest(".editor-outline-item");
-      if (outlineItem) {
+      if (outlineItem && form.contains(outlineItem)) {
         const offset = Number(outlineItem.dataset.offset || 0);
         textarea.focus();
         textarea.setSelectionRange(offset, offset);
@@ -1633,7 +1684,7 @@
       }
 
       const galleryThumb = event.target.closest(".editor-gallery-thumb");
-      if (galleryThumb) {
+      if (galleryThumb && form.contains(galleryThumb)) {
         insertAtSelection(`![${galleryThumb.dataset.name || "image"}](${galleryThumb.dataset.url || ""})`);
       }
     });
@@ -1654,6 +1705,14 @@
       if (selectedPanel() === "metadata") scheduleMetadataPreview();
       scheduleAutosave();
       if (!composing) updateEmojiAutocomplete();
+    });
+    listen(textarea, "gosx:remote-input", () => {
+      if (!externalUndo) {
+        localUndo.length = 0;
+        localRedo.length = 0;
+        updateHistoryStatus();
+      }
+      scheduleEditorRender();
     });
     listen(textarea, "compositionstart", () => {
       rememberLocalEdit();

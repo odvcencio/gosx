@@ -1,7 +1,5 @@
 package gltfedit
 
-import "sort"
-
 // RemoveNodes deletes the named nodes and renumbers every reference. It returns
 // the number of nodes it removed.
 //
@@ -17,12 +15,27 @@ func (d *Document) RemoveNodes(remove []int) int {
 	if len(remove) == 0 || !d.nodeGCSafe() {
 		return 0
 	}
+	jointNodes := map[int]bool{}
+	for _, skin := range d.Skins {
+		for _, joint := range skin.Joints {
+			jointNodes[joint] = true
+		}
+		if skin.Skeleton != nil {
+			jointNodes[*skin.Skeleton] = true
+		}
+	}
 	drop := make([]bool, len(d.Nodes))
 	for _, index := range remove {
 		if index < 0 || index >= len(d.Nodes) {
 			continue
 		}
 		if len(d.Nodes[index].Children) > 0 {
+			continue
+		}
+		if jointNodes[index] {
+			// A skin's joint list addresses inverse bind matrices by
+			// position. Dropping a joint here would renumber every
+			// later slot, so the node stays.
 			continue
 		}
 		drop[index] = true
@@ -135,6 +148,5 @@ func remapIndexList(values []int, remap []int) []int {
 		}
 		out = append(out, remap[value])
 	}
-	sort.Ints(out)
 	return out
 }

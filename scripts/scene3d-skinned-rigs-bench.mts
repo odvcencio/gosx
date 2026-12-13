@@ -66,7 +66,7 @@ for (const still of stills) {
   await page.waitForFunction(() => (window as any).__gosx_scene3d_api && (window as any).__gosx_scene3d_animation_api, null, { timeout: 10000 });
   const result = await page.evaluate(runScene, params);
   await page.close();
-  if (result.error) { console.log('ERROR ' + result.error); continue; }
+  if (result.error) { console.log('ERROR ' + result.error); all.push({ params, error: result.error }); continue; }
   all.push({ params, result });
   console.log(`rigs=${params.rigs} joints~${params.joints} crowd=${params.crowd} shared=${params.shared} still=${still} adapter=${result.adapter}`);
   console.log('window | frames | render() p50 / p95 / max ms | frames over 16.7 ms | render() total ms | GPU p50 / p95 ms | writeBuffer/frame | bytes/frame | createBuffer/frame | createBindGroup/frame | device-call ms (worst frame / total) | dispatches');
@@ -78,6 +78,7 @@ for (const still of stills) {
 }
 await browser.close();
 console.log(JSON.stringify(all));
+if (all.some((entry: any) => entry.error)) process.exitCode = 1;
 
 // Runs in the page.
 async function runScene(p: any) {

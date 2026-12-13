@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"strings"
 
 	"m31labs.dev/gosx"
@@ -36,6 +37,14 @@ func newHandler(runtimeRoot string) (http.Handler, error) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(programJSON)
+	}))
+	// The worker engine binary the manifest points at. Build it with
+	// GOOS=js GOARCH=wasm go build -o build/engines/counter.wasm ./examples/desktop-engine
+	counterWASM := filepath.Join(runtimeRoot, "build", "engines", "counter.wasm")
+	app.Mount("/engines/counter.wasm", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/wasm")
+		w.Header().Set("Cache-Control", "no-store")
+		http.ServeFile(w, r, counterWASM)
 	}))
 	app.Route("/", func(*http.Request) gosx.Node { return page(prog, runtimeRoot) })
 	return app.Build(), nil

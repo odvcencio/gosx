@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/binary"
+	"errors"
 	"math"
 	"testing"
 )
@@ -196,6 +197,27 @@ func checkEXRPixels(t *testing.T, img *Image) {
 			if math.Abs(float64(r)-wantR) > 1e-3 || math.Abs(float64(g)-wantG) > 1e-3 || math.Abs(float64(b)-wantB) > 1e-3 {
 				t.Fatalf("pixel (%d,%d) = (%v,%v,%v), want (%v,%v,%v)", x, y, r, g, b, wantR, wantG, wantB)
 			}
+		}
+	}
+}
+
+func TestDecodeEXRRejectsBoundaryBlockOffsets(t *testing.T) {
+	build := func(offset uint64) []byte {
+		data := writeEXR(t, 1, 1, exrCompressNone, exrPixel)
+		// One uncompressed 1x1 block: 8-byte header plus 6 payload bytes.
+		blockOffset := uint64(len(data) - 14)
+		needle := make([]byte, 8)
+		binary.LittleEndian.PutUint64(needle, blockOffset)
+		idx := bytes.Index(data, needle)
+		if idx < 0 {
+			t.Fatal("offset table entry not found")
+		}
+		binary.LittleEndian.PutUint64(data[idx:idx+8], offset)
+		return data
+	}
+	for _, offset := range []uint64{^uint64(0), uint64(len(writeEXR(t, 1, 1, exrCompressNone, exrPixel))), uint64(len(writeEXR(t, 1, 1, exrCompressNone, exrPixel)) - 4)} {
+		if _, err := DecodeEXR(build(offset)); !errors.Is(err, ErrTruncated) {
+			t.Fatalf("offset %#x: err = %v, want ErrTruncated", offset, err)
 		}
 	}
 }

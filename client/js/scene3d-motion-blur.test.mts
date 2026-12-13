@@ -205,3 +205,36 @@ test('WebGPU blur does nothing on the survival tier but keeps its history', () =
   const full = { viewProj: perspective(0.1, true), camera: {} };
   assert.equal(fx.webgpuRun(state, { kind: 'motionBlur' }, 0, encoder, input, output, 'rgba16float', {}, 64, 64, full, null), output);
 });
+
+test('WebGL blur releases targets created before an incomplete framebuffer', () => {
+  const fx = load();
+  const { gl, calls } = mockGL();
+  let texSeq = 0, fboSeq = 0, checks = 0;
+  const textures: { tex: number }[] = [], framebuffers: { fbo: number }[] = [];
+  const fakeGL = gl as {
+    createTexture: () => { tex: number };
+    createFramebuffer: () => { fbo: number };
+    checkFramebufferStatus: () => string;
+  };
+  fakeGL.createTexture = () => { const t = { tex: ++texSeq }; textures.push(t); return t; };
+  fakeGL.createFramebuffer = () => { const f = { fbo: ++fboSeq }; framebuffers.push(f); return f; };
+  fakeGL.checkFramebufferStatus = () => (++checks === 2 ? 'FRAMEBUFFER_INCOMPLETE' : 'FRAMEBUFFER_COMPLETE');
+  const state = { gl };
+  const effect = { kind: 'motionBlur', quality: 'medium', strength: 0.5, maxBlur: 32 };
+  const frame = (x: number) => ({ viewProj: perspective(x, false), camera: {}, lights: [] });
+  const input = { c: 1 }, target = { fbo: 'f', colorTex: { t: 'out' } };
+  clock = 20000;
+  fx.webglRun(state, effect, 0, input, target, 320, 180, { d: 1 }, frame(0));
+  clock = 20016;
+  // The velocity target completes, the tile target is incomplete, and the
+  // effect disables itself instead of drawing.
+  assert.equal(fx.webglRun(state, effect, 0, input, target, 320, 180, { d: 1 }, frame(0.1)), input);
+  assert.equal(calls.filter(c => c[0] === 'drawArrays').length, 0);
+  fx.dispose(state);
+  const deletedTex = calls.filter(c => c[0] === 'deleteTexture').map(c => c[1]);
+  const deletedFbo = calls.filter(c => c[0] === 'deleteFramebuffer').map(c => c[1]);
+  assert.equal(textures.length, 2, 'velocity and tile textures were created');
+  assert.equal(framebuffers.length, 2, 'velocity and tile framebuffers were created');
+  for (const t of textures) assert.equal(deletedTex.filter((d) => d === t).length, 1, 'each created texture deleted exactly once');
+  for (const f of framebuffers) assert.equal(deletedFbo.filter((d) => d === f).length, 1, 'each created framebuffer deleted exactly once');
+});

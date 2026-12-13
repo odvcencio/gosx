@@ -10,8 +10,8 @@
 
   // Remove all delegated event listeners for an island and clear it from the
   // tracking map. Optionally calls the WASM-side __gosx_dispose if available.
-  function disposeIsland(islandID) {
-    const record = window.__gosx.islands.get(islandID);
+  function disposeIsland(islandID: string) {
+    const record = window.__gosx.islands!.get(islandID);
     if (!record) return;
 
     // Remove delegated listeners from the island root.
@@ -31,10 +31,10 @@
       }
     }
 
-    window.__gosx.islands.delete(islandID);
+    window.__gosx.islands!.delete(islandID);
   }
 
-  function disposeComputeIsland(islandID) {
+  function disposeComputeIsland(islandID: string) {
     const record = window.__gosx.computeIslands && window.__gosx.computeIslands.get(islandID);
     if (!record) return;
 
@@ -48,7 +48,7 @@
       }
     }
 
-    window.__gosx.computeIslands.delete(islandID);
+    window.__gosx.computeIslands!.delete(islandID);
   }
 
   gosxHost.islands = Object.assign(gosxHost.islands || {}, {

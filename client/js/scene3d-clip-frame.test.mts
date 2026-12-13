@@ -349,7 +349,9 @@ test("the cached key search returns exactly the index a scan from zero finds", (
   // Irregular times, including duplicates, so boundary and tie handling is exercised.
   const times = Float32Array.from([0, 0.1, 0.1, 0.25, 0.5, 0.5, 0.75, 1, 1.5, 2, 2.0625, 3]);
   const channel = { times, values: new Float32Array(times.length * 3), property: "translation", interpolation: "LINEAR" };
-  const scan = (t) => { let i = 0; while (i < times.length - 1 && times[i + 1] < t) i++; return i; };
+  // Canonical segment: smallest i with times[i + 1] > t (the key-selection
+  // fix in animation.ts; a key time belongs to the segment starting there).
+  const scan = (t) => { let i = 0; while (i < times.length - 1 && times[i + 1] <= t) i++; return i; };
   let time = 1;
   for (let n = 0; n < 20000; n++) {
     const mode = rnd();

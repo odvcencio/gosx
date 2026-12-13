@@ -1,13 +1,14 @@
 package main
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"golang.org/x/mod/modfile"
 )
 
 func syncModulesPackage(projectDir string) error {
@@ -48,28 +49,18 @@ func moduleInfo(projectDir string) (string, string, error) {
 	if goModPath == "" || goModPath == os.DevNull {
 		return "", "", fmt.Errorf("go.mod not found for %s", projectDir)
 	}
-	file, err := os.Open(goModPath)
+	data, err := os.ReadFile(goModPath)
 	if err != nil {
 		return "", "", fmt.Errorf("read go.mod: %w", err)
 	}
-	defer file.Close()
-
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if !strings.HasPrefix(line, "module ") {
-			continue
-		}
-		module := strings.TrimSpace(strings.TrimPrefix(line, "module "))
-		if module == "" {
-			break
-		}
-		return filepath.Dir(goModPath), module, nil
+	parsed, err := modfile.Parse(goModPath, data, nil)
+	if err != nil {
+		return "", "", fmt.Errorf("parse go.mod: %w", err)
 	}
-	if err := scanner.Err(); err != nil {
-		return "", "", fmt.Errorf("scan go.mod: %w", err)
+	if parsed.Module == nil || parsed.Module.Mod.Path == "" {
+		return "", "", fmt.Errorf("module path not found in go.mod")
 	}
-	return "", "", fmt.Errorf("module path not found in go.mod")
+	return filepath.Dir(goModPath), parsed.Module.Mod.Path, nil
 }
 
 func discoverModuleImports(projectDir, moduleRoot, modulePath string) ([]string, error) {

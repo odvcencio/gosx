@@ -556,6 +556,7 @@
     friction: number,
     contactRadius: number,
     entryCenter: [number, number, number],
+    startCount = 0,
   ): number {
     const kc = 50000.0;
     const seen = new Set<string>();
@@ -605,7 +606,7 @@
 
     shapes.sort((a, b) => (a.dist2 !== b.dist2 ? a.dist2 - b.dist2 : a.order - b.order));
 
-    let count = 0;
+    let count = Math.max(0, Math.min(maxCount, Math.floor(startCount) || 0));
     const emitList = (items: ColliderCandidate[]): void => {
       for (let i = 0; i < items.length && count < maxCount; i++) {
         const c = items[i]!;
@@ -623,6 +624,209 @@
     return count;
   }
 
+  interface BonePinDef { vertex: number; joint: number; bind: [number, number, number]; }
+  function isStrictFiniteNumber(value: any): value is number {
+    return typeof value === "number" && Number.isFinite(value);
+  }
+  function validBonePin(p: any): boolean {
+    if (!p || typeof p !== "object") return false;
+    const vertex = p.vertex, joint = p.joint, bind = p.bind;
+    return typeof vertex === "number" && Number.isInteger(vertex) && vertex >= 0
+      && typeof joint === "number" && Number.isInteger(joint) && joint >= 0
+      && Array.isArray(bind) && bind.length >= 3
+      && isStrictFiniteNumber(bind[0]) && isStrictFiniteNumber(bind[1]) && isStrictFiniteNumber(bind[2]);
+  }
+  function parseBonePins(def: any): BonePinDef[] {
+    const raw = def && Array.isArray(def.bonePins) ? def.bonePins : null;
+    if (!raw || raw.length === 0) return [];
+    const out: BonePinDef[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      const p: any = raw[i];
+      if (!validBonePin(p)) continue;
+      out.push({ vertex: p.vertex, joint: p.joint, bind: [p.bind[0], p.bind[1], p.bind[2]] });
+    }
+    return out;
+  }
+  function bonePinKeyPart(def: any): string {
+    const raw = def && Array.isArray(def.bonePins) ? def.bonePins : null;
+    if (!raw || raw.length === 0) return "";
+    let part = String(def.skinnedBodyId || "") + "#";
+    let valid = 0;
+    for (let i = 0; i < raw.length; i++) {
+      const p: any = raw[i];
+      if (!validBonePin(p)) continue;
+      if (valid++ > 0) part += ";";
+      part += p.vertex + ":" + p.joint + ":" + p.bind[0] + "," + p.bind[1] + "," + p.bind[2];
+    }
+    return valid > 0 ? part : "";
+  }
+  // targets is DENSE: indexed by actual vertex (vertex*3), holding every
+  // vertex xyz. Only entries for bone-pinned vertices are overwritten;
+  // all other vertices keep their bind-pose copy from geom.positions.
+  function applyBonePinsToDenseTargets(
+    pins: readonly BonePinDef[],
+    jointMatrices: ArrayLike<number>,
+    bodyMatrix: ArrayLike<number> | null,
+    targets: Float32Array,
+  ): boolean {
+    let hasTargets = false;
+    const jmLength = jointMatrices.length;
+    const hasBody = !!bodyMatrix && bodyMatrix.length >= 16;
+    for (let bi = 0; bi < pins.length; bi++) {
+      const pin = pins[bi]!;
+      const off = pin.joint * 16;
+      if (!Number.isInteger(pin.joint) || pin.joint < 0 || off < 0 || off + 16 > jmLength) continue;
+      let ok = true;
+      for (let a = 0; a < 16; a++) {
+        if (!isStrictFiniteNumber(jointMatrices[off + a])) { ok = false; break; }
+      }
+      if (!ok) continue;
+      if (hasBody) {
+        for (let a = 0; a < 16; a++) {
+          if (!isStrictFiniteNumber(bodyMatrix![a])) { ok = false; break; }
+        }
+        if (!ok) continue;
+      }
+      const bx = pin.bind[0], by = pin.bind[1], bz = pin.bind[2];
+      if (!isStrictFiniteNumber(bx) || !isStrictFiniteNumber(by) || !isStrictFiniteNumber(bz)) continue;
+      let tx = jointMatrices[off]! * bx + jointMatrices[off + 4]! * by + jointMatrices[off + 8]! * bz + jointMatrices[off + 12]!;
+      let ty = jointMatrices[off + 1]! * bx + jointMatrices[off + 5]! * by + jointMatrices[off + 9]! * bz + jointMatrices[off + 13]!;
+      let tz = jointMatrices[off + 2]! * bx + jointMatrices[off + 6]! * by + jointMatrices[off + 10]! * bz + jointMatrices[off + 14]!;
+      if (hasBody) {
+        const mm = bodyMatrix!;
+        const wx = mm[0]! * tx + mm[4]! * ty + mm[8]! * tz + mm[12]!;
+        const wy = mm[1]! * tx + mm[5]! * ty + mm[9]! * tz + mm[13]!;
+        const wz = mm[2]! * tx + mm[6]! * ty + mm[10]! * tz + mm[14]!;
+        tx = wx; ty = wy; tz = wz;
+      }
+      const rx = Math.fround(tx), ry = Math.fround(ty), rz = Math.fround(tz);
+      if (!Number.isFinite(rx) || !Number.isFinite(ry) || !Number.isFinite(rz)) continue;
+      const voff = pin.vertex * 3;
+      if (voff < 0 || voff + 3 > targets.length) continue;
+      targets[voff] = rx; targets[voff + 1] = ry; targets[voff + 2] = rz;
+      hasTargets = true;
+    }
+    return hasTargets;
+  }
+  function resolveSkinnedBody(objectMap: Map<string, any>, bodyId: string): any {
+    if (!bodyId) return null;
+    const direct = objectMap.get(bodyId);
+    if (direct && direct.skin && direct.skin.jointMatrices && direct.skin.jointMatrices.length >= 16) return direct;
+    const prefix = bodyId + "/";
+    let found: any = null;
+    objectMap.forEach((o: any) => {
+      if (found || !o || !o.id || String(o.id).indexOf(prefix) !== 0) return;
+      if (o.skin && o.skin.jointMatrices && o.skin.jointMatrices.length >= 16) found = o;
+    });
+    return found;
+  }
+  interface BoneCapsuleDef { joint: number; a: [number, number, number]; b: [number, number, number]; radius: number; }
+  function isFiniteVec3Strict(value: any): value is [number, number, number] {
+    return Array.isArray(value) && value.length >= 3 && isStrictFiniteNumber(value[0]) && isStrictFiniteNumber(value[1]) && isStrictFiniteNumber(value[2]);
+  }
+  function validBoneCapsule(p: any): p is BoneCapsuleDef {
+    if (!p || typeof p !== "object") return false;
+    return typeof p.joint === "number" && Number.isSafeInteger(p.joint) && p.joint >= 0 && isFiniteVec3Strict(p.a) && isFiniteVec3Strict(p.b) && isStrictFiniteNumber(p.radius) && p.radius > 0;
+  }
+  function isArrayLikeNumber(value: unknown): value is ArrayLike<number> {
+    if (Array.isArray(value)) {
+      return typeof value.length === "number" && Number.isInteger(value.length);
+    }
+    if (ArrayBuffer.isView(value) && !(value instanceof DataView) && "length" in value) {
+      const length: unknown = value.length;
+      return typeof length === "number" && Number.isInteger(length);
+    }
+    return false;
+  }
+  function packBoneColliders(
+    objectMap: Map<string, any>,
+    def: any,
+    out: Float32Array,
+    ids: string[],
+    startCount: number,
+    maxCount: number,
+    friction: number,
+    contactRadius: number,
+  ): number {
+    const raw = def && Array.isArray(def.boneCapsules) ? def.boneCapsules : null;
+    if (!raw || raw.length === 0) return startCount;
+    const bodyId = String(def.skinnedBodyId || "").trim();
+    const body = resolveSkinnedBody(objectMap, bodyId);
+    if (!body || !body.skin || !body.skin.jointMatrices) return startCount;
+    const jointMatrices: ArrayLike<number> = body.skin.jointMatrices;
+    const jmLength = jointMatrices.length;
+    if (typeof jmLength !== "number" || !Number.isInteger(jmLength) || jmLength < 16) return startCount;
+    const rawBodyMatrix = body.modelMatrix;
+    let bodyMatrix: ArrayLike<number> | null = null;
+    if (rawBodyMatrix !== undefined && rawBodyMatrix !== null) {
+      if (!isArrayLikeNumber(rawBodyMatrix)) return startCount;
+      const bmLength = rawBodyMatrix.length;
+      if (typeof bmLength !== "number" || !Number.isInteger(bmLength) || bmLength < 16) return startCount;
+      for (let a = 0; a < 16; a++) if (!isStrictFiniteNumber(rawBodyMatrix[a])) return startCount;
+      bodyMatrix = rawBodyMatrix;
+    }
+    const bodyName = String(body.id || bodyId);
+    let count = Math.max(0, Math.min(maxCount, Math.floor(startCount) || 0));
+    const kc = 50000.0;
+    const transformPoint = (off: number, x: number, y: number, z: number): [number, number, number] => {
+      let tx = jointMatrices[off]! * x + jointMatrices[off + 4]! * y + jointMatrices[off + 8]! * z + jointMatrices[off + 12]!;
+      let ty = jointMatrices[off + 1]! * x + jointMatrices[off + 5]! * y + jointMatrices[off + 9]! * z + jointMatrices[off + 13]!;
+      let tz = jointMatrices[off + 2]! * x + jointMatrices[off + 6]! * y + jointMatrices[off + 10]! * z + jointMatrices[off + 14]!;
+      if (bodyMatrix) {
+        const wx = bodyMatrix[0]! * tx + bodyMatrix[4]! * ty + bodyMatrix[8]! * tz + bodyMatrix[12]!;
+        const wy = bodyMatrix[1]! * tx + bodyMatrix[5]! * ty + bodyMatrix[9]! * tz + bodyMatrix[13]!;
+        const wz = bodyMatrix[2]! * tx + bodyMatrix[6]! * ty + bodyMatrix[10]! * tz + bodyMatrix[14]!;
+        tx = wx; ty = wy; tz = wz;
+      }
+      return [tx, ty, tz];
+    };
+    for (let i = 0; i < raw.length && count < maxCount; i++) {
+      const p: any = raw[i];
+      if (!validBoneCapsule(p)) continue;
+      const off = p.joint * 16;
+      if (off < 0 || off + 16 > jmLength) continue;
+      let ok = true;
+      for (let a = 0; a < 16; a++) {
+        if (!isStrictFiniteNumber(jointMatrices[off + a])) { ok = false; break; }
+      }
+      if (!ok) continue;
+      // Composed linear transform C = bodyMatrix * jointMatrix (column-major):
+      // column col of C is bodyMatrix-linear applied to column col of the joint.
+      let scale = 0;
+      for (let col = 0; col < 3; col++) {
+        const j0 = jointMatrices[off + 4 * col]!;
+        const j1 = jointMatrices[off + 4 * col + 1]!;
+        const j2 = jointMatrices[off + 4 * col + 2]!;
+        let c0 = j0, c1 = j1, c2 = j2;
+        if (bodyMatrix) {
+          c0 = bodyMatrix[0]! * j0 + bodyMatrix[4]! * j1 + bodyMatrix[8]! * j2;
+          c1 = bodyMatrix[1]! * j0 + bodyMatrix[5]! * j1 + bodyMatrix[9]! * j2;
+          c2 = bodyMatrix[2]! * j0 + bodyMatrix[6]! * j1 + bodyMatrix[10]! * j2;
+        }
+        if (!Number.isFinite(c0) || !Number.isFinite(c1) || !Number.isFinite(c2)) { ok = false; break; }
+        const len = Math.hypot(c0, c1, c2);
+        if (!Number.isFinite(len)) { ok = false; break; }
+        if (len > scale) scale = len;
+      }
+      if (!ok || !(scale > 0)) continue;
+      const scaledRadius = p.radius * scale;
+      if (!Number.isFinite(scaledRadius) || !(scaledRadius > 0)) continue;
+      const aWorld = transformPoint(off, p.a[0], p.a[1], p.a[2]);
+      const bWorld = transformPoint(off, p.b[0], p.b[1], p.b[2]);
+      const r32 = Math.fround(scaledRadius);
+      if (!Number.isFinite(r32) || !(r32 > 0)) continue;
+      const vals = [aWorld[0], aWorld[1], aWorld[2], bWorld[0], bWorld[1], bWorld[2]].map((v) => Math.fround(v));
+      if (vals.some((v) => !Number.isFinite(v))) continue;
+      const base = count * 12;
+      if (base + 12 > out.length) break;
+      out[base + 0] = vals[0]!; out[base + 1] = vals[1]!; out[base + 2] = vals[2]!; out[base + 3] = 2;
+      out[base + 4] = vals[3]!; out[base + 5] = vals[4]!; out[base + 6] = vals[5]!; out[base + 7] = r32;
+      out[base + 8] = kc; out[base + 9] = friction; out[base + 10] = contactRadius; out[base + 11] = 0.0;
+      ids[count] = bodyName + "#boneCapsule:" + i + ":" + p.joint + ":" + p.a[0] + "," + p.a[1] + "," + p.a[2] + ":" + p.b[0] + "," + p.b[1] + "," + p.b[2] + ":" + p.radius;
+      count++;
+    }
+    return count;
+  }
   function buildStructuralConfigKey(geomKey: string, targetId: string, defKind: string, def: any, matIn: any, solverIn: any, num: (v: any, f: number) => number): string {
     const pinned = Array.isArray(def.pinnedVertices) ? def.pinnedVertices.join(",") : "";
     const solverMode = (solverIn.mode || solverIn.solverMode || (typeof def.solver === "string" ? def.solver : "")) === "gd" ? "gd" : "nedo";
@@ -656,6 +860,7 @@
       num(solverIn.selfContactRadius ?? def.selfContactRadius, 0),
       num(solverIn.queryRadius ?? def.queryRadius, 0),
       num(solverIn.datRelaxation ?? def.datRelaxation, 0),
+      bonePinKeyPart(def),
     ].join("|");
   }
 
@@ -684,8 +889,11 @@
     const entries = new Map<string, any>();
     const targetEntries = new Map<string, any>();
     const activeTargets = new Set<string>();
-    const weightCache = new Map<string, { state: string; buffer: ArrayBuffer | null; parsed: any }>();
+    const weightCache = new Map<string, { state: string; buffer: ArrayBuffer | null; parsed: any; controller: any; startedAt: number }>();
     const warnedFailedUrls = new Set<string>();
+    const warnedTimeoutUrls = new Set<string>();
+    let lastOptimizerAttr: string | null = null;
+    const OPTIMIZER_WAIT_CAP_MS = 8000;
     const colliderScratch = new Float32Array(64 * 12);
     const colliderIDs: string[] = [];
     let shadowModule: any = null;
@@ -721,6 +929,62 @@
       }
     }
 
+    function nowMonotonic(): number {
+      if (typeof performance !== "undefined" && typeof performance.now === "function") return performance.now();
+      return Date.now();
+    }
+
+    function mountElement(): any {
+      const m: any = (s && s.mount) || (s && s.canvas && s.canvas.parentNode) || null;
+      return m && typeof m.setAttribute === "function" ? m : null;
+    }
+
+    function optimizerStatus(entry: any): string {
+      if (!entry || entry.solverMode === "gd" || entry.waitForOptimizer !== true) return "";
+      const modelUrl = String(entry.optimizerModel || "");
+      if (!isFetchableModelURL(modelUrl)) return "";
+      if (entry.weightsAppliedUrl === modelUrl) return "trained";
+      const rec = weightCache.get(modelUrl);
+      if (!rec) return "fallback";
+      if (rec.state === "failed") return "fallback";
+      if (entry.optimizerApplyFailed) return "fallback";
+      if (rec.state === "ready") return "fallback";
+      if (entry.optimizerFallback) return "fallback";
+      if (nowMonotonic() - rec.startedAt > OPTIMIZER_WAIT_CAP_MS) {
+        entry.optimizerFallback = true;
+        if (!warnedTimeoutUrls.has(modelUrl)) {
+          warnedTimeoutUrls.add(modelUrl);
+          if (typeof console !== "undefined" && typeof console.warn === "function") {
+            console.warn("[gosx] Scene3D deformable optimizer wait timed out for " + modelUrl + "; using fallback.");
+          }
+        }
+        return "fallback";
+      }
+      return "loading";
+    }
+
+    function clearOptimizerAttr(): void {
+      if (lastOptimizerAttr === null) return;
+      lastOptimizerAttr = null;
+      const m = mountElement();
+      if (m && typeof m.removeAttribute === "function") m.removeAttribute("data-gosx-deformable-optimizer");
+    }
+
+    function refreshOptimizerAttr(): void {
+      let agg: string | null = null;
+      entries.forEach((entry) => {
+        const st = optimizerStatus(entry);
+        if (st === "loading") agg = "loading";
+        else if (st === "fallback" && agg !== "loading") agg = "fallback";
+        else if (st === "trained" && agg === null) agg = "trained";
+      });
+      if (agg === null) { clearOptimizerAttr(); return; }
+      if (agg === lastOptimizerAttr) return;
+      lastOptimizerAttr = agg;
+      const m = mountElement();
+      if (m) m.setAttribute("data-gosx-deformable-optimizer", agg);
+    }
+
     function destroyEntry(entry: any): void {
       if (!entry) return;
       try { entry.system && typeof entry.system.dispose === "function" && entry.system.dispose(); } catch (_err) {}
@@ -735,30 +999,43 @@
       activeTargets.clear();
       hostStats.activeCount = 0;
       if (s && s.drawState) s.drawState.deformableSkipIds = null;
+      refreshOptimizerAttr();
     }
 
     function requestWeights(modelUrl: string): void {
       if (!isFetchableModelURL(modelUrl) || typeof fetch !== "function") return;
       if (weightCache.has(modelUrl)) return;
-      const record: { state: string; buffer: ArrayBuffer | null; parsed: any } = { state: "loading", buffer: null, parsed: null };
+      const record: { state: string; buffer: ArrayBuffer | null; parsed: any; controller: any; startedAt: number } = { state: "loading", buffer: null, parsed: null, controller: null, startedAt: nowMonotonic() };
       weightCache.set(modelUrl, record);
-      fetch(modelUrl).then((resp: Response) => {
+      let controller: any = null;
+      try { if (typeof AbortController !== "undefined") controller = new AbortController(); } catch (_err) {}
+      record.controller = controller;
+      const fetchPromise: any = controller ? fetch(modelUrl, { signal: controller.signal }) : fetch(modelUrl);
+      fetchPromise.then((resp: Response) => {
         if (!resp || !resp.ok) throw new Error("HTTP " + (resp && resp.status));
         return resp.arrayBuffer();
       }).then((buf: ArrayBuffer) => {
         if (disposed) return;
-        record.state = "ready";
-        record.buffer = buf;
         const api = typeof window !== "undefined" ? (window as any).__gosx_scene3d_deformable_api : null;
-        if (api && typeof api.parseNeDOMLL === "function") {
+        const hasParser = api && typeof api.parseNeDOMLL === "function";
+        if (hasParser) {
           try {
             record.parsed = api.parseNeDOMLL(buf);
           } catch (parseErr) {
             record.state = "failed";
+            record.buffer = null;
+            record.parsed = null;
             warnWeightFailure(modelUrl, parseErr);
+            refreshOptimizerAttr();
             return;
           }
+          if (record.parsed) record.buffer = null;
+          else record.buffer = buf;
+        } else {
+          record.buffer = buf;
+          record.parsed = null;
         }
+        record.state = "ready";
         const payload = record.parsed || buf;
         entries.forEach((entry) => {
           if (entry && entry.optimizerModel === modelUrl && entry.weightsAppliedUrl !== modelUrl) {
@@ -767,14 +1044,21 @@
               entry.weightsAppliedUrl = modelUrl;
               hostStats.weightsLoaded++;
             } catch (loadErr) {
+              entry.optimizerApplyFailed = true;
               warnWeightFailure(modelUrl, loadErr);
             }
           }
         });
+        refreshOptimizerAttr();
       }).catch((err: unknown) => {
         if (disposed) return;
         record.state = "failed";
+        record.buffer = null;
+        record.parsed = null;
         warnWeightFailure(modelUrl, err);
+        refreshOptimizerAttr();
+      }).finally(() => {
+        if (record.controller === controller) record.controller = null;
       });
     }
 
@@ -788,6 +1072,7 @@
       liftCoeff: number;
       grav: [number, number, number];
       damping: number | undefined;
+      pinTargets: Float32Array | null;
     }> = [];
     const FIXED_STEP_DT = 1 / 60;
     const MAX_TICKS_PER_FRAME = 3;
@@ -806,6 +1091,8 @@
         if (entries.size > 0) clearAllEntries();
         lastSceneTime = null;
         simAccumulator = 0;
+        hostStats.lastPassesEncoded = 0;
+        hostStats.lastDispatchesEncoded = 0;
         return 0;
       }
 
@@ -830,6 +1117,9 @@
         activeTargets.clear();
         targetEntries.clear();
         if (s.drawState) s.drawState.deformableSkipIds = null;
+        hostStats.lastPassesEncoded = 0;
+        hostStats.lastDispatchesEncoded = 0;
+        refreshOptimizerAttr();
         return 0;
       }
 
@@ -889,7 +1179,29 @@
           const densityVal = Number(matIn.density ?? def.density);
           const thicknessVal = Number(matIn.thickness ?? def.thickness);
           const dampingVal = Number(def.damping ?? matIn.damping);
-          const pinned = Array.isArray(def.pinnedVertices) ? def.pinnedVertices : undefined;
+          const staticPinned: any[] = Array.isArray(def.pinnedVertices) ? def.pinnedVertices : [];
+          const geomVertCount = (geom.positions.length / 3) | 0;
+          const bonePins = parseBonePins(def).filter((p) => p.vertex < geomVertCount);
+          const densePinned: number[] = [];
+          let pinTargets: Float32Array | null = null;
+          if (bonePins.length > 0) {
+            // Dense buffer: a full copy of every vertex position, indexed by
+            // actual cloth vertex. The solver reads target_pos[vertex], so a
+            // pin-slot-compacted array would scramble non-contiguous pins.
+            pinTargets = new Float32Array(geom.positions);
+            const seenPins = new Set<number>();
+            for (let pi = 0; pi < staticPinned.length; pi++) {
+              const pv = Number(staticPinned[pi]);
+              if (!Number.isInteger(pv) || pv < 0 || seenPins.has(pv)) continue;
+              seenPins.add(pv); densePinned.push(pv);
+            }
+            for (let bi = 0; bi < bonePins.length; bi++) {
+              const bv = bonePins[bi]!.vertex;
+              if (seenPins.has(bv)) continue;
+              seenPins.add(bv); densePinned.push(bv);
+            }
+          }
+          const pinned = pinTargets ? densePinned : (Array.isArray(def.pinnedVertices) ? def.pinnedVertices : undefined);
           const meshData: any = geom.mode === "tet" && typeof api.buildTetMeshData === "function"
             ? api.buildTetMeshData(geom.positions, geom.tets, pinned, {
                 density: Number.isFinite(densityVal) && densityVal > 0 ? densityVal : undefined,
@@ -900,7 +1212,8 @@
                 thickness: Number.isFinite(thicknessVal) && thicknessVal > 0 ? thicknessVal : undefined,
               });
           const modelUrl = String(solverIn.optimizerModel ?? def.optimizerModel ?? "").trim();
-          const cachedW = modelUrl ? weightCache.get(modelUrl) : undefined;
+          const solverMode = (solverIn.mode || solverIn.solverMode || (typeof def.solver === "string" ? def.solver : "")) === "gd" ? "gd" : "nedo";
+          const cachedW = solverMode === "gd" ? undefined : (modelUrl ? weightCache.get(modelUrl) : undefined);
           const inferredDim = modelUrl.toLowerCase().indexOf("32") !== -1 ? 32 : 96;
           const createOpts: any = {
             kind: defKind,
@@ -908,7 +1221,7 @@
             iterations: Number(solverIn.iterations ?? def.iterations) || undefined,
             latentDim: Number(solverIn.latentDim ?? def.latentDim) || inferredDim,
             tierIterations: solverIn.tierIterations || def.tierIterations || def.qualityLadder || undefined,
-            solverMode: (solverIn.mode || solverIn.solverMode || (typeof def.solver === "string" ? def.solver : "")) === "gd" ? "gd" : "nedo",
+            solverMode,
             collisionMode: String(solverIn.collisionMode || def.collisionMode || "").toLowerCase() === "analytical" ? "analytical" : "dat",
             contactRadius: Number(solverIn.contactRadius ?? def.contactRadius) || undefined,
             selfContactRadius,
@@ -931,7 +1244,7 @@
             batchComputePass: true,
             fusedFastPath: true,
             uvs: geom.uvs,
-            deferV1Pipelines: Boolean(modelUrl),
+            deferV1Pipelines: Boolean(modelUrl) && solverMode !== "gd",
             labelPrefix: "gosx-deformable-" + item.key + "-",
             host: hostOpts,
           };
@@ -1000,11 +1313,18 @@
             receiveShadow: obj.receiveShadow !== false,
             lastTier: "",
             optimizerModel: modelUrl,
+            solverMode,
+            waitForOptimizer: solverMode !== "gd" && solverIn.waitForOptimizer === true,
+            optimizerApplyFailed: false,
+            optimizerFallback: false,
             weightsAppliedUrl: cachedW && cachedW.state === "ready" ? modelUrl : "",
             geometryKey: geom.geometryKey,
+            pinTargets,
+            bonePins: pinTargets ? bonePins : null,
+            bonePinBodyId: pinTargets ? String(def.skinnedBodyId || "") : "",
           };
           entries.set(item.key, entry);
-          if (modelUrl && !entry.weightsAppliedUrl) requestWeights(modelUrl);
+          if (modelUrl && solverMode !== "gd" && !entry.weightsAppliedUrl) requestWeights(modelUrl);
         } else {
           entry.def = def;
           if (geom) entry.center = geom.center;
@@ -1013,24 +1333,30 @@
           if (entry.selenaOwner) entry.selenaOwner.doubleSided = entry.doubleSided;
           entry.castShadow = obj.castShadow !== false;
           entry.receiveShadow = obj.receiveShadow !== false;
+          const updateSolverMode = (solverIn.mode || solverIn.solverMode || (typeof def.solver === "string" ? def.solver : "")) === "gd" ? "gd" : "nedo";
+          entry.solverMode = updateSolverMode;
+          entry.waitForOptimizer = updateSolverMode !== "gd" && solverIn.waitForOptimizer === true;
           const nextModelUrl = String(solverIn.optimizerModel ?? def.optimizerModel ?? "").trim();
           if (nextModelUrl !== entry.optimizerModel) {
             const hadWeights = Boolean(entry.weightsAppliedUrl);
             entry.optimizerModel = nextModelUrl;
             entry.weightsAppliedUrl = "";
-            const hit = weightCache.get(nextModelUrl);
+            entry.optimizerApplyFailed = false;
+            entry.optimizerFallback = false;
+            const hit = updateSolverMode === "gd" ? undefined : weightCache.get(nextModelUrl);
             if (hit && hit.state === "ready" && (hit.parsed || hit.buffer)) {
               try {
                 entry.system.loadWeights(hit.parsed || hit.buffer);
                 entry.weightsAppliedUrl = nextModelUrl;
                 hostStats.weightsLoaded++;
               } catch (loadErr) {
+                entry.optimizerApplyFailed = true;
                 if (hadWeights) entry.system.resetWeights();
                 warnWeightFailure(nextModelUrl, loadErr);
               }
             } else {
               if (hadWeights) entry.system.resetWeights();
-              if (nextModelUrl) requestWeights(nextModelUrl);
+              if (nextModelUrl && updateSolverMode !== "gd") requestWeights(nextModelUrl);
             }
           }
         }
@@ -1046,6 +1372,7 @@
 
       if (s.drawState) s.drawState.deformableSkipIds = activeTargets.size > 0 ? activeTargets : null;
       hostStats.activeCount = activeTargets.size;
+      refreshOptimizerAttr();
       if (typeof api.getPipelineCacheStats === "function") {
         const pStats = api.getPipelineCacheStats();
         if (pStats) {
@@ -1088,6 +1415,8 @@
         simAccumulator = Math.max(0, simAccumulator - ticksToRun * FIXED_STEP_DT);
       }
       if (ticksToRun === 0) {
+        hostStats.lastPassesEncoded = 0;
+        hostStats.lastDispatchesEncoded = 0;
         entries.forEach((entry) => {
           if (activeTargets.has(entry.targetObjectId) && typeof entry.system.copyPrevPositions === "function") {
             entry.system.copyPrevPositions(encoder);
@@ -1104,14 +1433,21 @@
       stepQueue.length = 0;
       entries.forEach((entry) => {
         if (!activeTargets.has(entry.targetObjectId)) return;
+        if (optimizerStatus(entry) === "loading") return;
         const d = entry.def || {};
         const matIn = d.material && typeof d.material === "object" ? d.material : {};
         const solverIn = d.solver && typeof d.solver === "object" ? d.solver : {};
         const friction = Math.max(0, Math.min(2.0, num(matIn.friction ?? d.friction, 0.35)));
         const contactRadius = Math.max(0.002, Math.min(0.25, num(solverIn.contactRadius ?? d.contactRadius, 0.015)));
-        if (d.usePhysicsColliders === true) {
-          const colCount = packDeformableColliders(bundle, activeTargets, colliderScratch, colliderIDs, 64, friction, contactRadius, entry.center);
-          entry.system.setColliders(colCount > 0 ? colliderScratch.subarray(0, colCount * 12) : null, colCount, colliderIDs);
+        let colCount = 0;
+        if (Array.isArray(d.boneCapsules)) {
+          colCount = packBoneColliders(objectMap, d, colliderScratch, colliderIDs, 0, 64, friction, contactRadius);
+        }
+        if (d.usePhysicsColliders === true && colCount < 64) {
+          colCount = packDeformableColliders(bundle, activeTargets, colliderScratch, colliderIDs, 64, friction, contactRadius, entry.center, colCount);
+        }
+        if (colCount > 0) {
+          entry.system.setColliders(colliderScratch.subarray(0, colCount * 12), colCount, colliderIDs);
         } else {
           entry.system.setColliders(null, 0);
         }
@@ -1142,6 +1478,21 @@
         const grav: [number, number, number] = Array.isArray(d.gravity) && d.gravity.length >= 3
           ? [Number(d.gravity[0]) || 0, Number(d.gravity[1]) || 0, Number(d.gravity[2]) || 0]
           : [0, -9.81, 0];
+        let framePinTargets: Float32Array | null = null;
+        if (entry.pinTargets && entry.bonePins && entry.bonePins.length > 0) {
+          const body = resolveSkinnedBody(objectMap, String(entry.bonePinBodyId || ""));
+          const jm = body && body.skin ? body.skin.jointMatrices : null;
+          if (body && jm && jm.length >= 16) {
+            const mm = body.modelMatrix && body.modelMatrix.length >= 16 ? body.modelMatrix : null;
+            // Dense target buffer already holds bind pose for every vertex;
+            // overwrite only pinned vertices at their actual offsets. When
+            // no pin produced a valid live point this frame, leave
+            // framePinTargets null so nothing is uploaded and pins hold.
+            if (applyBonePinsToDenseTargets(entry.bonePins, jm, mm, entry.pinTargets)) {
+              framePinTargets = entry.pinTargets;
+            }
+          }
+        }
         stepQueue.push({
           entry,
           windVec,
@@ -1149,6 +1500,7 @@
           liftCoeff,
           grav,
           damping: Number.isFinite(Number(d.damping ?? matIn.damping)) ? Number(d.damping ?? matIn.damping) : undefined,
+          pinTargets: framePinTargets,
         });
       });
 
@@ -1161,20 +1513,23 @@
       }
       const canSharePass = stepQueue.length > 1 && typeof encoder.beginComputePass === "function";
       let totalDispatches = 0;
-      let maxPasses = 0;
-      for (let tk = 0; tk < ticksToRun; tk++) {
+      let totalPasses = 0;
+      const effectiveTicks = stepQueue.length > 0 ? ticksToRun : 0;
+      for (let tk = 0; tk < effectiveTicks; tk++) {
         simClockTime += FIXED_STEP_DT;
         const sharedComputePass = canSharePass
           ? encoder.beginComputePass({ label: "gosx-deformable-shared-step-" + tk })
           : undefined;
         let tickDispatches = 0;
         let tickPasses = 0;
+        let steppedThisTick = false;
         for (let qi = 0; qi < stepQueue.length; qi++) {
           const item = stepQueue[qi]!;
           const ok = item.entry.system.step(encoder, {
             dt: FIXED_STEP_DT,
             simTime: simClockTime,
             tickIndex: tk,
+            finalTick: tk === effectiveTicks - 1,
             gravity: item.grav,
             wind: item.windVec,
             dragCoeff: item.dragCoeff,
@@ -1183,15 +1538,17 @@
             inlineTiming,
             sharedComputePass,
             skipSubstepCopy: true,
+            pinTargets: item.pinTargets || undefined,
           });
           if (ok) {
             steppedAny = true;
+            steppedThisTick = true;
             if (typeof item.entry.system.stats === "function") {
               const sysStats = item.entry.system.stats();
               if (sysStats) {
                 if (sysStats.modelArch) hostStats.lastModelArch = String(sysStats.modelArch);
                 if (Number.isFinite(sysStats.latentDim)) hostStats.lastLatentDim = Number(sysStats.latentDim);
-                if (Number.isFinite(sysStats.lastPassesEncoded)) tickPasses = Math.max(tickPasses, Number(sysStats.lastPassesEncoded));
+                if (Number.isFinite(sysStats.lastPassesEncoded)) tickPasses += Number(sysStats.lastPassesEncoded);
                 if (Number.isFinite(sysStats.lastDispatchesEncoded)) tickDispatches += Number(sysStats.lastDispatchesEncoded);
               }
             }
@@ -1200,20 +1557,23 @@
         if (sharedComputePass) {
           sharedComputePass.end();
         }
-        if (tk === ticksToRun - 1) {
-          totalDispatches = tickDispatches;
-          maxPasses = tickPasses;
+        if (steppedThisTick) {
+          totalDispatches += tickDispatches;
+          totalPasses += canSharePass ? 1 : tickPasses;
         }
       }
       if (steppedAny) {
         hostStats.steps++;
-        hostStats.lastPassesEncoded = canSharePass ? 1 : maxPasses;
+        hostStats.lastPassesEncoded = totalPasses;
         hostStats.lastDispatchesEncoded = totalDispatches;
         if (stepCpuStart > 0) {
           const elapsed = performance.now() - stepCpuStart;
           hostStats.avgStepCpuMs = hostStats.steps <= 1 ? elapsed : hostStats.avgStepCpuMs * 0.85 + elapsed * 0.15;
         }
         onTelemetry("deformable-sim", 0);
+      } else {
+        hostStats.lastPassesEncoded = 0;
+        hostStats.lastDispatchesEncoded = 0;
       }
       return activeTargets.size;
     }
@@ -1327,9 +1687,14 @@
     function dispose(): void {
       if (disposed) return;
       disposed = true;
+      weightCache.forEach((record) => {
+        if (record.controller && typeof record.controller.abort === "function") { try { record.controller.abort(); } catch (_err) {} }
+      });
       clearAllEntries();
+      clearOptimizerAttr();
       weightCache.clear();
       warnedFailedUrls.clear();
+      warnedTimeoutUrls.clear();
       shadowPipeline = null;
       shadowModule = null;
     }

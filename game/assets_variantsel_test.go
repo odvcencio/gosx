@@ -7,6 +7,49 @@ import (
 	"m31labs.dev/gosx/scene/capability"
 )
 
+func TestRegisterEmptyMetadataMapsDoNotAlias(t *testing.T) {
+	meta := map[string]string{}
+	variantMeta := map[string]string{}
+	ref := AssetRef{
+		ID:       "hero",
+		Kind:     "texture",
+		URI:      "hero.png",
+		Metadata: meta,
+		Variants: []AssetVariant{{URI: "hero.bc7", Metadata: variantMeta}},
+	}
+	reg := &Assets{}
+	if _, err := reg.Register(ref); err != nil {
+		t.Fatal(err)
+	}
+	meta["injected"] = "asset"
+	variantMeta["injected"] = "variant"
+	got, ok := reg.Resolve("hero")
+	if !ok {
+		t.Fatal("asset not resolved")
+	}
+	if _, leaked := got.Metadata["injected"]; leaked {
+		t.Fatal("registered metadata aliases caller's empty map")
+	}
+	if len(got.Variants) != 1 {
+		t.Fatalf("variants = %d, want 1", len(got.Variants))
+	}
+	if _, leaked := got.Variants[0].Metadata["injected"]; leaked {
+		t.Fatal("registered variant metadata aliases caller's empty map")
+	}
+	if got.Metadata == nil {
+		t.Fatal("resolved metadata lost its non-nil empty map")
+	}
+	got.Metadata["injected"] = "resolved"
+	got.Variants[0].Metadata["injected"] = "resolved"
+	again, _ := reg.Resolve("hero")
+	if _, leaked := again.Metadata["injected"]; leaked {
+		t.Fatal("lookup aliases registry metadata")
+	}
+	if _, leaked := again.Variants[0].Metadata["injected"]; leaked {
+		t.Fatal("lookup aliases registry variant metadata")
+	}
+}
+
 func TestLoadVariantManifestAndSelectAssetVariantForCaps(t *testing.T) {
 	raw := []byte(`{
 		"schemaVersion": 2,

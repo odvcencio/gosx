@@ -15,15 +15,17 @@ package runtimebundle
 //
 // Two classes of report are noise, not bugs:
 //
-//  1. A name the code tests with `typeof X === "function"` before it reads it.
-//     That is the deliberate optional-symbol pattern. The check treats a name
-//     as optional when the chunk applies `typeof` to it at least once.
+//  1. A read the code guards with `typeof X === "function"`: the typeof
+//     operand itself, and reads in the branch (or &&/|| right side, or
+//     after an exiting early-return guard) where that test holds. Any
+//     other read of the same name is still reported.
 //  2. A real browser global. The allowlist below carries those.
 
 import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -86,23 +88,246 @@ func init() {
 	}
 }
 
-// typeofGuarded walks a chunk and returns every name the chunk feeds to the
-// `typeof` operator. `typeof X` never throws for an undeclared X, so those
-// names are optional by construction.
-type typeofGuarded struct {
+// unguardedReads walks a chunk tracking which names are known defined by a
+// typeof guard at each read. A name with any unguarded read is reported;
+// a typeof test elsewhere in the chunk does not excuse other reads.
+type unguardedReads struct {
 	names map[string]bool
 }
 
-func (t *typeofGuarded) Enter(n js.INode) js.IVisitor {
-	if unary, ok := n.(*js.UnaryExpr); ok && unary.Op == js.TypeofToken {
-		if v, ok := unary.X.(*js.Var); ok {
-			t.names[string(v.Name())] = true
-		}
+func guardUnion(a, b map[string]bool) map[string]bool {
+	if len(b) == 0 {
+		return a
 	}
-	return t
+	out := make(map[string]bool, len(a)+len(b))
+	for k := range a {
+		out[k] = true
+	}
+	for k := range b {
+		out[k] = true
+	}
+	return out
 }
 
-func (t *typeofGuarded) Exit(js.INode) {}
+func guardWith(a map[string]bool, name string) map[string]bool {
+	out := make(map[string]bool, len(a)+1)
+	for k := range a {
+		out[k] = true
+	}
+	out[name] = true
+	return out
+}
+
+func typeofVarName(expr js.INode) (string, bool) {
+	unary, ok := expr.(*js.UnaryExpr)
+	if !ok || unary.Op != js.TypeofToken {
+		return "", false
+	}
+	v, ok := unary.X.(*js.Var)
+	if !ok {
+		return "", false
+	}
+	return string(v.Name()), true
+}
+
+func stringLiteralValue(expr js.INode) (string, bool) {
+	lit, ok := expr.(*js.LiteralExpr)
+	if !ok || lit.TokenType != js.StringToken {
+		return "", false
+	}
+	data := string(lit.Data)
+	if len(data) >= 2 && (data[0] == '"' || data[0] == '\'') && data[len(data)-1] == data[0] {
+		data = data[1 : len(data)-1]
+	}
+	return data, true
+}
+
+// typeofGuards returns the names known defined when expr is true, and when
+// it is false, based solely on recognized typeof comparisons.
+func typeofGuards(expr js.INode) (whenTrue, whenFalse map[string]bool) {
+	empty := map[string]bool{}
+	switch e := expr.(type) {
+	case *js.BinaryExpr:
+		switch e.Op {
+		case js.AndToken:
+			tX, _ := typeofGuards(e.X)
+			tY, _ := typeofGuards(e.Y)
+			return guardUnion(tX, tY), empty
+		case js.OrToken:
+			_, fX := typeofGuards(e.X)
+			_, fY := typeofGuards(e.Y)
+			return empty, guardUnion(fX, fY)
+		case js.EqEqToken, js.EqEqEqToken, js.NotEqToken, js.NotEqEqToken:
+			name, lit, ok := "", "", false
+			if n, isTypeof := typeofVarName(e.X); isTypeof {
+				if v, isLit := stringLiteralValue(e.Y); isLit {
+					name, lit, ok = n, v, true
+				}
+			}
+			if !ok {
+				if n, isTypeof := typeofVarName(e.Y); isTypeof {
+					if v, isLit := stringLiteralValue(e.X); isLit {
+						name, lit, ok = n, v, true
+					}
+				}
+			}
+			if !ok {
+				return empty, empty
+			}
+			isEq := e.Op == js.EqEqToken || e.Op == js.EqEqEqToken
+			// Defined when the comparison holds: === a type other than
+			// "undefined", or !== "undefined".
+			definedWhenTrue := (isEq && lit != "undefined") || (!isEq && lit == "undefined")
+			if definedWhenTrue {
+				return map[string]bool{name: true}, empty
+			}
+			return empty, map[string]bool{name: true}
+		}
+	case *js.UnaryExpr:
+		if e.Op == js.NotToken {
+			t, f := typeofGuards(e.X)
+			return f, t
+		}
+	}
+	return empty, empty
+}
+
+func stmtAlwaysExits(n js.INode) bool {
+	switch stmt := n.(type) {
+	case *js.ReturnStmt, *js.ThrowStmt, *js.BranchStmt:
+		return true
+	case *js.BlockStmt:
+		return len(stmt.List) > 0 && stmtAlwaysExits(stmt.List[len(stmt.List)-1])
+	case *js.IfStmt:
+		return stmt.Else != nil && stmtAlwaysExits(stmt.Body) && stmtAlwaysExits(stmt.Else)
+	}
+	return false
+}
+
+func (u *unguardedReads) walkBlock(list []js.IStmt, guarded map[string]bool) {
+	extra := guarded
+	for _, stmt := range list {
+		u.walk(stmt, extra)
+		if ifStmt, ok := stmt.(*js.IfStmt); ok && ifStmt.Else == nil && stmtAlwaysExits(ifStmt.Body) {
+			_, whenFalse := typeofGuards(ifStmt.Cond)
+			extra = guardUnion(extra, whenFalse)
+		}
+		if stmtAlwaysExits(stmt) {
+			break
+		}
+	}
+}
+
+func (u *unguardedReads) walk(n js.INode, guarded map[string]bool) {
+	if n == nil {
+		return
+	}
+	switch node := n.(type) {
+	case *js.Var:
+		if name := string(node.Name()); !guarded[name] {
+			u.names[name] = true
+		}
+		return
+	case *js.UnaryExpr:
+		if node.Op == js.TypeofToken {
+			if v, ok := node.X.(*js.Var); ok {
+				u.walk(v, guardWith(guarded, string(v.Name())))
+				return
+			}
+		}
+		u.walk(node.X, guarded)
+		return
+	case *js.BinaryExpr:
+		u.walk(node.X, guarded)
+		switch node.Op {
+		case js.AndToken:
+			whenTrue, _ := typeofGuards(node.X)
+			u.walk(node.Y, guardUnion(guarded, whenTrue))
+		case js.OrToken:
+			_, whenFalse := typeofGuards(node.X)
+			u.walk(node.Y, guardUnion(guarded, whenFalse))
+		default:
+			u.walk(node.Y, guarded)
+		}
+		return
+	case *js.CondExpr:
+		u.walk(node.Cond, guarded)
+		whenTrue, whenFalse := typeofGuards(node.Cond)
+		u.walk(node.X, guardUnion(guarded, whenTrue))
+		u.walk(node.Y, guardUnion(guarded, whenFalse))
+		return
+	case *js.IfStmt:
+		u.walk(node.Cond, guarded)
+		whenTrue, whenFalse := typeofGuards(node.Cond)
+		u.walk(node.Body, guardUnion(guarded, whenTrue))
+		if node.Else != nil {
+			u.walk(node.Else, guardUnion(guarded, whenFalse))
+		}
+		return
+	case *js.WhileStmt:
+		u.walk(node.Cond, guarded)
+		whenTrue, _ := typeofGuards(node.Cond)
+		u.walk(node.Body, guardUnion(guarded, whenTrue))
+		return
+	case *js.BlockStmt:
+		u.walkBlock(node.List, guarded)
+		return
+	case js.BlockStmt:
+		u.walkBlock(node.List, guarded)
+		return
+	}
+	v := reflect.ValueOf(n)
+	if v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return
+	}
+	for i := 0; i < v.NumField(); i++ {
+		if v.Type().Field(i).Name == "Scope" {
+			continue
+		}
+		u.walkValue(v.Field(i), guarded)
+	}
+}
+
+func (u *unguardedReads) walkValue(v reflect.Value, guarded map[string]bool) {
+	if !v.IsValid() {
+		return
+	}
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if v.IsNil() {
+			return
+		}
+		if node, ok := v.Interface().(js.INode); ok {
+			u.walk(node, guarded)
+			return
+		}
+		u.walkValue(v.Elem(), guarded)
+	case reflect.Slice, reflect.Array:
+		for i := 0; i < v.Len(); i++ {
+			u.walkValue(v.Index(i), guarded)
+		}
+	case reflect.Struct:
+		if v.Type() == reflect.TypeOf(js.Scope{}) {
+			return
+		}
+		if node, ok := v.Interface().(js.INode); ok {
+			u.walk(node, guarded)
+			return
+		}
+		for i := 0; i < v.NumField(); i++ {
+			if v.Type().Field(i).Name == "Scope" {
+				continue
+			}
+			u.walkValue(v.Field(i), guarded)
+		}
+	}
+}
 
 // declaredNames collects every name a chunk declares, at any scope depth. The
 // parser builds real scopes, so a name inside a comment or a string never
@@ -173,13 +398,13 @@ func chunkFreeIdentifiers(dir string, entry output) ([]string, error) {
 	if err := checkScene3DOwners(entry.name, ast); err != nil {
 		return nil, err
 	}
-	guarded := &typeofGuarded{names: map[string]bool{}}
-	js.Walk(guarded, ast)
+	collector := &unguardedReads{names: map[string]bool{}}
+	collector.walk(ast, map[string]bool{})
 
 	var free []string
 	for _, v := range ast.BlockStmt.Scope.Undeclared {
 		name := string(v.Name())
-		if browserGlobals[name] || guarded.names[name] {
+		if browserGlobals[name] || !collector.names[name] {
 			continue
 		}
 		free = append(free, name)

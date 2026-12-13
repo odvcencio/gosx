@@ -43,28 +43,31 @@ type Report struct {
 }
 
 type Document struct {
-	Groups             []scene.GroupIR            `json:"groups,omitempty"`
-	Schema             string                     `json:"schema,omitempty"`
-	Objects            []scene.ObjectIR           `json:"objects,omitempty"`
-	Models             []scene.ModelIR            `json:"models,omitempty"`
-	Points             []scene.PointsIR           `json:"points,omitempty"`
-	InstancedMeshes    []scene.InstancedMeshIR    `json:"instancedMeshes,omitempty"`
-	InstancedGLBMeshes []scene.InstancedGLBMeshIR `json:"instancedGLBMeshes,omitempty"`
-	ComputeParticles   []scene.ComputeParticlesIR `json:"computeParticles,omitempty"`
-	WaterSystems       []scene.WaterSystemIR      `json:"waterSystems,omitempty"`
-	Animations         []scene.AnimationClipIR    `json:"animations,omitempty"`
-	Labels             []scene.LabelIR            `json:"labels,omitempty"`
-	Sprites            []scene.SpriteIR           `json:"sprites,omitempty"`
-	HTML               []scene.HTMLIR             `json:"html,omitempty"`
-	Lights             []scene.LightIR            `json:"lights,omitempty"`
-	Environment        scene.EnvironmentIR        `json:"environment,omitzero"`
-	PostEffects        []json.RawMessage          `json:"postEffects,omitempty"`
-	ComputeGraphs      []scene.ComputeGraphIR     `json:"computeGraphs,omitempty"`
-	Deformables        []scene.DeformableIR       `json:"deformables,omitempty"`
-	PostFXMaxPixels    int                        `json:"postFXMaxPixels,omitempty"`
-	ShadowMaxPixels    int                        `json:"shadowMaxPixels,omitempty"`
-	GPUDriven          json.RawMessage            `json:"gpuDriven,omitempty"`
-	BackendCaps        *capability.BackendCaps    `json:"backendCaps,omitempty"`
+	Groups               []scene.GroupIR            `json:"groups,omitempty"`
+	Schema               string                     `json:"schema,omitempty"`
+	Objects              []scene.ObjectIR           `json:"objects,omitempty"`
+	Models               []scene.ModelIR            `json:"models,omitempty"`
+	Points               []scene.PointsIR           `json:"points,omitempty"`
+	InstancedMeshes      []scene.InstancedMeshIR    `json:"instancedMeshes,omitempty"`
+	InstancedGLBMeshes   []scene.InstancedGLBMeshIR `json:"instancedGLBMeshes,omitempty"`
+	ComputeParticles     []scene.ComputeParticlesIR `json:"computeParticles,omitempty"`
+	WaterSystems         []scene.WaterSystemIR      `json:"waterSystems,omitempty"`
+	Animations           []scene.AnimationClipIR    `json:"animations,omitempty"`
+	Labels               []scene.LabelIR            `json:"labels,omitempty"`
+	Sprites              []scene.SpriteIR           `json:"sprites,omitempty"`
+	HTML                 []scene.HTMLIR             `json:"html,omitempty"`
+	Lights               []scene.LightIR            `json:"lights,omitempty"`
+	Environment          scene.EnvironmentIR        `json:"environment,omitzero"`
+	PostEffects          []json.RawMessage          `json:"postEffects,omitempty"`
+	ComputeGraphs        []scene.ComputeGraphIR     `json:"computeGraphs,omitempty"`
+	Deformables          []scene.DeformableIR       `json:"deformables,omitempty"`
+	PostFXMaxPixels      int                        `json:"postFXMaxPixels,omitempty"`
+	ShadowMaxPixels      int                        `json:"shadowMaxPixels,omitempty"`
+	ShadowAtlas          bool                       `json:"shadowAtlas,omitempty"`
+	ShadowAtlasSize      int                        `json:"shadowAtlasSize,omitempty"`
+	ShadowAtlasMaxPixels int                        `json:"shadowAtlasMaxPixels,omitempty"`
+	GPUDriven            json.RawMessage            `json:"gpuDriven,omitempty"`
+	BackendCaps          *capability.BackendCaps    `json:"backendCaps,omitempty"`
 }
 
 const Schema = "gosx.scene3d.schema.validation.v1"
@@ -72,8 +75,7 @@ const Schema = "gosx.scene3d.schema.validation.v1"
 func ValidateJSON(data []byte, opts Options) Report {
 	report := Report{Schema: Schema, Strict: opts.Strict, Valid: true}
 	var doc Document
-	dec := json.NewDecoder(bytes.NewReader(data))
-	if err := dec.Decode(&doc); err != nil {
+	if err := json.Unmarshal(data, &doc); err != nil {
 		report.add(Fatal, "scene.schema.invalid_json", "SceneIR JSON could not be decoded", "", "", map[string]any{"error": err.Error()})
 		report.Valid = false
 		return report
@@ -202,6 +204,12 @@ func validateDocument(report *Report, doc Document, opts Options) {
 	}
 	if doc.ShadowMaxPixels < 0 {
 		report.add(Error, "scene.shadow.invalid_max_pixels", "shadowMaxPixels must not be negative", "shadowMaxPixels", "", nil)
+	}
+	if doc.ShadowAtlasSize < 0 {
+		report.add(Error, "scene.shadow.invalid_atlas_size", "shadowAtlasSize must not be negative", "shadowAtlasSize", "", nil)
+	}
+	if doc.ShadowAtlasMaxPixels < 0 {
+		report.add(Error, "scene.shadow.invalid_atlas_max_pixels", "shadowAtlasMaxPixels must not be negative", "shadowAtlasMaxPixels", "", nil)
 	}
 	validateGPUDriven(report, doc.GPUDriven, len(doc.InstancedMeshes)+len(doc.InstancedGLBMeshes))
 
@@ -617,6 +625,74 @@ func validateDeformables(report *Report, items []scene.DeformableIR, addID func(
 		for j, v := range d.PinnedVertices {
 			if v < 0 {
 				report.add(Error, "scene.deformable.invalid_pinned_vertex", "Deformable pinnedVertices indices must not be negative", fmt.Sprintf("%s.pinnedVertices[%d]", path, j), d.ID, map[string]any{"index": v})
+			}
+		}
+		if len(d.BonePins) > 0 || len(d.BoneCapsules) > 0 {
+			skinnedBodyID := strings.TrimSpace(d.SkinnedBodyID)
+			if skinnedBodyID == "" {
+				if len(d.BoneCapsules) > 0 && len(d.BonePins) == 0 {
+					report.add(Error, "scene.deformable.bone_capsule_missing_skinned_body", "Deformable boneCapsules require a non-empty skinnedBodyId", path+".skinnedBodyId", d.ID, nil)
+				} else {
+					report.add(Error, "scene.deformable.bone_pin_missing_skinned_body", "Deformable bonePins require a non-empty skinnedBodyId", path+".skinnedBodyId", d.ID, nil)
+				}
+			} else if _, ok := targetIDs[skinnedBodyID]; !ok {
+				// A hydrated child (e.g. "model/primitive") is known when its
+				// parent/root body is known.
+				root := skinnedBodyID
+				if slash := strings.Index(skinnedBodyID, "/"); slash >= 0 {
+					root = strings.TrimSpace(skinnedBodyID[:slash])
+				}
+				if _, ok := targetIDs[root]; !ok {
+					severity := Warn
+					if opts.Strict {
+						severity = Error
+					}
+					report.add(severity, "scene.deformable.unknown_skinned_body", "Deformable skinnedBodyId does not match any object, model, or instanced mesh in this SceneIR", path+".skinnedBodyId", d.ID, map[string]any{"skinnedBodyId": skinnedBodyID})
+				}
+			}
+			seenBoneVertices := make(map[int]struct{}, len(d.BonePins))
+			for j, pin := range d.BonePins {
+				pinPath := fmt.Sprintf("%s.bonePins[%d]", path, j)
+				if pin.Vertex < 0 {
+					report.add(Error, "scene.deformable.bone_pin_invalid_vertex", "Deformable bonePins vertex indices must not be negative", pinPath+".vertex", d.ID, map[string]any{"vertex": pin.Vertex})
+				}
+				if pin.Joint < 0 {
+					report.add(Error, "scene.deformable.bone_pin_invalid_joint", "Deformable bonePins joint indices must not be negative", pinPath+".joint", d.ID, map[string]any{"joint": pin.Joint})
+				}
+				for axis, coord := range pin.Bind {
+					if math.IsNaN(coord) || math.IsInf(coord, 0) {
+						report.add(Error, "scene.deformable.bone_pin_invalid_bind", "Deformable bonePins bind coordinates must be finite", fmt.Sprintf("%s.bind[%d]", pinPath, axis), d.ID, map[string]any{"vertex": pin.Vertex, "joint": pin.Joint, "axis": axis, "value": coord})
+					}
+				}
+				if _, dup := seenBoneVertices[pin.Vertex]; dup {
+					report.add(Error, "scene.deformable.bone_pin_duplicate_vertex", "Deformable bonePins must not bind the same vertex more than once", pinPath+".vertex", d.ID, map[string]any{"vertex": pin.Vertex})
+				} else {
+					seenBoneVertices[pin.Vertex] = struct{}{}
+				}
+				// A vertex may appear in both pinnedVertices and bonePins;
+				// that static+bone coincidence is not an error.
+			}
+			if len(d.BoneCapsules) > 64 {
+				report.add(Error, "scene.deformable.bone_capsule_too_many", "Deformable boneCapsules must not contain more than 64 capsules", path+".boneCapsules", d.ID, map[string]any{"count": len(d.BoneCapsules)})
+			}
+			for j, capsule := range d.BoneCapsules {
+				capsulePath := fmt.Sprintf("%s.boneCapsules[%d]", path, j)
+				if capsule.Joint < 0 {
+					report.add(Error, "scene.deformable.bone_capsule_invalid_joint", "Deformable boneCapsules joint indices must not be negative", capsulePath+".joint", d.ID, map[string]any{"joint": capsule.Joint})
+				}
+				for axis, coord := range capsule.A {
+					if math.IsNaN(coord) || math.IsInf(coord, 0) {
+						report.add(Error, "scene.deformable.bone_capsule_invalid_a", "Deformable boneCapsules a coordinates must be finite", fmt.Sprintf("%s.a[%d]", capsulePath, axis), d.ID, map[string]any{"joint": capsule.Joint, "axis": axis, "value": coord})
+					}
+				}
+				for axis, coord := range capsule.B {
+					if math.IsNaN(coord) || math.IsInf(coord, 0) {
+						report.add(Error, "scene.deformable.bone_capsule_invalid_b", "Deformable boneCapsules b coordinates must be finite", fmt.Sprintf("%s.b[%d]", capsulePath, axis), d.ID, map[string]any{"joint": capsule.Joint, "axis": axis, "value": coord})
+					}
+				}
+				if math.IsNaN(capsule.Radius) || math.IsInf(capsule.Radius, 0) || capsule.Radius <= 0 {
+					report.add(Error, "scene.deformable.bone_capsule_invalid_radius", "Deformable boneCapsules radius must be finite and positive", capsulePath+".radius", d.ID, map[string]any{"joint": capsule.Joint, "radius": capsule.Radius})
+				}
 			}
 		}
 	}

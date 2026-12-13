@@ -1,13 +1,13 @@
 // Local fixed-step arcade sailing. Every public helper is plain JavaScript.
 (function() {
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  //
+  const clamp = (v: any, a: any, b: any) => Math.max(a, Math.min(b, v));
   const radians = Math.PI / 180;
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  const angle = v => Math.atan2(Math.sin(v), Math.cos(v));
+  //
+  const angle = (v: any) => Math.atan2(Math.sin(v), Math.cos(v));
   const poses=new WeakMap(),poseKeys=['x','y','z','heading','pitch','roll'],tick=1/60;
-  // @ts-ignore TS7006 -- a reusable render pose leaves authoritative physics untouched.
-  function presentation(s,reset=false) {
+  //
+  function presentation(s: any,reset: any=false) {
     let frame=poses.get(s);
     if(!frame||reset) {frame={previous:{},pose:Object.create(s)};for(const key of poseKeys)frame.previous[key]=s[key];poses.set(s,frame);}
     const alpha=clamp(s.accumulator/tick,0,1);
@@ -17,15 +17,15 @@
     }
     return frame.pose;
   }
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function speedCurve(offWind) {
+  //
+  function speedCurve(offWind: any) {
     const a = Math.abs(angle(offWind));
     if (a <= 40 * radians) return 0;
     if (a < 90 * radians) return 0.85 * Math.sin((a - 40 * radians) / (50 * radians) * Math.PI / 2);
     return 0.85 + 0.15 * Math.sin((a - 90 * radians) / (90 * radians) * Math.PI);
   }
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function create(config, ocean, collision) {
+  //
+  function create(config: any, ocean: any, collision: any) {
     const c = config, p = c.position || {}, helm = c.helm || {};
     return { config: c, collision: collision || {}, ocean: ocean || {}, x: p.x || 0, y: p.y || 0, z: p.z || 0,
       heading: c.heading || 0, pitch: 0, roll: 0, vy: 0, vp: 0, vr: 0, vx: 0, vz: 0, yawVelocity: 0,
@@ -36,55 +36,55 @@
       pressure: 0, luff: 1, bowImpact: 0, bowWater: NaN, reduced: false,
       grounded: false, accumulator: 0, speed: 0, tack: 0, course: NaN, distance: 0, detached: false, lookYaw:0,lookPitch:0,cameraReady: false, camera: {x:0,y:0,z:0,rotationX:0,rotationY:0,rotationZ:0} };
   }
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function localPoint(s, x, y, z) {
+  //
+  function localPoint(s: any, x: any, y: any, z: any) {
     const cp = Math.cos(s.pitch), sp = Math.sin(s.pitch), cr = Math.cos(s.roll), sr = Math.sin(s.roll);
     const cy = Math.cos(s.heading), sy = Math.sin(s.heading);
     const xx = cr*x-sr*y, yy = sr*x+cr*y;
     const zz = sp*yy+cp*z, y2 = cp*yy-sp*z;
     return { x: s.x+cy*xx+sy*zz, y: s.y+y2, z: s.z-sy*xx+cy*zz };
   }
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function canBoard(s, camera) {
+  //
+  function canBoard(s: any, camera: any) {
     const h = localPoint(s,s.helm.x,s.helm.y,s.helm.z);
     return Math.hypot(camera.x-h.x,camera.y-h.y,camera.z-h.z) <= (s.config.boardRadius || 4);
   }
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function helm(s, camera, quick=false) {
+  //
+  function helm(s: any, camera: any, quick: any=false) {
     if (s.mode === "sailing") { s.mode = "deck"; s.trim = 0; s.rudder = 0; s.course = NaN; return "leave"; }
     if (!canBoard(s,camera) && !(quick && s.config.quickBoard)) return "far";
     s.mode = "sailing"; s.rudder = 0; return "take";
   }
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function toggleCamera(s) { s.cameraMode = s.cameraMode === "stern" ? "wheel" : "stern"; return s.cameraMode; }
-  // @ts-ignore TS7006 -- camera input never changes the vessel's course or pose.
-  function look(s,yaw,pitch) {
+  //
+  function toggleCamera(s: any) { s.cameraMode = s.cameraMode === "stern" ? "wheel" : "stern"; return s.cameraMode; }
+  //
+  function look(s: any,yaw: any,pitch: any) {
     if(s.mode!=='sailing'||s.detached||!Number.isFinite(yaw)||!Number.isFinite(pitch))return;
     s.lookYaw=angle(s.lookYaw+yaw);s.lookPitch=clamp(s.lookPitch+pitch,-1.25,1.25);
   }
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function spring(s, key, velocity, goal, dt, frequency) {
+  //
+  function spring(s: any, key: any, velocity: any, goal: any, dt: any, frequency: any) {
     s[velocity] += ((goal-s[key])*frequency*frequency-2*frequency*s[velocity])*dt;
     s[key] += s[velocity]*dt;
   }
-  // @ts-ignore TS7006 -- shared plain-JS sailing helper, exercised in Node.
-  function windLoad(s) {
+  //
+  function windLoad(s: any) {
     const off=angle(s.heading-s.wind);
     s.luff=clamp((58*radians-Math.abs(off))/(22*radians),0,1);
     s.pressure=s.trim*Math.min(2.25,(s.strength/8)**2)*Math.sin(off)*(.18+.82*speedCurve(off));
   }
-  // @ts-ignore TS7006 -- shared plain-JS sailing helper, exercised in Node.
-  function bowImpact(s, bow, dt, length) {
+  //
+  function bowImpact(s: any, bow: any, dt: any, length: any) {
     const p=localPoint(s,0,0,-length);
     const closing=Number.isFinite(s.bowWater)?(bow-s.bowWater)/dt-s.vy-s.vp*length:0;
     s.bowImpact=Math.max(s.bowImpact*Math.exp(-dt*5),bow>p.y+.06?clamp(closing-.65,0,3):0);
     s.bowWater=bow;
   }
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function buoyancy(s, dt, time, sample, floor) {
+  //
+  function buoyancy(s: any, dt: any, time: any, sample: any, floor: any) {
     const l = s.length*.35, b = s.beam*.4;
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-    const water = (x,z) => { const p=localPoint(s,x,0,z); return sample(p.x,p.z,time).y; };
+  //
+    const water = (x: any,z: any) => { const p=localPoint(s,x,0,z); return sample(p.x,p.z,time).y; };
     const bow=water(0,-l), stern=water(0,l), port=water(-b,0), starboard=water(b,0);
     windLoad(s);
     bowImpact(s,bow,dt,l);
@@ -99,8 +99,8 @@
     spring(s,"pitch","vp",clamp(Math.atan2(bow-stern,2*l),-.22,.22),dt,3.2);
     spring(s,"roll","vr",clamp(Math.atan2(starboard-port,2*b)+heel,-.26,.26),dt,3.2);
   }
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function contains(c, x, z, radius, level, draft) {
+  //
+  function contains(c: any, x: any, z: any, radius: any, level: any, draft: any) {
     const dx=x-(c.x||0), dz=z-(c.z||0), y=c.y||0;
     if (c.kind === "box") {
       if (c.sizeY > 0 && (y+c.sizeY/2 < level-draft || y-c.sizeY/2 > level+1)) return false;
@@ -113,8 +113,8 @@
     } else if (c.height>0 && (y+c.height<level-draft || y>level+1)) return false;
     return Math.hypot(dx,dz) < radius+(c.radius||0);
   }
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function allowed(s, x, z, heading, floor) {
+  //
+  function allowed(s: any, x: any, z: any, heading: any, floor: any) {
     const co=Math.cos(heading),si=Math.sin(heading), radius=s.beam*.38;
     for (const along of [-s.length*.36,0,s.length*.36]) {
       const px=x+si*along,pz=z+co*along,b=s.config.bounds || (s.config.openWater ? null : s.collision.bounds);
@@ -129,8 +129,8 @@
     }
     return true;
   }
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function step(s, dt, time, input, sample, floor) {
+  //
+  function step(s: any, dt: any, time: any, input: any, sample: any, floor: any) {
     buoyancy(s,dt,time,sample,floor);
     if (s.mode === "moored") return;
     const sailing = s.mode === "sailing";
@@ -160,8 +160,8 @@
     s.distance+=Math.hypot(s.x-beforeX,s.z-beforeZ);
     s.tack=Math.sign(Math.sin(off));
   }
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function advance(s, dt, time, input, sample, floor) {
+  //
+  function advance(s: any, dt: any, time: any, input: any, sample: any, floor: any) {
     if(!poses.has(s))presentation(s);
     const previous=poses.get(s).previous;
     s.accumulator+=Math.max(0,Math.min(.1,dt));
@@ -170,8 +170,8 @@
       s.accumulator-=tick;step(s,tick,time-s.accumulator,input,sample,floor);
     }
   }
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function camera(s, previous, dt, seconds=0,pose=s) {
+  //
+  function camera(s: any, previous: any, dt: any, seconds: any=0,pose: any=s) {
     const wheel=s.cameraMode === "wheel", h=s.helm,distance=s.followDistance||s.length*1.8;
     const p=localPoint(pose,wheel?h.x:Math.sin(s.lookYaw)*distance,wheel?h.y:distance*.25,wheel?h.z:Math.cos(s.lookYaw)*distance);
     const target=localPoint(pose,wheel?h.x:0,wheel?s.deck:s.length*.4,wheel?-s.length*.35: -s.length*.15);
@@ -185,7 +185,7 @@
     }
     s.camera=result;s.cameraReady=true;return result;
   }
-  // @ts-ignore TS7006 -- cosmetic deck motion never affects physics or boarding.
-  function deckBob(s, seconds) { return s.reduced?0:.018*Math.sin(seconds*1.8)+clamp(s.vy,-1,1)*.018; }
+  //
+  function deckBob(s: any, seconds: any) { return s.reduced?0:.018*Math.sin(seconds*1.8)+clamp(s.vy,-1,1)*.018; }
   window.__gosx_scene3d_vessel_physics={create,speedCurve,localPoint,canBoard,helm,toggleCamera,look,buoyancy,allowed,step,advance,presentation,camera,deckBob,windLoad};
 })();

@@ -28,6 +28,9 @@ expect 1 "extra package fails to build"           named test "$D/build.log"
 expect 1 "panic with no named test"               named test "$D/panic.log"
 expect 1 "log without failures"                   named test "$D/none.log"
 expect 1 "missing log"                            named test "$D/missing.log"
+expect 0 "named waiver excuses completed FAIL"    named test "$D/a.log" FAIL
+expect 1 "named waiver cannot excuse TIMEOUT"     named test "$D/a.log" TIMEOUT
+expect 0 "whole-check waiver excuses TIMEOUT"     whole test "$D/a.log" TIMEOUT
 # Expiry (release mode only: CORPUS_RELEASE_TAG set).
 printf 'old\ttest\treason\t-\tv0.63.0\nlive\ttest\treason\t-\tv0.64.0\nnamedlive\ttest\treason\tapp/x:TestA\tv0.64.0\nnoexp\ttest\treason\n' >"$D/known.tsv"
 export CORPUS_RELEASE_TAG=v0.63.0

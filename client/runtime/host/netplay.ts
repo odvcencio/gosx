@@ -12,35 +12,35 @@
   const MAX_SDP = 16 * 1024;
   const MAX_CANDIDATES = 64;
 
-  const conns = new Map();
+  const conns = new Map<number, any>();
   let nextID = 1;
 
   function supported() { return typeof window.RTCPeerConnection === "function"; }
 
   // A connection reports each of "open", "failed" and "closed" at most once,
   // and nothing after it has failed or closed.
-  function notify(c, next) {
+  function notify(c: any, next: any) {
     if (c.state === next || c.state === "closed" || c.state === "failed") return;
     c.state = next;
     try { if (c.cfg.onState) c.cfg.onState(next); } catch (_) { /* a callback error must not break the connection */ }
   }
 
-  function emit(c, event, data) {
+  function emit(c: any, event: any, data: any) {
     try { c.cfg.onSignal(event, JSON.stringify(data)); } catch (_) { /* Go side gone */ }
   }
 
-  function release(c) {
+  function release(c: any) {
     try { if (c.dc) { c.dc.onopen = c.dc.onmessage = c.dc.onclose = c.dc.onerror = null; c.dc.close(); } } catch (_) {}
     try { c.pc.onicecandidate = c.pc.onconnectionstatechange = null; c.pc.close(); } catch (_) {}
   }
 
-  function fail(c) {
+  function fail(c: any) {
     if (c.state === "closed" || c.state === "failed") return;
     notify(c, "failed");
     release(c);
   }
 
-  function pushIncoming(c, data) {
+  function pushIncoming(c: any, data: any) {
     const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : null;
     // An engine worker asks for datagrams to be pushed to it (cfg.onDatagram)
     // instead of polled: it owns the Go side but cannot reach this queue.
@@ -57,11 +57,11 @@
     c.received++;
   }
 
-  function open(cfg) {
+  function open(cfg: any) {
     if (!cfg || typeof cfg.onSignal !== "function") return 0;
     const failEarly = () => { try { if (cfg.onState) cfg.onState("failed"); } catch (_) {} return 0; };
     if (!supported() || conns.size >= MAX_CONNECTIONS) return failEarly();
-    let pc, dc;
+    let pc: any = undefined, dc: any = undefined;
     try {
       pc = new window.RTCPeerConnection({ iceServers: Array.isArray(cfg.iceServers) ? cfg.iceServers : [] });
       dc = pc.createDataChannel("netplay", { ordered: false, maxRetransmits: 0, negotiated: true, id: 0 });
@@ -83,19 +83,19 @@
       id, cfg, pc, dc: adoptedChannel ? null : dc, adopted: adoptedChannel, state: "connecting", session: String(cfg.session || ""),
       queue: new Uint8Array(QUEUE_SLOTS * MAX_PACKET), lens: new Int32Array(QUEUE_SLOTS), head: 0, count: 0,
       received: 0, receiveDropped: 0, sent: 0, sendDropped: 0,
-      offered: false, held: [], remoteSet: false, remoteReady: false, early: [], remoteCandidates: 0,
+      offered: false, held: [] as any[], remoteSet: false, remoteReady: false, early: [] as any[], remoteCandidates: 0,
     };
     conns.set(id, c);
     if (!adoptedChannel) {
       dc.onopen = () => notify(c, "open");
       dc.onclose = () => { if (c.state === "connecting") fail(c); else notify(c, "closed"); };
-      dc.onmessage = ev => pushIncoming(c, ev.data);
+      dc.onmessage = (ev: any) => pushIncoming(c, ev.data);
     }
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "failed") fail(c);
       else if (pc.connectionState === "closed") notify(c, c.state === "connecting" ? "failed" : "closed");
     };
-    pc.onicecandidate = ev => {
+    pc.onicecandidate = (ev: any) => {
       const cand = ev.candidate
         ? { session: c.session, candidate: ev.candidate.candidate, sdpMid: ev.candidate.sdpMid || "", sdpMLineIndex: ev.candidate.sdpMLineIndex || 0, usernameFragment: ev.candidate.usernameFragment || "" }
         : { session: c.session, candidate: "", sdpMLineIndex: 0 };
@@ -118,14 +118,14 @@
     return id;
   }
 
-  function applyRemote(c, data) {
+  function applyRemote(c: any, data: any) {
     c.pc.addIceCandidate({ candidate: data.candidate, sdpMid: data.sdpMid, sdpMLineIndex: data.sdpMLineIndex }).catch(() => {});
   }
 
-  function signal(id, event, json) {
+  function signal(id: any, event: any, json: any) {
     const c = conns.get(id);
     if (!c || c.state === "closed" || c.state === "failed") return;
-    let data;
+    let data: any;
     try { data = JSON.parse(json); } catch (_) { return; }
     if (!data || typeof data !== "object" || data.session !== c.session) return;
     if (event === "netplay.answer") {
@@ -146,7 +146,7 @@
     }
   }
 
-  function send(id, bytes, n) {
+  function send(id: any, bytes: any, n: any) {
     const c = conns.get(id);
     if (!c || !c.dc || c.state !== "open" || !bytes) return false;
     if (!(n > 0) || n > MAX_PACKET || n > bytes.length) { c.sendDropped++; return false; }
@@ -158,7 +158,7 @@
     } catch (_) { c.sendDropped++; return false; }
   }
 
-  function recv(id, dst) {
+  function recv(id: any, dst: any) {
     const c = conns.get(id);
     if (!c || c.count === 0 || !dst) return -1;
     const n = Math.min(c.lens[c.head], dst.length);
@@ -170,20 +170,20 @@
 
   // The worker that adopted a channel reports its "open" and "closed" here,
   // so failure and closure keep their meaning for the connection.
-  function adopted(id, next) {
+  function adopted(id: any, next: any) {
     const c = conns.get(id);
     if (c && c.adopted && (next === "open" || next === "closed")) notify(c, next);
   }
 
-  function state(id) { const c = conns.get(id); return c ? c.state : "closed"; }
+  function state(id: any) { const c = conns.get(id); return c ? c.state : "closed"; }
 
-  function stats(id) {
+  function stats(id: any) {
     const c = conns.get(id);
     if (!c) return null;
     return { received: c.received, receiveDropped: c.receiveDropped, sent: c.sent, sendDropped: c.sendDropped, queued: c.count };
   }
 
-  function close(id) {
+  function close(id: any) {
     const c = conns.get(id);
     if (!c) return;
     if (c.state !== "failed") c.state = "closed";
@@ -193,11 +193,11 @@
 
   const api = { version: 1, supported, open, signal, send, recv, state, stats, close, adopted };
   // The typed host namespace, like __gosx.workbench. No new ambient global.
-  const host = window.__gosx;
+  const host: any = (window as any).__gosx;
   if (!host) return;
   host.netplay = api;
 
-  const register = window.__gosx_register_bootstrap_feature;
+  const register: any = (window as any).__gosx_register_bootstrap_feature;
   if (typeof register === "function") {
     register("netplay", function() {
       return {

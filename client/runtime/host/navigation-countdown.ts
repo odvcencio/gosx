@@ -1,5 +1,49 @@
+interface GosxCountdownTier {
+  seconds: number;
+  token: string;
+}
+type GosxCountdownFormat = "dhms" | "mm:ss";
+interface GosxCountdownState {
+  root: Element;
+  targetMs: number;
+  hasSegments: boolean;
+  segments: Record<string, Element[]>;
+  format: GosxCountdownFormat | null;
+  warnTiers: GosxCountdownTier[];
+  cueTiers: GosxCountdownTier[];
+  then: boolean;
+}
+interface GosxCountdownApi {
+  AUDIO_CUE_NAMES: Record<string, unknown>;
+  COUNTDOWN_ATTR: string;
+  COUNTDOWN_THEN_ATTR: string;
+  countdownTarget: (root: Element) => number | null;
+  findCountdownRootElements: () => Element[];
+  isValidCountdownWarnClassToken: (token: string) => boolean;
+  playCountdownCue: (token: string) => void;
+  reportNavigationFailure: (operation: string, error: unknown, details: { source: string }) => void;
+  requestCountdownRevalidation: (callback: (error: unknown) => void) => boolean;
+  retargetCountdownRoot: (target: Node) => void;
+  setElementClassActive: (element: Element, token: string, active: boolean) => void;
+  toArray: <T>(value: ArrayLike<T>) => T[];
+  windowLocationHref: () => string;
+}
+interface GosxCountdownCompanion {
+  scan: () => void;
+  cancel: () => void;
+  retarget: (root: Element, targetMs: number) => void;
+}
+interface GosxCountdownWindow {
+  __gosx: {
+    host: {
+      navigationCompanions: {
+        register: (name: string, install: (api: GosxCountdownApi) => GosxCountdownCompanion) => void;
+      };
+    };
+  };
+}
 // GoSX navigation countdown companion.
-window.__gosx.host.navigationCompanions.register("countdown", function install(api) {
+(window as unknown as GosxCountdownWindow).__gosx.host.navigationCompanions.register("countdown", function install(api: GosxCountdownApi) {
   const {
     AUDIO_CUE_NAMES, COUNTDOWN_ATTR, COUNTDOWN_THEN_ATTR, countdownTarget,
     findCountdownRootElements, isValidCountdownWarnClassToken,
@@ -35,9 +79,9 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
   // the then="revalidate" trigger's own re-fire guard lives in
   // countdownFiredTargets below instead, deliberately OUTSIDE this
   // per-generation counter — see its doc comment for why.
-  let countdownRoots = [];
-  let countdownTimerHandle = null;
-  let countdownObserver = null;
+  let countdownRoots: GosxCountdownState[] = [];
+  let countdownTimerHandle: ReturnType<typeof setInterval> | null = null;
+  let countdownObserver: MutationObserver | null = null;
   let countdownGeneration = 0;
   // countdownFiredTargets and countdownThenLastFiredAt back
   // then="revalidate" (gosx#178 review finding B1): see triggerCountdownThen
@@ -45,7 +89,7 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
   // module-level and deliberately never reset by setupPageCountdowns or
   // countdownGeneration — their whole job is to survive the very rescan a
   // countdown's own trigger causes.
-  const countdownFiredTargets = new Set();
+  const countdownFiredTargets = new Set<number>();
   // countdownCueFiredKeys backs data-gosx-countdown-cue (gosx#213): a
   // one-shot-per-crossing Set exactly like countdownFiredTargets above,
   // keyed by "<targetMs>|<thresholdSeconds>|<cueName>" instead of just
@@ -60,7 +104,7 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
   // countdown resets" means here. Deliberately never reset by
   // countdownGeneration, for the same reason countdownFiredTargets never
   // is.
-  const countdownCueFiredKeys = new Set();
+  const countdownCueFiredKeys = new Set<string>();
 
   // ---------------------------------------------------------------------
   // Declarative countdown (data-gosx-countdown, gosx#178)
@@ -87,7 +131,7 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
   // threshold half of a data-gosx-countdown-warn or data-gosx-countdown-cue
   // pair (gosx#213) — rather than only the warn attribute, which used to
   // be its only caller.
-  function parseCountdownThresholdSeconds(value) {
+  function parseCountdownThresholdSeconds(value: string | null | undefined): number | null {
     const trimmed = String(value == null ? "" : value).trim();
     if (!trimmed) return null;
     if (/^[0-9]+$/.test(trimmed)) {
@@ -103,7 +147,7 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
   // isValidCountdownCueToken accepts only a name from the fixed
   // synthesized tone vocabulary (see "Shared synthesized audio cues"
   // above) for data-gosx-countdown-cue (gosx#213).
-  function isValidCountdownCueToken(token) {
+  function isValidCountdownCueToken(token: string): boolean {
     return Object.prototype.hasOwnProperty.call(AUDIO_CUE_NAMES, token);
   }
 
@@ -120,10 +164,10 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
   // the whole declaration and warning once: the same fail-closed choice
   // buildCountdownState already makes for every other countdown attribute
   // below.
-  function parseCountdownTierPairs(value, isValidToken) {
+  function parseCountdownTierPairs(value: string | null | undefined, isValidToken: (token: string) => boolean): GosxCountdownTier[] | null {
     const trimmed = String(value == null ? "" : value).trim();
     if (!trimmed) return null;
-    const tiers = [];
+    const tiers: GosxCountdownTier[] = [];
     for (const rawPair of trimmed.split(",")) {
       const pair = rawPair.trim();
       const splitAt = pair.indexOf(":");
@@ -136,11 +180,11 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
     return tiers;
   }
 
-  function countdownPad2(n) {
+  function countdownPad2(n: number): string {
     return String(n).padStart(2, "0");
   }
 
-  function countdownComponents(totalSeconds) {
+  function countdownComponents(totalSeconds: number): { days: number; hours: number; minutes: number; seconds: number } {
     const clamped = Math.max(0, totalSeconds);
     return {
       days: Math.floor(clamped / 86400),
@@ -150,12 +194,12 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
     };
   }
 
-  function formatCountdownDHMS(totalSeconds) {
+  function formatCountdownDHMS(totalSeconds: number): string {
     const c = countdownComponents(totalSeconds);
     return c.days + "d " + countdownPad2(c.hours) + ":" + countdownPad2(c.minutes) + ":" + countdownPad2(c.seconds);
   }
 
-  function formatCountdownMMSS(totalSeconds) {
+  function formatCountdownMMSS(totalSeconds: number): string {
     const clamped = Math.max(0, totalSeconds);
     const minutes = Math.floor(clamped / 60);
     const seconds = Math.floor(clamped % 60);
@@ -192,8 +236,8 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
   // means only the four names this object was seeded with can ever match,
   // even for a value like "__proto__" that behaves unusually as a plain
   // object's live key.
-  function findCountdownSegments(root) {
-    const segments = Object.create(null);
+  function findCountdownSegments(root: Element): Record<string, Element[]> {
+    const segments: Record<string, Element[]> = Object.create(null);
     for (const name of COUNTDOWN_SEGMENT_NAMES) {
       segments[name] = [];
     }
@@ -201,19 +245,20 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
     return segments;
   }
 
-  function collectCountdownSegments(node, segments) {
+  function collectCountdownSegments(node: Node, segments: Record<string, Element[]>): void {
     for (const child of toArray(node.childNodes)) {
       if (!child || child.nodeType !== 1) continue;
-      if (child.hasAttribute && child.hasAttribute(COUNTDOWN_ATTR)) {
+      const element = child as unknown as Element;
+      if (element.hasAttribute && element.hasAttribute(COUNTDOWN_ATTR)) {
         continue;
       }
-      if (child.hasAttribute && child.hasAttribute(COUNTDOWN_SEGMENT_ATTR)) {
-        const name = child.getAttribute(COUNTDOWN_SEGMENT_ATTR);
-        if (Object.prototype.hasOwnProperty.call(segments, name)) {
-          segments[name].push(child);
+      if (element.hasAttribute && element.hasAttribute(COUNTDOWN_SEGMENT_ATTR)) {
+        const name = element.getAttribute(COUNTDOWN_SEGMENT_ATTR);
+        if (Object.prototype.hasOwnProperty.call(segments, name as string)) {
+          segments[name as string].push(element);
         }
       }
-      collectCountdownSegments(child, segments);
+      collectCountdownSegments(element, segments);
     }
   }
 
@@ -223,7 +268,7 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
   // for an invalid instant — the element is then left exactly as the
   // server rendered it, matching data-gosx-revalidate-interval's own
   // "disabled, not an error" handling of a bad declarative value.
-  function buildCountdownState(root) {
+  function buildCountdownState(root: Element): GosxCountdownState | null {
     const rawInstant = root.getAttribute(COUNTDOWN_ATTR);
     const targetMs = countdownTarget(root);
     if (targetMs == null) {
@@ -237,7 +282,7 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
     const segments = findCountdownSegments(root);
     const hasSegments = COUNTDOWN_SEGMENT_NAMES.some(function(name) { return segments[name].length > 0; });
 
-    let format = null;
+    let format: GosxCountdownFormat | null = null;
     const hasFormatAttr = root.hasAttribute(COUNTDOWN_FORMAT_ATTR);
     if (!hasSegments) {
       const rawFormat = root.getAttribute(COUNTDOWN_FORMAT_ATTR);
@@ -289,7 +334,7 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
     // countdown has no live tiers of this kind", whether because the
     // author never wrote the attribute or because what they wrote failed
     // to parse.
-    let warnTiers = [];
+    let warnTiers: GosxCountdownTier[] = [];
     if (root.hasAttribute(COUNTDOWN_WARN_ATTR)) {
       const rawWarn = root.getAttribute(COUNTDOWN_WARN_ATTR);
       const parsedWarn = parseCountdownTierPairs(rawWarn, isValidCountdownWarnClassToken);
@@ -304,7 +349,7 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
       }
     }
 
-    let cueTiers = [];
+    let cueTiers: GosxCountdownTier[] = [];
     if (root.hasAttribute(COUNTDOWN_CUE_ATTR)) {
       const rawCue = root.getAttribute(COUNTDOWN_CUE_ATTR);
       const parsedCue = parseCountdownTierPairs(rawCue, isValidCountdownCueToken);
@@ -331,13 +376,13 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
     };
   }
 
-  function renderCountdownState(state, remainderSeconds) {
+  function renderCountdownState(state: GosxCountdownState, remainderSeconds: number): void {
     if (state.hasSegments) {
       const c = countdownComponents(remainderSeconds);
-      const values = { days: c.days, hours: c.hours, minutes: c.minutes, seconds: c.seconds };
-      COUNTDOWN_SEGMENT_NAMES.forEach(function(name) {
+      const values: Record<string, number> = { days: c.days, hours: c.hours, minutes: c.minutes, seconds: c.seconds };
+      COUNTDOWN_SEGMENT_NAMES.forEach(function(name: string) {
         const text = countdownPad2(values[name]);
-        state.segments[name].forEach(function(el) {
+        state.segments[name].forEach(function(el: Element) {
           el.textContent = text;
         });
       });
@@ -373,7 +418,7 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
   // setupPageCountdowns/countdownGeneration), means the SAME instant is
   // recognized as already handled no matter how many times a rescan
   // rebuilds a state record for it.
-  function updateCountdownState(state, nowMs) {
+  function updateCountdownState(state: GosxCountdownState, nowMs: number): boolean {
     const remainderMs = Math.max(0, state.targetMs - nowMs);
     const remainderSeconds = Math.floor(remainderMs / 1000);
     renderCountdownState(state, remainderSeconds);
@@ -403,15 +448,15 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
   }
 
 
-  function triggerCountdownThen() {
+  function triggerCountdownThen(): boolean {
     const generation = countdownGeneration;
-    return requestCountdownRevalidation(function(error) {
+    return requestCountdownRevalidation(function(error: unknown) {
       if (generation !== countdownGeneration) return;
       reportNavigationFailure("countdown revalidation", error, { source: windowLocationHref() });
     });
   }
 
-  function updateCountdownTarget(root, targetMs) {
+  function updateCountdownTarget(root: Element, targetMs: number): void {
     const state = countdownRoots.find(candidate => candidate.root === root);
     if (state) {
       state.targetMs = targetMs;
@@ -419,17 +464,17 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
     }
   }
 
-  function ensureCountdownTimer() {
+  function ensureCountdownTimer(): void {
     if (countdownTimerHandle == null && countdownRoots.length) {
       countdownTimerHandle = setInterval(runCountdownTick, COUNTDOWN_TICK_MS);
     }
   }
 
-  function observeCountdownRoots() {
+  function observeCountdownRoots(): void {
     if (countdownObserver) countdownObserver.disconnect();
     countdownObserver = null;
     if (typeof MutationObserver !== "function" || !countdownRoots.length) return;
-    countdownObserver = new MutationObserver(function(records) {
+    countdownObserver = new MutationObserver(function(records: MutationRecord[]) {
       for (const entry of records) {
         if (entry && entry.type === "attributes" && entry.attributeName === COUNTDOWN_ATTR) retargetCountdownRoot(entry.target);
       }
@@ -439,7 +484,7 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
     }
   }
 
-  function runCountdownTick() {
+  function runCountdownTick(): void {
     const now = Date.now();
     let allFinished = true;
     for (const state of countdownRoots) {
@@ -456,7 +501,7 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
     }
   }
 
-  function teardownPageCountdowns() {
+  function teardownPageCountdowns(): void {
     if (countdownTimerHandle != null) {
       clearInterval(countdownTimerHandle);
     }
@@ -480,13 +525,13 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
   // comment below — so its own first update can land sooner than a full
   // second after THIS call; the interval is deliberately never restarted
   // just because a rescan ran.
-  function setupPageCountdowns() {
+  function setupPageCountdowns(): void {
     // Every call — page boot, every soft navigation, and every
     // gosx:region:after rescan — starts a new generation, even one that
     // ends up finding no countdown roots at all. See countdownGeneration's
     // declaration for why.
     countdownGeneration += 1;
-    const states = [];
+    const states: GosxCountdownState[] = [];
     for (const root of findCountdownRootElements()) {
       // gosx#178 review finding B2, second layer: buildCountdownState (and
       // everything it calls) must never be able to take the whole
@@ -496,7 +541,7 @@ window.__gosx.host.navigationCompanions.register("countdown", function install(a
       // backstop for any other countdown defect this or a future change
       // introduces — one bad root must degrade to "this countdown is
       // disabled", never to "window.__gosx.navigation never publishes".
-      let state = null;
+      let state: GosxCountdownState | null = null;
       try {
         state = buildCountdownState(root);
       } catch (error) {

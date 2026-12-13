@@ -1,6 +1,7 @@
 package teamai
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
 	"strings"
@@ -112,6 +113,75 @@ func runTicks(ex *Executor, w *World, n int, each func(cmds []Command)) {
 			Integrate(&w.Agents[j], cmds[j].Vel, ex.dt)
 		}
 		w.Tick++
+	}
+}
+
+func TestInterruptSeesLatchedTargetOnLaterTicks(t *testing.T) {
+	b := miniBook(t, nil, func(s *Spec) {
+		s.Rules = append(s.Rules, RuleSpec{Name: "has_target", Fact: "target.exists", Op: ">=", Value: f64(1)})
+		s.Assignments = []AssignmentSpec{{Name: "hunt", Steps: []StepSpec{
+			{Do: "pursue", Target: "object:ball", Radius: 0.6, Latch: true},
+			{Label: "alarm", Do: "hold", Duration: 10},
+		}, Interrupts: []InterruptSpec{{When: "has_target", Goto: "alarm"}}}}
+	})
+	ex, _ := NewExecutor(b, Options{Step: testDT})
+	w := oneAgentWorld(b, Body{MaxSpeed: 5})
+	ex.Reset(1, 2)
+	a, _ := b.AssignmentID("hunt")
+	ex.Assign(0, a)
+	// Tick 1: the pursuit begins and latches its target; the interrupt cannot
+	// fire yet because no target existed when it was evaluated.
+	ex.Step(w)
+	if got := ex.Agent(0); got.Step != 0 || got.Target != Object(0) {
+		t.Fatalf("after tick 1: %+v, want step 0 latched on object 0", got)
+	}
+	// Tick 2: the interrupt must see the latched target and fire.
+	ex.Step(w)
+	if got := ex.Agent(0); got.Step != 1 {
+		t.Fatalf("after tick 2: step = %d (%v), want interrupt to alarm step 1", got.Step, got.Kind)
+	}
+}
+
+func TestEmptyGotoIsRejected(t *testing.T) {
+	s := ctfSpec(3)
+	// Path decide segment (index 1) with its branch destination omitted.
+	s.Paths[0].Segments[1].Branches[0].Goto = ""
+	if _, err := Compile(s, nil); err == nil || !strings.Contains(err.Error(), "goto") {
+		t.Fatalf("path empty goto: err = %v, want a goto diagnostic", err)
+	}
+
+	s2 := ctfSpec(3)
+	// Assignment "chase" decide step with its branch destination omitted.
+	for i := range s2.Assignments {
+		if s2.Assignments[i].Name == "chase" {
+			for j := range s2.Assignments[i].Steps {
+				if len(s2.Assignments[i].Steps[j].Branches) > 0 {
+					s2.Assignments[i].Steps[j].Branches[0].Goto = ""
+				}
+			}
+		}
+	}
+	if _, err := Compile(s2, nil); err == nil || !strings.Contains(err.Error(), "goto") {
+		t.Fatalf("assignment empty goto: err = %v, want a goto diagnostic", err)
+	}
+}
+
+func TestVec2RejectsNullCoordinates(t *testing.T) {
+	for _, src := range []string{"[null,1]", "[1,null]"} {
+		v := Vec2{X: 9, Y: 9}
+		if err := json.Unmarshal([]byte(src), &v); err == nil {
+			t.Errorf("%s: decoded as %v, want error", src, v)
+		}
+		if v.X != 9 || v.Y != 9 {
+			t.Errorf("%s: receiver mutated on error: %v", src, v)
+		}
+	}
+	var v Vec2
+	if err := json.Unmarshal([]byte("[0,1]"), &v); err != nil {
+		t.Fatalf("[0,1]: %v", err)
+	}
+	if v.X != 0 || v.Y != 1 {
+		t.Fatalf("[0,1] decoded as %v", v)
 	}
 }
 

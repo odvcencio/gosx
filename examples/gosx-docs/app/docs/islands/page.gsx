@@ -24,7 +24,7 @@ func Page() Node {
 			<p class="eyebrow">Working island</p>
 			<LiveCounter {...data.liveCounterProps} />
 			<p>
-				The button is server-rendered first, then hydrated as a small strict island.
+				This counter is server-rendered first, then hydrated as a small strict island. Click it to see the island run, or try GSX yourself in the <a href="/demos/playground" data-gosx-native="true">live compiler playground</a>.
 			</p>
 			{CodeBlock("gosx", data.liveCounterSample)}
 			<a
@@ -35,7 +35,7 @@ func Page() Node {
 		<div class="page-topper">
 			<span class="eyebrow">Selective interaction</span>
 			<p class="lede">
-				An island is a named GSX component whose supported state, expressions, handlers, and markup are compiled into a program for GoSX's shared browser VM.
+				An island is a named GSX component compiled for the shared browser VM. Supported state, expressions, handlers, and markup run there while the rest of the page stays ordinary server-rendered HTML.
 			</p>
 		</div>
 		<h2 id="island-model">Island model</h2>

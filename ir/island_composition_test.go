@@ -612,3 +612,49 @@ func TestLowerIslandComposedViewRejectsReservedDispatchAttrs(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateIslandSharedDefinitionValidatedOnce(t *testing.T) {
+	prog := &Program{
+		Nodes: []Node{
+			{Kind: NodeElement, Tag: "main", Children: []NodeID{1, 2, 7}},
+			{Kind: NodeComponent, Tag: "Pair", Span: Span{StartLine: 10}, Attrs: []Attr{{Kind: AttrExpr, Name: "Label", Expr: "bad +"}}},
+			{Kind: NodeComponent, Tag: "Pair", Span: Span{StartLine: 11}, Attrs: []Attr{{Kind: AttrExpr, Name: "Label", Expr: "alsoBad +"}}},
+			{Kind: NodeElement, Tag: "div", Children: []NodeID{4, 5}},
+			{Kind: NodeComponent, Tag: "Leaf"},
+			{Kind: NodeComponent, Tag: "Leaf"},
+			{Kind: NodeExpr, Text: "leafBad +", Span: Span{StartLine: 20}},
+			{Kind: NodeComponent, Tag: "Pair"},
+		},
+		Components: []Component{
+			{Name: "Root", Syntax: ComponentSyntaxStrict, Root: 0, IsIsland: true},
+			{Name: "Pair", Syntax: ComponentSyntaxStrict, Root: 3, PropsFields: map[string]string{"Label": "string"}},
+			{Name: "Leaf", Syntax: ComponentSyntaxStrict, Root: 6},
+		},
+	}
+	counts := map[int]int{}
+	for _, diag := range Validate(prog) {
+		counts[diag.Span.StartLine]++
+	}
+	if counts[20] != 1 {
+		t.Fatalf("shared Leaf definition validated %d times, want 1: %#v", counts[20], Validate(prog))
+	}
+	if counts[10] != 1 || counts[11] != 1 {
+		t.Fatalf("call sites not both checked once: %#v", counts)
+	}
+}
+
+func TestValidateIslandCompositionCycleStillDiagnosed(t *testing.T) {
+	prog := &Program{
+		Nodes: []Node{
+			{Kind: NodeComponent, Tag: "Loop"},
+			{Kind: NodeComponent, Tag: "Loop"},
+		},
+		Components: []Component{
+			{Name: "Root", Syntax: ComponentSyntaxStrict, Root: 0, IsIsland: true},
+			{Name: "Loop", Syntax: ComponentSyntaxStrict, Root: 1},
+		},
+	}
+	if diags := Validate(prog); !diagnosticsContain(diags, "composition cycle") {
+		t.Fatalf("Validate cycle diagnostics = %#v, want composition cycle", diags)
+	}
+}

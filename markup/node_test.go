@@ -57,3 +57,85 @@ func TestPlainTextAndExpr(t *testing.T) {
 		t.Fatal("IsZero must hold only for the zero Node")
 	}
 }
+
+func TestElReusedAttrListDoesNotShareBackingArray(t *testing.T) {
+	base := make(markup.AttrList, 1, 2)
+	base[0] = markup.Attr("id", "x")
+	first := markup.El("span", base, markup.Attrs(markup.Attr("title", "first")))
+	second := markup.El("span", base, markup.Attrs(markup.Attr("title", "second")))
+	if got, want := markup.RenderHTML(first), `<span id="x" title="first"></span>`; got != want {
+		t.Fatalf("first = %q, want %q", got, want)
+	}
+	if got, want := markup.RenderHTML(second), `<span id="x" title="second"></span>`; got != want {
+		t.Fatalf("second = %q, want %q", got, want)
+	}
+}
+
+func TestRenderHTMLIntegerAttributes(t *testing.T) {
+	n := markup.El("div", markup.Attrs(
+		markup.Attr("data-int", int(42)),
+		markup.Attr("data-neg-int", int(-7)),
+		markup.Attr("data-int64", int64(-42000000000)),
+		markup.Attr("data-uint", uint(7)),
+		markup.Attr("data-uint64", uint64(18446744073709551615)),
+	))
+	want := `<div data-int="42" data-neg-int="-7" data-int64="-42000000000" data-uint="7" data-uint64="18446744073709551615"></div>`
+	if got := markup.RenderHTML(n); got != want {
+		t.Fatalf("RenderHTML integer attrs = %q, want %q", got, want)
+	}
+}
+
+func TestRenderHTMLIconLinkDataURLOnlyOnLink(t *testing.T) {
+	const iconHref = "data:image/png;base64,iVBORw0KGgo="
+	// A <link rel="icon"> keeps its data: href verbatim (icon exemption
+	// from URL filtering).
+	icon := markup.El("link", markup.Attrs(
+		markup.Attr("rel", "icon"),
+		markup.Attr("href", iconHref),
+	))
+	if got, want := markup.RenderHTML(icon), `<link rel="icon" href="`+iconHref+`" />`; got != want {
+		t.Fatalf("icon link = %q, want %q", got, want)
+	}
+	// The same rel="icon" data: href on a non-link element gets no icon
+	// exemption and goes through ordinary URL filtering, which drops the
+	// data: URL.
+	nonLink := markup.El("a", markup.Attrs(
+		markup.Attr("rel", "icon"),
+		markup.Attr("href", iconHref),
+	), markup.Text("home"))
+	if got, want := markup.RenderHTML(nonLink), `<a rel="icon" href="#">home</a>`; got != want {
+		t.Fatalf("non-link rel=icon = %q, want %q", got, want)
+	}
+	// A <link> whose rel is not "icon" likewise gets no exemption.
+	stylesheet := markup.El("link", markup.Attrs(
+		markup.Attr("rel", "stylesheet"),
+		markup.Attr("href", iconHref),
+	))
+	if got, want := markup.RenderHTML(stylesheet), `<link rel="stylesheet" href="#" />`; got != want {
+		t.Fatalf("stylesheet link = %q, want %q", got, want)
+	}
+}
+
+func TestRenderHTMLVoidElementsCaseInsensitive(t *testing.T) {
+	tests := []struct {
+		name string
+		node markup.Node
+		want string
+	}{
+		{"uppercase BR", markup.El("BR"), `<BR />`},
+		{"mixed-case Link", markup.El("Link", markup.Attrs(markup.Attr("rel", "stylesheet"), markup.Attr("href", "/x.css"))), `<Link rel="stylesheet" href="/x.css" />`},
+		{"mixed-case Img", markup.El("Img", markup.Attrs(markup.Attr("src", "/x.png"), markup.Attr("alt", "x"))), `<Img src="/x.png" alt="x" />`},
+		{"six-letter source", markup.El("source", markup.Attrs(markup.Attr("src", "/x.mp4"))), `<source src="/x.mp4" />`},
+		{"uppercase DIV non-void", markup.El("DIV", markup.Text("x")), `<DIV>x</DIV>`},
+		{"mixed-case Span non-void", markup.El("Span", markup.Text("x")), `<Span>x</Span>`},
+		{"seven-letter section non-void", markup.El("section", markup.Text("x")), `<section>x</section>`},
+		{"one-letter A non-void", markup.El("A", markup.Attrs(markup.Attr("href", "/")), markup.Text("x")), `<A href="/">x</A>`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := markup.RenderHTML(tt.node); got != tt.want {
+				t.Fatalf("RenderHTML = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

@@ -1,6 +1,7 @@
 package scene
 
 import (
+	"bytes"
 	"reflect"
 	"sort"
 	"testing"
@@ -55,13 +56,16 @@ var sceneIRFieldMutators = map[string]func(ir *SceneIR){
 		ir.Environment.AmbientColor = "#123456"
 		ir.Environment.AmbientIntensity = 0.42
 	},
-	"PostEffects":        func(ir *SceneIR) { ir.PostEffects = append(ir.PostEffects, BloomIR{Threshold: 0.55}) },
-	"PostFXMaxPixels":    func(ir *SceneIR) { ir.PostFXMaxPixels = PostFXMaxPixels720p },
-	"ShadowMaxPixels":    func(ir *SceneIR) { ir.ShadowMaxPixels = 4096 },
-	"GPUDriven":          func(ir *SceneIR) { ir.GPUDriven = &GPUDrivenIR{Occlusion: true, ShadowCulling: true} },
-	"QualityLadder":      func(ir *SceneIR) { ir.QualityLadder = append(ir.QualityLadder, QualityRungIR{Name: "low"}) },
-	"QualityStartRung":   func(ir *SceneIR) { ir.QualityStartRung = 2 },
-	"PointQualityGroups": func(ir *SceneIR) { ir.PointQualityGroups = map[string]string{"dust": "props"} },
+	"PostEffects":          func(ir *SceneIR) { ir.PostEffects = append(ir.PostEffects, BloomIR{Threshold: 0.55}) },
+	"PostFXMaxPixels":      func(ir *SceneIR) { ir.PostFXMaxPixels = PostFXMaxPixels720p },
+	"ShadowMaxPixels":      func(ir *SceneIR) { ir.ShadowMaxPixels = 4096 },
+	"ShadowAtlas":          func(ir *SceneIR) { ir.ShadowAtlas = true },
+	"ShadowAtlasSize":      func(ir *SceneIR) { ir.ShadowAtlasSize = 2048 },
+	"ShadowAtlasMaxPixels": func(ir *SceneIR) { ir.ShadowAtlasMaxPixels = 1048576 },
+	"GPUDriven":            func(ir *SceneIR) { ir.GPUDriven = &GPUDrivenIR{Occlusion: true, ShadowCulling: true} },
+	"QualityLadder":        func(ir *SceneIR) { ir.QualityLadder = append(ir.QualityLadder, QualityRungIR{Name: "low"}) },
+	"QualityStartRung":     func(ir *SceneIR) { ir.QualityStartRung = 2 },
+	"PointQualityGroups":   func(ir *SceneIR) { ir.PointQualityGroups = map[string]string{"dust": "props"} },
 	"BackendCaps": func(ir *SceneIR) {
 		ir.BackendCaps = &capability.BackendCaps{Capable: []capability.Backend{"webgl"}}
 	},
@@ -392,4 +396,223 @@ func diffKindScenarioCommands(t *testing.T, options DiffOptions) []Command {
 		t.Fatal("the scenario produced no command; it proves nothing")
 	}
 	return commands
+}
+
+// This independent field-by-field reference is used only to verify the typed diff.
+// sceneIRDiffPolicy says how DiffScene treats one SceneIR field.
+type sceneIRDiffPolicy int
+
+const (
+	// sceneIRDiffed: a command kind carries the field, and DiffScene emits it.
+	sceneIRDiffed sceneIRDiffPolicy = iota
+	// sceneIRRemount: no command kind carries the field. DiffScene names it in
+	// Diff.RemountFields when it changes, so a caller resends the whole scene
+	// instead of losing the change.
+	sceneIRRemount
+	// sceneIRDerived: the field is computed, never authored. DiffScene ignores it,
+	// because the authored field it comes from is diffed or reported already.
+	sceneIRDerived
+)
+
+// sceneIRFieldPolicy is one field's entry in sceneIRFieldPolicies.
+type sceneIRFieldPolicy struct {
+	policy sceneIRDiffPolicy
+	// reason explains a policy other than sceneIRDiffed.
+	reason string
+	// changed reports whether the field differs. Set it only for sceneIRRemount.
+	changed func(previous, next *SceneIR) bool
+}
+
+// sceneIRFieldPolicies classifies every SceneIR field for the diff protocol.
+//
+// The table exists because a missing entry used to be invisible. Nine fields
+// produced no command and no diagnostic when they changed, so a collaborator who
+// changed the quality ladder or the motion program lost the edit with no way to
+// find out. Now every field is named, and
+// TestSceneIRFieldPoliciesCoverEveryField walks SceneIR by reflection and fails
+// when a new field joins without a decision.
+//
+// The reason is the same for most non-diffed fields: the client command protocol
+// has no kind that carries the field, and the numeric kinds are a wire contract
+// the browser runtime switches on. Adding one needs a matching runtime change, so
+// the honest answer today is to report the change and let the caller remount.
+var sceneIRFieldPolicies = map[string]sceneIRFieldPolicy{
+	"Groups":             {policy: sceneIRDiffed},
+	"Objects":            {policy: sceneIRDiffed},
+	"Models":             {policy: sceneIRDiffed},
+	"Points":             {policy: sceneIRDiffed},
+	"InstancedMeshes":    {policy: sceneIRDiffed},
+	"InstancedGLBMeshes": {policy: sceneIRDiffed},
+	"ComputeParticles":   {policy: sceneIRDiffed},
+	"WaterSystems":       {policy: sceneIRDiffed},
+	"Animations":         {policy: sceneIRDiffed},
+	"Labels":             {policy: sceneIRDiffed},
+	"Sprites":            {policy: sceneIRDiffed},
+	"Ribbons":            {policy: sceneIRDiffed},
+	"HTML":               {policy: sceneIRDiffed},
+	"Lights":             {policy: sceneIRDiffed},
+	"Environment":        {policy: sceneIRDiffed},
+	"PostEffects":        {policy: sceneIRDiffed},
+	"PostFXMaxPixels":    {policy: sceneIRDiffed},
+
+	"Schema": {
+		policy: sceneIRRemount,
+		reason: "The schema names the payload contract itself. A different schema means the " +
+			"records may not mean what this build reads, so no command sequence is safe.",
+		changed: func(previous, next *SceneIR) bool { return previous.Schema != next.Schema },
+	},
+	"ShadowMaxPixels": {
+		policy: sceneIRRemount,
+		reason: "A shadow atlas budget. The runtime sizes the atlas once at mount and no command " +
+			"kind resizes it.",
+		changed: func(previous, next *SceneIR) bool { return previous.ShadowMaxPixels != next.ShadowMaxPixels },
+	},
+	"ShadowAtlas": {
+		policy:  sceneIRRemount,
+		reason:  "The shared shadow atlas toggle, read at mount; no command kind switches shadow allocation modes.",
+		changed: func(previous, next *SceneIR) bool { return previous.ShadowAtlas != next.ShadowAtlas },
+	},
+	"ShadowAtlasSize": {
+		policy:  sceneIRRemount,
+		reason:  "The shared shadow atlas texture side length, allocated once at mount; no command kind resizes it.",
+		changed: func(previous, next *SceneIR) bool { return previous.ShadowAtlasSize != next.ShadowAtlasSize },
+	},
+	"ShadowAtlasMaxPixels": {
+		policy:  sceneIRRemount,
+		reason:  "The shared shadow atlas aggregate pixel cap, read once at mount; no command kind resizes it.",
+		changed: func(previous, next *SceneIR) bool { return previous.ShadowAtlasMaxPixels != next.ShadowAtlasMaxPixels },
+	},
+	"GPUDriven": {
+		policy: sceneIRRemount,
+		reason: "A WebGPU renderer mode the client reads from the scene at mount. No command kind " +
+			"carries it.",
+		changed: func(previous, next *SceneIR) bool {
+			return !sceneRecordJSONEqual(previous.GPUDriven, next.GPUDriven)
+		},
+	},
+	"QualityLadder": {
+		policy: sceneIRRemount,
+		reason: "The client quality governor reads the ladder at mount. No command kind replaces it.",
+		changed: func(previous, next *SceneIR) bool {
+			return !sceneRecordJSONEqual(previous.QualityLadder, next.QualityLadder)
+		},
+	},
+	"QualityStartRung": {
+		policy:  sceneIRRemount,
+		reason:  "The governor's starting rung, read at mount with the ladder.",
+		changed: func(previous, next *SceneIR) bool { return previous.QualityStartRung != next.QualityStartRung },
+	},
+	"PointQualityGroups": {
+		policy: sceneIRRemount,
+		reason: "Maps a runtime-extracted points layer to a ladder group. The governor reads it at " +
+			"mount, and no command kind replaces it.",
+		changed: func(previous, next *SceneIR) bool {
+			return !sceneRecordJSONEqual(previous.PointQualityGroups, next.PointQualityGroups)
+		},
+	},
+	"ComputeGraphs": {
+		policy: sceneIRRemount,
+		reason: "Custom Elio compute graphs require loading the gated graph runner chunk at mount " +
+			"and compiling GPU pipelines; no incremental client command kind replaces them.",
+		changed: func(previous, next *SceneIR) bool {
+			return !sceneRecordJSONEqual(previous.ComputeGraphs, next.ComputeGraphs)
+		},
+	},
+	"Deformables": {
+		policy: sceneIRRemount,
+		reason: "Deformable simulation passes require loading the gated deformable runtime chunk " +
+			"and allocating GPU vertex and solver buffers at mount; no incremental client command kind replaces them.",
+		changed: func(previous, next *SceneIR) bool {
+			return !sceneRecordJSONEqual(previous.Deformables, next.Deformables)
+		},
+	},
+	"BackendCaps": {
+		policy: sceneIRRemount,
+		reason: "The honesty-gate verdict: which backends can render this scene faithfully. The " +
+			"server computes it from the scene and ships it once, and the client picks a backend from " +
+			"it at mount. A live surface cannot re-gate itself, so a changed verdict means the mounted " +
+			"backend may no longer be honest for the scene it now shows. Two scenes lowered by the same " +
+			"build agree here, so this reports nothing on a normal edit.",
+		changed: func(previous, next *SceneIR) bool {
+			return !sceneRecordJSONEqual(previous.BackendCaps, next.BackendCaps)
+		},
+	},
+	"ShaderLib": {
+		policy: sceneIRRemount,
+		reason: "A content-addressed side table for shader sources hoisted out of records. " +
+			"UnmarshalJSON inflates every ref back into its record and clears the table, so a decoded " +
+			"scene never reaches here with entries. A hand-built scene can, and then the records hold " +
+			"refs whose meaning lives only in this table: comparing records alone would call two " +
+			"different shaders equal.",
+		changed: func(previous, next *SceneIR) bool {
+			return !sceneRecordJSONEqual(previous.ShaderLib, next.ShaderLib)
+		},
+	},
+	"ModelTemplates": {
+		policy: sceneIRRemount,
+		reason: "A content-addressed side table for the uniforms, shader layout and attachments " +
+			"that models share. UnmarshalJSON inflates every model's template back into the model " +
+			"and clears the table, so a decoded scene never reaches here with entries. A hand-built " +
+			"scene can, and then the models hold template names whose meaning lives only in this " +
+			"table: comparing models alone would call two different templates equal.",
+		changed: func(previous, next *SceneIR) bool {
+			return !sceneRecordJSONEqual(previous.ModelTemplates, next.ModelTemplates)
+		},
+	},
+	"MotionProgram": {
+		policy: sceneIRRemount,
+		reason: "The encoded transform motion timeline. No command kind carries it. A spin edit also " +
+			"changes the owning object record, which does produce a command, but the timeline the " +
+			"runtime plays arrives only with the scene.",
+		changed: func(previous, next *SceneIR) bool {
+			return !bytes.Equal(previous.MotionProgram, next.MotionProgram)
+		},
+	},
+	"MaterialMotionProgram": {
+		policy: sceneIRRemount,
+		reason: "The encoded material-uniform motion timeline. No command kind carries it, and no " +
+			"record field mirrors it, so a change here is invisible in every other field.",
+		changed: func(previous, next *SceneIR) bool {
+			return !bytes.Equal(previous.MaterialMotionProgram, next.MaterialMotionProgram)
+		},
+	},
+
+	"SpinTracks": {
+		policy: sceneIRDerived,
+		reason: "An in-memory facade over motion core, tagged json:\"-\". Graph.SceneIR encodes it " +
+			"into MotionProgram, which is reported, so diffing both would report one change twice.",
+	},
+	"MaterialTracks": {
+		policy: sceneIRDerived,
+		reason: "An in-memory facade, tagged json:\"-\". MaterialMotionProgram carries its encoded " +
+			"form and is reported.",
+	},
+}
+
+// sceneIRRemountFieldNames lists every sceneIRRemount field in sorted order, so
+// Diff.RemountFields is stable across calls and across builds. Map iteration
+// order is random, and a caller that compares two diffs needs a stable list.
+var sceneIRRemountFieldNames = sortedRemountFieldNames()
+
+func sortedRemountFieldNames() []string {
+	names := make([]string, 0, len(sceneIRFieldPolicies))
+	//gosx:allow map-range keys are sorted on the next lines
+	for name, policy := range sceneIRFieldPolicies {
+		if policy.policy == sceneIRRemount {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// sceneIRRemountFields returns the changed fields no command kind can carry.
+func sceneIRRemountFields(previous, next *SceneIR) []string {
+	var changed []string
+	for _, name := range sceneIRRemountFieldNames {
+		if sceneIRFieldPolicies[name].changed(previous, next) {
+			changed = append(changed, name)
+		}
+	}
+	return changed
 }

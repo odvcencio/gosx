@@ -53,7 +53,12 @@ func Layout() Node {
 						<h1 class="docs-header__title">{data.title}</h1>
 						<p class="docs-header__description">{data.description}</p>
 						<If cond={docsLiveDemo != nil}>
-							<a class="docs-header__live" href={docsLiveDemo.href} data-gosx-link="true">
+							<a
+								class="docs-header__live"
+								href={docsLiveDemo.href}
+								data-gosx-native={docsLiveDemo.native}
+								data-gosx-link="true"
+							>
 								<span class="docs-header__live-kicker">See it live</span>
 								<span class="docs-header__live-title">{docsLiveDemo.title}</span>
 								<span aria-hidden="true">↗</span>

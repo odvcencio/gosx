@@ -577,7 +577,21 @@ test("non-uniform node scale transforms primitive-local baked morph data", () =>
 
 // --- malformed accessors and length bounds ------------------------------------
 
-test("malformed target accessors and short delta lengths stay safe", () => {
+test("missing and short morph accessors fail preflight at the affected target", () => {
+  const { context } = createLoaderContext();
+  loadFixture(context, { mesh: [0, 1], node: null }, null);
+  for (const id of [99, 10]) {
+    assert.throws(() => call(context, `
+      morphDoc.accessors[10] = {
+        bufferView: 0, byteOffset: 144, componentType: 5126, count: 2, type: "VEC3",
+      };
+      morphDoc.meshes[0].primitives[0].targets[1].POSITION = ${id};
+      gltfExtractScene(morphDoc, buffer);
+    `), /meshes\[0\].primitives\[0\].targets\[1\].POSITION/);
+  }
+});
+
+test("primitive folding remains safe for malformed and short inputs below document preflight", () => {
   // Target 0's channels are malformed (skipped below); target 1 carries the
   // short POSITION accessor that must degrade safely.
   const { context } = createLoaderContext();
@@ -591,11 +605,11 @@ test("malformed target accessors and short delta lengths stay safe", () => {
       bufferView: 0, byteOffset: 144, componentType: 5126, count: 2, type: "VEC3",
     });
     morphDoc.meshes[0].primitives[0].targets[1].POSITION = 10;
-    var scene = gltfExtractScene(morphDoc, buffer);
-    var positions = Array.from(scene.objects[0].vertices.positions);
-    var normals = Array.from(scene.objects[0].vertices.normals);
+    var vertices = gltfExtractMeshPrimitive(morphDoc, morphDoc.meshes[0].primitives[0], buffer, null, [0, 1]);
+    var positions = Array.from(vertices.positions);
+    var normals = Array.from(vertices.normals);
     ({
-      indices: scene.objects[0].vertices.indices ? Array.from(scene.objects[0].vertices.indices) : null,
+      indices: vertices.indices ? Array.from(vertices.indices) : null,
       positions: positions,
       allFinite: positions.every(function(v) { return isFinite(v); })
         && normals.every(function(v) { return isFinite(v); }),

@@ -121,6 +121,10 @@ fn vs_main(
 
   var out : VSOut;
   out.pos      = scene.viewProj * world;
+  // mat4Perspective produces OpenGL clip depth (-w..w); WebGPU clips depth
+  // outside 0..w, so remap z at this pass boundary (as shadow.wgsl does for
+  // its own output). w is untouched, so the viewZ selection below is unaffected.
+  out.pos.z    = (out.pos.z + out.pos.w) * 0.5;
   out.worldPos = world.xyz;
   out.worldNrm = worldNormal;
   out.color    = color;

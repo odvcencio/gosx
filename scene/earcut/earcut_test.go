@@ -117,3 +117,12 @@ func assertIntsEqual(t *testing.T, got, want []int) {
 		}
 	}
 }
+
+func TestEmptyHoleIndexDoesNotPanic(t *testing.T) {
+	square := []float64{0, 0, 4, 0, 4, 4, 0, 4}
+	want := Triangulate(square, nil, 2)
+	got := Triangulate(square, []int{4}, 2)
+	if len(got) != len(want) {
+		t.Fatalf("empty hole triangles = %v, want same count as no-hole %v", got, want)
+	}
+}

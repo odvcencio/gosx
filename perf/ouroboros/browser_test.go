@@ -2,12 +2,14 @@ package ouroboros
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -2160,4 +2162,87 @@ func stringFromAny(value any) string {
 		return s
 	}
 	return ""
+}
+
+func TestSummarizeTraceTotalsIncludeEventsBelowDisplayCut(t *testing.T) {
+	var events []string
+	for i := 0; i < 21; i++ {
+		events = append(events, `{"name":"EvaluateScript","cat":"v8","dur":1000}`)
+	}
+	trace := []byte(`{"traceEvents":[` + strings.Join(events, ",") + `]}`)
+	summary := summarizeTrace("trace.json", trace)
+	if summary.TotalsMs["EvaluateScript"] != 21 {
+		t.Fatalf("EvaluateScript total = %v ms, want 21 (21 events of 1ms)", summary.TotalsMs["EvaluateScript"])
+	}
+	if len(summary.Events) != 20 {
+		t.Fatalf("display events = %d, want the top 20", len(summary.Events))
+	}
+}
+
+func writeFixtureApp(t *testing.T, body string) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeFile(t, dir, "go.mod", "module fixture\n\ngo 1.26\n")
+	writeFile(t, dir, "main.go", body)
+	return dir
+}
+
+func TestFixtureServerCloseReleasesPort(t *testing.T) {
+	app := writeFixtureApp(t, `package main
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+)
+
+func main() {
+	port := os.Getenv("PORT")
+	mux := http.NewServeMux()
+	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") })
+	if err := http.ListenAndServe("127.0.0.1:"+port, mux); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+`)
+	port, err := freePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	server, err := startGoRunFixtureServer(context.Background(), app, port, []string{"/readyz"}, &log)
+	if err != nil {
+		t.Fatalf("start fixture: %v\nlog:\n%s", err, log.String())
+	}
+	server.Close()
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatalf("port %d still bound after Close: %v", port, err)
+	}
+	_ = ln.Close()
+}
+
+func TestFixtureServerStartupTimeoutReleasesPort(t *testing.T) {
+	old := fixtureReadyTimeout
+	fixtureReadyTimeout = 1500 * time.Millisecond
+	t.Cleanup(func() { fixtureReadyTimeout = old })
+	app := writeFixtureApp(t, `package main
+
+import "time"
+
+func main() { time.Sleep(time.Minute) }
+`)
+	port, err := freePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := startGoRunFixtureServer(context.Background(), app, port, []string{"/readyz"}, io.Discard); err == nil {
+		t.Fatal("never-ready fixture unexpectedly started")
+	}
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatalf("port %d still bound after startup timeout: %v", port, err)
+	}
+	_ = ln.Close()
 }

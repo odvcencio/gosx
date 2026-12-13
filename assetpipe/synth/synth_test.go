@@ -143,3 +143,51 @@ func TestTerrainRecipeSplattingAndValidation(t *testing.T) {
 		t.Fatalf("expected cycle error, got %v", err)
 	}
 }
+
+func TestValidateRejectsUnknownHeightNode(t *testing.T) {
+	r := sampleWeatheredStoneRecipe()
+	r.Outputs.HeightNode = "typo"
+	if err := Validate(&r); err == nil {
+		t.Fatal("Validate accepted an unknown height node")
+	}
+	if _, err := Compile(&r); err == nil {
+		t.Fatal("Compile accepted an unknown height node")
+	}
+	if _, err := EncodeBinary(&r); err == nil {
+		t.Fatal("EncodeBinary accepted an unknown height node")
+	}
+}
+
+func TestEvaluateSampleUsesExplicitRoughnessAndAO(t *testing.T) {
+	r := Recipe{
+		Version:    RecipeSchemaVersion,
+		Name:       "explicit-orm",
+		Kind:       KindMaterial,
+		Resolution: [2]int{64, 64},
+		Seed:       7,
+		Nodes: []Node{
+			{ID: "height", Op: OpFBM, Scale: 4, Octaves: 3},
+			{ID: "albedo", Op: OpColorRamp, Inputs: []string{"height"}, Stops: []ColorStop{{Pos: 0, Color: [4]float32{0.5, 0.4, 0.3, 1}}, {Pos: 1, Color: [4]float32{0.6, 0.5, 0.4, 1}}}},
+			{ID: "zero", Op: OpColorRamp, Inputs: []string{"height"}, Stops: []ColorStop{{Pos: 0, Color: [4]float32{0, 0, 0, 1}}, {Pos: 1, Color: [4]float32{0, 0, 0, 1}}}},
+		},
+		Outputs: OutputsSpec{
+			HeightNode:    "height",
+			AlbedoNode:    "albedo",
+			RoughnessNode: "zero",
+			AONode:        "zero",
+		},
+	}
+	compiled, err := Compile(&r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, uv := range [][2]float32{{0.1, 0.2}, {0.5, 0.5}, {0.9, 0.3}} {
+		out := EvaluateSample(compiled, uv[0], uv[1])
+		if out.ORM[0] != 0 {
+			t.Fatalf("at %v AO = %v, want explicit 0", uv, out.ORM[0])
+		}
+		if out.ORM[1] != 0 {
+			t.Fatalf("at %v roughness = %v, want explicit 0", uv, out.ORM[1])
+		}
+	}
+}

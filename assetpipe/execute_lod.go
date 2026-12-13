@@ -201,6 +201,25 @@ type simplifySummary struct {
 	rmsErrorFraction float64
 }
 
+// primitiveTriangleCounts counts a primitive's triangles and vertices
+// without requiring it to be simplifiable, so skipped primitives still
+// appear in the LOD summary totals.
+func primitiveTriangleCounts(document *gltfedit.Document, primitive *gltfedit.Primitive) (triangles, vertices int) {
+	if position, ok := primitive.Attributes["POSITION"]; ok {
+		vertices = document.AccessorInfo(position).Count
+	}
+	if primitive.Indices != nil {
+		if indices, err := document.ReadIndices(*primitive.Indices); err == nil {
+			return len(indices) / 3, vertices
+		}
+		return 0, vertices
+	}
+	if vertices >= 3 {
+		return vertices / 3, vertices
+	}
+	return 0, vertices
+}
+
 // simplifyDocument reduces every eligible primitive of a document in place.
 func simplifyDocument(document *gltfedit.Document, ratio float64, opts LODOptions) (simplifySummary, error) {
 	summary := simplifySummary{}
@@ -210,12 +229,18 @@ func simplifyDocument(document *gltfedit.Document, ratio float64, opts LODOption
 	for meshIndex := range document.Meshes {
 		for primitiveIndex := range document.Meshes[meshIndex].Primitives {
 			primitive := &document.Meshes[meshIndex].Primitives[primitiveIndex]
+			triangles, vertices := primitiveTriangleCounts(document, primitive)
+			summary.inputTriangles += triangles
 			reason, err := simplifyPrimitive(document, primitive, uses, ratio, opts, &summary)
 			if err != nil {
 				return summary, err
 			}
 			if reason != "" {
 				summary.skipped++
+				// The primitive stays in the output unchanged, so its
+				// geometry still counts on both sides of the summary.
+				summary.outputTriangles += triangles
+				summary.outputVertices += vertices
 				reasons[reason] = true
 				continue
 			}
@@ -276,13 +301,16 @@ func simplifyPrimitive(
 	if len(indices) < 3 {
 		return "primitive holds fewer than three indices", nil
 	}
+	for _, index := range indices {
+		if int64(index) >= int64(vertexCount) {
+			return "", fmt.Errorf("vertex index %d is out of range for %d vertices", index, vertexCount)
+		}
+	}
 
 	source := meshsimplify.Mesh{Positions: make([]float32, len(positions)), Indices: indices}
 	for i, value := range positions {
 		source.Positions[i] = float32(value)
 	}
-	summary.inputTriangles += source.TriangleCount()
-
 	target := int(float64(source.TriangleCount()) * ratio)
 	if opts.MinTriangles > 0 && target < opts.MinTriangles {
 		target = opts.MinTriangles

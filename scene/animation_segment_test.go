@@ -1,6 +1,7 @@
 package scene
 
 import (
+	"math"
 	"reflect"
 	"testing"
 )
@@ -46,5 +47,20 @@ func TestSampleAnimationComposesTracksAndFinalPose(t *testing.T) {
 	end := SampleAnimationCommands(clips, objects, 0, true)[0].Data.(AnimationPose)
 	if end.X != 4 || end.RotationY != 3 || end.ScaleX != 2 || objects["tile"].X != 2 {
 		t.Fatal("final or immutable baseline lost", end)
+	}
+}
+
+func TestSegmentAnimationHugeDurationStaysFinite(t *testing.T) {
+	clip := AnimationClipIR{Name: "path", Duration: 2, Channels: []AnimationChannelIR{{TargetID: "tile", Property: "translation", Times: []float64{0, 2}, Values: []float64{0, 0, 0, 2, 0, 0}}}}
+	got, err := SegmentAnimation(clip, 0, 2, math.MaxFloat64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := got.Channels[0]
+	if len(tr.Times) != 2 || tr.Times[0] != 0 || !validTransformTrack(tr) {
+		t.Fatalf("times = %v, want finite valid track", tr.Times)
+	}
+	if tr.Times[1] != math.MaxFloat64 {
+		t.Fatalf("final time = %v, want %v", tr.Times[1], math.MaxFloat64)
 	}
 }

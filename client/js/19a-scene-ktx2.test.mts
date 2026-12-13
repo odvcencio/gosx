@@ -149,7 +149,7 @@ test("the assetpipe IBL half-float formats map without pretending to be compress
       blockWidth: 1,
       blockHeight: 1,
       bytesPerBlock: 4,
-      webglExtension: "OES_texture_float_linear",
+      webglExtension: "",
       compressed: false,
       webglFormat: 0x8227,
       webglType: 0x140B,
@@ -163,7 +163,7 @@ test("the assetpipe IBL half-float formats map without pretending to be compress
       blockWidth: 1,
       blockHeight: 1,
       bytesPerBlock: 8,
-      webglExtension: "OES_texture_float_linear",
+      webglExtension: "",
       compressed: false,
       webglFormat: 0x1908,
       webglType: 0x140B,
@@ -779,27 +779,36 @@ test("unaligned cube face and mip slices also reach the driver as aligned Uint16
   }
 });
 
-test("the WebGL2 IBL uploader fails visibly without half-float linear filtering", async () => {
+test("half-float IBL textures upload on WebGL2 without OES_texture_float_linear", async () => {
   const { api } = loadKTX2();
-  const image = await api.decode(buildIBLContainer(
-    83,
-    2,
-    2,
-    1,
-    [new Uint8Array(2 * 2 * 4)],
-    {
-      GoSXiblRole: "brdf-lut",
-      GoSXColorSpace: "linear",
-      GoSXiblModel: IBL_BRDF_MODEL,
-    },
-  ));
-  const gl = recordingGL([]);
-  assert.throws(() => api.uploadWebGL2(gl, image), (error) => {
-    assert.equal(error.code, "extension");
-    assert.match(error.message, /OES_texture_float_linear/);
-    return true;
-  });
-  assert.equal(gl.calls.texImage2D.length, 0);
+  // RG16F and RGBA16F are texture-filterable in core WebGL2, so the
+  // absence of the float-linear extension must not refuse the upload.
+  for (const [vkFormat, internalFormat, externalFormat, bytesPerPixel] of [
+    [83, 0x822F, 0x8227, 4],
+    [97, 0x881A, 0x1908, 8],
+  ]) {
+    const image = await api.decode(buildIBLContainer(
+      vkFormat,
+      2,
+      2,
+      1,
+      [new Uint8Array(2 * 2 * bytesPerPixel)],
+      {
+        GoSXiblRole: vkFormat === 83 ? "brdf-lut" : "radiance",
+        GoSXColorSpace: "linear",
+        GoSXiblModel: IBL_BRDF_MODEL,
+      },
+    ));
+    const gl = recordingGL([]);
+    api.uploadWebGL2(gl, image);
+    assert.equal(gl.calls.texImage2D.length, 1, `vkFormat ${vkFormat}: one upload`);
+    const upload = gl.calls.texImage2D[0] as unknown as { internalFormat: number; format: number; type: number; data: Uint8Array | Uint16Array; view: string; byteLength: number };
+    assert.equal(upload.internalFormat, internalFormat, `vkFormat ${vkFormat}: internal format`);
+    assert.equal(upload.format, externalFormat, `vkFormat ${vkFormat}: external format`);
+    assert.equal(upload.type, 0x140B, `vkFormat ${vkFormat}: HALF_FLOAT type`);
+    assert.ok(upload.data instanceof Uint16Array, `vkFormat ${vkFormat}: Uint16Array payload, got ${upload.view}`);
+    assert.equal(upload.byteLength, 2 * 2 * bytesPerPixel);
+  }
 });
 
 // --- the upload gate ---------------------------------------------------------
@@ -807,6 +816,79 @@ test("the WebGL2 IBL uploader fails visibly without half-float linear filtering"
 test("the upload path stays closed until a renderer registers a loader", () => {
   const { api, window } = loadKTX2();
   assert.equal(api.uploadPathReady(), false, "no renderer has registered a KTX2 texture loader");
-  window.__gosx_scene3d_ktx2_texture_loader = () => {};
+  (window as unknown as { __gosx_scene3d_ktx2_texture_loader: () => void }).__gosx_scene3d_ktx2_texture_loader = () => {};
   assert.equal(api.uploadPathReady(), true);
+});
+
+// --- bounded inflation (F1) --------------------------------------------------
+
+test("a scheme 3 level that inflates past its block size is refused without buffering it all", async () => {
+  const { api } = loadKTX2();
+  // 1x1 RGBA8 permits exactly four decoded bytes. The payload inflates to
+  // far more; the declared length agrees with the payload, so only the
+  // block-arithmetic bound (computed before inflation) can refuse it, and
+  // the incremental reader must cancel rather than buffer the output.
+  const payload = new Uint8Array(4096);
+  const container = buildZlibContainer(37, 1, 1, [payload]);
+  await assert.rejects(() => api.decode(container), (error: { code: string; message: string }) => {
+    assert.equal(error.code, "level-size");
+    assert.match(error.message, /declares 4096 uncompressed bytes, want 4/);
+    return true;
+  });
+  // Same bound, but the file declares the honest four bytes and the
+  // stream over-produces: the incremental reader cancels past the cap.
+  const lying = buildZlibContainer(37, 1, 1, [payload]);
+  new DataView(lying.buffer, lying.byteOffset, lying.byteLength).setBigUint64(80 + 16, 4n, true);
+  await assert.rejects(() => api.decode(lying), (error: { code: string; message: string }) => {
+    assert.equal(error.code, "inflate");
+    assert.match(error.message, /inflated past 4 bytes/);
+    return true;
+  });
+});
+
+// --- volume and alignment guards (F11, F12) ----------------------------------
+
+function buildVolumeContainer() {
+  const image = buildIBLContainer(37, 2, 2, 1, [new Uint8Array(2 * 2 * 4 * 2)], { GoSXColorSpace: "linear" });
+  // pixelDepth (offset 28): two depth slices.
+  new DataView(image.buffer, image.byteOffset, image.byteLength).setUint32(28, 2, true);
+  return image;
+}
+
+test("volume textures are refused by both uploaders before any GPU call", async () => {
+  const { api } = loadKTX2();
+  const image = await api.decode(buildVolumeContainer());
+  assert.equal(image.depth, 2);
+  const device = recordingDevice();
+  assert.throws(() => api.uploadWebGPU(device, image), (error: { code: string; message: string }) => {
+    assert.equal(error.code, "shape");
+    assert.match(error.message, /depth 2/);
+    return true;
+  });
+  assert.equal(device.calls.createTexture.length, 0, "WebGPU must not create a texture for a volume image");
+  assert.equal(device.calls.writeTexture.length, 0);
+  const gl = recordingGL([]);
+  assert.throws(() => api.uploadWebGL2(gl, image), (error: { code: string; message: string }) => {
+    assert.equal(error.code, "shape");
+    assert.match(error.message, /depth 2/);
+    return true;
+  });
+  assert.equal(gl.calls.texImage2D.length, 0, "WebGL2 must not upload a volume image");
+  assert.equal(gl.calls.compressedTexImage2D.length, 0);
+});
+
+test("a compressed WebGPU texture with unaligned base size is refused without the feature", async () => {
+  const { api } = loadKTX2();
+  // 6x4 BC7: two blocks of payload decode cleanly, but the base width is
+  // not a multiple of the 4 texel block on a device that only advertises
+  // BC compression.
+  const image = await api.decode(buildZlibContainer(145, 6, 4, [new Uint8Array(2 * 16)]));
+  const device = recordingDevice();
+  (device as unknown as { features: Set<string> }).features = new Set(["texture-compression-bc"]);
+  assert.throws(() => api.uploadWebGPU(device, image), (error: { code: string; message: string }) => {
+    assert.equal(error.code, "unaligned");
+    assert.match(error.message, /6x4/);
+    return true;
+  });
+  assert.equal(device.calls.createTexture.length, 0, "no invalid createTexture call may be issued");
 });

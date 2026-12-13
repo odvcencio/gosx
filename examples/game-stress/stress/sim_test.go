@@ -1,6 +1,7 @@
 package stress
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -71,6 +72,23 @@ func TestSnapshotRestoreRoundTrip(t *testing.T) {
 	if err := s.Restore(snap[:10]); err == nil {
 		t.Fatal("a truncated snapshot restored without an error")
 	}
+}
+
+func TestRestoreRejectsInvalidTeam(t *testing.T) {
+	s := New(DefaultConfig())
+	stepN(s, 10, ScriptedInput(1))
+	snap := s.Snapshot(nil)
+	bad := append([]byte(nil), snap...)
+	bad[snapshotHeader+agentRecordFloats*8] = 2
+	before := s.Hash()
+	err := s.Restore(bad)
+	if !errors.Is(err, ErrSnapshot) {
+		t.Fatalf("Restore invalid team err = %v, want ErrSnapshot", err)
+	}
+	if s.Hash() != before {
+		t.Fatal("failed Restore mutated the simulation")
+	}
+	stepN(s, 5, ScriptedInput(1))
 }
 
 func TestGameReplaysMatchAndTicksAt30Hz(t *testing.T) {

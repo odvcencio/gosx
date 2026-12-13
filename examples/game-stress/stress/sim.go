@@ -801,6 +801,12 @@ func (s *Sim) Restore(b []byte) error {
 	if len(b) != s.SnapshotSize() || string(b[:4]) != snapshotMagic || int(binary.LittleEndian.Uint16(b[4:])) != len(s.agents) {
 		return fmt.Errorf("%w: %d bytes", ErrSnapshot, len(b))
 	}
+	for i := range s.agents {
+		teamOff := snapshotHeader + i*agentRecordBytes + agentRecordFloats*8
+		if b[teamOff] > 1 {
+			return fmt.Errorf("%w: agent %d team %d", ErrSnapshot, i, b[teamOff])
+		}
+	}
 	off := 6
 	u64 := func() uint64 { v := binary.LittleEndian.Uint64(b[off:]); off += 8; return v }
 	f64 := func() float64 { return det.Float64frombits(u64()) }

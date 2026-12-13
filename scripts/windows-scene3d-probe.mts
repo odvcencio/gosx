@@ -197,13 +197,14 @@ async function runRenderTruthProbe() {
       consoleLines.push(`[requestfailed] ${request.url()} ${failure}`);
     });
 
+    const navStart = Date.now();
     const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
     if (!response || !response.ok()) {
       report.failures.push(`navigation returned ${response ? response.status() : "no response"}`);
     }
 
     // --- initial: first paint, before the scene settles.
-    report.samples.push(await capture(page, outDir, "initial", 0));
+    report.samples.push(await capture(page, outDir, "initial", (Date.now() - navStart) / 1000));
 
     // --- settled: the scene says it is ready, or 15s, whichever comes first.
     await page
@@ -212,19 +213,18 @@ async function runRenderTruthProbe() {
         if (!mount) return false;
         return mount.getAttribute("data-gosx-scene3d-ready") === "true"
           || Number(mount.getAttribute("data-gosx-scene3d-webgpu-frame-seq") || 0) > 5;
-      }, { timeout: 15000 })
+      }, undefined, { timeout: 15000 })
       .catch(() => report.warnings.push("scene did not report ready within 15s"));
-    report.samples.push(await capture(page, outDir, "settled", 0));
+    report.samples.push(await capture(page, outDir, "settled", (Date.now() - navStart) / 1000));
 
     // --- caller-specified offsets, measured from navigation.
     // The galaxy supernova peaks at 8-12s and the scene is legitimately dark
     // outside that window; a probe that samples only at settle time reads a
     // correct dark frame as a failure and a broken bright frame as a pass.
-    const navStart = Date.now();
     for (const seconds of offsets) {
       const waitMs = seconds * 1000 - (Date.now() - navStart);
       if (waitMs > 0) await page.waitForTimeout(waitMs);
-      report.samples.push(await capture(page, outDir, `at-${seconds}s`, seconds));
+      report.samples.push(await capture(page, outDir, `at-${seconds}s`, (Date.now() - navStart) / 1000));
     }
 
     report.gpuReport = await collectGPUReport(page);
@@ -251,7 +251,7 @@ async function runRenderTruthProbe() {
 async function capture(page, outDir, label, offsetSeconds) {
   const telemetry = await readRenderTruth(page);
   const file = path.join(outDir, `${label}.png`);
-  await page.screenshot({ path: file, fullPage: false }).catch(() => {});
+  await page.screenshot({ path: file, fullPage: false });
   return {
     label,
     offsetSeconds,
@@ -474,25 +474,32 @@ function evaluateProbe(report) {
   }
 
   // 6. Shader compilation. A Tint/naga disagreement surfaces here as text.
-  if (telemetry.shaderErrors > 0) {
-    report.failures.push(`${telemetry.shaderErrors} shader compilation error(s) reported by this browser's WGSL compiler`);
+  // Applied to the settled sample and every later one: an effect that
+  // activates at an offset may fail after the settled sample was healthy.
+  const settledIndex = Math.max(0, report.samples.indexOf(settled));
+  for (const sample of report.samples.slice(settledIndex)) {
+    const t = sample.telemetry;
+    if (!t) continue;
+    if (t.shaderErrors > 0) {
+      report.failures.push(`${t.shaderErrors} shader compilation error(s) reported by this browser's WGSL compiler (${sample.label})`);
+    }
+    if (t.staleLatches > 0) {
+      report.failures.push(`${t.staleLatches} host-page guard(s) latched on a backend that is no longer running: ${t.latches} (${sample.label})`);
+    }
+    if (t.lastError) {
+      report.failures.push(`renderer reported a frame error: ${t.lastError} (${sample.label})`);
+    }
   }
   if (telemetry.shaderMessages > telemetry.shaderErrors) {
     report.warnings.push(`${telemetry.shaderMessages - telemetry.shaderErrors} shader warning(s) from this browser's WGSL compiler`);
   }
 
-  // 7. Device loss and latched guards.
+  // 7. Device loss.
   const lossEvents = report.samples
     .flatMap((sample) => (sample.telemetry && sample.telemetry.events) || [])
     .filter((event) => event.kind === "device-lost");
   if (lossEvents.length > 0) {
     report.failures.push(`WebGPU device was lost during the run: ${lossEvents.map((e) => e.detail).join("; ")}`);
-  }
-  if (telemetry.staleLatches > 0) {
-    report.failures.push(`${telemetry.staleLatches} host-page guard(s) latched on a backend that is no longer running: ${telemetry.latches}`);
-  }
-  if (telemetry.lastError) {
-    report.failures.push(`renderer reported a frame error: ${telemetry.lastError}`);
   }
 }
 

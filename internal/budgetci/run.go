@@ -132,11 +132,7 @@ func collectRevision(ctx context.Context, source, sha, scratch string, inputs *b
 	for _, route := range inputs.File.Routes {
 		seen[route.App] = true
 	}
-	apps := make([]string, 0, len(seen))
-	for app := range seen {
-		apps = append(apps, app)
-	}
-	sort.Strings(apps)
+	apps := orderedBudgetApps(seen)
 	bindings := []budget.CollectionBinding{}
 	for _, app := range apps {
 		built, err := compiler.BuildApplication(ctx, app, scratch)
@@ -164,4 +160,20 @@ func collectRevision(ctx context.Context, source, sha, scratch string, inputs *b
 		bindings = append(bindings, budget.CollectionBinding{App: app, DistDir: built.DistDir, BaseURL: server.BaseURL, ArtifactSHA256: proof})
 	}
 	return budget.Collect(ctx, budget.CollectOptions{Inputs: inputs, Bindings: bindings, SHA: sha, Base: base})
+}
+
+// orderedBudgetApps builds the scratch-only scaffold before docs: building
+// docs writes examples/gosx-docs/dist inside the verified checkout, and
+// BuildApplication rejects every untracked file, so any later app build
+// would fail cleanSource. Scaffold output lives in scratch, so it first.
+func orderedBudgetApps(seen map[string]bool) []string {
+	apps := make([]string, 0, len(seen))
+	for app := range seen {
+		apps = append(apps, app)
+	}
+	sort.Strings(apps)
+	sort.SliceStable(apps, func(i, j int) bool {
+		return apps[i] == "scaffold" && apps[j] != "scaffold"
+	})
+	return apps
 }

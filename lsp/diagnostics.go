@@ -57,13 +57,13 @@ func Analyze(path string, source []byte) []Diagnostic {
 	return diags
 }
 
-func diagnosticsForError(err error) []Diagnostic {
+func diagnosticsForError(source string, err error) []Diagnostic {
 	var diagErr *ir.DiagnosticsError
 	if errors.As(err, &diagErr) && diagErr != nil && len(diagErr.Diagnostics) > 0 {
 		diags := make([]Diagnostic, 0, len(diagErr.Diagnostics))
 		for _, raw := range diagErr.Diagnostics {
 			diags = append(diags, Diagnostic{
-				Range:    rangeFromSpan(raw.Span),
+				Range:    rangeFromSpan(source, raw.Span),
 				Severity: SeverityError,
 				Source:   "gosx",
 				Message:  diagnosticMessage(raw),
@@ -123,23 +123,69 @@ func diagnosticMessage(diag ir.Diagnostic) string {
 	return fmt.Sprintf("%s (%s)", diag.Message, diag.Hint)
 }
 
-func rangeFromSpan(span ir.Span) Range {
-	startLine := clampZeroBased(span.StartLine - 1)
-	startCol := clampZeroBased(span.StartCol - 1)
-	endLine := startLine
-	if span.EndLine > 0 {
-		endLine = clampZeroBased(span.EndLine - 1)
+// byteOffsetForColumn resolves a 1-based IR span line/column, whose column
+// is a byte offset within the line (Tree-sitter byte columns), to a byte
+// offset in source.
+func byteOffsetForColumn(source string, line1, col1 int) int {
+	line := clampZeroBased(line1 - 1)
+	col := clampZeroBased(col1 - 1)
+	lineStart := 0
+	for l := 0; l < line; l++ {
+		nl := strings.IndexByte(source[lineStart:], '\n')
+		if nl < 0 {
+			return len(source)
+		}
+		lineStart += nl + 1
 	}
-	endCol := startCol + 1
-	if span.EndCol > 0 {
-		endCol = clampZeroBased(span.EndCol - 1)
-		if endLine == startLine && endCol <= startCol {
-			endCol = startCol + 1
+	lineEnd := len(source)
+	if nl := strings.IndexByte(source[lineStart:], '\n'); nl >= 0 {
+		lineEnd = lineStart + nl
+	}
+	off := lineStart + col
+	if off > lineEnd {
+		off = lineEnd
+	}
+	if off < lineStart {
+		off = lineStart
+	}
+	return off
+}
+
+func rangeFromSpan(source string, span ir.Span) Range {
+	if source == "" {
+		startLine := clampZeroBased(span.StartLine - 1)
+		startCol := clampZeroBased(span.StartCol - 1)
+		endLine := startLine
+		if span.EndLine > 0 {
+			endLine = clampZeroBased(span.EndLine - 1)
+		}
+		endCol := startCol + 1
+		if span.EndCol > 0 {
+			endCol = clampZeroBased(span.EndCol - 1)
+			if endLine == startLine && endCol <= startCol {
+				endCol = startCol + 1
+			}
+		}
+		return Range{
+			Start: Position{Line: startLine, Character: startCol},
+			End:   Position{Line: endLine, Character: endCol},
 		}
 	}
+	startOff := byteOffsetForColumn(source, span.StartLine, span.StartCol)
+	endOff := startOff + 1
+	if span.EndCol > 0 {
+		endLine1 := span.EndLine
+		if endLine1 <= 0 {
+			endLine1 = span.StartLine
+		}
+		endOff = byteOffsetForColumn(source, endLine1, span.EndCol)
+	}
+	if endOff <= startOff {
+		endOff = startOff + 1
+	}
 	return Range{
-		Start: Position{Line: startLine, Character: startCol},
-		End:   Position{Line: endLine, Character: endCol},
+		Start: positionForOffset(source, startOff),
+		End:   positionForOffset(source, endOff),
 	}
 }
 

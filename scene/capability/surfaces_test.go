@@ -56,7 +56,7 @@ func TestFiveRenderSurfacesReduceToThreeBackends(t *testing.T) {
 			"give it a row and re-read this test", len(allBackends), allBackends)
 	}
 	mount := readRenderer(t, mountBackendPath)
-	if !strings.Contains(mount, "function chooseSceneBackend(backendCaps, prefs, availability) {") {
+	if !strings.Contains(mount, "function chooseSceneBackend(backendCaps: any, prefs: any, availability: any) {") {
 		t.Error("chooseSceneBackend moved; the whole reason Matrix has rows is that something SELECTS " +
 			"a backend from Capable")
 	}

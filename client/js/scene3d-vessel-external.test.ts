@@ -1,7 +1,8 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const { stripTypeScriptTypes } = require('node:module');
 const context={window:{},TextDecoder,DataView,Uint8Array,Float64Array,Math,Number,Map,Error,Date};
-vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../runtime/scene3d/vessel-external.ts'),'utf8'),context);
+vm.runInNewContext(stripTypeScriptTypes(fs.readFileSync(path.join(__dirname,'../runtime/scene3d/vessel-external.ts'),'utf8'), { mode: 'strip' }),context);
 const api=context.window.__gosx_scene3d_vessel_external;
 function frame(...poses) {
  const parts=[Buffer.from('GSV1'),Buffer.alloc(2)];parts[1].writeUInt16LE(poses.length);

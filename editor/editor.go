@@ -21,7 +21,9 @@ type Editor struct {
 
 // New creates an editor component with the given options.
 func New(name string, opts Options) *Editor {
-	opts.applyFrontMatter()
+	if opts.Surface != SurfaceCode {
+		opts.applyFrontMatter()
+	}
 	opts.defaults()
 
 	var doc Document = textmodel.NewDocument(opts.Content)
@@ -457,7 +459,7 @@ func (e *Editor) renderScratchPanel() gosx.Node {
 				gosx.Attr("class", "scratch-hidden"),
 				gosx.Attr("aria-hidden", "true"),
 			),
-			gosx.Text(e.Options.Scratch),
+			gosx.Text(textareaContent(e.Options.Scratch)),
 		),
 	)
 }
@@ -494,7 +496,7 @@ func (e *Editor) renderMetaField(label, id, className, placeholder, value string
 		if e.Options.ReadOnly {
 			attrs = append(attrs, gosx.BoolAttr("readonly"))
 		}
-		children = append(children, gosx.El("textarea", attrs, gosx.Text(value)))
+		children = append(children, gosx.El("textarea", attrs, gosx.Text(textareaContent(value))))
 	} else {
 		attrs := gosx.Attrs(
 			gosx.Attr("type", "text"),

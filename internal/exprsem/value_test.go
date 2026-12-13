@@ -76,3 +76,47 @@ func TestIntegerArithmeticAndZero(t *testing.T) {
 		t.Fatalf("float modulo=%v", got)
 	}
 }
+
+func TestMixedIntFloatOrderingExactAbove2Pow53(t *testing.T) {
+	a := Scalar{Kind: Int, I: 9007199254740993}
+	b := Scalar{Kind: Float, F: 9007199254740992}
+	for _, tc := range []struct {
+		x, y       Scalar
+		gt, le, eq bool
+	}{
+		{a, b, true, false, false},
+		{b, a, false, true, false},
+	} {
+		if got := Binary(">", tc.x, tc.y).B; got != tc.gt {
+			t.Fatalf("> (%v,%v)=%v want %v", tc.x, tc.y, got, tc.gt)
+		}
+		if got := Binary("<=", tc.x, tc.y).B; got != tc.le {
+			t.Fatalf("<= (%v,%v)=%v want %v", tc.x, tc.y, got, tc.le)
+		}
+		if got := Binary("==", tc.x, tc.y).B; got != tc.eq {
+			t.Fatalf("== (%v,%v)=%v want %v", tc.x, tc.y, got, tc.eq)
+		}
+	}
+}
+
+func TestEqualFloatInfinities(t *testing.T) {
+	pos := Scalar{Kind: Float, F: math.Inf(1)}
+	neg := Scalar{Kind: Float, F: math.Inf(-1)}
+	nan := Scalar{Kind: Float, F: math.NaN()}
+	for _, tc := range []struct {
+		x, y   Scalar
+		wantEq bool
+	}{
+		{pos, pos, true},
+		{neg, neg, true},
+		{pos, neg, false},
+		{nan, nan, false},
+	} {
+		if eq, handled := Equal(tc.x, tc.y); !handled || eq != tc.wantEq {
+			t.Fatalf("Equal(%v,%v)=(%v,%v) want %v", tc.x.F, tc.y.F, eq, handled, tc.wantEq)
+		}
+		if got := Binary("!=", tc.x, tc.y).B; got == tc.wantEq {
+			t.Fatalf("!= inconsistent with == for %v,%v", tc.x.F, tc.y.F)
+		}
+	}
+}

@@ -110,6 +110,7 @@ type Scheduler struct {
 	opts Options
 
 	mu      sync.Mutex
+	storeMu sync.Mutex // serializes load-modify-save of status rows
 	tasks   map[string]*registered
 	runs    map[RunID]*activeRun
 	started bool
@@ -163,12 +164,19 @@ func (s *Scheduler) Register(t Task) error {
 	}
 	s.tasks[t.Name] = &registered{task: t}
 	// Seed a status row so Status reflects registered-but-not-yet-run tasks.
+	// A failed seed unpublishes the registration so the caller can retry.
+	s.storeMu.Lock()
 	if _, ok := s.opts.Store.Load(t.Name); !ok {
-		_ = s.opts.Store.Save(TaskStatus{
+		if err := s.opts.Store.Save(TaskStatus{
 			Name:     t.Name,
 			Schedule: scheduleString(t.Schedule),
-		})
+		}); err != nil {
+			s.storeMu.Unlock()
+			delete(s.tasks, t.Name)
+			return fmt.Errorf("scheduled: persist status for task %q: %w", t.Name, err)
+		}
 	}
+	s.storeMu.Unlock()
 	return nil
 }
 
@@ -517,20 +525,28 @@ func watchdogCadence(timeout, progressTimeout time.Duration) time.Duration {
 // by loading the existing row before mutating. This keeps status reporting from
 // mutating a one-shot's fired state and avoids racing the schedule loop.
 func (s *Scheduler) updateStatus(task Task, mutate func(*TaskStatus)) {
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
 	st, _ := s.opts.Store.Load(task.Name)
 	st.Name = task.Name
 	st.Schedule = scheduleString(task.Schedule)
 	mutate(&st)
-	_ = s.opts.Store.Save(st)
+	if err := s.opts.Store.Save(st); err != nil {
+		s.opts.Logger.Error("task_status_save_failed", "task", task.Name, "error", err)
+	}
 }
 
 // storeNextDue records the schedule loop's computed next-due time onto the task's
 // stored status, preserving the rest of the row. Only scheduleLoop calls this.
 func (s *Scheduler) storeNextDue(name string, due time.Time) {
+	s.storeMu.Lock()
+	defer s.storeMu.Unlock()
 	st, _ := s.opts.Store.Load(name)
 	st.Name = name
 	st.NextDueAt = due
-	_ = s.opts.Store.Save(st)
+	if err := s.opts.Store.Save(st); err != nil {
+		s.opts.Logger.Error("task_status_save_failed", "task", name, "error", err)
+	}
 }
 
 // liveRunSummary holds the subset of live-run state needed by Status.

@@ -61,8 +61,12 @@ func writeSingleFile(dir, outPath string) (singleFileResult, error) {
 		}
 		rel = filepath.ToSlash(rel)
 		switch strings.ToLower(path.Ext(rel)) {
-		case ".gz", ".br", ".map":
+		case ".map":
 			return nil
+		case ".gz", ".br":
+			if isPrecompressedCopy(p) {
+				return nil
+			}
 		case ".html":
 			if rel != "index.html" && rel != "404.html" {
 				res.OtherPages = append(res.OtherPages, rel)

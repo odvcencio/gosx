@@ -59,7 +59,7 @@ func TestLineDashedWasTrueOnTheWrongBackend(t *testing.T) {
 		t.Fatal("the WebGPU line-dashed cell must stay false: the renderer refuses the draw")
 	}
 	for _, symbol := range []string{
-		"function webGPUUnsupportedLineStyles(bundle) {",
+		"function webGPUUnsupportedLineStyles(bundle: any) {",
 		"if (line.lineDash) return true;",
 		"!webGPUUnsupportedLineStyles(bundle) &&",
 	} {
@@ -106,10 +106,10 @@ func TestLineDashedWasTrueOnTheWrongBackend(t *testing.T) {
 func TestLineDashedRuntimeAlreadyKnew(t *testing.T) {
 	mount := readRenderer(t, mountBackendPath)
 	for _, symbol := range []string{
-		"function sceneWebGPUUnsupportedLineStyle(entry) {",
+		"function sceneWebGPUUnsupportedLineStyle(entry: any) {",
 		`materialKind === "line-dashed" ||`,
 		`if (sceneWebGPUUnsupportedLineBundle(root)) { return "line-styles"; }`,
-		"function sceneNeedsWebGLForWebGPUCoverage(source) {",
+		"function sceneNeedsWebGLForWebGPUCoverage(source: any) {",
 	} {
 		if !strings.Contains(mount, symbol) {
 			t.Errorf("expected %q in %s: the runtime's own dash detection is why the wrong cell mattered",

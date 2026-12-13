@@ -17,15 +17,13 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import rendererSourceSet from "./scene3d-renderer-source-set.ts";
-
-const { readSceneRendererBackendSrc } = rendererSourceSet;
+const { readSceneRendererBackendSrc, eraseTypeScriptAnnotations } = createRequire(import.meta.url)("./scene3d-renderer-source-set.ts");
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSrc(name) {
+function readSrc(name: any) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
@@ -38,17 +36,17 @@ const webgpuSource = readSceneRendererBackendSrc("webgpu");
 // 20b-scene-mount-webgl-chunk.js, not 20-scene-mount.js: applySceneRendererState
 // (its only caller) moved there when the former single 20-scene-mount.js split
 // into the 20a..20h file set.
-const backendMountSource = readSrc("../runtime/scene3d/mount-webgl.ts");
+const backendMountSource = eraseTypeScriptAnnotations(readSrc("../runtime/scene3d/mount-webgl.ts"));
 const pipelineRecoverySource = readSrc("../runtime/scene3d/pipeline-recovery.ts");
 
 // loadRenderTruth evaluates 15a in a throwaway VM with a minimal window and
 // returns the published API. No DOM library needed: the only DOM surface the
 // module touches is setAttribute, which the fake mount below implements.
-function loadRenderTruth(windowOverrides = {}) {
-  const windowStub = Object.assign({
+function loadRenderTruth(windowOverrides: any = {}) {
+  const windowStub: any = Object.assign({
     __gosx_scene3d_render_truth: true,
   }, windowOverrides);
-  const context = vm.createContext({
+  const context: any = vm.createContext({
     window: windowStub,
     navigator: windowOverrides.navigator || { userAgent: "test" },
     performance: { now: () => 1000 },
@@ -63,8 +61,8 @@ function fakeMount() {
   const attrs = new Map();
   return {
     attrs,
-    setAttribute(name, value) { attrs.set(name, String(value)); },
-    getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
+    setAttribute(name: any, value: any) { attrs.set(name, String(value)); },
+    getAttribute(name: any) { return attrs.has(name) ? attrs.get(name) : null; },
   };
 }
 
@@ -257,7 +255,7 @@ test("render truth: the WebGPU post chain is marked at the single dispatch funne
   // newly added effect cannot forget to report itself, and bloom's four
   // internal passes are counted honestly.
   const funnel = webgpuSource.slice(
-    webgpuSource.indexOf("function fullscreenPass(encoder, pipeline, bindGroup, targetView, options)")
+    webgpuSource.search(/function fullscreenPass\(encoder\s*,\s*pipeline\s*,\s*bindGroup\s*,\s*targetView\s*,\s*options\s*\)/)
   ).slice(0, 1400);
   assert.match(funnel, /pass\.end\(\);/);
   assert.match(funnel, /activePostChain && activePostIndex >= 0/);
@@ -295,7 +293,7 @@ test("render truth: device loss and uncaptured GPU errors reach the journal", ()
 });
 
 test("render truth: the mount publishes ONE machine-readable backend record", () => {
-  assert.match(backendMountSource, /function sceneRenderBackendTruth\(mount, renderer, fallbackReason, degraded\)/);
+  assert.match(backendMountSource, /function sceneRenderBackendTruth\(mount\s*,\s*renderer\s*,\s*fallbackReason\s*,\s*degraded\s*\)/);
   assert.match(backendMountSource, /data-gosx-scene3d-render-backend-truth/);
   assert.match(backendMountSource, /data-gosx-scene3d-render-gpu/);
   // gpu must be derived from the backend that actually ran, so a Canvas2D
@@ -304,7 +302,7 @@ test("render truth: the mount publishes ONE machine-readable backend record", ()
 });
 
 test("scene status binding exposes the rolling frame percentile in milliseconds", () => {
-  const start = backendMountSource.indexOf("  function sceneSyncStatusBindings(mount) {");
+  const start = backendMountSource.search(/  function sceneSyncStatusBindings\(mount\s*(?:,\s*[^)]*)?\)\s*\{/);
   const end = backendMountSource.indexOf("\n  function createSceneAdaptiveQualityState", start);
   assert.ok(start >= 0 && end > start, "Scene3D status binding function should be present");
   const output = {
@@ -340,7 +338,7 @@ test("scene status binding exposes the rolling frame percentile in milliseconds"
 });
 
 test("scene status binding reports that frame-p95 is measuring without a sample", () => {
-  const start = backendMountSource.indexOf("  function sceneSyncStatusBindings(mount) {");
+  const start = backendMountSource.search(/  function sceneSyncStatusBindings\(mount\s*(?:,\s*[^)]*)?\)\s*\{/);
   const end = backendMountSource.indexOf("\n  function createSceneAdaptiveQualityState", start);
   assert.ok(start >= 0 && end > start, "Scene3D status binding function should be present");
   const output = {

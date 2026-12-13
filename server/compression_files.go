@@ -49,8 +49,7 @@ func serveCompressedFile(w http.ResponseWriter, r *http.Request, original string
 		if !ok {
 			continue
 		}
-		info, err := os.Lstat(target)
-		if err != nil || !info.Mode().IsRegular() || info.ModTime().Before(source.ModTime()) {
+		if !freshSidecar(original, target, source.ModTime()) {
 			continue
 		}
 		weakenETag(w.Header())

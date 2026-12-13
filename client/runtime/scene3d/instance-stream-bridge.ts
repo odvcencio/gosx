@@ -172,18 +172,16 @@
   // applyInstanceStreamFrame is mount.ts's handle.applyInstanceStream body.
   // It lazy-loads the chunk on first use. A frame that arrives while that
   // one-time load is in flight is coalesced into pendingFrames, keyed by
-  // (mount, batch id): a later frame for the same batch overwrites the
-  // bucket slot, and every pending call's own .then()/.catch() reaction
-  // re-reads that slot when the load settles rather than closing over the
-  // entry it queued. Only the reaction that still finds ITS key present
-  // (always exactly one per key: reactions on a promise run in attachment
-  // order, so the first-attached call for a key wins, applying whatever is
-  // CURRENTLY in the slot -- the newest frame -- and deletes it; every
-  // later reaction for that same key then finds nothing left) applies or
-  // reports; every other one resolves quietly as superseded. This never
-  // resolves silently: a load failure reports through
-  // reportChunkLoadFailure exactly once per still-pending batch, the same
-  // way a decode or apply failure already does.
+  // (mount, batch id). Each queued call keeps its own entry/token: a later
+  // transform frame replaces an earlier transform frame for the same batch,
+  // but the latest transform-plus-color frame is retained ahead of a later
+  // transform-only frame, because the latter depends on the count and colors
+  // the former establishes. When the load settles, the first reaction drains
+  // the bucket, applies the retained frames in submission order, and stores
+  // each result on its own entry; every call then resolves with its own
+  // result, or as superseded if its entry was replaced. A load failure
+  // reports through reportChunkLoadFailure exactly once per still-pending
+  // batch, the same way a decode or apply failure already does.
   window.__gosx_scene3d_apply_instance_stream_frame = function(sceneState: any, bytes: any, scheduleRender: any, mount: any) {
     var apply = window.__gosx_scene3d_instance_stream_apply;
     if (typeof apply === "function") return apply(sceneState, bytes, scheduleRender, mount);
@@ -191,33 +189,54 @@
     var view = asUint8Array(bytes);
     var batchId = pendingBatchID(view);
     var key = batchId === null ? "unparsed" : "id:" + batchId;
+    var kind = batchId === null ? -1 : view[5];
+    var entry: any = { sceneState: sceneState, collection: sceneState.instancedMeshes, bytes: view ? view.slice() : bytes, scheduleRender: scheduleRender, kind: kind, result: null };
     var bucket = pendingFrames.get(mount);
     if (!bucket) {
       bucket = new Map();
       pendingFrames.set(mount, bucket);
     }
-    bucket.set(key, { sceneState: sceneState, collection: sceneState.instancedMeshes, bytes: view ? view.slice() : bytes, scheduleRender: scheduleRender });
+    var queued = bucket.get(key);
+    if (!queued) {
+      queued = { frames: [] };
+      bucket.set(key, queued);
+    }
+    if (kind === 0) {
+      queued.frames = queued.frames.filter(function(frame: any) { return frame.kind === 1; });
+      queued.frames.push(entry);
+    } else {
+      queued.frames = [entry];
+    }
+
+    function settleBucket(loadedApply: any, failed: boolean) {
+      var current = bucket.get(key);
+      if (!current) return;
+      bucket.delete(key);
+      if (bucket.size === 0) pendingFrames.delete(mount);
+      if (failed || typeof loadedApply !== "function") {
+        var failure = reportChunkLoadFailure(mount, batchId);
+        for (var i = 0; i < current.frames.length; i++) current.frames[i].result = failure;
+        return;
+      }
+      for (var j = 0; j < current.frames.length; j++) {
+        var frame = current.frames[j];
+        // A declaration may have retired/recreated this ID while loading.
+        if (frame.collection !== frame.sceneState.instancedMeshes) {
+          frame.result = { applied: false, reason: "instance declaration changed while loading" };
+        } else {
+          frame.result = loadedApply(frame.sceneState, frame.bytes, frame.scheduleRender, mount);
+        }
+      }
+    }
 
     return loadInstanceStreamBridge().then(function(loadedApply: any) {
-      var fn = loadedApply || window.__gosx_scene3d_instance_stream_apply;
-      var current = bucket.get(key);
-      if (!current) {
-        return { applied: false, reason: "superseded by a newer frame for the same batch" };
-      }
-      bucket.delete(key);
-      if (bucket.size === 0) pendingFrames.delete(mount);
-      if (typeof fn !== "function") return reportChunkLoadFailure(mount, batchId);
-      // A declaration may have retired/recreated this ID while loading.
-      if (current.collection !== current.sceneState.instancedMeshes) return { applied: false, reason: "instance declaration changed while loading" };
-      return fn(current.sceneState, current.bytes, current.scheduleRender, mount);
+      settleBucket(loadedApply || window.__gosx_scene3d_instance_stream_apply, false);
+      if (entry.result) return entry.result;
+      return { applied: false, reason: "superseded by a newer frame for the same batch" };
     }, function(_err: any) {
-      var current = bucket.get(key);
-      if (!current) {
-        return { applied: false, reason: "superseded by a newer frame for the same batch" };
-      }
-      bucket.delete(key);
-      if (bucket.size === 0) pendingFrames.delete(mount);
-      return reportChunkLoadFailure(mount, batchId);
+      settleBucket(null, true);
+      if (entry.result) return entry.result;
+      return { applied: false, reason: "superseded by a newer frame for the same batch" };
     });
   };
 })();

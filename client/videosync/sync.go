@@ -27,9 +27,13 @@ type SyncEngine struct {
 
 // NewSyncEngine constructs a SyncEngine with the given config.
 func NewSyncEngine(cfg Config) *SyncEngine {
+	capacity := cfg.MaxLatencySamples
+	if capacity < 0 {
+		capacity = 0
+	}
 	return &SyncEngine{
 		cfg:            cfg,
-		latencySamples: make([]float64, 0, cfg.MaxLatencySamples),
+		latencySamples: make([]float64, 0, capacity),
 	}
 }
 
@@ -81,6 +85,9 @@ func (se *SyncEngine) RTT(rttMs float64) {
 	}
 	oneWay := math.Min(rttMs/2, se.cfg.MaxOneWayLatencyMs)
 	max := se.cfg.MaxLatencySamples
+	if max <= 0 {
+		return
+	}
 	if len(se.latencySamples) < max {
 		se.latencySamples = append(se.latencySamples, oneWay)
 	} else {
@@ -135,7 +142,8 @@ func (se *SyncEngine) Confidence(perfNowMs float64) float64 {
 	if !se.hasHeartbeat {
 		return 0
 	}
-	return math.Max(0, 1-(perfNowMs-se.recvPerfMs)/se.cfg.ConfidenceDecayMs)
+	elapsedMs := math.Max(0, perfNowMs-se.recvPerfMs)
+	return math.Max(0, math.Min(1, 1-elapsedMs/se.cfg.ConfidenceDecayMs))
 }
 
 // LastPosition returns the most-recently accepted server position (seconds).

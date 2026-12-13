@@ -376,6 +376,12 @@ func (e *Executor) stepAgent(w *World, i int) Command {
 		return Command{Face: q.frame.Fwd()}
 	}
 	a := &e.book.assignments[st.assignment]
+	// An interrupt predicate may test the active step's latched target, but
+	// reset cleared the query's target. Restore it for a step already begun;
+	// an unstarted step keeps an empty target until selection below.
+	if st.begun && st.step >= 0 && int(st.step) < len(a.steps) {
+		q.target = st.target
+	}
 	e.interrupts(q, a)
 	cmd := Command{}
 	for n := 0; ; n++ {

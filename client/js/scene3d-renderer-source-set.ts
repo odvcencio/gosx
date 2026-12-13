@@ -9,7 +9,7 @@ const repoRoot = path.resolve(clientJS, "..", "..");
 const manifest = JSON.parse(fs.readFileSync(path.join(clientJS, "bootstrap-src", "chunks.json"), "utf8"));
 const architecture = JSON.parse(fs.readFileSync(path.join(clientJS, "testdata", "scene3d-renderer-architecture.json"), "utf8"));
 
-function backendContract(backend, contract = architecture) {
+function backendContract(backend: any, contract: any = architecture) {
   if (backend !== "webgl" && backend !== "webgpu") {
     throw new Error(`unknown Scene3D renderer backend ${JSON.stringify(backend)}`);
   }
@@ -76,7 +76,7 @@ function rendererSourcesInChunk(backend, sources) {
   return selected;
 }
 
-function rendererBackendSources(backend, options = {}) {
+function rendererBackendSources(backend: any, options: any = {}) {
   const contract = options.contract || architecture;
   const entry = backendContract(backend, contract);
   protectedRendererReferenceSources(contract);
@@ -104,7 +104,7 @@ function rendererBackendSources(backend, options = {}) {
 
   const available = options.availableSources || discoverRendererSources(backend, options.root || clientJS);
   const leaves = new Set();
-  for (const [key, leaf] of Object.entries(contract.rendererLeaves || {})) {
+  for (const [key, leaf] of Object.entries(contract.rendererLeaves || {}) as [string, any][]) {
     if (!key.startsWith(backend + "-")) continue;
     const matches = sourceManifest.chunks.filter(chunk => chunk.name === leaf.chunk);
     if (matches.length !== 1 || !sameList(matches[0].sources, leaf.sources)) {
@@ -120,16 +120,16 @@ function rendererBackendSources(backend, options = {}) {
   return actual.slice();
 }
 
-function allProtectedSourcePaths(contract = architecture) {
+function allProtectedSourcePaths(contract: any = architecture) {
   const sources = [];
-  for (const sourceSet of Object.values(contract.sourceSets || {})) {
+  for (const sourceSet of Object.values(contract.sourceSets || {}) as any[]) {
     for (const source of sourceSet.sources || []) sources.push(source);
   }
   for (const source of contract.extraProtectedSources || []) sources.push(source);
   return sources;
 }
 
-function validateProtectedSourceFiles(contract = architecture, root = clientJS, options = {}) {
+function validateProtectedSourceFiles(contract: any = architecture, root: any = clientJS, options: any = {}) {
   validateGovernedSourceFiles(allProtectedSourcePaths(contract), root, options);
 }
 
@@ -222,7 +222,6 @@ function chunkRoleAuthorities(backend, entry) {
       ],
       "shared-scene-support": [
         "bootstrap-src/15a1-scene-texture-budget.ts",
-        "bootstrap-src/16b-scene-hdr.ts",
       ],
       "backend-support": [
         "bootstrap-src/16e-scene-webgl-legacy.ts",
@@ -273,6 +272,10 @@ function readSceneRendererBackendSrc(backend, options = {}) {
   const governed = rendererBackendSources(backend, options);
   const sources = options.leaves?.length ? orderedSceneSources(governed, options.leaves) : governed;
   const source = sources.map(readSource).join("\n");
+  return eraseTypeScriptAnnotations(source);
+}
+
+function eraseTypeScriptAnnotations(source) {
   // Source-inspection tests also execute this joined text in a JavaScript VM.
   // Erase TypeScript annotations while retaining offsets, comments, and lines.
   const ts = require("../runtime/node_modules/typescript");
@@ -287,6 +290,16 @@ function readSceneRendererBackendSrc(backend, options = {}) {
     if (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node)) {
       erase(node.getStart(tree), node.end);
       return;
+    }
+    if (ts.isNonNullExpression(node)) {
+      erase(node.expression.end, node.end);
+    }
+    if (ts.isFunctionLike(node) && node.typeParameters && node.typeParameters.length) {
+      const firstStart = node.typeParameters[0].getStart(tree);
+      const lt = source.lastIndexOf("<", firstStart);
+      const lastEnd = node.typeParameters[node.typeParameters.length - 1].end;
+      const gt = source.indexOf(">", lastEnd);
+      if (lt >= 0 && gt >= 0) erase(lt, gt + 1);
     }
     if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) {
       erase(node.expression.end, node.end);
@@ -316,7 +329,7 @@ function directRendererReadFindings(source, filename) {
   return findings;
 }
 
-function walkedFiles(root) {
+function walkedFiles(root: any): any {
   const files = [];
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
     if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "vendor") continue;
@@ -338,7 +351,7 @@ function scanDirectRendererReads(root = clientJS) {
   return findings;
 }
 
-function protectedRendererReferenceSources(contract = architecture) {
+function protectedRendererReferenceSources(contract: any = architecture) {
   const names = new Set();
   for (const sourceSet of Object.values(contract.sourceSets || {})) {
     for (const source of sourceSet.sources || []) names.add(path.posix.basename(source));
@@ -484,6 +497,7 @@ module.exports = {
   directRendererReferenceRegistryFindings,
   rendererReferenceCounts,
   readSceneRendererBackendSrc,
+  eraseTypeScriptAnnotations,
   rendererBackendSources,
   rendererSourcesInChunk,
   generatedBootstrapArtifactPaths,

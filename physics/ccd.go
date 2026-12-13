@@ -503,8 +503,6 @@ func sweepSphereBox(origin Vec3, radius float64, direction Vec3, maxDistance flo
 
 	tMin := 0.0
 	tMax := maxDistance
-	enterNormal := Vec3{}
-	axes := [3]Vec3{{X: 1}, {Y: 1}, {Z: 1}}
 	mins := [3]float64{-half.X, -half.Y, -half.Z}
 	maxs := [3]float64{half.X, half.Y, half.Z}
 	origins := [3]float64{localOrigin.X, localOrigin.Y, localOrigin.Z}
@@ -520,15 +518,11 @@ func sweepSphereBox(origin Vec3, radius float64, direction Vec3, maxDistance flo
 		invD := 1 / dirs[i]
 		t1 := float64((mins[i] - origins[i]) * invD)
 		t2 := float64((maxs[i] - origins[i]) * invD)
-		n1 := axes[i].Neg()
-		n2 := axes[i]
 		if t1 > t2 {
 			t1, t2 = t2, t1
-			n1, n2 = n2, n1
 		}
 		if t1 > tMin {
 			tMin = t1
-			enterNormal = n1
 		}
 		if t2 < tMax {
 			tMax = t2
@@ -537,17 +531,18 @@ func sweepSphereBox(origin Vec3, radius float64, direction Vec3, maxDistance flo
 			return ccdHit{}, false
 		}
 	}
-	if tMin <= 0 || tMin > maxDistance {
-		// tMin stays at zero when the swept sphere starts inside the expanded
-		// box. Report no hit there: a zero-distance hit clamps the whole step
-		// and freezes a body that rests on the box.
+	if tMin > maxDistance {
 		return ccdHit{}, false
 	}
-	normal := rotation.Rotate(enterNormal).Normalize()
-	if normal.Len2() <= epsilon {
-		normal = direction.Neg()
-	}
-	return ccdHit{Collider: target, Normal: normal, Distance: tMin}, true
+	// The slab test against the radius-expanded box is only a candidate
+	// check: near edges and corners the swept boundary is rounded, so a
+	// path through the expanded corner can miss the box entirely (and a
+	// path starting in the corner void can still hit the corner later).
+	// Confirm with the exact convex cast, which also reports no hit for a
+	// sphere already touching or overlapping the box (lambda <= 0), so a
+	// resting body is never clamped to a zero-distance impact.
+	probe := Collider{Shape: ShapeSphere, Offset: origin, Radius: radius, Rotation: IdentityQuat()}
+	return sweepConvexTarget(&probe, direction.Mul(maxDistance), direction, maxDistance, target)
 }
 
 func raySphereEntryDistance(origin, dir Vec3, maxDistance float64, center Vec3, radius float64) (float64, Vec3, bool) {
@@ -1130,7 +1125,19 @@ func SweepDynamicBodies(bodyA, bodyB *RigidBody, dt float64) (TOIResult, bool) {
 	dispB := bodyB.Velocity.Mul(dt)
 	angSpeedA := bodyA.AngularVelocity.Len()
 	angSpeedB := bodyB.AngularVelocity.Len()
-	hasRotation := bodyA.AngularVelocity.Len2() > epsilon || bodyB.AngularVelocity.Len2() > epsilon
+	if bodyA.IsSleeping() {
+		dispA = Vec3{}
+		angSpeedA = 0
+		motA.LinearVel = Vec3{}
+		motA.AngularVel = Vec3{}
+	}
+	if bodyB.IsSleeping() {
+		dispB = Vec3{}
+		angSpeedB = 0
+		motB.LinearVel = Vec3{}
+		motB.AngularVel = Vec3{}
+	}
+	hasRotation := motA.AngularVel.Len2() > epsilon || motB.AngularVel.Len2() > epsilon
 
 	var best TOIResult
 	found := false
@@ -1209,6 +1216,10 @@ func bodySweptBounds(body *RigidBody, dt float64) (AABB, bool) {
 	}
 	disp := body.Velocity.Mul(dt)
 	angSpeed := body.AngularVelocity.Len()
+	if body.IsSleeping() {
+		disp = Vec3{}
+		angSpeed = 0
+	}
 	var box AABB
 	hasBox := false
 	for _, c := range body.colliders {
@@ -1277,7 +1288,9 @@ func (w *World) SweepDynamicPairs(dt float64) []TOIResult {
 	w.ccdBodies = w.ccdBodies[:0]
 	w.ccdBoxes = w.ccdBoxes[:0]
 	for _, b := range w.bodies {
-		if b == nil || !b.IsDynamic() || b.IsSleeping() || len(b.colliders) == 0 {
+		// Sleeping bodies stay in the sweep as stationary targets: a fast
+		// awake body can tunnel through one that discrete contacts never see.
+		if b == nil || !b.IsDynamic() || len(b.colliders) == 0 {
 			continue
 		}
 		box, ok := bodySweptBounds(b, dt)
@@ -1301,7 +1314,7 @@ func (w *World) SweepDynamicPairs(dt float64) []TOIResult {
 	for i := 0; i < n; i++ {
 		a := w.ccdBodies[i]
 		dispA := a.Velocity.Mul(dt)
-		needA := bodyNeedsSweepOverDT(a, dispA, dt)
+		needA := bodyNeedsSweepOverDT(a, dispA, dt) && !a.IsSleeping()
 		angA := bodyAngularSweepMargin(a, dt)
 		boxA := w.ccdBoxes[i]
 		w.ccdTree.queryAABB(boxA, func(node *dbvhNode) bool {
@@ -1313,7 +1326,16 @@ func (w *World) SweepDynamicPairs(dt float64) []TOIResult {
 			if w.IsPairIgnored(a, b) {
 				return true
 			}
+			if a.IsSleeping() && b.IsSleeping() {
+				return true
+			}
 			dispB := b.Velocity.Mul(dt)
+			if b.IsSleeping() {
+				dispB = Vec3{}
+			}
+			if a.IsSleeping() {
+				dispA = Vec3{}
+			}
 			relDisp := dispA.Sub(dispB)
 			if !needA && !bodyNeedsSweepOverDT(b, dispB, dt) && !bodyNeedsSweep(a, relDisp) && angA+bodyAngularSweepMargin(b, dt) <= ccdSlop {
 				return true
@@ -1410,6 +1432,8 @@ func applyDynamicCCDImpulse(hit TOIResult) bool {
 		return false
 	}
 	impulse := normal.Mul(jMag)
+	a.Wake()
+	b.Wake()
 	a.ApplyImpulse(impulse, contactPt)
 	b.ApplyImpulse(impulse.Neg(), contactPt)
 	return true

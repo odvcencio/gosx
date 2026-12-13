@@ -103,6 +103,7 @@ function litCreateWebGL2(canvas: HTMLCanvasElement): LitDriver | null {
       gl.viewport(0, 0, width, height); gl.disable(gl.SCISSOR_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.DITHER);
       gl.depthMask(!!state?.depthWrite);
       if (state?.depthTest) { gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); }
+      else if (state?.depthWrite) { gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.ALWAYS); }
       else gl.disable(gl.DEPTH_TEST);
       // Preserve existing color for compositing. Newly allocated GL textures
       // are initialized to zero by WebGL; depth starts at the far plane.

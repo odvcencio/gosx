@@ -227,16 +227,34 @@ func buildAssetFiles(manifest *buildmanifest.Manifest) []buildAssetRef {
 		runtimeAssets.BootstrapFeatureEngines, runtimeAssets.BootstrapFeatureHubs,
 		runtimeAssets.BootstrapFeatureControllers, runtimeAssets.BootstrapControllerInput, runtimeAssets.BootstrapFeatureTextlayout,
 		runtimeAssets.BootstrapFeatureScene3D, runtimeAssets.BootstrapFeatureScene3DCommand,
-		runtimeAssets.BootstrapFeatureScene3DHydrate,
+		runtimeAssets.BootstrapFeatureScene3DExperience, runtimeAssets.BootstrapFeatureScene3DHydrate,
 		runtimeAssets.BootstrapFeatureScene3DWebGPU, runtimeAssets.BootstrapFeatureScene3DWebGL,
 		runtimeAssets.BootstrapFeatureScene3DGLTF, runtimeAssets.BootstrapFeatureScene3DAnimation,
 		runtimeAssets.BootstrapFeatureScene3DCompute, runtimeAssets.BootstrapFeatureScene3DDecompress,
+		runtimeAssets.BootstrapFeatureScene3DWalk, runtimeAssets.BootstrapFeatureScene3DModelPreparation,
+		runtimeAssets.BootstrapFeatureScene3DZoom, runtimeAssets.BootstrapFeatureScene3DTimeline,
+		runtimeAssets.BootstrapFeatureScene3DVessel, runtimeAssets.BootstrapFeatureScene3DOceanQuery,
+		runtimeAssets.BootstrapFeatureScene3DHierarchy, runtimeAssets.BootstrapFeatureScene3DSelenaLighting,
+		runtimeAssets.BootstrapFeatureScene3DDataTexture, runtimeAssets.BootstrapFeatureScene3DWarmup,
+		runtimeAssets.BootstrapFeatureScene3DTextAtlas, runtimeAssets.BootstrapFeatureScene3DOceanFFT,
+		runtimeAssets.BootstrapFeatureScene3DParticleBurst, runtimeAssets.BootstrapFeatureScene3DDepthFX,
+		runtimeAssets.BootstrapFeatureScene3DPostFXWebGPU, runtimeAssets.BootstrapFeatureScene3DPostFXWebGL,
+		runtimeAssets.BootstrapFeatureScene3DInstanceStream,
 		runtimeAssets.Patch, runtimeAssets.VideoHLS, runtimeAssets.StripeBridge, runtimeAssets.Relay,
 	} {
 		add("runtime", asset)
 	}
 	for _, asset := range runtimeAssets.WASMVariants {
 		add("runtime", asset.HashedAsset)
+	}
+	for _, asset := range runtimeAssets.Scripts {
+		add("runtime", asset)
+	}
+	for _, asset := range runtimeAssets.Features {
+		add("runtime", asset)
+	}
+	for _, asset := range manifest.GoWASM {
+		add("go-wasm", asset)
 	}
 	for _, asset := range manifest.CSS {
 		add("css", asset.HashedAsset)

@@ -5,6 +5,7 @@ package draftguard
 
 import (
 	"context"
+	"strings"
 
 	"m31labs.dev/gosx/client/browser"
 )
@@ -90,6 +91,19 @@ func (g *Guard) Clear() {
 func (g *Guard) Dispose() {
 	if g != nil && g.dispose != nil {
 		g.dispose()
+	}
+}
+
+// linkTargetKeepsDocument reports whether activating a link with the
+// given target leaves the current document open. Targets that navigate
+// this frame ("", "_self", "_parent", "_top") return false; "_blank" and
+// named browsing contexts keep the current document (and its drafts).
+func linkTargetKeepsDocument(target string) bool {
+	switch strings.ToLower(strings.TrimSpace(target)) {
+	case "", "_self", "_parent", "_top":
+		return false
+	default:
+		return true
 	}
 }
 

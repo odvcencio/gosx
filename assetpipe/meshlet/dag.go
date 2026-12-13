@@ -446,7 +446,7 @@ func partitionFrontierDeterministic(nodes []ClusterNode, frontier []uint32, grou
 	})
 
 	var groups [][]uint32
-	for i := 0; i < len(items); i += groupSize {
+	for i := 0; i < len(items); {
 		end := i + groupSize
 		if end > len(items) {
 			end = len(items)
@@ -460,6 +460,7 @@ func partitionFrontierDeterministic(nodes []ClusterNode, frontier []uint32, grou
 			g = append(g, items[k].cid)
 		}
 		groups = append(groups, g)
+		i = end
 	}
 	return groups
 }

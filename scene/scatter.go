@@ -217,10 +217,17 @@ func (s Scatter) Placements() []ScatterInstance {
 			continue
 		}
 		step := 1 / math.Sqrt(species.Density)
-		columns := int64(math.Ceil((maxX - minX) / step))
-		rows := int64(math.Ceil((maxZ - minZ) / step))
-		if columns*rows > 4_000_000 {
+		columnsFloat := math.Ceil((maxX - minX) / step)
+		rowsFloat := math.Ceil((maxZ - minZ) / step)
+		// Bound each extent in float space before converting to int64, so
+		// huge extents cannot overflow the conversion or the product check.
+		if !(columnsFloat <= 4_000_000) || !(rowsFloat <= 4_000_000) || columnsFloat*rowsFloat > 4_000_000 {
 			continue // A density this high would stall the server; reject it.
+		}
+		columns := int64(columnsFloat)
+		rows := int64(rowsFloat)
+		if columns <= 0 || rows <= 0 || columns > 4_000_000/rows {
+			continue
 		}
 		minSlope := clampFloat(species.MinSlope, 0, 90)
 		maxSlope := species.MaxSlope

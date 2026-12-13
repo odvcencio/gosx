@@ -92,8 +92,8 @@ func Encode(src any) (url.Values, error) {
 		fv := rv.Field(i)
 		if fv.Kind() == reflect.Slice {
 			if fv.Type().Elem().Kind() == reflect.String {
-				for _, s := range fv.Interface().([]string) {
-					out.Add(name, s)
+				for i := 0; i < fv.Len(); i++ {
+					out.Add(name, fv.Index(i).String())
 				}
 			}
 			continue
@@ -148,19 +148,19 @@ func setField(fv reflect.Value, field reflect.StructField, name, raw string, pre
 		}
 		fv.SetBool(b)
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		n, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+		n, err := strconv.ParseInt(strings.TrimSpace(raw), 10, fv.Type().Bits())
 		if err != nil {
 			return fmt.Errorf("query: field %q: invalid integer %q", name, raw)
 		}
 		fv.SetInt(n)
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		n, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 64)
+		n, err := strconv.ParseUint(strings.TrimSpace(raw), 10, fv.Type().Bits())
 		if err != nil {
 			return fmt.Errorf("query: field %q: invalid unsigned integer %q", name, raw)
 		}
 		fv.SetUint(n)
 	case reflect.Float32, reflect.Float64:
-		f, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+		f, err := strconv.ParseFloat(strings.TrimSpace(raw), fv.Type().Bits())
 		if err != nil {
 			return fmt.Errorf("query: field %q: invalid number %q", name, raw)
 		}
@@ -169,19 +169,21 @@ func setField(fv reflect.Value, field reflect.StructField, name, raw string, pre
 		if field.Type.Elem().Kind() != reflect.String {
 			return fmt.Errorf("query: field %q: only []string slices are supported", name)
 		}
-		var items []string
 		source := all
 		if !present && raw != "" {
 			source = []string{raw} // default value
 		}
+		items := reflect.MakeSlice(fv.Type(), 0, len(source))
 		for _, v := range source {
 			for _, part := range strings.Split(v, ",") {
 				if part = strings.TrimSpace(part); part != "" {
-					items = append(items, part)
+					item := reflect.New(fv.Type().Elem()).Elem()
+					item.SetString(part)
+					items = reflect.Append(items, item)
 				}
 			}
 		}
-		fv.Set(reflect.ValueOf(items))
+		fv.Set(items)
 	default:
 		return fmt.Errorf("query: field %q: unsupported kind %s", name, fv.Kind())
 	}

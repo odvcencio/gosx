@@ -468,12 +468,12 @@
   function probeFragment(): string {
     let s = "#version 300 es\nprecision highp float;\nprecision highp sampler2D;\nuniform vec4 pts[" + MAX_POINTS + "], cs[4]; uniform float level;\n";
     for (let i = 0; i < 4; i++) s += "uniform sampler2D d" + i + ", s" + i + ";\n";
-    s += "out vec4 o;\nvoid ev(vec2 q, out vec3 s, out vec3 dx, out vec3 dz) {\n  s = vec3(0.); dx = vec3(1., 0., 0.); dz = vec3(0., 0., 1.);\n";
-    for (let i = 0; i < 4; i++) s += "  if (cs[" + i + "].y > 0.5) { vec2 uv = (q - cs[" + i + "].zw) / cs[" + i + "].x; vec4 a = textureLod(d" + i + ", uv, 0.), b = textureLod(s" + i + ", uv, 0.); s += a.xyz; dx += vec3(b.z, b.x, a.w); dz += vec3(a.w, b.y, b.w); }\n";
-    s += "}\nvoid main() {\n  vec2 t = pts[int(gl_FragCoord.x)].xy, q = t; vec3 s, dx, dz;\n";
-    s += "  for (int k = 0; k < 8; k++) {\n    ev(q, s, dx, dz);\n    vec2 e = q + s.xz - t; float det = dx.x * dz.z - dz.x * dx.z;\n";
-    s += "    if (abs(det) > 1e-4) q -= vec2(dz.z * e.x - dz.x * e.y, dx.x * e.y - dx.z * e.x) / det; else q -= e * 0.5;\n  }\n";
-    s += "  ev(q, s, dx, dz); vec3 n = normalize(cross(dz, dx)); o = vec4(level + s.y, n.x, n.z, 1.);\n}\n";
+    s += "out vec4 o;\nvoid ev(vec2 q, out vec3 s, out vec3 dx, out vec3 dz) {\ns = vec3(0.); dx = vec3(1., 0., 0.); dz = vec3(0., 0., 1.);\n";
+    for (let i = 0; i < 4; i++) s += "if (cs[" + i + "].y > 0.5) { vec2 uv = (q - cs[" + i + "].zw) / cs[" + i + "].x; vec4 a = textureLod(d" + i + ", uv, 0.), b = textureLod(s" + i + ", uv, 0.); s += a.xyz; dx += vec3(b.z, b.x, a.w); dz += vec3(a.w, b.y, b.w); }\n";
+    s += "}\nvoid main() {\nvec2 t = pts[int(gl_FragCoord.x)].xy, q = t; vec3 s, dx, dz;\n";
+    s += "for (int k = 0; k < 8; k++) {\nev(q, s, dx, dz);\nvec2 e = q + s.xz - t; float det = dx.x * dz.z - dz.x * dx.z;\n";
+    s += "if (abs(det) > 1e-4) q -= vec2(dz.z * e.x - dz.x * e.y, dx.x * e.y - dx.z * e.x) / det; else q -= e * 0.5;\n}\n";
+    s += "ev(q, s, dx, dz); vec3 n = normalize(cross(dz, dx)); o = vec4(level + s.y, n.x, n.z, 1.);\n}\n";
     return s;
   }
   // probeWGSL is the same pass as probeFragment for WebGPU, as a compute shader over the cascades' displacement and slope textures. The host probe uses it, not the
@@ -483,12 +483,12 @@
     let s = "struct E { s: vec3<f32>, dx: vec3<f32>, dz: vec3<f32> };\nstruct P { count: u32, level: f32, a: f32, b: f32, cs: array<vec4<f32>, 4> };\n";
     s += "@group(0) @binding(0) var<uniform> P0: P;\n@group(0) @binding(1) var<storage, read> pts: array<vec4<f32>>;\n@group(0) @binding(2) var<storage, read_write> outp: array<vec4<f32>>;\n@group(0) @binding(3) var smp: sampler;\n";
     for (let i = 0; i < 4; i++) s += "@group(0) @binding(" + (4 + i) + ") var d" + i + ": texture_2d<f32>;\n@group(0) @binding(" + (8 + i) + ") var s" + i + ": texture_2d<f32>;\n";
-    s += "fn ev(q: vec2<f32>) -> E {\n  var e: E; e.s = vec3<f32>(0.0); e.dx = vec3<f32>(1.0,0.0,0.0); e.dz = vec3<f32>(0.0,0.0,1.0);\n";
-    for (let i = 0; i < 4; i++) s += "  if (P0.cs[" + i + "].y > 0.5) { let uv = (q - P0.cs[" + i + "].zw) / P0.cs[" + i + "].x; let a = textureSampleLevel(d" + i + ", smp, uv, 0.0); let b = textureSampleLevel(s" + i + ", smp, uv, 0.0); e.s += a.xyz; e.dx += vec3<f32>(b.z, b.x, a.w); e.dz += vec3<f32>(a.w, b.y, b.w); }\n";
-    s += "  return e;\n}\n@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3<u32>) {\n  let i = g.x; if (i >= P0.count) { return; }\n  let t = pts[i].xy; var q = t; var e: E;\n";
-    s += "  for (var k = 0; k < 8; k = k + 1) {\n    e = ev(q); let ex = q.x + e.s.x - t.x; let ez = q.y + e.s.z - t.y; let det = e.dx.x * e.dz.z - e.dz.x * e.dx.z;\n";
-    s += "    if (abs(det) > 1e-4) { q = q - vec2<f32>(e.dz.z * ex - e.dz.x * ez, e.dx.x * ez - e.dx.z * ex) / det; } else { q = q - vec2<f32>(ex, ez) * 0.5; }\n  }\n";
-    s += "  e = ev(q); let n = normalize(cross(e.dz, e.dx)); outp[i] = vec4<f32>(P0.level + e.s.y, n.x, n.z, 1.0);\n}\n";
+    s += "fn ev(q: vec2<f32>) -> E {\nvar e: E; e.s = vec3<f32>(0.0); e.dx = vec3<f32>(1.0,0.0,0.0); e.dz = vec3<f32>(0.0,0.0,1.0);\n";
+    for (let i = 0; i < 4; i++) s += "if (P0.cs[" + i + "].y > 0.5) { let uv = (q - P0.cs[" + i + "].zw) / P0.cs[" + i + "].x; let a = textureSampleLevel(d" + i + ", smp, uv, 0.0); let b = textureSampleLevel(s" + i + ", smp, uv, 0.0); e.s += a.xyz; e.dx += vec3<f32>(b.z, b.x, a.w); e.dz += vec3<f32>(a.w, b.y, b.w); }\n";
+    s += "return e;\n}\n@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3<u32>) {\nlet i = g.x; if (i >= P0.count) { return; }\nlet t = pts[i].xy; var q = t; var e: E;\n";
+    s += "for (var k = 0; k < 8; k = k + 1) {\ne = ev(q); let ex = q.x + e.s.x - t.x; let ez = q.y + e.s.z - t.y; let det = e.dx.x * e.dz.z - e.dz.x * e.dx.z;\n";
+    s += "if (abs(det) > 1e-4) { q = q - vec2<f32>(e.dz.z * ex - e.dz.x * ez, e.dx.x * ez - e.dx.z * ex) / det; } else { q = q - vec2<f32>(ex, ez) * 0.5; }\n}\n";
+    s += "e = ev(q); let n = normalize(cross(e.dz, e.dx)); outp[i] = vec4<f32>(P0.level + e.s.y, n.x, n.z, 1.0);\n}\n";
     return s;
   }
   const PROBE_VERTEX = "#version 300 es\nvoid main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2. - 1., 0., 1.); }";
@@ -605,20 +605,16 @@
     if (gl.isContextLost && gl.isContextLost()) { lastWater = null; return null; }
     if (!eng) eng = resources.fft = createGL(gl, host);
     const ok = eng.update({ ocean: host.ocean, time: host.time, camera: host.camera });
-    if (eng.runner.failed) {
-      resources.fftDisabled = eng.runner.failed;
-      eng.dispose(); resources.fft = null; lastWater = null;
-      if (host.mount && host.mount.setAttribute) host.mount.setAttribute("data-gosx-scene3d-ocean-fft-fallback", resources.fftDisabled);
-      return null;
-    }
+    if (eng.runner.failed) { disableGL(resources, host, eng.runner.failed); return null; }
     return ok ? eng : null;
   }
   // failGL lets the renderer report a surface problem (the patched shader would not build) through the same route.
-  function failGL(resources: any, host: any, reason: string): void {
+  function disableGL(resources: any, host: any, reason: string): void {
     if (resources.fft) resources.fft.dispose();
     resources.fft = null; resources.fftDisabled = reason; lastWater = null;
     if (host && host.mount && host.mount.setAttribute) host.mount.setAttribute("data-gosx-scene3d-ocean-fft-fallback", reason);
   }
+  function failGL(resources: any, host: any, reason: string): void { disableGL(resources, host, reason); }
 
   window.__gosx_scene3d_ocean_fft_api = { frame: frame, water: water, fill: fill, timing: timing, nodePose: nodePose, waterRelative: waterRelative, sampler: sampler, probe: { begin: probeBegin, sample: probeSample }, probeState: probe, describe: describe, WAKE_DEBUG_RANGE: WAKE_DEBUG_RANGE, feed: feed, surfaceData: surfaceData };
   // The WebGL chunk's minifier renames some property names (frame among them); the method the two chunks share is called run.

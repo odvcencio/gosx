@@ -19,32 +19,32 @@
   // Hub connections
   // --------------------------------------------------------------------------
 
-  const hubConnections = window.__gosx.hubConnections || (window.__gosx.hubConnections = new Map());
+  const hubConnections = (window.__gosx as any).hubConnections || ((window.__gosx as any).hubConnections = new Map());
 
   // A local input entry has no path: the fight controller runs without a
   // socket and publishes its samples to a shared signal (input.sink).
-  function localInputEntry(entry) {
+  function localInputEntry(entry: any) {
     return Boolean(entry && entry.id && !entry.path && entry.input && String(entry.input.sink || "").trim().toLowerCase() === "signal");
   }
 
-  function hubIdentity(entry) {
+  function hubIdentity(entry: any) {
     if (localInputEntry(entry)) return JSON.stringify(["local", String(entry.id)]);
     return JSON.stringify([String(entry.name || ""), hubURL(entry.path)]);
   }
 
-  function hubSocketLive(record) {
+  function hubSocketLive(record: any) {
     if (record && record.local) return !record.disposed;
     return record && !record.disposed && !record.closed && record.socket && record.socket.readyState !== 2 && record.socket.readyState !== 3;
   }
 
-  function refreshHubBindings(record) {
+  function refreshHubBindings(record: any) {
     releaseHubBindings(record);
     const entries = Array.from(record.entries.values());
     // Each manifest entry owns one reference and its set of page bindings.
     // Several entries for the same transport share a socket until all leave.
     record.refCount = entries.length;
     record.entry = Object.assign({}, entries[0], {
-      bindings: entries.flatMap(function(entry) { return entry.bindings || []; }),
+      bindings: entries.flatMap(function(entry: any) { return entry.bindings || []; }),
     });
     record.suspended = false;
     record.inputController = createHubInputController(record);
@@ -55,7 +55,7 @@
     }
   }
 
-  function hubURL(path) {
+  function hubURL(path: any) {
     if (!path) return "";
     if (isAbsoluteHubURL(path)) {
       return path;
@@ -63,7 +63,7 @@
     return hubOrigin() + normalizeHubPath(path);
   }
 
-  function isAbsoluteHubURL(path) {
+  function isAbsoluteHubURL(path: any) {
     return path.startsWith("ws://") || path.startsWith("wss://");
   }
 
@@ -79,11 +79,11 @@
     return window.location && window.location.host ? window.location.host : "";
   }
 
-  function normalizeHubPath(path) {
+  function normalizeHubPath(path: any) {
     return path.startsWith("/") ? path : "/" + path;
   }
 
-  function applyHubBindings(record, message) {
+  function applyHubBindings(record: any, message: any) {
     const entry = record.entry;
     if (!entry.bindings || entry.bindings.length === 0) return;
 
@@ -98,7 +98,7 @@
       : Date.now();
   }
 
-  function sendHubRoundTrip(record) {
+  function sendHubRoundTrip(record: any) {
     const config = record.roundTripConfig;
     if (!config || !record.socket || record.socket.readyState !== 1) return;
     record.roundTripSequence++;
@@ -106,7 +106,7 @@
     record.socket.send(JSON.stringify({ event: config.pingEvent, data: { sequence: record.roundTripSequence } }));
   }
 
-  function startHubRoundTrip(record) {
+  function startHubRoundTrip(record: any) {
     stopHubRoundTrip(record);
     const config = record.entry && record.entry.roundTrip;
     if (!config || !config.signal) return;
@@ -116,7 +116,7 @@
     record.roundTripTimer = setInterval(function() { sendHubRoundTrip(record); }, config.intervalMs);
   }
 
-  function stopHubRoundTrip(record) {
+  function stopHubRoundTrip(record: any) {
     if (!record) return;
     if (record.roundTripTimer != null) {
       clearInterval(record.roundTripTimer);
@@ -125,7 +125,7 @@
     record.roundTripSentAt = 0;
   }
 
-  function observeHubRoundTrip(record, message) {
+  function observeHubRoundTrip(record: any, message: any) {
     const config = record && record.roundTripConfig;
     if (!config || !message || message.event !== config.pongEvent || !record.roundTripSentAt) return false;
     const sequence = Number(message.data && message.data.sequence);
@@ -134,11 +134,11 @@
     record.roundTripSentAt = 0;
     try {
       setSharedSignalJSON(config.signal, JSON.stringify(Math.round(elapsed * 100) / 100));
-    } catch (_e) {}
+    } catch (_e: any) {}
     return true;
   }
 
-  function applyHubBinding(record, binding, message) {
+  function applyHubBinding(record: any, binding: any, message: any) {
     const entry = record.entry;
     if (binding && binding.direction === "out") return;
     // Welcome frames are transport metadata unless a binding names the
@@ -150,7 +150,7 @@
         if (typeof result === "string" && result !== "") {
           console.error(`[gosx] hub binding error (${entry.id}/${binding.signal}):`, result);
         }
-      } catch (e) {
+      } catch (e: any) {
         console.error(`[gosx] hub binding error (${entry.id}/${binding.signal}):`, e);
       }
     }
@@ -160,7 +160,7 @@
     if (binding.refresh) scheduleHubRefresh(record, binding);
   }
 
-  function dispatchHubSceneCommands(record, binding, data) {
+  function dispatchHubSceneCommands(record: any, binding: any, data: any) {
     const mountID = String(binding && binding.sceneMountId || "").trim();
     if (!mountID || !data || typeof data !== "object") return;
     const revision = Number(data.revision);
@@ -185,7 +185,7 @@
     watchHubSceneCommandMount(record, mountID);
   }
 
-  function watchHubSceneCommandMount(record, mountID) {
+  function watchHubSceneCommandMount(record: any, mountID: any) {
     if (typeof MutationObserver !== "function" || !document.documentElement) return;
     record.sceneCommandObservers = record.sceneCommandObservers || new Map();
     if (record.sceneCommandObservers.has(mountID)) return;
@@ -207,7 +207,7 @@
     record.sceneCommandObservers.set(mountID, observer);
   }
 
-  function emitHubSceneCommands(mount, detail) {
+  function emitHubSceneCommands(mount: any, detail: any) {
     if (!mount || typeof mount.dispatchEvent !== "function") return;
     const event = typeof CustomEvent === "function"
       ? new CustomEvent("gosx:scene3d:commands", { detail: detail })
@@ -215,7 +215,7 @@
     mount.dispatchEvent(event);
   }
 
-  function hubNavigationFetchEpoch(navigation) {
+  function hubNavigationFetchEpoch(navigation: any) {
     if (!navigation || typeof navigation.getFetchEpoch !== "function") return null;
     try {
       const snapshot = navigation.getFetchEpoch();
@@ -225,12 +225,13 @@
       return Number.isFinite(started) && Number.isFinite(applied)
         ? { started: started, applied: applied }
         : null;
-    } catch (_) {
+    } catch (_: any) {
       return null;
     }
   }
 
-  function scheduleHubRefresh(record, binding) {
+  function scheduleHubRefresh(record: any, binding: any) {
+    const gosxWindow = window as any;
     const pending = record.refreshTimer != null;
     if (pending) clearTimeout(record.refreshTimer);
     const preserveScroll = binding.refreshPreserveScroll !== false;
@@ -238,20 +239,20 @@
       ? record.refreshPreserveScroll !== false && preserveScroll
       : preserveScroll;
     record.refreshEvent = binding.event;
-    const navigation = window.__gosx.navigation || window.__gosx_page_nav;
+    const navigation = gosxWindow.__gosx.navigation || gosxWindow.__gosx_page_nav;
     const fetchEpoch = hubNavigationFetchEpoch(navigation);
     record.refreshFetchEpoch = fetchEpoch ? fetchEpoch.started : null;
     const delay = Math.max(0, Math.floor(Number(binding.refreshDebounceMs || 0)));
     const run = function() {
       record.refreshTimer = null;
-      if (window.__gosx.hubs.get(record.entry.id) !== record) return;
-      const liveNavigation = window.__gosx.navigation || window.__gosx_page_nav;
+      if ((gosxWindow.__gosx.hubs as any).get(record.entry.id) !== record) return;
+      const liveNavigation = gosxWindow.__gosx.navigation || gosxWindow.__gosx_page_nav;
       if (!liveNavigation || typeof liveNavigation.revalidate !== "function") return;
       let navigationPending = false;
       try {
         const state = typeof liveNavigation.getState === "function" ? liveNavigation.getState() : null;
         navigationPending = !!state && state.phase === "pending";
-      } catch (_) {}
+      } catch (_: any) {}
       if (navigationPending) {
         record.refreshTimer = setTimeout(run, 32);
         return;
@@ -266,17 +267,18 @@
       if (refreshFetchEpoch != null && liveFetchEpoch && liveFetchEpoch.applied > refreshFetchEpoch) return;
       Promise.resolve().then(function() {
         return liveNavigation.revalidate({ preserveScroll: refreshPreserveScroll });
-      }).catch(function(error) {
+      }).catch(function(error: any) {
         console.error(`[gosx] hub refresh error (${record.entry.id}/${refreshEvent}):`, error);
       });
     };
     record.refreshTimer = setTimeout(run, delay);
   }
 
-  function initializeClientIdentity(config) {
+  function initializeClientIdentity(config: any) {
+    const gosxWindow = window as any;
     const cfg = normalizeClientIdentityConfig(config);
     if (!cfg) return null;
-    const current = window.__gosx.identity;
+    const current = gosxWindow.__gosx.identity;
     if (current && current.configKey === cfg.configKey) {
       return current;
     }
@@ -286,27 +288,27 @@
       headerName: cfg.headerName,
       cookieName: cfg.cookieName,
       configKey: cfg.configKey,
-      applyHeaders: function(headers) {
+      applyHeaders: function(headers: any) {
         const next = Object.assign({}, headers || {});
-        if (cfg.headerName) next[cfg.headerName] = clientId;
+        if (cfg.headerName) (next as any)[cfg.headerName] = clientId;
         return next;
       },
     };
-    window.__gosx.identity = identity;
+    gosxWindow.__gosx.identity = identity;
     if (cfg.globalName && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(cfg.globalName)) {
-      window[cfg.globalName] = identity;
+      gosxWindow[cfg.globalName] = identity;
     }
     return identity;
   }
 
-  function normalizeClientIdentityConfig(raw) {
+  function normalizeClientIdentityConfig(raw: any) {
     if (!raw || typeof raw !== "object") return null;
     const cookieName = String(raw.cookieName || "gosx_client_id").trim();
     const storageKey = String(raw.storageKey || cookieName).trim();
     const headerName = String(raw.headerName || "X-GoSX-Client-ID").trim();
     if (!cookieName || !storageKey) return null;
     const legacy = Array.isArray(raw.legacyCookieNames)
-      ? raw.legacyCookieNames.map(function(value) { return String(value || "").trim(); }).filter(Boolean)
+      ? raw.legacyCookieNames.map(function(value: any) { return String(value || "").trim(); }).filter(Boolean)
       : [];
     const maxAge = Math.max(60, Math.floor(hubInputNumber(raw.maxAgeSeconds, 31536000)));
     return {
@@ -322,7 +324,7 @@
     };
   }
 
-  function ensureClientIdentity(config) {
+  function ensureClientIdentity(config: any) {
     const id = normalizeClientIdentity(readIdentityCookie(config))
       || normalizeClientIdentity(readIdentityStorage(config.storageKey))
       || randomClientIdentity(config.prefix);
@@ -331,12 +333,12 @@
     return id;
   }
 
-  function normalizeClientIdentity(value) {
+  function normalizeClientIdentity(value: any) {
     const id = String(value || "").trim();
     return /^[A-Za-z0-9_-]{6,96}$/.test(id) ? id : "";
   }
 
-  function readIdentityCookie(config) {
+  function readIdentityCookie(config: any) {
     const cookieText = String(document && document.cookie || "");
     if (!cookieText) return "";
     const names = [config.cookieName].concat(config.legacyCookieNames || []);
@@ -348,7 +350,7 @@
         if (item.indexOf(prefix) !== 0) continue;
         try {
           return decodeURIComponent(item.slice(prefix.length));
-        } catch (_e) {
+        } catch (_e: any) {
           return "";
         }
       }
@@ -356,30 +358,30 @@
     return "";
   }
 
-  function writeIdentityCookie(config, id) {
+  function writeIdentityCookie(config: any, id: any) {
     if (!document) return;
     try {
       document.cookie = config.cookieName + "=" + encodeURIComponent(id)
         + "; Path=/; Max-Age=" + config.maxAgeSeconds
         + "; SameSite=" + config.sameSite;
-    } catch (_e) {}
+    } catch (_e: any) {}
   }
 
-  function readIdentityStorage(key) {
+  function readIdentityStorage(key: any) {
     try {
       return window.localStorage ? window.localStorage.getItem(key) || "" : "";
-    } catch (_e) {
+    } catch (_e: any) {
       return "";
     }
   }
 
-  function writeIdentityStorage(key, id) {
+  function writeIdentityStorage(key: any, id: any) {
     try {
       if (window.localStorage) window.localStorage.setItem(key, id);
-    } catch (_e) {}
+    } catch (_e: any) {}
   }
 
-  function randomClientIdentity(prefix) {
+  function randomClientIdentity(prefix: any) {
     const safePrefix = String(prefix || "gosx-");
     if (window.crypto && typeof window.crypto.randomUUID === "function") {
       return safePrefix + window.crypto.randomUUID().replace(/-/g, "");
@@ -390,44 +392,47 @@
     } else {
       for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
     }
-    return safePrefix + Array.prototype.map.call(bytes, function(byte) {
+    return safePrefix + Array.prototype.map.call(bytes, function(byte: any) {
       return byte.toString(16).padStart(2, "0");
     }).join("");
   }
 
   function gosxClientIdentity() {
-    return window.__gosx && window.__gosx.identity ? window.__gosx.identity : null;
+    const gosxWindow = window as any;
+    return gosxWindow.__gosx && gosxWindow.__gosx.identity ? gosxWindow.__gosx.identity : null;
   }
 
   function gosxClientID() {
+    const gosxWindow = window as any;
     const identity = gosxClientIdentity();
     if (identity && identity.clientId) return String(identity.clientId);
-    const feral = window.__feralIdentity;
+    const feral = gosxWindow.__feralIdentity;
     return feral && feral.clientId ? String(feral.clientId) : "";
   }
 
-  function gosxIdentityHeaders(headers) {
+  function gosxIdentityHeaders(headers: any) {
+    const gosxWindow = window as any;
     const identity = gosxClientIdentity();
     if (identity && typeof identity.applyHeaders === "function") {
       return identity.applyHeaders(headers);
     }
-    const feral = window.__feralIdentity;
+    const feral = gosxWindow.__feralIdentity;
     if (feral && typeof feral.applyHeaders === "function") {
       return feral.applyHeaders(headers);
     }
     return Object.assign({}, headers || {});
   }
-  function hubInputNumber(value, fallback) {
+  function hubInputNumber(value: any, fallback: any) {
     const next = Number(value);
     return Number.isFinite(next) ? next : fallback;
   }
 
-  function gamepadPressed(pad, index) {
+  function gamepadPressed(pad: any, index: any) {
     const button = pad && pad.buttons && pad.buttons[index];
     return Boolean(button && (button.pressed || hubInputNumber(button.value, 0) > 0.55));
   }
 
-  function hubInputCapturesKey(event) {
+  function hubInputCapturesKey(event: any) {
     const code = String(event && event.code || "");
     const key = String(event && event.key || "").toLowerCase();
     return code === "KeyW" || code === "KeyA" || code === "KeyS" || code === "KeyD"
@@ -446,36 +451,37 @@
   // counting up the same exponential-backoff sequence instead of
   // resetting to attempt 0 on every retry, which would otherwise pin
   // every reconnect delay back to reconnectDelayMs(0) forever.
-  function connectHub(entry, attempt) {
+  function connectHub(entry: any, attempt?: any) {
+    const gosxWindow = window as any;
     if (!canConnectHub(entry)) return;
     const identity = hubIdentity(entry);
-    const previous = window.__gosx.hubs.get(entry.id);
+    const previous = (gosxWindow.__gosx.hubs as any).get(entry.id);
     if (previous && previous.identity !== identity) {
-      gosxHost.hubs.disconnect(entry.id);
+      (gosxHost.hubs as any).disconnect(entry.id);
     }
-    let record = hubConnections.get(identity);
+    let record: any = hubConnections.get(identity);
     if (!hubSocketLive(record)) {
-      const entries = record ? Array.from(record.entries.values()) : [];
+      const entries = (record ? Array.from(record.entries.values()) : []) as any[];
       if (record) closeHubConnection(record);
       record = createHubRecord(entry, attempt);
       for (const current of entries) {
         record.entries.set(current.id, current);
-        window.__gosx.hubs.set(current.id, record);
+        (gosxWindow.__gosx.hubs as any).set(current.id, record);
       }
       hubConnections.set(identity, record);
       attachHubSocketHandlers(record);
     }
     record.entries.set(entry.id, entry);
-    window.__gosx.hubs.set(entry.id, record);
+    (gosxWindow.__gosx.hubs as any).set(entry.id, record);
     refreshHubBindings(record);
     return record;
   }
 
-  function canConnectHub(entry) {
+  function canConnectHub(entry: any) {
     return Boolean(entry && entry.id && ((entry.path && typeof WebSocket === "function") || localInputEntry(entry)));
   }
 
-  function createHubRecord(entry, attempt) {
+  function createHubRecord(entry: any, attempt?: any) {
     const local = localInputEntry(entry);
     return {
       entry: entry,
@@ -489,7 +495,7 @@
     };
   }
 
-  function bindHubOutputs(record) {
+  function bindHubOutputs(record: any) {
     record.outputUnsubscribers = record.outputUnsubscribers || [];
     if (record.outputUnsubscribers.length > 0) return;
     const bindings = record.entry && record.entry.bindings;
@@ -497,10 +503,10 @@
     for (let bi = 0; bi < bindings.length; bi++) {
       const b = bindings[bi];
       if (!b || b.direction !== "out" || !b.event || (!b.signal && !b.sceneInput)) continue;
-      (function(binding) {
+      (function(binding: any) {
         let lastSentAt = 0;
-        let debounceTimer = null;
-        const sendValue = function(value) {
+        let debounceTimer: any = null;
+        const sendValue = function(value: any) {
           const socket = record.socket;
           if (!record.disposed && !record.suspended && socket && (socket.readyState === 1 || socket.readyState == null)) {
             socket.send(JSON.stringify({ event: binding.event, data: value || {} }));
@@ -510,7 +516,7 @@
           if (debounceTimer != null) clearTimeout(debounceTimer);
           debounceTimer = null;
         });
-        const fn = function(value) {
+        const fn = function(value: any) {
           if (binding.throttleMs > 0) {
             const now = Date.now();
             if (now - lastSentAt >= binding.throttleMs) {
@@ -534,7 +540,7 @@
         if (binding.sceneInput) {
           const mountID = String(binding.sceneMountId || "").trim();
           if (!mountID || typeof document.addEventListener !== "function") return;
-          const onSceneInput = function(event) {
+          const onSceneInput = function(event: any) {
             const mount = document.getElementById(mountID);
             if (!mount || event.target !== mount) return;
             const detail = event && event.detail && typeof event.detail === "object" ? event.detail : null;
@@ -553,12 +559,12 @@
     }
   }
 
-  function attachHubSocketHandlers(record) {
+  function attachHubSocketHandlers(record: any) {
     const socket = record.socket;
     if (!socket) return;
     try {
       socket.binaryType = "arraybuffer";
-    } catch (_e) {
+    } catch (_e: any) {
       // Some test doubles and embedded runtimes expose binaryType as read-only.
     }
     socket.onopen = function() {
@@ -575,12 +581,12 @@
       bindHubOutputs(record);
       startHubRoundTrip(record);
     };
-    socket.onmessage = function(evt) {
+    socket.onmessage = function(evt: any) {
       if (record.disposed || record.suspended) return;
       if (dispatchHubBinary(record, evt.data)) return;
       const decoded = decodeHubMessage(record.entry, evt.data);
       if (decoded && typeof decoded.then === "function") {
-        decoded.then(function(message) {
+        decoded.then(function(message: any) {
           dispatchHubMessage(record, message);
         });
         return;
@@ -596,12 +602,12 @@
       emitHubConnection(record, "reconnecting");
     };
 
-    socket.onerror = function(e) {
+    socket.onerror = function(e: any) {
       if (!record.disposed) console.error(`[gosx] hub connection error for ${record.entry.id}:`, e);
     };
   }
 
-  function dispatchHubMessage(record, message) {
+  function dispatchHubMessage(record: any, message: any) {
     if (!message || record.disposed || record.suspended) return;
     const entry = record.entry;
     observeHubRoundTrip(record, message);
@@ -609,7 +615,7 @@
     if (record.inputController && typeof record.inputController.onMessage === "function") {
       try {
         record.inputController.onMessage(message);
-      } catch (e) {
+      } catch (e: any) {
         console.error(`[gosx] hub input message error for ${entry.id}:`, e);
       }
     }
@@ -619,23 +625,24 @@
   // A GSXR v2 binary frame goes to the Go runtime (islands re-render), then to
   // the JS codec for GPU sinks, and for DOM subscribers if Go did not take it.
   function dispatchHubBinary(record: any, raw: any) {
+    const gosxWindow = window as any;
     if (!(raw instanceof ArrayBuffer) && !ArrayBuffer.isView(raw)) return false;
     const bytes = raw instanceof ArrayBuffer ? new Uint8Array(raw) : new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
     if (bytes.length < 8 || String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) !== "GSXR") return true;
-    const gsxr = window.__gosx.gsxr;
+    const gsxr = gosxWindow.__gosx.gsxr;
     let skipTargets = 0;
     try {
-      const error = window.__gosx_apply_gsxr_frame && window.__gosx_apply_gsxr_frame(bytes);
+      const error = gosxWindow.__gosx_apply_gsxr_frame && gosxWindow.__gosx_apply_gsxr_frame(bytes);
       if (error) console.error("[gosx] hub binary frame error:", error);
-      else if (window.__gosx_apply_gsxr_frame && gsxr) skipTargets = gsxr.TARGET_DOM;
-    } catch (e) {
+      else if (gosxWindow.__gosx_apply_gsxr_frame && gsxr) skipTargets = gsxr.TARGET_DOM;
+    } catch (e: any) {
       console.error("[gosx] hub binary frame error:", e);
     }
     if (gsxr) gsxr.applyBytes(bytes, { skipTargets: skipTargets });
     return true;
   }
 
-  function decodeHubMessage(entry, raw) {
+  function decodeHubMessage(entry: any, raw: any) {
     if (typeof raw === "string") {
       return parseHubMessage(entry, raw, false);
     }
@@ -643,7 +650,7 @@
       return null;
     }
     if (raw && typeof raw.text === "function") {
-      return raw.text().then(function(text) {
+      return raw.text().then(function(text: any) {
         return parseHubMessage(entry, text, true);
       }, function() {
         return null;
@@ -652,7 +659,7 @@
     return null;
   }
 
-  function parseHubMessage(entry, raw, quietNonJSON) {
+  function parseHubMessage(entry: any, raw: any, quietNonJSON: any) {
     const text = String(raw == null ? "" : raw);
     const trimmed = text.trim();
     if (quietNonJSON && trimmed && trimmed[0] !== "{" && trimmed[0] !== "[") {
@@ -660,13 +667,13 @@
     }
     try {
       return JSON.parse(text);
-    } catch (e) {
+    } catch (e: any) {
       console.error(`[gosx] failed to decode hub message for ${entry.id}:`, e);
       return null;
     }
   }
 
-  function emitHubEvent(entry, message) {
+  function emitHubEvent(entry: any, message: any) {
     if (typeof document.dispatchEvent !== "function" || typeof CustomEvent !== "function") {
       return;
     }
@@ -682,7 +689,7 @@
 
   // Page views observe lifecycle without polling the socket. These local
   // notifications never enter the wire protocol or shared-signal bindings.
-  function emitHubConnection(record, state) {
+  function emitHubConnection(record: any, state: any) {
     for (const entry of record.entries.values()) {
       emitHubEvent(entry, { event: "__connection", data: { state: state } });
     }
@@ -697,14 +704,14 @@
   // moment) without ever pushing a delay past the 15s cap itself. random
   // is an injection point for a deterministic test; production callers
   // omit it and get Math.random().
-  function reconnectDelayMs(attempt, random) {
+  function reconnectDelayMs(attempt: any, random?: any) {
     var base = Math.min(15000, 500 * Math.pow(2, Math.max(0, attempt)));
     var jitter = typeof random === "number" ? random : Math.random();
     return Math.round(Math.min(15000, base + base * 0.25 * jitter));
   }
 
-  function scheduleHubReconnect(record) {
-    const current = hubConnections.get(record.identity);
+  function scheduleHubReconnect(record: any) {
+    const current = hubConnections.get(record.identity) as any;
     // current.reconnectTimer != null means a reconnect is already
     // scheduled for this hub id — a second close of the same (already
     // closing) socket, or a close racing an in-flight reconnect, must
@@ -719,28 +726,29 @@
     }, current.reconnectDelay);
   }
 
-  async function connectAllHubs(manifest) {
+  async function connectAllHubs(manifest: any) {
+    const gosxWindow = window as any;
     initializeClientIdentity(manifest && manifest.clientIdentity);
-    const groups = new Map();
+    const groups: any = new Map();
     for (const entry of manifest && manifest.hubs || []) {
       if (!canConnectHub(entry)) continue;
       const identity = hubIdentity(entry);
       if (!groups.has(identity)) groups.set(identity, new Map());
       groups.get(identity).set(entry.id, entry);
     }
-    for (const record of Array.from(hubConnections.values())) {
+    for (const record of Array.from(hubConnections.values()) as any[]) {
       if (!groups.has(record.identity) || !hubSocketLive(record)) closeHubConnection(record);
     }
-    window.__gosx.hubs.clear();
+    (gosxWindow.__gosx.hubs as any).clear();
     for (const [identity, entries] of groups) {
-      let record = hubConnections.get(identity);
+      let record: any = hubConnections.get(identity);
       if (!record) {
         record = createHubRecord(entries.values().next().value);
         hubConnections.set(identity, record);
         attachHubSocketHandlers(record);
       }
       record.entries = entries;
-      for (const id of entries.keys()) window.__gosx.hubs.set(id, record);
+      for (const id of entries.keys()) (gosxWindow.__gosx.hubs as any).set(id, record);
       refreshHubBindings(record);
     }
   }
@@ -759,8 +767,8 @@
   // any resume that dropped a socket without dispatching close, and it is a
   // no-op when every socket is live (a first load has no hubs connected yet).
   function revalidateHubConnections() {
-    const stale = [];
-    hubConnections.forEach(function(record) {
+    const stale: any[] = [];
+    hubConnections.forEach(function(record: any) {
       if (!record || !record.entry || record.local) return;
       const socket = record.socket;
       // WebSocket.CLOSING === 2, CLOSED === 3. A null readyState is a test
@@ -780,7 +788,7 @@
     window.addEventListener("pageshow", revalidateHubConnections);
   }
 
-  gosxHost.hubs = Object.assign(gosxHost.hubs || {}, {
+  (gosxHost as any).hubs = Object.assign((gosxHost.hubs as any) || {}, {
     connect: connectHub,
     connectAll: connectAllHubs,
     revalidate: revalidateHubConnections,

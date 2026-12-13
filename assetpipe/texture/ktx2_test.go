@@ -182,3 +182,28 @@ func TestKTX2WriterRefusesBlockCompressedFormats(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeKTX2RejectsFloatFormats(t *testing.T) {
+	img := &ktx2.Image{
+		Format: ktx2.VkFormatR16G16Sfloat,
+		Width:  1,
+		Height: 1,
+		Faces:  1,
+		Levels: []ktx2.Level{{Width: 1, Height: 1, Depth: 1, Layers: 1, Faces: 1, Bytes: []byte{0, 0x3c, 0, 0x3c}}},
+	}
+	data, err := ktx2.Encode(img, ktx2.EncodeOptions{Writer: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := DecodeKTX2(data); err == nil {
+		t.Fatal("RG16F texture decoded as byte channels, want an error")
+	}
+	// A genuine RGBA8 texture still decodes.
+	plain, _, err := EncodeKTX2([]*Image{NewImage(1, 1)}, EncodeOptions{Channels: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, channels, err := DecodeKTX2(plain); err != nil || channels != 4 {
+		t.Fatalf("RGBA8 decode = %d channels, err %v", channels, err)
+	}
+}

@@ -134,6 +134,9 @@ func (q *Quantized) UnmarshalBinary(data []byte) error {
 		return fieldError(op, "components must be 1..%d, got %d", maxWireComponents, components)
 	}
 	out.Components = int(components)
+	if _, ok := checkedElementCount(out.Resolution, out.Components); !ok {
+		return fieldError(op, "resolution %v with %d components overflows the element count", out.Resolution, out.Components)
+	}
 
 	for axis := 0; axis < 3; axis++ {
 		if out.Bounds.Min[axis], err = r.float32(); err != nil {

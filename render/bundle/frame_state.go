@@ -32,6 +32,13 @@ type meshFrameState struct {
 	fp     materialFingerprint
 	haveFP bool
 
+	// skinHash fingerprints the encoded joint indices, weights, and bind
+	// pose last uploaded for this slot. ensureSkinBuffers caches purely
+	// by slot key, so a changed skin in the same slot must evict the
+	// cached buffers or the new mesh keeps the old skinning.
+	skinHash     uint64
+	haveSkinHash bool
+
 	// radius is the unscaled bounding-sphere radius of the primitive. The cull
 	// shader multiplies it by each instance's conservative Frobenius bound.
 	radius        float32
@@ -96,6 +103,25 @@ func (r *Renderer) prepareMeshStates(b engine.RenderBundle) error {
 			continue
 		}
 		st.vertexCount = st.prim.vertexCount
+		if isSkinnedMesh(*im) {
+			hash := skinDataHash(*im, st.vertexCount)
+			if !st.haveSkinHash || st.skinHash != hash {
+				if old, ok := r.skinCache[st.key]; ok && old != nil {
+					if old.joints != nil {
+						old.joints.Destroy()
+					}
+					if old.weights != nil {
+						old.weights.Destroy()
+					}
+					if old.bindPose != nil {
+						old.bindPose.Destroy()
+					}
+					delete(r.skinCache, st.key)
+				}
+				st.skinHash = hash
+				st.haveSkinHash = true
+			}
+		}
 		fp := r.materialFPs.lookup(b.Materials, im.MaterialIndex)
 		if !st.haveFP || st.mat == nil || st.fp != fp {
 			mat, err := r.ensureMaterial(fp)
@@ -117,6 +143,23 @@ func (r *Renderer) prepareMeshStates(b engine.RenderBundle) error {
 		st.drawable = true
 	}
 	return nil
+}
+
+// skinDataHash fingerprints the exact bytes ensureSkinBuffers would upload
+// for this mesh, so any change to joints, weights, or bind pose changes it.
+func skinDataHash(im engine.RenderInstancedMesh, vertexCount int) uint64 {
+	const fnvOffset64 = uint64(14695981039346656037)
+	const fnvPrime64 = uint64(1099511628211)
+	h := fnvOffset64
+	mix := func(data []byte) {
+		for _, b := range data {
+			h = (h ^ uint64(b)) * fnvPrime64
+		}
+	}
+	mix(skinJointBytes(im.JointIndices, vertexCount))
+	mix(skinWeightBytes(im.Weights, vertexCount))
+	mix(skinBindPoseBytes(im.BindPose, vertexCount))
+	return h
 }
 
 // instancedMeshKeyForParams composes the cull/skin cache key for one draw slot

@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // DocEntry is one public documentation guide. The catalog is the source of
@@ -235,10 +236,10 @@ var docsCatalog = []DocSection{
 			{
 				Title:       "Scene3D performance",
 				Href:        "/docs/scene3d-performance",
-				Description: "Automatic scene preloads, parallel shaders, and phone canvas resolution limits.",
+				Description: "Separate command, bundle, WebGPU submission and GPU costs. Measure Blackglass Coast and compare 129 material, light and environment changes against an idle scene.",
 				Section:     "visual",
 				Source:      "examples/gosx-docs/app/docs/scene3d-performance/page.gsx",
-				Keywords:    []string{"scene3d", "performance", "preload", "webgl", "mobile"},
+				Keywords:    []string{"scene3d", "performance", "bottleneck", "webgpu cpu", "webgpu", "cpu", "frame time", "blackglass", "material updates", "patch transforms", "diffscene", "first load", "preload", "webgl", "mobile", "/demos/beacon", "benchmark"},
 			},
 			{
 				Title:       "Debugging Scene3D",
@@ -543,6 +544,89 @@ func DocsPageLinks(currentPath string) map[string]any {
 	return links
 }
 
+// searchField holds precomputed lowercase raw text and its compact
+// alphanumeric form (punctuation dropped, so hyphens are equivalent).
+type searchField struct{ raw, compact string }
+
+func newSearchField(s string) searchField {
+	raw := strings.ToLower(s)
+	return searchField{raw, compactForm(raw)}
+}
+
+func compactForm(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// docSearchIndex is built once; it stores its entry alongside the fields
+// so search needs no parallel lookup into docsCatalog.
+type docSearchIndex struct {
+	entry          DocEntry
+	title          searchField
+	description    searchField
+	section        searchField
+	path           searchField
+	keywords       searchField
+	keywordCompact []string // compact form of each keyword, for whole-keyword scoring
+	href, source   string   // lowercase, for exact-match boost
+}
+
+func buildDocsSearchIndex() []docSearchIndex {
+	var index []docSearchIndex
+	for _, section := range docsCatalog {
+		for _, entry := range section.Entries {
+			idx := docSearchIndex{
+				entry:       entry,
+				title:       newSearchField(entry.Title),
+				description: newSearchField(entry.Description),
+				section:     newSearchField(section.Title + " " + section.Description + " " + entry.Section),
+				path:        newSearchField(entry.Href + " " + entry.Source),
+				keywords:    newSearchField(strings.Join(entry.Keywords, " ")),
+				href:        strings.ToLower(entry.Href), source: strings.ToLower(entry.Source),
+			}
+			for _, kw := range entry.Keywords {
+				idx.keywordCompact = append(idx.keywordCompact, compactForm(strings.ToLower(kw)))
+			}
+			index = append(index, idx)
+		}
+	}
+	return index
+}
+
+var docsSearchIndex = buildDocsSearchIndex()
+
+// searchTerm is one query token: lowercase raw, its compact form, and
+// (for a qualified identifier) the compact form of its last segment.
+type searchTerm struct {
+	raw, compact, altCompact string
+}
+
+func makeSearchTerm(token string) searchTerm {
+	raw := strings.ToLower(token)
+	term := searchTerm{raw: raw, compact: compactForm(raw)}
+	// Qualified identifier (scene.DiffScene): if the symbol after the last
+	// dot starts uppercase, also match that segment alone. Filenames such
+	// as page.gsx stay exact: gsx is lowercase, so no broad fallback.
+	if i := strings.LastIndexByte(token, '.'); i > 0 {
+		last := token[i+1:]
+		if r, _ := utf8.DecodeRuneInString(last); unicode.IsUpper(r) {
+			term.altCompact = compactForm(strings.ToLower(last))
+		}
+	}
+	return term
+}
+
+func (f searchField) matches(t searchTerm) bool {
+	return strings.Contains(f.raw, t.raw) || (t.compact != "" && strings.Contains(f.compact, t.compact)) ||
+		(t.altCompact != "" && strings.Contains(f.compact, t.altCompact))
+}
+
 // SearchDocsCatalog ranks catalog entries and requires every query token to
 // match at least one searchable field. It deliberately runs on the server so
 // search works without JavaScript.
@@ -551,14 +635,16 @@ func SearchDocsCatalog(query string) []DocSearchResult {
 	if len(terms) == 0 {
 		return nil
 	}
+	exact := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(query)), "/")
 
 	results := make([]DocSearchResult, 0)
-	for _, section := range docsCatalog {
-		for _, entry := range section.Entries {
-			score, matched := scoreDocEntry(section, entry, terms)
-			if matched {
-				results = append(results, DocSearchResult{Entry: cloneDocEntry(entry), Score: score})
+	for i := range docsSearchIndex {
+		idx := &docsSearchIndex[i]
+		if score, matched := scoreDocEntry(idx, terms); matched {
+			if exact == idx.href || exact == idx.source {
+				score += 1000
 			}
+			results = append(results, DocSearchResult{Entry: cloneDocEntry(idx.entry), Score: score})
 		}
 	}
 	sort.SliceStable(results, func(i, j int) bool {
@@ -575,44 +661,43 @@ func cloneDocEntry(entry DocEntry) DocEntry {
 	return entry
 }
 
-func searchTerms(query string) []string {
-	query = strings.TrimSpace(strings.ToLower(query))
-	runes := []rune(query)
+func searchTerms(query string) []searchTerm {
+	trimmed := strings.TrimSpace(query)
+	runes := []rune(trimmed)
 	if len(runes) > 160 {
-		query = string(runes[:160])
+		trimmed = string(runes[:160])
 	}
-	return strings.FieldsFunc(query, func(r rune) bool {
+	tokens := strings.FieldsFunc(trimmed, func(r rune) bool {
 		return !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '.' || r == '-' || r == '+')
 	})
+	terms := make([]searchTerm, 0, len(tokens))
+	for _, tok := range tokens {
+		terms = append(terms, makeSearchTerm(tok))
+	}
+	return terms
 }
 
-func scoreDocEntry(section DocSection, entry DocEntry, terms []string) (int, bool) {
-	title := strings.ToLower(entry.Title)
-	description := strings.ToLower(entry.Description)
-	sectionText := strings.ToLower(section.Title + " " + section.Description + " " + entry.Section)
-	pathText := strings.ToLower(entry.Href + " " + entry.Source)
-	keywords := strings.ToLower(strings.Join(entry.Keywords, " "))
-
+func scoreDocEntry(idx *docSearchIndex, terms []searchTerm) (int, bool) {
 	total := 0
 	for _, term := range terms {
 		score := 0
-		if title == term {
+		if idx.title.raw == term.raw {
 			score += 24
-		} else if strings.Contains(title, term) {
+		} else if idx.title.matches(term) {
 			score += 12
 		}
-		if containsWholeKeyword(entry.Keywords, term) {
+		if containsWholeKeyword(idx, term) {
 			score += 10
-		} else if strings.Contains(keywords, term) {
+		} else if idx.keywords.matches(term) {
 			score += 6
 		}
-		if strings.Contains(sectionText, term) {
+		if idx.section.matches(term) {
 			score += 4
 		}
-		if strings.Contains(description, term) {
+		if idx.description.matches(term) {
 			score += 3
 		}
-		if strings.Contains(pathText, term) {
+		if idx.path.matches(term) {
 			score += 2
 		}
 		if score == 0 {
@@ -623,9 +708,9 @@ func scoreDocEntry(section DocSection, entry DocEntry, terms []string) (int, boo
 	return total, true
 }
 
-func containsWholeKeyword(keywords []string, term string) bool {
-	for _, keyword := range keywords {
-		if strings.EqualFold(keyword, term) {
+func containsWholeKeyword(idx *docSearchIndex, term searchTerm) bool {
+	for _, kw := range idx.keywordCompact {
+		if kw == term.compact || (term.altCompact != "" && kw == term.altCompact) {
 			return true
 		}
 	}

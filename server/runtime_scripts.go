@@ -20,7 +20,7 @@ func (a *App) runtimeScriptsManifest(root string) (*buildmanifest.Manifest, stri
 		return manifest, dir, err == nil
 	}
 	if os.Getenv("GOSX_DEV") == "1" {
-		if manifest, dir, ok := dev(); ok {
+		if manifest, dir, ok := dev(); ok && len(manifest.Runtime.Scripts) > 0 {
 			return manifest, dir, true
 		}
 	}

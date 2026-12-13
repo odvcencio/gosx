@@ -236,3 +236,38 @@ func BenchmarkStep(b *testing.B) {
 		p.Step(1.0/60, floor{100})
 	}
 }
+
+func TestAdvanceHugeRateCompletesAndPreservesRNGStream(t *testing.T) {
+	// Zero-capacity pool at a rate whose float64 counter cannot decrease
+	// by one: Advance must still return, counting every drop.
+	p := NewPool(0, 42, testKinds()...)
+	e := &Emitter{Kind: 0, Rate: 1 << 54, Active: true}
+	p.Advance(e, 1)
+	if got, want := p.Dropped(), uint64(1)<<54; got != want {
+		t.Fatalf("dropped = %d, want %d", got, want)
+	}
+	if p.Len() != 0 {
+		t.Fatalf("live = %d, want 0", p.Len())
+	}
+
+	// Skipped draws land the RNG exactly where performing them would.
+	fast := NewPool(1, 7, testKinds()...)
+	fe := &Emitter{Kind: 1, Rate: 1000, Active: true}
+	fast.Advance(fe, 1)
+	slow := NewPool(1, 7, testKinds()...)
+	for i := 0; i < 1000; i++ {
+		slow.EmitDir(1, 0, 0, 0, 0, 0, 0)
+	}
+	if fast.Dropped() != slow.Dropped() || fast.Len() != 1 {
+		t.Fatalf("fast dropped=%d len=%d, slow dropped=%d", fast.Dropped(), fast.Len(), slow.Dropped())
+	}
+	// Expire the stored particle (kind 1 lives exactly 3s), then emit:
+	// the next particle's draws reveal the stream position.
+	fast.Step(3, nil)
+	slow.Step(3, nil)
+	fast.Emit(1, 0, 0)
+	slow.Emit(1, 0, 0)
+	if fast.Live()[0] != slow.Live()[0] {
+		t.Fatalf("next particle after skipped draws = %+v, want %+v", fast.Live()[0], slow.Live()[0])
+	}
+}

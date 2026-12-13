@@ -268,3 +268,37 @@ func TestSurfaceFrameSubmissionSubscriptionAndExactCancellation(t *testing.T) {
 		t.Fatal("disposed subscription retained")
 	}
 }
+
+func TestSurfaceCanceledSubscriptionsDoNotAccumulate(t *testing.T) {
+	f := surfaceFixture(t)
+	s := NewSurface("stage")
+	t.Cleanup(s.Dispose)
+
+	for i := 0; i < 100; i++ {
+		cancel, err := s.OnFrameSubmitted(func(MountFrameSubmission) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		cancel()
+		if len(s.frameSubscriptions) != 0 {
+			t.Fatalf("after %d cancel cycles registry holds %d subscriptions, want 0", i+1, len(s.frameSubscriptions))
+		}
+	}
+
+	cancel, err := s.OnFrameSubmitted(func(MountFrameSubmission) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.frameSubscriptions) != 1 {
+		t.Fatalf("live subscription registry = %d, want 1", len(s.frameSubscriptions))
+	}
+	s.Dispose()
+	cancel() // Already canceled by Dispose; must stay a no-op.
+	if len(s.frameSubscriptions) != 0 {
+		t.Fatalf("after Dispose registry holds %d subscriptions, want 0", len(s.frameSubscriptions))
+	}
+	if f.Get("mount").Get("listeners").Get("size").Int() != 0 {
+		t.Fatal("disposed subscription retained a listener")
+	}
+}

@@ -169,11 +169,16 @@ func TestIBLTruthMatchesRuntimeConsumers(t *testing.T) {
 		"u_iblBRDFLUT",
 		"textureLod(u_iblRadiance",
 		"vec3 FssEss = F0 * dfg.x + vec3(F90) * dfg.y;",
-		"scenePBRLinearHDRPixels",
+		"api.linear(api.parse(buffer))",
 	} {
 		if !strings.Contains(webgl, marker) {
 			t.Errorf("expected real WebGL2 IBL marker %q in 16-scene-webgl.js", marker)
 		}
+	}
+
+	hdrSrc := readRenderer(t, "../../client/js/bootstrap-src/16b-scene-hdr.ts")
+	if !strings.Contains(hdrSrc, "function scenePBRLinearHDRPixels(parsed)") {
+		t.Errorf("expected shared helper %q in ../../client/js/bootstrap-src/16b-scene-hdr.ts", "function scenePBRLinearHDRPixels(parsed)")
 	}
 	for _, marker := range []string{
 		"iblIrradiance: texture_cube_array<f32>",
@@ -189,7 +194,7 @@ func TestIBLTruthMatchesRuntimeConsumers(t *testing.T) {
 
 	// Base IBL fits the core minimum; detail HDR requires one more sampler.
 	for _, marker := range []string{
-		"function scenePBRHDRIBLTextureMinimum(detail) { return detail ? 17 : 16; }",
+		"function scenePBRHDRIBLTextureMinimum(detail: any) { return detail ? 17 : 16; }",
 		"maxUnits >= scenePBRHDRIBLTextureMinimum(detail)",
 		`"fragment-texture-units<" + scenePBRHDRIBLTextureMinimum(Boolean(uniforms.detail))`,
 	} {

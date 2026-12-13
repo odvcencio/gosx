@@ -28,6 +28,7 @@ package ir
 
 import (
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -36,6 +37,38 @@ type aotSourceBindings struct {
 	source  []byte
 	project func(*Program) (aotCheckingFile, error)
 	lower   func([]byte) (*Program, error)
+	// importMemo, when set by an IslandLoweringSession, memoizes successful
+	// resolutions for one render only; it is never shared across sessions.
+	importMemo *islandImportMemo
+}
+
+// islandImportResolver resolves import paths in dir to export-data hashes.
+// It is defined here (untagged) so non-host builds never reference the
+// host-only islandImportExports implementation.
+type islandImportResolver func(dir string, imports []string) (map[string]string, error)
+
+// islandImportMemo memoizes the last successful resolution for a session:
+// same dir and identical sorted imports reuse the cached export map.
+type islandImportMemo struct {
+	dir     string
+	imports []string
+	exports map[string]string
+}
+
+// resolve expects imports already sorted by the caller (checkIslandSource).
+// A nil memo calls delegate directly without caching.
+func (m *islandImportMemo) resolve(dir string, imports []string, delegate islandImportResolver) (map[string]string, error) {
+	if m != nil && m.exports != nil && m.dir == dir && slices.Equal(m.imports, imports) {
+		return m.exports, nil
+	}
+	exports, err := delegate(dir, imports)
+	if err != nil {
+		return nil, err // errors are not memoized; a later call may retry
+	}
+	if m != nil {
+		m.dir, m.imports, m.exports = dir, slices.Clone(imports), exports
+	}
+	return exports, nil
 }
 
 type aotCheckingFile struct {

@@ -268,13 +268,15 @@ jobs:
         working-directory: source
         run: |
           set -euo pipefail
+          packages_file="$(mktemp)"
+          GOFLAGS=-buildvcs=false go list ./... >"${packages_file}"
           while IFS= read -r pkg; do
             dir="$(GOFLAGS=-buildvcs=false go list -f '{{.Dir}}' "${pkg}")"
             files="$(GOFLAGS=-buildvcs=false go list -f '{{range .GoFiles}}{{.}}{{"\n"}}{{end}}' "${pkg}")"
             if [[ -n "${files}" ]]; then
               (cd "${dir}" && printf '%s\n' "${files}" | xargs env GOFLAGS=-buildvcs=false go vet)
             fi
-          done < <(GOFLAGS=-buildvcs=false go list ./...)
+          done <"${packages_file}"
 
   build:
     needs: [prepare, validate]
@@ -439,9 +441,17 @@ jobs:
           runtime_dir="${RUNNER_TEMP}/gosx-browser-runtime"
           mkdir -p runtime-release-artifacts
           (cd source && go run ./cmd/gosx build-runtime "${runtime_dir}")
-          # No bundle is committed: compile them for the archive.
-          js_dir="${RUNNER_TEMP}/gosx-browser-js"
-          (cd source && GOWORK=off go run -tags 'grammar_subset grammar_subset_typescript' ./cmd/buildbootstrap --emit "${js_dir}")
+          # Current releases commit no bundle: compile them for the archive.
+          # Historical tags committed their bundles under client/js and
+          # their buildbootstrap has no --emit flag; package those as-is
+          # (js_dir then points at the tagged client/js tree, whose
+          # bootstrap.js is the layout marker the packager also uses).
+          if [[ -f source/client/js/bootstrap.js ]]; then
+            js_dir="source/client/js"
+          else
+            js_dir="${RUNNER_TEMP}/gosx-browser-js"
+            (cd source && GOWORK=off go run -tags 'grammar_subset grammar_subset_typescript' ./cmd/buildbootstrap --emit "${js_dir}")
+          fi
           python3 scripts/package-browser-runtime.py pack \
             --source source \
             --wasm-dir "${runtime_dir}" \

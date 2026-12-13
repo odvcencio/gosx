@@ -374,7 +374,8 @@ func (s *Server) claimLocked(r *Room, req JoinRequest, now time.Duration) (*Room
 	if err != nil {
 		return nil, ticket{}, err
 	}
-	if t.token != "" {
+	// Only seat tokens resume; spectator reservation tokens stay internal.
+	if t.token != "" && t.seat >= 0 {
 		s.tokens[t.token] = r
 	}
 	return r, t, nil
@@ -558,6 +559,7 @@ func (s *Server) ConnectLocal(req JoinRequest) (*LocalConn, error) {
 	}
 	c := &LocalConn{room: r, clientID: "local-" + strconv.FormatUint(s.localIDs.Add(1), 10)}
 	r.attach(c, t.seat, t.token)
+	r.releaseSpectatorReservation(t.token)
 	return c, nil
 }
 
@@ -594,6 +596,10 @@ func (s *Server) HandleSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	room.hub.ServeHTTPWithMetadata(w, r, hub.ConnectionMetadata{"seat": strconv.Itoa(t.seat), "token": t.token})
+	// The hub's join handler (attach) runs synchronously inside
+	// ServeHTTPWithMetadata, so a reservation still present here belonged
+	// to an upgrade that failed before attach; free it.
+	room.releaseSpectatorReservation(t.token)
 }
 
 func (s *Server) refuse(w http.ResponseWriter, r *http.Request, err error) {

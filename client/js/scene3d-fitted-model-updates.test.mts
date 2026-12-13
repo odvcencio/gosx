@@ -1,4 +1,4 @@
-import { transpileScene3DSource } from "./scene3d-test-source.ts";
+import { createRequire } from "node:module"; const { transpileScene3DSource } = createRequire(import.meta.url)("./scene3d-test-source.ts");
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,8 +9,13 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const mountFile = 'client/runtime/scene3d/mount-webgl.ts';
 const source = fs.readFileSync(path.join(root, mountFile), 'utf8');
-function functions(first, next) {
+const hydrationFile = 'client/runtime/scene3d/model-hydration.ts';
+const hydrationSource = fs.readFileSync(path.join(root, hydrationFile), 'utf8');
+function functions(first: any, next: any) {
   return source.slice(source.indexOf('  function ' + first + '('), source.indexOf('  function ' + next + '('));
+}
+function lazyFunctions(first: any, next: any) {
+  return hydrationSource.slice(hydrationSource.indexOf('  function ' + first + '('), hydrationSource.indexOf('  function ' + next + '('));
 }
 function fixture() {
   const context = vm.createContext({ window: {}, console, Float32Array, Map, Set, WeakMap });
@@ -20,14 +25,19 @@ function fixture() {
     if (name === '10-runtime-scene-core.ts') text = text.slice(0, text.indexOf('// Scene3D shared API'));
     vm.runInContext(transpileScene3DSource(name, text), context, { filename: name });
   }
-  context.sceneHydrationModels = state => state.models;
-  context.sceneOwns = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+  context.sceneHydrationModels = (state: any) => state.models;
+  context.sceneOwns = (value: any, key: any) => Object.prototype.hasOwnProperty.call(value, key);
   context.sceneApplyModelSkinPose = () => { throw new Error('unexpected skin playback in rigid fit fixture'); };
   vm.runInContext(transpileScene3DSource("../runtime/scene3d/model-pose-data.ts"), context);
   vm.runInContext(
-    transpileScene3DSource(mountFile, functions('sceneModelLocalTransformVector', 'sceneModelMaxScale') +
+    transpileScene3DSource(hydrationFile, lazyFunctions('sceneModelLocalTransformVector', 'sceneModelFitMode') +
+    lazyFunctions('sceneModelFitMode', 'resolveSceneModelAssetURL')),
+    context,
+  );
+  context.sceneModelHydrationAPI = () => ({ withAssetFit: vm.runInContext('sceneModelWithAssetFit', context) });
+  vm.runInContext(
+    transpileScene3DSource(mountFile,
     functions('sceneModelTransformMatrix', 'sceneCloneModelAnimations') +
-    functions('sceneModelBoundsNumber', 'sceneHasNavigatorWebGPU') +
     functions('sceneStaticModelHydrationKey', 'sceneCommitRigidInstancePatch') +
     functions('sceneCommitRigidInstancePatch', 'sceneUpdateRigidInstanceMotion') +
     functions('sceneRigidMembershipModelID', 'sceneRigidMembershipSnapshotModel')),
@@ -46,7 +56,7 @@ function fixture() {
     "state._hydratedModelRecords = { modelCount: 1, staticModels: new Map(),",
     "rigidInstances: new Map([[key, staged]]), rigidInstancesByID: new Map() };",
   ].join('\n'), context);
-  return expression => vm.runInContext(expression, context);
+  return (expression: any) => vm.runInContext(expression, context);
 }
 
 test('retained fitted models keep asset scale and alignment on repeated declaration updates', () => {

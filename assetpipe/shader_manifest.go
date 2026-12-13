@@ -15,7 +15,7 @@ import (
 )
 
 // ShaderManifestSchemaVersion versions the build-time shader manifest contract.
-const ShaderManifestSchemaVersion = 1
+const ShaderManifestSchemaVersion = 2
 
 // ShaderManifest records deterministic hashes, variant keys, and pre-warm
 // metadata for compiled Selena and Elio shader artifacts in a build.
@@ -312,7 +312,11 @@ func BuildShaderManifest(inputs []ShaderManifestInput) (ShaderManifest, error) {
 		return manifest.Prewarm[i].VariantKey < manifest.Prewarm[j].VariantKey
 	})
 
-	manifest.ManifestHash = computeManifestHash(manifest)
+	hash, err := computeManifestHash(manifest)
+	if err != nil {
+		return ShaderManifest{}, err
+	}
+	manifest.ManifestHash = hash
 	return manifest, nil
 }
 
@@ -574,7 +578,10 @@ func (m ShaderManifest) Verify() error {
 	if m.SchemaVersion != ShaderManifestSchemaVersion {
 		return fmt.Errorf("shader manifest: schema version %d, want %d", m.SchemaVersion, ShaderManifestSchemaVersion)
 	}
-	want := computeManifestHash(m)
+	want, err := computeManifestHash(m)
+	if err != nil {
+		return err
+	}
 	if m.ManifestHash != want {
 		return fmt.Errorf("shader manifest: hash mismatch %q, want %q", m.ManifestHash, want)
 	}
@@ -654,17 +661,20 @@ func hashManifestEntry(variantKey, sourceSHA string, targetHashes map[string]str
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func computeManifestHash(m ShaderManifest) string {
+// computeManifestHash hashes a canonical JSON serialization of the whole
+// manifest (encoding/json sorts map keys) with ManifestHash cleared, so
+// every serialized entry and prewarm field is covered by the digest.
+func computeManifestHash(m ShaderManifest) (string, error) {
+	canonical := m
+	canonical.ManifestHash = ""
+	data, err := json.Marshal(canonical)
+	if err != nil {
+		return "", fmt.Errorf("shader manifest: canonicalize for hash: %w", err)
+	}
 	h := sha256.New()
-	h.Write([]byte("schema:" + strconv.Itoa(m.SchemaVersion) + "\n"))
-	h.Write([]byte("generator:" + m.Generator + "\n"))
-	for _, e := range m.Entries {
-		h.Write([]byte("entry:" + e.VariantKey + "=" + e.Hash + "\n"))
-	}
-	for _, p := range m.Prewarm {
-		h.Write([]byte("prewarm:" + p.VariantKey + ":" + strconv.Itoa(p.Priority) + "=" + p.EntryHash + "\n"))
-	}
-	return hex.EncodeToString(h.Sum(nil))
+	h.Write([]byte("gosx shader manifest v2\n"))
+	h.Write(data)
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func sortedUniqueStrings(items []string) []string {

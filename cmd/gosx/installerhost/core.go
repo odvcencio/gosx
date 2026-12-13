@@ -3,6 +3,7 @@ package installerhost
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -103,6 +104,23 @@ type installationRecord struct {
 	UninstallKey  string        `json:"uninstall_key"`
 	DesktopLink   string        `json:"desktop_link,omitempty"`
 	DataDirectory string        `json:"data_directory"`
+}
+
+// uninstallEntrySnapshot preserves the registry values of an existing
+// uninstall entry so a failed upgrade can restore them in place.
+type uninstallEntrySnapshot struct {
+	existed bool
+	strings map[string]string
+	dwords  map[string]uint32
+}
+
+// rollbackUninstallEntry restores a pre-existing uninstall entry after a
+// failed write, or removes the entry only when the attempt created it.
+func rollbackUninstallEntry(snapshot uninstallEntrySnapshot, restore func(uninstallEntrySnapshot) error, remove func() error) error {
+	if snapshot.existed {
+		return restore(snapshot)
+	}
+	return remove()
 }
 
 func (config PackageConfig) IconPath(root string) string {
@@ -339,12 +357,54 @@ func safeArchivePath(value string) (string, error) {
 	return clean, nil
 }
 
+// uninstallRegistryKey maps an app ID to its uninstall registry key. Dots
+// and hyphens both normalize to underscores, so the full ID is also hashed
+// in: "acme.game" and "acme-game" must not share one entry.
+func uninstallRegistryKey(appID string) string {
+	sum := sha256.Sum256([]byte(appID))
+	return "GoSX_" + strings.NewReplacer(".", "_", "-", "_").Replace(appID) + "_" + hex.EncodeToString(sum[:])[:12]
+}
+
+// shortcutFileBackup preserves a shortcut file replaced during install so a
+// failed upgrade can put the previous link back instead of deleting it.
+type shortcutFileBackup struct {
+	linkPath string
+	data     []byte
+	existed  bool
+}
+
+func backupShortcutFile(linkPath string) (shortcutFileBackup, error) {
+	data, err := os.ReadFile(linkPath)
+	if os.IsNotExist(err) {
+		return shortcutFileBackup{linkPath: linkPath}, nil
+	}
+	if err != nil {
+		return shortcutFileBackup{}, err
+	}
+	return shortcutFileBackup{linkPath: linkPath, data: data, existed: true}, nil
+}
+
+func (b shortcutFileBackup) restore() {
+	if b.linkPath == "" {
+		return
+	}
+	if !b.existed {
+		_ = os.Remove(b.linkPath)
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(b.linkPath), 0755)
+	_ = os.WriteFile(b.linkPath, b.data, 0644)
+}
+
 func decodePublicKey(value string) ([]byte, error) {
 	value = strings.TrimSpace(value)
-	if decoded, err := base64.StdEncoding.DecodeString(value); err == nil {
+	if decoded, err := base64.StdEncoding.DecodeString(value); err == nil && len(decoded) == ed25519.PublicKeySize {
 		return decoded, nil
 	}
-	return hex.DecodeString(value)
+	if decoded, err := hex.DecodeString(value); err == nil && len(decoded) == ed25519.PublicKeySize {
+		return decoded, nil
+	}
+	return nil, fmt.Errorf("invalid Ed25519 public key encoding")
 }
 
 func isWindowsAbsoluteOrEnvironmentPath(value string) bool {

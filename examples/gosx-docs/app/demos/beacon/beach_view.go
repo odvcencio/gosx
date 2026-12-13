@@ -32,25 +32,21 @@ func BlackglassBeachViewUpdate(viewID, fromPeriod, periodID string) BlackglassVi
 	after := blackglassViewPeriods[period.ID]
 	// The ship and island models are identical in every lighting preset. Diff
 	// only the authored light, atmosphere, beacon, and grotto presentation.
-	commands := scene.DiffCommands(before, after)
+	// The real client bridge supports transform patches, so PatchTransforms
+	// turns a transform-only edit into one compact command.
+	commands := scene.DiffScene(before, after, scene.DiffOptions{PatchTransforms: true}).Commands
 	if commands == nil {
 		commands = []scene.Command{}
 	}
-	camera := scene.PerspectiveCamera{Position: view.Position, Rotation: blackglassBeachLookRotation(view.Position, view.Target), FOV: 50, PortraitFOV: 70, Near: .1, Far: 900}
-	if view.ID == "pools" {
-		camera.PortraitFOV = 95
-	}
-	return BlackglassViewUpdate{View: view.ID, Period: period.ID, Label: "Blackglass Beach — " + view.Name + " at " + period.Name, Camera: scene.CameraIR(camera), Commands: commands}
+	camera := scene.CameraIR(blackglassBeachCamera(view))
+	return BlackglassViewUpdate{View: view.ID, Period: period.ID, Label: "Blackglass Beach — " + view.Name + " at " + period.Name, Camera: camera, Commands: commands}
 }
 
 func blackglassBeachPresentation(view, period string) *scene.Presentation {
 	config := &scene.Presentation{Endpoint: "/api/blackglass-view", InputSignal: "$blackglass.presentation", OutputSignal: "$blackglass.presentationState", InitialView: view, InitialPeriod: period, Query: true}
 	for _, id := range []string{"shore", "glass", "cliff", "pools", "ship", "beacon", "hollow"} {
 		v := blackglassBeachViewFor(id)
-		camera := scene.PerspectiveCamera{Position: v.Position, Rotation: blackglassBeachLookRotation(v.Position, v.Target), FOV: 50, PortraitFOV: 70, Near: .1, Far: 900}
-		if id == "pools" {
-			camera.PortraitFOV = 95
-		}
+		camera := blackglassBeachCamera(v)
 		config.Views = append(config.Views, scene.PresentationView{ID: id, Label: v.Name, Camera: scene.CameraIR(camera), Vessel: id == "ship"})
 	}
 	for _, id := range beachgen.Periods {

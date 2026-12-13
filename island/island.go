@@ -1131,6 +1131,24 @@ func (r *Renderer) runtimeScriptAttrs(path string, nonce string) string {
 	return attrs + cspNonceAttr(nonce)
 }
 
+// scriptPreloadAttrs returns the attributes for a script preload link. It
+// mirrors runtimeScriptAttrs without the script type: a preload link still
+// needs the same cross-origin and referrer policy, and the same SRI
+// integrity when the manifest carries a complete digest. Compatibility or
+// test hashes that are not complete digests omit integrity rather than
+// emitting a value the browser would reject.
+func (r *Renderer) scriptPreloadAttrs(path string, nonce string) string {
+	attrs := ` crossorigin="anonymous" referrerpolicy="no-referrer"`
+	integrity := r.compatRuntimeIntegrity(path)
+	if integrity == "" {
+		integrity = sriIntegrity(r.compatRuntimeHash(path))
+	}
+	if integrity != "" {
+		attrs += ` integrity="` + html.EscapeString(integrity) + `"`
+	}
+	return attrs + preloadNonceAttr(nonce)
+}
+
 func sriIntegrity(hash string) string {
 	raw, err := hex.DecodeString(strings.TrimSpace(hash))
 	if err != nil || len(raw) != sha256.Size {
@@ -1990,11 +2008,21 @@ func extractEventSlots(prog *program.Program) []hydrate.EventSlot {
 
 	slots := make([]hydrate.EventSlot, 0)
 
+	active := make(map[program.NodeID]struct{})
 	var walk func(nodeID program.NodeID, path string)
 	walk = func(nodeID program.NodeID, path string) {
 		if int(nodeID) >= len(prog.Nodes) {
 			return
 		}
+		if _, onChain := active[nodeID]; onChain {
+			// Cyclic node graph: a child refers back to an ancestor.
+			// Stop this branch instead of recursing without bound. The
+			// same node under a sibling branch stays legal because the
+			// chain entry is removed on return.
+			return
+		}
+		active[nodeID] = struct{}{}
+		defer delete(active, nodeID)
 
 		node := prog.Nodes[nodeID]
 		for _, attr := range node.Attrs {
@@ -2097,7 +2125,22 @@ func RenderResolvedHTML(prog *program.Program, resolved *vm.ResolvedTree) string
 	if resolved == nil || len(resolved.Nodes) == 0 {
 		return ""
 	}
-	return renderResolvedNode(resolved, 0, "0")
+	roots := resolved.Roots
+	if len(roots) == 0 {
+		roots = []int{0}
+	}
+	var b strings.Builder
+	for i, idx := range roots {
+		path := "0"
+		if len(roots) > 1 {
+			// Fragment-root siblings keep the program-path shape the event
+			// slots use: the root program node is "0" and each resolved
+			// root is its child position.
+			path = childProgramPath("0", i)
+		}
+		renderResolvedNodeInto(&b, resolved, idx, path)
+	}
+	return b.String()
 }
 
 // renderResolvedNode walks a resolved VM tree and produces its HTML
@@ -2112,6 +2155,15 @@ func renderResolvedNode(resolved *vm.ResolvedTree, nodeIdx int, path string) str
 	b.Grow(256)
 	renderResolvedNodeInto(&b, resolved, nodeIdx, path)
 	return b.String()
+}
+
+func isHTMLVoidElement(tag string) bool {
+	switch strings.ToLower(tag) {
+	case "area", "base", "br", "col", "embed", "hr", "img", "input",
+		"link", "meta", "param", "source", "track", "wbr":
+		return true
+	}
+	return false
 }
 
 func renderResolvedNodeInto(b *strings.Builder, resolved *vm.ResolvedTree, nodeIdx int, path string) {
@@ -2154,6 +2206,9 @@ func renderResolvedNodeInto(b *strings.Builder, resolved *vm.ResolvedTree, nodeI
 	}
 
 	b.WriteByte('>')
+	if isHTMLVoidElement(node.Tag) {
+		return
+	}
 	if node.Text != "" {
 		b.WriteString(html.EscapeString(node.Text))
 	}
@@ -2547,7 +2602,7 @@ func (r *Renderer) PreloadHintsWithNonce(nonce string) gosx.Node {
 			if strings.TrimSpace(path) == "" || emittedScriptSrcs[path] || (r.allSceneEnginesDeferred() && path == r.selectedBootstrapFeaturePath("scene3d")) {
 				continue
 			}
-			b.WriteString(fmt.Sprintf(`<link rel="preload" href="%s" as="script" crossorigin="anonymous" referrerpolicy="no-referrer"%s>`, path, preloadNonceAttr(nonce)))
+			b.WriteString(fmt.Sprintf(`<link rel="preload" href="%s" as="script"%s>`, path, r.scriptPreloadAttrs(path, nonce)))
 			b.WriteByte('\n')
 		}
 		// Required opt-in chunks are fetched by the loader, never by a script
@@ -2557,7 +2612,7 @@ func (r *Renderer) PreloadHintsWithNonce(nonce string) gosx.Node {
 			if strings.TrimSpace(path) == "" || emittedScriptSrcs[path] {
 				continue
 			}
-			b.WriteString(fmt.Sprintf(`<link rel="preload" href="%s" as="script" crossorigin="anonymous" referrerpolicy="no-referrer"%s>`, path, preloadNonceAttr(nonce)))
+			b.WriteString(fmt.Sprintf(`<link rel="preload" href="%s" as="script"%s>`, path, r.scriptPreloadAttrs(path, nonce)))
 			b.WriteByte('\n')
 		}
 	}
@@ -2585,6 +2640,10 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 	}{
 		{"gltf", r.bootstrapFeatureScene3dGLTFPath, true},
 		{"command", r.bootstrapFeatureScene3dCommandPath, true},
+		// Pose interpolation is demand-loaded from JS on the first timed pose
+		// frame; that demand is unknowable from scene content, so advertise
+		// its versioned URL/integrity unconditionally like command.
+		{"pose-interp", r.requiredFeaturePath("scene3d-pose-interp"), true},
 		{"experience", r.bootstrapFeatureScene3dExperiencePath, r.scene3DNeedsExperienceChunk()},
 		{"instance-stream", r.bootstrapFeatureScene3dInstanceStreamPath, true},
 		{"hierarchy", r.bootstrapFeatureScene3dHierarchyPath, true},

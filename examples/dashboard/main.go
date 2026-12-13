@@ -17,6 +17,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -176,9 +177,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	mux.HandleFunc("GET /gosx/bootstrap.js", noCacheFile("", filepath.Join(runtimeDir, "bootstrap.js")))
-	mux.HandleFunc("GET /gosx/patch.js", noCacheFile("", filepath.Join(runtimeDir, "patch.js")))
-	mux.HandleFunc("GET /gosx/assets/runtime/", serveEmbeddedRuntime)
+	registerRuntimeAssets(mux, runtimeDir)
 	// Serve compiled island programs — all no-cache for reliable iteration
 	noCacheJSON := func(data []byte) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -239,6 +238,39 @@ func emitRuntime(moduleDir string) (string, error) {
 		return "", fmt.Errorf("compile the browser runtime: %w\n%s", err, out)
 	}
 	return dir, nil
+}
+
+// registerRuntimeAssets serves every script URL the island renderer can
+// emit for this dashboard: the embedded managed scripts under
+// /gosx/assets/runtime/ and the selective bootstrap scripts
+// (/gosx/bootstrap-runtime.js, /gosx/bootstrap-feature-*.js, ...) from the
+// directory emitRuntime compiled. More specific handlers registered by
+// the caller (runtime.wasm, wasm_exec.js, island programs) still win.
+func registerRuntimeAssets(mux *http.ServeMux, runtimeDir string) {
+	mux.HandleFunc("GET /gosx/assets/runtime/", serveEmbeddedRuntime)
+	mux.HandleFunc("GET /gosx/{name}", serveRuntimeScript(runtimeDir))
+}
+
+// serveRuntimeScript serves a single flat .js file from runtimeDir. The
+// name comes from one path segment, so reject anything that is not a
+// plain file name before joining it onto the directory.
+func serveRuntimeScript(runtimeDir string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		name, ok := strings.CutSuffix(r.PathValue("name"), ".js")
+		if !ok || name == "" || strings.ContainsAny(name, "/\\") || strings.Contains(name, "..") {
+			http.NotFound(w, r)
+			return
+		}
+		path := filepath.Join(runtimeDir, name+".js")
+		if filepath.Base(path) != name+".js" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
+		http.ServeFile(w, r, path)
+	}
 }
 
 func serveEmbeddedRuntime(w http.ResponseWriter, r *http.Request) {
@@ -346,8 +378,17 @@ func CounterPage(count int, islands *island.Renderer) gosx.Node {
 		counterContent,
 	)
 
-	// Fallback for no-JS: link-based counter
-	noscriptFallback := gosx.RawHTML(fmt.Sprintf(`<noscript><div class="counter-display"><a href="/counter?count=%d">-</a> <span>%d</span> <a href="/counter?count=%d">+</a></div></noscript>`, count-1, count, count+1))
+	// Fallback for no-JS: link-based counter. At the int limits the
+	// unavailable direction renders as plain text rather than a link
+	// that would wrap around to the opposite limit.
+	prev, next := "-", "+"
+	if count > math.MinInt {
+		prev = fmt.Sprintf(`<a href="/counter?count=%d">-</a>`, count-1)
+	}
+	if count < math.MaxInt {
+		next = fmt.Sprintf(`<a href="/counter?count=%d">+</a>`, count+1)
+	}
+	noscriptFallback := gosx.RawHTML(fmt.Sprintf(`<noscript><div class="counter-display">%s <span>%d</span> %s</div></noscript>`, prev, count, next))
 
 	return gosx.Fragment(
 		chrome("CounterIntro"),

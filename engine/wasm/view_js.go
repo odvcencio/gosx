@@ -58,6 +58,9 @@ func (s *jsViewSink) send(batch []byte, done func(bool)) (err error) {
 		})
 		s.hasCB = true
 	}
+	if s.next != 0 {
+		delete(s.waiting, s.next)
+	}
 	s.next++
 	token := s.next
 	s.waiting[token] = done
@@ -100,6 +103,7 @@ func (s *jsViewSink) onVisibility(fn func()) HandleFunc {
 func (s *jsViewSink) release() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.waiting = map[uint64]func(bool){}
 	if s.hasCB {
 		s.callback.Release()
 		s.hasCB = false

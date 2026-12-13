@@ -114,6 +114,17 @@ interface VSMController {
     return Math.floor(s / VSM_PAGE_SIZE) * VSM_PAGE_SIZE;
   }
 
+  const VSM_MAX_VIRTUAL_PAGES = 1 << 20; // CPU budget: virtual pages across all lights
+
+  function clampVSMVirtualAxis(requested: number, maxLights: number, device?: any): number {
+    let axis = Math.max(4, Math.floor(Number(requested) || VSM_VIRTUAL_PAGES_PER_AXIS));
+    const lights = Math.max(1, maxLights | 0);
+    const storageLimit = Number(device?.limits?.maxStorageBufferBindingSize) || Number(device?.limits?.maxBufferSize) || 128 * 1024 * 1024;
+    const byStorage = Math.floor(Math.sqrt(storageLimit / (4 * lights)));
+    const byCpu = Math.floor(Math.sqrt(VSM_MAX_VIRTUAL_PAGES / lights));
+    return Math.max(4, Math.min(axis, byStorage, byCpu));
+  }
+
   function pageKey(lightId: number, mip: number, vx: number, vy: number): string {
     return lightId + ":" + mip + ":" + vx + ":" + vy;
   }
@@ -130,7 +141,7 @@ interface VSMController {
     const normPool = normalizePoolSize(poolSize);
     const poolPagesPerAxis = Math.max(1, Math.floor(normPool / VSM_PAGE_SIZE));
     const totalPhysicalPages = poolPagesPerAxis * poolPagesPerAxis;
-    const vPagesAxis = Math.max(4, virtualPagesPerAxis | 0);
+    const vPagesAxis = clampVSMVirtualAxis(virtualPagesPerAxis, 1, undefined);
 
     const slots: VSMPhysicalSlot[] = [];
     for (let i = 0; i < totalPhysicalPages; i++) {
@@ -530,8 +541,8 @@ interface VSMController {
     const labelPrefix = (opts && opts.labelPrefix) || "gosx-vsm-";
     const poolSize = normalizePoolSize(opts?.physicalPoolSize);
     const depthFormat = opts?.depthFormat || "depth32float";
-    const virtualPagesPerAxis = Math.max(4, (opts && opts.virtualPagesPerAxis) || VSM_VIRTUAL_PAGES_PER_AXIS);
     const maxLights = Math.min(VSM_MAX_LIGHTS, Math.max(1, (opts && opts.maxLights) || VSM_MAX_LIGHTS));
+    const virtualPagesPerAxis = clampVSMVirtualAxis((opts && opts.virtualPagesPerAxis) || VSM_VIRTUAL_PAGES_PER_AXIS, maxLights, resolveDevice());
     const alloc = createVSMPageAllocator(poolSize, virtualPagesPerAxis);
 
     let disposed = false;
@@ -596,7 +607,7 @@ interface VSMController {
         });
       }
       if (!requestMaskBuf) {
-        requestMaskBytes = Math.max(64, Math.ceil(tableBytes / 32));
+        requestMaskBytes = Math.max(64, 4 * Math.ceil(maxLights * virtualPagesPerAxis * virtualPagesPerAxis / 32));
         requestMaskBuf = device.createBuffer({
           label: labelPrefix + "request-mask",
           size: requestMaskBytes,
@@ -1025,23 +1036,44 @@ interface VSMController {
       const matrix = host.fitLight(light, bounds);
       if (matrix) vsmLights.push({ lightId: vsmLights.length, kind: light.kind, viewProj: host.depthMatrix(matrix), bias: light.shadowBias });
     }
-    if (vsmLights.length === 0) return { vsmLights, requests: [] };
+    // Go-authored wire settings arrive as physicalPages/virtualResolution;
+    // translate them to the controller's pool-size/axis units. The empty-light
+    // path carries the same options so a controller created before the first
+    // light exists still uses the renderer's depth24plus format.
+    const authoredPoolSize = config.physicalPages > 0
+      ? Math.ceil(Math.sqrt(config.physicalPages)) * VSM_PAGE_SIZE
+      : (config.physicalPoolSize || VSM_DEFAULT_POOL_SIZE);
+    const poolSize = normalizePoolSize(Math.min(device?.limits?.maxTextureDimension2D || 8192, authoredPoolSize));
+    const authoredAxis = config.virtualPagesPerAxis || (config.virtualResolution > 0 ? Math.floor(config.virtualResolution / VSM_PAGE_SIZE) : 0);
+    if (vsmLights.length === 0) return {
+      vsmLights, requests: [],
+      options: { ...config, depthFormat: "depth24plus", physicalPoolSize: poolSize, virtualPagesPerAxis: authoredAxis || Math.max(4, Math.floor(poolSize / VSM_PAGE_SIZE)) },
+    };
     const state = owner.vsmCasterState ||= Object.assign(Object.create(owner.drawState), {
       shadowFrameBuffer: null, shadowFrameBufferCapacity: 0, shadowFrameBindGroups: [],
     });
     // Constrain the default virtual grid to the available physical pages.
-    const poolSize = normalizePoolSize(Math.min(device.limits?.maxTextureDimension2D || 8192, config.physicalPoolSize || VSM_DEFAULT_POOL_SIZE));
     const axis = Math.max(4, Math.floor(poolSize / VSM_PAGE_SIZE / Math.sqrt(vsmLights.length)));
     const dynamicCasters = (bundle.meshObjects || []).some((obj: any) => obj?.castShadow &&
       (obj.isDynamic || obj.skin || obj.computedMorph || obj.dynamic || obj._crowdBatch || obj._crowdSkin));
     return {
-      vsmLights, options: { ...config, depthFormat: "depth24plus", physicalPoolSize: poolSize, virtualPagesPerAxis: config.virtualPagesPerAxis || axis },
+      vsmLights, options: { ...config, depthFormat: "depth24plus", physicalPoolSize: poolSize, virtualPagesPerAxis: authoredAxis || axis },
       bounds: { min: [bounds.minX, bounds.minY, bounds.minZ], max: [bounds.maxX, bounds.maxY, bounds.maxZ] },
       staticGeometryHash: vsmCasterHash(bundle),
       invalidateCasters: dynamicCasters || Boolean(bundle.instancedMeshes?.some((mesh: any) => mesh.castShadow)),
-      drawTileCasters: (pass: any, slot: VSMPhysicalSlot, light: VSMVirtualLight, tile: { axis: number; index: number; count: number }) =>
-        host.drawCasters(state, device, pass, vsmTileMatrix(light.viewProj, slot, tile.axis), bundle,
-          { arenaSlot: tile.index, arenaSlots: tile.count, lightSlot: -1 }, buffers) !== undefined,
+      drawTileCasters: (pass: any, slot: VSMPhysicalSlot, light: VSMVirtualLight, tile: { axis: number; index: number; count: number }) => {
+        let drawn: any;
+        try {
+          drawn = host.drawCasters(state, device, pass, vsmTileMatrix(light.viewProj, slot, tile.axis), bundle,
+            { arenaSlot: tile.index, arenaSlots: tile.count, lightSlot: -1 }, buffers);
+        } finally {
+          // wgpuDrawShadowCasters only stages matrices in CPU memory; the
+          // ordinary shadow pass flushes in renderShadowPass's finally, and
+          // this callback must do the same for its separate caster state.
+          host.flushCasters?.(state, device);
+        }
+        return drawn !== undefined;
+      },
     };
   }
 
@@ -1056,10 +1088,23 @@ interface VSMController {
     const requests: (VSMPageRequest & { distance: number })[] = [];
     for (const light of lights) {
       const view = vsmProjectedRect(light.viewProj, corners), scene = vsmProjectedRect(light.viewProj, receivers);
-      const minX = Math.max(0, Math.floor(Math.max(view[0]!, scene[0]!) * axis));
-      const minY = Math.max(0, Math.floor(Math.max(view[1]!, scene[1]!) * axis));
-      const maxX = Math.min(axis - 1, Math.floor(Math.min(view[2]!, scene[2]!) * axis));
-      const maxY = Math.min(axis - 1, Math.floor(Math.min(view[3]!, scene[3]!) * axis));
+      let minX = Math.max(0, Math.floor(Math.max(view[0]!, scene[0]!) * axis));
+      let minY = Math.max(0, Math.floor(Math.max(view[1]!, scene[1]!) * axis));
+      let maxX = Math.min(axis - 1, Math.floor(Math.min(view[2]!, scene[2]!) * axis));
+      let maxY = Math.min(axis - 1, Math.floor(Math.min(view[3]!, scene[3]!) * axis));
+      // Bound generation by what the physical pool can retain: shrink an
+      // oversized rect proportionally around its centre (the nearest pages
+      // by the distance below always lie inside the shrunk rect), instead
+      // of enumerating and sorting every candidate page.
+      const rectW = maxX - minX + 1, rectH = maxY - minY + 1;
+      const limit = stats.totalPhysicalPages > 0 ? stats.totalPhysicalPages : 0;
+      if (limit > 0 && rectW > 0 && rectH > 0 && rectW * rectH > 4 * limit) {
+        const scale = Math.sqrt((4 * limit) / (rectW * rectH));
+        const newW = Math.max(1, Math.floor(rectW * scale)), newH = Math.max(1, Math.floor(rectH * scale));
+        const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+        minX = Math.max(0, Math.round(cx - newW / 2)); maxX = Math.min(axis - 1, minX + newW - 1);
+        minY = Math.max(0, Math.round(cy - newH / 2)); maxY = Math.min(axis - 1, minY + newH - 1);
+      }
       for (let vy = minY; vy <= maxY; vy++) {
         for (let vx = minX; vx <= maxX; vx++) {
           const distance = Math.hypot((vx - (minX + maxX) / 2) / (maxX - minX + 1), (vy - (minY + maxY) / 2) / (maxY - minY + 1));

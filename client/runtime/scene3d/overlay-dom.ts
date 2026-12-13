@@ -24,7 +24,7 @@ function createSceneOverlayDom(host: any) {
  * @property {HTMLElement|null} root
  * @property {() => void} dispose
  */
-  function sceneLabelLayoutKey(label) {
+  function sceneLabelLayoutKey(label: any) {
     return [
       gosxTextLayoutRevision(),
       label.text,
@@ -38,7 +38,7 @@ function createSceneOverlayDom(host: any) {
     ].join("\n");
   }
 
-  function sceneMeasureTextWidth(font, text) {
+  function sceneMeasureTextWidth(font: any, text: any) {
     if (typeof window.__gosx_measure_text_batch !== "function") {
       return String(text || "").length * 8;
     }
@@ -51,7 +51,7 @@ function createSceneOverlayDom(host: any) {
     }
   }
 
-  function fallbackSceneLabelLayout(label) {
+  function fallbackSceneLabelLayout(label: any) {
     const text = String(label.text || "");
     const lineHeight = sceneNumber(label.lineHeight, 18);
     const layout = layoutBrowserText(
@@ -81,7 +81,7 @@ function createSceneOverlayDom(host: any) {
     };
   }
 
-  function layoutSceneLabel(label, layoutCache) {
+  function layoutSceneLabel(label: any, layoutCache: any) {
     const revision = gosxTextLayoutRevision();
     if (layoutCache.__gosxRevision !== revision) {
       layoutCache.clear();
@@ -133,7 +133,7 @@ function createSceneOverlayDom(host: any) {
   const sceneLabelPaddingX = 10;
   const sceneLabelPaddingY = 8;
 
-  function sceneLabelBoxMetrics(label, layout) {
+  function sceneLabelBoxMetrics(label: any, layout: any) {
     const contentWidth = Math.max(
       1,
       Math.min(
@@ -154,7 +154,7 @@ function createSceneOverlayDom(host: any) {
     };
   }
 
-  function sceneLabelBounds(label, metrics) {
+  function sceneLabelBounds(label: any, metrics: any) {
     const anchorX = sceneNumber(label.anchorX, 0.5);
     const anchorY = sceneNumber(label.anchorY, 1);
     const anchorPointX = sceneNumber(label.position && label.position.x, 0) + sceneNumber(label.offsetX, 0);
@@ -171,14 +171,14 @@ function createSceneOverlayDom(host: any) {
     };
   }
 
-  function sceneRectArea(box) {
+  function sceneRectArea(box: any) {
     if (!box) {
       return 0;
     }
     return Math.max(0, box.right - box.left) * Math.max(0, box.bottom - box.top);
   }
 
-  function sceneRectOverlapArea(a, b) {
+  function sceneRectOverlapArea(a: any, b: any) {
     if (!a || !b) {
       return 0;
     }
@@ -187,18 +187,18 @@ function createSceneOverlayDom(host: any) {
     return overlapX * overlapY;
   }
 
-  function sceneRectsIntersect(a, b) {
+  function sceneRectsIntersect(a: any, b: any) {
     return sceneRectOverlapArea(a, b) > 0;
   }
 
-  function sceneBoundsContainPoint(bounds, point) {
+  function sceneBoundsContainPoint(bounds: any, point: any) {
     if (!bounds || !point) {
       return false;
     }
     return point.x >= bounds.minX && point.x <= bounds.maxX && point.y >= bounds.minY && point.y <= bounds.maxY;
   }
 
-  function buildSceneLabelOccluders(bundle, width, height) {
+  function buildSceneLabelOccluders(bundle: any, width: any, height: any) {
     if (!bundle || !bundle.camera || !Array.isArray(bundle.objects) || !bundle.objects.length) {
       return [];
     }
@@ -227,11 +227,11 @@ function createSceneOverlayDom(host: any) {
     return occluders;
   }
 
-  function sceneLabelOccluded(entry, occluders) {
+  function sceneLabelOccluded(entry: any, occluders: any) {
     return sceneOverlayOccluded(entry, occluders, entry && entry.label && entry.label.occlude);
   }
 
-  function sceneOverlayOccluded(entry, occluders, occlude) {
+  function sceneOverlayOccluded(entry: any, occluders: any, occlude: any) {
     if (!entry || !occlude || !Array.isArray(occluders) || !occluders.length) {
       return false;
     }
@@ -257,7 +257,7 @@ function createSceneOverlayDom(host: any) {
     return false;
   }
 
-  function sceneLabelPriorityCompare(a, b) {
+  function sceneLabelPriorityCompare(a: any, b: any) {
     const priorityDiff = sceneNumber(b && b.label && b.label.priority, 0) - sceneNumber(a && a.label && a.label.priority, 0);
     if (Math.abs(priorityDiff) > 0.001) {
       return priorityDiff;
@@ -269,7 +269,7 @@ function createSceneOverlayDom(host: any) {
     return sceneNumber(a && a.order, 0) - sceneNumber(b && b.order, 0);
   }
 
-  function prepareSceneLabelEntries(bundle, layoutCache, width, height) {
+  function prepareSceneLabelEntries(bundle: any, layoutCache: any, width: any, height: any) {
     const labels = bundle && Array.isArray(bundle.labels) ? bundle.labels : [];
     const occluders = buildSceneLabelOccluders(bundle, width, height);
     const entries = [];
@@ -319,7 +319,7 @@ function createSceneOverlayDom(host: any) {
     return entries;
   }
 
-  function sceneSpriteBounds(sprite) {
+  function sceneSpriteBounds(sprite: any) {
     const anchorX = sceneNumber(sprite.anchorX, 0.5);
     const anchorY = sceneNumber(sprite.anchorY, 0.5);
     const spriteWidth = Math.max(1, sceneNumber(sprite.width, 1));
@@ -338,7 +338,7 @@ function createSceneOverlayDom(host: any) {
     };
   }
 
-  function sceneSpritePriorityCompare(a, b) {
+  function sceneSpritePriorityCompare(a: any, b: any) {
     const priorityDiff = sceneNumber(b && b.sprite && b.sprite.priority, 0) - sceneNumber(a && a.sprite && a.sprite.priority, 0);
     if (Math.abs(priorityDiff) > 0.001) {
       return priorityDiff;
@@ -350,7 +350,7 @@ function createSceneOverlayDom(host: any) {
     return sceneNumber(a && a.order, 0) - sceneNumber(b && b.order, 0);
   }
 
-  function prepareSceneSpriteEntries(bundle, width, height) {
+  function prepareSceneSpriteEntries(bundle: any, width: any, height: any) {
     const sprites = bundle && Array.isArray(bundle.sprites) ? bundle.sprites : [];
     const occluders = buildSceneLabelOccluders(bundle, width, height);
     const entries = [];
@@ -380,7 +380,7 @@ function createSceneOverlayDom(host: any) {
     return entries;
   }
 
-  function renderSceneLabelElement(element, label, layoutKey, layout, metrics, box, hidden, occluded) {
+  function renderSceneLabelElement(element: any, label: any, layoutKey: any, layout: any, metrics: any, box: any, hidden: any, occluded: any) {
     const align = normalizeSceneLabelAlign(label.textAlign);
     const whiteSpace = normalizeSceneLabelWhiteSpace(label.whiteSpace);
     const zIndex = Math.max(1, 1000 + Math.round(sceneNumber(label.priority, 0) * 10) - Math.round(sceneNumber(label.depth, 0) * 10));
@@ -447,7 +447,7 @@ function createSceneOverlayDom(host: any) {
     element.__gosxLayoutKey = layoutKey;
   }
 
-  function renderSceneLabels(layer, bundle, layoutCache, elements, width, height) {
+  function renderSceneLabels(layer: any, bundle: any, layoutCache: any, elements: any, width: any, height: any) {
     if (!layer) {
       return;
     }
@@ -478,7 +478,7 @@ function createSceneOverlayDom(host: any) {
     }
   }
 
-  function renderSceneSpriteElement(element, sprite, box, hidden, occluded) {
+  function renderSceneSpriteElement(element: any, sprite: any, box: any, hidden: any, occluded: any) {
     const zIndex = Math.max(1, 1000 + Math.round(sceneNumber(sprite.priority, 0) * 10) - Math.round(sceneNumber(sprite.depth, 0) * 10));
     element.setAttribute("data-gosx-scene-sprite", sprite.id || "");
     setAttrValue(element, "aria-hidden", "true");
@@ -513,7 +513,7 @@ function createSceneOverlayDom(host: any) {
     setStyleValue(image.style, "objectFit", normalizeSceneSpriteFit(sprite.fit) === "fill" ? "fill" : normalizeSceneSpriteFit(sprite.fit));
   }
 
-  function renderSceneSprites(layer, bundle, elements, width, height) {
+  function renderSceneSprites(layer: any, bundle: any, elements: any, width: any, height: any) {
     if (!layer) {
       return;
     }
@@ -542,7 +542,7 @@ function createSceneOverlayDom(host: any) {
     }
   }
 
-  function sceneHTMLBounds(entry) {
+  function sceneHTMLBounds(entry: any) {
     const anchorX = sceneNumber(entry.anchorX, 0.5);
     const anchorY = sceneNumber(entry.anchorY, 0.5);
     const htmlWidth = Math.max(1, sceneNumber(entry.width, 1));
@@ -561,7 +561,7 @@ function createSceneOverlayDom(host: any) {
     };
   }
 
-  function sceneHTMLPriorityCompare(a, b) {
+  function sceneHTMLPriorityCompare(a: any, b: any) {
     const priorityDiff = sceneNumber(b && b.html && b.html.priority, 0) - sceneNumber(a && a.html && a.html.priority, 0);
     if (Math.abs(priorityDiff) > 0.001) {
       return priorityDiff;
@@ -573,7 +573,7 @@ function createSceneOverlayDom(host: any) {
     return sceneNumber(a && a.order, 0) - sceneNumber(b && b.order, 0);
   }
 
-  function prepareSceneHTMLEntries(bundle, width, height) {
+  function prepareSceneHTMLEntries(bundle: any, width: any, height: any) {
     const htmlEntries = bundle && Array.isArray(bundle.html) ? bundle.html : [];
     const occluders = buildSceneLabelOccluders(bundle, width, height);
     const entries = [];
@@ -603,7 +603,7 @@ function createSceneOverlayDom(host: any) {
     return entries;
   }
 
-  function sceneHTMLTextureSurfaceIsLive(htmlEntry) {
+  function sceneHTMLTextureSurfaceIsLive(htmlEntry: any) {
     return Boolean(
       htmlEntry &&
       normalizeSceneHTMLMode(htmlEntry.mode, "dom") === "texture" &&
@@ -614,7 +614,7 @@ function createSceneOverlayDom(host: any) {
     );
   }
 
-  function renderSceneHTMLElement(element, htmlEntry, box, hidden, occluded) {
+  function renderSceneHTMLElement(element: any, htmlEntry: any, box: any, hidden: any, occluded: any) {
     const zIndex = Math.max(1, 1000 + Math.round(sceneNumber(htmlEntry.priority, 0) * 10) - Math.round(sceneNumber(htmlEntry.depth, 0) * 10));
     const perspective = htmlEntry.perspective === true && normalizeSceneHTMLMode(htmlEntry.mode, "dom") === "dom";
     let isHidden = Boolean(hidden);
@@ -699,7 +699,7 @@ function createSceneOverlayDom(host: any) {
     setAttrValue(element, "aria-hidden", isHidden ? "true" : "false");
   }
 
-  function sceneHTMLTextureTargetID(htmlEntry) {
+  function sceneHTMLTextureTargetID(htmlEntry: any) {
     if (!htmlEntry || typeof htmlEntry !== "object") {
       return "";
     }
@@ -712,12 +712,12 @@ function createSceneOverlayDom(host: any) {
     return "";
   }
 
-  function sceneHTMLTextureNumber(value, fallback) {
+  function sceneHTMLTextureNumber(value: any, fallback: any) {
     const number = Number(value);
     return Number.isFinite(number) ? number : fallback;
   }
 
-  function dispatchSceneHTMLTexturePointer(bundle, elements, detail) {
+  function dispatchSceneHTMLTexturePointer(bundle: any, elements: any, detail: any) {
     if (!bundle || !elements || !detail || typeof detail !== "object") {
       return false;
     }
@@ -788,13 +788,13 @@ function createSceneOverlayDom(host: any) {
       revision: 0,
       disposed: 0,
       disposedBytes: 0,
-      requestRender: null,
+      requestRender: null as any,
     };
     sceneHTMLTextureStates.add(state);
     return state;
   }
 
-  function disposeSceneHTMLTextureState(state) {
+  function disposeSceneHTMLTextureState(state: any) {
     if (!state || !state.records) {
       return;
     }
@@ -804,20 +804,20 @@ function createSceneOverlayDom(host: any) {
   }
 
   function requestSceneHTMLTextureFontRefresh() {
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ sceneHTMLTextureStates.forEach(function(state) {
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (state && typeof state.requestRender === "function") {
+    sceneHTMLTextureStates.forEach(function(state: any) {
+      if (state && typeof state.requestRender === "function") {
         state.requestRender("html-texture-fonts");
       }
     });
   }
 
-  function settleSceneHTMLTextureUpload(state, textureKey, loaded) {
+  function settleSceneHTMLTextureUpload(state: any, textureKey: any, loaded: any) {
     const key = typeof textureKey === "string" ? textureKey.trim() : "";
     if (!state || !state.records || !key) {
       return false;
     }
     let matched = false;
-    state.records.forEach(function(record) {
+    state.records.forEach(function(record: any) {
       if (!record || record.textureKey !== key) {
         return;
       }
@@ -830,7 +830,7 @@ function createSceneOverlayDom(host: any) {
     return matched;
   }
 
-  function sceneHTMLTextureLifecycleID(html, index) {
+  function sceneHTMLTextureLifecycleID(html: any, index: any) {
     if (html && typeof html.id === "string" && html.id.trim()) {
       return html.id.trim();
     }
@@ -845,7 +845,7 @@ function createSceneOverlayDom(host: any) {
     return dpr > 0 ? Math.min(4, dpr) : 1;
   }
 
-  function applySceneHTMLTextureRasterFields(html, record) {
+  function applySceneHTMLTextureRasterFields(html: any, record: any) {
     if (!html || !record) {
       return;
     }
@@ -858,7 +858,7 @@ function createSceneOverlayDom(host: any) {
     html.textureFontState = record.fontState || "";
   }
 
-  function sceneHTMLTextureLifecycleSignature(html, record) {
+  function sceneHTMLTextureLifecycleSignature(html: any, record: any) {
     const textureKey = record && record.textureKey === (html && html.textureKey) && record.sourceKey
       ? record.sourceKey
       : (html && html.textureKey ? html.textureKey : "");
@@ -875,7 +875,7 @@ function createSceneOverlayDom(host: any) {
     ].join("|");
   }
 
-  function syncSceneHTMLTextureState(state, entries) {
+  function syncSceneHTMLTextureState(state: any, entries: any) {
     const lifecycle = { dirty: 0, dirtyBytes: 0, pendingUploadBytes: 0, disposed: 0, disposedBytes: 0, revision: 0 };
     if (!state || !state.records) {
       return lifecycle;
@@ -940,7 +940,7 @@ function createSceneOverlayDom(host: any) {
       }
       lifecycle.pendingUploadBytes += record.pendingUploadBytes;
     }
-    state.records.forEach(function(record, id) {
+    state.records.forEach(function(record: any, id: any) {
       if (active.has(id)) {
         return;
       }
@@ -954,7 +954,7 @@ function createSceneOverlayDom(host: any) {
     return lifecycle;
   }
 
-  function sceneHTMLTextureStats(entries, lifecycle) {
+  function sceneHTMLTextureStats(entries: any, lifecycle: any) {
     const stats = {
       bytes: 0,
       capBytes: 0,
@@ -1074,7 +1074,7 @@ function createSceneOverlayDom(host: any) {
     return sceneHTMLTextureStyleCache;
   }
 
-  function sceneHTMLTextureFontURLs(cssText) {
+  function sceneHTMLTextureFontURLs(cssText: any) {
     const urls = [];
     const pattern = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s]+))\s*\)/g;
     let match = pattern.exec(cssText);
@@ -1088,7 +1088,7 @@ function createSceneOverlayDom(host: any) {
     return urls;
   }
 
-  function sceneHTMLTextureBase64(buffer) {
+  function sceneHTMLTextureBase64(buffer: any) {
     if (typeof btoa !== "function") {
       return "";
     }
@@ -1100,7 +1100,7 @@ function createSceneOverlayDom(host: any) {
     return btoa(binary);
   }
 
-  function sceneHTMLTextureFontMime(url) {
+  function sceneHTMLTextureFontMime(url: any) {
     const clean = String(url).split("?")[0].split("#")[0].toLowerCase();
     if (clean.endsWith(".woff2")) return "font/woff2";
     if (clean.endsWith(".woff")) return "font/woff";
@@ -1139,7 +1139,7 @@ function createSceneOverlayDom(host: any) {
     }
     sceneHTMLTextureStyleCache.fontState = "loading";
     let budget = SCENE_HTML_TEXTURE_FONT_BYTE_CAP;
-    const inlined = [];
+    const inlined: any[] = [];
     const pending = faces.map(function(cssText) {
       const urls = sceneHTMLTextureFontURLs(cssText);
       if (urls.length === 0) {
@@ -1173,7 +1173,7 @@ function createSceneOverlayDom(host: any) {
     });
   }
 
-  function sceneHTMLTextureInheritedStyle(element) {
+  function sceneHTMLTextureInheritedStyle(element: any) {
     if (!element || typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
       return "";
     }
@@ -1209,7 +1209,7 @@ function createSceneOverlayDom(host: any) {
     return declarations.join(";");
   }
 
-  function sceneHTMLTextureScopeChain(element) {
+  function sceneHTMLTextureScopeChain(element: any) {
     const scopes = [];
     const seen = new Set();
     let node = element;
@@ -1224,14 +1224,14 @@ function createSceneOverlayDom(host: any) {
     return scopes;
   }
 
-  function sceneHTMLTextureEscapeAttr(value) {
+  function sceneHTMLTextureEscapeAttr(value: any) {
     return String(value)
       .split("&").join("&amp;")
       .split("<").join("&lt;")
       .split('"').join("&quot;");
   }
 
-  function sceneHTMLTextureWrapInScopes(content, scopes) {
+  function sceneHTMLTextureWrapInScopes(content: any, scopes: any) {
     let open = "";
     let close = "";
     for (const scope of scopes) {
@@ -1243,7 +1243,7 @@ function createSceneOverlayDom(host: any) {
     return open + content + close;
   }
 
-  function sceneHTMLTextureSerializeContent(html, element, width, height) {
+  function sceneHTMLTextureSerializeContent(html: any, element: any, width: any, height: any) {
     const inheritedStyle = sceneHTMLTextureInheritedStyle(element);
     const resetStyle = [
       "box-sizing:border-box",
@@ -1305,7 +1305,7 @@ function createSceneOverlayDom(host: any) {
       (inheritedStyle ? inheritedStyle + ";" : "") + resetStyle + '">' + markup + "</div>";
   }
 
-  function sceneHTMLTextureDevicePixelRatio(html, width, height) {
+  function sceneHTMLTextureDevicePixelRatio(html: any, width: any, height: any) {
     let dpr = sceneNumber(html && html.textureDevicePixelRatio, 0);
     if (dpr <= 0) {
       dpr = sceneHTMLTextureCurrentDevicePixelRatio();
@@ -1318,7 +1318,7 @@ function createSceneOverlayDom(host: any) {
     return Math.max(0.5, dpr);
   }
 
-  function sceneHTMLTextureDataURL(html, element) {
+  function sceneHTMLTextureDataURL(html: any, element: any) {
     const width = Math.max(1, Math.floor(sceneNumber(html && html.textureWidth, 512)));
     const height = Math.max(1, Math.floor(sceneNumber(html && html.textureHeight, 320)));
     const content = sceneHTMLTextureSerializeContent(html, element, width, height);
@@ -1360,7 +1360,7 @@ function createSceneOverlayDom(host: any) {
     };
   }
 
-  function rasterizeSceneHTMLTextureEntry(textureState, html, element, index) {
+  function rasterizeSceneHTMLTextureEntry(textureState: any, html: any, element: any, index: any) {
     if (!textureState || !textureState.records || !html || normalizeSceneHTMLMode(html.mode, "dom") !== "texture") {
       return false;
     }
@@ -1423,7 +1423,7 @@ function createSceneOverlayDom(host: any) {
     return true;
   }
 
-  function applySceneHTMLTextureRecordsToState(sceneState, textureState) {
+  function applySceneHTMLTextureRecordsToState(sceneState: any, textureState: any) {
     if (!sceneState || !textureState || !textureState.records || typeof sceneStateHTML !== "function") {
       return;
     }
@@ -1455,7 +1455,7 @@ function createSceneOverlayDom(host: any) {
     }
   }
 
-  function setSceneHTMLTextureLayerAttrs(layer, textureStats, entryCount) {
+  function setSceneHTMLTextureLayerAttrs(layer: any, textureStats: any, entryCount: any) {
     setAttrValue(layer, "aria-hidden", entryCount > 0 ? "false" : "true");
     setAttrValue(layer, "data-gosx-scene-html-texture-count", textureStats.count > 0 ? textureStats.count : "");
     setAttrValue(layer, "data-gosx-scene-html-texture-ready", textureStats.ready > 0 ? textureStats.ready : "");
@@ -1472,7 +1472,7 @@ function createSceneOverlayDom(host: any) {
     setAttrValue(layer, "data-gosx-scene-html-texture-revision", textureStats.revision > 0 ? textureStats.revision : "");
   }
 
-  function renderSceneHTML(layer, bundle, elements, width, height, textureState) {
+  function renderSceneHTML(layer: any, bundle: any, elements: any, width: any, height: any, textureState: any) {
     if (!layer) {
       return;
     }

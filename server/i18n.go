@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -45,9 +46,17 @@ func I18nMiddleware(config I18nConfig) Middleware {
 			next = http.NotFoundHandler()
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			locale, routedPath, prefixed := resolveRequestLocale(r, cfg)
+			locale, routedPath, routedRawPath, prefixed := resolveRequestLocale(r, cfg)
 			w.Header().Set("Content-Language", locale)
 			appendVary(w.Header(), "Accept-Language")
+			if !prefixed {
+				if cfg.headerName != "" {
+					appendVary(w.Header(), cfg.headerName)
+				}
+				if cfg.cookieName != "" {
+					appendVary(w.Header(), "Cookie")
+				}
+			}
 
 			ctx := context.WithValue(r.Context(), localeContextKey, locale)
 			ctx = context.WithValue(ctx, localePrefixedContextKey, prefixed)
@@ -55,8 +64,16 @@ func I18nMiddleware(config I18nConfig) Middleware {
 			if prefixed && r.URL != nil {
 				u := *r.URL
 				u.Path = routedPath
-				u.RawPath = ""
+				u.RawPath = routedRawPath
 				routed.URL = &u
+				escaped := routedRawPath
+				if escaped == "" {
+					escaped = routedPath
+				}
+				if r.URL.RawQuery != "" {
+					escaped += "?" + r.URL.RawQuery
+				}
+				routed.RequestURI = escaped
 			}
 			next.ServeHTTP(w, routed)
 		})
@@ -104,24 +121,39 @@ func LocalePath(locale, target string, config I18nConfig) string {
 	return "/" + locale + target
 }
 
-func resolveRequestLocale(r *http.Request, cfg normalizedI18nConfig) (string, string, bool) {
+func resolveRequestLocale(r *http.Request, cfg normalizedI18nConfig) (string, string, string, bool) {
 	requestPath := "/"
 	if r != nil && r.URL != nil && strings.TrimSpace(r.URL.Path) != "" {
 		requestPath = r.URL.Path
 	}
-	if locale, rest, ok := splitLocalePrefix(requestPath, cfg.localeSet); ok {
-		return locale, rest, true
+	// Split the locale from the escaped path so an encoded slash (%2F)
+	// inside a route parameter stays inside its segment instead of
+	// becoming a routing separator after stripping.
+	escapedPath := requestPath
+	if r != nil && r.URL != nil && r.URL.EscapedPath() != "" {
+		escapedPath = r.URL.EscapedPath()
+	}
+	if locale, restEscaped, ok := splitLocalePrefix(escapedPath, cfg.localeSet); ok {
+		rest, err := url.PathUnescape(restEscaped)
+		if err != nil {
+			rest = restEscaped
+		}
+		rawPath := ""
+		if defaultEscaped := (&url.URL{Path: rest}).EscapedPath(); defaultEscaped != restEscaped {
+			rawPath = restEscaped
+		}
+		return locale, rest, rawPath, true
 	}
 	if locale := localeFromConfiguredHeader(r, cfg); locale != "" {
-		return locale, requestPath, false
+		return locale, requestPath, "", false
 	}
 	if locale := localeFromCookie(r, cfg); locale != "" {
-		return locale, requestPath, false
+		return locale, requestPath, "", false
 	}
 	if locale := localeFromAcceptLanguage(r, cfg); locale != "" {
-		return locale, requestPath, false
+		return locale, requestPath, "", false
 	}
-	return cfg.defaultLocale, requestPath, false
+	return cfg.defaultLocale, requestPath, "", false
 }
 
 func splitLocalePrefix(requestPath string, locales map[string]struct{}) (string, string, bool) {
@@ -165,32 +197,39 @@ func localeFromAcceptLanguage(r *http.Request, cfg normalizedI18nConfig) string 
 	if r == nil {
 		return ""
 	}
+	best := ""
+	bestQuality := 0.0
 	for _, part := range strings.Split(r.Header.Get("Accept-Language"), ",") {
 		value := strings.TrimSpace(part)
 		if value == "" {
 			continue
 		}
 		tag, params, _ := strings.Cut(value, ";")
-		if acceptLanguageQZero(params) {
+		quality := acceptLanguageQuality(params)
+		if quality <= 0 {
 			continue
 		}
-		if locale := firstSupportedLocale(tag, cfg.localeSet); locale != "" {
-			return locale
+		if locale := firstSupportedLocale(tag, cfg.localeSet); locale != "" && quality > bestQuality {
+			best = locale
+			bestQuality = quality
 		}
 	}
-	return ""
+	return best
 }
 
-func acceptLanguageQZero(params string) bool {
+func acceptLanguageQuality(params string) float64 {
 	for _, param := range strings.Split(params, ";") {
 		key, value, ok := strings.Cut(strings.TrimSpace(param), "=")
 		if !ok || !strings.EqualFold(strings.TrimSpace(key), "q") {
 			continue
 		}
 		quality, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-		return err == nil && quality <= 0
+		if err != nil {
+			return 1
+		}
+		return quality
 	}
-	return false
+	return 1
 }
 
 func firstSupportedLocale(value string, locales map[string]struct{}) string {

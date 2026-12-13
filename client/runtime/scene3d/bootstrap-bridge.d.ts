@@ -297,6 +297,8 @@ declare function sceneOceanReflectWGSL(): string;
 declare function sceneReflectWebGLBegin(resources: any, gl: any, opts: any): any;
 declare function sceneReflectWebGLEnd(resources: any, width: number, height: number): void;
 declare function sceneReflectWebGLDrawOpaque(gl: any, ctx: any, view: any, proj: any): void;
+declare function sceneWebGLSafeSyncFrameUBO(gl: any, program: any, view: any, proj: any, camera: any, bundle: any, linear: any): void;
+declare function sceneReleaseTextAtlases(mount: any): void;
 declare function sceneReflectOpaqueList(list: any, materials: any): any;
 
 declare function sceneReflectWebGLBind(gl: any, program: any, record: any): void;

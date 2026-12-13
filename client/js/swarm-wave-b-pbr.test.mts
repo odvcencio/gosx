@@ -154,7 +154,7 @@ test("WebGL2 texture unit budget drops GOSX_HDR_IBL cleanly on 16-unit context w
   const glSrc = readSceneRendererBackendSrc("webgl");
   const cacheStart = glSrc.indexOf("var sceneGLConstantCache");
   const cacheEnd = glSrc.indexOf("function sceneInvalidateGLConstantCache", cacheStart);
-  const gateStart = glSrc.indexOf("function scenePBRHDRIBLTextureMinimum(detail)");
+  const gateStart = glSrc.indexOf("function scenePBRHDRIBLTextureMinimum(");
   const gateEnd = glSrc.indexOf("function createScenePBRProgram", gateStart);
   const ctx = runTSInNewContext([
     glSrc.slice(cacheStart, cacheEnd),

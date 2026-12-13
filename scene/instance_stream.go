@@ -252,11 +252,12 @@ func DecodeInstanceStreamFrame(b []byte) (InstanceStreamFrame, error) {
 	}
 	id := string(b[instanceStreamHeaderBytes:idEnd])
 	payloadOffset := instanceStreamHeaderBytes + align4(idLen)
-	wantFloats := int(count) * stride
-	wantBytes := payloadOffset + wantFloats*4
-	if wantBytes != len(b) {
-		return InstanceStreamFrame{}, fmt.Errorf("scene: instance stream frame length %d does not match header (want %d)", len(b), wantBytes)
+	// Compare in uint64 so a huge wire count cannot wrap host int on 32-bit.
+	wantBytes64 := uint64(payloadOffset) + uint64(count)*uint64(stride)*4
+	if wantBytes64 != uint64(len(b)) {
+		return InstanceStreamFrame{}, fmt.Errorf("scene: instance stream frame length %d does not match header (want %d)", len(b), wantBytes64)
 	}
+	wantFloats := int(count) * stride
 	data := make([]float32, wantFloats)
 	for i := range data {
 		off := payloadOffset + i*4

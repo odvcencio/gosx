@@ -76,6 +76,37 @@ func newSlots(b storage.Backend, mods ...func(*SlotConfig)) (*SlotStore, *time.T
 	return NewSlotStore(cfg), &now
 }
 
+func TestSlotRoundTripPrettyAndHTMLJSON(t *testing.T) {
+	s, _ := newSlots(newChaos())
+	cases := []map[string]any{
+		{"score": float64(1)},
+		{"html": "<b>&"},
+	}
+	for i, want := range cases {
+		var payload []byte
+		if i == 0 {
+			payload = []byte("{ \"score\": 1 }")
+		} else {
+			payload = []byte(`{"html":"<b>&"}`)
+		}
+		name := "slot"
+		if err := s.SaveBytes(name, SaveManual, "", payload); err != nil {
+			t.Fatalf("case %d save: %v", i, err)
+		}
+		got, _, err := s.LoadBytes(name)
+		if err != nil {
+			t.Fatalf("case %d load: %v", i, err)
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal(got, &decoded); err != nil {
+			t.Fatalf("case %d decode: %v", i, err)
+		}
+		if decoded["score"] != want["score"] && decoded["html"] != want["html"] {
+			t.Fatalf("case %d: got %v, want %v", i, decoded, want)
+		}
+	}
+}
+
 func TestSlotRoundTripAndAlternation(t *testing.T) {
 	b := newChaos()
 	s, now := newSlots(b)

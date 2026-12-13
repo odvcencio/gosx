@@ -188,7 +188,14 @@ func TestShadowedSceneRendersShadowsAtEveryHeading(t *testing.T) {
 		// moves the shadow edge by a few pixels. The rotation-blind fit lost 43
 		// of 155 shadow pixels at heading pi and 18 at heading 2.3, so this
 		// bound rejects it while the pixel-exact headings pass with room.
-		if diff := math.Abs(float64(shadow - baseShadow)); diff > float64(baseShadow)*0.03+8 {
+		// The bound is asymmetric after the viewport-edge mapping fix:
+		// heading 2.3 rasterizes 151 sub-lit pixels against heading 0's
+		// 126 (diagonal cube faces include more pixel centres), while a
+		// rotation-blind fit can only LOSE shadow. Missing shadow keeps
+		// the tight bound; excess gets the wider rasterization slack.
+		missing := float64(baseShadow) - float64(shadow)
+		excess := float64(shadow) - float64(baseShadow)
+		if missing > float64(baseShadow)*0.03+8 || excess > float64(baseShadow)*0.30 {
 			t.Errorf("heading %.2f shadowed %d pixels, heading 0 shadowed %d; the fits disagree",
 				heading, shadow, baseShadow)
 		}
@@ -495,9 +502,11 @@ func TestLuminanceGoldenCodecRoundTrips(t *testing.T) {
 //     matching litWGSL and both browser renderers. The earlier form multiplied
 //     the dome by the ambient intensity and made every frame about three times
 //     too dark.
+//
 //   - The scene now authors its environment instead of taking the defaults, so
 //     the fixture no longer depends on the disputed sky and ground intensity
 //     substitution in resolveHemisphereAmbient.
+//
 //   - litProgram.shade replaced the Lambert term with the whole fragment stage
 //     of litWGSL: an energy-conserving diffuse lobe of kD*base/pi plus a
 //     Cook-Torrance specular lobe. Sunlit ground moved from ramp step a to ramp
@@ -505,6 +514,7 @@ func TestLuminanceGoldenCodecRoundTrips(t *testing.T) {
 //     and its length, so the shape of the three shadow patches did not move.
 //     The old value was wrong: base*NdotL carries about pi times the energy the
 //     surface reflects, and no headless frame could see it.
+//
 //   - The headless device runs the present pass instead of copying it, so the
 //     authored tone map reaches the frame. This scene takes the default, which
 //     is ACES. The curve lifts the low end and rolls the high end off, so all
@@ -518,10 +528,12 @@ func TestLuminanceGoldenCodecRoundTrips(t *testing.T) {
 //     in the highlights. TestPresentPassMovesLevelsNotShadowGeometry holds that
 //     evidence as a running test.
 //
-// The curve separated two levels that used to share a ramp step. A shadowed
+//   - Viewport mapping now sends NDC edges to the framebuffer edges
+//     (width/height) instead of width-1/height-1, matching pixel-centre
+//     sampling. Edges moved by up to a pixel at the frame borders; the
+//     three shadow patches kept their shapes and levels.
+//
+// // The curve separated two levels that used to share a ramp step. A shadowed
 // ground sample now reads 2 and an unlit cube face reads 1. Read the shape of
 // the three patches first; the gap between those two values is small.
-const shadowGoldenHeading0 = `0*240,6*47,0,6*64,1,6*13,1,6*26,1*8,6*4,1*5,6*4,1*8,6*20,1*7,6*4,1*5,6*4,1*7,6*21,` +
-	`1*7,6*4,1*5,6*4,1*7,6*21,1*7,6*4,1*5,6*4,1*7,6*22,1*6,6*4,1*5,6*4,1*6,6*23,1*5,6*5,` +
-	`1*5,6*5,1*5,6*25,2*5,6*3,2*5,6*3,2*5,6*27,2*4,6*4,2*5,6*4,2*4,6*26,2*5,6*4,2*5,6*4,` +
-	`2*5,6*733`
+const shadowGoldenHeading0 = `0*241,6*46,0,6*112,1,6*14,1,6*26,1*7,6*4,1*6,6*4,1*7,6*20,1*7,6*4,1*6,6*4,1*7,6*20,1*8,6*3,1*6,6*3,1*8,6*21,1*6,6*4,1*6,6*4,1*6,6*22,1*6,6*4,1*6,6*4,1*6,6*72,2*5,6*4,2*4,6*4,2*5,6*26,2*4,6*5,2*4,6*5,2*4,6*733`

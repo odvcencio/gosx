@@ -145,3 +145,73 @@ func TestSolidCollisionAndSolidAt(t *testing.T) {
 		t.Fatal("RemoveSolid")
 	}
 }
+
+func TestSolidSquishRemovingActorDoesNotCrashMove(t *testing.T) {
+	w := NewWorld(NewMap(mustGrid(t, 20, 4, 8), Options{Outside: OutsideOpen}))
+	w.Map.grid.Fill(8, 0, 8, 3, Cell{KindSolid, 1})
+	w.Map.Reset()
+	s := w.AddSolid(0, 16, 16, 16, SolidOpts{})
+	first := w.AddActor(20, 16, 16, 16)
+	rider := w.AddActor(0, 0, 16, 16) // stands on the solid
+	squished := false
+	first.Squish = func(a *Actor, _ *Solid) {
+		squished = true
+		w.RemoveActor(a)
+	}
+	for i := 0; i < 80 && !squished; i++ {
+		w.BeginStep(0.1)
+		s.Move(1, 0)
+	}
+	if !squished {
+		t.Fatal("actor was never squished into the wall")
+	}
+	if got := w.Actors(); len(got) != 1 || got[0] != rider {
+		t.Fatalf("actors after squish removal = %v, want only the rider", got)
+	}
+	if rider.X != s.X {
+		t.Fatalf("rider x=%d solid x=%d: rider not carried exactly once on the squish move", rider.X, s.X)
+	}
+	w.BeginStep(0.1)
+	s.Move(1, 0)
+	if rider.X != s.X {
+		t.Fatalf("rider x=%d solid x=%d after removal", rider.X, s.X)
+	}
+}
+
+func TestDisabledSolidMovesWithoutPushingOrEnabling(t *testing.T) {
+	// Whole-pixel move into an actor.
+	w := NewWorld(NewMap(mustGrid(t, 12, 4, 8), Options{Outside: OutsideOpen}))
+	s := w.AddSolid(0, 8, 16, 16, SolidOpts{})
+	s.Collidable = false
+	a := w.AddActor(20, 8, 16, 16)
+	w.BeginStep(0.1)
+	s.Move(8, 0)
+	if s.X != 8 {
+		t.Fatalf("disabled solid x=%d, want 8", s.X)
+	}
+	if a.X != 20 {
+		t.Fatalf("actor pushed by disabled solid: x=%d, want 20", a.X)
+	}
+	if s.Collidable {
+		t.Fatal("disabled solid became collidable after Move")
+	}
+
+	// Fractional (subpixel) moves carry no rider momentum.
+	w2 := NewWorld(NewMap(mustGrid(t, 12, 4, 8), Options{Outside: OutsideOpen}))
+	s2 := w2.AddSolid(0, 16, 16, 16, SolidOpts{})
+	s2.Collidable = false
+	rider := w2.AddActor(0, 0, 16, 16)
+	for i := 0; i < 3; i++ {
+		w2.BeginStep(0.1)
+		s2.Move(0.4, 0)
+	}
+	if s2.X != 1 {
+		t.Fatalf("disabled solid x=%d after fractional moves, want 1", s2.X)
+	}
+	if rider.X != 0 || rider.LiftTimer != 0 {
+		t.Fatalf("rider carried by disabled solid: x=%d liftTimer=%v, want 0/0", rider.X, rider.LiftTimer)
+	}
+	if s2.Collidable {
+		t.Fatal("disabled solid became collidable after fractional moves")
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -71,4 +72,43 @@ func decodeEmojiRows(t *testing.T, body []byte) map[string]string {
 		}
 	}
 	return codes
+}
+
+func TestEmojiCodesHandlerRespectsExplicitGzipRejection(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/_gosx/emoji-codes.json", nil)
+	req.Header.Set("Accept-Encoding", "gzip;q=0, identity;q=1")
+	rec := httptest.NewRecorder()
+	EmojiCodesHandler().ServeHTTP(rec, req)
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("expected identity, got Content-Encoding %q", got)
+	}
+	_ = decodeEmojiRows(t, rec.Body.Bytes())
+	if vary := strings.Join(rec.Header().Values("Vary"), ","); !strings.Contains(vary, "Accept-Encoding") {
+		t.Fatalf("expected Accept-Encoding in Vary, got %q", vary)
+	}
+}
+
+func TestEmojiCompleteScriptUsesBasePath(t *testing.T) {
+	if strings.Contains(emojiCompleteRuntime, `fetch("/_gosx/emoji-codes.json")`) {
+		t.Fatalf("emoji autocomplete fetches outside configured base path: %q", emojiCompleteRuntime[:200])
+	}
+	if !strings.Contains(emojiCompleteRuntime, "gosx-base-path") {
+		t.Fatal("emoji autocomplete does not resolve the document base path")
+	}
+}
+
+func TestEmojiCodesHandlerPreservesExistingVary(t *testing.T) {
+	for _, encoding := range []string{"", "gzip"} {
+		req := httptest.NewRequest(http.MethodGet, "/_gosx/emoji-codes.json", nil)
+		if encoding != "" {
+			req.Header.Set("Accept-Encoding", encoding)
+		}
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Vary", "Origin")
+		EmojiCodesHandler().ServeHTTP(rec, req)
+		vary := strings.Join(rec.Header().Values("Vary"), ",")
+		if !strings.Contains(vary, "Origin") || !strings.Contains(vary, "Accept-Encoding") {
+			t.Fatalf("Vary = %q for encoding %q, want Origin and Accept-Encoding", vary, encoding)
+		}
+	}
 }

@@ -30,6 +30,7 @@ name: determinism-arm64
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'cmd/gosx-detlint/**'
       - 'det/**'

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"sort"
-	"strings"
 	"sync"
 
 	"m31labs.dev/gosx"
@@ -94,9 +93,9 @@ func EmojiCodesHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		appendVary(w.Header(), "Accept-Encoding")
+		if requestAcceptsGzip(r) {
 			w.Header().Set("Content-Encoding", "gzip")
-			w.Header().Set("Vary", "Accept-Encoding")
 			w.Write(emojiCodesGzipped())
 			return
 		}

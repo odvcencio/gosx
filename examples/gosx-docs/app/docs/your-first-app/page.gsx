@@ -3,16 +3,10 @@ package docs
 func Page() Node {
 	return <article class="prose first-app-tutorial">
 		<p class="lede">
-			Build one small app in four steps. Each step adds one GoSX capability and shows the complete file you will replace or add.
+			Build one small app in four steps. Each step adds one capability and shows the complete file to replace or add.
 		</p>
 		<p>
-			Start from the project created by
-			<code>gosx init my-app</code>
-			, then run
-			<code>cd my-app</code>
-			. Keep the development server open in another terminal with
-			<code>gosx dev .</code>
-			.
+			Prefer to look before you install? Try GSX in the <a href="/demos/playground" data-gosx-native="true">live compiler playground</a> first. Otherwise start from the project created by <code>gosx init my-app</code>, run <code>cd my-app</code>, and keep the development server open in another terminal with <code>gosx dev .</code>.
 		</p>
 		<section class="tutorial-step" id="step-server-data">
 			<p class="eyebrow">Step 1 · Server data</p>

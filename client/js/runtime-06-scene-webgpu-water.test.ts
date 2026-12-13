@@ -1,6 +1,6 @@
 "use strict";
 
-const { orderedSceneSources, readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+const { eraseTypeScriptAnnotations, orderedSceneSources, readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 // WebGPU buffer packing, point rendering, post-effect passes, custom Selena
 // materials and the WebGPU / WebGL2 water renderers.
 //
@@ -34,8 +34,8 @@ function readSceneMountSrc() {
 test("bootstrap keeps WebGPU Scene3D points on per-entry cached GPU buffers", () => {
   const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
-  assert.match(source, /function ensurePointsUniformGPUBuffer\(meshState\s*, device\s*, owner, uniformData\)/);
-  assert.match(source, /function ensurePointsParticleVertexGPUBuffer\(meshState\s*, device\s*, entry, particleData\)/);
+  assert.match(source, /function ensurePointsUniformGPUBuffer\(meshState\s*, device\s*, owner\s*, uniformData\s*\)/);
+  assert.match(source, /function ensurePointsParticleVertexGPUBuffer\(meshState\s*, device\s*, entry\s*, particleData\s*\)/);
   assert.doesNotMatch(source, /function ensurePointsParticleGPUBuffer\(/);
   assert.match(source, /sceneCachedBuffer\(owner,\s*typedArray/);
   assert.match(source, /ensurePointsUniformGPUBuffer\(drawState\.meshState,\s*device,\s*entry,\s*puF\)/);
@@ -100,7 +100,7 @@ test("bootstrap renders WebGPU Scene3D static points from instanced vertex buffe
   assert.match(source, /var WGSL_POINTS_INSTANCED_VERTEX = \[/);
   assert.match(source, /var WGPU_POINTS_INSTANCE_VERTEX_LAYOUT = \[/);
   assert.match(source, /stepMode: "instance"[\s\S]*shaderLocation: 0[\s\S]*shaderLocation: 2/);
-  assert.match(source, /function wgpuCreatePointsUniformBindGroupLayout\(device\)/);
+  assert.match(source, /function wgpuCreatePointsUniformBindGroupLayout\(device\s*\)/);
   assert.match(source, /function wgpuCreatePointsVertexPipeline/);
   assert.match(source, /function getPointsVertexPipeline\(pipeState\s*, device\s*, blendMode\s*, depthWrite\s*\)/);
   assert.match(source, /GPUBufferUsage\.VERTEX \| GPUBufferUsage\.COPY_DST/);
@@ -201,11 +201,11 @@ test("bootstrap uploads Scene3D point pixel clamps to WebGL", async () => {
 
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
   const gl = mount.children[0].getContext("webgl2");
-  assert.ok(gl.ops.some((entry) => entry[0] === "getUniformLocation" && entry[1] === "u_minPixelSize"));
-  assert.ok(gl.ops.some((entry) => entry[0] === "getUniformLocation" && entry[1] === "u_maxPixelSize"));
-  assert.ok(gl.ops.some((entry) => entry[0] === "uniform1f" && entry[1] === "u_minPixelSize" && entry[2] === 3));
-  assert.ok(gl.ops.some((entry) => entry[0] === "uniform1f" && entry[1] === "u_maxPixelSize" && entry[2] === 12));
-  assert.ok(gl.ops.some((entry) => entry[0] === "drawArrays" && entry[1] === gl.POINTS && entry[3] === 2));
+  assert.ok(gl.ops.some((entry: any) => entry[0] === "getUniformLocation" && entry[1] === "u_minPixelSize"));
+  assert.ok(gl.ops.some((entry: any) => entry[0] === "getUniformLocation" && entry[1] === "u_maxPixelSize"));
+  assert.ok(gl.ops.some((entry: any) => entry[0] === "uniform1f" && entry[1] === "u_minPixelSize" && entry[2] === 3));
+  assert.ok(gl.ops.some((entry: any) => entry[0] === "uniform1f" && entry[1] === "u_maxPixelSize" && entry[2] === 12));
+  assert.ok(gl.ops.some((entry: any) => entry[0] === "drawArrays" && entry[1] === gl.POINTS && entry[3] === 2));
 });
 
 test("bootstrap preserves Scene3D point maxPixelSize from GLB extras", () => {
@@ -246,7 +246,7 @@ test("bootstrap exposes WebGPU Scene3D planned draw stats on the mount", () => {
   // split SUBMITTED from CULLED, mirroring the point/compute-particle
   // draw-call counters above, so a culled-to-zero mesh no longer reads as
   // "drawing" on the mesh-objects count alone.
-  assert.match(source, /function webGPUCountViewCulledMeshObjects\(bundle\)/);
+  assert.match(source, /function webGPUCountViewCulledMeshObjects\(bundle\s*\)/);
   assert.match(source, /data-gosx-scene3d-webgpu-mesh-draw-calls/);
   assert.match(source, /data-gosx-scene3d-webgpu-mesh-view-culled/);
   assert.match(source, /data-gosx-scene3d-webgpu-instanced-instances/);
@@ -255,12 +255,12 @@ test("bootstrap exposes WebGPU Scene3D planned draw stats on the mount", () => {
 test("Scene3D WebGPU ignores popErrorScope lifecycle drops", () => {
   const source = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
-  assert.match(source, /function isWebGPUErrorScopeLifecycleMessage\(message\)/);
-  assert.match(source, /function wgpuPopScopedErrorScope\(scopedDevice\)/);
+  assert.match(source, /function isWebGPUErrorScopeLifecycleMessage\(message\s*\)/);
+  assert.match(source, /function wgpuPopScopedErrorScope\(scopedDevice\s*\)/);
   assert.match(source, /rendererDeviceStillActive\(s\.device,\s*scopedDevice\)/);
   assert.match(source, /indexOf\("instance dropped"\) >= 0/);
   assert.match(source, /indexOf\("poperrorscope"\) >= 0/);
-  assert.match(source, /\.catch\(function\(error\) \{[\s\S]*if \(isWebGPUErrorScopeLifecycleMessage\(message\)\) return;[\s\S]*reportWebGPUFrameError\(telemetryState, message\);[\s\S]*\}\);/);
+  assert.match(source, /\.catch\(function\(error\s*\) \{[\s\S]*if \(isWebGPUErrorScopeLifecycleMessage\(message\)\) return;[\s\S]*reportWebGPUFrameError\(telemetryState, message\);[\s\S]*\}\);/);
 });
 
 test("Scene3D WebGPU skinning is driven by Elio compute output buffers", () => {
@@ -342,7 +342,7 @@ test("Scene3D WebGPU water supports compound sphere object displacement", () => 
   // when Selena's WGSL+descriptor aren't present on the entry.
   assert.match(webgpu, /dispatchWaterComputeStage\(encoder, system, entry, "seed", seedCompute\.pipeline, undefined, waterState, device\)/);
   assert.match(webgpu, /dispatchWaterComputeStage\(encoder, system, entry, "drop", dropCompute\.pipeline, undefined, waterState, device\)/);
-  assert.match(webgpu, /return \{ dispatches: dispatchWaterPass\(encoder, system, fallbackPipeline, sharedPass\), selena: 0, selenaFallback: 0 \};/);
+  assert.match(webgpu, /return \{ dispatches: dispatchWaterPass\(encoder, system, fallbackPipeline, sharedPass, eventBindGroup\), selena: 0, selenaFallback: 0 \};/);
   assert.match(webgpu, /if \(dropDispatches > 0\) \{\s*system\.lastDropEventID = dropEventID;/s);
   assert.match(webgpu, /system\.dropDispatchCount = Math\.max/);
   assert.match(webgpu, /entry\.dropEventID/);
@@ -392,8 +392,10 @@ test("Scene3D WebGPU water supports compound sphere object displacement", () => 
   assert.doesNotMatch(core, /causticsWGSLRef: waterShaderString\("causticsWGSLRef"\)/);
   assert.doesNotMatch(core, /surfaceBelowFragmentWGSLRef: waterShaderString\("surfaceBelowFragmentWGSLRef"\)/);
   assert.doesNotMatch(core, /objectMeshShadowFragmentWGSLRef: waterShaderString\("objectMeshShadowFragmentWGSLRef"\)/);
-  assert.match(core, /objectShadowSelenaWGSL: waterShaderString\("objectShadowSelenaWGSL"\)/);
-  assert.match(core, /objectMeshShadowSelenaWGSL: waterShaderString\("objectMeshShadowSelenaWGSL"\)/);
+  assert.match(core, /const SCENE_WATER_SELENA_WGSL_STEMS = \[\n\s+"seed", "drop", "displacement", "simulation", "normal", "pool",\n\s+"surface", "surfaceBelow", "caustics", "objectShadow", "compoundShadow", "objectMeshShadow",\n\s+\];/,
+    "ordered Selena stem table must keep objectShadow and objectMeshShadow stems in merge order");
+  assert.match(core, /const name = SCENE_WATER_SELENA_WGSL_STEMS\[i\] \+ "SelenaWGSL";\n\s+normalized\[name\] = waterShaderString\(name\);/,
+    "each Selena stem must materialize its *SelenaWGSL field via waterShaderString(name)");
 });
 
 test("Scene3D WebGPU water clips rounded box surfaces with a shader SDF", () => {
@@ -435,11 +437,11 @@ test("Scene3D WebGPU water renders upstream-style above and below surface passes
   assert.doesNotMatch(webgpu, /objectOpticalFootprint/);
   assert.match(webgpu, /waterRenderBelowFragmentModule = device\.createShaderModule/);
   assert.match(webgpu, /label: "gosx-water-render-below-frag"/);
-  assert.match(webgpu, /function sceneWaterObjectSubtype\(entry, kind\)/);
+  assert.match(webgpu, /function sceneWaterObjectSubtype\(entry\s*, kind\s*\)/);
   assert.match(webgpu, /raw\.indexOf\("torus"\) >= 0 \|\| raw\.indexOf\("knot"\) >= 0/);
   assert.match(webgpu, /raw\.indexOf\("duck"\) >= 0 \|\| raw\.indexOf\("mesh"\) >= 0/);
   assert.match(webgpu, /surfaceBelowFragmentWGSL/);
-  assert.match(webgpu, /function sceneWaterSurfaceSourceBytes\(record\)/);
+  assert.match(webgpu, /function sceneWaterSurfaceSourceBytes\(record\s*\)/);
   // The hand-written data-prop-authored surface pipeline tier
   // (sceneWaterAuthoredMaterialBackend, sceneWaterAuthoredSurfaceVertexSource/
   // FragmentSource, sceneWaterResolvedSurfaceSourceBytes,
@@ -455,10 +457,10 @@ test("Scene3D WebGPU water renders upstream-style above and below surface passes
   assert.doesNotMatch(webgpu, /sceneWaterAuthoredShaderSource\(entry, "surfaceVertexWGSL"\)/);
   assert.doesNotMatch(webgpu, /sceneWaterAuthoredShaderSource\(entry, "surfaceFragmentWGSL"\)/);
   assert.doesNotMatch(webgpu, /sceneWaterAuthoredShaderSource\(entry, "surfaceBelowFragmentWGSL"\)/);
-  assert.match(webgpu, /binding: 1, visibility: GPUShaderStage\.VERTEX \| GPUShaderStage\.FRAGMENT, buffer: \{ type: "read-only-storage" \}/);
-  assert.match(webgpu, /binding: 8, visibility: GPUShaderStage\.FRAGMENT, buffer: \{ type: "uniform" \}/);
-  assert.match(webgpu, /binding: 9, visibility: GPUShaderStage\.FRAGMENT, texture: \{ sampleType: "float", viewDimension: "2d" \}/);
-  assert.match(webgpu, /binding: 10, visibility: GPUShaderStage\.FRAGMENT, buffer: \{ type: "read-only-storage" \}/);
+  assert.match(webgpu, /function ensureWaterLayouts\(waterState\s+, device\s+\)/);
+  assert.match(webgpu, /const u = \{ buffer: \{ type: "uniform" \} \}, ros = \{ buffer: \{ type: "read-only-storage" \} \}, st = \{ buffer: \{ type: "storage" \} \}, t2 = \{ texture: \{ sampleType: "float", viewDimension: "2d" \} \}, flt = \{ sampler: \{ type: "filtering" \} \};/);
+  assert.match(webgpu, /waterState\.waterRenderBindGroupLayout = wgpuBGL\(device, "gosx-water-render", \[\[u, 3\], \[ros, 3\], \[flt\], \[t2\], \[t2\], \[t2\], \[t2\], \[\{ texture: \{ sampleType: "float", viewDimension: "cube" \} \}\], \[u\], \[t2\], \[ros\]\]\);/,
+    "render bind layout must be created lazily via wgpuBGL with uniform/read-only-storage/texture/sampler entries in binding order");
   assert.match(webgpu, /system\.waterSurfaceTileRequested = !!tileURL/);
   assert.match(webgpu, /system\.waterSurfaceTileLoaded = tileLoaded/);
   assert.match(webgpu, /system\.waterSurfaceTilePending = tilePending/);
@@ -478,11 +480,11 @@ test("Scene3D WebGPU water renders upstream-style above and below surface passes
     "retained duck targets must keep the projection matrices they were rendered with across cadence skips");
   assert.match(webgpu, /if \(passSlot === 0\) \{[\s\S]*system\.objectViewProjectionMatrix\.set\(waterState\.uniformState\.scratchSelenaViewProjection\)[\s\S]*\} else \{[\s\S]*system\.objectReflectionViewProjectionMatrix\.set\(waterState\.uniformState\.scratchSelenaViewProjection\)/,
     "each alternating target must update only its matching retained projection matrix");
-  assert.match(webgpu, /function getWaterRenderPipeline\(system, surfaceSide, forceBuiltin, waterState\s*, device\s*\)/);
+  assert.match(webgpu, /function getWaterRenderPipeline\(system\s*, surfaceSide\s*, forceBuiltin\s*, waterState\s*, device\s*\)/);
   assert.doesNotMatch(webgpu, /var entry = forceBuiltin \? \{\} : \(system && system\.entry \|\| \{\}\)/);
   assert.doesNotMatch(webgpu, /var vertexSource = forceBuiltin \? "" : sceneWaterAuthoredSurfaceVertexSource\(entry\)/);
   assert.match(webgpu, /pipelineRecord = getWaterRenderPipeline\(null, side, true, waterState, device\)/);
-  assert.match(webgpu, /function getWaterPoolPipeline\(system, forceBuiltin, waterState\s*, device\s*\)/);
+  assert.match(webgpu, /function getWaterPoolPipeline\(system\s*, forceBuiltin\s*, waterState\s*, device\s*\)/);
   assert.doesNotMatch(webgpu, /getWaterPoolPipeline\(null, true\)/);
   assert.doesNotMatch(webgpu, /label: authored[\s\S]*"gosx-water-" \+ backend \+ "-surface-" \+ side/);
   assert.doesNotMatch(webgpu, /authoredVertex: !!vertexSource/);
@@ -533,11 +535,13 @@ test("Scene3D WebGPU water renders an upstream-style pool pass with caustics and
 
   assert.match(webgpu, /SCENE_WATER_POOL_VERTEX_SOURCE/);
   assert.match(webgpu, /SCENE_WATER_POOL_FRAGMENT_SOURCE/);
-  assert.match(webgpu, /label: "gosx-water-pool"/);
-  assert.match(webgpu, /waterPoolPipelineLayout = (?:s\.device\.createPipelineLayout|mkPL)/);
+  assert.match(webgpu, /waterState\.waterPoolVertexModule = device\.createShaderModule\(\{ label: "gosx-water-pool-vert", code: SCENE_WATER_POOL_VERTEX_SOURCE \}\);[\s\S]*?waterState\.waterPoolFragmentModule = device\.createShaderModule\(\{ label: "gosx-water-pool-frag", code: SCENE_WATER_POOL_FRAGMENT_SOURCE \}\)/);
+  assert.match(webgpu, /waterState\.waterPoolPipelineLayout = pl\(waterState\._frameBindGroupLayout, waterState\.waterPoolBindGroupLayout\);/,
+    "pool pipeline layout must be composed lazily in ensureWaterLayouts from frame and pool bind layouts");
+  assert.match(webgpu, /waterState\.waterPoolBindGroupLayout = wgpuBGL\(device, "gosx-water-pool", \[\[u, 3\], \[ros, 3\], \[flt\], \[t2\], \[t2\], \[t2\]\]\);/);
   assert.match(webgpu, /waterPoolVertexModule = device\.createShaderModule/);
-  assert.match(webgpu, /function getWaterPoolPipeline\(system, forceBuiltin, waterState\s*, device\s*\)/);
-  assert.match(webgpu, /function createWaterPoolBindGroup\(system, buffer, waterState\s*, device\s*\)/);
+  assert.match(webgpu, /function getWaterPoolPipeline\(system\s*, forceBuiltin\s*, waterState\s*, device\s*\)/);
+  assert.match(webgpu, /function createWaterPoolBindGroup\(system\s*, buffer\s*, waterState\s*, device\s*\)/);
   // The hand-written data-prop-authored pool pipeline tier
   // (sceneWaterAuthoredPoolVertexSource/FragmentSource, sceneWaterAuthoredShaderSource,
   // waterAuthoredPoolPipelineCache/Failures) has been retired: the pool pass
@@ -579,7 +583,7 @@ test("Scene3D WebGPU water renders an upstream-style pool pass with caustics and
 
 test("Scene3D managed control forms replace the route water-controls bridge", () => {
   const build = fs.readFileSync(path.join(__dirname, "..", "..", "internal", "runtimebundle", "main.go"), "utf8");
-  const controls = orderedSceneSources(["bootstrap-src/19b-scene-control-forms.ts"], ["control-forms"]).map(file => fs.readFileSync(path.join(__dirname, file), "utf8")).join("\n");
+  const controls = eraseTypeScriptAnnotations(orderedSceneSources(["bootstrap-src/19b-scene-control-forms.ts"], ["control-forms"]).map((file: any) => fs.readFileSync(path.join(__dirname, file), "utf8")).join("\n"));
   const strictSchema = fs.readFileSync(path.join(__dirname, "bootstrap-src", "15-scene-ir-schema-strict.ts"), "utf8");
   const mount = readSceneMountSrc();
   const waterDir = path.join(__dirname, "..", "..", "examples", "gosx-docs", "app", "demos", "water");
@@ -658,8 +662,8 @@ test("Scene3D managed control forms replace the route water-controls bridge", ()
   assert.match(controls, /Math\.exp\(sceneNumber\(event && event\.deltaY, 0\) \* 0\.001\)/);
   assert.match(controls, /function sceneManagedFluidObjectStopCameraInertia/);
   assert.match(controls, /sceneManagedFluidObjectStopCameraInertia\(options\)/);
-  assert.match(controls, /const touchPointers: SceneControlTouchPoints = new Map\(\)/);
-  assert.match(controls, /let pinchDistance = null/);
+  assert.match(controls, /const touchPointers(?::\s*SceneControlTouchPoints)?\s*=\s*new Map\(\)/);
+  assert.match(controls, /let pinchDistance\s*=\s*null/);
   assert.match(controls, /pinching = true/);
   assert.match(controls, /sceneManagedFluidObjectZoomCameraByScale\(sceneState, options, pinchDistance \/ nextDistance, profile\)/);
   assert.match(controls, /sceneScreenToRay\(sample\.pointerX, sample\.pointerY, sample\.rect\.width, sample\.rect\.height, camera\)/);
@@ -682,11 +686,11 @@ test("Scene3D managed control forms replace the route water-controls bridge", ()
   assert.match(controls, /addEventListener\("pointerdown", onPointerDown, true\)/);
   assert.match(controls, /let suppressMouseUntil = 0/);
   assert.match(controls, /suppressMouseUntil = sceneManagedFluidObjectNowSeconds\(\) \+ 0\.8/);
-  assert.match(controls, /function onMouseDown\(event\)/);
+  assert.match(controls, /function onMouseDown\(event\s*\)/);
   assert.match(controls, /addEventListener\("mousedown", onMouseDown, true\)/);
   assert.match(controls, /addEventListener\("mousemove", onMouseMove, true\)/);
   assert.match(controls, /removeEventListener\("mouseup", onMouseEnd, true\)/);
-  assert.match(controls, /function onWheel\(event\)/);
+  assert.match(controls, /function onWheel\(event\s*\)/);
   assert.match(controls, /sceneManagedFluidObjectZoomCameraByWheel\(sceneState, options, event, profile\)/);
   assert.match(controls, /addEventListener\("wheel", onWheel, \{ passive: false, capture: true \}\)/);
   assert.match(controls, /removeEventListener\("wheel", onWheel, true\)/);
@@ -809,14 +813,15 @@ test("Scene3D managed control forms replace the route water-controls bridge", ()
   assert.doesNotMatch(controls, /sceneManagedWater/);
   assert.match(mount, /bindSceneManagedControlForms\(ctx\.mount, sceneState/);
   assert.match(mount, /function publishSceneWaterStateSnapshot/);
-  assert.match(mount, /data-gosx-scene3d-water-state-rounded-systems/);
-  assert.match(mount, /data-gosx-scene3d-water-state-active-object/);
+  assert.match(mount, /const SCENE_WATER_ATTR_PREFIX = "data-gosx-scene3d-water-";/);
+  assert.match(mount, /mount\.setAttribute\(SCENE_WATER_ATTR_PREFIX \+ "state-rounded-systems", String\(roundedSystems\)\)/);
+  assert.match(mount, /mount\.setAttribute\(SCENE_WATER_ATTR_PREFIX \+ "state-active-object", activeObject\)/);
   assert.match(mount, /publishSceneWaterStateSnapshot\(ctx\.mount, sceneState\)/);
   assert.match(mount, /const result = applySceneCommands\(sceneState, commands\);\n\s+publishSceneWaterStateSnapshot\(ctx\.mount, sceneState\)/);
   assert.match(mount, /function currentMountedSceneOrbitState/);
   assert.match(mount, /getCamera: currentMountedSceneCamera/);
   assert.match(mount, /getOrbitState: currentMountedSceneOrbitState/);
-  assert.match(mount, /setCamera: function\(camera\)/);
+  assert.match(mount, /setCamera: function\(camera\s*\)/);
   assert.match(mount, /applyMountedSceneCamera\(camera, "managed-control-forms-camera"\)/);
   assert.match(mount, /getControlTarget: function\(\)/);
   assert.match(mount, /sceneControlsTarget\(props\)/);
@@ -909,27 +914,27 @@ test("Scene3D orbit controls keep upstream-style release inertia", () => {
   assert.match(mount, /rotateMode: sceneControlsRotateMode\(props\)/);
 	assert.match(mount, /rotateDirection: sceneControlsRotateDirection\(props\)/);
   assert.match(mount, /minDistance,\n\s+maxDistance,\n\s+pitchLimit: sceneControlsPitchLimit\(props\)/);
-  assert.match(mount, /function sceneControlsRotateMode\(props\)/);
-	assert.match(mount, /function sceneControlsRotateDirection\(props\)/);
+  assert.match(mount, /function sceneControlsRotateMode\(props\s*\)/);
+	assert.match(mount, /function sceneControlsRotateDirection\(props\s*\)/);
 	assert.match(mount, /case "grab":/);
   assert.match(mount, /return "pixel-degrees";/);
-  assert.match(mount, /function sceneControlsMinDistance\(props\)/);
-  assert.match(mount, /function sceneControlsMaxDistance\(props, minDistance\)/);
-  assert.match(mount, /function sceneControlsPitchLimit\(props\)/);
+  assert.match(mount, /function sceneControlsMinDistance\(props\s*\)/);
+  assert.match(mount, /function sceneControlsMaxDistance\(props\s*, minDistance\s*\)/);
+  assert.match(mount, /function sceneControlsPitchLimit\(props\s*\)/);
   assert.match(mount, /controls\.rotateMode === "pixel-degrees"/);
 	assert.match(mount, /sample\.deltaX \* pixelRadians \* rotateDirection/);
 	assert.match(mount, /sample\.deltaY \* pixelRadians \* pitchDirection/);
   assert.match(mount, /SCENE_ORBIT_MAX_PITCH_LIMIT = Math\.PI \/ 2 - \(Math\.PI \/ 180\) \* 0\.001/);
-  assert.match(mount, /function sceneOrbitStopInertia\(controls\)/);
-  assert.match(mount, /function sceneOrbitInertiaActive\(controls\)/);
-  assert.match(mount, /function sceneOrbitApplyInertia\(controls, readSourceCamera, deltaSeconds\)/);
+  assert.match(mount, /function sceneOrbitStopInertia\(controls\s*\)/);
+  assert.match(mount, /function sceneOrbitInertiaActive\(controls\s*\)/);
+  assert.match(mount, /function sceneOrbitApplyInertia\(controls\s*, readSourceCamera\s*, deltaSeconds\s*\)/);
   assert.match(mount, /const damping = Math\.exp\(-SCENE_ORBIT_DAMPING \* seconds\);/);
   assert.match(mount, /controls\.orbitVelocityYaw \*= damping;/);
   assert.match(mount, /controls\.orbitVelocityPitch \*= damping;/);
   assert.match(mount, /controls\.orbitVelocityYaw = sceneClamp\(deltaYaw \/ seconds, -SCENE_ORBIT_MAX_SPEED, SCENE_ORBIT_MAX_SPEED\);/);
   assert.match(mount, /controls\.orbitVelocityPitch = sceneClamp\(deltaPitch \/ seconds, -SCENE_ORBIT_MAX_SPEED, SCENE_ORBIT_MAX_SPEED\);/);
   assert.match(mount, /const releaseDamping = Math\.exp\(-SCENE_ORBIT_DAMPING \* releaseDelay\);/);
-  assert.match(mount, /function sceneOrbitFinishDrag\(controls, canvas, detachDocumentListeners, event, scheduleOrbitInertia\)/);
+  assert.match(mount, /function sceneOrbitFinishDrag\(controls\s*, canvas\s*, detachDocumentListeners\s*, event\s*, scheduleOrbitInertia\s*\)/);
   assert.match(mount, /if \(typeof scheduleOrbitInertia === "function"\) \{\s*scheduleOrbitInertia\(\);\s*\}/s);
   assert.match(mount, /function cancelOrbitInertia\(\)/);
   assert.match(mount, /function scheduleOrbitInertia\(\)/);
@@ -937,18 +942,18 @@ test("Scene3D orbit controls keep upstream-style release inertia", () => {
   assert.match(mount, /scheduleRender\("controls-inertia"\);/);
   assert.match(mount, /cancelOrbitInertia\(\);\s*sceneOrbitStartDrag/s);
   assert.match(mount, /detachDocumentListeners\(\);\s*cancelOrbitInertia\(\);/s);
-  assert.match(mount, /function applySceneControlsCamera\(controls, camera\) \{[\s\S]*sceneOrbitStopInertia\(controls\);/);
-  assert.match(mount, /function sceneOrbitApplyWheel\(controls, readSourceCamera, scheduleRender, event\) \{[\s\S]*sceneOrbitStopInertia\(controls\);/);
+  assert.match(mount, /function applySceneControlsCamera\(controls\s*, camera\s*\) \{[\s\S]*sceneOrbitStopInertia\(controls\);/);
+  assert.match(mount, /function sceneOrbitApplyWheel\(controls\s*, readSourceCamera\s*, scheduleRender\s*, event\s*\) \{[\s\S]*sceneOrbitStopInertia\(controls\);/);
   assert.match(bootstrapFeatureScene3DSource, /controls-inertia/);
 });
 
 test("Scene3D orbit controls expose focused keyboard exploration and authored reset", () => {
   const mount = readSceneMountSrc();
 
-  assert.match(mount, /function sceneOrbitKeyCode\(event\)/);
+  assert.match(mount, /function sceneOrbitKeyCode\(event\s*\)/);
   assert.match(mount, /case "arrowleft":/);
   assert.match(mount, /case "home":\s+return "reset";/);
-  assert.match(mount, /function sceneOrbitApplyKey\(controls, readSourceCamera, key\)/);
+  assert.match(mount, /function sceneOrbitApplyKey\(controls\s*, readSourceCamera\s*, key\s*\)/);
   assert.match(mount, /applySceneControlsCamera\(controls, sourceCamera\);/);
   assert.match(mount, /canvas\.setAttribute\("tabindex", "0"\);/);
   assert.match(mount, /canvas\.setAttribute\("aria-keyshortcuts", "ArrowLeft ArrowRight ArrowUp ArrowDown Home \+ -"\);/);
@@ -990,8 +995,10 @@ test("Scene3D WebGPU water renders dynamic caustics to a sampled texture", () =>
   assert.match(webgpu, /SCENE_WATER_CAUSTICS_FRAGMENT_SOURCE/);
   assert.match(webgpu, /WATER_CAUSTICS_TEXTURE_FORMAT = "rgba8unorm"/);
   assert.match(webgpu, /WATER_CAUSTICS_TEXTURE_SIZE = 1024/);
-  assert.match(webgpu, /waterCausticsBindGroupLayout = s\.device\.createBindGroupLayout/);
-  assert.match(webgpu, /waterCausticsPipelineLayout = (?:s\.device\.createPipelineLayout|mkPL)/);
+  assert.match(webgpu, /waterState\.waterCausticsBindGroupLayout = wgpuBGL\(device, "gosx-water-caustics", \[\[u\], \[ros\], \[ros\], \[flt\], \[t2\]\]\);/,
+    "caustics bind layout must be created lazily via wgpuBGL in ensureWaterLayouts");
+  assert.match(webgpu, /waterState\.waterCausticsPipelineLayout = pl\(waterState\.waterCausticsBindGroupLayout\);/,
+    "caustics pipeline layout must be composed from the caustics bind layout in ensureWaterLayouts");
   assert.match(webgpu, /waterCausticsPipeline = wgpuCreateValidatedPipeline\(device, "render",/);
   assert.match(webgpu, /label: "gosx-water-caustics-pass"/);
   assert.match(webgpu, /format: WATER_CAUSTICS_TEXTURE_FORMAT/);
@@ -1052,21 +1059,22 @@ test("Scene3D WebGPU water renders dynamic caustics to a sampled texture", () =>
   assert.doesNotMatch(mount, /waterShaderSourcesByID = sceneMountedWaterShaderSources\(\)/);
   assert.match(mount, /reason: "water-simulation"/);
   assert.match(mount, /reason: "water-paused"/);
-  assert.match(mount, /data-gosx-scene3d-water-renderer/);
-  assert.match(mount, /data-gosx-scene3d-water-frame-seq/);
-  assert.match(mount, /data-gosx-scene3d-water-simulation-seq/);
-  assert.match(mount, /data-gosx-scene3d-water-unsupported-reason/);
-  assert.match(mount, /data-gosx-scene3d-water-lifecycle/);
-  assert.match(mount, /data-gosx-scene3d-water-state-pool-width/);
-  assert.match(mount, /data-gosx-scene3d-water-state-pool-height/);
-  assert.match(mount, /data-gosx-scene3d-water-state-pool-length/);
+  assert.match(mount, /sceneWaterSetAttr\(mount, "renderer"/);
+  assert.match(mount, /sceneWaterNextSeq\(mount, "__gosxScene3DWaterFrameSeq", "frame-seq"\)/);
+  assert.match(mount, /sceneWaterNextSeq\(mount, "__gosxScene3DWaterSimulationSeq", "simulation-seq"\)/);
+  assert.match(mount, /sceneWaterSetAttr\(mount, "unsupported-reason", unsupportedReason\)/);
+  assert.match(mount, /sceneWaterSetAttr\(mount, "lifecycle", state\)/);
+  assert.match(mount, /mount\.setAttribute\(SCENE_WATER_ATTR_PREFIX \+ "state-pool-width", String\(poolWidth\)\)/);
+  assert.match(mount, /mount\.setAttribute\(SCENE_WATER_ATTR_PREFIX \+ "state-pool-height", String\(poolHeight\)\)/);
+  assert.match(mount, /mount\.setAttribute\(SCENE_WATER_ATTR_PREFIX \+ "state-pool-length", String\(poolLength\)\)/);
   assert.match(mount, /unsupportedReason: "water-webgl2-unavailable"/);
-  assert.match(mount, /if \(sceneFirstWaterEntry\(props\)\) \{[\s\S]*return \{\s*renderer: null,[\s\S]*unsupportedReason: "water-webgl2-unavailable"/);
+  assert.match(mount, /if \(sceneFirstWaterEntry\(props\)\) \{[\s\S]*return \{\s*renderer: null\s*,[\s\S]*unsupportedReason: "water-webgl2-unavailable"/);
   assert.match(core, /function sceneObjectAnimated\(object\) \{[\s\S]*hasOwnProperty\.call\(object, "visible"\)[\s\S]*!sceneBool\(object\.visible, true\)/);
-  assert.match(mount, /SCENE_MOUNT_WATER_SOURCE_ID_FIELDS = \["computeSource", "materialSource"\]/);
-  assert.match(mount, /SCENE_MOUNT_WATER_SOURCE_FILE_MAP_FIELDS = \["computeSourceFiles", "materialSourceFiles"\]/);
+  assert.match(core, /const SCENE_WATER_SOURCE_ID_FIELDS = \["computeSource", "materialSource"\];/);
+  assert.match(mount, /const SCENE_MOUNT_WATER_FIELDS = \[\s+\["computeSource", 0\], \["materialSource", 0\],\s+\["computeSourceFiles", 1\], \["materialSourceFiles", 1\],/);
   assert.match(mount, /record\[name\] = files/);
-  assert.match(mount, /hydrated\[name\] = files/);
+  assert.match(mount, /const value = isMap \? sceneWaterMountStringMap\(source\[name\]\) :/);
+  assert.match(mount, /hydrated\[name\] = value/);
   assert.match(mount, /function sceneHydrateBundleWaterShaderSources/);
   assert.match(mount, /sceneHydrateBundleWaterShaderSources\(effectiveBundle, effectiveBundle\.waterShaderSourcesByID\)/);
 });
@@ -1096,10 +1104,12 @@ test("Scene3D WebGPU water renders upstream-style object texture targets", () =>
   assert.match(webgpu, /WATER_OBJECT_TEXTURE_FORMAT = "rgba8unorm"/);
   assert.match(webgpu, /WATER_OBJECT_TEXTURE_SIZE = 256/);
   assert.match(webgpu, /WATER_OBJECT_SHADOW_TEXTURE_SIZE = 256/);
-  assert.match(webgpu, /waterObjectTextureBindGroupLayout = s\.device\.createBindGroupLayout/);
-  assert.match(webgpu, /waterObjectMeshShadowBindGroupLayout = s\.device\.createBindGroupLayout/);
-  assert.match(webgpu, /waterObjectTexturePipelineLayout = (?:s\.device\.createPipelineLayout|mkPL)/);
-  assert.match(webgpu, /waterObjectMeshShadowPipelineLayout = (?:s\.device\.createPipelineLayout|mkPL)/);
+  assert.match(webgpu, /waterState\.waterObjectTextureBindGroupLayout = wgpuBGL\(device, "gosx-water-object-textures", \[\[u\], \[ros\]\]\);/,
+    "object texture bind layout must be created lazily via wgpuBGL in ensureWaterLayouts");
+  assert.match(webgpu, /waterState\.waterObjectMeshShadowBindGroupLayout = wgpuBGL\(device, "gosx-water-object-mesh-shadow", \[\[u, 1\]\]\);/,
+    "object mesh shadow bind layout must be created lazily via wgpuBGL in ensureWaterLayouts");
+  assert.match(webgpu, /waterState\.waterObjectTexturePipelineLayout = pl\(waterState\.waterObjectTextureBindGroupLayout\);/);
+  assert.match(webgpu, /waterState\.waterObjectMeshShadowPipelineLayout = pl\(waterState\.waterObjectMeshShadowBindGroupLayout\);/);
   assert.match(webgpu, /waterObjectTexturePipeline = wgpuCreateValidatedPipeline\(device, "render",/);
   assert.match(webgpu, /waterObjectShadowPipeline = wgpuCreateValidatedPipeline\(device, "render",/);
   assert.match(webgpu, /waterObjectMeshShadowPipeline = wgpuCreateValidatedPipeline\(device, "render",/);
@@ -1156,7 +1166,8 @@ test("Scene3D WebGPU water renders upstream-style object texture targets", () =>
   assert.match(webgpu, /refractionTexel = sampleObjectRefraction\(in\.worldPos, refractDir\)/);
   assert.doesNotMatch(webgpu, /let sampleUV = clamp\(in\.uv \+ n\.xz \* 0\.018/);
   assert.match(webgpu, /viewDimension: "cube"/);
-  assert.match(webgpu, /binding: 7, visibility: GPUShaderStage\.FRAGMENT, texture: \{ sampleType: "float", viewDimension: "cube" \}/);
+  assert.match(webgpu, /waterState\.waterRenderBindGroupLayout = wgpuBGL\(device, "gosx-water-render", \[\[u, 3\], \[ros, 3\], \[flt\], \[t2\], \[t2\], \[t2\], \[t2\], \[\{ texture: \{ sampleType: "float", viewDimension: "cube" \} \}\], \[u\], \[t2\], \[ros\]\]\);/,
+    "render bind layout must be created lazily via wgpuBGL with the cube texture at binding 7 in binding order");
   assert.match(webgpu, /cubeRecord = entry\.cubeMap \? wgpuLoadCubeTexture/);
   assert.match(webgpu, /system\.waterSkyCubePending = cubePending/);
   assert.match(webgpu, /system\.waterSkyCubeFailed = cubeFailed/);
@@ -1164,20 +1175,20 @@ test("Scene3D WebGPU water renders upstream-style object texture targets", () =>
   assert.match(webgpu, /waterSkyCubeTextureFailed: 0/);
   assert.match(webgpu, /data-gosx-scene3d-webgpu-water-sky-cube-texture-pending/);
   assert.match(webgpu, /data-gosx-scene3d-webgpu-water-sky-cube-texture-failed/);
-  assert.match(webgpu, /function sceneWaterLightVector\(entry, fallback\)/);
+  assert.match(webgpu, /function sceneWaterLightVector\(entry\s*, fallback\s*\)/);
   assert.match(webgpu, /entry\.lightDirectionX/);
   assert.match(webgpu, /frameStats\.waterLightDirX = waterUpdateStats\.waterLightDirX/);
   assert.match(webgpu, /data-gosx-scene3d-webgpu-water-light-dir-x/);
   assert.match(webgpu, /data-gosx-scene3d-webgpu-water-light-dir-y/);
   assert.match(webgpu, /data-gosx-scene3d-webgpu-water-light-dir-z/);
-  assert.match(webgpu, /function sceneWaterObjectTextureTargetSize\(entry, width, height\)/);
+  assert.match(webgpu, /function sceneWaterObjectTextureTargetSize\(entry\s*, width\s*, height\s*\)/);
   assert.match(webgpu, /WATER_OBJECT_TEXTURE_MAX_SIZE = 2048/);
   assert.match(webgpu, /WATER_OBJECT_TEXTURE_TARGET_COUNT = 3/);
-  assert.match(webgpu, /function waterSystemUsesProjectedObjectTextures\(system\)/);
+  assert.match(webgpu, /function waterSystemUsesProjectedObjectTextures\(system\s*\)/);
   assert.match(webgpu, /return kind === 3;/);
   assert.match(webgpu, /return waterSystemUsesProjectedObjectTextures\(system\);/);
-  assert.match(webgpu, /function sceneWaterObjectTexturePixelBudget\(entry\)/);
-  assert.match(webgpu, /function sceneWaterObjectTextureClampToPixelBudget\(size, pixelBudget\)/);
+  assert.match(webgpu, /function sceneWaterObjectTexturePixelBudget\(entry\s*\)/);
+  assert.match(webgpu, /function sceneWaterObjectTextureClampToPixelBudget\(size\s*, pixelBudget\s*\)/);
   assert.match(webgpu, /Math\.sqrt\(budget \/ totalPixels\)/);
   assert.match(webgpu, /var objectTextureSize = sceneWaterObjectTextureTargetSize\(entry, width, height\)/);
   assert.match(webgpu, /size: \[objectTextureWidth, objectTextureHeight, 1\]/);
@@ -1205,7 +1216,8 @@ test("Scene3D WebGPU water renders upstream-style object texture targets", () =>
   assert.match(core, /material: materialName/);
   assert.match(core, /castShadow: hasCastShadow \? sceneBool\(current\.castShadow, false\) : undefined/);
   assert.match(core, /receiveShadow: hasReceiveShadow \? sceneBool\(current\.receiveShadow, false\) : undefined/);
-  assert.match(mount, /const keys = \["material", "materialKind"[\s\S]*"customVertexWGSL"[\s\S]*"shaderLayout"[\s\S]*"shaderSourceFiles"\]/);
+  assert.match(mount, /const SCENE_MATERIAL_OVERRIDE_SOURCE_KEYS = \["material", "materialKind"[\s\S]*"customVertexWGSL"[\s\S]*"shaderLayout"[\s\S]*"shaderSourceFiles"\]/);
+  assert.match(mount, /const keys = SCENE_MATERIAL_OVERRIDE_SOURCE_KEYS;/);
   assert.match(mount, /function sceneApplyModelMaterialName/);
   assert.match(mount, /function sceneApplyModelRenderFlags/);
   assert.match(mount, /instanced\.castShadow = model\.castShadow/);
@@ -1273,8 +1285,8 @@ test("Scene3D WebGPU water renders upstream-style object texture targets", () =>
   assert.match(webgpu, /f\[33\] = eye\.y/);
   assert.match(webgpu, /f\[34\] = eye\.z/);
   assert.match(webgpu, /function renderWaterObjectSceneTexturePasses/);
-  assert.match(webgpu, /function waterSystemUsesProjectedObjectTextures\(system\)/);
-  assert.match(webgpu, /function waterSystemHasObjectTextureSubject\(system\)/);
+  assert.match(webgpu, /function waterSystemUsesProjectedObjectTextures\(system\s*\)/);
+  assert.match(webgpu, /function waterSystemHasObjectTextureSubject\(system\s*\)/);
   assert.match(webgpu, /return kind === 3;/);
   assert.match(webgpu, /return waterSystemUsesProjectedObjectTextures\(system\);/);
   assert.doesNotMatch(webgpu, /system\.waterObjectActive && \(system\.waterObjectKind \|\| 0\) > 0/);
@@ -1398,10 +1410,10 @@ test("Scene3D planner hashes inline mesh vertex payloads", () => {
 test("Scene3D static GLB models can receive live motion patches", () => {
   const source = readSceneMountSrc();
 
-  assert.match(source, /function sceneRegisterStaticModelLiveRecord\(state, instanceModel, objectIDs\)/);
+  assert.match(source, /function sceneRegisterStaticModelLiveRecord\(state\s*, instanceModel\s*, objectIDs\s*\)/);
   assert.match(source, /staticModel: true/);
   assert.match(source, /_modelLocalVertices/);
-  assert.match(source, /function sceneApplyStaticModelObjectTransform\(state, record\)/);
+  assert.match(source, /function sceneApplyStaticModelObjectTransform\(state\s*, record\s*\)/);
   assert.match(source, /object\.vertices\.positions = sceneModelTransformMeshFloats\(local\.positions/);
   assert.match(
     source,
@@ -1420,7 +1432,7 @@ test("Scene3D static GLB models can receive live motion patches", () => {
 test("Scene3D publishes smoothed camera proximity on both render paths", () => {
   const source = readSceneMountSrc();
 
-  assert.match(source, /function sceneCameraProximityValue\(scrollCamera\)/);
+  assert.match(source, /function sceneCameraProximityValue\(scrollCamera\s*\)/);
   assert.match(source, /sceneNumber\(scrollCamera\._smoothProgress,\s*sceneNumber\(scrollCamera\._progress, 0\)\)/);
   assert.match(source, /effectiveBundle\.cameraProximity = sceneCameraProximityValue\(sceneState\._scrollCamera\);/);
   assert.match(source, /latestBundle\.cameraProximity = sceneCameraProximityValue\(sceneState\._scrollCamera\);/);
@@ -1509,7 +1521,7 @@ test("Scene3D gt tone mapping runs Uchimura's curve with its contrast, the exact
   assert.match(webgpu, /sceneWebGPUToneMapMode\(effect\.mode\), sceneNumber\(effect\.exposure, 1\.0\), sceneNumber\(effect\.contrast, 1\.0\), 0/);
   // Uchimura's curve (P 1, m .22, l .4, c 1.33, b 0) at contrast 1.1, the
   // values the shaders compute: continuous at both joins and below white.
-  const gt = (x, a) => {
+  const gt = (x: any, a: any) => {
     const l0 = 0.78 * 0.4 / a, s0 = 0.22 + l0, s1 = 0.22 + a * l0;
     const t = Math.min(Math.max(x / 0.22, 0), 1), w0 = 1 - t * t * (3 - 2 * t), w2 = x >= s0 ? 1 : 0;
     return Math.min(Math.max(0.22 * Math.pow(Math.max(x, 0) / 0.22, 1.33) * w0 + (0.22 + a * (x - 0.22)) * (1 - w0 - w2) + (1 - (1 - s1) * Math.exp(-a / (1 - s1) * (x - s0))) * w2, 0), 1);
@@ -1557,7 +1569,7 @@ test("Scene3D FXAA is wired as the chain-end postfx pass in WebGL and WebGPU", (
   assert.match(shared, /var SCENE_POST_FXAA = "fxaa";/);
   assert.match(webgl, /const SCENE_POST_FXAA_SOURCE = \[/);
   assert.match(webgl, /float greenLuma\(vec3 c\) \{ return c\.g; \}/);
-  assert.match(webgl, /function applyFXAA\(inputTex, effect, targetFBO, w, h\)/);
+  assert.match(webgl, /function applyFXAA\(inputTex\s*,\s*effect\s*,\s*targetFBO\s*,\s*w\s*,\s*h\s*\)/);
   assert.match(webgl, /getProgram\("fxaa", SCENE_POST_FXAA_SOURCE\)/);
   assert.match(webgl, /case SCENE_POST_FXAA:/);
   assert.match(webgl, /currentTexture = applyFXAA\(currentTexture, effect, targetFBO, passW, passH\);/);
@@ -1618,7 +1630,7 @@ test("Scene3D executes Selena custom shader materials in WebGL and WebGPU", () =
   const webgl = readSceneRendererBackendSrc("webgl");
   const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
-  assert.match(webgl, /function createSceneSelenaProgram\(gl, material, skinned, selective = false\)/);
+  assert.match(webgl, /function createSceneSelenaProgram\(gl\s*,\s*material\s*,\s*skinned\s*,\s*selective\s*=\s*false\s*\)/);
   assert.match(webgl, /ensureSelenaProgram\(mat, isSkinned\)/);
   assert.match(webgl, /selective \? material\.specularFragmentGLSL : material\.customFragment/);
   assert.match(webgpu, /selective \? material\.specularFragmentWGSL : sceneSelenaWGSLSource\(material\)/);
@@ -1626,19 +1638,19 @@ test("Scene3D executes Selena custom shader materials in WebGL and WebGPU", () =
   assert.match(webgl, /uploadSelenaUniforms\(gl, selenaProgram, mat, obj\)/);
   assert.match(webgl, /sceneWebGLBindSelenaTextures\(gl, selenaProgram, mat, textureCache, selenaPlaceholderTexture\)/);
   assert.match(webgl, /bindSelenaMeshAttribute\(gl, selenaProgram, "position"/);
-  assert.match(webgl, /function webGLSelenaObjectModelMatrix\(obj\)/);
+  assert.match(webgl, /function webGLSelenaObjectModelMatrix\(obj\s*\)/);
   assert.match(webgl, /obj && obj\.directVertices === true[\s\S]{0,120}return obj\.modelMatrix \|\| identityModelMatrix/);
   assert.match(webgl, /if \(name === "modelMatrix"\) return webGLSelenaObjectModelMatrix\(owner\);/);
 
-  assert.match(webgpu, /function getSelenaPipeline\(pipeState\s*, selenaState\s*, device\s*, material, blendMode, depthWrite, options\)/);
+  assert.match(webgpu, /function getSelenaPipeline\(pipeState\s*, selenaState\s*, device\s*, material\s*, blendMode\s*, depthWrite\s*, options\s*\)/);
   assert.match(webgpu, /entryPoint: "vertexMain"/);
   assert.match(webgpu, /entryPoint: "fragmentMain"/);
-  assert.match(webgpu, /function createSelenaBindGroup\(meshState\s*, selenaState\s*, device\s*, material, resource, cacheOwner, renderContext = sceneWaterMainSelenaContext\(selenaState, material\)\)/);
+  assert.match(webgpu, /function createSelenaBindGroup\(meshState\s*, selenaState\s*, device\s*, material\s*, resource\s*, cacheOwner\s*, renderContext\s*=\s*sceneWaterMainSelenaContext\(selenaState, material\)\)/);
   assert.match(webgpu, /selenaObj = defRec\?\.owner \|\| obj;/);
   assert.match(webgpu, /createSelenaBindGroup\(drawState\.meshState, drawState\.selenaState, device, mat, selenaResource, selenaObj\)/);
   assert.match(webgpu, /function sceneSelenaRenderContextUniformValue/);
   assert.match(webgpu, /function sceneSelenaUniformBufferSlot/);
-  assert.match(webgpu, /var vectorValue = Array\.isArray\(value\) \|\| \(value && typeof value\.length === "number"\)/);
+  assert.match(webgpu, /var vectorValue = Array\.isArray\(value\) \|\| \(value && (?:typeof value !== "string" && )?typeof value\.length === "number"\)/);
   assert.match(webgpu, /if \(!vectorValue\) \{[\s\S]{0,180}f32\[base\] = sceneSelenaScalar\(value\)/);
   assert.match(webgpu, /if \(sceneWebGPUIsSelenaMaterial\(material\) \|\| sceneWebGPUSelenaSurfaceHook\(material\)\) continue;/);
 });
@@ -1655,7 +1667,7 @@ test("Scene3D selena time auto-uniform: both backends declare the clock var and 
 
   // time is a forced reserved auto-uniform: both resolvers return the clock for
   // name === "time" before user values can shadow it.
-  assert.match(webgl, /function sceneSelenaAutoUniformValue\(name, time, proximity\)/);
+  assert.match(webgl, /function sceneSelenaAutoUniformValue\(name\s*,\s*time\s*,\s*proximity\s*\)/);
   assert.match(webgl, /var autoUniform = sceneSelenaAutoUniformValue\(name, sceneSelenaFrameTime, sceneSelenaFrameProximity\);[\s\S]*?hasOwnProperty\.call\(values, name\)/);
   assert.match(webgpu, /if \(name === "time"\) return sceneNumber\(frame && frame\.time, 0\);[\s\S]{0,800}sceneSelenaMaterialValue\(material, name\)/);
 
@@ -1682,7 +1694,7 @@ test("Scene3D selena camera proximity auto-uniform is renderer-owned on both bac
   const webglAutoIdx = webglResolver.indexOf('var autoUniform = sceneSelenaAutoUniformValue');
   assert.ok(webglAutoIdx >= 0 && webglAutoIdx < webglCustomIdx,
     "WebGL camera proximity must be resolved before customUniforms");
-  assert.match(webgl, /function sceneSelenaAutoUniformValue\(name, time, proximity\)\s*\{[\s\S]{0,180}if \(name === "time"\) return time;[\s\S]{0,120}if \(name === "cameraProximity"\) return proximity;/);
+  assert.match(webgl, /function sceneSelenaAutoUniformValue\(name\s*,\s*time\s*,\s*proximity\s*\)\s*\{[\s\S]{0,180}if \(name === "time"\) return time;[\s\S]{0,120}if \(name === "cameraProximity"\) return proximity;/);
   assert.ok(webgpuProximityIdx >= 0 && webgpuProximityIdx < webgpuCustomIdx,
     "WebGPU camera proximity must be forced before material values");
 });
@@ -1718,16 +1730,26 @@ test("Scene3D WebGL2 water renderer wires the compound-object shadow pass", () =
   // teardown.
   assert.match(webgl, /var compoundShadowProgram = compile\(entry\.compoundShadowVertexGLES, entry\.compoundShadowFragmentGLES, "Water compound shadow"\)/);
   assert.match(webgl, /if \(compoundShadowProgram\) gl\.deleteProgram\(compoundShadowProgram\)/);
-  assert.match(webgl, /var compoundShadowDesc = sceneWaterParseDescriptor\(descriptors\.compoundShadow\)/);
+  assert.match(webgl, /const \[poolDesc, surfaceDesc, objectDesc, duckDesc, causticsDesc, shadowDesc, compoundShadowDesc\] =\s*\n\s*\["pool", "surface", "objectMaterial", "duckMaterial", "caustics", "objectShadow", "compoundShadow"\]\.map\(function\(k\) \{ return sceneWaterParseDescriptor\(descriptors\[k\]\); \}\);/);
+  assert.match(webgl, /compoundShadowDesc,/);
+  assert.match(webgl, /"compoundShadow"/);
 
   // The shared shadow RTT is sized/allocated whenever either shadow program is
   // available, since pool only ever samples the one "shadowTexture" result.
-  assert.match(webgl, /var shadowTarget = null/);
-  assert.match(webgl, /var nextShadowTarget = sceneWaterRenderCreateColorTarget\(gl, nextShadowSize\)/);
+  assert.match(webgl, /var shadowTarget\s*=\s*null/);
+  // Shadow sizing now goes through the generic quality-retry helper: creation
+  // is gated by the retry wait, swap/finish run only on a non-null target,
+  // and failure only schedules backoff. The shadow callback publishes the new
+  // target/texture/size before disposing the previous target and clearing the
+  // retained signature so the refreshed RTT is redrawn.
+  assert.doesNotMatch(webgl, /nextShadowTarget/);
+  assert.match(webgl, /function resizeQualityColorTarget\(state\s*,\s*size\s*,\s*active\s*,\s*current\s*,\s*swap\s*\) \{/);
+  assert.match(webgl, /if \(waitForQualityRetry\(state\)\) return;\s*var next = sceneWaterRenderCreateColorTarget\(gl, size\);\s*if \(next\) \{ swap\(next, current\); finishQualityAllocation\(state\); \}\s*else failQualityAllocation\(state\);/);
+  assert.match(webgl, /resizeQualityColorTarget\(qualityRetryState\.shadow, nextShadowSize, Boolean\(shadowProgram \|\| compoundShadowProgram\), shadowTarget, function\(next, previous\) \{\s*shadowTarget = next; shadowTex = next\.tex; shadowSize = nextShadowSize;\s*disposeWaterColorTarget\(previous\); lastShadowSignature = null;\s*\}\);/);
 
   // Proxy-sphere uniform scratch capped to compound-shadow.sel's array<vec4,32>.
   assert.match(webgl, /var COMPOUND_SHADOW_MAX_SPHERES = 32/);
-  assert.match(webgl, /function fillCompoundShadowSpheres\(list\)/);
+  assert.match(webgl, /function fillCompoundShadowSpheres\(list\s*\)/);
 
   // Pre-pass B picks compoundShadowProgram over the analytic shadowProgram
   // when the active object is compound (isMeshObject) and it has live proxy
@@ -1746,7 +1768,7 @@ test("Scene3D water renderers use one scheduler and bounded balanced-quality wor
   const forcedWater = webgl.match(/function createSceneWaterRendererWebGL[\s\S]*?return \{\s*\n\s*kind: "webgl"/);
   assert.ok(forcedWater, "forced WebGL water renderer should exist");
   assert.doesNotMatch(forcedWater[0], /requestAnimationFrame|cancelAnimationFrame/);
-  assert.match(forcedWater[0], /function render\(bundle, viewport, frameMeta\)[\s\S]*drawFrame\(frameMeta\)/);
+  assert.match(forcedWater[0], /function render\(bundle\s*,\s*viewport\s*,\s*frameMeta\s*\)[\s\S]*drawFrame\(frameMeta\)/);
   assert.match(forcedWater[0], /maxCatchUpTicks: 1/);
   assert.doesNotMatch(forcedWater[0], /waterClockOptions\.maxCatchUpTicks\s*=/);
   assert.match(webgpu, /sceneWaterAdvanceClock\(system\.waterClock[\s\S]*?maxCatchUpTicks: 1,[\s\S]*?solverSubsteps: 2/);
@@ -1770,8 +1792,8 @@ test("Scene3D shared water clock is fixed-rate across display cadence and lifecy
   const api = loadSceneWaterClockAPI();
   const options = { simulationHz: 60, maxCatchUpTicks: 2, solverSubsteps: 2 };
 
-  function runCadence(displayHz, seconds) {
-    const clock = {};
+  function runCadence(displayHz: any, seconds: any) {
+    const clock: Record<string, any> = {};
     api.sceneWaterAdvanceClock(clock, 0, true, false, options);
     const frames = displayHz * seconds;
     for (let frame = 1; frame <= frames; frame += 1) {
@@ -1787,13 +1809,13 @@ test("Scene3D shared water clock is fixed-rate across display cadence and lifecy
     assert.equal(clock.droppedTicks, 0, displayHz + " Hz display must not drop healthy cadence");
   }
 
-  const jitter = {};
+  const jitter: Record<string, any> = {};
   const jitterTimes = [0, 4, 11, 19, 28, 35, 51, 67, 83, 100];
   for (const now of jitterTimes) api.sceneWaterAdvanceClock(jitter, now, true, false, options);
   assert.equal(jitter.tickSeq, 6, "jitter must accumulate elapsed time instead of tying ticks to display count");
   assert.equal(jitter.solverSubstepSeq, 12);
 
-  const stalled = {};
+  const stalled: Record<string, any> = {};
   api.sceneWaterAdvanceClock(stalled, 0, true, false, options);
   api.sceneWaterAdvanceClock(stalled, 100, true, false, options);
   assert.equal(stalled.ticks, 2, "catch-up must be capped");
@@ -1820,6 +1842,61 @@ test("Scene3D shared water clock is fixed-rate across display cadence and lifecy
   api.sceneWaterAdvanceClock(stalled, 12000, true, false, options);
   assert.equal(stalled.ticks, 0, "first frame after offscreen resume must never catch up");
 });
+// Behavioral drain harness: readSceneRendererBackendSrc erases TS types,
+// generics (<T>) and non-null assertions (!) to spaces, so source regexes on
+// drainPendingEvents/drainWaterEvents are fragile even when they pass. Extract
+// the type-erased functions through `var disposed = false` and run them for
+// real with supplied pending maps / sim / counters.
+function exerciseWebGLWaterEventDrain(webgl: any) {
+  const vm = require("node:vm");
+  const start = webgl.indexOf("function drainPendingEvents");
+  const end = webgl.indexOf("var disposed = false", start);
+  assert.ok(start >= 0 && end > start, "drainPendingEvents..drainWaterEvents section must exist");
+  const src = webgl.slice(start, end);
+  assert.match(src, /if \(pendingDropEvents\.size\) drainPendingEvents\(pendingDropEvents/);
+  assert.match(src, /if \(pendingObjectDisplacementEvents\.size\) drainPendingEvents\(pendingObjectDisplacementEvents/);
+  const applied: any[] = [];
+  const failedDrops = new Set([20]);
+  const failedDisplacements = new Set([7]);
+  const sandbox: Record<string, any> = {
+    pendingDropEvents: new Map([[30, { id: 30 }], [10, { id: 10 }], [20, { id: 20 }]]),
+    pendingObjectDisplacementEvents: new Map([[9, { id: 9 }], [5, { id: 5 }], [7, { id: 7 }]]),
+    sim: {
+      drop(v: any) { applied.push(`drop:${v.id}`); return !failedDrops.has(v.id); },
+      displace(v: any) { applied.push(`displace:${v.id}`); return !failedDisplacements.has(v.id); },
+    },
+    primeCount: 0,
+    primeRipples() { sandbox.primeCount++; },
+    lastDropEventID: 0,
+    lastObjectDisplacementEventID: 0,
+    drainedWaterEventCount: 0,
+  };
+  vm.runInNewContext(src, sandbox);
+  assert.equal(typeof sandbox.drainWaterEvents, "function", "extracted drainWaterEvents must be callable");
+  sandbox.drainWaterEvents();
+  // Unordered ids are sorted; a failed apply breaks that drain (later ids not
+  // attempted, failed + later ids retained, last-id/counter not advanced for
+  // them) but the other drain still runs.
+  assert.deepEqual(applied, ["drop:10", "drop:20", "displace:5", "displace:7"]);
+  assert.deepEqual([...sandbox.pendingDropEvents.keys()].sort((a, b) => a - b), [20, 30]);
+  assert.deepEqual([...sandbox.pendingObjectDisplacementEvents.keys()].sort((a, b) => a - b), [7, 9]);
+  assert.equal(sandbox.lastDropEventID, 10);
+  assert.equal(sandbox.lastObjectDisplacementEventID, 5);
+  assert.equal(sandbox.drainedWaterEventCount, 2);
+  assert.equal(sandbox.primeCount, 1);
+  failedDrops.clear();
+  failedDisplacements.clear();
+  sandbox.drainWaterEvents();
+  assert.deepEqual(applied.slice(4), ["drop:20", "drop:30", "displace:7", "displace:9"], "retained failures retry in sorted order");
+  assert.equal(sandbox.pendingDropEvents.size, 0);
+  assert.equal(sandbox.pendingObjectDisplacementEvents.size, 0);
+  assert.equal(sandbox.lastDropEventID, 30);
+  assert.equal(sandbox.lastObjectDisplacementEventID, 9);
+  assert.equal(sandbox.drainedWaterEventCount, 6);
+  assert.equal(sandbox.primeCount, 2);
+  sandbox.drainWaterEvents();
+  assert.equal(sandbox.drainedWaterEventCount, 6, "empty pending maps drain nothing (size guards)");
+}
 
 test("Scene3D fixed-clock backend contracts skip zero-tick work and retain event IDs while paused", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
@@ -1831,6 +1908,7 @@ test("Scene3D fixed-clock backend contracts skip zero-tick work and retain event
   assert.match(webgl, /queueWaterEvents\(liveEntry\);\s*if \(clockFrame\.ticks > 0\) \{\s*drainWaterEvents\(\);/);
   assert.match(webgl, /pendingDropEvents\.set\(dropEventID,[\s\S]*pendingObjectDisplacementEvents\.set\(displacementEventID, queuedEvent\)/);
   assert.match(webgl, /waterSeedEventPending: !seeded,[\s\S]*waterDropEventsPending: pendingDropEvents\.size,[\s\S]*waterObjectDisplacementEventsPending: pendingObjectDisplacementEvents\.size/);
+  exerciseWebGLWaterEventDrain(webgl);
   assert.match(webgl, /if \(clockFrame\.ticks > 0\) \{\s*drainWaterEvents\(\);\s*sim\.simulate\(clockFrame\.substeps\);\s*sim\.recomputeNormal\(\);\s*\}/);
   assert.match(webgl, /var causticsCadenceDue = clockFrame\.ticks > 0 &&[\s\S]*Math\.floor\(logicalCausticsTickSeq \/ expensivePassCadence\)/);
   assert.doesNotMatch(webgl.match(/function createSceneWaterRendererWebGL[\s\S]*?return \{\s*\n\s*kind: "webgl"/)[0], /requestAnimationFrame|cancelAnimationFrame/);
@@ -1854,7 +1932,7 @@ test("Scene3D fixed-clock backend contracts skip zero-tick work and retain event
   assert.doesNotMatch(webgpu, /if \(hasSimulationTick && runWaterSim\) \{\s*var normalResult/);
   assert.match(webgpu, /Math\.floor\(Math\.max\(0, waterClock\.tickSeq \|\| 0\) \/ expensivePassCadence\)/);
 
-  function frameSeam(name, next) {
+  function frameSeam(name: any, next: any) {
     const start = mount.indexOf(`function ${name}(`);
     const end = mount.indexOf(`function ${next}(`, start);
     assert.ok(start >= 0 && end > start, `${name} must have an inspectable render seam`);
@@ -1917,12 +1995,21 @@ test("Scene3D WebGL2 water caches uniform locations and bounds retained-pass wor
   assert.match(webgl, /var sceneWaterUniformLocations = new WeakMap\(\)/);
   assert.match(webgl, /if \(locations\.has\(name\)\) return locations\.get\(name\)/);
   assert.match(webgl, /sceneWaterUniformLocations\.delete\(program\)/);
-  const applyUniforms = webgl.match(/function sceneWaterApplyPassUniforms[\s\S]*?\n  \}/)[0];
-  const renderUniforms = webgl.match(/function sceneWaterRenderSetUniforms[\s\S]*?\n  \}/)[0];
+  const setBlockFields = webgl.slice(webgl.indexOf("function sceneWaterSetBlockFields"), webgl.indexOf("function sceneWaterApplyPassUniforms"));
+  const applyUniforms = webgl.slice(webgl.indexOf("function sceneWaterApplyPassUniforms"), webgl.indexOf("function sceneWaterHash01"));
+  const renderUniforms = webgl.slice(webgl.indexOf("function sceneWaterRenderSetUniforms"), webgl.indexOf("// The 65-point trefoil"));
+  assert.ok(setBlockFields.includes("function sceneWaterSetBlockFields"), "shared sceneWaterSetBlockFields helper should exist");
+  assert.doesNotMatch(setBlockFields, /gl\.getUniformLocation/);
   assert.doesNotMatch(applyUniforms, /gl\.getUniformLocation/);
   assert.doesNotMatch(renderUniforms, /gl\.getUniformLocation/);
-  assert.match(applyUniforms, /sceneWaterUniformLocation\(gl, program,/);
-  assert.match(renderUniforms, /sceneWaterUniformLocation\(gl, program,/);
+  assert.match(setBlockFields, /sceneWaterUniformLocation\(gl, program, field\.name\)/);
+  assert.match(setBlockFields, /sceneWaterSetArrayUniform\(gl, program, field, v, count\)/);
+  assert.match(applyUniforms, /sceneWaterSetBlockFields\(gl, program, descriptor, values, true\)/);
+  assert.match(renderUniforms, /sceneWaterSetBlockFields\(gl, program, descriptor, values, false\)/);
+  // State sampler unit and texelSize remain in the pass path, via cached locations.
+  assert.match(applyUniforms, /sceneWaterUniformLocation\(gl, program, glState\.uniform\)/);
+  assert.match(applyUniforms, /sceneWaterUniformLocation\(gl, program, texelName\)/);
+  assert.match(applyUniforms, /gl\.uniform2f\(texLoc, 1 \/ resolution, 1 \/ resolution\)/);
 
   // Caustics retain their quality cadence, while the object-shadow RTT is
   // refreshed only when its exact object/light/pool footprint changes.
@@ -1965,7 +2052,11 @@ test("Scene3D WebGL2 water consumes live events and renderer inputs", () => {
   assert.match(forcedWater[0], /dropEventID > lastDropEventID/);
   assert.match(forcedWater[0], /pendingDropEvents\.set\(dropEventID, \{[\s\S]{0,500}dropEventStrength/);
   assert.match(forcedWater[0], /pendingObjectDisplacementEvents\.set\(displacementEventID, queuedEvent\)/);
-  assert.match(forcedWater[0], /sim\.displace\(pendingObjectDisplacementEvents\.get\(displacementID\)\)/);
+  // drainPendingEvents/drainWaterEvents behavior (sorted order, partial-
+  // failure retention, counters, size guards) is exercised for real by the
+  // shared exerciseWebGLWaterEventDrain harness above; the type-erased
+  // source makes exact-shape regexes on the generic signature fragile.
+  exerciseWebGLWaterEventDrain(webgl);
   assert.match(forcedWater[0], /var livePoolWidth = sceneWaterNum\(liveEntry\.poolWidth/);
   assert.match(forcedWater[0], /var liveLightDir = \[[\s\S]{0,240}liveEntry\.lightDirectionZ/);
   assert.match(forcedWater[0], /var liveOpticsEnable = \(liveEntry\.reflection \|\| liveEntry\.refraction\) \? 1 : 0/);
@@ -1975,7 +2066,7 @@ test("Scene3D WebGL2 water consumes live events and renderer inputs", () => {
 
 test("Scene3D WebGL2 water refreshes analytic meshes by live transform signature", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
-  assert.match(webgl, /function refreshAnalyticMesh\(kind, center, radius, half, livePoolWidth, livePoolLength\)/);
+  assert.match(webgl, /function refreshAnalyticMesh\(kind\s*,\s*center\s*,\s*radius\s*,\s*half\s*,\s*livePoolWidth\s*,\s*livePoolLength\s*\)/);
   assert.match(webgl, /signature !== analyticMeshSignature[\s\S]{0,220}deleteAnalyticMesh\(sphereMesh\);[\s\S]{0,120}deleteAnalyticMesh\(boxMesh\);/);
   assert.match(webgl, /objectMesh = refreshAnalyticMesh\(liveKindNum, liveCenter, liveRadius, liveHalf, livePoolWidth, livePoolLength\)/);
 });
@@ -1985,7 +2076,7 @@ test("Scene3D WebGL2 water pool pass wires the rounded-corner pool geometry (mir
 
   // Mirrors 16a-scene-webgpu.js's sceneWaterPoolShapeRounded verbatim, keyed
   // off entry.poolShape ("Rounded Box" / "rounded" / "roundbox").
-  assert.match(webgl, /function sceneWaterPoolShapeRounded\(entry\) \{[\s\S]{0,200}rounded box.*roundbox/);
+  assert.match(webgl, /function sceneWaterPoolShapeRounded\(entry\s*\) \{[\s\S]{0,200}rounded box.*roundbox/);
 
   // The clamp bound follows live dimensions instead of the construction entry.
   assert.match(webgl, /var livePoolMaxCornerRadius = Math\.max\(0, Math\.min\(livePoolWidth, livePoolLength\) - 0\.001\);/);
@@ -2011,7 +2102,7 @@ test("Scene3D WebGL2 water pool pass wires the rounded-corner pool geometry (mir
   // Both live locals are derived inside drawFrame() from liveEntry (declared
   // right before them), NOT from the construction-time `entry` -- guards
   // against regressing back to a renderer-creation-time snapshot.
-  assert.match(webgl, /var liveEntry = \(lastBundle && Array\.isArray\(lastBundle\.waterSystems\) && lastBundle\.waterSystems\[0\]\) \|\| entry;/);
+  assert.match(webgl, /var liveEntry\s*=\s*\(lastBundle && Array\.isArray\(lastBundle\.waterSystems\) && lastBundle\.waterSystems\[0\]\) \|\| entry;/);
   assert.match(webgl, /var livePoolShapeRounded = sceneWaterPoolShapeRounded\(liveEntry\);/);
   assert.doesNotMatch(webgl, /var (poolShapeRounded|poolCornerRadius|poolRounded|poolVertexCount) = /);
 
@@ -2029,16 +2120,16 @@ test("Scene3D WebGL2 water pool pass wires the rounded-corner pool geometry (mir
 test("Scene3D WebGPU Selena materials can bind live water resources", () => {
   const webgpu = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
 
-  assert.match(webgpu, /function sceneSelenaResourceRef\(material, descriptor\)/);
+  assert.match(webgpu, /function sceneSelenaResourceRef\(material\s*, descriptor\s*\)/);
   assert.match(webgpu, /trimmed\.indexOf\("gosx:"\) === 0/);
-  assert.match(webgpu, /function sceneSelenaParseResourceRef\(ref\)/);
+  assert.match(webgpu, /function sceneSelenaParseResourceRef\(ref\s*\)/);
   assert.match(webgpu, /parts\[0\] !== "water"/);
-  assert.match(webgpu, /function sceneSelenaLiveTextureView\(selenaState\s*, material, texture\)/);
+  assert.match(webgpu, /function sceneSelenaLiveTextureView\(selenaState\s*, material\s*, texture\s*\)/);
   assert.match(webgpu, /case "caustics":[\s\S]{0,120}return resolved\.system\.causticsView/);
   assert.match(webgpu, /case "refraction":[\s\S]{0,160}return resolved\.system\.objectRefractionView/);
-  assert.match(webgpu, /function sceneSelenaLiveBuffer\(selenaState\s*, material, bufferDescriptor\)/);
+  assert.match(webgpu, /function sceneSelenaLiveBuffer\(selenaState\s*, material\s*, bufferDescriptor\s*\)/);
   assert.match(webgpu, /case "heightfield":[\s\S]{0,180}resolved\.system\.activeIndex === 0 \? resolved\.system\.bufferA : resolved\.system\.bufferB/);
-  assert.match(webgpu, /function sceneSelenaStorageBufferDescriptors\(layout\)/);
+  assert.match(webgpu, /function sceneSelenaStorageBufferDescriptors\(layout\s*\)/);
   assert.match(webgpu, /buffer: \{ type: "read-only-storage" \}/);
   assert.match(webgpu, /liveView: function\(m\s*, t\s*\) \{ return sceneSelenaLiveTextureView\(selenaState, m, t\); \}, url: wgpuSceneSelenaTextureURL/);
   assert.match(webgpu, /var liveView = environmentSlot \? \(environmentRecord && environmentRecord\.view\) : \(sceneSelenaShadowMapView\(context, tex\) \|\| engineView \|\| sceneDataTextureView\(context, material, tex\) \|\| context\.liveView\(material, tex\)\)/);

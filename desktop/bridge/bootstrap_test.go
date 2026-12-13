@@ -1,6 +1,8 @@
 package bridge
 
 import (
+	"encoding/json"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -143,10 +145,34 @@ func TestBootstrapScriptExposesMethodRefresh(t *testing.T) {
 		"refreshMethods: refreshMethods", `op: "list_methods"`,
 		"methodQueryGeneration", "queryGeneration === methodQueryGeneration",
 		"methodRevision === capturedRevision",
-		"setMethodCapabilities({ methods: payload.methods, revision: methodRevision + 1 })",
+		"registeredMethods = new Set(payload.methods)",
 	} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("BootstrapScript missing method refresh contract %q", want)
 		}
+	}
+}
+
+func TestBootstrapScriptRefreshAndLimitFaults(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node unavailable")
+	}
+	script := BootstrapScriptWithMethods([]string{"a"}, 1)
+	data, err := json.Marshal(map[string]string{"script": script})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(node, "testdata/bootstrap.cts")
+	cmd.Stdin = strings.NewReader(string(data))
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("bootstrap behavior: %v\n%s", err, output)
+	}
+}
+
+func TestBootstrapRefreshDoesNotAdvanceHostRevision(t *testing.T) {
+	script := BootstrapScript()
+	if strings.Contains(script, "revision: methodRevision + 1") {
+		t.Fatal("refreshMethods must not increment the host revision")
 	}
 }

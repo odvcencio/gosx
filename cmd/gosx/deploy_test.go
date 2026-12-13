@@ -380,3 +380,19 @@ func TestDeploymentCheckGoWASMAssets(t *testing.T) {
 		})
 	}
 }
+
+func TestDeploymentCheckAcceptsNestedPublicStylesheet(t *testing.T) {
+	dir, manifest := deploymentFixture(t)
+	data := []byte("body { color: red; }\n")
+	asset := buildmanifest.HashedAsset{File: "css/site.abc123.css", Size: int64(len(data)), Hash: buildmanifest.ContentHash(data)}
+	manifest.PublicAssets = map[string]buildmanifest.HashedAsset{"/css/site.css": asset}
+	writeDeploymentFixtureManifest(t, dir, manifest)
+	mustWriteFile(t, filepath.Join(dir, "public", "css", "site.abc123.css"), string(data))
+	if report, err := checkDeploymentBundle(dir); err != nil || !report.OK {
+		t.Fatalf("nested public stylesheet rejected: %+v %v", report, err)
+	}
+	mustWriteFile(t, filepath.Join(dir, "public", "css", "site.abc123.css"), "body { color: blue; }\n")
+	if _, err := checkDeploymentBundle(dir); err == nil {
+		t.Fatal("modified nested public stylesheet accepted")
+	}
+}

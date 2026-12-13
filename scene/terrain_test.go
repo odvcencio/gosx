@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -338,5 +339,36 @@ func TestTerrainBrowserFixture(t *testing.T) {
 	}
 	if !bytes.Equal(got, want) {
 		t.Fatal("browser terrain fixture is stale; rerun with GOSX_UPDATE_TERRAIN_FIXTURE=1")
+	}
+}
+
+func TestHeightmapDimensionsOverflowRejected(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("dimension overflow trigger needs a 64-bit int")
+	}
+	columns, rows := 1<<32, 1<<32 // Product wraps to zero on 64-bit int.
+	if _, err := HeightmapFromRaw(nil, columns, rows, nil); err == nil {
+		t.Fatal("HeightmapFromRaw accepted wrapping dimensions")
+	}
+	called := false
+	if _, err := HeightmapFromFunc(columns, rows, func(u, v float64) float64 {
+		called = true
+		return 0
+	}); err == nil {
+		t.Fatal("HeightmapFromFunc accepted wrapping dimensions")
+	}
+	if called {
+		t.Fatal("HeightmapFromFunc invoked callback for rejected dimensions")
+	}
+	if err := (&Heightmap{Columns: columns, Rows: rows}).Validate(); err == nil {
+		t.Fatal("Validate accepted wrapping dimensions")
+	}
+	// The generator halves oversized grids into range.
+	generated := GenerateHeightmap(TerrainNoise{Columns: 20000, Rows: 20000, Octaves: 1})
+	if err := generated.Validate(); err != nil {
+		t.Fatalf("generated heightmap invalid: %v", err)
+	}
+	if generated.Columns != 2500 || generated.Rows != 2500 {
+		t.Fatalf("generator reduced to %dx%d, want 2500x2500", generated.Columns, generated.Rows)
 	}
 }

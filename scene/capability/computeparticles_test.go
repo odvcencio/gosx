@@ -26,9 +26,9 @@ func TestComputeParticlesRendererEvidence(t *testing.T) {
 	}
 	compute := readRenderer(t, webgpuComputePath)
 	for _, symbol := range []string{
-		"function createSceneComputeParticleSystem(device, entry) {",
+		"function createSceneComputeParticleSystem(device: any, entry: any) {",
 		`buildPipelineFromSource(SCENE_COMPUTE_PARTICLE_SOURCE, "simulate", "compute-particle-builtin")`,
-		"device.createComputePipelineAsync(built.descriptor).then(function(pipeline) {",
+		"device.createComputePipelineAsync(built.descriptor).then(function(pipeline: any) {",
 		"GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX",
 		"dispatchWorkgroups",
 	} {
@@ -102,9 +102,9 @@ func TestComputeParticlesAbsentOnWebGL(t *testing.T) {
 func TestComputeParticlesWebGLSubstitutesACPUMirror(t *testing.T) {
 	compute := readRenderer(t, webgpuComputePath)
 	for _, symbol := range []string{
-		"function createSceneParticleSystem(device, entry) {",
+		"function createSceneParticleSystem(device: any, entry: any) {",
 		"return createSceneCPUParticleSystem(entry);",
-		"function createSceneCPUParticleSystem(entry) {",
+		"function createSceneCPUParticleSystem(entry: any) {",
 		"var count = Math.min(entry.count || 0, 10000);",
 		"// Particle state: same 8-float layout as GPU (posXYZ, velXYZ, age, lifetime).",
 	} {
@@ -117,7 +117,7 @@ func TestComputeParticlesWebGLSubstitutesACPUMirror(t *testing.T) {
 	// empty and the cell would have to exclude.
 	webgl := readRenderer(t, webglRendererPath)
 	for _, symbol := range []string{
-		"function syncComputeParticleSystems(entries) {",
+		"function syncComputeParticleSystems(entries: any) {",
 		"system: createSceneParticleSystem(null, entry),",
 		"buildComputePointsEntries(bundle.computeParticles, frameTimeSeconds)",
 	} {

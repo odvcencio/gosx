@@ -343,6 +343,93 @@ func registryString(hive uintptr, path, name string) string {
 	return syscall.UTF16ToString(buffer)
 }
 
+var uninstallEntryStringNames = []string{
+	"DisplayName", "DisplayVersion", "Publisher", "InstallLocation",
+	"UninstallString", "DisplayIcon",
+}
+
+var uninstallEntryDWORDNames = []string{"EstimatedSize", "NoModify", "NoRepair"}
+
+func snapshotUninstallEntry(keyName string) uninstallEntrySnapshot {
+	registryPath := `Software\Microsoft\Windows\CurrentVersion\Uninstall\` + keyName
+	widePath, err := syscall.UTF16PtrFromString(registryPath)
+	if err != nil {
+		return uninstallEntrySnapshot{}
+	}
+	var key uintptr
+	rv, _, _ := procRegOpenKeyExW.Call(hkeyCurrentUser, uintptr(unsafe.Pointer(widePath)), 0, regRead, uintptr(unsafe.Pointer(&key)))
+	if rv != 0 {
+		return uninstallEntrySnapshot{}
+	}
+	defer procRegCloseKey.Call(key)
+	snapshot := uninstallEntrySnapshot{
+		existed: true,
+		strings: make(map[string]string, len(uninstallEntryStringNames)),
+		dwords:  make(map[string]uint32, len(uninstallEntryDWORDNames)),
+	}
+	for _, name := range uninstallEntryStringNames {
+		snapshot.strings[name] = registryString(hkeyCurrentUser, registryPath, name)
+	}
+	for _, name := range uninstallEntryDWORDNames {
+		if value, ok := registryDWORDValue(hkeyCurrentUser, registryPath, name); ok {
+			snapshot.dwords[name] = value
+		}
+	}
+	return snapshot
+}
+
+func registryDWORDValue(hive uintptr, path, name string) (uint32, bool) {
+	widePath, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return 0, false
+	}
+	var key uintptr
+	rv, _, _ := procRegOpenKeyExW.Call(hive, uintptr(unsafe.Pointer(widePath)), 0, regRead, uintptr(unsafe.Pointer(&key)))
+	if rv != 0 {
+		return 0, false
+	}
+	defer procRegCloseKey.Call(key)
+	wideName, err := syscall.UTF16PtrFromString(name)
+	if err != nil {
+		return 0, false
+	}
+	var valueType uint32
+	var value uint32
+	var bytes uint32 = 4
+	rv, _, _ = procRegQueryValueExW.Call(key, uintptr(unsafe.Pointer(wideName)), 0, uintptr(unsafe.Pointer(&valueType)), uintptr(unsafe.Pointer(&value)), uintptr(unsafe.Pointer(&bytes)))
+	if rv != 0 || valueType != regDWORD {
+		return 0, false
+	}
+	return value, true
+}
+
+func restoreUninstallEntry(keyName string, snapshot uninstallEntrySnapshot) error {
+	root := `Software\Microsoft\Windows\CurrentVersion\Uninstall\` + keyName
+	wideRoot, err := syscall.UTF16PtrFromString(root)
+	if err != nil {
+		return err
+	}
+	var key uintptr
+	var disposition uint32
+	rv, _, _ := procRegCreateKeyExW.Call(hkeyCurrentUser, uintptr(unsafe.Pointer(wideRoot)), 0, 0,
+		regOptionsNonVolatile, regWrite, 0, uintptr(unsafe.Pointer(&key)), uintptr(unsafe.Pointer(&disposition)))
+	if rv != 0 {
+		return fmt.Errorf("RegCreateKeyExW failed: %w", syscall.Errno(rv))
+	}
+	defer procRegCloseKey.Call(key)
+	for name, value := range snapshot.strings {
+		if err := setRegistryString(key, name, value); err != nil {
+			return err
+		}
+	}
+	for name, value := range snapshot.dwords {
+		if err := setRegistryDWORD(key, name, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func writeUninstallEntry(record installationRecord) error {
 	root := `Software\Microsoft\Windows\CurrentVersion\Uninstall\` + record.UninstallKey
 	wideRoot, err := syscall.UTF16PtrFromString(root)

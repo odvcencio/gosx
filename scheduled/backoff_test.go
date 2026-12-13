@@ -90,6 +90,19 @@ func TestDefaultBackoff(t *testing.T) {
 	}
 }
 
+func TestDefaultBackoffLargeAttemptsStayCapped(t *testing.T) {
+	p := DefaultBackoff()
+	for _, attempt := range []int{4, 18, 1000} {
+		if got := p.NextDelay(attempt); got != 64*time.Second {
+			t.Errorf("DefaultBackoff attempt %d: got %v, want 64s", attempt, got)
+		}
+	}
+	// Uncapped policy saturates at the largest duration instead of wrapping.
+	if got := Exponential(time.Second, 4, 0).NextDelay(1000); got != time.Duration(1<<63-1) {
+		t.Errorf("uncapped attempt 1000: got %v, want max duration", got)
+	}
+}
+
 func TestShouldRetry(t *testing.T) {
 	// Boundary: attempt == maxAttempts -> false (no more retries)
 	if ShouldRetry(3, 3) {

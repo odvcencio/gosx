@@ -241,3 +241,49 @@ func TestDoneClosesWhenChildKeepsStdoutOpen(t *testing.T) {
 		t.Fatalf("Wait = %v, want nil", err)
 	}
 }
+
+func TestCopyLinesOversizedLineThenReady(t *testing.T) {
+	input := strings.Repeat("x", (1<<20)+12345) + "\nREADY value\n"
+	var out bytes.Buffer
+	matched := make(chan string, 1)
+	copyLines(strings.NewReader(input), &out, regexp.MustCompile(`READY (\S+)`), matched)
+	select {
+	case got := <-matched:
+		if got != "value" {
+			t.Fatalf("ready match = %q, want value", got)
+		}
+	default:
+		t.Fatal("READY after an oversized line never matched")
+	}
+	if out.String() != input {
+		t.Fatalf("log bytes = %d, want byte-complete %d", out.Len(), len(input))
+	}
+}
+
+func TestCopyLinesAnchoredReadyLine(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+	}{
+		{name: "lf", input: "ready\nrest\n"},
+		{name: "crlf", input: "ready\r\nrest\r\n"},
+		{name: "eof without newline", input: "ready"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			matched := make(chan string, 1)
+			copyLines(strings.NewReader(tc.input), &out, regexp.MustCompile(`^ready$`), matched)
+			select {
+			case got := <-matched:
+				if got != "ready" {
+					t.Fatalf("ready match = %q, want ready", got)
+				}
+			default:
+				t.Fatal("anchored ^ready$ never matched")
+			}
+			if out.String() != tc.input {
+				t.Fatalf("log bytes = %q, want byte-complete %q", out.String(), tc.input)
+			}
+		})
+	}
+}

@@ -405,3 +405,40 @@ func TestOnlyInstancingExtensionSeesOneKey(t *testing.T) {
 		t.Fatal("a second extension must switch the answer to false")
 	}
 }
+
+func TestRemoveNodesPreservesSkinJointOrder(t *testing.T) {
+	d := New("test")
+	d.Nodes = []Node{{Name: "leaf"}, {Name: "joint-a"}, {Name: "spare"}, {Name: "joint-b"}}
+	d.Skins = []Skin{{Joints: []int{3, 1}}}
+	d.Scenes = []Scene{{Nodes: []int{0, 1, 2, 3}}}
+	if removed := d.RemoveNodes([]int{0}); removed != 1 {
+		t.Fatalf("removed = %d, want 1", removed)
+	}
+	if len(d.Skins[0].Joints) != 2 || d.Skins[0].Joints[0] != 2 || d.Skins[0].Joints[1] != 0 {
+		t.Fatalf("joints = %v, want [2 0]", d.Skins[0].Joints)
+	}
+	// Removing a joint itself is refused: the bind matrices are addressed
+	// by joint slot.
+	before := append([]int(nil), d.Skins[0].Joints...)
+	if removed := d.RemoveNodes([]int{before[0]}); removed != 0 {
+		t.Fatalf("removing a joint removed %d nodes, want 0", removed)
+	}
+}
+
+func TestAccessorUseCountIncludesAnimationSampler(t *testing.T) {
+	d := New("test")
+	shared, err := d.AddAccessor([]float64{0, 0, 0, 1, 0, 0, 0, 1, 0}, "VEC3", ComponentFloat, false, TargetArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	times, err := d.AddAccessor([]float64{0, 0.5, 1}, "SCALAR", ComponentFloat, false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Meshes = []Mesh{{Primitives: []Primitive{{Attributes: map[string]int{"POSITION": shared}, Indices: &shared}}}}
+	d.Animations = []Animation{{Samplers: []AnimationSampler{{Input: times, Output: shared}}}}
+	counts := d.AccessorUseCount()
+	if counts[shared] < 3 {
+		t.Fatalf("shared accessor uses = %d, want at least 3 (position, indices, sampler output)", counts[shared])
+	}
+}

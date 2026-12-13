@@ -33,6 +33,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -534,6 +535,9 @@ func (e *AssertMismatch) Error() string {
 // failure. When opts.Update is true, the current capture is written to
 // BaselinePath and nil is returned.
 func Assert(ctx context.Context, url string, opts AssertOptions) error {
+	if math.IsNaN(opts.Threshold) || math.IsInf(opts.Threshold, 0) || opts.Threshold < 0 || opts.Threshold > 100 {
+		return fmt.Errorf("visual: threshold %v must be finite and within 0-100", opts.Threshold)
+	}
 	if strings.TrimSpace(opts.BaselinePath) == "" {
 		opts.BaselinePath = DefaultBaselinePath(url)
 	}

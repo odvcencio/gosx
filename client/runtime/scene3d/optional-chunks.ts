@@ -300,13 +300,22 @@ function sceneShaderWarmupSettle(meta: any, outcome: any): any {
   return api ? api.settle(meta, outcome) : outcome;
 }
 
+// sceneReleaseTextAtlases releases the atlas revisions a mount currently
+// holds; the chunk forgets a revision when its last mount lets go.
+function sceneReleaseTextAtlases(mount: any): void {
+  const api: any = (window as any).__gosx_scene3d_text_atlas_api;
+  if (api && typeof api.release === "function") api.release(mount);
+}
+
 // sceneRegisterTextAtlases draws the scene's atlases. Atlases that arrive in a
 // later prop update load the chunk then and redraw the mount when it lands.
+// The mount is forwarded so the chunk can refcount revisions per mount, and
+// dropping the list releases the mount's revisions.
 function sceneRegisterTextAtlases(props: any, mount: any): void {
   const list = props && props.textAtlases;
-  if (!Array.isArray(list) || !list.length) return;
+  if (!Array.isArray(list) || !list.length) { sceneReleaseTextAtlases(mount); return; }
   const api: any = (window as any).__gosx_scene3d_text_atlas_api;
-  if (api) return api.register(list);
+  if (api) return api.register(list, mount);
   ensureSceneGatedFeatureLoaded("text-atlas", "gosxScene3dTextAtlasUrl", "").then(function() {
     if (mount && typeof mount.dispatchEvent === "function") mount.dispatchEvent(new CustomEvent("gosx:scene3d:program-ready"));
   }, function() {});

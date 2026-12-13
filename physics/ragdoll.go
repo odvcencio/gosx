@@ -106,6 +106,21 @@ func NewActiveRagdoll(w *World, spec RagdollSpec) (*ActiveRagdoll, error) {
 		strength = clampFloat(strength, 0, 1)
 	}
 
+	// Validate every bone before adding the first body: a late error must
+	// not leave earlier bodies registered in the live world.
+	seenNames := make(map[string]bool, len(spec.Bones))
+	for i, bs := range spec.Bones {
+		if bs.Name != "" {
+			if seenNames[bs.Name] {
+				return nil, fmt.Errorf("physics: duplicate ragdoll bone %q", bs.Name)
+			}
+			seenNames[bs.Name] = true
+		}
+		if bs.Parent >= i || bs.Parent < -1 {
+			return nil, fmt.Errorf("physics: ragdoll bone %d (%q) has invalid parent %d (must be < index)", i, bs.Name, bs.Parent)
+		}
+	}
+
 	n := len(spec.Bones)
 	r := &ActiveRagdoll{
 		world:     w,
@@ -631,6 +646,8 @@ type RagdollBodyState struct {
 	Rotation        Quat
 	Velocity        Vec3
 	AngularVelocity Vec3
+	Force           Vec3
+	Torque          Vec3
 	SleepTimer      float64
 	Sleeping        bool
 }
@@ -673,6 +690,8 @@ func (r *ActiveRagdoll) CaptureState() RagdollState {
 			Rotation:        b.Rotation,
 			Velocity:        b.Velocity,
 			AngularVelocity: b.AngularVelocity,
+			Force:           b.force,
+			Torque:          b.torque,
 			SleepTimer:      b.sleepTimer,
 			Sleeping:        b.sleeping,
 		}
@@ -710,9 +729,10 @@ func (r *ActiveRagdoll) RestoreState(st RagdollState) error {
 		b.Rotation = restoredRotation(bs.Rotation)
 		b.Velocity = bs.Velocity
 		b.AngularVelocity = bs.AngularVelocity
+		b.force = bs.Force
+		b.torque = bs.Torque
 		b.sleepTimer = bs.SleepTimer
 		b.sleeping = bs.Sleeping
-		b.clearForces()
 		b.refreshWorldInertia()
 	}
 	for i, js := range st.Joints {
@@ -728,8 +748,9 @@ func (r *ActiveRagdoll) RestoreState(st RagdollState) error {
 }
 
 const (
-	ragdollBinaryMagic   = "GSRD"
-	ragdollBinaryVersion = uint32(1)
+	ragdollBinaryMagic        = "GSRD"
+	ragdollBinaryVersion      = uint32(2)
+	ragdollBinaryVersionForce = uint32(1)
 )
 
 // MarshalBinary encodes the ragdoll's full state to deterministic little-endian bytes.
@@ -738,7 +759,7 @@ func (r *ActiveRagdoll) MarshalBinary() ([]byte, error) {
 		return nil, errors.New("physics: nil ActiveRagdoll")
 	}
 	st := r.CaptureState()
-	size := 4 + 4 + 8 + 4 + 4 + len(st.Bodies)*(13*8+8+1) + len(st.Joints)*(14*8)
+	size := 4 + 4 + 8 + 4 + 4 + len(st.Bodies)*(19*8+8+1) + len(st.Joints)*(14*8)
 	buf := make([]byte, 0, size)
 	buf = append(buf, ragdollBinaryMagic...)
 	buf = binary.LittleEndian.AppendUint32(buf, ragdollBinaryVersion)
@@ -750,6 +771,8 @@ func (r *ActiveRagdoll) MarshalBinary() ([]byte, error) {
 		buf = appendQuatLE(buf, b.Rotation)
 		buf = appendVec3LE(buf, b.Velocity)
 		buf = appendVec3LE(buf, b.AngularVelocity)
+		buf = appendVec3LE(buf, b.Force)
+		buf = appendVec3LE(buf, b.Torque)
 		buf = appendFloat64LE(buf, b.SleepTimer)
 		if b.Sleeping {
 			buf = append(buf, 1)
@@ -778,7 +801,8 @@ func (r *ActiveRagdoll) UnmarshalBinary(data []byte) error {
 	if len(data) < hdr || string(data[:4]) != ragdollBinaryMagic {
 		return errors.New("physics: invalid ragdoll binary header")
 	}
-	if binary.LittleEndian.Uint32(data[4:8]) != ragdollBinaryVersion {
+	version := binary.LittleEndian.Uint32(data[4:8])
+	if version != ragdollBinaryVersion && version != ragdollBinaryVersionForce {
 		return errors.New("physics: unsupported ragdoll binary version")
 	}
 	off := 8
@@ -799,7 +823,13 @@ func (r *ActiveRagdoll) UnmarshalBinary(data []byte) error {
 	off += 4
 	nJoints := int(binary.LittleEndian.Uint32(data[off : off+4]))
 	off += 4
-	expected := hdr + nBodies*(14*8+1) + nJoints*(14*8)
+	// Version 2 adds per-body Force and Torque (6 float64s) after
+	// AngularVelocity; version 1 payloads decode with zero force/torque.
+	bodyFloats := 14
+	if version == ragdollBinaryVersion {
+		bodyFloats = 20
+	}
+	expected := hdr + nBodies*(bodyFloats*8+1) + nJoints*(14*8)
 	if len(data) != expected {
 		return fmt.Errorf("physics: ragdoll binary length %d != expected %d", len(data), expected)
 	}
@@ -809,14 +839,19 @@ func (r *ActiveRagdoll) UnmarshalBinary(data []byte) error {
 		Joints:   make([]RagdollJointState, nJoints),
 	}
 	for i := 0; i < nBodies; i++ {
-		st.Bodies[i] = RagdollBodyState{
+		body := RagdollBodyState{
 			Position:        readVec(),
 			Rotation:        readQuat(),
 			Velocity:        readVec(),
 			AngularVelocity: readVec(),
-			SleepTimer:      readF(),
-			Sleeping:        data[off] != 0,
 		}
+		if version == ragdollBinaryVersion {
+			body.Force = readVec()
+			body.Torque = readVec()
+		}
+		body.SleepTimer = readF()
+		body.Sleeping = data[off] != 0
+		st.Bodies[i] = body
 		off++
 	}
 	for i := 0; i < nJoints; i++ {

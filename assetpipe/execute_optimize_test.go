@@ -1241,3 +1241,303 @@ func flattenGLBWithInstances(t *testing.T, data []byte) ([]worldTriangle, [3]flo
 	}
 	return out, low, high
 }
+
+// normalizedTriangleDocument builds one triangle whose COLOR_0 is stored as
+// normalized bytes and whose TEXCOORD_0 is stored as normalized shorts.
+func normalizedTriangleDocument(t *testing.T) *gltfedit.Document {
+	t.Helper()
+	d := gltfedit.New("test")
+	pos, err := d.AddAccessor([]float64{0, 0, 0, 1, 0, 0, 0, 1, 0}, "VEC3", gltfedit.ComponentFloat, false, gltfedit.TargetArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nrm, err := d.AddAccessor([]float64{0, 0, 1, 0, 0, 1, 0, 0, 1}, "VEC3", gltfedit.ComponentFloat, false, gltfedit.TargetArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	color, err := d.AddAccessorInts([]int32{128, 0, 0, 255, 0, 128, 0, 255, 0, 0, 128, 255}, "VEC4", gltfedit.ComponentUnsignedByte, true, gltfedit.TargetArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uv, err := d.AddAccessorInts([]int32{32768, 0, 65535, 0, 0, 65535}, "VEC2", gltfedit.ComponentUnsignedShort, true, gltfedit.TargetArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, err := d.AddAccessorInts([]int32{0, 1, 2}, "SCALAR", gltfedit.ComponentUnsignedByte, false, gltfedit.TargetElementArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Meshes = []gltfedit.Mesh{{Primitives: []gltfedit.Primitive{{
+		Attributes: map[string]int{"POSITION": pos, "NORMAL": nrm, "COLOR_0": color, "TEXCOORD_0": uv},
+		Indices:    &idx,
+	}}}}
+	d.Nodes = []gltfedit.Node{{Mesh: intPointer(0)}}
+	d.Scenes = []gltfedit.Scene{{Nodes: []int{0}}}
+	return d
+}
+
+func TestOptimizePreservesNormalizedIntegerAttributes(t *testing.T) {
+	for _, skip := range []bool{true, false} {
+		d := normalizedTriangleDocument(t)
+		opts := OptimizeOptions{
+			SkipWeld: true, SkipVertexCache: true, SkipOverdraw: true, SkipVertexFetch: true, SkipAnimation: true,
+		}
+		if skip {
+			opts.SkipQuantize = true
+		}
+		if _, err := optimizeDocument(d, opts); err != nil {
+			t.Fatalf("skipQuantize=%v: optimize: %v", skip, err)
+		}
+		encoded, err := d.WriteGLB()
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := gltfedit.Parse(encoded, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prim := back.Meshes[0].Primitives[0]
+		colors, _, err := back.ReadAccessor(prim.Attributes["COLOR_0"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if math.Abs(colors[0]-128.0/255.0) > 1e-6 {
+			t.Fatalf("skipQuantize=%v: red = %v, want %v", skip, colors[0], 128.0/255.0)
+		}
+		uvs, _, err := back.ReadAccessor(prim.Attributes["TEXCOORD_0"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if math.Abs(uvs[0]-32768.0/65535.0) > 1e-6 {
+			t.Fatalf("skipQuantize=%v: u = %v, want %v", skip, uvs[0], 32768.0/65535.0)
+		}
+		_ = skip
+	}
+}
+
+func TestOptimizeDeclaresQuantizationRequired(t *testing.T) {
+	check := func(name string, d *gltfedit.Document) {
+		t.Helper()
+		encoded, err := d.WriteGLB()
+		if err != nil {
+			t.Fatalf("%s: write: %v", name, err)
+		}
+		back, err := gltfedit.Parse(encoded, nil)
+		if err != nil {
+			t.Fatalf("%s: parse: %v", name, err)
+		}
+		contains := func(list []string) bool {
+			for _, e := range list {
+				if e == "KHR_mesh_quantization" {
+					return true
+				}
+			}
+			return false
+		}
+		if !contains(back.ExtensionsUsed) {
+			t.Fatalf("%s: extensionsUsed %v lacks KHR_mesh_quantization", name, back.ExtensionsUsed)
+		}
+		if !contains(back.ExtensionsRequired) {
+			t.Fatalf("%s: extensionsRequired %v lacks KHR_mesh_quantization", name, back.ExtensionsRequired)
+		}
+	}
+	// Normal-only quantization: three vertices, no position fold.
+	d := normalizedTriangleDocument(t)
+	if _, err := optimizeDocument(d, OptimizeOptions{SkipWeld: true, SkipVertexCache: true, SkipOverdraw: true, SkipVertexFetch: true, SkipAnimation: true}); err != nil {
+		t.Fatal(err)
+	}
+	check("normal-only", d)
+
+	// Position fold on a grid.
+	grid, err := gltfedit.Parse(buildGridGLB(t, 8), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := optimizeDocument(grid, OptimizeOptions{SkipWeld: true, SkipVertexCache: true, SkipOverdraw: true, SkipVertexFetch: true, SkipAnimation: true}); err != nil {
+		t.Fatal(err)
+	}
+	check("position-fold", grid)
+}
+
+func TestSimplifyDocumentRejectsOutOfRangeIndex(t *testing.T) {
+	d := gltfedit.New("test")
+	pos, err := d.AddAccessor([]float64{0, 0, 0, 1, 0, 0, 0, 1, 0}, "VEC3", gltfedit.ComponentFloat, false, gltfedit.TargetArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, err := d.AddAccessorInts([]int32{0, 1, 2, 0, 2, 3}, "SCALAR", gltfedit.ComponentUnsignedByte, false, gltfedit.TargetElementArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Meshes = []gltfedit.Mesh{{Primitives: []gltfedit.Primitive{{
+		Attributes: map[string]int{"POSITION": pos},
+		Indices:    &idx,
+	}}}}
+	if _, err := simplifyDocument(d, 0.5, LODOptions{}); err == nil {
+		t.Fatal("expected an out-of-range index error, got nil")
+	}
+}
+
+func TestSimplifyDocumentCountsSkippedMorphPrimitive(t *testing.T) {
+	grid, err := gltfedit.Parse(buildGridGLB(t, 4), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prim0Tris, _ := primitiveTriangleCounts(grid, &grid.Meshes[0].Primitives[0])
+	// Append a morph-target triangle primitive sharing the grid's position
+	// count via its own tiny accessor set.
+	d := grid
+	morphPos, err := d.AddAccessor([]float64{0, 0, 0, 1, 0, 0, 0, 1, 0}, "VEC3", gltfedit.ComponentFloat, false, gltfedit.TargetArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	primPos := d.Meshes[0].Primitives[0].Attributes["POSITION"]
+	_ = primPos
+	morphIdx, err := d.AddAccessorInts([]int32{0, 1, 2}, "SCALAR", gltfedit.ComponentUnsignedByte, false, gltfedit.TargetElementArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	morphDelta, err := d.AddAccessor([]float64{0, 0, 0, 0, 0, 1, 0, 1, 0}, "VEC3", gltfedit.ComponentFloat, false, gltfedit.TargetArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = morphPos
+	d.Meshes[0].Primitives = append(d.Meshes[0].Primitives, gltfedit.Primitive{
+		Attributes: map[string]int{"POSITION": morphPos},
+		Indices:    &morphIdx,
+		Targets:    []map[string]int{{"POSITION": morphDelta}},
+	})
+	beforeTris := 0
+	for i := range d.Meshes[0].Primitives {
+		tris, _ := primitiveTriangleCounts(d, &d.Meshes[0].Primitives[i])
+		beforeTris += tris
+	}
+	summary, err := simplifyDocument(d, 0.5, LODOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.inputTriangles != beforeTris {
+		t.Fatalf("inputTriangles = %d, want %d (grid %d + morph 1)", summary.inputTriangles, beforeTris, prim0Tris)
+	}
+	afterTris := 0
+	for i := range d.Meshes[0].Primitives {
+		tris, _ := primitiveTriangleCounts(d, &d.Meshes[0].Primitives[i])
+		afterTris += tris
+	}
+	if summary.outputTriangles != afterTris {
+		t.Fatalf("outputTriangles = %d, want %d counted from the final document", summary.outputTriangles, afterTris)
+	}
+}
+
+func instancingFixture(t *testing.T, shared bool) *gltfedit.Document {
+	t.Helper()
+	d := gltfedit.New("test")
+	pos, err := d.AddAccessor([]float64{0, 0, 0, 1, 0, 0, 0, 1, 0}, "VEC3", gltfedit.ComponentFloat, false, gltfedit.TargetArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, err := d.AddAccessorInts([]int32{0, 1, 2}, "SCALAR", gltfedit.ComponentUnsignedByte, false, gltfedit.TargetElementArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Meshes = []gltfedit.Mesh{{Primitives: []gltfedit.Primitive{{
+		Attributes: map[string]int{"POSITION": pos},
+		Indices:    &idx,
+	}}}}
+	mesh := 0
+	mk := func(x float64) gltfedit.Node {
+		return gltfedit.Node{Mesh: &mesh, Translation: []float64{x, 0, 0}}
+	}
+	if shared {
+		d.Nodes = []gltfedit.Node{mk(0), mk(100)}
+		d.Scenes = []gltfedit.Scene{{Nodes: []int{0, 1}}, {Nodes: []int{0, 1}}}
+	} else {
+		d.Nodes = []gltfedit.Node{mk(0), mk(1), mk(50), mk(51)}
+		d.Scenes = []gltfedit.Scene{{Nodes: []int{0, 1}}, {Nodes: []int{2, 3}}}
+	}
+	return d
+}
+
+func TestInstancingSkipsRootsSharedAcrossScenes(t *testing.T) {
+	d := instancingFixture(t, true)
+	groups := findInstanceGroups(d, 2)
+	for _, g := range groups {
+		t.Fatalf("shared roots formed a group: %+v", g)
+	}
+	summary := newOptimizeSummary()
+	detectInstancing(d, OptimizeOptions{EmitInstancing: true, InstanceThreshold: 2}, summary)
+	for si, scene := range d.Scenes {
+		if len(scene.Nodes) != 2 {
+			t.Fatalf("scene %d roots = %v, want both original nodes kept", si, scene.Nodes)
+		}
+		for _, n := range scene.Nodes {
+			if d.Nodes[n].Mesh == nil {
+				t.Fatalf("scene %d node %d lost its mesh", si, n)
+			}
+		}
+	}
+}
+
+func TestFindInstanceGroupsOrdersByScene(t *testing.T) {
+	d := instancingFixture(t, false)
+	groups := findInstanceGroups(d, 2)
+	if len(groups) != 2 {
+		t.Fatalf("groups = %d, want 2", len(groups))
+	}
+	if groups[0].scene != 0 || groups[1].scene != 1 {
+		t.Fatalf("group scenes = [%d %d], want [0 1]", groups[0].scene, groups[1].scene)
+	}
+}
+
+func TestOptimizeSharedPositionAccessorKeepsAnimationSampler(t *testing.T) {
+	d := gltfedit.New("test")
+	// One accessor serves as triangle positions and as the translation
+	// output of an animation sampler.
+	shared, err := d.AddAccessor([]float64{0, 0, 0, 1, 0, 0, 0, 1, 0}, "VEC3", gltfedit.ComponentFloat, false, gltfedit.TargetArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	times, err := d.AddAccessor([]float64{0, 0.5, 1}, "SCALAR", gltfedit.ComponentFloat, false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, err := d.AddAccessorInts([]int32{2, 0, 1}, "SCALAR", gltfedit.ComponentUnsignedByte, false, gltfedit.TargetElementArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Meshes = []gltfedit.Mesh{{Primitives: []gltfedit.Primitive{{
+		Attributes: map[string]int{"POSITION": shared},
+		Indices:    &idx,
+	}}}}
+	d.Nodes = []gltfedit.Node{{Mesh: intPointer(0)}}
+	d.Scenes = []gltfedit.Scene{{Nodes: []int{0}}}
+	node := 0
+	d.Animations = []gltfedit.Animation{{
+		Channels: []gltfedit.AnimationChannel{{Sampler: 0, Target: gltfedit.AnimationTarget{Node: &node, Path: "translation"}}},
+		Samplers: []gltfedit.AnimationSampler{{Input: times, Output: shared}},
+	}}
+	d.MarkAnimationsChanged()
+
+	if _, err := optimizeDocument(d, OptimizeOptions{SkipQuantize: true, SkipAnimation: true}); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := d.WriteGLB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := gltfedit.Parse(encoded, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sampler := back.Animations[0].Samplers[0]
+	got, _, err := back.ReadAccessor(sampler.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []float64{0, 0, 0, 1, 0, 0, 0, 1, 0}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("sampler output = %v, want original translations %v", got, want)
+		}
+	}
+}

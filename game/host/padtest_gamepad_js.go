@@ -8,6 +8,18 @@ import "syscall/js"
 // before the game reads any pad. In an ordinary build connectPadTest is empty.
 func init() { connectPadTest() }
 
+// callGetGamepads invokes nav.getGamepads, reporting false when the browser
+// throws (for example a permissions policy denying gamepad access in an
+// iframe): polling must degrade to no pads, not panic the game.
+func callGetGamepads(nav js.Value) (pads js.Value, ok bool) {
+	defer func() {
+		if recover() != nil {
+			pads, ok = js.Undefined(), false
+		}
+	}()
+	return nav.Call("getGamepads"), true
+}
+
 // NavigatorSource reads gamepad state from navigator.getGamepads(). The zero
 // value is ready to use.
 type NavigatorSource struct{}
@@ -22,7 +34,10 @@ func (NavigatorSource) Gamepads() []GamepadState {
 	if getGamepads.Type() != js.TypeFunction {
 		return nil
 	}
-	pads := nav.Call("getGamepads")
+	pads, ok := callGetGamepads(nav)
+	if !ok {
+		return nil
+	}
 	count := pads.Length()
 	out := make([]GamepadState, 0, count)
 	for i := 0; i < count; i++ {
@@ -70,12 +85,14 @@ func (NavigatorSource) Gamepads() []GamepadState {
 // pad test query field, the reader returns the test driver's pads instead (see
 // padtest_js.go). Its method set and its real-pad behaviour do not change.
 type GamepadReader struct {
-	resolved bool
-	nav      js.Value
-	slots    []gamepadSlot
-	out      []GamepadState
-	changed  []int
-	listen   js.Func
+	resolved  bool
+	nav       js.Value
+	slots     []gamepadSlot
+	out       []GamepadState
+	changed   []int
+	listen    js.Func
+	hasListen bool
+	listening bool
 }
 
 type gamepadSlot struct {
@@ -110,17 +127,19 @@ func (r *GamepadReader) Gamepads() []GamepadState {
 				}
 				return nil
 			})
+			r.hasListen = true
 			if win := js.Global(); win.Get("addEventListener").Type() == js.TypeFunction {
 				win.Call("addEventListener", "gamepadconnected", r.listen)
 				win.Call("addEventListener", "gamepaddisconnected", r.listen)
+				r.listening = true
 			}
 		}
 	}
 	if !r.nav.Truthy() {
 		return r.out
 	}
-	pads := r.nav.Call("getGamepads")
-	if !pads.Truthy() {
+	pads, ok := callGetGamepads(r.nav)
+	if !ok || !pads.Truthy() {
 		return r.out
 	}
 	for i := range r.slots {
@@ -190,6 +209,34 @@ func (r *GamepadReader) Gamepads() []GamepadState {
 		}
 	}
 	return r.out
+}
+
+// Release removes the window gamepadconnected and gamepaddisconnected
+// listeners the first poll registered and releases their callback, so a
+// discarded reader is no longer retained by the window or fed connection
+// events it will never poll. Release is idempotent and safe on a reader that
+// never polled (and on a nil reader). The reader can be used again afterwards;
+// the next Gamepads poll registers fresh listeners. Call Release when the
+// reader is no longer used, for example during owner teardown.
+func (r *GamepadReader) Release() {
+	if r == nil {
+		return
+	}
+	if r.listening {
+		if win := js.Global(); win.Get("removeEventListener").Type() == js.TypeFunction {
+			win.Call("removeEventListener", "gamepadconnected", r.listen)
+			win.Call("removeEventListener", "gamepaddisconnected", r.listen)
+		}
+		r.listening = false
+	}
+	if r.hasListen {
+		r.listen.Release()
+		r.listen = js.Func{}
+		r.hasListen = false
+	}
+	r.resolved = false
+	r.nav = js.Undefined()
+	r.changed = r.changed[:0]
 }
 
 // resizeFloats returns buf with length n, reusing its storage.

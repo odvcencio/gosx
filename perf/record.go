@@ -26,6 +26,10 @@ type Recorder struct {
 	mu     sync.Mutex
 	frames []recordedFrame
 	done   chan struct{}
+	// listenCancel unregisters this recorder's screencast listener.
+	// stopped makes any frame that still arrives after Stop a no-op.
+	listenCancel context.CancelFunc
+	stopped      bool
 }
 
 type recordedFrame struct {
@@ -54,31 +58,14 @@ func StartRecording(d *Driver) (*Recorder, error) {
 		done: make(chan struct{}),
 	}
 
-	chromedp.ListenTarget(d.ctx, func(ev any) {
-		switch e := ev.(type) {
-		case *page.EventScreencastFrame:
-			raw, err := base64.StdEncoding.DecodeString(e.Data)
-			if err != nil {
-				return
-			}
-			var ts float64
-			if e.Metadata != nil && e.Metadata.Timestamp != nil {
-				ts = float64(e.Metadata.Timestamp.Time().UnixMilli())
-			}
-			rec.mu.Lock()
-			rec.frames = append(rec.frames, recordedFrame{
-				data:      raw,
-				timestamp: ts,
-			})
-			rec.mu.Unlock()
-
-			// Ack the frame in a goroutine to avoid deadlocking the
-			// event dispatch loop (chromedp.Run blocks until done).
-			go func() {
-				_ = chromedp.Run(d.ctx, chromedp.ActionFunc(func(ctx context.Context) error {
-					return page.ScreencastFrameAck(e.SessionID).Do(ctx)
-				}))
-			}()
+	// Register the listener on a recorder-owned context so Stop (or a
+	// failed start) unregisters it instead of leaving this recorder
+	// acknowledging frames from later recordings on the same driver.
+	listenCtx, listenCancel := context.WithCancel(d.ctx)
+	rec.listenCancel = listenCancel
+	chromedp.ListenTarget(listenCtx, func(ev any) {
+		if e, ok := ev.(*page.EventScreencastFrame); ok {
+			rec.recordScreencastFrame(d, e)
 		}
 	})
 
@@ -92,6 +79,7 @@ func StartRecording(d *Driver) (*Recorder, error) {
 			Do(ctx)
 	}))
 	if err != nil {
+		rec.stopListening()
 		return nil, fmt.Errorf("start screencast: %w", err)
 	}
 
@@ -104,6 +92,53 @@ func StartRecording(d *Driver) (*Recorder, error) {
 	}
 
 	return rec, nil
+}
+
+// recordScreencastFrame handles one screencast frame for this recorder.
+// Frames arriving after Stop are ignored, so a later recording on the same
+// driver never grows this recorder's frame list.
+func (r *Recorder) recordScreencastFrame(d *Driver, e *page.EventScreencastFrame) {
+	raw, err := base64.StdEncoding.DecodeString(e.Data)
+	if err != nil {
+		return
+	}
+	var ts float64
+	if e.Metadata != nil && e.Metadata.Timestamp != nil {
+		ts = float64(e.Metadata.Timestamp.Time().UnixMilli())
+	}
+	r.mu.Lock()
+	if r.stopped {
+		r.mu.Unlock()
+		return
+	}
+	r.frames = append(r.frames, recordedFrame{
+		data:      raw,
+		timestamp: ts,
+	})
+	r.mu.Unlock()
+
+	if d == nil || d.ctx == nil || chromedp.FromContext(d.ctx) == nil {
+		return
+	}
+	// Ack the frame in a goroutine to avoid deadlocking the
+	// event dispatch loop (chromedp.Run blocks until done).
+	go func() {
+		_ = chromedp.Run(d.ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+			return page.ScreencastFrameAck(e.SessionID).Do(ctx)
+		}))
+	}()
+}
+
+// stopListening unregisters the screencast listener and ignores later
+// frames. It is idempotent.
+func (r *Recorder) stopListening() {
+	r.mu.Lock()
+	r.stopped = true
+	cancel := r.listenCancel
+	r.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // captureSeedFrame grabs the page as it stands now, in the same JPEG encoding
@@ -151,6 +186,9 @@ func (r *Recorder) ScreencastFrames() int {
 // Supports .gif output via pure Go (always available).
 // Supports .mp4/.webm if ffmpeg is on PATH.
 func (r *Recorder) Stop(d *Driver, path string) error {
+	// Unregister this recorder's listener first so no later recording's
+	// frames reach it, then stop the screencast itself.
+	defer r.stopListening()
 	// Stop the screencast.
 	_ = chromedp.Run(d.ctx, chromedp.ActionFunc(func(ctx context.Context) error {
 		return page.StopScreencast().Do(ctx)

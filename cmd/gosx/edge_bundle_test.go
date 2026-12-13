@@ -294,3 +294,48 @@ func TestEdgeBuildEdgeSSRBundleValidation(t *testing.T) {
 		t.Fatal("expected error for traversal route file")
 	}
 }
+
+func TestEdgeWorkerProxyKeepsConfiguredOriginForNetworkPathRequest(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is required to execute the generated worker")
+	}
+	dir := t.TempDir()
+	worker := edgeWorkerSource(exportManifest{}, "")
+	if err := os.WriteFile(filepath.Join(dir, "worker.mjs"), []byte(worker), 0644); err != nil {
+		t.Fatal(err)
+	}
+	script := `import assert from "node:assert/strict";
+import worker from "./worker.mjs";
+const NativeRequest = globalThis.Request;
+globalThis.Request = class extends NativeRequest {
+  constructor(input, init) {
+    if (init?.body instanceof ReadableStream) init = { ...init, duplex: "half" };
+    super(input, init);
+  }
+};
+let upstreamURL = "";
+globalThis.fetch = async request => {
+  upstreamURL = request.url;
+  return new Response("origin", { headers: { "Cache-Control": "private, no-store" } });
+};
+const env = { GOSX_ORIGIN: "http://origin.example", ASSETS: { fetch: async () => new Response("static") } };
+const response = await worker.fetch(new Request("https://app.example//evil.example/phish?x=1", {
+  method: "POST",
+  headers: { Authorization: "Bearer secret" },
+  body: "payload",
+}), env);
+assert.equal(await response.text(), "origin");
+const upstream = new URL(upstreamURL);
+assert.equal(upstream.host, "origin.example");
+assert.equal(upstream.pathname, "//evil.example/phish");
+assert.equal(upstream.search, "?x=1");
+`
+	path := filepath.Join(dir, "check.mjs")
+	if err := os.WriteFile(path, []byte(script), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command(node, path).CombinedOutput(); err != nil {
+		t.Fatalf("generated edge worker: %v\n%s", err, output)
+	}
+}

@@ -62,6 +62,17 @@ func AttachSwipe(cfg SwipeConfig) func() {
 		regs = append(regs, reg{name, f})
 	}
 	var swallow bool
+	// One reusable timeout callback for the swallow reset: creating a fresh
+	// js.FuncOf per completed swipe leaked a callback registration each time,
+	// since nothing ever released it. The pending timer is cancelled with
+	// clearTimeout before the callback is released on detach.
+	var swallowTimer js.Value
+	swallowPending := false
+	swallowFn := js.FuncOf(func(js.Value, []js.Value) any {
+		swallow = false
+		swallowPending = false
+		return nil
+	})
 	add("pointerdown", func(ev js.Value) {
 		if ev.Get("pointerType").String() == "mouse" && (!cfg.Mouse || ev.Get("button").Int() != 0) {
 			return
@@ -103,10 +114,8 @@ func AttachSwipe(cfg SwipeConfig) func() {
 		delete(names, pointer)
 		if sw.Up(pointer) && ev.Get("type").String() == "pointerup" {
 			swallow = true
-			global.Call("setTimeout", js.FuncOf(func(js.Value, []js.Value) any {
-				swallow = false
-				return nil
-			}), 0)
+			swallowTimer = global.Call("setTimeout", swallowFn, 0)
+			swallowPending = true
 		}
 	}
 	add("pointerup", end)
@@ -121,6 +130,11 @@ func AttachSwipe(cfg SwipeConfig) func() {
 	// The capture phase, so the stroke's click never reaches the card.
 	root.Call("addEventListener", "click", click, true)
 	return func() {
+		if swallowPending {
+			global.Call("clearTimeout", swallowTimer)
+			swallowPending = false
+		}
+		swallowFn.Release()
 		for _, r := range regs {
 			root.Call("removeEventListener", r.name, r.fn)
 			r.fn.Release()

@@ -36,7 +36,7 @@
   const sceneNavigationTails = new WeakMap();
   const sceneNavigationInvalidRecords = new WeakSet();
 
-  function sceneNavigationPlainObject(value) {
+  function sceneNavigationPlainObject(value: any) {
     return !!value && typeof value === "object" && !Array.isArray(value);
   }
 
@@ -44,7 +44,7 @@
   // objects without depending on property insertion order; shader-lib
   // inflation can legitimately insert an inline shader field in a different
   // position from a manifest that authored the same field inline.
-  function sceneNavigationJSONEqual(previous, next) {
+  function sceneNavigationJSONEqual(previous: any, next: any) {
     if (Object.is(previous, next)) return true;
     if (typeof previous !== typeof next || previous === null || next === null) return false;
     if (Array.isArray(previous) || Array.isArray(next)) {
@@ -65,48 +65,48 @@
     return true;
   }
 
-  function sceneNavigationClone(value) {
+  function sceneNavigationClone(value: any): any {
     if (Array.isArray(value)) return value.map(sceneNavigationClone);
     if (!sceneNavigationPlainObject(value)) return value;
-    const clone = {};
+    const clone: Record<string, any> = {};
     for (const key of Object.keys(value)) clone[key] = sceneNavigationClone(value[key]);
     return clone;
   }
 
-  function sceneNavigationOwn(value, key) {
+  function sceneNavigationOwn(value: any, key: any) {
     return !!value && Object.prototype.hasOwnProperty.call(value, key);
   }
 
-  function sceneNavigationNullableArray(scene, field) {
+  function sceneNavigationNullableArray(scene: any, field: any) {
     const value = sceneNavigationOwn(scene, field) ? scene[field] : null;
     if (value == null) return { valid: true, value: null };
     return { valid: Array.isArray(value), value: value };
   }
 
-  function sceneNavigationNullableObject(scene, field) {
+  function sceneNavigationNullableObject(scene: any, field: any) {
     const value = sceneNavigationOwn(scene, field) ? scene[field] : null;
     if (value == null) return { valid: true, value: null };
     return { valid: sceneNavigationPlainObject(value), value: value };
   }
 
-  function sceneNavigationInteger(scene, field) {
+  function sceneNavigationInteger(scene: any, field: any) {
     const value = sceneNavigationOwn(scene, field) && scene[field] != null ? scene[field] : 0;
     return { valid: Number.isSafeInteger(value), value: value };
   }
 
-  function sceneNavigationString(scene, field) {
+  function sceneNavigationString(scene: any, field: any) {
     const value = sceneNavigationOwn(scene, field) && scene[field] != null ? scene[field] : "";
     return { valid: typeof value === "string", value: value };
   }
 
-  function sceneNavigationScene(props) {
+  function sceneNavigationScene(props: any) {
     if (!sceneNavigationPlainObject(props)) return null;
     const value = sceneNavigationOwn(props, "scene") ? props.scene : null;
     if (value == null) return {};
     return sceneNavigationPlainObject(value) ? value : null;
   }
 
-  function sceneNavigationOuterPropsEqual(previous, next) {
+  function sceneNavigationOuterPropsEqual(previous: any, next: any) {
     if (!sceneNavigationPlainObject(previous) || !sceneNavigationPlainObject(next)) return false;
     const previousKeys = Object.keys(previous).filter(function(key) { return key !== "scene"; }).sort();
     const nextKeys = Object.keys(next).filter(function(key) { return key !== "scene"; }).sort();
@@ -118,14 +118,14 @@
     return true;
   }
 
-  function sceneNavigationKnownFields(scene) {
+  function sceneNavigationKnownFields(scene: any) {
     for (const key of Object.keys(scene)) {
       if (!SCENE_NAVIGATION_FIELDS.has(key)) return false;
     }
     return true;
   }
 
-  function sceneNavigationRemountFieldsEqual(previous, next) {
+  function sceneNavigationRemountFieldsEqual(previous: any, next: any) {
     const previousSchema = sceneNavigationString(previous, "schema");
     const nextSchema = sceneNavigationString(next, "schema");
     const previousShadow = sceneNavigationInteger(previous, "shadowMaxPixels");
@@ -167,7 +167,7 @@
       sceneNavigationJSONEqual(previousMaterialMotion.value, nextMaterialMotion.value);
   }
 
-  function sceneNavigationRecordCollectionsValid(scene) {
+  function sceneNavigationRecordCollectionsValid(scene: any) {
     const ids = new Set();
     for (const descriptor of SCENE_NAVIGATION_RECORDS) {
       const collection = sceneNavigationNullableArray(scene, descriptor.field);
@@ -182,7 +182,7 @@
     return true;
   }
 
-  function sceneNavigationCreateCommand(record, recordKind) {
+  function sceneNavigationCreateCommand(record: any, recordKind: any) {
     const data: { props: typeof record; kind?: string; geometry?: string } = { props: sceneNavigationClone(record) };
     if (recordKind) {
       data.kind = recordKind;
@@ -196,7 +196,7 @@
 
   // Mirrors diffSceneRecords: sorted removals, then next-record order, with a
   // changed record represented by remove+create so omitted/zero fields reset.
-  function sceneNavigationDiffRecords(commands, previousScene, nextScene, descriptor) {
+  function sceneNavigationDiffRecords(commands: any, previousScene: any, nextScene: any, descriptor: any) {
     const previousCollection = sceneNavigationNullableArray(previousScene, descriptor.field);
     const nextCollection = sceneNavigationNullableArray(nextScene, descriptor.field);
     if (!previousCollection.valid || !nextCollection.valid) return false;
@@ -204,8 +204,8 @@
 
     const previousRecords = previousCollection.value || [];
     const nextRecords = nextCollection.value || [];
-    const previousByID = new Map(previousRecords.map(function(record) { return [record.id, record]; }));
-    const nextIDs = new Set(nextRecords.map(function(record) { return record.id; }));
+    const previousByID = new Map(previousRecords.map(function(record: any) { return [record.id, record]; }));
+    const nextIDs = new Set(nextRecords.map(function(record: any) { return record.id; }));
     const removed = Array.from(previousByID.keys()).filter(function(id) { return !nextIDs.has(id); }).sort();
     for (const id of removed) commands.push({ kind: 1, objectId: id });
     for (const record of nextRecords) {
@@ -219,7 +219,7 @@
     return true;
   }
 
-  function sceneNavigationDiffPlan(previousProps, nextProps) {
+  function sceneNavigationDiffPlan(previousProps: any, nextProps: any) {
     // Preserve the established identical-payload reuse contract even for a
     // future SceneIR shape this runtime does not yet know how to diff.
     try {
@@ -246,8 +246,28 @@
     if (recordsChanged && (!sceneNavigationRecordCollectionsValid(previous) || !sceneNavigationRecordCollectionsValid(next))) {
       return { safe: false, commands: [] };
     }
+    // An ID that moves between record collections cannot be diffed command
+    // by command: the remove command deletes the ID from every collection,
+    // so a later collection's remove would delete the record an earlier
+    // collection just created under the same ID. Remount instead.
+    if (recordsChanged) {
+      const previousFieldByID = new Map();
+      for (const descriptor of SCENE_NAVIGATION_RECORDS) {
+        for (const record of sceneNavigationNullableArray(previous, descriptor.field).value || []) {
+          previousFieldByID.set(record.id, descriptor.field);
+        }
+      }
+      for (const descriptor of SCENE_NAVIGATION_RECORDS) {
+        for (const record of sceneNavigationNullableArray(next, descriptor.field).value || []) {
+          const previousField = previousFieldByID.get(record.id);
+          if (previousField !== undefined && previousField !== descriptor.field) {
+            return { safe: false, commands: [] };
+          }
+        }
+      }
+    }
 
-    const commands = [];
+    const commands: any[] = [];
     for (const descriptor of SCENE_NAVIGATION_RECORDS) {
       if (!sceneNavigationDiffRecords(commands, previous, next, descriptor)) return { safe: false, commands: [] };
     }
@@ -297,7 +317,7 @@
       const nextValue = sceneNavigationNullableArray(next, descriptor.field);
       if (!previousValue.valid || !nextValue.valid) return { safe: false, commands: [] };
       if (!sceneNavigationJSONEqual(previousValue.value, nextValue.value)) {
-        const data = {};
+        const data: Record<string, any> = {};
         data[descriptor.field] = sceneNavigationClone(nextValue.value);
         commands.push({ kind: descriptor.kind, data: data });
       }
@@ -326,7 +346,7 @@
   // from the last scene actually applied to the engine, not from a stale page
   // manifest. A command failure poisons only that record; its caller then uses
   // the existing dispose+remount fallback, which recovers from partial work.
-  function sceneNavigationTryReuse(record, previousProps, nextProps) {
+  function sceneNavigationTryReuse(record: any, previousProps: any, nextProps: any) {
     if (!record || (typeof record !== "object" && typeof record !== "function")) return Promise.resolve(false);
     const previousTail = sceneNavigationTails.get(record) || Promise.resolve();
     const result = previousTail.then(async function() {

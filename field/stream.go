@@ -20,8 +20,13 @@ type streamState struct {
 }
 
 type topicState struct {
-	last        *Field          // most recent published field (delta base)
-	subscribers []chan<- *Field // local in-process subscribers
+	// mu serializes one publish end to end (baseline selection, encoding,
+	// delivery, baseline commit) so concurrent publishers on a topic
+	// cannot emit deltas against the same predecessor.
+	mu          sync.Mutex
+	last        *Field          // privately owned reconstruction of the last publish (delta base)
+	subscribers []chan<- *Field // local in-process subscribers, guarded by mu
+	resync      bool            // a subscriber joined since the last publish; next auto publish is a keyframe
 }
 
 var streams = &streamState{topics: make(map[*hub.Hub]map[string]*topicState)}
@@ -52,7 +57,10 @@ func (s *streamState) get(h *hub.Hub, topic string) *topicState {
 // If opts.DeltaAgainst is nil and a previous field exists for this topic,
 // PublishField automatically uses the previous field as the delta base.
 func PublishField(h *hub.Hub, topic string, f *Field, opts QuantizeOptions) error {
-	q, err := quantizeAndDispatch(h, topic, f, opts)
+	state := topicStateFor(h, topic)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	q, err := quantizeAndDispatchLocked(state, f, opts)
 	if err != nil {
 		return err
 	}
@@ -89,7 +97,10 @@ const fieldBinaryPrefix byte = 0x00
 // The stock GoSX browser runtime ignores binary hub frames, so a caller must
 // supply its own decoder before switching a page to this transport.
 func PublishFieldBinary(h *hub.Hub, topic string, f *Field, opts QuantizeOptions) (int, error) {
-	q, err := quantizeAndDispatch(h, topic, f, opts)
+	state := topicStateFor(h, topic)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	q, err := quantizeAndDispatchLocked(state, f, opts)
 	if err != nil {
 		return 0, err
 	}
@@ -130,41 +141,76 @@ func DecodeFieldFrame(frame []byte) (string, *Quantized, error) {
 	return topic, q, nil
 }
 
-// quantizeAndDispatch runs the shared part of both publish paths: it picks the
-// delta base, quantizes, records the new base, and hands the decoded field to
-// the local subscribers.
-func quantizeAndDispatch(h *hub.Hub, topic string, f *Field, opts QuantizeOptions) (*Quantized, error) {
+// topicStateFor returns the topic state for (h, topic), creating it if needed.
+func topicStateFor(h *hub.Hub, topic string) *topicState {
 	streams.mu.Lock()
-	state := streams.get(h, topic)
-	if opts.DeltaAgainst == nil {
-		opts.DeltaAgainst = state.last
+	defer streams.mu.Unlock()
+	return streams.get(h, topic)
+}
+
+// cloneField deep-copies f so the stream baseline never aliases caller data.
+func cloneField(f *Field) *Field {
+	if f == nil {
+		return nil
 	}
-	subs := make([]chan<- *Field, len(state.subscribers))
-	copy(subs, state.subscribers)
-	streams.mu.Unlock()
+	cp := *f
+	cp.Data = append([]float32(nil), f.Data...)
+	return &cp
+}
+
+// quantizeAndDispatch runs the shared part of both publish paths under the
+// topic lock: it picks the delta base, quantizes, records the new base, and
+// hands the decoded field to the local subscribers.
+func quantizeAndDispatch(h *hub.Hub, topic string, f *Field, opts QuantizeOptions) (*Quantized, error) {
+	state := topicStateFor(h, topic)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return quantizeAndDispatchLocked(state, f, opts)
+}
+
+// quantizeAndDispatchLocked is quantizeAndDispatch with state.mu held. The
+// baseline is a privately owned reconstruction of the last published field —
+// never the caller's *Field, whose buffer the caller may reuse, and never the
+// lossy original, which only the publisher could reproduce. Automatic deltas
+// are computed against that reconstruction, so a wire receiver applying the
+// same deltas reconstructs exactly what local subscribers receive.
+func quantizeAndDispatchLocked(state *topicState, f *Field, opts QuantizeOptions) (*Quantized, error) {
+	base := opts.DeltaAgainst
+	auto := base == nil
+	if auto {
+		base = state.last
+		if base != nil && f != nil && (state.resync || base.Resolution != f.Resolution || base.Components != f.Components) {
+			// A subscriber joined since the last frame (or the shape
+			// changed): send a keyframe so late receivers can recover
+			// the baseline deltas assume.
+			base = nil
+		}
+	}
+	if base != nil {
+		opts.DeltaAgainst = base
+	} else {
+		opts.DeltaAgainst = nil
+	}
 
 	q, err := f.QuantizeChecked(opts)
 	if err != nil {
 		return nil, err
 	}
 
-	var decoded *Field
-	if len(subs) > 0 {
-		decoded, err = decodeForSubscriber(q, opts.DeltaAgainst)
-		if err != nil {
-			return nil, err
-		}
+	// Always reconstruct: local subscribers and the next delta base must
+	// both observe the lossy wire value, not the publisher's original.
+	decoded, err := decodeForSubscriber(q, base)
+	if err != nil {
+		return nil, err
 	}
 
-	streams.mu.Lock()
-	state = streams.get(h, topic)
-	state.last = f
-	streams.mu.Unlock()
+	// Commit the new baseline only after encoding succeeded.
+	state.last = cloneField(decoded)
+	if auto && base == nil {
+		state.resync = false
+	}
 
-	// Local dispatch — decode once and share the decoded *Field across all
-	// local subscribers. Subscribers must treat the received *Field as
-	// read-only; this is the documented contract for SubscribeField.
-	for _, ch := range subs {
+	for _, ch := range state.subscribers {
 		select {
 		case ch <- decoded:
 		default:
@@ -201,9 +247,19 @@ func decodeForSubscriber(q *Quantized, base *Field) (*Field, error) {
 // follow-up if/when needed.
 func SubscribeField(h *hub.Hub, topic string) <-chan *Field {
 	ch := make(chan *Field, 4)
-	streams.mu.Lock()
-	state := streams.get(h, topic)
+	state := topicStateFor(h, topic)
+	state.mu.Lock()
 	state.subscribers = append(state.subscribers, ch)
-	streams.mu.Unlock()
+	if state.last != nil {
+		// Late joiner: hand over the current baseline now, and make the
+		// next automatic publish a keyframe for wire receivers, which
+		// otherwise only ever see deltas against a baseline they missed.
+		state.resync = true
+		select {
+		case ch <- cloneField(state.last):
+		default:
+		}
+	}
+	state.mu.Unlock()
 	return ch
 }

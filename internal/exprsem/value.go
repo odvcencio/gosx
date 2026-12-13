@@ -274,6 +274,9 @@ func Equal(x, y Scalar) (equal, handled bool) {
 		return x.Kind == Nil && y.Kind == Nil, true
 	}
 	if IsNumber(x) || IsNumber(y) {
+		if x.Kind == Float && y.Kind == Float {
+			return x.F == y.F, true
+		}
 		if (x.Kind == Int || x.Kind == Uint) && (y.Kind == Int || y.Kind == Uint) {
 			return Compare(x, y) == 0, true
 		}
@@ -382,6 +385,21 @@ func Compare(x, y Scalar) int {
 			return 1
 		}
 		return 0
+	}
+	// Mixed integer/float: compare exactly for finite floats so values
+	// above 2^53 agree with Equal (which uses ExactNumber).
+	if ((x.Kind == Int || x.Kind == Uint) && y.Kind == Float) || ((y.Kind == Int || y.Kind == Uint) && x.Kind == Float) {
+		f := y.F
+		if x.Kind == Float {
+			f = x.F
+		}
+		if !math.IsInf(f, 0) && !math.IsNaN(f) {
+			if l, lok := ExactNumber(x); lok {
+				if r, rok := ExactNumber(y); rok {
+					return l.Cmp(r)
+				}
+			}
+		}
 	}
 	if x.Kind == String || y.Kind == String {
 		return strings.Compare(Format(x), Format(y))

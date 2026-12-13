@@ -84,8 +84,7 @@ $common = @('-d3d12', (Join-Path $bin.FullName $profiles[0]),
             '-webview2', (Join-Path $bin.FullName $profiles[1]),
             '-root', $runtime, '-out', $captures, '-repeat', '2', '-tolerance', '2')
 
-# Always check repeatability and retain both sets of evidence. The numeric
-# budgets can be enabled after recording a baseline on the CI adapter.
+# Both modes check repeatability and retain captures. -MeasureOnly skips numeric limits.
 $basicBudget = @()
 $texturedBudget = @()
 if (-not $MeasureOnly) {

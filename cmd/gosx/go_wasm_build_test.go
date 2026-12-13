@@ -368,3 +368,29 @@ func TestGoWASMBuildTagsSelectSource(t *testing.T) {
 		t.Fatal("untagged build selected the foo source")
 	}
 }
+
+func TestGoWASMBuildTagsApplyToDiscoveryAndWASMOnly(t *testing.T) {
+	sizeTestCompressor(t)
+	t.Setenv("GOSX_SKIP_VERSION_CHECK", "1")
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "go.mod"), "module example.com/tag-only\n\ngo 1.24\n")
+	mustWriteFile(t, filepath.Join(dir, "gosx.config.json"), `{"build":{"goWASM":{"app":"./cmd/app"}}}`)
+	mustWriteFile(t, filepath.Join(dir, "cmd", "app", "main.go"), "//go:build demo\n\npackage main\n\nfunc main() {}\n")
+	entries := map[string]string{"app": "./cmd/app"}
+
+	if _, err := buildGoWASMAssetsWithOptions(dir, filepath.Join(dir, "dist"), entries, false); err == nil {
+		t.Fatal("tag-only package built without the tag")
+	}
+	if _, err := buildGoWASMAssetsWithOptions(dir, filepath.Join(dir, "dist"), entries, false, "demo"); err != nil {
+		t.Fatalf("tag-only package rejected by go list even with the tag: %v", err)
+	}
+	if err := RunBuildWithOptions(dir, BuildOptions{GoWASMOnly: true}); err == nil {
+		t.Fatal("wasm-only build succeeded without the tag")
+	}
+	if err := RunBuildWithOptions(dir, BuildOptions{GoWASMOnly: true, GoTags: []string{"demo"}}); err != nil {
+		t.Fatalf("wasm-only build dropped GoTags: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "dist", "go-wasm", "build.json")); err != nil {
+		t.Fatalf("wasm-only build produced no manifest: %v", err)
+	}
+}

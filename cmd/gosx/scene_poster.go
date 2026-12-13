@@ -148,6 +148,9 @@ func runScenePosterCommand(args []string, stdout io.Writer) error {
 	if strings.TrimSpace(*outPath) != "" && len(files) != 1 {
 		return fmt.Errorf("--out names one file but %d scenes were selected; use --out-dir", len(files))
 	}
+	if destinationCollision := findScenePosterCollision(files, *outDir); destinationCollision != "" {
+		return fmt.Errorf("scene poster destinations collide: %s", destinationCollision)
+	}
 
 	render := preview.Options{Width: *width, Height: *height, Time: *timeSeconds, Background: *background,
 		DisableShadows: *fast, DisablePostFX: *fast, MaxSegments: *maxSegments}
@@ -330,6 +333,26 @@ func scenePosterDestination(scenePath, outPath, outDir string) string {
 	base = strings.TrimSuffix(base, ".scene")
 	base = strings.TrimSuffix(base, ".sceneir")
 	return filepath.Join(dir, base+".poster.png")
+}
+
+// findScenePosterCollision reports two inputs that would write the same
+// --out-dir poster (scene copies in different directories share a basename),
+// or "" when every destination is distinct. It runs before any rendering.
+func findScenePosterCollision(files []string, outDir string) string {
+	seen := make(map[string]string, len(files))
+	for _, file := range files {
+		destination := scenePosterDestination(file, "", outDir)
+		if destination == "" {
+			continue
+		}
+		// Judge collision case-insensitively: destinations differing only by case are the same file on case-insensitive volumes.
+		key := strings.ToLower(destination)
+		if previous, ok := seen[key]; ok {
+			return fmt.Sprintf("%s and %s both write %s", previous, file, destination)
+		}
+		seen[key] = file
+	}
+	return ""
 }
 
 func printScenePoster(w io.Writer, report scenePosterReport) {

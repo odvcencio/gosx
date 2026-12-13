@@ -284,3 +284,31 @@ func TestLayoutIsRepeatable(t *testing.T) {
 		t.Errorf("megaship has %d decks", len(a.Decks))
 	}
 }
+
+func TestElevatorAdmitRejectsZeroCapacityAndHugeParty(t *testing.T) {
+	l := StandardLayout(Liner())
+	lift := -1
+	for i := range l.Portals {
+		if l.Portals[i].Kind == Elevator {
+			lift = i
+			break
+		}
+	}
+	if lift < 0 {
+		t.Fatal("no elevator portal")
+	}
+	flow := l.NewFlow()
+	l.Portals[lift].Capacity = 0
+	if _, _, ok := flow.Admit(&l, lift, 0, 1, 1, 0); ok {
+		t.Fatal("zero-capacity elevator admitted a passenger")
+	}
+	l.Portals[lift].Capacity = 20
+	start, arrive, ok := flow.Admit(&l, lift, 0, 1, math.MaxInt, 0)
+	if !ok {
+		t.Fatal("huge party at capacity 20 rejected")
+	}
+	trip := l.Portals[lift].TripTime(0, 1)
+	if !(arrive >= start+trip) || math.IsInf(arrive, 0) || math.IsNaN(arrive) {
+		t.Fatalf("arrive %v before boarding/trip %v", arrive, trip)
+	}
+}

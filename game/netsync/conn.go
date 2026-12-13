@@ -55,19 +55,57 @@ func (e netsyncError) Error() string { return "netsync: " + string(e) }
 
 const errNotOpen = netsyncError("connection not open")
 
+// Bounds on queued and recycled frame storage. Queued bytes/frames cap what
+// an unpolled consumer holds; the free-list caps stop a burst's buffers from
+// being retained for the connection's lifetime. Tests override the queue
+// fields directly.
+const (
+	defaultMaxQueuedFrames = 512
+	defaultMaxQueuedBytes  = 16 << 20
+	maxFreeFrames          = 64
+	maxFreeBytes           = 4 << 20
+)
+
 // frameQueue holds received frames with buffer reuse, so a transport that
 // copies frames out of its own storage does not allocate per frame once warm.
 type frameQueue struct {
-	frames [][]byte
-	free   [][]byte
+	frames    [][]byte
+	free      [][]byte
+	bytes     int // sum of len(frame) over queued frames
+	freeBytes int // sum of cap(buf) over free buffers
+	maxFrames int // zero selects defaultMaxQueuedFrames
+	maxBytes  int // zero selects defaultMaxQueuedBytes
+	overflow  bool
 }
 
-func (q *frameQueue) push(frame []byte) {
+func (q *frameQueue) limits() (maxFrames, maxBytes int) {
+	maxFrames, maxBytes = q.maxFrames, q.maxBytes
+	if maxFrames <= 0 {
+		maxFrames = defaultMaxQueuedFrames
+	}
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxQueuedBytes
+	}
+	return maxFrames, maxBytes
+}
+
+// push queues frame and reports whether it was accepted. On overflow the
+// frame is dropped, overflow is latched for the connection to act on (Poll
+// closes so the client resynchronizes), and bounded storage is preserved.
+func (q *frameQueue) push(frame []byte) bool {
+	maxFrames, maxBytes := q.limits()
+	if len(frame) > maxBytes || len(q.frames) >= maxFrames || q.bytes+len(frame) > maxBytes {
+		q.overflow = true
+		return false
+	}
 	var buf []byte
 	if n := len(q.free); n > 0 {
 		buf, q.free = q.free[n-1][:0], q.free[:n-1]
+		q.freeBytes -= cap(buf)
 	}
 	q.frames = append(q.frames, append(buf, frame...))
+	q.bytes += len(frame)
+	return true
 }
 
 // take moves the queued frames into out (reusing its storage) and empties
@@ -76,13 +114,18 @@ func (q *frameQueue) take(out [][]byte) [][]byte {
 	out = append(out[:0], q.frames...)
 	clear(q.frames)
 	q.frames = q.frames[:0]
+	q.bytes = 0
 	return out
 }
 
 func (q *frameQueue) recycle(frames [][]byte) {
 	for _, f := range frames {
-		if cap(f) <= 1<<16 { // keep small buffers; large keyframes are rare
+		// Keep small buffers; large keyframes are rare. Both the count and
+		// the retained bytes are capped so a burst cannot pin its buffers
+		// for the connection's lifetime.
+		if cap(f) <= 1<<16 && len(q.free) < maxFreeFrames && q.freeBytes+cap(f) <= maxFreeBytes {
 			q.free = append(q.free, f)
+			q.freeBytes += cap(f)
 		}
 	}
 }

@@ -441,6 +441,15 @@
     }
   }
 
+  function engineMountConfigIdentical(outgoingEntry, incomingEntry) {
+    try {
+      return JSON.stringify(outgoingEntry.litSurface || null) === JSON.stringify(incomingEntry.litSurface || null)
+        && JSON.stringify(outgoingEntry.pixelSurface || null) === JSON.stringify(incomingEntry.pixelSurface || null);
+    } catch (_e) {
+      return false;
+    }
+  }
+
   function runtimePayloadIdentical(outgoingEntry, incomingEntry) {
     try {
       return JSON.stringify(normalizeRuntimePayload(outgoingEntry)) === JSON.stringify(normalizeRuntimePayload(incomingEntry));
@@ -484,7 +493,8 @@
           normalizeRuntimePayload(outgoingEntry),
           normalizeRuntimePayload(incomingEntry),
         )) continue;
-      } else if (!runtimePayloadIdentical(outgoingEntry, incomingEntry)) {
+      } else if (!runtimePayloadIdentical(outgoingEntry, incomingEntry)
+        || !engineMountConfigIdentical(outgoingEntry, incomingEntry)) {
         continue;
       }
       reusable.add(engineID);

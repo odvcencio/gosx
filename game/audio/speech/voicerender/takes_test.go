@@ -304,3 +304,31 @@ func TestBoothPageCarriesRecorderAndMeter(t *testing.T) {
 		t.Error("worklet does not register a processor")
 	}
 }
+
+func TestTakesRejectTraversalVoiceName(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "takes")
+	sentinel := filepath.Join(root, "evil", "hi.mid.wav")
+	if err := os.MkdirAll(filepath.Dir(sentinel), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sentinel, []byte("keep me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tk := &Takes{Dir: dir}
+	req := speech.Request{Key: "hi", Variant: "mid", Voice: "../evil"}
+	a := loudness.Audio{Rate: 48000, Samples: []float64{0.5, -0.5}}
+	if err := tk.Save(req, a); err == nil {
+		t.Fatal("Save accepted a traversing voice name")
+	}
+	if _, _, err := tk.Take(req); err == nil {
+		t.Fatal("Take accepted a traversing voice name")
+	}
+	if tk.Has(req) {
+		t.Fatal("Has reported a take for a traversing voice name")
+	}
+	data, err := os.ReadFile(sentinel)
+	if err != nil || string(data) != "keep me" {
+		t.Fatalf("sentinel outside Takes.Dir changed: %q, %v", data, err)
+	}
+}

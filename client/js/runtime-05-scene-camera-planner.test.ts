@@ -264,8 +264,17 @@ test("bootstrap Scene3D WebGL shaders use shared camera depth contract", () => {
   assert.match(core, /float clipZ = \(\(nearDepth \+ farDepth\) \* rangeInv\) \* local\.z \+ \(2\.0 \* nearDepth \* farDepth \* rangeInv\);/);
   assert.match(core, /vec4\(local\.x \* focal \/ max\(u_aspect, 0\.0001\), local\.y \* focal, clipZ, depth\)/);
   assert.match(core, /float clipDepth = \(\(depth - nearDepth\) \/ max\(farDepth - nearDepth, 0\.0001\)\) \* 2\.0 - 1\.0/);
-  assert.match(core, /result\.depthRangeLocation = gl\.getUniformLocation\(program, "u_depth_range"\)/);
-  assert.match(core, /result\.surfaceDepthRangeLocation = surfaceProgram \? gl\.getUniformLocation\(surfaceProgram, "u_depth_range"\)/);
+  // Actual path goes through the local `un` helper (alias for
+  // gl.getUniformLocation) defined in createSceneWebGLResources.
+  assert.match(core, /const un = \(p, n\) => gl\.getUniformLocation\(p, n\);/);
+  assert.match(core, /result\.depthRangeLocation = un\(program, "u_depth_range"\);/);
+  assert.match(core, /result\.surfaceDepthRangeLocation = surfaceProgram \? un\(surfaceProgram, "u_depth_range"\) : null;/);
+  // Absence behavior: without a surfaceProgram the surface initializer
+  // only records a null depth-range location and returns before querying
+  // any surface uniforms, and initializeSurface is invoked directly
+  // (not deferred) so surfaceDepthRangeLocation stays null.
+  assert.match(core, /if \(!surfaceProgram\) return;/);
+  assert.match(core, /if \(surfaceProgram\) defer\(surfaceProgram, initializeSurface\);\s*else initializeSurface\(\);/);
   assert.match(core, /gl\.uniform2f\(resources\.depthRangeLocation, camera\.near, camera\.far\)/);
   assert.match(core, /gl\.uniform2f\(resources\.surfaceDepthRangeLocation, camera\.near, camera\.far\)/);
   assert.match(core, /gl\.uniform2f\(thickProgram\.depthRangeLocation, camera\.near, camera\.far\)/);

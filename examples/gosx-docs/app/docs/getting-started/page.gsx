@@ -6,6 +6,9 @@ func QuickstartPage() Node {
 
 func Page() Node {
 	return <div class="prose getting-started">
+		<p>
+			Want to try GSX before you install anything? Open the <a href="/demos/playground" data-gosx-native="true">live compiler playground</a> and edit a component in your browser. When you want a real project, the three commands below get you there.
+		</p>
 		<section class="quickstart" aria-labelledby="quickstart-heading">
 			<div class="quickstart__grid">
 				<div class="quickstart__commands">
@@ -21,11 +24,7 @@ func Page() Node {
 						fetchpriority="high"
 						decoding="async"
 					></img>
-					<figcaption>
-						After it starts, open
-						<code>http://localhost:8080</code>
-						.
-					</figcaption>
+					<figcaption>After it starts, open <code>http://localhost:8080</code>.</figcaption>
 				</figure>
 			</div>
 			<p class="quickstart__tutorial">
@@ -59,47 +58,19 @@ func Page() Node {
 			<h2>Troubleshooting</h2>
 			<h3>Markup does not parse</h3>
 			<p>
-				Run
-				<code>gosx check app/page.gsx</code>
-				. Unclosed and mismatched tags fail with a file, line, column, source excerpt, and fix hint. For example,
-				<code>{"<h2>Next steps</h3>"}</code>
-				reports
-				<code>
-					{"mismatched closing tag </h3>; expected </h2>"}
-				</code>
-				. Change the closing tag to
-				<code>{"</h2>"}</code>
-				. A missing closing tag reports
-				<code>{"unclosed tag <h2>; expected </h2>"}</code>
-				. Markup that produces zero components also fails the check.
+				Run <code>gosx check app/page.gsx</code>. Unclosed and mismatched tags fail with a file, line, column, source excerpt, and fix hint. For example, <code>{"<h2>Next steps</h3>"}</code> reports <code>{"mismatched closing tag </h3>; expected </h2>"}</code>. Change the closing tag to <code>{"</h2>"}</code>. A missing closing tag reports <code>{"unclosed tag <h2>; expected </h2>"}</code>. Markup that produces zero components also fails the check.
 			</p>
 			<h3>A page fails while rendering</h3>
 			<p>
-				Use
-				<code>gosx dev</code>
-				to see the render error in the browser, including its source position and offending expression. Fix the source and save to reload. The development error page also appears when the app defines an error component. Production uses the app's error page or a generic server error page. It does not show these development details.
-				<code>GOSX_ENV=production</code>
-				disables the development error page even if
-				<code>GOSX_DEV=1</code>
-				is set.
+				Use <code>gosx dev</code> to see the render error in the browser, including its source position and offending expression. Fix the source and save to reload. The development error page also appears when the app defines an error component. Production uses the app's error page or a generic server error page and never shows these development details. <code>GOSX_ENV=production</code> disables the development error page even if <code>GOSX_DEV=1</code> is set.
 			</p>
 			<h3>Go is too old</h3>
 			<p>
-				Check
-				<code>go version</code>
-				. Install Go 1.26 or newer, then rerun
-				<code>
-					go install m31labs.dev/gosx/cmd/gosx@latest
-				</code>
-				.
+				Check <code>go version</code>. Install Go 1.26 or newer, then rerun <code>go install m31labs.dev/gosx/cmd/gosx@latest</code>.
 			</p>
 			<h3>Port 8080 is already in use</h3>
 			<p>
-				Start the app on a free port with
-				<code>PORT=8116 go run .</code>
-				, then open
-				<code>http://localhost:8116</code>
-				.
+				Start the app on a free port with <code>PORT=8116 go run .</code>, then open <code>http://localhost:8116</code>.
 			</p>
 		</section>
 		<section id="project-files" class="docs-section-block">

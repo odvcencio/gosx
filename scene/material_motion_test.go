@@ -159,6 +159,94 @@ func TestMaterialMotionProgram_ScalarUniform(t *testing.T) {
 	}
 }
 
+// TestMaterialMotionProgram_Vec2Uniform verifies an Arity:2 uniform lowers to
+// an ArityVec2 track and evals correctly mid-segment.
+func TestMaterialMotionProgram_Vec2Uniform(t *testing.T) {
+	props := Props{Graph: Graph{Nodes: []Node{Mesh{ID: "vec2-cube", Geometry: BoxGeometry{Width: 1, Height: 1, Depth: 1}, MaterialAnims: []MaterialUniformAnim{{Uniform: "uvScale", Arity: 2, Times: []float64{0, 1}, Values: []float64{0, 2, 2, 4}, Interp: "LINEAR"}}}}}}
+	ir := props.SceneIR()
+	if len(ir.MaterialMotionProgram) == 0 {
+		t.Fatal("MaterialMotionProgram is empty for vec2 uniform")
+	}
+	tl, targetRefs, propRefs, err := motion.DecodeProgram(ir.MaterialMotionProgram)
+	if err != nil {
+		t.Fatalf("DecodeProgram error: %v", err)
+	}
+	track := tl.Children[0].Track
+	if track.Keys[0].Value.Arity != motion.ArityVec2 {
+		t.Errorf("key arity = %v, want ArityVec2 (%v)", track.Keys[0].Value.Arity, motion.ArityVec2)
+	}
+	if targetRefs[track.TargetID] != "vec2-cube" || propRefs[track.PropID] != "uvScale" {
+		t.Errorf("refs = %q/%q, want vec2-cube/uvScale", targetRefs[track.TargetID], propRefs[track.PropID])
+	}
+	buf := motion.NewWriteBuf(32)
+	motion.Eval(tl, 0.5, motion.Policy{}, buf)
+	got := buf.Writes()
+	if len(got) != 5 {
+		t.Fatalf("expected 5 floats (target,prop,arity,x,y), got %d: %v", len(got), got)
+	}
+	if got[2] != float64(motion.ArityVec2) {
+		t.Errorf("arity = %v, want ArityVec2", got[2])
+	}
+	want := []float64{1, 3}
+	for i, w := range want {
+		if math.Abs(got[3+i]-w) > 1e-9 {
+			t.Errorf("uvScale@0.5 component[%d] = %.10f, want %.10f", i, got[3+i], w)
+		}
+	}
+}
+
+// TestMaterialMotionProgram_Vec2Oscillator verifies an Arity:2 oscillator
+// lowers to a GenOscillator/ArityVec2 track emitting base at t=0 and
+// base+amp at a quarter period.
+func TestMaterialMotionProgram_Vec2Oscillator(t *testing.T) {
+	const eps = 1e-9
+	props := Props{Graph: Graph{Nodes: []Node{Mesh{ID: "vec2-pulse", Geometry: BoxGeometry{Width: 1, Height: 1, Depth: 1}, MaterialAnims: []MaterialUniformAnim{{Uniform: "uvOffset", Arity: 2, Oscillator: &MaterialOscillatorAnim{Base: []float64{1, 2}, Amplitude: []float64{0.5, 1}, Freq: []float64{1, 1}, Phase: []float64{0, 0}}}}}}}}
+	ir := props.SceneIR()
+	if len(ir.MaterialMotionProgram) == 0 {
+		t.Fatal("MaterialMotionProgram is empty for vec2 oscillator")
+	}
+	tl, targetRefs, propRefs, err := motion.DecodeProgram(ir.MaterialMotionProgram)
+	if err != nil {
+		t.Fatalf("DecodeProgram error: %v", err)
+	}
+	track := tl.Children[0].Track
+	if track == nil || track.Gen == nil {
+		t.Fatal("decoded track has no generator")
+	}
+	if track.Gen.Kind != motion.GenOscillator {
+		t.Errorf("Gen.Kind = %v, want GenOscillator", track.Gen.Kind)
+	}
+	if track.Gen.OscArity != motion.ArityVec2 {
+		t.Errorf("OscArity = %v, want ArityVec2 (%v)", track.Gen.OscArity, motion.ArityVec2)
+	}
+	if targetRefs[track.TargetID] != "vec2-pulse" || propRefs[track.PropID] != "uvOffset" {
+		t.Errorf("refs = %q/%q, want vec2-pulse/uvOffset", targetRefs[track.TargetID], propRefs[track.PropID])
+	}
+	buf := motion.NewWriteBuf(32)
+	for _, tc := range []struct {
+		time float64
+		want []float64
+	}{
+		{0, []float64{1, 2}},
+		{0.25, []float64{1.5, 3}},
+	} {
+		buf.Reset()
+		motion.Eval(tl, tc.time, motion.Policy{}, buf)
+		got := buf.Writes()
+		if len(got) != 5 {
+			t.Fatalf("t=%v: expected 5 floats, got %d: %v", tc.time, len(got), got)
+		}
+		if got[2] != float64(motion.ArityVec2) {
+			t.Errorf("t=%v arity = %v, want ArityVec2", tc.time, got[2])
+		}
+		for i, w := range tc.want {
+			if math.Abs(got[3+i]-w) > eps {
+				t.Errorf("t=%v component[%d] = %.10f, want %.10f (full: %v)", tc.time, i, got[3+i], w, got)
+			}
+		}
+	}
+}
+
 // TestMaterialMotionProgram_NoneIsNil verifies a mesh with no MaterialAnims
 // leaves MaterialMotionProgram nil and the JSON omits the key.
 func TestMaterialMotionProgram_NoneIsNil(t *testing.T) {
@@ -503,8 +591,8 @@ func TestMaterialMotionProgram_OscillatorBadArity(t *testing.T) {
 					MaterialAnims: []MaterialUniformAnim{
 						{
 							Uniform:    "emissive",
-							Arity:      2, // invalid (not 1/3/4)
-							Oscillator: &MaterialOscillatorAnim{Base: []float64{0, 0}},
+							Arity:      5, // invalid (not 1/2/3/4)
+							Oscillator: &MaterialOscillatorAnim{Base: []float64{0, 0, 0, 0, 0}},
 						},
 					},
 				},
@@ -515,6 +603,88 @@ func TestMaterialMotionProgram_OscillatorBadArity(t *testing.T) {
 	if len(ir.MaterialMotionProgram) != 0 {
 		t.Errorf("expected no MaterialMotionProgram for bad oscillator arity, got %d bytes", len(ir.MaterialMotionProgram))
 	}
+}
+
+// scalarMaterialAnim is a one-track anim shared by the lowering tests below.
+func scalarMaterialAnim() []MaterialUniformAnim {
+	return []MaterialUniformAnim{{
+		Uniform: "roughness",
+		Arity:   1,
+		Times:   []float64{0, 1},
+		Values:  []float64{0.2, 0.8},
+		Interp:  "LINEAR",
+	}}
+}
+
+// assertMaterialMotionTrack verifies ir carries a TargetMaterial track for
+// wantRef/wantProp in both MaterialTracks and the encoded program.
+func assertMaterialMotionTrack(t *testing.T, ir SceneIR, wantRef, wantProp string) {
+	t.Helper()
+	if len(ir.MaterialTracks) == 0 {
+		t.Fatalf("MaterialTracks is empty, want a track for %q/%q", wantRef, wantProp)
+	}
+	if len(ir.MaterialMotionProgram) == 0 {
+		t.Fatalf("MaterialMotionProgram is empty, want encoded track for %q/%q", wantRef, wantProp)
+	}
+	tl, targetRefs, propRefs, err := motion.DecodeProgram(ir.MaterialMotionProgram)
+	if err != nil {
+		t.Fatalf("DecodeProgram error: %v", err)
+	}
+	for _, child := range tl.Children {
+		trk := child.Track
+		if trk == nil || trk.Target.Kind != motion.TargetMaterial {
+			continue
+		}
+		if trk.TargetID < 0 || trk.TargetID >= len(targetRefs) || trk.PropID < 0 || trk.PropID >= len(propRefs) {
+			continue
+		}
+		if targetRefs[trk.TargetID] == wantRef && propRefs[trk.PropID] == wantProp {
+			return
+		}
+	}
+	t.Fatalf("no encoded material track for %q/%q (targets=%v props=%v)", wantRef, wantProp, targetRefs, propRefs)
+}
+
+func TestMaterialMotionPoints(t *testing.T) {
+	props := Props{Graph: Graph{Nodes: []Node{
+		Points{ID: "pts-1", Count: 4, MaterialAnims: scalarMaterialAnim()},
+	}}}
+	assertMaterialMotionTrack(t, props.SceneIR(), "points:pts-1", "roughness")
+}
+
+func TestMaterialMotionInstancedMesh(t *testing.T) {
+	props := Props{Graph: Graph{Nodes: []Node{
+		InstancedMesh{ID: "inst-1", Count: 2, Geometry: BoxGeometry{Width: 1, Height: 1, Depth: 1}, MaterialAnims: scalarMaterialAnim()},
+	}}}
+	assertMaterialMotionTrack(t, props.SceneIR(), "instanced:inst-1", "roughness")
+}
+
+func TestMaterialMotionComputeParticles(t *testing.T) {
+	props := Props{Graph: Graph{Nodes: []Node{
+		ComputeParticles{ID: "cpu-1", Count: 4, MaterialAnims: scalarMaterialAnim()},
+	}}}
+	assertMaterialMotionTrack(t, props.SceneIR(), "particles:cpu-1", "roughness")
+}
+
+func TestMaterialMotionModel(t *testing.T) {
+	props := Props{Graph: Graph{Nodes: []Node{
+		Model{ID: "model-1", Src: "hero.glb", MaterialAnims: scalarMaterialAnim()},
+	}}}
+	assertMaterialMotionTrack(t, props.SceneIR(), "model:model-1", "roughness")
+}
+
+func TestMaterialMotionCustomPost(t *testing.T) {
+	props := Props{PostFX: PostFX{Effects: []PostEffect{
+		CustomPost{Name: "  grade-pass  ", MaterialAnims: scalarMaterialAnim()},
+		&CustomPost{Name: "glow-pass", MaterialAnims: scalarMaterialAnim()},
+		CustomPost{Name: "   ", MaterialAnims: scalarMaterialAnim()},
+	}}}
+	ir := props.SceneIR()
+	if len(ir.MaterialTracks) != 2 {
+		t.Errorf("MaterialTracks = %d tracks, want 2 (unnamed pass skipped)", len(ir.MaterialTracks))
+	}
+	assertMaterialMotionTrack(t, ir, "post:grade-pass", "roughness")
+	assertMaterialMotionTrack(t, ir, "post:glow-pass", "roughness")
 }
 
 // tlChildCount is a nil-safe child counter for test diagnostics.

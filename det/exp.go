@@ -74,8 +74,10 @@ func Exp2(x float64) float64 {
 		Ln2Hi = 6.93147180369123816490e-01
 		Ln2Lo = 1.90821492927058770002e-10
 
-		Overflow  = 1.0239999999999999e+03
-		Underflow = -1.0740e+03
+		Overflow = 1.0239999999999999e+03
+		// Values in (-1075, -1074] round to the smallest subnormal;
+		// -1075 itself is exactly half of it and rounds to even (zero).
+		Underflow = -1.0750e+03
 	)
 
 	switch {
@@ -85,7 +87,7 @@ func Exp2(x float64) float64 {
 		return 0
 	case x > Overflow:
 		return Inf(1)
-	case x < Underflow:
+	case x <= Underflow:
 		return 0
 	}
 

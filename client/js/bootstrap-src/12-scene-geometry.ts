@@ -105,11 +105,34 @@
     }
   }
 
+  // One cached generation per sphere object (WeakMap: no retention past
+  // the object). The entry is keyed by the exact raw radius/segments
+  // values sphereSegments reads, so in-place edits to either invalidate
+  // it. Segments are frozen: they are pure local geometry shared across
+  // draws, never dynamic poses or world-space state.
+  const _sphereSegmentsCache = new WeakMap();
+
   function sphereSegments(object) {
-    return []
+    const cacheable = object !== null && typeof object === "object";
+    if (cacheable) {
+      const cached = _sphereSegmentsCache.get(object);
+      if (cached && cached.radius === object.radius && cached.segments === object.segments) {
+        return cached.value;
+      }
+    }
+    const segments = []
       .concat(circleSegments(object.radius, "xy", object.segments))
       .concat(circleSegments(object.radius, "xz", object.segments))
       .concat(circleSegments(object.radius, "yz", object.segments));
+    if (!cacheable) {
+      return segments;
+    }
+    for (const segment of segments) {
+      Object.freeze(segment);
+    }
+    Object.freeze(segments);
+    _sphereSegmentsCache.set(object, { radius: object.radius, segments: object.segments, value: segments });
+    return segments;
   }
 
   function cylinderSegments(object) {

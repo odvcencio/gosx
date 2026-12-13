@@ -105,9 +105,15 @@ func CoastSpyglass() Node {
 func CoastViews(props struct{ View, Period string }) Node {
 	request := signal.NewShared("blackglass.presentation", scene.PresentationRequest{})
 	state := signal.NewShared("blackglass.presentationState", scene.PresentationState{View: props.View, Period: props.Period})
-	selectView := func() { request.Set(scene.PresentationRequest{View: eventData, Revision: request.Get().Revision + 1}) }
-	selectPeriod := func() {
-		request.Set(scene.PresentationRequest{Period: eventData, Revision: request.Get().Revision + 1})
+	selectView := func(view string) func() {
+		return func() {
+			request.Set(scene.PresentationRequest{View: view, Revision: request.Get().Revision + 1})
+		}
+	}
+	selectPeriod := func(period string) func() {
+		return func() {
+			request.Set(scene.PresentationRequest{Period: period, Revision: request.Get().Revision + 1})
+		}
 	}
 	reset := func() {
 		request.Set(scene.PresentationRequest{View: state.Get().View, Reset: true, Revision: request.Get().Revision + 1})
@@ -117,36 +123,31 @@ func CoastViews(props struct{ View, Period string }) Node {
 			<button
 				type="button"
 				class="bgb__link"
-				onClick={selectView}
-				data-gosx-event-value="shore"
+				onClick={selectView("shore")}
 				aria-current={state.Get().View == "shore" ? "true" : nil}
 			>Shore</button>
 			<button
 				type="button"
 				class="bgb__link"
-				onClick={selectView}
-				data-gosx-event-value="glass"
+				onClick={selectView("glass")}
 				aria-current={state.Get().View == "glass" ? "true" : nil}
 			>Glass</button>
 			<button
 				type="button"
 				class="bgb__link"
-				onClick={selectView}
-				data-gosx-event-value="cliff"
+				onClick={selectView("cliff")}
 				aria-current={state.Get().View == "cliff" ? "true" : nil}
 			>Overlook</button>
 			<button
 				type="button"
 				class="bgb__link"
-				onClick={selectView}
-				data-gosx-event-value="pools"
+				onClick={selectView("pools")}
 				aria-current={state.Get().View == "pools" ? "true" : nil}
 			>Tide pools</button>
 			<button
 				type="button"
 				class="bgb__link"
-				onClick={selectView}
-				data-gosx-event-value="ship"
+				onClick={selectView("ship")}
 				aria-current={state.Get().View == "ship" ? "true" : nil}
 			>Ship view</button>
 			<button type="button" class="bgb__link bgb__reset" onClick={reset}>Reset view</button>
@@ -155,24 +156,11 @@ func CoastViews(props struct{ View, Period string }) Node {
 			<button
 				type="button"
 				class="bgb__link"
-				onClick={selectPeriod}
-				data-gosx-event-value="golden-hour"
+				onClick={selectPeriod("golden-hour")}
 				title="Jump to late afternoon"
 			>Golden hour</button>
-			<button
-				type="button"
-				class="bgb__link"
-				onClick={selectPeriod}
-				data-gosx-event-value="blue-hour"
-				title="Jump to dusk"
-			>Blue hour</button>
-			<button
-				type="button"
-				class="bgb__link"
-				onClick={selectPeriod}
-				data-gosx-event-value="noon"
-				title="Jump to midday"
-			>Midday</button>
+			<button type="button" class="bgb__link" onClick={selectPeriod("blue-hour")} title="Jump to dusk">Blue hour</button>
+			<button type="button" class="bgb__link" onClick={selectPeriod("noon")} title="Jump to midday">Midday</button>
 		</nav>
 	</div>
 }
@@ -187,14 +175,20 @@ func CoastChart(props struct{ DriftX, DriftZ, BellX, BellZ, StarX, StarZ float64
 	chartOpen := signal.NewShared("blackglass.chartOpen", false)
 	journalOpen := signal.NewShared("blackglass.journalOpen", false)
 	toggleChart := func() { browser.PreventDefault(); chartOpen.Set(!chartOpen.Get()); journalOpen.Set(false) }
-	plot := func() { browser.PreventDefault(); destination.Set(eventData) }
-	edit := func() { course.Set(value); destination.Set("") }
-	helm := func() { command.Set(scene.VesselCommand{Action: "helm", Revision: command.Get().Revision + 1}) }
-	sailUp := func() {
-		command.Set(scene.VesselCommand{Action: "trim", Trim: 1, Revision: command.Get().Revision + 1})
+	plot := func(id string) func() {
+		return func() {
+			browser.PreventDefault()
+			destination.Set(id)
+		}
 	}
-	sailDown := func() {
-		command.Set(scene.VesselCommand{Action: "trim", Trim: 0, Revision: command.Get().Revision + 1})
+	edit := func() { course.Set(value); destination.Set("") }
+	send := func(action string) func() {
+		return func() { command.Set(scene.VesselCommand{Action: action, Revision: command.Get().Revision + 1}) }
+	}
+	trim := func(amount float64) func() {
+		return func() {
+			command.Set(scene.VesselCommand{Action: "trim", Trim: amount, Revision: command.Get().Revision + 1})
+		}
 	}
 	land := func() {
 		command.Set(scene.VesselCommand{Action: "land", Revision: command.Get().Revision + 1})
@@ -203,9 +197,6 @@ func CoastChart(props struct{ DriftX, DriftZ, BellX, BellZ, StarX, StarZ float64
 	survey := func() { overview.Set(!overview.Get()) }
 	hold := func() {
 		command.Set(scene.VesselCommand{Action: "course", BearingInput: course.Get(), Revision: command.Get().Revision + 1})
-	}
-	release := func() {
-		command.Set(scene.VesselCommand{Action: "release-course", Revision: command.Get().Revision + 1})
 	}
 	return <details class="bgb__chart" open={chartOpen.Get()}>
 		<summary onClick={toggleChart}>Coastal chart</summary>
@@ -218,24 +209,9 @@ func CoastChart(props struct{ DriftX, DriftZ, BellX, BellZ, StarX, StarZ float64
 				aria-label="Coastal survey chart with live ship position"
 			>
 				<image href="/api/blackglass-chart.svg" x="-245" y="-430" width="600" height="480" />
-				<a
-					href="#coast-course"
-					onClick={plot}
-					data-gosx-event-value="drift-isle"
-					aria-label="Plot Drift Isle"
-				><circle cx={props.DriftX} cy={props.DriftZ} r="1.2" /><text x={props.DriftX+2} y={props.DriftZ-2}>Drift Isle</text></a>
-				<a
-					href="#coast-course"
-					onClick={plot}
-					data-gosx-event-value="bell-rock"
-					aria-label="Plot Bell Rock"
-				><circle cx={props.BellX} cy={props.BellZ} r="1.2" /><text x={props.BellX+2} y={props.BellZ-2}>Bell Rock</text></a>
-				<a
-					href="#coast-course"
-					onClick={plot}
-					data-gosx-event-value="starglass"
-					aria-label="Plot Starglass Isle"
-				><circle cx={props.StarX} cy={props.StarZ} r="1.2" /><text x={props.StarX+2} y={props.StarZ-2}>Starglass Isle</text></a>
+				<a href="#coast-course" onClick={plot("drift-isle")} aria-label="Plot Drift Isle"><circle cx={props.DriftX} cy={props.DriftZ} r="1.2" /><text x={props.DriftX+2} y={props.DriftZ-2}>Drift Isle</text></a>
+				<a href="#coast-course" onClick={plot("bell-rock")} aria-label="Plot Bell Rock"><circle cx={props.BellX} cy={props.BellZ} r="1.2" /><text x={props.BellX+2} y={props.BellZ-2}>Bell Rock</text></a>
+				<a href="#coast-course" onClick={plot("starglass")} aria-label="Plot Starglass Isle"><circle cx={props.StarX} cy={props.StarZ} r="1.2" /><text x={props.StarX+2} y={props.StarZ-2}>Starglass Isle</text></a>
 				<g data-coast-map-ship transform={nav.Get().MapTransform+(overview.Get()?" scale(3)":"")}><path d="M0 -4L1.7 2L0 1L-1.7 2Z" /></g>
 			</svg>
 			<p class="bgb__map-legend">N ↑ · select an island to plot its landing</p>
@@ -247,7 +223,8 @@ func CoastChart(props struct{ DriftX, DriftZ, BellX, BellZ, StarX, StarZ float64
 				<div><dt>Voyage</dt><dd>{nav.Get().DistanceLabel}</dd></div>
 			</dl>
 			<label class="bgb__course-label" for="coast-course">Course to hold</label>
-			<div class="bgb__course-row"><input
+			<div class="bgb__course-row">
+				<input
 					id="coast-course"
 					type="number"
 					min="0"
@@ -256,16 +233,24 @@ func CoastChart(props struct{ DriftX, DriftZ, BellX, BellZ, StarX, StarZ float64
 					inputmode="numeric"
 					value={course.Get()}
 					onInput={edit}
-				 /><span>degrees</span><button type="button" onClick={hold} disabled={!nav.Get().Sailing} hidden={nav.Get().Held}>Hold course</button><button type="button" onClick={release} hidden={!nav.Get().Held}>Release course</button></div>
-			<div class="bgb__chart-actions"><button type="button" onClick={helm} disabled={!nav.Get().Ready}>{nav.Get().HelmLabel}</button><button type="button" onClick={sailUp} disabled={!nav.Get().Sailing} hidden={nav.Get().Trim>0.95}>Full sail</button><button type="button" onClick={sailDown} hidden={nav.Get().Trim<=0.95}>Lower sail</button></div>
+				 />
+				<span>degrees</span>
+				<button type="button" onClick={hold} disabled={!nav.Get().Sailing} hidden={nav.Get().Held}>Hold course</button>
+				<button type="button" onClick={send("release-course")} hidden={!nav.Get().Held}>Release course</button>
+			</div>
+			<div class="bgb__chart-actions">
+				<button type="button" onClick={send("helm")} disabled={!nav.Get().Ready}>{nav.Get().HelmLabel}</button>
+				<button type="button" onClick={trim(1)} disabled={!nav.Get().Sailing} hidden={nav.Get().Trim>0.95}>Full sail</button>
+				<button type="button" onClick={trim(0)} hidden={nav.Get().Trim<=0.95}>Lower sail</button>
+			</div>
 			<button type="button" onClick={land} disabled={!nav.Get().CanLand}>{nav.Get().LandingLabel}</button>
 			<p class="bgb__chart-destination" role="status">{nav.Get().Destination}</p>
 			<p class="bgb__chart-status" role="status">{nav.Get().Status}</p>
 			<p class="bgb__chart-hint">Hold the plotted course to sail to an island. Sails lower near its pier; slow down, step ashore, then walk to the find. Manual steering takes over at any time.</p>
 			<nav class="bgb__chart-places" aria-label="Plot an island landing">
-				<button type="button" onClick={plot} data-gosx-event-value="drift-isle">Drift Isle</button>
-				<button type="button" onClick={plot} data-gosx-event-value="bell-rock">Bell Rock</button>
-				<button type="button" onClick={plot} data-gosx-event-value="starglass">Starglass Isle</button>
+				<button type="button" onClick={plot("drift-isle")}>Drift Isle</button>
+				<button type="button" onClick={plot("bell-rock")}>Bell Rock</button>
+				<button type="button" onClick={plot("starglass")}>Starglass Isle</button>
 			</nav>
 		</div>
 	</details>
@@ -342,18 +327,17 @@ func CoastPocket() Node {
 	// Either island can hydrate first; match CoastChart's instrument defaults.
 	nav := signal.NewShared("blackglass.navigation", scene.NavigationState{BearingLabel: "—", SpeedLabel: "—", WindLabel: "—", DistanceLabel: "—", HelmLabel: "Pilot ship", SailLabel: "Full sail", HoldLabel: "Hold course", LandingLabel: "Step ashore", Status: "Instruments connect when the scene is ready.", Destination: "Three islands wait offshore.", MapViewBox: "-70 -80 160 120", MapTransform: "translate(21 -42)"})
 	open := signal.NewShared("blackglass.pocket", false)
-	takeOut := func() { open.Set(true) }
-	putAway := func() { open.Set(false) }
+	setOpen := func(show bool) func() { return func() { open.Set(show) } }
 	return <div class="bgb__pocket-tools">
 		<button
 			class="bgb__link bgb__pocket"
 			type="button"
-			onClick={takeOut}
+			onClick={setOpen(true)}
 			hidden={!journal.Get().Pocket}
 			aria-label="Pull out the Game Boy"
 		>Game Boy</button>
 		<dialog id="coast-handheld" class="bgb__handheld-dialog" aria-label="Pocket handheld">
-			<button class="bgb__handheld-close" type="button" onClick={putAway}>Put away · Esc</button>
+			<button class="bgb__handheld-close" type="button" onClick={setOpen(false)}>Put away · Esc</button>
 			<p class="bgb__handheld-sailing" hidden={!nav.Get().Held}>Course held · the ship is sailing</p>
 		</dialog>
 	</div>
@@ -363,8 +347,15 @@ func CoastPocket() Node {
 func CoastDay() Node {
 	automatic := signal.NewShared("blackglass.timeAutomatic", true)
 	day := signal.NewShared("blackglass.day", scene.DayState{HourLabel: "17:30", WeatherLabel: "Coastal clouds", Automatic: true})
-	toggle := func() { automatic.Set(!automatic.Get()) }
-	return <div class="bgb__day"><span>{day.Get().HourLabel} · {day.Get().WeatherLabel}</span><button type="button" class="bgb__link" onClick={toggle} aria-pressed={automatic.Get()}>{automatic.Get()?"Hold this light":"Resume day"}</button></div>
+	return <div class="bgb__day">
+		<span>{day.Get().HourLabel} · {day.Get().WeatherLabel}</span>
+		<button
+			type="button"
+			class="bgb__link"
+			onClick={func() { automatic.Set(!automatic.Get()) }}
+			aria-pressed={automatic.Get()}
+		>{automatic.Get()?"Hold this light":"Resume day"}</button>
+	</div>
 }
 
 //gosx:island

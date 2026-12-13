@@ -160,10 +160,19 @@ func (h *heightfield) cellRange(minX, maxX, minZ, maxZ float64) (i0, i1, j0, j1 
 // gather appends the local triangles whose bounds overlap a local box, in row
 // then column order, so a query is deterministic.
 func (h *heightfield) gather(box AABB, out []meshTriangle) []meshTriangle {
+	return h.gatherSkip(box, out, 0)
+}
+
+// gatherSkip is gather after skipping the first skip accepted triangles,
+// still returning at most heightfieldMaxTriangles. Callers that must not
+// miss the contact patch of a body spanning many cells page through the
+// candidates in batches instead of taking the first batch in row order.
+func (h *heightfield) gatherSkip(box AABB, out []meshTriangle, skip int) []meshTriangle {
 	i0, i1, j0, j1, ok := h.cellRange(box.Min.X, box.Max.X, box.Min.Z, box.Max.Z)
 	if !ok {
 		return out
 	}
+	skipped := 0
 	for j := j0; j <= j1; j++ {
 		for i := i0; i <= i1; i++ {
 			low := math.Min(math.Min(h.height(i, j), h.height(i+1, j)), math.Min(h.height(i, j+1), h.height(i+1, j+1)))
@@ -177,6 +186,10 @@ func (h *heightfield) gather(box AABB, out []meshTriangle) []meshTriangle {
 				}
 				tri := h.triangle(i, j, part)
 				if tri.normal.Len2() == 0 || !tri.bounds().Overlaps(box) {
+					continue
+				}
+				if skipped < skip {
+					skipped++
 					continue
 				}
 				out = append(out, tri)
@@ -201,10 +214,7 @@ func collideHeightfieldShape(field, other *Collider, out []ContactManifold) []Co
 	if !box.IsFinite() {
 		return out
 	}
-	h.scratch = h.gather(field.localAABBFromWorld(box.Expand(contactTolerance)), h.scratch[:0])
-	if len(h.scratch) == 0 {
-		return out
-	}
+	localBox := field.localAABBFromWorld(box.Expand(contactTolerance))
 	center := field.WorldCenter()
 	basis := mat3FromQuat(field.WorldRotation())
 	sphereRadius, sphereIsBall := 0.0, other.Shape == ShapeSphere
@@ -214,29 +224,42 @@ func collideHeightfieldShape(field, other *Collider, out []ContactManifold) []Co
 	sphereCenter := other.WorldCenter()
 	var best [meshMaxManifolds]epaResult
 	bestCount := 0
-	for _, local := range h.scratch {
-		worldA := center.Add(basis.mul(local.a))
-		worldB := center.Add(basis.mul(local.b))
-		worldC := center.Add(basis.mul(local.c))
-		worldTri := meshTriangle{a: worldA, b: worldB, c: worldC, normal: basis.mul(local.normal), edgeFiltered: local.edgeFiltered}
-		if sphereIsBall {
-			if result, ok := collideSphereTriangle(sphereCenter, sphereRadius, worldA, worldB, worldC); ok {
-				result.Normal = filterMeshContactNormal(worldTri, result.PointA, result.Normal)
-				bestCount = keepDeepestResult(&best, bestCount, result)
+	// Page through every candidate batch (bounded memory) and retain the
+	// deepest contacts across batches: the first 512 triangles in row
+	// order can all lie outside the contact patch of a large body.
+	for skip := 0; ; skip += len(h.scratch) {
+		h.scratch = h.gatherSkip(localBox, h.scratch[:0], skip)
+		if len(h.scratch) == 0 {
+			break
+		}
+		batchFull := len(h.scratch) >= heightfieldMaxTriangles
+		for _, local := range h.scratch {
+			worldA := center.Add(basis.mul(local.a))
+			worldB := center.Add(basis.mul(local.b))
+			worldC := center.Add(basis.mul(local.c))
+			worldTri := meshTriangle{a: worldA, b: worldB, c: worldC, normal: basis.mul(local.normal), edgeFiltered: local.edgeFiltered}
+			if sphereIsBall {
+				if result, ok := collideSphereTriangle(sphereCenter, sphereRadius, worldA, worldB, worldC); ok {
+					result.Normal = filterMeshContactNormal(worldTri, result.PointA, result.Normal)
+					bestCount = keepDeepestResult(&best, bestCount, result)
+				}
+				continue
 			}
-			continue
+			tri := triangleShape(worldA, worldB, worldC)
+			simplex, overlap := gjkOverlap(tri, otherShape)
+			if !overlap {
+				continue
+			}
+			result, ok := epaPenetration(tri, otherShape, simplex)
+			if !ok || result.Normal.Len2() <= epsilon {
+				continue
+			}
+			result.Normal = filterMeshContactNormal(worldTri, result.PointA, result.Normal)
+			bestCount = keepDeepestResult(&best, bestCount, result)
 		}
-		tri := triangleShape(worldA, worldB, worldC)
-		simplex, overlap := gjkOverlap(tri, otherShape)
-		if !overlap {
-			continue
+		if !batchFull {
+			break
 		}
-		result, ok := epaPenetration(tri, otherShape, simplex)
-		if !ok || result.Normal.Len2() <= epsilon {
-			continue
-		}
-		result.Normal = filterMeshContactNormal(worldTri, result.PointA, result.Normal)
-		bestCount = keepDeepestResult(&best, bestCount, result)
 	}
 	for i := 0; i < bestCount; i++ {
 		out = append(out, makeContactManifold(field, other, best[i].Normal, []ContactPoint{

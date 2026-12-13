@@ -121,6 +121,10 @@ func maybeAutoEnableCrossFrameRelay(b *bridge.Bridge) {
 		}
 		return
 	}
+	if !previewRelayAuthorized(query, trustedPreviewRelays()) {
+		warnPreviewRelayDisabled("preview relay pair is not authorized by application configuration")
+		return
+	}
 	b.EnableCrossFrameRelay(query.prefix, query.origin)
 	configure := js.Global().Get("__gosx_relay_configure")
 	if configure.Type() == js.TypeFunction {
@@ -150,3 +154,35 @@ func warnPreviewRelayDisabled(reason string) {
 
 // parsePreviewModeQuery is implemented in cross_frame_parse.go (no build
 // tag) so non-js builds can unit-test it.
+
+// trustedPreviewRelays reads the application-configured trusted preview
+// pairs from window.__gosx_preview_trusted_relays, an array of
+// {prefix, allowedOrigin} objects the host page sets before the WASM
+// runtime boots. Absent or malformed entries authorize nothing.
+func trustedPreviewRelays() []trustedPreviewRelay {
+	value := js.Global().Get("__gosx_preview_trusted_relays")
+	if value.IsUndefined() || value.IsNull() || value.Get("length").Type() != js.TypeNumber {
+		return nil
+	}
+	var trusted []trustedPreviewRelay
+	for i := 0; i < value.Get("length").Int(); i++ {
+		entry := value.Index(i)
+		if !entry.Truthy() {
+			continue
+		}
+		prefix := ""
+		if v := entry.Get("prefix"); v.Type() == js.TypeString {
+			prefix = v.String()
+		}
+		origin := ""
+		if v := entry.Get("allowedOrigin"); v.Type() == js.TypeString {
+			origin = v.String()
+		} else if v := entry.Get("origin"); v.Type() == js.TypeString {
+			origin = v.String()
+		}
+		if prefix != "" && origin != "" {
+			trusted = append(trusted, trustedPreviewRelay{prefix: prefix, origin: origin})
+		}
+	}
+	return trusted
+}

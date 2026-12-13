@@ -426,6 +426,13 @@ func EstimateTargetBytes(rt RenderTargetDesc, viewportW, viewportH int) int64 {
 		return 0
 	}
 	w, h, d := norm.ResolveDimensions(viewportW, viewportH)
+	depthArg := 1
+	if norm.Dimension == RenderTargetDimension3D {
+		depthArg = d
+	}
+	if norm.MipLevelCount > MaxRenderTargetMipLevels(w, h, depthArg) {
+		return 0
+	}
 	bpp := renderTargetBytesPerPixel(norm.Format)
 	var total int64
 	mw, mh, md := w, h, d

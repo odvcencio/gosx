@@ -14,21 +14,47 @@
   const FULLSCREEN_VERTEX = "#version 300 es\nvoid main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2. - 1., 0., 1.); }";
 
   function saveState(gl: any): any {
+    const uboBindings: any[] = [];
+    if (typeof gl.getIndexedParameter === "function") {
+      const maxUbo = gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS);
+      const count = typeof maxUbo === "number" && maxUbo > 0 ? maxUbo : 0;
+      for (let i = 0; i < count; i++) {
+        uboBindings.push({
+          buffer: gl.getIndexedParameter(gl.UNIFORM_BUFFER_BINDING, i),
+          offset: gl.getIndexedParameter(gl.UNIFORM_BUFFER_OFFSET, i),
+          size: gl.getIndexedParameter(gl.UNIFORM_BUFFER_SIZE, i),
+        });
+      }
+    }
     return {
       draw: gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), read: gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), viewport: gl.getParameter(gl.VIEWPORT),
       program: gl.getParameter(gl.CURRENT_PROGRAM), vao: gl.getParameter(gl.VERTEX_ARRAY_BINDING), active: gl.getParameter(gl.ACTIVE_TEXTURE),
       blend: gl.isEnabled(gl.BLEND), depth: gl.isEnabled(gl.DEPTH_TEST), cull: gl.isEnabled(gl.CULL_FACE), scissor: gl.isEnabled(gl.SCISSOR_TEST),
       colorMask: gl.getParameter(gl.COLOR_WRITEMASK), depthMask: gl.getParameter(gl.DEPTH_WRITEMASK),
+      uniformBuffer: gl.UNIFORM_BUFFER_BINDING !== undefined ? gl.getParameter(gl.UNIFORM_BUFFER_BINDING) : null,
+      pixelPackBuffer: gl.PIXEL_PACK_BUFFER_BINDING !== undefined ? gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING) : gl.getParameter(gl.PIXEL_PACK_BUFFER),
+      pixelUnpackBuffer: gl.PIXEL_UNPACK_BUFFER_BINDING !== undefined ? gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING) : gl.getParameter(gl.PIXEL_UNPACK_BUFFER),
+      uboBindings: uboBindings,
     };
   }
   function restoreState(gl: any, s: any): void {
-    gl.bindBuffer(gl.UNIFORM_BUFFER, null); gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, null); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, s.pixelPackBuffer || null); gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, s.pixelUnpackBuffer || null);
+    if (Array.isArray(s.uboBindings)) {
+      for (let i = 0; i < s.uboBindings.length; i++) {
+        const b = s.uboBindings[i];
+        if (b && b.buffer) gl.bindBufferRange(gl.UNIFORM_BUFFER, i, b.buffer, b.offset || 0, b.size || 0);
+        else gl.bindBufferBase(gl.UNIFORM_BUFFER, i, null);
+      }
+    } else {
+      gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, null);
+    }
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, s.draw); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, s.read);
     gl.viewport(s.viewport[0], s.viewport[1], s.viewport[2], s.viewport[3]);
     gl.useProgram(s.program); gl.bindVertexArray(s.vao); gl.activeTexture(s.active);
     const set = function (cap: number, on: boolean): void { if (on) gl.enable(cap); else gl.disable(cap); };
     set(gl.BLEND, s.blend); set(gl.DEPTH_TEST, s.depth); set(gl.CULL_FACE, s.cull); set(gl.SCISSOR_TEST, s.scissor);
     gl.colorMask(s.colorMask[0], s.colorMask[1], s.colorMask[2], s.colorMask[3]); gl.depthMask(s.depthMask);
+    gl.bindBuffer(gl.UNIFORM_BUFFER, s.uniformBuffer || null);
   }
 
   function make(ctx: any): any {
@@ -200,7 +226,7 @@
     function copyBuffer(pass: any): void {
       const from = resources[pass.from], to = resources[pass.to];
       if (from.w * from.h !== to.w * to.h || to.w !== pass.width) throw new Error("elio-graph: pass " + pass.name + " cannot copy " + from.name + " into " + to.name + " at width " + pass.width);
-      if (to.copiedFrom === from && to.copiedVersion === from.version) return;
+      if (to.copiedFrom === from && to.copiedVersion === from.version && to.copiedDestVersion === to.version) return;
       let pbo = pixelBuffers.get(to.id);
       if (!pbo) {
         pbo = gl.createBuffer();
@@ -214,7 +240,7 @@
       gl.activeTexture(gl.TEXTURE0 + firstUnit); gl.bindTexture(gl.TEXTURE_2D, to.tex);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, to.w, to.h, gl.RGBA, gl.FLOAT, 0);
       gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
-      to.copiedFrom = from; to.copiedVersion = from.version; to.version++;
+      to.copiedFrom = from; to.copiedVersion = from.version; to.version++; to.copiedDestVersion = to.version;
     }
     function exchange(pairs: any[]): void { for (const pair of pairs) { const a = resources[pair[0]]; resources[pair[0]] = resources[pair[1]]; resources[pair[1]] = a; } }
     // feed uploads each fed parameter (a buffer parameter, such as probe points) into its resource.

@@ -1,9 +1,9 @@
 package server
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"m31labs.dev/gosx"
@@ -417,6 +417,14 @@ func resolveDeferredHTML(block deferredBlock) string {
 	return gosx.RenderHTML(node)
 }
 
+// jsString encodes s as a JSON string literal safe to embed in an inline
+// script: encoding/json escapes <, > and & by default, and the result is a
+// valid JavaScript string.
+func jsString(s string) string {
+	encoded, _ := json.Marshal(s)
+	return string(encoded)
+}
+
 func renderDeferredChunk(slotID, html, nonce string) string {
 	templateID := slotID + "-content"
 	// The chunk carries the same nonce the policy header names. Without it a
@@ -426,18 +434,20 @@ func renderDeferredChunk(slotID, html, nonce string) string {
 	// Pre-size to roughly the static template (~225 bytes) plus body html.
 	var b strings.Builder
 	b.Grow(256 + len(html) + len(scriptNonce) + 4*len(templateID) + 2*len(slotID))
-	b.WriteString(`<template id=`)
-	b.WriteString(strconv.Quote(templateID))
-	b.WriteString(` data-gosx-stream-template data-gosx-stream-target=`)
-	b.WriteString(strconv.Quote(slotID))
+	b.WriteString(`<template`)
+	b.WriteString(gosx.RenderAttrs(gosx.Attrs(
+		gosx.Attr("id", templateID),
+		gosx.BoolAttr("data-gosx-stream-template"),
+		gosx.Attr("data-gosx-stream-target", slotID),
+	)))
 	b.WriteString(`>`)
 	b.WriteString(html)
 	b.WriteString(`</template><script`)
 	b.WriteString(scriptNonce)
 	b.WriteString(`>(function(){var slot=document.getElementById(`)
-	b.WriteString(strconv.Quote(slotID))
+	b.WriteString(jsString(slotID))
 	b.WriteString(`);var tpl=document.getElementById(`)
-	b.WriteString(strconv.Quote(templateID))
+	b.WriteString(jsString(templateID))
 	b.WriteString(`);if(!slot||!tpl){return;}var content=tpl.content.cloneNode(true);var replaced=false;if(window.__gosx&&window.__gosx.dom&&typeof window.__gosx.dom.replaceFragment==="function"){replaced=window.__gosx.dom.replaceFragment(slot,content)===true;}if(!replaced){slot.replaceWith(content);}tpl.remove();})();</script>`)
 	return b.String()
 }

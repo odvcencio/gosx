@@ -54,16 +54,32 @@ func (o Options) key(parts ...string) string {
 	return normalized.Prefix + ":" + strings.Join(parts, ":")
 }
 
+// revalidationKey builds a revalidation key carrying the namespace's Redis
+// Cluster hash tag ({<prefix>:revalidation}). Every revalidation key for one
+// prefix hashes to that single slot, which the seq+target bump script and the
+// ancestor MGET in PathVersion require: Redis Cluster rejects multi-key
+// operations whose keys span slots with CROSSSLOT. Braces are stripped from
+// the prefix so it cannot terminate the tag early; path/tag suffixes sit after
+// the closing brace, so braces in them do not affect hashing.
+func (o Options) revalidationKey(parts ...string) string {
+	normalized := o.normalized()
+	prefix := strings.NewReplacer("{", "", "}", "").Replace(normalized.Prefix)
+	if prefix == "" {
+		prefix = defaultPrefix
+	}
+	return prefix + ":{" + prefix + ":revalidation}:" + strings.Join(parts, ":")
+}
+
 func (o Options) revalidationSeqKey() string {
-	return o.key("revalidation", "seq")
+	return o.revalidationKey("seq")
 }
 
 func (o Options) revalidationPathKey(target string) string {
-	return o.key("revalidation", "path", cleanCachePath(target))
+	return o.revalidationKey("path", cleanCachePath(target))
 }
 
 func (o Options) revalidationTagKey(tag string) string {
-	return o.key("revalidation", "tag", strings.TrimSpace(tag))
+	return o.revalidationKey("tag", strings.TrimSpace(tag))
 }
 
 func (o Options) isrArtifactBodyKey(staticDir, pagePath, file string) string {

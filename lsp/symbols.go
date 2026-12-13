@@ -77,17 +77,17 @@ func indexSourceWithSchemas(path string, source []byte, lookup schemaLookup) (so
 	tree, lang, err := gosx.Parse(source)
 	defer tree.Release()
 	if err != nil {
-		return idx, diagnosticsForError(err)
+		return idx, diagnosticsForError(string(source), err)
 	}
 
 	root := tree.RootNode()
 	if root.HasError() {
-		return idx, diagnosticsForError(gosx.DescribeParseError(root, source, lang))
+		return idx, diagnosticsForError(string(source), gosx.DescribeParseError(root, source, lang))
 	}
 
 	prog, err := ir.LowerWithGoSchemas(root, source, lang, lookup)
 	if err != nil {
-		return idx, diagnosticsForError(err)
+		return idx, diagnosticsForError(string(source), err)
 	}
 	idx.program = prog
 	idx.indexComponents()
@@ -107,7 +107,7 @@ func indexSourceWithSchemas(path string, source []byte, lookup schemaLookup) (so
 	diags := make([]Diagnostic, 0, len(errs)+len(warnings))
 	for _, diag := range errs {
 		diags = append(diags, Diagnostic{
-			Range:    rangeFromSpan(diag.Span),
+			Range:    rangeFromSpan(idx.source, diag.Span),
 			Severity: severityFromIR(diag.Severity),
 			Source:   diagnosticSource(path),
 			Message:  diagnosticMessage(diag),
@@ -115,7 +115,7 @@ func indexSourceWithSchemas(path string, source []byte, lookup schemaLookup) (so
 	}
 	for _, diag := range warnings {
 		diags = append(diags, Diagnostic{
-			Range:    rangeFromSpan(diag.Span),
+			Range:    rangeFromSpan(idx.source, diag.Span),
 			Severity: severityFromIR(diag.Severity),
 			Source:   diagnosticSource(path),
 			Message:  diagnosticMessage(diag),
@@ -130,7 +130,7 @@ func (idx *sourceIndex) indexComponents() {
 		return
 	}
 	for _, comp := range idx.program.Components {
-		fullRange := rangeFromSpan(comp.Span)
+		fullRange := rangeFromSpan(idx.source, comp.Span)
 		prefix := "func "
 		if comp.Syntax == ir.ComponentSyntaxStrict {
 			prefix = "component "
@@ -285,7 +285,7 @@ func componentDescription(comp ir.Component) string {
 }
 
 func (idx sourceIndex) nameRangeInSpan(span ir.Span, name, prefix string) Range {
-	fallback := rangeFromSpan(span)
+	fallback := rangeFromSpan(idx.source, span)
 	if name == "" {
 		return fallback
 	}
@@ -315,14 +315,11 @@ func (idx sourceIndex) nameRangeInSpan(span ir.Span, name, prefix string) Range 
 }
 
 func spanOffsets(source string, span ir.Span) (int, int) {
-	start := positionOffset(source, Position{
-		Line:      clampZeroBased(span.StartLine - 1),
-		Character: clampZeroBased(span.StartCol - 1),
-	})
-	end := positionOffset(source, Position{
-		Line:      clampZeroBased(span.EndLine - 1),
-		Character: clampZeroBased(span.EndCol - 1),
-	})
+	// IR span columns are byte columns, not UTF-16 units, so resolve them
+	// as bytes directly instead of via positionOffset (which expects
+	// UTF-16 Character values from editors).
+	start := byteOffsetForColumn(source, span.StartLine, span.StartCol)
+	end := byteOffsetForColumn(source, span.EndLine, span.EndCol)
 	return start, end
 }
 

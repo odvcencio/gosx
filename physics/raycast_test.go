@@ -65,3 +65,24 @@ func TestWorldRaycastHonorsMaxDistance(t *testing.T) {
 		t.Fatal("raycast should hit inside max distance")
 	}
 }
+
+func TestWorldRaycastSeesResizedColliderBounds(t *testing.T) {
+	world := NewWorld(WorldConfig{Gravity: Vec3{}, FixedTimestep: 1.0 / 60.0})
+	body := world.AddBody(BodyConfig{Mass: 1})
+	collider := body.AddCollider(ColliderConfig{Shape: ShapeSphere, Radius: 1})
+	ray := Ray{Origin: Vec3{X: -10, Y: 4}, Direction: Vec3{X: 1}}
+	if _, ok := collider.Raycast(ray, 100); ok {
+		t.Fatal("radius-1 sphere unexpectedly hit by ray at y=4")
+	}
+	if _, ok := world.Raycast(ray, 100); ok {
+		t.Fatal("world unexpectedly hit radius-1 sphere at y=4")
+	}
+	collider.Radius = 5
+	body.UpdateInertia()
+	if _, ok := collider.Raycast(ray, 100); !ok {
+		t.Fatal("direct raycast missed resized radius-5 sphere")
+	}
+	if _, ok := world.Raycast(ray, 100); !ok {
+		t.Fatal("world raycast missed resized sphere: query tree kept old bounds")
+	}
+}

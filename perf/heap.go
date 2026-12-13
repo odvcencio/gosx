@@ -8,6 +8,7 @@ import (
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/heapprofiler"
+	"github.com/chromedp/cdproto/memory"
 	"github.com/chromedp/chromedp"
 )
 
@@ -100,15 +101,15 @@ type MemoryStats struct {
 }
 
 // QueryMemoryStats reads performance.memory + document DOM counts via a
-// single JS eval. Returns zeros on non-Chrome contexts where the APIs
-// aren't exposed.
+// single JS eval, plus the DOM event-listener counter over CDP
+// (Memory.getDOMCounters). Returns zeros on non-Chrome contexts where the
+// APIs aren't exposed.
 func QueryMemoryStats(d *Driver) (MemoryStats, error) {
 	var raw struct {
-		Used   float64 `json:"used"`
-		Total  float64 `json:"total"`
-		Limit  float64 `json:"limit"`
-		Nodes  int     `json:"nodes"`
-		Listen int     `json:"listen"`
+		Used  float64 `json:"used"`
+		Total float64 `json:"total"`
+		Limit float64 `json:"limit"`
+		Nodes int     `json:"nodes"`
 	}
 	err := d.Evaluate(`(function(){
 		var m = performance.memory || {};
@@ -117,18 +118,25 @@ func QueryMemoryStats(d *Driver) (MemoryStats, error) {
 			used:   m.usedJSHeapSize   ? m.usedJSHeapSize/(1024*1024)   : 0,
 			total:  m.totalJSHeapSize  ? m.totalJSHeapSize/(1024*1024)  : 0,
 			limit:  m.jsHeapSizeLimit  ? m.jsHeapSizeLimit/(1024*1024)  : 0,
-			nodes:  nodes,
-			listen: 0
+			nodes:  nodes
 		};
 	})()`, &raw)
 	if err != nil {
 		return MemoryStats{}, err
+	}
+	// The listener count is not observable from page JS; read it from the
+	// browser's own DOM counters via an executor-scoped CDP context (the
+	// same pattern takeHeapSnapshot uses).
+	execCtx := cdp.WithExecutor(d.ctx, chromedp.FromContext(d.ctx).Target)
+	_, _, listeners, err := memory.GetDOMCounters().Do(execCtx)
+	if err != nil {
+		return MemoryStats{}, fmt.Errorf("Memory.getDOMCounters: %w", err)
 	}
 	return MemoryStats{
 		JSHeapUsedMB:  raw.Used,
 		JSHeapTotalMB: raw.Total,
 		JSHeapLimitMB: raw.Limit,
 		DOMNodeCount:  raw.Nodes,
-		ListenerCount: raw.Listen,
+		ListenerCount: int(listeners),
 	}, nil
 }

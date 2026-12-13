@@ -617,3 +617,277 @@ func containsString(values []string, want string) bool {
 	}
 	return false
 }
+
+func TestForksGetDistinctActorsAndConverge(t *testing.T) {
+	base := NewDoc()
+	if err := base.Put(Root, "title", StringValue("base")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := base.Commit("seed"); err != nil {
+		t.Fatal(err)
+	}
+	left, err := base.Fork()
+	if err != nil {
+		t.Fatal(err)
+	}
+	right, err := base.Fork()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left.ActorID() == right.ActorID() {
+		t.Fatal("forks share an actor id")
+	}
+	if left.ActorID() == base.ActorID() || right.ActorID() == base.ActorID() {
+		t.Fatal("fork keeps the parent actor id")
+	}
+	if err := left.Put(Root, "title", StringValue("left")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := left.Commit("left"); err != nil {
+		t.Fatal(err)
+	}
+	if err := right.Put(Root, "title", StringValue("right")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := right.Commit("right"); err != nil {
+		t.Fatal(err)
+	}
+	if err := left.Merge(right); err != nil {
+		t.Fatal(err)
+	}
+	if err := right.Merge(left); err != nil {
+		t.Fatal(err)
+	}
+	lv, _, err := left.Get(Root, "title")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rv, _, err := right.Get(Root, "title")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lv.Str != rv.Str {
+		t.Fatalf("forks diverged: left=%q right=%q", lv.Str, rv.Str)
+	}
+}
+
+func TestSaveSnapshotContainsOnlyCommittedHistory(t *testing.T) {
+	doc := NewDoc()
+	fired := false
+	doc.OnChange(func([]Patch) {
+		if fired {
+			return
+		}
+		fired = true
+		_ = doc.Put(Root, "b", StringValue("from-hook"))
+	})
+	if err := doc.Put(Root, "a", StringValue("first")); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := doc.Save()
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := NewDoc()
+	if err := peer.Merge(loaded); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"a", "b"} {
+		v, _, lerr := loaded.Get(Root, Prop(key))
+		if lerr != nil {
+			continue
+		}
+		pv, _, perr := peer.Get(Root, Prop(key))
+		if perr != nil || pv.Str != v.Str {
+			t.Fatalf("key %q visible in loaded snapshot (%q) but peer has %q err=%v", key, v.Str, pv.Str, perr)
+		}
+	}
+}
+
+func counterDoc(t *testing.T, hexActor string) *Doc {
+	t.Helper()
+	doc := newDocWithActor(mustTestActor(t, hexActor))
+	if err := doc.Put(Root, "count", CounterValue(10)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := doc.Commit("seed"); err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func TestConcurrentIncrementAndDeleteConverge(t *testing.T) {
+	const lowHex = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const highHex = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+	// Lower actor increments, higher actor deletes: delete wins in both orders.
+	low := counterDoc(t, lowHex)
+	high := counterDoc(t, highHex)
+	if err := low.Increment(Root, "count", 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := low.Commit("inc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := high.Delete(Root, "count"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := high.Commit("del"); err != nil {
+		t.Fatal(err)
+	}
+	if err := low.Merge(high); err != nil {
+		t.Fatal(err)
+	}
+	if err := high.Merge(low); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := low.Get(Root, "count"); err == nil {
+		t.Fatal("increment-first replica kept the deleted counter")
+	}
+	if _, _, err := high.Get(Root, "count"); err == nil {
+		t.Fatal("delete-first replica resurrected the counter")
+	}
+
+	// Higher actor increments, lower actor deletes: increment wins, value converges.
+	low2 := counterDoc(t, lowHex)
+	high2 := counterDoc(t, highHex)
+	if err := high2.Increment(Root, "count", 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := high2.Commit("inc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := low2.Delete(Root, "count"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := low2.Commit("del"); err != nil {
+		t.Fatal(err)
+	}
+	if err := high2.Merge(low2); err != nil {
+		t.Fatal(err)
+	}
+	if err := low2.Merge(high2); err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range map[string]*Doc{"increment-first": high2, "delete-first": low2} {
+		v, _, err := d.Get(Root, "count")
+		if err != nil {
+			t.Fatalf("%s replica lost the counter: %v", name, err)
+		}
+		if v.Counter != 15 {
+			t.Fatalf("%s replica counter = %d, want 15", name, v.Counter)
+		}
+	}
+
+	// Concurrent increments against the same counter both add.
+	low3 := counterDoc(t, lowHex)
+	high3 := counterDoc(t, highHex)
+	if err := low3.Increment(Root, "count", 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := low3.Commit("inc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := high3.Increment(Root, "count", 7); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := high3.Commit("inc"); err != nil {
+		t.Fatal(err)
+	}
+	if err := low3.Merge(high3); err != nil {
+		t.Fatal(err)
+	}
+	if err := high3.Merge(low3); err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range map[string]*Doc{"low-first": low3, "high-first": high3} {
+		v, _, err := d.Get(Root, "count")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.Counter != 22 {
+			t.Fatalf("%s replica counter = %d, want 22", name, v.Counter)
+		}
+	}
+}
+
+func TestRejectedRemoteChangeDoesNotMutate(t *testing.T) {
+	doc := NewDoc()
+	if err := doc.Increment(Root, "count", 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := doc.Commit("seed"); err != nil {
+		t.Fatal(err)
+	}
+	observerCalls := 0
+	doc.OnChange(func([]Patch) { observerCalls++ })
+
+	other, err := NewActorID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := Change{
+		ActorID: other.String(),
+		Seq:     1,
+		Ops: []Op{
+			{
+				ID:     OpID{Counter: 1, Actor: other.String()},
+				Action: "increment",
+				Obj:    Root,
+				Prop:   "count",
+				Value:  CounterValue(5),
+			},
+			{
+				ID: OpID{Counter: 2, Actor: other.String()}, Action: "put", Obj: Root, Prop: "tmp", Value: MapValue(ObjID("new-map")),
+			}, {
+				ID: OpID{Counter: 3, Actor: other.String()}, Action: "put", Obj: ObjID("new-map"), Prop: "a", Value: StringValue("b"),
+			}, {
+				ID:     OpID{Counter: 4, Actor: other.String()},
+				Action: "put",
+				Obj:    ObjID("missing-object"),
+				Prop:   "x",
+				Value:  StringValue("y"),
+			},
+		},
+	}
+	chunk, hash, err := EncodeChangeChunk(change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change.Hash = hash
+	msg, err := crdtsync.EncodeMessage(crdtsync.Message{
+		Version: crdtsync.MessageTypeV1,
+		Heads:   [][32]byte{hash},
+		Changes: [][]byte{chunk},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	headsBefore := len(doc.changes)
+	state := crdtsync.NewState()
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := doc.ReceiveSyncMessage(state, msg); err == nil {
+			t.Fatal("expected rejected change to error")
+		}
+		v, _, err := doc.Get(Root, "count")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.Counter != 10 {
+			t.Fatalf("attempt %d: counter = %d, want unchanged 10", attempt, v.Counter)
+		}
+		if _, ok := doc.objects[ObjID("new-map")]; ok {
+			t.Fatal("rejected change left its child map behind")
+		}
+		if len(doc.changes) != headsBefore {
+			t.Fatalf("attempt %d: rejected change was indexed", attempt)
+		}
+	}
+	if observerCalls != 0 {
+		t.Fatalf("rejected change notified observers %d times", observerCalls)
+	}
+}

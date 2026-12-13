@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"path"
 	"runtime"
 	"strings"
+	"time"
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/action"
@@ -294,10 +296,10 @@ func newVideoSyncHub() http.Handler {
 }
 
 func serveFixtureVideo(w http.ResponseWriter, r *http.Request) {
+	data := fixtureMP4()
 	w.Header().Set("Content-Type", "video/mp4")
 	w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
-	w.Header().Set("Accept-Ranges", "bytes")
-	_, _ = w.Write(fixtureMP4())
+	http.ServeContent(w, r, "ouroboros-placeholder.mp4", time.Time{}, bytes.NewReader(data))
 }
 
 func fixtureMP4() []byte {

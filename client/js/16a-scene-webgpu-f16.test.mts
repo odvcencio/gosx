@@ -137,7 +137,7 @@ test("the stages where half precision bites are still f32", () => {
 // --- Variant selection ------------------------------------------------------
 
 function loadPrecisionMode() {
-  const startMark = "  function sceneWebGPUDeviceHasF16(device) {";
+  const startMark = "  function sceneWebGPUDeviceHasF16(";
   const endMark = "  function wgpuCreatePostProcessor(";
   const start = webgpuSource.indexOf(startMark);
   assert.notEqual(start, -1, "the precision helpers moved; update this loader");

@@ -69,3 +69,62 @@ func TestLocalePathHonorsDefaultPrefixPolicy(t *testing.T) {
 		t.Fatalf("expected default locale root prefix, got %q", got)
 	}
 }
+
+func TestLocaleFromAcceptLanguageHonorsQualityWeights(t *testing.T) {
+	app := New()
+	app.UseI18n(I18nConfig{Locales: []string{"en", "fr"}, DefaultLocale: "en"})
+	app.Page("GET /about", func(ctx *Context) gosx.Node { return gosx.Text(RequestLocale(ctx.Request)) })
+	handler := app.Build()
+
+	req := httptest.NewRequest(http.MethodGet, "/about", nil)
+	req.Header.Set("Accept-Language", "fr;q=0.1, en;q=1")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if !strings.Contains(w.Body.String(), "en") || strings.Contains(w.Body.String(), "fr") {
+		t.Fatalf("expected en for higher quality weight, got %q", w.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/about", nil)
+	req.Header.Set("Accept-Language", "fr;q=0.5, en;q=0.5")
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if !strings.Contains(w.Body.String(), "fr") {
+		t.Fatalf("expected fr to win the tie by header order, got %q", w.Body.String())
+	}
+}
+
+func TestI18nMiddlewarePreservesEncodedSlashInRouteParam(t *testing.T) {
+	app := New()
+	app.UseI18n(I18nConfig{Locales: []string{"en", "fr"}, DefaultLocale: "en"})
+	app.Page("GET /items/{id}", func(ctx *Context) gosx.Node {
+		return gosx.Text("id=" + ctx.Request.PathValue("id"))
+	})
+	handler := app.Build()
+	for _, target := range []string{"/items/a%2Fb", "/fr/items/a%2Fb"} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "id=a/b") {
+			t.Fatalf("GET %s = %d %q, want 200 with id=a/b", target, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestI18nMiddlewareVariesOnConfiguredHeader(t *testing.T) {
+	app := New()
+	app.UseI18n(I18nConfig{Locales: []string{"en", "fr"}, DefaultLocale: "en", HeaderName: "X-Locale"})
+	app.Page("GET /about", func(ctx *Context) gosx.Node { return gosx.Text(RequestLocale(ctx.Request)) })
+	handler := app.Build()
+	for _, locale := range []string{"fr", "en"} {
+		req := httptest.NewRequest(http.MethodGet, "/about", nil)
+		req.Header.Set("Accept-Language", "en")
+		req.Header.Set("X-Locale", locale)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if !strings.Contains(w.Body.String(), "\n"+locale+"\n") {
+			t.Fatalf("expected %s body, got %q", locale, w.Body.String())
+		}
+		if vary := strings.Join(w.Header().Values("Vary"), ","); !strings.Contains(vary, "X-Locale") {
+			t.Fatalf("expected X-Locale in Vary, got %q", vary)
+		}
+	}
+}

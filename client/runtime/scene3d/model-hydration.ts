@@ -1,26 +1,237 @@
-function createSceneModelHydration(host: any) {
-  const {
-    ensureAnimationFeatureLoaded, ensureGLTFFeatureLoaded, gosxSceneEmit, hashLightContent,
+function createSceneModelHydration(host: any, ...values: any[]) {
+  const [
+    sceneBool, normalizeSceneMaterialKind, sceneObjectMaterialKindValue, sceneObjectMaterialValue, ensureAnimationFeatureLoaded, ensureGLTFFeatureLoaded, gosxSceneEmit,
     normalizeSceneHTML, normalizeSceneLabel, normalizeSceneLight, normalizeSceneObject,
     normalizeScenePointsEntry, normalizeSceneSprite, publishSceneModelAssetStatus,
     publishSceneModelHydrationStatus, sceneAffineDeterminant, sceneAffineNormalMatrix,
-    sceneApplyMaterialOverride, sceneApplyModelObjectHiddenState, sceneApplyModelSkinPose,
+    sceneApplyModelObjectHiddenState, sceneApplyModelSkinPose,
     sceneClearHydratedModelRecords, sceneCloneModelMeshIndices,
-    sceneCrowdBatchTouch, sceneCrowdPrimitiveMaterialEligible, sceneDestroyModelWasmMixers,
+    sceneCrowdBatchTouch, sceneDestroyModelWasmMixers,
     sceneDestroyStagedModelHydrations, sceneInstancedGLBBatchIDs,
-    sceneInstancedGLBBatchParents, sceneInstancedGLBTints, sceneInstantiateModelAttachments,
+    sceneInstancedGLBBatchParents, sceneInstancedGLBTints, sceneMergeModelGear,
     sceneMatrixTransformInto, sceneModelAssetCache, sceneModelAssetReady,
-    sceneModelBoundsNumber, sceneModelFinalizeBounds, sceneModelHasNodeAnimations,
+    sceneModelHasNodeAnimations,
     sceneModelHasOwnMorphs, sceneModelHasSkins, sceneModelHasWeightAnimations,
     sceneModelHydrationIsCurrent, sceneModelHydrationOutcome, sceneModelMaxScale,
-    sceneModelNormalizeAssetBounds, sceneModelTransform, sceneModelTransformMatrix,
-    sceneModelTransformMeshFloats, sceneModelTransformTangents, sceneModelWithAssetFit,
+    sceneModelTransform, sceneModelTransformMatrix,
+    sceneModelTransformMeshFloats, sceneModelTransformTangents,
     sceneNormalizeDirection, sceneNumber, scenePrepareModelSkinPlayback,
     sceneRegisterStaticModelLiveRecord, sceneReusableRigidInstance,
     sceneReusableStaticModelHydration, sceneRigidInstanceHydrationKey,
     sceneRigidMembershipDescriptor, sceneRigidPrimitiveGeometry, sceneRotatePoint,
     sceneStaticModelHydrationKey, sceneTypedFloatArray,
-  } = host;
+  ] = values.length
+    ? values
+    : [host.sceneBool, host.normalizeSceneMaterialKind, host.sceneObjectMaterialKindValue, host.sceneObjectMaterialValue, host.ensureAnimationFeatureLoaded, host.ensureGLTFFeatureLoaded, host.gosxSceneEmit,
+      host.normalizeSceneHTML, host.normalizeSceneLabel, host.normalizeSceneLight, host.normalizeSceneObject,
+      host.normalizeScenePointsEntry, host.normalizeSceneSprite, host.publishSceneModelAssetStatus,
+      host.publishSceneModelHydrationStatus, host.sceneAffineDeterminant, host.sceneAffineNormalMatrix,
+      host.sceneApplyModelObjectHiddenState, host.sceneApplyModelSkinPose,
+      host.sceneClearHydratedModelRecords, host.sceneCloneModelMeshIndices,
+      host.sceneCrowdBatchTouch, host.sceneDestroyModelWasmMixers,
+      host.sceneDestroyStagedModelHydrations, host.sceneInstancedGLBBatchIDs,
+      host.sceneInstancedGLBBatchParents, host.sceneInstancedGLBTints, host.sceneMergeModelGear,
+      host.sceneMatrixTransformInto, host.sceneModelAssetCache, host.sceneModelAssetReady,
+      host.sceneModelHasNodeAnimations,
+      host.sceneModelHasOwnMorphs, host.sceneModelHasSkins, host.sceneModelHasWeightAnimations,
+      host.sceneModelHydrationIsCurrent, host.sceneModelHydrationOutcome, host.sceneModelMaxScale,
+      host.sceneModelTransform, host.sceneModelTransformMatrix,
+      host.sceneModelTransformMeshFloats, host.sceneModelTransformTangents,
+      host.sceneNormalizeDirection, host.sceneNumber, host.scenePrepareModelSkinPlayback,
+      host.sceneRegisterStaticModelLiveRecord, host.sceneReusableRigidInstance,
+      host.sceneReusableStaticModelHydration, host.sceneRigidInstanceHydrationKey,
+      host.sceneRigidMembershipDescriptor, host.sceneRigidPrimitiveGeometry, host.sceneRotatePoint,
+      host.sceneStaticModelHydrationKey, host.sceneTypedFloatArray];
+  const namedSceneInstantiateModelAttachments = !values.length && host && typeof host.sceneInstantiateModelAttachments === "function" ? host.sceneInstantiateModelAttachments : null;
+  const SCENE_MATERIAL_OVERRIDE_SOURCE_KEYS = ["material", "materialKind", "detail", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "renderPass", "wireframe", "roughness", "metalness", "ior", "specularIntensity", "specularColor", "alphaCutoff", "unlit", "clearcoat", "sheen", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor", "transmission", "iridescence", "anisotropy", "rimColor", "rimPower", "rimStrength", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles"];
+  const SCENE_MATERIAL_OVERRIDE_BEFORE_CUTOFF_KEYS = ["detail", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "renderPass", "wireframe", "roughness", "metalness", "ior", "specularIntensity", "specularColor"];
+  const SCENE_MATERIAL_OVERRIDE_AFTER_UNLIT_KEYS = ["clearcoat", "sheen", "transmission", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor", "iridescence", "anisotropy", "rimColor", "rimPower", "rimStrength", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles"];
+  function sceneModelMaterialOverrideSource(model: any) {
+    if (!model || typeof model !== "object") return null;
+    if (model.materialOverride && typeof model.materialOverride === "object") return model.materialOverride;
+    const keys = SCENE_MATERIAL_OVERRIDE_SOURCE_KEYS;
+    for (let index = 0; index < keys.length; index += 1) if (Object.prototype.hasOwnProperty.call(model, keys[index])) return model;
+    return null;
+  }
+  function sceneSnapshotSpecularOverrideColor(value: any) {
+    if (Array.isArray(value)) return value.slice();
+    if (ArrayBuffer.isView(value) && !(value instanceof DataView)) return new (value.constructor as any)(value);
+    return value;
+  }
+  const SCENE_MATERIAL_OVERRIDE_COLOR3_KEYS = new Set(["specularColor", "emissiveColor", "rimColor"]);
+  function sceneAssignMaterialOverride(next: any, material: any, sourceKey: any, targetKey: any, override: any) {
+    if (!override || !Object.prototype.hasOwnProperty.call(override, sourceKey)) return;
+    const key = targetKey || sourceKey;
+    if (SCENE_MATERIAL_OVERRIDE_COLOR3_KEYS.has(sourceKey)) {
+      next[key] = sceneSnapshotSpecularOverrideColor(override[sourceKey]);
+      if (material) material[key] = sceneSnapshotSpecularOverrideColor(override[sourceKey]);
+      return;
+    }
+    next[key] = override[sourceKey];
+    if (material) material[key] = override[sourceKey];
+  }
+  function sceneApplyMaterialOverride(raw: any, model: any) {
+    const override = sceneModelMaterialOverrideSource(model);
+    if (!override) return raw && typeof raw === "object" ? Object.assign({}, raw) : {};
+    const next = raw && typeof raw === "object" ? Object.assign({}, raw) : {};
+    const material = next.material && typeof next.material === "object" ? Object.assign({}, next.material) : null;
+    const namedMaterialOverride = typeof override.material === "string" && override.material.trim();
+    if (typeof override.materialKind === "string" && override.materialKind) {
+      next.materialKind = override.materialKind;
+      if (typeof next.material === "string") next.material = override.materialKind;
+      if (material) material.kind = override.materialKind;
+    }
+    if (namedMaterialOverride) next.material = override.material.trim();
+    for (let index = 0; index < SCENE_MATERIAL_OVERRIDE_BEFORE_CUTOFF_KEYS.length; index += 1) { const key = SCENE_MATERIAL_OVERRIDE_BEFORE_CUTOFF_KEYS[index]; sceneAssignMaterialOverride(next, material, key, key, override); }
+    if (override.alphaCutoff !== undefined) sceneAssignMaterialOverride(next, material, "alphaCutoff", "alphaCutoff", override);
+    const unlitOverride = sceneBool(override.unlit, undefined);
+    if (unlitOverride !== undefined) { next.unlit = unlitOverride; if (material) material.unlit = unlitOverride; }
+    for (let index = 0; index < SCENE_MATERIAL_OVERRIDE_AFTER_UNLIT_KEYS.length; index += 1) { const key = SCENE_MATERIAL_OVERRIDE_AFTER_UNLIT_KEYS[index]; sceneAssignMaterialOverride(next, material, key, key, override); }
+    if (material && !namedMaterialOverride) next.material = material;
+    return next;
+  }
+  function sceneCrowdPrimitiveMaterialEligible(raw: any, model: any) {
+    const source = sceneApplyMaterialOverride(raw, model);
+    if (normalizeSceneMaterialKind(sceneObjectMaterialKindValue(source)) !== "standard") return false;
+    for (const key of ["customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "shaderBackend", "shaderSource"]) { const value = sceneObjectMaterialValue(source, key); if (typeof value === "string" && value.trim()) return false; }
+    const uniforms = sceneObjectMaterialValue(source, "customUniforms");
+    if (uniforms && typeof uniforms === "object" && Object.keys(uniforms).length) return false;
+    const opacity = sceneObjectMaterialValue(source, "opacity");
+    if (opacity != null && (!Number.isFinite(Number(opacity)) || Number(opacity) < 1)) return false;
+    const blend = sceneObjectMaterialValue(source, "blendMode");
+    if (blend && blend !== "opaque" && blend !== "normal") return false;
+    const pass = sceneObjectMaterialValue(source, "renderPass");
+    return (!pass || pass === "opaque") && source.wireframe !== true;
+  }
+  function sceneModelLocalTransformVector(point: any, model: any) {
+    const local = point && typeof point === "object" ? point : { x: 0, y: 0, z: 0 };
+    return sceneRotatePoint(
+      {
+        x: local.x * sceneNumber(model && model.scaleX, 1),
+        y: local.y * sceneNumber(model && model.scaleY, 1),
+        z: local.z * sceneNumber(model && model.scaleZ, 1),
+      },
+      sceneNumber(model && model.rotationX, 0),
+      sceneNumber(model && model.rotationY, 0),
+      sceneNumber(model && model.rotationZ, 0),
+    );
+  }
+
+  function sceneModelFitMode(value: any) {
+    switch (String(value || "").trim().toLowerCase()) {
+      case "bounds":
+      case "bound":
+      case "contain":
+      case "fit":
+      case "max-dimension":
+        return "contain";
+      default:
+        return "";
+    }
+  }
+
+  function sceneModelFitAlign(value: any) {
+    switch (String(value || "").trim().toLowerCase()) {
+      case "none":
+        return "none";
+      case "bottom":
+      case "center-bottom":
+        return "center-bottom";
+      case "center-min-y":
+      case "center-min":
+      case "water-center-min-y":
+        return "center-min-y";
+      case "center":
+      default:
+        return "center";
+    }
+  }
+
+  function sceneModelBoundsNumber(value: any) {
+    const number = typeof value === "number" ? value : Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+
+  function sceneModelFinalizeBounds(bounds: any) {
+    if (!bounds) {
+      return null;
+    }
+    const minX = sceneModelBoundsNumber(bounds.minX);
+    const minY = sceneModelBoundsNumber(bounds.minY);
+    const minZ = sceneModelBoundsNumber(bounds.minZ);
+    const maxX = sceneModelBoundsNumber(bounds.maxX);
+    const maxY = sceneModelBoundsNumber(bounds.maxY);
+    const maxZ = sceneModelBoundsNumber(bounds.maxZ);
+    if (minX == null || minY == null || minZ == null || maxX == null || maxY == null || maxZ == null) {
+      return null;
+    }
+    if (maxX < minX || maxY < minY || maxZ < minZ) {
+      return null;
+    }
+    const width = maxX - minX;
+    const height = maxY - minY;
+    const depth = maxZ - minZ;
+    return {
+      minX,
+      minY,
+      minZ,
+      maxX,
+      maxY,
+      maxZ,
+      width,
+      height,
+      depth,
+      centerX: (minX + maxX) * 0.5,
+      centerY: (minY + maxY) * 0.5,
+      centerZ: (minZ + maxZ) * 0.5,
+      maxDimension: Math.max(width, height, depth),
+    };
+  }
+
+  function sceneModelNormalizeAssetBounds(value: any) {
+    return value && typeof value === "object" ? sceneModelFinalizeBounds(value) : null;
+  }
+
+  function sceneModelWithAssetFit(model: any, asset: any) {
+    const mode = sceneModelFitMode(model && model.fit);
+    const target = Math.max(0, sceneNumber(model && model.bounds, 0));
+    const bounds = sceneModelNormalizeAssetBounds(asset && asset.bounds);
+    if (!mode || target <= 0 || !bounds || !(bounds.maxDimension > 0)) {
+      return model;
+    }
+    const fitScale = target / bounds.maxDimension;
+    if (!Number.isFinite(fitScale) || fitScale <= 0) {
+      return model;
+    }
+    const align = sceneModelFitAlign(model && model.fitAlign);
+    const offset = { x: 0, y: 0, z: 0 };
+    if (align !== "none") {
+      offset.x = -bounds.centerX * fitScale;
+      offset.z = -bounds.centerZ * fitScale;
+      if (align === "center-bottom") {
+        offset.y = -bounds.minY * fitScale;
+      } else {
+        offset.y = -bounds.centerY * fitScale;
+        if (align === "center-min-y") {
+          offset.y -= bounds.minY * fitScale;
+        }
+      }
+    }
+    const translated = sceneModelLocalTransformVector(offset, model);
+    const fitted = Object.assign({}, model, {
+      x: sceneNumber(model && model.x, 0) + translated.x,
+      y: sceneNumber(model && model.y, 0) + translated.y,
+      z: sceneNumber(model && model.z, 0) + translated.z,
+      scaleX: sceneNumber(model && model.scaleX, 1) * fitScale,
+      scaleY: sceneNumber(model && model.scaleY, 1) * fitScale,
+      scaleZ: sceneNumber(model && model.scaleZ, 1) * fitScale,
+    });
+    fitted._fitScale = fitScale;
+    fitted._fitBounds = bounds;
+    fitted._fitAlign = align;
+    return fitted;
+  }
+
   function resolveSceneModelAssetURL(baseSrc: any, value: any) {
     const raw = typeof value === "string" ? value.trim() : "";
     if (!raw) {
@@ -538,8 +749,8 @@ function createSceneModelHydration(host: any) {
       // in place after normalizeSceneLight's original stamp. Without this
       // scenePBRLightsHash would read a stale _lightHash and miss content
       // changes for model-rotated directional lights.
-      if (typeof hashLightContent === "function") {
-        next._lightHash = hashLightContent(next);
+      if (typeof host.hashLightContent === "function") {
+        next._lightHash = host.hashLightContent(next);
       }
       return next;
     }
@@ -556,8 +767,8 @@ function createSceneModelHydration(host: any) {
     }
     // Re-stamp after the above in-place x/y/z (and range for points)
     // writes — see the directional branch comment above.
-    if (typeof hashLightContent === "function") {
-      next._lightHash = hashLightContent(next);
+    if (typeof host.hashLightContent === "function") {
+      next._lightHash = host.hashLightContent(next);
     }
     return next;
   }
@@ -760,6 +971,7 @@ function createSceneModelHydration(host: any) {
   }
 
   async function loadSceneModelAsset(src: string, mount: any, hydrationMeta: any) {
+    const signal = hydrationMeta?.signal || modelGenerationSignal(hydrationMeta?.state, hydrationMeta?.generation);
     const key = String(src || "").trim();
     if (!key) {
       return parseSceneModelAsset({}, key);
@@ -794,8 +1006,16 @@ function createSceneModelHydration(host: any) {
       publishSceneModelAssetStatus(mount, "loading", key, cached, "", statusMeta);
     }
     if (!cached) {
+      const controller = typeof AbortController === "undefined" ? null : new AbortController();
+      const sharedLoadOptions = {
+        signal: controller?.signal,
+        scope: hydrationMeta?.scope ?? mount ?? hydrationMeta?.state?._modelStatusMount ?? hydrationMeta?.state,
+      };
       const loadPromise = (async function() {
+        let release;
         try {
+          release = await acquireModelLoad(sharedLoadOptions.scope, controller?.signal);
+          if (controller?.signal.aborted) throw controller.signal.reason;
           if (format === "glb" || format === "gltf") {
             // GLTF parsing lives in a sub-feature chunk that's fetched
             // on demand — the first .glb/.gltf request on a page pays
@@ -805,7 +1025,7 @@ function createSceneModelHydration(host: any) {
             var gltfApi = await ensureGLTFFeatureLoaded();
             const variantContext = variantScope ? variantScope.ready : null;
             const asset = parseSceneModelAsset(gltfApi.gltfSceneToModelAsset(
-              await gltfApi.sceneLoadGLTFModel(key, variantContext, retainMorphs),
+              await gltfApi.sceneLoadGLTFModel(key, variantContext, retainMorphs, sharedLoadOptions),
               key
             ), key);
             // Explicit WebGL scene prewarms include palette/bounds work before
@@ -817,29 +1037,36 @@ function createSceneModelHydration(host: any) {
                 const skins = new Set(asset.objects.map((o: any) => o.skinIndex));
                 for (const skin of skins) animationAPI.buildCrowdAtlas(asset, skin);
               } catch (error) {
-                /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ // Unsupported ordinary Model assets retain their existing playback.
-                asset._crowdUnsupported = String(error && error.message || error);
+                // Unsupported ordinary Model assets retain their existing playback.
+                (asset as any)._crowdUnsupported = String(error && (error as any).message || error);
               }
             }
-            if (!variantScope || !variantScope.retired) sceneModelAssetReady.add(cacheKey);
+            if (!controller?.signal.aborted && !variantScope?.retired) sceneModelAssetReady.add(cacheKey);
             return { asset, error: null };
           }
-          const response = await fetch(key, { credentials: "same-origin" });
+          const response = await fetch(key, { credentials: "same-origin", signal: controller?.signal });
           if (!response || !response.ok) {
             throw new Error("HTTP " + String(response && response.status || 0));
           }
           const asset = parseSceneModelAsset(await response.json(), key);
-          if (!variantScope || !variantScope.retired) sceneModelAssetReady.add(cacheKey);
+          if (!controller?.signal.aborted && !variantScope?.retired) sceneModelAssetReady.add(cacheKey);
           return { asset, error: null };
         } catch (error) {
-          console.warn("[gosx] failed to load Scene3D model asset:", key, error && error.message ? error.message : error);
-          gosxSceneEmit("warn", "model-asset-load-failed", {
-            asset: String(key || ""),
-            error: error && error.message ? String(error.message) : String(error),
-          });
+          if (!controller?.signal.aborted) {
+            console.warn("[gosx] failed to load Scene3D model asset:", key, error && error.message ? error.message : error);
+            gosxSceneEmit("warn", "model-asset-load-failed", {
+              asset: String(key || ""),
+              error: error && error.message ? String(error.message) : String(error),
+            });
+          }
           return { asset: parseSceneModelAsset({}, key), error };
+        } finally {
+          release?.();
         }
       })();
+      // Consumer ownership belongs to this exact promise. A retry gets its
+      // own controller even while an aborted request is still unwinding.
+      Object.assign(loadPromise, { controller, consumers: 0 });
       sceneModelAssetCache.set(cacheKey, loadPromise);
       // Failed entries must not poison the page for its lifetime. Keep the
       // in-flight Promise long enough to deduplicate current waiters, then
@@ -851,7 +1078,25 @@ function createSceneModelHydration(host: any) {
         }
       });
     }
-    const result = await sceneModelAssetCache.get(cacheKey);
+    const pending = sceneModelAssetCache.get(cacheKey);
+    pending.consumers++;
+    const cancel = () => {
+      if (!--pending.consumers && pending.controller) {
+        if (sceneModelAssetCache.get(cacheKey) === pending) {
+          sceneModelAssetCache.delete(cacheKey);
+          sceneModelAssetReady.delete(cacheKey);
+        }
+        pending.controller.abort();
+      }
+    };
+    if (signal?.aborted) cancel();
+    else signal?.addEventListener("abort", cancel, { once: true });
+    let result;
+    try {
+      result = await pending;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
     if (sceneModelHydrationIsCurrent(hydrationMeta)) {
       if (result.error) {
         publishSceneModelAssetStatus(mount, "error", key, cached,
@@ -862,6 +1107,125 @@ function createSceneModelHydration(host: any) {
     }
     return result.asset;
   }
+
+  // Limit cache misses, not subscriptions. Every stage must be able to join
+  // its pending promise before the old generation releases its subscriptions.
+  const modelLoads = new Map<any, { running: number; waiting: Set<() => void> }>();
+  async function acquireModelLoad(scope: any, signal?: AbortSignal) {
+    const pool = modelLoads.get(scope) || { running: 0, waiting: new Set<() => void>() };
+    modelLoads.set(scope, pool);
+    if (pool.running < 4) pool.running++;
+    else await new Promise<void>((resolve, reject) => {
+      const start = () => {
+        signal?.removeEventListener("abort", cancel);
+        pool.waiting.delete(start);
+        resolve();
+      };
+      const cancel = () => {
+        pool.waiting.delete(start);
+        reject(signal?.reason);
+      };
+      pool.waiting.add(start);
+      signal?.addEventListener("abort", cancel, { once: true });
+    });
+    return () => {
+      const next = pool.waiting.values().next().value;
+      if (next) next();
+      else if (!--pool.running) modelLoads.delete(scope);
+    };
+  }
+
+  // All model stages subscribe synchronously before their first await.
+  // Retire the previous generation after that fan-out, including when all
+  // replacements were ready or reused and no new fetch was necessary.
+  const modelGenerations = new WeakMap<object, any>();
+  function modelGenerationSignal(state: any, generation: number) {
+    if (!state || generation == null || typeof AbortController === "undefined") return;
+    const prior = modelGenerations.get(state);
+    if (prior?.generation === generation) return prior.controller.signal;
+    const controller = new AbortController();
+    if (generation < prior?.generation) {
+      controller.abort();
+      return controller.signal;
+    }
+    modelGenerations.set(state, { generation, controller });
+    if (prior) Promise.resolve().then(() => prior.controller.abort());
+
+    // The mount commits an empty selection without entering hydrateGeneration.
+    const mount = state._modelStatusMount;
+    const event = "gosx:scene3d:model-hydration-status";
+    const committed = (e: any) => {
+      if (e.target === mount && e.detail?.committed && e.detail.generation > generation) controller.abort();
+    };
+    mount?.addEventListener?.(event, committed);
+    controller.signal.addEventListener("abort", () => mount?.removeEventListener?.(event, committed), { once: true });
+    return controller.signal;
+  }
+
+  // Attachments (scene.Attachment): meshes of another glTF fixed to one joint
+  // of a model's skin. Each is authored where it sits on the model in its
+  // bind pose and is bound wholly to the joint, so the joint matrices that
+  // pose the body pose it, on the same frame, with no per-frame work.
+  async function sceneInstantiateModelAttachments(state: any, generation: any, model: any, asset: any, skinInstances: any, prefix: any, staged: any, objectIDs: any) {
+    const list = Array.isArray(model.attachments) ? model.attachments : [];
+    const hostObject = staged.objects.find(function(o: any) { return o && o._morphAnim && o.skin && o.vertices; });
+    const gltfApi = window.__gosx_scene3d_gltf_api;
+    const merging = Boolean(hostObject && gltfApi && typeof gltfApi.mergeGear === "function");
+    for (let a = 0; a < list.length; a += 1) {
+      const attach = list[a];
+      const bind = attach ? sceneAttachmentJoint(asset, skinInstances, attach.joint) : null;
+      if (!bind) {
+        if (attach) console.warn("[gosx] attachment " + attach.name + " names no joint of " + (model.id || "a model") + "'s skin:", attach.joint);
+        continue;
+      }
+      const gear = await loadSceneModelAsset(attach.src, state && state._modelStatusMount, {
+        state, generation, modelID: model.id || "", stage: "attachment", variantScope: state && state._modelTextureVariantScope,
+      });
+      const owner = Object.assign({}, model, { _attachment: attach.name, castShadow: false }, attach.material ? { materialOverride: attach.material } : null);
+      const objects = gear && Array.isArray(gear.objects) ? gear.objects : [];
+      for (let i = 0; i < objects.length; i += 1) {
+        const raw = objects[i];
+        if (!raw || !raw.vertices || raw.skin || (attach.mesh && String(raw.id || "").indexOf(attach.mesh + "-prim-") !== 0)) continue;
+        const object = sceneInstantiateModelObject(sceneAttachmentBound(raw, bind), owner, prefix + "/" + attach.name, i, skinInstances);
+        if (!object) continue;
+        if (merging && !attach.material) {
+          const pieces = hostObject._gearPieces || (hostObject._gearPieces = Object.create(null));
+          (pieces[attach.name] || (pieces[attach.name] = [])).push(object.vertices);
+          continue;
+        }
+        object._attachment = attach.name;
+        if (attach.material) object._attachmentMaterial = true;
+        staged.objects.push(object);
+        objectIDs.push(object.id);
+      }
+    }
+    if (merging && hostObject._gearPieces) sceneMergeModelGear(hostObject, list);
+  }
+
+  // The skin and joint slot of the node named joint, or null.
+  function sceneAttachmentJoint(asset: any, skinInstances: any, joint: any) {
+    const nodes = asset && Array.isArray(asset.nodes) ? asset.nodes : [];
+    for (let s = 0; s < skinInstances.length; s += 1) {
+      const joints = skinInstances[s] && skinInstances[s].joints;
+      for (let j = 0; joints && j < joints.length; j += 1) {
+        if (nodes[joints[j]] && nodes[joints[j]].name === joint) return { skin: s, slot: j };
+      }
+    }
+    return null;
+  }
+
+  // A copy of an attachment's primitive bound wholly to one joint.
+  function sceneAttachmentBound(raw: any, bind: any) {
+    const count = Math.max(0, Math.floor(sceneNumber(raw.vertices.count, 0)));
+    const joints = new Float32Array(count * 4);
+    const weights = new Float32Array(count * 4);
+    for (let v = 0; v < count; v += 1) {
+      joints[v * 4] = bind.slot;
+      weights[v * 4] = 1;
+    }
+    return Object.assign({}, raw, { skinIndex: bind.skin, vertices: Object.assign({}, raw.vertices, { joints, weights }) });
+  }
+
   async function sceneStageModelHydration(state: any, model: any, modelIndex: any, generation: any) {
     const staged = {
       model,
@@ -989,7 +1353,10 @@ function createSceneModelHydration(host: any) {
         objectIDs.push(object.id);
       }
       stage = "attachments";
-      if (Array.isArray(instanceModel.attachments)) await sceneInstantiateModelAttachments(state, generation, instanceModel, asset, skinInstances, prefix, staged, objectIDs);
+      if (Array.isArray(instanceModel.attachments)) {
+        if (namedSceneInstantiateModelAttachments) await namedSceneInstantiateModelAttachments(state, generation, instanceModel, asset, skinInstances, prefix, staged, objectIDs);
+        else await sceneInstantiateModelAttachments(state, generation, instanceModel, asset, skinInstances, prefix, staged, objectIDs);
+      }
       stage = "points";
       for (let i = 0; i < asset.points.length; i += 1) {
         const point = sceneInstantiateModelPointsEntry(asset.points[i], instanceModel, prefix, i);
@@ -1066,6 +1433,7 @@ function createSceneModelHydration(host: any) {
   }
 
   async function hydrateGeneration(state: any, generation: number, models: any[], counts: any) {
+    if (typeof AbortController !== "undefined") modelGenerationSignal(state, generation);
     const previousStaticModels = state._hydratedModelRecords && state._hydratedModelRecords.staticModels;
     const previousRigidInstances = state._hydratedModelRecords && state._hydratedModelRecords.rigidInstances;
     const previousAnimated = state._hydratedModelRecords && state._hydratedModelRecords.animatedModels;
@@ -1260,7 +1628,7 @@ function createSceneModelHydration(host: any) {
     }, counts));
     return sceneModelHydrationOutcome(counts, generation, "committed", true, false, "");
   }
-  return { loadSceneModelAsset, instantiateObject: sceneInstantiateModelObject, stage: sceneStageModelHydration, hydrateGeneration };
+  return { loadSceneModelAsset, instantiateObject: sceneInstantiateModelObject, stage: sceneStageModelHydration, hydrateGeneration, withAssetFit: sceneModelWithAssetFit };
 }
 
 if (typeof window !== "undefined") {

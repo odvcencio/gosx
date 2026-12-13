@@ -77,12 +77,30 @@ func ExpandStagger(template Track, targetIDs []int, spec StaggerSpec) []Track {
 		// deep-copy template
 		tr := template
 		tr.TargetID = targetIDs[i]
+		tr.Ease.Args = append([]float64(nil), template.Ease.Args...)
+		if template.Gen != nil {
+			gen := *template.Gen
+			tr.Gen = &gen
+		}
 
 		// deep-copy Keys slice and shift T by delay
 		keys := make([]Key, len(template.Keys))
 		for j, k := range template.Keys {
 			keys[j] = k
 			keys[j].T = k.T + delay
+			if k.Ease != nil {
+				ease := *k.Ease
+				ease.Args = append([]float64(nil), k.Ease.Args...)
+				keys[j].Ease = &ease
+			}
+			if k.InTangent != nil {
+				tangent := *k.InTangent
+				keys[j].InTangent = &tangent
+			}
+			if k.OutTangent != nil {
+				tangent := *k.OutTangent
+				keys[j].OutTangent = &tangent
+			}
 		}
 		tr.Keys = keys
 

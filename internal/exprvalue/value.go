@@ -9,9 +9,17 @@ import (
 
 func Scalar(value any) exprsem.Scalar {
 	v := reflect.ValueOf(value)
+	seen := map[uintptr]bool{}
 	for v.IsValid() && (v.Kind() == reflect.Interface || v.Kind() == reflect.Pointer) {
 		if v.IsNil() {
 			return exprsem.Scalar{}
+		}
+		if v.Kind() == reflect.Pointer {
+			ptr := v.Pointer()
+			if seen[ptr] {
+				return exprsem.Scalar{Kind: exprsem.Opaque, B: true}
+			}
+			seen[ptr] = true
 		}
 		v = v.Elem()
 	}

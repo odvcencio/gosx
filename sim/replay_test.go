@@ -222,3 +222,27 @@ func TestRestoreSnapshotDoesNotRaceWithTick(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoreSnapshotDiscardsAbandonedRingEntries(t *testing.T) {
+	s := &sumSim{}
+	r := New(hub.New("restore-ring"), s, Options{})
+	for i := 0; i < 3; i++ {
+		r.tickOnce()
+	}
+	if _, ok := r.SnapshotAt(3); !ok {
+		t.Fatal("frame 3 snapshot missing before restore")
+	}
+	if err := r.RestoreSnapshot(1, []byte("99")); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := r.SnapshotAt(1)
+	if !ok || string(got) != "99" {
+		t.Fatalf("SnapshotAt(1) = %q, %v; want restored checkpoint", got, ok)
+	}
+	if _, ok := r.SnapshotAt(3); ok {
+		t.Fatal("SnapshotAt(3) returned a snapshot from the abandoned timeline")
+	}
+	if _, ok := r.SnapshotAt(2); ok {
+		t.Fatal("SnapshotAt(2) returned a snapshot from the abandoned timeline")
+	}
+}

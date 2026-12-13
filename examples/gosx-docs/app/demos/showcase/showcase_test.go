@@ -348,3 +348,20 @@ func TestLazyZeroRegressionFeatureGating(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestArenaProofReportsRollbackOnlyWhenExecuted(t *testing.T) {
+	short := showcase.BuildArenaProof(48)
+	if short.RollbackDepth != 0 || short.RollbackAtTick != 0 {
+		t.Fatalf("48-tick run reported rollback tick=%d depth=%d, want 0/0", short.RollbackAtTick, short.RollbackDepth)
+	}
+	if !strings.Contains(short.RollbackLabel, "not run") {
+		t.Fatalf("48-tick RollbackLabel = %q, want not-run label", short.RollbackLabel)
+	}
+	long := showcase.BuildArenaProof(49)
+	if long.RollbackDepth != 4 || long.RollbackAtTick != 48 {
+		t.Fatalf("49-tick run reported rollback tick=%d depth=%d, want 48/4", long.RollbackAtTick, long.RollbackDepth)
+	}
+	if strings.Contains(long.RollbackLabel, "not run") {
+		t.Fatalf("49-tick RollbackLabel = %q, want executed label", long.RollbackLabel)
+	}
+}

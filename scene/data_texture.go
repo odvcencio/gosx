@@ -293,6 +293,39 @@ func DecodeDataTextureFrame(b []byte) (DataTextureFrame, error) {
 type DataTextureEncoder struct {
 	textures map[string]dataTextureState
 	buf      []byte
+	// allocRevision, when set, hands out revisions from a sequence shared
+	// beyond this encoder (TextureWriter uses one page-wide sequence, because
+	// the browser keeps the last revision per key across writers).
+	allocRevision func() uint64
+}
+
+func (e *DataTextureEncoder) bumpRevision(state *dataTextureState) {
+	if e.allocRevision != nil {
+		state.revision = e.allocRevision()
+	} else {
+		state.revision++
+	}
+}
+
+type dataTextureSnapshot struct {
+	state dataTextureState
+}
+
+// snapshot captures a key's lifecycle state before an encode mutates it.
+func (e *DataTextureEncoder) snapshot(key string) dataTextureSnapshot {
+	return dataTextureSnapshot{state: e.textures[key]}
+}
+
+// restore returns a key to its snapshot state after a rejected dispatch,
+// keeping revisions monotonic: the rejected frame's revision is remembered
+// so the next attempt allocates a strictly higher one.
+func (e *DataTextureEncoder) restore(key string, snap dataTextureSnapshot) {
+	encoded := e.textures[key]
+	restored := snap.state
+	if encoded.revision > restored.revision {
+		restored.revision = encoded.revision
+	}
+	e.textures[key] = restored
 }
 
 type dataTextureState struct {
@@ -319,7 +352,7 @@ func (e *DataTextureEncoder) Create(key string, width, height int, format Textur
 	}
 	state := e.textures[key]
 	state.width, state.height, state.format, state.live = width, height, format, true
-	state.revision++
+	e.bumpRevision(&state)
 	frame, err := DataTextureFrame{Key: key, Revision: state.revision, Op: DataTextureCreate, Format: format, Width: width, Height: height}.EncodeInto(e.buf)
 	if err != nil {
 		return nil, err
@@ -341,7 +374,7 @@ func (e *DataTextureEncoder) WriteTexture(key string, width, height int, format 
 	if format != state.format {
 		return nil, fmt.Errorf("scene: data texture %q is %s, not %s", key, state.format, format)
 	}
-	state.revision++
+	e.bumpRevision(&state)
 	frame, err := DataTextureFrame{
 		Key: key, Revision: state.revision, Op: DataTextureWrite, Format: format, Width: state.width, Height: state.height,
 		OriginX: originX, OriginY: originY, RectWidth: width, RectHeight: height, Texels: texels,
@@ -359,7 +392,7 @@ func (e *DataTextureEncoder) Delete(key string) ([]byte, error) {
 	if !state.live {
 		return nil, fmt.Errorf("scene: data texture %q was not created", key)
 	}
-	state.revision++
+	e.bumpRevision(&state)
 	state.live = false
 	frame, err := DataTextureFrame{Key: key, Revision: state.revision, Op: DataTextureDelete}.EncodeInto(e.buf)
 	if err != nil {

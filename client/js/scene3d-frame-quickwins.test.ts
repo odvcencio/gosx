@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { stripTypeScriptTypes } = require("node:module");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 
 function sceneCore() {
@@ -21,10 +22,10 @@ function sceneCore() {
 
 function sourceSection(file, start, end, context) {
   const source = file.includes("\n") ? file : fs.readFileSync(path.join(__dirname, file), "utf8");
-  const first = source.indexOf(start);
-  const last = source.indexOf(end, first);
+  const first = start instanceof RegExp ? source.search(start) : source.indexOf(start);
+  const last = end instanceof RegExp ? (first < 0 ? -1 : first + source.slice(first).search(end)) : source.indexOf(end, first);
   assert.ok(first >= 0 && last > first, `section ${start} exists in ${file}`);
-  vm.runInContext(source.slice(first, last), context, { filename: file });
+  vm.runInContext(stripTypeScriptTypes(source.slice(first, last), { mode: "strip" }), context, { filename: file });
   return context;
 }
 
@@ -189,7 +190,7 @@ test("WebGL particle attributes publish again when the mount changes", () => {
     lastPublishedComputeParticleMount: null,
   });
   sourceSection(readSceneRendererBackendSrc("webgl"),
-    "    function publishWebGLComputeParticleStatAttr(mount, name, value) {",
+    "    function publishWebGLComputeParticleStatAttr(",
     "    function publishWebGLComputeParticleDrawStats()", api);
   const mount = () => ({ setAttribute: (name, value) => writes.push([name, value]) });
   const a = mount();
@@ -206,7 +207,7 @@ test("a SwiftShader WebGPU adapter preserves constrained tier and one MSAA sampl
   const api = sceneCore();
   sourceSection("../runtime/scene3d/mount-backend.ts", "  function sceneWebGLRendererLooksSoftware", "  function sceneProbeWebGLRenderer", api);
   sourceSection("../runtime/scene3d/mount-backend.ts", "  function sceneWebGPUOptions", "  function sceneWebGPUPresentationOptions", api);
-  sourceSection("../runtime/scene3d/mount-webgl.ts", "  function sceneCapabilityProfile(props)", "  function sceneCapabilityWebGLPreference", api);
+  sourceSection("../runtime/scene3d/mount-webgl.ts", /  function sceneCapabilityProfile\(props[^)]*\)/, "  function sceneCapabilityWebGLPreference", api);
   let probes = 0;
   const adapter = { info: { vendor: "google", architecture: "swiftshader", description: "SwiftShader Device" }, isFallbackAdapter: false };
   Object.assign(api, {

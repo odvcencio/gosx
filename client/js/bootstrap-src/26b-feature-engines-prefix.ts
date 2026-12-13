@@ -173,6 +173,20 @@
       return (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
     }
 
+    // _decodeBase64Props decodes engine/surface props: encodeProps
+    // base64-encodes the UTF-8 JSON bytes, so atob()'s byte string must go
+    // through a UTF-8 decoder rather than be used as text directly (which
+    // corrupts non-ASCII values such as "café" into "cafÃ©").
+    function _decodeBase64Props(base64) {
+      const binary = atob(base64);
+      if (typeof TextDecoder !== "function") return binary;
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return new TextDecoder("utf-8").decode(bytes);
+    }
+
     // mountEngineSurface mounts a single canvas placeholder that carries
     // a data-gosx-engine-bytecode URL. Fetches the program JSON, calls
     // __gosx_hydrate_engine_surface to run Mount + bind the canvas host
@@ -207,7 +221,7 @@
       let propsJSON = "{}";
       if (propsB64) {
         try {
-          propsJSON = atob(propsB64);
+          propsJSON = _decodeBase64Props(propsB64);
         } catch (e) {
           console.warn("[gosx] failed to decode props for engine surface " + component + ":", e);
           propsJSON = "{}";
@@ -231,6 +245,13 @@
         console.error("[gosx] failed to fetch engine surface bytecode " + component + " from " + bytecodeURL + ":", e);
         surfaceInstances.delete(id);
         paintEngineSurfaceMissing(canvas, component);
+        return;
+      }
+
+      // Page disposal may have run while the fetch was pending: it marked
+      // the instance disposed and removed it from surfaceInstances, so a
+      // late hydration would create a WASM instance nothing can dispose.
+      if (instance.disposed || surfaceInstances.get(id) !== instance) {
         return;
       }
 
@@ -316,7 +337,11 @@
             _disposeEngineSurface(id);
           }
         });
-        mo.observe(canvas.parentNode, { childList: true, subtree: false });
+        // Observe a stable document ancestor, not just the canvas parent:
+        // removing an enclosing wrapper mutates an ancestor's child list,
+        // which a parent-only, non-subtree observer never sees.
+        const root = typeof document !== "undefined" && document.documentElement ? document.documentElement : canvas.parentNode;
+        mo.observe(root, { childList: true, subtree: true });
         instance.observer = mo;
       }
     }
@@ -584,7 +609,7 @@
         // not raw JSON — try base64.
       }
       try {
-        const decoded = atob(raw);
+        const decoded = _decodeBase64Props(raw);
         JSON.parse(decoded);
         return decoded;
       } catch (e) {
@@ -1302,7 +1327,11 @@
             _disposeEngineSurface(id);
           }
         });
-        mo.observe(canvas.parentNode, { childList: true, subtree: false });
+        // Observe a stable document ancestor, not just the canvas parent:
+        // removing an enclosing wrapper mutates an ancestor's child list,
+        // which a parent-only, non-subtree observer never sees.
+        const root = typeof document !== "undefined" && document.documentElement ? document.documentElement : canvas.parentNode;
+        mo.observe(root, { childList: true, subtree: true });
         instance.observer = mo;
       }
     }

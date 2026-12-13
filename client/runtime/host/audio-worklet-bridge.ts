@@ -142,6 +142,10 @@ declare const module: { exports?: unknown } | undefined;
   const QUANTUM_FRAMES = 128;
   const DEFAULT_RING_FRAMES = 2048;
   const DEFAULT_PROCESSOR_NAME = "gosx-hrtf-worklet";
+  // Generated-module registrations shared per AudioContext: a processor
+  // definition stays registered for the context's lifetime (closing a
+  // bridge cannot unregister it), so re-adding it would fail.
+  const workletModuleRegistrations = new WeakMap<object, Map<string, { source: string; promise: Promise<void> }>>();
   const RING_MAGIC = 0x47535841; // "GSXA"
   const RING_VERSION = 1;
   const RING_HEADER_WORDS = 8;
@@ -667,7 +671,7 @@ registerProcessor(${JSON.stringify(processorName)}, GoSXAudioWorkletProcessor);
       throw new Error("audio-worklet-bridge: AudioWorklet is not supported on AudioContext");
     }
 
-    const processorName = sanitizeProcessorName(
+    let processorName = sanitizeProcessorName(
       options.processorName === undefined ? DEFAULT_PROCESSOR_NAME : options.processorName
     );
     const channels = options.channels === undefined ? 2 : options.channels;
@@ -681,19 +685,45 @@ registerProcessor(${JSON.stringify(processorName)}, GoSXAudioWorkletProcessor);
           : isSABSupported();
     const transport: "sab" | "messageport" = useSAB ? "sab" : "messageport";
 
-    let moduleHandle: { url: string; revoke: () => void } | null = null;
-    const moduleUrl = options.moduleUrl
-      ? options.moduleUrl
-      : (moduleHandle = createProcessorModuleURL(
-          generateAudioWorkletProcessorSource({ processorName, channels })
-        )).url;
-
-    try {
-      await ctx.audioWorklet.addModule(moduleUrl);
-    } finally {
-      if (moduleHandle) {
-        moduleHandle.revoke();
+    if (options.moduleUrl) {
+      await ctx.audioWorklet.addModule(options.moduleUrl);
+    } else {
+      let source = generateAudioWorkletProcessorSource({ processorName, channels });
+      let registrations = workletModuleRegistrations.get(ctx);
+      if (!registrations) {
+        registrations = new Map();
+        workletModuleRegistrations.set(ctx, registrations);
       }
+      // A different generated definition under the same name needs its own
+      // internal registration name on this context.
+      for (let suffix = 0; ; suffix++) {
+        const existing = registrations.get(processorName);
+        if (!existing || existing.source === source) {
+          break;
+        }
+        const candidate = (sanitizeProcessorName(options.processorName === undefined ? DEFAULT_PROCESSOR_NAME : options.processorName) + "-c" + channels + (suffix > 0 ? "-" + suffix : "")).slice(0, 64);
+        processorName = candidate;
+        source = generateAudioWorkletProcessorSource({ processorName, channels });
+      }
+      let registration = registrations.get(processorName);
+      if (!registration) {
+        const moduleHandle = createProcessorModuleURL(source);
+        const promise = (async (): Promise<void> => {
+          try {
+            await ctx.audioWorklet!.addModule(moduleHandle.url);
+          } finally {
+            moduleHandle.revoke();
+          }
+        })();
+        registration = { source, promise };
+        registrations.set(processorName, registration);
+        promise.catch(() => {
+          if (registrations.get(processorName) === registration) {
+            registrations.delete(processorName);
+          }
+        });
+      }
+      await registration.promise;
     }
 
     const NodeCtor: GoSXAudioWorkletNodeCtor | undefined =
@@ -732,7 +762,7 @@ registerProcessor(${JSON.stringify(processorName)}, GoSXAudioWorkletProcessor);
 
     const poolLimit = options.recyclePoolSize === undefined ? 16 : options.recyclePoolSize;
     const recyclePool: ArrayBuffer[] = [];
-    const pendingStatsResolvers: Array<(s: GoSXWorkletProcessorStats) => void> = [];
+    const pendingStatsResolvers: Array<{ resolve: (s: GoSXWorkletProcessorStats) => void; reject: (e: Error) => void }> = [];
     let closed = false;
     let framesPushed = 0;
     let droppedFrames = 0;
@@ -755,9 +785,9 @@ registerProcessor(${JSON.stringify(processorName)}, GoSXAudioWorkletProcessor);
         if (typeof statsMsg.underruns === "number") {
           lastPortUnderruns = statsMsg.underruns;
         }
-        const resolver = pendingStatsResolvers.shift();
-        if (resolver) {
-          resolver(statsMsg);
+        const pending = pendingStatsResolvers.shift();
+        if (pending) {
+          pending.resolve(statsMsg);
         }
       }
     };
@@ -864,8 +894,8 @@ registerProcessor(${JSON.stringify(processorName)}, GoSXAudioWorkletProcessor);
       if (closed) {
         return Promise.reject(new Error("audio-worklet-bridge: bridge closed"));
       }
-      return new Promise<GoSXWorkletProcessorStats>((resolve) => {
-        pendingStatsResolvers.push(resolve);
+      return new Promise<GoSXWorkletProcessorStats>((resolve, reject) => {
+        pendingStatsResolvers.push({ resolve, reject });
         node.port.postMessage({ type: "stats" });
       });
     }
@@ -888,6 +918,10 @@ registerProcessor(${JSON.stringify(processorName)}, GoSXAudioWorkletProcessor);
         return;
       }
       closed = true;
+      const closedError = new Error("audio-worklet-bridge: bridge closed");
+      for (const pending of pendingStatsResolvers.splice(0)) {
+        pending.reject(closedError);
+      }
       recyclePool.length = 0;
       try {
         node.port.postMessage({ type: "close" });

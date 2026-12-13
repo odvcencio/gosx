@@ -40,6 +40,77 @@ status kinds. Adapter text comes from the running renderer's published truth,
 including a software adapter or a backend fallback. It remains plain text and
 reports unavailable details explicitly; it does not certify hardware speed.
 
+### Checked scene compilation
+
+A typed `scene.Props` can be validated and lowered in one checked step:
+
+```go
+compiled, err := scene.Compile(props)
+if err != nil {
+    return err // the message names the authored path, e.g. nodes[0].children[2]
+}
+_ = compiled.IR
+```
+
+`Compile` walks the graph before lowering it and reports the first problem
+it finds: a pointer node that reaches itself (a cycle), nesting deeper
+than `scene.MaxSceneGraphDepth`, two nodes with the same ID, a NaN or
+infinite number in any authored field (positions, rotations, geometry,
+material uniforms, camera, control speeds, frame pacing and nested
+walk/optics configuration), a material uniform value JSON cannot carry, a
+typed-nil geometry or material on a mesh, an invalid `Text3D`, or a
+reference lowering cannot resolve. It then serializes the lowered scene
+once, so a serialization failure is an error too, never a silently empty
+scene.
+
+References are checked against what lowering actually resolves, not just
+against the list of authored IDs. A label, sprite, HTML or text target
+must name an anchored node — a mesh, model, group or LOD group; another
+label is not an anchor, and a model with no source is skipped by lowering
+and anchors nothing. A label may name a mesh that appears later in the
+graph, because labels resolve after the whole graph lowers. Transform
+controls are different: they resolve their target where they appear, so
+the target must be an anchored node placed before the controls. An
+animation channel must target a named root that produces an animatable
+record. A flattened group cannot be targeted, even when it has an ID.
+
+Reusing one pointer subtree in several places is allowed when it is not
+its own ancestor, but expanding it twice duplicates any IDs it carries,
+which `Compile` reports. The same goes for collisions with the IDs
+lowering generates for unnamed nodes (`scene-object-1`,
+`scene-group-1`, ...): a scene that names a mesh `scene-object-1` next
+to an unnamed mesh is rejected, in either order. `InstancedMesh.ParentNode`
+is not checked: an absent parent there is the documented world-space
+fallback, and the named node may be a vessel part outside the graph.
+
+Use `scene.CompileSpread(props)` when adding declarative children to a
+typed scene. Keep the returned `*scene.Composition` with its spread map.
+It preserves reserved IDs (including flattened groups), anchor positions
+for controls, and backend requirements while you compose the scene.
+
+Server rendering checks both `<Scene3D {...props}>` and a typed
+`<Scene3D scene={data.scene} />`. The named attribute takes only the
+compiled scene payload. Use a spread to include camera and control
+settings as well. A bad graph fails the render even when a wrapper
+forwards the props. Rendering also fails if an override cannot be serialized
+(for example, `maxFPS={data.rate}` with a NaN rate) or a child reuses a
+reserved ID. Both `AxesHelper` and `TransformControls` reserve their authored
+IDs as well as the IDs of the records they generate.
+
+The older `Props.SceneIR`, `LegacyProps` and
+`GoSXSpreadProps` entry points keep their existing unchecked behavior.
+
+To walk a graph yourself — value and pointer nodes alike — with each
+node's authored path, parent, depth and accumulated ancestor transform,
+use `scene.WalkGraph`:
+
+```go
+err := scene.WalkGraph(props.Graph.Nodes, func(visit scene.GraphVisit) error {
+    fmt.Println(visit.Path, visit.World.Position)
+    return nil
+})
+```
+
 ### Optical instruments
 
 For a mounted perspective scene with `ControlZoom` enabled, dispatch

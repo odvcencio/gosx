@@ -318,3 +318,92 @@ func TestBuildDropsTheThreeChannelVariantWhenItIsLarger(t *testing.T) {
 		t.Fatal("this input should reject the three-channel form on at least one tier")
 	}
 }
+
+func TestBuildDoesNotPruneBaseColorGrayscaleToR8(t *testing.T) {
+	data := srgbPNG(t, 32, 32, func(x, y int) color.NRGBA {
+		return color.NRGBA{R: 128, G: 128, B: 128, A: 255}
+	})
+	result, err := Build(data, BuildOptions{
+		ColorSpace:         SRGB,
+		Supercompress:      true,
+		PruneConstantAlpha: true,
+		Role:               RoleBaseColor,
+		Source:             "crate.png",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.PrunedChannel != "" {
+		t.Fatalf("base color pruned %q", result.PrunedChannel)
+	}
+	for _, variant := range result.Variants {
+		if variant.Channels == 1 {
+			t.Fatalf("base color variant pruned to one channel: %+v", variant)
+		}
+	}
+	var portable []byte
+	for _, plan := range result.Variants {
+		if plan.Portable && plan.Channels == 4 {
+			portable = plan.Data
+			break
+		}
+	}
+	if portable == nil {
+		t.Fatal("no portable RGBA variant")
+	}
+	images, space, channels, err := DecodeKTX2(portable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if space != SRGB || channels != 4 {
+		t.Fatalf("decoded space %s channels %d, want srgb 4", space, channels)
+	}
+	pix := images[0].Pix
+	for c := 0; c < 3; c++ {
+		if pix[c] < 0.19 || pix[c] > 0.24 {
+			t.Fatalf("channel %d = %v, want about 0.216 linear gray", c, pix[c])
+		}
+	}
+}
+
+func TestBuildTierResizePremultipliesBeforeFiltering(t *testing.T) {
+	data := srgbPNG(t, 2, 1, func(x, y int) color.NRGBA {
+		if x == 0 {
+			return color.NRGBA{R: 255, A: 255}
+		}
+		return color.NRGBA{B: 255, A: 0}
+	})
+	result, err := Build(data, BuildOptions{
+		ColorSpace: Linear,
+		Filter:     Box,
+		Tiers:      []Tier{{Name: "low", MaxEdge: 1}},
+		Source:     "edge.png",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var portable []byte
+	for _, plan := range result.Variants {
+		if plan.Portable && plan.Channels == 4 {
+			portable = plan.Data
+			break
+		}
+	}
+	if portable == nil {
+		t.Fatal("no portable variant")
+	}
+	images, _, _, err := DecodeKTX2(portable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pix := images[0].Pix
+	if pix[0] < 0.9 {
+		t.Fatalf("red = %v, want about 1 after unpremultiplying the half-alpha texel", pix[0])
+	}
+	if pix[2] > 0.05 {
+		t.Fatalf("blue = %v, want about 0 (transparent blue must not bleed)", pix[2])
+	}
+	if pix[3] < 0.4 || pix[3] > 0.6 {
+		t.Fatalf("alpha = %v, want about 0.5", pix[3])
+	}
+}

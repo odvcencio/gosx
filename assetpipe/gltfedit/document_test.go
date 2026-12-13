@@ -220,3 +220,71 @@ func TestAddAccessorAppends(t *testing.T) {
 		t.Fatalf("unexpected values %v", values)
 	}
 }
+
+func TestReadAccessorRejectsMalformedCountsAndOffsets(t *testing.T) {
+	makeDoc := func(mutate func(*Document, int)) *Document {
+		d := New("test")
+		index, err := d.AddAccessor([]float64{0, 0, 0, 1, 0, 0, 0, 1, 0}, "VEC3", ComponentFloat, false, TargetArrayBuffer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mutate(d, index)
+		return d
+	}
+	cases := []struct {
+		name   string
+		mutate func(*Document, int)
+	}{
+		{"negative count", func(d *Document, i int) { d.Accessors[i].Count = -1 }},
+		{"count over budget", func(d *Document, i int) { d.Accessors[i].Count = 1 << 40 }},
+		{"negative accessor offset", func(d *Document, i int) { d.Accessors[i].ByteOffset = -4 }},
+		{"negative view offset", func(d *Document, i int) {
+			d.BufferViews[*d.Accessors[i].BufferView].ByteOffset = -1
+		}},
+		{"negative view length", func(d *Document, i int) {
+			d.BufferViews[*d.Accessors[i].BufferView].ByteLength = -1
+		}},
+	}
+	for _, c := range cases {
+		d := makeDoc(c.mutate)
+		if _, _, err := d.ReadAccessor(0); err == nil {
+			t.Errorf("%s: expected an error", c.name)
+		}
+	}
+}
+
+func TestVertexAccessorStridesArePaddedToFourBytes(t *testing.T) {
+	d := New("test")
+	normals, err := d.AddAccessor([]float64{0, 0, 1, 0, 1, 0, 1, 0, 0}, "VEC3", ComponentByte, true, TargetArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.BufferViews[*d.Accessors[normals].BufferView].ByteStride; got != 4 {
+		t.Fatalf("byte normal stride = %d, want 4", got)
+	}
+	positions, err := d.AddAccessorInts([]int32{0, 0, 0, 10, 0, 0, 0, 10, 0}, "VEC3", ComponentUnsignedShort, false, TargetArrayBuffer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.BufferViews[*d.Accessors[positions].BufferView].ByteStride; got != 8 {
+		t.Fatalf("short position stride = %d, want 8", got)
+	}
+	glb, err := d.WriteGLB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := Parse(glb, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := back.ReadAccessor(positions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []float64{0, 0, 0, 10, 0, 0, 0, 10, 0}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("decoded positions = %v, want %v", got, want)
+		}
+	}
+}

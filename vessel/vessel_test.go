@@ -262,3 +262,18 @@ func TestStateCodecRoundTrip(t *testing.T) {
 		t.Error("short state should be rejected")
 	}
 }
+
+func TestPowerForSpeedMatchesStepAtLowSpeed(t *testing.T) {
+	c := Liner()
+	for _, frac := range []float64{0.1, 0.8} {
+		u := frac * c.ServiceSpeed
+		power := c.PowerForSpeed(u)
+		s := NewShip(c, 0, 0, 0, nil)
+		s.State.Speed = u
+		s.State.Power = power
+		s.Step(Input{Power: power, Heading: 0, RudderOverride: true}, testDt)
+		if diff := math.Abs(s.Speed() - u); diff > 1e-6+0.001*u {
+			t.Errorf("frac %.1f: speed after one step %.6f, want %.6f (power %.6f)", frac, s.Speed(), u, power)
+		}
+	}
+}

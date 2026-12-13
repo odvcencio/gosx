@@ -160,10 +160,11 @@ func ParseDocumentWithOptions(collection, relPath, source string, opts LoadOptio
 	}
 	metadata := cloneMetadata(parsed.Frontmatter())
 	frontmatter := frontmatterStrings(metadata)
-	ext := strings.ToLower(filepath.Ext(relPath))
+	rawExt := filepath.Ext(relPath)
+	ext := strings.ToLower(rawExt)
 	slug := strings.Trim(strings.TrimSpace(metadataString(metadata, "slug")), "/")
 	if slug == "" {
-		slug = strings.TrimSuffix(relPath, ext)
+		slug = strings.TrimSuffix(relPath, rawExt)
 	}
 	return Document{
 		Collection:    normalizeCollectionName(collection),

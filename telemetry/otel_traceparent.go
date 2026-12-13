@@ -1,6 +1,7 @@
 package telemetry
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -607,15 +609,41 @@ type InMemorySpanRecorder struct {
 }
 
 // ExportSpans appends spans to the in-memory recorder.
+// cloneOTelSpan deep-copies a span, including attribute pointer values, so
+// recorder storage never aliases caller- or snapshot-owned memory.
+func cloneOTelSpan(sp OTelSpan) OTelSpan {
+	clone := sp
+	if len(sp.Attributes) > 0 {
+		clone.Attributes = make([]OTelKeyValue, len(sp.Attributes))
+		for i, attr := range sp.Attributes {
+			copied := attr
+			if attr.Value.StringValue != nil {
+				v := *attr.Value.StringValue
+				copied.Value.StringValue = &v
+			}
+			if attr.Value.BoolValue != nil {
+				v := *attr.Value.BoolValue
+				copied.Value.BoolValue = &v
+			}
+			if attr.Value.IntValue != nil {
+				v := *attr.Value.IntValue
+				copied.Value.IntValue = &v
+			}
+			if attr.Value.DoubleValue != nil {
+				v := *attr.Value.DoubleValue
+				copied.Value.DoubleValue = &v
+			}
+			clone.Attributes[i] = copied
+		}
+	}
+	return clone
+}
+
 func (r *InMemorySpanRecorder) ExportSpans(_ context.Context, spans []OTelSpan) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, sp := range spans {
-		clone := sp
-		if len(sp.Attributes) > 0 {
-			clone.Attributes = append([]OTelKeyValue(nil), sp.Attributes...)
-		}
-		r.spans = append(r.spans, clone)
+		r.spans = append(r.spans, cloneOTelSpan(sp))
 	}
 	return nil
 }
@@ -625,7 +653,9 @@ func (r *InMemorySpanRecorder) Spans() []OTelSpan {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := make([]OTelSpan, len(r.spans))
-	copy(out, r.spans)
+	for i, sp := range r.spans {
+		out[i] = cloneOTelSpan(sp)
+	}
 	return out
 }
 
@@ -677,12 +707,57 @@ func ParseOTLPSpansJSON(data []byte) (OTelExportTraceServiceRequest, error) {
 
 type statusCaptureWriter struct {
 	http.ResponseWriter
-	status int
+	status      int
+	wroteHeader bool
 }
 
 func (w *statusCaptureWriter) WriteHeader(code int) {
+	// Informational responses do not commit the final status.
+	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
+	if w.wroteHeader {
+		return
+	}
+	w.wroteHeader = true
 	w.status = code
 	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusCaptureWriter) Write(b []byte) (int, error) {
+	if !w.wroteHeader {
+		w.wroteHeader = true
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// Flush forwards to the underlying writer so streaming handlers work, and
+// commits the implicit 200 like Write does.
+func (w *statusCaptureWriter) Flush() {
+	if !w.wroteHeader {
+		w.wroteHeader = true
+		w.status = http.StatusOK
+	}
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+// Hijack forwards to the underlying writer so WebSocket upgrades (which
+// assert http.Hijacker directly) work through TraceMiddleware.
+func (w *statusCaptureWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hj, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, fmt.Errorf("telemetry: underlying ResponseWriter does not support hijacking")
+	}
+	return hj.Hijack()
+}
+
+// Unwrap exposes the underlying writer to http.ResponseController.
+func (w *statusCaptureWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 // TraceMiddleware extracts incoming W3C traceparent & tracestate headers (or

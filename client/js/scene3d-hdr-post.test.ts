@@ -63,8 +63,10 @@ test("HDR post targets survive water, MSAA, resize, and post toggles", async () 
     checkTargets(h, passes);
     if (post) {
       const hdr = h.fake.state.textures.filter(t => !t.destroyed && t.desc.format === "rgba16float");
-      assert.equal(hdr.filter(t => t.desc.size[0] === size && !t.desc.sampleCount).length, 2,
-        "scene and auxiliary textures retain HDR radiance");
+      // The graph keeps its imported scene color read-only and alternates
+      // two single-sample outputs, even when the main pass uses MSAA.
+      const full = hdr.filter(t => t.desc.size[0] === size && (t.desc.sampleCount ?? 1) === 1);
+      assert.equal(full.length, 3, "scene and both graph outputs retain HDR radiance");
       assert.equal(hdr.filter(t => t.desc.size[0] === size / 2).length, 2,
         "both bloom textures retain values above the threshold");
       const last = passes.at(-1);

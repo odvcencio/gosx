@@ -102,22 +102,42 @@ func commandRingAppliedBinary(res js.Value) bool {
 	if res.Type() == js.TypeNumber {
 		return res.Int() >= 0
 	}
+	if res.Type() != js.TypeObject && res.Type() != js.TypeFunction {
+		return false
+	}
 	return res.Truthy() && res.Get("binary").Type() == js.TypeBoolean && res.Get("binary").Bool()
 }
 
+var (
+	commandRingRejectionOnce sync.Once
+	commandRingRejectionFunc js.Func
+)
+
+// commandRingRejectionHandler is one shared callback for every dispatch;
+// registering a fresh js.Func per promise would leak the fulfilled ones,
+// whose catch callback never runs.
+func commandRingRejectionHandler() js.Value {
+	commandRingRejectionOnce.Do(func() {
+		commandRingRejectionFunc = js.FuncOf(func(_ js.Value, args []js.Value) any {
+			if len(args) > 0 {
+				js.Global().Get("console").Call("error", "[gosx] command ring async failure:", jsutil.Describe(args[0]))
+			}
+			return nil
+		})
+	})
+	return commandRingRejectionFunc.Value
+}
+
 func observePromiseRejection(v js.Value) {
-	if !v.Truthy() || v.Get("catch").Type() != js.TypeFunction {
+	// A synchronous bridge returns a record-count number, which has no
+	// properties to read; only objects/functions can carry a catch.
+	if v.Type() != js.TypeObject && v.Type() != js.TypeFunction {
 		return
 	}
-	var cb js.Func
-	cb = js.FuncOf(func(_ js.Value, args []js.Value) any {
-		defer cb.Release()
-		if len(args) > 0 {
-			js.Global().Get("console").Call("error", "[gosx] command ring async failure:", args[0])
-		}
-		return nil
-	})
-	v.Call("catch", cb)
+	if v.Get("catch").Type() != js.TypeFunction {
+		return
+	}
+	v.Call("catch", commandRingRejectionHandler())
 }
 
 func wasmLinearMemoryBuffer() js.Value {

@@ -39,3 +39,95 @@ test('night lighting fades with the solar cycle and a held day avoids repeated G
  cycle.seek(0);cycle.advance(64);assert.equal(night.intensity,.28);assert.equal(h.records.at(-1).value.Hour,0);
  cycle.dispose();assert.equal(h.subscriptions.size,0);
 });
+// --- presentation period races (deferred fetch / applyCommands) ---
+type PresentationCommand={period:string};
+type PresentationSignal={View?:string;Period?:string;Revision?:number};
+type PresentationGate={promise:Promise<void>;resolve:()=>void};
+type PresentationFetchResponse={ok:boolean;json:()=>Promise<{commands:PresentationCommand[]}>};
+type PresentationFetchEntry={url:URL;signal:AbortSignal|undefined;resolve:(response:PresentationFetchResponse)=>void};
+type PresentationHandle={applyCommands:(commands:PresentationCommand[])=>void|Promise<void>;setCamera:(camera:string)=>void;setDayHour:(hour:number)=>void};
+function presentationFixture(applyGate:PresentationGate|null){
+ const h=harness();const ctx=h.ctx as typeof h.ctx&{document:{pointerLockElement:null};fetch:(href:string,opts?:{signal?:AbortSignal})=>Promise<PresentationFetchResponse>;window:typeof h.ctx.window&{addEventListener:()=>void;removeEventListener:()=>void}};ctx.document={pointerLockElement:null};ctx.window.addEventListener=()=>{};ctx.window.removeEventListener=()=>{};
+ const fetches:PresentationFetchEntry[]=[],applied:PresentationCommand[][]=[],cameras:string[]=[],hours:number[]=[],attrs:Record<string,string>={};const scope={setAttribute:(k:string,v:string)=>{attrs[k]=v;}};
+ const mount={closest:()=>scope,getAttribute:()=>null,querySelector:()=>null,addEventListener:()=>{},removeEventListener:()=>{},dispatchEvent:()=>{}};
+ ctx.fetch=(href:string,opts?:{signal?:AbortSignal})=>{let resolve:PresentationFetchEntry['resolve']=()=>{};const promise=new Promise<PresentationFetchResponse>(r=>{resolve=r;});fetches.push({url:new URL(href),signal:opts?.signal,resolve});return promise;};
+ const handle:PresentationHandle={applyCommands:async(commands:PresentationCommand[])=>{applied.push(commands);if(applyGate&&applied.length===1)await applyGate.promise;},setCamera:(c:string)=>{cameras.push(c);},setDayHour:(hr:number)=>{hours.push(hr);}};
+ const config={initialView:'a',initialPeriod:'noon',inputSignal:'$in',outputSignal:'$out',endpoint:'/api/presentation',views:[{id:'a',camera:'cam-a',label:'A'},{id:'b',camera:'cam-b',label:'B'}],periods:[{id:'noon',hour:12},{id:'blue-hour',hour:17.5},{id:'dusk',hour:19}]};
+ const dispose=h.api.presentation(mount,{presentation:config},handle,()=>{});
+ const send=(value:PresentationSignal)=>{h.subscriptions.get('$in')(value);};
+ const respond=(index:number,commands:PresentationCommand[])=>{fetches[index]!.resolve({ok:true,json:async()=>({commands})});};
+ return {h,fetches,applied,cameras,hours,attrs,dispose,send,respond,handle,last:()=>h.records.at(-1).value};
+}
+async function tick(){await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));}
+function deferred():PresentationGate{let resolve:()=>void=()=>{};const promise=new Promise<void>(r=>{resolve=()=>r(undefined);});return {promise,resolve};}
+test('reselecting the applied period invalidates a pending fetch that ignores abort',async()=>{
+ const f=presentationFixture(null);
+ f.send({View:'a',Period:'blue-hour',Revision:1});await tick();assert.equal(f.fetches.length,1);assert.equal(f.fetches[0]!.url.searchParams.get('from'),'noon');
+ f.send({View:'b',Period:'noon',Revision:2});await tick();assert.equal(f.fetches[0]!.signal!.aborted,true);
+ f.respond(0,[{period:'blue-hour'}]);await tick();
+ assert.deepEqual(f.applied,[],'stale blue-hour commands must not apply');
+ assert.equal(f.last().Period,'noon');assert.equal(f.last().View,'b');assert.deepEqual(f.cameras,['cam-b']);assert.deepEqual(f.hours,[]);f.dispose();
+});
+test('advancing to a third period wins and a stale combined view does not overwrite a newer view-only change',async()=>{
+ const f=presentationFixture(null);
+ f.send({View:'a',Period:'blue-hour',Revision:1});await tick();
+ f.send({View:'b',Revision:2});assert.deepEqual(f.cameras,['cam-b'],'view-only applies while period fetch is pending');
+ f.send({Period:'dusk',Revision:3});await tick();
+ assert.equal(f.fetches.length,2,'dusk fetch starts immediately, not serialized behind the pending blue-hour fetch');
+ assert.equal(f.fetches[1]!.url.searchParams.get('period'),'dusk');assert.equal(f.fetches[1]!.url.searchParams.get('from'),'noon');
+ assert.equal(f.fetches[0]!.signal!.aborted,true);
+ f.respond(0,[{period:'blue-hour'}]);await tick();assert.deepEqual(f.applied,[],'obsolete blue-hour response is ignored');
+ f.respond(1,[{period:'dusk'}]);await tick();
+ assert.deepEqual(f.applied,[[{period:'dusk'}]]);assert.deepEqual(f.cameras,['cam-b'],'stale combined view a must not be reapplied');
+ assert.equal(f.last().Period,'dusk');assert.equal(f.last().View,'b');assert.deepEqual(f.hours,[19]);f.dispose();
+});
+test('period commits serialize around a pending applyCommands and recompute from the actually applied period',async()=>{
+ const gate=deferred(),f=presentationFixture(gate);
+ f.send({View:'a',Period:'blue-hour',Revision:1});await tick();f.respond(0,[{period:'blue-hour'}]);await tick();
+ assert.deepEqual(f.applied,[[{period:'blue-hour'}]],'first applyCommands is in flight');
+ f.send({Period:'dusk',Revision:2});await tick();assert.equal(f.fetches.length,1,'dusk fetch waits for pending applyCommands');
+ gate.resolve();await tick();assert.equal(f.fetches.length,2);assert.equal(f.fetches[1]!.url.searchParams.get('from'),'blue-hour','recomputed from the period actually applied');
+ f.respond(1,[{period:'dusk'}]);await tick();
+ assert.deepEqual(f.applied,[[{period:'blue-hour'}],[{period:'dusk'}]]);assert.equal(f.last().Period,'dusk');assert.deepEqual(f.hours,[19],'superseded blue-hour never sets the day hour');f.dispose();
+});
+test('reselecting while applyCommands is pending ends at the requested period; disposal never publishes',async()=>{
+ const gate=deferred(),f=presentationFixture(gate);
+ f.send({Period:'blue-hour',Revision:1});await tick();f.respond(0,[{period:'blue-hour'}]);await tick();assert.equal(f.applied.length,1);
+ f.send({Period:'noon',Revision:2});await tick();gate.resolve();await tick();
+ assert.equal(f.fetches.length,2);assert.equal(f.fetches[1]!.url.searchParams.get('from'),'blue-hour');
+ f.respond(1,[{period:'noon'}]);await tick();assert.equal(f.last().Period,'noon');f.dispose();
+ const g=presentationFixture(null);const before=g.h.records.length;
+ g.send({Period:'blue-hour',Revision:1});await tick();g.dispose();g.respond(0,[{period:'blue-hour'}]);await tick();
+ assert.equal(g.h.records.length,before,'no publish after disposal');assert.deepEqual(g.applied,[]);assert.equal(g.fetches[0]!.signal!.aborted,true);
+});
+test('combined view+period pending then view-only: newer view wins and stale period never leaks into its publish',async()=>{
+ const f=presentationFixture(null);
+ f.send({View:'b',Period:'blue-hour',Revision:1});await tick();assert.equal(f.fetches.length,1);assert.deepEqual(f.cameras,[]);
+ f.send({View:'a',Revision:2});assert.deepEqual(f.cameras,['cam-a'],'view-only applies while combined fetch is pending');
+ assert.equal(f.last().View,'a');assert.equal(f.last().Period,'noon','view-only publish must not leak the pending period');
+ f.respond(0,[{period:'blue-hour'}]);await tick();
+ assert.deepEqual(f.applied,[[{period:'blue-hour'}]],'original fetch finishes directly after the newer view-only selection');assert.deepEqual(f.cameras,['cam-a'],'stale combined view b must not reset the newer camera');
+ assert.equal(f.last().View,'a','newer view-only selection is retained');assert.equal(f.last().Period,'blue-hour','original requested period publishes');assert.deepEqual(f.hours,[17.5]);f.dispose();
+});
+test('synchronous applyCommands throw leaves published state unchanged and a later request succeeds from the last applied period',async()=>{
+ const f=presentationFixture(null);let calls=0;
+ f.handle.applyCommands=commands=>{calls++;if(calls===1)throw new Error('sync boom');f.applied.push(commands);};
+ const before=f.last();f.send({View:'b',Period:'blue-hour',Revision:1});await tick();f.respond(0,[{period:'blue-hour'}]);await tick();
+ assert.equal(calls,1);assert.deepEqual(f.applied,[]);assert.deepEqual(f.last(),before,'published state unchanged after synchronous throw');assert.deepEqual(f.cameras,[]);assert.deepEqual(f.hours,[]);
+ f.send({Period:'dusk',Revision:2});await tick();assert.equal(f.fetches.length,2,'later request is not held behind the failed apply');assert.equal(f.fetches[1]!.url.searchParams.get('from'),'noon','later request starts from the last applied period');
+ f.respond(1,[{period:'dusk'}]);await tick();assert.deepEqual(f.applied,[[{period:'dusk'}]]);assert.equal(f.last().Period,'dusk');assert.deepEqual(f.hours,[19]);f.dispose();
+});
+test('rejected applyCommands leaves published state unchanged and a later request succeeds from the last applied period',async()=>{
+ const f=presentationFixture(null);let calls=0;
+ f.handle.applyCommands=async commands=>{calls++;if(calls===1)throw new Error('async boom');f.applied.push(commands);};
+ const before=f.last();f.send({View:'b',Period:'blue-hour',Revision:1});await tick();f.respond(0,[{period:'blue-hour'}]);await tick();
+ assert.equal(calls,1);assert.deepEqual(f.applied,[]);assert.deepEqual(f.last(),before,'published state unchanged after rejection');assert.deepEqual(f.cameras,[]);assert.deepEqual(f.hours,[]);
+ f.send({Period:'dusk',Revision:2});await tick();assert.equal(f.fetches.length,2,'later request is not held behind the failed apply');assert.equal(f.fetches[1]!.url.searchParams.get('from'),'noon','later request starts from the last applied period');
+ f.respond(1,[{period:'dusk'}]);await tick();assert.deepEqual(f.applied,[[{period:'dusk'}]]);assert.equal(f.last().Period,'dusk');assert.deepEqual(f.hours,[19]);f.dispose();
+});
+test('invalid and duplicate-revision presentation requests are ignored',async()=>{
+ const f=presentationFixture(null);const before=f.h.records.length;
+ f.send({View:'nope',Period:'nope',Revision:1});await tick();assert.equal(f.h.records.length,before);assert.equal(f.fetches.length,0);
+ f.send({Period:'blue-hour',Revision:2});f.send({Period:'dusk',Revision:2});await tick();assert.equal(f.fetches.length,1);assert.equal(f.fetches[0]!.url.searchParams.get('period'),'blue-hour');
+ f.dispose();
+});

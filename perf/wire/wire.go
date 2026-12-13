@@ -148,8 +148,15 @@ func Crawl(ctx context.Context, opts Options, app, base, route string) (Route, e
 		t = t.Clone()
 		t.DisableCompression = true
 		c.Transport = t
+		// The clone is ours: release its idle connections when the crawl
+		// returns instead of leaving them pooled until the server or the
+		// process goes away. Caller-supplied non-Transport transports stay
+		// untouched (their owner manages them).
+		defer t.CloseIdleConnections()
 	} else if c.Transport == nil {
-		c.Transport = &http.Transport{DisableCompression: true}
+		t := &http.Transport{DisableCompression: true}
+		c.Transport = t
+		defer t.CloseIdleConnections()
 	}
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	client = &c
@@ -183,7 +190,7 @@ func Crawl(ctx context.Context, opts Options, app, base, route string) (Route, e
 	}
 	add(docHops)
 
-	refs, inline, err := scanHTML(body, finalURL)
+	refs, inline, effectiveBase, err := scanHTMLWithBase(body, finalURL)
 	if err != nil {
 		return Route{}, fmt.Errorf("%s: parse html: %w", pageURL, err)
 	}
@@ -202,7 +209,7 @@ func Crawl(ctx context.Context, opts Options, app, base, route string) (Route, e
 	var targets []target
 	index := map[string]int{}
 	for _, r := range refs {
-		abs, err := finalURL.Parse(r.href)
+		abs, err := effectiveBase.Parse(r.href)
 		if err != nil || (abs.Scheme != "http" && abs.Scheme != "https") {
 			continue
 		}
@@ -322,16 +329,32 @@ func onDemandRuntimeURL(page *url.URL, value string) bool {
 // scanHTML lists the resources a page references. page is the URL the HTML was
 // served from; on-demand data-gosx-*-url values resolve against it.
 func scanHTML(body []byte, page *url.URL) ([]ref, inlineStats, error) {
+	refs, stats, _, err := scanHTMLWithBase(body, page)
+	return refs, stats, err
+}
+
+// scanHTMLWithBase is scanHTML plus the document's effective base URL: the
+// first <base href> (in document order) resolved against the page URL, or
+// the page URL itself when the document declares no base. Relative
+// references resolve against this base, as they do in a browser.
+func scanHTMLWithBase(body []byte, page *url.URL) ([]ref, inlineStats, *url.URL, error) {
 	root, err := html.Parse(bytes.NewReader(body))
 	if err != nil {
-		return nil, inlineStats{}, err
+		return nil, inlineStats{}, nil, err
 	}
 	var refs []ref
 	var stats inlineStats
+	baseHref, hasBaseHref := "", false
 	var walk func(*html.Node, bool)
 	walk = func(n *html.Node, deferred bool) {
-		if n.Type == html.ElementNode && n.Data == "template" && attr(n, "id") == "gosx-deferred-scene3d" {
-			deferred = true
+		if n.Type == html.ElementNode && n.Data == "template" {
+			if attr(n, "id") == "gosx-deferred-scene3d" {
+				deferred = true
+			} else {
+				// Ordinary template contents are inert: nothing inside
+				// an uninstantiated template loads, so do not descend.
+				return
+			}
 		}
 		if n.Type == html.ElementNode {
 			for _, a := range n.Attr {
@@ -345,13 +368,13 @@ func scanHTML(body []byte, page *url.URL) ([]ref, inlineStats, error) {
 				typ := strings.ToLower(strings.TrimSpace(attr(n, "type")))
 				text := textOf(n)
 				switch {
-				case src != "" && (typ == "" || typ == "module" || strings.Contains(typ, "javascript")):
+				case src != "" && referenceScriptExecutes(n):
 					kind := KindScript
 					if deferred {
 						kind = KindLazyScript
 					}
 					refs = append(refs, ref{href: src, kind: kind, initiator: "script"})
-				case src == "" && (typ == "" || typ == "module" || strings.Contains(typ, "javascript")):
+				case src == "" && referenceScriptExecutes(n):
 					size := int64(len(text))
 					stats.scriptBytes += size
 					if size > stats.scriptMax {
@@ -361,6 +384,15 @@ func scanHTML(body []byte, page *url.URL) ([]ref, inlineStats, error) {
 					stats.dataBytes += int64(len(text))
 					if attr(n, "id") == "gosx-manifest" {
 						refs = append(refs, manifestRefs(text)...)
+					}
+				}
+			case "base":
+				if !hasBaseHref {
+					for _, a := range n.Attr {
+						if a.Key == "href" {
+							baseHref, hasBaseHref = a.Val, true
+							break
+						}
 					}
 				}
 			case "img":
@@ -409,7 +441,13 @@ func scanHTML(body []byte, page *url.URL) ([]ref, inlineStats, error) {
 		}
 	}
 	walk(root, false)
-	return refs, stats, nil
+	effectiveBase := page
+	if hasBaseHref && page != nil {
+		if base, err := url.Parse(baseHref); err == nil {
+			effectiveBase = page.ResolveReference(base)
+		}
+	}
+	return refs, stats, effectiveBase, nil
 }
 
 // manifestRefs returns the framework assets named by a GoSX page manifest:
@@ -527,7 +565,7 @@ func fetchOnce(ctx context.Context, client *http.Client, ua, raw, initiator stri
 		return Resource{}, nil, nil, nil, fmt.Errorf("GET %s: %w", raw, err)
 	}
 	defer resp.Body.Close()
-	wire, err := io.ReadAll(resp.Body)
+	wire, err := readLimited(resp.Body, maxWireResponseBytes)
 	if err != nil {
 		return Resource{}, nil, nil, nil, fmt.Errorf("GET %s: read: %w", raw, err)
 	}
@@ -578,19 +616,49 @@ func fetchOnce(ctx context.Context, client *http.Client, ua, raw, initiator stri
 	return res, decoded, req.URL, location, nil
 }
 
+// Response size limits for one fetched body, wire and decoded. A crawl
+// measures documents and assets over the network, so an unbounded (or
+// zip-bomb) response must fail instead of exhausting the runner's memory.
+// They are variables so tests can shrink them.
+var (
+	maxWireResponseBytes    int64 = 64 << 20
+	maxDecodedResponseBytes int64 = 64 << 20
+)
+
+// readLimited reads r fully, failing as soon as more than limit bytes are
+// available. The limit-plus-one read detects overflow without buffering an
+// unbounded body.
+func readLimited(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("response exceeds %d byte limit", limit)
+	}
+	return data, nil
+}
+
 func decode(enc string, body []byte) ([]byte, error) {
+	return decodeLimited(enc, body, maxDecodedResponseBytes)
+}
+
+func decodeLimited(enc string, body []byte, limit int64) ([]byte, error) {
 	switch enc {
 	case "", "identity":
+		if int64(len(body)) > limit {
+			return nil, fmt.Errorf("decoded response exceeds %d byte limit", limit)
+		}
 		return body, nil
 	case "br":
-		return io.ReadAll(brotli.NewReader(bytes.NewReader(body)))
+		return readLimited(brotli.NewReader(bytes.NewReader(body)), limit)
 	case "gzip":
 		zr, err := gzip.NewReader(bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}
 		defer zr.Close()
-		return io.ReadAll(zr)
+		return readLimited(zr, limit)
 	default:
 		return nil, fmt.Errorf("unsupported content encoding %q", enc)
 	}

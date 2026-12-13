@@ -126,6 +126,9 @@ func (e *FrameEncoder) Encode(models ...*Instance) ([]byte, error) {
 			for i := 0; i < ls.sampleCount; i++ {
 				name := in.prog.clips[ls.samples[i].Clip].name
 				if e.nameIndex(name) < 0 {
+					if len(name) > math.MaxUint16 {
+						return nil, errors.New("animgraph: clip name exceeds frame length field")
+					}
 					if len(e.names) >= 0x8000 {
 						return nil, errors.New("animgraph: frame has too many clip names")
 					}
@@ -136,15 +139,24 @@ func (e *FrameEncoder) Encode(models ...*Instance) ([]byte, error) {
 		}
 		size += len(in.ik)*(6+12+12+16+15+16) + len(in.look)*17
 		if len(in.morphs) > 0 {
+			if len(in.morphs) > math.MaxUint16 {
+				return nil, errors.New("animgraph: frame has too many morph nodes")
+			}
 			size += 2
 			for mi := range in.morphs {
 				nodeName := in.prog.morphNodes[mi].node
 				if nodeName != "" && e.nameIndex(nodeName) < 0 {
+					if len(nodeName) > math.MaxUint16 {
+						return nil, errors.New("animgraph: morph node name exceeds frame length field")
+					}
 					if len(e.names) >= 0x8000 {
 						return nil, errors.New("animgraph: frame has too many names")
 					}
 					e.names = append(e.names, nodeName)
 					size += 2 + len(nodeName)
+				}
+				if len(in.morphs[mi].weights) > math.MaxUint16 {
+					return nil, errors.New("animgraph: morph weight count exceeds frame length field")
 				}
 				size += 4 + len(in.morphs[mi].weights)*4
 			}
@@ -154,6 +166,9 @@ func (e *FrameEncoder) Encode(models ...*Instance) ([]byte, error) {
 			for oi := range in.poseOverrides {
 				boneName := in.poseOverrides[oi].Bone
 				if e.nameIndex(boneName) < 0 {
+					if len(boneName) > math.MaxUint16 {
+						return nil, errors.New("animgraph: bone override name exceeds frame length field")
+					}
 					if len(e.names) >= 0x8000 {
 						return nil, errors.New("animgraph: frame has too many bone override names")
 					}

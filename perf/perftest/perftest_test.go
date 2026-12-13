@@ -71,3 +71,11 @@ func TestRunMultiPage(t *testing.T) {
 		t.Fatalf("expected 2 pages, got %d", len(report.Pages))
 	}
 }
+
+func TestChromePreflightAcceptsRemoteEndpointWithoutLocalChrome(t *testing.T) {
+	t.Setenv("CHROME_WS_URL", "ws://127.0.0.1:9222/devtools/browser/fixture")
+	t.Setenv("CHROME_PATH", "/nonexistent/chrome-binary")
+	if err := chromePreflightErr(); err != nil {
+		t.Fatalf("preflight with a remote endpoint and no local Chrome = %v, want nil (remote attachment must be reached)", err)
+	}
+}

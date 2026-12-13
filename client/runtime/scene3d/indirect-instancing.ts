@@ -1274,14 +1274,8 @@ fn gdDepthAt(p: vec2u) -> f32 {
         var latePass = pass;
         if (!alreadySplit) {
           pass.end();
-          var hizEnc = typeof device.createCommandEncoder === "function"
-            ? device.createCommandEncoder({ label: "gosx-gpu-driven-hiz" })
-            : encoder;
-          buildHiZ(hizEnc, depthView);
-          dispatchCull(hizEnc, 1);
-          if (hizEnc !== encoder && device.queue && typeof device.queue.submit === "function") {
-            device.queue.submit([hizEnc.finish()]);
-          }
+          buildHiZ(encoder, depthView);
+          dispatchCull(encoder, 1);
           var colorAttachments = descriptor.colorAttachments.map((color: any, index: number) => ({
             ...color, loadOp: "load", storeOp: "store", resolveTarget: occlusion.resolveTargets[index],
           }));
@@ -1297,13 +1291,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
             splitState.latePass = latePass;
           }
         } else {
-          var cullEnc = typeof device.createCommandEncoder === "function"
-            ? device.createCommandEncoder({ label: "gosx-gpu-driven-cull" })
-            : encoder;
-          dispatchCull(cullEnc, 1);
-          if (cullEnc !== encoder && device.queue && typeof device.queue.submit === "function") {
-            device.queue.submit([cullEnc.finish()]);
-          }
+          dispatchCull(encoder, 1);
         }
         cameraSlot = 1;
         var lateMeshes = [];
@@ -1315,6 +1303,31 @@ fn gdDepthAt(p: vec2u) -> f32 {
           hooks.drawInstancedMeshes(latePass, lateMeshes, materials, "opaque", true);
         }
         return latePass;
+      },
+
+      // encodeLateCull builds this host's Hi-Z pyramid from the early pass's
+      // depth and culls the camera's late slot against it, directly on the
+      // frame encoder between the early and late render passes. It submits
+      // nothing: the caller owns the encoder and its single submit.
+      encodeLateCull: function(encoder: any, depthView: any): boolean {
+        if (!active || !occlusion.thisFrame) return false;
+        buildHiZ(encoder, depthView);
+        dispatchCull(encoder, 1);
+        return true;
+      },
+
+      // drawLatePass draws the owned meshes' late lists into the late pass
+      // the caller opened on the frame encoder.
+      drawLatePass: function(pass: any, frameBindGroup: any, materials: any, opaque: any): void {
+        cameraSlot = 1;
+        var lateMeshes = [];
+        for (var i = 0; i < (opaque || []).length; i++) {
+          if (ownedEntry(opaque[i])) lateMeshes.push(opaque[i]);
+        }
+        if (lateMeshes.length > 0) {
+          pass.setBindGroup(0, frameBindGroup);
+          hooks.drawInstancedMeshes(pass, lateMeshes, materials, "opaque", true);
+        }
       },
 
       // A later color capture (for transmission) can open a third pass. Restore

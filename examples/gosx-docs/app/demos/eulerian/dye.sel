@@ -24,18 +24,30 @@ material EulerianDye {
         let cell = floor(coords)
         let f = coords - cell
         var smoke = 0.0
+        var gradX = 0.0
+        var gradY = 0.0
         if (size(densityField).x > 1.0) {
             let texel = load(densityField, int(cell.x), int(cell.y))
             smoke = mix(mix(texel.r, texel.g, f.x), mix(texel.b, texel.a, f.x), f.y)
+            gradX = mix(texel.g - texel.r, texel.a - texel.b, f.y)
+            gradY = mix(texel.b - texel.r, texel.a - texel.g, f.x)
         }
         let fluid = smokeColor(smoke)
+        let gradLen = length(vec2f(gradX, gradY))
+        let gradStrength = gradLen / (gradLen + 0.08)
+        let facing = clamp((0.66 * gradX - 0.75 * gradY) / (gradLen + 0.0001), -1.0, 1.0)
+        let edgeLight = facing * gradStrength
+        let edgeMask = smoothstep(0.033, 0.12, smoke) * (1.0 - smoothstep(0.40, 0.65, smoke))
+        let coolKey = vec3f(0.22, 0.33, 0.50) * clamp(edgeLight, 0.0, 1.0)
+        let transmitted = vec3f(0.20, 0.09, 0.02) * clamp(-edgeLight, 0.0, 1.0)
+        let litFluid = fluid + (coolKey + transmitted) * edgeMask
         let localPos = (p - obstacle.xy) / obstacle.z
         let light = clamp(0.5 + 0.36 * localPos.y - 0.32 * localPos.x, 0.0, 1.0)
         let disk = mix(vec3f(0.055, 0.049, 0.105), vec3f(0.28, 0.29, 0.4), light)
         let edgeColor = mix(vec3f(0.22, 0.17, 0.26), vec3f(0.84, 0.88, 1.0), light)
         let bevel = mix(disk, edgeColor, smoothstep(-0.95, -0.31, sd))
         let rim = mix(bevel, vec3f(1.0, 0.67, 0.35), smoothstep(-0.38, -0.06, sd) * smoke)
-        let c = mix(rim, fluid, smoothstep(-0.06, 0.14, sd))
+        let c = mix(rim, litFluid, smoothstep(-0.06, 0.14, sd))
         return rgb(c.r, c.g, c.b, 1.0)
     }
 }

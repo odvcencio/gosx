@@ -24,6 +24,8 @@ package golower
 import (
 	"fmt"
 	"go/ast"
+	"go/token"
+	"strconv"
 
 	"m31labs.dev/gosx/island/program"
 )
@@ -157,26 +159,76 @@ func (c *lowerCtx) lowerStructLit(typeName string, lit *ast.CompositeLit) progra
 }
 
 // lowerSliceLit emits an OpComposite slice — operands are pairs of
-// (index literal, lowered element). Index literals are emitted so the
-// runtime encoding is uniform across all three composite kinds; the
-// VM evaluator ignores them on the read side.
+// (index literal, lowered element) in ascending index order. The VM
+// materializes one item per pair in operand order, so positions the
+// author omitted (an explicit index past the previous element, or
+// the tail of a fixed-size array) are filled with the element type's
+// zero value, and a declared array length is preserved.
 func (c *lowerCtx) lowerSliceLit(lit *ast.CompositeLit) program.ExprID {
-	operands := make([]program.ExprID, 0, len(lit.Elts)*2)
-	for i, el := range lit.Elts {
+	declaredLen := -1
+	var eltType ast.Expr
+	if at, ok := lit.Type.(*ast.ArrayType); ok {
+		eltType = at.Elt
+		if at.Len != nil {
+			n, ok := constIntValue(at.Len)
+			if !ok || n < 0 {
+				c.addIssue(lit, "array literal length must be a non-negative constant integer", escapeHatchSuggestion)
+				return c.addExpr(program.Expr{Op: program.OpLitInt, Value: "0", Type: program.TypeInt})
+			}
+			declaredLen = n
+		}
+	}
+
+	// Resolve every element's effective index first (Go: an element
+	// without an explicit key takes the previous index + 1), so the
+	// emitted pairs can be ordered by index with zero-filled gaps.
+	elements := make(map[int]ast.Expr)
+	maxIdx := -1
+	next := 0
+	for _, el := range lit.Elts {
+		idx := next
+		value := el
 		if kv, ok := el.(*ast.KeyValueExpr); ok {
-			// `[]T{2: x, 5: y}` — explicit indices. Lower the key as a
-			// regular expression so any constant int literal works.
-			keyID := c.lowerExpr(kv.Key)
-			valueID := c.lowerExpr(kv.Value)
-			operands = append(operands, keyID, valueID)
+			keyIdx, ok := constIntValue(kv.Key)
+			if !ok || keyIdx < 0 {
+				c.addIssue(kv, "slice/array literal index must be a non-negative constant integer", escapeHatchSuggestion)
+				continue
+			}
+			idx = keyIdx
+			value = kv.Value
+		}
+		if declaredLen >= 0 && idx >= declaredLen {
+			c.addIssue(el, "slice/array literal index out of range for declared length", escapeHatchSuggestion)
 			continue
 		}
+		if _, dup := elements[idx]; dup {
+			c.addIssue(el, "duplicate slice/array literal index", escapeHatchSuggestion)
+			continue
+		}
+		elements[idx] = value
+		if idx > maxIdx {
+			maxIdx = idx
+		}
+		next = idx + 1
+	}
+
+	total := declaredLen
+	if total < 0 {
+		total = maxIdx + 1
+	}
+	operands := make([]program.ExprID, 0, total*2)
+	for idx := 0; idx < total; idx++ {
 		keyID := c.addExpr(program.Expr{
 			Op:    program.OpLitInt,
-			Value: fmt.Sprintf("%d", i),
+			Value: fmt.Sprintf("%d", idx),
 			Type:  program.TypeInt,
 		})
-		valueID := c.lowerExpr(el)
+		var valueID program.ExprID
+		if value, ok := elements[idx]; ok {
+			valueID = c.lowerExpr(value)
+		} else {
+			valueID = c.zeroForCompositeType(eltType)
+		}
 		operands = append(operands, keyID, valueID)
 	}
 	return c.addExpr(program.Expr{
@@ -184,6 +236,63 @@ func (c *lowerCtx) lowerSliceLit(lit *ast.CompositeLit) program.ExprID {
 		Value:    "slice",
 		Operands: operands,
 	})
+}
+
+// zeroForCompositeType emits the zero value for a slice/array element
+// type: a struct zero for registered structs, an empty collection
+// for slice/map elements, and the scalar zero otherwise.
+func (c *lowerCtx) zeroForCompositeType(t ast.Expr) program.ExprID {
+	if id, ok := c.zeroInitForType(t); ok {
+		return id
+	}
+	switch t.(type) {
+	case *ast.MapType:
+		return c.addExpr(program.Expr{Op: program.OpMake, Value: "map"})
+	case *ast.ArrayType:
+		at := t.(*ast.ArrayType)
+		if at.Len == nil {
+			zero := c.addExpr(program.Expr{Op: program.OpLitInt, Value: "0", Type: program.TypeInt})
+			return c.addExpr(program.Expr{Op: program.OpMake, Value: "slice", Operands: []program.ExprID{zero}})
+		}
+		n, ok := constIntValue(at.Len)
+		if !ok || n < 0 {
+			return c.addExpr(zeroValueExpr(program.TypeAny))
+		}
+		operands := make([]program.ExprID, 0, n*2)
+		for i := 0; i < n; i++ {
+			operands = append(operands,
+				c.addExpr(program.Expr{Op: program.OpLitInt, Value: fmt.Sprintf("%d", i), Type: program.TypeInt}),
+				c.zeroForCompositeType(at.Elt))
+		}
+		return c.addExpr(program.Expr{Op: program.OpComposite, Value: "slice", Operands: operands})
+	}
+	return c.addExpr(zeroValueExpr(goExprType(t)))
+}
+
+// constIntValue evaluates a constant integer literal expression (the
+// only shapes the parser produces for array lengths and explicit
+// slice indices that this subset supports).
+func constIntValue(e ast.Expr) (int, bool) {
+	switch ex := e.(type) {
+	case *ast.BasicLit:
+		if ex.Kind != token.INT {
+			return 0, false
+		}
+		n, err := strconv.ParseInt(ex.Value, 0, 64)
+		if err != nil {
+			return 0, false
+		}
+		return int(n), true
+	case *ast.ParenExpr:
+		return constIntValue(ex.X)
+	case *ast.UnaryExpr:
+		if ex.Op != token.SUB {
+			return 0, false
+		}
+		n, ok := constIntValue(ex.X)
+		return -n, ok
+	}
+	return 0, false
 }
 
 // lowerMapLit emits an OpComposite map — operands are arbitrary

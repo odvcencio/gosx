@@ -12,6 +12,7 @@ import (
 
 	"m31labs.dev/gosx/room/group"
 	"m31labs.dev/gosx/room/store"
+	"m31labs.dev/gosx/scheduled"
 )
 
 type clock struct {
@@ -366,4 +367,60 @@ func must(t *testing.T, err error) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestFailedStartDoesNotClaimSharedSchedulerTask(t *testing.T) {
+	st1, err := store.Open(t.TempDir(), store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st1.Close()
+	st2, err := store.Open(t.TempDir(), store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	shared := scheduled.New(scheduled.Options{})
+	r1 := New(st1, nil, Options{Scheduler: shared})
+	var calls atomic.Int32
+	must(t, r1.Handle("k", Handler{Advance: func(context.Context, Advance) (Result, error) {
+		calls.Add(1)
+		return Result{}, nil
+	}}))
+	if _, err := r1.Schedule(Job{Group: "g", Name: "a", Kind: "k", Deadline: time.Now().Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	must(t, r1.Start(ctx))
+	if !waitForCalls(&calls, 5*time.Second) {
+		t.Fatal("first runner's scan never ran")
+	}
+	base := calls.Load()
+
+	r2 := New(st2, nil, Options{Scheduler: shared})
+	if err := r2.Start(ctx); err == nil {
+		t.Fatal("second runner Start succeeded on a scheduler that already owns the scan task")
+	}
+	if err := r2.Start(ctx); err == nil {
+		t.Fatal("second runner retry Start reported success without owning the scan task")
+	}
+	r2.Poke()
+	time.Sleep(250 * time.Millisecond)
+	if got := calls.Load(); got != base {
+		t.Fatalf("failed runner's Poke enqueued the other runner's task: calls %d -> %d", base, got)
+	}
+}
+
+func waitForCalls(calls *atomic.Int32, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		if calls.Load() >= 1 {
+			return true
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return calls.Load() >= 1
 }

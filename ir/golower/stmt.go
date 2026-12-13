@@ -24,9 +24,56 @@ import (
 func (c *lowerCtx) lowerStmtList(stmts []ast.Stmt) []program.ExprID {
 	out := make([]program.ExprID, 0, len(stmts))
 	for _, s := range stmts {
-		out = append(out, c.lowerStmt(s))
+		// When the nearest break target is a switch, guard each
+		// statement on the switch's break flag so statements after
+		// a switch-targeted break do not execute.
+		out = append(out, c.guardForSwitchBreak(c.lowerStmt(s)))
 	}
 	return out
+}
+
+// breakTarget is one entry on the break-target stack: a loop
+// (isSwitch false) or a switch (isSwitch true, flag naming the
+// synthetic local the switch sets when a break targets it).
+type breakTarget struct {
+	isSwitch bool
+	flag     string
+}
+
+func (c *lowerCtx) pushBreakTarget(isSwitch bool, flag string) {
+	c.breaks = append(c.breaks, breakTarget{isSwitch: isSwitch, flag: flag})
+}
+
+func (c *lowerCtx) popBreakTarget() {
+	if len(c.breaks) > 0 {
+		c.breaks = c.breaks[:len(c.breaks)-1]
+	}
+}
+
+// nearestSwitchFlag returns the flag of the innermost break target
+// when it is a switch.
+func (c *lowerCtx) nearestSwitchFlag() (string, bool) {
+	if len(c.breaks) == 0 {
+		return "", false
+	}
+	top := c.breaks[len(c.breaks)-1]
+	if !top.isSwitch {
+		return "", false
+	}
+	return top.flag, true
+}
+
+// guardForSwitchBreak wraps stmtID in a conditional that skips it
+// once a switch-targeted break has fired in the enclosing switch.
+func (c *lowerCtx) guardForSwitchBreak(stmtID program.ExprID) program.ExprID {
+	flag, ok := c.nearestSwitchFlag()
+	if !ok {
+		return stmtID
+	}
+	getID := c.addExpr(program.Expr{Op: program.OpLocalGet, Value: flag})
+	notID := c.addExpr(program.Expr{Op: program.OpNot, Operands: []program.ExprID{getID}})
+	noopID := c.addExpr(program.Expr{Op: program.OpSeq})
+	return c.addExpr(program.Expr{Op: program.OpCond, Operands: []program.ExprID{notID, stmtID, noopID}})
 }
 
 // lowerStmt dispatches by statement kind. Returns a single ExprID
@@ -92,6 +139,14 @@ func (c *lowerCtx) lowerAssignStmt(s *ast.AssignStmt) program.ExprID {
 	}
 	valueID := c.lowerExpr(s.Rhs[0])
 
+	// The RHS lowers against the enclosing bindings; only then does
+	// a := bind its (possibly shadowing) slot in this scope.
+	if s.Tok == token.DEFINE {
+		lhsName = c.bindName(lhsName, s.Lhs[0].Pos())
+	} else {
+		lhsName = c.resolvedName(lhsName)
+	}
+
 	switch s.Tok {
 	case token.DEFINE:
 		// `x := expr` — declare the local, then OpAssign.
@@ -138,6 +193,8 @@ func compoundOpcode(tok token.Token) program.OpCode {
 // preceding OpSeq member; the init's local is visible to both branches
 // because frames are flat (see frame.go's design note).
 func (c *lowerCtx) lowerIfStmt(s *ast.IfStmt) program.ExprID {
+	c.pushScope()
+	defer c.popScope()
 	var seqOps []program.ExprID
 	if s.Init != nil {
 		seqOps = append(seqOps, c.lowerStmt(s.Init))
@@ -171,10 +228,14 @@ func (c *lowerCtx) lowerIfStmt(s *ast.IfStmt) program.ExprID {
 // `for {}` (infinite) and `for cond {}` (cond-only) lower the same way
 // — missing init/post are noop OpSeq, missing cond is OpLitBool(true).
 func (c *lowerCtx) lowerForStmt(s *ast.ForStmt) program.ExprID {
+	c.pushScope()
+	defer c.popScope()
 	initID := c.lowerOptionalStmt(s.Init)
 	condID := c.lowerOptionalCond(s.Cond)
 	postID := c.lowerOptionalStmt(s.Post)
+	c.pushBreakTarget(false, "")
 	bodyID := c.lowerBlockStmt(s.Body)
+	c.popBreakTarget()
 	return c.addExpr(program.Expr{
 		Op:       program.OpFor,
 		Operands: []program.ExprID{initID, condID, postID, bodyID},
@@ -194,21 +255,41 @@ func (c *lowerCtx) lowerForStmt(s *ast.ForStmt) program.ExprID {
 // maps _key holds the StringVal map key, which is what graph
 // surfaces like `for id, p := range gPos` actually want.
 func (c *lowerCtx) lowerRangeStmt(s *ast.RangeStmt) program.ExprID {
+	c.pushScope()
+	defer c.popScope()
 	collID := c.lowerExpr(s.X)
 
 	// Pre-emit binding statements: if the user wrote `for k, v := range`,
 	// alias their local names to the VM's _key / _item props before
-	// each body iteration.
+	// each body iteration. With := the binders are fresh bindings in
+	// the range scope (shadowing any outer names); with = they
+	// resolve to the bindings already visible.
+	rangeName := func(e ast.Expr) (string, bool) {
+		name, ok := identName(e)
+		if !ok || name == "_" {
+			return "", false
+		}
+		if s.Tok == token.DEFINE {
+			return c.bindName(name, e.Pos()), true
+		}
+		return c.resolvedName(name), true
+	}
 	var bodyOps []program.ExprID
-	if name, ok := identName(s.Key); ok && name != "_" {
+	if name, ok := rangeName(s.Key); ok {
 		bodyOps = append(bodyOps, c.bindRangeAlias(name, "_key"))
 	}
 	if s.Value != nil {
-		if name, ok := identName(s.Value); ok && name != "_" {
+		if name, ok := rangeName(s.Value); ok {
 			bodyOps = append(bodyOps, c.bindRangeAlias(name, "_item"))
 		}
 	}
+	// The body block is nested inside the binder scope, so a :=
+	// of a binder's name inside the body shadows it.
+	c.pushBreakTarget(false, "")
+	c.pushScope()
 	bodyOps = append(bodyOps, c.lowerStmtList(s.Body.List)...)
+	c.popScope()
+	c.popBreakTarget()
 	bodyID := c.addExpr(program.Expr{Op: program.OpSeq, Operands: bodyOps})
 
 	return c.addExpr(program.Expr{
@@ -310,6 +391,8 @@ func (c *lowerCtx) lowerBlockStmt(s *ast.BlockStmt) program.ExprID {
 	if s == nil || len(s.List) == 0 {
 		return c.addExpr(program.Expr{Op: program.OpSeq})
 	}
+	c.pushScope()
+	defer c.popScope()
 	ops := c.lowerStmtList(s.List)
 	return c.addExpr(program.Expr{Op: program.OpSeq, Operands: ops})
 }
@@ -345,14 +428,23 @@ func (c *lowerCtx) lowerDeclStmt(s *ast.DeclStmt) program.ExprID {
 		if !ok {
 			continue
 		}
+		// Lower every initializer against the enclosing bindings
+		// before binding any of the declared names (a declared
+		// name's scope begins after the declaration).
+		valueIDs := make([]program.ExprID, len(vs.Names))
+		for i := range vs.Names {
+			if i < len(vs.Values) {
+				valueIDs[i] = c.lowerExpr(vs.Values[i])
+			}
+		}
 		for i, name := range vs.Names {
 			if name == nil || name.Name == "_" {
 				continue
 			}
-			ops = append(ops, c.addExpr(program.Expr{Op: program.OpLocalDecl, Value: name.Name}))
+			bound := c.bindName(name.Name, name.Pos())
+			ops = append(ops, c.addExpr(program.Expr{Op: program.OpLocalDecl, Value: bound}))
 			if i < len(vs.Values) {
-				valueID := c.lowerExpr(vs.Values[i])
-				ops = append(ops, c.addExpr(program.Expr{Op: program.OpAssign, Value: name.Name, Operands: []program.ExprID{valueID}}))
+				ops = append(ops, c.addExpr(program.Expr{Op: program.OpAssign, Value: bound, Operands: []program.ExprID{valueIDs[i]}}))
 				continue
 			}
 			// Eager struct zero-init for known struct
@@ -361,7 +453,7 @@ func (c *lowerCtx) lowerDeclStmt(s *ast.DeclStmt) program.ExprID {
 			if initID, ok := c.zeroInitForType(vs.Type); ok {
 				ops = append(ops, c.addExpr(program.Expr{
 					Op:       program.OpAssign,
-					Value:    name.Name,
+					Value:    bound,
 					Operands: []program.ExprID{initID},
 				}))
 			}
@@ -403,6 +495,7 @@ func (c *lowerCtx) lowerIncDecStmt(s *ast.IncDecStmt) program.ExprID {
 		c.addIssue(s, "increment/decrement target must be a simple identifier", escapeHatchSuggestion)
 		return c.addExpr(program.Expr{Op: program.OpSeq})
 	}
+	name = c.resolvedName(name)
 	one := c.addExpr(program.Expr{Op: program.OpLitInt, Value: "1", Type: program.TypeInt})
 	read := c.addExpr(program.Expr{Op: program.OpLocalGet, Value: name})
 	op := program.OpAdd
@@ -423,12 +516,103 @@ func (c *lowerCtx) lowerBranchStmt(s *ast.BranchStmt) program.ExprID {
 	}
 	switch s.Tok {
 	case token.BREAK:
+		// Route to the innermost enclosing target. A loop consumes
+		// OpBreak itself; a switch sets its break flag instead so
+		// the VM control value cannot escape past the switch into
+		// an enclosing loop.
+		for i := len(c.breaks) - 1; i >= 0; i-- {
+			target := c.breaks[i]
+			if target.isSwitch {
+				trueID := c.addExpr(program.Expr{Op: program.OpLitBool, Value: "true", Type: program.TypeBool})
+				return c.addExpr(program.Expr{Op: program.OpAssign, Value: target.flag, Operands: []program.ExprID{trueID}})
+			}
+			break
+		}
 		return c.addExpr(program.Expr{Op: program.OpBreak})
 	case token.CONTINUE:
+		// Continue always targets the innermost loop; switches on
+		// the stack are transparent because OpCond/OpSeq propagate
+		// the continue control value to that loop.
 		return c.addExpr(program.Expr{Op: program.OpContinue})
 	default:
 		c.addIssue(s, fmt.Sprintf("branch statement %s is not supported", s.Tok), escapeHatchSuggestion)
 		return c.addExpr(program.Expr{Op: program.OpSeq})
+	}
+}
+
+// Lexical scopes. Each block-like construct pushes a scope while its
+// contents lower; declarations bind source names to VM slot names in
+// the innermost scope. A declaration whose name is already bound in
+// an outer scope gets a distinct mangled slot so the inner binding
+// shadows rather than overwrites the outer one. References resolve
+// to the innermost visible binding; names with no visible binding
+// (package variables, parameters supplied through props, user
+// functions) keep their source spelling and resolve through the
+// VM's existing fallback chain.
+
+func (c *lowerCtx) pushScope() {
+	c.scopes = append(c.scopes, make(map[string]string))
+}
+
+func (c *lowerCtx) popScope() {
+	if len(c.scopes) > 0 {
+		c.scopes = c.scopes[:len(c.scopes)-1]
+	}
+}
+
+func (c *lowerCtx) resolveName(name string) (string, bool) {
+	for i := len(c.scopes) - 1; i >= 0; i-- {
+		if slot, ok := c.scopes[i][name]; ok {
+			return slot, true
+		}
+	}
+	return "", false
+}
+
+// resolvedName returns the VM slot name for the innermost visible
+// binding of name, or name itself when no scope binds it.
+func (c *lowerCtx) resolvedName(name string) string {
+	if slot, ok := c.resolveName(name); ok {
+		return slot
+	}
+	return name
+}
+
+// bindName records a declaration of name (a :=, var, or range
+// binder) at pos in the innermost scope and returns its VM slot
+// name. Re-declaring a name already bound in the same scope reuses
+// its slot; shadowing an outer binding mints a fresh slot name.
+func (c *lowerCtx) bindName(name string, pos token.Pos) string {
+	if name == "" || name == "_" || len(c.scopes) == 0 {
+		return name
+	}
+	cur := c.scopes[len(c.scopes)-1]
+	if slot, ok := cur[name]; ok {
+		return slot
+	}
+	if _, outer := c.resolveName(name); outer {
+		slot := fmt.Sprintf("%s__scope%d", name, int(pos))
+		cur[name] = slot
+		return slot
+	}
+	cur[name] = name
+	return name
+}
+
+// bindSourceNames seeds the innermost scope with source -> source
+// bindings (function parameters, closure captures).
+func (c *lowerCtx) bindSourceNames(names []string) {
+	if len(c.scopes) == 0 {
+		return
+	}
+	cur := c.scopes[len(c.scopes)-1]
+	for _, name := range names {
+		if name == "" || name == "_" {
+			continue
+		}
+		if _, exists := cur[name]; !exists {
+			cur[name] = name
+		}
 	}
 }
 

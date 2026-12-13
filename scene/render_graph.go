@@ -136,6 +136,17 @@ func CompileRenderGraph(g RenderGraph, viewportW, viewportH int) (CompiledRender
 	if err != nil {
 		return CompiledRenderGraph{}, err
 	}
+	for _, name := range sortedTargetNames {
+		desc := targets[name]
+		w, h, d := desc.ResolveDimensions(viewportW, viewportH)
+		depthArg := 1
+		if desc.Dimension == RenderTargetDimension3D {
+			depthArg = d
+		}
+		if maxMips := MaxRenderTargetMipLevels(w, h, depthArg); desc.MipLevelCount > maxMips {
+			return CompiledRenderGraph{}, fmt.Errorf("scene: render target %q mipLevelCount %d exceeds max %d for %dx%dx%d", desc.Name, desc.MipLevelCount, maxMips, w, h, depthArg)
+		}
+	}
 	passes, passIndexByName, err := normalizeGraphPasses(g.Passes, targets)
 	if err != nil {
 		return CompiledRenderGraph{}, err
@@ -282,17 +293,20 @@ func buildPassDependencyDAG(
 	targetNames []string,
 ) ([][]int, [][]int, map[string][]int, error) {
 	n := len(passes)
-	hasEdge := make([][]bool, n)
+	// Sparse edge set: graphs with many passes and few edges must not pay
+	// for an n x n matrix.
+	hasEdge := make(map[[2]int]struct{})
 	adj := make([][]int, n)
 	deps := make([][]int, n)
-	for i := 0; i < n; i++ {
-		hasEdge[i] = make([]bool, n)
-	}
 	addEdge := func(from, to int) {
-		if from == to || hasEdge[from][to] {
+		key := [2]int{from, to}
+		if from == to {
 			return
 		}
-		hasEdge[from][to] = true
+		if _, dup := hasEdge[key]; dup {
+			return
+		}
+		hasEdge[key] = struct{}{}
 		adj[from] = append(adj[from], to)
 		deps[to] = append(deps[to], from)
 	}

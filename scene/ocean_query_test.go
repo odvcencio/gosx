@@ -115,3 +115,27 @@ func TestOceanQueryGPUParityGrid(t *testing.T) {
 	}
 	t.Logf("%d reference samples; tolerance 1e-4 m", samples)
 }
+
+func TestOceanQueryNegativeWaveLengthMatchesNormalized(t *testing.T) {
+	raw := Ocean{WaveLength: -1, WaveHeight: -2, Choppiness: 2, Speed: -1, Surf: 2}
+	normalized := normalizeOcean(&raw)
+	rawSample := NewOceanQuery(raw, "high", nil).Sample(3, -2, 1.5)
+	normSample := NewOceanQuery(*normalized, "high", nil).Sample(3, -2, 1.5)
+	finite := func(v Vector3) bool {
+		return !math.IsNaN(v.X) && !math.IsNaN(v.Y) && !math.IsNaN(v.Z) &&
+			!math.IsInf(v.X, 0) && !math.IsInf(v.Y, 0) && !math.IsInf(v.Z, 0)
+	}
+	if !finite(rawSample.Position) || !finite(rawSample.Velocity) || !finite(rawSample.Normal) {
+		t.Fatalf("raw sample nonfinite: %+v", rawSample)
+	}
+	for name, pair := range map[string][2]Vector3{
+		"position": {rawSample.Position, normSample.Position},
+		"velocity": {rawSample.Velocity, normSample.Velocity},
+		"normal":   {rawSample.Normal, normSample.Normal},
+	} {
+		dx, dy, dz := pair[0].X-pair[1].X, pair[0].Y-pair[1].Y, pair[0].Z-pair[1].Z
+		if math.Abs(dx) > 1e-9 || math.Abs(dy) > 1e-9 || math.Abs(dz) > 1e-9 {
+			t.Fatalf("%s raw %v != normalized %v", name, pair[0], pair[1])
+		}
+	}
+}

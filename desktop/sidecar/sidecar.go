@@ -231,27 +231,70 @@ func probeURL(ctx context.Context, url string) bool {
 	return response.StatusCode < 500
 }
 
-// copyLines copies r to w line by line and sends the first ReadyLine match.
+// copyLines copies r to w and sends the first ReadyLine match. Lines
+// are matched at their newline in bounded fragments: an oversized
+// line is written through in pieces (and only its first maxLineMatch
+// bytes are kept for matching) instead of abandoning line matching
+// for the rest of the stream. Every byte from r reaches w.
 func copyLines(r io.Reader, w io.Writer, ready *regexp.Regexp, matched chan<- string) {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 64<<10), 1<<20)
+	const maxLineMatch = 1 << 20
+	reader := bufio.NewReaderSize(r, 64<<10)
 	sent := ready == nil
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		_, _ = w.Write(append(append([]byte(nil), line...), '\n'))
-		if !sent {
-			if match := ready.FindSubmatch(line); match != nil {
-				value := string(match[0])
-				if len(match) > 1 {
-					value = string(match[1])
+	var line []byte
+	flush := func(final []byte) {
+		if sent {
+			return
+		}
+		// Match the line without its terminator, as the old
+		// Scanner-based copy did, so ^ready$ anchors still match.
+		final = trimLineEnding(final)
+		match := ready.FindSubmatch(final)
+		if match == nil {
+			return
+		}
+		value := string(match[0])
+		if len(match) > 1 {
+			value = string(match[1])
+		}
+		matched <- value
+		sent = true
+	}
+	for {
+		frag, err := reader.ReadSlice('\n')
+		if len(frag) > 0 {
+			_, _ = w.Write(frag)
+			if !sent && len(line) < maxLineMatch {
+				keep := frag
+				if room := maxLineMatch - len(line); len(keep) > room {
+					keep = keep[:room]
 				}
-				matched <- value
-				sent = true
+				line = append(line, keep...)
 			}
 		}
+		switch err {
+		case bufio.ErrBufferFull:
+			// Continue the same line in the next fragment.
+			continue
+		case nil:
+			flush(line)
+			line = line[:0]
+		case io.EOF:
+			flush(line)
+			return
+		default:
+			return
+		}
 	}
-	// Drain anything a scanner error left so the child never blocks.
-	_, _ = io.Copy(w, r)
+}
+
+func trimLineEnding(line []byte) []byte {
+	if len(line) > 0 && line[len(line)-1] == '\n' {
+		line = line[:len(line)-1]
+	}
+	if len(line) > 0 && line[len(line)-1] == '\r' {
+		line = line[:len(line)-1]
+	}
+	return line
 }
 
 // Ready returns the ReadyLine submatch (or whole match), or ReadyURL when

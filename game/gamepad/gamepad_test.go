@@ -121,12 +121,37 @@ func TestPollResetsEdgeStateOnGamepadSwap(t *testing.T) {
 	poller.Poll(src, input)
 	input.EndFrame()
 
-	// A different pad takes slot 0. Its resting value happens to be 0, which
-	// must not be reported as a "release" edge left over from pad-a.
+	// A different pad takes slot 0. Its resting value happens to be 0, so
+	// pad-a's held button is released under pad-a's device ID, not pad-b's.
 	src.pads[0] = standardPad(0, "pad-b", []float64{0}, nil)
 	poller.Poll(src, input)
-	if len(input.Events()) != 0 {
-		t.Fatalf("expected no spurious release on gamepad swap, got %v", input.Events())
+	if input.Down("jump") {
+		t.Fatal("held button from replaced pad stayed down after swap")
+	}
+	events := input.Events()
+	if len(events) != 1 {
+		t.Fatalf("expected one release on gamepad swap, got %v", events)
+	}
+	if events[0].DeviceID != "pad-a" || events[0].Code != "button0" || events[0].Value != 0 {
+		t.Fatalf("release not attributed to old pad: %+v", events[0])
+	}
+	for _, ev := range events {
+		if ev.DeviceID == "pad-b" {
+			t.Fatalf("release attributed to replacement pad: %+v", ev)
+		}
+	}
+}
+
+func TestApplyRadialDeadzoneDiagonalFullDeflection(t *testing.T) {
+	for _, c := range []struct{ x, y float64 }{{1, 0}, {1, 1}, {0.6, 0.8}} {
+		x, y := applyRadialDeadzone(c.x, c.y, 0.2)
+		if mag := math.Hypot(x, y); mag > 1+1e-9 || math.Abs(mag-1) > 1e-9 {
+			t.Errorf("(%v,%v): magnitude = %v, want 1", c.x, c.y, mag)
+		}
+		// Direction preserved: y/x ratio matches the input's.
+		if c.x != 0 && math.Abs(y/x-c.y/c.x) > 1e-9 {
+			t.Errorf("(%v,%v) -> (%v,%v): direction changed", c.x, c.y, x, y)
+		}
 	}
 }
 

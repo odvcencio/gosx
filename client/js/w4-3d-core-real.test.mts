@@ -24,7 +24,8 @@ function makeMockDevice() {
   const calls = { createBindGroup: 0, renderPasses: [], computePasses: [], bufferWrites: [], destroyed: [] };
   let id = 1;
   const device = {
-    limits: { maxTextureDimension2D: 4096, maxTextureDimension3D: 2048 },
+    features: new Set<string>(),
+    limits: { maxTextureDimension2D: 4096, maxTextureDimension3D: 2048, maxStorageBuffersPerShaderStage: 0, maxStorageBuffersInVertexStage: 0 },
     queue: {
       writeBuffer(buf, _off, data) { const n = Math.floor(Math.min(384, data && data.byteLength || 0) / 4); calls.bufferWrites.push({ buf, data: n > 0 ? new Float32Array(data.buffer || data, data.byteOffset || 0, n) : new Float32Array(0) }); },
       writeTexture() {},
@@ -191,6 +192,7 @@ test("5. TAAU fixes: accepts bundle, honors renderScale, resolves MSAA depth, wi
     GPUShaderStage: { COMPUTE: 4, FRAGMENT: 2 },
   };
   vm.createContext(ctx);
+  vm.runInContext(transpile("client/runtime/scene3d/temporal-camera.ts"), ctx);
   vm.runInContext(transpile("client/runtime/scene3d/taau-wgpu.ts"), ctx);
   const api = ctx.window.__gosx_scene3d_taau_wgpu_api;
   const ownerA = { id: "sceneA" }, ownerB = { id: "sceneB" };
@@ -266,6 +268,7 @@ test("6. Owner-keyed caches isolate asset-ext (uv1/color0) and crowd-wgsl across
 
 test("VSM keeps unrendered pages dirty and isolates VisBuffer, VSM and WBOIT on one device", () => {
   const { device, calls } = makeMockDevice();
+  device.features = new Set(["primitive-index", "indirect-first-instance"]);
   const ctx = vm.createContext({
     window: {},
     GPUBufferUsage: { UNIFORM: 64, STORAGE: 128, COPY_SRC: 4, COPY_DST: 8 },
@@ -420,4 +423,130 @@ test("disposing a pipeline owner cancels warmup before and during async creation
   assert.equal((await cache.warmFromCache(device, "scene", { owner: peer, async: false })).pipelines.length, 1);
   assert.equal(modules, 2);
   cache.close();
+});
+
+test("GPU scene geometry hash covers index/meshlet content, unsampled bytes, explicit 0, and clean zero-write frames", () => {
+  const { device, calls } = makeMockDevice();
+  const ctx = vm.createContext({
+    window: {}, Math, JSON, Array, Object, Number, String, Boolean, Float32Array, Uint8Array, Uint32Array, Uint16Array, DataView, ArrayBuffer, Map, WeakMap, Set,
+    GPUBufferUsage: { VERTEX: 32, INDEX: 16, COPY_DST: 8, UNIFORM: 64, STORAGE: 128, COPY_SRC: 4, INDIRECT: 256 },
+    GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 },
+    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
+  });
+  vm.runInContext(transpile("client/runtime/scene3d/gpu-scene-wgpu.ts") + "\n;globalThis.__gpuSceneExtract = { gpuSceneExtractSceneForVisBuffer, gpuSceneFnv1aBytes };", ctx);
+  const api = ctx.window.__gosx_scene3d_gpu_scene_wgpu_api;
+  const extract = ctx.__gpuSceneExtract.gpuSceneExtractSceneForVisBuffer;
+  const mesh = {
+    positions: new Float32Array([0,0,0, 1,0,0, 0,1,0, 1,1,0]),
+    indices: new Uint32Array([0,1,2, 1,3,2]), materialId: 0,
+  };
+  const meshes = [mesh];
+  const ctxFor = (extra: Record<string, unknown>) => ({ meshes, materials: [{}], ...extra });
+  const first = extract(ctxFor({}));
+  assert.ok(first.uploadInput);
+  mesh.indices = new Uint32Array([2,1,0, 2,3,1]);
+  const reordered = extract(ctxFor({}));
+  assert.deepEqual([...reordered.uploadInput.vertexPool], [...first.uploadInput.vertexPool]);
+  assert.notEqual(reordered.geometryHash, first.geometryHash, "index reorder changes geometry hash");
+  mesh.indices = new Uint32Array([0,1,2, 1,3,2]);
+  const beforeBounds = extract(ctxFor({}));
+  mesh.positions[0] = 5;
+  const moved = extract(ctxFor({}));
+  assert.notEqual(moved.geometryHash, beforeBounds.geometryHash);
+  assert.notDeepEqual(moved.uploadInput.meshlets[0].boundsCenter, beforeBounds.uploadInput.meshlets[0].boundsCenter);
+  const big = new Uint8Array(200000); for (let i = 0; i < big.length; i++) big[i] = i & 0xff;
+  const fnv = ctx.__gpuSceneExtract.gpuSceneFnv1aBytes;
+  const h1 = fnv(big); big[100003] ^= 0xff;
+  assert.notEqual(fnv(big), h1, "unsampled-byte mutation changes hash");
+  assert.equal(extract(ctxFor({ geometryHash: 0 })).geometryHash, "0");
+  assert.equal(extract(ctxFor({ geometryHash: 0 })).uploadInput.geometryHash, "0");
+  // gpuSceneResolveDevice(st) unwraps st.resources.device (gpu-scene-wgpu.ts), so pass {device};
+  // negotiateGPUSceneSupport needs pipeline APIs + storage-buffer limits, and indirect-first-instance.
+  device.features = new Set(["primitive-index", "indirect-first-instance"]);
+  device.limits = { ...device.limits, maxStorageBuffersPerShaderStage: 8, maxStorageBuffersInVertexStage: 4 };
+  const host = api.createGPUSceneHost({ device });
+  const meshlet = { boundsCenter: [0,0,0], boundsRadius: 1, coneAxisI8: [0,0,1,0], vertexOffset: 0, indexOffset: 0, vertexCount: 3, triangleCount: 1, lodError: 0, parentError: 0, materialId: 0, level: 0 };
+  const input = {
+    vertexPool: big, indexPool: new Uint32Array([0,1,2]), meshlets: [meshlet],
+    instances: [{ model: [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1], boundsCenter: [0,0,0], boundsRadius: 1, firstMeshlet: 0, meshletCount: 1, materialId: 0 }],
+    materials: [{}], geometryDirty: true, instancesDirty: true, materialsDirty: true,
+  };
+  const r1 = host.syncScene(input); assert.equal(r1.ok, true); assert.equal(r1.geometryUploaded, true);
+  const writes1 = calls.bufferWrites.length;
+  const cleanInput = { ...input, geometryDirty: false, instancesDirty: false, materialsDirty: false };
+  const r2 = host.syncScene(cleanInput); assert.equal(r2.geometryUploaded, false);
+  assert.equal(calls.bufferWrites.length, writes1, "unchanged frame performs zero writes");
+  meshlet.boundsCenter = [9,0,0];
+  const r3 = host.syncScene({ ...cleanInput, geometryDirty: undefined });
+  assert.equal(r3.geometryUploaded, true, "bounds-only meshlet change (same size/count) re-uploads");
+  host.dispose();
+});
+
+test("GPU scene clean extraction reuses vertexPool-only memo and picks up mesh.flags without repacking", () => {
+  const { device } = makeMockDevice();
+  device.features = new Set(["primitive-index", "indirect-first-instance"]);
+  device.limits = { ...device.limits, maxStorageBuffersPerShaderStage: 8, maxStorageBuffersInVertexStage: 4 };
+  const ctx = vm.createContext({
+    window: {}, Math, JSON, Array, Object, Number, String, Boolean, Float32Array, Uint8Array, Uint32Array, Uint16Array, DataView, ArrayBuffer, Map, WeakMap, Set,
+    GPUBufferUsage: { VERTEX: 32, INDEX: 16, COPY_DST: 8, UNIFORM: 64, STORAGE: 128, COPY_SRC: 4, INDIRECT: 256 },
+    GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2, STORAGE_BINDING: 8, RENDER_ATTACHMENT: 16 },
+    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 },
+  });
+  vm.runInContext(transpile("client/runtime/scene3d/gpu-scene-wgpu.ts") + "\n;globalThis.__gpuSceneExtract = { gpuSceneExtractSceneForVisBuffer };", ctx);
+  const api = ctx.window.__gosx_scene3d_gpu_scene_wgpu_api;
+  const extract = ctx.__gpuSceneExtract.gpuSceneExtractSceneForVisBuffer;
+  let packCalls = 0;
+  const origPack = api.packGPUVertexPool;
+  api.packGPUVertexPool = (...a: unknown[]) => { packCalls++; return origPack(...a); };
+  try {
+    const mesh = {
+      positions: new Float32Array([0,0,0, 1,0,0, 0,1,0, 1,1,0]),
+      indices: new Uint32Array([0,1,2, 1,3,2]), materialId: 0, flags: 0,
+    };
+    const meshes = [mesh];
+    const ctxFor = (extra: Record<string, unknown>) => ({ meshes, materials: [{}], ...extra });
+    const clean1 = extract(ctxFor({ geometryDirty: false }));
+    assert.equal(clean1.uploadInput.instances[0].flags, 0);
+    const packsAfterClean1 = packCalls;
+    const clean2 = extract(ctxFor({ geometryDirty: false }));
+    assert.equal(packCalls, packsAfterClean1, "geometryDirty:false reuses packed geometry");
+    assert.equal(clean2.uploadInput.vertexPool, clean1.uploadInput.vertexPool, "vertexPool-only reuse on clean extraction");
+    assert.equal(clean2.geometryHash, clean1.geometryHash);
+    mesh.flags = 7;
+    const flagged = extract(ctxFor({ geometryDirty: false }));
+    assert.equal(packCalls, packsAfterClean1, "mesh.flags change on clean extraction does not repack");
+    assert.equal(flagged.uploadInput.vertexPool, clean1.uploadInput.vertexPool);
+    assert.equal(flagged.uploadInput.instances[0].flags, 7, "second clean extraction updates current instance flags");
+    const staleBytes = [...clean1.uploadInput.vertexPool];
+    // clean -> unknown (unversioned) must not reuse stale vertices after mutation.
+    mesh.positions[0] = 10;
+    const packsBeforeUnknown = packCalls;
+    const unknown = extract(ctxFor({}));
+    assert.ok(packCalls > packsBeforeUnknown, "clean->unknown repacks mutated positions");
+    assert.notDeepEqual([...unknown.uploadInput.vertexPool], staleBytes, "unknown extraction has no stale vertex bytes");
+    const unknownBytes = [...unknown.uploadInput.vertexPool];
+    const packsBeforeCleanAfterUnknown = packCalls;
+    const cleanAfterUnknown = extract(ctxFor({ geometryDirty: false }));
+    assert.ok(packCalls > packsBeforeCleanAfterUnknown, "unknown result is not stored for clean reuse");
+    assert.deepEqual([...cleanAfterUnknown.uploadInput.vertexPool], unknownBytes, "clean after unknown matches mutated bytes, not stale clean bytes");
+    assert.notDeepEqual([...cleanAfterUnknown.uploadInput.vertexPool], staleBytes);
+    const packsAfterCleanAfterUnknown = packCalls;
+    const cleanAgain = extract(ctxFor({ geometryDirty: false }));
+    assert.equal(packCalls, packsAfterCleanAfterUnknown, "consecutive clean flags only reuse memo without packing");
+    assert.equal(cleanAgain.uploadInput.vertexPool, cleanAfterUnknown.uploadInput.vertexPool);
+    // clean -> dirty must not reuse stale vertices after mutation.
+    mesh.positions[0] = 20;
+    const packsBeforeDirty = packCalls;
+    const dirty = extract(ctxFor({ geometryDirty: true }));
+    assert.ok(packCalls > packsBeforeDirty, "clean->dirty repacks mutated positions");
+    assert.notDeepEqual([...dirty.uploadInput.vertexPool], unknownBytes, "dirty extraction has no stale vertex bytes");
+    const dirtyBytes = [...dirty.uploadInput.vertexPool];
+    const packsBeforeCleanAfterDirty = packCalls;
+    const cleanAfterDirty = extract(ctxFor({ geometryDirty: false }));
+    assert.ok(packCalls > packsBeforeCleanAfterDirty, "dirty result is not stored for clean reuse");
+    assert.deepEqual([...cleanAfterDirty.uploadInput.vertexPool], dirtyBytes, "clean after dirty matches mutated bytes, not stale clean bytes");
+    assert.notDeepEqual([...cleanAfterDirty.uploadInput.vertexPool], unknownBytes);
+  } finally {
+    api.packGPUVertexPool = origPack;
+  }
 });

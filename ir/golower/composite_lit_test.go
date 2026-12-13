@@ -267,3 +267,27 @@ func Count() int { return len(positions) }`)
 		t.Errorf("positions init = %+v, want empty Fields map", initVal)
 	}
 }
+
+// TestLowerArrayAndIndexedSliceLiteralLengths verifies that a
+// fixed-size array literal keeps its declared length and that a
+// slice literal with an explicit index is zero-filled up to that
+// index.
+func TestLowerArrayAndIndexedSliceLiteralLengths(t *testing.T) {
+	src := []byte(`package handlers
+
+func F() int {
+	a := [4]int{7}
+	b := []int{2: 7}
+	return len(a)*1000 + len(b)*100 + b[0]*10 + b[2] + a[3]
+}`)
+	prog, err := LowerFile(src)
+	if err != nil {
+		t.Fatalf("LowerFile: %v", err)
+	}
+	handler := findHandler(t, prog.Handlers, "F")
+	machine := vm.NewVM(prog, nil)
+	got := machine.EvalWithFrame(handler.Body[0])
+	if int(got.Number()) != 4307 {
+		t.Errorf("F() = %d, want 4307 (len 4 and 3, 7 at b[2], zeros elsewhere)", int(got.Number()))
+	}
+}

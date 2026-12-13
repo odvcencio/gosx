@@ -89,6 +89,45 @@ func TestRendererSourceOrderMatchesMonolithAndLazyChunks(t *testing.T) {
 	}
 }
 
+func TestHDRDecoderOwnership(t *testing.T) {
+	const hdrSource = "bootstrap-src/16b-scene-hdr.ts"
+	want := map[string]bool{
+		"bootstrap.js":                        true,
+		"bootstrap-feature-scene3d-hdr.js":    true,
+		"bootstrap-feature-scene3d-webgl.js":  false,
+		"bootstrap-feature-scene3d-webgpu.js": false,
+		"bootstrap-feature-scene3d.js":        false,
+	}
+	seen := map[string]bool{}
+	for _, entry := range outputs {
+		if _, ok := want[entry.name]; !ok {
+			continue
+		}
+		seen[entry.name] = true
+		for _, source := range entry.sources {
+			if source.rel == hdrSource && !want[entry.name] {
+				t.Errorf("%s must not carry %s; it ships only in bootstrap.js and bootstrap-feature-scene3d-hdr.js", entry.name, hdrSource)
+			}
+		}
+		if want[entry.name] {
+			found := false
+			for _, source := range entry.sources {
+				if source.rel == hdrSource {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("%s must carry %s", entry.name, hdrSource)
+			}
+		}
+	}
+	for name := range want {
+		if !seen[name] {
+			t.Errorf("chunk table does not build %s", name)
+		}
+	}
+}
+
 func TestRendererChunkRoleContractRejectsSpoofedRoster(t *testing.T) {
 	_, baseline := loadRendererArchitectureBaseline(t)
 	sourceSet := baseline.SourceSets["webgpu"]
@@ -186,7 +225,6 @@ func rendererChunkRoleAuthorities(backend string, governedSources []string) map[
 			},
 			"shared-scene-support": {
 				"bootstrap-src/15a1-scene-texture-budget.ts",
-				"bootstrap-src/16b-scene-hdr.ts",
 			},
 			"backend-support": {
 				"bootstrap-src/16e-scene-webgl-legacy.ts",
@@ -215,7 +253,26 @@ func rendererChunkRoleAuthorities(backend string, governedSources []string) map[
 	return authorities
 }
 
-// Standalone authorities stay outside renderer chunks and the monolith.
+// Each temporal resolve must also work when its chunk loads alone. Only
+// these three outputs may carry the common camera comparison.
+const temporalCameraSource = "../runtime/scene3d/temporal-camera.ts"
+
+func allowedTemporalCameraChunk(chunk string) bool {
+	switch chunk {
+	case "bootstrap-feature-scene3d-postfx-webgl.js", "bootstrap-feature-scene3d-postfx-webgpu.js", "bootstrap-feature-scene3d-taau.js":
+		return true
+	}
+	return false
+}
+
+func TestTemporalCameraChunkOwnership(t *testing.T) {
+	for _, chunk := range []string{"bootstrap.js", "bootstrap-feature-scene3d-crowd.js"} {
+		if allowedTemporalCameraChunk(chunk) {
+			t.Errorf("temporal camera must not ship in %s", chunk)
+		}
+	}
+}
+
 func TestScene3DGovernedModulesAreLazy(t *testing.T) {
 	_, baseline := loadRendererArchitectureBaseline(t)
 	for name, module := range baseline.GovernedModules {
@@ -223,9 +280,13 @@ func TestScene3DGovernedModulesAreLazy(t *testing.T) {
 		for _, output := range outputs {
 			for _, source := range output.sources {
 				for _, expected := range module.Sources {
-					if source.rel == expected && output.name != module.Chunk {
-						t.Errorf("%s ships eagerly in %s", name, output.name)
+					if source.rel != expected || output.name == module.Chunk {
+						continue
 					}
+					if expected == temporalCameraSource && allowedTemporalCameraChunk(output.name) {
+						continue
+					}
+					t.Errorf("%s source %s unexpectedly ships in %s", name, expected, output.name)
 				}
 				if output.name == module.Chunk {
 					roster = append(roster, source.rel)

@@ -340,3 +340,44 @@ test("createAudioWorkletBridge selects SAB vs MessagePort fallback and runs end-
   const dataMod = portEnv.api.createProcessorModuleURL("console.log('ok');");
   assert.match(dataMod.url, /^data:text\/javascript;base64,/);
 });
+
+test("createAudioWorkletBridge registers a generated module once per context", async () => {
+  const env = loadBridge({ crossOriginIsolated: false });
+  let addCalls = 0;
+  class FakeNode {
+    port: { onmessage: ((event: { data: unknown }) => void) | null; postMessage(message: unknown): void; close(): void } = { onmessage: null, postMessage() {}, close() {} };
+    connect() {}
+    disconnect() {}
+  }
+  const ctx = {
+    destination: {},
+    audioWorklet: {
+      async addModule() {
+        addCalls++;
+        if (addCalls > 1) throw new Error("duplicate processor registration");
+      },
+    },
+  };
+  const first = await env.api.createAudioWorkletBridge({ context: ctx, AudioWorkletNodeCtor: FakeNode });
+  first.close();
+  const second = await env.api.createAudioWorkletBridge({ context: ctx, AudioWorkletNodeCtor: FakeNode });
+  assert.equal(addCalls, 1, "recreating a bridge must reuse the context registration");
+  second.close();
+});
+
+test("closing an audio bridge rejects pending statistics requests", async () => {
+  const env = loadBridge({ crossOriginIsolated: false });
+  class FakeNode {
+    port: { onmessage: ((event: { data: unknown }) => void) | null; postMessage(message: unknown): void; close(): void } = { onmessage: null, postMessage() {}, close() {} };
+    connect() {}
+    disconnect() {}
+  }
+  const ctx = {
+    destination: {},
+    audioWorklet: { async addModule() {} },
+  };
+  const bridge = await env.api.createAudioWorkletBridge({ context: ctx, AudioWorkletNodeCtor: FakeNode });
+  const pending = bridge.requestStats();
+  bridge.close();
+  await assert.rejects(pending, /bridge closed/);
+});

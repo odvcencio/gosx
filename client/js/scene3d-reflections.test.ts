@@ -257,3 +257,98 @@ async function assertLiveParticipation(sea) {
 }
 test("WebGPU follows a live participation change on the next frame, both ways", async () => { await assertLiveParticipation(await webgpuSea()); });
 test("WebGL follows a live participation change on the next frame, both ways", () => assertLiveParticipation(webglSea()));
+
+// Source-level checks for the WebGL reflection capture helpers, driven with a
+// recording fake GL so the present path and the frame-UBO sync are observable.
+const reflVm = require("node:vm");
+const { transpileScene3DSource: transpileReflect } = require("./scene3d-test-source.ts");
+function reflectGL(antialias: boolean) {
+  const ops: [string, ...unknown[]][] = [], created: unknown[] = [];
+  let bound: unknown = null, activeUnit = 0;
+  const boundTextures: Record<number, unknown> = {};
+  const gl = {
+    FRAMEBUFFER: 1, READ_FRAMEBUFFER: 2, DRAW_FRAMEBUFFER: 3, FRAMEBUFFER_BINDING: 4, SAMPLES: 5,
+    COLOR_BUFFER_BIT: 6, DEPTH_BUFFER_BIT: 7, TEXTURE_2D: 8, CULL_FACE: 9, BLEND: 10, DEPTH_TEST: 11,
+    TRIANGLE_STRIP: 12, ARRAY_BUFFER: 13, STATIC_DRAW: 14, FLOAT: 15, TEXTURE0: 16, SCISSOR_TEST: 17,
+    VERTEX_SHADER: 18, FRAGMENT_SHADER: 19, COMPILE_STATUS: 20, LINK_STATUS: 21, DEPTH_WRITEMASK: 22,
+    getContextAttributes: () => ({ antialias }),
+    getParameter: (p: number) => p === 4 ? bound : p === 5 ? (antialias ? 4 : 0) : p === 22 ? true : 0,
+    bindFramebuffer: (t: number, f: unknown) => { ops.push(["bindFramebuffer", t, f]); if (t === 1) bound = f; },
+    blitFramebuffer: (...a: number[]) => ops.push(["blitFramebuffer", ...a]),
+    viewport: (...a: number[]) => ops.push(["viewport", ...a]),
+    createShader: () => ({}), shaderSource() {}, compileShader() {}, getShaderParameter: () => true, deleteShader() {},
+    createProgram: () => ({}), attachShader() {}, linkProgram() {}, getProgramParameter: () => true, deleteProgram() {},
+    getUniformLocation: (_p: unknown, name: string) => name, useProgram() {}, uniform1i() {}, uniformMatrix4fv() {}, uniform3f() {},
+    createVertexArray: () => ({}), deleteVertexArray() {}, createBuffer: () => ({}), deleteBuffer() {},
+    bindVertexArray() {}, bindBuffer() {}, bufferData() {}, enableVertexAttribArray() {}, vertexAttribPointer() {},
+    activeTexture: (u: number) => { activeUnit = u; }, bindTexture: (t: number, tex: unknown) => { boundTextures[activeUnit] = tex; },
+    drawArrays: (...a: number[]) => ops.push(["drawArrays", ...a]),
+    enable() {}, disable() {}, isEnabled: () => false, depthMask() {},
+  };
+  return { gl, ops, created, boundTextures, getBound: () => bound };
+}
+type FakePostFBO = { fbo: { w: number; h: number }; colorTex: { w: number; h: number }; width: number; height: number };
+function loadReflect(gl: ReturnType<typeof reflectGL>["gl"], extras: Record<string, unknown> = {}) {
+  const created: FakePostFBO[] = [];
+  const context = reflVm.createContext(Object.assign({
+    console,
+    createScenePostFBO: (_gl: unknown, w: number, h: number) => { const f = { fbo: { w, h }, colorTex: { w, h }, width: w, height: h }; created.push(f); return f; },
+    disposeScenePostFBO() {},
+    sceneReflectOpaqueList: (list: unknown) => list,
+  }, extras));
+  reflVm.runInContext(transpileReflect("../runtime/scene3d/webgl-reflect.ts"), context);
+  return { context, created };
+}
+
+test("WebGL reflection present draws the capture instead of blitting into a multisampled canvas", () => {
+  const { gl, ops, boundTextures } = reflectGL(true);
+  const { context, created } = loadReflect(gl);
+  const refl = context.createSceneReflectWebGL(gl);
+  refl.begin({ target: {}, width: 8, height: 4 });
+  ops.length = 0;
+  refl.end(8, 4);
+  assert.equal(ops.some((op) => op[0] === "blitFramebuffer"), false, "no blit into the multisampled default framebuffer");
+  assert.ok(ops.some((op) => op[0] === "drawArrays" && op[1] === gl.TRIANGLE_STRIP && op[3] === 4), "the capture is presented with a fullscreen draw");
+  assert.equal(boundTextures[gl.TEXTURE0], created[0].colorTex, "the scene capture texture is bound for the present");
+  // Without MSAA the direct blit path is kept.
+  const plain = reflectGL(false);
+  const plainLoaded = loadReflect(plain.gl);
+  const plainRefl = plainLoaded.context.createSceneReflectWebGL(plain.gl);
+  plainRefl.begin({ target: {}, width: 8, height: 4 });
+  plain.ops.length = 0;
+  plainRefl.end(8, 4);
+  assert.ok(plain.ops.some((op) => op[0] === "blitFramebuffer"), "a single-sample canvas still takes the blit");
+});
+
+test("WebGL planar capture uploads the mirrored frame UBO and restores the main one", () => {
+  type FrameSync = { view: number[]; proj: number[]; cam: { x: number; y: number; z: number }; linear: boolean };
+  const syncs: FrameSync[] = [], draws: { syncs: number; last: FrameSync }[] = [];
+  const { gl } = reflectGL(false);
+  const { context } = loadReflect(gl, {
+    sceneWebGLSafeSyncFrameUBO: (_gl: unknown, _p: unknown, view: ArrayLike<number>, proj: ArrayLike<number>, cam: { x: number; y: number; z: number }, _b: unknown, linear: boolean) => {
+      syncs.push({ view: Array.from(view), proj: Array.from(proj), cam: { x: cam.x, y: cam.y, z: cam.z }, linear });
+    },
+  });
+  const mainView = new Float32Array(16).map((_, i) => i + 1), mirroredView = new Float32Array(16).map((_, i) => 100 + i);
+  const mainProj = new Float32Array(16).map((_, i) => 200 + i), mirroredProj = new Float32Array(16).map((_, i) => 300 + i);
+  const ctx = {
+    program: {}, uniforms: { viewMatrix: "v", projectionMatrix: "p", cameraPosition: "c" },
+    bundle: { environment: { ocean: { level: 2 } } }, materials: [],
+    camera: { x: 1, y: 10, z: 3 }, view: new Float32Array(mainView), proj: new Float32Array(mainProj),
+    list: { opaque: [] }, visibility: new Map(), batches: new Map(), linear: true,
+    draw: () => draws.push({ syncs: syncs.length, last: syncs[syncs.length - 1] }),
+  };
+  context.sceneReflectWebGLDrawOpaque(gl, ctx, mirroredView, mirroredProj);
+  assert.equal(draws.length, 1);
+  assert.deepEqual(draws[0].last.view, Array.from(mirroredView), "the capture draws with the mirrored view in the frame UBO");
+  assert.deepEqual(draws[0].last.proj, Array.from(mirroredProj));
+  assert.equal(draws[0].last.cam.y, -6, "the mirrored camera height is uploaded");
+  assert.equal(draws[0].last.linear, true, "the current linear-output setting is passed through");
+  assert.deepEqual(Array.from(ctx.view), Array.from(mainView), "the retained view is restored");
+  assert.equal(ctx.camera.y, 10);
+  const restored = syncs[syncs.length - 1];
+  assert.deepEqual(restored.view, Array.from(mainView), "the original frame UBO is restored for the main camera");
+  assert.deepEqual(restored.proj, Array.from(mainProj));
+  assert.equal(restored.cam.y, 10);
+  assert.equal(restored.linear, true);
+});

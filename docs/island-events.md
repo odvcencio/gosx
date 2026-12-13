@@ -11,6 +11,46 @@ not fail the build.
 The legacy `data-on-<event>` spelling accepts the same event types in
 lowercase (`data-on-wheel`, `data-on-dblclick`).
 
+## Binding a fixed choice to a button
+
+Define a local factory function that produces a handler. Binding a call
+to that function to an event is a separate step. At compile time the
+factory must have one named parameter of type `string`, `bool`, `int`,
+`int64` or `float64`, and its body must only return one `func()` literal.
+The event binding calls the factory with a fixed argument, as in
+`onClick={trim(0.5)}` for a numeric value, `onClick={setOpen(false)}` for
+a bool value and `onClick={step(-1)}` for a negative integer. Arbitrary
+computed arguments are not accepted. The island VM specializes a handler
+once per distinct value, so calls of the same factory with equal values
+share a handler, while signal reads still happen on click. A choice
+that depends on the current row instead uses an inline handler inside
+`Each`, which reads that row's `item` on each click. Fixed choices like
+these do not need `data-gosx-event-value` or `eventData`.
+
+```gsx
+package app
+
+import "m31labs.dev/gosx/signal"
+
+//gosx:island
+func ViewPicker() Node {
+	selected := signal.New("Shore")
+	others := signal.New([]string{"Cliff", "Harbor"})
+	choose := func(view string) func() {
+		return func() { selected.Set(view) }
+	}
+
+	return <div>
+		<button onClick={choose("Shore")}>Shore</button>
+		<button onClick={choose("Cove")}>Cove</button>
+		<Each of={others.Get()} as="item">
+			<button onClick={func() { selected.Set(item) }}>{item}</button>
+		</Each>
+		<p>{selected.Get()}</p>
+	</div>
+}
+```
+
 ## Events
 
 | Attribute | DOM event | Payload fields | Keyboard path |

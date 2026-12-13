@@ -129,8 +129,7 @@ func checkIslandSource(p *Program, resolveImports bool) (*aotCheckedSource, erro
 			}
 		}
 		sort.Strings(imports)
-		var err error
-		exports, err = islandImportExports(p.Dir, imports)
+		exports, err = p.aotBindings.importMemo.resolve(p.Dir, imports, islandImportExports)
 		if err != nil {
 			return nil, err
 		}
@@ -221,7 +220,7 @@ func checkIslandSource(p *Program, resolveImports bool) (*aotCheckedSource, erro
 		}
 		files = append(files, file)
 		for _, decl := range file.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
 				functions[fn.Name.Name] = fn
 			}
 		}
@@ -244,7 +243,7 @@ func checkIslandSource(p *Program, resolveImports bool) (*aotCheckedSource, erro
 		}
 	}
 	declarationName := func(decl ast.Decl) string {
-		if fn, ok := decl.(*ast.FuncDecl); ok {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
 			return fn.Name.Name
 		}
 		if gen, ok := decl.(*ast.GenDecl); ok && len(gen.Specs) == 1 {
@@ -273,7 +272,7 @@ func checkIslandSource(p *Program, resolveImports bool) (*aotCheckedSource, erro
 				seen[name] = true
 			}
 			declarations = append(declarations, decl)
-			if fn, ok := decl.(*ast.FuncDecl); ok {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
 				functions[fn.Name.Name] = fn
 			}
 		}
@@ -324,7 +323,7 @@ func islandImportExports(dir string, imports []string) (map[string]string, error
 	if len(imports) == 0 {
 		return result, nil
 	}
-	args := append([]string{"list", "-e", "-export", "-deps", "-json", "-mod=readonly"}, imports...)
+	args := append([]string{"list", "-e", "-export", "-deps", "-json=ImportPath,Export", "-mod=readonly"}, imports...)
 	cmd := exec.Command("go", args...)
 	cmd.Dir = dir
 	var env []string

@@ -551,3 +551,137 @@ func TestMixerExportMalformedWeightsRejected(t *testing.T) {
 	}
 	assertWrite(t, byKey, 2, 0, motion.ArityVec3, []float64{7, 8, 9})
 }
+
+// clipTranslationJSON is a changing translation track on node 1: x goes
+// 0→10 over 2s, so sampled values prove the playback time actually reached.
+const clipTranslationJSON = `{"duration":2,"channels":[{"node":1,"property":"translation","interpolation":"LINEAR","times":[0,2],"values":[0,0,0,10,0,0]}]}`
+
+// TestMixerExportExplicitZeroSpeedAndWeight verifies the WASM bridge keeps an
+// explicit positional 0: speed 0 pauses at t=0 (decoded pose x=0, clip does
+// not complete), weight 0 keeps the clip active and silent while time
+// advances, and restoring weight 1 reveals the advanced time (x=2.5 at
+// t=0.5) — the same shared vectors as the Go and JS mixers.
+func TestMixerExportExplicitZeroSpeedAndWeight(t *testing.T) {
+	mh := mixerCreate(nil)
+	if mh < 1 {
+		t.Fatalf("mixerCreate handle=%d, want >= 1", mh)
+	}
+	defer mixerDestroy([]js.Value{js.ValueOf(mh)})
+	if ok := mixerAddClip([]js.Value{
+		js.ValueOf(mh), js.ValueOf("A"), js.ValueOf(clipTranslationJSON),
+	}); !ok {
+		t.Fatal("mixerAddClip A returned false")
+	}
+	f64 := js.Global().Get("Float64Array").New(64)
+	out := js.Global().Get("Uint8Array").New(f64.Get("buffer"))
+	update := func(dt float64) int {
+		return mixerUpdate([]js.Value{
+			js.ValueOf(mh), js.ValueOf(dt), js.ValueOf(false), out,
+		})
+	}
+	decode := func(t *testing.T, dt float64) map[[2]int]mixerWrite {
+		t.Helper()
+		n := update(dt)
+		if n <= 0 {
+			t.Fatalf("update(%v) n=%d, want >0 floats", dt, n)
+		}
+		ws, err := decodePackedWrites(decodeMixerWrites(out, n))
+		if err != nil {
+			t.Fatalf("decodePackedWrites: %v", err)
+		}
+		return writesByKey(t, ws)
+	}
+
+	// Paused: speed 0, non-looping, duration 2. A 2s update must not complete
+	// it and must emit the t=0 pose (x=0).
+	mixerPlay([]js.Value{
+		js.ValueOf(mh), js.ValueOf("A"),
+		js.ValueOf(0.0), js.ValueOf(false), js.ValueOf(0.0), js.ValueOf(1.0),
+	})
+	assertWrite(t, decode(t, 2.0), 1, 0, motion.ArityVec3, []float64{0, 0, 0})
+	if size := cap(mixerTable[mh].pending); size != 0 {
+		t.Fatalf("a fitting packet reserved %d floats for retries", size)
+	}
+	if !mixerIsPlaying([]js.Value{js.ValueOf(mh), js.ValueOf("A")}) {
+		t.Fatal("paused clip completed; explicit speed 0 was not preserved")
+	}
+
+	// Silent: re-tune to speed 1 / explicit weight 0 for 0.5s. Still active,
+	// emits nothing, but time advances to t=0.5.
+	mixerPlay([]js.Value{
+		js.ValueOf(mh), js.ValueOf("A"),
+		js.ValueOf(0.0), js.ValueOf(false), js.ValueOf(1.0), js.ValueOf(0.0),
+	})
+	if n := update(0.5); n != 0 {
+		t.Fatalf("zero-weight clip update n=%d, want 0", n)
+	}
+	if !mixerIsPlaying([]js.Value{js.ValueOf(mh), js.ValueOf("A")}) {
+		t.Fatal("zero-weight clip should still be active")
+	}
+
+	// Restored: weight 1 again; a zero-dt update reveals t=0.5 (x=2.5).
+	mixerPlay([]js.Value{
+		js.ValueOf(mh), js.ValueOf("A"),
+		js.ValueOf(0.0), js.ValueOf(false), js.ValueOf(1.0), js.ValueOf(1.0),
+	})
+	assertWrite(t, decode(t, 0), 1, 0, motion.ArityVec3, []float64{2.5, 0, 0})
+}
+
+// TestMixerExportUndersizedBufferPreservesTerminalPacket verifies the
+// grow-and-retick contract: an undersized buffer on the completing update
+// returns the full float count without losing the evaluated packet, and
+// retrying with a larger buffer (even with the original dt) delivers that
+// same packet — the completing clip's terminal pose and the surviving
+// clip's pose as of the first tick, neither advanced twice nor dropped.
+// The next real update then advances the survivor exactly once.
+func TestMixerExportUndersizedBufferPreservesTerminalPacket(t *testing.T) {
+	mh := mixerCreate(nil)
+	if mh < 1 {
+		t.Fatalf("mixerCreate handle=%d, want >= 1", mh)
+	}
+	defer mixerDestroy([]js.Value{js.ValueOf(mh)})
+	const completingJSON = `{"duration":1,"channels":[{"node":1,"property":"translation","interpolation":"LINEAR","times":[0,1],"values":[0,0,0,10,0,0]}]}`
+	const survivingJSON = `{"duration":2,"channels":[{"node":2,"property":"translation","interpolation":"LINEAR","times":[0,2],"values":[0,0,0,20,0,0]}]}`
+	for name, clip := range map[string]string{"A": completingJSON, "B": survivingJSON} {
+		if ok := mixerAddClip([]js.Value{js.ValueOf(mh), js.ValueOf(name), js.ValueOf(clip)}); !ok {
+			t.Fatalf("mixerAddClip %s returned false", name)
+		}
+		mixerPlay([]js.Value{
+			js.ValueOf(mh), js.ValueOf(name),
+			js.ValueOf(0.0), js.ValueOf(false), js.ValueOf(1.0), js.ValueOf(1.0),
+		})
+	}
+	// Two vec3 writes = 12 floats. The first update uses a 4-float buffer.
+	small := js.Global().Get("Uint8Array").New(js.Global().Get("Float64Array").New(4).Get("buffer"))
+	n := mixerUpdate([]js.Value{js.ValueOf(mh), js.ValueOf(1.0), js.ValueOf(false), small})
+	if n != 12 {
+		t.Fatalf("undersized update n=%d, want full count 12", n)
+	}
+	// Another mixer can overwrite the shared write buffer between retries.
+	other := mixerCreate(nil)
+	defer mixerDestroy([]js.Value{js.ValueOf(other)})
+	if !mixerAddClip([]js.Value{js.ValueOf(other), js.ValueOf("C"), js.ValueOf(clipTranslationJSON)}) {
+		t.Fatal("mixerAddClip C returned false")
+	}
+	mixerPlay([]js.Value{js.ValueOf(other), js.ValueOf("C"), js.ValueOf(0), js.ValueOf(false), js.ValueOf(1), js.ValueOf(1)})
+	updateAndDecode(t, other, 0.5)
+	if n := mixerUpdate([]js.Value{js.ValueOf(mh), js.ValueOf(0), js.ValueOf(false), small}); n != 12 {
+		t.Fatalf("second undersized update n=%d, want full count 12", n)
+	}
+	// Retry with the original dt and a sufficient buffer: same packet.
+	byKey := writesByKey(t, updateAndDecode(t, mh, 1.0))
+	if len(byKey) != 2 {
+		t.Fatalf("retried packet has %d writes, want 2: %v", len(byKey), byKey)
+	}
+	assertWrite(t, byKey, 1, 0, motion.ArityVec3, []float64{10, 0, 0})
+	assertWrite(t, byKey, 2, 0, motion.ArityVec3, []float64{10, 0, 0})
+	if mixerIsPlaying([]js.Value{js.ValueOf(mh), js.ValueOf("A")}) {
+		t.Fatal("completing clip should be retired after its terminal packet")
+	}
+	// Next real update advances the survivor once: t=1.5 → x=15, A absent.
+	byKey = writesByKey(t, updateAndDecode(t, mh, 0.5))
+	if len(byKey) != 1 {
+		t.Fatalf("post-retry packet has %d writes, want survivor only: %v", len(byKey), byKey)
+	}
+	assertWrite(t, byKey, 2, 0, motion.ArityVec3, []float64{15, 0, 0})
+}

@@ -2,6 +2,7 @@ package scene
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"math"
 	"slices"
@@ -474,6 +475,17 @@ type Shadows struct {
 	// light with MaxPixels=1_048_576 gets a 1024 shadow map; memory
 	// drops from 64 MB to 4 MB per light (depth24).
 	MaxPixels int
+	// Atlas opts shadow-casting lights into a single shared shadow atlas
+	// texture instead of one texture per light. PointLight shadows pack
+	// their six cube faces as tiles when Atlas is set.
+	Atlas bool
+	// AtlasSize is the side length, in pixels, of the shared atlas
+	// texture. Zero leaves the size to the renderer default.
+	AtlasSize int
+	// AtlasMaxPixels caps the aggregate pixels (summed over all atlas
+	// tiles) the atlas may allocate. Zero leaves the cap to the renderer
+	// default.
+	AtlasMaxPixels int
 }
 
 // Graph is the typed scene graph lowered into the legacy Scene3D prop bag.
@@ -730,6 +742,9 @@ type Points struct {
 	// rung; a ladder only gates layers that opt in. Toggling is instant (no
 	// transition) — the app choreographs any visual blending itself.
 	QualityGroup string
+	// MaterialAnims animates this points layer's material uniforms over time.
+	// See Mesh.MaterialAnims.
+	MaterialAnims []MaterialUniformAnim
 }
 
 // InstancedMesh renders N copies of one geometry with per-instance transforms.
@@ -773,6 +788,9 @@ type InstancedMesh struct {
 	CullKernelEntry string
 	CullRadius      float64
 	CullBackend     string
+	// MaterialAnims animates this instanced mesh's material uniforms over
+	// time. See Mesh.MaterialAnims.
+	MaterialAnims []MaterialUniformAnim
 }
 
 // SpreadProps serializes an InstancedMesh into the attribute map that the
@@ -884,6 +902,9 @@ type ComputeParticles struct {
 	// Native render: pipeline label is always "bundle.particles.render";
 	// the headless rasterizer twin dispatches by that label — do not change it.
 	RenderMaterial *CustomMaterial
+	// MaterialAnims animates this compute particle system's material
+	// uniforms over time. See Mesh.MaterialAnims.
+	MaterialAnims []MaterialUniformAnim
 }
 
 // WaterSystem declares a GPU heightfield water simulation with the pool and
@@ -1420,6 +1441,9 @@ type Model struct {
 	InState     *ModelProps
 	OutState    *ModelProps
 	Live        []string
+	// MaterialAnims animates this model's material uniforms over time.
+	// See Mesh.MaterialAnims.
+	MaterialAnims []MaterialUniformAnim
 }
 
 // Decal projects a planar texture or color marker into the scene. The initial
@@ -1472,16 +1496,20 @@ type DirectionalLight struct {
 
 // PointLight adds a positioned scene light with optional range falloff.
 type PointLight struct {
-	ID         string
-	Color      string
-	Intensity  float64
-	Position   Vector3
-	Range      float64
-	Decay      float64
-	Transition Transition
-	InState    *LightProps
-	OutState   *LightProps
-	Live       []string
+	ID             string
+	Color          string
+	Intensity      float64
+	Position       Vector3
+	Range          float64
+	Decay          float64
+	CastShadow     bool
+	ShadowBias     float64
+	ShadowSize     int
+	ShadowSoftness float64
+	Transition     Transition
+	InState        *LightProps
+	OutState       *LightProps
+	Live           []string
 }
 
 // SpotLight adds a positioned cone light with falloff.
@@ -1892,7 +1920,10 @@ type StandardMaterial struct {
 	// Wireframe opts a standard PBR surface into edge-only rendering. A nil
 	// value is solid; use Bool(true) to request the compatibility wireframe
 	// presentation explicitly.
-	Wireframe   *bool
+	Wireframe *bool
+	// DoubleSided renders both faces of the surface. Nil is the default
+	// (front faces only); use Bool(true) to request double-sided rendering.
+	DoubleSided *bool
 	AlphaCutoff AlphaCutoff `json:"alphaCutoff,omitzero"`
 	// RimColor, RimPower and RimStrength add an optional fresnel-style
 	// glancing-angle highlight, additive on top of the lit surface. The term
@@ -1925,21 +1956,28 @@ type worldTransform struct {
 }
 
 type pendingLabel struct {
+	path   *graphPath
 	label  Label
 	parent worldTransform
 }
 
 type pendingSprite struct {
+	path   *graphPath
 	sprite Sprite
 	parent worldTransform
 }
 
 type pendingHTML struct {
+	path   *graphPath
 	html   HTML
 	parent worldTransform
 }
 
 type graphLowerer struct {
+	// Only Compile supplies validation. path is the current occurrence
+	// in the same depth-first order used by the validation/counting walk.
+	validation         *graphValidation
+	path               *graphPath
 	groups             []GroupIR
 	nextGroupID        int
 	objects            []ObjectIR
@@ -2628,6 +2666,20 @@ func (p Props) cameraLegacyProps() map[string]any {
 }
 
 func (l *graphLowerer) lowerNode(node Node, parent worldTransform) {
+	if v := l.validation; v != nil {
+		if v.err != nil || nilNode(node) {
+			return
+		}
+		if len(v.paths) == 0 {
+			v.err = fmt.Errorf("scene: graph changed during lowering")
+			return
+		}
+		l.path, v.paths = v.paths[0], v.paths[1:]
+	}
+	l.lowerNodeValue(node, parent)
+}
+
+func (l *graphLowerer) lowerNodeValue(node Node, parent worldTransform) {
 	switch current := node.(type) {
 	case Group:
 		l.lowerGroup(current, parent)
@@ -2690,10 +2742,10 @@ func (l *graphLowerer) lowerNode(node Node, parent worldTransform) {
 			l.lowerWaterSystem(*current)
 		}
 	case Label:
-		l.pending = append(l.pending, pendingLabel{label: current, parent: parent})
+		l.pending = append(l.pending, pendingLabel{path: l.path, label: current, parent: parent})
 	case *Label:
 		if current != nil {
-			l.pending = append(l.pending, pendingLabel{label: *current, parent: parent})
+			l.pending = append(l.pending, pendingLabel{path: l.path, label: *current, parent: parent})
 		}
 	case Ribbon:
 		l.lowerRibbon(current)
@@ -2702,33 +2754,33 @@ func (l *graphLowerer) lowerNode(node Node, parent worldTransform) {
 			l.lowerRibbon(*current)
 		}
 	case Sprite:
-		l.pendingSprites = append(l.pendingSprites, pendingSprite{sprite: current, parent: parent})
+		l.pendingSprites = append(l.pendingSprites, pendingSprite{path: l.path, sprite: current, parent: parent})
 	case *Sprite:
 		if current != nil {
-			l.pendingSprites = append(l.pendingSprites, pendingSprite{sprite: *current, parent: parent})
+			l.pendingSprites = append(l.pendingSprites, pendingSprite{path: l.path, sprite: *current, parent: parent})
 		}
 	case HTML:
-		l.pendingHTML = append(l.pendingHTML, pendingHTML{html: current, parent: parent})
+		l.pendingHTML = append(l.pendingHTML, pendingHTML{path: l.path, html: current, parent: parent})
 	case Text3D:
 		if surface, err := current.Surface(); err == nil {
 			if parent.Rotation != (quaternion{W: 1}) {
 				surface.Rotation = eulerFromQuaternion(parent.Rotation.mul(quaternionFromEuler(surface.Rotation)).normalized())
 			}
-			l.pendingHTML = append(l.pendingHTML, pendingHTML{html: surface, parent: parent})
+			l.pendingHTML = append(l.pendingHTML, pendingHTML{path: l.path, html: surface, parent: parent})
 		}
 	case *Text3D:
 		if current != nil {
-			l.lowerNode(*current, parent)
+			l.lowerNodeValue(*current, parent)
 		}
 	case *HTML:
 		if current != nil {
-			l.pendingHTML = append(l.pendingHTML, pendingHTML{html: *current, parent: parent})
+			l.pendingHTML = append(l.pendingHTML, pendingHTML{path: l.path, html: *current, parent: parent})
 		}
 	case HTMLSurface:
-		l.pendingHTML = append(l.pendingHTML, pendingHTML{html: htmlSurfaceFallback(current), parent: parent})
+		l.pendingHTML = append(l.pendingHTML, pendingHTML{path: l.path, html: htmlSurfaceFallback(current), parent: parent})
 	case *HTMLSurface:
 		if current != nil {
-			l.pendingHTML = append(l.pendingHTML, pendingHTML{html: htmlSurfaceFallback(*current), parent: parent})
+			l.pendingHTML = append(l.pendingHTML, pendingHTML{path: l.path, html: htmlSurfaceFallback(*current), parent: parent})
 		}
 	case Model:
 		l.lowerModel(current, parent)
@@ -2880,8 +2932,18 @@ func htmlSurfaceWorldSize(surface HTMLSurface, textureWidth, textureHeight int) 
 	return width, height
 }
 
+func retainedGroupID(raw string, next *int) string {
+	if id := strings.TrimSpace(raw); id != "" {
+		return id
+	}
+	*next++
+	return "scene-group-" + intString(*next)
+}
+
 func (l *graphLowerer) lowerGroup(group Group, parent worldTransform) {
 	if group.Spin != (Euler{}) || parent.ParentNode != "" {
+		group.ID = retainedGroupID(group.ID, &l.nextGroupID)
+		l.validation.record(l.path, group.ID, true)
 		l.lowerRetainedGroup(group, parent)
 		return
 	}
@@ -2894,6 +2956,17 @@ func (l *graphLowerer) lowerGroup(group Group, parent worldTransform) {
 	}
 }
 
+// Sort indices instead of moving the authored levels. Both walks use
+// this order and can still report the original level in diagnostics.
+func lodOrder(levels []LODLevel) []int {
+	order := make([]int, len(levels))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool { return levels[order[i]].Distance < levels[order[j]].Distance })
+	return order
+}
+
 func (l *graphLowerer) lowerLODGroup(group LODGroup, parent worldTransform) {
 	if len(group.Levels) == 0 {
 		return
@@ -2904,12 +2977,11 @@ func (l *graphLowerer) lowerLODGroup(group LODGroup, parent worldTransform) {
 		l.nextObjectID++
 		id = "scene-lod-group-" + intString(l.nextObjectID)
 	}
+	l.validation.record(l.path, id, false)
 	l.anchors[id] = world
-	levels := append([]LODLevel(nil), group.Levels...)
-	sort.SliceStable(levels, func(i, j int) bool {
-		return levels[i].Distance < levels[j].Distance
-	})
-	for index, level := range levels {
+	order := lodOrder(group.Levels)
+	for index, authored := range order {
+		level := group.Levels[authored]
 		if level.Node == nil {
 			continue
 		}
@@ -2921,8 +2993,8 @@ func (l *graphLowerer) lowerLODGroup(group LODGroup, parent worldTransform) {
 			minDistance = 0
 		}
 		maxDistance := 0.0
-		if index+1 < len(levels) {
-			maxDistance = levels[index+1].Distance
+		if index+1 < len(order) {
+			maxDistance = group.Levels[order[index+1]].Distance
 			if maxDistance < minDistance {
 				maxDistance = 0
 			}
@@ -3137,6 +3209,9 @@ func (l *graphLowerer) lowerTransformControls(control TransformControls, parent 
 	if target := strings.TrimSpace(control.Target); target != "" {
 		if anchor, ok := l.anchors[target]; ok {
 			position = anchor.Position
+		} else if l.validation != nil {
+			l.validation.err = fmt.Errorf("scene: unresolved reference %q at %s: target must name an anchored node that appears before the controls", target, l.path)
+			return
 		}
 	}
 	id := l.nextSceneHelperID("scene-transform-controls", control.ID)
@@ -3320,6 +3395,7 @@ func (l *graphLowerer) lowerMesh(mesh Mesh, parent worldTransform) {
 	record.OutState = mesh.OutState.legacyProps()
 	record.Live = normalizeLive(mesh.Live)
 	record.QualityGroup = strings.TrimSpace(mesh.QualityGroup)
+	l.validation.record(l.path, id, true)
 	l.objects = append(l.objects, record)
 	l.anchors[id] = world
 	for _, child := range mesh.Children {
@@ -3385,10 +3461,15 @@ func (l *graphLowerer) lowerPoints(pts Points, parent worldTransform) {
 	if pts.Material != nil {
 		applyMaterialToPointsIR(&record, *pts.Material)
 	}
+	l.materialTracks = append(l.materialTracks, materialMotionTracks(pts.MaterialAnims, "points:"+id)...)
+	l.validation.record(l.path, id, true)
 	l.points = append(l.points, record)
 }
 
 func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransform) {
+	if im.Count < 0 || im.Count > (int(^uint(0)>>1))/16 {
+		return // Rejected geometry fails closed; SpreadProps returns nil.
+	}
 	// An explicit parent owns the batch coordinate space. Structural groups
 	// are already part of that node's world pose and must not be baked twice.
 	if strings.TrimSpace(im.ParentNode) != "" {
@@ -3482,6 +3563,9 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 		}
 		if wireframe, ok := mapBool(materialProps["wireframe"]); ok {
 			record.Wireframe = Bool(wireframe)
+		}
+		if doubleSided, ok := mapBool(materialProps["doubleSided"]); ok {
+			record.DoubleSided = Bool(doubleSided)
 		}
 		if v, ok := materialProps["alphaCutoff"]; ok {
 			record.AlphaCutoff = alphaCutoffFromAny(v, true)
@@ -3626,6 +3710,8 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 		transforms = append(transforms, mat4FromTRS(worldPos, instanceRot, scl)...)
 	}
 	record.Transforms = transforms
+	l.materialTracks = append(l.materialTracks, materialMotionTracks(im.MaterialAnims, "instanced:"+id)...)
+	l.validation.record(l.path, id, true)
 	l.instancedMeshes = append(l.instancedMeshes, record)
 }
 
@@ -3698,6 +3784,8 @@ func (l *graphLowerer) lowerComputeParticles(cp ComputeParticles, parent worldTr
 	if cp.RenderMaterial != nil {
 		applyMaterialToComputeParticlesIR(&record, *cp.RenderMaterial)
 	}
+	l.materialTracks = append(l.materialTracks, materialMotionTracks(cp.MaterialAnims, "particles:"+id)...)
+	l.validation.record(l.path, id, false)
 	l.computeParticles = append(l.computeParticles, record)
 }
 
@@ -3799,6 +3887,7 @@ func (l *graphLowerer) lowerWaterSystem(w WaterSystem) {
 			ObjectDisplacementSpheres: waterDisplacementSphereIRs(event.ObjectDisplacementSpheres),
 		})
 	}
+	l.validation.record(l.path, id, false)
 	l.waterSystems = append(l.waterSystems, WaterSystemIR{
 		ID:                           id,
 		InteractionProfile:           strings.TrimSpace(w.InteractionProfile),
@@ -4047,6 +4136,8 @@ func (l *graphLowerer) lowerModel(model Model, parent worldTransform) {
 	record.MorphWeights = finiteMorphWeights(model.MorphWeights)
 	record.Attachments = lowerAttachments(model.Attachments)
 	record.JointScales = positiveJointScales(model.JointScales)
+	l.materialTracks = append(l.materialTracks, materialMotionTracks(model.MaterialAnims, "model:"+id)...)
+	l.validation.record(l.path, id, false)
 	l.models = append(l.models, record)
 	l.anchors[id] = world
 }
@@ -4109,6 +4200,7 @@ func (l *graphLowerer) lowerInstancedGLBMesh(igm InstancedGLBMesh, parent worldT
 		Instances:        instances,
 	}
 	applyMaterialToInstancedGLBIR(&record, igm.Material)
+	l.validation.record(l.path, id, true)
 	l.instancedGLBMeshes = append(l.instancedGLBMeshes, record)
 }
 
@@ -4167,6 +4259,7 @@ func (l *graphLowerer) resolveLabels() []LabelIR {
 	out := make([]LabelIR, 0, len(l.pending))
 	for _, item := range l.pending {
 		if record, ok := l.resolveLabel(item); ok {
+			l.validation.record(item.path, record.ID, false)
 			out = append(out, record)
 		}
 	}
@@ -4180,6 +4273,7 @@ func (l *graphLowerer) resolveSprites() []SpriteIR {
 	out := make([]SpriteIR, 0, len(l.pendingSprites))
 	for _, item := range l.pendingSprites {
 		if record, ok := l.resolveSprite(item); ok {
+			l.validation.record(item.path, record.ID, false)
 			out = append(out, record)
 		}
 	}
@@ -4193,6 +4287,7 @@ func (l *graphLowerer) resolveHTML() []HTMLIR {
 	out := make([]HTMLIR, 0, len(l.pendingHTML))
 	for _, item := range l.pendingHTML {
 		if record, ok := l.resolveHTMLNode(item); ok {
+			l.validation.record(item.path, record.ID, false)
 			out = append(out, record)
 		}
 	}
@@ -4238,19 +4333,23 @@ func (l *graphLowerer) lowerDirectionalLight(light DirectionalLight, parent worl
 func (l *graphLowerer) lowerPointLight(light PointLight, parent worldTransform) {
 	world := combineTransforms(parent, localTransform(light.Position, Euler{}))
 	l.lights = append(l.lights, LightIR{
-		ID:         l.nextSceneLightID("point-light", light.ID),
-		Kind:       "point",
-		Color:      strings.TrimSpace(light.Color),
-		Intensity:  light.Intensity,
-		X:          world.Position.X,
-		Y:          world.Position.Y,
-		Z:          world.Position.Z,
-		Range:      light.Range,
-		Decay:      light.Decay,
-		Transition: lowerTransition(light.Transition),
-		InState:    light.InState.legacyProps(),
-		OutState:   light.OutState.legacyProps(),
-		Live:       normalizeLive(light.Live),
+		ID:             l.nextSceneLightID("point-light", light.ID),
+		Kind:           "point",
+		Color:          strings.TrimSpace(light.Color),
+		Intensity:      light.Intensity,
+		X:              world.Position.X,
+		Y:              world.Position.Y,
+		Z:              world.Position.Z,
+		Range:          light.Range,
+		Decay:          light.Decay,
+		CastShadow:     light.CastShadow,
+		ShadowBias:     light.ShadowBias,
+		ShadowSize:     light.ShadowSize,
+		ShadowSoftness: normalizeShadowSoftness(light.ShadowSoftness),
+		Transition:     lowerTransition(light.Transition),
+		InState:        light.InState.legacyProps(),
+		OutState:       light.OutState.legacyProps(),
+		Live:           normalizeLive(light.Live),
 	})
 }
 
@@ -4342,7 +4441,7 @@ func (l *graphLowerer) lowerAnimationClip(clip AnimationClip) {
 		return
 	}
 	channels := make([]AnimationChannelIR, 0, len(clip.Channels))
-	for _, ch := range clip.Channels {
+	for index, ch := range clip.Channels {
 		prop := strings.TrimSpace(ch.Property)
 		if prop == "" || len(ch.Times) == 0 || len(ch.Values) == 0 {
 			continue
@@ -4351,9 +4450,15 @@ func (l *graphLowerer) lowerAnimationClip(clip AnimationClip) {
 		if interp == "" {
 			interp = "LINEAR"
 		}
+		target := animationTargetIDFor(l.rootNodes, ch.TargetNode)
+		if v := l.validation; v != nil {
+			v.animations = append(v.animations, animationReference{
+				sceneReference: sceneReference{target, l.path}, channel: index, root: ch.TargetNode,
+			})
+		}
 		channels = append(channels, AnimationChannelIR{
 			TargetNode:    ch.TargetNode,
-			TargetID:      animationTargetIDFor(l.rootNodes, ch.TargetNode),
+			TargetID:      target,
 			Property:      prop,
 			Interpolation: interp,
 			Times:         append([]float64(nil), ch.Times...),
@@ -4562,11 +4667,12 @@ func (l *graphLowerer) nextSceneHTMLID(raw string) string {
 
 func (l *graphLowerer) nextSceneLightID(prefix, raw string) string {
 	id := strings.TrimSpace(raw)
-	if id != "" {
-		return id
+	if id == "" {
+		l.nextLightID++
+		id = prefix + "-" + intString(l.nextLightID)
 	}
-	l.nextLightID += 1
-	return prefix + "-" + intString(l.nextLightID)
+	l.validation.record(l.path, id, false)
+	return id
 }
 
 func (l *graphLowerer) nextSceneModelID(raw string) string {
@@ -4637,6 +4743,9 @@ func applyMaterialProps(record *ObjectIR, props map[string]any) {
 	}
 	if wireframe, ok := mapBool(props["wireframe"]); ok {
 		record.Wireframe = Bool(wireframe)
+	}
+	if doubleSided, ok := mapBool(props["doubleSided"]); ok {
+		record.DoubleSided = Bool(doubleSided)
 	}
 	if v, ok := props["alphaCutoff"]; ok {
 		record.AlphaCutoff = alphaCutoffFromAny(v, true)
@@ -5034,6 +5143,7 @@ func legacyMaterial(material Material) map[string]any {
 		props = map[string]any{}
 	}
 	setBool(props, "wireframe", standardMaterialWireframe(standard.Wireframe))
+	setBool(props, "doubleSided", standard.DoubleSided)
 	return props
 }
 
@@ -5135,6 +5245,7 @@ func applyMaterialToObjectIR(record *ObjectIR, material Material) {
 			record.BlendMode = string(m.BlendMode)
 		}
 		record.Wireframe = customMaterialWireframe(m)
+		record.DoubleSided = m.DoubleSided
 		record.AlphaCutoff = m.AlphaCutoff
 		record.CustomVertex = strings.TrimSpace(m.VertexGLSL)
 		record.CustomFragment = strings.TrimSpace(m.FragmentGLSL)
@@ -5221,6 +5332,7 @@ func applyStandardMaterialToObjectIR(record *ObjectIR, material StandardMaterial
 		record.BlendMode = string(material.BlendMode)
 	}
 	record.Wireframe = standardMaterialWireframe(material.Wireframe)
+	record.DoubleSided = material.DoubleSided
 	record.AlphaCutoff = material.AlphaCutoff
 	if material.RimColor != nil {
 		record.RimColor = copySpecularColor(material.RimColor)
@@ -5401,6 +5513,7 @@ func (m CustomMaterial) legacyMaterial() map[string]any {
 	}
 	out["materialKind"] = "custom"
 	setBool(out, "wireframe", customMaterialWireframe(m))
+	setBool(out, "doubleSided", m.DoubleSided)
 	setString(out, "customVertex", m.VertexGLSL)
 	setString(out, "customFragment", m.FragmentGLSL)
 	setString(out, "customVertexWGSL", m.VertexWGSL)

@@ -392,3 +392,24 @@ func TestStepFixedIsAllocFreeInSteadyState(t *testing.T) {
 		t.Fatalf("StepFixed allocated %.2f allocs/op once the scene settled, want 0", allocs)
 	}
 }
+
+func TestWorldStepTerminatesAtTinyFixedTimestep(t *testing.T) {
+	world := NewWorld(WorldConfig{Gravity: Vec3{}, FixedTimestep: 1e-9})
+	if steps := world.Step(1e-9); steps != 1 {
+		t.Fatalf("Step(1e-9) at dt=1e-9 ran %d steps, want 1", steps)
+	}
+	if steps := world.Step(0); steps != 0 {
+		t.Fatalf("Step(0) ran %d steps, want 0", steps)
+	}
+	if steps := world.Step(1e-9); steps != 1 {
+		t.Fatalf("second Step(1e-9) ran %d steps, want 1", steps)
+	}
+
+	half := NewWorld(WorldConfig{Gravity: Vec3{}, FixedTimestep: 1e-9})
+	if steps := half.Step(5e-10); steps != 0 {
+		t.Fatalf("first half-period ran %d steps, want 0", steps)
+	}
+	if steps := half.Step(5e-10); steps != 1 {
+		t.Fatalf("second half-period ran %d steps, want 1 total", steps)
+	}
+}

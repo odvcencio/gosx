@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -238,5 +239,38 @@ func TestReviewsNoExceptionsAvoidNetworkAndBoundNativeOutput(t *testing.T) {
 	}
 	if _, err := (GitHubReviews{}).Permission(context.Background(), "fixture/project", "bad/account"); err == nil {
 		t.Fatal("API account escaped its grammar")
+	}
+}
+
+func TestBoundedOutputHelperProcess(t *testing.T) {
+	// Subprocess half of TestCommandOutputEnforcesNativeLimitThroughPipe:
+	// writes the requested number of bytes to stdout and exits cleanly.
+	raw := os.Getenv("GOSX_BUDGET_HELPER_BYTES")
+	if raw == "" {
+		return
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		os.Exit(2)
+	}
+	_, _ = os.Stdout.Write(make([]byte, n))
+	os.Exit(0)
+}
+
+func TestCommandOutputEnforcesNativeLimitThroughPipe(t *testing.T) {
+	helper := func(n int) ([]byte, error) {
+		t.Helper()
+		t.Setenv("GOSX_BUDGET_HELPER_BYTES", strconv.Itoa(n))
+		return commandOutput(context.Background(), os.Args[0], "-test.run=^TestBoundedOutputHelperProcess$")
+	}
+	// Exactly at the limit succeeds.
+	if got, err := helper(nativeLimit); err != nil || len(got) != nativeLimit {
+		t.Fatalf("at-limit output: len=%d err=%v", len(got), err)
+	}
+	// One byte over must be a limit error, not silently buffered. This
+	// goes through the exec pipe (io.Copy), which previously dispatched
+	// to bytes.Buffer.ReadFrom and bypassed Write entirely.
+	if _, err := helper(nativeLimit + 1); err == nil {
+		t.Fatal("over-limit subprocess output was accepted")
 	}
 }

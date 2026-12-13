@@ -283,7 +283,11 @@ func TestRunBuildDefaultRuntimeConfigMatchesLegacyOutputShape(t *testing.T) {
 		// These release chunks use a second minifier without composable maps.
 		// Debug generator builds provide maps; releases must omit stale ones.
 		switch prefix {
-		case "bootstrap-feature-scene3d.", "bootstrap-feature-scene3d-webgpu.", "bootstrap-feature-scene3d-webgl.":
+		case "bootstrap.", "bootstrap-lite.", "bootstrap-runtime.",
+			"bootstrap-feature-engines.", "bootstrap-feature-hubs.",
+			"bootstrap-feature-scene3d.", "bootstrap-feature-scene3d-command.",
+			"bootstrap-feature-scene3d-webgpu.", "bootstrap-feature-scene3d-webgl.",
+			"bootstrap-feature-scene3d-gltf.", "bootstrap-feature-scene3d-animation.":
 			if foundMap {
 				t.Fatalf("release build retained an inaccurate .map sidecar for %q", prefix)
 			}
@@ -305,5 +309,17 @@ func TestRunBuildDefaultRuntimeConfigMatchesLegacyOutputShape(t *testing.T) {
 	}
 	if manifest.Runtime.BootstrapFeatureScene3DInstanceStream.File == "" {
 		t.Fatal("build.json manifest.runtime.bootstrapFeatureScene3dInstanceStream is empty; the instance-stream chunk built on disk but the manifest never recorded it")
+	}
+}
+
+func TestLoadProjectConfigTrimsRuntimeExcludeRoles(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, "gosx.config.json"), `{"build":{"runtime":{"exclude":[" video "]}}}`)
+	cfg, err := loadProjectConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Build.Runtime.excludesRole("video") {
+		t.Fatalf("padded exclude did not exclude video: %q", cfg.Build.Runtime.Exclude)
 	}
 }

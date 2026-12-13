@@ -13,6 +13,7 @@ type Surface struct{}
 
 func NewSurface(string) *Surface                                   { return &Surface{} }
 func (*Surface) DispatchCommands(MountCommandBatch) error          { return errSurfaceBrowser }
+func (*Surface) PatchUniforms(patches []UniformPatch) error        { return errSurfaceBrowser }
 func (*Surface) Update(SurfaceOptions) error                       { return errSurfaceBrowser }
 func (*Surface) SetDeformableTimeScale(float64) error              { return errSurfaceBrowser }
 func (*Surface) SetDeformableWind(float64, float64, float64) error { return errSurfaceBrowser }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"m31labs.dev/gosx/game"
 )
@@ -403,5 +404,62 @@ func TestSFXFinishResetsOcclusionFilterBeforeRecycle(t *testing.T) {
 	panner := v2.chain.panner.(*dspFakePanner).dspFakeNode
 	if len(gain.connectedTo) != 1 || gain.connectedTo[0] != panner {
 		t.Fatalf("recycled occluded chain gain connected to %v, want [panner]", gain.connectedTo)
+	}
+}
+
+type slowFallbackSource struct{ delay time.Duration }
+
+func (s slowFallbackSource) Fallback(string, int) ([]float32, bool) {
+	time.Sleep(s.delay)
+	return []float32{0.1, -0.1}, true
+}
+
+func TestSFXLateAfterSlowLoadIsDropped(t *testing.T) {
+	host := &spatialHost{fakeHost: newFakeHost()}
+	mixer := NewMixer(host)
+	player := NewPlayer(host, mixer.Graph(), nil)
+	player.RegisterBuffer(game.AudioClip{ID: "now"}, "now")
+	sfx := NewSFX(mixer, player, SFXConfig{MaxVoices: 1, Fallback: slowFallbackSource{delay: 120 * time.Millisecond}})
+	live, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "now"}, Priority: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourcesBefore := len(host.sources)
+	_, err = sfx.Play(SFXRequest{
+		Playback: game.AudioPlayback{Clip: "late"},
+		Priority: 0,
+		Asked:    time.Now(),
+		MaxLate:  30 * time.Millisecond,
+	})
+	if !errors.Is(err, ErrVoiceLate) {
+		t.Fatalf("err = %v, want ErrVoiceLate", err)
+	}
+	if !live.Active() {
+		t.Fatal("the late cue stole the live voice")
+	}
+	if len(host.sources) != sourcesBefore {
+		t.Fatal("a source was created for the late cue")
+	}
+	if st := sfx.Stats(); st.Dropped != 1 {
+		t.Fatalf("dropped = %d, want exactly 1", st.Dropped)
+	}
+}
+
+func TestSFXRecycledPannerResetsDistances(t *testing.T) {
+	sfx, host, _ := newSFX(t, SFXConfig{}, "boom")
+	pos := game.Vec3{X: 1}
+	if _, err := sfx.Play(SFXRequest{Playback: game.AudioAt(pos, game.AudioPlayback{Clip: "boom", RefDistance: 50, MaxDistance: 60})}); err != nil {
+		t.Fatal(err)
+	}
+	host.sources[len(host.sources)-1].fire()
+	if _, err := sfx.Play(SFXRequest{Playback: game.AudioAt(pos, game.AudioPlayback{Clip: "boom"})}); err != nil {
+		t.Fatal(err)
+	}
+	if len(host.panners) != 1 {
+		t.Fatalf("panners created = %d, want the recycled one", len(host.panners))
+	}
+	p := host.panners[0]
+	if p.ref != 1 || p.max != 10000 {
+		t.Fatalf("recycled panner distances ref=%v max=%v, want fresh defaults 1/10000", p.ref, p.max)
 	}
 }

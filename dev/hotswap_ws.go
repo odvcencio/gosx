@@ -28,22 +28,32 @@ type HotSwapDiagnostic struct {
 type wsClient struct {
 	conn *websocket.Conn
 	send chan []byte
+	// done is closed once by close(); send is never closed, so a sender
+	// holding a stale snapshot can never panic on a closed channel.
+	done chan struct{}
 	once sync.Once
 }
 
 func (c *wsClient) close() {
 	c.once.Do(func() {
-		close(c.send)
-		_ = c.conn.Close()
+		if c.done != nil {
+			close(c.done)
+		}
+		if c.conn != nil {
+			_ = c.conn.Close()
+		}
 	})
 }
 
+// devWSMaxMessageBytes bounds incoming messages, which the dev socket
+// discards unread. It is a var so tests can shrink it.
+var devWSMaxMessageBytes int64 = 4096
+
+// No CheckOrigin override: Gorilla's default same-origin check applies,
+// so a foreign browser origin cannot subscribe to the dev event stream.
 var devWSUpgrader = websocket.Upgrader{
 	ReadBufferSize:  1024,
 	WriteBufferSize: 16 * 1024,
-	CheckOrigin: func(*http.Request) bool {
-		return true
-	},
 }
 
 var (
@@ -232,9 +242,11 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	conn.SetReadLimit(devWSMaxMessageBytes)
 	client := &wsClient{
 		conn: conn,
 		send: make(chan []byte, 32),
+		done: make(chan struct{}),
 	}
 
 	s.mu.Lock()
@@ -275,13 +287,14 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}); err == nil {
 		select {
 		case client.send <- hello:
+		case <-client.done:
 		default:
 		}
 	}
 
-	done := make(chan struct{})
+	readDone := make(chan struct{})
 	go func() {
-		defer close(done)
+		defer close(readDone)
 		for {
 			if _, _, readErr := conn.ReadMessage(); readErr != nil {
 				return
@@ -294,10 +307,9 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	for {
 		select {
-		case msg, ok := <-client.send:
-			if !ok {
-				return
-			}
+		case <-client.done:
+			return
+		case msg := <-client.send:
 			_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 			if err := conn.WriteMessage(websocket.TextMessage, msg); err != nil {
 				return
@@ -307,7 +319,7 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
 			}
-		case <-done:
+		case <-readDone:
 			return
 		}
 	}
@@ -338,6 +350,7 @@ func (s *Server) broadcastWS(name string, seq uint64, payload any) {
 	for _, c := range clients {
 		select {
 		case c.send <- frame:
+		case <-c.done:
 		default:
 		}
 	}

@@ -3,10 +3,11 @@
 package scene
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"image/color"
-	_ "image/png" // DecodeHeightmapPNG reads 8- and 16-bit PNG files.
+	"image/png"
 	"io"
 )
 
@@ -18,13 +19,24 @@ import (
 // PNG codec. In the browser, build the heightmap with HeightmapFromRaw, or
 // decode the PNG on the server.
 func DecodeHeightmapPNG(r io.Reader) (*Heightmap, error) {
-	img, _, err := image.Decode(r)
+	// Read the PNG configuration first so an oversized image is rejected
+	// before its pixels are decompressed. The bytes DecodeConfig consumed
+	// are replayed, which keeps non-seekable readers working.
+	var prefix bytes.Buffer
+	cfg, err := png.DecodeConfig(io.TeeReader(r, &prefix))
+	if err != nil {
+		return nil, fmt.Errorf("scene: decode heightmap: %w", err)
+	}
+	columns, rows := cfg.Width, cfg.Height
+	if !validHeightmapSize(columns, rows) {
+		return nil, errHeightmapSize
+	}
+	img, _, err := image.Decode(io.MultiReader(bytes.NewReader(prefix.Bytes()), r))
 	if err != nil {
 		return nil, fmt.Errorf("scene: decode heightmap: %w", err)
 	}
 	bounds := img.Bounds()
-	columns, rows := bounds.Dx(), bounds.Dy()
-	if columns < 2 || rows < 2 || columns*rows > MaxHeightmapSamples {
+	if bounds.Dx() != columns || bounds.Dy() != rows {
 		return nil, errHeightmapSize
 	}
 	h := &Heightmap{Columns: columns, Rows: rows, Data: make([]uint16, columns*rows)}

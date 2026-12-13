@@ -210,13 +210,22 @@ type Renderer struct {
 	cascadeLambda float32
 
 	// Tracks the previous frame's time for particle dt integration.
-	lastFrameTime float64
+	lastFrameTime    float64
+	hasLastFrameTime bool
+	// frameDtRaw is the unclamped interval ending at the frame in progress;
+	// stats record it while particle integration consumes the clamped dt.
+	frameDtRaw float64
 
 	// Frame stats + device-lost state. Populated on every Frame call.
 	stats frameStatsRecorder
 
 	// Caches keyed by identity strings, reused across frames.
-	passCache          map[string]*passResources
+	passCache map[string]*passResources
+	// transientPasses holds buffers allocated for unkeyed passes during the
+	// frame in progress. They are released after submission (or at the next
+	// frame / Destroy when a frame was abandoned), because the cache never
+	// owns them.
+	transientPasses    []*passResources
 	primitiveCache     map[string]*primitiveResources
 	objectMeshCache    map[string]*objectMeshResources
 	surfaceCache       map[string]*surfaceResources
@@ -550,6 +559,7 @@ func (r *Renderer) Stats() FrameStats {
 // Destroy releases all GPU resources owned by the Renderer. The device is
 // not destroyed — callers retain ownership.
 func (r *Renderer) Destroy() {
+	r.releaseTransientPassBuffers()
 	for _, p := range r.passCache {
 		destroyPassResources(p)
 	}
@@ -752,6 +762,10 @@ func (r *Renderer) Destroy() {
 // Pre-batched Passes data (legacy) still goes through the unlit pipeline and
 // does not cast shadows — R3 revisits this when the pass data grows normals.
 func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds float64) error {
+	// An earlier frame that returned an error abandoned its command buffer
+	// without submitting, so its transient pass buffers can go now. A frame
+	// that did submit already released them.
+	r.releaseTransientPassBuffers()
 	// Fast-path out of the frame loop when the device has been lost — the
 	// host is responsible for tearing down + rebuilding the Renderer on
 	// the next resize or lifecycle event.
@@ -870,12 +884,19 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 
 	// 2b) Advance particle state (compute pass). Runs before the main pass
 	// so the state storage buffer is ready to be read as vertex data.
-	dt := timeSeconds - r.lastFrameTime
+	r.frameDtRaw = 0
+	if r.hasLastFrameTime {
+		if raw := timeSeconds - r.lastFrameTime; raw > 0 {
+			r.frameDtRaw = raw
+		}
+	}
+	dt := r.frameDtRaw
 	if dt <= 0 || dt > 0.25 {
 		// First frame or a stall — clamp to a sensible default step.
 		dt = 1.0 / 60.0
 	}
 	r.lastFrameTime = timeSeconds
+	r.hasLastFrameTime = true
 	cameraPos := [4]float32{
 		float32(b.Camera.X), float32(b.Camera.Y), float32(b.Camera.Z), 1,
 	}
@@ -1090,6 +1111,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	r.submitScratch[0] = enc.Finish()
 	r.device.Queue().Submit(r.submitScratch[:]...)
 	r.submitScratch[0] = nil
+	// The submitted commands now own the transient pass buffers' last use;
+	// unkeyed passes are re-uploaded next frame, so release them here.
+	r.releaseTransientPassBuffers()
 	r.shadowCascadesClear = !casters
 	r.staticShadowDrawn = static.active
 	if staticPass {
@@ -1101,9 +1125,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	// Runs in a goroutine — the frame completes immediately.
 	r.finishPickReadback()
 
-	// Record frame timing for Stats(). dt was already computed above for
-	// particle integration; reuse it here so the numbers match.
-	r.stats.record(dt)
+	// Record frame timing for Stats(). The unclamped interval is recorded,
+	// not the clamped simulation step, so a stall shows up as a long frame
+	// (and a dropped frame) instead of a nominal 16.7 ms.
+	r.stats.record(r.frameDtRaw)
 	return nil
 }
 
@@ -1734,8 +1759,20 @@ func (r *Renderer) ensurePassBuffers(pb engine.RenderPassBundle) (*passResources
 	}
 	if cacheKey != "" {
 		r.passCache[cacheKey] = res
+	} else {
+		r.transientPasses = append(r.transientPasses, res)
 	}
 	return res, nil
+}
+
+// releaseTransientPassBuffers destroys every unkeyed pass buffer allocated
+// since the last release. Callers invoke it after submission, at the start
+// of the next frame (covering abandoned frames), and from Destroy.
+func (r *Renderer) releaseTransientPassBuffers() {
+	for _, p := range r.transientPasses {
+		destroyPassResources(p)
+	}
+	r.transientPasses = r.transientPasses[:0]
 }
 
 // buildUniformBuffers allocates the scene uniform buffer and one shadow

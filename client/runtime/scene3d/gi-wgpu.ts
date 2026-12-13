@@ -47,6 +47,7 @@ interface GIConfig {
   sunDirection: [number, number, number];
   sunColor: [number, number, number];
   sunIntensity: number;
+  requireAlbedo?: boolean;
   cascades: GICascadeConfig;
   ddgi: GIDDGIConfig;
 }
@@ -104,6 +105,7 @@ interface GIStats {
   ssrEnabled: boolean;
   ssrPasses: number;
   compositePasses: number;
+  albedoSource: string;
 }
 
 interface GIController {
@@ -665,12 +667,18 @@ interface GIController {
     "    let dstDims = textureDimensions(nextMip);",
     "    if (gid.x >= dstDims.x || gid.y >= dstDims.y) { return; }",
     "    let srcDims = vec2i(textureDimensions(prevMip));",
-    "    let base = vec2i(gid.xy) * 2;",
-    "    let d00 = textureLoad(prevMip, clamp(base, vec2i(0), srcDims - vec2i(1)), 0).r;",
-    "    let d10 = textureLoad(prevMip, clamp(base + vec2i(1, 0), vec2i(0), srcDims - vec2i(1)), 0).r;",
-    "    let d01 = textureLoad(prevMip, clamp(base + vec2i(0, 1), vec2i(0), srcDims - vec2i(1)), 0).r;",
-    "    let d11 = textureLoad(prevMip, clamp(base + vec2i(1, 1), vec2i(0), srcDims - vec2i(1)), 0).r;",
-    "    textureStore(nextMip, vec2i(gid.xy), vec4f(min(min(d00, d10), min(d01, d11)), 0.0, 0.0, 0.0));",
+    "    let dstDimsI = vec2i(dstDims);",
+    "    let srcX0 = i32(gid.x * u32(srcDims.x) / u32(dstDimsI.x));",
+    "    let srcX1 = i32(((gid.x + 1u) * u32(srcDims.x) + u32(dstDimsI.x) - 1u) / u32(dstDimsI.x));",
+    "    let srcY0 = i32(gid.y * u32(srcDims.y) / u32(dstDimsI.y));",
+    "    let srcY1 = i32(((gid.y + 1u) * u32(srcDims.y) + u32(dstDimsI.y) - 1u) / u32(dstDimsI.y));",
+    "    var m = textureLoad(prevMip, clamp(vec2i(srcX0, srcY0), vec2i(0), srcDims - vec2i(1)), 0).r;",
+    "    for (var sy = srcY0; sy < min(srcY1, srcDims.y); sy++) {",
+    "        for (var sx = srcX0; sx < min(srcX1, srcDims.x); sx++) {",
+    "            m = min(m, textureLoad(prevMip, vec2i(sx, sy), 0).r);",
+    "        }",
+    "    }",
+    "    textureStore(nextMip, vec2i(gid.xy), vec4f(m, 0.0, 0.0, 0.0));",
     "}",
   ].join("\n");
 
@@ -919,6 +927,7 @@ interface GIController {
       sunDirection: [sunD[0] ?? 0.4, sunD[1] ?? 0.85, sunD[2] ?? 0.35],
       sunColor: [sunC[0] ?? 1.0, sunC[1] ?? 0.96, sunC[2] ?? 0.9],
       sunIntensity: Math.max(0, src.sunIntensity ?? 3.0),
+      requireAlbedo: Boolean((src as any).requireAlbedo),
       cascades: buildCascadeConfig(cascadesSrc),
       ddgi: buildDDGIConfig(ddgiSrc),
     };
@@ -1005,6 +1014,7 @@ interface GIController {
     let fallbackHDR: { tex: any; view: any } | null = null;
     let ssrPasses = 0;
     let compositePasses = 0;
+    let lastAlbedoSource = "fallback";
 
     const allocScreenTextures = (w: number, h: number): void => {
       const destroyPair = (p: { tex: any } | null): void => {
@@ -1553,6 +1563,11 @@ interface GIController {
 
     const compositeHDR = (encoder: any, frame?: GIFrameInput): boolean => {
       if (disposed || !cfg.enabled || !encoder) return false;
+      lastAlbedoSource = (frame && frame.albedoView) ? "gbuffer" : "fallback";
+      if ((cfg as any).requireAlbedo && !(frame && frame.albedoView)) {
+        lastAlbedoSource = "missing-disabled";
+        return false;
+      }
       prepare();
       writeFullSSRParams(frame);
       const depthView = (frame && frame.depthView) || fallbackDepth!.view;
@@ -1628,6 +1643,7 @@ interface GIController {
         ssrEnabled: cfg.ssrEnabled,
         ssrPasses,
         compositePasses,
+        albedoSource: lastAlbedoSource,
       }),
       dispose: () => {
         if (disposed) return;
@@ -1765,6 +1781,7 @@ interface GIController {
       liveCfg.ssrEnabled = normCfg.ssrEnabled;
       liveCfg.ssrRoughnessLimit = normCfg.ssrRoughnessLimit;
       liveCfg.ssrStrength = normCfg.ssrStrength;
+      liveCfg.requireAlbedo = normCfg.requireAlbedo;
     }
 
     const ownEncoder = !ctx.encoder;
@@ -1802,6 +1819,7 @@ interface GIController {
       bvhSync: state.bvhSync,
       bvhStats: bvhSyncStats,
       giStats: state.controller.getStats(),
+      albedoSource: state.controller.getStats().albedoSource,
       outputView: ctx.hdrOutputView || ctx.outputView || state.controller.compositeView(),
       diffuseView: state.controller.outputView(),
       ssrView: state.controller.ssrView(),

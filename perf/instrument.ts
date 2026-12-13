@@ -341,16 +341,30 @@ interface PerfBrowserEntry extends PerformanceEntry {
   } catch (_e) {}
 
   // --- 3e. Core Web Vitals: Cumulative Layout Shift ---
+  // CLS is the largest session-window sum, not the sum of every shift: a
+  // new session starts after a 1s gap between shifts or once the current
+  // session spans 5s. Shifts from separate sessions never add together.
+  var _clsSessionStart = 0;
+  var _clsSessionValue = 0;
+  var _clsLastShiftTime = -1;
+  var _clsMaxSessionValue = 0;
   try {
     _observe("layout-shift", function(entries) {
       perf.availability.cls = true;
       for (var i = 0; i < entries.length; i++) {
         var e = entries[i];
         // Ignore shifts triggered by user input
-        if (!e.hadRecentInput) {
-          perf.cumulativeLayoutShift += e.value;
+        if (e.hadRecentInput) continue;
+        if (_clsLastShiftTime >= 0 && (e.startTime - _clsLastShiftTime >= 1000 || e.startTime - _clsSessionStart >= 5000)) {
+          _clsSessionValue = 0;
+          _clsSessionStart = e.startTime;
         }
+        if (_clsSessionValue === 0) _clsSessionStart = e.startTime;
+        _clsSessionValue += e.value;
+        _clsLastShiftTime = e.startTime;
+        if (_clsSessionValue > _clsMaxSessionValue) _clsMaxSessionValue = _clsSessionValue;
       }
+      perf.cumulativeLayoutShift = _clsMaxSessionValue;
     });
     perf.availability.cls = _supportsEntry("layout-shift");
   } catch (_e) {}

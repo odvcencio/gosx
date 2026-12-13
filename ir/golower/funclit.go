@@ -93,11 +93,14 @@ func (c *lowerCtx) lowerFuncLit(fl *ast.FuncLit) program.ExprID {
 	// must be restored after.
 	prevHandler := c.handler
 	prevResults := c.currentResults
+	prevBreaks := c.breaks
+	c.breaks = nil
 	c.handler = synthName
 	c.currentResults = countResults(fl.Type.Results)
 	defer func() {
 		c.handler = prevHandler
 		c.currentResults = prevResults
+		c.breaks = prevBreaks
 	}()
 
 	// Pre-register the synthetic FuncDef in the user-function registry
@@ -109,7 +112,25 @@ func (c *lowerCtx) lowerFuncLit(fl *ast.FuncLit) program.ExprID {
 		results: c.currentResults,
 	}
 
+	// Resolve captures against the enclosing scopes before pushing
+	// the closure's own scope: a captured name's slot in the
+	// enclosing frame may be a mangled shadowing slot.
+	resolvedCaptured := make([]string, len(captured))
+	for i, name := range captured {
+		resolvedCaptured[i] = c.resolvedName(name)
+	}
+	c.pushScope()
+	c.bindSourceNames(params)
+	if len(c.scopes) > 0 {
+		cur := c.scopes[len(c.scopes)-1]
+		for i, name := range captured {
+			if _, isParam := cur[name]; !isParam {
+				cur[name] = resolvedCaptured[i]
+			}
+		}
+	}
 	bodyOps := c.lowerStmtList(fl.Body.List)
+	c.popScope()
 	seqID := c.addExpr(program.Expr{
 		Op:       program.OpSeq,
 		Operands: bodyOps,
@@ -123,8 +144,8 @@ func (c *lowerCtx) lowerFuncLit(fl *ast.FuncLit) program.ExprID {
 	})
 
 	// Step 3: emit OpClosure. Captured-name operands are OpLitString.
-	capOps := make([]program.ExprID, 0, len(captured))
-	for _, name := range captured {
+	capOps := make([]program.ExprID, 0, len(resolvedCaptured))
+	for _, name := range resolvedCaptured {
 		capOps = append(capOps, c.addExpr(program.Expr{
 			Op:    program.OpLitString,
 			Value: name,
@@ -204,34 +225,22 @@ func collectCapturedNames(fl *ast.FuncLit, params []string) []string {
 	})
 
 	// Second sweep: every Ident that ISN'T bound here AND isn't a
-	// keyword / user function / imported package is a capture.
+	// keyword / user function / imported package is a capture. The
+	// walk tracks ancestry so selector field names and struct
+	// literal field labels (identifiers that are not references) are
+	// skipped, while evaluated expressions — including map literal
+	// keys and slice indices — still capture.
 	seen := make(map[string]bool)
+	var stack []ast.Node
 	ast.Inspect(fl.Body, func(n ast.Node) bool {
-		switch node := n.(type) {
-		case *ast.SelectorExpr:
-			// Only the leftmost ident in a selector chain might capture.
-			// Walk down so we don't double-count the .Sel ident.
-			ast.Inspect(node.X, func(inner ast.Node) bool {
-				if id, ok := inner.(*ast.Ident); ok {
-					maybeCapture(id.Name, bound, seen)
-					return false
-				}
-				return true
-			})
-			return false
-		case *ast.KeyValueExpr:
-			// Composite-literal keys are field names, not refs — skip
-			// the key, walk the value.
-			ast.Inspect(node.Value, func(inner ast.Node) bool {
-				if id, ok := inner.(*ast.Ident); ok {
-					maybeCapture(id.Name, bound, seen)
-				}
-				return true
-			})
-			return false
-		case *ast.Ident:
-			maybeCapture(node.Name, bound, seen)
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
 		}
+		if id, ok := n.(*ast.Ident); ok && !isNonReferenceIdent(id, stack) {
+			maybeCapture(id.Name, bound, seen)
+		}
+		stack = append(stack, n)
 		return true
 	})
 
@@ -241,6 +250,33 @@ func collectCapturedNames(fl *ast.FuncLit, params []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// isNonReferenceIdent reports whether id, given its ancestor stack
+// inside the closure body, is a field name rather than a variable
+// reference: the Sel of a selector expression, or the key of a
+// struct composite literal element. Map literal keys and slice
+// indices are evaluated expressions, so their identifiers remain
+// references.
+func isNonReferenceIdent(id *ast.Ident, stack []ast.Node) bool {
+	if len(stack) == 0 {
+		return false
+	}
+	if sel, ok := stack[len(stack)-1].(*ast.SelectorExpr); ok && sel.Sel == id {
+		return true
+	}
+	if len(stack) >= 2 {
+		if kv, ok := stack[len(stack)-1].(*ast.KeyValueExpr); ok && kv.Key == ast.Expr(id) {
+			if lit, ok := stack[len(stack)-2].(*ast.CompositeLit); ok {
+				switch lit.Type.(type) {
+				case *ast.MapType, *ast.ArrayType:
+					return false
+				}
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // maybeCapture marks name as captured if it isn't a keyword and isn't

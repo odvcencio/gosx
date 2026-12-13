@@ -106,3 +106,27 @@ func abs(v float64) float64 {
 	}
 	return v
 }
+
+func TestPolygonGeometryEmptyHoleMatchesNoHole(t *testing.T) {
+	square := []float64{0, 0, 4, 0, 4, 4, 0, 4}
+	areaOf := func(geom BufferGeometry) float64 {
+		area := 0.0
+		for i := 0; i < len(geom.Indices); i += 3 {
+			a, b, c := geom.Indices[i], geom.Indices[i+1], geom.Indices[i+2]
+			ax, az := geom.Positions[a*3], geom.Positions[a*3+2]
+			bx, bz := geom.Positions[b*3], geom.Positions[b*3+2]
+			cx, cz := geom.Positions[c*3], geom.Positions[c*3+2]
+			area += abs(((bx-ax)*(cz-az) - (cx-ax)*(bz-az)) / 2)
+		}
+		return area
+	}
+	want := areaOf(PolygonGeometry(square, nil, 0))
+	got := areaOf(PolygonGeometry(square, [][]float64{nil}, 0))
+	if want != 16 || got != want {
+		t.Fatalf("empty hole area = %v, want %v", got, want)
+	}
+	// A single-point hole is a Steiner point and must survive.
+	if geom := PolygonGeometry(square, [][]float64{{2, 2}}, 0); len(geom.Indices) == 0 {
+		t.Fatal("single-point Steiner hole produced no triangles")
+	}
+}

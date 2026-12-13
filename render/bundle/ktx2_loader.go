@@ -20,6 +20,30 @@ func (r *Renderer) LoadKTX2Texture(data []byte) (*textureResources, error) {
 	if gpuFormat == gpu.FormatUndefined {
 		return nil, fmt.Errorf("bundle.LoadKTX2Texture: unmapped VkFormat %d", img.Format)
 	}
+	if img.Width <= 0 || img.Height <= 0 || len(img.Levels) == 0 {
+		return nil, fmt.Errorf("bundle.LoadKTX2Texture: invalid texture geometry %dx%d with %d levels", img.Width, img.Height, len(img.Levels))
+	}
+	// Preflight every level before allocating GPU storage: a container
+	// declaring a large image with a short payload must fail here, not
+	// after CreateTexture has allocated backing storage from the
+	// declared dimensions. Size products use uint64 with overflow
+	// checks so a hostile header cannot wrap them.
+	for level, mip := range img.Levels {
+		rowPitch := mip.RowPitch(img.Format)
+		rowsPerImage := mip.BlockRows(img.Format)
+		if rowPitch <= 0 || rowsPerImage <= 0 {
+			return nil, fmt.Errorf("bundle.LoadKTX2Texture: unsupported upload layout for VkFormat %d", img.Format)
+		}
+		sliceBytes, ok := checkedMul64(uint64(rowPitch), uint64(rowsPerImage))
+		if !ok {
+			return nil, fmt.Errorf("bundle.LoadKTX2Texture: level %d size overflow", level)
+		}
+		need, ok2 := checkedMul64(sliceBytes, checkedMul3(uint64(max(1, mip.Depth)), uint64(max(1, mip.Layers)), uint64(max(1, mip.Faces))))
+		if !ok2 || need > uint64(len(mip.Bytes)) {
+			return nil, fmt.Errorf("bundle.LoadKTX2Texture: level %d has %d bytes, need at least %d",
+				level, len(mip.Bytes), need)
+		}
+	}
 
 	tex, err := r.device.CreateTexture(gpu.TextureDesc{
 		Width:              img.Width,
@@ -65,7 +89,7 @@ func (r *Renderer) LoadKTX2Texture(data []byte) (*textureResources, error) {
 	}
 
 	viewDesc := ktx2TextureViewDesc(img, gpuFormat)
-	return &textureResources{tex: tex, view: tex.CreateViewDesc(viewDesc), viewDimension: viewDesc.Dimension}, nil
+	return &textureResources{tex: tex, view: tex.CreateViewDesc(viewDesc), viewDimension: viewDesc.Dimension, format: gpuFormat}, nil
 }
 
 // RegisterKTX2Texture loads a KTX2 payload and caches it under key for later
@@ -80,11 +104,9 @@ func (r *Renderer) RegisterKTX2Texture(key string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	if old := r.textureCache[key]; old != nil && old.tex != nil {
-		old.tex.Destroy()
-	}
+	r.evictTextureCacheEntries(key)
 	r.textureCache[key] = res
-	r.envBindGroupKey = ""
+	r.invalidateMaterialCacheForTexture(key)
 	return nil
 }
 
@@ -204,4 +226,23 @@ func ktx2TextureViewDesc(img *ktx2.Image, format gpu.TextureFormat) gpu.TextureV
 		desc.ArrayLayerCount = img.Layers
 	}
 	return desc
+}
+
+func checkedMul64(a, b uint64) (uint64, bool) {
+	if a != 0 && b > ^uint64(0)/a {
+		return 0, false
+	}
+	return a * b, true
+}
+
+func checkedMul3(a, b, c uint64) uint64 {
+	ab, ok := checkedMul64(a, b)
+	if !ok {
+		return ^uint64(0)
+	}
+	abc, ok := checkedMul64(ab, c)
+	if !ok {
+		return ^uint64(0)
+	}
+	return abc
 }

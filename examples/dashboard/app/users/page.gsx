@@ -28,12 +28,7 @@ func Page() Node {
 							<td>{u.Email}</td>
 							<td>{u.Role}</td>
 							<td>
-								<If cond={u.Active}>
-									<span class="badge badge-active">Active</span>
-								</If>
-								<If cond={!u.Active}>
-									<span class="badge badge-inactive">Inactive</span>
-								</If>
+								<span class={u.Active ? "badge badge-active" : "badge badge-inactive"}>{u.Active ? "Active" : "Inactive"}</span>
 							</td>
 							<td>
 								<button class="btn btn-danger btn-sm">Delete</button>

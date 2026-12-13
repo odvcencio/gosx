@@ -57,7 +57,7 @@ function makeWireupMockGPUDevice() {
   const device = {
     limits: { maxTextureDimension2D: 4096, maxTextureDimension3D: 2048, minUniformBufferOffsetAlignment: 256 },
     features: new Set(["timestamp-query"]),
-    __gosxPipelineGuard: { disabled: new Set(), failures: [], disposed: false, coreError: "", changed() {} },
+    __gosxPipelineGuard: { canvasView: null as unknown, disabled: new Set(), failures: [], disposed: false, coreError: "", changed() {} },
     queue: {
       writeBuffer(buf, offset, data) {
         calls.bufferWrites.push({ buf, offset, byteLength: data ? data.byteLength : 0 });
@@ -96,7 +96,7 @@ function makeWireupMockGPUDevice() {
       const t = {
         id: nextId++,
         desc,
-        label: desc && desc.label,
+        label: desc && desc.label, usage: desc.usage,
         createView(v) { return { id: nextId++, textureId: t.id, label: desc && desc.label, viewDesc: v || {} }; },
         destroy() { calls.destroyedTextures.push(this); },
       };
@@ -268,7 +268,7 @@ test("1. RenderGraph wired into wgpuCreatePostProcessor pools transient textures
   post.preparePipelines(effects, 1);
   await flushAsyncWork();
   const encoder = device.createCommandEncoder({ label: "test-rg-frame" });
-  const finalView = { id: 9999, label: "swapchain-view" };
+  const finalView = device.__gosxPipelineGuard.canvasView = { id: 9999, label: "swapchain-view" };
   const stats = post.apply(encoder, effects, 320, 180, 320, 180, finalView, { x: 0, y: 1, z: 5 }, { lights: [] });
 
   assert.ok(stats.renderGraphSlots > 0, "expected RenderGraph slot pooling to run");
@@ -301,7 +301,7 @@ test("2. Volumetrics wired into wgpuCreatePostProcessor for volumetricFog and vo
   const { device, calls } = makeWireupMockGPUDevice();
   const post = ctx.wgpuCreatePostProcessor(device, "bgra8unorm");
   const sceneTarget = post.getSceneTarget(320, 180);
-  const finalView = { id: 9991, label: "swapchain-vol" };
+  const finalView = device.__gosxPipelineGuard.canvasView = { id: 9991, label: "swapchain-vol" };
   const effects = [
     { kind: "volumetricFog", baseDensity: 0.04, godRaysIntensity: 0.8 },
     { kind: "atmosphere", clouds: { altitude: 1400, coverage: 0.5 }, volumetricClouds: true },
@@ -346,7 +346,7 @@ test("2b. Volumetrics inverts non-identity viewProj via sceneAtmosphereInverse a
   };
   const post = ctx.wgpuCreatePostProcessor(device, "bgra8unorm");
   const sceneTarget = post.getSceneTarget(128, 128);
-  const finalView = { id: 9992, label: "swapchain-vol-2b" };
+  const finalView = device.__gosxPipelineGuard.canvasView = { id: 9992, label: "swapchain-vol-2b" };
   const effects = [{ kind: "volumetricFog", baseDensity: 0.03 }];
   post.preparePipelines(effects, 1);
   await flushAsyncWork();

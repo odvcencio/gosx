@@ -39,12 +39,21 @@ var (
 	errHeightmapData = errors.New("scene: heightmap data length does not match Columns*Rows")
 )
 
+// validHeightmapSize reports whether columns x rows fits the sample limit,
+// without multiplying dimensions that could overflow int.
+func validHeightmapSize(columns, rows int) bool {
+	if columns < 2 || rows < 2 {
+		return false
+	}
+	return columns <= MaxHeightmapSamples/rows
+}
+
 // Validate reports whether the grid can describe a terrain.
 func (h *Heightmap) Validate() error {
 	if h == nil {
 		return errors.New("scene: nil heightmap")
 	}
-	if h.Columns < 2 || h.Rows < 2 || h.Columns*h.Rows > MaxHeightmapSamples {
+	if !validHeightmapSize(h.Columns, h.Rows) {
 		return errHeightmapSize
 	}
 	if len(h.Data) != h.Columns*h.Rows {
@@ -138,7 +147,7 @@ func (h *Heightmap) sampleNormal(column, row int, spacingX, spacingZ, heightScal
 // outside 0..1 clamp.
 func HeightmapFromFunc(columns, rows int, f func(u, v float64) float64) (*Heightmap, error) {
 	h := &Heightmap{Columns: columns, Rows: rows}
-	if columns < 2 || rows < 2 || columns*rows > MaxHeightmapSamples {
+	if !validHeightmapSize(columns, rows) {
 		return nil, errHeightmapSize
 	}
 	h.Data = make([]uint16, columns*rows)
@@ -166,7 +175,7 @@ func quantizeHeight(value float64) uint16 {
 // export of most terrain tools): columns*rows samples, two bytes each, in the
 // given byte order.
 func HeightmapFromRaw(data []byte, columns, rows int, order binary.ByteOrder) (*Heightmap, error) {
-	if columns < 2 || rows < 2 || columns*rows > MaxHeightmapSamples {
+	if !validHeightmapSize(columns, rows) {
 		return nil, errHeightmapSize
 	}
 	if len(data) != columns*rows*2 {
@@ -225,9 +234,16 @@ func GenerateHeightmap(n TerrainNoise) *Heightmap {
 	if rows < 2 {
 		rows = 2
 	}
-	for columns*rows > MaxHeightmapSamples {
-		columns = (columns + 1) / 2
-		rows = (rows + 1) / 2
+	for !validHeightmapSize(columns, rows) {
+		// Ceiling-halve without overflowing, and never drop below 2.
+		columns = columns/2 + columns%2
+		rows = rows/2 + rows%2
+		if columns < 2 {
+			columns = 2
+		}
+		if rows < 2 {
+			rows = 2
+		}
 	}
 	frequency := n.Frequency
 	if frequency <= 0 {

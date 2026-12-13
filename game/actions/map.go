@@ -119,6 +119,7 @@ type context struct {
 }
 
 type srcState struct {
+	device     string
 	value      float64
 	latch      float64
 	suppressed bool
@@ -389,6 +390,9 @@ func (m *Map) Feed(ev Event) {
 		st = &srcState{}
 		m.src[s] = st
 	}
+	if ev.Device != "" {
+		st.device = ev.Device
+	}
 	prev := st.value
 	if m.capturing && !m.haveCap {
 		if ev.Source.Kind == KindKey && s.Code == "Escape" && ev.Value >= DefaultThreshold && prev < DefaultThreshold {
@@ -433,6 +437,26 @@ func (m *Map) ReleaseAll() {
 		s.suppressed = false
 	}
 	m.pendDX, m.pendDY, m.pendWX, m.pendWY = 0, 0, 0, 0
+}
+
+// releaseDevice zeroes every held input that arrived from device, leaving
+// other devices' contributions held. The player did not let go, so released
+// actions read Canceled, as in ReleaseAll.
+func (m *Map) releaseDevice(device string) {
+	for src, s := range m.src {
+		if s.device != device {
+			continue
+		}
+		if src.latches() && s.value != 0 && !s.suppressed {
+			s.lifted = true
+			s.canceled = true
+		}
+		s.value = 0
+		s.suppressed = false
+	}
+	if device == DeviceMouse {
+		m.pendDX, m.pendDY, m.pendWX, m.pendWY = 0, 0, 0, 0
+	}
 }
 
 // Suppress withdraws src from the game: a press of it that no Update has

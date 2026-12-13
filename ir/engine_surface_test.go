@@ -1,6 +1,9 @@
 package ir
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -315,5 +318,40 @@ func TestValidateEngineSurfaceNonCanvasRoot(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expected diagnostic about non-canvas root in Validate, got: %+v", diags)
+	}
+}
+
+// TestReadPackageSourceFilesFiltersBuildConstraints verifies that
+// package source discovery keeps only the files the Go build context
+// selects for this target, so mutually exclusive per-OS
+// implementations do not reach the lowerer together.
+func TestReadPackageSourceFilesFiltersBuildConstraints(t *testing.T) {
+	other := "windows"
+	if runtime.GOOS == "windows" {
+		other = "linux"
+	}
+	dir := t.TempDir()
+	files := map[string]string{
+		"common.go":                    "package surface\n",
+		"draw_" + runtime.GOOS + ".go": "package surface\n\nfunc draw() int { return 1 }\n",
+		"draw_" + other + ".go":        "package surface\n\nfunc draw() int { return 2 }\n",
+		"ignored.go":                   "//go:build ignore\n\npackage surface\n\nfunc ignored() {}\n",
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := readPackageSourceFiles(dir)
+	if err != nil {
+		t.Fatalf("readPackageSourceFiles: %v", err)
+	}
+	var names []string
+	for _, f := range got {
+		names = append(names, f.Path)
+	}
+	want := []string{"common.go", "draw_" + runtime.GOOS + ".go"}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Fatalf("files = %v, want %v", names, want)
 	}
 }

@@ -195,6 +195,35 @@ func InspectDocumentTree(tree *DocumentTree, observe func(*Document, ExecutableS
 	return c, nil
 }
 
+// javascriptURLAttribute reports whether a javascript: URL in this
+// element/attribute pair can navigate or execute. Inert text attributes
+// (title, alt, data-*, ...) are not executable.
+func javascriptURLAttribute(tag, key string) bool {
+	tag = scriptASCIILower(tag)
+	key = scriptASCIILower(key)
+	switch key {
+	case "href":
+		switch tag {
+		case "a", "area":
+			return true
+		}
+	case "src":
+		switch tag {
+		case "iframe", "frame", "embed":
+			return true
+		}
+	case "action":
+		return tag == "form"
+	case "formaction":
+		return tag == "button" || tag == "input"
+	case "data":
+		return tag == "object"
+	case "xlink:href":
+		return true
+	}
+	return false
+}
+
 func javascriptURL(value string) bool {
 	_, executable := javascriptURLCode(value)
 	return executable

@@ -3,4 +3,4 @@
 package host
 
 // NavigationRuntimePath identifies the runtime by its locked SHA-256.
-const NavigationRuntimePath = "/gosx/assets/runtime/navigation.f36ac4da37578330af1748feec1473b73996835c29ab408027719e7dd1a0d2ef.js"
+const NavigationRuntimePath = "/gosx/assets/runtime/navigation.2adfee07840066545f74be9eb6e45a200695aec53607a37fcd975271952c7fd7.js"

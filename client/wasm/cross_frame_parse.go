@@ -86,6 +86,30 @@ func inspectPreviewModeQuery(search string) previewModeQuery {
 	return previewModeQuery{prefix: prefix, origin: origin, enabled: true}
 }
 
+// trustedPreviewRelay is one application-configured (prefix, origin) pair
+// the preview relay may activate. The page URL alone never authorizes a
+// pair: an embedding parent controls the iframe URL, so it could otherwise
+// name its own origin and an arbitrary signal prefix.
+type trustedPreviewRelay struct {
+	prefix string
+	origin string
+}
+
+// previewRelayAuthorized reports whether query's (prefix, origin) pair is
+// exactly one of the application-configured trusted pairs. With no trusted
+// pairs the relay stays disabled.
+func previewRelayAuthorized(query previewModeQuery, trusted []trustedPreviewRelay) bool {
+	if !query.enabled {
+		return false
+	}
+	for _, pair := range trusted {
+		if pair.prefix == query.prefix && pair.origin == query.origin {
+			return true
+		}
+	}
+	return false
+}
+
 func validPreviewOrigin(origin string) bool {
 	if origin == "" || origin != strings.TrimSpace(origin) {
 		return false

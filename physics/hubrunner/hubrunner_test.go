@@ -16,6 +16,7 @@ import (
 // adapter closes the gap physics can no longer close on its own.
 func TestSimulationSatisfiesSimInterface(t *testing.T) {
 	var _ sim.Simulation = (*Simulation)(nil)
+	var _ sim.CheckedRestorer = (*Simulation)(nil)
 }
 
 func TestNewRunnerUsesWorldFixedTimestep(t *testing.T) {
@@ -47,7 +48,9 @@ func TestNewRunnerAcceptsNilWorld(t *testing.T) {
 func TestSimulationTickConvertsInputs(t *testing.T) {
 	world := physics.NewWorld(physics.WorldConfig{Gravity: physics.Vec3{}, FixedTimestep: 0.5, SolverIter: 1})
 	body := world.AddBody(physics.BodyConfig{ID: "ball", Mass: 2})
-	simulation := New(world)
+	// Conversion is exercised under the explicit unrestricted opt-in; the
+	// fail-closed default is covered by TestSimulationTickFailsClosedWithoutPolicy.
+	simulation := NewWithOptions(world, Options{AllowUnrestrictedInputs: true})
 
 	simulation.Tick(map[string]sim.Input{
 		"player-1": {Data: []byte(`{"type":"impulse","bodyID":"ball","impulse":{"x":4}}`)},
@@ -145,5 +148,101 @@ func TestConvertInputsPreservesEveryPlayer(t *testing.T) {
 	}
 	if convertInputs(nil) != nil {
 		t.Fatal("convertInputs(nil) should return nil")
+	}
+}
+
+func TestRunnerRestoreSnapshotRejectsTruncatedCheckpoint(t *testing.T) {
+	world := physics.NewWorld(physics.WorldConfig{Gravity: physics.Vec3{}, FixedTimestep: 0.5, SolverIter: 1})
+	body := world.AddBody(physics.BodyConfig{ID: "ball", Mass: 1, Velocity: physics.Vec3{X: 2}})
+	simulation := New(world)
+	simulation.Tick(nil)
+	good := simulation.Snapshot()
+	truncated := good[:len(good)-3]
+	body.Position = physics.Vec3{X: 7}
+
+	runner := NewRunner(hub.New("physics-restore-reject"), world, sim.Options{})
+	frameBefore := runner.Frame()
+	replayBefore := runner.Replay()
+	if err := runner.RestoreSnapshot(500, truncated); err == nil {
+		t.Fatal("truncated GSXP checkpoint accepted")
+	}
+	if runner.Frame() != frameBefore {
+		t.Fatalf("frame = %d, want unchanged %d", runner.Frame(), frameBefore)
+	}
+	if !body.Position.Near(physics.Vec3{X: 7}, 1e-12) || !body.Velocity.Near(physics.Vec3{X: 2}, 1e-12) {
+		t.Fatalf("body changed by refused restore: pos=%+v vel=%+v", body.Position, body.Velocity)
+	}
+	replayAfter := runner.Replay()
+	if string(replayAfter.Initial) != string(replayBefore.Initial) || replayAfter.InitialFrame != replayBefore.InitialFrame {
+		t.Fatalf("replay baseline changed by refused restore: %+v vs %+v", replayAfter, replayBefore)
+	}
+
+	// A valid checkpoint still restores through the runner.
+	if err := runner.RestoreSnapshot(500, good); err != nil {
+		t.Fatal(err)
+	}
+	if runner.Frame() != 500 || !body.Position.Near(physics.Vec3{X: 1}, 1e-12) {
+		t.Fatalf("valid restore: frame=%d pos=%+v", runner.Frame(), body.Position)
+	}
+
+	// JSON mode refuses malformed JSON without applying anything.
+	jsonSim := NewWithOptions(world, Options{JSONSnapshots: true})
+	if err := jsonSim.RestoreSnapshot([]byte("{truncated")); err == nil {
+		t.Fatal("truncated JSON checkpoint accepted")
+	}
+}
+
+func TestSimulationTickAuthorizesBodyOwner(t *testing.T) {
+	world := physics.NewWorld(physics.WorldConfig{Gravity: physics.Vec3{}, FixedTimestep: 0.5, SolverIter: 1})
+	aBody := world.AddBody(physics.BodyConfig{ID: "player-a-body", Mass: 1})
+	bBody := world.AddBody(physics.BodyConfig{ID: "player-b-body", Mass: 1})
+	owners := map[string]string{
+		"player-a-body": "player-a",
+		"player-b-body": "player-b",
+	}
+	simulation := NewWithOptions(world, Options{
+		InputAuthorizer: func(playerID string, body *physics.RigidBody) bool {
+			return owners[body.ID] == playerID
+		},
+	})
+
+	impulseB := []byte(`{"type":"impulse","bodyID":"player-b-body","impulse":{"x":2}}`)
+
+	// Player A names player B's body in the payload: the sender is carried
+	// through resolution and the command is refused, leaving B unchanged.
+	simulation.Tick(map[string]sim.Input{"player-a": {Data: impulseB}})
+	if bBody.Velocity != (physics.Vec3{}) || bBody.Position != (physics.Vec3{}) {
+		t.Fatalf("non-owner command moved player B body: vel=%+v pos=%+v", bBody.Velocity, bBody.Position)
+	}
+
+	// The same command from the owner applies.
+	simulation.Tick(map[string]sim.Input{"player-b": {Data: impulseB}})
+	if !bBody.Velocity.Near(physics.Vec3{X: 2}, 1e-12) {
+		t.Fatalf("owner command velocity = %+v, want X=2", bBody.Velocity)
+	}
+
+	// Player A commanding its own body applies too.
+	simulation.Tick(map[string]sim.Input{
+		"player-a": {Data: []byte(`{"type":"impulse","bodyID":"player-a-body","impulse":{"x":2}}`)},
+	})
+	if !aBody.Velocity.Near(physics.Vec3{X: 2}, 1e-12) {
+		t.Fatalf("owner command on own body velocity = %+v, want X=2", aBody.Velocity)
+	}
+}
+
+func TestSimulationTickFailsClosedWithoutPolicy(t *testing.T) {
+	world := physics.NewWorld(physics.WorldConfig{Gravity: physics.Vec3{}, FixedTimestep: 0.5, SolverIter: 1})
+	body := world.AddBody(physics.BodyConfig{ID: "ball", Mass: 1, Velocity: physics.Vec3{X: 2}})
+	simulation := New(world)
+
+	simulation.Tick(map[string]sim.Input{
+		"player-1": {Data: []byte(`{"type":"impulse","bodyID":"ball","impulse":{"x":4}}`)},
+	})
+
+	if !body.Velocity.Near(physics.Vec3{X: 2}, 1e-12) {
+		t.Fatalf("velocity = %+v, want unchanged X=2 (impulse dropped)", body.Velocity)
+	}
+	if !body.Position.Near(physics.Vec3{X: 1}, 1e-12) {
+		t.Fatalf("position = %+v, want X=1 (world still stepped)", body.Position)
 	}
 }

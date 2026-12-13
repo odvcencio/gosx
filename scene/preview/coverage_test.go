@@ -160,10 +160,14 @@ func TestRenderMeasuresItsOwnDuration(t *testing.T) {
 	if result.Duration <= 0 {
 		t.Fatalf("render duration = %v, want a positive measurement", result.Duration)
 	}
-	// Stats.LastFrameMS is the renderer's clamped animation step, not a render
-	// measurement. Guard against a tool ever printing it as elapsed time.
-	if result.Stats.LastFrameMS != 1000.0/60.0 {
-		t.Fatalf("renderer step changed shape: %v", result.Stats.LastFrameMS)
+	// Stats.LastFrameMS is the renderer's frame interval, not a render
+	// measurement. A one-frame preview is the renderer's first frame, so it
+	// has no preceding interval to record and reports 0; the clamped
+	// simulation step is never forwarded here. Guard against a tool ever
+	// printing LastFrameMS as elapsed time. See
+	// TestFrameStatsRecordActualIntervalAfterStall in render/bundle.
+	if result.Stats.LastFrameMS != 0 {
+		t.Fatalf("first-frame LastFrameMS = %v, want 0 (Duration above is the render measurement)", result.Stats.LastFrameMS)
 	}
 }
 

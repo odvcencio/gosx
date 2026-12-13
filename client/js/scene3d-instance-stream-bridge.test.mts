@@ -461,3 +461,82 @@ for (const event of ["error", "missing-api"]) {
     assert.equal(await second, apply);
   });
 }
+
+type InstanceStreamApplyResult = { applied: boolean; reason?: string; revision?: number };
+type InstanceStreamApply = (sceneState: unknown, bytes: Uint8Array, scheduleRender?: () => void, mount?: unknown) => InstanceStreamApplyResult;
+type InstanceStreamBridgeWindow = {
+  __gosx_scene3d_apply_instance_stream_frame: (sceneState: unknown, bytes: Uint8Array, scheduleRender: () => void, mount: unknown) => Promise<InstanceStreamApplyResult>;
+  __gosx_scene3d_instance_stream_apply?: InstanceStreamApply;
+};
+
+test("queued frames settle their own callers: the superseded caller is told, the survivor gets its result", async () => {
+  const { window, scripts } = loadInstanceStreamBridge(undefined);
+  const win = window as unknown as InstanceStreamBridgeWindow;
+  const mount = makeMount();
+  const sceneState = makeSceneState();
+  const first = win.__gosx_scene3d_apply_instance_stream_frame(sceneState, buildFrameBytes("batch", 1), () => {}, mount);
+  const second = win.__gosx_scene3d_apply_instance_stream_frame(sceneState, buildFrameBytes("batch", 2), () => {}, mount);
+  win.__gosx_scene3d_instance_stream_apply = (_sceneState: unknown, bytes: Uint8Array) => ({ applied: true, revision: revisionOf(bytes) });
+  scripts[0].onload();
+  assert.deepEqual(await first, { applied: false, reason: "superseded by a newer frame for the same batch" });
+  assert.deepEqual(await second, { applied: true, revision: 2 });
+});
+
+function realInstanceStreamApply(): InstanceStreamApply {
+  const codecSource = transpileScene3DSource("../runtime/scene3d/instance-stream.ts");
+  const win: { __gosx_scene3d_instance_stream_apply?: InstanceStreamApply } = {};
+  const factory = new Function("window", "document", "TextDecoder", codecSource + "\nreturn window;");
+  factory(win, {}, TextDecoder);
+  return win.__gosx_scene3d_instance_stream_apply as InstanceStreamApply;
+}
+
+function streamFrameBytes(kind: number, revision: number, rows: number[][]) {
+  const id = Buffer.from("batch");
+  const payloadAt = 24 + ((id.length + 3) & ~3);
+  const flat = rows.flat();
+  const buf = new Uint8Array(payloadAt + flat.length * 4);
+  const dv = new DataView(buf.buffer);
+  buf.set([0x47, 0x53, 0x58, 0x49]);
+  dv.setUint8(4, 1);
+  dv.setUint8(5, kind);
+  dv.setUint32(8, revision, true);
+  dv.setUint32(16, rows.length, true);
+  dv.setUint16(20, id.length, true);
+  buf.set(id, 24);
+  flat.forEach((v, i) => dv.setFloat32(payloadAt + i * 4, v, true));
+  return buf;
+}
+
+test("a transform-plus-color frame queued before load is retained ahead of a later transform-only frame", async () => {
+  const matrix = (x: number) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1];
+  const sized = streamFrameBytes(1, 1, [
+    [...matrix(10), 1, 0, 0, 1],
+    [...matrix(20), 0, 1, 0, 1],
+  ]);
+  const moved = streamFrameBytes(0, 2, [matrix(11), matrix(21)]);
+
+  // Delayed loader: both frames queue, then the real codec arrives.
+  const { window, scripts } = loadInstanceStreamBridge(undefined);
+  const win = window as unknown as InstanceStreamBridgeWindow;
+  const mount = makeMount();
+  const entry: { id: string; count: number; transforms: Float32Array; colors?: Float32Array } = { id: "batch", count: 1, transforms: new Float32Array(16) };
+  const sceneState = { instancedMeshes: [entry] };
+  const first = win.__gosx_scene3d_apply_instance_stream_frame(sceneState, sized, () => {}, mount);
+  const second = win.__gosx_scene3d_apply_instance_stream_frame(sceneState, moved, () => {}, mount);
+  win.__gosx_scene3d_instance_stream_apply = realInstanceStreamApply();
+  scripts[0].onload();
+  assert.deepEqual(await first, { applied: true, revision: 1 });
+  assert.deepEqual(await second, { applied: true, revision: 2 });
+
+  // The already-loaded codec applies the same sequence directly.
+  const direct = realInstanceStreamApply();
+  const directEntry: { id: string; count: number; transforms: Float32Array; colors?: Float32Array } = { id: "batch", count: 1, transforms: new Float32Array(16) };
+  const directState = { instancedMeshes: [directEntry] };
+  direct(directState, sized, () => {}, mount);
+  direct(directState, moved, () => {}, mount);
+
+  assert.equal(entry.count, 2);
+  assert.deepEqual(Array.from(entry.colors!), Array.from(directEntry.colors!), "colors from the sizing frame survive");
+  assert.deepEqual(Array.from(entry.transforms), Array.from(directEntry.transforms), "final transforms match the loaded-codec sequence");
+  assert.deepEqual(Array.from(entry.colors!), [1, 0, 0, 1, 0, 1, 0, 1]);
+});

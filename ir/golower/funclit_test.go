@@ -228,3 +228,26 @@ func F() {
 		t.Errorf("FuncLit lowering still rejected: %v", err)
 	}
 }
+
+// TestLowerFuncLitCapturesMapKeyVariable verifies that a variable
+// used as a map literal key inside a closure is captured, so the
+// closure can evaluate the map literal.
+func TestLowerFuncLitCapturesMapKeyVariable(t *testing.T) {
+	src := []byte(`package handlers
+
+func F() int {
+	k := "answer"
+	f := func() int { return map[string]int{k: 7}["answer"] }
+	return f()
+}`)
+	prog, err := LowerFile(src)
+	if err != nil {
+		t.Fatalf("LowerFile: %v", err)
+	}
+	handler := findHandler(t, prog.Handlers, "F")
+	machine := vm.NewVM(prog, nil)
+	got := machine.EvalWithFrame(handler.Body[0])
+	if int(got.Number()) != 7 {
+		t.Errorf("F() = %d, want 7 (closure must capture the map key variable k)", int(got.Number()))
+	}
+}

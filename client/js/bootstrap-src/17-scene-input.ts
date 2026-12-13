@@ -823,6 +823,19 @@
         return sceneMatrixTransformInto({}, modelMatrix, x, y, z, 4, true);
       }
 
+      function meshLocalPointAt(localIndex) {
+        if (!directPositions || typeof directPositions.length !== "number") {
+          return null;
+        }
+        var offset = localIndex * 3;
+        if (offset + 2 >= directPositions.length) return null;
+        return {
+          x: sceneNumber(directPositions[offset], 0),
+          y: sceneNumber(directPositions[offset + 1], 0),
+          z: sceneNumber(directPositions[offset + 2], 0),
+        };
+      }
+
       function meshUVAt(localIndex) {
         return directUVs && typeof directUVs.length === "number"
           ? sceneWorldUVAt(directUVs, localIndex)
@@ -852,6 +865,23 @@
             meshUVAt(corner2),
             hit,
           );
+          // Direct meshes are intersected in world space (meshPointAt applies
+          // the model matrix), so the world point must not double as the
+          // local one: interpolate the authored vertices with the same
+          // barycentric weights instead. Non-direct hits keep the world
+          // point as their local position, as before.
+          var localPoint = point;
+          var local0 = meshLocalPointAt(corner0);
+          var local1 = meshLocalPointAt(corner1);
+          var local2 = meshLocalPointAt(corner2);
+          if (local0 && local1 && local2 && hit && typeof hit.u === "number" && typeof hit.v === "number") {
+            var w = 1 - hit.u - hit.v;
+            localPoint = {
+              x: local0.x * w + local1.x * hit.u + local2.x * hit.v,
+              y: local0.y * w + local1.y * hit.u + local2.y * hit.v,
+              z: local0.z * w + local1.z * hit.u + local2.z * hit.v,
+            };
+          }
           var triangleIndex = Math.floor(tri / 3);
           closest = {
             index: safeIndexOffset + i,
@@ -862,7 +892,7 @@
             area: Math.max(1, (boundsMax.x - boundsMin.x) * (boundsMax.y - boundsMin.y)),
             point: point,
             worldPosition: point,
-            localPosition: point,
+            localPosition: localPoint,
             uv: uv,
             instanceIndex: sceneTargetInt(obj, "instanceIndex"),
             primitiveIndex: triangleIndex,
@@ -1153,6 +1183,12 @@
       targetUVX: 0,
       targetUVY: 0,
       targetDepth: 0,
+      targetRayOriginX: 0,
+      targetRayOriginY: 0,
+      targetRayOriginZ: 0,
+      targetRayDirX: 0,
+      targetRayDirY: 0,
+      targetRayDirZ: 0,
       publishedKey: "",
       publishedEventKey: "",
       publishedHoverSlug: "",
@@ -1277,6 +1313,12 @@
     state.targetUVX = hit.uvX;
     state.targetUVY = hit.uvY;
     state.targetDepth = hit.depth;
+    state.targetRayOriginX = hit.rayOriginX;
+    state.targetRayOriginY = hit.rayOriginY;
+    state.targetRayOriginZ = hit.rayOriginZ;
+    state.targetRayDirX = hit.rayDirX;
+    state.targetRayDirY = hit.rayDirY;
+    state.targetRayDirZ = hit.rayDirZ;
   }
 
   function sceneApplyEventHitMetadata(state, target) {
@@ -1376,6 +1418,18 @@
         y: sceneNumber(state && state.targetUVY, 0),
       },
       depth: sceneNumber(state && state.targetDepth, 0),
+      ray: {
+        origin: {
+          x: sceneNumber(state && state.targetRayOriginX, 0),
+          y: sceneNumber(state && state.targetRayOriginY, 0),
+          z: sceneNumber(state && state.targetRayOriginZ, 0),
+        },
+        dir: {
+          x: sceneNumber(state && state.targetRayDirX, 0),
+          y: sceneNumber(state && state.targetRayDirY, 0),
+          z: sceneNumber(state && state.targetRayDirZ, 0),
+        },
+      },
     };
   }
 
@@ -1918,8 +1972,9 @@
     function publish() {
       publishSceneInteractionState(pickNamespace, eventNamespace, state);
       if (cursorNamespace) {
-        const nx = sceneClamp(state.pointerX / Math.max(initialWidth, 1), 0, 1);
-        const ny = sceneClamp(state.pointerY / Math.max(initialHeight, 1), 0, 1);
+        const metrics = sceneDragViewportMetrics(readViewport, initialWidth, initialHeight);
+        const nx = sceneClamp(state.pointerX / Math.max(metrics.width, 1), 0, 1);
+        const ny = sceneClamp(state.pointerY / Math.max(metrics.height, 1), 0, 1);
         const key = nx + "|" + ny;
         if (key !== publishedCursorKey) { publishedCursorKey = key; queueInputSignal(cursorNamespace, { x: nx, y: ny }); }
       }

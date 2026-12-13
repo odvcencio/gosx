@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"m31labs.dev/gosx/det"
+	"m31labs.dev/gosx/internal/scenelens"
 )
 
 // PerspectiveFit defines a fixed-pitch perspective composition in normalized
@@ -35,8 +36,16 @@ func FitPerspectivePoints(points []Vector3, o PerspectiveFit) (PerspectiveCamera
 	sn, cs, tangent := det.Sin(o.Pitch), det.Cos(o.Pitch), det.Tan(o.FOV*math.Pi/360)
 	a, b := float64(2*tangent*(.5-o.Top)), float64(2*tangent*(o.Bottom-.5))
 	left, right := float64(2*tangent*o.Aspect*(.5-o.Left)), float64(2*tangent*o.Aspect*(o.Right-.5))
+	effectiveNear, effectiveFar := o.Near, o.Far
+	if effectiveNear == 0 {
+		effectiveNear = .05
+	}
+	if effectiveFar == 0 {
+		effectiveFar = 128
+	}
 	minX, maxX := points[0].X, points[0].X
 	vCamera, maxA, minB := math.Inf(-1), math.Inf(-1), math.Inf(1)
+	minV := math.Inf(1)
 	maxLeft, minRight := math.Inf(-1), math.Inf(1)
 	for _, p := range points {
 		if !finite(p.X) || !finite(p.Y) || !finite(p.Z) {
@@ -44,12 +53,16 @@ func FitPerspectivePoints(points []Vector3, o PerspectiveFit) (PerspectiveCamera
 		}
 		minX, maxX = math.Min(minX, p.X), math.Max(maxX, p.X)
 		u, v := float64(p.Y*cs)-float64(p.Z*sn), float64(p.Y*sn)+float64(p.Z*cs)
-		vCamera = math.Max(vCamera, v+math.Max(o.MinDepth, o.Near))
+		minV = math.Min(minV, v)
+		vCamera = math.Max(vCamera, v+math.Max(o.MinDepth, effectiveNear))
 		maxLeft, minRight = math.Max(maxLeft, p.X+float64(right*v)), math.Min(minRight, p.X-float64(left*v))
 		maxA, minB = math.Max(maxA, u+float64(a*v)), math.Min(minB, u-float64(b*v))
 	}
 	vCamera = math.Max(vCamera, (maxLeft-minRight)/(left+right))
 	vCamera = math.Max(vCamera, (maxA-minB)/(a+b))
+	if vCamera-minV > effectiveFar {
+		return PerspectiveCamera{}, fmt.Errorf("camera fit exceeds far plane")
+	}
 	x := math.Max(maxLeft-float64(right*vCamera), math.Min(minRight+float64(left*vCamera), (minX+maxX)/2))
 	uMin, uMax := maxA-float64(a*vCamera), minB+float64(b*vCamera)
 	uCamera := (uMin + uMax) / 2
@@ -61,7 +74,7 @@ func FitPerspectivePoints(points []Vector3, o PerspectiveFit) (PerspectiveCamera
 		u, v := float64(p.Y*cs)-float64(p.Z*sn), float64(p.Y*sn)+float64(p.Z*cs)
 		uCamera = math.Max(uMin, math.Min(uMax, u+float64(2*tangent*(o.AnchorY-.5)*(vCamera-v))))
 	}
-	return PerspectiveCamera{Position: Vec3(x, float64(vCamera*sn)+float64(uCamera*cs), float64(vCamera*cs)-float64(uCamera*sn)), Rotation: Rotate(o.Pitch, 0, 0), FOV: o.FOV, Near: o.Near, Far: o.Far, TransitionMS: o.TransitionMS}, nil
+	return PerspectiveCamera{Position: Vec3(x, float64(vCamera*sn)+float64(uCamera*cs), float64(vCamera*cs)-float64(uCamera*sn)), Rotation: Rotate(-o.Pitch, 0, 0), FOV: o.FOV, Near: o.Near, Far: o.Far, TransitionMS: o.TransitionMS}, nil
 }
 
 // CameraRay projects CSS coordinates through an effective Scene3D camera in
@@ -76,6 +89,26 @@ func CameraRay(c IRCamera, x, y, width, height float64) (Ray, error) {
 	}
 	if width <= 0 || height <= 0 || x < 0 || y < 0 || x > width || y > height {
 		return Ray{}, fmt.Errorf("pointer outside a valid viewport")
+	}
+	if c.Kind == "orthographic" {
+		for _, v := range []float64{c.Left, c.Right, c.Bottom, c.Top, c.Zoom} {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return Ray{}, fmt.Errorf("non-finite camera ray")
+			}
+		}
+		left, right, bottom, top := scenelens.OrthoBounds(c.Left, c.Right, c.Bottom, c.Top, c.Zoom, width, height)
+		lx := left + float64(x/width*(right-left))
+		ly := top - float64(y/height*(top-bottom))
+		rot := Rotate(c.RotationX, c.RotationY, c.RotationZ)
+		originOff := rotateControlPoint(Vec3(lx, ly, 0), rot)
+		origin := Vec3(c.X+originOff.X, c.Y+originOff.Y, c.Z+originOff.Z)
+		dir := normalizeVector(rotateControlPoint(Vec3(0, 0, -1), rot))
+		for _, v := range []float64{lx, ly, origin.X, origin.Y, origin.Z, dir.X, dir.Y, dir.Z} {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return Ray{}, fmt.Errorf("non-finite camera ray")
+			}
+		}
+		return Ray{Origin: origin, Direction: dir}, nil
 	}
 	fov := c.FOV
 	if height > width && c.PortraitFOV > 0 {

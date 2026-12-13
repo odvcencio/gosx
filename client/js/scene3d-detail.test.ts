@@ -5,6 +5,7 @@ const fs = require("node:fs"), path = require("node:path"), vm = require("node:v
 const { createContext } = require("./runtime-test-harness.ts");
 const crypto = require("node:crypto");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+const { loadMaterialOverride } = require("./scene3d-material-override-fixture.ts");
 const ts = require("node:module").createRequire(path.join(__dirname, "../runtime/package.json"))("typescript");
 
 function detailContext(backend) {
@@ -123,7 +124,10 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   // BRDF NaN/+Inf guards: gosxHalfVector zero-length fallback, clamped VdotH, capped clearcoat weight/roughness/lobe.
   // Static shadow layer: the WebGL shadowFactor takes a clampDepth flag and the per-light cascade-plus-static loop; the WebGPU slot struct gains staticMatrix/staticParams and shadowSlotFactor takes the darker of the cascades and the static layer.
   // Shadow atlas reuse: shadowAtlas uniforms at @binding(19); sampling reuses @binding(6)/@binding(7) (shadowMap1/shadowSampler1) as texture_depth_2d_array layer 0 to stay <= 16 fragment sampled textures.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "51276c4e230797797b9b82fb2aadc87043b834b31268ecdc779253924139115c");
+  // Reviewed WBOIT base: GOSX_WBOIT_WEIGHT_POWER / GOSX_WBOIT_DEPTH_SCALE overrides
+  // (defaults 3.0 / 1.0) parameterize gosxWBOITAccumOut; nil detail keeps this base exact.
+  // Reviewed S3D-50 base: gosxLastDiffuseAlbedo output and MRT normal-albedo entrypoints leave detail splice points unchanged.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "77450353d714a4ad6d520bebe018f1c5b480a7e63cbd634c9a8c465e87520cb3");
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);
@@ -186,11 +190,7 @@ test("WebGPU updates a stable detail group when quality changes", () => {
 
 function modelOverrideContext() {
   const c = detailContext();
-  const mount = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "mount-webgl.ts"), "utf8");
-  const start = mount.indexOf("  function sceneModelMaterialOverrideSource(");
-  const end = mount.indexOf("  function sceneModelTransformMeshFloats(", start);
-  assert.ok(start >= 0 && end > start);
-  vm.runInContext(mount.slice(start, end), c);
+  loadMaterialOverride(c);
   return c;
 }
 

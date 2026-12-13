@@ -117,6 +117,8 @@ type Document struct {
 	skinsDirty      bool
 	animationsDirty bool
 	extensionsDirty bool
+	// extensionsRequiredDirty marks extensionsRequired for serialization.
+	extensionsRequiredDirty bool
 }
 
 // MaxDocumentBytes bounds one document read, including external buffers.
@@ -310,6 +312,13 @@ func (d *Document) ReadAccessor(index int) ([]float64, int, error) {
 	if len(accessor.Sparse) > 0 {
 		return d.readSparse(index)
 	}
+	return d.readDenseAccessor(accessor, index)
+}
+
+// readDenseAccessor decodes one accessor value, without mutating the
+// document. Sparse reads decode their base through it, so concurrent
+// readers never observe a cleared Sparse field.
+func (d *Document) readDenseAccessor(accessor Accessor, index int) ([]float64, int, error) {
 	components, err := TypeComponents(accessor.Type)
 	if err != nil {
 		return nil, 0, err
@@ -318,9 +327,20 @@ func (d *Document) ReadAccessor(index int) ([]float64, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	out := make([]float64, accessor.Count*components)
+	if accessor.Count < 0 {
+		return nil, 0, fmt.Errorf("%w: accessor %d count %d", ErrFormat, index, accessor.Count)
+	}
+	if accessor.ByteOffset < 0 {
+		return nil, 0, fmt.Errorf("%w: accessor %d byteOffset %d", ErrFormat, index, accessor.ByteOffset)
+	}
+	// Each decoded value is a float64. Refuse a count whose decoded form
+	// would exceed the document budget before allocating from it.
+	if int64(accessor.Count) > int64(MaxDocumentBytes)/int64(components*8) {
+		return nil, 0, fmt.Errorf("%w: accessor %d count %d exceeds the decoded budget", ErrUnsupported, index, accessor.Count)
+	}
+	elemSize := components * size
 	if accessor.BufferView == nil {
-		return out, components, nil // A missing buffer view means zeros.
+		return make([]float64, accessor.Count*components), components, nil // A missing buffer view means zeros.
 	}
 	view, data, err := d.viewBytes(*accessor.BufferView)
 	if err != nil {
@@ -328,13 +348,20 @@ func (d *Document) ReadAccessor(index int) ([]float64, int, error) {
 	}
 	stride := view.ByteStride
 	if stride == 0 {
-		stride = components * size
+		stride = elemSize
 	}
-	for i := 0; i < accessor.Count; i++ {
-		base := accessor.ByteOffset + i*stride
-		if base+components*size > len(data) {
+	if stride < elemSize {
+		return nil, 0, fmt.Errorf("%w: accessor %d byteStride %d is below the element size %d", ErrFormat, index, stride, elemSize)
+	}
+	if accessor.Count > 0 {
+		required := int64(accessor.ByteOffset) + int64(accessor.Count-1)*int64(stride) + int64(elemSize)
+		if required > int64(len(data)) {
 			return nil, 0, fmt.Errorf("%w: accessor %d runs past its buffer view", ErrFormat, index)
 		}
+	}
+	out := make([]float64, accessor.Count*components)
+	for i := 0; i < accessor.Count; i++ {
+		base := accessor.ByteOffset + i*stride
 		for c := 0; c < components; c++ {
 			out[i*components+c] = readComponent(data[base+c*size:], accessor.ComponentType, accessor.Normalized)
 		}
@@ -367,7 +394,7 @@ func (d *Document) viewBytes(index int) (BufferView, []byte, error) {
 		return BufferView{}, nil, fmt.Errorf("%w: buffer %d", ErrFormat, view.Buffer)
 	}
 	data := d.binary[view.Buffer]
-	if view.ByteOffset+view.ByteLength > len(data) {
+	if view.ByteOffset < 0 || view.ByteLength < 0 || int64(view.ByteOffset)+int64(view.ByteLength) > int64(len(data)) {
 		return BufferView{}, nil, fmt.Errorf("%w: bufferView %d runs past its buffer", ErrFormat, index)
 	}
 	return view, data[view.ByteOffset : view.ByteOffset+view.ByteLength], nil

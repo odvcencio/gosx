@@ -6,7 +6,10 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"m31labs.dev/gosx/desktop/bridge"
 )
@@ -390,5 +393,112 @@ func TestPermissionKindMapping(t *testing.T) {
 		if _, ok := webView2PermissionState(decision); ok {
 			t.Fatalf("webView2PermissionState(%q) changed the state", decision)
 		}
+	}
+}
+
+type flakyPreloadApp struct {
+	recordingPlatformApp
+	calls   int
+	failErr error
+}
+
+func (a *flakyPreloadApp) PrependBootstrapScript(script string) error {
+	a.calls++
+	if a.calls == 1 && a.failErr != nil {
+		return a.failErr
+	}
+	return nil
+}
+
+func TestAddPreloadScriptRetriesAfterFailure(t *testing.T) {
+	impl := &flakyPreloadApp{failErr: errors.New("backend rejected script")}
+	app := &App{impl: impl}
+	if err := app.addPreloadScript("window.x = 1;"); err == nil {
+		t.Fatal("first install succeeded, want the backend failure")
+	}
+	if err := app.addPreloadScript("window.x = 1;"); err != nil {
+		t.Fatalf("identical retry: %v", err)
+	}
+	if impl.calls != 2 {
+		t.Fatalf("backend calls = %d, want 2 (retry must reach the backend again)", impl.calls)
+	}
+	// A third identical call is now a dedupe hit.
+	if err := app.addPreloadScript("window.x = 1;"); err != nil {
+		t.Fatalf("third install: %v", err)
+	}
+	if impl.calls != 2 {
+		t.Fatalf("backend calls after installed retry = %d, want still 2", impl.calls)
+	}
+}
+
+type titleRecordingApp struct {
+	recordingPlatformApp
+	mu    sync.Mutex
+	title string
+}
+
+func (a *titleRecordingApp) SetTitle(title string) error {
+	a.mu.Lock()
+	a.title = title
+	a.mu.Unlock()
+	return nil
+}
+
+func TestAppOptionsSnapshotRacesWithSetTitle(t *testing.T) {
+	app := &App{options: Options{Title: "Start"}, impl: &titleRecordingApp{}}
+	var wg sync.WaitGroup
+	var titleCounter atomic.Int64
+	stop := make(chan struct{})
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					_ = app.Options()
+				}
+			}
+		}()
+	}
+	deadline := time.Now().Add(30 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		n := titleCounter.Add(1)
+		if err := app.SetTitle("Title-" + strings.Repeat("x", int(n%17))); err != nil {
+			t.Fatalf("SetTitle: %v", err)
+		}
+	}
+	close(stop)
+	wg.Wait()
+}
+
+func TestWebMessageSourceAllowed(t *testing.T) {
+	cases := []struct {
+		name    string
+		options Options
+		source  string
+		want    bool
+	}{
+		{"same origin", Options{URL: "https://app.example/index"}, "https://app.example/page", true},
+		{"explicit default port", Options{URL: "https://app.example/index"}, "https://app.example:443/page", true},
+		{"other origin", Options{URL: "https://app.example/index"}, "https://evil.example/page", false},
+		{"scheme downgrade", Options{URL: "https://app.example/index"}, "http://app.example/page", false},
+		{"other port", Options{URL: "http://localhost:8080/index"}, "http://localhost:9090/page", false},
+		{"custom scheme bundle", Options{URL: "app://gosx/index.html"}, "app://gosx/page.html", true},
+		{"custom scheme escape", Options{URL: "app://gosx/index.html"}, "app://evil/page.html", false},
+		{"host html", Options{HTML: "<p>hi</p>"}, "about:blank", true},
+		{"host html escape", Options{HTML: "<p>hi</p>"}, "https://evil.example/", false},
+		{"blank default", Options{URL: "about:blank"}, "about:blank", true},
+		{"data document", Options{URL: "https://app.example/"}, "data:text/html,<script>1</script>", false},
+		{"file document", Options{URL: "file:///app/index.html"}, "file:///app/page.html", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := webMessageSourceAllowed(tc.options, tc.source); got != tc.want {
+				t.Errorf("allowed(%+v, %q) = %v, want %v", tc.options, tc.source, got, tc.want)
+			}
+		})
 	}
 }

@@ -21,6 +21,7 @@ const (
 	WorldStream      = "world-stream"
 	PipelineIDBCache = "pipeline-idb-cache"
 	Deformable       = "deformable"
+	HDR              = "hdr"
 )
 
 // Spec describes a chunk, its browser contract and the scene content using it.
@@ -61,7 +62,6 @@ func specs() []Spec {
 			chunk("webgl", "__gosx_scene3d_webgl_api", "", "renderer selection permits WebGL", 0, 0, false,
 				"bootstrap-src/26j-feature-scene3d-webgl-prefix.ts",
 				"bootstrap-src/15a1-scene-texture-budget.ts",
-				"bootstrap-src/16b-scene-hdr.ts",
 				"bootstrap-src/16c3-scene-data-texture-shims.ts",
 				"bootstrap-src/16e-scene-webgl-legacy.ts",
 				"../runtime/scene3d/webgl-brdf.ts",
@@ -84,8 +84,9 @@ func specs() []Spec {
 			chunk("experience", "__gosx_runtime_api.scene3DExperience", "", "experienceRef, metricsSignal, optics, presentation, dayCycle or exploration", 0, 0, false,
 				"../runtime/scene3d/mount-presentation.ts"),
 			chunk("command", "__gosx_scene3d_command_bridge", "", "first public scene command", 0, 0, false,
-				"../runtime/scene3d/pose-interp.ts",
 				"../runtime/scene3d/command-runtime.ts"),
+			chunk("pose-interp", "__gosx_scene3d_pose_interp_api", "", "first timed pose frame", 0, 0, true,
+				"../runtime/scene3d/pose-interp.ts"),
 			chunk("instance-stream", "__gosx_scene3d_instance_stream_bridge", "", "first applyInstanceStream call", 0, 0, false,
 				"../runtime/scene3d/instance-stream.ts"),
 			chunk("hydrate", "__gosx_runtime_api.scene3DHydrateInitialProgram", "", "progressive model hydration", 0, 0, false,
@@ -167,6 +168,7 @@ func specs() []Spec {
 				"../runtime/scene3d/particle-burst.ts"),
 			chunk("postfx-webgpu", "__gosx_scene3d_postfx_webgpu_api", "", "WebGPU post effects or wboit", 0, 18, false,
 				"bootstrap-src/26o-feature-scene3d-postfx-webgpu-prefix.ts",
+				"../runtime/scene3d/temporal-camera.ts",
 				"../runtime/scene3d/taa-wgpu.ts",
 				"../runtime/scene3d/dof-wgpu.ts",
 				"../runtime/scene3d/exposure-wgpu.ts",
@@ -178,6 +180,7 @@ func specs() []Spec {
 				"bootstrap-src/26o-feature-scene3d-postfx-webgpu-api.ts"),
 			chunk("postfx-webgl", "__gosx_scene3d_postfx_webgl_api", "", "postEffects or postFX", 0, 0, false,
 				"bootstrap-src/26o-feature-scene3d-postfx-webgl-prefix.ts",
+				"../runtime/scene3d/temporal-camera.ts",
 				"../runtime/scene3d/taa-motion-gl.ts",
 				"../runtime/scene3d/taa-gl.ts",
 				"../runtime/scene3d/dof-gl.ts",
@@ -201,6 +204,7 @@ func specs() []Spec {
 			chunk(VSM, "__gosx_scene3d_vsm_wgpu_api", "", "vsm.enabled", 2, 8, true,
 				"../runtime/scene3d/vsm-wgpu.ts"),
 			chunk(TAAU, "__gosx_scene3d_taau_wgpu_api", "", "taau.enabled or taau post effect", 3, 9, true,
+				"../runtime/scene3d/temporal-camera.ts",
 				"../runtime/scene3d/taau-wgpu.ts"),
 			chunk(HairSSS, "__gosx_scene3d_hair_sss_wgpu_api", "", "hairSSS.enabled on scene, materials or objects; areaLights", 4, 10, true,
 				"../runtime/scene3d/hair-sss-wgpu.ts"),
@@ -224,6 +228,8 @@ func specs() []Spec {
 				"../runtime/scene3d/webgpu-crowd.ts"),
 			chunk("model-hydration", "__gosx_scene3d_model_hydration_api", "", "progressive GLTF models", 0, 3, true,
 				"../runtime/scene3d/model-hydration.ts"),
+			chunk(HDR, "__gosx_scene3d_hdr_api", "", "Radiance HDR environment", 0, 19, true,
+				"bootstrap-src/16b-scene-hdr.ts"),
 			chunk("control-forms", "__gosx_scene3d_control_forms_api", "", "managed fluid or water controls", 0, 4, true,
 				"bootstrap-src/scene3d-control-forms.ts"),
 			chunk("overlay-dom", "__gosx_scene3d_overlay_dom_api", "", "labels, sprites or html", 0, 5, true,

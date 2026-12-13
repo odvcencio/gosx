@@ -79,12 +79,74 @@ function sceneReflectWebGLBegin(resources: any, gl: any, opts: any) {
   if (!resources.reflection) resources.reflection = createSceneReflectWebGL(gl);
   return resources.reflection.begin(opts);
 }
+// A multisampled default framebuffer rejects a blit from the single-sample
+// scene capture, so presenting to one draws scene.colorTex full-screen
+// instead (the same copy the post blit performs).
+function sceneReflectCanvasMultisampled(gl: any): boolean {
+  try {
+    const attrs = gl.getContextAttributes ? gl.getContextAttributes() : null;
+    if (attrs && typeof attrs.antialias === "boolean") return attrs.antialias;
+  } catch (_error) { /* fall through to the SAMPLES query */ }
+  try { return gl.getParameter(gl.SAMPLES) > 0; } catch (_error) { return false; }
+}
 function createSceneReflectWebGL(gl: any) {
-  let scene: any = null, opaque: any = null, planar: any = null;
+  let scene: any = null, opaque: any = null, planar: any = null, present: any = null;
   function target(previous: any, w: any, h: any, depth: any) {
     if (previous && previous.width === w && previous.height === h) return previous;
     if (previous) disposeScenePostFBO(gl, previous);
     return createScenePostFBO(gl, w, h, depth);
+  }
+  function presentScene(w: any, h: any): boolean {
+    if (!present) {
+      present = { failed: true };
+      const compile = function(type: any, source: string) {
+        const shader = gl.createShader(type);
+        gl.shaderSource(shader, source); gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) { gl.deleteShader(shader); return null; }
+        return shader;
+      };
+      const vs = compile(gl.VERTEX_SHADER, ["#version 300 es", "in vec2 a_position;", "in vec2 a_uv;", "out vec2 v_uv;", "void main() { v_uv = a_uv; gl_Position = vec4(a_position, 0.0, 1.0); }"].join("\n"));
+      const fs = compile(gl.FRAGMENT_SHADER, ["#version 300 es", "precision highp float;", "in vec2 v_uv;", "uniform sampler2D u_texture;", "out vec4 fragColor;", "void main() { fragColor = texture(u_texture, v_uv); }"].join("\n"));
+      if (vs && fs) {
+        const program = gl.createProgram();
+        gl.attachShader(program, vs); gl.attachShader(program, fs); gl.linkProgram(program);
+        if (gl.getProgramParameter(program, gl.LINK_STATUS)) {
+          const vao = gl.createVertexArray(), vbo = gl.createBuffer();
+          gl.bindVertexArray(vao);
+          gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 0, 1, -1, 1, 0, -1, 1, 0, 1, 1, 1, 1, 1]), gl.STATIC_DRAW);
+          gl.enableVertexAttribArray(0);
+          gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 16, 0);
+          gl.enableVertexAttribArray(1);
+          gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 16, 8);
+          gl.bindVertexArray(null);
+          present = { program, vao, vbo, texture: gl.getUniformLocation(program, "u_texture") };
+        } else gl.deleteProgram(program);
+      }
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+    }
+    if (present.failed || !present.program) return false;
+    const wasDepth = gl.isEnabled(gl.DEPTH_TEST), wasBlend = gl.isEnabled(gl.BLEND), wasScissor = gl.isEnabled(gl.SCISSOR_TEST);
+    const depthMask = gl.getParameter(gl.DEPTH_WRITEMASK);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, w, h);
+    gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
+    if (wasScissor) gl.disable(gl.SCISSOR_TEST);
+    gl.depthMask(false);
+    gl.useProgram(present.program);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, scene.colorTex);
+    gl.uniform1i(present.texture, 0);
+    gl.bindVertexArray(present.vao);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindVertexArray(null);
+    gl.depthMask(depthMask);
+    if (wasDepth) gl.enable(gl.DEPTH_TEST);
+    if (wasBlend) gl.enable(gl.BLEND);
+    if (wasScissor) gl.enable(gl.SCISSOR_TEST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return true;
   }
   return {
     begin: function(opts: any) {
@@ -115,11 +177,13 @@ function createSceneReflectWebGL(gl: any) {
     },
     end: function(w: any,h: any) {
       if (!scene || gl.getParameter(gl.FRAMEBUFFER_BINDING) !== scene.fbo) return;
+      if (sceneReflectCanvasMultisampled(gl) && presentScene(w, h)) return;
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER,scene.fbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);
       gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
     },
-    dispose: function() { [scene,opaque,planar].forEach(t => { if (t) disposeScenePostFBO(gl,t); }); scene = opaque = planar = null; },
+    dispose: function() { [scene,opaque,planar].forEach(t => { if (t) disposeScenePostFBO(gl,t); }); scene = opaque = planar = null;
+      if (present && present.program) { gl.deleteProgram(present.program); gl.deleteVertexArray(present.vao); gl.deleteBuffer(present.vbo); } present = null; },
   };
 }
 function sceneReflectWebGL(resources: any, gl: any, opts: any) {
@@ -153,12 +217,22 @@ function sceneReflectWebGLDrawOpaque(gl: any, ctx: any, view: any, proj: any) {
   const maps = [ctx.visibility,ctx.batches].filter(Boolean), entries = maps.map(m => Array.from(m.entries()));
   maps.forEach(m => m.clear());
   ctx.view.set(view); ctx.proj.set(proj); ctx.camera.y = 2*level-cameraY;
+  // UBO-backed programs read the frame from SceneFrameUBO, where the main
+  // camera was uploaded before the capture; the individual uniform writes
+  // below have null locations there. Upload the mirrored frame for the draw
+  // and restore the original in finally.
+  const syncFrameUBO = function() {
+    if (typeof sceneWebGLSafeSyncFrameUBO === "function") {
+      sceneWebGLSafeSyncFrameUBO(gl, ctx.program, ctx.view, ctx.proj, ctx.camera, ctx.bundle, ctx.linear);
+    }
+  };
   try {
     gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
     gl.useProgram(ctx.program);
     gl.uniformMatrix4fv(ctx.uniforms.viewMatrix,false,ctx.view);
     gl.uniformMatrix4fv(ctx.uniforms.projectionMatrix,false,ctx.proj);
     gl.uniform3f(ctx.uniforms.cameraPosition,ctx.camera.x,ctx.camera.y,ctx.camera.z);
+    syncFrameUBO();
     ctx.draw(sceneReflectOpaqueList(ctx.list.opaque,ctx.materials));
   } finally {
     ctx.view.set(originalView); ctx.proj.set(originalProj); ctx.camera.y = cameraY;
@@ -167,6 +241,7 @@ function sceneReflectWebGLDrawOpaque(gl: any, ctx: any, view: any, proj: any) {
     gl.uniformMatrix4fv(ctx.uniforms.viewMatrix,false,ctx.view);
     gl.uniformMatrix4fv(ctx.uniforms.projectionMatrix,false,ctx.proj);
     gl.uniform3f(ctx.uniforms.cameraPosition,ctx.camera.x,ctx.camera.y,ctx.camera.z);
+    syncFrameUBO();
     if (cull) gl.enable(gl.CULL_FACE);
   }
 }

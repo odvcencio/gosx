@@ -97,6 +97,7 @@ type ArenaProof struct {
 	Ticks                 int
 	RollbackAtTick        int
 	RollbackDepth         int
+	RollbackLabel         string
 	FinalHashHex          string
 	IdentityHex           string
 	ReplayBytes           int
@@ -946,12 +947,21 @@ func BuildArenaProof(ticks int) ArenaProof {
 		Graph: scene.NewGraph(nodes...),
 	}
 
+	rollbackExecuted := ticks > rollbackTick
+	proofRollbackTick, proofRollbackDepth := rollbackTick, rollbackDepth
+	rollbackLabel := fmt.Sprintf("tick %d (depth %d)", rollbackTick, rollbackDepth)
+	if !rollbackExecuted {
+		proofRollbackTick, proofRollbackDepth = 0, 0
+		rollbackLabel = "not run (needs more than 48 ticks)"
+	}
+
 	return ArenaProof{
 		PlayerCount:           playerCount,
 		ActiveMaskHex:         "0xffff",
 		Ticks:                 ticks,
-		RollbackAtTick:        rollbackTick,
-		RollbackDepth:         rollbackDepth,
+		RollbackAtTick:        proofRollbackTick,
+		RollbackDepth:         proofRollbackDepth,
+		RollbackLabel:         rollbackLabel,
 		FinalHashHex:          fmt.Sprintf("%016x", checksumArenaPositions(finalRollback)),
 		IdentityHex:           fmt.Sprintf("%x", identity[:8]),
 		ReplayBytes:           len(wireReplay),

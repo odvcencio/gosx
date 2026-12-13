@@ -62,7 +62,7 @@
     var keyLen = view.getUint16(40, true), payload = (HEADER + keyLen + 3) & ~3;
     if (u8.length < payload) return "frame is shorter than its key";
     var frame = {
-      op: u8[5], format: u8[6], revision: view.getUint32(8, true) + view.getUint32(12, true) * 4294967296,
+      op: u8[5], format: u8[6], revisionLo: view.getUint32(8, true), revisionHi: view.getUint32(12, true), revision: view.getUint32(8, true) + view.getUint32(12, true) * 4294967296,
       width: view.getUint32(16, true), height: view.getUint32(20, true), x: view.getUint32(24, true), y: view.getUint32(28, true),
       w: view.getUint32(32, true), h: view.getUint32(36, true), key: "", texels: u8.subarray(payload),
     };
@@ -130,8 +130,8 @@
   function apply(bytes: any, scheduleRender: any, mount: any) {
     var frame = parse(bytes);
     if (typeof frame === "string") return fail("", frame, mount);
-    var key = frame.key, last = revisions.get(key) || 0;
-    if (frame.revision <= last) return { applied: false, reason: "stale-revision" };
+    var key = frame.key, last = revisions.get(key) || [0, 0];
+    if (frame.revisionHi < last[0] || (frame.revisionHi === last[0] && frame.revisionLo <= last[1])) return { applied: false, reason: "stale-revision" };
     var record = textures.get(key);
     if (frame.op === 2) {
       if (record) { destroy(record); textures.delete(key); }
@@ -145,7 +145,7 @@
       }
       if (frame.op === 0) write(record, frame);
     }
-    revisions.set(key, frame.revision);
+    revisions.set(key, [frame.revisionHi, frame.revisionLo]);
     if (typeof scheduleRender === "function") scheduleRender("data-texture");
     return { applied: true, revision: frame.revision };
   }
@@ -199,9 +199,14 @@
 
   // --- WebGL2 ---
 
+  function detachLive(record: any, entry: any) {
+    var at = record.live.indexOf(entry);
+    if (at >= 0) record.live.splice(at, 1);
+  }
+
   function glEntry(gl: any, record: any, key: any) {
     var entry = record.targets.get(gl), f = FORMATS[record.format];
-    if (entry && gl.isTexture && !gl.isTexture(entry.texture)) entry = null; // context was lost and restored
+    if (entry && gl.isTexture && !gl.isTexture(entry.texture)) { detachLive(record, entry); entry = null; } // context was lost and restored
     if (!entry) {
       if (typeof gl.texSubImage2D !== "function" || gl[f.gl[0]] === undefined) { fail(key, f.name + " needs a WebGL2 context", null); return null; }
       var max = gl.getParameter(gl.MAX_TEXTURE_SIZE);
@@ -259,9 +264,24 @@
     return true;
   }
 
+  // release drops every live entry held for one renderer context/device
+  // (destroying its texture) so a disposed renderer does not stay reachable
+  // through the page-wide store. Renderer disposal calls this for its gl.
+  function release(target: any) {
+    if (!target) return;
+    textures.forEach(function(record: any) {
+      var entry = record.targets.get(target);
+      if (!entry) return;
+      record.targets.delete(target);
+      detachLive(record, entry);
+      try { entry.destroy(); } catch (_e) {}
+    });
+  }
+
   window.__gosx_scene3d_data_texture_api = {
     apply: apply,
     parse: parse,
+    release: release,
     webgpuView: webgpuView,
     webglBind: webglBind,
     // info reports a stored texture, or null.

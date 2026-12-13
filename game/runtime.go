@@ -755,18 +755,14 @@ func (r *Runtime) applyNetworkInput(playerID string, data []byte) {
 	var events []InputEvent
 	if err := json.Unmarshal(data, &events); err == nil {
 		for _, event := range events {
-			if event.PlayerID == "" {
-				event.PlayerID = playerID
-			}
+			event.PlayerID = playerID
 			r.input.Apply(event)
 		}
 		return
 	}
 	var event InputEvent
 	if err := json.Unmarshal(data, &event); err == nil {
-		if event.PlayerID == "" {
-			event.PlayerID = playerID
-		}
+		event.PlayerID = playerID
 		r.input.Apply(event)
 	}
 }

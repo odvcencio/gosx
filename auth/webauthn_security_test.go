@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"m31labs.dev/gosx/session"
 )
@@ -374,4 +375,33 @@ func webAuthnRegistrationPayload(t *testing.T, challenge string) WebAuthnRegistr
 	payload.Response.PublicKey = encodeWebAuthnBytes(publicKey)
 	payload.Response.PublicKeyAlgorithm = -7
 	return payload
+}
+
+func TestMemoryWebAuthnStoreRejectsBackwardCounter(t *testing.T) {
+	store := NewMemoryWebAuthnStore()
+	if err := store.SaveCredential(WebAuthnCredential{ID: "cred", User: User{ID: "ada"}, SignCount: 12}); err != nil {
+		t.Fatal(err)
+	}
+	for _, count := range []uint32{11, 0, 12} {
+		if err := store.UpdateCounter("cred", count, time.Now()); !errors.Is(err, ErrWebAuthnCounterInvalid) {
+			t.Fatalf("update counter %d: error = %v, want ErrWebAuthnCounterInvalid", count, err)
+		}
+	}
+	credential, err := store.Credential("cred")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if credential.SignCount != 12 {
+		t.Fatalf("stored counter moved to %d, want 12", credential.SignCount)
+	}
+	if err := store.UpdateCounter("cred", 13, time.Now()); err != nil {
+		t.Fatalf("forward counter rejected: %v", err)
+	}
+
+	if err := store.SaveCredential(WebAuthnCredential{ID: "counterless", User: User{ID: "ada"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateCounter("counterless", 0, time.Now()); err != nil {
+		t.Fatalf("zero-to-zero counter rejected: %v", err)
+	}
 }

@@ -6,7 +6,7 @@ const {after, before, test} = require('node:test');
 // Optional standalone browser contract suite. Point GOSX_PLAYWRIGHT_MODULE at
 // an existing Playwright installation; this module needs no npm dependencies.
 const modulePath = process.env.GOSX_PLAYWRIGHT_MODULE;
-let browser, script, intelligenceScript, editorStylesheet;
+let browser, script, intelligenceScript, collabScript, editorStylesheet;
 const readAsset = async name => {
   try {
     return await readFile(path.join(__dirname, '../assets', name + '.js'), 'utf8');
@@ -24,6 +24,7 @@ before(async () => {
   });
   script = await readAsset('native-editor');
   intelligenceScript = await readAsset('code-intelligence');
+  collabScript = await readAsset('collaborative-editor');
   editorStylesheet = await readFile(path.join(__dirname, '../assets/editor.css'), 'utf8');
 });
 after(async () => { await browser?.close(); });
@@ -45,7 +46,7 @@ async function mount(t, source, options = {}) {
   </style><main class="editor-page-native"><form data-editor-native="true"
     data-editor-surface="${options.surface || 'code'}" data-code-tab-width="${options.width || 2}"
     ${options.unsaved ? 'data-code-unsaved' : ''}
-    ${options.tabs ? '' : 'data-code-insert-spaces'} data-code-highlight-source="external">
+    ${options.tabs ? '' : 'data-code-insert-spaces'} data-code-highlight-source="external" ${options.formAttrs || ''}>
     <div class="editor-source-shell"><div id="editor-line-numbers" class="editor-line-numbers"></div>
     <pre class="editor-highlight-layer"><code id="editor-highlight-content"><span class="syntax-initial">${escape(source)}</span></code></pre>
     <textarea id="editor-content" name="content">${escape(source)}</textarea></div>
@@ -60,6 +61,7 @@ async function mount(t, source, options = {}) {
       <button type="button" data-code-find-action="replace">Replace</button>
       <button type="button" data-code-find-action="close">Close</button>
     </div>
+    ${options.extraHTML || ''}
   </form></main>`);
   await page.evaluate(platform => Object.defineProperty(navigator, 'platform', {configurable: true, value: platform}), options.platform || 'Linux x86_64');
   await page.addScriptTag({content: script});
@@ -720,4 +722,353 @@ browserTest('retained-form morph restores mounted presentation and analysis with
     return {before, after: {mutations, calls: window.__providerCalls}};
   });
   assert.deepEqual(idle.after, idle.before, 'retained-form repair did not become idle');
+});
+
+browserTest('gallery filenames with quotes survive DOM construction and insert verbatim', async t => {
+  const {page, textarea} = await mount(t, 'note', {
+    formAttrs: 'data-images-url="/images"',
+    extraHTML: `<input type="radio" class="editor-panel-radio" value="images" id="panel-images"><div id="editor-gallery-grid"></div>`,
+  });
+  await page.evaluate(() => {
+    window.fetch = async () => new Response(JSON.stringify({images: [{filename: 'draft "final".png', url: '/x.png'}]}), {status: 200, headers: {'Content-Type': 'application/json'}});
+    const radio = document.querySelector('input[value="images"]');
+    radio.checked = true;
+    radio.dispatchEvent(new Event('change', {bubbles: true}));
+  });
+  const button = page.locator('.editor-gallery-thumb');
+  await button.waitFor();
+  assert.equal(await button.evaluate(node => node.dataset.name), 'draft "final".png');
+  assert.deepEqual(await button.evaluate(node => node.getAttributeNames().sort()), ['class', 'data-name', 'data-url', 'type']);
+  await button.click();
+  assert.equal(await textarea.inputValue(), '![draft "final".png](/x.png)note');
+});
+
+browserTest('remote input refreshes the visible highlight and invalidates local undo history', async t => {
+  const {page, textarea} = await mount(t, 'one');
+  await page.keyboard.type('!');
+  assert.equal(await page.locator('form').getAttribute('data-undo-depth'), '1');
+  await page.evaluate(() => {
+    const node = document.querySelector('textarea');
+    node.value = 'two\nthree';
+    node.dispatchEvent(new Event('gosx:remote-input', {bubbles: true}));
+  });
+  await page.waitForFunction(() => document.querySelector('#editor-highlight-content').textContent.startsWith('two\nthree'));
+  await page.waitForFunction(() => document.querySelector('#editor-line-numbers').children.length === 2);
+  assert.equal(await page.locator('#editor-line-numbers span').count(), 2);
+  assert.equal(await page.locator('form').getAttribute('data-undo-depth'), '0');
+  await page.keyboard.press('Control+z');
+  assert.equal(await textarea.inputValue(), 'two\nthree');
+});
+
+browserTest('external-undo mode emits no local whole-buffer rollback', async t => {
+  const {page, textarea} = await mount(t, 'A', {formAttrs: 'data-code-external-undo'});
+  await select(textarea, 1);
+  await page.keyboard.type('B');
+  assert.equal(await textarea.inputValue(), 'AB');
+  await page.keyboard.press('Control+z');
+  assert.equal(await textarea.inputValue(), 'AB');
+});
+
+browserTest('read-only code editor rejects comment, shortcut and replace-all without saving', async t => {
+  const {page, textarea} = await mount(t, 'x', {
+    formAttrs: 'data-readonly data-autosave-url="/save"',
+    extraHTML: `<button type="button" data-code-command="comment">Comment</button><button type="button" data-code-find-action="replace-all">All</button>`,
+  });
+  await page.evaluate(() => {
+    window.__saves = [];
+    window.fetch = async (url, options) => { window.__saves.push(String(options.body)); return new Response('{}', {status: 200}); };
+  });
+  await page.locator('[data-code-command="comment"]').click();
+  await page.keyboard.press('Control+/');
+  await page.evaluate(() => {
+    document.querySelector('[data-code-find="query"]').value = 'x';
+    document.querySelector('[data-code-find="replacement"]').value = 'y';
+  });
+  await page.locator('[data-code-find-action="replace-all"]').click();
+  await page.waitForTimeout(400);
+  assert.equal(await textarea.inputValue(), 'x');
+  assert.equal(await page.evaluate(() => window.__saves.length), 0);
+});
+
+browserTest('adding cursors upward reaches the first line', async t => {
+  const {page, textarea} = await mount(t, 'a\na\na\na');
+  await select(textarea, 7);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Alt+Shift+ArrowUp');
+  await page.keyboard.type('x');
+  assert.equal(await textarea.inputValue(), 'ax\nax\nax\nax');
+});
+
+browserTest('multi-cursor deletion removes whole supplementary characters', async t => {
+  for (const backward of [true, false]) {
+    const {page, textarea} = await mount(t, '\u{1F600}\n\u{1F600}');
+    await select(textarea, backward ? 2 : 0);
+    await page.keyboard.press('Alt+Shift+ArrowDown');
+    await page.keyboard.press(backward ? 'Backspace' : 'Delete');
+    assert.equal(await textarea.inputValue(), '\n', backward ? 'backward' : 'forward');
+  }
+});
+
+browserTest('undo during an in-flight autosave queues the undone text', async t => {
+  const {page, textarea} = await mount(t, 'A', {formAttrs: 'data-autosave-url="/save"'});
+  await page.evaluate(() => {
+    window.__saveRequests = [];
+    window.fetch = (url, options) => new Promise(resolve => {
+      window.__saveRequests.push({body: String(options.body), resolve});
+    });
+  });
+  await select(textarea, 1);
+  await page.keyboard.type('B');
+  await page.waitForFunction(() => window.__saveRequests.length === 1, null, {timeout: 10000});
+  assert.match(await page.evaluate(() => window.__saveRequests[0].body), /content=B/);
+  await page.keyboard.press('Control+z');
+  assert.equal(await textarea.inputValue(), 'A');
+  await page.evaluate(() => window.__saveRequests[0].resolve(new Response('{}', {status: 200})));
+  await page.waitForFunction(() => window.__saveRequests.length === 2, null, {timeout: 10000});
+  assert.match(await page.evaluate(() => window.__saveRequests[1].body), /content=A/);
+  assert.notEqual(await page.locator('#editor-save-status').textContent(), 'Saved');
+  await page.evaluate(() => window.__saveRequests[1].resolve(new Response('{}', {status: 200})));
+  await page.waitForFunction(() => document.querySelector('#editor-save-status').textContent === 'Saved', null, {timeout: 10000});
+});
+
+browserTest('online event retries a failed autosave of the same draft', async t => {
+  const {page, textarea} = await mount(t, 'A', {formAttrs: 'data-autosave-url="/save"'});
+  await page.evaluate(() => {
+    window.__saveAttempts = [];
+    let calls = 0;
+    window.fetch = async (url, options) => {
+      window.__saveAttempts.push(String(options.body));
+      return ++calls === 1 ? new Response('no', {status: 500}) : new Response('{}', {status: 200});
+    };
+  });
+  await select(textarea, 1);
+  await page.keyboard.type('B');
+  await page.waitForFunction(() => window.__saveAttempts.length === 1, null, {timeout: 10000});
+  await page.waitForFunction(() => document.querySelector('#editor-save-status').textContent === 'Save failed', null, {timeout: 10000});
+  await page.waitForTimeout(2200);
+  assert.equal(await page.evaluate(() => window.__saveAttempts.length), 1, 'failed unchanged draft must not tight-loop');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await page.waitForFunction(() => window.__saveAttempts.length === 2, null, {timeout: 10000});
+  assert.match(await page.evaluate(() => window.__saveAttempts[1]), /content=AB/);
+  await page.waitForFunction(() => document.querySelector('#editor-save-status').textContent === 'Saved', null, {timeout: 10000});
+});
+
+browserTest('preview acknowledgement for old metadata does not discard a title edit', async t => {
+  const {page, textarea} = await mount(t, 'body', {
+    formAttrs: 'data-preview-url="/preview" data-autosave-url="/save"',
+    extraHTML: `<input type="radio" class="editor-panel-radio" value="preview" id="panel-preview" checked><div id="editor-preview-content"></div><input name="title" value="Old">`,
+  });
+  await page.evaluate(() => {
+    window.__previewResolve = null;
+    window.__autosaveBodies = [];
+    window.fetch = (url, options) => {
+      if (String(url).includes('/preview')) return new Promise(resolve => { window.__previewResolve = resolve; });
+      window.__autosaveBodies.push(String(options.body));
+      return Promise.resolve(new Response('{}', {status: 200}));
+    };
+  });
+  await select(textarea, 4);
+  await page.keyboard.type('!');
+  await page.waitForFunction(() => window.__previewResolve !== null, null, {timeout: 10000});
+  await page.evaluate(() => {
+    const title = document.querySelector('[name="title"]');
+    title.value = 'New';
+    title.dispatchEvent(new Event('input', {bubbles: true}));
+  });
+  await page.evaluate(() => window.__previewResolve(new Response(JSON.stringify({html: '<p>old</p>', saved: true}), {status: 200, headers: {'Content-Type': 'application/json'}})));
+  await page.waitForFunction(() => window.__autosaveBodies.some(body => body.includes('title=New')), null, {timeout: 12000});
+});
+
+browserTest('failed preview stays idle until the next edit', async t => {
+  const {page, textarea} = await mount(t, 'hello', {
+    formAttrs: 'data-preview-url="/preview"',
+    extraHTML: `<input type="radio" class="editor-panel-radio" value="preview" id="panel-preview" checked><div id="editor-preview-content"></div>`,
+  });
+  await page.evaluate(() => {
+    window.__previewCalls = 0;
+    window.fetch = async () => { window.__previewCalls++; return new Response('no', {status: 404}); };
+  });
+  await page.waitForFunction(() => window.__previewCalls >= 1, null, {timeout: 10000});
+  await page.evaluate(() => { window.__previewCalls = 0; });
+  await select(textarea, 5);
+  await page.keyboard.type('!');
+  await page.waitForFunction(() => window.__previewCalls === 1, null, {timeout: 10000});
+  await page.waitForTimeout(1800);
+  assert.equal(await page.evaluate(() => window.__previewCalls), 1);
+  await page.keyboard.type('?');
+  await page.waitForFunction(() => window.__previewCalls === 2, null, {timeout: 10000});
+});
+
+browserTest('code intelligence outline survives resize', async t => {
+  const {page} = await mount(t, 'package x\nfunc Foo() {}', {
+    formAttrs: 'data-code-intelligence-server="/analyze"',
+    extraHTML: `<nav id="editor-outline-headings"><button type="button" class="editor-outline-item" data-offset="11">Foo</button></nav>`,
+  });
+  await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('.editor-outline-item').textContent(), 'Foo');
+  assert.equal(await page.locator('.editor-outline-item').getAttribute('data-offset'), '11');
+});
+
+browserTest('gallery click inserts only into its owning editor', async t => {
+  const {page, textarea} = await mount(t, 'first');
+  await page.evaluate(() => {
+    const other = document.querySelector('form').cloneNode(true);
+    other.querySelector('textarea').value = 'second';
+    other.querySelector('#editor-content').removeAttribute('id');
+    document.querySelector('main').appendChild(other);
+    const thumb = document.createElement('button');
+    thumb.type = 'button';
+    thumb.className = 'editor-gallery-thumb';
+    thumb.dataset.name = 'pic.png';
+    thumb.dataset.url = '/pic.png';
+    document.querySelector('form').appendChild(thumb);
+  });
+  await page.waitForFunction(() => document.querySelectorAll('form').length === 2 && document.querySelectorAll('form')[1].dataset.undoDepth === '0', null, {timeout: 10000});
+  await page.locator('.editor-gallery-thumb').click();
+  assert.match(await textarea.inputValue(), /!\[pic\.png\]/);
+  assert.equal(await page.evaluate(() => document.querySelectorAll('form')[1].querySelector('textarea').value), 'second');
+});
+
+async function mountCollab(t, binary) {
+  const context = await browser.newContext({viewport: {width: 900, height: 700}});
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  t.after(() => assert.deepEqual(errors, []));
+  const form = `<form data-collaboration-hub="/hub" data-collaboration-cell="cell1" data-collaboration-path="file.go" data-collaboration-edit-event="edit" data-collaboration-update-event="cell:update" data-collaboration-cursor-event="presence:cursor" data-collaboration-focus-event="presence:focus" ${binary ? 'data-collaboration-binary-splices="true"' : ''}><div><textarea name="content">A</textarea></div></form>`;
+  await page.setContent(`<!doctype html><main>${form}</main>`);
+  await page.evaluate(() => {
+    window.__server = {content: 'A', revision: 0, messages: []};
+    window.__sockets = [];
+    window.WebSocket = class {
+      static OPEN = 1;
+      constructor(url) {
+        this.url = url; this.readyState = 0; this.listeners = {};
+        window.__sockets.push(this);
+        setTimeout(() => { if (this.readyState === 0) { this.readyState = 1; this.emit('open', {}); } }, 0);
+      }
+      addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+      emit(type, event) { for (const fn of this.listeners[type] || []) fn(event); }
+      deliver() {
+        this.emit('message', {data: JSON.stringify({event: 'cell:update', data: {id: 'cell1', revision: window.__server.revision, files: [{path: 'file.go', content: window.__server.content}]}})});
+      }
+      send(data) {
+        window.__server.messages.push(data);
+        if (typeof data === 'string') {
+          const message = JSON.parse(data);
+          if (message.event === 'edit') { window.__server.content = message.data.content; }
+        } else {
+          const view = new DataView(data);
+          const pathLength = view.getUint16(4), index = view.getUint32(10), deleted = view.getUint32(14), insertLength = view.getUint32(18);
+          const inserted = new TextDecoder().decode(new Uint8Array(data, 22 + pathLength, insertLength));
+          const runes = Array.from(window.__server.content);
+          runes.splice(index, deleted, ...Array.from(inserted));
+          window.__server.content = runes.join('');
+        }
+        window.__server.revision++;
+        setTimeout(() => this.deliver(), 0);
+      }
+      close() { this.readyState = 3; this.emit('close', {}); }
+    };
+  });
+  await page.addScriptTag({content: collabScript});
+  await page.waitForFunction(() => window.__sockets.length >= 1 && window.__sockets[0].readyState === 1);
+  return page;
+}
+
+browserTest('edits made while disconnected flush on reconnect in text and binary modes', async t => {
+  for (const binary of [false, true]) {
+    const page = await mountCollab(t, binary);
+    await page.evaluate(() => {
+      const socket = window.__sockets[0];
+      socket.readyState = 0;
+      const node = document.querySelector('textarea');
+      node.focus();
+      node.setSelectionRange(1, 1);
+      node.value = 'AB';
+      node.dispatchEvent(new Event('input', {bubbles: true}));
+    });
+    await page.waitForTimeout(200);
+    await page.evaluate(() => {
+      const socket = window.__sockets[0];
+      socket.emit('message', {data: JSON.stringify({event: 'cell:update', data: {id: 'cell1', revision: 1, files: [{path: 'file.go', content: 'A'}]}})});
+      socket.readyState = 1;
+      socket.emit('open', {});
+    });
+    await page.waitForFunction(() => window.__server.content === 'AB', null, {timeout: 10000});
+  }
+});
+
+browserTest('collaboration script mounts each form once and disposes removed forms', async t => {
+  const page = await mountCollab(t, false);
+  await page.evaluate(() => {
+    const extra = document.querySelector('form').cloneNode(true);
+    extra.querySelector('textarea').value = 'A';
+    document.querySelector('main').appendChild(extra);
+  });
+  await page.addScriptTag({content: collabScript});
+  await page.addScriptTag({content: collabScript});
+  await page.waitForFunction(() => window.__sockets.length >= 2, null, {timeout: 10000});
+  await page.evaluate(() => {
+    const node = document.querySelectorAll('textarea')[0];
+    node.focus();
+    node.setSelectionRange(1, 1);
+    node.value = 'AB';
+    node.dispatchEvent(new Event('input', {bubbles: true}));
+  });
+  await page.waitForFunction(() => window.__server.messages.filter(m => typeof m === 'string' && JSON.parse(m).event === 'edit').length === 1, null, {timeout: 10000});
+  await page.evaluate(() => document.querySelectorAll('form')[1].remove());
+  await page.waitForFunction(() => window.__sockets.length >= 2 && window.__sockets[1].readyState === 3, null, {timeout: 10000});
+  const socketCount = await page.evaluate(() => window.__sockets.length);
+  await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+  await page.waitForTimeout(300);
+  assert.equal(await page.evaluate(() => window.__sockets.length), socketCount);
+});
+
+browserTest('persisted pagehide and pageshow restore collaboration and code intelligence', async t => {
+  const page = await mountCollab(t, false);
+  await page.evaluate(() => {
+    const hide = new Event('pagehide');
+    Object.defineProperty(hide, 'persisted', {value: true});
+    window.dispatchEvent(hide);
+  });
+  assert.equal(await page.evaluate(() => window.__sockets[0].readyState), 3);
+  await page.evaluate(() => {
+    const show = new Event('pageshow');
+    Object.defineProperty(show, 'persisted', {value: true});
+    window.dispatchEvent(show);
+  });
+  await page.waitForFunction(() => window.__sockets.length === 2 && window.__sockets[1].readyState === 1, null, {timeout: 10000});
+  await page.evaluate(() => {
+    const node = document.querySelector('textarea');
+    node.value = 'AB';
+    node.dispatchEvent(new Event('input', {bubbles: true}));
+  });
+  await page.waitForFunction(() => window.__server.content === 'AB', null, {timeout: 10000});
+
+  const {page: intelPage, textarea} = await mount(t, 'alpha');
+  await intelPage.evaluate(() => {
+    window.__analysisCalls = 0;
+    window.fetch = async () => {
+      window.__analysisCalls++;
+      return new Response(JSON.stringify({highlights: [{startByte: 0, endByte: 5, capture: 'restored'}]}), {status: 200});
+    };
+    document.querySelector('form').dataset.codeIntelligenceServer = '/analyze';
+  });
+  await intelPage.addScriptTag({content: intelligenceScript});
+  await intelPage.waitForFunction(() => window.__analysisCalls >= 1, null, {timeout: 10000});
+  const before = await intelPage.evaluate(() => window.__analysisCalls);
+  await intelPage.evaluate(() => {
+    const hide = new Event('pagehide');
+    Object.defineProperty(hide, 'persisted', {value: true});
+    window.dispatchEvent(hide);
+    const show = new Event('pageshow');
+    Object.defineProperty(show, 'persisted', {value: true});
+    window.dispatchEvent(show);
+  });
+  await intelPage.waitForFunction(expected => window.__analysisCalls > expected, before, {timeout: 10000});
+  await select(textarea, 5);
+  await intelPage.keyboard.type('!');
+  await intelPage.waitForFunction(expected => window.__analysisCalls > expected + 1, before, {timeout: 10000});
 });

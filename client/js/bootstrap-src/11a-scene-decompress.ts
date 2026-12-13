@@ -2,18 +2,36 @@
   // Decompresses compressedPositions/compressedSizes/compressedTransforms arrays
   // that were scalar-quantized on the Go side (min/max per chunk, b-bit indices).
 
+  // Decoded-size budget for one decompress call: a chunk whose declared
+  // count would push the result past this is skipped before allocating
+  // the index array, so a small payload cannot claim unbounded work.
+  var SCENE_DECOMPRESS_MAX_VALUES = 16777216;
+
   function sceneDecompressArray(chunks) {
     if (!Array.isArray(chunks) || chunks.length === 0) return null;
     var result = [];
     for (var ci = 0; ci < chunks.length; ci++) {
       var chunk = chunks[ci];
+      if (!chunk || typeof chunk !== "object") continue;
       var packed = chunk.packed;
       var minVal = chunk.norm;      // "norm" field stores the min value
       var maxVal = chunk.maxVal;
       var count = chunk.count;
       var bitWidth = chunk.bitWidth;
 
-      if (!packed || count < 2) continue;
+      if (!packed || typeof count !== "number" || Math.floor(count) !== count || count < 2) continue;
+      if (typeof bitWidth !== "number" || Math.floor(bitWidth) !== bitWidth || bitWidth < 1 || bitWidth > 30) {
+        if (typeof console !== "undefined" && console.warn) {
+          console.warn("[gosx] scene decompression: unsupported bitWidth " + bitWidth + "; chunk skipped");
+        }
+        continue;
+      }
+      if (result.length + count > SCENE_DECOMPRESS_MAX_VALUES) {
+        if (typeof console !== "undefined" && console.warn) {
+          console.warn("[gosx] scene decompression: decoded-size budget exceeded; chunk skipped");
+        }
+        continue;
+      }
 
       // Decode base64 packed bytes if needed
       var bytes;
@@ -24,6 +42,17 @@
       } else if (Array.isArray(packed)) {
         bytes = new Uint8Array(packed);
       } else {
+        continue;
+      }
+
+      // Required packed length, checked before unpacking: short payloads
+      // must not silently decode missing bytes as zero (mirrors the Go
+      // decoder's overflow-safe packed-length check).
+      var requiredBytes = Math.ceil(count * bitWidth / 8);
+      if (bytes.length < requiredBytes) {
+        if (typeof console !== "undefined" && console.warn) {
+          console.warn("[gosx] scene decompression: packed payload has " + bytes.length + " bytes, needs " + requiredBytes + "; chunk skipped");
+        }
         continue;
       }
 
@@ -187,11 +216,31 @@
           entry._positionStride = entry.positionStride || 0;
           entry._previewActive = true;
           delete entry.previewPositions;
+        } else if (!entry.positions && entry.compressedPositions) {
+          // No preview (the Go encoder omits an equal-quality preview):
+          // decode the full data now instead of skipping the field.
+          entry.positions = sceneDecompressArray(entry.compressedPositions);
+          if (entry.positions && entry.positionStride > 1) {
+            entry.positions = sceneReinterleave(entry.positions, entry.positionStride);
+          }
+          if (entry.positions) {
+            delete entry.compressedPositions;
+            if (lod) {
+              entry._fullPositions = entry.positions;
+              entry._previewPositions = entry.positions;
+              entry._lodThreshold = lodThreshold;
+            }
+          }
         }
         if (entry.previewSizes && !entry.sizes) {
           entry.sizes = sceneDecompressArray(entry.previewSizes);
           entry._pendingSizes = entry.compressedSizes;
           delete entry.previewSizes;
+        } else if (!entry.sizes && entry.compressedSizes) {
+          entry.sizes = sceneDecompressArray(entry.compressedSizes);
+          if (entry.sizes) {
+            delete entry.compressedSizes;
+          }
         }
         if (lod) {
           // Also decompress full-res for LOD switching
@@ -220,6 +269,17 @@
           entry._pendingTransforms = entry.compressedTransforms;
           entry._previewActive = true;
           delete entry.previewTransforms;
+        } else if (!entry.transforms && entry.compressedTransforms) {
+          entry.transforms = sceneReinterleaveMaybe(
+            sceneDecompressArray(entry.compressedTransforms), entry.transformStride);
+          if (entry.transforms) {
+            delete entry.compressedTransforms;
+            if (lod) {
+              entry._fullTransforms = entry.transforms;
+              entry._previewTransforms = entry.transforms;
+              entry._lodThreshold = lodThreshold;
+            }
+          }
         }
         if (lod && entry._pendingTransforms) {
           entry._fullTransforms = sceneReinterleaveMaybe(
@@ -245,11 +305,21 @@
             channel._pendingTimes = channel.compressedTimes;
             channel._previewActive = true;
             delete channel.previewTimes;
+          } else if (!channel.times && channel.compressedTimes) {
+            channel.times = sceneDecompressArray(channel.compressedTimes);
+            if (channel.times) {
+              delete channel.compressedTimes;
+            }
           }
           if (channel.previewValues && !channel.values) {
             channel.values = sceneDecompressArray(channel.previewValues);
             channel._pendingValues = channel.compressedValues;
             delete channel.previewValues;
+          } else if (!channel.values && channel.compressedValues) {
+            channel.values = sceneDecompressArray(channel.compressedValues);
+            if (channel.values) {
+              delete channel.compressedValues;
+            }
           }
           if (!progressive) {
             // Non-progressive (plain compress): decompress immediately
@@ -264,12 +334,13 @@
 
   // Upgrade progressive entries from preview to full resolution.
   // Called after the first frame renders (requestIdleCallback or setTimeout).
-  function sceneUpgradeProgressive(props) {
+  function sceneUpgradeProgressive(props, liveState) {
     var scene = sceneProps(props);
     var points = scene && Array.isArray(scene.points) ? scene.points :
                  (props && Array.isArray(props.points) ? props.points : []);
     for (var i = 0; i < points.length; i++) {
       var entry = points[i];
+      var livePoint = liveState && Array.isArray(liveState.points) ? liveState.points[i] : null;
       if (entry._pendingPositions) {
         entry.positions = sceneDecompressArray(entry._pendingPositions);
         if (entry.positions && entry._positionStride > 1) {
@@ -280,38 +351,71 @@
         delete entry._previewActive;
         // Clear cached typed arrays so the renderer rebuilds buffers
         delete entry._cachedPos;
+        if (livePoint && entry.positions) {
+          // The renderer reads the normalized live record, not raw props:
+          // install the upgraded array there too and drop its caches.
+          livePoint.positions = entry.positions;
+          if (livePoint._fullPositions) {
+            livePoint._fullPositions = entry.positions;
+          }
+          delete livePoint._cachedPos;
+        }
       }
       if (entry._pendingSizes) {
         entry.sizes = sceneDecompressArray(entry._pendingSizes);
         delete entry._pendingSizes;
         delete entry._cachedSizes;
+        if (livePoint && entry.sizes) {
+          livePoint.sizes = entry.sizes;
+          delete livePoint._cachedSizes;
+        }
       }
     }
     var meshes = scene && Array.isArray(scene.instancedMeshes) ? scene.instancedMeshes :
                  (props && Array.isArray(props.instancedMeshes) ? props.instancedMeshes : []);
     for (var i = 0; i < meshes.length; i++) {
       var entry = meshes[i];
+      var liveMesh = liveState && Array.isArray(liveState.instancedMeshes) ? liveState.instancedMeshes[i] : null;
       if (entry._pendingTransforms) {
-        entry.transforms = sceneDecompressArray(entry._pendingTransforms);
+        // Reinterleave deinterleaved lanes exactly like the preview and
+        // ordinary decode paths, or the upgraded matrices scramble lanes
+        // across instances.
+        entry.transforms = sceneReinterleaveMaybe(
+          sceneDecompressArray(entry._pendingTransforms), entry.transformStride);
         delete entry._pendingTransforms;
         delete entry._previewActive;
+        if (liveMesh && entry.transforms) {
+          liveMesh.transforms = entry.transforms;
+          if (liveMesh._fullTransforms) {
+            liveMesh._fullTransforms = entry.transforms;
+          }
+          delete liveMesh._cachedTransforms;
+        }
       }
     }
     var animations = scene && Array.isArray(scene.animations) ? scene.animations :
                      (props && Array.isArray(props.animations) ? props.animations : []);
     for (var i = 0; i < animations.length; i++) {
       var clip = animations[i];
+      var liveClip = liveState && Array.isArray(liveState.animations) ? liveState.animations[i] : null;
       var channels = clip && Array.isArray(clip.channels) ? clip.channels : [];
       for (var j = 0; j < channels.length; j++) {
         var channel = channels[j];
+        var liveChannel = liveClip && Array.isArray(liveClip.channels) ? liveClip.channels[j] : null;
         if (channel._pendingTimes) {
           channel.times = sceneDecompressArray(channel._pendingTimes);
           delete channel._pendingTimes;
           delete channel._previewActive;
+          if (liveChannel && channel.times) {
+            liveChannel.times = channel.times instanceof Float32Array ? channel.times : new Float32Array(channel.times);
+          }
         }
         if (channel._pendingValues) {
           channel.values = sceneDecompressArray(channel._pendingValues);
           delete channel._pendingValues;
+          if (liveChannel && channel.values) {
+            liveChannel.values = channel.values instanceof Float32Array ? channel.values : new Float32Array(channel.values);
+          }
         }
       }
     }

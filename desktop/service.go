@@ -117,7 +117,10 @@ func (a *App) bind(name string, service any) (ServiceBinding, error) {
 	a.services[name] = binding
 	a.serviceMu.Unlock()
 	publish()
-	return binding, nil
+	return ServiceBinding{
+		Name:    binding.Name,
+		Methods: append([]ServiceMethod(nil), binding.Methods...),
+	}, nil
 }
 
 // Unbind removes a previously bound desktop service.

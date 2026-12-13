@@ -172,3 +172,37 @@ func TestWaterDiagRendersQueryAndAttributeValuesAsText(t *testing.T) {
 		t.Fatalf("attacker-controlled values reached executable markup: %+v", got)
 	}
 }
+
+func TestWaterDiagDisposesOnManagedNavigation(t *testing.T) {
+	source := string(waterDiagSource(t))
+	for _, want := range []string{
+		`document.addEventListener("gosx:navigate", dispose`,
+		"cancelAnimationFrame",
+		"clearInterval(paintInterval)",
+		"loafObserver.disconnect()",
+		"delete window.waterDiagReport",
+	} {
+		if !strings.Contains(source, want) {
+			t.Errorf("water-diag.js missing disposal %q", want)
+		}
+	}
+}
+
+func TestScene3DBenchClientDisposesOnManagedNavigation(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "public", "scene3d-bench-client.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	for _, want := range []string{
+		`document.addEventListener("gosx:navigate", dispose`,
+		"cancelAnimationFrame(rafID)",
+		"clearInterval(overlayTimer)",
+		"perfObserver.disconnect()",
+		"galleryObserver.disconnect()",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("scene3d-bench-client.js missing disposal %q", want)
+		}
+	}
+}

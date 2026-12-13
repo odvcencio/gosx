@@ -3,6 +3,7 @@ package checkers
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 )
@@ -185,4 +186,57 @@ func assertLegalSearchMove(t *testing.T, m *MatchState, move Move) {
 		}
 	}
 	t.Fatalf("illegal search result %s", Notation(move))
+}
+
+func TestSearchOversizedTableWithCancelledContextReturns(t *testing.T) {
+	m, _ := NewMatch()
+	legalFallback := GenerateMoves(nil, m, m.Active)[0]
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	type result struct {
+		move  Move
+		stats SearchStats
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		move, stats, err := Search(ctx, m, SearchOptions{MaxDepth: 12, TableEntries: math.MaxInt})
+		done <- result{move, stats, err}
+	}()
+	select {
+	case got := <-done:
+		if got.err != nil || !EqualMove(got.move, legalFallback) || !got.stats.Cancelled {
+			t.Fatalf("oversized cancelled search = %v %s %+v", got.err, Notation(got.move), got.stats)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("search with TableEntries=math.MaxInt and cancelled context did not return")
+	}
+}
+
+func TestBlockingWeightRewardsAsymmetricDenial(t *testing.T) {
+	// Find a two-piece position where only the seat's blocking term differs:
+	// raising Blocking must improve the blocking seat's evaluation, which it
+	// cannot do when the term is symmetric between the two seats.
+	var found bool
+	for aHole := Hole(0); aHole < HoleCount && !found; aHole++ {
+		for bHole := Hole(0); bHole < HoleCount; bHole++ {
+			if aHole == bHole {
+				continue
+			}
+			m := &MatchState{Ruleset: RulesetVersion, Seats: []Seat{0, 3}, Active: 0, Revision: 1}
+			m.Board[aHole] = 1
+			m.Owner[1] = 0
+			m.Board[bHole] = 2
+			m.Owner[2] = 3
+			noBlocking := evaluateSeat(m, 0, EvalWeights{})
+			withBlocking := evaluateSeat(m, 0, EvalWeights{Blocking: 100})
+			if withBlocking > noBlocking {
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no position found where Blocking improves the seat evaluation; term cancels out")
+	}
 }

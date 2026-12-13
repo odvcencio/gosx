@@ -94,37 +94,44 @@ interface VisBufferController {
     const hasFeature = (name: string): boolean =>
       Boolean(features && typeof features.has === "function" && features.has(name));
     const usePrimitiveIndex = hasFeature("primitive-index") || hasFeature("chromium-experimental-primitive-index");
-
+    const indirectFirstInstance = hasFeature("indirect-first-instance");
+    // Indexed visbuffer raster uses @builtin(primitive_index) (never a vertex-index
+    // substitute) and drawIndexedIndirect with firstInstance; both are required.
+    // Base (GPU scene) support takes precedence over the visbuffer-specific
+    // feature checks below.
     if (!base.supported) {
       return {
         supported: false,
         mode: "forward-fallback",
         reason: base.reason,
         usePrimitiveIndex,
-        indirectFirstInstance: base.indirectFirstInstance,
+        indirectFirstInstance,
         maxStorageBuffersPerShaderStage: base.maxStorageBuffersPerShaderStage,
         maxStorageBuffersInVertexStage: base.maxStorageBuffersInVertexStage,
         storageBufferSlotsUsed: MAX_STORAGE_BUFFERS_PER_STAGE,
       };
     }
-    if (opts && opts.requirePrimitiveIndex && !usePrimitiveIndex) {
+    if (!usePrimitiveIndex || !indirectFirstInstance) {
       return {
         supported: false,
         mode: "forward-fallback",
-        reason: "missing-primitive-index",
-        usePrimitiveIndex: false,
-        indirectFirstInstance: base.indirectFirstInstance,
+        reason: !usePrimitiveIndex && !indirectFirstInstance
+          ? "missing-primitive-index-and-indirect-first-instance"
+          : !usePrimitiveIndex ? "missing-primitive-index" : "missing-indirect-first-instance",
+        usePrimitiveIndex,
+        indirectFirstInstance,
         maxStorageBuffersPerShaderStage: base.maxStorageBuffersPerShaderStage,
         maxStorageBuffersInVertexStage: base.maxStorageBuffersInVertexStage,
         storageBufferSlotsUsed: MAX_STORAGE_BUFFERS_PER_STAGE,
       };
     }
+
     return {
       supported: true,
       mode: "visbuffer",
       reason: "ok",
       usePrimitiveIndex,
-      indirectFirstInstance: base.indirectFirstInstance,
+      indirectFirstInstance,
       maxStorageBuffersPerShaderStage: base.maxStorageBuffersPerShaderStage,
       maxStorageBuffersInVertexStage: base.maxStorageBuffersInVertexStage,
       storageBufferSlotsUsed: MAX_STORAGE_BUFFERS_PER_STAGE,
@@ -141,11 +148,14 @@ interface VisBufferController {
 
   // VisBuffer Rasterize Vertex+Fragment shader.
   // Uses ONLY 3 storage buffers in vertex stage (vertexPool, meshlets, instancesMaterials) + hardware index buffer.
-  function wgpuVisBufferRasterWGSL(usePrimitiveIndex = false): string {
-    const header = usePrimitiveIndex ? "enable primitive_index;\n" : "";
-    const fsSig = usePrimitiveIndex
-      ? "@fragment fn fragmentMain(in: VisVertexOut, @builtin(primitive_index) primId: u32) -> @location(0) vec4u {"
-      : "@fragment fn fragmentMain(in: VisVertexOut) -> @location(0) vec4u {\n    let primId = in.triHint;";
+  function wgpuVisBufferRasterWGSL(_usePrimitiveIndex = true): string {
+    // Triangle identity comes solely from @builtin(primitive_index),
+    // which is shared by the three vertices of an indexed triangle. The legacy
+    // boolean is retained for API compatibility but no longer selects a
+    // vertex_index substitute; negotiation gates unsupported devices to
+    // forward fallback before this shader is used live.
+    const header = "enable primitive_index;\n";
+    const fsSig = "@fragment fn fragmentMain(in: VisVertexOut, @builtin(primitive_index) primId: u32) -> @location(0) vec4u {";
     return [
       header + buildStructsWGSL(),
       "@group(0) @binding(0) var<uniform> view: GPUSceneViewUniforms;",
@@ -156,7 +166,6 @@ interface VisBufferController {
       "struct VisVertexOut {",
       "    @builtin(position) clipPos: vec4f,",
       "    @location(0) @interpolate(flat) clusterSlot: u32,",
-      "    @location(1) @interpolate(flat) triHint: u32,",
       "};",
       "",
       "@vertex fn vertexMain(@builtin(vertex_index) vid: u32, @builtin(instance_index) instSlot: u32) -> VisVertexOut {",
@@ -168,7 +177,6 @@ interface VisBufferController {
       "    var out: VisVertexOut;",
       "    out.clipPos = view.viewProj * worldPos;",
       "    out.clusterSlot = instSlot;",
-      "    out.triHint = vid;",
       "    return out;",
       "}",
       "",
@@ -1083,13 +1091,13 @@ function visBufferExtractSun(ctx: any): { sunDir: [number, number, number]; sunC
     const l = lights[i];
     if (!l || String(l.kind || "").toLowerCase() !== "directional") continue;
     if (typeof l.directionX === "number" || typeof l.directionY === "number") {
-      sunDir = [-Number(l.directionX || 0), -Number(l.directionY || -1), -Number(l.directionZ || 0)];
+      sunDir = [-Number(l.directionX ?? 0), -Number(l.directionY ?? -1), -Number(l.directionZ ?? 0)];
     } else if (Array.isArray(l.direction)) {
-      sunDir = [-Number(l.direction[0] || 0), -Number(l.direction[1] || -1), -Number(l.direction[2] || 0)];
+      sunDir = [-Number(l.direction[0] ?? 0), -Number(l.direction[1] ?? -1), -Number(l.direction[2] ?? 0)];
     }
     if (Array.isArray(l.color)) {
       const inten = typeof l.intensity === "number" ? l.intensity : 1;
-      sunColor = [Number(l.color[0] || 1) * inten, Number(l.color[1] || 1) * inten, Number(l.color[2] || 1) * inten];
+      sunColor = [Number(l.color[0] ?? 1) * inten, Number(l.color[1] ?? 1) * inten, Number(l.color[2] ?? 1) * inten];
     }
     break;
   }

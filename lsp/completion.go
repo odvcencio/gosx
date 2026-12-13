@@ -4,8 +4,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -61,6 +59,10 @@ func CompleteAt(path string, source []byte, pos Position) []CompletionItem {
 }
 
 func completeWithSchemas(path string, source []byte, pos Position, schemas schemaLookup) []CompletionItem {
+	return completeWithSchemasAndSiblings(path, source, pos, schemas, nil, nil)
+}
+
+func completeWithSchemasAndSiblings(path string, source []byte, pos Position, schemas schemaLookup, cache *siblingCache, open map[string]string) []CompletionItem {
 	text := string(source)
 	offset := positionOffset(text, pos)
 	if offset < 0 {
@@ -72,12 +74,12 @@ func completeWithSchemas(path string, source []byte, pos Position, schemas schem
 
 	idx, _ := indexSourceWithSchemas(path, source, schemas)
 	if ident, prefix, ok := detectExprDotContext(text, offset); ok && schemas != nil {
-		comps, structs := collectWorkspaceSymbols("", text, idx)
+		comps, structs := collectWorkspaceSymbolsEx("", text, idx, cache, open)
 		if items := completePropFields(ident, prefix, offset, text, comps, structs); len(items) > 0 {
 			return items
 		}
 	}
-	comps, structs := collectWorkspaceSymbols(path, text, idx)
+	comps, structs := collectWorkspaceSymbolsEx(path, text, idx, cache, open)
 
 	// 1. Typeoracle-powered dot completion (`props.`, `props.User.`, `count.`, `signal.`, etc.).
 	if items, ok := oracleDotCompletions(path, source, offset, idx, comps, structs); ok {
@@ -106,6 +108,10 @@ func completeWithSchemas(path string, source []byte, pos Position, schemas schem
 }
 
 func collectWorkspaceSymbols(path, currentText string, idx sourceIndex) (map[string]discoveredComponent, map[string][]propField) {
+	return collectWorkspaceSymbolsEx(path, currentText, idx, nil, nil)
+}
+
+func collectWorkspaceSymbolsEx(path, currentText string, idx sourceIndex, cache *siblingCache, open map[string]string) (map[string]discoveredComponent, map[string][]propField) {
 	comps := make(map[string]discoveredComponent)
 	structs := make(map[string][]propField)
 
@@ -158,63 +164,7 @@ func collectWorkspaceSymbols(path, currentText string, idx sourceIndex) (map[str
 	if path == "" {
 		return comps, structs
 	}
-	dir := filepath.Dir(path)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return comps, structs
-	}
-	absCurrent, _ := filepath.Abs(filepath.Clean(path))
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
-		ext := strings.ToLower(filepath.Ext(name))
-		if ext != ".gsx" && (ext != ".go" || idx.goSchemas != nil) {
-			continue
-		}
-		full := filepath.Join(dir, name)
-		absFull, _ := filepath.Abs(filepath.Clean(full))
-		if absCurrent != "" && absFull == absCurrent {
-			continue
-		}
-		data, err := os.ReadFile(full)
-		if err != nil {
-			continue
-		}
-		if ext == ".go" {
-			extractStructsFromGoFile(string(data), structs)
-			continue
-		}
-		sibIdx, _ := indexSourceWithSchemas(full, data, idx.goSchemas)
-		for k, v := range structsFromMap(string(data)) {
-			if _, exists := structs[k]; !exists {
-				structs[k] = v
-			}
-		}
-		if sibIdx.program != nil {
-			for _, c := range sibIdx.program.Components {
-				if _, exists := comps[c.Name]; !exists {
-					comps[c.Name] = discoveredComponent{
-						Name:        c.Name,
-						PropsName:   c.PropsName,
-						PropsType:   c.PropsType,
-						Detail:      componentSignature(c),
-						Description: componentDescription(c) + " (" + name + ")",
-						Span:        c.Span,
-					}
-				}
-			}
-		} else {
-			for _, c := range extractComponentsFallback(string(data)) {
-				if _, exists := comps[c.Name]; !exists {
-					c.Description += " (" + name + ")"
-					comps[c.Name] = c
-				}
-			}
-		}
-	}
-
+	addSiblingSymbols(path, currentText, idx, comps, structs, idx.goSchemas, cache, open)
 	return comps, structs
 }
 

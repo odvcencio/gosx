@@ -16,6 +16,13 @@ type Input struct {
 	Data []byte
 }
 
+// InputAuthorizer reports whether playerID may apply a network command to
+// body. It is consulted after the command's body is resolved and before the
+// command is applied, so a payload can never redirect a sender's command to a
+// body the authorizer does not grant them. A nil InputAuthorizer passed to
+// ApplyInputsAuthorized or TickAuthorized denies every command (fail closed).
+type InputAuthorizer func(playerID string, body *RigidBody) bool
+
 type inputVec3 struct {
 	X   float64
 	Y   float64
@@ -94,12 +101,27 @@ func (w *World) TickRate() int {
 }
 
 // Tick applies queued physics inputs, then advances the world by one fixed
-// simulation step.
+// simulation step. Tick is for trusted local callers: every sender may command
+// every body it names. A server applying network inputs must use
+// TickAuthorized with an InputAuthorizer (or the hubrunner adapter, which
+// fails closed unless a policy or an explicit unrestricted opt-in is set).
 func (w *World) Tick(inputs map[string]Input) {
 	if w == nil {
 		return
 	}
 	w.ApplyInputs(inputs)
+	w.StepFixed()
+}
+
+// TickAuthorized is Tick for network inputs: the sender (the map key) is
+// carried through command resolution and authorize must grant the resolved
+// body before a command applies. A nil authorize denies every command but
+// still advances the world one fixed step.
+func (w *World) TickAuthorized(inputs map[string]Input, authorize InputAuthorizer) {
+	if w == nil {
+		return
+	}
+	w.ApplyInputsAuthorized(inputs, authorize)
 	w.StepFixed()
 }
 
@@ -110,6 +132,20 @@ func (w *World) Tick(inputs map[string]Input) {
 // map iteration and an unsorted order would make two replays of the same frame
 // produce different float results.
 func (w *World) ApplyInputs(inputs map[string]Input) {
+	w.applyInputs(inputs, nil)
+}
+
+// ApplyInputsAuthorized is ApplyInputs for network inputs. The sender (the
+// map key) is carried through command resolution and authorize must grant the
+// resolved body before a command applies. A nil authorize applies nothing.
+func (w *World) ApplyInputsAuthorized(inputs map[string]Input, authorize InputAuthorizer) {
+	if authorize == nil {
+		return
+	}
+	w.applyInputs(inputs, authorize)
+}
+
+func (w *World) applyInputs(inputs map[string]Input, authorize InputAuthorizer) {
 	if w == nil || len(inputs) == 0 {
 		return
 	}
@@ -124,27 +160,30 @@ func (w *World) ApplyInputs(inputs map[string]Input) {
 		if len(input.Data) == 0 {
 			continue
 		}
-		w.applyInputData(input.Data)
+		w.applyInputData(playerID, input.Data, authorize)
 	}
 }
 
-func (w *World) applyInputData(data []byte) {
+func (w *World) applyInputData(playerID string, data []byte, authorize InputAuthorizer) {
 	var commands []inputCommand
 	if err := json.Unmarshal(data, &commands); err == nil {
 		for _, command := range commands {
-			w.applyInputCommand(command)
+			w.applyInputCommand(playerID, command, authorize)
 		}
 		return
 	}
 	var command inputCommand
 	if err := json.Unmarshal(data, &command); err == nil {
-		w.applyInputCommand(command)
+		w.applyInputCommand(playerID, command, authorize)
 	}
 }
 
-func (w *World) applyInputCommand(command inputCommand) {
+func (w *World) applyInputCommand(playerID string, command inputCommand, authorize InputAuthorizer) {
 	body := w.bodyForInput(command)
 	if body == nil {
+		return
+	}
+	if authorize != nil && !authorize(playerID, body) {
 		return
 	}
 	switch strings.ToLower(strings.TrimSpace(command.Type)) {

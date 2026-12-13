@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Decide whether a failing corpus check is covered by known.tsv.
-# usage: waived.sh KNOWN_TSV CONSUMER CHECK [LOGFILE]
+# usage: waived.sh KNOWN_TSV CONSUMER CHECK [LOGFILE] [STATUS]
+# STATUS is the matrix cell status (FAIL or TIMEOUT). A named-test waiver
+# only excuses a completed FAIL: a TIMEOUT log that happens to contain a
+# listed test failure earlier says nothing about the hung package.
 # Exit 0 when the failure is waived, 1 when it is not, 3 when a row matches but
 # its waiver has expired. Expiry is only judged when CORPUS_RELEASE_TAG is set
 # (release mode); everyday runs ignore the expires column.
@@ -16,7 +19,7 @@
 #     failing top-level test is listed, and every FAIL package line has a named
 #     failing test (a build failure, panic or timeout is not waived).
 set -uo pipefail
-known="${1:?known.tsv}"; consumer="${2:?consumer}"; check="${3:?check}"; log="${4:-}"
+known="${1:?known.tsv}"; consumer="${2:?consumer}"; check="${3:?check}"; log="${4:-}"; cell_status="${5:-FAIL}"
 
 row="$(awk -F'\t' -v c="$consumer" -v k="$check" '$0 !~ /^#/ && $1==c && $2==k { print; exit }' "$known")"
 [ -n "$row" ] || exit 1
@@ -31,6 +34,9 @@ if [ -n "${CORPUS_RELEASE_TAG:-}" ]; then
 fi
 [ "$tests" != - ] || tests=""
 [ -n "$tests" ] || exit 0
+# Whole-check waivers (no tests listed) may excuse a timeout; named-test
+# waivers may not.
+[ "$cell_status" != TIMEOUT ] || exit 1
 [ -n "$log" ] && [ -f "$log" ] || exit 1
 
 awk -v tests="$tests" '

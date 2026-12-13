@@ -211,6 +211,7 @@ func TestGamepadReaderReusesBuffersAndSkipsUnchangedPads(t *testing.T) {
 	t.Cleanup(read.Release)
 	replaceGlobal(t, "navigator", map[string]any{"getGamepads": read})
 	reader := NewGamepadReader()
+	t.Cleanup(reader.Release)
 	first := reader.Gamepads()
 	if len(first) != 1 || first[0].Index != 1 || first[0].ID != "controller" || first[0].Mapping != "standard" ||
 		first[0].Buttons[0] != 1 || first[0].Axes[1] != -0.25 {

@@ -165,6 +165,7 @@ type Runner struct {
 	ownSch bool
 
 	mu       sync.Mutex // guards handlers and serializes job runs
+	startMu  sync.Mutex // serializes concurrent Start calls
 	handlers map[string]Handler
 	started  bool
 }
@@ -500,18 +501,20 @@ func (wake) String() string { return "advance wake" }
 // scan at once so deadlines missed during downtime are caught up. Stop it with
 // Stop.
 func (r *Runner) Start(ctx context.Context) error {
+	r.startMu.Lock()
+	defer r.startMu.Unlock()
 	r.mu.Lock()
 	if r.started {
 		r.mu.Unlock()
 		return nil
 	}
-	r.started = true
 	if r.sched == nil {
 		r.sched = scheduled.New(scheduled.Options{Now: r.opts.Now})
 		r.ownSch = true
 	}
+	sched := r.sched
 	r.mu.Unlock()
-	err := r.sched.Register(scheduled.Task{
+	err := sched.Register(scheduled.Task{
 		Name:        taskName,
 		Schedule:    wake{r},
 		Timeout:     5 * time.Minute,
@@ -522,12 +525,19 @@ func (r *Runner) Start(ctx context.Context) error {
 		},
 	})
 	if err != nil {
+		// Not started: a retry must attempt registration again rather than
+		// report success for a scan task this runner does not own.
 		return err
 	}
-	if r.ownSch {
-		r.sched.Start(ctx)
+	// Registration succeeded, so this runner owns the scan task from here.
+	r.mu.Lock()
+	r.started = true
+	ownSch := r.ownSch
+	r.mu.Unlock()
+	if ownSch {
+		sched.Start(ctx)
 	}
-	_, err = r.sched.Enqueue(taskName, nil)
+	_, err = sched.Enqueue(taskName, nil)
 	return err
 }
 

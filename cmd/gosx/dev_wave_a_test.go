@@ -7,21 +7,17 @@ import (
 	"testing"
 )
 
-func TestEnsureCachedDevRuntimeWASMSkipsRecompileOnCacheHit(t *testing.T) {
+func TestEnsureDevRuntimeWASMRebuildsThroughGoBuild(t *testing.T) {
 	dir := t.TempDir()
 	buildDir := filepath.Join(dir, "build")
 	if err := os.MkdirAll(buildDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cacheBase := t.TempDir()
-	origUserCacheDir := userCacheDir
-	userCacheDir = func() (string, error) { return cacheBase, nil }
-	t.Cleanup(func() { userCacheDir = origUserCacheDir })
 
 	gosxRoot := testRepoRoot(t)
 	wasmPath := filepath.Join(buildDir, "gosx-runtime.wasm")
 
-	// Minimal valid go.mod referencing local GoSX so ensureWASMRuntimeDependencies succeeds on cold cache.
+	// Minimal valid go.mod referencing local GoSX so ensureWASMRuntimeDependencies succeeds.
 	mustWriteFile(t, filepath.Join(dir, "go.mod"), "module example.com/cache-test\n\ngo 1.25\nrequire m31labs.dev/gosx v0.57.5\n")
 	addLocalGoSXReplace(t, dir)
 	mustWriteFile(t, filepath.Join(dir, "main.go"), "package main\nfunc main() {}\n")
@@ -31,7 +27,7 @@ func TestEnsureCachedDevRuntimeWASMSkipsRecompileOnCacheHit(t *testing.T) {
 	t.Cleanup(func() { buildRuntimeWASMFunc = origBuild })
 
 	builds := 0
-	fakeWASM := []byte("\x00asm\x01\x00\x00\x00fake-runtime")
+	fakeWASM := []byte("\x00asm\x01\x00\x00\x00fake-runtime-v1")
 	buildRuntimeWASMFunc = func(_ string, out string) error {
 		builds++
 		return os.WriteFile(out, fakeWASM, 0o644)
@@ -44,27 +40,30 @@ func TestEnsureCachedDevRuntimeWASMSkipsRecompileOnCacheHit(t *testing.T) {
 		t.Fatalf("expected 1 build on cold cache, got %d", builds)
 	}
 
-	// Second call with unchanged gosxRoot and valid build/gosx-runtime.wasm must skip compile.
+	// A change in an imported package (outside client/wasm) must not be
+	// hidden by a stamp: every call delegates to go build, whose own cache
+	// decides reuse. Simulate the dependency change by changing what the
+	// build emits.
+	fakeWASM = []byte("\x00asm\x01\x00\x00\x00fake-runtime-v2")
 	if err := ensureCachedDevRuntimeWASM(dir, gosxRoot, wasmPath); err != nil {
 		t.Fatal(err)
 	}
-	if builds != 1 {
-		t.Fatalf("expected local cache hit to skip compile, got %d builds", builds)
+	if builds != 2 {
+		t.Fatalf("expected rebuild through go build, got %d builds", builds)
+	}
+	got, err := os.ReadFile(wasmPath)
+	if err != nil || string(got) != string(fakeWASM) {
+		t.Fatalf("wasm still holds the previous build: %q, %v", got, err)
 	}
 
-	// Remove build/gosx-runtime.wasm: shared user cache must restore it without recompiling.
 	if err := os.Remove(wasmPath); err != nil {
 		t.Fatal(err)
 	}
 	if err := ensureCachedDevRuntimeWASM(dir, gosxRoot, wasmPath); err != nil {
 		t.Fatal(err)
 	}
-	if builds != 1 {
-		t.Fatalf("expected shared user cache hit to skip compile, got %d builds", builds)
-	}
-	got, err := os.ReadFile(wasmPath)
-	if err != nil || string(got) != string(fakeWASM) {
-		t.Fatalf("restored wasm mismatch: %q, %v", got, err)
+	if builds != 3 {
+		t.Fatalf("expected rebuild after wasm removal, got %d builds", builds)
 	}
 }
 

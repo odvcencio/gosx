@@ -31,7 +31,7 @@ func Page() Node {
 				<dl class="showcase-subpage__metrics">
 					<div><dt>Active seats</dt><dd>{data.proof.PlayerCount} ({data.proof.ActiveMaskHex})</dd></div>
 					<div><dt>Simulated ticks</dt><dd>{data.proof.Ticks}</dd></div>
-					<div><dt>Rollback injection</dt><dd>tick {data.proof.RollbackAtTick} (depth {data.proof.RollbackDepth})</dd></div>
+					<div><dt>Rollback injection</dt><dd>{data.proof.RollbackLabel}</dd></div>
 					<div><dt>Replay checks</dt><dd>{data.proof.ReplayChecks}</dd></div>
 					<div><dt>Replay size</dt><dd>{data.proof.ReplayBytes} B</dd></div>
 					<div><dt>Identity prefix</dt><dd>{data.proof.IdentityHex}</dd></div>

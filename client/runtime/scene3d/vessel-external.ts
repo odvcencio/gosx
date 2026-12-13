@@ -4,10 +4,10 @@
   const channels = new Map();
   const MAGIC = [0x47, 0x53, 0x56, 0x31];
   const teleport = 500, minGap = 1 / 240, maxGap = 1;
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  const angle = v => Math.atan2(Math.sin(v), Math.cos(v));
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function decode(input) {
+  //
+  const angle = (v: any) => Math.atan2(Math.sin(v), Math.cos(v));
+  //
+  function decode(input: any) {
     const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
     if (bytes.length < 6 || MAGIC.some((m, i) => bytes[i] !== m)) throw new Error('not a vessel pose frame');
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), count = view.getUint16(4, true), out = [];
@@ -28,18 +28,18 @@
   }
   // Pose fields in channel storage order.
   const FIELDS = 7, HEADING = 3;
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  const pack = (p, out) => {out[0] = p.x;out[1] = p.y;out[2] = p.z;out[3] = p.heading;out[4] = p.pitch;out[5] = p.roll;out[6] = p.speed;};
+  //
+  const pack = (p: any, out: any) => {out[0] = p.x;out[1] = p.y;out[2] = p.z;out[3] = p.heading;out[4] = p.pitch;out[5] = p.roll;out[6] = p.speed;};
   // A channel keeps the newest tick (to) and the pose that was on screen when it
   // arrived (from), and blends over the measured gap between ticks. It holds the
   // last pose rather than extrapolating when a tick is late.
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function create(onPush) {
+  //
+  function create(onPush?: any) {
     const from = new Float64Array(FIELDS), to = new Float64Array(FIELDS), shown = new Float64Array(FIELDS), sample = new Float64Array(FIELDS);
     return {
       ready: false, arrival: 0, duration: .1, time: -Infinity, ticks: 0, dropped: 0,
-      // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-      push(p, now) {
+      //
+      push(p: any, now: any) {
         if (this.ready && !p.snap && p.time <= this.time) {this.dropped++;return false;}
         pack(p, sample);
         const jump = this.ready && Math.hypot(p.x - to[0], p.z - to[2]) > teleport;
@@ -55,8 +55,8 @@
         return true;
       },
       // Fills out with x, y, z, heading, pitch, roll and speed, or returns null before the first tick.
-      // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-      pose(now, out) {
+      //
+      pose(now: any, out?: any) {
         if (!this.ready) return null;
         const a = Math.max(0, Math.min(1, (now - this.arrival) / this.duration)), r = out || {};
         for (let i = 0; i < FIELDS; i++) shown[i] = from[i] + (i === HEADING ? angle(to[i] - from[i]) : to[i] - from[i]) * a;
@@ -65,20 +65,20 @@
         return r;
       },
       // True while ticks are arriving or a blend is unfinished: the scene keeps rendering.
-      // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-      active(now) {return this.ready && now - this.arrival < Math.max(1, this.duration * 3);},
+      //
+      active(now: any) {return this.ready && now - this.arrival < Math.max(1, this.duration * 3);},
     };
   }
-  // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-  const key = (mountId, nodeId) => mountId + '\n' + nodeId;
-  // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-  function register(mountId, nodeId, channel) {channels.set(key(mountId, nodeId), channel);}
-  // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-  function unregister(mountId, nodeId, channel) {if (channels.get(key(mountId, nodeId)) === channel) channels.delete(key(mountId, nodeId));}
+  //
+  const key = (mountId: any, nodeId: any) => mountId + '\n' + nodeId;
+  //
+  function register(mountId: any, nodeId: any, channel: any) {channels.set(key(mountId, nodeId), channel);}
+  //
+  function unregister(mountId: any, nodeId: any, channel: any) {if (channels.get(key(mountId, nodeId)) === channel) channels.delete(key(mountId, nodeId));}
   const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
   // True when at least one registered vessel took the frame. Tests may replace api.now.
-  // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-  function dispatch(target, bytes) {
+  //
+  function dispatch(target: any, bytes: any) {
     let taken = false;
     const t = api.now(), id = target && typeof target === 'object' ? target.id : target;
     for (const pose of decode(bytes)) {
@@ -88,16 +88,16 @@
     return taken;
   }
   // Binds one mounted vessel to its channel. The mount uses only this object in external mode.
-  // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-  function attach(mount, nodeId, onPush) {
+  //
+  function attach(mount: any, nodeId: any, onPush?: any) {
     const channel = create(onPush), shown = {};
     register(mount.id, nodeId, channel);
     mount.setAttribute('data-gosx-scene3d-vessel-source', 'go');
     return {
       channel, input: {lookYaw: 0, lookPitch: 0}, controls: {input: {}, refresh() {}, dispose() {}},
       active: () => channel.active(api.now()),
-      // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-      apply(state) {const p = channel.pose(api.now(), shown);if (p) Object.assign(state, p);},
+      //
+      apply(state: any) {const p = channel.pose(api.now(), shown);if (p) Object.assign(state, p);},
       reset() {channel.ready = false;channel.ticks = 0;},
       dispose() {unregister(mount.id, nodeId, channel);},
     };

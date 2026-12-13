@@ -1,10 +1,10 @@
 // Shared enhanced request policy for full and isolated host transports.
 // Resolve once using the same base as fetch, then keep automatic session
 // credentials and token refreshes on the document's origin.
-function gosxRequestURL(input) {
+function gosxRequestURL(input: any) {
   return new URL(input.url || input, document.baseURI || window.location.href);
 }
-function gosxRefreshToken(response) {
+function gosxRefreshToken(response: any) {
   var token = response.headers && response.headers.get("X-CSRF-Token");
   if (token != null) {
     if (!document.querySelector('meta[name="csrf-token"]')) {
@@ -14,7 +14,7 @@ function gosxRefreshToken(response) {
     }
     document.querySelectorAll('meta[name="csrf-token"],input[name="csrf_token"]').forEach(function (el) {
       el.setAttribute(el.tagName === "META" ? "content" : "value", token);
-      el.value = token;
+      (el as HTMLInputElement).value = token;
     });
   }
   return response;
@@ -25,13 +25,13 @@ function gosxRequestToken() {
     return meta ? String(meta.getAttribute("content") || "") : "";
   }
 
-function gosxHeadersObject(headers) {
+function gosxHeadersObject(headers: any) {
     return headers && typeof headers[Symbol.iterator] === "function"
       ? Object.fromEntries(headers)
       : Object.assign({}, headers);
   }
 
-  async function gosxRequest(input, init) {
+  async function gosxRequest(input: any, init: any) {
     if (typeof window.fetch !== "function") {
       throw new Error("fetch is not available");
     }
@@ -40,7 +40,7 @@ function gosxHeadersObject(headers) {
     const options = Object.assign({}, init);
     const csrf = options.csrf !== false;
     delete options.csrf;
-    const headers = gosxHeadersObject(options.headers);
+    const headers = gosxHeadersObject(options.headers || (input && input.headers));
     const method = options.method || (input && input.method) || "GET";
     if (csrf && sameOrigin && /^(POST|PUT|PATCH|DELETE)$/i.test(method) && !Object.keys(headers).some((key) => key.toLowerCase() === "x-csrf-token")) {
       const token = gosxRequestToken();

@@ -206,18 +206,26 @@ func validFile(file string) bool {
 	return true
 }
 
+// boundedOutput deliberately holds its buffer by name, not embedding:
+// embedding bytes.Buffer would promote its unbounded ReadFrom, which
+// io.Copy (used by os/exec for Stdout pipes) dispatches to instead of
+// the checked Write below.
 type boundedOutput struct {
-	bytes.Buffer
+	buf      bytes.Buffer
 	overflow bool
 }
 
 func (b *boundedOutput) Write(data []byte) (int, error) {
-	if b.Len()+len(data) > nativeLimit {
+	if b.buf.Len()+len(data) > nativeLimit {
 		b.overflow = true
 		return 0, failure("invalid-input", "/response")
 	}
-	return b.Buffer.Write(data)
+	return b.buf.Write(data)
 }
+
+func (b *boundedOutput) Len() int { return b.buf.Len() }
+
+func (b *boundedOutput) Bytes() []byte { return b.buf.Bytes() }
 
 func commandOutput(ctx context.Context, name string, args ...string) ([]byte, error) {
 	var out boundedOutput

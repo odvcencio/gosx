@@ -99,6 +99,18 @@ func TestWaterDemoDataCompiles(t *testing.T) {
 			t.Fatalf("WaterDemoData[%s] = %T len=%d, want non-empty Selena-compiled WGSL", key, data[key], len(wgsl))
 		}
 	}
+	// Dual-renderer regression: the compiled page must carry both the WGSL
+	// sources above (GPU/WebGPU) and these existing GLES sources (GL) for
+	// the two water <Material> blocks, wired as customVertex/customFragment.
+	for _, key := range []string{
+		"waterObjectPassVertexGLES", "waterObjectPassFragmentGLES",
+		"waterDuckPassVertexGLES", "waterDuckPassFragmentGLES",
+	} {
+		gles, ok := data[key].(string)
+		if !ok || strings.TrimSpace(gles) == "" {
+			t.Fatalf("WaterDemoData[%s] = %T len=%d, want non-empty GLES shader source", key, data[key], len(gles))
+		}
+	}
 	objectSelenaUniforms, ok := data["waterObjectMaterialSelenaUniforms"].(map[string]any)
 	if !ok {
 		t.Fatalf("waterObjectMaterialSelenaUniforms = %T, want map[string]any", data["waterObjectMaterialSelenaUniforms"])
@@ -423,11 +435,15 @@ func TestWaterDemoControlsContract(t *testing.T) {
 		`shaderBackend="selena"`,
 		`customVertexWGSL={data.waterObjectPassSelenaWGSL}`,
 		`customFragmentWGSL={data.waterObjectPassSelenaWGSL}`,
+		`customVertex={data.waterObjectPassVertexGLES}`,
+		`customFragment={data.waterObjectPassFragmentGLES}`,
 		`shaderLayout={data.waterObjectMaterialSelenaLayout}`,
 		`customUniforms={data.waterObjectMaterialSelenaUniforms}`,
 		`name="water-duck-material"`,
 		`customVertexWGSL={data.waterDuckPassSelenaWGSL}`,
 		`customFragmentWGSL={data.waterDuckPassSelenaWGSL}`,
+		`customVertex={data.waterDuckPassVertexGLES}`,
+		`customFragment={data.waterDuckPassFragmentGLES}`,
 		`shaderLayout={data.waterDuckMaterialSelenaLayout}`,
 		`customUniforms={data.waterDuckMaterialSelenaUniforms}`,
 		`material="water-object-material"`,
@@ -910,7 +926,7 @@ func TestWaterUniformUploadDedupSkipsUnchangedFrames(t *testing.T) {
 	webgpuSource := readWaterWebGPURuntimeSource(t)
 
 	for _, want := range []string{
-		"function waterUniformSnapshotChanged(system, waterState: any) {",
+		"function waterUniformSnapshotChanged(system: any, waterState: any) {",
 		"var WATER_UNIFORM_VOLATILE_WORDS = 6;",
 		"if (waterUniformSnapshotChanged(system, waterState)) {",
 		"device.queue.writeBuffer(system.uniformBuffer, 0, commitUniformData);",
@@ -920,7 +936,7 @@ func TestWaterUniformUploadDedupSkipsUnchangedFrames(t *testing.T) {
 		`data-gosx-scene3d-webgpu-water-uniform-uploads-skipped`,
 		// (b): the swapchain-reconfigure dirty check this audit verified
 		// (rather than needing to add).
-		"function configureWebGPUCanvas(telemetryState: any, device: any, canvas) {\n    var target = canvas || (telemetryState.gpuCtx && telemetryState.gpuCtx.canvas) || null;\n    var key = sceneWebGPUSurfaceKey(telemetryState, device, target);\n    if (key === telemetryState.configuredSurfaceKey) return false;",
+		"function configureWebGPUCanvas(telemetryState: any, device: any, canvas?: any) {\n    var target = canvas || (telemetryState.gpuCtx && telemetryState.gpuCtx.canvas) || null;\n    var key = sceneWebGPUSurfaceKey(telemetryState, device, target);\n    if (key === telemetryState.configuredSurfaceKey) return false;",
 	} {
 		if !strings.Contains(webgpuSource, want) {
 			t.Fatalf("Scene3D WebGPU water runtime missing uniform-upload churn-audit source %q", want)

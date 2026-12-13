@@ -164,3 +164,13 @@ func TestRecordedProblemsReject(t *testing.T) {
 	r.Complete = false
 	wantProblem(t, r, "unresolved problem")
 }
+
+func TestAllSelectionRequiresLibrary(t *testing.T) {
+	r := good()
+	r.Selection = "all"
+	wantProblem(t, r, "lib")
+	r.Selection = "games"
+	if p := validate(r); len(p) != 0 {
+		t.Fatalf("games-selection receipt wrongly requires libraries: %q", p)
+	}
+}

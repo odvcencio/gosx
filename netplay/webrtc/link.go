@@ -102,9 +102,12 @@ func (l *Link) openPeer() *Peer {
 }
 
 func (l *Link) useRTC() bool {
-	if l.openPeer() == nil {
-		return false
-	}
+	p := l.openPeer()
+	return p != nil && l.useRTCPeer(p)
+}
+
+// useRTCPeer reports whether a captured peer should carry the next datagram.
+func (l *Link) useRTCPeer(p *Peer) bool {
 	ws := l.lastWS.Load()
 	return !(ws > l.lastRTC.Load() && nowNanos()-ws < int64(wsPreference))
 }
@@ -114,8 +117,11 @@ func (l *Link) Send(b []byte) error {
 	if len(b) > netplay.MaxPacketSize {
 		return netplay.ErrPacketTooLarge
 	}
-	if l.useRTC() {
-		return l.openPeer().Send(b)
+	// Load the peer once: a disconnect between two lookups must not turn
+	// into a nil dereference. Peer.Send handles a peer that closes after
+	// being captured.
+	if p := l.openPeer(); p != nil && l.useRTCPeer(p) {
+		return p.Send(b)
 	}
 	if fb := l.fallback(); fb != nil && fb.Active() {
 		return fb.Send(b)

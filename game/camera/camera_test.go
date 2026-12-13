@@ -639,3 +639,53 @@ func TestSpringArmObstaclePullInAndSmoothRecovery(t *testing.T) {
 		t.Fatalf("arm did not recover to Distance=10, got Z=%v", pRec1.Position.Z)
 	}
 }
+
+func TestDirectorStartHandlerMayStopSequence(t *testing.T) {
+	var kinds []EventKind
+	base := Static(Pose{Position: Vec3{X: 5}, Target: Vec3{}, FOV: 60})
+	var d *Director
+	d = NewDirector(DirectorConfig{
+		OnEvent: func(e Event) {
+			kinds = append(kinds, e.Kind)
+			if e.Kind == EventSequenceStart {
+				d.Stop()
+			}
+		},
+	}, base)
+	seq := Sequence{Name: "intro", Steps: []Step{{Source: Static(Pose{Position: Vec3{X: 9}, Target: Vec3{}, FOV: 60})}}}
+	if d.Play(seq) {
+		t.Fatal("Play reported success for a sequence its start handler stopped")
+	}
+	if d.Playing() != "" || d.Busy() {
+		t.Fatalf("director not on its base source: playing=%q busy=%v", d.Playing(), d.Busy())
+	}
+	for _, k := range kinds {
+		if k == EventSequenceStep {
+			t.Fatalf("a step event followed the stopped start: %v", kinds)
+		}
+	}
+	pose := d.Update(dt60)
+	if pose.Position != (Vec3{X: 5}) {
+		t.Fatalf("pose = %+v, want the base pose", pose)
+	}
+}
+
+func TestFrameSinglePointYieldsValidPose(t *testing.T) {
+	for _, points := range [][]Vec3{{{X: 1, Y: 2, Z: 3}}, {{X: 1}, {X: 1}}} {
+		f := &Frame{}
+		f.SetPoints(points...)
+		pose := f.Update(0)
+		if !pose.Valid() {
+			t.Fatalf("points %v: pose %+v is not valid", points, pose)
+		}
+		if _, dist := f.Fit(); dist <= 0 {
+			t.Fatalf("points %v: fit distance %v", points, dist)
+		}
+	}
+	// A configured maximum still bounds the fallback.
+	f := &Frame{MaxDistance: 4}
+	f.SetPoints(Vec3{})
+	if _, dist := f.Fit(); dist <= 0 || dist > 4 {
+		t.Fatalf("bounded fallback distance = %v, want (0,4]", dist)
+	}
+}

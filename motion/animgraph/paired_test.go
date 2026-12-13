@@ -318,3 +318,64 @@ func mustEncode(t *testing.T, models ...*Instance) []byte {
 	}
 	return append([]byte(nil), data...)
 }
+
+func TestPairedLibraryPickBeyondSixteenTies(t *testing.T) {
+	lib := PairedLibrary{}
+	for i := 0; i < 16; i++ {
+		lib.Clips = append(lib.Clips, PairedClip{Name: "tied", Outcome: "x", Approach: 0.30})
+	}
+	lib.Clips = append(lib.Clips,
+		PairedClip{Name: "near", Outcome: "x", Approach: 0.24},
+		PairedClip{Name: "best", Outcome: "x", Approach: 0.17},
+	)
+	for seed := uint32(0); seed < 8; seed++ {
+		c, ok := lib.Pick("x", 0, seed)
+		if !ok {
+			t.Fatalf("seed %d: no pick", seed)
+		}
+		if c != &lib.Clips[16] && c != &lib.Clips[17] {
+			t.Fatalf("seed %d: picked %q, want one of the last two clips", seed, c.Name)
+		}
+	}
+}
+
+func TestStartPairedRejectsLayerMissingOnOneProgram(t *testing.T) {
+	progA := pairGraph(t)
+	progB := mustProgram(t, Graph{
+		Clips: []Clip{
+			{Name: "Idle", Duration: 2, Loop: true},
+			{Name: "PairB", Duration: 1.2},
+		},
+		Layers: []Layer{{
+			Name:    "base",
+			Machine: StateMachine{States: []State{{Name: "Idle", Clip: "Idle"}}},
+		}},
+	})
+	a, b := progA.New("a"), progB.New("b")
+	clip := pairClip()
+	clip.IK = nil
+	clip.Layer = 1
+	if _, err := StartPaired(&clip, a, b, PairStart{In: 1}); err == nil {
+		t.Fatal("StartPaired accepted layer 1 for a one-layer program")
+	}
+	if a.Action(1).Playing || a.Action(0).Playing || b.Action(0).Playing {
+		t.Fatalf("a rejected start changed an action: a1=%+v a0=%+v b0=%+v", a.Action(1), a.Action(0), b.Action(0))
+	}
+}
+
+func TestLODSchedulerShortenedLevelsDoesNotPanic(t *testing.T) {
+	p := pairGraph(t)
+	in := p.New("far")
+	cam := LODCamera{FOVY: math.Pi / 3, ViewportHeight: 1080}
+	s := &LODScheduler{}
+	chars := []LODTarget{{Inst: in, Position: [3]float64{0, 0, 100}, Height: 1.8}}
+	s.Update(frameDT, cam, chars)
+	if level, _ := in.LOD(); level != 3 {
+		t.Fatalf("initial level = %d, want 3", level)
+	}
+	s.Levels = []LODLevel{{MinPixels: 100, IK: true}}
+	s.Update(frameDT, cam, chars)
+	if level, _ := in.LOD(); level != 0 {
+		t.Fatalf("level after shortening to one level = %d, want 0", level)
+	}
+}

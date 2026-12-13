@@ -336,3 +336,28 @@ func float32sFromBytes(data []byte) []float32 {
 	}
 	return out
 }
+
+func TestSampleNativeAnimationChannelSTEPAtInteriorKey(t *testing.T) {
+	ch := engine.RenderAnimationChannel{
+		Property: "translation", Interpolation: "STEP",
+		Times:  []float64{0, 1, 2},
+		Values: []float64{0, 0, 0, 10, 0, 0, 20, 0, 0},
+	}
+	cases := []struct {
+		at   float64
+		want float32
+	}{{0.999, 0}, {1.0, 10}, {1.001, 10}}
+	for _, tc := range cases {
+		got, ok := sampleNativeAnimationChannel(ch, tc.at)
+		if !ok {
+			t.Fatalf("sample at %v not ok", tc.at)
+		}
+		if got[0] != tc.want {
+			t.Errorf("native STEP at %v = %v, want %v", tc.at, got[0], tc.want)
+		}
+	}
+	lo, hi, _ := surroundingFrame([]float64{0, 1, 2}, 1.0)
+	if lo != 1 || hi != 2 {
+		t.Errorf("surroundingFrame at 1.0 = (%d,%d), want (1,2)", lo, hi)
+	}
+}

@@ -64,8 +64,14 @@ func AnimationClipMotionTimeline(clip AnimationClip) *motion.Timeline {
 		if nKeys == 0 {
 			continue
 		}
-		// Guard: flat Values must contain exactly nKeys * w floats.
-		if len(ch.Values) < nKeys*w {
+		cubic := ch.Interpolation == "CUBICSPLINE"
+		stride := w
+		if cubic {
+			// glTF cubic keys store incoming tangent, value, outgoing tangent.
+			stride = w * 3
+		}
+		// Guard: flat Values must contain nKeys keys at the channel stride.
+		if len(ch.Values) < nKeys*stride {
 			// Malformed — skip rather than panic.
 			continue
 		}
@@ -75,7 +81,10 @@ func AnimationClipMotionTimeline(clip AnimationClip) *motion.Timeline {
 
 		keys := make([]motion.Key, nKeys)
 		for i := 0; i < nKeys; i++ {
-			offset := i * w
+			offset := i * stride
+			if cubic {
+				offset += w // the value is the middle vector of the triplet
+			}
 			var f [4]float64
 			for j := 0; j < w; j++ {
 				f[j] = ch.Values[offset+j]

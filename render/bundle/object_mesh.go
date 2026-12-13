@@ -37,11 +37,96 @@ func (r *Renderer) prepareObjectMeshResources(b engine.RenderBundle) error {
 	return nil
 }
 
+// boardPainterPipelineKey namespaces the painter-order lit pipeline
+// inside surfacePipelines, whose entries Renderer.Destroy releases.
+const boardPainterPipelineKey = "__board_painter__"
+
+// ensureBoardPainterPipeline builds (once) a lit pipeline variant for the
+// 2D board: every board primitive lies at z=0, so the lit pipeline's
+// CompareLess depth test lets the FIRST overlapping object win. The
+// painter variant does not write depth and passes on equal depth, so
+// later objects draw over earlier ones, as painter order requires.
+func (r *Renderer) ensureBoardPainterPipeline() (gpu.RenderPipeline, error) {
+	if r.surfacePipelines == nil {
+		r.surfacePipelines = make(map[string]gpu.RenderPipeline)
+	}
+	if pipeline := r.surfacePipelines[boardPainterPipelineKey]; pipeline != nil {
+		return pipeline, nil
+	}
+	shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{
+		SourceWGSL: litWGSL,
+		Label:      "bundle.lit.boardPainter",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("bundle.ensureBoardPainterPipeline: %w", err)
+	}
+	pipeline, err := r.device.CreateRenderPipeline(gpu.RenderPipelineDesc{
+		Vertex: gpu.VertexStageDesc{
+			Module:     shader,
+			EntryPoint: "vs_main",
+			Buffers: []gpu.VertexBufferLayout{
+				{ArrayStride: 12, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
+					{ShaderLocation: 0, Offset: 0, Format: gpu.VertexFormatFloat32x3},
+				}},
+				{ArrayStride: 12, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
+					{ShaderLocation: 1, Offset: 0, Format: gpu.VertexFormatFloat32x3},
+				}},
+				{ArrayStride: 12, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
+					{ShaderLocation: 2, Offset: 0, Format: gpu.VertexFormatFloat32x3},
+				}},
+				{ArrayStride: 8, StepMode: gpu.StepVertex, Attributes: []gpu.VertexAttribute{
+					{ShaderLocation: 3, Offset: 0, Format: gpu.VertexFormatFloat32x2},
+				}},
+				{ArrayStride: instanceRecordStride, StepMode: gpu.StepInstance, Attributes: []gpu.VertexAttribute{
+					{ShaderLocation: 4, Offset: 0, Format: gpu.VertexFormatFloat32x4},
+					{ShaderLocation: 5, Offset: 16, Format: gpu.VertexFormatFloat32x4},
+					{ShaderLocation: 6, Offset: 32, Format: gpu.VertexFormatFloat32x4},
+					{ShaderLocation: 7, Offset: 48, Format: gpu.VertexFormatFloat32x4},
+					{ShaderLocation: 8, Offset: 64, Format: gpu.VertexFormatUint32x4},
+				}},
+			},
+		},
+		Fragment: gpu.FragmentStageDesc{
+			Module:     shader,
+			EntryPoint: "fs_main",
+			Targets: []gpu.ColorTargetState{
+				{Format: r.hdrFormat, Blend: alphaBlendState(), WriteMask: gpu.ColorWriteAll},
+				{Format: gpu.FormatR32Uint, WriteMask: gpu.ColorWriteAll},
+			},
+		},
+		Primitive: gpu.PrimitiveState{
+			Topology:  gpu.TopologyTriangleList,
+			CullMode:  gpu.CullNone,
+			FrontFace: gpu.FrontFaceCCW,
+		},
+		DepthStencil: &gpu.DepthStencilState{
+			Format:            r.depthFormat,
+			DepthWriteEnabled: false,
+			DepthCompare:      gpu.CompareLessEqual,
+		},
+		AutoLayout: true,
+		Label:      "bundle.lit.boardPainter",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("bundle.ensureBoardPainterPipeline: %w", err)
+	}
+	r.surfacePipelines[boardPainterPipelineKey] = pipeline
+	return pipeline, nil
+}
+
 func (r *Renderer) drawObjectMeshes(pass gpu.RenderPassEncoder, b engine.RenderBundle) error {
 	if len(b.Objects) == 0 {
 		return nil
 	}
-	pass.SetPipeline(r.litPipeline)
+	pipeline := r.litPipeline
+	if IsOrthoCamera2D(b.Camera) {
+		painter, err := r.ensureBoardPainterPipeline()
+		if err != nil {
+			return err
+		}
+		pipeline = painter
+	}
+	pass.SetPipeline(pipeline)
 	pass.SetBindGroup(0, r.litBindGrp)
 	for i, object := range b.Objects {
 		if !nativeObjectDrawable(b, object) {

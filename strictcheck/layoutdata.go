@@ -75,7 +75,7 @@ func validateLayoutDataContract(root string, sources []string, opts Options) {
 		if result, found := packageFiles[abs]; found {
 			return result.file, result.ok
 		}
-		files, err := transpile.LoadPackage(abs)
+		files, err := transpile.LoadPackageWithBuildContext(abs, schemaBuildContext(opts))
 		if err != nil {
 			packageFiles[abs] = packageFileResult{}
 			return transpile.PackageFile{}, false

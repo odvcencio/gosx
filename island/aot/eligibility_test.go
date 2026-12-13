@@ -536,3 +536,32 @@ func TestClassifyTextTopologyUnprovedExpressionKinds(t *testing.T) {
 		})
 	}
 }
+
+// TestClassifyESModuleDuplicateSignalWithZeroInit pins that a duplicate
+// signal name is rejected even when the earlier signal's initializer is
+// expression zero (a valid ExprID that must count as present).
+func TestClassifyESModuleDuplicateSignalWithZeroInit(t *testing.T) {
+	p := &program.Program{
+		Name:       "Dup",
+		Nodes:      []program.Node{{Kind: program.NodeElement, Tag: "div"}},
+		StaticMask: []bool{true},
+		Exprs:      []program.Expr{{Op: program.OpLitInt, Type: program.TypeInt, Value: "0"}},
+		Signals: []program.SignalDef{
+			{Name: "a", Type: program.TypeInt, Init: 0},
+			{Name: "b", Type: program.TypeInt, Init: 0},
+			{Name: "b", Type: program.TypeInt, Init: 0},
+		},
+	}
+	c, err := BuildESModuleContract("Dup", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := NewUnit("Dup", p, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Classify(u, ESModuleV1)
+	if r.Eligible || r.Reason != "duplicate_name" || r.Index != 2 {
+		t.Fatalf("Classify = %+v, want duplicate_name at signals index 2", r)
+	}
+}

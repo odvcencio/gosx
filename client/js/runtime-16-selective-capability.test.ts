@@ -880,7 +880,7 @@ test("chooseSceneBackend does not invent webgl for webgpu-only backendCaps", () 
 
 test("Scene3D renderer recovery respects backendCaps fallbacks", () => {
   const source = readSceneMountSrc();
-  assert.match(source, /function restoreSceneWebGLRenderer\(reason\) \{[\s\S]*sceneBackendCapsAllowsKind\(sceneBackendCapsOf\(props\), "webgl"\)/);
+  assert.match(source, /function restoreSceneWebGLRenderer\(reason\s*\) \{[\s\S]*sceneBackendCapsAllowsKind\(sceneBackendCapsOf\(props\), "webgl"\)/);
   assert.match(source, /const allowWebGLFallback = sceneBackendCapsAllowsKind\(backendCaps, "webgl"\)/);
   assert.match(source, /const allowCanvasFallback = sceneBackendCapsAllowsKind\(backendCaps, "canvas2d"\)/);
   assert.match(source, /if \(!allowWebGLFallback && !allowCanvasFallback\) \{[\s\S]*renderer-fallback-disallowed/);

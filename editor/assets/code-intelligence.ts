@@ -24,6 +24,7 @@
     }
   }
   window[mountKey] = refresh;
+  window.addEventListener("pageshow", event => { if (event.persisted) refresh(); });
   firstPaint.then(refresh);
   new MutationObserver(records => {
     const relevant = node => node.nodeType === 1 && (node.matches(selector + ", textarea[name=content]") || node.querySelector(selector));
@@ -79,6 +80,7 @@
     const live = () => !disposed && form.isConnected;
     const cleanup = () => {
       disposed = true;
+      forms.delete(form);
       requestSequence++;
       window.clearTimeout(timer);
       lifetime.abort();

@@ -147,7 +147,18 @@ func (g *triangleGrid) nearest(px, py, pz float64) float64 {
 		}
 	}
 	if math.IsInf(best, 1) {
-		return 0
+		// The shell walk gave up before reaching any triangle. Fall back
+		// to an exhaustive scan so a far-away point still reports its
+		// true distance instead of a perfect zero.
+		triangles := len(g.indices) / 3
+		for t := 0; t < triangles; t++ {
+			if distance := g.distanceToTriangle(px, py, pz, int32(t)); distance < best {
+				best = distance
+			}
+		}
+		if math.IsInf(best, 1) {
+			return 0
+		}
 	}
 	return best
 }

@@ -148,3 +148,23 @@ func TestPixelPerfectSmallSurface(t *testing.T) {
 		t.Fatalf("stretch centre: %d,%d inside=%v", x, y, inside)
 	}
 }
+
+func TestWindowToPixelRejectsZeroDimensions(t *testing.T) {
+	for _, mode := range []ScalingMode{ScalePixelPerfect, ScaleFill, ScaleStretch} {
+		if _, _, inside := WindowToPixel(0, 0, 320, 180, 0, 0, mode); inside {
+			t.Errorf("mode %v: zero surface reported a hit", mode)
+		}
+		if _, _, inside := WindowToPixel(0, 0, 320, 180, 0, 180, mode); inside {
+			t.Errorf("mode %v: zero surface width reported a hit", mode)
+		}
+		if _, _, inside := WindowToPixel(0, 0, 320, 180, 320, 0, mode); inside {
+			t.Errorf("mode %v: zero surface height reported a hit", mode)
+		}
+		if _, _, inside := WindowToPixel(0, 0, 0, 180, 320, 180, mode); inside {
+			t.Errorf("mode %v: zero buffer width reported a hit", mode)
+		}
+		if _, _, inside := WindowToPixel(0, 0, 320, 0, 320, 180, mode); inside {
+			t.Errorf("mode %v: zero buffer height reported a hit", mode)
+		}
+	}
+}

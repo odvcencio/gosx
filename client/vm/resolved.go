@@ -10,6 +10,12 @@ import (
 // evaluating all expressions and resolving dynamic content.
 type ResolvedTree struct {
 	Nodes []ResolvedNode
+	// Roots holds the resolved indices of the tree's top-level nodes in
+	// document order. A fragment (or conditional / forEach) root can produce
+	// more than one; a single-root tree holds exactly the root index.
+	// Trees built by hand may leave it empty, in which case consumers fall
+	// back to node 0, the historical single-root shape.
+	Roots []int
 }
 
 // reset empties the tree for a fresh walk and keeps the node array when it is
@@ -24,6 +30,7 @@ type ResolvedTree struct {
 // Every entry the walk writes is a whole struct assignment, so a stale field
 // from the previous generation can never survive into the new tree.
 func (tree *ResolvedTree) reset(hint int) {
+	tree.Roots = tree.Roots[:0]
 	if cap(tree.Nodes) < hint {
 		tree.Nodes = make([]ResolvedNode, 0, hint)
 		return

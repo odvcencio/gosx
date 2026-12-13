@@ -1,7 +1,10 @@
 package server
 
 import (
+	"bytes"
+	"compress/gzip"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -10,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/andybalholm/brotli"
 
 	"m31labs.dev/gosx/internal/filepolicy"
 	"m31labs.dev/gosx/internal/mediatype"
@@ -263,16 +268,13 @@ func serveDevRuntimeFile(w http.ResponseWriter, r *http.Request, fsPath string, 
 			if !canServeCompressedFile(r) || !requestAcceptsEncoding(r, candidate.encoding) {
 				continue
 			}
-			side, err := os.Stat(fsPath + candidate.suffix)
-			if err == nil && !side.IsDir() && !side.ModTime().Before(info.ModTime()) {
-				served, encoding = fsPath+candidate.suffix, candidate.encoding
+			path := fsPath + candidate.suffix
+			if side := freshSidecarInfo(fsPath, path, info.ModTime()); side != nil {
+				served, encoding, info = path, candidate.encoding, side
+				w.Header().Set("Content-Encoding", encoding)
 				break
 			}
 		}
-	}
-	if encoding != "" {
-		w.Header().Set("Content-Encoding", encoding)
-		info, _ = os.Stat(served)
 	}
 	w.Header().Set("ETag", fmt.Sprintf(`"%x-%x-%s"`, info.ModTime().UnixNano(), info.Size(), encoding))
 	http.ServeFile(w, r, served)
@@ -296,8 +298,12 @@ func serveRuntimeFileWithCompression(w http.ResponseWriter, r *http.Request, fsP
 	if compression {
 		addAcceptEncodingVary(w.Header())
 	}
+	var sourceModTime time.Time
+	if info, err := os.Stat(fsPath); err == nil {
+		sourceModTime = info.ModTime()
+	}
 	if compression && canServeCompressedFile(r) && requestAcceptsBrotli(r) {
-		if brPath := fsPath + ".br"; isFile(brPath) {
+		if brPath := fsPath + ".br"; freshSidecar(fsPath, brPath, sourceModTime) {
 			w.Header().Set("Content-Encoding", "br")
 			setRuntimeContentType(w.Header(), fsPath)
 			http.ServeFile(w, r, brPath)
@@ -305,7 +311,7 @@ func serveRuntimeFileWithCompression(w http.ResponseWriter, r *http.Request, fsP
 		}
 	}
 	if compression && canServeCompressedFile(r) && requestAcceptsGzip(r) {
-		if gzPath := fsPath + ".gz"; isFile(gzPath) {
+		if gzPath := fsPath + ".gz"; freshSidecar(fsPath, gzPath, sourceModTime) {
 			w.Header().Set("Content-Encoding", "gzip")
 			setRuntimeContentType(w.Header(), fsPath)
 			http.ServeFile(w, r, gzPath)
@@ -313,6 +319,77 @@ func serveRuntimeFileWithCompression(w http.ResponseWriter, r *http.Request, fsP
 		}
 	}
 	http.ServeFile(w, r, fsPath)
+}
+
+// freshSidecar reports whether a compressed sidecar is at least as new as
+// its source file; a rebuild that replaces the source in place leaves the
+// older sidecar behind, and serving it would pair new and old bytes under
+// one URL. Equal timestamps are ambiguous (the source may have been
+// replaced while retaining its timestamp), so an equal-timestamp sidecar
+// is fresh only when its decompressed bytes match the source exactly.
+func freshSidecar(sourcePath, sidecarPath string, sourceModTime time.Time) bool {
+	return freshSidecarInfo(sourcePath, sidecarPath, sourceModTime) != nil
+}
+
+// Use the same regular-file metadata for freshness and the response ETag.
+// A rebuild can remove a sidecar between two filesystem lookups.
+func freshSidecarInfo(sourcePath, sidecarPath string, sourceModTime time.Time) os.FileInfo {
+	if sourceModTime.IsZero() {
+		return nil
+	}
+	info, err := os.Lstat(sidecarPath)
+	if err != nil || !info.Mode().IsRegular() || info.ModTime().Before(sourceModTime) {
+		return nil
+	}
+	if info.ModTime().Equal(sourceModTime) && !sidecarMatchesSource(sourcePath, sidecarPath) {
+		return nil
+	}
+	return info
+}
+
+func sidecarMatchesSource(sourcePath, sidecarPath string) bool {
+	source, err := os.Open(sourcePath)
+	if err != nil {
+		return false
+	}
+	defer source.Close()
+	file, err := os.Open(sidecarPath)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	var reader io.Reader = file
+	switch strings.ToLower(filepath.Ext(sidecarPath)) {
+	case ".gz":
+		gzReader, err := gzip.NewReader(file)
+		if err != nil {
+			return false
+		}
+		defer gzReader.Close()
+		reader = gzReader
+	case ".br":
+		reader = brotli.NewReader(file)
+	default:
+		return false
+	}
+	// Consume to EOF to catch truncated streams and checksum errors.
+	// Reading from the decoder first preserves errors returned with data.
+	var plain, decoded [32 << 10]byte
+	for {
+		n, err := reader.Read(decoded[:])
+		if n > 0 {
+			if _, readErr := io.ReadFull(source, plain[:n]); readErr != nil || !bytes.Equal(plain[:n], decoded[:n]) {
+				return false
+			}
+		}
+		if err == io.EOF {
+			count, end := source.Read(plain[:1])
+			return count == 0 && end == io.EOF
+		}
+		if err != nil || n == 0 {
+			return false
+		}
+	}
 }
 
 func requestAcceptsBrotli(r *http.Request) bool {

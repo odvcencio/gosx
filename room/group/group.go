@@ -134,6 +134,48 @@ func (r *Registry) Create(id, name string, meta map[string]string) (Group, error
 	return g, nil
 }
 
+// CreateWithMembers makes a group and adds members in one commit. The whole
+// member list is validated before anything is written: a bad or duplicate
+// member, or a list over MaxMembers, leaves no group behind.
+func (r *Registry) CreateWithMembers(id, name string, meta map[string]string, members []Member) (Group, error) {
+	if !ValidID(id) {
+		return Group{}, ErrBadID
+	}
+	if len(members) > r.opts.MaxMembers {
+		return Group{}, ErrFull
+	}
+	seen := make(map[string]bool, len(members))
+	for _, m := range members {
+		if !ValidID(m.ID) {
+			return Group{}, ErrBadID
+		}
+		if seen[m.ID] {
+			return Group{}, ErrMemberDup
+		}
+		seen[m.ID] = true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.st.Get(keyGroup + id); ok {
+		return Group{}, ErrExists
+	}
+	g := Group{ID: id, Name: name, Created: r.opts.Now().UTC(), Meta: meta}
+	b := &store.Batch{}
+	gb, _ := json.Marshal(g)
+	b.Put(keyGroup+id, gb)
+	for _, m := range members {
+		if m.Joined.IsZero() {
+			m.Joined = g.Created
+		}
+		mb, _ := json.Marshal(m)
+		b.Put(keyMember+id+"/"+m.ID, mb)
+	}
+	if err := r.st.Commit(b); err != nil {
+		return Group{}, err
+	}
+	return g, nil
+}
+
 // Get returns the group with id.
 func (r *Registry) Get(id string) (Group, error) {
 	b, ok := r.st.Get(keyGroup + id)
@@ -269,6 +311,11 @@ func (r *Registry) State(groupID string) []byte {
 // AppendEvent adds rec to the group's event log and returns its sequence.
 // The log keeps the newest entries, bounded by the store's MaxLogEntries.
 func (r *Registry) AppendEvent(groupID string, rec []byte) (uint64, error) {
+	// Hold the registry lock across the existence check and the append so a
+	// concurrent Delete cannot remove the group and its log between them
+	// (which would resurrect the deleted group's log on recreation).
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if _, ok := r.st.Get(keyGroup + groupID); !ok {
 		return 0, ErrNotFound
 	}

@@ -240,3 +240,51 @@ func TestSceneReadinessBudgetRequiresEveryObservedMount(t *testing.T) {
 		t.Fatalf("two complete mounts with zero failures should pass: %+v", result.Assertions)
 	}
 }
+
+func TestEvalAssertionsMultiPageEvaluatesEachPage(t *testing.T) {
+	page := func(url string, ttfb float64) PageReport {
+		return PageReport{
+			URL:                url,
+			TTFBMs:             ttfb,
+			MetricAvailability: &MetricAvailability{Navigation: true},
+		}
+	}
+	assertions := []Assertion{{Metric: "ttfb", Op: "<", Value: 1000}}
+
+	passing := &Report{Pages: []PageReport{
+		page("http://127.0.0.1/first", 100),
+		page("http://127.0.0.1/second", 900),
+	}}
+	results := EvalAssertions(assertions, passing)
+	if len(results) != 2 {
+		t.Fatalf("results = %d, want one per page", len(results))
+	}
+	for _, r := range results {
+		if !r.Passed {
+			t.Fatalf("ttfb assertion on %s should pass (actual %.0f)", r.URL, r.Actual)
+		}
+	}
+
+	failing := &Report{Pages: []PageReport{
+		page("http://127.0.0.1/first", 100),
+		page("http://127.0.0.1/second", 2000),
+	}}
+	results = EvalAssertions(assertions, failing)
+	if len(results) != 2 || !results[0].Passed || results[1].Passed {
+		t.Fatalf("expected only the second page to fail, got %+v", results)
+	}
+	if results[1].URL != "http://127.0.0.1/second" {
+		t.Fatalf("failing result URL = %q, want the second page URL", results[1].URL)
+	}
+
+	optional := &Report{Pages: []PageReport{
+		page("http://127.0.0.1/first", 100),
+		{URL: "http://127.0.0.1/second", MetricAvailability: &MetricAvailability{}},
+	}}
+	results = EvalAssertions([]Assertion{{Metric: "ttfb", Op: "<", Value: 1000, Optional: true}}, optional)
+	for _, r := range results {
+		if !r.Passed {
+			t.Fatalf("optional ttfb assertion on %s should skip/pass, actual %.0f", r.URL, r.Actual)
+		}
+	}
+}

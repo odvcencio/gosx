@@ -155,6 +155,34 @@ func (s *indexState) thirdVertex(c int64) (fec, cost int, explicit bool) {
 // byte gives the second and third vertex as new (0), recent (1 to 14) or
 // explicit (15).
 func (s *indexState) encodeExplicit(tri [3]int64) (byte, []byte) {
+	// The slow path's packed byte 0x00 is the restart code: the decoder
+	// resets its implicit vertex sequence to 0 before deriving indices.
+	// Emit it only for a triangle that really restarts at [0,1,2].
+	for rot := 0; rot < 3; rot++ {
+		a, b, c := tri[rot], tri[(rot+1)%3], tri[(rot+2)%3]
+		if a == 0 && b == 1 && c == 2 && s.next != 0 {
+			s.next = 3
+			s.pushVertex(a, true)
+			s.pushVertex(b, true)
+			s.pushVertex(c, true)
+			s.pushEdge(b, a)
+			s.pushEdge(c, b)
+			s.pushEdge(a, c)
+			return 0xfe, []byte{0}
+		}
+		// A triangle of the next three implicit vertices uses the aux-table
+		// code with an all-zero aux entry instead of a packed 0x00.
+		if a == s.next && b == s.next+1 && c == s.next+2 {
+			s.next += 3
+			s.pushVertex(a, true)
+			s.pushVertex(b, true)
+			s.pushVertex(c, true)
+			s.pushEdge(b, a)
+			s.pushEdge(c, b)
+			s.pushEdge(a, c)
+			return 0xf0, nil
+		}
+	}
 	type plan struct {
 		code   byte
 		packed byte
@@ -194,6 +222,22 @@ func (s *indexState) encodeExplicit(tri [3]int64) (byte, []byte) {
 		}
 	}
 	a, b, c := tri[best.rot], tri[(best.rot+1)%3], tri[(best.rot+2)%3]
+	if best.packed == 0 && s.next != 0 {
+		// Remaining packed-0 plans (an explicit first vertex followed by the
+		// next two) would read as a restart; write all three explicitly.
+		extra := []byte{0xff}
+		for _, v := range [3]int64{a, b, c} {
+			extra = varint(extra, zigzag(v-s.last))
+			s.last = v
+		}
+		s.pushVertex(a, true)
+		s.pushVertex(b, true)
+		s.pushVertex(c, true)
+		s.pushEdge(b, a)
+		s.pushEdge(c, b)
+		s.pushEdge(a, c)
+		return 0xff, extra
+	}
 	f1, f2 := int(best.packed>>4), int(best.packed&15)
 	extra := []byte{best.packed}
 	nx := s.next
@@ -322,6 +366,9 @@ func DecodeIndexBuffer(src []byte, count int) ([]uint32, error) {
 			}
 			packed := src[pos]
 			pos++
+			if packed == 0 {
+				s.next = 0
+			}
 			f0, f1, f2 := 0, int(packed>>4), int(packed&15)
 			if tri == 0xff {
 				f0 = 15

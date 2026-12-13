@@ -2,6 +2,7 @@ package preview_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"image"
 	"image/color"
 	"math"
@@ -131,5 +132,211 @@ func TestAuthoredCameraRotationMatchesOrbitView(t *testing.T) {
 	authored := preview.Bundle(props, preview.Options{}).Camera
 	if authored != orbit || authored.RotationX != math.Pi/4 {
 		t.Fatalf("authored camera = %+v, orbit camera = %+v", authored, orbit)
+	}
+}
+
+// compressedChunk8 packs values as one 8-bit scalar-quantized chunk, the
+// same wire shape compressSceneIR emits, for tests that hand-build a
+// compressed SceneIR without the producer.
+func compressedChunk8(values []float64) []scene.CompressedArray {
+	minVal, maxVal := values[0], values[0]
+	for _, v := range values[1:] {
+		minVal = min(minVal, v)
+		maxVal = max(maxVal, v)
+	}
+	packed := make([]byte, len(values))
+	for i, v := range values {
+		idx := 0
+		if maxVal > minVal {
+			idx = int(math.Round((v - minVal) / (maxVal - minVal) * 255))
+		}
+		packed[i] = byte(idx)
+	}
+	return []scene.CompressedArray{{
+		Packed: packed, Norm: float32(minVal), MaxVal: float32(maxVal),
+		Dim: len(values), BitWidth: 8, Count: len(values),
+	}}
+}
+
+func TestBundleIRDecodesCompressedStreams(t *testing.T) {
+	makeProps := func(compression *scene.Compression) scene.Props {
+		return scene.Props{
+			Compression: compression,
+			Camera:      scene.PerspectiveCamera{Position: scene.Vec3(0, 2, 7), FOV: 50, Near: 0.1, Far: 100},
+			Graph: scene.NewGraph(
+				scene.InstancedMesh{
+					ID: "cubes", Count: 2,
+					Geometry:  scene.BoxGeometry{Width: 1, Height: 1, Depth: 1},
+					Material:  scene.FlatMaterial{Color: "#ff8060"},
+					Positions: []scene.Vector3{scene.Vec3(-2, 0, 0), scene.Vec3(3, 1, 0)},
+					Rotations: []scene.Euler{{}, {}},
+					Scales:    []scene.Vector3{scene.Vec3(1, 1, 1), scene.Vec3(1, 1, 1)},
+				},
+				scene.Points{
+					ID: "cloud", Count: 2,
+					Positions: []scene.Vector3{scene.Vec3(1, 2, 3), scene.Vec3(-1, 0.5, 2)},
+					Sizes:     []float64{1, 2},
+					Color:     "#ffffff", Size: 0.1,
+				},
+			),
+		}
+	}
+	times := []float64{0, 1}
+	values := []float64{0, 0, 0, 2, 0, 0}
+	rawIR := makeProps(nil).SceneIR()
+	rawIR.Animations = append(rawIR.Animations, scene.AnimationClipIR{
+		Name: "slide", Duration: 1,
+		Channels: []scene.AnimationChannelIR{{
+			TargetNode: 0, Property: "translation", Times: times, Values: values,
+		}},
+	})
+	compressedIR := makeProps(&scene.Compression{BitWidth: 12}).SceneIR()
+	if len(compressedIR.InstancedMeshes) != 1 || len(compressedIR.InstancedMeshes[0].CompressedTransforms) == 0 || len(compressedIR.InstancedMeshes[0].Transforms) != 0 {
+		t.Fatalf("test setup: compressed IR did not clear raw transforms: %+v", compressedIR.InstancedMeshes)
+	}
+	if len(compressedIR.Points) != 1 || len(compressedIR.Points[0].CompressedPositions) == 0 || len(compressedIR.Points[0].Positions) != 0 {
+		t.Fatalf("test setup: compressed IR did not clear raw positions: %+v", compressedIR.Points)
+	}
+	compressedIR.Animations = append(compressedIR.Animations, scene.AnimationClipIR{
+		Name: "slide", Duration: 1,
+		Channels: []scene.AnimationChannelIR{{
+			TargetNode:       0,
+			Property:         "translation",
+			CompressedTimes:  compressedChunk8(times),
+			CompressedValues: compressedChunk8(values),
+		}},
+	})
+
+	opts := preview.Options{Width: 64, Height: 48}
+	raw := preview.BundleIR(rawIR, opts)
+	got := preview.BundleIR(compressedIR, opts)
+
+	if len(got.InstancedMeshes) != len(raw.InstancedMeshes) || len(raw.InstancedMeshes) != 1 {
+		t.Fatalf("instanced meshes: raw %d compressed %d", len(raw.InstancedMeshes), len(got.InstancedMeshes))
+	}
+	if got.InstancedMeshes[0].InstanceCount != raw.InstancedMeshes[0].InstanceCount || got.InstancedMeshes[0].InstanceCount != 2 {
+		t.Fatalf("instance count: raw %d compressed %d, want 2", raw.InstancedMeshes[0].InstanceCount, got.InstancedMeshes[0].InstanceCount)
+	}
+	wantTranslations := [][3]float64{{-2, 0, 0}, {3, 1, 0}}
+	for i, want := range wantTranslations {
+		base := i * 16
+		for axis := 0; axis < 3; axis++ {
+			if delta := math.Abs(got.InstancedMeshes[0].Transforms[base+12+axis] - want[axis]); delta > 0.01 {
+				t.Errorf("instance %d axis %d translation = %v, want %v (delta %v)", i, axis, got.InstancedMeshes[0].Transforms[base+12+axis], want[axis], delta)
+			}
+		}
+	}
+	if len(got.Points) != 1 || len(raw.Points) != 1 {
+		t.Fatalf("points: raw %d compressed %d", len(raw.Points), len(got.Points))
+	}
+	wantPositions := []float64{1, 2, 3, -1, 0.5, 2}
+	if len(got.Points[0].Positions) != len(wantPositions) {
+		t.Fatalf("point positions = %v, want %v", got.Points[0].Positions, wantPositions)
+	}
+	for i, want := range wantPositions {
+		if delta := math.Abs(got.Points[0].Positions[i] - want); delta > 0.01 {
+			t.Errorf("point coordinate %d = %v, want %v (delta %v)", i, got.Points[0].Positions[i], want, delta)
+		}
+	}
+	for i, want := range []float64{1, 2} {
+		if i >= len(got.Points[0].Sizes) || math.Abs(got.Points[0].Sizes[i]-want) > 0.01 {
+			t.Errorf("point size %d = %v, want %v", i, got.Points[0].Sizes, want)
+		}
+	}
+	if len(got.Animations) != 1 || len(got.Animations[0].Channels) != 1 {
+		t.Fatalf("animations = %+v", got.Animations)
+	}
+	channel := got.Animations[0].Channels[0]
+	if len(channel.Times) != len(times) || len(channel.Values) != len(values) {
+		t.Fatalf("animation channel times=%v values=%v, want times=%v values=%v", channel.Times, channel.Values, times, values)
+	}
+	for i, want := range times {
+		if math.Abs(channel.Times[i]-want) > 1e-6 {
+			t.Errorf("animation time %d = %v, want %v", i, channel.Times[i], want)
+		}
+	}
+	for i, want := range values {
+		if math.Abs(channel.Values[i]-want) > 1e-6 {
+			t.Errorf("animation value %d = %v, want %v", i, channel.Values[i], want)
+		}
+	}
+}
+
+func TestBundleIRPreservesAnimationTargetID(t *testing.T) {
+	ir := scene.SceneIR{
+		Lights: []scene.LightIR{
+			{ID: "key", Kind: "point", Intensity: 1, X: 2, Y: 3, Z: 4},
+			{ID: "fill", Kind: "point", Intensity: 0.5, X: -2, Y: 1, Z: 3},
+		},
+		Objects: []scene.ObjectIR{{ID: "hero", Kind: "cube", Size: 1, Color: "#ff8060"}},
+		Animations: []scene.AnimationClipIR{{
+			Name: "slide", Duration: 1,
+			Channels: []scene.AnimationChannelIR{{
+				TargetNode: 2, TargetID: "hero", Property: "translation",
+				Times: []float64{0, 1}, Values: []float64{0, 0, 0, 2, 0, 0}, Interpolation: "LINEAR",
+			}},
+		}},
+	}
+	bundle := preview.BundleIR(ir, preview.Options{Width: 96, Height: 64, Camera: cameraAt(0, 2, 6)})
+	if len(bundle.Animations) != 1 || len(bundle.Animations[0].Channels) != 1 {
+		t.Fatalf("animations = %+v", bundle.Animations)
+	}
+	if target := bundle.Animations[0].Channels[0].TargetID; target != "hero" {
+		t.Fatalf("animation TargetID = %q, want %q", target, "hero")
+	}
+	render := func(at float64) *preview.Result {
+		result, err := preview.RenderIR(ir, preview.Options{
+			Width: 96, Height: 64, Time: at, Camera: cameraAt(0, 2, 6),
+			DisableShadows: true, DisablePostFX: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if changed := countImageDifferences(render(0).Image, render(0.5).Image); changed == 0 {
+		t.Fatal("animated mesh did not move between t=0 and t=0.5")
+	}
+}
+
+func TestRenderJSONMatchesTypedOrbitCamera(t *testing.T) {
+	props := scene.Props{
+		Background:    "#05080c",
+		Controls:      scene.ControlOrbit,
+		ControlTarget: scene.Vec3(0, 1, 0),
+		Camera:        scene.PerspectiveCamera{Position: scene.Vec3(5, 0, 0), FOV: 50, Near: 0.1, Far: 100},
+		Graph: scene.NewGraph(scene.Mesh{
+			ID: "cube", Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1},
+			Material: scene.StandardMaterial{Color: "#69e3c7"},
+		}),
+	}
+	data, err := json.Marshal(props)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := preview.Options{Width: 96, Height: 64, DisableShadows: true, DisablePostFX: true}
+	typed, err := preview.Render(props, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viaJSON, err := preview.RenderJSON(data, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if viaJSON.Bundle.Camera != typed.Bundle.Camera {
+		t.Fatalf("JSON camera = %+v, typed camera = %+v", viaJSON.Bundle.Camera, typed.Bundle.Camera)
+	}
+	if changed := countImageDifferences(typed.Image, viaJSON.Image); changed != 0 {
+		t.Fatalf("JSON and typed renders differ in %d pixels", changed)
+	}
+}
+
+func TestBundleConvertsNarrowFOVDegreesToRadians(t *testing.T) {
+	bundle := preview.Bundle(scene.Props{
+		Camera: scene.PerspectiveCamera{Position: scene.Vec3(0, 0, 5), FOV: 2, Near: 0.1, Far: 100},
+	}, preview.Options{})
+	want := 2 * math.Pi / 180
+	if delta := math.Abs(bundle.Camera.FOV - want); delta > 1e-12 {
+		t.Fatalf("bundle FOV = %v radians, want %v (delta %v)", bundle.Camera.FOV, want, delta)
 	}
 }

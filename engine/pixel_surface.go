@@ -104,6 +104,9 @@ func ScalingTransform(bufW, bufH, surfW, surfH int, mode ScalingMode) (scale flo
 // coordinate in the buffer. Returns the pixel position and whether the point
 // is inside the buffer bounds.
 func WindowToPixel(windowX, windowY float64, bufW, bufH, surfW, surfH int, mode ScalingMode) (pixelX, pixelY int, inside bool) {
+	if bufW <= 0 || bufH <= 0 || surfW <= 0 || surfH <= 0 {
+		return 0, 0, false
+	}
 	scale, offsetX, offsetY := ScalingTransform(bufW, bufH, surfW, surfH, mode)
 	if scale <= 0 {
 		return 0, 0, false

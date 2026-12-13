@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"image/color"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 
 	"m31labs.dev/gosx/assetpipe/gltfedit"
 	"m31labs.dev/gosx/assetpipe/ibl"
+	assettexture "m31labs.dev/gosx/assetpipe/texture"
 	"m31labs.dev/gosx/render/bundle/ktx2"
 )
 
@@ -473,4 +476,176 @@ func listFiles(t *testing.T, dir string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func TestWriteOutputRefusesEscapes(t *testing.T) {
+	parent := t.TempDir()
+	out := filepath.Join(parent, "out")
+	outside := filepath.Join(parent, "outside")
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(outside, "sentinel.txt")
+	mustWriteBytes(t, sentinel, []byte("keep me"))
+	ctx := &executeContext{root: parent, outputDir: out, maxBytes: 1 << 20}
+	if _, err := ctx.writeOutput("../outside/sentinel.txt", []byte("escaped")); err == nil {
+		t.Fatal("parent-relative output was accepted")
+	}
+	if err := os.Symlink(outside, filepath.Join(out, "link")); err == nil {
+		if _, err := ctx.writeOutput("link/sentinel.txt", []byte("escaped")); err == nil {
+			t.Fatal("symlink-escaping output was accepted")
+		}
+	}
+	data, err := os.ReadFile(sentinel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "keep me" {
+		t.Fatalf("sentinel changed to %q", data)
+	}
+}
+
+func TestExecuteSingleFileRoot(t *testing.T) {
+	png := writeTestPNG(t, 8, 8, func(x, y int) color.NRGBA {
+		return color.NRGBA{R: 255, A: 255}
+	})
+	root := t.TempDir()
+	mustWriteBytes(t, filepath.Join(root, "logo.png"), png)
+	report, err := Plan([]string{filepath.Join(root, "logo.png")}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Assets) != 1 || report.Assets[0].Path != "logo.png" {
+		t.Fatalf("assets = %+v, want one logo.png", report.Assets)
+	}
+	_, execReport, err := Execute(report, ExecuteOptions{Only: []string{"texture-transcode-ktx2"}, NoCache: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if execReport.Totals.Executed != 1 {
+		t.Fatalf("executed = %d, results %+v", execReport.Totals.Executed, execReport.Results)
+	}
+}
+
+func TestExecuteTwoRootsWithSameName(t *testing.T) {
+	parent := t.TempDir()
+	rootA := filepath.Join(parent, "a")
+	rootB := filepath.Join(parent, "b")
+	red := writeTestPNG(t, 8, 8, func(x, y int) color.NRGBA { return color.NRGBA{R: 255, A: 255} })
+	blue := writeTestPNG(t, 8, 8, func(x, y int) color.NRGBA { return color.NRGBA{B: 255, A: 255} })
+	mustWriteBytes(t, filepath.Join(rootA, "logo.png"), red)
+	mustWriteBytes(t, filepath.Join(rootB, "logo.png"), blue)
+	out := filepath.Join(parent, "out")
+	report, err := Plan([]string{rootA, rootB}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Assets) != 2 {
+		t.Fatalf("assets = %+v", report.Assets)
+	}
+	paths := map[string]bool{}
+	for _, a := range report.Assets {
+		paths[a.Path] = true
+	}
+	if !paths["a/logo.png"] || !paths["b/logo.png"] {
+		t.Fatalf("asset paths %v, want a/logo.png and b/logo.png", paths)
+	}
+	executed, execReport, err := Execute(report, ExecuteOptions{
+		OutputDir: out, Only: []string{"texture-transcode-ktx2"}, NoCache: true,
+		Texture: TextureOptions{DisableBlockCompression: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if execReport.Totals.Executed != 2 {
+		t.Fatalf("executed = %d, results %+v", execReport.Totals.Executed, execReport.Results)
+	}
+	readFirst := func(assetPath string) []float32 {
+		asset := findAsset(t, executed, assetPath)
+		for _, v := range asset.Variants {
+			if v.SourceAction != "texture-transcode-ktx2" {
+				continue
+			}
+			data, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(v.URI)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			images, _, _, err := assettexture.DecodeKTX2(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return images[0].Pix
+		}
+		t.Fatalf("no texture variant for %s", assetPath)
+		return nil
+	}
+	redPix := readFirst("a/logo.png")
+	bluePix := readFirst("b/logo.png")
+	if !(redPix[0] > 0.9 && redPix[2] < 0.1) {
+		t.Fatalf("a/logo.png first texel = %v, want red", redPix[:4])
+	}
+	if !(bluePix[2] > 0.9 && bluePix[0] < 0.1) {
+		t.Fatalf("b/logo.png first texel = %v, want blue", bluePix[:4])
+	}
+}
+
+func TestGltfExternalDigestRespectsReadBound(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteBytes(t, filepath.Join(dir, "geometry.bin"), make([]byte, 4096))
+	src := []byte(`{"asset":{"version":"2.0"},"buffers":[{"uri":"geometry.bin","byteLength":4096}]}`)
+	ctx := &executeContext{root: dir, maxBytes: 1024}
+	_, err := gltfExternalDigest(ctx, Asset{Path: "model.gltf", Kind: "gltf"}, src)
+	if !errors.Is(err, errSourceTooLarge) {
+		t.Fatalf("digest err = %v, want errSourceTooLarge", err)
+	}
+}
+
+func TestActionCacheKeyIncludesGLBExternalBuffers(t *testing.T) {
+	dir := t.TempDir()
+	positions := appendFloat32s(nil, []float32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	payload := append(append([]byte(nil), positions...), 0, 1, 2, 0)
+	for len(payload)%4 != 0 {
+		payload = append(payload, 0)
+	}
+	doc := map[string]any{
+		"asset":  map[string]any{"version": "2.0"},
+		"meshes": []map[string]any{{"primitives": []map[string]any{{"attributes": map[string]any{"POSITION": 0}, "indices": 1, "mode": 4}}}},
+		"nodes":  []map[string]any{{"mesh": 0}},
+		"scenes": []map[string]any{{"nodes": []int{0}}},
+		"accessors": []map[string]any{
+			{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+			{"bufferView": 1, "componentType": 5121, "count": 3, "type": "SCALAR"},
+		},
+		"bufferViews": []map[string]any{
+			{"buffer": 0, "byteOffset": 0, "byteLength": 36, "target": 34962},
+			{"buffer": 0, "byteOffset": 36, "byteLength": 3, "target": 34963},
+		},
+		"buffers": []map[string]any{{"uri": "geometry.bin", "byteLength": len(payload)}},
+	}
+	glb := glbFrom(t, doc, nil)
+	mustWriteBytes(t, filepath.Join(dir, "model.glb"), glb)
+	mustWriteBytes(t, filepath.Join(dir, "geometry.bin"), payload)
+	asset := Asset{Path: "model.glb", Kind: "glb"}
+	key := func() string {
+		ctx := &executeContext{root: dir, maxBytes: 1 << 20, sourceCache: map[string][]byte{}}
+		k, err := computeActionCacheKey(ctx, asset, "optimize-mesh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	first := key()
+	changed := appendFloat32s(nil, []float32{0, 0, 0, 9, 0, 0, 0, 9, 0})
+	changed = append(changed, 0, 1, 2, 0)
+	for len(changed)%4 != 0 {
+		changed = append(changed, 0)
+	}
+	mustWriteBytes(t, filepath.Join(dir, "geometry.bin"), changed)
+	second := key()
+	if first == second {
+		t.Fatal("cache key unchanged after external buffer edit")
+	}
 }

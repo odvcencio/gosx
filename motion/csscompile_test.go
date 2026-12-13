@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCompileCSSScrollMapGolden(t *testing.T) {
@@ -369,5 +370,19 @@ func TestCompileCSSLeavesSamePropertyConflictsToJavaScript(t *testing.T) {
 	}
 	if !reflect.DeepEqual(rest.CSSCompiled, []int{4}) || !strings.Contains(css, "#free") || strings.Contains(css, "#card") {
 		t.Fatalf("only the conflict-free binding should compile: compiled=%v css=\n%s", rest.CSSCompiled, css)
+	}
+}
+
+func TestCompileCSSRetainsTransportOnlyProgram(t *testing.T) {
+	p := NewProgram("story").WithTransport(TransportOptions{Duration: time.Second, Scenes: []string{"#scene"}})
+	css, rest, err := CompileCSS(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if css != "" {
+		t.Fatalf("transport-only program produced CSS %q", css)
+	}
+	if rest == nil || rest.Transport == nil || rest.Transport.DurationMS != 1000 || len(rest.Transport.Scenes) != 1 || rest.Transport.Scenes[0] != "#scene" {
+		t.Fatalf("transport-only program was dropped: %#v", rest)
 	}
 }

@@ -335,9 +335,8 @@ func (s *FloatingOriginState) Update(cameraWorld [3]float64) (shifted bool, delt
 			newOrigin[1] - s.Origin[1],
 			newOrigin[2] - s.Origin[2],
 		}
-		wasInit := s.initialized
 		s.SetOrigin(newOrigin)
-		if wasInit || delta[0] != 0 || delta[1] != 0 || delta[2] != 0 {
+		if delta[0] != 0 || delta[1] != 0 || delta[2] != 0 {
 			s.ShiftCount++
 			s.LastShiftDelta = delta
 			shifted = true

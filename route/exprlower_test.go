@@ -180,6 +180,39 @@ var exprLowerCases = []string{
 	`"leaf-" + data.nested.Value`,
 }
 
+func TestLoweredNestedSliceLiteralWithElidedInnerType(t *testing.T) {
+	env := fileRenderEnv{}
+	for _, src := range []string{`[][]int{{1, 2}}`, `[][]int{[]int{1, 2}}`} {
+		got := evalFileExpr(src, env)
+		want := [][]int{{1, 2}}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %#v (%T), want %#v", src, got, got, want)
+		}
+	}
+	if got := evalFileExpr(`len([][]int{{1, 2}}[0])`, env); got != 2 {
+		t.Errorf("len of elided inner = %#v, want 2", got)
+	}
+}
+
+func TestLoweredRuneLiteralsInTypedSliceAndAppend(t *testing.T) {
+	env := fileRenderEnv{values: map[string]any{"runes": []rune{'B'}}}
+	got := evalFileExpr(`[]rune{'A', '7'}`, env)
+	if want := []rune{'A', '7'}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("[]rune literal = %#v (%T), want %#v (%v)", got, got, want, []int32(got.([]rune)))
+	}
+	typed := got.([]rune)
+	if typed[0] != 65 || typed[1] != 55 {
+		t.Fatalf("rune elements = %d, %d, want 65, 55", typed[0], typed[1])
+	}
+	appended := evalFileExpr(`append(runes, 'A', '7')`, env)
+	if want := []rune{'B', 'A', '7'}; !reflect.DeepEqual(appended, want) {
+		t.Fatalf("append(runes, ...) = %#v, want %#v", appended, want)
+	}
+	if got := evalFileExpr(`[]rune{'A'}[0]`, env); got != rune('A') {
+		t.Fatalf("indexed rune = %#v, want %d", got, rune('A'))
+	}
+}
+
 func TestLoweredExprMatchesReferenceInterpreter(t *testing.T) {
 	env := exprLowerTestEnv()
 	for _, src := range exprLowerCases {

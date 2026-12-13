@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/build"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"strings"
 
 	"m31labs.dev/gosx/internal/checkpath"
+	"m31labs.dev/gosx/internal/strictcomponent"
 	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/transpile"
 )
@@ -84,7 +86,7 @@ func CheckFile(ctx context.Context, path string) error {
 // CheckFileWithOptions checks the package containing path with an explicit Go
 // command environment.
 func CheckFileWithOptions(ctx context.Context, path string, opts Options) error {
-	pkg, err := transpile.LoadParsedPackage(path)
+	pkg, err := transpile.LoadParsedPackageWithBuildContext(path, schemaBuildContext(opts))
 	if err != nil {
 		return err
 	}
@@ -481,6 +483,13 @@ func commandEnv(opts Options) []string {
 	return env
 }
 
+// schemaBuildContext derives the build context companion Go schema
+// discovery must use so it selects the same files the Go package check
+// below selects under commandEnv(opts) (GOFLAGS tags, GOOS/GOARCH).
+func schemaBuildContext(opts Options) build.Context {
+	return strictcomponent.BuildContextFromEnv(commandEnv(opts))
+}
+
 func setEnv(env []string, key, value string) []string {
 	prefix := key + "="
 	out := env[:0]
@@ -563,7 +572,7 @@ func checkSourcePackages(ctx context.Context, paths []string, opts Options, root
 		if _, checked := seen[abs]; checked {
 			continue
 		}
-		pkg, err := transpile.LoadParsedPackage(abs)
+		pkg, err := transpile.LoadParsedPackageWithBuildContext(abs, schemaBuildContext(opts))
 		if err != nil {
 			errs = append(errs, err)
 			continue

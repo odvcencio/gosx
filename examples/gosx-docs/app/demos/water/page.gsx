@@ -168,6 +168,8 @@ func Page() Node {
 					shaderBackend="selena"
 					customVertexWGSL={data.waterObjectPassSelenaWGSL}
 					customFragmentWGSL={data.waterObjectPassSelenaWGSL}
+					customVertex={data.waterObjectPassVertexGLES}
+					customFragment={data.waterObjectPassFragmentGLES}
 					shaderLayout={data.waterObjectMaterialSelenaLayout}
 					customUniforms={data.waterObjectMaterialSelenaUniforms}
 				 />
@@ -177,6 +179,8 @@ func Page() Node {
 					shaderBackend="selena"
 					customVertexWGSL={data.waterDuckPassSelenaWGSL}
 					customFragmentWGSL={data.waterDuckPassSelenaWGSL}
+					customVertex={data.waterDuckPassVertexGLES}
+					customFragment={data.waterDuckPassFragmentGLES}
 					shaderLayout={data.waterDuckMaterialSelenaLayout}
 					customUniforms={data.waterDuckMaterialSelenaUniforms}
 				 />

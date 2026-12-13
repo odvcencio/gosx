@@ -297,3 +297,23 @@ func TestInstanceStreamTransformColorsPackOwnsAndReusesStorage(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeInstanceStreamFrameRejectsWrappedCount(t *testing.T) {
+	frame := InstanceStreamFrame{BatchID: "x", Revision: 1, Kind: InstanceStreamTransform, Count: 0}
+	encoded, err := frame.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 1<<28 transform instances: on a 32-bit host count*16 wraps to zero in
+	// int arithmetic, which used to make this short frame look exact.
+	binary.LittleEndian.PutUint32(encoded[16:20], 1<<28)
+	if _, err := DecodeInstanceStreamFrame(encoded); err == nil {
+		t.Fatal("expected wrapped count to be rejected")
+	}
+	// Control: the untouched zero-count frame decodes.
+	frame.Count = 0
+	encoded2, _ := frame.Encode()
+	if _, err := DecodeInstanceStreamFrame(encoded2); err != nil {
+		t.Fatalf("zero-count frame rejected: %v", err)
+	}
+}

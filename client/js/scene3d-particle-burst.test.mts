@@ -220,3 +220,21 @@ test('public bursts cannot fetch an unadvertised chunk', async () => {
   vm.runInContext(ts.transpileModule(read('../runtime/scene3d/command-runtime.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, r.context);
   await assert.rejects(r.window.__gosx_scene3d_command_bridge.burstParticles(r.mount, fixture), /URL was not advertised/);
 });
+
+test('builtin particle WGSL avoids switch statements rejected by Chrome WebGPU', () => {
+  const source = read('../runtime/scene3d/compute.ts');
+  const start = source.indexOf('var SCENE_COMPUTE_PARTICLE_SOURCE');
+  const end = source.indexOf('].join("\\n");', start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const wgsl = source.slice(start, end);
+  assert.equal(wgsl.includes('switch'), false);
+  for (const emitter of ['emitSphere(index, p)', 'emitDisc(index, p)', 'emitSpiral(index, p)', 'emitPoint(index, p)'])
+    assert.ok(wgsl.includes(emitter), emitter);
+  assert.match(wgsl, /if \(p\.emitterKind == 1u\)/);
+  assert.match(wgsl, /else if \(p\.emitterKind == 2u\)/);
+  assert.match(wgsl, /else if \(p\.emitterKind == 3u\)/);
+  assert.match(wgsl, /return emitPoint\(index, p\);[\s\S]*?fn particleLifetime/);
+  for (const [kind, force] of [[0, 'applyGravity'], [1, 'applyWind'], [2, 'applyTurbulence'], [3, 'applyOrbit'], [4, 'applyDrag'], [5, 'applyRadial']])
+    assert.ok(wgsl.includes(`${kind == 0 ? 'if' : 'else if'} (f.kind == ${kind}u)`) && wgsl.includes(force), force);
+});

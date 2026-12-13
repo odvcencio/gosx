@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"m31labs.dev/gosx/browsertest"
 )
@@ -181,7 +182,7 @@ var referencePageTmpl = template.Must(template.New("threejs-bench").Parse(`<!doc
               workload: SPEC.id,
               engine: "threejs",
               backend: "webgl2",
-              coldStartMs,
+              coldStartMs: coldStartMS,
               baselineHeapBytes,
               peakHeapBytes,
               endHeapBytes: h,
@@ -224,7 +225,7 @@ var referencePageTmpl = template.Must(template.New("threejs-bench").Parse(`<!doc
             workload: SPEC.id,
             engine: "threejs",
             backend: "webgl2",
-            coldStartMs,
+            coldStartMs: coldStartMS,
             baselineHeapBytes,
             peakHeapBytes,
             endHeapBytes: heapBytes(),
@@ -249,6 +250,13 @@ var referencePageTmpl = template.Must(template.New("threejs-bench").Parse(`<!doc
 // RenderReferenceHTML builds a self-contained Three.js benchmark HTML document
 // for spec without performing any network access.
 func RenderReferenceHTML(spec WorkloadSpec, cfg ReferenceHarnessConfig) (string, error) {
+	// The reference harness implements only plain mesh rendering. The
+	// skinned-rig and PBR post-processing workloads need skeletal updates
+	// and an effect chain the reference does not have, so refuse them
+	// instead of publishing frame times under the same workload ID.
+	if spec.ID == Workload500SkinnedRigs || spec.ID == WorkloadPBRPostFXHero {
+		return "", fmt.Errorf("scene3d_bench: three.js reference does not implement workload %s", spec.ID)
+	}
 	specJSON, err := spec.ReferenceConfigJSON()
 	if err != nil {
 		return "", err
@@ -488,12 +496,25 @@ func (r *BrowserRunner) startReferenceServer(spec WorkloadSpec) (*httptest.Serve
 
 func collectRunFromURL(ctx context.Context, targetURL, preEvalJS string) (RunInput, error) {
 	var raw string
-	actions := []chromedp.Action{
-		chromedp.Navigate(targetURL),
-	}
+	var scriptID page.ScriptIdentifier
+	actions := []chromedp.Action{}
 	if preEvalJS != "" {
-		actions = append(actions, chromedp.Evaluate(preEvalJS, nil))
+		// Install the collector on every new document BEFORE navigating,
+		// so its start timestamp is the navigation start and startup work
+		// done during load counts toward cold start. Remove it afterwards
+		// so it cannot leak into the next run in this browser.
+		actions = append(actions, chromedp.ActionFunc(func(ctx context.Context) error {
+			id, err := page.AddScriptToEvaluateOnNewDocument(preEvalJS).Do(ctx)
+			scriptID = id
+			return err
+		}))
+		defer func() {
+			if scriptID != "" {
+				_ = chromedp.Run(ctx, page.RemoveScriptToEvaluateOnNewDocument(scriptID))
+			}
+		}()
 	}
+	actions = append(actions, chromedp.Navigate(targetURL))
 	actions = append(actions,
 		chromedp.WaitReady("body", chromedp.ByQuery),
 		chromedp.Poll(`window.__benchDone === true`, nil, chromedp.WithPollingInterval(50*time.Millisecond)),

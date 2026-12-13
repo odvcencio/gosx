@@ -3,6 +3,7 @@
 package vm
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 
@@ -30,13 +31,14 @@ var _ Reconciler = (*CanvasBoardAdapter)(nil)
 // VM evaluates board node props from prog.EngineNodes; this adapter never
 // pulls in opcodes outside the existing set.
 type CanvasBoardAdapter struct {
-	program    *rootengine.Program
-	props      map[string]any
-	vm         *VM
-	prev       []resolvedNode
-	dirty      []bool
-	signalDeps map[string][]int
-	unsubs     map[string]func()
+	program     *rootengine.Program
+	props       map[string]any
+	vm          *VM
+	prev        []resolvedNode
+	dirty       []bool
+	signalDeps  map[string][]int
+	unsubs      map[string]func()
+	pendingCmds []rootengine.Command
 
 	// camera holds the runtime-mutable camera override installed by SetCamera
 	// (drag-pan / wheel-zoom). When cameraSet is false the camera is derived
@@ -92,15 +94,10 @@ func NewCanvasBoardAdapter(prog *rootengine.Program, propsJSON string) *CanvasBo
 		prog.Surface = islandprogram.SurfaceCanvas2D
 	}
 	rawProps := parseRawProps(propsJSON)
-	vmProg := &islandprogram.Program{
-		Exprs:     prog.Exprs,
-		Signals:   prog.Signals,
-		Computeds: prog.Computeds,
-	}
 	rt := &CanvasBoardAdapter{
 		program:    prog,
 		props:      rawProps,
-		vm:         NewVM(vmProg, vmProps(rawProps)),
+		vm:         NewVM(prog, vmProps(rawProps)),
 		dirty:      make([]bool, len(prog.EngineNodes)),
 		signalDeps: buildSignalDeps(prog),
 		unsubs:     make(map[string]func()),
@@ -160,9 +157,13 @@ func (rt *CanvasBoardAdapter) Reconcile() []rootengine.Command {
 	if len(rt.prev) == 0 {
 		rt.prev = rt.resolveAll()
 		clearDirty(rt.dirty)
-		return canvasBoardCreateCommands(rt.prev)
+		cmds := append(rt.pendingCmds, canvasBoardCreateCommands(rt.prev)...)
+		rt.pendingCmds = nil
+		return cmds
 	}
-	return rt.syncDirty()
+	cmds := append(rt.pendingCmds, rt.syncDirty()...)
+	rt.pendingCmds = nil
+	return cmds
 }
 
 // Dispose releases the retained board snapshot and unsubscribes from every
@@ -643,9 +644,10 @@ func (rt *CanvasBoardAdapter) snapshot() []resolvedNode {
 	if len(rt.prev) == 0 {
 		rt.prev = rt.resolveAll()
 		clearDirty(rt.dirty)
+		rt.pendingCmds = append(rt.pendingCmds, canvasBoardCreateCommands(rt.prev)...)
 		return rt.prev
 	}
-	rt.syncDirty()
+	rt.pendingCmds = append(rt.pendingCmds, rt.syncDirty()...)
 	return rt.prev
 }
 
@@ -1044,6 +1046,14 @@ func numericProp(props map[string]any, key string) (float64, bool) {
 	switch n := v.(type) {
 	case float64:
 		return n, true
+	case json.Number:
+		// parseRawProps decodes with UseNumber (decodeJSON) to preserve
+		// integer precision for the VM, so props numbers arrive as
+		// json.Number rather than float64.
+		if f, err := n.Float64(); err == nil {
+			return f, true
+		}
+		return 0, false
 	case float32:
 		return float64(n), true
 	case int:

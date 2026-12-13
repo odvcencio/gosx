@@ -2701,9 +2701,9 @@
           updateSubtitleOutputs();
           return;
         }
-        if (hls && Array.isArray(hls.subtitleTracks) && Object.prototype.hasOwnProperty.call(hls, "subtitleTrack")) {
-          const nextIndex = hls.subtitleTracks.findIndex(function(track) {
-            return videoNormalizeTrackInfo(track, 0).id === selected;
+        if (hls && Array.isArray(hls.subtitleTracks) && "subtitleTrack" in hls) {
+          const nextIndex = hls.subtitleTracks.findIndex(function(track, index) {
+            return videoNormalizeTrackInfo(track, index).id === selected;
           });
           if (nextIndex >= 0) {
             hls.subtitleTrack = nextIndex;
@@ -2782,14 +2782,19 @@
           updateCueOutputs();
           return;
         }
+        if (!isCurrentLoad()) {
+          return;
+        }
         subtitleState.status = "error";
         setError("subtitle warmup timed out");
         updateSubtitleOutputs();
       }
 
       function startSubtitleLoad(trackID) {
-        loadSubtitleTrack(trackID).catch(function(error) {
-          if (disposed) {
+        const loadPromise = loadSubtitleTrack(trackID);
+        const loadToken = subtitleState.loadToken;
+        loadPromise.catch(function(error) {
+          if (disposed || subtitleState.loadToken !== loadToken) {
             return;
           }
           subtitleState.status = "error";
@@ -2854,12 +2859,13 @@
           return;
         }
         if (useAuthoredSources) {
+          // Do not assign video.src = "" here: a present-but-empty src
+          // attribute makes the browser fail attribute-based resource
+          // selection before it considers the <source> children. Removing
+          // the attribute and calling load() lets selection run over the
+          // authored <source> elements.
           if (typeof video.removeAttribute === "function") {
             video.removeAttribute("src");
-          }
-          try {
-            video.src = "";
-          } catch (_error) {
           }
           if (typeof video.load === "function") {
             video.load();

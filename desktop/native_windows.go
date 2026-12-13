@@ -3,6 +3,7 @@
 package desktop
 
 import (
+	"encoding/binary"
 	"fmt"
 	"strings"
 	"syscall"
@@ -31,6 +32,7 @@ var (
 	procGetClipboardData = modUser32.NewProc("GetClipboardData")
 
 	procGlobalAlloc  = modKernel.NewProc("GlobalAlloc")
+	procGlobalSize   = modKernel.NewProc("GlobalSize")
 	procGlobalLock   = modKernel.NewProc("GlobalLock")
 	procGlobalUnlock = modKernel.NewProc("GlobalUnlock")
 	procGlobalFree   = modKernel.NewProc("GlobalFree")
@@ -151,6 +153,66 @@ func (a *windowsApp) SaveFileDialog(opts SaveFileOptions) (string, error) {
 	return utf16BufferToString(buf), nil
 }
 
+// encodeFileFilterList encodes dialog filters as null-separated pairs
+// ("Name\x00Pattern\x00Name\x00Pattern\x00\x00"). Each name and
+// pattern is encoded separately because syscall.UTF16FromString
+// rejects strings containing NUL; UTF16FromString already appends
+// each string's own terminator.
+func encodeFileFilterList(filters []FileFilter) ([]uint16, error) {
+	var wide []uint16
+	for _, f := range filters {
+		name, err := syscall.UTF16FromString(f.Name)
+		if err != nil {
+			return nil, fmt.Errorf("%w: filter name: %v", ErrInvalidOptions, err)
+		}
+		pattern, err := syscall.UTF16FromString(f.Pattern)
+		if err != nil {
+			return nil, fmt.Errorf("%w: filter pattern: %v", ErrInvalidOptions, err)
+		}
+		wide = append(wide, name...)
+		wide = append(wide, pattern...)
+	}
+	wide = append(wide, 0)
+	return wide, nil
+}
+
+// utf16BytesToString decodes a bounded UTF-16LE buffer (for example a
+// clipboard allocation of known size). The terminator must lie inside
+// the buffer: odd lengths and unterminated buffers are errors rather
+// than licenses to scan into unrelated memory.
+func utf16BytesToString(buf []byte) (string, error) {
+	if len(buf)%2 != 0 {
+		return "", fmt.Errorf("%w: odd-length UTF-16 buffer", ErrInvalidOptions)
+	}
+	units := len(buf) / 2
+	end := -1
+	for i := 0; i < units; i++ {
+		if binary.LittleEndian.Uint16(buf[i*2:]) == 0 {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return "", fmt.Errorf("%w: unterminated UTF-16 buffer", ErrInvalidOptions)
+	}
+	wide := make([]uint16, end)
+	for i := range wide {
+		wide[i] = binary.LittleEndian.Uint16(buf[i*2:])
+	}
+	return syscall.UTF16ToString(wide), nil
+}
+
+// encodeClipboardText validates and encodes replacement clipboard
+// text. SetClipboard runs it before touching the current contents, so
+// invalid text cannot erase what is already on the clipboard.
+func encodeClipboardText(text string) ([]uint16, error) {
+	wide, err := syscall.UTF16FromString(text)
+	if err != nil {
+		return nil, fmt.Errorf("%w: clipboard text: %v", ErrInvalidOptions, err)
+	}
+	return wide, nil
+}
+
 // buildOpenFileName prepares an OPENFILENAMEW struct backed by a caller-
 // owned path buffer. The returned buffer must stay alive until the Call
 // returns, which is why we return it alongside the struct pointer.
@@ -169,18 +231,9 @@ func buildOpenFileName(hwnd uintptr, title string, filters []FileFilter,
 
 	var filterPtr *uint16
 	if len(filters) > 0 {
-		// Filters are encoded as null-separated pairs: "Name\x00Pattern\x00Name\x00Pattern\x00\x00".
-		var b strings.Builder
-		for _, f := range filters {
-			b.WriteString(f.Name)
-			b.WriteByte(0)
-			b.WriteString(f.Pattern)
-			b.WriteByte(0)
-		}
-		b.WriteByte(0)
-		wide, err := syscall.UTF16FromString(b.String())
+		wide, err := encodeFileFilterList(filters)
 		if err != nil {
-			return nil, nil, fmt.Errorf("%w: filter: %v", ErrInvalidOptions, err)
+			return nil, nil, err
 		}
 		filterPtr = &wide[0]
 	}
@@ -288,7 +341,12 @@ func (a *windowsApp) Clipboard() (string, error) {
 			ErrInvalidOptions)
 	}
 	defer procGlobalUnlock.Call(h)
-	return utf16PtrToString((*uint16)(unsafe.Pointer(locked))), nil
+	size, _, _ := procGlobalSize.Call(h)
+	if size == 0 {
+		return "", fmt.Errorf("%w: GlobalSize on clipboard data returned 0", ErrInvalidOptions)
+	}
+	raw := unsafe.Slice((*byte)(unsafe.Pointer(locked)), int(size))
+	return utf16BytesToString(raw)
 }
 
 // SetClipboard replaces the clipboard with text as CF_UNICODETEXT. The
@@ -299,16 +357,12 @@ func (a *windowsApp) SetClipboard(text string) error {
 	hwnd := a.hwnd
 	a.mu.Unlock()
 
-	if ret, _, err := procOpenClipboard.Call(hwnd); ret == 0 {
-		return fmt.Errorf("OpenClipboard: %w", err)
-	}
-	defer procCloseClipboard.Call()
-
-	procEmptyClipboard.Call()
-
-	wide, err := syscall.UTF16FromString(text)
+	// Validate, allocate, and fill the replacement before emptying
+	// the clipboard, so invalid text leaves the current contents
+	// intact.
+	wide, err := encodeClipboardText(text)
 	if err != nil {
-		return fmt.Errorf("%w: clipboard text: %v", ErrInvalidOptions, err)
+		return err
 	}
 	size := uintptr(len(wide) * 2)
 	h, _, callErr := procGlobalAlloc.Call(gmemMoveable|gmemZeroinit, size)
@@ -326,6 +380,16 @@ func (a *windowsApp) SetClipboard(text string) error {
 	copy(dst, src)
 	procGlobalUnlock.Call(h)
 
+	if ret, _, err := procOpenClipboard.Call(hwnd); ret == 0 {
+		procGlobalFree.Call(h)
+		return fmt.Errorf("OpenClipboard: %w", err)
+	}
+	defer procCloseClipboard.Call()
+
+	if ret, _, callErr := procEmptyClipboard.Call(); ret == 0 {
+		procGlobalFree.Call(h)
+		return fmt.Errorf("EmptyClipboard: %w", callErr)
+	}
 	if ret, _, _ := procSetClipboardData.Call(cfUnicodeText, h); ret == 0 {
 		procGlobalFree.Call(h)
 		return fmt.Errorf("%w: SetClipboardData failed", ErrInvalidOptions)

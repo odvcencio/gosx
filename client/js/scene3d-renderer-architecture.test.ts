@@ -270,7 +270,7 @@ test("repo-wide renderer references scan Git-tracked text without suffix escape 
       "probe.yml",
     ]);
     const generated = [...generatedBootstrapArtifactPaths()];
-    assert.equal(generated.length, 312); // includes the deformable, opengame and opengame-sdk chunks
+    assert.equal(generated.length, 320); // includes the deformable, opengame and opengame-sdk chunks
     for (const chunk of ["scene3d-deformable", "opengame", "opengame-sdk"]) {
       assert.ok(["", ".map", ".gz", ".br"].every(suffix => generated.includes("client/js/bootstrap-feature-" + chunk + ".js" + suffix)));
     }

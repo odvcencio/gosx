@@ -5,7 +5,7 @@ import (
 	"m31labs.dev/gosx/route"
 )
 
-const scene3dVsThreeDescription = "GoSX v0.61.0 Scene3D vs three.js: declarative WebGPU RenderGraph DAG, froxel volumetrics, extended PBR, Elio ComputeGraph, Selena Surface v2, and honest ecosystem gaps."
+const scene3dVsThreeDescription = "Choosing between GoSX Scene3D and three.js by authoring model and ecosystem fit, with links to real demos and guides."
 
 func init() {
 	docsapp.RegisterStaticDocsPage(
@@ -22,11 +22,11 @@ func init() {
 					},
 					"toc": []map[string]string{
 						{"href": "#summary", "label": "Summary"},
-						{"href": "#overlap", "label": "Architectural Split"},
+						{"href": "#overlap", "label": "Two starting points"},
 						{"href": "#coverage-table", "label": "Coverage by Area"},
 						{"href": "#bytes", "label": "The Byte Comparison"},
-						{"href": "#gosx-leads", "label": "Where GoSX v0.61.0 Leads"},
-						{"href": "#threejs-leads", "label": "Where three.js Still Leads"},
+						{"href": "#gosx-leads", "label": "Integrated in GoSX"},
+						{"href": "#threejs-leads", "label": "Where three.js fits naturally"},
 						{"href": "#choosing", "label": "Choosing Between Them"},
 					},
 					"prev": map[string]string{

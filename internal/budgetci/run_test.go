@@ -257,3 +257,10 @@ func TestRunFreezesTrustedEventBeforeBuilding(t *testing.T) {
 		t.Fatal("event identity was not frozen", err)
 	}
 }
+
+func TestOrderedBudgetAppsBuildsScaffoldBeforeDocs(t *testing.T) {
+	got := orderedBudgetApps(map[string]bool{"docs": true, "scaffold": true})
+	if len(got) != 2 || got[0] != "scaffold" || got[1] != "docs" {
+		t.Fatalf("orderedBudgetApps = %v, want [scaffold docs] (docs dist would fail later cleanSource checks)", got)
+	}
+}

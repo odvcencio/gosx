@@ -672,3 +672,47 @@ func TestClientKeyUsesProxyAppendedAddress(t *testing.T) {
 		t.Fatalf("untrusted header used: %q", got)
 	}
 }
+
+func TestSpectatorClaimsReserveSlotBeforeAttach(t *testing.T) {
+	s, _ := manualServer(t, Config{MaxRooms: 1, MaxSpectators: 1})
+	p := connect(t, s, JoinRequest{})
+	r := p.conn.room
+
+	// Hold Server.mu across both claims, exactly as join does, leaving the
+	// first claim unattached when the second is made.
+	s.mu.Lock()
+	first, err := r.claim(JoinRequest{Spectate: true}, s.now())
+	if err != nil {
+		s.mu.Unlock()
+		t.Fatalf("first spectator claim: %v", err)
+	}
+	second, err := r.claim(JoinRequest{Spectate: true}, s.now())
+	s.mu.Unlock()
+	if !errors.Is(err, ErrRoomFull) {
+		t.Fatalf("second claim while first is unattached: ticket=%+v err=%v, want ErrRoomFull", second, err)
+	}
+
+	// A reservation released before attach (failed upgrade) frees the slot.
+	r.releaseSpectatorReservation(first.token)
+	s.mu.Lock()
+	third, err := r.claim(JoinRequest{Spectate: true}, s.now())
+	s.mu.Unlock()
+	if err != nil {
+		t.Fatalf("claim after release: %v", err)
+	}
+
+	spec := &LocalConn{room: r, clientID: "spec-claim-test"}
+	r.attach(spec, third.seat, third.token)
+	r.mu.Lock()
+	spectators := r.spectators
+	r.mu.Unlock()
+	if spectators != 1 {
+		t.Fatalf("spectators = %d, want 1", spectators)
+	}
+	s.mu.Lock()
+	_, err = r.claim(JoinRequest{Spectate: true}, s.now())
+	s.mu.Unlock()
+	if !errors.Is(err, ErrRoomFull) {
+		t.Fatalf("claim with attached spectator: %v, want ErrRoomFull", err)
+	}
+}

@@ -149,3 +149,36 @@ func TestSFXDopplerPreservesBaseClipRate(t *testing.T) {
 		t.Fatalf("restored rate via SFX.Update() = %v, want 2.0", src.Rate)
 	}
 }
+
+func TestSFXDisablingDopplerRestoresBaseRate(t *testing.T) {
+	stub := audiohost.NewStubHost()
+	m := NewMixer(stub)
+	p := NewPlayer(stub, m.Graph(), nil)
+	p.RegisterBuffer(game.AudioClip{ID: "siren", Bus: SFXBus, Volume: 1, Rate: 1.5}, "buf")
+	sfx := NewSFX(m, p, SFXConfig{Doppler: &DopplerConfig{Factor: 1, SpeedOfSound: 343, MinPitch: 0.5, MaxPitch: 2}})
+	_ = sfx.SetListener(game.Vec3{}, game.Vec3{Z: -1}, game.Vec3{Y: 1})
+	v, err := sfx.Play(SFXRequest{
+		Playback: game.AudioAt(game.Vec3{X: 20}, game.AudioPlayback{Clip: "siren"}),
+		Velocity: &game.Vec3{X: -34.3},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := v.source.(*audiohost.StubSource)
+	sfx.UpdateWithDelta(0.016)
+	if math.Abs(src.Rate-1.5*(1.0/0.9)) > 1e-6 {
+		t.Fatalf("doppler rate = %v, want %v", src.Rate, 1.5*(1.0/0.9))
+	}
+	sfx.SetDoppler(DopplerConfig{})
+	if math.Abs(src.Rate-1.5) > 1e-6 {
+		t.Fatalf("rate after disabling Doppler = %v, want base 1.5", src.Rate)
+	}
+	sfx.UpdateWithDelta(0.016)
+	if math.Abs(src.Rate-1.5) > 1e-6 {
+		t.Fatalf("rate after update with Doppler off = %v, want 1.5", src.Rate)
+	}
+	v.SetPlaybackRate(2)
+	if math.Abs(src.Rate-2) > 1e-6 {
+		t.Fatalf("rate after SetPlaybackRate with Doppler off = %v, want 2", src.Rate)
+	}
+}

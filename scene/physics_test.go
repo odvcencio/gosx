@@ -360,3 +360,119 @@ func TestSyncWorldAndRagdollTransformsAndPoseFrame(t *testing.T) {
 		t.Fatal("expected error when mounted batch order references missing bone")
 	}
 }
+
+func patchScaleX(t *testing.T, cmds []Command, id string) float64 {
+	t.Helper()
+	for _, cmd := range cmds {
+		if cmd.ObjectID == id && cmd.Kind == CommandSetTransform {
+			patch, ok := cmd.Data.(TransformPatch)
+			if !ok {
+				t.Fatalf("unexpected command data %T", cmd.Data)
+			}
+			return patch.ScaleX
+		}
+	}
+	t.Fatalf("missing command for %q in %+v", id, cmds)
+	return 0
+}
+
+func TestPhysicsSceneBridgeSyncWorldScaleOnlyChange(t *testing.T) {
+	// Fresh world and bridge: no state leaks from other tests.
+	w := physics.NewWorld(physics.WorldConfig{Gravity: physics.Vec3{Y: -9.81}, FixedTimestep: 1.0 / 60.0, SolverIterations: 10})
+	crate := w.AddBody(physics.BodyConfig{ID: "crate", Mass: 1, Position: physics.Vec3{X: 2, Y: 3, Z: -1}, Rotation: physics.QuatFromAxisAngle(physics.Vec3{Y: 1}, 0.5)})
+	crate.AddCollider(physics.ColliderConfig{Shape: physics.ShapeBox, Width: 1, Height: 1, Depth: 1})
+	bridge := NewPhysicsSceneBridge()
+
+	uniform := func(s float64) map[string]Vector3 { return map[string]Vector3{"crate": {X: s, Y: s, Z: s}} }
+
+	if cmds := bridge.SyncWorld(w, nil); len(cmds) != 1 || patchScaleX(t, cmds, "crate") != 1 {
+		t.Fatalf("initial sync: len=%d, want 1 command at identity scale", len(cmds))
+	}
+	// Repeat suppression, including zero-value scale (resolves to identity).
+	if cmds := bridge.SyncWorld(w, nil); len(cmds) != 0 {
+		t.Fatalf("repeat sync emitted %d commands, want 0", len(cmds))
+	}
+	if cmds := bridge.SyncWorld(w, map[string]Vector3{"crate": {}}); len(cmds) != 0 {
+		t.Fatalf("zero-value scale emitted %d commands, want 0 (identity)", len(cmds))
+	}
+	// Scale-only change emits exactly the crate, then suppresses repeats.
+	if cmds := bridge.SyncWorld(w, uniform(2)); len(cmds) != 1 || patchScaleX(t, cmds, "crate") != 2 {
+		t.Fatalf("scale-only sync: len=%d, want 1 command at scale 2", len(cmds))
+	}
+	if cmds := bridge.SyncWorld(w, uniform(2)); len(cmds) != 0 {
+		t.Fatalf("repeat scale sync emitted %d commands, want 0", len(cmds))
+	}
+	// Removing the scale entry resets to identity exactly once.
+	if cmds := bridge.SyncWorld(w, map[string]Vector3{}); len(cmds) != 1 || patchScaleX(t, cmds, "crate") != 1 {
+		t.Fatalf("scale-removal sync: len=%d, want 1 command at identity scale", len(cmds))
+	}
+	if cmds := bridge.SyncWorld(w, nil); len(cmds) != 0 {
+		t.Fatalf("repeat after scale removal emitted %d commands, want 0", len(cmds))
+	}
+	// Reset clears cached poses so the next sync re-emits.
+	bridge.Reset()
+	if cmds := bridge.SyncWorld(w, nil); len(cmds) != 1 {
+		t.Fatalf("sync after Reset emitted %d commands, want 1", len(cmds))
+	}
+}
+
+func TestPhysicsSceneBridgeSyncRagdollScaleFallbackAndOverride(t *testing.T) {
+	// Fresh world, ragdoll and bridge: no state leaks from other tests.
+	w := physics.NewWorld(physics.WorldConfig{Gravity: physics.Vec3{Y: -9.81}, FixedTimestep: 1.0 / 60.0, SolverIterations: 10})
+	w.AddCollider(physics.ColliderConfig{Shape: physics.ShapePlane, Normal: physics.Vec3{Y: 1}})
+	rag, err := physics.NewActiveRagdoll(w, physics.HumanoidRagdollSpec(physics.Vec3{Y: 2.0}))
+	if err != nil {
+		t.Fatalf("NewActiveRagdoll: %v", err)
+	}
+	for i := 0; i < 15; i++ {
+		rag.Step()
+	}
+	bridge := NewPhysicsSceneBridge()
+	boneName := rag.BoneNames[0]
+	prefixedID := "hero/" + boneName
+	uniform := func(s float64) Vector3 { return Vector3{X: s, Y: s, Z: s} }
+
+	var frame PoseFrame
+	sync := func(scales map[string]Vector3) []Command {
+		t.Helper()
+		cmds, err := bridge.SyncRagdoll(rag, "hero-ragdoll", "hero/", scales, &frame)
+		if err != nil {
+			t.Fatalf("SyncRagdoll: %v", err)
+		}
+		return cmds
+	}
+
+	if cmds := sync(nil); len(cmds) != len(rag.Bones) || patchScaleX(t, cmds, prefixedID) != 1 {
+		t.Fatalf("initial sync: len=%d, want %d at identity scale", len(cmds), len(rag.Bones))
+	}
+	if cmds := sync(nil); len(cmds) != 0 {
+		t.Fatalf("repeat sync emitted %d commands, want 0", len(cmds))
+	}
+	// Bone-name fallback: scale-only change for the first bone only.
+	if cmds := sync(map[string]Vector3{boneName: uniform(2)}); len(cmds) != 1 || patchScaleX(t, cmds, prefixedID) != 2 {
+		t.Fatalf("bone-name fallback sync: len=%d, want 1 command at scale 2", len(cmds))
+	}
+	if cmds := sync(map[string]Vector3{boneName: uniform(2)}); len(cmds) != 0 {
+		t.Fatalf("repeat fallback sync emitted %d commands, want 0", len(cmds))
+	}
+	// Prefixed ID takes precedence: same effective scale (2) suppresses,
+	// even though the bone-name entry differs.
+	if cmds := sync(map[string]Vector3{prefixedID: uniform(2), boneName: uniform(3)}); len(cmds) != 0 {
+		t.Fatalf("prefixed-precedence sync emitted %d commands, want 0", len(cmds))
+	}
+	// Changing the prefixed scale emits; changing only the bone-name
+	// entry afterwards is overridden and suppressed.
+	if cmds := sync(map[string]Vector3{prefixedID: uniform(3), boneName: uniform(3)}); len(cmds) != 1 || patchScaleX(t, cmds, prefixedID) != 3 {
+		t.Fatalf("prefixed override sync: len=%d, want 1 command at scale 3", len(cmds))
+	}
+	if cmds := sync(map[string]Vector3{prefixedID: uniform(3), boneName: uniform(4)}); len(cmds) != 0 {
+		t.Fatalf("bone-name change under prefixed scale emitted %d commands, want 0", len(cmds))
+	}
+	// Removing all scales resets the bone to identity exactly once.
+	if cmds := sync(nil); len(cmds) != 1 || patchScaleX(t, cmds, prefixedID) != 1 {
+		t.Fatalf("scale-removal sync: len=%d, want 1 command at identity scale", len(cmds))
+	}
+	if cmds := sync(map[string]Vector3{boneName: {}}); len(cmds) != 0 {
+		t.Fatalf("zero-value fallback scale emitted %d commands, want 0 (identity)", len(cmds))
+	}
+}

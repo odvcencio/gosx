@@ -214,8 +214,20 @@ Limits today:
   on both renderers.
 - WebGL2 binds the occlusion slot (the sixth texture) only where the context
   supports half-float image-based lighting, which every desktop GPU does.
-- No `vertex()` hook, engine textures, early `return`, or WebGL 1 and Metal
-  targets; Selena reports each at compile time.
+- Surface materials support native vertex displacement:
+  `vertex(geo) -> vec3` or `vertex(geo) -> Displace`, with
+  `displace(pos, norm)` using `geo.position`, `geo.normal`, `geo.uv` and
+  `geo.time`. Authoring vertex displacement promotes the material to
+  `selena.surface.v2` even when only displacement is authored.
+- `selena.surface.v2` adds expanded PBR lobes plus `surface` and `cinema`
+  material-library helpers, including `mlIridescentCoat`,
+  `mlAnisotropicMetal`, `mlVelvetSheen`, `mlStylizedBands`, `mlWaveDisplace`,
+  `mlWaveDisplaceNormal`, `mlLUTStripSlice0UV`, `mlLUTStripSlice1UV`,
+  `mlLUTStripMix` and `mlChromaticOffset`.
+- Uniform parameters support typed `int`, `uint` and `bool` scalars and
+  arrays; uniform arrays widen to a 16-byte `vec4` WGSL stride.
+- Remaining limits: early `return` is unsupported, and the WebGL 1 and Metal
+  targets report compile-time errors.
 
 ### GPU-driven instances on WebGPU
 
@@ -262,6 +274,23 @@ sculpted-asset game needs:
 
 The module reference is Selena's
 [material-library/surface.md](https://github.com/M31-Labs/selena/blob/main/docs/material-library/surface.md).
+
+Newer helpers in those modules:
+
+- `effects` module: `mlShockwaveOffset` for an expanding shockwave
+  distortion offset, `mlScanlineMask` for a scanline mask, `mlEnergyPulse`
+  for a time-pulsed energy falloff, and `mlFresnelRim` for a view-dependent
+  fresnel rim term.
+- `surface` module: `mlTriplanarWeights` for triplanar blend weights,
+  `mlParallaxOffset` for a height-based parallax UV offset,
+  `mlHeightBlend` for height-weighted layer blending, and
+  `mlIridescentClearcoat` for an iridescent clearcoat term.
+
+Hex colors are accepted wherever a `vec3`/`vec4` color uniform is written:
+`bindings.ParseHexColor` parses `#rgb`, `#rgba`, `#rrggbb` and `#rrggbbaa`
+into normalized components, and `VisualLook.Lerp` lerps look colors written
+in any of those four forms, expanding the short forms and interpolating
+alpha where the form carries it.
 
 ### Procedural stone bands
 
@@ -555,8 +584,15 @@ with a `non-filtering` sampler, as the Selena descriptor requires. A WebGL
 context that lacks WebGL2 formats fails visibly instead of drawing wrong
 values. `requires.glTexSizeUniforms` (GLSL ES 1.00) is honored when a program
 declares the `_texSize_<name>` uniform; the WebGL2 renderer uses the GLES 3.00
-target, which reads the size from the texture. Data textures in a custom
-post-processing pass are not bound yet.
+target, which reads the size from the texture. Custom Selena post passes bind their declared `shaderLayout.textures`
+(`gosx:data:<key>`, `gosx:elio:<id>:<export>` and 2D textures) on both
+WebGPU and WebGL2. Pure-Go procedural GSXT texture generators include
+`scene.BuildColorRampDataTexture`, `scene.BuildColorLUTStripDataTexture`,
+`scene.GenerateNoiseFieldFloats`, `scene.BuildNoiseFieldDataTexture` and
+`scene.BuildNormalMapFromHeight`. `scene.GenerateSDFShapeFloats` and
+`scene.BuildSDFShapeDataTexture` build signed-distance shape fields as
+sampled float data, and `scene.BuildBlueNoiseDataTexture` builds a
+blue-noise data texture for dithering and fine detail breakup.
 
 Pages download the upload code only when they use it. GoSX advertises the
 on-demand chunk `bootstrap-feature-scene3d-data-texture.js` (about 2.7 KB
@@ -714,14 +750,15 @@ the GoSX side:
 
 | Example | Set on the material or mesh |
 |---|---|
-| `foliage.sel` | draw both faces: export the leaves from Blender with Backface Culling off (glTF `doubleSided`); a `scene.Mesh` built in Go has no double-sided switch yet |
+| `foliage.sel` | draw both faces: export the leaves from Blender with Backface Culling off (glTF `doubleSided`); for a `scene.Mesh` built in Go, set `DoubleSided: scene.Bool(true)` on `scene.StandardMaterial` (or `CustomMaterial`), which renders both faces on `scene.Mesh`, `scene.InstancedMesh` and `scene.CustomMaterial` |
 | `hologram.sel`, `force-field.sel` | `Standard: scene.StandardMaterial{BlendMode: scene.BlendAdditive}` in `SelenaMaterialOptions`; for the force field also `DepthWrite: scene.Bool(false)` on the mesh |
 | `dissolve.sel` | animate the `progress` uniform from Go |
 
 Foliage reads the scene wind through the `wind` and `windGust` engine inputs,
-in the encoding of `scene.Wind`. The renderers do not fill those two inputs
-for Selena materials yet, so plants stand still until they do; the shaders
-compile and draw either way. Add every game material that appears after the
+in the encoding of `scene.Wind`. Both renderers populate `wind` and
+`windGust` automatically for Selena materials from the scene wind, so the
+shaders see them without any per-material wiring. Add every game material
+that appears after the
 first frame to `ShaderWarmup`.
 
 ## Jersey numbers and nameplates from one texture
@@ -788,3 +825,50 @@ Things to know:
 
 `TestTextAtlasDrawsDistinctNumbersOnCharacters` in `e2e/` draws 44 characters
 this way and checks that every jersey shows a different number.
+
+## Live visual manipulation and look presets
+
+Patch uniforms in place, without rebuilding the scene, across all 8 scene
+targets with `scene.PatchUniformsCommand`,
+`scene.PatchObjectUniformsCommand`, `scene.PatchMaterialUniformsCommand` and
+`Surface.PatchUniforms`. Wire command `19` targets `object`, `material` and
+`model` + `attachment`, plus `instancedMesh`, `instancedGLB`, `points`,
+`computeParticles` and `post`.
+
+Compose reusable looks with `scene.VisualLook` and `ApplyToProps`. Blend or
+animate between looks with `InterpolateVisualLook`, and emit the in-between
+states with `TransitionCommands`.
+
+## Custom post, flow fields, transitions and uniforms
+
+Recent additions for custom looks and richer materials:
+
+- **Hex color uniforms.** A `vec3`/`vec4` uniform — scalar or array — may be
+  given as a hex color string: `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`.
+  Both renderers decode it, expanding short digits and padding a missing
+  alpha to fully opaque (`vec4`) or dropping it (`vec3`).
+- **Integer and vector uniforms.** `int`, `uint` and `bool` uniforms are
+  supported as scalars and arrays, as are `Vector3` and `Euler` values where
+  a `vec3` is expected.
+- **Custom post from Selena.** `CustomPostFromSelenaMaterial` and
+  `CustomPostFromSelenaArtifact` build a custom post pass from a compiled
+  Selena material or artifact; `CompileSelenaCustomPost` compiles the
+  material side.
+- **Flow fields.** `BuildORMDataTexture` packs roughness/metalness data into
+  a data texture. `GenerateCurlFlowFloats` computes curl-noise flow values
+  and `BuildCurlFlowDataTexture` uploads them as a float data texture for
+  shaders that advect or scatter along the flow.
+- **Look transitions from commands.** `VisualLook.CommandTransition` emits
+  the transition between two looks as ordinary scene commands.
+- **Multi-target material animation.** `MaterialAnims` targets resolve by
+  prefix: `post:<name>`, `instanced:<id>`, `points:<id>`, `particles:<id>`,
+  `model:<id>` and `material:<name>`; a plain mesh ID resolves the mesh
+  itself. Animation through any of these targets edits that target's live
+  uniforms bag.
+- **Scene transition commands.** `CommandTransition` accepts command kinds
+  `0`–`19`, interpolating numeric values and `#rrggbb` hex colors on any
+  non-discrete key (for example `groundColor` or `emissiveColor`); identity
+  keys such as `target`, `attachment` and `shape` switch only at the end.
+- **Material library.** The Selena material library gained further helpers
+  in its linked modules for common shading setups; see Selena's
+  material-library documentation for the current list.

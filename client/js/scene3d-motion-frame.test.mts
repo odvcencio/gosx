@@ -254,7 +254,7 @@ test("applyMountedMotionFrame reaches sceneUpdateRigidInstanceMotion and writes 
   const start = rendererSource.indexOf("function sceneUpdateRigidInstanceMotion(");
   const end = rendererSource.indexOf("function sceneRigidMembershipModelID(", start);
   assert.ok(start > 0 && end > start);
-  vm.runInContext(rendererSource.slice(start, end), context);
+  vm.runInContext(transpile(rendererSource.slice(start, end)), context);
   // A motion writer changes the agent in place, so it tells the crowd partition (10-runtime-scene-core.ts).
   const touched = [];
   context.sceneCrowdBatchTouch = (agent) => touched.push(agent);
@@ -307,7 +307,7 @@ test("sceneUpdateRigidInstanceMotion fails closed when the backend has no GPU-mo
   const rendererSource = fs.readFileSync(path.join(directory, "..", "runtime", "scene3d", "mount-webgl.ts"), "utf8");
   const start = rendererSource.indexOf("function sceneUpdateRigidInstanceMotion(");
   const end = rendererSource.indexOf("function sceneRigidMembershipModelID(", start);
-  vm.runInContext(rendererSource.slice(start, end), context);
+  vm.runInContext(transpile(rendererSource.slice(start, end)), context);
   context.window.__gosx_scene3d_animation_api = { crowdMotionRecordFloats: 24, crowdMotionClipTable() { return {}; }, crowdMotionClipIndex() { return 0; }, crowdMotionWriteRecord() {} };
   const object = { _crowdSkin: { atlas: {} } };
   const staged = { objects: [object] };

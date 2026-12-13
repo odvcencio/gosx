@@ -84,6 +84,38 @@ class BundleTests(unittest.TestCase):
         expected |= {f"wasm/{name}{suffix}" for name in package.WASM_FILES if name.endswith(".wasm") for suffix in (".br", ".gz")}
         self.assertEqual(names, expected)
 
+    def test_historical_committed_layout_without_notices(self):
+        # Older tags (e.g. v0.62.0) commit their bundles under client/js,
+        # ship no THIRD_PARTY_NOTICES.md, and omit some production chunk
+        # maps. Packaging must use the tagged bundles as-is.
+        (self.source / "THIRD_PARTY_NOTICES.md").unlink()
+        js = self.source / "client/js"
+        (js / "bootstrap.js").write_text("// committed bundle marker\n")
+        for name in ("bootstrap-runtime.js", "bootstrap-feature-scene3d.js"):
+            for suffix in ("", ".br", ".gz", ".map"):
+                if name == "bootstrap-feature-scene3d.js" and suffix == ".map":
+                    continue
+                (js / (name + suffix)).write_text(f"// committed {name}{suffix}\n")
+        args = type("Args", (), {
+            "source": str(self.source),
+            "wasm_dir": str(self.wasm),
+            "js_dir": str(js),
+            "tag": "v1.2.3",
+            "commit": self.commit,
+            "output": str(self.archive),
+        })()
+        package.pack(args)
+        package.verify(type("Args", (), {
+            "source": self.source, "archive": self.archive,
+            "tag": "v1.2.3", "commit": self.commit,
+        })())
+        with tarfile.open(self.archive, "r:gz") as tar:
+            names = set(tar.getnames())
+        self.assertNotIn("THIRD_PARTY_NOTICES.md", names)
+        self.assertIn("client/js/bootstrap-runtime.js", names)
+        self.assertIn("client/js/bootstrap-runtime.js.map", names)
+        self.assertNotIn("client/js/bootstrap-feature-scene3d.js.map", names)
+
     def test_reject_missing_runtime_file(self):
         (self.wasm / "gosx-runtime-engine.wasm").unlink()
         with self.assertRaisesRegex(ValueError, "missing or nonregular runtime asset"):

@@ -241,6 +241,8 @@ interface GoSXHostIslandRecord {
   hydrated?: boolean;
   entry?: unknown;
   aot?: unknown;
+  dispatch?: (...args: any[]) => unknown;
+  resume?: (...args: any[]) => unknown;
 }
 interface GoSXHostEngineRecord {
   component?: string;
@@ -376,7 +378,7 @@ interface GoSXHostFacade {
   state?: { declarativeActions?: boolean; declarativeRegions?: boolean };
   islands?: { dispose: GoSXHostDispose; disposeCompute: GoSXHostDispose };
   engines?: { dispose: GoSXHostDispose; frame(id: string): unknown };
-  controllers?: { mountAll?: (manifest: unknown) => unknown; dispose?: GoSXHostDispose; installInput?: (record: unknown) => unknown };
+  controllers?: { mountAll?: (manifest: unknown) => unknown; dispose?: GoSXHostDispose; installInput?: (record: unknown, api?: unknown) => unknown; pickScene?: (...args: any[]) => unknown; pointerGesture?: (...args: any[]) => unknown };
   events?: { setup?: (root: Element, islandID: string) => unknown; extract?: (event: Event) => unknown; dispatch?: (...args: unknown[]) => unknown };
   hydration?: unknown;
   hubs?: { disconnect?: GoSXHostDispose; preparePage?: (nextDoc?: Document) => unknown; connect?: (...args: unknown[]) => unknown; connectAll?: (manifest: unknown) => unknown; revalidate?: () => unknown; reconnectDelayMs?: (attempt: number) => number };
@@ -413,30 +415,15 @@ interface GoSXHostHandshake {
   variant: string;
 }
 interface GoSXRuntimeFacade {
-  support?: {
-    abiVersion: number;
-    mailboxVersion: number;
-    manifestHash: string;
-    featureMaskForVariant(variant: string): number;
-    selectVariant(required: number, published?: Record<string, { size?: number }>): string;
-    referenceError(ref: GoSXHostRuntimeReference): string;
-    validationError(handshake: GoSXHostHandshake | null | undefined, expected?: GoSXHostRuntimeReference | number): string;
-    validateHandshake(handshake: GoSXHostHandshake | null | undefined, expected?: GoSXHostRuntimeReference | number): boolean;
-    requiredFeatureMask(required: number): number;
-  };
-  loader?: {
-    load(ref: GoSXHostRuntimeReference, manifest?: unknown): Promise<void>;
-    loadAOTIsland(ref: string, imports?: WebAssembly.Imports, hash?: string): Promise<WebAssembly.WebAssemblyInstantiatedSource>;
-    isAOTOnlyManifest(manifest: unknown): boolean;
-    handshake(): GoSXHostHandshake | null;
-    supports(requiredMask?: number): boolean;
-  };
-  mailbox?: {
-    magic: number; version: number; headerBytes: number; statusOK: number; opcodePatches: number;
-    decode(input: ArrayBuffer | ArrayBufferView): unknown;
-    decodePatchMailbox(input: ArrayBuffer | ArrayBufferView): { header: unknown; islandID: string; patches: unknown[] };
-  };
-  abi?: { handshake(): GoSXHostHandshake };
+  // Widened to `any`: the wasm chunks install plain literal objects here
+  // (abi.ts -> support, loader.ts -> loader, mailbox.ts -> mailbox) and
+  // readers reach members such as support?.referenceError, abi.handshake,
+  // support.validationError/validateHandshake through this facade. A narrow
+  // structural type rejects those literals/reads under strict mode.
+  support?: any;
+  loader?: any;
+  mailbox?: any;
+  abi?: any;
   modules?: { import(specifier: string): Promise<unknown> };
 }
 
@@ -462,7 +449,7 @@ interface GoSXBrowserFacade {
   request?: GoSXHostRequest;
   reportIssue?: (issue: GoSXHostIssue) => unknown;
   reportFailure?: (operation: string, error: unknown, fields?: GoSXHostIssue) => unknown;
-  clearIssues?: (predicate: (issue: GoSXHostIssue) => boolean) => void;
+  clearIssues?: (predicate: GoSXHostIssue | ((issue: GoSXHostIssue) => boolean)) => void;
   clearIssueState?: (element: Element) => void;
   actions?: GoSXHostActions;
   dom?: GoSXHostDOM;

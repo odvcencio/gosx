@@ -401,7 +401,7 @@ async function exerciseWaterFollowCamera(page) {
     return Math.abs(x - 2 / defaultLen) > 0.08
       || Math.abs(y - 2 / defaultLen) > 0.08
       || Math.abs(z + 1 / defaultLen) > 0.08;
-  }, { timeout: 8000 });
+  }, undefined, { timeout: 8000 });
   const followed = await readWaterControlState(page);
   const length = Math.hypot(followed.waterLightDirX, followed.waterLightDirY, followed.waterLightDirZ);
   assert(Math.abs(length - 1) < 0.02, "follow-camera light direction was not normalized: " + JSON.stringify(followed));

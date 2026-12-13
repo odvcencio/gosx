@@ -73,6 +73,14 @@
       this.serial = 0;
     }
     stage(name, text) {
+      if (!super.has(name)) {
+        // Reserve the key's insertion position now, while its JSON payload
+        // stays lazy in `encoded`. Without this, settle() would insert it
+        // into the underlying Map at first-read time and Map iteration
+        // order would depend on read order instead of staging order.
+        // Map.set on an existing key (in settle) preserves this position.
+        super.set(name, undefined);
+      }
       this.encoded.set(name, text);
       this.written.set(name, ++this.serial);
     }

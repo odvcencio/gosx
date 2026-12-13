@@ -506,6 +506,20 @@ func safeArtifactName(value string) string {
 	return strings.ReplaceAll(name, " ", "-")
 }
 
+// copyWebView2Bootstrapper copies at most 32 MiB and rejects a longer
+// response instead of silently truncating it into a "successful" download.
+func copyWebView2Bootstrapper(out io.Writer, in io.Reader) error {
+	const limit = 32 << 20
+	n, err := io.Copy(out, io.LimitReader(in, limit+1))
+	if err != nil {
+		return err
+	}
+	if n > limit {
+		return fmt.Errorf("WebView2 bootstrapper exceeds %d bytes", limit)
+	}
+	return nil
+}
+
 func resolveWebView2Bootstrapper(configured string) (string, string, error) {
 	if strings.TrimSpace(configured) != "" {
 		path, err := filepath.Abs(configured)
@@ -537,7 +551,7 @@ func resolveWebView2Bootstrapper(configured string) (string, string, error) {
 					if createErr != nil {
 						err = createErr
 					} else {
-						_, copyErr := io.Copy(out, io.LimitReader(response.Body, 32<<20))
+						copyErr := copyWebView2Bootstrapper(out, response.Body)
 						closeErr := out.Close()
 						err = errors.Join(copyErr, closeErr)
 					}
@@ -874,10 +888,21 @@ func decodePrivateKey(data []byte) (ed25519.PrivateKey, error) {
 		return nil, fmt.Errorf("manifest PEM key is not an Ed25519 PKCS#8 private key")
 	}
 	trimmed := bytes.TrimSpace(data)
-	if decoded, err := base64.StdEncoding.DecodeString(string(trimmed)); err == nil {
-		data = decoded
-	} else if decoded, err := hex.DecodeString(string(trimmed)); err == nil {
-		data = decoded
+	text := string(trimmed)
+	// A hex key also decodes as base64 (to the wrong length), so only accept
+	// a decoding that yields exactly a private key; otherwise fall through
+	// to the raw form only when neither text encoding decoded at all.
+	if decoded, err := base64.StdEncoding.DecodeString(text); err == nil && len(decoded) == ed25519.PrivateKeySize {
+		return ed25519.PrivateKey(append([]byte(nil), decoded...)), nil
+	}
+	if decoded, err := hex.DecodeString(text); err == nil && len(decoded) == ed25519.PrivateKeySize {
+		return ed25519.PrivateKey(append([]byte(nil), decoded...)), nil
+	}
+	if _, err := base64.StdEncoding.DecodeString(text); err == nil {
+		return nil, fmt.Errorf("manifest private key must be raw, base64, hex, or PKCS#8 Ed25519")
+	}
+	if _, err := hex.DecodeString(text); err == nil {
+		return nil, fmt.Errorf("manifest private key must be raw, base64, hex, or PKCS#8 Ed25519")
 	}
 	if len(data) != ed25519.PrivateKeySize {
 		return nil, fmt.Errorf("manifest private key must be raw, base64, hex, or PKCS#8 Ed25519")

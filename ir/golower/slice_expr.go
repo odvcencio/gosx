@@ -40,12 +40,23 @@ func (c *lowerCtx) lowerSliceExpr(s *ast.SliceExpr) program.ExprID {
 	var highID program.ExprID
 	if s.High != nil {
 		highID = c.lowerExpr(s.High)
-	} else {
-		// Default high bound is len(collection).
-		highID = c.addExpr(program.Expr{Op: program.OpLen, Operands: []program.ExprID{collID}})
+		return c.addExpr(program.Expr{
+			Op:       program.OpSlice,
+			Operands: []program.ExprID{collID, lowID, highID},
+		})
 	}
-	return c.addExpr(program.Expr{
+	// Default high bound is len(collection). Bind the receiver to a
+	// temporary first so a side-effectful receiver expression is
+	// evaluated once instead of once per use (slice operand and the
+	// OpLen that derives the bound).
+	tmpName := c.freshLocal("slice", s.Pos())
+	declID := c.addExpr(program.Expr{Op: program.OpLocalDecl, Value: tmpName})
+	assignID := c.addExpr(program.Expr{Op: program.OpAssign, Value: tmpName, Operands: []program.ExprID{collID}})
+	collReadID := c.addExpr(program.Expr{Op: program.OpLocalGet, Value: tmpName})
+	highID = c.addExpr(program.Expr{Op: program.OpLen, Operands: []program.ExprID{collReadID}})
+	sliceID := c.addExpr(program.Expr{
 		Op:       program.OpSlice,
-		Operands: []program.ExprID{collID, lowID, highID},
+		Operands: []program.ExprID{collReadID, lowID, highID},
 	})
+	return c.addExpr(program.Expr{Op: program.OpSeq, Operands: []program.ExprID{declID, assignID, sliceID}})
 }

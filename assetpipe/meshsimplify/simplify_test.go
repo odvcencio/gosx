@@ -162,3 +162,15 @@ func TestMeasureErrorFindsKnownOffset(t *testing.T) {
 		t.Fatalf("measured max %.6f rms %.6f, want 0.25", stats.MaxDistance, stats.RMSDistance)
 	}
 }
+
+func TestMeasureErrorFarTriangleIsNotPerfect(t *testing.T) {
+	source := Mesh{Positions: []float32{0, 0, 0, 1, 0, 0, 0, 1, 0}, Indices: []uint32{0, 1, 2}}
+	simplified := Mesh{Positions: []float32{200, 0, 0, 201, 0, 0, 200, 1, 0}, Indices: []uint32{0, 1, 2}}
+	stats := MeasureError(source, simplified)
+	if stats.MaxDistance < 199 || stats.MaxDistance > 201 {
+		t.Fatalf("MaxDistance = %v, want about 200", stats.MaxDistance)
+	}
+	if stats.RMSDistance < 199 || stats.RMSDistance > 201 {
+		t.Fatalf("RMSDistance = %v, want about 199.7", stats.RMSDistance)
+	}
+}

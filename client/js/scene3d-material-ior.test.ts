@@ -1,6 +1,8 @@
 "use strict";
 
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+const { assertBaseUniformLocations } = require("./scene3d-uniform-test-helper.ts");
+const { loadMaterialOverride } = require("./scene3d-material-override-fixture.ts");
 // Scene3D material IOR slice: numeric contract, normalization carry-through,
 // profile cache key differentiation, named-material/model/instanced plumbing,
 // planner signature invalidation, and the PBR shader uniform wiring for the
@@ -368,11 +370,8 @@ test("instanced GLB batching carries authored ior and preserves genuinely absent
 });
 
 test("mount model override plumbing applies ior to raw and inline material", () => {
-  const mountSource = readRuntimeSource("mount-webgl.ts");
   const context = createSceneCoreContext();
-  runFragment(context, sliceBetween(mountSource,
-    "function sceneModelMaterialOverrideSource",
-    "function sceneModelTransformMeshFloats"), "mount-override-extract.js");
+  loadMaterialOverride(context);
 
   const applied = callIn(context,
     'sceneApplyMaterialOverride({ material: { ior: 1.33, color: "#ffffff" } }, { ior: 2.42 })');
@@ -393,11 +392,8 @@ test("mount model override plumbing applies ior to raw and inline material", () 
 });
 
 test("instanced GLB -> override chain preserves the raw glTF authored ior", () => {
-  const mountSource = readRuntimeSource("mount-webgl.ts");
   const context = createSceneCoreContext();
-  runFragment(context, sliceBetween(mountSource,
-    "function sceneModelMaterialOverrideSource",
-    "function sceneModelTransformMeshFloats"), "mount-override-extract.js");
+  loadMaterialOverride(context);
 
   // The chain runs the real instanced-GLB batch normalization (one default
   // instance merged into the raw entry) into the real batch-to-models
@@ -539,11 +535,12 @@ test("WebGL PBR shaders upload and consume the effective specular factors", () =
   assert.match(source, /specF90 \*= specTex;/);
   assert.match(source, /texture\(u_specularIntensityMap, v_uv\)\.a/);
   assert.doesNotMatch(source, /vec3 F0 = mix\(vec3\(0\.04\)/);
-  assert.doesNotMatch(source, /dielectricF0:\s*gl\.getUniformLocation\(program,\s*"u_dielectricF0"\),/);
   assert.doesNotMatch(source, /gl\.uniform1f\(uniforms\.dielectricF0,/);
-  // The live effective specular uniforms are cached and uploaded.
-  assert.match(source, /specularF0: gl\.getUniformLocation\(program, "u_specularF0"\),/);
-  assert.match(source, /specularF90: gl\.getUniformLocation\(program, "u_specularF90"\),/);
+  // The live effective specular uniforms are cached and uploaded. Cache
+  // membership is proven behaviorally by executing the real transpiled
+  // scenePBRCacheBaseUniforms against a recording GL (shared helper): the
+  // obsolete u_dielectricF0 is never looked up at all.
+  assertBaseUniformLocations(assert, source, ["specularF0", "specularF90"], ["dielectricF0"]);
   assert.match(source, /gl\.uniform3f\(uniforms\.specularF0, specularFactors\.f0\[0\], specularFactors\.f0\[1\], specularFactors\.f0\[2\]\);/);
   assert.match(source, /gl\.uniform1f\(uniforms\.specularF90, specularFactors\.f90\);/);
 

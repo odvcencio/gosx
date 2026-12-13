@@ -56,7 +56,8 @@ func docsLiveDemoValue(currentPath string) any {
 		return nil
 	}
 	return map[string]any{
-		"href":  "/demos/" + demo.Slug,
-		"title": demo.Title,
+		"href":   "/demos/" + demo.Slug,
+		"title":  demo.Title,
+		"native": demoscatalog.DemoNativeNavigation(demo.Slug),
 	}
 }

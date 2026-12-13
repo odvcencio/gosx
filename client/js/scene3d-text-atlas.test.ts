@@ -119,3 +119,43 @@ test("base shims load the opt-in chunks and delegate to them", async () => {
   assert.equal(s.sceneShaderWarmupSettle({ warmup: {} }, "submitted"), "submitted!");
   assert.equal(s.sceneShaderWarmupSettle({}, "submitted"), "submitted");
 });
+
+test("superseded atlas revisions are released once their last mount lets go", () => {
+  const h = load();
+  assert.equal(typeof h.api.release, "function", "the atlas API can release a mount's atlases");
+  const rev = (n: number) => Object.assign({}, spec, { texture: "gosx-text-atlas:numbers#rev" + n, labels: [String(n)] });
+  const mount1 = {}, mount2 = {};
+  h.api.register([rev(1)], mount1);
+  h.api.register([rev(1)], mount2);
+  h.api.register([rev(1)], mount1);
+  assert.equal(h.canvases.length, 1, "re-registering the same revision for another mount does not redraw");
+  h.api.register([rev(2)], mount1);
+  assert.notEqual(h.api.url(rev(1).texture), "", "mount2 still holds revision 1");
+  h.api.register([rev(2)], mount2);
+  assert.equal(h.api.url(rev(1).texture), "", "revision 1 stops resolving after its last mount replaces it");
+  assert.equal(h.api.canvas(rev(1).texture), null, "its canvas is released too");
+  h.api.register([rev(3)], mount1);
+  assert.notEqual(h.api.url(rev(2).texture), "", "mount2 still holds revision 2");
+  h.api.release(mount2);
+  assert.equal(h.api.url(rev(2).texture), "", "revision 2 is released after its last mount lets go");
+  h.api.release(mount1);
+  assert.equal(h.api.url(rev(3).texture), "", "releasing the mount releases its current revision");
+});
+
+test("the base shim forwards the mount to the atlas chunk and releases on an empty list", () => {
+  const registrations: [typeof spec[], object][] = [], releases: object[] = [];
+  const window = { __gosx_scene3d_text_atlas_api: {
+    register: (list: typeof spec[], mount: object) => registrations.push([list, mount]),
+    release: (mount: object) => releases.push(mount),
+    url: () => "",
+  } };
+  const helpers = { applyScenePostUniformsCommand() {}, sceneObjectMaterialProfile() {}, sceneWorldObjectRenderPass() {}, scenePBRObjectRenderPass() {} };
+  const context = vm.createContext(Object.assign({ window, CustomEvent: class FakeCustomEvent { type: string; constructor(type: string) { this.type = type; } },
+    ensureSceneGatedFeatureLoaded() { return Promise.resolve({}); } }, helpers));
+  vm.runInContext(shimCode + "\n;globalThis.__s = { sceneRegisterTextAtlases, sceneReleaseTextAtlases };", context);
+  const mount = {};
+  context.__s.sceneRegisterTextAtlases({ textAtlases: [spec] }, mount);
+  assert.deepEqual(registrations, [[[spec], mount]], "the mount is forwarded so the chunk can refcount it");
+  context.__s.sceneRegisterTextAtlases({}, mount);
+  assert.deepEqual(releases, [mount], "dropping the atlases releases the mount's revisions");
+});

@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"os"
@@ -307,4 +308,118 @@ func (data memoryReaderAt) ReadAt(p []byte, off int64) (int, error) {
 		return n, io.EOF
 	}
 	return n, nil
+}
+
+func TestDecodePublicKeyAcceptsHexAndBase64(t *testing.T) {
+	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, encoded := range map[string]string{
+		"hex":    hex.EncodeToString(publicKey),
+		"base64": base64.StdEncoding.EncodeToString(publicKey),
+	} {
+		got, err := decodePublicKey(encoded)
+		if err != nil {
+			t.Fatalf("%s public key rejected: %v", name, err)
+		}
+		if !bytes.Equal(got, publicKey) {
+			t.Fatalf("%s public key decoded to different bytes", name)
+		}
+	}
+}
+
+func TestUninstallRegistryKeyDistinguishesAppIDs(t *testing.T) {
+	dot := uninstallRegistryKey("acme.game")
+	hyphen := uninstallRegistryKey("acme-game")
+	if dot == hyphen {
+		t.Fatalf("acme.game and acme-game share registry key %q", dot)
+	}
+	if dot != uninstallRegistryKey("acme.game") {
+		t.Fatal("registry key is not deterministic")
+	}
+	if strings.Contains(dot, ".") || strings.Contains(dot, "-") {
+		t.Fatalf("registry key %q contains characters that were normalized away", dot)
+	}
+}
+
+func TestShortcutFileBackupRestoresPreviousLink(t *testing.T) {
+	link := filepath.Join(t.TempDir(), "Game.lnk")
+	if err := os.WriteFile(link, []byte("original link"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	backup, err := backupShortcutFile(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(link, []byte("replacement link"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	backup.restore()
+	got, err := os.ReadFile(link)
+	if err != nil || string(got) != "original link" {
+		t.Fatalf("restored link = %q, %v; want original link", got, err)
+	}
+
+	missing := filepath.Join(t.TempDir(), "Missing.lnk")
+	backup, err = backupShortcutFile(missing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(missing, []byte("new link"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	backup.restore()
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatalf("restore of a previously missing link left a file: %v", err)
+	}
+}
+
+func TestRollbackUninstallEntryRestoresPriorEntryAfterPartialWrite(t *testing.T) {
+	store := map[string]string{
+		"DisplayVersion":  "1.0",
+		"UninstallString": `"C:\Old\uninstall.exe" --uninstall`,
+		"InstallLocation": `C:\Old`,
+	}
+	snapshot := uninstallEntrySnapshot{existed: true, strings: map[string]string{
+		"DisplayVersion":  "1.0",
+		"UninstallString": `"C:\Old\uninstall.exe" --uninstall`,
+		"InstallLocation": `C:\Old`,
+	}}
+	// Simulate a failed upgrade write that updated values in place.
+	store["DisplayVersion"] = "2.0"
+	store["UninstallString"] = `"C:\New\uninstall.exe" --uninstall`
+	store["InstallLocation"] = `C:\New`
+	err := rollbackUninstallEntry(snapshot, func(restored uninstallEntrySnapshot) error {
+		for name, value := range restored.strings {
+			store[name] = value
+		}
+		return nil
+	}, func() error {
+		t.Fatal("rollback of an upgrade deleted the prior uninstall entry")
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range snapshot.strings {
+		if got := store[name]; got != want {
+			t.Fatalf("%s = %q after rollback, want prior %q", name, got, want)
+		}
+	}
+	removed := false
+	fresh := uninstallEntrySnapshot{}
+	err = rollbackUninstallEntry(fresh, func(uninstallEntrySnapshot) error {
+		t.Fatal("rollback of a fresh install restored a snapshot that never existed")
+		return nil
+	}, func() error {
+		removed = true
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !removed {
+		t.Fatal("rollback of a fresh install did not remove the created entry")
+	}
 }

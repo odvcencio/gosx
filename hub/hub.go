@@ -303,10 +303,18 @@ func (c *Client) trySendResult(msg []byte) (sent, dropped bool) {
 }
 
 func (c *Client) enqueue(msg []byte, binary bool, batch *enqueueBatch) (sent, dropped bool) {
+	sent, dropped, event, publish := c.offer(msg, binary)
+	c.reportOffer(binary, dropped, event, publish, batch)
+	return sent, dropped
+}
+
+// offer touches only queue state. Call reportOffer after releasing any
+// document locks so observer callbacks may reenter the hub.
+func (c *Client) offer(msg []byte, binary bool) (sent, dropped bool, event TrafficEvent, publish bool) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.closed {
-		c.mu.Unlock()
-		return false, false
+		return
 	}
 	queue := c.send
 	if binary {
@@ -314,20 +322,19 @@ func (c *Client) enqueue(msg []byte, binary bool, batch *enqueueBatch) (sent, dr
 	}
 	select {
 	case queue <- msg:
-		event, sample := c.queueEventLocked(binary, len(msg), false)
-		c.mu.Unlock()
-		if sample {
-			c.publishEnqueue(event, batch)
-		}
-		return true, false
+		sent = true
 	default:
-		event, publish := c.queueEventLocked(binary, len(msg), true)
-		c.mu.Unlock()
+		dropped = true
+	}
+	event, publish = c.queueEventLocked(binary, len(msg), dropped)
+	return
+}
+func (c *Client) reportOffer(binary, dropped bool, event TrafficEvent, publish bool, batch *enqueueBatch) {
+	if dropped {
 		c.recordDrop(binary)
-		if publish {
-			c.publishEnqueue(event, batch)
-		}
-		return false, true
+	}
+	if publish {
+		c.publishEnqueue(event, batch)
 	}
 }
 
@@ -912,6 +919,15 @@ func (h *Hub) ServeHTTPWithMetadata(w http.ResponseWriter, r *http.Request, meta
 	// sync keeps the small frame allowance. See readLimitFor.
 	conn.SetReadLimit(h.readLimitFor(client))
 
+	// Queue the welcome before publishing the client or invoking observers:
+	// observers may fill the send queue, and the writer pump that drains it
+	// only starts at the end of this function.
+	welcome, _ := json.Marshal(Message{
+		Event: "__welcome",
+		Data:  mustMarshal(map[string]string{"clientId": clientID}),
+	})
+	client.send <- welcome
+
 	// Register the client and convert its in-flight capacity reservation into
 	// a live slot under the same lock.
 	h.mu.Lock()
@@ -936,12 +952,6 @@ func (h *Hub) ServeHTTPWithMetadata(w http.ResponseWriter, r *http.Request, meta
 	h.presence.add(clientID)
 	h.observe(func(o Observer) { o.ClientConnected(h, client, r) })
 
-	// Send client their ID first — before any broadcast from join handler
-	welcome, _ := json.Marshal(Message{
-		Event: "__welcome",
-		Data:  mustMarshal(map[string]string{"clientId": clientID}),
-	})
-	client.send <- welcome
 	h.initClientSync(client)
 
 	// Replay latched payloads to this client so it sees current state
@@ -1090,6 +1100,13 @@ func (c *Client) readPump() {
 		var msg Message
 		if err := json.Unmarshal(data, &msg); err != nil {
 			c.Hub.observe(func(o Observer) { o.MessageRejected(c.Hub, c, MessageMalformed) })
+			continue
+		}
+
+		// "join" and "leave" are server lifecycle callbacks, fired only by
+		// connection setup and teardown. A client sending them must not be
+		// able to re-invoke those handlers for its live connection.
+		if msg.Event == "join" || msg.Event == "leave" {
 			continue
 		}
 

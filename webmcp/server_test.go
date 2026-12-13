@@ -193,3 +193,51 @@ func TestServeRPCRequiresJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidRawSchemaFallsBackInManifestAndToolsList(t *testing.T) {
+	srv := webmcp.NewServer(webmcp.Config[testCaller]{
+		EndpointPath: "/mcp",
+		Tools: []webmcp.Tool[testCaller]{{
+			Name:        "broken",
+			Description: "broken schema",
+			InputSchema: json.RawMessage("{"),
+			Execute: func(_ context.Context, _ testCaller, _ json.RawMessage) (any, error) {
+				return map[string]any{}, nil
+			},
+		}},
+	})
+	rec := httptest.NewRecorder()
+	srv.ServeManifest(rec, httptest.NewRequest(http.MethodGet, "/tools", nil), testCaller{}, "caller")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("manifest status = %d body %q", rec.Code, rec.Body.String())
+	}
+	var manifest wire.Manifest
+	if err := json.Unmarshal(rec.Body.Bytes(), &manifest); err != nil {
+		t.Fatalf("manifest not decodable: %v body %q", err, rec.Body.String())
+	}
+	if len(manifest.Tools) != 1 {
+		t.Fatalf("manifest tools = %+v", manifest.Tools)
+	}
+	if !json.Valid(manifest.Tools[0].InputSchema) || !strings.Contains(string(manifest.Tools[0].InputSchema), "additionalProperties") {
+		t.Fatalf("manifest schema = %q, want valid fallback", manifest.Tools[0].InputSchema)
+	}
+
+	r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":7,"method":"tools/list"}`))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	srv.ServeRPC(w, r, testCaller{})
+	if w.Code != http.StatusOK {
+		t.Fatalf("tools/list status = %d body %q", w.Code, w.Body.String())
+	}
+	var resp wire.RPCResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("tools/list not decodable: %v body %q", err, w.Body.String())
+	}
+	if resp.Error != nil {
+		t.Fatalf("tools/list error = %+v", resp.Error)
+	}
+	raw, _ := json.Marshal(resp.Result)
+	if !strings.Contains(string(raw), "additionalProperties") || strings.Contains(string(raw), `"{"`) {
+		t.Fatalf("tools/list result schema not fallback: %s", raw)
+	}
+}

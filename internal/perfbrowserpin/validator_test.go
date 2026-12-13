@@ -416,6 +416,22 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 			want: "aggregate dependency assertion.env.DRAFT_PULL_REQUEST",
 		},
 		{
+			name: "aggregate fuzz binding omitted",
+			mutate: replace(
+				"          FUZZ: ${{ needs.changes.outputs.fuzz }}\n",
+				"",
+			),
+			want: "aggregate dependency assertion.env: missing field \"FUZZ\"",
+		},
+		{
+			name: "aggregate water runner binding omitted",
+			mutate: replace(
+				"          WATER_WEBGPU_RUNNER_ENABLED: ${{ vars.WATER_WEBGPU_RUNNER != '' }}\n",
+				"",
+			),
+			want: "aggregate dependency assertion.env: missing field \"WATER_WEBGPU_RUNNER_ENABLED\"",
+		},
+		{
 			name: "aggregate draft passes without full suite",
 			mutate: replace(
 				"            exit 1\n          fi\n",
@@ -783,7 +799,10 @@ func TestAggregateRunFailsClosed(t *testing.T) {
 }
 
 func runAggregate(t *testing.T, needs []string, draft bool, changedNeed, changedResult string) (string, error) {
-	return runAggregateWithEnv(t, needs, draft, changedNeed, changedResult, nil)
+	// Push to main with the opt-in water runner enabled: the one context
+	// where a water-webgpu-certification skip must fail closed.
+	return runAggregateWithEnv(t, needs, draft, changedNeed, changedResult,
+		[]string{"WATER_WEBGPU_RUNNER_ENABLED=true", "REF=refs/heads/main"})
 }
 
 func runAggregateWithEnv(t *testing.T, needs []string, draft bool, changedNeed, changedResult string, extraEnv []string) (string, error) {
@@ -812,7 +831,7 @@ func TestAggregateDomainSkips(t *testing.T) {
 		job     string
 		domains []string
 	}{
-		{"go-desktop-fuzz", []string{"DESKTOP"}}, {"desktop-macos", []string{"DESKTOP"}},
+		{"go-desktop-fuzz", []string{"DESKTOP", "FUZZ"}}, {"desktop-macos", []string{"DESKTOP"}},
 		{"js-tests", []string{"JS_CLIENT"}}, {"js-tests-b", []string{"JS_CLIENT"}},
 		{"js-tests-scene3d", []string{"SCENE3D"}}, {"js-tests-scene3d-b", []string{"SCENE3D"}},
 		{"scene3d-v1-browser-renderer-proof", []string{"SCENE3D"}}, {"scene3d-v1-adapter-proof", []string{"SCENE3D"}},
@@ -821,7 +840,7 @@ func TestAggregateDomainSkips(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.job, func(t *testing.T) {
-			disabled := []string{"EVENT_NAME=pull_request", "DESKTOP=false", "JS_CLIENT=false", "SCENE3D=false", "WASM=false", "BROWSER=false", "NESTED_MODS=false"}
+			disabled := []string{"EVENT_NAME=pull_request", "DESKTOP=false", "FUZZ=false", "JS_CLIENT=false", "SCENE3D=false", "WASM=false", "BROWSER=false", "NESTED_MODS=false"}
 			if output, err := runAggregateWithEnv(t, needs, false, tc.job, "skipped", disabled); err != nil {
 				t.Fatalf("disabled domain skip rejected: %v\n%s", err, output)
 			}
@@ -859,6 +878,43 @@ func TestAggregateAcceptsMainOnlyJobSkipOnPullRequest(t *testing.T) {
 				t.Fatalf("push skip accepted: %s", output)
 			}
 		})
+	}
+}
+
+// The water certification job only runs on main/master when its self-hosted
+// runner is configured. The aggregate accepts its skip in every other
+// context, and fails closed where it was expected to run.
+func TestAggregateWaterCertificationSkips(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("aggregate shell contract runs on the governed ubuntu-latest job")
+	}
+	needs := aggregateNeeds(true)
+	cases := []struct {
+		name    string
+		env     []string
+		wantErr bool
+	}{
+		{"pull request with runner enabled", []string{"EVENT_NAME=pull_request", "WATER_WEBGPU_RUNNER_ENABLED=true", "REF=refs/heads/main"}, false},
+		{"push with runner disabled", []string{"WATER_WEBGPU_RUNNER_ENABLED=false", "REF=refs/heads/main"}, false},
+		{"push to a feature ref with runner enabled", []string{"WATER_WEBGPU_RUNNER_ENABLED=true", "REF=refs/heads/topic"}, false},
+		{"push to main with runner enabled", []string{"WATER_WEBGPU_RUNNER_ENABLED=true", "REF=refs/heads/main"}, true},
+		{"push to master with runner enabled", []string{"WATER_WEBGPU_RUNNER_ENABLED=true", "REF=refs/heads/master"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			output, err := runAggregateWithEnv(t, needs, false, "water-webgpu-certification", "skipped", tc.env)
+			if tc.wantErr && err == nil {
+				t.Fatalf("skip accepted where water certification was expected\n%s", output)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("skip rejected: %v\n%s", err, output)
+			}
+		})
+	}
+	// A failure is never a skip, even where a skip would be accepted.
+	if output, err := runAggregateWithEnv(t, needs, false, "water-webgpu-certification", "failure",
+		[]string{"EVENT_NAME=pull_request", "WATER_WEBGPU_RUNNER_ENABLED=false", "REF=refs/heads/topic"}); err == nil {
+		t.Fatalf("failure accepted\n%s", output)
 	}
 }
 
@@ -1358,6 +1414,11 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 			want:   "aggregate test job.needs",
 		},
 		{
+			name:   "aggregate drops water-webgpu-certification",
+			mutate: removeAggregateSlot("water-webgpu-certification", "WATER_WEBGPU_CERTIFICATION_RESULT"),
+			want:   "aggregate test job.needs",
+		},
+		{
 			name: "aggregate needs reordered",
 			mutate: replace(
 				"      - browser-tests-b\n      - browser-tests-c\n",
@@ -1376,8 +1437,8 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 		{
 			name: "aggregate run skips browser-tests-c",
 			mutate: replace(
-				"            \"browser-tests-b=$BROWSER_TESTS_B_RESULT\" \\\n            \"browser-tests-c=$BROWSER_TESTS_C_RESULT\"\n",
-				"            \"browser-tests-b=$BROWSER_TESTS_B_RESULT\"\n",
+				"            \"browser-tests-c=$BROWSER_TESTS_C_RESULT\" \\\n",
+				"",
 			),
 			want: "aggregate dependency assertion.run",
 		},

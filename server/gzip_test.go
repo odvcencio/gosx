@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/andybalholm/brotli"
@@ -159,4 +160,23 @@ func decodeGzipResponse(t *testing.T, encoded []byte) []byte {
 		t.Fatalf("close gzip response: %v", err)
 	}
 	return decoded
+}
+
+func TestGzipMiddlewareRespectsExplicitGzipRejection(t *testing.T) {
+	handler := GzipMiddleware()(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("plain-text"))
+	}))
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("Accept-Encoding", "gzip;q=0, identity;q=1")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if got := rec.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("expected identity, got Content-Encoding %q", got)
+	}
+	if rec.Body.String() != "plain-text" {
+		t.Fatalf("expected plain body, got %q", rec.Body.String())
+	}
+	if vary := strings.Join(rec.Header().Values("Vary"), ","); !strings.Contains(vary, "Accept-Encoding") {
+		t.Fatalf("expected Accept-Encoding in Vary, got %q", vary)
+	}
 }

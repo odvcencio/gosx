@@ -224,3 +224,105 @@ func TestLeagueEndToEnd(t *testing.T) {
 		t.Fatalf("bad token = %d", code)
 	}
 }
+
+func TestCreateGroupWithDuplicateSeatsLeavesNoGroup(t *testing.T) {
+	clk := &fakeClock{}
+	clk.ns.Store(time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC).UnixNano())
+	l, c, stop := boot(t, t.TempDir(), clk)
+	defer stop()
+	code := c.do("POST", "/groups", "admin", map[string]any{"id": "spring", "name": "Spring", "seats": []string{"red", "red"}}, nil)
+	if code < 400 || code >= 500 {
+		t.Fatalf("duplicate seats = %d, want 4xx", code)
+	}
+	if _, err := l.Groups.Get("spring"); err == nil {
+		t.Fatal("group exists after failed create")
+	}
+	if code := c.do("GET", "/groups/spring", "", nil, nil); code != 404 {
+		t.Fatalf("GET failed group = %d, want 404", code)
+	}
+	if code := c.do("POST", "/groups", "admin", map[string]any{"id": "spring", "name": "Spring", "seats": []string{"red", "blue"}}, nil); code != 201 {
+		t.Fatalf("retry create = %d, want 201", code)
+	}
+	if ms := l.Groups.Members("spring"); len(ms) != 2 {
+		t.Fatalf("members after retry = %+v", ms)
+	}
+}
+
+func TestCreateInviteForMissingGroupIs404(t *testing.T) {
+	clk := &fakeClock{}
+	clk.ns.Store(time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC).UnixNano())
+	_, c, stop := boot(t, t.TempDir(), clk)
+	defer stop()
+	if code := c.do("POST", "/groups/ghost/invites", "admin", map[string]any{"uses": 1}, nil); code != 404 {
+		t.Fatalf("invite for missing group = %d, want 404", code)
+	}
+	if code := c.do("POST", "/groups", "admin", map[string]any{"id": "spring", "name": "Spring", "seats": []string{"red"}}, nil); code != 201 {
+		t.Fatalf("create group = %d", code)
+	}
+	if code := c.do("POST", "/groups/spring/invites", "admin", map[string]any{"uses": 1}, nil); code != 201 {
+		t.Fatalf("invite for existing group = %d, want 201", code)
+	}
+}
+
+func leagueOneSeat(t *testing.T) (*League, client, string) {
+	t.Helper()
+	clk := &fakeClock{}
+	clk.ns.Store(time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC).UnixNano())
+	l, c, stop := boot(t, t.TempDir(), clk)
+	t.Cleanup(stop)
+	if code := c.do("POST", "/groups", "admin", map[string]any{"id": "spring", "name": "Spring", "seats": []string{"red"}}, nil); code != 201 {
+		t.Fatalf("create group = %d", code)
+	}
+	var inv identity.Invite
+	c.do("POST", "/groups/spring/invites", "admin", map[string]any{"seat": "red"}, &inv)
+	if code := c.do("POST", "/groups/spring/rounds", "admin", map[string]any{"intervalSeconds": 86400, "firstDeadlineSeconds": 3600}, nil); code != 201 {
+		t.Fatalf("schedule = %d", code)
+	}
+	var joined struct{ Token string }
+	if code := c.do("POST", "/join", "", map[string]any{"code": inv.Code, "name": "Ada"}, &joined); code != 200 {
+		t.Fatalf("join = %d", code)
+	}
+	return l, c, joined.Token
+}
+
+func TestFinishedReplayForCompletedRoundDoesNotFinishNext(t *testing.T) {
+	l, c, token := leagueOneSeat(t)
+	ctx := context.Background()
+	body := map[string]any{"round": 1}
+	if code := c.do("POST", "/groups/spring/finished", token, body, nil); code != 200 {
+		t.Fatalf("finish round 1 = %d", code)
+	}
+	// A repeat for the still-open round is idempotent.
+	if code := c.do("POST", "/groups/spring/finished", token, body, nil); code != 200 {
+		t.Fatalf("repeat finish round 1 = %d", code)
+	}
+	if n, _ := l.Runner.RunDue(ctx); n != 1 {
+		t.Fatalf("round 1 did not advance (n=%d)", n)
+	}
+	// The original request retried after the advance must not finish round 2.
+	if code := c.do("POST", "/groups/spring/finished", token, body, nil); code != 409 {
+		t.Fatalf("replay round 1 after advance = %d, want 409", code)
+	}
+	if n, _ := l.Runner.RunDue(ctx); n != 0 {
+		t.Fatalf("replay advanced round 2 (n=%d)", n)
+	}
+	if _, ok := l.cfg.Store.Get(finishedKey("spring", 2, "red")); ok {
+		t.Fatal("round 2 seat marked finished by replay")
+	}
+}
+
+func TestCompletedRoundsDoNotRetainFinishedKeys(t *testing.T) {
+	l, c, token := leagueOneSeat(t)
+	ctx := context.Background()
+	for round := uint64(1); round <= 5; round++ {
+		if code := c.do("POST", "/groups/spring/finished", token, map[string]any{"round": round}, nil); code != 200 {
+			t.Fatalf("finish round %d = %d", round, code)
+		}
+		if n, _ := l.Runner.RunDue(ctx); n != 1 {
+			t.Fatalf("round %d did not advance (n=%d)", round, n)
+		}
+		if keys := l.cfg.Store.Keys("league/finished/spring/"); len(keys) != 0 {
+			t.Fatalf("after round %d retained finished keys %v", round, keys)
+		}
+	}
+}

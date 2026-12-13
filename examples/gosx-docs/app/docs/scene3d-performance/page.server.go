@@ -5,7 +5,7 @@ import (
 	"m31labs.dev/gosx/route"
 )
 
-const scene3dPerfDescription = "Scene preloads, GoSXMipChain streaming, WebGPU RenderGraph aliasing, WebGL2 VAO/UBO turbo, binary command rings, and perf/scene3d_bench guidance."
+const scene3dPerfDescription = "Diagnose Scene3D loading and CPU and GPU costs."
 
 func init() {
 	docsapp.RegisterStaticDocsPage("Scene3D performance", scene3dPerfDescription, route.FileModuleOptions{
@@ -14,8 +14,9 @@ func init() {
 				"mode":        "",
 				"title":       "Scene3D performance",
 				"description": scene3dPerfDescription,
-				"tags":        []string{"scene3d", "performance", "preload", "webgpu", "webgl", "command-ring", "benchmark", "mobile"},
+				"tags":        []string{"scene3d", "performance", "bottleneck", "webgpu cpu", "frame time", "blackglass", "material updates", "patch transforms", "preload", "webgpu", "webgl", "command-ring", "benchmark", "mobile"},
 				"toc": []map[string]string{
+					{"href": "#find-bottleneck", "label": "Find the bottleneck"},
 					{"href": "#preloads", "label": "Scene-driven preloads & streaming"},
 					{"href": "#rendergraph-aliasing", "label": "RenderGraph aliasing & GPU culling"},
 					{"href": "#webgl-turbo", "label": "WebGL2 VAO/UBO turbo & shaders"},

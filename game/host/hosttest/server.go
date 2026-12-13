@@ -103,8 +103,8 @@ type Server struct {
 	ln    net.Listener
 	srv   *http.Server
 
-	mut sync.Mutex // serializes mutators: one unacknowledged change at a time
-	wmu sync.Mutex // serializes socket writes
+	mut chan struct{} // serializes mutators: one unacknowledged change at a time
+	wmu sync.Mutex    // serializes socket writes
 
 	mu       sync.Mutex
 	unauth   int
@@ -168,6 +168,7 @@ func StartWith(ctx context.Context, opts Options) (*Server, error) {
 		port:    ln.Addr().(*net.TCPAddr).Port,
 		done:    make(chan struct{}),
 		ready:   make(chan struct{}),
+		mut:     make(chan struct{}, 1),
 		desired: map[int]host.GamepadState{},
 		applies: map[uint64]*applyWaiter{},
 		watches: map[uint64]*watchWaiter{},
@@ -506,8 +507,25 @@ func snapshot(m map[int]host.GamepadState) []host.GamepadState {
 // the page's receipt. If ctx ends first the change may still apply later: the
 // desired state stays as sent. If the page rejects the change it reverts.
 func (s *Server) mutate(ctx context.Context, op, at string, frame uint64, edit func(map[int]host.GamepadState) error) (Receipt, error) {
-	s.mut.Lock()
-	defer s.mut.Unlock()
+	// Acquire the single-mutation slot on the caller's clock: a mutation
+	// queued behind a page that never receipts must still meet its deadline
+	// and must never be transmitted. A mutation that takes the slot without
+	// waiting keeps the documented semantics (it is sent even if ctx has
+	// since ended, and may apply when the page wakes).
+	select {
+	case s.mut <- struct{}{}:
+	default:
+		select {
+		case s.mut <- struct{}{}:
+		case <-ctx.Done():
+			return Receipt{}, s.wrap(op, ctx.Err())
+		}
+		if err := ctx.Err(); err != nil {
+			<-s.mut
+			return Receipt{}, s.wrap(op, err)
+		}
+	}
+	defer func() { <-s.mut }()
 	s.mu.Lock()
 	conn, err := s.liveLocked()
 	if err != nil {
@@ -566,6 +584,10 @@ func (s *Server) SetPad(ctx context.Context, index int, state host.GamepadState)
 		if state.Index != index {
 			return fmt.Errorf("state.Index %d does not match index %d", state.Index, index)
 		}
+		// Clone the caller's slices: later Pad reads and snapshots must not
+		// observe edits the caller makes after this call.
+		state.Buttons = append([]float64(nil), state.Buttons...)
+		state.Axes = append([]float64(nil), state.Axes...)
 		m[index] = state
 		return nil
 	})

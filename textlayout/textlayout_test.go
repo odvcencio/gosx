@@ -604,3 +604,88 @@ func lineTexts(lines []Line) []string {
 	}
 	return out
 }
+
+func TestCachingMeasurerBoundedCache(t *testing.T) {
+	spy := &spyMeasurer{}
+	cached := NewCachingMeasurer(spy)
+	cached.maxEntries = 3
+	cached.maxBytes = 1 << 20
+	fonts := []string{"f0", "f1", "f2", "f3", "f4"}
+	for _, font := range fonts {
+		widths, err := cached.MeasureBatch(font, []string{"hello"})
+		if err != nil {
+			t.Fatalf("MeasureBatch(%q): %v", font, err)
+		}
+		if len(widths) != 1 || widths[0] != 5 {
+			t.Fatalf("MeasureBatch(%q) = %v, want [5]", font, widths)
+		}
+	}
+	if len(cached.cache) > 3 {
+		t.Fatalf("cache holds %d entries, want at most 3", len(cached.cache))
+	}
+	if cached.cacheBytes > 1<<20 {
+		t.Fatalf("cacheBytes = %d over budget", cached.cacheBytes)
+	}
+	calls := spy.calls
+	widths, err := cached.MeasureBatch("f0", []string{"hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if widths[0] != 5 {
+		t.Fatalf("remeasured evicted width = %v, want 5", widths[0])
+	}
+	if spy.calls != calls+1 {
+		t.Fatalf("evicted entry was not remeasured: calls %d -> %d", calls, spy.calls)
+	}
+
+	// An individually oversized key is measured but not retained.
+	cached.maxEntries = 10
+	cached.maxBytes = 8
+	if _, err := cached.MeasureBatch("longfontname", []string{"longtextvalue"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cached.cache[cacheKey("longfontname", "longtextvalue")]; ok {
+		t.Fatal("oversized entry was retained in cache")
+	}
+}
+
+func TestSoftHyphenBreakOnlyWhenHyphenFits(t *testing.T) {
+	text := "ab\u00adcd"
+	for _, tc := range []struct {
+		width    float64
+		wantText []string
+	}{
+		{width: 2, wantText: []string{"ab", "cd"}},
+		{width: 3, wantText: []string{"ab-", "cd"}},
+	} {
+		result, err := LayoutText(text, MonospaceMeasurer{Advance: 1}, "mono", PrepareOptions{WhiteSpace: WhiteSpaceNormal}, LayoutOptions{MaxWidth: tc.width, LineHeight: 1})
+		if err != nil {
+			t.Fatalf("width %v LayoutText: %v", tc.width, err)
+		}
+		if got := lineTexts(result.Lines); !slices.Equal(got, tc.wantText) {
+			t.Fatalf("width %v lines = %q, want %q", tc.width, got, tc.wantText)
+		}
+		for i, line := range result.Lines {
+			if line.Width > tc.width {
+				t.Fatalf("width %v line %d width %v exceeds max: %+v", tc.width, i, line.Width, result.Lines)
+			}
+		}
+
+		ranges, err := LayoutTextRanges(text, MonospaceMeasurer{Advance: 1}, "mono", PrepareOptions{WhiteSpace: WhiteSpaceNormal}, LayoutOptions{MaxWidth: tc.width, LineHeight: 1})
+		if err != nil {
+			t.Fatalf("width %v LayoutTextRanges: %v", tc.width, err)
+		}
+		if len(ranges.Lines) != len(tc.wantText) {
+			t.Fatalf("width %v range lines = %+v, want %d lines", tc.width, ranges.Lines, len(tc.wantText))
+		}
+		for i, line := range ranges.Lines {
+			if line.Width > tc.width {
+				t.Fatalf("width %v range line %d width %v exceeds max", tc.width, i, line.Width)
+			}
+		}
+		wantSoft := tc.width >= 3
+		if ranges.Lines[0].SoftBreak != wantSoft {
+			t.Fatalf("width %v first line SoftBreak = %v, want %v", tc.width, ranges.Lines[0].SoftBreak, wantSoft)
+		}
+	}
+}

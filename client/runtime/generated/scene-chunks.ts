@@ -26,4 +26,5 @@ const SCENE_LAZY_CHUNK_SPECS: readonly SceneLazyChunkSpec[] = [
   sceneChunkSpec("world-stream", "world_stream", "__gosx_scene3d_floating_origin_api"),
   sceneChunkSpec("pipeline-idb-cache"),
   sceneChunkSpec("postfx-webgpu"),
+  sceneChunkSpec("hdr"),
 ];

@@ -16,11 +16,27 @@ const ts = createRequire(import.meta.url)('../runtime/node_modules/typescript');
 const mount = fs.readFileSync(path.join(root, 'client/runtime/scene3d/mount-webgl.ts'), 'utf8');
 const looks = ts.transpileModule(fs.readFileSync(path.join(root, 'client/runtime/scene3d/model-looks.ts'), 'utf8'),
   { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-function functions(first, next) {
+function functions(first: any, next: any) {
   const from = mount.indexOf('  function ' + first + '(');
   const to = mount.indexOf('  function ' + next + '(');
   assert.ok(from >= 0 && to > from, first + ' .. ' + next);
-  return mount.slice(from, to);
+  return hydrationTranspile(mount.slice(from, to));
+}
+const hydrationRaw = fs.readFileSync(path.join(root, 'client/runtime/scene3d/model-hydration.ts'), 'utf8');
+function hydrationTranspile(text: any) {
+  return ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+}
+function hydrationFunctions(first: any, next: any) {
+  const from = hydrationRaw.indexOf('  function ' + first + '(');
+  const to = hydrationRaw.indexOf('  function ' + next + '(');
+  assert.ok(from >= 0 && to > from, first + ' .. ' + next);
+  return hydrationTranspile(hydrationRaw.slice(from, to));
+}
+function hydrationAsyncFunction(first: any, next: any) {
+  const from = hydrationRaw.indexOf('  async function ' + first + '(');
+  const to = hydrationRaw.indexOf('  async function ' + next + '(');
+  assert.ok(from >= 0 && to > from, first + ' .. ' + next);
+  return hydrationTranspile(hydrationRaw.slice(from, to));
 }
 
 function fixture() {
@@ -31,15 +47,15 @@ function fixture() {
     if (name === '10-runtime-scene-core.ts') text = text.slice(0, text.indexOf('// Scene3D shared API'));
     vm.runInContext(text, context, { filename: name });
   }
-  context.sceneOwns = (value, key) => Boolean(value) && Object.prototype.hasOwnProperty.call(value, key);
+  context.sceneOwns = (value: any, key: any) => Boolean(value) && Object.prototype.hasOwnProperty.call(value, key);
   context.poses = [];
   context.reloads = 0;
-  context.sceneApplyModelSkinPose = (record) => { context.poses.push(record.id); };
+  context.sceneApplyModelSkinPose = (record: any) => { context.poses.push(record.id); };
   context.sceneRehydrateModelsAfterCommand = () => { context.reloads += 1; return Promise.resolve('reloading'); };
   context.sceneApplyModelComputedPose = () => false;
   context.sceneApplyStaticModelObjectTransform = () => {};
   vm.runInContext(
-    functions('sceneModelLocalTransformVector', 'sceneModelMaxScale') +
+    hydrationFunctions('sceneModelLocalTransformVector', 'sceneModelFitMode') +
     functions('sceneModelTransformMatrix', 'sceneCloneModelAnimations') +
     functions('sceneApplyModelLiveOpacity', 'sceneApplyModelComputedPose') +
     functions('sceneApplyModelLivePatch', 'sceneApplyModelLiveEvent') +
@@ -59,7 +75,7 @@ function fixture() {
     "  { id: 'home-02', src: '/a.glb', morphWeights: null }],",
     "  _modelSkins: [lineman, back, plain], _modelAnimations: [back] };",
   ].join('\n'), context);
-  return expression => vm.runInContext(expression, context);
+  return (expression: any) => vm.runInContext(expression, context);
 }
 
 test('a patch changes one model\'s weights in place and poses it', () => {
@@ -98,7 +114,7 @@ test('scale and visibility patch the record and its root transform', () => {
   assert.equal(run('state.models[0].scaleY'), 1.05);
   assert.equal(run('state.models[0].visible'), false);
   const rt = Array.from(run('lineman.rootTransform'));
-  assert.ok(rt.some(v => Math.abs(v - 1.05) < 1e-6), 'the root transform carries the scale: ' + JSON.stringify(rt));
+  assert.ok(rt.some((v: any) => Math.abs(v - 1.05) < 1e-6), 'the root transform carries the scale: ' + JSON.stringify(rt));
   assert.equal(run('lineman.poseDirty'), true);
   assert.equal(run('poses.length'), 0, 'no weights, no fold');
 });
@@ -117,23 +133,24 @@ test('a visibility patch hides and shows an animated model\'s objects', () => {
 // --- attachments (scene.Attachment) -------------------------------------------
 
 function attachFixture() {
-  const context = vm.createContext({ window: {}, console: { warn: (...a) => context.warnings.push(a.join(' ')) }, Float32Array, Map, Set, WeakMap, Promise });
+  const context = vm.createContext({ window: {}, console: { warn: (...a: any[]) => context.warnings.push(a.join(' ')) }, Float32Array, Map, Set, WeakMap, Promise });
   context.warnings = [];
   for (const name of ['10-runtime-primitives.ts', '10-runtime-scene-utils.ts', '11-scene-math.ts']) {
     vm.runInContext(fs.readFileSync(path.join(root, 'client/js/bootstrap-src', name), 'utf8'), context, { filename: name });
   }
-  context.sceneOwns = (value, key) => Boolean(value) && Object.prototype.hasOwnProperty.call(value, key);
+  context.sceneOwns = (value: any, key: any) => Boolean(value) && Object.prototype.hasOwnProperty.call(value, key);
   context.gear = { objects: [
     { id: 'mask-cage-prim-0', vertices: { count: 3, positions: new Float32Array(9) } },
     { id: 'visor-prim-0', vertices: { count: 2, positions: new Float32Array(6) } },
   ] };
   context.loadSceneModelAsset = async () => context.gear;
-  context.sceneModelHydrationAPI = () => ({ instantiateObject: (raw, model, prefix, index, skins) => Object.assign({}, raw, {
+  context.sceneInstantiateModelObject = (raw: any, model: any, prefix: any, index: any, skins: any) => Object.assign({}, raw, {
     id: prefix + '/' + index, skin: skins[raw.skinIndex], owner: model,
-    _modelHidden: context.sceneModelEffectivelyHidden(model, raw) }) });
+    _modelHidden: context.sceneModelEffectivelyHidden(model, raw) });
   context.sceneModelMaxScale = () => 1;
   context.sceneModelZeroOpacityHidesObject = () => false;
-  vm.runInContext(functions('sceneModelEffectivelyHidden', 'sceneApplyModelObjectHiddenState') + looks, context);
+  vm.runInContext(functions('sceneModelEffectivelyHidden', 'sceneApplyModelObjectHiddenState') + looks +
+    hydrationAsyncFunction('sceneInstantiateModelAttachments', 'sceneStageModelHydration'), context);
   vm.runInContext([
     "const asset = { nodes: [{ name: 'pelvis' }, { name: 'chest' }, { name: 'head' }] };",
     "const skins = [{ joints: [0, 1, 2] }];",
@@ -143,7 +160,7 @@ function attachFixture() {
     "  { name: 'tail', src: '/gear.glb', mesh: 'visor', joint: 'tail', hidden: false, material: null }] };",
     "const staged = { objects: [] }, ids = [];",
   ].join('\n'), context);
-  return expression => vm.runInContext(expression, context);
+  return (expression: any) => vm.runInContext(expression, context);
 }
 
 test('attachments bind their meshes wholly to one joint of the host skin', async () => {
@@ -235,7 +252,7 @@ test('the WebGPU material signature is rebuilt only when a field of the material
   assert.ok(from > 0 && to > from);
   const context = vm.createContext({ window: { __gosx_scene3d_counters: {} }, JSON, Object, WeakMap, Array });
   vm.runInContext('var materialCacheFields = ["color", "roughness", "textureDescriptors"];' + source.slice(from, to).replace(/: any\)/g, ')').replace(/\): string \{/g, ') {').replace(/value: any/g, 'value'), context);
-  const sign = (m) => vm.runInContext('webGPUMaterialSignature', context)(m);
+  const sign = (m: any) => vm.runInContext('webGPUMaterialSignature', context)(m);
   const builds = () => context.window.__gosx_scene3d_counters.materialSignatures;
   const material = { color: '#fff', roughness: 0.5, textureDescriptors: { albedo: { wrap: 'repeat' } } };
   const first = sign(material);
@@ -248,4 +265,20 @@ test('the WebGPU material signature is rebuilt only when a field of the material
   material.textureDescriptors.albedo.wrap = 'clamp';
   assert.notEqual(sign(material), second, 'an edit of a nested descriptor shows');
   assert.equal(builds(), 3);
+});
+
+test('an attachment named constructor hydrates and toggles like any other name', async () => {
+  const run = attachFixture();
+  run([
+    "window.__gosx_scene3d_gltf_api = { mergeGear: function(meta, pieces) { window.__mergedCounts = pieces.map(p => p.count); } };",
+    "model.attachments = [{ name: 'constructor', src: '/gear.glb', mesh: 'mask-cage', joint: 'head', hidden: false, material: null }];",
+    "var host = { _morphAnim: {}, skin: skins[0], vertices: { count: 99, positions: new Float32Array(9) } };",
+    "staged.objects.push(host);",
+  ].join('\n'));
+  await run('sceneInstantiateModelAttachments({}, 1, model, asset, skins, "home-00", staged, ids)');
+  assert.deepEqual([...run('window.__mergedCounts')], [3], 'the constructor-named gear merged into the host');
+  run("model.attachments[0].hidden = true; sceneMergeModelGear(host, model.attachments);");
+  assert.deepEqual([...run('window.__mergedCounts')], [], 'hidden gear leaves the merged body');
+  run("model.attachments[0].hidden = false; sceneMergeModelGear(host, model.attachments);");
+  assert.deepEqual([...run('window.__mergedCounts')], [3], 'shown gear restores its vertex count');
 });

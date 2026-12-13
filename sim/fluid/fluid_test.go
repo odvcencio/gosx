@@ -247,3 +247,40 @@ func TestPressureFinalBudgetIterationCount(t *testing.T) {
 		t.Fatalf("single-budget projection: %+v %v", stats, err)
 	}
 }
+
+func TestExportedFieldSamplesAtCellCenters(t *testing.T) {
+	for _, size := range [][3]int{{2, 2, 1}, {3, 2, 2}} {
+		const cw = 1.0
+		grid, err := New(size, cw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for z := range size[2] {
+			for y := range size[1] {
+				for x := range size[0] {
+					v := float32(1 + x + 10*y + 100*z)
+					if !grid.SetDensity([3]int{x, y, z}, v) {
+						t.Fatalf("SetDensity z=%d y=%d x=%d rejected", z, y, x)
+					}
+				}
+			}
+		}
+		f := grid.DensityField()
+		for z := range size[2] {
+			for y := range size[1] {
+				for x := range size[0] {
+					want := float32(1 + x + 10*y + 100*z)
+					got := f.SampleScalar((float32(x)+0.5)*cw, (float32(y)+0.5)*cw, (float32(z)+0.5)*cw)
+					if got != got || math.Abs(float64(got-want)) > 1e-6 {
+						t.Fatalf("size %v cell (%d,%d,%d): sampled %v, want %v", size, x, y, z, got, want)
+					}
+				}
+			}
+		}
+		// Velocity export shares the same bounds.
+		vf := grid.VelocityField()
+		if vf.Bounds.Min != [3]float32{0, 0, 0} || vf.Bounds.Max[2] != float32(size[2])*cw {
+			t.Fatalf("velocity bounds = %+v, want outer faces", vf.Bounds)
+		}
+	}
+}

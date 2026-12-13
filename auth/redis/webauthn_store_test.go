@@ -189,3 +189,31 @@ func TestWebAuthnStoreConcurrentInsertHasOneOwner(t *testing.T) {
 		}
 	}
 }
+
+func TestWebAuthnStoreRejectsBackwardCounter(t *testing.T) {
+	mini := miniredis.RunT(t)
+	client := goredis.NewClient(&goredis.Options{Addr: mini.Addr()})
+	defer client.Close()
+	store := NewWebAuthnStore(client, Options{Prefix: "gosx:test"})
+	if err := store.SaveCredential(auth.WebAuthnCredential{ID: "cred-123", User: auth.User{ID: "ada"}, PublicKey: []byte("k"), Algorithm: -7, SignCount: 12}); err != nil {
+		t.Fatal(err)
+	}
+	for _, count := range []uint32{11, 0, 12} {
+		if err := store.UpdateCounter("cred-123", count, time.Now()); !errors.Is(err, auth.ErrWebAuthnCounterInvalid) {
+			t.Fatalf("update counter %d: error = %v, want ErrWebAuthnCounterInvalid", count, err)
+		}
+	}
+	credential, err := store.Credential("cred-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if credential.SignCount != 12 {
+		t.Fatalf("stored counter moved to %d, want 12", credential.SignCount)
+	}
+	if err := store.SaveCredential(auth.WebAuthnCredential{ID: "counterless", User: auth.User{ID: "ada"}, PublicKey: []byte("k"), Algorithm: -7}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateCounter("counterless", 0, time.Now()); err != nil {
+		t.Fatalf("zero-to-zero counter rejected: %v", err)
+	}
+}

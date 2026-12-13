@@ -955,3 +955,71 @@ func countRuntimeJSONCanvasEventKind(events []ProbeEvent, want int) int {
 	}
 	return count
 }
+
+func TestRuntimeJSONProbePreservesAccessorGlobals(t *testing.T) {
+	d := requireOuroborosProbeDriver(t, 15*time.Second)
+	script, err := RuntimeJSONProbeScript([]string{"__gosx_sample"})
+	if err != nil {
+		t.Fatalf("RuntimeJSONProbeScript: %v", err)
+	}
+	if err := injectRuntimeJSONProbeForTest(d, script); err != nil {
+		t.Fatalf("inject probe: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html><html><body><script>
+try {
+  var stored = 7;
+  var receiver = {marker: "receiver"};
+  Object.defineProperty(window, "__gosx_sample", {
+    configurable: true,
+    enumerable: true,
+    get: function() { return this === window ? stored : -1; },
+    set: function(value) { stored = value; }
+  });
+  window.__accessorBefore = window.__gosx_sample;
+  window.__gosxOuroborosProbe.refresh();
+  window.__accessorAfterRefresh = window.__gosx_sample;
+  window.__gosx_sample = 42;
+  window.__accessorAfterSet = window.__gosx_sample;
+  var desc = Object.getOwnPropertyDescriptor(window, "__gosx_sample");
+  window.__accessorKind = {
+    hasGet: typeof desc.get === "function",
+    hasSet: typeof desc.set === "function",
+    hasValue: "value" in desc
+  };
+} catch (e) { window.__accessorError = String(e && e.stack || e); }
+</script></body></html>`)
+	}))
+	defer srv.Close()
+	if err := d.Navigate(srv.URL); err != nil {
+		t.Fatalf("Navigate: %v", err)
+	}
+	if err := d.WaitReady(); err != nil {
+		t.Fatalf("WaitReady: %v", err)
+	}
+	if err := d.Evaluate(`new Promise(r => setTimeout(r, 250))`, nil); err != nil {
+		t.Fatalf("wait scan: %v", err)
+	}
+	var got struct {
+		Error        string `json:"error"`
+		Before       int    `json:"before"`
+		AfterRefresh int    `json:"afterRefresh"`
+		AfterSet     int    `json:"afterSet"`
+		HasGet       bool   `json:"hasGet"`
+		HasSet       bool   `json:"hasSet"`
+		HasValue     bool   `json:"hasValue"`
+	}
+	if err := d.Evaluate(`({error: window.__accessorError || "", before: window.__accessorBefore, afterRefresh: window.__accessorAfterRefresh, afterSet: window.__accessorAfterSet, hasGet: window.__accessorKind.hasGet, hasSet: window.__accessorKind.hasSet, hasValue: window.__accessorKind.hasValue})`, &got); err != nil {
+		t.Fatalf("query accessor result: %v", err)
+	}
+	if got.Error != "" {
+		t.Fatalf("page error: %s", got.Error)
+	}
+	if got.Before != 7 || got.AfterRefresh != 7 || got.AfterSet != 42 {
+		t.Fatalf("accessor values before=%d afterRefresh=%d afterSet=%d, want 7/7/42", got.Before, got.AfterRefresh, got.AfterSet)
+	}
+	if !got.HasGet || !got.HasSet || got.HasValue {
+		t.Fatalf("descriptor after refresh = get:%v set:%v value:%v, want an accessor", got.HasGet, got.HasSet, got.HasValue)
+	}
+}

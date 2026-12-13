@@ -238,7 +238,7 @@ func ImageHandler(rootDir string) http.Handler {
 				return
 			}
 			w.Header().Set("Content-Type", contentType)
-			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
 			w.WriteHeader(http.StatusOK)
 			return
 		}
@@ -258,7 +258,7 @@ func ImageHandler(rootDir string) http.Handler {
 		}
 
 		w.Header().Set("Content-Type", variant.contentType)
-		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(variant.data)
 	})

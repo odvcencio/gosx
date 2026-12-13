@@ -157,6 +157,7 @@ func TestRenderCacheMakesRerunFree(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := mock.Calls.Load()
+	firstOutDir := o.OutDir
 	o.OutDir = filepath.Join(t.TempDir(), "out2")
 	second, err := Render(context.Background(), o)
 	if err != nil {
@@ -171,8 +172,17 @@ func TestRenderCacheMakesRerunFree(t *testing.T) {
 	// Output is byte-identical.
 	for _, p := range first.Packs {
 		for _, a := range p.Manifest.Atlases {
-			x, _ := os.ReadFile(filepath.Join(filepath.Dir(o.OutDir), "out", p.Name, a.File))
-			_ = x
+			want, err := os.ReadFile(filepath.Join(firstOutDir, p.Name, a.File))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(filepath.Join(o.OutDir, p.Name, a.File))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(want, got) {
+				t.Errorf("warm atlas %s/%s differs from the cold render", p.Name, a.File)
+			}
 		}
 	}
 	a, _ := os.ReadFile(filepath.Join(o.OutDir, "pa", ManifestFile))
@@ -373,5 +383,90 @@ func TestPackSpecValidation(t *testing.T) {
 	m.Phrases = append(m.Phrases, speech.RenderPhrase{Key: "lit/Takes The Lead!", Text: "x", Voice: "announcer", Pack: "pa"})
 	if err := m.Validate(); err == nil || !strings.Contains(err.Error(), "stem") {
 		t.Errorf("colliding stems: %v", err)
+	}
+}
+
+func singlePhraseManifest(provider string) *speech.RenderManifest {
+	return &speech.RenderManifest{
+		Voices: map[string]speech.Voice{"narrator": {Provider: provider, VoiceID: "v1"}},
+		Phrases: []speech.RenderPhrase{
+			{Key: "hi", Text: "hello there", Voice: "narrator", Variants: []string{"mid"}},
+		},
+	}
+}
+
+func TestRenderRejectsTraversalVoiceName(t *testing.T) {
+	root := t.TempDir()
+	sentinel := filepath.Join(root, "narrator.wav")
+	if err := os.WriteFile(sentinel, []byte("keep me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := singlePhraseManifest("mock")
+	m.Voices["../narrator"] = m.Voices["narrator"]
+	delete(m.Voices, "narrator")
+	m.Phrases[0].Voice = "../narrator"
+	o := Options{Manifest: m, OutDir: filepath.Join(root, "pack"), CacheDir: filepath.Join(root, "cache"),
+		Providers: map[string]Provider{"mock": &Mock{}}, DefaultProvider: "mock"}
+	if _, err := Render(context.Background(), o); err == nil {
+		t.Fatal("Render accepted a traversing voice name")
+	}
+	data, err := os.ReadFile(sentinel)
+	if err != nil || string(data) != "keep me" {
+		t.Fatalf("sentinel outside the output root changed: %q, %v", data, err)
+	}
+}
+
+func TestRenderRejectsEmptyOverride(t *testing.T) {
+	m := singlePhraseManifest("mock")
+	m.Phrases[0].Override = map[string]string{"mid": ""}
+	o := opts(t, &Mock{})
+	o.Manifest = m
+	o.Providers = map[string]Provider{"mock": &Mock{}}
+	if _, err := Render(context.Background(), o); err == nil {
+		t.Fatal("Render accepted an empty variant override")
+	}
+}
+
+func TestRenderCorruptCacheEntryStillHitsBudget(t *testing.T) {
+	mock := &paidMock{}
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	mk := func(out string, maxChars int) Options {
+		return Options{Manifest: singlePhraseManifest("paid"), OutDir: out, CacheDir: cacheDir,
+			Providers: map[string]Provider{"paid": mock}, DefaultProvider: "paid", MaxChars: maxChars}
+	}
+	if _, err := Render(context.Background(), mk(filepath.Join(t.TempDir(), "out1"), 1<<20)); err != nil {
+		t.Fatal(err)
+	}
+	calls := mock.Calls.Load()
+	entries, err := os.ReadDir(cacheDir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("cache entries = %v, %v", entries, err)
+	}
+	// Truncate the paid entry so Stat still sees it but parsing fails.
+	if err := os.Truncate(filepath.Join(cacheDir, entries[0].Name()), 4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Render(context.Background(), mk(filepath.Join(t.TempDir(), "out2"), 0)); err == nil {
+		t.Fatal("rerun with a corrupt cache entry and zero budget rendered")
+	}
+	if got := mock.Calls.Load(); got != calls {
+		t.Fatalf("provider calls went %d -> %d despite the zero budget", calls, got)
+	}
+}
+
+func TestProcessClipRejectsLowRateExpansion(t *testing.T) {
+	// The finding's trigger: 48k frames declaring 1 Hz asks the resampler
+	// for billions of output frames at 48 kHz.
+	a := loudness.Audio{Rate: 1, Samples: make([]float64, 48000)}
+	if _, _, err := ProcessClip(a, ProcessOptions{Rate: 48000, TrimDB: -50, PadMs: 6, TargetLUFS: -23, CeilingDBTP: -1}); err == nil {
+		t.Fatal("1 Hz source accepted")
+	}
+	// Valid rates can still project past the frame limit.
+	big := loudness.Audio{Rate: 8000, Samples: make([]float64, 12_000_000)}
+	if _, _, err := ProcessClip(big, ProcessOptions{Rate: 48000, TrimDB: -50, PadMs: 6, TargetLUFS: -23, CeilingDBTP: -1}); err == nil {
+		t.Fatal("oversized projected clip accepted")
+	}
+	if _, _, err := ProcessClip(loudness.Audio{Rate: 48000, Samples: make([]float64, 4800)}, ProcessOptions{Rate: 0}); err == nil {
+		t.Fatal("zero destination rate accepted")
 	}
 }

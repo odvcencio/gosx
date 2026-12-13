@@ -103,11 +103,39 @@ func (a TextAtlas) normalized() TextAtlas {
 // Size returns the atlas texture size in pixels.
 func (a TextAtlas) Size() (width, height int) {
 	n := a.normalized()
-	rows := (len(n.Labels) + n.Columns - 1) / n.Columns
+	rows := textAtlasRows(n)
 	if rows < 1 {
 		rows = 1
 	}
 	return n.Columns * n.CellWidth, rows * n.CellHeight
+}
+
+// textAtlasRows counts cell rows without an addition that could overflow.
+func textAtlasRows(n TextAtlas) int {
+	if n.Columns <= 0 {
+		return 0
+	}
+	rows := len(n.Labels) / n.Columns
+	if len(n.Labels)%n.Columns != 0 {
+		rows++
+	}
+	return rows
+}
+
+// textAtlasDimensionsValid reports whether the normalized atlas fits the
+// per-side limit, comparing by division so oversized dimensions cannot wrap.
+func textAtlasDimensionsValid(n TextAtlas) bool {
+	if n.Columns <= 0 || n.CellWidth <= 0 || n.CellHeight <= 0 {
+		return false
+	}
+	if n.Columns > textAtlasMaxSide/n.CellWidth {
+		return false
+	}
+	rows := textAtlasRows(n)
+	if rows < 1 {
+		rows = 1
+	}
+	return rows <= textAtlasMaxSide/n.CellHeight
 }
 
 // Validate reports an atlas the browser cannot draw: no ID, an ID with
@@ -122,8 +150,8 @@ func (a TextAtlas) Validate() error {
 			return fmt.Errorf("scene: text atlas ID %q may use only letters, digits, - and _", a.ID)
 		}
 	}
-	w, h := a.Size()
-	if w > textAtlasMaxSide || h > textAtlasMaxSide {
+	if !textAtlasDimensionsValid(a.normalized()) {
+		w, h := a.Size()
 		return fmt.Errorf("scene: text atlas %q is %dx%d pixels; the limit is %d per side (use smaller cells or another atlas)", a.ID, w, h, textAtlasMaxSide)
 	}
 	return nil
@@ -143,7 +171,7 @@ func (a TextAtlas) Texture() string {
 // index outside Labels returns a zero region.
 func (a TextAtlas) Region(i int) [4]float64 {
 	n := a.normalized()
-	if i < 0 || i >= len(n.Labels) {
+	if i < 0 || i >= len(n.Labels) || !textAtlasDimensionsValid(n) {
 		return [4]float64{}
 	}
 	w, h := a.Size()

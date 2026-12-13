@@ -3,6 +3,7 @@ package hydrate
 import (
 	"bytes"
 	"encoding/json"
+	"math/big"
 )
 
 // exactPropsJSON preserves the original wire text only when a JSON integer is
@@ -24,6 +25,17 @@ func exactPropsJSON(props json.RawMessage) string {
 		n, err := number.Int64()
 		if err == nil && (n < -(1<<53-1) || n > 1<<53-1) {
 			return string(props)
+		}
+		if err != nil {
+			// Integer tokens outside int64 range (for example large
+			// uint64 values) lose Int64 parsing but still need the
+			// exact-text handoff.
+			if bigInt, ok := new(big.Int).SetString(number.String(), 10); ok {
+				maxSafe := big.NewInt(1<<53 - 1)
+				if bigInt.Cmp(maxSafe) > 0 || bigInt.Cmp(new(big.Int).Neg(maxSafe)) < 0 {
+					return string(props)
+				}
+			}
 		}
 	}
 }

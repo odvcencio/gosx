@@ -112,8 +112,14 @@ func (l *League) roundHandler() advance.Handler {
 		Advance: func(_ context.Context, a advance.Advance) (advance.Result, error) {
 			late := missing(a.Group, a.Round)
 			state, _ := json.Marshal(map[string]any{"round": a.Round, "missing": late, "reason": a.Reason})
+			members := l.Groups.Members(a.Group)
 			return advance.Result{
-				Apply: func(b *store.Batch) { b.Put(group.StateKey(a.Group), state) },
+				Apply: func(b *store.Batch) {
+					b.Put(group.StateKey(a.Group), state)
+					for _, m := range members {
+						b.Delete(finishedKey(a.Group, a.Round, m.ID))
+					}
+				},
 				Event: state,
 			}, nil
 		},
@@ -139,16 +145,14 @@ func (l *League) createGroup(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	g, err := l.Groups.Create(req.ID, req.Name, nil)
+	members := make([]group.Member, len(req.Seats))
+	for i, seat := range req.Seats {
+		members[i] = group.Member{ID: seat, Name: seat}
+	}
+	g, err := l.Groups.CreateWithMembers(req.ID, req.Name, nil, members)
 	if err != nil {
 		fail(w, err)
 		return
-	}
-	for _, s := range req.Seats {
-		if _, err := l.Groups.AddMember(g.ID, group.Member{ID: s, Name: s}); err != nil {
-			fail(w, err)
-			return
-		}
 	}
 	writeJSON(w, http.StatusCreated, g)
 }
@@ -160,6 +164,10 @@ func (l *League) createInvite(w http.ResponseWriter, r *http.Request) {
 		TTLSeconds int
 	}
 	if !decode(w, r, &req) {
+		return
+	}
+	if _, err := l.Groups.Get(r.PathValue("id")); err != nil {
+		fail(w, err)
 		return
 	}
 	inv, err := l.IDs.CreateInvite(identity.InviteSpec{Group: r.PathValue("id"), Seat: req.Seat, Uses: req.Uses,
@@ -240,6 +248,10 @@ func (l *League) join(w http.ResponseWriter, r *http.Request) {
 }
 
 // finished records that the caller's seat has finished its match this round.
+// The body may carry {"round": n} naming the round the caller played; when
+// present it must be the open round, so a retried report for a round that has
+// already advanced is rejected instead of finishing the next round. Reports
+// without a body keep the legacy meaning (the currently open round).
 func (l *League) finished(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	s, err := l.IDs.Authenticate(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), id)
@@ -247,17 +259,34 @@ func (l *League) finished(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	var req struct {
+		Round *uint64 `json:"round"`
+	}
+	if r.ContentLength != 0 {
+		if !decode(w, r, &req) {
+			return
+		}
+	}
 	j, err := l.Runner.Job(id, jobName)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	if err := l.cfg.Store.Put(finishedKey(id, j.Round+1, s.Seat), []byte("1")); err != nil {
+	open := j.Round + 1
+	reported := open
+	if req.Round != nil {
+		reported = *req.Round
+	}
+	if reported != open {
+		http.Error(w, "round "+strconv.FormatUint(reported, 10)+" is not the open round", http.StatusConflict)
+		return
+	}
+	if err := l.cfg.Store.Put(finishedKey(id, reported, s.Seat), []byte("1")); err != nil {
 		fail(w, err)
 		return
 	}
 	l.Runner.Poke()
-	writeJSON(w, http.StatusOK, map[string]any{"round": j.Round + 1, "seat": s.Seat})
+	writeJSON(w, http.StatusOK, map[string]any{"round": reported, "seat": s.Seat})
 }
 
 // clientKey names the caller for rate limits. server.ClientIP applies the
@@ -309,7 +338,7 @@ func fail(w http.ResponseWriter, err error) {
 	case errors.Is(err, group.ErrExists), errors.Is(err, identity.ErrSeatTaken), errors.Is(err, identity.ErrAlreadyBound),
 		errors.Is(err, advance.ErrExists), errors.Is(err, identity.ErrInviteExpired), errors.Is(err, identity.ErrInviteUsedUp):
 		status = http.StatusConflict
-	case errors.Is(err, group.ErrBadID), errors.Is(err, group.ErrFull), errors.Is(err, identity.ErrBadSpec),
+	case errors.Is(err, group.ErrBadID), errors.Is(err, group.ErrFull), errors.Is(err, group.ErrMemberDup), errors.Is(err, identity.ErrBadSpec),
 		errors.Is(err, identity.ErrNoSuchSeat), errors.Is(err, identity.ErrSeatRequired), errors.Is(err, advance.ErrBadJob):
 		status = http.StatusBadRequest
 	}

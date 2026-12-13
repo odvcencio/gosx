@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const { stripTypeScriptTypes } = require('node:module');
 const ts = require('../runtime/node_modules/typescript');
 const source = ts.transpileModule(['mount-pan.ts', 'mount-zoom.ts'].map(name => fs.readFileSync(require.resolve('../runtime/scene3d/'+name), 'utf8')).join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 class Target {
@@ -120,12 +121,12 @@ test('portrait framing provides the default FOV and preserves optical zoom throu
   h.canvas.emit('wheel',{deltaY:-6000}); const zoomed=h.controller.currentCamera(); assert.equal(zoomed.fov,30);
   const core=fs.readFileSync(require.resolve('./bootstrap-src/10-runtime-scene-core.ts'),'utf8');
   const start=core.indexOf('  function sceneViewportCamera('),end=core.indexOf('  function normalizeSceneTextureDescriptor(',start);
-  const env={sceneNumber:(v,f)=>v??f}; vm.runInNewContext(core.slice(start,end),env);
+  const env={sceneNumber:(v,f)=>v??f}; vm.runInNewContext(stripTypeScriptTypes(core.slice(start,end), { mode: 'strip' }),env);
   assert.equal(env.sceneViewportCamera(zoomed,{portraitFOV:70},{cssWidth:390,cssHeight:844}).fov,30);
   let adapter;
   env.window={__gosx_runtime_api:{scene3DZoom:{setup:(_canvas,_props,_base,helpers)=>{adapter=helpers;}}}};
   env.sceneMotionRequestFrame=()=>{}; env.sceneMotionCancelFrame=()=>{}; env.sceneNowMilliseconds=()=>0;
-  vm.runInNewContext(fs.readFileSync(require.resolve('../runtime/scene3d/mount-controls.ts'),'utf8'),env);
+  vm.runInNewContext(stripTypeScriptTypes(fs.readFileSync(require.resolve('../runtime/scene3d/mount-controls.ts'),'utf8'), { mode: 'strip' }),env);
   env.setupSceneBaseControls=()=>({controller:{currentCamera:()=>({fov:42}),syncCamera(){}}}); env.sceneVesselEnabled=()=>false;
   env.setupSceneBuiltInControls({}, {controlZoom:true},()=>({cssWidth:390,cssHeight:844}),()=>({fov:42}),()=>{}, {camera:{fov:42,portraitFOV:70}});
   assert.equal(adapter.fov({fov:42}),70);
@@ -232,7 +233,7 @@ test('opt-in navigation creates a fixed controller without enabling orbit drag',
  const env={window:{__gosx_runtime_api:{scene3DZoom:{setup:(_canvas,_props,base,helpers)=>{adapter={base,helpers};return base;}}}},
   sceneNumber:(v,f)=>v??f,sceneRenderCamera:c=>({...c}),sceneControlsTarget:()=>({x:0,y:0,z:0}),sceneMotionRequestFrame(){},sceneMotionCancelFrame(){},sceneNowMilliseconds:()=>0,
   sceneViewportCamera:c=>c};
- vm.runInNewContext(source,env);env.setupSceneBaseControls=()=>({controller:null,dispose(){}});env.sceneVesselEnabled=()=>false;
+ vm.runInNewContext(stripTypeScriptTypes(source, { mode: 'strip' }),env);env.setupSceneBaseControls=()=>({controller:null,dispose(){}});env.sceneVesselEnabled=()=>false;
  const base=env.setupSceneBuiltInControls({}, {controlZoom:true,controlPan:true},()=>({cssWidth:640,cssHeight:360}),()=>sourceCamera,()=>{}, {camera:sourceCamera});
  assert.equal(base.controller.mode,'fixed');assert.equal(adapter.helpers.read().rotationX,-.8);
  adapter.helpers.pan({x:2,y:0,z:1});assert.equal(adapter.helpers.read().x,2);assert.equal(adapter.helpers.read().rotationX,-.8);

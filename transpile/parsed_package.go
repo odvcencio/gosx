@@ -1,6 +1,8 @@
 package transpile
 
 import (
+	"go/build"
+
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/ir"
@@ -21,9 +23,15 @@ type ParsedPackage struct {
 // LoadParsedPackage loads the package containing path and keeps its syntax
 // trees for Go projection. Call Release when finished with the package.
 func LoadParsedPackage(path string) (*ParsedPackage, error) {
+	return LoadParsedPackageWithBuildContext(path, build.Default)
+}
+
+// LoadParsedPackageWithBuildContext is LoadParsedPackage with an explicit
+// build context for companion Go schema selection.
+func LoadParsedPackageWithBuildContext(path string, ctx build.Context) (*ParsedPackage, error) {
 	p := &ParsedPackage{syntax: make(map[string]packageSyntax)}
 	files, err := loadPackage(path, func(path string, source []byte) (*ir.Program, error) {
-		tree, lang, prog, err := gosx.ParseAndCompileFile(path, source)
+		tree, lang, prog, err := gosx.ParseAndCompileFileWithBuildContext(path, source, ctx)
 		if err != nil {
 			tree.Release()
 			return nil, err
@@ -44,11 +52,17 @@ func LoadParsedPackage(path string) (*ParsedPackage, error) {
 
 // LoadParsedPackageDir selects the first .gsx file in dir as the package entry.
 func LoadParsedPackageDir(dir string) (*ParsedPackage, error) {
+	return LoadParsedPackageDirWithBuildContext(dir, build.Default)
+}
+
+// LoadParsedPackageDirWithBuildContext is LoadParsedPackageDir with an
+// explicit build context for companion Go schema selection.
+func LoadParsedPackageDirWithBuildContext(dir string, ctx build.Context) (*ParsedPackage, error) {
 	first, err := firstPackageFile(dir)
 	if err != nil {
 		return nil, err
 	}
-	return LoadParsedPackage(first)
+	return LoadParsedPackageWithBuildContext(first, ctx)
 }
 
 // Files returns the package's files. Keep their source and IR read-only until

@@ -122,7 +122,7 @@ function makeMockDevice() {
     limits: {
       minUniformBufferOffsetAlignment: 256,
       minStorageBufferOffsetAlignment: 256,
-      maxStorageBuffersPerShaderStage: 8,
+      maxStorageBuffersPerShaderStage: 16,
     },
     queue: {
       writeBuffer(buf, offset, data, dataOffset, size) {

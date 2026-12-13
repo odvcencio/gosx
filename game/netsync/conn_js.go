@@ -62,6 +62,16 @@ func (c *browserConn) Poll(fn func([]byte)) wire.ConnState {
 	frames := c.queue.take(c.scratch)
 	c.scratch = nil
 	state := c.state
+	overflow := c.queue.overflow
+	c.queue.overflow = false
+	if overflow {
+		c.queue.recycle(frames)
+		clear(frames)
+		c.scratch = frames[:0]
+		c.mu.Unlock()
+		c.Close(1011, "netsync: incoming frame queue overflow")
+		return wire.ConnClosed
+	}
 	c.mu.Unlock()
 	for _, f := range frames {
 		fn(f)

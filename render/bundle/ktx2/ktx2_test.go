@@ -264,3 +264,57 @@ type stubBasis struct {
 func (s *stubBasis) Transcode(data []byte, fmt_ int, w, h int) ([]byte, error) {
 	return s.fn(data, fmt_, w, h)
 }
+
+func TestParseRejectsOverflowingLevelRange(t *testing.T) {
+	ktx := buildKTX2(VkFormatR8G8B8A8Unorm, schemeNone, 1, 1, [][]byte{{1, 2, 3, 4}}, []uint64{4})
+	// Level index entry starts at byte 80: byteOffset, byteLength.
+	binary.LittleEndian.PutUint64(ktx[80:], ^uint64(0)-10)
+	binary.LittleEndian.PutUint64(ktx[88:], 20)
+	_, err := Parse(ktx)
+	if !errors.Is(err, ErrTruncated) {
+		t.Fatalf("overflowing level range: want ErrTruncated, got %v", err)
+	}
+}
+
+func TestParseRejectsOversizedLevelCount(t *testing.T) {
+	ktx := buildKTX2(VkFormatR8G8B8A8Unorm, schemeNone, 1, 1, [][]byte{{1, 2, 3, 4}}, []uint64{4})
+	// Header levelCount is at file offset 12+28.
+	binary.LittleEndian.PutUint32(ktx[40:], 0xFFFFFFFF)
+	_, err := Parse(ktx)
+	if !errors.Is(err, ErrTruncated) {
+		t.Fatalf("oversized level count: want ErrTruncated, got %v", err)
+	}
+}
+
+func TestParseZlibRejectsExcessiveDeclaredLength(t *testing.T) {
+	old := maxInflatedBytes
+	maxInflatedBytes = 64
+	t.Cleanup(func() { maxInflatedBytes = old })
+
+	var compressed bytes.Buffer
+	zw := zlib.NewWriter(&compressed)
+	zw.Write(make([]byte, 32))
+	zw.Close()
+
+	ktx := buildKTX2(VkFormatR8G8B8A8Unorm, schemeZlib, 2, 2, [][]byte{compressed.Bytes()}, []uint64{1 << 62})
+	if _, err := Parse(ktx); err == nil {
+		t.Fatal("excessive declared zlib length must be rejected before inflation")
+	}
+}
+
+func TestParseZlibRejectsOutputBeyondDeclaredLength(t *testing.T) {
+	old := maxInflatedBytes
+	maxInflatedBytes = 64
+	t.Cleanup(func() { maxInflatedBytes = old })
+
+	var compressed bytes.Buffer
+	zw := zlib.NewWriter(&compressed)
+	zw.Write(make([]byte, 32))
+	zw.Close()
+
+	// Declared 31 bytes, stream produces 32: one byte too many.
+	ktx := buildKTX2(VkFormatR8G8B8A8Unorm, schemeZlib, 2, 2, [][]byte{compressed.Bytes()}, []uint64{31})
+	if _, err := Parse(ktx); err == nil {
+		t.Fatal("zlib output one byte beyond the permitted size must be rejected")
+	}
+}

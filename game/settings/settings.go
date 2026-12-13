@@ -289,6 +289,7 @@ func NewManager(cfg Config) *Manager {
 func (m *Manager) valid(s Settings) Settings {
 	s.Version = m.cfg.Version
 	s = s.Valid()
+	s.Bindings = cloneBindings(s.Bindings)
 	if len(m.cfg.Languages) > 0 {
 		ok := false
 		for _, l := range m.cfg.Languages {
@@ -307,7 +308,27 @@ func (m *Manager) valid(s Settings) Settings {
 func (m *Manager) Get() Settings {
 	s := m.cur
 	s.Extra = cloneExtra(s.Extra)
+	s.Bindings = cloneBindings(s.Bindings)
 	return s
+}
+
+func cloneBindings(in actions.SavedBindings) actions.SavedBindings {
+	if in.Contexts == nil {
+		return in
+	}
+	out := actions.SavedBindings{Version: in.Version, Contexts: make(map[string]map[string][]actions.SavedBinding, len(in.Contexts))}
+	for ctx, acts := range in.Contexts {
+		if acts == nil {
+			out.Contexts[ctx] = nil
+			continue
+		}
+		copiedActs := make(map[string][]actions.SavedBinding, len(acts))
+		for action, list := range acts {
+			copiedActs[action] = append([]actions.SavedBinding(nil), list...)
+		}
+		out.Contexts[ctx] = copiedActs
+	}
+	return out
 }
 
 func cloneExtra(in map[string]json.RawMessage) map[string]json.RawMessage {
@@ -437,7 +458,10 @@ func (m *Manager) Load() (bool, error) {
 	if m.cfg.Store == nil {
 		return false, nil
 	}
-	raw, ok := m.cfg.Store.Get(m.cfg.Key)
+	raw, ok, readErr := m.cfg.Store.Read(m.cfg.Key)
+	if readErr != nil {
+		return false, readErr
+	}
 	if !ok {
 		return false, nil
 	}

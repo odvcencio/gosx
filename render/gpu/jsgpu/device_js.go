@@ -122,7 +122,7 @@ func WrapDevice(dev js.Value) (*Device, error) {
 		gpuNS:    gpuNS,
 		dev:      dev,
 		format:   format,
-		features: map[string]bool{},
+		features: compressionFeatureSet(dev),
 	}
 	d.queue = &queue{js: dev.Get("queue")}
 	return d, nil
@@ -131,6 +131,7 @@ func WrapDevice(dev js.Value) (*Device, error) {
 func (d *Device) SupportsTextureFormat(format gpu.TextureFormat) bool {
 	switch format {
 	case gpu.FormatRGBA8Unorm, gpu.FormatRGBA8UnormSRGB,
+		gpu.FormatR8Unorm, gpu.FormatRG8Unorm,
 		gpu.FormatBGRA8Unorm, gpu.FormatBGRA8UnormSRGB,
 		gpu.FormatRGBA16Float, gpu.FormatRGBA32Float,
 		gpu.FormatRGB9E5Ufloat, gpu.FormatRGB10A2Unorm,

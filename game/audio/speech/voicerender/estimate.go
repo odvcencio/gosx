@@ -73,7 +73,7 @@ func EstimateManifest(m *speech.RenderManifest, opt EstimateOptions) Estimate {
 		n := utf8.RuneCountInString(r.Text)
 		e.Unique++
 		e.Characters += n
-		if c.has(fp) {
+		if _, ok := c.get(fp); ok {
 			e.Cached += n
 		}
 	}

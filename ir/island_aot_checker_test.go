@@ -96,11 +96,13 @@ func TestIslandAOTCheckerPositiveEvidence(t *testing.T) {
 }
 
 // Only forms outside the declared profile or lacking exact Go evidence stay VM-only.
+// A rune-literal signal initializer is the exception: the VM expression
+// lexer has no rune literals, and signal-initializer parse errors are no
+// longer masked by a literal-string fallback, so both lowerings reject it.
 func TestIslandAOTCheckerVMOnlyFixtures(t *testing.T) {
 	for _, tc := range []struct{ name, body, reason string }{
 		{"shared state", `count:=signal.NewShared("count",0);return <div>{count.Get()}</div>`, "shared_signal_profile"},
 		{"reserved dispatch", `count:=signal.New(0);return <div data-gosx-on-click={count.Get()}/>`, "reserved_attribute"},
-		{"uncovered conversion", `count := signal.New('x'); return <div>{count}</div>`, "evidence_shape_mismatch"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := checkerProgram(t, "", tc.body)
@@ -110,6 +112,16 @@ func TestIslandAOTCheckerVMOnlyFixtures(t *testing.T) {
 			}
 		})
 	}
+	t.Run("uncovered conversion", func(t *testing.T) {
+		p := checkerProgram(t, "", `count := signal.New('x'); return <div>{count}</div>`)
+		if _, err := ir.LowerIsland(p, 0); err == nil || !strings.Contains(err.Error(), "emit signal count initializer") {
+			t.Fatalf("VM lowering admitted a rune-literal initializer: %v", err)
+		}
+		_, err := ir.LowerIslandAOT(p, 0)
+		if err == nil || !strings.Contains(err.Error(), "aot_source_graph") || !strings.Contains(err.Error(), "emit signal count initializer") {
+			t.Fatalf("want aot_source_graph initializer rejection, got %v", err)
+		}
+	})
 	t.Run("missing directory", func(t *testing.T) {
 		p := checkerProgram(t, "", `return <div>{1}</div>`)
 		p.Dir = ""
@@ -184,4 +196,19 @@ func parseAOT(t *testing.T, source []byte) (*ir.Program, error) {
 		p.Dir = t.TempDir()
 	}
 	return p, err
+}
+
+func TestIslandAOTCheckerMethodDoesNotReplaceComponent(t *testing.T) {
+	body := `count := signal.New[int32](0); return <div>{count.Get()}</div>`
+	p := checkerProgram(t, "", body)
+	source := []byte("package example\nimport signal \"m31labs.dev/gosx/signal\"\n" + "" + "\ntype Props struct { Value int }\n//gosx:island\nfunc Counter(props Props) Node {\n" + body + "\n}\n")
+	if err := os.WriteFile(filepath.Join(p.Dir, "a.gsx"), source, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(p.Dir, "z.go"), []byte("package example\n\ntype Meter struct{}\n\nfunc (Meter) Counter() {}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ir.LowerIslandAOT(p, 0); err != nil {
+		t.Fatalf("same-named method changed AOT admission: %v", err)
+	}
 }

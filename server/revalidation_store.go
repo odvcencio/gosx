@@ -72,8 +72,8 @@ func (s *InMemoryRevalidationStore) RevalidatePath(target string) uint64 {
 		return 0
 	}
 	target = cleanCachePath(target)
-	version := s.seq.Add(1)
 	s.mu.Lock()
+	version := s.seq.Add(1)
 	s.pathVersions[target] = version
 	if s.maxEntries > 0 && len(s.pathVersions) > s.maxEntries {
 		s.pathFloor = compactVersions(s.pathVersions, s.pathFloor, s.maxEntries/2)
@@ -91,8 +91,8 @@ func (s *InMemoryRevalidationStore) RevalidateTag(tag string) uint64 {
 	if tag == "" {
 		return 0
 	}
-	version := s.seq.Add(1)
 	s.mu.Lock()
+	version := s.seq.Add(1)
 	s.tagVersions[tag] = version
 	if s.maxEntries > 0 && len(s.tagVersions) > s.maxEntries {
 		s.tagFloor = compactVersions(s.tagVersions, s.tagFloor, s.maxEntries/2)

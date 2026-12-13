@@ -125,3 +125,15 @@ func TestPixelcorePeriodicFormulas(t *testing.T) {
 		}
 	}
 }
+
+func TestRandSkipMatchesDraws(t *testing.T) {
+	a := New(99)
+	a.Skip(1000)
+	b := New(99)
+	for i := 0; i < 1000; i++ {
+		b.Uint64()
+	}
+	if a.Uint64() != b.Uint64() {
+		t.Fatal("Skip(1000) stream diverged from 1000 draws")
+	}
+}

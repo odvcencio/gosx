@@ -32,7 +32,7 @@ func CompileCSS(p *Program) (css string, rest *Program, err error) {
 		return "", nil, err
 	}
 	if len(p.Bindings) == 0 {
-		if len(p.Signals) == 0 && len(p.Pins) == 0 {
+		if len(p.Signals) == 0 && len(p.Pins) == 0 && p.Transport == nil {
 			return "", nil, nil
 		}
 		copy := cloneMotionProgram(p)

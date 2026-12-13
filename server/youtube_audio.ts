@@ -109,9 +109,10 @@ interface Window { onYouTubeIframeAPIReady?: () => void; }
       var state = player.getPlayerState();
       if (state === YT.PlayerState.PLAYING) {
         player.pauseVideo();
-        setState(button, false);
+        clearActiveStates();
       } else {
         player.playVideo();
+        clearActiveStates();
         setState(button, true);
       }
       return;

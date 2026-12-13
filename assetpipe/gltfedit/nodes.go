@@ -121,6 +121,22 @@ func (d *Document) DeclareExtension(name string) {
 	d.extensionsDirty = true
 }
 
+// DeclareRequiredExtension records an extension in both extensionsUsed and
+// extensionsRequired. Use it when the document carries data only a loader
+// that understands the extension can read, as KHR_mesh_quantization asks
+// for its integer vertex attributes.
+func (d *Document) DeclareRequiredExtension(name string) {
+	d.DeclareExtension(name)
+	for _, existing := range d.ExtensionsRequired {
+		if existing == name {
+			return
+		}
+	}
+	d.ExtensionsRequired = append(d.ExtensionsRequired, name)
+	sort.Strings(d.ExtensionsRequired)
+	d.extensionsRequiredDirty = true
+}
+
 // NodesByMesh returns the node indices that draw each mesh.
 func (d *Document) NodesByMesh() map[int][]int {
 	out := map[int][]int{}

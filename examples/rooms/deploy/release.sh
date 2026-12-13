@@ -10,7 +10,25 @@ set -euo pipefail
 context=${KUBE_CONTEXT:-default}
 repo=harbor.draco.quest/orchard/gosx-rooms
 apply=1
-[[ ${1:-} == -n ]] && apply=0
+usage() {
+  echo "Usage: bash examples/rooms/deploy/release.sh [-n]" >&2
+  echo "  -n          build and print only (no push, no deployment)" >&2
+}
+case $# in
+  0) ;;
+  1)
+    case $1 in
+      -n) apply=0 ;;
+      -h|--help) usage; exit 0 ;;
+      *) echo "release.sh: unknown argument: $1" >&2; usage; exit 2 ;;
+    esac
+    ;;
+  *)
+    echo "release.sh: unexpected extra arguments: ${*:2}" >&2
+    usage
+    exit 2
+    ;;
+esac
 
 root=$(git -C "$(dirname -- "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 cd "$root"

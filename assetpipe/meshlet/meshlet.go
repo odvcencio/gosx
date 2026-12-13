@@ -760,7 +760,7 @@ func float32ToFloat16(f float32) uint16 {
 	if exp >= 31 {
 		return sign | 0x7c00
 	}
-	return sign | uint16(exp<<10) | uint16((mant+0x1000)>>13)
+	return sign | uint16(uint32(exp<<10)+((mant+0x1000)>>13))
 }
 
 func signNonZero(v float64) float64 {

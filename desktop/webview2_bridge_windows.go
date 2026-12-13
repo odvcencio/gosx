@@ -45,6 +45,7 @@ const (
 	settingsPutAreBrowserAcceleratorKeysEnabled = 24
 
 	// ICoreWebView2WebMessageReceivedEventArgs.
+	webMessageArgsGetSource      = 3
 	webMessageArgsTryGetAsString = 5
 )
 
@@ -368,6 +369,27 @@ func (a *coreWebView2WebMessageReceivedEventArgs) tryGetAsString() (string, erro
 	return msg, nil
 }
 
+// getSource returns the URI of the document that sent the message.
+// The runtime allocates the string via CoTaskMemAlloc; we free it
+// immediately after conversion.
+func (a *coreWebView2WebMessageReceivedEventArgs) getSource() (string, error) {
+	var out *uint16
+	hr, _, _ := syscall.SyscallN(
+		comMethod(unsafe.Pointer(a), webMessageArgsGetSource),
+		uintptr(unsafe.Pointer(a)),
+		uintptr(unsafe.Pointer(&out)),
+	)
+	if failedHRESULT(hr) {
+		return "", hresultError{Op: "WebMessageReceivedEventArgs.get_Source", Code: hr}
+	}
+	if out == nil {
+		return "", nil
+	}
+	source := utf16PtrToString(out)
+	procCoTaskMemFree.Call(uintptr(unsafe.Pointer(out)))
+	return source, nil
+}
+
 // webMessageReceivedHandler implements ICoreWebView2WebMessageReceivedEventHandler.
 // One instance per app. Never released while the app is alive; WebView2
 // keeps its own reference to the handler vtable via add_WebMessageReceived.
@@ -434,6 +456,13 @@ func webMessageReceivedInvoke(this, sender, args uintptr) uintptr {
 	msg, err := a.tryGetAsString()
 	if err != nil {
 		return sOK // swallow — can't surface to JS, don't want to break event loop
+	}
+	source, err := a.getSource()
+	if err != nil || !h.app.webMessageSourceAllowed(source) {
+		// A document at an origin the host did not authorize (for
+		// example after following an external link) gets no access
+		// to the native bridge or the raw callback.
+		return sOK
 	}
 	h.app.onWebMessage(msg)
 	return sOK

@@ -185,3 +185,41 @@ func TestDecodeBinaryIgnoresUnknownSections(t *testing.T) {
 		t.Errorf("Nodes = %#v, want the single text node", got.Nodes)
 	}
 }
+
+// TestEncodeBinaryRejectsStringsAndCountsBeyondWireRange pins that a string
+// longer than the 16-bit length field (or a table count past it) is an
+// encoding error, never a silent truncation, while the boundary round-trips.
+func TestEncodeBinaryRejectsStringsAndCountsBeyondWireRange(t *testing.T) {
+	mk := func(text string) *Program {
+		return &Program{
+			Nodes:      []Node{{Kind: NodeText, Text: text}},
+			StaticMask: []bool{true},
+		}
+	}
+	boundary := mk(string(make([]byte, 65535)))
+	// Fill with ASCII so the literal is a plain 65535-byte string.
+	bs := []byte(boundary.Nodes[0].Text)
+	for i := range bs {
+		bs[i] = 'a'
+	}
+	boundary.Nodes[0].Text = string(bs)
+	data, err := EncodeBinary(boundary)
+	if err != nil {
+		t.Fatalf("65535-byte string must encode: %v", err)
+	}
+	got, err := DecodeBinary(data)
+	if err != nil {
+		t.Fatalf("DecodeBinary: %v", err)
+	}
+	if got.Nodes[0].Text != boundary.Nodes[0].Text {
+		t.Fatalf("boundary string did not round-trip (len got %d)", len(got.Nodes[0].Text))
+	}
+	if _, err := EncodeBinary(mk(boundary.Nodes[0].Text + "a")); err == nil {
+		t.Fatal("65536-byte string must be an encoding error, got success")
+	}
+	many := mk("x")
+	many.Props = make([]PropDef, 65536)
+	if _, err := EncodeBinary(many); err == nil {
+		t.Fatal("65536 props must be an encoding error, got success")
+	}
+}

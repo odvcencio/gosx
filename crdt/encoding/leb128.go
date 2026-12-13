@@ -23,6 +23,11 @@ func ReadULEB128(src []byte) (uint64, int, error) {
 		shift uint
 	)
 	for i, b := range src {
+		// The tenth byte (shift 63) may carry only the single low bit that
+		// fits uint64; anything larger overflows.
+		if shift == 63 && b&0x7f > 1 {
+			return 0, 0, fmt.Errorf("uleb128 overflows uint64")
+		}
 		value |= uint64(b&0x7f) << shift
 		if b&0x80 == 0 {
 			return value, i + 1, nil

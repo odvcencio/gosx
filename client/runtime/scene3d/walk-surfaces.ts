@@ -1,7 +1,7 @@
 // Decks and ramps are separate from terrain and bathymetry.
 (function() {
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function height(surfaces, x, z, terrain, feet) {
+  //
+  function height(surfaces: any, x: any, z: any, terrain: any, feet: any) {
     let y=terrain;
     for(const s of surfaces || []) {
       if(s.sample){y=Math.max(y,s.sample(x,z,feet));continue;}

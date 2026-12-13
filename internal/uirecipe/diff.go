@@ -75,6 +75,9 @@ func (c *Catalog) Diff(root, name string) (DiffResult, error) {
 type diffLine struct {
 	prefix byte
 	text   string
+	// newline records whether the source line ended in a newline, so a
+	// difference limited to the final newline still produces a hunk.
+	newline bool
 }
 
 func unifiedDiff(current, desired []byte, file string) string {
@@ -94,7 +97,7 @@ func unifiedDiff(current, desired []byte, file string) string {
 	}
 	for i := len(left) - 1; i >= 0; i-- {
 		for j := len(right) - 1; j >= 0; j-- {
-			if left[i] == right[j] {
+			if left[i].text == right[j].text && left[i].newline == right[j].newline {
 				rows[i][j] = rows[i+1][j+1] + 1
 			} else if rows[i+1][j] >= rows[i][j+1] {
 				rows[i][j] = rows[i+1][j]
@@ -106,15 +109,15 @@ func unifiedDiff(current, desired []byte, file string) string {
 	var lines []diffLine
 	for i, j := 0, 0; i < len(left) || j < len(right); {
 		switch {
-		case i < len(left) && j < len(right) && left[i] == right[j]:
-			lines = append(lines, diffLine{prefix: ' ', text: left[i]})
+		case i < len(left) && j < len(right) && left[i].text == right[j].text && left[i].newline == right[j].newline:
+			lines = append(lines, diffLine{prefix: ' ', text: left[i].text, newline: left[i].newline})
 			i++
 			j++
 		case j >= len(right) || (i < len(left) && rows[i+1][j] >= rows[i][j+1]):
-			lines = append(lines, diffLine{prefix: '-', text: left[i]})
+			lines = append(lines, diffLine{prefix: '-', text: left[i].text, newline: left[i].newline})
 			i++
 		default:
-			lines = append(lines, diffLine{prefix: '+', text: right[j]})
+			lines = append(lines, diffLine{prefix: '+', text: right[j].text, newline: right[j].newline})
 			j++
 		}
 	}
@@ -129,6 +132,9 @@ func unifiedDiff(current, desired []byte, file string) string {
 		b.WriteByte(line.prefix)
 		b.WriteString(terminalText(line.text))
 		b.WriteByte('\n')
+		if !line.newline {
+			b.WriteString("\\ No newline at end of file\n")
+		}
 	}
 	if b.Len() > 128<<10 {
 		return diffSummary(current, desired, file, "escaped text exceeds output limit")
@@ -152,13 +158,17 @@ func terminalText(text string) string {
 	return b.String()
 }
 
-func splitDiffLines(content []byte) []string {
+func splitDiffLines(content []byte) []diffLine {
 	if len(content) == 0 {
 		return nil
 	}
-	text := strings.TrimSuffix(string(content), "\n")
-	if text == "" {
-		return []string{""}
+	parts := strings.SplitAfter(string(content), "\n")
+	lines := make([]diffLine, 0, len(parts))
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		lines = append(lines, diffLine{text: strings.TrimSuffix(part, "\n"), newline: strings.HasSuffix(part, "\n")})
 	}
-	return strings.Split(text, "\n")
+	return lines
 }

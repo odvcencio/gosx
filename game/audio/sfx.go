@@ -314,6 +314,14 @@ func (s *SFX) Play(req SFXRequest) (*SFXVoice, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Buffer acquisition may have fetched and decoded synchronously: a cue
+	// that is late now is dropped, never admitted (or allowed to steal).
+	if req.MaxLate > 0 && !req.Asked.IsZero() && time.Since(req.Asked) > req.MaxLate {
+		s.mu.Lock()
+		s.dropped++
+		s.mu.Unlock()
+		return nil, ErrVoiceLate
+	}
 
 	host := s.mixer.host
 	busID := firstNonEmpty(pb.Bus, clip.Bus, s.cfg.Bus)
@@ -395,7 +403,19 @@ func (s *SFX) Play(req SFXRequest) (*SFXVoice, error) {
 	source.SetLoop(false)
 	chain.gain.SetGain(userVolume)
 	if chain.panner != nil {
-		_ = chain.panner.Configure("", pb.RefDistance, pb.MaxDistance, pb.RolloffFactor)
+		// A recycled panner keeps its distances: omitted values resolve to
+		// the fresh-node defaults (refDistance 1, maxDistance 10000) so a
+		// reused chain sounds like a new one. Configure only applies
+		// positive distances.
+		refDistance := pb.RefDistance
+		if refDistance <= 0 {
+			refDistance = 1
+		}
+		maxDistance := pb.MaxDistance
+		if maxDistance <= 0 {
+			maxDistance = 10000
+		}
+		_ = chain.panner.Configure("", refDistance, maxDistance, pb.RolloffFactor)
 		_ = chain.panner.SetPosition(pb.Position.X, pb.Position.Y, pb.Position.Z)
 		if dp, ok := chain.panner.(DirectionalPannerNode); ok {
 			if req.Orientation != nil {
@@ -1006,6 +1026,18 @@ func (s *SFX) SetOcclusionSolver(solver *OcclusionSolver, raycast RaycastFunc, h
 func (s *SFX) SetDoppler(cfg DopplerConfig) {
 	s.mu.Lock()
 	s.doppler = cfg.normalized()
+	if s.doppler.Factor <= 0 {
+		// Disabling Doppler resolves to a multiplier of one: restore each
+		// active voice's base rate instead of leaving it pitch-shifted.
+		for _, v := range s.voices {
+			if v.done || v.starting || v.source == nil || v.dopplerRate == 1 {
+				continue
+			}
+			v.dopplerRate = 1
+			v.appliedRate = v.baseRate
+			v.source.SetPlaybackRate(v.baseRate)
+		}
+	}
 	s.mu.Unlock()
 }
 
@@ -1360,6 +1392,10 @@ func (s *SFX) UpdateWithDelta(dtSeconds float64) {
 			v.source.SetPlaybackRate(sr.targetRate)
 			v.appliedRate = sr.targetRate
 			v.dopplerRate = sr.doppler
+		} else if !sr.hasDoppler && v.source != nil && v.dopplerRate != 1 {
+			v.source.SetPlaybackRate(v.baseRate)
+			v.appliedRate = v.baseRate
+			v.dopplerRate = 1
 		}
 	}
 	if updateMixerReverb {

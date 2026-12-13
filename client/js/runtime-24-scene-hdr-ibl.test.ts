@@ -232,7 +232,7 @@ test("WebGL HDR IBL compiles the bounded variant and consumes split-sum products
 
   assert.doesNotMatch(vertex, /#define GOSX_HDR_IBL/);
   assert.match(fragment, /"#define GOSX_HDR_IBL 1"/);
-  assert.match(source, /scenePBRHDRIBLAvailable\(gl, detail = false\)[\s\S]*maxUnits >= scenePBRHDRIBLTextureMinimum\(detail\)/);
+  assert.match(source, /scenePBRHDRIBLAvailable\(gl\s*, detail = false\)[\s\S]*maxUnits >= scenePBRHDRIBLTextureMinimum\(detail\)/);
   assert.match(fragment, /"uniform sampler2D u_specularIntensityMap;",/);
   assert.match(fragment, /"uniform bool u_hasSpecularIntensityMap;",/);
   assert.match(source, /scenePBRFragmentSourceForContext\(gl, SCENE_PBR_FRAGMENT_SOURCE\)/);
@@ -246,7 +246,12 @@ test("WebGL HDR IBL compiles the bounded variant and consumes split-sum products
   assert.match(fragment, /ambient \*= ambientOcclusion/);
   assert.match(source, /gl\.SRGB8_ALPHA8 \|\| 0x8C43/);
   assert.match(source, /descriptor\.colorSpace === "srgb"[\s\S]*gl\.RGBA8 \|\| 0x8058/);
-  assert.match(source, /scenePBRLinearHDRPixels/);
+  assert.doesNotMatch(source, /function scenePBRLinearHDRPixels/);
+  const hdrLoader = source.slice(source.indexOf("function scenePBRLoadHDRTexture"), source.indexOf("function scenePBRUploadImageTexture"));
+  assert.match(hdrLoader, /OES_texture_float_linear[\s\S]*__gosx_scene3d_api\.loadHDR\(key\)/);
+  assert.match(hdrLoader, /__gosx_scene3d_api\.loadHDR\(key\)[\s\S]*\.then\(function\s*\(\s*\[buffer,\s*api\]\s*\)\s*\{[\s\S]*if\s*\(\s*!scenePBRTextureLive\(record\)\s*\)\s*return;[\s\S]*api\.linear\(api\.parse\(buffer\)\)/);
+  assert.match(hdrLoader, /\.catch\(function\s*\(error\s*\)\s*\{\s*scenePBRNotifyTextureSettled\(record,\s*key,\s*error\);\s*\}\)/);
+  assert.doesNotMatch(hdrLoader, /fetchPromise|apiPromise|Promise\.all|loadPresentation|__gosx_scene3d_hdr_api/);
   assert.match(source, /OES_texture_float_linear/);
   assert.match(source, /gl\.RGBA16F \|\| 0x881A[\s\S]*gl\.FLOAT, linear\.pixels/);
   assert.match(fragment, /u_outputLinear == 0/);

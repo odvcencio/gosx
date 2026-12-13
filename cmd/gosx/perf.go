@@ -137,11 +137,15 @@ func cmdPerf() {
 		results := perf.EvalAssertions(parsed, report)
 		allPassed := true
 		for _, r := range results {
+			where := ""
+			if r.URL != "" {
+				where = " " + r.URL + ":"
+			}
 			if !r.Passed {
-				fmt.Fprintf(os.Stderr, "  \u2717 %s %s %.2f (actual: %.2f)\n", r.Metric, r.Op, r.Value, r.Actual)
+				fmt.Fprintf(os.Stderr, "  \u2717%s %s %s %.2f (actual: %.2f)\n", where, r.Metric, r.Op, r.Value, r.Actual)
 				allPassed = false
 			} else {
-				fmt.Fprintf(os.Stderr, "  \u2713 %s %s %.2f\n", r.Metric, r.Op, r.Value)
+				fmt.Fprintf(os.Stderr, "  \u2713%s %s %s %.2f\n", where, r.Metric, r.Op, r.Value)
 			}
 		}
 		if !allPassed {

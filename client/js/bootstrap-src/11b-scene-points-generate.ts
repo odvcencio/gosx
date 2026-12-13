@@ -18,6 +18,11 @@
   // than the server computed.
 
   var SCENE_POINTS_HASH_DOMAIN_LIMIT = 536870912; // 1<<29, Go's reduceThreshold
+  // Expansion budget for one generated layer: 1M points is 4M floats of
+  // positions/sizes held as plain JS arrays. A descriptor claiming more is
+  // rejected before allocation instead of throwing RangeError (or worse,
+  // exhausting the page) during scene initialization.
+  var SCENE_POINTS_GENERATED_MAX = 1000000;
   var SCENE_POINTS_SMALLEST_NORMAL = 2.2250738585072014e-308;
 
   var scenePointsFloatView = null;
@@ -206,6 +211,7 @@
   // caller can degrade the layer instead of drawing undefined data.
   function sceneGeneratePointsArrays(gen, count) {
     if (!gen || !(count > 0)) return null;
+    if (count > SCENE_POINTS_GENERATED_MAX) return null;
     var kind = gen.kind || "box-scatter";
     if (kind !== "box-scatter") return null;
     var stride = gen.stride || 3;
@@ -238,6 +244,9 @@
   function sceneGeneratePointsEntry(entry) {
     if (!entry || !entry.generator || entry.positions) return;
     var count = Math.max(0, Math.floor(entry.count || 0));
+    if (count > SCENE_POINTS_GENERATED_MAX && typeof console !== "undefined" && console.warn) {
+      console.warn("[gosx] scene points generator #" + (entry.id || "") + " count " + count + " exceeds generated-points budget " + SCENE_POINTS_GENERATED_MAX + "; layer skipped");
+    }
     var made = sceneGeneratePointsArrays(entry.generator, count);
     if (!made) {
       // Unknown recipe: draw nothing rather than indexing past an empty

@@ -37,7 +37,7 @@ component Page() {
 		// The slot-tagged child's own projection must be the FIRST argument
 		// (slotTitle's position), even though it is the SECOND child in
 		// source order.
-		`Layout(gosx.El("div", gosx.Attrs(gosx.Attr("slot", "Title")), gosx.Text("Standings")), gosx.El("p", gosx.Text("content")))`,
+		`Layout(gosx.El("div", gosx.Text("Standings")), gosx.El("p", gosx.Text("content")))`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
@@ -75,7 +75,7 @@ component Page() {
 	}
 	for _, want := range []string{
 		`func Layout(props LayoutProps, slotTitle gosx.Node, children ...gosx.Node) gosx.Node`,
-		`Layout(LayoutProps{ID: "x"}, gosx.El("div", gosx.Attrs(gosx.Attr("slot", "Title")), gosx.Text("Standings")), gosx.El("p", gosx.Text("content")))`,
+		`Layout(LayoutProps{ID: "x"}, gosx.El("div", gosx.Text("Standings")), gosx.El("p", gosx.Text("content")))`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
@@ -107,5 +107,31 @@ component Page() {
 	want := `Layout(gosx.Node{}, gosx.El("p", gosx.Text("content")))`
 	if !strings.Contains(out, want) {
 		t.Fatalf("missing %q in:\n%s", want, out)
+	}
+}
+
+func TestTranspileSlotRoutingAttrNotRendered(t *testing.T) {
+	source := []byte(`package app
+
+component Layout() {
+	return <div>{slotTitle}{children}</div>
+}
+
+component Page() {
+	return <Layout>
+		<p>content</p>
+		<div slot="Title">Standings</div>
+	</Layout>
+}
+`)
+	out, err := Transpile(source, Options{SourceFile: "page.gsx"})
+	if err != nil {
+		t.Fatalf("Transpile: %v", err)
+	}
+	if strings.Contains(out, `Attr("slot"`) || strings.Contains(out, `"slot", "Title"`) {
+		t.Fatalf("slot routing attribute leaked into generated Go:\n%s", out)
+	}
+	if !strings.Contains(out, `gosx.Text("Standings")`) {
+		t.Fatalf("slot content missing from generated Go:\n%s", out)
 	}
 }

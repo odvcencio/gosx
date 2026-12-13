@@ -61,6 +61,10 @@ function arg(name, fallback) {
 const sizes = arg('sizes', '2000,5000').split(',').map(Number);
 const ticks = Number(arg('ticks', '60'));
 const share = Number(arg('share', '0.05'));
+if (!Number.isFinite(share) || share < 0 || share > 1) {
+  console.error(`--share must be a finite number between 0 and 1, got ${share}`);
+  process.exit(1);
+}
 const FRAMES_PER_TICK = 6;
 const RUNS = 5;
 
@@ -259,7 +263,7 @@ function runScenario(env, runtime, renderer, count, kind) {
   const lights = [{ id: 'sun', kind: 'directional', directionX: .3, directionY: -1, directionZ: -.4, intensity: 1.2 }];
   const planes = [[1, 0, 0, 1e6], [-1, 0, 0, 1e6], [0, 0, 1, 1e6], [0, 0, -1, 1e6]];
   const P = new Float32Array(16);
-  const changeCount = Math.max(1, Math.round(count * share));
+  const changeCount = Math.round(count * share);
   const frameBytes = [], tickMS = [], frameMS = [], uploadBytes = [];
   let prepared = null, seed = 12345;
   const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
@@ -301,12 +305,14 @@ function runScenario(env, runtime, renderer, count, kind) {
           const k = localKey(slot, n);
           keys.set(slot, { prev: [k.x0, 0, k.z], next: [k.x1, 0, k.z], yaw: k.yaw, t0, t1 });
         }
-        bytes = partialFrame('crowd', count, slots, keys);
+        bytes = slots.length ? partialFrame('crowd', count, slots, keys) : new Uint8Array(0);
       }
-      const begin = performance.now();
-      const batches = runtime.bridge.decodeMotionFrame(bytes);
-      runtime.bridge.applyMountedMotionFrame(scene.state, batches, runtime.updateRigidMotion, () => {}, handle);
-      tickCost = performance.now() - begin;
+      if (bytes.length > 0) {
+        const begin = performance.now();
+        const batches = runtime.bridge.decodeMotionFrame(bytes);
+        runtime.bridge.applyMountedMotionFrame(scene.state, batches, runtime.updateRigidMotion, () => {}, handle);
+        tickCost = performance.now() - begin;
+      }
       if (frame >= 0) { frameBytes.push(bytes.length); tickMS.push(tickCost); }
     }
     if (parented) scene.ship.parentMatrix.set(P);

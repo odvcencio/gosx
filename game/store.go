@@ -116,6 +116,8 @@ func (s *denseStore[T]) removeEntity(id EntityID) bool {
 		return false
 	}
 	s.dead[pos] = true
+	var zero T
+	s.values[pos] = zero
 	s.deadN++
 	s.compact()
 	return true
@@ -138,6 +140,7 @@ func (s *denseStore[T]) compact() {
 		s.dead[next] = false
 		next++
 	}
+	clear(s.values[next:])
 	s.entities = s.entities[:next]
 	s.values = s.values[:next]
 	s.dead = s.dead[:next]
@@ -188,6 +191,7 @@ func (s *boxedStore) removeEntity(id EntityID) bool {
 		return false
 	}
 	s.dead[pos] = true
+	s.values[pos] = nil
 	s.deadN++
 	if s.deadN >= compactFloor && s.deadN*2 >= len(s.entities) {
 		next := 0
@@ -200,6 +204,7 @@ func (s *boxedStore) removeEntity(id EntityID) bool {
 			s.dead[next] = false
 			next++
 		}
+		clear(s.values[next:])
 		s.entities = s.entities[:next]
 		s.values = s.values[:next]
 		s.dead = s.dead[:next]

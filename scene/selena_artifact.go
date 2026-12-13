@@ -60,6 +60,36 @@ func PostFromSelenaArtifact(file SelenaArtifact, opts SelenaMaterialOptions) (Cu
 	return materialFromSelenaArtifact(file, opts, string(bindings.SurfaceKindPost))
 }
 
+// CustomPostFromSelenaMaterial wraps a CustomMaterial (for example one from
+// PostFromSelenaArtifact or CompileSelenaPost) as a CustomPost pass.
+func CustomPostFromSelenaMaterial(name string, mat CustomMaterial) CustomPost {
+	m := mat
+	cloneUniforms := func(in map[string]any) map[string]any {
+		if in == nil {
+			return nil
+		}
+		out := make(map[string]any, len(in))
+		//gosx:allow map-range clones each uniform entry cleanly.
+		for k, v := range in {
+			out[k] = cloneSelenaUniformValue(v)
+		}
+		return out
+	}
+	m.Uniforms = cloneUniforms(mat.Uniforms)
+	return CustomPost{Name: name, Material: &m, Uniforms: cloneUniforms(mat.Uniforms)}
+}
+
+// CustomPostFromSelenaArtifact is the artifact counterpart of
+// CompileSelenaCustomPost: it loads a post-kind artifact and wraps it as a
+// CustomPost pass.
+func CustomPostFromSelenaArtifact(name string, file SelenaArtifact, opts SelenaMaterialOptions) (CustomPost, bindings.Layout, error) {
+	mat, layout, err := PostFromSelenaArtifact(file, opts)
+	if err != nil {
+		return CustomPost{}, bindings.Layout{}, err
+	}
+	return CustomPostFromSelenaMaterial(name, mat), layout, nil
+}
+
 func materialFromSelenaArtifact(file SelenaArtifact, opts SelenaMaterialOptions, wantKind string) (CustomMaterial, bindings.Layout, error) {
 	res, err := file.Result(opts.Material)
 	if err != nil {

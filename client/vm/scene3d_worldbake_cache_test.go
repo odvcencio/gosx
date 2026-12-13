@@ -218,3 +218,57 @@ func TestWorldBakeAnimatedObjectNeverCaches(t *testing.T) {
 		t.Fatalf("spinning object world positions identical across time; animation was served stale")
 	}
 }
+
+// TestGeometryCachesAreBounded pins that the package geometry caches never
+// retain more than maxCachedGeometryEntries, and that an evicted width
+// recomputes to identical geometry.
+func TestGeometryCachesAreBounded(t *testing.T) {
+	for i := 0; i < maxCachedGeometryEntries+16; i++ {
+		cachedBoxSegments(sceneObject{Kind: "box", Width: float64(i) + 0.5, Height: 1, Depth: 1})
+		cachedBoxVertices(float64(i)+0.25, 1, 1)
+	}
+	if n := segmentGeometryCache.len(); n > maxCachedGeometryEntries {
+		t.Fatalf("segment cache retained %d entries, bound is %d", n, maxCachedGeometryEntries)
+	}
+	if n := boxVertexCache.len(); n > maxCachedGeometryEntries {
+		t.Fatalf("vertex cache retained %d entries, bound is %d", n, maxCachedGeometryEntries)
+	}
+	obj := sceneObject{Kind: "box", Width: 0.5, Height: 1, Depth: 1}
+	got := cachedBoxSegments(obj)
+	want := boxSegments(obj)
+	if len(got) != len(want) {
+		t.Fatalf("evicted width geometry has %d segments, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("evicted width geometry differs at segment %d: %v vs %v", i, got[i], want[i])
+		}
+	}
+}
+
+// TestWorldBakeCacheInvalidatesOnMaterialEmissiveChange pins that a warmed
+// bake is not reused when only the material emissive input changed (the
+// material-motion case: no node generation or lighting change).
+func TestWorldBakeCacheInvalidatesOnMaterialEmissiveChange(t *testing.T) {
+	object := sceneObject{Kind: "box", Width: 1, Height: 1, Depth: 1}
+	lights := []sceneLight{{Kind: "ambient", Color: "#ffffff", Intensity: 0.5}}
+	env := sceneEnvironment{}
+	ctx := buildLightingContext(lights, env)
+	litSig := lightingSignature(ctx, lights)
+	store := &worldBakeStore{cache: map[int]*objectWorldBake{}, gen: []uint64{1}}
+	frame := prepareSceneCameraFrame(sceneCamera{Z: 6, FOV: 60, Near: 0.1, Far: 100}, 320, 240)
+	scr := newSpinScratch()
+	mat := func(emissive float64) rootengine.RenderMaterial {
+		return rootengine.RenderMaterial{Color: "#404040", Emissive: emissive, Opacity: 1}
+	}
+	bundle1 := &rootengine.RenderBundle{}
+	appendSceneObjectCached(bundle1, &frame, 320, 240, &object, 0, mat(0), lights, env, nil, 0, ctx, store, 0, litSig, scr)
+	bundle2 := &rootengine.RenderBundle{}
+	appendSceneObjectCached(bundle2, &frame, 320, 240, &object, 0, mat(1), lights, env, nil, 0, ctx, store, 0, litSig, scr)
+	if len(bundle1.WorldColors) == 0 || len(bundle2.WorldColors) == 0 {
+		t.Fatalf("expected baked world colors, got %d and %d values", len(bundle1.WorldColors), len(bundle2.WorldColors))
+	}
+	if worldPositionsEqual(bundle1.WorldColors, bundle2.WorldColors) {
+		t.Fatal("second frame reused stale baked colors after emissive changed")
+	}
+}

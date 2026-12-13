@@ -74,7 +74,7 @@
   // one record per data-gosx-watch element, rebuilt by setupPageWatchers on
   // every boot, soft navigation, and gosx:region:after rescan. See
   // setupPageWatchers' own doc comment.
-  let watchRoots = [];
+  let watchRoots: any[] = [];
   let watchGeneration = 0;
   // watchActiveState survives across watchGeneration the same way
   // countdownCueFiredKeys survives across countdownGeneration: a watcher's
@@ -82,7 +82,7 @@
   // replaceBody), so "was this condition already true" cannot live on the
   // node itself. Keyed by each record's own key (its id, or its position
   // among data-gosx-watch elements when it has none — see buildWatchState).
-  const watchActiveState = new Map();
+  const watchActiveState: any = new Map();
   // titleFlashHandle/titleFlashOriginalTitle/titleFlashOwnerKey/
   // titleFlashMessage/titleFlashShowingMessage back data-gosx-watch-effect's
   // "title" effect (gosx#214). document.title is one shared global
@@ -98,16 +98,16 @@
   // only writes when they disagree. See startTitleFlash's own doc comment
   // for why that distinction, rather than an unconditional reassert, is
   // required.
-  let titleFlashHandle = null;
-  let titleFlashOriginalTitle = null;
-  let titleFlashOwnerKey = null;
-  let titleFlashMessage = null;
+  let titleFlashHandle: any = null;
+  let titleFlashOriginalTitle: any = null;
+  let titleFlashOwnerKey: any = null;
+  let titleFlashMessage: any = null;
   let titleFlashShowingMessage = false;
   // filterRoots/filterGeneration mirror watchRoots/watchGeneration: one
   // record per data-gosx-filter input, rebuilt by setupPageFilters on every
   // boot, soft navigation, and gosx:region:after rescan — see its own doc
   // comment below.
-  let filterRoots = [];
+  let filterRoots: any[] = [];
   let filterGeneration = 0;
   // filterQueryState survives across filterGeneration the same way
   // watchActiveState survives across watchGeneration above: a revalidation
@@ -116,12 +116,12 @@
   // below), so the text a visitor already typed cannot live on the node
   // itself. Keyed by each record's own key (its id, or its position among
   // data-gosx-filter elements when it has none — see buildFilterState).
-  const filterQueryState = new Map();
+  const filterQueryState: any = new Map();
   // filterHoverRow is the one data-gosx-filter-text row the pointer
   // currently sits over, kept live by the delegated onFilterPointerOver /
   // onFilterPointerOut listeners below — see rowIsFilterGuarded's own doc
   // comment for why. null when the pointer is over no row at all.
-  let filterHoverRow = null;
+  let filterHoverRow: any = null;
   // heartbeatTimerHandle/heartbeatSrc/heartbeatIntervalMs/
   // heartbeatHiddenIntervalMs are the heartbeat's own state (gosx#216): a
   // same-origin poll on one of two intervals — the normal one while the
@@ -129,10 +129,10 @@
   // currently armed timer swapped between the two on every
   // visibilitychange. See setupPageHeartbeat's own doc comment for what
   // differs from periodic revalidation.
-  let heartbeatTimerHandle = null;
+  let heartbeatTimerHandle: any = null;
   let heartbeatSrc = "";
-  let heartbeatIntervalMs = 0;
-  let heartbeatHiddenIntervalMs = 0;
+  let heartbeatIntervalMs: any = 0;
+  let heartbeatHiddenIntervalMs: any = 0;
   // True while a heartbeat GET's fetch await is unresolved — guards against
   // an interval tick or a visibility catch-up starting a second overlapping
   // ping, exactly like revalidatePollInFlight above.
@@ -205,7 +205,7 @@
   // ---------------------------------------------------------------------
 
   function findHeartbeatElement() {
-    return findElement(document.body, function(node) {
+    return findElement(document.body, function(node: any) {
       return node.hasAttribute && node.hasAttribute(HEARTBEAT_ATTR);
     });
   }
@@ -229,7 +229,7 @@
   // whatever is already running, means a return to visible always starts
   // its next normal-interval tick a full HEARTBEAT_INTERVAL_ATTR from now
   // — not from whenever the hidden timer last happened to fire.
-  function armHeartbeatTimer(intervalMs) {
+  function armHeartbeatTimer(intervalMs: any) {
     if (heartbeatTimerHandle != null) {
       clearInterval(heartbeatTimerHandle);
     }
@@ -244,19 +244,19 @@
   // heartbeatPingInFlight, and only for the generation that started this
   // ping; see heartbeatGeneration's own declaration for why a stale settle
   // must not touch state a later setupPageHeartbeat call now owns.
-  function pingHeartbeat(hidden) {
+  function pingHeartbeat(hidden: any) {
     if (heartbeatPingInFlight) {
       return;
     }
     heartbeatPingInFlight = true;
     const generation = heartbeatGeneration;
-    const requestInit = {
+    const requestInit: RequestInit = {
       method: "GET",
       credentials: "same-origin",
       cache: "no-store",
     };
     if (hidden) {
-      const headers = {};
+      const headers: Record<string, string> = {};
       headers[HEARTBEAT_VISIBILITY_HEADER] = "hidden";
       requestInit.headers = headers;
     }
@@ -295,7 +295,7 @@
   function setupPageHeartbeat() {
     heartbeatGeneration += 1;
     teardownPageHeartbeat();
-    const target = findHeartbeatElement();
+    const target: Element | any = findHeartbeatElement();
     if (!target) {
       return;
     }
@@ -320,7 +320,7 @@
       );
       return;
     }
-    let hiddenIntervalMs = HEARTBEAT_DEFAULT_HIDDEN_INTERVAL_MS;
+    let hiddenIntervalMs: number | null = HEARTBEAT_DEFAULT_HIDDEN_INTERVAL_MS;
     if (target.hasAttribute(HEARTBEAT_HIDDEN_INTERVAL_ATTR)) {
       const rawHiddenInterval = target.getAttribute(HEARTBEAT_HIDDEN_INTERVAL_ATTR);
       hiddenIntervalMs = parseRevalidateInterval(rawHiddenInterval);
@@ -409,7 +409,7 @@
 
   const WATCH_CUE_NAMES = AUDIO_CUE_NAMES;
 
-  function safeQuerySelector(selector) {
+  function safeQuerySelector(selector: any) {
     if (!selector || typeof document.querySelector !== "function") return null;
     try {
       return document.querySelector(selector);
@@ -427,7 +427,7 @@
   // buildWatchState below disables the whole watcher and warns once, the
   // same fail-closed shape every other declarative attribute in this file
   // uses for a value it cannot parse at all.
-  function parseWatchCondition(rawValue) {
+  function parseWatchCondition(rawValue: any) {
     const raw = String(rawValue == null ? "" : rawValue);
     const splitAt = raw.indexOf("=");
     if (splitAt <= 0) return null;
@@ -457,7 +457,7 @@
   // below treats as "never equal" rather than throwing — a target that has
   // not rendered yet (or was removed) is an ordinary false condition, not
   // an error.
-  function resolveWatchValueRef(condition) {
+  function resolveWatchValueRef(condition: any) {
     if (condition.selector == null) return condition.literal;
     const target = safeQuerySelector(condition.selector);
     if (!target) return null;
@@ -474,7 +474,7 @@
   // returns null) never matches anything, including a literal empty
   // string — an absent attribute and an explicitly empty one are
   // different states, and only the latter is "equal to \"\"".
-  function evaluateWatchCondition(record) {
+  function evaluateWatchCondition(record: any) {
     const condition = record.condition;
     const el = record.root;
     if (!el || typeof el.getAttribute !== "function") return false;
@@ -491,9 +491,9 @@
   // and every other valid token in the same list still applies — see this
   // section's own doc comment above for why that differs from
   // parseCountdownTierPairs' fail-the-whole-attribute choice.
-  function parseWatchEffects(rawValue, root) {
+  function parseWatchEffects(rawValue: any, root: any) {
     const raw = String(rawValue == null ? "" : rawValue);
-    const effects = [];
+    const effects: any[] = [];
     for (const rawToken of raw.split(",")) {
       const token = rawToken.trim();
       if (!token) continue;
@@ -541,8 +541,8 @@
   }
 
   function findWatchRootElements() {
-    const found = [];
-    walkElements(document.body, function(node) {
+    const found: any[] = [];
+    walkElements(document.body, function(node: any) {
       if (node.hasAttribute && node.hasAttribute(WATCH_ATTR)) {
         found.push(node);
       }
@@ -569,7 +569,7 @@
   // or order can change between renders will not get correct cross-swap
   // transition memory from the positional fallback — give a watch element
   // a stable id whenever its position in the document can change.
-  function buildWatchState(root, index) {
+  function buildWatchState(root: any, index: any) {
     const rawCondition = root.getAttribute(WATCH_ATTR);
     const condition = parseWatchCondition(rawCondition);
     if (!condition) {
@@ -587,7 +587,7 @@
     return { root: root, key: key, condition: condition, effects: effects };
   }
 
-  function applyWatchClassEffect(record, effect, active) {
+  function applyWatchClassEffect(record: any, effect: any, active: any) {
     const target = effect.selector ? safeQuerySelector(effect.selector) : record.root;
     if (!target) return;
     setElementClassActive(target, effect.name, active);
@@ -621,7 +621,7 @@
   // back to `message` on every single region-triggered rescan, and a
   // polled region's own rescan can land close to once a second — often
   // enough that the "off" phase would never actually get a chance to show.
-  function startTitleFlash(ownerKey, message) {
+  function startTitleFlash(ownerKey: any, message: any) {
     if (typeof document === "undefined" || typeof document.title !== "string") return;
     if (titleFlashOwnerKey === ownerKey && titleFlashHandle != null) {
       titleFlashMessage = message;
@@ -652,7 +652,7 @@
   // stale stop request (for example a watcher whose condition already
   // cleared once, arriving after another watcher has since taken over the
   // flash) must not cut off the CURRENT owner's alert.
-  function stopTitleFlash(ownerKey) {
+  function stopTitleFlash(ownerKey: any) {
     if (titleFlashOwnerKey !== ownerKey) return;
     if (titleFlashHandle != null) {
       clearInterval(titleFlashHandle);
@@ -680,7 +680,7 @@
   // runtime ever touches one an author added), document.title is reset by
   // navigation itself on every swap, so "only fire on the edge" would lose
   // the flash on the very next swap where the condition simply stays true.
-  function applyWatchTitleEffect(record, effect, active) {
+  function applyWatchTitleEffect(record: any, effect: any, active: any) {
     if (active) {
       startTitleFlash(record.key, effect.message);
     } else if (titleFlashOwnerKey === record.key) {
@@ -697,7 +697,7 @@
   // edge-triggered: an audible alert must never replay on a swap whose
   // condition merely stays true, so it fires exactly once, on the specific
   // false-to-true edge watchActiveState's remembered value reveals.
-  function evaluateWatchRecord(record) {
+  function evaluateWatchRecord(record: any) {
     const active = evaluateWatchCondition(record);
     const wasActive = watchActiveState.get(record.key) === true;
     for (const effect of record.effects) {
@@ -740,13 +740,13 @@
     // declaration for why.
     watchGeneration += 1;
     teardownPageWatchers();
-    const records = [];
+    const records: any[] = [];
     const roots = findWatchRootElements();
     for (let i = 0; i < roots.length; i += 1) {
       // Mirrors setupPageCountdowns' own try/catch below: one bad watcher
       // must degrade to "this watcher is disabled", never take down the
       // rest of the navigation runtime's boot.
-      let record = null;
+      let record: any = null;
       try {
         record = buildWatchState(roots[i], i);
       } catch (error) {
@@ -831,7 +831,7 @@
   // falls back to a CSS selector (data-gosx-filter=".draft-pool tbody")
   // when no element has that id. Returns null for an empty value or one
   // that matches nothing either way.
-  function resolveFilterTarget(rawValue) {
+  function resolveFilterTarget(rawValue: any) {
     const value = String(rawValue == null ? "" : rawValue).trim();
     if (!value) return null;
     if (typeof document.getElementById === "function") {
@@ -842,7 +842,7 @@
   }
 
   function findFilterInputElements() {
-    return collectElements(document.body, function(node) {
+    return collectElements(document.body, function(node: any) {
       return node.hasAttribute && node.hasAttribute(FILTER_ATTR);
     });
   }
@@ -854,7 +854,7 @@
   // position among data-gosx-filter inputs in document order otherwise
   // ("pos:" prefix) — see filterQueryState's declaration above for why
   // this key, not the DOM node, is what carries the query across a swap.
-  function buildFilterState(input, index) {
+  function buildFilterState(input: any, index: any) {
     const rawTarget = input.getAttribute(FILTER_ATTR);
     const target = resolveFilterTarget(rawTarget);
     if (!target) {
@@ -877,12 +877,12 @@
     };
   }
 
-  function normalizeFilterQuery(raw) {
+  function normalizeFilterQuery(raw: any) {
     return String(raw == null ? "" : raw).trim().toLowerCase();
   }
 
-  function filterRowsOf(target) {
-    return collectElements(target, function(node) {
+  function filterRowsOf(target: any) {
+    return collectElements(target, function(node: any) {
       return node.hasAttribute && node.hasAttribute(FILTER_TEXT_ATTR);
     });
   }
@@ -890,8 +890,8 @@
   // closestFilterRow walks up from `node` to the nearest ancestor (or
   // `node` itself) carrying FILTER_TEXT_ATTR — mirrors closestLink's own
   // ancestor walk above, applied to filter rows instead of managed links.
-  function closestFilterRow(node) {
-    let current = node;
+  function closestFilterRow(node: any) {
+    let current: any = node;
     while (current) {
       if (current.hasAttribute && current.hasAttribute(FILTER_TEXT_ATTR)) {
         return current;
@@ -905,7 +905,7 @@
   // bubbles and re-fires as the pointer crosses each descendant) recomputes
   // the current row from the live event target, so this stays correct
   // through a drag or a scroll with no polling of its own.
-  function onFilterPointerOver(event) {
+  function onFilterPointerOver(event: any) {
     filterHoverRow = closestFilterRow(event.target);
   }
 
@@ -916,7 +916,7 @@
   // ancestors) is still the same row, onFilterPointerOver above already
   // re-asserts it as part of the same pointer move and there is nothing to
   // clear here.
-  function onFilterPointerOut(event) {
+  function onFilterPointerOut(event: any) {
     if (closestFilterRow(event.relatedTarget) === filterHoverRow) {
       return;
     }
@@ -926,7 +926,7 @@
   // rowIsFilterGuarded reports whether `row` is under active interaction
   // right now — see this section's own doc comment above for why a
   // guarded row is left alone rather than hidden.
-  function rowIsFilterGuarded(row) {
+  function rowIsFilterGuarded(row: any) {
     const active = document.activeElement;
     if (active && typeof row.contains === "function" && row.contains(active)) {
       return true;
@@ -949,7 +949,7 @@
   // setupPageFilters is the only caller that ever passes false, and only
   // for its own gosx:region:after rescan pass; see its own doc comment for
   // why.
-  function applyFilterRecord(record, announceEnabled) {
+  function applyFilterRecord(record: any, announceEnabled?: any) {
     if (!record.target) return;
     const rows = filterRowsOf(record.target);
     const query = normalizeFilterQuery(record.rawQuery);
@@ -966,7 +966,7 @@
     }
   }
 
-  function findFilterRecordForInput(node) {
+  function findFilterRecordForInput(node: any) {
     for (const record of filterRoots) {
       if (record.input === node) return record;
     }
@@ -980,7 +980,7 @@
   // filterQueryState, so a swap mid-debounce still carries the visitor's
   // latest keystroke — immediately; only the actual match-and-hide pass
   // (applyFilterRecord) waits out FILTER_DEBOUNCE_MS of quiet.
-  function onFilterInput(event) {
+  function onFilterInput(event: any) {
     const record = findFilterRecordForInput(event.target);
     if (!record) return;
     const raw = String(event.target.value == null ? "" : event.target.value);
@@ -1024,18 +1024,18 @@
   // silently triggered elsewhere on the page; a polled region can rescan
   // every second, and re-reading out the same unchanged count that often
   // would drown out anything else the page announces.
-  function setupPageFilters(options) {
+  function setupPageFilters(options?: any) {
     const opts = options || {};
     const announce = opts.announce !== false;
     filterGeneration += 1;
     teardownPageFilters();
     const inputs = findFilterInputElements();
-    const records = [];
+    const records: any[] = [];
     for (let i = 0; i < inputs.length; i += 1) {
       // Mirrors setupPageWatchers' own try/catch above: one bad filter
       // must degrade to "this filter is disabled", never take down the
       // rest of the navigation runtime's boot.
-      let record = null;
+      let record: any = null;
       try {
         record = buildFilterState(inputs[i], i);
       } catch (error) {
@@ -1135,7 +1135,7 @@
   // GET with no per-request state to discard, so a trigger that lands
   // mid-fetch is dropped rather than restarted, and whichever fetch is
   // already in flight is left to finish and apply normally.
-  let liveRegionRecords = [];
+  let liveRegionRecords: any[] = [];
 
   // activeLivePointerTarget tracks the element under a currently-held
   // pointer, document-wide, for the interaction guard below — one
@@ -1145,7 +1145,7 @@
   // setupLiveRegions actually finds a live region — never on a page that
   // carries no data-gosx-live-interval element at all, so a page without
   // this feature adds no listener overhead for it.
-  let activeLivePointerTarget = null;
+  let activeLivePointerTarget: any = null;
   let livePointerListenersInstalled = false;
 
   function clearActiveLivePointerTarget() {
@@ -1155,14 +1155,14 @@
   function ensureLivePointerListeners() {
     if (livePointerListenersInstalled) return;
     livePointerListenersInstalled = true;
-    document.addEventListener("pointerdown", function(event) {
+    document.addEventListener("pointerdown", function(event: any) {
       activeLivePointerTarget = (event && event.target) || null;
     }, { passive: true });
     document.addEventListener("pointerup", clearActiveLivePointerTarget, { passive: true });
     document.addEventListener("pointercancel", clearActiveLivePointerTarget, { passive: true });
   }
 
-  function elementContainsNode(root, node) {
+  function elementContainsNode(root: any, node: any) {
     if (!root || !node) return false;
     if (root === node) return true;
     return !root.contains || root.contains(node);
@@ -1174,7 +1174,7 @@
   // document.activeElement reads as <body> and would otherwise match
   // every region) or the element under an active pointer sits anywhere
   // inside root.
-  function liveRegionInteractionActive(root) {
+  function liveRegionInteractionActive(root: any) {
     const active = document.activeElement;
     if (active && active !== document.body && elementContainsNode(root, active)) {
       return true;
@@ -1189,8 +1189,8 @@
   // live region no longer needs an interval at all when a signal or
   // hub-event trigger is its only refresh source (gosx#228).
   function findLiveRegionRoots() {
-    const found = [];
-    walkElements(document.body, function(node) {
+    const found: any[] = [];
+    walkElements(document.body, function(node: any) {
       if (
         node.hasAttribute
         && (
@@ -1212,16 +1212,16 @@
   // this file resolves runtime globals independently of that one (see this
   // section's own header comment), so the small parse is duplicated here
   // rather than imported.
-  function splitLiveEvents(spec) {
+  function splitLiveEvents(spec: any) {
     return String(spec || "")
       .split(/[\s,]+/)
-      .map(function(segment) { return segment.trim(); })
+      .map(function(segment: any) { return segment.trim(); })
       .filter(Boolean);
   }
 
-  function findLiveBindElements(root) {
-    const found = [];
-    walkElements(root, function(node) {
+  function findLiveBindElements(root: any) {
+    const found: any[] = [];
+    walkElements(root, function(node: any) {
       if (node.hasAttribute && (node.hasAttribute(LIVE_BIND_ATTR) || node.hasAttribute(LIVE_BIND_ATTRIBUTE_ATTR) || node.hasAttribute(LIVE_BIND_CLASS_ATTR))) found.push(node);
       return true;
     });
@@ -1232,11 +1232,11 @@
   // objects only — never through an array, and never past a missing key
   // — mirroring isValidLiveBindKeyValue's own shape check in
   // ir/validate.go.
-  function resolveLiveBindValue(payload, key) {
+  function resolveLiveBindValue(payload: any, key: any) {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
       return undefined;
     }
-    let cursor = payload;
+    let cursor: any = payload;
     for (const segment of String(key || "").split(".")) {
       if (!segment || cursor == null || typeof cursor !== "object" || Array.isArray(cursor)) {
         return undefined;
@@ -1253,7 +1253,7 @@
   // node can meaningfully show; null, an object, and an array all return
   // null so the caller leaves the element's current text alone instead of
   // rendering "null", "[object Object]", or a JSON dump.
-  function liveBindTextValue(value) {
+  function liveBindTextValue(value: any) {
     if (typeof value === "string") return value;
     if (typeof value === "number" || typeof value === "boolean") return String(value);
     return null;
@@ -1267,11 +1267,11 @@
   // restart its CSS animation even when className was already present from
   // a still-running previous flash, so there is no "already has it, skip"
   // short-circuit here.
-  function flashLiveBindElement(node, className) {
+  function flashLiveBindElement(node: any, className: any) {
     if (!className || !node || typeof node.getAttribute !== "function" || typeof node.setAttribute !== "function") {
       return;
     }
-    const withoutFlashClass = elementClassNames(node).filter(function(name) {
+    const withoutFlashClass = elementClassNames(node).filter(function(name: any) {
       return name !== className;
     });
     node.setAttribute("class", withoutFlashClass.join(" "));
@@ -1293,8 +1293,8 @@
   // actually differs from what the server rendered) without a separate
   // "baseline" concept. Malformed JSON is a silent failure, same as any
   // other poll body this file cannot use — the next tick tries again.
-  function applyLiveBindPayload(root, rawBody) {
-    let payload;
+  function applyLiveBindPayload(root: any, rawBody: any) {
+    let payload: any;
     try {
       payload = JSON.parse(rawBody);
     } catch (_error) {
@@ -1334,12 +1334,12 @@
   // refusal) — not because any of these maps was designed to reject them.
   // A null-prototype object removes the whole class of accident: it has
   // no inherited properties for an untrusted key to ever collide with.
-  function liveBindTargetMap(names) {
-    const map = Object.create(null);
+  function liveBindTargetMap(names: any) {
+    const map: any = Object.create(null);
     for (const name of names) map[name] = true;
     return map;
   }
-  function liveBindTargetMapHas(map, name) {
+  function liveBindTargetMapHas(map: any, name: any) {
     return Object.prototype.hasOwnProperty.call(map, name);
   }
   const LIVE_BIND_PLAIN_TARGETS = liveBindTargetMap(["title", "value", "datetime", "disabled", "hidden"]);
@@ -1347,7 +1347,7 @@
   const LIVE_BIND_URL_TARGETS = liveBindTargetMap(["href"]);
   const LIVE_BIND_REFUSED_DATA_TARGETS = liveBindTargetMap(["data-csrf-token", "data-csrf"]);
 
-  function liveBindAttrTargetAllowed(node, target, value) {
+  function liveBindAttrTargetAllowed(node: any, target: any, value: any) {
     const name = String(target || "").toLowerCase();
     if (!name || !LIVE_BIND_ATTR_NAME_PATTERN.test(name)) return false;
     if (name === COUNTDOWN_ATTR) return !(node && node.hasAttribute && node.hasAttribute(COUNTDOWN_THEN_ATTR));
@@ -1384,7 +1384,7 @@
   // missing key) resolves undefined so the caller leaves the attribute
   // untouched, the same "ignore, don't guess" contract a class bind's
   // non-boolean value already follows.
-  function liveBindBooleanValue(value) {
+  function liveBindBooleanValue(value: any) {
     if (typeof value === "boolean") return value;
     if (value === "true") return true;
     if (value === "false" || value === null) return false;
@@ -1399,8 +1399,8 @@
   // that shorter target on its own, so this is a parsing quirk, not a
   // gap in the allowlist; window.__gosx.navigation.debugParseLiveBindPairs
   // exposes this function directly so a test can pin the exact split.
-  function parseLiveBindPairs(spec) {
-    const pairs = [];
+  function parseLiveBindPairs(spec: any) {
+    const pairs: any[] = [];
     for (const part of String(spec || "").split(",")) {
       const idx = part.indexOf(":");
       if (idx < 1) continue;
@@ -1411,7 +1411,7 @@
     return pairs;
   }
 
-  function applyLiveBindObject(root, payload) {
+  function applyLiveBindObject(root: any, payload: any) {
     for (const node of findLiveBindElements(root)) {
       if (node.hasAttribute(LIVE_BIND_ATTR)) {
         const next = liveBindTextValue(resolveLiveBindValue(payload, node.getAttribute(LIVE_BIND_ATTR)));
@@ -1465,7 +1465,7 @@
   // RegionEventsAttr need none in regions.ts — an absent or unmatched
   // signal name/event name simply never fires, same as a hub the page never
   // connects.
-  function createLiveRegionRecord(root) {
+  function createLiveRegionRecord(root: any) {
     const rawSrc = root.getAttribute(LIVE_SRC_ATTR);
     const rawMode = root.getAttribute(LIVE_MODE_ATTR);
     const eventMode = rawMode === "event";
@@ -1496,7 +1496,7 @@
       if (!src) return null;
     }
     const rawInterval = root.getAttribute(LIVE_INTERVAL_ATTR);
-    let intervalMs = null;
+    let intervalMs: any = null;
     if (rawInterval) {
       if (!src) {
         console.warn(
@@ -1556,7 +1556,7 @@
   // started before a soft navigation that resolves after it discards its
   // response instead of writing it into a record no longer on
   // liveRegionRecords.
-  async function runLiveRegionFetch(record) {
+  async function runLiveRegionFetch(record: any) {
     // record.src === "" is an event-mode-only record (no LIVE_SRC_ATTR at
     // all, see createLiveRegionRecord's own doc comment): there is
     // nothing to fetch, so every trigger that would otherwise call this
@@ -1566,9 +1566,9 @@
     if (record.disposed || record.inFlight || record.src === "") return;
     record.inFlight = true;
     try {
-      const headers = { Accept: "application/json" };
+      const headers: Record<string, string> = { Accept: "application/json" };
       if (record.etag) headers["If-None-Match"] = record.etag;
-      let response;
+      let response: any;
       try {
         response = await gosxRuntimeRequest(record.src, { headers: headers, cache: "no-store" });
       } catch (_error) {
@@ -1577,7 +1577,7 @@
       if (record.disposed) return;
       if (response && response.status === 304) return;
       if (!response || !response.ok) return;
-      let body;
+      let body: any;
       try {
         body = await response.text();
       } catch (_error) {
@@ -1612,7 +1612,7 @@
   // action. A LIVE_SIGNAL_ATTR change or a matched LIVE_ON_ATTR event calls
   // runLiveRegionFetch directly instead, skipping this guard entirely (see
   // that function's own doc comment for why).
-  function runLiveRegionIntervalTick(record) {
+  function runLiveRegionIntervalTick(record: any) {
     if (
       documentIsHidden()
       || navigationOrFormSubmissionInFlight()
@@ -1628,7 +1628,7 @@
       record.disposed = true;
       if (record.timerHandle != null) clearInterval(record.timerHandle);
       if (typeof record.unsubscribe === "function") record.unsubscribe();
-      if (record.hubListener) document.removeEventListener("gosx:hub:event", record.hubListener);
+      if (record.hubListener) document.removeEventListener("gosx:hub:event", record.hubListener as EventListener);
     }
     liveRegionRecords = [];
   }
@@ -1652,9 +1652,9 @@
     const roots = findLiveRegionRoots();
     if (roots.length === 0) return;
     ensureLivePointerListeners();
-    const records = [];
+    const records: any[] = [];
     for (const root of roots) {
-      const record = createLiveRegionRecord(root);
+      const record: any = createLiveRegionRecord(root);
       if (!record) continue;
       records.push(record);
       // A src-less record (event mode with no LIVE_SRC_ATTR,
@@ -1684,7 +1684,7 @@
         // silently ignored, the same "malformed input, next trigger tries
         // again" contract applyLiveBindPayload's own JSON.parse failure
         // follows for the ordinary fetch path.
-        record.hubListener = function(event) {
+        record.hubListener = function(event: any) {
           const detail = event && event.detail;
           const eventName = detail && detail.event;
           if (!eventName || record.onEvents.indexOf(eventName) < 0) return;
@@ -1716,8 +1716,8 @@
   // scanned" case to cover here. Calling it on an element that carries no
   // live-region attribute at all, or before the runtime has scanned the
   // page, resolves false rather than throwing.
-  function liveRegionRefresh(element) {
-    const record = liveRegionRecords.find(function(candidate) { return candidate.root === element; });
+  function liveRegionRefresh(element: any) {
+    const record = liveRegionRecords.find(function(candidate: any) { return candidate.root === element; });
     if (!record) return Promise.resolve(false);
     return runLiveRegionFetch(record).then(function() { return true; });
   }

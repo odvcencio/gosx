@@ -499,3 +499,83 @@ func TestDropLog(t *testing.T) {
 		t.Fatal("drop not replayed")
 	}
 }
+
+func TestCapacityFullLogReplacementAdmitted(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, Options{MaxLogEntries: 1, MaxDataBytes: 9})
+	defer s.Close()
+	if _, err := s.Append("log", []byte("a")); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Stats().DataBytes; got != 9 {
+		t.Fatalf("DataBytes = %d, want 9", got)
+	}
+	// The second append evicts the first, so it fits exactly.
+	if _, err := s.Append("log", []byte("b")); err != nil {
+		t.Fatalf("replacement append: %v", err)
+	}
+	if got := s.Stats().DataBytes; got != 9 {
+		t.Fatalf("DataBytes after replacement = %d, want 9", got)
+	}
+	entries := s.LogRead("log", 0, 10)
+	if len(entries) != 1 || string(entries[0].Data) != "b" {
+		t.Fatalf("log entries = %+v, want only b", entries)
+	}
+}
+
+func TestCapacityRepeatedPutsPricedOnce(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, Options{MaxDataBytes: 10})
+	defer s.Close()
+	must(t, s.Put("k", []byte("123")))
+	b := (&Batch{}).Put("k", []byte("12345")).Put("k", []byte("x"))
+	if err := s.Commit(b); err != nil {
+		t.Fatalf("repeated puts batch: %v", err)
+	}
+	if got := s.Stats().DataBytes; got != 2 {
+		t.Fatalf("DataBytes = %d, want 2", got)
+	}
+	if v, ok := s.Get("k"); !ok || string(v) != "x" {
+		t.Fatalf("k = %q %v, want x", v, ok)
+	}
+}
+
+func TestCapacityDoubleDropLogCreditsOnce(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, Options{MaxDataBytes: 9})
+	defer s.Close()
+	if _, err := s.Append("log", []byte("a")); err != nil {
+		t.Fatal(err)
+	}
+	b := (&Batch{}).DropLog("log").DropLog("log").Put("k", []byte("0123456789"))
+	if err := s.Commit(b); !errors.Is(err, ErrFull) {
+		t.Fatalf("err = %v, want ErrFull", err)
+	}
+	if got := s.Stats().DataBytes; got != 9 {
+		t.Fatalf("DataBytes = %d, want unchanged 9", got)
+	}
+	if entries := s.LogRead("log", 0, 10); len(entries) != 1 {
+		t.Fatalf("rejected batch dropped the log: %+v", entries)
+	}
+}
+
+func TestOpenRemovesOnlySnapshotTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, Options{})
+	must(t, s.Put("a", []byte("1")))
+	must(t, s.Close())
+
+	unrelated := filepath.Join(dir, "upload.tmp")
+	snapTmp := filepath.Join(dir, snapName(7)+".tmp")
+	must(t, os.WriteFile(unrelated, []byte("keep"), 0o644))
+	must(t, os.WriteFile(snapTmp, []byte("partial"), 0o644))
+
+	s = open(t, dir, Options{})
+	defer s.Close()
+	if _, err := os.Stat(unrelated); err != nil {
+		t.Fatalf("unrelated .tmp file removed: %v", err)
+	}
+	if _, err := os.Stat(snapTmp); !os.IsNotExist(err) {
+		t.Fatalf("snapshot temp file still present: %v", err)
+	}
+}

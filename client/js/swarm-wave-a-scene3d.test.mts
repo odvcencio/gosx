@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ts = require("../runtime/node_modules/typescript");
+const { readBuilt } = require("./built-runtime.ts");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 const {
   bootstrapRuntimeSource,
@@ -310,23 +311,35 @@ test("Task 5: WebGPU wgpuStartTextureLoad decodes Radiance .hdr RGBE into rgba16
   ]);
   const hdrBytes = Buffer.concat([header, pixels]);
 
+  const hdrChunkUrl = "/gosx/bootstrap-feature-scene3d-hdr.js";
   const h = await createBoardWebGPUHarness({
     fresh: true,
     verboseTelemetry: false,
     fetchRoutes: {
+      // Real built chunk, served only through the harness dynamic script
+      // loader when the WebGPU path lazily requests it (loadPresentation).
+      [hdrChunkUrl]: { text: readBuilt("bootstrap-feature-scene3d-hdr.js") },
       "/env/studio.hdr": { ok: true, bytes: hdrBytes },
+      "/env/bad.hdr": { ok: true, bytes: Buffer.from("not a radiance hdr", "ascii") },
     },
   });
   try {
-    // Load 16b-scene-hdr.ts in the harness context if the webgpu feature bundle didn't include it.
-    if (typeof h.env.context.sceneParseRadianceHDR !== "function") {
-      runScript(fs.readFileSync(path.join(__dirname, "bootstrap-src", "16b-scene-hdr.ts"), "utf8"), h.env.context, "16b-scene-hdr.ts");
-    }
+    // True cold WebGPU-only path: no WebGL chunk, no raw decoder injection.
+    assert.equal(h.env.context.__gosx_scene3d_hdr_api, undefined, "hdr api is absent before first use");
+    assert.equal(typeof h.env.context.sceneParseRadianceHDR, "undefined", "no raw 16b decoder is preloaded");
+    const fetchBefore = h.env.fetchCalls.length;
     const writesBefore = h.fake.state.writeTextureCalls.length;
     const texturesBefore = h.fake.state.textures.length;
     const rec = h.renderer.texturePreparation.load("/env/studio.hdr", null, "environment-radiance", "linear");
     await flushAsyncWork();
     await flushAsyncWork();
+    await flushAsyncWork();
+
+    const fetched = h.env.fetchCalls.slice(fetchBefore).map((c) => String(c.url));
+    assert.deepEqual(fetched.filter((u) => u.includes("scene3d-hdr")), [hdrChunkUrl], "exactly one lazy hdr chunk request");
+    assert.ok(!fetched.some((u) => u.includes("scene3d-webgl") || u.includes("16b-scene-hdr")), "no WebGL or raw decoder loads");
+    const hdrApi = h.env.context.__gosx_scene3d_hdr_api;
+    assert.ok(hdrApi && typeof hdrApi.parse === "function" && typeof hdrApi.linear === "function" && typeof hdrApi.half === "function", "built hdr chunk registers {parse,linear,half}");
 
     assert.equal(rec.loaded, true);
     assert.equal(rec.failed, false);
@@ -344,17 +357,59 @@ test("Task 5: WebGPU wgpuStartTextureLoad decodes Radiance .hdr RGBE into rgba16
     const uploaded = new Uint16Array(hdrWrite.data.buffer, hdrWrite.data.byteOffset, 8);
     assert.deepEqual(Array.from(uploaded.slice(0, 4)), [0x4000, 0x4000, 0x4000, 0x3c00], "pixel 0 decodes 2.0");
     assert.deepEqual(Array.from(uploaded.slice(4, 8)), [0x3800, 0x3800, 0x3800, 0x3c00], "pixel 1 decodes 0.5");
+
+    // Second load reuses the chunk (no repeat lazy request), and a malformed
+    // .hdr now fails cleanly without creating an rgba16float texture.
+    const rec2 = h.renderer.texturePreparation.load("/env/studio.hdr", null, "environment-radiance", "linear");
+    await flushAsyncWork();
+    assert.equal(rec2.loaded, true);
+    assert.equal(h.env.fetchCalls.slice(fetchBefore).filter((c) => String(c.url) === hdrChunkUrl).length, 1, "hdr chunk requested only once");
+    const badTexturesBefore = h.fake.state.textures.length;
+    const bad = h.renderer.texturePreparation.load("/env/bad.hdr", null, "environment-radiance", "linear");
+    await flushAsyncWork();
+    await flushAsyncWork();
+    assert.equal(bad.failed, true, "malformed hdr fails");
+    assert.ok(!h.fake.state.textures.slice(badTexturesBefore).some((t) => t.desc.format === "rgba16float"), "malformed hdr creates no rgba16float texture");
   } finally {
     h.renderer.dispose();
+  }
+
+  // Missing chunk: cold WebGPU path with no hdr route fails without an
+  // rgba16float upload and without pulling in WebGL.
+  const missing = await createBoardWebGPUHarness({
+    fresh: true,
+    verboseTelemetry: false,
+    fetchRoutes: {
+      "/env/studio.hdr": { ok: true, bytes: hdrBytes },
+    },
+  });
+  try {
+    assert.equal(missing.env.context.__gosx_scene3d_hdr_api, undefined);
+    const texBefore = missing.fake.state.textures.length;
+    const rec = missing.renderer.texturePreparation.load("/env/studio.hdr", null, "environment-radiance", "linear");
+    await flushAsyncWork();
+    await flushAsyncWork();
+    await flushAsyncWork();
+    assert.equal(rec.failed, true, "missing hdr chunk fails the load");
+    assert.ok(!missing.fake.state.textures.slice(texBefore).some((t) => t.desc.format === "rgba16float"));
+    assert.ok(missing.env.fetchCalls.every((c) => !String(c.url).includes("scene3d-webgl")), "missing hdr does not load WebGL");
+  } finally {
+    missing.renderer.dispose();
   }
 });
 
 test("Task 6: hot-loop codecs hoist TextDecoder and command-runtime uses precomputed field tables", () => {
   let decoderConstructions = 0;
   class CountingTextDecoder {
-    constructor(enc, opts) { decoderConstructions++; this.inner = new TextDecoder(enc, opts); }
-    decode(v) { return this.inner.decode(v); }
+    inner: TextDecoder;
+    constructor(enc?: string, opts?: TextDecoderOptions) { decoderConstructions++; this.inner = new TextDecoder(enc, opts); }
+    decode(v: Uint8Array) { return this.inner.decode(v); }
   }
+  type Scene3dCommandBridge = {
+    decodeMotionFrame: (data: ArrayBufferLike) => Array<{
+      instances: Array<{ prevX: number; prevScaleZ: number; nextX: number; nextScaleZ: number; animation: string }>;
+    }>;
+  };
   const win = {
     __gosx: { engines: new Map() },
     addEventListener() {},
@@ -370,9 +425,9 @@ test("Task 6: hot-loop codecs hoist TextDecoder and command-runtime uses precomp
 
   // Build a valid GSP3 motion frame with 1 clip ("run"), 1 batch ("b"), 1 instance ("i").
   const parts = [];
-  const pushU16 = (v) => { const b = Buffer.alloc(2); b.writeUInt16LE(v, 0); parts.push(b); };
-  const pushF32 = (v) => { const b = Buffer.alloc(4); b.writeFloatLE(v, 0); parts.push(b); };
-  const pushStr = (s) => { const buf = Buffer.from(s, "utf8"); pushU16(buf.length); parts.push(buf); };
+  const pushU16 = (v: number) => { const b = Buffer.alloc(2); b.writeUInt16LE(v, 0); parts.push(b); };
+  const pushF32 = (v: number) => { const b = Buffer.alloc(4); b.writeFloatLE(v, 0); parts.push(b); };
+  const pushStr = (s: string) => { const buf = Buffer.from(s, "utf8"); pushU16(buf.length); parts.push(buf); };
   parts.push(Buffer.from([71, 83, 80, 51])); // GSP3
   pushU16(1); pushStr("run");
   pushU16(1); pushStr("b");
@@ -388,9 +443,10 @@ test("Task 6: hot-loop codecs hoist TextDecoder and command-runtime uses precomp
   const buf = Buffer.concat(parts);
   const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
 
-  const batches = win.__gosx_scene3d_command_bridge.decodeMotionFrame(ab);
+  const bridge = (win as unknown as { __gosx_scene3d_command_bridge: Scene3dCommandBridge }).__gosx_scene3d_command_bridge;
+  const batches = bridge.decodeMotionFrame(ab);
   assert.equal(decoderConstructions, 1, "the first frame constructs a single decoder");
-  win.__gosx_scene3d_command_bridge.decodeMotionFrame(ab);
+  bridge.decodeMotionFrame(ab);
   assert.equal(decoderConstructions, 1, "decoded frames reuse the decoder");
   assert.equal(batches[0].instances[0].prevX, 1);
   assert.equal(batches[0].instances[0].prevScaleZ, 9);
@@ -414,12 +470,12 @@ test("Task 6: hot-loop codecs hoist TextDecoder and command-runtime uses precomp
 
 test("Task 7: planner sorts opaque front-to-back within buckets and short-circuits cache hits without rebuilding Maps", () => {
   const { env, api } = loadScenePlannerAPI();
-  const obj = (id, materialIndex, depthCenter, extra = {}) => ({
+  const obj = (id: string, materialIndex: number, depthCenter: number, extra: { depthWrite?: boolean } = {}) => ({
     id, kind: "box", materialIndex, vertexOffset: 0, vertexCount: 3,
     depthCenter, viewCulled: false, castShadow: false, receiveShadow: false, ...extra,
   });
   const materials = [{ shaderBackend: "pbr" }, { shaderBackend: "pbr" }];
-  const makeBundle = (depths) => ({
+  const makeBundle = (depths: number[]) => ({
     bundleVersion: 1,
     materials,
     meshObjects: [
@@ -436,7 +492,7 @@ test("Task 7: planner sorts opaque front-to-back within buckets and short-circui
 
   const p1 = api.prepareScene(makeBundle([30, 5, 15, 40, 2]), { x: 0, y: 0, z: 0 }, { cssWidth: 320, cssHeight: 180 }, null);
   assert.deepEqual(
-    Array.from(p1.pbrPasses.opaque, (o) => o.id),
+    Array.from(p1.pbrPasses.opaque, (o: { id: string }) => o.id),
     ["near-0", "mid-0", "far-0", "near-1", "far-1", "ovr-0", "ovr-1"],
   );
 
@@ -444,13 +500,13 @@ test("Task 7: planner sorts opaque front-to-back within buckets and short-circui
   // re-sort opaque front-to-back within each material bucket, and NOT call prepareScenePBRPasses.
   const origPrepare = env.context.prepareScenePBRPasses;
   let fullPassesCalls = 0;
-  env.context.prepareScenePBRPasses = (...args) => { fullPassesCalls++; return origPrepare(...args); };
+  env.context.prepareScenePBRPasses = (...args: unknown[]) => { fullPassesCalls++; return origPrepare(...args); };
   const b2 = makeBundle([2, 50, 10, 1, 99]);
   const p2 = api.prepareScene(b2, { x: 0, y: 0, z: 10 }, { cssWidth: 320, cssHeight: 180 }, p1);
   assert.equal(fullPassesCalls, 0, "cache hit must short-circuit prepareScenePBRPasses");
   assert.equal(p2.rebuilds, 1);
   assert.deepEqual(
-    Array.from(p2.pbrPasses.opaque, (o) => o.id),
+    Array.from(p2.pbrPasses.opaque, (o: { id: string }) => o.id),
     ["far-0", "mid-0", "near-0", "far-1", "near-1", "ovr-0", "ovr-1"],
   );
   assert.equal(p2.pbrPasses.opaque[0], b2.meshObjects[0], "refreshed bucket holds new object references");

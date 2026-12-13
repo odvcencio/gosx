@@ -46,6 +46,9 @@ type Mesh struct {
 	Tri     [][3]int
 	Shells  []Shell
 	Targets []MorphTarget
+	// keepSplit holds vertex indices marked by KeepSplit, lazily created
+	// only when a vertex is so marked.
+	keepSplit map[int]bool
 	// UVMap places a surface's (u, v) in 0..1 into the texture. The default
 	// is the identity.
 	UVMap func(cell int, u, v float64) [2]float64
@@ -75,6 +78,21 @@ func (m *Mesh) Vertex(p Vec3, joint, cell int, u, v float64) int {
 	}
 	m.UV = append(m.UV, uv)
 	return idx
+}
+
+// KeepSplit marks an already emitted vertex index as an intentional hard
+// edge: it is excluded from exact-position seam welding in seamGroups, so
+// it keeps its own smooth normals from the faces that name it rather than
+// the mean shared with coincident duplicates. It panics if i is out of
+// range, as a programmer error. Unmarked duplicates still weld as before.
+func (m *Mesh) KeepSplit(i int) {
+	if i < 0 || i >= len(m.P) {
+		panic("author: KeepSplit index out of range")
+	}
+	if m.keepSplit == nil {
+		m.keepSplit = map[int]bool{}
+	}
+	m.keepSplit[i] = true
 }
 
 // Begin opens a shell for hand-made vertices; End closes it.

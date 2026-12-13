@@ -27,3 +27,20 @@ func TestBoothServesCompiledScripts(t *testing.T) {
 		})
 	}
 }
+
+// F30: a failed take upload keeps the take and clears busy (finally), so
+// recording or a retry works without reloading the booth.
+func TestBoothKeepsTakeAfterFailedUpload(t *testing.T) {
+	compiled := toolscript.Compile(string(boothJS), "booth.ts")
+	keep := strings.Index(compiled, "lastTakeLine = lines[cur].index")
+	upload := strings.Index(compiled, "saveTake(wav, lines[cur])")
+	if keep < 0 || upload < 0 || keep > upload {
+		t.Fatalf("take is not kept before the upload (keep=%d upload=%d)", keep, upload)
+	}
+	if !strings.Contains(compiled, "finally") {
+		t.Fatal("upload path does not clear busy in a finally block")
+	}
+	if !strings.Contains(compiled, "retry") {
+		t.Fatal("no retry path for a kept take")
+	}
+}

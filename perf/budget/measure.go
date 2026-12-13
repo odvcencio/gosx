@@ -173,7 +173,10 @@ func measureApp(ctx context.Context, opts MeasureOptions, normalize bodyNormaliz
 		if err := validateFixtureCapabilities(route, caps); err != nil {
 			return result, err
 		}
-		row := Row{App: opts.App, RouteTemplate: route.RouteTemplate, Scenario: "hard-cold", Status: "unavailable", ReasonCode: "unknown-reachability", Backend: opts.Public.Backend, ModelStatus: "unknown", Policies: append([]PolicyResult{}, first.Policies...)}
+		// Both verification fetches observed the document; a policy failure
+		// on either response (e.g. a cookie set only on the second) must
+		// reach the row, while transfer bytes below still count one visit.
+		row := Row{App: opts.App, RouteTemplate: route.RouteTemplate, Scenario: "hard-cold", Status: "unavailable", ReasonCode: "unknown-reachability", Backend: opts.Public.Backend, ModelStatus: "unknown", Policies: mergeMeasurePolicies(append([]PolicyResult{}, first.Policies...), second.Policies)}
 		if row.Backend == "" {
 			row.Backend = "none"
 		}
@@ -312,6 +315,7 @@ func measureApp(ctx context.Context, opts MeasureOptions, normalize bodyNormaliz
 				if err := VerifyHTMLRenders(html, again); err != nil {
 					return result, err
 				}
+				row.Policies = mergeMeasurePolicies(row.Policies, repeat.Policies)
 				entry := documentExecution{treeExecution[observed.finalURL], phase}
 				if old, exists := documents[observed.finalURL]; exists {
 					entry.phase = earlierPhase(old.phase, phase)

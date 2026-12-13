@@ -108,14 +108,19 @@ func (v Vec2) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON reads [x, y].
 func (v *Vec2) UnmarshalJSON(b []byte) error {
-	var a []float64
+	// Pointer elements distinguish a JSON null (nil) from numeric zero,
+	// which Go would otherwise silently accept as 0 in a []float64.
+	var a []*float64
 	if err := json.Unmarshal(b, &a); err != nil {
 		return fmt.Errorf("want a two-number array [x, y]")
 	}
 	if len(a) != 2 {
 		return fmt.Errorf("want a two-number array [x, y], got %d numbers", len(a))
 	}
-	v.X, v.Y = a[0], a[1]
+	if a[0] == nil || a[1] == nil {
+		return fmt.Errorf("want a two-number array [x, y], got a null coordinate")
+	}
+	v.X, v.Y = *a[0], *a[1]
 	return nil
 }
 

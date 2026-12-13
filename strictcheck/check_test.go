@@ -948,3 +948,22 @@ component Page() {
 		t.Fatalf("CheckFile: %v", err)
 	}
 }
+
+func TestCheckFileCompanionSchemaHonorsBuildTags(t *testing.T) {
+	dir := newTestModule(t)
+	path := filepath.Join(dir, "page.gsx")
+	mustWrite(t, filepath.Join(dir, "props.go"), "//go:build enterprise\n\npackage main\n\ntype PageProps struct {\n\tTitle string\n}\n")
+	mustWrite(t, path, "package main\n\ncomponent Page(props: PageProps) {\n\treturn <span>{props.Title}</span>\n}\n")
+	untagged := CheckFileWithOptions(context.Background(), path, Options{
+		Env: os.Environ(), GOWORK: "off", GOFLAGS: "-mod=mod -buildvcs=false",
+	})
+	if untagged == nil {
+		t.Fatal("untagged check accepted page whose PageProps schema is in an enterprise-only file")
+	}
+	tagged := CheckFileWithOptions(context.Background(), path, Options{
+		Env: os.Environ(), GOWORK: "off", GOFLAGS: "-mod=mod -buildvcs=false -tags=enterprise",
+	})
+	if tagged != nil {
+		t.Fatalf("enterprise-tagged check rejected companion schema: %v", tagged)
+	}
+}

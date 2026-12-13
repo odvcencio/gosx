@@ -56,6 +56,7 @@ interface ResidentWorldCell {
   key: string;
   cell: WorldStreamCell;
   tier: WorldStreamLODTier;
+  requestedTier?: WorldStreamLODTier;
   distance: number;
   priorityScore: number;
   payload: any;
@@ -791,19 +792,34 @@ interface ImpostorSelectionResult {
         entry.distance = p.distance;
         entry.priorityScore = p.score;
         entry.lastUsedTick = tick;
-        if (entry.tier !== p.tier && p.tier !== "culled") {
-          entry.tier = p.tier;
-          tierChanged.push(key);
-        }
+        // Record the requested tier only. entry.tier is the installed tier and
+        // changes together with the payload when the reload below succeeds.
+        entry.requestedTier = p.tier;
       }
 
-      // 2. Select up to maxLoadsPerUpdate cells inside loadRadius (or needing load) by priority.
-      const toLoad: WorldStreamPlanEntry[] = [];
+      // 2. Rank retained residents, in-flight loads, and load-eligible cells
+      // together (plan order is priority order). A newcomer may start only
+      // when its rank fits within maxResidentCells, so a cell that the cap
+      // would evict as soon as it loads is never fetched. A resident whose
+      // requested tier differs from its installed tier reloads in place.
+      type LoadCandidate = WorldStreamPlanEntry & { reload: boolean };
+      const toLoad: LoadCandidate[] = [];
+      let slot = 0;
       for (let i = 0; i < entries.length; i++) {
         const p = entries[i];
+        const isResident = resident.has(p.key);
+        const isLoading = loading.has(p.key);
+        const occupiesSlot = isResident || isLoading || p.distance <= loadRadius;
+        const rank = occupiesSlot ? slot++ : -1;
+        if (isLoading) continue;
+        if (isResident) {
+          const entry = resident.get(p.key)!;
+          if (entry.tier !== p.tier && p.tier !== "culled") toLoad.push({ ...p, reload: true });
+          continue;
+        }
         if (p.distance > loadRadius) continue;
-        if (resident.has(p.key) || loading.has(p.key)) continue;
-        toLoad.push(p);
+        if (rank >= maxResidentCells) continue;
+        toLoad.push({ ...p, reload: false });
       }
 
       const batch = toLoad.slice(0, maxLoadsPerUpdate);
@@ -814,43 +830,63 @@ interface ImpostorSelectionResult {
         if (!cell) return;
         const token = { tier: p.tier, cancelled: false };
         loading.set(p.key, token);
+        const releasePayload = (payload: any, tier: WorldStreamLODTier) => {
+          if (typeof options.evictCell === "function") {
+            options.evictCell(p.key, {
+              key: p.key,
+              cell,
+              tier,
+              requestedTier: tier,
+              distance: p.distance,
+              priorityScore: p.score,
+              payload,
+              lastUsedTick: tick,
+            });
+          }
+        };
         try {
           const payload = typeof options.loadCell === "function"
             ? await options.loadCell(cell, p.tier)
             : { cellKey: cell.key, tier: p.tier, objects: cell.objects };
-          if (disposed || token.cancelled) {
-            if (typeof options.evictCell === "function") {
-              options.evictCell(p.key, {
-                key: p.key,
-                cell,
-                tier: p.tier,
-                distance: p.distance,
-                priorityScore: p.score,
-                payload,
-                lastUsedTick: tick,
-              });
-            }
+          if (disposed || token.cancelled || loading.get(p.key) !== token) {
+            releasePayload(payload, p.tier);
             return;
           }
           loading.delete(p.key);
+          loadCount++;
+          if (p.reload) {
+            const entry = resident.get(p.key);
+            if (!entry) { releasePayload(payload, p.tier); return; }
+            const previous = { ...entry };
+            entry.payload = payload;
+            entry.tier = p.tier;
+            entry.requestedTier = p.tier;
+            entry.distance = p.distance;
+            entry.priorityScore = p.score;
+            entry.lastUsedTick = tick;
+            loaded.push(p.key);
+            tierChanged.push(p.key);
+            if (typeof options.evictCell === "function") options.evictCell(p.key, previous);
+            return;
+          }
           resident.set(p.key, {
             key: p.key,
             cell,
             tier: p.tier,
+            requestedTier: p.tier,
             distance: p.distance,
             priorityScore: p.score,
             payload,
             lastUsedTick: tick,
           });
-          loadCount++;
           loaded.push(p.key);
         } catch (err) {
-          loading.delete(p.key);
+          if (loading.get(p.key) === token) loading.delete(p.key);
           throw err;
         }
       });
 
-      await Promise.all(loadPromises);
+      const settled = await Promise.allSettled(loadPromises);
 
       // 3. Enforce maxResidentCells cap by evicting lowest-priority cells first.
       if (resident.size > maxResidentCells) {
@@ -863,6 +899,10 @@ interface ImpostorSelectionResult {
           const victim = candidates.shift()!;
           if (evictEntry(victim.key)) evicted.push(victim.key);
         }
+      }
+
+      for (const result of settled) {
+        if (result.status === "rejected") throw result.reason;
       }
 
       let residentBytes = 0;
@@ -954,10 +994,8 @@ interface ImpostorSelectionResult {
         }
         entry.distance = p.distance;
         entry.priorityScore = p.score;
-        if (entry.tier !== p.tier && p.tier !== "culled") {
-          entry.tier = p.tier;
-          tierChanged.push(key);
-        }
+        entry.requestedTier = p.tier;
+        if (entry.tier !== p.tier && p.tier !== "culled") tierChanged.push(key);
       }
       return { evicted, tierChanged, plan: entries, fullCells, hlodCells, impostorCells, culledCells };
     }
@@ -988,6 +1026,9 @@ interface ImpostorSelectionResult {
 
   const ownerStreamControllers = new WeakMap<object, WorldStreamController>();
   let defaultStreamController: WorldStreamController | null = null;
+  let defaultStreamManifest: any = null;
+  let defaultStreamOptions: any = null;
+  let defaultStreamOrigin: any = null;
 
   function disposeOwner(owner?: object): void {
     if (owner) {
@@ -1001,6 +1042,9 @@ interface ImpostorSelectionResult {
     if (defaultStreamController) {
       defaultStreamController.dispose();
       defaultStreamController = null;
+      defaultStreamManifest = null;
+      defaultStreamOptions = null;
+      defaultStreamOrigin = null;
     }
   }
 
@@ -1030,7 +1074,9 @@ interface ImpostorSelectionResult {
           ownerStreamControllers.set(ctx.owner, ctrl);
         }
       } else if (wsManifest) {
-        if (!defaultStreamController || defaultStreamController.isDisposed() || wsOpts) {
+        if (!defaultStreamController || defaultStreamController.isDisposed()
+          || defaultStreamManifest !== wsManifest || defaultStreamOptions !== wsOpts
+          || defaultStreamOrigin !== floatingOriginCtrl) {
           if (defaultStreamController && !defaultStreamController.isDisposed()) {
             defaultStreamController.dispose();
           }
@@ -1039,6 +1085,9 @@ interface ImpostorSelectionResult {
             manifest: wsManifest,
             floatingOrigin: floatingOriginCtrl,
           });
+          defaultStreamManifest = wsManifest;
+          defaultStreamOptions = wsOpts || null;
+          defaultStreamOrigin = floatingOriginCtrl || null;
         }
         ctrl = defaultStreamController;
       } else if (defaultStreamController && !defaultStreamController.isDisposed()) {

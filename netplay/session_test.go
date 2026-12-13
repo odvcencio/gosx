@@ -411,3 +411,44 @@ func TestShortOutageStallsThenRecovers(t *testing.T) {
 	}
 	p.requireAgreement(10)
 }
+
+func TestNewSessionRejectsNegativePredictionWindow(t *testing.T) {
+	transport, _ := NewLoopbackPair()
+	for _, window := range []int{-8, -1} {
+		cfg := Config[pad]{
+			Game: newFightGame(), Codec: padCodec{}, Transport: transport,
+			PredictionWindow: window,
+		}
+		if _, err := NewSession(cfg); err == nil {
+			t.Fatalf("PredictionWindow %d: expected error", window)
+		}
+	}
+	overflow := Config[pad]{
+		Game: newFightGame(), Codec: padCodec{}, Transport: transport,
+		PredictionWindow: int(^uint(0) >> 1), MaxInputDelay: 3,
+	}
+	if _, err := NewSession(overflow); err == nil {
+		t.Fatal("overflowing PredictionWindow: expected error")
+	}
+}
+
+func TestNewSessionStallTimeoutBelowRTTWait(t *testing.T) {
+	// Fixed input delay: RTTWait is unused, so StallTimeout < RTTWait is ok.
+	transport, _ := NewLoopbackPair()
+	fixed := Config[pad]{
+		Game: newFightGame(), Codec: padCodec{}, Transport: transport,
+		InputDelay: 2, StallTimeout: 100 * time.Millisecond, RTTWait: time.Second,
+	}
+	if _, err := NewSession(fixed); err != nil {
+		t.Fatalf("fixed InputDelay with StallTimeout < RTTWait: %v", err)
+	}
+	// AutoDelay still enforces StallTimeout >= RTTWait.
+	transport, _ = NewLoopbackPair()
+	auto := Config[pad]{
+		Game: newFightGame(), Codec: padCodec{}, Transport: transport,
+		InputDelay: AutoDelay, StallTimeout: 100 * time.Millisecond, RTTWait: time.Second,
+	}
+	if _, err := NewSession(auto); err == nil {
+		t.Fatal("AutoDelay with StallTimeout < RTTWait: expected error")
+	}
+}

@@ -4608,7 +4608,7 @@ test("accepted actions block malformed and unsafe redirect targets without nativ
   }
 });
 
-test("action POST transport failure retains one native submission fallback", async () => {
+test("action POST transport failure does not resubmit natively after dispatch", async () => {
   const actionURL = "http://localhost:3000/save";
   const form = new FakeElement("form", null);
   form.setAttribute("action", actionURL);
@@ -4637,8 +4637,9 @@ test("action POST transport failure retains one native submission fallback", asy
   await flushAsyncWork();
 
   assert.deepEqual(env.fetchCalls.map((call) => call.url), [actionURL]);
-  assert.equal(form.requestSubmitCalls.length, 1);
-  assert.equal(form.requestSubmitCalls[0][0], submitter);
+  // The rejected request may already have committed server-side, so no
+  // native resubmission may apply the action a second time.
+  assert.equal(form.requestSubmitCalls.length, 0);
   assert.equal(form.submitCalls.length, 0);
   assert.deepEqual(hardNavigations, []);
 });
@@ -5785,7 +5786,7 @@ test("nativeSubmitForm strips and restores the shorthand attribute around a nati
   const actionURL = "http://localhost:3000/save";
   const form = new FakeElement("form", null);
   form.setAttribute("action", actionURL);
-  form.setAttribute("method", "post");
+  form.setAttribute("method", "get");
   form.setAttribute("data-gosx-managed", "true");
   const submitter = new FakeElement("button", null);
   form.appendChild(submitter);
@@ -6009,8 +6010,9 @@ test("navigation runtime honors submitter overrides and falls back with native s
   });
   await flushAsyncWork();
 
-  assert.equal(form.requestSubmitCalls.length, 1);
-  assert.equal(form.requestSubmitCalls[0][0], submitter);
+  // The POST to /missing may have dispatched before failing, so it is not
+  // resubmitted natively; the form state is restored instead.
+  assert.equal(form.requestSubmitCalls.length, 0);
   assert.equal(form.hasAttribute("data-gosx-form"), true);
   assert.equal(form.getAttribute("data-gosx-form-state"), "idle");
 });
@@ -7400,4 +7402,190 @@ test("navigation runtime keeps a managed chunk when only its per-route config at
     "true",
     "loader bookkeeping the parsed document never carries must survive the sync",
   );
+});
+
+// --- w1-client-host regression tests ---
+
+test("POST dispatch failure surfaces an indeterminate result without native resubmission", async () => {
+  const actionURL = "http://localhost:3000/increment";
+  let commits = 0;
+  const form = new FakeElement("form", null);
+  form.setAttribute("action", actionURL);
+  form.setAttribute("method", "post");
+  form.setAttribute("data-gosx-form", "");
+  const env = createContext({
+    elements: [form],
+    fetchRoutes: {
+      [actionURL]() { commits++; throw new Error("connection closed after commit"); },
+    },
+  });
+  runScript(navigationSource, env.context, "navigation_runtime.js");
+  type FailureFields = { telemetry: { method: string } };
+  const failures: { operation: string; error: unknown; fields: FailureFields }[] = [];
+  env.context.__gosx.reportFailure = function(operation: string, error: unknown, fields: FailureFields) { failures.push({ operation, error, fields }); };
+
+  env.document.eventListeners.get("submit")[0]({
+    type: "submit", target: form, submitter: null, defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+  });
+  await flushAsyncWork();
+
+  assert.equal(commits, 1, "the committed action must not be applied twice");
+  assert.equal(form.requestSubmitCalls.length, 0);
+  assert.equal(form.submitCalls.length, 0);
+  assert.ok(failures.length >= 1, "the indeterminate result must be surfaced");
+  assert.equal(failures[0].fields.telemetry.method, "POST");
+});
+
+test("programmatic submitAction refuses a cross-origin action and withholds the CSRF token", async () => {
+  const main = new FakeElement("main", null);
+  main.setAttribute("data-gosx-main", "");
+  main.setAttribute("data-gosx-csrf-token", "root-token");
+  const env = createContext({
+    elements: [main],
+    fetchRoutes: {
+      "http://localhost:3000/play/__actions/pilot": {
+        text: '{"ok":true}',
+        url: "http://localhost:3000/play/__actions/pilot",
+      },
+    },
+  });
+  runScript(navigationSource, env.context, "navigation_runtime.js");
+
+  assert.throws(
+    () => env.context.__gosx_submit_action("https://evil.example/steal", { x: 1 }, { root: main }),
+    /cross-origin/,
+  );
+  assert.equal(env.fetchCalls.filter((call: { url: unknown }) => String(call.url).includes("evil.example")).length, 0);
+
+  const form = env.context.__gosx_submit_action("/play/__actions/pilot", { id: "one" }, { root: main, keepForm: true });
+  await form.__gosxSubmitPromise;
+  assert.equal(env.fetchCalls[0].init.headers["X-CSRF-Token"], "root-token");
+});
+
+test("submitAction tuple-array fields keep their field names", async () => {
+  const main = new FakeElement("main", null);
+  main.setAttribute("data-gosx-main", "");
+  const env = createContext({
+    elements: [main],
+    fetchRoutes: {
+      "http://localhost:3000/tags": { text: '{"ok":true}', url: "http://localhost:3000/tags" },
+    },
+  });
+  runScript(navigationSource, env.context, "navigation_runtime.js");
+
+  const form = env.context.__gosx_submit_action("/tags", [["tag", "red"], ["tag", "blue"]], { root: main, keepForm: true });
+  await form.__gosxSubmitPromise;
+
+  const body = env.fetchCalls[0].init.body;
+  assert.deepEqual(body.getAll("tag"), ["red", "blue"]);
+  assert.equal(body.has("0"), false);
+  assert.equal(body.has("1"), false);
+});
+
+test("managed form serialization keeps a submitter value sharing a control name", async () => {
+  const actionURL = "http://localhost:3000/save-intent";
+  const form = new FakeElement("form", null);
+  form.setAttribute("action", actionURL);
+  form.setAttribute("method", "post");
+  form.setAttribute("data-gosx-form", "");
+  const hidden = new FakeElement("input", null);
+  hidden.setAttribute("type", "hidden");
+  hidden.setAttribute("name", "intent");
+  hidden.value = "edit";
+  form.appendChild(hidden);
+  const submitter = new FakeElement("button", null);
+  submitter.setAttribute("name", "intent");
+  submitter.setAttribute("value", "publish");
+  form.appendChild(submitter);
+
+  const env = createContext({
+    elements: [form],
+    fetchRoutes: {
+      [actionURL]: { text: '{"ok":true}', url: actionURL },
+    },
+  });
+  runScript(navigationSource, env.context, "navigation_runtime.js");
+  env.document.eventListeners.get("submit")[0]({
+    type: "submit", target: form, submitter, defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+  });
+  await flushAsyncWork();
+
+  assert.deepEqual(env.fetchCalls[0].init.body.getAll("intent"), ["edit", "publish"]);
+});
+
+test("navigation page cache evicts expired entries when a new page arrives", async () => {
+  const urls = {
+    a: "http://localhost:3000/cache-a", b: "http://localhost:3000/cache-b",
+    c: "http://localhost:3000/cache-c", d: "http://localhost:3000/cache-d",
+  };
+  const parsedDocs = new Map();
+  const routes: Record<string, { text: string; url: string }> = {};
+  for (const [key, url] of Object.entries(urls)) {
+    routes[url] = { text: "__" + key.toUpperCase() + "__", url };
+    const main = new FakeElement("main", null);
+    main.id = "page-" + key;
+    parsedDocs.set("__" + key.toUpperCase() + "__", buildNavigatedDocument({ title: key, bodyNodes: [main] }));
+  }
+  const anchor = new FakeElement("a", null);
+  anchor.setAttribute("href", "/cache-d");
+  anchor.setAttribute("data-gosx-link", "");
+  const env = createContext({
+    elements: [anchor],
+    fetchRoutes: routes,
+    parseHTML(html: string) { return parsedDocs.get(html); },
+  });
+  runScript(navigationSource, env.context, "navigation_runtime.js");
+
+  await env.context.__gosx_page_nav.navigate(urls.a);
+  await flushAsyncWork();
+  await env.context.__gosx_page_nav.navigate(urls.b);
+  await flushAsyncWork();
+
+  const cache = env.context.__gosx_page_cache;
+  assert.ok(cache.has(urls.a) && cache.has(urls.b), "pages should be cached");
+  for (const entry of cache.values()) entry.__gosxCachedAt = Date.now() - 6 * 60 * 1000;
+
+  await env.context.__gosx_page_nav.navigate(urls.c);
+  await flushAsyncWork();
+  assert.equal(cache.has(urls.a), false, "expired entry a must be evicted");
+  assert.equal(cache.has(urls.b), false, "expired entry b must be evicted");
+  assert.equal(cache.has(urls.c), true);
+
+  // In-flight/cache deduplication still applies to a fresh entry.
+  const overListener = env.document.eventListeners.get("mouseover")[0];
+  overListener({ type: "mouseover", target: anchor });
+  await flushAsyncWork();
+  overListener({ type: "mouseover", target: anchor });
+  await flushAsyncWork();
+  assert.equal(env.fetchCalls.filter((call: { url: string }) => call.url === urls.d).length, 1);
+});
+
+test("navigation reuse decision honors a changed litSurface", async () => {
+  const mount = new FakeElement("div", null);
+  mount.id = "lit-root";
+  const entry = (width: number) => ({
+    id: "lit", component: "FakeLit", kind: "surface", mountId: "lit-root", jsExport: "FakeLit",
+    props: {}, litSurface: { width, height: 100 },
+  });
+  const env = createContext({
+    elements: [mount],
+    engineFactories: { FakeLit() { return { dispose() {} }; } },
+    fetchRoutes: { "/gosx/bootstrap-feature-engines.js": { text: bootstrapFeatureEnginesSource } },
+    manifest: { engines: [entry(320)] },
+  });
+  runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
+  await flushAsyncWork();
+  assert.ok(env.context.__gosx.engines.get("lit"), "expected the fake engine to mount");
+
+  const nextDocFor = (width: number) => {
+    const el = new FakeElement("script", null);
+    el.textContent = JSON.stringify({ engines: [entry(width)] });
+    return { getElementById: (id: string) => (id === "gosx-manifest" ? el : null) };
+  };
+  const changed = await env.context.__gosx_reusable_engines(nextDocFor(640));
+  assert.equal(changed.has("lit"), false, "a litSurface change must not reuse the 320-wide handle");
+  const same = await env.context.__gosx_reusable_engines(nextDocFor(320));
+  assert.equal(same.has("lit"), true, "identical configuration must still reuse");
 });

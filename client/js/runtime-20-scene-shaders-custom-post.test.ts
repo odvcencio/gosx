@@ -50,7 +50,7 @@ const {
 test("Scene3D WebGL normalizes custom GLSL precision before Firefox link", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
 
-  assert.match(webgl, /function sceneWebGLNormalizeCustomShaderSource\(source\)/);
+  assert.match(webgl, /function sceneWebGLNormalizeCustomShaderSource\(source\s*\)/);
   assert.match(webgl, /precision\s+highp\s+float/);
   assert.match(webgl, /precision\s+highp\s+int/);
   assert.match(webgl, /vertexSource = sceneWebGLNormalizeCustomShaderSource\(vertexSource\);/);
@@ -2801,7 +2801,7 @@ test("post effect params: unknown keys, bad values and a kind the chain lacks", 
     { kind: "toneMapping", params: { exposure: 1.5, mode: 3, contrast: 2, bogus: 9 } },
     { kind: "toneMapping", params: { exposure: -1 } },
     { kind: "dof", params: { focusDistance: 9 } },
-    { kind: "bloom", params: { strength: 2 } },
+    { kind: "smaa", params: { threshold: 0.1 } },
   ] } }]);
   const tone = state.postEffects[0];
   assert.equal(tone.exposure, 1.5, "a patchable parameter is applied");
@@ -2809,7 +2809,7 @@ test("post effect params: unknown keys, bad values and a kind the chain lacks", 
   assert.equal(tone.contrast, 1.1);
   assert.equal(tone.bogus, undefined);
   assert.equal(state.postEffectPatches, 2, "the valid entry and the bad-value entry both matched the tone mapper");
-  assert.equal(state.postEffectPatchMisses, 2, "dof is not in the chain and bloom is not patchable");
-  assert.equal(warnings.filter((m) => m.includes("dof") || m.includes("bloom")).length, 2, "each miss names its kind: " + JSON.stringify(warnings));
+  assert.equal(state.postEffectPatchMisses, 2, "dof is not in the chain and smaa is not patchable");
+  assert.equal(warnings.filter((m) => m.includes("dof") || m.includes("smaa")).length, 2, "each miss names its kind: " + JSON.stringify(warnings));
   renderer.dispose();
 });

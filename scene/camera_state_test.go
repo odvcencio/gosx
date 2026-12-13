@@ -117,7 +117,8 @@ func TestPerspectiveFitAndNativeCameraRay(t *testing.T) {
 		}
 		for _, p := range points {
 			x, y, z := p.X-c.Position.X, p.Y-c.Position.Y, p.Z-c.Position.Z
-			y, z = y*math.Cos(c.Rotation.X)-z*math.Sin(c.Rotation.X), y*math.Sin(c.Rotation.X)+z*math.Cos(c.Rotation.X)
+			// World-to-camera is the inverse of the camera-to-world rotation.
+			y, z = y*math.Cos(c.Rotation.X)+z*math.Sin(c.Rotation.X), -y*math.Sin(c.Rotation.X)+z*math.Cos(c.Rotation.X)
 			tangent := math.Tan(c.FOV * math.Pi / 360)
 			sx, sy := .5+x/(-2*z*tangent*aspect), .5-y/(-2*z*tangent)
 			if sx < opts.Left-1e-10 || sx > opts.Right+1e-10 || sy < opts.Top-1e-10 || sy > opts.Bottom+1e-10 {
@@ -134,5 +135,76 @@ func TestPerspectiveFitAndNativeCameraRay(t *testing.T) {
 	}
 	if _, err = FitPerspectivePoints(points, PerspectiveFit{}); err == nil {
 		t.Fatal("invalid fit accepted")
+	}
+}
+
+func TestFitPerspectiveCenterRayPassesThroughTarget(t *testing.T) {
+	target := Vec3(0, 0, 0)
+	c, err := FitPerspectivePoints([]Vector3{target}, PerspectiveFit{Aspect: 1, Pitch: math.Pi / 4, FOV: 60, Left: .1, Right: .9, Top: .1, Bottom: .9, Near: .1, Far: 100, MinDepth: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ray, err := CameraRay(CameraIR(c), 50, 50, 100, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Distance from the target to the center ray line, and along-ray depth.
+	toTarget := Vector3{X: target.X - ray.Origin.X, Y: target.Y - ray.Origin.Y, Z: target.Z - ray.Origin.Z}
+	along := toTarget.X*ray.Direction.X + toTarget.Y*ray.Direction.Y + toTarget.Z*ray.Direction.Z
+	closest := Vector3{X: ray.Origin.X + ray.Direction.X*along, Y: ray.Origin.Y + ray.Direction.Y*along, Z: ray.Origin.Z + ray.Direction.Z*along}
+	dx, dy, dz := target.X-closest.X, target.Y-closest.Y, target.Z-closest.Z
+	if along <= 0 || math.Sqrt(dx*dx+dy*dy+dz*dz) > 1e-9 {
+		t.Fatalf("center ray from %v dir %v misses target at along=%v miss=%v", ray.Origin, ray.Direction, along, math.Sqrt(dx*dx+dy*dy+dz*dz))
+	}
+}
+
+func TestFitPerspectiveRejectsPointsBeyondFarPlane(t *testing.T) {
+	points := []Vector3{Vec3(0, 0, 0), Vec3(0, 0, -20)}
+	opts := PerspectiveFit{Aspect: 1, Pitch: 0, FOV: 60, Left: .1, Right: .9, Top: .1, Bottom: .9, Near: 1, Far: 10}
+	if _, err := FitPerspectivePoints(points, opts); err == nil {
+		t.Fatal("fit enclosing a point beyond Far succeeded")
+	}
+	opts.Far = 30
+	c, err := FitPerspectivePoints(points, opts)
+	if err != nil {
+		t.Fatalf("fit within Far rejected: %v", err)
+	}
+	for _, p := range points {
+		depth := c.Position.Z - p.Z
+		if depth < 1 || depth > 30 {
+			t.Fatalf("point %v depth %v outside [1,30] from camera %v", p, depth, c.Position)
+		}
+	}
+}
+
+func TestOrthographicCameraRay(t *testing.T) {
+	// Noncenter [2,8]x[1,5] at zoom 2 -> center (5,3), half (1.5,1).
+	cam := IRCamera{Kind: "orthographic", X: 10, Y: 20, Z: 30, Left: 2, Right: 8, Bottom: 1, Top: 5, Zoom: 2}
+	ray, err := CameraRay(cam, 100, 50, 100, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ray.Origin != Vec3(16.5, 23, 30) || ray.Direction != Vec3(0, 0, -1) {
+		t.Fatalf("noncenter ortho ray = %+v", ray)
+	}
+	// Portrait defaults: zero zoom omits to 1, degenerate bounds give halfHeight 3, aspect 0.5.
+	ray, err = CameraRay(IRCamera{Kind: "orthographic"}, 100, 0, 100, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ray.Origin != Vec3(1.5, 3, 0) || ray.Direction != Vec3(0, 0, -1) {
+		t.Fatalf("portrait default ray = %+v", ray)
+	}
+	// RotationZ 90deg rotates the local +X offset to +Y, direction stays -Z.
+	cam.RotationZ = math.Pi / 2
+	ray, err = CameraRay(cam, 100, 50, 100, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(ray.Origin.X-7) > 1e-9 || math.Abs(ray.Origin.Y-26.5) > 1e-9 || math.Abs(ray.Origin.Z-30) > 1e-9 || ray.Direction != Vec3(0, 0, -1) {
+		t.Fatalf("rotated ortho ray = %+v", ray)
+	}
+	if _, err = CameraRay(IRCamera{Kind: "orthographic", Left: math.NaN()}, 0, 0, 100, 100); err == nil {
+		t.Fatal("nonfinite orthographic ray accepted")
 	}
 }

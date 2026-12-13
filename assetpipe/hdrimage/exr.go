@@ -180,13 +180,13 @@ func DecodeEXR(data []byte) (*Image, error) {
 
 	scratch := make([]byte, linesPerBlock*lineBytes)
 	for _, offset := range table {
-		if offset+8 > uint64(len(data)) {
+		if len(data) < 8 || offset > uint64(len(data)-8) {
 			return nil, fmt.Errorf("%w: block header", ErrTruncated)
 		}
 		blockY := int32(binary.LittleEndian.Uint32(data[offset:]))
 		blockSize := int(int32(binary.LittleEndian.Uint32(data[offset+4:])))
 		start := int(offset) + 8
-		if blockSize < 0 || start+blockSize > len(data) {
+		if blockSize < 0 || int64(blockSize) > int64(len(data)-start) {
 			return nil, fmt.Errorf("%w: block payload", ErrTruncated)
 		}
 		payload := data[start : start+blockSize]

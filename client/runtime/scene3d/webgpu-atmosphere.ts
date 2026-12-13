@@ -34,9 +34,12 @@ function createSceneCloudWebGPU(device: any) {
    pass.setPipeline(wgpuRequirePipeline(pipeline));pass.setBindGroup(0,group);pass.draw(3);
  },dispose:function(){buffer.destroy();pipelines.clear();}};
 }
+function sceneWebGPUCloudsEnabled(environment: any,meta: any) {
+ const sky=environment && environment.sky,config=sky && sceneSkyClouds(sky.clouds);
+ return Boolean(config && sky.mode==="physical" && config.coverage>0 && sceneAtmosphereQuality(meta).clouds);
+}
 function sceneCloudWebGPUDraw(resources: any,device: any,pass: any,opts: any) {
- const sky=opts.environment && opts.environment.sky,config=sky && sceneSkyClouds(sky.clouds);
- if(!config || sky.mode!=="physical" || config.coverage<=0 || !sceneAtmosphereQuality(opts.meta).clouds){
+ if(!sceneWebGPUCloudsEnabled(opts.environment,opts.meta)){
    if(resources.clouds)resources.clouds.dispose();resources.clouds=null;return;
  }
  if(!resources.clouds)resources.clouds=createSceneCloudWebGPU(device);
@@ -132,9 +135,12 @@ function createSceneAtmospherePostWebGPU(host: any) {
    const result=device.createBindGroupLayout({entries});layouts.set(key,result);return result;
  }
  function pass(args: any,effect: any,target: any,rayOnly: any) {
-   const depth=rayOnly || effect.haze,key="atmosphere:"+(rayOnly?"rays":sceneAtmospherePostKey(effect))+":"+(depth?args.context.samples:1);
-   const bgl=layout(key,depth,args.context.samples,!rayOnly && effect.rays);
-   const pipeline=host.getPipeline(key,sceneAtmospherePostWGSL(effect,args.context.samples,rayOnly),bgl);
+   // A resolved depth view is single-sampled even when the frame rendered
+   // MSAA; derive the depth sample count from the view actually bound.
+   const depth=rayOnly || effect.haze,depthSamples=depth?(args.context.depthResolved?1:args.context.samples):1;
+   const key="atmosphere:"+(rayOnly?"rays":sceneAtmospherePostKey(effect))+":"+depthSamples;
+   const bgl=layout(key,depth,depthSamples,!rayOnly && effect.rays);
+   const pipeline=host.getPipeline(key,sceneAtmospherePostWGSL(effect,depthSamples,rayOnly),bgl);
    const buffer=host.getParamBuffer(key,256);device.queue.writeBuffer(buffer,0,data);
    const entries = [{binding:0,resource:args.input},{binding:1,resource:host.sampler},{binding:2,resource:{buffer}}];
    if(depth)entries.push({binding:3,resource:args.context.depthView});

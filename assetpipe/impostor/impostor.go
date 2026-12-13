@@ -517,6 +517,9 @@ func UnmarshalGridBinary(data []byte) (OctahedralGrid, error) {
 	if err != nil {
 		return OctahedralGrid{}, err
 	}
+	if uint64(viewCount) > uint64(len(r.data)-r.off)/284 {
+		return OctahedralGrid{}, errors.New("impostor: view count exceeds the remaining payload")
+	}
 	g.Views = make([]OctahedralView, viewCount)
 	for vi := uint32(0); vi < viewCount; vi++ {
 		var v OctahedralView

@@ -5,24 +5,16 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { readBuilt } from "./built-runtime.mts";
+import { readBootstrapAuthoredSources } from "./built-runtime.mts";
 
 const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript/lib/typescript.js");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-let cachedBootstrapMap = null;
-function bootstrapSources() {
-  if (!cachedBootstrapMap) {
-    cachedBootstrapMap = JSON.parse(readBuilt("bootstrap.js.map")).sourcesContent;
-  }
-  return cachedBootstrapMap;
-}
-
 function sourceBySymbol(needle) {
-  const hit = bootstrapSources().find((src) => typeof src === "string" && src.includes(needle));
-  assert.ok(hit, `expected bootstrap map source containing ${needle}`);
+  const hit = readBootstrapAuthoredSources().find((src) => typeof src === "string" && src.includes(needle));
+  assert.ok(hit, `expected bootstrap authored source containing ${needle}`);
   return ts.transpileModule(hit, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 
@@ -202,4 +194,28 @@ test("WebGPU and WebGL2 SelenaSurface and CustomPost fixes are present in backen
   assert.match(wglSrc, /info\._selenaTexLocs/, "WebGL2 bind Selena textures must cache uniform locations");
   assert.match(wglSrc, /_gosxSelenaEngineTextures/, "WebGL2 must wire planarReflection/opaqueColor/opaqueDepth engine textures");
   assert.match(wglSrc, /bindSelenaMeshAttribute\(gl,\s*selenaProgram,\s*"tangent"/, "WebGL2 full Selena must bind tangent attribute");
+});
+
+test("w2-F10: array<mat3> uniform packing pads each column to a four-float slot", () => {
+  const ctx = makeSandbox();
+  vm.runInContext(sourceBySymbol("function sceneSelenaLightingValue"), ctx);
+  vm.runInContext(sourceBySymbol("function sceneSelenaUniformData"), ctx);
+  const layout = {
+    uniformBlock: {
+      size: 96,
+      fields: [{ name: "mats", type: "mat3", offset: 0, size: 96, count: 2, stride: 48 }],
+    },
+  };
+  const mat = {
+    shaderLayout: layout,
+    customUniforms: { mats: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18] },
+  };
+  const buf = ctx.sceneSelenaUniformData(mat, mat, null, { time: 0 });
+  // Column starts at float offsets 0,4,8 and 12,16,20 (stride 48 bytes).
+  assert.deepEqual([buf[0], buf[4], buf[8]], [1, 4, 7], "first matrix columns");
+  assert.deepEqual([buf[12], buf[16], buf[20]], [10, 13, 16], "second matrix columns");
+  assert.deepEqual([buf[1], buf[2], buf[5], buf[6], buf[9], buf[10]], [2, 3, 5, 6, 8, 9], "first matrix remaining rows");
+  assert.deepEqual([buf[13], buf[14], buf[17], buf[18], buf[21], buf[22]], [11, 12, 14, 15, 17, 18], "second matrix remaining rows");
+  assert.equal(buf[3], 0, "column padding stays zero");
+  assert.equal(buf[15], 0, "second matrix column padding stays zero");
 });

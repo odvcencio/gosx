@@ -40,6 +40,15 @@ func TestMalformedOptionalFieldKeepsIndependentReaders(t *testing.T) {
 	if !p.Timelines || p.ControlZoom || p.Poster != "/scene.png" || p.ComputeChunk || p.DecompressChunk || p.Scene.Models[0].Src != "/model.glb" || p.Scene.Models[0].Textures()[0] != "/texture.ktx2" {
 		t.Fatalf("fallback changed decisions: %+v", p)
 	}
+	// An unrelated malformed field must not drop independent feature
+	// requirements the legacy fallback readers do not cover.
+	p = Decode(json.RawMessage(`{"controlZoom":"bad","textAtlases":[{}]}`))
+	if p.Err == nil {
+		t.Fatal("expected zoom decode error")
+	}
+	if !p.NeedsTextAtlases() {
+		t.Fatal("malformed controlZoom dropped TextAtlases requirement")
+	}
 }
 
 func TestProbePreservesLegacyNormalization(t *testing.T) {
@@ -333,5 +342,32 @@ func TestNeedsDeformableReadsBothShapes(t *testing.T) {
 	var nilProbe *Probe
 	if nilProbe.NeedsDeformable() {
 		t.Fatal("a nil probe needs no deformable chunk")
+	}
+}
+
+func TestSelenaGatesInspectNestedRecords(t *testing.T) {
+	for _, tc := range []struct {
+		raw            string
+		lighting, data bool
+	}{
+		{`{"postEffects":[{"kind":"customPost","uniforms":{"lut":"gosx:data:grade"}}]}`, false, true},
+		{`{"postEffects":[{"customPost":{"uniforms":{"lut":"gosx:data:grade"}}}]}`, false, true},
+		{`{"scene":{"models":[{"materialOverride":{"shaderLayout":{"context":["lights"]}}}]} }`, true, false},
+		{`{"scene":{"models":[{"materialOverride":{"customUniforms":{"coat":"gosx:data:coat"}}}]} }`, false, true},
+		{`{"models":[{"materialOverride":{"renderShaderLayout":{"context":["lights"]},"renderUniforms":{"coat":"gosx:data:coat"}}}]}`, true, true},
+		{`{"scene":{"computeParticles":[{"renderShaderLayout":{"context":["fog"]}}]} }`, true, false},
+		{`{"scene":{"computeParticles":[{"renderUniforms":{"spark":"gosx:data:spark"}}]} }`, false, true},
+		{`{"computeParticles":[{"renderShaderLayout":{"context":["fog"]},"renderUniforms":{"spark":"gosx:data:spark"}}]}`, true, true},
+		{`{"shaderWarmup":{"postEffects":[{"uniforms":{"blur":"gosx:data:blur"}}]}}`, false, true},
+		{`{"shaderWarmup":{"postEffects":[{"shaderLayout":{"context":["lights"]}}]}}`, true, false},
+		{`{"scene":{"shaderWarmup":{"postEffects":[{"customPost":{"uniforms":{"blur":"gosx:data:blur"}}}]}}}`, false, true},
+	} {
+		p := Decode(json.RawMessage(tc.raw))
+		if p.NeedsSelenaLighting() != tc.lighting {
+			t.Errorf("%s: NeedsSelenaLighting = %v, want %v", tc.raw, p.NeedsSelenaLighting(), tc.lighting)
+		}
+		if p.NeedsSelenaDataTexture() != tc.data {
+			t.Errorf("%s: NeedsSelenaDataTexture = %v, want %v", tc.raw, p.NeedsSelenaDataTexture(), tc.data)
+		}
 	}
 }

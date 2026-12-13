@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"testing"
 
 	"m31labs.dev/gosx/scene/imagediff"
@@ -191,5 +192,25 @@ func TestComparePNGRoundTrip(t *testing.T) {
 	}
 	if !bytes.HasPrefix(diffPNG.Bytes(), []byte("\x89PNG\r\n\x1a\n")) {
 		t.Fatal("diff output is not PNG")
+	}
+}
+
+func TestCompareHugeTileSizeStillReportsRegion(t *testing.T) {
+	background := color.RGBA{R: 5, G: 5, B: 5, A: 255}
+	for _, tileSize := range []int{2, math.MaxInt} {
+		ref := solid(2, 2, background)
+		cand := solid(2, 2, background)
+		cand.SetRGBA(1, 0, color.RGBA{R: 255, A: 255})
+		result, err := imagediff.Compare(ref, cand, imagediff.Options{TileSize: tileSize})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.ChangedPixels != 1 || result.RegionCount != 1 || len(result.Regions) != 1 {
+			t.Fatalf("tileSize %d: changed=%d regions=%d (%+v), want 1 region", tileSize, result.ChangedPixels, result.RegionCount, result.Regions)
+		}
+		r := result.Regions[0]
+		if r.MinX != 1 || r.MinY != 0 || r.MaxX != 1 || r.MaxY != 0 || r.ChangedPixels != 1 {
+			t.Fatalf("tileSize %d: region = %s, want the single changed pixel", tileSize, r)
+		}
 	}
 }

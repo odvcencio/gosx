@@ -4,6 +4,8 @@ package perf
 
 import (
 	"bytes"
+	"context"
+	"encoding/base64"
 	"fmt"
 	"image/gif"
 	"net/http"
@@ -12,6 +14,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/chromedp/cdproto/page"
 )
 
 // staticRecordPage draws once and then holds still. Chrome commits no further
@@ -141,5 +145,23 @@ func TestRecordGIFCapturesScreencastFrames(t *testing.T) {
 	if images < 2 {
 		t.Fatalf("the GIF holds %d images but the screencast delivered %d frames; "+
 			"writeGIF drops frames", images, delivered)
+	}
+}
+
+func TestRecorderIgnoresFramesAfterStopListening(t *testing.T) {
+	rec := &Recorder{done: make(chan struct{})}
+	d := &Driver{ctx: context.Background()}
+	frame := func() *page.EventScreencastFrame {
+		return &page.EventScreencastFrame{Data: base64.StdEncoding.EncodeToString([]byte("jpeg"))}
+	}
+	rec.recordScreencastFrame(d, frame())
+	if got := rec.ScreencastFrames(); got != 1 {
+		t.Fatalf("frames before stop = %d, want 1", got)
+	}
+	rec.stopListening()
+	rec.recordScreencastFrame(d, frame())
+	rec.recordScreencastFrame(d, frame())
+	if got := rec.ScreencastFrames(); got != 1 {
+		t.Fatalf("frames after stop = %d, want still 1 (later recordings must not grow a stopped recorder)", got)
 	}
 }

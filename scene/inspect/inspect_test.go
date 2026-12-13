@@ -1,6 +1,8 @@
 package inspect
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -292,4 +294,42 @@ func equalStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func TestResolveAssetsConfinesToRoots(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "public")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "fixture.png"), []byte("outside"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "inside.png"), []byte("inside"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	index := newAssetReferenceIndex()
+	index.add("../fixture.png", "obj", "objects[0].texture")
+	index.add("inside.png", "obj", "objects[0].texture")
+	index.add("link.png", "obj", "objects[0].texture")
+	if err := os.Symlink(filepath.Join(dir, "fixture.png"), filepath.Join(root, "link.png")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	report := resolveAssets(index, []string{root})
+	bySrc := map[string]AssetResolution{}
+	for _, asset := range report.Assets {
+		bySrc[asset.Src] = asset
+	}
+	if bySrc["../fixture.png"].Resolved {
+		t.Fatal("../fixture.png resolved outside the asset root")
+	}
+	if bySrc["link.png"].Resolved {
+		t.Fatal("outward symlink resolved outside the asset root")
+	}
+	if !bySrc["inside.png"].Resolved || bySrc["inside.png"].Bytes == 0 {
+		t.Fatalf("in-root fixture not resolved: %+v", bySrc["inside.png"])
+	}
+	if got := candidatePaths("../fixture.png", []string{root}); len(got) != 0 {
+		t.Fatalf("candidatePaths escape = %v, want none", got)
+	}
 }

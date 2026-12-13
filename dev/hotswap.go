@@ -340,6 +340,12 @@ func (s *Server) classifyChange(paths []string) (programs []islandProgram, fullR
 			if !hasBaseline || serverDigest != prevDigest {
 				return nil, true, nil
 			}
+		} else if prevDigest, hasBaseline := s.gsxServerDigest(path); hasBaseline && serverDigest != prevDigest {
+			// The file previously held a server component (its baseline
+			// digest covers the non-island source). Removing the last one
+			// changes that digest even though no server component remains,
+			// so it must reload rather than hot-swap the island alone.
+			return nil, true, nil
 		}
 		if len(compiled) == 0 {
 			// A .gsx with no island components (e.g. a server page template)
@@ -446,7 +452,10 @@ func compileChangedGSXWithDigest(path string) ([]islandProgram, bool, string, er
 	if err != nil {
 		return nil, false, "", fmt.Errorf("read %s: %w", path, err)
 	}
-	irProg, err := gosx.Compile(source)
+	tree, _, irProg, err := gosx.ParseAndCompileFile(path, source)
+	if tree != nil {
+		defer tree.Release()
+	}
 	if err != nil {
 		return nil, false, "", fmt.Errorf("compile %s: %w", path, err)
 	}

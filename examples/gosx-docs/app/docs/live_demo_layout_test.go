@@ -38,6 +38,9 @@ func TestDocsLayoutBindsLiveDemoOnlyWhereMapped(t *testing.T) {
 	if live["href"] != "/demos/playground" || live["title"] != "GoSX Playground" {
 		t.Fatalf("docsLiveDemo for /docs/compiler = %#v", live)
 	}
+	if live["native"] != "true" {
+		t.Fatalf("docsLiveDemo for /docs/compiler native = %#v, want \"true\" (playground needs native navigation)", live["native"])
+	}
 
 	for _, path := range []string{"/docs", "/docs/getting-started"} {
 		bindings := module.Bindings(&route.RouteContext{Request: httptest.NewRequest(http.MethodGet, path, nil)}, route.FilePage{RoutePath: path}, nil)
@@ -79,6 +82,9 @@ func TestGuidePagesRenderSeeItLiveLink(t *testing.T) {
 	compiler := rendered("/docs/compiler")
 	if !strings.Contains(compiler, `href="/demos/playground"`) {
 		t.Fatal("rendered /docs/compiler does not link to the playground demo")
+	}
+	if !strings.Contains(compiler, `data-gosx-native="true"`) {
+		t.Fatal("rendered /docs/compiler live link lacks data-gosx-native=\"true\"")
 	}
 
 	images := rendered("/docs/images")

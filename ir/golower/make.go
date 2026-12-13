@@ -41,10 +41,20 @@ func (c *lowerCtx) lowerMakeCall(call *ast.CallExpr) program.ExprID {
 	}
 	switch typ := call.Args[0].(type) {
 	case *ast.MapType:
-		// make(map[K]V) or make(map[K]V, hint). The optional hint is
-		// dropped — the VM has no notion of map capacity, and Go's
-		// runtime treats the hint as advisory only.
-		return c.addExpr(program.Expr{Op: program.OpMake, Value: "map"})
+		// make(map[K]V) or make(map[K]V, hint). The VM has no notion
+		// of map capacity, so the hint's value is discarded — but Go
+		// evaluates it, so emit it ahead of the make for its side
+		// effects.
+		makeID := c.addExpr(program.Expr{Op: program.OpMake, Value: "map"})
+		if len(call.Args) == 1 {
+			return makeID
+		}
+		ops := make([]program.ExprID, 0, len(call.Args))
+		for _, arg := range call.Args[1:] {
+			ops = append(ops, c.lowerExpr(arg))
+		}
+		ops = append(ops, makeID)
+		return c.addExpr(program.Expr{Op: program.OpSeq, Operands: ops})
 	case *ast.ArrayType:
 		// make([]T, n) or make([]T, n, cap). The cap is dropped for the
 		// same reason as the map hint. ArrayType with a non-nil Len
@@ -59,9 +69,26 @@ func (c *lowerCtx) lowerMakeCall(call *ast.CallExpr) program.ExprID {
 			return c.addExpr(program.Expr{Op: program.OpMake, Value: "slice", Operands: []program.ExprID{lenZero}})
 		}
 		lenID := c.lowerExpr(call.Args[1])
-		// Args[2] (cap) is intentionally dropped — see file-level doc.
 		_ = typ
-		return c.addExpr(program.Expr{Op: program.OpMake, Value: "slice", Operands: []program.ExprID{lenID}})
+		makeID := c.addExpr(program.Expr{Op: program.OpMake, Value: "slice", Operands: []program.ExprID{lenID}})
+		if len(call.Args) == 2 {
+			return makeID
+		}
+		// Args[2:] (cap, plus any extras) are discarded by the VM,
+		// but Go evaluates them after the length. Materialize the
+		// make result into a temporary, evaluate the remaining
+		// arguments in order, then read the temporary back so the
+		// sequencing preserves Go's evaluation order.
+		tmpName := c.freshLocal("make", call.Pos())
+		ops := []program.ExprID{
+			c.addExpr(program.Expr{Op: program.OpLocalDecl, Value: tmpName}),
+			c.addExpr(program.Expr{Op: program.OpAssign, Value: tmpName, Operands: []program.ExprID{makeID}}),
+		}
+		for _, arg := range call.Args[2:] {
+			ops = append(ops, c.lowerExpr(arg))
+		}
+		ops = append(ops, c.addExpr(program.Expr{Op: program.OpLocalGet, Value: tmpName}))
+		return c.addExpr(program.Expr{Op: program.OpSeq, Operands: ops})
 	default:
 		c.addIssue(call, "make: only []T and map[K]V types are supported (chan T and named types are not)", escapeHatchSuggestion)
 		return c.addExpr(program.Expr{Op: program.OpMake, Value: "map"})

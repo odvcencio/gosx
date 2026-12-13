@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"m31labs.dev/gosx/client/vm"
 )
 
 func TestLowerASTFilesRejectsInvalidPackages(t *testing.T) {
@@ -83,5 +85,32 @@ func TestLowerASTFilesExpressionLimit(t *testing.T) {
 				t.Fatalf("overflow was not bounded: expressions=%d, error=%v", len(p.Exprs), err)
 			}
 		})
+	}
+}
+
+// TestLowerPackageVarsInitializeInDependencyOrder verifies that a
+// package variable whose initializer refers to a later-declared
+// package variable still initializes to that variable's value.
+func TestLowerPackageVarsInitializeInDependencyOrder(t *testing.T) {
+	src := []byte(`package handlers
+
+var a = b
+
+var b = 7
+
+func F() int { return a }`)
+	prog, err := LowerFile(src)
+	if err != nil {
+		t.Fatalf("LowerFile: %v", err)
+	}
+	handler := findHandler(t, prog.Handlers, "F")
+	machine := vm.NewVM(prog, nil)
+	vm.InitSignals(machine, prog)
+	if diags := machine.Diagnostics(); len(diags) != 0 {
+		t.Fatalf("signal initialization diagnostics: %+v", diags)
+	}
+	got := machine.EvalWithFrame(handler.Body[0])
+	if int(got.Number()) != 7 {
+		t.Errorf("F() = %d, want 7 (a must initialize from b regardless of declaration order)", int(got.Number()))
 	}
 }

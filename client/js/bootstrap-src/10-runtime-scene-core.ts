@@ -6,6 +6,10 @@
     return sceneNumber(source[key], sceneNumber(base[key], fallback));
   }
 
+  function sceneBoolFallback(source, base, key, fallback) {
+    return sceneBool(Object.prototype.hasOwnProperty.call(source, key) ? source[key] : base[key], fallback);
+  }
+
   function sceneCSSVarReference(value) {
     return typeof value === "string" && /^var\(\s*--[-_a-zA-Z0-9]+\s*(?:,|\))/.test(value.trim());
   }
@@ -193,28 +197,24 @@
     return false;
   }
 
-  function rawSceneLabels(props) {
+  function rawSceneArray(props, key) {
     const scene = sceneProps(props);
-    if (scene && Array.isArray(scene.labels)) {
-      return scene.labels;
+    if (scene && Array.isArray(scene[key])) {
+      return scene[key];
     }
-    return props && Array.isArray(props.labels) ? props.labels : [];
+    return props && Array.isArray(props[key]) ? props[key] : [];
+  }
+
+  function rawSceneLabels(props) {
+    return rawSceneArray(props, "labels");
   }
 
   function rawSceneSprites(props) {
-    const scene = sceneProps(props);
-    if (scene && Array.isArray(scene.sprites)) {
-      return scene.sprites;
-    }
-    return props && Array.isArray(props.sprites) ? props.sprites : [];
+    return rawSceneArray(props, "sprites");
   }
 
   function rawSceneRibbons(props) {
-    const scene = sceneProps(props);
-    if (scene && Array.isArray(scene.ribbons)) {
-      return scene.ribbons;
-    }
-    return props && Array.isArray(props.ribbons) ? props.ribbons : [];
+    return rawSceneArray(props, "ribbons");
   }
 
   // A ribbon is a camera-facing trail whose points a command replaces each
@@ -289,11 +289,7 @@
   }
 
   function rawSceneLights(props) {
-    const scene = sceneProps(props);
-    if (scene && Array.isArray(scene.lights)) {
-      return scene.lights;
-    }
-    return props && Array.isArray(props.lights) ? props.lights : [];
+    return rawSceneArray(props, "lights");
   }
 
   function rawSceneEnvironment(props) {
@@ -305,67 +301,35 @@
   }
 
   function rawSceneModels(props) {
-    const scene = sceneProps(props);
-    if (scene && Array.isArray(scene.models)) {
-      return scene.models;
-    }
-    return props && Array.isArray(props.models) ? props.models : [];
+    return rawSceneArray(props, "models");
   }
 
   function rawSceneInstancedGLBMeshes(props) {
-    const scene = sceneProps(props);
-    if (scene && Array.isArray(scene.instancedGLBMeshes)) {
-      return scene.instancedGLBMeshes;
-    }
-    return props && Array.isArray(props.instancedGLBMeshes) ? props.instancedGLBMeshes : [];
+    return rawSceneArray(props, "instancedGLBMeshes");
   }
 
   function rawScenePoints(props) {
-    const scene = sceneProps(props);
-    if (scene && Array.isArray(scene.points)) {
-      return scene.points;
-    }
-    return props && Array.isArray(props.points) ? props.points : [];
+    return rawSceneArray(props, "points");
   }
 
   function rawSceneInstancedMeshes(props) {
-    const scene = sceneProps(props);
-    if (scene && Array.isArray(scene.instancedMeshes)) {
-      return scene.instancedMeshes;
-    }
-    return props && Array.isArray(props.instancedMeshes) ? props.instancedMeshes : [];
+    return rawSceneArray(props, "instancedMeshes");
   }
 
   function rawSceneComputeParticles(props) {
-    const scene = sceneProps(props);
-    if (scene && Array.isArray(scene.computeParticles)) {
-      return scene.computeParticles;
-    }
-    return props && Array.isArray(props.computeParticles) ? props.computeParticles : [];
+    return rawSceneArray(props, "computeParticles");
   }
 
   function rawSceneWaterSystems(props) {
-    const scene = sceneProps(props);
-    if (scene && Array.isArray(scene.waterSystems)) {
-      return scene.waterSystems;
-    }
-    return props && Array.isArray(props.waterSystems) ? props.waterSystems : [];
+    return rawSceneArray(props, "waterSystems");
   }
 
   function rawSceneComputeGraphs(props) {
-    const scene = sceneProps(props);
-    if (scene && Array.isArray(scene.computeGraphs)) {
-      return scene.computeGraphs;
-    }
-    return props && Array.isArray(props.computeGraphs) ? props.computeGraphs : [];
+    return rawSceneArray(props, "computeGraphs");
   }
 
   function rawSceneMaterials(props) {
-    const scene = sceneProps(props);
-    if (scene && Array.isArray(scene.materials)) {
-      return scene.materials;
-    }
-    return props && Array.isArray(props.materials) ? props.materials : [];
+    return rawSceneArray(props, "materials");
   }
 
   function rawScenePostEffects(props) {
@@ -383,11 +347,7 @@
   }
 
   function rawSceneAnimations(props) {
-    const scene = sceneProps(props);
-    if (scene && Array.isArray(scene.animations)) {
-      return scene.animations;
-    }
-    return props && Array.isArray(props.animations) ? props.animations : [];
+    return rawSceneArray(props, "animations");
   }
 
   function sceneProps(props) {
@@ -914,18 +874,23 @@
   }
 
   function sceneNormalizedShaderFields(item, current, routed) {
-    const value = key => routed ? sceneObjectMaterialValue(item, key) : item[key];
+    const value = (key, format = "") => {
+      const fieldValue = routed ? sceneObjectMaterialValue(item, key) : item[key];
+      if (!format) return fieldValue;
+      if (typeof fieldValue !== "string") return typeof current[key] === "string" ? current[key] : "";
+      return format === "backend" ? fieldValue.trim().toLowerCase() : format === "trim" ? fieldValue.trim() : fieldValue;
+    };
     return {
-      customVertex: typeof value("customVertex") === "string" ? value("customVertex") : (typeof current.customVertex === "string" ? current.customVertex : ""),
-      customFragment: typeof value("customFragment") === "string" ? value("customFragment") : (typeof current.customFragment === "string" ? current.customFragment : ""),
-      customVertexWGSL: typeof value("customVertexWGSL") === "string" ? value("customVertexWGSL") : (typeof current.customVertexWGSL === "string" ? current.customVertexWGSL : ""),
-      customFragmentWGSL: typeof value("customFragmentWGSL") === "string" ? value("customFragmentWGSL") : (typeof current.customFragmentWGSL === "string" ? current.customFragmentWGSL : ""),
-      specularFragmentGLSL: typeof value("specularFragmentGLSL") === "string" ? value("specularFragmentGLSL") : (typeof current.specularFragmentGLSL === "string" ? current.specularFragmentGLSL : ""),
-      specularFragmentWGSL: typeof value("specularFragmentWGSL") === "string" ? value("specularFragmentWGSL") : (typeof current.specularFragmentWGSL === "string" ? current.specularFragmentWGSL : ""),
+      customVertex: value("customVertex", "text"),
+      customFragment: value("customFragment", "text"),
+      customVertexWGSL: value("customVertexWGSL", "text"),
+      customFragmentWGSL: value("customFragmentWGSL", "text"),
+      specularFragmentGLSL: value("specularFragmentGLSL", "text"),
+      specularFragmentWGSL: value("specularFragmentWGSL", "text"),
       customUniforms: sceneIsPlainObject(value("customUniforms")) ? Object.assign({}, value("customUniforms")) : (sceneIsPlainObject(current.customUniforms) ? Object.assign({}, current.customUniforms) : null),
-      shaderBackend: typeof value("shaderBackend") === "string" ? value("shaderBackend").trim().toLowerCase() : (typeof current.shaderBackend === "string" ? current.shaderBackend : ""),
+      shaderBackend: value("shaderBackend", "backend"),
       shaderLayout: sceneIsPlainObject(value("shaderLayout")) ? sceneCloneData(value("shaderLayout")) : (sceneIsPlainObject(current.shaderLayout) ? sceneCloneData(current.shaderLayout) : null),
-      shaderSource: typeof value("shaderSource") === "string" ? value("shaderSource").trim() : (typeof current.shaderSource === "string" ? current.shaderSource : ""),
+      shaderSource: value("shaderSource", "trim"),
       shaderSourceFiles: sceneIsPlainObject(value("shaderSourceFiles")) ? sceneCloneData(value("shaderSourceFiles")) : (sceneIsPlainObject(current.shaderSourceFiles) ? sceneCloneData(current.shaderSourceFiles) : null),
     };
   }
@@ -967,6 +932,9 @@
     const mode = obj && obj.overlay;
     return mode === "always" || mode === "bias" ? mode : "";
   }
+
+  // Provenance for the color-only fast path; eligibility is checked at patch time.
+  const sceneColorPatchProvenance = new WeakSet();
 
   function normalizeSceneObject(object, index, fallback) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
@@ -1165,6 +1133,8 @@
     if (!normalized.vertices && normalized.wireframe === false && typeof scenePrimitiveTriangleMesh === "function") {
       normalized.vertices = scenePrimitiveTriangleMesh(normalized);
     }
+    // Authored meshes normalize to kind "cube"; register only explicit vertex data, not generated primitive geometry.
+    if (normalized.kind === "cube" && vertices) sceneColorPatchProvenance.add(normalized);
     return normalized;
   }
 
@@ -2246,7 +2216,7 @@
       opacity: sceneClampNumberOrCSSVar(item.opacity, sceneNumber(current.opacity, 1), 0, 1),
       blendMode: normalizeSceneMaterialBlendMode(item.blendMode || current.blendMode, "flat", sceneFallbackNumber(item, current, "opacity", 1)),
       depthWrite: Object.prototype.hasOwnProperty.call(item, "depthWrite") ? sceneBool(item.depthWrite, true) : current.depthWrite,
-      attenuation: sceneBool(Object.prototype.hasOwnProperty.call(item, "attenuation") ? item.attenuation : current.attenuation, false),
+      attenuation: sceneBoolFallback(item, current, "attenuation", false),
       maxPixelSize: sceneClampNumberOrCSSVar(item.maxPixelSize, sceneNumber(current.maxPixelSize, 0), 0, Number.POSITIVE_INFINITY),
       x: sceneFallbackNumber(item, current, "x", 0),
       y: sceneFallbackNumber(item, current, "y", 0),
@@ -2325,6 +2295,31 @@
       normalized.previewSizes = item.previewSizes.slice();
     } else if (Array.isArray(current.previewSizes)) {
       normalized.previewSizes = current.previewSizes;
+    }
+    // LOD (decompression): carry the decoded full/preview arrays and the
+    // threshold into the normalized record so sceneApplyLOD can switch
+    // it per frame. The active array must alias whichever decoded array
+    // it came from, because sceneApplyLOD detects the active side by
+    // identity; the other side is a copy.
+    var lodFullSource = item._fullPositions != null ? item._fullPositions : current._fullPositions;
+    var lodPreviewSource = item._previewPositions != null ? item._previewPositions : current._previewPositions;
+    if (lodFullSource != null || lodPreviewSource != null) {
+      var lodActiveSource = itemPositions !== null ? item.positions : current.positions;
+      var lodFull = scenePointDataBuffer(lodFullSource, true);
+      var lodPreview = scenePointDataBuffer(lodPreviewSource, true);
+      if (lodActiveSource != null && lodActiveSource === lodFullSource) {
+        lodFull = positions;
+      } else if (lodActiveSource != null && lodActiveSource === lodPreviewSource) {
+        lodPreview = positions;
+      }
+      if (lodFull) {
+        normalized._fullPositions = lodFull;
+      }
+      if (lodPreview) {
+        normalized._previewPositions = lodPreview;
+      }
+      var lodThresholdValue = sceneNumber(item._lodThreshold, sceneNumber(current._lodThreshold, 0));
+      normalized._lodThreshold = lodThresholdValue > 0 ? lodThresholdValue : 20;
     }
     return normalized;
   }
@@ -2442,6 +2437,7 @@
         maskOpaque,
       ),
       wireframe: sceneBool(sceneObjectMaterialHasValue(item, "wireframe") ? sceneObjectMaterialValue(item, "wireframe") : current.wireframe, false),
+      doubleSided: sceneBool(sceneObjectMaterialHasValue(item, "doubleSided") ? sceneObjectMaterialValue(item, "doubleSided") : current.doubleSided, false),
       depthWrite: sceneObjectMaterialHasValue(item, "depthWrite") ? sceneBool(sceneObjectMaterialValue(item, "depthWrite"), true) : current.depthWrite,
       overlay: sceneOverlayMode(Object.prototype.hasOwnProperty.call(item, "overlay") ? item : current),
       overlayOrder: sceneFallbackNumber(item, current, "overlayOrder", 0),
@@ -2540,7 +2536,7 @@
       opacity: sceneClampNumberOrCSSVar(item.opacity, sceneNumber(current.opacity, 1), 0, 1),
       opacityEnd: sceneClampNumberOrCSSVar(item.opacityEnd, sceneNumber(current.opacityEnd, sceneNumber(current.opacity, 1)), 0, 1),
       blendMode: normalizeSceneMaterialBlendMode(item.blendMode || current.blendMode, "flat", sceneFallbackNumber(item, current, "opacity", 1)),
-      attenuation: sceneBool(Object.prototype.hasOwnProperty.call(item, "attenuation") ? item.attenuation : current.attenuation, false),
+      attenuation: sceneBoolFallback(item, current, "attenuation", false),
       minPixelSize: sceneClampNumberOrCSSVar(item.minPixelSize, sceneNumber(current.minPixelSize, 0), 0, Number.POSITIVE_INFINITY),
       maxPixelSize: sceneClampNumberOrCSSVar(item.maxPixelSize, sceneNumber(current.maxPixelSize, 0), 0, Number.POSITIVE_INFINITY),
       softDistance: sceneClampNumberOrCSSVar(item.softDistance, sceneNumber(current.softDistance, 0), 0, Number.POSITIVE_INFINITY),
@@ -2598,6 +2594,20 @@
   ];
   SCENE_WATER_SHADER_STRING_FIELDS.push(...SCENE_WATER_SHADER_STRING_FIELDS.map(name => name + "Ref"));
 
+  // Ordered so sceneMergeWaterShaderSources keeps the original assignment
+  // order: string ID fields, file-map fields, then shader string fields
+  // (including their *Ref variants).
+  const SCENE_WATER_SOURCE_MERGE_FIELDS = [
+    ...SCENE_WATER_SOURCE_ID_FIELDS,
+    ...SCENE_WATER_SOURCE_FILE_MAP_FIELDS,
+    ...SCENE_WATER_SHADER_STRING_FIELDS,
+  ];
+
+  const SCENE_WATER_SELENA_WGSL_STEMS = [
+    "seed", "drop", "displacement", "simulation", "normal", "pool",
+    "surface", "surfaceBelow", "caustics", "objectShadow", "compoundShadow", "objectMeshShadow",
+  ];
+
   function sceneWaterSystemID(entry, index) {
     return entry && typeof entry.id === "string" && entry.id ? entry.id : ("scene-water-" + index);
   }
@@ -2607,23 +2617,14 @@
     const id = sceneWaterSystemID(entry, index);
     const current = sourceMap.get(id) || { id: id };
     let changed = false;
-    for (let i = 0; i < SCENE_WATER_SOURCE_ID_FIELDS.length; i += 1) {
-      const name = SCENE_WATER_SOURCE_ID_FIELDS[i];
-      if (typeof entry[name] === "string" && entry[name].trim()) {
-        current[name] = entry[name];
-        changed = true;
-      }
-    }
-    for (let i = 0; i < SCENE_WATER_SOURCE_FILE_MAP_FIELDS.length; i += 1) {
-      const name = SCENE_WATER_SOURCE_FILE_MAP_FIELDS[i];
-      if (sceneIsPlainObject(entry[name])) {
-        current[name] = sceneCloneData(entry[name]);
-        changed = true;
-      }
-    }
-    for (let i = 0; i < SCENE_WATER_SHADER_STRING_FIELDS.length; i += 1) {
-      const name = SCENE_WATER_SHADER_STRING_FIELDS[i];
-      if (typeof entry[name] === "string" && entry[name].trim()) {
+    for (let i = 0; i < SCENE_WATER_SOURCE_MERGE_FIELDS.length; i += 1) {
+      const name = SCENE_WATER_SOURCE_MERGE_FIELDS[i];
+      if (name.endsWith("SourceFiles")) {
+        if (sceneIsPlainObject(entry[name])) {
+          current[name] = sceneCloneData(entry[name]);
+          changed = true;
+        }
+      } else if (typeof entry[name] === "string" && entry[name].trim()) {
         current[name] = entry[name];
         changed = true;
       }
@@ -2658,7 +2659,7 @@
         ? item[name]
         : (typeof current[name] === "string" ? current[name] : "");
     };
-    return {
+    const normalized = {
       id: item.id || current.id || ("scene-water-" + index),
       interactionProfile: typeof item.interactionProfile === "string" ? item.interactionProfile : (typeof current.interactionProfile === "string" ? current.interactionProfile : ""),
       interactionTarget: typeof item.interactionTarget === "string" ? item.interactionTarget : (typeof current.interactionTarget === "string" ? current.interactionTarget : ""),
@@ -2669,7 +2670,7 @@
       poolWidth: Math.max(0.001, sceneFallbackNumber(item, current, "poolWidth", 1)),
       poolHeight: Math.max(0.001, sceneFallbackNumber(item, current, "poolHeight", 1)),
       poolLength: Math.max(0.001, sceneFallbackNumber(item, current, "poolLength", 1)),
-      renderPool: sceneBool(Object.prototype.hasOwnProperty.call(item, "renderPool") ? item.renderPool : current.renderPool, true),
+      renderPool: sceneBoolFallback(item, current, "renderPool", true),
       cornerRadius: Math.max(0, sceneFallbackNumber(item, current, "cornerRadius", 0)),
       waveSpeed: sceneFallbackNumber(item, current, "waveSpeed", 1),
       damping: sceneFallbackNumber(item, current, "damping", 0.995),
@@ -2694,11 +2695,11 @@
       objectTextureResolutionMode: typeof item.objectTextureResolutionMode === "string" ? item.objectTextureResolutionMode : (typeof current.objectTextureResolutionMode === "string" ? current.objectTextureResolutionMode : ""),
       objectTexturePixelBudget: Math.max(0, Math.floor(sceneNumber(item.objectTexturePixelBudget, sceneNumber(current.objectTexturePixelBudget, 0)))),
       objectShadowResolution: Math.max(0, Math.floor(sceneNumber(item.objectShadowResolution, sceneNumber(current.objectShadowResolution, 0)))),
-      caustics: sceneBool(Object.prototype.hasOwnProperty.call(item, "caustics") ? item.caustics : current.caustics, true),
-      reflection: sceneBool(Object.prototype.hasOwnProperty.call(item, "reflection") ? item.reflection : current.reflection, true),
-      refraction: sceneBool(Object.prototype.hasOwnProperty.call(item, "refraction") ? item.refraction : current.refraction, true),
-      paused: sceneBool(Object.prototype.hasOwnProperty.call(item, "paused") ? item.paused : current.paused, false),
-      followCamera: sceneBool(Object.prototype.hasOwnProperty.call(item, "followCamera") ? item.followCamera : current.followCamera, false),
+      caustics: sceneBoolFallback(item, current, "caustics", true),
+      reflection: sceneBoolFallback(item, current, "reflection", true),
+      refraction: sceneBoolFallback(item, current, "refraction", true),
+      paused: sceneBoolFallback(item, current, "paused", false),
+      followCamera: sceneBoolFallback(item, current, "followCamera", false),
       lightDirectionX: sceneFallbackNumber(item, current, "lightDirectionX", 2),
       lightDirectionY: sceneFallbackNumber(item, current, "lightDirectionY", 3),
       lightDirectionZ: sceneFallbackNumber(item, current, "lightDirectionZ", -1),
@@ -2707,7 +2708,7 @@
       objectX: sceneFallbackNumber(item, current, "objectX", 0),
       objectY: sceneFallbackNumber(item, current, "objectY", 0),
       objectZ: sceneFallbackNumber(item, current, "objectZ", 0),
-      objectPreviousSet: sceneBool(Object.prototype.hasOwnProperty.call(item, "objectPreviousSet") ? item.objectPreviousSet : current.objectPreviousSet, false),
+      objectPreviousSet: sceneBoolFallback(item, current, "objectPreviousSet", false),
       objectPreviousX: sceneNumber(item.objectPreviousX, sceneNumber(current.objectPreviousX, 0)),
       objectPreviousY: sceneFallbackNumber(item, current, "objectPreviousY", 0),
       objectPreviousZ: sceneFallbackNumber(item, current, "objectPreviousZ", 0),
@@ -2744,33 +2745,18 @@
       // descriptor-driven Selena render path (16a-scene-webgpu.js) can read
       // shaderDescriptors.pool for the pool pass.
       shaderDescriptors: sceneIsPlainObject(item.shaderDescriptors) ? sceneCloneData(item.shaderDescriptors) : (sceneIsPlainObject(current.shaderDescriptors) ? sceneCloneData(current.shaderDescriptors) : null),
-      // seedSelenaWGSL..normalSelenaWGSL are the Selena-emitted single
-      // @compute WGSL modules for the five feedback simulation kernels,
-      // consumed by the generic descriptor-driven Selena feedback-compute
-      // path in 16a-scene-webgpu.js. The hand-written seedWGSL/dropWGSL/
-      // displacementWGSL/simulationWGSL/normalWGSL (and every other
-      // hand-written *WGSL/*WGSLRef water slot) have been retired now that
-      // Selena is the sole primary WGSL source ahead of the builtin
+      // seedSelenaWGSL..objectMeshShadowSelenaWGSL are the Selena-emitted
+      // WGSL modules for the feedback kernels and render passes, consumed by
+      // the generic descriptor-driven Selena paths in 16a-scene-webgpu.js.
+      // The hand-written *WGSL/*WGSLRef water slots have been retired now
+      // that Selena is the sole primary WGSL source ahead of the builtin
       // SCENE_WATER_*_SOURCE runtime fallback (see 16a-scene-webgpu.js).
-      seedSelenaWGSL: waterShaderString("seedSelenaWGSL"),
-      dropSelenaWGSL: waterShaderString("dropSelenaWGSL"),
-      displacementSelenaWGSL: waterShaderString("displacementSelenaWGSL"),
-      simulationSelenaWGSL: waterShaderString("simulationSelenaWGSL"),
-      normalSelenaWGSL: waterShaderString("normalSelenaWGSL"),
-      // poolSelenaWGSL is the Selena-emitted combined vertex+fragment WGSL
-      // module for the pool pass.
-      poolSelenaWGSL: waterShaderString("poolSelenaWGSL"),
-      // surfaceSelenaWGSL..objectMeshShadowSelenaWGSL generalize
-      // poolSelenaWGSL above to the remaining render passes, consumed by the
-      // generic descriptor-driven Selena WebGPU render path in
-      // 16a-scene-webgpu.js.
-      surfaceSelenaWGSL: waterShaderString("surfaceSelenaWGSL"),
-      surfaceBelowSelenaWGSL: waterShaderString("surfaceBelowSelenaWGSL"),
-      causticsSelenaWGSL: waterShaderString("causticsSelenaWGSL"),
-      objectShadowSelenaWGSL: waterShaderString("objectShadowSelenaWGSL"),
-      compoundShadowSelenaWGSL: waterShaderString("compoundShadowSelenaWGSL"),
-      objectMeshShadowSelenaWGSL: waterShaderString("objectMeshShadowSelenaWGSL"),
     };
+    for (let i = 0; i < SCENE_WATER_SELENA_WGSL_STEMS.length; i += 1) {
+      const name = SCENE_WATER_SELENA_WGSL_STEMS[i] + "SelenaWGSL";
+      normalized[name] = waterShaderString(name);
+    }
+    return normalized;
   }
 
   function normalizeSceneWaterDisplacementSpheres(value, fallback) {
@@ -3520,6 +3506,9 @@
       postFXMaxPixels: postFXMaxPixels,
       // The shadow map cap is set once: a scene that changes it remounts.
       shadowMaxPixels: Math.max(0, Math.floor(sceneNumber(scene && scene.shadowMaxPixels, 0))),
+      shadowAtlas: sceneBool(scene && scene.shadowAtlas, false),
+      shadowAtlasSize: Math.max(0, Math.floor(sceneNumber(scene && scene.shadowAtlasSize, 0))),
+      shadowAtlasMaxPixels: Math.max(0, Math.floor(sceneNumber(scene && scene.shadowAtlasMaxPixels, 0))),
       gpuDriven: sceneGPUDrivenMode(props),
       _deferredPostEffects: deferPostFX ? postEffects : null,
       _adaptiveSourcePostEffects: postEffects,
@@ -3671,15 +3660,161 @@
   // that. Returns null when no object exists. The returned object is mutated in
   // place by the caller, and the change is observed on the NEXT bundle build.
   function sceneResolveMaterialUniforms(state, meshId) {
-    if (!state || !state.objects || typeof state.objects.get !== "function") {
+    if (!state) {
       return null;
     }
-    const record = state.objects.get(String(meshId));
+    const targetId = String(meshId == null ? "" : meshId);
+    const lookup = sceneMaterialLookup(state);
+    const namedMaterialFor = function(record) {
+      return lookup.size && record && typeof record.material === "string" && record.material
+        ? lookup.get(record.material) || null
+        : null;
+    };
+    const plainBag = function(holder, field) {
+      return holder && sceneIsPlainObject(holder[field]) ? holder[field] : null;
+    };
+    const ensureBag = function(holder, field) {
+      if (!sceneIsPlainObject(holder[field])) {
+        holder[field] = {};
+      }
+      return holder[field];
+    };
+    const findIn = function(collection, suffix, fields) {
+      let records = [];
+      if (Array.isArray(collection)) {
+        records = collection;
+      } else if (collection && typeof collection.get === "function") {
+        if (fields.indexOf("id") >= 0 && collection.has(suffix)) {
+          return collection.get(suffix);
+        }
+        if (typeof collection.values === "function") {
+          records = Array.from(collection.values());
+        }
+      }
+      for (let index = 0; index < records.length; index += 1) {
+        const record = records[index];
+        if (!record) {
+          continue;
+        }
+        for (let fieldIndex = 0; fieldIndex < fields.length; fieldIndex += 1) {
+          const value = record[fields[fieldIndex]];
+          if (value != null && String(value) === suffix) {
+            return record;
+          }
+        }
+      }
+      return null;
+    };
+    const existingBag = function(record, fields) {
+      for (let index = 0; index < fields.length; index += 1) {
+        const bag = plainBag(record, fields[index]);
+        if (bag) {
+          return bag;
+        }
+      }
+      return null;
+    };
+    // Named material (record.material naming state.materials) wins, just
+    // like the plain mesh path; otherwise the type-specific create() below
+    // returns/creates the record's own live uniforms bag.
+    const resolveRecord = function(record, create) {
+      if (!record) {
+        return null;
+      }
+      const material = namedMaterialFor(record);
+      if (material) {
+        return ensureBag(material, "customUniforms");
+      }
+      const materialBag = plainBag(record.material, "customUniforms");
+      if (materialBag) {
+        return materialBag;
+      }
+      return create(record);
+    };
+    const resolveMeshLike = function(record) {
+      return resolveRecord(record, function(target) {
+        target._rigidMaterialProfileStable = false;
+        return ensureBag(target, "customUniforms");
+      });
+    };
+    const prefixed = ["post:", "instanced:", "points:", "particles:", "model:", "material:"];
+    for (let index = 0; index < prefixed.length; index += 1) {
+      const prefix = prefixed[index];
+      if (targetId.lastIndexOf(prefix, 0) !== 0) {
+        continue;
+      }
+      const suffix = targetId.slice(prefix.length);
+      if (!suffix) {
+        return null;
+      }
+      if (prefix === "post:") {
+        // CustomPost entries live in state.postEffects, matched by name
+        // (see applyScenePostUniformsCommand), with uniforms as the bag.
+        // Deferred installs keep the same entries in _deferredPostEffects.
+        const record = findIn(state.postEffects, suffix, ["name", "id"])
+          || findIn(state._deferredPostEffects, suffix, ["name", "id"])
+          || findIn(state._adaptiveSourcePostEffects, suffix, ["name", "id"]);
+        if (!record) {
+          return null;
+        }
+        return plainBag(record, "uniforms") || plainBag(record, "customUniforms") || ensureBag(record, "uniforms");
+      }
+      if (prefix === "material:") {
+        const material = lookup.get(suffix) || null;
+        return material ? ensureBag(material, "customUniforms") : null;
+      }
+      if (prefix === "instanced:") {
+        return resolveMeshLike(findIn(state.instancedMeshes, suffix, ["id", "name"])
+          || findIn(state.instancedGLBMeshes, suffix, ["id", "name"]));
+      }
+      if (prefix === "points:") {
+        return resolveRecord(findIn(state.points, suffix, ["id", "name"]), function(target) {
+          return ensureBag(target, "customUniforms");
+        });
+      }
+      if (prefix === "particles:") {
+        // Runtime field is state.computeParticles; its live bag is
+        // renderUniforms on normalized records (customUniforms if authored).
+        return resolveRecord(findIn(state.computeParticles, suffix, ["id", "name"])
+          || findIn(state.particles, suffix, ["id", "name"]), function(target) {
+          const bag = existingBag(target, ["customUniforms", "uniforms", "renderUniforms"]);
+          if (bag) {
+            return bag;
+          }
+          if (Object.prototype.hasOwnProperty.call(target, "renderUniforms") || sceneIsPlainObject(target.material)) {
+            return ensureBag(target, "renderUniforms");
+          }
+          return ensureBag(target, "customUniforms");
+        });
+      }
+      // model: state.models records; named material wins, then an authored
+      // materialOverride.customUniforms, then the record's own bag.
+      return resolveRecord(findIn(state.models, suffix, ["id", "name"]), function(target) {
+        const overrideBag = plainBag(target.materialOverride, "customUniforms");
+        if (overrideBag) {
+          return overrideBag;
+        }
+        const bag = existingBag(target, ["customUniforms", "uniforms", "renderUniforms"]);
+        if (bag) {
+          return bag;
+        }
+        if (sceneIsPlainObject(target.materialOverride) || Object.prototype.hasOwnProperty.call(target, "materialOverride")) {
+          if (!sceneIsPlainObject(target.materialOverride)) {
+            target.materialOverride = {};
+          }
+          return ensureBag(target.materialOverride, "customUniforms");
+        }
+        return ensureBag(target, "customUniforms");
+      });
+    }
+    if (!state.objects || typeof state.objects.get !== "function") {
+      return null;
+    }
+    const record = state.objects.get(targetId);
     if (!record) {
       return null;
     }
-    const lookup = sceneMaterialLookup(state);
-    const material = lookup.size ? sceneNamedMaterialForRecord(lookup, record) : null;
+    const material = namedMaterialFor(record);
     const target = material || record;
     if (!sceneIsPlainObject(target.customUniforms)) {
       target.customUniforms = {};
@@ -4482,6 +4617,7 @@
   const SCENE_CMD_SET_POST_EFFECT_PARAMS = 17;
   // SCENE_CMD_SET_RIBBON_POINTS: one ribbon's points, replaced in place each frame.
   const SCENE_CMD_SET_RIBBON_POINTS = 18;
+  const SCENE_CMD_PATCH_UNIFORMS = 19;
 
   function applySceneCommands(state, commands) {
     if (!state || !Array.isArray(commands) || commands.length === 0) return;
@@ -4585,6 +4721,9 @@
         return;
       case SCENE_CMD_PATCH_MODELS:
         return typeof applyScenePatchModelsCommand === "function" ? applyScenePatchModelsCommand(state, command.data) : null;
+      case SCENE_CMD_PATCH_UNIFORMS:
+        applyScenePatchUniformsCommand(state, command.data);
+        return;
       default:
         return;
     }
@@ -4951,8 +5090,14 @@
   // state.postEffectPatchMisses counts entries whose kind the chain does not
   // hold, each with one console warning naming the kind.
   const SCENE_POST_EFFECT_PATCHABLE = {
-    dof: ["aperture", "focusDistance", "maxBlur"],
-    toneMapping: ["exposure"],
+    dof: { params: ["aperture", "focusDistance", "maxBlur"], minExclusive: 0 },
+    toneMapping: { params: ["exposure"], minExclusive: 0 },
+    bloom: { params: ["threshold", "intensity", "strength", "radius"], min: 0, minExclusiveParams: ["radius"] },
+    vignette: { params: ["intensity"], min: 0 },
+    colorGrade: { params: ["exposure", "contrast", "saturation"], min: 0, minExclusiveParams: ["exposure"] },
+    ssao: { params: ["radius", "intensity", "bias"], min: 0, minExclusiveParams: ["radius"] },
+    sharpen: { params: ["strength", "clamp"], min: 0, minExclusiveParams: ["clamp"] },
+    contactShadows: { params: ["distance", "thickness", "bias", "intensity"], min: 0, minExclusiveParams: ["distance", "thickness"] },
   };
 
   function scenePostEffectPatchWarn(state, key, message) {
@@ -4983,7 +5128,8 @@
       const entry = rawEntries[index];
       if (!sceneIsPlainObject(entry) || !sceneIsPlainObject(entry.params)) continue;
       const kind = sceneCanonicalPostEffectKind(entry.kind);
-      const keys = Object.prototype.hasOwnProperty.call(SCENE_POST_EFFECT_PATCHABLE, kind) ? SCENE_POST_EFFECT_PATCHABLE[kind] : null;
+      const spec = Object.prototype.hasOwnProperty.call(SCENE_POST_EFFECT_PATCHABLE, kind) ? SCENE_POST_EFFECT_PATCHABLE[kind] : null;
+      const keys = Array.isArray(spec) ? spec : (spec && Array.isArray(spec.params) ? spec.params : null);
       if (!keys) {
         state.postEffectPatchMisses += 1;
         scenePostEffectPatchWarn(state, "kind:" + String(entry.kind), "scene3d: post effect patch for kind \"" + String(entry.kind) + "\" is not patchable");
@@ -4994,7 +5140,13 @@
         if (effect.kind !== kind) continue;
         for (const key of keys) {
           const value = entry.params[key];
-          if (typeof value === "number" && Number.isFinite(value) && value > 0) effect[key] = value;
+          if (typeof value !== "number" || !Number.isFinite(value)) continue;
+          const exclusiveParams = spec && Array.isArray(spec.minExclusiveParams) ? spec.minExclusiveParams : null;
+          const isExclusive = exclusiveParams ? exclusiveParams.indexOf(key) !== -1 : (spec && typeof spec.minExclusive === "number" ? true : false);
+          const threshold = isExclusive ? (exclusiveParams ? 0 : spec.minExclusive) : (spec && typeof spec.min === "number" ? spec.min : 0);
+          if (isExclusive ? !(value > threshold) : !(value >= threshold)) continue;
+          const writeKey = (kind === "bloom" && key === "strength") ? "intensity" : key;
+          effect[writeKey] = value;
         }
         matched += 1;
       }
@@ -5004,6 +5156,104 @@
         state.postEffectPatchMisses += 1;
         scenePostEffectPatchWarn(state, "miss:" + kind, "scene3d: post effect patch for kind \"" + kind + "\" found no such effect in the chain");
       }
+    }
+  }
+
+  function sceneMergeUniforms(target, uniforms) {
+    if (!target || typeof target !== "object") return target;
+    if (!target.customUniforms || typeof target.customUniforms !== "object" || Array.isArray(target.customUniforms)) target.customUniforms = {};
+    Object.assign(target.customUniforms, sceneIsPlainObject(uniforms) ? uniforms : {});
+    return target.customUniforms;
+  }
+  function sceneMergeIntoUniformField(target, field, uniforms) {
+    if (!target || typeof target !== "object") return;
+    if (!target[field] || typeof target[field] !== "object" || Array.isArray(target[field])) target[field] = {};
+    Object.assign(target[field], sceneIsPlainObject(uniforms) ? uniforms : {});
+  }
+  function sceneFindById(list, id) {
+    if (!list) return null;
+    if (typeof list.get === "function") {
+      const direct = list.get(id) || (typeof sceneObjectKey === "function" ? list.get(sceneObjectKey(id)) : null);
+      if (direct) return direct;
+      for (const v of list.values()) { if (v && (v.id === id || v.name === id || v.key === id)) return v; }
+      return null;
+    }
+    if (Array.isArray(list)) { for (const v of list) { if (v && (v.id === id || v.name === id || v.key === id)) return v; } return null; }
+    if (typeof list === "object") { for (const k of Object.keys(list)) { const v = list[k]; if (v && typeof v === "object" && (v.id === id || v.name === id || v.key === id || k === id)) return v; } }
+    return null;
+  }
+  function sceneAttachmentList(model) {
+    if (!model || typeof model !== "object") return [];
+    const raw = model._attachments || model.attachments;
+    if (!raw) return [];
+    if (Array.isArray(raw)) return raw;
+    if (typeof raw.values === "function") return Array.from(raw.values());
+    if (typeof raw === "object") return Object.keys(raw).map((k) => { const v = raw[k]; if (v && typeof v === "object" && !v.name && !v.id) v.name = k; return v; });
+    return [];
+  }
+  function applyScenePatchUniformsCommand(state, data) {
+    if (!state) return;
+    state.uniformPatches = Math.max(0, Math.floor(sceneNumber(state.uniformPatches, 0)));
+    state.uniformPatchMisses = Math.max(0, Math.floor(sceneNumber(state.uniformPatchMisses, 0)));
+    const payload = sceneIsPlainObject(data) ? data : {};
+    const patches = Array.isArray(data) ? data : (Array.isArray(payload.patches) ? payload.patches : []);
+    for (const patch of patches) {
+      if (!sceneIsPlainObject(patch)) { state.uniformPatchMisses += 1; continue; }
+      const uniforms = sceneIsPlainObject(patch.uniforms) ? patch.uniforms : {};
+      const target = String(patch.target || "");
+      let matched = 0;
+      if (target === "object") {
+        const obj = state.objects && typeof state.objects.get === "function" ? (state.objects.get(sceneObjectKey(patch.id)) || sceneFindById(state.objects, patch.id)) : sceneFindById(state.objects, patch.id);
+        if (obj) { sceneMergeUniforms(obj, uniforms); if (obj.material && sceneIsPlainObject(obj.material)) sceneMergeUniforms(obj.material, uniforms); matched += 1; }
+      } else if (target === "material") {
+        const mats = state.materials;
+        let mat = null;
+        if (Array.isArray(mats)) mat = mats.find((m) => m && (m.id === patch.id || m.name === patch.id)) || null;
+        else mat = sceneFindById(mats, patch.id);
+        if (mat) { sceneMergeUniforms(mat, uniforms); matched += 1; }
+      } else if (target === "model") {
+        let model = sceneFindById(state.models, patch.id) || sceneFindById(state._modelSkins, patch.id);
+        if (!model && state.models && typeof state.models.get === "function") model = state.models.get(patch.id);
+        if (model) {
+          const attachmentName = typeof patch.attachment === "string" ? patch.attachment : "";
+          if (attachmentName) {
+            const atts = sceneAttachmentList(model);
+            const att = atts.find((a) => a && (a.id === attachmentName || a.name === attachmentName || a.key === attachmentName)) || null;
+            if (att) {
+              let hit = false;
+              if (att._attachmentMaterial && typeof att._attachmentMaterial === "object") { sceneMergeUniforms(att._attachmentMaterial, uniforms); hit = true; }
+              if (att.materialOverride && typeof att.materialOverride === "object") { sceneMergeUniforms(att.materialOverride, uniforms); hit = true; }
+              if (!hit) { sceneMergeUniforms(att, uniforms); hit = true; }
+              if (hit) matched += 1;
+            }
+          } else {
+            if (model.materialOverride && typeof model.materialOverride === "object") sceneMergeUniforms(model.materialOverride, uniforms);
+            sceneMergeUniforms(model, uniforms);
+            matched += 1;
+          }
+        }
+      } else if (target === "instancedMesh" || target === "instancedGLB" || target === "points" || target === "computeParticles") {
+        const listName = target === "instancedMesh" ? "instancedMeshes" : target === "instancedGLB" ? "instancedGLBMeshes" : target === "points" ? "points" : "computeParticles";
+        const entry = sceneFindById(state[listName], patch.id);
+        if (entry) {
+          if (target === "computeParticles") { sceneMergeIntoUniformField(entry, "renderUniforms", uniforms); sceneMergeUniforms(entry, uniforms); }
+          else { sceneMergeUniforms(entry, uniforms); if (entry.material && typeof entry.material === "object") sceneMergeUniforms(entry.material, uniforms); if (entry.materialOverride && typeof entry.materialOverride === "object") sceneMergeUniforms(entry.materialOverride, uniforms); }
+          matched += 1;
+        }
+      } else if (target === "post") {
+        const seen = new Set();
+        for (const list of [state.postEffects, state._adaptiveSourcePostEffects, state._deferredPostEffects]) {
+          if (!Array.isArray(list)) continue;
+          for (const effect of list) {
+            if (!effect || seen.has(effect)) continue;
+            seen.add(effect);
+            if (effect.kind === "customPost" && effect.name === patch.id) { sceneMergeIntoUniformField(effect, "uniforms", uniforms); matched += 1; }
+          }
+        }
+      } else {
+        matched = 0;
+      }
+      if (matched > 0) state.uniformPatches += matched; else state.uniformPatchMisses += 1;
     }
   }
 
@@ -5109,14 +5359,70 @@
     };
   }
 
+  // Color-only patches skip full normalization only when patch-time guards pass.
+  function sceneColorOnlyPatchColor(patch) {
+    if (!patch || typeof patch.color !== "string") return null;
+    if (!sceneIsPlainObject(patch)) return null;
+    const keys = Object.keys(patch);
+    if (keys.length !== 1 || keys[0] !== "color") return null;
+    const color = patch.color;
+    return typeof color === "string" && color.length > 0 ? color : null;
+  }
+
+  function sceneColorOnlyPatchEligible(current) {
+    // Eligible only for provenance-registered explicit-vertex meshes, which normalize to kind "cube".
+    const vertices = current && current.vertices;
+    return sceneColorPatchProvenance.has(current) &&
+      current.kind === "cube" && current.static === true &&
+      current._matRev === undefined && current._rigidMaterialProfileStable !== true &&
+      current.material === "" &&
+      typeof current.id === "string" && current.id !== "" &&
+      typeof current.color === "string" && current.color !== "" &&
+      typeof current.materialKind === "string" && current.materialKind !== "" &&
+      !current.skin && !current.src && !current.model && !current.animation &&
+      !current.instances && !current.texture &&
+      (!current.parentMatrix || Object.isFrozen(current.parentMatrix)) &&
+      (!current.points || current.points.length === 0) &&
+      (!current.lineSegments || current.lineSegments.length === 0) &&
+      !current.textureDescriptors && !current.specularAA &&
+      !current.customVertex && !current.customFragment &&
+      !current.shaderLayout && !current.shaderSourceFiles &&
+      !current.specularFragmentGLSL && !current.specularFragmentWGSL &&
+      !current.customVertexWGSL && !current.customFragmentWGSL &&
+      !current.shader && !current.shaderBackend && !current.uniforms && !current.customUniforms &&
+      !current._crowdSkin && !current._crowdMotion && !current._gltf && !current._imported &&
+      Array.isArray(current.specularColor) && Array.isArray(current.attenuationColor) &&
+      typeof current.x === "number" && Number.isFinite(current.x) &&
+      typeof current.y === "number" && Number.isFinite(current.y) &&
+      typeof current.z === "number" && Number.isFinite(current.z) &&
+      !current.spinX && !current.spinY && !current.spinZ &&
+      !current.shiftX && !current.shiftY && !current.shiftZ && !current.driftSpeed &&
+      !!vertices && vertices.immutable === true &&
+      !!vertices.positions && vertices.positions.length >= 3 && vertices.positions.length % 3 === 0;
+  }
+
   function applySceneObjectPatch(state, objectID, patch) {
     const key = sceneObjectKey(objectID);
     const current = state.objects.get(key);
     if (current) {
-      const next = sceneObjectFromPayload(objectID, {
-        geometry: current.kind,
-        props: patch || {},
-      }, current);
+      const colorOnly = sceneColorOnlyPatchColor(patch);
+      const colorFastPath = colorOnly !== null && sceneColorOnlyPatchEligible(current);
+      const next = colorFastPath
+        ? {
+            ...current,
+            ...sceneNormalizeLifecycle(current, current),
+            color: colorOnly,
+            depthWrite: sceneBool(current.depthWrite, true),
+            points: [],
+            lineSegments: [],
+            specularColor: current.specularColor.slice(),
+            attenuationColor: current.attenuationColor.slice(),
+          }
+        : sceneObjectFromPayload(objectID, {
+            geometry: current.kind,
+            props: patch || {},
+          }, current);
+      if (colorFastPath) sceneColorPatchProvenance.add(next);
       if (next.vertices === current.vertices) {
         // Normalization produces a new record even for a label/turn change.
         // Carry geometry-only caches forward; their own revision/matrix
@@ -5780,6 +6086,15 @@
     if (hierarchyState && hierarchyState.shadowMaxPixels > 0) {
       bundle.shadowMaxPixels = hierarchyState.shadowMaxPixels;
     }
+    if (hierarchyState && hierarchyState.shadowAtlas) {
+      bundle.shadowAtlas = true;
+    }
+    if (hierarchyState && hierarchyState.shadowAtlasSize > 0) {
+      bundle.shadowAtlasSize = hierarchyState.shadowAtlasSize;
+    }
+    if (hierarchyState && hierarchyState.shadowAtlasMaxPixels > 0) {
+      bundle.shadowAtlasMaxPixels = hierarchyState.shadowAtlasMaxPixels;
+    }
     const materialLookup = new Map();
     if (sceneBool(showDebugGrid, false)) {
       appendSceneGridToBundle(bundle, width, height);
@@ -5922,22 +6237,20 @@
   let sceneRetainedMeshCSSFingerprintSequence = 0;
   const sceneRetainedMeshCSSOwnerFingerprints = new WeakMap();
   const sceneRetainedMeshCSSRecordFingerprint = Symbol("gosx-retained-mesh-css-fingerprint");
-  const sceneRetainedMeshCSSExtraKeys = [
-    "material", "color", "opacity", "roughness", "metalness", "ior", "alphaCutoff",
-    "specularIntensity", "specularColor", "blendMode", "_blendModeDerived",
-  ];
-  const sceneRetainedMeshCSSNumericKeys = ["depthCenter", "vertexOffset", "vertexCount"];
-
   function sceneRetainedMeshCSSFingerprintEligible(record) {
     if (!record || record.retainedGeometry !== true || typeof record.id !== "string" ||
         typeof record.kind !== "string" || !Number.isFinite(record.materialIndex) ||
         typeof record.renderPass !== "string" ||
         record._renderPassDerived !== undefined && typeof record._renderPassDerived !== "boolean") return false;
-    for (const key of sceneRetainedMeshCSSExtraKeys) if (record[key] !== undefined) return false;
-    for (const key of sceneRetainedMeshCSSNumericKeys) {
-      if (record[key] !== undefined && typeof record[key] !== "number") return false;
-    }
-    return true;
+    return record.material === undefined && record.color === undefined &&
+      record.opacity === undefined && record.roughness === undefined &&
+      record.metalness === undefined && record.ior === undefined &&
+      record.alphaCutoff === undefined && record.specularIntensity === undefined &&
+      record.specularColor === undefined && record.blendMode === undefined &&
+      record._blendModeDerived === undefined &&
+      (record.depthCenter === undefined || typeof record.depthCenter === "number") &&
+      (record.vertexOffset === undefined || typeof record.vertexOffset === "number") &&
+      (record.vertexCount === undefined || typeof record.vertexCount === "number");
   }
 
   function sceneStampRetainedMeshCSSInput(record, owner) {
@@ -7343,14 +7656,15 @@
       // an intermediate worldSegments array with fresh pair objects per
       // segment — 4 allocs per segment × N segments × 60 fps = a lot of
       // GC churn on any line-heavy scene.
+      const litPrepared = scenePrepareLitColorRGBA(material, lights, environment);
       const fromWorld = _lineSegmentFromScratch;
       const toWorld = _lineSegmentToScratch;
       for (let index = 0; index < sourceSegments.length; index += 1) {
         const sourceSegment = sourceSegments[index];
         translateScenePointInto(fromWorld, sourceSegment[0] && sourceSegment[0].x, sourceSegment[0] && sourceSegment[0].y, sourceSegment[0] && sourceSegment[0].z, object, timeSeconds);
         translateScenePointInto(toWorld, sourceSegment[1] && sourceSegment[1].x, sourceSegment[1] && sourceSegment[1].y, sourceSegment[1] && sourceSegment[1].z, object, timeSeconds);
-        const fromLighting = sceneLitColorRGBA(material, fromWorld, sceneObjectWorldNormal(object, sourceSegment[0], timeSeconds), lights, environment);
-        const toLighting = sceneLitColorRGBA(material, toWorld, sceneObjectWorldNormal(object, sourceSegment[1], timeSeconds), lights, environment);
+        const fromLighting = sceneLitColorRGBAPrepared(litPrepared, fromWorld, sceneObjectWorldNormal(object, sourceSegment[0], timeSeconds));
+        const toLighting = sceneLitColorRGBAPrepared(litPrepared, toWorld, sceneObjectWorldNormal(object, sourceSegment[1], timeSeconds));
         bundle.worldPositions.push(fromWorld.x, fromWorld.y, fromWorld.z, toWorld.x, toWorld.y, toWorld.z);
         bundle.worldColors.push(
           fromLighting[0], fromLighting[1], fromLighting[2], fromLighting[3],
@@ -7667,7 +7981,8 @@
       return false;
     }
     const layout = material.shaderLayout;
-    return Boolean(layout && layout.kind === "surface" && layout.surface && layout.surface.abi === "selena.surface.v1");
+    const abi = layout && layout.surface && layout.surface.abi;
+    return Boolean(layout && layout.kind === "surface" && (abi === "selena.surface.v1" || abi === "selena.surface.v2" || abi === "selena.surface.v3"));
   }
 
   function sceneMaterialUsesAuthoredMeshShader(material) {
@@ -8055,6 +8370,7 @@
           tangents: new Float32Array(bakedVertexCount * 4),
         }
         : null;
+      const litPrepared = emitWireSegments ? scenePrepareLitColorRGBA(material, lights, environment) : null;
       for (let tri = 0; tri + 2 < drawnTriangleCount; tri += 3) {
         // Translate the three triangle vertices directly from the raw
         // positions Float32Array into hoisted scratch points, skipping the
@@ -8099,9 +8415,9 @@
         // untextured-WebGL fallback) doesn't need per-vertex fidelity.
         const lighting = emitWireSegments
           ? [
-            sceneLitColorRGBA(material, points[0], normals[0], lights, environment),
-            sceneLitColorRGBA(material, points[1], normals[1], lights, environment),
-            sceneLitColorRGBA(material, points[2], normals[2], lights, environment),
+            sceneLitColorRGBAPrepared(litPrepared, points[0], normals[0]),
+            sceneLitColorRGBAPrepared(litPrepared, points[1], normals[1]),
+            sceneLitColorRGBAPrepared(litPrepared, points[2], normals[2]),
           ]
           : null;
         sceneMeshVertexUVInto(uvs[0], vertices, source0);
@@ -8703,11 +9019,14 @@
   // namespace instead.
   window.__gosx_scene3d_api = {
     loadPresentation: ensureSceneGatedFeatureLoaded,
+    async loadHDR(key) { return Promise.all([fetch(key).then(response => { if (!response || response.ok === false) throw new Error('HDR fetch failed'); return response.arrayBuffer(); }), window.__gosx_scene3d_hdr_api || ensureSceneGatedFeatureLoaded('hdr', 'gosxScene3dHdrUrl', '/gosx/bootstrap-feature-scene3d-hdr.js', true)]); },
     loadClusteredLights: loadSceneClusteredLights,
     loadEnvironmentProbes: () => Promise.all([ensureGLTFFeatureLoaded(), ensureSceneGatedFeatureLoaded("environment-probes", "gosxScene3dEnvironmentProbesUrl", "/gosx/bootstrap-feature-scene3d-environment-probes.js", true)]),
     appendSceneObjectToBundle,
     appendSceneSurfaceToBundle,
     applySceneCommands,
+    applyScenePatchUniformsCommand,
+    applyScenePostEffectParamsCommand,
     cancelEngineFrame,
     clearChildren,
     sceneNormalizeParentMatrix,
@@ -8773,6 +9092,7 @@
     normalizeSceneHTML,
     normalizeSceneInstancedGLBMeshEntry,
     normalizeSceneInstancedMeshEntry,
+    normalizeScenePointsEntry,
     normalizeSceneLabel,
     normalizeSceneLabelAlign,
     normalizeSceneLabelCollision,

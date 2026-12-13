@@ -14,7 +14,7 @@ require (
 	github.com/evanw/esbuild v0.28.1 // indirect
 	github.com/foobaz/go-zopfli v0.0.0-20260611111302-2b73a4c8c2e9 // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/odvcencio/gotreesitter v0.59.0 // indirect
+	github.com/odvcencio/gotreesitter v1.0.0-rc.2.0.20261206233540-b2a69f5a301a // indirect
 	github.com/pion/datachannel v1.6.3 // indirect
 	github.com/pion/dtls/v3 v3.1.15 // indirect
 	github.com/pion/interceptor v0.1.49 // indirect
@@ -38,7 +38,7 @@ require (
 	golang.org/x/time v0.14.0 // indirect
 	m31labs.dev/elio v0.6.1-0.20261203104104-6e60fc0d34de // indirect
 	m31labs.dev/prism v0.1.3 // indirect
-	m31labs.dev/selena v0.9.0 // indirect
+	m31labs.dev/selena v0.10.0 // indirect
 	m31labs.dev/turboquant v0.2.1 // indirect
 )
 

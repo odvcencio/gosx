@@ -34,8 +34,9 @@ func AssetHandler() http.Handler {
 		// Keep the public asset URLs stable while the embedded source authorities
 		// are typed. The browser still receives JavaScript at the historical .js
 		// paths; only the Go embed lookup uses the .ts source names.
+		path := strings.TrimPrefix(r.URL.Path, "/")
 		for _, name := range []string{"mdpp-diagrams", "native-editor", "collaborative-editor", "code-intelligence"} {
-			if r.URL.Path == "/"+name+".js" {
+			if path == name+".js" {
 				clone := r.Clone(r.Context())
 				url := *r.URL
 				url.Path = "/" + name + ".ts"

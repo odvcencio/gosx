@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/ir"
 )
 
@@ -1007,5 +1008,39 @@ component Strict(props: CardProps) {
 	warnings := ir.ValidateWarnings(prog)
 	if len(warnings) != 0 {
 		t.Fatalf("expected no warnings for zero-props, typed legacy, or strict components, got %+v", warnings)
+	}
+}
+
+func TestStrictNamedSlotExpressionValidatedLikeOrdinaryChild(t *testing.T) {
+	layout := "component Layout() {\n\treturn <div>{slotTitle}{children}</div>\n}\n"
+	cases := map[string]string{
+		"ordinary child": "package app\n" + layout + "component Page() {\n\treturn <Layout><span>{unknownName}</span></Layout>\n}\n",
+		"named slot":     "package app\n" + layout + "component Page() {\n\treturn <Layout><span slot=\"Title\">{unknownName}</span></Layout>\n}\n",
+	}
+	messages := map[string]string{}
+	for name, source := range cases {
+		_, err := gosx.Compile([]byte(source))
+		if err == nil {
+			t.Fatalf("%s: Compile accepted unknownName", name)
+		}
+		if !strings.Contains(err.Error(), "unknownName") {
+			t.Fatalf("%s: error = %v, want unknownName diagnostic", name, err)
+		}
+		messages[name] = err.Error()
+	}
+}
+
+func TestCompileForwardsIslandHandlerLinkError(t *testing.T) {
+	source := []byte(`package app
+//gosx:island
+component Helpers() {
+	count := signal.New(0)
+	helper := func() {}
+	run := func() { helper(1) }
+	return <section><button onClick={run}>Run</button><output>{count.Get()}</output></section>
+}`)
+	_, err := gosx.Compile(source)
+	if err == nil || !strings.Contains(err.Error(), "helper") {
+		t.Fatalf("Compile error = %v, want helper arity diagnostic", err)
 	}
 }

@@ -24,6 +24,9 @@ fn vs_main(
 ) -> VSOut {
   var out : VSOut;
   out.pos = u.mvp * vec4<f32>(pos, 1.0);
+  // The MVP carries OpenGL clip depth (-w..w); remap z into WebGPU's 0..w
+  // range at the pass boundary. CPU/headless clipping consumes the GL form.
+  out.pos.z = (out.pos.z + out.pos.w) * 0.5;
   out.color = color;
   return out;
 }
@@ -73,6 +76,9 @@ fn vs_main(
   let instance : mat4x4<f32> = mat4x4<f32>(m0, m1, m2, m3);
   var out : VSOut;
   out.pos = u.mvp * instance * vec4<f32>(pos, 1.0);
+  // The MVP carries OpenGL clip depth (-w..w); remap z into WebGPU's 0..w
+  // range at the pass boundary. CPU/headless clipping consumes the GL form.
+  out.pos.z = (out.pos.z + out.pos.w) * 0.5;
   out.color = color;
   return out;
 }

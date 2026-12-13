@@ -99,7 +99,7 @@
       return { webgpu: webgpu };
     }
 
-    function mountSnapshot(mount: any, record: any, pageCapabilities: any) {
+    function mountSnapshot(mount: any, record: any, pageCapabilities?: any) {
       if (!mount || typeof mount.getAttribute !== "function") return null;
       var parseDiagnostics: any[] = [];
 
@@ -265,12 +265,12 @@
       mount = typeof document !== "undefined" && typeof document.querySelector === "function"
         ? document.querySelector("[data-gosx-scene3d-mounted]")
         : null;
-    /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ }
+    }
     return mountSnapshot(mount, null);
   };
 
-// @ts-ignore TS7006 -- runtime source fixtures use JavaScript signatures.
-function sceneRenderWithTiming(renderer, bundle, viewport, meta, timing) {
+//
+function sceneRenderWithTiming(renderer: any, bundle: any, viewport: any, meta: any, timing: any) {
   const start = performance.now();
   timing.frameIntervalMS = timing.submitAtMS > 0 ? start - timing.submitAtMS : 0;
   timing.submitAtMS = start;
@@ -278,8 +278,8 @@ function sceneRenderWithTiming(renderer, bundle, viewport, meta, timing) {
   finally { timing.cpuSubmitMS = performance.now() - start; }
 }
 
-// @ts-ignore TS7006 -- runtime source fixtures use JavaScript signatures.
-function sceneRendererFrameTiming(renderer, timing) {
+//
+function sceneRendererFrameTiming(renderer: any, timing: any) {
   return Object.assign({ status: "unavailable", source: "none", scope: "frame", gpuMS: null },
     renderer && typeof renderer.getFrameTiming === "function" ? renderer.getFrameTiming() : {}, timing);
 }

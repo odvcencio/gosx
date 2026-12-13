@@ -5,6 +5,7 @@ package desktop
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -30,8 +31,16 @@ const (
 	resourceArgsPutResponse = 5
 
 	// ICoreWebView2WebResourceRequest.
-	resourceRequestGetUri    = 3
-	resourceRequestGetMethod = 5
+	resourceRequestGetUri     = 3
+	resourceRequestGetMethod  = 4
+	resourceRequestGetHeaders = 5
+	resourceRequestGetBody    = 6
+
+	// ICoreWebView2HttpRequestHeaders.
+	httpHeadersGetHeaders = 4
+
+	// IStream.
+	streamRead = 3
 
 	// CoreWebView2WebResourceContext: 0 = ALL
 	resourceContextAll = 0
@@ -54,6 +63,14 @@ type coreWebView2WebResourceRequestedEventArgs struct {
 }
 
 type coreWebView2WebResourceResponse struct {
+	vtbl uintptr
+}
+
+type coreWebView2HttpRequestHeaders struct {
+	vtbl uintptr
+}
+
+type coreWebView2Stream struct {
 	vtbl uintptr
 }
 
@@ -180,11 +197,112 @@ func (r *coreWebView2WebResourceRequest) getMethod() (string, error) {
 		return "", hresultError{Op: "WebResourceRequest.get_Method", Code: hr}
 	}
 	if out == nil {
-		return "GET", nil
+		return "", fmt.Errorf("%w: request method was nil", ErrWebView2Unavailable)
 	}
 	method := utf16PtrToString(out)
 	procCoTaskMemFree.Call(uintptr(unsafe.Pointer(out)))
 	return method, nil
+}
+
+// getHeaders returns the request headers as a CRLF-joined block via
+// ICoreWebView2HttpRequestHeaders.GetHeaders. Best effort: failures
+// yield whatever could be read (possibly empty).
+func (r *coreWebView2WebResourceRequest) getHeaders() string {
+	var headersObj *coreWebView2HttpRequestHeaders
+	hr, _, _ := syscall.SyscallN(
+		comMethod(unsafe.Pointer(r), resourceRequestGetHeaders),
+		uintptr(unsafe.Pointer(r)),
+		uintptr(unsafe.Pointer(&headersObj)),
+	)
+	if failedHRESULT(hr) || headersObj == nil {
+		return ""
+	}
+	defer comRelease(unsafe.Pointer(headersObj))
+	var out *uint16
+	hr, _, _ = syscall.SyscallN(
+		comMethod(unsafe.Pointer(headersObj), httpHeadersGetHeaders),
+		uintptr(unsafe.Pointer(headersObj)),
+		uintptr(unsafe.Pointer(&out)),
+	)
+	if failedHRESULT(hr) || out == nil {
+		return ""
+	}
+	text := utf16PtrToString(out)
+	procCoTaskMemFree.Call(uintptr(unsafe.Pointer(out)))
+	return text
+}
+
+// getBody reads the request content stream (IStream) to exhaustion.
+// Best effort: failures yield whatever bytes were read.
+func (r *coreWebView2WebResourceRequest) getBody() []byte {
+	var stream *coreWebView2Stream
+	hr, _, _ := syscall.SyscallN(
+		comMethod(unsafe.Pointer(r), resourceRequestGetBody),
+		uintptr(unsafe.Pointer(r)),
+		uintptr(unsafe.Pointer(&stream)),
+	)
+	if failedHRESULT(hr) || stream == nil {
+		return nil
+	}
+	defer comRelease(unsafe.Pointer(stream))
+	var body []byte
+	buf := make([]byte, 8192)
+	for {
+		var readCount uint32
+		hr, _, _ := syscall.SyscallN(
+			comMethod(unsafe.Pointer(stream), streamRead),
+			uintptr(unsafe.Pointer(stream)),
+			uintptr(unsafe.Pointer(&buf[0])),
+			uintptr(len(buf)),
+			uintptr(unsafe.Pointer(&readCount)),
+		)
+		if failedHRESULT(hr) || readCount == 0 {
+			break
+		}
+		body = append(body, buf[:readCount]...)
+		if int(readCount) < len(buf) {
+			break
+		}
+	}
+	return body
+}
+
+// parseCRLFHeaders parses a WebView2 header block ("Name: value" per
+// CRLF line) into an http.Header.
+func parseCRLFHeaders(block string) http.Header {
+	headers := make(http.Header)
+	for _, line := range strings.Split(block, "\r\n") {
+		name, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		headers.Add(name, strings.TrimSpace(value))
+	}
+	return headers
+}
+
+// newServedHTTPRequest builds the Go request handed to a served
+// handler, carrying the method, headers, and body across the native
+// boundary.
+func newServedHTTPRequest(method, uri string, headers http.Header, body []byte) (*http.Request, error) {
+	var reader io.Reader
+	if len(body) > 0 {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequest(method, uri, reader)
+	if err != nil {
+		return nil, err
+	}
+	for name, values := range headers {
+		for _, value := range values {
+			req.Header.Add(name, value)
+		}
+	}
+	return req, nil
 }
 
 // getRequest fetches the request object from the event args.
@@ -326,8 +444,8 @@ func (a *windowsApp) handleResourceRequest(args *coreWebView2WebResourceRequeste
 		return
 	}
 	method, err := req.getMethod()
-	if err != nil {
-		method = "GET"
+	if err != nil || method == "" {
+		return // cannot tell what the page asked for; fail the request
 	}
 
 	route := a.matchRoute(uri)
@@ -336,8 +454,10 @@ func (a *windowsApp) handleResourceRequest(args *coreWebView2WebResourceRequeste
 	}
 
 	// Run the handler through httptest.NewRecorder so we get ordinary
-	// ResponseWriter semantics without owning the plumbing.
-	httpReq, err := http.NewRequest(method, uri, nil)
+	// ResponseWriter semantics without owning the plumbing. Headers
+	// and body cross from the WebView2 request so handlers see the
+	// request the page actually sent.
+	httpReq, err := newServedHTTPRequest(method, uri, parseCRLFHeaders(req.getHeaders()), req.getBody())
 	if err != nil {
 		return
 	}

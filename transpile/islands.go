@@ -57,7 +57,7 @@ func islandSliceTypes(p *ir.Program) map[string]map[string]string {
 // server's Go projection matching zero-valued locals inside that handler,
 // using the VM's resolved bindings and types rather than another name list.
 // No declarations or instructions are added to the island program.
-func projectIslandEvents(source string, p *ir.Program, imports map[string]string, qualifier string) (string, error) {
+func projectIslandEvents(source string, p *ir.Program, imports map[string]string, qualifier string, emittedHandlers map[string]string) (string, error) {
 	type candidate struct {
 		index   int
 		named   bool
@@ -135,7 +135,13 @@ func projectIslandEvents(source string, p *ir.Program, imports map[string]string
 			if inlineSource != "" {
 				inline[inlineSource] = fields
 			} else {
-				handlers[handler.Name] = fields
+				name := handler.Name
+				// Factory specializations "<factory>:<n>" collapse to the declared
+				// factory, whose specializations share the same event field types.
+				if prefix, _, ok := strings.Cut(name, ":"); ok && component.Scope != nil && component.Scope.Locals[prefix] == "factory" {
+					name = prefix
+				}
+				handlers[name] = fields
 			}
 		}
 		for _, declaration := range file.Decls {
@@ -178,9 +184,18 @@ func projectIslandEvents(source string, p *ir.Program, imports map[string]string
 				if !ok || len(handlers[name.Name]) == 0 {
 					continue
 				}
-				body, ok := assignment.Rhs[0].(*ast.FuncLit)
-				if !ok {
+				body, ok := ast.Unparen(assignment.Rhs[0]).(*ast.FuncLit)
+				if !ok || body.Body == nil {
 					continue
+				}
+				// A factory returns its handler; implicit fields belong inside
+				// that returned literal, not the outer factory body.
+				if len(body.Body.List) == 1 {
+					if ret, ok := body.Body.List[0].(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
+						if inner, ok := ast.Unparen(ret.Results[0]).(*ast.FuncLit); ok && inner.Body != nil {
+							body = inner
+						}
+					}
 				}
 				if err := addLocals(name.Name, body, handlers[name.Name]); err != nil {
 					return "", err
@@ -213,6 +228,9 @@ func projectIslandEvents(source string, p *ir.Program, imports map[string]string
 					return true
 				}
 				expr := source[fset.Position(lit.Pos()).Offset:fset.Position(lit.End()).Offset]
+				if original, ok := emittedHandlers[expr]; ok {
+					expr = original
+				}
 				if fields := inline[expr]; len(fields) > 0 {
 					inlineErr = addLocals("inline", lit, fields)
 				}

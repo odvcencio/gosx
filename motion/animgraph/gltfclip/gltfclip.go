@@ -64,6 +64,7 @@ type document struct {
 	BufferViews []struct {
 		Buffer     int `json:"buffer"`
 		ByteOffset int `json:"byteOffset"`
+		ByteLength int `json:"byteLength"`
 		ByteStride int `json:"byteStride"`
 	} `json:"bufferViews"`
 	Animations []struct {
@@ -156,6 +157,52 @@ func splitGLB(data []byte) (jsonChunk, bin []byte, err error) {
 	return jsonChunk, bin, nil
 }
 
+// checkedAccessorSpan validates an accessor's span before any allocation or
+// slicing: count, stride, offsets, buffer-view length (when declared), and
+// backing-buffer length, with overflow-safe arithmetic. A viewLength <= 0
+// means the view declares no length and only the buffer bound applies.
+func checkedAccessorSpan(count, itemBytes, stride, accessorOffset, viewOffset, viewLength, bufferLen int) error {
+	if count < 0 {
+		return errors.New("gltfclip: accessor count is negative")
+	}
+	if itemBytes <= 0 {
+		return errors.New("gltfclip: accessor element size is invalid")
+	}
+	if stride < 0 || accessorOffset < 0 || viewOffset < 0 || viewLength < 0 {
+		return errors.New("gltfclip: accessor offsets and stride must not be negative")
+	}
+	if count > 1 && stride < itemBytes {
+		return errors.New("gltfclip: accessor stride is smaller than its element")
+	}
+	if count == 0 {
+		return nil
+	}
+	const maxInt = int(^uint(0) >> 1)
+	if accessorOffset > maxInt-viewOffset {
+		return errors.New("gltfclip: accessor span overflows")
+	}
+	base := viewOffset + accessorOffset
+	if stride > 0 && count-1 > (maxInt-itemBytes)/stride {
+		return errors.New("gltfclip: accessor span overflows")
+	}
+	span := (count-1)*stride + itemBytes
+	if span > maxInt-base {
+		return errors.New("gltfclip: accessor span overflows")
+	}
+	if base+span > bufferLen {
+		return errors.New("gltfclip: accessor runs past its buffer")
+	}
+	if viewLength > 0 {
+		if viewOffset > bufferLen || viewLength > bufferLen-viewOffset {
+			return errors.New("gltfclip: buffer view runs past its buffer")
+		}
+		if accessorOffset > viewLength || span > viewLength-accessorOffset {
+			return errors.New("gltfclip: accessor runs past its buffer view")
+		}
+	}
+	return nil
+}
+
 func inputEnd(doc *document, index int, bin []byte, buffers [][]byte) (float64, error) {
 	if index < 0 || index >= len(doc.Accessors) {
 		return 0, fmt.Errorf("sampler input accessor %d out of range", index)
@@ -180,6 +227,9 @@ func inputEnd(doc *document, index int, bin []byte, buffers [][]byte) (float64, 
 	stride := v.ByteStride
 	if stride == 0 {
 		stride = 4
+	}
+	if err := checkedAccessorSpan(a.Count, 4, stride, a.ByteOffset, v.ByteOffset, v.ByteLength, len(buf)); err != nil {
+		return 0, err
 	}
 	at := v.ByteOffset + a.ByteOffset + (a.Count-1)*stride
 	if at < 0 || at+4 > len(buf) {
@@ -371,6 +421,9 @@ func readDocScalars(doc *document, index int, buffers [][]byte) ([]float64, erro
 	if stride == 0 {
 		stride = elemSize
 	}
+	if err := checkedAccessorSpan(a.Count, elemSize, stride, a.ByteOffset, v.ByteOffset, v.ByteLength, len(buf)); err != nil {
+		return nil, err
+	}
 	out := make([]float64, 0, a.Count)
 	for i := 0; i < a.Count; i++ {
 		at := v.ByteOffset + a.ByteOffset + i*stride
@@ -434,6 +487,7 @@ type rootDoc struct {
 	BufferViews []struct {
 		Buffer     int `json:"buffer"`
 		ByteOffset int `json:"byteOffset"`
+		ByteLength int `json:"byteLength"`
 		ByteStride int `json:"byteStride"`
 	} `json:"bufferViews"`
 	Animations []struct {
@@ -451,6 +505,69 @@ type rootDoc struct {
 			Interpolation string `json:"interpolation"`
 		} `json:"samplers"`
 	} `json:"animations"`
+}
+
+// rootParents builds each node's parent index and rejects cyclic
+// hierarchies, which the world-transform walks below cannot traverse.
+func rootParents(doc *rootDoc) ([]int, error) {
+	parent := make([]int, len(doc.Nodes))
+	for i := range parent {
+		parent[i] = -1
+	}
+	for i, n := range doc.Nodes {
+		for _, c := range n.Children {
+			if c >= 0 && c < len(parent) {
+				parent[c] = i
+			}
+		}
+	}
+	for i := range parent {
+		steps := 0
+		for p := i; p >= 0; p = parent[p] {
+			steps++
+			if steps > len(parent) {
+				return nil, errors.New("gltfclip: node hierarchy contains a cycle")
+			}
+		}
+	}
+	return parent, nil
+}
+
+// rootSampleTimes returns sample timestamps from the first key time at hz
+// intervals, never past the last key time, plus the exact endpoint when it
+// falls between regular samples.
+func rootSampleTimes(times []float64, hz float64) ([]float64, error) {
+	if len(times) == 0 {
+		return nil, errors.New("gltfclip: root track is empty")
+	}
+	start, end := times[0], times[len(times)-1]
+	if math.IsNaN(start) || math.IsInf(start, 0) || math.IsNaN(end) || math.IsInf(end, 0) {
+		return nil, errors.New("gltfclip: root track times must be finite")
+	}
+	if end < start {
+		return nil, errors.New("gltfclip: root track end precedes its start")
+	}
+	if !(hz > 0) || math.IsInf(hz, 0) {
+		return nil, errors.New("gltfclip: root sample rate must be finite and positive")
+	}
+	span := end - start
+	if math.IsNaN(span) || math.IsInf(span, 0) {
+		return nil, errors.New("gltfclip: root track span is not finite")
+	}
+	intervals := math.Floor(span*hz + 1e-9)
+	const maxInt = int(^uint(0) >> 1)
+	if math.IsNaN(intervals) || math.IsInf(intervals, 0) || intervals > float64(maxInt-1) {
+		return nil, errors.New("gltfclip: root sample count is not representable")
+	}
+	count := int(intervals) + 1
+	out := make([]float64, 0, count+1)
+	for k := 0; k < count; k++ {
+		out = append(out, start+float64(k)/hz)
+	}
+	if end-out[len(out)-1] > 1e-6 {
+		out = append(out, end)
+	}
+	return out, nil
 }
 
 // RootPath reads the authored ground-plane path of a clip's root bone from a
@@ -489,16 +606,9 @@ func RootPath(data []byte, clip, node string, hz float64) ([]animgraph.RootKey, 
 	if anim < 0 {
 		return nil, fmt.Errorf("gltfclip: no animation named %q", clip)
 	}
-	parent := make([]int, len(doc.Nodes))
-	for i := range parent {
-		parent[i] = -1
-	}
-	for i, n := range doc.Nodes {
-		for _, c := range n.Children {
-			if c >= 0 && c < len(parent) {
-				parent[c] = i
-			}
-		}
+	parent, err := rootParents(&doc)
+	if err != nil {
+		return nil, err
 	}
 	depth := func(i int) int {
 		d := 0
@@ -553,9 +663,11 @@ func RootPath(data []byte, clip, node string, hz float64) ([]animgraph.RootKey, 
 		world = mul4(nodeMatrix(&doc, p), world)
 	}
 	step := sampler.Interpolation == "STEP"
-	end := times[len(times)-1]
-	count := int(math.Floor(end*hz+1e-9)) + 1
-	keys := make([]animgraph.RootKey, 0, count+1)
+	sampleTimes, err := rootSampleTimes(times, hz)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]animgraph.RootKey, 0, len(sampleTimes))
 	sample := func(t float64) {
 		i := 0
 		for i < len(times)-1 && times[i+1] <= t {
@@ -573,11 +685,8 @@ func RootPath(data []byte, clip, node string, hz float64) ([]animgraph.RootKey, 
 		z := world[2]*v[0] + world[6]*v[1] + world[10]*v[2] + world[14]
 		keys = append(keys, animgraph.RootKey{T: t, X: x, Z: z})
 	}
-	for k := 0; k < count; k++ {
-		sample(times[0] + float64(k)/hz)
-	}
-	if last := keys[len(keys)-1].T; end-last > 1e-6 {
-		sample(end)
+	for _, t := range sampleTimes {
+		sample(t)
 	}
 	return keys, nil
 }
@@ -614,16 +723,9 @@ func RootMotion(data []byte, clip, node string, hz float64) ([]animgraph.RootMot
 	if anim < 0 {
 		return nil, fmt.Errorf("gltfclip: no animation named %q", clip)
 	}
-	parent := make([]int, len(doc.Nodes))
-	for i := range parent {
-		parent[i] = -1
-	}
-	for i, n := range doc.Nodes {
-		for _, c := range n.Children {
-			if c >= 0 && c < len(parent) {
-				parent[c] = i
-			}
-		}
+	parent, err := rootParents(&doc)
+	if err != nil {
+		return nil, err
 	}
 	depth := func(i int) int {
 		d := 0
@@ -704,9 +806,11 @@ func RootMotion(data []byte, clip, node string, hz float64) ([]animgraph.RootMot
 		copy(restRot[:], doc.Nodes[targetNode].Rotation)
 	}
 	step := sampler.Interpolation == "STEP"
-	end := times[len(times)-1]
-	count := int(math.Floor(end*hz+1e-9)) + 1
-	keys := make([]animgraph.RootMotionKey, 0, count+1)
+	sampleTimes, err := rootSampleTimes(times, hz)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]animgraph.RootMotionKey, 0, len(sampleTimes))
 	prevYaw := 0.0
 	hasPrevYaw := false
 	sample := func(t float64) {
@@ -763,11 +867,8 @@ func RootMotion(data []byte, clip, node string, hz float64) ([]animgraph.RootMot
 		hasPrevYaw = true
 		keys = append(keys, animgraph.RootMotionKey{T: t, X: x, Y: y, Z: z, Yaw: yaw})
 	}
-	for k := 0; k < count; k++ {
-		sample(times[0] + float64(k)/hz)
-	}
-	if last := keys[len(keys)-1].T; end-last > 1e-6 {
-		sample(end)
+	for _, t := range sampleTimes {
+		sample(t)
 	}
 	return keys, nil
 }
@@ -815,6 +916,9 @@ func readFloats(doc *rootDoc, index, width int, bin []byte) ([]float64, error) {
 	stride := v.ByteStride
 	if stride == 0 {
 		stride = 4 * width
+	}
+	if err := checkedAccessorSpan(a.Count, 4*width, stride, a.ByteOffset, v.ByteOffset, v.ByteLength, len(bin)); err != nil {
+		return nil, err
 	}
 	out := make([]float64, 0, a.Count*width)
 	for i := 0; i < a.Count; i++ {

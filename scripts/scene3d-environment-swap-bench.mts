@@ -20,6 +20,16 @@
 //   webgl       run the WebGL2 renderer instead of WebGPU (buffer data calls stand in for queue writes)
 //   morph       give the players a morph target ("mass") and a morph weight, as body builds do
 //   present     draw to a real canvas (use with a headed browser on a real GPU)
+//   gpuSample   sample GPU timing via ./scene3d-gpu-sample.mts for 240 RAF-driven
+//               frames after warm-up; requires present and WebGPU
+//   maxFrameMS=N opt-in budget: fail (after printing results) if the worst
+//               scenario median apply-frame exceeds N ms; N must be positive
+//               and finite. Cannot be combined with profile (no default).
+//   maxWrites=N opt-in budget: fail (after printing results) if the worst
+//               scenario median apply-frame writeBuffer calls exceeds N;
+//               N must be a positive integer. Cannot be combined with webgl
+//               or profile (no default). The failing/passing scenario, its
+//               measured median writes and the budget are logged.
 //
 // Scenarios: control (no commands), lights (8 light patches), env (one
 // environment command), materials (60 object patches), add-light (a light is
@@ -28,7 +38,9 @@
 // Each scenario reports the apply frame: the time of applySceneCommands, the
 // bundle build, render() and their sum, in milliseconds, and the device calls
 // of the frame (writeBuffer calls and bytes, createBuffer, createBindGroup,
-// createRenderPipeline, createTexture) and the time spent in them. Medians over trials; the
+// createRenderPipeline, createTexture) and the time spent in them. Medians over trials;
+// each row also carries frameP95, the 95th percentile (nearest-rank over the
+// sorted actual samples) of the apply-frame CPU duration (frame). The
 // control row is the same frame with no commands. The last line is JSON.
 //
 // Under mac-gpu-run or gpu-chrome.sh, GPU_CHROME_ENDPOINT names a running GPU Chrome and
@@ -49,9 +61,18 @@ const argv = process.argv.slice(2);
 const option = (name: string) => { const hit = argv.find((a: string) => a.startsWith(name + '=')); return hit ? hit.slice(name.length + 1) : ''; };
 const params = {
   rigs: Number(option('rigs') || 45), crowd: Number(option('crowd') || 2000), scenery: Number(option('scenery') || 120),
-  trials: Number(option('trials') || 8), webgl: argv.includes('webgl'), glb: argv.includes('glb'), morph: argv.includes('morph'), present: argv.includes('present'), profile: argv.includes('profile'),
+  trials: Number(option('trials') || 8), webgl: argv.includes('webgl'), glb: argv.includes('glb'), morph: argv.includes('morph'), present: argv.includes('present'), profile: argv.includes('profile'), gpuSample: argv.includes('gpuSample'),
   only: option('only') ? option('only').split(',') : [],
+  maxFrameMS: option('maxFrameMS') ? Number(option('maxFrameMS')) : null,
+  maxWrites: option('maxWrites') ? Number(option('maxWrites')) : null,
 };
+if (params.maxFrameMS !== null && !(Number.isFinite(params.maxFrameMS) && params.maxFrameMS > 0)) throw new Error(`maxFrameMS must be a positive finite number, got '${option('maxFrameMS')}'`);
+if (params.maxFrameMS !== null && params.profile) throw new Error('maxFrameMS cannot be combined with profile');
+if (params.maxWrites !== null && !(Number.isInteger(params.maxWrites) && params.maxWrites > 0)) throw new Error(`maxWrites must be a positive integer, got '${option('maxWrites')}'`);
+if (params.maxWrites !== null && params.webgl) throw new Error('maxWrites cannot be combined with webgl');
+if (params.maxWrites !== null && params.profile) throw new Error('maxWrites cannot be combined with profile');
+if (params.gpuSample && !params.present) throw new Error('gpuSample requires present (a real WebGPU canvas)');
+if (params.gpuSample && params.webgl) throw new Error('gpuSample requires WebGPU, not webgl');
 
 
 // A skinned character as GLB bytes: a chain of J joints, rings of vertices around it, one clip that swings
@@ -120,7 +141,12 @@ const browser = process.env.GPU_CHROME_ENDPOINT ? await chromium.connectOverCDP(
 });
 const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
 page.on('pageerror', (error: any) => console.error('[pageerror]', error.message));
-page.on('console', (message: any) => { if (message.type() === 'warning' || message.type() === 'error') console.error('[console]', message.text().slice(0, 300)); });
+page.on('console', (message: any) => { const text = message.text(); if (text.startsWith('GPU_RESULT ') || text.startsWith('GPU_PACING ')) console.log(text); else if (message.type() === 'warning' || message.type() === 'error') console.error('[console]', text.slice(0, 300)); });
+if (params.gpuSample) {
+  const { installGPUProbe } = await import('./scene3d-gpu-sample.mts');
+  if (typeof installGPUProbe !== 'function') throw new Error('scene3d-gpu-sample.mts must export installGPUProbe');
+  await page.addInitScript(installGPUProbe);
+}
 await page.route('http://localhost/**', (route: any) => {
   const url = route.request().url();
   if (url.endsWith('/player.glb')) return route.fulfill({ contentType: 'model/gltf-binary', body: playerGLB });
@@ -155,6 +181,18 @@ if (result.profile) {
   for (const h of result.profile) console.log(`  ${h.ms.toFixed(1)} ${h.name} ${h.url}:${h.line}:${h.col}`);
 }
 console.log(JSON.stringify({ params, rows: result.rows }));
+if (params.maxFrameMS !== null) {
+  const worst = result.rows.reduce((m: any, r: any) => !m || r.frame > m.frame ? r : m, null);
+  if (!worst) { console.error('FAIL maxFrameMS: no scenario rows'); process.exit(1); }
+  if (worst.frame > params.maxFrameMS) { console.error(`FAIL maxFrameMS: worst scenario '${worst.name}' median apply frame ${worst.frame.toFixed(2)}ms > budget ${params.maxFrameMS}ms`); process.exit(1); }
+  console.log(`PASS maxFrameMS: worst scenario '${worst.name}' median apply frame ${worst.frame.toFixed(2)}ms <= budget ${params.maxFrameMS}ms`);
+}
+if (params.maxWrites !== null) {
+  const worst = result.rows.reduce((m: any, r: any) => !m || r.writes > m.writes ? r : m, null);
+  if (!worst) { console.error('FAIL maxWrites: no scenario rows'); process.exit(1); }
+  if (worst.writes > params.maxWrites) { console.error(`FAIL maxWrites: worst scenario '${worst.name}' median apply-frame writeBuffer calls ${worst.writes} > budget ${params.maxWrites}`); process.exit(1); }
+  console.log(`PASS maxWrites: worst scenario '${worst.name}' median apply-frame writeBuffer calls ${worst.writes} <= budget ${params.maxWrites}`);
+}
 
 // Runs in the page.
 async function runScene(p: any) {
@@ -441,7 +479,30 @@ async function runScene(p: any) {
   if (ready < 10) return { error: 'warm-up frames stayed pending' };
   for (let i = 0; i < 90; i++) { frame(); await wait(16); }
 
+  if (p.gpuSample) {
+    const bench = (window as any).__gpuBench;
+    if (!bench || typeof bench.start !== 'function' || typeof bench.stop !== 'function') return { error: 'gpuSample: window.__gpuBench probe not installed' };
+    for (const timing of [false, true]) {
+      bench.start(timing);
+      let submitted = 0;
+      await new Promise<void>((resolve, reject) => {
+        let remaining = 240;
+        const tick = () => {
+          try {
+            if (frame().status === 'submitted') submitted++;
+          } catch (e) { reject(e); return; }
+          if (--remaining > 0) requestAnimationFrame(tick); else resolve();
+        };
+        requestAnimationFrame(tick);
+      });
+      const gpu = await bench.stop();
+      console.log((timing ? 'GPU_RESULT big ' : 'GPU_PACING big ') + JSON.stringify({ ...gpu, submitted, requestedFrames:240 }));
+      if (!gpu || gpu.errors?.length || !gpu.frames?.count || !gpu.submits || gpu.adapterInfo?.isFallbackAdapter || submitted === 0) return { error: 'gpuSample: invalid GPU sample (errors, empty frames/submits, or fallback adapter)' };
+    }
+  }
+
   const median = (values: number[]) => { const s = values.slice().sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : 0; };
+  const p95 = (values: number[]) => { const s = values.slice().sort((a, b) => a - b); return s.length ? s[Math.max(0, Math.ceil(0.95 * s.length) - 1)] : 0; };
   const rows: any[] = [];
   let look = 0;
   const profiling = p.profile;
@@ -466,17 +527,18 @@ async function runScene(p: any) {
       look = 1 - look;
       const commands = sc.make(look);
       const w0 = { ...counters };
-      const a0 = performance.now();
       let pending: any = null;
       if (profiling && sc.name !== 'control') await (window as any).__bench_profile_start();
+      const a0 = performance.now();
       if (commands.length) pending = api.applySceneCommands(state, commands);
       const a1 = performance.now();
       const fr = frame();
+      const frameMS = performance.now() - a0; // final apply-frame elapsed, before settle/next frame/profiler stop
       let settleMS = 0;
       if (pending && pending.then) { const w0s = performance.now(); await pending; while (state._modelHydrationPromise) await state._modelHydrationPromise; settleMS = performance.now() - w0s; }
       const next = frame();
       if (profiling && sc.name !== 'control') addProfile(await (window as any).__bench_profile_stop());
-      samples.push({ commands: commands.length, settle: settleMS, apply: a1 - a0, bundle: fr.bundle, render: fr.render, frame: performance.now() - a0 - next.bundle - next.render,
+      samples.push({ commands: commands.length, settle: settleMS, apply: a1 - a0, bundle: fr.bundle, render: fr.render, frame: frameMS,
         writes: fr.writes, bytes: fr.bytes, buffers: fr.buffers, bindGroups: fr.bindGroups, pipelines: fr.pipelines, textures: fr.textures, shaders: fr.shaders, deviceMS: fr.deviceMS,
         next: next.bundle + next.render, nextBundle: next.bundle, nextRender: next.render, nextWrites: next.writes, nextBytes: next.bytes, nextBuffers: next.buffers, nextBindGroups: next.bindGroups, nextDeviceMS: next.deviceMS });
       for (let i = 0; i < 20; i++) { frame(); await wait(16); }
@@ -484,6 +546,7 @@ async function runScene(p: any) {
     const col = (k: string) => median(samples.map(x => x[k]));
     const row: any = { name: sc.name };
     for (const k of ['commands', 'apply', 'bundle', 'render', 'frame', 'writes', 'bytes', 'buffers', 'bindGroups', 'pipelines', 'textures', 'shaders', 'deviceMS', 'next', 'settle', 'nextBundle', 'nextRender', 'nextWrites', 'nextBytes', 'nextBuffers', 'nextBindGroups', 'nextDeviceMS']) row[k] = col(k);
+    row.frameP95 = p95(samples.map(x => x.frame));
     rows.push(row);
   }
   const profile = profiling ? Array.from(byKey.values()).sort((a, b) => b.ms - a.ms).slice(0, 30) : null;

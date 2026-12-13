@@ -1,6 +1,10 @@
 package playground
 
-import "testing"
+import (
+	"os"
+	"strings"
+	"testing"
+)
 
 func TestPlaygroundEventTypeMapsTypedGestureAttributes(t *testing.T) {
 	for attr, want := range map[string]string{
@@ -49,5 +53,19 @@ func Gestures() Node {
 		if !previewHasAttr(result.Preview, marker) {
 			t.Errorf("preview lacks %s: %#v", marker, result.Preview)
 		}
+	}
+}
+
+func TestPlaygroundEditorRegistersFullEventSet(t *testing.T) {
+	source, err := os.ReadFile("../../../public/playground-editor.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	if strings.Contains(text, "previewEventSlots()") {
+		t.Fatal("playground editor still derives preview event slots from the visible DOM")
+	}
+	if !strings.Contains(text, "host.events.setup(preview, islandID, null)") {
+		t.Fatal("playground editor does not request the host's full delegated event set")
 	}
 }

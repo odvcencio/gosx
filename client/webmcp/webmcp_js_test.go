@@ -2,7 +2,10 @@
 
 package webmcp
 
-import "testing"
+import (
+	"syscall/js"
+	"testing"
+)
 
 func TestSameOriginURL(t *testing.T) {
 	const origin = "https://app.example"
@@ -30,5 +33,44 @@ func TestSameOriginURL(t *testing.T) {
 				t.Errorf("resolved to %q, want %q", u.Get("href").String(), tt.want)
 			}
 		})
+	}
+}
+
+// TestRegisterToolsFailedRegistrationKeepsForeignTool verifies that a
+// rejected duplicate registration is not recorded as owned, so disposing
+// the bridge never unregisters the pre-existing owner's tool.
+func TestRegisterToolsFailedRegistrationKeepsForeignTool(t *testing.T) {
+	mc := js.Global().Call("eval", `({
+		tools: {search: {name: "search", owner: "other"}},
+		unregistered: [],
+		registerTool(d) { if (this.tools[d.name]) throw new Error("duplicate tool"); this.tools[d.name] = d; },
+		unregisterTool(n) { this.unregistered.push(n); delete this.tools[n]; },
+	})`)
+	b := &bridge{mc: mc, mode: "registerTool"}
+	mkDef := func(name string) js.Value {
+		def := js.Global().Get("Object").New()
+		def.Set("name", name)
+		return def
+	}
+	searchFn := js.FuncOf(func(this js.Value, args []js.Value) any { return nil })
+	otherFn := js.FuncOf(func(this js.Value, args []js.Value) any { return nil })
+	if b.registerTools([]toolRegistration{
+		{name: "search", def: mkDef("search"), fn: searchFn},
+		{name: "other", def: mkDef("other"), fn: otherFn},
+	}) {
+		t.Fatal("registerTools reported success despite duplicate rejection")
+	}
+	if len(b.registered) != 1 || b.registered[0] != "other" {
+		t.Fatalf("registered = %v, want [other]", b.registered)
+	}
+	b.clearLocked()
+	if mc.Get("tools").Get("search").IsUndefined() {
+		t.Fatal("foreign search tool was unregistered by bridge dispose")
+	}
+	if mc.Get("tools").Get("other").IsUndefined() == false {
+		t.Fatal("owned other tool was not unregistered")
+	}
+	if n := mc.Get("unregistered").Get("length").Int(); n != 1 {
+		t.Fatalf("unregistered calls = %d, want 1 (other only)", n)
 	}
 }

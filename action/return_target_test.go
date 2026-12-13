@@ -552,3 +552,58 @@ func TestExplicitValidRedirectPreservesQueryAndFragment(t *testing.T) {
 		t.Fatalf("redirect = %q", got.Redirect)
 	}
 }
+
+func TestNativeRedirectDoesNotPersistPasswordInSessionCookie(t *testing.T) {
+	const sentinel = "sentinel-password-value"
+	sessions := session.MustNew("password-redirect-secret", session.Options{})
+	handler := sessions.Middleware(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodPost {
+			ServeHandler(w, req, func(ctx *Context) error {
+				ctx.RedirectWithMessage("/account", "Password changed.")
+				return nil
+			})
+			return
+		}
+		view, ok := State(req, "save")
+		if !ok {
+			t.Fatal("expected flashed redirect state")
+		}
+		if view.Message() != "Password changed." {
+			t.Fatalf("flashed message = %q", view.Message())
+		}
+		if got := view.Value("password"); got != "" {
+			t.Fatalf("flashed password value = %q, want omitted", got)
+		}
+		if got := view.Value("name"); got != "Ada" {
+			t.Fatalf("flashed name value = %q, want Ada", got)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	values := url.Values{
+		"name":     {"Ada"},
+		"password": {sentinel},
+	}
+	postReq := httptest.NewRequest(http.MethodPost, "/account/__actions/save", strings.NewReader(values.Encode()))
+	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	postRes := httptest.NewRecorder()
+	handler.ServeHTTP(postRes, postReq)
+	if postRes.Code != http.StatusSeeOther {
+		t.Fatalf("POST status = %d, want 303", postRes.Code)
+	}
+	for _, cookie := range postRes.Result().Cookies() {
+		if strings.Contains(cookie.String(), sentinel) {
+			t.Fatal("submitted password persisted in session cookie")
+		}
+	}
+
+	getReq := httptest.NewRequest(http.MethodGet, "/account", nil)
+	for _, cookie := range postRes.Result().Cookies() {
+		getReq.AddCookie(cookie)
+	}
+	getRes := httptest.NewRecorder()
+	handler.ServeHTTP(getRes, getReq)
+	if getRes.Code != http.StatusNoContent {
+		t.Fatalf("GET status = %d", getRes.Code)
+	}
+}

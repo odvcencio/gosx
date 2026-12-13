@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -236,4 +237,141 @@ func TestISRActionCommitAutomaticallyInvalidatesRouteTags(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 	t.Fatal("ISR background refresh did not publish fresh-v2 after action tag invalidation")
+}
+
+type failingSaveStateStore struct {
+	ISRStore
+	err error
+}
+
+func (s failingSaveStateStore) SaveState(_, _ string, _ ISRPageState) error { return s.err }
+
+func TestISRRegenerateSnapshotsVersionsBeforeRender(t *testing.T) {
+	root := t.TempDir()
+	store := NewInMemoryISRStore()
+	cfg := &isrConfig{}
+	artifact := isrArtifact{staticDir: root, bundleRoot: root, store: store, page: isrRoute{Path: "/posts", File: "posts/index.html", Tags: []string{"posts"}}}
+	revalidator := NewRevalidator()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := cfg.regenerate(artifact, revalidator, func(w http.ResponseWriter, _ *http.Request, _ bool) {
+			close(started)
+			<-release
+			_, _ = w.Write([]byte("rendered-body"))
+		})
+		done <- err
+	}()
+	<-started
+	revalidator.RevalidateTag("posts")
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.stale(artifact, revalidator) {
+		t.Fatal("invalidation during render was recorded as current; stale = false, want true")
+	}
+}
+
+func TestISRRegenerateReportsSaveStateFailure(t *testing.T) {
+	root := t.TempDir()
+	sentinel := errors.New("save state boom")
+	store := failingSaveStateStore{ISRStore: NewInMemoryISRStore(), err: sentinel}
+	cfg := &isrConfig{}
+	artifact := isrArtifact{staticDir: root, bundleRoot: root, store: store, page: isrRoute{Path: "/posts", File: "posts/index.html", Tags: []string{"posts"}}}
+	_, err := cfg.regenerate(artifact, NewRevalidator(), func(w http.ResponseWriter, _ *http.Request, _ bool) {
+		_, _ = w.Write([]byte("rendered-body"))
+	})
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("regenerate error = %v, want %v", err, sentinel)
+	}
+}
+
+func TestISRLocaleMiddlewareBypassesPathOnlyArtifact(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "static", "about"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "static", "about", "index.html"), []byte("english-artifact"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	writeISRManifest(t, root, isrManifest{Routes: []isrRoute{{Path: "/about", File: "about/index.html"}}})
+	app := New()
+	app.SetRuntimeRoot(root)
+	app.EnableISR()
+	app.UseI18n(I18nConfig{Locales: []string{"en", "fr"}, DefaultLocale: "en"})
+	app.Page("GET /about", func(ctx *Context) gosx.Node { return gosx.Text(RequestLocale(ctx.Request) + " origin") })
+	handler := app.Build()
+
+	for _, target := range []string{"/fr/about", "/fr/about/"} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("Accept", "text/html")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if loc := w.Header().Get("Location"); loc != "" && !strings.HasPrefix(loc, "/fr/") {
+			t.Fatalf("GET %s redirect %q lost the locale prefix", target, loc)
+		}
+		if w.Code == http.StatusOK && strings.Contains(w.Body.String(), "english-artifact") {
+			t.Fatalf("GET %s served the default-language artifact: %q", target, w.Body.String())
+		}
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200 with French origin content (body %q)", target, w.Code, w.Body.String())
+		}
+		if !strings.Contains(w.Body.String(), "fr origin") {
+			t.Fatalf("GET %s did not serve French origin content: %q", target, w.Body.String())
+		}
+	}
+}
+
+func TestISRReadArtifactPairsBodyWithItsOwnModTime(t *testing.T) {
+	root := t.TempDir()
+	staticDir := filepath.Join(root, "static")
+	if err := os.MkdirAll(staticDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(staticDir, "index.html")
+	bodyA := []byte("fixture-a-body")
+	bodyB := []byte("fixture-b-body")
+	timeA := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	timeB := time.Date(2026, 2, 2, 0, 0, 0, 0, time.UTC)
+	write := func(body []byte, mod time.Time) {
+		tmp := target + ".tmp"
+		if err := os.WriteFile(tmp, body, 0644); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := os.Chtimes(tmp, mod, mod); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := os.Rename(tmp, target); err != nil {
+			t.Error(err)
+		}
+	}
+	write(bodyA, timeA)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 3000; i++ {
+			if i%2 == 0 {
+				write(bodyA, timeA)
+			} else {
+				write(bodyB, timeB)
+			}
+		}
+	}()
+	store := NewInMemoryISRStore()
+	for i := 0; i < 3000; i++ {
+		art, err := store.ReadArtifact(staticDir, "/", "index.html")
+		if err != nil {
+			continue
+		}
+		okA := string(art.Body) == string(bodyA) && art.ModTime.Equal(timeA)
+		okB := string(art.Body) == string(bodyB) && art.ModTime.Equal(timeB)
+		if !okA && !okB {
+			t.Fatalf("paired %q with modTime %v", art.Body, art.ModTime)
+		}
+	}
+	<-done
 }

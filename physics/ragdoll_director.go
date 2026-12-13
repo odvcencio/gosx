@@ -43,7 +43,10 @@ type RagdollDirector struct {
 	actors  map[int]*ragdollActor
 	order   []int
 	elapsed float64
-	ring    []ragdollRingEntry
+	// remainder is fractional time not yet consumed by a whole fixed step.
+	// It rides in WorldState.Accumulator through Capture/Restore.
+	remainder float64
+	ring      []ragdollRingEntry
 }
 
 // RagdollDirectorConfig configures the world and the schedules. Zero fields
@@ -242,6 +245,7 @@ func (d *RagdollDirector) ClearActors() {
 }
 
 func (d *RagdollDirector) resetWorld() {
+	d.remainder = 0
 	w := NewWorld(WorldConfig{
 		Gravity:          d.cfg.Gravity,
 		FixedTimestep:    d.cfg.FixedTimestep,
@@ -455,8 +459,19 @@ func (d *RagdollDirector) Step(dt float64) {
 		return
 	}
 	fixed := d.cfg.FixedTimestep
-	n := int(math.Round(dt / fixed))
-	n = int(clampFloat(float64(n), 1, float64(d.cfg.MaxSubsteps)))
+	// Accumulate fractional time and consume whole steps, so rendering
+	// faster than the physics rate does not run the world fast.
+	d.remainder += dt
+	n := int(math.Floor(d.remainder/fixed + 1e-9))
+	if n > d.cfg.MaxSubsteps {
+		n = d.cfg.MaxSubsteps
+		d.remainder = 0 // drop excess debt rather than spiralling
+	} else {
+		d.remainder -= float64(float64(n) * fixed)
+		if d.remainder < 0 {
+			d.remainder = 0
+		}
+	}
 	for s := 0; s < n; s++ {
 		for _, id := range d.order {
 			a := d.actors[id]
@@ -734,6 +749,7 @@ func (d *RagdollDirector) Capture() RagdollDirectorState {
 		Elapsed: d.elapsed,
 		Actors:  make([]RagdollActorSnapshot, 0, len(d.order)),
 	}
+	st.World.Accumulator = d.remainder
 	for _, id := range d.order {
 		a := d.actors[id]
 		st.Actors = append(st.Actors, RagdollActorSnapshot{
@@ -791,9 +807,13 @@ func (d *RagdollDirector) Restore(st RagdollDirectorState) error {
 		a.physical = as.Physical
 		a.weight = as.Weight
 	}
-	// The world state goes last: it carries the force the tether applied after
-	// the final step, which RestoreState on a rig clears.
+	// The world state goes last so the force captured in the world snapshot
+	// is the pending force left after the rig restore.
 	d.world.ApplyState(st.World)
+	d.remainder = st.World.Accumulator
+	if d.remainder < 0 {
+		d.remainder = 0
+	}
 	d.elapsed = st.Elapsed
 	return nil
 }

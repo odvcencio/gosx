@@ -166,3 +166,56 @@ func TestServerRepublishesForCompanionFileOnDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUpdateGoFileDeletesRemovedDiskEntryButRetainsOverlay(t *testing.T) {
+	dir := t.TempDir()
+	present := filepath.Join(dir, "present.go")
+	if err := os.WriteFile(present, []byte(companionGo), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	s := &server{
+		docs:       make(map[string]string),
+		schemaDirs: make(map[string]*goSchemaDir),
+		goBuffers:  make(map[string]strictcomponent.GoSchemaFile),
+		selena:     sellsp.NewSession(sellsp.Options{}),
+		writer:     &output,
+	}
+	cache := &goSchemaDir{
+		files:    make(map[string]strictcomponent.GoSchemaFile),
+		overlays: make(map[string]strictcomponent.GoSchemaFile),
+	}
+	s.schemaDirs[dir] = cache
+	cache.files["present.go"] = strictcomponent.ReadGoSchemaFile(present)
+	removed := []string{"gone1.go", "gone2.go", "renamed.go"}
+	for _, name := range removed {
+		path := filepath.Join(dir, name)
+		cache.files[name] = strictcomponent.ParseGoSchemaFile(path, []byte(companionGo))
+		cache.overlays[name] = strictcomponent.ParseGoSchemaFile(path, []byte(companionGo))
+		if err := s.handleSchemaEvent(fsnotify.Event{Name: path, Op: fsnotify.Remove}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.handleSchemaEvent(fsnotify.Event{Name: filepath.Join(dir, removed[2]), Op: fsnotify.Rename}); err != nil {
+		t.Fatal(err)
+	}
+	if len(cache.files) != 1 {
+		t.Fatalf("disk cache files = %v, want only present.go", keysOf(cache.files))
+	}
+	if _, ok := cache.files["present.go"]; !ok {
+		t.Fatalf("present.go missing from disk cache: %v", keysOf(cache.files))
+	}
+	for _, name := range removed {
+		if _, ok := cache.overlays[name]; !ok {
+			t.Fatalf("overlay for %s must be retained", name)
+		}
+	}
+}
+
+func keysOf(m map[string]strictcomponent.GoSchemaFile) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}

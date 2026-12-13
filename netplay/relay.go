@@ -849,7 +849,7 @@ func (r *Relay[I]) sendResyncs() {
 				end = len(rs.blob)
 			}
 			pk := resyncPkt{epoch: rs.epoch, frame: uint32(rs.frame), total: uint32(len(rs.blob)),
-				offset: uint32(off), sum: Checksum(rs.blob), data: rs.blob[off:end]}
+				offset: uint32(off), sum: rs.sum, data: rs.blob[off:end]}
 			_ = r.cfg.Peers[p].Send(putResync(r.pktBuf(), r.tag, &pk))
 		}
 	}
@@ -1006,6 +1006,19 @@ func (s *Spectator[I]) Poll(now time.Duration) int {
 		s.cfg.Game.Step(s.in)
 		s.frame++
 		stepped++
+	}
+	// Discard the consumed prefix so an up-to-date spectator retains no
+	// played frames. The absolute base advances with it, keeping the ack
+	// (base + buffered frames) unchanged.
+	if consumed := s.frame - s.base; consumed > 0 {
+		remaining := len(s.buf) - int(consumed)*2*s.isz
+		if remaining <= 0 {
+			s.buf = nil
+		} else {
+			copy(s.buf, s.buf[int(consumed)*2*s.isz:])
+			s.buf = s.buf[:remaining]
+		}
+		s.base = s.frame
 	}
 	_ = s.cfg.Transport.Send(putSmall(s.pkt[:], ptSpecAck, s.tag, 0, uint32(s.base+int64(len(s.buf)/(2*s.isz)))))
 	return stepped

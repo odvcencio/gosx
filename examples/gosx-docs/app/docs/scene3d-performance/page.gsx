@@ -2,6 +2,18 @@ package docs
 
 func Page() Node {
 	return <div>
+		<section id="find-bottleneck">
+			<h2>Find the bottleneck</h2>
+			<p>
+				Run <a href="/demos/beacon">Blackglass Coast</a> before a change, note the timings, make one change, then run it again and compare. See <a href="/docs/scene3d">Scene3D</a> and <a href="/docs/debugging-scene3d">Debugging Scene3D</a>.
+			</p>
+			<ul>
+				<li><strong>Split CPU work.</strong> Time command application and render bundle construction apart from renderer submission. Then compare submission time with GPU time.</li>
+				<li><strong>Read the callback correctly.</strong> <span class="inline-code">requestAnimationFrame</span> intervals show callback cadence only. They cannot measure actual displayed FPS.</li>
+				<li><strong>Patch transforms only.</strong> Use <span class="inline-code">scene.DiffScene</span> with <span class="inline-code">DiffOptions.PatchTransforms</span> for pure transform changes.</li>
+				<li><strong>Handle color directly.</strong> Material updates may emit remove and create work. For a color change, send a direct <span class="inline-code">scene.CommandSetMaterial</span> command and set its color field.</li>
+			</ul>
+		</section>
 		<section id="preloads">
 			<h2>Scene-driven preloads and mip streaming</h2>
 			<p>
@@ -44,7 +56,7 @@ func Page() Node {
 		<section id="webgl-turbo">
 			<h2>WebGL2 VAO/UBO turbo and parallel shader compilation</h2>
 			<p>
-				In v0.61.0, the WebGL2 backend pairs <span class="inline-code">KHR_parallel_shader_compile</span> with a dedicated VAO/UBO state-reduction layer:
+				The WebGL2 backend pairs <span class="inline-code">KHR_parallel_shader_compile</span> with a dedicated VAO/UBO state-reduction layer:
 			</p>
 			<ul>
 				<li>
@@ -118,6 +130,20 @@ func Page() Node {
 					<span class="inline-code">cold-start-first-frame</span> — bundle parse through first complete rendered frame (<span class="inline-code">ColdStartMS</span>).
 				</li>
 			</ul>
+			<p>
+				The synthetic scene contains 45 rigs, 2,000 crowd instances and 120 scenery meshes. Compare <span class="inline-code">control</span> (no commands) with <span class="inline-code">full</span> (eight light changes, one environment update and 120 color patches). Set <span class="inline-code">GPU_CHROME_ENDPOINT</span> to a headed Chrome DevTools endpoint.
+			</p>
+			<p>
+				<span class="inline-code">maxFrameMS=N</span> checks the worst scenario median CPU time across command application, bundle creation and submission. Omit <span class="inline-code">profile</span> for timing runs because profiling overhead distorts the result and it cannot be combined with the budget check.
+			</p>
+			<pre><code>node scripts/scene3d-environment-swap-bench.mts only=control,full trials=12 present</code></pre>
+			<p>
+				Measure Blackglass Coast separately on a GPU runner.
+			</p>
+			<pre><code>GOSX_RENDER_FRAMES=1 go test -tags e2e -count=1 -run '^TestBeaconFrameCost$' -v ./e2e</code></pre>
+			<p>
+				Set <span class="inline-code">GOSX_BEACON_CPU_P95_MS</span> or <span class="inline-code">GOSX_BEACON_GPU_P95_MS</span> to gate the p95 timings. These variables do not turn on frame sampling by themselves.
+			</p>
 			<p>
 				Track tail latency rather than mean FPS alone: <span class="inline-code">perf/scene3d_bench</span> aggregates <span class="inline-code">FrameMS</span> (min, mean, p50, p95, p99, max), <span class="inline-code">CPUSubmitMS</span>, <span class="inline-code">GPUMS</span>, <span class="inline-code">OnePercentLowFPS</span>, <span class="inline-code">MeanDrawCalls</span>, <span class="inline-code">TotalUploadCalls</span>, <span class="inline-code">TotalUploadedBytes</span>, <span class="inline-code">JSHeapPeakDeltaBytes</span>, and <span class="inline-code">DeviceLost</span>. In production apps, read <span class="inline-code">scene.Surface.FrameStats</span> (or <span class="inline-code">getFrameStats()</span> on the mount handle) for the live 120-frame rolling window of FPS, p50/p95 frame, main-thread, and GPU milliseconds.
 			</p>

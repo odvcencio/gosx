@@ -1,5 +1,6 @@
 "use strict";
 const test=require('node:test'), assert=require('node:assert/strict'), path=require('node:path');
+const fs = require('node:fs');
 const {spawnSync}=require('node:child_process');
 const {readSceneRendererBackendSrc}=require('./scene3d-renderer-source-set.ts');
 const {createBoardWebGPUHarness,createWebGLRendererForPost,flushAsyncWork}=require('./runtime-test-harness.ts');
@@ -66,7 +67,7 @@ ${aa}\n${transmission}
 void main(){if(u_mode<2){fragColor=vec4(volumeTransmission(vec3(0),vec3(0,0,1),vec3(0,0,1),0.2,volumeThickness(v_uv)),1);return;}
  vec3 n=u_mode==2?vec3(0,0,1):normalize(vec3(sin(v_uv.x*100.0)*0.8,0,1));
  float rough=gsxSpecularRoughness(n,0.2,u_aa);fragColor=vec4(rough,0.2,0,1);}`;
- const run=spawnSync('python3',[path.join(__dirname,'testdata/scene3d-material-optics-pixels.py')],{input:JSON.stringify({fragment}),encoding:'utf8',timeout:30000,env:{...process.env,LIBGL_ALWAYS_SOFTWARE:'1',GALLIUM_DRIVER:'llvmpipe'}});
+ const run=spawnSync(fs.existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3',[path.join(__dirname,'testdata/scene3d-material-optics-pixels.py')],{input:JSON.stringify({fragment}),encoding:'utf8',timeout:30000,env:{...process.env,LIBGL_ALWAYS_SOFTWARE:'1',GALLIUM_DRIVER:'llvmpipe'}});
  assert.equal(run.status,0,run.stderr);const rows=JSON.parse(run.stdout);if(rows.skip){t.skip(rows.skip);return;}
  for(const [i,g]of [0,64/255,128/255,1].entries()){const actual=rows[0][i*16+8];for(const [c,tint]of [.25,.5,1].entries())assert.ok(Math.abs(actual[c]/255-Math.pow(tint,2*g))<.012,`linear green absorption band${i} channel${c}`);}
  assert.ok(rows[1].every(p=>Math.abs(p[0]-16)<=1),'missing map keeps scalar thickness');

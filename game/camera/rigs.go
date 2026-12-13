@@ -180,6 +180,15 @@ func (f *Frame) Fit() (center Vec3, distance float64) {
 		distance = math.Max(distance, math.Abs(x)/tanH+z)
 		distance = math.Max(distance, math.Abs(y)/tanV+z)
 	}
+	if distance <= 0 {
+		// A single point (or coincident points) has no extent to fit, so
+		// putting the camera at the target would leave it with no forward
+		// direction. Fall back to the current distance, or a sane default.
+		distance = f.dist
+		if distance <= 0 {
+			distance = 10
+		}
+	}
 	distance = math.Max(distance, f.MinDistance)
 	if f.MaxDistance > 0 {
 		distance = math.Min(distance, f.MaxDistance)

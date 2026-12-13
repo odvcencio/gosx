@@ -515,7 +515,7 @@ test("the bundle encoder is created with the same formats the main pass uses", (
   // compatible with the pass by construction.
   assert.match(
     webgpuSource,
-    /function sceneWebGPUPipelineKind\(reflected, base\) \{\s*return reflected \? base \+ "-cw" : base;\s*\}/,
+    /function sceneWebGPUPipelineKind\(reflected\s*, base\s*\) \{\s*return reflected \? base \+ "-cw" : base;\s*\}/,
   );
   assert.match(
     webgpuSource,
@@ -536,7 +536,7 @@ test("the recorder and the real encoder run the same encode function", () => {
   assert.notEqual(start, -1);
   // One function drives both targets. That is what removes the blind spots: the
   // recorder cannot miss a command the encoder issues.
-  assert.match(webgpuSource, /s\.webGPUBundleCache\.plan\(bundleLayoutKey, function\(recorder\) \{\s*\n\s*encodeBundleableSceneDraws\(drawState, s\.device, recorder, bundleContext\);/);
+  assert.match(webgpuSource, /s\.webGPUBundleCache\.plan\(bundleLayoutKey, function\(recorder\s*\) \{\s*\n\s*encodeBundleableSceneDraws\(drawState, s\.device, recorder, bundleContext\);/);
   assert.match(webgpuSource, /encodeBundleableSceneDraws\(drawState, s\.device, bundleEncoder, bundleContext\);/);
 });
 

@@ -18,7 +18,6 @@ const {
   bootstrapRuntimeSource,
   bootstrapFeatureScene3DSource,
   bootstrapFeatureScene3DComputeSource,
-  bootstrapSourceMapSource,
   createContext,
   runScript,
   flushAsyncWork,
@@ -727,7 +726,7 @@ test("bootstrap observes inherited root CSS var mutations for Scene3D", () => {
 test("bootstrap gates Scene3D viewport refreshes to viewport-shaped environment changes", () => {
   const source = readSceneMountSrc();
 
-  assert.match(source, /function sceneViewportEnvironmentSignature\(environment(?::[^)]+)?\)/);
+  assert.match(source, /function sceneViewportEnvironmentSignature\(environment\s*(?::[^)]+)?\)/);
   assert.match(source, /sceneNumber\(environment\.devicePixelRatio,\s*1\)/);
   assert.match(source, /Math\.round\(sceneNumber\(environment\.visualViewportHeight,\s*0\)\)/);
   assert.doesNotMatch(source, /environment\.visualViewportOffsetTop/);
@@ -787,7 +786,7 @@ test("bootstrap derives selective runtime utilities from the Scene3D core source
   assert.match(primitives, /function sceneBool\(/);
   assert.match(primitives, /function clearChildren\(/);
   assert.equal(
-    (bootstrapSourceMapSource("bootstrap.js.map", "bootstrap-src/12-scene-geometry.ts").match(/function scenePrimitiveSegmentResolution\(/g) || []).length,
+    (fs.readFileSync(path.join(__dirname, "bootstrap-src", "12-scene-geometry.ts"), "utf8").match(/function scenePrimitiveSegmentResolution\(/g) || []).length,
     1,
   );
   assert.equal(

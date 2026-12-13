@@ -32,12 +32,13 @@ func Analyze(r Result, mapped *MappedResult, model *MappedModel, solveErr error)
 		return d
 	}
 	h := func(t float64) float64 { return Cp * (t - TRef) }
+	ph := func(t float64) float64 { return Cp * t }
 	s := func(t float64) float64 { return Cp * math.Log(t/TRef) }
 	cp := func(float64) float64 { return Cp }
 	shaftEta, burnerEta, lhv := .99, .99, 43e6
 	d.Text["state"] = "Generic design point · constant gas properties"
 	if mapped != nil {
-		h, cp = gasH, gasCP
+		h, cp, ph = gasH, gasCP, gasH
 		s = func(t float64) float64 { return gasS(t) - gasS(TRef) }
 		d.Text["state"] = "JT9D model estimate · frozen-air gas properties"
 	}
@@ -86,9 +87,9 @@ func Analyze(r Result, mapped *MappedResult, model *MappedModel, solveErr error)
 	put("power/shaft-loss.W", (r.CompressorPowerW+r.FanPowerW)*(1/shaftEta-1))
 	put("power/thrust.W", r.NetThrustN*r.FlightSpeedMPS)
 	put("power/inlet-kinetic.W", .5*r.Inlet.MassFlowKGS*r.FlightSpeedMPS*r.FlightSpeedMPS)
-	put("power/inlet-total-enthalpy.W", r.Inlet.MassFlowKGS*h(r.Inlet.TemperatureK))
-	put("power/exhaust-total-enthalpy.W", r.LowTurbine.MassFlowKGS*h(r.LowTurbine.TemperatureK)+r.BypassFlowKGS*h(r.Fan.TemperatureK))
-	put("power/exhaust-static-enthalpy.W", r.CoreNozzle.Exit.MassFlowKGS*h(r.CoreNozzle.Exit.TemperatureK)+r.BypassNozzle.Exit.MassFlowKGS*h(r.BypassNozzle.Exit.TemperatureK))
+	put("power/inlet-total-enthalpy.W", r.Inlet.MassFlowKGS*ph(r.Inlet.TemperatureK))
+	put("power/exhaust-total-enthalpy.W", r.LowTurbine.MassFlowKGS*ph(r.LowTurbine.TemperatureK)+r.BypassFlowKGS*ph(r.Fan.TemperatureK))
+	put("power/exhaust-static-enthalpy.W", r.CoreNozzle.Exit.MassFlowKGS*ph(r.CoreNozzle.Exit.TemperatureK)+r.BypassNozzle.Exit.MassFlowKGS*ph(r.BypassNozzle.Exit.TemperatureK))
 	put("power/exhaust-kinetic.W", .5*(r.CoreNozzle.Exit.MassFlowKGS*r.CoreNozzle.VelocityMPS*r.CoreNozzle.VelocityMPS+r.BypassNozzle.Exit.MassFlowKGS*r.BypassNozzle.VelocityMPS*r.BypassNozzle.VelocityMPS))
 	put("thrust/specific.Ns_kg", r.NetThrustN/r.Inlet.MassFlowKGS)
 	put("flow/bypass-ratio.1", r.BypassFlowKGS/r.CoreFlowKGS)

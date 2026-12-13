@@ -25,7 +25,7 @@ function createMockWebGPUDevice(limitsOverride = {}) {
 
   const device = {
     limits: {
-      maxStorageBuffersPerShaderStage: 8,
+      maxStorageBuffersPerShaderStage: 16,
       maxComputeInvocationsPerWorkgroup: 256,
       ...limitsOverride,
     },
@@ -79,6 +79,9 @@ function createMockWebGPUDevice(limitsOverride = {}) {
     createBindGroupLayout(desc) {
       return { _id: idSeq++, label: desc.label || "", entries: desc.entries || [] };
     },
+    createPipelineLayout(desc: { label?: string; bindGroupLayouts?: unknown[] }) {
+      return { _id: idSeq++, label: desc.label || "", bindGroupLayouts: desc.bindGroupLayouts || [] };
+    },
     createBindGroup(desc) {
       return { _id: idSeq++, label: desc.label || "", layout: desc.layout, entries: desc.entries || [] };
     },
@@ -88,6 +91,7 @@ function createMockWebGPUDevice(limitsOverride = {}) {
         label: desc.label || "",
         compute: desc.compute,
         getBindGroupLayout(groupIdx) {
+          if (desc.layout && desc.layout.bindGroupLayouts) return desc.layout.bindGroupLayouts[groupIdx];
           return { _pipeId: pipe._id, groupIdx };
         },
       };
@@ -395,8 +399,8 @@ test("pathtracer-wgpu is opt-in desktop, runs wavefront + ReSTIR DI/GI + SVGF + 
   assert.equal(pt.getStats().lightCount, 2);
 
   // Expected passes:
-  // 1 raygen + 3 ReSTIR DI + 3*(prepIndirect + extend) + 2 ReSTIR GI + (1 svgfTemporal + 3 svgfAtrous) + 1 accumulate = 17
-  assert.equal(mock.recordedPasses.length, 17);
+  // 1 raygen + 3 ReSTIR DI + 3*(prepIndirect + extend) + 2 promote-queue (bounces 1-2) + 2 ReSTIR GI + (1 svgfTemporal + 3 svgfAtrous) + 1 accumulate = 19
+  assert.equal(mock.recordedPasses.length, 19);
   const indirectDispatches = mock.recordedPasses.filter((p) => p.indirectDispatches.length > 0);
   assert.equal(indirectDispatches.length, 3);
   for (const pass of mock.recordedPasses) {

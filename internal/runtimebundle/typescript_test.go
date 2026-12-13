@@ -213,6 +213,45 @@ func TestShippedRuntimeWASMLeavesAreTypedAndBuildInTheirOwners(t *testing.T) {
 		{rel: "../runtime/wasm/mailbox.ts", marker: "function decodePatchMailbox", global: "gosxRuntime.mailbox"},
 		{rel: "../runtime/wasm/loader.ts", marker: "async function load", global: "gosxRuntime.loader"},
 	}
+	// Release is compact, debug-only maps by design (see build_test.go):
+	// build each chunk once in release and once in debug and reuse those
+	// results for every leaf instead of rebuilding per leaf. Release proves
+	// the shipped code drops source-only JSDoc and emits no map; debug
+	// proves each leaf builds into its owner chunk and stays in its map.
+	chunkNames := []string{"bootstrap.js", "bootstrap-runtime.js"}
+	release := make(map[string]builtBundle, len(chunkNames))
+	debug := make(map[string]builtBundle, len(chunkNames))
+	for _, name := range chunkNames {
+		var entry output
+		for _, candidate := range outputs {
+			if candidate.name == name {
+				entry = candidate
+				break
+			}
+		}
+		if entry.name == "" {
+			t.Fatalf("chunk table has no %s", name)
+		}
+		built, err := buildBundle(dir, entry, "esbuild", false)
+		if err != nil {
+			t.Fatalf("release build %s with typed runtime WASM leaves: %v", name, err)
+		}
+		release[name] = built
+		if strings.Contains(built.code, "@typedef {object} GoSXRuntime") {
+			t.Errorf("%s retained source-only runtime ABI JSDoc", name)
+		}
+		if built.m != "" {
+			t.Errorf("release %s built a source map; release maps are debug-only by design", name)
+		}
+		if strings.Contains(built.code, "sourceMappingURL") {
+			t.Errorf("release %s advertises a source map", name)
+		}
+		built, err = buildBundle(dir, entry, "esbuild", true)
+		if err != nil {
+			t.Fatalf("debug build %s with typed runtime WASM leaves: %v", name, err)
+		}
+		debug[name] = built
+	}
 	for _, leaf := range leaves {
 		leaf := leaf
 		t.Run(filepath.Base(leaf.rel), func(t *testing.T) {
@@ -223,29 +262,12 @@ func TestShippedRuntimeWASMLeavesAreTypedAndBuildInTheirOwners(t *testing.T) {
 			if !strings.Contains(string(body), leaf.marker) || !strings.Contains(string(body), leaf.global) {
 				t.Fatalf("%s is missing its typed runtime marker/global", leaf.rel)
 			}
-			for _, name := range []string{"bootstrap.js", "bootstrap-runtime.js"} {
-				var entry output
-				for _, candidate := range outputs {
-					if candidate.name == name {
-						entry = candidate
-						break
-					}
-				}
-				if entry.name == "" {
-					t.Fatalf("chunk table has no %s", name)
-				}
-				built, err := buildBundle(dir, entry, "esbuild", false)
-				if err != nil {
-					t.Fatalf("build %s with typed runtime WASM leaf %s: %v", name, leaf.rel, err)
-				}
-				if strings.Contains(built.code, "@typedef {object} GoSXRuntime") {
-					t.Errorf("%s retained source-only runtime ABI JSDoc", name)
-				}
+			for _, name := range chunkNames {
 				var parsed struct {
 					Sources []string `json:"sources"`
 				}
-				if err := json.Unmarshal([]byte(built.m), &parsed); err != nil {
-					t.Fatalf("decode %s source map: %v", name, err)
+				if err := json.Unmarshal([]byte(debug[name].m), &parsed); err != nil {
+					t.Fatalf("decode %s debug source map: %v", name, err)
 				}
 				found := false
 				for _, source := range parsed.Sources {
@@ -255,7 +277,7 @@ func TestShippedRuntimeWASMLeavesAreTypedAndBuildInTheirOwners(t *testing.T) {
 					}
 				}
 				if !found {
-					t.Errorf("%s source map does not retain %s", name, leaf.rel)
+					t.Errorf("%s debug source map does not retain %s", name, leaf.rel)
 				}
 			}
 		})

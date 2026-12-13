@@ -87,16 +87,14 @@ func (d *Document) readSparse(index int) ([]float64, int, error) {
 	if err := json.Unmarshal(accessor.Sparse, &sp); err != nil {
 		return nil, 0, fmt.Errorf("%w: sparse accessor %d: %v", ErrFormat, index, err)
 	}
-	base := accessor
-	base.Sparse = nil
-	d.Accessors[index] = base
-	out, components, err := d.ReadAccessor(index)
-	d.Accessors[index] = accessor
-	if err != nil {
-		return nil, 0, err
-	}
 	if sp.Count < 0 || sp.Count > accessor.Count {
 		return nil, 0, fmt.Errorf("%w: sparse accessor %d count %d", ErrFormat, index, sp.Count)
+	}
+	base := accessor
+	base.Sparse = nil
+	out, components, err := d.readDenseAccessor(base, index)
+	if err != nil {
+		return nil, 0, err
 	}
 	indexSize, err := componentSize(sp.Indices.ComponentType)
 	if err != nil {
@@ -114,18 +112,21 @@ func (d *Document) readSparse(index int) ([]float64, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
+	if sp.Indices.ByteOffset < 0 || sp.Values.ByteOffset < 0 {
+		return nil, 0, fmt.Errorf("%w: sparse accessor %d has a negative byte offset", ErrFormat, index)
+	}
 	for s := 0; s < sp.Count; s++ {
-		ia := sp.Indices.ByteOffset + s*indexSize
-		va := sp.Values.ByteOffset + s*components*valueSize
-		if ia+indexSize > len(indexData) || va+components*valueSize > len(valueData) {
+		ia := int64(sp.Indices.ByteOffset) + int64(s)*int64(indexSize)
+		va := int64(sp.Values.ByteOffset) + int64(s)*int64(components*valueSize)
+		if ia+int64(indexSize) > int64(len(indexData)) || va+int64(components*valueSize) > int64(len(valueData)) {
 			return nil, 0, fmt.Errorf("%w: sparse accessor %d runs past its views", ErrFormat, index)
 		}
-		at := int(readComponent(indexData[ia:], sp.Indices.ComponentType, false))
+		at := int(readComponent(indexData[int(ia):], sp.Indices.ComponentType, false))
 		if at < 0 || at >= accessor.Count {
 			return nil, 0, fmt.Errorf("%w: sparse accessor %d index %d", ErrFormat, index, at)
 		}
 		for c := 0; c < components; c++ {
-			out[at*components+c] = readComponent(valueData[va+c*valueSize:], accessor.ComponentType, accessor.Normalized)
+			out[at*components+c] = readComponent(valueData[int(va)+c*valueSize:], accessor.ComponentType, accessor.Normalized)
 		}
 	}
 	return out, components, nil

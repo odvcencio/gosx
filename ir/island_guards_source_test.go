@@ -160,3 +160,24 @@ func TestAuthoredIslandGuardClausesRejectUnsupportedStatements(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthoredIslandDynamicStyleTextUpdates(t *testing.T) {
+	const source = `package app
+//gosx:island
+component Styled() {
+	css := signal.New(".a{color:red}")
+	swap := func() { css.Set(".a{color:blue}") }
+	return <div><style>{css.Get()}</style><button onClick={swap}>Swap</button></div>
+}`
+	for _, compiled := range guardPrograms(t, source) {
+		island := vm.NewIsland(compiled, `{}`)
+		t.Cleanup(island.Dispose)
+		if got := guardText(island, "style"); !slices.Equal(got, []string{".a{color:red}"}) {
+			t.Fatalf("initial style = %q", got)
+		}
+		island.Dispatch("swap", `{}`)
+		if got := guardText(island, "style"); !slices.Equal(got, []string{".a{color:blue}"}) {
+			t.Fatalf("style after handler = %q, want updated stylesheet", got)
+		}
+	}
+}

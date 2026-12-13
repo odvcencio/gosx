@@ -34,8 +34,27 @@ func nilFileExpr(fileRenderEnv) any { return nil }
 
 // lowerFileExpr compiles a parsed expression into a closure tree.
 func lowerFileExpr(expr ast.Expr) fileExprFunc {
+	return lowerFileExprTyped(expr, nil)
+}
+
+// lowerFileExprTyped is lowerFileExpr with an enclosing element type, used
+// for composite-literal elements: Go elides the inner type in
+// [][]int{{1, 2}}, and a character literal in a typed slice (e.g.
+// []rune{'A'}) must keep its rune value rather than its string form.
+func lowerFileExprTyped(expr ast.Expr, expected reflect.Type) fileExprFunc {
 	switch node := expr.(type) {
 	case *ast.BasicLit:
+		// A character literal destined for an integer/rune element keeps
+		// its rune value; evalBasicLit would otherwise fold it to a string
+		// and numeric conversion would turn 'A' into 0.
+		if node.Kind == token.CHAR && expected != nil && isIntegerKind(expected.Kind()) {
+			if text, err := strconvUnquote(node.Value); err == nil {
+				if runes := []rune(text); len(runes) == 1 {
+					value := runes[0]
+					return func(fileRenderEnv) any { return value }
+				}
+			}
+		}
 		// Fold the literal now. The decoded value never changes.
 		value := evalBasicLit(node)
 		return func(fileRenderEnv) any { return value }
@@ -72,7 +91,7 @@ func lowerFileExpr(expr ast.Expr) fileExprFunc {
 		}
 
 	case *ast.ParenExpr:
-		return lowerFileExpr(node.X)
+		return lowerFileExprTyped(node.X, expected)
 
 	case *ast.SelectorExpr:
 		target := lowerFileExpr(node.X)
@@ -98,7 +117,13 @@ func lowerFileExpr(expr ast.Expr) fileExprFunc {
 		}
 
 	case *ast.CompositeLit:
-		sliceType := fileSliceType(node.Type)
+		var sliceType reflect.Type
+		if node.Type != nil {
+			sliceType = fileSliceType(node.Type)
+		} else if expected != nil && expected.Kind() == reflect.Slice {
+			// Elided inner type: [][]int{{1, 2}} carries the element type.
+			sliceType = expected
+		}
 		if sliceType == nil {
 			return nilFileExpr
 		}
@@ -107,7 +132,10 @@ func lowerFileExpr(expr ast.Expr) fileExprFunc {
 				return nilFileExpr
 			}
 		}
-		elements := lowerFileExprs(node.Elts)
+		elements := make([]fileExprFunc, len(node.Elts))
+		for i, element := range node.Elts {
+			elements[i] = lowerFileExprTyped(element, sliceType.Elem())
+		}
 		return func(env fileRenderEnv) any {
 			slice := reflect.MakeSlice(sliceType, len(elements), len(elements))
 			if !fillFileSlice(slice, elements, env) {
@@ -139,6 +167,11 @@ func lowerFileExpr(expr ast.Expr) fileExprFunc {
 		fn := lowerFileExpr(node.Fun)
 		args := lowerFileExprs(node.Args)
 		if id, ok := node.Fun.(*ast.Ident); ok && id.Name == "append" && len(args) > 0 && !node.Ellipsis.IsValid() {
+			if elemType := staticAppendElemType(node.Args[0]); elemType != nil {
+				for i := 1; i < len(node.Args); i++ {
+					args[i] = lowerFileExprTyped(node.Args[i], elemType)
+				}
+			}
 			return func(env fileRenderEnv) any {
 				if value, exists := env.lookupValue("append"); exists {
 					return callFileExpr(value, args, env)
@@ -212,6 +245,28 @@ func appendFileSlice(value any, elements []fileExprFunc, env fileRenderEnv) any 
 	return dst.Interface()
 }
 
+func isIntegerKind(kind reflect.Kind) bool {
+	switch kind {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return true
+	}
+	return false
+}
+
+// staticAppendElemType returns the element type of a composite-literal first
+// argument to append, when it is statically a recognized slice type.
+func staticAppendElemType(expr ast.Expr) reflect.Type {
+	lit, ok := expr.(*ast.CompositeLit)
+	if !ok || lit.Type == nil {
+		return nil
+	}
+	if sliceType := fileSliceType(lit.Type); sliceType != nil {
+		return sliceType.Elem()
+	}
+	return nil
+}
+
 func fillFileSlice(dst reflect.Value, elements []fileExprFunc, env fileRenderEnv) bool {
 	elemType := dst.Type().Elem()
 	for i, element := range elements {
@@ -220,6 +275,17 @@ func fillFileSlice(dst reflect.Value, elements []fileExprFunc, env fileRenderEnv
 		if value.IsValid() && value.Type().AssignableTo(elemType) {
 			dst.Index(i).Set(value)
 			continue
+		}
+		// A character literal that reached fillFileSlice as its folded
+		// string form (e.g. append to a []rune variable) still denotes a
+		// single rune: 'A' is 65, not the numeric parse of "A".
+		if elemType.Kind() == reflect.Int32 {
+			if text, ok := raw.(string); ok {
+				if runes := []rune(text); len(runes) == 1 {
+					dst.Index(i).Set(reflect.ValueOf(runes[0]).Convert(elemType))
+					continue
+				}
+			}
 		}
 		if value.IsValid() && value.Type().ConvertibleTo(elemType) && !value.CanConvert(elemType) {
 			return false

@@ -154,3 +154,28 @@ func TestFastBodiesStillCannotTunnel(t *testing.T) {
 		}
 	}
 }
+
+func TestSweepSphereBoxMissesBeyondCornerAndHitsFace(t *testing.T) {
+	box := NewCollider(ColliderConfig{Shape: ShapeBox, Width: 2, Height: 2, Depth: 2})
+	// Path passes the corner at distance sqrt(0.9^2+0.9^2) > radius 1
+	// from the box: the expanded-box slab test alone would report a hit.
+	if _, ok := sweepSphereBox(Vec3{X: -3, Y: 1.9, Z: 1.9}, 1, Vec3{X: 1}, 6, box); ok {
+		t.Fatal("sphere passing beyond the box corner reported a hit")
+	}
+	if _, ok := SweepSphereTOI(Vec3{X: -3, Y: 1.9, Z: 1.9}, 1, Vec3{X: 6}, box); ok {
+		t.Fatal("SweepSphereTOI reported a hit beyond the box corner")
+	}
+	// Parallel path at y=z=1.5: closest distance sqrt(0.5^2+0.5^2) < 1 hits.
+	hit, ok := sweepSphereBox(Vec3{X: -3, Y: 1.5, Z: 1.5}, 1, Vec3{X: 1}, 6, box)
+	if !ok {
+		t.Fatal("sphere path at y=z=1.5 missed the box edge")
+	}
+	if hit.Distance < 1.28 || hit.Distance > 1.31 {
+		t.Fatalf("edge hit distance = %v, want ~1.293 (center reaches x=-1-sqrt(0.5))", hit.Distance)
+	}
+	// Face-on path still reports the slab distance.
+	hit, ok = sweepSphereBox(Vec3{X: -3}, 1, Vec3{X: 1}, 6, box)
+	if !ok || hit.Distance < 0.99 || hit.Distance > 1.01 {
+		t.Fatalf("face hit = %+v, %v; want distance ~1", hit, ok)
+	}
+}

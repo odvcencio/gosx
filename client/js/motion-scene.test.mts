@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 
-const source = file => fs.readFileSync(new URL(file, import.meta.url), "utf8");
+const source = file => file.endsWith(".ts") ? stripTypeScriptTypes(fs.readFileSync(new URL(file, import.meta.url), "utf8"), { mode: "strip" }) : fs.readFileSync(new URL(file, import.meta.url), "utf8");
 const core = source("./bootstrap-src/06-motion-core.ts"), transport = source("../runtime/motion/transport.ts");
 const scene = source("../runtime/motion/easing.ts") + source("../runtime/motion/scene.ts");
 const golden = JSON.parse(source("../../scene/testdata/command-transition.json"));

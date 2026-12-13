@@ -1,8 +1,8 @@
 // Wave constants from scene/ocean_waves.json; regenerate with scripts/generate-ocean-waves.mjs.
 (function() {
   const constants = {"ratio":[1,0.73,0.53,0.39,0.28,0.21],"angle":[0,0.38,-0.46,0.83,-0.95,1.4],"weight":[1,0.62,0.42,0.28,0.19,0.13],"gravity":9.81,"phaseStep":0.6180339887};
-  // @ts-ignore TS7006 -- shared wave packer is also evaluated as plain JS by Node.
-  function write(ocean, quality, out) {
+  //
+  function write(ocean: any, quality: any, out: any) {
     const o = ocean || {}, count = quality === "low" ? 4 : 6;
     const height = Number.isFinite(o.waveHeight) ? o.waveHeight : 0.8;
     const length = Number.isFinite(o.waveLength) ? o.waveLength : 18;

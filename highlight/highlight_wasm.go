@@ -5,6 +5,8 @@ package highlight
 import (
 	"html"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 func renderHTML(lang, source string) string {
@@ -28,13 +30,6 @@ func highlightGoLike(source string) string {
 		if li > 0 {
 			b.WriteByte('\n')
 		}
-		if idx := strings.Index(line, "//"); idx >= 0 {
-			tokenizeGoLikeLine(&b, line[:idx])
-			b.WriteString(`<span class="ts-comment">`)
-			b.WriteString(html.EscapeString(line[idx:]))
-			b.WriteString(`</span>`)
-			continue
-		}
 		tokenizeGoLikeLine(&b, line)
 	}
 	return b.String()
@@ -44,6 +39,12 @@ func tokenizeGoLikeLine(b *strings.Builder, line string) {
 	i := 0
 	for i < len(line) {
 		ch := line[i]
+		if ch == '/' && i+1 < len(line) && line[i+1] == '/' {
+			b.WriteString(`<span class="ts-comment">`)
+			b.WriteString(html.EscapeString(line[i:]))
+			b.WriteString(`</span>`)
+			return
+		}
 		if ch == '"' || ch == '\'' || ch == '`' {
 			end := findStringEnd(line, i)
 			b.WriteString(`<span class="ts-string">`)
@@ -60,10 +61,14 @@ func tokenizeGoLikeLine(b *strings.Builder, line string) {
 			i = j
 			continue
 		}
-		if isIdentStart(ch) {
-			j := i + 1
-			for j < len(line) && isIdentPart(line[j]) {
-				j++
+		if r, _ := utf8.DecodeRuneInString(line[i:]); isIdentStart(ch) || unicode.IsLetter(r) {
+			j := i
+			for j < len(line) {
+				r, size := utf8.DecodeRuneInString(line[j:])
+				if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' {
+					break
+				}
+				j += size
 			}
 			word := line[i:j]
 			switch {
@@ -79,7 +84,7 @@ func tokenizeGoLikeLine(b *strings.Builder, line string) {
 				b.WriteString(`<span class="ts-builtin">`)
 				b.WriteString(word)
 				b.WriteString(`</span>`)
-			case len(word) > 0 && word[0] >= 'A' && word[0] <= 'Z':
+			case isUpperRune(word):
 				b.WriteString(`<span class="ts-type">`)
 				b.WriteString(word)
 				b.WriteString(`</span>`)
@@ -91,13 +96,14 @@ func tokenizeGoLikeLine(b *strings.Builder, line string) {
 		}
 		if isOperator(ch) {
 			b.WriteString(`<span class="ts-operator">`)
-			b.WriteString(html.EscapeString(string(ch)))
+			b.WriteString(html.EscapeString(line[i : i+1]))
 			b.WriteString(`</span>`)
 			i++
 			continue
 		}
-		b.WriteString(html.EscapeString(string(ch)))
-		i++
+		_, size := utf8.DecodeRuneInString(line[i:])
+		b.WriteString(html.EscapeString(line[i : i+size]))
+		i += size
 	}
 }
 
@@ -150,6 +156,11 @@ func scanNumber(line string, start int) int {
 		}
 	}
 	return i
+}
+
+func isUpperRune(word string) bool {
+	r, _ := utf8.DecodeRuneInString(word)
+	return unicode.IsUpper(r)
 }
 
 func isIdentStart(ch byte) bool {

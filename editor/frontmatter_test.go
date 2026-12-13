@@ -1,6 +1,11 @@
 package editor
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"m31labs.dev/gosx"
+)
 
 func TestFrontMatter_PopulatesKnownFields(t *testing.T) {
 	content := "---\n" +
@@ -157,5 +162,32 @@ func TestFrontMatter_IgnoresBlankAndCommentLines(t *testing.T) {
 
 	if ed.Options.Title != "T" {
 		t.Fatalf("Title = %q", ed.Options.Title)
+	}
+}
+
+func TestSurfaceCodeKeepsLeadingYAMLDocumentsVerbatim(t *testing.T) {
+	content := "---\nname: first\n---\nname: second\n"
+	ed := New("code", Options{Surface: SurfaceCode, Content: content})
+	if got := ed.Document().Content(); got != content {
+		t.Fatalf("document = %q, want %q", got, content)
+	}
+	html := gosx.RenderHTML(ed.Render())
+	if !strings.Contains(html, "name: first") || !strings.Contains(html, "name: second") {
+		t.Fatalf("rendered textarea missing a YAML document: %s", html)
+	}
+}
+
+func TestFrontMatterDoesNotLeakIntoSharedExtraFields(t *testing.T) {
+	shared := map[string]string{}
+	first := New("a", Options{Content: "---\nseries: first\n---\nbody", ExtraFields: shared})
+	second := New("b", Options{Content: "---\nseries: second\n---\nbody", ExtraFields: shared})
+	if got := first.Options.ExtraFields["series"]; got != "first" {
+		t.Fatalf("first series = %q, want first", got)
+	}
+	if got := second.Options.ExtraFields["series"]; got != "second" {
+		t.Fatalf("second series = %q, want second", got)
+	}
+	if len(shared) != 0 {
+		t.Fatalf("shared ExtraFields mutated: %v", shared)
 	}
 }

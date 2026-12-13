@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { readSceneRendererBackendSrc } from "./scene3d-renderer-source-set.ts";
+import { createRequire } from "node:module"; const { readSceneRendererBackendSrc } = createRequire(import.meta.url)("./scene3d-renderer-source-set.ts");
 
 const source = readSceneRendererBackendSrc("webgl");
-function rendererFunction(name, globals) {
+function rendererFunction(name: any, globals: any) {
   const start = source.indexOf(`    function ${name}(`);
   const end = source.indexOf("\n    function ", start + 1);
   assert.ok(start >= 0 && end > start, `missing renderer function ${name}`);
@@ -12,21 +12,31 @@ function rendererFunction(name, globals) {
 }
 
 test("WebGL object targets compensate the shared top-origin mesh projector without changing camera matrices", () => {
-  let uniforms;
+  let uniforms: any;
+  let samplers: any;
   let draws = 0;
-  const gl = new Proxy({}, { get: (_, name) => name === "drawArrays" ? () => draws++ : () => {} });
+  const gl = new Proxy({}, { get: (_, name) => name === "drawArrays" ? () => draws++ : name === "TEXTURE_2D" ? "TEXTURE_2D" : () => {} });
   const render = rendererFunction("renderMeshTextureTarget", {
-    gl, scenePBRProgramReady: () => true, meshUpload: { vao: {}, count: 3 },
+    gl, samp2: rendererFunction("samp2", { gl }), scenePBRProgramReady: () => true, meshUpload: { vao: {}, count: 3 },
     objectTextureMVP: new Float32Array(16), identity4: new Float32Array(16), identity3: new Float32Array(9),
-    sceneWaterRenderStateUniform: () => "water", sceneWaterRenderBindSamplers: () => {},
-    sceneWaterRenderSetUniforms: (_gl, _program, _desc, value) => { uniforms = value; },
+    sceneWaterRenderStateUniform: () => "water", sceneWaterRenderBindSamplers: (_gl: any, _program: any, value: any) => { samplers = value; },
+    sceneWaterRenderSetUniforms: (_gl: any, _program: any, _desc: any, value: any) => { uniforms = value; },
   });
   const vp = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.2, 0.1, 0, 1]);
   const original = Array.from(vp);
   const color = [0.78, 0.42, 0.16, 1];
-  assert.equal(render({}, {}, { fbo: {}, size: 128 }, vp, 1, null, null, null, [], 1, 1, 1, [], 0.3, 3, color), true);
+  const stateTex = { kind: "state" };
+  const frameCausticTex = { kind: "frame-caustic" };
+  assert.equal(render({}, {}, { fbo: {}, size: 128 }, vp, 1, null, stateTex, frameCausticTex, [], 1, 1, 1, [], 0.3, 3, color), true);
+  assert.deepEqual(samplers, [
+    { name: "water", target: "TEXTURE_2D", tex: stateTex },
+    { name: "causticTexture", target: "TEXTURE_2D", tex: frameCausticTex },
+  ], "samp2 must shape the projected caustic sampler from frameCausticTex, not the state texture");
+  assert.equal(samplers[0].tex, stateTex);
+  assert.equal(samplers[1].tex, frameCausticTex);
+  assert.notEqual(samplers[1].tex, stateTex, "causticTexture must not alias stateTex");
   const point = [0.2, 0.4, 0, 1];
-  const clipY = matrix => matrix[1] * point[0] + matrix[5] * point[1] + matrix[9] * point[2] + matrix[13];
+  const clipY = (matrix: any) => matrix[1] * point[0] + matrix[5] * point[1] + matrix[9] * point[2] + matrix[13];
   const glTargetV = clipY(uniforms.mvp) * 0.5 + 0.5;
   const sharedProjectorV = 0.5 - clipY(vp) * 0.5;
   assert.equal(glTargetV, sharedProjectorV, "bottom-origin rasterization must match top-origin projector sampling");

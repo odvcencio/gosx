@@ -393,3 +393,29 @@ test('message batches and timing replies report the engine position in frames', 
   f.send({t: 'q', l: 0});
   assert.equal(f.messages.find(m => m.t === 'q').f, 8 * 128);
 });
+
+test('transport batches apply in record order: the last command wins', async () => {
+  const b = {...backend, transport};
+  const f = await fixture({b});
+  const batch = (ops: readonly number[]) => {
+    const bytes = new Uint8Array(ops.length * 16);
+    ops.forEach((op, i) => { bytes[i * 16] = op; });
+    return bytes;
+  };
+  const lastState = () => f.messages.filter(m => m.t === 's').at(-1)?.p;
+  f.send({t: 'c', bytes: batch([transport.stop, transport.play])});
+  assert.equal(lastState(), true, 'stop-then-play reports playing');
+  assert.ok(f.render(128).output.some(v => v !== 0), 'processor renders after stop-then-play');
+  f.send({t: 'c', bytes: batch([transport.play, transport.stop])});
+  assert.equal(lastState(), false, 'play-then-stop reports stopped');
+  assert.ok(f.render(128).output.every(v => v === 0), 'processor is silent after play-then-stop');
+});
+
+test('capability bit 31 reported as a signed i32 is accepted', async () => {
+  const b = {...backend, supportedCapabilities: 0x80000000};
+  const f = await fixture({b, capabilities: 0x80000000 | 0, required: 0x80000000});
+  assert.ok(f.messages.some(m => m.t === 'r'), 'ready with bit 31 supported, reported and required');
+  assert.ok(!f.messages.some(m => m.t === 'e'));
+  const g = await fixture({b, capabilities: 0, required: 0x40000000});
+  assert.ok(g.messages.some(m => m.t === 'e'), 'a genuinely missing required bit still fails');
+});

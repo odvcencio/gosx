@@ -176,9 +176,22 @@ func compressMeshopt(glb []byte) ([]byte, MeshoptStats, error) {
 			continue
 		}
 		fits := true
+		effStride := stride
+		if effStride == 0 {
+			effStride = elem
+		}
 		for _, ai := range owners[i] {
 			a := infos[ai]
-			if a.offset+a.count*maxInt(stride, componentBytes(a.componentType)*kindComponents(a.kind)) > length {
+			esz := componentBytes(a.componentType) * kindComponents(a.kind)
+			st := maxInt(effStride, esz)
+			if a.count == 0 {
+				if a.offset > length {
+					fits = false
+				}
+				continue
+			}
+			// The last element needs only its own width, not a full stride.
+			if int64(a.offset)+int64(a.count-1)*int64(st)+int64(esz) > int64(length) {
 				fits = false
 			}
 		}

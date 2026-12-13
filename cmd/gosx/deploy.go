@@ -280,15 +280,17 @@ func readDeploymentMetadata(root *os.Root, name string) ([]byte, error) {
 
 type deploymentAsset struct {
 	path string
+	// nested permits a safe relative path (public assets keep their directory).
+	nested bool
 	buildmanifest.HashedAsset
 }
 
 func deploymentAssets(manifest *buildmanifest.Manifest) []deploymentAsset {
 	var assets []deploymentAsset
-	add := func(prefix string, asset buildmanifest.HashedAsset) {
+	add := func(prefix string, asset buildmanifest.HashedAsset, nested ...bool) {
 		if asset.File != "" {
 			// Do not clean untrusted manifest paths before validating them.
-			assets = append(assets, deploymentAsset{prefix + "/" + asset.File, asset})
+			assets = append(assets, deploymentAsset{path: prefix + "/" + asset.File, nested: len(nested) > 0 && nested[0], HashedAsset: asset})
 		}
 	}
 	// Walk the typed runtime structure so optional/future chunks and WASM
@@ -313,7 +315,7 @@ func deploymentAssets(manifest *buildmanifest.Manifest) []deploymentAsset {
 	}
 	// Hashed public stylesheets sit beside their sources under public/.
 	for _, asset := range manifest.PublicAssets {
-		add("public", asset)
+		add("public", asset, true)
 	}
 	sort.Slice(assets, func(i, j int) bool { return assets[i].path < assets[j].path })
 	return assets
@@ -350,7 +352,7 @@ func walkDeploymentRuntimeAssets(v reflect.Value, add func(buildmanifest.HashedA
 }
 
 func verifyDeploymentAsset(root *os.Root, asset deploymentAsset) error {
-	if !safeDeploymentPath(asset.File) || path.Base(asset.File) != asset.File {
+	if !safeDeploymentPath(asset.File) || (!asset.nested && path.Base(asset.File) != asset.File) {
 		return fmt.Errorf("invalid asset filename %q", asset.File)
 	}
 	info, err := deploymentFileInfo(root, asset.path)

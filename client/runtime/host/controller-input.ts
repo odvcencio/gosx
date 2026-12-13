@@ -2,15 +2,15 @@
 // Optional controller input contracts. Loaded before mounting configured owners.
 (function() {
   "use strict";
-  const host = window.__gosx.host;
+  const host: any = (window as any).__gosx.host;
   host.controllers = host.controllers || {};
   let nextRequest = 0;
-  const focusStack = [];
-  let inertBranches = [];
-  const own = (value, key) => value != null && Object.prototype.hasOwnProperty.call(value, key);
-  const safe = key => !["__proto__", "prototype", "constructor"].includes(key);
+  const focusStack: any[] = [];
+  let inertBranches: any[] = [];
+  const own = (value: any, key: any) => value != null && Object.prototype.hasOwnProperty.call(value, key);
+  const safe = (key: any) => !["__proto__", "prototype", "constructor"].includes(key);
 
-  function readPath(value, path) {
+  function readPath(value: any, path: any) {
     for (const key of String(path || "").split(".")) {
       if (!safe(key) || !own(value, key)) return undefined;
       value = value[key];
@@ -18,9 +18,9 @@
     return value;
   }
 
-  function clone(value) { return JSON.parse(JSON.stringify(value)); }
+  function clone(value: any) { return JSON.parse(JSON.stringify(value)); }
 
-  function project(record, binding, payload, api) {
+  function project(record: any, binding: any, payload: any, api: any) {
     const spec = binding.project;
     if (!spec) { api.publish(record, binding.output, payload); return; }
     try {
@@ -40,7 +40,7 @@
     } catch (_error) { /* Non-JSON or missing payloads do not produce intents. */ }
   }
 
-  host.controllers.pickScene = function(mount, input, canvas, readViewport, readBundle, pickAtEvent, screenToRay) {
+  (host.controllers as any).pickScene = function(mount: any, input: any, canvas: any, readViewport: any, readBundle: any, pickAtEvent: any, screenToRay: any) {
     if (typeof input?.requestId !== "string" || !Number.isFinite(input.clientX) || !Number.isFinite(input.clientY)) return;
     const bundle = readBundle();
     if (!bundle?.camera) return;
@@ -59,14 +59,14 @@
 
   // One pointer owner; remove listeners before releasing capture (which can
   // synchronously dispatch lostpointercapture). Completion is idempotent.
-  function pointerGesture(element, down, hooks) {
+  function pointerGesture(element: any, down: any, hooks: any) {
     let moved = false, ended = false;
-    const listeners = [], pointerId = down.pointerId;
-    function listen(target, type, fn) {
+    const listeners: any[] = [], pointerId = down.pointerId;
+    function listen(target: any, type: any, fn: any) {
       target.addEventListener(type, fn);
       listeners.push([target, type, fn]);
     }
-    function end(kind, event) {
+    function end(kind: any, event?: any) {
       if (ended) return;
       ended = true;
       for (const [target, type, fn] of listeners) target.removeEventListener(type, fn);
@@ -74,46 +74,46 @@
       if (kind === "up") { if (hooks.onEnd) hooks.onEnd(event, moved); }
       else if (hooks.onCancel) hooks.onCancel(kind, event);
     }
-    function matches(event) { return event.pointerId === pointerId; }
-    function measure(event) {
+    function matches(event: any) { return event.pointerId === pointerId; }
+    function measure(event: any) {
       const dx = event.clientX - down.clientX, dy = event.clientY - down.clientY;
       moved = moved || Math.hypot(dx, dy) >= (hooks.thresholdPx || 0);
       return [dx, dy];
     }
-    listen(document, "pointermove", event => {
+    listen(document, "pointermove", (event: any) => {
       if (!matches(event)) return;
       const [dx, dy] = measure(event);
       if (hooks.onMove) hooks.onMove(event, dx, dy, moved);
     });
-    listen(document, "pointerup", event => {
+    listen(document, "pointerup", (event: any) => {
       if (matches(event)) { measure(event); end("up", event); }
     });
     for (const type of ["pointercancel", "lostpointercapture"]) {
-      listen(hooks.cancelTarget || element, type, event => { if (matches(event)) end(type, event); });
+      listen(hooks.cancelTarget || element, type, (event: any) => { if (matches(event)) end(type, event); });
     }
-    listen(window, "blur", event => end("blur", event));
-    if (hooks.escape) listen(document, "keydown", event => {
+    listen(window, "blur", (event: any) => end("blur", event));
+    if (hooks.escape) listen(document, "keydown", (event: any) => {
       if (event.key === "Escape") { event.preventDefault(); end("escape", event); }
     });
     try { element.setPointerCapture(pointerId); } catch (_error) {}
-    return { cancel: reason => end(reason || "cancel"), get moved() { return moved; }, pointerId };
+    return { cancel: (reason: any) => end(reason || "cancel"), get moved() { return moved; }, pointerId };
   }
-  host.controllers.pointerGesture = pointerGesture;
+  (host.controllers as any).pointerGesture = pointerGesture;
 
-  function installDrag(record, binding, api) {
+  function installDrag(record: any, binding: any, api: any) {
     if (!binding.source || !binding.output) return;
-    let active = null, pending = null;
+    let active: any = null, pending: any = null;
     const root = record.root;
     const threshold = binding.thresholdPx > 0 ? binding.thresholdPx : 4;
-    function phase(output, drag) { if (output) api.publish(record, output, { kind: "drag", drag }); }
-    function cancel(reason) {
+    function phase(output: any, drag: any) { if (output) api.publish(record, output, { kind: "drag", drag }); }
+    function cancel(reason: any) {
       if (active) { active.gesture.cancel(reason); return; }
       const gesture = pending && pending.gesture;
       if (pending) clearTimeout(pending.timer);
       pending = null;
       if (gesture) phase(binding.cancelOutput, { ...gesture.drag, phase: "cancel", reason });
     }
-    function finish(hit, target, gesture) {
+    function finish(hit: any, target: any, gesture: any) {
       if (record.disposed) return;
       if (pending) clearTimeout(pending.timer);
       pending = null;
@@ -125,26 +125,26 @@
         phase: "drop", target: target.target, hit: hit || null,
       } });
     }
-    api.addListener(record, root, "pointerdown", function(event) {
+    api.addListener(record, root, "pointerdown", function(event: any) {
       if (event.button != null && event.button !== 0 || event.isPrimary === false) return;
       const element = api.matches(root, event.target, binding.source);
       if (!element || api.editable(event.target)) return;
       cancel("replaced");
-      const gesture = { element, pointerId: event.pointerId,
+      const gesture: any = { element, pointerId: event.pointerId,
         drag: { phase: "start", pointerId: event.pointerId, source: api.payload(event, element).target, inputs: clone(record.inputs) } };
       active = gesture;
       gesture.gesture = pointerGesture(element, event, {
         thresholdPx: threshold, cancelTarget: root === document ? document : root,
-        onMove(event, _dx, _dy, moved) {
+        onMove(event: any, _dx: any, _dy: any, moved: any) {
           gesture.drag.clientX = event.clientX; gesture.drag.clientY = event.clientY;
           if (moved) phase(binding.moveOutput, { ...gesture.drag, phase: "move" });
           if (binding.preventDefault) event.preventDefault();
         },
-        onCancel(reason) {
+        onCancel(reason: any) {
           active = null;
           phase(binding.cancelOutput, { ...gesture.drag, phase: "cancel", reason });
         },
-        onEnd(event, moved) {
+        onEnd(event: any, moved: any) {
           active = null;
           if (!moved) { phase(binding.cancelOutput, { ...gesture.drag, phase: "cancel", reason: "tap" }); return; }
           gesture.drag.clientX = event.clientX; gesture.drag.clientY = event.clientY;
@@ -169,7 +169,7 @@
     }, false);
     // The scene hit request outlives the pointer gesture and still cancels on blur.
     api.addListener(record, window, "blur", () => { if (pending) cancel("blur"); }, false);
-    api.addListener(record, document, "gosx:scene3d:input", function(event) {
+    api.addListener(record, document, "gosx:scene3d:input", function(event: any) {
       const detail = event.detail, input = detail && detail.input;
       if (!pending || !detail || detail.kind !== "ray" || !input || input.requestId !== pending.requestId || event.target !== pending.element) return;
       if (pending.target.requestOutput && pending.target.resultSignal) {
@@ -177,7 +177,7 @@
       } else finish(input.hit, pending.target, pending.gesture);
     }, false);
     for (const target of binding.targets || []) if (target.resultSignal) {
-      record.unsubscribers.push(api.subscribe(target.resultSignal, function(result) {
+      record.unsubscribers.push(api.subscribe(target.resultSignal, function(result: any) {
         if (!pending || pending.target !== target || !result || result.requestId !== pending.requestId) return;
         finish(result.hit, target, pending.gesture);
       }, { immediate: false }));
@@ -185,14 +185,14 @@
     record.unsubscribers.push(() => cancel("dispose"));
   }
 
-  function query(root, selector) {
+  function query(root: any, selector: any) {
     try { return selector && root.querySelector(selector); } catch (_error) { return null; }
   }
-  function focusables(element) {
+  function focusables(element: any) {
     return Array.from(element.querySelectorAll("a[href],button,input,textarea,select,[tabindex]"))
-      .filter(item => !item.disabled && item.tabIndex >= 0 && !item.closest("[hidden],[inert]") && item.getClientRects().length);
+      .filter((item: any) => !item.disabled && item.tabIndex >= 0 && !item.closest("[hidden],[inert]") && item.getClientRects().length);
   }
-  function focusOwner(owner, last) {
+  function focusOwner(owner: any, last?: any) {
     const items = focusables(owner.element);
     (last === undefined && query(owner.element, owner.spec.initialFocus) || items[last ? items.length - 1 : 0] || owner.element).focus();
   }
@@ -208,9 +208,9 @@
       }
     }
   }
-  function installFocus(record, spec, api) {
+  function installFocus(record: any, spec: any, api: any) {
     if (!spec.target || !spec.openSignal) return;
-    let owner = null, wanted = false;
+    let owner: any = null, wanted = false;
     function close() {
       if (!owner) return;
       const index = focusStack.indexOf(owner), wasTop = index === focusStack.length - 1;
@@ -225,7 +225,7 @@
       }
       owner = null;
     }
-    record.unsubscribers.push(api.subscribe(spec.openSignal, function(value) {
+    record.unsubscribers.push(api.subscribe(spec.openSignal, function(value: any) {
       wanted = value === true;
       if (!wanted) { close(); return; }
       // Islands may create the modal in the same signal notification turn.
@@ -238,7 +238,7 @@
         focusStack.push(owner); refreshInert(); focusOwner(owner);
       });
     }, { immediate: true }));
-    api.addListener(record, document, "keydown", function(event) {
+    api.addListener(record, document, "keydown", function(event: any) {
       if (!owner || focusStack[focusStack.length - 1] !== owner) return;
       if (event.key === "Escape") { event.preventDefault(); event.stopImmediatePropagation(); api.send(record, spec.openSignal, false); return; }
       if (event.key !== "Tab") return;
@@ -248,13 +248,13 @@
         event.preventDefault(); focusOwner(owner, Boolean(event.shiftKey));
       }
     }, true);
-    api.addListener(record, document, "focusin", function(event) {
+    api.addListener(record, document, "focusin", function(event: any) {
       if (owner && focusStack[focusStack.length - 1] === owner && !owner.element.contains(event.target)) focusOwner(owner, false);
     }, true);
     record.unsubscribers.push(close);
   }
 
-  function controllerStorageArea(area) {
+  function controllerStorageArea(area: any) {
     const name = String(area || "local").toLowerCase();
     try {
       if (name === "session") return window.sessionStorage || null;
@@ -264,12 +264,12 @@
     }
   }
 
-  function controllerStorageKey(config, key) {
+  function controllerStorageKey(config: any, key: any) {
     const ns = String(config.namespace || "gosx:controller").trim();
     return ns + ":" + String(key || "").trim();
   }
 
-  function controllerInstallStorage(record, api) {
+  function controllerInstallStorage(record: any, api: any) {
     const storageConfig = record.config && record.config.storage;
     if (!storageConfig) return;
     const area = controllerStorageArea(storageConfig.area);
@@ -277,7 +277,7 @@
     const loads = Array.isArray(storageConfig.load) ? storageConfig.load : [];
     for (const slot of loads) {
       if (!slot || !slot.key || (!slot.signal && !slot.output)) continue;
-      let value = null;
+      let value: any = null;
       let decoded = false;
       try {
         const raw = area.getItem(controllerStorageKey(storageConfig, slot.key));
@@ -294,14 +294,14 @@
     const saves = Array.isArray(storageConfig.save) ? storageConfig.save : [];
     for (const slot of saves) {
       if (!slot || !slot.key || !slot.signal) continue;
-      const unsub = api.subscribe(slot.signal, function(value) {
+      const unsub = api.subscribe(slot.signal, function(value: any) {
         try {
           area.setItem(controllerStorageKey(storageConfig, slot.key), JSON.stringify(value == null ? null : value));
         } catch (error) {
           api.publish(record, slot.output || slot.signal, {
             kind: "storage",
             name: String(slot.key),
-            error: String(error && error.message || error || "storage failed"),
+            error: String((error as any)?.message || error || "storage failed"),
           });
         }
       }, { immediate: false });
@@ -309,9 +309,9 @@
     }
   }
 
-  host.controllers.installInput = function(record, api) {
+  (host.controllers as any).installInput = function(record: any, api: any) {
     record.installStorage = () => controllerInstallStorage(record, api);
-    record.project = (binding, payload) => project(record, binding, payload, api);
+    record.project = (binding: any, payload: any) => project(record, binding, payload, api);
     for (const binding of record.config.drags || []) installDrag(record, binding, api);
     for (const spec of record.config.focus || []) installFocus(record, spec, api);
   };

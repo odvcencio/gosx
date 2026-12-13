@@ -55,17 +55,32 @@ if [ -n "$GOSX_REF" ]; then
   SHA="$(git -C "$REPO" rev-parse --short=12 "$GOSX_REF")" || exit 1
   FULL_SHA="$(git -C "$REPO" rev-parse "$GOSX_REF^{commit}")" || exit 1
   DIRTY=false
-  GOSX="$ROOT/work/gosx-$SHA"
-  rm -rf "$GOSX"; mkdir -p "$GOSX"
+  GOSX="$(mktemp -d "$ROOT/work/gosx.XXXXXX")" || exit 1
   git -C "$REPO" archive "$GOSX_REF" | tar -x -C "$GOSX"
 else
-  GOSX="$(cd "$GOSX" && pwd)"
-  SHA="$(git -C "$GOSX" rev-parse --short=12 HEAD)"
-  FULL_SHA="$(git -C "$GOSX" rev-parse HEAD)"
+  GOSX="$(cd "$GOSX" && pwd)" || exit 1
+  SHA="$(git -C "$GOSX" rev-parse --short=12 HEAD)" || exit 1
+  FULL_SHA="$(git -C "$GOSX" rev-parse HEAD)" || exit 1
+  STATUS_OUT="$(git -C "$GOSX" status --porcelain)" || exit 1
   DIRTY=false
-  [ -n "$(git -C "$GOSX" status --porcelain 2>/dev/null)" ] && { SHA="$SHA-dirty"; DIRTY=true; }
+  [ -n "$STATUS_OUT" ] && { SHA="$SHA-dirty"; DIRTY=true; }
 fi
+# A failed or malformed Git lookup must never let OUT collapse onto ROOT
+# itself: the fresh-run cleanup below removes OUT recursively.
+case "$SHA" in
+  ''|.*|*/*|*\\*) echo "run.sh: refusing invalid GoSX revision derived from git output: $SHA" >&2; exit 2;;
+esac
+[ -n "$FULL_SHA" ] || { echo "run.sh: empty GoSX commit from git" >&2; exit 2; }
+case "$ROOT/$SHA" in
+  "$ROOT"/*) ;;
+  *) echo "run.sh: refusing output directory outside $ROOT: $ROOT/$SHA" >&2; exit 2;;
+esac
+# Serialize runs that publish into the same per-revision results
+# directory; different revisions use private work directories below.
+exec 8>"$ROOT/.results-$SHA.lock" || exit 1
+flock 8 || exit 1
 GOSX_VER="$(grep -m1 -E 'Current *=' "$GOSX/internal/version/version.go" | grep -oE 'v[0-9][^"]*')"
+WORKROOT="$(mktemp -d "$ROOT/work/run.XXXXXX")" || exit 1
 OUT="$ROOT/$SHA"
 if [ "$APPEND" = 1 ] && [ -f "$OUT/matrix.tsv" ]; then
   for n in ${ONLY//,/ }; do
@@ -136,7 +151,7 @@ while IFS=$'\t' read -r -u 3 NAME URL REF MODDIR BUILD VET TEST TTMO WASM PUBLIC
   awk -F'\t' -v n="$NAME" '$1!=n' "$OUT/selected.tsv" >"$OUT/selected.tsv.new"; mv "$OUT/selected.tsv.new" "$OUT/selected.tsv"
   printf '%s\t%s\t%s\t%s\n' "$NAME" "$CONSUMER_SET" "$PUBLIC" "$REF" >>"$OUT/selected.tsv"
   echo "== $NAME" >&2
-  WD="$ROOT/work/$NAME"
+  WD="$WORKROOT/$NAME"
   rm -rf "$WD"; mkdir -p "$WD"
   if ! ( cd "$WD" && git init -q && git remote add origin "$URL" && git fetch -q --depth 1 origin "$REF" && git checkout -q FETCH_HEAD ) >"$OUT/logs/$NAME-fetch.log" 2>&1; then
     for c in resolve build vet test wasm; do record "$NAME" "$c" SKIP - 0 "$NAME-fetch.log" "clone/fetch failed: $(first_error "$OUT/logs/$NAME-fetch.log")"; done
@@ -213,7 +228,14 @@ while IFS=$'\t' read -r -u 3 NAME URL REF MODDIR BUILD VET TEST TTMO WASM PUBLIC
       cp "$MD/go.mod.corpus-orig" "$MD/go.mod"; cp "$MD/go.sum.corpus-orig" "$MD/go.sum"
       NEWSTATUS="$STATUS"; NEWSECS="$SECS"
       BCMD="${CMD//-mod=mod /}"
-      run_step "$OUT/logs/$NAME-$CK.baseline.log" "$TMO" "${WRAP[@]}" "cd '$RUNDIR' && env $ENVX $ENVV $BCMD" </dev/null
+      if [ "$CK" = resolve ]; then
+        # Baseline resolution runs against the pinned go.mod, which has
+        # no replacement and therefore no "=>" in `go list -m` output;
+        # only the dependency listing itself must succeed.
+        BCMD="go list -deps -f '{{.ImportPath}}' $BUILD"
+        [ "$WASM" != "-" ] && BCMD="$BCMD && env GOOS=js GOARCH=wasm go list -deps -f '{{.ImportPath}}' $WASM"
+      fi
+      run_step "$OUT/logs/$NAME-$CK.baseline.log" "$TMO" "${WRAP[@]}" "set -o pipefail; cd '$RUNDIR' && env $ENVX $ENVV $BCMD" </dev/null
       BASE="$STATUS"; STATUS="$NEWSTATUS"; SECS="$NEWSECS"
       cp "$MD/go.mod.corpus-new" "$MD/go.mod"; cp "$MD/go.sum.corpus-new" "$MD/go.sum" 2>/dev/null
     fi
@@ -225,6 +247,7 @@ while IFS=$'\t' read -r -u 3 NAME URL REF MODDIR BUILD VET TEST TTMO WASM PUBLIC
   [ "$KEEP" = 1 ] || rm -rf "$WD"
 done 3<"$MANIFEST"
 
+[ "$KEEP" = 1 ] || rm -rf "$WORKROOT"
 [ -n "$GOSX_REF" ] && [ "$KEEP" != 1 ] && rm -rf "$GOSX"
 
 # Markdown matrix
@@ -276,9 +299,14 @@ fi
 "$HERE/receipt.sh" "$OUT" "$HERE/known.tsv" || echo "warn: receipt not written" >&2
 # Fields are split with awk (not read) because the first_error field can be empty.
 while IFS=$'\x1f' read -r c ck st base logrel; do
+  if [ "${CORPUS_REQUIRE_COMPLETE:-}" = 1 ] && [ "$st" = SKIP ]; then
+    echo "not completed: $c $ck $st (CORPUS_REQUIRE_COMPLETE requires every selected check to run)" >&2
+    rc=1
+    continue
+  fi
   case "$st" in FAIL|TIMEOUT) ;; *) continue;; esac
   if [ "$BASELINE" = 1 ] && [ "$base" != PASS ]; then continue; fi
-  if "$HERE/waived.sh" "$HERE/known.tsv" "$c" "$ck" "$OUT/$logrel"; then continue; fi
+  if "$HERE/waived.sh" "$HERE/known.tsv" "$c" "$ck" "$OUT/$logrel" "$st"; then continue; fi
   echo "not waived: $c $ck $st" >&2
   rc=1
 done < <(awk -F'\t' -v OFS=$'\x1f' 'NR>1 { print $1, $2, $3, $4, $7 }' "$TSV")

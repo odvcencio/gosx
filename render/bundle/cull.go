@@ -91,8 +91,11 @@ func (r *Renderer) ensureCullResources(key string, instanceCount int, needCaster
 	bufBytes := newCap * instanceRecordStride // mat4 + pick metadata per instance
 
 	inputBuf, err := r.device.CreateBuffer(gpu.BufferDesc{
-		Size:  bufBytes,
-		Usage: gpu.BufferUsageStorage | gpu.BufferUsageCopyDst,
+		Size: bufBytes,
+		// Vertex usage: recordStaticShadowPass binds this buffer as
+		// vertex slot 1, and WebGPU rejects a vertex binding on a
+		// buffer created without vertex usage.
+		Usage: gpu.BufferUsageStorage | gpu.BufferUsageVertex | gpu.BufferUsageCopyDst,
 		Label: "bundle.cull.input:" + key,
 	})
 	if err != nil {

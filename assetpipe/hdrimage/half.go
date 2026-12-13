@@ -47,7 +47,7 @@ func Float32ToHalf(f float32) uint16 {
 	if exponent > 15 { // Overflow becomes infinity.
 		return sign | 0x7C00
 	}
-	if exponent < -24 { // Underflow becomes zero.
+	if exponent < -25 { // Underflow becomes zero.
 		return sign
 	}
 	if exponent < -14 { // Subnormal binary16 range.

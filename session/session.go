@@ -1210,7 +1210,6 @@ func (w *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 func (w *responseWriter) Push(target string, opts *http.PushOptions) error {
 	if pusher, ok := w.ResponseWriter.(http.Pusher); ok {
-		w.commitCookie()
 		return pusher.Push(target, opts)
 	}
 	return http.ErrNotSupported

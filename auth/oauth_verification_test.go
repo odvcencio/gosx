@@ -62,3 +62,19 @@ func TestGitHubOAuthUsesOnlyVerifiedAddresses(t *testing.T) {
 		})
 	}
 }
+
+func TestGitHubOAuthResolverRejectsNullProfile(t *testing.T) {
+	calls := 0
+	client := &http.Client{Transport: oauthVerificationTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("null")), Header: make(http.Header)}, nil
+	})}
+	resolver := githubOAuthResolver()
+	_, err := resolver.ResolveOAuthUser(context.Background(), OAuthProvider{Name: "github", UserInfoURL: "https://provider.example/user"}, client, OAuthToken{AccessToken: "token"})
+	if err == nil {
+		t.Fatal("null GitHub profile accepted")
+	}
+	if calls != 1 {
+		t.Fatalf("transport calls = %d, want 1 (no email lookup)", calls)
+	}
+}

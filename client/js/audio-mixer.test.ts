@@ -281,3 +281,66 @@ test("the standalone arcade chunk shares the mixer bootstrap installed", () => {
   env.context.__gosx.arcadeAudio.play("move");
   assert.equal(fake.instances.length, 1);
 });
+
+test("w2-F1: a decoded clip's buffer source connects into its gain node", async () => {
+  const { fake, env } = boot();
+  const sources: { outputs: unknown[] }[] = [];
+  const originalCreate = fake.AudioContext.prototype.createBufferSource;
+  fake.AudioContext.prototype.createBufferSource = function() {
+    const node = originalCreate.call(this);
+    sources.push(node as unknown as { outputs: unknown[] });
+    return node;
+  };
+  env.context.fetch = () => Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) });
+  (fake.AudioContext.prototype as unknown as { decodeAudioData: () => Promise<{ duration: number }> }).decodeAudioData = () => Promise.resolve({ duration: 1 });
+  const audio = env.context.__gosx.audio;
+  audio.load("theme", "theme.ogg", { bus: "music" });
+  const handle = await audio.play("theme", { volume: 0.5 });
+  assert.ok(handle, "play returned a handle");
+  assert.equal(sources.length, 1, "one buffer source was created");
+  const ctx = fake.instances[0];
+  const clipGain = ctx.gains.find((g: { gain: { value: number } }) => g.gain.value === 0.5);
+  assert.ok(clipGain, "clip gain carries the clip volume");
+  assert.ok(sources[0].outputs.includes(clipGain), "buffer source feeds the clip gain (silent otherwise)");
+});
+
+test("w2-F11: volume/input lookups do not reparent a nested bus to master", () => {
+  const { mixer } = boot();
+  mixer.registerBus("ambience", "music");
+  mixer.setVolume("ambience", 0.5);
+  const node = mixer.input("ambience");
+  assert.equal(mixer.snapshot().ambience.parent, "music", "snapshot keeps the registered parent");
+  assert.ok(node.outputs.includes(mixer.input("music")), "ambience node still feeds the music bus node");
+});
+
+test("w2-F12: a failed clip fetch is retried on the next preload", async () => {
+  const { fake, env } = boot();
+  (fake.AudioContext.prototype as unknown as { decodeAudioData: () => Promise<{ duration: number }> }).decodeAudioData = () => Promise.resolve({ duration: 1 });
+  let fetches = 0;
+  env.context.fetch = () => {
+    fetches += 1;
+    if (fetches === 1) return Promise.resolve({ ok: false, status: 503 });
+    return Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) });
+  };
+  const audio = env.context.__gosx.audio;
+  audio.load("theme", "theme.ogg", {});
+  await assert.rejects(audio.preload("theme"), /audio fetch failed/);
+  const clip = await audio.preload("theme");
+  assert.ok(clip, "second preload resolves the clip");
+  assert.equal(fetches, 2, "the retry fetched again instead of reusing the rejection");
+});
+
+test("w2-F13: rejected element playback rejects play() and drops the handle", async () => {
+  const { env } = boot();
+  const element = {
+    play: () => Promise.reject(new Error("autoplay blocked")),
+    addEventListener() {},
+    pause() {},
+  };
+  env.document.createElement = () => element;
+  env.context.fetch = undefined;
+  const audio = env.context.__gosx.audio;
+  audio.load("stream", "stream.mp3", {});
+  await assert.rejects(audio.play("stream", {}), /autoplay blocked/);
+  assert.deepEqual(audio.snapshot().handles, [], "no handle is retained after failed playback");
+});

@@ -169,3 +169,23 @@ func relative(got, want float64) float64 {
 	}
 	return math.Abs(got-want) / math.Abs(want)
 }
+
+func TestFloat32ToHalfRoundsNearSmallestSubnormal(t *testing.T) {
+	below := float32(math.Ldexp(1, -25) - math.Ldexp(1, -37))
+	cases := []struct {
+		name string
+		in   float32
+		want uint16
+	}{
+		{"midpoint rounds to even zero", float32(math.Ldexp(1, -25)), 0x0000},
+		{"above midpoint rounds up", float32(math.Ldexp(3, -26)), 0x0001},
+		{"below midpoint rounds down", below, 0x0000},
+		{"negative above midpoint", -float32(math.Ldexp(3, -26)), 0x8001},
+		{"negative midpoint", -float32(math.Ldexp(1, -25)), 0x8000},
+	}
+	for _, c := range cases {
+		if got := Float32ToHalf(c.in); got != c.want {
+			t.Errorf("%s: Float32ToHalf(%g) = %#04x, want %#04x", c.name, c.in, got, c.want)
+		}
+	}
+}

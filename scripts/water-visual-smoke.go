@@ -558,7 +558,7 @@ func evalAwait(ctx context.Context, js string, out *string) error {
 	}))
 }
 
-func shot(ctx context.Context, dir, name string) {
+func shot(ctx context.Context, dir, name string) error {
 	var buf []byte
 	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
 		var err error
@@ -566,11 +566,19 @@ func shot(ctx context.Context, dir, name string) {
 		return err
 	})); err != nil {
 		fmt.Println("  screenshot", name, "failed:", err)
-		return
+		return err
 	}
 	path := filepath.Join(dir, name+".png")
-	_ = os.WriteFile(path, buf, 0o644)
+	if err := os.WriteFile(path, buf, 0o644); err != nil {
+		fmt.Println("  screenshot", name, "write failed:", path, err)
+		return err
+	}
 	fmt.Println("  saved", path)
+	return nil
+}
+
+func writeSummaryFile(path string, data []byte) error {
+	return os.WriteFile(path, data, 0o644)
 }
 
 func getenv(k, d string) string {
@@ -926,7 +934,10 @@ func main() {
 	}{RunID: runID, Gosx: gosx, Ref: ref}
 	out, _ := json.MarshalIndent(summary, "", "  ")
 	summaryPath := filepath.Join(saveDir, "summary-"+runID+".json")
-	_ = os.WriteFile(summaryPath, out, 0o644)
+	if err := writeSummaryFile(summaryPath, out); err != nil {
+		fmt.Fprintln(os.Stderr, "write summary", summaryPath, "failed:", err)
+		os.Exit(1)
+	}
 	fmt.Println("RESULT_JSON_FILE:", summaryPath)
 	fmt.Println("done")
 }

@@ -4,9 +4,12 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func TestParseAndFormatW3CTraceparentAndTracestate(t *testing.T) {
@@ -189,5 +192,152 @@ func TestEndToEndSSRToWASMBridgeToScene3DGPUFramePassSpans(t *testing.T) {
 	}
 	if roundTripSpans[2].Name != "scene3d.gpu.pass.skin" {
 		t.Fatalf("expected first GPU pass span name scene3d.gpu.pass.skin, got %q", roundTripSpans[2].Name)
+	}
+}
+
+func spanStatusCode(t *testing.T, spans []OTelSpan) int64 {
+	t.Helper()
+	if len(spans) != 1 {
+		t.Fatalf("spans = %d, want 1", len(spans))
+	}
+	for _, attr := range spans[0].Attributes {
+		if attr.Key == "http.response.status_code" && attr.Value.IntValue != nil {
+			code, err := strconv.ParseInt(*attr.Value.IntValue, 10, 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return code
+		}
+	}
+	t.Fatal("status_code attribute missing")
+	return 0
+}
+
+func TestTraceMiddlewareRecordsActualStatus(t *testing.T) {
+	cases := []struct {
+		name    string
+		handler http.HandlerFunc
+		want    int
+	}{
+		{"body first", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("ok"))
+			w.WriteHeader(http.StatusInternalServerError)
+		}, http.StatusOK},
+		{"repeated final", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusCreated)
+			w.WriteHeader(http.StatusInternalServerError)
+		}, http.StatusCreated},
+		{"informational then final", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusEarlyHints)
+			w.WriteHeader(http.StatusAccepted)
+		}, http.StatusAccepted},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := &InMemorySpanRecorder{}
+			handler := TraceMiddleware("svc", recorder)(tc.handler)
+			if tc.name == "informational then final" {
+				// httptest.Recorder does not model informational responses;
+				// use a real server for this case.
+				server := httptest.NewServer(handler)
+				defer server.Close()
+				resp, err := http.Get(server.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp.Body.Close()
+				if resp.StatusCode != tc.want {
+					t.Fatalf("response code = %d, want %d", resp.StatusCode, tc.want)
+				}
+			} else {
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+				if rec.Code != tc.want {
+					t.Fatalf("response code = %d, want %d", rec.Code, tc.want)
+				}
+			}
+			spans := recorder.Spans()
+			if got := spanStatusCode(t, spans); got != int64(tc.want) {
+				t.Fatalf("span status_code = %d, want %d", got, tc.want)
+			}
+			if tc.want >= 500 && spans[0].Status.Code != OTelStatusError {
+				t.Fatalf("span status = %v, want error", spans[0].Status.Code)
+			}
+			if tc.want < 500 && spans[0].Status.Code == OTelStatusError {
+				t.Fatalf("span marked error for status %d", tc.want)
+			}
+		})
+	}
+}
+
+func TestTraceMiddlewarePreservesWebSocketHijack(t *testing.T) {
+	recorder := &InMemorySpanRecorder{}
+	upgrader := websocket.Upgrader{}
+	handler := TraceMiddleware("svc", recorder)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_ = conn.WriteMessage(websocket.TextMessage, []byte("hello"))
+	}))
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if err != nil {
+		t.Fatalf("websocket dial through TraceMiddleware: %v", err)
+	}
+	defer conn.Close()
+	if err := conn.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	_, payload, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("read upgraded message: %v", err)
+	}
+	if string(payload) != "hello" {
+		t.Fatalf("payload = %q, want hello", payload)
+	}
+}
+
+func TestInMemorySpanRecorderDeepCopiesAttributes(t *testing.T) {
+	recorder := &InMemorySpanRecorder{}
+	span := OTelSpan{
+		Name: "test",
+		Attributes: []OTelKeyValue{
+			StringAttr("k", "orig"),
+			IntAttr("n", 7),
+		},
+	}
+	if err := recorder.ExportSpans(context.Background(), []OTelSpan{span}); err != nil {
+		t.Fatal(err)
+	}
+	// Mutate the exported span's storage.
+	span.Attributes[0].Key = "changed"
+	*span.Attributes[0].Value.StringValue = "mutated"
+	*span.Attributes[1].Value.IntValue = "999"
+
+	snap := recorder.Spans()
+	if snap[0].Attributes[0].Key != "k" || *snap[0].Attributes[0].Value.StringValue != "orig" {
+		t.Fatalf("snapshot aliases exported span: %+v", snap[0].Attributes[0])
+	}
+	if *snap[0].Attributes[1].Value.IntValue != "7" {
+		t.Fatalf("snapshot int attr = %q, want 7", *snap[0].Attributes[1].Value.IntValue)
+	}
+
+	// Mutate the snapshot; a fresh snapshot and OTLP export must be unaffected.
+	snap[0].Attributes[0].Key = "changed-again"
+	*snap[0].Attributes[0].Value.StringValue = "mutated-again"
+	again := recorder.Spans()
+	if again[0].Attributes[0].Key != "k" || *again[0].Attributes[0].Value.StringValue != "orig" {
+		t.Fatalf("second snapshot aliases first: %+v", again[0].Attributes[0])
+	}
+	out, err := recorder.OTLPJSON("svc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "orig") || strings.Contains(string(out), "mutated") {
+		t.Fatalf("OTLP export leaked mutations: %s", out)
 	}
 }

@@ -424,3 +424,38 @@ test("same-count color edits retain views and transform-only frames use the curr
   assert.equal(apply(state, bytes, () => {}, makeMount()).applied, true);
   assert.equal(entry.transforms, transforms); assert.equal(entry._cachedTransforms, transforms); assert.equal(entry.colors, colors);
 });
+
+function transformFrameBytes(revisionLo: number, revisionHi: number, fill: number) {
+  const id = Buffer.from("batch");
+  const header = 24, payloadAt = header + ((id.length + 3) & ~3);
+  const buf = new Uint8Array(payloadAt + 16 * 4);
+  const dv = new DataView(buf.buffer);
+  buf.set([0x47, 0x53, 0x58, 0x49]);
+  dv.setUint8(4, 1); // version
+  dv.setUint8(5, 0); // kind: transforms
+  dv.setUint32(8, revisionLo, true);
+  dv.setUint32(12, revisionHi, true);
+  dv.setUint32(16, 1, true); // count
+  dv.setUint16(20, id.length, true);
+  buf.set(id, header);
+  for (let i = 0; i < 16; i++) dv.setFloat32(payloadAt + i * 4, fill, true);
+  return buf;
+}
+
+test("apply accepts revisions above the exact-integer range in order (2^53, then +1)", () => {
+  const { apply } = loadInstanceStream({});
+  const entry: { id: string; count: number; transforms?: Float32Array; _instanceStreamRevision?: number } = { id: "batch", count: 1 };
+  const sceneState = makeSceneState([entry]);
+  const mount = makeMount();
+  const scheduleRender = () => {};
+  // 2^53 = hi 2^21, lo 0. The next revision bumps only the low word.
+  const first = transformFrameBytes(0, 2097152, 1);
+  const second = transformFrameBytes(1, 2097152, 2);
+  assert.equal(apply(sceneState, first, scheduleRender, mount).applied, true);
+  const stampAfterFirst = entry._instanceStreamRevision;
+  assert.equal(entry.transforms![0], 1);
+  assert.equal(apply(sceneState, second, scheduleRender, mount).applied, true, "the +1 revision is not stale");
+  assert.equal(entry.transforms![0], 2, "the second payload reached the batch");
+  assert.notEqual(entry._instanceStreamRevision, stampAfterFirst, "the local change stamp advances");
+  assert.deepEqual(apply(sceneState, first, scheduleRender, mount), { applied: false, reason: "stale-revision" });
+});

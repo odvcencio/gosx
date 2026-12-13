@@ -99,12 +99,23 @@ func (d *Document) SetAccessorData(index int, values []float64, accessorType str
 	if err != nil {
 		return err
 	}
-	payload := make([]byte, len(values)*size)
+	elemSize := components * size
+	stride := elemSize
+	if target == TargetArrayBuffer {
+		// Vertex attributes need four-byte element alignment, so pad
+		// short elements and record the stride on the view.
+		stride = (elemSize + 3) &^ 3
+	}
+	count := len(values) / components
+	payload := make([]byte, count*stride)
 	for i, value := range values {
-		writeComponent(payload[i*size:], value, componentType, normalized)
+		elem := (i / components) * stride
+		writeComponent(payload[elem+(i%components)*size:], value, componentType, normalized)
 	}
 	view := d.appendView(payload, target)
-	count := len(values) / components
+	if stride != elemSize {
+		d.BufferViews[view].ByteStride = stride
+	}
 
 	accessor := d.Accessors[index]
 	accessor.BufferView = &view
@@ -140,12 +151,21 @@ func (d *Document) SetAccessorInts(index int, values []int32, accessorType strin
 	if err != nil {
 		return err
 	}
-	payload := make([]byte, len(values)*size)
+	elemSize := components * size
+	stride := elemSize
+	if target == TargetArrayBuffer {
+		stride = (elemSize + 3) &^ 3
+	}
+	payload := make([]byte, (len(values)/components)*stride)
 	for i, value := range values {
+		elem := (i / components) * stride
 		// Pass normalized as false so the writer stores the integer unchanged.
-		writeComponent(payload[i*size:], float64(value), componentType, false)
+		writeComponent(payload[elem+(i%components)*size:], float64(value), componentType, false)
 	}
 	view := d.appendView(payload, target)
+	if stride != elemSize {
+		d.BufferViews[view].ByteStride = stride
+	}
 
 	stored := make([]float64, len(values))
 	for i, value := range values {
@@ -237,6 +257,30 @@ func (d *Document) AccessorUseCount() map[int]int {
 					counts[accessor]++
 				}
 			}
+		}
+	}
+	for _, skin := range d.Skins {
+		if skin.InverseBindMatrices != nil {
+			counts[*skin.InverseBindMatrices]++
+		}
+	}
+	for _, animation := range d.Animations {
+		for _, sampler := range animation.Samplers {
+			counts[sampler.Input]++
+			counts[sampler.Output]++
+		}
+	}
+	for _, node := range d.Nodes {
+		for _, accessor := range nodeInstanceAccessors(node) {
+			counts[accessor]++
+		}
+	}
+	if !d.accessorGCSafe() {
+		// A reference may sit in extension JSON this package does not
+		// model. Treat every accessor as shared so no caller rewrites
+		// one in place underneath it.
+		for index := range d.Accessors {
+			counts[index]++
 		}
 	}
 	return counts
@@ -348,7 +392,7 @@ func (d *Document) assemble() (map[string]json.RawMessage, []byte, error) {
 			return nil, nil, fmt.Errorf("%w: bufferView %d names buffer %d", ErrFormat, index, view.Buffer)
 		}
 		source := d.binary[view.Buffer]
-		if view.ByteOffset+view.ByteLength > len(source) {
+		if view.ByteOffset < 0 || view.ByteLength < 0 || int64(view.ByteOffset)+int64(view.ByteLength) > int64(len(source)) {
 			return nil, nil, fmt.Errorf("%w: bufferView %d runs past its buffer", ErrFormat, index)
 		}
 		bytesOfView := source[view.ByteOffset : view.ByteOffset+view.ByteLength]
@@ -469,6 +513,11 @@ func (d *Document) writeChangedSections(root map[string]json.RawMessage) error {
 	}
 	if d.extensionsDirty {
 		if err := setSection(root, "extensionsUsed", d.ExtensionsUsed); err != nil {
+			return err
+		}
+	}
+	if d.extensionsRequiredDirty {
+		if err := setSection(root, "extensionsRequired", d.ExtensionsRequired); err != nil {
 			return err
 		}
 	}

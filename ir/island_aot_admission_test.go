@@ -115,9 +115,6 @@ func TestIslandAOTRejectsUnresolvedCallableNames(t *testing.T) {
 		{"field length", "", "", `return <div>{props.Label.length}</div>`},
 		{"method length", "", "", `return <div>{props.Label.Len()}</div>`},
 		{"method conversion", "", "", `return <div>{props.Initial.ToString()}</div>`},
-		{"function conversion", "", "", "count := signal.New[string](string(0))\nreturn <div>{count}</div>"},
-		{"generic call initializer", `func label[T any](n int) string { return "ready" }`, "", "count := signal.New[string](label[string](0))\nreturn <div>{count}</div>"},
-		{"unproved call initializer", "", "", "count := signal.New[string](props.Label.Get())\nreturn <div>{count}</div>"},
 		{"shadowed true", `const true = false`, "", `return <div>{true}</div>`},
 		{"shadowed false", `const false = true`, "", `return <div>{false}</div>`},
 		{"shadowed constructor", `var signal = 0`, "", "count := signal.New(0)\nreturn <div>{count}</div>"},
@@ -128,6 +125,27 @@ func TestIslandAOTRejectsUnresolvedCallableNames(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := parseAOTAdmission(t, tc.prelude, tc.parameter, "int32", tc.body)
 			assertAOTAdmissionRejected(t, p)
+		})
+	}
+	// Unresolved calls in signal-initializer position are rejected by VM
+	// lowering itself: emitSignalDefs surfaces ParseExpr errors instead of
+	// falling back to a literal string of the initializer source. AOT must
+	// still refuse them with an aot_ diagnostic rather than admit them.
+	for _, tc := range []struct{ name, prelude, body, want string }{
+		{"function conversion", "", "count := signal.New[string](string(0))\nreturn <div>{count}</div>", `unknown function "string"`},
+		{"generic call initializer", `func label[T any](n int) string { return "ready" }`, "count := signal.New[string](label[string](0))\nreturn <div>{count}</div>", `unexpected token "("`},
+		{"unproved call initializer", "", "count := signal.New[string](props.Label.Get())\nreturn <div>{count}</div>", `unknown method "Get"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := parseAOTAdmission(t, tc.prelude, "", "int32", tc.body)
+			if _, err := ir.LowerIsland(p, 0); err == nil || !strings.Contains(err.Error(), "emit signal count initializer: "+tc.want) {
+				t.Fatalf("VM lowering admitted an unresolved initializer call: %v", err)
+			}
+			_, err := ir.LowerIslandAOT(p, 0)
+			var diagnostic *ir.DiagnosticsError
+			if !errors.As(err, &diagnostic) || len(diagnostic.Diagnostics) == 0 || !strings.HasPrefix(diagnostic.Diagnostics[0].Code, "aot_") {
+				t.Fatalf("AOT admitted an unresolved initializer call: %v", err)
+			}
 		})
 	}
 }

@@ -43,14 +43,31 @@ func DecodeBase64Props(b64 string) []byte {
 	if b64 == "" {
 		return nil
 	}
-	decoded := js.Global().Call("atob", b64)
-	return []byte(decoded.String())
+	decoded := js.Global().Call("atob", b64).String()
+	// atob returns a binary string: each byte is a code point in
+	// U+0000..U+00FF. Converting it as UTF-8 text would corrupt
+	// non-ASCII props, so map code points back to their bytes.
+	out := make([]byte, 0, len(decoded))
+	for _, r := range decoded {
+		if r < 256 {
+			out = append(out, byte(r))
+		} else {
+			out = append(out, string(r)...)
+		}
+	}
+	return out
 }
 
 // RequestFrameJS signals to the JS bootstrap via the exported surface hook
 // that this canvas wants the next animation frame. Exported for runtime use.
 func RequestFrameJS(el js.Value) {
-	js.Global().Call("__gosx_surface_request_frame", el.Get("id"))
+	fn := js.Global().Get("__gosx_surface_request_frame")
+	if fn.Type() != js.TypeFunction {
+		// The shipped bootstrap drives frames itself and installs no
+		// legacy scheduler hook; there is nothing to signal.
+		return
+	}
+	fn.Invoke(el.Get("id"))
 }
 
 // El returns the underlying HTMLCanvasElement js.Value.

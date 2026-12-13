@@ -337,3 +337,50 @@ func TestPropSetWritesOneNamedMeshPerProp(t *testing.T) {
 		t.Fatal("a prop is not skinned")
 	}
 }
+
+func TestModel256JointsRoundTrip(t *testing.T) {
+	_, mesh := legRig(t)
+	build := func(jointCount int) *Model {
+		sk := &Skeleton{}
+		for i := 0; i < jointCount; i++ {
+			parent := -1
+			if i > 0 {
+				parent = i - 1
+			}
+			sk.Joints = append(sk.Joints, Joint{Name: "j" + strings.Repeat(".", i+1), Parent: parent, Bind: Vec3{0, float64(i), 0}})
+		}
+		return &Model{Generator: "test", MeshName: "fig", Skeleton: sk, Mesh: mesh}
+	}
+	// Bind the first vertex to the last joint slot of a 256-joint palette.
+	m := build(256)
+	mesh.Skin[0] = Rigid(255)
+	d, err := m.Document()
+	if err != nil {
+		t.Fatalf("256 joints: %v", err)
+	}
+	glb, err := d.WriteGLB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := gltfedit.Parse(glb, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prim := back.Meshes[0].Primitives[0]
+	values, _, err := back.ReadAccessor(prim.Attributes["JOINTS_0"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, v := range values {
+		if v == 255 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("joint index 255 did not round-trip")
+	}
+	if _, err := build(257).Document(); err == nil {
+		t.Fatal("257 joints accepted, want an error")
+	}
+}

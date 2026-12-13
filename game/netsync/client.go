@@ -243,6 +243,13 @@ type Client struct {
 	authTick  uint64
 	authAt    time.Duration
 	haveAuth  bool
+	// aoiTick is the latest area-of-interest entity-view tick. It is tracked
+	// separately because an AOI update carries no restorable simulation
+	// state: it must never advance the authoritative tick a full snapshot
+	// is judged against.
+	aoiTick   uint64
+	aoiAt     time.Duration
+	haveAOI   bool
 	newAuth   bool
 	authSeats [wire.MaxSeats]remoteSeat
 	nAuthSeat int
@@ -635,7 +642,7 @@ func (c *Client) onFrame(frame []byte) {
 	switch kind {
 	case wire.KindWelcome:
 		var w wire.Welcome
-		if w.Decode(frame) != nil || w.Version != wire.Version || w.Mode != c.mode.Name || w.Seats != c.mode.Seats {
+		if w.Decode(frame) != nil || w.Version != wire.Version || w.Mode != c.mode.Name || w.Seats != c.mode.Seats || w.TickRate != c.mode.TickRate {
 			c.stats.DecodeErrors++
 			c.dropConn(1000, "protocol mismatch")
 			c.fallback("server runs another protocol or mode")
@@ -643,6 +650,7 @@ func (c *Client) onFrame(frame []byte) {
 		}
 		if c.haveAuth && c.welcome.Code != w.Code {
 			c.haveAuth = false // a different room: its ticks are not ours
+			c.haveAOI = false
 		}
 		c.welcome, c.haveWelcome, c.seat = w, true, w.Seat
 		if w.Token != "" && w.Token != c.token {
@@ -681,8 +689,8 @@ func (c *Client) onFrame(frame []byte) {
 			return
 		}
 		c.stats.AOISnapshots++
-		if !c.haveAuth || tick > c.authTick {
-			c.authTick, c.authAt, c.haveAuth = tick, now, true
+		if !c.haveAOI || tick > c.aoiTick {
+			c.aoiTick, c.aoiAt, c.haveAOI = tick, now, true
 		}
 		if c.cfg.OnAOISnapshot != nil {
 			c.cfg.OnAOISnapshot(tick, ents)
@@ -755,12 +763,21 @@ func (c *Client) estimateServer(now time.Duration) (float64, bool) {
 	if t, ok := c.sync.serverTick(now, c.period); ok {
 		return t, true
 	}
-	if !c.haveAuth {
+	if !c.haveAuth && !c.haveAOI {
 		return 0, false
 	}
 	// Before the first timed pong: the newest snapshot left the server about
 	// half a round trip ago.
-	return float64(c.authTick) + float64(now-c.authAt+c.sync.rtt()/2)/float64(c.period), true
+	best := 0.0
+	if c.haveAuth {
+		best = float64(c.authTick) + float64(now-c.authAt+c.sync.rtt()/2)/float64(c.period)
+	}
+	if c.haveAOI {
+		if cand := float64(c.aoiTick) + float64(now-c.aoiAt+c.sync.rtt()/2)/float64(c.period); !c.haveAuth || cand > best {
+			best = cand
+		}
+	}
+	return best, true
 }
 
 // targetTick is where the predicted clock should be now: the server's

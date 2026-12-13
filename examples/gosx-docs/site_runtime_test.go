@@ -440,3 +440,32 @@ func TestSiteDocumentsAreMachineReadableAndExcludeTestRoutes(t *testing.T) {
 		t.Fatalf("unexpected robots body %q", body)
 	}
 }
+
+func TestVerifyBuildAssetsRejectsMissingGoWASMAndScene3DRuntimeChunks(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		manifest string
+		want     string
+	}{
+		{
+			name:     "missing smoke worker",
+			manifest: `{"goWASM":{"smoke-worker":{"file":"smoke-worker.abcd1234.wasm","size":1}}}`,
+			want:     "smoke-worker.abcd1234.wasm",
+		},
+		{
+			name:     "missing scene3d data texture chunk",
+			manifest: `{"runtime":{"bootstrapFeatureScene3dDataTexture":{"file":"bootstrap-feature-scene3d-data-texture.js","size":1}}}`,
+			want:     "bootstrap-feature-scene3d-data-texture.js",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, "build.json"), []byte(test.manifest), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := verifyBuildAssets(root); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("verifyBuildAssets() = %v; want error containing %q", err, test.want)
+			}
+		})
+	}
+}

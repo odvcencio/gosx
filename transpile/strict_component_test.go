@@ -548,3 +548,43 @@ func Page() Node {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+func TestTranspileStrictSpreadCallKeepsChildrenAndSlots(t *testing.T) {
+	source := []byte(`package app
+type PanelProps struct {
+	Tone string
+}
+component Panel(props: PanelProps) {
+	return <section>{slotTitle}{children}</section>
+}
+component Wrap(props: PanelProps) {
+	return <Panel {...props}><b>kept</b><span slot="Title">Head</span></Panel>
+}
+`)
+	out, err := Transpile(source, Options{SourceFile: "page.gsx"})
+	if err != nil {
+		t.Fatalf("Transpile: %v", err)
+	}
+	want := `Panel(props, gosx.El("span", gosx.Text("Head")), gosx.El("b", gosx.Text("kept")))`
+	if !strings.Contains(out, want) {
+		t.Fatalf("missing spread call with slot then children %q in:\n%s", want, out)
+	}
+	selfClosing := []byte(`package app
+type PanelProps struct {
+	Tone string
+}
+component Panel(props: PanelProps) {
+	return <section>{slotTitle}{children}</section>
+}
+component Wrap(props: PanelProps) {
+	return <Panel {...props} />
+}
+`)
+	out, err = Transpile(selfClosing, Options{SourceFile: "page.gsx"})
+	if err != nil {
+		t.Fatalf("Transpile self-closing: %v", err)
+	}
+	if want := `Panel(props, gosx.Node{})`; !strings.Contains(out, want) {
+		t.Fatalf("missing self-closing spread call with empty slot %q in:\n%s", want, out)
+	}
+}

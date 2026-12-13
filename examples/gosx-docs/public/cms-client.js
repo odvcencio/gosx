@@ -31,6 +31,7 @@
   };
 
   var PULSE_MS = 700;
+  var MAX_BLOCKS = 60;
   var PUBLISHED_LABEL_MS = 1600;
   var FEEDBACK_MS = 4000;
 
@@ -103,6 +104,10 @@
   function addBlock(kind) {
     var def = BLOCK_DEFS[kind];
     if (!def) return;
+    if (nextIndex >= MAX_BLOCKS) {
+      announce("A document may contain at most " + MAX_BLOCKS + " blocks.");
+      return;
+    }
 
     var index = nextIndex++;
     var editorBlock = buildEditorBlock(kind, def, index);
@@ -234,9 +239,9 @@
       for (var j = 0; j < fields.length; j++) {
         values.push(fields[j].getAttribute("data-preview-field") + "=" + fields[j].value);
       }
-      parts.push(values.join("|"));
+      parts.push(values);
     }
-    return parts.join("~~");
+    return JSON.stringify(parts);
   }
 
   function updateUnsavedState() {

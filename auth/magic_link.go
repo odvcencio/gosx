@@ -28,6 +28,10 @@ var (
 	ErrMagicLinkBaseURLRequired = fmt.Errorf("auth: magic link needs BaseURL or AllowedHosts: %w", ErrOriginNotConfigured)
 )
 
+const magicLinkMaxJSONBodyBytes = 16 << 10
+
+var errMagicLinkBodyTooLarge = errors.New("magic link request body too large")
+
 // MagicLinkToken is a persisted sign-in token awaiting consumption.
 type MagicLinkToken struct {
 	Token     string    `json:"token"`
@@ -368,9 +372,13 @@ func (m *MagicLinks) Consume(r *http.Request, token string) (User, string, error
 // RequestHandler accepts an email, issues a magic link, and sends it.
 func (m *MagicLinks) RequestHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		email, next, err := readMagicLinkRequest(r)
+		email, next, err := readMagicLinkRequest(w, r)
 		if err != nil {
-			writeMagicLinkError(w, r, http.StatusBadRequest, err)
+			status := http.StatusBadRequest
+			if errors.Is(err, errMagicLinkBodyTooLarge) {
+				status = http.StatusRequestEntityTooLarge
+			}
+			writeMagicLinkError(w, r, status, err)
 			return
 		}
 		delivery, err := m.Send(r, email, next)
@@ -468,13 +476,17 @@ func (m *MagicLinks) callbackURL(r *http.Request, token string) (string, error) 
 	return base + m.path + "?token=" + url.QueryEscape(token), nil
 }
 
-func readMagicLinkRequest(r *http.Request) (string, string, error) {
+func readMagicLinkRequest(w http.ResponseWriter, r *http.Request) (string, string, error) {
 	if requestWantsJSON(r) {
 		var payload struct {
 			Email string `json:"email"`
 			Next  string `json:"next"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, magicLinkMaxJSONBodyBytes)).Decode(&payload); err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				return "", "", errMagicLinkBodyTooLarge
+			}
 			return "", "", fmt.Errorf("invalid magic link request payload")
 		}
 		return payload.Email, payload.Next, nil

@@ -59,6 +59,10 @@ type Room struct {
 	seats      []*seat
 	links      map[string]attachment
 	spectators int
+	// spectatorReservations holds claim tokens for spectators that have
+	// been admitted but not yet attached, so concurrent claims cannot
+	// oversubscribe the spectator limit between claim and attach.
+	spectatorReservations map[string]struct{}
 
 	sim        sim.Simulation
 	tick       uint64
@@ -133,7 +137,7 @@ func newRoom(s *Server, m mode.Mode, code string, public bool, seed uint64, now 
 	r := &Room{
 		srv: s, code: code, mode: m, public: public, period: m.Period(), seed: seed,
 		phase: PhaseLobby, created: now, lastHuman: now,
-		links: make(map[string]attachment), done: make(chan struct{}),
+		links: make(map[string]attachment), spectatorReservations: make(map[string]struct{}), done: make(chan struct{}),
 		seatStates: make([]wire.SeatState, m.Seats),
 		inputs:     mode.NewInputs(m.Seats, m.InputSize),
 		rewind:     NewHitboxRewindBuffer(s.cfg.Rewind),
@@ -686,8 +690,13 @@ func (r *Room) claim(req JoinRequest, now time.Duration) (ticket, error) {
 			return ticket{seat: i, token: s.token}, nil
 		}
 	}
-	if r.spectators < r.srv.cfg.MaxSpectators {
-		return ticket{seat: -1}, nil
+	if r.spectators+len(r.spectatorReservations) < r.srv.cfg.MaxSpectators {
+		token := newToken()
+		if r.spectatorReservations == nil {
+			r.spectatorReservations = make(map[string]struct{})
+		}
+		r.spectatorReservations[token] = struct{}{}
+		return ticket{seat: -1, token: token}, nil
 	}
 	return ticket{}, ErrRoomFull
 }
@@ -710,6 +719,18 @@ func (r *Room) resume(token string, now time.Duration) (ticket, bool) {
 	return ticket{}, false
 }
 
+// releaseSpectatorReservation frees a spectator claim that never attached
+// (for example a failed WebSocket upgrade). It is a no-op once the
+// reservation has been converted by attach.
+func (r *Room) releaseSpectatorReservation(token string) {
+	if token == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.spectatorReservations, token)
+}
+
 // attach binds a connected link to its reserved seat and greets it.
 func (r *Room) attach(l link, index int, token string) {
 	r.mu.Lock()
@@ -730,6 +751,11 @@ func (r *Room) attach(l link, index int, token string) {
 		}
 		s.client, s.expires = l.id(), 0
 	} else {
+		// Convert the claim reservation (if any) into an attached
+		// spectator. The reservation token is internal: spectators do
+		// not receive it in their welcome.
+		delete(r.spectatorReservations, token)
+		token = ""
 		r.spectators++
 	}
 	r.links[l.id()] = attachment{link: l, seat: index}

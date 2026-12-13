@@ -163,3 +163,21 @@ func abs32(v float32) float32 {
 	}
 	return v
 }
+
+func TestSampleChannelSTEPAtInteriorKey(t *testing.T) {
+	ch := engine.RenderAnimationChannel{
+		Property: "translation", Interpolation: "STEP",
+		Times:  []float64{0, 1, 2},
+		Values: []float64{0, 10, 20},
+	}
+	cases := []struct {
+		at   float64
+		want float32
+	}{{0.999, 0}, {1.0, 10}, {1.001, 10}}
+	for _, tc := range cases {
+		got := sampleChannel(ch, 1, tc.at)
+		if got[0] != tc.want {
+			t.Errorf("STEP at %v = %v, want %v", tc.at, got[0], tc.want)
+		}
+	}
+}

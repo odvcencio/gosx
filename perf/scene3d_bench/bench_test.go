@@ -3,11 +3,18 @@ package scene3d_bench
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"m31labs.dev/gosx/browsertest"
 )
@@ -288,7 +295,14 @@ func TestOfflineHarnessGeneratorsAndChromeFlags(t *testing.T) {
 	if !ok {
 		t.Fatal("missing pbr-postfx-hero")
 	}
-	html, err := RenderReferenceHTML(spec, ReferenceHarnessConfig{
+	// The reference harness refuses workloads it does not implement (see
+	// TestRenderReferenceHTMLRejectsUnimplementedWorkloads); exercise the
+	// offline rendering assertions on a workload it does implement.
+	referenceSpec, ok := LookupWorkload(WorkloadUniqueMeshes)
+	if !ok {
+		t.Fatal("missing 1k-unique-meshes")
+	}
+	html, err := RenderReferenceHTML(referenceSpec, ReferenceHarnessConfig{
 		ThreeJSScriptBody: "window.THREE = {};",
 	})
 	if err != nil {
@@ -297,7 +311,7 @@ func TestOfflineHarnessGeneratorsAndChromeFlags(t *testing.T) {
 	if strings.Contains(html, "https://") || strings.Contains(html, "http://") {
 		t.Fatalf("offline reference HTML must not embed external URLs:\n%s", html)
 	}
-	if !strings.Contains(html, `"id":"pbr-postfx-hero"`) {
+	if !strings.Contains(html, `"id":"1k-unique-meshes"`) {
 		t.Fatal("reference HTML missing serialized workload spec")
 	}
 
@@ -312,5 +326,165 @@ func TestOfflineHarnessGeneratorsAndChromeFlags(t *testing.T) {
 	runner := BrowserRunner{}
 	if _, err := runner.Run(context.Background(), spec); err == nil {
 		t.Fatal("expected error when GoSXURLForSpec is nil")
+	}
+}
+
+const stubThreeJS = `
+window.THREE = {
+  WebGLRenderer: class { constructor() { this.shadowMap = {}; this.info = { render: { calls: 7 }, memory: { geometries: 1, textures: 2 } }; } setPixelRatio() {} setSize() {} render() {} },
+  Scene: class { add() {} },
+  Color: class {},
+  PerspectiveCamera: class { constructor() { this.position = { set() {} }; } lookAt() {} },
+  AmbientLight: class {},
+  DirectionalLight: class { constructor() { this.position = { set() {} }; } },
+  BoxGeometry: class {},
+  SphereGeometry: class {},
+  MeshStandardMaterial: class {},
+  Mesh: class { constructor() { this.position = { set() {} }; this.rotation = { y: 0 }; } },
+  InstancedMesh: class { constructor() { this.instanceMatrix = {}; } setMatrixAt() {} },
+  Object3D: class { constructor() { this.position = { set() {} }; this.matrix = {}; } updateMatrix() {} },
+};
+`
+
+const referenceRunnerJS = `
+const fs = require("fs");
+const vm = require("vm");
+const source = fs.readFileSync(process.argv[2], "utf8");
+const expectedFrames = Number(process.argv[3]);
+const rafQueue = [];
+let nowMs = 0;
+const canvas = { width: 0, height: 0, style: {} };
+const context = {
+  console,
+  performance: { now: () => nowMs },
+  document: {
+    readyState: "complete",
+    getElementById: () => canvas,
+    addEventListener: () => {},
+  },
+  requestAnimationFrame: (cb) => { rafQueue.push(cb); },
+};
+context.window = context;
+context.globalThis = context;
+vm.runInNewContext(source, context);
+let t = 0;
+while (rafQueue.length && t < 10000) {
+  t += 16;
+  nowMs = t;
+  const cb = rafQueue.shift();
+  cb(t);
+}
+const result = context.__benchResult;
+if (context.__benchDone !== true) throw new Error("harness did not publish __benchDone");
+if (!result) throw new Error("harness did not publish __benchResult");
+if (typeof result.coldStartMs !== "number") throw new Error("coldStartMs is not a number: " + String(result.coldStartMs));
+if (!Array.isArray(result.frames) || result.frames.length !== expectedFrames) {
+  throw new Error("frames = " + (result.frames && result.frames.length) + ", want " + expectedFrames);
+}
+console.log("ok coldStartMs=" + result.coldStartMs + " frames=" + result.frames.length);
+`
+
+func harnessScriptFromHTML(t *testing.T, html string) string {
+	t.Helper()
+	start := strings.Index(html, "<script>\n")
+	end := strings.LastIndex(html, "</script>")
+	if start < 0 || end < 0 || end <= start {
+		t.Fatalf("rendered reference HTML has no inline harness script")
+	}
+	return html[start+len("<script>\n") : end]
+}
+
+func TestReferenceHTMLPublishesResultForFrameCounts(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skipf("node not available: %v", err)
+	}
+	dir := t.TempDir()
+	runner := filepath.Join(dir, "runner.cjs")
+	if err := os.WriteFile(runner, []byte(referenceRunnerJS), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name          string
+		warmup        int
+		measured      int
+		expectedFrame int
+	}{
+		{name: "single measured frame", warmup: 0, measured: 1, expectedFrame: 1},
+		{name: "warmup plus measured frames", warmup: 1, measured: 2, expectedFrame: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := WorkloadSpec{
+				ID: WorkloadUniqueMeshes, Name: "test", Width: 64, Height: 64,
+				WarmupFrames: tc.warmup, MeasuredFrames: tc.measured, MeshCount: 2, LightCount: 1,
+			}
+			htmlDoc, err := RenderReferenceHTML(spec, ReferenceHarnessConfig{ThreeJSScriptBody: stubThreeJS})
+			if err != nil {
+				t.Fatal(err)
+			}
+			harnessPath := filepath.Join(dir, "harness.js")
+			if err := os.WriteFile(harnessPath, []byte(harnessScriptFromHTML(t, htmlDoc)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command(node, runner, harnessPath, fmt.Sprint(tc.expectedFrame)).CombinedOutput()
+			if err != nil {
+				t.Fatalf("reference harness run failed: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
+func TestRenderReferenceHTMLRejectsUnimplementedWorkloads(t *testing.T) {
+	for _, id := range []WorkloadID{Workload500SkinnedRigs, WorkloadPBRPostFXHero} {
+		spec, ok := LookupWorkload(id)
+		if !ok {
+			t.Fatalf("canonical workload %s missing", id)
+		}
+		if _, err := RenderReferenceHTML(spec, ReferenceHarnessConfig{}); err == nil {
+			t.Fatalf("RenderReferenceHTML(%s) succeeded, want unsupported-workload error", id)
+		}
+	}
+	spec, _ := LookupWorkload(WorkloadUniqueMeshes)
+	if _, err := RenderReferenceHTML(spec, ReferenceHarnessConfig{}); err != nil {
+		t.Fatalf("RenderReferenceHTML(%s) = %v, want success", spec.ID, err)
+	}
+}
+
+func TestCollectRunColdStartIncludesPreloadWork(t *testing.T) {
+	if _, err := browsertest.FindChrome(); err != nil {
+		t.Skipf("chrome not available: %v", err)
+	}
+	spec := WorkloadSpec{
+		ID: WorkloadColdStartFirstFrame, Name: "test", Width: 64, Height: 64,
+		WarmupFrames: 0, MeasuredFrames: 1, MeshCount: 1, LightCount: 1,
+	}
+	collector, err := RenderGoSXCollectorJS(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html><html><body><div id="mount"></div><script>
+			var start = Date.now();
+			while (Date.now() - start < 400) {}
+			var mount = document.getElementById("mount");
+			mount.setAttribute("data-gosx-scene3d-renderer", "webgpu");
+			mount.setAttribute("data-gosx-scene3d-mounted", "true");
+		</script></body></html>`)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	browser, err := LaunchBrowser(ctx, BrowserConfig{Timeout: 30 * time.Second})
+	if err != nil {
+		t.Skipf("launch browser: %v", err)
+	}
+	defer browser.Close()
+	input, err := collectRunFromURL(browser.Context, srv.URL, collector)
+	if err != nil {
+		t.Fatalf("collectRunFromURL: %v", err)
+	}
+	if input.ColdStartMS < 300 {
+		t.Fatalf("coldStartMs = %.1f, want >= 300 (the fixture spends 400ms before load)", input.ColdStartMS)
 	}
 }

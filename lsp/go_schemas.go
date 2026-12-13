@@ -1,6 +1,7 @@
 package lsp
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -15,6 +16,10 @@ type goSchemaDir struct {
 	overlays map[string]strictcomponent.GoSchemaFile
 	packages map[string]map[string]map[string]string
 	err      error
+	// siblings caches sibling .gsx summaries for this directory only.
+	// It is dropped with the goSchemaDir on last close and cleared
+	// whenever rebuild() changes packages or reload() changes err.
+	siblings *siblingCache
 }
 
 func goDocumentPath(uri string) (string, bool) {
@@ -37,7 +42,7 @@ func (s *server) openSchemaDir(uri string) {
 	if s.watcher != nil {
 		_ = s.watcher.Add(dir)
 	}
-	cache := &goSchemaDir{overlays: make(map[string]strictcomponent.GoSchemaFile)}
+	cache := &goSchemaDir{overlays: make(map[string]strictcomponent.GoSchemaFile), siblings: newSiblingCache()}
 	s.schemaDirs[dir] = cache
 	for path, overlay := range s.goBuffers {
 		if filepath.Dir(path) == dir {
@@ -70,6 +75,9 @@ func (cache *goSchemaDir) reload(dir string) bool {
 	}
 	cache.files, cache.err = strictcomponent.ReadGoSchemaDir(dir)
 	changed := cache.rebuild()
+	if (cache.err != nil && previousError != cache.err.Error()) || (cache.err == nil && previousError != "") {
+		cache.siblings.clear()
+	}
 	if cache.err != nil {
 		return changed || previousError != cache.err.Error()
 	}
@@ -82,6 +90,7 @@ func (cache *goSchemaDir) rebuild() bool {
 		return false
 	}
 	cache.packages = packages
+	cache.siblings.clear()
 	return true
 }
 
@@ -135,7 +144,13 @@ func (s *server) updateGoFile(path string) error {
 		}
 		return nil
 	}
-	cache.files[name] = strictcomponent.ReadGoSchemaFile(path)
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		// Removed/renamed away: drop the disk entry so former filenames do
+		// not accumulate. Any editor overlay in cache.overlays is retained.
+		delete(cache.files, name)
+	} else {
+		cache.files[name] = strictcomponent.ReadGoSchemaFile(path)
+	}
 	if cache.rebuild() {
 		return s.publishDirDiagnostics(dir)
 	}

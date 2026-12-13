@@ -54,6 +54,12 @@ func TestScalarOpcodeParityCoverage(t *testing.T) {
 	for _, c := range cases {
 		source, index, err := compileCase(c)
 		if err != nil {
+			// gosx.Compile validation lowers islands, so a case the island
+			// lowerer rejects (e.g. signal Update) fails here, before the
+			// LowerIsland call below can report it. Skip it the same way.
+			if c.Unsupported[VM] != "" {
+				continue
+			}
 			t.Fatalf("case %s: %v", c.ID, err)
 		}
 		lowered, err := ir.LowerIsland(source, index)

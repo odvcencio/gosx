@@ -17,6 +17,7 @@ package bridge
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"m31labs.dev/gosx/client/videosync"
 )
@@ -39,6 +40,12 @@ func (b *Bridge) NewVideoSync(id string, configJSON string) error {
 		if err := json.Unmarshal([]byte(configJSON), &cfg); err != nil {
 			return err
 		}
+	}
+	if cfg.MaxLatencySamples <= 0 {
+		return fmt.Errorf("videosync: MaxLatencySamples must be positive, got %d", cfg.MaxLatencySamples)
+	}
+	if cfg.MaxSeeksPerMinute < 0 {
+		return fmt.Errorf("videosync: MaxSeeksPerMinute must not be negative, got %d", cfg.MaxSeeksPerMinute)
 	}
 	if b.videoSyncEngines == nil {
 		b.videoSyncEngines = make(map[string]*videosync.Engine)

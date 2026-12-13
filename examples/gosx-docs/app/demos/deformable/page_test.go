@@ -4,6 +4,7 @@ import (
 	"math"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
 	"m31labs.dev/gosx/route"
@@ -27,6 +28,9 @@ func TestDeformableDemoSelectsServedEOSCheckpoint(t *testing.T) {
 		props := page.(map[string]any)["scene"].(scene.Props)
 		if got := props.Deformables[0].Solver.OptimizerModel; got != tc.want {
 			t.Errorf("%q: native Scene3D model = %q, want %q", tc.query, got, tc.want)
+		}
+		if !props.Deformables[0].Solver.WaitForOptimizer {
+			t.Errorf("%q: WaitForOptimizer = false, want true (optimizer model %q is the allowlisted preload)", tc.query, tc.want)
 		}
 	}
 }
@@ -56,6 +60,72 @@ func TestDeformableChoicesKeepSelectedLookAndModel(t *testing.T) {
 		if selected != 1 {
 			t.Errorf("%s has %d active choices", group, selected)
 		}
+	}
+}
+
+func TestDeformableShortLabelsAndSelection(t *testing.T) {
+	for _, tc := range []struct {
+		slug, want string
+	}{
+		{MaterialVelvetSheen, "Velvet"},
+		{MaterialBacklitSilk, "Silk"},
+		{MaterialHeavyWool, "Wool"},
+		{MaterialBrushedAlloy, "Alloy"},
+		{LightingAtelier, "Daylight"},
+		{LightingChiaroscuro, "Amber"},
+		{LightingCyberSilk, "Neon"},
+		{"unknown", "Fallback"},
+	} {
+		if got := shortLabel(tc.slug, "Fallback"); got != tc.want {
+			t.Errorf("shortLabel(%q) = %q, want %q", tc.slug, got, tc.want)
+		}
+	}
+
+	req := httptest.NewRequest("GET", "/demos/deformable?lighting=cyber-silk&material=wool&k=5", nil)
+	page, err := loadDeformableDemo(&route.RouteContext{Request: req}, route.FilePage{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := page.(map[string]any)
+	if got, want := data["solverSummary"], "Solver settings · 5 iterations · 96-wide"; got != want {
+		t.Errorf("solverSummary = %v, want %q", got, want)
+	}
+	for _, group := range []struct {
+		name, wantSlug, wantLabel string
+		want                      map[string]string
+	}{
+		{"surfaces", MaterialHeavyWool, "Wool", map[string]string{MaterialVelvetSheen: "Velvet", MaterialBacklitSilk: "Silk", MaterialHeavyWool: "Wool", MaterialBrushedAlloy: "Alloy"}},
+		{"lights", LightingCyberSilk, "Neon", map[string]string{LightingAtelier: "Daylight", LightingChiaroscuro: "Amber", LightingCyberSilk: "Neon"}},
+	} {
+		choices := data[group.name].([]sceneChoice)
+		if len(choices) != len(group.want) {
+			t.Errorf("%s has %d choices, want %d", group.name, len(choices), len(group.want))
+		}
+		for _, choice := range choices {
+			label, ok := group.want[choice.Slug]
+			if !ok {
+				t.Errorf("%s has non-canonical swatch %q", group.name, choice.Slug)
+				continue
+			}
+			if choice.Label != label {
+				t.Errorf("%s %q label = %q, want %q", group.name, choice.Slug, choice.Label, label)
+			}
+			if choice.Current && (choice.Slug != group.wantSlug || choice.Label != group.wantLabel) {
+				t.Errorf("%s active choice = %q/%q, want %q/%q", group.name, choice.Slug, choice.Label, group.wantSlug, group.wantLabel)
+			}
+		}
+	}
+	active := 0
+	for _, choice := range data["budgets"].([]sceneChoice) {
+		if choice.Current {
+			active++
+			if choice.Label != "5" {
+				t.Errorf("active budget = %q, want 5", choice.Label)
+			}
+		}
+	}
+	if active != 1 {
+		t.Errorf("budgets has %d active choices, want 1", active)
 	}
 }
 
@@ -128,15 +198,35 @@ func TestReplayKeepsFixedBudgetAndFoldSurface(t *testing.T) {
 		}
 		for _, node := range props.Graph.Nodes {
 			if mesh, ok := node.(scene.Mesh); ok && mesh.ID == PresetClothFold {
-				if mesh.Material.(scene.StandardMaterial).Color != standardMaterialForPreset(MaterialHeavyWool).Color {
+				material, ok := mesh.Material.(scene.CustomMaterial)
+				if !ok {
+					t.Fatalf("fold material = %T, want scene.CustomMaterial", mesh.Material)
+				}
+				if material.ShaderBackend != "selena" {
+					t.Fatalf("fold shader backend = %q, want %q", material.ShaderBackend, "selena")
+				}
+				if material.ShaderLayout["kind"] != "surface" {
+					t.Fatalf("fold shader layout kind = %q, want %q", material.ShaderLayout["kind"], "surface")
+				}
+				if !strings.Contains(material.FragmentWGSL, "selenaSurface") {
+					t.Fatal("fold custom material FragmentWGSL has no Selena surface hook")
+				}
+				if !strings.Contains(material.FragmentGLSL, "selenaSurface") {
+					t.Fatal("fold custom material FragmentGLSL has no Selena surface hook")
+				}
+				want := standardMaterialForPreset(MaterialHeavyWool)
+				if material.StandardMaterial.Color != want.Color {
 					t.Fatal("fold overwrote wool color")
+				}
+				if material.StandardMaterial.Roughness != want.Roughness {
+					t.Fatal("fold overwrote wool roughness")
 				}
 			}
 		}
 	}
 }
 
-func TestHeroCapeStartsClearAndReceivesContact(t *testing.T) {
+func TestHeroCapeCollidersClearDrapeAndArm(t *testing.T) {
 	cfg := SceneConfigForOptions(DemoOptions{Preset: PresetHeroCape})
 	ir := cfg.Scene.SceneIR()
 	objects := map[string]scene.ObjectIR{}
@@ -168,8 +258,10 @@ func TestHeroCapeStartsClearAndReceivesContact(t *testing.T) {
 		if math.Hypot(math.Hypot(x-arm.X-u*dx, y-arm.Y-u*dy), z-arm.Z) <= arm.RadiusTop+margin {
 			t.Fatalf("arm starts inside the cape at vertex %d", i/3)
 		}
-		if math.Hypot(math.Hypot(x-ball.X-ch.Values[3], y-ball.Y-ch.Values[4]), z-ball.Z-ch.Values[5]) < ball.Radius {
-			hit = true
+		for k := 0; k+2 < len(ch.Values); k += 3 {
+			if math.Hypot(math.Hypot(x-ball.X-ch.Values[k], y-ball.Y-ch.Values[k+1]), z-ball.Z-ch.Values[k+2]) < ball.Radius {
+				hit = true
+			}
 		}
 	}
 	if !hit {

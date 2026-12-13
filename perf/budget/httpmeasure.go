@@ -73,6 +73,17 @@ func MeasureHTTP(ctx context.Context, opts HTTPMeasureOptions) (HTTPMeasurement,
 	return measureHTTP(ctx, opts, func(body []byte) (assetmeasure.Sizes, error) { return assetmeasure.Measure(body, opts.Pin) })
 }
 
+// isFollowedRedirectStatus reports whether a browser fetch follows this
+// status as a redirect to a Location.
+func isFollowedRedirectStatus(status int) bool {
+	switch status {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		return true
+	}
+	return false
+}
+
 func measureHTTP(ctx context.Context, opts HTTPMeasureOptions, normalize bodyNormalizer) (HTTPMeasurement, error) {
 	var out HTTPMeasurement
 	base, err := url.Parse(opts.BaseURL)
@@ -128,7 +139,10 @@ func measureHTTP(ctx context.Context, opts HTTPMeasureOptions, normalize bodyNor
 		}
 		out.WireBytes += int64(len(wire))
 		out.Requests++
-		if response.StatusCode >= 300 && response.StatusCode <= 399 && response.StatusCode != http.StatusNotModified {
+		// Only statuses a browser fetch follows are redirects here; other
+		// 3xx responses (304, 305, ...) fall through to the status/body
+		// verification below and fail it.
+		if isFollowedRedirectStatus(response.StatusCode) {
 			out.RedirectSizes = append(out.RedirectSizes, sizes)
 			// Location is a singleton; a comma can be part of its URI.
 			if len(response.Header.Values("Location")) != 1 {

@@ -169,19 +169,45 @@ func (m MonospaceMeasurer) MeasureBatch(_ string, texts []string) ([]float64, er
 	return widths, nil
 }
 
-// CachingMeasurer memoizes widths by font and token text.
+// CachingMeasurer memoizes widths by font and token text. The cache is
+// bounded: at most maxCacheEntries entries and maxCacheBytes of retained
+// key bytes (oldest first out), so a long-lived measurer cannot grow
+// without limit. Entries whose key alone exceeds the byte budget are not
+// retained.
 type CachingMeasurer struct {
-	inner BatchMeasurer
-	mu    sync.Mutex
-	cache map[string]float64
+	inner      BatchMeasurer
+	mu         sync.Mutex
+	cache      map[string]float64
+	order      []string
+	cacheBytes int
+	maxEntries int
+	maxBytes   int
 }
+
+const (
+	defaultMaxCacheEntries = 4096
+	defaultMaxCacheBytes   = 1 << 20
+)
 
 // NewCachingMeasurer wraps another measurer with an in-memory cache.
 func NewCachingMeasurer(inner BatchMeasurer) *CachingMeasurer {
 	return &CachingMeasurer{
-		inner: inner,
-		cache: make(map[string]float64),
+		inner:      inner,
+		cache:      make(map[string]float64),
+		maxEntries: defaultMaxCacheEntries,
+		maxBytes:   defaultMaxCacheBytes,
 	}
+}
+
+func (m *CachingMeasurer) cacheLimits() (maxEntries, maxBytes int) {
+	maxEntries, maxBytes = m.maxEntries, m.maxBytes
+	if maxEntries <= 0 {
+		maxEntries = defaultMaxCacheEntries
+	}
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxCacheBytes
+	}
+	return maxEntries, maxBytes
 }
 
 // MeasureBatch returns cached widths when available.
@@ -228,11 +254,38 @@ func (m *CachingMeasurer) MeasureBatch(font string, texts []string) ([]float64, 
 	}
 
 	m.mu.Lock()
+	maxEntries, maxBytes := m.cacheLimits()
 	for i, width := range measured {
 		for _, slot := range pendingSlots[i] {
 			widths[slot] = width
 		}
-		m.cache[cacheKey(font, pendingTexts[i])] = width
+		key := cacheKey(font, pendingTexts[i])
+		if _, ok := m.cache[key]; ok {
+			m.cache[key] = width
+			continue
+		}
+		if len(key) > maxBytes {
+			continue
+		}
+		for len(m.cache) >= maxEntries || m.cacheBytes+len(key) > maxBytes {
+			if len(m.order) == 0 {
+				break
+			}
+			oldest := m.order[0]
+			m.order = m.order[1:]
+			if _, ok := m.cache[oldest]; ok {
+				delete(m.cache, oldest)
+				m.cacheBytes -= len(oldest)
+			}
+		}
+		if len(m.order) == 0 {
+			m.order = m.order[:0]
+		}
+		if len(m.cache) < maxEntries && m.cacheBytes+len(key) <= maxBytes {
+			m.cache[key] = width
+			m.order = append(m.order, key)
+			m.cacheBytes += len(key)
+		}
 	}
 	m.mu.Unlock()
 
@@ -863,7 +916,7 @@ func layoutWrappedLineRange(measured Measured, start int, ws WhiteSpace, maxWidt
 		fitAdvance := tokenFitAdvance(measured, lineWidth, token)
 		paintAdvance := tokenPaintAdvance(measured, lineWidth, token, token.Kind == TokenSoftHyphen)
 
-		if canBreakAfter(token.Kind) {
+		if canBreakAfter(token.Kind) && (token.Kind != TokenSoftHyphen || maxWidth <= 0 || lineWidth+paintAdvance <= maxWidth) {
 			lastBreak = i + 1
 			lastBreakWidth = lineWidth + paintAdvance
 			lastBreakSoft = token.Kind == TokenSoftHyphen

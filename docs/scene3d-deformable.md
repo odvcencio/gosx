@@ -48,6 +48,32 @@ scene.Props{
 }
 ```
 
+### Bone Pins on a Skinned Body
+
+To attach cloth corners to a moving character, set `SkinnedBodyID` and add `BonePins`. This example pins the two top corners of a draped cape to the left and right shoulder bones.
+
+```go
+cape := scene.Deformable{
+	ID:             "hero-cape-sim",
+	TargetObjectID: "hero-cape",
+	Kind:           scene.DeformableCloth,
+	SkinnedBodyID:  "hero-body",
+	BonePins: []scene.DeformableBonePin{
+		{Vertex: 0, Joint: 7, Bind: [3]float64{-0.28, 1.42, 0.02}},
+		{Vertex: 20, Joint: 12, Bind: [3]float64{0.28, 1.42, 0.02}},
+	},
+}
+```
+
+- `Vertex` is the zero based index into the original indexed cloth mesh.
+- `Joint` is the zero based index into the glTF skin joint palette. The index matches the column-major palette index used for skinning. Palette indices and glTF node indices belong to separate numbering spaces.
+- `Bind` is the bind-pose point in the skinned model's local frame. On each stepped frame the host CPU transforms `Bind` by that joint's live skin matrix and then by the actor's model matrix. The skin matrix already includes the joint inverse bind matrix and the host applies that inclusion once.
+- The host uploads the resulting pin targets once per stepped render frame. The GPU solver enforces those targets during simulation. No GPU readback is involved.
+- `SkinnedBodyID` is the exact skinned primitive object ID, or the hydrated model root for single skin models. Use the exact primitive when a model contains multiple skins. The pin then follows the intended mesh.
+- Bone pins may coexist with `PinnedVertices`. A vertex listed in both follows its bone pin.
+- When the skinned body or its live skin is unavailable, each bone-pinned vertex stays held at its last resolved position. This handling applies to supported WebGPU Scene3D deformable simulation.
+- Pausing or setting the deformable time scale to `0` stops stepping entirely. Bone pins stay in place until simulation resumes. All unpinned vertices remain simulated during stepped frames.
+
 ### Runtime Controls (`scene.Surface`)
 
 Update deformable time scaling and wind impulses on a mounted WebGPU surface without rebuilding pipelines:
@@ -66,7 +92,12 @@ For your own app, copy the model into `public/models/nedo/` and set
 `Solver.OptimizerModel` to its URL. The browser fetches it only when a WebGPU
 deformable requests it. The solver uses built-in weights if the URL is omitted
 or loading fails. The runtime also accepts compatible NeDO v1 and Newton v2
-checkpoints in EOS `.mll` or `.safetensors` format.
+checkpoints in EOS `.mll` or `.safetensors` format. Set `Solver.WaitForOptimizer`
+to `true` to hold solver stepping while a fetchable model loads. Rendering and
+controls continue during that wait. The built-in fallback starts after eight
+seconds or after a fetch or apply failure. A late successful model can still
+take over. Leave the setting at its default `false` value to start simulating
+at once. The deformables demo opts in and preloads the selected checkpoint.
 
 ### Solver Policy Enums
 

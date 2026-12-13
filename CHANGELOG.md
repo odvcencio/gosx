@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+## v0.64.0
+
 ### Added
+
+- Selena `v0.10.0` (`adapter/gosx/v0.10.0`) shader/material runtime upgrade:
+  deformable and physical-sky support, PBR specular/transmission parity, and
+  validated WebGPU/WGSL shaders.
 
 - Large meshes can stay out of the page. Set `scene.Props.GeometryAssets` to a
   `scene.NewGeometryAssets` store and mount it (`app.Mount("/gosx/geometry/",
@@ -25,9 +31,28 @@
   on WebGPU and WebGL, at the cost of one extra instanced skinned draw per batch
   primitive per pass. A casting crowd also redraws cached shadow-atlas tiles
   every frame, so its shadows follow the animation.
+- WebGPU rendering: unified single-encoder Hi-Z and late-cull frame
+  submission ordering (`wgpuPrepareOcclusionMainPass` /
+  `wgpuExecuteOcclusionMainPassSplit`, eliminating mid-frame `queue.submit`
+  stalls), $O(1)$ GPU-scene cluster dispatch packing with hard
+  instance/meshlet bounds validation, typed `scene.Shadows.Atlas` /
+  `AtlasSize` / `AtlasMaxPixels` plus `scene.PointLight` shadow fields and
+  six-face point-light atlas allocation under hard pixel caps, and PBR MRT
+  diffuse-albedo output for the `gi-wgpu` composite with `albedoSource`
+  diagnostics (`gbuffer`, `fallback`, `missing-disabled`).
+- Subresource Integrity (`integrity="sha256-..."`) attributes on script
+  preloads (`island` `scriptPreloadAttrs`) and Scene3D backend preload links
+  when complete SHA-256 digests are available (#776).
 
 ### Fixed
 
+- A repository-wide review (GPT-6.2 Astra, 29 slices covering every source
+  file) found about 700 defects. The fixes, each with a regression test, cover
+  the compiler and Go lowering, the island VM and generated ESM, routing, ISR
+  and caching, auth and sessions, the CLI and static export, the client
+  runtime, Scene3D's WebGL and WebGPU renderers, the native renderer, physics,
+  networking, game systems, the asset pipeline, tooling and the examples. The
+  findings and fixes are listed in the pull request.
 - `navmesh.FindPath` no longer routes a path corner to the wrong end of a
   shared edge when a wide polygon borders a long thin one. The funnel ordered
   each portal's left and right ends by the line between the two polygon
@@ -48,9 +73,66 @@
   triangles and left rooms joined by a wide doorway unconnected (`FindPath`
   returned a `Partial` path). Bridges are now checked against every hole and
   against the angle at both ends, and repeated vertices no longer veto an ear.
+- Hub sync retry handoff and pending-offer tracking, $O(touched)$ CRDT
+  rollback backups, lock-safe audio `beginPlay()` allowing closes while
+  pending, and externalized `GeometryAssets` handling in
+  `scene.compileScene` are fixed.
+- `netplay.NewSession` and `NewNPlayerSession` no longer reject a custom
+  `StallTimeout < RTTWait` when using a fixed `InputDelay` (#842).
+
+### Changed (action needed)
+
+- `physics/hubrunner` now checks who sent each network input. A hub client
+  could name another player's body in its input payload and push it, because
+  the adapter dropped the sender before applying impulse, force or torque
+  commands. The runner now asks an authorizer about each command and drops it
+  by default. Pass a per-body ownership policy in `Options.InputAuthorizer`
+  (or through `NewRunnerWithOptions`), or set `AllowUnrestrictedInputs: true`
+  only when control is truly shared. Until you do one of these, existing
+  `New` and `NewRunner` callers lose their network inputs.
+- Redis revalidation keys now share one cluster hash tag,
+  `{<prefix>:revalidation}`. On Redis Cluster every `RevalidatePath` and
+  `RevalidateTag` used to fail because the keys lived in different slots, so
+  cached pages stayed stale. The keys have new names: upgrade every instance
+  that shares a Redis namespace together, issue outstanding invalidations again
+  after the upgrade, and delete the old `…:revalidation:…` keys when
+  convenient.
+- Shader manifests now hash every entry and prewarm field, and the schema
+  version is 2. Before, an edited stage constant or prewarm flag still passed
+  `Verify`. Rebuild manifests with `BuildShaderManifest` or
+  `BuildShaderManifestFromDir`; `ParseShaderManifest` and `Verify` reject
+  version 1 manifests.
+- `RagdollBodyState` carries `Force` and `Torque`, and the ragdoll binary format
+  is version 2. A force applied just before a snapshot used to be lost on
+  replay. Version 1 snapshots still load, with zero pending force and torque.
+- `host.GamepadReader` has an idempotent `Release()`. A polled reader used to
+  keep two window listeners and its callback forever. Call `reader.Release()`
+  when the code that owns the reader tears down.
+- The preview relay stays off until the host page sets
+  `window.__gosx_preview_trusted_relays` to the trusted `{prefix,
+  allowedOrigin}` pairs before the runtime starts. A preview URL used to be
+  able to authorize its own relay origin.
+- Managed form actions to another origin are rejected, and adding a CSRF token
+  keeps a `Request`'s existing headers. Programmatic actions used to send the
+  document's CSRF token to any origin. Point managed actions at a same-origin
+  endpoint.
+- `scene.FitPerspectivePoints` now returns `Rotate(-o.Pitch, 0, 0)`, matching
+  Scene3D's `-Z` forward (it previously returned positive `o.Pitch`).
+  Consumers that negated `Camera.Rotation.X` locally must remove that sign
+  flip.
+- `scene/preview` (`viewRotation`) and `scene/geom` box/plane UVs now match
+  browser orientation; regenerate committed `scene/preview` golden images.
 
 ### Changed
 
+- Zero-error strict TypeScript across the browser runtime modules: Scene3D
+  (`scene3d-noimplicitany`), Host (`host-strict`), and Embedded
+  (`embedded-strict`), with tightened `tests-strict` ratchet compliance.
+- Core `scene` optimizations (`eachShaderLibPair` zero-alloc traversal,
+  `provenNumericSliceEqual` integer/index slices, and empty-map diff fast
+  paths), `markup` optimizations (`RenderHTML` `<link>`-gated icon lookup,
+  `strconv` integer attributes, and lowercase fast-path `isVoidElement`), and
+  Scene3D planner/material optimizations.
 - Mesh vertex streams (positions, normals, UVs, tangents) are written into
   the page at float32 precision, the precision the browser uploads them at:
   each value is the shortest decimal that reads back to the same float32.

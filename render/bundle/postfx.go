@@ -21,12 +21,10 @@ func selectHDRFormat(device gpu.Device, budgetBytes int) gpu.TextureFormat {
 		defaultHDRBudgetPixels*hdrBytesPerPixel(gpu.FormatRGBA16Float) <= budgetBytes {
 		return gpu.FormatRGBA16Float
 	}
-	if gpu.FormatRGB9E5UfloatSupported(device) {
-		return gpu.FormatRGB9E5Ufloat
-	}
-	if gpu.FormatRGBA16FloatSupported(device) {
-		return gpu.FormatRGBA16Float
-	}
+	// rgb9e5ufloat is sampleable but WebGPU gives it no render-attachment
+	// capability, so it can never be the HDR color target. When RGBA16
+	// does not fit the budget, fall back to a renderable, blendable
+	// 4-byte format instead of selecting RGB9E5.
 	return gpu.FormatRGBA8Unorm
 }
 

@@ -1521,13 +1521,20 @@ function gpuBvhHashMesh(mesh: GPUBVHMeshInput, tris: GPUBVHTriangleBuildInput[])
   if (mesh.geometryHash != null || mesh.version != null) {
     return `${mesh.id || mesh.key || "mesh"}:${mesh.geometryHash ?? ""}:${mesh.version ?? ""}:${tris.length}`;
   }
-  const buf = new Float32Array(tris.length * 9 + 1);
+  const buf = new Float32Array(tris.length * 27 + 1);
   buf[0] = tris.length;
   for (let i = 0; i < tris.length; i++) {
-    const t = tris[i]!, o = 1 + i * 9;
+    const t = tris[i]!, o = 1 + i * 27;
     buf[o + 0] = t.v0[0]!; buf[o + 1] = t.v0[1]!; buf[o + 2] = t.v0[2]!;
     buf[o + 3] = t.v1[0]!; buf[o + 4] = t.v1[1]!; buf[o + 5] = t.v1[2]!;
     buf[o + 6] = t.v2[0]!; buf[o + 7] = t.v2[1]!; buf[o + 8] = t.v2[2]!;
+    buf[o + 9] = t.n0 ? t.n0[0]! : NaN; buf[o + 10] = t.n0 ? t.n0[1]! : NaN; buf[o + 11] = t.n0 ? t.n0[2]! : NaN;
+    buf[o + 12] = t.n1 ? t.n1[0]! : NaN; buf[o + 13] = t.n1 ? t.n1[1]! : NaN; buf[o + 14] = t.n1 ? t.n1[2]! : NaN;
+    buf[o + 15] = t.n2 ? t.n2[0]! : NaN; buf[o + 16] = t.n2 ? t.n2[1]! : NaN; buf[o + 17] = t.n2 ? t.n2[2]! : NaN;
+    buf[o + 18] = t.uv0 ? t.uv0[0]! : NaN; buf[o + 19] = t.uv0 ? t.uv0[1]! : NaN;
+    buf[o + 20] = t.uv1 ? t.uv1[0]! : NaN; buf[o + 21] = t.uv1 ? t.uv1[1]! : NaN;
+    buf[o + 22] = t.uv2 ? t.uv2[0]! : NaN; buf[o + 23] = t.uv2 ? t.uv2[1]! : NaN;
+    buf[o + 24] = t.materialIndex ?? 0; buf[o + 25] = t.objectIndex ?? 0; buf[o + 26] = t.flags ?? 0;
   }
   return gpuBvhFnv1a64Hex(new Uint8Array(buf.buffer));
 }
@@ -1821,6 +1828,9 @@ function gpuBvhSyncBLAS(
   forceRebuild: boolean
 ): { activeBlas: Map<string, GPUBVHBLASRecord>; blasRebuilt: number } {
   let blasRebuilt = 0;
+  for (const cachedId of Array.from(blasCache.keys())) {
+    if (!extracted.meshes.has(cachedId)) blasCache.delete(cachedId);
+  }
   const activeBlas = new Map<string, GPUBVHBLASRecord>();
   for (const [meshId, mesh] of extracted.meshes.entries()) {
     const tris = gpuBvhMeshToTriangles(mesh);

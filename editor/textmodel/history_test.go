@@ -150,3 +150,29 @@ func TestHistoryActorIsolationRandomInterleavings(t *testing.T) {
 		}
 	}
 }
+
+func TestHistory_NonadjacentInsertsDoNotCoalesce(t *testing.T) {
+	h := NewHistory()
+	h.Push(Operation{Kind: OpInsert, Range: Range{Start: Position{Line: 0, Col: 0}}, Content: []byte("a"), Origin: "user"})
+	h.Push(Operation{Kind: OpInsert, Range: Range{Start: Position{Line: 5, Col: 0}}, Content: []byte("b"), Origin: "user"})
+	op, ok := h.Undo()
+	if !ok || string(op.Content) != "b" {
+		t.Fatalf("first undo = %q ok=%v, want b", op.Content, ok)
+	}
+	op, ok = h.Undo()
+	if !ok || string(op.Content) != "a" {
+		t.Fatalf("second undo = %q ok=%v, want a separately", op.Content, ok)
+	}
+	// A multi-character previous insert must not absorb the next keystroke.
+	h2 := NewHistory()
+	h2.Push(Operation{Kind: OpInsert, Range: Range{Start: Position{Line: 0, Col: 0}}, Content: []byte("hello"), Origin: "user"})
+	h2.Push(Operation{Kind: OpInsert, Range: Range{Start: Position{Line: 0, Col: 5}}, Content: []byte("!"), Origin: "user"})
+	op, _ = h2.Undo()
+	if string(op.Content) != "!" {
+		t.Fatalf("undo after multi-char = %q, want ! alone", op.Content)
+	}
+	op, ok = h2.Undo()
+	if !ok || string(op.Content) != "hello" {
+		t.Fatalf("second undo = %q ok=%v, want hello", op.Content, ok)
+	}
+}

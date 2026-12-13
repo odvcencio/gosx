@@ -24,10 +24,56 @@ function sceneWebGLPostfxModule(name: string, inert: any, args: any[]) {
   });
   return out;
 }
-function sceneWebGLPostfxTemporal(gl: any, quad: any) {
-  return sceneWebGLPostfxModule("temporal", { prepare: function() { return false; }, motion: function() {},
-    resolve: function(input: any) { return input; }, reset: function() {}, ready: function() { return false; }, dispose: function() {},
-    valid: function() { return false; } }, [gl, quad]);
+// A temporal pass uses the same program cache and framebuffer bindings as
+// the rest of post. Both history targets must support a depth blit.
+function sceneWebGLTemporalHost(gl: any, post: any) {
+  // Eight centred Halton samples (bases 2 and 3), with integer numerators.
+  const xs = [0, -4, 4, -6, 2, -2, 6, -7], ys = [-3, 3, -7, -1, 5, -5, 1, 7];
+  return {
+    ...post,
+    jitter(projection: Float32Array, uv: Float32Array, index: number, w: number, h: number) {
+      const x = uv[0] = xs[index % 8]! / (16 * w);
+      const y = uv[1] = ys[index % 8]! / (18 * h);
+      for (let i = 0; i < 16; i += 4) {
+        projection[i] += 2 * x * projection[i + 3];
+        projection[i + 1] += 2 * y * projection[i + 3];
+      }
+    },
+    targets(w: number, h: number) {
+      if (!gl.getExtension("EXT_color_buffer_float") || !gl.blitFramebuffer || !gl.checkFramebufferStatus) return null;
+      const pair = [createScenePostFBO(gl, w, h, true), createScenePostFBO(gl, w, h, true)];
+      for (const target of pair) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+          for (const fbo of pair) disposeScenePostFBO(gl, fbo);
+          return null;
+        }
+      }
+      return pair;
+    },
+    copyDepth(source: any, output: any, w: number, h: number) {
+      post.clearPostTextureBindings();
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, source.fbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, output.fbo);
+      gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    },
+  };
+}
+function sceneWebGLPostfxTemporal(gl: any, host: any) {
+  return sceneWebGLPostfxModule("temporal", {
+    prepare: () => false, motion() {}, resolve: (input: any) => input, reset() {}, ready: () => false, dispose() {},
+    valid: () => false, resetReason: () => "", resetCount: () => 0, protectedTextures: (): any[] => [],
+  }, [gl, sceneWebGLTemporalHost(gl, host)]);
+}
+
+// Never draw into a sampled image or into the FBO supplying scene depth.
+function sceneWebGLPostSelectTarget(input: any, scene: any, aux: any, scratch: any, readsDepth: boolean, history: any[] = []) {
+  function available(target: any) {
+    return target && target.colorTex !== input && !history.includes(target) && !history.includes(target.colorTex);
+  }
+  if (available(aux)) return aux;
+  if (!readsDepth && available(scene)) return scene;
+  return available(scratch) ? scratch : null;
 }
 function sceneWebGLPostfxAutoExposure(gl: any) {
   return sceneWebGLPostfxModule("autoExposure", { apply: function() { return false; }, dispose: function() {} }, [gl]);
@@ -118,29 +164,18 @@ function createSceneWebGLMSAAResolveHelper(gl: any) {
     dispose();
     var colorFormat = hdrSupported ? gl.RGBA16F : gl.RGBA8;
     fbo = gl.createFramebuffer();
-    colorRB = gl.createRenderbuffer();
-    gl.bindRenderbuffer(gl.RENDERBUFFER, colorRB);
-    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, colorFormat, w, h);
-
-    if (selective && hdrSupported) {
-      specularRB = gl.createRenderbuffer();
-      gl.bindRenderbuffer(gl.RENDERBUFFER, specularRB);
-      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, colorFormat, w, h);
-    }
-
-    depthRB = gl.createRenderbuffer();
-    gl.bindRenderbuffer(gl.RENDERBUFFER, depthRB);
-    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
-
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, colorRB);
-    if (specularRB) {
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.RENDERBUFFER, specularRB);
-      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
-    } else {
-      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
-    }
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depthRB);
+    const attach = (attachment: number, format: number) => {
+      const rb = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, format, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, rb);
+      return rb;
+    };
+    colorRB = attach(gl.COLOR_ATTACHMENT0, colorFormat);
+    if (selective && hdrSupported) specularRB = attach(gl.COLOR_ATTACHMENT1, colorFormat);
+    depthRB = attach(gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT24);
+    gl.drawBuffers(specularRB ? [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1] : [gl.COLOR_ATTACHMENT0]);
     gl.bindRenderbuffer(gl.RENDERBUFFER, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 

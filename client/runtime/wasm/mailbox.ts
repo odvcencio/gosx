@@ -21,7 +21,7 @@
   "use strict";
   if (typeof window === "undefined") return;
 
-  const contract = window.__gosx_runtime_contract;
+  const contract: any = (window as any).__gosx_runtime_contract;
   if (!contract) throw new Error("generated runtime ABI contract is missing");
   const MAGIC = contract.mailboxMagic;
   const VERSION = contract.mailboxVersion;
@@ -31,7 +31,7 @@
   const OPCODE_PATCHES = contract.opcodes.patches;
   const MAX_PAYLOAD = contract.mailboxMaxPayload;
 
-  function asBytes(value) {
+  function asBytes(value: any) {
     if (value instanceof Uint8Array) return value;
     if (value instanceof ArrayBuffer) return new Uint8Array(value);
     if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
@@ -41,16 +41,16 @@
   // One decoder serves every string in every mailbox: constructing a
   // TextDecoder per string cost more than decoding it. decode() without
   // stream:true keeps no state between calls.
-  const sharedDecoder = typeof TextDecoder === "function" ? new TextDecoder() : null;
+  const sharedDecoder = typeof TextDecoder === "function" ? new TextDecoder("utf-8", { ignoreBOM: true }) : null;
 
-  function decodeUTF8(bytes) {
+  function decodeUTF8(bytes: any) {
     if (sharedDecoder) return sharedDecoder.decode(bytes);
     let out = "";
     for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
     return out;
   }
 
-  function readString(view, cursor) {
+  function readString(view: any, cursor: any) {
     const length = view.getUint32(cursor.pos, true);
     cursor.pos += 4;
     if (length > view.byteLength - cursor.pos) throw new Error("runtime mailbox string is truncated");
@@ -59,7 +59,7 @@
     return decodeUTF8(bytes);
   }
 
-  function decodeHeader(input) {
+  function decodeHeader(input: any) {
     const bytes = asBytes(input);
     if (bytes.byteLength < HEADER_BYTES) throw new Error("runtime mailbox is shorter than its header");
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -79,7 +79,7 @@
     return { header: header, bytes: bytes, view: view };
   }
 
-  function decodePatchMailbox(input) {
+  function decodePatchMailbox(input: any) {
     const decoded = decodeHeader(input);
     const header = decoded.header;
     if (header.opcode !== OPCODE_PATCHES || (header.flags & FLAG_RESPONSE) === 0) {
@@ -90,7 +90,7 @@
     const count = decoded.view.getUint32(cursor.pos, true);
     cursor.pos += 4;
     if (count > decoded.view.byteLength) throw new Error("runtime mailbox patch count is invalid");
-    const patches = [];
+    const patches: any[] = [];
     for (let i = 0; i < count; i++) {
       if (cursor.pos >= decoded.view.byteLength) throw new Error("runtime mailbox patch is truncated");
       const kind = decoded.view.getUint8(cursor.pos++);
@@ -102,7 +102,7 @@
       const childCount = decoded.view.getUint32(cursor.pos, true);
       cursor.pos += 4;
       if (childCount > (decoded.view.byteLength - cursor.pos) / 4) throw new Error("runtime mailbox child list is truncated");
-      const children = [];
+      const children: any[] = [];
       for (let childIndex = 0; childIndex < childCount; childIndex++) {
         children.push(decoded.view.getInt32(cursor.pos, true));
         cursor.pos += 4;
@@ -113,7 +113,7 @@
     return { header: header, islandID: islandID, patches: patches };
   }
 
-  function decodeMailbox(input) {
+  function decodeMailbox(input: any) {
     const decoded = decodeHeader(input);
     return {
       header: decoded.header,

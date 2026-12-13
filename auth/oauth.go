@@ -546,6 +546,9 @@ func githubOAuthResolver() OAuthUserResolver {
 		if err := decoder.Decode(&payload); err != nil {
 			return User{}, err
 		}
+		if payload == nil {
+			return User{}, fmt.Errorf("github userinfo failed: empty profile")
+		}
 		// The public profile's email carries no verification claim. Resolve
 		// it through the provider's verified email list instead.
 		email := fetchGitHubPrimaryEmail(ctx, client, token.AccessToken)

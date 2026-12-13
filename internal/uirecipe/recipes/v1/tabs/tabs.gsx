@@ -22,27 +22,14 @@ type TabProps struct {
 }
 
 component Tab(props: TabProps) {
-	return <>
-		<If cond={props.Selected}>
-			<a
-				id={props.ID}
-				class="gsx-tabs__tab"
-				href={props.Href}
-				data-gosx-tab={props.ID}
-				data-gosx-tab-panel={props.Panel}
-				aria-current="page"
-			>{children}</a>
-		</If>
-		<If cond={props.Selected == false}>
-			<a
-				id={props.ID}
-				class="gsx-tabs__tab"
-				href={props.Href}
-				data-gosx-tab={props.ID}
-				data-gosx-tab-panel={props.Panel}
-			>{children}</a>
-		</If>
-	</>
+	return <a
+		id={props.ID}
+		class="gsx-tabs__tab"
+		href={props.Href}
+		data-gosx-tab={props.ID}
+		data-gosx-tab-panel={props.Panel}
+		aria-current={props.Selected ? "page" : nil}
+	>{children}</a>
 }
 
 type TabPanelProps struct {

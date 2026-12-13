@@ -150,7 +150,14 @@ func (m *Map) Rebind(ctx, action string, slot int, src Source, policy ConflictPo
 	var old Binding
 	if slot < len(d.Bindings) {
 		old = d.Bindings[slot]
-		if !old.Source.Zero() && old.Source.Class() != src.Class() {
+		// Enforce the same class rule as Import: when the slot is empty (or
+		// unbound) the default slot's class still governs, so a binding
+		// Rebind accepts is never skipped on import.
+		ref := old.Source
+		if ref.Zero() && slot < len(d.defaults) {
+			ref = d.defaults[slot].Source
+		}
+		if !ref.Zero() && ref.Class() != src.Class() {
 			return nil, ErrWrongClass
 		}
 	} else if len(d.Bindings) >= MaxBindings {

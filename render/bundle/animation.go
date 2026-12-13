@@ -193,7 +193,7 @@ func surroundingFrame(times []float64, sampleTime float64) (lo, hi int, alpha fl
 		return last, last, 0
 	}
 	hi = 1
-	for hi < len(times) && times[hi] < sampleTime {
+	for hi < len(times) && times[hi] <= sampleTime {
 		hi++
 	}
 	lo = hi - 1
@@ -252,7 +252,7 @@ func sampleNativeAnimationChannel(ch engine.RenderAnimationChannel, timeSeconds 
 		return out, true
 	}
 	hi := 1
-	for hi < frameCount && ch.Times[hi] < timeSeconds {
+	for hi < frameCount && ch.Times[hi] <= timeSeconds {
 		hi++
 	}
 	lo := hi - 1

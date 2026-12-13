@@ -31,6 +31,9 @@ fn vs_main(
 ) -> VSOut {
   var out : VSOut;
   out.pos = scene.viewProj * vec4<f32>(pos, 1.0);
+  // viewProj carries OpenGL clip depth (-w..w); remap z into WebGPU's 0..w
+  // range at the pass boundary. CPU/headless clipping consumes the GL form.
+  out.pos.z = (out.pos.z + out.pos.w) * 0.5;
   out.color = color;
   return out;
 }

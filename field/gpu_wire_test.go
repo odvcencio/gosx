@@ -72,8 +72,8 @@ func TestSmokeFireAndFluidGridDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("smoke PackTexture3DData: %v", err)
 	}
-	if smokeDesc.Format != Tex3DR16Float {
-		t.Fatalf("smoke default format = %q, want r16float", smokeDesc.Format)
+	if smokeDesc.Format != Tex3DRGBA16Float {
+		t.Fatalf("smoke default format = %q, want rgba16float (supported canonical format)", smokeDesc.Format)
 	}
 
 	fire := New([3]int{8, 8, 8}, 4, bounds)
@@ -158,5 +158,80 @@ func TestZeroCPUReadbackSteeringBridge(t *testing.T) {
 	}
 	if plan.Stages[0].Workgroups != [3]uint32{8, 1, 1} {
 		t.Fatalf("workgroups = %v, want [8 1 1]", plan.Stages[0].Workgroups)
+	}
+}
+
+func TestUnpackTexture3DDataRejectsInconsistentDescriptor(t *testing.T) {
+	bounds := AABB{Max: [3]float32{1, 1, 1}}
+	f := New([3]int{1, 1, 1}, 1, bounds)
+	f.Data[0] = 0.5
+	data, desc, err := PackTexture3DData(f, Texture3DPackOptions{Kind: VoxelGridSmoke, Format: Tex3DR32Float})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := UnpackTexture3DData(data, desc); err != nil {
+		t.Fatalf("valid descriptor rejected: %v", err)
+	}
+
+	bad := desc
+	bad.TotalUploadBytes = 0
+	if _, err := UnpackTexture3DData(data, bad); err == nil {
+		t.Fatal("descriptor with zero total accepted")
+	}
+	bad = desc
+	bad.BytesPerRow = 1
+	bad.TotalUploadBytes = bad.BytesPerRow * bad.RowsPerImage * bad.Resolution[2]
+	if _, err := UnpackTexture3DData(data, bad); err == nil {
+		t.Fatal("descriptor with undersized row stride accepted")
+	}
+	bad = desc
+	bad.BytesPerTexel = 1
+	if _, err := UnpackTexture3DData(data, bad); err == nil {
+		t.Fatal("descriptor with wrong texel width accepted")
+	}
+
+	// The reported trigger: a one-voxel r32float descriptor claiming a
+	// zero-byte upload must not slice the (empty) buffer.
+	raw := GPUTexture3DDesc{
+		Resolution: [3]int{1, 1, 1}, Components: 1, Format: Tex3DR32Float,
+		BytesPerTexel: 4, BytesPerRow: 4, RowsPerImage: 1, TotalUploadBytes: 0, Bounds: bounds,
+	}
+	if _, err := UnpackTexture3DData(nil, raw); err == nil {
+		t.Fatal("zero-total descriptor accepted empty buffer")
+	}
+}
+
+func TestScalarFieldPackRegistersMatchingBusFormat(t *testing.T) {
+	bounds := AABB{Max: [3]float32{1, 1, 1}}
+	for _, components := range []int{1, 2, 3} {
+		f := New([3]int{2, 2, 2}, components, bounds)
+		for i := range f.Data {
+			f.Data[i] = 0.25
+		}
+		data, desc, err := PackTexture3DData(f, Texture3DPackOptions{Kind: VoxelGridSmoke})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if desc.Format.GPUTextureFormat() == gpu.FormatUndefined {
+			t.Fatalf("components=%d: packed format %q has no canonical GPU format", components, desc.Format)
+		}
+		registered, err := bus.NewGraphBus().RegisterTexture3D(desc.BusTexture3DHandle())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if registered.Format != desc.Format.GPUTextureFormat() {
+			t.Fatalf("components=%d: bus format %v != packed format %v", components, registered.Format, desc.Format.GPUTextureFormat())
+		}
+		if len(data) != desc.TotalUploadBytes || desc.BytesPerTexel != desc.Format.BytesPerTexel() {
+			t.Fatalf("components=%d: inconsistent pack desc %+v len=%d", components, desc, len(data))
+		}
+	}
+	// An explicit scalar format is widened to the supported equivalent.
+	_, desc, err := PackTexture3DData(New([3]int{1, 1, 1}, 1, bounds), Texture3DPackOptions{Format: Tex3DR32Float})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desc.Format != Tex3DRGBA32Float {
+		t.Fatalf("explicit r32float packed as %q, want rgba32float", desc.Format)
 	}
 }

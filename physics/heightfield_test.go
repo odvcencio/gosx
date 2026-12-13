@@ -241,3 +241,17 @@ func TestHeightfieldGatherIsBounded(t *testing.T) {
 		t.Fatalf("a box above the surface gathered %d triangles", len(got))
 	}
 }
+
+func TestHeightfieldLargeSphereFindsContactPatchBeyondFirstBatch(t *testing.T) {
+	const columns, rows, width, depth = 65, 65, 64.0, 64.0
+	heights := make([]float64, columns*rows)
+	field := NewCollider(ColliderConfig{Shape: ShapeHeightfield, Heights: heights, Columns: columns, Rows: rows, Width: width, Depth: depth})
+	sphere := NewCollider(ColliderConfig{Shape: ShapeSphere, Radius: 16, Offset: Vec3{Y: 15.99}})
+	if got := CollideAll(field, sphere, nil); len(got) == 0 {
+		t.Fatal("radius-16 sphere penetrating flat heightfield produced no contact (patch beyond first 512 triangles)")
+	}
+	sphere.Offset = Vec3{Y: 16.1}
+	if got := CollideAll(field, sphere, nil); len(got) != 0 {
+		t.Fatalf("separated sphere produced %d contacts, want 0", len(got))
+	}
+}

@@ -860,7 +860,11 @@
       return null;
     }
     gosxAudioState.buses.set(bus.id, bus);
-    const mixerBus = gosxMixerBus(bus.id, bus.parent || "master");
+    // Registration is the one path that may set a bus's parent; ordinary
+    // lookups must not reparent an existing bus (see gosxMixerBus).
+    const mixerBus = typeof gosxMixerRegisterBus === "function"
+      ? gosxMixerRegisterBus(bus.id, bus.parent || "master")
+      : gosxMixerBus(bus.id, bus.parent || "master");
     mixerBus.volume = bus.volume;
     mixerBus.muted = bus.muted;
     gosxMixerApply(mixerBus);
@@ -1003,7 +1007,7 @@
       return Promise.resolve(null);
     }
     if (!clip._bufferPromise) {
-      clip._bufferPromise = fetch(clip.src)
+      const attempt = fetch(clip.src)
         .then(function(response) {
           if (!response || !response.ok) {
             throw new Error("audio fetch failed: " + clip.src);
@@ -1013,6 +1017,15 @@
         .then(function(data) {
           return audioContext.decodeAudioData(data);
         });
+      clip._bufferPromise = attempt;
+      // A failed fetch/decode must not poison later retries: clear the
+      // cached attempt so the next play/preload fetches again, while the
+      // rejection still propagates to this caller.
+      attempt.then(null, function() {
+        if (clip._bufferPromise === attempt) {
+          clip._bufferPromise = null;
+        }
+      });
     }
     return clip._bufferPromise;
   }
@@ -1036,6 +1049,9 @@
       const gain = typeof audioContext.createGain === "function" ? audioContext.createGain() : null;
       if (gain && gain.gain) {
         gain.gain.value = gosxAudioPlaybackVolume(clip, options);
+      }
+      if (gain && typeof source.connect === "function") {
+        source.connect(gain);
       }
       let tail = gain || source;
       const spatialPanner = gosxAudioCreateSpatialPanner(audioContext, options || {});
@@ -1076,10 +1092,17 @@
       });
     }
     const result = typeof audio.play === "function" ? audio.play() : null;
-    if (result && typeof result.catch === "function") {
-      result.catch(function(error) {
-        console.warn("[gosx] audio playback failed", error);
-      });
+    if (result && typeof result.then === "function") {
+      return result.then(
+        function() {
+          return handleID;
+        },
+        function(error) {
+          gosxAudioState.handles.delete(handleID);
+          console.warn("[gosx] audio playback failed", error);
+          throw error;
+        }
+      );
     }
     return Promise.resolve(handleID);
   }

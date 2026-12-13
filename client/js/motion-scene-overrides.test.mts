@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { stripTypeScriptTypes } from "node:module";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const source = fs.readFileSync(path.join(repoRoot, "client/runtime/scene3d/mount-controls.ts"), "utf8");
@@ -18,9 +19,9 @@ function createAdapterHarness() {
     document: {},
     sceneNumber(value, fallback) { const number = Number(value); return Number.isFinite(number) ? number : fallback; },
   });
-  vm.runInContext(fs.readFileSync(path.join(repoRoot, "client/js/bootstrap-src/11-scene-math.ts"), "utf8"), context);
-  vm.runInContext(source, context, { filename: "mount-controls.ts" });
-  vm.runInContext(trackSource, context, { filename: "track.ts" });
+  vm.runInContext(stripTypeScriptTypes(fs.readFileSync(path.join(repoRoot, "client/js/bootstrap-src/11-scene-math.ts"), "utf8"), { mode: "strip" }), context);
+  vm.runInContext(stripTypeScriptTypes(source, { mode: "strip" }), context, { filename: "mount-controls.ts" });
+  vm.runInContext(stripTypeScriptTypes(trackSource, { mode: "strip" }), context, { filename: "track.ts" });
   const state = { camera: { x: 0, y: 0, z: 5, fov: 75 }, objects: new Map() };
   context.attachSceneMotionBridge({}, state, (reason) => invalidations.push(reason));
   return { context, state, adapter: () => adapter, invalidations };

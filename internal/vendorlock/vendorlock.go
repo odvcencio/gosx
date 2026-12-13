@@ -220,16 +220,70 @@ func Resolve(ctx context.Context, cacheRoot string, p Package, fetcher Fetcher) 
 	if err != nil {
 		return Resolved{}, fmt.Errorf("vendored %s %s: %w", p.Name, p.Version, err)
 	}
+	// Serialize publication per cache entry: a concurrent Resolve may
+	// have published the same winner while this one was fetching. The
+	// fetch stays outside the lock so downloads still overlap.
+	parent := filepath.Dir(dir)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return Resolved{}, fmt.Errorf("vendored %s %s: cache: %w", p.Name, p.Version, err)
+	}
+	unlock, err := acquirePublishLock(ctx, filepath.Join(parent, p.Dir()+".publish-lock"))
+	if err != nil {
+		return Resolved{}, fmt.Errorf("vendored %s %s: cache: %w", p.Name, p.Version, err)
+	}
+	defer unlock()
+	if cacheValid(dir, p) {
+		return Resolved{Package: p, Dir: dir}, nil
+	}
 	if err := writeDir(dir, files); err != nil {
 		return Resolved{}, fmt.Errorf("vendored %s %s: cache: %w", p.Name, p.Version, err)
 	}
 	return Resolved{Package: p, Dir: dir}, nil
 }
 
+// acquirePublishLock takes an exclusive mkdir lock at lockDir, waiting
+// until ctx is done. Publication under the lock is short (writing the
+// already-fetched files), so a lock left by an interrupted process is
+// stolen once it is clearly stale.
+func acquirePublishLock(ctx context.Context, lockDir string) (func(), error) {
+	for {
+		err := os.Mkdir(lockDir, 0o755)
+		if err == nil {
+			return func() { _ = os.RemoveAll(lockDir) }, nil
+		}
+		if !os.IsExist(err) {
+			return nil, err
+		}
+		if info, statErr := os.Stat(lockDir); statErr == nil && time.Since(info.ModTime()) > time.Minute {
+			_ = os.RemoveAll(lockDir)
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(2 * time.Millisecond):
+		}
+	}
+}
+
 func cacheValid(dir string, p Package) bool {
 	for _, f := range p.Files {
-		data, err := os.ReadFile(filepath.Join(dir, f.Name))
-		if err != nil || int64(len(data)) != f.Bytes || sum(data) != f.SHA256 {
+		// Check type and size before reading anything, then hash through
+		// a reader bounded to the locked size plus one byte. A corrupted
+		// oversized cache file must be a cheap miss, never a huge read.
+		path := filepath.Join(dir, f.Name)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() != f.Bytes {
+			return false
+		}
+		fh, err := os.Open(path)
+		if err != nil {
+			return false
+		}
+		h := sha256.New()
+		n, err := io.Copy(h, io.LimitReader(fh, f.Bytes+1))
+		_ = fh.Close()
+		if err != nil || n != f.Bytes || hex.EncodeToString(h.Sum(nil)) != f.SHA256 {
 			return false
 		}
 	}

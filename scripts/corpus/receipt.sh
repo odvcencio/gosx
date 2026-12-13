@@ -29,11 +29,13 @@ while IFS=$'\t' read -r name _set _pub _ref; do
       printf '%s\t%s\tmissing\tno result recorded\n' "$name" "$ck" >>"$problems"
       continue
     fi
-    IFS=$'\t' read -r _c _k st base secs err log <<<"$row"
+    # Split with a unit-separator OFS (as run.sh's verdict does): IFS tabs
+    # collapse, shifting paths when first_error is empty.
+    IFS=$'\x1f' read -r _c _k st base secs err log <<<"$(printf '%s' "$row" | awk -F'\t' -v OFS=$'\x1f' '{ print $1, $2, $3, $4, $5, $6, $7 }')"
     wv=none
     case "$st" in
       FAIL|TIMEOUT)
-        CORPUS_RELEASE_TAG="${RC_TAG:-}" "$HERE/waived.sh" "$KNOWN" "$name" "$ck" "$OUT/$log"; rc=$?
+        CORPUS_RELEASE_TAG="${RC_TAG:-}" "$HERE/waived.sh" "$KNOWN" "$name" "$ck" "$OUT/$log" "$st"; rc=$?
         case $rc in
           0) wv=waived;; 3) wv=expired;; *) wv=unwaived;;
         esac

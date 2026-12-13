@@ -303,3 +303,46 @@ func TestHTTPMeasureHTMLCacheControlAcrossHeaderLines(t *testing.T) {
 		})
 	}
 }
+
+func TestHTTPMeasureFollowsOnlyBrowserRedirectStatuses(t *testing.T) {
+	body := []byte("fixture()")
+	for _, tc := range []struct {
+		status  int
+		follows bool
+	}{
+		{305, false},
+		{300, false},
+		{304, false},
+		{307, true},
+		{302, true},
+	} {
+		var finalHits int
+		opts := testHTTPOptions(t, func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/asset.") {
+				w.Header().Set("Location", "/final")
+				w.WriteHeader(tc.status)
+				w.Write([]byte("redirect-body"))
+				return
+			}
+			finalHits++
+			w.Header().Set("Content-Type", "text/javascript")
+			w.Write(body)
+		}, body)
+		result, err := measureHTTP(context.Background(), opts, testBodyNormalizer)
+		if tc.follows {
+			if err != nil {
+				t.Fatalf("status %d: %v", tc.status, err)
+			}
+			if finalHits != 1 || result.Requests != 2 {
+				t.Fatalf("status %d: finalHits=%d requests=%d, want followed once", tc.status, finalHits, result.Requests)
+			}
+		} else {
+			if err == nil {
+				t.Fatalf("status %d was followed/succeeded, want failure", tc.status)
+			}
+			if finalHits != 0 {
+				t.Fatalf("status %d reached /final %d times, want 0", tc.status, finalHits)
+			}
+		}
+	}
+}

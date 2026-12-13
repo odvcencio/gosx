@@ -47,8 +47,14 @@ func TestMaterialBindGroupIncludesNormalMap(t *testing.T) {
 	if bg.desc.Entries[7].TextureView == nil {
 		t.Fatal("emissive-map texture view was not bound")
 	}
-	if _, ok := r.textureCache["/normal.png"]; !ok {
+	// Data maps cache under their linear variant key, never the plain
+	// (sRGB color) entry.
+	normalTex, ok := r.textureCache[materialTextureCacheKey("/normal.png", true)]
+	if !ok {
 		t.Fatal("normal-map texture was not loaded into the texture cache")
+	}
+	if normalTex.format != gpu.FormatRGBA8Unorm {
+		t.Fatalf("normal-map format = %v, want linear %v", normalTex.format, gpu.FormatRGBA8Unorm)
 	}
 }
 

@@ -1835,3 +1835,75 @@ func TestClipLoopsAtDuration(t *testing.T) {
 		t.Fatalf("expected looped translation T[0]~3 at wrapped t=0.5, got %v", clipHalf.T[0])
 	}
 }
+
+// TestSceneSnapshotDoesNotConsumePendingCommands pins that a RenderBundle
+// (snapshot read) between a signal write and Reconcile does not swallow the
+// pending transform command, and that it is delivered exactly once.
+func TestSceneSnapshotDoesNotConsumePendingCommands(t *testing.T) {
+	prog := &rootengine.Program{
+		Name: "ScenePending",
+		EngineNodes: []rootengine.Node{{
+			Kind: "mesh", Geometry: "box", Material: "flat",
+			Props: map[string]islandprogram.ExprID{"x": 0},
+		}},
+		Exprs: []islandprogram.Expr{
+			{Op: islandprogram.OpSignalGet, Value: "$scene.x", Type: islandprogram.TypeFloat},
+			{Op: islandprogram.OpLitFloat, Value: "0", Type: islandprogram.TypeFloat},
+		},
+		Signals: []islandprogram.SignalDef{{Name: "$scene.x", Type: islandprogram.TypeFloat, Init: 1}},
+	}
+	rt := NewSceneAdapter(prog, `{}`)
+	xSig := signal.New(FloatVal(0))
+	rt.SetSharedSignal("$scene.x", xSig)
+	if commands := rt.Reconcile(); len(commands) != 1 {
+		t.Fatalf("initial reconcile: got %d commands, want 1 create", len(commands))
+	}
+	xSig.Set(FloatVal(3.25))
+	rt.RenderBundle(320, 240, 0) // snapshot read must not consume the update
+	commands := rt.Reconcile()
+	if len(commands) == 0 || commands[0].Kind != rootengine.CommandSetTransform {
+		t.Fatalf("reconcile after RenderBundle: got %+v, want a CommandSetTransform", commands)
+	}
+	if again := rt.Reconcile(); len(again) != 0 {
+		t.Fatalf("second reconcile must not repeat the update, got %+v", again)
+	}
+}
+
+// TestSceneAdapterPreservesProgramFuncs pins that the VM receives the whole
+// engine program, so an OpIndirectCall to a compiled helper resolves.
+func TestSceneAdapterPreservesProgramFuncs(t *testing.T) {
+	prog := &rootengine.Program{
+		Name: "SceneHelper",
+		EngineNodes: []rootengine.Node{{
+			Kind: "mesh", Geometry: "box",
+			Props: map[string]islandprogram.ExprID{"x": 1},
+		}},
+		Exprs: []islandprogram.Expr{
+			{Op: islandprogram.OpLitInt, Value: "7", Type: islandprogram.TypeInt},
+			{Op: islandprogram.OpIndirectCall, Value: "helper"},
+		},
+		Funcs: []islandprogram.FuncDef{{Name: "helper", Body: []islandprogram.ExprID{0}, Results: 1}},
+	}
+	rt := NewSceneAdapter(prog, `{}`)
+	if got := rt.EvalExpr(1); got.Int64() != 7 {
+		t.Fatalf("helper() via scene adapter = %d, want 7", got.Int64())
+	}
+}
+
+// TestSceneAndBoardPropsPreserveIntegerPrecision pins that props decode
+// without float64 rounding, so large integers survive to the VM exactly.
+func TestSceneAndBoardPropsPreserveIntegerPrecision(t *testing.T) {
+	prog := &rootengine.Program{
+		Name: "Precise",
+		Exprs: []islandprogram.Expr{
+			{Op: islandprogram.OpPropGet, Value: "id", Type: islandprogram.TypeInt},
+		},
+	}
+	const want = 9007199254740993
+	if got := NewSceneAdapter(prog, `{"id":9007199254740993}`).EvalExpr(0); got.Int64() != want {
+		t.Fatalf("scene prop id = %d, want %d", got.Int64(), want)
+	}
+	if got := NewCanvasBoardAdapter(prog, `{"id":9007199254740993}`).EvalExpr(0); got.Int64() != want {
+		t.Fatalf("board prop id = %d, want %d", got.Int64(), want)
+	}
+}

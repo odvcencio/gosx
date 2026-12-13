@@ -2,6 +2,8 @@ package ir_test
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"m31labs.dev/gosx"
@@ -62,5 +64,23 @@ component Page(props: PageProps) {
 }
 `)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStrictFormStateCompanionAliasResolvedFromDeclaringFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "props.go"), []byte("package app\n\nimport r \"m31labs.dev/gosx/route\"\n\ntype PageProps struct { Form r.FormState }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source := []byte("package app\n\ncomponent Page(props: PageProps) {\n\treturn <form method=\"post\" action={props.Form.ActionURL}><input name=\"csrf_token\" value={props.Form.CSRFToken} /><p>{props.Form.Message}</p></form>\n}\n")
+	tree, _, prog, err := gosx.ParseAndCompileFile(filepath.Join(dir, "page.gsx"), source)
+	if tree != nil {
+		defer tree.Release()
+	}
+	if err != nil {
+		t.Fatalf("Compile with companion-aliased FormState: %v", err)
+	}
+	if got := prog.Components[0].PropsFormActions["Form.ActionURL"]; got != "Form.CSRFToken" {
+		t.Fatalf("Form.ActionURL mapping = %q, want Form.CSRFToken", got)
 	}
 }

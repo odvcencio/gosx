@@ -346,6 +346,7 @@ function sceneWebGPUWGSLType(typeName: string): string {
   }
 }
 
+function sceneWebGPUSelenaArrayElemType(t: string): string { switch (t) { case "int": return "vec4<i32>"; case "uint": case "bool": return "vec4<u32>"; case "mat3": return "mat3x3<f32>"; case "mat4": return "mat4x4<f32>"; default: return "vec4<f32>"; } }
 function sceneWebGPUSelenaVertexParamsBlock(material: any, vHook: string): { decl: string; timeExpr: string } {
   const fields = sceneWebGPUSelenaSurfaceFields(material);
   const hasTime = fields.some(function(f: any) { return f && f.name === "time"; });
@@ -361,9 +362,10 @@ function sceneWebGPUSelenaVertexParamsBlock(material: any, vHook: string): { dec
   const lines: string[] = ["struct SelenaSurfaceParams {"];
   for (const field of fields) {
     if (!field || typeof field.name !== "string") continue;
-    const wgslT = sceneWebGPUWGSLType(String(field.type || "float"));
+    const fieldType = String(field.type || "float"); const wgslT = sceneWebGPUWGSLType(fieldType);
     const count = Math.floor(sceneNumber(field.count, 0));
-    lines.push("  " + field.name + " : " + (count > 1 ? "array<" + wgslT + ", " + count + ">" : wgslT) + ",");
+    const arrT = sceneWebGPUSelenaArrayElemType(fieldType);
+    lines.push("  " + field.name + " : " + (count > 1 ? "array<" + arrT + ", " + count + ">" : wgslT) + ",");
   }
   if (!hasTime) lines.push("  gosxDisplaceTime : vec4<f32>,");
   lines.push("};");
@@ -374,8 +376,7 @@ function sceneWebGPUSelenaVertexParamsBlock(material: any, vHook: string): { dec
   };
 }
 
-// sceneWebGPUSelenaSurfaceVertex composes an optional `selenaDisplace` hook into
-// static or instanced WGSL PBR vertex shaders before model/wind/affine transforms.
+// sceneWebGPUSelenaSurfaceVertex composes an optional `selenaDisplace` hook into static/instanced WGSL PBR vertex shaders before transforms.
 function sceneWebGPUSelenaSurfaceVertex(source: string, material: any): string {
   const vHook = sceneWebGPUSelenaSurfaceVertexHook(material);
   if (!vHook) return source;

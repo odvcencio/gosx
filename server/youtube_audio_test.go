@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -46,5 +47,26 @@ func TestYouTubeAudioBridgeScriptTag(t *testing.T) {
 	tag := YouTubeAudioBridgeScriptTag()
 	if !strings.Contains(tag, YouTubeAudioBridgePath) || !strings.Contains(tag, "defer") {
 		t.Fatalf("unexpected script tag %q", tag)
+	}
+}
+
+func TestYouTubeAudioPauseClearsActiveButtonState(t *testing.T) {
+	body, err := os.ReadFile("youtube_audio.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	branch := "if (state === YT.PlayerState.PLAYING)"
+	idx := strings.Index(src, branch)
+	if idx < 0 {
+		t.Fatal("same-video branch not found")
+	}
+	rest := src[idx:]
+	elseIdx := strings.Index(rest, "} else {")
+	if elseIdx < 0 {
+		t.Fatal("same-video else branch not found")
+	}
+	if !strings.Contains(rest[:elseIdx], "clearActiveStates()") {
+		t.Fatalf("pausing from a second control does not clear the active button state:\n%s", rest[:elseIdx])
 	}
 }

@@ -5,57 +5,105 @@
 // exist only for Go/WASM and pre-facade browser consumers, and every one has an
 // owner plus an explicit removal checkpoint.
 
-/**
- * @typedef {{name: string, owner: string, removeAfter: string}} GoSXHostCompatibilityEntry
- *
- * @typedef {object} GoSXRuntimeNamespace
- * @property {object} [support] - Generated ABI validation and variant selection.
- * @property {object} [mailbox] - Binary mailbox codec.
- * @property {object} [loader] - Verified WASM loader.
- * @property {object} [abi] - Direct Go/WASM ABI published by the running module.
- *
- * @typedef {object} GoSXHostNamespace
- * @property {object} [compatibility]
- * @property {object} [patch]
- * @property {object} [requests] - Scoped request policies.
- * @property {object} [scripts] - Framework script policy and loading.
- * @property {object} [attributes] - Shared dispatch attribute ownership policy.
- *
- * @typedef {object} GoSXBrowserNamespace
- * @property {GoSXHostNamespace} [host]
- * @property {GoSXRuntimeNamespace} [runtime]
- * @property {Function} [reportIssue]
- */
+interface GoSXHostCompatibilityEntry {
+  name: string;
+  owner: string;
+  removeAfter: string;
+}
+
+interface GoSXRuntimeNamespace {
+  support?: object;
+  mailbox?: object;
+  loader?: object;
+  abi?: object;
+}
+
+interface GoSXHostScriptCreateOptions {
+  policy?: boolean;
+  async?: boolean;
+  attributes?: Record<string, string>;
+  role?: string;
+  integrity?: string;
+  src?: string;
+  nonce?: (script: HTMLScriptElement) => void;
+}
+
+interface GoSXHostScriptLoadOptions extends GoSXHostScriptCreateOptions {
+  existing?: HTMLScriptElement | null;
+  parent?: Node | null;
+  ready?: (script: HTMLScriptElement) => unknown;
+  failure?: (error: string | Event) => unknown;
+  resolveOnError?: boolean;
+  removeOnError?: boolean;
+  timeoutMS?: number;
+  timeoutError?: () => unknown;
+}
+
+interface GoSXHostScriptApi {
+  create(options?: GoSXHostScriptCreateOptions): HTMLScriptElement;
+  load(options: GoSXHostScriptLoadOptions): Promise<unknown>;
+}
+
+interface GoSXHostDomNamespace {
+  replace(...args: unknown[]): unknown;
+  replaceFragment(...args: unknown[]): unknown;
+  reconcile(...args: unknown[]): unknown;
+}
+
+interface GoSXHostRegionsNamespace {
+  mount(...args: unknown[]): unknown;
+  dispose(...args: unknown[]): unknown;
+}
+
+interface GoSXHostSurfacesNamespace {
+  mount(...args: unknown[]): unknown;
+  dispose(...args: unknown[]): unknown;
+}
+
+interface GoSXHostLifecycleNamespace {
+  bootstrapPage(...args: unknown[]): unknown;
+  disposePage(...args: unknown[]): unknown;
+}
+
+interface GoSXHostAttributesNamespace {
+  isReservedDispatchName(name: string): boolean;
+}
+
+interface GoSXHostCompatibilityApi {
+  metadata: Map<string, GoSXHostCompatibilityEntry>;
+  install(name: string, value: unknown): unknown;
+  read(name: string): unknown;
+  clear(name: string): void;
+  forward(name: string, args?: ArrayLike<unknown> | null): unknown;
+}
+
+interface GoSXHostNamespace {
+  compatibility?: GoSXHostCompatibilityApi;
+  patch?: object;
+  requests?: object;
+  scripts?: GoSXHostScriptApi;
+  attributes?: GoSXHostAttributesNamespace;
+  dom?: GoSXHostDomNamespace;
+  regions?: GoSXHostRegionsNamespace;
+  surfaces?: GoSXHostSurfacesNamespace;
+  lifecycle?: GoSXHostLifecycleNamespace;
+}
+
+interface GoSXBrowserNamespace {
+  host?: GoSXHostNamespace;
+  runtime?: GoSXRuntimeNamespace;
+  reportIssue?: Function;
+}
+
+type GoSXAmbientWindow = Window & Record<string, unknown> & { __gosx?: GoSXBrowserNamespace };
 
 (function() {
   "use strict";
 
-  interface GoSXHostScriptCreateOptions {
-    policy?: boolean;
-    async?: boolean;
-    attributes?: Record<string, string>;
-    role?: string;
-    integrity?: string;
-    src?: string;
-    nonce?: (script: HTMLScriptElement) => void;
-  }
-
-  interface GoSXHostScriptLoadOptions extends GoSXHostScriptCreateOptions {
-    existing?: HTMLScriptElement | null;
-    parent?: Node | null;
-    ready?: (script: HTMLScriptElement) => unknown;
-    failure?: (error: string | Event) => unknown;
-    resolveOnError?: boolean;
-    removeOnError?: boolean;
-    timeoutMS?: number;
-    timeoutError?: () => unknown;
-  }
-
-  /** @type {GoSXBrowserNamespace} */
-  var gosxHostNamespace = window.__gosx || (window.__gosx = {});
+  const ambientWindow = window as unknown as GoSXAmbientWindow;
+  var gosxHostNamespace: GoSXBrowserNamespace = ambientWindow.__gosx || (ambientWindow.__gosx = {} as any);
   gosxHostNamespace.runtime ||= {};
-  /** @type {GoSXHostNamespace} */
-  var gosxHost = gosxHostNamespace.host || (gosxHostNamespace.host = {});
+  var gosxHost: GoSXHostNamespace = gosxHostNamespace.host || (gosxHostNamespace.host = {});
   // host-compat precedes both navigation-managed and every bootstrap entry.
   // Keep the DOM factory here: navigation can fetch chunks before Scene3D runs.
   gosxHost.scripts ||= {
@@ -82,7 +130,7 @@
     },
     load(options: GoSXHostScriptLoadOptions): Promise<unknown> {
       return new Promise(function(resolve, reject) {
-        const script = options.existing || gosxHost.scripts.create(options);
+        const script = options.existing || gosxHost.scripts!.create(options);
         let timeout: ReturnType<typeof setTimeout> | undefined;
         function cleanup() {
           if (timeout !== undefined) clearTimeout(timeout);
@@ -162,32 +210,32 @@
     GOSX_HOST_COMPATIBILITY_ALLOWLIST.map(function(entry) { return [entry.name, entry]; })
   );
 
-  var gosxHostCompatibility = {
+  var gosxHostCompatibility: GoSXHostCompatibilityApi = {
     metadata: gosxHostCompatibilityMetadata,
-    install(name, value) {
+    install(name: string, value: unknown): unknown {
       if (!gosxHostCompatibilityMetadata.has(name)) {
         throw new Error("[gosx] unowned ambient compatibility name: " + name);
       }
-      window[name] = value;
+      ambientWindow[name] = value;
       return value;
     },
-    read(name) {
+    read(name: string): unknown {
       if (!gosxHostCompatibilityMetadata.has(name)) {
         throw new Error("[gosx] unowned ambient compatibility read: " + name);
       }
-      return window[name];
+      return ambientWindow[name];
     },
-    clear(name) {
+    clear(name: string): void {
       if (!gosxHostCompatibilityMetadata.has(name)) {
         throw new Error("[gosx] unowned ambient compatibility clear: " + name);
       }
       try {
-        delete window[name];
+        delete ambientWindow[name];
       } catch (_) {
-        window[name] = undefined;
+        ambientWindow[name] = undefined;
       }
     },
-    forward(name, args) {
+    forward(name: string, args?: ArrayLike<unknown> | null): unknown {
       const fn = this.read(name);
       if (typeof fn === "function") return fn.apply(window, args || []);
       return undefined;

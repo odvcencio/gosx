@@ -50,27 +50,30 @@ type CompressedArray struct {
 // SceneIR.UnmarshalJSON on the Go side, restore the inline fields
 // before any renderer sees them.
 type SceneIR struct {
-	Schema             string               `json:"schema,omitempty"`
-	Groups             []GroupIR            `json:"groups,omitempty"`
-	Objects            []ObjectIR           `json:"objects,omitempty"`
-	Models             []ModelIR            `json:"models,omitempty"`
-	Points             []PointsIR           `json:"points,omitempty"`
-	InstancedMeshes    []InstancedMeshIR    `json:"instancedMeshes,omitempty"`
-	InstancedGLBMeshes []InstancedGLBMeshIR `json:"instancedGLBMeshes,omitempty"`
-	ComputeParticles   []ComputeParticlesIR `json:"computeParticles,omitempty"`
-	ComputeGraphs      []ComputeGraphIR     `json:"computeGraphs,omitempty"`
-	Deformables        []DeformableIR       `json:"deformables,omitempty"`
-	WaterSystems       []WaterSystemIR      `json:"waterSystems,omitempty"`
-	Animations         []AnimationClipIR    `json:"animations,omitempty"`
-	Labels             []LabelIR            `json:"labels,omitempty"`
-	Sprites            []SpriteIR           `json:"sprites,omitempty"`
-	Ribbons            []RibbonIR           `json:"ribbons,omitempty"`
-	HTML               []HTMLIR             `json:"html,omitempty"`
-	Lights             []LightIR            `json:"lights,omitempty"`
-	Environment        EnvironmentIR        `json:"environment,omitzero"`
-	PostEffects        []PostEffectIR       `json:"postEffects,omitempty"`
-	PostFXMaxPixels    int                  `json:"postFXMaxPixels,omitempty"`
-	ShadowMaxPixels    int                  `json:"shadowMaxPixels,omitempty"`
+	Schema               string               `json:"schema,omitempty"`
+	Groups               []GroupIR            `json:"groups,omitempty"`
+	Objects              []ObjectIR           `json:"objects,omitempty"`
+	Models               []ModelIR            `json:"models,omitempty"`
+	Points               []PointsIR           `json:"points,omitempty"`
+	InstancedMeshes      []InstancedMeshIR    `json:"instancedMeshes,omitempty"`
+	InstancedGLBMeshes   []InstancedGLBMeshIR `json:"instancedGLBMeshes,omitempty"`
+	ComputeParticles     []ComputeParticlesIR `json:"computeParticles,omitempty"`
+	ComputeGraphs        []ComputeGraphIR     `json:"computeGraphs,omitempty"`
+	Deformables          []DeformableIR       `json:"deformables,omitempty"`
+	WaterSystems         []WaterSystemIR      `json:"waterSystems,omitempty"`
+	Animations           []AnimationClipIR    `json:"animations,omitempty"`
+	Labels               []LabelIR            `json:"labels,omitempty"`
+	Sprites              []SpriteIR           `json:"sprites,omitempty"`
+	Ribbons              []RibbonIR           `json:"ribbons,omitempty"`
+	HTML                 []HTMLIR             `json:"html,omitempty"`
+	Lights               []LightIR            `json:"lights,omitempty"`
+	Environment          EnvironmentIR        `json:"environment,omitzero"`
+	PostEffects          []PostEffectIR       `json:"postEffects,omitempty"`
+	PostFXMaxPixels      int                  `json:"postFXMaxPixels,omitempty"`
+	ShadowMaxPixels      int                  `json:"shadowMaxPixels,omitempty"`
+	ShadowAtlas          bool                 `json:"shadowAtlas,omitempty"`
+	ShadowAtlasSize      int                  `json:"shadowAtlasSize,omitempty"`
+	ShadowAtlasMaxPixels int                  `json:"shadowAtlasMaxPixels,omitempty"`
 	// GPUDriven: see Props.GPUDriven (scene/gpu_driven.go). Nil when the scene
 	// does not opt in, so the wire carries nothing.
 	GPUDriven *GPUDrivenIR `json:"gpuDriven,omitempty"`
@@ -246,6 +249,7 @@ type ObjectIR struct {
 	BlendMode            string      `json:"blendMode,omitempty"`
 	RenderPass           string      `json:"renderPass,omitempty"`
 	Wireframe            *bool       `json:"wireframe,omitempty"`
+	DoubleSided          *bool       `json:"doubleSided,omitempty"`
 	LineDash             *bool       `json:"lineDash,omitempty"`
 	DashSize             float64     `json:"dashSize,omitempty"`
 	GapSize              float64     `json:"gapSize,omitempty"`
@@ -753,6 +757,7 @@ type InstancedMeshIR struct {
 	BlendMode               string                     `json:"blendMode,omitempty"`
 	RenderPass              string                     `json:"renderPass,omitempty"`
 	Wireframe               *bool                      `json:"wireframe,omitempty"`
+	DoubleSided             *bool                      `json:"doubleSided,omitempty"`
 	DepthWrite              *bool                      `json:"depthWrite,omitempty"`
 	Roughness               float64                    `json:"roughness,omitempty"`
 	Metalness               float64                    `json:"metalness,omitempty"`
@@ -1286,10 +1291,33 @@ type EnvironmentIR struct {
 
 // SceneIR lowers typed scene props into a typed intermediate representation.
 func (p Props) SceneIR() SceneIR {
-	ir := p.Graph.SceneIR()
+	return p.completeSceneIR(p.Graph.SceneIR(), nil)
+}
+
+func (p Props) completeSceneIR(ir SceneIR, composition *Composition) SceneIR {
 	ir.Environment = p.Environment.sceneIR()
 	applyPropsLazyConfigs(&ir.Environment, p)
 	ir.PostEffects = p.PostFX.sceneIR()
+	{
+		before := len(ir.MaterialTracks)
+		for _, eff := range p.PostFX.Effects {
+			switch e := eff.(type) {
+			case CustomPost:
+				if name := strings.TrimSpace(e.Name); name != "" && len(e.MaterialAnims) > 0 {
+					ir.MaterialTracks = append(ir.MaterialTracks, materialMotionTracks(e.MaterialAnims, "post:"+name)...)
+				}
+			case *CustomPost:
+				if e != nil {
+					if name := strings.TrimSpace(e.Name); name != "" && len(e.MaterialAnims) > 0 {
+						ir.MaterialTracks = append(ir.MaterialTracks, materialMotionTracks(e.MaterialAnims, "post:"+name)...)
+					}
+				}
+			}
+		}
+		if len(ir.MaterialTracks) > before {
+			encodeMaterialMotionProgram(&ir)
+		}
+	}
 	if synthesized := migrateEnvironmentTonemap(p.Environment, ir.PostEffects); synthesized != nil {
 		// Prepend so user-declared effects still run after the synthesized
 		// tonemap. (Order doesn't matter much for tonemap-only chains, but
@@ -1305,6 +1333,9 @@ func (p Props) SceneIR() SceneIR {
 		ir.PostFXMaxPixels = p.PostFX.resolveMaxPixels()
 	}
 	ir.ShadowMaxPixels = p.Shadows.resolveMaxPixels()
+	ir.ShadowAtlas = p.Shadows.Atlas
+	ir.ShadowAtlasSize = p.Shadows.AtlasSize
+	ir.ShadowAtlasMaxPixels = p.Shadows.AtlasMaxPixels
 	ir.ComputeGraphs = computeGraphsSceneIR(p.ComputeGraphs)
 	ir.Deformables = deformablesSceneIR(p.Deformables)
 	ir.GPUDriven = p.GPUDriven.sceneIR()
@@ -1340,27 +1371,89 @@ func (p Props) SceneIR() SceneIR {
 	// Compute the honesty-gate verdict now that the wire records are assembled
 	// AND the author-side gates (RequireWebGL / RequiredCapabilities) are in
 	// scope. The verdict ships on the SceneIR so the JS runtime can obey it.
-	ir.BackendCaps = ptrTo(capability.Verdict(collectFeatures(ir), requiredBackends(p), capability.DefaultPolicy()))
+	features := collectFeatures(ir)
+	required := requiredBackends(p)
+	excluded := customShaderUnservedBackends(ir, defaultShaderResolver)
+	if composition != nil {
+		composition.base = ir
+		composition.features, composition.required, composition.excluded = features, required, excluded
+	}
+	ir.BackendCaps = sceneBackendCaps(features, required, excluded)
+	return ir
+}
 
-	// Post-filter: remove backends that no custom-shader material can serve.
-	// This is a post-filter (not fed into Verdict) because custom-shader
-	// exclusion is per-material, not a flat feature-matrix entry.
-	for _, b := range customShaderUnservedBackends(ir, defaultShaderResolver) {
-		caps := ir.BackendCaps
-		newCapable := caps.Capable[:0:len(caps.Capable)]
-		for _, c := range caps.Capable {
-			if c != b {
-				newCapable = append(newCapable, c)
+// BackendCaps recomputes the verdict with features added by composable
+// children. The serialized verdict alone cannot recover the author's hard
+// gates or the features supported on all previously eligible backends.
+func (c *Composition) BackendCaps(additional []capability.Feature) *capability.BackendCaps {
+	seen := make(map[capability.Feature]bool, len(c.features)+len(additional))
+	for _, feature := range c.features {
+		seen[feature] = true
+	}
+	for _, feature := range additional {
+		seen[feature] = true
+	}
+	return sceneBackendCaps(orderedSceneFeatures(seen), c.required, c.excluded)
+}
+
+// MergedBackendCaps evaluates additional records with the compiled graph.
+// Pass the effective environment after applying child overrides. With a nil
+// receiver, records describes the complete scene supplied by a raw override.
+func (c *Composition) MergedBackendCaps(records SceneIR) *capability.BackendCaps {
+	var required []capability.Backend
+	if c != nil {
+		required = c.required
+		// Keep typed geometry in memory only once. The two aggregate tests
+		// (light count and data-texture-only scenes) span both sets of nodes.
+		base := c.base
+		records.Objects = joinSceneRecords(base.Objects, records.Objects)
+		records.Models = joinSceneRecords(base.Models, records.Models)
+		records.Points = joinSceneRecords(base.Points, records.Points)
+		records.Sprites = joinSceneRecords(base.Sprites, records.Sprites)
+		records.InstancedMeshes = joinSceneRecords(base.InstancedMeshes, records.InstancedMeshes)
+		records.InstancedGLBMeshes = joinSceneRecords(base.InstancedGLBMeshes, records.InstancedGLBMeshes)
+		records.Lights = joinSceneRecords(base.Lights, records.Lights)
+		records.ComputeParticles = joinSceneRecords(base.ComputeParticles, records.ComputeParticles)
+		records.WaterSystems = joinSceneRecords(base.WaterSystems, records.WaterSystems)
+		records.PostEffects = joinSceneRecords(base.PostEffects, records.PostEffects)
+	} else if caps := records.BackendCaps; caps != nil {
+		// A raw verdict has no separate gate field. A backend omitted
+		// without an exclusion reason was outside the candidate set.
+		candidates := slices.Clone(caps.Capable)
+		for _, reason := range caps.Reasons {
+			if reason.Excludes != "" && !slices.Contains(candidates, reason.Excludes) {
+				candidates = append(candidates, reason.Excludes)
 			}
 		}
-		caps.Capable = newCapable
+		for _, backend := range capability.Verdict(nil, nil, capability.DefaultPolicy()).Capable {
+			if slices.Contains(candidates, backend) {
+				required = append(required, backend)
+			}
+		}
+	}
+	return sceneBackendCaps(collectFeatures(records), required, customShaderUnservedBackends(records, defaultShaderResolver))
+}
+
+func joinSceneRecords[T any](base, extra []T) []T {
+	if len(extra) == 0 {
+		return base
+	}
+	if len(base) == 0 {
+		return extra
+	}
+	return slices.Concat(base, extra)
+}
+
+func sceneBackendCaps(features []capability.Feature, required, excluded []capability.Backend) *capability.BackendCaps {
+	caps := capability.Verdict(features, required, capability.DefaultPolicy())
+	// Custom-shader exclusions are per material, outside the feature matrix.
+	for _, b := range excluded {
+		caps.Capable = slices.DeleteFunc(caps.Capable, func(candidate capability.Backend) bool { return candidate == b })
 		caps.Reasons = append(caps.Reasons, capability.CapReason{
-			Feature:  capability.FeatureCustomShader,
-			Excludes: b,
+			Feature: capability.FeatureCustomShader, Excludes: b,
 		})
 	}
-
-	return ir
+	return &caps
 }
 
 // defaultShaderResolver is the package-level ShaderResolver used by
@@ -1442,10 +1535,6 @@ func bindsSceneDataTexture(uniforms map[string]any) bool {
 	}
 	return false
 }
-
-// ptrTo returns the address of v. Used to store capability.Verdict's value
-// result as the *capability.BackendCaps the wire format carries.
-func ptrTo[T any](v T) *T { return &v }
 
 // requiredBackends maps a Props' author-declared hard gates onto the backend
 // set the verdict must restrict itself to. An empty result means no hard gate
@@ -1541,12 +1630,19 @@ func (g Graph) SceneIR() SceneIR {
 	// countGraphNodes walks the same tree with no allocation. A wrong
 	// count only costs speed: append still grows, and spare capacity is
 	// still spare.
-	counts := countGraphNodes(g.Nodes)
+	return g.lowerScene(countGraphNodes(g.Nodes), nil)
+}
+
+func (g Graph) lowerScene(counts graphNodeCounts, validation *graphValidation) SceneIR {
+	if len(g.Nodes) == 0 {
+		return SceneIR{}
+	}
 	lowerer := &graphLowerer{
-		anchors:   make(map[string]worldTransform, counts.total),
-		objects:   make([]ObjectIR, 0, counts.objectLike),
-		lights:    make([]LightIR, 0, counts.lights),
-		rootNodes: g.Nodes,
+		validation: validation,
+		anchors:    make(map[string]worldTransform, counts.total),
+		objects:    make([]ObjectIR, 0, counts.objectLike),
+		lights:     make([]LightIR, 0, counts.lights),
+		rootNodes:  g.Nodes,
 	}
 	for _, node := range g.Nodes {
 		lowerer.lowerNode(node, identityTransform())
@@ -1569,6 +1665,12 @@ func (g Graph) SceneIR() SceneIR {
 		SpinTracks:         lowerer.spinTracks,
 		MaterialTracks:     lowerer.materialTracks,
 	}
+	if validation != nil {
+		validation.err = validation.finish(lowerer.anchors)
+		if validation.err != nil {
+			return SceneIR{}
+		}
+	}
 	populateSceneTextureDescriptors(&ir)
 
 	// Serialize spin tracks into MotionProgram so the browser can motionLoad()
@@ -1582,18 +1684,25 @@ func (g Graph) SceneIR() SceneIR {
 		ir.MotionProgram = motion.EncodeProgram(tl, targetIn.Refs(), propIn.Refs())
 	}
 
-	// Serialize material-uniform tracks into a SEPARATE wire program so material
-	// packets route independently of transform motion in the JS runtime. Fresh
-	// interners keep the target/prop ref tables scoped to this program.
-	if len(ir.MaterialTracks) > 0 {
-		tl := ir.MaterialMotionTimeline()
-		targetIn := motion.NewInterner()
-		propIn := motion.NewInterner()
-		motion.PrepareTracks(tl, targetIn, propIn)
-		ir.MaterialMotionProgram = motion.EncodeProgram(tl, targetIn.Refs(), propIn.Refs())
-	}
+	encodeMaterialMotionProgram(&ir)
 
 	return ir
+}
+
+// encodeMaterialMotionProgram serializes ir.MaterialTracks into
+// ir.MaterialMotionProgram. It is called both when the graph IR is built
+// and again from completeSceneIR when post-FX material tracks appended
+// after Graph.SceneIR() grow the track list, so late tracks still end up
+// encoded in the wire program.
+func encodeMaterialMotionProgram(ir *SceneIR) {
+	if len(ir.MaterialTracks) == 0 {
+		return
+	}
+	tl := ir.MaterialMotionTimeline()
+	targetIn := motion.NewInterner()
+	propIn := motion.NewInterner()
+	motion.PrepareTracks(tl, targetIn, propIn)
+	ir.MaterialMotionProgram = motion.EncodeProgram(tl, targetIn.Refs(), propIn.Refs())
 }
 
 // graphNodeCounts holds the capacities Graph.SceneIR reserves before it
@@ -1640,7 +1749,7 @@ func countNode(node Node, counts *graphNodeCounts, depth int) {
 	if node == nil || depth > countNodeDepthLimit {
 		return
 	}
-	counts.total++
+	counts.add(node)
 	switch current := node.(type) {
 	case Group:
 		countNodeSlice(current.Children, counts, depth+1)
@@ -1649,11 +1758,9 @@ func countNode(node Node, counts *graphNodeCounts, depth int) {
 			countNodeSlice(current.Children, counts, depth+1)
 		}
 	case Mesh:
-		counts.objectLike++
 		countNodeSlice(current.Children, counts, depth+1)
 	case *Mesh:
 		if current != nil {
-			counts.objectLike++
 			countNodeSlice(current.Children, counts, depth+1)
 		}
 	case LODGroup:
@@ -1666,7 +1773,14 @@ func countNode(node Node, counts *graphNodeCounts, depth int) {
 				countNode(level.Node, counts, depth+1)
 			}
 		}
-	case Decal, *Decal:
+	}
+}
+
+// add is shared by the allocation-only walk and Compile's validating walk.
+func (counts *graphNodeCounts) add(node Node) {
+	counts.total++
+	switch node.(type) {
+	case Mesh, *Mesh, Decal, *Decal:
 		counts.objectLike++
 	case AmbientLight, *AmbientLight,
 		DirectionalLight, *DirectionalLight,
@@ -1862,7 +1976,7 @@ func collectShaderLibPairs(ir *SceneIR) []shaderLibPair {
 	// case — a scene with no shader-lib candidates at all — pays for one
 	// slice allocation instead of the ~9 grow-and-copy steps a nil-start
 	// append chain would trigger once a few hundred pairs accumulate.
-	capacity := 4*(len(ir.Objects)+len(ir.Models)+len(ir.Points)+len(ir.InstancedGLBMeshes)) +
+	capacity := 6*(len(ir.Objects)+len(ir.Models)+len(ir.Points)+len(ir.InstancedGLBMeshes)) +
 		len(ir.InstancedMeshes) + 5*len(ir.ComputeParticles) + 14*len(ir.WaterSystems)
 	pairs := make([]shaderLibPair, 0, capacity)
 	eachShaderLibPair(ir, func(p shaderLibPair) bool {
@@ -1880,124 +1994,157 @@ func collectShaderLibPairs(ir *SceneIR) []shaderLibPair {
 // one place. hoistShaderLib wants the whole list and takes it through
 // collectShaderLibPairs; shaderLibNeedsHoist wants an early answer and
 // takes it directly.
+// eachShaderLibPair visits pairs inline, one struct literal at a time,
+// so traversal allocates no per-record slice. Building a []shaderLibPair
+// per record would allocate on every marshal predicate check.
 func eachShaderLibPair(ir *SceneIR, visit func(shaderLibPair) bool) {
 	for i := range ir.Objects {
-		for _, p := range objectShaderLibPairs(&ir.Objects[i]) {
-			if !visit(p) {
-				return
-			}
+		if !visitObjectShaderLibPairs(&ir.Objects[i], visit) {
+			return
 		}
 	}
 	for i := range ir.Models {
-		for _, p := range objectShaderLibPairs(&ir.Models[i].ObjectIR) {
-			if !visit(p) {
-				return
-			}
+		if !visitObjectShaderLibPairs(&ir.Models[i].ObjectIR, visit) {
+			return
 		}
 	}
 	for i := range ir.Points {
-		for _, p := range pointsShaderLibPairs(&ir.Points[i]) {
-			if !visit(p) {
-				return
-			}
+		pt := &ir.Points[i]
+		if !visit(shaderLibPair{&pt.CustomVertex, &pt.CustomVertexRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&pt.CustomFragment, &pt.CustomFragmentRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&pt.CustomVertexWGSL, &pt.CustomVertexWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&pt.CustomFragmentWGSL, &pt.CustomFragmentWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&pt.SpecularFragmentGLSL, &pt.SpecularFragmentGLSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&pt.SpecularFragmentWGSL, &pt.SpecularFragmentWGSLRef}) {
+			return
 		}
 	}
 	for i := range ir.InstancedMeshes {
-		for _, p := range instancedMeshShaderLibPairs(&ir.InstancedMeshes[i]) {
-			if !visit(p) {
-				return
-			}
+		m := &ir.InstancedMeshes[i]
+		if !visit(shaderLibPair{&m.CullKernelWGSL, &m.CullKernelWGSLRef}) {
+			return
 		}
 	}
 	for i := range ir.InstancedGLBMeshes {
-		for _, p := range instancedGLBMeshShaderLibPairs(&ir.InstancedGLBMeshes[i]) {
-			if !visit(p) {
-				return
-			}
+		m := &ir.InstancedGLBMeshes[i]
+		if !visit(shaderLibPair{&m.CustomVertex, &m.CustomVertexRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&m.CustomFragment, &m.CustomFragmentRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&m.CustomVertexWGSL, &m.CustomVertexWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&m.CustomFragmentWGSL, &m.CustomFragmentWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&m.SpecularFragmentGLSL, &m.SpecularFragmentGLSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&m.SpecularFragmentWGSL, &m.SpecularFragmentWGSLRef}) {
+			return
 		}
 	}
 	for i := range ir.ComputeParticles {
-		for _, p := range computeParticlesShaderLibPairs(&ir.ComputeParticles[i]) {
-			if !visit(p) {
-				return
-			}
+		c := &ir.ComputeParticles[i]
+		if !visit(shaderLibPair{&c.ComputeWGSL, &c.ComputeWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&c.RenderVertex, &c.RenderVertexRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&c.RenderFragment, &c.RenderFragmentRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&c.RenderVertexWGSL, &c.RenderVertexWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&c.RenderFragmentWGSL, &c.RenderFragmentWGSLRef}) {
+			return
 		}
 	}
 	for i := range ir.WaterSystems {
-		for _, p := range waterSystemShaderLibPairs(&ir.WaterSystems[i]) {
-			if !visit(p) {
-				return
-			}
+		w := &ir.WaterSystems[i]
+		if !visit(shaderLibPair{&w.SeedWGSL, &w.SeedWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.DropWGSL, &w.DropWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.DisplacementWGSL, &w.DisplacementWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.SimulationWGSL, &w.SimulationWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.NormalWGSL, &w.NormalWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.CausticsWGSL, &w.CausticsWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.PoolVertexWGSL, &w.PoolVertexWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.PoolFragmentWGSL, &w.PoolFragmentWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.SurfaceVertexWGSL, &w.SurfaceVertexWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.SurfaceFragmentWGSL, &w.SurfaceFragmentWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.SurfaceBelowFragmentWGSL, &w.SurfaceBelowFragmentWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.ObjectShadowWGSL, &w.ObjectShadowWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.ObjectMeshShadowVertexWGSL, &w.ObjectMeshShadowVertexWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.ObjectMeshShadowFragmentWGSL, &w.ObjectMeshShadowFragmentWGSLRef}) {
+			return
 		}
 	}
 }
 
-func objectShaderLibPairs(o *ObjectIR) []shaderLibPair {
-	return []shaderLibPair{
-		{&o.CustomVertex, &o.CustomVertexRef},
-		{&o.CustomFragment, &o.CustomFragmentRef},
-		{&o.CustomVertexWGSL, &o.CustomVertexWGSLRef},
-		{&o.CustomFragmentWGSL, &o.CustomFragmentWGSLRef},
-		{&o.SpecularFragmentGLSL, &o.SpecularFragmentGLSLRef},
-		{&o.SpecularFragmentWGSL, &o.SpecularFragmentWGSLRef},
+// visitObjectShaderLibPairs visits an ObjectIR's shader pairs inline
+// and reports whether traversal should continue: true to keep going,
+// false when visit stopped early. It builds no slice, so Models (which
+// embed ObjectIR) share the same zero-allocation path as Objects.
+func visitObjectShaderLibPairs(o *ObjectIR, visit func(shaderLibPair) bool) bool {
+	if !visit(shaderLibPair{&o.CustomVertex, &o.CustomVertexRef}) {
+		return false
 	}
-}
-
-func pointsShaderLibPairs(pt *PointsIR) []shaderLibPair {
-	return []shaderLibPair{
-		{&pt.CustomVertex, &pt.CustomVertexRef},
-		{&pt.CustomFragment, &pt.CustomFragmentRef},
-		{&pt.CustomVertexWGSL, &pt.CustomVertexWGSLRef},
-		{&pt.CustomFragmentWGSL, &pt.CustomFragmentWGSLRef},
-		{&pt.SpecularFragmentGLSL, &pt.SpecularFragmentGLSLRef},
-		{&pt.SpecularFragmentWGSL, &pt.SpecularFragmentWGSLRef},
+	if !visit(shaderLibPair{&o.CustomFragment, &o.CustomFragmentRef}) {
+		return false
 	}
-}
-
-func instancedMeshShaderLibPairs(m *InstancedMeshIR) []shaderLibPair {
-	return []shaderLibPair{
-		{&m.CullKernelWGSL, &m.CullKernelWGSLRef},
+	if !visit(shaderLibPair{&o.CustomVertexWGSL, &o.CustomVertexWGSLRef}) {
+		return false
 	}
-}
-
-func instancedGLBMeshShaderLibPairs(m *InstancedGLBMeshIR) []shaderLibPair {
-	return []shaderLibPair{
-		{&m.CustomVertex, &m.CustomVertexRef},
-		{&m.CustomFragment, &m.CustomFragmentRef},
-		{&m.CustomVertexWGSL, &m.CustomVertexWGSLRef},
-		{&m.CustomFragmentWGSL, &m.CustomFragmentWGSLRef},
-		{&m.SpecularFragmentGLSL, &m.SpecularFragmentGLSLRef},
-		{&m.SpecularFragmentWGSL, &m.SpecularFragmentWGSLRef},
+	if !visit(shaderLibPair{&o.CustomFragmentWGSL, &o.CustomFragmentWGSLRef}) {
+		return false
 	}
-}
-
-func computeParticlesShaderLibPairs(c *ComputeParticlesIR) []shaderLibPair {
-	return []shaderLibPair{
-		{&c.ComputeWGSL, &c.ComputeWGSLRef},
-		{&c.RenderVertex, &c.RenderVertexRef},
-		{&c.RenderFragment, &c.RenderFragmentRef},
-		{&c.RenderVertexWGSL, &c.RenderVertexWGSLRef},
-		{&c.RenderFragmentWGSL, &c.RenderFragmentWGSLRef},
+	if !visit(shaderLibPair{&o.SpecularFragmentGLSL, &o.SpecularFragmentGLSLRef}) {
+		return false
 	}
-}
-
-func waterSystemShaderLibPairs(w *WaterSystemIR) []shaderLibPair {
-	return []shaderLibPair{
-		{&w.SeedWGSL, &w.SeedWGSLRef},
-		{&w.DropWGSL, &w.DropWGSLRef},
-		{&w.DisplacementWGSL, &w.DisplacementWGSLRef},
-		{&w.SimulationWGSL, &w.SimulationWGSLRef},
-		{&w.NormalWGSL, &w.NormalWGSLRef},
-		{&w.CausticsWGSL, &w.CausticsWGSLRef},
-		{&w.PoolVertexWGSL, &w.PoolVertexWGSLRef},
-		{&w.PoolFragmentWGSL, &w.PoolFragmentWGSLRef},
-		{&w.SurfaceVertexWGSL, &w.SurfaceVertexWGSLRef},
-		{&w.SurfaceFragmentWGSL, &w.SurfaceFragmentWGSLRef},
-		{&w.SurfaceBelowFragmentWGSL, &w.SurfaceBelowFragmentWGSLRef},
-		{&w.ObjectShadowWGSL, &w.ObjectShadowWGSLRef},
-		{&w.ObjectMeshShadowVertexWGSL, &w.ObjectMeshShadowVertexWGSLRef},
-		{&w.ObjectMeshShadowFragmentWGSL, &w.ObjectMeshShadowFragmentWGSLRef},
+	if !visit(shaderLibPair{&o.SpecularFragmentWGSL, &o.SpecularFragmentWGSLRef}) {
+		return false
 	}
+	return true
 }
 
 // hoistShaderLib scans ir's typed collections, via collectShaderLibPairs,
@@ -2171,6 +2318,15 @@ func (ir SceneIR) legacyProps() map[string]any {
 	if ir.ShadowMaxPixels != 0 {
 		out["shadowMaxPixels"] = ir.ShadowMaxPixels
 	}
+	if ir.ShadowAtlas {
+		out["shadowAtlas"] = true
+	}
+	if ir.ShadowAtlasSize != 0 {
+		out["shadowAtlasSize"] = ir.ShadowAtlasSize
+	}
+	if ir.ShadowAtlasMaxPixels != 0 {
+		out["shadowAtlasMaxPixels"] = ir.ShadowAtlasMaxPixels
+	}
 	if ir.GPUDriven != nil {
 		out["gpuDriven"] = ir.GPUDriven.legacyProps()
 	}
@@ -2300,6 +2456,9 @@ func (item ObjectIR) legacyProps() map[string]any {
 	setString(record, "renderPass", item.RenderPass)
 	if item.Wireframe != nil {
 		record["wireframe"] = *item.Wireframe
+	}
+	if item.DoubleSided != nil {
+		record["doubleSided"] = *item.DoubleSided
 	}
 	if item.LineDash != nil {
 		record["lineDash"] = *item.LineDash
@@ -2550,6 +2709,9 @@ func (item ModelIR) legacyProps() map[string]any {
 	if item.Wireframe != nil {
 		record["wireframe"] = *item.Wireframe
 	}
+	if item.DoubleSided != nil {
+		record["doubleSided"] = *item.DoubleSided
+	}
 	if item.DepthWrite != nil {
 		record["depthWrite"] = *item.DepthWrite
 	}
@@ -2759,6 +2921,7 @@ func (item InstancedMeshIR) legacyProps() map[string]any {
 	setString(record, "blendMode", item.BlendMode)
 	setString(record, "renderPass", item.RenderPass)
 	setBool(record, "wireframe", item.Wireframe)
+	setBool(record, "doubleSided", item.DoubleSided)
 	setBool(record, "depthWrite", item.DepthWrite)
 	setNumeric(record, "roughness", item.Roughness)
 	setNumeric(record, "metalness", item.Metalness)
@@ -3356,6 +3519,7 @@ func (ch AnimationChannelIR) legacyProps() map[string]any {
 		"targetNode": ch.TargetNode,
 		"property":   ch.Property,
 	}
+	setString(record, "targetID", ch.TargetID)
 	setString(record, "interpolation", ch.Interpolation)
 	if len(ch.CompressedTimes) > 0 {
 		record["compressedTimes"] = ch.CompressedTimes
@@ -4074,6 +4238,10 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 		seen[capability.FeatureMipStreaming] = true
 	}
 
+	return orderedSceneFeatures(seen)
+}
+
+func orderedSceneFeatures(seen map[capability.Feature]bool) []capability.Feature {
 	features := make([]capability.Feature, 0, len(seen))
 	for _, f := range collectFeatureOrder {
 		if seen[f] {

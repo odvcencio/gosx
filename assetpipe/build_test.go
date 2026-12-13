@@ -656,3 +656,172 @@ func rotatedTriangle(a, b []byte) bool {
 	}
 	return false
 }
+
+func TestCompressMeshoptInterleavedBufferThatEndsExactly(t *testing.T) {
+	var bin []byte
+	positions := [][3]float32{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}
+	normals := [][3]float32{{0, 0, 1}, {0, 1, 0}, {1, 0, 0}}
+	for i := 0; i < 3; i++ {
+		bin = appendFloat32s(bin, positions[i][:])
+		bin = appendFloat32s(bin, normals[i][:])
+	}
+	if len(bin) != 72 {
+		t.Fatalf("interleaved payload = %d bytes, want 72", len(bin))
+	}
+	indexOffset := len(bin)
+	bin = append(bin, 0, 1, 2, 0)
+	doc := map[string]any{
+		"asset":  map[string]any{"version": "2.0"},
+		"meshes": []map[string]any{{"primitives": []map[string]any{{"attributes": map[string]any{"POSITION": 0, "NORMAL": 1}, "indices": 2, "mode": 4}}}},
+		"nodes":  []map[string]any{{"mesh": 0}},
+		"scenes": []map[string]any{{"nodes": []int{0}}},
+		"accessors": []map[string]any{
+			{"bufferView": 0, "byteOffset": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+			{"bufferView": 0, "byteOffset": 12, "componentType": 5126, "count": 3, "type": "VEC3"},
+			{"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"},
+		},
+		"bufferViews": []map[string]any{
+			{"buffer": 0, "byteOffset": 0, "byteLength": 72, "byteStride": 24, "target": 34962},
+			{"buffer": 0, "byteOffset": indexOffset, "byteLength": 3, "target": 34963},
+		},
+		"buffers": []map[string]any{{"byteLength": len(bin)}},
+	}
+	glb := glbFrom(t, doc, bin)
+	out, stats, err := compressMeshopt(glb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, outBin, err := splitGLBChunks(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonChunk, _, err := splitGLBChunks(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root struct {
+		BufferViews []struct {
+			Extensions map[string]struct {
+				ByteOffset int    `json:"byteOffset"`
+				ByteLength int    `json:"byteLength"`
+				ByteStride int    `json:"byteStride"`
+				Mode       string `json:"mode"`
+				Count      int    `json:"count"`
+			} `json:"extensions"`
+		} `json:"bufferViews"`
+	}
+	if err := json.Unmarshal(jsonChunk, &root); err != nil {
+		t.Fatal(err)
+	}
+	ext, ok := root.BufferViews[0].Extensions[MeshoptExtension]
+	if !ok {
+		t.Fatalf("attribute view was not compressed (stats %+v)", stats)
+	}
+	enc := outBin[ext.ByteOffset : ext.ByteOffset+ext.ByteLength]
+	decoded, err := meshopt.DecodeVertexBuffer(enc, ext.Count, ext.ByteStride)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(decoded, bin[:72]) {
+		t.Fatalf("decoded interleaved attributes differ:\n got %v\nwant %v", decoded, bin[:72])
+	}
+}
+
+func TestAnalyzeGLBInstanceBoundsIncludeTranslations(t *testing.T) {
+	var payload []byte
+	payload = appendFloat32s(payload, []float32{0, 0, 0, 1, 0, 0, 0, 1, 0})
+	payload = appendFloat32s(payload, []float32{0, 0, 0, 100, 0, 0})
+	indexOffset := len(payload)
+	payload = append(payload, 0, 1, 2, 0)
+	doc := map[string]any{
+		"asset": map[string]any{"version": "2.0"},
+		"meshes": []map[string]any{{"primitives": []map[string]any{{
+			"attributes": map[string]any{"POSITION": 0},
+			"indices":    1,
+			"mode":       4,
+		}}}},
+		"nodes": []map[string]any{{
+			"mesh":       0,
+			"extensions": map[string]any{"EXT_mesh_gpu_instancing": map[string]any{"attributes": map[string]any{"TRANSLATION": 2}}},
+		}},
+		"scenes": []map[string]any{{"nodes": []int{0}}},
+		"accessors": []map[string]any{
+			{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": []float64{0, 0, 0}, "max": []float64{1, 1, 0}},
+			{"bufferView": 2, "componentType": 5121, "count": 3, "type": "SCALAR"},
+			{"bufferView": 1, "componentType": 5126, "count": 2, "type": "VEC3"},
+		},
+		"bufferViews": []map[string]any{
+			{"buffer": 0, "byteOffset": 0, "byteLength": 36, "target": 34962},
+			{"buffer": 0, "byteOffset": 36, "byteLength": 24, "target": 34962},
+			{"buffer": 0, "byteOffset": indexOffset, "byteLength": 3, "target": 34963},
+		},
+		"buffers": []map[string]any{{"byteLength": len(payload)}},
+	}
+	glb := glbFrom(t, doc, payload)
+	analysis, err := analyzeGLB(glb, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if analysis.radius < 50 {
+		t.Fatalf("radius = %v, want over 50 for instances at x=0 and x=100", analysis.radius)
+	}
+	if analysis.stats.Triangles != 2 {
+		t.Fatalf("triangles = %d, want 2", analysis.stats.Triangles)
+	}
+}
+
+func TestStripEmbeddedTexturesKeepsPNGCoreSource(t *testing.T) {
+	src, out := t.TempDir(), t.TempDir()
+	writeSphere(t, src, "hero.glb", sphereFixture{rings: 8, segments: 12})
+	if _, err := BuildModels(BuildOptions{
+		Inputs:                []string{src},
+		OutputDir:             out,
+		StripEmbeddedTextures: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(out, "hero.glb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonChunk, _, err := splitGLBChunks(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var root struct {
+		ExtensionsUsed []string `json:"extensionsUsed"`
+		Images         []struct {
+			URI        string                     `json:"uri"`
+			BufferView *int                       `json:"bufferView"`
+			Extensions map[string]json.RawMessage `json:"extensions"`
+		} `json:"images"`
+	}
+	if err := json.Unmarshal(jsonChunk, &root); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range root.ExtensionsUsed {
+		if e == "KHR_texture_basisu" {
+			t.Fatalf("extensionsUsed %v declares Basis Universal for a plain KTX2", root.ExtensionsUsed)
+		}
+	}
+	if len(root.Images) != 1 {
+		t.Fatalf("images = %d, want 1", len(root.Images))
+	}
+	img := root.Images[0]
+	if img.BufferView != nil {
+		t.Fatal("image still embedded after strip")
+	}
+	if !strings.HasSuffix(img.URI, ".png") {
+		t.Fatalf("core image uri = %q, want a png", img.URI)
+	}
+	core, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(img.URI)))
+	if err != nil {
+		t.Fatalf("core image: %v", err)
+	}
+	if _, _, err := image.DecodeConfig(bytes.NewReader(core)); err != nil {
+		t.Fatalf("core image does not decode as png: %v", err)
+	}
+	if _, ok := img.Extensions[ImageVariantsExtension]; !ok {
+		t.Fatalf("image extensions %v lack %s KTX2 variants", img.Extensions, ImageVariantsExtension)
+	}
+}

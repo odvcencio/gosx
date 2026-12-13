@@ -299,6 +299,10 @@ type CustomPost struct {
 	// it does not move the pass: position in the post-effect list decides the
 	// order on every backend. Empty and "beforeTonemap" lower to the same value.
 	Stage CustomPostStage
+	// MaterialAnims animates this pass's material uniforms over time.
+	// See Mesh.MaterialAnims. Tracks target "post:"+Name, so Name must be
+	// non-empty for the anims to lower.
+	MaterialAnims []MaterialUniformAnim
 }
 
 func (CustomPost) isPostEffect() {}

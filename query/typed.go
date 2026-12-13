@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -326,11 +327,15 @@ func (q *Typed[In, Out]) EncodeURL(baseURL string, in In) (string, error) {
 	if encoded == "" {
 		return baseURL, nil
 	}
+	head, fragment := baseURL, ""
+	if idx := strings.Index(baseURL, "#"); idx >= 0 {
+		head, fragment = baseURL[:idx], baseURL[idx:]
+	}
 	sep := "?"
-	if strings.Contains(baseURL, "?") {
+	if strings.Contains(head, "?") {
 		sep = "&"
 	}
-	return baseURL + sep + encoded, nil
+	return head + sep + encoded + fragment, nil
 }
 
 func implementsQueryEncoder[In any](in In) bool {
@@ -390,13 +395,18 @@ func (q *Typed[In, Out]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeTypedQueryError(w, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(typedEnvelope[Out]{
+	body, err := json.Marshal(typedEnvelope[Out]{
 		OK:   true,
 		Data: out,
 		Tags: q.Tags(),
 	})
+	if err != nil {
+		writeTypedQueryError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
 }
 
 func writeTypedQueryError(w http.ResponseWriter, err error) {
@@ -405,11 +415,16 @@ func writeTypedQueryError(w http.ResponseWriter, err error) {
 	if errors.As(err, &sc) && sc.StatusCode() > 0 {
 		status = sc.StatusCode()
 	}
+	message := err.Error()
+	if status >= http.StatusInternalServerError {
+		log.Printf("[gosx] query: %v", err)
+		message = "internal error"
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(typedEnvelope[struct{}]{
 		OK:      false,
-		Message: err.Error(),
+		Message: message,
 	})
 }
 

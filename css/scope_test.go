@@ -294,3 +294,18 @@ func TestScopeCSSHandlesUnclosedGlobalAndCommentBrackets(t *testing.T) {
 		t.Fatalf("valid :global(...) with comment must stay global: %q", scoped)
 	}
 }
+
+func TestScopeCSSPreservesGlobalTextInAttributeValues(t *testing.T) {
+	css := `[data-label=":global(foo)"] { color: red; }
+:global(.b) { color: blue; }`
+	scoped := ScopeCSS(css, "c8a3")
+	if !strings.Contains(scoped, `[data-label=":global(foo)"]`) {
+		t.Fatalf("literal :global attribute value was rewritten:\n%s", scoped)
+	}
+	if strings.Contains(scoped, `[data-label="foo"]`) {
+		t.Fatalf("attribute selector matches the wrong value:\n%s", scoped)
+	}
+	if !strings.Contains(scoped, ".b {") || strings.Contains(scoped, ":global(.b)") {
+		t.Fatalf("real :global directive did not unwrap:\n%s", scoped)
+	}
+}

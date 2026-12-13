@@ -16,8 +16,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -64,19 +66,45 @@ func main() {
 	}
 	app.Mount("/", l)
 	hs := &http.Server{Addr: *addr, Handler: app.Build(), ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = hs.Shutdown(sctx)
-		_ = l.Runner.Stop(sctx)
-	}()
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Fatal(err)
+	}
 	s := st.Stats()
 	log.Printf("league: %s, store generation %d, %d keys, recovered %d batches (%d torn bytes dropped)",
 		*addr, s.Generation, s.Keys, s.RecoveredBatch, s.TruncatedBytes)
-	if err := hs.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err := serveUntil(ctx, hs, ln, func(sctx context.Context) error { return l.Runner.Stop(sctx) }); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// serveUntil serves ln until ctx ends or serving fails. On ctx it shuts the
+// server down (draining in-flight requests) and stops the runner, and it
+// does not return until that shutdown has finished, so callers can safely
+// close resources the handlers use. A serving failure is returned as-is;
+// ErrServerClosed after a ctx-driven shutdown is success.
+func serveUntil(ctx context.Context, hs *http.Server, ln net.Listener, stopRunner func(context.Context) error) error {
+	done := make(chan struct{})
+	var shutdownErr error
+	go func() {
+		defer close(done)
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		shutdownErr = hs.Shutdown(sctx)
+		if err := stopRunner(sctx); shutdownErr == nil {
+			shutdownErr = err
+		}
+	}()
+	err := hs.Serve(ln)
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		// Serving failed on its own; the goroutine above is still waiting on
+		// ctx. Its shutdown is a no-op on a closed server, but it would only
+		// run when ctx ends, so do not wait for it here.
+		return err
+	}
+	<-done
+	return shutdownErr
 }
 
 func splitList(s string) []string {

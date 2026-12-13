@@ -365,3 +365,60 @@ func tamperCookieValue(value string) string {
 	}
 	return replacement + value[1:]
 }
+
+type pushRecorder struct {
+	*httptest.ResponseRecorder
+	pushErr error
+	pushes  int
+}
+
+func (w *pushRecorder) Push(string, *http.PushOptions) error {
+	w.pushes++
+	return w.pushErr
+}
+
+func TestPushDoesNotDiscardLaterSessionWrites(t *testing.T) {
+	manager := MustNew("session-push-test-secret", Options{})
+	for _, tc := range []struct {
+		name    string
+		pushErr error
+	}{
+		{name: "successful push", pushErr: nil},
+		{name: "unsupported push", pushErr: http.ErrNotSupported},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := manager.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				pusher, ok := w.(http.Pusher)
+				if !ok {
+					t.Fatal("session response writer does not implement http.Pusher")
+				}
+				_ = pusher.Push("/style.css", nil)
+				Current(r).Set("team", "platform")
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			recorder := &pushRecorder{ResponseRecorder: httptest.NewRecorder(), pushErr: tc.pushErr}
+			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/set", nil))
+			if recorder.Code != http.StatusNoContent {
+				t.Fatalf("status = %d", recorder.Code)
+			}
+			if recorder.pushes != 1 {
+				t.Fatalf("pushes = %d, want 1", recorder.pushes)
+			}
+			cookies := recorder.Result().Cookies()
+			if len(cookies) == 0 {
+				t.Fatal("no session cookie written after push")
+			}
+			var got string
+			readHandler := manager.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got = Current(r).String("team")
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			readReq := httptest.NewRequest(http.MethodGet, "/read", nil)
+			readReq.AddCookie(cookies[0])
+			readHandler.ServeHTTP(httptest.NewRecorder(), readReq)
+			if got != "platform" {
+				t.Fatalf("session value after later write = %q, want platform", got)
+			}
+		})
+	}
+}

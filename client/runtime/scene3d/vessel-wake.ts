@@ -1,15 +1,15 @@
 // World-space foam fans from the stern; curved bow strips ride the same water.
 (function() {
   const count=20,stride=12,bowRows=5,foamAges=8;
-  // @ts-ignore TS7006 -- bounded deterministic impact spray uses existing alpha meshes.
-  function spray(scene,helpers,config,physics) {
+  //
+  function spray(scene: any, helpers: any, config: any, physics: any) {
     const count=20,id='gosx-vessel-spray:'+config.nodeId,particles=Array();
     const vertices={count:count*3,positions:new Float32Array(count*9),normals:new Float32Array(count*9),uvs:new Float32Array(count*6),revision:0,dynamic:true};
     for(let i=0;i<count;i++)vertices.uvs.set([0,1,1,1,.5,0],i*6);
     helpers.addObject(scene,id,{vertices,color:'#eff4ef',materialKind:'standard',wireframe:false,roughness:1,opacity:.55,blendMode:'alpha',renderPass:'alpha',depthWrite:false,castShadow:false,receiveShadow:false,pickable:false,static:false});
     const object=scene.objects.get(id);object.vertices=vertices;object.visible=false;let last=-Infinity,burst=0;
-    // @ts-ignore TS7006 -- plain-JS effect entry point, tested without transpilation.
-    function update(state,time,sample,detail,camera) {
+    //
+    function update(state: any, time: any, sample: any, detail: any, camera: any) {
       const limit=detail<.6?10:count;
       if(state.bowImpact>.2&&state.speed>.7&&!state.grounded&&time-last>.25) {
         const bow=physics.localPoint(state,0,0,-state.length*.44),water=sample(bow.x,bow.z,time);
@@ -38,8 +38,8 @@
     }
     return {vertices,particles,update,reset() {particles.length=0;last=-Infinity;burst=0;object.visible=false;},dispose() {scene.objects.delete(id);particles.length=0;}};
   }
-  // @ts-ignore TS7006 -- bow strips are bounded water-following geometry.
-  function bow(state,moving,positions,vertex,sample,time) {
+  //
+  function bow(state: any, moving: any, positions: any, vertex: any, sample: any, time: any) {
     const cy=Math.cos(state.heading),sy=Math.sin(state.heading),cp=Math.cos(state.pitch),sp=Math.sin(state.pitch),cr=Math.cos(state.roll),sr=Math.sin(state.roll);
     const xx=cy*cr+sy*sp*sr,xz=sy*cp,zx=-sy*cr+cy*sp*sr,zz=cy*cp;
     for(let side=0;side<2;side++) {
@@ -51,8 +51,8 @@
       }
     }
   }
-  // @ts-ignore TS7006 -- small foam patches use one water query and its local tangent.
-  function foamRow(vertices,row,point,newer,state,time,sample,limit) {
+  //
+  function foamRow(vertices: any, row: any, point: any, newer: any, state: any, time: any, sample: any, limit: any) {
     const {positions,normals,uvs}=vertices;
     const dx=newer.x-point.x,dz=newer.z-point.z,distance=Math.hypot(dx,dz);
     const co=distance>.05?-dz/distance:Math.cos(point.heading),si=distance>.05?-dx/distance:Math.sin(point.heading);
@@ -73,8 +73,8 @@
       }
     }
   }
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function create(scene,helpers,config) {
+  //
+  function create(scene: any, helpers: any, config: any) {
     const points=count*stride+bowRows*4,id='gosx-vessel-wake:'+config.nodeId,trail=Array();
     const positions=new Float32Array(points*3),normals=new Float32Array(points*3),uvs=new Float32Array(points*2),indices=[];
     for(let i=0;i<points;i++)normals[i*3+1]=1;
@@ -89,15 +89,15 @@
       opacity:.6,blendMode:'alpha',renderPass:'alpha',depthWrite:false,castShadow:false,receiveShadow:false,pickable:false,static:false});
     const object=scene.objects.get(id);object.vertices=vertices;let last=-Infinity;
     const physics=window.__gosx_scene3d_vessel_physics,impact=spray(scene,helpers,config,physics);
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-    function vertex(index,x,z,u,v,sample,time) {
+  //
+    function vertex(index: any, x: any, z: any, u: any, v: any, sample: any, time: any) {
       const water=sample(x,z,time);
       positions[index*3]=x;positions[index*3+1]=water.y+.055;positions[index*3+2]=z;
       if(water.normal) {normals[index*3]=water.normal.x;normals[index*3+1]=water.normal.y;normals[index*3+2]=water.normal.z;}
       uvs[index*2]=u;uvs[index*2+1]=v;
     }
-  // @ts-ignore TS7006 -- plain JS method parameters are exercised without transpilation.
-    return {vertices,trail,spray:impact,update(state,time,sample,detail,camera) {
+  //
+    return {vertices,trail,spray:impact,update(state: any, time: any, sample: any, detail: any, camera: any) {
       const moving=state.speed>.35&&state.mode!=='moored',skip=detail<.6?2:1,limit=count/skip;
       const current=physics.localPoint(state,0,0,state.length*.51);
       if(moving&&time-last>6/count) {

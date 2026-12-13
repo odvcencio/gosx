@@ -111,14 +111,20 @@ type result struct {
 }
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	root, err := os.Getwd()
 	if err != nil {
 		fail(err)
+		return 2
 	}
 	// No bundle is committed: compile the runtime into a scratch directory.
 	runtimeDir, err := os.MkdirTemp("", "forced-red-runtime")
 	if err != nil {
 		fail(err)
+		return 2
 	}
 	defer os.RemoveAll(runtimeDir)
 	build := exec.Command("go", "run", "-tags", "grammar_subset grammar_subset_typescript", "./cmd/buildbootstrap", "--emit", runtimeDir)
@@ -126,6 +132,7 @@ func main() {
 	build.Env = append(os.Environ(), "GOWORK=off")
 	if out, err := build.CombinedOutput(); err != nil {
 		fail(fmt.Errorf("compile the browser runtime: %w\n%s", err, out))
+		return 2
 	}
 	bootstrap := filepath.Join(runtimeDir, "bootstrap.js")
 
@@ -173,6 +180,7 @@ func main() {
 	)
 	if err != nil {
 		fail(err)
+		return 2
 	}
 
 	blob, _ := json.MarshalIndent(res, "", "  ")
@@ -180,17 +188,16 @@ func main() {
 
 	if !res.OK {
 		fmt.Println("RESULT: HARNESS ERROR")
-		os.Exit(2)
+		return 2
 	}
 	if res.Red {
 		fmt.Printf("RESULT: RED (%v) -- customPost DISPATCHED\n", res.Pixel)
-		return
+		return 0
 	}
 	fmt.Printf("RESULT: NOT RED (%v) -- customPost NEVER DISPATCHED\n", res.Pixel)
-	os.Exit(1)
+	return 1
 }
 
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, "error:", err)
-	os.Exit(2)
 }

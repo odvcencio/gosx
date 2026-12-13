@@ -826,9 +826,24 @@ const autoMountIDPrefix = "gosx-engine-mount-"
 // back to the positional id.
 func engineID(n int, mountID string) string {
 	if mountID != "" && !strings.HasPrefix(mountID, autoMountIDPrefix) {
+		if isAllDigits(mountID) {
+			// A numeric authored mount ID would collide with the
+			// positional ID for the same number; give it the
+			// disjoint mount encoding instead.
+			return autoMountIDPrefix + mountID
+		}
 		return "gosx-engine-" + mountID
 	}
 	return "gosx-engine-" + itoa(n)
+}
+
+func isAllDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return len(s) > 0
 }
 
 func hubID(n int) string {

@@ -72,7 +72,14 @@ func (r *Recorder) Snapshot() []byte { return r.sim.Snapshot() }
 
 // Restore passes through. Restoring while recording breaks the tick count, so
 // call it only before the first Tick.
-func (r *Recorder) Restore(s []byte) { r.sim.Restore(s) }
+func (r *Recorder) Restore(s []byte) {
+	r.sim.Restore(s)
+	// Before the first recorded tick the opening segment's keyframe is the
+	// state playback starts from, so refresh it to the restored state.
+	if r.cur != nil && len(r.closed) == 0 && r.cur.ticks() == 0 {
+		r.cur.snapshot = append([]byte(nil), r.sim.Snapshot()...)
+	}
+}
 
 // State passes through to the wrapped simulation.
 func (r *Recorder) State() []byte { return r.sim.State() }

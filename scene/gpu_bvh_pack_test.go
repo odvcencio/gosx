@@ -256,3 +256,54 @@ func TestGPUBVHPackEmptyGraph(t *testing.T) {
 		t.Fatalf("empty digest mismatch")
 	}
 }
+
+func TestUnmarshalGPUBVHPackRejectsInvalidTopology(t *testing.T) {
+	decode := func(t *testing.T, pack *GPUBVHPack) {
+		t.Helper()
+		raw, err := pack.MarshalBinary()
+		if err != nil {
+			t.Fatalf("MarshalBinary: %v", err)
+		}
+		if _, err := UnmarshalGPUBVHPack(raw); err == nil {
+			t.Fatal("UnmarshalGPUBVHPack accepted invalid topology")
+		}
+	}
+	oneTri := GPUBVHTriangle{V0: [3]float32{0, 0, 0}, E1: [3]float32{1, 0, 0}, E2: [3]float32{0, 1, 0}}
+	oneShading := GPUBVHTriangleShading{N0: [3]float32{0, 0, 1}, N1: [3]float32{0, 0, 1}, N2: [3]float32{0, 0, 1}}
+	// Leaf claiming a triangle index past the (empty) TriIndices slice.
+	decode(t, &GPUBVHPack{
+		Nodes: []GPUBVHNode{{Meta0: 0, Meta1: 1}}, TriIndices: nil,
+		Triangles: []GPUBVHTriangle{oneTri}, Shading: []GPUBVHTriangleShading{oneShading},
+		Materials: []GPUBVHMaterial{{}},
+	})
+	// Leaf referencing a triangle that does not exist.
+	decode(t, &GPUBVHPack{
+		Nodes: []GPUBVHNode{{Meta0: 0, Meta1: 1}}, TriIndices: []uint32{5},
+		Triangles: []GPUBVHTriangle{oneTri}, Shading: []GPUBVHTriangleShading{oneShading},
+		Materials: []GPUBVHMaterial{{}},
+	})
+	// Interior node whose skip link points at itself.
+	decode(t, &GPUBVHPack{
+		Nodes:      []GPUBVHNode{{Meta0: 0, Meta1: 0}, {Meta0: 0, Meta1: 1}, {Meta0: 1, Meta1: 1}},
+		TriIndices: []uint32{0, 0},
+		Triangles:  []GPUBVHTriangle{oneTri}, Shading: []GPUBVHTriangleShading{oneShading},
+		Materials: []GPUBVHMaterial{{}},
+	})
+	// Control: a valid single-leaf pack round-trips.
+	valid := &GPUBVHPack{
+		Nodes: []GPUBVHNode{{Meta0: 0, Meta1: 1}}, TriIndices: []uint32{0},
+		Triangles: []GPUBVHTriangle{oneTri}, Shading: []GPUBVHTriangleShading{oneShading},
+		Materials: []GPUBVHMaterial{{}},
+	}
+	raw, err := valid.MarshalBinary()
+	if err != nil {
+		t.Fatalf("MarshalBinary valid: %v", err)
+	}
+	decoded, err := UnmarshalGPUBVHPack(raw)
+	if err != nil {
+		t.Fatalf("valid pack rejected: %v", err)
+	}
+	if len(decoded.Nodes) != 1 || len(decoded.Triangles) != 1 {
+		t.Fatalf("decoded valid pack = %+v", decoded)
+	}
+}

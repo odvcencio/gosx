@@ -120,48 +120,6 @@
     }
   }
 
-  // Attachments (scene.Attachment): meshes of another glTF fixed to one joint
-  // of a model's skin. Each is authored where it sits on the model in its
-  // bind pose and is bound wholly to the joint, so the joint matrices that
-  // pose the body pose it, on the same frame, with no per-frame work.
-  async function sceneInstantiateModelAttachments(state: any, generation: any, model: any, asset: any, skinInstances: any, prefix: any, staged: any, objectIDs: any) {
-    const list = Array.isArray(model.attachments) ? model.attachments : [];
-    // Gear in the model's own material joins the body's vertices (one skinned mesh, one
-    // draw per player); gear with a material of its own stays an object.
-    const host = staged.objects.find(function(o: any) { return o && o._morphAnim && o.skin && o.vertices; });
-    const gltfApi = window.__gosx_scene3d_gltf_api;
-    const merging = Boolean(host && gltfApi && typeof gltfApi.mergeGear === "function");
-    for (let a = 0; a < list.length; a += 1) {
-      const attach = list[a];
-      const bind = attach ? sceneAttachmentJoint(asset, skinInstances, attach.joint) : null;
-      if (!bind) {
-        if (attach) console.warn("[gosx] attachment " + attach.name + " names no joint of " + (model.id || "a model") + "'s skin:", attach.joint);
-        continue;
-      }
-      const gear = await loadSceneModelAsset(attach.src, state && state._modelStatusMount, {
-        state, generation, modelID: model.id || "", stage: "attachment", variantScope: state && state._modelTextureVariantScope,
-      });
-      const owner = Object.assign({}, model, { _attachment: attach.name, castShadow: false }, attach.material ? { materialOverride: attach.material } : null);
-      const objects = gear && Array.isArray(gear.objects) ? gear.objects : [];
-      for (let i = 0; i < objects.length; i += 1) {
-        const raw = objects[i];
-        if (!raw || !raw.vertices || raw.skin || (attach.mesh && String(raw.id || "").indexOf(attach.mesh + "-prim-") !== 0)) continue;
-        const object = sceneModelHydrationAPI().instantiateObject(sceneAttachmentBound(raw, bind), owner, prefix + "/" + attach.name, i, skinInstances);
-        if (!object) continue;
-        if (merging && !attach.material) {
-          const pieces = host._gearPieces || (host._gearPieces = {});
-          (pieces[attach.name] || (pieces[attach.name] = [])).push(object.vertices);
-          continue;
-        }
-        object._attachment = attach.name;
-        if (attach.material) object._attachmentMaterial = true;
-        staged.objects.push(object);
-        objectIDs.push(object.id);
-      }
-    }
-    if (merging && host._gearPieces) sceneMergeModelGear(host, list);
-  }
-
   // sceneMergeModelGear makes the body's vertices the body and every shown piece of
   // gear in the model's own material.
   function sceneMergeModelGear(host: any, attachments: any) {
@@ -174,30 +132,6 @@
       if (shown) for (let p = 0; p < shown.length; p += 1) pieces.push(shown[p]);
     }
     api.mergeGear(host._morphAnim, pieces);
-  }
-
-  // The skin and joint slot of the node named joint, or null.
-  function sceneAttachmentJoint(asset: any, skinInstances: any, joint: any) {
-    const nodes = asset && Array.isArray(asset.nodes) ? asset.nodes : [];
-    for (let s = 0; s < skinInstances.length; s += 1) {
-      const joints = skinInstances[s] && skinInstances[s].joints;
-      for (let j = 0; joints && j < joints.length; j += 1) {
-        if (nodes[joints[j]] && nodes[joints[j]].name === joint) return { skin: s, slot: j };
-      }
-    }
-    return null;
-  }
-
-  // A copy of an attachment's primitive bound wholly to one joint.
-  function sceneAttachmentBound(raw: any, bind: any) {
-    const count = Math.max(0, Math.floor(sceneNumber(raw.vertices.count, 0)));
-    const joints = new Float32Array(count * 4);
-    const weights = new Float32Array(count * 4);
-    for (let v = 0; v < count; v += 1) {
-      joints[v * 4] = bind.slot;
-      weights[v * 4] = 1;
-    }
-    return Object.assign({}, raw, { skinIndex: bind.skin, vertices: Object.assign({}, raw.vertices, { joints, weights }) });
   }
 
   // True when object is an attachment its model hides.

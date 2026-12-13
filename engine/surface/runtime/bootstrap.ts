@@ -143,6 +143,11 @@
   // --- Per-mount instance plumbing ------------------------------------------
 
   const instances = new Map();
+  // Elements already claimed by a mount (in-flight or hydrated).
+  // Claiming before the bytecode fetch makes overlapping discoveries
+  // idempotent per element; the claim is released on failure paths
+  // and when the instance is disposed.
+  const claimed = new WeakSet();
   let _idCounter = 0;
   function nextID() { return "gosx-engine-surface-" + (++_idCounter); }
 
@@ -156,13 +161,27 @@
     return [ev.clientX - rect.left, ev.clientY - rect.top];
   }
 
+  // decodePropsB64 decodes base64 props as UTF-8. atob yields a binary
+  // string (one code point per byte), so treating it as text corrupts
+  // non-ASCII props; route the bytes through TextDecoder instead.
+  function decodePropsB64(b64) {
+    const bin = atob(b64);
+    if (typeof TextDecoder !== "function") return bin;
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
   // mountSurface hydrates one <canvas data-gosx-engine-bytecode> placeholder.
   async function mountSurface(placeholder) {
+    if (claimed.has(placeholder)) return;
+    claimed.add(placeholder);
     const component = placeholder.getAttribute("data-gosx-engine-component") || "";
     const bytecodeURL = placeholder.getAttribute("data-gosx-engine-bytecode") || "";
     const propsB64 = placeholder.getAttribute("data-gosx-engine-props") || "";
     const status = placeholder.getAttribute("data-gosx-engine-status") || "";
     if (!bytecodeURL || status === "missing") {
+      claimed.delete(placeholder);
       paintMissing(placeholder, component);
       return;
     }
@@ -174,12 +193,13 @@
         canvas.setAttribute(attr.name, attr.value);
       }
       placeholder.parentNode.replaceChild(canvas, placeholder);
+      claimed.add(canvas);
     }
     initCanvasSize(canvas);
 
     let propsJSON = "{}";
     if (propsB64) {
-      try { propsJSON = atob(propsB64); }
+      try { propsJSON = decodePropsB64(propsB64); }
       catch (e) {
         console.warn("gosx/surface: failed to decode props for", component, e);
       }
@@ -193,7 +213,17 @@
       programData = new Uint8Array(buf);
     } catch (e) {
       console.error("gosx/surface: failed to fetch bytecode for", component, "from", bytecodeURL, e);
+      claimed.delete(placeholder);
+      claimed.delete(canvas);
       paintMissing(canvas, component);
+      return;
+    }
+
+    // The placeholder may have been removed while the bytecode was
+    // in flight; do not hydrate a detached canvas.
+    if (!document.contains(canvas)) {
+      claimed.delete(placeholder);
+      claimed.delete(canvas);
       return;
     }
 
@@ -206,12 +236,16 @@
       if (typeof result === "string" && result !== "") {
         console.error("gosx/surface: hydrate", component, "failed:", result);
         instances.delete(id);
+        claimed.delete(placeholder);
+        claimed.delete(canvas);
         paintMissing(canvas, component);
         return;
       }
     } catch (e) {
       console.error("gosx/surface: hydrate", component, "threw:", e);
       instances.delete(id);
+      claimed.delete(placeholder);
+      claimed.delete(canvas);
       paintMissing(canvas, component);
       return;
     }
@@ -267,13 +301,14 @@
       instance.resizeObserver = ro;
     }
 
-    if (typeof MutationObserver === "function" && canvas.parentNode) {
+    const observeRoot = document.body || document.documentElement || canvas.parentNode;
+    if (typeof MutationObserver === "function" && observeRoot) {
       const mo = new MutationObserver(function () {
         if (!document.contains(canvas)) {
           disposeSurface(id);
         }
       });
-      mo.observe(canvas.parentNode, { childList: true, subtree: false });
+      mo.observe(observeRoot, { childList: true, subtree: true });
       instance.observer = mo;
     }
   }
@@ -295,8 +330,20 @@
     const rect = canvas.getBoundingClientRect();
     const w = Math.max(1, Math.floor(rect.width));
     const h = Math.max(1, Math.floor(rect.height));
-    if (canvas.width  !== w * dpr) canvas.width  = w * dpr;
-    if (canvas.height !== h * dpr) canvas.height = h * dpr;
+    // A canvas with no CSS size lays out at its intrinsic (attribute)
+    // size, so scaling the backing store would feed the larger
+    // measurement back into the next calculation and grow without
+    // bound. When the canvas is laying out at its intrinsic size,
+    // pin that logical layout size in CSS pixels first; the rect
+    // then reports the logical size regardless of the backing store.
+    if (canvas.style && !canvas.style.width && w === canvas.width && h === canvas.height) {
+      canvas.style.width = w + "px";
+      canvas.style.height = h + "px";
+    }
+    const bw = Math.max(1, Math.round(w * dpr));
+    const bh = Math.max(1, Math.round(h * dpr));
+    if (canvas.width  !== bw) canvas.width  = bw;
+    if (canvas.height !== bh) canvas.height = bh;
   }
 
   function disposeSurface(id) {
@@ -321,6 +368,7 @@
       try { fn(id); } catch (e) { /* swallow */ }
     }
     instances.delete(id);
+    claimed.delete(inst.canvas);
   }
 
   function paintMissing(canvas, name) {
@@ -346,17 +394,28 @@
   // --- Discovery -----------------------------------------------------------
 
   async function discoverAndMount(root) {
-    const nodes = (root || document).querySelectorAll("[data-gosx-engine-bytecode]");
-    if (nodes.length === 0) return;
+    const nodes = Array.from((root || document).querySelectorAll(
+      '[data-gosx-engine-bytecode], [data-gosx-engine-status="missing"]'));
+    const live = [];
+    for (const node of nodes) {
+      const status = node.getAttribute("data-gosx-engine-status") || "";
+      const url = node.getAttribute("data-gosx-engine-bytecode") || "";
+      if (!url || status === "missing") {
+        paintMissing(node, node.getAttribute("data-gosx-engine-component") || "");
+      } else {
+        live.push(node);
+      }
+    }
+    if (live.length === 0) return;
     try {
       await loadRuntime();
     } catch (e) {
       console.error("gosx/surface: failed to load runtime:", e);
-      for (const node of nodes) paintMissing(node, node.getAttribute("data-gosx-engine-component") || "");
+      for (const node of live) paintMissing(node, node.getAttribute("data-gosx-engine-component") || "");
       return;
     }
     const promises = [];
-    for (const node of nodes) {
+    for (const node of live) {
       promises.push(mountSurface(node).catch(function (e) {
         console.error("gosx/surface: unexpected mount error:", e);
       }));

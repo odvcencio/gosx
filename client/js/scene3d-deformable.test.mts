@@ -1092,6 +1092,106 @@ test("batchComputePass + fusedFastPath encodes one compute pass with dirty-track
   sys.dispose();
 });
 
+test("dispatch plan cache: 3 tick slots across catch-up rounds, finalTick strain gating, quality change, invalidation", () => {
+  const { api, mock } = loadDeformableChunk({ timestampQuery: true });
+  const { positions, triangles, pinned } = makeClothGrid3x3();
+  const cloth = api.buildClothMeshData(positions, triangles, pinned);
+  const sys = api.createDeformableSystem(mock.device, cloth, {
+    substeps: 1,
+    iterations: 10,
+    solverMode: "nedo",
+    collisionMode: "dat",
+    latentDim: 32,
+    batchComputePass: true,
+    fusedFastPath: true,
+    host: { inlineTiming: true },
+  });
+
+  const runTick = (frame: Record<string, unknown>) => {
+    const enc = mock.device.createCommandEncoder();
+    assert.equal(sys.step(enc, { dt: 1 / 60, wind: [1.0, 0, 0.2], dragCoeff: 0.002, ...frame }), true);
+    assert.equal(enc.passes.length, 1);
+    const pass = enc.passes[0];
+    const labels = pass.bindGroups.map((b) => String(b.bg.desc.label ?? ""));
+    return {
+      dispatches: pass.dispatches.length,
+      strain: labels.filter((l) => l.includes("strain-wrinkle")).length,
+      velNormal: labels.filter((l) => l.includes("vel-normal")).length,
+    };
+  };
+
+  // Round 1: intermediate catch-up ticks omit strain-wrinkle only; vel/normals run every tick.
+  const r1t0 = runTick({ tickIndex: 0, finalTick: false });
+  assert.equal(r1t0.strain, 0);
+  assert.equal(r1t0.velNormal, 1);
+  assert.equal(sys.stats().lastDispatchesEncoded, r1t0.dispatches);
+  const r1t1 = runTick({ tickIndex: 1, finalTick: false });
+  assert.equal(r1t1.strain, 0);
+  assert.equal(r1t1.velNormal, 1);
+  assert.equal(r1t1.dispatches, r1t0.dispatches);
+  const r1t2 = runTick({ tickIndex: 2 }); // finalTick defaults to true
+  assert.equal(r1t2.strain, 1);
+  assert.equal(r1t2.velNormal, 1);
+  assert.equal(r1t2.dispatches, r1t0.dispatches + 1);
+  assert.equal(sys.stats().lastDispatchesEncoded, r1t2.dispatches);
+
+  // Round 2: all three slots hit — no bind-group (re)creation from plan rebuilds.
+  const bindGroupsAfterRound1 = mock.state.bindGroups.length;
+  for (let round = 0; round < 2; round++) {
+    assert.deepEqual(runTick({ tickIndex: 0, finalTick: false }), r1t0);
+    assert.deepEqual(runTick({ tickIndex: 1, finalTick: false }), r1t1);
+    assert.deepEqual(runTick({ tickIndex: 2 }), r1t2);
+    assert.deepEqual(runTick({ tickIndex: 2, finalTick: true }), r1t2);
+  }
+  assert.equal(mock.state.bindGroups.length, bindGroupsAfterRound1);
+
+  // tickIndex >= 3 is uncached: correct counts, and it must not evict slots 0-2.
+  // Each extra tick creates its own grad-inertial-N bind group (+2 total), but
+  // returning to a cached slot (0) creates none.
+  assert.deepEqual(runTick({ tickIndex: 3, finalTick: false }), r1t0);
+  assert.deepEqual(runTick({ tickIndex: 7, finalTick: true }), r1t2);
+  assert.deepEqual(runTick({ tickIndex: 0, finalTick: false }), r1t0);
+  const bindGroupsAfterExtraTicks = bindGroupsAfterRound1 + 2;
+  assert.equal(mock.state.bindGroups.length, bindGroupsAfterExtraTicks);
+
+  // Changed quality (iterations) rebuilds plans with the new dispatch count.
+  sys.setIterations(2);
+  const lowQ = runTick({ tickIndex: 2 });
+  assert.equal(lowQ.strain, 1);
+  assert.equal(lowQ.velNormal, 1);
+  assert.ok(lowQ.dispatches < r1t2.dispatches, "fewer iterations must encode fewer dispatches");
+  const lowQIntermediate = runTick({ tickIndex: 0, finalTick: false });
+  assert.equal(lowQIntermediate.strain, 0);
+  assert.equal(lowQIntermediate.dispatches, lowQ.dispatches - 1);
+  sys.setIterations(10);
+  assert.deepEqual(runTick({ tickIndex: 2 }), r1t2);
+  assert.equal(mock.state.bindGroups.length, bindGroupsAfterExtraTicks);
+
+  // Cached slots 0/1/2 also create no bind groups after the quality change.
+  assert.deepEqual(runTick({ tickIndex: 0, finalTick: false }), r1t0);
+  assert.deepEqual(runTick({ tickIndex: 1, finalTick: false }), r1t1);
+  assert.deepEqual(runTick({ tickIndex: 2 }), r1t2);
+  assert.equal(mock.state.bindGroups.length, bindGroupsAfterExtraTicks);
+
+  // Invalidation event (plane-cap growth clears the dat bind groups and all
+  // dispatch slots): plans rebuild against fresh bind groups. With 17 planes
+  // the fused DAT path is disabled, adding one extra apply dispatch per
+  // iteration (+10); strain-wrinkle still runs on the final tick.
+  const planes = new Float32Array(17 * 4);
+  const afterInvalidation = runTick({ tickIndex: 2, planes, planeCount: 17 });
+  assert.equal(afterInvalidation.strain, 1);
+  assert.equal(afterInvalidation.velNormal, 1);
+  assert.equal(afterInvalidation.dispatches, r1t2.dispatches + 10);
+  assert.ok(mock.state.bindGroups.length > bindGroupsAfterExtraTicks, "invalidation must force bind-group recreation");
+  // Clearing the planes on the next step re-enables the fused path: fused
+  // dispatch counts are back for final and intermediate ticks alike.
+  assert.deepEqual(runTick({ tickIndex: 0, finalTick: false, planes: new Float32Array(0), planeCount: 0 }), r1t0);
+  assert.deepEqual(runTick({ tickIndex: 1, finalTick: false }), r1t1);
+  assert.deepEqual(runTick({ tickIndex: 2 }), r1t2);
+
+  sys.dispose();
+});
+
 test("fused tet+contact, zero-alloc buffers(), live UV tangents, and drawVelocity into open pass", () => {
   const { api, mock } = loadDeformableChunk({ timestampQuery: true });
   const positions = new Float32Array([
@@ -1207,4 +1307,81 @@ test("enabled cloth contact runs refit, gather and apply before velocity reconst
     "cloth_refit", "cloth_gather", "cloth_apply",
   ]).flat());
   assert.ok(entries.lastIndexOf("cloth_apply") < entries.indexOf("velocity_normal_update"));
+});
+
+function nedoWeightUploads(mock: ReturnType<typeof makeMockWebGPUDevice>["state"]) {
+  return mock.writeBufferCalls.filter((w: BufferWrite) => String(w.buf.label ?? "").includes("nedo-weights"));
+}
+
+test("deferred synthetic NeDO weights: 2->1 uploads vs eager on real eos-nedo models", (t: { diagnostic(message: string): void }) => {
+  for (const dim of [32, 96] as const) {
+    const file = path.join(REPO_ROOT, `examples/gosx-docs/public/models/eos-nedo-${dim}-fp16.mll`);
+    const bytes = fs.readFileSync(file);
+    const runScenario = (deferred: boolean) => {
+      const { api, mock } = loadDeformableChunk();
+      const { positions, triangles, pinned } = makeClothGrid3x3();
+      const cloth = api.buildClothMeshData(positions, triangles, pinned);
+      const parsed = api.parseNeDOMLL(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      const sys = api.createDeformableSystem(mock.device, cloth, {
+        latentDim: parsed.config.latent_dim,
+        deferV1Pipelines: deferred,
+        substeps: 1, iterations: 2, solverMode: "nedo", collisionMode: "dat",
+        batchComputePass: true, fusedFastPath: true,
+      });
+      const defaultPackedBytes = nedoWeightUploads(mock.state)[0]?.byteLength ?? -1;
+      sys.loadWeights(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      const enc = mock.device.createCommandEncoder();
+      assert.equal(sys.step(enc, { dt: 1 / 60 }), true, `step dim=${dim} deferred=${deferred}`);
+      const uploads = nedoWeightUploads(mock.state);
+      const trained = uploads[uploads.length - 1];
+      const dispatches = enc.passes.reduce((n: number, p: ComputeRecord) => n + p.dispatches.length, 0);
+      const result = {
+        count: uploads.length,
+        bytes: uploads.reduce((n: number, w: BufferWrite) => n + w.byteLength, 0),
+        defaultPackedBytes,
+        trainedBytes: trained?.bytes ?? new Uint8Array(),
+        trainedByteLength: trained?.byteLength ?? -1,
+        dispatches,
+      };
+      sys.dispose();
+      return result;
+    };
+    const eager = runScenario(false);
+    const deferred = runScenario(true);
+    t.diagnostic(`eos-nedo-${dim}-fp16.mll eager uploads=${eager.count} bytes=${eager.bytes} (defaultPacked=${eager.defaultPackedBytes}, trained=${eager.trainedByteLength}) dispatches=${eager.dispatches}; deferred uploads=${deferred.count} bytes=${deferred.bytes} (trained=${deferred.trainedByteLength}) dispatches=${deferred.dispatches}; savedBytes=${eager.bytes - deferred.bytes}`);
+    assert.equal(eager.count, 2, `eager dim=${dim}`);
+    assert.equal(deferred.count, 1, `deferred dim=${dim}`);
+    assert.equal(eager.bytes - deferred.bytes, eager.defaultPackedBytes, `saved bytes = default.packedWeights.byteLength dim=${dim}`);
+    assert.ok(eager.defaultPackedBytes > 0);
+    assert.deepEqual(deferred.trainedBytes, eager.trainedBytes, `identical trained buffer dim=${dim}`);
+    assert.equal(deferred.trainedByteLength, eager.trainedByteLength);
+    assert.equal(deferred.dispatches, eager.dispatches, `identical dispatch count dim=${dim}`);
+  }
+});
+
+test("deferred synthetic NeDO weights fallback (no loadWeights): nedo-weights uploads 0->1->1 across two steps", (t: { diagnostic(message: string): void }) => {
+  const { api, mock } = loadDeformableChunk();
+  const { positions, triangles, pinned } = makeClothGrid3x3();
+  const cloth = api.buildClothMeshData(positions, triangles, pinned);
+  const sys = api.createDeformableSystem(mock.device, cloth, {
+    latentDim: 32, deferV1Pipelines: true, substeps: 1, iterations: 2,
+    solverMode: "nedo", collisionMode: "dat", batchComputePass: true, fusedFastPath: true,
+  });
+  const counts: number[] = [];
+  const bytesSeen: number[] = [];
+  counts.push(nedoWeightUploads(mock.state).length);
+  bytesSeen.push(nedoWeightUploads(mock.state).reduce((n, w) => n + w.byteLength, 0));
+  t.diagnostic(`fallback after create uploads=${counts[0]} bytes=${bytesSeen[0]}`);
+  assert.equal(counts[0], 0);
+  assert.equal(sys.step(mock.device.createCommandEncoder(), { dt: 1 / 60 }), true);
+  counts.push(nedoWeightUploads(mock.state).length);
+  bytesSeen.push(nedoWeightUploads(mock.state).reduce((n, w) => n + w.byteLength, 0));
+  t.diagnostic(`fallback after step1 uploads=${counts[1]} bytes=${bytesSeen[1]}`);
+  assert.equal(sys.step(mock.device.createCommandEncoder(), { dt: 1 / 60 }), true);
+  counts.push(nedoWeightUploads(mock.state).length);
+  bytesSeen.push(nedoWeightUploads(mock.state).reduce((n, w) => n + w.byteLength, 0));
+  t.diagnostic(`fallback after step2 uploads=${counts[2]} bytes=${bytesSeen[2]}`);
+  assert.deepEqual(counts, [0, 1, 1]);
+  assert.ok(bytesSeen[1]! > 0 && bytesSeen[2] === bytesSeen[1]);
+  sys.dispose();
 });

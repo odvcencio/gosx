@@ -184,8 +184,11 @@ func TestNewSelectsCompactHDRFormatWhenMemoryBudgetIsTight(t *testing.T) {
 	}
 	defer r.Destroy()
 
-	if r.hdrFormat != gpu.FormatRGB9E5Ufloat {
-		t.Fatalf("tight HDR budget selected %v, want RGB9E5", r.hdrFormat)
+	if r.hdrFormat == gpu.FormatRGB9E5Ufloat {
+		t.Fatalf("tight HDR budget selected non-renderable RGB9E5")
+	}
+	if r.hdrFormat != gpu.FormatRGBA8Unorm {
+		t.Fatalf("tight HDR budget selected %v, want renderable RGBA8 fallback", r.hdrFormat)
 	}
 }
 
@@ -778,4 +781,253 @@ func abs(f float64) float64 {
 		return -f
 	}
 	return f
+}
+
+func TestSurfaceMaterialBindGroupHasOnlySurfaceBindings(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	fp := materialFingerprint{textureURL: "screen"}
+	mat, err := r.ensureMaterial(fp)
+	if err != nil {
+		t.Fatalf("ensureMaterial: %v", err)
+	}
+	bindGroupsBefore := len(d.bindGroups)
+	bg, err := r.ensureSurfaceMaterialBindGroup(mat, fp, "opaque", r.surfaceMaterialLayouts["opaque"])
+	if err != nil {
+		t.Fatalf("ensureSurfaceMaterialBindGroup: %v", err)
+	}
+	if bg == nil {
+		t.Fatal("nil surface bind group")
+	}
+	created := d.bindGroups[bindGroupsBefore:]
+	if len(created) != 1 {
+		t.Fatalf("bind groups created = %d, want 1", len(created))
+	}
+	entries := created[0].desc.Entries
+	if len(entries) != 3 {
+		t.Fatalf("surface material entries = %d, want only bindings 0-2: %+v", len(entries), entries)
+	}
+	for i, want := range []int{0, 1, 2} {
+		if entries[i].Binding != want {
+			t.Fatalf("entry %d binding = %d, want %d", i, entries[i].Binding, want)
+		}
+	}
+}
+
+func TestBoardPainterPipelineSelectedForOrtho2DObjects(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	pickable := true
+	b := engine.RenderBundle{
+		Camera: OrthoCamera2D(1, 0, 0, 64, 64),
+		Materials: []engine.RenderMaterial{{
+			Kind: "standard", Color: "#ff0000", RenderPass: "opaque",
+		}},
+		Objects: []engine.RenderObject{{
+			ID: "rect", Kind: "model-mesh", Pickable: &pickable,
+			MaterialIndex: 0, VertexOffset: 0, VertexCount: 3,
+		}},
+		WorldPositions:   []float64{-10, -10, 0, 10, -10, 0, 0, 10, 0},
+		WorldNormals:     []float64{0, 0, 1, 0, 0, 1, 0, 0, 1},
+		WorldUVs:         []float64{0, 0, 1, 0, 0.5, 1},
+		WorldColors:      []float64{1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1},
+		WorldVertexCount: 3,
+	}
+	if err := r.prepareObjectMeshResources(b); err != nil {
+		t.Fatalf("prepareObjectMeshResources: %v", err)
+	}
+	pass := &fakeRenderPass{}
+	if err := r.drawObjectMeshes(pass, b); err != nil {
+		t.Fatalf("drawObjectMeshes: %v", err)
+	}
+	if !stringSliceContains(pass.pipelineLabels, "bundle.lit.boardPainter") {
+		t.Fatalf("board object pipelines = %v, want painter pipeline", pass.pipelineLabels)
+	}
+	painter := r.surfacePipelines[boardPainterPipelineKey].(*fakePipeline)
+	if painter.desc.DepthStencil == nil || painter.desc.DepthStencil.DepthWriteEnabled || painter.desc.DepthStencil.DepthCompare != gpu.CompareLessEqual {
+		t.Fatalf("painter depth state = %+v, want no depth write + LessEqual", painter.desc.DepthStencil)
+	}
+}
+
+func TestSkinBuffersRefreshWhenJointIndicesChange(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	meshForJoint := func(joint uint32) engine.RenderBundle {
+		joints := make([]uint32, 4096)
+		for i := range joints {
+			joints[i] = joint
+		}
+		return engine.RenderBundle{
+			Camera:    engine.RenderCamera{Z: 5, FOV: 1, Near: 0.1, Far: 100},
+			Materials: []engine.RenderMaterial{{Kind: "standard", Color: "#ffffff"}},
+			InstancedMeshes: []engine.RenderInstancedMesh{{
+				Kind:          "cube",
+				Size:          1,
+				MaterialIndex: 0,
+				InstanceCount: 1,
+				Transforms:    scaledTransform(1, 0, 0, 0),
+				SkinID:        "skin",
+				JointIndices:  joints,
+			}},
+		}
+	}
+	firstJoint := func(b engine.RenderBundle) uint32 {
+		if err := r.prepareMeshStates(b); err != nil {
+			t.Fatalf("prepareMeshStates: %v", err)
+		}
+		st := r.meshStates[0]
+		skin, err := r.ensureSkinBuffers(st.key, st.vertexCount, b.InstancedMeshes[0])
+		if err != nil {
+			t.Fatalf("ensureSkinBuffers: %v", err)
+		}
+		for _, w := range d.queue.writes {
+			if w.buffer == skin.joints && len(w.data) >= 4 {
+				return uint32(w.data[0]) | uint32(w.data[1])<<8 | uint32(w.data[2])<<16 | uint32(w.data[3])<<24
+			}
+		}
+		t.Fatal("no joint buffer write recorded")
+		return 0
+	}
+
+	if got := firstJoint(meshForJoint(0)); got != 0 {
+		t.Fatalf("first frame joint = %d, want 0", got)
+	}
+	if got := firstJoint(meshForJoint(1)); got != 1 {
+		t.Fatalf("second frame joint = %d, want 1 (skin buffers must refresh)", got)
+	}
+}
+
+// TestMainPassShadersRemapClipDepthForWebGPU pins the near-plane fix: every
+// main-pass vertex shader that consumes the OpenGL-style viewProj/MVP must
+// remap clip z into WebGPU's 0..w range before output, while the matrix
+// itself stays in GL form for CPU culling and the headless backend.
+func TestMainPassShadersRemapClipDepthForWebGPU(t *testing.T) {
+	shaders := map[string]string{
+		"lit":       litWGSL,
+		"skinned":   skinnedLitWGSL(),
+		"unlit":     unlitWGSL,
+		"instanced": instancedWGSL,
+		"surface":   surfaceWGSL,
+		"worldLine": worldLineWGSL,
+		"particles": particleRenderWGSL,
+	}
+	for name, src := range shaders {
+		if !strings.Contains(src, "(out.pos.z + out.pos.w) * 0.5") {
+			t.Errorf("%s shader does not remap clip depth for WebGPU", name)
+		}
+	}
+
+	// The trigger case: near 1, far 10, a point at camera-space z = -1.5 is
+	// inside the frustum. In GL clip depth its normalized z is about -0.259,
+	// which WebGPU clips; after the remap it lands inside 0..1. A point at
+	// z = -0.5 (inside the near plane) stays negative after the remap.
+	proj := mat4Perspective(1.0, 1.5, 1, 10)
+	remappedNDC := func(z float32) float32 {
+		clipZ := proj[10]*z + proj[14]
+		w := -z
+		return ((clipZ + w) * 0.5) / w
+	}
+	if got := remappedNDC(-1.5); got <= 0 || got >= 1 {
+		t.Fatalf("remapped depth at z=-1.5 = %v, want inside 0..1 (WebGPU would clip the GL value)", got)
+	}
+	if got := remappedNDC(-0.5); got >= 0 {
+		t.Fatalf("remapped depth at z=-0.5 = %v, want negative (still clipped by the near plane)", got)
+	}
+}
+
+// TestUnkeyedPassBuffersAreReleasedAfterSubmission covers the transient
+// pass-buffer leak: unkeyed passes allocate fresh buffers every frame, and
+// nothing in the cache owned them, so a backend requiring explicit release
+// accumulated an unbounded number of live buffers.
+func TestUnkeyedPassBuffersAreReleasedAfterSubmission(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	livePassBuffers := func() int {
+		live := 0
+		for _, b := range d.buffers {
+			if strings.HasPrefix(b.label, "bundle.pass.") && !b.destroyed {
+				live++
+			}
+		}
+		return live
+	}
+
+	b := engine.RenderBundle{
+		Camera: engine.RenderCamera{Z: 5, FOV: 1, Near: 0.1, Far: 100},
+		Passes: []engine.RenderPassBundle{{
+			Positions: []float64{-1, -1, 0, 1, -1, 0, 0, 1, 0},
+		}},
+	}
+	for frame := 0; frame < 3; frame++ {
+		if err := r.Frame(b, 64, 64, float64(frame)/60); err != nil {
+			t.Fatalf("Frame %d: %v", frame, err)
+		}
+		if got := livePassBuffers(); got != 0 {
+			t.Fatalf("after frame %d: %d live pass buffers, want 0 (transient buffers must be released after submission)", frame, got)
+		}
+	}
+
+	// An abandoned allocation (never submitted) is released by Destroy.
+	if _, err := r.ensurePassBuffers(b.Passes[0]); err != nil {
+		t.Fatalf("ensurePassBuffers: %v", err)
+	}
+	if got := livePassBuffers(); got == 0 {
+		t.Fatal("expected a live transient pass buffer before Destroy")
+	}
+	r.Destroy()
+	if got := livePassBuffers(); got != 0 {
+		t.Fatalf("after Destroy: %d live pass buffers, want 0", got)
+	}
+}
+
+// TestFrameStatsRecordActualIntervalAfterStall covers the frame-stats clamp
+// bug: Stats recorded the clamped simulation step, so a half-second stall
+// reported as a nominal 16.7 ms frame and never counted as dropped. The
+// first frame must report zero (the LastFrameMS contract).
+func TestFrameStatsRecordActualIntervalAfterStall(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	b := engine.RenderBundle{
+		Camera: engine.RenderCamera{Z: 5, FOV: 1, Near: 0.1, Far: 100},
+	}
+	if err := r.Frame(b, 64, 64, 1.0); err != nil {
+		t.Fatalf("Frame(1.0): %v", err)
+	}
+	if got := r.Stats(); got.LastFrameMS != 0 || got.DroppedCount != 0 {
+		t.Fatalf("first frame stats = %+v, want LastFrameMS 0 and DroppedCount 0", got)
+	}
+	if err := r.Frame(b, 64, 64, 1.5); err != nil {
+		t.Fatalf("Frame(1.5): %v", err)
+	}
+	got := r.Stats()
+	if got.LastFrameMS < 499 || got.LastFrameMS > 501 {
+		t.Fatalf("second frame LastFrameMS = %v, want ~500", got.LastFrameMS)
+	}
+	if got.DroppedCount != 1 {
+		t.Fatalf("second frame DroppedCount = %d, want 1", got.DroppedCount)
+	}
 }

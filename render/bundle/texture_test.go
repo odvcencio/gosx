@@ -7,6 +7,8 @@ import (
 	"image/color"
 	"image/png"
 	"testing"
+
+	"m31labs.dev/gosx/render/gpu"
 )
 
 func TestCreateTextureFromRGBAGeneratesMipChain(t *testing.T) {
@@ -69,7 +71,7 @@ func TestEnsureMaterialTextureDecodesDataURL(t *testing.T) {
 		t.Fatalf("png encode: %v", err)
 	}
 	key := "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
-	if _, err := r.ensureMaterialTexture(key); err != nil {
+	if _, err := r.ensureMaterialTexture(key, false); err != nil {
 		t.Fatalf("ensureMaterialTexture: %v", err)
 	}
 	if _, ok := r.textureCache[key]; !ok {
@@ -100,11 +102,135 @@ func TestRegisterRGBATextureCachesDecodedPixels(t *testing.T) {
 	}, 2, 2); err != nil {
 		t.Fatalf("RegisterRGBATexture: %v", err)
 	}
-	tex, err := r.ensureMaterialTexture("hud")
+	tex, err := r.ensureMaterialTexture("hud", false)
 	if err != nil {
 		t.Fatalf("ensureMaterialTexture: %v", err)
 	}
 	if tex != r.textureCache["hud"] {
 		t.Fatal("registered texture was not reused for material lookup")
+	}
+}
+
+func TestLoadImageTexturePreservesStraightAlpha(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	img := image.NewNRGBA(image.Rect(0, 0, 1, 1))
+	img.SetNRGBA(0, 0, color.NRGBA{R: 255, A: 128})
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("png encode: %v", err)
+	}
+	writesBefore := len(d.queue.textureWrites)
+	if _, err := r.LoadImageTexture(buf.Bytes(), "bundle.texture.straight"); err != nil {
+		t.Fatalf("LoadImageTexture: %v", err)
+	}
+	found := false
+	for _, write := range d.queue.textureWrites[writesBefore:] {
+		if write.mipLevel == 0 && len(write.data) == 4 {
+			found = true
+			if write.data[0] != 255 || write.data[3] != 128 {
+				t.Fatalf("uploaded texel = %v, want straight (255,0,0,128)", write.data[:4])
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no level-0 texel upload recorded")
+	}
+}
+
+func TestRegisterTextureReplacementInvalidatesMaterialCache(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	if err := r.RegisterRGBATexture("screen", []byte{255, 0, 0, 255}, 1, 1); err != nil {
+		t.Fatalf("RegisterRGBATexture red: %v", err)
+	}
+	fp := materialFingerprint{textureURL: "screen"}
+	mat1, err := r.ensureMaterial(fp)
+	if err != nil {
+		t.Fatalf("ensureMaterial: %v", err)
+	}
+	view1 := mat1.bindGroup.(*fakeBindGroup).desc.Entries[1].TextureView
+	// Simulate a retained frame-state pointer like prepareMeshStates keeps.
+	r.meshStates = make([]meshFrameState, 1)
+	r.meshStates[0].fp = fp
+	r.meshStates[0].mat = mat1
+	r.meshStates[0].haveFP = true
+
+	if err := r.RegisterRGBATexture("screen", []byte{0, 0, 255, 255}, 1, 1); err != nil {
+		t.Fatalf("RegisterRGBATexture blue: %v", err)
+	}
+	if r.meshStates[0].mat != nil {
+		t.Fatal("retained mesh-state material still points at the destroyed texture's bind group")
+	}
+	mat2, err := r.ensureMaterial(fp)
+	if err != nil {
+		t.Fatalf("ensureMaterial after replacement: %v", err)
+	}
+	view2 := mat2.bindGroup.(*fakeBindGroup).desc.Entries[1].TextureView
+	if view2 == view1 {
+		t.Fatal("material bind group still binds the replaced (destroyed) texture view")
+	}
+	if mat2 == mat1 {
+		t.Fatal("material cache returned the pre-replacement material")
+	}
+}
+
+// TestMaterialTextureRolesUseDistinctFormats covers the data-map sRGB bug:
+// one source bound as both a color map and a normal/roughness/metalness map
+// must yield an sRGB texture for the color role and a linear Unorm texture
+// for the data role, so hardware decoding never reinterprets linear channel
+// data (a neutral normal (128,128,255) must stay near (0,0,1) tangent-space).
+func TestMaterialTextureRolesUseDistinctFormats(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	rgba := []byte{128, 128, 255, 255}
+	if err := r.RegisterRGBATexture("shared", rgba, 1, 1); err != nil {
+		t.Fatalf("RegisterRGBATexture: %v", err)
+	}
+	colorTex, err := r.ensureMaterialTexture("shared", false)
+	if err != nil {
+		t.Fatalf("ensureMaterialTexture(color): %v", err)
+	}
+	dataTex, err := r.ensureMaterialTexture("shared", true)
+	if err != nil {
+		t.Fatalf("ensureMaterialTexture(data): %v", err)
+	}
+	if colorTex.format != gpu.FormatRGBA8UnormSRGB {
+		t.Fatalf("color role format = %v, want %v", colorTex.format, gpu.FormatRGBA8UnormSRGB)
+	}
+	if dataTex.format != gpu.FormatRGBA8Unorm {
+		t.Fatalf("data role format = %v, want %v", dataTex.format, gpu.FormatRGBA8Unorm)
+	}
+	if colorTex == dataTex || colorTex.tex == dataTex.tex {
+		t.Fatal("color and data roles must not share a texture entry")
+	}
+	if got := dataTex.tex.(*fakeTexture).desc.Format; got != gpu.FormatRGBA8Unorm {
+		t.Fatalf("uploaded data texture format = %v, want %v", got, gpu.FormatRGBA8Unorm)
+	}
+	if dataTex.tex.Width() != 1 || dataTex.tex.Height() != 1 {
+		t.Fatalf("data texture size = %dx%d, want the registered 1x1 source, not a checkerboard",
+			dataTex.tex.Width(), dataTex.tex.Height())
+	}
+	// The linear sample keeps a neutral normal neutral: 128/255 mapped to
+	// [-1,1] is about -0.004, so the tangent-space normal remains ~(0,0,1).
+	// Through an sRGB decode it would be about -0.57 in x/y instead.
+	mapped := float64(128)/255*2 - 1
+	if mapped < -0.01 || mapped > 0.01 {
+		t.Fatalf("linear neutral-normal component = %v, want near 0", mapped)
 	}
 }

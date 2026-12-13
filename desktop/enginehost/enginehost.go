@@ -263,7 +263,7 @@ func (in *Instance) DecodeProps(v any) error {
 }
 
 // ViewSink implements host.Context.
-func (in *Instance) ViewSink() host.ViewSink { return viewSink{in.s} }
+func (in *Instance) ViewSink() host.ViewSink { return &viewSink{s: in.s} }
 
 // CallTransport implements host.Context.
 func (in *Instance) CallTransport() host.CallTransport { return callTransport{in.s} }
@@ -525,17 +525,28 @@ func (s *session) send(msg map[string]any) error {
 
 // ---------------------------------------------------------------------------
 
-type viewSink struct{ s *session }
+type viewSink struct {
+	s *session
+	// seq is the last sequence this view sent, guarded by s.mu. A
+	// view has one batch in flight at a time, so sending again
+	// retires the previous callback instead of retaining it until a
+	// lost acknowledgement eventually arrives.
+	seq uint64
+}
 
-func (v viewSink) Send(batch []byte, done func(bool)) error {
+func (v *viewSink) Send(batch []byte, done func(bool)) error {
 	s := v.s
 	s.mu.Lock()
 	if s.dead {
 		s.mu.Unlock()
 		return errors.New("engine instance has ended")
 	}
+	if v.seq != 0 {
+		delete(s.acks, v.seq)
+	}
 	s.nextSeq++
 	seq := s.nextSeq
+	v.seq = seq
 	s.acks[seq] = done
 	s.mu.Unlock()
 	err := s.send(map[string]any{"t": "signals", "changedOnly": true, "text": string(batch), "seq": seq})
@@ -547,13 +558,13 @@ func (v viewSink) Send(batch []byte, done func(bool)) error {
 	return err
 }
 
-func (v viewSink) Hidden() bool {
+func (v *viewSink) Hidden() bool {
 	v.s.mu.Lock()
 	defer v.s.mu.Unlock()
 	return v.s.hidden
 }
 
-func (v viewSink) OnVisibility(fn func()) host.HandleFunc {
+func (v *viewSink) OnVisibility(fn func()) host.HandleFunc {
 	s := v.s
 	s.mu.Lock()
 	id := s.nextVis
@@ -567,7 +578,15 @@ func (v viewSink) OnVisibility(fn func()) host.HandleFunc {
 	}
 }
 
-func (v viewSink) Release() {}
+func (v *viewSink) Release() {
+	s := v.s
+	s.mu.Lock()
+	if v.seq != 0 {
+		delete(s.acks, v.seq)
+		v.seq = 0
+	}
+	s.mu.Unlock()
+}
 
 type callTransport struct{ s *session }
 

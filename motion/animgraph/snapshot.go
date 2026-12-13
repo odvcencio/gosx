@@ -6,25 +6,29 @@ import "fmt"
 // mutable animation state for rollback or replay seek. It contains no shared
 // backing slices with the originating Instance.
 type Snapshot struct {
-	rigHash     uint32
-	params      []float64
-	layers      []layerState
-	curves      []float64
-	curveAcc    []float64
-	curveHas    []bool
-	morphs      []morphState
-	morphAcc    []float64
-	morphHas    []bool
-	ik          []IKInput
-	look        []LookInput
-	dt          float64
-	steps       uint64
-	actions     []actionState
-	lod         lodState
-	sinceEncode float64
-	root        Pose
-	hasRoot     bool
-	rootDelta   [4]float32
+	prog            *Program
+	poseOverrides   []BonePoseOverride
+	springEpoch     uint32
+	sentSpringEpoch uint32
+	rigHash         uint32
+	params          []float64
+	layers          []layerState
+	curves          []float64
+	curveAcc        []float64
+	curveHas        []bool
+	morphs          []morphState
+	morphAcc        []float64
+	morphHas        []bool
+	ik              []IKInput
+	look            []LookInput
+	dt              float64
+	steps           uint64
+	actions         []actionState
+	lod             lodState
+	sinceEncode     float64
+	root            Pose
+	hasRoot         bool
+	rootDelta       [4]float32
 }
 
 func cloneLayerState(src layerState) layerState {
@@ -52,25 +56,29 @@ func (in *Instance) Snapshot() Snapshot {
 	in.mu.RLock()
 	defer in.mu.RUnlock()
 	s := Snapshot{
-		rigHash:     in.prog.rigHash,
-		params:      append([]float64(nil), in.params...),
-		layers:      make([]layerState, len(in.layers)),
-		curves:      append([]float64(nil), in.curves...),
-		curveAcc:    append([]float64(nil), in.curveAcc...),
-		curveHas:    append([]bool(nil), in.curveHas...),
-		morphs:      cloneMorphStates(in.morphs),
-		morphAcc:    append([]float64(nil), in.morphAcc...),
-		morphHas:    append([]bool(nil), in.morphHas...),
-		ik:          append([]IKInput(nil), in.ik...),
-		look:        append([]LookInput(nil), in.look...),
-		dt:          in.dt,
-		steps:       in.steps,
-		actions:     append([]actionState(nil), in.actions...),
-		lod:         in.lod,
-		sinceEncode: in.sinceEncode,
-		root:        in.root,
-		hasRoot:     in.hasRoot,
-		rootDelta:   in.rootDelta,
+		prog:            in.prog,
+		poseOverrides:   append([]BonePoseOverride(nil), in.poseOverrides...),
+		springEpoch:     in.springEpoch,
+		sentSpringEpoch: in.sentSpringEpoch,
+		rigHash:         in.prog.rigHash,
+		params:          append([]float64(nil), in.params...),
+		layers:          make([]layerState, len(in.layers)),
+		curves:          append([]float64(nil), in.curves...),
+		curveAcc:        append([]float64(nil), in.curveAcc...),
+		curveHas:        append([]bool(nil), in.curveHas...),
+		morphs:          cloneMorphStates(in.morphs),
+		morphAcc:        append([]float64(nil), in.morphAcc...),
+		morphHas:        append([]bool(nil), in.morphHas...),
+		ik:              append([]IKInput(nil), in.ik...),
+		look:            append([]LookInput(nil), in.look...),
+		dt:              in.dt,
+		steps:           in.steps,
+		actions:         append([]actionState(nil), in.actions...),
+		lod:             in.lod,
+		sinceEncode:     in.sinceEncode,
+		root:            in.root,
+		hasRoot:         in.hasRoot,
+		rootDelta:       in.rootDelta,
 	}
 	for i, ls := range in.layers {
 		s.layers[i] = cloneLayerState(ls)
@@ -102,7 +110,7 @@ func (in *Instance) Restore(snap Snapshot) error {
 	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	if snap.rigHash != in.prog.rigHash ||
+	if snap.prog != in.prog || snap.rigHash != in.prog.rigHash ||
 		len(snap.params) != len(in.params) ||
 		len(snap.layers) != len(in.layers) ||
 		len(snap.curves) != len(in.curves) ||
@@ -158,6 +166,9 @@ func (in *Instance) Restore(snap Snapshot) error {
 	in.root = snap.root
 	in.hasRoot = snap.hasRoot
 	in.rootDelta = snap.rootDelta
+	in.poseOverrides = append(in.poseOverrides[:0], snap.poseOverrides...)
+	in.springEpoch = snap.springEpoch
+	in.sentSpringEpoch = snap.sentSpringEpoch
 	in.events = in.events[:0]
 
 	keptScale := in.lod.layerScale

@@ -91,6 +91,7 @@ func run(pass *analysis.Pass) (any, error) {
 	nodes := []ast.Node{
 		(*ast.BinaryExpr)(nil), (*ast.AssignStmt)(nil), (*ast.RangeStmt)(nil),
 		(*ast.GoStmt)(nil), (*ast.SelectStmt)(nil), (*ast.SelectorExpr)(nil),
+		(*ast.Ident)(nil),
 	}
 	insp.WithStack(nodes, func(n ast.Node, push bool, stack []ast.Node) bool {
 		if !push {
@@ -114,6 +115,8 @@ func run(pass *analysis.Pass) (any, error) {
 			r.report(n.Select, RuleSelect, "select statement: the ready case is chosen at random", nil)
 		case *ast.SelectorExpr:
 			r.checkSelector(n, stack)
+		case *ast.Ident:
+			r.checkIdent(n, stack)
 		}
 		return true
 	})
@@ -326,12 +329,34 @@ func (r *reporter) checkMulAssign(n *ast.AssignStmt) {
 	r.report(n.Pos(), RuleFMA, "*= leaves an unrounded product that a later addition may fuse; write x = float64(x*y)", nil)
 }
 
-// checkSelector flags references to nondeterministic standard library
-// functions: math, time, math/rand, math/rand/v2, crypto/rand, maps.
+// checkSelector flags selector references to nondeterministic standard
+// library functions: math, time, math/rand, math/rand/v2, crypto/rand, maps.
 func (r *reporter) checkSelector(n *ast.SelectorExpr, stack []ast.Node) {
-	obj := r.pass.TypesInfo.Uses[n.Sel]
-	fn, ok := obj.(*types.Func)
-	if !ok || fn.Pkg() == nil {
+	fn, ok := r.pass.TypesInfo.Uses[n.Sel].(*types.Func)
+	if !ok {
+		return
+	}
+	r.checkFunc(n.Pos(), fn, stack)
+}
+
+// checkIdent flags the same functions reached through a dot import, where
+// the reference is a plain identifier rather than a selector. Selector
+// names are skipped: checkSelector already reported them.
+func (r *reporter) checkIdent(n *ast.Ident, stack []ast.Node) {
+	if len(stack) >= 2 {
+		if _, isSelector := stack[len(stack)-2].(*ast.SelectorExpr); isSelector {
+			return
+		}
+	}
+	fn, ok := r.pass.TypesInfo.Uses[n].(*types.Func)
+	if !ok {
+		return
+	}
+	r.checkFunc(n.Pos(), fn, stack)
+}
+
+func (r *reporter) checkFunc(pos token.Pos, fn *types.Func, stack []ast.Node) {
+	if fn.Pkg() == nil {
 		return
 	}
 	// Methods have a receiver; only package-level functions are checked.
@@ -342,25 +367,25 @@ func (r *reporter) checkSelector(n *ast.SelectorExpr, stack []ast.Node) {
 	switch fn.Pkg().Path() {
 	case "math":
 		if rep, ok := detReplacement[name]; ok {
-			r.report(n.Pos(), RuleMath, "math."+name+" can differ between platforms (assembly or fused code); use "+rep, nil)
+			r.report(pos, RuleMath, "math."+name+" can differ between platforms (assembly or fused code); use "+rep, nil)
 		} else if mathNoReplacement[name] {
-			r.report(n.Pos(), RuleMath, "math."+name+" can differ between platforms and has no det replacement yet", nil)
+			r.report(pos, RuleMath, "math."+name+" can differ between platforms and has no det replacement yet", nil)
 		}
 	case "math/cmplx":
-		r.report(n.Pos(), RuleMath, "math/cmplx."+name+" is built on math and can differ between platforms; write the complex arithmetic with det functions", nil)
+		r.report(pos, RuleMath, "math/cmplx."+name+" is built on math and can differ between platforms; write the complex arithmetic with det functions", nil)
 	case "time":
 		if clockFuncs[name] {
-			r.report(n.Pos(), RuleClock, "time."+name+" reads the wall clock or a timer; pass the simulation time in as an argument", nil)
+			r.report(pos, RuleClock, "time."+name+" reads the wall clock or a timer; pass the simulation time in as an argument", nil)
 		}
 	case "math/rand", "math/rand/v2":
 		if !randConstructors[name] {
-			r.report(n.Pos(), RuleRand, "global random source: use rand.New with an explicit seeded source", nil)
+			r.report(pos, RuleRand, "global random source: use rand.New with an explicit seeded source", nil)
 		}
 	case "crypto/rand":
-		r.report(n.Pos(), RuleRand, "crypto/rand is not reproducible; use a seeded math/rand source", nil)
+		r.report(pos, RuleRand, "crypto/rand is not reproducible; use a seeded math/rand source", nil)
 	case "maps":
 		if (name == "Keys" || name == "Values" || name == "All") && !r.sortedAround(stack) {
-			r.report(n.Pos(), RuleMapRange, "maps."+name+" yields entries in random order; wrap it in slices.Sorted or sort the result", nil)
+			r.report(pos, RuleMapRange, "maps."+name+" yields entries in random order; wrap it in slices.Sorted or sort the result", nil)
 		}
 	}
 }

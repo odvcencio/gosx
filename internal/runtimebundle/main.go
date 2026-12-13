@@ -7,9 +7,10 @@
 // Minification defaults to esbuild's native Go library (esbuild is written in
 // Go; the npm package was only a wrapper around it), which keeps the minified
 // bundles byte-identical to what the retired Node pipeline produced and keeps
-// composed source maps. Selected production Scene3D chunks also
-// use tdewolff after esbuild. That pass cannot compose maps, so those release
-// chunks omit them; GOSX_BUNDLE_DEBUG=1 emits esbuild's output and matching maps.
+// composed source maps. Selected production bundles (Scene3D chunks and the
+// core bootstrap bundles) also use tdewolff after esbuild. That pass cannot
+// compose maps, so those release bundles omit them; GOSX_BUNDLE_DEBUG=1 emits
+// esbuild's output and matching maps.
 // A pure tdewolff/minify backend is available via
 // -minifier=tdewolff for A/B comparison; as of the migration it produces
 // smaller raw/brotli output on the large bundles but breaches three committed
@@ -586,8 +587,11 @@ var outputs = append([]output{
 			// 15a keeps only the scalars the scene core and both renderers read.
 			// The texture-unit table and the IBL budget moved to
 			// 15a1-scene-texture-budget.ts, which ships in the WebGL chunk.
-			// 16b-scene-hdr.ts moved there too: sceneParseRadianceHDR has one
-			// caller in the tree, and it is 16-scene-webgl.js.
+			// 16b-scene-hdr.ts is NOT here: it moved to its own
+			// bootstrap-feature-scene3d-hdr.js chunk. sceneParseRadianceHDR is
+			// fetched only for a Radiance HDR environment, through
+			// window.__gosx_scene3d_hdr_api. The bootstrap.js monolith keeps
+			// the decoder inline.
 			sourceFile("bootstrap-src/15a-scene-postfx-shared.ts"),
 			// 16b-scene-compute.js is NOT here any more — it moved to
 			// bootstrap-feature-scene3d-compute.js. A scene with one cube and one
@@ -1265,7 +1269,7 @@ func minifyESBuild(entry output, built builtBundle) (builtBundle, error) {
 	code := built.code
 	if entry.name == "bootstrap-feature-scene3d-webgl.js" {
 		code = packBuiltinGLSL(code)
-	} else if entry.name == "bootstrap-feature-scene3d-webgpu.js" || entry.name == "bootstrap-feature-scene3d-webgpu-water.js" || entry.name == "bootstrap-feature-scene3d-compute.js" {
+	} else if entry.name == "bootstrap-feature-scene3d-webgpu.js" || entry.name == "bootstrap-feature-scene3d-webgpu-water.js" || entry.name == "bootstrap-feature-scene3d-compute.js" || entry.name == "bootstrap-feature-scene3d-postfx-webgpu.js" {
 		code = packBuiltinWGSL(code)
 	}
 	input := code + "\n//# sourceMappingURL=" + dataURL
@@ -1279,6 +1283,9 @@ func minifyESBuild(entry output, built builtBundle) (builtBundle, error) {
 		Sourcefile:        entry.name,
 		Sourcemap:         esbuild.SourceMapExternal,
 		Target:            esbuild.ES2020,
+	}
+	if entry.name == "bootstrap-feature-scene3d-crowd.js" || entry.name == "bootstrap-feature-scene3d-terrain.js" {
+		options.Format = esbuild.FormatIIFE
 	}
 	if entry.name == "bootstrap-feature-scene3d-webgl.js" {
 		options.MangleProps = webGLPrivatePropertyPattern
@@ -1362,8 +1369,15 @@ func normalizeGeneratedCode(code, mapName string, debugSourcemaps bool) string {
 
 func compactSceneRelease(name string) bool {
 	switch name {
-	case "bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-webgl.js", "bootstrap-feature-scene3d-webgpu.js",
-		"bootstrap-feature-scene3d-postfx-webgpu.js":
+	case "bootstrap.js", "bootstrap-runtime.js", "bootstrap-lite.js",
+		"bootstrap-feature-engines.js", "bootstrap-feature-hubs.js",
+		"bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-webgl.js", "bootstrap-feature-scene3d-webgpu.js",
+		"bootstrap-feature-scene3d-postfx-webgpu.js", "bootstrap-feature-scene3d-deformable.js",
+		"bootstrap-feature-scene3d-gltf.js", "bootstrap-feature-scene3d-animation.js",
+		"bootstrap-feature-scene3d-webgpu-crowd.js", "bootstrap-feature-scene3d-command.js",
+		"bootstrap-feature-scene3d-crowd.js", "bootstrap-feature-scene3d-ocean-fft.js",
+		"bootstrap-feature-scene3d-pose-interp.js",
+		"bootstrap-feature-scene3d-animation-graph.js", "bootstrap-feature-scene3d-terrain.js":
 		return true
 	}
 	return false
@@ -1394,7 +1408,7 @@ func buildBundle(dir string, entry output, minifier string, debugSourcemaps bool
 			return builtBundle{}, err
 		}
 		if compactSceneRelease(entry.name) && !debugSourcemaps {
-			// A second minification pass reduces these chunks on the wire.
+			// A second minification pass reduces these bundles on the wire.
 			// Keep accurate maps available through GOSX_BUNDLE_DEBUG=1.
 			minified.code, err = minifyTdewolff(minified.code)
 			if err != nil {

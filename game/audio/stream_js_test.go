@@ -108,3 +108,47 @@ func TestStreamTrackJSWasmRoutingAndLifecycle(t *testing.T) {
 		t.Fatalf("Close did not clear src and route")
 	}
 }
+
+func TestStreamTrackPlaySurfacesRejection(t *testing.T) {
+	obj := func() js.Value { return js.Global().Get("Object").New() }
+	prevDoc := js.Global().Get("document")
+	prevGosx := js.Global().Get("__gosx")
+	var funcs []js.Func
+	defer func() {
+		js.Global().Set("document", prevDoc)
+		js.Global().Set("__gosx", prevGosx)
+		for _, fn := range funcs {
+			fn.Release()
+		}
+	}()
+	elem := obj()
+	elem.Set("paused", true)
+	elem.Set("ended", false)
+	playFn := js.FuncOf(func(js.Value, []js.Value) any {
+		return js.Global().Get("Promise").Call("reject", js.Global().Get("Error").New("denied by policy"))
+	})
+	pauseFn := js.FuncOf(func(js.Value, []js.Value) any { elem.Set("paused", true); return nil })
+	loadFn := js.FuncOf(func(js.Value, []js.Value) any { return nil })
+	funcs = append(funcs, playFn, pauseFn, loadFn)
+	elem.Set("play", playFn)
+	elem.Set("pause", pauseFn)
+	elem.Set("load", loadFn)
+	createElemFn := js.FuncOf(func(_ js.Value, _ []js.Value) any { return elem })
+	funcs = append(funcs, createElemFn)
+	doc := obj()
+	doc.Set("createElement", createElemFn)
+	js.Global().Set("document", doc)
+	js.Global().Set("__gosx", obj())
+
+	tr, err := OpenStream(StreamOptions{URL: "/music/x.ogg"})
+	if err != nil {
+		t.Fatalf("OpenStream: %v", err)
+	}
+	defer tr.Close()
+	if err := tr.Play(); err == nil {
+		t.Fatal("Play reported success for a rejected play() promise")
+	}
+	if tr.Playing() {
+		t.Fatal("track reports playing after a rejected play()")
+	}
+}

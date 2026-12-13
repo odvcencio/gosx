@@ -148,36 +148,38 @@
         depthMode: "",
       },
     };
+    const at = (p, n) => gl.getAttribLocation(p, n);
+    const un = (p, n) => gl.getUniformLocation(p, n);
+    const defer = (p, f) => typeof scenePBRWhenProgramReady === "function" ? scenePBRWhenProgramReady(gl, p, f) : f();
     function initializeprogram() {
-      result.positionLocation = gl.getAttribLocation(program, "a_position");
-      result.colorLocation = gl.getAttribLocation(program, "a_color");
-      result.materialLocation = gl.getAttribLocation(program, "a_material");
-      result.cameraLocation = gl.getUniformLocation(program, "u_camera");
-      result.cameraRotationLocation = gl.getUniformLocation(program, "u_camera_rotation");
-      result.depthRangeLocation = gl.getUniformLocation(program, "u_depth_range");
-      result.aspectLocation = gl.getUniformLocation(program, "u_aspect");
-      result.perspectiveLocation = gl.getUniformLocation(program, "u_use_perspective");
-      result.cameraModeLocation = gl.getUniformLocation(program, "u_camera_mode");
-      result.orthoLocation = gl.getUniformLocation(program, "u_ortho");
+      result.positionLocation = at(program, "a_position");
+      result.colorLocation = at(program, "a_color");
+      result.materialLocation = at(program, "a_material");
+      result.cameraLocation = un(program, "u_camera");
+      result.cameraRotationLocation = un(program, "u_camera_rotation");
+      result.depthRangeLocation = un(program, "u_depth_range");
+      result.aspectLocation = un(program, "u_aspect");
+      result.perspectiveLocation = un(program, "u_use_perspective");
+      result.cameraModeLocation = un(program, "u_camera_mode");
+      result.orthoLocation = un(program, "u_ortho");
     }
-    if (typeof scenePBRWhenProgramReady === "function") scenePBRWhenProgramReady(gl, program, initializeprogram);
-    else initializeprogram();
+    defer(program, initializeprogram);
     function initializeSurface() {
-      result.surfaceDepthRangeLocation = surfaceProgram ? gl.getUniformLocation(surfaceProgram, "u_depth_range") : null;
+      result.surfaceDepthRangeLocation = surfaceProgram ? un(surfaceProgram, "u_depth_range") : null;
       if (!surfaceProgram) return;
-      result.surfacePositionLocation = gl.getAttribLocation(surfaceProgram, "a_position");
-      result.surfaceUVLocation = gl.getAttribLocation(surfaceProgram, "a_uv");
-      result.surfaceCameraLocation = gl.getUniformLocation(surfaceProgram, "u_camera");
-      result.surfaceCameraRotationLocation = gl.getUniformLocation(surfaceProgram, "u_camera_rotation");
-      result.surfaceAspectLocation = gl.getUniformLocation(surfaceProgram, "u_aspect");
-      result.surfaceCameraModeLocation = gl.getUniformLocation(surfaceProgram, "u_camera_mode");
-      result.surfaceOrthoLocation = gl.getUniformLocation(surfaceProgram, "u_ortho");
-      result.surfaceTintLocation = gl.getUniformLocation(surfaceProgram, "u_tint");
-      result.surfaceEmissiveLocation = gl.getUniformLocation(surfaceProgram, "u_emissive");
-      result.surfaceTextureLocation = gl.getUniformLocation(surfaceProgram, "u_texture");
-      result.surfaceOutputLinearLocation = gl.getUniformLocation(surfaceProgram, "u_outputLinear");
+      result.surfacePositionLocation = at(surfaceProgram, "a_position");
+      result.surfaceUVLocation = at(surfaceProgram, "a_uv");
+      result.surfaceCameraLocation = un(surfaceProgram, "u_camera");
+      result.surfaceCameraRotationLocation = un(surfaceProgram, "u_camera_rotation");
+      result.surfaceAspectLocation = un(surfaceProgram, "u_aspect");
+      result.surfaceCameraModeLocation = un(surfaceProgram, "u_camera_mode");
+      result.surfaceOrthoLocation = un(surfaceProgram, "u_ortho");
+      result.surfaceTintLocation = un(surfaceProgram, "u_tint");
+      result.surfaceEmissiveLocation = un(surfaceProgram, "u_emissive");
+      result.surfaceTextureLocation = un(surfaceProgram, "u_texture");
+      result.surfaceOutputLinearLocation = un(surfaceProgram, "u_outputLinear");
     }
-    if (surfaceProgram && typeof scenePBRWhenProgramReady === "function") scenePBRWhenProgramReady(gl, surfaceProgram, initializeSurface);
+    if (surfaceProgram) defer(surfaceProgram, initializeSurface);
     else initializeSurface();
     return result;
   }
@@ -558,6 +560,7 @@
       return record;
     }
     image.onload = function() {
+      if (record.disposed) return;
       try {
         uploadSceneWebGLTextureImage(gl, resources, texture, image);
         record.loaded = true;
@@ -573,6 +576,7 @@
       }
     };
     image.onerror = function() {
+      if (record.disposed) return;
       record.failed = true;
       record.error = "image decode failed";
       if (typeof notifySceneTextureLoaded === "function") {
@@ -604,17 +608,15 @@
     return true;
   }
 
-  function initializeSceneWebGLTexture(gl, resources, texture) {
-    if (bindSceneWebGLTexture2D(gl, resources, texture)) {
-      gl.texImage2D(resources.texture2D, 0, resources.rgbaFormat, 1, 1, 0, resources.rgbaFormat, resources.unsignedByte, new Uint8Array([255, 255, 255, 255]));
-    }
+  function uploadSceneWebGLTexture(gl, resources, texture, white, image) {
+    if (!bindSceneWebGLTexture2D(gl, resources, texture)) return;
+    const t = resources.texture2D, f = resources.rgbaFormat, b = resources.unsignedByte;
+    if (white) gl.texImage2D(t, 0, f, 1, 1, 0, f, b, new Uint8Array([255, 255, 255, 255]));
+    else gl.texImage2D(t, 0, f, f, b, image);
   }
 
-  function uploadSceneWebGLTextureImage(gl, resources, texture, image) {
-    if (bindSceneWebGLTexture2D(gl, resources, texture)) {
-      gl.texImage2D(resources.texture2D, 0, resources.rgbaFormat, resources.rgbaFormat, resources.unsignedByte, image);
-    }
-  }
+  function initializeSceneWebGLTexture(gl, resources, texture) { uploadSceneWebGLTexture(gl, resources, texture, true); }
+  function uploadSceneWebGLTextureImage(gl, resources, texture, image) { uploadSceneWebGLTexture(gl, resources, texture, false, image); }
 
   function drawSceneWebGLFallback(gl, r, usage, mode, pos, col, mat, count, comps) {
     uploadSceneWebGLBuffers(gl, r.arrayBuffer, usage, r.fallbackBuffers.position, r.fallbackBuffers.color, r.fallbackBuffers.material, pos, col, mat);
@@ -633,9 +635,14 @@
         deleteSceneWebGLBufferSet(gl, b);
       }
     }
-    if (resources && resources.textureCache && typeof gl.deleteTexture === "function") {
+    if (resources && resources.textureCache) {
       for (const record of resources.textureCache.values()) {
-        if (record && record.texture) {
+        if (record) {
+          // Mark before deleting: a pending image callback holding this
+          // record must not upload through the deleted texture afterwards.
+          record.disposed = true;
+        }
+        if (record && record.texture && typeof gl.deleteTexture === "function") {
           gl.deleteTexture(record.texture);
         }
       }
@@ -995,8 +1002,7 @@
       "  gl_FragColor = vec4(clamp(color.rgb, 0.0, 1.0), clamp(color.a, 0.0, 1.0));",
       "}",
     ].join("\n");
-    const linked = linkSceneLegacyProgram(gl, vertexSource, fragmentSource, "Scene3D lines", "[gosx] Scene3D WebGL link failed");
-    return linked ? linked.program : null;
+    return linkedProgram(gl, vertexSource, fragmentSource, "Scene3D lines", "[gosx] Scene3D WebGL link failed");
   }
 
   function createSceneWebGLSurfaceProgram(gl) {
@@ -1025,9 +1031,10 @@
       "  gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), clamp(sampleColor.a * u_tint.a, 0.0, 1.0));",
       "}",
     ].join("\n");
-    const linked = linkSceneLegacyProgram(gl, vertexSource, fragmentSource, "Scene3D surfaces", "[gosx] Scene3D WebGL surface link failed");
-    return linked ? linked.program : null;
+    return linkedProgram(gl, vertexSource, fragmentSource, "Scene3D surfaces", "[gosx] Scene3D WebGL surface link failed");
   }
+
+  function linkedProgram(gl, v, f, name, fail) { const p = linkSceneLegacyProgram(gl, v, f, name, fail); return p ? p.program : null; }
 
   function createSceneShader(gl, type, source) {
     if (typeof scenePBRCompileShader === "function") return scenePBRCompileShader(gl, type, source);

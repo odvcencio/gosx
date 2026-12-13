@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1817,5 +1819,156 @@ func TestServerSSESurvivesShortWriteTimeout(t *testing.T) {
 		if strings.Contains(line, "event: reload") {
 			gotReload = true
 		}
+	}
+}
+
+func TestProxyFallbackDoesNotReplayPrivatePageAcrossSessions(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "private, no-store")
+		cookie := "anon"
+		if c, err := r.Cookie("session"); err == nil {
+			cookie = c.Value
+		}
+		_, _ = io.WriteString(w, "<!doctype html><html><body>account for "+cookie+"</body></html>")
+	}))
+	srv := &Server{Dir: t.TempDir(), BuildDir: t.TempDir(), ProxyTarget: upstream.URL}
+	srv.SetProxyTarget(upstream.URL)
+
+	docReq := func(cookie string) *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "http://gosx.test/account", nil)
+		req.Header.Set("Sec-Fetch-Dest", "document")
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: "session", Value: cookie})
+		}
+		return req
+	}
+
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, docReq("one"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "account for one") {
+		t.Fatalf("first private response failed: %d %q", rec.Code, rec.Body.String())
+	}
+
+	upstream.Close()
+	rec2 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec2, docReq("two"))
+	if strings.Contains(rec2.Body.String(), "account for one") {
+		t.Fatalf("second session received first session's private HTML: %d %q", rec2.Code, rec2.Body.String())
+	}
+	if rec2.Code == http.StatusOK {
+		t.Fatalf("private page was replayed as healthy fallback: %d %q", rec2.Code, rec2.Body.String())
+	}
+}
+
+func TestProxyPassesThroughRangeResponseWithoutCachingFragment(t *testing.T) {
+	full := "<!doctype html><html><head></head><body>complete document body here</body></html>"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if r.Header.Get("Range") == "bytes=0-9" {
+			w.Header().Set("Content-Range", "bytes 0-9/"+strconv.Itoa(len(full)))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = io.WriteString(w, full[:10])
+			return
+		}
+		_, _ = io.WriteString(w, full)
+	}))
+	srv := &Server{Dir: t.TempDir(), BuildDir: t.TempDir(), ProxyTarget: upstream.URL}
+	srv.SetProxyTarget(upstream.URL)
+
+	req := httptest.NewRequest(http.MethodGet, "http://gosx.test/", nil)
+	req.Header.Set("Sec-Fetch-Dest", "document")
+	req.Header.Set("Range", "bytes=0-9")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusPartialContent {
+		t.Fatalf("range status = %d, want 206", rec.Code)
+	}
+	if rec.Body.String() != full[:10] {
+		t.Fatalf("range body rewritten: %q, want %q", rec.Body.String(), full[:10])
+	}
+	if got := rec.Header().Get("Content-Range"); got != "bytes 0-9/"+strconv.Itoa(len(full)) {
+		t.Fatalf("Content-Range = %q", got)
+	}
+
+	upstream.Close()
+	req2 := httptest.NewRequest(http.MethodGet, "http://gosx.test/", nil)
+	req2.Header.Set("Sec-Fetch-Dest", "document")
+	rec2 := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec2, req2)
+	if rec2.Code == http.StatusOK && strings.Contains(rec2.Body.String(), full[:10]) && !strings.Contains(rec2.Body.String(), "complete document") {
+		t.Fatalf("cached fragment served as full-page fallback: %d %q", rec2.Code, rec2.Body.String())
+	}
+	if strings.Contains(rec2.Body.String(), "data-gosx-dev-reload") && rec2.Body.String() == full[:10] {
+		t.Fatalf("fragment was cached with scripts injected")
+	}
+}
+
+func TestServeAssetFileDoesNotFollowSymlinksOutsideRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires privileges on Windows")
+	}
+	dir := t.TempDir()
+	buildDir := t.TempDir()
+	outside := t.TempDir()
+	sentinel := filepath.Join(outside, "secret.txt")
+	_ = os.WriteFile(sentinel, []byte("OUTSIDE-SENTINEL"), 0o644)
+	assets := filepath.Join(dir, "dist", "assets")
+	if err := os.MkdirAll(assets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(assets, "ordinary.txt"), []byte("ordinary"), 0o644)
+	if err := os.Symlink(sentinel, filepath.Join(assets, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(assets, "dirlink")); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{Dir: dir, BuildDir: buildDir}
+	for _, path := range []string{"/gosx/assets/link.txt", "/gosx/assets/dirlink/secret.txt"} {
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if strings.Contains(rec.Body.String(), "OUTSIDE-SENTINEL") {
+			t.Fatalf("%s exposed file outside asset root: %d %q", path, rec.Code, rec.Body.String())
+		}
+	}
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/gosx/assets/ordinary.txt", nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "ordinary" {
+		t.Fatalf("ordinary asset: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestListenAndServeBindFailureLeavesNoWatcher(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644)
+	var restarts atomic.Int32
+	s := &Server{
+		Dir:          dir,
+		PollInterval: 10 * time.Millisecond,
+		Logf:         func(string, ...any) {},
+		OnChange: func() error {
+			restarts.Add(1)
+			return nil
+		},
+	}
+	if err := s.ListenAndServe(ln.Addr().String()); err == nil {
+		t.Fatal("ListenAndServe on occupied address succeeded")
+	}
+	_ = os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\n// edited\n"), 0o644)
+	time.Sleep(700 * time.Millisecond)
+	if n := restarts.Load(); n != 0 {
+		t.Fatalf("failed instance's watcher invoked OnChange %d times after bind failure", n)
+	}
+	s.mu.RLock()
+	stopWatch := s.stopWatch
+	s.mu.RUnlock()
+	if stopWatch != nil {
+		t.Fatal("failed ListenAndServe left a registered watcher")
 	}
 }

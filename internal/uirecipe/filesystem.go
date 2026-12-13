@@ -288,6 +288,16 @@ func (tx *transaction) commit() ([]string, error) {
 		if err := tx.at("publish", i); err != nil {
 			return nil, tx.rollback(err)
 		}
+		// The rename above may have captured an editor save that landed
+		// after revalidate. Verify the backup is still the bytes we
+		// revalidated before publishing; on a mismatch rollback links
+		// the backup (the editor's bytes) back to the target.
+		if entry.exists {
+			backup, err := readRegular(entry.parent, entry.backup, maxSourceBytes)
+			if err != nil || !bytes.Equal(backup, entry.before) {
+				return nil, tx.rollback(fmt.Errorf("%s changed during installation", entry.target))
+			}
+		}
 		if err := entry.parent.Link(entry.stage, path.Base(entry.target)); err != nil {
 			return nil, tx.rollback(err)
 		}

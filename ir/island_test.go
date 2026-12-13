@@ -715,3 +715,41 @@ func TestEventFieldTypeCoversGestureFields(t *testing.T) {
 		}
 	}
 }
+
+func TestLowerIslandNegativeIndexReturnsError(t *testing.T) {
+	if _, err := LowerIsland(&Program{}, -1); err == nil {
+		t.Fatal("LowerIsland(-1) accepted, want range error")
+	}
+}
+
+func TestLowerIslandSignalExponentInitializerIsNumeric(t *testing.T) {
+	prog := &Program{
+		Nodes: []Node{
+			{Kind: NodeElement, Tag: "div", Children: []NodeID{1}},
+			{Kind: NodeExpr, Text: "n.Get()"},
+		},
+		Components: []Component{{
+			Name: "Counter", Root: 0, IsIsland: true,
+			Scope: &ComponentScope{Signals: []SignalInfo{{Name: "n", Local: "n", InitExpr: "1e3", TypeHint: "float"}}},
+		}},
+	}
+	island, err := LowerIsland(prog, 0)
+	if err != nil {
+		t.Fatalf("LowerIsland: %v", err)
+	}
+	if len(island.Signals) != 1 {
+		t.Fatalf("signals = %#v, want 1", island.Signals)
+	}
+	init := island.Exprs[island.Signals[0].Init]
+	if init.Op != program.OpLitFloat {
+		t.Fatalf("signal initializer op = %v, want OpLitFloat (init expr %#v)", init.Op, init)
+	}
+	got := clientvm.NewVM(island, nil).Eval(island.Signals[0].Init)
+	if got.Number() != 1000 {
+		t.Fatalf("signal initializer value = %v, want 1000", got.Number())
+	}
+	prog.Components[0].Scope.Signals[0].InitExpr = "1 +"
+	if _, err := LowerIsland(prog, 0); err == nil || !strings.Contains(err.Error(), "initializer") {
+		t.Fatalf("unsupported signal initializer error = %v, want initializer error", err)
+	}
+}

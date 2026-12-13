@@ -16,6 +16,34 @@ const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("t
 const transpile = (source) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const read = (...parts) => fs.readFileSync(path.join(here, ...parts), "utf8");
 
+type AgChannelSpec = {
+  targetID: number; property: string; interpolation: string; componentCount?: number;
+  times: number[]; values: number[];
+};
+type AgBoundChannel = {
+  node: number; code: number; interp: number; width: number;
+  times: number[]; values: number[]; hint: number; ref: Float64Array;
+};
+type AgBoundClip = { name: string; duration: number; channels: AgBoundChannel[] };
+type AgFakeNode = { name: string; translation?: number[] };
+type AgFakeModel = {
+  clips: { list: AgBoundClip[]; byName: Map<string, number> };
+  n: number; nodes: AgFakeNode[]; record: { poseDirty: boolean }; sourcesRequested: boolean;
+};
+type AgGltfAsset = { nodes: AgFakeNode[]; skins: unknown[]; animations: { name: string; duration: number; channels: AgChannelSpec[] }[] };
+type AgDeferredGltf = {
+  promise: Promise<AgGltfAsset>;
+  resolve: (asset: AgGltfAsset) => void;
+  reject: (reason?: unknown) => void;
+};
+type AgTestGlobals = {
+  __gosx_test_agBindChannel: (channel: AgChannelSpec, nodeCount: number) => AgBoundChannel | null;
+  __gosx_test_agEvalChannel: (channel: AgBoundChannel, time: number, out: Float64Array) => void;
+  __gosx_test_agAttachSources: (model: AgFakeModel, sources: { src: string }[], targetMap: unknown) => void;
+  __gosx_test_rigMapHumanoid: (nodes: AgFakeNode[], skins: unknown[], scheme: string, overrides: unknown) => unknown;
+  __gosx_scene3d_gltf_api?: { sceneLoadGLTFModel: (src: string) => Promise<AgGltfAsset> };
+};
+
 export function loadChunk(extra = {}) {
   const sandbox = { console: { warn() {}, error() {}, log() {} }, TextDecoder, performance, ...extra };
   sandbox.window = sandbox;
@@ -29,10 +57,19 @@ export function loadChunk(extra = {}) {
     read("..", "runtime", "scene3d", "animation-graph.ts"),
     // Test-only: the end-aim step is not part of the chunk's public API.
     "window.__gosx_test_ikAimEnd = ikAimEnd;",
+    // Test-only: bound-channel evaluation and source attachment for the
+    // morph-weight width and clip-source ordering regressions below.
+    "window.__gosx_test_agBindChannel = agBindChannel;",
+    "window.__gosx_test_agEvalChannel = agEvalChannel;",
+    "window.__gosx_test_agAttachSources = agAttachSources;",
+    "window.__gosx_test_rigMapHumanoid = rigMapHumanoid;",
     read("bootstrap-src", "26n-feature-scene3d-animation-graph-suffix.ts"),
   ].join("\n");
   vm.runInContext(transpile(source), context, { filename: "bootstrap-feature-scene3d-animation-graph.js" });
-  return { sandbox, context, api: sandbox.__gosx_scene3d_animation_graph_api, aimEnd: sandbox.__gosx_test_ikAimEnd };
+  const testGlobals = sandbox as unknown as AgTestGlobals;
+  return { sandbox, context, api: sandbox.__gosx_scene3d_animation_graph_api, aimEnd: sandbox.__gosx_test_ikAimEnd,
+    agBindChannel: testGlobals.__gosx_test_agBindChannel, agEvalChannel: testGlobals.__gosx_test_agEvalChannel,
+    agAttachSources: testGlobals.__gosx_test_agAttachSources, rigMapHumanoid: testGlobals.__gosx_test_rigMapHumanoid };
 }
 
 // --- GSA1 encoder mirroring motion/animgraph.FrameEncoder ---------------------
@@ -1071,4 +1108,66 @@ test("agSolveSprings resets tails cleanly on dt===0 replay seek and springEpoch"
   // Verify springEpoch increments holder.springResetCount cleanly.
   holder.data = api.copyModel(holder.data, decode(encodeFrame([{ id: "qb", rigHash: 77, dt: 1 / 60, root: [10, 0, 0, 0], springEpoch: 1, layers: [] }])).models[0]);
   assert.equal(holder.data.springEpoch, 1);
+});
+
+test("four morph weights interpolate componentwise, not as a quaternion (linear and cubic)", () => {
+  const { agBindChannel, agEvalChannel } = loadChunk();
+  const linear = agBindChannel({
+    targetID: 0, property: "weights", interpolation: "LINEAR", componentCount: 4,
+    times: [0, 1], values: [1, 0, 0, 0, 0, 1, 0, 0],
+  }, 1);
+  assert.ok(linear, "four-weight linear channel binds");
+  const out = new Float64Array(4);
+  agEvalChannel(linear!, 0.5, out);
+  assert.deepEqual([...out], [0.5, 0.5, 0, 0]);
+
+  // Cubic with zero tangents: midpoint is the average of the endpoints,
+  // whose length is sqrt(0.5), so a quaternion normalization would show.
+  const cubic = agBindChannel({
+    targetID: 0, property: "weights", interpolation: "CUBICSPLINE", componentCount: 4,
+    times: [0, 1], values: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0],
+  }, 1);
+  assert.ok(cubic, "four-weight cubic channel binds");
+  agEvalChannel(cubic!, 0.5, out);
+  assert.deepEqual([...out], [0.5, 0.5, 0, 0]);
+});
+
+test("clip sources bind in declaration order regardless of resolution order", async () => {
+  const loaded = loadChunk();
+  const nodes = () => [{ name: "Hips", translation: [0, 1, 0] }];
+  const clip = (endX: number, duration: number) => ({
+    name: "Walk", duration,
+    channels: [{ targetID: 0, property: "translation", interpolation: "LINEAR", times: [0, 1], values: [0, 0, 0, endX, 0, 0] }],
+  });
+  const deferred: Record<string, AgDeferredGltf> = {};
+  for (const src of ["a.glb", "b.glb"]) {
+    let resolve: AgDeferredGltf["resolve"] = () => {};
+    let reject: AgDeferredGltf["reject"] = () => {};
+    const promise = new Promise<AgGltfAsset>((res, rej) => { resolve = res; reject = rej; });
+    deferred[src] = { promise, resolve, reject };
+  }
+  (loaded.sandbox as unknown as AgTestGlobals).__gosx_scene3d_gltf_api = {
+    sceneLoadGLTFModel: (src: string) => deferred[src].promise,
+  };
+  const m: AgFakeModel = {
+    clips: { list: [], byName: new Map() }, n: 1, nodes: nodes(),
+    record: { poseDirty: false }, sourcesRequested: false,
+  };
+  const targetMap = loaded.rigMapHumanoid(m.nodes, [], "auto", null);
+  loaded.agAttachSources(m, [{ src: "a.glb" }, { src: "b.glb" }], targetMap);
+
+  // B resolves first: nothing binds yet, because A is declared first.
+  deferred["b.glb"].resolve({ nodes: nodes(), skins: [], animations: [clip(9, 5)] });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(m.clips.list.length, 0, "B must wait for the earlier-declared source A");
+
+  deferred["a.glb"].resolve({ nodes: nodes(), skins: [], animations: [clip(3, 2)] });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(m.record.poseDirty, true);
+  assert.deepEqual(m.clips.list.map((c) => c.duration), [2, 5], "clips bind in declaration order");
+  const walk = m.clips.list[m.clips.byName.get("Walk")!];
+  assert.equal(walk.duration, 2, "an unprefixed name selects the first declared source");
+  const out = new Float64Array(4);
+  loaded.agEvalChannel(walk.channels[0], 1, out);
+  assert.equal(out[0], 3, "the bound Walk clip is A's, sampled at its end");
 });

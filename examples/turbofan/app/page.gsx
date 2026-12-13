@@ -88,7 +88,7 @@ func CycleWorkbench() Node {
 			<div class="workbench-grid">
 				<fieldset class="cycle-inputs" disabled>
 					<legend>Choose a model</legend>
-					<nav class="cycle-modes" aria-label="Numerical model"><button type="button" data-cycle-model="generic" aria-pressed="true">Cycle design</button><button type="button" data-cycle-model="mapped" aria-pressed="false">JT9D maps</button></nav>
+					<nav class="cycle-modes" aria-label="Numerical model"><button type="button" data-cycle-model="generic" aria-pressed={data.mode == "generic"}>Cycle design</button><button type="button" data-cycle-model="mapped" aria-pressed={data.mode == "mapped"}>JT9D maps</button></nav>
 					<div class="cycle-presets" aria-label="Flight condition presets" data-design-only><button type="button" data-cycle-preset="static">Sea level</button><button type="button" data-cycle-preset="cruise">Cruise</button><button type="button" data-cycle-preset="reset">Reset all</button></div>
 					<label for="cycle-altitude"><span>Altitude</span><output for="cycle-altitude" data-cycle-input-label="altitudeM">0.0 km</output></label>
 					<input
@@ -193,7 +193,7 @@ func CycleWorkbench() Node {
 			<p class="validation-status mapped-row"><a href="#public-validation-title">Public speed check</a>: <output data-eng-key="public/status" data-eng-format="t">{data.engineering.Text["public/status"]}</output></p>
 			<EngineeringInspector />
 			<section class="mapped-details" data-map-only aria-label="JT9D mapped model">
-				<dl class="mapped-metrics"><div><dt>Model N1</dt><dd><output data-cycle-output="n1">—</output> rpm</dd></div><div><dt>Model N2</dt><dd><output data-cycle-output="n2">—</output> rpm</dd></div><div><dt>Solved OPR</dt><dd><output data-cycle-output="mapped-opr">—</output> : 1</dd></div><div><dt>Solved bypass</dt><dd><output data-cycle-output="mapped-bypass">—</output> : 1</dd></div></dl>
+				<dl class="mapped-metrics"><div><dt>Model N1</dt><dd><output data-cycle-output="n1">{data.cycle.Values["n1"]}</output> rpm</dd></div><div><dt>Model N2</dt><dd><output data-cycle-output="n2">{data.cycle.Values["n2"]}</output> rpm</dd></div><div><dt>Solved OPR</dt><dd><output data-cycle-output="mapped-opr">{data.cycle.Values["mapped-opr"]}</output> : 1</dd></div><div><dt>Solved bypass</dt><dd><output data-cycle-output="mapped-bypass">{data.cycle.Values["mapped-bypass"]}</output> : 1</dd></div></dl>
 				<div class="map-plot-grid"><Each of={data.mapPlots} as="plot"><figure class="component-map"><figcaption>{plot.Label}<span>SCALED NASA MAPS</span></figcaption><svg viewBox="0 0 360 210" role="img" aria-label={plot.Label}><path class="map-axis" d="M35 20V175H325" /><g class="map-speed-lines"><Each of={plot.Paths} as="path"><path d={path} /></Each></g><g class="map-extension-lines"><Each of={plot.ExtensionPaths} as="path"><path d={path} /></Each></g><circle
 									class="map-operating-point"
 									data-map-dot={plot.Name}
@@ -316,21 +316,27 @@ func EngineeringInspector() Node {
 func TurbofanControls(props struct{ View, Period string }) Node {
 	request := signal.NewShared("turbofan.presentation", scene.PresentationRequest{})
 	state := signal.NewShared("turbofan.presentationState", scene.PresentationState{View: props.View, Period: props.Period})
-	selectView := func() { request.Set(scene.PresentationRequest{View: eventData, Revision: request.Get().Revision + 1}) }
-	selectCasing := func() { request.Set(scene.PresentationRequest{Period: eventData, Revision: request.Get().Revision + 1}) }
+	selectView := func(view string) func() {
+		return func() {
+			request.Set(scene.PresentationRequest{View: view, Revision: request.Get().Revision + 1})
+		}
+	}
+	selectCasing := func(period string) func() {
+		return func() {
+			request.Set(scene.PresentationRequest{Period: period, Revision: request.Get().Revision + 1})
+		}
+	}
 	return <div class="presentation-controls">
 		<nav class="segmented" aria-label="Casing view">
 			<button
 				type="button"
-				onClick={selectCasing}
-				data-gosx-event-value="cutaway"
+				onClick={selectCasing("cutaway")}
 				disabled={!state.Get().Ready}
 				aria-pressed={state.Get().Period=="cutaway"}
 			>Cutaway</button>
 			<button
 				type="button"
-				onClick={selectCasing}
-				data-gosx-event-value="exterior"
+				onClick={selectCasing("exterior")}
 				disabled={!state.Get().Ready}
 				aria-pressed={state.Get().Period=="exterior"}
 			>Exterior</button>
@@ -338,22 +344,19 @@ func TurbofanControls(props struct{ View, Period string }) Node {
 		<nav class="camera-controls" aria-label="Camera presets">
 			<button
 				type="button"
-				onClick={selectView}
-				data-gosx-event-value="perspective"
+				onClick={selectView("perspective")}
 				disabled={!state.Get().Ready}
 				aria-pressed={state.Get().View=="perspective"}
 			>Perspective</button>
 			<button
 				type="button"
-				onClick={selectView}
-				data-gosx-event-value="side"
+				onClick={selectView("side")}
 				disabled={!state.Get().Ready}
 				aria-pressed={state.Get().View=="side"}
 			>Side</button>
 			<button
 				type="button"
-				onClick={selectView}
-				data-gosx-event-value="intake"
+				onClick={selectView("intake")}
 				disabled={!state.Get().Ready}
 				aria-pressed={state.Get().View=="intake"}
 			>Intake</button>

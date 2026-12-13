@@ -7,8 +7,8 @@ const vm = require("node:vm");
 const { stripTypeScriptTypes } = require("node:module");
 
 const { hostFragmentScope } = require("../../js/host-test-source.ts");
-const generatedSource = fs.readFileSync(path.join(__dirname, "../generated/runtime-abi.ts"), "utf8");
-const abiSource = fs.readFileSync(path.join(__dirname, "abi.ts"), "utf8");
+const generatedSource = stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, "../generated/runtime-abi.ts"), "utf8"), { mode: "strip" });
+const abiSource = stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, "abi.ts"), "utf8"), { mode: "strip" });
 const loaderSource = stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, "loader.ts"), "utf8"));
 
 function makeEnvironment(options) {

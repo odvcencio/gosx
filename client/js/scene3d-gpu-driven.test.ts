@@ -344,7 +344,7 @@ test("gpu-driven: two-phase occlusion splits the main pass around a Hi-Z build",
   const passes = mainPasses(fake);
   assert.equal(passes.length, 2, "early + late");
   const late = passes[1];
-  assert.equal(late.descriptor.label, "gosx-gpu-driven-late");
+  assert.equal(late.descriptor.label, "gosx-main-late");
   assert.equal(late.descriptor.colorAttachments[0].loadOp, "load");
   assert.equal(late.descriptor.depthStencilAttachment.depthLoadOp, "load");
   assert.equal(passes[0].ended, true);
@@ -410,7 +410,7 @@ test("gpu-driven: selective bloom preserves both MSAA attachments across occlusi
   const passes = mainPasses(harness.fake).filter(pass => pass.descriptor.colorAttachments.length === 2);
   assert.equal(passes.length, 2, "early and late passes retain both attachments");
   const [early, late] = passes;
-  assert.equal(late.descriptor.label, "gosx-gpu-driven-late");
+  assert.equal(late.descriptor.label, "gosx-main-late");
   for (let index = 0; index < 2; index++) {
     const a = early.descriptor.colorAttachments[index], b = late.descriptor.colorAttachments[index];
     assert.equal(a.resolveTarget, undefined, "do not resolve incomplete early pass");

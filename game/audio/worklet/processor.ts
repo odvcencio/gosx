@@ -187,8 +187,11 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
 
   async create(image: ArrayBuffer | undefined, info: AudioImageInfo) {
     const b = this.b;
-    if (!info || !Number.isInteger(info.requiredCapabilities) || info.requiredCapabilities < 0 || info.requiredCapabilities > 0xffffffff ||
-        (info.requiredCapabilities & ~b.supportedCapabilities) || this.t && !(info.tempoMilli > 0)) {
+    // A wasm i32 reaches JS signed, so bit 31 arrives negative: validate the
+    // signed-or-unsigned integer range, then normalize to an unsigned mask.
+    const requiredCapabilities = info?.requiredCapabilities as number;
+    if (!info || !Number.isInteger(requiredCapabilities) || requiredCapabilities < -0x80000000 || requiredCapabilities > 0xffffffff ||
+        (((requiredCapabilities >>> 0) & ~(b.supportedCapabilities >>> 0)) >>> 0) !== 0 || this.t && !(info.tempoMilli > 0)) {
       throw new Error('audio: invalid image metadata');
     }
     const instance = await WebAssembly.instantiate(this.o.m);
@@ -208,9 +211,12 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
     if (!(x.memory instanceof WebAssembly.Memory)) throw new Error('audio: reactor memory missing');
     if (x.capabilities !== undefined && typeof x.capabilities !== 'function') throw new Error('audio: invalid capabilities export');
     if (x.msg_fault !== undefined && typeof x.msg_fault !== 'function') throw new Error('audio: invalid msg_fault export');
-    const capabilities = x.capabilities ? x.capabilities() : 0;
-    if (!Number.isInteger(capabilities) || capabilities < 0 || capabilities > 0xffffffff ||
-        (capabilities & ~b.supportedCapabilities) || ((capabilities & info.requiredCapabilities) >>> 0) !== info.requiredCapabilities) {
+    const rawCapabilities = x.capabilities ? x.capabilities() : 0;
+    if (!Number.isInteger(rawCapabilities) || rawCapabilities < -0x80000000 || rawCapabilities > 0xffffffff) {
+      throw new Error('audio: unsupported reactor capabilities');
+    }
+    const capabilities = rawCapabilities >>> 0;
+    if (((capabilities & ~(b.supportedCapabilities >>> 0)) >>> 0) !== 0 || ((capabilities & (requiredCapabilities >>> 0)) >>> 0) !== (requiredCapabilities >>> 0)) {
       throw new Error('audio: unsupported reactor capabilities');
     }
     if (b.sharedBank) {
@@ -377,7 +383,8 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
       if (this.pending && this.quantized[op]) queued++;
     }
     if (this.deferredCount + queued > this.deferred.byteLength / size) return this.reject('audio: command queue full');
-    let seekTick = null, starts = false, stops = false, committed = 0;
+    let seekTick = null, starts = false, committed = 0;
+    const transportOps: boolean[] = [];
     for (let i = 0; i < count; i++) {
       const at = start + i * size, op = bytes[at];
       if (this.t && target === this.active) {
@@ -386,7 +393,8 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
           seekTick = u32(at + this.t!.seekBarOffset) * this.t!.ticksPerBar + u32(at + this.t!.seekTickOffset);
         }
         starts ||= op === this.t!.play;
-        stops ||= op === this.t!.stop;
+        if (op === this.t!.play) transportOps.push(true);
+        else if (op === this.t!.stop) transportOps.push(false);
       }
       const launch = this.quantized[op], queue = launch && this.pending;
       const destination = queue ? this.deferred : target.commands;
@@ -402,11 +410,16 @@ class WASMAudioProcessor extends AudioWorkletProcessor {
         this.nextBarTick = (Math.floor(seekTick / this.t!.ticksPerBar) + 1) * this.t!.ticksPerBar;
         if (starts) { this.previous = null; this.fadeLeft = this.fadeTotal; }
       }
-      if (starts) { this.playing = true; this.stranded = false; this.post({t: 's', p: true}); }
-      if (stops) {
-        this.playing = false;
-        this.post({t: 's', p: false});
-        if (this.pending && this.pending !== true) this.promote(this.pending);
+      // Apply transport transitions in record order: the last one wins, so
+      // a Stop,Play batch ends playing (and Play,Stop ends stopped) in the
+      // processor and in every state it reports.
+      for (const play of transportOps) {
+        if (play) { this.playing = true; this.stranded = false; this.post({t: 's', p: true}); }
+        else {
+          this.playing = false;
+          this.post({t: 's', p: false});
+          if (this.pending && this.pending !== true) this.promote(this.pending);
+        }
       }
     }
   }

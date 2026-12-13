@@ -228,3 +228,32 @@ func TestForRangeSharesStepBudgetWithOpFor(t *testing.T) {
 	}
 	requireDiag(t, vm, "loop_step_budget_exceeded")
 }
+
+// TestForValueExactCapIsNotAnError pins that a loop finishing exactly at
+// its cap (condition false after the last permitted body) is not an error,
+// while a loop that needs one more iteration reports loop_cap_exceeded.
+func TestForValueExactCapIsNotAnError(t *testing.T) {
+	prog, forID := buildCountingForProgram(1)
+	vm := NewVM(prog, nil)
+	sig := signal.New(IntVal(0))
+	vm.SetSignal("n", sig)
+	vm.SetForCap(1)
+	vm.EvalWithFrame(forID)
+	if int(sig.Get().num) != 1 {
+		t.Fatalf("n = %v, want exactly 1 iteration", sig.Get().num)
+	}
+	if len(vm.Diagnostics()) != 0 {
+		t.Fatalf("one-iteration loop at cap 1 must not diagnose, got %+v", vm.Diagnostics())
+	}
+
+	prog2, forID2 := buildCountingForProgram(2)
+	vm2 := NewVM(prog2, nil)
+	sig2 := signal.New(IntVal(0))
+	vm2.SetSignal("n", sig2)
+	vm2.SetForCap(1)
+	vm2.EvalWithFrame(forID2)
+	if int(sig2.Get().num) != 1 {
+		t.Fatalf("n = %v, want capped at 1 iteration", sig2.Get().num)
+	}
+	requireDiag(t, vm2, "loop_cap_exceeded")
+}

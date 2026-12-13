@@ -324,3 +324,200 @@ func TestFallbackWebSocketBoundedDatagramQueueDropsOldest(t *testing.T) {
 		t.Fatal("expected DatagramsDropped > 0 when bounded queue overflowed")
 	}
 }
+
+func fallbackTestPair(t *testing.T, session SessionConfig) (Transport, Transport) {
+	t.Helper()
+	acc := NewAcceptor(AcceptorConfig{
+		CheckOrigin: func(*http.Request) bool { return true },
+		Session:     session,
+	})
+	t.Cleanup(func() { acc.Close() })
+	srv := httptest.NewServer(acc)
+	t.Cleanup(srv.Close)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	dialer := NewDialer(DialerConfig{Policy: FallbackOnly, WebSocketDialer: websocket.DefaultDialer, Session: session})
+	clientTr, err := dialer.Dial(ctx, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { clientTr.Close() })
+	serverTr, err := acc.Accept(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { serverTr.Close() })
+	return clientTr, serverTr
+}
+
+// F29: an evicted datagram must be counted once, not by both the queue and
+// the read loop.
+func TestFallbackDatagramEvictionCountedOnce(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	clientTr, serverTr := fallbackTestPair(t, SessionConfig{DatagramQueue: 1})
+
+	for _, msg := range []string{"d1", "d2"} {
+		if err := clientTr.SendDatagram(ctx, []byte(msg)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && serverTr.Stats().DatagramsDropped == 0 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Let the read loop finish processing the second datagram.
+	time.Sleep(100 * time.Millisecond)
+	if got := serverTr.Stats().DatagramsDropped; got != 1 {
+		t.Fatalf("DatagramsDropped = %d, want exactly 1", got)
+	}
+	d, err := serverTr.RecvDatagram(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(d.Data) != "d2" {
+		t.Fatalf("surviving datagram = %q, want d2", d.Data)
+	}
+}
+
+// F8: a stream consumer that pauses must not let the fallback reader buffer
+// without limit; exceeding the per-stream budget resets the stream.
+func TestFallbackStreamBudgetResetsPausedStream(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	clientTr, serverTr := fallbackTestPair(t, SessionConfig{})
+
+	cStream, err := clientTr.OpenStream(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sStream, err := serverTr.AcceptStream(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, ok := sStream.(*wsStream)
+	if !ok {
+		t.Fatalf("accepted stream type = %T, want *wsStream", sStream)
+	}
+	ws.mu.Lock()
+	ws.maxBuf = 8
+	ws.mu.Unlock()
+
+	if _, err := cStream.Write([]byte("12345678")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cStream.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		ws.mu.Lock()
+		reset := ws.reset
+		ws.mu.Unlock()
+		if reset {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("stream was not reset after exceeding its receive budget")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := sStream.Read(make([]byte, 16)); !errors.Is(err, ErrStreamReset) {
+		t.Fatalf("Read after budget overflow = %v, want ErrStreamReset", err)
+	}
+
+	// The reset frame should also reset the sender's side of the stream.
+	cws, ok := cStream.(*wsStream)
+	if !ok {
+		t.Fatalf("client stream type = %T, want *wsStream", cStream)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		cws.mu.Lock()
+		reset := cws.reset
+		cws.mu.Unlock()
+		if reset {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("peer stream was not reset after budget overflow")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// F8 (sender side): a legitimate write larger than one frame is chunked and
+// reassembled by the receiver.
+func TestFallbackStreamLargeWriteIsChunked(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	clientTr, serverTr := fallbackTestPair(t, SessionConfig{})
+
+	cStream, err := clientTr.OpenStream(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sStream, err := serverTr.AcceptStream(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := make([]byte, 100_000)
+	for i := range want {
+		want[i] = byte(i % 251)
+	}
+	if _, err := cStream.Write(want); err != nil {
+		t.Fatal(err)
+	}
+	if err := cStream.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(sStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("stream data mismatch: got %d bytes, want %d", len(got), len(want))
+	}
+}
+
+// F14: concurrent datagram sends with different deadlines (and a concurrent
+// Close) must not race on the connection write deadline. Run with -race.
+func TestConcurrentFallbackDatagramDeadlinesAndClose(t *testing.T) {
+	clientTr, serverTr := fallbackTestPair(t, SessionConfig{})
+	defer serverTr.Close()
+
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				ctx := context.Background()
+				if g%2 == 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, 5*time.Second)
+					defer cancel()
+				}
+				_ = clientTr.SendDatagram(ctx, []byte("ping"))
+			}
+		}(g)
+	}
+	wg.Wait()
+
+	// Sends racing Close: errors are acceptable, races (under -race) are not.
+	wg.Add(4)
+	for g := 0; g < 4; g++ {
+		go func() {
+			defer wg.Done()
+			for i := 0; i < 50; i++ {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = clientTr.SendDatagram(ctx, []byte("ping"))
+				cancel()
+			}
+		}()
+	}
+	_ = clientTr.Close()
+	wg.Wait()
+}

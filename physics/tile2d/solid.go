@@ -23,7 +23,8 @@ type Solid struct {
 	// Data is free for the owner.
 	Data any
 
-	moved bool
+	moved  bool
+	inMove bool // true while this solid's Move is processing actors
 }
 
 // Overlaps reports whether the actor's box overlaps this solid's box.
@@ -37,6 +38,13 @@ func (s *Solid) Overlaps(a *Actor) bool {
 // keep each step's move shorter than the solid's size, or call Move in pieces.
 func (s *Solid) Move(dx, dy float64) {
 	w := s.world
+	w.solidMoves++
+	defer func() {
+		w.solidMoves--
+		if w.solidMoves == 0 {
+			w.flushRemovedActors()
+		}
+	}()
 	dx, dy = clampMove(dx), clampMove(dy)
 	s.RX += dx
 	s.RY += dy
@@ -55,6 +63,22 @@ func (s *Solid) Move(dx, dy float64) {
 		s.VX, s.VY = 0, 0
 	}
 	s.moved = true
+	if !s.Collidable && !s.inMove {
+		// Disabled by the owner: travel without pushing or carrying, and
+		// stay disabled (inMove distinguishes this from the transient
+		// cleared flag of a move already in progress).
+		if mx != 0 {
+			s.RX -= float64(mx)
+			s.X += mx
+		}
+		if my != 0 {
+			s.RY -= float64(my)
+			s.Y += my
+		}
+		return
+	}
+	s.inMove = true
+	defer func() { s.inMove = false }()
 	if mx == 0 && my == 0 {
 		s.tagRiders() // sub-unit creep still counts as moving for lift momentum
 		return
@@ -62,6 +86,9 @@ func (s *Solid) Move(dx, dy float64) {
 	riders := w.scratch[:0]
 	for _, a := range w.actors {
 		a.rider = false
+		if a.removed {
+			continue
+		}
 		if a.Collidable && a.IsRiding(s) {
 			a.rider = true
 			riders = append(riders, a)
@@ -73,7 +100,7 @@ func (s *Solid) Move(dx, dy float64) {
 		s.RX -= float64(mx)
 		s.X += mx
 		for _, a := range w.actors {
-			if !a.Collidable {
+			if a.removed || !a.Collidable {
 				continue
 			}
 			if !s.OneWay && s.Overlaps(a) {
@@ -93,7 +120,7 @@ func (s *Solid) Move(dx, dy float64) {
 		oldTop := s.Y
 		s.Y += my
 		for _, a := range w.actors {
-			if !a.Collidable {
+			if a.removed || !a.Collidable {
 				continue
 			}
 			if !s.OneWay && s.Overlaps(a) {
@@ -136,7 +163,7 @@ func (s *Solid) Place(x, y int) { s.X, s.Y, s.RX, s.RY = x, y, 0, 0 }
 func (s *Solid) tagRiders() {
 	w := s.world
 	for _, a := range w.actors {
-		if a.Collidable && a.IsRiding(s) {
+		if !a.removed && a.Collidable && a.IsRiding(s) {
 			a.LiftVX, a.LiftVY, a.LiftTimer = s.VX, s.VY, w.LiftMomentum
 		}
 	}

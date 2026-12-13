@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -279,5 +280,26 @@ func TestDefaultBaselinePath(t *testing.T) {
 	}
 	if !bytes.HasSuffix([]byte(got), []byte(".png")) {
 		t.Errorf("DefaultBaselinePath = %q, want .png suffix", got)
+	}
+}
+
+func TestAssertRejectsNonFiniteThresholdBeforeCapture(t *testing.T) {
+	called := false
+	oldCapture := captureForAssert
+	captureForAssert = func(context.Context, string, CaptureOptions) ([]byte, error) {
+		called = true
+		return solidPNG(t, 8, 8, color.RGBA{G: 255, A: 255}), nil
+	}
+	t.Cleanup(func() { captureForAssert = oldCapture })
+
+	err := Assert(context.Background(), "https://example.test/nan", AssertOptions{
+		BaselinePath: filepath.Join(t.TempDir(), "baseline.png"),
+		Threshold:    math.NaN(),
+	})
+	if err == nil {
+		t.Fatal("Assert with NaN threshold succeeded")
+	}
+	if called {
+		t.Fatal("capture ran before threshold validation")
 	}
 }

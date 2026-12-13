@@ -252,3 +252,28 @@ func TestScatterWithoutTerrainPlacesNothing(t *testing.T) {
 		t.Fatal("an empty scatter lowered batches")
 	}
 }
+
+func TestScatterPlacementsRejectOverflowingGrid(t *testing.T) {
+	heightmap, err := HeightmapFromFunc(2, 2, func(u, v float64) float64 { return 0 })
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	scatter := Scatter{
+		Terrain: &Terrain{Heightmap: heightmap, Width: 4294967296, Depth: 4294967296},
+		Mask: func(x, z float64) float64 {
+			called = true
+			return 1
+		},
+		Species: []ScatterSpecies{{
+			Density: 1,
+			LODs:    []ScatterLOD{{Geometry: BoxGeometry{Width: 1, Height: 1, Depth: 1}}},
+		}},
+	}
+	if placements := scatter.Placements(); len(placements) != 0 {
+		t.Fatalf("overflowing grid produced %d placements, want 0", len(placements))
+	}
+	if called {
+		t.Fatal("mask callback invoked for rejected grid")
+	}
+}

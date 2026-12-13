@@ -244,9 +244,47 @@ func (p *Pool) Advance(e *Emitter, dt float64) {
 		return
 	}
 	e.acc += float64(e.Rate * dt)
-	for e.acc >= 1 {
-		e.acc--
+	if det.IsNaN(e.acc) || det.IsInf(e.acc, 0) {
+		// An overflowing rate*dt has no finite emission count; drop the
+		// debt instead of looping on a counter that cannot decrease.
+		e.acc = 0
+		return
+	}
+	n := det.Floor(e.acc)
+	if n < 1 {
+		return
+	}
+	e.acc -= n
+	if e.Kind < 0 || e.Kind >= len(p.kinds) {
+		return // EmitDir would refuse each one without drawing or counting
+	}
+	// Spawn only what can fit. The rest would all drop (the pool stays
+	// full for the whole call), so count them and fast-forward the RNG by
+	// the six draws each spawn performs, preserving the documented stream
+	// progression in bounded work.
+	free := float64(len(p.parts) - p.count)
+	if free < 0 {
+		free = 0
+	}
+	spawn := n
+	if spawn > free {
+		spawn = free
+	}
+	for i := 0.0; i < spawn; i++ {
 		p.EmitDir(e.Kind, e.X, e.Y, p.angleOf(e.Kind), p.spreadOf(e.Kind), e.VX, e.VY)
+	}
+	if excess := n - spawn; excess > 0 {
+		if excess > 1.8e19 {
+			p.dropped = ^uint64(0)
+			return
+		}
+		count := uint64(excess)
+		if ^uint64(0)-p.dropped < count {
+			p.dropped = ^uint64(0)
+		} else {
+			p.dropped += count
+		}
+		p.rnd.Skip(count * 6)
 	}
 }
 

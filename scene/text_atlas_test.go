@@ -3,6 +3,7 @@ package scene
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -119,5 +120,30 @@ func TestTextAtlasPropsLowering(t *testing.T) {
 	empty, _ := Props{}.MarshalJSON()
 	if strings.Contains(string(empty), "textAtlases") {
 		t.Fatal("props without atlases carry textAtlases")
+	}
+}
+
+func TestTextAtlasDimensionOverflowRejected(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("dimension overflow trigger needs a 64-bit int")
+	}
+	a := TextAtlas{
+		ID:         "a",
+		Labels:     []string{"one"},
+		Columns:    1 << 32,
+		CellWidth:  1 << 32,
+		CellHeight: 1,
+	}
+	if err := a.Validate(); err == nil {
+		w, h := a.Size()
+		t.Fatalf("overflowing atlas validated (size %dx%d)", w, h)
+	}
+	if got := textAtlasProps([]TextAtlas{a}); got != nil {
+		t.Fatalf("textAtlasProps admitted overflowing atlas: %#v", got)
+	}
+	for _, v := range a.Region(0) {
+		if v != 0 {
+			t.Fatalf("Region(0) = %v, want zero region for invalid dimensions", a.Region(0))
+		}
 	}
 }

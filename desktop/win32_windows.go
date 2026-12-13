@@ -498,18 +498,25 @@ func currentMonitorWorkArea(hwnd uintptr) (rect, bool) {
 	return mi.rcMonitor, true
 }
 
-// applyFullscreen switches hwnd between borderless-fullscreen and the
-// saved pre-fullscreen style+bounds. `enabled` drives the toggle.
-//
-// The saved style/bounds live on the caller-owned fullscreenState struct
-// so multiple toggle calls don't accumulate corrupted state.
-func applyFullscreen(hwnd uintptr, state *fullscreenState, enabled bool) error {
-	if hwnd == 0 {
-		return fmt.Errorf("%w: fullscreen requires a live window", ErrInvalidOptions)
-	}
+// fullscreenTransition is one prepared fullscreen change: the state
+// snapshot has already been published in fullscreenState, and all that
+// remains is the Win32 writes in performFullscreenTransition.
+type fullscreenTransition struct {
+	noop     bool
+	entering bool
+	style    uint32
+	bounds   rect
+}
+
+// prepareFullscreenTransition captures the current style/bounds and
+// publishes the resulting state (active flag and saved placement).
+// The caller must hold the mutex guarding state. It performs only
+// queries (GetWindowLongPtr/GetWindowRect/GetWindowPlacement/monitor
+// info) that send no size/move notifications.
+func prepareFullscreenTransition(hwnd uintptr, state *fullscreenState, enabled bool) fullscreenTransition {
 	if enabled {
 		if state.active {
-			return nil
+			return fullscreenTransition{noop: true}
 		}
 		style, _, _ := procGetWindowLongPtrW.Call(hwnd, uintptr(gwlStyle))
 		var r rect
@@ -519,8 +526,6 @@ func applyFullscreen(hwnd uintptr, state *fullscreenState, enabled bool) error {
 		state.savedPlacement, _ = getWindowPlacement(hwnd)
 		state.active = true
 
-		procSetWindowLongPtrW.Call(hwnd, uintptr(gwlStyle), uintptr(wsPopup))
-
 		area, ok := currentMonitorWorkArea(hwnd)
 		if !ok {
 			// Fallback to the primary screen via GetSystemMetrics.
@@ -528,24 +533,32 @@ func applyFullscreen(hwnd uintptr, state *fullscreenState, enabled bool) error {
 			h, _, _ := procGetSystemMetrics.Call(smCyScreen)
 			area = rect{Left: 0, Top: 0, Right: int32(w), Bottom: int32(h)}
 		}
-		procSetWindowPos.Call(hwnd, 0,
-			uintptr(area.Left), uintptr(area.Top),
-			uintptr(area.Right-area.Left), uintptr(area.Bottom-area.Top),
-			uintptr(swpNoZOrder|swpFrameChanged|swpShowWindow))
-		return nil
+		return fullscreenTransition{entering: true, style: wsPopup, bounds: area}
 	}
 
 	if !state.active {
-		return nil
+		return fullscreenTransition{noop: true}
 	}
-	procSetWindowLongPtrW.Call(hwnd, uintptr(gwlStyle), uintptr(state.savedStyle))
-	r := state.savedBounds
+	transition := fullscreenTransition{style: state.savedStyle, bounds: state.savedBounds}
+	state.active = false
+	return transition
+}
+
+// performFullscreenTransition applies a prepared transition. The
+// caller must NOT hold the mutex guarding fullscreenState:
+// SetWindowPos can synchronously deliver WM_SIZE/WM_MOVE, and the
+// window procedure's placement notification re-enters through
+// WindowPlacement, which takes that mutex.
+func performFullscreenTransition(hwnd uintptr, transition fullscreenTransition) {
+	if transition.noop {
+		return
+	}
+	procSetWindowLongPtrW.Call(hwnd, uintptr(gwlStyle), uintptr(transition.style))
+	r := transition.bounds
 	procSetWindowPos.Call(hwnd, 0,
 		uintptr(r.Left), uintptr(r.Top),
 		uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top),
 		uintptr(swpNoZOrder|swpFrameChanged|swpShowWindow))
-	state.active = false
-	return nil
 }
 
 // fullscreenState remembers pre-fullscreen chrome + placement so exiting

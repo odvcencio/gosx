@@ -72,7 +72,11 @@ func buildGoWASMAssetsWithOptions(projectDir, distDir string, entries map[string
 		if !isPathWithin(dir, root) {
 			return nil, fmt.Errorf("build.goWASM %q: package resolves outside the project", name)
 		}
-		cmd := exec.Command("go", "list", "-json", pkg)
+		listArgs := []string{"list", "-json"}
+		if len(tags) > 0 {
+			listArgs = append(listArgs, "-tags="+strings.Join(tags, ","))
+		}
+		cmd := exec.Command("go", append(listArgs, pkg)...)
 		cmd.Dir, cmd.Env = root, env
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
@@ -191,7 +195,7 @@ func runGoWASMOnlyBuild(projectDir string, opts BuildOptions) error {
 	if err != nil {
 		return err
 	}
-	assets, err := buildGoWASMAssetsWithOptions(projectDir, output, cfg.Build.GoWASM, !opts.Dev)
+	assets, err := buildGoWASMAssetsWithOptions(projectDir, output, cfg.Build.GoWASM, !opts.Dev, opts.GoTags...)
 	if err != nil {
 		return err
 	}

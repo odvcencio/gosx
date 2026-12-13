@@ -5,7 +5,6 @@ package webmcp
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"sync"
 	"syscall/js"
 
@@ -175,21 +174,25 @@ func (b *bridge) loadManifest(id uint64, loc browser.Location) {
 	}
 	b.clearLocked()
 
-	defs := make([]any, 0, len(manifest.Tools))
-	for _, tool := range manifest.Tools {
-		def, fn := b.buildToolDef(tool, endpoint.Get("href").String(), id)
-		b.execCallbacks = append(b.execCallbacks, fn)
-		b.registered = append(b.registered, tool.Name)
-		defs = append(defs, def)
-	}
+	allRegistered := true
 	if b.mode == "registerTool" {
-		for _, def := range defs {
-			func(d any) {
-				defer func() { _ = recover() }()
-				b.mc.Call("registerTool", d)
-			}(def)
+		regs := make([]toolRegistration, 0, len(manifest.Tools))
+		for _, tool := range manifest.Tools {
+			def, fn := b.buildToolDef(tool, endpoint.Get("href").String(), id)
+			regs = append(regs, toolRegistration{name: tool.Name, def: def, fn: fn})
 		}
-	} else if b.mode == "provideContext" {
+		// Ownership is recorded only for tools the host accepted, so a
+		// later clearLocked can never unregister another owner's tool.
+		allRegistered = b.registerTools(regs)
+	}
+	if b.mode == "provideContext" {
+		defs := make([]any, 0, len(manifest.Tools))
+		for _, tool := range manifest.Tools {
+			def, fn := b.buildToolDef(tool, endpoint.Get("href").String(), id)
+			b.execCallbacks = append(b.execCallbacks, fn)
+			b.registered = append(b.registered, tool.Name)
+			defs = append(defs, def)
+		}
 		func() {
 			defer func() { _ = recover() }()
 			opts := js.Global().Get("Object").New()
@@ -201,11 +204,44 @@ func (b *bridge) loadManifest(id uint64, loc browser.Location) {
 			b.mc.Call("provideContext", opts)
 		}()
 	}
-	if b.cfg.BodyFlagAttr != "" {
+	if allRegistered && b.cfg.BodyFlagAttr != "" {
 		if body := b.doc.Body(); body.Valid() {
 			body.SetAttr(b.cfg.BodyFlagAttr, "ready")
 		}
 	}
+}
+
+type toolRegistration struct {
+	name string
+	def  js.Value
+	fn   js.Func
+}
+
+// registerTools registers each definition, recording ownership only on
+// success and releasing the execute callback on failure. It reports
+// whether every registration succeeded.
+func (b *bridge) registerTools(regs []toolRegistration) bool {
+	allOK := true
+	for _, reg := range regs {
+		if b.callRegisterTool(reg.def) {
+			b.execCallbacks = append(b.execCallbacks, reg.fn)
+			b.registered = append(b.registered, reg.name)
+		} else {
+			reg.fn.Release()
+			allOK = false
+		}
+	}
+	return allOK
+}
+
+func (b *bridge) callRegisterTool(def js.Value) (ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	b.mc.Call("registerTool", def)
+	return true
 }
 
 func (b *bridge) buildToolDef(tool wire.ManifestTool, endpoint string, refreshID uint64) (js.Value, js.Func) {
@@ -292,50 +328,35 @@ func (b *bridge) invokeTool(endpoint, toolName, rawArgs string, readOnly bool, r
 		return
 	}
 
-	var rpcResp struct {
-		Result struct {
-			Content           []wire.ContentBlock `json:"content"`
-			StructuredContent json.RawMessage     `json:"structuredContent"`
-			IsError           bool                `json:"isError"`
-		} `json:"result"`
-		Error *wire.RPCError `json:"error"`
-	}
-	if err := json.Unmarshal(resp.Body, &rpcResp); err != nil {
-		rejectError(reject, fmt.Sprintf("invalid MCP response (HTTP %d)", resp.Status))
+	parsed := parseToolCallResponse(resp.Body, resp.Status)
+	if parsed.errMessage != "" {
+		rejectError(reject, parsed.errMessage)
 		return
 	}
-	if rpcResp.Error != nil {
-		rejectError(reject, rpcResp.Error.Message)
-		return
-	}
-	if resp.Status < 200 || resp.Status >= 300 {
-		rejectError(reject, fmt.Sprintf("MCP request failed (HTTP %d)", resp.Status))
-		return
-	}
-	if rpcResp.Result.IsError {
+	if parsed.isError {
 		msg := "tool execution failed"
-		if len(rpcResp.Result.Content) > 0 && rpcResp.Result.Content[0].Text != "" {
-			msg = rpcResp.Result.Content[0].Text
+		if parsed.errText != "" {
+			msg = parsed.errText
 		}
 		rejectError(reject, msg)
 		return
 	}
 
 	if !readOnly && b.cfg.OnMutate != nil {
-		b.cfg.OnMutate(toolName, rpcResp.Result.StructuredContent)
+		b.cfg.OnMutate(toolName, parsed.structured)
 	}
 
 	out := js.Global().Get("Object").New()
-	contentArr := js.Global().Get("Array").New(len(rpcResp.Result.Content))
-	for i, c := range rpcResp.Result.Content {
+	contentArr := js.Global().Get("Array").New(len(parsed.content))
+	for i, c := range parsed.content {
 		item := js.Global().Get("Object").New()
 		item.Set("type", c.Type)
 		item.Set("text", c.Text)
 		contentArr.SetIndex(i, item)
 	}
 	out.Set("content", contentArr)
-	if len(rpcResp.Result.StructuredContent) > 0 {
-		if parsed := parseJSJSON(string(rpcResp.Result.StructuredContent)); parsed.Truthy() {
+	if len(parsed.structured) > 0 {
+		if parsed := parseJSJSON(string(parsed.structured)); parsed.Truthy() {
 			out.Set("structuredContent", parsed)
 		}
 	}

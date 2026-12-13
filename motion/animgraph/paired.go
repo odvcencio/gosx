@@ -99,41 +99,34 @@ type PairedLibrary struct {
 // facing). Ties, within 0.1 radians, are broken by seed, so a simulation that
 // passes its own deterministic seed gets the same pick on every client.
 func (l *PairedLibrary) Pick(outcome string, approach float64, seed uint32) (*PairedClip, bool) {
-	best, bestDiff := -1, math.Inf(1)
-	var ties [16]int
-	n := 0
+	bestDiff := math.Inf(1)
 	for i := range l.Clips {
 		c := &l.Clips[i]
 		if c.Outcome != outcome {
 			continue
 		}
-		diff := math.Abs(angleDiff(approach, c.Approach))
-		switch {
-		case diff < bestDiff-0.1:
-			best, bestDiff = i, diff
-			ties[0], n = i, 1
-		case diff <= bestDiff+0.1:
-			if diff < bestDiff {
-				best, bestDiff = i, diff
-			}
-			if n < len(ties) {
-				ties[n] = i
-				n++
-			}
+		if diff := math.Abs(angleDiff(approach, c.Approach)); diff < bestDiff {
+			bestDiff = diff
 		}
 	}
-	if best < 0 {
+	if math.IsInf(bestDiff, 1) {
 		return nil, false
 	}
-	// Keep only ties within 0.1 of the final best.
-	m := 0
-	for k := 0; k < n; k++ {
-		if math.Abs(angleDiff(approach, l.Clips[ties[k]].Approach)) <= bestDiff+0.1 {
-			ties[m] = ties[k]
-			m++
+	cutoff := bestDiff + 0.1
+	var ties []int
+	for i := range l.Clips {
+		c := &l.Clips[i]
+		if c.Outcome != outcome {
+			continue
+		}
+		if math.Abs(angleDiff(approach, c.Approach)) <= cutoff {
+			ties = append(ties, i)
 		}
 	}
-	return &l.Clips[ties[int(seed)%m]], true
+	if len(ties) == 0 {
+		return nil, false
+	}
+	return &l.Clips[ties[seed%uint32(len(ties))]], true
 }
 
 // PairStart is what the simulation decided.
@@ -183,6 +176,9 @@ func StartPaired(c *PairedClip, a, b *Instance, s PairStart) (*PairedMove, error
 	for r := 0; r < 2; r++ {
 		role := &c.Roles[r]
 		in := m.inst[r]
+		if c.Layer < 0 || c.Layer >= len(in.actions) {
+			return nil, fmt.Errorf("animgraph: paired clip layer %d is not declared for role %d", c.Layer, r)
+		}
 		if in.prog.ClipID(role.Clip) < 0 {
 			return nil, fmt.Errorf("animgraph: role %d clip %q is not declared in its program", r, role.Clip)
 		}
@@ -210,7 +206,12 @@ func StartPaired(c *PairedClip, a, b *Instance, s PairStart) (*PairedMove, error
 	}
 	rate := m.rate(0)
 	for r := 0; r < 2; r++ {
-		m.inst[r].PlayAction(c.Roles[r].Clip, ActionOptions{Layer: c.Layer, BlendIn: c.BlendIn, BlendOut: c.BlendOut, Rate: rate})
+		if !m.inst[r].PlayAction(c.Roles[r].Clip, ActionOptions{Layer: c.Layer, BlendIn: c.BlendIn, BlendOut: c.BlendOut, Rate: rate}) {
+			for j := 0; j < r; j++ {
+				m.inst[j].StopAction(c.Layer, 0)
+			}
+			return nil, fmt.Errorf("animgraph: role %d rejected paired layer %d", r, c.Layer)
+		}
 	}
 	return m, nil
 }

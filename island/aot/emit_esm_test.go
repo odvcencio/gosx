@@ -245,3 +245,302 @@ const assert = require('node:assert/strict');
 		t.Fatalf("node execution failed (%v):\n%s", err, string(out))
 	}
 }
+
+// esmExprProgram builds div > expr | expr | ... for expression-level tests.
+func esmExprProgram(exprs []program.Expr, shown []program.ExprID) *program.Program {
+	nodes := []program.Node{{Kind: program.NodeElement, Tag: "div"}}
+	var children []program.NodeID
+	for i, id := range shown {
+		if i > 0 {
+			nodes = append(nodes, program.Node{Kind: program.NodeText, Text: "|"})
+			children = append(children, program.NodeID(len(nodes)-1))
+		}
+		nodes = append(nodes, program.Node{Kind: program.NodeExpr, Expr: id})
+		children = append(children, program.NodeID(len(nodes)-1))
+	}
+	nodes[0].Children = children
+	return &program.Program{Name: "ExprProbe", Exprs: exprs, Nodes: nodes, StaticMask: make([]bool, len(nodes))}
+}
+
+func runESMMountedText(t *testing.T, p *program.Program, propsJS string) string {
+	t.Helper()
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found in PATH")
+	}
+	code, err := EmitESModule(p)
+	if err != nil {
+		t.Fatalf("EmitESModule: %v", err)
+	}
+	script := esmHarnessJS + `
+(async () => {
+  const m = await import('data:text/javascript;base64,' + Buffer.from(` + jsJSON(string(code)) + `).toString('base64'));
+  const r = doc.createElement('div');
+  m.mount(r, ` + propsJS + `);
+  console.log('TEXT:' + r.text());
+})();`
+	cmd := exec.Command(nodeBin, "-e", script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node execution failed (%v):\n%s\nGenerated code:\n%s", err, string(out), string(code))
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if strings.HasPrefix(line, "TEXT:") {
+			return strings.TrimPrefix(line, "TEXT:")
+		}
+	}
+	t.Fatalf("no TEXT line in node output:\n%s", string(out))
+	return ""
+}
+
+// TestESMIntegerDivisionBeyond32Bits pins that integer division and OpToInt
+// do not narrow through JS |0 at the 32-bit boundary.
+func TestESMIntegerDivisionBeyond32Bits(t *testing.T) {
+	p := esmExprProgram([]program.Expr{
+		{Op: program.OpLitInt, Value: "4294967296", Type: program.TypeInt},           // 0
+		{Op: program.OpLitInt, Value: "2", Type: program.TypeInt},                    // 1
+		{Op: program.OpDiv, Operands: []program.ExprID{0, 1}, Type: program.TypeInt}, // 2
+		{Op: program.OpLitFloat, Value: "4294967296", Type: program.TypeFloat},       // 3
+		{Op: program.OpToInt, Operands: []program.ExprID{3}, Type: program.TypeInt},  // 4
+		{Op: program.OpLitInt, Value: "2147483648", Type: program.TypeInt},           // 5
+		{Op: program.OpDiv, Operands: []program.ExprID{5, 1}, Type: program.TypeInt}, // 6
+	}, []program.ExprID{2, 4, 6})
+	if got := runESMMountedText(t, p, `{}`); got != "2147483648|4294967296|1073741824" {
+		t.Fatalf("ESM integer results = %q, want %q", got, "2147483648|4294967296|1073741824")
+	}
+}
+
+// TestESMNonDecimalIntegerLiterals pins base-zero parsing with canonical
+// decimal emission: 0x10 is 16 and 010 is 8, and the module still loads.
+func TestESMNonDecimalIntegerLiterals(t *testing.T) {
+	p := esmExprProgram([]program.Expr{
+		{Op: program.OpLitInt, Value: "0x10", Type: program.TypeInt}, // 0
+		{Op: program.OpLitInt, Value: "010", Type: program.TypeInt},  // 1
+	}, []program.ExprID{0, 1})
+	if got := runESMMountedText(t, p, `{}`); got != "16|8" {
+		t.Fatalf("ESM literal results = %q, want %q", got, "16|8")
+	}
+}
+
+// TestESMStringByteLengthAndIndex pins UTF-8 byte semantics for OpLen and
+// string OpIndex, matching the VM.
+func TestESMStringByteLengthAndIndex(t *testing.T) {
+	p := &program.Program{
+		Name:  "StrProbe",
+		Props: []program.PropDef{{Name: "S", Type: program.TypeAny}},
+		Exprs: []program.Expr{
+			{Op: program.OpPropGet, Value: "S", Type: program.TypeAny},                     // 0
+			{Op: program.OpLen, Operands: []program.ExprID{0}, Type: program.TypeInt},      // 1
+			{Op: program.OpLitInt, Value: "0", Type: program.TypeInt},                      // 2
+			{Op: program.OpIndex, Operands: []program.ExprID{0, 2}, Type: program.TypeInt}, // 3
+			{Op: program.OpLitInt, Value: "99", Type: program.TypeInt},                     // 4
+			{Op: program.OpIndex, Operands: []program.ExprID{0, 4}, Type: program.TypeInt}, // 5
+		},
+	}
+	// Rebuild the node tree with the shared builder after setting Exprs.
+	built := esmExprProgram(p.Exprs, []program.ExprID{1, 3, 5})
+	built.Name = p.Name
+	built.Props = p.Props
+	if got := runESMMountedText(t, built, `{S:"é"}`); got != "2|195|0" {
+		t.Fatalf("é results = %q, want %q", got, "2|195|0")
+	}
+	if got := runESMMountedText(t, built, `{S:"😀"}`); got != "4|240|0" {
+		t.Fatalf("supplementary results = %q, want %q", got, "4|240|0")
+	}
+}
+
+// TestESMTruthinessMatchesVM pins _truth semantics for conditional nodes,
+// OpCond, OpAnd and OpOr: "false", "0" and empty collections are false.
+func TestESMTruthinessMatchesVM(t *testing.T) {
+	exprs := []program.Expr{
+		{Op: program.OpPropGet, Value: "P", Type: program.TypeAny},                       // 0
+		{Op: program.OpCond, Operands: []program.ExprID{0, 2, 3}, Type: program.TypeAny}, // 1
+		{Op: program.OpLitString, Value: "yes", Type: program.TypeString},                // 2
+		{Op: program.OpLitString, Value: "no", Type: program.TypeString},                 // 3
+		{Op: program.OpAnd, Operands: []program.ExprID{0, 5}, Type: program.TypeBool},    // 4
+		{Op: program.OpLitBool, Value: "true", Type: program.TypeBool},                   // 5
+		{Op: program.OpOr, Operands: []program.ExprID{0, 7}, Type: program.TypeBool},     // 6
+		{Op: program.OpLitBool, Value: "false", Type: program.TypeBool},                  // 7
+	}
+	nodes := []program.Node{
+		{Kind: program.NodeElement, Tag: "div", Children: []program.NodeID{1, 2, 3, 4, 5, 6, 7, 8}}, // 0
+		{Kind: program.NodeExpr, Expr: 1},                                       // 1 cond
+		{Kind: program.NodeText, Text: "|"},                                     // 2
+		{Kind: program.NodeExpr, Expr: 4},                                       // 3 and
+		{Kind: program.NodeText, Text: "|"},                                     // 4
+		{Kind: program.NodeExpr, Expr: 6},                                       // 5 or
+		{Kind: program.NodeText, Text: "|"},                                     // 6
+		{Kind: program.NodeConditional, Expr: 0, Children: []program.NodeID{9}}, // 7
+		{Kind: program.NodeText, Text: ""},                                      // 8 (spacer replaced below)
+		{Kind: program.NodeText, Text: "SHOWN"},                                 // 9
+	}
+	nodes[0].Children = []program.NodeID{1, 2, 3, 4, 5, 6, 7}
+	p := &program.Program{
+		Name: "TruthProbe", Props: []program.PropDef{{Name: "P", Type: program.TypeAny}},
+		Exprs: exprs, Nodes: nodes, StaticMask: make([]bool, len(nodes)),
+	}
+	cases := []struct{ props, want string }{
+		{`{P:"false"}`, "no|false|false|"},
+		{`{P:"0"}`, "no|false|false|"},
+		{`{P:[]}`, "no|false|false|"},
+		{`{P:[1]}`, "yes|true|true|SHOWN"},
+	}
+	for _, tc := range cases {
+		if got := runESMMountedText(t, p, tc.props); got != tc.want {
+			t.Fatalf("props %s: got %q, want %q", tc.props, got, tc.want)
+		}
+	}
+}
+
+// TestESMFormatConcatenatesPrefixOperands pins OpFormat as prefix plus
+// formatted operands (no printf substitution of a literal %s).
+func TestESMFormatConcatenatesPrefixOperands(t *testing.T) {
+	p := esmExprProgram([]program.Expr{
+		{Op: program.OpLitInt, Value: "3", Type: program.TypeInt},                                             // 0
+		{Op: program.OpFormat, Value: "Count: ", Operands: []program.ExprID{0}, Type: program.TypeString},     // 1
+		{Op: program.OpFormat, Value: "%s literal ", Operands: []program.ExprID{0}, Type: program.TypeString}, // 2
+	}, []program.ExprID{1, 2})
+	if got := runESMMountedText(t, p, `{}`); got != "Count: 3|%s literal 3" {
+		t.Fatalf("format results = %q, want %q", got, "Count: 3|%s literal 3")
+	}
+}
+
+// TestESMMapIterationOrderAndOrdinal pins byte-sorted map keys with a
+// separate numeric ordinal for _index / the named index.
+func TestESMMapIterationOrderAndOrdinal(t *testing.T) {
+	exprs := []program.Expr{
+		{Op: program.OpPropGet, Value: "M", Type: program.TypeAny},       // 0 collection
+		{Op: program.OpPropGet, Value: "idx", Type: program.TypeInt},     // 1
+		{Op: program.OpPropGet, Value: "_key", Type: program.TypeString}, // 2
+		{Op: program.OpPropGet, Value: "it", Type: program.TypeString},   // 3
+	}
+	nodes := []program.Node{
+		{Kind: program.NodeElement, Tag: "div", Children: []program.NodeID{1}}, // 0
+		{Kind: program.NodeForEach, Expr: 0, Attrs: []program.Attr{
+			{Kind: program.AttrStatic, Name: "as", Value: "it"},
+			{Kind: program.AttrStatic, Name: "index", Value: "idx"},
+		}, Children: []program.NodeID{2, 3, 4, 5, 6, 7}}, // 1
+		{Kind: program.NodeExpr, Expr: 1},   // 2 idx
+		{Kind: program.NodeText, Text: ":"}, // 3
+		{Kind: program.NodeExpr, Expr: 2},   // 4 key
+		{Kind: program.NodeText, Text: "="}, // 5
+		{Kind: program.NodeExpr, Expr: 3},   // 6 it
+		{Kind: program.NodeText, Text: ","}, // 7
+	}
+	p := &program.Program{
+		Name: "MapProbe", Props: []program.PropDef{{Name: "M", Type: program.TypeAny}},
+		Exprs: exprs, Nodes: nodes, StaticMask: make([]bool, len(nodes)),
+	}
+	if got := runESMMountedText(t, p, `{M:{b:"B",a:"A"}}`); got != "0:a=A,1:b=B," {
+		t.Fatalf("map iteration = %q, want %q", got, "0:a=A,1:b=B,")
+	}
+}
+
+// TestESMKeyboardEventFieldsFromEvent pins that keyboard fields (code,
+// shiftKey) are read from the event itself, not from e.target.
+func TestESMKeyboardEventFieldsFromEvent(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found in PATH")
+	}
+	p := &program.Program{
+		Name: "KbdProbe",
+		Exprs: []program.Expr{
+			{Op: program.OpLitString, Value: "", Type: program.TypeString},           // 0
+			{Op: program.OpLitBool, Value: "false", Type: program.TypeBool},          // 1
+			{Op: program.OpEventGet, Value: "code", Type: program.TypeString},        // 2
+			{Op: program.OpSignalSet, Value: "code", Operands: []program.ExprID{2}},  // 3
+			{Op: program.OpEventGet, Value: "shiftKey", Type: program.TypeBool},      // 4
+			{Op: program.OpSignalSet, Value: "shift", Operands: []program.ExprID{4}}, // 5
+			{Op: program.OpSignalGet, Value: "code", Type: program.TypeString},       // 6
+			{Op: program.OpSignalGet, Value: "shift", Type: program.TypeBool},        // 7
+		},
+		Signals: []program.SignalDef{
+			{Name: "code", Type: program.TypeString, Init: 0},
+			{Name: "shift", Type: program.TypeBool, Init: 1},
+		},
+		Handlers: []program.Handler{{Name: "onKey", Body: []program.ExprID{3, 5}}},
+		Nodes: []program.Node{
+			{Kind: program.NodeElement, Tag: "div", Children: []program.NodeID{1, 2, 3, 4}}, // 0
+			{Kind: program.NodeElement, Tag: "input", Attrs: []program.Attr{
+				{Kind: program.AttrStatic, Name: "id", Value: "kbd"},
+				{Kind: program.AttrEvent, Name: "onKeyDown", Event: "onKey"},
+			}}, // 1
+			{Kind: program.NodeElement, Tag: "span", Children: []program.NodeID{5}}, // 2
+			{Kind: program.NodeText, Text: "|"},                                     // 3
+			{Kind: program.NodeElement, Tag: "span", Children: []program.NodeID{6}}, // 4
+			{Kind: program.NodeExpr, Expr: 6},                                       // 5
+			{Kind: program.NodeExpr, Expr: 7},                                       // 6
+		},
+		StaticMask: make([]bool, 7),
+	}
+	code, err := EmitESModule(p)
+	if err != nil {
+		t.Fatalf("EmitESModule: %v", err)
+	}
+	script := esmHarnessJS + `
+(async () => {
+  const m = await import('data:text/javascript;base64,' + Buffer.from(` + jsJSON(string(code)) + `).toString('base64'));
+  const r = doc.createElement('div');
+  m.mount(r, {});
+  r.findById('kbd').dispatch('keydown', { code: 'KeyA', shiftKey: true });
+  await new Promise(res => queueMicrotask(res));
+  console.log('TEXT:' + r.text());
+})();`
+	cmd := exec.Command(nodeBin, "-e", script)
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "TEXT:KeyA|true") {
+		t.Fatalf("node execution failed (%v):\n%s\nGenerated code:\n%s", err, string(out), string(code))
+	}
+}
+
+// TestESMSelectValueAssignedAfterOptions pins that a select's value
+// property is assigned only after its options exist in the DOM tree.
+func TestESMSelectValueAssignedAfterOptions(t *testing.T) {
+	p := &program.Program{
+		Name: "SelProbe",
+		Exprs: []program.Expr{
+			{Op: program.OpLitString, Value: "b", Type: program.TypeString}, // 0
+		},
+		Nodes: []program.Node{
+			{Kind: program.NodeElement, Tag: "select", Attrs: []program.Attr{
+				{Kind: program.AttrExpr, Name: "value", Expr: 0},
+			}, Children: []program.NodeID{1, 3}}, // 0
+			{Kind: program.NodeElement, Tag: "option", Children: []program.NodeID{2}}, // 1
+			{Kind: program.NodeText, Text: "a"},                                       // 2
+			{Kind: program.NodeElement, Tag: "option", Children: []program.NodeID{4}}, // 3
+			{Kind: program.NodeText, Text: "b"},                                       // 4
+		},
+		StaticMask: make([]bool, 5),
+	}
+	code, err := EmitESModule(p)
+	if err != nil {
+		t.Fatalf("EmitESModule: %v", err)
+	}
+	assign := strings.Index(string(code), "el.value=_selVal;")
+	appendOpt := strings.Index(string(code), "el.appendChild(S(")
+	if assign < 0 {
+		t.Fatalf("generated code has no deferred select value assignment:\n%s", string(code))
+	}
+	if appendOpt < 0 || assign < appendOpt {
+		t.Fatalf("select value assigned before options appended (assign=%d append=%d):\n%s", assign, appendOpt, string(code))
+	}
+}
+
+// TestESMRenderRestoresFocusAfterRebuild pins that generated render()
+// captures the focused element's path and selection and restores them
+// after rebuilding, so typing in an input does not lose focus.
+func TestESMRenderRestoresFocusAfterRebuild(t *testing.T) {
+	p := esmExprProgram([]program.Expr{
+		{Op: program.OpLitInt, Value: "1", Type: program.TypeInt},
+	}, []program.ExprID{0})
+	code, err := EmitESModule(p)
+	if err != nil {
+		t.Fatalf("EmitESModule: %v", err)
+	}
+	for _, needle := range []string{"activeElement", "setSelectionRange", ".focus("} {
+		if !strings.Contains(string(code), needle) {
+			t.Fatalf("generated render() lacks %q focus restore:\n%s", needle, string(code))
+		}
+	}
+}

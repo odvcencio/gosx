@@ -540,6 +540,7 @@
     var hoveredElement: any = null;
     var downSurfaceID = "";
     var downElement: any = null;
+    var attachedCanvases = 0;
     var disposed = false;
     var cleanups: Array<() => void> = [];
 
@@ -662,7 +663,7 @@
           downSurfaceID = hit.id;
           downElement = targetElement;
         } else if (type === "pointerup") {
-          if (downSurfaceID === hit.id && (!downElement || downElement === targetElement)) {
+          if (attachedCanvases === 0 && downSurfaceID === hit.id && (!downElement || downElement === targetElement)) {
             if (targetElement && typeof targetElement.dispatchEvent === "function") {
               targetElement.dispatchEvent(createDOMEvent("click", pointerDetail, {
                 bubbles: true,
@@ -708,10 +709,12 @@
         }, { passive: false }],
         ["pointerleave", function() { routePointerEvent("leave", null); }, false],
       ];
+      attachedCanvases += 1;
       for (var i = 0; i < handlers.length; i += 1) {
         canvas.addEventListener(handlers[i][0], handlers[i][1], handlers[i][2]);
       }
       var detach = function() {
+        attachedCanvases = Math.max(0, attachedCanvases - 1);
         for (var j = 0; j < handlers.length; j += 1) {
           if (typeof canvas.removeEventListener === "function") {
             canvas.removeEventListener(handlers[j][0], handlers[j][1], handlers[j][2]);
