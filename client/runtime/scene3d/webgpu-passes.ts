@@ -1581,21 +1581,20 @@
     var view1 = atlasView || shadowView1 || gpuRes.dummyShadowArrayView;
     var atlasUniforms = (uniformState && uniformState.shadowAtlasUniformBuffer) || (shadowAtlas && typeof shadowAtlas.uniformBuffer === "function" ? shadowAtlas.uniformBuffer() : null) || gpuRes.dummyShadowAtlasUniformBuffer || gpuRes.shadowUniformBuffer;
     var cache = uniformState._frameBindGroupCache;
-    var views = [view0, view1, iblIrradianceView, iblRadianceView, iblBRDFView, envMapView, atlasView, atlasUniforms];
-    var deps = [gpuRes.frameBindGroupLayout, gpuRes.lightGridState?.buffer, gpuRes.linearSampler, gpuRes.envMapSampler, uniformState.transmissionView].concat(views.slice(2));
     if (cache && cache.device === device && cache.frame === gpuRes.frameUniformBuffer && cache.lights === gpuRes.lightStorageBuffer &&
         cache.fog === gpuRes.fogUniformBuffer && cache.env === gpuRes.envUniformBuffer && cache.view0 === view0 && cache.view1 === view1 &&
-        cache.sampler === gpuRes.comparisonSampler && cache.shadow === gpuRes.shadowUniformBuffer && wgpuSameItems(cache.deps, deps)) {
+        cache.sampler === gpuRes.comparisonSampler && cache.shadow === gpuRes.shadowUniformBuffer &&
+        wgpuFrameBGMatchesBase(cache.deps, gpuRes, uniformState) && wgpuFrameBGMatchesIBL(cache.deps, iblIrradianceView, iblRadianceView, iblBRDFView, envMapView, atlasView, atlasUniforms)) {
       return cache.bindGroup;
     }
+    var views = [view0, view1, iblIrradianceView, iblRadianceView, iblBRDFView, envMapView, atlasView, atlasUniforms];
+    var deps = [gpuRes.frameBindGroupLayout, gpuRes.lightGridState?.buffer, gpuRes.linearSampler, gpuRes.envMapSampler, uniformState.transmissionView, iblIrradianceView, iblRadianceView, iblBRDFView, envMapView, atlasView, atlasUniforms];
     var bindGroup = _createFrameBindGroupUncached(uniformState, gpuRes, device, views);
-    uniformState._frameBindGroupCache = {
-      device, frame: gpuRes.frameUniformBuffer, lights: gpuRes.lightStorageBuffer, fog: gpuRes.fogUniformBuffer,
-      env: gpuRes.envUniformBuffer, view0, view1, sampler: gpuRes.comparisonSampler, shadow: gpuRes.shadowUniformBuffer,
-      deps, bindGroup,
-    };
+    uniformState._frameBindGroupCache = { device, frame: gpuRes.frameUniformBuffer, lights: gpuRes.lightStorageBuffer, fog: gpuRes.fogUniformBuffer,
+      env: gpuRes.envUniformBuffer, view0, view1, sampler: gpuRes.comparisonSampler, shadow: gpuRes.shadowUniformBuffer, deps, bindGroup };
     return bindGroup;
   }
+
 
   function _createFrameBindGroupUncached(uniformState: any, gpuRes: any, device: any, views: any[], reflectionFrame: any = false, layout = gpuRes.frameBindGroupLayout) { var shadowView0 = views[0], shadowView1 = views[1], iblIrradianceView = views[2], iblRadianceView = views[3], iblBRDFView = views[4], envMapView = views[5], atlasView = views[6], atlasUniforms = views[7];
     if (views.length === 2) [iblIrradianceView, iblRadianceView, iblBRDFView, envMapView, atlasView, atlasUniforms] = uniformState._frameBindGroupCache.deps.slice(-6);
@@ -4149,3 +4148,8 @@
     }
     pass.draw(geom.vertexCount, instanceCount);
   }
+function wgpuFrameBGMatchesBase(d: any, gpuRes: any, u: any) {
+  return !!(d && d[0] === gpuRes.frameBindGroupLayout && d[1] === gpuRes.lightGridState?.buffer && d[2] === gpuRes.linearSampler && d[3] === gpuRes.envMapSampler && d[4] === u.transmissionView);
+}
+
+function wgpuFrameBGMatchesIBL(d: any, i0: any, i1: any, i2: any, e: any, a0: any, a1: any) { return d[5] === i0 && d[6] === i1 && d[7] === i2 && d[8] === e && d[9] === a0 && d[10] === a1; }

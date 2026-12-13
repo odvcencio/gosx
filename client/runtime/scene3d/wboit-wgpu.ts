@@ -115,6 +115,7 @@ function wboitDestroyTargets(st: any): void {
   wboitDrop(st.accumTex); wboitDrop(st.revealTex); wboitDrop(st.compositeTex);
   st.accumTex = st.accumView = st.revealTex = st.revealView = st.compositeTex = st.compositeView = null;
   st.compositeFormat = ""; st.curW = st.curH = 0;
+  st._rbg = null;
 }
 
 function wboitEnsureTargets(st: any, device: any, width: number, height: number, revealFormatOverride?: string): void {
@@ -166,16 +167,20 @@ function wboitRunResolve(st: any, encoder: any, opaqueView: any, outputView: any
   });
   const reqP = (st.helpers && st.helpers.wgpuRequirePipeline) || (typeof wgpuRequirePipeline === "function" ? wgpuRequirePipeline : null);
   pass.setPipeline(reqP ? reqP(st.resolvePipeline) : st.resolvePipeline);
-  pass.setBindGroup(0, device.createBindGroup({
-    layout: st.resolveLayout,
-    entries: [
-      { binding: 0, resource: st.accumView },
-      { binding: 1, resource: st.revealView },
-      { binding: 2, resource: opaqueView },
-      { binding: 3, resource: st.linearSampler },
-      { binding: 4, resource: { buffer: st.paramBuffer } },
-    ],
-  }));
+  let c = st._rbg;
+  if (!c || c[1] !== st.resolveLayout || c[2] !== st.accumView || c[3] !== st.revealView || c[4] !== opaqueView || c[5] !== st.linearSampler || c[6] !== st.paramBuffer) {
+    c = st._rbg = [device.createBindGroup({
+      layout: st.resolveLayout,
+      entries: [
+        { binding: 0, resource: st.accumView },
+        { binding: 1, resource: st.revealView },
+        { binding: 2, resource: opaqueView },
+        { binding: 3, resource: st.linearSampler },
+        { binding: 4, resource: { buffer: st.paramBuffer } },
+      ],
+    }), st.resolveLayout, st.accumView, st.revealView, opaqueView, st.linearSampler, st.paramBuffer];
+  }
+  pass.setBindGroup(0, c[0]);
   pass.draw(3);
   pass.end();
   st.resolvePassesRun++;
@@ -189,7 +194,7 @@ function wgpuCreateWBOIT(resources: () => any, helpers?: any, opts?: { revealFor
     accumTex: null, accumView: null, revealTex: null, revealView: null, compositeTex: null, compositeView: null,
     compositeFormat: "", linearSampler: null, curW: 0, curH: 0, curRevealFormat: initReveal,
     disposed: false, accumPassesRun: 0, resolvePassesRun: 0,
-    labelPrefix: (opts && opts.labelPrefix) || "gosx-wboit-", resolveFloats: new Float32Array(4),
+    labelPrefix: (opts && opts.labelPrefix) || "gosx-wboit-", _rbg: null, resolveFloats: new Float32Array(4),
   };
   return {
     prepare(width: number, height: number, outputFormat = "rgba16float", revealFormat?: string) {

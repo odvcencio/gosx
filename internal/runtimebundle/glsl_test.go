@@ -178,3 +178,15 @@ func TestGLSLPackingLeavesTextPatchedShadersAsAuthored(t *testing.T) {
 		}
 	}
 }
+
+func TestBuiltinShaderPackingIgnoresEscapedWhitespaceReplacementNeedles(t *testing.T) {
+	source := "const WGSL_TEST_SHADER = `\n    let targetLine = 1.0;\n    var localValue = targetLine + 2.0;\n`;\n" +
+		"SelenaInsertAtMarker(WGSL_TEST_SHADER, \"mark\", hook + \"\\n\", \"    let targetLine = 1.0;\");\n"
+	packed := packBuiltinWGSL(source)
+	if !strings.Contains(packed, "\n    let targetLine = 1.0;\n") {
+		t.Fatalf("expected real indented target to remain protected: %q", packed)
+	}
+	if strings.Contains(packed, "\n    var ") {
+		t.Fatalf("escaped newline replacement needle defeated indentation stripping: %q", packed)
+	}
+}
