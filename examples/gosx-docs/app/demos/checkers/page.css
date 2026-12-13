@@ -341,7 +341,7 @@
 .checkers-showcase__intro > p:not(.checkers-showcase__eyebrow) { color: var(--color-text-secondary); }
 .checkers-showcase__intro .checkers-showcase__status { margin-top: var(--space-md); padding: var(--space-xs) var(--space-sm); color: var(--demo-fg); background: var(--color-surface-raised); border-left: 2px solid var(--demo-accent); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
 
-.checkers-showcase__scene { position: sticky; top: 0; align-self: start; aspect-ratio: 1; width: 100%; box-sizing: border-box; grid-column: 2; grid-row: 1 / 5; min-height: 0; max-height: calc(100svh - var(--site-nav-offset) - 2 * var(--space-sm)); background: #0a1419; border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: 0 1.5rem 4rem var(--color-backdrop); }
+.checkers-showcase__scene { position: sticky; top: calc(var(--site-nav-offset) + var(--space-sm)); align-self: start; aspect-ratio: 1; width: 100%; box-sizing: border-box; grid-column: 2; grid-row: 1 / 5; min-height: 0; max-height: calc(100svh - var(--site-nav-offset) - 2 * var(--space-sm)); background: #0a1419; border: 1px solid var(--color-border); border-radius: var(--radius-lg); box-shadow: 0 1.5rem 4rem var(--color-backdrop); }
 .checkers-showcase__scene > div { position: absolute !important; inset: 0; width: 100% !important; height: 100% !important; overflow: hidden; }
 .checkers-showcase__scene { scroll-margin-block-start: calc(var(--site-nav-offset) + var(--space-sm)); scroll-margin-block-end: var(--space-sm); }
 .checkers-showcase__scene canvas { height: 100% !important; }

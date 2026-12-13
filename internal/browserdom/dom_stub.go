@@ -38,6 +38,9 @@ func (e Element) ClientRectCount() int               { return 0 }
 func (e Element) HasPointerCapture(id int) bool      { return false }
 func (e Element) SetPointerCapture(id int)           {}
 func (e Element) ReleasePointerCapture(id int)       {}
+func (e Element) RequestPointerLock()                {}
+func (d Document) PointerLockElement() Element       { return Element{} }
+func (d Document) ExitPointerLock()                  {}
 func (e Element) On(name string, fn func(Event), options ...ListenerOptions) *Listener {
 	return &Listener{}
 }
@@ -99,6 +102,7 @@ func (e Element) SetOpen(value bool)                     {}
 func (e Element) ShowModal()                             {}
 func (e Element) CloseDialog()                           {}
 func (e Element) Focus()                                 {}
+func (e Element) FocusWith(options FocusOptions)         {}
 func (e Element) Click()                                 {}
 func (e Element) Remove()                                {}
 func (e Element) Blur()                                  {}

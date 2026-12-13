@@ -4,15 +4,16 @@
 // resolves while mount state is still private; a failed fetch leaves live state alone.
 function sceneResolveMountGeometry(props: any, commands: any[] | null): Promise<{props: any, commands: any[] | null}> | null {
   const assets = window.__gosx_scene3d_assets;
-  const objects = (props.scene || props).objects || [];
-  const needsObjects = objects.some((object: any) => object?.verticesURL && !object.vertices);
+  const scene = props.scene || props;
+  // Objects and instanced meshes both carry a verticesURL when
+  // Props.GeometryAssets took their vertex data out of the page.
+  const lists = ["objects", "instancedMeshes"].filter((key) => (scene[key] || []).some((entry: any) => entry?.verticesURL && !entry.vertices));
   const needsCommands = commands?.some((command: any) => command?.data?.props?.verticesURL && !command.data.props.vertices);
-  if (!assets || (!needsObjects && !needsCommands)) return null;
+  if (!assets || (!lists.length && !needsCommands)) return null;
   return (async () => {
-    if (needsObjects) {
-      const resolved = await assets.resolveObjects(objects);
-      props = props.scene ? { ...props, scene: { ...props.scene, objects: resolved } } : { ...props, objects: resolved };
-    }
+    const patch: any = {};
+    for (const key of lists) patch[key] = await assets.resolveObjects(scene[key]);
+    if (lists.length) props = props.scene ? { ...props, scene: { ...props.scene, ...patch } } : { ...props, ...patch };
     if (needsCommands) commands = await assets.resolveCommands(commands);
     return { props, commands };
   })();

@@ -4,10 +4,10 @@ func Page() Node {
 	return <section class="demos-gallery" aria-labelledby="demos-gallery-title">
 		<header class="demos-gallery__header">
 			<h1 id="demos-gallery-title">Live demos</h1>
-			<p>Open any of the {data.total} demos to try it in your browser, then follow the links to its guide and source.</p>
-			<nav class="gallery-topics" aria-label="Browse demos by topic">
+			<p>Try {data.total} examples. Each one links to its guide, source files and supported renderers.</p>
+			<nav class="gallery-topics" aria-label="Demo topics">
 				<Each of={data.groups} as="group">
-					<a href={"#demo-group-" + group.ID} aria-label={"Jump to the " + group.Title + " demos"}>{group.Title}</a>
+					<a href={"#demo-group-" + group.ID}>{group.Title}</a>
 				</Each>
 			</nav>
 		</header>
@@ -17,7 +17,7 @@ func Page() Node {
 					<h2 id="demos-featured-title">Featured demo</h2>
 				</div>
 				<p>
-					Open the pool and drag across the water to bend the light.
+					Drag across the pool to send ripples through the light.
 				</p>
 			</div>
 			<div class="demos-gallery__featured-list">
@@ -33,14 +33,6 @@ func Page() Node {
 							<img src={demo.PosterPath} alt="" width="960" height="600" decoding="async" fetchpriority="high" />
 						</a>
 						<div class="demo-card__body">
-							<div class="demo-card__meta-row">
-								<p class="demo-card__status">Featured</p>
-								<ul class="demo-card__backend-badges" aria-hidden="true">
-									<Each of={demo.Backends} as="backend">
-										<li class="demo-card__backend-pill" data-backend={backend}>{backend}</li>
-									</Each>
-								</ul>
-							</div>
 							<h3 class="demo-card__title">
 								<a
 									href={"/demos/" + demo.Slug}
@@ -49,7 +41,7 @@ func Page() Node {
 								>{demo.Title}</a>
 							</h3>
 							<p class="demo-card__summary">{demo.Summary}</p>
-							<p class="demo-card__shows"><span>What this shows</span>{demo.Shows}</p>
+							<p class="demo-card__shows">{demo.Shows}</p>
 							<ul class="demo-card__facets" aria-label={demo.Title + " capabilities"}>
 								<Each of={demo.Facets} as="facet">
 									<li>{facet}</li>
@@ -66,7 +58,7 @@ func Page() Node {
 									data-gosx-link="true"
 								>Open demo</a>
 								<a href={demoSourceURL(demo.SourcePath)} target="_blank" rel="noopener noreferrer">View source</a>
-								<a class="demo-card__doc" href={demo.DocHref} data-gosx-link="true">{"Read: " + demo.DocTitle}</a>
+								<a class="demo-card__doc" href={demo.DocHref} data-gosx-link="true">{demo.DocTitle + " guide"}</a>
 								<Each of={demoGuides(demo.Slug)} as="guide">
 									<a class="demo-card__guide" href={guide.Href} data-gosx-link="true">
 										{guide.Title + " guide"}
@@ -111,14 +103,6 @@ func Page() Node {
 								<img src={demo.PosterPath} alt="" width="960" height="600" loading="lazy" decoding="async" />
 							</a>
 							<div class="demo-card__body">
-								<div class="demo-card__meta-row">
-									<p class="demo-card__status">{demoStatusLabel(demo.Status)}</p>
-									<ul class="demo-card__backend-badges" aria-hidden="true">
-										<Each of={demo.Backends} as="backend">
-											<li class="demo-card__backend-pill" data-backend={backend}>{backend}</li>
-										</Each>
-									</ul>
-								</div>
 								<h3 class="demo-card__title">
 									<a
 										href={"/demos/" + demo.Slug}
@@ -127,7 +111,7 @@ func Page() Node {
 									>{demo.Title}</a>
 								</h3>
 								<p class="demo-card__summary">{demo.Summary}</p>
-								<p class="demo-card__shows"><span>What this shows</span>{demo.Shows}</p>
+								<p class="demo-card__shows">{demo.Shows}</p>
 								<ul class="demo-card__facets" aria-label={demo.Title + " capabilities"}>
 									<Each of={demo.Facets} as="facet">
 										<li>{facet}</li>
@@ -144,7 +128,7 @@ func Page() Node {
 										data-gosx-link="true"
 									>Open demo</a>
 									<a href={demoSourceURL(demo.SourcePath)} target="_blank" rel="noopener noreferrer">View source</a>
-									<a class="demo-card__doc" href={demo.DocHref} data-gosx-link="true">{"Read: " + demo.DocTitle}</a>
+									<a class="demo-card__doc" href={demo.DocHref} data-gosx-link="true">{demo.DocTitle + " guide"}</a>
 									<Each of={demoGuides(demo.Slug)} as="guide">
 										<a class="demo-card__guide" href={guide.Href} data-gosx-link="true">
 											{guide.Title + " guide"}

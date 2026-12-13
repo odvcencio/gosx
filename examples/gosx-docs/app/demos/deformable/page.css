@@ -36,6 +36,7 @@
 }
 .deformable-titleblock { display:flex; align-items:baseline; gap:.9rem; min-inline-size:0; }
 .deformable-credit { margin:0; color:var(--muted); font-size:11px; letter-spacing:.14em; text-transform:uppercase; white-space:nowrap; }
+.deformable-head > a { flex-shrink: 0; }
 .deformable-head h1 {
   font-size: clamp(1.2rem, 2vw, 1.5rem);
   font-weight: 560;
@@ -107,6 +108,8 @@
 .deformable-viewport {
   position: relative;
   block-size: clamp(22rem, 62vh, 40rem);
+  aspect-ratio: 4 / 3;
+  max-block-size: min(66svh, 46rem);
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 2px;
@@ -285,6 +288,21 @@ details.deformable-solver[open] summary::before { transform: rotate(45deg); }
   .deformable-demo .demo-orbit :is(a, button) { flex: 1 1 auto; padding-inline: .4rem; }
 }
 
+@media (max-width: 52rem), (min-width: 901px) and (max-width: 72rem) {
+  .deformable-workspace { grid-template-columns: minmax(0, 1fr); }
+  .deformable-viewport { aspect-ratio: 6 / 5; max-block-size: 33rem; }
+}
+.deformable-workspace > div { min-inline-size: 0; }
+.deformable-controls .deformable-nav a { padding-inline: .6rem; font-size: .875rem; }
+@media (min-width: 72.01rem) and (min-height: 40rem) {
+  .deformable-workspace > div {
+    position: sticky;
+    inset-block-start: calc(var(--site-nav-offset) + 1rem);
+    align-self: start;
+  }
+}
+
+.deformable-viewport { position: relative; }
 #eos-deformable-scene {
   position: absolute !important;
   inset: 0;
@@ -300,8 +318,6 @@ details.deformable-solver[open] summary::before { transform: rotate(45deg); }
   text-align: center;
   pointer-events: none;
 }
-/* Absolutely positioned so appearing/disappearing never shifts layout;
-   top-start placement keeps it clear of the centered loading message. */
 .deformable-optimizer-status {
   display: none;
   position: absolute;
@@ -360,4 +376,23 @@ details.deformable-solver[open] summary::before { transform: rotate(45deg); }
   color: var(--gold);
   font-size: 13px;
   text-underline-offset: .2em;
+}
+@media (max-width: 48rem) {
+  .deformable-demo { --preview-columns: minmax(0, 1fr); }
+}
+.deformable-workspace .demo-orbit a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-inline: .85rem;
+  background: var(--accent);
+  color: #112119;
+  font-weight: 650;
+  text-decoration: none;
+  border-radius: .5rem;
+}
+@media (max-width: 32rem) {
+  .deformable-head h1 { font-size: var(--type-xl); }
+  .deformable-demo > .deformable-nav { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .deformable-demo > .deformable-nav a { justify-content: center; padding: .25rem; font-size: var(--type-sm); }
 }

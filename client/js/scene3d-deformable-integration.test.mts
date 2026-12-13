@@ -1377,7 +1377,6 @@ test("world-baked indexed shells start at their rendered height and retain pin o
   host.dispose();
   assert.deepEqual(initial, [0,2,0, 1,2,0, 0,3,0, 0,2,1]);
 });
-
 function stubHostSystems(ctx: any) {
   const systems: any[] = [];
   ctx.__gosx_scene3d_deformable_api.createDeformableSystem = () => {

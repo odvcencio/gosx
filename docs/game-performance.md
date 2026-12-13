@@ -159,6 +159,31 @@ Measure your own game with the steps above; the budgets are a starting point,
 not a promise for your scene.
 
 
+## Keep large meshes out of the page
+
+A Scene3D scene is written into the page it renders on, meshes included. A game
+built from large procedural meshes (guns, hands, architecture) can carry
+megabytes of vertex data in its HTML, and `gosx export` refuses to analyse a
+page over 16 MiB. Give the scene a geometry store and mount it:
+
+```go
+geometry := scene.NewGeometryAssets("/gosx/geometry", 96<<20)
+sceneProps.GeometryAssets = geometry
+
+app := server.New()
+app.Mount("/gosx/geometry/", geometry)
+```
+
+Each immutable mesh whose vertex data is at least 8 KiB as JSON
+(`scene.GeometryAssetMinBytes`) then leaves the page: its object or instanced
+mesh carries a `verticesURL`, the store serves the data as a content-addressed
+JSON file with a year-long immutable cache header, and the browser fetches and
+checks every referenced file before the scene mounts. Dynamic geometry and
+smaller meshes stay inline. `gosx export` stages each file the page references
+into the static bundle under `/gosx/geometry/`.
+
+One game's page went from 11.1 MiB to 1.2 MiB of scene this way.
+
 ## Run the simulation in a Web Worker
 
 When the simulation and AI do not fit the main thread, move them to a worker

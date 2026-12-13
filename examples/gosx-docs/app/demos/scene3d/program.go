@@ -46,7 +46,7 @@ func GeometryZooProgram() scene.Props {
 // cinematicCamera frames the whole material study.
 func cinematicCamera() scene.PerspectiveCamera {
 	return scene.PerspectiveCamera{
-		Position: scene.Vec3(0, 2.7, 8.3),
+		Position: scene.Vec3(0, 2.95, 9.8),
 		FOV:      48,
 		Near:     0.1,
 		Far:      200,
@@ -136,10 +136,10 @@ func floor() scene.Node {
 		Geometry: scene.CylinderGeometry{RadiusTop: 3.8, RadiusBottom: 4, Height: 0.24, Segments: 64},
 		Material: scene.StandardMaterial{
 			Color:              "#141a21",
-			Roughness:          0.16,
+			Roughness:          0.33,
 			Metalness:          0.08,
 			Clearcoat:          0.92,
-			ClearcoatRoughness: 0.06,
+			ClearcoatRoughness: 0.28,
 		},
 		Position:      scene.Vec3(0, -0.18, 0),
 		ReceiveShadow: true,

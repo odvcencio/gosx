@@ -4,40 +4,26 @@ func Page() Node {
 	return <div class="home">
 		<section class="hero" aria-labelledby="home-title">
 			<div class="hero__scene" aria-hidden="true" inert>
-				<span class="hero__orbit" aria-hidden="true">
-					<span class="hero__orbit-planet"></span>
-					<span class="hero__orbit-track hero__orbit-track--a"></span>
-					<span class="hero__orbit-track hero__orbit-track--b"></span>
-					<span class="hero__orbit-ring"></span>
-					<span class="hero__orbit-moon hero__orbit-moon--turquoise"></span>
-					<span class="hero__orbit-moon hero__orbit-moon--ivory"></span>
-					<span class="hero__orbit-star hero__orbit-star--a"></span>
-					<span class="hero__orbit-star hero__orbit-star--b"></span>
-					<span class="hero__orbit-star hero__orbit-star--c"></span>
-					<span class="hero__orbit-star hero__orbit-star--d"></span>
-				</span>
 				<Scene3D {...data.heroScene} />
 			</div>
 			<div class="home-inner hero__content">
-				<div class="hero__copy">
+				<div>
 					<h1 id="home-title" class="chrome-text">GoSX</h1>
-					<p class="hero__tagline">Build a form. Or a solar system.</p>
+					<p class="hero__tagline">Build the web in Go.</p>
 					<p class="hero__intro">
-						GoSX is a web framework for Go. Render HTML on the server, wire up a shared editor, or put a planet in orbit.
+						Render HTML on the server. Add interactive components, shared state or a 3D scene where you need them.
 					</p>
 					<div class="hero__actions">
 						<a href="/docs/getting-started" data-gosx-link="true" class="btn btn--gold">Get started</a>
-						<a href="/demos" data-gosx-link="true" class="btn btn--ghost">Explore demos</a>
+						<a href="/docs" data-gosx-link="true" class="btn btn--ghost">Browse guides</a>
 					</div>
-					<p class="hero__guides"><a href="/docs" data-gosx-link="true">Browse guides →</a></p>
+				</div>
+				<div class="hero__quickstart">
+					<h2>Run your first app</h2>
+					{CodeBlock("bash", data.commands)}
+					<a href="/demos/playground" data-gosx-native="true">Try the compiler in your browser ↗</a>
 				</div>
 			</div>
-			<a class="hero__caption" href="/docs/scene3d" data-gosx-link="true">Built with <span>Scene3D</span> ↗</a>
-		</section>
-		<section class="home-inner hero__quickstart" aria-labelledby="quickstart-title">
-			<h2 id="quickstart-title">Run your first app</h2>
-			{CodeBlock("bash", data.commands)}
-			<a href="/demos/playground" data-gosx-native="true">Try the compiler in your browser ↗</a>
 		</section>
 		<section class="home-inner home-section" aria-labelledby="live-title">
 			<header class="home-heading">

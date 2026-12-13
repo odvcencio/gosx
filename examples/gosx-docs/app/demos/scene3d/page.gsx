@@ -23,10 +23,10 @@ func Page() Node {
 			<p class="scene3d-showcase__eyebrow">Material study / Scene3D</p>
 			<h1 class="scene3d-showcase__title">Geometry Zoo</h1>
 			<p class="scene3d-showcase__tagline">
-				GoSX v0.61.0 physical PBR lobes under one light rig. Turn the scene to inspect each surface.
+				Orbit the display to see how each material catches the same light.
 			</p>
 			<p class="scene3d-showcase__shows">
-				What this shows: dispersive crystal refraction, thin-film iridescence, brushed anisotropy, velvet sheen, clearcoat obsidian, and the five-sphere gold roughness ladder under an energy-conserving BRDF.
+				Compare the five gold spheres. As roughness increases, the sharp reflection spreads into a soft glow. Look for the same effect on velvet, brushed metal and polished obsidian.
 				<a
 					href="https://github.com/odvcencio/gosx/blob/main/docs/scene3d-image-quality.md"
 					target="_blank"

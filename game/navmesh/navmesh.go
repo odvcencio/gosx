@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
+	"sort"
 )
 
 const (
@@ -1210,6 +1211,23 @@ func (m *NavMesh) FindPath(start, end Vec3, filter QueryFilter) (PathResult, boo
 	if len(corridor) == 0 {
 		return PathResult{}, false
 	}
+	// Only retry an off-mesh start close to an edge. A valid start on a
+	// separate island must stay there, even if another island reaches the goal.
+	snap := 2 * max(m.AgentRadius, filter.AgentRadius)
+	if !reached && snap > 0 && start.Distance(startPt) <= snap && (start.X != startPt.X || start.Z != startPt.Z) {
+		// The nearest polygon to start may be a scrap cut off from the rest of the mesh (a body that
+		// stands a little off the mesh edge snaps to whatever is closest, such as the walled-in floor
+		// inside a solid box). Before settling for a partial path, try the other polygons near start
+		// from the closest outward and keep the first that reaches the goal.
+		for _, cand := range m.nearbyPolys(start, snap, filter, startPoly) {
+			cCorridor, cLinks, cCost, cReached := m.astarCorridor(cand.poly, endPoly, cand.pt, endPt, extraRadius, filter)
+			if cReached && len(cCorridor) > 0 {
+				startPoly, startPt = cand.poly, cand.pt
+				corridor, linkSteps, totalCost, reached = cCorridor, cLinks, cCost, true
+				break
+			}
+		}
+	}
 	finalEnd := endPt
 	if !reached {
 		lastPoly := corridor[len(corridor)-1]
@@ -1224,6 +1242,40 @@ func (m *NavMesh) FindPath(start, end Vec3, filter QueryFilter) (PathResult, boo
 		TotalCost: totalCost,
 		Partial:   !reached,
 	}, true
+}
+
+type nearbyPoly struct {
+	poly int
+	pt   Vec3
+	d2   float64
+}
+
+// nearbyPolys lists the passable polygons whose bounds overlap the box around pos, closest first,
+// leaving out skip. At most eight are returned.
+func (m *NavMesh) nearbyPolys(pos Vec3, radius float64, filter QueryFilter, skip int) []nearbyPoly {
+	halfExtents := Vec3{radius, radius, radius}
+	qmin, qmax := pos.Sub(halfExtents), pos.Add(halfExtents)
+	var out []nearbyPoly
+	for pi := range m.Polys {
+		p := &m.Polys[pi]
+		if pi == skip || !filter.allows(p) || !aabbOverlap(p.BoundsMin, p.BoundsMax, qmin, qmax) {
+			continue
+		}
+		cp, _ := m.ClosestPointOnPoly(pos, pi)
+		if d2 := cp.Sub(pos).Len2(); d2 <= radius*radius {
+			out = append(out, nearbyPoly{poly: pi, pt: cp, d2: d2})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].d2 != out[j].d2 {
+			return out[i].d2 < out[j].d2
+		}
+		return out[i].poly < out[j].poly
+	})
+	if len(out) > 8 {
+		out = out[:8]
+	}
+	return out
 }
 
 type astarNode struct {
@@ -1705,9 +1757,13 @@ func (m *NavMesh) stringPull3D(corridor []int, startPt, endPt Vec3, extraRadius 
 		if extraRadius > 0 {
 			va, vb = shrinkPortal(va, vb, extraRadius)
 		}
-		// Order (left, right) consistently using triArea2D(pa.Center, pb.Center, p).
+		// Order (left, right) as seen from inside pa looking at the shared edge. The direction is
+		// pa.Center toward the edge midpoint, which always crosses the edge. The line between the
+		// two polygon centers does not: for a long thin polygon next to a wide one it can pass
+		// beside the edge, which swaps left and right and sends the funnel to the wrong corner.
 		// Left is positive triArea2D, right is negative triArea2D.
-		if triArea2DXZ(pa.Center, pb.Center, va) < 0 {
+		mid := Vec3{X: (va.X + vb.X) / 2, Y: (va.Y + vb.Y) / 2, Z: (va.Z + vb.Z) / 2}
+		if triArea2DXZ(pa.Center, mid, va) < 0 {
 			va, vb = vb, va
 		}
 		portals = append(portals, funnelPortal{left: va, right: vb})

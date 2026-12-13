@@ -1,6 +1,8 @@
 package docs
 
 import (
+	"strings"
+
 	docsapp "m31labs.dev/gosx/examples/gosx-docs/app"
 	"m31labs.dev/gosx/route"
 )
@@ -9,9 +11,11 @@ func init() {
 	docsapp.RegisterDocsPage("Getting Started", "GoSX is a Go framework for server-rendered web apps.", route.FileModuleOptions{
 		Load: func(ctx *route.RouteContext, page route.FilePage) (any, error) {
 			return map[string]any{
-				"sample001":   docsapp.DocSample("getting-started/quickstart-install.bash.sample"),
-				"sample002":   docsapp.DocSample("getting-started/quickstart-init.bash.sample"),
-				"sample003":   docsapp.DocSample("getting-started/quickstart-run.bash.sample"),
+				"commands": strings.Join([]string{
+					strings.TrimSpace(docsapp.DocSample("getting-started/quickstart-install.bash.sample")),
+					strings.TrimSpace(docsapp.DocSample("getting-started/quickstart-init.bash.sample")),
+					strings.TrimSpace(docsapp.DocSample("getting-started/quickstart-run.bash.sample")),
+				}, "\n"),
 				"sample004":   docsapp.DocSample("getting-started/code-003.text.sample"),
 				"sample005":   docsapp.DocSample("getting-started/code-007.bash.sample"),
 				"sample006":   docsapp.DocSample("getting-started/quickstart-page.gosx.sample"),

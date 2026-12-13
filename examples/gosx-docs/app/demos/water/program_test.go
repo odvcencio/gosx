@@ -926,7 +926,7 @@ func TestWaterUniformUploadDedupSkipsUnchangedFrames(t *testing.T) {
 	webgpuSource := readWaterWebGPURuntimeSource(t)
 
 	for _, want := range []string{
-		"function waterUniformSnapshotChanged(system, waterState: any) {",
+		"function waterUniformSnapshotChanged(system: any, waterState: any) {",
 		"var WATER_UNIFORM_VOLATILE_WORDS = 6;",
 		"if (waterUniformSnapshotChanged(system, waterState)) {",
 		"device.queue.writeBuffer(system.uniformBuffer, 0, commitUniformData);",
@@ -936,7 +936,7 @@ func TestWaterUniformUploadDedupSkipsUnchangedFrames(t *testing.T) {
 		`data-gosx-scene3d-webgpu-water-uniform-uploads-skipped`,
 		// (b): the swapchain-reconfigure dirty check this audit verified
 		// (rather than needing to add).
-		"function configureWebGPUCanvas(telemetryState: any, device: any, canvas) {\n    var target = canvas || (telemetryState.gpuCtx && telemetryState.gpuCtx.canvas) || null;\n    var key = sceneWebGPUSurfaceKey(telemetryState, device, target);\n    if (key === telemetryState.configuredSurfaceKey) return false;",
+		"function configureWebGPUCanvas(telemetryState: any, device: any, canvas?: any) {\n    var target = canvas || (telemetryState.gpuCtx && telemetryState.gpuCtx.canvas) || null;\n    var key = sceneWebGPUSurfaceKey(telemetryState, device, target);\n    if (key === telemetryState.configuredSurfaceKey) return false;",
 	} {
 		if !strings.Contains(webgpuSource, want) {
 			t.Fatalf("Scene3D WebGPU water runtime missing uniform-upload churn-audit source %q", want)

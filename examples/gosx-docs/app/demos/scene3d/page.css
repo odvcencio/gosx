@@ -47,10 +47,10 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-xs);
-  width: min(24.5rem, calc(100% - 2 * var(--space-lg)));
+  width: min(21rem, calc(100% - 2 * var(--space-lg)));
   max-width: min(26rem, calc(100% - 2 * var(--space-lg)));
   padding: var(--space-md) var(--space-lg);
-  background: color-mix(in srgb, var(--color-canvas) 92%, transparent);
+  background: var(--color-surface-glass-strong);
   border: 1px solid var(--color-border-strong);
   border-left: 2px solid var(--demo-accent);
   border-radius: var(--radius-md);
@@ -163,9 +163,9 @@
 }
 
 /* Responsive — smaller overlay on narrow viewports */
-@media (max-width: 700px) {
+@media (max-width: 75rem) {
   .scene3d-showcase { display: flex; flex-direction: column; min-height: 0; overflow: visible; }
-  .scene3d-showcase__canvas { position: relative; inset: auto; flex: none; height: 22rem; overflow: hidden; }
+  .scene3d-showcase__canvas { position: relative; inset: auto; flex: none; height: clamp(18rem, 69vw, 32rem); overflow: hidden; }
   .scene3d-showcase__overlay {
     position: relative;
     top: auto;

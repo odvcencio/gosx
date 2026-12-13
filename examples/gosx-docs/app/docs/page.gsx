@@ -28,7 +28,7 @@ func Page() Node {
 					<div class="docs-examples">
 						<Each of={data.demos} as="demo">
 							<a href={"/demos/" + demo.Slug} data-gosx-native="true">
-								<img src={demo.PosterPath} width="480" height="270" loading="lazy" alt="" />
+								<img src={demo.PosterPath} width="96" height="60" loading="lazy" alt="" />
 								<span>{demo.Title}</span>
 							</a>
 						</Each>
@@ -78,23 +78,14 @@ func Page() Node {
 				</div>
 				<div class="docs-examples">
 					<a href="/docs/guides/smoke" data-gosx-link="true">
-						<img src="/demos/posters/eulerian.webp" width="640" height="360" alt="" />
-						<strong>Simulate smoke</strong>
-						<span class="docs-example__outcome">Turn a Go fluid simulation into a moving plume.</span>
+						<img src="/demos/posters/eulerian.webp" width="96" height="60" alt="" />
+						<span>Simulate smoke</span>
 					</a>
 					<a href="/docs/guides/deformables" data-gosx-link="true">
-						<img src="/demos/posters/deformable.webp" width="640" height="360" alt="" />
-						<strong>Explore cloth and contact</strong>
-						<span class="docs-example__outcome">Drop fabric onto a moving collider.</span>
+						<img src="/demos/posters/deformable.webp" width="96" height="60" alt="" />
+						<span>Explore cloth and contact</span>
 					</a>
 				</div>
-				<a class="docs-featured" href="/docs/scene3d-performance" data-gosx-link="true">
-					<img src="/demos/posters/beacon.webp" width="640" height="360" alt="" />
-					<span>
-						<strong>Profile Blackglass Coast</strong>
-						<span>Trace a frame from Go commands to the GPU.</span>
-					</span>
-				</a>
 			</section>
 		</If>
 		<section id="browse" class="docs-directory" aria-labelledby="docs-directory-title">

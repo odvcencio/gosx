@@ -142,7 +142,7 @@ func ShowcaseSceneWithMaterial(value string) scene.Props {
 		ControlTarget:          scene.Vec3(0, 0, 0),
 		EventSignalNamespace:   "checkers.pick",
 		Camera: scene.PerspectiveCamera{
-			Position: scene.Vec3(0, 8.2, 10.4),
+			Position: scene.Vec3(0, 10.3, 12.1),
 			FOV:      45,
 			Near:     0.1,
 			Far:      80,

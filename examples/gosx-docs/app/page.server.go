@@ -23,34 +23,34 @@ func init() {
 					"scenes": []map[string]string{
 						{
 							"title": "Smoke around a cylinder", "href": "/demos/eulerian", "poster": "/demos/posters/eulerian.webp",
-							"description": "Paint smoke into the flow and watch the wake split around a cylinder.",
+							"description": "Paint smoke and watch eddies form in the wake.",
 							"lesson":      "Follow the fluid solver", "guide": "/docs/guides/smoke",
 						},
 						{
 							"title": "Cloth and soft bodies", "href": "/demos/deformable", "poster": "/demos/posters/deformable.webp",
-							"description": "Watch cloth fold over a moving sphere and a brass arm. Requires WebGPU.",
+							"description": "Compare two Eos cloth models. Requires WebGPU.",
 							"lesson":      "Explore the cloth simulation", "guide": "/docs/guides/deformables",
 						},
 						{
 							"title": "Solar system", "href": "/demos/orrery", "poster": "/demos/posters/orrery.webp",
-							"description": "Pause three planets mid-orbit and turn the camera to inspect the clockwork.",
+							"description": "Zoom in and orbit a planet.",
 							"lesson":      "Build a Scene3D world", "guide": "/docs/scene3d",
 						},
 					},
 					"projects": []map[string]string{
 						{
 							"title": "Compose a page", "guide": "/docs/components",
-							"description": "Pass typed Go values to a component and inspect the HTML it renders.",
+							"description": "Render Go values as HTML.",
 							"example":     "Typed components", "href": "/docs/typed-live",
 						},
 						{
 							"title": "Add interactivity", "guide": "/docs/islands",
-							"description": "Make one part of a server-rendered page respond to a click with an island.",
+							"description": "Handle a click in an island.",
 							"example":     "Compiler playground", "href": "/demos/playground",
 						},
 						{
 							"title": "Edit together", "guide": "/docs/hubs",
-							"description": "Open the editor in two tabs and watch edits travel through a hub.",
+							"description": "Sync edits across tabs with a hub.",
 							"example":     "Live editor", "href": "/demos/collab",
 						},
 					},

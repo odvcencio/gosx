@@ -1,7 +1,7 @@
 .performance-page {
   width: min(100% - 2 * var(--space-md), 74rem);
   margin: 0 auto;
-  padding: var(--space-2xl) 0 var(--space-3xl);
+  padding: calc(var(--site-nav-offset) + var(--space-xl)) 0 var(--space-3xl);
   color: var(--color-text);
 }
 
@@ -19,7 +19,7 @@
 .performance-header h1 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: var(--type-hero);
+  font-size: var(--type-display-hero);
   line-height: var(--lh-headline);
   letter-spacing: var(--ls-display);
 }
@@ -243,3 +243,7 @@
     grid-template-columns: 1fr;
   }
 }
+
+.performance-table { font-variant-numeric: tabular-nums; }
+.performance-table tbody tr:is(:hover, :focus-within) { background: var(--surface-hover); }
+.performance-table-wrap:focus-visible { outline-offset: 2px; }
