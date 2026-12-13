@@ -56,21 +56,21 @@ var sceneIRFieldMutators = map[string]func(ir *SceneIR){
 		ir.Environment.AmbientColor = "#123456"
 		ir.Environment.AmbientIntensity = 0.42
 	},
-	"PostEffects":          func(ir *SceneIR) { ir.PostEffects = append(ir.PostEffects, BloomIR{Threshold: 0.55}) },
-	"PostFXMaxPixels":      func(ir *SceneIR) { ir.PostFXMaxPixels = PostFXMaxPixels720p },
-	"ShadowMaxPixels":      func(ir *SceneIR) { ir.ShadowMaxPixels = 4096 },
-	"ShadowAtlas":          func(ir *SceneIR) { ir.ShadowAtlas = true },
-	"ShadowAtlasSize":      func(ir *SceneIR) { ir.ShadowAtlasSize = 2048 },
-	"ShadowAtlasMaxPixels": func(ir *SceneIR) { ir.ShadowAtlasMaxPixels = 1048576 },
-	"GPUDriven":            func(ir *SceneIR) { ir.GPUDriven = &GPUDrivenIR{Occlusion: true, ShadowCulling: true} },
-	"QualityLadder":        func(ir *SceneIR) { ir.QualityLadder = append(ir.QualityLadder, QualityRungIR{Name: "low"}) },
-	"QualityStartRung":     func(ir *SceneIR) { ir.QualityStartRung = 2 },
-	"AdaptiveCooldownMS": func(ir *SceneIR) { ir.AdaptiveCooldownMS = 1500 },
+	"PostEffects":              func(ir *SceneIR) { ir.PostEffects = append(ir.PostEffects, BloomIR{Threshold: 0.55}) },
+	"PostFXMaxPixels":          func(ir *SceneIR) { ir.PostFXMaxPixels = PostFXMaxPixels720p },
+	"ShadowMaxPixels":          func(ir *SceneIR) { ir.ShadowMaxPixels = 4096 },
+	"ShadowAtlas":              func(ir *SceneIR) { ir.ShadowAtlas = true },
+	"ShadowAtlasSize":          func(ir *SceneIR) { ir.ShadowAtlasSize = 2048 },
+	"ShadowAtlasMaxPixels":     func(ir *SceneIR) { ir.ShadowAtlasMaxPixels = 1048576 },
+	"GPUDriven":                func(ir *SceneIR) { ir.GPUDriven = &GPUDrivenIR{Occlusion: true, ShadowCulling: true} },
+	"QualityLadder":            func(ir *SceneIR) { ir.QualityLadder = append(ir.QualityLadder, QualityRungIR{Name: "low"}) },
+	"QualityStartRung":         func(ir *SceneIR) { ir.QualityStartRung = 2 },
+	"AdaptiveCooldownMS":       func(ir *SceneIR) { ir.AdaptiveCooldownMS = 1500 },
 	"AdaptiveSevereCooldownMS": func(ir *SceneIR) { ir.AdaptiveSevereCooldownMS = 750 },
 	"AutoQualityGovernor": func(ir *SceneIR) {
 		ir.AutoQualityGovernor = &AutoQualityGovernorIR{TargetFrameMS: 33.3, CooldownMS: 1500, SevereCooldownMS: 750}
 	},
-	"PointQualityGroups":   func(ir *SceneIR) { ir.PointQualityGroups = map[string]string{"dust": "props"} },
+	"PointQualityGroups": func(ir *SceneIR) { ir.PointQualityGroups = map[string]string{"dust": "props"} },
 	"BackendCaps": func(ir *SceneIR) {
 		ir.BackendCaps = &capability.BackendCaps{Capable: []capability.Backend{"webgl"}}
 	},
@@ -513,8 +513,8 @@ var sceneIRFieldPolicies = map[string]sceneIRFieldPolicy{
 		changed: func(previous, next *SceneIR) bool { return previous.AdaptiveCooldownMS != next.AdaptiveCooldownMS },
 	},
 	"AdaptiveSevereCooldownMS": {
-		policy:  sceneIRRemount,
-		reason:  "The auto governor's severe-miss cooldown, read at mount from the authored props; no command kind retunes it through the diff protocol.",
+		policy: sceneIRRemount,
+		reason: "The auto governor's severe-miss cooldown, read at mount from the authored props; no command kind retunes it through the diff protocol.",
 		changed: func(previous, next *SceneIR) bool {
 			return previous.AdaptiveSevereCooldownMS != next.AdaptiveSevereCooldownMS
 		},

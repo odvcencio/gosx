@@ -278,14 +278,14 @@ func qualityLadderWarnings(rungs []QualityRung, startRung int, adaptiveQuality *
 // budget from the GOSX-01 acceptance check (p95 <= 33.3 ms, >= 30 fps).
 // Authors targeting a locked 60 fps should set TargetFrameMS to ~16.7.
 const (
-	AutoQualityDefaultTargetMS          = 33.3
-	AutoQualityDefaultSevereMS          = 50.0
-	AutoQualityDefaultCooldownMS        = 1500.0
-	AutoQualityDefaultSevereCooldownMS  = 750.0
-	AutoQualityDefaultBadFrames         = 20
-	AutoQualityDefaultSevereFrames      = 3
-	AutoQualityDefaultPromoteFrames     = 120
-	AutoQualityDefaultPromoteThreshold  = 0.7
+	AutoQualityDefaultTargetMS         = 33.3
+	AutoQualityDefaultSevereMS         = 50.0
+	AutoQualityDefaultCooldownMS       = 1500.0
+	AutoQualityDefaultSevereCooldownMS = 750.0
+	AutoQualityDefaultBadFrames        = 20
+	AutoQualityDefaultSevereFrames     = 3
+	AutoQualityDefaultPromoteFrames    = 120
+	AutoQualityDefaultPromoteThreshold = 0.7
 )
 
 // AutoQualityGovernor is the authored configuration for the auto quality
@@ -365,21 +365,21 @@ func (g AutoQualityGovernor) Resolve() AutoQualityGovernor {
 func (g AutoQualityGovernor) severeThresholdMS() float64 {
 	sev := math.Min(g.SevereFrameMS, 2*g.TargetFrameMS)
 	if sev <= g.TargetFrameMS {
-		sev = 1.5 * g.TargetFrameMS
+		sev = float64(1.5 * g.TargetFrameMS)
 	}
 	return sev
 }
 
 // AutoQualityGovernorIR is the wire shape of a resolved governor.
 type AutoQualityGovernorIR struct {
-	TargetFrameMS     float64 `json:"targetFrameMS,omitempty"`
-	SevereFrameMS     float64 `json:"severeFrameMS,omitempty"`
-	CooldownMS        float64 `json:"cooldownMS,omitempty"`
-	SevereCooldownMS  float64 `json:"severeCooldownMS,omitempty"`
-	BadFrames         int     `json:"badFrames,omitempty"`
-	SevereFrames      int     `json:"severeFrames,omitempty"`
-	PromoteFrames     int     `json:"promoteFrames,omitempty"`
-	PromoteThreshold  float64 `json:"promoteThreshold,omitempty"`
+	TargetFrameMS    float64 `json:"targetFrameMS,omitempty"`
+	SevereFrameMS    float64 `json:"severeFrameMS,omitempty"`
+	CooldownMS       float64 `json:"cooldownMS,omitempty"`
+	SevereCooldownMS float64 `json:"severeCooldownMS,omitempty"`
+	BadFrames        int     `json:"badFrames,omitempty"`
+	SevereFrames     int     `json:"severeFrames,omitempty"`
+	PromoteFrames    int     `json:"promoteFrames,omitempty"`
+	PromoteThreshold float64 `json:"promoteThreshold,omitempty"`
 }
 
 func autoQualityGovernorSceneIR(g AutoQualityGovernor) *AutoQualityGovernorIR {
@@ -445,13 +445,13 @@ type AutoQualityGovernorState struct {
 	RungCount int
 	RungIndex int
 
-	LastFrameMS   float64
-	EWMAFrameMS   float64
-	P95FrameMS    float64
-	ValidSamples  int
-	BadFrames     int
-	GoodFrames    int
-	SevereFrames  int
+	LastFrameMS  float64
+	EWMAFrameMS  float64
+	P95FrameMS   float64
+	ValidSamples int
+	BadFrames    int
+	GoodFrames   int
+	SevereFrames int
 	// CooldownUntilMS gates sustained demotions and promotions.
 	CooldownUntilMS float64
 	// SevereCooldownUntilMS gates the severe fast path; it is shorter than
@@ -488,7 +488,7 @@ func (s *AutoQualityGovernorState) recordSample(frameMS float64) {
 	s.LastFrameMS = frameMS
 	s.ValidSamples++
 	if s.EWMAFrameMS > 0 {
-		s.EWMAFrameMS = s.EWMAFrameMS*0.65 + frameMS*0.35
+		s.EWMAFrameMS = float64(s.EWMAFrameMS*0.65) + float64(frameMS*0.35)
 	} else {
 		s.EWMAFrameMS = frameMS
 	}
@@ -505,7 +505,7 @@ func (s *AutoQualityGovernorState) recordSample(frameMS float64) {
 	sorted := make([]float64, s.n)
 	copy(sorted, s.samples[:s.n])
 	slices.Sort(sorted)
-	idx := int(math.Ceil(float64(s.n)*0.95)) - 1
+	idx := int(math.Ceil(float64(float64(s.n)*0.95))) - 1
 	if idx < 0 {
 		idx = 0
 	} else if idx >= s.n {
@@ -607,4 +607,3 @@ func (s *AutoQualityGovernorState) Observe(frameMS, nowMS float64) (changed bool
 	}
 	return false, ""
 }
-
