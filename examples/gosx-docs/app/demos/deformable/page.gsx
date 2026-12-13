@@ -59,13 +59,23 @@ func Page() Node {
 				<h3>Surface</h3>
 				<nav class="deformable-nav deformable-surfaces deformable-swatches" aria-label="Surface">
 					<Each of={data.surfaces} as="choice">
-						<a data-gosx-native="true" data-swatch={choice.Slug} href={choice.Href} aria-current={choice.Current ? "true" : nil}>{choice.Label}</a>
+						<a
+							data-gosx-native="true"
+							data-swatch={choice.Slug}
+							href={choice.Href}
+							aria-current={choice.Current ? "true" : nil}
+						>{choice.Label}</a>
 					</Each>
 				</nav>
 				<h3>Lighting</h3>
 				<nav class="deformable-nav deformable-lights deformable-swatches" aria-label="Lighting">
 					<Each of={data.lights} as="choice">
-						<a data-gosx-native="true" data-swatch={choice.Slug} href={choice.Href} aria-current={choice.Current ? "true" : nil}>{choice.Label}</a>
+						<a
+							data-gosx-native="true"
+							data-swatch={choice.Slug}
+							href={choice.Href}
+							aria-current={choice.Current ? "true" : nil}
+						>{choice.Label}</a>
 					</Each>
 				</nav>
 				<details class="deformable-solver">

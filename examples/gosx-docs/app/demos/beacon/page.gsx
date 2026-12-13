@@ -159,18 +159,8 @@ func CoastViews(props struct{ View, Period string }) Node {
 				onClick={selectPeriod("golden-hour")}
 				title="Jump to late afternoon"
 			>Golden hour</button>
-			<button
-				type="button"
-				class="bgb__link"
-				onClick={selectPeriod("blue-hour")}
-				title="Jump to dusk"
-			>Blue hour</button>
-			<button
-				type="button"
-				class="bgb__link"
-				onClick={selectPeriod("noon")}
-				title="Jump to midday"
-			>Midday</button>
+			<button type="button" class="bgb__link" onClick={selectPeriod("blue-hour")} title="Jump to dusk">Blue hour</button>
+			<button type="button" class="bgb__link" onClick={selectPeriod("noon")} title="Jump to midday">Midday</button>
 		</nav>
 	</div>
 }
@@ -219,21 +209,9 @@ func CoastChart(props struct{ DriftX, DriftZ, BellX, BellZ, StarX, StarZ float64
 				aria-label="Coastal survey chart with live ship position"
 			>
 				<image href="/api/blackglass-chart.svg" x="-245" y="-430" width="600" height="480" />
-				<a
-					href="#coast-course"
-					onClick={plot("drift-isle")}
-					aria-label="Plot Drift Isle"
-				><circle cx={props.DriftX} cy={props.DriftZ} r="1.2" /><text x={props.DriftX+2} y={props.DriftZ-2}>Drift Isle</text></a>
-				<a
-					href="#coast-course"
-					onClick={plot("bell-rock")}
-					aria-label="Plot Bell Rock"
-				><circle cx={props.BellX} cy={props.BellZ} r="1.2" /><text x={props.BellX+2} y={props.BellZ-2}>Bell Rock</text></a>
-				<a
-					href="#coast-course"
-					onClick={plot("starglass")}
-					aria-label="Plot Starglass Isle"
-				><circle cx={props.StarX} cy={props.StarZ} r="1.2" /><text x={props.StarX+2} y={props.StarZ-2}>Starglass Isle</text></a>
+				<a href="#coast-course" onClick={plot("drift-isle")} aria-label="Plot Drift Isle"><circle cx={props.DriftX} cy={props.DriftZ} r="1.2" /><text x={props.DriftX+2} y={props.DriftZ-2}>Drift Isle</text></a>
+				<a href="#coast-course" onClick={plot("bell-rock")} aria-label="Plot Bell Rock"><circle cx={props.BellX} cy={props.BellZ} r="1.2" /><text x={props.BellX+2} y={props.BellZ-2}>Bell Rock</text></a>
+				<a href="#coast-course" onClick={plot("starglass")} aria-label="Plot Starglass Isle"><circle cx={props.StarX} cy={props.StarZ} r="1.2" /><text x={props.StarX+2} y={props.StarZ-2}>Starglass Isle</text></a>
 				<g data-coast-map-ship transform={nav.Get().MapTransform+(overview.Get()?" scale(3)":"")}><path d="M0 -4L1.7 2L0 1L-1.7 2Z" /></g>
 			</svg>
 			<p class="bgb__map-legend">N ↑ · select an island to plot its landing</p>
@@ -257,35 +235,13 @@ func CoastChart(props struct{ DriftX, DriftZ, BellX, BellZ, StarX, StarZ float64
 					onInput={edit}
 				 />
 				<span>degrees</span>
-				<button
-					type="button"
-					onClick={hold}
-					disabled={!nav.Get().Sailing}
-					hidden={nav.Get().Held}
-				>Hold course</button>
-				<button
-					type="button"
-					onClick={send("release-course")}
-					hidden={!nav.Get().Held}
-				>Release course</button>
+				<button type="button" onClick={hold} disabled={!nav.Get().Sailing} hidden={nav.Get().Held}>Hold course</button>
+				<button type="button" onClick={send("release-course")} hidden={!nav.Get().Held}>Release course</button>
 			</div>
 			<div class="bgb__chart-actions">
-				<button
-					type="button"
-					onClick={send("helm")}
-					disabled={!nav.Get().Ready}
-				>{nav.Get().HelmLabel}</button>
-				<button
-					type="button"
-					onClick={trim(1)}
-					disabled={!nav.Get().Sailing}
-					hidden={nav.Get().Trim>0.95}
-				>Full sail</button>
-				<button
-					type="button"
-					onClick={trim(0)}
-					hidden={nav.Get().Trim<=0.95}
-				>Lower sail</button>
+				<button type="button" onClick={send("helm")} disabled={!nav.Get().Ready}>{nav.Get().HelmLabel}</button>
+				<button type="button" onClick={trim(1)} disabled={!nav.Get().Sailing} hidden={nav.Get().Trim>0.95}>Full sail</button>
+				<button type="button" onClick={trim(0)} hidden={nav.Get().Trim<=0.95}>Lower sail</button>
 			</div>
 			<button type="button" onClick={land} disabled={!nav.Get().CanLand}>{nav.Get().LandingLabel}</button>
 			<p class="bgb__chart-destination" role="status">{nav.Get().Destination}</p>
@@ -381,11 +337,7 @@ func CoastPocket() Node {
 			aria-label="Pull out the Game Boy"
 		>Game Boy</button>
 		<dialog id="coast-handheld" class="bgb__handheld-dialog" aria-label="Pocket handheld">
-			<button
-				class="bgb__handheld-close"
-				type="button"
-				onClick={setOpen(false)}
-			>Put away · Esc</button>
+			<button class="bgb__handheld-close" type="button" onClick={setOpen(false)}>Put away · Esc</button>
 			<p class="bgb__handheld-sailing" hidden={!nav.Get().Held}>Course held · the ship is sailing</p>
 		</dialog>
 	</div>
