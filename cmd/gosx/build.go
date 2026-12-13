@@ -547,7 +547,7 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 	// Build WASM with the best available production runtime. Development
 	// always keeps the standard Go toolchain loop.
 	type wasmResult struct {
-		data         []byte
+		gzipSize     int64
 		asset        HashedAsset
 		compiler     string
 		label        string
@@ -575,6 +575,30 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 
 	buildOneWASM := func(result *wasmResult, compiler wasmCompiler, name, outputName string, extraTags ...string) error {
 		tmpPath := filepath.Join(distDir, outputName+".wasm.tmp")
+		// Only staged paths own tmpPath; the non-perf prebuilt fast path
+		// never creates it.
+		if compiler != wasmCompilerPrebuilt || opts.PerfAppID != "" {
+			defer func() { _ = os.Remove(tmpPath) }()
+		}
+		writeRuntimeWASM := writeHashed
+		if opts.Dev {
+			writeRuntimeWASM = writeHashedWithoutCompressedSidecars
+		}
+		// finish records the asset and its gzip size while data is live,
+		// so callers never retain compiled bytes just for logging.
+		finish := func(data []byte) error {
+			asset, err := writeRuntimeWASM(runtimeDir, outputName, ".wasm", data)
+			if err != nil {
+				return fmt.Errorf("write wasm asset: %w", err)
+			}
+			result.asset = asset
+			if asset.GzipSize > 0 {
+				result.gzipSize = asset.GzipSize
+			} else {
+				result.gzipSize = int64(gzip_c_len(data))
+			}
+			return nil
+		}
 
 		switch compiler {
 		case wasmCompilerTinyGo:
@@ -601,6 +625,12 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 			}
 			if err := validateWASMFraming(data); err != nil {
 				return fmt.Errorf("invalid prebuilt WASM: %w", err)
+			}
+			if opts.PerfAppID == "" {
+				// Verified framing-checked bytes go straight to the asset
+				// writer: no stage-to-disk, reread, or second validation.
+				result.compiler = string(wasmCompilerPrebuilt)
+				return finish(data)
 			}
 			if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
 				return fmt.Errorf("stage prebuilt runtime %s: %w", name, err)
@@ -637,18 +667,7 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 		if err := validateWASMFraming(data); err != nil {
 			return fmt.Errorf("invalid WASM before hashing: %w", err)
 		}
-		writeRuntimeWASM := writeHashed
-		if opts.Dev {
-			writeRuntimeWASM = writeHashedWithoutCompressedSidecars
-		}
-		asset, err := writeRuntimeWASM(runtimeDir, outputName, ".wasm", data)
-		if err != nil {
-			return fmt.Errorf("write wasm asset: %w", err)
-		}
-		result.data = data
-		result.asset = asset
-		_ = os.Remove(tmpPath)
-		return nil
+		return finish(data)
 	}
 
 	// Keep every capability-linked variant, but respect the caller's existing
@@ -695,11 +714,9 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 		collabResult.asset,
 		runtimeResult.asset,
 	)
-	gzEst := gzip_c_len(runtimeResult.data)
-	fmt.Printf("    %s (%d bytes, %dKB gz, built with %s)\n", runtimeResult.asset.File, runtimeResult.asset.Size, gzEst/1024, runtimeResult.compiler)
+	fmt.Printf("    %s (%d bytes, %dKB gz, built with %s)\n", runtimeResult.asset.File, runtimeResult.asset.Size, runtimeResult.gzipSize/1024, runtimeResult.compiler)
 	for _, result := range []*wasmResult{&coreResult, &engineResult, &collabResult} {
-		gzEst := gzip_c_len(result.data)
-		fmt.Printf("    %s (%d bytes, %dKB gz, built with %s, %s)\n", result.asset.File, result.asset.Size, gzEst/1024, result.compiler, result.label)
+		fmt.Printf("    %s (%d bytes, %dKB gz, built with %s, %s)\n", result.asset.File, result.asset.Size, result.gzipSize/1024, result.compiler, result.label)
 	}
 
 	// Process islands result
@@ -708,8 +725,7 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 			return fmt.Errorf("wasm islands-only runtime build with %s: %w", compiler, islandsResult.err)
 		} else {
 			manifest.Runtime.WASMIslands = islandsResult.asset
-			gzEst := gzip_c_len(islandsResult.data)
-			fmt.Printf("    %s (%d bytes, %dKB gz, built with %s, islands-only)\n", islandsResult.asset.File, islandsResult.asset.Size, gzEst/1024, islandsResult.compiler)
+			fmt.Printf("    %s (%d bytes, %dKB gz, built with %s, islands-only)\n", islandsResult.asset.File, islandsResult.asset.Size, islandsResult.gzipSize/1024, islandsResult.compiler)
 		}
 	}
 

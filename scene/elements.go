@@ -18,6 +18,7 @@ type Scene3DProps struct {
 }
 
 type MeshElementProps struct {
+	DoubleSided          *bool
 	ID                 string
 	MaterialIndex      int
 	Transform          IRTransform
@@ -71,6 +72,7 @@ type PointsElementProps struct {
 }
 
 type InstancedMeshElementProps struct {
+	DoubleSided     *bool
 	ID              string
 	MaterialIndex   int
 	Count           int
@@ -171,6 +173,7 @@ func LowerMesh(props MeshElementProps) IRNode {
 			AnimationFadeInMS:  nonNegativeIntPtr(props.AnimationFadeInMS),
 			AnimationFadeOutMS: nonNegativeIntPtr(props.AnimationFadeOutMS),
 			Loop:               props.Loop,
+			DoubleSided:        props.DoubleSided,
 		},
 	}
 }
@@ -224,6 +227,7 @@ func LowerInstancedMesh(props InstancedMeshElementProps) IRNode {
 			ReceiveShadow:   props.ReceiveShadow,
 			Overlay:         normalizeOverlay(props.Overlay),
 			OverlayOrder:    overlayOrderFor(normalizeOverlay(props.Overlay), props.OverlayOrder),
+			DoubleSided:     props.DoubleSided,
 		},
 	}
 }

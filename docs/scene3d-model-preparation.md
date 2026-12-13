@@ -250,6 +250,8 @@ such as `meshes[0].primitives[1].indices` and its accessor.
   Translation and scale use float `VEC3` accessors. Rotation uses a float
   or normalized signed byte or short `VEC4`. Custom attributes such as
   `_ID` participate in count checks even when the renderer ignores them.
+- Morph targets must reference existing accessors with the same vertex
+  count as the base primitive. Missing or short streams fail preflight.
 - Vertex streams must agree on their vertex count. Before preserving or
   expanding indices, the loader checks that each unsigned scalar index
   addresses a vertex.

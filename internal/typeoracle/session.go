@@ -79,11 +79,8 @@ type Session struct {
 	// the package type-checked cleanly (or there was nothing to check).
 	Diagnostics []ir.Diagnostic
 
-	// Files is the .gsx package this session loaded, exactly as
-	// transpile.LoadPackage(Dir) or LoadPackageDir returned it. A query
-	// that needs a component's declared props type name reads it from
-	// here (Files[i].Program.Components[j].PropsType) rather than
-	// re-deriving it.
+	// Files holds the checked sources and lowered programs. Queries can read
+	// declared props types after the caller releases the syntax trees.
 	Files []transpile.PackageFile
 
 	// componentProps maps a strict component's name to its declared
@@ -106,11 +103,12 @@ func LoadWithOptions(ctx context.Context, dir string, opts Options) (*Session, e
 	if err != nil {
 		return nil, err
 	}
-	files, err := transpile.LoadPackageDir(abs)
+	pkg, err := transpile.LoadParsedPackageDir(abs)
 	if err != nil {
 		return nil, err
 	}
-	return loadFiles(ctx, abs, files, opts)
+	defer pkg.Release()
+	return LoadParsedPackage(ctx, abs, pkg, opts)
 }
 
 // LoadFile type-checks the .gsx package containing path — every .gsx file
@@ -122,18 +120,23 @@ func LoadFile(ctx context.Context, path string) (*Session, error) {
 
 // LoadFileWithOptions is LoadFile with an explicit Go command environment.
 func LoadFileWithOptions(ctx context.Context, path string, opts Options) (*Session, error) {
-	files, err := transpile.LoadPackage(path)
+	pkg, err := transpile.LoadParsedPackage(path)
 	if err != nil {
 		return nil, err
 	}
-	abs, err := filepath.Abs(filepath.Dir(path))
-	if err != nil {
-		return nil, err
-	}
-	return loadFiles(ctx, abs, files, opts)
+	defer pkg.Release()
+	return LoadParsedPackage(ctx, filepath.Dir(path), pkg, opts)
 }
 
-func loadFiles(ctx context.Context, dir string, files []transpile.PackageFile, opts Options) (*Session, error) {
+// LoadParsedPackage checks a borrowed GSX snapshot alongside the Go files in
+// dir. The caller may release the syntax trees as soon as this call returns.
+// The resulting Session keeps the package sources and lowered programs.
+func LoadParsedPackage(ctx context.Context, dir string, pkg *transpile.ParsedPackage, opts Options) (*Session, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	files := pkg.Files()
 	session := &Session{
 		Dir:            dir,
 		Fset:           token.NewFileSet(),
@@ -144,11 +147,11 @@ func loadFiles(ctx context.Context, dir string, files []transpile.PackageFile, o
 		return session, nil
 	}
 
-	importNames, err := resolveImportNames(ctx, files, opts)
+	importNames, err := resolveImportNames(ctx, pkg, opts)
 	if err != nil {
 		return nil, fmt.Errorf("typeoracle: resolve import names: %w", err)
 	}
-	generated, err := transpile.TranspilePackageWithSharedImports(files, importNames, nil)
+	generated, err := pkg.Transpile(importNames, nil)
 	if err != nil {
 		return nil, fmt.Errorf("typeoracle: project package: %w", err)
 	}
@@ -215,9 +218,9 @@ func loadFiles(ctx context.Context, dir string, files []transpile.PackageFile, o
 			session.Diagnostics = append(session.Diagnostics, diagnosticFromTypesError(err))
 		},
 	}
-	pkg, _ := conf.Check(packageName, session.Fset, astFiles, info)
+	checked, _ := conf.Check(packageName, session.Fset, astFiles, info)
 	sortDiagnostics(session.Diagnostics)
-	session.Package = pkg
+	session.Package = checked
 	session.Info = info
 	return session, nil
 }
@@ -265,8 +268,9 @@ func sortDiagnostics(diags []ir.Diagnostic) {
 // the same idiom strictcheck.resolveImportNames uses for the same reason:
 // transpile needs the real name to emit a resolvable selector for a call
 // through that import.
-func resolveImportNames(ctx context.Context, files []transpile.PackageFile, opts Options) (map[string]string, error) {
-	imports := transpile.UnaliasedImportPaths(files)
+func resolveImportNames(ctx context.Context, pkg *transpile.ParsedPackage, opts Options) (map[string]string, error) {
+	files := pkg.Files()
+	imports := pkg.UnaliasedImportPaths()
 	if len(imports) == 0 || len(files) == 0 {
 		return nil, nil
 	}

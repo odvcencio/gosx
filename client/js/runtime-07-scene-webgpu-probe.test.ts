@@ -27,7 +27,7 @@ const {
 test("Scene3D animation loop supports foreground frame caps", () => {
   const mount = readSceneMountSrc();
 
-  assert.match(mount, /function sceneAnimationFrameIntervalMS\(reason\)/);
+  assert.match(mount, /function sceneAnimationFrameIntervalMS\(reason\s*\)/);
   assert.match(mount, /props && props\.frameIntervalMS/);
   assert.match(mount, /props && props\.maxFrameRate/);
   assert.match(mount, /props && props\.maxFPS/);
@@ -114,10 +114,10 @@ test("Scene3D world lines and textured surfaces are WebGPU-native", () => {
   assert.match(webgpu, /primitive: \{ topology: topology \}/);
   assert.match(webgpu, /function wgpuCreateSurfacePipeline/);
   assert.match(webgpu, /function wgpuCreateThickLinePipeline/);
-  assert.match(webgpu, /function drawWorldLineEntries\(drawState\s*, device\s*, renderPass, entries, passName, frameBindGroup\)/);
-  assert.match(webgpu, /function drawThickWorldLineEntries\(drawState\s*, device\s*, renderPass, record, passName, frameBindGroup\)/);
-  assert.match(webgpu, /function drawScreenLines\(drawState\s*, device\s*, renderPass, bundle, frameBindGroup\)/);
-  assert.match(webgpu, /function drawSurfaceEntries\(drawState\s*, device\s*, renderPass, bundle, materials, passName, frameBindGroup\)/);
+  assert.match(webgpu, /function drawWorldLineEntries\(drawState\s*, device\s*, renderPass\s*, entries\s*, passName\s*, frameBindGroup\s*\)/);
+  assert.match(webgpu, /function drawThickWorldLineEntries\(drawState\s*, device\s*, renderPass\s*, record\s*, passName\s*, frameBindGroup\s*\)/);
+  assert.match(webgpu, /function drawScreenLines\(drawState\s*, device\s*, renderPass\s*, bundle\s*, frameBindGroup\s*\)/);
+  assert.match(webgpu, /function drawSurfaceEntries\(drawState\s*, device\s*, renderPass\s*, bundle\s*, materials\s*, passName\s*, frameBindGroup\s*\)/);
   assert.match(webgpu, /buildSceneWorldDrawPlan\(bundle, drawState\.worldDrawScratch\)/);
   assert.match(webgpu, /expandSceneThickLineIntoScratch\(/);
   assert.match(webgpu, /setIndexBuffer\(indexBuffer, "uint16"\)/);
@@ -136,7 +136,7 @@ test("Scene3D WebGPU supports tiered MSAA render targets", () => {
   const mount = readSceneMountSrc();
   const probe = fs.readFileSync(path.join(__dirname, "bootstrap-src", "16z-scene-webgpu-probe.ts"), "utf8");
 
-  assert.match(webgpu, /function createSceneWebGPURenderer\(canvas, options\)/);
+  assert.match(webgpu, /function createSceneWebGPURenderer\(canvas\s*, options\s*\)/);
   assert.match(webgpu, /function ensureMSAAColor\(pipeState\s*, device\s*, targetFormat\s*, width\s*, height\s*, sampleCount\s*\)/);
   assert.match(webgpu, /sampleCount: sampleCount/);
   assert.match(webgpu, /multisample: \{ count: Math\.max\(1, Math\.floor\(sampleCount \|\| 1\)\) \}/);
@@ -145,7 +145,7 @@ test("Scene3D WebGPU supports tiered MSAA render targets", () => {
   assert.match(webgpu, /function sceneWebGPUCanvasConfiguration\(telemetryState\s*\)/);
   assert.match(webgpu, /colorSpace: telemetryState\.activePresentation\.colorSpace/);
   assert.match(webgpu, /config\.toneMapping = \{ mode: telemetryState\.activePresentation\.toneMappingMode \}/);
-  assert.match(mount, /function sceneWebGPUOptions\(props, capability\)/);
+  assert.match(mount, /function sceneWebGPUOptions\(props\s*, capability\s*\)/);
   assert.match(mount, /const antialias = requestedSamples === 0\s*\?\s*sceneBool\(props && props\.antialias, tierAllowsMSAA\)\s*:\s*requestedSamples > 1;/);
   assert.match(mount, /msaaSamples: antialias \? 4 : 1/);
   assert.match(mount, /powerPreference: sceneWebGPUPowerPreference/);
@@ -178,6 +178,7 @@ test("Scene3D WebGPU probe negotiates optional features and exposes diagnostics"
     features: new Set([
       "timestamp-query",
       "indirect-first-instance",
+      "primitive-index",
       "shader-f16",
       "texture-compression-bc",
       "texture-compression-bc-sliced-3d",
@@ -262,6 +263,7 @@ test("Scene3D WebGPU probe negotiates optional features and exposes diagnostics"
     [
       "future-rendering-mode",
       "indirect-first-instance",
+      "primitive-index",
       "shader-f16",
       "subgroups",
       "subgroups-f16",
@@ -303,6 +305,38 @@ test("Scene3D WebGPU probe negotiates optional features and exposes diagnostics"
   assert.equal(env.context.__gosx_runtime_api.browserCapabilitySupported("webgpu:limit:maxComputeWorkgroupSizeX>128"), false);
   assert.equal(env.context.__gosx_runtime_api.browserCapabilitySupported("webgpu:missing-feature"), false);
 });
+
+for (const supported of [true, false]) {
+  test("Scene3D WebGPU probe requests primitive-index only when the adapter supports it (supported=" + supported + ")", async () => {
+    const descriptorHolder: { requiredFeatures?: string[] } = {};
+    const adapter = {
+      features: new Set(supported ? ["primitive-index"] : []),
+      limits: {},
+      requestDevice: async (next: { requiredFeatures?: string[] }) => {
+        descriptorHolder.requiredFeatures = next?.requiredFeatures || [];
+        return { lost: new Promise(() => {}), features: new Set(descriptorHolder.requiredFeatures), limits: {} };
+      },
+    };
+    const env = createContext({
+      enableWebGPU: true,
+      fetchRoutes: { "/gosx/bootstrap-feature-engines.js": { text: bootstrapFeatureEnginesSource } },
+      navigatorGPU: { requestAdapter: async () => adapter, getPreferredCanvasFormat: () => "rgba8unorm" },
+      manifest: { engines: [{
+        id: "gosx-engine-webgpu-primitive-index-probe", component: "GoSXScene3D", kind: "surface",
+        mountId: "probe-scene", props: { webgpuOptionalFeatures: true },
+        requiredCapabilities: ["webgpu"],
+      }] },
+    });
+    runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
+    runScript(bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
+    await flushAsyncWork();
+    assert.equal(await env.context.__gosx_scene3d_webgpu_probe_ready(), true);
+    const expected = supported ? ["primitive-index"] : [];
+    assert.deepEqual(Array.from(descriptorHolder.requiredFeatures || []), expected);
+    assert.deepEqual(Array.from(env.context.__gosx_scene3d_webgpu_diagnostics().requestedFeatures), expected);
+    assert.equal(env.context.__gosx_runtime_api.browserCapabilitySupported("webgpu:primitive-index"), supported);
+  });
+}
 
 test("Scene3D WebGPU probe keeps optional features opt-in for headless devices", async () => {
   let requestedDescriptor = null;

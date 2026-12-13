@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"m31labs.dev/gosx/buildmanifest"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +10,9 @@ import (
 	"testing"
 
 	"m31labs.dev/gosx"
+	"m31labs.dev/gosx/buildmanifest"
+	"m31labs.dev/gosx/client/vm"
+	"m31labs.dev/gosx/examples/internal/islandcheck"
 	"m31labs.dev/gosx/server"
 )
 
@@ -33,6 +35,62 @@ func TestCounterIslandCompiles(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `data-gosx-island="Counter"`) {
 		t.Fatalf("page does not mount the island: status %d\n%s", rec.Code, rec.Body)
 	}
+}
+
+func TestCounterStepHotSwap(t *testing.T) {
+	prog, _, err := compileIsland("counter.gsx", "Counter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	island := vm.NewIsland(prog, "{}")
+	t.Cleanup(island.Dispose)
+
+	check := func(want int) {
+		t.Helper()
+		for _, node := range island.CurrentTree().Nodes {
+			if node.Tag != "span" {
+				continue
+			}
+			current := island.CurrentTree()
+			var text string
+			for _, child := range node.Children {
+				text += current.Nodes[child].Text
+			}
+			if got := strings.Join(strings.Fields(text), " "); got != fmt.Sprintf("count is %d", want) {
+				t.Fatalf("count text = %q, want %q", got, fmt.Sprintf("count is %d", want))
+			}
+			return
+		}
+		t.Fatal("no <span> found in current tree")
+	}
+	click := func(label string) {
+		island.Dispatch(islandcheck.ClickHandler(t, island, label), "{}")
+	}
+
+	check(0)
+	click("+")
+	check(1)
+
+	source, err := os.ReadFile("counter.gsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.ReplaceAll(string(source), "onClick={step(-1)}", "onClick={step(-5)}")
+	edited = strings.ReplaceAll(edited, "onClick={step(1)}", "onClick={step(5)}")
+	path := filepath.Join(t.TempDir(), "counter.gsx")
+	if err := os.WriteFile(path, []byte(edited), 0644); err != nil {
+		t.Fatal(err)
+	}
+	prog2, _, err := compileIsland(path, "Counter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	island.SwapProgram(prog2)
+	check(1)
+	click("+")
+	check(6)
+	click("-")
+	check(1)
 }
 
 func TestStandaloneSetup(t *testing.T) {

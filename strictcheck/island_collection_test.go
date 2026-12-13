@@ -111,3 +111,60 @@ func TestCheckIslandEventValueRejectsPackageShadow(t *testing.T) {
 		t.Fatalf("ambiguous package/event binding accepted: %v", err)
 	}
 }
+
+func TestCheckIslandEventFactory(t *testing.T) {
+	dir := newCollectionModule(t)
+	path := filepath.Join(dir, "page.gsx")
+	mustWrite(t, path, `package app
+import state "m31labs.dev/gosx/signal"
+//gosx:island
+component Picker() {
+ draft := state.New("")
+ prefix := func(tag string) func() { return func() { draft.Set(tag + value) } }
+ reset := func(tag string) func() { return func() { draft.Set(tag) } }
+ return <section><input value={draft.Get()} onInput={prefix("a:")}/><input value={draft.Get()} onInput={prefix("b:")}/><button onClick={reset("clear")}>Clear</button></section>
+}
+`)
+	if err := CheckFile(context.Background(), path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCheckIslandScalarEventFactory(t *testing.T) {
+	const valid = `package app
+import state "m31labs.dev/gosx/signal"
+//gosx:island
+component Scalars() {
+ text := state.New("")
+ amount := state.New(0.0)
+ open := state.New(false)
+ total := state.New(0)
+ big := state.New[int64](0)
+ pick := func(view string) func() { return func() { text.Set(view) } }
+ trim := func(n float64) func() { return func() { amount.Set(n) } }
+ setOpen := func(v bool) func() { return func() { open.Set(v) } }
+ step := func(n int) func() { return func() { total.Set(total.Get() + n) } }
+ advance := func(n int64) func() { return func() { big.Set(big.Get() + n) } }
+ return <section>
+<button onClick={pick("Shore")}>{text.Get()}</button>
+<button onClick={trim(0.5)}>{amount.Get()}</button>
+<button onClick={setOpen(false)}>{open.Get()}</button>
+<button onClick={step(-1)}>{total.Get()}</button>
+<button onClick={advance(-2)}>{big.Get()}</button>
+</section>
+}
+`
+	check := func(t *testing.T, source string) error {
+		t.Helper()
+		dir := newCollectionModule(t)
+		path := filepath.Join(dir, "page.gsx")
+		mustWrite(t, path, source)
+		return CheckFile(context.Background(), path)
+	}
+	if err := check(t, valid); err != nil {
+		t.Fatal(err)
+	}
+	if err := check(t, strings.Replace(valid, "trim(0.5)", "trim(false)", 1)); err == nil {
+		t.Fatal("a bool argument was accepted for a float64 factory")
+	}
+}

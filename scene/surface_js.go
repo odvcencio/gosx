@@ -112,6 +112,15 @@ func (s *Surface) DispatchCommands(batch MountCommandBatch) (err error) {
 	return nil
 }
 
+// PatchUniforms patches uniform values in place via DispatchCommands.
+func (s *Surface) PatchUniforms(patches []UniformPatch) error {
+	cmd, err := PatchUniformsCommand(patches)
+	if err != nil {
+		return err
+	}
+	return s.DispatchCommands(MountCommandBatch{Commands: []Command{cmd}})
+}
+
 // OnFrameSubmitted subscribes to requested renderer submissions on this exact
 // mount. Cancel releases the JS callback; Dispose cancels every subscription.
 // The callback does not run for attempted, skipped, or partial frames.

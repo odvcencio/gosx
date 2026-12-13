@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/evanw/esbuild/pkg/api"
+
 	"m31labs.dev/gosx/internal/filepolicy"
 
 	"m31labs.dev/gosx"
@@ -117,7 +119,35 @@ func fileCSSCacheKey(cssPath string, layer server.CSSLayer, order int) string {
 	if cssPath == "" {
 		return ""
 	}
-	return strings.Join([]string{cssPath, string(layer), strconv.Itoa(order)}, "\x00")
+	mode := "dev"
+	if fileCSSMinifyEnabled() {
+		mode = "prod"
+	}
+	return strings.Join([]string{cssPath, string(layer), strconv.Itoa(order), mode}, "\x00")
+}
+
+func fileCSSMinifyEnabled() bool {
+	return filepolicy.Immutable() || os.Getenv("GOSX_STATIC_EXPORT") == "1"
+}
+
+// minifyFileCSS minifies inline CSS with whitespace-only esbuild transforms.
+// Any error or warning falls back to the original text so a stylesheet the
+// minifier cannot handle exactly is served unchanged.
+func minifyFileCSS(cssText string) string {
+	result := api.Transform(cssText, api.TransformOptions{
+		Loader:           api.LoaderCSS,
+		MinifyWhitespace: true,
+		LegalComments:    api.LegalCommentsInline,
+		Charset:          api.CharsetUTF8,
+	})
+	if len(result.Errors) > 0 || len(result.Warnings) > 0 {
+		return cssText
+	}
+	minified := string(result.Code)
+	if strings.Contains(strings.ToLower(minified), "</style") && !strings.Contains(strings.ToLower(cssText), "</style") {
+		return cssText
+	}
+	return minified
 }
 
 func fileCSSNode(root string, css cssFile, layer server.CSSLayer, order int, assets ...*fileCSSAssets) (gosx.Node, bool) {
@@ -149,6 +179,13 @@ func fileCSSNode(root string, css cssFile, layer server.CSSLayer, order int, ass
 		scopeID = fileCSSScopeID(css.path)
 		cssText = gosxcss.ScopeCSS(cssText, scopeID)
 	}
+	// entry.text and external CSS keep the original text (and therefore the
+	// content hash/integrity); only the inline node is minified, once here on
+	// cache miss.
+	inlineText := cssText
+	if fileCSSMinifyEnabled() {
+		inlineText = minifyFileCSS(cssText)
+	}
 
 	node := gosx.El("style",
 		gosx.Attrs(
@@ -160,7 +197,7 @@ func fileCSSNode(root string, css cssFile, layer server.CSSLayer, order int, ass
 			gosx.Attr("data-gosx-css-scope", scopeID),
 			gosx.Attr("data-gosx-file-css-scope", scopeID),
 		),
-		gosx.RawHTML(cssText),
+		gosx.RawHTML(inlineText),
 	)
 	fileCSSNodeCache.Store(cacheKey, cssNodeEntry{
 		modTimeNano: css.modTimeNano,

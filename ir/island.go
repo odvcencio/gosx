@@ -19,6 +19,29 @@ func LowerIsland(prog *Program, compIdx int) (*program.Program, error) {
 	return lowerIslandWithEvidence(prog, compIdx, nil)
 }
 
+// NewIslandLoweringSession returns a lowering closure for sequential use
+// within a single source render. It shallow-copies prog and its
+// aotSourceBindings so the caller's shared/cached IR is never mutated;
+// the copy carries a fresh per-session import memo, so repeated islands
+// with the same dir and sorted imports share one host resolution, with
+// no caching across sessions or renders.
+func NewIslandLoweringSession(prog *Program) func(int) (*program.Program, error) {
+	if prog == nil {
+		return func(int) (*program.Program, error) {
+			return nil, fmt.Errorf("island lowering session: nil program")
+		}
+	}
+	sessionProg := *prog
+	if prog.aotBindings != nil {
+		bindings := *prog.aotBindings
+		bindings.importMemo = &islandImportMemo{}
+		sessionProg.aotBindings = &bindings
+	}
+	return func(compIdx int) (*program.Program, error) {
+		return LowerIsland(&sessionProg, compIdx)
+	}
+}
+
 type islandExprOrigin struct {
 	span        Span
 	declaration string

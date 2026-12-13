@@ -781,7 +781,7 @@ test("bootstrap replays Scene3D GLB model animations when live sequence changes"
     ["play", "bend", { loop: true, speed: 1, weight: 1, fadeIn: 0 }],
     ["stop", "bend", { fadeOut: 0 }],
     ["play", "bend", { loop: true, speed: 1, weight: 1, fadeIn: 0 }],
-    ["stop", "bend", { fadeOut: 0.06 }],
+    ["stop", "bend", { fadeOut: 0 }],
     ["play", "bend", { loop: true, speed: 1.75, weight: 0.65, fadeIn: 0.08 }],
   ]);
   assert.equal(env.consoleLogs.error.length, 0);
@@ -866,7 +866,7 @@ test("scene3d.live feeds the same Live path as a hub event without a document ev
     ["play", "bend", { loop: true, speed: 1, weight: 1, fadeIn: 0 }],
     ["stop", "bend", { fadeOut: 0 }],
     ["play", "bend", { loop: true, speed: 1, weight: 1, fadeIn: 0 }],
-    ["stop", "bend", { fadeOut: 0.06 }],
+    ["stop", "bend", { fadeOut: 0 }],
     ["play", "bend", { loop: true, speed: 1.75, weight: 0.65, fadeIn: 0.08 }],
   ]);
   assert.equal(env.consoleLogs.error.length, 0);
@@ -1189,7 +1189,7 @@ test("bootstrap renders a skinned GLB through the Selena material (default flip 
 
 test("scenePBRSelenaSkinAugmentVertex renames position/normal, injects joint-skin GPU code, and validates as GLSL", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
-  const match = webgl.match(/function scenePBRSelenaSkinAugmentVertex\(source\)\s*\{([\s\S]*?)\n  \}/);
+  const match = webgl.match(/function scenePBRSelenaSkinAugmentVertex\(source\s*\)\s*\{([\s\S]*?)\n  \}/);
   assert.ok(match, "scenePBRSelenaSkinAugmentVertex must be extractable from 16-scene-webgl.js source");
   const affineMatch = webgl.match(/const SCENE_GLSL_AFFINE_NORMAL = ("(?:\\.|[^"])*");/);
   assert.ok(affineMatch, "the extracted skin augmenter requires the shared affine normal helper");

@@ -15,7 +15,7 @@
  * @property {boolean} active
  * @property {() => void} dispose
  */
-  function normalizeSceneControlsMode(value) {
+  function normalizeSceneControlsMode(value: any) {
     switch (String(value || "").trim().toLowerCase()) {
       case "orbit":
         return "orbit";
@@ -32,34 +32,34 @@
     }
   }
 
-  // @ts-ignore TS7006 -- this fragment also runs as plain JavaScript in source fixtures
-  function sceneWalkEnabled(props) {
+  //
+  function sceneWalkEnabled(props: any) {
     return props && normalizeSceneControlsMode(props.controls) === "first-person" && props.walk && typeof props.walk === "object" && !Array.isArray(props.walk);
   }
 
-  // @ts-ignore TS7006 -- prop gate is also evaluated by plain JS tests
-  function sceneVesselEnabled(props) {
+  //
+  function sceneVesselEnabled(props: any) {
     return props && props.vessel && typeof props.vessel === "object" && typeof props.vessel.nodeId === "string" && props.vessel.nodeId.length > 0;
   }
 
   // One predicate picks the ocean quality tier for the shader (mount frame meta) and the vessel's water query.
   function sceneLowHardware() {
-    // @ts-ignore TS2339 -- Chromium deviceMemory
-    return gosxLowEndHardware(navigator.deviceMemory, navigator.hardwareConcurrency);
+    //
+    return gosxLowEndHardware((navigator as any).deviceMemory, navigator.hardwareConcurrency);
   }
 
-  // @ts-ignore TS7006 -- keep this helper JavaScript-compatible in the runtime bundle
-  function sceneRunFrameGuard(callback, args, shouldRecover, recover) {
+  //
+  function sceneRunFrameGuard(callback: any, args: any, shouldRecover: any, recover: any) {
     try { return callback.apply(null, args); } catch (error) { if (shouldRecover()) recover(); throw error; }
   }
 
-  // @ts-ignore TS7006 -- keep this helper JavaScript-compatible in the runtime bundle
-  function sceneControlController(handle) {
+  //
+  function sceneControlController(handle: any) {
     return handle && handle.controller;
   }
 
-  // @ts-ignore TS7006 -- keep this helper JavaScript-compatible in the runtime bundle
-  function applySceneMotionBindings(bundle, sceneState, controlHandle) {
+  //
+  function applySceneMotionBindings(bundle: any, sceneState: any, controlHandle: any) {
     applyMotionBindingsToRuntimeBundle.call(null, bundle, sceneState, sceneControlController(controlHandle));
     return bundle;
   }
@@ -73,7 +73,35 @@
 
   function sceneMotionObjects() {
     const motion = window.__gosx && window.__gosx.motion;
-    return motion && motion._sceneObjects ? motion._sceneObjects(arguments[0], arguments[1]) : arguments[0];
+    let objects = arguments[0];
+    const state = arguments[1], clock = arguments[2];
+    // Direct mounts bypass the VM clip sampler. Resolve translations before
+    // baking bounds so the renderer and physics see the same world pose.
+    if (Number.isFinite(clock) && state?.animations?.length) {
+      for (const clip of state.animations) {
+        const time = clip.duration > 0 ? clock % clip.duration : clock;
+        for (const channel of clip.channels) {
+          const { property, interpolation, times, values, targetID } = channel;
+          if (property !== "translation" || (interpolation !== "LINEAR" && interpolation !== "STEP") ||
+              !times.length || values.length !== 3 * times.length) continue;
+          const index = typeof targetID === "number" ? targetID : objects.findIndex((object = { id: "" }) => object.id === targetID);
+          const base = arguments[0][index];
+          if (!base) continue;
+          let lo = 0, hi = times.length;
+          while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (times[mid] <= time) lo = mid + 1;
+            else hi = mid;
+          }
+          const a = Math.max(0, lo - 1), b = Math.min(lo, times.length - 1);
+          const mix = interpolation === "STEP" || a === b ? 0 : (time - times[a]) / (times[b] - times[a]);
+          const offset = (axis = 0) => values[3 * a + axis] + mix * (values[3 * b + axis] - values[3 * a + axis]);
+          if (objects === arguments[0]) objects = objects.slice();
+          objects[index] = { ...base, x: base.x + offset(0), y: base.y + offset(1), z: base.z + offset(2) };
+        }
+      }
+    }
+    return motion && motion._sceneObjects ? motion._sceneObjects(objects, state) : objects;
   }
 
   function applyMotionBindingsToRuntimeBundle() {
@@ -188,7 +216,7 @@
     else clearTimeout(handle);
   }
 
-  function sceneControlsTarget(props) {
+  function sceneControlsTarget(props: any) {
     const raw = props && props.controlTarget && typeof props.controlTarget === "object" ? props.controlTarget : null;
     return {
       x: sceneNumber(raw && raw.x, 0),
@@ -204,8 +232,8 @@
   // camera (applySceneControlsCamera), so the orbit continues from the new
   // target without a jump. A limit that is not a positive number keeps its
   // value. Controllers with no orbit (walk, vessel, fly) ignore it.
-  // @ts-ignore TS7006 -- this fragment also runs as plain JavaScript in source fixtures
-  function sceneControlsApplyOrbit(controls, orbit) {
+  //
+  function sceneControlsApplyOrbit(controls: any, orbit: any) {
     // A vessel scene wraps the orbit controller in its own, which forwards to the one inside.
     if (controls && typeof controls.applyOrbit === "function") return controls.applyOrbit(orbit);
     if (!controls || (controls.mode !== "orbit" && controls.mode !== "fixed") || !sceneIsPlainObject(orbit)) {
@@ -223,13 +251,13 @@
       controls.target = next;
     }
     if (controls.mode === "orbit") {
-      // @ts-ignore TS7006 -- plain JavaScript fixture
-      const finite = (value) => typeof value === "number" && Number.isFinite(value) && value > 0; // zero leaves a limit as it is
+      //
+      const finite = (value: any) => typeof value === "number" && Number.isFinite(value) && value > 0; // zero leaves a limit as it is
       const minDistance = finite(orbit.minDistance) ? Math.max(0.001, orbit.minDistance) : controls.minDistance;
       const maxDistance = Math.max(minDistance, finite(orbit.maxDistance) ? orbit.maxDistance : controls.maxDistance);
       const pitchLimit = finite(orbit.pitchLimit) ? sceneOrbitPitchLimit(orbit.pitchLimit) : controls.pitchLimit;
-      // @ts-ignore TS7006 -- plain JavaScript fixture
-      const number = (value, current) => typeof value === "number" && Number.isFinite(value) ? value : current;
+      //
+      const number = (value: any, current: any) => typeof value === "number" && Number.isFinite(value) ? value : current;
       const minPitch = number(orbit.minPitch, controls.minPitch), maxPitch = number(orbit.maxPitch, controls.maxPitch), minHeight = number(orbit.minHeight, controls.minHeight);
       changed = changed || minDistance !== controls.minDistance || maxDistance !== controls.maxDistance || pitchLimit !== controls.pitchLimit ||
         minPitch !== controls.minPitch || maxPitch !== controls.maxPitch || minHeight !== controls.minHeight;
@@ -248,8 +276,8 @@
   // controls keep their own orbit or fly state, so the last camera command,
   // with its orbit settings, goes through them as handle.setCamera does. It
   // reports whether a camera command was present.
-  // @ts-ignore TS7006 -- plain JavaScript fixture
-  function sceneControlsFollowCameraCommands(controls, sceneState, commands) {
+  //
+  function sceneControlsFollowCameraCommands(controls: any, sceneState: any, commands: any) {
     let hasCamera = false;
     for (const command of commands) {
       if (!command || command.kind !== 5) continue;
@@ -264,8 +292,8 @@
   // The camera command a mount eases: the batch's last camera command, when it
   // carries TransitionMS above zero. Returns that command's camera and the rest
   // of the batch, or null when the batch has no such command.
-  // @ts-ignore TS7006 -- plain JavaScript fixture
-  function sceneSplitEasedCamera(commands) {
+  //
+  function sceneSplitEasedCamera(commands: any) {
     for (let index = commands.length - 1; index >= 0; index--) {
       const command = commands[index];
       if (!command || command.kind !== 5) continue;
@@ -283,8 +311,8 @@
   // override, so it eases only between two overrides.
   const SCENE_CAMERA_EASE = { kind: 4, args: [0.4, 0, 0.2, 1] };
   const SCENE_CAMERA_MOVE_FIELDS = ["x", "y", "z", "rotationX", "rotationY", "rotationZ", "fov", "portraitFOV", "left", "right", "top", "bottom", "zoom", "near", "far"];
-  // @ts-ignore TS7006 -- plain JavaScript fixture
-  function sceneCameraBetween(from, to, progress) {
+  //
+  function sceneCameraBetween(from: any, to: any, progress: any) {
     const ease = window.__gosx.motion?.ease;
     const eased = ease ? ease(progress, SCENE_CAMERA_EASE) : progress;
     const camera = Object.assign({}, to, { transitionMS: 0 });
@@ -298,8 +326,8 @@
 
   // sceneCameraMoveStop ends the move in progress on a scene state, if any. A
   // player's drag, wheel or key calls it so the controls take the camera back.
-  // @ts-ignore TS7006 -- plain JavaScript fixture
-  function sceneCameraMoveStop(state) {
+  //
+  function sceneCameraMoveStop(state: any) {
     if (state) state._cameraMove = null;
   }
 
@@ -315,13 +343,13 @@
   // supplies the mount's seams: state is the scene state, which holds the move,
   // current(null) is the pose on screen, cut(camera, reason) sets a camera at
   // once, and reduced() and alive() read the motion preference and the mount.
-  // @ts-ignore TS7006 -- plain JavaScript fixture
-  function sceneCameraMover(host) {
+  //
+  function sceneCameraMover(host: any) {
     const state = host.state;
     return {
       stop() { sceneCameraMoveStop(state); },
-      // @ts-ignore TS7006 -- plain JavaScript fixture
-      apply(camera, reason) {
+      //
+      apply(camera: any, reason: any) {
         if (!(sceneNumber(camera.transitionMS, 0) > 0)) { state._cameraMove = null; return host.cut(camera, reason); }
         const from = host.current(null), to = normalizeSceneCamera(camera, from);
         if (host.reduced() || from.kind !== to.kind) { state._cameraMove = null; return host.cut(camera, reason); }
@@ -347,24 +375,24 @@
 
   // The orbit target now in effect: the controller's, which a camera command or
   // pan may have moved since mount, else the mount-time prop.
-  // @ts-ignore TS7006 -- plain JavaScript fixture
-  function sceneControlsCurrentTarget(controls, props) {
+  //
+  function sceneControlsCurrentTarget(controls: any, props: any) {
     return controls && controls.target ? Object.assign({}, controls.target) : sceneControlsTarget(props);
   }
 
-  function sceneControlsRotateSpeed(props) {
+  function sceneControlsRotateSpeed(props: any) {
     return Math.max(0.1, sceneNumber(props && props.controlRotateSpeed, 1));
   }
 
-  function sceneControlsZoomSpeed(props) {
+  function sceneControlsZoomSpeed(props: any) {
     return Math.max(0.05, sceneNumber(props && props.controlZoomSpeed, 1));
   }
 
-  function sceneControlsLookSpeed(props) {
+  function sceneControlsLookSpeed(props: any) {
     return Math.max(0.05, sceneNumber(props && props.controlLookSpeed, sceneNumber(props && props.controlRotateSpeed, 1)));
   }
 
-  function sceneControlsMoveSpeed(props) {
+  function sceneControlsMoveSpeed(props: any) {
     return Math.max(0.01, sceneNumber(props && props.controlMoveSpeed, 4));
   }
 
@@ -377,7 +405,7 @@
   const SCENE_ORBIT_DEFAULT_MIN_DISTANCE = 0.6;
   const SCENE_ORBIT_DEFAULT_MAX_DISTANCE = 256;
 
-  function sceneOrbitPitchLimit(value) {
+  function sceneOrbitPitchLimit(value: any) {
     return sceneClamp(
       sceneNumber(value, SCENE_ORBIT_DEFAULT_PITCH_LIMIT),
       0.1,
@@ -387,8 +415,8 @@
 
   // A floor above the target needs enough radius to reach it without a pole
   // singularity. The floor wins when authored distance/pitch bounds conflict.
-  // @ts-ignore TS7006 -- this fragment also runs as plain JavaScript in source fixtures
-  function sceneOrbitClampRadius(limits, target, radius) {
+  //
+  function sceneOrbitClampRadius(limits: any, target: any, radius: any) {
     let min = Math.max(0.001, sceneNumber(limits.minDistance, SCENE_ORBIT_DEFAULT_MIN_DISTANCE));
     if (Number.isFinite(limits.minHeight)) {
       const height = limits.minHeight - sceneNumber(target && target.y, 0);
@@ -400,8 +428,8 @@
   // The pitch an orbit may take at its radius. PitchLimit is the symmetric default; MinPitch and MaxPitch
   // (either may be zero or negative) replace its two sides; MinHeight raises the lower side so the camera
   // stays at or above that world height. limits is the controls or an orbit state.
-  // @ts-ignore TS7006 -- this fragment also runs as plain JavaScript in source fixtures
-  function sceneOrbitClampPitch(limits, orbit, pitch) {
+  //
+  function sceneOrbitClampPitch(limits: any, orbit: any, pitch: any) {
     const limit = sceneOrbitPitchLimit(limits.pitchLimit), cap = SCENE_ORBIT_MAX_PITCH_LIMIT;
     let min = sceneClamp(sceneNumber(limits.minPitch, -limit), -cap, cap);
     const max = sceneClamp(sceneNumber(limits.maxPitch, limit), -cap, cap);
@@ -412,7 +440,7 @@
     return sceneClamp(pitch, min, Math.max(min, max));
   }
 
-  function sceneControlsRotateMode(props) {
+  function sceneControlsRotateMode(props: any) {
     const mode = String(props && props.controlRotateMode || "").trim().toLowerCase();
     if (mode === "pixel-degrees" || mode === "pixel-degree" || mode === "pixels-degrees") {
       return "pixel-degrees";
@@ -420,7 +448,7 @@
     return "viewport";
   }
 
-  function sceneControlsRotateDirection(props) {
+  function sceneControlsRotateDirection(props: any) {
     const direction = String(props && props.controlRotateDirection || "").trim().toLowerCase();
     switch (direction) {
       case "grab":
@@ -432,22 +460,22 @@
     }
   }
 
-  function sceneControlsPitchLimit(props) {
+  function sceneControlsPitchLimit(props: any) {
     return sceneOrbitPitchLimit(props && props.controlPitchLimit);
   }
 
-  function sceneControlsMinDistance(props) {
+  function sceneControlsMinDistance(props: any) {
     return Math.max(0.001, sceneNumber(props && props.controlMinDistance, SCENE_ORBIT_DEFAULT_MIN_DISTANCE));
   }
 
-  function sceneControlsMaxDistance(props, minDistance) {
+  function sceneControlsMaxDistance(props: any, minDistance: any) {
     return Math.max(
       Math.max(0.001, sceneNumber(minDistance, SCENE_ORBIT_DEFAULT_MIN_DISTANCE)),
       sceneNumber(props && props.controlMaxDistance, SCENE_ORBIT_DEFAULT_MAX_DISTANCE),
     );
   }
 
-  function scenePointerLockRequested(props) {
+  function scenePointerLockRequested(props: any) {
     return sceneBool(props && props.pointerLock, false);
   }
 
@@ -461,11 +489,11 @@
       null;
   }
 
-  function scenePointerLockActive(canvas) {
+  function scenePointerLockActive(canvas: any) {
     return Boolean(canvas && scenePointerLockElement() === canvas);
   }
 
-  function sceneRequestPointerLock(canvas) {
+  function sceneRequestPointerLock(canvas: any) {
     if (!canvas || typeof canvas.requestPointerLock !== "function") {
       return false;
     }
@@ -489,7 +517,7 @@
     }
   }
 
-  function sceneExitPointerLock(canvas) {
+  function sceneExitPointerLock(canvas: any) {
     if (!scenePointerLockActive(canvas)) {
       return;
     }
@@ -502,7 +530,7 @@
     } catch (_error) {}
   }
 
-  function sceneWorldCameraPosition(camera) {
+  function sceneWorldCameraPosition(camera: any) {
     const normalized = sceneRenderCamera(camera);
     return {
       x: normalized.x,
@@ -511,7 +539,7 @@
     };
   }
 
-  function sceneFlyStateFromCamera(camera) {
+  function sceneFlyStateFromCamera(camera: any) {
     const normalized = sceneRenderCamera(camera);
     return {
       position: sceneWorldCameraPosition(normalized),
@@ -529,7 +557,7 @@
     };
   }
 
-  function sceneFlyCamera(state, fallbackCamera) {
+  function sceneFlyCamera(state: any, fallbackCamera: any) {
     const base = sceneRenderCamera(fallbackCamera);
     const fly = state || sceneFlyStateFromCamera(base);
     const position = fly.position || { x: 0, y: 0, z: 6 };
@@ -552,7 +580,7 @@
     };
   }
 
-  function sceneOrbitStateFromCamera(camera, target, controls) {
+  function sceneOrbitStateFromCamera(camera: any, target: any, controls?: any) {
     const normalized = sceneRenderCamera(camera);
     const worldPosition = sceneWorldCameraPosition(normalized);
     const orbitTarget = target || { x: 0, y: 0, z: 0 };
@@ -592,8 +620,8 @@
     return state;
   }
 
-  function sceneOrbitCamera(state, fallbackCamera) {
-    /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ const base = sceneRenderCamera(fallbackCamera);
+  function sceneOrbitCamera(state: any, fallbackCamera: any) {
+    const base = sceneRenderCamera(fallbackCamera);
     const orbit = state || sceneOrbitStateFromCamera(base, { x: 0, y: 0, z: 0 });
     const radius = sceneOrbitClampRadius(orbit, orbit.target, sceneNumber(orbit.radius, 6));
     const pitch = sceneOrbitClampPitch(orbit, Object.assign({}, orbit, { radius }), sceneNumber(orbit.pitch, 0));
@@ -630,7 +658,7 @@
     };
   }
 
-  function createSceneControls(props) {
+  function createSceneControls(props: any) {
     const mode = normalizeSceneControlsMode(props && props.controls);
     if (!mode) {
       return null;
@@ -641,7 +669,7 @@
       mode,
       active: false,
       touched: false,
-      pointerId: null,
+      pointerId: null as any,
       lastX: 0,
       lastY: 0,
       rotateMode: sceneControlsRotateMode(props),
@@ -655,29 +683,29 @@
       pitchLimit: sceneControlsPitchLimit(props),
       pointerLock: mode !== "orbit" && scenePointerLockRequested(props),
       pointerLocked: false,
-      orbit: null,
+      orbit: null as any,
       orbitVelocityYaw: 0,
       orbitVelocityPitch: 0,
       orbitLastMoveMS: 0,
-      fly: null,
+      fly: null as any,
       keys: new Set(),
       target: sceneControlsTarget(props),
     };
   }
 
-  function sceneOrbitStopInertia(controls) {
+  function sceneOrbitStopInertia(controls: any) {
     if (!controls) return;
     controls.orbitVelocityYaw = 0;
     controls.orbitVelocityPitch = 0;
   }
 
-  function sceneOrbitInertiaActive(controls) {
+  function sceneOrbitInertiaActive(controls: any) {
     if (!controls || controls.active) return false;
     return Math.abs(sceneNumber(controls.orbitVelocityYaw, 0)) > SCENE_ORBIT_STOP_SPEED ||
       Math.abs(sceneNumber(controls.orbitVelocityPitch, 0)) > SCENE_ORBIT_STOP_SPEED;
   }
 
-  function sceneOrbitApplyInertia(controls, readSourceCamera, deltaSeconds) {
+  function sceneOrbitApplyInertia(controls: any, readSourceCamera: any, deltaSeconds: any) {
     if (!sceneOrbitInertiaActive(controls)) return false;
     if (!controls.orbit) {
       syncSceneControlsFromSource(controls, readSourceCamera);
@@ -700,7 +728,7 @@
     return true;
   }
 
-  function syncSceneControlsFromCamera(controls, camera) {
+  function syncSceneControlsFromCamera(controls: any, camera: any) {
     if (controls && controls.syncCamera) { controls.syncCamera(camera); return; }
     if (!controls || controls.active || controls.touched) {
       return;
@@ -712,7 +740,7 @@
     }
   }
 
-  function applySceneControlsCamera(controls, camera) {
+  function applySceneControlsCamera(controls: any, camera: any) {
     if (controls && controls.applyCamera) { controls.applyCamera(camera); return; }
     if (!controls) {
       return;
@@ -763,7 +791,7 @@
     return Math.max(1, scrollHeight - sceneScrollViewportHeight());
   }
 
-  function sceneUpdateScrollCameraMetrics(scrollCamera, includeMax, activeInput) {
+  function sceneUpdateScrollCameraMetrics(scrollCamera: any, includeMax?: any, activeInput?: any) {
     if (!scrollCamera) {
       return;
     }
@@ -776,7 +804,7 @@
     }
   }
 
-  function sceneAdvanceScrollCamera(scrollCamera) {
+  function sceneAdvanceScrollCamera(scrollCamera: any) {
     if (!scrollCamera) {
       return;
     }
@@ -801,7 +829,7 @@
   // smoothed progress rather than raw scrollTop, so every backend receives the
   // same calm value and material activity cannot jump ahead of the camera.
   // A camera without a declared scroll range has no proximity signal.
-  function sceneCameraProximityValue(scrollCamera) {
+  function sceneCameraProximityValue(scrollCamera: any) {
     if (!scrollCamera || scrollCamera.start === scrollCamera.end) {
       return 0;
     }
@@ -812,7 +840,7 @@
     return Math.max(0, Math.min(1, progress));
   }
 
-  function sceneCurrentControlCamera(controls, sourceCamera, scrollCamera) {
+  function sceneCurrentControlCamera(controls: any, sourceCamera: any, scrollCamera: any) {
     var cam;
     if (controls && controls.currentCamera) {
       controls.syncCamera(sourceCamera);
@@ -839,7 +867,7 @@
     return cam;
   }
 
-  function sceneBundleWithCameraOverride(bundle, camera) {
+  function sceneBundleWithCameraOverride(bundle: any, camera: any) {
     if (!bundle) {
       return bundle;
     }
@@ -854,7 +882,7 @@
     });
   }
 
-  function sceneControlsMetrics(readViewport, props) {
+  function sceneControlsMetrics(readViewport: any, props: any) {
     const viewport = typeof readViewport === "function" ? readViewport() : null;
     return {
       width: Math.max(1, sceneViewportValue(viewport, "cssWidth", sceneNumber(props && props.width, 720))),
@@ -862,7 +890,7 @@
     };
   }
 
-  function syncSceneControlsFromSource(controls, readSourceCamera) {
+  function syncSceneControlsFromSource(controls: any, readSourceCamera: any) {
     const sourceCamera = typeof readSourceCamera === "function" ? readSourceCamera() : null;
     syncSceneControlsFromCamera(controls, sourceCamera);
   }
@@ -874,7 +902,7 @@
     if (typeof event?.stopPropagation === "function") event.stopPropagation();
   }
 
-  function startSceneDrag(controls, canvas, props, readViewport, attachDocumentListeners, event, fly) {
+  function startSceneDrag(controls: any, canvas: any, props: any, readViewport: any, attachDocumentListeners: any, event: any, fly: any) {
     controls.active = true;
     controls.touched = true;
     controls.pointerId = event.pointerId;
@@ -899,7 +927,7 @@
     consumeScenePointer(event);
   }
 
-  function sceneOrbitStartDrag(controls, canvas, props, readViewport, readSourceCamera, attachDocumentListeners, event) {
+  function sceneOrbitStartDrag(controls: any, canvas: any, props: any, readViewport: any, readSourceCamera: any, attachDocumentListeners: any, event: any) {
     if (controls.active || !scenePointerCanStartDrag(controls, event)) {
       return;
     }
@@ -909,7 +937,7 @@
     startSceneDrag(controls, canvas, props, readViewport, attachDocumentListeners, event, false);
   }
 
-  function sceneOrbitMoveDrag(controls, canvas, props, readViewport, readSourceCamera, scheduleRender, event) {
+  function sceneOrbitMoveDrag(controls: any, canvas: any, props: any, readViewport: any, readSourceCamera: any, scheduleRender: any, event: any) {
     if (!sceneDragMatchesActivePointer(controls, event)) {
       return;
     }
@@ -942,7 +970,7 @@
     scheduleRender("controls");
   }
 
-  function sceneOrbitFinishDrag(controls, canvas, detachDocumentListeners, event, scheduleOrbitInertia) {
+  function sceneOrbitFinishDrag(controls: any, canvas: any, detachDocumentListeners: any, event: any, scheduleOrbitInertia: any) {
     if (!sceneDragMatchesActivePointer(controls, event)) {
       return;
     }
@@ -967,7 +995,7 @@
     }
   }
 
-  function sceneOrbitApplyWheel(controls, readSourceCamera, scheduleRender, event) {
+  function sceneOrbitApplyWheel(controls: any, readSourceCamera: any, scheduleRender: any, event: any) {
     syncSceneControlsFromSource(controls, readSourceCamera);
     sceneOrbitStopInertia(controls);
     controls.touched = true;
@@ -978,7 +1006,7 @@
     scheduleRender("controls");
   }
 
-  function sceneFlyEnsureState(controls, readSourceCamera) {
+  function sceneFlyEnsureState(controls: any, readSourceCamera: any) {
     if (!controls.fly) {
       syncSceneControlsFromSource(controls, readSourceCamera);
     }
@@ -991,7 +1019,7 @@
     return controls.fly;
   }
 
-  function sceneFlyMoveDrag(controls, canvas, props, readViewport, readSourceCamera, scheduleRender, event) {
+  function sceneFlyMoveDrag(controls: any, canvas: any, props: any, readViewport: any, readSourceCamera: any, scheduleRender: any, event: any) {
     if (!sceneDragMatchesActivePointer(controls, event)) {
       return;
     }
@@ -1013,7 +1041,7 @@
     scheduleRender("controls");
   }
 
-  function sceneFlyFinishDrag(controls, canvas, detachDocumentListeners, event) {
+  function sceneFlyFinishDrag(controls: any, canvas: any, detachDocumentListeners: any, event: any) {
     if (!sceneDragMatchesActivePointer(controls, event)) {
       return;
     }
@@ -1035,7 +1063,7 @@
     consumeScenePointer(event);
   }
 
-  function sceneFlyKeyCode(event) {
+  function sceneFlyKeyCode(event: any) {
     const code = String(event && (event.code || event.key) || "").toLowerCase();
     switch (code) {
       case "keyw":
@@ -1067,7 +1095,7 @@
     }
   }
 
-  function sceneOrbitKeyCode(event) {
+  function sceneOrbitKeyCode(event: any) {
     const code = String(event && (event.code || event.key) || "").toLowerCase();
     switch (code) {
       case "arrowleft":
@@ -1093,7 +1121,7 @@
     }
   }
 
-  function sceneOrbitApplyKey(controls, readSourceCamera, key) {
+  function sceneOrbitApplyKey(controls: any, readSourceCamera: any, key: any) {
     if (!controls || controls.mode !== "orbit" || !key) {
       return false;
     }
@@ -1119,7 +1147,7 @@
     return true;
   }
 
-  function sceneFlyApplyMovement(controls, readSourceCamera, deltaSeconds) {
+  function sceneFlyApplyMovement(controls: any, readSourceCamera: any, deltaSeconds: any) {
     if (!controls || !controls.keys || controls.keys.size === 0) {
       return false;
     }
@@ -1166,11 +1194,11 @@
     return true;
   }
 
-  // @ts-ignore TS7006 -- keep this call site JavaScript-compatible in the runtime bundle
-  function setupSceneBuiltInControls(canvas, props, readViewport, readSourceCamera, scheduleRender, sceneState) {
+  //
+  function setupSceneBuiltInControls(canvas: any, props: any, readViewport: any, readSourceCamera: any, scheduleRender: any, sceneState: any) {
     let base = Object.create(null);
-    // @ts-ignore TS7006 -- this source is also evaluated as plain JavaScript.
-    const schedule = reason => {
+    //
+    const schedule = (reason: any) => {
       if (base && base.resetZoom && (reason === "controls-reset" || reason === "vessel-reset")) base.resetZoom();
       scheduleRender(reason);
     };
@@ -1181,11 +1209,11 @@
       const fixed = {
         mode: "fixed", touched: false, keys: new Set(), target: sceneControlsTarget(props),
         camera: sceneRenderCamera(readSourceCamera()),
-        // @ts-ignore TS7006 -- plain JavaScript control adapter.
-        syncCamera: camera => { if (!fixed.touched) fixed.camera = sceneRenderCamera(camera); },
+        //
+        syncCamera: (camera: any) => { if (!fixed.touched) fixed.camera = sceneRenderCamera(camera); },
         currentCamera: () => { fixed.syncCamera(readSourceCamera()); return fixed.camera; },
-        // @ts-ignore TS7006 -- plain JavaScript control adapter.
-        applyCamera: camera => { fixed.camera = sceneRenderCamera(camera); fixed.touched = true; },
+        //
+        applyCamera: (camera: any) => { fixed.camera = sceneRenderCamera(camera); fixed.touched = true; },
       };
       base.controller = fixed;
       if (sceneState) sceneState._gosxMotionController = fixed;
@@ -1194,14 +1222,14 @@
       schedule, current: sceneCurrentControlCamera, apply: applySceneControlsCamera, orbit: sceneControlsApplyOrbit,
       subscribe: typeof gosxSubscribeSharedSignal === "function" ? gosxSubscribeSharedSignal : undefined,
       publish: typeof setSharedSignalValue === "function" ? setSharedSignalValue : undefined,
-      // @ts-ignore TS7006 -- renderer-neutral creation seam for the lazy wake
-      addObject: (state, id, object) => state.objects.set(id, normalizeSceneObject(Object.assign({ id, kind: "mesh" }, object), id)),
+      //
+      addObject: (state: any, id: any, object: any) => state.objects.set(id, normalizeSceneObject(Object.assign({ id, kind: "mesh" }, object), id)),
       lowHardware: sceneLowHardware,
     });
     if ((!props.controlZoom && !props.optics) || !base.controller) return base;
     const controller = base.controller, current = controller.currentCamera;
-    // @ts-ignore TS7006 -- plain JavaScript control adapter.
-    if (!current) controller.syncCamera = camera => {
+    //
+    if (!current) controller.syncCamera = (camera: any) => {
       if (controller.touched) return;
       if (controller.mode === "orbit") controller.orbit = sceneOrbitStateFromCamera(camera, controller.target, controller);
       else controller.fly = sceneFlyStateFromCamera(camera);
@@ -1214,17 +1242,17 @@
       read,
       subscribe: typeof gosxSubscribeSharedSignal === "function" ? gosxSubscribeSharedSignal : undefined,
       publish: typeof setSharedSignalValue === "function" ? setSharedSignalValue : undefined,
-      // @ts-ignore TS7006 -- viewport FOV is sampled at view reset, before optical zoom.
-      fov: camera => sceneViewportCamera(camera, sceneState.camera || readSourceCamera(), readViewport()).fov,
-      // @ts-ignore TS7006 -- plain JavaScript control adapter.
-      apply: camera => {
+      //
+      fov: (camera: any) => sceneViewportCamera(camera, sceneState.camera || readSourceCamera(), readViewport()).fov,
+      //
+      apply: (camera: any) => {
         controller.active = false; controller.touched = true; controller.pointerId = null; sceneOrbitStopInertia(controller);
         controller.keys.clear();
         if (controller.mode === "orbit") controller.orbit = sceneOrbitStateFromCamera(camera, controller.target, controller);
         else controller.fly = sceneFlyStateFromCamera(camera);
       },
-      // @ts-ignore TS7006 -- screen-space pan keeps the authored camera angle.
-      pan: delta => {
+      //
+      pan: (delta: any) => {
         const camera = read();
         if (controller.mode === "orbit") {
           for (const key of ["x", "y", "z"]) controller.orbit.target[key] += delta[key];
@@ -1239,8 +1267,8 @@
       }, schedule: scheduleRender, requestFrame: sceneMotionRequestFrame, cancelFrame: sceneMotionCancelFrame, now: sceneNowMilliseconds,
     });
   }
-  // @ts-ignore TS7006 -- shared JavaScript control entrypoint
-  function setupSceneBaseControls(canvas, props, readViewport, readSourceCamera, scheduleRender, sceneState) {
+  //
+  function setupSceneBaseControls(canvas: any, props: any, readViewport: any, readSourceCamera: any, scheduleRender: any, sceneState: any) {
     if (sceneWalkEnabled(props)) {
       return window.__gosx_scene3d_walk_api.setup(canvas, props, readSourceCamera, scheduleRender, sceneState, {
         camera: sceneRenderCamera, requestLock: sceneRequestPointerLock, exitLock: sceneExitPointerLock,
@@ -1271,7 +1299,7 @@
       canvas.setAttribute("aria-keyshortcuts", "ArrowLeft ArrowRight ArrowUp ArrowDown Home + -");
     }
 
-    function onPointerLockChange(event) {
+    function onPointerLockChange(event: any) {
       if (!flyMode || !controls.pointerLock) {
         return;
       }
@@ -1314,7 +1342,7 @@
         return;
       }
       orbitLastFrameMS = sceneNowMilliseconds();
-      const step = function(now) {
+      const step = function(now: any) {
         orbitFrame = 0;
         const current = sceneNumber(now, sceneNowMilliseconds());
         const delta = Math.min(0.05, Math.max(0.001, (current - orbitLastFrameMS) / 1000));
@@ -1329,7 +1357,7 @@
       orbitFrame = sceneMotionRequestFrame.call(null, step);
     }
 
-    function onPointerDown(event) {
+    function onPointerDown(event: any) {
       if (event?.defaultPrevented) {
         return;
       }
@@ -1346,7 +1374,7 @@
       if (controls.active) sceneCameraMoveStop(sceneState);
     }
 
-    function onPointerMove(event) {
+    function onPointerMove(event: any) {
       if (flyMode) {
         sceneFlyMoveDrag(controls, canvas, props, readViewport, readSourceCamera, scheduleRender, event);
       } else {
@@ -1354,7 +1382,7 @@
       }
     }
 
-    function finishPointerDrag(event) {
+    function finishPointerDrag(event: any) {
       if (flyMode) {
         sceneFlyFinishDrag(controls, canvas, detachDocumentListeners, event);
       } else {
@@ -1362,7 +1390,7 @@
       }
     }
 
-    function onWheel(event) {
+    function onWheel(event: any) {
       if (!flyMode) {
         sceneCameraMoveStop(sceneState);
         sceneOrbitApplyWheel(controls, readSourceCamera, scheduleRender, event);
@@ -1374,7 +1402,7 @@
         return;
       }
       flyLastFrameMS = sceneNowMilliseconds();
-      const step = function(now) {
+      const step = function(now: any) {
         flyFrame = 0;
         const current = sceneNumber(now, sceneNowMilliseconds());
         const delta = Math.min(0.05, Math.max(0.001, (current - flyLastFrameMS) / 1000));
@@ -1411,7 +1439,7 @@
       if (applyOrbitAction(action)) event.preventDefault();
     }
 
-    function onKeyDown(event) {
+    function onKeyDown(event: any) {
       if (!flyMode) {
         if (document.activeElement !== canvas) return;
         if (applyOrbitAction(sceneOrbitKeyCode(event))) event.preventDefault?.();
@@ -1432,7 +1460,7 @@
       event.preventDefault?.();
     }
 
-    function onKeyUp(event) {
+    function onKeyUp(event: any) {
       if (!flyMode) {
         return;
       }

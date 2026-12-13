@@ -233,6 +233,14 @@ interface DeformableFrameInput {
   simTime?: number;
   /** Index within a batch of fixed ticks recorded before one queue submission. */
   tickIndex?: number;
+  /**
+   * Whether this is the last tick whose render outputs (strain/AO/tangents)
+   * will be consumed. Defaults to true. When false, the render-only
+   * strain-wrinkle dispatch is omitted; physics dispatches (including
+   * velocity/normals) are unaffected. Tween/multi-tick catch-up callers
+   * pass false for intermediate ticks and true (or omit) for the final tick.
+   */
+  finalTick?: boolean;
   gustStrength?: number;
   gustFreq?: number;
   gravity?: [number, number, number];
@@ -242,6 +250,13 @@ interface DeformableFrameInput {
   damping?: number;
   targetStiffness?: number;
   hasTargets?: boolean;
+  /**
+   * Per-vertex xyz target positions for pinned vertices (rest positions for
+   * static pins; valid replacements only for bound pins). Full length
+   * (numVerts*3) when supplied; uploaded once per frame on tick 0 so the
+   * inertial pass reads them on every substep/tick of the frame unchanged.
+   */
+  pinTargets?: Float32Array;
   colliders?: Float32Array | Uint8Array | ArrayBuffer | null;
   colliderCount?: number;
   planes?: Float32Array | number[];
@@ -2102,7 +2117,8 @@ interface DeformableSystem {
     "      kx = target_pos[b]; ky = target_pos[b + 1u]; kz = target_pos[b + 2u];",
     "    }",
     "    pos_y[b] = kx; pos_y[b + 1u] = ky; pos_y[b + 2u] = kz;",
-    "    if (params.initPosToY != 0u) { pos[b] = kx; pos[b + 1u] = ky; pos[b + 2u] = kz; }",
+    "    // With targets active, kx/ky/kz already hold target_pos: snap pos to it even in default init mode (initPosToY==0), so bound pins track replacements on every substep. Static pins see kx==px, so pos is unchanged there.",
+    "    if (params.initPosToY != 0u || params.hasTargets != 0u) { pos[b] = kx; pos[b + 1u] = ky; pos[b + 2u] = kz; }",
     "    return;",
     "  }",
     "  let dt = params.dt;",
@@ -5489,7 +5505,9 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
     const scaleStateBuf = makeBuffer("nedo-scale-state", 16, STORAGE_RW, initScaleArr);
 
     let allocatedLatentDim = activeWeights.config.latent_dim;
-    let weightsBuf = makeBuffer("nedo-weights", activeWeights.packedWeights.byteLength, STORAGE_RW, activeWeights.packedWeights);
+    const deferSyntheticWeights = solverMode === "nedo" && Boolean(options.deferV1Pipelines) && !options.weights;
+    let syntheticWeightsPending = deferSyntheticWeights;
+    let weightsBuf = makeBuffer("nedo-weights", activeWeights.packedWeights.byteLength, STORAGE_RW, deferSyntheticWeights ? undefined : activeWeights.packedWeights);
     let v0Buf = makeBuffer("nedo-v0", numVerts * allocatedLatentDim * 4, STORAGE_RW);
     let v1Buf = makeBuffer("nedo-v1", numVerts * allocatedLatentDim * 4, STORAGE_RW);
     let vOutBuf: any = activeWeights.config.arch === NEDO_ARCH_V2_NEWTON
@@ -5828,15 +5846,24 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       return bg;
     }
 
-    let cachedDispatchKey = "";
-    let cachedDispatchPlan: Array<{ label: string; pipe: any; bg: any; gx: number; gy: number; gz: number }> | null = null;
+    // Bounded dispatch-plan cache: one slot per tickIndex 0/1/2 (the
+    // multi-tick catch-up window). Each slot's plan captures the per-tick
+    // grad-inertial uniform bind group, so a single shared slot thrashes
+    // on every catch-up tick. Ticks >= 3 (or negative/non-integer) are
+    // built uncached and never stored. Fixed-size arrays: no allocation
+    // on a cache hit or a steady-state rebuild.
+    type DispatchPlan = Array<{ label: string; pipe: any; bg: any; gx: number; gy: number; gz: number }>;
+    const cachedDispatchKeys: string[] = ["", "", ""];
+    const cachedDispatchPlans: (DispatchPlan | null)[] = [null, null, null];
 
     function invalidateBindGroupsWithPrefix(pfx: string): void {
       bgCache.forEach((_, k) => {
         if (k.startsWith(pfx)) bgCache.delete(k);
       });
-      cachedDispatchKey = "";
-      cachedDispatchPlan = null;
+      for (let i = 0; i < 3; i++) {
+        cachedDispatchKeys[i] = "";
+        cachedDispatchPlans[i] = null;
+      }
     }
 
     let disposed = false;
@@ -6001,6 +6028,7 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       } else {
         device.queue.writeBuffer(weightsBuf, 0, parsed.packedWeights);
       }
+      syntheticWeightsPending = false;
 
       if (newLatent > allocatedLatentDim || (parsed.config.arch === NEDO_ARCH_V2_NEWTON && !vOutBuf)) {
         allocatedLatentDim = Math.max(allocatedLatentDim, newLatent);
@@ -6046,6 +6074,22 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       }
       if (frameInput.planes !== undefined) {
         setPlanes(frameInput.planes, frameInput.planeCount);
+      }
+      // Pin targets: validate once (exact full-xyz length, all finite) and
+      // upload only on tick 0 / standalone steps into the existing buffer,
+      // so every substep and later tick of this frame reads the same values
+      // via the existing hasTargets uniform flag (old hasTargets users keep
+      // working via the fallback below). Invalid input is ignored.
+      const pinTargets = frameInput.pinTargets;
+      let pinTargetsValid = false;
+      if (pinTargets !== undefined && pinTargets.length === numVerts * 3) {
+        pinTargetsValid = true;
+        for (let i = 0; i < pinTargets.length; i++) {
+          if (!Number.isFinite(pinTargets[i])) { pinTargetsValid = false; break; }
+        }
+      }
+      if (pinTargetsValid && pinTargets !== undefined && (frameInput.tickIndex === undefined || frameInput.tickIndex === 0)) {
+        device.queue.writeBuffer(targetPosBuf, 0, pinTargets);
       }
 
       const pipeInertial = resolvePipeline(host, pInertial);
@@ -6130,6 +6174,11 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
         }
       }
 
+      if (syntheticWeightsPending && solverMode === "nedo") {
+        device.queue.writeBuffer(weightsBuf, 0, activeWeights.packedWeights);
+        syntheticWeightsPending = false;
+      }
+
       const useFusedNedoRMS = Boolean(fusedFastPath && solverMode === "nedo" && pipeNedoRMSSingle && numVerts <= 8192);
       const useFusedNedoScale = Boolean(fusedFastPath && solverMode === "nedo" && pipeNedoScaleFused && activeWeights.config.latent_dim <= 128);
 
@@ -6153,7 +6202,7 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       uInertialU32[0] = numVerts >>> 0;
       uInertialU32[1] = initMode === "adaptive-gravity" ? 1 : initMode === "inertia-velocity-only" ? 2 : 0;
       uInertialU32[2] = initMode === "default" ? 0 : 1; // initPosToY
-      uInertialU32[3] = frameInput.hasTargets ? 1 : 0;
+      uInertialU32[3] = frameInput.hasTargets || pinTargetsValid ? 1 : 0;
       uInertialF32[4] = subDT;
       uInertialF32[5] = damping;
       uInertialF32[6] = gravity[0];
@@ -6438,6 +6487,10 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       ]);
 
       const clearAtStart = isNedoV2 && effectiveHistoryPolicy() === "clear";
+      // Strain-wrinkle writes only render outputs (strain AO + tangents);
+      // no physics pass reads them, so intermediate catch-up ticks skip it.
+      const finalTick = frameInput.finalTick !== false;
+      const cacheSlot = tickIndex === 0 || tickIndex === 1 || tickIndex === 2 ? tickIndex : -1;
       const dispatchKey = [
         tickIndex,
         substeps,
@@ -6453,9 +6506,10 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
         colliderCount > 0 ? 1 : 0,
         pipeSweptContact ? 1 : 0,
         clearAtStart ? 1 : 0,
+        finalTick ? 1 : 0,
       ].join("|");
 
-      let dispatches = cachedDispatchKey === dispatchKey ? cachedDispatchPlan : null;
+      let dispatches = cacheSlot >= 0 && cachedDispatchKeys[cacheSlot] === dispatchKey ? cachedDispatchPlans[cacheSlot] : null;
       if (!dispatches) {
         let bgNedoRMSPart: any = null;
         let bgNedoRMSFin: any = null;
@@ -6799,9 +6853,14 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
         }
 
         // Compute per-vertex strain micro-wrinkles, crease micro-AO, and speed once per frame.
-        enqueue("strain-wrinkle", pipeStrainWrinkle, bgStrainWrinkle, wgVerts);
-        cachedDispatchKey = dispatchKey;
-        cachedDispatchPlan = dispatches;
+        // Skipped on intermediate ticks (finalTick === false): render-only output.
+        if (finalTick) {
+          enqueue("strain-wrinkle", pipeStrainWrinkle, bgStrainWrinkle, wgVerts);
+        }
+        if (cacheSlot >= 0) {
+          cachedDispatchKeys[cacheSlot] = dispatchKey;
+          cachedDispatchPlans[cacheSlot] = dispatches;
+        }
       }
 
       motionPending = false;

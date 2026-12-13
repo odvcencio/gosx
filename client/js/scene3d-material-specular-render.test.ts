@@ -1,6 +1,7 @@
 "use strict";
 
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+const { assertBaseUniformLocations } = require("./scene3d-uniform-test-helper.ts");
 // Scene3D authored specular render slice: the KHR specularIntensity /
 // specularColor factors must actually shade, not just normalize. This file
 // drives the production WebGL uploadMaterial and the production WebGPU
@@ -593,7 +594,9 @@ test("WebGL pending albedo texture keeps alphaCutoff and updates hasAlbedoMap on
 
 test("WebGL alpha-mask shader wiring: coverage discard precedes unlit, alpha forced only at output", () => {
   const source = readSceneRendererBackendSrc("webgl");
-  assert.match(source, /alphaCutoff: gl\.getUniformLocation\(program, "u_alphaCutoff"\),/);
+  // Cache membership is proven behaviorally via the real transpiled
+  // scenePBRCacheBaseUniforms (shared helper), not a source literal.
+  assertBaseUniformLocations(assert, source, ["alphaCutoff"]);
   assert.match(source, /gl\.uniform1f\(uniforms\.alphaCutoff, cutoffValue\);/);
   const coverageAt = source.indexOf('"    if (masked && coverage < u_alphaCutoff) {",');
   const discardAt = source.indexOf('"        discard;",');
@@ -696,19 +699,19 @@ test("WebGL HDR IBL fits the core sampler minimum", () => {
 
 test("WebGL PBR shader consumes the uploaded factors in direct and IBL paths", () => {
   const source = readSceneRendererBackendSrc("webgl");
-  // The dedicated uniforms are declared, cached and uploaded.
+  // Dedicated uniforms are declared, cached (proven behaviorally via the
+  // shared helper executing the real cache path) and uploaded.
   assert.match(source, /uniform vec3 u_specularF0;/);
   assert.match(source, /uniform float u_specularF90;/);
-  assert.match(source, /specularF0: gl\.getUniformLocation\(program, "u_specularF0"\),/);
-  assert.match(source, /specularF90: gl\.getUniformLocation\(program, "u_specularF90"\),/);
+  assertBaseUniformLocations(assert, source, [
+    "specularF0", "specularF90", "specularIntensityMap", "hasSpecularIntensityMap",
+  ]);
   assert.match(source, /gl\.uniform3f\(uniforms\.specularF0, specularFactors\.f0\[0\], specularFactors\.f0\[1\], specularFactors\.f0\[2\]\);/);
   assert.match(source, /gl\.uniform1f\(uniforms\.specularF90, specularFactors\.f90\);/);
   // Specular-intensity texture: declared, cached, loaded via the role-aware
   // table entry and sampled on the alpha channel only.
   assert.match(source, /uniform sampler2D u_specularIntensityMap;/);
   assert.match(source, /uniform bool u_hasSpecularIntensityMap;/);
-  assert.match(source, /specularIntensityMap: gl\.getUniformLocation\(program, "u_specularIntensityMap"\),/);
-  assert.match(source, /hasSpecularIntensityMap: gl\.getUniformLocation\(program, "u_hasSpecularIntensityMap"\),/);
   assert.match(source, /descriptor: "specularIntensity", role: "specular-intensity"/);
   assert.match(source, /unit: SCENE_TEXTURE_UNIT_MATERIALS\.specularIntensity\s*\}/);
   assert.match(source, /float specTex = texture\(u_specularIntensityMap, v_uv\)\.a;/);
@@ -939,9 +942,10 @@ test("WebGL PBR shader samples the specular-color map RGB-only before the metall
   assert.match(source, /uniform sampler2D u_specularColorMap;/);
   assert.match(source, /uniform bool u_hasSpecularColorMap;/);
   assert.match(source, /uniform vec3 u_specularColorLog;/);
-  assert.match(source, /specularColorMap: gl\.getUniformLocation\(program, "u_specularColorMap"\),/);
-  assert.match(source, /hasSpecularColorMap: gl\.getUniformLocation\(program, "u_hasSpecularColorMap"\),/);
-  assert.match(source, /specularColorLog: gl\.getUniformLocation\(program, "u_specularColorLog"\),/);
+  // Cache membership proven behaviorally via the shared helper.
+  assertBaseUniformLocations(assert, source, [
+    "specularColorMap", "hasSpecularColorMap", "specularColorLog",
+  ]);
   assert.match(source, /descriptor: "specularColor", role: "specular-color"/);
   assert.match(source, /unit: SCENE_TEXTURE_UNIT_MATERIALS\.specularColor\s*\}/);
   assert.match(source,
@@ -1703,7 +1707,7 @@ test("glTF wrap modes reach WebGL NPOT uploads and WebGPU bindings and invalidat
 test("KTX2 material uploads restore the declared wrap modes after decoder defaults", async () => {
   const source = readSceneRendererBackendSrc("webgl");
   const context = createSceneCoreContext();
-  runFragment(context, sliceBetween(source, "function scenePBRTextureLive", "function scenePBRLinearHDRPixels"), "ktx2-upload.js");
+  runFragment(context, sliceBetween(source, "function scenePBRTextureLive", "function scenePBRLoadHDRTexture"), "ktx2-upload.js");
   runFragment(context, sliceBetween(source, "function scenePBRTextureParameters", "function scenePBRTextureMap"), "texture-parameters.js");
   const parameters = new Map();
   const gl = { TEXTURE_2D: 3553, TEXTURE_CUBE_MAP: 34067, TEXTURE_WRAP_S: 10242, TEXTURE_WRAP_T: 10243,
@@ -1757,7 +1761,26 @@ function setupTextureUploadHarness() {
   context.scenePBRTextureLooksHDR = url => url.endsWith(".hdr");
   context.scenePBRIsKTX2URL = url => url.endsWith(".ktx2");
   context.scenePBRKTX2API = () => null;
+  context.window.__gosx_scene3d_hdr_api = { parse: () => ({}), linear: () => ({ width: 1, height: 1, pixels: new Float32Array(4) }) };
   context.sceneParseRadianceHDR = () => ({ width: 1, height: 1, data: [1, 2, 3] });
+  // Production HDR settlement loads through the shared API:
+  // window.__gosx_scene3d_api.loadHDR(key) resolves to [buffer, decoderApi]
+  // and the caller runs decoderApi.linear(decoderApi.parse(buffer)). Supply
+  // it over this harness's controlled fetch (installed per-test on the
+  // context after setup) and the existing parsed fixture / linear shape, so
+  // sampler restore and epoch settlement keep their success and failure
+  // behaviour (a throwing texImage2D still lands in the caller's catch).
+  context.window.__gosx_scene3d_api = {
+    loadHDR: async (url) => {
+      const response = await context.fetch(url);
+      if (!response || !response.ok) throw new Error("HDR fetch failed: " + url);
+      const buffer = await response.arrayBuffer();
+      return [buffer, {
+        parse: () => context.sceneParseRadianceHDR(),
+        linear: () => ({ width: 1, height: 1, pixels: new Float32Array(4) }),
+      }];
+    },
+  };
   const gl = callIn(context, "recordingGL()");
   Object.assign(gl, {
     TEXTURE0: 33984, TEXTURE_2D: 3553, TEXTURE_CUBE_MAP: 34067,

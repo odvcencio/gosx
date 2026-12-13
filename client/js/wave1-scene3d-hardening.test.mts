@@ -5,7 +5,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { readBuilt } from "./built-runtime.mts";
+import { readBuilt, readBootstrapAuthoredSources } from "./built-runtime.mts";
 
 const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript/lib/typescript.js");
@@ -21,23 +21,17 @@ const {
   flushAsyncWork,
   makeFakeGPUDevice,
   makeFakeGPUDeviceForCompute,
+  createBoardWebGPUHarness,
+  renderPreparedFrame,
+  bundleMeshScene,
+  bundleBoxes,
+  disposeRuntimeTestContext,
 } = require("./runtime-test-harness.ts");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-let cachedBootstrapMap = null;
-function bootstrapMapSources() {
-  if (!cachedBootstrapMap) {
-    cachedBootstrapMap = JSON.parse(readBuilt("bootstrap.js.map")).sourcesContent;
-  }
-  return cachedBootstrapMap;
-}
-
-function sourceBySymbol(mapFile, needle) {
-  const contents = mapFile
-    ? JSON.parse(readBuilt(mapFile)).sourcesContent
-    : bootstrapMapSources();
-  const hit = contents.find((src) => typeof src === "string" && src.includes(needle));
-  assert.ok(hit, `expected source containing ${needle}`);
+function sourceBySymbol(needle) {
+  const hit = readBootstrapAuthoredSources().find((src) => typeof src === "string" && src.includes(needle));
+  assert.ok(hit, `expected bootstrap authored source containing ${needle}`);
   return ts.transpileModule(hit, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 
@@ -180,7 +174,7 @@ test("wave1 1A-b: PostFX lazy proxy dispose does not instantiate underlying modu
       },
     },
   });
-  vm.runInContext(sourceBySymbol(null, "function wgpuPostfxModule("), ctx);
+  vm.runInContext(sourceBySymbol("function wgpuPostfxModule("), ctx);
 
   const inertProxy = ctx.wgpuPostfxModule("temporalAA", {
     begin() { return "inert"; },
@@ -331,7 +325,7 @@ test("wave1 1A-e: indirect instancing & crowd resumeMainPass guard and dispose r
   device.createBindGroup = (d) => ({ d });
 
   // Crowd check: resumeMainPass(undefined) is safe and dispose handles in-flight readback
-  const crowdSrc = sourceBySymbol("bootstrap-feature-scene3d-webgpu-crowd.js.map", "__gosx_scene3d_webgpu_crowd_api");
+  const crowdSrc = readBuilt("bootstrap-feature-scene3d-webgpu-crowd.js");
   const crowdCtx = vm.createContext(gpuStubGlobals({
     window: {},
     sceneMat4Multiply: () => new Float32Array(16),
@@ -353,7 +347,7 @@ test("wave1 1A-e: indirect instancing & crowd resumeMainPass guard and dispose r
   assert.doesNotThrow(() => crowd.dispose());
 
   // Indirect instancing check: resumeMainPass(undefined) is safe and dispose cleans up
-  const iiSrc = sourceBySymbol(null, "function sceneGPUDrivenInstanceInputs(");
+  const iiSrc = sourceBySymbol("function sceneGPUDrivenInstanceInputs(");
   const iiCtx = vm.createContext(gpuStubGlobals({
     wgpuCreateValidatedPipeline: (_d, _k, desc) => ({ desc }),
     wgpuRequirePipeline: (p) => p,
@@ -442,7 +436,8 @@ test("wave1 1A-g: Ocean FFT probe pipeline avoids pushErrorScope on createComput
 
   const oceanFFT = env.context.window.__gosx_scene3d_ocean_fft_api;
   assert.ok(oceanFFT && oceanFFT.probe && typeof oceanFFT.probe.begin === "function");
-  const fftSrc = sourceBySymbol("bootstrap-feature-scene3d-ocean-fft.js.map", "function probeWGSL()");
+  const fftSrc = fs.readFileSync(new URL("../runtime/scene3d/ocean-fft.ts", import.meta.url), "utf8");
+  assert.match(fftSrc, /function probeWGSL\(\)/);
   assert.doesNotMatch(fftSrc, /pushErrorScope/, "probe pipeline creation must not wrap createComputePipelineAsync in pushErrorScope");
   assert.equal(scopeCalls, 0);
 });
@@ -503,7 +498,7 @@ test("wave1 1A-h: glTF FinalizationRegistry revokes embedded blob URLs on releas
   vm.runInContext(gltfSrc, ctx);
 
   // Extract via internal source check or public sceneLoadGLTFModel / gltfExtractScene if exported
-  const rawGltfSource = sourceBySymbol("bootstrap-feature-scene3d-gltf.js.map", "function gltfExtractSceneOnce(");
+  const rawGltfSource = sourceBySymbol("function gltfExtractSceneOnce(");
   const directCtx = vm.createContext({
     ArrayBuffer, Uint8Array, Float32Array, Uint16Array, Uint32Array, Int32Array, DataView,
     Map, WeakMap, Set, Math, JSON, Number, Array, String, Boolean, Object, Promise, Error, Reflect,
@@ -549,4 +544,38 @@ test("wave1 1A-h: glTF FinalizationRegistry revokes embedded blob URLs on releas
   ], nodeTransforms);
   assert.deepEqual(Array.from(ptsObj.positions), [6, 2, 3]);
   assert.deepEqual(JSON.parse(JSON.stringify(linesObj.points)), [{ x: 6, y: 2, z: 3 }]);
+});
+
+test("wave1 shipped WebGPU bundle: pbr-frag-lean-unshadowed descriptor has no group(0) binding 13/14 or envMapSampler", async () => {
+  const harness = await createBoardWebGPUHarness();
+  const { env, renderer, fake } = harness;
+  try {
+    const api = env.context.__gosx_scene3d_api;
+    assert.ok(api, "scene3d chunk must publish __gosx_scene3d_api");
+    const bundle = bundleMeshScene(api, bundleBoxes(1, 1));
+    await renderPreparedFrame(renderer, bundle, { width: 64, height: 64 }, {
+      nowMS: 0,
+      displayDeltaMS: 0,
+      active: true,
+      qualityTier: "full",
+      qualityRevision: 0,
+    });
+    await flushAsyncWork();
+
+    const createdLabels = fake.state.shaderModules.map((m) => m && m.label).filter(Boolean);
+    const lean = fake.state.shaderModules.filter((m) => m && (m.label === "pbr-frag-lean-unshadowed" || m.label === "pbr-frag-lean"));
+    const unshadowedLean = lean.filter((m) => m.label === "pbr-frag-lean-unshadowed");
+    assert.ok(unshadowedLean.length > 0, `rendering a simple opaque non-transmissive box must create a pbr-frag-lean-unshadowed shader module; created shader labels: ${createdLabels.join(", ")}`);
+    for (const desc of lean) {
+      assert.equal(typeof desc.code, "string", `${desc.label} WGSL must be a string; created shader labels: ${createdLabels.join(", ")}`);
+      assert.ok(desc.code.length > 0, `${desc.label} WGSL must be nonempty`);
+      const compact = desc.code.replace(/\s+/g, "");
+      assert.doesNotMatch(compact, /@group\(0\)@binding\(13\)/, `${desc.label} must not declare @group(0) @binding(13)`);
+      assert.doesNotMatch(compact, /@group\(0\)@binding\(14\)/, `${desc.label} must not declare @group(0) @binding(14)`);
+      assert.doesNotMatch(desc.code, /envMapSampler/, `${desc.label} must not reference envMapSampler`);
+    }
+  } finally {
+    if (renderer && typeof renderer.dispose === "function") renderer.dispose();
+    await disposeRuntimeTestContext(env);
+  }
 });

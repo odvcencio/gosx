@@ -58,6 +58,11 @@ type Record struct {
 	ShaderLayout *ShaderLayout `json:"shaderLayout"`
 	// CustomUniforms is read only to find "gosx:data:<key>" texture references.
 	CustomUniforms map[string]json.RawMessage `json:"customUniforms"`
+	Uniforms map[string]json.RawMessage `json:"uniforms"`
+	MaterialOverride *Record `json:"materialOverride"`
+	RenderShaderLayout *ShaderLayout `json:"renderShaderLayout"`
+	RenderUniforms map[string]json.RawMessage `json:"renderUniforms"`
+	CustomPost *Record `json:"customPost"`
 	// LODGroup marks an instanced mesh in a scatter level-of-detail band,
 	// which the terrain chunk selects.
 	LODGroup Presence `json:"lodGroup"`
@@ -236,13 +241,13 @@ var selenaLightingInputs = map[string]bool{
 func (p *Probe) selenaRecordGroups() [][]Record {
 	return [][]Record{
 		p.Objects, p.InstancedMeshes, p.Points, p.InstancedGLBMeshes, p.Models, p.Sprites,
-		p.Materials, p.ShaderWarmup.Materials, p.postEffectRecords(),
+		p.Materials, p.ShaderWarmup.Materials, p.ComputeParticles, p.postEffectRecords(),
 	}
 }
 
 func (p *Probe) postEffectRecords() []Record {
 	var out []Record
-	for _, field := range []json.RawMessage{p.PostEffects, p.PostFX} {
+	for _, field := range []json.RawMessage{p.PostEffects, p.PostFX, p.ShaderWarmup.PostEffects} {
 		if len(bytes.TrimSpace(field)) == 0 {
 			continue
 		}
@@ -270,7 +275,7 @@ func (p *Probe) NeedsSelenaLighting() bool {
 	}
 	for _, records := range p.selenaRecordGroups() {
 		for _, record := range records {
-			if record.ShaderLayout.readsSelenaLighting() {
+			if record.readsSelenaLighting() {
 				return true
 			}
 		}
@@ -289,7 +294,7 @@ func (p *Probe) NeedsSelenaDataTexture() bool {
 	}
 	for _, records := range p.selenaRecordGroups() {
 		for _, record := range records {
-			if record.ShaderLayout.readsDataTexture() || record.referencesDataTexture() {
+			if record.readsDataTexture() {
 				return true
 			}
 		}
@@ -322,10 +327,20 @@ func (l *ShaderLayout) readsDataTexture() bool {
 // referencesDataTexture is permissive on purpose: a "gosx:data:" substring in
 // any custom uniform, bare or inside a {resource|ref|sceneResource} object,
 // costs at most one unused chunk URL.
+func (r Record) readsSelenaLighting() bool {
+	return r.ShaderLayout.readsSelenaLighting() || r.RenderShaderLayout.readsSelenaLighting() || (r.MaterialOverride != nil && r.MaterialOverride.readsSelenaLighting()) || (r.CustomPost != nil && r.CustomPost.readsSelenaLighting())
+}
+
+func (r Record) readsDataTexture() bool {
+	return r.ShaderLayout.readsDataTexture() || r.RenderShaderLayout.readsDataTexture() || r.referencesDataTexture() || (r.MaterialOverride != nil && r.MaterialOverride.readsDataTexture()) || (r.CustomPost != nil && r.CustomPost.readsDataTexture())
+}
+
 func (r Record) referencesDataTexture() bool {
-	for _, raw := range r.CustomUniforms {
-		if bytes.Contains(raw, []byte("gosx:data:")) {
-			return true
+	for _, uniforms := range []map[string]json.RawMessage{r.CustomUniforms, r.Uniforms, r.RenderUniforms} {
+		for _, raw := range uniforms {
+			if bytes.Contains(raw, []byte("gosx:data:")) {
+				return true
+			}
 		}
 	}
 	return false

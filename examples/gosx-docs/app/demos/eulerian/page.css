@@ -180,6 +180,38 @@
   height: 100% !important;
 }
 
+.eulerian-preview {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  gap: .625rem;
+  background: var(--smoke-bg);
+  color: var(--smoke-ink);
+  text-align: center;
+}
+
+.eulerian-preview img {
+  inline-size: 100%;
+  block-size: auto;
+}
+
+.eulerian-preview p {
+  margin: 0 .75rem;
+  color: var(--smoke-muted);
+}
+
+.eulerian-preview a {
+  justify-self: center;
+  padding: .75rem;
+  color: var(--smoke-accent);
+  text-underline-offset: .25em;
+}
+
+.eulerian:has([data-gosx-scene3d-renderer="unsupported"], [data-gosx-engine-unsupported]) :is(.eulerian-controls, .eulerian-connection, .eulerian-study figcaption) {
+  display: none;
+}
+
 .eulerian-connection {
   position: absolute;
   inset-inline: 1rem;

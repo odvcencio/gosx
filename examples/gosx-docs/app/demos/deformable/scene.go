@@ -53,7 +53,7 @@ type MaterialPresetButton struct {
 	Active      bool   `json:"active"`
 }
 
-// PresetTab describes one of the three interactive NeDO deformable presets.
+// PresetTab describes one of the six interactive NeDO deformable presets.
 type PresetTab struct {
 	Slug       string `json:"slug"`
 	Title      string `json:"title"`
@@ -109,7 +109,7 @@ type PresetConfig struct {
 }
 
 // DefaultTierIterations returns the canonical QualityLadder iteration table
-// shared across all three NeDO deformable showcase presets.
+// shared across all NeDO deformable showcase presets.
 func DefaultTierIterations() map[string]int {
 	return map[string]int{
 		"low":    2,
@@ -434,7 +434,9 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 	preset := NormalizePreset(opts.Preset)
 
 	iters := opts.Iterations
-	if iters < 2 || iters > 20 {
+	switch iters {
+	case 2, 5, 10, 20:
+	default:
 		iters = 10
 	}
 	solverMode := strings.ToLower(strings.TrimSpace(opts.Solver))
@@ -522,9 +524,9 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 			Direction:      keyDir,
 			CastShadow:     true,
 			ShadowBias:     -0.0008,
-			ShadowSize:     2048,
-			ShadowCascades: 3,
-			ShadowDistance: 24,
+			ShadowSize:     1024,
+			ShadowCascades: 1,
+			ShadowDistance: 12,
 		},
 		scene.DirectionalLight{
 			ID:        "studio-rim",
@@ -543,8 +545,8 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 
 	switch preset {
 	case PresetClothFold:
-		title = "Cloth Self-Contact"
-		summary = "A single strip falls onto its own pinned end. Swept vertex–face and edge–edge contact keeps the layers apart as they settle."
+		title = "Cloth fold"
+		summary = "Watch the strip double back on its pinned section and settle without passing through itself."
 		geom, pins := buildFoldGeometry()
 		def = scene.Deformable{
 			ID: "fold-sim", TargetObjectID: PresetClothFold, Kind: scene.DeformableCloth,
@@ -559,7 +561,6 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 			UsePhysicsColliders: true,
 			PinnedVertices:      pins,
 		}
-		heroMat.Color = "#38a694"
 		nodes = append(studioNodes, scene.Mesh{
 			ID: PresetClothFold, Geometry: geom, Material: heroMat, CastShadow: true, ReceiveShadow: true,
 		})
@@ -567,9 +568,9 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 		camTarget = scene.Vec3(0, 0.72, 0)
 
 	case PresetTrampolineDrop:
-		title = "Trampoline Impact"
+		title = "Trampoline"
 
-		summary = "Taut circular silk drum tensioned in a brushed-brass ring catching a heavy falling chrome cannonball with radiating shockwaves and penetration-free DAT bounce."
+		summary = "Watch the ball drop, stretch the cloth, and rebound as ripples reach the rim."
 		geom, pins := buildTrampolineGeometry(24)
 
 		def = scene.Deformable{
@@ -616,13 +617,14 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 				ReceiveShadow: true,
 			},
 		)
+		nodes = append(nodes, verticalMotion(len(nodes)-1, [][2]float64{{0, 0}, {.45, 0}, {.7, -.09}, {.95, -.36}, {1.2, -.81}, {1.32, -.95}, {1.44, -.81}, {1.69, -.36}, {1.94, -.09}, {2.19, 0}, {2.7, 0}}))
 		camPos = scene.Vec3(2.35, 2.25, 3.85)
 		camTarget = scene.Vec3(0.0, 1.02, 0.0)
 
 	case PresetJellyDrop:
-		title = "Bouncing Jelly Cube"
+		title = "Jelly drop"
 
-		summary = "Free-falling 3D Neo-Hookean optical amber jelly cube dropping corner-first onto the obsidian turntable with dramatic volumetric squash, rebound wobble, and chromatic refraction."
+		summary = "Watch the cube flatten on landing, then spring back into shape."
 		geom, pins := buildJellyCubeGeometry(6)
 
 		def = scene.Deformable{
@@ -665,9 +667,9 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 		camTarget = scene.Vec3(0.0, 0.72, 0.0)
 
 	case PresetSquishyBar:
-		title = "3D Volumetric Soft Body"
+		title = "Gel bar"
 
-		summary = "Tetrahedral Stable Neo-Hookean elastic bar (μ = 5000, λ = 10000) flexing under gravity and analytical sphere/floor contact."
+		summary = "Watch the rising sphere bend the bar's free end, then let it settle."
 		geom, pins := buildSoftBodyBarGeometry(10, 4, 4)
 
 		def = scene.Deformable{
@@ -714,13 +716,14 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 				ReceiveShadow: true,
 			},
 		)
+		nodes = append(nodes, verticalMotion(len(nodes)-1, [][2]float64{{0, 0}, {.45, 0}, {1.4, .36}, {1.7, .4}, {2, .4}, {2.9, 0}, {4, 0}}))
 		camPos = scene.Vec3(2.45, 1.98, 4.18)
 		camTarget = scene.Vec3(0.0, 1.06, 0.0)
 
 	case PresetCrushShell:
-		title = "Elastoplastic Crush Shell"
+		title = "Crush shell"
 
-		summary = "Thin metallic shell (yield = 0.18 rad, hardening = 0.35) retaining permanent creases and dents under a descending rigid crush plate."
+		summary = "Watch the plate press the arch, lift away, and leave creases behind."
 		geom, pins := buildCrushShellGeometry(22, 12)
 
 		def = scene.Deformable{
@@ -731,7 +734,7 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 				Density:           2.4,
 				Mu:                8200,
 				Lambda:            12400,
-				BendingStiffness:  0.65,
+				BendingStiffness:  1.3,
 				Friction:          friction,
 				PlasticYieldAngle: 0.18,
 				PlasticHardening:  0.35,
@@ -764,19 +767,20 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 				ID:            "crush-plate-mesh",
 				Geometry:      scene.BoxGeometry{Width: 1.45, Height: 0.18, Depth: 1.15},
 				Position:      scene.Vec3(0, 1.78, 0),
-				Material:      scene.StandardMaterial{Color: "#475569", Roughness: 0.32, Metalness: 0.9},
+				Material:      scene.StandardMaterial{Color: "#8693a1", Roughness: 0.32, Metalness: 0.9},
 				CastShadow:    true,
 				ReceiveShadow: true,
 			},
 		)
+		nodes = append(nodes, verticalMotion(len(nodes)-1, [][2]float64{{0, 0}, {.3, 0}, {1.4, -.72}, {1.7, -.8}, {2.2, -.8}, {3.4, 0}, {4, 0}}))
 		camPos = scene.Vec3(2.55, 1.85, 3.92)
 		camTarget = scene.Vec3(0.0, 0.78, 0.0)
 
 	default:
 		preset = PresetHeroCape
-		title = "Hero Cloth (DAT)"
+		title = "Cloth and contact"
 
-		summary = "The brass arm rotates into the cape. Scene3D sweeps its capsule through the angle between frames, alongside the moving sphere and floor contact."
+		summary = "Watch the brass arm catch the hanging cloth as the sphere pushes through it."
 		geom, pins := buildClothCapeGeometry(15, 18)
 
 		def = scene.Deformable{
@@ -817,39 +821,44 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 			scene.Mesh{
 				ID:            "collision-sphere-mesh",
 				Geometry:      scene.SphereGeometry{Radius: 0.42, Segments: 36},
-				Position:      scene.Vec3(0.15, 1.08, 0.32),
+				Position:      scene.Vec3(0.15, 1.08, 0.72),
 				Material:      scene.StandardMaterial{Color: "#64748b", Roughness: 0.18, Metalness: 0.88},
 				CastShadow:    true,
 				ReceiveShadow: true,
 			},
 			scene.Mesh{
 				ID:            "hero-capsule-mesh",
-				Geometry:      scene.CylinderGeometry{RadiusTop: 0.15, RadiusBottom: 0.15, Height: 1.84, Segments: 28},
+				Geometry:      scene.CylinderGeometry{RadiusTop: 0.15, RadiusBottom: 0.15, Height: 1.84, Segments: 48},
 				Position:      scene.Vec3(-0.72, 1.12, 0.11),
 				Rotation:      scene.Euler{Z: 0.3},
 				Spin:          scene.Euler{Z: -1.6},
-				Material:      scene.StandardMaterial{Color: "#d3a456", Roughness: 0.26, Metalness: 0.65},
+				Material:      scene.StandardMaterial{Color: "#c18c48", Roughness: 0.24, Metalness: 0.92, Anisotropy: 0.32},
 				CastShadow:    true,
 				ReceiveShadow: true,
 			},
 		)
-		// Animate the sphere along a fixed path through the drape.
+		contactTimes, contactValues := heroContactMotion()
 		nodes = append(nodes, scene.AnimationClip{
 			Name: "cloth-contact", Duration: 5,
 			Channels: []scene.AnimationChannel{{
 				TargetNode: len(nodes) - 2, Property: "translation",
-				Times:  []float64{0, 1.5, 3.0, 5},
-				Values: []float64{0, 0, 0, 0, 0.15, -0.82, 0, 0.15, -0.82, 0, 0, 0},
+				Times:  contactTimes,
+				Values: contactValues,
 			}},
 		})
 		camPos = scene.Vec3(2.25, 2.04, 4.35)
 		camTarget = scene.Vec3(0.0, 1.14, 0.0)
 	}
 
+	var envWind *scene.Wind
+	if preset == PresetHeroCape && opts.HasWind && wind > 0 {
+		envWind = &scene.Wind{Direction: 20, Speed: 2 * wind, Gust: 0.35, GustScale: 3, Frequency: 1.3}
+	}
+
 	sceneProps := scene.Props{
 		Width:            1200,
 		Height:           720,
-		Label:            "NeDO Deformable Physics Studio — " + title,
+		Label:            "Scene3D — " + title,
 		AriaLabel:        "Interactive GoSX NeDO deformable WebGPU simulation stage",
 		Background:       "#070b11",
 		Responsive:       scene.Bool(true),
@@ -870,6 +879,7 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 			AmbientColor:     envAmbientColor,
 			AmbientIntensity: envAmbientIntensity,
 			Exposure:         envExposure,
+			Wind:             envWind,
 			ToneMapping:      "aces",
 			Sky: &scene.Sky{
 				Mode:         "gradient",
@@ -899,6 +909,17 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 		Tabs:        TabsForPreset(preset),
 		TierButtons: tierButtons,
 	}
+}
+
+// verticalMotion moves the rendered collider and its contact bounds together.
+// Each key contains elapsed seconds and a Y offset from the authored pose.
+func verticalMotion(target int, keys [][2]float64) scene.AnimationClip {
+	ch := scene.AnimationChannel{TargetNode: target, Property: "translation"}
+	for _, key := range keys {
+		ch.Times = append(ch.Times, key[0])
+		ch.Values = append(ch.Values, 0, key[1], 0)
+	}
+	return scene.AnimationClip{Name: "load-cycle", Duration: keys[len(keys)-1][0], Channels: []scene.AnimationChannel{ch}}
 }
 
 func tierForIterations(k int) string {
@@ -947,12 +968,46 @@ func modelSizeLabel(model string) string {
 	}
 }
 
+// heroContactMotion samples the 5s sphere contact envelope every 0.25s.
+func heroContactMotion() (times, values []float64) {
+	smoothstep := func(u float64) float64 {
+		if u <= 0 {
+			return 0
+		}
+		if u >= 1 {
+			return 1
+		}
+		return u * u * (3 - 2*u)
+	}
+	envelope := func(t float64) float64 {
+		switch {
+		case t < 0.75:
+			return 0
+		case t < 2.0:
+			return smoothstep((t - 0.75) / 1.25)
+		case t < 3.0:
+			return 1
+		case t < 4.25:
+			return 1 - smoothstep((t-3.0)/1.25)
+		default:
+			return 0
+		}
+	}
+	for i := 0; i <= 20; i++ {
+		t := float64(i) * 0.25
+		e := envelope(t)
+		times = append(times, t)
+		values = append(values, 0, 0.15*e, -1.22*e)
+	}
+	return times, values
+}
+
 // buildClothCapeGeometry builds a subdivided multi-segment cape mesh with
 // top-edge shoulder vertices returned as PinnedVertices.
 func buildClothCapeGeometry(cols, rows int) (scene.BufferGeometry, []int) {
 	vertCount := cols * rows
 	positions := make([]float64, 0, vertCount*3)
-	normals := make([]float64, 0, vertCount*3)
+	normals := make([]float64, vertCount*3)
 	uvs := make([]float64, 0, vertCount*2)
 	indices := make([]int, 0, (cols-1)*(rows-1)*6)
 	pinned := make([]int, 0, cols)
@@ -977,7 +1032,6 @@ func buildClothCapeGeometry(cols, rows int) (scene.BufferGeometry, []int) {
 			y := topY + yArch - v*height
 			zCurve := zYoke + sWaveZ + pleat
 			positions = append(positions, x, y, zCurve)
-			normals = append(normals, 0, 0.12, 0.99277)
 			uvs = append(uvs, u, v)
 			if r == 0 && (c == 0 || c == cols-1 || c%2 == 0) {
 				pinned = append(pinned, r*cols+c)
@@ -995,6 +1049,27 @@ func buildClothCapeGeometry(cols, rows int) (scene.BufferGeometry, []int) {
 		}
 	}
 
+	for t := 0; t+2 < len(indices); t += 3 {
+		a, b, c := indices[t]*3, indices[t+1]*3, indices[t+2]*3
+		ux, uy, uz := positions[b]-positions[a], positions[b+1]-positions[a+1], positions[b+2]-positions[a+2]
+		vx, vy, vz := positions[c]-positions[a], positions[c+1]-positions[a+1], positions[c+2]-positions[a+2]
+		nx, ny, nz := uy*vz-uz*vy, uz*vx-ux*vz, ux*vy-uy*vx
+		for _, vi := range []int{a, b, c} {
+			normals[vi] += nx
+			normals[vi+1] += ny
+			normals[vi+2] += nz
+		}
+	}
+	for i := 0; i < vertCount; i++ {
+		j := i * 3
+		length := math.Sqrt(normals[j]*normals[j] + normals[j+1]*normals[j+1] + normals[j+2]*normals[j+2])
+		if length > 0 {
+			normals[j] /= length
+			normals[j+1] /= length
+			normals[j+2] /= length
+		}
+	}
+
 	return scene.BufferGeometry{
 		Positions: positions,
 		Normals:   normals,
@@ -1004,31 +1079,87 @@ func buildClothCapeGeometry(cols, rows int) (scene.BufferGeometry, []int) {
 }
 
 // buildFoldGeometry makes a connected strip with a pinned lower leaf and
-// a raised free end. Matching row spacing keeps triangle sizes comparable
-// around the fold and across the two leaves.
+// a raised free end. The 17x35 grid interpolates the authored rows as
+// knots (Catmull-Rom midpoints between them, columns likewise at the
+// original width), so every original knot is preserved exactly while
+// the drape around the fold is smooth instead of sharply angular.
+// Matching row spacing keeps triangle sizes comparable around the fold
+// and across the two leaves.
 func buildFoldGeometry() (scene.BufferGeometry, []int) {
-	const columns = 9
+	const columns = 17
 	type row struct{ x, y float64 }
-	rows := []row{
+	knots := []row{
 		{-1.02, .56}, {-.77, .56}, {-.52, .56}, {-.27, .56}, {-.02, .56},
 		{.23, .56}, {.48, .56}, {.73, .57}, {.94, .66}, {1.01, .86},
 		{.85, 1.02}, {.62, 1.03}, {.38, 1.04}, {.14, 1.06}, {-.1, 1.1},
 		{-.34, 1.18}, {-.58, 1.29}, {-.81, 1.44},
 	}
+	// Twice the knots minus one: even rows are the exact authored knots,
+	// odd rows are Catmull-Rom midpoints between consecutive knots
+	// (endpoint knots are duplicated for the first/last spans).
+	rows := make([]row, 0, 2*len(knots)-1)
+	at := func(i int) row {
+		if i < 0 {
+			return knots[0]
+		}
+		if i >= len(knots) {
+			return knots[len(knots)-1]
+		}
+		return knots[i]
+	}
+	catmullRomMid := func(p0, p1, p2, p3 row) row {
+		const t = 0.5
+		t2, t3 := t*t, t*t*t
+		interp := func(a, b, c, d float64) float64 {
+			return 0.5 * ((2 * b) + (-a+c)*t + (2*a-5*b+4*c-d)*t2 + (-a+3*b-3*c+d)*t3)
+		}
+		return row{interp(p0.x, p1.x, p2.x, p3.x), interp(p0.y, p1.y, p2.y, p3.y)}
+	}
+	for i, k := range knots {
+		rows = append(rows, k)
+		if i+1 < len(knots) {
+			rows = append(rows, catmullRomMid(at(i-1), k, knots[i+1], at(i+2)))
+		}
+	}
+	vertCount := columns * len(rows)
 	var geo scene.BufferGeometry
+	geo.Normals = make([]float64, vertCount*3)
 	var pins []int
 	for r, p := range rows {
 		for c := range columns {
 			u := float64(c) / (columns - 1)
 			geo.Positions = append(geo.Positions, p.x, p.y, (u-.5)*1.15)
 			geo.UVs = append(geo.UVs, u, float64(r)/float64(len(rows)-1))
-			if r <= 6 {
+			// Pinned through authored knot row 6 inclusive (new row 12).
+			if r <= 12 {
 				pins = append(pins, r*columns+c)
 			}
 			if r+1 < len(rows) && c+1 < columns {
 				i := r*columns + c
 				geo.Indices = append(geo.Indices, i, i+1, i+columns, i+1, i+columns+1, i+columns)
 			}
+		}
+	}
+	// Smooth vertex normals, accumulated per triangle as in
+	// buildClothCapeGeometry.
+	for t := 0; t+2 < len(geo.Indices); t += 3 {
+		a, b, c := geo.Indices[t]*3, geo.Indices[t+1]*3, geo.Indices[t+2]*3
+		ux, uy, uz := geo.Positions[b]-geo.Positions[a], geo.Positions[b+1]-geo.Positions[a+1], geo.Positions[b+2]-geo.Positions[a+2]
+		vx, vy, vz := geo.Positions[c]-geo.Positions[a], geo.Positions[c+1]-geo.Positions[a+1], geo.Positions[c+2]-geo.Positions[a+2]
+		nx, ny, nz := uy*vz-uz*vy, uz*vx-ux*vz, ux*vy-uy*vx
+		for _, vi := range []int{a, b, c} {
+			geo.Normals[vi] += nx
+			geo.Normals[vi+1] += ny
+			geo.Normals[vi+2] += nz
+		}
+	}
+	for i := 0; i < vertCount; i++ {
+		j := i * 3
+		length := math.Sqrt(geo.Normals[j]*geo.Normals[j] + geo.Normals[j+1]*geo.Normals[j+1] + geo.Normals[j+2]*geo.Normals[j+2])
+		if length > 0 {
+			geo.Normals[j] /= length
+			geo.Normals[j+1] /= length
+			geo.Normals[j+2] /= length
 		}
 	}
 	return geo, pins
@@ -1141,7 +1272,13 @@ func buildSoftBodyBarGeometry(nx, ny, nz int) (scene.BufferGeometry, []int) {
 	halfX, halfY, halfZ := 0.95, 0.28, 0.30
 	var positions, normals, uvs []float64
 	var indices []int
-	var pinned []int
+	// The WebGPU tet fallback subdivides each axis into five cells.
+	// Pins index that volume (X fastest), not the duplicated render faces.
+	const side = 6
+	pinned := make([]int, side*side)
+	for row := range pinned {
+		pinned[row] = row * side
+	}
 
 	addFace := func(
 		uSteps, vSteps int,
@@ -1157,10 +1294,7 @@ func buildSoftBodyBarGeometry(nx, ny, nz int) (scene.BufferGeometry, []int) {
 				positions = append(positions, x, y, z)
 				normals = append(normals, n[0], n[1], n[2])
 				uvs = append(uvs, u, v)
-				// Pin left cantilever end so the volumetric bar flexes under gravity.
-				if x <= -halfX+1e-4 {
-					pinned = append(pinned, base+j*(uSteps+1)+i)
-				}
+
 			}
 		}
 		stride := uSteps + 1

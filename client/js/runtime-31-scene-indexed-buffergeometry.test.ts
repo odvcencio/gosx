@@ -541,7 +541,7 @@ test("backends wire uint32 index buffers and indexed draws for indexed direct me
   assert.match(webgl, /gl\.ELEMENT_ARRAY_BUFFER/);
   assert.match(webgl, /sceneWebGLDrawSelenaTriangles\(gl, mat, sceneWebGLObjectReflected\(obj, selenaDirectVertices\), selenaIndexCount, selenaCount\)/);
   assert.match(webgl, /function sceneWebGLDrawSelenaTriangles\([\s\S]*?gl\.drawElements\(gl\.TRIANGLES, idx, gl\.UNSIGNED_INT, 0\)/);
-  assert.match(webgl, /gl\.drawElements\(gl\.TRIANGLES, directIndexCount, gl\.UNSIGNED_INT, 0\)/);
+  assert.match(webgl, /gl\.drawElements\(gl\.TRIANGLES, (?:directIndexCount|idx), gl\.UNSIGNED_INT, 0\)/);
   assert.match(webgl, /gl\.drawElements\(gl\.TRIANGLES, casterDraw\.count, gl\.UNSIGNED_INT, 0\)/);
   assert.match(webgl, /gl\.drawArrays\(gl\.TRIANGLES, 0, casterDraw\.count\)/);
   assert.match(webgl, /uniform mat4 u_modelMatrix;/, "shadow depth shader transforms model-space casters");
@@ -559,7 +559,7 @@ test("backends wire uint32 index buffers and indexed draws for indexed direct me
   assert.match(webgpu, /webGPUBindElioSkinnedBuffers\([^)]*\)\) \{\s*var sIdx = webGPUBindRetainedMeshIndexBuffer\([^)]*\);\s*if \(sIdx > 0\) pass\.drawIndexed\(sIdx\)/);
 
   const mountWebGL = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "mount-webgl.ts"), "utf8");
-  assert.match(mountWebGL, /function sceneCloneModelMeshIndices\(indices, reverseTriangles, count\)/);
+  assert.match(mountWebGL, /function sceneCloneModelMeshIndices\(indices(?:\??:\s*any)?\s*,\s*reverseTriangles(?:\??:\s*any)?\s*,\s*count(?:\??:\s*any)?\s*\)/);
   const hydration = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "model-hydration.ts"), "utf8");
   assert.equal(
     (hydration.match(/indices: sceneCloneModelMeshIndices\(vertices\.indices/g) || []).length,

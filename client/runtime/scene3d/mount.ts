@@ -2,7 +2,7 @@
 // @ts-check
 // Mount closure: canvas, render loop, live updates, teardown, and gateable authorities.
 
-  window.__gosx_register_engine_factory("GoSXScene3D", async function(ctx) {
+  window.__gosx_register_engine_factory("GoSXScene3D", async function(ctx: any) {
     const mount = ctx.mount;
     if (!mount || typeof document.createElement !== "function") {
       console.warn("[gosx] Scene3D requires a mount element");
@@ -16,7 +16,7 @@
     if(needsExperience)props=await experience.load(props,ctx.signal);
     if (!scene3DFactoryCurrent()) return {};
     const renderBeforeModels = props.renderBeforeModels === true;
-    let handle = null;
+    let handle: any = null;
     if (props.controlZoom === true || props.optics) {
       await ensureSceneGatedFeatureLoaded("zoom", "gosxScene3dZoomUrl", "");
       if (!scene3DFactoryCurrent()) return {};
@@ -57,11 +57,11 @@
       initialRuntimeCommands = await hydrateInitial(ctx);
       if (!scene3DFactoryCurrent()) return {};
     }
-    const sceneAttr = name => "data-gosx-scene3d-" + name;
+    const sceneAttr = (name: any) => "data-gosx-scene3d-" + name;
     // Probe an explicit WebGPU preference before GPU classification so a
     // usable WebGPU device needs no throwaway WebGL context.
     if (scenePrefersWebGPU(props)) {
-      const clusters = (props.scene || props).environment?.clusteredLighting === true ? loadSceneClusteredLights().catch(() => null) : null;
+      const clusters = (props.scene || props).environment?.clusteredLighting === true ? loadSceneClusteredLights().catch(() => null as any) : null;
       await Promise.all([ensurePreferredWebGPUBackend(props, null), clusters]);
       if (!scene3DFactoryCurrent()) return {};
     }
@@ -85,8 +85,8 @@
     if (!["", "auto", "low", "standard", "high"].includes(sceneState._textureDeliveryProfile)) {
       throw new TypeError("invalid Scene3D texture delivery profile");
     }
-    /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ // Allocate model texture variants while state remains private.
-    sceneState._modelTextureVariantScope = createSceneModelTextureVariantScope();
+    // Allocate model texture variants while state remains private.
+    sceneState._modelTextureVariantScope = createSceneModelTextureVariantScope(undefined);
     rememberSceneModelTextureVariantScope(sceneState, sceneState._modelTextureVariantScope);
     const webgpuReady = await ensurePreferredWebGPUBackend(props, capability);
     capability.webgpuWaterReady = !(props.scene || props).waterSystems?.length || webgpuReady;
@@ -147,23 +147,23 @@
     const lifecycle = initialSceneLifecycleState();
     const motion = initialSceneMotionState(props);
     let sceneCSSAnimationUntil = 0;
-    let lastModelAnimationTimeSeconds = null;
+    let lastModelAnimationTimeSeconds: any = null;
     // WASM motion seam (P2.4b). Opt-in via window.__gosx_motion_wasm; all state
     // stays inert when the flag is unset. wasmMotionState: 0=unloaded, 1=loaded,
     // -1=disabled (load failed or no program, never retried).
     let wasmMotionState = 0;
     let wasmMotionHandle = 0;
-    let wasmMotionTargetRefs = null;
-    let wasmMotionPropRefs = null;
-    let wasmMotionF64 = null;
-    let wasmMotionU8 = null;
+    let wasmMotionTargetRefs: any = null;
+    let wasmMotionPropRefs: any = null;
+    let wasmMotionF64: any = null;
+    let wasmMotionU8: any = null;
     // Go-declared material motion owns a kernel handle: 0=unloaded, -1=disabled.
     let wasmMatMotionSource = "";
     let wasmMatMotionHandle = 0;
-    let wasmMatMotionTargetRefs = null;
-    let wasmMatMotionPropRefs = null;
-    let wasmMatMotionF64 = null;
-    let wasmMatMotionU8 = null;
+    let wasmMatMotionTargetRefs: any = null;
+    let wasmMatMotionPropRefs: any = null;
+    let wasmMatMotionF64: any = null;
+    let wasmMatMotionU8: any = null;
     // Pausable scene clock for declarative choreography (graph AnimationClips,
     // motion/material programs, spin/drift). It accumulates clamped per-frame
     // deltas ONLY while playing, so pausing freezes every declared animation
@@ -183,7 +183,7 @@
     const frameOwner = createSceneFrameOwner(); // the engine frame hook and the retained bundle (frame-owner.ts)
     sceneReadinessReset(frameOwner, sceneFrameNowMS());
     let animationPaused = false;
-    let animationToggle = null;
+    let animationToggle: any = null;
 
     function onSceneProgramsReady() { scheduleRender("shader-ready"); }
     let sceneRequiredShaderFailure = "";
@@ -214,6 +214,9 @@
       if (runtimeScene) {
         return { wants: true, reason: "runtime-program" };
       }
+      if (sceneState.animations?.some((clip: any) => clip.channels.some((channel: any) => channel.property === "translation" && (clip.duration > 0 || clockSeconds < channel.times.at(-1))))) {
+        return { wants: true, reason: "translation" };
+      }
       const materialProgram = sceneMotionProgram("materialMotionProgram");
       if (materialProgram && (wasmMatMotionHandle >= 0 || materialProgram !== wasmMatMotionSource)) {
         return { wants: true, reason: "material-motion" };
@@ -238,7 +241,7 @@
       if (sceneBool(props.autoRotate, false)) {
         return { wants: true, reason: "auto-rotate" };
       }
-      if (Array.isArray(sceneState.points) && sceneState.points.some(function(p) {
+      if (Array.isArray(sceneState.points) && sceneState.points.some(function(p: any) {
         return sceneNumber(p.spinX, 0) !== 0 || sceneNumber(p.spinY, 0) !== 0 || sceneNumber(p.spinZ, 0) !== 0;
       })) {
         return { wants: true, reason: "point-spin" };
@@ -269,7 +272,7 @@
     // without this source the loop reported "static" after one frame and the
     // whole field froze. Detection is structural — a customUniforms map or a
     // shaderLayout uniform field named "time" — never a source-text scan.
-    function sceneEntryDeclaresTimeUniform(entry) {
+    function sceneEntryDeclaresTimeUniform(entry: any) {
       if (!entry || typeof entry !== "object") {
         return false;
       }
@@ -282,11 +285,11 @@
       return Array.isArray(fields) && fields.some(field => field && (field.name === "time" || field.Name === "time"));
     }
 
-    function scenePoolDeclaresTimeUniform(pool) {
+    function scenePoolDeclaresTimeUniform(pool: any) {
       return Array.isArray(pool) && pool.some(sceneEntryDeclaresTimeUniform);
     }
 
-    function sceneHasTimeDrivenMaterials(state) {
+    function sceneHasTimeDrivenMaterials(state: any) {
       // Check authored declarations first. Only materialize normalized objects
       // when needed; clocked scenes need no per-frame pool-array allocation.
       const raw = props?.scene;
@@ -419,7 +422,7 @@
     if (authoredFallback.element) mount.appendChild(authoredFallback.element);
     const sceneFocusProxies = setupSceneNodeFocusProxies(mount);
     const statsOverlay = createSceneStatsOverlay(mount, sceneBool(props.stats, false));
-    let inspectorOverlay = null;
+    let inspectorOverlay: any = null;
 
     const sentinelLayer = document.createElement("div");
     sentinelLayer.setAttribute("data-gosx-scene-node-layer", "true");
@@ -462,10 +465,10 @@
       );
       publishSceneModelTextureVariantContext(mount, sceneState._modelTextureVariantScope);
       console.warn("[gosx] Scene3D could not acquire a renderer");
-      const unsupportedReason = initialRenderer && initialRenderer.unsupportedReason
-        ? initialRenderer.unsupportedReason
-        /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ : (sceneRequiresWebGL(props) ? "webgl-required" : "renderer-unavailable");
-      applySceneRendererState(mount, { kind: "unsupported" }, unsupportedReason);
+      const unsupportedReason = initialRenderer && (initialRenderer as any).unsupportedReason
+        ? (initialRenderer as any).unsupportedReason
+        : (sceneRequiresWebGL(props) ? "webgl-required" : "renderer-unavailable");
+      applySceneRendererState(mount, { kind: "unsupported" }, unsupportedReason, []);
       publishSceneWaterRendererState(mount, sceneState, null, unsupportedReason);
       publishSceneWaterLifecycleState(mount, sceneState, lifecycle, false);
       setAttrValue(mount, readyAttr, "false");
@@ -513,13 +516,13 @@
     );
     rememberSceneModelTextureVariantScope(sceneState, sceneState._modelTextureVariantScope);
     publishSceneModelTextureVariantContext(mount, sceneState._modelTextureVariantScope);
-    applySceneRendererState(mount, renderer, initialRenderer.fallbackReason || "", initialRenderer.degraded || []);
+    applySceneRendererState(mount, renderer, initialRenderer.fallbackReason || "", (initialRenderer as any).degraded || []);
     publishSceneWaterRendererState(mount, sceneState, renderer, "");
     publishSceneWaterLifecycleState(mount, sceneState, lifecycle, false);
-    let latestBundle = null;
-    let lastSceneRenderNowMS = null;
-    let rendererLifecycleActive = null;
-    let rendererLifecyclePaused = null;
+    let latestBundle: any = null;
+    let lastSceneRenderNowMS: any = null;
+    let rendererLifecycleActive: any = null;
+    let rendererLifecyclePaused: any = null;
 
     function sceneFrameNowMS(value?: unknown) {
       const now = value == null ? NaN : Number(value);
@@ -527,7 +530,7 @@
       return typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
     }
 
-    function notifySceneRendererLifecycle(reason, force, disposing, trim?: boolean) {
+    function notifySceneRendererLifecycle(reason: any, force: any, disposing: any, trim?: boolean) {
       const active = !disposing && sceneCanRender();
       const paused = sceneWaterSystemsPaused(sceneState);
       if (!force && !trim && rendererLifecycleActive === active && rendererLifecyclePaused === paused) return;
@@ -579,7 +582,7 @@
       const id = event && event.detail && event.detail.id;
       if (event.target === mount && id && pendingFrameRequest && pendingFrameRequest.id === id) pendingFrameRequest = null;
     }
-    function createSceneRenderFrameMeta(now) {
+    function createSceneRenderFrameMeta(now: any) {
       const nowMS = sceneFrameNowMS(now);
       const active = sceneCanRender();
       const displayDeltaMS = active && lastSceneRenderNowMS != null && nowMS >= lastSceneRenderNowMS
@@ -592,6 +595,7 @@
         : null;
       return {
         frameRenderer: renderer, commandRevision: lastMountCommandRevision,
+        proceduralGeometry: props.proceduralGeometry,
         hydrationGeneration: sceneState._modelHydrationGeneration,
         frameRequest: pendingFrameRequest ? scenePrepareFrameRequest(pendingFrameRequest, sceneState, lastMountCommandRevision) : null,
         nowMS: nowMS,
@@ -617,23 +621,23 @@
     notifySceneRendererLifecycle("initial", true, false);
     const overlay = sceneMountOverlay(labelLayer, scheduleRender);
     const releaseTextureLoadListener = typeof onSceneTextureLoaded === "function"
-      ? onSceneTextureLoaded(function(src, loaded) {
+      ? onSceneTextureLoaded(function(src: any, loaded: any) {
         overlay.settleUpload(src, loaded);
         scheduleRender(loaded === false ? "texture-failed" : "texture-loaded");
       })
       : null;
-    let labelRefreshHandle = null;
+    let labelRefreshHandle: any = null;
 
-    function syncSceneNodeSentinels(bundle) {
+    function syncSceneNodeSentinels(bundle: any) {
       const next = new Set();
       for (const key of ["meshObjects", "objects", "points", "instancedMeshes", "computeParticles", "lights", "labels", "sprites", "html"]) {
         collectSceneNodeSentinelIDs(next, bundle && bundle[key]);
       }
-      next.forEach(function(id) {
+      next.forEach(function(id: any) {
         if (sceneNodeSentinels.has(id)) {
           return;
         }
-        /* @ts-expect-error TS2345 -- next is a Set<unknown> by default; every ID collectSceneNodeSentinelIDs adds is actually a string */ const sentinel = document.createElement("div");
+        const sentinel = document.createElement("div");
         sentinel.setAttribute("data-gosx-scene-node", id);
         sentinel.setAttribute("aria-hidden", "true");
         sentinel.style.position = "absolute";
@@ -657,7 +661,7 @@
       });
     }
 
-    function collectSceneNodeSentinelIDs(target, entries) {
+    function collectSceneNodeSentinelIDs(target: any, entries: any) {
       if (!Array.isArray(entries)) {
         return;
       }
@@ -692,8 +696,8 @@
     });
 
     let frameHandle = 0;
-    let renderHandle = null;
-    let initHandle = null;
+    let renderHandle: any = null;
+    let initHandle: any = null;
     const motionScheduler = window.__gosx && window.__gosx.motion && window.__gosx.motion.scheduler; const sceneFrameRegistration = motionScheduler && typeof motionScheduler.registerScene === "function" ? motionScheduler.registerScene(runSceneFrame) : null;
     let detachMotionScene = function() {};
     let initPending = true;
@@ -742,7 +746,7 @@
     // (postFXDemotionCount x the base threshold), so a scene has to prove
     // increasing stability to earn each additional restore.
     const SCENE_WEBGPU_POSTFX_MAX_DEMOTIONS = 3;
-    let renderWatchdogTimer = null;
+    let renderWatchdogTimer: any = null;
     let renderWatchdogLastSeq = -1;
     let renderWatchdogLastAt = 0;
     let renderWatchdogLastAdvanceAt = 0;
@@ -757,7 +761,7 @@
     // way to tell them apart in production — this is the detail that lets
     // gosxSceneEmit("render-watchdog-recovery", ...) and the DOM attribute
     // below actually distinguish them.
-    let renderWatchdogDeviceLostInfo = null;
+    let renderWatchdogDeviceLostInfo: any = null;
     // postFXDemotionCount: how many times THIS mount has demoted post-FX
     // this session (see checkSceneWebGPUFrameErrorResilience /
     // checkSceneWebGPUPostFXRestore below). Persists across a WebGPU
@@ -767,17 +771,17 @@
     // hard it has to work to earn the next restore — should not reset with
     // it).
     let postFXDemotionCount = 0;
-    let webgpuProbeReadyListener = null;
+    let webgpuProbeReadyListener: any = null;
 
     // Do not voluntarily lose WebGL while the page is hidden/offscreen.
     // A canvas that has owned WebGL generally cannot switch to a 2D context,
     // so forced loss leaves no useful fallback and some browsers restore late.
-    let idleContextTimer = null;
+    let idleContextTimer: any = null;
     let contextVoluntarilyLost = false;
-    let voluntaryLoseContextExtension = null;
+    let voluntaryLoseContextExtension: any = null;
     const graphicsRecovery = createSceneGraphicsRecovery();
 
-    function sceneRenderLoopSnapshot(reason) {
+    function sceneRenderLoopSnapshot(reason: any) {
       const animation = sceneAnimationState();
       let active = frameHandle !== 0 || renderHandle != null;
       let loopReason = reason || lastRenderLoopReason || animation.reason || "unknown";
@@ -800,7 +804,7 @@
       };
     }
 
-    function applySceneRenderLoopState(reason) {
+    function applySceneRenderLoopState(reason: any) {
       const state = sceneRenderLoopSnapshot(reason);
       lastRenderLoopReason = state.reason || "";
       setAttrValue(mount, sceneAttr("render-loop"), state.active ? "active" : "stopped");
@@ -814,7 +818,7 @@
       return { seq: progress?.frameSeq || 0, at: progress?.frameAt || 0 };
     }
 
-    function publishSceneRenderWatchdogState(reason, stalledFor) {
+    function publishSceneRenderWatchdogState(reason: any, stalledFor: any) {
       setAttrValue(mount, sceneAttr("render-watchdog"), sceneWebGLFallbackOwner === false ? "terminal" : (reason ? "recovering" : "ok"));
       setAttrValue(mount, sceneAttr("render-watchdog-reason"), reason || "");
       setAttrValue(mount, sceneAttr("render-watchdog-stalled-ms"), stalledFor > 0 ? Math.round(stalledFor) : "");
@@ -826,7 +830,7 @@
       setAttrValue(mount, sceneAttr("webgpu-device-lost-reason"),
         reason && renderWatchdogDeviceLostInfo ? renderWatchdogDeviceLostInfo.reason || "" : "");
     }
-    function rendererReportsWebGPUFailure(diagnostics) {
+    function rendererReportsWebGPUFailure(diagnostics: any) {
       if (!diagnostics) return "";
       if (diagnostics.pipelineCoreError) return "webgpu-pipeline-failed";
       if (diagnostics.deviceLost) {
@@ -841,15 +845,15 @@
       return "";
     }
 
-    function terminalSceneWebGPURecovery(reason) {
-      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ sceneWebGLFallbackOwner = false;
-      applySceneRendererState(mount, { kind: "unsupported" }, sceneDebugAttr(mount, sceneAttr("renderer-fallback")) || reason);
+    function terminalSceneWebGPURecovery(reason: any) {
+      sceneWebGLFallbackOwner = false;
+      applySceneRendererState(mount, { kind: "unsupported" }, sceneDebugAttr(mount, sceneAttr("renderer-fallback")) || reason, []);
       setAttrValue(mount, readyAttr, "false");
       if (authoredFallback.element) { authoredFallback.show(); canvas.hidden = true; }
       publishSceneRenderWatchdogState(reason, 0);
     }
 
-    function recoverSceneWebGPURenderer(reason, stalledFor, forceFallback, nativeOnly) {
+    function recoverSceneWebGPURenderer(reason: any, stalledFor: any, forceFallback: any, nativeOnly?: any) {
       renderWatchdogRecoveries += 1;
       const recoveryReason = reason || "webgpu-render-stall";
       // Read the OLD renderer's loss detail before it gets swapped away
@@ -915,7 +919,7 @@
     // Persistent frame errors may retry WebGPU on a fresh canvas. Explicit
     // device loss is sticky for this mount; dispose/remount creates the next
     // generation that may use a newly probed device.
-    function recoverSceneWebGPUFromWebGLFallback(reason) {
+    function recoverSceneWebGPUFromWebGLFallback(reason: any) {
       if (disposed || !renderer || renderer.kind !== "webgl") {
         return false;
       }
@@ -975,10 +979,10 @@
         return;
       }
       if (reason === "webgpu-device-lost") {
-        /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ if (sceneWebGLFallbackOwner === false || sceneWebGLFallbackOwner === renderer) return;
+        if (sceneWebGLFallbackOwner === false || sceneWebGLFallbackOwner === renderer) return;
         recoverSceneWebGPURenderer(reason, 0, !sceneWebGPULossReturnAllowed(graphicsRecovery, sceneFrameNowMS(), diagnostics && diagnostics.deviceLostInfo ? diagnostics.deviceLostInfo.reason : ""));
         return;
-      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ }
+      }
       recoverSceneWebGPURenderer("webgpu-probe-recovered", 0, false);
     }
 
@@ -995,7 +999,7 @@
     // renderer that is STILL erroring persistently, either read from a
     // fresh diagnostics snapshot or discovered synchronously when
     // disablePostProcessing() itself declines to act.
-    function escalateSceneWebGPUToFallback(streak, diagnostics) {
+    function escalateSceneWebGPUToFallback(streak: any, diagnostics: any) {
       gosxSceneEmit("warn", "webgpu-persistent-frame-error-fallback", {
         frameErrorStreak: streak,
         lastError: (diagnostics && diagnostics.lastError) || "",
@@ -1017,7 +1021,7 @@
     // SCENE_WEBGPU_FRAME_ERROR_RESTORE_STREAK_THRESHOLD and
     // SCENE_WEBGPU_POSTFX_MAX_DEMOTIONS above for why the threshold scales
     // with postFXDemotionCount and why restore attempts are capped.
-    function checkSceneWebGPUPostFXRestore(diagnostics) {
+    function checkSceneWebGPUPostFXRestore(diagnostics: any) {
       if (postFXDemotionCount <= 0 || postFXDemotionCount > SCENE_WEBGPU_POSTFX_MAX_DEMOTIONS) {
         return false;
       }
@@ -1064,7 +1068,7 @@
     //      escalate to the WebGL backend (escalateSceneWebGPUToFallback).
     // Returns true when it took an action this poll (caller should skip the
     // rest of the stall-detection logic for this cycle).
-    function checkSceneWebGPUFrameErrorResilience(diagnostics) {
+    function checkSceneWebGPUFrameErrorResilience(diagnostics: any) {
       if (!diagnostics || !renderer || renderer.kind !== "webgpu") {
         return false;
       }
@@ -1139,7 +1143,7 @@
       const progress = readSceneWebGPUProgress();
       const diagnostics = typeof renderer.diagnostics === "function" ? renderer.diagnostics() : null;
       const failureReason = rendererReportsWebGPUFailure(diagnostics);
-      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ if (failureReason) {
+      if (failureReason) {
         if (!sceneWebGPULossAwaitsReprobe(graphicsRecovery, failureReason, now)) recoverSceneWebGPURenderer(failureReason, 0, true);
         return;
       }
@@ -1212,7 +1216,7 @@
     // until navigation. This watchdog force-invokes the restore path if the
     // browser event hasn't fired within WEBGL_VOLUNTARY_RESTORE_WATCHDOG_MS.
     const WEBGL_VOLUNTARY_RESTORE_WATCHDOG_MS = 2000;
-    let voluntaryRestoreWatchdogTimer = null;
+    let voluntaryRestoreWatchdogTimer: any = null;
     let voluntaryRestorePending = false;
 
     function clearVoluntaryRestoreWatchdog() {
@@ -1450,7 +1454,7 @@
     }
 
     let sceneActiveInputUntil = 0;
-    function sceneAnimationFrameIntervalMS(reason) {
+    function sceneAnimationFrameIntervalMS(reason: any) {
       var interval = sceneNumber(props && props.frameIntervalMS, 0);
       if (!(interval > 0)) {
         var fps = sceneNumber(props && props.maxFrameRate, 0);
@@ -1552,21 +1556,21 @@
           }
           if (typeof now === "number") {
             lastAnimationFrameAt = gate.atMS;
-          /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ }
-          renderFrame(now);
+          }
+          renderFrame(now, undefined);
           return;
         }
         renderFrame(now, lastRenderReason || "refresh");
     }
 	    let sceneRendererRecentlySwapped = false;
 	    let sceneRendererLastSwapReason = "";
-	    let sceneControlHandle = null;
-	    let dragHandle = null;
-	    let gizmoDragHandle = null;
-	    let pickHandle = null;
-        let releaseControllerPickBridge = null;
-	    let latestScenePickDetail = null;
-	    function swapRenderer(nextRenderer, fallbackReason) {
+	    let sceneControlHandle: any = null;
+	    let dragHandle: any = null;
+	    let gizmoDragHandle: any = null;
+	    let pickHandle: any = null;
+        let releaseControllerPickBridge: any = null;
+	    let latestScenePickDetail: any = null;
+	    function swapRenderer(nextRenderer: any, fallbackReason: any) {
 	      if (!nextRenderer) {
 	        return false;
 	      }
@@ -1576,8 +1580,8 @@
       sceneState._crowdRenderer = renderer;
       sceneReadinessReset(frameOwner, sceneFrameNowMS()); // another renderer starts the count again
       const variantScopeChange = replaceSceneModelTextureVariantScope(sceneState, renderer);
-      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ publishSceneModelTextureVariantContext(mount, variantScopeChange.scope);
-      applySceneRendererState(mount, renderer, renderer.kind === "webgpu" ? "" : fallbackReason);
+      publishSceneModelTextureVariantContext(mount, variantScopeChange.scope);
+      applySceneRendererState(mount, renderer, renderer.kind === "webgpu" ? "" : fallbackReason, []);
       authoredFallback?.hide(); canvas.hidden = false;
       publishSceneWaterRendererState(mount, sceneState, renderer, "");
       notifySceneRendererLifecycle(fallbackReason || "renderer-swap", true, false);
@@ -1598,11 +1602,11 @@
       if (variantScopeChange.changed && sceneHydrationModels(sceneState, null).length > 0) {
         const variantHydration = sceneRehydrateModelsAfterCommand(sceneState);
         if (variantHydration && typeof variantHydration.then === "function") {
-          variantHydration.then(function(result) {
+          variantHydration.then(function(result: any) {
             if (!disposed && result && result.committed) {
               scheduleRender("renderer-texture-variants");
             }
-          }, function(error) {
+          }, function(error: any) {
             gosxSceneEmit("warn", "model-variant-rehydrate-failed", {
               backend: variantScopeChange.scope && variantScopeChange.scope.context
                 ? variantScopeChange.scope.context.backend
@@ -1615,7 +1619,7 @@
 		      return true;
 	    }
 
-	    function detachSceneCanvasContextListeners(target) {
+	    function detachSceneCanvasContextListeners(target: any) {
 	      if (!target || typeof target.removeEventListener !== "function") {
 	        return;
 	      }
@@ -1624,7 +1628,7 @@
 	      target.removeEventListener("gosx:scene3d:resource-ready", onSceneResourceReady);
 	    }
 
-	    function attachSceneCanvasContextListeners(target) {
+	    function attachSceneCanvasContextListeners(target: any) {
 	      if (!target || typeof target.addEventListener !== "function") {
 	        return;
 	      }
@@ -1654,7 +1658,7 @@
 	      return nextCanvas;
 	    }
 
-	    function commitSceneCanvasReplacement(nextCanvas, reason) {
+	    function commitSceneCanvasReplacement(nextCanvas: any, reason: any) {
 	      if (!nextCanvas || nextCanvas === canvas || !mount) {
 	        return false;
 	      }
@@ -1706,14 +1710,14 @@
 
     // Lazily load the WebGL rung without reviving the condemned WebGPU renderer.
     // The generation owner makes stale completions inert and bounds the fetch.
-    function deferSceneWebGLFallback(reason) {
+    function deferSceneWebGLFallback(reason: any) {
       if (sceneWebGLFallbackOwner !== null) {
         return false;
       }
       const owner = sceneWebGLFallbackOwner = renderer;
       gosxSceneEmit("info", "webgl-fallback-chunk-fetch", { reason: reason || "" });
       ensureWebGLFeatureLoaded().then(function() { settleSceneWebGLFallback(reason, owner); })
-        .catch(function(error) { settleSceneWebGLFallback(reason, owner, error); });
+        .catch(function(error: any) { settleSceneWebGLFallback(reason, owner, error); });
       return true;
     }
 
@@ -1739,7 +1743,7 @@
 	      };
 	    }
 
-	    function getFallbackCanvas2D(reason) {
+	    function getFallbackCanvas2D(reason: any) {
 	      const useReplacementCanvas = sceneFallbackRequiresReplacementCanvas(reason);
 	      if (!useReplacementCanvas) {
 	        const current2d = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
@@ -1762,7 +1766,7 @@
 	      };
 	    }
 
-            function fallbackSceneRenderer(reason) {
+            function fallbackSceneRenderer(reason: any) {
               const fallbackReason = reason || "webgl-unavailable";
               const fallbackProps = sceneFallbackProps(props, sceneState, fallbackReason);
               const backendCaps = sceneBackendCapsOf(props);
@@ -1795,8 +1799,8 @@
                 // Canvas2D and generic WebGL cannot represent the water
                 // simulation. Expose the backend failure instead of swapping
                 // to a renderer that would produce a plausible-but-blank demo.
-                /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ const waterReason = "water-webgl2-unavailable";
-                applySceneRendererState(mount, renderer, waterReason);
+                const waterReason = "water-webgl2-unavailable";
+                applySceneRendererState(mount, renderer, waterReason, []);
                 publishSceneWaterRendererState(mount, sceneState, null, waterReason);
                 gosxSceneEmit("warn", "water-renderer-fallback-unavailable", {
                   reason: fallbackReason,
@@ -1807,21 +1811,21 @@
                 gosxSceneEmit("warn", "renderer-fallback-disallowed", {
                   reason: fallbackReason,
                   capable: backendCaps && Array.isArray(backendCaps.capable) ? backendCaps.capable.slice() : [],
-                /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ });
-                applySceneRendererState(mount, renderer, fallbackReason || "no-capable-backend");
+                });
+                applySceneRendererState(mount, renderer, fallbackReason || "no-capable-backend", []);
                 return false;
               }
               if (sceneRequiresWebGL(props)) {
-                /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ gosxSceneEmit("warn", "renderer-fallback-disabled", { reason: reason || "" });
-                applySceneRendererState(mount, renderer, reason || "webgl-required");
+                gosxSceneEmit("warn", "renderer-fallback-disabled", { reason: reason || "" });
+                applySceneRendererState(mount, renderer, reason || "webgl-required", []);
                 return false;
               }
               if (!allowCanvasFallback) {
                 gosxSceneEmit("warn", "renderer-canvas-fallback-disallowed", {
                   reason: fallbackReason,
                   capable: backendCaps && Array.isArray(backendCaps.capable) ? backendCaps.capable.slice() : [],
-                /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ });
-                applySceneRendererState(mount, renderer, fallbackReason || "no-capable-backend");
+                });
+                applySceneRendererState(mount, renderer, fallbackReason || "no-capable-backend", []);
                 return false;
               }
               const canvas2dFallback = getFallbackCanvas2D(fallbackReason);
@@ -1834,7 +1838,7 @@
               return swapRenderer(createSceneCanvasRenderer(canvas2dFallback.ctx2d, canvas2dFallback.canvas), fallbackReason);
             }
 
-    function ensureRendererCanCoverBundle(bundle) {
+    function ensureRendererCanCoverBundle(bundle: any) {
       if (!renderer || !bundle) {
         return true;
       }
@@ -1867,7 +1871,7 @@
       return fallbackSceneRenderer("webgpu-feature-gap");
     }
 
-    function renderLatestSceneBundle(reason) {
+    function renderLatestSceneBundle(reason: any) {
       if (disposed || !latestBundle || !renderer || typeof renderer.render !== "function" || !sceneCanRender()) {
         return false;
       }
@@ -1902,7 +1906,7 @@
     // renderer just had to deal with so a silent post-restore black canvas
     // can be narrowed down to a specific resource class (PBR mesh count,
     // instanced mesh count, lights, post-fx, etc.) in the server slog.
-    function emitRendererWarmup(reason, bundle) {
+    function emitRendererWarmup(reason: any, bundle: any) {
       gosxSceneEmit("info", "renderer-warmup", {
         rendererKind: renderer?.kind || "",
         reason: reason || "",
@@ -1920,7 +1924,7 @@
       });
     }
 
-    function restoreSceneWebGLRenderer(reason) {
+    function restoreSceneWebGLRenderer(reason: any) {
       const webglPreference = sceneCapabilityWebGLPreference(props, capability);
       if (!(webglPreference === "prefer" || webglPreference === "force")
           || !sceneBackendCapsAllowsKind(sceneBackendCapsOf(props), "webgl")) {
@@ -1955,7 +1959,7 @@
       dispose: function () {},
     };
 
-    function onWebGLContextLost(event) {
+    function onWebGLContextLost(event: any) {
       if (!renderer || renderer.kind !== "webgl") {
         return;
       }
@@ -1979,8 +1983,8 @@
         /* dispose errors on a lost context are expected */
       }
       renderer = sceneRendererLostStub;
-      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ sceneState._crowdRenderer = renderer;
-      applySceneRendererState(mount, renderer, "webgl-context-lost");
+      sceneState._crowdRenderer = renderer;
+      applySceneRendererState(mount, renderer, "webgl-context-lost", []);
       const swapped = fallbackSceneRenderer("webgl-context-lost");
       scheduleRender("webgl-context-lost");
       if (!swapped) {
@@ -2027,7 +2031,7 @@
       applySceneRenderLoopState("");
     }
 
-    function recordScenePerfCounter(name) {
+    function recordScenePerfCounter(name: any) {
       if (!(typeof window !== "undefined" && window.__gosx_scene3d_perf === true)) return;
       const key = String(name || "unknown");
       const counters = mount.__gosxScene3DScheduleCounts || Object.create(null);
@@ -2035,7 +2039,7 @@
       mount.__gosxScene3DScheduleCounts = counters;
     }
 
-    function scheduleRender(reason) {
+    function scheduleRender(reason: any) {
       if (disposed || sceneWebGLFallbackOwner === false || sceneWebGLFallbackOwner === renderer) {
         return;
       }
@@ -2074,7 +2078,7 @@
       // layout has been resolved), so rect reads are cheap and the
       // subsequent canvas writes batch naturally into the following
       // compositor pass.
-      renderHandle = engineFrame(function(now) {
+      renderHandle = engineFrame(function(now: any) {
         renderHandle = null;
         if (disposed) {
           return;
@@ -2098,14 +2102,14 @@
     // environment, motion). Other scheduleRender callers (live
     // events, hub events, controls) don't need to force re-measurement
     // and should call scheduleRender directly.
-    function scheduleRenderWithViewport(reason) {
+    function scheduleRenderWithViewport(reason: any) {
       viewportDirty = true;
       scheduleRender(reason);
     }
 
     const domRegionTracker = sceneLazyDOMRegionTracker(ctx.mount, () => canvas, sceneState, scheduleRender, props);
 
-    function markSceneCSSInvalidated(reason) {
+    function markSceneCSSInvalidated(reason: any) {
       const revision = Number(mount && mount.__gosxScene3DCSSRevision);
       mount.__gosxScene3DCSSRevision = Number.isFinite(revision) ? revision + 1 : 1;
       const transitionWindow = Math.max(
@@ -2119,7 +2123,7 @@
       if (!animationPaused) scheduleRender(reason || "css");
     }
 
-    function sceneCSSTransitionWindowMillis(element) {
+    function sceneCSSTransitionWindowMillis(element: any) {
       if (!element || typeof window.getComputedStyle !== "function") {
         return 0;
       }
@@ -2144,7 +2148,7 @@
       return max > 0 ? max + 80 : 0;
     }
 
-    function sceneCSSParseTimeList(value) {
+    function sceneCSSParseTimeList(value: any) {
       return String(value || "").split(",").map(function(part) {
         const text = part.trim().toLowerCase();
         if (!text) {
@@ -2158,7 +2162,7 @@
       });
     }
 
-    function sceneCSSExternalStyleSignatureFromText(value) {
+    function sceneCSSExternalStyleSignatureFromText(value: any) {
       const items = [];
       const parts = String(value || "").split(";");
       for (let index = 0; index < parts.length; index += 1) {
@@ -2177,7 +2181,7 @@
       return items.join(";");
     }
 
-    function sceneCSSExternalStyleSignature(element) {
+    function sceneCSSExternalStyleSignature(element: any) {
       const style = element?.style;
       if (!style) {
         return "";
@@ -2197,7 +2201,7 @@
       return sceneCSSExternalStyleSignatureFromText(style.cssText || "");
     }
 
-    function sceneCSSMutationShouldInvalidate(records) {
+    function sceneCSSMutationShouldInvalidate(records: any) {
       let sawRecord = false;
       for (let index = 0; index < (records || []).length; index += 1) {
         const record = records[index];
@@ -2222,7 +2226,7 @@
     }
 
     function observeSceneCSSInvalidation() {
-      const releases = [];
+      const releases: any[] = [];
       if (typeof MutationObserver === "function") {
         const observer = new MutationObserver(function(records) {
           if (!sceneCSSMutationShouldInvalidate(records)) {
@@ -2312,12 +2316,12 @@
 	        return viewport;
 	      }, function() {
 	        return latestBundle;
-	      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ }, function(detail) {
-	        latestScenePickDetail = detail ? sceneDebugClone(detail, 4) : null;
+	      }, function(detail: any) {
+	        latestScenePickDetail = detail ? sceneDebugClone(detail, 4, undefined) : null;
 	        overlay.pointer(latestBundle, detail);
 	        ctx.emit("scene-interaction", detail);
-	        /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ if (mount && typeof mount.dispatchEvent === "function") {
-	          const inputDetail = { kind: "pick", input: detail ? sceneDebugClone(detail, 4) : null };
+	        if (mount && typeof mount.dispatchEvent === "function") {
+	          const inputDetail = { kind: "pick", input: detail ? sceneDebugClone(detail, 4, undefined) : null };
 	          const inputEvent = typeof CustomEvent === "function"
 	            ? new CustomEvent("gosx:scene3d:input", { detail: inputDetail, bubbles: true })
 	            : { type: "gosx:scene3d:input", detail: inputDetail };
@@ -2341,7 +2345,7 @@
 	        if (!target) return null;
 	        const anchor = sceneGizmoTargetAnchor(target);
 	        return { targetID: lastAppliedSelectionID, mode: lastAppliedGizmoMode, anchor: anchor };
-	      }, function(payload) {
+	      }, function(payload: any) {
 	        if (payload && payload.phase !== "start" && payload.mode === "translate" && payload.position) {
 	          applySceneObjectPatch(sceneState, payload.target, { x: payload.position.x, y: payload.position.y, z: payload.position.z });
 	          syncMountedSceneGizmoHelpers();
@@ -2373,7 +2377,7 @@
 	        });
 	    }
 
-	    function reinstallSceneCanvasInteractionHandles(reason) {
+	    function reinstallSceneCanvasInteractionHandles(reason: any) {
 	      disposeSceneCanvasInteractionHandles();
 	      installSceneCanvasInteractionHandles();
 	      if (reason) {
@@ -2388,7 +2392,7 @@
 	    // Page-owned simulation/engine programs use this mount-scoped event seam
 	    // to apply typed Scene3D diffs. A monotonic revision rejects late async
 	    // search results and replayed batches without exposing renderer internals.
-	    function emitMountCommandsApplied(revision, commandCount) {
+	    function emitMountCommandsApplied(revision: any, commandCount: any) {
 	      if (!mount || typeof mount.dispatchEvent !== "function") return;
 	      const detail = { revision, commandCount };
 	      const event = typeof CustomEvent === "function"
@@ -2396,7 +2400,7 @@
 	        : { type: "gosx:scene3d:commands-applied", detail };
 	      mount.dispatchEvent(event);
 	    }
-	    function onMountCommands(event) {
+	    function onMountCommands(event: any) {
 	      const detail = event && event.detail && typeof event.detail === "object" ? event.detail : {};
 	      const revision = Number(detail.revision);
 	      const commands = Array.isArray(detail.commands) ? detail.commands : null;
@@ -2419,14 +2423,14 @@
       mount.addEventListener("gosx:scene3d:frame-cancel", cancelSceneFrameRequest);
 	    }
 
-	    let lastPublishedCamera = null;
+	    let lastPublishedCamera: any = null;
     // A camera with TransitionMS eases to its pose; any other camera cuts (sceneCameraMover, mount-controls.ts).
     const cameraMover = sceneCameraMover({ state: sceneState, current: currentMountedSceneCamera, cut: setMountedSceneCamera, reduced: () => motion.reducedMotion, alive: () => !disposed });
     // ControlZoom handles its wheel, zoom keys, pinch and pan before the controls do and stops those events, so each announces itself with this event; any of them ends a move.
     if (mount && typeof mount.addEventListener === "function") mount.addEventListener("gosx:scene3d:navigation", cameraMover.stop);
-    let lastAppliedSelectionID = null;
+    let lastAppliedSelectionID: any = null;
     let applyingSignalSelection = false;
-    let lastAppliedGizmoMode = null;
+    let lastAppliedGizmoMode: any = null;
     let applyingSignalGizmoMode = false;
 
     // Per-mount memory of the last string this render loop itself wrote to
@@ -2440,8 +2444,8 @@
     // first publish after mount or remount always re-syncs the DOM.
     const lastPublishedFrameAttrs = Object.create(null);
 
-    // @ts-ignore TS7006 -- this runtime source ships as JavaScript.
-    function publishSceneFrameAttr(name, value) {
+    //
+    function publishSceneFrameAttr(name: any, value: any) {
       if (lastPublishedFrameAttrs[name] === value) return;
       lastPublishedFrameAttrs[name] = value;
       setAttrValue(mount, name, value);
@@ -2479,13 +2483,13 @@
         const obj = objects[i];
         if (obj.gizmoHelper) {
           const visible = Boolean(target) && obj.gizmoFormMode === mode;
-          const patch = { visible: visible };
-          /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (anchor) {
-            /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ patch.x = anchor.x;
-            /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ patch.y = anchor.y;
-            /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ patch.z = anchor.z;
-            /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ patch.rotationX = anchor.rotationX;
-            /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ patch.rotationY = anchor.rotationY;
+          const patch: any = { visible: visible };
+          if (anchor) {
+            patch.x = anchor.x;
+            patch.y = anchor.y;
+            patch.z = anchor.z;
+            patch.rotationX = anchor.rotationX;
+            patch.rotationY = anchor.rotationY;
             patch.rotationZ = anchor.rotationZ;
           }
           applySceneObjectPatch(sceneState, obj.id, patch);
@@ -2495,7 +2499,7 @@
       }
     }
 
-    function applyMountedSceneSelection(selectedID) {
+    function applyMountedSceneSelection(selectedID: any) {
       const id = typeof selectedID === "string" ? selectedID : "";
       if (id === lastAppliedSelectionID) return;
       applyingSignalSelection = true;
@@ -2514,7 +2518,7 @@
     // (which also accounts for the current selection) for the actual
     // visibility + reposition work. Mirrors applyMountedSceneSelection
     // above: patch already-mounted objects in place, no server round-trip.
-    function applyMountedSceneGizmoMode(mode) {
+    function applyMountedSceneGizmoMode(mode: any) {
       const nextMode = typeof mode === "string" ? mode : "";
       if (nextMode === lastAppliedGizmoMode) return;
       applyingSignalGizmoMode = true;
@@ -2525,7 +2529,7 @@
     }
 
     function mountedSceneController(): any { return sceneControlHandle && sceneControlHandle.controller; }
-    function currentMountedSceneCamera(sourceCamera) {
+    function currentMountedSceneCamera(sourceCamera?: any) {
       return sceneRenderCamera(sceneViewportCamera(sceneCurrentControlCamera(
         mountedSceneController(), sourceCamera || readSceneSourceCamera(), sceneState._scrollCamera), sceneState.camera, viewport));
     }
@@ -2554,7 +2558,7 @@
       };
     }
 
-    function publishMountedSceneCamera(camera, reason) {
+    function publishMountedSceneCamera(camera: any, reason: any) {
       const nextCamera = sceneRenderCamera(camera);
       if (lastPublishedCamera && sceneCameraEquivalent(lastPublishedCamera, nextCamera)) {
         return;
@@ -2572,10 +2576,10 @@
 
     function applyMountedSceneCamera(camera: any, reason?: string) { return sceneIsPlainObject(camera) && cameraMover.apply(camera, reason); }
 
-    function setMountedSceneCamera(camera, reason) {
+    function setMountedSceneCamera(camera: any, reason: any) {
       if (!sceneIsPlainObject(camera)) {
         return false;
-      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ }
+      }
 	      const currentCamera = currentMountedSceneCamera();
 	      const nextCamera = normalizeSceneCamera(camera, currentCamera);
 	      // The orbit target and limits change first, so the orbit continues from the new target.
@@ -2587,13 +2591,13 @@
 	      return true;
 	    }
     const renderTiming = { cpuSubmitMS: 0, frameIntervalMS: 0, submitAtMS: 0 };
-    function buildSceneDebugSnapshot(mode) {
+    function buildSceneDebugSnapshot(mode: any) {
       const rendererKind = renderer?.kind || "";
       const rendererDiagnostics = renderer && typeof renderer.diagnostics === "function" ? renderer.diagnostics() : null;
       const surfaceID = sceneDebugMountID(mount, ctx.id);
       const counts = sceneDebugBundleCounts(latestBundle, sceneState);
       const features = sceneDebugFeatureMatrix(latestBundle, sceneState, rendererKind);
-      const snapshot = {
+      const snapshot: any = {
         schema: SCENE3D_DEBUG_SCHEMA,
         id: surfaceID,
         mountID: mount?.id ? String(mount.id) : "",
@@ -2616,11 +2620,11 @@
         diagnostics: sceneDebugDiagnostics(mount, rendererKind, rendererDiagnostics),
         lastPick: latestScenePickDetail || (pickHandle && typeof pickHandle.getSnapshot === "function" ? pickHandle.getSnapshot() : null),
       };
-      /* @ts-expect-error TS2339, TS2554 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files); this call omits trailing arguments the JS caller has always been able to omit */ if (mode !== "summary") {
-        /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ snapshot.camera = currentMountedSceneCamera();
-        /* @ts-expect-error TS2339, TS2554 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files); this call omits trailing arguments the JS caller has always been able to omit */ snapshot.gpuResources = sceneDebugGPUResources(mount, canvas, renderer, latestBundle, viewport, labelLayer, rendererDiagnostics);
-        /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ snapshot.webgpuStats = sceneDebugClone(mount && mount.__gosxScene3DWebGPUStats, 3);
-        /* @ts-expect-error TS2339, TS2554 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files); this call omits trailing arguments the JS caller has always been able to omit */ snapshot.waterShaderSources = { sceneState: [], bundle: [] };
+      if (mode !== "summary") {
+        snapshot.camera = currentMountedSceneCamera();
+        snapshot.gpuResources = sceneDebugGPUResources(mount, canvas, renderer, latestBundle, viewport, labelLayer, rendererDiagnostics);
+        snapshot.webgpuStats = sceneDebugClone(mount && mount.__gosxScene3DWebGPUStats, 3);
+        snapshot.waterShaderSources = { sceneState: [], bundle: [] };
         snapshot.rendererDiagnostics = sceneDebugClone(rendererDiagnostics, 3);
       }
       return snapshot;
@@ -2635,7 +2639,7 @@
       captureFrame() {
         const surfaceID = sceneDebugMountID(mount, ctx.id);
         if (!canvas || typeof canvas.toDataURL !== "function") {
-          return { surfaceID, dataURL: null, reason: "capture-unavailable" };
+          return { surfaceID, dataURL: null as any, reason: "capture-unavailable" };
         }
         return {
           surfaceID,
@@ -2651,14 +2655,14 @@
     inspectorOverlay = createSceneInspectorOverlay(mount, inspectorEnabled, function() {
       return buildSceneDebugSnapshot("full");
     });
-    let pendingMotionData = null;
-    let pendingMotionHandle = null;
+    let pendingMotionData: any = null;
+    let pendingMotionHandle: any = null;
     // De-dupes the "audio" hub event below by AudioCue.Seq (scene/audio.go),
     // mirroring the fight demo's own lastFeedbackSeq check in 30-tail.js's
     // onHubMessage — a cue redelivered on an unchanged seq is a no-op here.
     let lastSceneAudioSeq = 0;
 
-    function applySceneHubEvent(eventName, data, reason) {
+    function applySceneHubEvent(eventName: any, data: any, reason: any) {
       const cameraChanged = sceneApplyCameraLiveEvent(sceneState, data);
       if (cameraChanged) {
         cameraMover.stop();
@@ -2682,7 +2686,7 @@
     // itself carry either engine's source — both are expected to already
     // be installed on window by whatever base runtime bundle loaded first,
     // same as the pre-existing props.audio manifest wiring below.
-    function applySceneAudioCue(data) {
+    function applySceneAudioCue(data: any) {
       const cue = data && typeof data === "object" ? data : null;
       if (!cue) {
         return;
@@ -2734,7 +2738,7 @@
       applySceneHubEvent("motion", data, "hub-motion");
     }
 
-    const sceneHubListener = function(event) {
+    const sceneHubListener = function(event: any) {
       if (disposed) {
         return;
       }
@@ -2757,25 +2761,25 @@
     };
     document.addEventListener("gosx:hub:event", sceneHubListener);
 
-    let unsubCameraSignal = null;
+    let unsubCameraSignal: any = null;
     if (typeof props.cameraInputSignal === "string" && props.cameraInputSignal) {
-      unsubCameraSignal = gosxSubscribeSharedSignal(props.cameraInputSignal, function(value) {
+      unsubCameraSignal = gosxSubscribeSharedSignal(props.cameraInputSignal, function(value: any) {
         if (disposed) return;
         const cam = (sceneIsPlainObject(value) && sceneIsPlainObject(value.camera)) ? value.camera : value;
         applyMountedSceneCamera(cam, "signal-camera");
       }, { immediate: false });
     }
-    let unsubSelectionSignal = null;
+    let unsubSelectionSignal: any = null;
     if (typeof props.selectionInputSignal === "string" && props.selectionInputSignal) {
-      unsubSelectionSignal = gosxSubscribeSharedSignal(props.selectionInputSignal, function(value) {
+      unsubSelectionSignal = gosxSubscribeSharedSignal(props.selectionInputSignal, function(value: any) {
         if (disposed) return;
         const id = typeof value === "string" ? value : (value && value.selectedID);
         applyMountedSceneSelection(id || "");
       }, { immediate: false });
     }
-    let unsubGizmoSignal = null;
+    let unsubGizmoSignal: any = null;
     if (typeof props.gizmoInputSignal === "string" && props.gizmoInputSignal) {
-      unsubGizmoSignal = gosxSubscribeSharedSignal(props.gizmoInputSignal, function(value) {
+      unsubGizmoSignal = gosxSubscribeSharedSignal(props.gizmoInputSignal, function(value: any) {
         if (disposed) return;
         const mode = typeof value === "string" ? value : (value && value.mode);
         applyMountedSceneGizmoMode(mode || "");
@@ -2785,11 +2789,11 @@
     // Viewport observer fires on canvas/mount resize. Mark dirty so
     // renderFrame re-measures the rect on the next tick — this is the
     // one place we genuinely need a fresh getBoundingClientRect.
-    /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ const releaseViewportObserver = observeSceneViewport(mount, function(reason) {
+    const releaseViewportObserver = observeSceneViewport(mount, function(reason: any) {
       sceneUpdateScrollCameraMetrics(sceneState._scrollCamera, true);
       scheduleRenderWithViewport(reason);
     });
-    const releaseCapabilityObserver = observeSceneCapability(mount, props, capability, function(reason) {
+    const releaseCapabilityObserver = observeSceneCapability(mount, props, capability, function(reason: any) {
       // Capability change (DPR / WebGL availability shift) invalidates
       // the viewport — mark dirty so the next renderFrame re-measures.
       viewportDirty = true;
@@ -2800,15 +2804,15 @@
       if (renderer && renderer.kind === "webgl" && !(webglPreference === "prefer" || webglPreference === "force")) {
         fallbackSceneRenderer(desiredFallback || "environment-constrained");
       } else if (renderer && renderer.kind !== "webgl" && (webglPreference === "prefer" || webglPreference === "force")) {
-        /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ if (!restoreSceneWebGLRenderer("")) {
+        if (!restoreSceneWebGLRenderer("")) {
           applySceneRendererState(mount, renderer, desiredFallback);
         }
-      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ } else {
+      } else {
         applySceneRendererState(mount, renderer, desiredFallback);
       }
       scheduleRender(reason || "capability");
     });
-    const releaseLifecycleObserver = observeSceneLifecycle(mount, lifecycle, function(reason) {
+    const releaseLifecycleObserver = observeSceneLifecycle(mount, lifecycle, function(reason: any) {
       publishSceneWaterLifecycleState(mount, sceneState, lifecycle, false);
       notifySceneRendererLifecycle(reason || "lifecycle", false, false);
       if (!sceneCanRender()) {
@@ -2833,7 +2837,7 @@
       }
       scheduleRenderWithViewport(reason || "lifecycle");
     });
-    const releaseMotionObserver = observeSceneMotion(mount, motion, function(reason) {
+    const releaseMotionObserver = observeSceneMotion(mount, motion, function(reason: any) {
       // A preference transition changes both the loop decision and the
       // control's public state. Keep the generic pause contract truthful in
       // both directions, while preserving animationPaused so a user
@@ -2850,7 +2854,7 @@
     });
     const releaseSceneCSSObserver = observeSceneCSSInvalidation();
     const releaseManagedControlForms = typeof bindSceneManagedControlForms === "function"
-      ? bindSceneManagedControlForms(ctx.mount, sceneState, function(commands) {
+      ? bindSceneManagedControlForms(ctx.mount, sceneState, function(commands: any) {
           const result = applySceneCommands(sceneState, commands);
           publishSceneWaterStateSnapshot(ctx.mount, sceneState);
           publishSceneWaterLifecycleState(mount, sceneState, lifecycle, false);
@@ -2864,7 +2868,7 @@
         }, {
           getCamera: currentMountedSceneCamera,
             getOrbitState: currentMountedSceneOrbitState,
-          setCamera: function(camera) {
+          setCamera: function(camera: any) {
             return applyMountedSceneCamera(camera, "managed-control-forms-camera");
           },
           getControlTarget: function() {
@@ -2884,7 +2888,7 @@
 
     // Transform motion remains opt-in on the JS scene-state path. Shared engine
     // bundles already include transforms evaluated by client/vm and return earlier.
-    function applyWasmMotionFrame(timeSeconds) {
+    function applyWasmMotionFrame(timeSeconds: any) {
       if (wasmMotionState < 0) return;
       if (typeof window === "undefined" || !window.__gosx_motion_wasm
           || typeof window.__gosx_motion_load !== "function") {
@@ -2936,7 +2940,7 @@
       if (cmds.length > 0) applySceneCommands(sceneState, cmds);
     }
 
-    function sceneMotionProgram(name) {
+    function sceneMotionProgram(name: any) {
       const value = (props.scene || props)[name];
       return typeof value === "string" ? value.trim() : "";
     }
@@ -2949,7 +2953,7 @@
 
     // Sample native material tracks before bundle creation so Selena sees the
     // current uniforms. Absolute-time sampling permits a buffer grow and retick.
-    function applyWasmMaterialMotionFrame(timeSeconds) {
+    function applyWasmMaterialMotionFrame(timeSeconds: any) {
       const source = sceneMotionProgram("materialMotionProgram");
       if (source !== wasmMatMotionSource) {
         releaseMaterialMotion();
@@ -3035,7 +3039,7 @@
     // drawable frame: legacy verts, surfaces, or a modern PBR mesh/instance
     // list on the bundle, else declared points/objects on sceneState (the
     // points path draws from state, not the bundle lists).
-    function sceneFrameHasContent(bundle) {
+    function sceneFrameHasContent(bundle: any) {
       if (bundle) {
         if ((bundle.environment && (bundle.environment.sky || bundle.environment.ocean)) || Number(bundle.vertexCount || 0) > 0 || Number(bundle.worldVertexCount || 0) > 0) {
           return true;
@@ -3055,7 +3059,7 @@
       return Array.isArray(sceneState.objects) && sceneState.objects.length > 0;
     }
 
-    function publishRevealed(bundle) {
+    function publishRevealed(bundle: any) {
       if (revealSent || disposed || !sceneFrameHasContent(bundle)) {
         return;
       }
@@ -3105,7 +3109,7 @@
       scheduleNextAnimationFrame();
     }
 
-    function renderFrame(now, reason) {
+    function renderFrame(now: any, reason?: any) {
       if (initPending) {
         initReason = reason || initReason || "refresh";
         applySceneRenderLoopState(initReason);
@@ -3137,11 +3141,15 @@
       // every declared-animation consumer below samples the frozen time.
       const frameDeltaSeconds = !Number.isFinite(clockLastFrameMS) ? 0 : Math.max(0, Math.min(0.25, (now - clockLastFrameMS) / 1000));
       clockLastFrameMS = now;
-      if (!animationPaused && !motion.reducedMotion) clockSeconds += frameDeltaSeconds;
+      // The deformable host can advance at most three 60 Hz ticks per frame.
+      // Keep driven colliders on that clock after a stall or a cold GPU start.
+      if (!animationPaused && !motion.reducedMotion) {
+        clockSeconds += sceneState.deformables?.length ? (readySent ? Math.min(frameDeltaSeconds, 3 / 60) : 0) : frameDeltaSeconds;
+      }
       const timeSeconds = clockSeconds;
       if (dayCycle) dayCycle.advance(timeSeconds);
       if (exploration) exploration.advance(timeSeconds);
-      // @ts-ignore TS7005 -- the optional authority is installed after renderer creation
+      //
       const advanceVessel = sceneControlHandle?.advance;
       if (advanceVessel) advanceVessel(frameDeltaSeconds, frameStart / 1000, sceneQualityLadderPointBudgetScale(adaptiveQuality), animationPaused, timeSeconds);
       // Publish the scene clock for tests, QA diffing, and honest telemetry:
@@ -3193,7 +3201,7 @@
       }
       if (perfEnabled) performance.mark("scene3d-bundle-start");
       const activeCamera = sceneViewportCamera(sceneCurrentControlCamera(sceneControlHandle.controller, sceneState.camera, sceneState._scrollCamera), sceneState.camera, viewport), bundleSerial = frameOwner.serial; const audioMixer = window.__gosx && window.__gosx.audioMixer; if (audioMixer && audioMixer.updateCamera) audioMixer.updateCamera(activeCamera);
-      // @ts-ignore TS7005 -- scroll, vessel and motion-controller motion run outside scheduleRender
+      //
       if (sceneFrameOwnerCanReuse(frameOwner, latestBundle, renderer, viewport, activeCamera, () => sceneState._scrollCamera || sceneState._gosxMotionController?.active || sceneControlHandle?.advance || sceneOwnAnimationState().wants)) return renderMountedFrame(Object.assign(latestBundle, { timeSeconds, simAlpha: frameOwner.alpha }), now, frameStart, true);
       overlay.applyTextures(sceneState);
       const pointQualityGroups = sceneQualityLadderAdmittedGroups(adaptiveQuality);
@@ -3211,7 +3219,7 @@
         viewport.cssHeight,
         sceneState.background,
         activeCamera,
-        sceneFilterObjectsByQualityGroups(sceneMotionObjects.call(null, sceneStateObjectsWithMaterials(sceneState), sceneState), sceneQualityLadderAdmittedGroups(adaptiveQuality)),
+        sceneFilterObjectsByQualityGroups(sceneMotionObjects.call(null, sceneStateObjectsWithMaterials(sceneState), sceneState, timeSeconds), sceneQualityLadderAdmittedGroups(adaptiveQuality)),
         sceneStateLabels(sceneState),
         sceneStateSprites(sceneState),
         sceneStateHTML(sceneState),
@@ -3259,7 +3267,7 @@
       renderMountedFrame(latestBundle, now, frameStart, true);
     }
 
-    function maybeEmitRenderEmpty(bundle) {
+    function maybeEmitRenderEmpty(bundle: any) {
       if (!sceneRendererRecentlySwapped) {
         return;
       }
@@ -3306,7 +3314,7 @@
     // scheduleCanvasBlankProbe: readback-based blank-canvas diagnostics are
     // deliberately opt-in. Canvas serialization/readPixels can force GPU
     // synchronization and has caused context loss in active scenes.
-    function scheduleCanvasBlankProbe(reason, stats) {
+    function scheduleCanvasBlankProbe(reason: any, stats: any) {
       if (typeof window === "undefined" || !window.__gosx_telemetry_config
           || window.__gosx_telemetry_config.probeCanvasBlank !== true
           || window.__gosx_telemetry_config.allowCanvasReadbackProbe !== true) {
@@ -3372,7 +3380,7 @@
       initHandle = engineFrame(function() {
         initHandle = null;
         if (disposed) return;
-        initHandle = engineFrame(function(now) {
+        initHandle = engineFrame(function(now: any) {
           initHandle = null;
           if (disposed) return;
           initPending = false;
@@ -3416,11 +3424,11 @@
 
     // Scroll-driven camera: scroll input should be visible immediately even
     // when an animated scene already has a frame loop running.
-    var scrollHandler = null;
-    var visualViewportScrollHandler = null;
+    var scrollHandler: any = null;
+    var visualViewportScrollHandler: any = null;
     if (sceneState._scrollCamera) {
       sceneState._scrollCamera._progress = 0;
-      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ sceneState._scrollCamera._smoothProgress = 0;
+      sceneState._scrollCamera._smoothProgress = 0;
       sceneUpdateScrollCameraMetrics(sceneState._scrollCamera, true);
       scrollHandler = function() {
         sceneUpdateScrollCameraMetrics(sceneState._scrollCamera, false, true);
@@ -3452,7 +3460,7 @@
       sceneAdvanceScrollCamera(sceneState._scrollCamera);
     }
 
-    function applyProgressiveSceneModels(models) {
+    function applyProgressiveSceneModels(models: any) {
       const result = applySceneCommands(sceneState, [{ kind: 10, data: { models } }]);
       applyScenePostFXState(mount, sceneState);
       if (domRegionTracker) {
@@ -3463,8 +3471,8 @@
       notifySceneRendererLifecycle("progressive-models", false, false);
       if (result && typeof result.then === "function") {
         scheduleRender("progressive-models");
-        return result.then(function(outcome) {
-          /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ scheduleRender("progressive-models-hydrated");
+        return result.then(function(outcome: any) {
+          scheduleRender("progressive-models-hydrated");
           return sceneModelHydrationOutcomeDetail(outcome) || outcome;
         });
       }
@@ -3476,7 +3484,7 @@
       });
     }
 
-    function sceneCommandsSetModels(commands) {
+    function sceneCommandsSetModels(commands: any) {
       if (!Array.isArray(commands)) return false;
       for (let index = 0; index < commands.length; index += 1) {
         const command = commands[index];
@@ -3486,11 +3494,11 @@
       return false;
     }
 
-    function scheduleMountedProgressiveModelLifecycle(initialHydration) {
+    function scheduleMountedProgressiveModelLifecycle(initialHydration: any) {
       return scheduleSceneProgressiveModelLifecycle(sceneState, mount, initialHydration, applyProgressiveSceneModels, {
         canRender: sceneCanRender,
         renderTimeoutMS: sceneNumber(props && props.progressiveModelRenderTimeoutMS, 2000),
-        restorePreview(models) {
+        restorePreview(models: any) {
           sceneState.models = models;
           applySceneCommands(sceneState, [{ kind: 10, data: { models } }]);
           scheduleRender("progressive-models-restore-preview");
@@ -3498,7 +3506,7 @@
       });
     }
 
-    function applyMountedSceneCommands(commands, reason) {
+    function applyMountedSceneCommands(commands: any, reason: any) {
       const setModelsCommands = sceneCommandsSetModels(commands);
       if (setModelsCommands) {
         cancelSceneProgressiveModelLifecycle(sceneState);
@@ -3541,7 +3549,7 @@
 
     handle = {
       getAnimationClock() { return {timeSeconds: clockSeconds, paused: animationPaused, pending: clockSubmission.submitted !== clockSubmission.requested}; },
-      setAnimationClock(c) {
+      setAnimationClock(c: any) {
         if (disposed) throw new Error("disposed");
         const seconds = c?.timeSeconds;
         if (!Number.isFinite(seconds) || seconds < 0 || seconds > 86400) throw new RangeError("timeSeconds");
@@ -3552,20 +3560,20 @@
         if (animationPaused) scheduleIdleContextRelease(); else clearIdleContextRelease();
         publishSceneAnimationState(); scheduleRender("animation-clock");
       },
-      applyCommands(commands) {
+      applyCommands(commands: any) {
         return applyMountedSceneCommands(commands, "commands");
       },
       // applyLive feeds one named Live event through the same path the
       // gosx:hub:event listener uses, so an engine can drive scene.Live nodes
       // without a hub or a synthetic document event.
-      applyLive(eventName, data) {
+      applyLive(eventName: any, data: any) {
         if (disposed) throw new Error("disposed");
         if (typeof eventName !== "string" || !eventName) throw new TypeError("Scene3D Live event name is required");
         if (eventName === "audio") applySceneAudioCue(data);
         else applySceneHubEvent(eventName, data, "engine-live");
         return Promise.resolve({ applied: true });
       },
-      applyPoseFrame(batches) { return window.__gosx_scene3d_command_bridge.applyMountedPoseFrame(sceneState, batches, sceneUpdateRigidInstancePoses, scheduleRender, handle); },
+      applyPoseFrame(batches: any) { return window.__gosx_scene3d_command_bridge.applyMountedPoseFrame(sceneState, batches, sceneUpdateRigidInstancePoses, scheduleRender, handle); },
       get applyPendingPoseFrame() {
         return sceneState._modelHydrationPromise ? this.applyPoseFrame : null;
       },
@@ -3577,21 +3585,21 @@
       // same "retained-motion-unavailable" path applyMountedMotionFrame
       // reports, so a caller's options.fallbackPoseFrame/fallbackCommands
       // still render that crowd.
-      // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-      applyMotionFrame(batches) { return window.__gosx_scene3d_command_bridge.applyMountedMotionFrame(sceneState, batches, sceneUpdateRigidInstanceMotion, scheduleRender, handle); },
+      //
+      applyMotionFrame(batches: any) { return window.__gosx_scene3d_command_bridge.applyMountedMotionFrame(sceneState, batches, sceneUpdateRigidInstanceMotion, scheduleRender, handle); },
       // applyClipFrame: the GSP4 sampled-animation channel (docs/scene3d-clip-frames.md).
-      applyClipFrame(models) { return window.__gosx_scene3d_command_bridge.applyMountedClipFrame(sceneState, models, window.__gosx_scene3d_animation_api, sceneApplyModelSkinPose, scheduleRender, handle, sceneApplyModelLivePatch); },
+      applyClipFrame(models: any) { return window.__gosx_scene3d_command_bridge.applyMountedClipFrame(sceneState, models, window.__gosx_scene3d_animation_api, sceneApplyModelSkinPose, scheduleRender, handle, sceneApplyModelLivePatch); },
       // applyInstanceStream: opt-in fast path; the bridge (instance-stream-
       // bridge.ts) lazy-loads the chunk on first use, queues an in-flight
       // frame, and reports a load failure -- never a silent drop.
-      applyInstanceStream(bytes) {
+      applyInstanceStream(bytes: any) {
         return window.__gosx_scene3d_apply_instance_stream_frame(sceneState, bytes, scheduleRender, mount);
       },
       applyDataTexture(bytes: any) { const api = window.__gosx_scene3d_data_texture_api, copy = api ? bytes : bytes.slice(); return api ? api.apply(copy, scheduleRender, mount) : ensureSceneGatedFeatureLoaded("data-texture", "gosxScene3dDataTextureUrl", "").then((loaded: any) => loaded.apply(copy, scheduleRender, mount)); },
       setDeformableTimeScale(scale: any) { if (disposed) throw new Error("disposed"); const n = Number(scale); if (!Number.isFinite(n) || n < 0 || n > 4) throw new RangeError("deformableTimeScale"); mount.__gosxScene3DDeformableTimeScale = n; if (n > 0) scheduleRender("deformable-time-scale"); }, setDeformableWind(x: any, y: any, z: any) { if (disposed) throw new Error("disposed"); const wx = Number(x), wy = Number(y), wz = Number(z); if (!Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz)) throw new RangeError("deformableWind"); mount.__gosxScene3DDeformableWind = [wx, wy, wz]; scheduleRender("deformable-wind"); },
       // setFrameHook(fn) installs the one engine frame callback and returns its remover (frame-owner.ts).
       setFrameHook(fn: any) { if (disposed) throw new Error("disposed"); return sceneFrameOwnerSet(frameOwner, fn, sceneNowMilliseconds(), (on: boolean) => on ? scheduleRender("frame-hook") : applySceneRenderLoopState("frame-hook")); },
-      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ getCamera() {
+      getCamera() {
         return currentMountedSceneCamera();
       },
       // getFrameStats() is the frame meter's window (frame-owner.ts): what a player's own readout shows.
@@ -3606,18 +3614,18 @@
         };
       },
       getTelemetry() {
-        /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ return {
+        return {
           camera: currentMountedSceneCamera(),
           orbit: currentMountedSceneOrbitState(),
           selectionID: lastAppliedSelectionID || "",
           lastPick: latestScenePickDetail || (pickHandle && typeof pickHandle.getSnapshot === "function" ? pickHandle.getSnapshot() : null),
           rendererStats: renderer && typeof renderer.getStats === "function" ? renderer.getStats() : null,
           poseFrames: handle.__gosxPoseFrameStats || null, ...sceneFrameOwnerTelemetry(frameOwner),
-          // @ts-ignore TS7005 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
+          //
           motionFrames: handle.__gosxMotionFrameStats || null,
         };
       },
-      setCamera(camera) {
+      setCamera(camera: any) {
         return applyMountedSceneCamera(camera, "handle-camera");
       },
       // The orbit is not a camera move: a running ease carries on around the new target.
@@ -3665,7 +3673,7 @@
       // every frame and resize their offscreen targets when the scaled dims
       // change (createScenePostProcessor.begin in 16-scene-webgl.js;
       // ensureFBOs/getSceneTarget in 16a-scene-webgpu.js).
-      updateSceneProps(partial) {
+      updateSceneProps(partial: any) {
         if (disposed || !partial || typeof partial !== "object") {
           return;
         }
@@ -3719,7 +3727,7 @@
           scheduleRender("update-props");
         }
       },
-      // @ts-ignore TS7005 -- the handle grows authority-specific methods at installation
+      //
       resetCamera() { return sceneControlHandle && sceneControlHandle.reset ? (sceneControlHandle.reset(), true) : false; },
       dispose: disposeMountedScene,
     };
@@ -3729,7 +3737,7 @@
       dayCycle=experience.cycle(props.dayCycle,sceneState,{light:hashLightContent,environment:hashEnvironmentContent});
       exploration=experience.exploration(mount,props,sceneState,handle,scheduleRender,applySceneAudioCue,(commands: any)=>applySceneCommands(sceneState,commands));
     }
-    handle.setDayHour = (hour: number) => { if (dayCycle) {dayCycle.seek(hour);scheduleRender("day-cycle-seek");} };
+    (handle as any).setDayHour = (hour: number) => { if (dayCycle) {dayCycle.seek(hour);scheduleRender("day-cycle-seek");} };
     disposePresentation=experience?experience.presentation(mount,props,handle,scheduleRender):()=>{};
 
     function disposeMountedScene() {
@@ -3862,7 +3870,7 @@
       return {};
     }
     mount.__gosxScene3DState = sceneState;
-    handle.__gosxScene3DCommandReady = true;
+    (handle as any).__gosxScene3DCommandReady = true;
     mount.__gosxScene3DHandle = handle;
     if (typeof mount.setAttribute === "function") {
       mount.setAttribute(sceneAttr("command-ready"), "true");

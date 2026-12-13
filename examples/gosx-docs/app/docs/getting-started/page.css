@@ -28,14 +28,15 @@
 
 .quickstart__commands .code-sample__body pre {
   padding: 0.35rem var(--space-xs);
-  font-size: 0.73rem;
-  line-height: 1.35;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .quickstart__commands .code-block {
   min-width: 0;
   overflow-x: auto;
-  white-space: pre;
 }
 
 .quickstart__preview {
@@ -87,8 +88,6 @@
 
   .quickstart__commands .code-sample__body pre {
     padding: 0.25rem 0.35rem;
-    font-size: 0.68rem;
-    line-height: 1.25;
   }
 
   .quickstart__preview img {
@@ -99,7 +98,7 @@
   }
 
   .quickstart__preview figcaption {
-    font-size: 0.65rem;
-    line-height: 1.25;
+    font-size: 0.875rem;
+    line-height: 1.45;
   }
 }

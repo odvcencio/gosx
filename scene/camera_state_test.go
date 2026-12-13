@@ -176,3 +176,35 @@ func TestFitPerspectiveRejectsPointsBeyondFarPlane(t *testing.T) {
 		}
 	}
 }
+
+func TestOrthographicCameraRay(t *testing.T) {
+	// Noncenter [2,8]x[1,5] at zoom 2 -> center (5,3), half (1.5,1).
+	cam := IRCamera{Kind: "orthographic", X: 10, Y: 20, Z: 30, Left: 2, Right: 8, Bottom: 1, Top: 5, Zoom: 2}
+	ray, err := CameraRay(cam, 100, 50, 100, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ray.Origin != Vec3(16.5, 23, 30) || ray.Direction != Vec3(0, 0, -1) {
+		t.Fatalf("noncenter ortho ray = %+v", ray)
+	}
+	// Portrait defaults: zero zoom omits to 1, degenerate bounds give halfHeight 3, aspect 0.5.
+	ray, err = CameraRay(IRCamera{Kind: "orthographic"}, 100, 0, 100, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ray.Origin != Vec3(1.5, 3, 0) || ray.Direction != Vec3(0, 0, -1) {
+		t.Fatalf("portrait default ray = %+v", ray)
+	}
+	// RotationZ 90deg rotates the local +X offset to +Y, direction stays -Z.
+	cam.RotationZ = math.Pi / 2
+	ray, err = CameraRay(cam, 100, 50, 100, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(ray.Origin.X-7) > 1e-9 || math.Abs(ray.Origin.Y-26.5) > 1e-9 || math.Abs(ray.Origin.Z-30) > 1e-9 || ray.Direction != Vec3(0, 0, -1) {
+		t.Fatalf("rotated ortho ray = %+v", ray)
+	}
+	if _, err = CameraRay(IRCamera{Kind: "orthographic", Left: math.NaN()}, 0, 0, 100, 100); err == nil {
+		t.Fatal("nonfinite orthographic ray accepted")
+	}
+}

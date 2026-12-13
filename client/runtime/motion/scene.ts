@@ -3,7 +3,7 @@
   "use strict";
   const motion = window.__gosx.motion;
   if (motion.prepareSceneTransition) return;
-  const discrete = new Set(["id", "kind", "type", "name", "geometry", "text", "count", "lineSegments", "indices", "segments", "radialSegments", "tubularSegments"]);
+  const discrete = new Set(["id", "kind", "type", "name", "geometry", "text", "count", "lineSegments", "indices", "segments", "radialSegments", "tubularSegments", "target", "attachment", "shape"]);
   const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
   const commandKey = command => command.kind < 2 ? "object:" + command.objectId : command.kind + ":" + (command.objectId || "");
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -32,7 +32,7 @@
     if (!Array.isArray(input) || input.length > 10000) throw new RangeError("scene transition supports at most 10000 commands per pose");
     const result = new Map();
     for (const raw of input) {
-      if (!raw || !Number.isInteger(raw.kind) || raw.kind < 0 || raw.kind > 15 || raw.kind <= 4 && !raw.objectId || raw.objectId != null && (typeof raw.objectId !== "string" || raw.objectId.length > 256) || raw.kind !== 1 && raw.data == null) throw new TypeError("scene transition contains an invalid command");
+      if (!raw || !Number.isInteger(raw.kind) || raw.kind < 0 || raw.kind > 19 || (raw.kind <= 4 || raw.kind === 18) && !raw.objectId || raw.objectId != null && (typeof raw.objectId !== "string" || raw.objectId.length > 256) || raw.kind !== 1 && raw.data == null) throw new TypeError("scene transition contains an invalid command");
       const command = {kind: raw.kind};
       if (raw.objectId) command.objectId = raw.objectId;
       const snapshot = copy(raw.data == null ? null : raw.data, 0, budget);
@@ -64,7 +64,7 @@
     if (discrete.has(key) && JSON.stringify(a) === JSON.stringify(b)) return {fixed: true, sample: () => a};
     if (a === undefined || b === undefined || discrete.has(key)) sample = t => t === 1 ? b : a;
     else if (typeof a === "number" && typeof b === "number") sample = t => a * (1 - t) + b * t;
-    else if (key === "color" && /^#[\da-f]{6}$/i.test(a) && /^#[\da-f]{6}$/i.test(b)) {
+    else if (/^#[\da-f]{6}$/i.test(a) && /^#[\da-f]{6}$/i.test(b)) {
       const channels = value => [1, 3, 5].map(i => parseInt(value.slice(i, i + 2), 16)), from = channels(a), to = channels(b);
       sample = t => "#" + from.map((v, i) => Math.round(v * (1 - t) + to[i] * t).toString(16).padStart(2, "0")).join("");
     } else if (Array.isArray(a) && Array.isArray(b) && a.length === b.length) {

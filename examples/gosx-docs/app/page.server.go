@@ -23,34 +23,34 @@ func init() {
 					"scenes": []map[string]string{
 						{
 							"title": "Smoke around a cylinder", "href": "/demos/eulerian", "poster": "/demos/posters/eulerian.webp",
-							"description": "Paint smoke into a rising plume and watch eddies form behind the obstacle.",
+							"description": "Paint smoke into the flow and watch the wake split around a cylinder.",
 							"lesson":      "Follow the fluid solver", "guide": "/docs/guides/smoke",
 						},
 						{
 							"title": "Cloth and soft bodies", "href": "/demos/deformable", "poster": "/demos/posters/deformable.webp",
-							"description": "Compare materials and collisions with two Eos models. Requires WebGPU.",
+							"description": "Watch cloth fold over a moving sphere and a brass arm. Requires WebGPU.",
 							"lesson":      "Explore the cloth simulation", "guide": "/docs/guides/deformables",
 						},
 						{
 							"title": "Solar system", "href": "/demos/orrery", "poster": "/demos/posters/orrery.webp",
-							"description": "Orbit the planets, move in for a closer look and reset the camera.",
+							"description": "Pause three planets mid-orbit and turn the camera to inspect the clockwork.",
 							"lesson":      "Build a Scene3D world", "guide": "/docs/scene3d",
 						},
 					},
 					"projects": []map[string]string{
 						{
 							"title": "Compose a page", "guide": "/docs/components",
-							"description": "Pass Go values into a component and render its HTML.",
+							"description": "Pass typed Go values to a component and inspect the HTML it renders.",
 							"example":     "Typed components", "href": "/docs/typed-live",
 						},
 						{
 							"title": "Add interactivity", "guide": "/docs/islands",
-							"description": "Update a small part of a page with an island.",
+							"description": "Make one part of a server-rendered page respond to a click with an island.",
 							"example":     "Compiler playground", "href": "/demos/playground",
 						},
 						{
 							"title": "Edit together", "guide": "/docs/hubs",
-							"description": "Keep a shared document in sync across tabs with a hub.",
+							"description": "Open the editor in two tabs and watch edits travel through a hub.",
 							"example":     "Live editor", "href": "/demos/collab",
 						},
 					},

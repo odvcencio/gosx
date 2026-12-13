@@ -1140,11 +1140,11 @@ for (const mode of ["setExternal", "frame"]) {
     assert.throws(() => bind("out", { view: sampled.createView() }), /usage|render-attachment/);
     assert.throws(() => bind("out", { view: sampled.createView(), texture: destination }), /mismatch|usage/);
     assert.throws(() => bind("out", { view: {} }), /texture|usage/);
-    assert.throws(() => bind("out", { view: {}, texture: {} }), /usage/);
+    assert.throws(() => bind("out", { view: {}, texture: { usage: 0 } }), /usage/);
     assert.throws(() => bind("out", { view: null, texture: destination }), /view|binding/);
     assert.throws(() => bind("history", { view: {}, texture: { usage: 16 } }), /usage|texture-binding/);
     assert.equal(gpu.recordedPasses.length, 0);
-    const valid = { view: destination.createView(), texture: destination };
+    const valid = { view: {}, texture: {} }; // Known identity, opaque usage.
     bind("out", valid);
     if (mode === "setExternal") exec.execute(encoder);
     assert.equal(gpu.recordedPasses.length, 2);
@@ -1304,6 +1304,22 @@ test("real WebGPU post dispatch protects the volumetric result through full-size
   post.dispose();
 });
 
+test("external outputs without protected history allow opaque views and check available flags", () => {
+  const { gpu, api } = graphFixture();
+  const exec = api.createExecutor(gpu.device, api.compile({
+    targets: [{ name: "out", lifetime: "external", externalAccess: "writable" }],
+    passes: [{ name: "present", edges: [{ target: "out", access: "write" }] }],
+    outputs: ["out"],
+  }, 64, 64));
+  const view = { get usage() { throw new Error("opaque view"); } };
+  exec.setExternal("out", { view });
+  assert.throws(() => exec.setExternal("out", { view: { usage: 4 } }), /render-attachment/);
+  assert.throws(() => exec.setExternal("out", { view: { texture: { usage: 4 } } }), /render-attachment/);
+  exec.execute(gpu.device.createCommandEncoder({}));
+  assert.equal(gpu.recordedPasses[0].attachments[0], view);
+  exec.dispose();
+});
+
 test("legacy outputs still need parent identity alongside protected history", () => {
   const { gpu, api, plan } = graphFixture();
   delete plan.targets.out.externalAccess;
@@ -1359,7 +1375,8 @@ for (const precompiled of [false, true]) {
 test("post dispatch accepts only the guard's deferred canvas and checks acquired textures", () => {
   const { ctx, device, encoder, gpu } = postFixture();
   const guard = device.__gosxPipelineGuard;
-  const post = ctx.wgpuCreatePostProcessor(device, "bgra8unorm");
+  const errors: string[] = [];
+  const post = ctx.wgpuCreatePostProcessor(device, "bgra8unorm", (message: string) => errors.push(message));
   const texture = { usage: 20, createView: () => Object.freeze({}) };
   const history = texture.createView();
   let acquired = 0;
@@ -1376,6 +1393,9 @@ test("post dispatch accepts only the guard's deferred canvas and checks acquired
   guard.framePipelinesReady = true;
   assert.throws(() => draw(ctx.wgpuDeferredCanvasView(guard, canvas)), /alias/);
   assert.equal(acquired, 1);
+  assert.equal(errors.length, 2);
+  assert.match(errors[0], /texture identity/);
+  assert.match(errors[1], /alias/);
   assert.equal(gpu.recordedPasses.length, before);
   post.dispose();
 });

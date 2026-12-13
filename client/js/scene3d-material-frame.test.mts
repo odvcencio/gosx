@@ -1,0 +1,111 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const ts = createRequire(import.meta.url)('../runtime/node_modules/typescript');
+const src = fs.readFileSync(path.join(root, 'client/runtime/scene3d/webgpu.ts'), 'utf8');
+const from = src.indexOf('  var materialCacheFields');
+const to = src.indexOf('  function wgpuTrim', from);
+assert.ok(from >= 0 && to > from);
+const code = ts.transpileModule(src.slice(from, to), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+
+function fixture() {
+  const writes: any[] = [];
+  const ctx: any = {
+    console, WeakMap, Map, Set, Float32Array, Uint32Array, Uint8Array, JSON, Object, Array, Math,
+    window: { __gosx_scene3d_counters: {} },
+    GPUBufferUsage: { UNIFORM: 1, COPY_DST: 2 },
+    SCENE_WEBGPU_CUTAWAY_SLOT_BYTES: 128,
+    sceneNumber: (v: any, d: any) => typeof v === 'number' ? v : d,
+    destroyRendererGPUResource: () => {},
+    webGPUCutawayHasSlot: (o: any) => Boolean(o),
+    webGPUObjectModelMatrix: (o: any) => o.matrix || null,
+    webGPUCutawayKey: () => null,
+    webGPUFiniteOr: (v: any, d: any) => typeof v === 'number' && v === v && v !== Infinity && v !== -Infinity ? v : d,
+    dirtyCounts: [] as number[],
+    wgpuWriteDirtyRuns: (_device: any, _buffer: any, _data: any, _stride: any, _slots: any, _bytes: any, count: number) => { ctx.dirtyCounts.push(count); },
+    wgpuPackPBRMaterialExtra: () => {},
+    cutWrites: writes,
+    webGPUCutawayWrite: (frame: any, offset: number, cut: any) => {
+      writes.push(cut ? 'cut' : 'clear');
+      const i = offset / 4 + 16, v = cut ? 99 : 0;
+      const changed = frame.data[i] !== v; frame.data[i] = v; return changed;
+    },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(code, ctx);
+  ctx.frame = { signatures: [], resources: new Map(), offsets: new Map(), groups: [], capacity: 0 };
+  ctx.device = { limits: {}, queue: { writeBuffer: () => {} } };
+  ctx.createBuffer = () => ({});
+  return ctx;
+}
+
+test('material signature is lazy on hits and catches nested mutation', () => {
+  const c = fixture();
+  const mat: any = { kind: 'pbr', roughness: NaN, texture: { uri: 'a' } };
+  const s1 = c.webGPUMaterialSignature(mat);
+  assert.equal(c.webGPUMaterialSignature(mat), s1);
+  assert.equal(c.window.__gosx_scene3d_counters.materialSignatures, 1);
+  mat.texture.uri = 'b';
+  const s2 = c.webGPUMaterialSignature(mat);
+  assert.notEqual(s2, s1);
+  assert.equal(c.window.__gosx_scene3d_counters.materialSignatures, 2);
+  assert.equal(c.webGPUMaterialSignature(mat), s2);
+});
+
+test('unchanged Float32Array matrix skips dirty runs; edits, signed zero and nonfinite still upload sanitized', () => {
+  const c = fixture();
+  const matrix = new Float32Array(16);
+  matrix[0] = matrix[5] = matrix[10] = matrix[15] = 1;
+  const obj: any = { cut: null, materialIndex: 0, retainedGeometry: true, matrix };
+  const bundle = { meshObjects: [obj], materials: [{ kind: 'pbr' }] };
+  const prep = (e: number) => { c.webGPUPrepareMaterialFrame(c.frame, c.device, bundle, e, c.createBuffer, new Set()); return c.dirtyCounts.at(-1); };
+  const slot = () => c.frame.data.subarray(c.frame.stride / 4, c.frame.stride / 4 + 16);
+  assert.equal(prep(1), 1); // resized: initial upload
+  assert.equal(prep(2), 0); // unchanged Float32Array: fast path, no dirty run
+  matrix[0] = 2; // in-place edit of the retained array
+  assert.equal(prep(3), 1);
+  assert.equal(slot()[0], 2);
+  assert.equal(prep(4), 0);
+  matrix[1] = -0; // Object.is distinguishes -0 from the stored +0
+  assert.equal(prep(5), 1);
+  assert.ok(Object.is(slot()[1], -0));
+  assert.equal(prep(6), 0);
+  matrix[1] = NaN; // nonfinite sanitizes to the column default (0) on the slow path
+  assert.equal(prep(7), 1);
+  assert.equal(slot()[1], 0);
+  assert.ok(!Object.is(slot()[1], -0));
+  matrix[0] = Infinity; // sanitizes to 1, differing from the stored 2
+  assert.equal(prep(8), 1);
+  assert.equal(slot()[0], 1);
+  assert.equal(prep(9), 0); // sanitized again to same bits, though dirty inputs differ
+});
+
+test('uncut slots skip clearing until occupant cut state or matrix changes; groups reuse arrays', () => {
+  const c = fixture();
+  const obj: any = { cut: null, materialIndex: 0 };
+  const bundle = { meshObjects: [obj], materials: [{ kind: 'pbr' }] };
+  const prep = (e: number) => c.webGPUPrepareMaterialFrame(c.frame, c.device, bundle, e, c.createBuffer, new Set());
+  prep(1);
+  const groupArr = c.frame.groups[0];
+  const bg = c.webGPUFrameMaterialGroup(c.frame, 0, bundle.materials[0], false, false, () => ({}));
+  assert.ok(bg);
+  const before = c.cutWrites.length;
+  prep(2); // unchanged uncut: no pointless clearing, stale group slot reset
+  assert.equal(c.cutWrites.length, before);
+  assert.equal(c.frame.groups[0], groupArr);
+  assert.equal(groupArr.length, 0);
+  obj.cut = {}; prep(3);
+  assert.equal(c.cutWrites.at(-1), 'cut');
+  obj.cut = null; prep(4); // cut -> uncut must clear
+  assert.equal(c.cutWrites.at(-1), 'clear');
+  assert.equal(c.frame.data[c.frame.stride / 4 + 16], 0);
+  const n = c.cutWrites.length;
+  prep(5);
+  assert.equal(c.cutWrites.length, n);
+});

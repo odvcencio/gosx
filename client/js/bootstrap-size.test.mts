@@ -2122,7 +2122,9 @@ const budgets = [
   // 28405 / gzip 9265; only these exhausted targets move to their exact minima
   // (26353 -> 26357, 8240 -> 8241), allowances unchanged.
   // Wave A: table-driven command dispatch + TextDecoder hoist; exact minima.
-  { file: "bootstrap-feature-scene3d-command.js", raw: 20680, gzip: 8196, brotli: 7603 },
+  { file: "bootstrap-feature-scene3d-command.js", raw: 19505, gzip: 8196, brotli: 7493 },
+  // Split out on first timed pose dispatch, so command-only pages do not pay for pose interpolation.
+  { file: "bootstrap-feature-scene3d-pose-interp.js", raw: 3185, gzip: 1449, brotli: 1348 },
   // Strict initial-hydrate decoding is a separate progressive chunk. The
   // server emits it only for a shared-runtime Scene3D entry with a program
   // reference, before the main deferred Scene3D feature script. Static scenes
@@ -4432,7 +4434,7 @@ const navigationBudgets = [
   { file: "../runtime/host/navigation-managed.js", raw: 89069 },
 ];
 
-function assertGovernedSize(t, actual, target, metric, label) {
+function assertGovernedSize(t, actual, target, metric, label, hardLimitErrors?: string[]) {
   const result = evaluateSizeBudget(actual, target, metric);
   if (result.warningExceeded && !result.hardLimitExceeded) {
     t.diagnostic(
@@ -4440,11 +4442,16 @@ function assertGovernedSize(t, actual, target, metric, label) {
       `(reviewed target ${result.target}); hard limit ${result.hardLimit}`,
     );
   }
-  assert.ok(
-    !result.hardLimitExceeded,
+  const hardLimitMessage: string =
     `${label} ${metric} size ${result.actual} exceeds hard limit ${result.hardLimit} ` +
-      `(reviewed target ${result.target} + ${result.errorAllowance} governed allowance)`,
-  );
+      `(reviewed target ${result.target} + ${result.errorAllowance} governed allowance)`;
+  if (hardLimitErrors !== undefined) {
+    if (result.hardLimitExceeded) {
+      hardLimitErrors.push(hardLimitMessage);
+    }
+  } else {
+    assert.ok(!result.hardLimitExceeded, hardLimitMessage);
+  }
 }
 
 test("both navigation entry points stay within their governed raw size budgets", (t) => {
@@ -4454,29 +4461,32 @@ test("both navigation entry points stay within their governed raw size budgets",
 });
 
 test("generated bootstrap bundles stay within governed runtime size budgets", (t) => {
+  const hardLimitErrors: string[] = [];
   for (const budget of budgets) {
     const raw = fileSize(budget.file);
     const gzip = fileSize(`${budget.file}.gz`);
     const brotli = fileSize(`${budget.file}.br`);
 
-    assertGovernedSize(t, raw, budget.raw, "raw", budget.file);
-    assertGovernedSize(t, gzip, budget.gzip, "gzip", `${budget.file}.gz`);
-    assertGovernedSize(t, brotli, budget.brotli, "brotli", `${budget.file}.br`);
+    assertGovernedSize(t, raw, budget.raw, "raw", budget.file, hardLimitErrors);
+    assertGovernedSize(t, gzip, budget.gzip, "gzip", `${budget.file}.gz`, hardLimitErrors);
+    assertGovernedSize(t, brotli, budget.brotli, "brotli", `${budget.file}.br`, hardLimitErrors);
     assert.ok(gzip < raw, `${budget.file}.gz should be smaller than raw JS`);
     assert.ok(brotli <= gzip, `${budget.file}.br should be no larger than gzip`);
   }
+  assert.ok(hardLimitErrors.length === 0, hardLimitErrors.join("\n"));
 });
 
 test("selective runtime route surfaces stay within governed first-load budgets", (t) => {
   const monolithRaw = fileSize("bootstrap.js");
+  const hardLimitErrors: string[] = [];
   for (const budget of routeBudgets) {
     const raw = budget.files.reduce((sum, file) => sum + fileSize(file), 0);
     const gzip = budget.files.reduce((sum, file) => sum + fileSize(`${file}.gz`), 0);
     const brotli = budget.files.reduce((sum, file) => sum + fileSize(`${file}.br`), 0);
 
-    assertGovernedSize(t, raw, budget.raw, "raw", budget.name);
-    assertGovernedSize(t, gzip, budget.gzip, "gzip", `${budget.name}.gz`);
-    assertGovernedSize(t, brotli, budget.brotli, "brotli", `${budget.name}.br`);
+    assertGovernedSize(t, raw, budget.raw, "raw", budget.name, hardLimitErrors);
+    assertGovernedSize(t, gzip, budget.gzip, "gzip", `${budget.name}.gz`, hardLimitErrors);
+    assertGovernedSize(t, brotli, budget.brotli, "brotli", `${budget.name}.br`, hardLimitErrors);
     if (typeof budget.maxMonolithFraction === "number") {
       assert.ok(
         raw < monolithRaw * budget.maxMonolithFraction,
@@ -4484,6 +4494,7 @@ test("selective runtime route surfaces stay within governed first-load budgets",
       );
     }
   }
+  assert.ok(hardLimitErrors.length === 0, hardLimitErrors.join("\n"));
 });
 
 // Regression guard for the mobile-GPU throttle bug (spore

@@ -39,9 +39,16 @@ func newRuntimeTestApp(t *testing.T) *App {
 	manifest := buildmanifest.Manifest{Runtime: buildmanifest.RuntimeAssets{Scripts: map[string]buildmanifest.HashedAsset{}}}
 	for _, asset := range assets {
 		file := asset.Name + "." + buildmanifest.ContentHash(asset.Source) + ".js"
-		for suffix, body := range map[string][]byte{"": asset.Source, ".gz": asset.Gzip, ".br": asset.Brotli} {
-			if len(body) != 0 {
-				if err := os.WriteFile(filepath.Join(dir, file+suffix), body, 0o644); err != nil {
+		for _, variant := range []struct {
+			suffix string
+			body   []byte
+		}{
+			{suffix: "", body: asset.Source},
+			{suffix: ".gz", body: asset.Gzip},
+			{suffix: ".br", body: asset.Brotli},
+		} {
+			if len(variant.body) != 0 {
+				if err := os.WriteFile(filepath.Join(dir, file+variant.suffix), variant.body, 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -227,5 +234,77 @@ func TestNoRuntimeBuildPrefetchesOnlyDeclaredAppPrograms(t *testing.T) {
 		if strings.Contains(body, banned) {
 			t.Errorf("unbuilt page emitted %s\n%s", banned, body)
 		}
+	}
+}
+
+func TestRuntimeScriptsDevWithoutScriptsFallsBackToDist(t *testing.T) {
+	app := newRuntimeTestApp(t)
+	// Move the complete fixture build under dist/, as `gosx build` lays it out.
+	dist := filepath.Join(app.runtimeRoot, "dist")
+	if err := os.MkdirAll(dist, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(app.runtimeRoot, "assets"), filepath.Join(dist, "assets")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(app.runtimeRoot, "build.json"), filepath.Join(dist, "build.json")); err != nil {
+		t.Fatal(err)
+	}
+	// Older dev manifest: valid, carries runtime.wasm, but no scripts.
+	devDir := filepath.Join(app.runtimeRoot, "build")
+	if err := os.MkdirAll(devDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wasmBody := []byte("wasm")
+	devManifest := buildmanifest.Manifest{Runtime: buildmanifest.RuntimeAssets{
+		WASM: buildmanifest.HashedAsset{File: "runtime.wasm", Hash: buildmanifest.ContentHash(wasmBody), Integrity: buildmanifest.ContentIntegrity(wasmBody), Size: int64(len(wasmBody))},
+	}}
+	devData, err := json.Marshal(devManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(devDir, buildmanifest.DevRuntimeManifestFile), devData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOSX_DEV", "1")
+	handler := app.Build()
+	for _, asset := range []runtimehost.RuntimeAsset{runtimehost.ManagedNavigationAsset, runtimehost.HostCompatibilityAsset} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("GET", asset.Path, nil))
+		if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), asset.Source) {
+			t.Fatalf("%s: status=%d, want exact dist bytes", asset.Path, w.Code)
+		}
+	}
+}
+
+func TestRuntimeScriptsDevWithScriptsRetainsPriority(t *testing.T) {
+	app := newRuntimeTestApp(t)
+	devBody := []byte("// dev runtime scripts priority\n")
+	file := "navigation-managed." + buildmanifest.ContentHash(devBody) + ".js"
+	devDir := filepath.Join(app.runtimeRoot, "build")
+	if err := os.MkdirAll(devDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(devDir, file), devBody, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	devManifest := buildmanifest.Manifest{Runtime: buildmanifest.RuntimeAssets{
+		Scripts: map[string]buildmanifest.HashedAsset{
+			"navigation-managed": {File: file, Hash: buildmanifest.ContentHash(devBody), Integrity: buildmanifest.ContentIntegrity(devBody), Size: int64(len(devBody))},
+		},
+		WASM: buildmanifest.HashedAsset{File: "runtime.wasm"},
+	}}
+	devData, err := json.Marshal(devManifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(devDir, buildmanifest.DevRuntimeManifestFile), devData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOSX_DEV", "1")
+	w := httptest.NewRecorder()
+	app.Build().ServeHTTP(w, httptest.NewRequest("GET", runtimehost.ManagedNavigationAsset.Path, nil))
+	if w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), devBody) {
+		t.Fatalf("dev priority: status=%d, want dev bytes", w.Code)
 	}
 }

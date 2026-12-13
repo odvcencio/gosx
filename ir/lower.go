@@ -106,6 +106,11 @@ type lowerer struct {
 	// lowered. Reserved dispatch attribute names are rejected only there.
 	inIsland bool
 
+	// eventFactories holds compile-time event handler factories collected
+	// while analyzing an island component body; nil outside that analysis.
+	eventFactories map[string]*eventFactory
+	factoryScope   bool // inside an island body; eventFactories allocated lazily on first factory
+
 	// legacyProps records every legacy (func-spelled) renderer's declared
 	// props type text, and typedLegacyProps the subset whose base type is a
 	// struct declared in this same .gsx file (gosx#240). A name in
@@ -514,9 +519,15 @@ func (l *lowerer) precedingCommentLines(n *gotreesitter.Node) []string {
 // the lexical scope with parameter names (see LexicalScope in
 // binding.go) so a parameter named "signal" shadows the package meaning
 // the same way a local declared inside the body does.
-func (l *lowerer) analyzeBody(funcDecl, bodyNode *gotreesitter.Node) *ComponentScope {
+func (l *lowerer) analyzeBody(funcDecl, bodyNode *gotreesitter.Node, rootID NodeID, isIsland bool) *ComponentScope {
 	scope := &ComponentScope{
 		Locals: make(map[string]string),
+	}
+
+	if isIsland {
+		prevFactories, prevScope := l.eventFactories, l.factoryScope
+		l.eventFactories, l.factoryScope = nil, true
+		defer func() { l.eventFactories, l.factoryScope = prevFactories, prevScope }()
 	}
 
 	lex := NewLexicalScope()
@@ -546,6 +557,10 @@ func (l *lowerer) analyzeBody(funcDecl, bodyNode *gotreesitter.Node) *ComponentS
 		case "var_declaration":
 			l.analyzeVarDecl(child, scope, lex)
 		}
+	}
+
+	if l.eventFactories != nil {
+		l.expandEventFactoryCalls(rootID, scope, lex)
 	}
 
 	propsName, propsType := l.extractProps(funcDecl)
@@ -677,7 +692,7 @@ func (l *lowerer) extractAssignedNames(n *gotreesitter.Node) []string {
 	if n == nil {
 		return nil
 	}
-	if l.nodeType(n) == "identifier" {
+	if t := l.nodeType(n); t == "identifier" || t == "true" || t == "false" {
 		return []string{l.text(n)}
 	}
 	var names []string
@@ -686,7 +701,7 @@ func (l *lowerer) extractAssignedNames(n *gotreesitter.Node) []string {
 		if child == nil {
 			continue
 		}
-		if l.nodeType(child) == "identifier" {
+		if t := l.nodeType(child); t == "identifier" || t == "true" || t == "false" {
 			names = append(names, l.text(child))
 		}
 	}
@@ -728,6 +743,22 @@ func (l *lowerer) analyzeAssignedExpr(varName string, rightExpr *gotreesitter.No
 	}
 
 	if handler, ok := l.handlerInfoForAssignedExpr(varName, rightExpr); ok {
+		// Intercept only when the result node is a function type: zero-param
+		// factories must still reject in parseEventFactory, and multi-statement
+		// helpers with other results are ordinary handlers.
+		if l.factoryScope && handler.HasResults && l.factoryResult(rightExpr) {
+			factory, ok := parseEventFactory(rightExpr, l, lex)
+			if !ok {
+				l.errorf(rightExpr, "event handler factory %q must take exactly one parameter of type string, bool, int, int64, or float64 and return a zero-argument func literal from a single return statement", varName)
+				return
+			}
+			if l.eventFactories == nil {
+				l.eventFactories = make(map[string]*eventFactory)
+			}
+			l.eventFactories[varName] = factory
+			scope.Locals[varName] = "factory"
+			return
+		}
 		scope.Handlers = append(scope.Handlers, handler)
 		scope.Locals[varName] = "handler"
 		return
@@ -3039,6 +3070,7 @@ func (l *lowerer) lowerFunctionDecl(n *gotreesitter.Node) {
 	l.currentLegacyPropsName = propsName
 	prevInIsland := l.inIsland
 	l.inIsland = l.hasIslandDirective(n)
+	isIsland := l.inIsland
 	rootID := l.lowerGSXNode(gsxRoot)
 	l.inIsland = prevInIsland
 	l.currentLegacyComponent = prevLegacyComponent
@@ -3046,7 +3078,7 @@ func (l *lowerer) lowerFunctionDecl(n *gotreesitter.Node) {
 
 	// Analyze the function body for signal/computed/handler declarations.
 	// This extracts the component scope needed for island lowering.
-	scope := l.analyzeBody(n, bodyNode)
+	scope := l.analyzeBody(n, bodyNode, rootID, isIsland)
 
 	// Run before reading the directives, so a misspelled one is reported as
 	// itself rather than as a component that mysteriously is not an island.
@@ -3156,7 +3188,7 @@ func (l *lowerer) lowerStrictComponentDecl(n *gotreesitter.Node) {
 	l.strictServer = wasStrictServer
 	l.currentStrictComponent = prevComponent
 	l.currentStrictPropsType = prevPropsType
-	scope := l.analyzeBody(n, bodyNode)
+	scope := l.analyzeBody(n, bodyNode, rootID, isIsland)
 	propsFields, propsPaths := l.copyStrictPropTypes(propsType, l.strictReads[componentName])
 	comp := Component{
 		Name:             componentName,

@@ -27,6 +27,13 @@ function sceneSetupPresentation(mount: any, props: any, handle: any, schedule: a
         return () => { };
     let view = String(config.initialView || ''), period = String(config.initialPeriod || '');
     let disposed = false, revision = 0, requestID = 0, controller: AbortController | null = null;
+    let viewRevision = 0;
+    // `period` is the published period; `appliedPeriod` is the period last
+    // taken effect by applyCommands, even if that commit was superseded
+    // before it could publish. `applying` is a barrier only while an
+    // applyCommands call is actually in flight.
+    let appliedPeriod = period, appliedUnpublished = false;
+    let applying: Promise<void> | null = null;
     const scope = mount.closest('[data-gosx-scene3d-control-scope]') || mount;
     function publish(): void {
         if (config.outputSignal)
@@ -39,39 +46,80 @@ function sceneSetupPresentation(mount: any, props: any, handle: any, schedule: a
             return;
         const selectedView = (config.views || []).find((v: any) => v.id === value.View);
         const selectedPeriod = (config.periods || []).find((p: any) => p.id === value.Period);
-        if (selectedPeriod && selectedPeriod.id !== period) {
+        if (!selectedView && !selectedPeriod)
+            return;
+        const viewRevisionAtStart = viewRevision;
+        if (selectedPeriod) {
+            // Any explicit period selection (including reselecting the applied
+            // period) supersedes a pending one, even if its fetch ignores abort.
             const token = ++requestID;
             controller?.abort();
-            controller = new AbortController();
-            let commands = selectedPeriod.commands || [];
-            if (config.endpoint) {
-                const url = new URL(config.endpoint, location.href);
-                if (url.origin !== location.origin)
+            controller = null;
+            // Only an applyCommands actually in flight serializes us: await
+            // it, then recheck that this selection is still the latest and
+            // derive `from` from the period it actually applied.
+            while (applying) {
+                const pending = applying;
+                try { await pending; } catch (_) { }
+                if (disposed || token !== requestID)
                     return;
-                url.searchParams.set('view', selectedView?.id || view);
-                url.searchParams.set('period', selectedPeriod.id);
-                url.searchParams.set('from', period);
-                try {
-                    const response = await fetch(url.href, { signal: controller.signal });
-                    if (!response.ok)
-                        return;
-                    const next = await response.json();
-                    if (!Array.isArray(next.commands) || token !== requestID || disposed)
-                        return;
-                    commands = next.commands;
-                }
-                catch (_) {
-                    return;
-                }
             }
-            await handle.applyCommands(commands);
-            if (disposed || token !== requestID)
-                return;
+            let commands = selectedPeriod.commands || [];
+            let needsReflect = false;
+            if (selectedPeriod.id === appliedPeriod) {
+                // No fetch and no AbortController. Reflect (publish + day
+                // hour) only if a superseded apply landed this period
+                // without ever publishing it.
+                needsReflect = appliedUnpublished;
+            } else {
+                if (config.endpoint) {
+                    const url = new URL(config.endpoint, location.href);
+                    if (url.origin !== location.origin)
+                        return;
+                    const fetchController = new AbortController();
+                    controller = fetchController;
+                    url.searchParams.set('view', selectedView?.id || view);
+                    url.searchParams.set('period', selectedPeriod.id);
+                    url.searchParams.set('from', appliedPeriod);
+                    try {
+                        const response = await fetch(url.href, { signal: fetchController.signal });
+                        if (!response.ok)
+                            return;
+                        const next = await response.json();
+                        if (!Array.isArray(next.commands) || token !== requestID || disposed)
+                            return;
+                        commands = next.commands;
+                    }
+                    catch (_) {
+                        return;
+                    }
+                }
+                if (disposed || token !== requestID)
+                    return;
+                try {
+                    const pending = Promise.resolve(handle.applyCommands(commands)).then(() => {
+                        appliedPeriod = selectedPeriod.id;
+                        appliedUnpublished = true;
+                    });
+                    applying = pending;
+                    await pending;
+                } catch {
+                    return;
+                } finally {
+                    applying = null;
+                }
+                if (disposed || token !== requestID)
+                    return;
+                needsReflect = true;
+            }
+            // Still latest: publish this period (and reflect it) below.
             period = selectedPeriod.id;
-            if (handle.setDayHour && Number.isFinite(selectedPeriod.hour))
+            appliedUnpublished = false;
+            if (needsReflect && handle.setDayHour && Number.isFinite(selectedPeriod.hour))
                 handle.setDayHour(selectedPeriod.hour);
         }
-        if (selectedView) {
+        if (selectedView && viewRevision === viewRevisionAtStart) {
+            viewRevision++;
             const sailing = mount.getAttribute('data-gosx-scene3d-vessel') === 'sailing';
             const following = mount.getAttribute('data-gosx-scene3d-vessel-following') === 'true';
             const command = (action: string) => mount.dispatchEvent(new CustomEvent('gosx:scene3d:vessel-command', { detail: { nodeId: props.vessel?.nodeId, action } }));

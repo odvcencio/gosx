@@ -18,7 +18,6 @@ const {
   bootstrapRuntimeSource,
   bootstrapFeatureScene3DSource,
   bootstrapFeatureScene3DComputeSource,
-  bootstrapSourceMapSource,
   createContext,
   runScript,
   flushAsyncWork,
@@ -787,7 +786,7 @@ test("bootstrap derives selective runtime utilities from the Scene3D core source
   assert.match(primitives, /function sceneBool\(/);
   assert.match(primitives, /function clearChildren\(/);
   assert.equal(
-    (bootstrapSourceMapSource("bootstrap.js.map", "bootstrap-src/12-scene-geometry.ts").match(/function scenePrimitiveSegmentResolution\(/g) || []).length,
+    (fs.readFileSync(path.join(__dirname, "bootstrap-src", "12-scene-geometry.ts"), "utf8").match(/function scenePrimitiveSegmentResolution\(/g) || []).length,
     1,
   );
   assert.equal(

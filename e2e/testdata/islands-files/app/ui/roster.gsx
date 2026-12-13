@@ -9,11 +9,12 @@ import "m31labs.dev/gosx/signal"
 func Roster() Node {
 	names := signal.New([]string{"ada", "bo", "cy"})
 	selected := signal.New("")
-	add := func() { names.Set(append(names.Get(), "di")) }
+	add := func(name string) func() { return func() { names.Set(append(names.Get(), name)) } }
 	remove := func() { names.Set([]string{"ada", "cy"}) }
 	reorder := func() { names.Set([]string{"cy", "ada", "bo"}) }
 	return <section id="roster">
-		<button id="roster-add" onClick={add}>Add</button>
+		<button id="roster-add" onClick={add("di")}>Add di</button>
+		<button id="roster-add-eve" onClick={add("eve")}>Add eve</button>
 		<button id="roster-remove" onClick={remove}>Remove</button>
 		<button id="roster-reorder" onClick={reorder}>Reorder</button>
 		<button id="roster-clear" onClick={func() { names.Set([]string{}) }}>Clear</button>

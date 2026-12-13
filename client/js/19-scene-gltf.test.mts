@@ -1988,12 +1988,17 @@ test("failed extraction revokes embedded-image blob URLs it created, on every at
     nodes: [{ mesh: 0 }],
     meshes: [{ primitives: [{
       mode: 4, material: 0,
-      attributes: { POSITION: 5 },
+      // Metadata passes preflight. The bad index is discovered after
+      // resolving the material, exercising cleanup of an actual blob URL.
+      attributes: { POSITION: 0 }, indices: 1,
     }] }],
     materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
     textures: [{ source: 0 }],
     images: [{ bufferView: 0, mimeType: "image/png" }],
-    accessors: [],
+    accessors: [
+      { componentType: 5126, type: "VEC3", count: 3 },
+      { bufferView: 0, componentType: 5121, type: "SCALAR", count: 3 },
+    ],
     bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 8 }],
     buffers: [{ byteLength: 8 }],
   });
@@ -2001,12 +2006,12 @@ test("failed extraction revokes embedded-image blob URLs it created, on every at
     const result = plain(call(context, `
       (() => {
         try {
-          gltfExtractScene(${docFor()}, new ArrayBuffer(8));
+          gltfExtractScene(${docFor()}, new Uint8Array([0, 1, 3, 0, 0, 0, 0, 0]).buffer);
           return { error: "" };
         } catch (e) { return { error: String(e && e.message || e) }; }
       })()
     `));
-    assert.match(result.error, /accessor 5 is unavailable/);
+    assert.match(result.error, /indices.*index out of range/);
   }
   assert.equal(created.length, 2, "each attempt allocates one image URL");
   assert.deepEqual(revoked, created, "every allocated URL is revoked before the next attempt");

@@ -37,3 +37,28 @@ function wgpuCreateBuiltinSelenaPost(host: any) {
   }
   return { layout, run };
 }
+function wgpuCreateSelenaPostBridge(selenaState: any) { var fn: any = (m: any, o: any, ctx: any) => sceneSelenaUniformData(m, o, ctx, selenaState.frame); fn._selenaState = selenaState; return fn; }
+function wgpuResolveSelenaPostBGL(device: any, baseBGL: any, effect: any) {
+  var textures: any = effect?.shaderLayout?.textures;
+  if (!Array.isArray(textures) || !textures.length) return baseBGL;
+  var sig: string = textures.map((t: any) => [t.wgsl?.textureBinding, t.wgsl?.samplerBinding, t.sampleMode, t.format, t.dimension].join(":")).join("|");
+  var cache: any = (baseBGL._ext ??= new Map());
+  if (cache.has(sig)) return cache.get(sig);
+  var V: number = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+  var entries: any[] = [
+    { binding: 0, visibility: V, texture: { sampleType: "float" } }, { binding: 1, visibility: V, sampler: {} },
+    { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } }, { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+    { binding: 4, visibility: V, buffer: { type: "uniform" } },
+  ];
+  textures.forEach((t: any, i: number) => {
+    entries.push({ binding: t.wgsl?.textureBinding ?? (5 + i * 2), visibility: V, texture: sceneSelenaWGPUTextureLayout(t) });
+    entries.push({ binding: t.wgsl?.samplerBinding ?? (6 + i * 2), visibility: V, sampler: (t.sampleMode === "load" || t.format === "r32float" || t.format === "rgba32float") ? { type: "non-filtering" } : {} });
+  });
+  var bgl: any = device.createBindGroupLayout({ label: "gosx-selena-post-ext", entries });
+  cache.set(sig, bgl); return bgl;
+}
+function wgpuBuildSelenaPostEntries(entries: any[], effect: any, packFn: any) {
+  if (!effect?.shaderLayout?.textures?.length || !packFn?._selenaState?.textureContext) return entries;
+  sceneWebGPUAppendSelenaTextures(packFn._selenaState.textureContext, { customUniforms: effect.uniforms || {} }, effect.shaderLayout.textures, entries, []);
+  return entries;
+}

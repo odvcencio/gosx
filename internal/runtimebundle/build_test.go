@@ -32,17 +32,11 @@ func compile(t *testing.T, f *fixture, name string, debug bool) builtBundle {
 	return builtBundle{}
 }
 
-func TestSceneReleaseDropsMapsAndDebugRestoresComposedMaps(t *testing.T) {
-	f := newFixture(t)
-	src := f.writeSource("scene.js", "(function () {\n  const scale = 2;\n  window.__gosx_map_test = function(value) { return value * scale; };\n})();\n")
-	entries := []output{
-		chunk("bootstrap-feature-scene3d.js", src),
-		chunk("bootstrap-feature-scene3d-webgl.js", src),
-		chunk("bootstrap-feature-scene3d-webgpu.js", src),
-		chunk("bootstrap-feature-scene3d-compute.js", src),
-		chunk("bootstrap-feature-scene3d-postfx-webgpu.js", src),
-	}
-	useOutputs(t, entries...)
+// assertDebugAndReleaseMaps compiles each entry in debug and release mode
+// and checks the debug map is restored while the release map is dropped
+// (except for the compute entry, which keeps its composed map).
+func assertDebugAndReleaseMaps(t *testing.T, f *fixture, src string, entries []output) {
+	t.Helper()
 	for _, entry := range entries {
 		built := compile(t, f, entry.name, true)
 		var sourceMap struct {
@@ -81,6 +75,20 @@ func TestSceneReleaseDropsMapsAndDebugRestoresComposedMaps(t *testing.T) {
 			t.Fatalf("release %s advertises an invalid map", entry.name)
 		}
 	}
+}
+
+func TestSceneReleaseDropsMapsAndDebugRestoresComposedMaps(t *testing.T) {
+	f := newFixture(t)
+	src := f.writeSource("scene.js", "(function () {\n  const scale = 2;\n  window.__gosx_map_test = function(value) { return value * scale; };\n})();\n")
+	entries := []output{
+		chunk("bootstrap-feature-scene3d.js", src),
+		chunk("bootstrap-feature-scene3d-webgl.js", src),
+		chunk("bootstrap-feature-scene3d-webgpu.js", src),
+		chunk("bootstrap-feature-scene3d-compute.js", src),
+		chunk("bootstrap-feature-scene3d-postfx-webgpu.js", src),
+	}
+	useOutputs(t, entries...)
+	assertDebugAndReleaseMaps(t, f, src, entries)
 	// A build writes none of them: bundles and maps are not committed.
 	if err := runTool(t, "-dir", f.dir); err != nil {
 		t.Fatal(err)
@@ -90,6 +98,34 @@ func TestSceneReleaseDropsMapsAndDebugRestoresComposedMaps(t *testing.T) {
 			t.Fatalf("build wrote %v", present)
 		}
 	}
+}
+
+// TestSceneReleaseDropsMapsAndDebugRestoresComposedMapsSynthetic covers the
+// synthetic scene3d chunks and the core bootstrap bundles with the same
+// debug/release compile checks. These fake chunks are not run through
+// runTool: their names are not part of the production fixture set and would
+// fail its closure symbol ownership checks.
+func TestSceneReleaseDropsMapsAndDebugRestoresComposedMapsSynthetic(t *testing.T) {
+	f := newFixture(t)
+	src := f.writeSource("scene.js", "(function () {\n  const scale = 2;\n  window.__gosx_map_test = function(value) { return value * scale; };\n})();\n")
+	entries := []output{
+		chunk("bootstrap.js", src),
+		chunk("bootstrap-runtime.js", src),
+		chunk("bootstrap-lite.js", src),
+		chunk("bootstrap-feature-engines.js", src),
+		chunk("bootstrap-feature-hubs.js", src),
+		chunk("bootstrap-feature-scene3d-deformable.js", src),
+		chunk("bootstrap-feature-scene3d-gltf.js", src),
+		chunk("bootstrap-feature-scene3d-animation.js", src),
+		chunk("bootstrap-feature-scene3d-webgpu-crowd.js", src),
+		chunk("bootstrap-feature-scene3d-command.js", src),
+		chunk("bootstrap-feature-scene3d-crowd.js", src),
+		chunk("bootstrap-feature-scene3d-ocean-fft.js", src),
+		chunk("bootstrap-feature-scene3d-animation-graph.js", src),
+		chunk("bootstrap-feature-scene3d-terrain.js", src),
+	}
+	useOutputs(t, entries...)
+	assertDebugAndReleaseMaps(t, f, src, entries)
 }
 
 // build_test.go covers the build itself: what --check calls stale, what the

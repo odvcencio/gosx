@@ -192,7 +192,9 @@ func encodePositions(values []float64) ([]byte, float64, []float64) {
 		extent = 1
 	}
 	step := extent / 65534
-	scale := step * 32767
+	// Round the product before adding low: an FMA would keep extra
+	// precision on ARM64 and drift translation by 1 ULP vs AMD64.
+	scale := float64(step * 32767)
 	translation := []float64{low[0] + scale, low[1] + scale, low[2] + scale}
 	out := make([]byte, (len(values)/3)*positionStride)
 	for i := 0; i+2 < len(values); i += 3 {

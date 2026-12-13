@@ -647,6 +647,9 @@
   // when that object leaves the scene. Snapshot nested inputs too: callers may
   // edit a descriptor or tint in place without replacing the containing object.
   const sceneObjectMaterialProfiles = new WeakMap();
+  // One weak ref to the most recently fully-built cache entry, for
+  // adjacent objects carrying an identical material (mass recolors).
+  let sceneLastMaterialProfileEntryRef = null;
   const sceneSharedMaterialProfiles = new Map();
   const sceneObjectMaterialInputKeys = [
     "detail", "materialKind", "opacity", "color", "texture", "wireframe", "unlit", "alphaCutoff", "blendMode",
@@ -669,9 +672,31 @@
     if (!value || !snapshot || typeof value !== "object" || typeof snapshot !== "object") return false;
     if (Array.isArray(value) !== Array.isArray(snapshot)) return false;
     const keys = Object.keys(value);
-    if (keys.length !== Object.keys(snapshot).length) return false;
-    for (const key of keys) {
-      if (!Object.prototype.hasOwnProperty.call(snapshot, key) || !sceneMaterialInputEqual(value[key], snapshot[key])) return false;
+    const priorKeys = Object.keys(snapshot);
+    if (keys.length !== priorKeys.length) return false;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (key !== priorKeys[i] && !Object.prototype.propertyIsEnumerable.call(snapshot, key)) return false;
+      const child = value[key], prior = snapshot[key];
+      if (child === prior) {
+        if (child !== 0 || 1 / child === 1 / prior) continue;
+        return false;
+      }
+      if (child !== child && prior !== prior) continue;
+      if (!child || !prior || typeof child !== "object" || typeof prior !== "object") return false;
+      if (!sceneMaterialInputEqual(child, prior)) return false;
+    }
+    return true;
+  }
+
+  function sceneObjectMaterialInputsMatch(object, inputs) {
+    for (let i = 0; i < sceneObjectMaterialInputKeys.length; i++) {
+      const value = object[sceneObjectMaterialInputKeys[i]], prior = inputs[i];
+      // Most fields are absent, scalar or immutable strings. Keep those on
+      // the direct comparison path instead of calling the recursive walker
+      // for every field of every primitive in a swarm.
+      if (Object.is(value, prior)) continue;
+      if (!value || typeof value !== "object" || !sceneMaterialInputEqual(value, prior)) return false;
     }
     return true;
   }
@@ -699,16 +724,17 @@
       // engine's model patch changes them (and advances it), so an equal
       // revision needs no walk of every input, nested uniform maps included.
       if (object._matRev >= 0 && object._matRev === cached.rev) return cached.profile;
-      let same = true;
-      for (let i = 0; i < sceneObjectMaterialInputKeys.length; i++) {
-        const value = object[sceneObjectMaterialInputKeys[i]], prior = cached.inputs[i];
-        // Most fields are absent, scalar or immutable strings. Keep those on
-        // the direct comparison path instead of calling the recursive walker
-        // for every field of every primitive in a swarm.
-        if (value === prior || value !== value && prior !== prior) continue;
-        if (!value || typeof value !== "object" || !sceneMaterialInputEqual(value, prior)) { same = false; break; }
+      if (sceneObjectMaterialInputsMatch(object, cached.inputs)) return cached.profile;
+    }
+    if (cacheable && typeof WeakRef === "function" && sceneLastMaterialProfileEntryRef) {
+      const lastEntry = sceneLastMaterialProfileEntryRef.deref();
+      if (lastEntry && lastEntry !== cached &&
+        lastEntry.registryVersion === sceneMaterialProfileRegistryVersion &&
+        Object.is(lastEntry.rev, object._matRev) &&
+        sceneObjectMaterialInputsMatch(object, lastEntry.inputs)) {
+        sceneObjectMaterialProfiles.set(object, lastEntry);
+        return lastEntry.profile;
       }
-      if (same) return cached.profile;
     }
     const kind = normalizeSceneMaterialKind(object && object.materialKind);
     const opacity = clamp01(sceneNumber(object && object.opacity, sceneDefaultMaterialOpacity(kind)));
@@ -838,12 +864,14 @@
           sceneSharedMaterialProfiles.set(profile.key, new WeakRef(profile));
         }
       }
-      sceneObjectMaterialProfiles.set(object, {
+      const entry = {
         registryVersion: sceneMaterialProfileRegistryVersion,
         rev: object._matRev,
         inputs: sceneObjectMaterialInputKeys.map(function(key) { return sceneCloneData(object[key]); }),
         profile,
-      });
+      };
+      sceneObjectMaterialProfiles.set(object, entry);
+      if (typeof WeakRef === "function") sceneLastMaterialProfileEntryRef = new WeakRef(entry);
     } else if (cacheable) {
       sceneObjectMaterialProfiles.delete(object);
     }

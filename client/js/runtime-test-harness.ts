@@ -4520,7 +4520,7 @@ function readSceneMountSrc(options = {}) {
     "../runtime/scene3d/mount.ts",
   ];
   const sources = options.leaves ? require("./scene3d-renderer-source-set.ts").orderedSceneSources(core, options.leaves) : core;
-  return readBootstrapSrc(...sources);
+  return require("./scene3d-renderer-source-set.ts").eraseTypeScriptAnnotations(readBootstrapSrc(...sources));
 }
 
 // readBootstrapTailSrc joins every 30x-tail-*.js file in build order. The old

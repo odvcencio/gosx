@@ -132,3 +132,106 @@ test("an interrupted shadow pass uploads the matrices its recorded draws will re
   assert.throws(() => api.renderShadowPass(state, device, encoder, matrix, {}, { view: {} }, {}), pending);
   assert.deepEqual(gpu.slice(64, 80), matrix);
 });
+
+test("the shadow arena uploads a bounded run for adjacent dirty matrices, skips unchanged and clean slots, and survives buffer replacement", () => {
+  const { wgpuWriteDirtyRuns } = loadSection("  function wgpuWriteDirtyRuns(", "  // webGPUFiniteOr");
+  const arena = loadSection("  // The shadow arena keeps", "  function ensureShadowFrameBufferCapacity", { wgpuWriteDirtyRuns });
+  const stride = 256, capacity = 512;
+  const backing = new Map<any, Float32Array>();
+  const gpuFor = (buffer: any) => {
+    let gpu = backing.get(buffer);
+    if (!gpu) backing.set(buffer, gpu = new Float32Array(capacity * stride / 4));
+    return gpu;
+  };
+  const writes: any[] = [];
+  const device = {
+    queue: {
+      writeBuffer(buffer: any, offset: number, data: Float32Array) {
+        writes.push({ buffer, offset, byteLength: data.byteLength, data: Float32Array.from(data) });
+        gpuFor(buffer).set(data, offset / 4);
+      },
+    },
+  };
+  const buffer: any = { id: "arena" };
+  gpuFor(buffer);
+  const state: any = { shadowFrameBuffer: buffer, shadowFrameBufferCapacity: capacity, shadowFrameBufferStride: stride };
+  // Distinct exact values per slot (integers are exact in float32 at these magnitudes).
+  const matrixFor = (slot: number) => Float32Array.from({ length: 16 }, (_, i) => slot * 100 + i + 1);
+  const setSlot = (slot: number) => arena.wgpuShadowArenaSet(state, slot * stride, matrixFor(slot));
+  const assertSlotExact = (slot: number, target: any = buffer) => {
+    const gpu = gpuFor(target), at = slot * stride / 4;
+    assert.deepEqual(Array.from(gpu.slice(at, at + 16)), Array.from(matrixFor(slot)), `slot ${slot} is byte-exact`);
+  };
+  const overlaps = (write: any, start: number, end: number) => write.offset < end && start < write.offset + write.byteLength;
+
+  // 121 adjacent dirty slots under one 32768-byte bound: 120*256+64 = 30784 bytes.
+  for (let slot = 0; slot < 121; slot++) setSlot(slot);
+  arena.wgpuShadowArenaFlush(state, device);
+  assert.equal(writes.length, 1, "121 adjacent dirty matrices produce one bounded upload");
+  assert.equal(writes[0].buffer, buffer);
+  assert.equal(writes[0].offset, 0);
+  assert.equal(writes[0].byteLength, 120 * stride + 64);
+  assert.ok(writes[0].byteLength <= 32768, "the single upload is bounded");
+  for (let slot = 0; slot < 121; slot++) assertSlotExact(slot);
+
+  // Unchanged repeat: no writes at all.
+  writes.length = 0;
+  for (let slot = 0; slot < 121; slot++) setSlot(slot);
+  arena.wgpuShadowArenaFlush(state, device);
+  assert.equal(writes.length, 0, "unchanged matrices write nothing");
+
+  // Non-adjacent dirty edits must not clobber the clean intermediate slot.
+  writes.length = 0;
+  const bumped = (slot: number) => Float32Array.from({ length: 16 }, (_, i) => slot * 100 + i + 5001);
+  for (const slot of [10, 12]) arena.wgpuShadowArenaSet(state, slot * stride, bumped(slot));
+  arena.wgpuShadowArenaFlush(state, device);
+  assert.ok(writes.length >= 1, "changed slots upload");
+  assert.ok(!writes.some((write: any) => overlaps(write, 11 * stride, 12 * stride)), "no upload covers the clean intermediate slot 11");
+  // Slot 11 still holds its previously uploaded matrix, byte-exact, on the GPU mirror.
+  assert.deepEqual(Array.from(gpuFor(buffer).slice(11 * stride / 4, 11 * stride / 4 + 16)), Array.from(matrixFor(11)));
+  for (const slot of [10, 12]) assert.deepEqual(Array.from(gpuFor(buffer).slice(slot * stride / 4, slot * stride / 4 + 16)), Array.from(bumped(slot)));
+
+  // A long run (300 slots, 76608-byte span) splits into bounded uploads that together cover it exactly.
+  writes.length = 0;
+  const longMatrixFor = (slot: number) => Float32Array.from({ length: 16 }, (_, i) => 100000 + slot * 100 + i);
+  for (let slot = 200; slot < 500; slot++) arena.wgpuShadowArenaSet(state, slot * stride, longMatrixFor(slot));
+  arena.wgpuShadowArenaFlush(state, device);
+  assert.ok(writes.length >= 2, "a 300-slot run splits into multiple uploads");
+  assert.ok(writes.every((write: any) => write.byteLength <= 32768), "every split upload is bounded by 32768 bytes");
+  assert.equal(writes[0].offset, 200 * stride, "the split starts at the first dirty slot");
+  assert.ok(writes.every((write: any) => write.offset % stride === 0), "every split starts on a slot boundary");
+  for (let i = 1; i < writes.length; i++) {
+    assert.ok(writes[i].offset >= writes[i - 1].offset + writes[i - 1].byteLength, "split uploads do not overlap");
+  }
+  const last = writes[writes.length - 1];
+  assert.equal(last.offset + last.byteLength, 499 * stride + 64, "uploads end exactly at the last matrix");
+  for (let slot = 200; slot < 500; slot++) {
+    const at = slot * stride / 4;
+    assert.deepEqual(Array.from(gpuFor(buffer).slice(at, at + 16)), Array.from(longMatrixFor(slot)), `long-run slot ${slot} is byte-exact`);
+  }
+
+  // Buffer replacement invalidates the cache: the same matrices upload again, to the new buffer only.
+  writes.length = 0;
+  const replacement: any = { id: "arena-replacement" };
+  gpuFor(replacement);
+  state.shadowFrameBuffer = replacement;
+  for (let slot = 0; slot < 121; slot++) setSlot(slot);
+  arena.wgpuShadowArenaFlush(state, device);
+  assert.ok(writes.length >= 1, "a replaced buffer re-uploads previously clean matrices");
+  assert.ok(writes.every((write: any) => write.buffer === replacement), "all re-uploads target the replacement buffer");
+  assert.ok(writes.every((write: any) => write.byteLength <= 32768), "re-uploads stay bounded");
+  for (let slot = 0; slot < 121; slot++) assertSlotExact(slot, replacement);
+});
+
+test("the default wgpuWriteDirtyRuns does not merge across stride padding", () => {
+  const { wgpuWriteDirtyRuns } = loadSection("  function wgpuWriteDirtyRuns(", "  // webGPUFiniteOr");
+  const writes: any[] = [];
+  const device = { queue: { writeBuffer(_buffer: any, offset: number, data: Float32Array) { writes.push({ offset, byteLength: data.byteLength }); } } };
+  const stride = 256, data = new Float32Array(stride / 4 * 3);
+  // Slots 0 and 1 are dirty with 64-byte payloads; the 192 bytes of padding between them are not merged over.
+  wgpuWriteDirtyRuns(device, {}, data, stride, [0, 1], [64, 64], 2);
+  assert.deepEqual(writes, [
+    { offset: 0, byteLength: 64 },
+    { offset: stride, byteLength: 64 },
+  ]);
+});

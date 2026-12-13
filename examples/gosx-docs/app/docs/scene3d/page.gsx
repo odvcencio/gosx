@@ -324,7 +324,7 @@ func Page() Node {
 				</table>
 			</div>
 			<p>
-				Read the table plainly. The legacy environment-map path is present on both GPU backends. Prepared split-sum IBL is supported on both GPU backends. WebGL2 stores shadow cascades in depth texture arrays so that the PBR shader fits the minimum 16 fragment texture units, and v0.61.0 adds a VAO/UBO turbo path plus parity passes for Extended PBR, GTAO, SSR, Shadow Atlas, RCAS, and WBOIT. <span class="inline-code">many-lights</span>, <span class="inline-code">temporal-upscale</span> (<span class="inline-code">TAA.Upscale</span>), and <span class="inline-code">mip-streaming</span> (<span class="inline-code">GoSXMipChain</span> BC7 mip streaming) are WebGPU-only capabilities. Compute particles degrade to a CPU mirror on WebGL2. Dashed-line styling is not faithful on either GPU backend; Canvas2D is the backend that implements the dash pattern. Skinning, water simulation, and GPU picking exclude Canvas2D.
+				Read the table plainly. The legacy environment-map path is present on both GPU backends. Prepared split-sum IBL is supported on both GPU backends. WebGL2 stores shadow cascades in depth texture arrays so that the PBR shader fits the minimum 16 fragment texture units, and the renderer adds a VAO/UBO turbo path plus parity passes for Extended PBR, GTAO, SSR, Shadow Atlas, RCAS, and WBOIT. <span class="inline-code">many-lights</span>, <span class="inline-code">temporal-upscale</span> (<span class="inline-code">TAA.Upscale</span>), and <span class="inline-code">mip-streaming</span> (<span class="inline-code">GoSXMipChain</span> BC7 mip streaming) are WebGPU-only capabilities. Compute particles degrade to a CPU mirror on WebGL2. Dashed-line styling is not faithful on either GPU backend; Canvas2D is the backend that implements the dash pattern. Skinning, water simulation, and GPU picking exclude Canvas2D.
 			</p>
 			<h3>Gate a scene to WebGPU on purpose</h3>
 			<p>
@@ -527,7 +527,7 @@ func Page() Node {
 			<h3>StandardMaterial</h3>
 			<p>
 				<span class="inline-code">scene.StandardMaterial</span>
-				is the energy-conserving PBR material. Beyond base roughness/metalness, normal, occlusion, and emissive maps (<span class="inline-code">EmissiveColor</span>, <span class="inline-code">Emissive</span>, <span class="inline-code">EmissiveMap</span>, <span class="inline-code">SpecularAA</span>), v0.61.0 supports the full extended physical PBR lobe set on both WebGPU and WebGL2:
+				is the energy-conserving PBR material. Beyond base roughness/metalness, normal, occlusion, and emissive maps (<span class="inline-code">EmissiveColor</span>, <span class="inline-code">Emissive</span>, <span class="inline-code">EmissiveMap</span>, <span class="inline-code">SpecularAA</span>), the material supports the full extended physical PBR lobe set on both WebGPU and WebGL2:
 			</p>
 			<ul>
 				<li>
@@ -901,7 +901,7 @@ func Page() Node {
 			</p>
 			{CodeBlock("go", data.sample023)}
 			<p>
-				For character pipelines, v0.61.0 adds <span class="inline-code">Model.MorphWeights</span> (and live updates via <span class="inline-code">PatchModelsCommand</span> sharing base geometry across instances), <span class="inline-code">Model.JointScales</span> for per-bone scaling, <span class="inline-code">Model.Attachments</span> for joint-bound gear, and <span class="inline-code">motion/animgraph</span> for layered state machines, blend spaces, <span class="inline-code">TwoBoneIK</span> (<span class="inline-code">AimEnd</span> / <span class="inline-code">PalmAxis</span>), spring bones, root-motion delta extraction, and <span class="inline-code">AnimationSeq</span> sequencing.
+				For character pipelines, models offer <span class="inline-code">Model.MorphWeights</span> (and live updates via <span class="inline-code">PatchModelsCommand</span> sharing base geometry across instances), <span class="inline-code">Model.JointScales</span> for per-bone scaling, <span class="inline-code">Model.Attachments</span> for joint-bound gear, and <span class="inline-code">motion/animgraph</span> for layered state machines, blend spaces, <span class="inline-code">TwoBoneIK</span> (<span class="inline-code">AimEnd</span> / <span class="inline-code">PalmAxis</span>), spring bones, root-motion delta extraction, and <span class="inline-code">AnimationSeq</span> sequencing.
 			</p>
 		</section>
 		<section id="transitions">

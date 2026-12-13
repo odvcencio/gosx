@@ -1,22 +1,22 @@
 // Opt-in local chart instruments. Physics still owns collision and movement.
-  // @ts-ignore TS7006 -- bounded plain-JS sceneVesselNavigationAngle helpers also run in physics tests.
-  const sceneVesselNavigationAngle=value=>Math.atan2(Math.sin(value),Math.cos(value));
-  // @ts-ignore TS7006 -- compass degrees are serialized as finite numbers.
-  const sceneVesselNavigationBearing=yaw=>(((-yaw*180/Math.PI)%360)+360)%360;
-  // @ts-ignore TS7006 -- local commands are validated before changing the controller.
-  function sceneVesselHoldCourse(state,degrees) {
+  //
+  const sceneVesselNavigationAngle = (value: any) =>Math.atan2(Math.sin(value),Math.cos(value));
+  //
+  const sceneVesselNavigationBearing = (yaw: any) =>(((-yaw*180/Math.PI)%360)+360)%360;
+  //
+  function sceneVesselHoldCourse(state: any, degrees: any) {
     if(!state.config.navigation || state.mode!=='sailing' || !Number.isFinite(degrees) || degrees<0 || degrees>360)return false;
     state.course=sceneVesselNavigationAngle(-degrees*Math.PI/180);return true;
   }
-  // @ts-ignore TS7006 -- this controller feeds the existing fixed-step sceneVesselNavigationRudder.
-  function sceneVesselNavigationRudder(state,input) {
+  //
+  function sceneVesselNavigationRudder(state: any, input: any) {
     const manual=input.rudder||0;
     if(Math.abs(manual)>.001 || state.mode!=='sailing')state.course=NaN;
     if(!Number.isFinite(state.course))return manual;
     return Math.max(-1,Math.min(1,-sceneVesselNavigationAngle(state.course-state.heading)*3+state.yawVelocity*4));
   }
-  // @ts-ignore TS7006 -- mount-local event adapter; no network authority.
-  function sceneVesselNavigationLanding(state) {
+  //
+  function sceneVesselNavigationLanding(state: any) {
     if(state.mode!=='sailing'&&state.mode!=='deck')return null;
     let nearest=null,distance=Infinity;
     for(const site of state.config.landings||[]) {
@@ -27,8 +27,8 @@
     }
     return nearest;
   }
-  // @ts-ignore TS7006 -- sceneVesselNavigationLanding delegates camera ownership to the mounted walker.
-  function sceneSetupVesselNavigation(mount,state,config,helm,schedule,land=()=>false,signals=null) {
+  //
+  function sceneSetupVesselNavigation(mount: any, state: any, config: any, helm: any, schedule: any, land: any = () => false, signals: any = null) {
     let elapsed=.2;
     const routes=sceneCreateVesselRoutes(state,config,sceneVesselHoldCourse,sceneVesselNavigationBearing);
     const commandEvent='gosx:scene3d:vessel-command';
@@ -42,8 +42,8 @@
       mount.dispatchEvent(new CustomEvent('gosx:scene3d:vessel-state',{detail,bubbles:true}));
       if(config.stateSignal&&signals?.publish)signals.publish(config.stateSignal,sceneVesselNavigationReading(state,detail,routes.route,routes.passage,routes.arrived));
     }
-    // @ts-ignore TS7006 -- exact node and finite bounds scope native commands.
-    function command(event) {
+    //
+    function command(event: any) {
       const d=event.detail;
       if(!d || typeof d!=='object' || d.nodeId!==config.nodeId)return;
       switch(d.action) {
@@ -68,8 +68,8 @@
     const unsubscribeDestination=config.destinationSignal&&signals?.subscribe?signals.subscribe(config.destinationSignal,(value: any)=>{if(typeof value==='string'&&value&&routes.select(value)){publish();schedule('vessel-route');}else if(value===''){routes.clear();}}):()=>{};
     return {
       publish,
-      // @ts-ignore TS7006 -- frame time stays live when the animation clock is frozen.
-      advance(dt) {routes.advance(dt);elapsed+=dt;if(elapsed<.2)return;elapsed%=.2;publish();},
+      //
+      advance(dt: any) {routes.advance(dt);elapsed+=dt;if(elapsed<.2)return;elapsed%=.2;publish();},
       dispose() {unsubscribe();unsubscribeDestination();mount.removeEventListener(commandEvent,command);},
     };
   }

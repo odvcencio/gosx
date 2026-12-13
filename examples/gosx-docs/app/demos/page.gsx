@@ -4,10 +4,10 @@ func Page() Node {
 	return <section class="demos-gallery" aria-labelledby="demos-gallery-title">
 		<header class="demos-gallery__header">
 			<h1 id="demos-gallery-title">Live demos</h1>
-			<p>Try {data.total} examples. Each one links to its guide, source files and supported renderers.</p>
-			<nav class="gallery-topics" aria-label="Demo topics">
+			<p>Open any of the {data.total} demos to try it in your browser, then follow the links to its guide and source.</p>
+			<nav class="gallery-topics" aria-label="Browse demos by topic">
 				<Each of={data.groups} as="group">
-					<a href={"#demo-group-" + group.ID}>{group.Title}</a>
+					<a href={"#demo-group-" + group.ID} aria-label={"Jump to the " + group.Title + " demos"}>{group.Title}</a>
 				</Each>
 			</nav>
 		</header>
@@ -17,7 +17,7 @@ func Page() Node {
 					<h2 id="demos-featured-title">Featured demo</h2>
 				</div>
 				<p>
-					Drag across the pool to send ripples through the light.
+					Open the pool and drag across the water to bend the light.
 				</p>
 			</div>
 			<div class="demos-gallery__featured-list">

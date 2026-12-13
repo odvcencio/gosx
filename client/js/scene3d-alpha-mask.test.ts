@@ -12,6 +12,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const ts = require("../runtime/node_modules/typescript");
+const { loadMaterialOverride } = require("./scene3d-material-override-fixture.ts");
 
 const srcDir = path.join(__dirname, "bootstrap-src");
 const SHARED_API_EXPORT_MARKER = "// Scene3D shared API";
@@ -182,12 +183,8 @@ test("sceneObjectMaterialProfile retains earlier profiles and unlit drives key a
 });
 
 test("sceneApplyMaterialOverride normalizes unlit fallbacks without mutating raws, models, or override sources", () => {
-  const overridesSource = sliceBetween(
-    readRuntimeSource("mount-webgl.ts"),
-    "function sceneModelMaterialOverrideSource",
-    "function sceneModelTransformMeshFloats");
   const scene = createSceneCoreContext();
-  runFragment(scene, overridesSource, "mount-webgl-overrides.ts");
+  loadMaterialOverride(scene);
 
   const scenarioJson = callIn(scene, "(function () {" +
     "const raw = { material: { unlit: true, ior: 2.42, alphaCutoff: 0.5 } };" +
@@ -643,13 +640,8 @@ test("BLEND meshes retain an explicit alpha route and disable depth writes at fu
 });
 
 test("mount model override plumbing applies alphaCutoff to raw and nested material", () => {
-  const mountSource = readRuntimeSource("mount-webgl.ts");
-  assert.ok(mountSource.includes("function sceneModelMaterialOverrideSource"));
-  assert.ok(mountSource.includes("function sceneModelTransformMeshFloats"));
   const context = createSceneCoreContext();
-  runFragment(context, sliceBetween(mountSource,
-    "function sceneModelMaterialOverrideSource",
-    "function sceneModelTransformMeshFloats"), "mount-override-extract.js");
+  loadMaterialOverride(context);
 
   // Direct raw model: authored cutoffs are preserved, 0 and >1 included.
   const applied = callIn(context,
@@ -687,11 +679,8 @@ test("mount model override plumbing applies alphaCutoff to raw and nested materi
 });
 
 test("instanced GLB -> override chain preserves alphaCutoff masking end to end", () => {
-  const mountSource = readRuntimeSource("mount-webgl.ts");
   const context = createSceneCoreContext();
-  runFragment(context, sliceBetween(mountSource,
-    "function sceneModelMaterialOverrideSource",
-    "function sceneModelTransformMeshFloats"), "mount-override-extract.js");
+  loadMaterialOverride(context);
 
   // The chain runs the real instanced-GLB batch normalization (one default
   // instance merged into the raw entry), the real batch-to-models conversion,

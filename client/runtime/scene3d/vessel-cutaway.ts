@@ -11,10 +11,10 @@
 //  - Add the backend name to BACKENDS once its shaders honor both.
 (function() {
   const BACKENDS = ['webgl', 'webgpu'], controllers = new Map();
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  const finite = v => typeof v === 'number' && Number.isFinite(v);
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function normalize(c, count) {
+  //
+  const finite = (v: any) => typeof v === 'number' && Number.isFinite(v);
+  //
+  function normalize(c: any, count: any) {
     if (!c || typeof c !== 'object') return null;
     const out = {enabled: c.enabled === true, deck: Math.max(0, Math.min(count - 1, Math.floor(finite(c.deck) ? c.deck : count - 1))), height: finite(c.height) ? c.height : NaN,
       fade: c.above === 'fade' ? (finite(c.fadeAlpha) && c.fadeAlpha > 0 ? Math.min(1, c.fadeAlpha) : .15) : 0, section: {on: false, axis: 'x', position: 0, side: 1}};
@@ -22,12 +22,12 @@
     if (s && (s.axis === 'x' || s.axis === 'z') && finite(s.position) && (s.side === 1 || s.side === -1)) out.section = {on: true, axis: s.axis, position: s.position, side: s.side};
     return out;
   }
-  // @ts-ignore TS7006 -- this governed module is also evaluated as plain JS in Node tests.
-  function create(decks, mount, schedule, initial) {
+  //
+  function create(decks: any, mount: any, schedule: any, initial?: any) {
     const cut = new Float32Array(12), crowd = cut.subarray(0, 8), saved = new WeakMap();
     let state = normalize({}, 1), ready = '';
-    // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-    function set(next) {
+    //
+    function set(next: any) {
       const n = normalize(next, decks.list.length);
       if (!n) return false;
       state = n;ready = '';
@@ -41,13 +41,13 @@
     // Ship-local height of the cut for the chosen deck: the ceiling of that deck.
     function height() {
       if (finite(state.height)) return state.height;
-      // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-      const i = decks.list.findIndex(d => d.index === state.deck), here = decks.list[i], above = decks.list[i + 1];
+      //
+      const i = decks.list.findIndex((d: any) => d.index === state.deck), here = decks.list[i], above = decks.list[i + 1];
       return here ? (above ? above.y : here.y + 3.3) - .35 : Infinity;
     }
     // Recomputes the planes from the ship pose (decks.update must have run).
-    // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-    function update(frame) {
+    //
+    function update(frame: any) {
       if (!state.enabled || !supported()) {
         if (ready === 'off') return;
         cut.fill(0);ready = 'off';
@@ -68,8 +68,8 @@
       if (ready !== 'on') {mount.setAttribute('data-gosx-scene3d-cutaway', 'on');ready = 'on';}
     }
     // Applies the current cutaway to one model part. Called for every part of the ship each frame.
-    // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-    function touch(object) {
+    //
+    function touch(object: any) {
       const on = state.enabled && supported();
       if (on) {
         if (!saved.has(object)) saved.set(object, object.castShadow);
@@ -82,15 +82,15 @@
     if (initial) set(initial);
     return {set, update, touch, cut, crowd, get state() {return state;}};
   }
-  // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-  const key = (mountId, nodeId) => mountId + '\n' + nodeId;
-  // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-  function register(mountId, nodeId, controller) {controllers.set(key(mountId, nodeId), controller);}
-  // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-  function unregister(mountId, nodeId, controller) {if (controllers.get(key(mountId, nodeId)) === controller) controllers.delete(key(mountId, nodeId));}
+  //
+  const key = (mountId: any, nodeId: any) => mountId + '\n' + nodeId;
+  //
+  function register(mountId: any, nodeId: any, controller: any) {controllers.set(key(mountId, nodeId), controller);}
+  //
+  function unregister(mountId: any, nodeId: any, controller: any) {if (controllers.get(key(mountId, nodeId)) === controller) controllers.delete(key(mountId, nodeId));}
   // Go calls this with the cutaway as a JSON string. True when a vessel took it.
-  // @ts-ignore TS7006 -- plain JS parameters are exercised without transpilation.
-  function dispatch(target, nodeId, config) {
+  //
+  function dispatch(target: any, nodeId: any, config: any) {
     const c = controllers.get(key(target && typeof target === 'object' ? target.id : target, nodeId));
     if (!c) return false;
     return c.set(typeof config === 'string' ? JSON.parse(config) : config);

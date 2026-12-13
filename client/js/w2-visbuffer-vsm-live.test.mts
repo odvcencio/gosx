@@ -31,7 +31,7 @@ function transpile(relPath) {
 
 function makeMockWebGPUDevice(opts = {}) {
   const calls = {
-    shaderModules: [],
+    shaderModules: [] as Array<{ desc: { label: string; code: string } }>,
     bindGroupLayouts: [],
     pipelineLayouts: [],
     bindGroups: [],
@@ -271,9 +271,58 @@ function makeTriangleBundle() {
   };
 }
 
+test("visbuffer requires primitive-index + indirect-first-instance, live raster has no vertex-id triangle substitution", () => {
+  type VisBufferApi = {
+    negotiateSupport(device: unknown): {
+      supported: boolean; mode: string; reason: string;
+      usePrimitiveIndex: boolean; indirectFirstInstance: boolean;
+    };
+    wgpuVisBufferRasterWGSL(usePrimitiveIndex: boolean): string;
+  };
+  type VisBufferCtx = { __gosx_scene3d_visbuffer_wgpu_api: VisBufferApi };
+  const matrixRows: Array<[string[], boolean, boolean, string]> = [
+    [["timestamp-query"], false, false, "missing-primitive-index-and-indirect-first-instance"],
+    [["timestamp-query", "primitive-index"], true, false, "missing-indirect-first-instance"],
+    [["timestamp-query", "indirect-first-instance"], false, true, "missing-primitive-index"],
+    [["timestamp-query", "primitive-index", "indirect-first-instance"], true, true, "ok"],
+  ];
+  for (const [features, usePrimitiveIndex, indirectFirstInstance, reason] of matrixRows) {
+    const { ctx, device } = loadLiveContext({ features });
+    const vb = (ctx as unknown as VisBufferCtx).__gosx_scene3d_visbuffer_wgpu_api;
+    const neg = vb.negotiateSupport(device);
+    assert.equal(neg.usePrimitiveIndex, usePrimitiveIndex, features.join(","));
+    assert.equal(neg.indirectFirstInstance, indirectFirstInstance, features.join(","));
+    assert.equal(neg.reason, reason, features.join(","));
+    assert.equal(neg.supported, reason === "ok", features.join(","));
+    assert.equal(neg.mode, reason === "ok" ? "visbuffer" : "forward-fallback", features.join(","));
+  }
+  // Shared indexed triangle: primitive_index is per-triangle, not per-vertex.
+  const indices = [0, 1, 2, 0, 2, 3];
+  assert.deepEqual(indices.map((_v: number, corner: number) => Math.floor(corner / 3)), [0, 0, 0, 1, 1, 1]);
+  const { ctx } = loadLiveContext();
+  const liveVisbuffer = (ctx as unknown as VisBufferCtx).__gosx_scene3d_visbuffer_wgpu_api;
+  for (const arg of [true, false]) {
+    const wgsl = liveVisbuffer.wgpuVisBufferRasterWGSL(arg);
+    assert.match(wgsl, /@builtin\(primitive_index\) primId/);
+    assert.doesNotMatch(wgsl, /triHint|= vid;|primId = in\./);
+  }
+});
+
 test("renderVisBufferFrame: incremental SSBO dirty tracking (zero re-upload on static frames), 2-pass Hi-Z indirect, fallback classification, resize & dispose", () => {
   const { ctx, device, calls } = loadLiveContext();
-  const vb = ctx.__gosx_scene3d_visbuffer_wgpu_api;
+  type FrameResult = {
+    ok: boolean; rendered: boolean; mode: string;
+    colorView: unknown; depthView: unknown; visView: unknown; normalRoughnessView: unknown;
+    syncStats: { geometryUploaded: boolean; instancesUploaded: boolean; materialsUploaded: boolean; bytesUploaded: number };
+    fallbackDraws: { opaqueVisCount: number; hasFallback: boolean; alpha: Array<{ id: string }>; selena: unknown[]; nonIndexed: Array<{ id: string }> };
+    controller: {
+      gpuScene(): { buffers(): { viewUniforms: { id: number }; viewUniformsLate: { id: number } } };
+      isDisposed(): boolean;
+    };
+    stats: { width: number; height: number; gpuScene: { lastFrameUploadSkipped: boolean; geometryCacheHits: number } };
+  };
+  type LiveVisBufferCtx = { __gosx_scene3d_visbuffer_wgpu_api: { renderVisBufferFrame(args: unknown): FrameResult } };
+  const vb = (ctx as unknown as LiveVisBufferCtx).__gosx_scene3d_visbuffer_wgpu_api;
   assert.equal(typeof vb.renderVisBufferFrame, "function");
 
   const bundle = makeTriangleBundle();
@@ -322,6 +371,12 @@ test("renderVisBufferFrame: incremental SSBO dirty tracking (zero re-upload on s
   assert.ok(calls.computePasses.some((p) => p.label === "gosx-gpusecene-hiz-seed"));
   assert.ok(calls.computePasses.some((p) => p.label === "gosx-gpusecene-cull-late"));
   assert.ok(calls.computePasses.some((p) => p.label === "gosx-visbuffer-deferred-pbr"));
+  // Live raster shader actually submitted: primitive_index only, no vid->triangle hint.
+  const rasterMod = calls.shaderModules.find((m) => m.desc.label === "gosx-visbuffer-raster-wgsl");
+  if (!rasterMod) throw new Error("missing live raster shader module");
+  assert.match(rasterMod.desc.code, /enable primitive_index;/);
+  assert.match(rasterMod.desc.code, /@builtin\(primitive_index\) primId/);
+  assert.doesNotMatch(rasterMod.desc.code, /triHint|= vid;|primId = in\./);
 
   // Every bind group layout uses <= 4 storage buffers!
   for (const bgl of calls.bindGroupLayouts) {

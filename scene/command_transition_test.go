@@ -111,3 +111,149 @@ func TestCommandTransitionRejectsUnmatchedUnsafeAndUnboundedData(t *testing.T) {
 		t.Fatal("accepted too many commands")
 	}
 }
+
+func TestCommandTransitionKinds16To19(t *testing.T) {
+	newPatches := func(v float64) []any {
+		return []any{map[string]any{
+			"target":   "object",
+			"id":       "mesh",
+			"uniforms": map[string]any{"v": v},
+		}}
+	}
+	from := []Command{
+		{Kind: 16, ObjectID: "a", Data: map[string]any{"x": float64(0)}},
+		{Kind: 17, ObjectID: "b", Data: map[string]any{"x": float64(10)}},
+		{Kind: CommandSetRibbonPoints, ObjectID: "ribbon", Data: map[string]any{"x": float64(0)}},
+		{Kind: CommandPatchUniforms, Data: map[string]any{"patches": newPatches(0)}},
+	}
+	to := []Command{
+		{Kind: 16, ObjectID: "a", Data: map[string]any{"x": float64(10)}},
+		{Kind: 17, ObjectID: "b", Data: map[string]any{"x": float64(30)}},
+		{Kind: CommandSetRibbonPoints, ObjectID: "ribbon", Data: map[string]any{"x": float64(20)}},
+		{Kind: CommandPatchUniforms, Data: map[string]any{"patches": newPatches(10)}},
+	}
+	player, err := (CommandTransition{From: from, To: to}).Prepare()
+	if err != nil {
+		t.Fatalf("Prepare kinds 16..19: %v", err)
+	}
+	mid, err := player.Sample(0.5)
+	if err != nil {
+		t.Fatalf("Sample kinds 16..19: %v", err)
+	}
+	if len(mid) != 4 {
+		t.Fatalf("midpoint commands = %d, want 4: %+v", len(mid), mid)
+	}
+	wantX := []float64{5, 20, 10}
+	for i, want := range wantX {
+		data, ok := mid[i].Data.(map[string]any)
+		if !ok || data["x"] != want {
+			t.Errorf("mid[%d] (kind %v) data = %v, want x=%v", i, mid[i].Kind, mid[i].Data, want)
+		}
+	}
+	if mid[2].Kind != CommandSetRibbonPoints {
+		t.Errorf("mid[2].Kind = %v, want CommandSetRibbonPoints", mid[2].Kind)
+	}
+	if mid[3].Kind != CommandPatchUniforms {
+		t.Errorf("mid[3].Kind = %v, want CommandPatchUniforms", mid[3].Kind)
+	}
+	patches, ok := mid[3].Data.(map[string]any)["patches"].([]any)
+	if !ok || len(patches) != 1 {
+		t.Fatalf("patch uniforms data = %v, want one patch", mid[3].Data)
+	}
+	patch, ok := patches[0].(map[string]any)
+	if !ok {
+		t.Fatalf("patch = %T, want map", patches[0])
+	}
+	if patch["target"] != "object" || patch["id"] != "mesh" {
+		t.Errorf("patch identity = %v/%v, want object/mesh", patch["target"], patch["id"])
+	}
+	if got := patch["uniforms"].(map[string]any)["v"]; got != float64(5) {
+		t.Errorf("patch uniform v = %v, want 5", got)
+	}
+
+	// Kinds at or beyond commandKindCount are rejected.
+	if _, err := (CommandTransition{To: []Command{{Kind: commandKindCount, Data: map[string]any{"x": float64(1)}}}}).Prepare(); err == nil {
+		t.Error("accepted kind == commandKindCount")
+	}
+	// CommandSetRibbonPoints (18) requires an ObjectID, like the kinds up to
+	// CommandSetLight; CommandPatchUniforms (19) must not.
+	if _, err := (CommandTransition{To: []Command{{Kind: CommandSetRibbonPoints, Data: map[string]any{"x": float64(1)}}}}).Prepare(); err == nil {
+		t.Error("accepted CommandSetRibbonPoints without ObjectID")
+	}
+	if _, err := (CommandTransition{
+		From: []Command{{Kind: CommandSetRibbonPoints, ObjectID: "ribbon", Data: map[string]any{"x": float64(0)}}},
+		To:   []Command{{Kind: CommandSetRibbonPoints, Data: map[string]any{"x": float64(1)}}},
+	}).Prepare(); err == nil {
+		t.Error("accepted CommandSetRibbonPoints without ObjectID in To")
+	}
+	if _, err := (CommandTransition{To: []Command{{Kind: CommandPatchUniforms, Data: map[string]any{"patches": newPatches(1)}}}}).Prepare(); err != nil {
+		t.Errorf("rejected CommandPatchUniforms without ObjectID: %v", err)
+	}
+}
+
+func TestCommandTransitionDiscreteAndHexInterpolation(t *testing.T) {
+	for _, key := range []string{"target", "attachment", "shape"} {
+		if !transitionDiscreteFields[key] {
+			t.Errorf("transitionDiscreteFields[%q] = false, want true", key)
+		}
+	}
+	mk := func(hex string, custom string) Command {
+		return Command{Kind: CommandSetLight, ObjectID: "hemi", Data: map[string]any{
+			"color":       hex,
+			"groundColor": hex,
+			"customTint":  custom,
+			"target":      hex,
+			"attachment":  hex,
+			"shape":       hex,
+			"badHex":      "#gggggg",
+			"shortHex":    "#fff",
+		}}
+	}
+	from := mk("#000000", "#102030")
+	to := mk("#ffffff", "#406080")
+	// badHex/shortHex endpoints differ only in validity/length cases above;
+	// give them distinct To values so stepping is observable.
+	to.Data.(map[string]any)["badHex"] = "#ffffff"
+	to.Data.(map[string]any)["shortHex"] = "#000000"
+
+	player, err := (CommandTransition{From: []Command{from}, To: []Command{to}}).Prepare()
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	mid, err := player.Sample(0.5)
+	if err != nil {
+		t.Fatalf("Sample(0.5): %v", err)
+	}
+	data, ok := mid[0].Data.(map[string]any)
+	if !ok {
+		t.Fatalf("midpoint data = %T", mid[0].Data)
+	}
+	wantMid := map[string]any{
+		"color":       "#808080",
+		"groundColor": "#808080",
+		"customTint":  "#284058",
+		// Discrete fields never interpolate, even for #rrggbb-shaped values.
+		"target":     "#000000",
+		"attachment": "#000000",
+		"shape":      "#000000",
+		// Invalid or non-7-char hex strings step instead of interpolating.
+		"badHex":   "#gggggg",
+		"shortHex": "#fff",
+	}
+	for key, want := range wantMid {
+		if data[key] != want {
+			t.Errorf("midpoint[%q] = %v, want %v", key, data[key], want)
+		}
+	}
+	end, err := player.Sample(1)
+	if err != nil {
+		t.Fatalf("Sample(1): %v", err)
+	}
+	endData := end[0].Data.(map[string]any)
+	for _, key := range []string{"target", "attachment", "shape", "groundColor", "customTint"} {
+		if endData[key] != to.Data.(map[string]any)[key] {
+			t.Errorf("endpoint[%q] = %v, want %v", key, endData[key], to.Data.(map[string]any)[key])
+		}
+	}
+}
+

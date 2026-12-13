@@ -29,10 +29,10 @@
   // jointScales: optional factor per node (the model's own joint scales,
   // scene.Model.JointScales; 1 for none) that scales its local frame evenly.
   // Returns Map<nodeIndex, Float32Array(16)> of world transforms (reused map).
-  function sceneAnimBuildNodeTransforms(nodes, animatedTransforms, rootTransform, rootNodes, jointScales?: Float64Array | null) {
+  function sceneAnimBuildNodeTransforms(nodes: any, animatedTransforms: any, rootTransform: any, rootNodes?: any, jointScales?: Float64Array | null) {
     _nodeTransforms.clear();
 
-    function walkNode(nodeIndex, parentWorld) {
+    function walkNode(nodeIndex: any, parentWorld: any) {
       var node = nodes[nodeIndex];
       if (!node) return;
       var anim = animatedTransforms ? animatedTransforms.get(nodeIndex) : null;
@@ -98,7 +98,7 @@
   // nodeTransforms: Map<nodeIndex, Float32Array(16)> — world transform per node.
   // Returns Float32Array(jointCount * 16) ready for GPU upload.
   // If skin._jointMatricesBuffer exists, it is reused to avoid allocation.
-  function sceneAnimComputeJointMatrices(skin, nodeTransforms) {
+  function sceneAnimComputeJointMatrices(skin: any, nodeTransforms?: any) {
     var joints = skin && Array.isArray(skin.joints) ? skin.joints : [];
     var jointCount = joints.length;
     if (jointCount <= 0) {
@@ -136,7 +136,7 @@
   // ---------------------------------------------------------------------------
 
   // Non-allocating lerp: writes into pre-allocated `out`.
-  function sceneAnimLerpVecInto(out, a, b, t) {
+  function sceneAnimLerpVecInto(out: any, a: any, b: any, t: any) {
     for (var i = 0; i < a.length; i++) {
       out[i] = a[i] + (b[i] - a[i]) * t;
     }
@@ -145,13 +145,13 @@
 
   // Share the offset implementation so both channel interpolation and clip
   // blending use the same shortest-path math without temporary arrays.
-  function sceneAnimSlerpQuatInto(out, a, b, t) {
+  function sceneAnimSlerpQuatInto(out: any, a: any, b: any, t: any) {
     return _sceneAnimSlerpQuatOffset(out, a, 0, b, 0, t);
   }
 
   // Non-allocating slerp from offset into flat value arrays.
   // Reads 4 elements from arrA[offA..] and arrB[offB..], writes into out[0..3].
-  function _sceneAnimSlerpQuatOffset(out, arrA, offA, arrB, offB, t) {
+  function _sceneAnimSlerpQuatOffset(out: any, arrA: any, offA: any, arrB: any, offB: any, t: any) {
     var a0 = arrA[offA], a1 = arrA[offA + 1], a2 = arrA[offA + 2], a3 = arrA[offA + 3];
     var bx = arrB[offB], by = arrB[offB + 1], bz = arrB[offB + 2], bw = arrB[offB + 3];
     var dot = a0 * bx + a1 * by + a2 * bz + a3 * bw;
@@ -192,7 +192,7 @@
   // "weights" channels carry one value per morph target, so the width cannot
   // come from the property name alone. gltfExtractAnimations records the true
   // width; fall back to the TRS widths for hand-built clips.
-  function sceneAnimChannelWidth(channel) {
+  function sceneAnimChannelWidth(channel: any) {
     var declared = channel && channel.componentCount;
     if (typeof declared === "number" && declared > 0) {
       return Math.floor(declared);
@@ -207,7 +207,7 @@
   // Return a scratch array of the requested width. Widths of 3 and 4 reuse the
   // shared buffers. Wider channels keep one cached buffer each, so a morph
   // weights channel still allocates nothing per frame.
-  function sceneAnimChannelScratch(channel, width) {
+  function sceneAnimChannelScratch(channel: any, width: any) {
     if (width === 4) {
       return _animScratch4;
     }
@@ -220,7 +220,7 @@
     return channel._scratch;
   }
 
-  function sceneAnimInterpolateChannel(channel, time) {
+  function sceneAnimInterpolateChannel(channel: any, time: any) {
     var times = channel.times;
     var values = channel.values;
     var isRotation = channel.property === "rotation";
@@ -316,7 +316,7 @@
   // Value blending (weighted mix of multiple clips targeting the same property)
   // ---------------------------------------------------------------------------
 
-  function sceneAnimBlendValue(existing, newValue, weight, property) {
+  function sceneAnimBlendValue(existing: any, newValue: any, weight: any, property: any) {
     var t = weight / (existing.totalWeight + weight);
     existing.totalWeight += weight;
 
@@ -350,12 +350,12 @@
   // is omitted rather than guessed at 3 or 4, letting the native side reject
   // the channel. The caller's clip, channels and typed arrays are never
   // mutated or aliased.
-  function sceneAnimWasmClipJSON(clip) {
+  function sceneAnimWasmClipJSON(clip: any) {
     const channels = Array.isArray(clip?.channels) ? clip.channels : [];
-    var out = { duration: typeof clip?.duration === "number" ? clip.duration : 0, channels: [] };
+    var out: any = { duration: typeof clip?.duration === "number" ? clip.duration : 0, channels: [] };
     for (const ch of channels) {
       if (!ch) continue;
-      var record = {
+      var record: any = {
         node: sceneClipChannelTarget(ch),
         property: typeof ch.property === "string" ? ch.property : "translation",
         interpolation: typeof ch.interpolation === "string" && ch.interpolation ? ch.interpolation : "LINEAR",
@@ -371,7 +371,7 @@
         // int unmarshaler rejects) would invalidate the whole clip, so the
         // key is omitted and the channel is rejected per-channel instead.
         if (Number.isInteger(declared) && declared > 0 &&
-            /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ declared <= _SCENE_ANIM_WASM_MAX_ID - _SCENE_ANIM_WASM_WEIGHT_PROP_BASE + 1) {
+            declared <= _SCENE_ANIM_WASM_MAX_ID - _SCENE_ANIM_WASM_WEIGHT_PROP_BASE + 1) {
           record.weightCount = declared;
         }
       }
@@ -402,7 +402,7 @@
   // or weight entries.
   var _SCENE_ANIM_WASM_MAX_ID = 2147483647;
 
-  function _sceneAnimWasmIsValidID(v) {
+  function _sceneAnimWasmIsValidID(v: any) {
     return Number.isInteger(v) && v >= 0 && v <= _SCENE_ANIM_WASM_MAX_ID;
   }
 
@@ -440,7 +440,7 @@
   // still known and never create node or weight entries. `count` is clamped
   // to f.length, a record that would run past it ends the walk, and the
   // input buffer is only ever read (decoded arrays are fresh copies).
-  function sceneAnimWasmDecodePose(f, count, animatedTransforms) {
+  function sceneAnimWasmDecodePose(f: any, count: any, animatedTransforms: any) {
     if (!f || !animatedTransforms ||
         typeof animatedTransforms.get !== "function" || typeof animatedTransforms.set !== "function") return 0;
     if (typeof count !== "number" || !(count >= 3)) return 0;
@@ -547,7 +547,7 @@
     var clips = new Map();  // name -> clip data
     var active = new Map(); // clip name -> playback entry, in blend order
 
-    function addClip(name, clip) {
+    function addClip(name: any, clip: any) {
       // Pre-compute composite keys on channels to avoid per-frame string concat.
       // Initialize _lastIndex for monotonic keyframe search caching.
       const channels = clip?.channels;
@@ -564,12 +564,12 @@
       clips.set(name, { channels, duration: clip.duration > 0 ? clip.duration : duration });
     }
 
-    function removeClip(name) {
+    function removeClip(name: any) {
       stop(name, { fadeOut: 0 });
       clips.delete(name);
     }
 
-    function play(name, options, endFades = false) {
+    function play(name: any, options?: any, endFades = false) {
       var clip = clips.get(name);
       if (!clip) {
         console.warn("[gosx] animation clip not found:", name);
@@ -592,7 +592,7 @@
       entry.endFades = endFades;
     }
 
-    function stop(name, options) {
+    function stop(name: any, options?: any) {
       var entry = active.get(name);
       if (!entry) return;
 
@@ -611,7 +611,7 @@
       active.clear();
     }
 
-    function update(deltaTime, applyTransform) {
+    function update(deltaTime: any, applyTransform: any) {
       var value, key, existing;
 
       // Decide whether to end outgoing fades before blending any of them.
@@ -682,7 +682,7 @@
       return clips.size > 0;
     }
 
-    function isPlaying(name) {
+    function isPlaying(name: any) {
       return active.has(name);
     }
 
@@ -1505,7 +1505,7 @@
     return out;
   }
 
-  function sceneCrowdPoseRows(atlas, pose, out) {
+  function sceneCrowdPoseRows(atlas: any, pose: any, out?: any) {
     out = out || new Float32Array(3);
     const clip = atlas.clips.get(pose && pose.animation || "");
     if (!clip) {
@@ -1516,20 +1516,20 @@
     return sceneCrowdWritePoseRows(out, clip.start, clip.segments, clip.duration, Number(pose.animationTime), pose.animationLoop);
   }
 
-  function sceneCrowdIncludeBoundPoint(bounds, x, y, z) {
+  function sceneCrowdIncludeBoundPoint(bounds: any, x: any, y: any, z: any) {
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) throw new Error("nonfinite crowd bound");
     bounds.minX = Math.min(bounds.minX, x); bounds.maxX = Math.max(bounds.maxX, x);
     bounds.minY = Math.min(bounds.minY, y); bounds.maxY = Math.max(bounds.maxY, y);
     bounds.minZ = Math.min(bounds.minZ, z); bounds.maxZ = Math.max(bounds.maxZ, z);
   }
 
-  function sceneCrowdChargeBoundsWork(budget, work) {
+  function sceneCrowdChargeBoundsWork(budget: any, work: any) {
     if (!budget) return;
     budget.work += work;
     if (!Number.isSafeInteger(budget.work) || budget.work > 32 * 1024 * 1024) throw new Error("crowd bounds preprocessing budget exceeded");
   }
 
-  function sceneCrowdPrimitiveBounds(vertices, jointCount, data, width, height, weights, budget = null) {
+  function sceneCrowdPrimitiveBounds(vertices: any, jointCount: any, data: any, width: any, height: any, weights: any, budget: any = null) {
     const bounds = { minX: Infinity, minY: Infinity, minZ: Infinity, maxX: -Infinity, maxY: -Infinity, maxZ: -Infinity };
     const jointBounds = new Array(jointCount);
     const activeJoints = [];
@@ -1605,7 +1605,7 @@
     return output;
   }
 
-  function sceneBuildCrowdAtlas(asset, skinIndex) {
+  function sceneBuildCrowdAtlas(asset: any, skinIndex: any) {
     let cache = sceneCrowdAtlasCache.get(asset);
     if (!cache) { cache = new Map(); sceneCrowdAtlasCache.set(asset, cache); }
     if (cache.has(skinIndex)) return cache.get(skinIndex);
@@ -1618,16 +1618,16 @@
     let height = 1;
     for (const clip of asset.animations || []) {
       if (!clip.name || clips.has(clip.name) || !Number.isFinite(clip.duration) || clip.duration < 0) throw new Error("invalid crowd clip");
-      if ((clip.channels || []).some(ch => !["rotation", "translation", "scale"].includes(ch.property))) throw new Error("unsupported crowd animation channel");
+      if ((clip.channels || []).some((ch: any) => !["rotation", "translation", "scale"].includes(ch.property))) throw new Error("unsupported crowd animation channel");
       const segments = clip.duration > 0 ? Math.max(1, Math.ceil(clip.duration * 30)) : 0;
       clips.set(clip.name, { start: height, segments, duration: clip.duration });
       height += segments + 1;
     }
     if (height > 4096 || height * asset.nodes.length > 500000 || width * height * 16 > 16 * 1024 * 1024) throw new Error("crowd palette budget exceeded");
     const data = new Float32Array(width * height * 4);
-    function sample(channels, time, row) {
+    function sample(channels: any, time: any, row: any) {
       const pose = sceneSampleAnimationChannels(channels, time, new Map(), asset.nodes);
-      // @ts-expect-error TS2554 -- rootNodes is optional for decoded asset sampling.
+      //
       const matrices = sceneAnimComputeJointMatrices(skin, sceneAnimBuildNodeTransforms(asset.nodes, pose, null));
       for (const value of matrices) if (!Number.isFinite(value)) throw new Error("nonfinite crowd matrix");
       data.set(matrices, row * width * 4);
@@ -1636,7 +1636,7 @@
     for (const sourceClip of asset.animations || []) {
       const clip = clips.get(sourceClip.name);
       // Channel keyframe cursors are private to palette construction.
-      const channels = sourceClip.channels.map(ch => Object.assign({}, ch, { _lastIndex: 0 }));
+      const channels = sourceClip.channels.map((ch: any) => Object.assign({}, ch, { _lastIndex: 0 }));
       for (let i = 0; i <= clip.segments; i++) sample(channels, clip.segments ? clip.duration * i / clip.segments : 0, clip.start + i);
     }
     const primitives = new Map();
@@ -1671,9 +1671,9 @@
 
   // Explicit-clock compatibility path for unsupported crowd assets/backends.
   // It deliberately uses the existing channel sampler (including morph weights).
-  function sceneSampleExplicitAnimation(clips, pose, output) {
+  function sceneSampleExplicitAnimation(clips: any, pose: any, output: any) {
     output.clear();
-    const clip = clips.find(c => c.name === (pose && pose.animation));
+    const clip = clips.find((c: any) => c.name === (pose && pose.animation));
     if (!clip) return output;
     const t = sceneAnimationSampleTime(Number(pose.animationTime), clip.duration, pose.animationLoop);
     return sceneSampleAnimationChannels(clip.channels, t, output);
@@ -1710,12 +1710,12 @@
   // clip row 0 and the shader's bind-pose fallback, with no lookup miss.
   // Built once per atlas: an atlas's clip set never changes after
   // sceneBuildCrowdAtlas returns it, so later calls return the cached table.
-  // @ts-ignore TS7006 -- untyped like every sibling function in this file's
+  //
   // crowd/animation surface (see scene3d/noimplicitany-baseline.json).
   // the expect-error form would report this directive unused under
-  // tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent
+  //
   // either way.
-  function sceneCrowdMotionClipTable(atlas) {
+  function sceneCrowdMotionClipTable(atlas: any) {
     let table = atlas.motionClipTable;
     if (table) return table;
     const names = Array.from(atlas.clips.keys());
@@ -1741,8 +1741,8 @@
   // sceneCrowdPoseRows uses) and resolves to the reserved "no clip" row, so a
   // single bad name degrades that instance to a bind pose rather than
   // rejecting the whole frame.
-  // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-  function sceneCrowdMotionClipIndex(atlas, name) {
+  //
+  function sceneCrowdMotionClipIndex(atlas: any, name: any) {
     if (!name) return 0;
     const table = sceneCrowdMotionClipTable(atlas);
     const row = table.index.get(name);
@@ -1758,8 +1758,8 @@
   // computes from an explicit animationTime -- except elapsed clip time comes
   // from (now - clipStartTime) * playbackRate rather than being handed in
   // directly. Kept in lockstep with the GLSL by scene3d-crowd-motion.test.mjs.
-  // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-  function sceneCrowdMotionPoseRows(clipTable, clipRow, clipStartTime, loop, rate, now, out) {
+  //
+  function sceneCrowdMotionPoseRows(clipTable: any, clipRow: any, clipStartTime: any, loop: any, rate: any, now: any, out?: any) {
     out = out || new Float32Array(3);
     const row = Math.max(0, Math.min(clipTable.count - 1, Math.floor(clipRow) || 0));
     const data = clipTable.data;
@@ -1772,8 +1772,8 @@
   // angle (radians) from a to b along the SHORTER arc, so a character
   // spinning from a yaw of +3.0 to -3.0 rad turns through PI (a hair past
   // "straight around"), never the long way through 0.
-  // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-  function sceneCrowdMotionAngleLerp(a, b, t) {
+  //
+  function sceneCrowdMotionAngleLerp(a: any, b: any, t: any) {
     const twoPi = Math.PI * 2;
     let d = b - a;
     d = d - twoPi * Math.floor((d + Math.PI) / twoPi);
@@ -1791,8 +1791,8 @@
   // sample, prev===next) is degenerate but SAFE: mix()/
   // sceneCrowdMotionAngleLerp with equal prev/next endpoints return that
   // same value for ANY finite t, however large.
-  // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-  function sceneCrowdMotionInterpolationFactor(now, tPrev, tNext, extrapolationSeconds) {
+  //
+  function sceneCrowdMotionInterpolationFactor(now: any, tPrev: any, tNext: any, extrapolationSeconds: any) {
     const span = Math.max(tNext - tPrev, 1e-6);
     if (now <= tPrev) return 0;
     if (now < tNext) return (now - tPrev) / span;
@@ -1808,8 +1808,8 @@
   // animation feature chunk (bootstrap-feature-scene3d-animation.js) does
   // not bundle that file: `go run . -closure` (make test-js) fails the
   // build if this chunk reads an identifier nothing it bundles declares.
-  // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-  function sceneCrowdMotionComposeInto(out, rx, ry, rz, sx, sy, sz, x, y, z) {
+  //
+  function sceneCrowdMotionComposeInto(out: any, rx: any, ry: any, rz: any, sx: any, sy: any, sz: any, x: any, y: any, z: any) {
     const cx = Math.cos(rx), sinx = Math.sin(rx);
     const cy = Math.cos(ry), siny = Math.sin(ry);
     const cz = Math.cos(rz), sinz = Math.sin(rz);
@@ -1837,8 +1837,8 @@
   // prev/next keys at `now`, then composes the same TRS matrix
   // sceneObjectModelMatrix would build for that instant. `record` is one
   // instance's SCENE_CROWD_MOTION_RECORD_FLOATS-length Float32Array.
-  // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-  function sceneCrowdMotionTransformInto(out, record, now, extrapolationSeconds) {
+  //
+  function sceneCrowdMotionTransformInto(out: any, record: any, now: any, extrapolationSeconds: any) {
     const tPrev = record[SCENE_CROWD_MOTION_TPREV], tNext = record[SCENE_CROWD_MOTION_TNEXT];
     const t = sceneCrowdMotionInterpolationFactor(now, tPrev, tNext, extrapolationSeconds);
     const pp = SCENE_CROWD_MOTION_PREV_POS, np = SCENE_CROWD_MOTION_NEXT_POS;
@@ -1860,8 +1860,8 @@
   // straight out of an instance record -- the same slots
   // SCENE_CROWD_SKIN_MOTION_GLSL's a_animState attribute carries -- so a
   // caller (a test, or a CPU fallback) never duplicates the field layout.
-  // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-  function sceneCrowdMotionPoseRowsFromRecord(clipTable, record, now, out) {
+  //
+  function sceneCrowdMotionPoseRowsFromRecord(clipTable: any, record: any, now: any, out?: any) {
     return sceneCrowdMotionPoseRows(
       clipTable, record[SCENE_CROWD_MOTION_CLIP_ROW], record[SCENE_CROWD_MOTION_CLIP_START],
       record[SCENE_CROWD_MOTION_LOOP] > 0.5, record[SCENE_CROWD_MOTION_RATE], now, out);
@@ -1872,8 +1872,8 @@
   // instance (see command-runtime.ts's decodeMotionFrame) and its resolved
   // atlas-local clip row. Pure and allocation-free on the hot (snapshot-rate)
   // path: applyMountedMotionFrame owns and reuses `record` across snapshots.
-  // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-  function sceneCrowdMotionWriteRecord(record, instance, clipRow) {
+  //
+  function sceneCrowdMotionWriteRecord(record: any, instance: any, clipRow: any) {
     record[SCENE_CROWD_MOTION_PREV_POS] = instance.prevX;
     record[SCENE_CROWD_MOTION_PREV_POS + 1] = instance.prevY;
     record[SCENE_CROWD_MOTION_PREV_POS + 2] = instance.prevZ;
@@ -1910,8 +1910,8 @@
   // transform all eight corners by each candidate rotation, but the caller
   // needs a bound that stays valid across every rotation the GPU motion path
   // can interpolate through, not just the two sampled endpoints.
-  // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-  function sceneCrowdMotionLocalRadius(localBounds) {
+  //
+  function sceneCrowdMotionLocalRadius(localBounds: any) {
     const cx = Math.max(Math.abs(localBounds.minX), Math.abs(localBounds.maxX));
     const cy = Math.max(Math.abs(localBounds.minY), Math.abs(localBounds.maxY));
     const cz = Math.max(Math.abs(localBounds.minZ), Math.abs(localBounds.maxZ));
@@ -1933,8 +1933,8 @@
   // rotation (any axis, any angle -- a sphere is rotation-invariant), and
   // scale are all covered; this is deliberately a superset of the sampled
   // transforms' exact bounds, not a tight fit.
-  // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-  function sceneCrowdMotionSweptBoundsInto(bounds, record, localRadius) {
+  //
+  function sceneCrowdMotionSweptBoundsInto(bounds: any, record: any, localRadius: any) {
     const tPrev = record[SCENE_CROWD_MOTION_TPREV], tNext = record[SCENE_CROWD_MOTION_TNEXT];
     const span = Math.max(tNext - tPrev, 1e-6);
     const overshoot = SCENE_CROWD_MOTION_EXTRAPOLATION_SECONDS / span;

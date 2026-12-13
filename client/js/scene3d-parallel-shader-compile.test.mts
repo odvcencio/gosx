@@ -782,7 +782,7 @@ function pointsHarness(h) {
   runSource(sourceBetween(webglSource, "function sceneSelenaUploadScalar", "// Degraded resolver used only"), h.context);
   runSource(sourceBetween(webglSource, "function scenePointsProgramInfo", "// Compile the instanced PBR vertex shader"), h.context);
   runSource(sourceBetween(webglSource, "function failPointsAuthoredGLProgram", "function disposeComputeParticleSystemRecord"), h.context);
-  runSource(sourceBetween(webglSource, "function drawPointsEntries(gl, pointsArray", "// Ensure the instanced PBR program"), h.context);
+  runSource(sourceBetween(webglSource, "function drawPointsEntries(", "// Ensure the instanced PBR program"), h.context);
   runSource(sourceBetween(webglSource, "function sceneWebGLCachedUniformLocation", "function sceneWebGLSyncElioGraphs"), h.context);
   return {
     ensurePointsAuthoredGLProgram: h.context.ensurePointsAuthoredGLProgram,
@@ -845,7 +845,7 @@ function importedBatchCapabilityHarness(h) {
   });
   runSource(sourceBetween(webglSource, "function ensureInstancedProgram()", "// Look up or generate geometry for an instanced mesh entry."), h.context);
   runSource("function createCapabilityRenderer() {" + sourceBetween(webglSource,
-    "function renderSurfaces(bundle, target)", "function sceneWebGLCommandSequence"), h.context);
+    "function renderSurfaces(", "function sceneWebGLCommandSequence"), h.context);
   return h.context.createCapabilityRenderer();
 }
 
@@ -882,7 +882,7 @@ function waterPassHarness(h, program) {
     states: [{ tex: {}, fbo: {} }, { tex: {}, fbo: {} }], current: 0,
     resolution: 64, emptyVAO: {}, sceneWaterApplyPassUniforms() {},
   });
-  runSource(sourceBetween(webglSource, "function runPass(name, values)", "var normalDirty"), h.context);
+  runSource(sourceBetween(webglSource, "function runPass(", "var normalDirty"), h.context);
 }
 
 test("all programs submit before polling and defer locations until completion", () => {

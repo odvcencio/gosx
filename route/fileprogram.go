@@ -1509,14 +1509,19 @@ func (r *fileProgramRenderer) islandProgram(name string) (*islandprogram.Program
 	}
 
 	// Cached IR is shared by content across directories. Give this render a
-	// shallow copy with its actual package directory for type resolution.
-	source := *r.prog
-	if r.opts.SourceFile != "" {
-		source.Dir = filepath.Dir(r.opts.SourceFile)
-	} else if r.opts.SourceDir != "" {
-		source.Dir = r.opts.SourceDir
+	// shallow copy with its actual package directory for type resolution,
+	// lazily initializing one lowering session reused for remaining
+	// source islands in this render (artifacts load first, above).
+	if r.islandLower == nil {
+		source := *r.prog
+		if r.opts.SourceFile != "" {
+			source.Dir = filepath.Dir(r.opts.SourceFile)
+		} else if r.opts.SourceDir != "" {
+			source.Dir = r.opts.SourceDir
+		}
+		r.islandLower = ir.NewIslandLoweringSession(&source)
 	}
-	prog, err := ir.LowerIsland(&source, idx)
+	prog, err := r.islandLower(idx)
 	if err != nil {
 		return nil, err
 	}

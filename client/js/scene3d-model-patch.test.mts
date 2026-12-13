@@ -22,6 +22,22 @@ function functions(first, next) {
   assert.ok(from >= 0 && to > from, first + ' .. ' + next);
   return mount.slice(from, to);
 }
+const hydrationRaw = fs.readFileSync(path.join(root, 'client/runtime/scene3d/model-hydration.ts'), 'utf8');
+function hydrationTranspile(text) {
+  return ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+}
+function hydrationFunctions(first, next) {
+  const from = hydrationRaw.indexOf('  function ' + first + '(');
+  const to = hydrationRaw.indexOf('  function ' + next + '(');
+  assert.ok(from >= 0 && to > from, first + ' .. ' + next);
+  return hydrationTranspile(hydrationRaw.slice(from, to));
+}
+function hydrationAsyncFunction(first, next) {
+  const from = hydrationRaw.indexOf('  async function ' + first + '(');
+  const to = hydrationRaw.indexOf('  async function ' + next + '(');
+  assert.ok(from >= 0 && to > from, first + ' .. ' + next);
+  return hydrationTranspile(hydrationRaw.slice(from, to));
+}
 
 function fixture() {
   const context = vm.createContext({ window: {}, console, Float32Array, Map, Set, WeakMap });
@@ -39,7 +55,7 @@ function fixture() {
   context.sceneApplyModelComputedPose = () => false;
   context.sceneApplyStaticModelObjectTransform = () => {};
   vm.runInContext(
-    functions('sceneModelLocalTransformVector', 'sceneModelMaxScale') +
+    hydrationFunctions('sceneModelLocalTransformVector', 'sceneModelFitMode') +
     functions('sceneModelTransformMatrix', 'sceneCloneModelAnimations') +
     functions('sceneApplyModelLiveOpacity', 'sceneApplyModelComputedPose') +
     functions('sceneApplyModelLivePatch', 'sceneApplyModelLiveEvent') +
@@ -128,12 +144,13 @@ function attachFixture() {
     { id: 'visor-prim-0', vertices: { count: 2, positions: new Float32Array(6) } },
   ] };
   context.loadSceneModelAsset = async () => context.gear;
-  context.sceneModelHydrationAPI = () => ({ instantiateObject: (raw, model, prefix, index, skins) => Object.assign({}, raw, {
+  context.sceneInstantiateModelObject = (raw, model, prefix, index, skins) => Object.assign({}, raw, {
     id: prefix + '/' + index, skin: skins[raw.skinIndex], owner: model,
-    _modelHidden: context.sceneModelEffectivelyHidden(model, raw) }) });
+    _modelHidden: context.sceneModelEffectivelyHidden(model, raw) });
   context.sceneModelMaxScale = () => 1;
   context.sceneModelZeroOpacityHidesObject = () => false;
-  vm.runInContext(functions('sceneModelEffectivelyHidden', 'sceneApplyModelObjectHiddenState') + looks, context);
+  vm.runInContext(functions('sceneModelEffectivelyHidden', 'sceneApplyModelObjectHiddenState') + looks +
+    hydrationAsyncFunction('sceneInstantiateModelAttachments', 'sceneStageModelHydration'), context);
   vm.runInContext([
     "const asset = { nodes: [{ name: 'pelvis' }, { name: 'chest' }, { name: 'head' }] };",
     "const skins = [{ joints: [0, 1, 2] }];",

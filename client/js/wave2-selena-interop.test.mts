@@ -5,24 +5,16 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { readBuilt } from "./built-runtime.mts";
+import { readBootstrapAuthoredSources } from "./built-runtime.mts";
 
 const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript/lib/typescript.js");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-let cachedBootstrapMap = null;
-function bootstrapSources() {
-  if (!cachedBootstrapMap) {
-    cachedBootstrapMap = JSON.parse(readBuilt("bootstrap.js.map")).sourcesContent;
-  }
-  return cachedBootstrapMap;
-}
-
 function sourceBySymbol(needle) {
-  const hit = bootstrapSources().find((src) => typeof src === "string" && src.includes(needle));
-  assert.ok(hit, `expected bootstrap map source containing ${needle}`);
+  const hit = readBootstrapAuthoredSources().find((src) => typeof src === "string" && src.includes(needle));
+  assert.ok(hit, `expected bootstrap authored source containing ${needle}`);
   return ts.transpileModule(hit, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 }
 

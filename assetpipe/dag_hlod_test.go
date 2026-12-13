@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -112,6 +113,92 @@ func TestCompressGLBDracoFallbackToPureGoMeshopt(t *testing.T) {
 	}
 	if !strings.Contains(res.Warning, "fallback") || res.Stats.Views == 0 {
 		t.Fatalf("expected fallback warning and compressed views, got warn=%q stats=%+v", res.Warning, res.Stats)
+	}
+}
+
+func TestCompressGLBAutoIgnoresPathUsesBuiltinMeshopt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fake tools require a POSIX shell")
+	}
+	src := t.TempDir()
+	path := writeSphere(t, src, "crate.glb", sphereFixture{rings: 16, segments: 24})
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binDir := t.TempDir()
+	markers := map[string]string{}
+	for _, name := range []string{"draco_transcoder", "gltfpack"} {
+		marker := filepath.Join(t.TempDir(), name+".invoked")
+		markers[name] = marker
+		script := "#!/bin/sh\n" +
+			"printf x > '" + marker + "'\n" +
+			"in=; out=\n" +
+			"while [ \"$#\" -gt 0 ]; do case \"$1\" in -i) in=\"$2\";; -o) out=\"$2\";; esac; if [ \"$#\" -ge 2 ]; then shift 2; else shift; fi; done\n" +
+			"/bin/cp \"$in\" \"$out\"\n"
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", binDir)
+	resetMarkers := func() {
+		for _, m := range markers {
+			_ = os.Remove(m)
+		}
+	}
+	invoked := func(name string) bool {
+		_, err := os.Stat(markers[name])
+		return err == nil
+	}
+
+	// Auto without explicit EncoderBin: built-in meshopt regardless of PATH.
+	res, err := CompressGLB(raw, CompressOptions{Mode: CompressAuto})
+	if err != nil {
+		t.Fatalf("CompressGLB auto: %v", err)
+	}
+	if res.Backend != "meshopt-go" || res.FallbackUsed {
+		t.Fatalf("auto: backend=%q fallback=%v, want meshopt-go/false", res.Backend, res.FallbackUsed)
+	}
+	if !strings.Contains(string(res.Data), "EXT_meshopt_compression") || res.Stats.Views == 0 {
+		t.Fatalf("auto: expected EXT_meshopt_compression views>0, stats=%+v", res.Stats)
+	}
+	if invoked("draco_transcoder") || invoked("gltfpack") {
+		t.Fatal("auto: external encoder on PATH must not be invoked")
+	}
+	ident := compressionCacheIdentity(CompressOptions{Mode: CompressAuto})
+	if strings.Contains(ident, "draco_transcoder") || strings.Contains(ident, "gltfpack") || !strings.Contains(ident, "meshopt-builtin") {
+		t.Fatalf("auto cache identity = %q, want meshopt-builtin without PATH tools", ident)
+	}
+
+	// Explicit mode retained: Draco still resolves draco_transcoder from PATH.
+	resetMarkers()
+	res, err = CompressGLB(raw, CompressOptions{Mode: CompressDraco})
+	if err != nil {
+		t.Fatalf("CompressGLB draco: %v", err)
+	}
+	if res.Backend != "draco_transcoder" || !invoked("draco_transcoder") {
+		t.Fatalf("explicit draco: backend=%q invoked=%v, want draco_transcoder/true", res.Backend, invoked("draco_transcoder"))
+	}
+	if id := compressionCacheIdentity(CompressOptions{Mode: CompressDraco}); !strings.Contains(id, "draco_transcoder") || id == ident {
+		t.Fatalf("draco cache identity = %q, want draco_transcoder distinct from auto %q", id, ident)
+	}
+
+	// Explicit encoders retained under Auto.
+	for _, tc := range []struct{ bin, backend, marker string }{
+		{"gltfpack", "gltfpack-meshopt", "gltfpack"},
+		{"draco_transcoder", "draco_transcoder", "draco_transcoder"},
+	} {
+		resetMarkers()
+		res, err = CompressGLB(raw, CompressOptions{Mode: CompressAuto, EncoderBin: tc.bin})
+		if err != nil {
+			t.Fatalf("CompressGLB auto explicit %s: %v", tc.bin, err)
+		}
+		if res.Backend != tc.backend || !invoked(tc.marker) {
+			t.Fatalf("auto explicit %s: backend=%q invoked=%v, want %q/true", tc.bin, res.Backend, invoked(tc.marker), tc.backend)
+		}
+		if id := compressionCacheIdentity(CompressOptions{Mode: CompressAuto, EncoderBin: tc.bin}); strings.Contains(id, "meshopt-builtin") || !strings.Contains(id, tc.bin) {
+			t.Fatalf("auto explicit %s cache identity = %q, want explicit tool", tc.bin, id)
+		}
 	}
 }
 

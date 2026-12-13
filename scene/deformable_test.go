@@ -31,6 +31,7 @@ func TestDeformableLoweringRoundTripAndLegacyParity(t *testing.T) {
 				},
 				Solver: DeformableSolverConfig{
 					OptimizerModel:     "nedo-newton-96-q8.mll",
+					WaitForOptimizer:   true,
 					Substeps:           2,
 					Iterations:         4,
 					TierIterations:     map[string]int{"low": 2, "high": 4, "ultra": 6},
@@ -63,7 +64,7 @@ func TestDeformableLoweringRoundTripAndLegacyParity(t *testing.T) {
 	if got.Material.Thickness != 0.002 || got.Material.Damping != 0.02 {
 		t.Fatalf("unexpected DeformableIR thickness/damping: %+v", got.Material)
 	}
-	if got.Solver.OptimizerModel != "nedo-newton-96-q8.mll" || got.Solver.CollisionMode != DeformableCollisionDAT || got.Solver.TierIterations["ultra"] != 6 ||
+	if got.Solver.OptimizerModel != "nedo-newton-96-q8.mll" || !got.Solver.WaitForOptimizer || got.Solver.CollisionMode != DeformableCollisionDAT || got.Solver.TierIterations["ultra"] != 6 ||
 		got.Solver.HistoryAtStepStart != "clear" || got.Solver.Initialization != "inertia-velocity-only" || got.Solver.ScaleResponse != "original" {
 		t.Fatalf("unexpected DeformableIR solver: %+v", got.Solver)
 	}
@@ -111,6 +112,19 @@ func TestDeformableLoweringRoundTripAndLegacyParity(t *testing.T) {
 	}
 	if defaultProps.SceneIR().Deformables[0].UsePhysicsColliders {
 		t.Fatal("UsePhysicsColliders must default to false when omitted")
+	}
+	if defaultProps.SceneIR().Deformables[0].Solver.WaitForOptimizer {
+		t.Fatal("WaitForOptimizer must default to false when omitted")
+	}
+	rawDefault, err := json.Marshal(DeformableSolverConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(rawDefault); got != "{}" {
+		t.Fatalf("empty DeformableSolverConfig JSON = %s, want {} (waitForOptimizer omitted)", got)
+	}
+	if !(DeformableSolverConfig{}).IsZero() || (DeformableSolverConfig{WaitForOptimizer: true}).IsZero() {
+		t.Fatal("IsZero must account for WaitForOptimizer")
 	}
 }
 

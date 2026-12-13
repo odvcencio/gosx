@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { stripTypeScriptTypes } from "node:module";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const source = fs.readFileSync(path.join(repoRoot, "client/runtime/scene3d/mount-controls.ts"), "utf8");
@@ -18,9 +19,9 @@ function createAdapterHarness() {
     document: {},
     sceneNumber(value, fallback) { const number = Number(value); return Number.isFinite(number) ? number : fallback; },
   });
-  vm.runInContext(fs.readFileSync(path.join(repoRoot, "client/js/bootstrap-src/11-scene-math.ts"), "utf8"), context);
-  vm.runInContext(source, context, { filename: "mount-controls.ts" });
-  vm.runInContext(trackSource, context, { filename: "track.ts" });
+  vm.runInContext(stripTypeScriptTypes(fs.readFileSync(path.join(repoRoot, "client/js/bootstrap-src/11-scene-math.ts"), "utf8"), { mode: "strip" }), context);
+  vm.runInContext(stripTypeScriptTypes(source, { mode: "strip" }), context, { filename: "mount-controls.ts" });
+  vm.runInContext(stripTypeScriptTypes(trackSource, { mode: "strip" }), context, { filename: "track.ts" });
   const state = { camera: { x: 0, y: 0, z: 5, fov: 75 }, objects: new Map() };
   context.attachSceneMotionBridge({}, state, (reason) => invalidations.push(reason));
   return { context, state, adapter: () => adapter, invalidations };
@@ -168,4 +169,23 @@ test("typed positions, scales and quaternion rotations share the renderer's comp
   const restored = bundle();harness.context.applyMotionBindingsToRuntimeBundle(restored,harness.state,null);
   assert.deepEqual([restored.meshObjects[0].x,restored.meshObjects[0].y,restored.meshObjects[0].z],[0,0,0]);
   assert.equal(restored.camera.z,5);assert.equal(harness.state._gosxMotionRuntimeBindings.size,0);
+});
+
+test("direct Scene3D translation clips move collider poses without accumulating offsets", () => {
+  const { context, state } = createAdapterHarness();
+  const objects = [{ id: "floor" }, { id: "plate", x: 0, y: 2, z: 0 }];
+  const channel = { targetID: "plate", targetNode: 4, property: "translation", interpolation: "LINEAR",
+    times: [0, 1, 2], values: [0, 0, 0, 0, -1, 0, 0, 0, 0] };
+  const scene = { ...state, animations: [{ duration: 2, channels: [channel] }] };
+  const pose = (time: number) => context.sceneMotionObjects(objects, scene, time);
+  assert.equal(pose(.5)[1].y, 1.5);
+  assert.equal(pose(1)[1].y, 1);
+  assert.equal(pose(2.5)[1].y, 1.5);
+  assert.equal(pose(1)[0], objects[0]);
+  assert.equal(objects[1].y, 2);
+  channel.interpolation = "STEP";
+  assert.equal(pose(.9)[1].y, 2);
+  assert.equal(pose(1)[1].y, 1);
+  channel.values = [];
+  assert.equal(pose(1), objects);
 });

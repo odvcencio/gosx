@@ -382,6 +382,14 @@ func TestMixerOpenStreamNeedsSharedHost(t *testing.T) {
 	shared := NewMixer(sharedStreamHost{newDSPFakeHost()})
 	tr, err := shared.OpenStream(StreamOptions{URL: "/music/x.ogg"})
 	if err != nil {
+		// Under js/wasm with no DOM document (e.g. Node), the shared
+		// mixer correctly reaches the platform backend, which fails
+		// with this exact error. Accept only that error; any other
+		// failure, on any platform including a browser with a
+		// document, is a test failure.
+		if runtime.GOOS == "js" && err.Error() == "audio: document unavailable for streaming" {
+			return
+		}
 		t.Fatalf("shared mixer stream: %v", err)
 	}
 	tr.Close()

@@ -5,6 +5,7 @@ import (
 
 	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/scenelens"
 	"m31labs.dev/gosx/motion"
 )
 
@@ -172,7 +173,7 @@ func computeMVP(cam engine.RenderCamera, width, height int) mat4 {
 		return computeOrthoCamera2DMVP(cam, width, height)
 	}
 	if cam.Mode == "orthographic" {
-		return computeOrthographicMVP(cam)
+		return computeOrthographicMVP(cam, width, height)
 	}
 	aspect := float32(1)
 	if height > 0 {
@@ -197,19 +198,9 @@ func computeMVP(cam engine.RenderCamera, width, height int) mat4 {
 // computeOrthographicMVP builds the projection*view matrix for a plain
 // "orthographic" camera, using the same Left/Right/Top/Bottom/Zoom
 // definition pickRayForCamera uses, so rendering and picking agree.
-func computeOrthographicMVP(cam engine.RenderCamera) mat4 {
-	zoom := float32(cam.Zoom)
-	if zoom <= 0 {
-		zoom = 1
-	}
-	left, right := float32(cam.Left)/zoom, float32(cam.Right)/zoom
-	bottom, top := float32(cam.Bottom)/zoom, float32(cam.Top)/zoom
-	if right <= left {
-		left, right = -1, 1
-	}
-	if top <= bottom {
-		bottom, top = -1, 1
-	}
+func computeOrthographicMVP(cam engine.RenderCamera, width, height int) mat4 {
+	l, r, b, t := scenelens.OrthoBounds(float64(cam.Left), float64(cam.Right), float64(cam.Bottom), float64(cam.Top), float64(cam.Zoom), float64(width), float64(height))
+	left, right, bottom, top := float32(l), float32(r), float32(b), float32(t)
 	near := float32(cam.Near)
 	if near == 0 {
 		near = 0.1

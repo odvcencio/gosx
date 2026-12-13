@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ts = require("../runtime/node_modules/typescript");
+const { readBuilt } = require("./built-runtime.ts");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 const {
   bootstrapRuntimeSource,
@@ -310,23 +311,35 @@ test("Task 5: WebGPU wgpuStartTextureLoad decodes Radiance .hdr RGBE into rgba16
   ]);
   const hdrBytes = Buffer.concat([header, pixels]);
 
+  const hdrChunkUrl = "/gosx/bootstrap-feature-scene3d-hdr.js";
   const h = await createBoardWebGPUHarness({
     fresh: true,
     verboseTelemetry: false,
     fetchRoutes: {
+      // Real built chunk, served only through the harness dynamic script
+      // loader when the WebGPU path lazily requests it (loadPresentation).
+      [hdrChunkUrl]: { text: readBuilt("bootstrap-feature-scene3d-hdr.js") },
       "/env/studio.hdr": { ok: true, bytes: hdrBytes },
+      "/env/bad.hdr": { ok: true, bytes: Buffer.from("not a radiance hdr", "ascii") },
     },
   });
   try {
-    // Load 16b-scene-hdr.ts in the harness context if the webgpu feature bundle didn't include it.
-    if (typeof h.env.context.sceneParseRadianceHDR !== "function") {
-      runScript(fs.readFileSync(path.join(__dirname, "bootstrap-src", "16b-scene-hdr.ts"), "utf8"), h.env.context, "16b-scene-hdr.ts");
-    }
+    // True cold WebGPU-only path: no WebGL chunk, no raw decoder injection.
+    assert.equal(h.env.context.__gosx_scene3d_hdr_api, undefined, "hdr api is absent before first use");
+    assert.equal(typeof h.env.context.sceneParseRadianceHDR, "undefined", "no raw 16b decoder is preloaded");
+    const fetchBefore = h.env.fetchCalls.length;
     const writesBefore = h.fake.state.writeTextureCalls.length;
     const texturesBefore = h.fake.state.textures.length;
     const rec = h.renderer.texturePreparation.load("/env/studio.hdr", null, "environment-radiance", "linear");
     await flushAsyncWork();
     await flushAsyncWork();
+    await flushAsyncWork();
+
+    const fetched = h.env.fetchCalls.slice(fetchBefore).map((c) => String(c.url));
+    assert.deepEqual(fetched.filter((u) => u.includes("scene3d-hdr")), [hdrChunkUrl], "exactly one lazy hdr chunk request");
+    assert.ok(!fetched.some((u) => u.includes("scene3d-webgl") || u.includes("16b-scene-hdr")), "no WebGL or raw decoder loads");
+    const hdrApi = h.env.context.__gosx_scene3d_hdr_api;
+    assert.ok(hdrApi && typeof hdrApi.parse === "function" && typeof hdrApi.linear === "function" && typeof hdrApi.half === "function", "built hdr chunk registers {parse,linear,half}");
 
     assert.equal(rec.loaded, true);
     assert.equal(rec.failed, false);
@@ -344,8 +357,44 @@ test("Task 5: WebGPU wgpuStartTextureLoad decodes Radiance .hdr RGBE into rgba16
     const uploaded = new Uint16Array(hdrWrite.data.buffer, hdrWrite.data.byteOffset, 8);
     assert.deepEqual(Array.from(uploaded.slice(0, 4)), [0x4000, 0x4000, 0x4000, 0x3c00], "pixel 0 decodes 2.0");
     assert.deepEqual(Array.from(uploaded.slice(4, 8)), [0x3800, 0x3800, 0x3800, 0x3c00], "pixel 1 decodes 0.5");
+
+    // Second load reuses the chunk (no repeat lazy request), and a malformed
+    // .hdr now fails cleanly without creating an rgba16float texture.
+    const rec2 = h.renderer.texturePreparation.load("/env/studio.hdr", null, "environment-radiance", "linear");
+    await flushAsyncWork();
+    assert.equal(rec2.loaded, true);
+    assert.equal(h.env.fetchCalls.slice(fetchBefore).filter((c) => String(c.url) === hdrChunkUrl).length, 1, "hdr chunk requested only once");
+    const badTexturesBefore = h.fake.state.textures.length;
+    const bad = h.renderer.texturePreparation.load("/env/bad.hdr", null, "environment-radiance", "linear");
+    await flushAsyncWork();
+    await flushAsyncWork();
+    assert.equal(bad.failed, true, "malformed hdr fails");
+    assert.ok(!h.fake.state.textures.slice(badTexturesBefore).some((t) => t.desc.format === "rgba16float"), "malformed hdr creates no rgba16float texture");
   } finally {
     h.renderer.dispose();
+  }
+
+  // Missing chunk: cold WebGPU path with no hdr route fails without an
+  // rgba16float upload and without pulling in WebGL.
+  const missing = await createBoardWebGPUHarness({
+    fresh: true,
+    verboseTelemetry: false,
+    fetchRoutes: {
+      "/env/studio.hdr": { ok: true, bytes: hdrBytes },
+    },
+  });
+  try {
+    assert.equal(missing.env.context.__gosx_scene3d_hdr_api, undefined);
+    const texBefore = missing.fake.state.textures.length;
+    const rec = missing.renderer.texturePreparation.load("/env/studio.hdr", null, "environment-radiance", "linear");
+    await flushAsyncWork();
+    await flushAsyncWork();
+    await flushAsyncWork();
+    assert.equal(rec.failed, true, "missing hdr chunk fails the load");
+    assert.ok(!missing.fake.state.textures.slice(texBefore).some((t) => t.desc.format === "rgba16float"));
+    assert.ok(missing.env.fetchCalls.every((c) => !String(c.url).includes("scene3d-webgl")), "missing hdr does not load WebGL");
+  } finally {
+    missing.renderer.dispose();
   }
 });
 

@@ -2057,8 +2057,8 @@ test("WebGL post processor is constructed with the Selena uniform resolver injec
   // The injection is what supplies reserved auto-uniforms to custom post
   // passes; without it applyCustomPost silently falls back to author values
   // only. Mirrors the WebGPU side's wgpuCreatePostProcessor(..., sceneSelenaUniformData).
-  assert.match(webgl, /function createScenePostProcessor\(gl, resolveSelenaUniform\)/);
-  assert.match(webgl, /hooks.postProcessor = createScenePostProcessor\(gl, hooks.resolveUniform\);/);
+  assert.match(webgl, /function createScenePostProcessor\(gl\s*,\s*resolveSelenaUniform\s*\)/);
+  assert.match(webgl, /hooks.postProcessor = (?:createScenePostProcessor\(gl, hooks.resolveUniform\)|sceneWebGLInitPostProcessor\(gl, hooks, createScenePostProcessor\));/);
   assert.match(webgl, /resolveUniform: selenaUniformValue, postProcessor: null/);
   assert.match(webgl, /resolveSelenaUniform\(material, layout, field, null\)/);
   // applyCustomPost must NOT go back to reading the author map directly.

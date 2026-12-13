@@ -14,7 +14,7 @@ require (
 	golang.org/x/image v0.38.0 // indirect
 	golang.org/x/net v0.52.0 // indirect
 	m31labs.dev/prism v0.1.3 // indirect
-	m31labs.dev/selena v0.7.2 // indirect
+	m31labs.dev/selena v0.9.0 // indirect
 )
 
 require (

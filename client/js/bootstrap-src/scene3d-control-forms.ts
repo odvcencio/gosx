@@ -24,7 +24,7 @@ function createSceneControlForms(host: any) {
     objects: {},
   };
 
-  function sceneManagedControlParseJSON(value) {
+  function sceneManagedControlParseJSON(value: any) {
     if (typeof value !== "string" || value.trim() === "") return null;
     try {
       return JSON.parse(value);
@@ -33,7 +33,7 @@ function createSceneControlForms(host: any) {
     }
   }
 
-  function sceneManagedControlData(form) {
+  function sceneManagedControlData(form: any) {
     if (!form) return "";
     const inline = form.getAttribute("data-gosx-scene3d-control-data") || "";
     const ref = form.getAttribute("data-gosx-scene3d-control-data-ref") || "";
@@ -41,7 +41,7 @@ function createSceneControlForms(host: any) {
     return inline || (refNode ? refNode.textContent || "" : "");
   }
 
-  function sceneManagedControlScope(node) {
+  function sceneManagedControlScope(node: any) {
     if (typeof document === "undefined") return null;
     const selectors = [
       "[data-gosx-scene3d-control-scope]",
@@ -60,14 +60,14 @@ function createSceneControlForms(host: any) {
     return null;
   }
 
-  function sceneManagedControlSetOpen(root, toggle, body, open) {
+  function sceneManagedControlSetOpen(root: any, toggle: any, body: any, open: any) {
     const value = open ? "true" : "false";
     if (root) root.setAttribute("data-gosx-scene3d-control-open", value);
     if (toggle) toggle.setAttribute("aria-expanded", value);
     if (body) body.hidden = !open;
   }
 
-  function sceneManagedControlBindDisclosure(form) {
+  function sceneManagedControlBindDisclosure(form: any) {
     if (!form || typeof form.querySelector !== "function") return function() {};
     const toggle = form.querySelector("[data-gosx-scene3d-control-toggle]");
     const body = form.querySelector("[data-gosx-scene3d-control-body]");
@@ -78,7 +78,7 @@ function createSceneControlForms(host: any) {
     function apply() {
       sceneManagedControlSetOpen(form, toggle, body, open);
     }
-    function onClick(event) {
+    function onClick(event: any) {
       if (event && typeof event.preventDefault === "function") event.preventDefault();
       open = !open;
       apply();
@@ -97,7 +97,7 @@ function createSceneControlForms(host: any) {
     return binding.dispose;
   }
 
-  function sceneManagedFluidObjectProfile(form) {
+  function sceneManagedFluidObjectProfile(form: any) {
     const raw = sceneManagedControlData(form);
     const prior = form && form.__gosxScene3DFluidObjectProfile;
     if (prior && prior.raw === raw) return prior.profile;
@@ -112,19 +112,19 @@ function createSceneControlForms(host: any) {
     return profile;
   }
 
-  function sceneManagedFluidObjectObjects(profile) {
+  function sceneManagedFluidObjectObjects(profile: any) {
     return profile && profile.objects && typeof profile.objects === "object" ? profile.objects : {};
   }
 
-  function sceneManagedFluidObjectHiddenY(profile) {
+  function sceneManagedFluidObjectHiddenY(profile: any) {
     return sceneNumber(profile && profile.hiddenY, SCENE_MANAGED_FLUID_OBJECT_DEFAULT_PROFILE.hiddenY);
   }
 
-  function sceneManagedFluidObjectInactiveY(profile) {
+  function sceneManagedFluidObjectInactiveY(profile: any) {
     return sceneNumber(profile && Object.prototype.hasOwnProperty.call(profile, "inactiveY") ? profile.inactiveY : null, sceneManagedFluidObjectHiddenY(profile));
   }
 
-  function sceneManagedFluidObjectInteractionSettings(profile) {
+  function sceneManagedFluidObjectInteractionSettings(profile: any) {
     const interaction = profile && profile.interaction && typeof profile.interaction === "object" ? profile.interaction : {};
     return {
       pointerDrops: interaction.pointerDrops !== false,
@@ -136,20 +136,20 @@ function createSceneControlForms(host: any) {
     };
   }
 
-  function sceneManagedFluidObjectClamp(value, min, max) {
+  function sceneManagedFluidObjectClamp(value: any, min: any, max: any) {
     return Math.max(min, Math.min(max, value));
   }
 
   const SCENE_MANAGED_FLUID_OBJECT_MIN_STRAIGHT_POOL_EDGE = 0.05;
 
-  function sceneManagedFluidObjectMaxCornerRadius(poolWidth, poolLength) {
+  function sceneManagedFluidObjectMaxCornerRadius(poolWidth: any, poolLength: any) {
     return Math.max(0, Math.min(
       sceneManagedFluidObjectClamp(sceneNumber(poolWidth, 1), 0.5, 3),
       sceneManagedFluidObjectClamp(sceneNumber(poolLength, 1), 0.5, 3)
     ) - SCENE_MANAGED_FLUID_OBJECT_MIN_STRAIGHT_POOL_EDGE);
   }
 
-  function sceneManagedFluidObjectClampCornerRadius(radius, poolWidth, poolLength) {
+  function sceneManagedFluidObjectClampCornerRadius(radius: any, poolWidth: any, poolLength: any) {
     return sceneManagedFluidObjectClamp(
       sceneNumber(radius, 0.1),
       0,
@@ -157,7 +157,7 @@ function createSceneControlForms(host: any) {
     );
   }
 
-  function sceneManagedFluidObjectClone(value) {
+  function sceneManagedFluidObjectClone(value: any) {
     if (value == null) return value;
     try {
       return JSON.parse(JSON.stringify(value));
@@ -166,11 +166,11 @@ function createSceneControlForms(host: any) {
     }
   }
 
-  function sceneManagedFluidObjectField(form, name) {
+  function sceneManagedFluidObjectField(form: any, name: any) {
     return form && form.elements && form.elements[name] ? form.elements[name] : null;
   }
 
-  function sceneManagedFluidObjectSetDisabled(form, name, disabled) {
+  function sceneManagedFluidObjectSetDisabled(form: any, name: any, disabled: any) {
     const field = sceneManagedFluidObjectField(form, name);
     if (!field) return false;
     const next = !!disabled;
@@ -179,7 +179,7 @@ function createSceneControlForms(host: any) {
     return true;
   }
 
-  function sceneManagedFluidObjectRequestFrame(callback) {
+  function sceneManagedFluidObjectRequestFrame(callback: any) {
     const motionScheduler = window.__gosx && window.__gosx.motion && window.__gosx.motion.scheduler;
     if (motionScheduler && typeof motionScheduler.request === "function") return motionScheduler.request(callback);
     if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
@@ -188,7 +188,7 @@ function createSceneControlForms(host: any) {
     return setTimeout(callback, 16);
   }
 
-  function sceneManagedFluidObjectCancelFrame(id) {
+  function sceneManagedFluidObjectCancelFrame(id: any) {
     if (!id) return;
     const motionScheduler = window.__gosx && window.__gosx.motion && window.__gosx.motion.scheduler;
     if (motionScheduler && typeof motionScheduler.cancel === "function") {
@@ -209,7 +209,7 @@ function createSceneControlForms(host: any) {
     return Date.now() / 1000;
   }
 
-  function sceneManagedFluidObjectReadControls(form) {
+  function sceneManagedFluidObjectReadControls(form: any) {
     const objectField = sceneManagedFluidObjectField(form, "object");
     const poolShapeField = sceneManagedFluidObjectField(form, "poolShape");
     const poolWidth = sceneManagedFluidObjectClamp(sceneNumber(sceneManagedFluidObjectField(form, "poolWidth") && sceneManagedFluidObjectField(form, "poolWidth").value, 1), 0.5, 3);
@@ -230,7 +230,7 @@ function createSceneControlForms(host: any) {
     };
   }
 
-  function sceneManagedFluidObjectEffectivePoolControls(controls) {
+  function sceneManagedFluidObjectEffectivePoolControls(controls: any) {
     const rounded = controls && controls.poolShape === "Rounded Box";
     const poolWidth = rounded ? sceneManagedFluidObjectClamp(sceneNumber(controls && controls.poolWidth, 1), 0.5, 3) : 1;
     const poolHeight = rounded ? sceneManagedFluidObjectClamp(sceneNumber(controls && controls.poolHeight, 1), 0.3, 2) : 1;
@@ -244,7 +244,7 @@ function createSceneControlForms(host: any) {
     };
   }
 
-  function sceneManagedFluidObjectPoolKey(controls) {
+  function sceneManagedFluidObjectPoolKey(controls: any) {
     const pool = sceneManagedFluidObjectEffectivePoolControls(controls);
     return [
       pool.poolShape,
@@ -255,7 +255,7 @@ function createSceneControlForms(host: any) {
     ].join("|");
   }
 
-  function sceneManagedFluidObjectControlState(form) {
+  function sceneManagedFluidObjectControlState(form: any) {
     if (!form) return null;
     if (!form.__gosxScene3DFluidObjectState) {
       form.__gosxScene3DFluidObjectState = {
@@ -282,7 +282,7 @@ function createSceneControlForms(host: any) {
     return form.__gosxScene3DFluidObjectState;
   }
 
-  function sceneManagedFluidObjectConfigPosition(config) {
+  function sceneManagedFluidObjectConfigPosition(config: any) {
     return {
       x: sceneNumber(config && config.objectX, 0),
       y: sceneNumber(config && config.objectY, 0),
@@ -290,7 +290,7 @@ function createSceneControlForms(host: any) {
     };
   }
 
-  function sceneManagedFluidObjectCopyVec3(value) {
+  function sceneManagedFluidObjectCopyVec3(value: any) {
     return {
       x: sceneNumber(value && value.x, 0),
       y: sceneNumber(value && value.y, 0),
@@ -298,11 +298,11 @@ function createSceneControlForms(host: any) {
     };
   }
 
-  function sceneManagedFluidObjectObjectKey(config) {
+  function sceneManagedFluidObjectObjectKey(config: any) {
     return config && (config.label || config.id || config.objectKind) ? String(config.label || config.id || config.objectKind) : "";
   }
 
-  function sceneManagedFluidObjectObjectState(state, config) {
+  function sceneManagedFluidObjectObjectState(state: any, config: any) {
     if (!state || !config) return null;
     const key = sceneManagedFluidObjectObjectKey(config);
     if (!key) return null;
@@ -318,7 +318,7 @@ function createSceneControlForms(host: any) {
     return state.objects[key];
   }
 
-  function sceneManagedFluidObjectObjectMetrics(config) {
+  function sceneManagedFluidObjectObjectMetrics(config: any) {
     const radius = Math.max(0, sceneNumber(config && config.objectRadius, 0));
     const halfX = Math.max(0, sceneNumber(config && config.objectHalfSizeX, 0));
     const halfY = Math.max(0, sceneNumber(config && config.objectHalfSizeY, 0));
@@ -332,7 +332,7 @@ function createSceneControlForms(host: any) {
     };
   }
 
-  function sceneManagedFluidObjectPhysicsSettings(profile) {
+  function sceneManagedFluidObjectPhysicsSettings(profile: any) {
     const settings = profile && profile.physics && typeof profile.physics === "object" ? profile.physics : {};
     const defaults = SCENE_MANAGED_FLUID_OBJECT_DEFAULT_PROFILE.physics;
     return {
@@ -342,7 +342,7 @@ function createSceneControlForms(host: any) {
     };
   }
 
-  function sceneManagedFluidObjectClampObjectPosition(position, config, controls) {
+  function sceneManagedFluidObjectClampObjectPosition(position: any, config: any, controls: any) {
     const metrics = sceneManagedFluidObjectObjectMetrics(config);
     const pool = sceneManagedFluidObjectEffectivePoolControls(controls);
     const limitX = Math.max(0, pool.poolWidth - metrics.xLimitRadius);
@@ -353,7 +353,7 @@ function createSceneControlForms(host: any) {
     return position;
   }
 
-  function sceneManagedFluidObjectStepPhysics(objectState, config, controls, profile, seconds) {
+  function sceneManagedFluidObjectStepPhysics(objectState: any, config: any, controls: any, profile: any, seconds: any) {
     if (!objectState || !config || !controls.gravity || controls.paused || seconds <= 0) return;
     const metrics = sceneManagedFluidObjectObjectMetrics(config);
     const settings = sceneManagedFluidObjectPhysicsSettings(profile);
@@ -384,7 +384,7 @@ function createSceneControlForms(host: any) {
     sceneManagedFluidObjectClampObjectPosition(position, config, controls);
   }
 
-  function sceneManagedFluidObjectQueueObjectDisplacementEvent(state, config, previous, position) {
+  function sceneManagedFluidObjectQueueObjectDisplacementEvent(state: any, config: any, previous: any, position: any) {
     if (!state || !config || !previous || !position) return null;
     state.objectEventID = Math.max(0, Math.floor(sceneNumber(state.objectEventID, 0))) + 1;
     const event = {
@@ -414,7 +414,7 @@ function createSceneControlForms(host: any) {
     return event;
   }
 
-  function sceneManagedFluidObjectObserveSelection(state, controls, profile) {
+  function sceneManagedFluidObjectObserveSelection(state: any, controls: any, profile: any) {
     if (!state || !controls) return;
     const objects = sceneManagedFluidObjectObjects(profile);
     const selected = controls.object || "None";
@@ -460,7 +460,7 @@ function createSceneControlForms(host: any) {
     }
   }
 
-  function sceneManagedFluidObjectObjectStep(state, controls, config, profile, options) {
+  function sceneManagedFluidObjectObjectStep(state: any, controls: any, config: any, profile: any, options?: any) {
     if (!state || !config) return null;
     const objectState = sceneManagedFluidObjectObjectState(state, config);
     if (!objectState) return null;
@@ -503,7 +503,7 @@ function createSceneControlForms(host: any) {
     };
   }
 
-  function sceneManagedFluidObjectPushPatch(commands, id, data) {
+  function sceneManagedFluidObjectPushPatch(commands: any, id: any, data: any) {
     commands.push({
       kind: SCENE_CMD_SET_TRANSFORM,
       objectId: id,
@@ -511,7 +511,7 @@ function createSceneControlForms(host: any) {
     });
   }
 
-  function sceneManagedFluidObjectVisibleMeshPatch(config, controls, objectStep) {
+  function sceneManagedFluidObjectVisibleMeshPatch(config: any, controls: any, objectStep: any) {
     const patch = Object.assign({}, config.mesh);
     patch.visible = true;
     if (objectStep && objectStep.position) {
@@ -526,7 +526,7 @@ function createSceneControlForms(host: any) {
     return patch;
   }
 
-  function sceneManagedFluidObjectPatchObjects(commands, activeConfig, controls, profile, objectStep) {
+  function sceneManagedFluidObjectPatchObjects(commands: any, activeConfig: any, controls: any, profile: any, objectStep: any) {
     const objects = sceneManagedFluidObjectObjects(profile);
     const hiddenY = sceneManagedFluidObjectHiddenY(profile);
     Object.keys(objects).forEach(function(name) {
@@ -547,7 +547,7 @@ function createSceneControlForms(host: any) {
     });
   }
 
-  function sceneManagedFluidObjectPatchModels(commands, state, activeConfig, controls, profile, objectStep) {
+  function sceneManagedFluidObjectPatchModels(commands: any, state: any, activeConfig: any, controls: any, profile: any, objectStep: any) {
     let models = Array.isArray(state.models) ? state.models.map(sceneManagedFluidObjectClone) : [];
     const objects = sceneManagedFluidObjectObjects(profile);
     const hiddenY = sceneManagedFluidObjectHiddenY(profile);
@@ -558,7 +558,7 @@ function createSceneControlForms(host: any) {
     const activeModel = activeConfig && activeConfig.model ? activeConfig : null;
     let changed = false;
     let found = false;
-    models = models.map(function(model) {
+    models = models.map(function(model: any) {
       if (!model || !modelIDs.has(model.id)) return model;
       const active = !!(activeModel && model.id === activeModel.id);
       if (active) {
@@ -586,7 +586,7 @@ function createSceneControlForms(host: any) {
     }
   }
 
-  function sceneManagedFluidObjectBuildWater(current, controls, config, waterID, profile, controlState, objectStep) {
+  function sceneManagedFluidObjectBuildWater(current: any, controls: any, config: any, waterID: any, profile: any, controlState: any, objectStep: any) {
     const next = Object.assign({}, current || {});
     const dropEvent = controlState && controlState.dropEvent ? controlState.dropEvent : null;
     const pool = sceneManagedFluidObjectEffectivePoolControls(controls);
@@ -681,7 +681,7 @@ function createSceneControlForms(host: any) {
     return next;
   }
 
-  function sceneManagedFluidObjectSystemPayload(state, controls, config, waterID, profile, controlState, objectStep) {
+  function sceneManagedFluidObjectSystemPayload(state: any, controls: any, config: any, waterID: any, profile: any, controlState: any, objectStep: any) {
     const systems = Array.isArray(state && state.waterSystems) ? state.waterSystems : [];
     const selected = sceneManagedFluidObjectWaterSystemByID(systems, waterID);
     const water = selected ? sceneManagedFluidObjectClone(selected) : {};
@@ -690,7 +690,7 @@ function createSceneControlForms(host: any) {
     };
   }
 
-  function sceneManagedFluidObjectReflectForm(form, controls, ready, profile, sceneState) {
+  function sceneManagedFluidObjectReflectForm(form: any, controls: any, ready: any, profile: any, sceneState: any) {
     const status = form.querySelector("[data-gosx-scene3d-control-status]");
     const active = controls.object === "None" ? "None" : controls.object;
     const physicsAvailable = active !== "None";
@@ -730,7 +730,7 @@ function createSceneControlForms(host: any) {
     }
   }
 
-  function sceneManagedFluidObjectReflectObjectState(form, controlState, config, objectStep) {
+  function sceneManagedFluidObjectReflectObjectState(form: any, controlState: any, config: any, objectStep: any) {
     if (!form) return;
     const position = objectStep && objectStep.position ? objectStep.position : (config ? sceneManagedFluidObjectConfigPosition(config) : null);
     const previous = objectStep && objectStep.previous ? objectStep.previous : null;
@@ -761,7 +761,7 @@ function createSceneControlForms(host: any) {
     });
   }
 
-  function sceneManagedFluidObjectReflectPointerMode(form, controlState) {
+  function sceneManagedFluidObjectReflectPointerMode(form: any, controlState: any) {
     if (!form) return;
     const value = String(controlState && controlState.pointerMode || "");
     form.setAttribute("data-gosx-scene3d-fluid-pointer-mode", value);
@@ -771,7 +771,7 @@ function createSceneControlForms(host: any) {
     }
   }
 
-  function sceneManagedFluidObjectReflectLightDirection(form, controlState) {
+  function sceneManagedFluidObjectReflectLightDirection(form: any, controlState: any) {
     if (!form) return;
     const light = controlState && controlState.lightDirection
       ? controlState.lightDirection
@@ -787,7 +787,7 @@ function createSceneControlForms(host: any) {
     });
   }
 
-  function sceneManagedFluidObjectFormTargetsMount(form, mount) {
+  function sceneManagedFluidObjectFormTargetsMount(form: any, mount: any) {
     if (!form || !mount) return false;
     const target = form.getAttribute("data-gosx-scene3d-control-target")
       || form.getAttribute("data-gosx-scene3d-target")
@@ -797,24 +797,24 @@ function createSceneControlForms(host: any) {
     return target.trim() === "" || target === mount.id;
   }
 
-  function sceneManagedFluidObjectMountCanvas(mount) {
+  function sceneManagedFluidObjectMountCanvas(mount: any) {
     if (!mount) return null;
     if (String(mount.tagName || "").toLowerCase() === "canvas") return mount;
     return mount.querySelector ? mount.querySelector("canvas") : null;
   }
 
-  function sceneManagedFluidObjectSubjectID(form) {
+  function sceneManagedFluidObjectSubjectID(form: any) {
     return form && (form.getAttribute("data-gosx-scene3d-control-subject")
       || "water-main") || "water-main";
   }
 
-  function sceneManagedFluidObjectSceneSystem(form, sceneState) {
+  function sceneManagedFluidObjectSceneSystem(form: any, sceneState: any) {
     const waterID = sceneManagedFluidObjectSubjectID(form);
     const systems = Array.isArray(sceneState && sceneState.waterSystems) ? sceneState.waterSystems : [];
     return sceneManagedFluidObjectWaterSystemByID(systems, waterID);
   }
 
-  function sceneManagedFluidObjectWaterSystemByID(systems, waterID) {
+  function sceneManagedFluidObjectWaterSystemByID(systems: any, waterID: any) {
     const targetID = String(waterID || "");
     for (let i = 0; i < systems.length; i += 1) {
       if (systems[i] && String(systems[i].id || "") === targetID) return systems[i];
@@ -822,7 +822,7 @@ function createSceneControlForms(host: any) {
     return systems[0] || null;
   }
 
-  function sceneManagedFluidObjectInteractionProfile(form, sceneState, profile) {
+  function sceneManagedFluidObjectInteractionProfile(form: any, sceneState: any, profile: any) {
     const system = sceneManagedFluidObjectSceneSystem(form, sceneState);
     if (system && typeof system.interactionProfile === "string" && system.interactionProfile.trim()) {
       return system.interactionProfile.trim();
@@ -831,7 +831,7 @@ function createSceneControlForms(host: any) {
     return typeof interaction.profile === "string" ? interaction.profile.trim() : "";
   }
 
-  function sceneManagedControlCamera(sceneState, options) {
+  function sceneManagedControlCamera(sceneState: any, options?: any) {
     if (options && typeof options.getCamera === "function") {
       const camera = options.getCamera();
       if (camera) return camera;
@@ -839,7 +839,7 @@ function createSceneControlForms(host: any) {
     return sceneState && sceneState.camera ? sceneState.camera : null;
   }
 
-  function sceneManagedControlOrbitState(sceneState, options) {
+  function sceneManagedControlOrbitState(sceneState: any, options?: any) {
     if (options && typeof options.getOrbitState === "function") {
       const orbit = options.getOrbitState();
       if (orbit) return orbit;
@@ -851,7 +851,7 @@ function createSceneControlForms(host: any) {
     return { x: 2, y: 2, z: -1 };
   }
 
-  function sceneManagedFluidObjectNormalizeLightDirection(light) {
+  function sceneManagedFluidObjectNormalizeLightDirection(light: any) {
     const length = Math.hypot(
       sceneNumber(light && light.x, 0),
       sceneNumber(light && light.y, 0),
@@ -865,7 +865,7 @@ function createSceneControlForms(host: any) {
     };
   }
 
-  function sceneManagedFluidObjectOrbitLightDirection(orbit) {
+  function sceneManagedFluidObjectOrbitLightDirection(orbit: any) {
     if (!orbit) return null;
     const pitch = sceneNumber(orbit.pitch, 0);
     const yaw = sceneNumber(orbit.yaw, 0);
@@ -877,7 +877,7 @@ function createSceneControlForms(host: any) {
     });
   }
 
-  function sceneManagedFluidObjectCameraLightDirection(camera, orbit) {
+  function sceneManagedFluidObjectCameraLightDirection(camera: any, orbit?: any) {
     const orbitLight = sceneManagedFluidObjectOrbitLightDirection(orbit);
     if (orbitLight) return orbitLight;
     const cam = typeof sceneRenderCamera === "function" ? sceneRenderCamera(camera) : camera;
@@ -891,7 +891,7 @@ function createSceneControlForms(host: any) {
     });
   }
 
-  function sceneManagedFluidObjectCameraLightKey(camera) {
+  function sceneManagedFluidObjectCameraLightKey(camera: any) {
     const cam = typeof sceneRenderCamera === "function" ? sceneRenderCamera(camera) : camera;
     if (!cam) return "";
     return [
@@ -901,13 +901,13 @@ function createSceneControlForms(host: any) {
     ].map(function(value) { return value.toFixed(6); }).join("|");
   }
 
-  function sceneManagedFluidObjectLightCameraChanged(controlState, sceneState, options) {
+  function sceneManagedFluidObjectLightCameraChanged(controlState: any, sceneState: any, options: any) {
     if (!controlState) return false;
     const key = sceneManagedFluidObjectCameraLightKey(sceneManagedControlCamera(sceneState, options));
     return !!(key && key !== controlState.lightCameraKey);
   }
 
-  function sceneManagedFluidObjectSyncLightDirection(controlState, controls, sceneState, options) {
+  function sceneManagedFluidObjectSyncLightDirection(controlState: any, controls: any, sceneState: any, options: any) {
     if (!controlState) return sceneManagedFluidObjectDefaultLightDirection();
     if ((controls && controls.followCamera) || controlState.settingLightDirection) {
       const camera = sceneManagedControlCamera(sceneState, options);
@@ -924,11 +924,11 @@ function createSceneControlForms(host: any) {
     return controlState.lightDirection;
   }
 
-  function sceneManagedFluidObjectPointerID(event) {
+  function sceneManagedFluidObjectPointerID(event: any) {
     return event && event.pointerId != null ? event.pointerId : "mouse";
   }
 
-  function sceneManagedFluidObjectTouchPoint(event) {
+  function sceneManagedFluidObjectTouchPoint(event: any) {
     return {
       x: sceneNumber(event && event.clientX, 0),
       y: sceneNumber(event && event.clientY, 0),
@@ -947,7 +947,7 @@ function createSceneControlForms(host: any) {
     return Math.hypot(dx, dy);
   }
 
-  function sceneManagedFluidObjectControlTarget(sceneState, options) {
+  function sceneManagedFluidObjectControlTarget(sceneState: any, options: any) {
     if (options && typeof options.getControlTarget === "function") {
       const target = options.getControlTarget();
       if (target) return target;
@@ -955,7 +955,7 @@ function createSceneControlForms(host: any) {
     return sceneState && sceneState.controlTarget ? sceneState.controlTarget : { x: 0, y: -0.5, z: 0 };
   }
 
-  function sceneManagedFluidObjectZoomCameraByScale(sceneState, options, scale, profile) {
+  function sceneManagedFluidObjectZoomCameraByScale(sceneState: any, options: any, scale: any, profile: any) {
     if (!options || typeof options.setCamera !== "function") return false;
     const safeScale = sceneNumber(scale, 1);
     if (!(safeScale > 0)) return false;
@@ -992,7 +992,7 @@ function createSceneControlForms(host: any) {
     }));
   }
 
-  function sceneManagedFluidObjectZoomCameraByWheel(sceneState, options, event, profile) {
+  function sceneManagedFluidObjectZoomCameraByWheel(sceneState: any, options: any, event: any, profile: any) {
     return sceneManagedFluidObjectZoomCameraByScale(
       sceneState,
       options,
@@ -1001,7 +1001,7 @@ function createSceneControlForms(host: any) {
     );
   }
 
-  function sceneManagedFluidObjectPointerSample(event, canvas) {
+  function sceneManagedFluidObjectPointerSample(event: any, canvas: any) {
     if (!event || !canvas || typeof canvas.getBoundingClientRect !== "function") return null;
     const rect = canvas.getBoundingClientRect();
     if (!rect || rect.width <= 0 || rect.height <= 0) return null;
@@ -1012,7 +1012,7 @@ function createSceneControlForms(host: any) {
     };
   }
 
-  function sceneManagedFluidObjectPointerRay(event, canvas, sceneState, options) {
+  function sceneManagedFluidObjectPointerRay(event: any, canvas: any, sceneState: any, options: any) {
     const sample = sceneManagedFluidObjectPointerSample(event, canvas);
     if (!sample || typeof sceneScreenToRay !== "function") return null;
     const camera = sceneManagedControlCamera(sceneState, options);
@@ -1024,7 +1024,7 @@ function createSceneControlForms(host: any) {
     };
   }
 
-  function sceneManagedFluidObjectPointerPoint(event, canvas, sceneState, controls, options) {
+  function sceneManagedFluidObjectPointerPoint(event: any, canvas: any, sceneState: any, controls: any, options: any) {
     const raySample = sceneManagedFluidObjectPointerRay(event, canvas, sceneState, options);
     const pool = sceneManagedFluidObjectEffectivePoolControls(controls);
     if (raySample && typeof sceneRayIntersectYPlane === "function") {
@@ -1051,25 +1051,25 @@ function createSceneControlForms(host: any) {
     };
   }
 
-  function sceneManagedFluidObjectReadBundle(options, camera) {
+  function sceneManagedFluidObjectReadBundle(options: any, camera: any) {
     const bundle = options && typeof options.getBundle === "function" ? options.getBundle() : null;
     if (!bundle) return null;
     return camera && bundle.camera !== camera ? Object.assign({}, bundle, { camera }) : bundle;
   }
 
-  function sceneManagedFluidObjectHitObjectID(hit) {
+  function sceneManagedFluidObjectHitObjectID(hit: any) {
     const object = hit && hit.object ? hit.object : null;
     if (!object) return "";
     return String(object.id || object.objectID || object.name || object.label || "").trim();
   }
 
-  function sceneManagedFluidObjectHitMatchesConfig(hit, config) {
+  function sceneManagedFluidObjectHitMatchesConfig(hit: any, config: any) {
     const id = sceneManagedFluidObjectHitObjectID(hit);
     const wanted = String(config && (config.id || config.label || config.objectID) || "").trim();
     return !!id && !!wanted && (id === wanted || id.startsWith(wanted + "/"));
   }
 
-  function sceneManagedFluidObjectHitTestMode(config) {
+  function sceneManagedFluidObjectHitTestMode(config: any) {
     const raw = String(config && (config.objectHitTest || config.hitTest || config.hitMode) || "").trim().toLowerCase();
     const mode = raw.replace(/[\s_-]+/g, "");
     if (mode === "mesh" || mode === "geometry" || mode === "raycast") return "mesh";
@@ -1079,7 +1079,7 @@ function createSceneControlForms(host: any) {
     return "auto";
   }
 
-  function sceneManagedFluidObjectPickConfigObject(raySample, bundle, config) {
+  function sceneManagedFluidObjectPickConfigObject(raySample: any, bundle: any, config: any) {
     if (!raySample || !bundle || !config || typeof sceneRaycastPickGroup !== "function") return null;
     for (const [entries, positions, uvs] of [
       [bundle.meshObjects, bundle.worldMeshPositions, bundle.worldMeshUVs],
@@ -1095,7 +1095,7 @@ function createSceneControlForms(host: any) {
     return null;
   }
 
-  function sceneManagedFluidObjectAnalyticObjectHit(controlState, controls, config, raySample) {
+  function sceneManagedFluidObjectAnalyticObjectHit(controlState: any, controls: any, config: any, raySample: any) {
     if (!controlState || !config || !raySample || !raySample.ray) return null;
     const hitMode = sceneManagedFluidObjectHitTestMode(config);
     if (hitMode === "mesh" || hitMode === "none") return null;
@@ -1134,7 +1134,7 @@ function createSceneControlForms(host: any) {
     };
   }
 
-  function sceneManagedFluidObjectActiveObjectHit(form, mount, sceneState, controls, profile, event, options) {
+  function sceneManagedFluidObjectActiveObjectHit(form: any, mount: any, sceneState: any, controls: any, profile: any, event: any, options: any) {
     if (!form || !mount || !controls || controls.object === "None") return null;
     const controlState = sceneManagedFluidObjectControlState(form);
     const objects = sceneManagedFluidObjectObjects(profile);
@@ -1166,7 +1166,7 @@ function createSceneControlForms(host: any) {
     };
   }
 
-  function sceneManagedFluidObjectCameraDragNormal(camera, hitPoint) {
+  function sceneManagedFluidObjectCameraDragNormal(camera: any, hitPoint: any) {
     const cam = typeof sceneRenderCamera === "function" ? sceneRenderCamera(camera) : camera;
     if (cam && typeof sceneRotatePoint === "function") {
       const normal = sceneRotatePoint(
@@ -1199,7 +1199,7 @@ function createSceneControlForms(host: any) {
     return { x: nx / length, y: ny / length, z: nz / length };
   }
 
-  function sceneManagedFluidObjectPoolHit(point, controls) {
+  function sceneManagedFluidObjectPoolHit(point: any, controls: any) {
     if (!point) return false;
     const pool = sceneManagedFluidObjectEffectivePoolControls(controls);
     const x = Math.abs(sceneNumber(point.x, 0));
@@ -1217,14 +1217,14 @@ function createSceneControlForms(host: any) {
     return outside < -0.002;
   }
 
-  function sceneManagedFluidObjectConsumePointerEvent(event) {
+  function sceneManagedFluidObjectConsumePointerEvent(event: any) {
     if (!event) return;
     if (typeof event.preventDefault === "function") event.preventDefault();
     if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
     else if (typeof event.stopPropagation === "function") event.stopPropagation();
   }
 
-  function sceneManagedFluidObjectStopCameraInertia(options) {
+  function sceneManagedFluidObjectStopCameraInertia(options: any) {
     if (!options || typeof options.stopCameraInertia !== "function") return false;
     try {
       return options.stopCameraInertia() !== false;
@@ -1233,7 +1233,7 @@ function createSceneControlForms(host: any) {
     }
   }
 
-  function sceneManagedFluidObjectStartInteraction(form, mount, sceneState, event, options) {
+  function sceneManagedFluidObjectStartInteraction(form: any, mount: any, sceneState: any, event: any, options: any) {
     const profile = sceneManagedFluidObjectProfile(form);
     if (sceneManagedFluidObjectInteractionProfile(form, sceneState, profile) !== "water-object-drop-orbit") {
       return "OrbitCamera";
@@ -1267,7 +1267,7 @@ function createSceneControlForms(host: any) {
     return "OrbitCamera";
   }
 
-  function sceneManagedFluidObjectDragObject(form, mount, sceneState, applyCommands, event, options) {
+  function sceneManagedFluidObjectDragObject(form: any, mount: any, sceneState: any, applyCommands: any, event: any, options: any) {
     const controlState = sceneManagedFluidObjectControlState(form);
     const drag = controlState && controlState.pointerDrag;
     if (!drag || !drag.previousHit || !drag.dragPlaneNormal || typeof sceneRayIntersectPlane !== "function") return false;
@@ -1306,7 +1306,7 @@ function createSceneControlForms(host: any) {
     return true;
   }
 
-  function sceneManagedFluidObjectReflectDropEvent(form, dropEvent) {
+  function sceneManagedFluidObjectReflectDropEvent(form: any, dropEvent: any) {
     if (!form || !dropEvent) return;
     form.dataset.fluidDropEvents = String(dropEvent.id);
     form.dataset.gosxScene3dFluidDropEvents = String(dropEvent.id);
@@ -1321,7 +1321,7 @@ function createSceneControlForms(host: any) {
     }
   }
 
-  function sceneManagedFluidObjectQueueDrop(form, mount, sceneState, applyCommands, event, options) {
+  function sceneManagedFluidObjectQueueDrop(form: any, mount: any, sceneState: any, applyCommands: any, event: any, options: any) {
     const profile = sceneManagedFluidObjectProfile(form);
     const interaction = sceneManagedFluidObjectInteractionSettings(profile);
     if (!interaction.pointerDrops) return false;
@@ -1366,7 +1366,7 @@ function createSceneControlForms(host: any) {
     return true;
   }
 
-  function sceneManagedFluidObjectSetChecked(form, name, checked) {
+  function sceneManagedFluidObjectSetChecked(form: any, name: any, checked: any) {
     const field = sceneManagedFluidObjectField(form, name);
     if (!field || typeof field.checked !== "boolean") return false;
     if (field.disabled) return false;
@@ -1375,7 +1375,7 @@ function createSceneControlForms(host: any) {
     return true;
   }
 
-  function sceneManagedFluidObjectApply(form, sceneState, applyCommands, options) {
+  function sceneManagedFluidObjectApply(form: any, sceneState: any, applyCommands: any, options: any) {
     const controls = sceneManagedFluidObjectReadControls(form);
     const profile = sceneManagedFluidObjectProfile(form);
     const controlState = sceneManagedFluidObjectControlState(form);
@@ -1394,7 +1394,7 @@ function createSceneControlForms(host: any) {
     if (controlState) controlState.poolKey = poolKey;
     if (!ready) return false;
     const waterID = sceneManagedFluidObjectSubjectID(form);
-    const commands = [];
+    const commands: any[] = [];
     sceneManagedFluidObjectPatchObjects(commands, config, controls, profile, objectStep);
     sceneManagedFluidObjectPatchModels(commands, sceneState, config, controls, profile, objectStep);
     commands.push({
@@ -1409,7 +1409,7 @@ function createSceneControlForms(host: any) {
     return true;
   }
 
-  function sceneManagedFluidObjectBindForm(form, mount, sceneState, applyCommands, options) {
+  function sceneManagedFluidObjectBindForm(form: any, mount: any, sceneState: any, applyCommands: any, options: any) {
     if (!form || !sceneManagedFluidObjectFormTargetsMount(form, mount)) return null;
     const prior = form.__gosxScene3DFluidObjectControls;
     if (prior && typeof prior.dispose === "function") {
@@ -1421,9 +1421,9 @@ function createSceneControlForms(host: any) {
     let lightFrame = 0;
     let readyTimer = 0;
     let pointerActive = false;
-    let activePointerId = null;
+    let activePointerId: any = null;
     const touchPointers: SceneControlTouchPoints = new Map();
-    let pinchDistance = null;
+    let pinchDistance: any = null;
     let pinching = false;
     let suppressMouseUntil = 0;
     const pointerTarget = sceneManagedFluidObjectMountCanvas(mount) || mount;
@@ -1473,10 +1473,10 @@ function createSceneControlForms(host: any) {
         }
       });
     }
-    function onSubmit(event) {
+    function onSubmit(event: any) {
       event.preventDefault();
     }
-    function onPointerDown(event) {
+    function onPointerDown(event: any) {
       if (event && typeof event.type === "string" && event.type.indexOf("pointer") === 0) {
         suppressMouseUntil = sceneManagedFluidObjectNowSeconds() + 0.8;
       }
@@ -1526,7 +1526,7 @@ function createSceneControlForms(host: any) {
         schedulePhysics();
       }
     }
-    function onPointerMove(event) {
+    function onPointerMove(event: any) {
       const pointerType = String(event && event.pointerType || "");
       const pointerID = sceneManagedFluidObjectPointerID(event);
       if (pointerType === "touch" && touchPointers.has(pointerID)) {
@@ -1557,7 +1557,7 @@ function createSceneControlForms(host: any) {
         }
       }
     }
-    function onPointerEnd(event) {
+    function onPointerEnd(event: any) {
       const pointerType = String(event && event.pointerType || "");
       const pointerID = sceneManagedFluidObjectPointerID(event);
       if (pointerType === "touch") {
@@ -1585,19 +1585,19 @@ function createSceneControlForms(host: any) {
     function ignoreSyntheticMouseFallback() {
       return sceneManagedFluidObjectNowSeconds() < suppressMouseUntil;
     }
-    function onMouseDown(event) {
+    function onMouseDown(event: any) {
       if (ignoreSyntheticMouseFallback()) return;
       onPointerDown(event);
     }
-    function onMouseMove(event) {
+    function onMouseMove(event: any) {
       if (ignoreSyntheticMouseFallback()) return;
       onPointerMove(event);
     }
-    function onMouseEnd(event) {
+    function onMouseEnd(event: any) {
       if (ignoreSyntheticMouseFallback()) return;
       onPointerEnd(event);
     }
-    function onKeyDown(event) {
+    function onKeyDown(event: any) {
       const profile = sceneManagedFluidObjectProfile(form);
       if (!sceneManagedFluidObjectInteractionSettings(profile).keyboard || !event) return;
       const targetName = String(event.target && event.target.tagName || "").toLowerCase();
@@ -1624,7 +1624,7 @@ function createSceneControlForms(host: any) {
         schedule();
       }
     }
-    function onKeyUp(event) {
+    function onKeyUp(event: any) {
       const profile = sceneManagedFluidObjectProfile(form);
       if (!sceneManagedFluidObjectInteractionSettings(profile).keyboard || !event || event.code !== "KeyL") return;
       const controlState = sceneManagedFluidObjectControlState(form);
@@ -1635,7 +1635,7 @@ function createSceneControlForms(host: any) {
         schedule();
       }
     }
-    function onWheel(event) {
+    function onWheel(event: any) {
       const profile = sceneManagedFluidObjectProfile(form);
       if (sceneManagedFluidObjectInteractionProfile(form, sceneState, profile) !== "water-object-drop-orbit") return;
       sceneManagedFluidObjectStopCameraInertia(options);
@@ -1742,13 +1742,13 @@ function createSceneControlForms(host: any) {
   // drops, the active object, or any ComputeParticles system. Taps outside
   // the pool are left alone (no preventDefault) so native orbit controls
   // keep handling them.
-  function sceneManagedPoolTapSystem(form, sceneState) {
+  function sceneManagedPoolTapSystem(form: any, sceneState: any) {
     const waterID = (form && form.getAttribute("data-gosx-scene3d-control-subject")) || "";
     const systems = Array.isArray(sceneState && sceneState.waterSystems) ? sceneState.waterSystems : [];
     return sceneManagedFluidObjectWaterSystemByID(systems, waterID);
   }
 
-  function sceneManagedPoolTapPoolHit(event, canvas, camera) {
+  function sceneManagedPoolTapPoolHit(event: any, canvas: any, camera: any) {
     if (!event || !canvas || typeof canvas.getBoundingClientRect !== "function") return null;
     if (typeof sceneScreenToRay !== "function" || typeof sceneRayIntersectYPlane !== "function") return null;
     const rect = canvas.getBoundingClientRect();
@@ -1763,7 +1763,7 @@ function createSceneControlForms(host: any) {
   // normalized [-1,1] drop center, the same NDC convention the drop compute
   // pass consumes (see the "drop" function in 16-scene-webgl.js). Returns
   // null when the hit falls outside the pool footprint.
-  function sceneManagedPoolTapDropCenter(hit, system) {
+  function sceneManagedPoolTapDropCenter(hit: any, system: any) {
     if (!hit || !system) return null;
     const halfWidth = Math.max(0.001, sceneNumber(system.poolWidth, 1));
     const halfLength = Math.max(0.001, sceneNumber(system.poolLength, 1));
@@ -1773,13 +1773,13 @@ function createSceneControlForms(host: any) {
     return { x: sceneManagedFluidObjectClamp(x, -1, 1), z: sceneManagedFluidObjectClamp(z, -1, 1) };
   }
 
-  function sceneManagedPoolTapBind(form, mount, sceneState, applyCommands, options) {
+  function sceneManagedPoolTapBind(form: any, mount: any, sceneState: any, applyCommands: any, options: any) {
     if (!form || !sceneManagedFluidObjectFormTargetsMount(form, mount)) return null;
     const canvas = sceneManagedFluidObjectMountCanvas(mount);
     if (!canvas) return null;
     let disposed = false;
-    let lastDropEventID = null;
-    function onPointerDown(event) {
+    let lastDropEventID: any = null;
+    function onPointerDown(event: any) {
       if (disposed || !event) return;
       const pointerType = String(event.pointerType || "");
       if (pointerType === "mouse" && event.button != null && event.button !== 0) return;
@@ -1797,7 +1797,7 @@ function createSceneControlForms(host: any) {
       lastDropEventID += 1;
       const nextID = lastDropEventID;
       const liveWater = Array.isArray(sceneState && sceneState.waterSystems) ? sceneState.waterSystems : [];
-      const nextWaterSystems = liveWater.map(function(entry) {
+      const nextWaterSystems = liveWater.map(function(entry: any) {
         if (!entry || entry.id !== system.id) return entry;
         return Object.assign({}, entry, { dropEventID: nextID, dropX: drop.x, dropZ: drop.z });
       });

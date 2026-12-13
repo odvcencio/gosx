@@ -304,6 +304,23 @@ func CompileSelenaPost(source []byte, opts SelenaMaterialOptions) (CustomMateria
 	return material, selenaWebGL2Layout(result.Layout), nil
 }
 
+// CompileSelenaCustomPost compiles a Selena .sel source whose target material
+// has kind "post" and wraps it as a CustomPost pass. It is the compile-time
+// counterpart of CustomPostFromSelenaArtifact.
+//
+// This file carries the compiler build tag (`!js || !wasm ||
+// gosx_selena_compiler`); there is no js/wasm stub file for the compile
+// functions, so on js/wasm without that tag CompileSelenaPost (and therefore
+// this wrapper) is absent, matching CompileSelenaMaterial. Browser code uses
+// CustomPostFromSelenaArtifact instead.
+func CompileSelenaCustomPost(name string, source []byte, opts SelenaMaterialOptions) (CustomPost, bindings.Layout, error) {
+	mat, layout, err := CompileSelenaPost(source, opts)
+	if err != nil {
+		return CustomPost{}, bindings.Layout{}, err
+	}
+	return CustomPostFromSelenaMaterial(name, mat), layout, nil
+}
+
 // selenaCompile compiles source, first linking the named material library
 // modules when there are any.
 func selenaCompile(source []byte, opts selena.CompileOptions, modules []string) (selena.Result, error) {

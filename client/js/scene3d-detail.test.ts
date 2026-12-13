@@ -5,6 +5,7 @@ const fs = require("node:fs"), path = require("node:path"), vm = require("node:v
 const { createContext } = require("./runtime-test-harness.ts");
 const crypto = require("node:crypto");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+const { loadMaterialOverride } = require("./scene3d-material-override-fixture.ts");
 const ts = require("node:module").createRequire(path.join(__dirname, "../runtime/package.json"))("typescript");
 
 function detailContext(backend) {
@@ -188,11 +189,7 @@ test("WebGPU updates a stable detail group when quality changes", () => {
 
 function modelOverrideContext() {
   const c = detailContext();
-  const mount = fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", "mount-webgl.ts"), "utf8");
-  const start = mount.indexOf("  function sceneModelMaterialOverrideSource(");
-  const end = mount.indexOf("  function sceneModelTransformMeshFloats(", start);
-  assert.ok(start >= 0 && end > start);
-  vm.runInContext(mount.slice(start, end), c);
+  loadMaterialOverride(c);
   return c;
 }
 

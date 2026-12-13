@@ -63,6 +63,7 @@
   var WEBGPU_OPTIONAL_FEATURES = [
     "timestamp-query",
     "indirect-first-instance",
+    "primitive-index",
     "shader-f16",
     "texture-compression-bc",
     "texture-compression-bc-sliced-3d",

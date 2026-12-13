@@ -123,11 +123,8 @@ function sceneTerrainNormalMips(model: any): any[] {
   for (;;) {
     const data = new Uint8Array(width * height * 4);
     for (let i = 0; i < width * height; i++) {
-      const x = level[3 * i], y = level[3 * i + 1], z = level[3 * i + 2];
-      const length = Math.hypot(x, y, z) || 1;
-      data[4 * i] = Math.round((x / length * 0.5 + 0.5) * 255);
-      data[4 * i + 1] = Math.round((y / length * 0.5 + 0.5) * 255);
-      data[4 * i + 2] = Math.round((z / length * 0.5 + 0.5) * 255);
+      const length = Math.hypot(level[3 * i], level[3 * i + 1], level[3 * i + 2]) || 1;
+      for (let k = 0; k < 3; k++) data[4 * i + k] = Math.round((level[3 * i + k] / length * 0.5 + 0.5) * 255);
       data[4 * i + 3] = 255;
     }
     mips.push({ width, height, data });

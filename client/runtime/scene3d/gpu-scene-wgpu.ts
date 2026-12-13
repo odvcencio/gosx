@@ -768,7 +768,6 @@ interface GPUSceneExtractedBundle {
 const gpuSceneActiveHostsByOwner = new WeakMap<object, GPUSceneHostController>();
 const gpuSceneAllActiveHosts = new Set<GPUSceneHostController>();
 const GPU_SCENE_IDENTITY_MAT4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-const gpuScenePackedGeomMemo = new WeakMap<object, { key: string; vertexPool: Uint8Array; indexPool: Uint32Array; meshlets: GPUSceneMeshletInput[] }>();
 
 function gpuSceneResolveDevice(st: any): any {
   const r = st.resources;
@@ -896,23 +895,25 @@ function gpuSceneFnv1aBytes(bytes: Uint8Array): string {
   let h1 = 0x811c9dc5 >>> 0;
   let h2 = 0x01000193 >>> 0;
   const len = bytes.byteLength;
-  if (len <= 65536) {
-    for (let i = 0; i < len; i++) {
-      h1 ^= bytes[i]!;
-      h1 = Math.imul(h1, 0x01000193) >>> 0;
-    }
-  } else {
-    const step = Math.max(1, Math.floor(len / 4096));
-    for (let i = 0; i < len; i += step) {
-      h1 ^= bytes[i]!;
-      h1 = Math.imul(h1, 0x01000193) >>> 0;
-    }
-    for (let i = Math.max(0, len - 256); i < len; i++) {
-      h2 ^= bytes[i]!;
-      h2 = Math.imul(h2, 0x01000193) >>> 0;
-    }
+  for (let i = 0; i < len; i++) {
+    h1 ^= bytes[i]!;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= bytes[len - 1 - i]!;
+    h2 = Math.imul(h2, 0x01000193) >>> 0;
   }
   return len + ":" + h1.toString(16) + ":" + h2.toString(16);
+}
+
+function gpuSceneHashPackedGeometry(vertexPool: Uint8Array, indexPool: Uint8Array, meshletBytes: Uint8Array): string {
+  return gpuSceneFnv1aBytes(vertexPool) + "|" + gpuSceneFnv1aBytes(indexPool) + "|" + gpuSceneFnv1aBytes(meshletBytes);
+}
+
+function gpuSceneIndexBytes(indexPool: Uint32Array): Uint8Array {
+  return new Uint8Array(indexPool.buffer, indexPool.byteOffset, indexPool.byteLength);
+}
+
+function gpuSceneExplicitHash(value: unknown): string | null {
+  return value !== undefined && value !== null ? String(value) : null;
 }
 
 function gpuSceneHashNumberArray(h: number, arr: ArrayLike<number> | undefined, len: number): number {
@@ -955,16 +956,25 @@ function gpuSceneSyncGeometry(st: any, device: any, input: GPUSceneUploadInput):
   const iBytes = input.indexPool instanceof Uint32Array
     ? new Uint8Array(input.indexPool.buffer, input.indexPool.byteOffset, input.indexPool.byteLength)
     : input.indexPool instanceof Uint8Array ? input.indexPool : new Uint8Array(input.indexPool);
+  st.meshletCount = Array.isArray(input.meshlets) ? input.meshlets.length : (input.meshletCount || Math.floor(input.meshlets.byteLength / st.GPU_MESHLET_STRIDE_BYTES));
+  const explicitHash = gpuSceneExplicitHash(input.geometryHash);
+  const hasBuffers = Boolean(st.vertexPoolBuf && st.indexPoolBuf && st.meshletsBuf);
+  // Trustworthy unchanged revision: explicit clean flag (or matching explicit hash) skips packing/hashing entirely.
+  // A changed explicit hash must never be overridden by geometryDirty:false.
+  if (!force && hasBuffers && input.geometryDirty === false && (explicitHash === null || explicitHash === st.lastGeomHash)) {
+    st.geometryCacheHits++;
+    return { uploaded: false, bytes: 0 };
+  }
+  if (!force && hasBuffers && input.geometryDirty !== true && explicitHash !== null && explicitHash === st.lastGeomHash) {
+    st.geometryCacheHits++;
+    return { uploaded: false, bytes: 0 };
+  }
   const mBytes = Array.isArray(input.meshlets)
     ? st.packGPUMeshletDescs(input.meshlets)
     : input.meshlets instanceof Uint8Array ? input.meshlets : new Uint8Array(input.meshlets);
-
-  st.meshletCount = Array.isArray(input.meshlets) ? input.meshlets.length : input.meshletCount || Math.floor(mBytes.byteLength / st.GPU_MESHLET_STRIDE_BYTES);
-  const geomHash = input.geometryHash !== undefined
-    ? String(input.geometryHash)
-    : gpuSceneFnv1aBytes(vBytes) + "|" + gpuSceneFnv1aBytes(iBytes) + "|" + gpuSceneFnv1aBytes(mBytes);
-  const geomClean = !force && input.geometryDirty !== true && Boolean(st.vertexPoolBuf && st.indexPoolBuf && st.meshletsBuf) &&
-    (input.geometryDirty === false || geomHash === st.lastGeomHash);
+  if (!Array.isArray(input.meshlets)) st.meshletCount = input.meshletCount || Math.floor(mBytes.byteLength / st.GPU_MESHLET_STRIDE_BYTES);
+  const geomHash = explicitHash !== null ? explicitHash : gpuSceneHashPackedGeometry(vBytes, iBytes, mBytes);
+  const geomClean = !force && input.geometryDirty !== true && hasBuffers && geomHash === st.lastGeomHash;
   if (geomClean) {
     st.geometryCacheHits++;
     return { uploaded: false, bytes: 0 };
@@ -1444,7 +1454,8 @@ function gpuSceneExtractFromBundle(
   fallbackDraws.opaqueVisCount = instances.length;
   fallbackDraws.coveredDraws = eligible.map(item => item.obj);
   const indexPool = new Uint32Array(indexPoolList);
-  const geomHash = ctx.geometryHash ? String(ctx.geometryHash) : "bundle:" + gpuSceneFnv1aBytes(vertexPool) + ":" + indexPool.length + ":" + meshlets.length;
+  const explicitHash = gpuSceneExplicitHash(ctx.geometryHash);
+  const geomHash = explicitHash !== null ? explicitHash : "bundle:" + gpuSceneHashPackedGeometry(vertexPool, gpuSceneIndexBytes(indexPool), api.packGPUMeshletDescs(meshlets));
   return {
     uploadInput: {
       vertexPool, indexPool, meshlets, instances, materials: gpuMaterials, geometryHash: geomHash,
@@ -1516,6 +1527,8 @@ function gpuSceneFilterMeshEntry(
   return { mesh: normalizedMesh, matId, vCount, indices: idx };
 }
 
+const gpuSceneVertexPoolMemo = new WeakMap<any[], { vertexPool: Uint8Array; geomKey: string; explicitHash: string | null; eligibleMeshes: any[] }>();
+
 function gpuSceneExtractFromMeshes(
   ctx: any,
   meshes: any[],
@@ -1523,6 +1536,9 @@ function gpuSceneExtractFromMeshes(
   gpuMaterials: GPUSceneMaterialInput[],
   fallbackDraws: GPUSceneFallbackDraws
 ): GPUSceneExtractedBundle | null {
+  if (ctx.geometryDirty === true || (ctx.geometryDirty !== false && ctx.geometryHash == null)) {
+    gpuSceneVertexPoolMemo.delete(meshes);
+  }
   const posParts: number[] = [], normParts: number[] = [], uvParts: number[] = [], tanParts: number[] = [];
   let totalVerts = 0, geomKey = "meshes:" + meshes.length;
   const eligibleMeshes: Array<{ mesh: any; matId: number; vBase: number; vCount: number; indices: ArrayLike<number> }> = [];
@@ -1532,15 +1548,27 @@ function gpuSceneExtractFromMeshes(
     if (!ok) continue;
     const vBase = totalVerts;
     totalVerts += ok.vCount;
-    geomKey += "|" + ok.vCount + ":" + ok.indices.length + ":" + ok.matId + ":" + (ok.mesh.geometryHash || "");
+    geomKey += "|" + ok.vCount + ":" + ok.indices.length + ":" + ok.matId + ":" + (ok.mesh.geometryHash ?? "");
     eligibleMeshes.push({ mesh: ok.mesh, matId: ok.matId, vBase, vCount: ok.vCount, indices: ok.indices });
-    gpuScenePushVertexAttrs(ok.mesh, ok.vCount, posParts, normParts, uvParts, tanParts);
   }
   if (eligibleMeshes.length === 0) return null;
 
   const api = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
-  const memoHit = gpuScenePackedGeomMemo.get(meshes);
-  const vertexPool = memoHit && memoHit.key === geomKey ? memoHit.vertexPool : api.packGPUVertexPool(posParts, normParts, uvParts, tanParts, 0);
+  const explicitHash = gpuSceneExplicitHash(ctx.geometryHash);
+  const memo = gpuSceneVertexPoolMemo.get(meshes);
+  const trustedVertexPool = ctx.geometryDirty === false || explicitHash !== null;
+  const memoHit = trustedVertexPool && memo !== undefined && ctx.geometryDirty !== true && memo.geomKey === geomKey && memo.explicitHash === explicitHash && memo.eligibleMeshes.length === eligibleMeshes.length && eligibleMeshes.every((item, idx) => memo.eligibleMeshes[idx] === item.mesh);
+  let vertexPool: Uint8Array;
+  if (memoHit) {
+    vertexPool = memo.vertexPool;
+  } else {
+    if (!trustedVertexPool) gpuSceneVertexPoolMemo.delete(meshes);
+    for (let i = 0; i < eligibleMeshes.length; i++) gpuScenePushVertexAttrs(eligibleMeshes[i].mesh, eligibleMeshes[i].vCount, posParts, normParts, uvParts, tanParts);
+    vertexPool = api.packGPUVertexPool(posParts, normParts, uvParts, tanParts, 0) as Uint8Array;
+    if (trustedVertexPool) {
+      gpuSceneVertexPoolMemo.set(meshes, { vertexPool, geomKey, explicitHash, eligibleMeshes: eligibleMeshes.map(({ mesh }) => mesh) });
+    }
+  }
   const meshlets: GPUSceneMeshletInput[] = [], indexPoolList: number[] = [], instances: GPUSceneInstanceInput[] = [];
   for (let i = 0; i < eligibleMeshes.length; i++) {
     const item = eligibleMeshes[i]!, m = item.mesh;
@@ -1555,13 +1583,11 @@ function gpuSceneExtractFromMeshes(
       firstMeshlet: built.firstMeshlet, meshletCount: built.meshletCount, materialId: item.matId, flags: Number(m.flags || 0),
     });
   }
-  const indexPool = memoHit && memoHit.key === geomKey ? memoHit.indexPool : new Uint32Array(indexPoolList);
-  const builtMeshlets = memoHit && memoHit.key === geomKey ? memoHit.meshlets : meshlets;
-  if (!memoHit || memoHit.key !== geomKey) gpuScenePackedGeomMemo.set(meshes, { key: geomKey, vertexPool, indexPool, meshlets: builtMeshlets });
-
+  const indexPool = new Uint32Array(indexPoolList);
+  const builtMeshlets = meshlets;
+  const fullGeomHash = explicitHash !== null ? explicitHash : geomKey + ":" + gpuSceneHashPackedGeometry(vertexPool, gpuSceneIndexBytes(indexPool), api.packGPUMeshletDescs(builtMeshlets));
   fallbackDraws.opaqueVisCount = instances.length;
   fallbackDraws.coveredDraws = eligibleMeshes.map(({ mesh }) => mesh._gosxVisSource || mesh);
-  const fullGeomHash = ctx.geometryHash ? String(ctx.geometryHash) : geomKey + ":" + gpuSceneFnv1aBytes(vertexPool);
   return {
     uploadInput: {
       vertexPool, indexPool, meshlets: builtMeshlets, instances, materials: gpuMaterials, geometryHash: fullGeomHash,
@@ -1577,7 +1603,7 @@ function gpuSceneExtractSceneForVisBuffer(ctx: any): GPUSceneExtractedBundle {
   if (!ctx) return { uploadInput: null, fallbackDraws, geometryHash: "empty" };
   if (ctx.uploadInput && ctx.uploadInput.vertexPool && ctx.uploadInput.indexPool && ctx.uploadInput.meshlets) {
     fallbackDraws.opaqueVisCount = Array.isArray(ctx.uploadInput.instances) ? ctx.uploadInput.instances.length : 0;
-    return { uploadInput: ctx.uploadInput, fallbackDraws, geometryHash: String(ctx.uploadInput.geometryHash || ctx.geometryHash || "prepacked") };
+    return { uploadInput: ctx.uploadInput, fallbackDraws, geometryHash: gpuSceneExplicitHash(ctx.uploadInput.geometryHash) ?? gpuSceneExplicitHash(ctx.geometryHash) ?? "prepacked" };
   }
   const bundle = ctx.bundle || ctx.scene || ctx;
   const rawMats: any[] = Array.isArray(ctx.materials) ? ctx.materials : (Array.isArray(bundle.materials) ? bundle.materials : []);

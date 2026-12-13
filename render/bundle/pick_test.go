@@ -378,3 +378,40 @@ func TestRecordPickCopyRerecordsAfterUnsubmittedFrame(t *testing.T) {
 		t.Fatal("request marked submitted before finishPickReadback")
 	}
 }
+
+func TestOrthographicPickRayAndProjectRoundTrip(t *testing.T) {
+	cam := engine.RenderCamera{Mode: "orthographic", X: 10, Y: 20, Z: 30, Left: 2, Right: 8, Bottom: 1, Top: 5, Zoom: 2, Near: 0.1, Far: 100}
+	// Bounds [3.5,6.5]x[2,4]; pixel (199,49) in 200x100 -> local approx (6.4925,3.01,0).
+	ray := pickRayForCamera(cam, 199, 49, 200, 100)
+	if math.Abs(float64(ray.origin[0]-16.4925)) > 1e-3 || math.Abs(float64(ray.origin[1]-23.01)) > 1e-3 || ray.origin[2] != 30 || ray.dir != [3]float32{0, 0, -1} {
+		t.Fatalf("ortho pick ray = %+v", ray)
+	}
+	mvp := computeOrthographicMVP(cam, 200, 100)
+	project := func(p [3]float32) (float64, float64) {
+		cx := float64(mvp[0]*p[0] + mvp[4]*p[1] + mvp[8]*p[2] + mvp[12])
+		cy := float64(mvp[1]*p[0] + mvp[5]*p[1] + mvp[9]*p[2] + mvp[13])
+		cw := float64(mvp[3]*p[0] + mvp[7]*p[1] + mvp[11]*p[2] + mvp[15])
+		return (cx/cw + 1) / 2 * 200, (1 - cy/cw) / 2 * 100
+	}
+	point := [3]float32{ray.origin[0] + ray.dir[0]*5, ray.origin[1] + ray.dir[1]*5, ray.origin[2] + ray.dir[2]*5}
+	px, py := project(point)
+	if math.Abs(px-199.5) > 1e-3 || math.Abs(py-49.5) > 1e-3 {
+		t.Fatalf("project/pick roundtrip = (%v,%v), want (199.5,49.5)", px, py)
+	}
+	// Portrait defaults: zero bounds/zoom -> halfHeight 3, aspect 0.5.
+	ray = pickRayForCamera(engine.RenderCamera{Mode: "orthographic"}, 99, 0, 100, 200)
+	if math.Abs(float64(ray.origin[0]-1.485)) > 1e-3 || math.Abs(float64(ray.origin[1]-2.985)) > 1e-3 {
+		t.Fatalf("portrait default pick ray = %+v", ray)
+	}
+	// Rotated: RotationY 90deg turns forward -Z to +X (view uses RotX*RotY inverse).
+	cam.RotationY = math.Pi / 2
+	ray = pickRayForCamera(cam, 100, 50, 200, 100)
+	if math.Abs(float64(ray.dir[0]-1)) > 1e-5 || math.Abs(float64(ray.dir[1])) > 1e-5 || math.Abs(float64(ray.dir[2])) > 1e-5 {
+		t.Fatalf("rotated ortho pick dir = %v", ray.dir)
+	}
+	// Parallel rays: origin offset stays perpendicular to dir.
+	dot := float64((ray.origin[0]-float32(cam.X))*ray.dir[0] + (ray.origin[1]-float32(cam.Y))*ray.dir[1] + (ray.origin[2]-float32(cam.Z))*ray.dir[2])
+	if math.Abs(dot) > 1e-3 {
+		t.Fatalf("rotated ortho offset not perpendicular, dot=%v origin=%v", dot, ray.origin)
+	}
+}

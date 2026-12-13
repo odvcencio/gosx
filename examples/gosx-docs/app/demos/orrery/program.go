@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	orreryNodeBudget = 17
+	orreryNodeBudget = 18
 	// orreryExpandedVertexBudget bounds the renderer-facing expanded geometry,
 	// measured the same way as the Blackglass Coast budget (instanced meshes
 	// count their geometry once).
@@ -29,20 +29,17 @@ const (
 	// or holds its final frame.
 	orreryCycleSeconds = 24.0
 
-	// Transit window. The dark moon rises into view at 12 s, aligns with the
-	// lodestone heart at 13.2 s, and exits behind the armature at 14.4 s.
-	// The heart-flare and halo-pulse material keys are pinned to the same
-	// 13.2 s instant; the focused tests assert that alignment.
-	orreryTransitRise = 12.0
-	orreryTransitMid  = 13.2
-	orreryTransitExit = 14.4
-
-	// Orrery geometry anchors. The heart sits at the top of the composition;
-	// planets orbit in the ecliptic plane around it.
-	orreryHeartY          = 2.05
-	orreryCinderRadius    = 2.10
-	orreryPorcelainRadius = 2.72
-	orreryVerdigrisRadius = 3.30
+	// Every armature sweeps a spherical shell around the heart. Leave room
+	// between shells for the full planet diameter and the inward deviation
+	// of each linearly interpolated chord.
+	orreryHeartY          = 4.32
+	orreryCinderRadius    = 2.05
+	orreryPorcelainRadius = 2.73
+	orreryVerdigrisRadius = 3.49
+	orreryMoonRadius      = 1.33
+	orreryTransitMid      = 13.2
+	orreryCameraY         = 6.65
+	orreryCameraZ         = 12.8
 )
 
 // LodestarMeridianProgram builds the bounded, deterministic, asset-free
@@ -56,23 +53,24 @@ func LodestarMeridianProgram() scene.Props {
 		PreferWebGPU: scene.Bool(true), CanvasAlpha: scene.Bool(false),
 		UnsupportedMessage: "Interactive 3D is unavailable in this browser. The Lodestar Meridian explanation and source links remain available beside the canvas.",
 		Stats:              scene.Bool(true),
-		ControlTarget:      scene.Vec3(0, 2.0, 0), ControlMinDistance: 6.5, ControlMaxDistance: 20,
+		ControlTarget:      scene.Vec3(0, 3.22, 0), ControlMinDistance: 8.5, ControlMaxDistance: 20,
 		MaxFPS: 60, MaxDevicePixelRatio: 1.5, MaxPixels: orreryMaxPixels,
 		AdaptiveQuality: scene.Bool(true), AdaptiveTargetFrameMS: 16.7, AdaptiveWarmupFrames: 18, AdaptivePostFX: scene.Bool(true),
-		Camera: scene.PerspectiveCamera{Position: scene.Vec3(0, 3.4, 9.8), FOV: 45, Near: 0.1, Far: 90},
+		Camera: scene.PerspectiveCamera{Position: scene.Vec3(0, orreryCameraY, orreryCameraZ), FOV: 45, Near: 0.1, Far: 90},
 		Environment: scene.Environment{
-			AmbientColor: "#adc5cf", AmbientIntensity: 0.68,
+			AmbientColor: "#adc5cf", AmbientIntensity: 0.38,
 			FogColor: "#050d18", FogDensity: 0.012,
+			Sky: &scene.Sky{Mode: "gradient", TopColor: "#030610", HorizonColor: "#0b1323", BottomColor: "#030510"},
 			// The transit flare brightens the whole frame for a second; auto
 			// exposure eases the exposure down and back, as an eye would.
-			AutoExposure: &scene.AutoExposure{MinExposure: 0.75, MaxExposure: 1.4, Key: 0.2, SpeedUp: 1.5, SpeedDown: 2.5},
+			AutoExposure: &scene.AutoExposure{MinExposure: 0.75, MaxExposure: 1, Key: 0.14, SpeedUp: 1.5, SpeedDown: 2.5},
 		},
 		// Motion blur streaks the planets along their orbits, and TAA (last)
 		// keeps the thin armatures unbroken as they turn.
 		PostFX: scene.PostFX{MaxPixels: orreryMaxPixels, Effects: []scene.PostEffect{
 			scene.MotionBlur{Strength: 0.35},
-			scene.Bloom{Mode: "mip", Threshold: 0.8, Strength: 0.42, Radius: 10, Scale: 0.5},
-			scene.Tonemap{Mode: scene.TonemapACES, Exposure: 1.18},
+			scene.Bloom{Mode: "mip", Threshold: 0.98, Strength: 0.16, Radius: 10, Scale: 0.5},
+			scene.Tonemap{Mode: scene.TonemapACES, Exposure: 0.83},
 			scene.Vignette{Intensity: 0.16},
 			scene.TAA{HistoryWeight: 0.9, ClampGamma: 1.25},
 		}},
@@ -99,36 +97,35 @@ func orreryNodes() []scene.Node {
 	copper := scene.StandardMaterial{Color: "#cf825b", Roughness: 0.42, Metalness: 0.4, Clearcoat: 0.28, Wireframe: scene.Bool(false)}
 	porcelain := scene.StandardMaterial{Color: "#e8e6df", Roughness: 0.5, Metalness: 0.05, Clearcoat: 0.3, Wireframe: scene.Bool(false)}
 	verdigris := scene.StandardMaterial{Color: "#5da58f", Roughness: 0.55, Metalness: 0.35, Clearcoat: 0.3, Wireframe: scene.Bool(false)}
-	darkmoon := scene.StandardMaterial{Color: "#101014", Roughness: 0.8, Metalness: 0.2, Wireframe: scene.Bool(false)}
+	darkmoon := scene.StandardMaterial{Color: "#343045", Roughness: 0.56, Metalness: 0.2, Wireframe: scene.Bool(false)}
 
 	nodes := []scene.Node{
 		scene.DirectionalLight{
-			ID: "orrery-key", Color: "#fff1db", Intensity: 2.1,
+			ID: "orrery-key", Color: "#fff1db", Intensity: 1.7,
 			Direction: scene.Vec3(-0.5, -1, -0.42), CastShadow: true, ShadowBias: -0.001, ShadowSize: 1024, ShadowSoftness: 0.1,
 		},
 		scene.PointLight{
-			ID: "orrery-heart-light", Color: "#ccb9ff", Intensity: 4.1,
+			ID: "orrery-heart-light", Color: "#ccb9ff", Intensity: 1.8,
 			Position: scene.Vec3(0, orreryHeartY, 0), Range: 16, Decay: 2,
 		},
 		scene.HemisphereLight{
-			ID: "orrery-horizon", SkyColor: "#6680a0", GroundColor: "#28313b", Intensity: 0.8,
+			ID: "orrery-horizon", SkyColor: "#6680a0", GroundColor: "#28313b", Intensity: 0.45,
 		},
 
-		// Observatory dais: two stepped iron tiers carrying the engraved
-		// ecliptic band. These anchor the foreground silhouette.
+		// The iron dial receives the moving shadows of the armatures.
 		scene.Mesh{
-			ID: "orrery-dais-base", Geometry: scene.CylinderGeometry{RadiusTop: 3.7, RadiusBottom: 4.0, Height: 0.5, Segments: 48},
+			ID: "orrery-dais-base", Geometry: scene.CylinderGeometry{RadiusTop: 2.98, RadiusBottom: 3.25, Height: 0.5, Segments: 48},
 			Material: iron, Position: scene.Vec3(0, 0.25, 0), CastShadow: true, ReceiveShadow: true,
 		},
 		scene.Mesh{
-			ID: "orrery-dais-step", Geometry: scene.CylinderGeometry{RadiusTop: 3.0, RadiusBottom: 3.15, Height: 0.45, Segments: 48},
-			Material: iron, Position: scene.Vec3(0, 0.72, 0), CastShadow: true, ReceiveShadow: true,
+			ID: "orrery-dais-step", Geometry: scene.CylinderGeometry{RadiusTop: 2.48, RadiusBottom: 2.68, Height: 0.32, Segments: 48},
+			Material: iron, Position: scene.Vec3(0, 0.66, 0), CastShadow: true, ReceiveShadow: true,
 		},
 		scene.Mesh{
 			ID:       "orrery-ecliptic-ring",
-			Geometry: scene.TorusGeometry{Radius: 3.52, Tube: 0.055, RadialSegments: 128, TubularSegments: 12},
+			Geometry: scene.TorusGeometry{Radius: 3.82, Tube: 0.045, RadialSegments: 128, TubularSegments: 12},
 			Material: brass,
-			Position: scene.Vec3(0, orreryHeartY, 0), Rotation: scene.Rotate(math.Pi/2, 0, 0),
+			Position: scene.Vec3(0, orreryHeartY, 0), Rotation: scene.Rotate(0.52, 0, -0.16),
 			CastShadow: true, ReceiveShadow: true,
 		},
 
@@ -158,7 +155,7 @@ func orreryNodes() []scene.Node {
 		// keyframe tracks.
 		scene.Mesh{
 			ID:       "orrery-armillary-alpha",
-			Geometry: scene.TorusGeometry{Radius: 1.85, Tube: 0.05, RadialSegments: 96, TubularSegments: 10},
+			Geometry: scene.TorusGeometry{Radius: 1.72, Tube: 0.05, RadialSegments: 96, TubularSegments: 10},
 			Material: glassArmature,
 			Position: scene.Vec3(0, orreryHeartY, 0), Rotation: scene.Rotate(math.Pi/3.1, 0.35, 0),
 			Spin:       scene.Rotate(0, 0.24, 0),
@@ -166,7 +163,7 @@ func orreryNodes() []scene.Node {
 		},
 		scene.Mesh{
 			ID:       "orrery-armillary-beta",
-			Geometry: scene.TorusGeometry{Radius: 2.48, Tube: 0.045, RadialSegments: 96, TubularSegments: 10},
+			Geometry: scene.TorusGeometry{Radius: 2.36, Tube: 0.045, RadialSegments: 96, TubularSegments: 10},
 			Material: glassArmature,
 			Position: scene.Vec3(0, orreryHeartY, 0), Rotation: scene.Rotate(-math.Pi/2.6, -0.5, math.Pi/5),
 			Spin:       scene.Rotate(-0.02, -0.19, 0.03),
@@ -174,7 +171,7 @@ func orreryNodes() []scene.Node {
 		},
 		scene.Mesh{
 			ID:       "orrery-armillary-gamma",
-			Geometry: scene.TorusGeometry{Radius: 3.06, Tube: 0.04, RadialSegments: 96, TubularSegments: 10},
+			Geometry: scene.TorusGeometry{Radius: 3.11, Tube: 0.04, RadialSegments: 96, TubularSegments: 10},
 			Material: brass,
 			Position: scene.Vec3(0, orreryHeartY, 0), Rotation: scene.Rotate(math.Pi/4.2, 1.05, -math.Pi/7),
 			Spin:       scene.Rotate(0.02, 0.14, -0.02),
@@ -196,16 +193,16 @@ func orreryNodes() []scene.Node {
 			Material: verdigris, Position: scene.Vec3(0, orreryHeartY, orreryVerdigrisRadius), CastShadow: true,
 		},
 
-		// The transit moon parks below the opaque dais outside its window, so
-		// it enters and leaves the frame on declared keyframes only.
+		// The moon orbits between the halo and the innermost armature.
 		scene.Mesh{
-			ID: "orrery-transit-moon", Geometry: scene.SphereGeometry{Radius: 0.31, Segments: 20},
-			Material: darkmoon, Position: orreryMoonPark(), CastShadow: true,
+			ID: "orrery-transit-moon", Geometry: scene.SphereGeometry{Radius: 0.24, Segments: 20},
+			Material: darkmoon, Position: orreryMoonPosition(0), CastShadow: true,
 		},
 
 		// Depth layer: a seeded, deterministic star dome. Fixed LCG seed, no
 		// textures, no assets.
 		orreryStars(),
+		orreryDial(brass),
 	}
 
 	nodes = append(nodes, orreryProcessionClip(indexOfOrreryNode(nodes)))
@@ -213,6 +210,32 @@ func orreryNodes() []scene.Node {
 		panic("lodestar meridian exceeds its scene node budget")
 	}
 	return nodes
+}
+
+// Each long brass mark denotes one second of the procession. All 96
+// divisions share one box geometry, with longer hands at the quarters.
+func orreryDial(brass scene.StandardMaterial) scene.InstancedMesh {
+	const ticks = 96
+	dial := scene.InstancedMesh{
+		ID: "orrery-dial", Count: ticks, Material: brass, ReceiveShadow: true,
+		Geometry:  scene.BoxGeometry{Width: 1, Height: 1, Depth: 1},
+		Positions: make([]scene.Vector3, ticks), Rotations: make([]scene.Euler, ticks), Scales: make([]scene.Vector3, ticks),
+	}
+	for i := range dial.Positions {
+		width, length := 0.032, 0.14
+		switch {
+		case i%24 == 0:
+			width, length = 0.074, 0.78
+		case i%4 == 0:
+			width, length = 0.056, 0.39
+		}
+		a := 2 * math.Pi * float64(i) / ticks
+		r := 2.39 - length/2
+		dial.Positions[i] = scene.Vec3(r*math.Sin(a), 0.84, r*math.Cos(a))
+		dial.Rotations[i] = scene.Rotate(0, a, 0)
+		dial.Scales[i] = scene.Vec3(width, 0.04, length)
+	}
+	return dial
 }
 
 // orreryProcessionClip declares the four transform channels of the
@@ -277,26 +300,28 @@ func orreryPlanetChannel(nodeID string, indexOf func(string) int, spec orreryOrb
 	}
 }
 
-// orreryMoonPark is the hidden parking pose below the opaque dais.
-func orreryMoonPark() scene.Vector3 {
-	return scene.Vec3(-0.18, -3, 2.2)
+// The moon moves in a plane containing the initial eye-to-heart ray. Its
+// angular speed peaks at transit and stays positive throughout the loop.
+func orreryMoonPosition(t float64) scene.Vector3 {
+	phase := 2 * math.Pi * (t - orreryTransitMid) / orreryCycleSeconds
+	angle := phase + 0.9*math.Sin(phase)
+	inclination := math.Atan2(orreryCameraY-orreryHeartY, orreryCameraZ)
+	r := orreryMoonRadius * math.Cos(angle)
+	return scene.Vec3(orreryMoonRadius*math.Sin(angle), orreryHeartY+r*math.Sin(inclination), r*math.Cos(inclination))
 }
 
-// orreryTransitChannel crosses the moon between the viewer and the heart. The
-// mid-transit key time equals the heart-flare and halo-pulse key times, so
-// light answers alignment on the same deterministic beat (13.2 s). Values are
-// offsets from the moon's authored parking pose, matching the planet channels.
 func orreryTransitChannel(target int) scene.AnimationChannel {
-	mid := scene.Vec3(-0.18, orreryHeartY+0.08, 0.52)
-	rise := scene.Vec3(mid.X, mid.Y, 2.6)
-	exit := scene.Vec3(mid.X, mid.Y, -1.9)
-	park := orreryMoonPark()
-	vecs := []scene.Vector3{park, park, rise, mid, exit, park, park}
-	times := []float64{0, orreryTransitRise - 0.3, orreryTransitRise, orreryTransitMid, orreryTransitExit, orreryTransitExit + 0.3, orreryCycleSeconds}
-	values := make([]float64, 0, 3*len(vecs))
-	for _, v := range vecs {
-		values = append(values, v.X-park.X, v.Y-park.Y, v.Z-park.Z)
+	// A 0.3 s cadence puts the 13.2 s flare on an exact key.
+	const steps = 80
+	origin := orreryMoonPosition(0)
+	times := make([]float64, steps+1)
+	values := make([]float64, 3*(steps+1))
+	for i := 0; i < steps; i++ {
+		times[i] = orreryCycleSeconds * float64(i) / steps
+		p := orreryMoonPosition(times[i])
+		values[3*i], values[3*i+1], values[3*i+2] = p.X-origin.X, p.Y-origin.Y, p.Z-origin.Z
 	}
+	times[steps] = orreryCycleSeconds
 	return scene.AnimationChannel{
 		TargetNode: target, Property: "translation", Interpolation: "LINEAR",
 		Times: times, Values: values,

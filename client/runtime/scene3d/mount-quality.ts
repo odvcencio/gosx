@@ -36,7 +36,7 @@
   // both), reusing the "honest gpu-ms/interval sampling" the spec calls for.
   // --------------------------------------------------------------------------
 
-  function sceneUpdateQualityLadder(state, mount, sceneState, viewport, frameStart, frameNowMS, renderer) {
+  function sceneUpdateQualityLadder(state: any, mount: any, sceneState: any, viewport: any, frameStart: any, frameNowMS: any, renderer: any) {
     if (!state || state.mode !== "ladder" || !Array.isArray(state.ladder) || state.ladder.length === 0) {
       return false;
     }
@@ -181,7 +181,7 @@
   // sceneAdaptiveSetTier's `state.activeTier === tier` guard — so a
   // saturated ladder at the floor doesn't spam cooldown/counter resets every
   // frame.
-  function sceneQualityLadderSetRung(state, nextIndexRaw, reason, nowMS) {
+  function sceneQualityLadderSetRung(state: any, nextIndexRaw: any, reason: any, nowMS: any) {
     const nextIndex = Math.max(0, Math.min(state.ladder.length - 1, nextIndexRaw));
     if (nextIndex === state.rungIndex) {
       return false;
@@ -206,7 +206,7 @@
   // at full postFX resolution or entirely ABSENT — never resolution-scaled
   // (PRIME DIRECTIVE) — so this never touches sceneState.postFXMaxPixels.
   // Returns true when sceneState.postEffects actually changed.
-  function sceneApplyQualityLadderRung(sceneState, ladderState) {
+  function sceneApplyQualityLadderRung(sceneState: any, ladderState: any) {
     if (!sceneState || !ladderState || !Array.isArray(ladderState.ladder)) {
       return false;
     }
@@ -219,7 +219,7 @@
       ? source.filter(function(effect) { return sceneQualityLadderEffectAdmitted(effect, rung.postEffects); })
       : [];
     const current = Array.isArray(sceneState.postEffects) ? sceneState.postEffects : [];
-    const same = current.length === admitted.length && current.every(function(effect, index) { return effect === admitted[index]; });
+    const same = current.length === admitted.length && current.every(function(effect: any, index: any) { return effect === admitted[index]; });
     if (same) {
       return false;
     }
@@ -232,7 +232,7 @@
   // "toneMapping" — case-insensitive) or by "name"/"id" (CustomPost passes,
   // matched case-sensitively since author-chosen names are opaque
   // identifiers, unlike the built-in kinds).
-  function sceneQualityLadderEffectAdmitted(effect, admittedList) {
+  function sceneQualityLadderEffectAdmitted(effect: any, admittedList: any) {
     if (!effect || !Array.isArray(admittedList) || admittedList.length === 0) {
       return false;
     }
@@ -375,7 +375,7 @@
   // for every rung regardless of whether it's reached via QualityStartRung
   // (init) or promotion/demotion (transition) — same function, same value,
   // every frame.
-  function sceneQualityLadderAdmittedGroups(adaptiveQuality) {
+  function sceneQualityLadderAdmittedGroups(adaptiveQuality: any) {
     if (!adaptiveQuality || adaptiveQuality.mode !== "ladder" || !Array.isArray(adaptiveQuality.ladder)) {
       return null;
     }
@@ -392,7 +392,7 @@
   // are unconditionally visible — a ladder only gates objects that opted
   // in. Avoids allocating when nothing is actually filtered (hot per-frame
   // path).
-  function sceneFilterObjectsByQualityGroups(objects, admittedGroups) {
+  function sceneFilterObjectsByQualityGroups(objects: any, admittedGroups: any) {
     if (!admittedGroups || !Array.isArray(objects) || objects.length === 0) {
       return objects;
     }
@@ -420,7 +420,7 @@
   // (which cannot carry Points.QualityGroup directly) opt into ladder
   // gating. Returns "" when neither source tags the entry (unconditionally
   // visible).
-  function sceneEffectivePointQualityGroup(point, pointQualityGroups) {
+  function sceneEffectivePointQualityGroup(point: any, pointQualityGroups: any) {
     const own = point && typeof point.qualityGroup === "string" ? point.qualityGroup : "";
     if (own) {
       return own;
@@ -445,7 +445,7 @@
   // `qualitySkippedCount` own property (0 when nothing was authored/no
   // ladder active) so callers can surface a point-quality-skipped stat
   // without a second pass over the array.
-  function sceneFilterPointsByQualityGroups(points, admittedGroups, pointQualityGroups) {
+  function sceneFilterPointsByQualityGroups(points: any, admittedGroups: any, pointQualityGroups: any) {
     if (!admittedGroups || !Array.isArray(points) || points.length === 0) {
       if (Array.isArray(points) && points.qualitySkippedCount == null) {
         points.qualitySkippedCount = 0;
@@ -470,7 +470,7 @@
     return result;
   }
 
-  function sceneQualityLadderPointBudgetScale(adaptiveQuality) {
+  function sceneQualityLadderPointBudgetScale(adaptiveQuality: any) {
     if (!adaptiveQuality || adaptiveQuality.mode !== "ladder" || !Array.isArray(adaptiveQuality.ladder)) {
       return 1;
     }
@@ -482,7 +482,7 @@
     return Math.max(0, Math.min(1, scale));
   }
 
-  function scenePointSampleOutput(raw, length, previous) {
+  function scenePointSampleOutput(raw: any, length: any, previous: any) {
     if (previous && previous.length === length) {
       const rawIsFloat32 = raw instanceof Float32Array;
       if ((rawIsFloat32 && previous instanceof Float32Array) || (!rawIsFloat32 && Array.isArray(previous))) {
@@ -492,7 +492,7 @@
     return raw instanceof Float32Array ? new Float32Array(length) : new Array(length);
   }
 
-  function sceneSamplePointField(raw, authoredCount, drawCount, components, previous) {
+  function sceneSamplePointField(raw: any, authoredCount: any, drawCount: any, components: any, previous: any) {
     if (!raw || authoredCount <= 0 || drawCount <= 0 || components <= 0 || typeof raw.length !== "number") {
       return null;
     }
@@ -509,7 +509,7 @@
     return out;
   }
 
-  function sceneSamplePointScalarField(raw, authoredCount, drawCount, previous) {
+  function sceneSamplePointScalarField(raw: any, authoredCount: any, drawCount: any, previous: any) {
     if (!raw || authoredCount <= 0 || drawCount <= 0 || typeof raw.length !== "number" || raw.length < authoredCount) {
       return null;
     }
@@ -521,7 +521,7 @@
     return out;
   }
 
-  function sceneScalePointEntryBudget(entry, drawCount, scale, index) {
+  function sceneScalePointEntryBudget(entry: any, drawCount: any, scale: any, index: any) {
     if (!entry || drawCount <= 0 || scale >= 1) {
       return entry;
     }
@@ -577,7 +577,7 @@
     return next;
   }
 
-  function sceneApplyPointBudgetScale(points, scale) {
+  function sceneApplyPointBudgetScale(points: any, scale: any) {
     if (!Array.isArray(points) || points.length === 0) {
       return points;
     }
@@ -603,7 +603,7 @@
         scaled.push(entry);
       }
     }
-    const result = scaled || points;
+    const result: any = scaled || points;
     result.qualityPointBudgetScale = pointScale;
     result.qualityPointAuthoredInstances = authoredInstances;
     result.qualityPointDrawInstances = drawInstances;
@@ -611,7 +611,7 @@
     return result;
   }
 
-  function sceneQualityLadderScrollInputActive(sceneState, nowMS) {
+  function sceneQualityLadderScrollInputActive(sceneState: any, nowMS: any) {
     const scrollCamera = sceneState && sceneState._scrollCamera;
     if (!scrollCamera) {
       return false;
@@ -620,14 +620,14 @@
     return activeUntil > 0 && activeUntil + 1500 >= nowMS;
   }
 
-  function sceneQualityLadderActiveRung(adaptiveQuality) {
+  function sceneQualityLadderActiveRung(adaptiveQuality: any) {
     if (!adaptiveQuality || adaptiveQuality.mode !== "ladder" || !Array.isArray(adaptiveQuality.ladder)) {
       return null;
     }
     return adaptiveQuality.ladder[adaptiveQuality.rungIndex] || null;
   }
 
-  function sceneQualityLadderComputeBudgetScale(adaptiveQuality) {
+  function sceneQualityLadderComputeBudgetScale(adaptiveQuality: any) {
     const rung = sceneQualityLadderActiveRung(adaptiveQuality);
     if (!rung) {
       return 1;
@@ -635,7 +635,7 @@
     return Math.max(0, Math.min(1, sceneNumber(rung.computeBudgetScale, 1)));
   }
 
-  function sceneComputeParticlesInstanceCount(computeParticles) {
+  function sceneComputeParticlesInstanceCount(computeParticles: any) {
     if (!Array.isArray(computeParticles) || computeParticles.length === 0) {
       return 0;
     }
@@ -646,7 +646,7 @@
     return count;
   }
 
-  function sceneScaleComputeParticlesByQualityRung(computeParticles, adaptiveQuality) {
+  function sceneScaleComputeParticlesByQualityRung(computeParticles: any, adaptiveQuality: any) {
     if (!Array.isArray(computeParticles) || computeParticles.length === 0) {
       return computeParticles;
     }
@@ -682,7 +682,7 @@
   // counterpart — same publish-throttle shape (force / 250ms / revision-
   // changed gate via lastPublishedAtMS/lastPublishedRevision, reused
   // directly from the shared state object), different attribute set.
-  function applySceneQualityLadderState(mount, state, nowMS, force) {
+  function applySceneQualityLadderState(mount: any, state: any, nowMS: any, force: any) {
     if (!mount || !state) {
       return;
     }
@@ -977,7 +977,7 @@
   }
 
 
-  function applyScenePostFXState(mount, state) {
+  function applyScenePostFXState(mount: any, state: any) {
     if (!mount || !state) {
       return;
     }

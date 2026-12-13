@@ -191,6 +191,12 @@ change and `camera-cut` after a teleport. Without WebGPU's render graph,
 WebGL2 enforces the same ownership by excluding the history targets from
 its ordinary post targets.
 
+For imported WebGPU targets, the graph checks declared usage flags and
+any flags exposed by the bound texture. Omitted flags are unknown. When a
+graph protects read-only history, supply the parent textures for the
+history and output views so the graph can reject two views of the same
+texture. The renderer reports validation errors before drawing the chain.
+
 WebGPU uses a five-sample Catmull–Rom filter for reprojected history. It
 preserves more fine detail through repeated sub-pixel shifts. The resolve
 bounds history with the current frame's neighborhood to limit ringing.

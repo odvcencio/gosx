@@ -42,64 +42,6 @@ type SelenaCompiledMaterial struct {
 	Layout   bindings.Layout
 }
 
-// SelenaUniforms converts a tagged Go struct or map into Selena host uniform
-// overrides. Struct fields use `selena:"name"` when present, then `json:"name"`,
-// then a lower-camel version of the exported Go field name. Slices and arrays
-// are converted to cloned slices so vector/color uniforms are safe to reuse.
-func SelenaUniforms(values any) (map[string]any, error) {
-	if values == nil {
-		return nil, nil
-	}
-	v := reflect.ValueOf(values)
-	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
-		if v.IsNil() {
-			return nil, nil
-		}
-		v = v.Elem()
-	}
-	switch v.Kind() {
-	case reflect.Map:
-		if v.Type().Key().Kind() != reflect.String {
-			return nil, fmt.Errorf("selena uniforms map key must be string, got %s", v.Type().Key())
-		}
-		out := make(map[string]any, v.Len())
-		iter := v.MapRange()
-		for iter.Next() {
-			name := strings.TrimSpace(iter.Key().String())
-			if name == "" {
-				continue
-			}
-			value, err := selenaUniformReflectValue(iter.Value())
-			if err != nil {
-				return nil, fmt.Errorf("uniform %s: %w", name, err)
-			}
-			out[name] = value
-		}
-		return out, nil
-	case reflect.Struct:
-		out := make(map[string]any, v.NumField())
-		t := v.Type()
-		for i := 0; i < v.NumField(); i++ {
-			field := t.Field(i)
-			if !field.IsExported() {
-				continue
-			}
-			name := selenaUniformFieldName(field)
-			if name == "" {
-				continue
-			}
-			value, err := selenaUniformReflectValue(v.Field(i))
-			if err != nil {
-				return nil, fmt.Errorf("uniform %s: %w", name, err)
-			}
-			out[name] = value
-		}
-		return out, nil
-	default:
-		return nil, fmt.Errorf("selena uniforms must be a struct or map, got %s", v.Kind())
-	}
-}
-
 func validateSelenaSurfaceKind(res result.Result, want string) error {
 	got, ok := selenaSurfaceKind(res.Layout)
 	if !ok {
@@ -195,33 +137,6 @@ func selenaCustomMaterial(res result.Result, opts SelenaMaterialOptions) (Custom
 // and intermediate representation need not be retained in a shipped bundle.
 // This avoids compiling shader source at startup or reimplementing backend
 // selection and host binding layout in applications.
-func validateSelenaEnvironmentRefs(layout bindings.Layout, opts SelenaMaterialOptions) error {
-	for _, texture := range layout.Textures {
-		ref, _ := opts.Uniforms[texture.Name].(string)
-		if _, _, isElio, err := ValidateElioResourceRef(ref); isElio {
-			if err != nil {
-				return fmt.Errorf("Selena texture %s: %w", texture.Name, err)
-			}
-			continue
-		}
-		if !strings.HasPrefix(ref, "gosx:environment:") {
-			continue
-		}
-		want := "cube"
-		switch ref {
-		case SelenaEnvironmentRadiance, SelenaEnvironmentIrradiance:
-		case SelenaEnvironmentBRDFLUT:
-			want = "2d"
-		default:
-			return fmt.Errorf("unknown Selena environment resource %q", ref)
-		}
-		if texture.Dimension != want {
-			return fmt.Errorf("Selena texture %s: %s requires %s, got %s", texture.Name, ref, want, texture.Dimension)
-		}
-	}
-	return nil
-}
-
 func validateSelenaUniformValues(layout bindings.Layout, uniforms map[string]any, allowMissing bool) error {
 	// Reserved transforms are supplied per draw and may not have authored
 	// defaults. Validate every authored value without publishing placeholders
@@ -231,9 +146,9 @@ func validateSelenaUniformValues(layout bindings.Layout, uniforms map[string]any
 	for name, value := range uniforms {
 		validation[name] = value
 	}
-	validation["mvp"] = []float64{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
-	validation["modelMatrix"] = validation["mvp"]
-	validation["normalMatrix"] = []float64{1, 0, 0, 0, 1, 0, 0, 0, 1}
+	validation["mvp"] = selenaIdentityMat4
+	validation["modelMatrix"] = selenaIdentityMat4
+	validation["normalMatrix"] = selenaIdentityMat3
 	hasDefault := make(map[string]bool, len(layout.UniformBlock.Defaults))
 	for _, d := range layout.UniformBlock.Defaults {
 		hasDefault[d.Name] = true
@@ -246,7 +161,7 @@ func validateSelenaUniformValues(layout bindings.Layout, uniforms map[string]any
 			validation[field.Name] = selenaZeroValue(field)
 		}
 	}
-	if _, err := bindings.PackUniformsWithDefaults(layout, validation); err != nil {
+	if err := validateSelenaLayoutUniforms(layout, validation, true); err != nil {
 		return fmt.Errorf("Selena material %s: %w", layout.Material, err)
 	}
 	return nil
@@ -283,28 +198,6 @@ func MaterialFromSelena(res result.Result, opts SelenaMaterialOptions) (CustomMa
 
 func compileMaterialFromSelena(res result.Result, opts SelenaMaterialOptions) (CustomMaterial, error) {
 	return adaptSelenaMaterial(res, opts, true)
-}
-
-// selenaZeroValue returns zeros sized for field: its component count times its
-// array length.
-func selenaZeroValue(field bindings.Field) []float64 {
-	components := 1
-	switch field.Type {
-	case "vec2":
-		components = 2
-	case "vec3":
-		components = 3
-	case "vec4":
-		components = 4
-	case "mat3":
-		components = 9
-	case "mat4":
-		components = 16
-	}
-	if field.Count > 1 {
-		components *= field.Count
-	}
-	return make([]float64, components)
 }
 
 func selenaPointsWGSLRuntimeFrameLayout(source string) string {
@@ -346,153 +239,6 @@ func selenaLayoutMap(layout bindings.Layout) map[string]any {
 		return nil
 	}
 	return out
-}
-
-func selenaUniforms(layout bindings.Layout, overrides map[string]any) map[string]any {
-	out := selenaDefaultUniforms(layout)
-	if len(overrides) == 0 {
-		return out
-	}
-	if out == nil {
-		out = make(map[string]any, len(overrides))
-	}
-	//gosx:allow map-range copies each entry independently; order does not matter
-	for name, value := range overrides {
-		if strings.TrimSpace(name) == "" {
-			continue
-		}
-		out[name] = cloneSelenaUniformValue(value)
-	}
-	return out
-}
-
-func selenaDefaultUniforms(layout bindings.Layout) map[string]any {
-	if len(layout.UniformBlock.Defaults) == 0 {
-		return nil
-	}
-	out := make(map[string]any, len(layout.UniformBlock.Defaults))
-	for _, d := range layout.UniformBlock.Defaults {
-		if len(d.Values) == 1 {
-			out[d.Name] = d.Values[0]
-			continue
-		}
-		out[d.Name] = append([]float32(nil), d.Values...)
-	}
-	return out
-}
-
-func cloneSelenaUniformValue(value any) any {
-	switch v := value.(type) {
-	case []float32:
-		return append([]float32(nil), v...)
-	case []float64:
-		return append([]float64(nil), v...)
-	case []int:
-		return append([]int(nil), v...)
-	case []any:
-		return append([]any(nil), v...)
-	default:
-		return value
-	}
-}
-
-func selenaUniformFieldName(field reflect.StructField) string {
-	if tag, ok := field.Tag.Lookup("selena"); ok {
-		name := strings.TrimSpace(strings.Split(tag, ",")[0])
-		if name == "-" {
-			return ""
-		}
-		if name != "" {
-			return name
-		}
-	}
-	if tag, ok := field.Tag.Lookup("json"); ok {
-		name := strings.TrimSpace(strings.Split(tag, ",")[0])
-		if name == "-" {
-			return ""
-		}
-		if name != "" {
-			return name
-		}
-	}
-	return lowerFirstASCII(field.Name)
-}
-
-func selenaUniformReflectValue(value reflect.Value) (any, error) {
-	if !value.IsValid() {
-		return nil, nil
-	}
-	for value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface {
-		if value.IsNil() {
-			return nil, nil
-		}
-		value = value.Elem()
-	}
-	switch value.Kind() {
-	case reflect.Bool, reflect.String,
-		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
-		reflect.Float32, reflect.Float64:
-		return value.Interface(), nil
-	case reflect.Slice, reflect.Array:
-		return selenaUniformSequence(value)
-	default:
-		return nil, fmt.Errorf("unsupported uniform value kind %s", value.Kind())
-	}
-}
-
-func selenaUniformSequence(value reflect.Value) (any, error) {
-	if value.Kind() == reflect.Slice && value.IsNil() {
-		return nil, nil
-	}
-	elem := value.Type().Elem()
-	switch elem.Kind() {
-	case reflect.Float32:
-		out := make([]float32, value.Len())
-		for i := range out {
-			out[i] = float32(value.Index(i).Convert(elem).Float())
-		}
-		return out, nil
-	case reflect.Float64:
-		out := make([]float64, value.Len())
-		for i := range out {
-			out[i] = value.Index(i).Convert(elem).Float()
-		}
-		return out, nil
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		out := make([]int, value.Len())
-		for i := range out {
-			out[i] = int(value.Index(i).Convert(elem).Int())
-		}
-		return out, nil
-	case reflect.String:
-		out := make([]string, value.Len())
-		for i := range out {
-			out[i] = value.Index(i).Convert(elem).String()
-		}
-		return out, nil
-	default:
-		out := make([]any, value.Len())
-		for i := range out {
-			item, err := selenaUniformReflectValue(value.Index(i))
-			if err != nil {
-				return nil, err
-			}
-			out[i] = item
-		}
-		return out, nil
-	}
-}
-
-func lowerFirstASCII(value string) string {
-	if value == "" {
-		return ""
-	}
-	b := []byte(value)
-	if b[0] >= 'A' && b[0] <= 'Z' {
-		b[0] += 'a' - 'A'
-	}
-	return string(b)
 }
 
 // SelenaTargetRequirements reads a target's host contract from a transported

@@ -7,10 +7,10 @@ func Page() Node {
 		<section id="summary">
 			<h2>Summary</h2>
 			<p>
-				three.js is an imperative JavaScript rendering library with a decade-wide addon ecosystem. Scene3D in GoSX v0.61.0 is the typed 3D engine layer of a full-stack Go web framework: you declare scenes, materials, shaders, compute graphs, and physics in Go, and the runtime executes them across WebGPU, a VAO/UBO-accelerated WebGL2 parity backend, Canvas2D, and a pure-Go headless preview renderer.
+				three.js is an imperative JavaScript rendering library. Scene3D is the 3D layer of a Go web framework where scenes, materials, shaders and physics are declared in Go and drawn by WebGPU, WebGL2, Canvas2D or a headless Go preview renderer depending on the scene and device.
 			</p>
 			<p>
-				In v0.61.0 the rendering gap narrowed sharply on modern GPU pipelines while diverging further on architecture: GoSX ships a declarative WebGPU <span class="inline-code">RenderGraph</span> DAG with resource aliasing, 3D froxel volumetrics, clustered many-lights, full extended PBR lobes, GTAO/SSR/RCAS/WBOIT/temporal upscaling, <span class="inline-code">GoSXMipChain</span> BC7 mip streaming, Elio <span class="inline-code">ComputeGraph</span>, Selena Surface v2 with <span class="inline-code">selenaDisplace</span>, and zero-copy binary command rings—while three.js still leads in community addons, built-in GPU path tracing, visual node-graph shading (TSL), non-glTF format loaders, WebXR, and zero-install pure-JS setup.
+				Pick by the work around the canvas rather than by a feature count. Reach for three.js when a standalone JavaScript scene is the whole job. Reach for Scene3D when the scene belongs inside a Go application with server rendering, typed signals and shared physics or animation. The <a href="/docs/scene3d" data-gosx-link="true">Scene3D guide</a> and <a href="/demos/beacon" data-gosx-link="true">Blackglass Coast demo</a> show what the GoSX side feels like in practice.
 			</p>
 			<div class="vs-stat-row">
 				<ui.StatCard Value="Typed Go" Label="scene authoring and lowering" />
@@ -20,35 +20,35 @@ func Page() Node {
 			</div>
 		</section>
 		<section id="overlap">
-			<h2>The Architectural Split</h2>
+			<h2>Two different starting points</h2>
 			<p>
-				Comparing GoSX v0.61.0 and three.js by checkbox count misses how they work. Both draw PBR meshes, extended material lobes, skeletal characters, instanced crowds, shadows, and post-processing chains. The split is how much infrastructure lives inside the core contract versus userland assemblies:
+				Both draw PBR meshes, skeletal characters, instancing, shadows and post-processing. The practical difference is where the surrounding machinery lives. One library keeps a scene in JavaScript and leaves the rest of the application to you. The other keeps the scene in Go beside routing, server rendering and state. Read the coverage table for honest limits on each side rather than a ranking.
 			</p>
 			<ul>
 				<li>
-					<strong>What GoSX integrates in core:</strong>
+					<strong>Integrated in GoSX</strong>
 					server-authored SSR and WASM state, deterministic Go physics and animation graphs, a declarative WebGPU <span class="inline-code">RenderGraph</span> with transient memory aliasing, GPU-driven Hi-Z culling, <span class="inline-code">ComputeGraph</span> (Elio) and <span class="inline-code">Surface v2</span> (Selena) shader pipelines, server-computed capability verdicts, and browser-free golden-hash verification.
 				</li>
 				<li>
-					<strong>What three.js delivers by breadth:</strong>
-					roughly 40 file-format loaders, mature WebXR, <span class="inline-code">TSL</span> node-graph shaders, <span class="inline-code">three-gpu-pathtracer</span>, <span class="inline-code">three-mesh-bvh</span>, React wrappers (<span class="inline-code">react-three-fiber</span> / <span class="inline-code">drei</span>), and a script-tag quickstart with no Go toolchain required.
+					<strong>What three.js offers by breadth</strong>
+					many file-format loaders, mature WebXR, <span class="inline-code">TSL</span> node-graph shaders, <span class="inline-code">three-gpu-pathtracer</span>, <span class="inline-code">three-mesh-bvh</span>, React wrappers (<span class="inline-code">react-three-fiber</span> / <span class="inline-code">drei</span>), and a script-tag quickstart with no Go toolchain required.
 				</li>
 			</ul>
 		</section>
 		<section id="coverage-table">
 			<h2>Coverage by Area</h2>
 			<p>
-				How GoSX v0.61.0 Scene3D compares against three.js across core 3D subsystems:
+				How GoSX Scene3D compares against three.js across core 3D subsystems. Capabilities differ by backend, so check the <a href="/docs/scene3d" data-gosx-link="true">Scene3D guide</a> before relying on a row.
 			</p>
 			<div class="vs-table-wrap">
 				<table class="vs-matrix">
 					<caption>
-						Feature and architecture comparison between GoSX v0.61.0 Scene3D and three.js.
+						Feature and architecture comparison between GoSX Scene3D and three.js.
 					</caption>
 					<thead>
 						<tr>
 							<th scope="col">Area</th>
-							<th scope="col">GoSX v0.61.0 Status</th>
+							<th scope="col">GoSX today</th>
 							<th scope="col">Tradeoffs and Remaining Gaps</th>
 						</tr>
 					</thead>
@@ -155,9 +155,9 @@ func Page() Node {
 			</p>
 		</section>
 		<section id="gosx-leads">
-			<h2>Where GoSX v0.61.0 Leads</h2>
+			<h2>Integrated in GoSX</h2>
 			<p>
-				These capabilities are integrated into Scene3D and the GoSX runtime rather than assembled from third-party examples:
+				These pieces ship with Scene3D and the GoSX runtime rather than coming from third-party examples. They matter most when the scene shares state with the rest of a Go application. Try them in <a href="/demos/beacon" data-gosx-link="true">Blackglass Coast</a> and the <a href="/docs/guides/smoke" data-gosx-link="true">smoke simulation guide</a> before designing around any single item.
 			</p>
 			<ul>
 				<li>
@@ -191,18 +191,18 @@ func Page() Node {
 			</ul>
 		</section>
 		<section id="threejs-leads">
-			<h2>Where three.js Still Leads</h2>
+			<h2>Where three.js fits naturally</h2>
 			<p>
-				GoSX v0.61.0 closes many renderer and material gaps, but four areas remain decisive advantages for three.js:
+				Scene3D has clear limits here, and naming them early saves a rewrite. The areas below are where a JavaScript-first team may feel at home fastest.
 			</p>
 			<ul>
 				<li>
 					<strong>Third-party ecosystem and community addons.</strong>
-					<span class="inline-code">three/addons</span>, <span class="inline-code">three-mesh-bvh</span> (client-side triangle BVH acceleration on arbitrary loaded meshes), <span class="inline-code">react-three-fiber</span>, <span class="inline-code">drei</span>, Rapier bindings, and a decade of browser/driver workarounds have a breadth GoSX cannot match.
+					<span class="inline-code">three/addons</span>, <span class="inline-code">three-mesh-bvh</span>, <span class="inline-code">react-three-fiber</span> and <span class="inline-code">drei</span> give JavaScript teams familiar assembly points that Scene3D does not aim to mirror.
 				</li>
 				<li>
-					<strong>Built-in GPU path tracer.</strong>
-					Projects such as <span class="inline-code">three-gpu-pathtracer</span> bring interactive progressive path tracing directly into the browser. GoSX focuses on real-time raster/compute pipelines and pure-Go headless reference frames (<span class="inline-code">scene/preview</span>) rather than an interactive browser path tracer.
+					<strong>A path tracer through addons.</strong>
+					Projects such as <span class="inline-code">three-gpu-pathtracer</span> add interactive progressive path tracing in the browser. Scene3D focuses on real-time raster and compute pipelines plus pure-Go headless reference frames through <span class="inline-code">scene/preview</span>, and it has no interactive browser path tracer.
 				</li>
 				<li>
 					<strong>Visual and programmatic node-graph shader authoring (TSL).</strong>
@@ -213,8 +213,8 @@ func Page() Node {
 					three.js works from a single HTML file with an import map or <span class="inline-code">npm install three</span>. Scene3D is built around the Go compiler and <span class="inline-code">gosx</span> CLI workflow.
 				</li>
 				<li>
-					<strong>Non-glTF format loaders, Draco, and WebXR.</strong>
-					three.js reads ~40 formats (FBX, OBJ, USDZ, PLY, STL) and decodes Draco meshes; Scene3D reads glTF 2.0 / GLB (with <span class="inline-code">EXT_meshopt_compression</span> and worker decode, but no Draco) and has no WebXR session path.
+					<strong>Non-glTF formats, Draco and WebXR.</strong>
+					three.js reads formats beyond glTF depending on the loader you choose, and it supports WebXR sessions. Scene3D reads glTF 2.0 and GLB with <span class="inline-code">EXT_meshopt_compression</span> and worker decode, but it has no Draco decoder and no WebXR session path.
 				</li>
 			</ul>
 		</section>
@@ -247,7 +247,10 @@ func Page() Node {
 					You drive real-time worker simulations over a zero-copy <span class="inline-code">CommandRing</span> or bind scene state to CSS custom properties and signals.
 				</li>
 				<li>
-					You need server-enforced capability verdicts, default GPU memory caps, and deterministic CI visual assertions without a browser or GPU.
+					You need server-checked capability verdicts, GPU memory caps and deterministic visual checks without a browser or GPU.
+				</li>
+				<li>
+					Try the <a href="/demos/beacon" data-gosx-link="true">Blackglass Coast demo</a> and read <a href="/docs/scene3d-performance" data-gosx-link="true">Scene3D performance</a> to judge phone fit before committing a project.
 				</li>
 			</ul>
 			<h3>Neither is a drop-in for the other</h3>

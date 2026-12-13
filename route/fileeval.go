@@ -454,6 +454,13 @@ func evalIdent(name string, env fileRenderEnv) any {
 		return nil
 	}
 	if value, ok := env.lookupValue(name); ok {
+		switch binding := value.(type) {
+		case *componentSpreadError:
+			binding.renderer.renderError(binding.cause)
+			return nil
+		case *scenePropsBinding:
+			return binding.props
+		}
 		return value
 	}
 	if env.funcs != nil {

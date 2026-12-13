@@ -64,6 +64,7 @@ func objectProofSchemaMatchesType(t reflect.Type) bool {
 		{"BlendMode", reflect.TypeFor[string](), "json:\"blendMode,omitempty\""},
 		{"RenderPass", reflect.TypeFor[string](), "json:\"renderPass,omitempty\""},
 		{"Wireframe", reflect.TypeFor[*bool](), "json:\"wireframe,omitempty\""},
+		{"DoubleSided", reflect.TypeFor[*bool](), "json:\"doubleSided,omitempty\""},
 		{"LineDash", reflect.TypeFor[*bool](), "json:\"lineDash,omitempty\""},
 		{"DashSize", reflect.TypeFor[float64](), "json:\"dashSize,omitempty\""},
 		{"GapSize", reflect.TypeFor[float64](), "json:\"gapSize,omitempty\""},
@@ -414,6 +415,11 @@ func provenObjectFieldsEqual(a, b *ObjectIR, omitted objectProofOmissions) bool 
 	}
 	if a.Wireframe != nil || b.Wireframe != nil {
 		if a.Wireframe == nil || b.Wireframe == nil || *a.Wireframe != *b.Wireframe {
+			return false
+		}
+	}
+	if a.DoubleSided != nil || b.DoubleSided != nil {
+		if a.DoubleSided == nil || b.DoubleSided == nil || *a.DoubleSided != *b.DoubleSided {
 			return false
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"m31labs.dev/gosx/det"
+	"m31labs.dev/gosx/internal/scenelens"
 )
 
 // PerspectiveFit defines a fixed-pitch perspective composition in normalized
@@ -88,6 +89,26 @@ func CameraRay(c IRCamera, x, y, width, height float64) (Ray, error) {
 	}
 	if width <= 0 || height <= 0 || x < 0 || y < 0 || x > width || y > height {
 		return Ray{}, fmt.Errorf("pointer outside a valid viewport")
+	}
+	if c.Kind == "orthographic" {
+		for _, v := range []float64{c.Left, c.Right, c.Bottom, c.Top, c.Zoom} {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return Ray{}, fmt.Errorf("non-finite camera ray")
+			}
+		}
+		left, right, bottom, top := scenelens.OrthoBounds(c.Left, c.Right, c.Bottom, c.Top, c.Zoom, width, height)
+		lx := left + x/width*(right-left)
+		ly := top - y/height*(top-bottom)
+		rot := Rotate(c.RotationX, c.RotationY, c.RotationZ)
+		originOff := rotateControlPoint(Vec3(lx, ly, 0), rot)
+		origin := Vec3(c.X+originOff.X, c.Y+originOff.Y, c.Z+originOff.Z)
+		dir := normalizeVector(rotateControlPoint(Vec3(0, 0, -1), rot))
+		for _, v := range []float64{lx, ly, origin.X, origin.Y, origin.Z, dir.X, dir.Y, dir.Z} {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return Ray{}, fmt.Errorf("non-finite camera ray")
+			}
+		}
+		return Ray{Origin: origin, Direction: dir}, nil
 	}
 	fov := c.FOV
 	if height > width && c.PortraitFOV > 0 {

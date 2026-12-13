@@ -14,6 +14,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { loadMaterialOverride } = require("./scene3d-material-override-fixture.ts");
 
 const srcDir = path.join(__dirname, "bootstrap-src");
 const SHARED_API_EXPORT_MARKER = "// Scene3D shared API";
@@ -318,11 +319,8 @@ test("instanced GLB batching carries specular factors and preserves genuine omis
 });
 
 test("mount model override plumbing applies specular factors to raw and inline material", () => {
-  const mountSource = readRuntimeSource("mount-webgl.ts");
   const context = createSceneCoreContext();
-  runFragment(context, sliceBetween(mountSource,
-    "function sceneModelMaterialOverrideSource",
-    "function sceneModelTransformMeshFloats"), "mount-override-extract.js");
+  loadMaterialOverride(context);
 
   const applied = callIn(context,
     'sceneApplyMaterialOverride({ material: { specularIntensity: 1, specularColor: [1, 1, 1], color: "#ffffff" } }, { specularIntensity: 0, specularColor: [0, 0, 0] })');
@@ -373,11 +371,8 @@ test("mount model override plumbing applies specular factors to raw and inline m
 });
 
 test("instanced GLB -> override chain preserves asset-authored specular factors", () => {
-  const mountSource = readRuntimeSource("mount-webgl.ts");
   const context = createSceneCoreContext();
-  runFragment(context, sliceBetween(mountSource,
-    "function sceneModelMaterialOverrideSource",
-    "function sceneModelTransformMeshFloats"), "mount-override-extract.js");
+  loadMaterialOverride(context);
 
   // The chain runs the real instanced-GLB batch normalization, the real
   // batch-to-models conversion and the real override application against a
@@ -631,4 +626,65 @@ test("explicit CSS var resolution resolves specular factors across all collectio
   const resolvedProfileKey = profileKeyOf(JSON.stringify(result.m.specularColor));
   assert.strictEqual(resolvedProfileKey, profileKeyOf("[0.5, 0.5, 0.5]"));
   assert.notStrictEqual(resolvedProfileKey, profileKeyOf("null"));
+});
+
+test("WebGL PBR shaders upload and consume the effective specular factors", () => {
+  // Production path (client/runtime/scene3d/webgl.ts):
+  // scenePBRCacheBaseUniforms lists bare "specularF0 specularF90" and
+  // scenePBRProgramLocations (via scenePBRUniformLocations) looks each
+  // uniform up as "u_" + name — matching the u_specularF0 / u_specularF90
+  // shader declarations. There is no explicit gl.getUniformLocation for
+  // these factors in the current path.
+  const ts = require("node:module").createRequire(path.join(__dirname, "..", "runtime", "package.json"))("typescript");
+  const source = readRuntimeSource("webgl.ts");
+  const slice = (startMarker, endMarker) => {
+    const start = source.indexOf(startMarker);
+    assert.ok(start >= 0, "start marker located: " + startMarker);
+    const end = source.indexOf(endMarker, start + startMarker.length);
+    assert.ok(end > start, "end marker located after start: " + endMarker);
+    return source.slice(start, end);
+  };
+  const production = [
+    slice("function scenePBRProgramLocations", "function scenePBRBuildProgram"),
+    slice("function scenePBRUniformLocations", "function scenePBRSubmitInitialProgram"),
+    slice("function scenePBRCacheBaseUniforms", "function scenePBRCustomUniformName"),
+  ].join("\n");
+  const transpiled = ts.transpileModule(production, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+
+  // The shader declares and consumes only the u_-prefixed effective factors.
+  assert.ok(source.includes('"uniform vec3 u_specularF0;"'), "u_specularF0 declaration located");
+  assert.ok(source.includes('"uniform float u_specularF90;"'), "u_specularF90 declaration located");
+  assert.ok(source.includes('"    vec3 specF0 = u_specularF0;"'), "fragment consumes u_specularF0");
+  assert.ok(source.includes('"    float specF90 = u_specularF90;"'), "fragment consumes u_specularF90");
+
+  const context = vm.createContext({ console });
+  // scenePBRTagUBOs only annotates the returned record; identity here keeps
+  // the real location lookup under test unchanged.
+  vm.runInContext("scenePBRTagUBOs = (gl, program, uniforms) => uniforms;", context);
+  runFragment(context, transpiled, "webgl-specular-uniform-locations.js");
+
+  const lookedUp = [];
+  const gl = {
+    getUniformLocation: (program, name) => { lookedUp.push(name); return "loc:" + name; },
+    getAttribLocation: (program, name) => { throw new Error("attribute lookup must not run"); },
+  };
+  context.__gl = gl;
+  context.__program = { name: "program" };
+  const uniforms = callIn(context, "scenePBRCacheBaseUniforms(__gl, __program)");
+
+  // Real keys, looked up exclusively via the u_ prefix.
+  assert.strictEqual(uniforms.specularF0, "loc:u_specularF0");
+  assert.strictEqual(uniforms.specularF90, "loc:u_specularF90");
+  assert.strictEqual(lookedUp.includes("specularF0"), false);
+  assert.strictEqual(lookedUp.includes("specularF90"), false);
+  assert.strictEqual(lookedUp.includes("u_specularF0"), true);
+  assert.strictEqual(lookedUp.includes("u_specularF90"), true);
+  // Neighboring specular uniforms on the same shared spec ride the same path.
+  assert.strictEqual(uniforms.specularColorLog, "loc:u_specularColorLog");
+  assert.strictEqual(uniforms.hasSpecularIntensityMap, "loc:u_hasSpecularIntensityMap");
+  assert.strictEqual(uniforms.specularIntensityMap, "loc:u_specularIntensityMap");
+  assert.strictEqual(uniforms.hasSpecularColorMap, "loc:u_hasSpecularColorMap");
+  assert.strictEqual(uniforms.specularColorMap, "loc:u_specularColorMap");
 });

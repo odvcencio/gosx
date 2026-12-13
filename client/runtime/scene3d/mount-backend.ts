@@ -13,7 +13,7 @@
  * @property {string} backend
  * @property {string[]} degradedFeatures
  */
-  function gosxSceneEmit(level, msg, fields) {
+  function gosxSceneEmit(level: any, msg: any, fields: any) {
     try {
       if (typeof window !== "undefined" && typeof window.__gosx_emit === "function") {
         window.__gosx_emit(level, "scene3d", msg, fields || {});
@@ -49,16 +49,16 @@
             return sceneDebugReadSnapshot(record, "summary");
           }).filter(Boolean);
         },
-        inspect(surfaceID) {
+        inspect(surfaceID: any) {
           const record = sceneDebugFindSurface(registry, surfaceID);
           return record ? sceneDebugReadSnapshot(record, "full") : null;
         },
-        captureFrame(surfaceID) {
+        captureFrame(surfaceID: any) {
           const record = sceneDebugFindSurface(registry, surfaceID);
           if (!record || typeof record.captureFrame !== "function") {
             return { surfaceID: String(surfaceID || ""), dataURL: null, reason: "surface-not-found" };
           }
-          /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ try {
+          try {
             return sceneDebugClone(record.captureFrame(), 4);
           } catch (err) {
             return {
@@ -69,19 +69,19 @@
             };
           }
         },
-        getDiagnostics(surfaceID) {
+        getDiagnostics(surfaceID: any) {
           const snapshot = this.inspect(surfaceID);
           return snapshot && Array.isArray(snapshot.diagnostics) ? snapshot.diagnostics : [];
         },
-        getFeatureMatrix(surfaceID) {
+        getFeatureMatrix(surfaceID: any) {
           const snapshot = this.inspect(surfaceID);
           return snapshot && snapshot.features ? snapshot.features : {};
         },
-        getGPUResources(surfaceID) {
+        getGPUResources(surfaceID: any) {
           const snapshot = this.inspect(surfaceID);
           return snapshot && snapshot.gpuResources ? snapshot.gpuResources : {};
         },
-        getLastPick(surfaceID) {
+        getLastPick(surfaceID: any) {
           const snapshot = this.inspect(surfaceID);
           return snapshot && snapshot.lastPick ? snapshot.lastPick : null;
         },
@@ -98,12 +98,12 @@
     return registry;
   }
 
-  function sceneDebugSurfaceRecords(registry) {
-    const records = [];
+  function sceneDebugSurfaceRecords(registry: any) {
+    const records: any[] = [];
     if (!registry || typeof registry.forEach !== "function") {
       return records;
     }
-    registry.forEach(function(record) {
+    registry.forEach(function(record: any) {
       if (record) {
         records.push(record);
       }
@@ -111,7 +111,7 @@
     return records;
   }
 
-  function sceneDebugFindSurface(registry, surfaceID) {
+  function sceneDebugFindSurface(registry: any, surfaceID: any) {
     const records = sceneDebugSurfaceRecords(registry);
     if (records.length === 0) {
       return null;
@@ -129,11 +129,11 @@
     return null;
   }
 
-  function sceneDebugReadSnapshot(record, mode) {
+  function sceneDebugReadSnapshot(record: any, mode: any) {
     if (!record || typeof record.snapshot !== "function") {
       return null;
     }
-    /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ try {
+    try {
       return sceneDebugClone(record.snapshot(mode || "full"), 6);
     } catch (err) {
       return {
@@ -150,7 +150,7 @@
     }
   }
 
-  function sceneDebugRegisterSurface(record) {
+  function sceneDebugRegisterSurface(record: any) {
     const registry = sceneDebugRegistry();
     if (!registry || !record) {
       return function() {};
@@ -163,7 +163,7 @@
     };
   }
 
-  function sceneDebugClone(value, depth, seen) {
+  function sceneDebugClone(value: any, depth: any, seen?: any): any {
     if (value == null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
       return value;
     }
@@ -179,7 +179,7 @@
     }
     seen.push(value);
     if (Array.isArray(value)) {
-      const out = [];
+      const out: any[] = [];
       for (let i = 0; i < value.length; i += 1) {
         const next = sceneDebugClone(value[i], depth - 1, seen);
         if (next !== undefined) {
@@ -189,12 +189,12 @@
       seen.pop();
       return out;
     }
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView && ArrayBuffer.isView(value)) {
-      const slice = Array.prototype.slice.call(value, 0, Math.min(value.length || 0, 64));
+    if (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView && ArrayBuffer.isView(value)) {
+      const slice = Array.prototype.slice.call(value, 0, Math.min((value as any).length || 0, 64));
       seen.pop();
       return {
-        /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ type: value.constructor && value.constructor.name ? value.constructor.name : "TypedArray",
-        length: value.length || 0,
+        type: value.constructor && value.constructor.name ? value.constructor.name : "TypedArray",
+        length: (value as any).length || 0,
         preview: slice,
       };
     }
@@ -206,7 +206,7 @@
       seen.pop();
       return node;
     }
-    const out = {};
+    const out: Record<string, any> = {};
     for (const key of Object.keys(value)) {
       const next = sceneDebugClone(value[key], depth - 1, seen);
       if (next !== undefined) {
@@ -217,12 +217,12 @@
     return out;
   }
 
-  function sceneDebugMountID(mount, engineID) {
+  function sceneDebugMountID(mount: any, engineID: any) {
     const mountID = mount && mount.id ? String(mount.id) : "";
     return mountID || String(engineID || "");
   }
 
-  function sceneDebugAttr(mount, name) {
+  function sceneDebugAttr(mount: any, name: any) {
     if (!mount || typeof mount.getAttribute !== "function") {
       return "";
     }
@@ -230,12 +230,12 @@
     return value == null ? "" : String(value);
   }
 
-  function sceneDebugAttrNumber(mount, name) {
+  function sceneDebugAttrNumber(mount: any, name: any) {
     const value = Number(sceneDebugAttr(mount, name));
     return Number.isFinite(value) ? value : 0;
   }
 
-  function sceneDebugAddFeature(features, name, count) {
+  function sceneDebugAddFeature(features: any, name: any, count: any) {
     const key = String(name || "").trim();
     const n = Math.max(0, Math.floor(sceneNumber(count == null ? 1 : count, 0)));
     if (!key || n <= 0) {
@@ -244,18 +244,18 @@
     features[key] = (features[key] || 0) + n;
   }
 
-  function sceneDebugKindFeature(prefix, kind, fallback) {
+  function sceneDebugKindFeature(prefix: any, kind: any, fallback: any) {
     const value = String(kind || fallback || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "");
     return value ? prefix + "." + value : "";
   }
 
-  function sceneDebugCollectionArray(value) {
+  function sceneDebugCollectionArray(value: any) {
     if (Array.isArray(value)) {
       return value;
     }
     if (value && typeof value.forEach === "function" && typeof value.size === "number") {
-      const out = [];
-      value.forEach(function(entry) {
+      const out: any[] = [];
+      value.forEach(function(entry: any) {
         out.push(entry);
       });
       return out;
@@ -263,17 +263,21 @@
     return [];
   }
 
-  const SCENE_MOUNT_WATER_SOURCE_ID_FIELDS = ["computeSource", "materialSource"];
-  const SCENE_MOUNT_WATER_SOURCE_FILE_MAP_FIELDS = ["computeSourceFiles", "materialSourceFiles"];
-  const SCENE_MOUNT_WATER_SHADER_STRING_FIELDS = [
-    "seedWGSL", "dropWGSL", "displacementWGSL", "simulationWGSL", "normalWGSL", "causticsWGSL",
-    "poolVertexWGSL", "poolFragmentWGSL", "surfaceVertexWGSL", "surfaceFragmentWGSL", "surfaceBelowFragmentWGSL",
-    "objectShadowWGSL", "objectMeshShadowVertexWGSL", "objectMeshShadowFragmentWGSL",
+  // Ordered water field descriptors shared by manifest extraction and bundle hydration.
+  // [name, isStringMap]: string fields are validated with trim() but copied verbatim;
+  // map fields are copied by sceneWaterMountStringMap (own string entries only).
+  const SCENE_MOUNT_WATER_FIELDS = [
+    ["computeSource", 0], ["materialSource", 0],
+    ["computeSourceFiles", 1], ["materialSourceFiles", 1],
+    ["seedWGSL", 0], ["dropWGSL", 0], ["displacementWGSL", 0], ["simulationWGSL", 0],
+    ["normalWGSL", 0], ["causticsWGSL", 0], ["poolVertexWGSL", 0], ["poolFragmentWGSL", 0],
+    ["surfaceVertexWGSL", 0], ["surfaceFragmentWGSL", 0], ["surfaceBelowFragmentWGSL", 0],
+    ["objectShadowWGSL", 0], ["objectMeshShadowVertexWGSL", 0], ["objectMeshShadowFragmentWGSL", 0],
   ];
 
-  function sceneWaterMountStringMap(value) {
+  function sceneWaterMountStringMap(value: any) {
     if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-    const out = {};
+    const out: Record<string, any> = {};
     let count = 0;
     for (const key in value) {
       if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
@@ -285,7 +289,7 @@
   }
 
   function sceneMountedWaterShaderSources() {
-    const out = {};
+    const out: Record<string, any> = {};
     const script = typeof document !== "undefined" && document.getElementById ? document.getElementById("gosx-manifest") : null;
     // Prefer the parse the bootstrap runtime already published: it saves a
     // full re-parse of the manifest text, and on a page that opted into
@@ -305,24 +309,12 @@
           const id = typeof water.id === "string" && water.id ? water.id : ("scene-water-" + wi);
           const record = out[id] || { id };
           let changed = false;
-          for (let fi = 0; fi < SCENE_MOUNT_WATER_SOURCE_ID_FIELDS.length; fi += 1) {
-            const name = SCENE_MOUNT_WATER_SOURCE_ID_FIELDS[fi];
-            if (typeof water[name] === "string" && water[name].trim()) {
-              record[name] = water[name];
-              changed = true;
-            }
-          }
-          for (let fi = 0; fi < SCENE_MOUNT_WATER_SOURCE_FILE_MAP_FIELDS.length; fi += 1) {
-            const name = SCENE_MOUNT_WATER_SOURCE_FILE_MAP_FIELDS[fi];
-            const files = sceneWaterMountStringMap(water[name]);
-            if (files) {
-              record[name] = files;
-              changed = true;
-            }
-          }
-          for (let fi = 0; fi < SCENE_MOUNT_WATER_SHADER_STRING_FIELDS.length; fi += 1) {
-            const name = SCENE_MOUNT_WATER_SHADER_STRING_FIELDS[fi];
-            if (typeof water[name] === "string" && water[name].trim()) {
+          for (let fi = 0; fi < SCENE_MOUNT_WATER_FIELDS.length; fi += 1) {
+            const name = SCENE_MOUNT_WATER_FIELDS[fi][0];
+            if (SCENE_MOUNT_WATER_FIELDS[fi][1]) {
+              const files = sceneWaterMountStringMap(water[name]);
+              if (files) { record[name] = files; changed = true; }
+            } else if (typeof water[name] === "string" && water[name].trim()) {
               record[name] = water[name];
               changed = true;
             }
@@ -334,42 +326,44 @@
     return out;
   }
 
-  function sceneHydrateBundleWaterShaderSources(bundle, sources) {
+  function sceneHydrateBundleWaterShaderSources(bundle: any, sources: any) {
     if (!bundle || !Array.isArray(bundle.waterSystems) || !sources || typeof sources !== "object") return bundle;
-    bundle.waterSystems = bundle.waterSystems.map(function(entry, index) {
+    const sourceKeys = Object.keys(sources);
+    const singleSource = sourceKeys.length === 1 ? sources[sourceKeys[0]] : null;
+    bundle.waterSystems = bundle.waterSystems.map(function(entry: any, index: any) {
       if (!entry || typeof entry !== "object") return entry;
       const id = typeof entry.id === "string" && entry.id ? entry.id : ("scene-water-" + index);
-      const source = sources[id] || (Object.keys(sources).length === 1 ? sources[Object.keys(sources)[0]] : null);
+      const source = sources[id] || singleSource;
       if (!source || typeof source !== "object") return entry;
       let hydrated = null;
-      for (let fi = 0; fi < SCENE_MOUNT_WATER_SOURCE_ID_FIELDS.length; fi += 1) {
-        const name = SCENE_MOUNT_WATER_SOURCE_ID_FIELDS[fi];
-        if (typeof entry[name] === "string" && entry[name].trim()) continue;
-        if (typeof source[name] !== "string" || !source[name].trim()) continue;
+      for (let fi = 0; fi < SCENE_MOUNT_WATER_FIELDS.length; fi += 1) {
+        const name = SCENE_MOUNT_WATER_FIELDS[fi][0];
+        const isMap = SCENE_MOUNT_WATER_FIELDS[fi][1];
+        // Never overwrite a field the bundle already carries. For maps check
+        // for a string entry in place instead of cloning via the string-map helper.
+        let hasValue = false;
+        if (isMap) {
+          const existing = entry[name];
+          if (existing && typeof existing === "object" && !Array.isArray(existing)) {
+            for (const key in existing) {
+              if (Object.prototype.hasOwnProperty.call(existing, key) && typeof existing[key] === "string") { hasValue = true; break; }
+            }
+          }
+        } else {
+          hasValue = typeof entry[name] === "string" && entry[name].trim().length > 0;
+        }
+        if (hasValue) continue;
+        const value = isMap ? sceneWaterMountStringMap(source[name]) : (typeof source[name] === "string" && source[name].trim() ? source[name] : null);
+        if (!value) continue;
         if (!hydrated) hydrated = Object.assign({}, entry);
-        hydrated[name] = source[name];
-      }
-      for (let fi = 0; fi < SCENE_MOUNT_WATER_SOURCE_FILE_MAP_FIELDS.length; fi += 1) {
-        const name = SCENE_MOUNT_WATER_SOURCE_FILE_MAP_FIELDS[fi];
-        if (sceneWaterMountStringMap(entry[name])) continue;
-        const files = sceneWaterMountStringMap(source[name]);
-        if (!files) continue;
-        if (!hydrated) hydrated = Object.assign({}, entry);
-        hydrated[name] = files;
-      }
-      for (let fi = 0; fi < SCENE_MOUNT_WATER_SHADER_STRING_FIELDS.length; fi += 1) {
-        const name = SCENE_MOUNT_WATER_SHADER_STRING_FIELDS[fi];
-        if (typeof entry[name] === "string" && entry[name].trim()) continue;
-        if (typeof source[name] !== "string" || !source[name].trim()) continue;
-        if (!hydrated) hydrated = Object.assign({}, entry);
-        hydrated[name] = source[name];
+        hydrated[name] = value;
       }
       return hydrated || entry;
     });
     return bundle;
   }
 
-  function scenePublishWaterShaderSourcesToMount(mount, canvas, sources) {
+  function scenePublishWaterShaderSourcesToMount(mount: any, canvas: any, sources: any) {
     if (canvas) {
       canvas.__gosxScene3DWaterShaderSources = sources;
     }
@@ -382,7 +376,21 @@
     }
   }
 
-  function publishSceneWaterStateSnapshot(mount, sceneState) {
+  const SCENE_WATER_ATTR_PREFIX = "data-gosx-scene3d-water-";
+  type SceneWaterMount = Element & { __gosxScene3DWaterFrameSeq?: number; __gosxScene3DWaterSimulationSeq?: number };
+  type SceneWaterSeqProp = "__gosxScene3DWaterFrameSeq" | "__gosxScene3DWaterSimulationSeq";
+  function sceneWaterSetAttr(mount: SceneWaterMount, suffix: string, value: string) { setAttrValue(mount, SCENE_WATER_ATTR_PREFIX + suffix, value); }
+  // Monotonic counter kept exactly in JS; DOM published on first and every 15th tick.
+  // No string/closure allocation on ticks that do not publish.
+  function sceneWaterNextSeq(mount: SceneWaterMount, prop: SceneWaterSeqProp, suffix: string): number {
+    const current = Number(mount[prop]);
+    const next = (Number.isFinite(current) ? current : 0) + 1;
+    mount[prop] = next;
+    if (next === 1 || next % 15 === 0) sceneWaterSetAttr(mount, suffix, String(next));
+    return next;
+  }
+
+  function publishSceneWaterStateSnapshot(mount: any, sceneState: any) {
     if (!mount || typeof mount.setAttribute !== "function") return;
     const systems = Array.isArray(sceneState && sceneState.waterSystems) ? sceneState.waterSystems : [];
     let objectSystems = 0;
@@ -396,7 +404,7 @@
     let poolWidth = 0;
     let poolHeight = 0;
     let poolLength = 0;
-    systems.forEach(function(system, index) {
+    systems.forEach(function(system: any, index: any) {
       if (!system || typeof system !== "object") return;
       const shape = String(system.poolShape || "");
       const rounded = shape.toLowerCase().indexOf("rounded") >= 0 && sceneNumber(system.cornerRadius, 0) > 0.0001;
@@ -416,23 +424,23 @@
         poolLength = sceneNumber(system.poolLength, 0);
       }
     });
-    mount.setAttribute("data-gosx-scene3d-water-state-systems", String(systems.length));
-    mount.setAttribute("data-gosx-scene3d-water-state-object-systems", String(objectSystems));
-    mount.setAttribute("data-gosx-scene3d-water-state-rounded-systems", String(roundedSystems));
-    mount.setAttribute("data-gosx-scene3d-water-state-caustic-systems", String(causticSystems));
-    mount.setAttribute("data-gosx-scene3d-water-state-reflection-systems", String(reflectionSystems));
-    mount.setAttribute("data-gosx-scene3d-water-state-refraction-systems", String(refractionSystems));
-    mount.setAttribute("data-gosx-scene3d-water-state-active-object", activeObject);
-    mount.setAttribute("data-gosx-scene3d-water-state-pool-shape", poolShape);
-    mount.setAttribute("data-gosx-scene3d-water-state-corner-radius", String(cornerRadius));
-    mount.setAttribute("data-gosx-scene3d-water-state-pool-width", String(poolWidth));
-    mount.setAttribute("data-gosx-scene3d-water-state-pool-height", String(poolHeight));
-    mount.setAttribute("data-gosx-scene3d-water-state-pool-length", String(poolLength));
+    mount.setAttribute(SCENE_WATER_ATTR_PREFIX + "state-systems", String(systems.length));
+    mount.setAttribute(SCENE_WATER_ATTR_PREFIX + "state-object-systems", String(objectSystems));
+    mount.setAttribute(SCENE_WATER_ATTR_PREFIX + "state-rounded-systems", String(roundedSystems));
+    mount.setAttribute(SCENE_WATER_ATTR_PREFIX + "state-caustic-systems", String(causticSystems));
+    mount.setAttribute(SCENE_WATER_ATTR_PREFIX + "state-reflection-systems", String(reflectionSystems));
+    mount.setAttribute(SCENE_WATER_ATTR_PREFIX + "state-refraction-systems", String(refractionSystems));
+    mount.setAttribute(SCENE_WATER_ATTR_PREFIX + "state-active-object", activeObject);
+    mount.setAttribute(SCENE_WATER_ATTR_PREFIX + "state-pool-shape", poolShape);
+    mount.setAttribute(SCENE_WATER_ATTR_PREFIX + "state-corner-radius", String(cornerRadius));
+    mount.setAttribute(SCENE_WATER_ATTR_PREFIX + "state-pool-width", String(poolWidth));
+    mount.setAttribute(SCENE_WATER_ATTR_PREFIX + "state-pool-height", String(poolHeight));
+    mount.setAttribute(SCENE_WATER_ATTR_PREFIX + "state-pool-length", String(poolLength));
   }
 
-  function sceneWaterSystemsPaused(sceneState) {
+  function sceneWaterSystemsPaused(sceneState: any) {
     const systems = Array.isArray(sceneState && sceneState.waterSystems) ? sceneState.waterSystems : [];
-    return systems.length > 0 && systems.every(function(system) {
+    return systems.length > 0 && systems.every(function(system: any) {
       return sceneBool(system && system.paused, false);
     });
   }
@@ -441,7 +449,7 @@
   // attributes are sufficient for release probes to distinguish a working,
   // advancing renderer from an unsupported, paused, or suspended scene. The
   // much larger shader/source diagnostics remain behind the debug flag below.
-  function publishSceneWaterLifecycleState(mount, sceneState, lifecycle, disposed) {
+  function publishSceneWaterLifecycleState(mount: any, sceneState: any, lifecycle: any, disposed: any) {
     if (!mount || typeof mount.setAttribute !== "function") return;
     const systems = Array.isArray(sceneState && sceneState.waterSystems) ? sceneState.waterSystems : [];
     if (!systems.length) return;
@@ -453,43 +461,33 @@
     else if (!pageVisible) state = "page-hidden";
     else if (!inViewport) state = "offscreen";
     else if (paused) state = "paused";
-    setAttrValue(mount, "data-gosx-scene3d-water-paused", paused ? "true" : "false");
-    setAttrValue(mount, "data-gosx-scene3d-water-lifecycle", state);
+    sceneWaterSetAttr(mount, "paused", paused ? "true" : "false");
+    sceneWaterSetAttr(mount, "lifecycle", state);
   }
 
-  function publishSceneWaterRendererState(mount, sceneState, renderer, reason) {
+  function publishSceneWaterRendererState(mount: any, sceneState: any, renderer: any, reason: any) {
     if (!mount || typeof mount.setAttribute !== "function") return;
     const systems = Array.isArray(sceneState && sceneState.waterSystems) ? sceneState.waterSystems : [];
     if (!systems.length) return;
     const active = Boolean(renderer && (renderer.kind === "webgpu" || renderer.kind === "webgl"));
-    setAttrValue(mount, "data-gosx-scene3d-water-renderer", active ? "active" : "unsupported");
+    sceneWaterSetAttr(mount, "renderer", active ? "active" : "unsupported");
     const unsupportedReason = active ? "" : (reason || "water-renderer-unavailable");
-    setAttrValue(mount, "data-gosx-scene3d-water-unsupported-reason", unsupportedReason);
+    sceneWaterSetAttr(mount, "unsupported-reason", unsupportedReason);
   }
 
-  function recordSceneWaterFrame(mount, bundle, sceneTime: number, outcome?: unknown) {
+  function recordSceneWaterFrame(mount: any, bundle: any, sceneTime: number, outcome?: unknown) {
     if (outcome === "submitted") recordOceanWater(mount, bundle, sceneTime);
     if (!mount || typeof mount.setAttribute !== "function" || !bundle ||
         !Array.isArray(bundle.waterSystems) || bundle.waterSystems.length === 0) return;
-    const current = Number(mount.__gosxScene3DWaterFrameSeq);
-    const next = (Number.isFinite(current) ? current : 0) + 1;
-    mount.__gosxScene3DWaterFrameSeq = next;
     // Keep the exact counter in JS for probes while publishing to DOM at 4 Hz
     // on a 60 FPS scene. This preserves a monotonic liveness signal without a
     // style/MutationObserver-visible attribute write on every frame.
-    if (next === 1 || next % 15 === 0) {
-      setAttrValue(mount, "data-gosx-scene3d-water-frame-seq", String(next));
-    }
-    const advancesSimulation = bundle.waterSystems.some(function(system) {
+    sceneWaterNextSeq(mount, "__gosxScene3DWaterFrameSeq", "frame-seq");
+    const advancesSimulation = bundle.waterSystems.some(function(system: any) {
       return !sceneBool(system && system.paused, false);
     });
     if (!advancesSimulation) return;
-    const simulationCurrent = Number(mount.__gosxScene3DWaterSimulationSeq);
-    const simulationNext = (Number.isFinite(simulationCurrent) ? simulationCurrent : 0) + 1;
-    mount.__gosxScene3DWaterSimulationSeq = simulationNext;
-    if (simulationNext === 1 || simulationNext % 15 === 0) {
-      setAttrValue(mount, "data-gosx-scene3d-water-simulation-seq", String(simulationNext));
-    }
+    sceneWaterNextSeq(mount, "__gosxScene3DWaterSimulationSeq", "simulation-seq");
   }
 
   // recordOceanWater keeps the drawn water's frame for a host that asked for it (Scene3D.OceanWater in Go): the origin and wave time the
@@ -510,22 +508,41 @@
     if (mount.__gosxOceanWaterSinks) mount.__gosxOceanWaterSinks.forEach(function(sink: any) { sink(w); });
   }
 
-  function sceneDebugBundleCounts(bundle, state) {
-    const meshObjects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects.length : 0;
-    const worldObjects = Array.isArray(bundle && bundle.objects) ? bundle.objects.length : 0;
-    const points = Array.isArray(bundle && bundle.points) ? bundle.points.length : 0;
-    const instancedMeshes = Array.isArray(bundle && bundle.instancedMeshes) ? bundle.instancedMeshes.length : 0;
-    const instancedGLBMeshes = Array.isArray(bundle && bundle.instancedGLBMeshes) ? bundle.instancedGLBMeshes.length : 0;
-    const computeParticles = Array.isArray(bundle && bundle.computeParticles) ? bundle.computeParticles.length : 0;
-    const waterSystems = Array.isArray(bundle && bundle.waterSystems) ? bundle.waterSystems.length : 0;
-    const surfaces = Array.isArray(bundle && bundle.surfaces) ? bundle.surfaces.length : 0;
-    const lines = Array.isArray(bundle && bundle.lines) ? bundle.lines.length : 0;
-    const labels = Array.isArray(bundle && bundle.labels) ? bundle.labels.length : sceneDebugCollectionArray(state && state.labels).length;
-    const sprites = Array.isArray(bundle && bundle.sprites) ? bundle.sprites.length : sceneDebugCollectionArray(state && state.sprites).length;
-    const html = Array.isArray(bundle && bundle.html) ? bundle.html.length : sceneDebugCollectionArray(state && state.html).length;
-    const lights = Array.isArray(bundle && bundle.lights) ? bundle.lights.length : sceneDebugCollectionArray(state && state.lights).length;
-    const postEffects = Array.isArray(bundle && bundle.postEffects) ? bundle.postEffects.length : (Array.isArray(state && state.postEffects) ? state.postEffects.length : 0);
-    const materials = Array.isArray(bundle && bundle.materials) ? bundle.materials.length : 0;
+  // Shared bundle/state list resolution. Bundle array wins; with useState the
+  // state fallback applies (postEffects: array-only, others: collection);
+  // otherwise empty. Returns the bundle array by reference (no copy).
+  type SceneDebugListEntry = { kind?: unknown; type?: unknown; mode?: unknown; castShadow?: unknown; shadowSize?: unknown };
+  function sceneDebugList(bundle: Record<string, unknown> | null | undefined, state: Record<string, unknown> | null | undefined, name: string, useState: boolean): SceneDebugListEntry[] {
+    const bundleValue = bundle ? bundle[name] : undefined;
+    if (Array.isArray(bundleValue)) return bundleValue as SceneDebugListEntry[];
+    if (!useState) return [];
+    const stateValue: unknown = state ? state[name] : undefined;
+    return (name === "postEffects" ? (Array.isArray(stateValue) ? stateValue : []) : sceneDebugCollectionArray(stateValue)) as SceneDebugListEntry[];
+  }
+  function sceneDebugCount(bundle: Record<string, unknown> | null | undefined, state: Record<string, unknown> | null | undefined, name: string, useState: boolean): number {
+    const bundleValue = bundle ? bundle[name] : undefined;
+    if (Array.isArray(bundleValue)) return bundleValue.length;
+    if (!useState) return 0;
+    const stateValue: unknown = state ? state[name] : undefined;
+    return name === "postEffects" ? (Array.isArray(stateValue) ? stateValue.length : 0) : sceneDebugCollectionArray(stateValue).length;
+  }
+
+  function sceneDebugBundleCounts(bundle: any, state: any) {
+    const meshObjects = sceneDebugCount(bundle, state, "meshObjects", false);
+    const worldObjects = sceneDebugCount(bundle, state, "objects", false);
+    const points = sceneDebugCount(bundle, state, "points", false);
+    const instancedMeshes = sceneDebugCount(bundle, state, "instancedMeshes", false);
+    const instancedGLBMeshes = sceneDebugCount(bundle, state, "instancedGLBMeshes", false);
+    const computeParticles = sceneDebugCount(bundle, state, "computeParticles", false);
+    const waterSystems = sceneDebugCount(bundle, state, "waterSystems", false);
+    const surfaces = sceneDebugCount(bundle, state, "surfaces", false);
+    const lines = sceneDebugCount(bundle, state, "lines", false);
+    const labels = sceneDebugCount(bundle, state, "labels", true);
+    const sprites = sceneDebugCount(bundle, state, "sprites", true);
+    const html = sceneDebugCount(bundle, state, "html", true);
+    const lights = sceneDebugCount(bundle, state, "lights", true);
+    const postEffects = sceneDebugCount(bundle, state, "postEffects", true);
+    const materials = sceneDebugCount(bundle, state, "materials", false);
     return {
       meshObjects,
       worldObjects,
@@ -548,8 +565,8 @@
     };
   }
 
-  function sceneDebugFeatureMatrix(bundle, state, rendererKind) {
-    const features = {};
+  function sceneDebugFeatureMatrix(bundle: any, state: any, rendererKind: any) {
+    const features: Record<string, any> = {};
     sceneDebugAddFeature(features, sceneDebugKindFeature("backend", rendererKind, ""), 1);
     const objects = []
       .concat(Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [])
@@ -557,37 +574,37 @@
     for (let i = 0; i < objects.length; i += 1) {
       sceneDebugAddFeature(features, sceneDebugKindFeature("geometry", objects[i] && objects[i].kind, "mesh"), 1);
     }
-    const instanced = Array.isArray(bundle && bundle.instancedMeshes) ? bundle.instancedMeshes : sceneDebugCollectionArray(state && state.instancedMeshes);
+    const instanced = sceneDebugList(bundle, state, "instancedMeshes", true);
     for (let i = 0; i < instanced.length; i += 1) {
       sceneDebugAddFeature(features, "geometry.instancedMesh", 1);
       sceneDebugAddFeature(features, sceneDebugKindFeature("geometry", instanced[i] && instanced[i].kind, "instanced"), 1);
     }
-    sceneDebugAddFeature(features, "geometry.points", Array.isArray(bundle && bundle.points) ? bundle.points.length : 0);
-    sceneDebugAddFeature(features, "geometry.lines", Array.isArray(bundle && bundle.lines) ? bundle.lines.length : 0);
-    sceneDebugAddFeature(features, "geometry.surface", Array.isArray(bundle && bundle.surfaces) ? bundle.surfaces.length : 0);
-    sceneDebugAddFeature(features, "particles.compute", Array.isArray(bundle && bundle.computeParticles) ? bundle.computeParticles.length : 0);
-    sceneDebugAddFeature(features, "water.simulation", Array.isArray(bundle && bundle.waterSystems) ? bundle.waterSystems.length : 0);
-    const html = Array.isArray(bundle && bundle.html) ? bundle.html : sceneDebugCollectionArray(state && state.html);
+    sceneDebugAddFeature(features, "geometry.points", sceneDebugCount(bundle, state, "points", false));
+    sceneDebugAddFeature(features, "geometry.lines", sceneDebugCount(bundle, state, "lines", false));
+    sceneDebugAddFeature(features, "geometry.surface", sceneDebugCount(bundle, state, "surfaces", false));
+    sceneDebugAddFeature(features, "particles.compute", sceneDebugCount(bundle, state, "computeParticles", false));
+    sceneDebugAddFeature(features, "water.simulation", sceneDebugCount(bundle, state, "waterSystems", false));
+    const html = sceneDebugList(bundle, state, "html", true);
     for (let i = 0; i < html.length; i += 1) {
       const mode = String(html[i] && html[i].mode || "dom").trim().toLowerCase() || "dom";
       sceneDebugAddFeature(features, "html." + mode, 1);
     }
-    const lights = Array.isArray(bundle && bundle.lights) ? bundle.lights : sceneDebugCollectionArray(state && state.lights);
+    const lights = sceneDebugList(bundle, state, "lights", true);
     for (let i = 0; i < lights.length; i += 1) {
       sceneDebugAddFeature(features, sceneDebugKindFeature("lighting", lights[i] && lights[i].kind, "light"), 1);
       if ((lights[i] && lights[i].castShadow) || sceneNumber(lights[i] && lights[i].shadowSize, 0) > 0) {
         sceneDebugAddFeature(features, "lighting.shadows", 1);
       }
     }
-    const postEffects = Array.isArray(bundle && bundle.postEffects) ? bundle.postEffects : (Array.isArray(state && state.postEffects) ? state.postEffects : []);
+    const postEffects = sceneDebugList(bundle, state, "postEffects", true);
     for (let i = 0; i < postEffects.length; i += 1) {
       sceneDebugAddFeature(features, sceneDebugKindFeature("postfx", postEffects[i] && (postEffects[i].kind || postEffects[i].type), "unknown"), 1);
     }
     return features;
   }
 
-  function sceneDebugDiagnostics(mount, rendererKind, rendererDiagnostics) {
-    const diagnostics = [{
+  function sceneDebugDiagnostics(mount: any, rendererKind: any, rendererDiagnostics: any) {
+    const diagnostics: any[] = [{
       severity: "info",
       code: "scene.backend.selected",
       message: rendererKind ? "Scene3D renderer selected" : "Scene3D renderer not selected",
@@ -599,7 +616,7 @@
         severity: "warn",
         code: "scene.backend.fallback",
         message: "Scene3D renderer fallback is active",
-        /* @ts-expect-error TS2353 -- diagnostics seeds a narrower shape than the entries pushed onto it later */ backend: rendererKind || "",
+        backend: rendererKind || "",
         data: { reason: fallback },
       });
     }
@@ -618,7 +635,7 @@
         severity: "warn",
         code: "scene.shader.compile_error",
         message: "Custom material fell back to the standard WebGPU material path",
-        /* @ts-expect-error TS2353 -- diagnostics seeds a narrower shape than the entries pushed onto it later */ backend: "webgpu",
+        backend: "webgpu",
         data: { reason: customFallback },
       });
     }
@@ -633,7 +650,7 @@
     return diagnostics;
   }
 
-  function sceneDebugHTMLTextureStats(labelLayer) {
+  function sceneDebugHTMLTextureStats(labelLayer: any) {
     return {
       count: sceneDebugAttrNumber(labelLayer, "data-gosx-scene-html-texture-count"),
       ready: sceneDebugAttrNumber(labelLayer, "data-gosx-scene-html-texture-ready"),
@@ -649,7 +666,7 @@
     };
   }
 
-  function sceneDebugGPUResources(mount, canvas, renderer, bundle, viewport, labelLayer, rendererDiagnostics) {
+  function sceneDebugGPUResources(mount: any, canvas: any, renderer: any, bundle: any, viewport: any, labelLayer: any, rendererDiagnostics: any) {
     const counts = sceneDebugBundleCounts(bundle, null);
     const htmlTextures = sceneDebugHTMLTextureStats(labelLayer);
     const webgpuStats = mount && mount.__gosxScene3DWebGPUStats ? mount.__gosxScene3DWebGPUStats : null;
@@ -672,8 +689,8 @@
       lines: counts.lines,
       postEffects: counts.postEffects,
       htmlTextures,
-      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ webgpu: {
-        /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ stats: sceneDebugClone(webgpuStats, 3),
+      webgpu: {
+        stats: sceneDebugClone(webgpuStats, 3),
         diagnostics: sceneDebugClone(rendererDiagnostics, 3),
       },
     };
@@ -685,14 +702,14 @@
   // "Mozilla" (Firefox privacy.resistFingerprinting-style masking),
   // "WebKit WebGL" (Safari) — or empty. Real GPU/driver strings never
   // match these exactly.
-  function sceneWebGLRendererLooksMasked(text) {
+  function sceneWebGLRendererLooksMasked(text: any) {
     const trimmed = String(text || "").trim();
     if (!trimmed) return true;
     const lowered = trimmed.toLowerCase();
     return lowered === "generic renderer" || lowered === "webkit webgl" || lowered === "mozilla" || lowered === "webgl";
   }
 
-  function sceneReadWebGLRendererMetadata(gl) {
+  function sceneReadWebGLRendererMetadata(gl: any) {
     if (!gl || typeof gl.getParameter !== "function") {
       return { vendor: "", renderer: "" };
     }
@@ -741,7 +758,7 @@
     };
   }
 
-  function sceneWebGLRendererLooksSoftware(metadata) {
+  function sceneWebGLRendererLooksSoftware(metadata: any) {
     const vendor = metadata && typeof metadata.vendor === "string" ? metadata.vendor : "";
     const renderer = metadata && typeof metadata.renderer === "string" ? metadata.renderer : "";
     const text = (vendor + " " + renderer).trim().toLowerCase();
@@ -793,11 +810,11 @@
     return window.__gosx.scene3dWebGLProbe;
   }
 
-  function sceneRequiresWebGL(props) {
+  function sceneRequiresWebGL(props: any) {
     return sceneBool(props && props.requireWebGL, false);
   }
 
-  function sceneForcesWebGL(props) {
+  function sceneForcesWebGL(props: any) {
     return sceneBool(props && props.forceWebGL, false) ||
       (typeof window !== "undefined" && (
         window.__gosx_scene3d_force_webgl === true ||
@@ -805,14 +822,14 @@
       ));
   }
 
-  function scenePrefersWebGPU(props) {
+  function scenePrefersWebGPU(props: any) {
     if (!props) return false;
     const has = (k: string) => Object.prototype.hasOwnProperty.call(props, k);
     if (has("preferWebGPU") || has("preferWebgpu")) return sceneBool(has("preferWebGPU") ? props.preferWebGPU : props.preferWebgpu, false);
     return Boolean((props.scene?.deformables || props.deformables)?.some((d: any) => d && d.enabled !== false));
   }
 
-  function sceneWebGPUOptions(props, capability) {
+  function sceneWebGPUOptions(props: any, capability: any) {
     const caps = capability && typeof capability === "object" ? capability : {};
     const requestedSamples = Math.max(0, Math.floor(sceneNumber(props && props.msaaSamples, 0)));
     const tierAllowsMSAA = caps.tier === "full" && !caps.lowPower && !caps.reducedData;
@@ -827,7 +844,7 @@
     };
   }
 
-  function sceneWebGPUPresentationOptions(props) {
+  function sceneWebGPUPresentationOptions(props: any) {
     const alphaMode = sceneWebGPUAlphaMode(props && (props.webgpuAlphaMode || props.webGPUAlphaMode || props.webgpuCanvasAlphaMode || props.webGPUCanvasAlphaMode));
     const colorSpace = sceneWebGPUColorSpace(props && (props.webgpuColorSpace || props.webGPUColorSpace));
     const toneMappingMode = sceneWebGPUToneMappingMode(props && (props.webgpuToneMapping || props.webGPUToneMapping || props.webgpuToneMappingMode || props.webGPUToneMappingMode));
@@ -838,7 +855,7 @@
     };
   }
 
-  function sceneWebGPUAlphaMode(value) {
+  function sceneWebGPUAlphaMode(value: any) {
     const normalized = String(value || "").trim().toLowerCase();
     if (normalized === "opaque" || normalized === "premultiplied") {
       return normalized;
@@ -846,7 +863,7 @@
     return "premultiplied";
   }
 
-  function sceneWebGPUColorSpace(value) {
+  function sceneWebGPUColorSpace(value: any) {
     const normalized = String(value || "").trim().toLowerCase();
     if (normalized === "display-p3" || normalized === "srgb") {
       return normalized;
@@ -854,7 +871,7 @@
     return "srgb";
   }
 
-  function sceneWebGPUToneMappingMode(value) {
+  function sceneWebGPUToneMappingMode(value: any) {
     const normalized = String(value || "").trim().toLowerCase();
     if (normalized === "extended" || normalized === "standard") {
       return normalized;
@@ -862,7 +879,7 @@
     return "";
   }
 
-  function sceneWebGPUPowerPreference(value) {
+  function sceneWebGPUPowerPreference(value: any) {
     const normalized = String(value || "").trim().toLowerCase();
     if (normalized === "high-performance" || normalized === "low-power") {
       return normalized;
@@ -870,7 +887,7 @@
     return "";
   }
 
-  function sceneWebGPUUnsupportedLineStyle(entry) {
+  function sceneWebGPUUnsupportedLineStyle(entry: any) {
     if (!entry || typeof entry !== "object") {
       return false;
     }
@@ -882,7 +899,7 @@
       materialKind === "dashed";
   }
 
-  function sceneWebGPUUnsupportedLineCollection(list) {
+  function sceneWebGPUUnsupportedLineCollection(list: any) {
     if (!Array.isArray(list)) {
       return false;
     }
@@ -901,7 +918,7 @@
     return false;
   }
 
-  function sceneWebGPUUnsupportedLineBundle(source) {
+  function sceneWebGPUUnsupportedLineBundle(source: any) {
     const dashes = source && source.worldLineDashes;
     if (dashes && typeof dashes.length === "number") {
       for (let i = 0; i < dashes.length; i += 1) {
@@ -913,10 +930,10 @@
     return false;
   }
 
-  function sceneWebGPUFeatureGap(source) {
+  function sceneWebGPUFeatureGap(source: any) {
     const bc = sceneBackendCapsOf(source);
     if (bc && Array.isArray(bc.capable)) {
-      return bc.capable.some(function(b) { return String(b).toLowerCase() === "webgpu"; }) ? "" : "backendcaps-excluded";
+      return bc.capable.some(function(b: any) { return String(b).toLowerCase() === "webgpu"; }) ? "" : "backendcaps-excluded";
     }
     const root = source && typeof source === "object" ? source : {};
     const scene = root.scene && typeof root.scene === "object" ? root.scene : null;
@@ -931,18 +948,18 @@
     return "";
   }
 
-  function sceneNeedsWebGLForWebGPUCoverage(source) {
+  function sceneNeedsWebGLForWebGPUCoverage(source: any) {
     return sceneWebGPUFeatureGap(source) !== "";
   }
 
-  function sceneBackendCapsOf(props) {
+  function sceneBackendCapsOf(props: any) {
     if (!props || typeof props !== "object") return null;
     var s = props.scene;
     if (s && typeof s === "object" && s.backendCaps) return s.backendCaps;
     return props.backendCaps || null; // fallback if caller passes the scene object directly
   }
 
-  function sceneBackendCapsAllowsKind(backendCaps, kind) {
+  function sceneBackendCapsAllowsKind(backendCaps: any, kind: any) {
     if (!backendCaps || !Array.isArray(backendCaps.capable)) return true;
     var wanted = String(kind || "").toLowerCase();
     if (wanted === "canvas") wanted = "canvas2d";
@@ -956,7 +973,7 @@
     return false;
   }
 
-  function chooseSceneBackend(backendCaps, prefs, availability) {
+  function chooseSceneBackend(backendCaps: any, prefs: any, availability: any) {
     const avail = availability && typeof availability === "object" ? availability : {};
     const webgpuAvail = Boolean(avail.webgpu);
     const webglAvail = avail.webgl !== false;
@@ -981,7 +998,7 @@
       }
       if (b === "webgl" || b === "webgl2") {
         if (webglAvail) {
-          const skipped = capable.slice(0, i).some(function(c) { return String(c).toLowerCase() === "webgpu"; });
+          const skipped = capable.slice(0, i).some(function(c: any) { return String(c).toLowerCase() === "webgpu"; });
           return { backend: "webgl", fallbackReason: skipped ? "webgpu-unavailable" : exclusionReason, degraded: webglDegraded };
         }
         continue;

@@ -88,7 +88,7 @@
     };
   }
 
-  function createSceneWebGLResult(canvas, props, capability, fallbackReason) {
+  function createSceneWebGLResult(canvas: any, props: any, capability: any, fallbackReason: any) {
     // Water scenes that land on WebGL (e.g. after a WebGPU device loss /
     // watchdog fallback, or any inline webgl selection) must render via the
     // WebGL2 water runtime, not the generic PBR path which cannot draw the
@@ -102,7 +102,7 @@
       // an explicit unsupported result so callers never mistake a valid GL
       // context and a blank generic scene for a working water backend.
       return {
-        renderer: null,
+        renderer: null as any,
         fallbackReason: fallbackReason || "",
         unsupportedReason: "water-webgl2-unavailable",
       };
@@ -121,7 +121,7 @@
           }) : null);
       if (gl) {
         const pbrRenderer = pbrFactory(gl, canvas, {});
-        if (pbrRenderer) { return { renderer: pbrRenderer, fallbackReason: fallbackReason, degraded: [] }; }
+        if (pbrRenderer) { return { renderer: pbrRenderer, fallbackReason: fallbackReason, degraded: [] as any }; }
       }
     }
     const legacyFactory = sceneLegacyWebGLRendererFactory();
@@ -135,7 +135,7 @@
     return webglRenderer ? { renderer: webglRenderer, fallbackReason: fallbackReason, degraded: [] } : null;
   }
 
-  function sceneFirstWaterEntry(props) {
+  function sceneFirstWaterEntry(props: any) {
     var scene = props?.scene || props;
     var systems = scene && Array.isArray(scene.waterSystems) ? scene.waterSystems : null;
     if (!systems || !systems.length) return null;
@@ -147,7 +147,7 @@
     return { ...props, scene: { ...(props.scene || props), waterSystems: state.waterSystems } };
   }
 
-  async function prepareSceneInitialWebGLRenderer(canvas, props, capability, state, isCurrent) {
+  async function prepareSceneInitialWebGLRenderer(canvas: any, props: any, capability: any, state: any, isCurrent: any) {
     if (sceneFirstWaterEntry(props) || !sceneMountWantsWebGLFirst(props, capability)) return null;
     const api = sceneWebGLInitialProgramAPI();
     if (!api.prepare) return null;
@@ -162,13 +162,13 @@
     }
   }
 
-  function discardSceneInitialWebGLRenderer(preparation) {
+  function discardSceneInitialWebGLRenderer(preparation: any) {
     if (!preparation || !preparation.gl || !preparation.owner) return;
     const api = sceneWebGLInitialProgramAPI();
     if (api.discard) api.discard(preparation.gl, preparation.owner);
   }
 
-  function sceneWebGLAntialias(props, capability, ignorePost = false) {
+  function sceneWebGLAntialias(props: any, capability: any, ignorePost: any = false) {
     var caps = capability || {};
     var requestedSamples = Math.max(0, Math.floor(sceneNumber(props && props.msaaSamples, 0)));
     if (requestedSamples > 1) return true;
@@ -181,7 +181,7 @@
   }
 
   // Build water after capability fallback or device loss.
-  function createSceneWaterWebGLResult(canvas, props, capability, fallbackReason) {
+  function createSceneWaterWebGLResult(canvas: any, props: any, capability: any, fallbackReason: any) {
     var waterFactory = sceneWaterWebGLRendererFactory();
     if (!waterFactory) return null;
     var entry = sceneFirstWaterEntry(props);
@@ -228,16 +228,16 @@
       getFailureReason: function() {
         return worldFailed ? "webgl-unavailable" : waterRenderer.getFailureReason?.() || worldRenderer?.getFailureReason?.() || "";
       },
-      // @ts-ignore TS7006 -- bundles and frame metadata follow the runtime ABI.
-      render: function(bundle, viewport, frameMeta) {
+      //
+      render: function(bundle: any, viewport: any, frameMeta: any) {
         if (bundle.environment && (bundle.environment.sky || bundle.environment.ocean)) ensureWorld();
         if (!worldRenderer) return worldFailed ? "failed" : waterRenderer.render(bundle, viewport, frameMeta);
         var started = typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
         var waterOutcome = "pending";
         var worldOutcome = worldRenderer.render(bundle, viewport, Object.assign({}, frameMeta, {
           compositeOverWater: false,
-          // @ts-ignore TS7006 -- the shared target follows the renderer ABI.
-          compositeBeforePost: function(target) {
+          //
+          compositeBeforePost: function(target: any) {
             waterOutcome = waterRenderer.render(bundle, viewport, Object.assign({}, frameMeta, {
               compositeWorld: true, clearComposite: false, background: bundle.background, renderTarget: target,
             }));
@@ -267,8 +267,8 @@
         window.__gosx_scene3d_webgl_water = true;
       }
     } catch (_e) {}
-    // @ts-ignore TS7018 -- an empty degradation list has no inferred element type.
-    return { renderer: renderer, fallbackReason: fallbackReason || "", degraded: [] };
+    //
+    return { renderer: renderer, fallbackReason: fallbackReason || "", degraded: [] as any };
   }
 
   // sceneWaterWebGLAutoResult is the real A3 capability-gate selection: for a
@@ -281,7 +281,7 @@
     return capability?.webgpuWaterReady !== false && typeof sceneWebGPUAvailable === "function" && sceneWebGPUAvailable();
   }
 
-  function sceneWaterWebGLAutoResult(canvas, props, capability) {
+  function sceneWaterWebGLAutoResult(canvas: any, props: any, capability: any) {
     if (!sceneFirstWaterEntry(props)) return null;
     var webgpuAvail = sceneMountWebGPUAvailable(capability);
     var backendCaps = sceneBackendCapsOf(props);
@@ -303,13 +303,13 @@
       return result;
     }
     return {
-      renderer: null,
+      renderer: null as any,
       fallbackReason: verdict.fallbackReason || "webgpu-unavailable",
       unsupportedReason: "water-webgl2-unavailable",
     };
   }
 
-  function createSceneRenderer(canvas, props, capability) {
+  function createSceneRenderer(canvas: any, props: any, capability: any) {
     // A3: real capability-gate fallback. For a water scene whose backend
     // resolves to WebGL (WebGPU unavailable / probe-failed / device lost), use
     // the WebGL2 water runtime up front so the registry/inline paths don't grab
@@ -382,7 +382,7 @@
     };
   }
 
-  function createSceneRendererFromRegistry(canvas, props, capability) {
+  function createSceneRendererFromRegistry(canvas: any, props: any, capability: any) {
     if (typeof sceneBackendRegistry === "undefined" || !sceneBackendRegistry || typeof sceneBackendRegistry.candidates !== "function") {
       return null;
     }
@@ -461,10 +461,10 @@
   const sceneModelAssetReady = new Set();
   let sceneModelTextureVariantScopeSequence = 0;
 
-  function normalizeSceneModelTextureVariantContext(value, fallbackBackend) {
+  function normalizeSceneModelTextureVariantContext(value: any, fallbackBackend: any) {
     const source = value && typeof value === "object" ? value : {};
     const backend = String(source.backend || fallbackBackend || "").trim().toLowerCase();
-    const seen = {};
+    const seen: Record<string, any> = {};
     const tokens = [];
     const input = Array.isArray(source.tokens) ? source.tokens : [];
     for (let index = 0; index < input.length; index += 1) {
@@ -482,7 +482,7 @@
     };
   }
 
-  function sceneModelTextureVariantFingerprint(context) {
+  function sceneModelTextureVariantFingerprint(context: any) {
     const normalized = normalizeSceneModelTextureVariantContext(context, "");
     return [
       normalized.backend,
@@ -492,7 +492,7 @@
     ].join("|");
   }
 
-  function sceneModelTextureVariantContextForRenderer(renderer, profile = "") {
+  function sceneModelTextureVariantContextForRenderer(renderer: any, profile: any = "") {
     const kind = renderer && renderer.kind ? renderer.kind : "";
     const context = normalizeSceneModelTextureVariantContext(
       renderer && renderer.textureVariantContext,
@@ -502,17 +502,17 @@
     return context;
   }
 
-  function createSceneModelTextureVariantScope(context) {
+  function createSceneModelTextureVariantScope(context?: any) {
     const scope = {
       key: "scene-model-variant-" + String(++sceneModelTextureVariantScopeSequence),
       manifest: typeof loadManifest === "function" ? loadManifest() : null,
       modelCacheKeys: new Set(),
       retired: false,
-      context: null,
+      context: null as any,
       fingerprint: "",
       settled: false,
-      ready: null,
-      _resolve: null,
+      ready: null as any,
+      _resolve: null as any,
     };
     scope.ready = new Promise(function(resolve) {
       scope._resolve = resolve;
@@ -523,7 +523,7 @@
     return scope;
   }
 
-  function settleSceneModelTextureVariantScope(scope, context) {
+  function settleSceneModelTextureVariantScope(scope: any, context: any) {
     if (!scope || scope.settled) {
       return scope && scope.context;
     }
@@ -539,7 +539,7 @@
     return normalized;
   }
 
-  function retireSceneModelTextureVariantScope(scope) {
+  function retireSceneModelTextureVariantScope(scope: any) {
     if (!scope || scope.retired) return;
     if (!scope.settled) settleSceneModelTextureVariantScope(scope, null);
     scope.retired = true;
@@ -555,14 +555,14 @@
     scope.modelCacheKeys.clear();
   }
 
-  function retireSceneModelTextureVariantScopes(state) {
+  function retireSceneModelTextureVariantScopes(state: any) {
     if (!state) return;
     for (const scope of state._modelTextureOwnedScopes || []) retireSceneModelTextureVariantScope(scope);
     state._modelTextureOwnedScopes?.clear();
     state._modelTextureScopeRegistry = null;
   }
 
-  function sceneModelTextureVariantRegistry(state) {
+  function sceneModelTextureVariantRegistry(state: any) {
     const manifest = typeof loadManifest === "function" ? loadManifest() : null;
     let registry = state._modelTextureScopeRegistry;
     if (!registry || registry.manifest !== manifest) {
@@ -578,7 +578,7 @@
     return registry;
   }
 
-  function rememberSceneModelTextureVariantScope(state, scope) {
+  function rememberSceneModelTextureVariantScope(state: any, scope: any) {
     if (!state || !scope) return scope;
     if (!state._modelTextureOwnedScopes) state._modelTextureOwnedScopes = new Set();
     scope.ownerState = state;
@@ -589,7 +589,7 @@
     return scope;
   }
 
-  function sceneModelTextureVariantScopeForState(state, context) {
+  function sceneModelTextureVariantScopeForState(state: any, context: any) {
     const registry = sceneModelTextureVariantRegistry(state);
     const fingerprint = sceneModelTextureVariantFingerprint(context);
     const cached = registry.scopes.get(fingerprint);
@@ -597,7 +597,7 @@
     return rememberSceneModelTextureVariantScope(state, createSceneModelTextureVariantScope(context));
   }
 
-  function replaceSceneModelTextureVariantScope(state, renderer) {
+  function replaceSceneModelTextureVariantScope(state: any, renderer: any) {
     if (!state) {
       return { changed: false, scope: null };
     }
@@ -618,7 +618,7 @@
     return { changed: true, scope };
   }
 
-  function publishSceneModelTextureVariantContext(mount, scope) {
+  function publishSceneModelTextureVariantContext(mount: any, scope: any) {
     if (!mount) return;
     const context = scope && scope.context
       ? normalizeSceneModelTextureVariantContext(scope.context, "")
@@ -645,7 +645,7 @@
     if (hooks.disposed() || !module || typeof module.prepare !== "function") throw new Error("Scene3D preparation unavailable");
     if (state._modelTextureProfileStage) throw new Error("Scene3D texture profile commit already staged");
     const requested = new Set(requests.map(request => String(request.src || "").trim()));
-    const activeModels = sceneHydrationModels(state, null).map(model => ({ id: String(model?.id || ""), src: String(model?.src || "") }));
+    const activeModels = sceneHydrationModels(state, null).map((model: any) => ({ id: String(model?.id || ""), src: String(model?.src || "") }));
     for (const model of activeModels) {
       if (model && model.src && !requested.has(String(model.src).trim())) {
         throw new Error("Scene3D texture profile requires every active model: " + model.src);
@@ -668,7 +668,7 @@
         hooks.disposed() || hooks.renderer() !== activeRenderer || !hooks.current(generation) ||
         state._modelTextureVariantScope !== previousScope) throw new Error("Scene3D texture profile preparation became stale");
     const currentModels = sceneHydrationModels(state, null);
-    if (currentModels.length !== activeModels.length || currentModels.some((model, index) =>
+    if (currentModels.length !== activeModels.length || currentModels.some((model: any, index: any) =>
         String(model.id || "") !== String(activeModels[index].id || "") || String(model.src || "") !== String(activeModels[index].src || "")))
       throw new Error("Scene3D texture profile active models changed during preparation");
     state._modelTextureProfileStage = { candidate, previousScope };
@@ -702,7 +702,7 @@
     }
   }
 
-  function sceneModelTransform(point, model, mode) {
+  function sceneModelTransform(point: any, model: any, mode?: any) {
     const local = point && typeof point === "object" ? point : { x: 0, y: 0, z: 0 };
     const matrix = sceneModelTransformMatrix(model);
     const out = sceneMatrixTransformInto({}, matrix, local.x, local.y, local.z, 4, false);
@@ -712,26 +712,12 @@
     return out;
   }
 
-  function sceneModelLocalTransformVector(point, model) {
-    const local = point && typeof point === "object" ? point : { x: 0, y: 0, z: 0 };
-    return sceneRotatePoint(
-      {
-        x: local.x * sceneNumber(model && model.scaleX, 1),
-        y: local.y * sceneNumber(model && model.scaleY, 1),
-        z: local.z * sceneNumber(model && model.scaleZ, 1),
-      },
-      sceneNumber(model && model.rotationX, 0),
-      sceneNumber(model && model.rotationY, 0),
-      sceneNumber(model && model.rotationZ, 0),
-    );
-  }
-
-  function sceneModelMaxScale(model) {
+  function sceneModelMaxScale(model: any) {
     const sx = Math.abs(sceneNumber(model && model.scaleX, 1)), sy = Math.abs(sceneNumber(model && model.scaleY, 1)), sz = Math.abs(sceneNumber(model && model.scaleZ, 1));
     return Math.max(sx, sy, sz);
   }
 
-  function sceneModelZeroOpacityHidesObject(model, object) {
+  function sceneModelZeroOpacityHidesObject(model: any, object: any) {
     const opacity = object && Object.prototype.hasOwnProperty.call(object, "opacity")
       ? sceneNumber(object.opacity, sceneNumber(model && model.opacity, 1))
       : sceneNumber(model && model.opacity, 1);
@@ -747,101 +733,31 @@
       !sceneMaterialHasEnabledNumericAlphaCutoff(material);
   }
 
-  function sceneModelEffectivelyHidden(model, object) {
+  function sceneModelEffectivelyHidden(model: any, object: any) {
     return Boolean(model && model.visible === false)
       || Boolean(model && model.attachments && sceneModelAttachmentHidden(model, object))
       || sceneModelMaxScale(model) <= 0.0015
       || sceneModelZeroOpacityHidesObject(model, object);
   }
 
-  function sceneApplyModelObjectHiddenState(object, model) {
+  function sceneApplyModelObjectHiddenState(object: any, model: any) {
     if (!object) {
       return;
     }
     object._modelHidden = sceneModelEffectivelyHidden(model, object);
   }
 
-  function sceneModelTransformMatrix(model) {
+  function sceneModelTransformMatrix(model: any) {
     return sceneObjectModelMatrix(model, 0);
   }
 
-  function sceneModelFitMode(value) {
-    switch (String(value || "").trim().toLowerCase()) {
-      case "bounds":
-      case "bound":
-      case "contain":
-      case "fit":
-      case "max-dimension":
-        return "contain";
-      default:
-        return "";
-    }
-  }
-
-  function sceneModelFitAlign(value) {
-    switch (String(value || "").trim().toLowerCase()) {
-      case "none":
-        return "none";
-      case "bottom":
-      case "center-bottom":
-        return "center-bottom";
-      case "center-min-y":
-      case "center-min":
-      case "water-center-min-y":
-        return "center-min-y";
-      case "center":
-      default:
-        return "center";
-    }
-  }
-
-  function sceneModelWithAssetFit(model, asset) {
-    const mode = sceneModelFitMode(model && model.fit);
-    const target = Math.max(0, sceneNumber(model && model.bounds, 0));
-    const bounds = sceneModelNormalizeAssetBounds(asset && asset.bounds);
-    if (!mode || target <= 0 || !bounds || !(bounds.maxDimension > 0)) {
-      return model;
-    }
-    const fitScale = target / bounds.maxDimension;
-    if (!Number.isFinite(fitScale) || fitScale <= 0) {
-      return model;
-    }
-    const align = sceneModelFitAlign(model && model.fitAlign);
-    const offset = { x: 0, y: 0, z: 0 };
-    if (align !== "none") {
-      offset.x = -bounds.centerX * fitScale;
-      offset.z = -bounds.centerZ * fitScale;
-      if (align === "center-bottom") {
-        offset.y = -bounds.minY * fitScale;
-      } else {
-        offset.y = -bounds.centerY * fitScale;
-        if (align === "center-min-y") {
-          offset.y -= bounds.minY * fitScale;
-        }
-      }
-    }
-    const translated = sceneModelLocalTransformVector(offset, model);
-    const fitted = Object.assign({}, model, {
-      x: sceneNumber(model && model.x, 0) + translated.x,
-      y: sceneNumber(model && model.y, 0) + translated.y,
-      z: sceneNumber(model && model.z, 0) + translated.z,
-      scaleX: sceneNumber(model && model.scaleX, 1) * fitScale,
-      scaleY: sceneNumber(model && model.scaleY, 1) * fitScale,
-      scaleZ: sceneNumber(model && model.scaleZ, 1) * fitScale,
-    });
-    fitted._fitScale = fitScale;
-    fitted._fitBounds = bounds;
-    fitted._fitAlign = align;
-    return fitted;
-  }
-
-  function sceneCloneModelAnimations(animations) {
+  function sceneCloneModelAnimations(animations: any) {
     if (!Array.isArray(animations)) {
       return [];
     }
     return animations.map(function(clip, index) {
       const source = clip && typeof clip === "object" ? clip : {};
-      const channels = Array.isArray(source.channels) ? source.channels.map(function(channel) {
+      const channels = Array.isArray(source.channels) ? source.channels.map(function(channel: any) {
         const ch = channel && typeof channel === "object" ? channel : {};
         return {
           targetID: ch.targetID != null ? ch.targetID : ch.targetNode,
@@ -861,133 +777,7 @@
     });
   }
 
-  function sceneModelMaterialOverrideSource(model) {
-    if (!model || typeof model !== "object") {
-      return null;
-    }
-    if (model.materialOverride && typeof model.materialOverride === "object") {
-      return model.materialOverride;
-    }
-    const keys = ["material", "materialKind", "detail", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "renderPass", "wireframe", "roughness", "metalness", "ior", "specularIntensity", "specularColor", "alphaCutoff", "unlit", "clearcoat", "sheen", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor", "transmission", "iridescence", "anisotropy", "rimColor", "rimPower", "rimStrength", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles"];
-    for (let index = 0; index < keys.length; index += 1) {
-      if (Object.prototype.hasOwnProperty.call(model, keys[index])) {
-        return model;
-      }
-    }
-    return null;
-  }
-
-  // The specular/emissive/rim tints are freshly authored RGB arrays on the
-  // override bag; snapshot per target so later mutation of the override RGB
-  // (or of one copied target) can never alias through to the other copy.
-  function sceneSnapshotSpecularOverrideColor(value) {
-    if (Array.isArray(value)) return value.slice();
-    /* @ts-expect-error TS2351 -- ArrayBuffer.isView narrows value to ArrayBufferView, whose .constructor loses its concrete construct signature */ if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
-      return new value.constructor(value);
-    }
-    return value;
-  }
-
-  const SCENE_MATERIAL_OVERRIDE_COLOR3_KEYS = new Set(["specularColor", "emissiveColor", "rimColor"]);
-
-  function sceneAssignMaterialOverride(next, material, sourceKey, targetKey, override) {
-    if (!override || !Object.prototype.hasOwnProperty.call(override, sourceKey)) {
-      return;
-    }
-    const key = targetKey || sourceKey;
-    if (SCENE_MATERIAL_OVERRIDE_COLOR3_KEYS.has(sourceKey)) {
-      next[key] = sceneSnapshotSpecularOverrideColor(override[sourceKey]);
-      if (material) {
-        material[key] = sceneSnapshotSpecularOverrideColor(override[sourceKey]);
-      }
-      return;
-    }
-    next[key] = override[sourceKey];
-    if (material) {
-      material[key] = override[sourceKey];
-    }
-  }
-
-  function sceneApplyMaterialOverride(raw, model) {
-    const override = sceneModelMaterialOverrideSource(model);
-    if (!override) {
-      return raw && typeof raw === "object" ? Object.assign({}, raw) : {};
-    }
-    const next = raw && typeof raw === "object" ? Object.assign({}, raw) : {};
-    const material = next.material && typeof next.material === "object"
-      ? Object.assign({}, next.material)
-      : null;
-    const namedMaterialOverride = typeof override.material === "string" && override.material.trim();
-    if (typeof override.materialKind === "string" && override.materialKind) {
-      next.materialKind = override.materialKind;
-      if (typeof next.material === "string") {
-        next.material = override.materialKind;
-      }
-      if (material) {
-        material.kind = override.materialKind;
-      }
-    }
-    if (namedMaterialOverride) {
-      next.material = override.material.trim();
-    }
-    sceneAssignMaterialOverride(next, material, "detail", "detail", override);
-    sceneAssignMaterialOverride(next, material, "color", "color", override);
-    sceneAssignMaterialOverride(next, material, "texture", "texture", override);
-    sceneAssignMaterialOverride(next, material, "opacity", "opacity", override);
-    sceneAssignMaterialOverride(next, material, "emissive", "emissive", override);
-    sceneAssignMaterialOverride(next, material, "emissiveColor", "emissiveColor", override);
-    sceneAssignMaterialOverride(next, material, "normalScale", "normalScale", override);
-    sceneAssignMaterialOverride(next, material, "occlusionStrength", "occlusionStrength", override);
-    sceneAssignMaterialOverride(next, material, "blendMode", "blendMode", override);
-    sceneAssignMaterialOverride(next, material, "renderPass", "renderPass", override);
-    sceneAssignMaterialOverride(next, material, "wireframe", "wireframe", override);
-    sceneAssignMaterialOverride(next, material, "roughness", "roughness", override);
-    sceneAssignMaterialOverride(next, material, "metalness", "metalness", override);
-    sceneAssignMaterialOverride(next, material, "ior", "ior", override);
-    sceneAssignMaterialOverride(next, material, "specularIntensity", "specularIntensity", override);
-    sceneAssignMaterialOverride(next, material, "specularColor", "specularColor", override);
-    // An explicit null cutoff (masking disabled) is copied as-is; genuine
-    // absence — including an own { alphaCutoff: undefined } — in the
-    // override never touches the asset's authored masking.
-    if (override.alphaCutoff !== undefined) {
-      sceneAssignMaterialOverride(next, material, "alphaCutoff", "alphaCutoff", override);
-    }
-    // Unlit flag: normalize via sceneBool without mutating the override
-    // source; undefined (absent) leaves the asset's authored lighting as-is,
-    // an explicit false clears any inherited unlit flag.
-    const unlitOverride = sceneBool(override.unlit, undefined);
-    if (unlitOverride !== undefined) {
-      sceneAssignMaterialOverride(next, material, "unlit", "unlit", { unlit: unlitOverride });
-    }
-    sceneAssignMaterialOverride(next, material, "clearcoat", "clearcoat", override);
-    sceneAssignMaterialOverride(next, material, "sheen", "sheen", override);
-    sceneAssignMaterialOverride(next, material, "transmission", "transmission", override);
-    sceneAssignMaterialOverride(next, material, "thickness", "thickness", override);
-    sceneAssignMaterialOverride(next, material, "thicknessMap", "thicknessMap", override);
-    sceneAssignMaterialOverride(next, material, "specularAA", "specularAA", override);
-    sceneAssignMaterialOverride(next, material, "attenuationDistance", "attenuationDistance", override);
-    sceneAssignMaterialOverride(next, material, "attenuationColor", "attenuationColor", override);
-    sceneAssignMaterialOverride(next, material, "iridescence", "iridescence", override);
-    sceneAssignMaterialOverride(next, material, "anisotropy", "anisotropy", override);
-    sceneAssignMaterialOverride(next, material, "rimColor", "rimColor", override);
-    sceneAssignMaterialOverride(next, material, "rimPower", "rimPower", override);
-    sceneAssignMaterialOverride(next, material, "rimStrength", "rimStrength", override);
-    sceneAssignMaterialOverride(next, material, "customVertex", "customVertex", override);
-    sceneAssignMaterialOverride(next, material, "customFragment", "customFragment", override);
-    sceneAssignMaterialOverride(next, material, "customVertexWGSL", "customVertexWGSL", override);
-    sceneAssignMaterialOverride(next, material, "customFragmentWGSL", "customFragmentWGSL", override);
-    sceneAssignMaterialOverride(next, material, "customUniforms", "customUniforms", override);
-    sceneAssignMaterialOverride(next, material, "shaderBackend", "shaderBackend", override);
-    sceneAssignMaterialOverride(next, material, "shaderLayout", "shaderLayout", override);
-    sceneAssignMaterialOverride(next, material, "shaderSource", "shaderSource", override);
-    sceneAssignMaterialOverride(next, material, "shaderSourceFiles", "shaderSourceFiles", override);
-    if (material && !namedMaterialOverride) {
-      next.material = material;
-    }
-    return next;
-  }
-
-  function sceneModelTransformMeshFloats(values, tupleSize, mapper) {
+  function sceneModelTransformMeshFloats(values: any, tupleSize: any, mapper: any) {
     const source = values instanceof Float32Array ? values : sceneTypedFloatArray(values);
     const typed = new Float32Array(source.length);
     const safeTupleSize = Math.max(1, Math.floor(sceneNumber(tupleSize, 1)));
@@ -1008,7 +798,7 @@
     return typed;
   }
 
-  function sceneCloneModelMeshIndices(indices, reverseTriangles, count) {
+  function sceneCloneModelMeshIndices(indices: any, reverseTriangles?: any, count?: any) {
     let out = indices instanceof Uint32Array ? new Uint32Array(indices) : null;
     if (!out && reverseTriangles) {
       out = new Uint32Array(count);
@@ -1020,9 +810,9 @@
     return out;
   }
 
-  function sceneModelTransformTangents(values, normals, model, orientation) {
+  function sceneModelTransformTangents(values: any, normals: any, model: any, orientation?: any) {
     const modelMatrix = sceneModelTransformMatrix(model);
-    const out = sceneModelTransformMeshFloats(values, 4, function(x, y, z, w) {
+    const out = sceneModelTransformMeshFloats(values, 4, function(x: any, y: any, z: any, w: any) {
       const tangent = sceneMatrixTransformInto({}, modelMatrix, x, y, z, 4, false);
       return { x: tangent.x, y: tangent.y, z: tangent.z, w: sceneNumber(w, 1) * orientation };
     });
@@ -1033,51 +823,6 @@
       out[i] = tangent.x; out[i + 1] = tangent.y; out[i + 2] = tangent.z;
     }
     return out;
-  }
-
-  function sceneModelBoundsNumber(value) {
-    const number = typeof value === "number" ? value : Number(value);
-    return Number.isFinite(number) ? number : null;
-  }
-
-  function sceneModelFinalizeBounds(bounds) {
-    if (!bounds) {
-      return null;
-    }
-    const minX = sceneModelBoundsNumber(bounds.minX);
-    const minY = sceneModelBoundsNumber(bounds.minY);
-    const minZ = sceneModelBoundsNumber(bounds.minZ);
-    const maxX = sceneModelBoundsNumber(bounds.maxX);
-    const maxY = sceneModelBoundsNumber(bounds.maxY);
-    const maxZ = sceneModelBoundsNumber(bounds.maxZ);
-    if (minX == null || minY == null || minZ == null || maxX == null || maxY == null || maxZ == null) {
-      return null;
-    }
-    if (maxX < minX || maxY < minY || maxZ < minZ) {
-      return null;
-    }
-    const width = maxX - minX;
-    const height = maxY - minY;
-    const depth = maxZ - minZ;
-    return {
-      minX,
-      minY,
-      minZ,
-      maxX,
-      maxY,
-      maxZ,
-      width,
-      height,
-      depth,
-      centerX: (minX + maxX) * 0.5,
-      centerY: (minY + maxY) * 0.5,
-      centerZ: (minZ + maxZ) * 0.5,
-      maxDimension: Math.max(width, height, depth),
-    };
-  }
-
-  function sceneModelNormalizeAssetBounds(value) {
-    return value && typeof value === "object" ? sceneModelFinalizeBounds(value) : null;
   }
 
   // Cached promise for the WebGPU sub-feature chunk. Scene3D now treats
@@ -1105,7 +850,7 @@
     return Promise.all([renderer, ensureSceneGatedFeatureLoaded(kind, key, "").catch((): any => null), ensureSceneGatedFeatureLoaded("smaa", "gosxScene3dSmaaUrl", "").catch((): any => null)]).then((loaded: any[]) => loaded[0]); // SMAA: advertised only when a scene lists it
   }
 
-  async function ensurePreferredWebGPUBackend(props, capability) {
+  async function ensurePreferredWebGPUBackend(props: any, capability: any) {
     if (sceneCapabilityWebGPUPreference(props, capability) !== "prefer") {
       return false;
     }
@@ -1157,7 +902,7 @@
   // There is exactly ONE backend selection policy — backendSelectionOrder in
   // 15c-scene-backend-registry.ts. This function only feeds it. Do not add a
   // second ordering rule here.
-  function sceneWebGLBackendRequest(props, capability) {
+  function sceneWebGLBackendRequest(props: any, capability: any) {
     const webglPreference = sceneCapabilityWebGLPreference(props, capability);
     const webgpuPreference = sceneCapabilityWebGPUPreference(props, capability);
     const requireWebGL = sceneRequiresWebGL(props);
@@ -1202,7 +947,7 @@
   // will actually draw with. It reads the head of the shared selection order,
   // so forceWebGL, requireWebGL, preferWebGL and preferCanvas keep exactly the
   // meaning 15c gives them.
-  function sceneMountWantsWebGLFirst(props, capability) {
+  function sceneMountWantsWebGLFirst(props: any, capability: any) {
     const order = backendSelectionOrder(sceneWebGLBackendRequest(props, capability));
     return order.length > 0 && order[0] === "webgl";
   }
@@ -1216,7 +961,7 @@
   // loss, and deferSceneWebGLFallback below fetches the chunk at that point.
   // A WebGL mount waits here even when the renderer is in place (the monolith,
   // or an earlier mount), for the post-effect chunk its page advertises.
-  async function settlePreferredWebGLBackend(props, capability) {
+  async function settlePreferredWebGLBackend(props: any, capability: any) {
     if (!sceneMountWantsWebGLFirst(props, capability)) {
       return !!sceneWebGLRendererFactory();
     }
@@ -1277,7 +1022,7 @@
     return false;
   }
 
-  function scenePropsHasIBLProducts(props) {
+  function scenePropsHasIBLProducts(props: any) {
     var scene = props && props.scene && typeof props.scene === "object" ? props.scene : props;
     var environment = scene && scene.environment && typeof scene.environment === "object"
       ? scene.environment
@@ -1297,7 +1042,7 @@
   // glTF parser in the glTF sub-feature. Settle it before renderer creation so
   // WebGPU cannot silently construct a frame layout that ignores an authored
   // Environment.IBL descriptor. The parser chunk is cached page-wide.
-  async function settleSceneIBLFeature(props) {
+  async function settleSceneIBLFeature(props: any) {
     if (!scenePropsHasIBLProducts(props) && !scenePropsHasKTX2Textures(props)) return true;
     try {
       await ensureGLTFFeatureLoaded();
@@ -1364,7 +1109,7 @@
   // Be permissive on purpose. A chunk that is needed and not fetched is a
   // dropped particle system; a chunk fetched and unused costs one request the
   // page would otherwise not make.
-  function sceneNeedsComputeFeature(state) {
+  function sceneNeedsComputeFeature(state: any) {
     if (!state) return false;
     if (Array.isArray(state.computeParticles) && state.computeParticles.length > 0) {
       return true;
@@ -1374,8 +1119,8 @@
 
   // A scene command can add a wave spectrum after mount. Ask for the FFT chunk once; until it lands the renderer keeps
   // drawing Gerstner waves, and a failed fetch is not retried on every schedule.
-  var sceneOceanFFTRequested = false, sceneTerrainLoad = null; function sceneTerrainFeature(state) { /* terrain, wind and scatter bands (terrain.ts); one load per page, so a failed fetch is reported once and not retried on every schedule */ return (state?.environment?.terrain || state?.environment?.wind || state?.instancedMeshes?.some((mesh) => mesh?.lodGroup)) && !window.__gosx_scene3d_terrain_api ? (sceneTerrainLoad = sceneTerrainLoad || ensureSceneGatedFeatureLoaded("terrain", "gosxScene3dTerrainUrl", "", true).catch(() => null)) : null; }
-  function requestSceneOceanFFTIfNeeded(state) {
+  var sceneOceanFFTRequested = false, sceneTerrainLoad: any = null; function sceneTerrainFeature(state: any) { /* terrain, wind and scatter bands (terrain.ts); one load per page, so a failed fetch is reported once and not retried on every schedule */ return (state?.environment?.terrain || state?.environment?.wind || state?.instancedMeshes?.some((mesh: any): any => mesh?.lodGroup)) && !window.__gosx_scene3d_terrain_api ? (sceneTerrainLoad = sceneTerrainLoad || ensureSceneGatedFeatureLoaded("terrain", "gosxScene3dTerrainUrl", "", true).catch((): any => null)) : null; }
+  function requestSceneOceanFFTIfNeeded(state: any) {
     sceneTerrainFeature(state); if (sceneOceanFFTRequested || window.__gosx_scene3d_ocean_fft_api || (!state?.environment?.ocean?.spectrum && !state?.computeGraphs?.length)) return;
     sceneOceanFFTRequested = true;
     ensureSceneGatedFeatureLoaded("ocean-fft", "gosxScene3dOceanFftUrl", "").catch(function() {});
@@ -1386,7 +1131,7 @@
   // mount settled, and the renderer bridges return null until the chunk lands.
   // The scene then draws its particles one or two frames later instead of
   // throwing.
-  function requestSceneComputeFeatureIfNeeded(state) {
+  function requestSceneComputeFeatureIfNeeded(state: any) {
     requestSceneOceanFFTIfNeeded(state);
     if (!sceneNeedsComputeFeature(state)) return;
     try {
@@ -1405,7 +1150,7 @@
   // settleSceneComputeFeature awaits the compute chunk before the first
   // render when the scene needs it. Await it next to settlePreferredWebGLBackend
   // so the first frame draws the particles instead of skipping them.
-  async function settleSceneComputeFeature(state, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { await sceneTerrainFeature(state);
+  async function settleSceneComputeFeature(state: any, props: Parameters<typeof warmupNeedsComputeFeature>[0]) { await sceneTerrainFeature(state);
     if (!sceneNeedsComputeFeature(state) && !warmupNeedsComputeFeature(props)) {
       return false;
     }
@@ -1427,7 +1172,7 @@
   // monolith keeps 11a and 11b inline, so the lookup finds the function on the
   // API object either way: 10-runtime-scene-core.js publishes the inline copy
   // there, and the chunk suffix publishes the fetched copy to the same place.
-  function sceneDecompressAPIFunction(name) {
+  function sceneDecompressAPIFunction(name: any) {
     var api = typeof window !== "undefined" ? window.__gosx_scene3d_api : null;
     return api && typeof api[name] === "function" ? api[name] : null;
   }
@@ -1446,7 +1191,7 @@
   // sceneEntryNeedsDecompress reports whether one points, instanced-mesh or
   // animation-channel record carries something only the decompress chunk can
   // read. The field names match the writers in 11a-scene-decompress.ts.
-  function sceneEntryNeedsDecompress(entry) {
+  function sceneEntryNeedsDecompress(entry: any) {
     if (!entry || typeof entry !== "object") return false;
     return Boolean(entry.generator
       || entry.compressedPositions
@@ -1461,7 +1206,7 @@
       || entry.previewValues);
   }
 
-  function sceneListNeedsDecompress(list) {
+  function sceneListNeedsDecompress(list: any) {
     if (!Array.isArray(list)) return false;
     for (var i = 0; i < list.length; i += 1) {
       if (sceneEntryNeedsDecompress(list[i])) return true;
@@ -1473,7 +1218,7 @@
   // because createSceneState calls sceneDecompressProps before it builds the
   // state. A compression policy alone is enough: progressive and
   // level-of-detail mode both drive the chunk on every frame.
-  function sceneNeedsDecompressFeature(props) {
+  function sceneNeedsDecompressFeature(props: any) {
     if (!props || typeof props !== "object") return false;
     if (props.compression) return true;
     var scene = props.scene && typeof props.scene === "object" ? props.scene : null;
@@ -1494,7 +1239,7 @@
   // createSceneState runs. createSceneState calls sceneDecompressProps as its
   // first statement, so a late chunk would leave every compressed array
   // undecoded and the scene would draw nothing.
-  async function settleSceneDecompressFeature(props) {
+  async function settleSceneDecompressFeature(props: any) {
     if (!sceneNeedsDecompressFeature(props)) {
       return false;
     }
@@ -1507,20 +1252,20 @@
     }
   }
 
-  function sceneModelHydrationIsCurrent(meta) {
+  function sceneModelHydrationIsCurrent(meta: any) {
     const state = meta && meta.state;
     return !state || Number(state._modelHydrationGeneration) === Number(meta.generation) &&
       (!state._modelOwner || state._modelOwner());
   }
 
-  function invalidateSceneModelHydration(state) {
+  function invalidateSceneModelHydration(state: any) {
     if (!state) return 0;
     const generation = Math.max(0, Math.floor(sceneNumber(state._modelHydrationGeneration, 0))) + 1;
     state._modelHydrationGeneration = generation;
     return generation;
   }
 
-  function publishSceneModelAssetStatus(mount, status, asset, cached, error, meta) {
+  function publishSceneModelAssetStatus(mount: any, status: any, asset: any, cached: any, error: any, meta?: any) {
     if (!mount) return;
     const context = meta && typeof meta === "object" ? meta : {};
     const variantScope = context.variantScope;
@@ -1558,7 +1303,7 @@
     }
   }
 
-  function publishSceneModelHydrationStatus(mount, status, detail) {
+  function publishSceneModelHydrationStatus(mount: any, status: any, detail?: any) {
     if (!mount) return;
     const source = detail && typeof detail === "object" ? detail : {};
     const counts = source.counts && typeof source.counts === "object" ? source.counts : {};
@@ -1592,7 +1337,7 @@
     }
   }
 
-  function publishSceneProgressiveModelStatus(mount, status, detail) {
+  function publishSceneProgressiveModelStatus(mount: any, status: any, detail?: any) {
     if (!mount) return;
     const source = detail && typeof detail === "object" ? detail : {};
     const eventDetail = {
@@ -1613,7 +1358,7 @@
     }
   }
 
-  function sceneProgressiveModelEntries(models) {
+  function sceneProgressiveModelEntries(models: any) {
     const entries = [];
     const source = Array.isArray(models) ? models : [];
     for (let index = 0; index < source.length; index += 1) {
@@ -1626,14 +1371,14 @@
     return entries;
   }
 
-  function sceneFullModelFromProgressive(model) {
+  function sceneFullModelFromProgressive(model: any) {
     const next = Object.assign({}, model);
     next.src = String(model.fullSrc || "").trim();
     next.progressive = false;
     return next;
   }
 
-  function sceneModelAssetHasContent(asset) {
+  function sceneModelAssetHasContent(asset: any) {
     if (!asset || typeof asset !== "object") return false;
     return (Array.isArray(asset.objects) && asset.objects.length > 0)
       || (Array.isArray(asset.points) && asset.points.length > 0)
@@ -1646,7 +1391,7 @@
       || (Array.isArray(asset.nodes) && asset.nodes.length > 0);
   }
 
-  function sceneModelHydrationOutcomeDetail(outcome, expectedGeneration) {
+  function sceneModelHydrationOutcomeDetail(outcome: any, expectedGeneration?: any) {
     if (Array.isArray(outcome)) {
       const entries = outcome.filter(function(entry) { return entry && typeof entry === "object"; });
       const expected = Math.max(0, Math.floor(sceneNumber(expectedGeneration, 0)));
@@ -1661,7 +1406,7 @@
     return outcome && typeof outcome === "object" ? outcome : null;
   }
 
-  function sceneCreateProgressiveModelToken(state, models, previewGeneration) {
+  function sceneCreateProgressiveModelToken(state: any, models: any, previewGeneration?: any) {
     if (!state) return null;
     const token = {
       id: Math.max(0, Math.floor(sceneNumber(state._modelProgressiveTokenID, 0))) + 1,
@@ -1669,19 +1414,19 @@
       previewGeneration: Math.max(0, Math.floor(sceneNumber(previewGeneration, state._modelHydrationGeneration))),
       fullGeneration: 0,
       cancelled: false,
-      resolveRender: null,
-      renderTimeout: null,
+      resolveRender: null as any,
+      renderTimeout: null as any,
     };
     state._modelProgressiveTokenID = token.id;
     state._modelProgressiveToken = token;
     return token;
   }
 
-  function sceneProgressiveModelTokenCurrent(state, token) {
+  function sceneProgressiveModelTokenCurrent(state: any, token: any) {
     return Boolean(state && token && state._modelProgressiveToken === token && token.cancelled !== true);
   }
 
-  function cancelSceneProgressiveModelLifecycle(state) {
+  function cancelSceneProgressiveModelLifecycle(state: any) {
     if (!state || !state._modelProgressiveToken) return;
     state._modelProgressiveToken.cancelled = true;
     if (typeof state._modelProgressiveToken.resolveRender === "function") {
@@ -1694,7 +1439,7 @@
     state._modelProgressiveToken = null;
   }
 
-  function notifySceneProgressiveModelRenderCommitted(state) {
+  function notifySceneProgressiveModelRenderCommitted(state: any) {
     const token = state && state._modelProgressiveToken;
     if (!token || typeof token.resolveRender !== "function") return;
     const resolve = token.resolveRender;
@@ -1706,7 +1451,7 @@
     resolve(sceneProgressiveModelTokenCurrent(state, token));
   }
 
-  function sceneProgressiveModelWaitForRender(state, token, mount, entry, canRender, timeoutMS) {
+  function sceneProgressiveModelWaitForRender(state: any, token: any, mount: any, entry: any, canRender: any, timeoutMS?: any) {
     return new Promise(function(resolve) {
       if (!sceneProgressiveModelTokenCurrent(state, token)) {
         resolve(false);
@@ -1742,7 +1487,7 @@
     });
   }
 
-  function scheduleSceneProgressiveModelLifecycle(state, mount, initialHydration, applyModels, options) {
+  function scheduleSceneProgressiveModelLifecycle(state: any, mount: any, initialHydration: any, applyModels: any, options?: any) {
     if (!state || typeof applyModels !== "function") return null;
     const opts = options && typeof options === "object" ? options : {};
     const canRender = typeof opts.canRender === "function" ? opts.canRender : null;
@@ -1753,7 +1498,7 @@
     if (!entries.length) return null;
     const previewGeneration = Math.max(0, Math.floor(sceneNumber(state._modelHydrationGeneration, 0)));
     const variantScope = state._modelTextureVariantScope;
-    let token = null;
+    let token: any = null;
     const lifecycle = Promise.resolve(initialHydration).then(function(outcome) {
       const hydration = sceneModelHydrationOutcomeDetail(outcome, previewGeneration);
       if (!hydration || hydration.committed !== true || hydration.stale === true || Number(hydration.generation) !== previewGeneration || state.models !== models) {
@@ -1807,7 +1552,7 @@
       if (!sceneProgressiveModelTokenCurrent(state, token) || !Array.isArray(results) || !results.some(function(result) { return result && result.ok; })) {
         return null;
       }
-      const nextModels = models.map(function(model, index) {
+      const nextModels = models.map(function(model: any, index: any) {
         const matched = results.find(function(result) {
           return result && result.ok && result.entry && result.entry.index === index;
         });
@@ -1851,7 +1596,7 @@
           token.resolveRender = null;
           return settled;
         });
-      }).then(function(settled) {
+      }).then((settled: any): any => {
         if (!settled) return null;
         publishSceneProgressiveModelStatus(mount, "full-settled", {
           modelID: settled.entry.model.id,
@@ -1888,16 +1633,16 @@
   };
   if (typeof window !== "undefined") {
     window.__gosx_runtime_payload_normalizers = window.__gosx_runtime_payload_normalizers || {};
-    window.__gosx_runtime_payload_normalizers.GoSXScene3D = function(props, _entry, helpers) {
+    window.__gosx_runtime_payload_normalizers.GoSXScene3D = function(props: any, _entry: any, helpers: any) {
       if (props && props.scene) helpers.inflateSceneShaderLib(props.scene);
       return props || null;
     };
     window.__gosx = window.__gosx || {};
     window.__gosx.scene3d = window.__gosx.scene3d || {};
-    window.__gosx.scene3d.preloadModel = function(src) {
+    window.__gosx.scene3d.preloadModel = function(src: any) {
       return window.__gosx_scene3d_preload_model(src);
     };
-    window.__gosx.scene3d.setPerformanceTelemetry = function(enabled) {
+    window.__gosx.scene3d.setPerformanceTelemetry = function(enabled: any) {
       window.__gosx_scene3d_perf = enabled === true;
       return window.__gosx_scene3d_perf;
     };
@@ -1907,28 +1652,29 @@
   }
   let modelHydration: any;
   function sceneModelHydrationAPI() {
-    return modelHydration ||= window.__gosx_scene3d_model_hydration_api.create({
-      ensureAnimationFeatureLoaded, ensureGLTFFeatureLoaded, gosxSceneEmit, get hashLightContent() { return typeof hashLightContent !== "undefined" ? hashLightContent : undefined; },
+    return modelHydration ||= window.__gosx_scene3d_model_hydration_api.create(
+      { get hashLightContent() { return typeof hashLightContent !== "undefined" ? hashLightContent : undefined; } },
+      sceneBool, normalizeSceneMaterialKind, sceneObjectMaterialKindValue, sceneObjectMaterialValue, ensureAnimationFeatureLoaded, ensureGLTFFeatureLoaded, gosxSceneEmit,
       normalizeSceneHTML, normalizeSceneLabel, normalizeSceneLight, normalizeSceneObject,
       normalizeScenePointsEntry, normalizeSceneSprite, publishSceneModelAssetStatus,
       publishSceneModelHydrationStatus, sceneAffineDeterminant, sceneAffineNormalMatrix,
-      sceneApplyMaterialOverride, sceneApplyModelObjectHiddenState, sceneApplyModelSkinPose,
+      sceneApplyModelObjectHiddenState, sceneApplyModelSkinPose,
       sceneClearHydratedModelRecords, sceneCloneModelMeshIndices,
-      sceneCrowdBatchTouch, sceneCrowdPrimitiveMaterialEligible, sceneDestroyModelWasmMixers,
+      sceneCrowdBatchTouch, sceneDestroyModelWasmMixers,
       sceneDestroyStagedModelHydrations, sceneInstancedGLBBatchIDs,
-      sceneInstancedGLBBatchParents, sceneInstancedGLBTints, sceneInstantiateModelAttachments,
+      sceneInstancedGLBBatchParents, sceneInstancedGLBTints, sceneMergeModelGear,
       sceneMatrixTransformInto, sceneModelAssetCache, sceneModelAssetReady,
-      sceneModelBoundsNumber, sceneModelFinalizeBounds, sceneModelHasNodeAnimations,
+      sceneModelHasNodeAnimations,
       sceneModelHasOwnMorphs, sceneModelHasSkins, sceneModelHasWeightAnimations,
       sceneModelHydrationIsCurrent, sceneModelHydrationOutcome, sceneModelMaxScale,
-      sceneModelNormalizeAssetBounds, sceneModelTransform, sceneModelTransformMatrix,
-      sceneModelTransformMeshFloats, sceneModelTransformTangents, sceneModelWithAssetFit,
+      sceneModelTransform, sceneModelTransformMatrix,
+      sceneModelTransformMeshFloats, sceneModelTransformTangents,
       sceneNormalizeDirection, sceneNumber, scenePrepareModelSkinPlayback,
       sceneRegisterStaticModelLiveRecord, sceneReusableRigidInstance,
       sceneReusableStaticModelHydration, sceneRigidInstanceHydrationKey,
       sceneRigidMembershipDescriptor, sceneRigidPrimitiveGeometry, sceneRotatePoint,
       sceneStaticModelHydrationKey, sceneTypedFloatArray,
-    });
+    );
   }
   async function sceneLoadModelHydration() {
     if (!window.__gosx_scene3d_model_hydration_api) await sceneEnsureLazyChunkLoaded("model-hydration");
@@ -1937,7 +1683,7 @@
   async function loadSceneModelAsset(src: string, mount: any, meta: any) {
     return (await sceneLoadModelHydration()).loadSceneModelAsset(src, mount, meta);
   }
-  function sceneModelHasSkins(skins) {
+  function sceneModelHasSkins(skins: any) {
     return Array.isArray(skins) && skins.some(function(skin) {
       return Boolean(skin && Array.isArray(skin.joints) && skin.joints.length > 0 && skin.inverseBindMatrices);
     });
@@ -1946,7 +1692,7 @@
   // True when any parsed animation channel drives morph weights, so a model
   // without skins still needs a mixer record and per-frame pose ticks.
   // Parsed channels carry `property` — no tolerant aliases.
-  function sceneModelHasWeightAnimations(asset) {
+  function sceneModelHasWeightAnimations(asset: any) {
     const animations = asset && Array.isArray(asset.animations) ? asset.animations : [];
     for (let index = 0; index < animations.length; index += 1) {
       const channels = animations[index] && Array.isArray(animations[index].channels)
@@ -1967,11 +1713,11 @@
   // pose ticks (one record per model, shared with skins/morphs).
   // True when the model sets its own morph weights and the asset kept morph
   // targets for them: the model needs a record that folds its weights.
-  function sceneModelHasOwnMorphs(asset, model) {
-    return Boolean(model && model.morphWeights && asset && Array.isArray(asset.objects) && asset.objects.some(o => o && o._morphAnim));
+  function sceneModelHasOwnMorphs(asset: any, model: any) {
+    return Boolean(model && model.morphWeights && asset && Array.isArray(asset.objects) && asset.objects.some((o: any) => o && o._morphAnim));
   }
 
-  function sceneModelHasNodeAnimations(asset) {
+  function sceneModelHasNodeAnimations(asset: any) {
     const animations = asset && Array.isArray(asset.animations) ? asset.animations : [];
     for (let index = 0; index < animations.length; index += 1) {
       const channels = animations[index] && Array.isArray(animations[index].channels)
@@ -1989,7 +1735,7 @@
     return false;
   }
 
-  function sceneModelRootNodes(nodes) {
+  function sceneModelRootNodes(nodes: any) {
     if (!Array.isArray(nodes) || !nodes.length) {
       return [];
     }
@@ -2013,7 +1759,7 @@
   }
 
   // True when the WASM motion mixer is active for this record (P4-M3, opt-in).
-  function sceneModelWasmMixerActive(record) {
+  function sceneModelWasmMixerActive(record: any) {
     return Boolean(
       record && record.wasmMixer &&
       typeof window !== "undefined" && window.__gosx_motion_wasm &&
@@ -2024,7 +1770,7 @@
   // Drive one WASM-mixer frame: tick the mixer into a reused out buffer
   // (grow-and-retick when the write count exceeds capacity) and decode the
   // packed writes into animatedTransforms via the published animation API.
-  function sceneAdvanceWasmModelMixer(record, deltaTime, reduced, animatedTransforms) {
+  function sceneAdvanceWasmModelMixer(record: any, deltaTime: any, reduced: any, animatedTransforms: any) {
     const api = record.animationApi;
     if (!api || typeof api.wasmDecodePose !== "function") {
       return;
@@ -2048,7 +1794,7 @@
     api.wasmDecodePose(record._wasmMixerF64, count, animatedTransforms);
   }
 
-  function sceneApplyModelSkinPose(record, deltaTime, reduced) {
+  function sceneApplyModelSkinPose(record: any, deltaTime: any, reduced: any) {
     if (!record || !record.animationApi || !record.nodes || !record.skins) {
       return;
     }
@@ -2064,7 +1810,7 @@
     } else if (sceneModelWasmMixerActive(record)) {
       sceneAdvanceWasmModelMixer(record, deltaTime, reduced, animatedTransforms);
     } else if (record.mixer) {
-      record.mixer.update(deltaTime, function(targetNode, property, value) {
+      record.mixer.update(deltaTime, function(targetNode: any, property: any, value: any) {
         let entry = animatedTransforms.get(targetNode);
         if (!entry) {
           entry = {};
@@ -2132,11 +1878,11 @@
     }
   }
 
-  function sceneOwns(source, key) {
+  function sceneOwns(source: any, key: any) {
     return Boolean(source && Object.prototype.hasOwnProperty.call(source, key));
   }
 
-  function sceneRegisterModelAnimationRecord(state, record) {
+  function sceneRegisterModelAnimationRecord(state: any, record: any) {
     if (!state || !record || (!record.mixer && !record.wasmMixerActive && !record.clipSampler)) {
       return;
     }
@@ -2148,7 +1894,7 @@
     }
   }
 
-  function sceneRegisterStaticModelLiveRecord(state, instanceModel, objectIDs) {
+  function sceneRegisterStaticModelLiveRecord(state: any, instanceModel: any, objectIDs: any) {
     if (!state || !instanceModel || !Array.isArray(instanceModel._live) || instanceModel._live.length === 0 || !Array.isArray(objectIDs) || objectIDs.length === 0) {
       return;
     }
@@ -2170,7 +1916,7 @@
     state._modelSkins.push(record);
   }
 
-  async function scenePrepareModelSkinPlayback(state, asset, instanceModel, skinInstances, objectIDs, stagedObjects, stagedPoints) {
+  async function scenePrepareModelSkinPlayback(state: any, asset: any, instanceModel: any, skinInstances: any, objectIDs: any, stagedObjects?: any, stagedPoints?: any) {
     if ((!sceneModelHasSkins(skinInstances) && !sceneModelHasWeightAnimations(asset) && !sceneModelHasNodeAnimations(asset) && !sceneModelHasOwnMorphs(asset, instanceModel))
       || !Array.isArray(asset.nodes) || !asset.nodes.length) {
       return;
@@ -2199,10 +1945,10 @@
       animatedTransforms: new Map(),
       rootTransform: sceneModelTransformMatrix(instanceModel),
       animationApi,
-      mixer: null,
+      mixer: null as any,
       animation: "",
       animationSeq: "",
-      poseDirty: false,
+      poseDirty: false, morphTargets: null as any, morphApi: null as any, nodeAnimTargets: null as any, explicitClips: null as any, wasmMixer: null as any, wasmMixerActive: null as any,
     };
     if (!Array.isArray(state._modelSkins)) {
       state._modelSkins = [];
@@ -2222,8 +1968,8 @@
         }
       }
     }
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (morphTargets.length > 0) {
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ record.morphTargets = morphTargets;
+    if (morphTargets.length > 0) {
+      record.morphTargets = morphTargets;
       record.morphApi = typeof window !== "undefined" ? (window.__gosx_scene3d_gltf_api || null) : null;
     }
     // Rigid node TRS playback entries: one live record per emitted geometry
@@ -2247,15 +1993,15 @@
         }
       }
     }
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (nodeAnimTargets.length > 0) {
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ record.nodeAnimTargets = nodeAnimTargets;
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (!record.morphApi && typeof window !== "undefined") {
+    if (nodeAnimTargets.length > 0) {
+      record.nodeAnimTargets = nodeAnimTargets;
+      if (!record.morphApi && typeof window !== "undefined") {
         record.morphApi = window.__gosx_scene3d_gltf_api || null;
       }
     }
 
     const clips = sceneCloneModelAnimations(asset.animations);
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (instanceModel._instancedGLB && instanceModel._crowdPose && animationApi.sampleExplicitAnimation) {
+    if (instanceModel._instancedGLB && instanceModel._crowdPose && animationApi.sampleExplicitAnimation) {
       record.explicitClips = clips;
       sceneApplyModelSkinPose(record, 0, false);
       return;
@@ -2273,8 +2019,8 @@
     if (wantWasmMixer) {
       // P4-M3: route glTF clip playback through the Go WASM motion mixer.
       const handle = window.__gosx_motion_mixer_create();
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (handle >= 1) {
-        /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ record.wasmMixer = handle;
+      if (handle >= 1) {
+        record.wasmMixer = handle;
         record.wasmMixerActive = true;
         for (let index = 0; index < clips.length; index += 1) {
           const clip = clips[index];
@@ -2301,14 +2047,14 @@
     sceneApplyModelSkinPose(record, 0, false);
   }
 
-  function sceneHasActiveModelAnimations(state) {
+  function sceneHasActiveModelAnimations(state: any) {
     const records = state && Array.isArray(state._modelAnimations) ? state._modelAnimations : [];
-    return records.some(function(record) {
+    return records.some(function(record: any) {
       return record.animationApi.isModelPlaying(record);
     });
   }
 
-  function sceneAdvanceModelAnimations(state, deltaTime, reduced) {
+  function sceneAdvanceModelAnimations(state: any, deltaTime: any, reduced?: any) {
     const records = state && Array.isArray(state._modelAnimations) ? state._modelAnimations : [];
     for (let index = 0; index < records.length; index += 1) {
       const record = records[index];
@@ -2324,11 +2070,11 @@
     }
   }
 
-  function sceneModelRecordListensToEvent(record, eventName) {
+  function sceneModelRecordListensToEvent(record: any, eventName: any) {
     return Boolean(record && Array.isArray(record.live) && record.live.indexOf(eventName) >= 0);
   }
 
-  function sceneModelLivePatchForRecord(record, payload) {
+  function sceneModelLivePatchForRecord(record: any, payload: any) {
     if (!sceneIsPlainObject(payload)) {
       return null;
     }
@@ -2338,7 +2084,7 @@
     return payload;
   }
 
-  function sceneApplyModelLiveOpacity(state, record, patch) {
+  function sceneApplyModelLiveOpacity(state: any, record: any, patch: any) {
     if (!state || !record || !sceneIsPlainObject(patch) || !Object.prototype.hasOwnProperty.call(patch, "opacity")) {
       return false;
     }
@@ -2362,7 +2108,7 @@
     return changed;
   }
 
-  function sceneApplyStaticModelObjectTransform(state, record) {
+  function sceneApplyStaticModelObjectTransform(state: any, record: any) {
     if (!state || !record || !record.staticModel || !Array.isArray(record.objectIDs)) {
       return false;
     }
@@ -2376,11 +2122,11 @@
       if (!object || !object.vertices || !local || !local.positions) {
         continue;
       }
-      object.vertices.positions = sceneModelTransformMeshFloats(local.positions, 3, function(x, y, z) {
+      object.vertices.positions = sceneModelTransformMeshFloats(local.positions, 3, function(x: any, y: any, z: any) {
         return sceneMatrixTransformInto({}, modelMatrix, x, y, z, 4, true);
       });
       if (local.normals && local.normals.length) {
-        object.vertices.normals = sceneModelTransformMeshFloats(local.normals, 3, function(x, y, z) {
+        object.vertices.normals = sceneModelTransformMeshFloats(local.normals, 3, function(x: any, y: any, z: any) {
           return sceneNormalizeDirection(sceneMatrixTransformInto({}, normalMatrix, x, y, z, 3, false));
         });
       }
@@ -2400,7 +2146,7 @@
     return changed;
   }
 
-  function sceneComputedPoseName(value) {
+  function sceneComputedPoseName(value: any) {
     const pose = String(value == null ? "" : value).trim();
     switch (pose) {
       case "guard":
@@ -2417,7 +2163,7 @@
     }
   }
 
-  function sceneComputedPoseBaseID(id) {
+  function sceneComputedPoseBaseID(id: any) {
     let base = String(id || "").trim();
     const suffixes = ["-guard", "-strike", "-kick", "-hit", "-down", "-surge", "-start"];
     for (let index = 0; index < suffixes.length; index += 1) {
@@ -2430,7 +2176,7 @@
     return base;
   }
 
-  function sceneComputedPoseTargetID(recordID, pose) {
+  function sceneComputedPoseTargetID(recordID: any, pose: any) {
     const base = sceneComputedPoseBaseID(recordID);
     const normalized = sceneComputedPoseName(pose);
     if (!base || normalized === "idle") {
@@ -2439,7 +2185,7 @@
     return base + "-" + normalized;
   }
 
-  function sceneComputedPoseRecordByID(state, id) {
+  function sceneComputedPoseRecordByID(state: any, id: any) {
     const want = String(id || "").trim();
     if (!want) {
       return null;
@@ -2454,13 +2200,13 @@
     return null;
   }
 
-  function sceneComputedPoseObject(state, id) {
+  function sceneComputedPoseObject(state: any, id: any) {
     return state && state.objects && typeof state.objects.get === "function"
       ? state.objects.get(id)
       : null;
   }
 
-  function sceneComputedPoseLocalVertices(object) {
+  function sceneComputedPoseLocalVertices(object: any) {
     const local = object && object._modelLocalVertices;
     if (!local || !local.positions || typeof local.positions.length !== "number") {
       return null;
@@ -2472,14 +2218,14 @@
     return local;
   }
 
-  function sceneComputedPoseFloat32Array(value) {
+  function sceneComputedPoseFloat32Array(value: any) {
     if (!value || typeof value.length !== "number") {
       return null;
     }
     return value instanceof Float32Array ? value : new Float32Array(value);
   }
 
-  function sceneComputedPoseBlendArray(object, cacheKey, source, target, tupleSize, alpha, normalizeVec3) {
+  function sceneComputedPoseBlendArray(object: any, cacheKey: any, source: any, target: any, tupleSize: any, alpha: any, normalizeVec3: any) {
     const sourceArray = sceneComputedPoseFloat32Array(source);
     const targetArray = sceneComputedPoseFloat32Array(target || source);
     const width = Math.max(1, Math.floor(sceneNumber(tupleSize, 1)));
@@ -2514,7 +2260,7 @@
     return current;
   }
 
-  function sceneComputedPosePriorArray(object, cacheKey, sourceArray) {
+  function sceneComputedPosePriorArray(object: any, cacheKey: any, sourceArray: any) {
     const cached = object ? object[cacheKey] : null;
     if (cached && typeof cached.length === "number" && cached.length === sourceArray.length) {
       return new Float32Array(cached);
@@ -2522,7 +2268,7 @@
     return new Float32Array(sourceArray);
   }
 
-  function sceneComputedPoseApplyObjectMorph(object, sourceLocal, targetLocal, model, alpha) {
+  function sceneComputedPoseApplyObjectMorph(object: any, sourceLocal: any, targetLocal: any, model: any, alpha: any) {
     if (!object || !object.vertices || !sourceLocal || !targetLocal) {
       return 0;
     }
@@ -2562,7 +2308,7 @@
     morphData.modelMatrix = sceneModelTransformMatrix(model);
 
     const orientation = sceneAffineDeterminant(sceneModelTransformMatrix(model), 0) < 0 ? -1 : 1;
-    object.vertices.positions = sceneModelTransformMeshFloats(morphedPositions, 3, function(x, y, z) {
+    object.vertices.positions = sceneModelTransformMeshFloats(morphedPositions, 3, function(x: any, y: any, z: any) {
       return sceneModelTransform({ x: x, y: y, z: z }, model, 0);
     });
 
@@ -2583,7 +2329,7 @@
       object.computedMorph.targetNormals = sourceNormals ? (targetNormals || sourceNormals) : null;
     }
     if (morphedNormals) {
-      object.vertices.normals = sceneModelTransformMeshFloats(morphedNormals, 3, function(x, y, z) {
+      object.vertices.normals = sceneModelTransformMeshFloats(morphedNormals, 3, function(x: any, y: any, z: any) {
         return sceneNormalizeDirection(sceneObjectTransformNormal(model, { x: x, y: y, z: z }, 0));
       });
     }
@@ -2616,7 +2362,7 @@
     return count;
   }
 
-  function sceneApplyModelComputedPose(state, record, patch) {
+  function sceneApplyModelComputedPose(state: any, record: any, patch: any) {
     if (!state || !record || !record.staticModel || !sceneOwns(patch, "computedPose")) {
       return false;
     }
@@ -2655,7 +2401,7 @@
     return changed;
   }
 
-  function sceneApplyModelLivePatch(state, record, patch) {
+  function sceneApplyModelLivePatch(state: any, record: any, patch: any) {
     if (!record || !record.model || !sceneIsPlainObject(patch)) {
       return false;
     }
@@ -2707,7 +2453,7 @@
   // model after its visibility or scale changed. A static model re-reads it
   // with its transform; an animated or skinned one keeps its objects, so
   // without this a hidden player still skinned, drew and cast a shadow.
-  function sceneApplyModelRecordHiddenState(state, record) {
+  function sceneApplyModelRecordHiddenState(state: any, record: any) {
     const ids = Array.isArray(record.objectIDs) ? record.objectIDs : [];
     for (let i = 0; i < ids.length; i += 1) {
       const object = state.objects && state.objects.get ? state.objects.get(ids[i]) : null;
@@ -2715,7 +2461,7 @@
     }
   }
 
-  function sceneApplyModelLiveEvent(state, eventName, payload) {
+  function sceneApplyModelLiveEvent(state: any, eventName: any, payload: any) {
     const event = typeof eventName === "string" ? eventName.trim() : "";
     if (!event) {
       return false;
@@ -2734,7 +2480,7 @@
     return changed;
   }
 
-  function sceneApplyCameraLiveEvent(state, payload) {
+  function sceneApplyCameraLiveEvent(state: any, payload: any) {
     if (!state || !sceneIsPlainObject(payload) || !sceneIsPlainObject(payload.camera)) {
       return false;
     }
@@ -2746,7 +2492,7 @@
     return true;
   }
 
-  function sceneHydrationModels(state, props) {
+  function sceneHydrationModels(state: any, props: any) {
     const models = Array.isArray(state && state.models) ? state.models : sceneModels(props);
     const instancedGLBMeshes = Array.isArray(state && state.instancedGLBMeshes)
       ? state.instancedGLBMeshes
@@ -2754,7 +2500,7 @@
     return models.concat(sceneInstancedGLBModelsFromBatches(instancedGLBMeshes));
   }
 
-  function sceneClearHydratedModelRecords(state) {
+  function sceneClearHydratedModelRecords(state: any) {
     if (!state || !state._hydratedModelRecords) {
       return;
     }
@@ -2775,8 +2521,8 @@
       state.lights.delete(sceneObjectKey(id));
     }
     if (Array.isArray(records.points) && records.points.length > 0 && Array.isArray(state.points)) {
-      const pointIDs = new Set(records.points.map(function(id) { return sceneObjectKey(id); }));
-      state.points = state.points.filter(function(point) {
+      const pointIDs = new Set(records.points.map(function(id: any) { return sceneObjectKey(id); }));
+      state.points = state.points.filter(function(point: any) {
         return !pointIDs.has(sceneObjectKey(point && point.id));
       });
     }
@@ -2787,7 +2533,7 @@
   // (re-hydration, failed staging, supersession or teardown). The name is kept
   // for compatibility with source-level consumers from the original WASM-only
   // cleanup, but JS mixers are resources too and must follow the same lifetime.
-  function sceneDestroyModelWasmMixers(records) {
+  function sceneDestroyModelWasmMixers(records: any) {
     if (!Array.isArray(records)) {
       return;
     }
@@ -2808,7 +2554,7 @@
     }
   }
 
-  function sceneModelHydrationCounts(modelCount) {
+  function sceneModelHydrationCounts(modelCount: any) {
     return {
       models: Math.max(0, Math.floor(sceneNumber(modelCount, 0))),
       objects: 0,
@@ -2820,7 +2566,7 @@
     };
   }
 
-  function sceneModelHydrationOutcome(counts, generation, outcome, committed, stale, failureStage) {
+  function sceneModelHydrationOutcome(counts: any, generation: any, outcome: any, committed: any, stale: any, failureStage: any) {
     return Object.assign({}, counts, {
       generation,
       outcome: String(outcome || ""),
@@ -2841,27 +2587,7 @@
     return sceneRigidPrimitiveGeometry.get(raw.vertices) || sceneModelHydrationAPI().instantiateObject(raw, sceneRigidPreparationModel, "", 0, null)?.vertices;
   } };
 
-  function sceneCrowdPrimitiveMaterialEligible(raw, model) {
-    const source = sceneApplyMaterialOverride(raw, model);
-    // Read through the same nested/top-level precedence as normalization.
-    // A primitive-authored custom shader must not lose its skin before the
-    // renderer discovers that it cannot use the crowd PBR program.
-    if (normalizeSceneMaterialKind(sceneObjectMaterialKindValue(source)) !== "standard") return false;
-    for (const key of ["customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "shaderBackend", "shaderSource"]) {
-      const value = sceneObjectMaterialValue(source, key);
-      if (typeof value === "string" && value.trim()) return false;
-    }
-    const uniforms = sceneObjectMaterialValue(source, "customUniforms");
-    if (uniforms && typeof uniforms === "object" && Object.keys(uniforms).length) return false;
-    const opacity = sceneObjectMaterialValue(source, "opacity");
-    if (opacity != null && (!Number.isFinite(Number(opacity)) || Number(opacity) < 1)) return false;
-    const blend = sceneObjectMaterialValue(source, "blendMode");
-    if (blend && blend !== "opaque" && blend !== "normal") return false;
-    const pass = sceneObjectMaterialValue(source, "renderPass");
-    return (!pass || pass === "opaque") && source.wireframe !== true;
-  }
-
-  function sceneDestroyStagedModelHydrations(results) {
+  function sceneDestroyStagedModelHydrations(results: any) {
     for (let index = 0; index < results.length; index += 1) {
       const staged = results[index] && results[index].staged;
       if (staged) {
@@ -2870,7 +2596,7 @@
     }
   }
 
-  function sceneStaticModelHydrationKey(state, model, modelIndex) {
+  function sceneStaticModelHydrationKey(state: any, model: any, modelIndex: any) {
     if (!model || model.static !== true || model.animation || model.animationSeq ||
         model._inState || model._outState ||
         Array.isArray(model._live) && model._live.length > 0) {
@@ -2885,20 +2611,20 @@
     return JSON.stringify([modelIndex, model, scope && scope.key || ""]);
   }
 
-  function sceneReusableStaticModelHydration(staged, state) {
+  function sceneReusableStaticModelHydration(staged: any, state: any) {
     // Reuse only rigid mesh stages with no playback or auxiliary lifecycle
     // owners. Animated, live-bound and non-mesh models keep full staging.
     if (!staged || !staged.objects.length || staged.modelSkins.length ||
         staged.modelAnimations.length || staged.points.length || staged.labels.length ||
         staged.sprites.length || staged.html.length || staged.lights.length) return false;
-    return staged.objects.every(function(object) {
+    return staged.objects.every(function(object: any) {
       const vertices = object && object.vertices;
       return vertices && vertices.immutable === true && vertices.revision === 0 &&
         (!state || state.objects.get(object.id) === object);
     });
   }
 
-  function sceneRigidInstanceHydrationEligible(model, matrix) {
+  function sceneRigidInstanceHydrationEligible(model: any, matrix: any) {
     if (!model || model.static === true && model._instancedGLB !== true || model.animation || model.animationSeq ||
         model._inState || model._outState || Array.isArray(model._live) && model._live.length) return false;
     if (model._transition && ["in", "out", "update"].some(function(kind) {
@@ -2913,7 +2639,7 @@
     return determinant > 0.000001;
   }
 
-  function sceneRigidInstanceHydrationKey(state, model, matrix) {
+  function sceneRigidInstanceHydrationKey(state: any, model: any, matrix?: any) {
     if (!sceneRigidInstanceHydrationEligible(model, matrix)) return "";
     const template = sceneInstancedGLBHydrationTemplates.get(model);
     if (template) return '["instanced-glb",' + template + ',' + JSON.stringify([model.id,
@@ -2923,7 +2649,7 @@
     return JSON.stringify([declaration, state && state._modelTextureVariantScope && state._modelTextureVariantScope.key || ""]);
   }
 
-  function sceneReusableRigidInstance(staged, state) {
+  function sceneReusableRigidInstance(staged: any, state: any) {
     if (!staged || !staged.rigidInstanceModel) return false;
     if (sceneReusableStaticModelHydration(staged, state)) return true;
     if (state) for (const object of staged.objects) {
@@ -2937,11 +2663,13 @@
       staged.objects.length);
   }
 
-  function scenePrepareRigidInstancePatch(state, staged, model, matrix) {
+  function scenePrepareRigidInstancePatch(state: any, staged: any, model: any, matrix: any) {
     if (!sceneReusableRigidInstance(staged, state)) return null;
     // Retained poses use the same asset fit as first hydration.
     if (model.fit && !model._fitBounds) {
-      model = sceneModelWithAssetFit(model, { bounds: staged.rigidInstanceModel._fitBounds });
+      const fitBounds = staged.rigidInstanceModel._fitBounds;
+      if (!fitBounds) return null;
+      model = sceneModelHydrationAPI().withAssetFit(model, { bounds: fitBounds });
       matrix = sceneModelTransformMatrix(model);
     }
     let crowdRows = null;
@@ -2961,12 +2689,12 @@
       crowdRows, poseRevision: staged._poseRevision || 0 };
   }
 
-  function sceneCommitRigidInstancePatch(patch) {
+  function sceneCommitRigidInstancePatch(patch: any) {
     sceneCommitImportedModelPose(patch, sceneApplyModelSkinPose);
     for (const object of patch.staged.objects) sceneCrowdBatchTouch(object);
   }
 
-  function sceneUpdateRigidInstancePoses(state, hydrationModels) {
+  function sceneUpdateRigidInstancePoses(state: any, hydrationModels: any) {
     // The binary bridge supplies an optional third argument with its exact
     // batches. Ordinary declaration commands omit it and retain atomic staging.
     const poseBatches = arguments[2];
@@ -2990,13 +2718,13 @@
       for (const batch of poseBatches) {
         if (!batch || typeof batch.id !== "string" || seenBatches.has(batch.id) || !Array.isArray(batch.instances)) return false;
         seenBatches.add(batch.id);
-        const currentIndex = mounted.findIndex(function(candidate) { return candidate.id === batch.id; });
+        const currentIndex = mounted.findIndex(function(candidate: any) { return candidate.id === batch.id; });
         if (currentIndex < 0) { if (pending) continue; return false; }
         const current = mounted[currentIndex];
         if (!Array.isArray(current.instances)) return false;
         let selected = current;
         if (pending) {
-          const currentByID = new Map(current.instances.map(function(instance) { return [instance.id, instance]; }));
+          const currentByID = new Map(current.instances.map(function(instance: any) { return [instance.id, instance]; }));
           const instances = [];
           const seenInstances = new Set();
           for (const pose of batch.instances) {
@@ -3105,8 +2833,8 @@
   // scene/motion_frame.go's DispatchMotionFrame doc comment for how a caller
   // routes around that with options.fallbackPoseFrame or
   // options.fallbackCommands.
-  // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-  function sceneUpdateRigidInstanceMotion(state, batches) {
+  //
+  function sceneUpdateRigidInstanceMotion(state: any, batches: any) {
     const records = state && state._hydratedModelRecords;
     const cache = records && records.rigidInstances;
     const memberships = records && records.rigidInstancesByID instanceof Map ? records.rigidInstancesByID : null;
@@ -3119,8 +2847,8 @@
         // InstancedGLB expansion stores hydrated models under batch/id.
         const membership = memberships.get(batch.id + "/" + instance.id);
         const staged = membership && membership.staged === cache.get(membership.key) ? membership.staged : null;
-        // @ts-ignore TS7006 -- untyped, matching this file's convention. the expect-error form would report this directive unused under tsconfig.scene3d.json (noImplicitAny off there); @ts-ignore is silent either way.
-        const skinned = staged ? staged.objects.filter(function(object) { return Boolean(object._crowdSkin); }) : null;
+        //
+        const skinned = staged ? staged.objects.filter(function(object: any) { return Boolean(object._crowdSkin); }) : null;
         if (!skinned || !skinned.length) return false;
         for (const object of skinned) {
           if (api.crowdMotionClipTable(object._crowdSkin.atlas).count > api.crowdMotionMaxClips) return false;
@@ -3158,22 +2886,22 @@
     return true;
   }
 
-  function sceneRigidMembershipModelID(model) {
+  function sceneRigidMembershipModelID(model: any) {
     return model && model._instancedGLB === true ? String(model.id || "") : "";
   }
 
-  function sceneRigidMembershipScopeKey(state) {
+  function sceneRigidMembershipScopeKey(state: any) {
     return state && state._modelTextureVariantScope && state._modelTextureVariantScope.key || "";
   }
 
-  function sceneRigidMembershipDescriptor(state, key, staged) {
+  function sceneRigidMembershipDescriptor(state: any, key: any, staged: any) {
     const model = staged && staged.model;
     const id = sceneRigidMembershipModelID(model);
     const template = model && sceneInstancedGLBHydrationTemplates.get(model);
     return id && template ? { id, key, staged, template, scope: sceneRigidMembershipScopeKey(state) } : null;
   }
 
-  function sceneRigidMembershipSnapshotModel(model) {
+  function sceneRigidMembershipSnapshotModel(model: any) {
     // InstancedGLB models are freshly expanded from a command-owned normalized
     // batch. normalizeSceneInstancedGLBMeshEntry already deep-snapshots every
     // nested authored shader/material field once per batch, and expansion
@@ -3186,7 +2914,7 @@
       : sceneCloneHydrationModel(model);
   }
 
-  function scenePlanRigidInstanceMembership(state, hydrationModels) {
+  function scenePlanRigidInstanceMembership(state: any, hydrationModels: any) {
     const records = state && state._hydratedModelRecords;
     const cache = records && records.rigidInstances;
     const statics = records && records.staticModels;
@@ -3247,7 +2975,7 @@
       if (!id || nextIDs.has(id) || previous) return null;
       nextIDs.add(id);
       changed = true;
-      entries.push({ kind: "add", key, staged: null, model, modelIndex, patch: null });
+      entries.push({ kind: "add", key, staged: null as any, model, modelIndex, patch: null as any });
     }
     for (const [key, staged] of cache) {
       if (keys.has(key)) continue;
@@ -3260,12 +2988,12 @@
     return changed ? { state, records, models, entries, keys, scope } : null;
   }
 
-  async function sceneCommitRigidInstanceMembership(plan) {
+  async function sceneCommitRigidInstanceMembership(plan: any) {
     const state = plan.state;
     state._modelHydrationUncommitted = true;
     const generation = Math.max(0, Math.floor(sceneNumber(state._modelHydrationGeneration, 0)));
-    const additions = plan.entries.filter(function(entry) { return entry.kind === "add"; });
-    const results = await Promise.all(additions.map(function(entry) {
+    const additions = plan.entries.filter(function(entry: any) { return entry.kind === "add"; });
+    const results = await Promise.all(additions.map(function(entry: any) {
       return sceneModelHydrationAPI().stage(state, entry.model, entry.modelIndex, generation);
     }));
     if (!sceneModelHydrationIsCurrent({ state, generation }) || state._hydratedModelRecords !== plan.records ||
@@ -3281,7 +3009,7 @@
     }
     for (let index = 0; index < additions.length; index += 1) {
       const entry = additions[index];
-      /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ const staged = results[index].staged;
+      const staged = results[index].staged;
       const key = sceneRigidInstanceHydrationKey(state, entry.model);
       if (key !== entry.key || !sceneReusableRigidInstance(staged, null)) {
         sceneDestroyStagedModelHydrations(results);
@@ -3332,7 +3060,7 @@
       return sceneModelHydrationOutcome(sceneModelHydrationCounts(plan.models.length), generation, "stale", false, true, "");
     }
 
-    const hydrated = { modelCount: plan.entries.length, objects: [], points: [], labels: [], sprites: [], html: [], lights: [], staticModels: new Map(), rigidInstances: new Map(), rigidInstancesByID: new Map() };
+    const hydrated: any = { modelCount: plan.entries.length, objects: [], points: [], labels: [], sprites: [], html: [], lights: [], staticModels: new Map(), rigidInstances: new Map(), rigidInstancesByID: new Map() };
     for (const entry of plan.entries) {
       if (entry.kind === "static") hydrated.staticModels.set(entry.key, entry.staged);
       else {
@@ -3379,12 +3107,12 @@
     return sceneModelHydrationOutcome(counts, generation, "committed", true, false, "");
   }
 
-  function sceneReconcileRigidInstanceMembership(state, hydrationModels) {
+  function sceneReconcileRigidInstanceMembership(state: any, hydrationModels: any) {
     const plan = scenePlanRigidInstanceMembership(state, hydrationModels);
     return plan ? sceneCommitRigidInstanceMembership(plan) : null;
   }
 
-  async function hydrateSceneStateModels(state, props) {
+  async function hydrateSceneStateModels(state: any, props: any) {
     if (!state) {
       return sceneModelHydrationOutcome(sceneModelHydrationCounts(0), 0, "failed", false, false, "state");
     }
@@ -3452,7 +3180,7 @@
     return api.hydrateGeneration(state, generation, models, counts);
   }
 
-  function normalizeSceneCapabilityTier(value) {
+  function normalizeSceneCapabilityTier(value: any) {
     switch (String(value || "").trim().toLowerCase()) {
       case "constrained":
       case "balanced":
@@ -3463,7 +3191,7 @@
     }
   }
 
-  function sceneMediaQueryMatches(query) {
+  function sceneMediaQueryMatches(query: any) {
     if (!query || typeof window.matchMedia !== "function") {
       return false;
     }
@@ -3487,7 +3215,7 @@
   // or environment with a transition config and returns the first timing found.
   // This is stashed on the mount element so the planner can use it as a default
   // when CSS var values change.
-  function sceneExtractCSSVarTransitionTiming(props) {
+  function sceneExtractCSSVarTransitionTiming(props: any) {
     var scene = props && props.scene;
     if (!scene || typeof scene !== "object") return null;
     var materials = Array.isArray(scene.materials) ? scene.materials : [];
@@ -3514,10 +3242,10 @@
     return null;
   }
 
-  function sceneCapabilityProfile(props) {
+  function sceneCapabilityProfile(props: any) {
     const requestedTier = normalizeSceneCapabilityTier(props && props.capabilityTier);
-    const environment = sceneEnvironmentState();
-    const navigatorRef = window && window.navigator ? window.navigator : {};
+    const environment: any = sceneEnvironmentState();
+    const navigatorRef: any = window && window.navigator ? window.navigator : {};
     // Reuse the selected adapter's classification; unknown metadata still needs
     // the legacy probe so capability and fallback policy remain unchanged.
     const gpuPreferred = scenePrefersWebGPU(props) && !sceneRequiresWebGL(props) && !sceneForcesWebGL(props)
@@ -3536,8 +3264,8 @@
     const hover = environment ? Boolean(environment.hover) : (sceneMediaQueryMatches("(hover: hover)") || sceneMediaQueryMatches("(any-hover: hover)"));
     const reducedData = environment ? Boolean(environment.reducedData) : sceneMediaQueryMatches("(prefers-reduced-data: reduce)");
     const lowPower = (environment ? Boolean(environment.lowPower) : false) || softwareWebGL;
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ const visualViewportActive = environment ? Boolean(environment.visualViewportActive) : Boolean(window.visualViewport);
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ const deviceMemory = sceneNumber(environment && environment.deviceMemory, sceneNumber(navigatorRef && navigatorRef.deviceMemory, 0));
+    const visualViewportActive = environment ? Boolean(environment.visualViewportActive) : Boolean(window.visualViewport);
+    const deviceMemory = sceneNumber(environment && environment.deviceMemory, sceneNumber(navigatorRef && navigatorRef.deviceMemory, 0));
     const hardwareConcurrency = Math.max(0, Math.floor(sceneNumber(environment && environment.hardwareConcurrency, sceneNumber(navigatorRef && navigatorRef.hardwareConcurrency, 0))));
     // Device-capability gate via the single source of truth gosxLowEndHardware
     // (05-document-env), preferring the value already computed in the environment
@@ -3572,7 +3300,7 @@
     };
   }
 
-  function sceneCapabilityWebGLPreference(props, capability) {
+  function sceneCapabilityWebGLPreference(props: any, capability: any) {
     if (sceneRequiresWebGL(props) || sceneForcesWebGL(props)) {
       return "force";
     }
@@ -3594,7 +3322,7 @@
     return "prefer";
   }
 
-  function sceneCapabilityWebGPUPreference(props, capability) {
+  function sceneCapabilityWebGPUPreference(props: any, capability: any) {
     if (sceneRequiresWebGL(props) || sceneForcesWebGL(props) || sceneBool(props && props.preferCanvas, false)) {
       return "disabled";
     }
@@ -3604,7 +3332,7 @@
     return sceneCapabilityWebGLPreference(props, capability) === "prefer" ? "prefer" : "avoid";
   }
 
-  function sceneRendererFallbackReason(props, capability, rendererKind) {
+  function sceneRendererFallbackReason(props: any, capability: any, rendererKind: any) {
     if (rendererKind === "webgl") {
       return "";
     }
@@ -3621,7 +3349,7 @@
     }
   }
 
-  function sceneCapabilityChanged(prev, next) {
+  function sceneCapabilityChanged(prev: any, next: any) {
     if (!prev || !next) {
       return true;
     }
@@ -3636,7 +3364,7 @@
       || prev.hardwareConcurrency !== next.hardwareConcurrency;
   }
 
-  function defaultSceneMaxDevicePixelRatio(capability) {
+  function defaultSceneMaxDevicePixelRatio(capability: any) {
     if (capability && (capability.reducedData || capability.lowPower)) {
       switch (capability.tier) {
         case "constrained":
@@ -3657,7 +3385,7 @@
     }
   }
 
-  function applySceneCapabilityState(mount, props, capability) {
+  function applySceneCapabilityState(mount: any, props: any, capability: any) {
     if (!mount || !capability) {
       return;
     }
@@ -3675,11 +3403,11 @@
     setAttrValue(mount, "data-gosx-scene3d-hardware-concurrency", capability.hardwareConcurrency > 0 ? capability.hardwareConcurrency : "");
   }
 
-  function sceneWebGPULimitKey(name) {
+  function sceneWebGPULimitKey(name: any) {
     return String(name || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
   }
 
-  function sceneWebGPULimitValue(limits, name) {
+  function sceneWebGPULimitValue(limits: any, name: any) {
     if (!limits || typeof limits !== "object") {
       return "";
     }
@@ -3694,7 +3422,7 @@
     return "";
   }
 
-  function sceneWebGPULimitList(limits) {
+  function sceneWebGPULimitList(limits: any) {
     if (!limits || typeof limits !== "object") {
       return "";
     }
@@ -3716,7 +3444,7 @@
   // Publish the actual backend, adapter, implementation and fallback as one
   // machine-readable record. The journal preserves backend transitions that
   // the final selection alone cannot explain after a recovered device loss.
-  function sceneRenderBackendTruth(mount, renderer, fallbackReason, degraded) {
+  function sceneRenderBackendTruth(mount: any, renderer: any, fallbackReason: any, degraded: any) {
     const api = sceneRenderTruthAPI();
     const kind = renderer && renderer.kind ? renderer.kind : "";
     const diag = renderer && typeof renderer.diagnostics === "function" ? renderer.diagnostics() : null;
@@ -3757,7 +3485,7 @@
     return truth;
   }
 
-  function applySceneRendererState(mount, renderer, fallbackReason, degraded) {
+  function applySceneRendererState(mount: any, renderer: any, fallbackReason?: any, degraded?: any) {
     if (!mount) {
       return;
     }
@@ -3815,7 +3543,7 @@
     sceneSyncStatusBindings(mount);
   }
 
-  function showSceneRequiredRendererMessage(mount, props, reason) {
+  function showSceneRequiredRendererMessage(mount: any, props: any, reason: any) {
     if (!mount || typeof document === "undefined" || !document || typeof document.createElement !== "function") {
       return;
     }
@@ -3838,7 +3566,7 @@
     mount.appendChild(wrapper);
   }
 
-  function observeSceneCapability(mount, props, capability, onChange) {
+  function observeSceneCapability(mount: any, props: any, capability: any, onChange: any) {
     if (!mount || !capability || typeof onChange !== "function") {
       return function() {};
     }
@@ -3865,7 +3593,7 @@
     }, { immediate: false });
   }
 
-  function sceneViewportBase(props) {
+  function sceneViewportBase(props: any) {
     const width = Math.max(240, sceneNumber(props && props.width, 720));
     const height = Math.max(180, sceneNumber(props && props.height, 420));
     const explicitMaxDevicePixelRatio = sceneNumber(props && (props.maxDevicePixelRatio || props.maxPixelRatio), 0);
@@ -3878,7 +3606,7 @@
     };
   }
 
-  function scheduleSceneIdleTask(callback, delayMS) {
+  function scheduleSceneIdleTask(callback: any, delayMS: any) {
     if (typeof callback !== "function") {
       return;
     }
@@ -3886,7 +3614,7 @@
     const runIdle = function() {
       if (typeof requestIdleCallback === "function") {
         let fired = false;
-        const invoke = function(deadline) {
+        const invoke = function(deadline: any) {
           if (fired) {
             return;
           }
@@ -3906,7 +3634,7 @@
     runIdle();
   }
 
-  function sceneCompressionProgressiveDelay(props) {
+  function sceneCompressionProgressiveDelay(props: any) {
     const comp = props && props.compression && typeof props.compression === "object" ? props.compression : null;
     if (!comp) {
       return 0;
@@ -3917,14 +3645,14 @@
     ));
   }
 
-  function sceneDeferredPostFXDelay(props) {
+  function sceneDeferredPostFXDelay(props: any) {
     return Math.max(0, sceneNumber(
       props && (props.deferPostFXDelayMS != null ? props.deferPostFXDelayMS : props.postFXDelayMS),
       0,
     ));
   }
 
-  function sceneStatusBindingLabel(value) {
+  function sceneStatusBindingLabel(value: any) {
     const normalized = String(value || "");
     const branded = normalized.replace(/^webgpu(?=-|$)/, "WebGPU").replace(/^webgl2?(?=-|$)/, "WebGL2");
     return branded.replace(/(^|-)([a-z])/g, function(_match, dash, letter) {
@@ -3934,7 +3662,7 @@
   // Declarative status bindings keep Scene3D diagnostics visible without
   // requiring demo-specific scripts or CSS parent selectors. A status scope
   // owns one scene mount and any number of renderer/fallback/quality outputs.
-  function sceneSyncStatusBindings(mount) {
+  function sceneSyncStatusBindings(mount: any) {
     if (!mount) return;
     let scope = mount;
     while (scope && (!scope.hasAttribute || !scope.hasAttribute("data-gosx-scene3d-status-scope"))) {
@@ -3994,7 +3722,7 @@
     }
   }
 
-  function createSceneAdaptiveQualityState(props, base, capability) {
+  function createSceneAdaptiveQualityState(props: any, base: any, capability: any) {
     const adaptiveValue = props && (props.adaptiveQuality != null
       ? props.adaptiveQuality
       : (props.adaptivePerformance != null ? props.adaptivePerformance : props.dynamicQuality));
@@ -4029,12 +3757,12 @@
       ? authoredFrameIntervalMS
       : (authoredMaxFPS > 0 ? 1000 / authoredMaxFPS : 1000 / 60));
     const profileOverrides = (props && (props.qualityProfiles || props.adaptiveQualityProfiles)) || adaptiveConfig.profiles || {};
-    const defaults = {
+    const defaults: Record<string, any> = {
       full: { dprCap: defaultSceneMaxDevicePixelRatio(capability), surfaceResolution: 160, causticsResolution: 512, objectShadowResolution: 512, objectTextureMaxSide: 512, objectTexturePixelBudget: 786432, expensivePassCadence: 1 },
       balanced: { dprCap: 1.25, surfaceResolution: 128, causticsResolution: 384, objectShadowResolution: 384, objectTextureMaxSide: 384, objectTexturePixelBudget: 442368, expensivePassCadence: 2 },
       survival: { dprCap: 1.0, surfaceResolution: 96, causticsResolution: 256, objectShadowResolution: 256, objectTextureMaxSide: 256, objectTexturePixelBudget: 196608, expensivePassCadence: 3 },
     };
-    const profiles = {};
+    const profiles: Record<string, any> = {};
     ["full", "balanced", "survival"].forEach(function(tier) {
       const source = profileOverrides && profileOverrides[tier] && typeof profileOverrides[tier] === "object"
         ? profileOverrides[tier]
@@ -4080,7 +3808,7 @@
       // warning at build time; this covers directly JS-authored scenes too.
       console.warn("[gosx] QualityLadder overrides adaptiveQuality.");
     }
-    const state = {
+    const state: any = {
       enabled: tierEnabled,
       targetFrameMS,
       cpuRAFBudgetMS, gpuBudget,
@@ -4103,11 +3831,11 @@
       p95FrameMS: 0,
       lastFrameMS: 0,
       measurement: "none",
-      lastMeasurement: null,
-      sampleWindow: [],
+      lastMeasurement: null as any,
+      sampleWindow: [] as any,
       sampleCursor: 0,
       sampleScratch: new Array(120),
-      lastRAFNowMS: null,
+      lastRAFNowMS: null as any,
       ...sceneAdaptiveCadenceFields(),
       missingRendererSamples: 0,
       rendererTimingFallbackFrames: Math.max(2, Math.floor(sceneNumber(props && props.adaptiveRendererTimingFallbackFrames, 8))),
@@ -4125,32 +3853,32 @@
       baseExplicitMaxDevicePixelRatio: sceneNumber(base && base.explicitMaxDevicePixelRatio, 0),
       mode: hasLadder ? "ladder" : "tier",
     };
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (hasLadder) {
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ state.ladder = ladder.rungs;
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ state.rungIndex = ladder.startRung;
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ state.rungRevision = 0;
+    if (hasLadder) {
+      state.ladder = ladder.rungs;
+      state.rungIndex = ladder.startRung;
+      state.rungRevision = 0;
       state.rungReason = "initial";
       // PROMOTE after N (default 120) consecutive frames with headroom below
       // promoteThreshold (default 0.7) × the frame budget. DEMOTE reuses the
       // dprCap-tier governor's sustained-miss condition verbatim (badFrames
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ // >= 20 || severeFrames >= 3) — see sceneUpdateQualityLadder.
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ state.rungPromoteFrames = Math.max(1, Math.floor(sceneNumber(props && props.qualityLadderPromoteFrames, 120)));
+      // >= 20 || severeFrames >= 3) — see sceneUpdateQualityLadder.
+      state.rungPromoteFrames = Math.max(1, Math.floor(sceneNumber(props && props.qualityLadderPromoteFrames, 120)));
       state.rungPromoteThreshold = Math.max(0.05, Math.min(0.95, sceneNumber(props && props.qualityLadderPromoteThreshold, 0.7)));
       // rungPromoteRule: which promotion rule the last measurement used —
       // "gpu-headroom" (real GPU timing) or "raf-cadence" (cpu-raf fallback,
       // no timestamp-query support). Set fresh every sampled frame in
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ // sceneUpdateQualityLadder; this is just the pre-first-sample default.
+      // sceneUpdateQualityLadder; this is just the pre-first-sample default.
       state.rungPromoteRule = "gpu-headroom";
     }
     return state;
   }
 
-  function sceneAdaptivePostFXSource(sceneState) {
+  function sceneAdaptivePostFXSource(sceneState: any) {
     const source = sceneState && sceneState._adaptiveSourcePostEffects;
     return Array.isArray(source) ? source : [];
   }
 
-  function applySceneAdaptiveQualityState(mount, state, nowMS, force) {
+  function applySceneAdaptiveQualityState(mount: any, state: any, nowMS: any, force: any) {
     if (!mount || !state) {
       return;
     }
@@ -4204,7 +3932,7 @@
     sceneSyncStatusBindings(mount);
   }
 
-  function scenePrimeAdaptiveQuality(state, viewport, mount, sceneState) {
+  function scenePrimeAdaptiveQuality(state: any, viewport: any, mount: any, sceneState: any) {
     if (state && viewport && viewport.devicePixelRatio > 0) state.renderDevicePixelRatio = viewport.devicePixelRatio;
     if (state && state.mode === "ladder") {
       // Prime the STARTING rung's postEffects admitted-set before the first
@@ -4223,7 +3951,7 @@
     applySceneAdaptiveQualityState(mount, state, 0, true);
   }
 
-  function sceneApplyAdaptivePostFX(sceneState, adaptiveQuality) {
+  function sceneApplyAdaptivePostFX(sceneState: any, adaptiveQuality: any) {
     if (!sceneState || !adaptiveQuality) {
       return false;
     }
@@ -4241,14 +3969,14 @@
     const next = suppress ? sceneAdaptivePostFXKept(source) : limited ? source.filter(function(effect) { return effect.kind !== "ssao" && effect.kind !== "contactShadows" && effect.kind !== "taa"; }) : source;
     if (limited && !suppress && source.some(function(effect) { return effect.kind === "taa"; }) && !next.some(function(effect) { return effect.kind === "fxaa"; })) next.push({ kind: "fxaa" });
     const current = Array.isArray(sceneState.postEffects) ? sceneState.postEffects : [];
-    if (current.length === next.length && current.every(function(effect, index) { return effect === next[index]; })) {
+    if (current.length === next.length && current.every(function(effect: any, index: any) { return effect === next[index]; })) {
       return false;
     }
     sceneState.postEffects = next;
     return true;
   }
 
-  function sceneAdaptiveP95(state) {
+  function sceneAdaptiveP95(state: any) {
     const count = state.sampleWindow.length;
     if (count === 0) return 0;
     const scratch = state.sampleScratch;
@@ -4265,7 +3993,7 @@
     return scratch[Math.max(0, Math.ceil(count * 0.95) - 1)];
   }
 
-  function sceneAdaptiveRendererSample(renderer, nowMS, cpuDurationMS = 0, gpuBudget = false) {
+  function sceneAdaptiveRendererSample(renderer: any, nowMS: any, cpuDurationMS = 0, gpuBudget = false) {
     if (!renderer || typeof renderer.pollPerformanceSample !== "function") return null;
     let sample = null;
     try { sample = renderer.pollPerformanceSample(); } catch (e) { return null; }
@@ -4289,7 +4017,7 @@
     };
   }
 
-  function sceneAdaptiveRendererTimingStatus(renderer) {
+  function sceneAdaptiveRendererTimingStatus(renderer: any) {
     if (!renderer || typeof renderer.getPerformanceTimingStatus !== "function") return null;
     try {
       const status = renderer.getPerformanceTimingStatus();
@@ -4303,7 +4031,7 @@
   // (not what was asked) for page checks, every 30th frame: ibl-state is
   // not-requested, validating, loading, active, unsupported or failed; ibl-reason
   // names a failure; ibl-radiance-mips is the bound radiance level count.
-  function sceneMirrorIBLState(mount, renderer) {
+  function sceneMirrorIBLState(mount: any, renderer: any) {
     if (!mount || !renderer || typeof renderer.iblStatus !== "function") return;
     mount.__gosxIBLMirrorFrame = ((mount.__gosxIBLMirrorFrame || 0) + 1) % 30;
     if (mount.__gosxIBLMirrorFrame !== 1) return;
@@ -4314,7 +4042,7 @@
     setAttrValue(mount, "data-gosx-scene3d-ibl-radiance-mips", String(ibl && ibl.active ? (ibl.radianceMipLevels || 0) : 0));
   }
 
-  function sceneUpdateAdaptiveQuality(state, mount, sceneState, viewport, frameStart, frameNowMS, renderer) {
+  function sceneUpdateAdaptiveQuality(state: any, mount: any, sceneState: any, viewport: any, frameStart: any, frameNowMS: any, renderer: any) {
     sceneMirrorIBLState(mount, renderer);
     if (state && viewport && viewport.devicePixelRatio > 0 && state.renderDevicePixelRatio !== viewport.devicePixelRatio) {
       state.renderDevicePixelRatio = viewport.devicePixelRatio;

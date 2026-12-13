@@ -131,6 +131,18 @@ func TestDemoSearchRequiresEveryTerm(t *testing.T) {
 	}
 }
 
+func TestMatchingDemosPastedRouteAndPunctuation(t *testing.T) {
+	for _, query := range []string{"/demos/beacon", "/demos/beacon/", "demos/beacon", "Beacon!", "beacon,"} {
+		got := matchingDemos(query)
+		if len(got) != 1 || got[0].Slug != "beacon" {
+			t.Errorf("query %q should match just beacon, got %#v", query, got)
+		}
+	}
+	if got := matchingDemos("/demos/beacon/extra-no-such"); len(got) != 0 {
+		t.Errorf("route with extra term should not match, got %#v", got)
+	}
+}
+
 func TestSearchIncludesGuideAndDemoLinks(t *testing.T) {
 	router := guideRouter(t)
 	for q, want := range map[string][]string{

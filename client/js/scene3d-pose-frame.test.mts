@@ -277,3 +277,51 @@ test("a pending membership change advances matching committed identities only", 
   state._modelHydrationPromise = null;
   assert.throws(() => bridge.applyMountedPoseFrame(state, batches, () => true, () => {}, {}), /membership-changed/);
 });
+
+test("pending matching indexes committed actors once for reversed poses and rolls back failures", () => {
+  const { bridge } = runtime();
+  const n = 4096;
+  let idReads = 0;
+  const committed = Array.from({ length: n }, (_value, index) => {
+    const actor = { x: 0 };
+    Object.defineProperty(actor, "id", { get() { idReads++; return `actor-${index}`; } });
+    return actor;
+  });
+  const duplicate = { x: -1 };
+  Object.defineProperty(duplicate, "id", { get() { idReads++; return "actor-0"; } });
+  const state = { _modelHydrationPromise: Promise.resolve(), _hydratedModelRecords: {}, instancedGLBMeshes: [{ id: "heroes", instances: [...committed, duplicate] }] };
+  const poses = offset => {
+    const batch = [{ id: "missing-first", x: offset }];
+    for (let index = n - 1; index >= 0; index--) batch.push({ id: `actor-${index}`, x: offset + index });
+    batch.push({ id: "missing-last", x: offset });
+    return [{ id: "heroes", instances: batch }];
+  };
+  let selected;
+  idReads = 0;
+  assert.equal(bridge.applyMountedPoseFrame(state, poses(1), (_state, _models, batches) => { selected = batches; return true; }, () => {}, {}).binary, true);
+  assert.ok(idReads <= 5 * n, `expected <= ${5 * n} id reads, got ${idReads}`);
+  assert.equal(selected[0].instances.length, n);
+  assert.deepEqual(Array.from(selected[0].instances, instance => instance.id), Array.from({ length: n }, (_value, index) => `actor-${n - 1 - index}`));
+  for (let index = 0; index < n; index++) assert.equal(committed[index].x, index + 1);
+  assert.equal(duplicate.x, -1, "first committed match must win");
+  idReads = 0;
+  assert.throws(() => bridge.applyMountedPoseFrame(state, poses(100000), () => false, () => {}, {}), /retained-pose-unavailable/);
+  assert.ok(idReads <= 5 * n, `expected <= ${5 * n} id reads, got ${idReads}`);
+  for (let index = 0; index < n; index++) assert.equal(committed[index].x, index + 1);
+});
+
+test("retained pose writes and rollback preserve every transform and animation field", () => {
+  const { bridge } = runtime();
+  const base = { id: "hero", x: 1, y: 2, z: 3, rotationX: 4, rotationY: 5, rotationZ: 6,
+    scaleX: 7, scaleY: 8, scaleZ: 9, animation: "idle", animationTime: 10, animationLoop: false };
+  const moved = { id: "hero", x: 11, y: 12, z: 13, rotationX: 14, rotationY: 15, rotationZ: 16,
+    scaleX: 17, scaleY: 18, scaleZ: 19, animation: "walk", animationTime: 20, animationLoop: true };
+  const actor = { ...base };
+  const state = { _hydratedModelRecords: {}, instancedGLBMeshes: [{ id: "a", instances: [actor] }] };
+  const batch = [{ id: "a", instances: [moved] }];
+  const handle = {};
+  assert.throws(() => bridge.applyMountedPoseFrame(state, batch, () => false, () => {}, handle), /retained-pose-unavailable/);
+  assert.deepEqual(actor, base);
+  bridge.applyMountedPoseFrame(state, batch, () => true, () => {}, handle);
+  assert.deepEqual(actor, moved);
+});

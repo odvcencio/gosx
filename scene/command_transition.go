@@ -80,6 +80,7 @@ var transitionDiscreteFields = map[string]bool{
 	"id": true, "kind": true, "type": true, "name": true, "geometry": true,
 	"text": true, "count": true, "lineSegments": true, "indices": true,
 	"segments": true, "radialSegments": true, "tubularSegments": true,
+	"target": true, "attachment": true, "shape": true,
 }
 
 // Prepare validates and compiles a transition. Keep the player for repeated
@@ -168,7 +169,7 @@ func transitionCommandMap(commands []Command) (map[string]*Command, []string, er
 	out := make(map[string]*Command, len(commands))
 	var order []string
 	for _, raw := range commands {
-		if raw.Kind < CommandCreateObject || raw.Kind > CommandSetGroups || raw.Kind <= CommandSetLight && raw.ObjectID == "" || len(raw.ObjectID) > 256 || raw.Kind != CommandRemoveObject && raw.Data == nil {
+		if raw.Kind < CommandCreateObject || raw.Kind >= commandKindCount || (raw.Kind <= CommandSetLight || raw.Kind == CommandSetRibbonPoints) && raw.ObjectID == "" || len(raw.ObjectID) > 256 || raw.Kind != CommandRemoveObject && raw.Data == nil {
 			return nil, nil, fmt.Errorf("scene transition contains an invalid command")
 		}
 		c := raw
@@ -261,7 +262,7 @@ func compileCommandTransitionValue(a any, ap bool, b any, bp bool, key string, d
 			return node, nil
 		}
 	}
-	if key == "color" {
+	{
 		as, aok := a.(string)
 		bs, bok := b.(string)
 		if aok && bok && len(as) == 7 && len(bs) == 7 && as[0] == '#' && bs[0] == '#' {

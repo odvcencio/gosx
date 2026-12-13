@@ -136,9 +136,33 @@ func docSectionTitles(sections []docsapp.DocSection) map[string]string {
 // Keep the index server-rendered and independent of GPU capability probes.
 // A demo matches only if every word appears in its public catalog metadata.
 func matchingDemos(query string) []demos.DemoDefinition {
-	terms := strings.Fields(strings.ToLower(query))
+	// Normalize punctuation (/, -, _, ., etc.) into term separators so a
+	// pasted route such as /demos/beacon or /demos/beacon/ behaves like
+	// typing the demo slug.
+	lower := strings.ToLower(query)
+	isDemoRoute := strings.Contains(lower, "/demos/") || strings.HasPrefix(strings.TrimSpace(lower), "demos/")
+	terms := strings.FieldsFunc(lower, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	})
+	if isDemoRoute {
+		filtered := terms[:0]
+		for _, term := range terms {
+			if term != "demos" && term != "demo" {
+				filtered = append(filtered, term)
+			}
+		}
+		terms = filtered
+	}
 	if len(terms) == 0 {
 		return nil
+	}
+	// Exact pasted demo route: a single remaining term equal to a slug wins.
+	if isDemoRoute && len(terms) == 1 {
+		for _, demo := range demos.Demos() {
+			if strings.ToLower(demo.Slug) == terms[0] {
+				return []demos.DemoDefinition{demo}
+			}
+		}
 	}
 	var matches []demos.DemoDefinition
 	for _, demo := range demos.Demos() {
@@ -146,9 +170,14 @@ func matchingDemos(query string) []demos.DemoDefinition {
 			demo.Slug, demo.Title, demo.Tag, demo.Promise, demo.Lesson, demo.RenderMode, demo.Summary, demo.Shows, demo.DocTitle,
 			strings.Join(demo.Facets, " "), strings.Join(demo.Packages, " "),
 		}, " "))
+		// Also match against punctuation-normalized text so hyphenated
+		// slugs/terms line up regardless of separator choice.
+		spacedText := strings.Join(strings.FieldsFunc(text, func(r rune) bool {
+			return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+		}), " ")
 		matched := true
 		for _, term := range terms {
-			if !strings.Contains(text, term) {
+			if !strings.Contains(text, term) && !strings.Contains(spacedText, term) {
 				matched = false
 				break
 			}

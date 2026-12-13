@@ -59,11 +59,13 @@ type HLODBuildOptions struct {
 // clustering is enabled.
 const HLODManifestFileName = "hlod.manifest.json"
 
-// CompressGLB compresses glb according to opts. When opts.Mode is CompressDraco
-// or CompressAuto, it checks for an external GLB transcoder (`draco_transcoder`
-// for Draco, or `gltfpack` for meshopt when allowed) and runs it when present;
-// if unavailable, it falls back gracefully to pure-Go EXT_meshopt_compression
-// without failing.
+// CompressGLB compresses glb according to opts. An explicit EncoderBin is
+// honoured for any mode and explicit CompressDraco looks for
+// `draco_transcoder` on PATH. CompressAuto without an explicit EncoderBin
+// deterministically uses the built-in pure-Go EXT_meshopt_compression
+// encoder regardless of PATH (browser loaders reject Draco): it never
+// probes for draco_transcoder/gltfpack. Unavailable external tools fall
+// back gracefully to pure-Go EXT_meshopt_compression without failing.
 func CompressGLB(glb []byte, opts CompressOptions) (CompressResult, error) {
 	mode := opts.Mode
 	if mode == CompressNone {
@@ -137,16 +139,18 @@ func resolveExternalEncoder(mode CompressMode, explicit string) (string, string)
 		}
 		return "", ""
 	}
+	if mode == CompressAuto {
+		// Deterministic built-in meshopt: ignore PATH entirely so a stray
+		// draco_transcoder/gltfpack cannot make output non-reproducible or
+		// Draco-encoded (rejected by browser loaders). An explicit
+		// EncoderBin was already handled above and is preserved.
+		return "", "meshopt-builtin"
+	}
 	if mode == CompressMeshopt {
 		return "", ""
 	}
 	if p, err := exec.LookPath("draco_transcoder"); err == nil {
 		return p, "draco"
-	}
-	if mode == CompressAuto {
-		if p, err := exec.LookPath("gltfpack"); err == nil {
-			return p, "meshopt"
-		}
 	}
 	return "", ""
 }
@@ -157,7 +161,11 @@ func compressionCacheIdentity(opts CompressOptions) string {
 	}
 	bin, kind := resolveExternalEncoder(opts.Mode, opts.EncoderBin)
 	if bin == "" {
-		return fmt.Sprintf("mode=%s|tool=none|fallback=meshopt-go", opts.Mode)
+		tool := "meshopt-go"
+		if kind != "" {
+			tool = kind
+		}
+		return fmt.Sprintf("mode=%s|tool=%s|fallback=meshopt-go", opts.Mode, tool)
 	}
 	data, err := os.ReadFile(bin)
 	if err != nil {

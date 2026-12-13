@@ -110,23 +110,23 @@
   color-scheme: dark;
 
   /* Color */
-  --color-canvas: #070809;
-  --color-surface: #101214;
-  --color-surface-raised: #181b1e;
-  --color-text: #f7f7f4;
-  --color-text-secondary: #c7c7c2;
-  --color-text-muted: #a5a6a3;
-  --color-accent: #d4af37;
-  --color-accent-deep: #c9a227;
-  --color-accent-soft: rgba(212, 175, 55, 0.12);
-  --color-accent-line: rgba(212, 175, 55, 0.42);
+  --color-canvas: #05080f;
+  --color-surface: #0c1220;
+  --color-surface-raised: #151d30;
+  --color-text: #fffaf0;
+  --color-text-secondary: #ddd6c4;
+  --color-text-muted: #b3ad9d;
+  --color-accent: #ffcf45;
+  --color-accent-deep: #f0b90b;
+  --color-accent-soft: rgba(255, 207, 69, 0.13);
+  --color-accent-line: rgba(255, 207, 69, 0.48);
   --color-border: rgba(255, 255, 255, 0.1);
   --color-border-strong: rgba(255, 255, 255, 0.18);
   --color-backdrop: rgba(0, 0, 0, 0.72);
   --color-stage: #090b0d;
   --color-stage-text: #f7f7f4;
   --color-stage-muted: #c7c7c2;
-  --color-stage-accent: #d4af37;
+  --color-stage-accent: #ffcf45;
   --chrome-dark: #c0c0c0;
   --chrome-light: #e8e8e8;
 
@@ -198,7 +198,10 @@
   --text-muted: var(--color-text-muted);
   --accent: var(--color-accent);
   --accent-deep: var(--color-accent-deep);
-  --accent-glow: hsla(46, 65%, 53%, 0.3);
+  --accent-glow: rgba(255, 207, 69, 0.34);
+  --gold: var(--color-accent);
+  --signal: #66e1d1;
+  --signal-soft: rgba(102, 225, 209, 0.14);
   --accent-soft: var(--color-accent-soft);
   --accent-line: var(--color-accent-line);
   --text-hero: var(--type-hero);
@@ -213,10 +216,10 @@
   --code-text: rgba(255, 255, 255, 0.85);
   --code-keyword: #ffb36b;
   --code-string: #b8e986;
-  --code-number: #8ddae8;
+  --code-number: #66e1d1;
   --code-type: #ffd88f;
   --code-comment: #9ca6af;
-  --code-function: #d4af37;
+  --code-function: #ffcf45;
   --code-property: #e8e8e8;
   --code-operator: rgba(255, 255, 255, 0.7);
   --code-punctuation: rgba(255, 255, 255, 0.65);
@@ -235,7 +238,7 @@
   --color-surface-elevated: #14171b;
   --color-surface-glass: rgba(16, 18, 20, 0.8);
   --color-surface-glass-strong: rgba(12, 14, 17, 0.92);
-  --color-accent-bright: #e6c656;
+  --color-accent-bright: #ffdf7e;
   --color-accent-wash: rgba(212, 175, 55, 0.06);
   --color-accent-glow-soft: rgba(212, 175, 55, 0.16);
   --color-border-subtle: rgba(255, 255, 255, 0.07);
@@ -244,7 +247,7 @@
   --color-webgpu-text: #a8d8ff;
   --color-webgl-bg: rgba(255, 255, 255, 0.045);
   --color-webgl-border: rgba(255, 255, 255, 0.15);
-  --elevation-featured: 0 1.75rem 4.5rem rgba(0, 0, 0, 0.64), 0 0 0 1px rgba(212, 175, 55, 0.2), 0 0 3.5rem rgba(212, 175, 55, 0.08);
+  --elevation-featured: 0 1.75rem 4.5rem rgba(0, 0, 0, 0.64), 0 0 0 1px rgba(255, 207, 69, 0.24), 0 0 3.5rem rgba(255, 207, 69, 0.09);
   --elevation-dock-active: 0 0.5rem 1.25rem rgba(0, 0, 0, 0.36);
   --gradient-featured-sheen: linear-gradient(135deg, rgba(212, 175, 55, 0.16) 0%, rgba(255, 255, 255, 0.04) 45%, rgba(95, 180, 255, 0.08) 100%);
   --gradient-poster-vignette: linear-gradient(180deg, rgba(7, 8, 9, 0) 52%, rgba(7, 8, 9, 0.74) 100%);
@@ -272,7 +275,10 @@ html {
 
 body {
   margin: 0;
-  background: var(--bg);
+  background:
+    radial-gradient(ellipse 90rem 42rem at 85% -10%, rgba(255, 207, 69, 0.07), transparent 55%),
+    radial-gradient(ellipse 70rem 38rem at -15% 30%, rgba(102, 225, 209, 0.045), transparent 55%),
+    var(--bg);
   color: var(--text-primary);
   font-family: var(--font-body);
   font-size: var(--text-body);
@@ -306,9 +312,14 @@ video {
    ------------------------------------------------------------ */
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 3px solid var(--accent);
   outline-offset: 3px;
   border-radius: 2px;
+}
+
+::selection {
+  background: var(--accent);
+  color: #160f00;
 }
 
 /* ------------------------------------------------------------
@@ -540,7 +551,7 @@ pre code {
 
 .stat-card:hover {
   border-color: var(--accent-line);
-  box-shadow: 0 0 40px rgba(212, 175, 55, 0.08);
+  box-shadow: 0 0 40px rgba(255, 207, 69, 0.09);
 }
 
 .stat-card__value {

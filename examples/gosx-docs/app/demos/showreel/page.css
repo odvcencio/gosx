@@ -34,7 +34,16 @@
 .orbital-study__shows { margin: 0 0 var(--space-sm); color: rgba(245, 238, 227, 0.82); font-size: var(--type-sm); }
 .orbital-study__shows a { color: #f6ba77; pointer-events: auto; white-space: nowrap; }
 .orbital-study__intro > a { display: inline-flex; min-height: 2.5rem; align-items: center; color: #f6ba77; pointer-events: auto; }
-@media (max-width: 700px) {
-  .orbital-study__intro { left: var(--space-md); right: var(--space-md); bottom: var(--space-md); width: auto; padding: var(--space-md); }
+@media (max-width: 75rem) {
+  .orbital-study { height: auto; }
+  .orbital-study__scene { position: relative; inset: auto; height: clamp(18rem, 78vw, 32rem); }
+  .orbital-study__intro {
+    position: static;
+    width: auto;
+    margin: 0 var(--space-md) var(--space-md);
+    padding: var(--space-md);
+    pointer-events: auto;
+  }
+  .orbital-study__shows a { white-space: normal; }
   .orbital-study h1 { font-size: var(--type-xl); }
 }

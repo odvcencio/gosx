@@ -492,10 +492,11 @@
     scenePlannerTelemetryState.cssRecordHashes += 1;
     for (let index = 0; index < keys.length; index += 1) {
       const key = keys[index];
+      const value = record[key];
       // Absent properties have no CSS input to invalidate. Most retained
       // mesh records only supply a few fields in this shared schema.
-      if (record[key] === undefined) continue;
-      if (typeof record[key] === "number" && sceneCSSPoseInputKeys.has(key)) continue;
+      if (value === undefined) continue;
+      if (typeof value === "number" && sceneCSSPoseInputKeys.has(key)) continue;
       hash = scenePlannerHashString(hash, key);
       if (key === "specularIntensity" || key === "specularColor") {
         // Full-precision factor hashing: the shared *1000 number
@@ -504,7 +505,7 @@
         // keeps CSS-resolved rewrites invalidating across materials,
         // objects, meshObjects and instancedMeshes without changing hash
         // semantics for any other field.
-        hash = scenePlannerHashString(hash, scenePlannerSpecularFactorText(record[key]));
+        hash = scenePlannerHashString(hash, scenePlannerSpecularFactorText(value));
         continue;
       }
       if (key === "alphaCutoff") {
@@ -512,10 +513,10 @@
         // absence, explicit null and 0 are distinct CSS inputs, and close
         // numeric values must not collapse. No other field's hashing
         // changes.
-        hash = scenePlannerHashString(hash, scenePlannerAlphaCutoffRawText(record[key]));
+        hash = scenePlannerHashString(hash, scenePlannerAlphaCutoffRawText(value));
         continue;
       }
-      hash = scenePlannerHashAny(hash, record[key], 0);
+      hash = scenePlannerHashAny(hash, value, 0);
     }
     return hash;
   }

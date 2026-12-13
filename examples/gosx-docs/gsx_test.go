@@ -66,8 +66,8 @@ func TestDocsNavigationUsesNativePopover(t *testing.T) {
 	if strings.Contains(text, `href="#nav-overlay"`) || strings.Contains(text, `aria-modal="true"`) {
 		t.Fatal("nonmodal popover must not retain hash navigation or claim modal focus containment")
 	}
-	// Native links dispose the open top-layer menu with the document; retained
-	// navigation would otherwise keep the site's unchanged layout open.
+	// Retained navigation keeps the layout and its open popover. The menu's
+	// links and GET search form both need to replace the document.
 	_, menu, ok := strings.Cut(text, `<div id="nav-overlay"`)
 	if !ok {
 		t.Fatal("missing navigation popover")
@@ -75,6 +75,11 @@ func TestDocsNavigationUsesNativePopover(t *testing.T) {
 	menu, _, _ = strings.Cut(menu, `<main id="main-content">`)
 	if strings.Contains(menu, `data-gosx-link="true"`) {
 		t.Fatal("popover menu destinations must close through native document navigation")
+	}
+	_, search, found := strings.Cut(menu, `<form class="overlay-search"`)
+	attributes, _, closed := strings.Cut(search, ">")
+	if !found || !closed || !strings.Contains(attributes, `data-gosx-native="true"`) {
+		t.Fatal("mobile search must dismiss the open menu when showing results")
 	}
 	css, err := os.ReadFile("app/layout.css")
 	if err != nil {

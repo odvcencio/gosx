@@ -67,3 +67,101 @@ func TestSurfaceJoinsShells(t *testing.T) {
 		}
 	}
 }
+
+// Two coincident vertices fronting opposed faces weld to one (mean) normal
+// by default; marking both with KeepSplit keeps each one's own normal.
+func TestKeepSplitOpposedFaces(t *testing.T) {
+	build := func(split bool) *Mesh {
+		m := &Mesh{}
+		m.Begin("pair", 0, 1, 6)
+		m.Vertex(Vec3{0, 0, 0}, 0, 0, 0, 0) // 0: front face
+		m.Vertex(Vec3{1, 0, 0}, 0, 0, 1, 0) // 1
+		m.Vertex(Vec3{0, 1, 0}, 0, 0, 0, 1) // 2
+		m.Vertex(Vec3{0, 0, 0}, 0, 0, 0, 0) // 3: coincident back face
+		m.Vertex(Vec3{0, 2, 0}, 0, 0, 0, 1) // 4
+		m.Vertex(Vec3{2, 0, 0}, 0, 0, 1, 0) // 5
+		m.Tri = append(m.Tri, [3]int{0, 1, 2}, [3]int{3, 4, 5})
+		m.End()
+		if split {
+			m.KeepSplit(0)
+			m.KeepSplit(3)
+		}
+		return m
+	}
+	// Default: the opposed unit normals cancel under welding, so both
+	// coincident vertices share one (zero) normal and no group is split.
+	m := build(false)
+	if m.keepSplit != nil {
+		t.Fatalf("unused KeepSplit allocated a map: %v", m.keepSplit)
+	}
+	n := weldNormals(Normals(m.P, m.Tri), m.seamGroups())
+	if n[0] != n[3] {
+		t.Fatalf("default welding: coincident normals %v and %v differ", n[0], n[3])
+	}
+	// Split: each keeps the normal of its own faces, front +Z and back -Z.
+	m = build(true)
+	n = weldNormals(Normals(m.P, m.Tri), m.seamGroups())
+	if n[0].Sub(Vec3{0, 0, 1}).Len() > 1e-12 || n[3].Sub(Vec3{0, 0, -1}).Len() > 1e-12 {
+		t.Fatalf("KeepSplit normals %v and %v, want +Z and -Z", n[0], n[3])
+	}
+	// Out-of-range indices are programmer errors.
+	for _, i := range []int{-1, len(m.P)} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("KeepSplit(%d) did not panic", i)
+				}
+			}()
+			m.KeepSplit(i)
+		}()
+	}
+}
+
+// On a named Surface, marking one of three coincident vertices splits only
+// that one: the other two still weld with each other. Group order follows
+// first occurrence in shell/vertex order and is stable across calls.
+func TestKeepSplitSelectiveSurfaceAndOrdering(t *testing.T) {
+	build := func(splitMid bool) *Mesh {
+		m := &Mesh{}
+		// Shell a: A(0), B(1); shell b: B(2), A(3); shell c: A(4).
+		pts := []Vec3{{0, 0, 0}, {1, 0, 0}, {1, 0, 0}, {0, 0, 0}, {0, 0, 0}}
+		for s, vs := range [][]int{{0, 1}, {2, 3}, {4}} {
+			m.Begin("piece", 0, 1, len(vs))
+			for _, i := range vs {
+				m.Vertex(pts[i], 0, s, 0, 0)
+			}
+			m.End()
+			m.Shells[len(m.Shells)-1].Surface = "garment"
+		}
+		if splitMid {
+			m.KeepSplit(3)
+		}
+		return m
+	}
+	wantGroups := func(splitMid bool) [][]int {
+		if splitMid {
+			return [][]int{{0, 4}, {1, 2}}
+		}
+		return [][]int{{0, 3, 4}, {1, 2}}
+	}
+	for _, splitMid := range []bool{false, true} {
+		m := build(splitMid)
+		want := wantGroups(splitMid)
+		for call := 0; call < 2; call++ {
+			got := m.seamGroups()
+			if len(got) != len(want) {
+				t.Fatalf("splitMid=%v call=%d: groups %v, want %v", splitMid, call, got, want)
+			}
+			for k := range want {
+				if len(got[k]) != len(want[k]) {
+					t.Fatalf("splitMid=%v call=%d: groups %v, want %v", splitMid, call, got, want)
+				}
+				for j := range want[k] {
+					if got[k][j] != want[k][j] {
+						t.Fatalf("splitMid=%v call=%d: groups %v, want %v", splitMid, call, got, want)
+					}
+				}
+			}
+		}
+	}
+}

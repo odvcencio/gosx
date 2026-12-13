@@ -344,3 +344,27 @@ func TestNeedsDeformableReadsBothShapes(t *testing.T) {
 		t.Fatal("a nil probe needs no deformable chunk")
 	}
 }
+
+func TestSelenaGatesInspectNestedRecords(t *testing.T) {
+	for _, tc := range []struct{ raw string; lighting, data bool }{
+		{`{"postEffects":[{"kind":"customPost","uniforms":{"lut":"gosx:data:grade"}}]}`, false, true},
+		{`{"postEffects":[{"customPost":{"uniforms":{"lut":"gosx:data:grade"}}}]}`, false, true},
+		{`{"scene":{"models":[{"materialOverride":{"shaderLayout":{"context":["lights"]}}}]} }`, true, false},
+		{`{"scene":{"models":[{"materialOverride":{"customUniforms":{"coat":"gosx:data:coat"}}}]} }`, false, true},
+		{`{"models":[{"materialOverride":{"renderShaderLayout":{"context":["lights"]},"renderUniforms":{"coat":"gosx:data:coat"}}}]}`, true, true},
+		{`{"scene":{"computeParticles":[{"renderShaderLayout":{"context":["fog"]}}]} }`, true, false},
+		{`{"scene":{"computeParticles":[{"renderUniforms":{"spark":"gosx:data:spark"}}]} }`, false, true},
+		{`{"computeParticles":[{"renderShaderLayout":{"context":["fog"]},"renderUniforms":{"spark":"gosx:data:spark"}}]}`, true, true},
+		{`{"shaderWarmup":{"postEffects":[{"uniforms":{"blur":"gosx:data:blur"}}]}}`, false, true},
+		{`{"shaderWarmup":{"postEffects":[{"shaderLayout":{"context":["lights"]}}]}}`, true, false},
+		{`{"scene":{"shaderWarmup":{"postEffects":[{"customPost":{"uniforms":{"blur":"gosx:data:blur"}}}]}}}`, false, true},
+	} {
+		p := Decode(json.RawMessage(tc.raw))
+		if p.NeedsSelenaLighting() != tc.lighting {
+			t.Errorf("%s: NeedsSelenaLighting = %v, want %v", tc.raw, p.NeedsSelenaLighting(), tc.lighting)
+		}
+		if p.NeedsSelenaDataTexture() != tc.data {
+			t.Errorf("%s: NeedsSelenaDataTexture = %v, want %v", tc.raw, p.NeedsSelenaDataTexture(), tc.data)
+		}
+	}
+}

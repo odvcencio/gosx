@@ -391,7 +391,7 @@ func (s *server) handle(req request) error {
 			return s.respond(req.ID, []CompletionItem{})
 		}
 		uri := params.TextDocument.URI
-		return s.respond(req.ID, completeWithSchemas(URIToPath(uri), []byte(source), params.Position, s.schemaLookup(uri)))
+		return s.respond(req.ID, s.completeDocument(uri, source, params.Position))
 	default:
 		return s.respondError(req.ID, -32601, "method not found: "+req.Method)
 	}

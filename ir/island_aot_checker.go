@@ -129,8 +129,7 @@ func checkIslandSource(p *Program, resolveImports bool) (*aotCheckedSource, erro
 			}
 		}
 		sort.Strings(imports)
-		var err error
-		exports, err = islandImportExports(p.Dir, imports)
+		exports, err = p.aotBindings.importMemo.resolve(p.Dir, imports, islandImportExports)
 		if err != nil {
 			return nil, err
 		}
@@ -324,7 +323,7 @@ func islandImportExports(dir string, imports []string) (map[string]string, error
 	if len(imports) == 0 {
 		return result, nil
 	}
-	args := append([]string{"list", "-e", "-export", "-deps", "-json", "-mod=readonly"}, imports...)
+	args := append([]string{"list", "-e", "-export", "-deps", "-json=ImportPath,Export", "-mod=readonly"}, imports...)
 	cmd := exec.Command("go", args...)
 	cmd.Dir = dir
 	var env []string

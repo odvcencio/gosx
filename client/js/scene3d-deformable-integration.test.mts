@@ -220,9 +220,9 @@ function makeMockWebGPUDevice() {
   return { device, state };
 }
 
-type ModelFetch = (url: string) => Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }>;
+type ModelFetch = (url: string, opts?: { signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; arrayBuffer(): Promise<ArrayBuffer> }>;
 
-function loadDeformableHostSandbox({ fetchMock, consoleWarn }: { fetchMock?: ModelFetch; consoleWarn?: (...args: unknown[]) => void } = {}) {
+function loadDeformableHostSandbox({ fetchMock, consoleWarn, nowMock }: { fetchMock?: ModelFetch; consoleWarn?: (...args: unknown[]) => void; nowMock?: () => number } = {}) {
   const defCode = ts.transpileModule(fs.readFileSync(DEFORMABLE_TS, "utf8"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText;
@@ -242,6 +242,7 @@ function loadDeformableHostSandbox({ fetchMock, consoleWarn }: { fetchMock?: Mod
     Set,
     WeakMap,
     Promise,
+    AbortController,
     Error,
     Float32Array,
     Uint32Array,
@@ -258,6 +259,7 @@ function loadDeformableHostSandbox({ fetchMock, consoleWarn }: { fetchMock?: Mod
       log: () => {},
     },
     fetch: fetchMock,
+    performance: { now: nowMock || (() => 0) },
     GPUBufferUsage: GPU_BUFFER_USAGE,
     GPUShaderStage: GPU_SHADER_STAGE,
   };
@@ -282,7 +284,13 @@ function makeRendererState(device: MockDevice) {
     layerViews: [{ id: "shadow-2d-layer0" }],
     cascades: [{ lightMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) }],
   };
-  const mountNode: { __gosxScene3DDeformableTimeScale?: number; __gosxScene3DDeformableWind?: [number, number, number] } = {};
+  const mountNode: any = {
+    attrs: new Map<string, string>(),
+    attrWrites: 0,
+    setAttribute(k: string, v: string) { this.attrWrites++; this.attrs.set(k, v); },
+    getAttribute(k: string) { return this.attrs.get(k) ?? null; },
+    removeAttribute(k: string) { this.attrs.delete(k); },
+  };
   return {
     mountNode,
     s: {
@@ -856,6 +864,353 @@ test("shared compute pass, zero steady-state geometry rebuilds, and cached parse
   host.dispose();
 });
 
+// Bone-pin (skinnedBodyId/bonePins) fixtures: skin.jointMatrices is column-major
+// with inverse bind included; host applies it, then the live modelMatrix.
+function bonePinSetup(opts: any = {}) {
+  const { device, state } = makeMockWebGPUDevice();
+  const ctx = loadDeformableHostSandbox();
+  const { s } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  // Rz(90deg) + translation (2,3,4), column-major.
+  const joint = new Float32Array([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 2, 3, 4, 1]);
+  const skinOwner: any = { id: "hero/body", kind: "buffer" };
+  if (opts.hydrated !== false) skinOwner.skin = { jointMatrices: joint };
+  // Rz(90deg) + translation (10,20,30), column-major.
+  skinOwner.modelMatrix = new Float32Array([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 10, 20, 30, 1]);
+  const bundle: any = {
+    meshObjects: [
+      { id: "banner", kind: "plane", bounds: { minX: -1, minY: 0, minZ: 0, maxX: 1, maxY: 2, maxZ: 0.01 } },
+      skinOwner,
+    ],
+    deformables: [{
+      id: "b1",
+      targetObjectId: "banner",
+      kind: "cloth",
+      skinnedBodyId: opts.skinnedBodyId ?? "hero",
+      pinnedVertices: [0],
+      bonePins: opts.bonePins ?? [
+        { vertex: 1, joint: 0, bind: [1, 0, 0] },
+        { vertex: 2, joint: 0, bind: [0, 1, 0] },
+      ],
+      solver: { iterations: 1, substeps: 1 },
+    }],
+  };
+  return { device, state, host, joint, skinOwner, bundle, enc: device.createCommandEncoder() };
+}
+function boneTargetWrites(state: any) {
+  return state.writeBufferCalls.filter((w: any) => String(w.buf.label).endsWith("-target-pos"));
+}
+function required<T>(value: T | null | undefined, message: string): T {
+  if (value == null) throw new Error(message);
+  return value;
+}
+function boneFloats(w: any) {
+  return w ? new Float32Array(w.bytes.buffer, w.bytes.byteOffset, w.bytes.byteLength / 4) : null;
+}
+function boneLastTarget(state: any) {
+  return boneFloats(boneTargetWrites(state).at(-1));
+}
+function boneRestPositions(state: any) {
+  const w = state.writeBufferCalls.find((x: any) => String(x.buf.label).endsWith("-positions"));
+  return boneFloats(w);
+}
+function boneInvMassWrites(state: any) {
+  return state.writeBufferCalls.filter((w: any) => String(w.buf.label).endsWith("-inv-mass"));
+}
+function boneLastInvMass(state: any) {
+  return boneFloats(boneInvMassWrites(state).at(-1));
+}
+function boneVertex(vals: any, v: number) {
+  return [vals[v * 3], vals[v * 3 + 1], vals[v * 3 + 2]];
+}
+function boneHasTargets(state: any) {
+  const ws = state.writeBufferCalls.filter((w: any) => {
+    const label = String(w.buf.label);
+    return label.endsWith("-u-inertial") || label === "u-inertial";
+  });
+  if (!ws.length) return null;
+  const w = ws.at(-1);
+  return new DataView(w.bytes.buffer, w.bytes.byteOffset).getUint32(12, true);
+}
+
+// Bone-capsule colliders: local (skinned) capsules packed into the same 12-float
+// collider record stream as ambient colliders, ahead of them. Record layout:
+// [a.xyz, kind=2, b.xyz, radius, ...pad] — kind at float 3, as for ambient records.
+function capsuleWrites(state: any) {
+  // Exact primary collider buffer label; deliberately does NOT match any
+  // previous-motion / velocity-snapshot upload buffers.
+  return state.writeBufferCalls.filter((w: any) => w.buf.label === "gosx-deformable-b1-colliders");
+}
+function capsuleRecords(state: any) {
+  const ws = capsuleWrites(state);
+  if (!ws.length) return null;
+  const f = required(boneFloats(ws.at(-1)), "capsule collider write must contain packed floats");
+  const out: any[] = [];
+  for (let i = 0; i + 12 <= f.length; i += 12) {
+    out.push({
+      a: [f[i], f[i + 1], f[i + 2]],
+      kind: f[i + 3],
+      b: [f[i + 4], f[i + 5], f[i + 6]],
+      radius: f[i + 7],
+    });
+  }
+  return out;
+}
+function capsuleSetup(opts: any = {}) {
+  const fx: any = bonePinSetup(opts);
+  // Capsules stand alone unless a scenario asks to coexist with bone pins.
+  if (!opts.withBonePins) fx.bundle.deformables[0].bonePins = [];
+  fx.bundle.deformables[0].boneCapsules = opts.boneCapsules ?? [
+    { joint: 0, a: [1, 0, 0], b: [0, 1, 0], radius: 0.125 },
+  ];
+  return fx;
+}
+
+test("boneCapsules: transformed endpoints, radius and kind=2 packed with no bonePins and no ambient colliders", () => {
+  const fx = capsuleSetup();
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 10 });
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 10 + 1 / 60 });
+  const recs = required(capsuleRecords(fx.state), "capsule colliders must be uploaded to the gosx-deformable-b1-colliders buffer");
+  assert.ok(recs, "capsule colliders must be uploaded to the gosx-deformable-b1-colliders buffer");
+  assert.equal(recs.length, 1);
+  // a(1,0,0) -> joint -> (2,4,4) -> model -> (6,22,34); b(0,1,0) -> (1,3,4) -> (7,21,34).
+  assert.deepEqual(recs[0].a, [6, 22, 34]);
+  assert.deepEqual(recs[0].b, [7, 21, 34]);
+  assert.equal(recs[0].kind, 2, "capsule records must use kind=2");
+  assert.equal(recs[0].radius, 0.125);
+  assert.equal(capsuleWrites(fx.state).at(-1).byteLength, 48, "one capsule = one 12-float record");
+  fx.host.dispose();
+});
+
+test("boneCapsules: late hydration, live joint motion, and model nonuniform scale propagates to radius via largest basis", () => {
+  const fx = capsuleSetup({ hydrated: false });
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 10 });
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 10 + 1 / 60 });
+  assert.equal(capsuleWrites(fx.state).length, 0, "unhydrated skin must not emit capsule records");
+
+  // Late hydration; a no-tick frame at the same sceneTime emits nothing new.
+  fx.skinOwner.skin = { jointMatrices: fx.joint };
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 10 + 1 / 60 });
+  assert.equal(capsuleWrites(fx.state).length, 0, "no-tick frame must not upload capsules");
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 10 + 2 / 60 });
+  let recs = required(capsuleRecords(fx.state), "capsule colliders must be uploaded to the gosx-deformable-b1-colliders buffer");
+  assert.deepEqual(recs[0].a, [6, 22, 34]);
+  assert.deepEqual(recs[0].b, [7, 21, 34]);
+  assert.equal(recs[0].radius, 0.125);
+
+  // Live joint translation + nonuniform model scale diag(2,5,1)+(10,20,30):
+  // a joint-space (5,4,4)->(20,40,34); b (4,3,4)->(18,35,34);
+  // radius scales by the largest model basis (5), not by 1 or an average.
+  fx.joint[12] = 5; fx.joint[13] = 3; fx.joint[14] = 4;
+  fx.skinOwner.modelMatrix = new Float32Array([2, 0, 0, 0, 0, 5, 0, 0, 0, 0, 1, 0, 10, 20, 30, 1]);
+  const buffersBefore = fx.state.buffers.length;
+  const destroyedBefore = fx.state.destroyed.length;
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 10 + 3 / 60 });
+  assert.equal(fx.state.buffers.length, buffersBefore, "live capsule motion/scale must not allocate new buffers");
+  assert.equal(fx.state.destroyed.length, destroyedBefore, "live capsule motion/scale must not rebuild the solver");
+  recs = required(capsuleRecords(fx.state), "capsule colliders must be uploaded to the gosx-deformable-b1-colliders buffer");
+  assert.deepEqual(recs[0].a, [20, 40, 34]);
+  assert.deepEqual(recs[0].b, [18, 35, 34]);
+  assert.equal(recs[0].radius, 0.125 * 5, "radius must propagate through the largest model basis");
+  fx.host.dispose();
+});
+
+test("boneCapsules: wrong-prefix skinnedBodyId emits nothing; exact mesh ID resolves", () => {
+  const wrong = capsuleSetup({ skinnedBodyId: "her" });
+  wrong.host.syncAndStep(wrong.enc, wrong.bundle, { sceneTime: 20 });
+  wrong.host.syncAndStep(wrong.enc, wrong.bundle, { sceneTime: 20 + 1 / 60 });
+  assert.equal(capsuleWrites(wrong.state).length, 0, "unresolved skinnedBodyId must not emit capsule records");
+  wrong.host.dispose();
+
+  const exact = capsuleSetup({ skinnedBodyId: "hero/body" });
+  exact.host.syncAndStep(exact.enc, exact.bundle, { sceneTime: 20 });
+  exact.host.syncAndStep(exact.enc, exact.bundle, { sceneTime: 20 + 1 / 60 });
+  assert.equal(required(capsuleRecords(exact.state), "exact skinnedBodyId must resolve the skin palette")[0].kind, 2, "exact skinnedBodyId must resolve the skin palette");
+  assert.deepEqual(required(capsuleRecords(exact.state), "exact skinnedBodyId must resolve the skin palette")[0].a, [6, 22, 34]);
+  exact.host.dispose();
+});
+
+test("boneCapsules: invalid joint/radius/bind/matrix entries skipped, valid records retained in declaration order", () => {
+  const joints = new Float32Array(32);
+  joints.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 0); // joint 0: identity
+  joints.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 0, 0, 1], 16); // joint 1: +(100,0,0)
+  const fx = capsuleSetup({
+    skinnedBodyId: "hero/body",
+    boneCapsules: [
+      { joint: 99, a: [0, 0, 0], b: [1, 0, 0], radius: 0.5 }, // out-of-range joint
+      { joint: 1, a: [1, 0, 0], b: [2, 0, 0], radius: 0.25 }, // valid #1
+      { joint: -1, a: [0, 0, 0], b: [1, 0, 0], radius: 0.5 }, // negative joint
+      { joint: 1, a: [0, 0, 0], b: [1, 0, 0], radius: 0 }, // nonpositive radius
+      { joint: 1, a: [0, 0, 0], b: [1, 0, 0], radius: -0.5 }, // negative radius
+      { joint: 1, a: [NaN, 0, 0], b: [1, 0, 0], radius: 0.5 }, // NaN endpoint
+      { joint: 1, a: [0, 0], b: [1, 0, 0], radius: 0.5 }, // malformed bind (length 2)
+      { joint: 1, a: [0, 0, 0], b: null, radius: 0.5 }, // malformed bind (null)
+      { joint: 0, a: [3, 0, 0], b: [4, 0, 0], radius: 0.75 }, // valid #2
+    ],
+  });
+  fx.skinOwner.skin = { jointMatrices: joints };
+  fx.skinOwner.modelMatrix = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 30 });
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 30 + 1 / 60 });
+  let recs = required(capsuleRecords(fx.state), "capsule colliders must be uploaded to the gosx-deformable-b1-colliders buffer");
+  assert.ok(recs, "valid capsules must still upload alongside invalid siblings");
+  assert.equal(recs.length, 2, "every invalid capsule must be skipped");
+  assert.deepEqual(recs[0], { a: [101, 0, 0], kind: 2, b: [102, 0, 0], radius: 0.25 });
+  assert.deepEqual(recs[1], { a: [3, 0, 0], kind: 2, b: [4, 0, 0], radius: 0.75 });
+
+  // Malformed (NaN) joint matrix: capsules on that joint are skipped, others kept.
+  joints[0] = NaN;
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 30 + 2 / 60 });
+  recs = required(capsuleRecords(fx.state), "capsule colliders must be uploaded to the gosx-deformable-b1-colliders buffer");
+  assert.equal(recs.length, 1, "capsule on a NaN joint matrix must be skipped");
+  assert.deepEqual(recs[0].a, [101, 0, 0]);
+  for (const r of recs) {
+    for (const v of [...r.a, ...r.b, r.radius]) assert.ok(Number.isFinite(v), "capsule records must never contain non-finite values");
+  }
+
+  // A present modelMatrix shorter than 16 entries is invalid: no capsule writes.
+  // A missing optional modelMatrix remains identity, so valid capsules resume.
+  const writesBeforeShortMatrix = capsuleWrites(fx.state).length;
+  fx.skinOwner.modelMatrix = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 30 + 3 / 60 });
+  assert.equal(capsuleWrites(fx.state).length, writesBeforeShortMatrix, "present modelMatrix shorter than 16 entries must not emit capsule records");
+  fx.skinOwner.modelMatrix = undefined;
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 30 + 4 / 60 });
+  assert.equal(capsuleWrites(fx.state).length, writesBeforeShortMatrix + 1, "missing modelMatrix must fall back to identity and emit capsule records");
+  recs = required(capsuleRecords(fx.state), "capsule colliders must be uploaded to the gosx-deformable-b1-colliders buffer");
+  assert.equal(recs.length, 1);
+  assert.deepEqual(recs[0], { a: [101, 0, 0], kind: 2, b: [102, 0, 0], radius: 0.25 });
+  fx.host.dispose();
+});
+
+test("boneCapsules: coexist with bonePins and precede usePhysicsColliders ambient ground plane", () => {
+  const fx = capsuleSetup({ withBonePins: true });
+  fx.bundle.meshObjects.push({ id: "ground", kind: "plane", bounds: { minX: -10, minY: -0.02, minZ: -10, maxX: 10, maxY: 0, maxZ: 10 } });
+  fx.bundle.deformables[0].usePhysicsColliders = true;
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 40 });
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 40 + 1 / 60 });
+  const recs = required(capsuleRecords(fx.state), "capsule colliders must be uploaded to the gosx-deformable-b1-colliders buffer");
+  assert.ok(recs);
+  assert.equal(recs.length, 2, "local capsule plus one ambient ground plane");
+  assert.equal(recs[0].kind, 2, "local capsules must precede ambient colliders");
+  assert.deepEqual(recs[0].a, [6, 22, 34]);
+  assert.equal(recs[1].kind, 0, "ambient ground plane (kind=0) must follow local capsules");
+  // Bone pins keep working alongside capsules.
+  assert.equal(boneHasTargets(fx.state), 1);
+  assert.deepEqual(boneVertex(boneLastTarget(fx.state), 1), [6, 22, 34]);
+  fx.host.dispose();
+});
+
+test("boneCapsules: capped at 64 records in declaration order", () => {
+  const caps: any[] = [];
+  for (let i = 0; i < 70; i++) caps.push({ joint: 0, a: [i, 0, 0], b: [i + 1, 0, 0], radius: 0.125 });
+  const fx = capsuleSetup({ boneCapsules: caps });
+  fx.joint.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  fx.skinOwner.modelMatrix = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 50 });
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 50 + 1 / 60 });
+  const recs = required(capsuleRecords(fx.state), "capsule colliders must be uploaded to the gosx-deformable-b1-colliders buffer");
+  assert.ok(recs);
+  assert.equal(recs.length, 64, "capsule records must be capped at 64");
+  assert.equal(capsuleWrites(fx.state).at(-1).byteLength, 64 * 48);
+  assert.deepEqual(recs[0].a, [0, 0, 0]);
+  assert.deepEqual(recs[63].a, [63, 0, 0]);
+  assert.deepEqual(recs[63].b, [64, 0, 0]);
+  assert.ok(recs.every((r: any) => r.kind === 2 && r.radius === 0.125));
+  fx.host.dispose();
+});
+
+test("bonePins: late skin hydration, joint*modelMatrix targets, no-tick/catch-up upload counts, in-place palette update without rebuild", () => {
+  const fx = bonePinSetup({ hydrated: false });
+  const { state, host, bundle, enc } = fx;
+  // Unhydrated: baseline ticks must not throw; rest positions are the fallback.
+  host.syncAndStep(enc, bundle, { sceneTime: 10 });
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 1 / 60 });
+  const rest = boneLastTarget(state) ?? boneRestPositions(state);
+  assert.ok(rest, "rest positions must be observable for static/free vertex comparison");
+  assert.ok(Array.from(required(rest, "rest positions must be observable for static/free vertex comparison")).every((v: number) => Number.isFinite(v)));
+
+  // Late-arriving skin at the same palette array; a no-tick frame writes no targets.
+  fx.skinOwner.skin = { jointMatrices: fx.joint };
+  const writesBeforeNoTick = boneTargetWrites(state).length;
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 1 / 60 });
+  assert.equal(boneTargetWrites(state).length, writesBeforeNoTick, "paused/no-tick frame must not upload bone targets");
+
+  // One tick: joint*(bind) then modelMatrix. bind(1,0,0)->(2,4,4)->(6,22,34);
+  // bind(0,1,0)->(1,3,4)->(7,21,34). v1 and v2 are bone-pinned and move;
+  // static pin v0 and free v3 stay at rest.
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 2 / 60 });
+  const writesAfterTick = boneTargetWrites(state);
+  assert.equal(writesAfterTick.length, writesBeforeNoTick + 1, "one stepped tick must upload targets exactly once");
+  assert.equal(boneHasTargets(state), 1, "valid bone pins must set hasTargets (u32 word 3)");
+  let vals = boneLastTarget(state);
+  assert.deepEqual(boneVertex(vals, 1), [6, 22, 34]);
+  assert.deepEqual(boneVertex(vals, 2), [7, 21, 34]);
+  assert.deepEqual(boneVertex(vals, 0), boneVertex(rest, 0), "static pinned vertex must remain at rest (full xyz)");
+  assert.deepEqual(boneVertex(vals, 3), boneVertex(rest, 3), "free vertex must remain at rest in target buffer");
+
+  // In-place palette translation change + next modelMatrix: live read, no rebuild.
+  const buffersBefore = state.buffers.length;
+  const destroyedBefore = state.destroyed.length;
+  fx.joint[12] = 5; fx.joint[13] = 3; fx.joint[14] = 4;
+  fx.skinOwner.modelMatrix = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 0, 0, 1]);
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 3 / 60 });
+  assert.equal(state.buffers.length, buffersBefore, "palette/modelMatrix change must not allocate new GPU buffers");
+  assert.equal(state.destroyed.length, destroyedBefore, "palette/modelMatrix change must not rebuild the solver");
+  vals = boneLastTarget(state);
+  assert.deepEqual(boneVertex(vals, 1), [105, 4, 4]);
+  assert.deepEqual(boneVertex(vals, 2), [104, 3, 4]);
+
+  // Two catch-up ticks in one frame upload targets only once.
+  const writesBeforeCatchUp = boneTargetWrites(state).length;
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 3 / 60 + 1 / 30 });
+  assert.equal(boneTargetWrites(state).length, writesBeforeCatchUp + 1, "multiple catch-up ticks must upload targets only once");
+  host.dispose();
+});
+
+test("bonePins: same-prefix wrong skinnedBodyId is rejected; exact mesh ID matches", () => {
+  // "her" is a naive string prefix of "hero/body" but not exact, nor "her/".
+  const wrong = bonePinSetup({ skinnedBodyId: "her" });
+  wrong.host.syncAndStep(wrong.enc, wrong.bundle, { sceneTime: 20 });
+  wrong.host.syncAndStep(wrong.enc, wrong.bundle, { sceneTime: 20 + 1 / 60 });
+  assert.equal(boneHasTargets(wrong.state), 0, "unresolved skinnedBodyId must leave hasTargets clear");
+  const rest = boneRestPositions(wrong.state);
+  const vals = boneLastTarget(wrong.state) ?? rest;
+  assert.ok(vals);
+  if (rest) assert.deepEqual(boneVertex(vals, 1), boneVertex(rest, 1), "wrong-prefix skin must not move bone-pinned vertices");
+  wrong.host.dispose();
+
+  const exact = bonePinSetup({ skinnedBodyId: "hero/body" });
+  exact.host.syncAndStep(exact.enc, exact.bundle, { sceneTime: 20 });
+  exact.host.syncAndStep(exact.enc, exact.bundle, { sceneTime: 20 + 1 / 60 });
+  assert.equal(boneHasTargets(exact.state), 1, "exact skinnedBodyId must resolve the skin palette");
+  assert.deepEqual(boneVertex(boneLastTarget(exact.state), 1), [6, 22, 34]);
+  exact.host.dispose();
+});
+
+test("bonePins: invalid vertex/joint indices and malformed/non-finite binds are safely ignored", () => {
+  const fx = bonePinSetup({
+    skinnedBodyId: "hero/body",
+    bonePins: [
+      { vertex: 1, joint: 0, bind: [1, 0, 0] },
+      { vertex: 9999, joint: 0, bind: [0, 0, 0] },
+      { vertex: -1, joint: 0, bind: [0, 0, 0] },
+      { vertex: 2, joint: 99, bind: [0, 1, 0] },
+      { vertex: 3, joint: 0, bind: [Infinity, 1, 0] },
+      { vertex: 4, joint: 0, bind: [1, 2] },
+      { vertex: 5, joint: 0, bind: null },
+    ],
+  });
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 30 });
+  fx.host.syncAndStep(fx.enc, fx.bundle, { sceneTime: 30 + 1 / 60 });
+  const vals = boneLastTarget(fx.state);
+  assert.ok(vals, "valid bone pin must still produce a target upload");
+  assert.ok(Array.from(required(vals, "valid bone pin must still produce a target upload")).every((v: number) => Number.isFinite(v)), "invalid pins must never write non-finite targets");
+  assert.deepEqual(boneVertex(vals, 1), [6, 22, 34], "valid pin must be unaffected by invalid siblings");
+  assert.equal(boneHasTargets(fx.state), 1);
+  fx.host.dispose();
+});
+
 test("fixed-step sceneTime accumulator advances identically at 30/60/120 Hz, holds when paused, and draws velocity into open pass", () => {
   const ctx = loadDeformableHostSandbox();
   const { device, state } = makeMockWebGPUDevice();
@@ -923,5 +1278,321 @@ test("fixed-step sceneTime accumulator advances identically at 30/60/120 Hz, hol
   assert.equal(state.renderPasses[0].draws.length, 1);
   velPass.end();
 
+  host.dispose();
+});
+
+test("bonePins: noncontiguous last-vertex pin on explicit indexed quad, inverse mass, pose-only vs joint-index rebuild", () => {
+  const { device, state } = makeMockWebGPUDevice();
+  const ctx = loadDeformableHostSandbox();
+  const { s } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  // Joint 0: identity + translation (10,0,0). Joint 1: Rz(90deg) + (2,3,4), column-major each.
+  const joints = new Float32Array([
+    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1,
+    0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 2, 3, 4, 1,
+  ]);
+  const skinOwner: any = { id: "hero/body", kind: "buffer", skin: { jointMatrices: joints }, modelMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) };
+  const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]);
+  const indices = [0, 1, 2, 1, 3, 2];
+  const worldMeshPositions = new Float32Array(indices.flatMap(i => [positions[3 * i], positions[3 * i + 1] + 2, positions[3 * i + 2]]));
+  const bundle: any = {
+    worldMeshPositions,
+    meshObjects: [
+      { id: "quad", kind: "buffer", vertices: { positions, indices }, _worldBakedBounds: true, vertexOffset: 0, vertexCount: indices.length, _worldBakedMatrix: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 2, 0, 1]), bounds: { minX: 0, minY: 2, minZ: 0, maxX: 1, maxY: 3, maxZ: 0.01 } },
+      skinOwner,
+    ],
+    deformables: [{
+      id: "quad-skin",
+      targetObjectId: "quad",
+      kind: "cloth",
+      skinnedBodyId: "hero",
+      pinnedVertices: [],
+      bonePins: [{ vertex: 3, joint: 1, bind: [1, 1, 0] }],
+      solver: { iterations: 1, substeps: 1 },
+    }],
+  };
+  const enc = device.createCommandEncoder();
+  host.syncAndStep(enc, bundle, { sceneTime: 40 });
+  host.syncAndStep(enc, bundle, { sceneTime: 40 + 1 / 60 });
+
+  // Last vertex (3) is bone-pinned (noncontiguous with any static pin): invMass 0 there, positive elsewhere.
+  const invMass = required(boneLastInvMass(state), "target-pos/inv-mass writes must be recorded by the mock device");
+  assert.ok(invMass, "target-pos/inv-mass writes must be recorded by the mock device");
+  assert.equal(invMass.length, 4, "explicit indexed quad must produce exactly 4 vertices");
+  assert.equal(invMass[3], 0, "bone-pinned last vertex must have inverse mass 0");
+  for (const v of [0, 1, 2]) assert.ok(invMass[v] > 0, `free vertex ${v} must have positive inverse mass`);
+
+  // bind(1,1,0) through joint1 Rz90+(2,3,4), then identity modelMatrix -> (1,4,4).
+  assert.equal(boneHasTargets(state), 1, "u-inertial hasTargets must be set for the valid bone pin");
+  assert.deepEqual(boneVertex(boneLastTarget(state), 3), [1, 4, 4]);
+
+  // Pose-only edit (in-place joint translation): live target update, no rebuild.
+  joints[16 + 12] = 5;
+  const buffersBeforePose = state.buffers.length;
+  const destroyedBeforePose = state.destroyed.length;
+  host.syncAndStep(enc, bundle, { sceneTime: 40 + 2 / 60 });
+  assert.equal(state.buffers.length, buffersBeforePose, "pose-only joint edit must not allocate new GPU buffers");
+  assert.equal(state.destroyed.length, destroyedBeforePose, "pose-only joint edit must not rebuild the solver");
+  assert.deepEqual(boneVertex(boneLastTarget(state), 3), [4, 4, 4]);
+
+  // Joint-index change (1 -> 0): structural rebuild, then the last vertex follows joint 0.
+  bundle.deformables[0].bonePins[0].joint = 0;
+  const buffersBeforeRebind = state.buffers.length;
+  const destroyedBeforeRebind = state.destroyed.length;
+  host.syncAndStep(enc, bundle, { sceneTime: 40 + 3 / 60 });
+  host.syncAndStep(enc, bundle, { sceneTime: 40 + 4 / 60 });
+  assert.ok(state.destroyed.length > destroyedBeforeRebind, "changing bonePin joint index must rebuild the solver");
+  assert.ok(state.buffers.length > buffersBeforeRebind, "changing bonePin joint index must allocate replacement GPU buffers");
+  const rebuiltInvMass = required(boneLastInvMass(state), "rebound inv-mass write must be recorded by the mock device");
+  assert.equal(rebuiltInvMass[3], 0, "rebound last vertex must remain pinned (inverse mass 0)");
+  for (const v of [0, 1, 2]) assert.ok(rebuiltInvMass[v] > 0, `free vertex ${v} must keep positive inverse mass after rebind`);
+  // bind(1,1,0) through joint0 identity+(10,0,0), then identity modelMatrix -> (11,1,0).
+  assert.deepEqual(boneVertex(boneLastTarget(state), 3), [11, 1, 0]);
+  host.dispose();
+});
+
+test("world-baked indexed shells start at their rendered height and retain pin order", () => {
+  const ctx = loadDeformableHostSandbox();
+  const api = ctx.__gosx_scene3d_deformable_api;
+  const build = api.buildClothMeshData;
+  let initial: number[] = [];
+  api.buildClothMeshData = (...args: unknown[]) => {
+    initial = Array.from(args[0] as Float32Array);
+    return build(...args);
+  };
+  const { device } = makeMockWebGPUDevice();
+  const { s } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  const positions = new Float32Array([0,0,0, 1,0,0, 0,1,0, 0,0,1]);
+  const indices = [0,1,2, 1,3,2, 3,0,2, 0,3,1];
+  const worldMeshPositions = new Float32Array(indices.flatMap(i => [positions[3*i], positions[3*i+1] + 2, positions[3*i+2]]));
+  host.syncAndStep(device.createCommandEncoder(), {
+    worldMeshPositions,
+    meshObjects: [{ id: "arch", kind: "buffer", vertices: { positions, indices },
+      _worldBakedBounds: true, vertexOffset: 0, vertexCount: indices.length,
+      _worldBakedMatrix: new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,2,0,1]),
+      bounds: { minX: 0, minY: 2, minZ: 0, maxX: 1, maxY: 3, maxZ: 1 } }],
+    deformables: [{ id: "shell", targetObjectId: "arch", kind: "shell", pinnedVertices: [0, 3] }],
+  }, 1 / 60, {});
+  host.dispose();
+  assert.deepEqual(initial, [0,2,0, 1,2,0, 0,3,0, 0,2,1]);
+});
+
+function stubHostSystems(ctx: any) {
+  const systems: any[] = [];
+  ctx.__gosx_scene3d_deformable_api.createDeformableSystem = () => {
+    const sys: any = {
+      frames: [] as any[], copies: 0, loaded: [] as any[],
+      step(_enc: any, frame: any) { sys.frames.push(frame); return true; },
+      stats() { return { lastPassesEncoded: 2, lastDispatchesEncoded: 5 }; },
+      copyPrevPositions() { sys.copies++; },
+      setColliders() {}, loadWeights(p: any) { sys.loaded.push(p); }, resetWeights() {},
+      dispose() {}, buffers() { return null; },
+    };
+    systems.push(sys);
+    return sys;
+  };
+  return systems;
+}
+function stubBundle(modelA = "/models/a.mll", modelB = "/models/b.mll") {
+  const mk = (id: string, tgt: string, m: string) => ({ id, targetObjectId: tgt, kind: "cloth", pinnedVertices: [0], solver: { optimizerModel: m, iterations: 1, substeps: 1 } });
+  return {
+    meshObjects: [
+      { id: "a", kind: "plane", bounds: { minX: -1, minY: 0, minZ: 0, maxX: 1, maxY: 2, maxZ: 0.01 } },
+      { id: "b", kind: "plane", bounds: { minX: -1, minY: 0, minZ: 0, maxX: 1, maxY: 2, maxZ: 0.01 } },
+    ],
+    deformables: [mk("d1", "a", modelA), mk("d2", "b", modelB)],
+  };
+}
+
+test("catchup stats sum all ticks, shared pass counts once per tick, finalTick flags, paused zero", () => {
+  const { device } = makeMockWebGPUDevice();
+  const ctx = loadDeformableHostSandbox();
+  const systems = stubHostSystems(ctx);
+  const { s, mountNode } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  const enc = device.createCommandEncoder();
+  host.syncAndStep(enc, stubBundle(), 3 / 60, {});
+  assert.equal(systems.length, 2);
+  for (const sys of systems) {
+    assert.deepEqual(sys.frames.map((f: any) => f.tickIndex), [0, 1, 2]);
+    assert.deepEqual(sys.frames.map((f: any) => f.finalTick), [false, false, true]);
+    assert.equal(sys.copies, 1, "velocity snapshot once per frame");
+  }
+  assert.equal(host.stats.lastDispatchesEncoded, 30); // 2 systems * 5 * 3 ticks
+  assert.equal(host.stats.lastPassesEncoded, 3); // shared pass once per tick * 3
+  // Paused: time scale 0 -> zero ticks, both counters cleared
+  mountNode.__gosxScene3DDeformableTimeScale = 0;
+  host.syncAndStep(enc, stubBundle(), 1 / 60, {});
+  assert.equal(host.stats.lastDispatchesEncoded, 0);
+  assert.equal(host.stats.lastPassesEncoded, 0);
+  host.dispose();
+});
+
+test("deferred weights fetch: dedup, A->B->A, abort on dispose with no late warn/load", async () => {
+  const calls: string[] = [];
+  const signals: AbortSignal[] = [];
+  const warned: unknown[][] = [];
+  let rejectFetch: ((e: any) => void) | null = null;
+  const fetchMock: ModelFetch = (url, opts) => {
+    calls.push(url);
+    if (opts?.signal) signals.push(opts.signal);
+    return new Promise((_res, rej) => { rejectFetch = rej; });
+  };
+  const { device } = makeMockWebGPUDevice();
+  const ctx = loadDeformableHostSandbox({ fetchMock, consoleWarn: (...a: unknown[]) => warned.push(a) });
+  const systems = stubHostSystems(ctx);
+  const { s } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  const enc = device.createCommandEncoder();
+  const bA = stubBundle("/models/a.mll", "/models/a.mll");
+  host.syncAndStep(enc, bA, 1 / 60, {});
+  host.syncAndStep(enc, bA, 1 / 60, {});
+  assert.deepEqual(calls, ["/models/a.mll"], "dedup same URL");
+  const bB = stubBundle("/models/b.mll", "/models/b.mll");
+  host.syncAndStep(enc, bB, 1 / 60, {});
+  host.syncAndStep(enc, bA, 1 / 60, {});
+  assert.deepEqual(calls, ["/models/a.mll", "/models/b.mll"], "A->B->A reuses cached A, no refetch");
+  assert.ok(signals.length >= 2 && signals.every((sg) => sg instanceof AbortSignal));
+  host.dispose();
+  assert.ok(signals.every((sg) => sg.aborted), "dispose aborts in-flight fetches");
+  if (rejectFetch) (rejectFetch as any)(new Error("AbortError"));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(warned.length, 0, "no late warning after dispose");
+  assert.ok(systems.every((sys: any) => sys.loaded.length === 0), "no late loadWeights after dispose");
+});
+
+const ATTR = "data-gosx-deformable-optimizer";
+function optBundle(waitA: boolean, waitB: boolean, urlA = "/models/opt-a.mll", urlB = "/models/opt-b.mll") {
+  const b: any = stubBundle(urlA, urlB);
+  b.deformables[0].solver.waitForOptimizer = waitA;
+  b.deformables[1].solver.waitForOptimizer = waitB;
+  return b;
+}
+
+test("waitForOptimizer deferred success: no fallback step while loading, trained after hot-swap, no repeated attr writes", async () => {
+  let resolveFetch: ((v: any) => void) | null = null;
+  const fetchMock: ModelFetch = (_url) => new Promise((res) => { resolveFetch = res; });
+  const clock = { t: 1000 };
+  const ctx = loadDeformableHostSandbox({ fetchMock, nowMock: () => clock.t });
+  ctx.__gosx_scene3d_deformable_api.parseNeDOMLL = () => ({ parsed: 1 });
+  const systems = stubHostSystems(ctx);
+  const { device } = makeMockWebGPUDevice();
+  const { s, mountNode } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  const enc = device.createCommandEncoder();
+  const bundle = optBundle(true, true, "/models/opt.mll", "/models/opt.mll");
+  host.syncAndStep(enc, bundle, 1 / 60, {});
+  host.syncAndStep(enc, bundle, 1 / 60, {});
+  assert.equal(mountNode.getAttribute(ATTR), "loading");
+  assert.equal(mountNode.attrWrites, 1, "no repeated attribute writes while status unchanged");
+  assert.ok(systems.every((sys: any) => sys.frames.length === 0), "waiting systems must not step (no fallback sim)");
+  assert.equal(host.stats.steps, 0);
+  assert.equal(host.stats.lastDispatchesEncoded, 0);
+  resolveFetch!({ ok: true, status: 200, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(systems.every((sys: any) => sys.loaded.length === 1), "late success hot-swaps weights");
+  assert.equal(mountNode.getAttribute(ATTR), "trained");
+  host.syncAndStep(enc, bundle, 1 / 60, {});
+  assert.ok(systems.every((sys: any) => sys.frames.length === 1), "trained systems step with no catch-up burst");
+  assert.equal(host.stats.steps, 1);
+  host.dispose();
+  assert.equal(mountNode.getAttribute(ATTR), null, "dispose clears stale attribute");
+});
+
+test("waitForOptimizer fetch failure: fallback steps resume, warn once, no-opt-in stays attribute-free", async () => {
+  const warned: unknown[][] = [];
+  const fetchMock: ModelFetch = () => Promise.reject(new Error("boom"));
+  const ctx = loadDeformableHostSandbox({ fetchMock, consoleWarn: (...a: unknown[]) => warned.push(a), nowMock: () => 0 });
+  const systems = stubHostSystems(ctx);
+  const { device, state } = makeMockWebGPUDevice();
+  const { s, mountNode } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  const enc = device.createCommandEncoder();
+  host.syncAndStep(enc, optBundle(true, false, "/models/opt-a.mll", ""), 1 / 60, {});
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(mountNode.getAttribute(ATTR), "fallback");
+  host.syncAndStep(enc, optBundle(true, false, "/models/opt-a.mll", ""), 1 / 60, {});
+  host.syncAndStep(enc, optBundle(true, false, "/models/opt-a.mll", ""), 1 / 60, {});
+  assert.ok(systems[0].frames.length >= 1, "failed fetch releases waiting system to fallback stepping");
+  assert.equal(warned.length, 1, "failure warned exactly once");
+  assert.equal(state.mapAsyncCalls, 0);
+  host.dispose();
+  assert.equal(mountNode.getAttribute(ATTR), null);
+  // No opt-ins at all: ordinary default behavior, attribute never written.
+  const ctx2 = loadDeformableHostSandbox({ fetchMock, nowMock: () => 0 });
+  stubHostSystems(ctx2);
+  const m2 = makeRendererState(device);
+  const host2 = createHost(ctx2, m2.s);
+  host2.syncAndStep(enc, stubBundle(), 1 / 60, {});
+  assert.equal(m2.mountNode.getAttribute(ATTR), null);
+  assert.equal(m2.mountNode.attrWrites, 0);
+  host2.dispose();
+});
+
+test("waitForOptimizer multi-entry isolation and 8s cap: opted-in waits, other steps, timeout falls back warn-once", async () => {
+  const warned: unknown[][] = [];
+  const clock = { t: 0 };
+  const fetchMock: ModelFetch = () => new Promise(() => {});
+  const ctx = loadDeformableHostSandbox({ fetchMock, consoleWarn: (...a: unknown[]) => warned.push(a), nowMock: () => clock.t });
+  const systems = stubHostSystems(ctx);
+  const { device, state } = makeMockWebGPUDevice();
+  const { s, mountNode } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  const enc = device.createCommandEncoder();
+  const bundle = optBundle(true, false, "/models/opt-a.mll", "");
+  host.syncAndStep(enc, bundle, 1 / 60, {});
+  assert.equal(mountNode.getAttribute(ATTR), "loading");
+  assert.equal(systems[0].frames.length, 0, "waiting entry isolated in stepQueue");
+  assert.ok(systems[1].frames.length >= 1, "non-opted entry keeps stepping");
+  const framesB = systems[1].frames.length;
+  host.syncAndStep(enc, bundle, 1 / 60, {});
+  assert.equal(systems[0].frames.length, 0);
+  assert.ok(systems[1].frames.length > framesB);
+  assert.equal(mountNode.attrWrites, 1);
+  clock.t = 8001;
+  host.syncAndStep(enc, bundle, 1 / 60, {});
+  assert.equal(mountNode.getAttribute(ATTR), "fallback", "8s cap releases to fallback");
+  assert.ok(systems[0].frames.length >= 1, "timed-out entry steps fallback same frame");
+  assert.equal(warned.length, 1, "timeout warned once");
+  const writes = mountNode.attrWrites;
+  host.syncAndStep(enc, bundle, 1 / 60, {});
+  assert.equal(warned.length, 1);
+  assert.equal(mountNode.attrWrites, writes, "no repeated writes after fallback");
+  assert.equal(state.mapAsyncCalls, 0);
+  host.dispose();
+  assert.equal(mountNode.getAttribute(ATTR), null);
+});
+
+test("explicit gd mode never waits or requests model: new entries and updates ignore waitForOptimizer", async () => {
+  const calls: string[] = [];
+  const fetchMock: ModelFetch = (url: string) => { calls.push(url); return new Promise(() => {}); };
+  const ctx = loadDeformableHostSandbox({ fetchMock, nowMock: () => 0 });
+  const systems = stubHostSystems(ctx);
+  const { device } = makeMockWebGPUDevice();
+  const { s, mountNode } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  const enc = device.createCommandEncoder();
+  const bundle: any = optBundle(true, true, "/models/gd-a.mll", "/models/gd-b.mll");
+  bundle.deformables[0].solver.mode = "gd";
+  bundle.deformables[1].solver.solverMode = "gd";
+  host.syncAndStep(enc, bundle, 1 / 60, {});
+  host.syncAndStep(enc, bundle, 1 / 60, {});
+  assert.deepEqual(calls, [], "gd entries must not request optimizer model");
+  assert.equal(mountNode.getAttribute(ATTR), null, "gd entries must not wait (loading attr)");
+  assert.equal(mountNode.attrWrites, 0);
+  assert.ok(systems.every((sys: any) => sys.frames.length >= 1), "gd entries step immediately despite waitForOptimizer");
+  assert.ok(systems.every((sys: any) => sys.loaded.length === 0), "gd entries never load weights");
+  // Update path: change model URLs (same structural key) with wait still true.
+  const framesBefore = systems.map((sys: any) => sys.frames.length);
+  const updated: any = optBundle(true, true, "/models/gd-a2.mll", "/models/gd-b2.mll");
+  updated.deformables[0].solver.mode = "gd";
+  updated.deformables[1].solver.solverMode = "gd";
+  // entry keys derive from def ids/targets; keep ids from stubBundle (d1/d2, a/b)
+  host.syncAndStep(enc, updated, 1 / 60, {});
+  assert.deepEqual(calls, [], "gd updates must not request optimizer model");
+  assert.equal(mountNode.getAttribute(ATTR), null, "gd updates must not wait");
+  assert.ok(systems.every((sys: any, i: number) => sys.frames.length > framesBefore[i]), "gd updates keep stepping");
+  assert.ok(systems.every((sys: any) => sys.loaded.length === 0));
   host.dispose();
 });

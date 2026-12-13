@@ -268,7 +268,7 @@ func (m *Mixer) Update(dt float64, policy Policy, out *WriteBuf) {
 	m.clearResults()
 
 	for _, e := range m.active {
-		weight := e.fadeFraction * e.targetWeight
+		weight := float64(e.fadeFraction * e.targetWeight)
 		if weight <= 0 {
 			continue
 		}

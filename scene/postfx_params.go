@@ -9,74 +9,92 @@ import (
 )
 
 // PostEffectPatch changes the numbers of one built-in post effect in a running
-// scene. Kind is the effect's wire kind (PostEffectKindDOF, PostEffectKindTonemap)
-// and Params maps a parameter's wire name to its new value. The patch applies to
-// every effect of that kind the chain holds.
+// scene. Kind is the effect's wire kind and Params maps a parameter's wire name
+// to its new value. The patch applies to every effect of that kind.
 type PostEffectPatch struct {
 	Kind   string             `json:"kind"`
 	Params map[string]float64 `json:"params"`
 }
 
-// postEffectPatchable is the data behind SetPostEffectParamsCommand: for each
-// effect kind, the parameters a patch may change. Each is a number the renderers
-// read from the effect on every frame. A parameter left out would change the
-// shader's text (the tone mapper's mode and contrast are compiled into it) or a
-// render target's size, which a patch cannot do without building a pipeline.
-// Each parameter is positive: zero means "use the default" in the effect's own
-// constructor, so a patch of zero would be ambiguous.
-var postEffectPatchable = map[string][]string{
-	PostEffectKindDOF:     {"aperture", "focusDistance", "maxBlur"},
-	PostEffectKindTonemap: {"exposure"},
+type postParamBound int
+
+const (
+	strictPositive postParamBound = iota
+	nonNegative
+)
+
+// postEffectPatchable: per-kind wire parameters with bounds. Parameters omitted
+// would change shader text or a render target size.
+var postEffectPatchable = map[string]map[string]postParamBound{
+	PostEffectKindDOF:           {"aperture": strictPositive, "focusDistance": strictPositive, "maxBlur": strictPositive},
+	PostEffectKindTonemap:       {"exposure": strictPositive},
+	PostEffectKindBloom:         {"threshold": nonNegative, "intensity": nonNegative, "radius": strictPositive},
+	PostEffectKindVignette:      {"intensity": nonNegative},
+	PostEffectKindColorGrade:    {"exposure": strictPositive, "contrast": nonNegative, "saturation": nonNegative},
+	PostEffectKindSSAO:          {"radius": strictPositive, "intensity": nonNegative, "bias": nonNegative},
+	PostEffectKindSharpen:       {"strength": nonNegative, "clamp": strictPositive},
+	PostEffectKindContactShadows: {"distance": strictPositive, "thickness": strictPositive, "bias": nonNegative, "intensity": nonNegative},
 }
 
 // PatchablePostEffectParams returns, for each built-in effect kind, the sorted
-// parameters SetPostEffectParamsCommand accepts.
+// canonical wire parameters SetPostEffectParamsCommand accepts.
 func PatchablePostEffectParams() map[string][]string {
 	out := make(map[string][]string, len(postEffectPatchable))
 	for _, kind := range slices.Sorted(maps.Keys(postEffectPatchable)) {
-		out[kind] = slices.Sorted(slices.Values(postEffectPatchable[kind]))
+		out[kind] = slices.Sorted(maps.Keys(postEffectPatchable[kind]))
 	}
 	return out
 }
 
-// SetPostEffectParamsCommand changes built-in post effects' numbers without
-// replacing the chain: depth of field's focusDistance (yards, positive),
-// aperture and maxBlur (positive), and the tone mapper's exposure (positive).
-// The browser merges the numbers into the effects it already runs, so no
-// pipeline, shader module or render target is built, and the next frame draws
-// with them. It rides the same diff protocol as SetPostUniformsCommand and can
-// be sent in one batch with other commands.
-//
-// The whole batch is refused, with an error that names the kind and the
-// parameter, when a kind is not patchable, a parameter would change shader text
-// or is unknown, or a value is not a finite positive number. (The effects' own
-// constructors do not clamp: a zero is replaced by the default, so a patch of
-// zero or less is refused instead of turning into something else.) A patch for a
-// kind the running chain does not hold is counted by the browser as a miss
-// (data-gosx-scene3d-post-effect-patch-misses) and reported in its console.
 func SetPostEffectParamsCommand(patches []PostEffectPatch) (Command, error) {
 	out := make([]PostEffectPatch, 0, len(patches))
 	for _, p := range patches {
 		if strings.TrimSpace(p.Kind) == "" {
 			return Command{}, fmt.Errorf("scene: post effect patch has no kind")
 		}
-		keys, ok := postEffectPatchable[p.Kind]
+		spec, ok := postEffectPatchable[p.Kind]
 		if !ok {
 			return Command{}, fmt.Errorf("scene: post effect kind %q has no patchable parameters (patchable kinds: %s)", p.Kind, patchableKinds())
 		}
-		for _, key := range slices.Sorted(maps.Keys(p.Params)) {
-			value := p.Params[key]
-			if !slices.Contains(keys, key) {
-				return Command{}, fmt.Errorf("scene: post effect %q parameter %q is not patchable: it is unknown or would change shader text (patchable: %s)", p.Kind, key, strings.Join(slices.Sorted(slices.Values(keys)), ", "))
+		params := make(map[string]float64, len(p.Params))
+		for k, v := range p.Params {
+			params[k] = v
+		}
+		// Bloom strength is an alias for canonical wire key intensity.
+		if p.Kind == PostEffectKindBloom {
+			if strength, has := params["strength"]; has {
+				if intensity, hasI := params["intensity"]; hasI && intensity != strength {
+					return Command{}, fmt.Errorf("scene: post effect %q parameters \"strength\" and \"intensity\" disagree (%v != %v)", p.Kind, strength, intensity)
+				}
+				params["intensity"] = strength
+				delete(params, "strength")
 			}
-			if math.IsNaN(value) || math.IsInf(value, 0) || value <= 0 {
+		}
+		accepted := slices.Sorted(maps.Keys(spec))
+		if p.Kind == PostEffectKindBloom {
+			accepted = append(accepted, "strength")
+			slices.Sort(accepted)
+		}
+		for _, key := range slices.Sorted(maps.Keys(params)) {
+			value := params[key]
+			bound, ok := spec[key]
+			if !ok {
+				return Command{}, fmt.Errorf("scene: post effect %q parameter %q is not patchable: it is unknown or would change shader text (patchable: %s)", p.Kind, key, strings.Join(accepted, ", "))
+			}
+			if math.IsNaN(value) || math.IsInf(value, 0) {
+				return Command{}, fmt.Errorf("scene: post effect %q parameter %q = %v: want a finite number", p.Kind, key, value)
+			}
+			if bound == strictPositive && value <= 0 {
 				return Command{}, fmt.Errorf("scene: post effect %q parameter %q = %v: want a finite number above zero", p.Kind, key, value)
 			}
+			if bound == nonNegative && value < 0 {
+				return Command{}, fmt.Errorf("scene: post effect %q parameter %q = %v: want a finite number at or above zero", p.Kind, key, value)
+			}
 		}
-		if len(p.Params) == 0 {
+		if len(params) == 0 {
 			continue
 		}
-		out = append(out, p)
+		out = append(out, PostEffectPatch{Kind: p.Kind, Params: params})
 	}
 	return Command{Kind: CommandSetPostEffectParams, Data: map[string]any{"effects": out}}, nil
 }

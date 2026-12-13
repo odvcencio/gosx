@@ -1085,12 +1085,24 @@ test("Scene3D WebGL water binds the full Selena object contract", () => {
   const source = readSceneRendererBackendSrc("webgl");
   assert.match(source, /mvp: mvp, modelMatrix: identity4, normalMatrix: identity3/,
     "direct analytic objects must receive an identity model matrix when their vertices are already world-baked");
-  assert.match(source, /name: "causticTexture", target: gl\.TEXTURE_2D, tex: causticTex/,
-    "direct and projected objects must sample the live caustic target rather than aliasing the state texture");
+  assert.match(source, /samp2\("causticTexture", causticTex\)/,
+    "direct objects must sample the live caustic target via samp2 rather than aliasing the state texture");
+  assert.match(source, /samp2\("causticTexture", frameCausticTex\)/,
+    "projected objects must sample the frame caustic target via samp2 rather than aliasing the state texture");
+  assert.doesNotMatch(source, /samp2\("causticTexture", stateTex\)/,
+    "neither direct nor projected objects may alias causticTexture to the state texture");
+  assert.doesNotMatch(source, /name: "causticTexture", target: gl\.TEXTURE_2D, tex: stateTex/,
+    "the legacy inline sampler shape must not alias causticTexture to the state texture");
   assert.match(source, /poolWidth: livePoolWidth, poolLength: livePoolLength, poolHeight: livePoolHeight/,
     "object shading must receive live pool dimensions for refraction and caustic projection");
-  assert.match(source, /name: "objectShadowTexture", target: gl\.TEXTURE_2D, tex: shadowTex/,
-    "the caustics pass must bind objectShadowTexture to the live shadow RTT, not leave it aliased to texture unit 0 (the state texture)");
+  assert.match(source, /function samp2\(name\s*,\s*tex\s*\) \{ return \{ name: name, target: gl\.TEXTURE_2D, tex: tex \}; \}/,
+    "samp2 must expand to the {name, target: TEXTURE_2D, tex} sampler shape the binder consumes");
+  assert.match(source, /samp2\("modelTexture", modelTex\)/,
+    "mesh texture targets must bind the model texture via samp2 when present");
+  assert.match(source, /samp2\("objectShadowTexture", shadowTex\)/,
+    "the caustics pass must bind objectShadowTexture to the live shadow RTT via samp2, not leave it aliased to texture unit 0 (the state texture)");
+  assert.doesNotMatch(source, /name: "objectShadowTexture", target: gl\.TEXTURE_2D, tex: shadowTex/,
+    "the legacy inline sampler shape must not alias objectShadowTexture to the shadow RTT");
   assert.match(source, /causticIntensity: sceneWaterNum\(liveEntry\.causticIntensity, 0\.2\)/,
     "the caustics pass must explicitly upload causticIntensity (compiled default 0.2) -- WebGL2's uniform application has no automatic default fallback the way WebGPU's generic Selena resolver does, so omitting it here zeros the entire caustic pattern");
   assert.match(source, /objectShadowTexelSize: 1 \/ Math\.max\(1, shadowTarget \? shadowTarget\.size : authoredShadowSize\)/,

@@ -132,7 +132,7 @@ func OffshoreAssets(seed int64) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	timber, err := writeGLB(piers, solidMaterial([4]float64{srgbLinear(.27), srgbLinear(.24), srgbLinear(.19), 1}, .8, 0), nil)
+	timber, err := writeGLB(piers, solidMaterial([4]float64{srgbLinearStable(.27), srgbLinearStable(.24), srgbLinearStable(.19), 1}, .8, 0), nil)
 	if err != nil {
 		return nil, err
 	}

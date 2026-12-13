@@ -222,7 +222,6 @@ function chunkRoleAuthorities(backend, entry) {
       ],
       "shared-scene-support": [
         "bootstrap-src/15a1-scene-texture-budget.ts",
-        "bootstrap-src/16b-scene-hdr.ts",
       ],
       "backend-support": [
         "bootstrap-src/16e-scene-webgl-legacy.ts",
@@ -273,6 +272,10 @@ function readSceneRendererBackendSrc(backend, options = {}) {
   const governed = rendererBackendSources(backend, options);
   const sources = options.leaves?.length ? orderedSceneSources(governed, options.leaves) : governed;
   const source = sources.map(readSource).join("\n");
+  return eraseTypeScriptAnnotations(source);
+}
+
+function eraseTypeScriptAnnotations(source) {
   // Source-inspection tests also execute this joined text in a JavaScript VM.
   // Erase TypeScript annotations while retaining offsets, comments, and lines.
   const ts = require("../runtime/node_modules/typescript");
@@ -287,6 +290,16 @@ function readSceneRendererBackendSrc(backend, options = {}) {
     if (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node)) {
       erase(node.getStart(tree), node.end);
       return;
+    }
+    if (ts.isNonNullExpression(node)) {
+      erase(node.expression.end, node.end);
+    }
+    if (ts.isFunctionLike(node) && node.typeParameters && node.typeParameters.length) {
+      const firstStart = node.typeParameters[0].getStart(tree);
+      const lt = source.lastIndexOf("<", firstStart);
+      const lastEnd = node.typeParameters[node.typeParameters.length - 1].end;
+      const gt = source.indexOf(">", lastEnd);
+      if (lt >= 0 && gt >= 0) erase(lt, gt + 1);
     }
     if (ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) {
       erase(node.expression.end, node.end);
@@ -484,6 +497,7 @@ module.exports = {
   directRendererReferenceRegistryFindings,
   rendererReferenceCounts,
   readSceneRendererBackendSrc,
+  eraseTypeScriptAnnotations,
   rendererBackendSources,
   rendererSourcesInChunk,
   generatedBootstrapArtifactPaths,

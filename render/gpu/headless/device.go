@@ -1272,6 +1272,80 @@ func respawnParticle(i int, tSeconds float32, emitter [4]float32, lifetime, init
 	return pos, vel
 }
 
+func mulMat4Vec4(m [16]float32, v [4]float32) [4]float32 {
+	return [4]float32{
+		float32(m[0]*v[0]) + float32(m[4]*v[1]) + float32(m[8]*v[2]) + float32(m[12]*v[3]),
+		float32(m[1]*v[0]) + float32(m[5]*v[1]) + float32(m[9]*v[2]) + float32(m[13]*v[3]),
+		float32(m[2]*v[0]) + float32(m[6]*v[1]) + float32(m[10]*v[2]) + float32(m[14]*v[3]),
+		float32(m[3]*v[0]) + float32(m[7]*v[1]) + float32(m[11]*v[2]) + float32(m[15]*v[3]),
+	}
+}
+
+func readJoints(buf *Buffer, vertex int) ([4]uint32, bool) {
+	var out [4]uint32
+	if buf == nil || vertex < 0 {
+		return out, false
+	}
+	offset := vertex * 16
+	if offset < 0 || offset+16 > len(buf.data) {
+		return out, false
+	}
+	for i := range out {
+		out[i] = binary.LittleEndian.Uint32(buf.data[offset+i*4 : offset+i*4+4])
+	}
+	return out, true
+}
+
+func readWeights(buf *Buffer, vertex int) ([4]float32, bool) {
+	var out [4]float32
+	if buf == nil || vertex < 0 {
+		return out, false
+	}
+	offset := vertex * 16
+	if offset < 0 || offset+16 > len(buf.data) {
+		return out, false
+	}
+	for i := range out {
+		out[i] = readFloat32(buf.data, offset+i*4)
+	}
+	return out, true
+}
+
+// skinVertex mirrors applySkinning/applySkinningNormal in lit-skinned.wgsl.
+// Returns ok=false on an out-of-range joint so the caller drops the triangle.
+func skinVertex(palette *Buffer, paletteOffset, paletteCount int, pos, normal [3]float32, joints [4]uint32, weights [4]float32) ([4]float32, [3]float32, bool) {
+	var outPos [4]float32
+	var outNrm [3]float32
+	total := weights[0] + weights[1] + weights[2] + weights[3]
+	for i := 0; i < 4; i++ {
+		if joints[i] >= uint32(paletteCount) {
+			return outPos, outNrm, false
+		}
+	}
+	if total < 1e-4 {
+		return [4]float32{pos[0], pos[1], pos[2], 1}, normal, true
+	}
+	baseP := [4]float32{pos[0], pos[1], pos[2], 1}
+	baseN := [4]float32{normal[0], normal[1], normal[2], 0}
+	for i := 0; i < 4; i++ {
+		wgt := weights[i]
+		if wgt == 0 {
+			continue
+		}
+		m := readMat4At(palette, paletteOffset+int(joints[i])*64)
+		p := mulMat4Vec4(m, baseP)
+		n := mulMat4Vec4(m, baseN)
+		outPos[0] += p[0] * wgt
+		outPos[1] += p[1] * wgt
+		outPos[2] += p[2] * wgt
+		outPos[3] += p[3] * wgt
+		outNrm[0] += n[0] * wgt
+		outNrm[1] += n[1] * wgt
+		outNrm[2] += n[2] * wgt
+	}
+	return outPos, normalize3(outNrm), true
+}
+
 func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVertex, firstInstance int) {
 	if r.pipeline == nil || vertexCount < 3 || instanceCount <= 0 {
 		return
@@ -1281,9 +1355,11 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 		r.rasterizeParticles(instanceCount, firstInstance)
 		return
 	}
-	if label != "bundle.unlit" && label != "bundle.lit" && label != "bundle.shadow" {
+	if label != "bundle.unlit" && label != "bundle.lit" && label != "bundle.lit.skinned" && label != "bundle.shadow" {
 		return
 	}
+	skinned := label == "bundle.lit.skinned"
+	isLit := label == "bundle.lit" || skinned
 	posBuf := r.vertexBuffers[0]
 	if posBuf == nil {
 		return
@@ -1310,6 +1386,46 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 		normalBuf = nil
 		uvBuf = nil
 	}
+	var jointsBuf, weightsBuf, bindPoseBuf *Buffer
+	var paletteBuf *Buffer
+	paletteOffset, paletteCount := 0, 0
+	paletteSize := 0
+	if skinned {
+		jointsBuf = r.vertexBuffers[5]
+		weightsBuf = r.vertexBuffers[6]
+		bindPoseBuf = r.vertexBuffers[7]
+		bg := r.bindGroups[2]
+		if bg != nil {
+			for _, entry := range bg.desc.Entries {
+				if entry.Binding == 0 {
+					if buf, ok := entry.Buffer.(*Buffer); ok && buf != nil {
+						paletteBuf = buf
+						paletteOffset = entry.Offset
+						paletteSize = entry.Size
+					}
+					break
+				}
+			}
+		}
+		if jointsBuf == nil || weightsBuf == nil || bindPoseBuf == nil || paletteBuf == nil || paletteOffset < 0 || paletteSize < 0 {
+			return
+		}
+		remaining := len(paletteBuf.data) - paletteOffset
+		if remaining < 64 {
+			return
+		}
+		bound := remaining
+		if paletteSize != 0 {
+			if paletteSize > remaining {
+				return
+			}
+			bound = paletteSize
+		}
+		if bound < 64 {
+			return
+		}
+		paletteCount = bound / 64
+	}
 	material := r.activeMaterial()
 	lighting := r.activeLighting()
 	instanceStride := 64
@@ -1325,7 +1441,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	// The lit pipeline shades per pixel. Every other pipeline hands the fill a
 	// finished colour to interpolate.
 	var shading *litProgram
-	if label == "bundle.lit" {
+	if isLit {
 		program := newLitProgram(lighting, material)
 		shading = &program
 	}
@@ -1363,12 +1479,43 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 					break
 				}
 				worldPos := pos
-				if instanceBuf != nil {
+				var skinnedNormal [3]float32
+				hasSkinnedNormal := false
+				var clipPos [4]float32
+				hasClipPos := false
+				if skinned {
+					joints, okJ := readJoints(jointsBuf, vertex)
+					weights, okW := readWeights(weightsBuf, vertex)
+					bindPose, okB := readMat4Stride(bindPoseBuf, vertex, 64)
+					if !okJ || !okW || !okB {
+						valid = false
+						break
+					}
+					sp, sn, okS := skinVertex(paletteBuf, paletteOffset, paletteCount, pos, readNormal(normalBuf, vertex), joints, weights)
+					if !okS {
+						valid = false
+						break
+					}
+					world4 := mulMat4Vec4(bindPose, sp)
+					if instanceBuf != nil {
+						world4 = mulMat4Vec4(model, world4)
+					}
+					worldPos = [3]float32{world4[0], world4[1], world4[2]}
+					clipPos = mulMat4Vec4(mvp, world4)
+					hasClipPos = true
+					bindBasis := newAffineBasis(bindPose)
+					skinnedNormal = bindBasis.normal(sn)
+					hasSkinnedNormal = true
+				} else if instanceBuf != nil {
 					worldPos = transformPoint(model, pos)
 				}
-				tri[i].clip = transformToClip(mvp, worldPos)
+				if hasClipPos {
+					tri[i].clip = clipPos
+				} else {
+					tri[i].clip = transformToClip(mvp, worldPos)
+				}
 				tri[i].world = worldPos
-				if label == "bundle.lit" {
+				if isLit {
 					// The solid colour, the normal and the texture coordinate
 					// travel to the fill, which runs the whole material model per
 					// pixel as litWGSL does. Every map is sampled there, not here:
@@ -1377,6 +1524,9 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 					tri[i].color = material.solidColor(readColor(colorBuf, vertex))
 					tri[i].uv = readUV(uvBuf, vertex)
 					normal := readNormal(normalBuf, vertex)
+					if hasSkinnedNormal {
+						normal = skinnedNormal
+					}
 					if instanceBuf != nil {
 						normal = basis.normal(normal)
 					}

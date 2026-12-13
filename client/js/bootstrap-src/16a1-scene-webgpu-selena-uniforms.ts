@@ -1,51 +1,25 @@
-// 16a1 — Selena uniform packing for the WebGPU backend, at module scope so the
-// custom post-effect path in wgpuCreatePostProcessor (16a) can call
-// sceneSelenaUniformData too; inside createSceneWebGPURenderer it could not.
-// It reads scene-core helpers and nothing inside the renderer. The renderer
-// passes per-frame state as `frame`: viewProjection (Float32Array(16)), time
-// (seconds, the `param time` clock), cameraProximity (0..1) and
-// _gosxSelenaLighting (the scene lighting record from 16c2). Without a frame, as
-// on the post path, reserved auto-uniforms fall back to identity and zero. This
-// file joins the chunk inside the same IIFE as 16a-scene-webgpu.js.
+// 16a1 — Selena uniform packing for WebGPU (module scope so 16a post path can call sceneSelenaUniformData); joins 16a chunk in same IIFE.
+// Reads scene-core helpers only; `frame` carries viewProjection/time/cameraProximity/_gosxSelenaLighting, else identity/zero fallbacks.
 
-  // Shared read-only identity matrix. Every caller copies out of it.
-  var selenaIdentityMatrix4 = new Float32Array([
-    1, 0, 0, 0,
-    0, 1, 0, 0,
-    0, 0, 1, 0,
-    0, 0, 0, 1,
-  ]);
+  // Shared read-only identity matrices. Every caller copies out of it.
+  var selenaIdentityMatrix4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  var selenaIdentityMatrix3 = new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+  var selenaHexCache = new Map();
 
   function sceneSelenaMaterialLayout(material) {
     var layout = material && material.shaderLayout;
-    if (!layout || typeof layout !== "object") return null;
-    if (!layout.uniformBlock || typeof layout.uniformBlock !== "object") return null;
-    if (!Array.isArray(layout.uniformBlock.fields)) return null;
-    return layout;
+    return layout && typeof layout === "object" && layout.uniformBlock && typeof layout.uniformBlock === "object" && Array.isArray(layout.uniformBlock.fields) ? layout : null;
   }
 
   function sceneSelenaFloatCount(type) {
-    switch (String(type || "")) {
-    case "float": return 1;
-    case "vec2": return 2;
-    case "vec3": return 3;
-    case "vec4": return 4;
-    case "mat3": return 9;
-    case "mat4": return 16;
-    default: return 1;
-    }
+    return ({ float: 1, vec2: 2, vec3: 3, vec4: 4, mat3: 9, mat4: 16 } as any)[String(type || "")] || 1;
   }
 
   function sceneSelenaUniformDefault(layout, name) {
-    var defaults = layout && layout.uniformBlock && Array.isArray(layout.uniformBlock.defaults)
-      ? layout.uniformBlock.defaults
-      : [];
-    for (var i = 0; i < defaults.length; i++) {
-      if (defaults[i] && defaults[i].name === name) {
-        return defaults[i].values;
-      }
-    }
-    return undefined;
+    if (!layout) return undefined;
+    var map = layout._gosxDefMap;
+    if (!map || !(map instanceof Map)) { map = new Map(); var defaults = (layout.uniformBlock && Array.isArray(layout.uniformBlock.defaults)) ? layout.uniformBlock.defaults : []; for (var i = 0; i < defaults.length; i++) if (defaults[i] && defaults[i].name && !map.has(defaults[i].name)) map.set(defaults[i].name, defaults[i].values); try { layout._gosxDefMap = map; } catch (e) {} }
+    return map.get(name);
   }
 
   function sceneSelenaRenderContextUniformValue(renderContext, field) {
@@ -69,15 +43,11 @@
 
   function webGPUObjectModelMatrix(obj) {
     var matrix = obj && obj.modelMatrix;
-    return matrix && typeof matrix.length === "number" && matrix.length >= 16
-      ? matrix
-      : selenaIdentityMatrix4;
+    return matrix && typeof matrix.length === "number" && matrix.length >= 16 ? matrix : selenaIdentityMatrix4;
   }
 
   function webGPUSelenaObjectModelMatrix(obj) {
-    if (obj && obj.directVertices === true) {
-      return webGPUObjectModelMatrix(obj);
-    }
+    if (obj && obj.directVertices === true) return webGPUObjectModelMatrix(obj);
     return selenaIdentityMatrix4;
   }
 
@@ -87,16 +57,11 @@
       return (frame && frame.viewProjection) || selenaIdentityMatrix4;
     }
     if (name === "modelMatrix") return webGPUSelenaObjectModelMatrix(owner);
-    if (name === "normalMatrix") return owner && owner.directVertices === true ? sceneAffineNormalMatrix(webGPUObjectModelMatrix(owner)) : [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    if (name === "normalMatrix") return owner && owner.directVertices === true ? sceneAffineNormalMatrix(webGPUObjectModelMatrix(owner)) : selenaIdentityMatrix3;
     var contextValue = sceneSelenaRenderContextUniformValue(renderContext, field);
     if (contextValue !== undefined) return contextValue;
-    // time is a reserved auto-uniform (like mvp/normalMatrix): forced BEFORE
-    // customUniforms so a declared `param time` — whose compiled default ships
-    // in customUniforms via selenaDefaultUniforms — can't shadow the clock.
+    // time/cameraProximity are renderer-owned: forced before material values/defaults so declared defaults cannot shadow the clock.
     if (name === "time") return sceneNumber(frame && frame.time, 0);
-    // cameraProximity is a renderer-owned scalar, forced before material
-    // values/defaults so close-range activity stays synchronized across
-    // WebGPU meshes and custom post effects.
     if (name === "cameraProximity") {
       return Math.max(0, Math.min(1, sceneNumber(frame && frame.cameraProximity, 0)));
     }
@@ -111,14 +76,12 @@
     if (def !== undefined) return def;
     var count = sceneSelenaFloatCount(field && field.type);
     if (count === 16) return selenaIdentityMatrix4;
-    if (count === 9) return [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    if (count === 9) return selenaIdentityMatrix3;
     return 0;
   }
 
   function sceneSelenaWGPUTextureLayout(t) { var d = t && t.dimension; return { sampleType: d === "depth2d" || d === "depth2d-array" ? "depth" : t && (t.format === "r32float" || t.format === "rgba32float") ? "unfilterable-float" : "float", viewDimension: d === "depth2d-array" ? "2d-array" : d === "cube" ? "cube" : "2d" }; }
-  // sceneSelenaShadowMapView binds a Selena shadowMap0/1 engine texture: the
-  // slot's shadow map as a 2d-array view (one layer per cascade), or a 1x1
-  // placeholder array while the slot is empty. Other textures return null.
+  // Binds a Selena shadowMap0/1 texture as a 2d-array view, or a 1x1 placeholder array while empty; other textures return null.
   function sceneSelenaShadowMapView(context, texture) {
     var slot = sceneSelenaShadowMapSlot(context && context.frame && context.frame._gosxSelenaLighting, texture);
     if (slot === undefined) return null;
@@ -126,33 +89,51 @@
     return context.placeholderDepthArrayView || (context.placeholderDepthArrayView = context.device.createTexture({ size: [1, 1, 1], format: "depth32float", usage: GPUTextureUsage.TEXTURE_BINDING }).createView({ dimension: "2d-array" }));
   }
 
+  function sceneSelenaWriteTypedWord(f32, idx, type, raw) {
+    if (type === "int") { (f32._i32 || (f32._i32 = new Int32Array(f32.buffer, f32.byteOffset, f32.length)))[idx] = Math.trunc(sceneNumber(raw, 0)) | 0; return; }
+    if (type === "uint") { (f32._u32 || (f32._u32 = new Uint32Array(f32.buffer, f32.byteOffset, f32.length)))[idx] = Math.trunc(sceneNumber(raw, 0)) >>> 0; return; }
+    if (type === "bool") { (f32._u32 || (f32._u32 = new Uint32Array(f32.buffer, f32.byteOffset, f32.length)))[idx] = (raw === true || (typeof raw === "number" && raw !== 0)) ? 1 : 0; return; }
+    f32[idx] = sceneNumber(raw, 0);
+  }
+
   function sceneSelenaScalar(value) {
-    if (Array.isArray(value) || (value && typeof value.length === "number")) {
+    if (Array.isArray(value) || (value && typeof value !== "string" && typeof value.length === "number")) {
       return sceneNumber(value[0], 0);
     }
     return sceneNumber(value, 0);
   }
+  function sceneSelenaDecodeHexColor(value) {
+    if (typeof value !== "string") return null;
+    var cached = selenaHexCache.get(value);
+    if (cached) return cached.slice();
+    var m = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.exec(value.trim());
+    if (!m) return null;
+    var h = m[1], out = [];
+    if (h.length <= 4) { for (var i = 0; i < h.length; i++) out.push(parseInt(h[i] + h[i], 16) / 255); } else { for (var j = 0; j < h.length; j += 2) out.push(parseInt(h.substring(j, j + 2), 16) / 255); }
+    if (selenaHexCache.size >= 256) selenaHexCache.delete(selenaHexCache.keys().next().value);
+    selenaHexCache.set(value, out);
+    return out.slice();
+  }
+  function sceneSelenaColorComponents(value, size) { var c = sceneSelenaDecodeHexColor(value); if (!c) return null; c = c.slice(); while (c.length < size) c.push(size === 4 ? 1 : 0); return c.slice(0, size); }
+  function sceneSelenaElementComponents(value, size) { var hex = typeof value === "string" ? sceneSelenaColorComponents(value, size) : null; if (hex) return hex; var arr = value && typeof value !== "string" && typeof value.length === "number", out = []; for (var i = 0; i < size; i++) out.push(sceneNumber(arr ? value[i] : (i === 0 ? sceneSelenaScalar(value) : 0), 0)); return out; }
 
-  // G1 -- array uniform packing. A descriptor field with `count > 1` (e.g.
-  // the water passes' `context { spheres : array<vec4,32> }`) is an ARRAY
-  // uniform: std140 requires every element to start at its own `stride`
-  // (bytes) boundary regardless of the element type's own natural size (for
-  // array<vec4,N>, stride==16==the vec4's own size, so elements are simply
-  // contiguous vec4s; a hypothetical array<float,N> would still pad each
-  // element out to 16 bytes). `value` is a FLAT Float32Array/Array sized
-  // count*componentsPerElement (see sceneWaterSpheresContextArray in 16a,
-  // which builds exactly this shape for the water "spheres" context array).
-  // Element `i`'s components land at `base + i*(stride/4) .. +componentCount-1`.
+  // G1 -- array uniform packing: `count > 1` fields are ARRAY uniforms; std140 pads each element to its stride (element i at base+i*(stride/4)). `value` is flat count*componentsPerElement (see sceneWaterSpheresContextArray in 16a).
   function sceneSelenaWriteArrayUniformField(f32, base, type, value, arrayCount, strideBytes) {
     var componentsPerElement = sceneSelenaFloatCount(type);
     var strideFloats = Math.max(componentsPerElement, Math.floor(sceneNumber(strideBytes, componentsPerElement * 4) / 4));
-    var flat = (Array.isArray(value) || (value && typeof value.length === "number")) ? value : [];
+    var flat = (Array.isArray(value) || (value && typeof value !== "string" && typeof value.length === "number")) ? value : [];
+    var nested = (type === "vec3" || type === "vec4") && (typeof value === "string" || (flat && typeof flat !== "string" && typeof flat.length === "number" && arrayCount > 0 && (typeof flat[0] === "string" || Boolean(flat[0] && typeof flat[0] !== "string" && typeof flat[0].length === "number"))));
+    if (nested) {
+      for (var nI = 0; nI < arrayCount; nI++) {
+        var comps = sceneSelenaElementComponents(typeof value === "string" ? value : flat[nI], componentsPerElement);
+        for (var nC = 0; nC < componentsPerElement; nC++) f32[base + nI * strideFloats + nC] = comps[nC];
+      }
+      return;
+    }
     for (var i = 0; i < arrayCount; i++) {
       var elementBase = base + i * strideFloats;
       if (type === "mat3") {
-        // Each column takes a four-float slot (std140), as the
-        // single-matrix writer below does; writing nine components
-        // contiguously would shift columns 2 and 3.
+        // Each column takes a four-float slot (std140), as the single-matrix writer below does.
         for (var col = 0; col < 3; col++) {
           for (var row = 0; row < 3; row++) {
             f32[elementBase + col * 4 + row] = sceneNumber(flat[i * componentsPerElement + col * 3 + row], 0);
@@ -161,7 +142,7 @@
         continue;
       }
       for (var c = 0; c < componentsPerElement; c++) {
-        f32[elementBase + c] = sceneNumber(flat[i * componentsPerElement + c], 0);
+        sceneSelenaWriteTypedWord(f32, elementBase + c, type, flat[i * componentsPerElement + c]);
       }
     }
   }
@@ -173,6 +154,7 @@
       return;
     }
     var count = sceneSelenaFloatCount(type);
+    if (type === "int" || type === "uint" || type === "bool") { sceneSelenaWriteTypedWord(f32, base, type, value); return; }
     if (type === "float") {
       f32[base] = sceneSelenaScalar(value);
       return;
@@ -185,7 +167,12 @@
       }
       return;
     }
-    var vectorValue = Array.isArray(value) || (value && typeof value.length === "number");
+    if ((type === "vec3" || type === "vec4") && (typeof value === "string" || (Array.isArray(value) && typeof value[0] === "string"))) {
+      var hexComps = sceneSelenaElementComponents(typeof value === "string" ? value : value[0], count);
+      for (var hI = 0; hI < count; hI++) f32[base + hI] = hexComps[hI];
+      return;
+    }
+    var vectorValue = Array.isArray(value) || (value && typeof value !== "string" && typeof value.length === "number");
     if (!vectorValue) {
       f32[base] = sceneSelenaScalar(value);
       for (var zeroIndex = 1; zeroIndex < count; zeroIndex++) {

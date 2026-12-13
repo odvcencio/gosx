@@ -379,7 +379,7 @@ test("Scene3D WebGPU water retires replaced systems after submitted work drains"
   const scene3DWebGPUBackendSource = readSceneRendererBackendSrc("webgpu", { leaves: ["webgpu-water"] });
   assert.match(
     scene3DWebGPUBackendSource,
-    /function retireWaterSystem\(system, waterState\s*, timingState\s*, device\s*\) \{/,
+    /function retireWaterSystem\(system\s*, waterState\s*, timingState\s*, device\s*\) \{/,
     "water runtime should centralize delayed disposal for replaced systems"
   );
   assert.match(
@@ -394,7 +394,7 @@ test("Scene3D WebGPU water retires replaced systems after submitted work drains"
   );
   assert.match(
     scene3DWebGPUBackendSource,
-    /if \(system\._gosxDisposed\) return;/,
+    /if \(\(?system\s*\)?\._gosxDisposed\) return;/,
     "water resource disposal must be idempotent across deferred and renderer teardown paths"
   );
 });
@@ -2018,7 +2018,7 @@ test("Selena context-class fields resolve to live per-frame scene state on WebGL
   // scene state: the camera, every light, both shadow slots (with WebGL's
   // clip-to-texture mapping) and the environment. The record's values are
   // tested in scene3d-selena-lighting.test.ts.
-  assert.match(webgl, /function sceneSelenaFrameContextUpdate\(cam, bundle, view\)/);
+  assert.match(webgl, /function sceneSelenaFrameContextUpdate\(cam\s*,\s*bundle\s*,\s*view\s*\)/);
   assert.match(webgl, /sceneSelenaFrameLighting\(textureCache, cam, view, bundle, shadowSlots, shadowLightIndices, null, "gl"\)/);
 
   // It refreshes once per frame in the lights block, OUTSIDE hasPBRData —

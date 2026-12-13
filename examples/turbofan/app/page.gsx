@@ -316,21 +316,27 @@ func EngineeringInspector() Node {
 func TurbofanControls(props struct{ View, Period string }) Node {
 	request := signal.NewShared("turbofan.presentation", scene.PresentationRequest{})
 	state := signal.NewShared("turbofan.presentationState", scene.PresentationState{View: props.View, Period: props.Period})
-	selectView := func() { request.Set(scene.PresentationRequest{View: eventData, Revision: request.Get().Revision + 1}) }
-	selectCasing := func() { request.Set(scene.PresentationRequest{Period: eventData, Revision: request.Get().Revision + 1}) }
+	selectView := func(view string) func() {
+		return func() {
+			request.Set(scene.PresentationRequest{View: view, Revision: request.Get().Revision + 1})
+		}
+	}
+	selectCasing := func(period string) func() {
+		return func() {
+			request.Set(scene.PresentationRequest{Period: period, Revision: request.Get().Revision + 1})
+		}
+	}
 	return <div class="presentation-controls">
 		<nav class="segmented" aria-label="Casing view">
 			<button
 				type="button"
-				onClick={selectCasing}
-				data-gosx-event-value="cutaway"
+				onClick={selectCasing("cutaway")}
 				disabled={!state.Get().Ready}
 				aria-pressed={state.Get().Period=="cutaway"}
 			>Cutaway</button>
 			<button
 				type="button"
-				onClick={selectCasing}
-				data-gosx-event-value="exterior"
+				onClick={selectCasing("exterior")}
 				disabled={!state.Get().Ready}
 				aria-pressed={state.Get().Period=="exterior"}
 			>Exterior</button>
@@ -338,22 +344,19 @@ func TurbofanControls(props struct{ View, Period string }) Node {
 		<nav class="camera-controls" aria-label="Camera presets">
 			<button
 				type="button"
-				onClick={selectView}
-				data-gosx-event-value="perspective"
+				onClick={selectView("perspective")}
 				disabled={!state.Get().Ready}
 				aria-pressed={state.Get().View=="perspective"}
 			>Perspective</button>
 			<button
 				type="button"
-				onClick={selectView}
-				data-gosx-event-value="side"
+				onClick={selectView("side")}
 				disabled={!state.Get().Ready}
 				aria-pressed={state.Get().View=="side"}
 			>Side</button>
 			<button
 				type="button"
-				onClick={selectView}
-				data-gosx-event-value="intake"
+				onClick={selectView("intake")}
 				disabled={!state.Get().Ready}
 				aria-pressed={state.Get().View=="intake"}
 			>Intake</button>

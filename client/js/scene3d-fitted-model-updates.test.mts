@@ -9,8 +9,13 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const mountFile = 'client/runtime/scene3d/mount-webgl.ts';
 const source = fs.readFileSync(path.join(root, mountFile), 'utf8');
+const hydrationFile = 'client/runtime/scene3d/model-hydration.ts';
+const hydrationSource = fs.readFileSync(path.join(root, hydrationFile), 'utf8');
 function functions(first, next) {
   return source.slice(source.indexOf('  function ' + first + '('), source.indexOf('  function ' + next + '('));
+}
+function lazyFunctions(first, next) {
+  return hydrationSource.slice(hydrationSource.indexOf('  function ' + first + '('), hydrationSource.indexOf('  function ' + next + '('));
 }
 function fixture() {
   const context = vm.createContext({ window: {}, console, Float32Array, Map, Set, WeakMap });
@@ -25,9 +30,14 @@ function fixture() {
   context.sceneApplyModelSkinPose = () => { throw new Error('unexpected skin playback in rigid fit fixture'); };
   vm.runInContext(transpileScene3DSource("../runtime/scene3d/model-pose-data.ts"), context);
   vm.runInContext(
-    transpileScene3DSource(mountFile, functions('sceneModelLocalTransformVector', 'sceneModelMaxScale') +
+    transpileScene3DSource(hydrationFile, lazyFunctions('sceneModelLocalTransformVector', 'sceneModelFitMode') +
+    lazyFunctions('sceneModelFitMode', 'resolveSceneModelAssetURL')),
+    context,
+  );
+  context.sceneModelHydrationAPI = () => ({ withAssetFit: vm.runInContext('sceneModelWithAssetFit', context) });
+  vm.runInContext(
+    transpileScene3DSource(mountFile,
     functions('sceneModelTransformMatrix', 'sceneCloneModelAnimations') +
-    functions('sceneModelBoundsNumber', 'sceneHasNavigatorWebGPU') +
     functions('sceneStaticModelHydrationKey', 'sceneCommitRigidInstancePatch') +
     functions('sceneCommitRigidInstancePatch', 'sceneUpdateRigidInstanceMotion') +
     functions('sceneRigidMembershipModelID', 'sceneRigidMembershipSnapshotModel')),

@@ -47,7 +47,7 @@ function makeMockWebGPUDevice(opts = {}) {
     scissors: [],
   };
   let nextId = 1;
-  const featureSet = new Set(opts.features || ["timestamp-query", "indirect-first-instance"]);
+  const featureSet = new Set(opts.features || ["timestamp-query", "indirect-first-instance", "primitive-index"]);
   const device = {
     limits: {
       maxTextureDimension2D: 8192,
@@ -278,7 +278,9 @@ test("Wave 2 global APIs register cleanly and WGSL shaders are structurally vali
   }
 
   assert.match(vb.wgpuVisBufferRasterWGSL(true), /enable primitive_index;/);
-  assert.doesNotMatch(vb.wgpuVisBufferRasterWGSL(false), /primitive_index/);
+  assert.match(vb.wgpuVisBufferRasterWGSL(false), /enable primitive_index;/);
+  assert.doesNotMatch(vb.wgpuVisBufferRasterWGSL(false), /triHint/);
+  assert.doesNotMatch(vb.wgpuVisBufferRasterWGSL(false), /= vid;/);
   assert.match(vb.wgpuVisBufferShadeCS(), /computeBarycentrics/);
   assert.match(taau.WGSL_TAAU_ACCUMULATE_CS, /var<workgroup> tileYCoCg: array<vec4f, 100>/);
 });
@@ -428,12 +430,52 @@ test("VisBuffer WebGPU feature negotiation triggers clean zero-allocation forwar
     assert.equal(neg.reason, "maxStorageBuffersInVertexStage<3");
   }
 
-  // Case 3: primitive-index negotiation
+  // Case 3: primitive-index AND indirect-first-instance are both required;
+  // absent/either feature falls back with a stable reason regardless of requirePrimitiveIndex.
+  const matrix: Array<[string[], boolean, boolean, string]> = [
+    [["timestamp-query"], false, false, "missing-primitive-index-and-indirect-first-instance"],
+    [["timestamp-query", "primitive-index"], true, false, "missing-indirect-first-instance"],
+    [["timestamp-query", "indirect-first-instance"], false, true, "missing-primitive-index"],
+    [["timestamp-query", "primitive-index", "indirect-first-instance"], true, true, "ok"],
+  ];
+  for (const [features, usePrimitiveIndex, indirectFirstInstance, reason] of matrix) {
+    const { ctx, device } = loadWave2Context({ features });
+    type VisBufferApi = {
+      negotiateSupport(device: unknown, opts?: { requirePrimitiveIndex?: boolean }): {
+        supported: boolean; mode: string; reason: string;
+        usePrimitiveIndex: boolean; indirectFirstInstance: boolean;
+      };
+      wgpuVisBufferRasterWGSL(usePrimitiveIndex: boolean): string;
+    };
+    const vb = (ctx as unknown as { __gosx_scene3d_visbuffer_wgpu_api: VisBufferApi }).__gosx_scene3d_visbuffer_wgpu_api;
+    for (const opts of [undefined, { requirePrimitiveIndex: true }, { requirePrimitiveIndex: false }]) {
+      const neg = vb.negotiateSupport(device, opts);
+      assert.equal(neg.usePrimitiveIndex, usePrimitiveIndex, features.join(","));
+      assert.equal(neg.indirectFirstInstance, indirectFirstInstance, features.join(","));
+      assert.equal(neg.reason, reason, features.join(","));
+      assert.equal(neg.supported, reason === "ok", features.join(","));
+      assert.equal(neg.mode, reason === "ok" ? "visbuffer" : "forward-fallback", features.join(","));
+    }
+  }
+
+  // Shared indexed triangle: vertices 0 and 2 are reused across two indexed
+  // triangles, so a vertex_index substitute would split each triangle's ID
+  // per-corner. primitive_index is per-triangle: [0,0,0, 1,1,1].
   {
-    const { ctx, device } = loadWave2Context({ features: ["indirect-first-instance"] });
-    const vb = ctx.__gosx_scene3d_visbuffer_wgpu_api;
-    assert.equal(vb.negotiateSupport(device, { requirePrimitiveIndex: true }).mode, "forward-fallback");
-    assert.equal(vb.negotiateSupport(device, { requirePrimitiveIndex: false }).mode, "visbuffer");
+    const { ctx } = loadWave2Context();
+    type VisBufferApi = { wgpuVisBufferRasterWGSL(usePrimitiveIndex: boolean): string };
+    const vb = (ctx as unknown as { __gosx_scene3d_visbuffer_wgpu_api: VisBufferApi }).__gosx_scene3d_visbuffer_wgpu_api;
+    const indices = [0, 1, 2, 0, 2, 3];
+    const expectedPrimIds = indices.map((_v: number, corner: number) => Math.floor(corner / 3));
+    assert.deepEqual(expectedPrimIds, [0, 0, 0, 1, 1, 1]);
+    assert.notDeepEqual(indices, expectedPrimIds, "vertex ids must not be used as triangle ids");
+    for (const arg of [true, false]) {
+      const wgsl = vb.wgpuVisBufferRasterWGSL(arg);
+      assert.match(wgsl, /@builtin\(primitive_index\) primId/);
+      assert.match(wgsl, /vec4u\(in\.clusterSlot, primId, 0u, 1u\)/);
+      assert.match(wgsl, /vertexPool\[vid\]/, "vid only indexes the vertex pool");
+      assert.doesNotMatch(wgsl, /triHint|= vid;|primId = in\./);
+    }
   }
 });
 

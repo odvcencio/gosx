@@ -87,6 +87,8 @@
     {"id":"app/docs/public/demos/posters/checkers.webp","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/public/demos/posters/cms.webp","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/public/demos/posters/collab.webp","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},
+    {"id":"app/docs/public/demos/posters/deformable.webp","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},
+    {"id":"app/docs/public/demos/posters/eulerian.webp","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/public/demos/posters/fluid.webp","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/public/demos/posters/html-surface.webp","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/public/demos/posters/livesim.webp","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},

@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
 
 	"m31labs.dev/gosx/internal/typeoracle"
+	"m31labs.dev/gosx/transpile"
 )
 
 // runCheckTypes runs the go/types oracle (internal/typeoracle) over the
@@ -29,7 +31,16 @@ import (
 // build.go). A real gosx project checked from its own root is unaffected
 // either way.
 func runCheckTypes(file string, stderr io.Writer) error {
-	session, err := typeoracle.LoadFileWithOptions(context.Background(), file, typeoracle.Options{GOWORK: "off"})
+	pkg, err := transpile.LoadParsedPackage(file)
+	if err != nil {
+		return fmt.Errorf("types: %w", err)
+	}
+	defer pkg.Release()
+	return checkParsedTypes(file, pkg, stderr)
+}
+
+func checkParsedTypes(file string, pkg *transpile.ParsedPackage, stderr io.Writer) error {
+	session, err := typeoracle.LoadParsedPackage(context.Background(), filepath.Dir(file), pkg, typeoracle.Options{GOWORK: "off"})
 	if err != nil {
 		return fmt.Errorf("types: %w", err)
 	}

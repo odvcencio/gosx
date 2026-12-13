@@ -2622,6 +2622,10 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 	}{
 		{"gltf", r.bootstrapFeatureScene3dGLTFPath, true},
 		{"command", r.bootstrapFeatureScene3dCommandPath, true},
+		// Pose interpolation is demand-loaded from JS on the first timed pose
+		// frame; that demand is unknowable from scene content, so advertise
+		// its versioned URL/integrity unconditionally like command.
+		{"pose-interp", r.requiredFeaturePath("scene3d-pose-interp"), true},
 		{"experience", r.bootstrapFeatureScene3dExperiencePath, r.scene3DNeedsExperienceChunk()},
 		{"instance-stream", r.bootstrapFeatureScene3dInstanceStreamPath, true},
 		{"hierarchy", r.bootstrapFeatureScene3dHierarchyPath, true},

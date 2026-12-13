@@ -90,6 +90,39 @@ test("moving objects reuse material profiles and in-place appearance edits inval
   }
 });
 
+test("material key construction is cached per object and only rebuilt for the changed object", () => {
+  const api = runtime();
+  vm.runInContext(`(()=>{ const orig = sceneMaterialProfileKey; globalThis.__keyCalls = 0; globalThis.__keyValues = [];
+    sceneMaterialProfileKey = p => { globalThis.__keyCalls++; const k = orig(p); globalThis.__keyValues.push(k); return k; }; })()`, api);
+  const calls = () => api.__keyCalls, built = () => api.__keyValues.splice(0);
+  const make = () => ({ x: 0, materialKind: "standard", color: "#445566", roughness: .4,
+    specularColor: [1, .8, .6], customUniforms: { pulse: [1, 2] },
+    textureDescriptors: { baseColor: { uri: "/first.png", colorSpace: "srgb" } } });
+  // Adjacent equal inputs (including fresh nested arrays/objects) rebuild nothing.
+  const a = make(); api.sceneObjectMaterialProfile(a); built();
+  a.x = 1; a.specularColor = [1, .8, .6]; a.customUniforms = { pulse: [1, 2] };
+  a.textureDescriptors = { baseColor: { uri: "/first.png", colorSpace: "srgb" } };
+  for (let i = 0; i < 5; i++) api.sceneObjectMaterialProfile(a);
+  assert.equal(calls(), 1, "adjacent equal inputs avoid duplicate key construction");
+  // Many objects recolored alike produce a single new key value.
+  const objs = Array.from({ length: 20 }, make); objs.forEach(o => api.sceneObjectMaterialProfile(o));
+  api.__keyCalls = 0; built(); objs.forEach(o => o.color = "#abcdef");
+  const recolored = objs.map(o => api.sceneObjectMaterialProfile(o));
+  assert.equal(new Set(built()).size, 1, "one new key for the shared recolor");
+  assert.equal(calls(), 1, "all owners share one key computation after recoloring");
+  // An in-place nested edit invalidates only its owner.
+  const before = recolored.map(p => p.key); api.__keyCalls = 0; built(); objs[0].specularColor[1] = .25;
+  const after = objs.map(o => api.sceneObjectMaterialProfile(o));
+  assert.equal(calls(), 1, "only the changed object rebuilds its key");
+  assert.notEqual(after[0].key, before[0]);
+  assert.deepEqual(after.slice(1).map(p => p.key), before.slice(1));
+  // A near match differing only in specularColor is not reused.
+  const near = make(); near.color = "#abcdef"; near.specularColor = [1, .800001, .6];
+  api.__keyCalls = 0;
+  assert.notEqual(api.sceneObjectMaterialProfile(near).key, after[1].key);
+  assert.equal(calls(), 1);
+});
+
 test("material indices remain bundle-local with shared, frozen and interleaved profiles", () => {
   const api=runtime(), profile=api.sceneObjectMaterialProfile({color:"#123456"});
   const frozen=Object.freeze({...profile,color:"#654321",key:"frozen"});
@@ -468,6 +501,8 @@ test("default opaque instanced batch reaches crowd staging with its resolved mat
   const asset = {objects:[{skin:{},skinIndex:0,vertices,material:{kind:'standard'}}],skins:[{}],animations:[],points:[],labels:[],sprites:[],html:[],lights:[]};
   let prepares=0;
   vm.runInContext(transpileScene3DSource("../runtime/scene3d/model-hydration.ts"), api);
+  { const hydration = fs.readFileSync(path.join(__dirname, '../runtime/scene3d/model-hydration.ts'), 'utf8');
+    vm.runInContext(ts.transpileModule(hydration.slice(hydration.indexOf('  const SCENE_MATERIAL_OVERRIDE_SOURCE_KEYS'), hydration.indexOf('  function resolveSceneModelAssetURL(')), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, api); }
   api.asset = asset;
   vm.runInContext("sceneModelAssetCache.set('/mite.glb', { asset }); sceneModelAssetReady.add('/mite.glb');", api);
   api.gosxSceneEmit = () => {};

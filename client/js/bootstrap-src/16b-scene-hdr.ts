@@ -207,8 +207,73 @@
     };
   }
 
+  function scenePBRLinearHDRPixels(parsed) {
+    var width = Math.max(1, Math.floor((parsed && parsed.width) || 1) || 1);
+    var height = Math.max(1, Math.floor((parsed && parsed.height) || 1) || 1);
+    var source = parsed && parsed.data;
+    var pixels = new Float32Array(width * height * 4);
+    for (var i = 0, j = 0; i < width * height; i++, j += 3) {
+      var r = source && source[j];
+      var g = source && source[j + 1];
+      var b = source && source[j + 2];
+      pixels[i * 4] = typeof r === "number" && isFinite(r) && r > 0 ? r : 0;
+      pixels[i * 4 + 1] = typeof g === "number" && isFinite(g) && g > 0 ? g : 0;
+      pixels[i * 4 + 2] = typeof b === "number" && isFinite(b) && b > 0 ? b : 0;
+      pixels[i * 4 + 3] = 1;
+    }
+    return { width: width, height: height, pixels: pixels };
+  }
+
+  var _wgpuHalfF32 = new Float32Array(1);
+  var _wgpuHalfU32 = new Uint32Array(_wgpuHalfF32.buffer);
+  function wgpuFloatToHalf(value) {
+    var v = typeof value === "number" && isFinite(value) && value > 0 ? value : 0;
+    if (!v || v >= 65520) return v ? 0x7bff : 0;
+    _wgpuHalfF32[0] = v;
+    var bits = _wgpuHalfU32[0];
+    var exp = ((bits >>> 23) & 0xff) - 127;
+    if (exp > 15) return 0x7bff;
+    var mant = bits & 0x7fffff;
+    if (exp >= -14) {
+      var rounded = mant >>> 13;
+      var rem = mant & 0x1fff;
+      if (rem > 0x1000 || (rem === 0x1000 && (rounded & 1))) rounded++;
+      if (rounded > 0x3ff) {
+        rounded = 0;
+        exp++;
+        if (exp > 15) return 0x7bff;
+      }
+      return ((exp + 15) << 10) | rounded;
+    }
+    if (exp < -25) return 0;
+    var shifted = (mant | 0x800000) >>> (-1 - exp);
+    var shift = -1 - exp;
+    var mask = (1 << shift) - 1;
+    var remainder = (mant | 0x800000) & mask;
+    var halfway = 1 << (shift - 1);
+    if (remainder > halfway || (remainder === halfway && (shifted & 1))) shifted++;
+    return shifted > 0x7bff ? 0x7bff : shifted;
+  }
+  function wgpuHDRHalfPixels(parsed) {
+    var w = Math.max(1, Math.floor((parsed && parsed.width) || 1) || 1);
+    var h = Math.max(1, Math.floor((parsed && parsed.height) || 1) || 1);
+    var src = parsed && parsed.data, n = w * h, out = new Uint16Array(n * 4);
+    for (var i = 0, j = 0; i < n; i++, j += 3) {
+      out[i * 4] = wgpuFloatToHalf(src ? src[j] : 0);
+      out[i * 4 + 1] = wgpuFloatToHalf(src ? src[j + 1] : 0);
+      out[i * 4 + 2] = wgpuFloatToHalf(src ? src[j + 2] : 0);
+      out[i * 4 + 3] = 0x3c00;
+    }
+    return { width: w, height: h, data: out };
+  }
+
   if (typeof window !== "undefined") {
     window.__gosx_scene3d_resource_api = Object.assign(window.__gosx_scene3d_resource_api || {}, {
       parseRadianceHDR: sceneParseRadianceHDR,
     });
+    window.__gosx_scene3d_hdr_api = {
+      parse: sceneParseRadianceHDR,
+      linear: scenePBRLinearHDRPixels,
+      half: wgpuHDRHalfPixels,
+    };
   }

@@ -1,0 +1,74 @@
+// Studio hero drape materials (Selena ABI Surface v2).
+// Modules cinema and textile are prelinked by the host.
+
+fn tailoring(uv: vec2, base: vec3, pattern: float) -> vec3 {
+    let woven = base * (0.9 + 0.1 * pattern)
+    let hem = mlBoundHemAA(uv, 0.032)
+    let hemmed = woven * (1.0 - 0.35 * hem)
+    let stitch = mlTopstitchAA(uv, 0.018, 48.0, 0.004)
+    let goldThread = vec3f(0.5, 0.32, 0.08)
+    let stitched = mix(hemmed, goldThread, stitch)
+    return stitched
+}
+
+material StudioVelvet {
+    surface(geo) -> Surface {
+        let clothUV = geo.uv
+        let pattern = mlWeaveAA(clothUV, 54.0)
+        let base = srgb8(142, 28, 54)
+        let albedo = tailoring(clothUV, base, pattern)
+        let roughness = 0.74 + 0.05 * (pattern - 0.5)
+        let fabricSurface = pbr(albedo, roughness, 0.03)
+        let sheened = withSheen(fabricSurface, 0.95)
+        let sheenTint = vec3f(1.0, 0.48, 0.58)
+        let sheenColored = withSheenColor(sheened, sheenTint)
+        return withSheenRoughness(sheenColored, 0.36)
+    }
+}
+
+material StudioSilk {
+    surface(geo) -> Surface {
+        let clothUV = geo.uv
+        let pattern = mlTwillAA(clothUV, 64.0)
+        let base = srgb8(230, 211, 184)
+        let albedo = tailoring(clothUV, base, pattern)
+        let roughness = 0.28 + 0.05 * (pattern - 0.5)
+        let fabricSurface = withClearcoat(pbr(albedo, roughness, 0.06), 0.16, 0.22)
+        let anisotropic = withAnisotropy(fabricSurface, 0.78, 0.0)
+        let sheened = withSheen(anisotropic, 0.72)
+        let sheenTint = vec3f(1.0, 0.94, 0.84)
+        let sheenColored = withSheenColor(sheened, sheenTint)
+        return withSheenRoughness(sheenColored, 0.24)
+    }
+}
+
+material StudioWool {
+    surface(geo) -> Surface {
+        let clothUV = geo.uv
+        let pattern = mlHerringboneAA(clothUV, 42.0)
+        let base = srgb8(61, 81, 115)
+        let albedo = tailoring(clothUV, base, pattern)
+        let roughness = 0.88 + 0.05 * (pattern - 0.5)
+        let fabricSurface = pbr(albedo, roughness, 0.02)
+        let sheened = withSheen(fabricSurface, 0.55)
+        let sheenTint = vec3f(0.68, 0.78, 0.95)
+        let sheenColored = withSheenColor(sheened, sheenTint)
+        return withSheenRoughness(sheenColored, 0.68)
+    }
+}
+
+material StudioAlloy {
+    surface(geo) -> Surface {
+        let clothUV = geo.uv
+        let pattern = mlBrushedGrainAA(clothUV, 72.0, 8.0)
+        let base = srgb8(207, 129, 86)
+        let albedo = base * (0.9 + 0.1 * pattern)
+        let roughness = 0.26 + 0.05 * (pattern - 0.5)
+        let metalSurface = withClearcoat(pbr(albedo, roughness, 0.9), 0.52, 0.16)
+        let anisotropic = withAnisotropy(metalSurface, 0.65, 0.0)
+        let sheened = withSheen(anisotropic, 0.12)
+        let sheenTint = vec3f(1.0, 0.82, 0.68)
+        let sheenColored = withSheenColor(sheened, sheenTint)
+        return withSheenRoughness(sheenColored, 0.45)
+    }
+}

@@ -9,6 +9,12 @@ import (
 	"m31labs.dev/gosx/scene"
 )
 
+// srgbLinearStable rounds math.Pow's arch-dependent last ULP away:
+// round to 12 decimals, clamped to [0,1].
+func srgbLinearStable(c float64) float64 {
+	return math.Min(1, math.Max(0, math.Round(srgbLinear(c)*1e12)/1e12))
+}
+
 // StaticGLB bakes authored geometry and its PBR material into one quantized
 // draw, without requiring a runtime material override while models load.
 func StaticGLB(material scene.StandardMaterial, nodes ...scene.Node) ([]byte, error) {
@@ -16,7 +22,7 @@ func StaticGLB(material scene.StandardMaterial, nodes ...scene.Node) ([]byte, er
 	if err != nil || len(rgb) != 3 {
 		return nil, fmt.Errorf("static material requires an RGB hex color")
 	}
-	color := [4]float64{srgbLinear(float64(rgb[0]) / 255), srgbLinear(float64(rgb[1]) / 255), srgbLinear(float64(rgb[2]) / 255), 1}
+	color := [4]float64{srgbLinearStable(float64(rgb[0]) / 255), srgbLinearStable(float64(rgb[1]) / 255), srgbLinearStable(float64(rgb[2]) / 255), 1}
 	out := &geometry{}
 	for _, node := range nodes {
 		switch n := node.(type) {
@@ -69,7 +75,7 @@ func StaticColorGLB(groups ...[]scene.Mesh) ([]byte, error) {
 			}
 			appendStatic(out, g, n.Position, n.Rotation, n.Scale)
 		}
-		color := [4]float64{srgbLinear(float64(rgb[0]) / 255), srgbLinear(float64(rgb[1]) / 255), srgbLinear(float64(rgb[2]) / 255), 1}
+		color := [4]float64{srgbLinearStable(float64(rgb[0]) / 255), srgbLinearStable(float64(rgb[1]) / 255), srgbLinearStable(float64(rgb[2]) / 255), 1}
 		sections = append(sections, geometrySection{start: start, count: len(out.indices) - start,
 			material: solidMaterial(color, material.Roughness, material.Metalness)})
 	}
@@ -157,14 +163,24 @@ func staticBox(b scene.BoxGeometry) *geometry {
 	return g
 }
 
+// canonicalVertexComponent collapses cross-arch 1-ULP differences in final
+// translated positions (well beyond quantization precision) to 12 decimals.
+func canonicalVertexComponent(v float64) float64 {
+	r := math.Round(v*1e12) / 1e12
+	if r == 0 {
+		return 0 // collapse negative zero
+	}
+	return r
+}
+
 func appendStatic(out, g *geometry, position scene.Vector3, rotation scene.Euler, scale scene.Vector3) {
 	if scale == (scene.Vector3{}) {
 		scale = scene.Vec3(1, 1, 1)
 	}
+	sx, cx := math.Sincos(rotation.X)
+	sy, cy := math.Sincos(rotation.Y)
+	sz, cz := math.Sincos(rotation.Z)
 	rotate := func(v vec3) vec3 {
-		sx, cx := math.Sincos(rotation.X)
-		sy, cy := math.Sincos(rotation.Y)
-		sz, cz := math.Sincos(rotation.Z)
 		v.y, v.z = cx*v.y-sx*v.z, sx*v.y+cx*v.z
 		v.x, v.z = cy*v.x+sy*v.z, -sy*v.x+cy*v.z
 		v.x, v.y = cz*v.x-sz*v.y, sz*v.x+cz*v.y
@@ -175,7 +191,7 @@ func appendStatic(out, g *geometry, position scene.Vector3, rotation scene.Euler
 		p := rotate(vec3{g.positions[i] * scale.X, g.positions[i+1] * scale.Y, g.positions[i+2] * scale.Z})
 		n := rotate(vec3{g.normals[i] / scale.X, g.normals[i+1] / scale.Y, g.normals[i+2] / scale.Z})
 		length := math.Sqrt(n.x*n.x + n.y*n.y + n.z*n.z)
-		out.positions = append(out.positions, p.x+position.X, p.y+position.Y, p.z+position.Z)
+		out.positions = append(out.positions, canonicalVertexComponent(p.x+position.X), canonicalVertexComponent(p.y+position.Y), canonicalVertexComponent(p.z+position.Z))
 		out.normals = append(out.normals, n.x/length, n.y/length, n.z/length)
 		out.uvs = append(out.uvs, 0, 0)
 	}

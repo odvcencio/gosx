@@ -188,6 +188,7 @@ type IRMaterial struct {
 	BlendMode               string                       `json:"blendMode,omitempty"`
 	RenderPass              string                       `json:"renderPass,omitempty"`
 	Wireframe               *bool                        `json:"wireframe,omitempty"`
+	DoubleSided             *bool                        `json:"doubleSided,omitempty"`
 	DepthWrite              *bool                        `json:"depthWrite,omitempty"`
 	LineDash                *bool                        `json:"lineDash,omitempty"`
 	DashSize                float64                      `json:"dashSize,omitempty"`
@@ -361,6 +362,7 @@ type IRMeshNode struct {
 	ClipSampled        bool               `json:"clipSampled,omitempty"`
 	RootMotion         bool               `json:"rootMotion,omitempty"`
 	MorphWeights       map[string]float64 `json:"morphWeights,omitempty"`
+	DoubleSided       *bool              `json:"doubleSided,omitempty"`
 }
 
 // IRPointsNode describes a static point cloud.
@@ -403,6 +405,7 @@ type IRInstancedMesh struct {
 	ReceiveShadow   bool                 `json:"receiveShadow,omitempty"`
 	Overlay         string               `json:"overlay,omitempty"`
 	OverlayOrder    int                  `json:"overlayOrder,omitempty"`
+	DoubleSided     *bool                `json:"doubleSided,omitempty"`
 }
 
 // IRComputeNode describes a GPU particle system.
@@ -1224,6 +1227,7 @@ func materialFromObjectIR(object ObjectIR) IRMaterial {
 		BlendMode:               object.BlendMode,
 		RenderPass:              object.RenderPass,
 		Wireframe:               object.Wireframe,
+		DoubleSided:             object.DoubleSided,
 		DepthWrite:              object.DepthWrite,
 		LineDash:                object.LineDash,
 		DashSize:                object.DashSize,
@@ -1292,6 +1296,7 @@ func materialFromInstancedIR(mesh InstancedMeshIR) IRMaterial {
 		BlendMode:               mesh.BlendMode,
 		RenderPass:              mesh.RenderPass,
 		Wireframe:               mesh.Wireframe,
+		DoubleSided:             mesh.DoubleSided,
 		DepthWrite:              mesh.DepthWrite,
 		CustomVertex:            mesh.CustomVertex,
 		CustomFragment:          mesh.CustomFragment,
@@ -1342,6 +1347,7 @@ func objectToIRNode(object ObjectIR, materialIndex int) IRNode {
 			// Nil is the default participation and stays off the wire.
 			PlanarReflection: object.PlanarReflection,
 			StaticShadow:     object.StaticShadow,
+			DoubleSided:      object.DoubleSided,
 		},
 	}
 }
@@ -1424,6 +1430,7 @@ func instancedToIRNode(mesh InstancedMeshIR, materialIndex int) IRNode {
 			ReceiveShadow:   mesh.ReceiveShadow,
 			Overlay:         mesh.Overlay,
 			OverlayOrder:    mesh.OverlayOrder,
+			DoubleSided:     mesh.DoubleSided,
 		},
 	}
 }

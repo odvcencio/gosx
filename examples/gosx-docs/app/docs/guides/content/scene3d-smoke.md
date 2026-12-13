@@ -60,4 +60,6 @@ Purple marks thin smoke, orange marks denser regions and cream marks the densest
 
 ## Check a slow start
 
-The default view receives frames over a WebSocket. The renderer keeps the newest snapshot while the GPU starts. If the connection message stays visible, check the WebSocket and WebGL2 or WebGPU availability. If only the private controls fail, check whether the browser loaded the worker and its WebAssembly module.
+The default view receives frames over a WebSocket. The renderer keeps the newest snapshot while the GPU starts. If you see **Smoke preview**, Scene3D could not start WebGL2 or WebGPU. Choose **Retry live smoke** to request a new graphics context. Canvas 2D cannot draw the Selena density texture.
+
+If the connection message stays visible, check the WebSocket. If only the private controls fail, check whether the browser loaded the worker and its WebAssembly module.

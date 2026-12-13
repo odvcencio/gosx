@@ -1,4 +1,4 @@
-  function sceneWebGPUCanvasAlphaMode(value) {
+  function sceneWebGPUCanvasAlphaMode(value: any) {
     var normalized = String(value || "").trim().toLowerCase();
     if (normalized === "opaque" || normalized === "premultiplied") {
       return normalized;
@@ -6,7 +6,7 @@
     return "premultiplied";
   }
 
-  function sceneWebGPUCanvasColorSpace(value) {
+  function sceneWebGPUCanvasColorSpace(value: any) {
     var normalized = String(value || "").trim().toLowerCase();
     if (normalized === "display-p3" || normalized === "srgb") {
       return normalized;
@@ -14,7 +14,7 @@
     return "srgb";
   }
 
-  function sceneWebGPUCanvasToneMappingMode(value) {
+  function sceneWebGPUCanvasToneMappingMode(value: any) {
     var normalized = String(value || "").trim().toLowerCase();
     if (normalized === "extended" || normalized === "standard") {
       return normalized;
@@ -22,7 +22,7 @@
     return "";
   }
 
-  function sceneWebGPUCanvasPowerPreference(value) {
+  function sceneWebGPUCanvasPowerPreference(value: any) {
     var normalized = String(value || "").trim().toLowerCase();
     if (normalized === "high-performance" || normalized === "low-power") {
       return normalized;
@@ -61,7 +61,7 @@
     state.written = Math.max(written, end); state.revision++;
   }
 
-  function destroyGPUTimingResources(timing) {
+  function destroyGPUTimingResources(timing: any) {
     if (!timing || timing === false) return;
     destroyRendererGPUResource(timing.querySet);
     var slots = Array.isArray(timing.slots) ? timing.slots : [];
@@ -78,14 +78,14 @@
     }
   }
 
-  function wgpuTrackedBufferSize(buffer) {
+  function wgpuTrackedBufferSize(buffer: any) {
     if (!buffer) return 0;
     if (typeof buffer.size === "number") return buffer.size;
     if (typeof buffer._gosxByteLength === "number") return buffer._gosxByteLength;
     return 0;
   }
 
-  function pointsDefaultColorChanged(entry, rgba) {
+  function pointsDefaultColorChanged(entry: any, rgba: any) {
     var cached = entry._cachedParticleDefaultColor;
     return !cached ||
       cached[0] !== rgba[0] ||
@@ -94,7 +94,7 @@
       cached[3] !== rgba[3];
   }
 
-  function ensurePointsParticleData(entry, count, hasSizes, hasColors, defaultColorRGBA) {
+  function ensurePointsParticleData(entry: any, count: any, hasSizes: any, hasColors: any, defaultColorRGBA: any) {
     var pos = entry._cachedPos;
     var sizes = hasSizes ? entry._cachedSizes : null;
     var colors = hasColors ? entry._cachedColors : null;
@@ -143,21 +143,21 @@
   function instancedMeshUsesCull(mesh: any) {
     return Boolean(typeof mesh.cullKernelWGSL === "string" && mesh.cullKernelWGSL.trim()) || webGPUBuiltinCullEligible(mesh);
   }
-  function sceneSelenaWGSLSource(material) {
+  function sceneSelenaWGSLSource(material: any) {
     var src = typeof material.customVertexWGSL === "string" && material.customVertexWGSL.trim()
       ? material.customVertexWGSL
       : material.customFragmentWGSL;
     return String(src || "").trim();
   }
 
-  function sceneSelenaUniformBufferSlot(renderContext) {
+  function sceneSelenaUniformBufferSlot(renderContext: any) {
     var suffix = renderContext && typeof renderContext.uniformSlotSuffix === "string"
       ? renderContext.uniformSlotSuffix.trim().replace(/[^A-Za-z0-9_-]+/g, "-")
       : "";
     return suffix ? "_gosxWGPUSelenaUniform_" + suffix : "_gosxWGPUSelenaUniform";
   }
 
-  function sceneSelenaResourceRef(material, descriptor) {
+  function sceneSelenaResourceRef(material: any, descriptor: any) {
     var name = descriptor && descriptor.name;
     var value = sceneSelenaMaterialValue(material, name);
     if (value && typeof value === "object") {
@@ -172,7 +172,7 @@
     return "";
   }
 
-  function sceneSelenaParseResourceRef(ref) {
+  function sceneSelenaParseResourceRef(ref: any) {
     if (typeof ref !== "string") return null;
     var trimmed = ref.trim();
     if (!trimmed) return null;
@@ -182,7 +182,7 @@
     return { kind: parts[0], id: parts[1], slot: parts.slice(2).join(":") };
   }
 
-  function wgpuSceneSelenaTextureURL(material, texture, index) {
+  function wgpuSceneSelenaTextureURL(material: any, texture: any, index: any) {
     var name = texture && texture.name;
     var value = sceneSelenaMaterialValue(material, name);
     if (typeof value === "string" && value.trim() && !value.trim().startsWith("gosx:") && !sceneSelenaParseResourceRef(value)) {
@@ -197,14 +197,14 @@
     return "";
   }
 
-  function wgpuSceneSelenaTextureDescriptors(layout) {
+  function wgpuSceneSelenaTextureDescriptors(layout: any) {
     return layout && Array.isArray(layout.textures) ? layout.textures : [];
   }
 
-  function sceneSelenaStorageBufferDescriptors(layout) {
+  function sceneSelenaStorageBufferDescriptors(layout: any) {
     if (layout && Array.isArray(layout.storageBuffers)) return layout.storageBuffers;
     if (layout && Array.isArray(layout.buffers)) {
-      return layout.buffers.filter(function(buffer) {
+      return layout.buffers.filter(function(buffer: any) {
         var kind = String(buffer && (buffer.kind || buffer.type || "")).toLowerCase();
         return kind.indexOf("storage") >= 0;
       });
@@ -221,11 +221,11 @@
   // `layout.grid` uniform (StateGrid{gridWidth,gridHeight}), not a generic
   // storage buffer entry. No current non-water Selena custom material
   // declares `state`, so this is purely additive.
-  function sceneSelenaStateDescriptors(layout) {
+  function sceneSelenaStateDescriptors(layout: any) {
     return layout && Array.isArray(layout.states) ? layout.states : [];
   }
 
-  function wgpuSelenaAttributeSource(name) {
+  function wgpuSelenaAttributeSource(name: any) {
     switch (name) {
     case "position": return "positions";
     case "normal": return "normals";
@@ -235,10 +235,10 @@
     }
   }
 
-  function sceneSelenaPipelineAttributes(layout) {
+  function sceneSelenaPipelineAttributes(layout: any) {
     var attrs = Array.isArray(layout && layout.attributes) ? layout.attributes : [];
     var out = [];
-    var seenLocations = {};
+    var seenLocations: any = {};
     // Single static membership string of canonical reserved aliases that
     // must never become custom attributes.
     var RESERVED = "|position|positions|normal|normals|uv|uvs|uv1|tangent|tangents|index|indices|skin|skinIndex|joints|weights|";
@@ -311,7 +311,7 @@
   // Selena materials): without this fallback, the grid uniform would be
   // silently unbuildable there even though the grid size is a known,
   // effectively-static per-demo constant.
-  function sceneSelenaGridUniformData(material, renderContext) {
+  function sceneSelenaGridUniformData(material: any, renderContext: any) {
     var grid = renderContext && renderContext.grid;
     if (grid === undefined || grid === null) {
       grid = material && material.customUniforms && material.customUniforms.grid;
@@ -338,13 +338,13 @@
   // bounds check), not a second grid dimension. See design doc 3.4.2/3.5:
   // "resolution/cellCount are supplied to kernels ONLY via GridUniforms, not
   // as context fields".
-  function sceneSelenaComputeGridUniformData(system) {
+  function sceneSelenaComputeGridUniformData(system: any) {
     var resolution = Math.max(1, Math.floor(sceneNumber(system && system.resolution, 1)));
     var cellCount = Math.max(1, Math.floor(sceneNumber(system && system.cellCount, resolution * resolution)));
     return new Uint32Array([resolution, cellCount]);
   }
 
-  function wgpuToneMapMode(environment, usePostProcessing) {
+  function wgpuToneMapMode(environment: any, usePostProcessing: any) {
     if (usePostProcessing) return 4;
     var mode = environment && typeof environment.toneMapping === "string"
       ? environment.toneMapping.trim().toLowerCase()
@@ -355,7 +355,7 @@
     return 1;
   }
 
-  function webGPUIBLProduct(ibl, name, role, view, format) {
+  function webGPUIBLProduct(ibl: any, name: any, role: any, view: any, format: any) {
     var source = ibl && ibl[name] && typeof ibl[name] === "object" ? ibl[name] : null;
     if (!source || typeof source.uri !== "string" || !source.uri.trim()) return null;
     var descriptor = wgpuTextureDescriptor(source, source.uri, role, "linear");
@@ -364,7 +364,7 @@
     return descriptor;
   }
 
-  function webGPUIBLRecordValid(record, descriptor, brdfModel) {
+  function webGPUIBLRecordValid(record: any, descriptor: any, brdfModel: any) {
     if (!record || !record.loaded || record.failed) return false;
     if (!descriptor || descriptor.width <= 0 || descriptor.height <= 0 || descriptor.faces <= 0 || descriptor.mipLevels <= 0) return false;
     var metadata = record.keyValues || {};
@@ -378,7 +378,7 @@
     return true;
   }
 
-  function webGPUIBLRoughnessMappingValid(ibl, mipLevels) {
+  function webGPUIBLRoughnessMappingValid(ibl: any, mipLevels: any) {
     var mapping = ibl && Array.isArray(ibl.roughnessPerLevel) ? ibl.roughnessPerLevel : [];
     if (mipLevels <= 0 || mapping.length !== mipLevels) return false;
     for (var i = 0; i < mapping.length; i++) {
@@ -394,7 +394,7 @@
   // 1.5 (F0 0.04); the glTF explicit-zero compatibility mode maps to a
   // Fresnel of exactly 1. The (ior-1)/(ior+1) form stays stable for huge
   // finite inputs and the result always fits float32 for upload.
-  function sceneWebGPUDielectricF0(ior) {
+  function sceneWebGPUDielectricF0(ior: any) {
     var value = typeof ior === "number"
       ? ior
       : (typeof ior === "string" && ior.trim() !== "" ? Number(ior) : NaN);
@@ -420,7 +420,7 @@
   // Infinity, and the result is bounded to [0, 1]. A future specular
   // texture must multiply its colour into `color` BEFORE this clamp, never
   // into an already-clamped F0.
-  function sceneWebGPUSpecularFactors(material) {
+  function sceneWebGPUSpecularFactors(material: any) {
     var mat = material || {};
     var intensity = mat.specularIntensity;
     if (!(typeof intensity === "number" && Number.isFinite(intensity) && intensity >= 0 && intensity <= 1)) {
@@ -458,7 +458,7 @@
   // (IOR F0 or colour component 0) use a finite sentinel far below any real
   // log2 value; the shader maps the sentinel to zero. Invalid or omitted
   // colour arrays fall back to white, matching sceneWebGPUSpecularFactors.
-  function sceneWebGPUSpecularColorLogs(material) {
+  function sceneWebGPUSpecularColorLogs(material: any) {
     var mat = material || {};
     var color = mat.specularColor;
     var valid = Boolean(color) && typeof color.length === "number" && color.length === 3;
@@ -486,7 +486,7 @@
   // gltf.ts loader always sets this, even to [0, 0, 0]; hand-authored
   // materials that only set the scalar `emissive` glow knob never do,
   // which keeps their pre-existing albedo-tinted glow in the shader.
-  function sceneWebGPUHasEmissiveColor(material) {
+  function sceneWebGPUHasEmissiveColor(material: any) {
     var color = material && material.emissiveColor;
     if (!(color && typeof color.length === "number" && color.length === 3)) {
       return false;
@@ -500,14 +500,14 @@
     return true;
   }
 
-  function sceneWebGPUEmissiveColor(material) {
+  function sceneWebGPUEmissiveColor(material: any) {
     var mat = material || {};
     return sceneWebGPUHasEmissiveColor(mat) ? mat.emissiveColor : [0, 0, 0];
   }
 
   // Rim highlight tint. Off by default (rimStrength 0 in materialUniformData).
   // Mirrors scenePBRRimColor on the WebGL2 renderer.
-  function sceneWebGPURimColor(material) {
+  function sceneWebGPURimColor(material: any) {
     var color = material && material.rimColor;
     var valid = Boolean(color) && typeof color.length === "number" && color.length === 3;
     if (valid) {
@@ -522,13 +522,13 @@
     return valid ? color : [1, 1, 1];
   }
 
-  function webGPUObjectVertexCount(obj) {
+  function webGPUObjectVertexCount(obj: any) {
     var n = obj && obj.vertexCount;
     if (typeof n === "number" && n - n === 0) return n > 0 ? Math.floor(n) : 0; // finite: sceneNumber would return it unchanged
     return Math.max(0, Math.floor(sceneNumber(n, obj && obj.vertices && obj.vertices.count || 0)));
   }
 
-  function webGPUDirectAttribute(obj, key, count, tupleSize) {
+  function webGPUDirectAttribute(obj: any, key: any, count: any, tupleSize: any) {
     var vertices = obj && obj.vertices;
     var isCustom = typeof key === "string" && key.indexOf("custom:") === 0;
     var data;
@@ -581,7 +581,7 @@
 
   // Nine passes ask whether a record is skinned. The answer is kept on the record for the rendered frame it was
   // read in (webGPUReflectSerial counts frames) while its geometry, skin and joint array stay the same.
-  function webGPUObjectIsSkinned(obj) {
+  function webGPUObjectIsSkinned(obj: any) {
     if (!obj) return false;
     var memoVertices = obj.vertices, memoSkin = obj.skin, memoJoints = memoSkin && memoSkin.jointMatrices;
     if (obj._gosxWGPUSkinnedSerial === webGPUReflectSerial && obj._gosxWGPUSkinnedVertices === memoVertices && obj._gosxWGPUSkinnedSkin === memoSkin &&
@@ -610,11 +610,20 @@
     );
   }
 
-  // Coalesce adjacent dirty payloads without resending unchanged slots or alignment padding.
-  function wgpuWriteDirtyRuns(device: any, buffer: any, data: Float32Array, strideBytes: number, slots: number[], bytes: number[], count: number) {
+  // Default: merge only overlapping/touching payloads, excluding stride padding, and never bridge sparse slots.
+  // Opt-in (coalesceAdjacentSlots, stride <= 256): merge 4+ contiguous slots up to 32768 bytes,
+  // including interior padding, ending exactly at the last payload.
+  function wgpuWriteDirtyRuns(device: any, buffer: any, data: Float32Array, strideBytes: number, slots: number[], bytes: number[], count: number, coalesceAdjacentSlots?: boolean) {
+    var padded = coalesceAdjacentSlots && strideBytes > 0 && strideBytes <= 256;
     for (var i = 0; i < count;) {
-      var start = slots[i] * strideBytes, end = start + bytes[i];
-      for (i++; i < count && slots[i] * strideBytes <= end; i++) end = Math.max(end, slots[i] * strideBytes + bytes[i]);
+      var start = slots[i] * strideBytes, end = start + bytes[i], run = i;
+      if (padded) while (run - i < 3 && run + 1 < count && slots[run + 1] === slots[run] + 1 && slots[run + 1] * strideBytes + bytes[run + 1] - start <= 32768) run++;
+      var mergePadded = padded && run - i >= 3;
+      for (i++; i < count; i++) {
+        var slotStart = slots[i] * strideBytes;
+        if (mergePadded ? slots[i] !== slots[i - 1] + 1 || slotStart + bytes[i] - start > 32768 : slotStart > end) break;
+        end = Math.max(end, slotStart + bytes[i]);
+      }
       device.queue.writeBuffer(buffer, start, data.subarray(start / 4, end / 4));
     }
   }
@@ -630,7 +639,7 @@
   }
 
   // out[outOffset..+16] = a * the matrix in b at bOffset. `a` is already read through webGPUMat4Sanitized.
-  function webGPUMat4MultiplyInto(out, outOffset, a, b, bOffset) {
+  function webGPUMat4MultiplyInto(out: any, outOffset: any, a: any, b: any, bOffset: any) {
     var a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4], a5 = a[5], a6 = a[6], a7 = a[7];
     var a8 = a[8], a9 = a[9], a10 = a[10], a11 = a[11], a12 = a[12], a13 = a[13], a14 = a[14], a15 = a[15];
     for (var col = 0; col < 4; col++) {
@@ -646,7 +655,7 @@
     }
   }
 
-  function webGPUElioBoneData(obj, jointCount) {
+  function webGPUElioBoneData(obj: any, jointCount: any) {
     var skin = obj && obj.skin, jm = skin && skin.jointMatrices;
     if (!skin || !jm || typeof jm.length !== "number" || jointCount <= 0) return null;
     var total = jointCount * 16, data = skin._gosxWGPUElioBoneData, inputs = skin._gosxWGPUElioBoneInputs, model = webGPUObjectModelMatrix(obj);
@@ -669,7 +678,7 @@
     return obj && obj.resourceOwner || obj;
   }
 
-  function webGPUComputedMorphArray(morph, key, count, components) {
+  function webGPUComputedMorphArray(morph: any, key: any, count: any, components: any) {
     var required = Math.max(0, Math.floor(sceneNumber(count, 0))) * Math.max(1, Math.floor(sceneNumber(components, 1)));
     var source = morph && morph[key];
     if (!source || required <= 0 || typeof source.length !== "number" || source.length < required) return null;
@@ -678,7 +687,7 @@
     return typed.length === required ? typed : typed.subarray(0, required);
   }
 
-  function webGPUComputedMorphDefaultArray(morph, key, count, components, defaults) {
+  function webGPUComputedMorphDefaultArray(morph: any, key: any, count: any, components: any, defaults: any) {
     var required = Math.max(0, Math.floor(sceneNumber(count, 0))) * Math.max(1, Math.floor(sceneNumber(components, 1)));
     if (required <= 0) return null;
     var data = morph && morph[key];
@@ -695,7 +704,7 @@
     return data;
   }
 
-  function webGPUComputedMorphUniformData(obj, morph, count) {
+  function webGPUComputedMorphUniformData(obj: any, morph: any, count: any) {
     var data = morph && morph._gosxWGPUComputedMorphUniformData;
     if (!data || data.length !== 20) {
       data = new Float32Array(20);
@@ -712,7 +721,7 @@
     return data;
   }
 
-  function webGPUComputedMorphPackedData(morph, slot, count, positions, normals, tangents) {
+  function webGPUComputedMorphPackedData(morph: any, slot: any, count: any, positions: any, normals: any, tangents: any) {
     if (!morph || !positions || !normals || !tangents) return null;
     var cache = morph[slot];
     if (
@@ -750,19 +759,19 @@
     return data;
   }
 
-  function webGPUObjectComputedMorphDrawRecord(obj) {
+  function webGPUObjectComputedMorphDrawRecord(obj: any) {
     var record = obj && obj._gosxWGPUComputedMorphRecord;
     return record && record.positionBuffer && record.normalBuffer && record.tangentBuffer ? record : null;
   }
 
-  function webGPUBindComputedMorphBuffer(pass, slot, buffer, count, components) {
+  function webGPUBindComputedMorphBuffer(pass: any, slot: any, buffer: any, count: any, components: any) {
     if (!buffer) return false;
     var byteSize = Math.max(4, Math.max(0, Math.floor(sceneNumber(count, 0))) * Math.max(1, components) * 4);
     pass.setVertexBuffer(slot, buffer, 0, byteSize);
     return true;
   }
 
-  function webGPUCountSkinnedMeshes(bundle) {
+  function webGPUCountSkinnedMeshes(bundle: any) {
     var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
     var count = 0;
     for (var i = 0; i < objects.length; i++) {
@@ -782,7 +791,7 @@
   // Pairing this SUBMITTED/CULLED split (mesh-draw-calls vs mesh-view-culled)
   // alongside the bundle count, mirroring the point/compute-particle
   // draw-call counters, closes that diagnostic gap.
-  function webGPUCountViewCulledMeshObjects(bundle) {
+  function webGPUCountViewCulledMeshObjects(bundle: any) {
     var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
     var count = 0;
     for (var i = 0; i < objects.length; i++) {
@@ -799,7 +808,7 @@
   // geometry bug. With it the identity
   //     meshObjects == meshDrawCalls + meshViewCulled + meshUndrawable
   // closes, and any violation is itself a reportable defect.
-  function webGPUCountUndrawableMeshObjects(bundle) {
+  function webGPUCountUndrawableMeshObjects(bundle: any) {
     var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
     var count = 0;
     for (var i = 0; i < objects.length; i++) {
@@ -810,7 +819,7 @@
     return count;
   }
 
-  function webGPUSceneMeshVertexCount(bundle) {
+  function webGPUSceneMeshVertexCount(bundle: any) {
     var count = Math.max(0, Math.floor(sceneNumber(bundle && bundle.worldMeshVertexCount, 0))), positions = bundle && bundle.worldMeshPositions;
     if (positions && Number.isFinite(positions.length)) {
       count = Math.max(count, Math.floor(positions.length / 3));
@@ -823,7 +832,7 @@
     return count;
   }
 
-  function webGPUSceneMeshAttributeData(bundle, key, components, defaults, vertexCount) {
+  function webGPUSceneMeshAttributeData(bundle: any, key: any, components: any, defaults: any, vertexCount: any) {
     var required = Math.max(0, Math.floor(vertexCount || 0)) * Math.max(1, components);
     var source = bundle && bundle[key];
     if (source && typeof source.length === "number" && source.length >= required) {
@@ -851,7 +860,7 @@
     return data;
   }
 
-  function webGPUBindSceneMeshVertexBuffer(pass, slot, record, vertexOffset, vertexCount) {
+  function webGPUBindSceneMeshVertexBuffer(pass: any, slot: any, record: any, vertexOffset: any, vertexCount: any) {
     if (!record || !record.buffer) return false;
     var components = Math.max(1, Math.floor(sceneNumber(record.components, 1)));
     var offset = Math.max(0, Math.floor(sceneNumber(vertexOffset, 0)));
@@ -862,7 +871,7 @@
     return true;
   }
 
-  function buildDrawList(bundle) {
+  function buildDrawList(bundle: any) {
     var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
     var materials = Array.isArray(bundle.materials) ? bundle.materials : [];
     var opaque = [];
@@ -887,11 +896,11 @@
     return { opaque: opaque, alpha: alpha, additive: additive, overlay: overlay };
   }
 
-  function instancedMeshCount(mesh) {
+  function instancedMeshCount(mesh: any) {
     if (!mesh) return 0;
     return Math.max(0, Math.floor(sceneNumber(mesh.instanceCount, sceneNumber(mesh.count, 0))));
   }
-  function instancedMeshMaterial(mesh, materials) {
+  function instancedMeshMaterial(mesh: any, materials: any) {
     var mat = materials[sceneNumber(mesh && mesh.materialIndex, 0)] || null;
     if (mat) return mat;
     return {
@@ -909,7 +918,7 @@
   // it per instance, so this value must never under-estimate the primitive.
   // The pad covers the torus-knot envelope, which instancedLocalBounds
   // approximates.
-  function webGPUInstancedCullRadius(mesh) {
+  function webGPUInstancedCullRadius(mesh: any) {
     var b = instancedLocalBounds(mesh);
     if (!b) return 2;
     var hx = Math.max(Math.abs(b.minX), Math.abs(b.maxX));
@@ -929,7 +938,7 @@
   //      colour, so a coloured mesh would lose its colours.
   //   3. The instance count is high enough that one compute dispatch and one
   //      indirect draw beat a plain draw-all.
-  function webGPUBuiltinCullEligible(mesh) {
+  function webGPUBuiltinCullEligible(mesh: any) {
     if (!mesh) return false;
     if (typeof window !== "undefined" && window.__gosx_scene3d_webgpu_builtin_cull === false) return false;
     var colors = mesh.colors;
@@ -937,7 +946,7 @@
     return instancedMeshCount(mesh) >= SCENE_WEBGPU_BUILTIN_CULL_MIN_INSTANCES;
   }
 
-  function instancedLocalBounds(mesh) {
+  function instancedLocalBounds(mesh: any) {
     if (mesh && mesh.vertices && mesh.vertices.positions && mesh.vertices.positions.length >= 3) {
       var v = mesh.vertices;
       if (v._instancedBounds && v._instancedBoundsPositions === v.positions) return v._instancedBounds;
@@ -991,7 +1000,7 @@
     return { minX: -w * 0.5, minY: -h * 0.5, minZ: -d * 0.5, maxX: w * 0.5, maxY: h * 0.5, maxZ: d * 0.5 };
   }
 
-  function expandBoundsPoint(bounds, x, y, z) {
+  function expandBoundsPoint(bounds: any, x: any, y: any, z: any) {
     if (!bounds) return { minX: x, minY: y, minZ: z, maxX: x, maxY: y, maxZ: z };
     if (x < bounds.minX) bounds.minX = x;
     if (y < bounds.minY) bounds.minY = y;
@@ -1002,36 +1011,37 @@
     return bounds;
   }
 
-  function expandInstancedBounds(bounds, mesh, transformData, count) {
+  function expandInstancedBounds(bounds: any, mesh: any, transformData: any, count: any) {
     var b = instancedLocalBounds(mesh);
-    var xs = [b.minX, b.maxX];
-    var ys = [b.minY, b.maxY];
-    var zs = [b.minZ, b.maxZ];
+    var minX = b.minX, maxX = b.maxX;
+    var minY = b.minY, maxY = b.maxY;
+    var minZ = b.minZ, maxZ = b.maxZ;
     for (var ii = 0; ii < count; ii++) {
       var base = ii * 16;
-      for (var xi = 0; xi < 2; xi++) {
-        for (var yi = 0; yi < 2; yi++) {
-          for (var zi = 0; zi < 2; zi++) {
-            var x = xs[xi], y = ys[yi], z = zs[zi];
-            bounds = expandBoundsPoint(bounds,
-              transformData[base + 0] * x + transformData[base + 4] * y + transformData[base + 8] * z + transformData[base + 12],
-              transformData[base + 1] * x + transformData[base + 5] * y + transformData[base + 9] * z + transformData[base + 13],
-              transformData[base + 2] * x + transformData[base + 6] * y + transformData[base + 10] * z + transformData[base + 14]
-            );
-          }
-        }
-      }
+      var a00 = transformData[base + 0], a01 = transformData[base + 4], a02 = transformData[base + 8], tx = transformData[base + 12];
+      var a10 = transformData[base + 1], a11 = transformData[base + 5], a12 = transformData[base + 9], ty = transformData[base + 13];
+      var a20 = transformData[base + 2], a21 = transformData[base + 6], a22 = transformData[base + 10], tz = transformData[base + 14];
+      bounds = expandBoundsPoint(bounds,
+        a00 * (a00 >= 0 ? minX : maxX) + a01 * (a01 >= 0 ? minY : maxY) + a02 * (a02 >= 0 ? minZ : maxZ) + tx,
+        a10 * (a10 >= 0 ? minX : maxX) + a11 * (a11 >= 0 ? minY : maxY) + a12 * (a12 >= 0 ? minZ : maxZ) + ty,
+        a20 * (a20 >= 0 ? minX : maxX) + a21 * (a21 >= 0 ? minY : maxY) + a22 * (a22 >= 0 ? minZ : maxZ) + tz
+      );
+      bounds = expandBoundsPoint(bounds,
+        a00 * (a00 >= 0 ? maxX : minX) + a01 * (a01 >= 0 ? maxY : minY) + a02 * (a02 >= 0 ? maxZ : minZ) + tx,
+        a10 * (a10 >= 0 ? maxX : minX) + a11 * (a11 >= 0 ? maxY : minY) + a12 * (a12 >= 0 ? maxZ : minZ) + ty,
+        a20 * (a20 >= 0 ? maxX : minX) + a21 * (a21 >= 0 ? maxY : minY) + a22 * (a22 >= 0 ? maxZ : minZ) + tz
+      );
     }
     return bounds;
   }
 
-  function toSceneFloat32Array(values) {
+  function toSceneFloat32Array(values: any) {
     if (values instanceof Float32Array) return values;
     if (!values || typeof values.length !== "number") return new Float32Array(0);
     return new Float32Array(values);
   }
 
-  function webGPUUnsupportedLineStyles(bundle) {
+  function webGPUUnsupportedLineStyles(bundle: any) {
     var dashes = bundle && bundle.worldLineDashes;
     if (dashes && typeof dashes.length === "number") {
       for (var di = 0; di < dashes.length; di++) {
@@ -1051,11 +1061,11 @@
     return false;
   }
 
-  function webGPUWorldLineSegmentCount(bundle) {
+  function webGPUWorldLineSegmentCount(bundle: any) {
     return Math.max(0, Math.floor(sceneNumber(bundle && bundle.worldVertexCount, 0) / 2));
   }
 
-  function webGPUHasThickWorldLines(bundle) {
+  function webGPUHasThickWorldLines(bundle: any) {
     var widths = bundle && bundle.worldLineWidths;
     if (widths && typeof widths.length === "number") {
       for (var i = 0; i < widths.length; i++) {
@@ -1069,14 +1079,14 @@
     return false;
   }
 
-  function webGPUCanUseThickWorldLines(bundle) {
+  function webGPUCanUseThickWorldLines(bundle: any) {
     if (!webGPUHasThickWorldLines(bundle)) return true;
     if (typeof createSceneThickLineScratch !== "function" || typeof expandSceneThickLineIntoScratch !== "function") return false;
     var segmentCount = webGPUWorldLineSegmentCount(bundle);
     return segmentCount > 0 && segmentCount <= 16384;
   }
 
-  function hasWorldLineData(bundle) {
+  function hasWorldLineData(bundle: any) {
     return Boolean(
       bundle &&
       !webGPUUnsupportedLineStyles(bundle) &&
@@ -1087,7 +1097,7 @@
     );
   }
 
-  function hasScreenLineData(bundle) {
+  function hasScreenLineData(bundle: any) {
     return Boolean(
       bundle &&
       !hasWorldLineData(bundle) &&
@@ -1098,7 +1108,7 @@
     );
   }
 
-  function hasSurfaceData(bundle) {
+  function hasSurfaceData(bundle: any) {
     var surfaces = Array.isArray(bundle && bundle.surfaces) ? bundle.surfaces : [];
     for (var i = 0; i < surfaces.length; i++) {
       var surface = surfaces[i];
@@ -1107,7 +1117,7 @@
     return false;
   }
 
-  function fallbackMaterialData(owner, vertexCount) {
+  function fallbackMaterialData(owner: any, vertexCount: any) {
     var count = Math.max(0, Math.floor(sceneNumber(vertexCount, 0)));
     if (
       owner &&
@@ -1129,7 +1139,7 @@
     return data;
   }
 
-  function screenLinePositionData(bundle) {
+  function screenLinePositionData(bundle: any) {
     var source = bundle && bundle.positions;
     var count = Math.max(0, Math.floor(sceneNumber(bundle && bundle.vertexCount, 0)));
     if (
@@ -1155,7 +1165,7 @@
     return data;
   }
 
-  function primitiveVertexCount(positions, colors, materials, requested) {
+  function primitiveVertexCount(positions: any, colors: any, materials: any, requested: any) {
     var positionCount = Math.floor((positions && positions.length || 0) / 3);
     var colorCount = Math.floor((colors && colors.length || 0) / 4);
     var materialCount = Math.floor((materials && materials.length || 0) / 3);
@@ -1164,11 +1174,11 @@
     return Math.min(count, maxCount);
   }
 
-  function linePassDepthWrite(blendMode) {
+  function linePassDepthWrite(blendMode: any) {
     return blendMode !== "alpha" && blendMode !== "additive";
   }
 
-  function thickLinePassIndexData(record, passName) {
+  function thickLinePassIndexData(record: any, passName: any) {
     var scratch = record && record.scratch;
     if (!scratch) return null;
     if (passName === "additive") {
@@ -1180,7 +1190,7 @@
     return { slot: "_gosxWGPUThickLineOpaqueIndex", data: scratch.opaqueIndices.subarray(0, scratch.opaqueIndexCount), count: scratch.opaqueIndexCount };
   }
 
-  function surfaceEntries(bundle, renderPass) {
+  function surfaceEntries(bundle: any, renderPass: any) {
     var surfaces = Array.isArray(bundle && bundle.surfaces) ? bundle.surfaces.slice() : [];
     var filtered = [];
     for (var i = 0; i < surfaces.length; i++) {
@@ -1214,7 +1224,7 @@
     };
   }
 
-  function webGPUPlannedPointStats(bundle, computeParticleRecords) {
+  function webGPUPlannedPointStats(bundle: any, computeParticleRecords: any) {
     var pointsArray = Array.isArray(bundle && bundle.points) ? bundle.points : [];
     var pointInstances = 0;
     for (var i = 0; i < pointsArray.length; i++) {
@@ -1234,7 +1244,7 @@
     };
   }
 
-  function webGPUPlannedInstanceCount(list) {
+  function webGPUPlannedInstanceCount(list: any) {
     var total = 0;
     var source = Array.isArray(list) ? list : [];
     for (var i = 0; i < source.length; i++) {
@@ -1243,7 +1253,7 @@
     return total;
   }
 
-  function isWebGPUErrorScopeLifecycleMessage(message) {
+  function isWebGPUErrorScopeLifecycleMessage(message: any) {
     var text = String(message || "").toLowerCase();
     return text.indexOf("instance dropped") >= 0 && text.indexOf("poperrorscope") >= 0;
   }
@@ -1289,7 +1299,7 @@
   //
   // `background` needs no bridging: the main-pass clear color already reads
   // bundle.background (same JSON name on Scene3D and board bundles).
-  function adaptOrtho2DBoardBundle(bundle) {
+  function adaptOrtho2DBoardBundle(bundle: any) {
     if (
       !bundle ||
       !bundle.camera ||
@@ -1318,7 +1328,7 @@
     var lodZoom = (typeof bundle.camera.z === "number" && bundle.camera.z > 0) ? bundle.camera.z : 1;
     var showThumbs = lodZoom >= BOARD_LOD_THUMB_ZOOM && lodZoom < BOARD_LOD_SURFACE_ZOOM;
     var lodMats = Array.isArray(bundle.materials) ? bundle.materials : [];
-    var isThumbSprite = function (o) {
+    var isThumbSprite = function (o: any) {
       var m = o && lodMats[o.materialIndex || 0];
       return !!(m && m.kind === "sprite");
     };
@@ -1326,7 +1336,7 @@
     // medium band AND sprites are present); otherwise meshObjects aliases
     // objects by identity (rects/lines/labels and the no-sprite case unchanged).
     if (!showThumbs && bundle.objects.some(isThumbSprite)) {
-      bundle.meshObjects = bundle.objects.filter(function (o) { return !isThumbSprite(o); });
+      bundle.meshObjects = bundle.objects.filter(function (o: any) { return !isThumbSprite(o); });
     } else {
       bundle.meshObjects = bundle.objects;
     }
@@ -1336,12 +1346,12 @@
     return bundle;
   }
 
-  function parseBoardFontSizePx(font) {
+  function parseBoardFontSizePx(font: any) {
     var m = String(font || "").match(/(\d+(?:\.\d+)?)px/);
     return m ? parseFloat(m[1]) : 12;
   }
 
-  function boardCreateCanvas(w, h) {
+  function boardCreateCanvas(w: any, h: any) {
     try {
       if (typeof OffscreenCanvas !== "undefined") return new OffscreenCanvas(w, h);
       if (typeof document !== "undefined" && document.createElement) {
@@ -1356,14 +1366,14 @@
 
   // hasLabelData: a labels-ONLY board (no rects/lines/etc.) must still render,
   // so the render() early-return gate consults this predicate too.
-  function hasLabelData(bundle) {
+  function hasLabelData(bundle: any) {
     return Boolean(bundle && Array.isArray(bundle.labels) && bundle.labels.length > 0);
   }
 
   // Compute-owned mesh resources keep the direct encoder. Selena uniforms
   // now have stable owners; the recorder uploads their current values and
   // checks resource identities before replaying.
-  function webGPUObjectBlocksBundle(obj, materials) {
+  function webGPUObjectBlocksBundle(obj: any, materials: any) {
     if (!obj) return false;
     if (webGPUObjectIsSkinned(obj)) return true;
     if (webGPUObjectComputedMorphDrawRecord(obj)) return true;
@@ -1378,7 +1388,7 @@
     return window.__gosx_scene3d_webgpu_render_bundles !== false;
   }
 
-  function destroyRendererGPUResource(resource) {
+  function destroyRendererGPUResource(resource: any) {
     if (!resource || typeof resource.destroy !== "function") return;
     try { resource.destroy(); } catch (_err) {}
   }
@@ -1393,14 +1403,14 @@
     return (base && base.adapterInfo) ? base.adapterInfo : {};
   }
 
-  function sceneSelenaWaterSystem(selenaState: any, ref) {
+  function sceneSelenaWaterSystem(selenaState: any, ref: any) {
     var parsed = sceneSelenaParseResourceRef(ref);
     if (!parsed || parsed.kind !== "water") return null;
     var record = selenaState.waterSystems && typeof selenaState.waterSystems.get === "function" ? selenaState.waterSystems.get(parsed.id) : null;
     return record && record.system ? { system: record.system, slot: parsed.slot } : null;
   }
 
-  function sceneSelenaLiveTextureView(selenaState: any, material, texture) {
+  function sceneSelenaLiveTextureView(selenaState: any, material: any, texture: any) {
     var ref = sceneSelenaResourceRef(material, texture), parsed = sceneSelenaParseResourceRef(ref), elio = parsed && parsed.kind === "elio" ? selenaState?.elioExports?.[parsed.id]?.[parsed.slot] : null;
     if (elio) return elio.view || null; var resolved = sceneSelenaWaterSystem(selenaState, ref); if (!resolved || !resolved.system) return null;
     switch (resolved.slot) {
@@ -1431,7 +1441,7 @@
     }
   }
 
-  function sceneSelenaLiveBuffer(selenaState: any, material, bufferDescriptor) {
+  function sceneSelenaLiveBuffer(selenaState: any, material: any, bufferDescriptor: any) {
     var ref = sceneSelenaResourceRef(material, bufferDescriptor), parsed = sceneSelenaParseResourceRef(ref), elio = parsed && parsed.kind === "elio" ? selenaState?.elioExports?.[parsed.id]?.[parsed.slot] : null;
     if (elio) return elio.buffer || null; var resolved = sceneSelenaWaterSystem(selenaState, ref); if (!resolved || !resolved.system) return null;
     switch (resolved.slot) {
@@ -1450,11 +1460,11 @@
     }
   }
 
-  function sceneSelenaBindGroupLayout(device, layout) {
+  function sceneSelenaBindGroupLayout(device: any, layout: any) {
     var visibility = typeof GPUShaderStage !== "undefined"
       ? (GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT)
       : 3;
-    var entries = [{
+    var entries: any[] = [{
       binding: sceneNumber(layout && layout.wgsl && layout.wgsl.binding, 0),
       visibility: visibility,
       buffer: { type: "uniform", minBindingSize: Math.max(16, Math.floor(sceneNumber(layout && layout.uniformBlock && layout.uniformBlock.size, 16))) },
@@ -1468,12 +1478,12 @@
         : (typeof GPUShaderStage !== "undefined" ? GPUShaderStage.FRAGMENT : 2);
       entries.push({
         binding: sceneNumber(wgsl.textureBinding, 1 + i * 2),
-        /* @ts-expect-error TS2353 -- GPU bind group layout entries vary per index: buffer vs. texture vs. sampler shapes */ visibility: textureVisibility,
+        visibility: textureVisibility,
         texture: texLayout,
       });
       entries.push({
         binding: sceneNumber(wgsl.samplerBinding, 2 + i * 2),
-        /* @ts-expect-error TS2353 -- GPU bind group layout entries vary per index: buffer vs. texture vs. sampler shapes */ visibility: textureVisibility,
+        visibility: textureVisibility,
         sampler: { type: texLayout.sampleType === "unfilterable-float" ? "non-filtering" : "filtering" },
       });
     }
@@ -1482,7 +1492,7 @@
       var bufferWGSL = storageBuffers[b] && storageBuffers[b].wgsl || {};
       entries.push({
         binding: sceneNumber(bufferWGSL.binding, 1 + textures.length * 2 + b),
-        /* @ts-expect-error TS2741 -- GPU bind group layout entries vary per index: buffer vs. texture vs. sampler shapes */ visibility: visibility,
+        visibility: visibility,
         buffer: { type: "read-only-storage" },
       });
     }
@@ -1505,21 +1515,21 @@
     }
     for (var s = 0; s < states.length; s++) {
       var stateWGSL = states[s] && states[s].wgsl || {};
-      var stateEntry = {
+      var stateEntry: any = {
         binding: sceneNumber(stateWGSL.inBinding, afterCoreBindingCount + 1 + s),
         visibility: visibility,
       };
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (String(stateWGSL.inKind || "storage").toLowerCase() === "texture") {
+      if (String(stateWGSL.inKind || "storage").toLowerCase() === "texture") {
         stateEntry.texture = { sampleType: "unfilterable-float", viewDimension: "2d" };
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ } else {
+      } else {
         stateEntry.buffer = { type: "read-only-storage" };
-      /* @ts-expect-error TS2345 -- GPU bind group layout entries vary per index: buffer vs. texture vs. sampler shapes */ }
+      }
       entries.push(stateEntry);
       var outBinding = sceneNumber(stateWGSL.outBinding, -1);
       if (outBinding >= 0) {
         entries.push({
           binding: outBinding,
-          /* @ts-expect-error TS2741 -- GPU bind group layout entries vary per index: buffer vs. texture vs. sampler shapes */ visibility: visibility,
+          visibility: visibility,
           buffer: { type: "storage" },
         });
       }
@@ -1527,7 +1537,7 @@
     return device.createBindGroupLayout({ label: "gosx-selena-material", entries: entries });
   }
 
-  function getSelenaPipeline(pipeState: any, selenaState: any, device: any, material, blendMode, depthWrite, options) {
+  function getSelenaPipeline(pipeState: any, selenaState: any, device: any, material: any, blendMode: any, depthWrite: any, options?: any) {
     if (!sceneWebGPUIsSelenaMaterial(material)) return null;
     var pipelineTargetFormat = options && options.targetFormat ? options.targetFormat : pipeState.targetFormat;
     const selective = pipeState.selectiveBloom && !(options && options.targetFormat);
@@ -1604,7 +1614,7 @@
       pipelineFrontFace,
       pipelineDepthStencil ? "ds1" : "ds0",
     ].join("|");
-    function stamp(resource, failed) {
+    function stamp(resource: any, failed: any) {
       material._gosxWGPUSelenaResource = {
         blendMode: blendMode,
         depthWrite: depthWrite,
@@ -1637,7 +1647,7 @@
           attributes: [{ format: attr.format, offset: 0, shaderLocation: attr.shaderLocation }],
         };
       });
-      var pipelineDescriptor = {
+      var pipelineDescriptor: any = {
         label: "gosx-selena-" + pipelineLabelSuffix + (layout.material || "material") + "-" + blendMode,
         layout: pipelineLayout,
         vertex: { module: module, entryPoint: "vertexMain", buffers: buffers },
@@ -1645,7 +1655,7 @@
         primitive: { topology: "triangle-list", cullMode: pipelineCullMode, frontFace: pipelineFrontFace },
         multisample: { count: pipelineSampleCount },
       };
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (pipelineDepthStencil) {
+      if (pipelineDepthStencil) {
         pipelineDescriptor.depthStencil = wgpuDepthStencil(depthWrite);
       }
       var pipeline = wgpuCreateValidatedPipeline(device, "render", pipelineDescriptor);
@@ -1663,12 +1673,12 @@
     }
   }
 
-  function sceneWaterMainSelenaContext(selenaState: any, material) {
+  function sceneWaterMainSelenaContext(selenaState: any, material: any) {
     var water = sceneSelenaWaterSystem(selenaState, sceneSelenaResourceRef(material, { name: "causticTexture" }));
     return water ? sceneWebGPUWaterAPI()?.sceneWaterObjectTextureSelenaContext(water.system, 0, "scene") : undefined;
   }
 
-  function createSelenaBindGroup(meshState: any, selenaState: any, device: any, material, resource, cacheOwner, renderContext = sceneWaterMainSelenaContext(selenaState, material)) {
+  function createSelenaBindGroup(meshState: any, selenaState: any, device: any, material: any, resource: any, cacheOwner: any, renderContext = sceneWaterMainSelenaContext(selenaState, material)) {
     var uniformData = sceneSelenaUniformData(material, cacheOwner, renderContext, selenaState.frame);
     if (!uniformData || !resource) return null;
     var owner = cacheOwner?.id
@@ -1687,7 +1697,7 @@
       resource: { buffer: uniformBuffer },
     }];
     var textures = wgpuSceneSelenaTextureDescriptors(resource.layout);
-    var cacheViews = [];
+    var cacheViews: any[] = [];
     sceneWebGPUAppendSelenaTextures(selenaState.textureContext, material, textures, entries, cacheViews);
     var storageBuffers = sceneSelenaStorageBufferDescriptors(resource.layout);
     var cacheStorages = [];
@@ -1801,7 +1811,7 @@
   // sceneSelenaBindGroupLayout's structure but for the feedback binding
   // contract (no textures/vertex attributes/mesh-state exist on a feedback
   // material -- only grid+state+one optional uniform block).
-  function sceneSelenaComputeBindGroupLayout(device, layout) {
+  function sceneSelenaComputeBindGroupLayout(device: any, layout: any) {
     var computeVisibility = typeof GPUShaderStage !== "undefined" ? GPUShaderStage.COMPUTE : 4;
     var entries = [];
     var grid = layout && layout.grid;
@@ -1845,7 +1855,7 @@
   // emitFeedback), no blend/depth/format/sampleCount variance to key on (a
   // compute pipeline has none of those), so the per-material memo is simpler
   // than the render path's.
-  function getSelenaComputePipeline(selenaState: any, device: any, material) {
+  function getSelenaComputePipeline(selenaState: any, device: any, material: any) {
     if (!sceneWebGPUIsSelenaMaterial(material)) return null;
     var memo = material._gosxWGPUSelenaComputeResource;
     if (memo) return memo.failed ? null : memo.resource;
@@ -1891,7 +1901,7 @@
   // map (see sceneWaterSeedSelenaRenderContext etc. below); `system` is both
   // the live-buffer cache owner (mirrors createSelenaBindGroup's cacheOwner)
   // and the source of the grid dimensions.
-  function createSelenaComputeBindGroup(meshState: any, selenaState: any, device: any, system, resource, inBuf, outBuf, renderContext) {
+  function createSelenaComputeBindGroup(meshState: any, selenaState: any, device: any, system: any, resource: any, inBuf: any, outBuf: any, renderContext: any) {
     if (!system || !resource || !inBuf || !outBuf) return null;
     var layout = resource.layout;
     if (!layout) return null;
@@ -2015,7 +2025,7 @@
     return selenaState.waterPostDepthSampler;
   }
 
-  function getSelenaPostPipeline(pipeState: any, selenaState: any, device: any, material, options) {
+  function getSelenaPostPipeline(pipeState: any, selenaState: any, device: any, material: any, options?: any) {
     if (!sceneWebGPUIsSelenaMaterial(material)) return null;
     var layout = sceneSelenaMaterialLayout(material);
     if (!layout || layout.kind !== "post") return null;
@@ -2071,7 +2081,7 @@
   // TestWaterSelenaWGSLValidatesWithNaga's naga validation of the emitted
   // WGSL), so the placeholder views are never actually sampled -- they exist
   // purely to satisfy the fixed bind group layout's entry count/kind.
-  function createSelenaPostBindGroup(meshState: any, selenaState: any, device: any, dummyShadowView: any, material, resource, cacheOwner, renderContext) {
+  function createSelenaPostBindGroup(meshState: any, selenaState: any, device: any, dummyShadowView: any, material: any, resource: any, cacheOwner: any, renderContext: any) {
     var uniformData = sceneSelenaUniformData(material, cacheOwner, renderContext, selenaState.frame);
     if (!uniformData || !resource) return null;
     var owner = (cacheOwner && typeof cacheOwner === "object") ? cacheOwner : material;

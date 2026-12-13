@@ -21,6 +21,8 @@ func materialArity(arity int, uniform string) (motion.ValueArity, int) {
 	switch arity {
 	case 1:
 		return motion.ArityScalar, 1
+	case 2:
+		return motion.ArityVec2, 2
 	case 3:
 		return motion.ArityVec3, 3
 	case 4:

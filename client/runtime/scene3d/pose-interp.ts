@@ -21,7 +21,7 @@
 // Steady state allocates nothing per drawn frame: the blended batches are
 // reused. Decoding a frame on arrival allocates, once per tick.
 (function() {
-  if (typeof window === "undefined" || window.__gosx_scene3d_pose_interpolation) return;
+  if (typeof window === "undefined" || window.__gosx_scene3d_pose_interpolation || window.__gosx_scene3d_pose_interp_api) return;
   var LINEAR = ["x", "y", "z", "scaleX", "scaleY", "scaleZ"];
   var ANGLES = ["rotationX", "rotationY", "rotationZ"];
   var KEEP = 8, WINDOW = 60, TAU = Math.PI * 2;
@@ -168,5 +168,5 @@
     return { push: push, blend: blend };
   }
 
-  window.__gosx_scene3d_pose_interpolation = { create: create, blend: blend };
+  window.__gosx_scene3d_pose_interp_api = window.__gosx_scene3d_pose_interpolation = { create: create, blend: blend };
 })();

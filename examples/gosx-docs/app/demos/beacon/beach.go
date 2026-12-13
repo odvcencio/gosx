@@ -56,17 +56,39 @@ func blackglassBeachViewFor(raw string) blackglassBeachView {
 		p := scene.Vec3(grottoFrontX+3, beachgen.TerrainHeight(grottoFrontX+3, grottoZ, beachgen.Seed)+1.7, grottoZ)
 		return blackglassBeachView{"hollow", "The sun hollow", p, scene.Vec3(grottoBackX, p.Y, grottoZ)}
 	case "pools":
-		return blackglassBeachView{"pools", "The tide pools", scene.Vec3(10.8, 3.6, 10.6), scene.Vec3(11.1, .5, 5.3)}
+		// Low reflection study: skimming the pool surface at grazing angle
+		// so the still water mirrors sky and rock. Kept above local terrain.
+		py := math.Max(beachgen.TerrainHeight(10.8, 10.6, beachgen.Seed)+0.6, 1.35)
+		return blackglassBeachView{"pools", "The tide pools", scene.Vec3(10.8, py, 10.6), scene.Vec3(11.1, .45, 5.3)}
 	case "glass":
 		return blackglassBeachView{"glass", "The glass", scene.Vec3(-10.8, beachgen.TerrainHeight(-10.8, 8.8, beachgen.Seed)+1.7, 8.8), scene.Vec3(-6.2, 1.7, 2.6)}
 	case "ship":
 		// On the jetty deck beside the clipper's helm: press E to take it.
 		return blackglassBeachView{"ship", "At the helm", scene.Vec3(21, 4.2, -33.5), scene.Vec3(17, 5, -60)}
 	case "cliff":
-		return blackglassBeachView{"cliff", "From the cliff", scene.Vec3(-33, beachgen.TerrainHeight(-33, 6, beachgen.Seed)+2.5, 6), scene.Vec3(-8, 1, -25)}
+		// Elevated long-lens view: height plus a narrow FOV compresses the
+		// cliff, stacks and horizon into layered bands.
+		return blackglassBeachView{"cliff", "From the cliff", scene.Vec3(-33, beachgen.TerrainHeight(-33, 6, beachgen.Seed)+5, 6), scene.Vec3(-8, 1, -25)}
 	default:
 		return blackglassBeachView{"shore", "The shore", scene.Vec3(3.2, beachgen.TerrainHeight(3.2, 17, beachgen.Seed)+1.7, 17), scene.Vec3(-18.8, .6, -28)}
 	}
+}
+
+// blackglassBeachCamera is the single view-aware camera used by the
+// initial program, the presentation presets and live view updates, so the
+// three paths can never drift apart. Pools and ship keep the wide 95
+// portrait field (close subjects / helm); cliff uses a longer lens.
+func blackglassBeachCamera(view blackglassBeachView) scene.PerspectiveCamera {
+	fov, portrait := 50.0, 70.0
+	switch view.ID {
+	case "pools":
+		fov, portrait = 45, 95
+	case "ship":
+		fov, portrait = 50, 95
+	case "cliff":
+		fov, portrait = 35, 50
+	}
+	return scene.PerspectiveCamera{Position: view.Position, Rotation: blackglassBeachLookRotation(view.Position, view.Target), FOV: fov, PortraitFOV: portrait, Near: .1, Far: 900}
 }
 
 var (
@@ -153,7 +175,7 @@ func blackglassBeachProgram(viewID, periodID string, interactive bool) scene.Pro
 		FramePacing:        "vsync-divisor",
 		RenderBeforeModels: scene.Bool(true),
 		AdaptiveQuality:    scene.Bool(true), AdaptiveTargetFrameMS: 16.7, AdaptiveWarmupFrames: 24, AdaptivePostFX: scene.Bool(true),
-		Camera: scene.PerspectiveCamera{Position: view.Position, Rotation: blackglassBeachLookRotation(view.Position, view.Target), FOV: 50, PortraitFOV: 70, Near: 0.1, Far: 900},
+		Camera: blackglassBeachCamera(view),
 		Environment: scene.Environment{
 			IBL: blackglassBeachPeriodIBL(period.ID), EnvIntensity: 0.85,
 			Sky:      &sky,
@@ -217,9 +239,6 @@ func blackglassBeachProgram(viewID, periodID string, interactive bool) scene.Pro
 			n.Pickable = scene.Bool(false)
 			program.Graph.Nodes[i] = n
 		}
-	}
-	if view.ID == "pools" {
-		program.Camera.PortraitFOV = 95
 	}
 	if interactive {
 		program.ExperienceRef = "/api/blackglass-experience?view=" + view.ID + "&period=" + period.ID

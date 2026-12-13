@@ -26,6 +26,42 @@ function runtime() {
   return { clock, bridge: context.window.__gosx_scene3d_command_bridge, api: context.window.__gosx_scene3d_pose_interpolation };
 }
 
+// Loads command-runtime.ts alone (no pose-interp.ts) with a stubbed
+// window.__gosx_load_pose_interp: an async loader that, when released,
+// executes the transpiled pose-interp.ts in this same VM and returns
+// window.__gosx_scene3d_pose_interp_api (its __gosx_scene3d_pose_interpolation).
+// The stub counts invocations and executions separately so a caller that
+// fails to coalesce concurrent loads is visible as calls > 1.
+function lazyRuntime({ gated = false, failFirst = false } = {}) {
+  const clock = { now: 0 };
+  const loader = { calls: 0, executions: 0, gated, failFirst, release: null };
+  let gate = null;
+  if (gated) {
+    let release;
+    gate = new Promise((resolve) => { release = resolve; });
+    loader.release = release;
+  }
+  const context = {
+    window: {}, document: {}, TextDecoder, Uint8Array, ArrayBuffer, DataView, Set, Map, WeakMap, Date, Promise, setTimeout, Math, Number,
+    performance: { now: () => clock.now },
+  };
+  vm.createContext(context);
+  context.window.__gosx_load_pose_interp = async () => {
+    loader.calls++;
+    if (loader.failFirst) { loader.failFirst = false; throw new Error("pose chunk failed"); }
+    if (gate) await gate;
+    if (!context.window.__gosx_scene3d_pose_interp_api) {
+      loader.executions++;
+      vm.runInContext(transpile(read("pose-interp.ts")), context);
+      assert.ok(context.window.__gosx_scene3d_pose_interp_api, "pose-interp chunk must set __gosx_scene3d_pose_interp_api itself");
+    }
+    return context.window.__gosx_scene3d_pose_interp_api;
+  };
+  vm.runInContext(transpile(read("command-runtime.ts")), context);
+  assert.equal(context.window.__gosx_scene3d_pose_interpolation, undefined, "pose-interp.ts must not be loaded eagerly");
+  return { clock, bridge: context.window.__gosx_scene3d_command_bridge, loader, context };
+}
+
 // frame encodes one GSP2 frame: batch "units" with the given instances.
 function frame(instances) {
   const bytes = [];
@@ -55,7 +91,7 @@ function mount() {
     __gosxScene3DCommandReady: true,
     applyCommands() { throw new Error("no commands expected"); },
     applyPoseFrame(batches) { applied.push(JSON.parse(JSON.stringify(batches))); return { applied: true, binary: true }; },
-    setFrameHook(fn) { handle.hook = fn; return () => { handle.hook = null; }; },
+    setFrameHook(fn) { handle.hookSets = (handle.hookSets || 0) + 1; handle.hook = fn; return () => { handle.hook = null; }; },
   };
   return { handle, applied };
 }
@@ -137,4 +173,103 @@ test("blending reuses its output, so a drawn frame allocates nothing", () => {
   assert.equal(second, out);
   assert.equal(second[0].instances[0], firstInstance, "the same instance object is reused");
   assert.equal(second[0].instances[0].x, 3);
+});
+
+test("lazy chunk: untimed dispatch never loads pose-interp", async () => {
+  const { clock, bridge, loader } = lazyRuntime();
+  const { handle, applied } = mount();
+  clock.now = 1000;
+  await bridge.dispatchPoseFrame(handle, frame([{ id: "a", x: 1, clip: "Run" }]));
+  assert.equal(loader.calls, 0, "no load for an untimed frame");
+  assert.equal(loader.executions, 0);
+  assert.equal(handle.hookSets || 0, 0, "no frame hook installed");
+  assert.equal(applied.length, 1, "the untimed frame is applied directly");
+});
+
+test("lazy chunk: concurrent timed dispatches coalesce to one load, one hook, both frames", async () => {
+  const { clock, bridge, loader } = lazyRuntime({ gated: true });
+  const { handle, applied } = mount();
+  clock.now = 1000;
+  const first = bridge.dispatchPoseFrame(handle, frame([{ id: "a", x: 0, clip: "Run", t: 1 }]), { at: 1000, step: 100 });
+  const second = bridge.dispatchPoseFrame(handle, frame([{ id: "a", x: 10, clip: "Run", t: 2 }]), { at: 1100, step: 100 });
+  loader.release();
+  const [r0, r1] = await Promise.all([first, second]);
+  assert.equal(r0.timed, true);
+  assert.equal(r1.timed, true);
+  assert.equal(loader.calls, 1, "concurrent loads must coalesce into one loader call");
+  assert.equal(loader.executions, 1, "pose-interp.ts executes exactly once");
+  assert.equal(handle.hookSets, 1, "exactly one frame hook is installed");
+  assert.equal(handle.__gosxTimedPoseStats.frames, 2, "both queued frames accumulate");
+  assert.equal(applied.length, 0, "frames are not applied on arrival");
+  // Both frames are processed at fake time 1000, so arrivals are 1000/1000
+  // vs at 1000/1100: offset = min(arrival - at) = -100, delay = 102.
+  // Draw at 1052 -> renderAt 1050: halfway between the two frames.
+  const alpha = handle.hook(1052, 16);
+  assert.ok(Math.abs(alpha - 0.5) < 1e-9, `alpha ${alpha}`);
+  const pose = applied.at(-1)[0].instances[0];
+  assert.ok(Math.abs(pose.x - 5) < 1e-6, `x ${pose.x}`);
+});
+
+test("lazy chunk: a load failure rejects the timed dispatch and the next dispatch retries", async () => {
+  const { clock, bridge, loader } = lazyRuntime({ failFirst: true });
+  const { handle, applied } = mount();
+  clock.now = 1000;
+  await assert.rejects(
+    bridge.dispatchPoseFrame(handle, frame([{ id: "a", x: 0, clip: "Run", t: 1 }]), { at: 1000, step: 100 }),
+    /pose chunk failed/,
+  );
+  assert.equal(loader.calls, 1);
+  assert.equal(loader.executions, 0, "a failed load must not execute pose-interp");
+  assert.equal(handle.hookSets || 0, 0, "no hook installed after a failed load");
+  const retry = await bridge.dispatchPoseFrame(handle, frame([{ id: "a", x: 4, clip: "Run", t: 1 }]), { at: 1000, step: 100 });
+  assert.equal(retry.timed, true, "retry after failure loads and applies");
+  assert.equal(loader.calls, 2, "the failed load is not cached; retry loads again");
+  assert.equal(loader.executions, 1);
+  assert.equal(handle.hookSets, 1);
+  assert.equal(handle.__gosxTimedPoseStats.frames, 1);
+  handle.hook(2000, 16);
+  assert.ok(Math.abs(applied.at(-1)[0].instances[0].x - 4) < 1e-6);
+});
+
+test("built chunks: command alone stays untimed-only, a timed frame lazily loads the built pose-interp chunk once", async () => {
+  const { builtFile } = await import("./built-runtime.mts");
+  const commandChunk = fs.readFileSync(builtFile("bootstrap-feature-scene3d-command.js"), "utf8");
+  const poseInterpChunk = fs.readFileSync(builtFile("bootstrap-feature-scene3d-pose-interp.js"), "utf8");
+  const clock = { now: 0 };
+  const context = {
+    window: {}, document: {}, console, TextDecoder, Uint8Array, ArrayBuffer, DataView, Set, Map, WeakMap, Date, Promise, setTimeout, Math, Number,
+    performance: { now: () => clock.now },
+  };
+  vm.createContext(context);
+  // The real command chunk alone: no pose-interpolation global is published.
+  vm.runInContext(commandChunk, context, { filename: "bootstrap-feature-scene3d-command.js" });
+  assert.equal(context.window.__gosx_scene3d_pose_interpolation, undefined, "built command chunk must not publish pose interpolation");
+  assert.equal(context.window.__gosx_scene3d_pose_interp_api, undefined, "built command chunk must not publish the pose-interp api");
+  const bridge = context.window.__gosx_scene3d_command_bridge;
+  assert.ok(bridge, "built command chunk must publish the command bridge");
+  let loads = 0;
+  context.window.__gosx_load_pose_interp = async () => {
+    loads++;
+    if (!context.window.__gosx_scene3d_pose_interp_api) {
+      vm.runInContext(poseInterpChunk, context, { filename: "bootstrap-feature-scene3d-pose-interp.js" });
+      assert.ok(context.window.__gosx_scene3d_pose_interp_api, "built pose-interp chunk must publish __gosx_scene3d_pose_interp_api");
+    }
+    return context.window.__gosx_scene3d_pose_interp_api;
+  };
+  const { handle, applied } = mount();
+  clock.now = 1000;
+  const untimed = await bridge.dispatchPoseFrame(handle, frame([{ id: "a", x: 1, clip: "Run" }]));
+  assert.notEqual(untimed.timed, true);
+  assert.equal(loads, 0, "an untimed frame must not load the pose-interp chunk");
+  assert.equal(handle.hookSets || 0, 0, "an untimed frame installs no frame hook");
+  assert.equal(applied.length, 1, "the untimed frame is applied directly");
+  const timed = await bridge.dispatchPoseFrame(handle, frame([{ id: "a", x: 2, clip: "Run", t: 1 }]), { at: 1000, step: 100 });
+  assert.equal(timed.timed, true, "a timed frame is dispatched as timed");
+  assert.equal(loads, 1, "the first timed frame loads the pose-interp chunk exactly once");
+  assert.equal(typeof handle.hook, "function", "the timed frame installs the mount frame hook");
+  assert.ok(context.window.__gosx_scene3d_pose_interp_api, "the built pose-interp chunk published its api");
+  assert.equal(context.window.__gosx_scene3d_pose_interpolation, context.window.__gosx_scene3d_pose_interp_api, "the published api is the interpolation global");
+  const again = await bridge.dispatchPoseFrame(handle, frame([{ id: "a", x: 3, clip: "Run", t: 2 }]), { at: 1100, step: 100 });
+  assert.equal(again.timed, true);
+  assert.equal(loads, 1, "later timed frames do not reload the pose-interp chunk");
 });

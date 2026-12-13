@@ -243,6 +243,7 @@ type ObjectIR struct {
 	BlendMode            string      `json:"blendMode,omitempty"`
 	RenderPass           string      `json:"renderPass,omitempty"`
 	Wireframe            *bool       `json:"wireframe,omitempty"`
+	DoubleSided          *bool       `json:"doubleSided,omitempty"`
 	LineDash             *bool       `json:"lineDash,omitempty"`
 	DashSize             float64     `json:"dashSize,omitempty"`
 	GapSize              float64     `json:"gapSize,omitempty"`
@@ -747,6 +748,7 @@ type InstancedMeshIR struct {
 	BlendMode               string                     `json:"blendMode,omitempty"`
 	RenderPass              string                     `json:"renderPass,omitempty"`
 	Wireframe               *bool                      `json:"wireframe,omitempty"`
+	DoubleSided             *bool                      `json:"doubleSided,omitempty"`
 	DepthWrite              *bool                      `json:"depthWrite,omitempty"`
 	Roughness               float64                    `json:"roughness,omitempty"`
 	Metalness               float64                    `json:"metalness,omitempty"`
@@ -1287,6 +1289,26 @@ func (p Props) completeSceneIR(ir SceneIR, composition *Composition) SceneIR {
 	ir.Environment = p.Environment.sceneIR()
 	applyPropsLazyConfigs(&ir.Environment, p)
 	ir.PostEffects = p.PostFX.sceneIR()
+	{
+		before := len(ir.MaterialTracks)
+		for _, eff := range p.PostFX.Effects {
+			switch e := eff.(type) {
+			case CustomPost:
+				if name := strings.TrimSpace(e.Name); name != "" && len(e.MaterialAnims) > 0 {
+					ir.MaterialTracks = append(ir.MaterialTracks, materialMotionTracks(e.MaterialAnims, "post:"+name)...)
+				}
+			case *CustomPost:
+				if e != nil {
+					if name := strings.TrimSpace(e.Name); name != "" && len(e.MaterialAnims) > 0 {
+						ir.MaterialTracks = append(ir.MaterialTracks, materialMotionTracks(e.MaterialAnims, "post:"+name)...)
+					}
+				}
+			}
+		}
+		if len(ir.MaterialTracks) > before {
+			encodeMaterialMotionProgram(&ir)
+		}
+	}
 	if synthesized := migrateEnvironmentTonemap(p.Environment, ir.PostEffects); synthesized != nil {
 		// Prepend so user-declared effects still run after the synthesized
 		// tonemap. (Order doesn't matter much for tonemap-only chains, but
@@ -1650,18 +1672,25 @@ func (g Graph) lowerScene(counts graphNodeCounts, validation *graphValidation) S
 		ir.MotionProgram = motion.EncodeProgram(tl, targetIn.Refs(), propIn.Refs())
 	}
 
-	// Serialize material-uniform tracks into a SEPARATE wire program so material
-	// packets route independently of transform motion in the JS runtime. Fresh
-	// interners keep the target/prop ref tables scoped to this program.
-	if len(ir.MaterialTracks) > 0 {
-		tl := ir.MaterialMotionTimeline()
-		targetIn := motion.NewInterner()
-		propIn := motion.NewInterner()
-		motion.PrepareTracks(tl, targetIn, propIn)
-		ir.MaterialMotionProgram = motion.EncodeProgram(tl, targetIn.Refs(), propIn.Refs())
-	}
+	encodeMaterialMotionProgram(&ir)
 
 	return ir
+}
+
+// encodeMaterialMotionProgram serializes ir.MaterialTracks into
+// ir.MaterialMotionProgram. It is called both when the graph IR is built
+// and again from completeSceneIR when post-FX material tracks appended
+// after Graph.SceneIR() grow the track list, so late tracks still end up
+// encoded in the wire program.
+func encodeMaterialMotionProgram(ir *SceneIR) {
+	if len(ir.MaterialTracks) == 0 {
+		return
+	}
+	tl := ir.MaterialMotionTimeline()
+	targetIn := motion.NewInterner()
+	propIn := motion.NewInterner()
+	motion.PrepareTracks(tl, targetIn, propIn)
+	ir.MaterialMotionProgram = motion.EncodeProgram(tl, targetIn.Refs(), propIn.Refs())
 }
 
 // graphNodeCounts holds the capacities Graph.SceneIR reserves before it
@@ -2374,6 +2403,9 @@ func (item ObjectIR) legacyProps() map[string]any {
 	if item.Wireframe != nil {
 		record["wireframe"] = *item.Wireframe
 	}
+	if item.DoubleSided != nil {
+		record["doubleSided"] = *item.DoubleSided
+	}
 	if item.LineDash != nil {
 		record["lineDash"] = *item.LineDash
 	}
@@ -2623,6 +2655,9 @@ func (item ModelIR) legacyProps() map[string]any {
 	if item.Wireframe != nil {
 		record["wireframe"] = *item.Wireframe
 	}
+	if item.DoubleSided != nil {
+		record["doubleSided"] = *item.DoubleSided
+	}
 	if item.DepthWrite != nil {
 		record["depthWrite"] = *item.DepthWrite
 	}
@@ -2832,6 +2867,7 @@ func (item InstancedMeshIR) legacyProps() map[string]any {
 	setString(record, "blendMode", item.BlendMode)
 	setString(record, "renderPass", item.RenderPass)
 	setBool(record, "wireframe", item.Wireframe)
+	setBool(record, "doubleSided", item.DoubleSided)
 	setBool(record, "depthWrite", item.DepthWrite)
 	setNumeric(record, "roughness", item.Roughness)
 	setNumeric(record, "metalness", item.Metalness)

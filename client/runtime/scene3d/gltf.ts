@@ -22,11 +22,11 @@
   // The worker serializes this self-contained factory. Keep DOM work,
   // fetches, node transforms and renderer ownership outside the decoder.
   function gltfDecoder(win: any, limits: () => { accessor: number; aggregate: number; instances: number }) {
-    function sceneDecodeUTF8Bytes(bytes) {
+    function sceneDecodeUTF8Bytes(bytes: any) {
       return new TextDecoder().decode(bytes);
     }
 
-    function sceneParseGLB(arrayBuffer) {
+    function sceneParseGLB(arrayBuffer: any) {
       const size = arrayBuffer?.byteLength;
       const view = new DataView(arrayBuffer);
       const word = (offset: number) => view.getUint32(offset, true);
@@ -62,7 +62,7 @@
     // ("constructor", "toString", "__proto__") misses and falls through to the
     // defaults instead of matching inherited Object.prototype members.
     var GLTF_COMPONENT_FORMATS = {
-      __proto__: null,
+      __proto__: null as any,
       5120: [1, Int8Array, "getInt8", 127, true],
       5121: [1, Uint8Array, "getUint8", 255],
       5122: [2, Int16Array, "getInt16", 32767, true],
@@ -81,7 +81,7 @@
     // Elements per accessor record by glTF type name; anything unlisted reads
     // as one scalar component.
     var GLTF_TYPE_COUNTS = {
-      __proto__: null,
+      __proto__: null as any,
       SCALAR: 1,
       VEC2: 2,
       VEC3: 3,
@@ -91,8 +91,8 @@
       MAT4: 16,
     };
 
-    function gltfAccessorTypeCount(type) {
-      return GLTF_TYPE_COUNTS[type] || 1;
+    function gltfAccessorTypeCount(type: any) {
+      return (GLTF_TYPE_COUNTS as any)[type] || 1;
     }
 
     // Bytes a read of one accessor actually allocates: interleaved reads copy
@@ -122,14 +122,14 @@
       return bytes;
     }
 
-    function gltfTypedArrayView(buffer, byteOffset, componentType, count) {
-      var format = GLTF_COMPONENT_FORMATS[componentType] || GLTF_FLOAT32_FORMAT;
+    function gltfTypedArrayView(buffer: any, byteOffset: any, componentType: any, count: any) {
+      var format = (GLTF_COMPONENT_FORMATS as any)[componentType] || GLTF_FLOAT32_FORMAT;
       return new format[1](buffer, byteOffset, count);
     }
 
-    function gltfNormalizeAccessorValues(values, componentType) {
+    function gltfNormalizeAccessorValues(values: any, componentType: any) {
       var normalized = new Float32Array(values.length);
-      var quantization = GLTF_COMPONENT_FORMATS[componentType];
+      var quantization = (GLTF_COMPONENT_FORMATS as any)[componentType];
       if (!quantization) {
         normalized.set(values);
         return normalized;
@@ -149,7 +149,7 @@
 
     // Read one extension object from any glTF record (material, texture,
     // primitive, bufferView). Returns null when the record does not carry it.
-    function gltfExtension(record, name) {
+    function gltfExtension(record: any, name: any) {
       var value = record?.extensions?.[name];
       return value && typeof value === "object" ? value : null;
     }
@@ -214,7 +214,7 @@
       }
     }
 
-    function gltfRejectCompressedPrimitive(primitive) {
+    function gltfRejectCompressedPrimitive(primitive: any) {
       if (gltfExtension(primitive, "KHR_draco_mesh_compression")) {
         throw new Error(
           "glTF cannot decode KHR_draco_mesh_compression. Re-export the asset without Draco compression."
@@ -222,11 +222,11 @@
       }
     }
 
-    function gltfNonnegativeInteger(value) {
+    function gltfNonnegativeInteger(value: any) {
       return Number.isInteger(value) && value >= 0;
     }
 
-    function gltfResolveBuffer(gltf, source, index, owner, check = false) {
+    function gltfResolveBuffer(gltf: any, source: any, index: any, owner: any, check = false) {
       const declarations = gltf.buffers;
       const declaration = declarations?.[index];
       // GLB preflight precedes external fetches. Check declared ranges
@@ -253,7 +253,7 @@
       return declaredLength;
     }
 
-    function gltfResolveBufferView(gltf, source, index, owner, check = false) {
+    function gltfResolveBufferView(gltf: any, source: any, index: any, owner: any, check = false) {
       const bufferView = gltf.bufferViews?.[index];
       if (!gltfNonnegativeInteger(index) || !Array.isArray(gltf.bufferViews) || !bufferView || typeof bufferView !== "object")
         invalid(owner, "references unavailable bufferView " + index);
@@ -284,9 +284,9 @@
       };
     }
 
-    function gltfReadAccessorBase(gltf, accessor, label, source, check: boolean) {
+    function gltfReadAccessorBase(gltf: any, accessor: any, label: any, source: any, check: boolean) {
       var componentCount = gltfAccessorTypeCount(accessor.type);
-      var componentFormat = GLTF_COMPONENT_FORMATS[accessor.componentType] || GLTF_FLOAT32_FORMAT;
+      var componentFormat = (GLTF_COMPONENT_FORMATS as any)[accessor.componentType] || GLTF_FLOAT32_FORMAT;
       var componentSize = componentFormat[0];
       var count = accessor.count;
       if (!gltfNonnegativeInteger(count)) {
@@ -332,13 +332,13 @@
           // One reader per componentType, little-endian throughout; single-byte
           // readers ignore the endianness argument and unknown types read
           // through the getFloat32 fallback recorded above.
-          result[i * componentCount + c] = src[componentFormat[2]](co, true);
+          result[i * componentCount + c] = (src as any)[componentFormat[2]](co, true);
         }
       }
       return result;
     }
 
-    function gltfReadAccessor(gltf, accessorIndex, binaryBuffer, check = false) {
+    function gltfReadAccessor(gltf: any, accessorIndex: any, binaryBuffer: any, check = false) {
       if (!gltf || !Array.isArray(gltf.accessors) || !gltf.accessors[accessorIndex]) {
         throw new Error("glTF accessor " + accessorIndex + " is unavailable");
       }
@@ -372,7 +372,7 @@
           const sparseValues = packed(values, accessor.componentType, accessor.type, "values");
           if (check) return;
           var componentCount = gltfAccessorTypeCount(accessor.type);
-          var componentFormat = GLTF_COMPONENT_FORMATS[accessor.componentType] || GLTF_FLOAT32_FORMAT;
+          var componentFormat = (GLTF_COMPONENT_FORMATS as any)[accessor.componentType] || GLTF_FLOAT32_FORMAT;
           var sparseResult = new componentFormat[1](result);
           for (var s = 0; s < sparseCount; s++) {
             var destination = sparseIndices[s];
@@ -397,7 +397,7 @@
     // Flat normal generation (when NORMAL attribute is absent)
     // ---------------------------------------------------------------------------
 
-    function gltfGenerateFlatNormals(positions) {
+    function gltfGenerateFlatNormals(positions: any) {
       var normals = new Float32Array(positions.length);
       var triCount = positions.length / 9;
       for (var t = 0; t < triCount; t++) {
@@ -429,7 +429,7 @@
     // Default UV generation (when TEXCOORD_0 is absent)
     // ---------------------------------------------------------------------------
 
-    function gltfGenerateDefaultUVs(vertexCount) {
+    function gltfGenerateDefaultUVs(vertexCount: any) {
       return new Float32Array(vertexCount * 2);
     }
 
@@ -565,7 +565,7 @@
     // lone 4-wide channel and the copy keeps its w). Weights are validated one
     // by one: non-array lists read as all-zero, and every entry must be a
     // finite non-zero number to apply.
-    function gltfFoldMorphTargets(gltf, primitive, binaryBuffer, indices, positions, normals, tangents, weights) {
+    function gltfFoldMorphTargets(gltf: any, primitive: any, binaryBuffer: any, indices: any, positions: any, normals: any, tangents: any, weights: any) {
       var targets = primitive && primitive.targets;
       if (!targets || !targets.length || !positions) {
         return null;
@@ -580,8 +580,8 @@
       // stays short. A trailing fragment narrower than one stride never folds,
       // so a two-float base with a three-wide delta stays bit-identical.
       // POSITION/NORMAL are 3-wide; TANGENT is the lone 4-wide channel.
-      var copied = [];
-      function foldChannel(channel, accessorIndex, stride) {
+      var copied: any[] = [];
+      function foldChannel(channel: any, accessorIndex: any, stride: any) {
         var values = streams[channel];
         if (!values || accessorIndex == null || !gltf.accessors[accessorIndex]) {
           return;
@@ -630,7 +630,7 @@
       return streams;
     }
 
-    function gltfReadPrimitiveAttribute(gltf, primitive, names, binaryBuffer) {
+    function gltfReadPrimitiveAttribute(gltf: any, primitive: any, names: any, binaryBuffer: any) {
       const attrs = primitive?.attributes;
       for (const name of names) {
         if (!attrs || !Object.hasOwn(attrs, name)) continue;
@@ -640,7 +640,7 @@
       return null;
     }
 
-    function gltfRenormalizeVec3(values) {
+    function gltfRenormalizeVec3(values: any) {
       for (var i = 0; i + 2 < values.length; i += 3) {
         var x = values[i], y = values[i + 1], z = values[i + 2];
         var length = Math.sqrt(x * x + y * y + z * z);
@@ -654,7 +654,7 @@
     }
 
     // Hand back an owned Float32Array unless the stream already is one.
-    function gltfToFloat32Array(values) {
+    function gltfToFloat32Array(values: any) {
       return values && !(values instanceof Float32Array)
         ? new Float32Array(values)
         : values;
@@ -665,12 +665,12 @@
     // morphs are the only reason to retain per-primitive morph metadata past
     // load time; static morph assets keep the load-time fold and allocate
     // nothing extra.
-    function gltfNodeHasWeightAnimation(gltf, nodeIndex) {
+    function gltfNodeHasWeightAnimation(gltf: any, nodeIndex: any) {
       return gltf.animations?.some((a: any) => a.channels?.some((c: any) =>
         c?.target?.node === nodeIndex && c.target.path === "weights"));
     }
 
-    function gltfDirectTRSNodes(gltf) {
+    function gltfDirectTRSNodes(gltf: any) {
       const animated = new Set();
       for (const animation of gltf.animations || []) {
         for (const channel of animation?.channels || []) {
@@ -689,7 +689,7 @@
     // static fold exactly: deltas are VEC3 displacements, missing or short
     // accessors drop to absent channels, out-of-range delta indices expand to
     // zero, and defaults record the validated weights the static fold applied.
-    function gltfBuildAnimatedMorphMetadata(gltf, primitive, binaryBuffer, indices, positions, normals, tangents, authoredWeights, nodeIndex, node) {
+    function gltfBuildAnimatedMorphMetadata(gltf: any, primitive: any, binaryBuffer: any, indices: any, positions: any, normals: any, tangents: any, authoredWeights: any, nodeIndex: any, node: any) {
       var targets = primitive.targets || [];
       var vertexCount = Math.floor(positions.length / 3);
       var meta = {
@@ -702,19 +702,19 @@
         nodeRotation: node && node.rotation ? node.rotation : null,
         nodeScale: node && node.scale ? node.scale : null,
         instanced: false,
-        defaults: [],
+        defaults: [] as any,
         basePositions: new Float32Array(positions),
         baseNormals: normals ? new Float32Array(normals) : null,
         baseTangents: tangents ? new Float32Array(tangents) : null,
         baseUVs: null as Float32Array | null,
         indices: null as Uint32Array | null,
-        targetPositions: [],
-        targetNormals: [],
-        targetTangents: [],
+        targetPositions: [] as any,
+        targetNormals: [] as any,
+        targetTangents: [] as any,
         // Target names (extras.targetNames), for per-model weights by name.
         targetNames: null as string[] | null,
       };
-      function readTargetDeltas(accessorIndex) {
+      function readTargetDeltas(accessorIndex: any) {
         if (accessorIndex == null || !gltf.accessors || !gltf.accessors[accessorIndex]) {
           return null;
         }
@@ -771,7 +771,7 @@
     // same front face. Fewer than three input corners yields zero triangles.
     // The document, accessors, and binary are never written; a fresh array is
     // always returned.
-    function gltfTriangleListIndices(mode, indices, vertexCount) {
+    function gltfTriangleListIndices(mode: any, indices: any, vertexCount: any) {
       const triangles = Math.max(0, (indices?.length ?? vertexCount) - 2);
       const out = new Uint32Array(triangles * 3);
       for (let i = 0; i < triangles; i++) {
@@ -785,14 +785,14 @@
       return out;
     }
 
-    function gltfExtractMeshPrimitive(gltf, primitive, binaryBuffer, uvTransform, morphWeights, animatedMorph, nodeIndex, node, uvSet: any, uvSet1: any) {
+    function gltfExtractMeshPrimitive(gltf: any, primitive: any, binaryBuffer: any, uvTransform: any, morphWeights: any, animatedMorph: any, nodeIndex: any, node: any, uvSet: any, uvSet1: any) {
       // Node transforms replace fields on the wrapper, never the underlying
       // primitive-local streams. A shallow wrapper is sufficient for every use.
       const cached = gltfStaticPrimitiveCache.get(primitive);
       if (cached) return { ...cached };
       // One named-attribute read: absent names hand back null exactly like the
       // inline guards they replace.
-      function attrValues(name) {
+      function attrValues(name: any) {
         return primitive.attributes[name] != null
           ? gltfReadAccessor(gltf, primitive.attributes[name], binaryBuffer)
           : null;
@@ -917,7 +917,7 @@
     // Build the 2x3 UV matrix the KHR_texture_transform spec defines as
     // translation * rotation * scale. Returns null for an identity transform so
     // the caller can skip the buffer rewrite.
-    function gltfTextureTransformMatrix(textureInfo) {
+    function gltfTextureTransformMatrix(textureInfo: any) {
       const tf = gltfTextureTransformData(textureInfo);
       if (!tf) return null;
       const { offset: [offsetU, offsetV], scale: [scaleU, scaleV], rotation } = tf;
@@ -937,7 +937,7 @@
     }
 
     // Rewrite a UV buffer in place with the texture transform.
-    function gltfApplyTextureTransform(uvs, matrix) {
+    function gltfApplyTextureTransform(uvs: any, matrix: any) {
       if (!matrix || !uvs || !uvs.length) {
         return uvs;
       }
@@ -1397,7 +1397,7 @@
   } = gltfDecoder(typeof window === "undefined" ? globalThis : window, gltfDecodeLimits);
 
   // Read a scalar factor from an extension object, clamped to [min, max].
-  function gltfExtensionFactor(extension, key, fallback, min, max) {
+  function gltfExtensionFactor(extension: any, key: any, fallback: any, min: any, max: any) {
     if (!extension || extension[key] == null) {
       return fallback;
     }
@@ -1414,7 +1414,7 @@
   // they clamp to [min, max], so an explicit zero stays zero and out-of-range
   // values saturate. Everything else — missing, null, boolean, string, object
   // or non-finite — returns the fallback.
-  function gltfExtensionStrictFactor(extension, key, fallback, min, max) {
+  function gltfExtensionStrictFactor(extension: any, key: any, fallback: any, min: any, max: any) {
     var value = extension ? extension[key] : undefined;
     if (!Number.isFinite(value)) {
       return fallback;
@@ -1428,7 +1428,7 @@
   // whole triple, so a malformed asset never renders half a colour. HDR
   // components above 1 stay unclamped and unconverted. The result is a fresh
   // array, so extracted materials never alias the document or each other.
-  function gltfExtensionColor3(extension, key) {
+  function gltfExtensionColor3(extension: any, key: any) {
     var value = extension ? extension[key] : null;
     if (!Array.isArray(value) || value.length !== 3) {
       return null;
@@ -1448,7 +1448,7 @@
   // matching component of `fallback` rather than rejecting the whole triple,
   // so one bad channel in a hand-edited asset does not blank the other two.
   // The result is always a fresh array.
-  function gltfColor3Property(value, fallback) {
+  function gltfColor3Property(value: any, fallback: any) {
     var base = Array.isArray(fallback) ? fallback : [0, 0, 0];
     if (!Array.isArray(value) || value.length < 3) {
       return base.slice(0, 3);
@@ -1461,7 +1461,7 @@
     return out;
   }
 
-  function gltfTransformPositions(positions, worldTransform) {
+  function gltfTransformPositions(positions: any, worldTransform: any) {
     const transformed = new Float32Array(positions.length);
     for (let i = 0; i < positions.length; i += 3) {
       const point = gltfTransformPoint(worldTransform, positions[i], positions[i + 1], positions[i + 2]);
@@ -1472,7 +1472,7 @@
     return transformed;
   }
 
-  function gltfPositionsToLinePoints(positions) {
+  function gltfPositionsToLinePoints(positions: any) {
     var count = Math.floor(positions.length / 3);
     var points = new Array(count);
     for (var i = 0; i < count; i++) {
@@ -1485,7 +1485,7 @@
     return points;
   }
 
-  function gltfLineSegments(mode, pointCount, indices) {
+  function gltfLineSegments(mode: any, pointCount: any, indices: any) {
     const total = indices?.length || pointCount;
     const at = (i: number) => indices?.length ? Math.floor(indices[i]) : i;
     // LINES pairs corners two by two; LINE_STRIP/LINE_LOOP chain them.
@@ -1497,7 +1497,7 @@
     return segments;
   }
 
-  function gltfPointSizeBuffer(gltf, primitive, binaryBuffer, count) {
+  function gltfPointSizeBuffer(gltf: any, primitive: any, binaryBuffer: any, count: any) {
     var record = gltfReadPrimitiveAttribute(gltf, primitive, pointSizeNames, binaryBuffer);
     if (!record?.values?.length) return null;
     // Quantized sizes: a builder may store _POINT_SIZE as a normalized integer
@@ -1562,7 +1562,7 @@
   // Matrix snapshot helpers: transform-only changes (live model move or
   // animated node TRS) must re-apply even when the sampled weights did not
   // change, so the apply tracks the last node/model matrices per entry.
-  function gltfMatrixChanged(last, current) {
+  function gltfMatrixChanged(last: any, current: any) {
     if (!last && !current) {
       return false;
     }
@@ -1577,7 +1577,7 @@
     return false;
   }
 
-  function gltfCopyMat4(m) {
+  function gltfCopyMat4(m: any) {
     var out = new Float32Array(16);
     if (m) {
       for (var i = 0; i < 16 && i < m.length; i++) {
@@ -1621,7 +1621,7 @@
   // wins, then the model's own weight (override, from
   // gltfMorphOverrideWeights), then the authored one. Returns null when the
   // effective vector already matches lastWeights.
-  function gltfMorphEffectiveWeights(meta, animatedWeights, lastWeights, override?: number[] | null) {
+  function gltfMorphEffectiveWeights(meta: any, animatedWeights: any, lastWeights: any, override?: number[] | null) {
     var defaults = meta.defaults;
     var count = defaults.length;
     if (!count) {
@@ -1653,7 +1653,7 @@
 
   // Fold the weighted target deltas into FRESH primitive-local streams from
   // the immutable base — repeated applications can never accumulate.
-  function gltfFoldAnimatedMorphStreams(meta, weights) {
+  function gltfFoldAnimatedMorphStreams(meta: any, weights: any) {
     var positions = new Float32Array(meta.basePositions);
     var normals = meta.baseNormals ? new Float32Array(meta.baseNormals) : null;
     var tangents = meta.baseTangents ? new Float32Array(meta.baseTangents) : null;
@@ -1782,7 +1782,7 @@
   // and the live vertices hold the body followed by the pieces. An empty list
   // restores the body alone.
   const GLTF_MERGE_STREAMS = [["positions", 3], ["normals", 3], ["uvs", 2], ["tangents", 4], ["joints", 4], ["weights", 4], ["uvs1", 2], ["colors", 4]] as const;
-  function gltfMergeGear(entry, pieces) {
+  function gltfMergeGear(entry: any, pieces: any) {
     var v = entry.vertices;
     if (!entry.body) {
       entry.body = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, uvs1: v.uvs1, colors: v.colors, tangents: v.tangents, joints: v.joints, weights: v.weights, indices: v.indices };
@@ -1791,7 +1791,7 @@
     gltfRebuildMerged(entry);
   }
 
-  function gltfRebuildMerged(entry) {
+  function gltfRebuildMerged(entry: any) {
     var v = entry.vertices, body = entry.body, parts: any[] = [body].concat(entry.tail || []);
     let total = 0, length = 0;
     for (const part of parts) {
@@ -1831,7 +1831,7 @@
 
   var GLTF_MORPH_CACHE_KEYS = ["_skinnedLocalBounds", "_localBounds", "_bounds"];
 
-  function gltfDropVertexCaches(vertices) {
+  function gltfDropVertexCaches(vertices: any) {
     for (var i = 0; i < GLTF_MORPH_CACHE_KEYS.length; i++) {
       if (Object.prototype.hasOwnProperty.call(vertices, GLTF_MORPH_CACHE_KEYS[i])) {
         delete vertices[GLTF_MORPH_CACHE_KEYS[i]];
@@ -1841,7 +1841,7 @@
 
   // Number coercion with fallback for live model fields riding node-anim
   // entries.
-  function gltfAnimNumber(value, fallback) {
+  function gltfAnimNumber(value: any, fallback: any) {
     var n = typeof value === "number" ? value : Number(value);
     return isFinite(n) ? n : fallback;
   }
@@ -1865,7 +1865,7 @@
   // — the compose is always animated node-world * authored instance-local *
   // primitive-local, plus the model transform once — so singular or
   // zero-scale authored transforms can never block a later valid pose.
-  function gltfApplyNodeAnimPose(entries, nodeTransforms) {
+  function gltfApplyNodeAnimPose(entries: any, nodeTransforms: any) {
     if (!Array.isArray(entries)) {
       return;
     }
@@ -1958,7 +1958,7 @@
   // modelWeights (optional) is the model's own {name: weight} record
   // (Model.MorphWeights). A new record object re-folds; the same object with
   // no animated weights costs one comparison per entry.
-  function gltfApplyAnimatedMorphPose(entries, animatedWeights, nodeTransforms, modelWeights?: any) {
+  function gltfApplyAnimatedMorphPose(entries: any, animatedWeights: any, nodeTransforms: any, modelWeights?: any) {
     if (!Array.isArray(entries)) {
       return;
     }
@@ -2071,7 +2071,7 @@
   // ---------------------------------------------------------------------------
 
   // Build a 4x4 matrix from glTF node TRS or raw matrix.
-  function gltfNodeTransform(node) {
+  function gltfNodeTransform(node: any) {
     if (node.matrix) {
       return new Float32Array(node.matrix);
     }
@@ -2084,7 +2084,7 @@
   }
 
   // Transform a vec3 position by a 4x4 matrix (w=1 homogeneous).
-  function gltfTransformPoint(m, x, y, z) {
+  function gltfTransformPoint(m: any, x: any, y: any, z: any) {
     return {
       x: m[0] * x + m[4] * y + m[8]  * z + m[12],
       y: m[1] * x + m[5] * y + m[9]  * z + m[13],
@@ -2093,7 +2093,7 @@
   }
 
   // Transform a vec3 direction by upper-left 3x3 of a 4x4 matrix.
-  function gltfTransformDirection(m, x, y, z) {
+  function gltfTransformDirection(m: any, x: any, y: any, z: any) {
     return {
       x: m[0] * x + m[4] * y + m[8]  * z,
       y: m[1] * x + m[5] * y + m[9]  * z,
@@ -2101,7 +2101,7 @@
     };
   }
 
-  function gltfTransformNormal(nm, x, y, z) {
+  function gltfTransformNormal(nm: any, x: any, y: any, z: any) {
     var rx = nm[0] * x + nm[3] * y + nm[6] * z;
     var ry = nm[1] * x + nm[4] * y + nm[7] * z;
     var rz = nm[2] * x + nm[5] * y + nm[8] * z;
@@ -2114,14 +2114,14 @@
   // PBR material extraction
   // ---------------------------------------------------------------------------
 
-  function gltfLinearToSRGB(value) {
+  function gltfLinearToSRGB(value: any) {
     value = Math.max(0, Math.min(1, value || 0));
     return value <= 0.0031308
       ? value * 12.92
       : 1.055 * Math.pow(value, 1 / 2.4) - 0.055;
   }
 
-  function gltfBaseColorToHex(factor) {
+  function gltfBaseColorToHex(factor: any) {
     let hex = "#";
     for (let i = 0; i < 3; i++)
       hex += Math.round(gltfLinearToSRGB(factor[i]) * 255).toString(16).padStart(2, "0");
@@ -2167,7 +2167,7 @@
     ["iridescenceThickness", "g"], ["anisotropy", "rg"],
   ];
 
-  function gltfResolveTexture(gltf, textureInfo, binaryBuffer) {
+  function gltfResolveTexture(gltf: any, textureInfo: any, binaryBuffer: any) {
     var texture = gltf.textures?.[textureInfo?.index];
     if (!texture) {
       return "";
@@ -2220,7 +2220,7 @@
       })
     : null;
 
-  function gltfCreateBlobURLFromBufferView(gltf, image, binaryBuffer) {
+  function gltfCreateBlobURLFromBufferView(gltf: any, image: any, binaryBuffer: any) {
     var urls = gltfEmbeddedImageURLs.get(gltf);
     if (urls && urls.has(image)) return urls.get(image);
     var view = gltfResolveBufferView(gltf, binaryBuffer, image.bufferView, "image");
@@ -2233,7 +2233,7 @@
   }
 
   type GLTFMaterial = ReturnType<typeof gltfDefaultPBRMaterial> & Record<string, unknown>;
-  function gltfExtractMaterial(gltf, materialIndex, binaryBuffer): GLTFMaterial {
+  function gltfExtractMaterial(gltf: any, materialIndex: any, binaryBuffer: any): GLTFMaterial {
     if (materialIndex == null || !gltf.materials || materialIndex >= gltf.materials.length) {
       return gltfDefaultPBRMaterial();
     }
@@ -2474,7 +2474,7 @@
 
   // Synthesized primitive id: an authored mesh name wins over the positional
   // "mesh-<index>" form, and idSuffix marks instanced copies.
-  function gltfPrimitiveID(mesh, meshIndex, channel, p, suffix) {
+  function gltfPrimitiveID(mesh: any, meshIndex: any, channel: any, p: any, suffix: any) {
     return (mesh.name || ("mesh-" + meshIndex)) + "-" + channel + "-" + p + suffix;
   }
 
@@ -2484,7 +2484,7 @@
   // discard. Cutout-shadow rendering remains a separate capability. One
   // predicate backs the points/lines blendMode strings and the mesh
   // renderPass so the three sites cannot drift apart.
-  function gltfIsAlphaMaterial(material) {
+  function gltfIsAlphaMaterial(material: any) {
     if (material.alphaMode === "MASK") {
       return false;
     }
@@ -2493,7 +2493,7 @@
 
   // Node-identity suffix appended only when the node's mesh is reused by
   // multiple reachable nodes; empty otherwise.
-  function gltfNodeSuffix(sharedMeshes, nodeIndex) {
+  function gltfNodeSuffix(sharedMeshes: any, nodeIndex: any) {
     return sharedMeshes ? "-n" + nodeIndex : "";
   }
 
@@ -2505,7 +2505,7 @@
     };
   }
 
-  function gltfExtractMeshNode(gltf, meshIndex, binaryBuffer, worldTransform, result, skinIndex, node, idSuffix, nodeIndex, instanceMatrix, animateTRSFlag, instanceBatch?: any) {
+  function gltfExtractMeshNode(gltf: any, meshIndex: any, binaryBuffer: any, worldTransform: any, result: any, skinIndex: any, node: any, idSuffix: any, nodeIndex: any, instanceMatrix: any, animateTRSFlag: any, instanceBatch?: any) {
     var mesh = gltf.meshes[meshIndex];
     if (!mesh) return;
     var suffix = idSuffix || "";
@@ -2814,7 +2814,7 @@
     result.lights.push(light);
   }
 
-  function gltfWalkNode(gltf, nodeIndex, binaryBuffer, parentTransform, result, animatedTRS, inheritedAnimated, sharedMeshes) {
+  function gltfWalkNode(gltf: any, nodeIndex: any, binaryBuffer: any, parentTransform: any, result: any, animatedTRS: any, inheritedAnimated: any, sharedMeshes: any) {
     var node = gltf.nodes[nodeIndex];
     if (!node) {
       return;
@@ -2887,7 +2887,7 @@
   // Animation extraction
   // ---------------------------------------------------------------------------
 
-  function gltfExtractAnimations(gltf, binaryBuffer) {
+  function gltfExtractAnimations(gltf: any, binaryBuffer: any) {
     if (!gltf.animations || !gltf.animations.length) {
       return [];
     }
@@ -2942,7 +2942,7 @@
 
   var GLTF_MAX_SKIN_JOINTS = 256;
 
-  function gltfExtractSkin(gltf, skinIndex, binaryBuffer) {
+  function gltfExtractSkin(gltf: any, skinIndex: any, binaryBuffer: any) {
     if (skinIndex == null || !gltf.skins || skinIndex >= gltf.skins.length) {
       return null;
     }
@@ -3008,14 +3008,14 @@
   // An extension the loader neither lists nor rejects at the point of use.
   // Draco is refused by name when a primitive uses it, so the file check
   // leaves it to that message.
-  function gltfExtensionIsUnsupported(name) {
+  function gltfExtensionIsUnsupported(name: any) {
     return GLTF_SUPPORTED_EXTENSIONS.indexOf(name) === -1 && name !== "KHR_draco_mesh_compression";
   }
 
   // A required extension the loader lacks fails the load, naming its JSON path
   // and the extension: the asset would otherwise show wrong. An extension that
   // is only used (the asset has a fallback) loads, with one warning.
-  function gltfCheckExtensions(gltf) {
+  function gltfCheckExtensions(gltf: any) {
     var required = gltf && Array.isArray(gltf.extensionsRequired) ? gltf.extensionsRequired : [];
     var failures = [];
     for (var i = 0; i < required.length; i++) {
@@ -3029,7 +3029,7 @@
       );
     }
     var used = gltf && Array.isArray(gltf.extensionsUsed) ? gltf.extensionsUsed : [];
-    var ignored = used.filter(function (name) {
+    var ignored = used.filter(function (name: any) {
       return required.indexOf(name) === -1 && gltfExtensionIsUnsupported(name);
     });
     if (ignored.length) {
@@ -3064,15 +3064,15 @@
       gltfCheckExtensions(gltf);
       var sharedMeshes = gltfValidateDocument(gltf, gltfRetainMorphs, binaryBuffer);
       var result = {
-        objects: [],
-        instancedMeshes: [],
-        points: [],
-        materials: [],
-        lights: [],
-        labels: [],
-        sprites: [],
-        animations: [],
-        skins: [],
+        objects: [] as any,
+        instancedMeshes: [] as any,
+        points: [] as any,
+        materials: [] as any,
+        lights: [] as any,
+        labels: [] as any,
+        sprites: [] as any,
+        animations: [] as any,
+        skins: [] as any,
         nodes: Array.isArray(gltf.nodes) ? gltf.nodes : [],
       };
 
@@ -3191,7 +3191,7 @@
   // overlay were built from different layer sets; the entry keeps its base
   // attributes so the scene stays renderable, and the skew is reported once
   // per entry rather than corrupting the buffers.
-  function gltfApplyPointOverlay(scene, overlay) {
+  function gltfApplyPointOverlay(scene: any, overlay: any) {
     for (const entry of scene?.points || []) {
       const patch = overlay[entry.id];
       if (!patch) continue;
@@ -3224,7 +3224,7 @@
   function gltfThrowIfAborted(signal: any) {
     if (signal && signal.aborted) throw gltfAbortError();
   }
-  async function gltfFetchModelResource(url, kind, signal?: any) {
+  async function gltfFetchModelResource(url: any, kind: any, signal?: any) {
     gltfThrowIfAborted(signal);
     var response = await fetch(url, signal ? { credentials: "same-origin", signal: signal } : { credentials: "same-origin" });
     if (!response.ok) {
@@ -3233,7 +3233,7 @@
     return response;
   }
 
-  async function gltfFetchExternalBuffers(gltf, baseURL, embeddedBuffer, signal?: any) {
+  async function gltfFetchExternalBuffers(gltf: any, baseURL: any, embeddedBuffer: any, signal?: any) {
     var declarations = gltf && gltf.buffers;
     if (declarations != null && !Array.isArray(declarations)) {
       throw new Error("glTF buffers are invalid");
@@ -3272,7 +3272,7 @@
     return buffers.length === 1 ? buffers[0] : buffers;
   }
 
-  function gltfAbsoluteURL(url) {
+  function gltfAbsoluteURL(url: any) {
     var raw = typeof url === "string" ? url.trim() : "";
     if (!raw) {
       return "";
@@ -3314,12 +3314,12 @@
 
   // Canonical form for every device/quality token read from the manifest or a
   // renderer context: trimmed, lowercased text with a non-string reading as "".
-  function gltfLowerToken(value) {
+  function gltfLowerToken(value: any) {
     return String(value || "").trim().toLowerCase();
   }
 
-  function gltfVariantQualityRank(quality) {
-    var rank = GLTF_VARIANT_QUALITY_RANK[gltfLowerToken(quality)];
+  function gltfVariantQualityRank(quality: any) {
+    var rank = (GLTF_VARIANT_QUALITY_RANK as any)[gltfLowerToken(quality)];
     return rank || 1;
   }
 
@@ -3333,18 +3333,18 @@
   // No context means no evidence, which means no swap. In particular, never
   // infer the selected renderer from page globals: concurrent mounts may use
   // different backends and extension sets.
-  function gltfTextureVariantTokens(context) {
+  function gltfTextureVariantTokens(context: any) {
     if (!context || context.uploadReady !== true || !Array.isArray(context.tokens) || !context.tokens.length) {
       return null;
     }
-    var set = {};
+    var set: Record<string, any> = {};
     for (var i = 0; i < context.tokens.length; i++) {
       set[gltfLowerToken(context.tokens[i])] = true;
     }
     return set;
   }
 
-  function gltfTextureVariantContext(value) {
+  function gltfTextureVariantContext(value: any) {
     if (!value || typeof value !== "object") {
       return null;
     }
@@ -3360,9 +3360,9 @@
   // The table is keyed by SOURCE asset path, which is a build-relative path, and
   // the resolved URI is absolute. Both spellings are tried, with and without the
   // leading slash.
-  function gltfVariantTableKeys(resolved, authored) {
-    var keys = [];
-    function push(value) {
+  function gltfVariantTableKeys(resolved: any, authored: any) {
+    var keys: any[] = [];
+    function push(value: any) {
       if (typeof value === "string" && value && keys.indexOf(value) < 0) keys.push(value);
     }
     push(authored);
@@ -3426,7 +3426,7 @@
   }
 
   // gltfVariantOutranks is the comparison SelectFromManifest sorts with.
-  function gltfVariantOutranks(candidate, best) {
+  function gltfVariantOutranks(candidate: any, best: any) {
     var left = gltfVariantQualityRank(candidate.quality);
     var right = gltfVariantQualityRank(best.quality);
     if (left !== right) {
@@ -3516,7 +3516,7 @@
     return ext && Array.isArray(ext.variants) ? ext.variants : null;
   }
 
-  function gltfResolveExternalImageURIs(gltf, baseURL, variantContext) {
+  function gltfResolveExternalImageURIs(gltf: any, baseURL: any, variantContext: any) {
     if (!gltf || !gltf.images || !gltf.images.length) {
       return;
     }
@@ -3583,7 +3583,7 @@
   // Main entry point
   // ---------------------------------------------------------------------------
 
-  function sceneGLTFAssetFormat(url) {
+  function sceneGLTFAssetFormat(url: any) {
     var raw = typeof url === "string" ? url.trim() : "";
     if (!raw) {
       return "";
@@ -3619,7 +3619,7 @@
     }
   }
 
-  async function sceneLoadGLTFModel(url, variantContext, retainMorphs?: boolean, options?: any) {
+  async function sceneLoadGLTFModel(url: any, variantContext: any, retainMorphs?: boolean, options?: any) {
     const loadSignal = options?.signal, loadScope = options?.scope;
     var isGLB = sceneGLTFAssetFormat(url) === "glb";
     var assetURL = gltfAbsoluteURL(url);
@@ -3628,7 +3628,7 @@
     // deliberately neutral.
     var variantContextPromise = variantContext == null
       ? Promise.resolve(null)
-      : Promise.resolve(variantContext).then(gltfTextureVariantContext, function() { return null; });
+      : Promise.resolve(variantContext).then(gltfTextureVariantContext, function(): any { return null; });
 
     const workerAPI = typeof window !== "undefined" && (window as any).__gosx_scene3d_gltf_worker;
     async function loadDocument(src: string, base: string, kind: string, inline = false): Promise<any> {
@@ -3695,7 +3695,7 @@
   // parseSceneModelAsset / hydrateSceneStateModels in 20-scene-mount.js
   // ---------------------------------------------------------------------------
 
-  function gltfSceneToModelAsset(scene, src) {
+  function gltfSceneToModelAsset(scene: any, src: any) {
     // Collection names share their model-asset spellings, so one sweep copies
     // every present list and substitutes an empty one where absent.
     var collections = [
@@ -3704,7 +3704,7 @@
     ];
     var asset = { src: src || "" };
     for (var i = 0; i < collections.length; i++) {
-      asset[collections[i]] = scene[collections[i]] || [];
+      (asset as any)[collections[i]] = scene[collections[i]] || [];
     }
     return asset;
   }

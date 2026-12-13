@@ -64,3 +64,12 @@ func BenchmarkDocsScene3DRoutes(b *testing.B) {
 		b.Run(path, func(b *testing.B) { benchSceneDocsRequest(b, path, "") })
 	}
 }
+
+func BenchmarkBlackglassPresentation(b *testing.B) {
+	b.Run("NoonToBlue", func(b *testing.B) {
+		benchSceneDocsRequest(b, "/api/blackglass-view?view=cliff&from=noon&period=blue-hour", "")
+	})
+	b.Run("NoChange", func(b *testing.B) {
+		benchSceneDocsRequest(b, "/api/blackglass-view?view=cliff&from=noon&period=noon", "")
+	})
+}

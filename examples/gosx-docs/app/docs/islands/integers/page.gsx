@@ -9,14 +9,15 @@ type ExactCounterProps struct {
 //gosx:island
 component ExactCounter(props: ExactCounterProps) {
 	count := signal.New(props.Initial)
-	increment := func() { count.Set(count.Get() + 1) }
-	decrement := func() { count.Set(count.Get() - 1) }
+	step := func(delta int64) func() {
+		return func() { count.Set(count.Get() + delta) }
+	}
 	reset := func() { count.Set(props.Initial) }
 	return <section aria-label="Exact integer counter">
 		<p id="island-integer-value" aria-live="polite">{count.Get()}</p>
 		<div>
-			<button type="button" onClick={decrement}>Subtract one</button>
-			<button type="button" onClick={increment}>Add one</button>
+			<button type="button" onClick={step(-1)}>Subtract one</button>
+			<button type="button" onClick={step(1)}>Add one</button>
 			<button type="button" onClick={reset}>Reset</button>
 		</div>
 	</section>

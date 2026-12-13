@@ -44,7 +44,7 @@ func oracleFieldPolicies() map[string]string {
 		{"Program.Package Program.PackagePath Program.Dir", "compilation identity and source directory, not expression source"},
 		{"Program.Imports Import.Alias Import.Path", "import binding names and paths"},
 		{"Program.GoStructSchemas", "companion field type declarations used by strict component projection"},
-		{"Program.aotBindings aotSourceBindings.source aotSourceBindings.project aotSourceBindings.lower", "source name-resolution evidence, not node or expression payloads"},
+		{"Program.aotBindings aotSourceBindings.source aotSourceBindings.project aotSourceBindings.lower aotSourceBindings.importMemo islandImportMemo.dir islandImportMemo.imports islandImportMemo.exports", "source name-resolution evidence, not node or expression payloads"},
 		{"Component.Name Component.PropsType Component.PropsName", "component and parameter binding names"},
 		{"Component.PropsFields Component.PropsPaths Component.PropsSlices SlicePropSchema.Elem SlicePropSchema.Reads ComponentScope.SourcePropsPaths Program.aotScalarShadows Component.ClientProps Component.ClientTypes ClientValueSchema.Type ClientValueSchema.Ref ClientValueSchema.Element ClientValueSchema.Fields", "declared type evidence; scalar kinds are checked separately"},
 		{"Component.PropsFormActions", "form path metadata; actions are outside the scalar profile"},

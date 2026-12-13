@@ -723,6 +723,9 @@ type Points struct {
 	// rung; a ladder only gates layers that opt in. Toggling is instant (no
 	// transition) — the app choreographs any visual blending itself.
 	QualityGroup string
+	// MaterialAnims animates this points layer's material uniforms over time.
+	// See Mesh.MaterialAnims.
+	MaterialAnims []MaterialUniformAnim
 }
 
 // InstancedMesh renders N copies of one geometry with per-instance transforms.
@@ -766,6 +769,9 @@ type InstancedMesh struct {
 	CullKernelEntry string
 	CullRadius      float64
 	CullBackend     string
+	// MaterialAnims animates this instanced mesh's material uniforms over
+	// time. See Mesh.MaterialAnims.
+	MaterialAnims []MaterialUniformAnim
 }
 
 // SpreadProps serializes an InstancedMesh into the attribute map that the
@@ -872,6 +878,9 @@ type ComputeParticles struct {
 	// Native render: pipeline label is always "bundle.particles.render";
 	// the headless rasterizer twin dispatches by that label — do not change it.
 	RenderMaterial *CustomMaterial
+	// MaterialAnims animates this compute particle system's material
+	// uniforms over time. See Mesh.MaterialAnims.
+	MaterialAnims []MaterialUniformAnim
 }
 
 // WaterSystem declares a GPU heightfield water simulation with the pool and
@@ -1408,6 +1417,9 @@ type Model struct {
 	InState     *ModelProps
 	OutState    *ModelProps
 	Live        []string
+	// MaterialAnims animates this model's material uniforms over time.
+	// See Mesh.MaterialAnims.
+	MaterialAnims []MaterialUniformAnim
 }
 
 // Decal projects a planar texture or color marker into the scene. The initial
@@ -1881,6 +1893,9 @@ type StandardMaterial struct {
 	// value is solid; use Bool(true) to request the compatibility wireframe
 	// presentation explicitly.
 	Wireframe   *bool
+	// DoubleSided renders both faces of the surface. Nil is the default
+	// (front faces only); use Bool(true) to request double-sided rendering.
+	DoubleSided *bool
 	AlphaCutoff AlphaCutoff `json:"alphaCutoff,omitzero"`
 	// RimColor, RimPower and RimStrength add an optional fresnel-style
 	// glancing-angle highlight, additive on top of the lit surface. The term
@@ -3415,6 +3430,7 @@ func (l *graphLowerer) lowerPoints(pts Points, parent worldTransform) {
 	if pts.Material != nil {
 		applyMaterialToPointsIR(&record, *pts.Material)
 	}
+	l.materialTracks = append(l.materialTracks, materialMotionTracks(pts.MaterialAnims, "points:"+id)...)
 	l.validation.record(l.path, id, true)
 	l.points = append(l.points, record)
 }
@@ -3516,6 +3532,9 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 		}
 		if wireframe, ok := mapBool(materialProps["wireframe"]); ok {
 			record.Wireframe = Bool(wireframe)
+		}
+		if doubleSided, ok := mapBool(materialProps["doubleSided"]); ok {
+			record.DoubleSided = Bool(doubleSided)
 		}
 		if v, ok := materialProps["alphaCutoff"]; ok {
 			record.AlphaCutoff = alphaCutoffFromAny(v, true)
@@ -3660,6 +3679,7 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 		transforms = append(transforms, mat4FromTRS(worldPos, instanceRot, scl)...)
 	}
 	record.Transforms = transforms
+	l.materialTracks = append(l.materialTracks, materialMotionTracks(im.MaterialAnims, "instanced:"+id)...)
 	l.validation.record(l.path, id, true)
 	l.instancedMeshes = append(l.instancedMeshes, record)
 }
@@ -3733,6 +3753,7 @@ func (l *graphLowerer) lowerComputeParticles(cp ComputeParticles, parent worldTr
 	if cp.RenderMaterial != nil {
 		applyMaterialToComputeParticlesIR(&record, *cp.RenderMaterial)
 	}
+	l.materialTracks = append(l.materialTracks, materialMotionTracks(cp.MaterialAnims, "particles:"+id)...)
 	l.validation.record(l.path, id, false)
 	l.computeParticles = append(l.computeParticles, record)
 }
@@ -4084,6 +4105,7 @@ func (l *graphLowerer) lowerModel(model Model, parent worldTransform) {
 	record.MorphWeights = finiteMorphWeights(model.MorphWeights)
 	record.Attachments = lowerAttachments(model.Attachments)
 	record.JointScales = positiveJointScales(model.JointScales)
+	l.materialTracks = append(l.materialTracks, materialMotionTracks(model.MaterialAnims, "model:"+id)...)
 	l.validation.record(l.path, id, false)
 	l.models = append(l.models, record)
 	l.anchors[id] = world
@@ -4686,6 +4708,9 @@ func applyMaterialProps(record *ObjectIR, props map[string]any) {
 	if wireframe, ok := mapBool(props["wireframe"]); ok {
 		record.Wireframe = Bool(wireframe)
 	}
+	if doubleSided, ok := mapBool(props["doubleSided"]); ok {
+		record.DoubleSided = Bool(doubleSided)
+	}
 	if v, ok := props["alphaCutoff"]; ok {
 		record.AlphaCutoff = alphaCutoffFromAny(v, true)
 	}
@@ -5082,6 +5107,7 @@ func legacyMaterial(material Material) map[string]any {
 		props = map[string]any{}
 	}
 	setBool(props, "wireframe", standardMaterialWireframe(standard.Wireframe))
+	setBool(props, "doubleSided", standard.DoubleSided)
 	return props
 }
 
@@ -5183,6 +5209,7 @@ func applyMaterialToObjectIR(record *ObjectIR, material Material) {
 			record.BlendMode = string(m.BlendMode)
 		}
 		record.Wireframe = customMaterialWireframe(m)
+		record.DoubleSided = m.DoubleSided
 		record.AlphaCutoff = m.AlphaCutoff
 		record.CustomVertex = strings.TrimSpace(m.VertexGLSL)
 		record.CustomFragment = strings.TrimSpace(m.FragmentGLSL)
@@ -5269,6 +5296,7 @@ func applyStandardMaterialToObjectIR(record *ObjectIR, material StandardMaterial
 		record.BlendMode = string(material.BlendMode)
 	}
 	record.Wireframe = standardMaterialWireframe(material.Wireframe)
+	record.DoubleSided = material.DoubleSided
 	record.AlphaCutoff = material.AlphaCutoff
 	if material.RimColor != nil {
 		record.RimColor = copySpecularColor(material.RimColor)
@@ -5449,6 +5477,7 @@ func (m CustomMaterial) legacyMaterial() map[string]any {
 	}
 	out["materialKind"] = "custom"
 	setBool(out, "wireframe", customMaterialWireframe(m))
+	setBool(out, "doubleSided", m.DoubleSided)
 	setString(out, "customVertex", m.VertexGLSL)
 	setString(out, "customFragment", m.FragmentGLSL)
 	setString(out, "customVertexWGSL", m.VertexWGSL)

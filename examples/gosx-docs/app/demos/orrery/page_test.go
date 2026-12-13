@@ -138,7 +138,7 @@ func TestOrreryChoreographyCopyMatchesTheDeclaredCycle(t *testing.T) {
 			t.Errorf("phase legend missing %q", marker)
 		}
 	}
-	if !strings.Contains(page, "17 stable nodes") || !strings.Contains(page, "4 animation channels in 1 clip") {
+	if !strings.Contains(page, "18 stable nodes") || !strings.Contains(page, "4 animation channels in 1 clip") {
 		t.Error("budget list must match the declared scene budgets")
 	}
 }

@@ -28,11 +28,12 @@ func Page() Node {
 	return <article></article>
 }
 `)
-			if err := runCheck(page, &bytes.Buffer{}); err != nil {
-				t.Fatalf("runCheck: %v", err)
+			var out bytes.Buffer
+			if err := runPackageCheck(page, &out, true); err != nil {
+				t.Fatalf("check --types: %v\n%s", err, out.String())
 			}
-			if err := runCheckTypes(page, &bytes.Buffer{}); err != nil {
-				t.Fatalf("runCheckTypes: %v", err)
+			if !strings.Contains(out.String(), "types: ok") {
+				t.Fatalf("missing type-check result: %s", out.String())
 			}
 			if err := checkStrictProject(context.Background(), dir); err != nil {
 				t.Fatalf("build strict check: %v", err)

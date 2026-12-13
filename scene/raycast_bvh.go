@@ -112,11 +112,38 @@ func buildBVH(boxes []aabb) bvh {
 	if len(boxes) == 0 {
 		return bvh{}
 	}
-	tree := bvh{
-		nodes: make([]bvhNode, 0, len(boxes)),
-		order: make([]int32, len(boxes)),
+	var tree bvh
+	buildBVHInto(&tree, nil, boxes)
+	return tree
+}
+
+// buildBVHInto rebuilds tree in place, reusing its nodes/order buffers and the
+// supplied centers scratch (returned for reuse). Splits are recomputed fresh
+// from boxes every call; no split is carried over because box contents may
+// have changed even when slice identities did not.
+func buildBVHInto(tree *bvh, centers []Vector3, boxes []aabb) []Vector3 {
+	if len(boxes) == 0 {
+		tree.nodes = tree.nodes[:0]
+		tree.order = tree.order[:0]
+		return centers[:0]
 	}
-	centers := make([]Vector3, len(boxes))
+	// A median split creates leaves of at least two primitives except
+	// for a singleton root. One node per box bounds the entire tree.
+	if cap(tree.nodes) < len(boxes) {
+		tree.nodes = make([]bvhNode, 0, len(boxes))
+	} else {
+		tree.nodes = tree.nodes[:0]
+	}
+	if cap(tree.order) < len(boxes) {
+		tree.order = make([]int32, len(boxes))
+	} else {
+		tree.order = tree.order[:len(boxes)]
+	}
+	if cap(centers) < len(boxes) {
+		centers = make([]Vector3, len(boxes))
+	} else {
+		centers = centers[:len(boxes)]
+	}
 	for i := range boxes {
 		tree.order[i] = int32(i)
 		centers[i] = Vector3{
@@ -126,7 +153,18 @@ func buildBVH(boxes []aabb) bvh {
 		}
 	}
 	tree.split(boxes, centers, 0, int32(len(boxes)))
-	return tree
+	return centers
+}
+
+// Keep ordinary growth slack, but release large buffers when a scene shrinks.
+func shrinkToFit[T any](s []T) []T {
+	if cap(s) > 4*len(s)+1024 {
+		if len(s) == 0 {
+			return nil
+		}
+		return slices.Clone(s)
+	}
+	return s
 }
 
 // split builds the subtree that owns order[first : first+count] and returns its
@@ -795,6 +833,7 @@ type SceneAccelerator struct {
 	parents     rayParentResolver
 	prims       []accelPrim
 	boxes       []aabb
+	centers     []Vector3
 	tree        bvh
 	// buildThreshold is the pick radius the boxes were sized with. A query with a
 	// larger threshold pads the box tests by the excess.
@@ -806,6 +845,10 @@ type SceneAccelerator struct {
 	soups             map[soupBufferKey]Geometry
 	meshSoups         map[string]*triangleSoup
 	previousMeshSoups map[string]*triangleSoup
+	// spareMeshSoups is the cleared previous meshSoups map, held for reuse as
+	// the next build's meshSoups (double buffering). It holds no entries
+	// between updates: stale soups are cleared when it is parked here.
+	spareMeshSoups map[string]*triangleSoup
 }
 
 type soupBufferKey struct {
@@ -848,22 +891,24 @@ func (accel *SceneAccelerator) UpdateAtTime(graph Graph, seconds float64) {
 	accel.graph, accel.timeSeconds = graph, seconds
 	accel.parents = rayParentResolver{graph: graph, seconds: seconds}
 	if math.IsNaN(seconds) || math.IsInf(seconds, 0) {
-		clear(accel.prims)
-		accel.prims = accel.prims[:0]
-		accel.boxes = accel.boxes[:0]
-		accel.tree = bvh{}
-		accel.nodesVisited = 0
+		accel.dropGeometry()
 		return
 	}
 	accel.previousMeshSoups = accel.meshSoups
-	accel.meshSoups = nil
-	accel.soups = nil
+	accel.meshSoups = accel.spareMeshSoups
+	accel.spareMeshSoups = nil
+	clear(accel.soups)
 	clear(accel.prims)
 	accel.prims = accel.prims[:0]
 	for _, node := range graph.Nodes {
 		accel.flatten(node, identityTransform())
 	}
+	previous := accel.previousMeshSoups
 	accel.previousMeshSoups = nil
+	if previous != nil {
+		clear(previous)
+		accel.spareMeshSoups = previous
+	}
 	if cap(accel.boxes) < len(accel.prims) {
 		accel.boxes = make([]aabb, len(accel.prims))
 	} else {
@@ -872,7 +917,42 @@ func (accel *SceneAccelerator) UpdateAtTime(graph Graph, seconds float64) {
 	for i := range accel.prims {
 		accel.boxes[i] = sphereAABB(accel.prims[i].world.Position, accel.prims[i].radius)
 	}
-	accel.tree = buildBVH(accel.boxes)
+	accel.centers = buildBVHInto(&accel.tree, accel.centers, accel.boxes)
+	accel.releaseExcessCapacity()
+	if len(accel.prims) == 0 {
+		accel.dropGeometryRefs()
+	}
+}
+
+// dropGeometryRefs clears every per-build geometry cache without touching the
+// reusable slice/tree buffers' contents beyond their lengths.
+func (accel *SceneAccelerator) dropGeometryRefs() {
+	accel.soups = nil
+	accel.meshSoups = nil
+	accel.spareMeshSoups = nil
+	accel.previousMeshSoups = nil
+}
+
+// dropGeometry handles invalid-time and other unbuildable updates: no
+// primitive may answer a ray and no decoded soup may be retained.
+func (accel *SceneAccelerator) dropGeometry() {
+	clear(accel.prims)
+	accel.prims = accel.prims[:0]
+	accel.boxes = accel.boxes[:0]
+	accel.centers = accel.centers[:0]
+	accel.tree.nodes = accel.tree.nodes[:0]
+	accel.tree.order = accel.tree.order[:0]
+	accel.nodesVisited = 0
+	accel.dropGeometryRefs()
+	accel.releaseExcessCapacity()
+}
+
+func (accel *SceneAccelerator) releaseExcessCapacity() {
+	accel.prims = shrinkToFit(accel.prims)
+	accel.boxes = shrinkToFit(accel.boxes)
+	accel.centers = shrinkToFit(accel.centers)
+	accel.tree.nodes = shrinkToFit(accel.tree.nodes)
+	accel.tree.order = shrinkToFit(accel.tree.order)
 }
 
 // PrimitiveCount reports how many raycastable primitives the accelerator holds.
@@ -1125,12 +1205,16 @@ func (a *SceneAccelerator) flattenInstancedMesh(mesh InstancedMesh, parent world
 	localRadius, strokes := geometryBounds(mesh.Geometry)
 	stroke := float64(strokes * a.buildThreshold)
 	geometry := a.exactGeometry(mesh.Geometry, id)
+	// One known-size batch: grow once to the exact total so 10000 instances
+	// (or many small instanced nodes) never copy geometrically per append.
+	start := len(a.prims)
+	a.prims = slices.Grow(a.prims, count)[:start+count]
 	for i := 0; i < count; i++ {
 		position := vectorAt(mesh.Positions, i, Vector3{})
 		rotation := eulerAt(mesh.Rotations, i, Euler{})
 		world := combineTransforms(parent, localTransform(position, rotation))
 		scale := sanitizedScale(vectorAt(mesh.Scales, i, sceneUnitScale()))
-		a.append(accelPrim{
+		a.prims[start+i] = accelPrim{
 			geometry: geometry,
 			world:    world,
 			scale:    scale,
@@ -1140,7 +1224,7 @@ func (a *SceneAccelerator) flattenInstancedMesh(mesh InstancedMesh, parent world
 			stroked:  strokes > 0,
 			index:    i,
 			radius:   float64(localRadius*worldScaleBound(world, scale)) + stroke,
-		})
+		}
 	}
 }
 
@@ -1237,9 +1321,11 @@ func (a *SceneAccelerator) flattenPoints(points Points, parent worldTransform) {
 	}
 	world := combineTransforms(parent, localTransform(points.Position, points.Rotation))
 	id := strings.TrimSpace(points.ID)
+	start := len(a.prims)
+	a.prims = slices.Grow(a.prims, count)[:start+count]
 	for i := 0; i < count; i++ {
 		center := affinePoint(worldAffine(world), points.Positions[i])
-		a.append(accelPrim{
+		a.prims[start+i] = accelPrim{
 			world:    worldTransform{Position: center, Rotation: quaternion{W: 1}},
 			scale:    sceneUnitScale(),
 			id:       id,
@@ -1247,7 +1333,7 @@ func (a *SceneAccelerator) flattenPoints(points Points, parent worldTransform) {
 			pickable: true,
 			index:    i,
 			radius:   a.buildThreshold,
-		})
+		}
 	}
 }
 

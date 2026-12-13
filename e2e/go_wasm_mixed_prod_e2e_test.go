@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -166,12 +167,17 @@ func TestProductionBuildRunsMixedTinyGoAndStandardGoWASM(t *testing.T) {
 	initScript := `(() => {
 window.__gosx_mixed_events = [];
 document.addEventListener("gosx:engine:mounted", (event) => window.__gosx_mixed_events.push(event.detail));
-const original = WebAssembly.instantiateStreaming;
-window.__gosx_streaming_attempts = 0;
-WebAssembly.instantiateStreaming = function(...args) {
-  window.__gosx_streaming_attempts += 1;
-  return original.apply(this, args);
-};
+// The verified engine loader streams compilation while hashing the response.
+// The island path can instantiate directly. Count distinct modules so that
+// retrying one loader cannot satisfy the other loader's assertion.
+window.__gosx_streams = new Set();
+for (const method of ["compileStreaming", "instantiateStreaming"]) {
+  const original = WebAssembly[method];
+  WebAssembly[method] = function(response, ...args) {
+    Promise.resolve(response).then(r => window.__gosx_streams.add(new URL(r.url).pathname));
+    return original.call(this, response, ...args);
+  };
+}
 })()`
 	page := newBrowserPage(t, chrome, nil, 1280, 900, initScript, 90*time.Second)
 	if status := page.navigate(t, baseURL+"/"); status != http.StatusOK {
@@ -182,7 +188,7 @@ WebAssembly.instantiateStreaming = function(...args) {
 		Scripts              []string `json:"scripts"`
 		Sources              []string `json:"sources"`
 		ConstructorsIsolated bool     `json:"constructorsIsolated"`
-		StreamingAttempts    int      `json:"streamingAttempts"`
+		Streams              []string `json:"streams"`
 		Emitted              bool     `json:"emitted"`
 		EmitErrorSafe        string   `json:"emitErrorSafe"`
 	}
@@ -193,7 +199,7 @@ return {
   scripts: scripts.map((script) => script.dataset.gosxScript),
   sources: scripts.map((script) => script.getAttribute("src") || ""),
   constructorsIsolated: typeof window.Go === "function" && typeof window.__gosx_standard_go_wasm_ctor === "function" && window.Go !== window.__gosx_standard_go_wasm_ctor,
-  streamingAttempts: window.__gosx_streaming_attempts || 0,
+  streams: [...window.__gosx_streams],
   emitted: (window.__gosx_mixed_events || []).some((event) => event && event.detail && event.detail.payload && event.detail.payload.mounted === true),
   emitErrorSafe: mount && mount.dataset.emitErrorSafe || "",
 };
@@ -211,7 +217,7 @@ return {
 			t.Fatalf("browser consumed compatibility runtime URL %q", source)
 		}
 	}
-	if !state.ConstructorsIsolated || state.StreamingAttempts < 2 || !state.Emitted || state.EmitErrorSafe != "true" {
+	if !state.ConstructorsIsolated || len(state.Streams) < 2 || !slices.Contains(state.Streams, "/engines/"+engineName) || !state.Emitted || state.EmitErrorSafe != "true" {
 		t.Fatalf("mixed runtime state = %#v", state)
 	}
 	page.eval(t, `document.querySelector(".counter button:last-child").click()`, nil)
@@ -238,15 +244,17 @@ return {
 	}
 
 	fallbackInit := `(() => {
-const original = WebAssembly.instantiateStreaming;
 window.__gosx_forced_streaming_rejections = 0;
-WebAssembly.instantiateStreaming = function(response, imports) {
-  if (response && response.url && response.url.includes("/engines/")) {
-    window.__gosx_forced_streaming_rejections += 1;
-    return Promise.reject(new Error("forced MIME fallback"));
-  }
-  return original.call(this, response, imports);
-};
+for (const method of ["compileStreaming", "instantiateStreaming"]) {
+  const original = WebAssembly[method];
+  WebAssembly[method] = function(response, ...args) {
+    if (response && response.url && response.url.includes("/engines/")) {
+      window.__gosx_forced_streaming_rejections += 1;
+      return Promise.reject(new Error("forced MIME fallback"));
+    }
+    return original.call(this, response, ...args);
+  };
+}
 })()`
 	fallbackPage := newBrowserPage(t, chrome, nil, 1280, 900, fallbackInit, 90*time.Second)
 	fallbackPage.navigate(t, baseURL+"/")

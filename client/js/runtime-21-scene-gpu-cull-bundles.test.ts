@@ -1306,9 +1306,9 @@ test("cpu-cull S3-T5: no cullKernelWGSL on WebGL2 → draw-all (unchanged instan
 test("cpu-cull S3-T5b: WebGL instanced draw validates attribute capacity before drawArraysInstanced", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
 
-  assert.match(webgl, /function sceneInstancedAttributeCapacity\(data, components\)/,
+  assert.match(webgl, /function sceneInstancedAttributeCapacity\(data\s*,\s*components\s*\)/,
     "instanced path must measure typed-array capacity");
-  assert.match(webgl, /function bindInstancedVertexAttribute\(location, data, components, fallback\)/,
+  assert.match(webgl, /function bindInstancedVertexAttribute\(location\s*,\s*data\s*,\s*components\s*,\s*fallback\s*\)/,
     "instanced path must bind per-vertex attributes through a capacity-aware helper");
   assert.match(webgl, /gl\.disableVertexAttribArray\(location\);\s*\n\s*gl\.vertexAttrib4f\(location/,
     "short optional streams must use a constant attribute instead of a zero-length VBO");
@@ -1325,12 +1325,12 @@ test("cpu-cull S3-T5b: WebGL instanced draw validates attribute capacity before 
 test("cpu-cull S3-T5c: WebGL instanced draw disables stale unowned vertex attributes", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
 
-  assert.match(webgl, /function sceneDisableUnownedVertexAttribArrays\(allowed\)/,
+  assert.match(webgl, /function sceneDisableUnownedVertexAttribArrays\(allowed\s*\)/,
     "instanced path must clear stale global vertex attributes");
   assert.match(webgl, /sceneDisableUnownedVertexAttribArrays\(instancedAllowedAttribs\);/,
     "instanced path must clear stale attributes before drawArraysInstanced");
 
-  const fnMatch = webgl.match(/function sceneDisableUnownedVertexAttribArrays\(allowed\) \{[\s\S]*?\n    \}/);
+  const fnMatch = webgl.match(/function sceneDisableUnownedVertexAttribArrays\(allowed\s*\) \{[\s\S]*?\n    \}/);
   assert.ok(fnMatch, "reset helper source must be extractable");
   const ops = [];
   const context = {

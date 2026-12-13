@@ -63,7 +63,7 @@ func Page() Node {
 					<details class="orrery__technical">
 						<summary>Motion and render notes</summary>
 						<ul class="orrery__budgets" aria-label="Declared rendering and animation budgets">
-							<li>17 stable nodes</li>
+							<li>18 stable nodes</li>
 							<li>4 animation channels in 1 clip</li>
 							<li>2 material key tracks</li>
 							<li>220 seeded stars</li>

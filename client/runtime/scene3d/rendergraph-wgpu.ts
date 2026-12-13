@@ -200,7 +200,7 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
   if (!binding?.view) throw new Error("missing external view");
   const { view, texture } = binding, parent = (view as any).texture;
   if (parent && texture && parent !== texture) throw new Error("external texture mismatch");
-  return { view, texture };
+  return { view, texture: texture ?? parent };
 }
 (function () {
   const DEPTH_FORMATS: Record<string, boolean> = {
@@ -246,7 +246,7 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
     const mipLevelCount = raw.mipLevelCount ? raw.mipLevelCount | 0 : 1;
     if (sampleCount !== 1 && sampleCount !== 4) throw new Error("invalid sampleCount on " + name);
     if (sampleCount > 1 && mipLevelCount > 1) throw new Error("MSAA target " + name + " cannot use mipmaps");
-    const defaultUsage = (kind === "storage" || kind === "volume3d")
+    const defaultUsage = raw.lifetime === "external" ? [] : (kind === "storage" || kind === "volume3d")
       ? ["storage-binding", "texture-binding"]
       : ["render-attachment", "texture-binding"];
     const usage = [...new Set(raw.usage?.length ? raw.usage : defaultUsage)].sort();
@@ -750,8 +750,8 @@ function rgCheckExternals(state: { plan: CompiledRenderGraphPlan; owned: Set<unk
     }
   }
   for (const [name, binding] of Object.entries(bindings)) {
-    if (!binding.texture && state.plan.targets[name]!.externalAccess)
-      throw new Error("missing external texture identity for usage validation: " + name);
+    if (!binding.texture && state.plan.targets[name]!.externalAccess === "read-only")
+      throw new Error("missing external texture identity for history protection: " + name);
   }
   for (const { pass } of state.plan.orderedPasses) {
     if (rgOwnValue(frame?.skipPasses, pass.name)) continue;
@@ -763,7 +763,7 @@ function rgCheckExternals(state: { plan: CompiledRenderGraphPlan; owned: Set<unk
       // Opaque sibling views can alias a protected texture even when their identities differ.
       if (binding && !binding.texture && state.protectsHistory && edge.access !== "read")
         throw new Error("missing external texture identity for history protection: " + edge.target);
-      if (binding?.texture) rgCheckUsage(pass, edge, desc, binding);
+      if (binding) rgCheckUsage(pass, edge, desc, binding);
     }
   }
 }
@@ -784,13 +784,17 @@ function rgValidateTargetAccess(pass: RenderGraphPassSpec, targets: Record<strin
 
 function rgCheckUsage(pass: RenderGraphPassSpec, { target, access, loadOp }: RenderGraphEdgeSpec, desc: NormalizedTargetDesc, binding?: ExternalTargetBinding): void {
   const copy = pass.kind === "copy";
-  let mask = rgUsageMask(desc.usage);
-  if (binding) {
-    const usage = (binding.texture as any)?.usage;
-    mask &= Number.isSafeInteger(usage) && usage > 0 ? usage : 0;
+  let mask = desc.usage.length ? rgUsageMask(desc.usage) : undefined;
+  // Imported views may narrow their parent's usage. Opaque wrappers
+  // contribute no restriction, but a readable zero mask permits nothing.
+  if (binding) for (const resource of [binding.texture, binding.view]) {
+    let usage: unknown;
+    try { usage = (resource as any)?.usage; } catch { continue; }
+    if (typeof usage === "number" && Number.isSafeInteger(usage))
+      mask = mask === undefined ? usage : mask & usage;
   }
   const require = (bits: number, label: string) => {
-    if (!(mask & bits)) throw new Error(pass.name + ": missing " + label + " usage on " + target);
+    if (mask !== undefined && !(mask & bits)) throw new Error(pass.name + ": missing " + label + " usage on " + target);
   };
   if (access !== "read") {
     const kind = pass.kind === "compute" ? "storage-binding" : "render-attachment";

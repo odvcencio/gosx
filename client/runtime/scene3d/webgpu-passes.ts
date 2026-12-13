@@ -56,7 +56,7 @@
     return timingState.gpuTiming;
   }
 
-  function disableGPUTiming(timingState: any, timing) {
+  function disableGPUTiming(timingState: any, timing: any) {
     if (!timing || timing === false) return;
     if (timingState.gpuTiming === timing) timingState.gpuTiming = false;
     timingState.gpuTimingFailed = true;
@@ -66,7 +66,7 @@
     if (timingState.mount) timingState.queue("data-gosx-scene3d-webgpu-gpu-timing", "failed");
   }
 
-  function drainDeferredGPUResources(timingState: any, force) {
+  function drainDeferredGPUResources(timingState: any, force: any) {
     for (var i = timingState.failedGPUTimings.length - 1; i >= 0; i--) {
       if (!force && timingState.gpuTimingFrameSeq < timingState.failedGPUTimings[i].retireAfterFrame) continue;
       destroyGPUTimingResources(timingState.failedGPUTimings[i].timing);
@@ -130,7 +130,7 @@
               atMS: (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now(),
             };
             wgpuEmitGPUTiming(timingState.lastGPUPerformanceSample);
-            // @ts-ignore TS7005 -- readback initializes the frame sample asynchronously.
+            //
             timingState.lastGPUCompletionSample = sceneLatestGPUCompletion(timingState.lastGPUCompletionSample, timingState.lastGPUPerformanceSample);
             if (timingState.mount) {
               timingState.queue("data-gosx-scene3d-webgpu-gpu-ms", timingState.lastGPUPerformanceSample.gpuMS.toFixed(3));
@@ -150,7 +150,7 @@
     }
   }
 
-  function beginGPUFrameTiming(timingState: any, device: any, encoder) {
+  function beginGPUFrameTiming(timingState: any, device: any, encoder: any) {
     pollGPUTimingReadback(timingState, device);
     var timing = ensureGPUTiming(timingState, device);
     if (!timing || !encoder || timingState.gpuFrameTimerUnusable) return null;
@@ -178,7 +178,7 @@
     return null;
   }
 
-  function endGPUFrameTiming(timingState: any, encoder, token) {
+  function endGPUFrameTiming(timingState: any, encoder: any, token: any) {
     if (!token) return;
     try {
       encoder.beginComputePass({ label: "gosx-frame-timer-end", timestampWrites: {
@@ -253,7 +253,7 @@
   // Only the FIRST shadow pass is stamped. A second directional light opens a
   // second shadow pass, and the ring holds one pair, so stamping both would
   // report the second pass and hide the first.
-  function gpuPassTimestampWrites(timingState: any, passName) {
+  function gpuPassTimestampWrites(timingState: any, passName: any) {
     var ps = timingState.gpuPassTimingSlot;
     if (!ps) return null;
     var base = ps.index * SCENE_WEBGPU_PASS_STAMPS, o: any = { querySet: ps.timing.querySet };
@@ -290,7 +290,7 @@
   // endGPUPassTimingFrame resolves the slot into its readback buffer. Call it
   // once, after the last timed pass and before submit. finalView, when given,
   // is the presented image, and the frame-end marker is encoded on it.
-  function endGPUPassTimingFrame(timingState: any, encoder, finalView?: any) {
+  function endGPUPassTimingFrame(timingState: any, encoder: any, finalView?: any) {
     if (!timingState.gpuPassTimingSlot || !encoder) return;
     if (typeof encoder.resolveQuerySet !== "function" || typeof encoder.copyBufferToBuffer !== "function") {
       timingState.gpuPassTimingSlot = null;
@@ -346,9 +346,9 @@
   // recordGPUPassSample turns four raw timestamps into milliseconds. A zero or
   // decreasing pair means the implementation did not write that stamp, so the
   // reading is dropped rather than published as 0.
-  function recordGPUPassSample(timingState: any, slot, values) {
+  function recordGPUPassSample(timingState: any, slot: any, values: any) {
     if (!values || values.length < SCENE_WEBGPU_PASS_STAMPS) return;
-    var toMS = function(begin, end) {
+    var toMS = function(begin: any, end: any) {
       if (end <= begin) return -1;
       return Number(end - begin) / 1000000;
     };
@@ -424,9 +424,9 @@
     return sample;
   }
 
-  function getFrameTiming(timingState: any, device: any, lastDeviceLostInfo) {
+  function getFrameTiming(timingState: any, device: any, lastDeviceLostInfo: any) {
     pollGPUTimingReadback(timingState, device);
-    // @ts-ignore TS7005 -- readback initializes the frame sample asynchronously.
+    //
     return sceneWebGPUCompletionSnapshot(getPerformanceTimingStatus(timingState, device), timingState.lastGPUCompletionSample, timingState.gpuTimingDisposed, lastDeviceLostInfo);
   }
 
@@ -439,11 +439,11 @@
       return { available: passActive, active: passActive, pending: passPending, failed: !passActive, source: "gpu-pass-timestamp" };
     }
     var active = Boolean(timing && timing !== false && Array.isArray(timing.slots) && timingState.gpuTimingEncodingAvailable === true);
-    var pending = active && timingState.gpuTiming.slots.some(function(slot) { return slot && (slot.pending || slot.mapping); });
+    var pending = active && timingState.gpuTiming.slots.some(function(slot: any) { return slot && (slot.pending || slot.mapping); });
     return { available: active, active: active, pending: pending, failed: timingState.gpuTimingFailed, source: "gpu-timestamp" };
   }
 
-  function ensureScratch(meshState: any, name, length) {
+  function ensureScratch(meshState: any, name: any, length: any) {
     if (name === "positions") {
       if (!meshState.scratchPositions || meshState.scratchPositions.length < length) meshState.scratchPositions = new Float32Array(length);
       return meshState.scratchPositions;
@@ -463,7 +463,7 @@
     return new Float32Array(length);
   }
 
-  function wgpuCreateTrackedBuffer(meshState: any, device: any, usage, dataOrSize) {
+  function wgpuCreateTrackedBuffer(meshState: any, device: any, usage: any, dataOrSize: any) {
     var size = typeof dataOrSize === "number"
       ? wgpuAlignUp(Math.max(dataOrSize, 4), 4)
       : wgpuAlignUp(Math.max(dataOrSize.byteLength, 4), 4);
@@ -473,7 +473,7 @@
     return buffer;
   }
 
-  function wgpuUploadTrackedBuffer(meshState: any, device: any, usage, buffer, data, state) {
+  function wgpuUploadTrackedBuffer(meshState: any, device: any, usage: any, buffer: any, data: any, state: any) {
     var needed = wgpuAlignUp(Math.max(data && data.byteLength || 0, 4), 4);
     if (state && state.bytesChanged && wgpuTrackedBufferSize(buffer) < needed) {
       if (buffer && typeof buffer.destroy === "function") {
@@ -488,7 +488,7 @@
 
   // Owned snapshots compare once per frame/input, reusing storage on edits.
   // Fresh equal arrays and repeated passes skip allocation and uploads.
-  function wgpuStablePBRAttributeBuffer(meshState: any, device: any, slot, typedArray, owner = meshState.pbrSceneAttributeCache, bufferSlot = slot + "B") {
+  function wgpuStablePBRAttributeBuffer(meshState: any, device: any, slot: any, typedArray: any, owner = meshState.pbrSceneAttributeCache, bufferSlot = slot + "B") {
     var frame = owner[slot + "Frame"] || (owner[slot + "Frame"] = { epoch: -1, data: null });
     if (frame.epoch === meshState.instancedCacheOwnerEpoch && frame.data === typedArray && meshState.pointsEntryGPUBuffers.has(owner[bufferSlot])) return owner[bufferSlot];
     var snap = owner[slot];
@@ -501,7 +501,7 @@
     frame.epoch = meshState.instancedCacheOwnerEpoch; frame.data = typedArray;
     return buffer;
   }
-  function wgpuCachedTrackedBuffer(meshState: any, device: any, owner, slot, typedArray, usage, dynamic) {
+  function wgpuCachedTrackedBuffer(meshState: any, device: any, owner: any, slot: any, typedArray: any, usage: any, dynamic: any) {
     if (!owner || !typedArray) return null;
     // Cross-renderer staleness guard: if the buffer cached at owner[slot] was
     // created by a prior renderer (not in this renderer's pointsEntryGPUBuffers
@@ -523,9 +523,9 @@
       owner["_gosxWGPUMatBGCacheS"] = null;
     }
     if (typeof sceneCachedBuffer === "function") {
-      return sceneCachedBuffer(owner, typedArray, function(data) {
+      return sceneCachedBuffer(owner, typedArray, function(data: any) {
         return wgpuCreateTrackedBuffer(meshState, device, usage, data && data.byteLength || 4);
-      }, function(buffer, data, state) {
+      }, function(buffer: any, data: any, state: any) {
         return wgpuUploadTrackedBuffer(meshState, device, usage, buffer, data, state);
       }, { slot: slot, dynamic: !!dynamic });
     }
@@ -548,7 +548,7 @@
     return existing;
   }
 
-  function ensurePointsUniformGPUBuffer(meshState: any, device: any, owner, uniformData) {
+  function ensurePointsUniformGPUBuffer(meshState: any, device: any, owner: any, uniformData: any) {
     return wgpuCachedTrackedBuffer(meshState, device,
       owner,
       "_gosxWGPUPointsUniformBuffer",
@@ -558,7 +558,7 @@
     );
   }
 
-  function ensurePointsParticleVertexGPUBuffer(meshState: any, device: any, entry, particleData) {
+  function ensurePointsParticleVertexGPUBuffer(meshState: any, device: any, entry: any, particleData: any) {
     return wgpuCachedTrackedBuffer(meshState, device,
       entry,
       "_gosxWGPUPointsParticleVertexBuffer",
@@ -568,7 +568,7 @@
     );
   }
 
-  function webGPURetireRetainedMeshAttribute(meshState: any, entry, key) {
+  function webGPURetireRetainedMeshAttribute(meshState: any, entry: any, key: any) {
     var record = entry && entry.attributes && entry.attributes[key];
     if (!record) return;
     if (record.buffer) {
@@ -580,7 +580,7 @@
     delete entry.attributes[key];
   }
 
-  function webGPURetireRetainedMeshEntry(meshState: any, vertices, entry) {
+  function webGPURetireRetainedMeshEntry(meshState: any, vertices: any, entry: any) {
     if (!entry) return;
     var keys = Object.keys(entry.attributes || {});
     for (var i = 0; i < keys.length; i++) {
@@ -589,7 +589,7 @@
     meshState.retainedMeshAttributeCache.delete(vertices);
   }
 
-  function webGPUBeginRetainedMeshFrame(meshState: any, bundle) {
+  function webGPUBeginRetainedMeshFrame(meshState: any, bundle: any) {
     meshState.retainedMeshAttributeEpoch += 1;
     var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
     for (var i = 0; i < objects.length; i++) {
@@ -604,8 +604,8 @@
 
   function webGPUSweepRetainedMeshBuffers(meshState: any) {
     for (const pair of Array.from(meshState.retainedMeshAttributeCache.entries())) {
-      if (pair[1].lastSeenEpoch !== meshState.retainedMeshAttributeEpoch) {
-        webGPURetireRetainedMeshEntry(meshState, pair[0], pair[1]);
+      if ((pair as any)[1].lastSeenEpoch !== meshState.retainedMeshAttributeEpoch) {
+        webGPURetireRetainedMeshEntry(meshState, (pair as any)[0], (pair as any)[1]);
       }
     }
   }
@@ -633,7 +633,7 @@
     };
   }
 
-  function webGPUBindRetainedMeshAttribute(meshState: any, device: any, pass, slot, obj, key, components) {
+  function webGPUBindRetainedMeshAttribute(meshState: any, device: any, pass: any, slot: any, obj: any, key: any, components: any) {
     if (!obj || !obj.retainedGeometry || !obj.directVertices) return false;
     var count = webGPUObjectVertexCount(obj);
     var data = webGPUDirectAttribute(obj, key, count, components);
@@ -788,9 +788,9 @@
     }
     pass.setIndexBuffer(record.buffer, "uint32");
     return data.length;
-  } function webGPUSelenaIndexCount(meshState, device, pass: any, obj: any): number { return obj.directVertices || webGPUObjectIsSkinned(obj) ? webGPUBindRetainedMeshIndexBuffer(meshState, device, pass, obj) : 0; } // World-baked streams are already index-expanded
+  } function webGPUSelenaIndexCount(meshState: any, device: any, pass: any, obj: any): number { return obj.directVertices || webGPUObjectIsSkinned(obj) ? webGPUBindRetainedMeshIndexBuffer(meshState, device, pass, obj) : 0; } // World-baked streams are already index-expanded
 
-  function webGPUDefaultAttributeData(meshState: any, obj, key, count, tupleSize, defaults) {
+  function webGPUDefaultAttributeData(meshState: any, obj: any, key: any, count: any, tupleSize: any, defaults: any) {
     var direct = webGPUDirectAttribute(obj, key, count, tupleSize);
     if (direct) return direct;
     var stride = Math.max(1, tupleSize);
@@ -824,7 +824,7 @@
     return buffer;
   }
 
-  function webGPUElioEnsureOutputBuffer(meshState: any, device: any, record, paddedCount) {
+  function webGPUElioEnsureOutputBuffer(meshState: any, device: any, record: any, paddedCount: any) {
     var bytes = Math.max(4, paddedCount * 10 * 4);
     // Cross-renderer staleness guard: scene objects retain their skin records
     // across renderer rebuilds, but dispose() destroys every buffer tracked in
@@ -857,7 +857,7 @@
     return record && record.outputBuffer && meshState.pointsEntryGPUBuffers.has(record.outputBuffer) ? record : null;
   }
 
-  function webGPUElioSkinRecord(meshState: any, device: any, obj) {
+  function webGPUElioSkinRecord(meshState: any, device: any, obj: any) {
     if (!webGPUObjectIsSkinned(obj)) return null;
     meshState.ensureElioSkinPipeline();
     var count = webGPUObjectVertexCount(obj);
@@ -925,7 +925,7 @@
 
   // stamps, when given, returns the skinning pass's timestampWrites (or null);
   // it is asked only when the pass is really begun.
-  function updateElioSkinnedMeshes(meshState: any, device: any, bundle, encoder, stamps?: () => any) {
+  function updateElioSkinnedMeshes(meshState: any, device: any, bundle: any, encoder: any, stamps?: () => any) {
     var stats = { elioSkinningDispatches: 0, elioSkinningVertices: 0, elioSkinningOutputBytes: 0, elioSkinningKernel: "m31labs.dev/elio/stdlib.Skin" };
     var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
     var pass = null;
@@ -950,7 +950,7 @@
     return stats;
   }
 
-  function webGPUComputedMorphData(meshState: any, obj) {
+  function webGPUComputedMorphData(meshState: any, obj: any) {
     var morph = obj && obj.computedMorph;
     if (!morph || !meshState.computedMorphBindGroupLayout) return null;
     var requested = Math.max(0, Math.floor(sceneNumber(morph.count, sceneNumber(obj && obj.vertexCount, 0))));
@@ -978,7 +978,7 @@
     };
   }
 
-  function webGPUComputedMorphEnsureOutputBuffer(meshState: any, device: any, record, slot, count, components) {
+  function webGPUComputedMorphEnsureOutputBuffer(meshState: any, device: any, record: any, slot: any, count: any, components: any) {
     var bytes = Math.max(4, Math.max(0, Math.floor(sceneNumber(count, 0))) * Math.max(1, components) * 4);
     var buffer = record && record[slot];
     // Cross-renderer staleness guard: scene objects retain their morph
@@ -1012,7 +1012,7 @@
     return buffer;
   }
 
-  function webGPUComputedMorphRecord(meshState: any, device: any, obj) {
+  function webGPUComputedMorphRecord(meshState: any, device: any, obj: any) {
     var data = webGPUComputedMorphData(meshState, obj);
     if (!data) return null;
     meshState.ensureComputedMorphPipeline();
@@ -1061,7 +1061,7 @@
     return record;
   }
 
-  function updateComputedMorphMeshes(meshState: any, device: any, bundle, encoder) {
+  function updateComputedMorphMeshes(meshState: any, device: any, bundle: any, encoder: any) {
     var stats = { computedMorphDispatches: 0, computedMorphVertices: 0, computedMorphKernel: "m31labs.dev/gosx/scene3d.ComputedMorph" };
     var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
     var pass = null;
@@ -1085,7 +1085,7 @@
 
   // Selena chooses the vertex slots. Elio packs three deformed streams into
   // one buffer, while UVs and user attributes stay on the original geometry.
-  function webGPUBindElioSelenaAttribute(meshState: any, device: any, pass, obj, attr, count) {
+  function webGPUBindElioSelenaAttribute(meshState: any, device: any, pass: any, obj: any, attr: any, count: any) {
     const buffer = obj._gosxWGPUElioSkinOutputBuffer;
     const padded = obj._gosxWGPUElioSkinOutputPaddedCount;
     if (!buffer || !(padded >= count)) return false;
@@ -1100,7 +1100,7 @@
     return true;
   }
 
-  function webGPUBindElioSkinnedBuffers(meshState: any, device: any, pass, obj, count) {
+  function webGPUBindElioSkinnedBuffers(meshState: any, device: any, pass: any, obj: any, count: any) {
     var outputBuffer = obj && obj._gosxWGPUElioSkinOutputBuffer;
     if (!outputBuffer) return false;
     // One tracked buffer holds three contiguous paddedCount-sized regions:
@@ -1117,7 +1117,7 @@
     return true;
   }
 
-  function ensurePBRSceneAttributeBuffers(meshState: any, device: any, bundle) {
+  function ensurePBRSceneAttributeBuffers(meshState: any, device: any, bundle: any) {
     if (!bundle) return null;
     var vertexCount = webGPUSceneMeshVertexCount(bundle);
     if (vertexCount <= 0) return null;
@@ -1328,8 +1328,8 @@
       var iblR = uniformState.iblResources, key = [radiance.uri, irradiance.uri, brdf.uri, model].join("\u0000");
       if (iblR.key !== key) {
         iblR.key = key;
-        /* @ts-expect-error TS2554 -- omits trailing optional args */
-        for (const [k, d] of [["radiance", radiance], ["irradiance", irradiance], ["brdfLUT", brdf]] as [string, any][]) iblR[k] = wgpuLoadTexture(device, d.uri, gpuRes.textureCache, d);
+        //
+        for (const [k, d] of [["radiance", radiance], ["irradiance", irradiance], ["brdfLUT", brdf]] as [string, any][]) iblR[k] = (wgpuLoadTexture as any)(device, d.uri, gpuRes.textureCache, d);
       }
       var recs = [iblR.radiance, iblR.irradiance, iblR.brdfLUT], failed = recs.some((r) => r?.failed);
       var active = webGPUIBLRecordValid(recs[0], radiance, model) && webGPUIBLRecordValid(recs[1], irradiance, "lambert-sh9") && webGPUIBLRecordValid(recs[2], brdf, model);
@@ -1748,6 +1748,15 @@
     return pipeState[key];
   }
 
+  function wgpuDisposeShadowAlphaCutoutCache(gpuRes: any) {
+    if (!gpuRes || !gpuRes.shadowAlphaCutoutEntries) return;
+    for (const e of gpuRes.shadowAlphaCutoutEntries) destroyRendererGPUResource(e.buf);
+    gpuRes.shadowAlphaCutoutEntries.clear();
+    gpuRes.shadowAlphaCutoutPruneIter = null;
+    gpuRes.shadowAlphaCutoutCache = new WeakMap();
+    gpuRes.shadowAlphaCutoutData = null;
+  }
+
   function wgpuShadowAlphaCutoutBindGroup(drawState: any, device: any, mat: any, cutoff: number) {
     var gpuRes = drawState.gpuRes;
     if (!gpuRes || !drawState.pipeState.shadowAlphaCutoutLayout) return null;
@@ -1756,24 +1765,35 @@
     var record = url ? wgpuLoadTexture(device, url, gpuRes.textureCache, descriptor, "base-color", "srgb") : null;
     var texView = record && record.loaded && record.view ? record.view : gpuRes.placeholderView;
     var samp = wgpuMaterialSampler(device, gpuRes.linearSampler, descriptor, "base-color", gpuRes.owner);
-    var opacity = Math.max(0, Math.min(1, sceneNumber(mat && mat.opacity, 1)));
-    var owner = mat || gpuRes.defaultMaterialOwner;
-    var buf = owner._gosxShadowAlphaBuf;
-    if (!buf) {
-      buf = owner._gosxShadowAlphaBuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    var rawOpacity = sceneNumber(mat && mat.opacity, 1);
+    var opacity = Math.max(0, Math.min(1, rawOpacity));
+    var doubleSided = Boolean(mat && mat.doubleSided);
+    var owner = mat && (typeof mat === "object" || typeof mat === "function") ? mat : gpuRes.defaultMaterialOwner;
+    if (!gpuRes.shadowAlphaCutoutCache) gpuRes.shadowAlphaCutoutCache = new WeakMap();
+    if (!gpuRes.shadowAlphaCutoutEntries) gpuRes.shadowAlphaCutoutEntries = new Set();
+    if (!gpuRes.shadowAlphaCutoutData) gpuRes.shadowAlphaCutoutData = new Float32Array(4);
+    var byDevice = gpuRes.shadowAlphaCutoutCache.get(owner);
+    if (!byDevice) { byDevice = new Map(); gpuRes.shadowAlphaCutoutCache.set(owner, byDevice); }
+    var entry = byDevice.get(device);
+    if (!entry) {
+      if (!gpuRes.shadowAlphaCutoutPruneIter) gpuRes.shadowAlphaCutoutPruneIter = gpuRes.shadowAlphaCutoutEntries.values();
+      for (var pruned = 0; pruned < 4; pruned++) {
+        var next = gpuRes.shadowAlphaCutoutPruneIter.next();
+        if (next.done) { gpuRes.shadowAlphaCutoutPruneIter = null; break; }
+        if (!next.value.matRef.deref()) { destroyRendererGPUResource(next.value.buf); gpuRes.shadowAlphaCutoutEntries.delete(next.value); }
+      }
+      entry = { buf: device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }), device, matRef: new WeakRef(owner), cutoff: undefined, opacity: undefined, doubleSided: undefined, layout: null, texView: null, samp: null, bg: null };
+      byDevice.set(device, entry); gpuRes.shadowAlphaCutoutEntries.add(entry);
     }
-    device.queue.writeBuffer(buf, 0, new Float32Array([cutoff, opacity, mat && mat.doubleSided ? 1 : 0, 0]));
-    var cached = owner._gosxShadowAlphaBG;
-    if (cached && cached.device === device && cached.texView === texView && cached.samp === samp) return cached.bg;
-    var bg = device.createBindGroup({
-      layout: drawState.pipeState.shadowAlphaCutoutLayout,
-      entries: [
-        { binding: 0, resource: texView },
-        { binding: 1, resource: samp },
-        { binding: 2, resource: { buffer: buf } },
-      ],
-    });
-    owner._gosxShadowAlphaBG = { device: device, texView: texView, samp: samp, bg: bg };
+    if (entry.cutoff !== cutoff || entry.opacity !== rawOpacity || entry.doubleSided !== doubleSided) {
+      var data = gpuRes.shadowAlphaCutoutData; data[0] = cutoff; data[1] = opacity; data[2] = doubleSided ? 1 : 0; data[3] = 0;
+      device.queue.writeBuffer(entry.buf, 0, data);
+      entry.cutoff = cutoff; entry.opacity = rawOpacity; entry.doubleSided = doubleSided;
+    }
+    var layout = drawState.pipeState.shadowAlphaCutoutLayout;
+    if (entry.bg && entry.layout === layout && entry.texView === texView && entry.samp === samp) return entry.bg;
+    var bg = device.createBindGroup({ layout, entries: [{ binding: 0, resource: texView }, { binding: 1, resource: samp }, { binding: 2, resource: { buffer: entry.buf } }] });
+    entry.layout = layout; entry.texView = texView; entry.samp = samp; entry.bg = bg;
     return bg;
   }
   function pbrFragment(pipeState: any, device: any, detail: boolean, lean: boolean = false) {
@@ -2037,7 +2057,7 @@
     var stage = drawState._shadowArenaStage;
     if (!stage || !stage.count) return;
     // Slots are claimed in ascending order: the light's base matrix, then its casters.
-    wgpuWriteDirtyRuns(device, stage.buffer, stage.floats, drawState.shadowFrameBufferStride, stage.slots, stage.bytes, stage.count);
+    wgpuWriteDirtyRuns(device, stage.buffer, stage.floats, drawState.shadowFrameBufferStride, stage.slots, stage.bytes, stage.count, true);
     stage.count = 0;
   }
 
@@ -2200,6 +2220,7 @@
     var lightSlot = Math.floor(sceneNumber(shadowResource.lightSlot, 0));
     webGPUCrowdHost(drawState, device).drawShadow(pass, lightSlot);
     drawInstancedShadowMeshes(drawState, device, pass, bundle, lightSlot); if (drawState?.deformableHost?.hasActive()) { pass.setBindGroup(0, shadowBG, [baseMatrixOffset]); casterDraws += drawState.deformableHost.drawShadows(pass, lightMatrix, drawState, device); }
+    casterDraws += drawState.proceduralGeometry?.drawShadow?.(pass, lightMatrix, baseSlot) ?? 0;
     return casterDraws;
   }
 
@@ -2224,18 +2245,18 @@
     return false;
   }
 
-  function drawPBRObjects(drawState: any, device: any, pass: any, objectList: any, bundle: any, materials: any, frameBindGroup: any, blendMode: any, depthWrite: any, pbrBuffers: any, stats: any, frameRequest = null) {
+  function drawPBRObjects(drawState: any, device: any, pass: any, objectList: any, bundle: any, materials: any, frameBindGroup: any, blendMode: any, depthWrite: any, pbrBuffers: any, stats: any, frameRequest: any = null) {
     var lastMaterialIndex = -1;
     var lastReceiveShadow = null;
     var lastMaterialOwner = null;
     var lastModelOffset = -1;
     var currentPipelineKind = "";
     var objectDepthWrite = depthWrite, worldBuffersBound = false, lean = false;
-    function bindMeshAttribute(attr, obj, offset, count) {
+    function bindMeshAttribute(attr: any, obj: any, offset: any, count: any) {
       if (defRec) { if (defRec.bind(pass, attr)) return true; if (attr.source !== "custom") return false; }
       return webGPUBindPBRObjectAttribute(drawState.meshState, device, pass, pbrBuffers, attr, obj, offset, count);
     }
-    function bindPBRPipeline(reflected, material = Object.create(null), uv1 = "") {
+    function bindPBRPipeline(reflected: any, material = Object.create(null), uv1 = "") {
       var hasDetail = Boolean(material && material.detail), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material), surface = variant === true ? null : variant, ds = wgpuObjectIsDoubleSided(selenaObj, material);
       var kind = hasDetail ? sceneDetailVariantKey(sceneWebGPUPipelineKind(reflected, "pbr"), true) : (surface ? surface.key + ":" : "") + sceneWebGPUPipelineKind(reflected, "pbr");
       kind += ":" + objectDepthWrite + uv1 + (ds ? ":ds" : "");
@@ -2433,7 +2454,7 @@
   // webGPUSweepInstancedCacheOwners frees the cached buffers of instanced
   // meshes that have not drawn for 120 rendered frames.
   function webGPUSweepInstancedCacheOwners(drawState: any, device: any) { wgpuSweepInstancedGeometry(drawState, device);
-    drawState.instancedCacheOwners.forEach(function(owner, meshId) {
+    drawState.instancedCacheOwners.forEach(function(owner: any, meshId: any) {
       if (drawState.meshState.instancedCacheOwnerEpoch - owner.seenEpoch <= 120) return;
       var slots = Object.keys(owner).filter(function(slot) { return drawState.meshState.pointsEntryGPUBuffers.has(owner[slot]); });
       for (var i = 0; i < slots.length; i++) {
@@ -2504,7 +2525,7 @@
     wgpuRequirePipeline,
       bindAttribute: function(pass: any, slot: number, obj: any, key: string, components: number) { return webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, slot, obj, key, components); },
       bindIndex: function(pass: any, obj: any) { return webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj); },
-      materialGroup: function(record, materials) {
+      materialGroup: function(record: any, materials: any) {
         var index = sceneNumber(record.materialIndex, 0);
         return webGPUFrameMaterialGroup(drawState.uniformState.materialFrame, index, materials[index] || null, !!record.receiveShadow, false, function(m: any, r: any, o: any) { return createMaterialBindGroup(drawState.uniformState, drawState.gpuRes, drawState.meshState, device, m, r, o); });
       },
@@ -2603,7 +2624,7 @@
     }
   }
 
-  function webGPUShadowComputeBounds(drawState: any, device: any, bundle: any) {
+  function webGPUShadowComputeBounds(drawState: any, device: any, bundle: any, fallback: any = { minX: -10, minY: -10, minZ: -10, maxX: 10, maxY: 10, maxZ: 10 }) {
     var bounds = typeof sceneShadowComputeBounds === "function" ? sceneShadowComputeBounds(bundle) : null;
     var meshes = Array.isArray(bundle && bundle.instancedMeshes) ? bundle.instancedMeshes : [];
     for (var i = 0; i < meshes.length; i++) {
@@ -2614,7 +2635,7 @@
       if (!transforms) continue;
       bounds = expandInstancedBounds(bounds, mesh, transforms, count);
     }
-    return bounds || { minX: -10, minY: -10, minZ: -10, maxX: 10, maxY: 10, maxZ: 10 };
+    return bounds || fallback;
   }
 
   function drawInstancedShadowMeshes(drawState: any, device: any, pass: any, bundle: any, lightSlot = 0) {
@@ -2645,7 +2666,7 @@
     var dispatches = 0;
     var skipped = 0;
     var builtin = 0;
-    drawState.instancedCullSystems.forEach(function(record) {
+    drawState.instancedCullSystems.forEach(function(record: any) {
       var system = record && record.system;
       if (!system) return;
       dispatches += sceneNumber(system.dispatchCount, 0);
@@ -2754,16 +2775,16 @@
     }));
     return null;
   }
-  function buildAuthoredPointsVertexPipelineAsync(drawState: any, device: any, entry, blendMode, depthWrite, systemID) {
+  function buildAuthoredPointsVertexPipelineAsync(drawState: any, device: any, entry: any, blendMode: any, depthWrite: any, systemID: any) {
     return buildAuthoredParticleOrPointsPipelineAsync(drawState, device, entry, blendMode, depthWrite, systemID, false);
   }
-  function buildAuthoredParticleRenderPipelineAsync(drawState: any, device: any, entry, blendMode, depthWrite, systemID) {
+  function buildAuthoredParticleRenderPipelineAsync(drawState: any, device: any, entry: any, blendMode: any, depthWrite: any, systemID: any) {
     return buildAuthoredParticleOrPointsPipelineAsync(drawState, device, entry, blendMode, depthWrite, systemID, true);
   }
 
   // ensurePointsAuthoredUserUniformBuffer: allocates / updates a per-layer
   // user-uniform buffer from entry.customUniforms and shaderLayout.
-  function ensurePointsAuthoredUserUniformBuffer(drawState: any, device: any, entry, ownerKey, uniforms, layout) {
+  function ensurePointsAuthoredUserUniformBuffer(drawState: any, device: any, entry: any, ownerKey: any, uniforms: any, layout: any) {
     var uniformData = sceneSelenaUniformData({ customUniforms: uniforms, shaderLayout: layout }, null, null, drawState.selenaState.frame);
     if (!uniformData || uniformData.byteLength === 0) {
       // No user uniforms — create a minimal 16-byte placeholder so group(1) is always bound.
@@ -2790,7 +2811,7 @@
     drawState.lastComputeParticleTimeSeconds = null;
   }
 
-  function syncComputeParticleSystems(drawState: any, device: any, entries) {
+  function syncComputeParticleSystems(drawState: any, device: any, entries: any) {
     var activeIds = new Set();
     var records = [];
     var sourceEntries = Array.isArray(entries) ? entries : [];
@@ -2828,7 +2849,7 @@
     return records;
   }
 
-  function updateComputeParticleSystems(drawState: any, device: any, entries, encoder, timeSeconds) {
+  function updateComputeParticleSystems(drawState: any, device: any, entries: any, encoder: any, timeSeconds: any) {
     var currentTime = Number.isFinite(timeSeconds) ? timeSeconds : 0;
     var deltaTime = drawState.lastComputeParticleTimeSeconds == null
       ? 0
@@ -2843,12 +2864,12 @@
     return records;
   }
 
-  function colorPrimitiveOwner(drawState: any, name) {
+  function colorPrimitiveOwner(drawState: any, name: any) {
     if (!drawState.screenLineOwner[name]) drawState.screenLineOwner[name] = {};
     return drawState.screenLineOwner[name];
   }
 
-  function drawColorPrimitive(drawState: any, device: any, renderPass, entry, frameBindGroup) {
+  function drawColorPrimitive(drawState: any, device: any, renderPass: any, entry: any, frameBindGroup: any) {
     if (!entry || !entry.vertexCount) return false;
     var owner = entry.owner || colorPrimitiveOwner(drawState, entry.name || "primitive");
     var positions = toSceneFloat32Array(entry.positions);
@@ -2869,7 +2890,7 @@
     return true;
   }
 
-  function webGPUWorldLinePasses(drawState: any, bundle) {
+  function webGPUWorldLinePasses(drawState: any, bundle: any) {
     if (!hasWorldLineData(bundle)) return [];
     if (typeof buildSceneWorldDrawPlan === "function") {
       if (!drawState.worldDrawScratch && typeof createSceneWorldDrawScratch === "function") {
@@ -2900,7 +2921,7 @@
     }];
   }
 
-  function drawWorldLineEntries(drawState: any, device: any, renderPass, entries, passName, frameBindGroup) {
+  function drawWorldLineEntries(drawState: any, device: any, renderPass: any, entries: any, passName: any, frameBindGroup: any) {
     var drew = false;
     for (var i = 0; i < entries.length; i++) {
       var entry = entries[i];
@@ -2910,7 +2931,7 @@
     return drew;
   }
 
-  function webGPUThickLineRecord(drawState: any, bundle) {
+  function webGPUThickLineRecord(drawState: any, bundle: any) {
     if (!webGPUHasThickWorldLines(bundle) || !webGPUCanUseThickWorldLines(bundle)) return null;
     if (!bundle.worldPositions || !bundle.worldColors) return null;
     if (!drawState.thickLineScratch && typeof createSceneThickLineScratch === "function") {
@@ -2935,7 +2956,7 @@
     };
   }
 
-  function drawThickWorldLineEntries(drawState: any, device: any, renderPass, record, passName, frameBindGroup) {
+  function drawThickWorldLineEntries(drawState: any, device: any, renderPass: any, record: any, passName: any, frameBindGroup: any) {
     var scratch = record && record.scratch;
     var usedVerts = record && record.usedVerts || 0;
     if (!scratch || usedVerts <= 0) return false;
@@ -2958,7 +2979,7 @@
     return true;
   }
 
-  function drawScreenLines(drawState: any, device: any, renderPass, bundle, frameBindGroup) {
+  function drawScreenLines(drawState: any, device: any, renderPass: any, bundle: any, frameBindGroup: any) {
     if (!hasScreenLineData(bundle)) return false;
     var vertexCount = Math.max(0, Math.floor(sceneNumber(bundle.vertexCount, 0)));
     return drawColorPrimitive(drawState, device, renderPass, {
@@ -2975,7 +2996,7 @@
     }, frameBindGroup);
   }
 
-  function drawSurfaceEntries(drawState: any, device: any, renderPass, bundle, materials, passName, frameBindGroup) {
+  function drawSurfaceEntries(drawState: any, device: any, renderPass: any, bundle: any, materials: any, passName: any, frameBindGroup: any) {
     var entries = surfaceEntries(bundle, passName);
     if (!entries.length) return false;
     var blend = passName === "alpha" || passName === "additive" ? passName : "opaque";
@@ -2998,7 +3019,7 @@
     return drew;
   }
 
-  function resolveWebGPUSampleCount(drawState: any, bundle) {
+  function resolveWebGPUSampleCount(drawState: any, bundle: any) {
     var requested = sceneNumber(bundle && (bundle.msaaSamples != null ? bundle.msaaSamples : bundle.sampleCount), sceneNumber(drawState.rendererOptions.msaaSamples, 0));
     if (requested <= 1 && (drawState.rendererOptions.antialias === true || sceneBool(bundle && bundle.antialias, false) || sceneBool(bundle && bundle.msaa, false))) {
       requested = 4;
@@ -3011,7 +3032,7 @@
   // Points drawing (instanced billboard quads)
   // -----------------------------------------------------------------------
 
-  function drawPointsEntries(drawState: any, device: any, pass, bundle, cam, timeSeconds) {
+  function drawPointsEntries(drawState: any, device: any, pass: any, bundle: any, cam: any, timeSeconds: any) {
     var stats = webGPUEmptyPointDrawStats();
     var pointsArray = Array.isArray(bundle.points) ? bundle.points : [];
     if (pointsArray.length === 0) return stats;
@@ -3280,7 +3301,7 @@
   // covering `chars` (a string of needed glyphs). White-on-transparent so the
   // texture alpha = glyph coverage, matching the BoardText fragment's .a read.
   // Returns null when canvas rasterization is unavailable (e.g. node tests).
-  function ensureBoardGlyphAtlas(drawState: any, device: any, font, chars) {
+  function ensureBoardGlyphAtlas(drawState: any, device: any, font: any, chars: any) {
     var entry = drawState.boardGlyphAtlases.get(font);
     var needed = "";
     for (var ci = 0; ci < chars.length; ci++) {
@@ -3304,14 +3325,14 @@
     var pad = 2;
     var measureCanvas = boardCreateCanvas(8, 8);
     if (!measureCanvas) return null;
-    var mctx = measureCanvas.getContext("2d");
+    var mctx: any = measureCanvas.getContext("2d");
     // Need a real text-capable 2D context. The node test harness's fake
     // context lacks fillText/measureText, so glyph rasterization degrades to
     // null there (no GPU text) — the documented node-harness behavior; the
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ // DOM-overlay label path still runs unaffected.
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (!mctx || typeof mctx.fillText !== "function" || typeof mctx.measureText !== "function") return null;
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ mctx.font = font;
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ mctx.textBaseline = "alphabetic";
+    // DOM-overlay label path still runs unaffected.
+    if (!mctx || typeof mctx.fillText !== "function" || typeof mctx.measureText !== "function") return null;
+    mctx.font = font;
+    mctx.textBaseline = "alphabetic";
     var mm = mctx.measureText("Mg");
     var ascent = (mm && mm.actualBoundingBoxAscent > 0) ? mm.actualBoundingBoxAscent : sizePx * 0.8;
     var descent = (mm && mm.actualBoundingBoxDescent > 0) ? mm.actualBoundingBoxDescent : sizePx * 0.2;
@@ -3321,7 +3342,7 @@
     var metrics = [];
     var totalW = 0;
     for (var gi = 0; gi < allChars.length; gi++) {
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ var g = allChars[gi];
+      var g = allChars[gi];
       var adv = mctx.measureText(g).width;
       var cellW = Math.ceil(adv) + pad * 2;
       metrics.push({ ch: g, advance: adv, x: totalW, w: cellW });
@@ -3332,15 +3353,15 @@
 
     var atlasCanvas = boardCreateCanvas(atlasW, atlasH);
     if (!atlasCanvas) return null;
-    var actx = atlasCanvas.getContext("2d");
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (!actx) return null;
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ actx.clearRect(0, 0, atlasW, atlasH);
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ actx.font = font;
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ actx.textBaseline = "alphabetic";
+    var actx: any = atlasCanvas.getContext("2d");
+    if (!actx) return null;
+    actx.clearRect(0, 0, atlasW, atlasH);
+    actx.font = font;
+    actx.textBaseline = "alphabetic";
     actx.fillStyle = "#ffffff";
-    var glyphs = {};
+    var glyphs: any = {};
     for (var mi = 0; mi < metrics.length; mi++) {
-      /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ var me = metrics[mi];
+      var me = metrics[mi];
       actx.fillText(me.ch, me.x + pad, pad + ascent);
       glyphs[me.ch] = {
         u0: me.x / atlasW,
@@ -3385,17 +3406,17 @@
   // zoom — mirroring the line-width /zoom trick in render/boardgpu/boardgpu.go.
   // The frame MVP (scratchSelenaViewProjection, the same ortho2D MVP BoardFill
   // rects use) is consumed via sceneSelenaUniformData("mvp").
-  function drawBoardLabels(drawState: any, device: any, pass, bundle, blendMode, depthWrite) {
+  function drawBoardLabels(drawState: any, device: any, pass: any, bundle: any, blendMode: any, depthWrite: any) {
     var labels = Array.isArray(bundle.labels) ? bundle.labels : [];
-    /* @ts-expect-error TS2554 -- this call omits trailing arguments the JS caller has always been able to omit */ if (!labels.length) return;
-    var resource = getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, boardTextMaterial, blendMode, depthWrite);
+    if (!labels.length) return;
+    var resource = (getSelenaPipeline as any)(drawState.pipeState, drawState.selenaState, device, boardTextMaterial, blendMode, depthWrite);
     if (!resource) return;
 
     var cam = bundle.camera || {};
     var zoom = (typeof cam.z === "number" && cam.z > 0) ? cam.z : 1;
 
     // Group labels by font so each distinct font hits one atlas.
-    var byFont = {};
+    var byFont: Record<string, any[]> = Object.create(null);
     var fontOrder = [];
     for (var i = 0; i < labels.length; i++) {
       var lb = labels[i] || {};
@@ -3404,7 +3425,7 @@
       byFont[fnt].push(lb);
     }
 
-    var pipelineSet = false;
+    var pipelineSet = false, drawSlot = 0;
     for (var fi = 0; fi < fontOrder.length; fi++) {
       var font = fontOrder[fi];
       var group = byFont[font];
@@ -3472,9 +3493,9 @@
         );
         boardTextMaterial.customUniforms.textColor = [rgba[0], rgba[1], rgba[2]];
 
-        // Stable owner keyed by label id so the tracked buffers persist and are
-        // reused across frames (the label object itself is re-parsed per frame).
-        var ownerKey = (typeof label.id === "string" && label.id) ? label.id : ("__bt:" + font + ":" + li);
+        // All three buffers are rewritten for each draw. A slot must be
+        // unique across font groups within one pass, even for duplicate IDs.
+        var ownerKey = drawSlot++;
         var owner = drawState.boardTextOwners.get(ownerKey);
         if (!owner) { owner = {}; drawState.boardTextOwners.set(ownerKey, owner); }
         var uniformData = sceneSelenaUniformData(boardTextMaterial, null, null, drawState.selenaState.frame);
@@ -3526,7 +3547,7 @@
     drawState.scenePicker = createSceneWebGPUPicker(device, {
       viewProjection: function() { return drawState.uniformState.scratchSelenaViewProjection; },
       meshPositions: function() { return drawState.activePickMeshPositions && drawState.activePickMeshPositions.positions || null; },
-      bindMeshPositions: function(pass, slot, record, vertexOffset, vertexCount, obj) {
+      bindMeshPositions: function(pass: any, slot: any, record: any, vertexOffset: any, vertexCount: any, obj: any) {
         if (obj && obj.retainedGeometry) {
           return webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, slot, obj, "positions", 3);
         }
@@ -3540,7 +3561,7 @@
       // Do NOT route pick failures through reportWebGPUFrameError. That
       // counter drives the mount watchdog that falls the whole scene back to
       // WebGL. A pick that cannot allocate must degrade picking alone.
-      onError: function(message) { console.warn("[gosx] WebGPU pick unavailable:", message); },
+      onError: function(message: any) { console.warn("[gosx] WebGPU pick unavailable:", message); },
     });
     return drawState.scenePicker;
   }
@@ -3549,7 +3570,7 @@
   // space values — pass the same numbers you pass sceneScreenToRay. The
   // callback receives a hit record shaped exactly like sceneRaycastPick's, or
   // null for background. It runs one to two frames later; nothing blocks.
-  function queuePick(drawState: any, device: any, x, y, width, height, callback) {
+  function queuePick(drawState: any, device: any, x: any, y: any, width: any, height: any, callback: any) {
     var picker = ensureScenePicker(drawState, device);
     if (!picker) {
       if (typeof callback === "function") callback(null);
@@ -3560,20 +3581,20 @@
 
   var WEBGPU_DIAGNOSTIC_ATTRIBUTE_INTERVAL_MS = 250;
   function sceneWebGPUCanvasConfiguration(telemetryState: any) {
-    var config = {
+    var config: any = {
       device: telemetryState.rawDevice,
       format: telemetryState.presentationFormat,
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
       alphaMode: telemetryState.activePresentation.alphaMode,
       colorSpace: telemetryState.activePresentation.colorSpace,
     };
-    /* @ts-expect-error TS2339 -- this object literal grows fields after construction; TypeScript does not apply evolving-object inference to .ts files (only to checkJs .js files) */ if (telemetryState.activePresentation.toneMappingMode) {
+    if (telemetryState.activePresentation.toneMappingMode) {
       config.toneMapping = { mode: telemetryState.activePresentation.toneMappingMode };
     }
     return config;
   }
 
-  function sceneWebGPUSurfaceKey(telemetryState: any, device: any, canvas) {
+  function sceneWebGPUSurfaceKey(telemetryState: any, device: any, canvas: any) {
     var p = telemetryState.activePresentation || {};
     return [
       canvas ? canvas.width : 0,
@@ -3600,7 +3621,7 @@
   // the work being drawn. It pinned frames to a multiple of the display refresh on
   // Apple hardware while D3D12/NVIDIA drivers, which make a redundant configure()
   // nearly free, showed no symptom at all.
-  function configureWebGPUCanvas(telemetryState: any, device: any, canvas) {
+  function configureWebGPUCanvas(telemetryState: any, device: any, canvas?: any) {
     var target = canvas || (telemetryState.gpuCtx && telemetryState.gpuCtx.canvas) || null;
     var key = sceneWebGPUSurfaceKey(telemetryState, device, target);
     if (key === telemetryState.configuredSurfaceKey) return false;
@@ -3609,7 +3630,7 @@
     return true;
   }
 
-  function queueWebGPUAttribute(telemetryState: any, name, value) {
+  function queueWebGPUAttribute(telemetryState: any, name: any, value: any) {
     if (telemetryState.webGPUPendingAttributes[name] === value) return;
     telemetryState.webGPUPendingAttributes[name] = value;
     if (!telemetryState.webGPUAttributeFormatting) scheduleWebGPUAttributeMirror(telemetryState);
@@ -3628,7 +3649,7 @@
     if (telemetryState.webGPUAttributeTimer && typeof telemetryState.webGPUAttributeTimer.unref === "function") telemetryState.webGPUAttributeTimer.unref();
   }
 
-  function mirrorWebGPUAttributes(telemetryState: any, mount) {
+  function mirrorWebGPUAttributes(telemetryState: any, mount: any) {
     if (telemetryState.webGPUAttributeTimer !== null) clearTimeout(telemetryState.webGPUAttributeTimer);
     telemetryState.webGPUAttributeTimer = null;
     if (telemetryState.webGPUAttributeMount !== mount) {
@@ -3770,7 +3791,7 @@
     mirrorWebGPUAttributes(telemetryState, mount);      } finally { telemetryState.webGPUAttributeFormatting = false; }
   }
 
-  function reportWebGPUFrameError(telemetryState: any, message) {
+  function reportWebGPUFrameError(telemetryState: any, message: any) {
     var text = String(message || "").slice(0, 500);
     if (!text) return;
     // Unlike webGPUErrorReportCount below (capped at 3 lifetime emits so a
@@ -3822,7 +3843,7 @@
     if (!device || !telemetryState.pendingWebGPUErrorScope || typeof device.popErrorScope !== "function") return;
     telemetryState.pendingWebGPUErrorScope = false;
     try {
-      device.popErrorScope().then(function(error) {
+      device.popErrorScope().then(function(error: any) {
         if (error) {
           telemetryState.pipelineGuard.uncaptured({ error: error });
         } else if (submitted) {
@@ -3835,7 +3856,7 @@
             mirrorWebGPUFrameAttributes(telemetryState);
           }
         }
-      }).catch(function(error) {
+      }).catch(function(error: any) {
         var message = error && error.message ? error.message : String(error);
         if (isWebGPUErrorScopeLifecycleMessage(message)) return;
         reportWebGPUFrameError(telemetryState, message);
@@ -3846,7 +3867,7 @@
       reportWebGPUFrameError(telemetryState, message);
     }
   }
-  function sceneWebGPUFactoryFailure(canvas: any, reason) {
+  function sceneWebGPUFactoryFailure(canvas: any, reason: any): any {
     var text = String(reason || "unknown");
     try {
       if (typeof window !== "undefined") {
@@ -3867,7 +3888,7 @@
     console.warn("[gosx] WebGPU factory unavailable:", text);
     return null;
   }
-  function rendererDeviceStillActive(device: any, scopedDevice) {
+  function rendererDeviceStillActive(device: any, scopedDevice: any) {
     return !!device && device === scopedDevice;
   }
   function sceneWebGPUWaterDebugMode(canvas: any) {
@@ -3977,7 +3998,7 @@
     prepareBundlePointList(s, device, bundle.points, false); prepareBundlePointList(s, device, bundle.computeParticles, true);
     if (s.drawState.computeParticleSystems && bundle.computeParticles && bundle.computeParticles.length) syncComputeParticleSystems(s.drawState, device, bundle.computeParticles);
   }
-  function supportsBundle(bundle) { return !webGPUUnsupportedLineStyles(bundle) && webGPUCanUseThickWorldLines(bundle); }
+  function supportsBundle(bundle: any) { return !webGPUUnsupportedLineStyles(bundle) && webGPUCanUseThickWorldLines(bundle); }
   // Demote post-FX after sustained frame errors, clearing resources until restore.
   function disablePostProcessing(s: any) {
     if (s.postFXForceDisabled) return false;
