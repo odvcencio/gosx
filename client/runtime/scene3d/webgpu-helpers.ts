@@ -611,14 +611,14 @@
   }
 
   // Default: merge only overlapping/touching payloads, excluding stride padding, and never bridge sparse slots.
-  // Opt-in (coalesceAdjacentSlots, stride <= 256): merge 4+ contiguous slots up to 32768 bytes,
+  // Opt-in (coalesceAdjacentSlots, stride <= 256): merge 16+ contiguous slots up to 32768 bytes,
   // including interior padding, ending exactly at the last payload.
   function wgpuWriteDirtyRuns(device: any, buffer: any, data: Float32Array, strideBytes: number, slots: number[], bytes: number[], count: number, coalesceAdjacentSlots?: boolean) {
     var padded = coalesceAdjacentSlots && strideBytes > 0 && strideBytes <= 256;
     for (var i = 0; i < count;) {
       var start = slots[i] * strideBytes, end = start + bytes[i], run = i;
-      if (padded) while (run - i < 3 && run + 1 < count && slots[run + 1] === slots[run] + 1 && slots[run + 1] * strideBytes + bytes[run + 1] - start <= 32768) run++;
-      var mergePadded = padded && run - i >= 3;
+      if (padded) while (run - i < 15 && run + 1 < count && slots[run + 1] === slots[run] + 1 && slots[run + 1] * strideBytes + bytes[run + 1] - start <= 32768) run++;
+      var mergePadded = padded && run - i >= 15;
       for (i++; i < count; i++) {
         var slotStart = slots[i] * strideBytes;
         if (mergePadded ? slots[i] !== slots[i - 1] + 1 || slotStart + bytes[i] - start > 32768 : slotStart > end) break;

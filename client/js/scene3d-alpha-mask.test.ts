@@ -11,6 +11,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { stripTypeScriptTypes } = require("node:module");
 const ts = require("../runtime/node_modules/typescript");
 const { loadMaterialOverride } = require("./scene3d-material-override-fixture.ts");
 
@@ -50,7 +51,7 @@ function sliceBetween(source, startMarker, endMarker) {
 }
 
 function runFragment(context, source, filename) {
-  vm.runInContext(source, context, { filename });
+  vm.runInContext(stripTypeScriptTypes(source, { mode: "strip" }), context, { filename });
 }
 
 const SCENE_FRAGMENT_FILES = [

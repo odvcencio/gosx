@@ -3,51 +3,51 @@
 // in Go and render their own markup; this host owns browser state and disposal.
 (function() {
   "use strict";
-  const register = window.__gosx_register_bootstrap_feature;
+  const register = (window as any).__gosx_register_bootstrap_feature;
   if (typeof register !== "function") return;
   register("hub-document", function() {
-    let views = [];
+    let views: any[] = [];
 
-    function mount(entry) {
+    function mount(entry: any) {
       const config = entry.document;
-      const root = document.getElementById(config.rootId);
-      const source = root?.querySelector("textarea[data-gosx-document-source]");
+      const root: any = document.getElementById(config.rootId);
+      const source: any = root?.querySelector("textarea[data-gosx-document-source]");
       if (!root || !source) return null;
-      const find = name => root.querySelector("[data-gosx-document-" + name + "]");
+      const find = (name: any): any => root.querySelector("[data-gosx-document-" + name + "]");
       const preview = find("preview"), cursors = find("cursors");
-      const listeners = [], peers = new Map();
+      const listeners: any[] = [], peers: any = new Map();
       const events = config.events;
       let version = config.version, serverText = source.value, lastVersion = -1;
-      let previewText = source.value, changedBlocks = [];
-      let layoutText = null, layoutRevision = 0, lineStarts = [];
-      let disposed = false, dirty = false, composing = false, sent = null, selfID = "";
-      let editTimer = null, cursorTimer = null, sweepTimer = null, flashTimer = null;
-      let frame = null, sweepAt = 0, lastCursorAt = 0, syncSocket = null;
+      let previewText = source.value, changedBlocks: any[] = [];
+      let layoutText: any = null, layoutRevision = 0, lineStarts: any[] = [];
+      let disposed = false, dirty = false, composing = false, sent: any = null, selfID = "";
+      let editTimer: any = null, cursorTimer: any = null, sweepTimer: any = null, flashTimer: any = null;
+      let frame: any = null, sweepAt = 0, lastCursorAt = 0, syncSocket: any = null;
       const encoder = new TextEncoder();
       const canvas = document.createElement("canvas");
       const measure = canvas.getContext?.("2d");
 
-      function listen(target, type, callback, options) {
+      function listen(target: any, type: any, callback: any, options?: any) {
         target.addEventListener(type, callback, options);
         listeners.push(() => target.removeEventListener(type, callback, options));
       }
-      function text(name, value) {
+      function text(name: any, value: any) {
         const node = find(name);
         if (node) node.textContent = String(value);
       }
-      function status(value) { text("status", value); }
-      function record() { return window.__gosx?.hubs?.get(entry.id); }
-      function send(event, data) {
-        const hub = record();
+      function status(value: any) { text("status", value); }
+      function record(): any { return (window as any).__gosx?.hubs?.get(entry.id); }
+      function send(event: any, data: any) {
+        const hub: any = record();
         if (!hub || hub.disposed || hub.suspended || hub.socket?.readyState !== 1) return false;
         try { hub.socket.send(JSON.stringify({event, data})); return true; }
         catch (_) { return false; }
       }
       function sync() {
-        const socket = record()?.socket;
+        const socket: any = record()?.socket;
         if (socket && socket !== syncSocket && send(events.sync, {})) syncSocket = socket;
       }
-      function connected(open) {
+      function connected(open: any) {
         root.setAttribute("data-gosx-document-connected", open ? "true" : "false");
         if (open) { sync(); if (!dirty) status(lastVersion >= 0 ? "synced" : "connected"); }
         else { sent = null; status(dirty ? "offline · edit kept locally" : "reconnecting…"); }
@@ -90,20 +90,20 @@
 
       // Best-effort selection mapping for a last-write-wins replacement. This
       // preserves positions outside the changed range, including UTF-16 offsets.
-      function replaceText(value) {
+      function replaceText(value: any) {
         const previous = source.value;
         if (previous === value) return;
         let prefix = 0, suffix = 0;
         while (prefix < previous.length && prefix < value.length && previous[prefix] === value[prefix]) prefix++;
         while (suffix < previous.length - prefix && suffix < value.length - prefix && previous[previous.length - 1 - suffix] === value[value.length - 1 - suffix]) suffix++;
-        const map = offset => Math.min(value.length, offset <= prefix ? offset : offset >= previous.length - suffix ? offset + value.length - previous.length : value.length - suffix);
+        const map = (offset: any) => Math.min(value.length, offset <= prefix ? offset : offset >= previous.length - suffix ? offset + value.length - previous.length : value.length - suffix);
         const start = map(source.selectionStart), end = map(source.selectionEnd), direction = source.selectionDirection;
         const top = source.scrollTop, left = source.scrollLeft;
         source.value = value;
         source.setSelectionRange(start, end, direction);
         source.scrollTop = top; source.scrollLeft = left;
       }
-      function snapshot(value) {
+      function snapshot(value: any) {
         if (!value || typeof value.text !== "string" || !Number.isSafeInteger(value.version) || value.version < version) return;
         if (value.version === lastVersion && value.text !== serverText) return;
         if (encoder.encode(value.text).byteLength > config.maxTextBytes) return;
@@ -133,7 +133,7 @@
           while (first < oldLines.length && first < newLines.length && oldLines[first] === newLines[first]) first++;
           let oldEnd = oldLines.length - 1, newEnd = newLines.length - 1;
           while (oldEnd > first && newEnd > first && oldLines[oldEnd] === newLines[newEnd]) { oldEnd--; newEnd--; }
-          if (preview) for (const block of preview.querySelectorAll("[data-gosx-document-line-start], [data-mdpp-source-line]")) {
+          if (preview) for (const block of (preview.querySelectorAll("[data-gosx-document-line-start], [data-mdpp-source-line]") as any)) {
             const start = Number(block.getAttribute("data-gosx-document-line-start") || block.getAttribute("data-mdpp-source-line"));
             const end = Number(block.getAttribute("data-gosx-document-line-end") || block.getAttribute("data-mdpp-source-end-line"));
             if (start <= newEnd + 1 && end >= first + 1) {
@@ -152,7 +152,7 @@
         schedulePositions();
       }
 
-      function removePeer(id) {
+      function removePeer(id: any) {
         const peer = peers.get(id);
         if (peer) { peer.node.remove(); peers.delete(id); }
       }
@@ -173,10 +173,10 @@
           armSweep();
         }, Math.max(0, next - Date.now()));
       }
-      function color(value) {
+      function color(value: any) {
         return typeof value === "string" && /^#[0-9a-f]{3,8}$/i.test(value) ? value : "#9ca3af";
       }
-      function peer(value) {
+      function peer(value: any) {
         if (!cursors || !value || typeof value.id !== "string" || value.id === selfID || !Number.isSafeInteger(value.offset) || value.offset < 0) return;
         let current = peers.get(value.id);
         if (!current) {
@@ -227,7 +227,7 @@
       function schedulePositions() {
         if (frame == null && peers.size) frame = requestAnimationFrame(positionPeers);
       }
-      function hubEvent(event) {
+      function hubEvent(event: any) {
         const message = event.detail;
         if (disposed || !message || message.hubID !== entry.id) return;
         const value = message.data;
@@ -246,7 +246,7 @@
               selfID = value.id; removePeer(selfID); armSweep();
               text("identity", "You: " + String(value.name || "Editor"));
               const identity = find("identity");
-              if (identity) identity.style.color = color(value.color);
+              if (identity) (identity as any).style.color = color(value.color);
             }
             break;
         }
@@ -254,7 +254,7 @@
       listen(document, "gosx:hub:event", hubEvent);
       // Navigation announces pending state before disposing shared transports.
       // Commit a debounced edit while this page still owns its open socket.
-      listen(document, "gosx:navigation:state", event => {
+      listen(document, "gosx:navigation:state", (event: any) => {
         if (event.detail?.state?.phase === "pending") sendEdit();
       });
       listen(source, "input", localInput);
@@ -263,11 +263,11 @@
       for (const type of ["keyup", "mouseup", "select", "focus"]) listen(source, type, scheduleCursor);
       listen(source, "scroll", schedulePositions, {passive: true});
       listen(window, "resize", schedulePositions, {passive: true});
-      listen(root, "click", event => {
+      listen(root, "click", (event: any) => {
         const button = event.target?.closest?.("button[data-gosx-document-view]");
         if (!button || !root.contains(button)) return;
         root.setAttribute("data-gosx-document-view", button.getAttribute("data-gosx-document-view"));
-        for (const item of root.querySelectorAll("button[data-gosx-document-view]")) item.setAttribute("aria-pressed", item === button ? "true" : "false");
+        for (const item of (root.querySelectorAll("button[data-gosx-document-view]") as any)) item.setAttribute("aria-pressed", item === button ? "true" : "false");
       });
       // All feature factories finish mounting in this turn, including hubs.
       // A reused connection has no new open event, so explicitly resynchronize.
@@ -288,7 +288,7 @@
     }
     function dispose() { for (const view of views) view.dispose(); views = []; }
     return {
-      runtimeReady(manifest) {
+      runtimeReady(manifest: any) {
         dispose();
         for (const entry of manifest?.hubs || []) if (entry.document) {
           const view = mount(entry); if (view) views.push(view);

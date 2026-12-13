@@ -12,7 +12,7 @@
 
   if (typeof window === "undefined" || typeof document === "undefined") return;
 
-  function gosxResponseJSON(response) {
+  function gosxResponseJSON(response: any) {
     if (!response) return Promise.resolve(null);
     const candidate = typeof response.clone === "function" ? response.clone() : response;
     if (candidate && typeof candidate.json === "function") {
@@ -26,13 +26,13 @@
   // leave work running after navigation or fragment replacement. The key
   // namespace is scoped: two mounted surfaces may both schedule "preview"
   // without cancelling each other.
-  function gosxCreateSchedulerScope(parentSignal) {
-    const timers = new Map();
-    const frames = new Map();
+  function gosxCreateSchedulerScope(parentSignal: any) {
+    const timers: Map<any, any> = new Map();
+    const frames: Map<any, any> = new Map();
     let disposed = false;
     let parentCleanup = function () {};
 
-    const cancelTimer = (key) => {
+    const cancelTimer = (key: any) => {
       const scheduleKey = String(key || "default");
       const record = timers.get(scheduleKey);
       if (!record) return;
@@ -40,7 +40,7 @@
       if (typeof clearTimeout === "function") clearTimeout(record.id);
     };
 
-    const cancelFrame = (key) => {
+    const cancelFrame = (key: any) => {
       const frameKey = String(key || "default");
       const record = frames.get(frameKey);
       if (!record) return;
@@ -55,13 +55,13 @@
       }
     };
 
-    const schedule = (key, callback, delay) => {
+    const schedule = (key: any, callback: any, delay: any) => {
       const scheduleKey = String(key || "default");
       cancelTimer(scheduleKey);
       if (disposed || typeof callback !== "function" || typeof setTimeout !== "function") {
         return function () {};
       }
-      const record = { id: null };
+      const record: any = { id: null as number | null };
       const run = () => {
         if (timers.get(scheduleKey) !== record || disposed) return;
         timers.delete(scheduleKey);
@@ -75,7 +75,7 @@
       };
     };
 
-    const frame = (key, callback) => {
+    const frame = (key: any, callback: any) => {
       const frameKey = String(key || "default");
       cancelFrame(frameKey);
       if (disposed || typeof callback !== "function") return function () {};
@@ -83,14 +83,14 @@
       const hasScheduler = Boolean(motionScheduler && typeof motionScheduler.request === "function");
       const hasRAF = typeof window.requestAnimationFrame === "function";
       if (!hasScheduler && !hasRAF && typeof setTimeout !== "function") return function () {};
-      const record = { id: null, raf: hasRAF, scheduler: hasScheduler };
-      const run = (timestamp) => {
+      const record: any = { id: null as number | null, raf: hasRAF, scheduler: hasScheduler };
+      const run = (timestamp: any) => {
         if (frames.get(frameKey) !== record || disposed) return;
         frames.delete(frameKey);
         callback(timestamp);
       };
       record.id = hasScheduler
-        ? motionScheduler.request(run)
+        ? (motionScheduler as any).request(run)
         : (hasRAF ? window.requestAnimationFrame(run) : setTimeout(() => run(Date.now()), 16));
       frames.set(frameKey, record);
       return () => {
@@ -131,7 +131,7 @@
     };
   }
 
-  function gosxLinkAbort(parent, child) {
+  function gosxLinkAbort(parent: any, child: any) {
     if (!parent || !child || typeof parent.addEventListener !== "function") return function () {};
     if (parent.aborted) {
       child.abort();
@@ -150,16 +150,16 @@
   // individual surface. A scope gives each mounted surface its own latest
   // namespace while keeping cancellation and parent lifecycle signals in the
   // core runtime.
-  function gosxCreateTransportScope(request, responseJSON, parentSignal) {
-    const latest = new Map();
+  function gosxCreateTransportScope(request: any, responseJSON: any, parentSignal: any) {
+    const latest: Map<any, any> = new Map();
 
-    const scopedRequest = (input, init) => {
+    const scopedRequest = (input: any, init: any) => {
       const options = Object.assign({}, init || {});
       if (parentSignal && !options.signal) options.signal = parentSignal;
       return request(input, options);
     };
 
-    const cancelRequest = (key) => {
+    const cancelRequest = (key: any) => {
       const requestKey = String(key || "default");
       const record = latest.get(requestKey);
       if (!record) return;
@@ -170,12 +170,12 @@
       for (const cleanup of record.cleanups || []) cleanup();
     };
 
-    const requestLatest = (key, input, init) => {
+    const requestLatest = (key: any, input: any, init: any) => {
       const requestKey = String(key || "default");
       cancelRequest(requestKey);
       const options = Object.assign({}, init || {});
       const controller = typeof AbortController === "function" ? new AbortController() : null;
-      const cleanups = [];
+      const cleanups: (() => void)[] = [];
       if (controller) {
         cleanups.push(gosxLinkAbort(parentSignal, controller));
         if (options.signal) cleanups.push(gosxLinkAbort(options.signal, controller));
@@ -191,7 +191,7 @@
         });
     };
 
-    const requestJSON = async (input, init) => {
+    const requestJSON = async (input: any, init: any) => {
       const response = await scopedRequest(input, init);
       return { response, data: await responseJSON(response) };
     };
@@ -220,7 +220,7 @@
     if (typeof existingTransport.csrfToken !== "function") existingTransport.csrfToken = gosxRequestToken;
     if (typeof existingTransport.json !== "function") existingTransport.json = gosxResponseJSON;
     if (typeof existingTransport.scope !== "function") {
-      existingTransport.scope = (parentSignal) => gosxCreateTransportScope(request, existingTransport.json, parentSignal);
+      existingTransport.scope = (parentSignal: any) => gosxCreateTransportScope(request, existingTransport.json, parentSignal);
     }
     if (typeof existingTransport.requestLatest !== "function") {
       const globalScope = gosxCreateTransportScope(request, existingTransport.json, null);
@@ -234,7 +234,7 @@
       ? window.__gosx.scheduler
       : {};
     if (typeof existingScheduler.scope !== "function") {
-      existingScheduler.scope = (parentSignal) => gosxCreateSchedulerScope(parentSignal);
+      existingScheduler.scope = (parentSignal: any) => gosxCreateSchedulerScope(parentSignal);
     }
     if (typeof existingScheduler.schedule !== "function") {
       const globalScope = gosxCreateSchedulerScope(null);
@@ -251,17 +251,17 @@
   if (gosxHost.surfaces && gosxHost.surfaces.mounts) return;
 
   const factories = gosxHost.surfaces && gosxHost.surfaces.factories || Object.create(null);
-  const mounts = new Map();
+  const mounts: Map<any, any> = new Map();
   if (window.__gosx) window.__gosx.runtimeSurfaces = mounts;
 
-  function surfaceName(root) {
+  function surfaceName(root: any) {
     return String(root && root.getAttribute && root.getAttribute("data-gosx-runtime-surface") || "").trim();
   }
 
-  function surfaceNodes(root) {
+  function surfaceNodes(root: any) {
     const host = root || document.body || document.documentElement;
     if (!host) return [];
-    const nodes = [];
+    const nodes: any[] = [];
     if (host.getAttribute && surfaceName(host)) nodes.push(host);
     if (host.querySelectorAll) {
       for (const node of Array.from(host.querySelectorAll("[data-gosx-runtime-surface]"))) {
@@ -271,11 +271,11 @@
     return nodes;
   }
 
-  function surfaceContext(name, root) {
+  function surfaceContext(name: any, root: any) {
     const controller = typeof AbortController === "function" ? new AbortController() : null;
-    const cleanups = new Set();
-    const requestControllers = new Map();
-    const fallbackListen = (target, type, listener, options) => {
+    const cleanups: Set<any> = new Set();
+    const requestControllers: Map<any, any> = new Map();
+    const fallbackListen = (target: any, type: any, listener: any, options: any) => {
       if (!target || typeof target.addEventListener !== "function") return function () {};
       const config = typeof options === "boolean" ? { capture: options } : Object.assign({}, options || {});
       if (controller) config.signal = controller.signal;
@@ -289,7 +289,7 @@
       cleanups.add(cleanup);
       return cleanup;
     };
-    const request = (input, init) => {
+    const request = (input: any, init: any) => {
       const options = Object.assign({}, init || {});
       if (controller && !options.signal) options.signal = controller.signal;
       if (window.__gosx && typeof window.__gosx.request === "function") {
@@ -308,7 +308,7 @@
     const schedulerScope = window.__gosx && window.__gosx.scheduler && typeof window.__gosx.scheduler.scope === "function"
       ? window.__gosx.scheduler.scope(controller ? controller.signal : null)
       : gosxCreateSchedulerScope(controller ? controller.signal : null);
-    const cancelRequest = (key) => {
+    const cancelRequest = (key: any) => {
       if (transportScope) {
         transportScope.cancelRequest(key);
         return;
@@ -320,7 +320,7 @@
       }
       if (typeof record.detach === "function") record.detach();
     };
-    const requestLatest = (key, input, init) => {
+    const requestLatest = (key: any, input: any, init: any) => {
       if (transportScope) return transportScope.requestLatest(key, input, init);
       const requestKey = String(key || "default");
       cancelRequest(requestKey);
@@ -345,18 +345,18 @@
         }
       });
     };
-    const responseJSON = (response) => {
+    const responseJSON = (response: any) => {
       if (window.__gosx && window.__gosx.transport && typeof window.__gosx.transport.json === "function") {
         return window.__gosx.transport.json(response);
       }
       return gosxResponseJSON(response);
     };
-    const requestJSON = async (input, init) => {
+    const requestJSON = async (input: any, init: any) => {
       if (transportScope) return transportScope.requestJSON(input, init);
       const response = await request(input, init);
       return { response, data: await responseJSON(response) };
     };
-    const navigate = (url, options) => {
+    const navigate = (url: any, options: any) => {
       const target = String(url || "").trim();
       if (!target) return Promise.resolve(false);
       const navigation = window.__gosx && window.__gosx.navigation;
@@ -368,14 +368,14 @@
       }
       return Promise.resolve(false);
     };
-    const reconcile = (target, updater, options) => {
+    const reconcile = (target: any, updater: any, options: any) => {
       const dom = window.__gosx && window.__gosx.dom;
       if (dom && typeof dom.reconcile === "function") {
         return dom.reconcile(target, updater, options);
       }
       return typeof updater === "function" ? updater(target) : null;
     };
-    const reportIssue = (issue) => {
+    const reportIssue = (issue: any) => {
       if (window.__gosx && typeof window.__gosx.reportIssue === "function") {
         return window.__gosx.reportIssue(Object.assign({
           scope: "runtime-surface",
@@ -385,7 +385,7 @@
       }
       return null;
     };
-    const reportFailure = (operation, error, fields) => {
+    const reportFailure = (operation: any, error: any, fields: any) => {
       if (controller && controller.signal.aborted) return null;
       if (error && error.name === "AbortError") return null;
       const phase = String(operation || "request").trim() || "request";
@@ -468,22 +468,22 @@
       signal: controller ? controller.signal : null,
       listen,
       on: listen,
-      query(selector) {
+      query(selector: any) {
         if (domScope) return domScope.query(selector);
         if (!root || typeof root.querySelector !== "function") return null;
         return root.querySelector(selector);
       },
-      queryAll(selector) {
+      queryAll(selector: any) {
         if (domScope) return domScope.queryAll(selector);
         if (!root || typeof root.querySelectorAll !== "function") return [];
         return Array.from(root.querySelectorAll(selector));
       },
-      contains(node) {
+      contains(node: any) {
         if (domScope) return domScope.contains(node);
         return !!(root && typeof root.contains === "function" && root.contains(node));
       },
       reportIssue,
-      dispatch(type, detail) {
+      dispatch(type: any, detail: any) {
         if (domScope) return domScope.dispatch(type, detail);
         if (typeof document.dispatchEvent !== "function" || typeof CustomEvent !== "function") return;
         document.dispatchEvent(new CustomEvent(type, { detail }));
@@ -507,29 +507,29 @@
     };
   }
 
-  function normalizeHandle(value) {
+  function normalizeHandle(value: any) {
     if (typeof value === "function") return { dispose: value };
     return value && typeof value === "object" ? value : {};
   }
 
-  function emit(type, detail) {
+  function emit(type: any, detail: any) {
     if (typeof document.dispatchEvent !== "function" || typeof CustomEvent !== "function") return;
     document.dispatchEvent(new CustomEvent(type, { detail }));
   }
 
-  function observe(level, message, fields) {
+  function observe(level: any, message: any, fields: any) {
     if (typeof window.__gosx_emit !== "function") return;
     window.__gosx_emit(level, "runtime-surface", message, fields || {});
   }
 
-  function mark(root, state, issue) {
+  function mark(root: any, state: any, issue?: any) {
     if (!root || typeof root.setAttribute !== "function") return;
     root.setAttribute("data-gosx-runtime-state", state);
     if (issue) root.setAttribute("data-gosx-runtime-issue", issue);
     else root.removeAttribute("data-gosx-runtime-issue");
   }
 
-  function disposeRecord(root, record) {
+  function disposeRecord(root: any, record: any) {
     if (!record) return;
     try {
       if (record.handle && typeof record.handle.dispose === "function") record.handle.dispose();
@@ -539,14 +539,14 @@
     record.context.abort();
     mounts.delete(root);
     if (window.__gosx && typeof window.__gosx.clearIssues === "function") {
-      window.__gosx.clearIssues({ root: root });
+      (window.__gosx.clearIssues as any)({ root: root });
     }
     mark(root, "disposed");
     emit("gosx:runtime-surface:unmount", { name: record.name, root });
     observe("info", "runtime surface unmounted", { name: record.name, version: record.version || "" });
   }
 
-  function disposeRuntimeSurfaces(root) {
+  function disposeRuntimeSurfaces(root: any) {
     const host = root || document.body || document.documentElement;
     for (const [surfaceRoot, record] of Array.from(mounts.entries())) {
       if (!host || surfaceRoot === host || (host.contains && host.contains(surfaceRoot))) {
@@ -555,7 +555,7 @@
     }
   }
 
-  function mountRuntimeSurface(root) {
+  function mountRuntimeSurface(root: any) {
     const name = surfaceName(root);
     const factory = name ? factories[name] : null;
     if (!factory) return null;
@@ -566,7 +566,7 @@
 
     const context = surfaceContext(name, root);
     if (window.__gosx && typeof window.__gosx.clearIssues === "function") {
-      window.__gosx.clearIssues({ root: root });
+      (window.__gosx.clearIssues as any)({ root: root });
     }
     try {
       const handle = normalizeHandle(factory(context));
@@ -596,12 +596,12 @@
     }
   }
 
-  function mountRuntimeSurfaces(root) {
+  function mountRuntimeSurfaces(root: any) {
     for (const node of surfaceNodes(root)) mountRuntimeSurface(node);
     return mounts;
   }
 
-  function registerRuntimeSurface(name, factory) {
+  function registerRuntimeSurface(name: any, factory: any) {
     const key = String(name || "").trim();
     if (!key || typeof factory !== "function") {
       console.error("[gosx] invalid runtime surface registration");

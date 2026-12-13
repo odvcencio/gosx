@@ -1,3 +1,20 @@
+declare type GPUQuerySet = any;
+declare type GPUBuffer = any;
+declare type GPUTexture = any;
+declare type GPUTextureView = any;
+declare type GPUDevice = any;
+declare type GPUQueue = any;
+declare type GPUAdapter = any;
+declare type GPUAdapterInfo = any;
+declare type GPUErrorEvent = any;
+declare type GPURenderPassColorAttachment = any;
+declare type GPUCanvasContext = any;
+declare const GPUTextureUsage: any;
+declare const GPUBufferUsage: any;
+declare const GPUMapMode: any;
+declare const GPUAdapter: any;
+declare const GPUQueue: any;
+declare const GPUCanvasContext: any;
 // Playwright: page.addInitScript(installGPUProbe), then
 // await page.evaluate(() => window.__gpuBench.start()); // timed (default)
 // await page.evaluate(() => window.__gpuBench.start(false)); // untimed: no per-submit timestamps/fences
@@ -93,7 +110,7 @@ export function installGPUProbe(): void {
   };
 
   const origRequestDevice = GPUAdapter.prototype.requestDevice;
-  GPUAdapter.prototype.requestDevice = async function (descriptor) {
+  GPUAdapter.prototype.requestDevice = async function (descriptor: any) {
     const has = (this as GPUAdapter).features?.has("timestamp-query");
     let device: GPUDevice;
     if (has) {
@@ -115,12 +132,12 @@ export function installGPUProbe(): void {
     } catch (e) { fail(e); }
     deviceInfo.set(device, { timestamp: has && device.features?.has("timestamp-query") });
     queueDevice.set(device.queue, device);
-    device.addEventListener?.("uncapturederror", (e) => fail((e as GPUErrorEvent).error?.message ?? "device error"));
+    device.addEventListener?.("uncapturederror", (e: any) => fail((e as GPUErrorEvent).error?.message ?? "device error"));
     return device;
   };
 
   const origSubmit = GPUQueue.prototype.submit;
-  GPUQueue.prototype.submit = function (buffers) {
+  GPUQueue.prototype.submit = function (buffers: any) {
     if (!sampling) return origSubmit.call(this, buffers);
     submits++;
     // Untimed mode: submit untouched and stop there. Retaining the submit

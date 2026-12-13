@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 
 const root = new URL("../../", import.meta.url);
-const producer = readFileSync(new URL("client/runtime/scene3d/webgpu.ts", root), "utf8");
+const { readSceneRendererBackendSrc } = createRequire(import.meta.url)("./scene3d-renderer-source-set.ts");
+const producer = readSceneRendererBackendSrc("webgpu");
 const leaf = readFileSync(new URL("client/runtime/scene3d/webgpu-water.ts", root), "utf8");
 
 function identifiers(text: string): string[] {
@@ -11,7 +13,7 @@ function identifiers(text: string): string[] {
 }
 
 // The actual producer is sceneWebGPUWaterAPI; earlier api.create(...) calls
-// in webgpu.ts belong to other leaves and must not be read as the water tuple.
+// in the WebGPU backend source belong to other leaves and must not be read as the water tuple.
 // Extract symbols between that call's `api.create(` and its closing `);`.
 // All offsets must stay relative to the sliced segment: mixing the absolute
 // index of `(` in `producer` with a slice starting at `createAt` yields [].

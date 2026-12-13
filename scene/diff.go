@@ -1043,6 +1043,9 @@ func provenJSONEqual(a, b reflect.Value) bool {
 		if a.Len() != b.Len() {
 			return false
 		}
+		if a.Len() == 0 {
+			return true
+		}
 		entries := a.MapRange()
 		for entries.Next() {
 			other := b.MapIndex(entries.Key())
@@ -1151,7 +1154,7 @@ func provenNumericSliceEqual(a, b reflect.Value) (equal, decided bool) {
 	// boxes the slice header into an interface, which allocates, and most slice
 	// fields on a lowered record hold structs this function would decline anyway.
 	switch a.Type().Elem().Kind() {
-	case reflect.Uint8, reflect.Float32, reflect.Float64:
+	case reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Int, reflect.Int32, reflect.Int64, reflect.Float32, reflect.Float64:
 	default:
 		return false, false
 	}
@@ -1161,6 +1164,16 @@ func provenNumericSliceEqual(a, b reflect.Value) (equal, decided bool) {
 	switch left := a.Interface().(type) {
 	case []byte:
 		return bytes.Equal(left, b.Interface().([]byte)), true
+	case []uint32:
+		return slices.Equal(left, b.Interface().([]uint32)), true
+	case []uint16:
+		return slices.Equal(left, b.Interface().([]uint16)), true
+	case []int:
+		return slices.Equal(left, b.Interface().([]int)), true
+	case []int32:
+		return slices.Equal(left, b.Interface().([]int32)), true
+	case []int64:
+		return slices.Equal(left, b.Interface().([]int64)), true
 	case []float64:
 		right := b.Interface().([]float64)
 		for index, value := range left {

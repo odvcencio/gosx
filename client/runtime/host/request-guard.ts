@@ -4,16 +4,16 @@
 (function () {
   "use strict";
   if (typeof window === "undefined" || !window.__gosx) return;
-  const host = window.__gosx.host || (window.__gosx.host = {});
-  const requests = host.requests || (host.requests = {});
+  const host = window.__gosx.host || (window.__gosx.host = {} as any);
+  const requests = host.requests || (host.requests = {} as any);
   if (typeof requests.guard === "function") return;
 
-  requests.guard = function (policy) {
+  requests.guard = function (policy: any) {
     const paths = new Set((policy && policy.blockedPaths) || []);
-    const installed = [];
+    const installed: any[] = [];
     let active = true;
 
-    function blocked(input) {
+    function blocked(input: any) {
       if (!active || paths.size === 0 || input == null) return false;
       let raw = input;
       if (typeof input === "object") {
@@ -28,10 +28,10 @@
       } catch (_) { return false; }
     }
 
-    function install(target, name, beacon) {
+    function install(target: any, name: any, beacon: any) {
       if (!target || typeof target[name] !== "function") return;
       const original = target[name];
-      const wrapper = function (...args) {
+      const wrapper = function (this: any, ...args: any[]) {
         if (blocked(args[0])) {
           if (beacon) return true;
           // Return a real Response where available, preserving json/text/body

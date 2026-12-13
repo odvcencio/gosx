@@ -63,25 +63,25 @@
   // initial-load pass) and applies each one.
   var sceneCommandsSelector = 'script[type="application/json"][data-gosx-scene-commands]';
 
-  function hasSceneCommandScripts(root) {
+  function hasSceneCommandScripts(root: any) {
     return root && typeof root.querySelectorAll === "function" && root.querySelectorAll(sceneCommandsSelector).length;
   }
 
-  function applySceneCommandScripts(root) {
+  function applySceneCommandScripts(root: any) {
     var engines = window.__gosx && window.__gosx.engines;
     if (engines && engines.size && hasSceneCommandScripts(root) && typeof window.__gosx_scene3d_apply_command_scripts === "function") {
       window.__gosx_scene3d_apply_command_scripts(root);
     }
   }
 
-  function splitEvents(spec) {
+  function splitEvents(spec: any) {
     return String(spec || "")
       .split(/[\s,]+/)
-      .map(function (s) { return s.trim(); })
+      .map(function (s: any) { return s.trim(); })
       .filter(Boolean);
   }
 
-  var regionBindings = new Map();
+  var regionBindings: Map<any, any> = new Map();
   var readyListenerInstalled = false;
   var invalidateListenerInstalled = false;
 
@@ -105,7 +105,7 @@
   var REGION_POLL_MAX_INTERVAL_MS = 2147483647;
   var REGION_POLL_INTERVAL_CLAMP_MS = 60 * 60 * 1000;
 
-  function parseRegionPollInterval(value) {
+  function parseRegionPollInterval(value: any) {
     var trimmed = String(value == null ? "" : value).trim();
     var match = /^([0-9]+)(s|m)$/.exec(trimmed);
     if (!match) return null;
@@ -127,7 +127,7 @@
   // or the cursor), never the whole region.
   var REGION_ATTR_NAME_PATTERN = /^[A-Za-z_][-A-Za-z0-9_.]*$/;
 
-  function validRegionAttrName(raw, sourceAttr) {
+  function validRegionAttrName(raw: any, sourceAttr: any) {
     var value = raw || "";
     if (!value) return "";
     if (REGION_ATTR_NAME_PATTERN.test(value)) return value;
@@ -146,7 +146,7 @@
   // entries. Guarded against a target with no querySelectorAll at all (a
   // detached fragment, a minimal test double): answers no matches rather
   // than throwing.
-  function regionDirectChildrenByAttr(el, attr) {
+  function regionDirectChildrenByAttr(el: any, attr: any) {
     if (!el || !attr || typeof el.querySelectorAll !== "function") return [];
     return Array.from(el.querySelectorAll(":scope > [" + attr + "]") || []);
   }
@@ -158,14 +158,14 @@
   // data-gosx-region-interval element — never on a page that polls no
   // region at all, so a page without this feature adds no listener
   // overhead for it.
-  var activeRegionPointerTarget = null;
+  var activeRegionPointerTarget: any = null;
   var regionPointerListenersInstalled = false;
 
   function ensureRegionPointerListeners() {
     if (regionPointerListenersInstalled) return;
     if (typeof document === "undefined" || typeof document.addEventListener !== "function") return;
     regionPointerListenersInstalled = true;
-    document.addEventListener("pointerdown", function (event) {
+    document.addEventListener("pointerdown", function (event: any) {
       activeRegionPointerTarget = (event && event.target) || null;
     }, { passive: true });
     var clearActiveRegionPointerTarget = function () { activeRegionPointerTarget = null; };
@@ -191,18 +191,18 @@
     try {
       var state = nav.getState();
       return !!state && state.phase === "pending";
-    } catch (_e) {
+    } catch (_e: any) {
       return false;
     }
   }
 
-  function regionElementContains(root, node) {
+  function regionElementContains(root: any, node: any) {
     if (!root || !node) return false;
     if (root === node) return true;
     return !root.contains || root.contains(node);
   }
 
-  function regionElementIsEditable(node) {
+  function regionElementIsEditable(node: any) {
     if (!node) return false;
     if (node.isContentEditable === true) return true;
     if (!node.getAttribute) return false;
@@ -210,7 +210,7 @@
     return contenteditable != null && String(contenteditable).trim().toLowerCase() !== "false";
   }
 
-  function regionElementIsNativeFormControl(node) {
+  function regionElementIsNativeFormControl(node: any) {
     if (!node) return false;
     switch (String(node.tagName || "").toUpperCase()) {
       case "BUTTON":
@@ -223,7 +223,7 @@
     }
   }
 
-  function regionHasManagedFocusRoot(el, active) {
+  function regionHasManagedFocusRoot(el: any, active: any) {
     return el === active
       && !!el
       && typeof el.hasAttribute === "function"
@@ -241,7 +241,7 @@
   // focused element exempted from the background-poll guard. Focused
   // descendants remain protected because a replacement would detach them;
   // the marker alone never exempts an editable root.
-  function regionPollBlocked(el) {
+  function regionPollBlocked(el: any) {
     if (regionDocumentHidden() || regionNavigationInFlight()) return true;
     var active = typeof document !== "undefined" ? document.activeElement : null;
     if (active && active !== document.body && regionElementContains(el, active)
@@ -257,7 +257,7 @@
   // restarting. A refresh() the guard above suppressed, or one skipped
   // because {value} is still empty (see bindRegion below), resolves false
   // and never blocks the next tick either way.
-  function pollRegionTick(record) {
+  function pollRegionTick(record: any) {
     if (record.disposed || record.pollInFlight || regionPollBlocked(record.element)) return;
     record.pollInFlight = true;
     var release = function () { record.pollInFlight = false; };
@@ -276,17 +276,17 @@
     return null;
   }
 
-  function emit(type, detail) {
+  function emit(type: any, detail: any) {
     if (typeof document.dispatchEvent !== "function" || typeof CustomEvent !== "function") return;
     document.dispatchEvent(new CustomEvent(type, { detail: detail }));
   }
 
-  function observeRegion(level, message, fields) {
+  function observeRegion(level: any, message: any, fields: any) {
     if (typeof window.__gosx_emit !== "function") return;
     window.__gosx_emit(level, "region", message, fields || {});
   }
 
-  function setRegionState(el, state, url) {
+  function setRegionState(el: any, state: any, url: any) {
     if (!el || typeof el.setAttribute !== "function") return;
     el.setAttribute("data-gosx-region-state", state);
     if (state === "pending") {
@@ -298,7 +298,7 @@
     else if (typeof el.removeAttribute === "function") el.removeAttribute("data-gosx-region-request");
   }
 
-  function regionHTTPStatus(response) {
+  function regionHTTPStatus(response: any) {
     var status = Number(response && response.status);
     if (!Number.isFinite(status) || status < 100 || status > 599) return 0;
     return Math.floor(status);
@@ -307,7 +307,7 @@
   // Region error events are an application observation surface, not a
   // response-inspection escape hatch. Never attach a Response, body, Error,
   // headers, or status text; status is the only transport-derived field.
-  function emitRegionError(el, url, status) {
+  function emitRegionError(el: any, url: any, status: any) {
     emit("gosx:region:error", {
       element: el,
       url: url,
@@ -315,7 +315,7 @@
     });
   }
 
-  function regionRequestController(record) {
+  function regionRequestController(record: any) {
     if (record.requestController && typeof record.requestController.abort === "function") {
       record.requestController.abort();
     }
@@ -332,12 +332,12 @@
   // current last row" for a feed that grows downward). Resolves "" when
   // cursorAttr names nothing, or el has no matching child yet (the first
   // fetch of a region that starts empty).
-  function regionCursorValue(record, el) {
+  function regionCursorValue(record: any, el: any) {
     if (!record.cursorAttr) return "";
     var matches = regionDirectChildrenByAttr(el, record.cursorAttr);
     if (!matches.length) return "";
     var node = record.mode === "prepend" ? matches[0] : matches[matches.length - 1];
-    return node && typeof node.getAttribute === "function" ? (node.getAttribute(record.cursorAttr) || "") : "";
+    return node && typeof (node as any).getAttribute === "function" ? ((node as any).getAttribute(record.cursorAttr) || "") : "";
   }
 
   // insertRegionFragment keeps every existing child. A keyed node whose key
@@ -345,27 +345,27 @@
   // fragment never duplicates a row. Only the inserted nodes mount; the
   // container and its older children are never re-mounted. Returns whether
   // anything was inserted.
-  function insertRegionFragment(record, el, html) {
+  function insertRegionFragment(record: any, el: any, html: any) {
     var position = record.mode === "prepend" ? "afterbegin" : "beforeend";
     var scratch = document.createElement("template");
     scratch.innerHTML = html;
     var content = scratch.content || scratch;
-    var nodes = Array.from(content.childNodes || []).filter(function (node) { return node.nodeType === 1; });
+    var nodes = Array.from(content.childNodes || []).filter(function (node: any) { return (node as any).nodeType === 1; });
     if (record.keyAttr) {
-      var present = {};
-      for (var existing of regionDirectChildrenByAttr(el, record.keyAttr)) present[existing.getAttribute(record.keyAttr)] = true;
-      nodes = nodes.filter(function (node) { var key = node.getAttribute(record.keyAttr); return key == null || !present[key]; });
+      var present: Record<string, any> = {};
+      for (var existing of regionDirectChildrenByAttr(el, record.keyAttr)) present[(existing as any).getAttribute(record.keyAttr)] = true;
+      nodes = nodes.filter(function (node: any) { var key = (node as any).getAttribute(record.keyAttr); return key == null || !present[key]; });
     }
     if (!nodes.length) return false;
     var before = (el.childNodes || []).length;
-    el.insertAdjacentHTML(position, nodes.map(function (node) { return node.outerHTML; }).join(""));
+    el.insertAdjacentHTML(position, nodes.map(function (node: any) { return (node as any).outerHTML; }).join(""));
     var all = Array.from(el.childNodes || []);
     var added = all.length - before;
     var fresh = position === "afterbegin" ? all.slice(0, added) : all.slice(all.length - added);
     for (var node of fresh) {
-      if (!node || node.nodeType !== 1) continue;
-      if (gosxHost.surfaces && typeof gosxHost.surfaces.mount === "function") gosxHost.surfaces.mount(node);
-      applySceneCommandScripts(node);
+      if (!node || (node as any).nodeType !== 1) continue;
+      if (gosxHost.surfaces && typeof gosxHost.surfaces.mount === "function") gosxHost.surfaces.mount(node as any);
+      applySceneCommandScripts(node as any);
     }
     return true;
   }
@@ -378,16 +378,16 @@
   // until a response has actually carried one; a server that never sends
   // ETag behaves exactly as before) and benefits a signal- or
   // hub-event-triggered region just as much as a polled one.
-  function fetchRegion(record, url) {
+  function fetchRegion(record: any, url: any) {
     var el = record.element;
-    var controller = null;
+    var controller: any = null;
     if (!record.transport) record.transport = createRegionTransport();
-    var requestHeaders = { Accept: record.field ? "application/json" : "text/html" };
+    var requestHeaders: Record<string, string> = { Accept: record.field ? "application/json" : "text/html" };
     if (record.etag) requestHeaders["If-None-Match"] = record.etag;
-    var request = { headers: requestHeaders };
-    var fetcher;
+    var request: RequestInit = { headers: requestHeaders };
+    var fetcher: any;
     if (record.transport && typeof record.transport.requestLatest === "function") {
-      fetcher = function (input, init) {
+      fetcher = function (input: any, init: any) {
         return record.transport.requestLatest("refresh", input, init);
       };
     } else {
@@ -401,7 +401,7 @@
     emit("gosx:region:before", { element: el, url: url });
     observeRegion("debug", "region refresh started", { url: url });
     return fetcher(url, request)
-      .then(function (response) {
+      .then(function (response: any) {
         if (response && response.status === 304) return { notModified: true };
         if (!response || !response.ok) {
           return { httpError: true, status: regionHTTPStatus(response) };
@@ -410,11 +410,11 @@
           ? (response.headers.get("ETag") || "")
           : "";
         if (nextEtag) record.etag = nextEtag;
-        return (record.field ? response.json() : response.text()).then(function (data) {
+        return (record.field ? response.json() : response.text()).then(function (data: any) {
           return { data: data };
         });
       })
-      .then(function (result) {
+      .then(function (result: any) {
         if (record.disposed || (controller && controller.signal.aborted) || result == null) return;
         if (result.httpError) {
           setRegionState(el, "error", "");
@@ -478,7 +478,7 @@
         if (inserted) emit("gosx:region:after", { element: el, url: url, html: html });
         observeRegion("info", "region refresh completed", { url: url });
       })
-      .catch(function (err) {
+      .catch(function (err: any) {
         if (
           record.disposed ||
           (controller && controller.signal.aborted) ||
@@ -511,7 +511,7 @@
       });
   }
 
-  function bindRegion(el) {
+  function bindRegion(el: any) {
     if (!el || regionBindings.has(el)) return regionBindings.get(el) || null;
     var url = el.getAttribute("data-gosx-region-url");
     if (!url) return null;
@@ -537,7 +537,7 @@
     var keyAttr = validRegionAttrName(el.getAttribute("data-gosx-region-key"), "data-gosx-region-key");
     var cursorAttr = validRegionAttrName(el.getAttribute("data-gosx-region-cursor"), "data-gosx-region-cursor");
     var rawInterval = el.getAttribute("data-gosx-region-interval");
-    var pollIntervalMs = null;
+    var pollIntervalMs: any = null;
     if (rawInterval) {
       pollIntervalMs = parseRegionPollInterval(rawInterval);
       if (pollIntervalMs == null) {
@@ -553,7 +553,7 @@
         pollIntervalMs = REGION_POLL_INTERVAL_CLAMP_MS;
       }
     }
-    var record = {
+    var record: any = {
       element: el,
       field: field,
       signalName: signalName,
@@ -591,7 +591,7 @@
     if (signalName && typeof window.__gosx_subscribe_shared_signal === "function") {
       record.unsubscribe = window.__gosx_subscribe_shared_signal(
         signalName,
-        function (value) {
+        function (value: any) {
           record.lastValue = value == null ? "" : String(value);
           record.refresh();
         },
@@ -599,8 +599,8 @@
       );
     }
     if (onEvents.length) {
-      record.hubListener = function (event) {
-        var eventName = event && event.detail && event.detail.event;
+      record.hubListener = function (event: any) {
+        var eventName = event && (event as CustomEvent<any>).detail && (event as CustomEvent<any>).detail.event;
         if (eventName && onEvents.indexOf(eventName) >= 0) record.refresh();
       };
       document.addEventListener("gosx:hub:event", record.hubListener);
@@ -621,29 +621,29 @@
     return record;
   }
 
-  function inRoot(root, element, options) {
+  function inRoot(root: any, element: any, options: any) {
     if (!root || root === document || root === document.body || root === document.documentElement) return true;
     if (options && options.preserveRoot && root === element) return false;
-    return root === element || (typeof root.contains === "function" && root.contains(element));
+    return root === element || (typeof (root as any).contains === "function" && (root as any).contains(element));
   }
 
-  function dispose(root, options) {
+  function dispose(root: any, options: any) {
     for (var entry of Array.from(regionBindings.entries())) {
-      var el = entry[0];
-      var record = entry[1];
+      var el: any = entry[0];
+      var record: any = entry[1];
       if (!inRoot(root, el, options)) continue;
       record.disposed = true;
       if (record.pollTimerHandle != null) clearInterval(record.pollTimerHandle);
       if (record.requestController && typeof record.requestController.abort === "function") record.requestController.abort();
       if (record.transport && typeof record.transport.dispose === "function") record.transport.dispose();
       if (typeof record.unsubscribe === "function") record.unsubscribe();
-      if (record.hubListener) document.removeEventListener("gosx:hub:event", record.hubListener);
+      if (record.hubListener) document.removeEventListener("gosx:hub:event", (record as any).hubListener as EventListener);
       regionBindings.delete(el);
       setRegionState(el, "disposed", "");
     }
   }
 
-  function scan(root) {
+  function scan(root: any) {
     var host = root || document;
     var nodes = [];
     if (host && typeof host.hasAttribute === "function" && host.hasAttribute("data-gosx-region")) {
@@ -670,8 +670,8 @@
     }
     if (!invalidateListenerInstalled && typeof document.addEventListener === "function") {
       invalidateListenerInstalled = true;
-      document.addEventListener("gosx:action:invalidate", function (event) {
-        var tags = event && event.detail && Array.isArray(event.detail.tags) ? event.detail.tags : [];
+      document.addEventListener("gosx:action:invalidate", function (event: any) {
+        var tags = event && (event as CustomEvent<any>).detail && Array.isArray((event as CustomEvent<any>).detail.tags) ? (event as CustomEvent<any>).detail.tags : [];
         if (!tags.length) return;
         invalidateByTags(tags);
       });
@@ -679,8 +679,8 @@
     return regionBindings;
   }
 
-  function invalidateByTags(tags) {
-    var wanted = {};
+  function invalidateByTags(tags: any) {
+    var wanted: Record<string, any> = {};
     var hasAny = false;
     for (var i = 0; i < tags.length; i++) {
       var tag = String(tags[i] || "").trim();
@@ -692,7 +692,7 @@
     if (!hasAny) return 0;
     var refreshed = 0;
     for (var entry of Array.from(regionBindings.entries())) {
-      var record = entry[1];
+      var record: any = entry[1];
       if (!record || record.disposed || !record.regionTags || !record.regionTags.length) continue;
       for (var j = 0; j < record.regionTags.length; j++) {
         if (wanted[record.regionTags[j]]) {
@@ -706,8 +706,8 @@
     return refreshed;
   }
 
-  function refresh(element) {
-    var record = regionBindings.get(element) || bindRegion(element);
+  function refresh(element: any) {
+    var record: any = regionBindings.get(element) || bindRegion(element);
     if (!record || typeof record.refresh !== "function") return Promise.resolve(false);
     return record.refresh();
   }

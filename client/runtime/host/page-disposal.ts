@@ -5,41 +5,43 @@
 // Chunks: bootstrap.js only. Soft navigation calls disposePage, which keeps
 // the scene engines the reuse rule allows and disposes the rest.
 // Calls into 30d, 30e and 30f.
-  async function disposePage(reuseEngineIDs, nextDoc) {
+  async function disposePage(reuseEngineIDs: any, nextDoc: any) {
+    const host: any = gosxHost;
+    const pageHost: any = (window as any).__gosx;
     const reuseIDs = reuseEngineIDs instanceof Set ? reuseEngineIDs : new Set();
-    window.__gosx.deferredEngines?.clear();
+    pageHost.deferredEngines?.clear();
     if (typeof lastMountManifest !== "undefined") lastMountManifest = null;
     goWASMEnginePageGeneration += 1;
     for (const pending of Array.from(pendingEngineRuntimes.values())) {
       disposePendingEngine(pending, true);
     }
-    for (const islandID of Array.from(window.__gosx.islands.keys())) {
-      gosxHost.islands.dispose(islandID);
+    for (const islandID of Array.from(pageHost.islands.keys())) {
+      host.islands.dispose(islandID);
     }
-    if (window.__gosx.computeIslands) {
-      for (const islandID of Array.from(window.__gosx.computeIslands.keys())) {
-        gosxHost.islands.disposeCompute(islandID);
+    if (pageHost.computeIslands) {
+      for (const islandID of Array.from(pageHost.computeIslands.keys())) {
+        host.islands.disposeCompute(islandID);
       }
     }
-    for (const engineID of Array.from(window.__gosx.engines.keys())) {
+    for (const engineID of Array.from(pageHost.engines.keys())) {
       if (reuseIDs.has(engineID)) {
-        const record = window.__gosx.engines.get(engineID);
+        const record = pageHost.engines.get(engineID);
         reportEngineReuseTelemetry(engineID, record && record.component, record && record.mount);
         continue; // carried across the navigation — see window.__gosx_reusable_engines
       }
-      gosxHost.engines.dispose(engineID);
+      host.engines.dispose(engineID);
     }
-    gosxHost.hubs.preparePage(nextDoc);
-    if (window.__gosx.controllers) {
-      for (const controllerID of Array.from(window.__gosx.controllers.keys())) {
-        gosxHost.controllers.dispose(controllerID);
+    host.hubs.preparePage(nextDoc);
+    if (pageHost.controllers) {
+      for (const controllerID of Array.from(pageHost.controllers.keys())) {
+        host.controllers.dispose(controllerID);
       }
     }
-    window.__gosx.controllers = new Map();
+    pageHost.controllers = new Map();
     disposeManagedMotion();
     disposeManagedTextLayouts();
     pendingManifest = null;
-    window.__gosx.ready = false;
+    pageHost.ready = false;
   }
 
   // --------------------------------------------------------------------------
@@ -74,7 +76,7 @@
     }
   }
 
-  function scenePayloadIdentical(outgoingEntry, incomingEntry) {
+  function scenePayloadIdentical(outgoingEntry: any, incomingEntry: any) {
     try {
       return JSON.stringify(outgoingEntry.props || null) === JSON.stringify(incomingEntry.props || null);
     } catch (_e) {
@@ -82,12 +84,12 @@
     }
   }
 
-  async function reusableEngines(nextDoc) {
-    const reusable = new Set();
+  async function reusableEngines(nextDoc: any) {
+    const reusable = new Set<string>();
     if (!nextDoc || !pendingManifest || !Array.isArray(pendingManifest.engines)) {
       return reusable;
     }
-    let nextManifest = null;
+    let nextManifest: any = null;
     try {
       const el = typeof nextDoc.getElementById === "function" ? nextDoc.getElementById("gosx-manifest") : null;
       if (el) nextManifest = JSON.parse(el.textContent);
@@ -98,14 +100,14 @@
       return reusable;
     }
     inflateManifestShaderLibs(nextManifest, { publish: false });
-    const nextByID = new Map();
+    const nextByID = new Map<string, any>();
     for (const entry of nextManifest.engines) {
       if (entry && entry.id) nextByID.set(String(entry.id), entry);
     }
     for (const outgoingEntry of pendingManifest.engines) {
       if (!outgoingEntry || !outgoingEntry.id) continue;
       const engineID = String(outgoingEntry.id);
-      const record = window.__gosx.engines.get(engineID);
+      const record = (window as any).__gosx.engines.get(engineID);
       if (!record || record.disposed) continue; // nothing live to carry over
       const incomingEntry = nextByID.get(engineID);
       if (!incomingEntry) continue;
@@ -122,19 +124,20 @@
     return reusable;
   }
 
-  gosxHost.lifecycle = Object.assign(gosxHost.lifecycle || {}, {
+  (gosxHost as any).lifecycle = Object.assign((gosxHost as any).lifecycle || {}, {
     disposePage,
     reusableEngines,
   });
-  gosxHostCompatibility.install("__gosx_dispose_page", disposePage);
-  gosxHostCompatibility.install("__gosx_reusable_engines", reusableEngines);
+  (gosxHostCompatibility as any).install("__gosx_dispose_page", disposePage);
+  (gosxHostCompatibility as any).install("__gosx_reusable_engines", reusableEngines);
 
-  function reportEngineReuseTelemetry(engineID, component, mount) {
+  function reportEngineReuseTelemetry(engineID: any, component: any, mount: any) {
     if (mount && typeof mount.setAttribute === "function") {
       mount.setAttribute("data-gosx-engine-reused", "true");
     }
-    if (typeof window !== "undefined" && typeof window.__gosx_emit === "function") {
-      window.__gosx_emit("info", "engine", "engine-reused-across-navigation", {
+    const emitFn: any = typeof window !== "undefined" ? (window as any).__gosx_emit : undefined;
+    if (typeof emitFn === "function") {
+      emitFn("info", "engine", "engine-reused-across-navigation", {
         engineID: String(engineID || ""),
         component: String(component || ""),
       });

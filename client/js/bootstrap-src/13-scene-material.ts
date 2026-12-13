@@ -3,9 +3,11 @@
   var sceneMaterialProfileRegistry = Object.create(null);
   var sceneMaterialProfileRegistryVersion = 0;
 
+  const SCENE_MATERIAL_KIND_KEY_PATTERN = /^[a-z][a-z0-9_-]*$/;
+
   function sceneMaterialProfileKindKey(value) {
     const key = typeof value === "string" ? value.trim().toLowerCase() : "";
-    return key && /^[a-z][a-z0-9_-]*$/.test(key) ? key : "";
+    return key && SCENE_MATERIAL_KIND_KEY_PATTERN.test(key) ? key : "";
   }
 
   function sceneMaterialProfileBlendMode(value) {

@@ -10,13 +10,13 @@ import { fileURLToPath } from "node:url";
 // the newest frames and applies interpolated poses from the mount's frame hook.
 
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
-const transpile = (source) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 const directory = path.dirname(fileURLToPath(import.meta.url));
-const read = (name) => fs.readFileSync(path.join(directory, "..", "runtime", "scene3d", name), "utf8");
+const read = (name: string) => fs.readFileSync(path.join(directory, "..", "runtime", "scene3d", name), "utf8");
 
-function runtime() {
+function runtime(): any {
   const clock = { now: 0 };
-  const context = {
+  const context: any = {
     window: {}, document: {}, TextDecoder, Uint8Array, ArrayBuffer, DataView, Set, Map, WeakMap, Date, Promise, setTimeout, Math, Number,
     performance: { now: () => clock.now },
   };
@@ -32,16 +32,16 @@ function runtime() {
 // window.__gosx_scene3d_pose_interp_api (its __gosx_scene3d_pose_interpolation).
 // The stub counts invocations and executions separately so a caller that
 // fails to coalesce concurrent loads is visible as calls > 1.
-function lazyRuntime({ gated = false, failFirst = false } = {}) {
+function lazyRuntime({ gated = false, failFirst = false }: any = {}): any {
   const clock = { now: 0 };
-  const loader = { calls: 0, executions: 0, gated, failFirst, release: null };
-  let gate = null;
+  const loader: any = { calls: 0, executions: 0, gated, failFirst, release: null };
+  let gate: any = null;
   if (gated) {
-    let release;
-    gate = new Promise((resolve) => { release = resolve; });
+    let release: any;
+    gate = new Promise<void>((resolve: any) => { release = resolve; });
     loader.release = release;
   }
-  const context = {
+  const context: any = {
     window: {}, document: {}, TextDecoder, Uint8Array, ArrayBuffer, DataView, Set, Map, WeakMap, Date, Promise, setTimeout, Math, Number,
     performance: { now: () => clock.now },
   };
@@ -63,13 +63,13 @@ function lazyRuntime({ gated = false, failFirst = false } = {}) {
 }
 
 // frame encodes one GSP2 frame: batch "units" with the given instances.
-function frame(instances) {
-  const bytes = [];
+function frame(instances: any): Uint8Array {
+  const bytes: number[] = [];
   const encoder = new TextEncoder();
-  const id = (value) => { const chars = encoder.encode(value); bytes.push(chars.length & 255, chars.length >> 8, ...chars); };
-  const u16 = (value) => bytes.push(value & 255, value >> 8);
-  const f32 = (value) => { const data = new DataView(new ArrayBuffer(4)); data.setFloat32(0, value, true); bytes.push(...new Uint8Array(data.buffer)); };
-  const clips = [...new Set(instances.map((i) => i.clip))];
+  const id = (value: string) => { const chars = encoder.encode(value); bytes.push(chars.length & 255, chars.length >> 8, ...chars); };
+  const u16 = (value: number) => bytes.push(value & 255, value >> 8);
+  const f32 = (value: number) => { const data = new DataView(new ArrayBuffer(4)); data.setFloat32(0, value, true); bytes.push(...new Uint8Array(data.buffer)); };
+  const clips = [...new Set(instances.map((i: any) => i.clip))];
   bytes.push(71, 83, 80, 50);
   u16(clips.length);
   clips.forEach(id);
@@ -85,13 +85,13 @@ function frame(instances) {
   return Uint8Array.from(bytes);
 }
 
-function mount() {
-  const applied = [];
-  const handle = {
+function mount(): any {
+  const applied: any[] = [];
+  const handle: any = {
     __gosxScene3DCommandReady: true,
-    applyCommands() { throw new Error("no commands expected"); },
-    applyPoseFrame(batches) { applied.push(JSON.parse(JSON.stringify(batches))); return { applied: true, binary: true }; },
-    setFrameHook(fn) { handle.hookSets = (handle.hookSets || 0) + 1; handle.hook = fn; return () => { handle.hook = null; }; },
+    applyCommands(_commands?: any) { throw new Error("no commands expected"); },
+    applyPoseFrame(batches: any) { applied.push(JSON.parse(JSON.stringify(batches))); return { applied: true, binary: true }; },
+    setFrameHook(fn: any) { handle.hookSets = (handle.hookSets || 0) + 1; handle.hook = fn; return () => { handle.hook = null; }; },
   };
   return { handle, applied };
 }
@@ -166,7 +166,7 @@ test("blending reuses its output, so a drawn frame allocates nothing", () => {
   const { api } = runtime();
   const a = [{ id: "units", instances: [{ id: "a", x: 0, y: 0, z: 0, rotationX: 0, rotationY: 0, rotationZ: 0, scaleX: 1, scaleY: 1, scaleZ: 1, animation: "Run", animationTime: 0, animationLoop: true }] }];
   const b = [{ id: "units", instances: [{ ...a[0].instances[0], x: 4, animationTime: 1 }] }];
-  const out = [];
+  const out: any[] = [];
   const first = api.blend(a, b, 0.25, out);
   const firstInstance = first[0].instances[0];
   const second = api.blend(a, b, 0.75, out);
@@ -236,7 +236,7 @@ test("built chunks: command alone stays untimed-only, a timed frame lazily loads
   const commandChunk = fs.readFileSync(builtFile("bootstrap-feature-scene3d-command.js"), "utf8");
   const poseInterpChunk = fs.readFileSync(builtFile("bootstrap-feature-scene3d-pose-interp.js"), "utf8");
   const clock = { now: 0 };
-  const context = {
+  const context: any = {
     window: {}, document: {}, console, TextDecoder, Uint8Array, ArrayBuffer, DataView, Set, Map, WeakMap, Date, Promise, setTimeout, Math, Number,
     performance: { now: () => clock.now },
   };
@@ -245,7 +245,7 @@ test("built chunks: command alone stays untimed-only, a timed frame lazily loads
   vm.runInContext(commandChunk, context, { filename: "bootstrap-feature-scene3d-command.js" });
   assert.equal(context.window.__gosx_scene3d_pose_interpolation, undefined, "built command chunk must not publish pose interpolation");
   assert.equal(context.window.__gosx_scene3d_pose_interp_api, undefined, "built command chunk must not publish the pose-interp api");
-  const bridge = context.window.__gosx_scene3d_command_bridge;
+  const bridge: any = context.window.__gosx_scene3d_command_bridge;
   assert.ok(bridge, "built command chunk must publish the command bridge");
   let loads = 0;
   context.window.__gosx_load_pose_interp = async () => {

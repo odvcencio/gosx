@@ -29,7 +29,7 @@ function materialOverrideSource() {
   }).outputText;
 }
 
-function loadMaterialOverride(context) {
+function loadMaterialOverride(context: any) {
   vm.runInContext(materialOverrideSource(), context, { filename: "model-hydration-material-override.js" });
   return context;
 }

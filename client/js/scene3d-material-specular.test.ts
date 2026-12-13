@@ -19,21 +19,21 @@ const { loadMaterialOverride } = require("./scene3d-material-override-fixture.ts
 const srcDir = path.join(__dirname, "bootstrap-src");
 const SHARED_API_EXPORT_MARKER = "// Scene3D shared API";
 
-function readBootstrapSource(name) {
+function readBootstrapSource(name: any) {
   return fs.readFileSync(path.join(srcDir, name), "utf8");
 }
 
-function readRuntimeSource(name) {
+function readRuntimeSource(name: any) {
   return fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", name), "utf8");
 }
 
-function trimBeforeSharedApiExport(source) {
+function trimBeforeSharedApiExport(source: any) {
   const at = source.indexOf(SHARED_API_EXPORT_MARKER);
   assert.ok(at >= 0, "core '// Scene3D shared API' export marker located");
   return source.slice(0, at);
 }
 
-function runFragment(context, source, filename) {
+function runFragment(context: any, source: any, filename: any) {
   vm.runInContext(source, context, { filename });
 }
 
@@ -65,13 +65,13 @@ function createSceneCoreContext() {
   return context;
 }
 
-function callIn(context, expression) {
+function callIn(context: any, expression: any) {
   return vm.runInContext(expression, context, { filename: "scene-specular-expression.js" });
 }
 
 // Arrays returned from the VM realm carry that realm's Array prototype, so
 // every cross-realm array comparison goes through Array.from first.
-function color(context, valueExpression, fallbackExpression) {
+function color(context: any, valueExpression: any, fallbackExpression: any) {
   return Array.from(callIn(context,
     "sceneNormalizeMaterialSpecularColor(" + valueExpression + ", " + fallbackExpression + ")"));
 }
@@ -80,7 +80,7 @@ function color(context, valueExpression, fallbackExpression) {
 
 test("sceneNormalizeMaterialSpecularIntensity enforces the specular numeric contract", () => {
   const context = createSceneCoreContext();
-  const normalize = (valueExpression, fallbackExpression) =>
+  const normalize = (valueExpression: any, fallbackExpression: any) =>
     callIn(context, "sceneNormalizeMaterialSpecularIntensity(" + valueExpression + ", " + fallbackExpression + ")");
 
   // Missing, null, booleans and empty strings default to 1; never coerced.
@@ -377,7 +377,7 @@ test("instanced GLB -> override chain preserves asset-authored specular factors"
   // The chain runs the real instanced-GLB batch normalization, the real
   // batch-to-models conversion and the real override application against a
   // raw glTF record with authored specular factors.
-  const chain = (entryLiteral, fallbackLiteral) => callIn(context,
+  const chain = (entryLiteral: any, fallbackLiteral: any) => callIn(context,
     "(() => {" +
     "const batch = normalizeSceneInstancedGLBMeshEntry(Object.assign(" + entryLiteral + ", { instances: [{}] }), 0, " + fallbackLiteral + ");" +
     "const models = sceneInstancedGLBMeshToModels(batch, 0);" +
@@ -427,7 +427,7 @@ test("named material resolution, variants and partial updates preserve specular"
   const recordExpression = 'normalizeSceneMaterialRecord({ name: "tint", specularIntensity: 0.25, specularColor: [0.1, 0.2, 0.3] }, 0, null)';
   assert.strictEqual(callIn(context, recordExpression + ".specularIntensity"), 0.25);
   assert.deepStrictEqual(Array.from(callIn(context, recordExpression + ".specularColor")), [0.1, 0.2, 0.3]);
-  const inherited = (fallbackExpression) => callIn(context,
+  const inherited = (fallbackExpression: any) => callIn(context,
     "normalizeSceneMaterialRecord({ name: \"tint\" }, 0, " + fallbackExpression + ")");
   assert.strictEqual(inherited(recordExpression).specularIntensity, 0.25);
   assert.deepStrictEqual(Array.from(inherited(recordExpression).specularColor), [0.1, 0.2, 0.3]);
@@ -447,7 +447,7 @@ test("named material resolution, variants and partial updates preserve specular"
 
 test("material profile keys differentiate specular intensity and each color component", () => {
   const context = createSceneCoreContext();
-  const keyOf = (expr) => callIn(context, "sceneObjectMaterialProfile(" + expr + ").key");
+  const keyOf = (expr: any) => callIn(context, "sceneObjectMaterialProfile(" + expr + ").key");
 
   const base = keyOf('{ materialKind: "standard" }');
   // Omitted factors and explicit defaults collapse into one profile.
@@ -504,7 +504,7 @@ test("planner material signatures hash specular intensity and color", () => {
 
   // Production signature: scenePlannerHashMaterial(hash, material). The
   // planner is loaded whole, so the real hash chain runs directly.
-  const signatureOf = (suffix) => callIn(context,
+  const signatureOf = (suffix: any) => callIn(context,
     'scenePlannerHashMaterial(0, { key: "k", kind: "standard"' + suffix + " })");
   const base = signatureOf("");
   // Omitted and explicit defaults invalidate together.
@@ -526,7 +526,7 @@ test("planner material signatures hash specular intensity and color", () => {
 test("planner CSS input signature invalidates when authored specular factors change", () => {
   const context = createSceneCoreContext();
 
-  const signature = (edits) => callIn(context, "sceneCSSInputSignature(" + JSON.stringify({
+  const signature = (edits: any) => callIn(context, "sceneCSSInputSignature(" + JSON.stringify({
     environment: null,
     materials: [{ id: "m", specularIntensity: 1, specularColor: [1, 1, 1] }],
     lights: [],
@@ -621,7 +621,7 @@ test("explicit CSS var resolution resolves specular factors across all collectio
   // The resolved tint is consumed by the real downstream normalizer: its
   // material profile matches the explicit triple's profile and differs
   // from the default.
-  const profileKeyOf = (expression) => callIn(context,
+  const profileKeyOf = (expression: any) => callIn(context,
     "sceneObjectMaterialProfile({ materialKind: 'standard', specularColor: " + expression + " }).key");
   const resolvedProfileKey = profileKeyOf(JSON.stringify(result.m.specularColor));
   assert.strictEqual(resolvedProfileKey, profileKeyOf("[0.5, 0.5, 0.5]"));
@@ -629,15 +629,16 @@ test("explicit CSS var resolution resolves specular factors across all collectio
 });
 
 test("WebGL PBR shaders upload and consume the effective specular factors", () => {
-  // Production path (client/runtime/scene3d/webgl.ts):
+  // Production path (the WebGL backend source):
   // scenePBRCacheBaseUniforms lists bare "specularF0 specularF90" and
   // scenePBRProgramLocations (via scenePBRUniformLocations) looks each
   // uniform up as "u_" + name — matching the u_specularF0 / u_specularF90
   // shader declarations. There is no explicit gl.getUniformLocation for
   // these factors in the current path.
   const ts = require("node:module").createRequire(path.join(__dirname, "..", "runtime", "package.json"))("typescript");
-  const source = readRuntimeSource("webgl.ts");
-  const slice = (startMarker, endMarker) => {
+  const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
+  const source = readSceneRendererBackendSrc("webgl");
+  const slice = (startMarker: any, endMarker: any) => {
     const start = source.indexOf(startMarker);
     assert.ok(start >= 0, "start marker located: " + startMarker);
     const end = source.indexOf(endMarker, start + startMarker.length);
@@ -665,10 +666,10 @@ test("WebGL PBR shaders upload and consume the effective specular factors", () =
   vm.runInContext("scenePBRTagUBOs = (gl, program, uniforms) => uniforms;", context);
   runFragment(context, transpiled, "webgl-specular-uniform-locations.js");
 
-  const lookedUp = [];
+  const lookedUp: any[] = [];
   const gl = {
-    getUniformLocation: (program, name) => { lookedUp.push(name); return "loc:" + name; },
-    getAttribLocation: (program, name) => { throw new Error("attribute lookup must not run"); },
+    getUniformLocation: (program: any, name: any) => { lookedUp.push(name); return "loc:" + name; },
+    getAttribLocation: (program: any, name: any) => { throw new Error("attribute lookup must not run"); },
   };
   context.__gl = gl;
   context.__program = { name: "program" };

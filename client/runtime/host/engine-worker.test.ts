@@ -3,8 +3,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { transpileRuntimeSource } = require("../../js/runtime-source.ts");
 
-const source = fs.readFileSync(path.join(__dirname, "engine-worker.ts"), "utf8");
+const source = transpileRuntimeSource("../runtime/host/engine-worker.ts");
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const plain = v => JSON.parse(JSON.stringify(v));

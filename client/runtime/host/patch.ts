@@ -70,7 +70,7 @@
     "shadowrootclonable", "shadowrootcustomelementregistry",
     "shadowrootdelegatesfocus", "shadowrootserializable",
   ]);
-  var BOOL_PROP_NAMES = {
+  var BOOL_PROP_NAMES: Record<string, string> = {
     allowfullscreen: "allowFullscreen",
     formnovalidate: "formNoValidate",
     headingreset: "headingReset",
@@ -97,7 +97,7 @@
   // ---------------------------------------------------------------------------
 
   /** Apply decoded patch operations to an island's DOM subtree. */
-  function applyPatchOperations(islandID, ops) {
+  function applyPatchOperations(islandID: any, ops: any) {
     var islandWrapper = document.getElementById(islandID);
     if (!islandWrapper) {
       if (typeof console !== "undefined") {
@@ -136,8 +136,8 @@
    * @param {string} islandID  - The DOM id of the island root element.
    * @param {string} patchOpsJSON - JSON-encoded array of PatchOp objects.
    */
-  function applyPatchesJSON(islandID, patchOpsJSON) {
-    var ops;
+  function applyPatchesJSON(islandID: any, patchOpsJSON: any) {
+    var ops: any;
     try {
       ops = JSON.parse(patchOpsJSON);
     } catch (e) {
@@ -156,7 +156,7 @@
    * @param {string} islandID - Callback id retained for old bridge callers.
    * @param {Uint8Array|ArrayBuffer} mailbox - GoSX mailbox response.
    */
-  function applyPatchMailbox(islandID, mailbox) {
+  function applyPatchMailbox(islandID: any, mailbox: any) {
     try {
       var decoded = decodePatchMailbox(mailbox);
       var decodedIslandID = decoded.islandID || islandID;
@@ -171,7 +171,7 @@
     }
   }
 
-  function decodePatchMailbox(input) {
+  function decodePatchMailbox(input: any) {
     var runtimeMailbox = gosxRuntime.mailbox;
     if (runtimeMailbox && typeof runtimeMailbox.decodePatchMailbox === "function") {
       return runtimeMailbox.decodePatchMailbox(input);
@@ -198,7 +198,7 @@
 
   // Root entry of the batch in flight, or null between batches. A null cache
   // sends every resolve down the plain walk.
-  var pathCache = null;
+  var pathCache: any = null;
 
   // Marks a path the fast walker refuses. Only slash-separated decimal digits
   // take the cached route; anything else falls back to the lenient parseInt
@@ -218,7 +218,7 @@
    * @param {Node} node
    * @param {boolean} attached
    */
-  function newCacheEntry(node, attached) {
+  function newCacheEntry(node: any, attached: any) {
     return {
       node: node,
       attached: attached,
@@ -232,7 +232,7 @@
   }
 
   /** Install a fresh cache for one apply pass. */
-  function beginPathCache(root) {
+  function beginPathCache(root: any) {
     pathCache = newCacheEntry(root, true);
   }
 
@@ -247,7 +247,7 @@
    *
    * @param {Object|null} entry
    */
-  function dropChildState(entry) {
+  function dropChildState(entry: any) {
     if (!entry) return;
     // Unknown position: dirty the root rather than leave a stale descendant.
     if (!entry.attached) entry = pathCache;
@@ -269,7 +269,7 @@
    *
    * @param {Object|null} entry
    */
-  function noteChildAppended(entry) {
+  function noteChildAppended(entry: any) {
     if (!entry) return;
     if (!entry.attached) {
       dropChildState(pathCache);
@@ -285,7 +285,7 @@
    * @param {Element} root
    * @param {string} path
    */
-  function dropParentChildState(root, path) {
+  function dropParentChildState(root: any, path: any) {
     if (pathCache === null) return;
     var text = String(path == null ? "" : path);
     var cut = text.lastIndexOf("/");
@@ -306,7 +306,7 @@
    * @param {number} index
    * @returns {Node|null}
    */
-  function effectiveChildAt(entry, index) {
+  function effectiveChildAt(entry: any, index: any) {
     if (!(index >= 0)) return null;
     if (entry.table) {
       if (entry.flat === null) entry.flat = getEffectiveChildren(entry.node);
@@ -342,7 +342,7 @@
   }
 
   /** Return the memoized cache entry for the child at `index`, or null. */
-  function childEntry(entry, index) {
+  function childEntry(entry: any, index: any) {
     var kids = entry.kids;
     if (kids !== null) {
       var cached = kids.get(index);
@@ -367,7 +367,7 @@
    * @param {string} path
    * @returns {Object|null}
    */
-  function walkCachedPath(path) {
+  function walkCachedPath(path: any) {
     var entry = pathCache;
     var len = path.length;
     var i = 0;
@@ -404,7 +404,7 @@
    * @param {string}  path - Slash-separated child indices, or "" for root.
    * @returns {Node|null}
    */
-  function resolvePath(root, path) {
+  function resolvePath(root: any, path: any) {
     var entry = resolveEntry(root, path);
     return entry === null ? null : entry.node;
   }
@@ -418,7 +418,7 @@
    * @param {string} path
    * @returns {Object|null}
    */
-  function resolveEntry(root, path) {
+  function resolveEntry(root: any, path: any) {
     if (!path || path === "") {
       return pathCache !== null ? pathCache : newCacheEntry(root, false);
     }
@@ -438,7 +438,7 @@
    * @param {string} path
    * @returns {Node|null}
    */
-  function walkPathUncached(root, path) {
+  function walkPathUncached(root: any, path: any) {
     var indices = path.split("/");
     var node = root;
 
@@ -461,12 +461,12 @@
    * @param {string} path
    * @returns {{parent: Node, index: number}|null}
    */
-  function resolveParentPath(root, path) {
+  function resolveParentPath(root: any, path: any) {
     if (!path || path === "") return null;
 
     var parts = String(path).split("/");
     var rawIndex = parts.pop();
-    var idx = parseInt(rawIndex, 10);
+    var idx = parseInt(rawIndex as string, 10);
     if (isNaN(idx) || idx < 0) return null;
 
     var parentPath = parts.join("/");
@@ -485,7 +485,7 @@
    * @param {string} path
    * @returns {Node|null}
    */
-  function createMissingTextTarget(root, path) {
+  function createMissingTextTarget(root: any, path: any) {
     var resolved = resolveParentPath(root, path);
     if (!resolved) return null;
 
@@ -510,13 +510,13 @@
   }
 
   /** True for a <table> element, the only parent of a marked implicit <tbody>. */
-  function isTable(node) {
+  function isTable(node: any) {
     return node.nodeType === Node.ELEMENT_NODE &&
       String(node.localName || node.tagName).toLowerCase() === "table";
   }
 
   /** True for a <tbody> the server added around a table's direct rows. */
-  function isImplicitWrapper(node) {
+  function isImplicitWrapper(node: any) {
     return node.nodeType === Node.ELEMENT_NODE &&
       typeof node.hasAttribute === "function" &&
       node.hasAttribute(IMPLICIT_ATTR) &&
@@ -524,7 +524,7 @@
   }
 
   /** True for a <tr> element. */
-  function isRowElement(node) {
+  function isRowElement(node: any) {
     return node.nodeType === Node.ELEMENT_NODE &&
       String(node.localName || node.tagName).toLowerCase() === "tr";
   }
@@ -538,13 +538,13 @@
    * @param {Node} node
    * @returns {Node[]}
    */
-  function getEffectiveChildren(node) {
-    var result = [];
+  function getEffectiveChildren(node: any) {
+    var result: any[] = [];
     appendEffectiveChildren(result, node, isTable(node));
     return result;
   }
 
-  function appendEffectiveChildren(result, node, throughWrappers) {
+  function appendEffectiveChildren(result: any, node: any, throughWrappers: any) {
     var children = node.childNodes;
     for (var i = 0; i < children.length; i++) {
       var child = children[i];
@@ -569,7 +569,7 @@
    * @param {Element} root - Island root element.
    * @param {Object}  op   - A PatchOp object (deserialized from JSON).
    */
-  function applyPatch(root, op) {
+  function applyPatch(root: any, op: any) {
     var entry = resolveEntry(root, op.path);
     var target = entry === null ? null : entry.node;
 
@@ -653,7 +653,7 @@
   }
 
   /** Warn once per path/kind pair that failed to resolve. */
-  function warnUnresolvedPath(op) {
+  function warnUnresolvedPath(op: any) {
     var warnKey = String(op.path || "") + ":" + String(op.kind);
     if (
       typeof console !== "undefined" &&
@@ -675,7 +675,7 @@
   /**
    * Kind 0 — SetText: replace the text content of the target node.
    */
-  function applySetText(target, op) {
+  function applySetText(target: any, op: any) {
     // Works for both text nodes and element nodes.
     // For text nodes, textContent sets the node's data.
     // For elements, it replaces all children with a single text node.
@@ -687,7 +687,7 @@
    * Boolean properties (checked, disabled, selected) are coerced to booleans.
    * The "value" property is set directly to avoid attribute/property mismatch.
    */
-  function applySetAttr(target, op) {
+  function applySetAttr(target: any, op: any) {
     setAttr(target, op.attrName, op.text);
   }
 
@@ -695,7 +695,7 @@
    * Kind 2 — RemoveAttr: remove an attribute from the target element.
    * For DOM properties, we also reset the property value.
    */
-  function applyRemoveAttr(target, op) {
+  function applyRemoveAttr(target: any, op: any) {
     var name = op.attrName;
     if (gosxHost.attributes.isReservedDispatchName(name) && !legacyDispatchAttrs()) return;
 
@@ -722,7 +722,7 @@
    *
    * Returns true when the node landed after every existing child.
    */
-  function applyCreateElement(target, op) {
+  function applyCreateElement(target: any, op: any) {
     var el = createElementIn(target, op.tag);
 
     if (op.text) {
@@ -741,7 +741,7 @@
    * @param {string} tag
    * @returns {string}
    */
-  function namespaceFor(parent, tag) {
+  function namespaceFor(parent: any, tag: any) {
     var lower = String(tag).toLowerCase();
     var ns = parent && parent.nodeType === Node.ELEMENT_NODE ? parent.namespaceURI : null;
     if (ns === SVG_NS) {
@@ -770,7 +770,7 @@
    * @param {string} tag
    * @returns {Element}
    */
-  function createElementIn(parent, tag) {
+  function createElementIn(parent: any, tag: any) {
     var ns = namespaceFor(parent, tag);
     if (ns !== HTML_NS && typeof document.createElementNS === "function") {
       return document.createElementNS(ns, tag);
@@ -784,7 +784,7 @@
    *
    * Returns true when the node landed after every existing child.
    */
-  function applyCreateText(target, op) {
+  function applyCreateText(target: any, op: any) {
     var text = document.createTextNode(op.text == null ? "" : String(op.text));
 
     return insertChildAt(target, text, op);
@@ -800,7 +800,7 @@
    * @param {Object} op
    * @returns {boolean} true when the node landed after every existing child.
    */
-  function insertChildAt(target, node, op) {
+  function insertChildAt(target: any, node: any, op: any) {
     if (isTable(target)) return insertIntoTable(target, node, op);
     var children = target.childNodes;
     var count = children.length;
@@ -825,7 +825,7 @@
    * @param {Object} op
    * @returns {boolean} true when the node landed after every existing child.
    */
-  function insertIntoTable(table, node, op) {
+  function insertIntoTable(table: any, node: any, op: any) {
     var logical = getEffectiveChildren(table);
     var at = op.children && op.children.length > 0 ? op.children[0] : logical.length;
     var row = isRowElement(node);
@@ -896,7 +896,7 @@
   /**
    * Kind 5 — RemoveElement: remove the target node from its parent.
    */
-  function applyRemoveElement(target) {
+  function applyRemoveElement(target: any) {
     if (target.parentNode) {
       target.parentNode.removeChild(target);
     }
@@ -908,7 +908,7 @@
    * op.tag  — tag name for the replacement element.
    * op.text — optional text content for the replacement.
    */
-  function applyReplaceElement(target, op) {
+  function applyReplaceElement(target: any, op: any) {
     // An empty tag replaces the target with a text node (element-to-text
     // transition); creating an element would keep the old tag's semantics.
     var newEl = op.tag
@@ -940,7 +940,7 @@
    * We snapshot the current children, build a document fragment in the desired
    * order, then swap the contents.  This is a single reflow.
    */
-  function applyReorder(target, op) {
+  function applyReorder(target: any, op: any) {
     if (!op.children || op.children.length === 0) return;
     if (isTable(target)) {
       reorderTable(target, op);
@@ -953,7 +953,7 @@
     for (var i = 0; i < op.children.length; i++) {
       var idx = op.children[i];
       if (idx >= 0 && idx < currentChildren.length) {
-        fragment.appendChild(currentChildren[idx]);
+        fragment.appendChild(currentChildren[idx] as Node);
       }
     }
 
@@ -971,14 +971,14 @@
    * every other child goes straight into the table. Children the order omits
    * are dropped, as in the plain reorder.
    */
-  function reorderTable(table, op) {
+  function reorderTable(table: any, op: any) {
     var logical = getEffectiveChildren(table);
-    var wrappers = [];
+    var wrappers: any[] = [];
     for (var w = 0; w < table.childNodes.length; w++) {
       if (isImplicitWrapper(table.childNodes[w])) wrappers.push(table.childNodes[w]);
     }
 
-    var ordered = [];
+    var ordered: any[] = [];
     for (var i = 0; i < op.children.length; i++) {
       var idx = op.children[i];
       if (idx >= 0 && idx < logical.length) ordered.push(logical[idx]);
@@ -1011,7 +1011,7 @@
    * This is separate from SetAttr because it needs special cursor handling to
    * avoid disrupting the user while they type.
    */
-  function applySetValue(target, op) {
+  function applySetValue(target: any, op: any) {
     setInputValue(target, op.text);
   }
 
@@ -1019,7 +1019,7 @@
    * Kind 9 — SetHTML:
    * assign as text content to avoid HTML injection from malformed patch data.
    */
-  function applySetHTML(target, op) {
+  function applySetHTML(target: any, op: any) {
     target.textContent = op.text == null ? "" : String(op.text);
   }
 
@@ -1045,7 +1045,7 @@
    * @param {string}  name  - Attribute name.
    * @param {string}  value - Attribute value as a string.
    */
-  function setAttr(el, name, value) {
+  function setAttr(el: any, name: any, value: any) {
     if (gosxHost.attributes.isReservedDispatchName(name) && !legacyDispatchAttrs()) return;
     var normalized = String(name).toLowerCase();
     value = publicAttribute(normalized, value);
@@ -1068,7 +1068,7 @@
    * content needs. On an SVG element setAttribute keeps case ("viewBox"), but
    * xlink:href, xml:lang and xmlns:* only work as namespaced attributes.
    */
-  function setAttributeNamespaced(el, name, value) {
+  function setAttributeNamespaced(el: any, name: any, value: any) {
     var ns = null;
     if (el.namespaceURI && el.namespaceURI !== HTML_NS && typeof el.setAttributeNS === "function") {
       var text = String(name);
@@ -1081,7 +1081,7 @@
   }
 
   // VM URLs are authored relative to the application root, just like SSR URLs.
-  function publicURL(value) {
+  function publicURL(value: any) {
     value = String(value);
     var meta = document.querySelector && document.querySelector('meta[name="gosx-base-path"]');
     var prefix = meta && meta.getAttribute("content") || "";
@@ -1089,14 +1089,14 @@
     return prefix + value;
   }
 
-  function publicAttribute(name, value) {
+  function publicAttribute(name: any, value: any) {
     if (/^(href|src|action|formaction|poster|data-gosx-(engine-bytecode|region-(src|url)|revalidate-src|live-src|scene3d-.*-url))$/.test(name)) return publicURL(value);
     if (/^data-gosx-(action|reorder-action|transfer-action)$/.test(name)) {
       var split = String(value).indexOf(" ");
       return split < 0 ? publicURL(value) : value.slice(0, split + 1) + publicURL(value.slice(split + 1));
     }
     if (name === "srcset" && String(value).indexOf("data:") < 0) {
-      return String(value).split(",").map(function(part) {
+      return String(value).split(",").map(function(part: any) {
         var fields = part.trim().split(/\s+/);
         fields[0] = publicURL(fields[0]);
         return fields.join(" ");
@@ -1117,15 +1117,15 @@
    * @param {HTMLInputElement|HTMLTextAreaElement} el
    * @param {string} value
    */
-  function setInputValue(el, value) {
+  function setInputValue(el: any, value: any) {
     // No-op guard: avoid touching the element if the value is already correct.
     // This is critical to prevent event-loop feedback when the user is typing
     // and their input triggers a signal that re-renders the same value.
     if (el.value === value) return;
 
     // Snapshot cursor position before mutating value.
-    var start = el.selectionStart;
-    var end = el.selectionEnd;
+    var start = (el as any).selectionStart;
+    var end = (el as any).selectionEnd;
 
     el.value = value;
 
@@ -1133,8 +1133,8 @@
     // selection (inputs of type text/textarea/search/url/tel/password).
     if (document.activeElement === el && start !== null) {
       // Clamp to new value length in case the value got shorter.
-      el.selectionStart = Math.min(start, value.length);
-      el.selectionEnd = Math.min(end, value.length);
+      (el as any).selectionStart = Math.min(start, value.length);
+      (el as any).selectionEnd = Math.min(end, value.length);
     }
   }
 
@@ -1150,8 +1150,8 @@
    * @param {Element} islandRoot
    * @returns {Object|null} Focus state descriptor, or null if nothing focused.
    */
-  function saveFocus(islandRoot) {
-    var active = document.activeElement;
+  function saveFocus(islandRoot: any) {
+    var active: any = document.activeElement;
 
     // Nothing interesting focused.
     if (!active || active === document.body || active === document.documentElement) {
@@ -1161,7 +1161,7 @@
     // Only save focus for elements inside this island.
     if (!islandRoot.contains(active)) return null;
 
-    var state = {
+    var state: any = {
       id: active.id || null,
       tagName: active.tagName,
       selectionStart: null,
@@ -1194,10 +1194,10 @@
    *
    * @param {Object|null} state - Focus state from saveFocus().
    */
-  function restoreFocus(state) {
+  function restoreFocus(state: any) {
     if (!state) return;
 
-    var target = null;
+    var target: any = null;
 
     // Strategy 1: look up by ID (fast, reliable).
     if (state.id) {
@@ -1240,9 +1240,9 @@
    * @param {Element} target
    * @returns {Array|null}
    */
-  function buildPathFromRoot(root, target) {
-    var path = [];
-    var node = target;
+  function buildPathFromRoot(root: any, target: any) {
+    var path: any[] = [];
+    var node: any = target;
 
     while (node && node !== root) {
       var parent = node.parentNode;
@@ -1270,15 +1270,15 @@
    * @param {Object} path - Path descriptor from buildPathFromRoot().
    * @returns {Element|null}
    */
-  function walkPath(path) {
+  function walkPath(path: any) {
     if (!path || !path.rootId) return null;
 
-    var node = document.getElementById(path.rootId);
+    var node: any = document.getElementById(path.rootId);
     if (!node) return null;
 
     for (var i = 0; i < path.steps.length; i++) {
       var step = path.steps[i];
-      var children = node.childNodes;
+      var children: any = node.childNodes;
       if (step.index < 0 || step.index >= children.length) return null;
       node = children[step.index];
     }
@@ -1293,8 +1293,8 @@
    * @param {Node} child
    * @returns {number} Index, or -1 if not found.
    */
-  function childIndex(parent, child) {
-    var children = parent.childNodes;
+  function childIndex(parent: any, child: any) {
+    var children: any = parent.childNodes;
     for (var i = 0; i < children.length; i++) {
       if (children[i] === child) return i;
     }

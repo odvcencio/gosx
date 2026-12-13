@@ -201,11 +201,11 @@ test("bootstrap uploads Scene3D point pixel clamps to WebGL", async () => {
 
   assert.equal(mount.getAttribute("data-gosx-scene3d-renderer"), "webgl");
   const gl = mount.children[0].getContext("webgl2");
-  assert.ok(gl.ops.some((entry) => entry[0] === "getUniformLocation" && entry[1] === "u_minPixelSize"));
-  assert.ok(gl.ops.some((entry) => entry[0] === "getUniformLocation" && entry[1] === "u_maxPixelSize"));
-  assert.ok(gl.ops.some((entry) => entry[0] === "uniform1f" && entry[1] === "u_minPixelSize" && entry[2] === 3));
-  assert.ok(gl.ops.some((entry) => entry[0] === "uniform1f" && entry[1] === "u_maxPixelSize" && entry[2] === 12));
-  assert.ok(gl.ops.some((entry) => entry[0] === "drawArrays" && entry[1] === gl.POINTS && entry[3] === 2));
+  assert.ok(gl.ops.some((entry: any) => entry[0] === "getUniformLocation" && entry[1] === "u_minPixelSize"));
+  assert.ok(gl.ops.some((entry: any) => entry[0] === "getUniformLocation" && entry[1] === "u_maxPixelSize"));
+  assert.ok(gl.ops.some((entry: any) => entry[0] === "uniform1f" && entry[1] === "u_minPixelSize" && entry[2] === 3));
+  assert.ok(gl.ops.some((entry: any) => entry[0] === "uniform1f" && entry[1] === "u_maxPixelSize" && entry[2] === 12));
+  assert.ok(gl.ops.some((entry: any) => entry[0] === "drawArrays" && entry[1] === gl.POINTS && entry[3] === 2));
 });
 
 test("bootstrap preserves Scene3D point maxPixelSize from GLB extras", () => {
@@ -583,7 +583,7 @@ test("Scene3D WebGPU water renders an upstream-style pool pass with caustics and
 
 test("Scene3D managed control forms replace the route water-controls bridge", () => {
   const build = fs.readFileSync(path.join(__dirname, "..", "..", "internal", "runtimebundle", "main.go"), "utf8");
-  const controls = eraseTypeScriptAnnotations(orderedSceneSources(["bootstrap-src/19b-scene-control-forms.ts"], ["control-forms"]).map(file => fs.readFileSync(path.join(__dirname, file), "utf8")).join("\n"));
+  const controls = eraseTypeScriptAnnotations(orderedSceneSources(["bootstrap-src/19b-scene-control-forms.ts"], ["control-forms"]).map((file: any) => fs.readFileSync(path.join(__dirname, file), "utf8")).join("\n"));
   const strictSchema = fs.readFileSync(path.join(__dirname, "bootstrap-src", "15-scene-ir-schema-strict.ts"), "utf8");
   const mount = readSceneMountSrc();
   const waterDir = path.join(__dirname, "..", "..", "examples", "gosx-docs", "app", "demos", "water");
@@ -1521,7 +1521,7 @@ test("Scene3D gt tone mapping runs Uchimura's curve with its contrast, the exact
   assert.match(webgpu, /sceneWebGPUToneMapMode\(effect\.mode\), sceneNumber\(effect\.exposure, 1\.0\), sceneNumber\(effect\.contrast, 1\.0\), 0/);
   // Uchimura's curve (P 1, m .22, l .4, c 1.33, b 0) at contrast 1.1, the
   // values the shaders compute: continuous at both joins and below white.
-  const gt = (x, a) => {
+  const gt = (x: any, a: any) => {
     const l0 = 0.78 * 0.4 / a, s0 = 0.22 + l0, s1 = 0.22 + a * l0;
     const t = Math.min(Math.max(x / 0.22, 0), 1), w0 = 1 - t * t * (3 - 2 * t), w2 = x >= s0 ? 1 : 0;
     return Math.min(Math.max(0.22 * Math.pow(Math.max(x, 0) / 0.22, 1.33) * w0 + (0.22 + a * (x - 0.22)) * (1 - w0 - w2) + (1 - (1 - s1) * Math.exp(-a / (1 - s1) * (x - s0))) * w2, 0), 1);
@@ -1792,8 +1792,8 @@ test("Scene3D shared water clock is fixed-rate across display cadence and lifecy
   const api = loadSceneWaterClockAPI();
   const options = { simulationHz: 60, maxCatchUpTicks: 2, solverSubsteps: 2 };
 
-  function runCadence(displayHz, seconds) {
-    const clock = {};
+  function runCadence(displayHz: any, seconds: any) {
+    const clock: Record<string, any> = {};
     api.sceneWaterAdvanceClock(clock, 0, true, false, options);
     const frames = displayHz * seconds;
     for (let frame = 1; frame <= frames; frame += 1) {
@@ -1809,13 +1809,13 @@ test("Scene3D shared water clock is fixed-rate across display cadence and lifecy
     assert.equal(clock.droppedTicks, 0, displayHz + " Hz display must not drop healthy cadence");
   }
 
-  const jitter = {};
+  const jitter: Record<string, any> = {};
   const jitterTimes = [0, 4, 11, 19, 28, 35, 51, 67, 83, 100];
   for (const now of jitterTimes) api.sceneWaterAdvanceClock(jitter, now, true, false, options);
   assert.equal(jitter.tickSeq, 6, "jitter must accumulate elapsed time instead of tying ticks to display count");
   assert.equal(jitter.solverSubstepSeq, 12);
 
-  const stalled = {};
+  const stalled: Record<string, any> = {};
   api.sceneWaterAdvanceClock(stalled, 0, true, false, options);
   api.sceneWaterAdvanceClock(stalled, 100, true, false, options);
   assert.equal(stalled.ticks, 2, "catch-up must be capped");
@@ -1847,7 +1847,7 @@ test("Scene3D shared water clock is fixed-rate across display cadence and lifecy
 // drainPendingEvents/drainWaterEvents are fragile even when they pass. Extract
 // the type-erased functions through `var disposed = false` and run them for
 // real with supplied pending maps / sim / counters.
-function exerciseWebGLWaterEventDrain(webgl) {
+function exerciseWebGLWaterEventDrain(webgl: any) {
   const vm = require("node:vm");
   const start = webgl.indexOf("function drainPendingEvents");
   const end = webgl.indexOf("var disposed = false", start);
@@ -1855,15 +1855,15 @@ function exerciseWebGLWaterEventDrain(webgl) {
   const src = webgl.slice(start, end);
   assert.match(src, /if \(pendingDropEvents\.size\) drainPendingEvents\(pendingDropEvents/);
   assert.match(src, /if \(pendingObjectDisplacementEvents\.size\) drainPendingEvents\(pendingObjectDisplacementEvents/);
-  const applied = [];
+  const applied: any[] = [];
   const failedDrops = new Set([20]);
   const failedDisplacements = new Set([7]);
-  const sandbox = {
+  const sandbox: Record<string, any> = {
     pendingDropEvents: new Map([[30, { id: 30 }], [10, { id: 10 }], [20, { id: 20 }]]),
     pendingObjectDisplacementEvents: new Map([[9, { id: 9 }], [5, { id: 5 }], [7, { id: 7 }]]),
     sim: {
-      drop(v) { applied.push(`drop:${v.id}`); return !failedDrops.has(v.id); },
-      displace(v) { applied.push(`displace:${v.id}`); return !failedDisplacements.has(v.id); },
+      drop(v: any) { applied.push(`drop:${v.id}`); return !failedDrops.has(v.id); },
+      displace(v: any) { applied.push(`displace:${v.id}`); return !failedDisplacements.has(v.id); },
     },
     primeCount: 0,
     primeRipples() { sandbox.primeCount++; },
@@ -1932,7 +1932,7 @@ test("Scene3D fixed-clock backend contracts skip zero-tick work and retain event
   assert.doesNotMatch(webgpu, /if \(hasSimulationTick && runWaterSim\) \{\s*var normalResult/);
   assert.match(webgpu, /Math\.floor\(Math\.max\(0, waterClock\.tickSeq \|\| 0\) \/ expensivePassCadence\)/);
 
-  function frameSeam(name, next) {
+  function frameSeam(name: any, next: any) {
     const start = mount.indexOf(`function ${name}(`);
     const end = mount.indexOf(`function ${next}(`, start);
     assert.ok(start >= 0 && end > start, `${name} must have an inspectable render seam`);

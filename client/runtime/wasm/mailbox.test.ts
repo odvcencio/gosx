@@ -3,9 +3,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { stripTypeScriptTypes } = require("node:module");
 
-const generatedSource = fs.readFileSync(path.join(__dirname, "../generated/runtime-abi.ts"), "utf8");
-const mailboxSource = fs.readFileSync(path.join(__dirname, "mailbox.ts"), "utf8");
+const generatedSource = stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, "../generated/runtime-abi.ts"), "utf8"), { mode: "strip" });
+const mailboxSource = stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, "mailbox.ts"), "utf8"), { mode: "strip" });
 
 function load(constructed) {
   const RealDecoder = TextDecoder;

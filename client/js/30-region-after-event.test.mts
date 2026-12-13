@@ -109,7 +109,7 @@ function runModule(regions, payload, opts) {
   vm.createContext(ctx);
   vm.runInContext(transpileRuntimeSource("../runtime/host/compatibility.ts"), ctx);
   vm.runInContext(transpile(fs.readFileSync(new URL("../runtime/scene3d/script-loader.ts", import.meta.url), "utf8")), ctx);
-  vm.runInContext(scene3dBridgeSrc, ctx);
+  vm.runInContext(transpile(scene3dBridgeSrc), ctx);
   vm.runInContext(moduleSrc, ctx);
   return { dispatchedEvents, fetches, context: ctx };
 }

@@ -15,14 +15,14 @@
   "use strict";
   if (typeof window === "undefined") return;
 
-  const contract = window.__gosx_runtime_contract;
+  const contract: any = (window as any).__gosx_runtime_contract;
   if (!contract) {
     console.error("[gosx] generated runtime ABI contract is missing");
     return;
   }
 
   /** @param {string} variant */
-  function featureMaskForVariant(variant) {
+  function featureMaskForVariant(variant: any) {
     const name = String(variant || "");
     return Number(contract.variants[name] || (contract.compatibilityVariants && contract.compatibilityVariants[name]) || 0) >>> 0;
   }
@@ -31,14 +31,14 @@
    * @param {number} required
    * @param {object} [published]
    */
-  function selectVariant(required, published) {
+  function selectVariant(required: any, published?: any) {
     const mask = Number(required || 0) >>> 0;
-    const candidates = Object.keys(contract.variants).filter(function(variant) {
+    const candidates = Object.keys(contract.variants).filter(function(variant: any) {
       const features = featureMaskForVariant(variant);
       return (features & mask) === mask && (!published || published[variant]);
     });
     if (published) {
-      candidates.sort(function(left, right) {
+      candidates.sort(function(left: any, right: any) {
         const leftSize = Number(published[left] && published[left].size) || Number.MAX_SAFE_INTEGER;
         const rightSize = Number(published[right] && published[right].size) || Number.MAX_SAFE_INTEGER;
         if (leftSize !== rightSize) return leftSize - rightSize;
@@ -48,7 +48,7 @@
     return candidates[0] || "";
   }
 
-  function referenceError(runtimeRef) {
+  function referenceError(runtimeRef: any) {
     if (!runtimeRef || typeof runtimeRef.path !== "string" || runtimeRef.path === "") return "runtime path is missing";
     if (!/^[0-9a-f]{16,64}$/i.test(String(runtimeRef.hash || ""))) return "runtime asset hash is missing or invalid";
     const expectedFeatures = featureMaskForVariant(runtimeRef.variant);
@@ -62,7 +62,7 @@
    * @param {GoSXRuntimeHandshakeProbe|null|undefined} handshake
    * @param {object|number} [expected]
    */
-  function validationError(handshake, expected) {
+  function validationError(handshake: any, expected?: any) {
     if (!handshake) return "runtime handshake is missing";
     if (Number(handshake.abiVersion) !== contract.abiVersion) return "runtime ABI version mismatch";
     if (Number(handshake.mailboxVersion) !== contract.mailboxVersion) return "runtime mailbox version mismatch";
@@ -94,7 +94,7 @@
     selectVariant: selectVariant,
     referenceError: referenceError,
     validationError: validationError,
-    validateHandshake: function(handshake, expected) { return validationError(handshake, expected) === ""; },
-    requiredFeatureMask: function(required) { return Number(required || 0) >>> 0; },
+    validateHandshake: function(handshake: any, expected?: any) { return validationError(handshake, expected) === ""; },
+    requiredFeatureMask: function(required: any) { return Number(required || 0) >>> 0; },
   };
 })();

@@ -4,13 +4,13 @@
 //
 // Chunks: bootstrap.js, bootstrap-feature-engines.js.
 // Tears down what 30b mounted, including pending Go-WASM engine runtimes.
-  function disposeEngine(engineID) {
+  function disposeEngine(engineID: string) {
     const pending = pendingEngineRuntimes.get(engineID);
     if (pending) disposePendingEngine(pending, true);
 
-    const record = window.__gosx.engines.get(engineID);
+    const record = window.__gosx.engines!.get(engineID);
     if (!record) return;
-    window.__gosx.engines.delete(engineID);
+    window.__gosx.engines!.delete(engineID);
     if (record.disposed) return;
     record.disposed = true;
     if (record.moduleRecord) record.moduleRecord.mountedIDs.delete(engineID);
@@ -37,12 +37,12 @@
     }
   }
 
-  function hostEngineFrame(engineID) {
+  function hostEngineFrame(engineID: string) {
     const pending = pendingEngineRuntimes.get(engineID);
     if (pending && pending.runtime && typeof pending.runtime.frame === "function") {
       return pending.runtime.frame();
     }
-    const record = window.__gosx.engines.get(engineID);
+    const record = window.__gosx.engines!.get(engineID);
     if (!record || !record.runtime || typeof record.runtime.frame !== "function") {
       return null;
     }

@@ -1,7 +1,8 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const { stripTypeScriptTypes } = require('node:module');
 const context={window:{}};
-for(const name of ['vessel-physics','vessel-decks','walk-surfaces'])vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../runtime/scene3d',name+'.ts'),'utf8'),context);
+for(const name of ['vessel-physics','vessel-decks','walk-surfaces'])vm.runInNewContext(stripTypeScriptTypes(fs.readFileSync(path.join(__dirname,'../runtime/scene3d',name+'.ts'),'utf8'), { mode: 'strip' }),context);
 const physics=context.window.__gosx_scene3d_vessel_physics,api=context.window.__gosx_scene3d_vessel_decks,surfaces=context.window.__gosx_scene3d_walk_surfaces;
 const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'testdata/vessel-decks-liner.json'),'utf8'));
 const poseOf=p=>({x:p[0],y:p[1],z:p[2],heading:p[3],pitch:p[4],roll:p[5]});

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import vm from "node:vm";
 
-const source = ["./bootstrap-src/06-motion-core.ts", "../runtime/motion/transport.ts"].map(file => fs.readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
+const source = ["./bootstrap-src/06-motion-core.ts", "../runtime/motion/transport.ts"].map(file => stripTypeScriptTypes(fs.readFileSync(new URL(file, import.meta.url), "utf8"), { mode: "strip" })).join("\n");
 
 function runtime(options = {}) {
   const frames = new Map(), events = new Map(), observers = [];

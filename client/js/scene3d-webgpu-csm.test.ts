@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { stripTypeScriptTypes } = require("node:module");
 const ts = require("../runtime/node_modules/typescript");
 const { createBoardWebGPUHarness, shadowUniformState } = require("./runtime-test-harness.ts");
 
@@ -15,7 +16,7 @@ function extract(file, name) {
   const start = source.indexOf("function " + name + "(");
   assert.ok(start >= 0, name + " missing from " + file);
   const end = source.indexOf("\n  }\n", start) + 4;
-  return source.slice(start, end);
+  return stripTypeScriptTypes(source.slice(start, end), { mode: "strip" });
 }
 
 function loadCSM() {

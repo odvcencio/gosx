@@ -4,11 +4,12 @@ import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
+import { stripTypeScriptTypes } from "node:module";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const coreSource = fs.readFileSync(path.join(repoRoot, "client/js/bootstrap-src/10-runtime-scene-core.ts"), "utf8");
-const mathSource = fs.readFileSync(path.join(repoRoot, "client/js/bootstrap-src/11-scene-math.ts"), "utf8");
-const overlaySource = fs.readFileSync(path.join(repoRoot, "client/runtime/scene3d/overlay-dom.ts"), "utf8");
+const coreSource = stripTypeScriptTypes(fs.readFileSync(path.join(repoRoot, "client/js/bootstrap-src/10-runtime-scene-core.ts"), "utf8"), { mode: "strip" });
+const mathSource = stripTypeScriptTypes(fs.readFileSync(path.join(repoRoot, "client/js/bootstrap-src/11-scene-math.ts"), "utf8"), { mode: "strip" });
+const overlaySource = stripTypeScriptTypes(fs.readFileSync(path.join(repoRoot, "client/runtime/scene3d/overlay-dom.ts"), "utf8"), { mode: "strip" });
 
 function functionSource(source, name) {
   const start = source.indexOf(`function ${name}(`);

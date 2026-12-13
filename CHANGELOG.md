@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+## v0.64.0
+
 ### Added
+
+- Selena `v0.10.0` (`adapter/gosx/v0.10.0`) shader/material runtime upgrade:
+  deformable and physical-sky support, PBR specular/transmission parity, and
+  validated WebGPU/WGSL shaders.
 
 - Large meshes can stay out of the page. Set `scene.Props.GeometryAssets` to a
   `scene.NewGeometryAssets` store and mount it (`app.Mount("/gosx/geometry/",
@@ -95,6 +101,14 @@
 
 ### Changed
 
+- Zero-error strict TypeScript across the browser runtime modules: Scene3D
+  (`scene3d-noimplicitany`), Host (`host-strict`), and Embedded
+  (`embedded-strict`), with tightened `tests-strict` ratchet compliance.
+- Core `scene` optimizations (`eachShaderLibPair` zero-alloc traversal,
+  `provenNumericSliceEqual` integer/index slices, and empty-map diff fast
+  paths), `markup` optimizations (`RenderHTML` `<link>`-gated icon lookup,
+  `strconv` integer attributes, and lowercase fast-path `isVoidElement`), and
+  Scene3D planner/material optimizations.
 - Mesh vertex streams (positions, normals, UVs, tangents) are written into
   the page at float32 precision, the precision the browser uploads them at:
   each value is the shortest decimal that reads back to the same float32.

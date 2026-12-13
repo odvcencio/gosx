@@ -182,7 +182,7 @@ test('public playback cannot fetch an unadvertised timeline', async () => {
 test('shared render bundles receive node bindings and release the camera after settling', async () => {
   for (const withTracks of [false, true]) {
     const r = runtime(), state = {}, poses = [], handle = {};
-    if (withTracks) vm.runInContext(read('../runtime/motion/track.ts'), r.context);
+    if (withTracks) vm.runInContext(ts.transpileModule(read('../runtime/motion/track.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, r.context);
     vm.runInContext(ts.transpileModule(read('../runtime/scene3d/mount-controls.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, r.context);
     const playback = r.api.playMounted(fixture, state, handle, (_state, commands) => poses.push(plain(commands)), null, () => {}, () => {}, () => true);
     playback.pause(); playback.seek(0.1); r.frame();

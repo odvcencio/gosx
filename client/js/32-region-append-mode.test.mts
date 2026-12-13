@@ -30,9 +30,11 @@ const moduleSrc = [
 // swap (the "P6" declarative scene commands pass) — command-bridge.ts is
 // where that function lives, so it must load first, exactly as
 // 07-declarative-regions.test.mts's own moduleSrc does.
-const scene3dBridgeSrc = fs.readFileSync(
-  path.join(__dirname, "..", "runtime", "scene3d", "command-bridge.ts"),
-  "utf8"
+const scene3dBridgeSrc = transpile(
+  fs.readFileSync(
+    path.join(__dirname, "..", "runtime", "scene3d", "command-bridge.ts"),
+    "utf8"
+  )
 );
 
 function attrOf(tag, name) {

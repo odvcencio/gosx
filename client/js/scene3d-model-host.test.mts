@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
-import { sceneFactoryProbe } from "./scene3d-test-source.ts";
+import { createRequire } from "node:module"; const { sceneFactoryProbe } = createRequire(import.meta.url)("./scene3d-test-source.ts");
 
 const read = (name: string) =>
   readFileSync(new URL(`../runtime/scene3d/${name}`, import.meta.url), "utf8");
@@ -103,8 +103,8 @@ test("relocated fit and attachment helpers run from the hydration factory with h
   const raw = { id: "gear-prim-0", vertices: { count: 2 } };
   const bound = boundFn(raw, { skin: 0, slot: 1 });
   assert.equal(bound.skinIndex, 0);
-  assert.deepEqual(Array.from(bound.vertices.joints, plain), [1, 0, 0, 0, 1, 0, 0, 0]);
+  assert.deepEqual(Array.from((bound as any).vertices.joints, plain), [1, 0, 0, 0, 1, 0, 0, 0]);
   assert.deepEqual(Array.from(bound.vertices.weights, plain), [1, 0, 0, 0, 1, 0, 0, 0]);
-  assert.equal(raw.vertices.joints, undefined, "the shared gear primitive is not mutated");
+  assert.equal((raw as any).vertices.joints, undefined, "the shared gear primitive is not mutated");
   assert.equal(typeof (context as any).__probeAttach, "function", "attachments instantiate inside the lazy hydration factory");
 });

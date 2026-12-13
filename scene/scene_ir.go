@@ -1970,7 +1970,7 @@ func collectShaderLibPairs(ir *SceneIR) []shaderLibPair {
 	// case — a scene with no shader-lib candidates at all — pays for one
 	// slice allocation instead of the ~9 grow-and-copy steps a nil-start
 	// append chain would trigger once a few hundred pairs accumulate.
-	capacity := 4*(len(ir.Objects)+len(ir.Models)+len(ir.Points)+len(ir.InstancedGLBMeshes)) +
+	capacity := 6*(len(ir.Objects)+len(ir.Models)+len(ir.Points)+len(ir.InstancedGLBMeshes)) +
 		len(ir.InstancedMeshes) + 5*len(ir.ComputeParticles) + 14*len(ir.WaterSystems)
 	pairs := make([]shaderLibPair, 0, capacity)
 	eachShaderLibPair(ir, func(p shaderLibPair) bool {
@@ -1988,124 +1988,157 @@ func collectShaderLibPairs(ir *SceneIR) []shaderLibPair {
 // one place. hoistShaderLib wants the whole list and takes it through
 // collectShaderLibPairs; shaderLibNeedsHoist wants an early answer and
 // takes it directly.
+// eachShaderLibPair visits pairs inline, one struct literal at a time,
+// so traversal allocates no per-record slice. Building a []shaderLibPair
+// per record would allocate on every marshal predicate check.
 func eachShaderLibPair(ir *SceneIR, visit func(shaderLibPair) bool) {
 	for i := range ir.Objects {
-		for _, p := range objectShaderLibPairs(&ir.Objects[i]) {
-			if !visit(p) {
-				return
-			}
+		if !visitObjectShaderLibPairs(&ir.Objects[i], visit) {
+			return
 		}
 	}
 	for i := range ir.Models {
-		for _, p := range objectShaderLibPairs(&ir.Models[i].ObjectIR) {
-			if !visit(p) {
-				return
-			}
+		if !visitObjectShaderLibPairs(&ir.Models[i].ObjectIR, visit) {
+			return
 		}
 	}
 	for i := range ir.Points {
-		for _, p := range pointsShaderLibPairs(&ir.Points[i]) {
-			if !visit(p) {
-				return
-			}
+		pt := &ir.Points[i]
+		if !visit(shaderLibPair{&pt.CustomVertex, &pt.CustomVertexRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&pt.CustomFragment, &pt.CustomFragmentRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&pt.CustomVertexWGSL, &pt.CustomVertexWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&pt.CustomFragmentWGSL, &pt.CustomFragmentWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&pt.SpecularFragmentGLSL, &pt.SpecularFragmentGLSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&pt.SpecularFragmentWGSL, &pt.SpecularFragmentWGSLRef}) {
+			return
 		}
 	}
 	for i := range ir.InstancedMeshes {
-		for _, p := range instancedMeshShaderLibPairs(&ir.InstancedMeshes[i]) {
-			if !visit(p) {
-				return
-			}
+		m := &ir.InstancedMeshes[i]
+		if !visit(shaderLibPair{&m.CullKernelWGSL, &m.CullKernelWGSLRef}) {
+			return
 		}
 	}
 	for i := range ir.InstancedGLBMeshes {
-		for _, p := range instancedGLBMeshShaderLibPairs(&ir.InstancedGLBMeshes[i]) {
-			if !visit(p) {
-				return
-			}
+		m := &ir.InstancedGLBMeshes[i]
+		if !visit(shaderLibPair{&m.CustomVertex, &m.CustomVertexRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&m.CustomFragment, &m.CustomFragmentRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&m.CustomVertexWGSL, &m.CustomVertexWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&m.CustomFragmentWGSL, &m.CustomFragmentWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&m.SpecularFragmentGLSL, &m.SpecularFragmentGLSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&m.SpecularFragmentWGSL, &m.SpecularFragmentWGSLRef}) {
+			return
 		}
 	}
 	for i := range ir.ComputeParticles {
-		for _, p := range computeParticlesShaderLibPairs(&ir.ComputeParticles[i]) {
-			if !visit(p) {
-				return
-			}
+		c := &ir.ComputeParticles[i]
+		if !visit(shaderLibPair{&c.ComputeWGSL, &c.ComputeWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&c.RenderVertex, &c.RenderVertexRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&c.RenderFragment, &c.RenderFragmentRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&c.RenderVertexWGSL, &c.RenderVertexWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&c.RenderFragmentWGSL, &c.RenderFragmentWGSLRef}) {
+			return
 		}
 	}
 	for i := range ir.WaterSystems {
-		for _, p := range waterSystemShaderLibPairs(&ir.WaterSystems[i]) {
-			if !visit(p) {
-				return
-			}
+		w := &ir.WaterSystems[i]
+		if !visit(shaderLibPair{&w.SeedWGSL, &w.SeedWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.DropWGSL, &w.DropWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.DisplacementWGSL, &w.DisplacementWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.SimulationWGSL, &w.SimulationWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.NormalWGSL, &w.NormalWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.CausticsWGSL, &w.CausticsWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.PoolVertexWGSL, &w.PoolVertexWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.PoolFragmentWGSL, &w.PoolFragmentWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.SurfaceVertexWGSL, &w.SurfaceVertexWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.SurfaceFragmentWGSL, &w.SurfaceFragmentWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.SurfaceBelowFragmentWGSL, &w.SurfaceBelowFragmentWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.ObjectShadowWGSL, &w.ObjectShadowWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.ObjectMeshShadowVertexWGSL, &w.ObjectMeshShadowVertexWGSLRef}) {
+			return
+		}
+		if !visit(shaderLibPair{&w.ObjectMeshShadowFragmentWGSL, &w.ObjectMeshShadowFragmentWGSLRef}) {
+			return
 		}
 	}
 }
 
-func objectShaderLibPairs(o *ObjectIR) []shaderLibPair {
-	return []shaderLibPair{
-		{&o.CustomVertex, &o.CustomVertexRef},
-		{&o.CustomFragment, &o.CustomFragmentRef},
-		{&o.CustomVertexWGSL, &o.CustomVertexWGSLRef},
-		{&o.CustomFragmentWGSL, &o.CustomFragmentWGSLRef},
-		{&o.SpecularFragmentGLSL, &o.SpecularFragmentGLSLRef},
-		{&o.SpecularFragmentWGSL, &o.SpecularFragmentWGSLRef},
+// visitObjectShaderLibPairs visits an ObjectIR's shader pairs inline
+// and reports whether traversal should continue: true to keep going,
+// false when visit stopped early. It builds no slice, so Models (which
+// embed ObjectIR) share the same zero-allocation path as Objects.
+func visitObjectShaderLibPairs(o *ObjectIR, visit func(shaderLibPair) bool) bool {
+	if !visit(shaderLibPair{&o.CustomVertex, &o.CustomVertexRef}) {
+		return false
 	}
-}
-
-func pointsShaderLibPairs(pt *PointsIR) []shaderLibPair {
-	return []shaderLibPair{
-		{&pt.CustomVertex, &pt.CustomVertexRef},
-		{&pt.CustomFragment, &pt.CustomFragmentRef},
-		{&pt.CustomVertexWGSL, &pt.CustomVertexWGSLRef},
-		{&pt.CustomFragmentWGSL, &pt.CustomFragmentWGSLRef},
-		{&pt.SpecularFragmentGLSL, &pt.SpecularFragmentGLSLRef},
-		{&pt.SpecularFragmentWGSL, &pt.SpecularFragmentWGSLRef},
+	if !visit(shaderLibPair{&o.CustomFragment, &o.CustomFragmentRef}) {
+		return false
 	}
-}
-
-func instancedMeshShaderLibPairs(m *InstancedMeshIR) []shaderLibPair {
-	return []shaderLibPair{
-		{&m.CullKernelWGSL, &m.CullKernelWGSLRef},
+	if !visit(shaderLibPair{&o.CustomVertexWGSL, &o.CustomVertexWGSLRef}) {
+		return false
 	}
-}
-
-func instancedGLBMeshShaderLibPairs(m *InstancedGLBMeshIR) []shaderLibPair {
-	return []shaderLibPair{
-		{&m.CustomVertex, &m.CustomVertexRef},
-		{&m.CustomFragment, &m.CustomFragmentRef},
-		{&m.CustomVertexWGSL, &m.CustomVertexWGSLRef},
-		{&m.CustomFragmentWGSL, &m.CustomFragmentWGSLRef},
-		{&m.SpecularFragmentGLSL, &m.SpecularFragmentGLSLRef},
-		{&m.SpecularFragmentWGSL, &m.SpecularFragmentWGSLRef},
+	if !visit(shaderLibPair{&o.CustomFragmentWGSL, &o.CustomFragmentWGSLRef}) {
+		return false
 	}
-}
-
-func computeParticlesShaderLibPairs(c *ComputeParticlesIR) []shaderLibPair {
-	return []shaderLibPair{
-		{&c.ComputeWGSL, &c.ComputeWGSLRef},
-		{&c.RenderVertex, &c.RenderVertexRef},
-		{&c.RenderFragment, &c.RenderFragmentRef},
-		{&c.RenderVertexWGSL, &c.RenderVertexWGSLRef},
-		{&c.RenderFragmentWGSL, &c.RenderFragmentWGSLRef},
+	if !visit(shaderLibPair{&o.SpecularFragmentGLSL, &o.SpecularFragmentGLSLRef}) {
+		return false
 	}
-}
-
-func waterSystemShaderLibPairs(w *WaterSystemIR) []shaderLibPair {
-	return []shaderLibPair{
-		{&w.SeedWGSL, &w.SeedWGSLRef},
-		{&w.DropWGSL, &w.DropWGSLRef},
-		{&w.DisplacementWGSL, &w.DisplacementWGSLRef},
-		{&w.SimulationWGSL, &w.SimulationWGSLRef},
-		{&w.NormalWGSL, &w.NormalWGSLRef},
-		{&w.CausticsWGSL, &w.CausticsWGSLRef},
-		{&w.PoolVertexWGSL, &w.PoolVertexWGSLRef},
-		{&w.PoolFragmentWGSL, &w.PoolFragmentWGSLRef},
-		{&w.SurfaceVertexWGSL, &w.SurfaceVertexWGSLRef},
-		{&w.SurfaceFragmentWGSL, &w.SurfaceFragmentWGSLRef},
-		{&w.SurfaceBelowFragmentWGSL, &w.SurfaceBelowFragmentWGSLRef},
-		{&w.ObjectShadowWGSL, &w.ObjectShadowWGSLRef},
-		{&w.ObjectMeshShadowVertexWGSL, &w.ObjectMeshShadowVertexWGSLRef},
-		{&w.ObjectMeshShadowFragmentWGSL, &w.ObjectMeshShadowFragmentWGSLRef},
+	if !visit(shaderLibPair{&o.SpecularFragmentWGSL, &o.SpecularFragmentWGSLRef}) {
+		return false
 	}
+	return true
 }
 
 // hoistShaderLib scans ir's typed collections, via collectShaderLibPairs,

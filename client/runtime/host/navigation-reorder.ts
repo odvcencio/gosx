@@ -1,5 +1,104 @@
 // GoSX navigation reorder companion.
-window.__gosx.host.navigationCompanions.register("reorder", function install(api) {
+type NavigationReorderElement = HTMLElement;
+type NavigationReorderParent = Node & ParentNode;
+type NavigationReorderPointerHandler = (event: PointerEvent) => void;
+interface NavigationReorderResolvedHandle {
+  handle: NavigationReorderElement;
+  item: NavigationReorderElement;
+  container: NavigationReorderElement;
+}
+interface NavigationReorderResponse {
+  ok: boolean;
+  status: number;
+}
+interface NavigationReorderSubmitOutcome {
+  ok: boolean;
+  error?: unknown;
+  response?: NavigationReorderResponse | null;
+  result?: Record<string, unknown> | null;
+}
+interface NavigationReorderDragState {
+  pointerId: number;
+  handle: NavigationReorderElement;
+  item: NavigationReorderElement;
+  container: NavigationReorderElement;
+  placeholder: NavigationReorderElement;
+  originalParent: NavigationReorderParent;
+  originalIndex: number;
+  startClientY: number;
+  lastClientY: number;
+  currentIndex: number;
+  scrollIntervalHandle: ReturnType<typeof setInterval> | null;
+  releaseRevalidation: () => void;
+  onMove: NavigationReorderPointerHandler | null;
+  onUp: NavigationReorderPointerHandler | null;
+  onCancel: NavigationReorderPointerHandler | null;
+}
+interface NavigationReorderKeyboardState {
+  handle: NavigationReorderElement;
+  item: NavigationReorderElement;
+  container: NavigationReorderElement;
+  originalParent: NavigationReorderParent | null;
+  originalIndex: number;
+  releaseRevalidation: () => void;
+}
+interface NavigationReorderApi {
+  AUTOSCROLL_TICK_MS: number;
+  FORM_PENDING_ATTR: string;
+  FORM_STATE_ATTR: string;
+  REORDER_HANDLE_ATTR: string;
+  REORDER_ITEM_ATTR: string;
+  addManagedClass: (element: NavigationReorderElement, className: string) => void;
+  announceNavigation: (message: string) => void;
+  captureManagedFormState: (element: NavigationReorderElement) => unknown;
+  collectElements: (root: Node | null, predicate: (element: NavigationReorderElement) => boolean) => NavigationReorderElement[];
+  csrfTokenFromElement: (element: NavigationReorderElement) => string | null;
+  csrfTokenFromMeta: () => string | null;
+  dispatchManagedEvent: (type: string, init: { detail: Record<string, unknown> }) => void;
+  focusElement: (element: NavigationReorderElement, preventScroll?: boolean) => void;
+  gestureInUse: () => boolean;
+  gosxRuntimeRequest: (url: string, init: { method: string; headers: object; body: URLSearchParams }) => Promise<NavigationReorderResponse>;
+  isReorderContainer: (element: NavigationReorderElement) => boolean;
+  navigationURLParts: (url: string) => { href: string } | null;
+  normalizeTextValue: (value: unknown) => string;
+  parseJSONResponse: (response: NavigationReorderResponse) => Promise<Record<string, unknown> | null>;
+  removeManagedClass: (element: NavigationReorderElement, className: string) => void;
+  reorderAutoScrollDelta: (clientY: number, rect: DOMRect) => number;
+  reorderContainerFromItem: (item: NavigationReorderElement) => NavigationReorderElement | null;
+  reorderHandleForTarget: (target: EventTarget | null) => NavigationReorderResolvedHandle | null;
+  reorderItemFromHandle: (handle: NavigationReorderElement) => NavigationReorderElement | null;
+  reorderItems: (container: NavigationReorderElement | null | undefined) => NavigationReorderElement[];
+  reorderTargetIndex: (clientY: number, rects: { top: number; height: number }[]) => number;
+  reportNavigationFailure: (action: string, error: unknown, options: { source?: string; telemetry?: Record<string, unknown> }) => void;
+  restoreManagedFormState: (element: NavigationReorderElement, state: unknown) => void;
+  setManagedFormPending: (element: NavigationReorderElement) => void;
+  suspendRevalidation: () => () => void;
+  toArray: <T>(value: ArrayLike<T>) => T[];
+  windowLocationHref: () => string;
+}
+interface NavigationReorderCompanion {
+  scan: () => void;
+  active: () => boolean;
+  handle: () => NavigationReorderElement | undefined;
+  cancel: () => void;
+  pointerdown: (event: PointerEvent) => void;
+  pointermove: (event: PointerEvent) => void;
+  pointerup: (event: PointerEvent) => void;
+  keydown: (event: KeyboardEvent) => void;
+}
+type NavigationReorderWindow = Window & {
+  __gosx?: {
+    host: {
+      navigationCompanions: {
+        register: (name: string, install: (api: NavigationReorderApi) => NavigationReorderCompanion) => void;
+      };
+    };
+    actions?: {
+      parse?: (raw: string, fallbackMethod: string) => { method: string; url: string };
+    };
+  };
+};
+(window as NavigationReorderWindow).__gosx!.host.navigationCompanions.register("reorder", function install(api: NavigationReorderApi): NavigationReorderCompanion {
   const {
     AUTOSCROLL_TICK_MS, FORM_PENDING_ATTR, FORM_STATE_ATTR, REORDER_HANDLE_ATTR,
     REORDER_ITEM_ATTR, addManagedClass, announceNavigation, captureManagedFormState,
@@ -96,16 +195,16 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
 
 
   // activeReorderDrag holds the in-progress POINTER drag, or null.
-  let activeReorderDrag = null;
+  let activeReorderDrag: NavigationReorderDragState | null = null;
   // activeReorderKeyboard holds the in-progress KEYBOARD grab, or null.
-  let activeReorderKeyboard = null;
+  let activeReorderKeyboard: NavigationReorderKeyboardState | null = null;
 
 
   // prepareReorderHandle runs the first time a handle is ever resolved
   // (pointer or keyboard), not on every scan — REORDER_HANDLE_READY_ATTR
   // marks it done. It never runs twice for the same element, even across a
   // soft navigation that leaves the element in place.
-  function prepareReorderHandle(handle) {
+  function prepareReorderHandle(handle: NavigationReorderElement | null | undefined): void {
     if (!handle || (handle.hasAttribute && handle.hasAttribute(REORDER_HANDLE_READY_ATTR))) {
       return;
     }
@@ -133,9 +232,9 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
     }
   }
 
-  function reorderHandleForItem(item) {
+  function reorderHandleForItem(item: NavigationReorderElement | null | undefined): NavigationReorderElement | null {
     if (!item) return null;
-    const explicit = item.querySelector ? item.querySelector("[" + REORDER_HANDLE_ATTR + "]") : null;
+    const explicit = item.querySelector ? (item.querySelector("[" + REORDER_HANDLE_ATTR + "]") as NavigationReorderElement | null) : null;
     return explicit || item;
   }
 
@@ -149,7 +248,7 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
   // reachability — that genuinely cannot wait for a first interaction.
   // prepareReorderHandle's own REORDER_HANDLE_READY_ATTR guard makes a
   // repeat scan free for every element already prepared.
-  function prepareAllReorderHandles() {
+  function prepareAllReorderHandles(): void {
     for (const container of collectElements(document.body, isReorderContainer)) {
       for (const item of reorderItems(container)) {
         prepareReorderHandle(reorderHandleForItem(item));
@@ -157,13 +256,13 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
     }
   }
 
-  function reorderItemLabel(item) {
+  function reorderItemLabel(item: NavigationReorderElement | null | undefined): string {
     const explicit = item && item.getAttribute && item.getAttribute("aria-label");
     if (explicit) return normalizeTextValue(explicit);
     return normalizeTextValue(item && item.textContent) || "item";
   }
 
-  function reorderAnnouncement(verb, item, container) {
+  function reorderAnnouncement(verb: string, item: NavigationReorderElement, container: NavigationReorderElement | null | undefined): string {
     const items = reorderItems(container);
     const index = items.indexOf(item);
     const total = items.length || 1;
@@ -182,11 +281,11 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
     }
   }
 
-  function reorderContainerPending(container) {
+  function reorderContainerPending(container: NavigationReorderElement | null | undefined): boolean {
     return !!(container && container.getAttribute && container.getAttribute(FORM_PENDING_ATTR) === "true");
   }
 
-  function reorderFieldName(container, attrName, fallback) {
+  function reorderFieldName(container: NavigationReorderElement | null | undefined, attrName: string, fallback: string): string {
     const value = container && container.getAttribute && container.getAttribute(attrName);
     const trimmed = String(value || "").trim();
     return trimmed || fallback;
@@ -198,10 +297,11 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
   // facade when that module is loaded (the common case — actions.ts ships in
   // every bootstrap bundle) and falls back to an inline equivalent so
   // reorder still works if a page somehow loads navigation.ts without it.
-  function parseReorderActionSpec(container) {
+  function parseReorderActionSpec(container: NavigationReorderElement | null | undefined): { method: string; url: string } | null {
     const raw = String((container && container.getAttribute && container.getAttribute(REORDER_ACTION_ATTR)) || "").trim();
-    if (window.__gosx && window.__gosx.actions && typeof window.__gosx.actions.parse === "function") {
-      return window.__gosx.actions.parse(raw, "POST");
+    const gosxActions = (window as NavigationReorderWindow).__gosx?.actions;
+    if (gosxActions && typeof gosxActions.parse === "function") {
+      return gosxActions.parse(raw, "POST");
     }
     const space = raw.indexOf(" ");
     if (space > 0) {
@@ -221,7 +321,7 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
   // announceNavigation vocabulary managed forms use (see
   // setManagedFormPending, captureManagedFormState, restoreManagedFormState
   // above) — never through a page navigation.
-  async function submitReorderAction(container, method, url, fieldPairs) {
+  async function submitReorderAction(container: NavigationReorderElement, method: string, url: string, fieldPairs: [string, string][]): Promise<NavigationReorderSubmitOutcome> {
     const target = navigationURLParts(url);
     if (!target) {
       return { ok: false, error: new Error("data-gosx-reorder-action has no URL: " + JSON.stringify(url)) };
@@ -231,7 +331,7 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
       body.append(pair[0], pair[1]);
     }
     const csrfToken = csrfTokenFromElement(container) || csrfTokenFromMeta();
-    let response = null;
+    let response: NavigationReorderResponse | null = null;
     try {
       response = await gosxRuntimeRequest(target.href, {
         method: method,
@@ -244,13 +344,13 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
     } catch (error) {
       return { ok: false, error: error };
     }
-    let result = null;
+    let result: Record<string, unknown> | null = null;
     try {
-      result = await parseJSONResponse(response);
+      result = await parseJSONResponse(response!);
     } catch (_error) {
       result = null;
     }
-    const failed = !response.ok || !!(result && result.ok === false);
+    const failed = !response!.ok || !!(result && result.ok === false);
     return { ok: !failed, response: response, result: result };
   }
 
@@ -260,7 +360,7 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
   // nodes elsewhere in this file) do not reliably expose Node.nextSibling,
   // so childIndex-style array lookups are this file's established idiom for
   // "the node originally after this position" (see childIndex above).
-  function restoreReorderItemPosition(item, parent, index) {
+  function restoreReorderItemPosition(item: NavigationReorderElement | null, parent: NavigationReorderParent | null, index: number): void {
     if (!item || !parent) return;
     const siblings = toArray(parent.childNodes).filter(function(node) { return node !== item; });
     const before = index != null && index >= 0 && index < siblings.length ? siblings[index] : null;
@@ -276,9 +376,9 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
   // position — the optimistic reorder gosx#212 asks for. `originalParent`/
   // `originalIndex` are the item's pre-gesture position, read back only if
   // the submission fails.
-  async function commitReorderResult(container, item, originalParent, originalIndex) {
+  async function commitReorderResult(container: NavigationReorderElement, item: NavigationReorderElement, originalParent: NavigationReorderParent | null, originalIndex: number): Promise<void> {
     const spec = parseReorderActionSpec(container);
-    if (!spec.url) {
+    if (!spec || !spec.url) {
       reportNavigationFailure("reorder action", new Error(REORDER_ACTION_ATTR + " is missing a URL"), {
         source: windowLocationHref(),
       });
@@ -336,7 +436,7 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
 
   // --- keyboard reorder ---------------------------------------------------
 
-  function beginKeyboardReorder(handle) {
+  function beginKeyboardReorder(handle: NavigationReorderElement): void {
     const item = reorderItemFromHandle(handle) || handle;
     const container = reorderContainerFromItem(item);
     if (!container || !item || gestureInUse() || reorderContainerPending(container)) {
@@ -346,8 +446,8 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
       handle: handle,
       item: item,
       container: container,
-      originalParent: item.parentNode,
-      originalIndex: toArray(item.parentNode.childNodes).indexOf(item),
+      originalParent: item.parentNode as NavigationReorderParent | null,
+      originalIndex: toArray(item.parentNode!.childNodes).indexOf(item),
       releaseRevalidation: suspendRevalidation(),
     };
     addManagedClass(container, REORDER_DRAGGING_CLASS);
@@ -356,7 +456,7 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
     announceNavigation(reorderAnnouncement("grab", item, container));
   }
 
-  function moveKeyboardReorder(step) {
+  function moveKeyboardReorder(step: number): void {
     const state = activeReorderKeyboard;
     if (!state) return;
     const items = reorderItems(state.container);
@@ -378,7 +478,7 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
     announceNavigation(reorderAnnouncement("move", state.item, state.container));
   }
 
-  function commitKeyboardReorder() {
+  function commitKeyboardReorder(): void {
     const state = activeReorderKeyboard;
     if (!state) return;
     activeReorderKeyboard = null;
@@ -391,7 +491,7 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
     commitReorderResult(state.container, state.item, state.originalParent, state.originalIndex);
   }
 
-  function cancelKeyboardReorder() {
+  function cancelKeyboardReorder(): void {
     const state = activeReorderKeyboard;
     if (!state) return;
     activeReorderKeyboard = null;
@@ -407,7 +507,7 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
   // --- pointer reorder -----------------------------------------------------
 
 
-  function reorderAutoScrollTick() {
+  function reorderAutoScrollTick(): void {
     const state = activeReorderDrag;
     if (!state) return;
     const containerRect = state.container.getBoundingClientRect();
@@ -417,7 +517,7 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
     }
   }
 
-  function updateReorderPointerDrag(event) {
+  function updateReorderPointerDrag(event: PointerEvent): void {
     const state = activeReorderDrag;
     if (!state || event.pointerId !== state.pointerId) return;
     state.lastClientY = event.clientY;
@@ -442,12 +542,12 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
     }
   }
 
-  function clearReorderTransform(item) {
+  function clearReorderTransform(item: NavigationReorderElement | null | undefined): void {
     if (!item || !item.style) return;
     item.style.transform = "";
   }
 
-  function endReorderPointerDrag(event, commit) {
+  function endReorderPointerDrag(event: PointerEvent | null, commit: boolean): void {
     const state = activeReorderDrag;
     if (!state) return;
     if (event && event.pointerId !== state.pointerId) return;
@@ -457,10 +557,10 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
       clearInterval(state.scrollIntervalHandle);
     }
     if (state.handle.removeEventListener) {
-      state.handle.removeEventListener("pointermove", state.onMove);
-      state.handle.removeEventListener("pointerup", state.onUp);
-      state.handle.removeEventListener("pointercancel", state.onCancel);
-      state.handle.removeEventListener("lostpointercapture", state.onCancel);
+      state.handle.removeEventListener("pointermove", state.onMove as any);
+      state.handle.removeEventListener("pointerup", state.onUp as any);
+      state.handle.removeEventListener("pointercancel", state.onCancel as any);
+      state.handle.removeEventListener("lostpointercapture", state.onCancel as any);
     }
     try {
       if (typeof state.handle.releasePointerCapture === "function") {
@@ -475,7 +575,7 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
 
     if (!commit) {
       if (state.placeholder.parentNode) {
-        state.placeholder.parentNode.removeChild(state.placeholder);
+        (state.placeholder.parentNode as NavigationReorderParent).removeChild(state.placeholder);
       }
       announceNavigation("Reorder cancelled.");
       focusElement(state.handle, true);
@@ -486,7 +586,7 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
     // placeholder — insertBefore + removeChild rather than replaceChild,
     // which not every embedding DOM in this codebase's test surfaces
     // implements.
-    const placeholderParent = state.placeholder.parentNode;
+    const placeholderParent = state.placeholder.parentNode as NavigationReorderParent | null;
     if (placeholderParent) {
       placeholderParent.insertBefore(state.item, state.placeholder);
       placeholderParent.removeChild(state.placeholder);
@@ -496,7 +596,7 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
     commitReorderResult(state.container, state.item, state.originalParent, state.originalIndex);
   }
 
-  function beginReorderPointerDrag(event, handle, item, container) {
+  function beginReorderPointerDrag(event: PointerEvent, handle: NavigationReorderElement, item: NavigationReorderElement, container: NavigationReorderElement): void {
     if (gestureInUse() || reorderContainerPending(container)) {
       return;
     }
@@ -507,10 +607,10 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
     // Captured BEFORE the placeholder is inserted, so this is the item's true
     // pre-gesture position — the position restoreReorderItemPosition returns
     // it to if the follow-up submission fails (see commitReorderResult).
-    const originalParent = item.parentNode;
+    const originalParent = item.parentNode as NavigationReorderParent;
     const originalIndex = toArray(originalParent.childNodes).indexOf(item);
 
-    const placeholder = item.cloneNode(true);
+    const placeholder = item.cloneNode(true) as NavigationReorderElement;
     if (placeholder.removeAttribute) {
       placeholder.removeAttribute("id");
       placeholder.removeAttribute(REORDER_ITEM_ATTR);
@@ -550,24 +650,24 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
       }
     } catch (_error) {}
 
-    const onMove = function(moveEvent) { updateReorderPointerDrag(moveEvent); };
-    const onUp = function(upEvent) { endReorderPointerDrag(upEvent, true); };
-    const onCancel = function(cancelEvent) { endReorderPointerDrag(cancelEvent || event, false); };
-    activeReorderDrag.onMove = onMove;
-    activeReorderDrag.onUp = onUp;
-    activeReorderDrag.onCancel = onCancel;
+    const onMove = function(moveEvent: PointerEvent): void { updateReorderPointerDrag(moveEvent); };
+    const onUp = function(upEvent: PointerEvent): void { endReorderPointerDrag(upEvent, true); };
+    const onCancel = function(cancelEvent: PointerEvent): void { endReorderPointerDrag(cancelEvent || event, false); };
+    activeReorderDrag!.onMove = onMove;
+    activeReorderDrag!.onUp = onUp;
+    activeReorderDrag!.onCancel = onCancel;
     if (handle.addEventListener) {
       handle.addEventListener("pointermove", onMove);
       handle.addEventListener("pointerup", onUp);
       handle.addEventListener("pointercancel", onCancel);
       handle.addEventListener("lostpointercapture", onCancel);
     }
-    activeReorderDrag.scrollIntervalHandle = setInterval(reorderAutoScrollTick, REORDER_AUTOSCROLL_TICK_MS);
+    activeReorderDrag!.scrollIntervalHandle = setInterval(reorderAutoScrollTick, REORDER_AUTOSCROLL_TICK_MS);
 
     announceNavigation(reorderAnnouncement("grab", item, container));
   }
 
-  function reorderPointerDown(event) {
+  function reorderPointerDown(event: PointerEvent): void {
     if (event.isPrimary === false) return;
     if (event.pointerType === "mouse" && event.button !== 0) return;
     const resolved = reorderHandleForTarget(event.target);
@@ -577,7 +677,7 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
     beginReorderPointerDrag(event, resolved.handle, resolved.item, resolved.container);
   }
 
-  function reorderKeyDown(event) {
+  function reorderKeyDown(event: KeyboardEvent): void {
     const key = event.key;
     // gosx#223: Escape must abort a POINTER drag too, not only a keyboard
     // grab — a real PointerEvent gesture has no pointerId of its own to
@@ -634,7 +734,7 @@ window.__gosx.host.navigationCompanions.register("reorder", function install(api
     },
     pointerdown: reorderPointerDown,
     pointermove: updateReorderPointerDrag,
-    pointerup: event => endReorderPointerDrag(event, true),
+    pointerup: (event: PointerEvent) => endReorderPointerDrag(event, true),
     keydown: reorderKeyDown,
   };
 });

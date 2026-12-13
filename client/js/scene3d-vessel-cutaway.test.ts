@@ -1,7 +1,8 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const { stripTypeScriptTypes } = require('node:module');
 const context={window:{}};
-for(const name of ['vessel-physics','vessel-decks','vessel-cutaway'])vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../runtime/scene3d',name+'.ts'),'utf8'),context);
+for(const name of ['vessel-physics','vessel-decks','vessel-cutaway'])vm.runInNewContext(stripTypeScriptTypes(fs.readFileSync(path.join(__dirname,'../runtime/scene3d',name+'.ts'),'utf8'), { mode: 'strip' }),context);
 const physics=context.window.__gosx_scene3d_vessel_physics,decksApi=context.window.__gosx_scene3d_vessel_decks,api=context.window.__gosx_scene3d_vessel_cutaway_api;
 const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'testdata/vessel-decks-liner.json'),'utf8'));
 function mountStub(backend='webgl') {const attrs={'data-gosx-scene3d-backend':backend};return {id:'m',attrs,getAttribute:k=>attrs[k]??null,setAttribute:(k,v)=>{attrs[k]=String(v);}};}

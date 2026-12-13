@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"slices"
+	"strconv"
 	"strings"
 
 	"m31labs.dev/gosx/internal/exprvalue"
@@ -274,7 +275,7 @@ func renderNodeHTML(b *strings.Builder, n Node) {
 		if strings.EqualFold(n.tag, "form") {
 			attrs = expandManagedFormAttrs(attrs)
 		}
-		icon := htmlattr.IsIconLink(n.tag, attributeLookup(attrs, "rel"))
+		icon := strings.EqualFold(n.tag, "link") && htmlattr.IsIconLink(n.tag, attributeLookup(attrs, "rel"))
 		for _, attr := range attrs {
 			if icon && strings.EqualFold(attr.name, "href") {
 				if v, ok := attr.value.(string); ok && htmlattr.IconDataURL(v) {
@@ -415,6 +416,30 @@ func renderAttrHTML(b *strings.Builder, attr Attribute) {
 		b.WriteString(`="`)
 		b.WriteString(html.EscapeString(htmlattr.FilterURL(attr.name, v)))
 		b.WriteByte('"')
+	case int:
+		b.WriteByte(' ')
+		b.WriteString(html.EscapeString(attr.name))
+		b.WriteString(`="`)
+		b.WriteString(html.EscapeString(htmlattr.FilterURL(attr.name, strconv.Itoa(v))))
+		b.WriteByte('"')
+	case int64:
+		b.WriteByte(' ')
+		b.WriteString(html.EscapeString(attr.name))
+		b.WriteString(`="`)
+		b.WriteString(html.EscapeString(htmlattr.FilterURL(attr.name, strconv.FormatInt(v, 10))))
+		b.WriteByte('"')
+	case uint:
+		b.WriteByte(' ')
+		b.WriteString(html.EscapeString(attr.name))
+		b.WriteString(`="`)
+		b.WriteString(html.EscapeString(htmlattr.FilterURL(attr.name, strconv.FormatUint(uint64(v), 10))))
+		b.WriteByte('"')
+	case uint64:
+		b.WriteByte(' ')
+		b.WriteString(html.EscapeString(attr.name))
+		b.WriteString(`="`)
+		b.WriteString(html.EscapeString(htmlattr.FilterURL(attr.name, strconv.FormatUint(v, 10))))
+		b.WriteByte('"')
 	default:
 		// Non-string / non-bool values still go through fmt.Sprint for
 		// correctness (handles ints, floats, fmt.Stringer, etc.) but
@@ -445,9 +470,28 @@ func (n Node) IsZero() bool {
 }
 
 func isVoidElement(tag string) bool {
+	if len(tag) < 2 || len(tag) > 6 {
+		return false
+	}
+	switch tag {
+	case "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr":
+		return true
+	}
+	// Only pay for strings.ToLower when the tag contains an uppercase
+	// byte (e.g. "LINK", "BR"); an all-lowercase tag that missed the
+	// switch above is not a void element.
+	hasUpper := false
+	for i := 0; i < len(tag); i++ {
+		if tag[i] >= 'A' && tag[i] <= 'Z' {
+			hasUpper = true
+			break
+		}
+	}
+	if !hasUpper {
+		return false
+	}
 	switch strings.ToLower(tag) {
-	case "area", "base", "br", "col", "embed", "hr", "img", "input",
-		"link", "meta", "param", "source", "track", "wbr":
+	case "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr":
 		return true
 	}
 	return false

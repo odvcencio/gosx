@@ -9,7 +9,7 @@ const repoRoot = path.resolve(clientJS, "..", "..");
 const manifest = JSON.parse(fs.readFileSync(path.join(clientJS, "bootstrap-src", "chunks.json"), "utf8"));
 const architecture = JSON.parse(fs.readFileSync(path.join(clientJS, "testdata", "scene3d-renderer-architecture.json"), "utf8"));
 
-function backendContract(backend, contract = architecture) {
+function backendContract(backend: any, contract: any = architecture) {
   if (backend !== "webgl" && backend !== "webgpu") {
     throw new Error(`unknown Scene3D renderer backend ${JSON.stringify(backend)}`);
   }
@@ -76,7 +76,7 @@ function rendererSourcesInChunk(backend, sources) {
   return selected;
 }
 
-function rendererBackendSources(backend, options = {}) {
+function rendererBackendSources(backend: any, options: any = {}) {
   const contract = options.contract || architecture;
   const entry = backendContract(backend, contract);
   protectedRendererReferenceSources(contract);
@@ -104,7 +104,7 @@ function rendererBackendSources(backend, options = {}) {
 
   const available = options.availableSources || discoverRendererSources(backend, options.root || clientJS);
   const leaves = new Set();
-  for (const [key, leaf] of Object.entries(contract.rendererLeaves || {})) {
+  for (const [key, leaf] of Object.entries(contract.rendererLeaves || {}) as [string, any][]) {
     if (!key.startsWith(backend + "-")) continue;
     const matches = sourceManifest.chunks.filter(chunk => chunk.name === leaf.chunk);
     if (matches.length !== 1 || !sameList(matches[0].sources, leaf.sources)) {
@@ -120,16 +120,16 @@ function rendererBackendSources(backend, options = {}) {
   return actual.slice();
 }
 
-function allProtectedSourcePaths(contract = architecture) {
+function allProtectedSourcePaths(contract: any = architecture) {
   const sources = [];
-  for (const sourceSet of Object.values(contract.sourceSets || {})) {
+  for (const sourceSet of Object.values(contract.sourceSets || {}) as any[]) {
     for (const source of sourceSet.sources || []) sources.push(source);
   }
   for (const source of contract.extraProtectedSources || []) sources.push(source);
   return sources;
 }
 
-function validateProtectedSourceFiles(contract = architecture, root = clientJS, options = {}) {
+function validateProtectedSourceFiles(contract: any = architecture, root: any = clientJS, options: any = {}) {
   validateGovernedSourceFiles(allProtectedSourcePaths(contract), root, options);
 }
 
@@ -329,7 +329,7 @@ function directRendererReadFindings(source, filename) {
   return findings;
 }
 
-function walkedFiles(root) {
+function walkedFiles(root: any): any {
   const files = [];
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
     if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "vendor") continue;
@@ -351,7 +351,7 @@ function scanDirectRendererReads(root = clientJS) {
   return findings;
 }
 
-function protectedRendererReferenceSources(contract = architecture) {
+function protectedRendererReferenceSources(contract: any = architecture) {
   const names = new Set();
   for (const sourceSet of Object.values(contract.sourceSets || {})) {
     for (const source of sourceSet.sources || []) names.add(path.posix.basename(source));

@@ -7,7 +7,7 @@ import vm from "node:vm";
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 const source = fs.readFileSync(new URL("../runtime/scene3d/webgpu-passes.ts", import.meta.url), "utf8");
 const planner = fs.readFileSync(new URL("./bootstrap-src/15b-scene-planner.ts", import.meta.url), "utf8");
-function body(name) {
+function body(name: any) {
   const text = name.startsWith("sceneCached") ? planner : source;
   const start = text.indexOf("  function " + name + "(");
   assert.notEqual(start, -1, name);
@@ -22,20 +22,20 @@ test("board labels bound GPU buffers by concurrent draws across fonts and rewrit
     ensureBoardGlyphAtlas: () => ({ ascent: 7, descent: 3, glyphs: { x: { w: 5, advance: 4, u0: 0, v0: 0, u1: 1, v1: 1 } } }),
     sceneColorRGBA: () => [1, 1, 1],
     sceneSelenaUniformData: () => new Float32Array(4),
-    wgpuRequirePipeline: x => x,
-    wgpuAlignUp: n => n,
-    wgpuCreateBuffer: (_device, _usage, size) => ({ size, destroy() { this.destroyed = true; } }),
-    wgpuTrackedBufferSize: buffer => buffer.size,
+    wgpuRequirePipeline: (x: any) => x,
+    wgpuAlignUp: (n: any) => n,
+    wgpuCreateBuffer: (_device: any, _usage: any, size: any): { size: any; destroyed?: boolean; destroy(): void } => ({ size, destroy() { (this as any).destroyed = true; } }),
+    wgpuTrackedBufferSize: (buffer: any) => buffer.size,
   };
   const code = ["wgpuCreateTrackedBuffer", "wgpuCachedTrackedBuffer", "drawBoardLabels"].map(body).join("\n");
   vm.runInNewContext(ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
   const state = { boardTextOwners: new Map(), meshState: { pointsEntryGPUBuffers: new Set() }, gpuRes: {}, selenaState: {} };
-  const device = { createBindGroup(x) { return x; }, queue: { writeBuffer(b, _, data) { assert.ok(!b.destroyed); b.data = data.slice(); } } };
-  const drawn = [];
-  const pass = {
+  const device = { createBindGroup(x: any) { return x; }, queue: { writeBuffer(b: any, _: any, data: any) { assert.ok(!b.destroyed); b.data = data.slice(); } } };
+  const drawn: any[] = [];
+  const pass: { positions?: any; setPipeline(): void; setBindGroup(): void; setVertexBuffer(slot: any, b: any): void; draw(count: any): void } = {
     setPipeline() {}, setBindGroup() {},
-    setVertexBuffer(slot, b) { if (!slot) this.positions = b; },
-    draw(count) { drawn.push({ positions: this.positions, count }); },
+    setVertexBuffer(slot: any, b: any) { if (!slot) this.positions = b; },
+    draw(count: any) { drawn.push({ positions: this.positions, count }); },
   };
   for (let frame = 0; frame < 100; frame++) {
     if (frame === 25) {
@@ -45,16 +45,16 @@ test("board labels bound GPU buffers by concurrent draws across fonts and rewrit
     }
     if (frame === 50) {
       // Simulate device recovery. Owners must replace buffers from the lost device.
-      for (const buffer of state.meshState.pointsEntryGPUBuffers) buffer.destroy();
+      for (const buffer of state.meshState.pointsEntryGPUBuffers) (buffer as any).destroy();
       state.meshState.pointsEntryGPUBuffers = new Set();
     }
-    const labels = Array.from({ length: 16 }, (_, i) => ({
+    const labels = Array.from({ length: 16 }, (_: any, i) => ({
       id: String(frame * 16 + (i >> 1)), font: i % 2 ? "12px serif" : "15px serif",
       text: i === 0 && frame % 2 ? "xxx" : "x", position: { x: i + frame * 100 },
     }));
     if (frame % 2) labels.reverse();
     drawn.length = 0;
-    context.drawBoardLabels(state, device, pass, { labels }, "alpha", false);
+    (context as any).drawBoardLabels(state, device, pass, { labels }, "alpha", false);
     assert.equal(drawn.length, 16);
     assert.equal(new Set(drawn.map(d => d.positions)).size, 16);
     assert.equal(state.boardTextOwners.size, 16);

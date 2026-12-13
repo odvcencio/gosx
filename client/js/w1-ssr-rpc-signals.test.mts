@@ -1,5 +1,7 @@
 import test from "node:test";
 import { hostFragmentScope } from "./host-test-source.ts";
+import { createRequire } from "node:module";
+const { transpileRuntimeSource } = createRequire(import.meta.url)("./runtime-source.ts");
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,12 +12,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const hostDir = path.join(__dirname, "..", "runtime", "host");
 
 const compatSrc = hostFragmentScope;
-const requestSrc = fs.readFileSync(path.join(hostDir, "request.ts"), "utf8");
-const actionsSrc = fs.readFileSync(path.join(hostDir, "actions.ts"), "utf8");
-const streamSrc = fs.readFileSync(path.join(hostDir, "stream.ts"), "utf8");
-const regionsSrc = fs.readFileSync(path.join(hostDir, "regions.ts"), "utf8");
-const gsxrSrc = fs.readFileSync(path.join(hostDir, "gsxr.ts"), "utf8");
-const textLayoutSrc = fs.readFileSync(path.join(__dirname, "bootstrap-src", "00-textlayout.ts"), "utf8") + "\n})();\n";
+const requestSrc = transpileRuntimeSource("../runtime/host/request.ts");
+const actionsSrc = transpileRuntimeSource("../runtime/host/actions.ts");
+const streamSrc = transpileRuntimeSource("../runtime/host/stream.ts");
+const regionsSrc = transpileRuntimeSource("../runtime/host/regions.ts");
+const gsxrSrc = transpileRuntimeSource("../runtime/host/gsxr.ts");
+const textLayoutSrc = transpileRuntimeSource("./bootstrap-src/00-textlayout.ts", fs.readFileSync(path.join(__dirname, "bootstrap-src", "00-textlayout.ts"), "utf8") + "\n})();\n");
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 

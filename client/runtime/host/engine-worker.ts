@@ -41,8 +41,8 @@
   // WASM linear memory views. Caches Uint32Array + Float32Array views per buffer
   // slice and advances u32[5] (tail) in place with zero JSON or per-record allocs.
   function createCommandRingReader() {
-    var cachedBuf = null, cachedOff = -1, cachedLen = -1, u32 = null, f32 = null, isSAB = false;
-    function attach(buf, byteOffset, byteLength) {
+    var cachedBuf: any = null, cachedOff: any = -1, cachedLen: any = -1, u32: any = null, f32: any = null, isSAB: any = false;
+    function attach(buf: any, byteOffset?: any, byteLength?: any) {
       var view = ArrayBuffer.isView(buf);
       var ab = view ? buf.buffer : buf;
       var off = byteOffset == null ? (view ? buf.byteOffset : 0) : (byteOffset >>> 0);
@@ -58,7 +58,7 @@
       return true;
     }
     return {
-      header: function(buf, byteOffset, byteLength) {
+      header: function(buf: any, byteOffset?: any, byteLength?: any) {
         if (!attach(buf, byteOffset, byteLength)) return null;
         var useAtomics = isSAB && typeof Atomics === "object";
         return {
@@ -68,7 +68,7 @@
           dropped: u32[6] >>> 0, flags: u32[7] >>> 0,
         };
       },
-      drain: function(buf, visitor, byteOffset, byteLength) {
+      drain: function(buf: any, visitor: any, byteOffset?: any, byteLength?: any) {
         if (typeof visitor !== "function" || !attach(buf, byteOffset, byteLength)) return -1;
         if ((u32[0] >>> 0) !== RING_MAGIC || (u32[1] >>> 0) !== RING_VERSION) return -1;
         var cap = u32[2] >>> 0, stride = u32[3] >>> 0;
@@ -110,36 +110,36 @@
 
   function pageMain() {
     var scriptURL = "";
-    try { scriptURL = (document.currentScript && document.currentScript.src) || ""; } catch (_) { scriptURL = ""; }
+    try { scriptURL = ((document.currentScript as any)?.src) || ""; } catch (_: any) { scriptURL = ""; }
 
-    var registerFeature = window.__gosx_register_bootstrap_feature;
+    var registerFeature: any = (window as any).__gosx_register_bootstrap_feature;
     if (typeof registerFeature !== "function") {
       // The feature can execute before the runtime bundle; the runtime adopts
       // window.__gosx_bootstrap_features when it boots.
-      var shared = window.__gosx_bootstrap_features;
+      var shared: any = (window as any).__gosx_bootstrap_features;
       if (!shared) {
         shared = Object.create(null);
         Object.defineProperty(window, "__gosx_bootstrap_features", { value: shared, configurable: true, writable: true });
       }
-      registerFeature = function(name, factory) { shared[name] = factory; };
+      registerFeature = function(name: any, factory: any) { (shared as any)[name] = factory; };
     }
 
     registerFeature("engine-worker", function() {
-      var host = window.__gosx;
+      var host: any = (window as any).__gosx;
       if (!host) return {};
       var api = createPageHost(scriptURL);
-      host.engineWorker = api;
+      (window as any).__gosx.engineWorker = api;
       return { disposePage: api.disposePage };
     });
   }
 
-  function createPageHost(scriptURL) {
+  function createPageHost(scriptURL: any) {
     /** @type {Map<string, any>} */
-    var records = new Map();
+    var records: Map<string, any> = new Map();
     var visibilityBound = false;
 
     function documentHidden() {
-      try { return document.hidden === true; } catch (_) { return false; }
+      try { return document.hidden === true; } catch (_: any) { return false; }
     }
 
     function nowStamp() {
@@ -147,67 +147,67 @@
       return (performance.timeOrigin || 0) + performance.now();
     }
 
-    function absolute(path) {
-      try { return new URL(String(path), document.baseURI || location.href).href; } catch (_) { return String(path); }
+    function absolute(path: any) {
+      try { return new URL(String(path), document.baseURI || location.href).href; } catch (_: any) { return String(path); }
     }
 
     function runtimeAssets() {
       try {
-        var state = window.__gosx && window.__gosx.document && window.__gosx.document.get && window.__gosx.document.get();
+        var state: any = (window as any).__gosx && (window as any).__gosx.document && (window as any).__gosx.document.get && ((window as any).__gosx.document as any).get();
         return (state && state.assets && state.assets.runtime) || {};
-      } catch (_) { return {}; }
+      } catch (_: any) { return {}; }
     }
 
     function workerScriptURL() {
-      if (typeof window.__gosx_engine_worker_url === "string" && window.__gosx_engine_worker_url) return absolute(window.__gosx_engine_worker_url);
+      if (typeof (window as any).__gosx_engine_worker_url === "string" && (window as any).__gosx_engine_worker_url) return absolute((window as any).__gosx_engine_worker_url);
       var assets = runtimeAssets();
       return absolute(scriptURL || assets.bootstrapFeatureEngineWorkerPath || "/gosx/bootstrap-feature-engine-worker.js");
     }
 
     function wasmExecURL() {
-      if (typeof window.__gosx_engine_worker_wasm_exec_url === "string" && window.__gosx_engine_worker_wasm_exec_url) return absolute(window.__gosx_engine_worker_wasm_exec_url);
+      if (typeof (window as any).__gosx_engine_worker_wasm_exec_url === "string" && (window as any).__gosx_engine_worker_wasm_exec_url) return absolute((window as any).__gosx_engine_worker_wasm_exec_url);
       var assets = runtimeAssets();
       return absolute(assets.standardGoWasmExecPath || "/gosx/standard-go-wasm_exec.js");
     }
 
     function bootTimeoutMS() {
-      var configured = Number(window.__gosx_go_wasm_factory_timeout_ms);
+      var configured = Number((window as any).__gosx_go_wasm_factory_timeout_ms);
       if (isFinite(configured) && configured > 0) return Math.min(60000, Math.max(1, Math.floor(configured)));
       return 10000;
     }
 
-    function unsupportedReason(entry) {
+    function unsupportedReason(entry: any) {
       if (entry && entry.forceWorkerFallback === true) return { code: "worker-forced-fallback", message: "the page forces the main-thread fallback" };
-      if (window.__gosx_engine_worker_disable === true) return { code: "worker-disabled", message: "engine workers are disabled for this page" };
+      if ((window as any).__gosx_engine_worker_disable === true) return { code: "worker-disabled", message: "engine workers are disabled for this page" };
       if (typeof window.Worker !== "function") return { code: "worker-unsupported", message: "this browser has no Web Worker" };
       if (entry && entry.toolchain === "tinygo") return { code: "worker-toolchain-unsupported", message: "TinyGo engines cannot run in a worker yet" };
       return null;
     }
 
-    function workerError(code, message, cause) {
-      var error = new Error(message);
+    function workerError(code: any, message: any, cause?: any) {
+      var error: any = new Error(message);
       error.name = "GoSXEngineWorkerError";
       error.code = code;
       if (cause) error.cause = cause;
       return error;
     }
 
-    function report(entry, severity, code, message, error) {
+    function report(entry: any, severity: any, code: any, message: any, error?: any) {
       try {
-        if (typeof window.__gosx_emit === "function") {
-          window.__gosx_emit(severity === "error" ? "error" : "warn", "engine", message, {
+        if (typeof (window as any).__gosx_emit === "function") {
+          (window as any).__gosx_emit(severity === "error" ? "error" : "warn", "engine", message, {
             component: String(entry.component || ""), engineID: String(entry.id || ""), code: code,
-            error: error && error.message ? String(error.message) : "",
+            error: (error as any) && (error as any).message ? String((error as any).message) : "",
           });
         }
-        if (window.__gosx && typeof window.__gosx.reportIssue === "function") {
-          window.__gosx.reportIssue({
+        if ((window as any).__gosx && typeof (window as any).__gosx.reportIssue === "function") {
+          (window as any).__gosx.reportIssue({
             scope: "engine", type: "worker", severity: severity, code: code,
             component: entry.component, source: entry.id, ref: entry.programRef || entry.component,
             message: message, error: error, fallback: severity === "error" ? "server" : "main-thread",
-          });
+          } as Record<string, any>);
         }
-      } catch (_) { /* reporting must not break the mount path */ }
+      } catch (_: any) { /* reporting must not break the mount path */ }
     }
 
     // ---- page signals -------------------------------------------------------
@@ -216,25 +216,25 @@
     // main-thread engine does, but it has no engine context before the mount,
     // so it goes through the page-level setter.
 
-    function writeSignal(name, value) {
+    function writeSignal(name: any, value?: any) {
       var json = JSON.stringify(value == null ? null : value);
       try {
-        if (typeof window.__gosx_set_shared_signal === "function") {
-          var result = window.__gosx_set_shared_signal(name, json);
-          if (typeof result === "string" && result !== "" && typeof window.__gosx_notify_shared_signal === "function") window.__gosx_notify_shared_signal(name, json);
-        } else if (typeof window.__gosx_notify_shared_signal === "function") {
-          window.__gosx_notify_shared_signal(name, json);
+        if (typeof (window as any).__gosx_set_shared_signal === "function") {
+          var result: any = (window as any).__gosx_set_shared_signal(name, json);
+          if (typeof result === "string" && result !== "" && typeof (window as any).__gosx_notify_shared_signal === "function") (window as any).__gosx_notify_shared_signal(name, json);
+        } else if (typeof (window as any).__gosx_notify_shared_signal === "function") {
+          (window as any).__gosx_notify_shared_signal(name, json);
         }
-      } catch (_) { /* a signal write must not break the engine path */ }
+      } catch (_: any) { /* a signal write must not break the engine path */ }
     }
 
     // $gosx.engine.<id> carries {State, Thread, Reason}. Keys are Go field names.
-    function setStatus(entry, state, thread, reason) {
+    function setStatus(entry: any, state: any, thread?: any, reason?: any) {
       writeSignal("$gosx.engine." + entry.id, { State: state, Thread: thread || "", Reason: reason || "" });
     }
 
-    function dispatchDocumentEvent(name, detail) {
-      try { document.dispatchEvent(new CustomEvent("gosx:engine:" + name, { detail: detail })); } catch (_) {}
+    function dispatchDocumentEvent(name: any, detail?: any) {
+      try { document.dispatchEvent(new CustomEvent("gosx:engine:" + name, { detail: detail })); } catch (_: any) {}
     }
 
     // ---- native engine channel -----------------------------------------------
@@ -253,40 +253,40 @@
     var NATIVE_PROTOCOL = 2;
     // Messages that mean something to a native engine. Input, app messages and
     // netplay belong to a worker's page APIs and are not forwarded.
-    var NATIVE_FORWARD = { mount: 1, dispose: 1, visibility: 1, signal: 1, ack: 1, fault: 1 };
+    var NATIVE_FORWARD: Record<string, number> = { mount: 1, dispose: 1, visibility: 1, signal: 1, ack: 1, fault: 1 };
 
     function nativeBridge() {
-      if (window.__gosx_engine_native_disable === true) return null;
-      var api = window.gosxDesktop;
+      if ((window as any).__gosx_engine_native_disable === true) return null;
+      var api: any = (window as any).gosxDesktop;
       if (!api || typeof api.call !== "function" || typeof api.on !== "function") return null;
       return api;
     }
 
-    function createNativeWorker(api, entry) {
-      var channel = { onmessage: null, onerror: null, onmessageerror: null };
-      var off = null, attached = false, ended = false, session = "";
-      function deliver(msg) {
+    function createNativeWorker(api: any, entry: any) {
+      var channel: any = { onmessage: null, onerror: null, onmessageerror: null };
+      var off: any = null, attached: any = false, ended: any = false, session: any = "";
+      function deliver(msg: any) {
         if (ended || typeof channel.onmessage !== "function") return;
         channel.onmessage({ data: msg });
       }
-      function send(msg, onFail) {
-        var pending;
-        try { pending = api.call(NATIVE_POST, { id: entry.id, session: session, msg: msg }); } catch (error) { if (onFail) onFail(error); return; }
-        if (pending && typeof pending.then === "function") pending.then(null, function(error) { if (onFail) onFail(error); });
+      function send(msg: any, onFail?: any) {
+        var pending: any;
+        try { pending = api.call(NATIVE_POST, { id: entry.id, session: session, msg: msg }); } catch (error: any) { if (onFail) onFail(error); return; }
+        if (pending && typeof pending.then === "function") pending.then(null, function(error: any) { if (onFail) onFail(error); });
       }
-      function attach(init) {
+      function attach(init: any) {
         try {
-          off = api.on(NATIVE_EVENT, function(payload) {
+          off = api.on(NATIVE_EVENT, function(payload: any) {
             if (attached && payload && payload.id === entry.id && payload.session === session && payload.msg) deliver(payload.msg);
           });
-        } catch (error) {
-          deliver({ t: "fatal", code: "native-attach-failed", message: String(error && error.message || error) });
+        } catch (error: any) {
+          deliver({ t: "fatal", code: "native-attach-failed", message: String((error as any) && (error as any).message || error) });
           return;
         }
-        var request = { id: entry.id, component: entry.component, props: init.props || {}, hidden: init.hidden === true };
-        var pending;
-        try { pending = api.call(NATIVE_ATTACH, request); } catch (error) { pending = Promise.reject(error); }
-        Promise.resolve(pending).then(function(answer) {
+        var request: any = { id: entry.id, component: entry.component, props: init.props || {}, hidden: init.hidden === true };
+        var pending: any;
+        try { pending = api.call(NATIVE_ATTACH, request); } catch (error: any) { pending = Promise.reject(error); }
+        Promise.resolve(pending).then(function(answer: any) {
           if (!answer || answer.v !== NATIVE_PROTOCOL || typeof answer.session !== "string" || !answer.session) {
             deliver({ t: "fatal", code: "worker-protocol", message: "native engine host does not support scoped attachment protocol " + NATIVE_PROTOCOL });
             return;
@@ -297,27 +297,27 @@
           // Its session token prevents this cleanup from disposing a replacement.
           if (ended) { send({ t: "dispose" }); return; }
           deliver({ t: "booted", v: PROTOCOL });
-        }, function(error) {
-          var disabled = error && error.code === "engine.native_disabled";
-          var missing = error && (error.code === "engine.not_registered" || error.code === "bridge.not_found");
-          deliver({ t: "fatal", code: disabled ? "native-disabled" : missing ? "native-not-registered" : "native-attach-failed", message: String(error && error.message || error) });
+        }, function(error: any) {
+          var disabled: any = (error as any) && (error as any).code === "engine.native_disabled";
+          var missing: any = (error as any) && ((error as any).code === "engine.not_registered" || (error as any).code === "bridge.not_found");
+          deliver({ t: "fatal", code: disabled ? "native-disabled" : missing ? "native-not-registered" : "native-attach-failed", message: String((error as any) && (error as any).message || error) });
         });
       }
-      channel.postMessage = function(msg) {
+      channel.postMessage = function(msg: any) {
         if (ended || !msg || typeof msg.t !== "string") return;
         if (msg.t === "init") { attach(msg); return; }
         if (!attached || !NATIVE_FORWARD[msg.t]) return;
-        if (msg.t === "mount") send(msg, function(error) { deliver({ t: "fatal", code: "native-mount-failed", message: String(error && error.message || error) }); });
+        if (msg.t === "mount") send(msg, function(error: any) { deliver({ t: "fatal", code: "native-mount-failed", message: String((error as any) && (error as any).message || error) }); });
         else if (msg.t === "dispose") { disposeSent = true; send(msg, function() { deliver({ t: "disposed" }); }); }
         else send(msg);
       };
-      var disposeSent = false;
+      var disposeSent: any = false;
       channel.terminate = function() {
         if (ended) return;
         // A page that drops the engine without Dispose still lets the host shut it down.
         if (attached && !disposeSent) send({ t: "dispose" });
         ended = true;
-        if (off) { try { off(); } catch (_) {} off = null; }
+        if (off) { try { (off as any)(); } catch (_: any) {} off = null; }
       };
       return channel;
     }
@@ -332,19 +332,19 @@
      * @param {any} pending
      * @param {() => Promise<{factory: any, moduleRecord: any}>} fallback
      */
-    async function resolve(entry, pending, fallback) {
+    async function resolve(entry: any, pending: any, fallback?: any) {
       if (pending && pending.closed) throw workerError("worker-terminated", "engine boot was cancelled");
-      var record = null;
+      var record: any = null;
       // A native engine in the desktop host needs no Worker, no wasm and no
       // browser toolchain, so it is tried before the checks for those. A page
       // that forces the fallback still skips it.
-      var bridgeApi = entry && entry.forceWorkerFallback === true ? null : nativeBridge();
+      var bridgeApi: any = entry && entry.forceWorkerFallback === true ? null : nativeBridge();
       if (bridgeApi && typeof bridgeApi.hasMethod === "function" && typeof bridgeApi.refreshMethods === "function" &&
           (!bridgeApi.hasMethod(NATIVE_ATTACH) || !bridgeApi.hasMethod(NATIVE_POST))) {
         try {
-          var methods = await bridgeApi.refreshMethods();
+          var methods: any = await (bridgeApi as any).refreshMethods();
           if (!Array.isArray(methods) || !methods.includes(NATIVE_ATTACH) || !methods.includes(NATIVE_POST)) bridgeApi = null;
-        } catch (_) {
+        } catch (_: any) {
           // Older or temporarily unavailable hosts retain the legacy direct attach path.
         }
       }
@@ -352,38 +352,38 @@
       if (bridgeApi) {
         try {
           record = await boot(entry, pending, bridgeApi);
-        } catch (error) {
-          if (error && error.code === "worker-terminated") throw error;
+        } catch (error: any) {
+          if (error && (error as any).code === "worker-terminated") throw error;
           // A host without a native engine for this component is the ordinary case
           // for an app that ships both; the worker path below takes over quietly.
-          if (!error || (error.code !== "native-not-registered" && error.code !== "native-disabled")) {
-            report(entry, "warn", (error && error.code) || "native-boot-failed", "native engine unavailable; trying the worker: " + (error && error.message || error), error);
+          if (!error || ((error as any).code !== "native-not-registered" && (error as any).code !== "native-disabled")) {
+            report(entry, "warn", ((error as any) && (error as any).code) || "native-boot-failed", "native engine unavailable; trying the worker: " + ((error as any) && (error as any).message || error), error);
           }
         }
       }
-      var reason = record ? null : unsupportedReason(entry);
+      var reason: any = record ? null : unsupportedReason(entry);
       if (!reason && !record) {
         try {
           record = await boot(entry, pending, null);
-        } catch (error) {
-          if (error && error.code === "worker-terminated") throw error;
-          reason = { code: (error && error.code) || "worker-boot-failed", message: (error && error.message) || String(error), error: error };
+        } catch (error: any) {
+          if (error && (error as any).code === "worker-terminated") throw error;
+          reason = { code: ((error as any) && (error as any).code) || "worker-boot-failed", message: ((error as any) && (error as any).message) || String(error), error: error } as Record<string, any>;
         }
       }
       if (reason && entry.workerMode === "required") return refuse(entry, reason);
       if (reason) return degrade(entry, reason, fallback);
-      return { factory: function(ctx) { return mountRecord(record, ctx); }, moduleRecord: null };
+      return { factory: function(ctx: any) { return mountRecord(record, ctx); }, moduleRecord: null };
     }
 
     // A worker-required engine never runs on the main thread: report why and
     // hand the runtime an engine that does nothing.
-    function refuse(entry, reason) {
+    function refuse(entry: any, reason: any) {
       report(entry, "error", reason.code, "engine worker unavailable and " + entry.id + " requires one: " + reason.message, reason.error);
       dispatchDocumentEvent("worker-unsupported", { engineID: entry.id, component: entry.component, code: reason.code, message: reason.message });
       setStatus(entry, "unsupported", "", reason.code);
       return {
         moduleRecord: null,
-        factory: function(ctx) {
+        factory: function(ctx: any) {
           ctx.threadMode = "";
           ctx.threadFallbackReason = reason.code;
           return { dispose: function() { setStatus(entry, "disposed", "", reason.code); } };
@@ -391,41 +391,41 @@
       };
     }
 
-    async function degrade(entry, reason, fallback) {
+    async function degrade(entry: any, reason: any, fallback?: any) {
       report(entry, "warn", reason.code, "engine worker unavailable; running " + entry.id + " on the main thread: " + reason.message, reason.error);
       dispatchDocumentEvent("thread-fallback", { engineID: entry.id, component: entry.component, code: reason.code, message: reason.message });
-      var resolved = await fallback();
-      var inner = resolved.factory;
+      var resolved: any = await fallback();
+      var inner: any = resolved.factory;
       return {
         moduleRecord: resolved.moduleRecord,
-        factory: typeof inner !== "function" ? inner : function(ctx) {
+        factory: typeof inner !== "function" ? inner : function(ctx: any) {
           ctx.threadMode = "main";
           ctx.threadFallbackReason = reason.code;
           // "running" only once the engine has mounted; a failed mount is "crashed".
-          var finish = function(h) {
+          var finish: any = function(h: any) {
             setStatus(entry, "running", "main", reason.code);
-            var original = h && h.dispose;
+            var original: any = h && h.dispose;
             return Object.assign({}, h, { dispose: function() { setStatus(entry, "disposed", "main", reason.code); if (typeof original === "function") original.call(h); } });
           };
-          var failed = function(error) { setStatus(entry, "crashed", "main", reason.code); throw error; };
-          var handle;
-          try { handle = inner(ctx); } catch (error) { failed(error); }
+          var failed: any = function(error: any) { setStatus(entry, "crashed", "main", reason.code); throw error; };
+          var handle: any;
+          try { handle = inner(ctx); } catch (error: any) { failed(error); }
           return handle && typeof handle.then === "function" ? handle.then(finish, failed) : finish(handle);
         },
       };
     }
 
-    function boot(entry, pending, nativeApi) {
-      return new Promise(function(resolveBoot, rejectBoot) {
-        var worker;
+    function boot(entry: any, pending: any, nativeApi?: any) {
+      return new Promise<any>(function(resolveBoot: any, rejectBoot: any) {
+        var worker: Worker | any;
         try {
           worker = nativeApi ? createNativeWorker(nativeApi, entry) : new Worker(workerScriptURL(), { name: "gosx-engine-" + entry.id });
-        } catch (error) {
-          rejectBoot(workerError("worker-create-failed", "could not create the engine worker: " + (error && error.message), error));
+        } catch (error: any) {
+          rejectBoot(workerError("worker-create-failed", "could not create the engine worker: " + ((error as any) && (error as any).message), error));
           return;
         }
-        var rec = {
-          entry: entry, worker: worker, thread: nativeApi ? "native" : "worker", state: "booting", ctx: null, disposed: false,
+        var rec: any = {
+          entry: entry, worker: worker as Worker | any, thread: nativeApi ? "native" : "worker", state: "booting", ctx: null, disposed: false,
           subs: new Map(), calls: new Map(), vessel: new Map(), crashedStatus: false, listeners: new Map(), appHandlers: new Map(), ringHandlers: new Set(), ringReader: null, nets: new Map(), netModes: {}, mountWaiter: null,
           stats: { messagesIn: 0, framesIn: 0, frameBytes: 0, ringRecords: 0, signalBatches: 0, signalBytes: 0, appMessages: 0, inputSent: 0, vesselRejected: 0 },
           terminate: function() { terminate(rec); },
@@ -435,16 +435,16 @@
           if (rec.state !== "booting") return;
           rec.bootDone(workerError("worker-boot-timeout", "timed out waiting for the engine worker to start"));
         }, bootTimeoutMS());
-        rec.bootDone = function(error) {
+        rec.bootDone = function(error: any) {
           if (rec.bootSettled) return;
           rec.bootSettled = true;
           clearTimeout(timer);
           if (error) { rec.bootFailed = true; terminate(rec); rejectBoot(error); } else { rec.state = "ready"; resolveBoot(rec); }
         };
-        worker.onmessage = function(event) { onWorkerMessage(rec, event.data); };
-        worker.onerror = function(event) {
+        worker.onmessage = function(event: any) { onWorkerMessage(rec, event.data); };
+        worker.onerror = function(event: any) {
           if (event && typeof event.preventDefault === "function") event.preventDefault();
-          var message = (event && event.message) || "engine worker script failed";
+          var message: any = ((event as any) && (event as any).message) || "engine worker script failed";
           if (rec.state === "booting") rec.bootDone(workerError("worker-script-error", message));
           else onWorkerCrash(rec, workerError("worker-crashed", message));
         };
@@ -463,13 +463,13 @@
             hidden: documentHidden(), clock: { epochMs: nowStamp() }, rtc: typeof window.RTCPeerConnection === "function",
             frameHz: Number(entry.props && entry.props.workerFrameHz) > 0 ? Number(entry.props.workerFrameHz) : DEFAULT_FRAME_HZ,
           });
-        } catch (error) {
-          rec.bootDone(workerError("worker-init-failed", "could not start the engine worker: " + (error && error.message), error));
+        } catch (error: any) {
+          rec.bootDone(workerError("worker-init-failed", "could not start the engine worker: " + ((error as any) && (error as any).message), error));
         }
       });
     }
 
-    function terminate(rec) {
+    function terminate(rec: any) {
       if (rec.terminated) return;
       rec.terminated = true;
       rec.disposed = true;
@@ -487,16 +487,16 @@
       for (var off2 of rec.listeners.values()) { try { off2(); } catch (_) {} }
       rec.listeners.clear();
       if (rec.ringHandlers) rec.ringHandlers.clear();
-      var netApi = window.__gosx && window.__gosx.netplay;
+      var netApi: any = (window as any).__gosx && (window as any).__gosx.netplay;
       if (netApi) for (var netID of rec.nets.values()) { try { netApi.close(netID); } catch (_) {} }
       rec.nets.clear();
       try { rec.worker.onmessage = rec.worker.onerror = rec.worker.onmessageerror = null; rec.worker.terminate(); } catch (_) {}
       if (records.get(rec.entry.id) === rec) records.delete(rec.entry.id);
-      if (rec.mountWaiter) { var w = rec.mountWaiter; rec.mountWaiter = null; w.bad(workerError("worker-terminated", "engine worker was terminated")); }
+      if (rec.mountWaiter) { var w: any = rec.mountWaiter; rec.mountWaiter = null; w.bad(workerError("worker-terminated", "engine worker was terminated")); }
       if (rec.onTerminate) { try { rec.onTerminate(); } catch (_) {} }
     }
 
-    function onWorkerCrash(rec, error) {
+    function onWorkerCrash(rec: any, error: any) {
       if (rec.terminated) return;
       rec.crashedStatus = true;
       rec.finalStatus = true;
@@ -508,7 +508,7 @@
     }
 
     // The page ended the engine: stop the watchdogs, say so, free the worker.
-    function endRecord(rec) {
+    function endRecord(rec: any) {
       if (rec.terminated) return;
       closeCalls(rec);
       rec.finalStatus = true;
@@ -529,41 +529,41 @@
     // the second. A mailbox keeps every call the writer lists, and the page
     // watches each of them.
 
-    function parseObject(encoded) {
-      try { var v = JSON.parse(encoded); return v && typeof v === "object" ? v : null; } catch (_) { return null; }
+    function parseObject(encoded: any) {
+      try { var v: any = JSON.parse(encoded); return v && typeof v === "object" ? v : null; } catch (_) { return null; }
     }
 
     // The calls in the value of a call signal, lowest ID first. An entry without
     // a usable ID cannot be answered and is left out.
-    function parseCalls(encoded) {
-      var value;
+    function parseCalls(encoded: any) {
+      var value: any;
       try { value = JSON.parse(encoded); } catch (_) { return []; }
-      var list = Array.isArray(value) ? value : [value];
-      return list.filter(function(call) { return call && typeof call === "object" && (Number(call.ID) || 0) > 0; })
-        .sort(function(a, b) { return Number(a.ID) - Number(b.ID); });
+      var list: any = Array.isArray(value) ? value : [value];
+      return list.filter(function(call: any) { return call && typeof call === "object" && (Number(call.ID) || 0) > 0; })
+        .sort(function(a: any, b: any) { return Number(a.ID) - Number(b.ID); });
     }
 
-    function declareCalls(rec, msg) {
+    function declareCalls(rec: any, msg: any) {
       if (!current(rec) || typeof msg.channel !== "string") return;
-      var timeout = msg.timeout > 0 ? msg.timeout : 10000;
-      var recent = msg.recent > 0 ? msg.recent : 8;
-      var zero = parseObject(msg.zero) || {};
-      var known = rec.calls.get(msg.channel);
+      var timeout: any = msg.timeout > 0 ? msg.timeout : 10000;
+      var recent: any = msg.recent > 0 ? msg.recent : 8;
+      var zero: any = parseObject(msg.zero) || {};
+      var known: any = rec.calls.get(msg.channel);
       if (known) { known.timeout = timeout; known.recent = recent; known.zero = zero; return; }
-      var st = { channel: msg.channel, resultSignal: msg.channel + ".result", timeout: timeout, recent: recent, zero: zero, pending: new Map(), maxCall: 0, seen: 0, last: null, offs: [] };
+      var st: any = { channel: msg.channel, resultSignal: msg.channel + ".result", timeout: timeout, recent: recent, zero: zero, pending: new Map(), maxCall: 0, seen: 0, last: null, offs: [] };
       rec.calls.set(msg.channel, st);
       // Shared signals outlive an engine, so a remounted engine finds the last
       // call and its result. The result's current value (delivered once, at
       // once) marks every call up to its ID as answered.
-      var seeding = true;
-      st.offs.push(rec.ctx.subscribeSignalJSON(st.resultSignal, function(encoded) {
-        var result = parseObject(encoded);
+      var seeding: any = true;
+      st.offs.push(rec.ctx.subscribeSignalJSON(st.resultSignal, function(encoded: any) {
+        var result: any = parseObject(encoded);
         if (!result) return;
         st.last = result;
-        var id = Number(result.ID) || 0;
+        var id: any = Number(result.ID) || 0;
         if (seeding && id > st.maxCall) st.maxCall = id;
         st.seen = Math.max(st.seen, id, Number(result.Seen) || 0);
-        for (var entry of Array.from(st.pending)) {
+        for (var entry of Array.from(st.pending) as any[]) {
           if (entry[0] <= id) { clearTimeout(entry[1].timer); st.pending.delete(entry[0]); }
         }
         trimMailbox(rec, st, id);
@@ -572,9 +572,9 @@
       seeding = false;
       // The first delivery is the call signal's current value: a call written
       // before the worker declared the channel starts its clock now.
-      st.offs.push(rec.ctx.subscribeSignalJSON(st.channel, function(encoded) {
+      st.offs.push(rec.ctx.subscribeSignalJSON(st.channel, function(encoded: any) {
         for (var call of parseCalls(encoded)) {
-          var id = Number(call.ID);
+          var id: any = Number(call.ID);
           if (id <= st.maxCall) continue;
           st.maxCall = id;
           watchCall(rec, st, id, typeof call.Name === "string" ? call.Name : "");
@@ -582,9 +582,9 @@
       }));
     }
 
-    function watchCall(rec, st, id, name) {
+    function watchCall(rec: any, st: any, id: any, name: any) {
       if (rec.crashedStatus) { failCall(st, id, name, "worker-crashed"); return; }
-      var timer = setTimeout(function() {
+      var timer: any = setTimeout(function() {
         if (rec.calls.get(st.channel) !== st) return;
         st.pending.delete(id);
         failCall(st, id, name, "timeout");
@@ -598,18 +598,18 @@
     // the one place that reads and rewrites the signal in a single step, so no
     // island write can slip in between. A signal that holds one call is not a
     // mailbox and is left alone.
-    function trimMailbox(rec, st, through) {
-      var list;
+    function trimMailbox(rec: any, st: any, through: any) {
+      var list: any;
       try { list = rec.ctx.getSignal(st.channel); } catch (_) { return; }
       if (!Array.isArray(list)) return;
-      var kept = list.filter(function(call) { return call && (Number(call.ID) || 0) > through; });
+      var kept: any = list.filter(function(call: any) { return call && (Number(call.ID) || 0) > through; });
       if (kept.length !== list.length) writeSignal(st.channel, kept);
     }
 
     // Result.Seen is the highest call ID that the page watched or the engine
     // accepted. A writer numbers its next call above it, because both ignore an
     // ID at or below the highest they have seen. It never goes down.
-    function highSeen(st) { return Math.max(st.maxCall, st.seen); }
+    function highSeen(st: any) { return Math.max(st.maxCall, st.seen); }
 
     // st.seen is the highest Seen, or ID, that a result on the channel has
     // carried. The worker counts the calls it has read, and it may trail the
@@ -622,29 +622,29 @@
     // other subscribers about the first write, and they must see the second one
     // last. A result with no Seen comes from an engine that does not count; it is
     // left alone too.
-    function raiseSeen(rec, st, result) {
+    function raiseSeen(rec: any, st: any, result: any) {
       if (typeof result.Seen !== "number" || result.Seen >= st.seen) return;
       Promise.resolve().then(function() {
         if (rec.calls.get(st.channel) !== st) return;
-        var latest = st.last;
+        var latest: any = st.last;
         if (!latest || typeof latest.Seen !== "number" || latest.Seen >= st.seen) return;
         writeSignal(st.resultSignal, Object.assign({}, latest, { Seen: st.seen }));
       });
     }
 
-    function failCall(st, id, name, code) {
-      var result = Object.assign({}, st.zero, { ID: id, Name: name, Error: code, Seen: Math.max(id, highSeen(st)) });
+    function failCall(st: any, id: any, name: any, code: any) {
+      var result: any = Object.assign({}, st.zero, { ID: id, Name: name, Error: code, Seen: Math.max(id, highSeen(st)) });
       st.seen = Math.max(st.seen, result.Seen);
-      var recent = st.last && Array.isArray(st.last.Recent) ? st.last.Recent.slice() : [];
+      var recent: any[] = st.last && Array.isArray(st.last.Recent) ? st.last.Recent.slice() : [];
       recent.push({ ID: id, Error: code });
       result.Recent = recent.slice(-st.recent);
       st.last = result;
       writeSignal(st.resultSignal, result);
     }
 
-    function failCalls(rec, code) {
+    function failCalls(rec: any, code?: any) {
       for (var st of rec.calls.values()) {
-        for (var entry of Array.from(st.pending)) {
+        for (var entry of Array.from(st.pending) as any[]) {
           clearTimeout(entry[1].timer);
           st.pending.delete(entry[0]);
           failCall(st, entry[0], entry[1].name, code);
@@ -652,7 +652,7 @@
       }
     }
 
-    function closeCalls(rec, keepSubscriptions) {
+    function closeCalls(rec: any, keepSubscriptions?: any) {
       for (var st of rec.calls.values()) {
         for (var entry of st.pending.values()) clearTimeout(entry.timer);
         st.pending.clear();
@@ -663,24 +663,24 @@
 
     // ---- mount ------------------------------------------------------------
 
-    function mountRecord(rec, ctx) {
+    function mountRecord(rec: any, ctx: any) {
       if (rec.terminated) throw workerError("worker-terminated", "engine worker was terminated before mount");
       rec.ctx = ctx;
       ctx.threadMode = rec.thread;
-      return new Promise(function(ok, bad) {
+      return new Promise(function(ok: any, bad: any) {
         rec.mountWaiter = { ok: ok, bad: bad };
         rec.worker.postMessage({ t: "mount" });
       }).then(function() {
         setStatus(rec.entry, "running", rec.thread, "");
         startInput(rec);
         return { dispose: function() { if (rec.terminated) closeCalls(rec); else disposeRecord(rec); } };
-      }, function(error) {
+      }, function(error: any) {
         terminate(rec);
         throw error;
       });
     }
 
-    function disposeRecord(rec) {
+    function disposeRecord(rec: any) {
       if (rec.terminated || rec.disposing) return;
       rec.disposing = true;
       rec.disposed = true;
@@ -697,41 +697,41 @@
     // are epoch milliseconds, so the worker can place an event on its own
     // clock (__gosx.worker.toLocalTime) and measure the delay.
 
-    var PAD_POLL_MS = 8;
-    var PAD_EPSILON = 0.001;
+    var PAD_POLL_MS: any = 8;
+    var PAD_EPSILON: any = 0.001;
 
-    function wants(rec, capability) {
-      var lists = [rec.entry.capabilities, rec.entry.requiredCapabilities];
+    function wants(rec: any, capability: any) {
+      var lists: any = [rec.entry.capabilities, rec.entry.requiredCapabilities];
       for (var i = 0; i < lists.length; i++) {
         if (Array.isArray(lists[i]) && lists[i].indexOf(capability) >= 0) return true;
       }
       return false;
     }
 
-    function eventStamp(event) {
+    function eventStamp(event: any) {
       return (performance.timeOrigin || 0) + (event && typeof event.timeStamp === "number" && event.timeStamp > 0 ? event.timeStamp : performance.now());
     }
 
-    function editable(target) {
+    function editable(target: any) {
       if (!target || !target.tagName) return false;
-      var tag = String(target.tagName).toUpperCase();
+      var tag: any = String(target.tagName).toUpperCase();
       return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable === true;
     }
 
-    function sendInput(rec, ev) {
+    function sendInput(rec: any, ev: any) {
       if (rec.terminated || rec.disposed) return;
       rec.stats.inputSent++;
       try { rec.worker.postMessage({ t: "input", ev: ev }); } catch (_) {}
     }
 
-    function startInput(rec) {
-      var stops = [];
-      function listen(target, type, fn) {
+    function startInput(rec: any) {
+      var stops: any[] = [];
+      function listen(target: any, type: any, fn: any) {
         target.addEventListener(type, fn);
         stops.push(function() { target.removeEventListener(type, fn); });
       }
       if (wants(rec, "keyboard")) {
-        var onKey = function(e) {
+        var onKey: any = function(e: any) {
           if (e.repeat || editable(e.target)) return;
           sendInput(rec, { k: "key", code: String(e.code || ""), key: String(e.key || ""), down: e.type === "keydown", ts: eventStamp(e) });
         };
@@ -739,54 +739,54 @@
         listen(document, "keyup", onKey);
       }
       if (wants(rec, "pointer")) {
-        var onPointer = function(e) {
+        var onPointer: any = function(e: any) {
           sendInput(rec, { k: "pointer", type: e.type.slice(7), x: e.clientX, y: e.clientY, mask: e.buttons | 0, pid: e.pointerId | 0, ts: eventStamp(e) });
         };
         listen(document, "pointermove", onPointer);
         listen(document, "pointerdown", onPointer);
         listen(document, "pointerup", onPointer);
       }
-      var releaseAll = function() { sendInput(rec, { k: "blur", ts: nowStamp() }); };
+      var releaseAll: any = function() { sendInput(rec, { k: "blur", ts: nowStamp() }); };
       if (wants(rec, "keyboard") || wants(rec, "pointer") || wants(rec, "gamepad")) {
         listen(window, "blur", releaseAll);
       }
       if (wants(rec, "gamepad") && window.navigator && typeof window.navigator.getGamepads === "function") {
         stops.push(startGamepadPoll(rec, releaseAll, listen));
       }
-      rec.stopInput = function() { for (var i = 0; i < stops.length; i++) { try { stops[i](); } catch (_) {} } stops = []; };
-      var previous = rec.onTerminate;
+      rec.stopInput = function() { for (var i: any = 0; i < stops.length; i++) { try { stops[i](); } catch (_) {} } stops = []; };
+      var previous: any = rec.onTerminate;
       rec.onTerminate = function() { rec.stopInput(); if (previous) previous(); };
     }
 
     // Gamepads exist only while the page is visible and focused; poll then,
     // and send a pad only when something changed.
-    function startGamepadPoll(rec, releaseAll, listen) {
-      var last = new Map();
-      var timer = 0;
-      function snapshot(pad) {
-        return { buttons: Array.prototype.map.call(pad.buttons || [], function(b) { return b && typeof b === "object" ? b.value : Number(b) || 0; }), axes: Array.prototype.slice.call(pad.axes || []) };
+    function startGamepadPoll(rec: any, releaseAll: any, listen: any) {
+      var last: any = new Map();
+      var timer: any = 0;
+      function snapshot(pad: any) {
+        return { buttons: Array.prototype.map.call(pad.buttons || [], function(b: any) { return b && typeof b === "object" ? b.value : Number(b) || 0; }), axes: Array.prototype.slice.call(pad.axes || []) };
       }
-      function changed(a, b) {
+      function changed(a: any, b: any) {
         if (!b || a.buttons.length !== b.buttons.length || a.axes.length !== b.axes.length) return true;
         for (var i = 0; i < a.buttons.length; i++) if (Math.abs(a.buttons[i] - b.buttons[i]) > PAD_EPSILON) return true;
         for (var j = 0; j < a.axes.length; j++) if (Math.abs(a.axes[j] - b.axes[j]) > PAD_EPSILON) return true;
         return false;
       }
       function poll() {
-        var pads;
+        var pads: any;
         try { pads = window.navigator.getGamepads() || []; } catch (_) { return; }
-        var seen = new Set();
+        var seen: any = new Set();
         for (var i = 0; i < pads.length; i++) {
-          var pad = pads[i];
+          var pad: any = pads[i];
           if (!pad || pad.connected === false) continue;
           seen.add(pad.index);
-          var snap = snapshot(pad);
+          var snap: any = snapshot(pad);
           if (!changed(snap, last.get(pad.index))) continue;
           last.set(pad.index, snap);
-          var stamp = typeof pad.timestamp === "number" && pad.timestamp > 0 ? (performance.timeOrigin || 0) + pad.timestamp : nowStamp();
+          var stamp: any = typeof pad.timestamp === "number" && pad.timestamp > 0 ? (performance.timeOrigin || 0) + pad.timestamp : nowStamp();
           sendInput(rec, { k: "pad", index: pad.index, id: String(pad.id || ""), mapping: String(pad.mapping || ""), connected: true, buttons: snap.buttons, axes: snap.axes, ts: stamp });
         }
-        for (var gone of Array.from(last.keys())) {
+        for (var gone of Array.from(last.keys()) as any[]) {
           if (seen.has(gone)) continue;
           last.delete(gone);
           sendInput(rec, { k: "pad", index: gone, connected: false, ts: nowStamp() });
@@ -804,63 +804,63 @@
 
     // ---- worker -> page ---------------------------------------------------
 
-    function reply(rec, rid, ok, value, error) {
+    function reply(rec: any, rid: any, ok: any, value?: any, error?: any) {
       if (rec.terminated) return;
       try { rec.worker.postMessage({ t: "reply", rid: rid, ok: ok, value: value, error: error }); } catch (_) {}
     }
 
-    function current(rec) {
+    function current(rec: any) {
       if (rec.terminated || rec.disposed) return false;
-      var ctx = rec.ctx;
+      var ctx: any = rec.ctx;
       if (!ctx) return false;
       return typeof ctx.isCurrent !== "function" || ctx.isCurrent();
     }
 
-    function resolveMount(target) {
+    function resolveMount(target: any) {
       if (typeof target === "string") return document.getElementById(target);
       return target || null;
     }
 
-    function onWorkerMessage(rec, msg) {
+    function onWorkerMessage(rec: any, msg: any) {
       if (rec.terminated || !msg || typeof msg.t !== "string") return;
       rec.stats.messagesIn++;
       var handler = pageHandlers[msg.t];
       if (typeof handler === "function") handler(rec, msg);
     }
 
-    var pageHandlers = {
-      booted: function(rec, msg) {
+    var pageHandlers: Record<string, any> = {
+      booted: function(rec: any, msg: any) {
         if (rec.state !== "booting") return;
         if (msg.v !== PROTOCOL) { rec.bootDone(workerError("worker-protocol", "engine worker speaks protocol " + msg.v + ", the page speaks " + PROTOCOL)); return; }
         rec.bootDone(null);
       },
-      fatal: function(rec, msg) {
+      fatal: function(rec: any, msg: any) {
         var error = workerError(msg.code || "worker-failed", msg.message || "engine worker failed"), w = rec.mountWaiter;
         if (rec.state === "booting") rec.bootDone(error);
         else if (w) {
           rec.finalStatus = true;
-          setStatus(rec.entry, "crashed", rec.thread, error.code);
+          setStatus(rec.entry, "crashed", rec.thread, (error as any)?.code);
           failCalls(rec, "worker-crashed");
           rec.mountWaiter = null; w.bad(error);
         }
         else onWorkerCrash(rec, error);
       },
-      mounted: function(rec) {
+      mounted: function(rec: any) {
         var w = rec.mountWaiter; if (w) { rec.mountWaiter = null; w.ok(); }
       },
-      disposed: function(rec) {
+      disposed: function(rec: any) {
         clearTimeout(rec.shutdownTimer);
         endRecord(rec);
       },
-      log: function(rec, msg) {
-        var fn = console[msg.level === "error" ? "error" : msg.level === "warn" ? "warn" : "log"] || console.log;
+      log: function(rec: any, msg: any) {
+        var fn: any = console[msg.level === "error" ? "error" : msg.level === "warn" ? "warn" : "log"] || console.log;
         fn.call(console, "[gosx worker " + rec.entry.id + "]", msg.text);
       },
 
       // Shared signals. The worker sends a JSON batch as a transferred
       // ArrayBuffer; the page applies it through the same context method a
       // main-thread engine uses.
-      signals: function(rec, msg) {
+      signals: function(rec: any, msg: any) {
         // A worker sends the batch as a transferred buffer; a native host sends text.
         var isText = typeof msg.text === "string";
         if (!current(rec) || !(isText || msg.buf instanceof ArrayBuffer)) return;
@@ -872,28 +872,28 @@
           rec.ctx.setSignalsJSON(text, msg.changedOnly === true);
         } catch (error) {
           applied = false;
-          try { rec.worker.postMessage({ t: "fault", where: "signals", message: String(error && error.message || error) }); } catch (_) {}
+          try { rec.worker.postMessage({ t: "fault", where: "signals", message: String((error as any)?.message || error) }); } catch (_) {}
         }
         if (typeof msg.seq === "number") { try { rec.worker.postMessage({ t: "ack", seq: msg.seq, ok: applied }); } catch (_) {} }
       },
-      calls: function(rec, msg) { declareCalls(rec, msg); },
-      "vessel.cutaway": function(rec, msg) {
+      calls: function(rec: any, msg: any) { declareCalls(rec, msg); },
+      "vessel.cutaway": function(rec: any, msg: any) {
         if (!current(rec)) return;
-        var fn = window.__gosx_scene3d_vessel_cutaway;
+        var fn: any = (window as any).__gosx_scene3d_vessel_cutaway;
         var ok = false;
         try { ok = typeof fn === "function" && fn(String(msg.target), String(msg.nodeID), String(msg.json)) === true; } catch (error) { frameFault(rec, { kind: "vessel-cutaway", target: msg.target }, error); }
         vesselResult(rec, "cutaway", msg.target, msg.nodeID, ok);
       },
-      "signal.set": function(rec, msg) {
+      "signal.set": function(rec: any, msg: any) {
         if (!current(rec)) return;
         try { rec.ctx.setSignal(msg.name, JSON.parse(msg.json)); } catch (error) {
-          try { rec.worker.postMessage({ t: "fault", where: "signal.set", message: String(error && error.message || error) }); } catch (_) {}
+          try { rec.worker.postMessage({ t: "fault", where: "signal.set", message: String((error as any)?.message || error) }); } catch (_) {}
         }
       },
-      subscribe: function(rec, msg) {
+      subscribe: function(rec: any, msg: any) {
         if (!current(rec) || rec.subs.has(msg.sid)) return;
         var primed = false;
-        var off = rec.ctx.subscribeSignalJSON(msg.name, function(encoded, name) {
+        var off = rec.ctx.subscribeSignalJSON(msg.name, function(encoded: any, name: any) {
           if (!primed) return;
           try { rec.worker.postMessage({ t: "signal", sid: msg.sid, name: name || msg.name, json: encoded }); } catch (_) {}
         }, { immediate: false });
@@ -905,17 +905,17 @@
           try { rec.worker.postMessage({ t: "signal", sid: msg.sid, name: msg.name, json: JSON.stringify(value), initial: true }); } catch (_) {}
         }
       },
-      unsubscribe: function(rec, msg) {
+      unsubscribe: function(rec: any, msg: any) {
         var off = rec.subs.get(msg.sid);
         if (off) { rec.subs.delete(msg.sid); try { off(); } catch (_) {} }
       },
 
       // Scene3D.OceanWater in a worker: once the worker has asked for a mount, the page sends it the drawn water's frame after every frame it
       // draws ("ocean.water" below holds the latest). The unsubscribe is kept in rec.subs, so a stopped engine releases it.
-      "ocean.watch": function(rec, msg) {
-        var target = String(msg.target), key = "water|" + target, scene = window.__gosx.scene3d;
+      "ocean.watch": function(rec: any, msg: any) {
+        var target = String(msg.target), key = "water|" + target, scene: any = (window.__gosx as any).scene3d;
         if (!current(rec) || rec.subs.has(key)) return;
-        var sink = function(w) { if (current(rec)) try { rec.worker.postMessage({ t: "ocean.water", target: target, v: w[10] > 0 ? w : w.slice(0, 10) }); } catch (_) {} };
+        var sink = function(w: any) { if (current(rec)) try { rec.worker.postMessage({ t: "ocean.water", target: target, v: w[10] > 0 ? w : w.slice(0, 10) }); } catch (_) {} };
         var cancel = new AbortController();
         var off = function() { cancel.abort(); scene.oceanWater(target, sink, true); };
         rec.subs.set(key, off);
@@ -928,46 +928,46 @@
 
       // Scene3D.OceanProbe in a worker: the host asks for readings at points; the page keeps the count and points ("ocean.points") and answers in
       // the frames it sends ("ocean.water").
-      "ocean.points": function(rec, msg) {
-        var w = current(rec) && window.__gosx.scene3d.oceanWater(String(msg.target));
+      "ocean.points": function(rec: any, msg: any) {
+        var w = current(rec) && (window.__gosx as any).scene3d.oceanWater(String(msg.target));
         if (w && msg.p && msg.p.length <= 128) { w[10] = +msg.n || 0; w[338] = +msg.q || 0; w.set(msg.p, 18); }
       },
 
       // Calls that return a result use a request id.
-      scene3d: function(rec, msg) {
+      scene3d: function(rec: any, msg: any) {
         if (!current(rec)) { reply(rec, msg.rid, false, null, "engine context is disposed"); return; }
         Promise.resolve().then(function() {
           var args = Array.isArray(msg.args) ? msg.args : [];
           return rec.ctx.scene3D.apply(rec.ctx, [msg.method, resolveMount(msg.target)].concat(args));
-        }).then(function(value) { reply(rec, msg.rid, true, value === undefined ? null : value, null); },
-          function(error) { reply(rec, msg.rid, false, null, String(error && error.message || error)); });
+        }).then(function(value: any) { reply(rec, msg.rid, true, value === undefined ? null : value, null); },
+          function(error: any) { reply(rec, msg.rid, false, null, String((error as any)?.message || error)); });
       },
-      navigate: function(rec, msg) {
+      navigate: function(rec: any, msg: any) {
         if (!current(rec)) { reply(rec, msg.rid, false, null, "engine context is disposed"); return; }
         Promise.resolve().then(function() { return rec.ctx.navigate(msg.target, msg.options); })
-          .then(function(value) { reply(rec, msg.rid, true, value === undefined ? null : value, null); },
-            function(error) { reply(rec, msg.rid, false, null, String(error && error.message || error)); });
+          .then(function(value: any) { reply(rec, msg.rid, true, value === undefined ? null : value, null); },
+            function(error: any) { reply(rec, msg.rid, false, null, String((error as any)?.message || error)); });
       },
-      emit: function(rec, msg) {
+      emit: function(rec: any, msg: any) {
         if (current(rec) && typeof rec.ctx.emit === "function") rec.ctx.emit(msg.name, msg.detail);
       },
 
       // Binary frames: the same page entry points a main-thread engine calls.
-      frame: function(rec, msg) {
+      frame: function(rec: any, msg: any) {
         if (!current(rec) || !(msg.buf instanceof ArrayBuffer)) return;
         rec.stats.framesIn++;
         rec.stats.frameBytes += msg.buf.byteLength;
-        var scene = window.__gosx && window.__gosx.scene3d;
+        var scene: any = window.__gosx && (window.__gosx as any).scene3d;
         var bytes = new Uint8Array(msg.buf);
         var options = msg.options && typeof msg.options === "object" ? msg.options : undefined;
         if (options && options.fallbackPoseFrame instanceof ArrayBuffer) options.fallbackPoseFrame = new Uint8Array(options.fallbackPoseFrame);
-        var result;
+        var result: any;
         try {
           if (msg.kind === "vessel-pose") {
             // The entry point the main-thread Go call uses. A mount that is not
             // showing an external-pose vessel yet answers false; poses arrive
             // every tick, so that is counted, not raised.
-            var pose = window.__gosx_scene3d_vessel_pose;
+            var pose: any = (window as any).__gosx_scene3d_vessel_pose;
             vesselResult(rec, "pose", msg.target, "", typeof pose === "function" && pose(String(msg.target), bytes) === true);
             return;
           }
@@ -977,7 +977,7 @@
           }
           if (msg.kind === "instance" || msg.kind === "data-texture") {
             var mount = resolveMount(msg.target);
-            var handle = mount && mount.__gosxScene3DHandle;
+            var handle: any = mount && (mount as any).__gosxScene3DHandle;
             var applyName = msg.kind === "instance" ? "applyInstanceStream" : "applyDataTexture";
             if (!handle || typeof handle[applyName] !== "function") throw new Error("Scene3D " + msg.kind + " target is not ready");
             result = handle[applyName](bytes);
@@ -990,13 +990,13 @@
           frameFault(rec, msg, error);
           return;
         }
-        if (result && typeof result.catch === "function") result.catch(function(error) { frameFault(rec, msg, error); });
+        if (result && typeof result.catch === "function") result.catch(function(error: any) { frameFault(rec, msg, error); });
       },
 
       // Scene3D mount access for Go code that has no document: events on the
       // mount element, and a short list of renderer calls. Event names stay in
       // the gosx:scene3d: namespace.
-      "mount.op": function(rec, msg) {
+      "mount.op": function(rec: any, msg: any) {
         if (!current(rec)) return;
         var mount = resolveMount(msg.target);
         if (!mount) { mountFault(rec, msg, "mount #" + msg.target + " not found"); return; }
@@ -1004,27 +1004,27 @@
           var detail = typeof msg.json === "string" ? JSON.parse(msg.json) : undefined;
           if (msg.op === "dispatchEvent" && SCENE_EVENT.test(msg.name)) {
             mount.dispatchEvent(new CustomEvent(msg.name, { detail: detail }));
-          } else if (msg.op === "call" && MOUNT_CALLS.indexOf(msg.name) >= 0 && mount.__gosxScene3DHandle) {
-            mount.__gosxScene3DHandle[msg.name](detail);
+          } else if (msg.op === "call" && MOUNT_CALLS.indexOf(msg.name) >= 0 && (mount as any).__gosxScene3DHandle) {
+            (mount as any).__gosxScene3DHandle[msg.name](detail);
           } else {
             mountFault(rec, msg, "mount operation " + msg.op + " " + msg.name + " is not allowed");
           }
-        } catch (error) { mountFault(rec, msg, String(error && error.message || error)); }
+        } catch (error) { mountFault(rec, msg, String((error as any)?.message || error)); }
       },
-      "mount.listen": function(rec, msg) {
+      "mount.listen": function(rec: any, msg: any) {
         if (!current(rec) || !SCENE_EVENT.test(msg.name)) return;
         var mount = resolveMount(msg.target);
         if (!mount || typeof mount.addEventListener !== "function") { mountFault(rec, msg, "mount #" + msg.target + " not found"); return; }
-        var listener = function(event) {
+        var listener = function(event: any) {
           if (event.target !== mount || rec.terminated) return;
-          var json;
+          var json: any;
           try { json = JSON.stringify(event.detail); } catch (_) { return; }
           try { rec.worker.postMessage({ t: "mount.event", lid: msg.lid, json: json }); } catch (_) {}
         };
         mount.addEventListener(msg.name, listener);
         rec.listeners.set(msg.lid, function() { mount.removeEventListener(msg.name, listener); });
       },
-      "mount.unlisten": function(rec, msg) {
+      "mount.unlisten": function(rec: any, msg: any) {
         var off = rec.listeners.get(msg.lid);
         if (off) { rec.listeners.delete(msg.lid); try { off(); } catch (_) {} }
       },
@@ -1034,22 +1034,22 @@
       // the worker owns the datagrams (net.channel); otherwise the page relays
       // them (net.send, net.data). Signaling always goes through the worker's
       // Go code, over the hub, exactly as on the main thread.
-      "net.open": function(rec, msg) {
-        var api = window.__gosx && window.__gosx.netplay;
-        var post = function(m, transfer) { if (!rec.terminated) try { rec.worker.postMessage(m, transfer || []); } catch (_) {} };
+      "net.open": function(rec: any, msg: any) {
+        var api: any = window.__gosx && (window.__gosx as any).netplay;
+        var post = function(m: any, transfer?: any) { if (!rec.terminated) try { rec.worker.postMessage(m, transfer || []); } catch (_) {} };
         if (!current(rec) || !api || typeof api.open !== "function") { post({ t: "net.state", nid: msg.nid, state: "failed" }); return; }
         var adopted = false;
-        var cfg = {
+        var cfg: any = {
           session: msg.session, iceServers: msg.iceServers,
-          onSignal: function(event, json) { post({ t: "net.signal", nid: msg.nid, event: event, json: json }); },
-          onState: function(state) { post({ t: "net.state", nid: msg.nid, state: state }); },
-          onDatagram: function(bytes) { post({ t: "net.data", nid: msg.nid, buf: bytes.buffer }, [bytes.buffer]); },
+          onSignal: function(event: any, json: any) { post({ t: "net.signal", nid: msg.nid, event: event, json: json }); },
+          onState: function(state: any) { post({ t: "net.state", nid: msg.nid, state: state }); },
+          onDatagram: function(bytes: any) { post({ t: "net.data", nid: msg.nid, buf: bytes.buffer }, [bytes.buffer]); },
         };
         // Setting window.__gosx_engine_worker_net_transfer to false keeps the channel on
         // the page and relays datagrams; use it to compare routes or to work
         // around a browser that mishandles a transferred channel.
-        if (msg.canAdopt === true && window.__gosx_engine_worker_net_transfer !== false) {
-          cfg.adopt = function(dc) {
+        if (msg.canAdopt === true && (window as any).__gosx_engine_worker_net_transfer !== false) {
+          cfg.adopt = function(dc: any) {
             try { rec.worker.postMessage({ t: "net.channel", nid: msg.nid, dc: dc }, [dc]); adopted = true; return true; } catch (_) { return false; }
           };
         }
@@ -1059,47 +1059,47 @@
         rec.netModes[msg.nid] = adopted ? "transfer" : "relay";
         post({ t: "net.mode", nid: msg.nid, mode: rec.netModes[msg.nid] });
       },
-      "net.signal.in": function(rec, msg) {
-        var api = window.__gosx && window.__gosx.netplay, id = rec.nets.get(msg.nid);
+      "net.signal.in": function(rec: any, msg: any) {
+        var api: any = window.__gosx && (window.__gosx as any).netplay, id = rec.nets.get(msg.nid);
         if (api && id) api.signal(id, msg.event, msg.json);
       },
-      "net.send": function(rec, msg) {
-        var api = window.__gosx && window.__gosx.netplay, id = rec.nets.get(msg.nid);
+      "net.send": function(rec: any, msg: any) {
+        var api: any = window.__gosx && (window.__gosx as any).netplay, id = rec.nets.get(msg.nid);
         if (api && id && msg.buf instanceof ArrayBuffer) api.send(id, new Uint8Array(msg.buf), msg.buf.byteLength);
       },
-      "net.worker-state": function(rec, msg) {
-        var api = window.__gosx && window.__gosx.netplay, id = rec.nets.get(msg.nid);
+      "net.worker-state": function(rec: any, msg: any) {
+        var api: any = window.__gosx && (window.__gosx as any).netplay, id = rec.nets.get(msg.nid);
         if (api && id && typeof api.adopted === "function") api.adopted(id, msg.state);
       },
-      "net.close": function(rec, msg) {
-        var api = window.__gosx && window.__gosx.netplay, id = rec.nets.get(msg.nid);
+      "net.close": function(rec: any, msg: any) {
+        var api: any = window.__gosx && (window.__gosx as any).netplay, id = rec.nets.get(msg.nid);
         rec.nets.delete(msg.nid);
         if (api && id) api.close(id);
       },
 
       // Zero-copy binary command ring over ArrayBuffer / SharedArrayBuffer / linear memory.
-      ring: function(rec, msg) { handleCommandRing(rec, msg); },
+      ring: function(rec: any, msg: any) { handleCommandRing(rec, msg); },
 
       // Messages the application defines between its page code and its engine.
-      app: function(rec, msg) {
+      app: function(rec: any, msg: any) {
         rec.stats.appMessages++;
         var data = msg.buf instanceof ArrayBuffer ? msg.buf : undefined;
-        var json;
+        var json: any;
         if (typeof msg.json === "string") { try { json = JSON.parse(msg.json); } catch (_) { json = undefined; } }
         var handlers = rec.appHandlers.get(msg.name);
-        if (handlers) for (var fn of Array.from(handlers)) { try { fn(json, data); } catch (error) { console.error("[gosx] engine worker handler error:", error); } }
+        if (handlers) for (var fn of (Array.from(handlers) as any[])) { try { fn(json, data); } catch (error) { console.error("[gosx] engine worker handler error:", error); } }
         dispatchDocumentEvent("message", { engineID: rec.entry.id, component: rec.entry.component, name: msg.name, json: json, data: data });
       },
     };
 
-    var FRAME_METHODS = { pose: "dispatchPoseFrame", motion: "dispatchMotionFrame", clip: "dispatchClipFrame" };
+    var FRAME_METHODS: Record<string, any> = { pose: "dispatchPoseFrame", motion: "dispatchMotionFrame", clip: "dispatchClipFrame" };
     var SCENE_EVENT = /^gosx:scene3d:[a-z0-9-]+$/;
-    var MOUNT_CALLS = ["updateSceneProps"];
+    var MOUNT_CALLS: any[] = ["updateSceneProps"];
 
     // The worker's vessel calls return at once, so the page tells the worker
     // whenever the answer for a target changes (and on the first call). Go then
     // sees the same error as on the main thread, one round trip late.
-    function vesselResult(rec, kind, target, nodeID, ok) {
+    function vesselResult(rec: any, kind: any, target: any, nodeID: any, ok: any) {
       if (!ok) rec.stats.vesselRejected++;
       var key = kind + "|" + target + "|" + nodeID;
       if (rec.vessel.get(key) === ok) return;
@@ -1107,34 +1107,34 @@
       try { rec.worker.postMessage({ t: "vessel.result", kind: kind, target: String(target), nodeID: String(nodeID || ""), ok: ok }); } catch (_) {}
     }
 
-    function mountFault(rec, msg, text) {
+    function mountFault(rec: any, msg: any, text: any) {
       try { rec.worker.postMessage({ t: "fault", where: "mount." + msg.op, message: text }); } catch (_) {}
     }
 
-    function frameFault(rec, msg, error) {
+    function frameFault(rec: any, msg: any, error: any) {
       console.error("[gosx] engine worker " + msg.kind + " frame rejected:", error);
-      dispatchDocumentEvent("worker-frame-error", { engineID: rec.entry.id, kind: msg.kind, target: msg.target, message: String(error && error.message || error) });
+      dispatchDocumentEvent("worker-frame-error", { engineID: rec.entry.id, kind: msg.kind, target: msg.target, message: String((error as any)?.message || error) });
     }
 
-    function dispatchRingRecord(rec, handle, target, op, entityID, arg0, arg1, f32, payloadOff, u32, payloadWords) {
+    function dispatchRingRecord(rec: any, handle: any, target: any, op: any, entityID: any, arg0: any, arg1: any, f32: any, payloadOff: any, u32: any, payloadWords: any) {
       if (handle && typeof handle.applyRingCommand === "function") {
         handle.applyRingCommand(op, entityID, arg0, arg1, f32, payloadOff, u32, payloadWords);
       }
-      var globalFn = window.__gosx_scene3d_command_ring;
+      var globalFn: any = (window as any).__gosx_scene3d_command_ring;
       if (typeof globalFn === "function") {
         globalFn(target, op, entityID, arg0, arg1, f32, payloadOff, u32, payloadWords);
       }
       if (rec.ringHandlers && rec.ringHandlers.size > 0) {
-        for (var fn of Array.from(rec.ringHandlers)) {
+        for (var fn of (Array.from(rec.ringHandlers) as any[])) {
           fn(op, entityID, arg0, arg1, f32, payloadOff, u32, payloadWords);
         }
       }
     }
 
-    function handleCommandRing(rec, msg) {
+    function handleCommandRing(rec: any, msg: any) {
       if (!current(rec) || !msg || !msg.buf) return;
       var mount = msg.target ? resolveMount(msg.target) : null;
-      var handle = mount && mount.__gosxScene3DHandle;
+      var handle: any = mount && (mount as any).__gosxScene3DHandle;
       if (handle && typeof handle.applyCommandRing === "function") {
         var bytes = ArrayBuffer.isView(msg.buf)
           ? new Uint8Array(msg.buf.buffer, msg.buf.byteOffset, msg.buf.byteLength)
@@ -1142,12 +1142,12 @@
         rec.stats.framesIn++;
         rec.stats.frameBytes += bytes.byteLength;
         var res = handle.applyCommandRing(bytes);
-        if (res && typeof res.catch === "function") res.catch(function(error) { frameFault(rec, { kind: "command-ring", target: msg.target }, error); });
+        if (res && typeof res.catch === "function") res.catch(function(error: any) { frameFault(rec, { kind: "command-ring", target: msg.target }, error); });
         return;
       }
       if (!rec.ringReader) rec.ringReader = createCommandRingReader();
       var len = msg.byteLength != null ? msg.byteLength : (msg.buf.byteLength || 0);
-      var count = rec.ringReader.drain(msg.buf, function(op, entityID, arg0, arg1, f32, payloadOff, u32, payloadWords) {
+      var count = rec.ringReader.drain(msg.buf, function(op: any, entityID: any, arg0: any, arg1: any, f32: any, payloadOff: any, u32: any, payloadWords: any) {
         dispatchRingRecord(rec, handle, msg.target, op, entityID, arg0, arg1, f32, payloadOff, u32, payloadWords);
       }, msg.byteOffset, msg.byteLength);
       if (count < 0) {
@@ -1166,12 +1166,12 @@
       visibilityBound = true;
       document.addEventListener("visibilitychange", function() {
         var msg = { t: "visibility", hidden: documentHidden(), at: nowStamp() };
-        for (var rec of records.values()) { try { rec.worker.postMessage(msg); } catch (_) {} }
+        for (var rec of (Array.from(records.values()) as any[])) { try { rec.worker.postMessage(msg); } catch (_) {} }
       });
     }
 
-    function get(id) {
-      var rec = records.get(id);
+    function get(id: any) {
+      var rec: any = records.get(id);
       if (!rec) return null;
       return {
         id: id,
@@ -1180,10 +1180,10 @@
         stats: function() { return Object.assign({}, rec.stats); },
         // Send an application message to the engine. `data` is JSON-encoded;
         // `bytes` (ArrayBuffer or typed array) is transferred.
-        post: function(name, data, bytes) {
+        post: function(name: any, data: any, bytes: any) {
           if (rec.terminated) return false;
-          var msg = { t: "app", name: String(name), json: data === undefined ? undefined : JSON.stringify(data) };
-          var transfer = [];
+          var msg: Record<string, any> = { t: "app", name: String(name), json: data === undefined ? undefined : JSON.stringify(data) };
+          var transfer: any[] = [];
           if (bytes) {
             var buf = bytes instanceof ArrayBuffer ? bytes : (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer);
             msg.buf = buf; transfer.push(buf);
@@ -1191,12 +1191,12 @@
           rec.worker.postMessage(msg, transfer);
           return true;
         },
-        onMessage: function(name, fn) {
+        onMessage: function(name: any, fn: any) {
           var set = rec.appHandlers.get(name) || new Set();
           set.add(fn); rec.appHandlers.set(name, set);
           return function() { set.delete(fn); };
         },
-        onRingCommand: function(fn) {
+        onRingCommand: function(fn: any) {
           rec.ringHandlers.add(fn);
           return function() { rec.ringHandlers.delete(fn); };
         },
@@ -1210,8 +1210,8 @@
 
     // The runtime calls this when the page changes. Engines that the next page
     // reuses keep their worker; the others shut down through Go's Dispose.
-    function disposePage(reuseIDs) {
-      for (var rec of Array.from(records.values())) {
+    function disposePage(reuseIDs: any) {
+      for (var rec of (Array.from(records.values()) as any[])) {
         if (reuseIDs instanceof Set && reuseIDs.has(rec.entry.id)) continue;
         if (rec.ctx) disposeRecord(rec); else endRecord(rec);
       }
@@ -1234,34 +1234,34 @@
   // Worker half
   // ==========================================================================
 
-  function workerMain(scope) {
-    var encoder = new TextEncoder();
-    var init = null;
-    var factory = null;
-    var handle = null;
-    var goExit = null;
-    var nextRID = 1;
-    var pendingReplies = new Map();
-    var mirror = new Map();           // shared signal values the page pushed
-    var signalHandlers = new Map();   // sid -> {name, fn}
-    var nextSID = 1;
-    var appHandlers = new Set();
-    var visibilityHandlers = new Set();
-    var inputHandlers = new Set();
-    var inputByteHandlers = new Set();
-    var mountListeners = new Map();   // lid -> callback(json)
-    var nextLID = 1;
-    var hidden = false;
-    var nextViewSeq = 1;
-    var viewAcks = new Map();         // seq -> {token, fn}
-    var vesselOK = new Map();         // "kind|target|nodeID" -> the page's last answer
-    var waters = new Map();           // mount id -> the Float64Array(340) water record the page keeps filling (Scene3D.OceanWater)
+  function workerMain(scope: any) {
+    var encoder: any = new TextEncoder();
+    var init: any = null;
+    var factory: any = null;
+    var handle: any = null;
+    var goExit: any = null;
+    var nextRID: any = 1;
+    var pendingReplies: any = new Map();
+    var mirror: any = new Map();           // shared signal values the page pushed
+    var signalHandlers: any = new Map();   // sid -> {name, fn}
+    var nextSID: any = 1;
+    var appHandlers: any = new Set();
+    var visibilityHandlers: any = new Set();
+    var inputHandlers: any = new Set();
+    var inputByteHandlers: any = new Set();
+    var mountListeners: any = new Map();   // lid -> callback(json)
+    var nextLID: any = 1;
+    var hidden: any = false;
+    var nextViewSeq: any = 1;
+    var viewAcks: any = new Map();         // seq -> {token, fn}
+    var vesselOK: any = new Map();         // "kind|target|nodeID" -> the page's last answer
+    var waters: any = new Map();           // mount id -> the Float64Array(340) water record the page keeps filling (Scene3D.OceanWater)
 
-    function post(msg, transfer) { scope.postMessage(msg, transfer || []); }
+    function post(msg: any, transfer?: any) { scope.postMessage(msg, transfer || []); }
 
-    function logToPage(level, text) { try { post({ t: "log", level: level, text: String(text) }); } catch (_) {} }
+    function logToPage(level: any, text: any) { try { post({ t: "log", level: level, text: String(text) }); } catch (_: any) {} }
 
-    function fatal(code, error) {
+    function fatal(code: any, error?: any) {
       post({ t: "fatal", code: code, message: String(error && error.message || error), stack: String(error && error.stack || "") });
     }
 
@@ -1277,36 +1277,36 @@
     //   56 u16 buttons | 58 u16 axes
     //   60 u16 x5 byte lengths: code, key, pad id, mapping, pointer type
     //   70 u16 reserved | 72 f64 buttons, f64 axes, then the UTF-8 strings
-    var INPUT_KINDS = { key: 1, pointer: 2, pad: 3, blur: 4 };
-    var inputRecordBuf = new ArrayBuffer(512);
-    var inputRecordView = new DataView(inputRecordBuf);
-    var inputRecordBytes = new Uint8Array(inputRecordBuf);
+    var INPUT_KINDS: Record<string, number> = { key: 1, pointer: 2, pad: 3, blur: 4 };
+    var inputRecordBuf: any = new ArrayBuffer(512);
+    var inputRecordView: any = new DataView(inputRecordBuf);
+    var inputRecordBytes: any = new Uint8Array(inputRecordBuf);
 
-    function encodeInputRecord(ev) {
-      var kind = INPUT_KINDS[ev.k];
+    function encodeInputRecord(ev: any) {
+      var kind: any = INPUT_KINDS[ev.k];
       if (!kind) return null;
-      var buttons = Array.isArray(ev.buttons) ? ev.buttons : [];
-      var axes = Array.isArray(ev.axes) ? ev.axes : [];
-      var texts = [ev.code, ev.key, ev.id, ev.mapping, ev.type].map(function(v) { return v == null ? "" : String(v); });
-      var need = 72 + 8 * (buttons.length + axes.length);
-      for (var t = 0; t < texts.length; t++) need += 3 * texts[t].length;
+      var buttons: any[] = Array.isArray(ev.buttons) ? ev.buttons : [];
+      var axes: any[] = Array.isArray(ev.axes) ? ev.axes : [];
+      var texts: any[] = [ev.code, ev.key, ev.id, ev.mapping, ev.type].map(function(v: any) { return v == null ? "" : String(v); });
+      var need: any = 72 + 8 * (buttons.length + axes.length);
+      for (var t: any = 0; t < texts.length; t++) need += 3 * texts[t].length;
       if (need > inputRecordBuf.byteLength) {
         inputRecordBuf = new ArrayBuffer(Math.max(need, 2 * inputRecordBuf.byteLength));
         inputRecordView = new DataView(inputRecordBuf);
         inputRecordBytes = new Uint8Array(inputRecordBuf);
       }
-      var v = inputRecordView;
+      var v: any = inputRecordView;
       v.setUint8(0, 1); v.setUint8(1, kind);
       v.setUint8(2, (ev.down ? 1 : 0) | (ev.connected ? 2 : 0)); v.setUint8(3, 0);
       v.setInt32(4, ev.mask | 0, true); v.setInt32(8, ev.pid | 0, true); v.setInt32(12, ev.index | 0, true);
       v.setFloat64(16, Number(ev.x) || 0, true); v.setFloat64(24, Number(ev.y) || 0, true);
       v.setFloat64(32, Number(ev.ts) || 0, true); v.setFloat64(40, Number(ev.at) || 0, true); v.setFloat64(48, Number(ev.recv) || 0, true);
       v.setUint16(56, buttons.length, true); v.setUint16(58, axes.length, true); v.setUint16(70, 0, true);
-      var at = 72;
-      for (var b = 0; b < buttons.length; b++, at += 8) v.setFloat64(at, Number(buttons[b]) || 0, true);
-      for (var a = 0; a < axes.length; a++, at += 8) v.setFloat64(at, Number(axes[a]) || 0, true);
-      for (var i = 0; i < texts.length; i++) {
-        var written = texts[i] ? encoder.encodeInto(texts[i], inputRecordBytes.subarray(at)).written : 0;
+      var at: any = 72;
+      for (var b: any = 0; b < buttons.length; b++, at += 8) v.setFloat64(at, Number(buttons[b]) || 0, true);
+      for (var a: any = 0; a < axes.length; a++, at += 8) v.setFloat64(at, Number(axes[a]) || 0, true);
+      for (var i: any = 0; i < texts.length; i++) {
+        var written: any = texts[i] ? encoder.encodeInto(texts[i], inputRecordBytes.subarray(at)).written : 0;
         v.setUint16(60 + 2 * i, written, true);
         at += written;
       }
@@ -1315,30 +1315,30 @@
 
     // ---- requests to the page ---------------------------------------------
 
-    function request(msg) {
-      return new Promise(function(ok, bad) {
-        var rid = nextRID++;
+    function request(msg: any, ..._rest: any[]) {
+      return new Promise<any>(function(ok: any, bad: any) {
+        var rid: any = nextRID++;
         pendingReplies.set(rid, { ok: ok, bad: bad });
         msg.rid = rid;
-        try { post(msg); } catch (error) { pendingReplies.delete(rid); bad(error); }
+        try { post(msg); } catch (error: any) { pendingReplies.delete(rid); bad(error); }
       });
     }
 
     // Take ownership of a typed array's buffer for transfer, copying when the
     // array is a view of a larger buffer.
-    function ownedBuffer(bytes) {
+    function ownedBuffer(bytes: any) {
       if (bytes instanceof ArrayBuffer) return bytes;
       if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && bytes.buffer instanceof ArrayBuffer) return bytes.buffer;
       return bytes.slice().buffer;
     }
 
-    function postFrame(kind, target, bytes, options) {
-      var buf = ownedBuffer(bytes);
-      var transfer = [buf];
-      var sent;
+    function postFrame(kind: any, target: any, bytes: any, options?: any) {
+      var buf: any = ownedBuffer(bytes);
+      var transfer: any[] = [buf];
+      var sent: any;
       if (options && typeof options === "object") {
         sent = Object.assign({}, options);
-        var fb = sent.fallbackPoseFrame;
+        var fb: any = sent.fallbackPoseFrame;
         if (fb && typeof fb === "object" && !(fb instanceof ArrayBuffer) && fb.buffer) { sent.fallbackPoseFrame = ownedBuffer(fb); transfer.push(sent.fallbackPoseFrame); }
       }
       post({ t: "frame", kind: kind, target: String(target), buf: buf, options: sent }, transfer);
@@ -1346,9 +1346,9 @@
 
     // ---- page APIs Go calls, made worker-safe -----------------------------
 
-    var frameClock = createFrameClock(scope);
+    var frameClock: any = createFrameClock(scope);
 
-    var workerAPI = {
+    var workerAPI: any = {
       version: 1,
       get hidden() { return hidden; },
       requestFrame: frameClock.request,
@@ -1360,55 +1360,55 @@
       // Page-clock time for an epoch stamp the page attached to a message.
       // Both realms measure epoch time as timeOrigin + now(), so the two clocks
       // differ only by their time origins.
-      toLocalTime: function(epochMs) { return epochMs - (scope.performance.timeOrigin || 0); },
-      post: function(name, json) { post({ t: "app", name: String(name), json: json === undefined ? undefined : String(json) }); },
-      postBytes: function(name, bytes) { var buf = ownedBuffer(bytes); post({ t: "app", name: String(name), buf: buf }, [buf]); },
-      onMessage: function(fn) { appHandlers.add(fn); return function() { appHandlers.delete(fn); }; },
-      onVisibility: function(fn) { visibilityHandlers.add(fn); return function() { visibilityHandlers.delete(fn); }; },
+      toLocalTime: function(epochMs: any) { return epochMs - (scope.performance.timeOrigin || 0); },
+      post: function(name: any, json: any) { post({ t: "app", name: String(name), json: json === undefined ? undefined : String(json) }); },
+      postBytes: function(name: any, bytes: any) { var buf: any = ownedBuffer(bytes); post({ t: "app", name: String(name), buf: buf }, [buf]); },
+      onMessage: function(fn: any) { appHandlers.add(fn); return function() { appHandlers.delete(fn); }; },
+      onVisibility: function(fn: any) { visibilityHandlers.add(fn); return function() { visibilityHandlers.delete(fn); }; },
       // Page input as JSON strings: {k:"key"|"pointer"|"pad"|"blur", ..., at, recv}.
       // "at" is when the event happened and "recv" when the worker got it, both
       // in this worker's performance.now() milliseconds.
-      onInput: function(fn) { inputHandlers.add(fn); return function() { inputHandlers.delete(fn); }; },
+      onInput: function(fn: any) { inputHandlers.add(fn); return function() { inputHandlers.delete(fn); }; },
       // Page input as binary records, one Uint8Array per event (layout in
       // encodeInputRecord). The view is reused: copy it before returning.
-      onInputBytes: function(fn) { inputByteHandlers.add(fn); return function() { inputByteHandlers.delete(fn); }; },
+      onInputBytes: function(fn: any) { inputByteHandlers.add(fn); return function() { inputByteHandlers.delete(fn); }; },
       request: request,
       postFrame: postFrame,
       createRingReader: createCommandRingReader,
-      postRing: function(target, bytes, byteOffset, byteLength) {
+      postRing: function(target: any, bytes: any, byteOffset: any, byteLength: any) {
         if (!bytes) return;
-        var view = ArrayBuffer.isView(bytes);
-        var backing = view ? bytes.buffer : bytes;
-        var off = byteOffset == null ? (view ? bytes.byteOffset : 0) : (byteOffset >>> 0);
-        var len = byteLength == null ? (view ? bytes.byteLength : backing.byteLength) : (byteLength >>> 0);
+        var view: any = ArrayBuffer.isView(bytes);
+        var backing: any = view ? bytes.buffer : bytes;
+        var off: any = byteOffset == null ? (view ? bytes.byteOffset : 0) : (byteOffset >>> 0);
+        var len: any = byteLength == null ? (view ? bytes.byteLength : backing.byteLength) : (byteLength >>> 0);
         if (typeof SharedArrayBuffer === "function" && backing instanceof SharedArrayBuffer) {
           post({ t: "ring", target: String(target || ""), buf: backing, byteOffset: off, byteLength: len });
           return;
         }
-        var buf = (off === 0 && len === backing.byteLength && backing instanceof ArrayBuffer)
+        var buf: any = (off === 0 && len === backing.byteLength && backing instanceof ArrayBuffer)
           ? backing
           : new Uint8Array(backing, off, len).slice().buffer;
         post({ t: "ring", target: String(target || ""), buf: buf, byteOffset: 0, byteLength: buf.byteLength }, [buf]);
       },
       // Scene3D mount access without a document (see the page handlers).
-      mountOp: function(target, op, name, json) {
+      mountOp: function(target: any, op: any, name: any, json: any) {
         post({ t: "mount.op", target: String(target), op: String(op), name: String(name), json: json === undefined ? undefined : String(json) });
       },
-      mountListen: function(target, name, callback) {
-        var lid = nextLID++;
+      mountListen: function(target: any, name: any, callback: any) {
+        var lid: any = nextLID++;
         mountListeners.set(lid, callback);
         post({ t: "mount.listen", lid: lid, target: String(target), name: String(name) });
         return function() {
           if (!mountListeners.delete(lid)) return;
-          try { post({ t: "mount.unlisten", lid: lid }); } catch (_) {}
+          try { post({ t: "mount.unlisten", lid: lid }); } catch (_: any) {}
         };
       },
     };
 
-    var scene3d = {};
-    ["dispatchPoseFrame:pose", "dispatchMotionFrame:motion", "dispatchClipFrame:clip"].forEach(function(pair) {
-      var parts = pair.split(":");
-      scene3d[parts[0]] = function(target, bytes, options) {
+    var scene3d: Record<string, any> = {};
+    ["dispatchPoseFrame:pose", "dispatchMotionFrame:motion", "dispatchClipFrame:clip"].forEach(function(pair: any) {
+      var parts: any = pair.split(":");
+      scene3d[parts[0]] = function(target: any, bytes: any, options: any) {
         postFrame(parts[1], target, bytes, options);
         return Promise.resolve({ queued: true });
       };
@@ -1418,26 +1418,26 @@
     // They return what the page last said about that target (false until it
     // has answered once), so Go gets the main thread's error while the vessel is
     // not ready: "no external-pose vessel yet".
-    scope.__gosx_scene3d_vessel_pose = function(target, bytes) {
+    scope.__gosx_scene3d_vessel_pose = function(target: any, bytes: any) {
       postFrame("vessel-pose", target, bytes);
       return vesselOK.get("pose|" + target + "|") === true;
     };
-    scope.__gosx_scene3d_vessel_cutaway = function(target, nodeID, json) {
+    scope.__gosx_scene3d_vessel_cutaway = function(target: any, nodeID: any, json: any) {
       post({ t: "vessel.cutaway", target: String(target), nodeID: String(nodeID), json: String(json) });
       return vesselOK.get("cutaway|" + target + "|" + nodeID) === true;
     };
-    scene3d.applyInstanceStream = function(target, bytes, kind) {
+    scene3d.applyInstanceStream = function(target: any, bytes: any, kind: any) {
       postFrame(kind || "instance", target, bytes);
       return { applied: true, queued: true };
     };
-    scene3d.applyDataTexture = function(target, bytes) { return scene3d.applyInstanceStream(target, bytes, "data-texture"); };
-    scene3d.applyCommandRing = function(target, bytes, byteOffset, byteLength) {
+    scene3d.applyDataTexture = function(target: any, bytes: any) { return scene3d.applyInstanceStream(target, bytes, "data-texture"); };
+    scene3d.applyCommandRing = function(target: any, bytes: any, byteOffset: any, byteLength: any) {
       workerAPI.postRing(target, bytes, byteOffset, byteLength);
       return { applied: true, queued: true };
     };
 
-    var netplayShim = createNetplayShim(scope, post, function() { return init; });
-    var gosx = scope.__gosx = scope.__gosx || {};
+    var netplayShim: any = createNetplayShim(scope, post, function() { return init; });
+    var gosx: any = scope.__gosx = scope.__gosx || {};
     gosx.netplay = netplayShim.api;
     gosx.worker = workerAPI;
     gosx.scene3d = Object.assign(gosx.scene3d || {}, scene3d);
@@ -1445,62 +1445,62 @@
 
     // ---- engine context ---------------------------------------------------
 
-    function stripAbortOption(args) {
-      var last = args[args.length - 1];
+    function stripAbortOption(args: any) {
+      var last: any = args[args.length - 1];
       if (last && typeof last === "object" && Object.keys(last).length === 1 && "signal" in last) return args.slice(0, -1);
       return args;
     }
 
     function buildContext() {
-      var ctx = {
+      var ctx: any = {
         id: init.id, kind: init.kind, component: init.component, mount: null, props: init.props || {},
         capabilities: init.capabilities || [], requiredCapabilities: init.requiredCapabilities || [],
         programRef: init.programRef, runtimeMode: init.runtimeMode, threadMode: "worker",
         isCurrent: function() { return !ctx._disposed; },
-        getSignal: function(name) { return mirror.get(name); },
-        setSignal: function(name, value) { post({ t: "signal.set", name: String(name), json: JSON.stringify(value) }); mirror.set(name, value); },
-        setSignals: function(values) { return ctx.setSignalsJSON(JSON.stringify(values), false); },
-        setSignalsJSON: function(encoded, changedOnly) {
-          var bytes = encoder.encode(String(encoded));
+        getSignal: function(name: any) { return mirror.get(name); },
+        setSignal: function(name: any, value: any) { post({ t: "signal.set", name: String(name), json: JSON.stringify(value) }); mirror.set(name, value); },
+        setSignals: function(values: any) { return ctx.setSignalsJSON(JSON.stringify(values), false); },
+        setSignalsJSON: function(encoded: any, changedOnly: any) {
+          var bytes: any = encoder.encode(String(encoded));
           post({ t: "signals", changedOnly: changedOnly === true, buf: bytes.buffer }, [bytes.buffer]);
           return undefined;
         },
         // A paced view batch (wasm.View): like setSignalsJSON, but the page
         // acknowledges it, and then onApplied(token) runs.
-        sendView: function(encoded, changedOnly, token, onApplied) {
-          var bytes = encoder.encode(String(encoded));
-          var seq = nextViewSeq++;
+        sendView: function(encoded: any, changedOnly: any, token: any, onApplied: any) {
+          var bytes: any = encoder.encode(String(encoded));
+          var seq: any = nextViewSeq++;
           viewAcks.set(seq, { token: token, fn: onApplied });
           post({ t: "signals", changedOnly: changedOnly === true, buf: bytes.buffer, seq: seq }, [bytes.buffer]);
           return undefined;
         },
         // Tell the page this engine serves calls on a channel (wasm.ServeCalls),
         // so its watchdog can fail a call the worker never answers.
-        declareCalls: function(channel, timeoutMS, recent, zeroResult) {
+        declareCalls: function(channel: any, timeoutMS: any, recent: any, zeroResult: any) {
           post({ t: "calls", channel: String(channel), timeout: Number(timeoutMS) || 0, recent: Number(recent) || 0, zero: String(zeroResult || "{}") });
         },
-        subscribeSignal: function(name, handler, options) {
-          return ctx.subscribeSignalJSON(name, function(encoded, signalName) { handler(JSON.parse(encoded), signalName); }, options);
+        subscribeSignal: function(name: any, handler: any, options: any) {
+          return ctx.subscribeSignalJSON(name, function(encoded: any, signalName: any) { handler(JSON.parse(encoded), signalName); }, options);
         },
-        subscribeSignalJSON: function(name, handler, options) {
-          var sid = nextSID++;
+        subscribeSignalJSON: function(name: any, handler: any, options: any) {
+          var sid: any = nextSID++;
           // {immediate: true} also delivers the current value once (Go passes
           // the option explicitly; the default stays "changes only").
           signalHandlers.set(sid, { name: String(name), fn: handler, immediate: !!(options && options.immediate === true) });
           post({ t: "subscribe", sid: sid, name: String(name) });
           return function() {
             if (!signalHandlers.delete(sid)) return;
-            try { post({ t: "unsubscribe", sid: sid }); } catch (_) {}
+            try { post({ t: "unsubscribe", sid: sid }); } catch (_: any) {}
           };
         },
-        navigate: function(target, options) { return request({ t: "navigate", target: String(target), options: options || null }); },
-        scene3D: function(method, target) {
-          var args = stripAbortOption(Array.prototype.slice.call(arguments, 2));
+        navigate: function(target: any, options: any) { return request({ t: "navigate", target: String(target), options: options || null }); },
+        scene3D: function(method: any, target: any) {
+          var args: any[] = stripAbortOption(Array.prototype.slice.call(arguments, 2));
           if (method === "getCamera") return null; // reads are main-thread only; use SetCamera
           if (typeof target !== "string") throw new TypeError("a worker Scene3D needs the mount id as a string; use ScenebyID");
           if (method === "oceanWater") {
             // Answered here, not by the page, because a read must be synchronous; the page keeps this array current once it hears "ocean.watch".
-            var water = waters.get(target);
+            var water: any = waters.get(target);
             if (!water) {
               waters.set(target, water = new Float64Array(340)); post({ t: "ocean.watch", target: target });
               water.send = function() { post({ t: "ocean.points", target: target, n: water[10], q: water[338], p: water.slice(18, 146) }); }; // after the host wrote its points
@@ -1509,7 +1509,7 @@
           }
           return request({ t: "scene3d", method: String(method), target: target, args: args });
         },
-        emit: function(name, detail) { post({ t: "emit", name: String(name), detail: detail === undefined ? null : detail }); },
+        emit: function(name: any, detail: any) { post({ t: "emit", name: String(name), detail: detail === undefined ? null : detail }); },
         _disposed: false,
       };
       return ctx;
@@ -1517,16 +1517,16 @@
 
     // ---- boot ---------------------------------------------------------------
 
-    async function boot(message) {
+    async function boot(message: any) {
       init = message;
       hidden = message.hidden === true;
       frameClock.setRate(message.frameHz || DEFAULT_FRAME_HZ);
-      var token = randomToken();
-      var registrationOpen = true;
-      var components = new Set();
-      var registered = new Promise(function(resolveReg) {
-        scope.__gosx_register_go_wasm_engine_factory = function(given, name, fn) {
-          var component = String(name || "").trim();
+      var token: any = randomToken();
+      var registrationOpen: any = true;
+      var components: any = new Set();
+      var registered: Promise<void> = new Promise<void>(function(resolveReg: any) {
+        scope.__gosx_register_go_wasm_engine_factory = function(given: any, name: any, fn: any) {
+          var component: any = String(name || "").trim();
           if (!registrationOpen || given !== token || !component || typeof fn !== "function" || components.has(component)) return false;
           components.add(component);
           // A Go module may register several components. Acknowledge every
@@ -1536,30 +1536,30 @@
         };
       });
       scope.importScripts(message.wasmExec);
-      var StandardGo = scope.__gosx_standard_go_wasm_ctor;
+      var StandardGo: any = scope.__gosx_standard_go_wasm_ctor;
       if (typeof StandardGo !== "function") throw codedError("worker-wasm-exec-missing", "wasm_exec.js did not publish the standard Go runtime");
-      var go = new StandardGo();
+      var go: any = new StandardGo();
       go.env = go.env && typeof go.env === "object" ? go.env : {};
       go.env.GOSX_GO_WASM_REGISTRATION_TOKEN = token;
-      var response = await scope.fetch(message.programRef);
+      var response: any = await scope.fetch(message.programRef);
       if (!response.ok) throw codedError("worker-fetch-status", "engine module fetch failed with status " + response.status);
-      var instance = await instantiate(response, go.importObject);
-      var run;
+      var instance: any = await instantiate(response, go.importObject);
+      var run: any;
       try { run = go.run(instance); } finally { registrationOpen = false; }
       goExit = run && typeof run.then === "function"
-        ? run.then(function() { return codedError("worker-module-exited", "the engine module exited"); }, function(e) { return codedError("worker-run-failed", e && e.message || String(e)); })
-        : new Promise(function() {});
-      var early = await Promise.race([registered.then(function() { return null; }), goExit]);
+        ? run.then(function() { return codedError("worker-module-exited", "the engine module exited"); }, function(e: any) { return codedError("worker-run-failed", e && e.message || String(e)); })
+        : new Promise<void>(function(_resolve: any) {});
+      var early: any = await Promise.race([registered.then(function() { return null; }), goExit]);
       if (early) throw early;
-      goExit.then(function(error) { if (!ctxDisposing) fatal(error.code, error); });
+      goExit.then(function(error: any) { if (!ctxDisposing) fatal(error.code, error); });
       post({ t: "booted", v: PROTOCOL });
     }
 
-    var ctxDisposing = false;
+    var ctxDisposing: any = false;
 
-    function codedError(code, message) { var e = new Error(message); e.code = code; return e; }
+    function codedError(code: any, message: any) { var e = new Error(message); (e as any).code = code; return e; }
 
-    async function instantiate(response, importObject) {
+    async function instantiate(response: any, importObject: any) {
       if (typeof scope.WebAssembly.instantiateStreaming === "function") {
         try { return (await scope.WebAssembly.instantiateStreaming(response.clone(), importObject)).instance; } catch (_) { /* wrong MIME type: use bytes */ }
       }
@@ -1567,18 +1567,18 @@
     }
 
     function randomToken() {
-      var words = new Uint32Array(4);
+      var words: any = new Uint32Array(4);
       scope.crypto.getRandomValues(words);
-      return Array.from(words, function(w) { return w.toString(16).padStart(8, "0"); }).join("");
+      return Array.from(words, function(w: any) { return w.toString(16).padStart(8, "0"); }).join("");
     }
 
-    var ctxObject = null;
+    var ctxObject: any = null;
 
     async function mount() {
       ctxObject = buildContext();
-      var extensions = scope.__gosx_worker_extensions;
-      for (var ext of extensions) { try { ext(ctxObject, workerAPI); } catch (error) { logToPage("error", error); } }
-      var result = factory(ctxObject);
+      var extensions: any = (scope as any).__gosx_worker_extensions;
+      for (var ext of extensions) { try { ext(ctxObject, workerAPI); } catch (error) { (logToPage as any)("error", error); } }
+      var result: any = factory(ctxObject);
       if (result && typeof result.then === "function") result = await result;
       handle = result || {};
       post({ t: "mounted" });
@@ -1588,87 +1588,87 @@
       ctxDisposing = true;
       viewAcks.clear(); // late acknowledgements must not reach released Go callbacks
       if (ctxObject) ctxObject._disposed = true;
-      try { if (handle && typeof handle.dispose === "function") handle.dispose(); } catch (error) { logToPage("error", error); }
+      try { if (handle && typeof handle.dispose === "function") handle.dispose(); } catch (error) { (logToPage as any)("error", error); }
       frameClock.stop();
       post({ t: "disposed" });
     }
 
     // ---- page -> worker -----------------------------------------------------
 
-    var handlers = {
-      init: function(msg) {
-        boot(msg).catch(function(error) { fatal(error && error.code || "worker-boot-failed", error); });
+    var handlers: Record<string, any> = {
+      init: function(msg: any) {
+        boot(msg).catch(function(error: any) { fatal(error && error.code || "worker-boot-failed", error); });
       },
       mount: function() {
-        mount().catch(function(error) { fatal(error && error.code || "worker-mount-failed", error); });
+        mount().catch(function(error: any) { fatal(error && error.code || "worker-mount-failed", error); });
       },
       dispose: disposeEngine,
-      "ocean.water": function(msg) {
+      "ocean.water": function(msg: any) {
         // The page owns the water frame (0 to 9) and the probe's answer (11 to 17 and 146 on); the worker owns the count and points it asked with.
-        var w = waters.get(String(msg.target)), v = msg.v;
+        var w: any = waters.get(String(msg.target)), v: any = msg.v;
         if (!w || !v || v.length < 10 || v.length > w.length) return;
         w.set(v.subarray(0, 10));
         if (v.length > 146) { w.set(v.subarray(11, 18), 11); w.set(v.subarray(146, 338), 146); w[339] = v[339]; }
       },
-      "vessel.result": function(msg) { vesselOK.set(String(msg.kind) + "|" + String(msg.target) + "|" + String(msg.nodeID || ""), msg.ok === true); },
-      ack: function(msg) {
-        var waiter = viewAcks.get(msg.seq);
+      "vessel.result": function(msg: any) { vesselOK.set(String(msg.kind) + "|" + String(msg.target) + "|" + String(msg.nodeID || ""), msg.ok === true); },
+      ack: function(msg: any) {
+        var waiter: any = viewAcks.get(msg.seq);
         if (!waiter) return;
         viewAcks.delete(msg.seq);
         try { waiter.fn(waiter.token, msg.ok !== false); } catch (_) { /* the Go callback was released */ }
       },
-      reply: function(msg) {
-        var waiter = pendingReplies.get(msg.rid);
+      reply: function(msg: any) {
+        var waiter: any = pendingReplies.get(msg.rid);
         if (!waiter) return;
         pendingReplies.delete(msg.rid);
         if (msg.ok) waiter.ok(msg.value); else waiter.bad(new Error(msg.error || "request failed"));
       },
-      visibility: function(msg) {
+      visibility: function(msg: any) {
         hidden = msg.hidden === true;
-        for (var fn of Array.from(visibilityHandlers)) { try { fn(hidden); } catch (error) { logToPage("error", error); } }
+        for (var fn of Array.from(visibilityHandlers) as any[]) { try { (fn as any)(hidden); } catch (error) { (logToPage as any)("error", error); } }
       },
-      signal: function(msg) {
-        var entry = signalHandlers.get(msg.sid);
-        var name = String(msg.name);
+      signal: function(msg: any) {
+        var entry: any = signalHandlers.get(msg.sid);
+        var name: any = String(msg.name);
         try { mirror.set(name, JSON.parse(msg.json)); } catch (_) { return; }
         if (!entry || (msg.initial && !entry.immediate)) return;
-        try { entry.fn(msg.json, name); } catch (error) { logToPage("error", error); }
+        try { (entry.fn as any)(msg.json, name); } catch (error) { (logToPage as any)("error", error); }
       },
-      app: function(msg) {
-        var bytes = msg.buf instanceof ArrayBuffer ? new Uint8Array(msg.buf) : undefined;
-        for (var fn of Array.from(appHandlers)) { try { fn(String(msg.name), msg.json, bytes); } catch (error) { logToPage("error", error); } }
+      app: function(msg: any) {
+        var bytes: any = msg.buf instanceof ArrayBuffer ? new Uint8Array(msg.buf) : undefined;
+        for (var fn of Array.from(appHandlers) as any[]) { try { (fn as any)(String(msg.name), msg.json, bytes); } catch (error) { (logToPage as any)("error", error); } }
       },
-      input: function(msg) {
-        var ev = msg.ev;
+      input: function(msg: any) {
+        var ev: any = msg.ev;
         if (!ev || typeof ev !== "object") return;
         ev.at = workerAPI.toLocalTime(ev.ts);
         ev.recv = scope.performance.now();
         if (inputByteHandlers.size > 0) {
-          var record = encodeInputRecord(ev);
-          if (record) inputByteHandlers.forEach(function(fn) { try { fn(record); } catch (error) { logToPage("error", error); } });
+          var record: any = encodeInputRecord(ev);
+          if (record) inputByteHandlers.forEach(function(fn: any) { try { (fn as any)(record); } catch (error) { (logToPage as any)("error", error); } });
         }
         if (inputHandlers.size === 0) return;
-        var json = JSON.stringify(ev);
-        for (var fn of Array.from(inputHandlers)) { try { fn(json); } catch (error) { logToPage("error", error); } }
+        var json: any = JSON.stringify(ev);
+        for (var fn of Array.from(inputHandlers) as any[]) { try { (fn as any)(json); } catch (error) { (logToPage as any)("error", error); } }
       },
-      "net.signal": function(msg) { netplayShim.onSignal(msg); },
-      "net.state": function(msg) { netplayShim.onState(msg); },
-      "net.mode": function(msg) { netplayShim.onMode(msg); },
-      "net.channel": function(msg) { netplayShim.onChannel(msg); },
-      "net.data": function(msg) { netplayShim.onData(msg); },
-      "mount.event": function(msg) {
-        var callback = mountListeners.get(msg.lid);
-        if (callback) { try { callback(msg.json); } catch (error) { logToPage("error", error); } }
+      "net.signal": function(msg: any) { netplayShim.onSignal(msg); },
+      "net.state": function(msg: any) { netplayShim.onState(msg); },
+      "net.mode": function(msg: any) { netplayShim.onMode(msg); },
+      "net.channel": function(msg: any) { netplayShim.onChannel(msg); },
+      "net.data": function(msg: any) { netplayShim.onData(msg); },
+      "mount.event": function(msg: any) {
+        var callback: any = mountListeners.get(msg.lid);
+        if (callback) { try { (callback as any)(msg.json); } catch (error) { (logToPage as any)("error", error); } }
       },
-      fault: function(msg) { logToPage("error", "page rejected " + msg.where + ": " + msg.message); },
+      fault: function(msg: any) { (logToPage as any)("error", "page rejected " + msg.where + ": " + msg.message); },
     };
 
-    scope.onmessage = function(event) {
-      var msg = event.data;
+    scope.onmessage = function(event: any) {
+      var msg: any = event.data;
       if (!msg || typeof msg.t !== "string") return;
-      var handler = handlers[msg.t];
+      var handler: any = handlers[msg.t];
       if (typeof handler === "function") handler(msg);
-      else if (scope.__gosx_worker_handlers && typeof scope.__gosx_worker_handlers[msg.t] === "function") scope.__gosx_worker_handlers[msg.t](msg);
+      else if ((scope as any).__gosx_worker_handlers && typeof (scope as any).__gosx_worker_handlers[msg.t] === "function") (scope as any).__gosx_worker_handlers[msg.t](msg);
     };
   }
 
@@ -1681,37 +1681,37 @@
   //             never touch the page's main thread.
   //   relay     the browser refused the transfer (or has no RTCDataChannel in
   //             workers); the page forwards datagrams over the port.
-  function createNetplayShim(scope, post, getInit) {
-    var MAX_PACKET = 1200, QUEUE_SLOTS = 128, MAX_BUFFERED = 16 * 1024, MAX_CONNECTIONS = 8;
-    var conns = new Map();
-    var nextNID = 1;
+  function createNetplayShim(scope: any, post: any, getInit: any) {
+    var MAX_PACKET: any = 1200, QUEUE_SLOTS: any = 128, MAX_BUFFERED: any = 16 * 1024, MAX_CONNECTIONS: any = 8;
+    var conns: any = new Map();
+    var nextNID: any = 1;
 
     function supported() {
-      var init = getInit();
+      var init: any = getInit();
       return !!(init && init.rtc === true);
     }
 
-    function notify(c, next) {
+    function notify(c: any, next: any) {
       if (c.state === next || c.state === "closed" || c.state === "failed") return;
       c.state = next;
       try { if (c.cfg.onState) c.cfg.onState(next); } catch (_) {}
     }
 
-    function pushIncoming(c, bytes) {
+    function pushIncoming(c: any, bytes: any) {
       if (!bytes || bytes.length === 0 || bytes.length > MAX_PACKET || c.count === QUEUE_SLOTS) { c.receiveDropped++; return; }
-      var slot = (c.head + c.count) % QUEUE_SLOTS;
+      var slot: any = (c.head + c.count) % QUEUE_SLOTS;
       c.queue.set(bytes, slot * MAX_PACKET);
       c.lens[slot] = bytes.length;
       c.count++;
       c.received++;
     }
 
-    function open(cfg) {
+    function open(cfg: any) {
       if (!cfg || typeof cfg.onSignal !== "function") return 0;
-      var fail = function() { try { if (cfg.onState) cfg.onState("failed"); } catch (_) {} return 0; };
+      var fail: any = function() { try { if (cfg.onState) cfg.onState("failed"); } catch (_) {} return 0; };
       if (!supported() || conns.size >= MAX_CONNECTIONS) return fail();
-      var nid = nextNID++;
-      var c = {
+      var nid: any = nextNID++;
+      var c: any = {
         nid: nid, cfg: cfg, state: "connecting", mode: "pending", dc: null,
         queue: new Uint8Array(QUEUE_SLOTS * MAX_PACKET), lens: new Int32Array(QUEUE_SLOTS), head: 0, count: 0,
         received: 0, receiveDropped: 0, sent: 0, sendDropped: 0,
@@ -1724,7 +1724,7 @@
       return nid;
     }
 
-    function release(c) {
+    function release(c: any) {
       if (c.dc) {
         try { c.dc.onopen = c.dc.onmessage = c.dc.onclose = c.dc.onerror = null; c.dc.close(); } catch (_) {}
         c.dc = null;
@@ -1732,12 +1732,12 @@
     }
 
     return {
-      onSignal: function(msg) {
-        var c = conns.get(msg.nid);
+      onSignal: function(msg: any) {
+        var c: any = conns.get(msg.nid);
         if (c && c.state !== "closed" && c.state !== "failed") { try { c.cfg.onSignal(msg.event, msg.json); } catch (_) {} }
       },
-      onState: function(msg) {
-        var c = conns.get(msg.nid);
+      onState: function(msg: any) {
+        var c: any = conns.get(msg.nid);
         if (!c) return;
         // The page reports a failed connection as "failed" until it has seen
         // the channel open. When this worker saw it open, that is a closure.
@@ -1746,74 +1746,74 @@
         if (msg.state === "closed") { notify(c, "closed"); release(c); return; }
         if (msg.state === "open" && c.mode === "relay") notify(c, "open");
       },
-      onMode: function(msg) {
-        var c = conns.get(msg.nid);
+      onMode: function(msg: any) {
+        var c: any = conns.get(msg.nid);
         if (c && c.mode === "pending") c.mode = msg.mode === "transfer" ? "transfer" : "relay";
       },
-      onChannel: function(msg) {
-        var c = conns.get(msg.nid);
-        var dc = msg.dc;
+      onChannel: function(msg: any) {
+        var c: any = conns.get(msg.nid);
+        var dc: any = msg.dc;
         if (!c || !dc || c.state === "closed" || c.state === "failed") { try { if (dc) dc.close(); } catch (_) {} return; }
         c.mode = "transfer";
         c.dc = dc;
         dc.binaryType = "arraybuffer";
-        dc.onmessage = function(ev) {
-          var d = ev.data;
+        dc.onmessage = function(ev: any) {
+          var d: any = ev.data;
           pushIncoming(c, d instanceof ArrayBuffer ? new Uint8Array(d) : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : null);
         };
         dc.onopen = function() { notify(c, "open"); post({ t: "net.worker-state", nid: c.nid, state: "open" }); };
         dc.onclose = function() {
-          var wasConnecting = c.state === "connecting";
+          var wasConnecting: any = c.state === "connecting";
           if (wasConnecting) notify(c, "failed"); else notify(c, "closed");
           post({ t: "net.worker-state", nid: c.nid, state: "closed" });
         };
         if (dc.readyState === "open") dc.onopen();
       },
-      onData: function(msg) {
-        var c = conns.get(msg.nid);
+      onData: function(msg: any) {
+        var c: any = conns.get(msg.nid);
         if (!c || !(msg.buf instanceof ArrayBuffer)) return;
         if (c.state === "connecting") notify(c, "open");   // relay: data implies an open channel
         pushIncoming(c, new Uint8Array(msg.buf));
       },
       api: {
         version: 1,
-        mode: function(id) { var c = conns.get(id); return c ? c.mode : "closed"; },
+        mode: function(id: any) { var c: any = conns.get(id); return c ? c.mode : "closed"; },
         supported: supported,
         open: open,
-        signal: function(id, event, json) {
-          var c = conns.get(id);
+        signal: function(id: any, event: any, json: any) {
+          var c: any = conns.get(id);
           if (!c || c.state === "closed" || c.state === "failed") return;
           post({ t: "net.signal.in", nid: id, event: String(event), json: String(json) });
         },
-        send: function(id, bytes, n) {
-          var c = conns.get(id);
+        send: function(id: any, bytes: any, n: any) {
+          var c: any = conns.get(id);
           if (!c || c.state !== "open" || !bytes) return false;
           if (!(n > 0) || n > MAX_PACKET || n > bytes.length) { c.sendDropped++; return false; }
           if (c.mode === "transfer" && c.dc) {
             if (c.dc.bufferedAmount > MAX_BUFFERED) { c.sendDropped++; return false; }
             try { c.dc.send(bytes.subarray(0, n)); c.sent++; return true; } catch (_) { c.sendDropped++; return false; }
           }
-          var copy = bytes.slice(0, n);
+          var copy: any = bytes.slice(0, n);
           post({ t: "net.send", nid: id, buf: copy.buffer }, [copy.buffer]);
           c.sent++;
           return true;
         },
-        recv: function(id, dst) {
-          var c = conns.get(id);
+        recv: function(id: any, dst: any) {
+          var c: any = conns.get(id);
           if (!c || c.count === 0 || !dst) return -1;
-          var n = Math.min(c.lens[c.head], dst.length);
+          var n: any = Math.min(c.lens[c.head], dst.length);
           dst.set(c.queue.subarray(c.head * MAX_PACKET, c.head * MAX_PACKET + n));
           c.head = (c.head + 1) % QUEUE_SLOTS;
           c.count--;
           return n;
         },
-        state: function(id) { var c = conns.get(id); return c ? c.state : "closed"; },
-        stats: function(id) {
-          var c = conns.get(id);
+        state: function(id: any) { var c: any = conns.get(id); return c ? c.state : "closed"; },
+        stats: function(id: any) {
+          var c: any = conns.get(id);
           return c ? { received: c.received, receiveDropped: c.receiveDropped, sent: c.sent, sendDropped: c.sendDropped, queued: c.count, mode: c.mode } : null;
         },
-        close: function(id) {
-          var c = conns.get(id);
+        close: function(id: any) {
+          var c: any = conns.get(id);
           if (!c) return;
           if (c.state !== "failed") c.state = "closed";
           release(c);
@@ -1829,47 +1829,47 @@
   // so the simulation does not use it. Callbacks fire on a fixed grid of
   // 1000/hz ms slots; a late timer skips ahead to the next slot, never
   // bursting to catch up.
-  function createFrameClock(scope) {
-    var hz = DEFAULT_FRAME_HZ;
-    var callbacks = new Map();
-    var nextHandle = 1;
-    var timer = 0;
-    var base = 0;
-    var firedCount = 0;
-    var lateMax = 0;
-    var gapMax = 0;
-    var gapSum = 0;
-    var lastFire = 0;
-    var skipped = 0;
-    var stopped = false;
+  function createFrameClock(scope: any) {
+    var hz: any = DEFAULT_FRAME_HZ;
+    var callbacks: any = new Map();
+    var nextHandle: any = 1;
+    var timer: any = 0;
+    var base: any = 0;
+    var firedCount: any = 0;
+    var lateMax: any = 0;
+    var gapMax: any = 0;
+    var gapSum: any = 0;
+    var lastFire: any = 0;
+    var skipped: any = 0;
+    var stopped: any = false;
 
     function period() { return 1000 / hz; }
 
     function arm() {
       if (timer || stopped || callbacks.size === 0) return;
-      var now = scope.performance.now();
+      var now: any = scope.performance.now();
       if (!base) base = now;
       // A timer can fire a fraction of a millisecond before its slot. Count
       // from the later of "now" and the slot just served, or the early fire
       // would land in the same slot again and double the frame rate.
-      var reference = Math.max(now, armedFor);
-      var slot = Math.floor((reference - base) / period() + 1e-9) + 1;
-      var due = base + slot * period();
+      var reference: any = Math.max(now, armedFor);
+      var slot: any = Math.floor((reference - base) / period() + 1e-9) + 1;
+      var due: any = base + slot * period();
       timer = scope.setTimeout(fire, Math.max(0, due - now));
       armedFor = due;
     }
-    var armedFor = 0;
+    var armedFor: any = 0;
 
     function fire() {
       timer = 0;
-      var now = scope.performance.now();
-      var late = now - armedFor;
+      var now: any = scope.performance.now();
+      var late: any = now - armedFor;
       if (late > lateMax) lateMax = late;
       if (late > period()) skipped += Math.floor(late / period());
-      if (lastFire) { var gap = now - lastFire; gapSum += gap; if (gap > gapMax) gapMax = gap; }
+      if (lastFire) { var gap: any = now - lastFire; gapSum += gap; if (gap > gapMax) gapMax = gap; }
       lastFire = now;
       firedCount++;
-      var batch = Array.from(callbacks.values());
+      var batch: any = Array.from(callbacks.values());
       callbacks.clear();
       for (var cb of batch) {
         try { cb(now); } catch (error) { try { scope.console.error("[gosx] frame callback error:", error); } catch (_) {} }
@@ -1878,15 +1878,15 @@
     }
 
     return {
-      request: function(cb) {
-        var handle = nextHandle++;
+      request: function(cb: any) {
+        var handle: any = nextHandle++;
         callbacks.set(handle, cb);
         stopped = false;
         arm();
         return handle;
       },
-      cancel: function(handle) { callbacks.delete(handle); },
-      setRate: function(next) {
+      cancel: function(handle: any) { callbacks.delete(handle); },
+      setRate: function(next: any) {
         next = Number(next);
         if (!(next >= 1 && next <= 1000)) return false;
         hz = next;

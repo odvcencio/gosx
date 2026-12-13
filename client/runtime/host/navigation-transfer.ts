@@ -1,5 +1,5 @@
 // GoSX navigation transfer companion.
-window.__gosx.host.navigationCompanions.register("transfer", function install(api) {
+(window.__gosx.host.navigationCompanions as any).register("transfer", function install(api: any) {
   const {
     AUTOSCROLL_EDGE_PX, AUTOSCROLL_MAX_PX, AUTOSCROLL_TICK_MS, FORM_PENDING_ATTR,
     FORM_STATE_ATTR, TRANSFER_HANDLE_ATTR, addManagedClass, announceNavigation,
@@ -66,7 +66,7 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
   // ---------------------------------------------------------------------
 
 
-  function transferHandleForSource(source) {
+  function transferHandleForSource(source: any) {
     if (!source) return null;
     if (source.hasAttribute && source.hasAttribute(TRANSFER_HANDLE_ATTR)) {
       return source;
@@ -75,7 +75,7 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
   }
 
 
-  function prepareTransferHandle(handle) {
+  function prepareTransferHandle(handle: any) {
     if (!handle || (handle.hasAttribute && handle.hasAttribute(TRANSFER_HANDLE_READY_ATTR))) {
       return;
     }
@@ -97,34 +97,34 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     }
   }
 
-  function transferSourceLabel(source) {
+  function transferSourceLabel(source: any) {
     return normalizeTextValue(source && source.getAttribute && source.getAttribute("aria-label"))
       || normalizeTextValue(source && source.textContent)
       || transferSourceID(source)
       || "source";
   }
 
-  function transferTargetLabel(target) {
+  function transferTargetLabel(target: any) {
     return normalizeTextValue(target && target.getAttribute && target.getAttribute("aria-label"))
       || normalizeTextValue(target && target.textContent)
       || transferTargetID(target)
       || "destination";
   }
 
-  function transferContainerPending(root) {
+  function transferContainerPending(root: any) {
     return !!(root && root.getAttribute && root.getAttribute(FORM_PENDING_ATTR) === "true");
   }
 
-  function transferFieldName(root, attrName, fallback) {
+  function transferFieldName(root: any, attrName: any, fallback: any) {
     const value = root && root.getAttribute && root.getAttribute(attrName);
     const trimmed = String(value || "").trim();
     return trimmed || fallback;
   }
 
-  function parseTransferActionSpec(root) {
+  function parseTransferActionSpec(root: any) {
     const raw = String((root && root.getAttribute && root.getAttribute(TRANSFER_ACTION_ATTR)) || "").trim();
-    if (window.__gosx && window.__gosx.actions && typeof window.__gosx.actions.parse === "function") {
-      return window.__gosx.actions.parse(raw, "POST");
+    if ((window as any).__gosx && (window as any).__gosx.actions && typeof (window as any).__gosx.actions.parse === "function") {
+      return (window as any).__gosx.actions.parse(raw, "POST");
     }
     const match = /^([A-Za-z]+)\s+(.+)$/.exec(raw);
     if (match) {
@@ -137,25 +137,25 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
   // arbitrary JSON. This keeps the generated form stable across browsers,
   // lets a page use repeated keys, and makes it obvious which values are
   // server-owned context versus the two identity fields the runtime adds.
-  function transferContextFieldPairs(root, reserved) {
+  function transferContextFieldPairs(root: any, reserved: any) {
     const raw = String((root && root.getAttribute && root.getAttribute(TRANSFER_CONTEXT_ATTR)) || "").trim();
     if (!raw) return [];
     const blocked = reserved || new Set();
-    const pairs = [];
+    const pairs: any[] = [];
     try {
       const params = new URLSearchParams(raw.charAt(0) === "?" ? raw.slice(1) : raw);
-      params.forEach(function(value, key) {
+      params.forEach(function(value: any, key: any) {
         if (!blocked.has(String(key))) pairs.push([String(key), String(value)]);
       });
       return pairs;
-    } catch (_error) {
+    } catch (_error: any) {
       for (const part of raw.replace(/^\?/, "").split("&")) {
         if (!part) continue;
         const pieces = part.split("=");
         let key = pieces.shift() || "";
         let value = pieces.join("=");
-        try { key = decodeURIComponent(key.replace(/\+/g, " ")); } catch (_decodeError) {}
-        try { value = decodeURIComponent(value.replace(/\+/g, " ")); } catch (_decodeError) {}
+        try { key = decodeURIComponent(key.replace(/\+/g, " ")); } catch (_decodeError: any) {}
+        try { value = decodeURIComponent(value.replace(/\+/g, " ")); } catch (_decodeError: any) {}
         if (key && !blocked.has(key)) pairs.push([key, value]);
       }
       return pairs;
@@ -163,8 +163,8 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
   }
 
 
-  let activeTransferPointer = null;
-  let activeTransferKeyboard = null;
+  let activeTransferPointer: any = null;
+  let activeTransferKeyboard: any = null;
   function transferViewportRect() {
     const docElement = document && document.documentElement;
     const body = document && document.body;
@@ -175,13 +175,13 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     return { left: 0, top: 0, right: width, bottom: height, width: width, height: height };
   }
 
-  function transferScrollableOverflow(value) {
+  function transferScrollableOverflow(value: any) {
     const normalized = String(value || "").trim().toLowerCase();
     return normalized === "" || normalized === "auto" || normalized === "scroll"
       || normalized === "overlay";
   }
 
-  function transferCanScrollAxis(node, axis) {
+  function transferCanScrollAxis(node: any, axis: any) {
     if (!node) return false;
     const scrollSize = Number(axis === "x" ? node.scrollWidth : node.scrollHeight);
     const clientSize = Number(axis === "x" ? node.clientWidth : node.clientHeight);
@@ -189,16 +189,16 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
       return false;
     }
     if (typeof window.getComputedStyle !== "function") return true;
-    let style = null;
+    let style: any = null;
     try {
       style = window.getComputedStyle(node);
-    } catch (_error) {}
+    } catch (_error: any) {}
     if (!style) return true;
     const value = axis === "x" ? (style.overflowX || style.overflow) : (style.overflowY || style.overflow);
     return transferScrollableOverflow(value);
   }
 
-  function transferNearestScrollableContainer(root) {
+  function transferNearestScrollableContainer(root: any) {
     let node = root;
     while (node && node !== document) {
       if (node.nodeType === 1 && (transferCanScrollAxis(node, "x") || transferCanScrollAxis(node, "y"))) {
@@ -209,7 +209,7 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     return null;
   }
 
-  function transferAutoScrollDeltas(clientX, clientY, rect) {
+  function transferAutoScrollDeltas(clientX: any, clientY: any, rect: any) {
     if (!rect) return { x: 0, y: 0 };
     const left = Number(rect.left) || 0;
     const top = Number(rect.top) || 0;
@@ -221,8 +221,8 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     };
   }
 
-  function transferScrollElement(element, deltas, ignoreOverflow = false) {
-    const moved = { x: false, y: false };
+  function transferScrollElement(element: any, deltas: any, ignoreOverflow: any = false) {
+    const moved: Record<string, boolean> = { x: false, y: false };
     if (!element || !deltas) return moved;
     for (const axis of ["x", "y"]) {
       const delta = Number(deltas[axis]) || 0;
@@ -242,7 +242,7 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
             top: axis === "y" ? next : Number(element.scrollTop) || 0,
             behavior: "instant",
           });
-        } catch (_error) {
+        } catch (_error: any) {
           element[property] = next;
         }
       } else {
@@ -253,14 +253,14 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     return moved;
   }
 
-  function transferScrollViewport(deltas) {
+  function transferScrollViewport(deltas: any) {
     if (!deltas || (deltas.x === 0 && deltas.y === 0)) return { x: false, y: false };
     if (typeof window.scrollBy === "function") {
       const left = Number(deltas.x) || 0;
       const top = Number(deltas.y) || 0;
       try {
-        window.scrollBy({ left, top, behavior: "instant" });
-      } catch (_error) {
+        window.scrollBy({ left, top, behavior: "instant" } as any);
+      } catch (_error: any) {
         window.scrollBy(left, top);
       }
       return { x: deltas.x !== 0, y: deltas.y !== 0 };
@@ -304,7 +304,7 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
   }
 
 
-  function transferSetTarget(state, target, announce) {
+  function transferSetTarget(state: any, target: any, announce: any) {
     if (!state) return;
     if (state.target === target) return;
     if (state.target) removeManagedClass(state.target, TRANSFER_TARGET_OVER_CLASS);
@@ -315,7 +315,7 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     }
   }
 
-  function transferCleanupState(state) {
+  function transferCleanupState(state: any) {
     if (!state) return;
     if (state.scrollIntervalHandle != null) {
       clearInterval(state.scrollIntervalHandle);
@@ -334,11 +334,11 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     if (state.releaseRevalidation) state.releaseRevalidation();
   }
 
-  function transferFocusSource(state) {
+  function transferFocusSource(state: any) {
     if (state && state.handle) focusElement(state.handle, true);
   }
 
-  function endTransferPointer(event, commit, options) {
+  function endTransferPointer(event: any, commit: any, options?: any) {
     const state = activeTransferPointer;
     if (!state) return;
     if (event && event.pointerId !== state.pointerId) return;
@@ -354,7 +354,7 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
       if (state.handle && typeof state.handle.releasePointerCapture === "function") {
         state.handle.releasePointerCapture(state.pointerId);
       }
-    } catch (_error) {}
+    } catch (_error: any) {}
 
     const target = state.target;
     transferCleanupState(state);
@@ -367,7 +367,7 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     submitTransferAction(state.root, state.source, target);
   }
 
-  function updateTransferPointer(event) {
+  function updateTransferPointer(event: any) {
     const state = activeTransferPointer;
     if (!state || !event || event.pointerId !== state.pointerId) return;
     if (typeof event.preventDefault === "function") event.preventDefault();
@@ -377,7 +377,7 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     transferSetTarget(state, target, true);
   }
 
-  function beginTransferPointer(event, resolved) {
+  function beginTransferPointer(event: any, resolved: any) {
     if (!resolved || gestureInUse() || transferContainerPending(resolved.root)
         || transferNodeDisabled(resolved.source, false) || transferNodeDisabled(resolved.handle, false)) {
       return false;
@@ -406,10 +406,10 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     handle.setAttribute("aria-grabbed", "true");
     try {
       if (typeof handle.setPointerCapture === "function") handle.setPointerCapture(event.pointerId);
-    } catch (_error) {}
-    const onMove = function(moveEvent) { updateTransferPointer(moveEvent); };
-    const onUp = function(upEvent) { endTransferPointer(upEvent, true); };
-    const onCancel = function(cancelEvent) { endTransferPointer(cancelEvent || event, false); };
+    } catch (_error: any) {}
+    const onMove = function(moveEvent: any) { updateTransferPointer(moveEvent); };
+    const onUp = function(upEvent: any) { endTransferPointer(upEvent, true); };
+    const onCancel = function(cancelEvent: any) { endTransferPointer(cancelEvent || event, false); };
     activeTransferPointer.onMove = onMove;
     activeTransferPointer.onUp = onUp;
     activeTransferPointer.onCancel = onCancel;
@@ -428,11 +428,11 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     return true;
   }
 
-  function transferKeyboardTargets(state) {
+  function transferKeyboardTargets(state: any) {
     return transferAvailableTargets(state.root, state.source);
   }
 
-  function beginTransferKeyboard(handle, source, root) {
+  function beginTransferKeyboard(handle: any, source: any, root: any) {
     if (!handle || !source || !root || gestureInUse() || transferContainerPending(root)
         || transferNodeDisabled(source, false) || transferNodeDisabled(handle, false)) {
       return false;
@@ -461,7 +461,7 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     return true;
   }
 
-  function moveTransferKeyboard(step) {
+  function moveTransferKeyboard(step: any) {
     const state = activeTransferKeyboard;
     if (!state) return;
     const targets = transferKeyboardTargets(state);
@@ -493,7 +493,7 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     submitTransferAction(state.root, state.source, target);
   }
 
-  function cancelTransferKeyboard(options) {
+  function cancelTransferKeyboard(options?: any) {
     const state = activeTransferKeyboard;
     if (!state) return;
     activeTransferKeyboard = null;
@@ -502,11 +502,11 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     if (!options || options.focus !== false) transferFocusSource(state);
   }
 
-  function transferResultMessage(result, fallback) {
+  function transferResultMessage(result: any, fallback: any) {
     return normalizeTextValue(result && result.message) || fallback;
   }
 
-  function transferFailure(root, source, target, spec, previousState, error, response, result) {
+  function transferFailure(root: any, source: any, target: any, spec: any, previousState: any, error: any, response: any, result: any) {
     restoreManagedFormState(root, previousState);
     root.setAttribute(FORM_STATE_ATTR, "error");
     const knownActionResult = !!(result && (typeof result.ok === "boolean"
@@ -540,8 +540,8 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     });
   }
 
-  function submitTransferAction(root, source, target) {
-    const spec = parseTransferActionSpec(root);
+  function submitTransferAction(root: any, source: any, target: any) {
+    const spec: any = parseTransferActionSpec(root);
     const actionURL = navigationURLParts(spec && spec.url);
     if (!spec || String(spec.method || "POST").toUpperCase() !== "POST"
         || !actionURL || !isSameOriginNavigation(actionURL.href, windowLocationHref())) {
@@ -582,10 +582,10 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
       },
     });
 
-    let form;
+    let form: any;
     try {
       form = submitAction(actionURL.href, fields, { method: "POST", root: root });
-    } catch (error) {
+    } catch (error: any) {
       transferFailure(root, source, target, spec, previousState, error, null, null);
       return Promise.resolve(null);
     }
@@ -595,7 +595,7 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
       transferFailure(root, source, target, spec, previousState, error, null, null);
       return Promise.resolve(null);
     }
-    return Promise.resolve(submitPromise).then(function(outcome) {
+    return Promise.resolve(submitPromise).then(function(outcome: any) {
       const failed = !outcome || managedActionFailed(outcome.response, outcome.result);
       if (failed) {
         transferFailure(
@@ -625,13 +625,13 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
         },
       });
       return outcome;
-    }).catch(function(error) {
+    }).catch(function(error: any) {
       transferFailure(root, source, target, spec, previousState, error, null, null);
       return null;
     });
   }
 
-  function transferPointerDown(event) {
+  function transferPointerDown(event: any) {
     if (event.isPrimary === false) return;
     if (event.pointerType === "mouse" && event.button !== 0) return;
     const resolved = transferResolvedSource(event.target);
@@ -642,7 +642,7 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     }
   }
 
-  function transferKeyDown(event) {
+  function transferKeyDown(event: any) {
     const key = event.key;
     if (activeTransferPointer) {
       if (key === "Escape") {
@@ -682,7 +682,7 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     }
   }
 
-  function cancelActiveTransferGestures(options) {
+  function cancelActiveTransferGestures(options?: any) {
     if (activeTransferPointer) endTransferPointer(null, false, options || { announce: false, focus: false });
     if (activeTransferKeyboard) cancelTransferKeyboard(options || { announce: false, focus: false });
   }
@@ -694,7 +694,7 @@ window.__gosx.host.navigationCompanions.register("transfer", function install(ap
     cancel: cancelActiveTransferGestures,
     pointerdown: transferPointerDown,
     pointermove: updateTransferPointer,
-    pointerup: event => endTransferPointer(event, true),
+    pointerup: (event: any) => endTransferPointer(event, true),
     keydown: transferKeyDown,
   };
 });

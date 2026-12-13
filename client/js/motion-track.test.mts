@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import inspector from "node:inspector";
 import test from "node:test";
 import vm from "node:vm";
 
-const read = file => fs.readFileSync(new URL(file, import.meta.url), "utf8");
+const read = file => file.endsWith(".ts") ? stripTypeScriptTypes(fs.readFileSync(new URL(file, import.meta.url), "utf8"), { mode: "strip" }) : fs.readFileSync(new URL(file, import.meta.url), "utf8");
 const core = read("./bootstrap-src/06-motion-core.ts");
 const track = read("../runtime/motion/track.ts"), transport = read("../runtime/motion/transport.ts");
 const fixtures = JSON.parse(read("../../motion/testdata/track_signal_golden.json"));
@@ -19,7 +20,7 @@ function runtime() {
   const context = vm.createContext({window, document, console, performance: {now: () => clock}, setTimeout, clearTimeout, queueMicrotask});
   vm.runInContext(core, context);
   return {motion: window.__gosx.motion, frames,
-    load(source = track, filename = "motion-feature.ts") {vm.runInContext(source, context, {filename});},
+    load(source = track, filename = "motion-feature.ts") {vm.runInContext(stripTypeScriptTypes(source, { mode: "strip" }), context, {filename});},
     advance(ms = clock) {clock = ms; const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(fn => fn(ms));},
     reduce(value) {reduced({matches: value});},
   };
@@ -201,7 +202,7 @@ test("long Go scene sequences stop sampling inactive branches without another ru
     await post("Profiler.takePreciseCoverage");
     playback.seek(32250); r.advance();
     const coverage = await post("Profiler.takePreciseCoverage");
-    const start = track.indexOf("function(input, output)");
+    const start = track.search(/function\(input\s*,\s*output\s*\)/);
     assert.ok(start >= 0, "identify the actual prepared sampler");
     const samplers = coverage.result.filter(script => script.url === "timeline-work-proof.ts")
       .flatMap(script => script.functions.filter(fn => fn.ranges[0].startOffset === start));

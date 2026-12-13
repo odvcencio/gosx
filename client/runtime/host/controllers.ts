@@ -4,11 +4,11 @@
   // Declarative headless controllers
   // --------------------------------------------------------------------------
 
-  function controllerList(config, key = "controllers") {
+  function controllerList(config: any, key: string = "controllers") {
     return config && Array.isArray(config[key]) ? config[key] : [];
   }
 
-  function controllerOutputMap(config) {
+  function controllerOutputMap(config: any) {
     const outputs = Object.create(null);
     const list = controllerList(config, "outputs");
     for (const output of list) {
@@ -20,13 +20,13 @@
     return outputs;
   }
 
-  function controllerPublish(record, output, payload) {
+  function controllerPublish(record: any, output: any, payload: any) {
     controllerSetValue(record, output, Object.assign({
       controllerId: record.id, controller: record.name, at: Date.now(),
     }, payload || {}));
   }
 
-  function controllerSetValue(record, output, value) {
+  function controllerSetValue(record: any, output: any, value: any) {
     if (record.disposed) return;
     const name = String(output || "").trim(), spec = record.outputs[name];
     const signal = spec ? String(spec.signal || "").trim() : name;
@@ -40,13 +40,13 @@
     }
   }
 
-  function controllerEmitBinding(record, binding, payload) {
+  function controllerEmitBinding(record: any, binding: any, payload: any) {
     if (binding.project) {
       if (record.project) record.project(binding, payload);
     } else controllerPublish(record, binding.output, payload);
   }
 
-  function controllerRoot(selector) {
+  function controllerRoot(selector: string) {
     const value = String(selector || "").trim();
     if (!value) return document;
     try {
@@ -56,13 +56,13 @@
     }
   }
 
-  function controllerAddListener(record, target, type, listener, options) {
+  function controllerAddListener(record: any, target: any, type: string, listener: any, options: any) {
     if (!target || typeof target.addEventListener !== "function" || !type) return;
     target.addEventListener(type, listener, options);
     record.listeners.push([target, type, listener, options]);
   }
 
-  function controllerDisposeRecord(record) {
+  function controllerDisposeRecord(record: any) {
     if (!record || record.disposed) return;
     record.disposed = true;
     for (const binding of record.listeners.splice(0)) {
@@ -79,13 +79,13 @@
     }
   }
 
-  function controllerEventTarget(root, event) {
+  function controllerEventTarget(root: any, event: any) {
     const target = event && event.target;
     if (!target || root === document || root === window) return target || null;
     return root.contains && root.contains(target) ? target : null;
   }
 
-  function controllerMatchesTarget(root, target, selector) {
+  function controllerMatchesTarget(root: any, target: any, selector: string) {
     const value = String(selector || "").trim();
     if (!value) return root === document || root === window ? target : root;
     if (!target || typeof target.closest !== "function") return null;
@@ -101,7 +101,7 @@
     }
   }
 
-  function controllerEditableTarget(target) {
+  function controllerEditableTarget(target: any) {
     if (!target) return false;
     const tag = String(target.tagName || "").toLowerCase();
     if (tag === "input" || tag === "textarea" || tag === "select") return true;
@@ -109,9 +109,9 @@
     return Boolean(target.closest && target.closest("[contenteditable=true],[contenteditable='']"));
   }
 
-  function controllerEventPayload(event, matched) {
+  function controllerEventPayload(event: any, matched: any) {
     const target = matched || (event && event.target) || null;
-    const payload = { type: String(event && event.type || "") };
+    const payload: Record<string, any> = { type: String(event && event.type || "") };
     for (const key of ["key", "code", "altKey", "ctrlKey", "metaKey", "shiftKey", "repeat", "detail", "pointerId", "clientX", "clientY"]) {
       const value = event && event[key];
       payload[key] = key.endsWith("Key") || key === "repeat" ? Boolean(value) : value;
@@ -129,7 +129,7 @@
     return payload;
   }
 
-  function controllerKeyMatches(binding, event) {
+  function controllerKeyMatches(binding: any, event: any) {
     const wantedEvent = String(binding.event || "keydown").toLowerCase();
     if (wantedEvent !== String(event.type || "").toLowerCase()) return false;
     const key = String(binding.key || "").toLowerCase();
@@ -137,7 +137,7 @@
     if (key && key !== String(event.key || "").toLowerCase()) return false;
     if (code && code !== String(event.code || "")) return false;
     const modifiers = Array.isArray(binding.modifiers) ? binding.modifiers : [];
-    const wanted = {};
+    const wanted: { alt?: boolean; ctrl?: boolean; meta?: boolean; shift?: boolean } = {};
     for (const mod of modifiers) {
       switch (String(mod || "").toLowerCase()) {
         case "alt":
@@ -170,7 +170,7 @@
     return Boolean(key || code);
   }
 
-  function controllerInstallOutputs(record) {
+  function controllerInstallOutputs(record: any) {
     const outputs = controllerList(record.config, "outputs");
     for (const output of outputs) {
       if (!output || !output.signal || !Object.prototype.hasOwnProperty.call(output, "initial")) continue;
@@ -178,13 +178,13 @@
     }
   }
 
-  function controllerInstallInputs(record) {
+  function controllerInstallInputs(record: any) {
     const inputs = controllerList(record.config, "inputs");
     for (const input of inputs) {
       if (!input || !input.signal) continue;
       const name = String(input.name || input.signal).trim();
       const output = String(input.output || "").trim();
-      const unsub = gosxSubscribeSharedSignal(input.signal, function(value) {
+      const unsub = gosxSubscribeSharedSignal(input.signal, function(value: any) {
         record.inputs[name] = value;
         if (output) {
           controllerPublish(record, output, { kind: "input", name: name, value: value });
@@ -194,36 +194,36 @@
     }
   }
 
-  function controllerDispatchEvent(record, binding, event, matched, kind, name) {
+  function controllerDispatchEvent(record: any, binding: any, event: any, matched: any, kind: string, name: string) {
     if (!binding.allowEditable && controllerEditableTarget(event && event.target)) return;
     if (binding.preventDefault && event && typeof event.preventDefault === "function") event.preventDefault();
     if (kind === "event" && binding.stopPropagation && event && typeof event.stopPropagation === "function") event.stopPropagation();
     controllerEmitBinding(record, binding, { kind, name: String(name || ""), event: controllerEventPayload(event, matched) });
   }
 
-  function controllerInstallEvents(record) {
+  function controllerInstallEvents(record: any) {
     const root = record.root;
     for (const binding of record.config.events || []) {
       if (!binding || !binding.type || !binding.output) continue;
-      controllerAddListener(record, root, String(binding.type), function(event) {
+      controllerAddListener(record, root, String(binding.type), function(event: any) {
         const matched = controllerMatchesTarget(root, controllerEventTarget(root, event), binding.target);
         if (matched) controllerDispatchEvent(record, binding, event, matched, "event", binding.type);
       }, Boolean(binding.capture));
     }
   }
 
-  function controllerInstallKeys(record) {
+  function controllerInstallKeys(record: any) {
     for (const binding of record.config.keys || []) {
       if (!binding || !binding.output) continue;
       const eventType = String(binding.event || "keydown");
       const target = String(binding.scope || "global").toLowerCase() === "root" ? record.root : document;
-      controllerAddListener(record, target, eventType, function(event) {
+      controllerAddListener(record, target, eventType, function(event: any) {
         if (controllerKeyMatches(binding, event)) controllerDispatchEvent(record, binding, event, event.target, "key", binding.name || binding.code || binding.key);
       }, false);
     }
   }
 
-  function controllerInstallTimers(record) {
+  function controllerInstallTimers(record: any) {
     const timers = controllerList(record.config, "timers");
     for (const spec of timers) {
       if (!spec || !spec.output) continue;
@@ -245,7 +245,7 @@
     }
   }
 
-  function controllerSameOriginURL(url) {
+  function controllerSameOriginURL(url: string) {
     try {
       const parsed = new URL(String(url || ""), window.location && window.location.href || document.baseURI || "http://localhost/");
       if (parsed.origin !== window.location.origin) return null;
@@ -255,11 +255,11 @@
     }
   }
 
-  function controllerResourceImmediate(spec) {
+  function controllerResourceImmediate(spec: any) {
     return !spec || spec.immediate !== false;
   }
 
-  async function controllerFetchResource(record, spec) {
+  async function controllerFetchResource(record: any, spec: any) {
     const url = controllerSameOriginURL(spec && spec.url);
     if (!url) {
       controllerPublish(record, spec.errorOutput || spec.output, {
@@ -277,11 +277,11 @@
     record.resourceAbort[resourceKey] = abort;
     record.abortControllers.push(abort);
     const headers = Object.assign({}, spec.headers || {});
-    const init = {
+    const init: RequestInit = {
       method: String(spec.method || "GET").toUpperCase(),
       headers: headers,
       signal: abort.signal,
-      credentials: "same-origin",
+      credentials: "same-origin" as RequestCredentials,
     };
     let body = Object.prototype.hasOwnProperty.call(spec, "body") ? spec.body : undefined;
     if (spec.bodySignal) body = gosxReadSharedSignal(spec.bodySignal, body == null ? null : body);
@@ -315,7 +315,7 @@
       controllerPublish(record, spec.errorOutput || spec.output, {
         kind: "resource",
         name: String(spec.name || spec.url || ""),
-        error: String(error && error.message || error || "fetch failed"),
+        error: String(error && (error as any)?.message || error || "fetch failed"),
       });
     } finally {
       if (record.resourceAbort[resourceKey] === abort) {
@@ -328,7 +328,7 @@
     }
   }
 
-  function controllerInstallResources(record) {
+  function controllerInstallResources(record: any) {
     const resources = controllerList(record.config, "resources");
     for (const spec of resources) {
       if (!spec || !spec.url || !spec.output) continue;
@@ -349,13 +349,13 @@
     }
   }
 
-  function mountController(entry) {
+  function mountController(entry: any) {
     if (!entry || !entry.id) return null;
     if (!window.__gosx.controllers) window.__gosx.controllers = new Map();
     const existing = window.__gosx.controllers.get(entry.id);
     if (existing) controllerDisposeRecord(existing);
     const config = entry.config || {};
-    const record = {
+    const record: any = {
       id: String(entry.id),
       name: String(config.name || entry.id),
       config: config,
@@ -373,7 +373,7 @@
     window.__gosx.controllers.set(record.id, record);
     controllerInstallOutputs(record);
     controllerInstallInputs(record);
-    if (gosxHost.controllers.installInput) gosxHost.controllers.installInput(record, {
+    if ((gosxHost.controllers as any).installInput) (gosxHost.controllers as any).installInput(record, {
       addListener: controllerAddListener, send: controllerSetValue, publish: controllerPublish,
       emit: controllerEmitBinding, matches: controllerMatchesTarget, editable: controllerEditableTarget,
       payload: controllerEventPayload, subscribe: gosxSubscribeSharedSignal,
@@ -386,17 +386,17 @@
     return record;
   }
 
-  async function mountAllControllers(manifest) {
+  async function mountAllControllers(manifest: any) {
     // Page disposal replaces this map, invalidating mounts still loading input.
     const owner = window.__gosx.controllers || (window.__gosx.controllers = new Map());
     const controllers = controllerList(manifest);
-    const path = window.__gosx.document?.get()?.assets?.runtime?.bootstrapControllerInputPath;
-    if (path && !gosxHost.controllers.installInput) {
+    const path = (window.__gosx as any).document?.get()?.assets?.runtime?.bootstrapControllerInputPath;
+    if (path && !(gosxHost.controllers as any).installInput) {
       await loadScriptTag(path, "controller-input");
     }
     if (window.__gosx.controllers !== owner) return;
-    if (path && !gosxHost.controllers.installInput) throw new Error("controller input runtime unavailable");
-    const pending = [];
+    if (path && !(gosxHost.controllers as any).installInput) throw new Error("controller input runtime unavailable");
+    const pending: any[] = [];
     for (const entry of controllers) {
       const record = mountController(entry);
       if (record && Array.isArray(record.ready) && record.ready.length > 0) {
@@ -406,7 +406,7 @@
     if (pending.length) await Promise.all(pending);
   }
 
-  function disposeController(controllerID) {
+  function disposeController(controllerID: any) {
     if (!window.__gosx.controllers) return;
     const record = window.__gosx.controllers.get(controllerID);
     controllerDisposeRecord(record);

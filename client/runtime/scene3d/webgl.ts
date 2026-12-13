@@ -3613,7 +3613,7 @@
           objectKind: liveKindNum, objectCount: 0, opticsEnable: liveOpticsEnable,
           lightDir: liveLightDir, objectCenter: liveCenter, objectHalfRadius: liveHalfRadius,
           causticIntensity: sceneWaterNum(liveEntry.causticIntensity, 0.2),
-          objectShadowTexelSize: 1 / Math.max(1, (shadowTarget as any) ? (shadowTarget as any).size : authoredShadowSize),
+          objectShadowTexelSize: 1 / Math.max(1, shadowTarget ? shadowTarget.size : authoredShadowSize),
         });
         gl.drawArrays(gl.TRIANGLES, 0, surfaceVertexCount);
         lastCausticsTickSeq = logicalCausticsTickSeq;

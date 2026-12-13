@@ -17,15 +17,13 @@ import path from "node:path";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import rendererSourceSet from "./scene3d-renderer-source-set.ts";
-
-const { readSceneRendererBackendSrc, eraseTypeScriptAnnotations } = rendererSourceSet;
+const { readSceneRendererBackendSrc, eraseTypeScriptAnnotations } = createRequire(import.meta.url)("./scene3d-renderer-source-set.ts");
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSrc(name) {
+function readSrc(name: any) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
@@ -44,11 +42,11 @@ const pipelineRecoverySource = readSrc("../runtime/scene3d/pipeline-recovery.ts"
 // loadRenderTruth evaluates 15a in a throwaway VM with a minimal window and
 // returns the published API. No DOM library needed: the only DOM surface the
 // module touches is setAttribute, which the fake mount below implements.
-function loadRenderTruth(windowOverrides = {}) {
-  const windowStub = Object.assign({
+function loadRenderTruth(windowOverrides: any = {}) {
+  const windowStub: any = Object.assign({
     __gosx_scene3d_render_truth: true,
   }, windowOverrides);
-  const context = vm.createContext({
+  const context: any = vm.createContext({
     window: windowStub,
     navigator: windowOverrides.navigator || { userAgent: "test" },
     performance: { now: () => 1000 },
@@ -63,8 +61,8 @@ function fakeMount() {
   const attrs = new Map();
   return {
     attrs,
-    setAttribute(name, value) { attrs.set(name, String(value)); },
-    getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
+    setAttribute(name: any, value: any) { attrs.set(name, String(value)); },
+    getAttribute(name: any) { return attrs.has(name) ? attrs.get(name) : null; },
   };
 }
 

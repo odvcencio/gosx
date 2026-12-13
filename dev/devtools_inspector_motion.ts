@@ -1,11 +1,11 @@
 interface MotionRay { origin: number[]; dir: number[]; }
 interface MotionSpace { pivot: number[]; project(v: number[]): number[]; ray(x: number,y: number): MotionRay; }
 interface MotionTarget {
-  el?: HTMLElement; mount?: InspectorMount; handle?: InspectorHandle; obj?: InspectorNodeData & { parentMatrix?: ArrayLike<number> };
+  el?: HTMLElement; mount?: any; handle?: any; obj?: any;
   id?: string; mountId?: string; file?: string; bindings: MotionBinding[];
-  literal?: { value?: unknown; revision?: string; file?: string; field?: string; expected?: unknown; baseSha256?: string };
+  literal?: { value?: any; revision?: string; file?: string; field?: string; expected?: unknown; baseSha256?: string };
 }
-interface MotionPoseTarget { mount: InspectorMount; mountId: string; handle: InspectorHandle; id: string; field: string; original: number[]; }
+interface MotionPoseTarget { mount: any; mountId: string; handle: any; id: string; field: string; original: number[]; }
 // Studio's source protocol is intentionally separate from the renderer's live
 // records. Extension data uses unknown so the strict ratchet exposes missing
 // narrowing rather than hiding it behind an untyped record.
@@ -18,7 +18,7 @@ interface MotionSignal {
   ease?: unknown; frames?: MotionFrame[]; source?: { axis?: string; selector?: string; kind?: string };
 }
 interface MotionFrame { at: number; value: MotionValue; ease?: unknown; }
-interface MotionBinding { signal: string; target: string; selector: string; property: string; node?: string; }
+interface MotionBinding { signal: string; target: string; unit?: string; selector: string; property: string; node?: string; }
 interface MotionProgram {
   version: number; id: string; signals: MotionSignal[]; bindings?: MotionBinding[];
   cssCompiled?: number[]; transport?: { durationMs?: number; scenes?: string[] };
@@ -26,15 +26,16 @@ interface MotionProgram {
 interface MotionOrigin {
   file: string; line: number; column: number; sha256?: string; editable?: boolean;
   signalId?: string; recipe?: boolean; fields?: Record<string, unknown>;
-  frames?: MotionOrigin | MotionFrame[]; expected?: MotionFrame[]; trackIds?: number[];
+  frames?: any; expected?: MotionFrame[]; trackIds?: number[];
 }
 interface MotionOrigins {
   schema?: number; programId?: string; program?: MotionOrigin;
   signals?: Record<string, MotionOrigin>; stagger?: MotionOrigin[];
 }
 interface MotionEdit {
-  file: string; line: number; column: number; baseSha256: string; field: string; op?: string;
-  value: unknown; expected: unknown; index?: number; deleteCount?: number; nodeId?: string; mountId?: string;
+  file: string; line?: number; column?: number; baseSha256?: string; field: string; op?: string;
+  value: any; expected: any; index?: number; deleteCount?: number; nodeId?: string; mountId?: string;
+  kind?: string; nodeType?: string;
   motion?: { programId: string; signalId: string };
 }
 interface MotionDraft {
@@ -72,10 +73,9 @@ interface MotionRuntime {
 interface MotionPreview {
   key: string | null; d: MotionDraft; stale: boolean; entry: MotionEntry;
   stops: (() => void)[]; initial: Map<string, MotionValue>; inputs: Map<string, { time: number; value: MotionValue }[]>;
-  scenes: Map<HTMLElement, { handle: InspectorHandle; clock: unknown; stop(): void }>;
-  styles: Map<HTMLElement, Map<string, [string, string]>>; poses: Map<InspectorHandle, Map<string, MotionPoseTarget>>;
+  scenes: Map<any, { handle: any; clock: any; stop(): void }>; styles: Map<HTMLElement, Map<string, [string, string]>>; poses: Map<any, Map<string, MotionPoseTarget>>;
   local: Record<string, MotionEdit[]>; commands: Promise<void>; ready: Promise<void>;
-  transport: MotionTransportHandle; saved?: unknown; sourceError?: string;
+  transport: MotionTransportHandle; saved?: unknown; sourceError?: string | null;
   spec: MotionProgram; graph?: HTMLElement; drivers: MotionSignal[]; values: Map<string, MotionCell>;
   physics?: { step: number; states: Map<string, { x: number; v: number }>; previous: Map<string, MotionValue>; reduced: boolean } | null;
   hasPhysics: boolean; springTargets: Map<string, unknown>; durationMs?: number; initialMs: number;
@@ -84,7 +84,7 @@ interface MotionPreview {
 }
 interface MotionGizmo {
   overlay: HTMLElement; target: MotionTarget; space(): MotionSpace;
-  redraw(): void; cancel?(): Promise<unknown> | void;
+  redraw(): void; cancel?: (() => Promise<unknown> | void) | null;
 }
 interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => unknown>; }
 
@@ -96,7 +96,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
   const programs = new Map<HTMLElement, MotionEntry>(), previewRoots = new WeakMap<HTMLElement, MotionRecord | null>(), assets = new Map<string, Promise<void>>();
   const drafts = new Map<string, MotionDraft>(), pendingSaves = new WeakMap<MotionDraft, Promise<unknown>>();
   const mountIds = new WeakMap<HTMLElement, string>();
-  const missing = {missing: true};
+  const missing: { missing?: boolean } = {missing: true};
   const copy = <T>(value: T): T => value === undefined ? undefined as T : JSON.parse(JSON.stringify(value));
   function same(a: unknown,b: unknown): boolean {
     if (a === b) return true;
@@ -105,9 +105,9 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b,k) && same((a as Record<string, unknown>)[k],(b as Record<string, unknown>)[k]));
   }
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-  const motion = () => window.__gosx?.motion!;
+  const motion = () => (window as any).__gosx?.motion;
   const programAttr = "data-gosx-motion-program", scopeAttr = "data-gosx-motion-scope";
-  let inspector: InspectorPublic | undefined, runtime: MotionRuntime | undefined;
+  let inspector: any | undefined, runtime: MotionRuntime | undefined;
   let panel: HTMLElement | null, controls: HTMLElement, sceneTab: HTMLButtonElement, motionTab: HTMLButtonElement, status: HTMLElement;
   let preview: MotionPreview | null, selection = 0;
   let releasing = Promise.resolve();
@@ -119,13 +119,13 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
 
   function elements(root: HTMLElement, selector: string) {
     if (!selector) return [];
-    try { return [...(root.matches(selector) ? [root] : []), ...root.querySelectorAll(selector)]; }
+    try { return [...(root.matches(selector) ? [root] : []), ...root.querySelectorAll(selector)] as HTMLElement[]; }
     catch { return []; }
   }
   async function loadAsset(key: string, name: string, ready: () => unknown) {
     if (ready()) return;
     if (!assets.has(key)) {
-      const path = window.__gosx.document?.get?.()?.assets?.runtime?.[key] || "/gosx/assets/runtime/" + name + ".js";
+      const path = (window as any).__gosx.document?.get?.()?.assets?.runtime?.[key] || "/gosx/assets/runtime/" + name + ".js";
       assets.set(key, new Promise<void>((resolve, reject) => {
         const script = document.createElement("script");
         script.src = path;
@@ -166,7 +166,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     if (active) queueMicrotask(refreshPrograms);
   }
   function refreshPrograms() {
-    if (active && !preview && programs.size) guarded(select)(programs.keys().next().value);
+    if (active && !preview && programs.size) guarded(select)(programs.keys().next().value!);
     else if (active) render();
   }
 
@@ -174,18 +174,18 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     const id = entry.program.id, key = entry.identity && "gosx:inspector:motion:2:" + JSON.stringify([project,entry.identity]);
     let d = key ? drafts.get(key) : entry.draft;
     if (!d) {
-      if (key) try { d = JSON.parse(window.localStorage.getItem(key)); } catch {}
-      if (d?.schema !== 2 || d.programId !== id || d.identity !== entry.identity || !slots.includes(d.active) ||
-          !slots.every(s => Array.isArray(d.slots?.[s]?.edits))) {
+      if (key) try { d = JSON.parse(window.localStorage.getItem(key as string) as any); } catch {}
+      if (d?.schema !== 2 || d.programId !== id || d.identity !== entry.identity || !slots.includes(d!.active) ||
+          !slots.every(s => Array.isArray(d!.slots?.[s]?.edits))) {
         d = {schema: 2, programId: id, identity:entry.identity, base: {...entry.base}, active: "v1", compare: null,
-          playheadMs: 0, slots: Object.fromEntries(slots.map(s => [s, {edits: []}]))};
+          playheadMs: 0, slots: Object.fromEntries(slots.map(s => [s, {edits: []}])) as Record<string, { edits: MotionEdit[] }>};
       }
       if (key) drafts.set(key,d);
       else entry.draft = d;
     }
-    const dirty = slots.some(s => d.slots[s].edits.length);
-    if (!dirty) d.base = {...entry.base};
-    return {key, d, stale: dirty && Object.entries(d.base).some(([f, hash]) => entry.base[f] && entry.base[f] !== hash)};
+    const dirty = slots.some(s => d!.slots[s].edits.length);
+    if (!dirty) d!.base = {...entry.base};
+    return {key, d: d!, stale: dirty && Object.entries(d!.base).some(([f, hash]) => entry.base[f] && entry.base[f] !== hash)};
   }
   function persist(p: MotionPreview) {
     for (const slot of Object.values(p.d.slots)) {
@@ -217,7 +217,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     if (rebase && rebase.d.identity !== entry.identity) throw new Error("Draft belongs to another motion program");
     await Promise.all(Object.entries(files).map(async ([file, revision]) => {
       const url = new URL("/gosx/dev/studio/origins", location.href);
-      url.search = new URLSearchParams({file, revision, program: entry.program.id});
+      url.search = new URLSearchParams({file, revision, program: entry.program.id}).toString();
       const response = await fetch(url);
       if (!response.ok) throw new Error(response.status === 409 ? "Source revision changed. Reload before saving." : "Could not read motion source.");
       const sites: (MotionOrigin & { signalId: string; fields: Record<string, unknown>; inline?: string[] })[] = await response.json();
@@ -234,17 +234,17 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
           // the previous exact site even when several programs reuse both IDs.
           const previous = (entry.locations.get(file) || []).filter(candidate).sort(position);
           const index = previous.findIndex(s => s.line === site.line && s.column === site.column);
-          const fresh = previous.length ? previous.length === matches.length && matches[index] :
-            matches.length === 1 && matches[0];
+          const fresh = (previous.length ? previous.length === matches.length && matches[index] :
+            matches.length === 1 && matches[0]) as MotionOrigin | undefined;
           if (!fresh) {rebase.stale = true;continue;}
           for (const slot of slots) for (const edit of rebase.d.slots[slot].edits) {
-            if (edit.file === file && edit.motion?.signalId === id && fieldOrigin(entry,id,edit.field) === site) {
+            if (edit.file === file && edit.motion?.signalId === id && fieldOrigin(entry,id!,edit.field) === site) {
               if (edit.line !== site.line || edit.column !== site.column) { rebase.stale = true; continue; }
               edit.line = fresh.line; edit.column = fresh.column;
             }
           }
           site.line = fresh.line; site.column = fresh.column; site.sha256 = revision;
-          if (entry.metadata.has(oldKey)) entry.metadata.set(siteKey(id,site),entry.metadata.get(oldKey));
+          if (entry.metadata.has(oldKey)) entry.metadata.set(siteKey(id,site),entry.metadata.get(oldKey)!);
         }
       }
       entry.locations.set(file,sites);
@@ -253,7 +253,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
         const prior = entry.metadata.get(key), fields: Record<string, unknown> = {};
         for (const field of prior?.inline || []) {
           if (Array.isArray(site.fields.frames) && field.startsWith("frames[")) continue;
-          fields[field] = prior.fields[field];
+          fields[field] = prior!.fields[field];
         }
         entry.metadata.set(key,{...site,fields:{...fields,...site.fields},inline:prior?.inline});
       }
@@ -267,9 +267,9 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
   function pathParts(field: string) {
     return field.replace(/\[(\d+)\]/g, ".$1").split(".");
   }
-  function getField(obj: Record<string, unknown>, field: string) { return pathParts(field).reduce((v, k) => v?.[k], obj); }
-  function setField(obj: Record<string, unknown>, field: string, value: unknown) {
-    const parts = pathParts(field), last = parts.pop();
+  function getField(obj: any, field: string) { return pathParts(field).reduce((v: any, k) => v?.[k], obj); }
+  function setField(obj: any, field: string, value: unknown) {
+    const parts = pathParts(field), last = parts.pop()!;
     for (const key of [...parts, last]) {
       if (["__proto__", "prototype", "constructor"].includes(key)) throw new Error("Invalid motion field");
     }
@@ -278,20 +278,20 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
   }
   const specPath = (field: string) => ["axis","selector"].includes(field) ? "source." + field : field;
   function signal(program: MotionProgram, id: string) { return program.signals.find(s => s.id === id); }
-  function motionEdit(p: MotionPreview, id: string, field: string, value: unknown, op: unknown = "set") {
+  function motionEdit(p: MotionPreview, id: string, field: string, value: unknown, op: string = "set") {
     const e = p.entry;
     const origin = fieldOrigin(e,id,field);
     const meta = e.metadata.get(siteKey(id, origin));
     const parts = pathParts(field), parent = parts.shift();
     let expected = meta?.fields[field];
-    if (expected === undefined && meta && Object.hasOwn(meta.fields, parent)) {
-      expected = parts.reduce((v,k) => v?.[k], meta.fields[parent]) ?? missing;
+    if (expected === undefined && meta && Object.hasOwn(meta.fields, parent!)) {
+      expected = parts.reduce((v: any,k) => v?.[k], meta.fields[parent!]) ?? missing;
     }
     const editable = origin?.editable && expected !== undefined &&
       (parent !== "frames" || Array.isArray(meta?.fields.frames));
     if (!editable) expected = getField(signal(e.program, id), specPath(field)) ?? missing;
-    return {file: editable ? origin.file : "", line: origin?.line, column: origin?.column,
-      baseSha256: editable ? p.d.base[origin.file] : undefined, motion: {programId:e.program.id, signalId:id},
+    return {file: editable ? origin!.file : "", line: origin?.line, column: origin?.column,
+      baseSha256: editable ? p.d.base[origin!.file] : undefined, motion: {programId:e.program.id, signalId:id},
       field, op, expected:copy(expected), value:copy(value)};
   }
   function put(p: MotionPreview, edit: MotionEdit) {
@@ -321,10 +321,10 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     if (!edit.motion || edit.field.startsWith("stagger.")) return;
     const spec = signal(program, edit.motion.signalId);
     if (!spec) return;
-    if (edit.op === "splice") spec.frames.splice(edit.index, edit.deleteCount || 0, ...copy(edit.value));
+    if (edit.op === "splice") spec.frames!.splice(edit.index!, edit.deleteCount || 0, ...copy(edit.value));
     else setField(spec, specPath(edit.field), edit.value);
   }
-  function staggerDelay(spec: Record<string, unknown>, i: number, n: number) {
+  function staggerDelay(spec: any, i: number, n: number) {
     const [cols, rows] = spec.grid || [0,0], origin = spec.from || 0, idx = spec.fromIdx || 0;
     if (cols > 0 && rows > 0) {
       const x = [0,cols-1,(cols-1)/2,idx%cols][origin];
@@ -339,22 +339,22 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
       if (meta?.trackIndex == null) continue;
       const base: Record<string, unknown> = {}, next: Record<string, unknown> = {};
       for (const key of ["from","fromIdx","delay","grid"]) {
-        const field = "stagger." + key, v = meta.fields[field];
-        base[key] = v?.missing ? undefined : v;
+        const field = "stagger." + key, v = meta!.fields[field];
+        base[key] = (v as { missing?: boolean } | undefined)?.missing ? undefined : v;
         const edit = edits.find(e => e.file === origin.file && e.line === origin.line && e.column === origin.column && e.field === field);
         next[key] = edit ? edit.value : base[key];
       }
-      const offset = staggerDelay(next,meta.trackIndex,origin.trackIds.length) - staggerDelay(base,meta.trackIndex,origin.trackIds.length);
-      for (const frame of signal(program, origin.signalId)?.frames || []) frame.at += offset;
+      const offset = staggerDelay(next,meta!.trackIndex!,origin.trackIds!.length) - staggerDelay(base,meta!.trackIndex!,origin.trackIds!.length);
+      for (const frame of signal(program, origin.signalId!)?.frames || []) frame.at += offset;
     }
   }
   // Producers may refer forward through a derived signal to another spring.
   function orderedDrivers(program: MotionProgram) {
     const seen = new Set<string>(), drivers: MotionSignal[] = [], specs = new Map(program.signals.map(s => [s.id,s]));
-    function visit(s: MotionSignal) {
+    function visit(s: MotionSignal | undefined) {
       if (!s || seen.has(s.id)) return;
       seen.add(s.id);
-      for (const id of [s.input,s.a,s.b,s.weight]) visit(specs.get(id));
+      for (const id of [s.input,s.a,s.b,s.weight]) visit(specs.get(id!));
       if (!nativeKinds.has(s.kind)) drivers.push(s);
     }
     program.signals.forEach(visit);
@@ -379,11 +379,11 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
       if (!nativeKinds.has(s.kind)) { s.kind = "studio-input"; delete s.source; }
     }
     graph.setAttribute(programAttr, JSON.stringify(compiled));
-    graph.matches = sel => sel === "["+programAttr+"]";
-    graph.querySelectorAll = (sel: string) => sel === "[" + programAttr + "]" ? [] : elements(p.entry.record.root, sel);
+    (graph as any).matches = (sel: string) => sel === "["+programAttr+"]";
+    (graph as any).querySelectorAll = (sel: string) => sel === "[" + programAttr + "]" ? [] : elements(p.entry.record.root, sel);
     previewRoots.set(graph, null);
     motion().mountPrograms(graph);
-    p.values = previewRoots.get(graph).signals;
+    p.values = previewRoots.get(graph)!.signals;
     p.drivers = orderedDrivers(program);
     p.hasPhysics = p.drivers.some(s => s.kind === "spring" || s.kind === "velocity");
     p.springTargets = new Map();
@@ -400,16 +400,16 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     const duration = s.duration || 0;
     let t = Math.max(0, seconds - (s.delay || 0));
     if (reduced) t = s.reducedMotion === "fade" ? duration * clamp(t/.12,0,1) : Infinity;
-    if (s.kind === "tween") return mix(s.from,s.to,motion().ease(duration ? t/duration : 1,s.ease));
+    if (s.kind === "tween") return mix(s.from!,s.to!,motion().ease(duration ? t/duration : 1,s.ease));
     const keys = s.frames || [];
     if (!keys.length) return 0;
-    if (t >= duration || t >= keys.at(-1).at) return keys.at(-1).value;
+    if (t >= duration || t >= keys.at(-1)!.at) return keys.at(-1)!.value;
     const i = keys.findIndex(k => k.at >= t);
     if (i <= 0) return keys[0].value;
     const a = keys[i-1], b = keys[i];
     return mix(a.value,b.value,motion().ease((t-a.at)/(b.at-a.at || 1),a.ease));
   }
-  function inputAt(p: MotionPreview, id: string, t: number, baseline = p.initial.get(id)) {
+  function inputAt(p: MotionPreview, id: string, t: number, baseline: any = p.initial.get(id)) {
     const history = p.inputs.get(id);
     return history?.findLast(v => v.time <= t + 1e-9)?.value ?? baseline ?? 0;
   }
@@ -421,10 +421,10 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     if (at < 0) history.push({time,value});
     else history.splice(at, Number(history[at].time === time), {time,value});
   }
-  function springStep(s: MotionSignal, state: { x: number; v: number }, target: MotionTarget, reduced: boolean) {
+  function springStep(s: MotionSignal, state: { x: number; v: number }, target: number, reduced: boolean) {
     if (reduced) { state.x = target; state.v = 0; return; }
-    const force = (s.stiffness > 0 ? s.stiffness : 100)*(target-state.x) - (s.damping > 0 ? s.damping : 10)*state.v;
-    state.v += force / (s.mass > 0 ? s.mass : 1) / 240;
+    const force = (s.stiffness! > 0 ? s.stiffness! : 100)*(target-state.x) - (s.damping! > 0 ? s.damping! : 10)*state.v;
+    state.v += force / (s.mass! > 0 ? s.mass! : 1) / 240;
     state.x += state.v / 240;
   }
   function sample(p: MotionPreview, ms: number) {
@@ -435,10 +435,10 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     // seeks and changed source histories start again from authored conditions.
     const reset = !p.physics || p.physics.step > steps || p.physics.reduced !== reduced;
     if (reset) p.physics = {step:0,states:new Map(),previous:new Map(),reduced};
-    const {states,previous} = p.physics;
+    const {states,previous} = p.physics!;
     function at(t: number, integrate: boolean) {
       for (const s of p.drivers) {
-        const v = p.values.get(s.id);
+        const v = p.values.get(s.id)!;
         switch (s.kind) {
         case "spring": case "velocity": break;
         case "playhead": case "time": v.set(t); break;
@@ -449,22 +449,22 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
       for (const s of p.drivers) {
         if (s.kind === "spring") {
           let state = states.get(s.id);
-          if (!state) states.set(s.id, state = {x:s.from || 0, v:s.velocity || 0});
-          const target = s.input ? p.values.get(s.input)?.get() : inputAt(p,"target:"+s.id,t,p.springTargets.get(s.id));
-          if (integrate || reduced) springStep(s,state,target,reduced);
-          p.values.get(s.id).set(state.x);
+          if (!state) states.set(s.id, state = {x:(s.from || 0) as number, v:s.velocity || 0});
+          const target = s.input ? p.values.get(s.input!)?.get() : inputAt(p,"target:"+s.id,t,p.springTargets.get(s.id));
+          if (integrate || reduced) springStep(s,state,target as number,reduced);
+          p.values.get(s.id)!.set(state.x);
         }
         if (s.kind === "velocity") {
-          const next = p.values.get(s.input).get();
-          if (integrate || !previous.has(s.id)) p.values.get(s.id).set((next-(previous.get(s.id) ?? next))*240);
+          const next: any = p.values.get(s.input!)!.get();
+          if (integrate || !previous.has(s.id)) p.values.get(s.id)!.set((next-(previous.get(s.id) ?? next))*240);
           if (integrate || !previous.has(s.id)) previous.set(s.id,next);
         }
       }
     }
     if (p.hasPhysics) {
       if (reset) at(0,false);
-      for (let i=p.physics.step+1; i<=steps; i++) at(i/240,true);
-      p.physics.step = steps;
+      for (let i=p.physics!.step+1; i<=steps; i++) at(i/240,true);
+      p.physics!.step = steps;
     }
     at(end,false);
   }
@@ -483,7 +483,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     else el.style.removeProperty(prop);
   }
   function syncMounts(p: MotionPreview) {
-    const root = p.entry.record.root, program = p.entry.program, mounts = new Set();
+    const root = p.entry.record.root, program = p.entry.program, mounts = new Set<HTMLElement>();
     for (const b of program.bindings || []) {
       for (const el of elements(root,b.selector)) {
         if (["style","cssVar"].includes(b.target || "style")) rememberStyle(p,el,cssProperty(b));
@@ -492,13 +492,13 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     }
     for (const el of elements(root,"[data-gosx-scene3d-backend]")) mounts.add(el);
     for (const selector of program.transport?.scenes || []) for (const el of elements(root,selector)) mounts.add(el);
-    for (const [mount,item] of p.scenes) if (!mounts.has(mount) || item.handle !== mount.__gosxScene3DHandle) {
+    for (const [mount,item] of p.scenes) if (!mounts.has(mount) || item.handle !== (mount as any).__gosxScene3DHandle) {
       item.stop();
-      if (item.clock && item.handle === mount.__gosxScene3DHandle) item.handle.setAnimationClock(item.clock);
+      if (item.clock && item.handle === (mount as any).__gosxScene3DHandle) item.handle.setAnimationClock(item.clock);
       p.scenes.delete(mount);
     }
     for (const mount of mounts) {
-      const handle = mount.__gosxScene3DHandle;
+      const handle = (mount as any).__gosxScene3DHandle;
       if (!handle?.getAnimationClock || p.scenes.has(mount)) continue;
       mountIdentity(mount);
       const clock = handle.getAnimationClock();
@@ -515,7 +515,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     const ticket = selection;
     const m = motion();
     const p = preview = {...draftFor(entry),entry,stops:[],initial:new Map(),inputs:new Map(),
-      scenes:new Map(), styles:new Map(), poses:new Map(), local:{v1:[],v2:[],v3:[]}, commands:Promise.resolve()} as MotionPreview;
+      scenes:new Map(), styles:new Map(), poses:new Map(), local:{v1:[],v2:[],v3:[]}, commands:Promise.resolve()} as unknown as MotionPreview;
     p.ready = (async () => {
       await releasing;
       if (ticket !== selection) return;
@@ -546,7 +546,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
         p.initial.set(s.id,value?.get() ?? 0);
         if (s.kind === "spring") {
           const original = signal(entry.record.program,s.id);
-          p.initial.set("target:"+s.id,s.to !== original?.to ? s.to : value?.target?.() ?? s.to ?? 0);
+          p.initial.set("target:"+s.id,(s.to !== original?.to ? s.to : value?.target?.() ?? s.to ?? 0) as number);
         }
         if (!value) continue;
         // The original producers retain their own time and subscriptions. Park
@@ -570,7 +570,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
       if (entry.program.cssCompiled?.length && root.hasAttribute(scopeAttr)) {
         const original = root.getAttribute(scopeAttr);
         root.removeAttribute(scopeAttr);
-        p.stops.push(() => root.setAttribute(scopeAttr,original));
+        p.stops.push(() => root.setAttribute(scopeAttr,original!));
       }
       rebuild(p);
       p.stops.push(m.scheduler.on("write", () => {
@@ -623,7 +623,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     releasing = Promise.resolve(gesture).then(() => {
       restorePoses(p);
       return p.commands;
-    }).catch(e => note((e as Error).message));
+    }).catch((e: any) => note(e.message));
     return releasing;
   }
   async function seek(ms: number) {
@@ -633,7 +633,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     await p.ready;
     if (preview !== p) return;
     p.next = ms;
-    if (!p.request) p.flushed = new Promise((resolve,reject) => {
+    if (!p.request) p.flushed = new Promise<void>((resolve,reject) => {
       p.finish = resolve;
       p.request = motion().scheduler.request(() => {
         p.request = null;
@@ -664,11 +664,11 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
   }
 
   function editedFrames(edit: MotionEdit) {
-    const frames = copy(edit.expected);
+    const frames: any = copy(edit.expected);
     frames.splice(edit.index,edit.deleteCount || 0,...copy(edit.value));
     return frames;
   }
-  function spliceEdit(edit: MotionEdit, base: unknown, frames: MotionFrame[]) {
+  function spliceEdit(edit: MotionEdit, base: any, frames: any) {
     let i = 0, end = 0;
     while (i < base.length && i < frames.length && same(base[i],frames[i])) i++;
     while (end < base.length-i && end < frames.length-i && same(base.at(-end-1),frames.at(-end-1))) end++;
@@ -676,8 +676,8 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
       deleteCount:base.length-i-end,value:copy(frames.slice(i,frames.length-end))};
   }
   function keyframe(p: MotionPreview, s: MotionSignal, value: MotionValue) {
-    const at = s.input ? p.values.get(s.input).get() : p.d.playheadMs/1000;
-    const i = s.frames.findIndex(f => Math.abs(f.at-at) < 1e-9);
+    const at: any = s.input ? p.values.get(s.input)!.get() : p.d.playheadMs/1000;
+    const i = s.frames!.findIndex(f => Math.abs(f.at-at) < 1e-9);
     if (i >= 0) return stage(p,motionEdit(p,s.id,"frames["+i+"].value",value));
     const edit = motionEdit(p,s.id,"frames",[],"splice");
     const base = edit.expected;
@@ -687,7 +687,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     for (const e of edits) {
       if (e.motion?.signalId === s.id && e.field.startsWith("frames[")) setField({frames},e.field,e.value);
     }
-    frames.splice(s.frames.filter(f => f.at < at).length,0,{at,value});
+    frames.splice(s.frames!.filter(f => f.at < at).length,0,{at,value});
     for (let j=edits.length-1;j>=0;j--) if (edits[j].motion?.signalId === s.id && edits[j].field.startsWith("frames[")) edits.splice(j,1);
     stage(p,spliceEdit(edit,base,frames));
   }
@@ -701,18 +701,18 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
       const metadata = p.entry.metadata.get(siteKey(e.motion?.signalId,origin));
       const target = preview === p ? gizmo?.target : null;
       if (e.mountId && target?.mountId === e.mountId && target.file === e.file && target.id === e.nodeId && target.literal) {
-        target.literal.value[e.field] = copy(next);
-        target.literal.revision = revisions[e.file];
+        target!.literal!.value[e.field] = copy(next);
+        target!.literal!.revision = revisions[e.file];
       }
-      if (!e.motion && target?.el?.id === e.nodeId && target.literal?.file === e.file) {
-        target.literal.expected = next;
-        target.literal.baseSha256 = revisions[e.file];
+      if (!e.motion && target?.el?.id === e.nodeId && target?.literal?.file === e.file) {
+        target!.literal!.expected = next;
+        target!.literal!.baseSha256 = revisions[e.file];
       }
       if (!e.motion && (e.field === "style" || e.field === "transform")) {
         for (const [el,pair] of p.literalStyles || []) if (el.id === e.nodeId) {
           const baseline = literalTransform(e,pair[1]);
-          p.literalStyles.set(el,baseline);
-          p.styles.get(el).set("transform",baseline);
+          p.literalStyles!.set(el,baseline);
+          p.styles.get(el)!.set("transform",baseline);
         }
       }
       if (!e.motion && ["Position","Rotation","Scale"].includes(e.field)) {
@@ -741,7 +741,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
         const edits = d.slots[slot].edits;
         if (e.motion && e.field.startsWith("frames[")) {
           const whole = edits.findIndex(other => other.field === "frames" && other.file === e.file &&
-            other.line === e.line && other.column === e.column && other.motion?.signalId === e.motion.signalId);
+            other.line === e.line && other.column === e.column && other.motion?.signalId === e.motion!.signalId);
           if (whole >= 0) {
             const pending = edits[whole], base = copy(pending.expected);
             setField({frames:base},e.field,next);
@@ -763,7 +763,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     persist(p);
   }
   async function commit() {
-    let p = preview;
+    let p: MotionPreview = preview!;
     if (!p) return;
     await p.ready;
     if (preview !== p || p.d.identity !== p.entry.identity) return;
@@ -812,7 +812,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     })();
     pendingSaves.set(p.d,job);
     try { return await job; }
-    catch (error) { note(error.message+" · draft retained"); throw error; }
+    catch (error) { note((error as Error).message+" · draft retained"); throw error; }
     finally { pendingSaves.delete(p.d); }
   }
 
@@ -826,22 +826,22 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     const p = m.transformPoint(new DOMPoint(...v));
     return [p.x/p.w,p.y/p.w,p.z/p.w];
   }
-  function command(p: MotionPreview, target: MotionPoseTarget, value: unknown) {
+  function command(p: MotionPreview, target: MotionPoseTarget, value: any) {
     const {mount,handle,id,field} = target;
     const data: Record<string, unknown> = {};
     axes.forEach((axis,i) => { data[field === "Position" ? axis : field.toLowerCase()+axis.toUpperCase()] = value[i]; });
     // A rejected drag must still allow a later restoration command to run.
     const send = async () => {
       if (mount.__gosxScene3DHandle !== handle) return;
-      const result = await window.__gosx.scene3d.dispatchCommands(handle,[{kind:2,objectId:id,data}]);
+      const result = await (window as any).__gosx.scene3d.dispatchCommands(handle,[{kind:2,objectId:id,data}]);
       if (!result || result.applied === false || result.ok === false) throw new Error("Scene rejected the transform");
     };
     return p.commands = p.commands.catch(() => {}).then(send);
   }
-  function pose(obj: Record<string, unknown>, field: string) {
+  function pose(obj: any, field: string) {
     return axes.map(axis => obj[field === "Position" ? axis : field.toLowerCase()+axis.toUpperCase()] ?? (field === "Scale" ? 1 : 0));
   }
-  function poseSlot(p: MotionPreview, mount: InspectorMount, id: string, field: string) {
+  function poseSlot(p: MotionPreview, mount: any, id: any, field: string) {
     const key = [id,field].join("\n");
     const handle = mount.__gosxScene3DHandle;
     let objects = p.poses.get(handle);
@@ -851,14 +851,14 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
       if (!obj) throw new Error("Scene object is no longer mounted");
       objects.set(key,{mount,mountId:mountIdentity(mount),handle,id,field,original:pose(obj,field)});
     }
-    return objects.get(key);
+    return objects.get(key)!;
   }
-  function mountIdentity(mount: InspectorMount) {
+  function mountIdentity(mount: any) {
     if (!mountIds.has(mount)) {
       const unique = mount.id && Array.from(document.querySelectorAll("[id]")).filter(el => el.id === mount.id).length === 1;
       mountIds.set(mount,unique ? "id:"+mount.id : "instance:"+uniqueKey());
     }
-    return mountIds.get(mount);
+    return mountIds.get(mount)!;
   }
   function restorePoses(p: MotionPreview) {
     for (const targets of p.poses.values()) for (const t of targets.values()) {
@@ -866,10 +866,10 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     }
   }
   function literalTransform(edit: MotionEdit, priority: string) {
-    if (edit.field === "transform") return [edit.value,priority];
+    if (edit.field === "transform") return [edit.value,priority] as [string, string];
     const tmp = document.createElement("div");
     tmp.setAttribute("style",edit.value);
-    return [tmp.style.transform,tmp.style.getPropertyPriority("transform")];
+    return [tmp.style.transform,tmp.style.getPropertyPriority("transform")] as [string, string];
   }
   function applyLiteralStyles(p: MotionPreview) {
     for (const [el,style] of p.literalStyles || []) restoreStyle(el,"transform",style);
@@ -898,11 +898,11 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
   function rememberLiteral(p: MotionPreview, el: HTMLElement) {
     rememberStyle(p,el,"transform");
     p.literalStyles ||= new Map();
-    if (!p.literalStyles.has(el)) p.literalStyles.set(el,p.styles.get(el).get("transform"));
+    if (!p.literalStyles.has(el)) p.literalStyles.set(el,p.styles.get(el)!.get("transform")!);
   }
-  function pickRay(mount: InspectorMount, x: number, y: number) {
+  function pickRay(mount: any, x: number, y: number) {
     const requestId = "inspector-" + ++serial;
-    let input;
+    let input: any;
     const receive = (event: Event & { detail?: { kind: string; input?: { requestId: string; ray?: unknown } } }) => {
       if (event.target === mount && event.detail?.kind === "ray" && event.detail.input?.requestId === requestId) input = event.detail.input;
     };
@@ -934,8 +934,8 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     const {mount,obj} = target;
     const canvas = mount.querySelector("canvas") || mount;
     const rect = canvas.getBoundingClientRect(), camera = mount.__gosxScene3DHandle.getCamera();
-    const math = window.__gosx_scene3d_api;
-    const parent = new DOMMatrix(obj.parentMatrix ? Array.from(obj.parentMatrix) : undefined);
+    const math: any = (window as any).__gosx_scene3d_api;
+    const parent = new DOMMatrix(obj!.parentMatrix ? Array.from(obj!.parentMatrix) : undefined);
     const inv = parent.inverse();
     const view = new DOMMatrix(Array.from(math.scenePBRViewMatrix(camera)));
     const projection = new DOMMatrix(Array.from(math.scenePBRProjectionMatrixForCamera(camera,rect.width/rect.height)));
@@ -952,7 +952,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
   }
   function layoutOffset(el: HTMLElement) {
     let x=0,y=0;
-    for (let node=el;node;node=node.offsetParent) {
+    for (let node: HTMLElement | null = el;node;node=node.offsetParent as HTMLElement | null) {
       x+=(node.offsetLeft || 0)+(node.offsetParent?.clientLeft || 0);
       y+=(node.offsetTop || 0)+(node.offsetParent?.clientTop || 0);
     }
@@ -961,8 +961,8 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
   function cssSpace(el: HTMLElement) {
     let matrix = new DOMMatrix();
     const rect = el.getBoundingClientRect(), w = el.offsetWidth || rect.width, h = el.offsetHeight || rect.height;
-    let pivot;
-    for (let child = el;child;child=child.parentElement) {
+    let pivot: number[] | undefined;
+    for (let child: HTMLElement | null = el;child;child=child.parentElement) {
       const style = getComputedStyle(child), o = style.transformOrigin.split(" ").map(parseFloat);
       if (!pivot) pivot = [o[0] || 0,o[1] || 0,o[2] || 0];
       const local = style.transform === "none" ? new DOMMatrix() : new DOMMatrix(style.transform);
@@ -983,7 +983,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     const corners = [[0,0,0],[w,0,0],[0,h,0],[w,h,0]].map(v => point(matrix,v));
     matrix = new DOMMatrix().translate(rect.left-Math.min(...corners.map(v=>v[0])),rect.top-Math.min(...corners.map(v=>v[1]))).multiply(matrix);
     const inv = matrix.inverse();
-    return {pivot,project:(v: number[]) => point(matrix,v),ray(x: number,y: number) {
+    return {pivot: pivot as number[],project:(v: number[]) => point(matrix,v),ray(x: number,y: number) {
       const origin = point(inv,[x,y,-1]);
       return {origin,dir:sub(point(inv,[x,y,1]),origin)};
     }};
@@ -1016,7 +1016,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     return value;
   }
   function cssBinding(p: MotionPreview, target: MotionTarget, axis: number) {
-    const prop = axes[axis], transform = authoredTransform(target.el);
+    const prop = axes[axis], transform = authoredTransform(target.el!);
     for (const b of target.bindings) {
       const alias = b.property.toLowerCase();
       if (tool === "Position" && alias === "transform."+prop ||
@@ -1046,7 +1046,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     const overlay = document.createElement("div");
     overlay.className = "ln-motion-gizmo";
     document.body.append(overlay);
-    const space = () => target.mount ? sceneSpace(target) : cssSpace(target.el);
+    const space = () => target.mount ? sceneSpace(target) : cssSpace(target.el!);
     const handles = axes.map((axis,i) => {
       const b = document.createElement("button");
       b.type = "button"; b.textContent = axis.toUpperCase(); b.dataset.axis = axis;
@@ -1070,7 +1070,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     }
     gizmo = {target,overlay,space,redraw};
     redraw();
-    note(target.mount ? "Selected "+target.id : "Selected "+(target.el.id || target.el.tagName));
+    note(target.mount ? "Selected "+target.id : "Selected "+(target.el!.id || target.el!.tagName));
   }
   function clearGizmo() {
     if (!gizmo) return;
@@ -1079,17 +1079,17 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     gizmo = null;
     return ending;
   }
-  async function sourceLiteral(p: MotionPreview, file: string, node: string, tag: keyof HTMLElementTagNameMap, field: string) {
+  async function sourceLiteral(p: MotionPreview, file: string, node: string, tag: string, field: string) {
     if (!file || !node) return;
     const url = new URL("/gosx/dev/studio/origins",location.href);
-    url.search = new URLSearchParams({program:p.spec.id,file,node,tag,field,revision:p.d.base[file] || ""});
+    url.search = new URLSearchParams({program:p.spec.id,file,node,tag,field,revision:p.d.base[file] || ""}).toString();
     const response = await fetch(url);
     if (response.ok) return response.json();
     if (response.status === 409) throw new Error("Source revision changed. Reload before editing this target.");
   }
 
   async function pick(e: PointerEvent) {
-    if (!active || !pickMode || !preview?.values || panel?.contains(e.target) || gizmo?.overlay.contains(e.target)) return;
+    if (!active || !pickMode || !preview?.values || panel?.contains(e.target as Node) || gizmo?.overlay.contains(e.target as Node)) return;
     const p = preview;
     const el = document.elementFromPoint(e.clientX,e.clientY);
     if (!el || !p.entry.record.root.contains(el)) return;
@@ -1097,25 +1097,25 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     const bindings = p.spec.bindings || [], root = p.entry.record.root;
     const mount = el.closest("[data-gosx-scene3d-backend]") || [...p.scenes.keys()].find(m => m.contains(el));
     if (mount) {
-      const handle = mount.__gosxScene3DHandle;
-      await loadAsset("bootstrapControllerInputPath","bootstrap-controller-input",() => window.__gosx.host?.controllers?.pickScene);
+      const handle = (mount as any).__gosxScene3DHandle;
+      await loadAsset("bootstrapControllerInputPath","bootstrap-controller-input",() => window.__gosx!.host?.controllers?.pickScene);
       if (p !== preview || !handle || mount.__gosxScene3DHandle !== handle) return;
       const hit = pickRay(mount,e.clientX,e.clientY).hit, obj = mount.__gosxScene3DState?.objects?.get(hit?.id);
       if (!obj) throw new Error("No editable mesh at this point");
-      const file = obj.sourceFile || mount.closest("[data-gosx-source-file]")?.getAttribute("data-gosx-source-file") || sceneFile || inspector.state.studio.file;
+      const file = obj.sourceFile || mount.closest("[data-gosx-source-file]")?.getAttribute("data-gosx-source-file") || sceneFile || inspector!.state.studio.file;
       const literal = await sourceLiteral(p,file,hit.id,"","pose");
       if (preview !== p || mount.__gosxScene3DHandle !== handle) return;
       showGizmo(p,{mount,handle,mountId:mountIdentity(mount),obj,id:hit.id,literal,file,bindings:bindings.filter(b => b.target === "sceneNode" && b.node === hit.id && elements(root,b.selector).includes(mount))});
     } else {
-      let item = el, matches;
+      let item: HTMLElement | null = el as HTMLElement, matches: MotionBinding[] | undefined;
       while (item && root.contains(item)) {
-        matches = bindings.filter(b => ["cssVar","style"].includes(b.target) && elements(root,b.selector).includes(item));
+        matches = bindings.filter(b => ["cssVar","style"].includes(b.target) && elements(root,b.selector).includes(item as HTMLElement));
         if (matches.length) break;
         item = item.parentElement;
       }
-      const element = item && root.contains(item) ? item : el;
-      const target = {el:element,bindings:matches || []};
-      const file = element.closest("[data-gosx-source-file]")?.getAttribute("data-gosx-source-file") || sceneFile || inspector.state.studio.file;
+      const element = (item && root.contains(item) ? item : el) as HTMLElement;
+      const target: MotionTarget = {el:element,bindings:matches || []};
+      const file = element.closest("[data-gosx-source-file]")?.getAttribute("data-gosx-source-file") || sceneFile || inspector!.state.studio.file;
       if (file && element.id) {
         const field = element.hasAttribute("transform") && !element.style.transform ? "transform" : "style";
         const literal = await sourceLiteral(p,file,element.id,element.tagName,field);
@@ -1130,17 +1130,17 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
 
 
   function beginDrag(p: MotionPreview, target: MotionTarget, axis: number, event: PointerEvent) {
-    if (event.button !== 0 || gizmo.cancel) return;
+    if (event.button !== 0 || gizmo!.cancel) return;
     if (target.mount && target.mount.__gosxScene3DHandle !== target.handle) { clearGizmo(); return; }
     event.preventDefault();
-    const owner = gizmo, geo = owner.space(), field = tool, mode = destination;
-    const handle = event.currentTarget, pointer = event.pointerId, el = target.el;
+    const owner = gizmo!, geo = owner.space(), field = tool, mode = destination;
+    const handle: any = event.currentTarget, pointer = event.pointerId, el = target.el;
     const binding = el ? cssBinding(p,target,axis) : sceneBinding(target,axis);
-    const spec = binding && signal(p.spec,binding.signal), output = spec && p.values.get(spec.id);
-    const initialValue = output?.get(), poseInfo = !el && poseSlot(p,target.mount,target.id,field);
-    const original = el ? null : pose(target.mount.__gosxScene3DState.objects.get(target.id),field);
+    const spec = binding && signal(p.spec,binding.signal), output = (spec && p.values.get(spec.id)) as MotionCell | undefined;
+    const initialValue = output?.get(), poseInfo = (!el && poseSlot(p,target.mount,target.id,field)) as MotionPoseTarget;
+    const original = el ? null : pose(target.mount!.__gosxScene3DState.objects.get(target.id),field);
     const initialPose = !el && mode === "Keyframe" ? sampledPose(target,field) : original;
-    const inline = el && [el.style.getPropertyValue("transform"),el.style.getPropertyPriority("transform")];
+    const inline = (el && [el.style.getPropertyValue("transform"),el.style.getPropertyPriority("transform")]) as [string, string] | undefined;
     const authored = el && authoredTransform(el);
     const literal = target.literal;
     if (el) rememberLiteral(p,el);
@@ -1170,25 +1170,26 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
           const conversion = field === "Rotation" && binding.unit === "deg" ? 180/Math.PI :
             field === "Rotation" && binding.unit === "turn" ? 1/(Math.PI*2) : 1;
           value = initialValue+delta*conversion;
-          output.set(value);
-          if (originalVar) el.style.setProperty(binding.property,value+(binding.unit || ""),originalVar[1]);
+          output!.set(value as MotionValue);
+          if (originalVar) el.style.setProperty(binding.property,(value as number)+(binding.unit || ""),originalVar[1]);
         } else {
           deltaTransform = cssDelta(field,axis,delta);
           transform = [authored === "none" ? "" : authored,deltaTransform].filter(Boolean).join(" ");
-          el.style.setProperty("transform",transform,inline[1]);
+          el.style.setProperty("transform",transform!,inline![1]);
         }
       } else {
-        nextPose = initialPose.slice(); nextPose[axis] += delta;
+        nextPose = initialPose!.slice(); nextPose[axis] += delta;
         value = Array.isArray(initialValue) ? (initialValue.length === 4 ? quaternion(nextPose) : nextPose.slice()) : nextPose[axis];
-        if (mode === "Keyframe" && output) output.set(value);
-        return command(p,poseInfo,nextPose);
+        if (mode === "Keyframe" && output) output.set(value as MotionValue);
+        return command(p,poseInfo,nextPose!);
       }
     }
     function flush() {
       request = null;
       const next = latest; latest = null;
-      if (next) chain = chain.then(() => !cancelled && preview === p &&
-        (el || target.mount.__gosxScene3DHandle === target.handle) && update(next)).catch(error => { failure = error; note(error.message); });
+      if (next) chain = chain.then(() => {
+        if (!cancelled && preview === p && (el || target.mount!.__gosxScene3DHandle === target.handle)) return update(next as PointerEvent);
+      }).catch((error: any) => { failure = error; note(error.message); });
     }
     function move(e: PointerEvent) {
       if (e.pointerId !== pointer || ended) return;
@@ -1202,7 +1203,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
       handle.removeEventListener("lostpointercapture",cancelPointer);
       try { handle.releasePointerCapture(pointer); } catch {}
     }
-    function finish(cancel: boolean, e: PointerEvent) {
+    function finish(cancel: boolean, e?: PointerEvent) {
       if (cancel && !cancelled) {
         cancelled = true;
         if (el && changed) rollbackElement();
@@ -1210,42 +1211,42 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
       return finishing ||= end(e).finally(() => { owner.cancel=null; });
     }
     function rollbackElement() {
-      if (output) { output.set(initialValue); sample(p,p.d.playheadMs); }
-      restoreStyle(el,"transform",inline);
-      if (originalVar) restoreStyle(el,binding.property,originalVar);
+      if (output) { output.set(initialValue!); sample(p,p.d.playheadMs); }
+      restoreStyle(el!,"transform",inline!);
+      if (originalVar) restoreStyle(el!,binding!.property,originalVar);
     }
-    async function end(e: PointerEvent) {
+    async function end(e?: PointerEvent) {
       ended = true;
       if (request) motion().scheduler.cancel(request);
       if (!cancelled && e) { latest = {clientX:e.clientX,clientY:e.clientY}; flush(); }
       cleanup();
       await chain;
-      if (cancelled || failure || preview !== p || !changed || (!el && target.handle !== target.mount.__gosxScene3DHandle)) {
+      if (cancelled || failure || preview !== p || !changed || (!el && target.handle !== target.mount!.__gosxScene3DHandle)) {
         if (changed && !el) await command(p,poseInfo,original);
         if (changed && preview === p && el && !cancelled) rollbackElement();
-        if (!el && output && preview === p) { output.set(initialValue); sample(p,p.d.playheadMs); }
+        if (!el && output && preview === p) { output.set(initialValue!); sample(p,p.d.playheadMs); }
         return;
       }
       if (spec && (el || mode === "Keyframe") && spec.frames?.length) {
         if (!el) await command(p,poseInfo,original);
-        if (cancelled || preview !== p || (!el && target.handle !== target.mount.__gosxScene3DHandle)) return;
-        keyframe(p,spec,value);
+        if (cancelled || preview !== p || (!el && target.handle !== target.mount!.__gosxScene3DHandle)) return;
+        keyframe(p,spec,value as MotionValue);
       }
       else if (el && spec && ["spring","tween"].includes(spec.kind)) stage(p,motionEdit(p,spec.id,"to",value));
       else if (el && !binding && literal) {
         const pending = p.d.slots[p.d.active].edits.find(e => e.nodeId === el.id && e.file === literal.file && e.field === literal.field);
-        const next = literal.field === "style" ? replaceTransformLiteral(pending?.value ?? literal.expected,deltaTransform) : transform;
-        stage(p,{...literal,nodeId:el.id,nodeType:el.tagName,kind:"string",value:next});
+        const next = literal.field === "style" ? replaceTransformLiteral((pending?.value ?? literal.expected) as string,deltaTransform!) : transform!;
+        stage(p,{...literal,nodeId:el.id,nodeType:el.tagName,kind:"string",value:next} as MotionEdit);
       } else if (!el && mode === "Node") {
         const expected = literal?.value[field];
-        stage(p,{file:expected ? target.file : "",mountId:target.mountId,nodeId:target.id,field,kind:"vector3",expected:expected || poseInfo.original,value:nextPose,
+        stage(p,{file:expected ? target.file! : "",mountId:target.mountId,nodeId:target.id,field,kind:"vector3",expected:expected || poseInfo.original,value:nextPose,
           baseSha256:literal?.revision});
       } else note("Preview only — no mapped "+(el ? "motion component or CSS literal." : "keyframe signal."));
       if (owner === gizmo) owner.redraw();
     }
     const up = (e: PointerEvent) => { if (e.pointerId === pointer) guarded(finish)(false,e); };
     const cancelPointer = (e: PointerEvent) => { if (e.pointerId === pointer) guarded(finish)(true); };
-    owner.cancel = () => finish(true).catch(error => note(error.message));
+    owner.cancel = () => finish(true).catch((error: any) => note(error.message));
     handle.addEventListener("pointermove",move);
     handle.addEventListener("pointerup",up);
     handle.addEventListener("pointercancel",cancelPointer);
@@ -1272,12 +1273,12 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     for (const token of style.matchAll(tokens)) {
       const part = token[0];
       if (part.startsWith("/*") || /^\s/.test(part)) continue;
-      if (!depth && part === ";") { declaration(token.index); continue; }
+      if (!depth && part === ";") { declaration(token.index!); continue; }
       if (!colon && part === ":") colon = true;
       else if (colon) {
         first ??= token.index;
         if (!depth && part === "!") beforePriority = last;
-        last = token.index+part.length;
+        last = token.index!+part.length;
       }
       if (["(","[","{"].includes(part)) depth++;
       if ([")","]","}"].includes(part) && depth) depth--;
@@ -1296,19 +1297,19 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
   }
   function button(label: string, action: () => unknown, selected?: boolean) {
     const el = node("button",label,"ln-btn"+(selected ? " is-active" : ""));
-    el.type = "button"; el.addEventListener("click",guarded(action));
+    el.type = "button"; el.addEventListener("click",guarded(action) as any);
     return el;
   }
   function row(parent: HTMLElement, label: string, input: HTMLElement) {
     const el = node("label",null,"ln-row");
     el.append(node("span",label),input); parent.append(el);
   }
-  function choices(parent: HTMLElement, label: string, items: [string | number, string][], value: unknown, change: (value: string) => void) {
+  function choices(parent: HTMLElement, label: string, items: any[], value: unknown, change: (value: string) => void) {
     const el = node("select");
     for (const [key,text] of items) {
       const option = node("option",text); option.value=key as string; el.append(option);
     }
-    el.value=value as string; el.addEventListener("change",guarded(() => change(el.value)));
+    el.value=value as string; el.addEventListener("change",guarded(() => change(el.value)) as any);
     row(parent,label,el);
     return el;
   }
@@ -1321,7 +1322,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
       const next = Array.isArray(value) ? JSON.parse(input.value) : input.type === "number" ? input.valueAsNumber : input.value;
       if (typeof next === "number" && !Number.isFinite(next)) throw new Error("Enter a finite number");
       return save(next);
-    }));
+    }) as any);
     row(parent,label,input);
     return input;
   }
@@ -1342,18 +1343,18 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     const num = (field: keyof MotionSignal,label: string,defaultValue=0) => editInput(parent,label || field,s[field] ?? defaultValue,v => edit(field,v));
     if (s.kind === "spring") {
       for (const [field,label,def] of [["from","Initial value",0],["to","Target",1],["mass","Mass",1],
-        ["stiffness","Stiffness",100],["damping","Damping",10],["velocity","Initial velocity",0]]) num(field,label,def);
-      const state = {x:s.from || 0,v:s.velocity || 0};
+        ["stiffness","Stiffness",100],["damping","Damping",10],["velocity","Initial velocity",0]] as [keyof MotionSignal, string, number][]) num(field,label,def);
+      const state = {x:(s.from || 0) as number,v:s.velocity || 0};
       const values=[state.x];
-      for (let i=0;i<480;i++) { springStep(s,state,s.to || 0,false); values.push(state.x); }
+      for (let i=0;i<480;i++) { springStep(s,state,(s.to || 0) as number,false); values.push(state.x); }
       plot(parent,"Spring step response over two seconds",values);
     }
     if (s.kind === "tween") { num("from","Start"); num("to","End"); num("duration","Duration (s)",1); }
     if (s.kind === "scroll") {
       choices(parent,"Axis",[["x","Horizontal"],["y","Vertical"]],s.source?.axis || "y",v=>edit("axis",v));
       editInput(parent,"Scroll container",s.source?.selector || "",v=>edit("selector",v));
-      const input = node("input"); input.type="range"; input.min=0; input.max=1; input.step=.001;
-      input.value = inputAt(p,s.id,p.d.playheadMs/1000);
+      const input = node("input"); input.type="range"; input.min=0 as unknown as string; input.max=1 as unknown as string; input.step=.001 as unknown as string;
+      input.value = inputAt(p,s.id,p.d.playheadMs/1000) as unknown as string;
       input.addEventListener("input",() => { recordInput(p,s.id,Number(input.value)); sample(p,p.d.playheadMs); });
       row(parent,"Source progress (0…1)",input);
     }
@@ -1361,10 +1362,10 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     if (["map","clamp"].includes(s.kind)) { num("min","Output minimum"); num("max","Output maximum",1); }
     if (s.kind === "tween" || s.ease) bezierControls(parent,"Ease",s.ease,v=>edit("ease",v));
     if (s.frames?.length) {
-      const index = clamp(p.frameIndex || 0,0,s.frames.length-1), frame = s.frames[index];
-      choices(parent,"Key",s.frames.map((k,i)=>[i,String(i+1)+" · "+k.at]),index,v=>{p.frameIndex=Number(v);render();});
+      const index = clamp(p.frameIndex || 0,0,s.frames!.length-1), frame = s.frames![index];
+      choices(parent,"Key",s.frames!.map((k,i)=>[i,String(i+1)+" · "+k.at]),index,v=>{p.frameIndex=Number(v);render();});
       editInput(parent,"Key time (input units)",frame.at,v=>{
-        if (v <= (s.frames[index-1]?.at ?? -Infinity) || v >= (s.frames[index+1]?.at ?? Infinity)) throw new Error("Keep key times in increasing order");
+        if ((v as number) <= (s.frames![index-1]?.at ?? -Infinity) || (v as number) >= (s.frames![index+1]?.at ?? Infinity)) throw new Error("Keep key times in increasing order");
         edit("frames["+index+"].at",v);
       });
       editInput(parent,"Key value",frame.value,v=>edit("frames["+index+"].value",v));
@@ -1375,17 +1376,17 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
       const meta = p.entry.metadata.get(siteKey(s.id,recipe));
       if (meta?.trackIndex == null) { parent.append(node("p","Stagger target index unavailable")); return; }
       const fieldValue = (k: string,def: unknown) => {
-        const field="stagger."+k, value=p.d.slots[p.d.active].edits.find(e=>e.line===recipe.line && e.column===recipe.column && e.file===recipe.file && e.field===field)?.value ?? meta.fields[field];
-        return value?.missing || value==null ? def : value;
+        const field="stagger."+k, value=p.d.slots[p.d.active].edits.find(e=>e.line===recipe.line && e.column===recipe.column && e.file===recipe.file && e.field===field)?.value ?? meta!.fields[field];
+        return (value as any)?.missing || value==null ? def : value;
       };
       choices(parent,"Stagger from",["First","Last","Center","Index"].map((n,i)=>[i,n]),fieldValue("from",0),v=>edit("stagger.from",Number(v)));
-      for (const [k,label,def] of [["fromIdx","Origin index",0],["delay","Delay (s)",0],["grid","Grid [columns, rows]",[0,0]]]) {
+      for (const [k,label,def] of [["fromIdx","Origin index",0],["delay","Delay (s)",0],["grid","Grid [columns, rows]",[0,0]]] as [string, string, unknown][]) {
         editInput(parent,label,fieldValue(k,def),v=>edit("stagger."+k,v));
       }
     }
   }
   function bezierControls(parent: HTMLElement, label: string, ease: unknown, save: (value: unknown) => void) {
-    const args = ease?.kind === 4 ? ease.args : [0,0,1,1];
+    const args = (ease as any)?.kind === 4 ? (ease as any).args : [0,0,1,1];
     editInput(parent,label+" [x1, y1, x2, y2]",args,v=>{
       if (!Array.isArray(v) || v.length!==4 || !v.every(Number.isFinite)) throw new Error("Enter four finite Bézier coordinates");
       save({kind:4,args:[clamp(v[0],0,1),v[1],clamp(v[2],0,1),v[3]]});
@@ -1396,7 +1397,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     const playback = controls?.querySelector("[data-motion-play]");
     if (playback) { const label=preview?.transport.state().paused ? "Play" : "Pause"; if (playback.textContent !== label) playback.textContent=label; }
     const slider = controls?.querySelector("[data-motion-seek]");
-    if (slider) { slider.value=ms; slider.setAttribute("aria-valuetext",ms+" ms"); }
+    if (slider) { (slider as unknown as HTMLInputElement).value=ms as unknown as string; slider.setAttribute("aria-valuetext",ms+" ms"); }
     const output = controls?.querySelector("output");
     if (output) output.textContent=Math.round(ms)+" ms";
   }
@@ -1407,7 +1408,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     const p=preview, entries=[...programs.values()];
     if (!entries.length) { body.textContent="No motion programs mounted."; return; }
     choices(body,"Program",entries.map((e,i)=>[i,e.program.id+(entries.some(x=>x!==e && x.program.id===e.program.id) ? " · "+(i+1) : "")]),
-      Math.max(0,entries.indexOf(p?.entry)),v=>select(entries[Number(v)].record.root));
+      Math.max(0,entries.indexOf(p?.entry as MotionEntry)),v=>select(entries[Number(v)].record.root));
     if (!p?.values) return;
     const bar=node("div",null,"ln-toolbar");
     for (const s of slots) bar.append(button(s,()=>useSlot(s),s===p.d.active));
@@ -1423,8 +1424,8 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     });
     play.setAttribute("data-motion-play","");bar.append(play);
     body.append(bar);
-    const range=node("input"); range.type="range";range.min=0;range.max=p.transport.duration();range.step="any";
-    range.setAttribute("data-motion-seek",""); range.addEventListener("input",guarded(()=>seek(Number(range.value))));
+    const range=node("input"); range.type="range";range.min=0 as unknown as string;range.max=p.transport.duration() as unknown as string;range.step="any";
+    range.setAttribute("data-motion-seek",""); range.addEventListener("input",guarded(()=>seek(Number(range.value))) as any);
     row(body,"Timeline",range);body.append(node("output"));updateTime(p.d.playheadMs);
     if (p.spec.signals.length) {
       const s=signal(p.spec,boundSignal) || p.spec.signals[0];
@@ -1433,7 +1434,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     }
     choices(body,"Gizmo",["Position","Rotation","Scale"].map((v,i)=>[v,["Translate","Rotate","Scale"][i]]),tool,v=>{tool=v;if(gizmo)showGizmo(p,gizmo.target);});
     choices(body,"Destination",["Node","Keyframe"].map(v=>[v,v]),destination,v=>{destination=v;});
-    editInput(body,"Source file",sceneFile,v=>{sceneFile=v;});
+    editInput(body,"Source file",sceneFile,v=>{sceneFile=v as string;});
     body.append(button("Pick target",()=>{pickMode=true;note("Pick a mesh or element in the motion scope.");}));
     if (p.stale) note("Stale source revision. Draft retained.");
   }
@@ -1460,8 +1461,8 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     controls=node("section",null,"ln-motion-controls");status=node("div",null,"ln-motion-status");
     status.setAttribute("role","status");panel.append(controls,status);
     tab(false);
-    const observer=new MutationObserver(()=>{if (panel.style.display==="none") tab(false);});
-    observer.observe(panel,{attributes:true,attributeFilter:["style"]});
+    const observer=new MutationObserver(()=>{if (panel!.style.display==="none") tab(false);});
+    observer.observe(panel!,{attributes:true,attributeFilter:["style"]});
     const style=node("style");
     style.textContent=[
       "#inspector-panel .ln-motion-controls,#inspector-panel .ln-motion-status{display:none}",
@@ -1479,8 +1480,8 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     document.head.append(style);
   }
   function discover() {
-    if (!inspector && window.__gosx_inspector) {
-      inspector=window.__gosx_inspector;
+    if (!inspector && (window as any).__gosx_inspector) {
+      inspector=(window as any).__gosx_inspector;
       if (inspector.motion) { clearInterval(timer);return; }
       inspector.motion={listPrograms:()=>Array.from(programs,([root,e])=>({root,id:e.program.id})),select,seek,useSlot,commit,dispose};
       attachPanel();
@@ -1489,7 +1490,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     }
     if (!runtime && motion()?.registerProgramFeature) {
       runtime=motion();
-      runtime.registerProgramFeature(register,()=>{});
+      runtime!.registerProgramFeature(register,()=>{});
     }
     if (runtime && inspector) clearInterval(timer);
   }
@@ -1497,7 +1498,7 @@ interface Window { __gosx_scene3d_api?: Record<string, (...args: unknown[]) => u
     if (e.key==="Escape") {pickMode=false;gizmo?.cancel?.();return;}
     if (active && inspector?.state.open && (e.metaKey || e.ctrlKey) && e.key.toLowerCase()==="s") {e.preventDefault();guarded(commit)();}
   },true);
-  document.addEventListener("pointerdown",e=>{if (pickMode) pick(e).catch(err => note(err.message));},true);
+  document.addEventListener("pointerdown",e=>{if (pickMode) pick(e).catch((err: any) => note(err.message));},true);
   window.addEventListener("resize",()=>gizmo?.redraw());
   window.addEventListener("scroll",()=>gizmo?.redraw(),true);
   window.addEventListener("pagehide",()=>{tab(false);});

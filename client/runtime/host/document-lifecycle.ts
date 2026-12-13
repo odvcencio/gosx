@@ -9,7 +9,7 @@
   let hidden = false;
   let transition = 0;
   let controller = new AbortController();
-  const waiters = new Set();
+  const waiters = new Set<any>();
 
   function suspend() {
     if (!active) return;

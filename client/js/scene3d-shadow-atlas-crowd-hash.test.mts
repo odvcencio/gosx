@@ -11,7 +11,7 @@ const { readSceneRendererBackendSrc } = createRequire(import.meta.url)("./scene3
 // shadow tiles.
 function loadHash() {
   const src = readSceneRendererBackendSrc("webgpu");
-  const start = src.indexOf("function wgpuShadowAtlasCastersHash");
+  const start = src.indexOf("function wgpuShadowAtlasInstancedHash");
   const end = src.indexOf("function wgpuCompositeFrameTransparency", start);
   assert.ok(start >= 0 && end > start, "hash function located");
   const ctx = vm.createContext({});

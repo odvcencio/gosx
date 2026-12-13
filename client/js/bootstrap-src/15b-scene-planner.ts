@@ -22,17 +22,25 @@
   }
 
   function scenePlannerTelemetrySnapshot(fullVertexHashScansBefore) {
-    const snapshot = Object.assign({}, scenePlannerTelemetryState);
     // The renderer publishes fullVertexHashScans on its own mount. Preserve
     // the page-wide diagnostic total under an explicit name, while the
     // historical field reports only work performed by this prepare call so
     // one Scene3D mount cannot inherit another mount's hash scans.
-    snapshot.fullVertexHashScansTotal = snapshot.fullVertexHashScans;
-    snapshot.fullVertexHashScans = Math.max(
-      0,
-      snapshot.fullVertexHashScans - sceneNumber(fullVertexHashScansBefore, snapshot.fullVertexHashScans),
-    );
-    return snapshot;
+    return {
+      plans: scenePlannerTelemetryState.plans,
+      cacheHits: scenePlannerTelemetryState.cacheHits,
+      rebuilds: scenePlannerTelemetryState.rebuilds,
+      fullVertexHashScans: Math.max(
+        0,
+        scenePlannerTelemetryState.fullVertexHashScans -
+          sceneNumber(fullVertexHashScansBefore, scenePlannerTelemetryState.fullVertexHashScans),
+      ),
+      fullVertexHashScansTotal: scenePlannerTelemetryState.fullVertexHashScans,
+      retainedHashFastPaths: scenePlannerTelemetryState.retainedHashFastPaths,
+      cssRecordHashes: scenePlannerTelemetryState.cssRecordHashes,
+      plannerCPUms: scenePlannerTelemetryState.plannerCPUms,
+      lastPlannerCPUms: scenePlannerTelemetryState.lastPlannerCPUms,
+    };
   }
 
   function sceneCSSDebugLog() {

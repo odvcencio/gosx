@@ -24,7 +24,7 @@ const vm = require("node:vm");
 
 const ts = require("node:module").createRequire(path.join(__dirname, "..", "runtime", "package.json"))("typescript");
 
-function sliceBetween(source, startMarker, endMarker) {
+function sliceBetween(source: any, startMarker: any, endMarker: any) {
   const start = source.indexOf(startMarker);
   if (start < 0) throw new Error("start marker located: " + startMarker);
   const end = source.indexOf(endMarker, start + startMarker.length);
@@ -37,7 +37,7 @@ function sliceBetween(source, startMarker, endMarker) {
 // recording mock GL. Returns { uniforms, lookedUp } where uniforms maps each
 // cached field name to its mock location and lookedUp lists every name the
 // production code passed to getUniformLocation, in order.
-function probeBaseUniformLocations(source) {
+function probeBaseUniformLocations(source: any) {
   const production = [
     sliceBetween(source, "function scenePBRProgramLocations", "function scenePBRBuildProgram"),
     sliceBetween(source, "function scenePBRUniformLocations", "function scenePBRSubmitInitialProgram"),
@@ -53,10 +53,10 @@ function probeBaseUniformLocations(source) {
   vm.runInContext("scenePBRTagUBOs = (gl, program, uniforms) => uniforms;", context);
   vm.runInContext(transpiled, context, { filename: "webgl-uniform-locations.js" });
 
-  const lookedUp = [];
+  const lookedUp: any[] = [];
   const gl = {
-    getUniformLocation: (program, name) => { lookedUp.push(name); return "loc:" + name; },
-    getAttribLocation: (program, name) => { throw new Error("attribute lookup must not run"); },
+    getUniformLocation: (program: any, name: any) => { lookedUp.push(name); return "loc:" + name; },
+    getAttribLocation: (program: any, name: any) => { throw new Error("attribute lookup must not run"); },
   };
   context.__gl = gl;
   context.__program = { name: "program" };
@@ -68,7 +68,7 @@ function probeBaseUniformLocations(source) {
 // scenePBRCacheBaseUniforms and looked up exclusively via its u_-prefixed
 // shader name. `absentNames` (optional) asserts those shader names are
 // never looked up at all (e.g. the removed u_dielectricF0).
-function assertBaseUniformLocations(assert, source, names, absentNames) {
+function assertBaseUniformLocations(assert: any, source: any, names: any, absentNames: any) {
   const { uniforms, lookedUp } = probeBaseUniformLocations(source);
   for (const name of names) {
     assert.strictEqual(uniforms[name], "loc:u_" + name, name + " cached via u_" + name);

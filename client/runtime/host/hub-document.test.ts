@@ -3,7 +3,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {createContext, runScript, FakeElement, installManualTimers, flushAsyncWork} = require("../../js/runtime-test-harness.ts");
-const sourceCode = fs.readFileSync(path.join(__dirname, "hub-document.ts"), "utf8");
+const { transpileRuntimeSource } = require("../../js/runtime-source.ts");
+const sourceCode = transpileRuntimeSource("../runtime/host/hub-document.ts");
 
 async function editor(options = {}) {
   const root = new FakeElement("section"); root.id = "notes";

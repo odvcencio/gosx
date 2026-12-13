@@ -1,14 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import vm from 'node:vm';
-import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ts = createRequire(import.meta.url)('../runtime/node_modules/typescript');
-const src = fs.readFileSync(path.join(root, 'client/runtime/scene3d/webgpu.ts'), 'utf8');
+const { readSceneRendererBackendSrc } = createRequire(import.meta.url)('./scene3d-renderer-source-set.ts');
+const src = readSceneRendererBackendSrc('webgpu');
 const from = src.indexOf('  var materialCacheFields');
 const to = src.indexOf('  function wgpuTrim', from);
 assert.ok(from >= 0 && to > from);

@@ -1,5 +1,5 @@
 // GoSX navigation cues companion.
-window.__gosx.host.navigationCompanions.register("cues", function install(api) {
+(window.__gosx as any).host.navigationCompanions.register("cues", function install(api: any) {
   const {
     audioCueMixer, cueContextForPlayback,
   } = api;
@@ -14,9 +14,9 @@ window.__gosx.host.navigationCompanions.register("cues", function install(api) {
   // of a primed context or an unrecognized name). Capped at
   // AUDIO_CUE_DEBUG_LOG_LIMIT entries, oldest dropped first, the same
   // bounded-growth shape missingPatchPathWarnings uses in patch.ts.
-  const audioCueDebugLog = [];
+  let audioCueDebugLog: any[] = [];
 
-  function recordAudioCueDebug(name) {
+  function recordAudioCueDebug(name: any) {
     audioCueDebugLog.push({ cue: name, at: Date.now() });
     if (audioCueDebugLog.length > AUDIO_CUE_DEBUG_LOG_LIMIT) {
       audioCueDebugLog.shift();
@@ -29,7 +29,7 @@ window.__gosx.host.navigationCompanions.register("cues", function install(api) {
   // seconds from now, on the SAME context.currentTime base every tone in
   // one playNamedCue call shares, so a multi-tone cue's notes land in the
   // sequence its own definition below describes.
-  function scheduleAudioCueTone(context, frequency, startOffset, duration) {
+  function scheduleAudioCueTone(context: any, frequency: any, startOffset: any, duration: any) {
     const oscillator = context.createOscillator();
     const gain = context.createGain();
     oscillator.type = "sine";
@@ -64,7 +64,7 @@ window.__gosx.host.navigationCompanions.register("cues", function install(api) {
   // declarative attributes need. Returns whether name was recognized (and
   // therefore actually scheduled), so playCountdownCue below only logs a
   // debug entry for a cue that really played.
-  function playNamedCue(context, name) {
+  function playNamedCue(context: any, name: any) {
     if (name === "beep") {
       scheduleAudioCueTone(context, 880, 0, 0.14);
       return true;
@@ -89,7 +89,7 @@ window.__gosx.host.navigationCompanions.register("cues", function install(api) {
   // audioCueContext — the crossing that triggered it is NOT remembered
   // for replay, so unmuting only ever plays the next crossing, never a
   // past one.
-  function playCountdownCue(name) {
+  function playCountdownCue(name: any) {
     const audioCueContext = cueContextForPlayback();
     if (!audioCueContext) return;
     if (typeof audioCueContext.createOscillator !== "function" || typeof audioCueContext.createGain !== "function") return;

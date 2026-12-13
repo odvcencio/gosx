@@ -17,30 +17,30 @@
 
   const aotTextDecoder = typeof TextDecoder === "function" ? new TextDecoder() : null;
   const aotTextEncoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
-  const hasOwn = function(o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); };
+  const hasOwn = function(o: any, k: any) { return !!o && Object.prototype.hasOwnProperty.call(o, k); };
 
-  function decodeAOTUTF8(b) { return aotTextDecoder ? aotTextDecoder.decode(b) : String.fromCharCode.apply(null, b); }
-  function encodeAOTUTF8(t) { return aotTextEncoder ? aotTextEncoder.encode(t) : new Uint8Array(0); }
+  function decodeAOTUTF8(b: any) { return aotTextDecoder ? aotTextDecoder.decode(b) : String.fromCharCode.apply(null, b); }
+  function encodeAOTUTF8(t: any) { return aotTextEncoder ? aotTextEncoder.encode(t) : new Uint8Array(0); }
 
   function ensureIslandRegistry() {
-    const g = window.__gosx;
+    const g: any = window.__gosx;
     return g ? (g.islands || (g.islands = new Map())) : null;
   }
 
-  function isAOTIslandEntry(entry) {
+  function isAOTIslandEntry(entry: any) {
     const fmt = String((entry && entry.programFormat) || "").toLowerCase();
     return !!(entry && !entry.static && (fmt === "aot" || fmt === "wasm" || (!fmt && typeof entry.programRef === "string" && entry.programRef.endsWith(".wasm"))));
   }
 
-  function tagLower(n) {
+  function tagLower(n: any) {
     return n ? String(n.localName || n.tagName || "").toLowerCase() : "";
   }
 
-  function effectiveDOMChildren(node) {
+  function effectiveDOMChildren(node: any) {
     if (!node || !node.childNodes) return [];
-    const out = [];
+    const out: any[] = [];
     const isTbl = node.nodeType === AOT_ELEMENT_NODE && tagLower(node) === "table";
-    const pushIf = function(c) {
+    const pushIf = function(c: any) {
       if (c && (c.nodeType === AOT_ELEMENT_NODE || c.nodeType === AOT_TEXT_NODE)) out.push(c);
     };
     for (let i = 0; i < node.childNodes.length; i++) {
@@ -56,10 +56,10 @@
     return out;
   }
 
-  function resolveDOMPath(root, path) {
+  function resolveDOMPath(root: any, path: any) {
     if (!root || !path || path === "") return root;
     const parts = String(path).split("/");
-    let cur = root;
+    let cur: any = root;
     for (let i = 0; i < parts.length; i++) {
       const idx = parseInt(parts[i], 10);
       if (isNaN(idx) || idx < 0) return null;
@@ -70,10 +70,10 @@
     return cur;
   }
 
-  function createMissingDOMTextNode(root, path) {
+  function createMissingDOMTextNode(root: any, path: any) {
     if (!root || !path) return null;
     const parts = String(path).split("/");
-    const idx = parseInt(parts.pop(), 10);
+    const idx = parseInt(parts.pop() || "", 10);
     if (isNaN(idx) || idx < 0) return null;
     const parent = resolveDOMPath(root, parts.join("/"));
     if (!parent || parent.nodeType !== AOT_ELEMENT_NODE) return null;
@@ -91,13 +91,13 @@
     return textNode;
   }
 
-  function applyAOTPatchesFallback(componentRoot, ops) {
+  function applyAOTPatchesFallback(componentRoot: any, ops: any) {
     if (!componentRoot || !Array.isArray(ops)) return;
     for (let i = 0; i < ops.length; i++) {
-      const op = ops[i];
+      const op: Record<string, any> = ops[i];
       if (!op) continue;
       const p = op.path || "";
-      let target = resolveDOMPath(componentRoot, p);
+      let target: any = resolveDOMPath(componentRoot, p);
       if (!target && op.kind === 0) target = createMissingDOMTextNode(componentRoot, p);
       if (!target) continue;
       const txt = String(op.text == null ? "" : op.text);
@@ -114,8 +114,8 @@
     }
   }
 
-  function encodeAOTScalar(memory, view, dstPtr, maxBytes, kind, value, present) {
-    const u32 = function(o, v) { view.setUint32(dstPtr + o, v, true); };
+  function encodeAOTScalar(memory: any, view: any, dstPtr: any, maxBytes: any, kind: any, value: any, present: any) {
+    const u32 = function(o: any, v: any) { view.setUint32(dstPtr + o, v, true); };
     for (let o = 0; o < AOT_VALUE_BYTES; o += 4) u32(o, 0);
     const isInt = kind === "int" || kind === "int32";
     const isBool = kind === "bool";
@@ -143,14 +143,14 @@
     return AOT_VALUE_BYTES + encoded.length;
   }
 
-  function readAOTInputValue(inputDesc, propsObj, eventData) {
-    const out = function(present, kind, value) { return { present: present, kind: kind, value: value }; };
+  function readAOTInputValue(inputDesc: any, propsObj: any, eventData: any) {
+    const out = function(present: any, kind: any, value: any) { return { present: present, kind: kind, value: value }; };
     if (inputDesc.source === "event") {
       const val = hasOwn(eventData, inputDesc.root) ? eventData[inputDesc.root] : undefined;
       return val == null ? out(false, inputDesc.kind, undefined) : out(true, inputDesc.kind, val);
     }
     const path = Array.isArray(inputDesc.path) ? inputDesc.path : [];
-    let cur = inputDesc.root === "props" && path.length > 0
+    let cur: any = inputDesc.root === "props" && path.length > 0
       ? propsObj
       : (typeof propsObj === "object" && hasOwn(propsObj, inputDesc.root) ? propsObj[inputDesc.root] : undefined);
     for (let i = 0; i < path.length; i++) {
@@ -160,11 +160,11 @@
     return cur == null ? out(false, path.length > 0 ? "any" : inputDesc.kind, undefined) : out(true, inputDesc.kind, cur);
   }
 
-  function metaArr(m, k) {
+  function metaArr(m: any, k: any) {
     return m && Array.isArray(m[k]) ? m[k] : [];
   }
 
-  function resolveAOTComponentRoot(root, metadata) {
+  function resolveAOTComponentRoot(root: any, metadata: any) {
     if (!root) return root;
     const b0 = metaArr(metadata, "bindings")[0];
     const tags = metaArr(metadata, "tags");
@@ -176,18 +176,18 @@
     return root;
   }
 
-  async function instantiateAOTModule(programRef, importObject, expectedHash) {
-    const loader = gosxRuntime && gosxRuntime.loader;
+  async function instantiateAOTModule(programRef: any, importObject: any, expectedHash?: any) {
+    const loader: any = gosxRuntime && gosxRuntime.loader;
     if (loader && typeof loader.loadAOTIsland === "function") return loader.loadAOTIsland(programRef, importObject, expectedHash);
     const r = await fetch(programRef);
     if (!r || !r.ok) throw new Error("AOT fetch:" + (r ? r.status : ""));
-    try { return await WebAssembly.instantiateStreaming(r.clone ? r.clone() : r, importObject); } catch (_) {}
+    try { return await WebAssembly.instantiateStreaming(r.clone ? r.clone() : r, importObject); } catch (_: any) {}
     return WebAssembly.instantiate(await r.arrayBuffer(), importObject);
   }
 
-  function eventSlotsFromMetadata(entry, metadata) {
+  function eventSlotsFromMetadata(entry: any, metadata: any) {
     if (Array.isArray(entry && entry.events) && entry.events.length > 0) return entry.events;
-    const slots = [];
+    const slots: any[] = [];
     const bindings = metaArr(metadata, "bindings");
     for (let i = 0; i < bindings.length; i++) {
       const evs = metaArr(bindings[i], "events");
@@ -198,27 +198,27 @@
     return slots.length > 0 ? slots : null;
   }
 
-  async function hydrateAOTIsland(entry, root, existingListeners) {
+  async function hydrateAOTIsland(entry: any, root: any, existingListeners?: any) {
     if (!entry || !entry.programRef || !root) return null;
 
-    let propsObj = entry.props || tryParse(entry.propsJSON, {});
+    let propsObj: any = entry.props || tryParse(entry.propsJSON, {});
     if (!propsObj || typeof propsObj !== "object") propsObj = {};
 
-    let exports = null;
-    let memory = null;
-    let view = null;
-    let metadata = null;
-    let componentRoot = root;
+    let exports: any = null;
+    let memory: any = null;
+    let view: any = null;
+    let metadata: any = null;
+    let componentRoot: any = root;
     let seq = 0;
-    let currentEventData = null;
-    let pendingPatches = [];
+    let currentEventData: any = null;
+    let pendingPatches: any[] = [];
 
-    const meta = function(k) { return metaArr(metadata, k); };
+    const meta = function(k: any) { return metaArr(metadata, k); };
     const imports = {
       gosx_aot_v1: {
-        input: function(_instance, inputID, dstPtr, maxBytes) {
+        input: function(_instance: any, inputID: any, dstPtr: any, maxBytes: any) {
           const inputs = meta("inputs");
-          let inputDesc = null;
+          let inputDesc: any = null;
           for (let i = 0; i < inputs.length; i++) {
             if (inputs[i] && inputs[i].id === inputID) { inputDesc = inputs[i]; break; }
           }
@@ -226,10 +226,10 @@
           const resolved = readAOTInputValue(inputDesc, propsObj, currentEventData);
           return encodeAOTScalar(memory, view, dstPtr, maxBytes, resolved.kind, resolved.value, resolved.present);
         },
-        bind: function(_instance, bindingID, kind, tagID) {
-          const desc = meta("bindings")[bindingID];
+        bind: function(_instance: any, bindingID: any, kind: any, tagID: any) {
+          const desc: any = meta("bindings")[bindingID];
           if (!desc || desc.kind !== kind) return -6;
-          let node = resolveDOMPath(componentRoot, desc.path);
+          let node: any = resolveDOMPath(componentRoot, desc.path);
           if (kind === 0) {
             if (!node || node.nodeType !== AOT_ELEMENT_NODE) return -6;
             const unsignedTag = tagID >>> 0;
@@ -247,10 +247,10 @@
           }
           return 0;
         },
-        patch: function(_instance, kind, bindingID, attributeIdx, valuePtr) {
-          const desc = meta("bindings")[bindingID];
+        patch: function(_instance: any, kind: any, bindingID: any, attributeIdx: any, valuePtr: any) {
+          const desc: any = meta("bindings")[bindingID];
           if (!desc) return -6;
-          const op = { kind: kind, path: desc.path };
+          const op: Record<string, any> = { kind: kind, path: desc.path };
           if (kind !== 2 && valuePtr) {
             const s = view.getUint32(valuePtr + 16, true);
             op.text = decodeAOTUTF8(memory.subarray(s, s + view.getUint32(valuePtr + 20, true)));
@@ -265,24 +265,24 @@
     };
 
     try {
-      const instantiated = await instantiateAOTModule(entry.programRef, imports, entry.programHash);
+      const instantiated: any = await instantiateAOTModule(entry.programRef, imports, entry.programHash);
       if (!isLiveTarget(entry, root)) return null;
       exports = instantiated && instantiated.instance && instantiated.instance.exports;
       if (!exports || !exports.memory || typeof exports.metaPtr !== "function" || typeof exports.metaLen !== "function") {
         throw new Error("bad AOT");
       }
-      memory = new Uint8Array(exports.memory.buffer);
-      view = new DataView(exports.memory.buffer);
+      memory = new Uint8Array((exports.memory as any).buffer);
+      view = new DataView((exports.memory as any).buffer);
       const ptr = exports.metaPtr();
       metadata = JSON.parse(decodeAOTUTF8(memory.subarray(ptr, ptr + exports.metaLen())));
       componentRoot = resolveAOTComponentRoot(root, metadata);
 
-      const writeSlot = function(slot, kind, val, present) {
+      const writeSlot = function(slot: any, kind: any, val: any, present: any) {
         const n = encodeAOTScalar(memory, view, AOT_IO_ADDR, AOT_IO_MAX, kind, val, present);
         return n < 0 ? -n : exports.store(slot, AOT_IO_ADDR);
       };
       let status = exports.begin(0, 0, 1);
-      const step = function(fn, a, b) { if (status === 0 && typeof fn === "function") status = fn(a, b); };
+      const step = function(fn: any, a?: any, b?: any) { if (status === 0 && typeof fn === "function") status = (fn as any)(a, b); };
       const mdInputs = meta("inputs");
       for (let i = 0; i < mdInputs.length && status === 0; i++) {
         const d = mdInputs[i];
@@ -307,7 +307,7 @@
         throw new Error("AOT:" + status);
       }
 
-      const dispatch = function(handlerName, eventData) {
+      const dispatch = function(handlerName: any, eventData: any) {
         const handlerID = meta("handlers").indexOf(handlerName);
         if (handlerID < 0) return "unknown:" + handlerName;
         seq++;
@@ -336,7 +336,7 @@
         return "";
       };
 
-      const listeners = existingListeners || gosxHost.events.setup(root, entry.id, eventSlotsFromMetadata(entry, metadata));
+      const listeners = existingListeners || (gosxHost.events as any)?.setup(root, entry.id, eventSlotsFromMetadata(entry, metadata));
       return setIslandRecord(entry, root, "hydrated", {
         listeners: listeners,
         backend: "aot",
@@ -345,15 +345,15 @@
         metadata: metadata,
         exports: exports,
       }, true);
-    } catch (e) {
+    } catch (e: any) {
       reportIssue(entry, "hydrate", "AOT hydrate:" + entry.id, "server", root, e);
       return null;
     }
   }
 
-  function setIslandRecord(entry, root, state, record, clear) {
+  function setIslandRecord(entry: any, root: any, state: any, record: any, clear?: any) {
     if (root && root.setAttribute) root.setAttribute("data-gosx-hydrate-state", state);
-    const g = window.__gosx;
+    const g: any = window.__gosx;
     if (clear && g && typeof g.clearIssueState === "function") g.clearIssueState(root);
     const registry = ensureIslandRegistry();
     record.root = root;
@@ -363,14 +363,14 @@
     return record;
   }
 
-  function reportIssue(entry, type, message, fallback, root, error, scope) {
-    const g = window.__gosx;
+  function reportIssue(entry: any, type: any, message: any, fallback?: any, root?: any, error?: any, scope?: any) {
+    const g: any = window.__gosx;
     if (g && typeof g.reportIssue === "function") {
       g.reportIssue({ scope: scope || "island", type, component: entry.component, source: entry.id, ref: entry.programRef, element: root, message, fallback, error });
     }
   }
 
-  function emitHostError(scope, message, entry, extra) {
+  function emitHostError(scope: any, message: any, entry: any, extra?: any) {
     if (typeof window.__gosx_emit === "function") {
       window.__gosx_emit("error", scope, message, Object.assign({
         islandID: String(entry.id || ""),
@@ -379,23 +379,23 @@
     }
   }
 
-  function gAttr(el, k) {
+  function gAttr(el: any, k: any) {
     return (el && el.getAttribute && el.getAttribute("data-gosx-" + k)) || "";
   }
 
-  function hydrateStrategy(entry, root) {
+  function hydrateStrategy(entry: any, root: any) {
     const raw = (entry && (entry.hydrate || entry.trigger)) || gAttr(root, "hydrate-on") || gAttr(root, "hydrate");
     const s = String(raw).trim().toLowerCase();
     return s === "visible" || s === "idle" || s === "interaction" ? s : "";
   }
 
-  function isLiveTarget(entry, root) {
-    const reg = ensureIslandRegistry();
-    const rec = reg && reg.get(entry.id);
+  function isLiveTarget(entry: any, root: any) {
+    const reg: any = ensureIslandRegistry();
+    const rec: any = reg && reg.get(entry.id);
     return !!(root && root.isConnected !== false && (!rec || !rec.root || rec.root === root));
   }
 
-  function scheduleLazyHydration(strategy, entry, root, run) {
+  function scheduleLazyHydration(strategy: any, entry: any, root: any, run: any) {
     let gone = 0;
     let stop = function() {};
     const cancel = function() { gone = 1; stop(); };
@@ -406,7 +406,7 @@
     };
     if (strategy === "visible") {
       if (typeof IntersectionObserver !== "function") return run();
-      const io = new IntersectionObserver(function(es) {
+      const io = new IntersectionObserver(function(es: any) {
         for (let i = 0; i < es.length; i++) {
           if (es[i].isIntersecting) { fire(); break; }
         }
@@ -423,9 +423,9 @@
     setIslandRecord(entry, root, strategy, { strategy: strategy, status: "pending", cancel: cancel });
   }
 
-  function setupResumableAOTIsland(entry, root) {
-    const listeners = gosxHost.events.setup(root, entry.id, entry.events || null);
-    let pendingResume = null;
+  function setupResumableAOTIsland(entry: any, root: any) {
+    const listeners = (gosxHost.events as any)?.setup(root, entry.id, entry.events || null);
+    let pendingResume: any = null;
     return setIslandRecord(entry, root, "resumable", {
       listeners: listeners,
       backend: "aot-resumable",
@@ -433,10 +433,10 @@
       status: "pending",
       resume: function() {
         if (!pendingResume) {
-          pendingResume = hydrateAOTIsland(entry, root, listeners).then(function(h) {
+          pendingResume = hydrateAOTIsland(entry, root, listeners).then(function(h: any) {
             if (!h) pendingResume = null;
             return h;
-          }, function(err) {
+          }, function(err: any) {
             pendingResume = null;
             throw err;
           });
@@ -446,17 +446,17 @@
     });
   }
 
-  function tryParse(raw, fb) {
-    try { return raw ? JSON.parse(raw) : fb; } catch (_) { return fb; }
+  function tryParse(raw: any, fb?: any) {
+    try { return raw ? JSON.parse(raw) : fb; } catch (_: any) { return fb; }
   }
 
-  function parseHydrateElement(el, index) {
+  function parseHydrateElement(el: any, index: any) {
     if (!el || !el.getAttribute) return null;
     const raw = el.getAttribute("data-gosx-hydrate");
     if (raw === null) return null;
-    const ga = function(k) { return gAttr(el, k); };
+    const ga = function(k: any) { return gAttr(el, k); };
     const trimmed = String(raw).trim();
-    let parsed = {};
+    let parsed: any = {};
     if (trimmed.startsWith("{")) {
       parsed = tryParse(raw, null);
       if (!parsed) return null;
@@ -487,7 +487,7 @@
     };
   }
 
-  function mountWithStrategy(entry, root, aot, strat, run) {
+  function mountWithStrategy(entry: any, root: any, aot: any, strat: any, run: any) {
     if (aot && strat === "interaction") {
       setupResumableAOTIsland(entry, root);
       return null;
@@ -501,14 +501,14 @@
 
   async function hydrateResumableElements() {
     if (typeof document === "undefined" || typeof document.querySelectorAll !== "function") return;
-    const nodes = document.querySelectorAll("[data-gosx-hydrate]");
+    const nodes: any = document.querySelectorAll("[data-gosx-hydrate]");
     if (!nodes || nodes.length === 0) return;
 
-    const registry = ensureIslandRegistry();
-    const tasks = [];
+    const registry: any = ensureIslandRegistry();
+    const tasks: any[] = [];
     for (let i = 0; i < nodes.length; i++) {
-      const el = nodes[i];
-      const entry = parseHydrateElement(el, i);
+      const el: any = nodes[i];
+      const entry: any = parseHydrateElement(el, i);
       if (!entry || (registry && registry.has(entry.id))) continue;
       const t = mountWithStrategy(entry, el, true, hydrateStrategy(entry, el), function() { return hydrateAOTIsland(entry, el, null); });
       if (t) tasks.push(t);
@@ -516,16 +516,16 @@
     if (tasks.length > 0) await Promise.all(tasks);
   }
 
-  function dispatchAOTIslandAction(islandID, handlerName, eventData) {
-    const reg = ensureIslandRegistry();
-    const rec = reg && reg.get(islandID);
+  function dispatchAOTIslandAction(islandID: any, handlerName: any, eventData: any) {
+    const reg: any = ensureIslandRegistry();
+    const rec: any = reg && reg.get(islandID);
     if (!rec) return false;
     if (rec.dispatch) return rec.dispatch(handlerName, eventData);
-    if (rec.resume) return rec.resume().then(function(r) { return r && r.dispatch ? r.dispatch(handlerName, eventData) : ""; });
+    if (rec.resume) return rec.resume().then(function(r: any) { return r && r.dispatch ? r.dispatch(handlerName, eventData) : ""; });
     return false;
   }
 
-  async function hydrateIsland(entry) {
+  async function hydrateIsland(entry: any) {
     const root = islandRoot(entry);
     if (!root || entry.static) return;
     const strat = hydrateStrategy(entry, root);
@@ -535,15 +535,15 @@
       : async function() {
         const program = await loadIslandProgram(entry, root);
         if (!isLiveTarget(entry, root) || !program || !runIslandHydration(entry, root, program)) return;
-        rememberHydratedIsland(entry, root, gosxHost.events.setup(root, entry.id, entry.events), strat || "load", "wasm");
+        rememberHydratedIsland(entry, root, (gosxHost.events as any)?.setup(root, entry.id, entry.events), strat || "load", "wasm");
       };
     await mountWithStrategy(entry, root, aot, strat, run);
   }
 
-  async function hydrateComputeIsland(entry) {
+  async function hydrateComputeIsland(entry: any) {
     if (!entry || entry.static) return;
     await prepareRuntimeCapabilityProbe(entry);
-    const capabilityStatus = runtimeCapabilityStatus(entry);
+    const capabilityStatus: any = runtimeCapabilityStatus(entry);
     if (!capabilityStatus.ok) {
       const missing = capabilityStatus.missing.join(" ");
       const baseMsg = "missing required compute island capabilities";
@@ -557,20 +557,20 @@
     rememberHydratedComputeIsland(entry);
   }
 
-  function islandRoot(entry) {
-    const root = document.getElementById(entry.id);
+  function islandRoot(entry: any) {
+    const root: any = document.getElementById(entry.id);
     if (!root) console.warn("[gosx] missing root", entry.id);
     return root;
   }
 
-  async function loadIslandProgram(entry, root) {
-    const programFormat = inferProgramFormat(entry);
+  async function loadIslandProgram(entry: any, root: any) {
+    const programFormat: any = inferProgramFormat(entry);
     if (!entry.programRef) {
       emitHostError("island", "missing programRef", entry);
       reportIssue(entry, "program", "missing programRef:" + entry.id, "server", root);
       return null;
     }
-    const programData = await fetchProgram(entry.programRef, programFormat);
+    const programData: any = await fetchProgram(entry.programRef, programFormat);
     if (programData === null) {
       reportIssue(entry, "program", "program fetch:" + entry.id, "server", root);
       return null;
@@ -578,7 +578,7 @@
     return { data: programData, format: programFormat };
   }
 
-  function runHydrationFn(entry, root, program, scope, fallback, hydrateFn) {
+  function runHydrationFn(entry: any, root: any, program: any, scope: any, fallback: any, hydrateFn: any) {
     const prefix = "failed to hydrate " + scope;
     if (typeof hydrateFn !== "function") {
       reportIssue(entry, "hydrate", "no hydrate:" + scope + " " + entry.id, fallback, root, null, scope);
@@ -592,21 +592,21 @@
         return false;
       }
       return true;
-    } catch (e) {
+    } catch (e: any) {
       reportIssue(entry, "hydrate", prefix + " " + entry.id, fallback, root, e, scope);
       return false;
     }
   }
 
-  function runIslandHydration(entry, root, program) {
+  function runIslandHydration(entry: any, root: any, program: any) {
     return runHydrationFn(entry, root, program, "island", "server", window.__gosx_hydrate);
   }
 
-  function runComputeIslandHydration(entry, program) {
+  function runComputeIslandHydration(entry: any, program: any) {
     return runHydrationFn(entry, null, program, "compute-island", "none", typeof window.__gosx_hydrate_compute === "function" ? window.__gosx_hydrate_compute : window.__gosx_hydrate);
   }
 
-  function rememberHydratedIsland(entry, root, listeners, strategy, backend) {
+  function rememberHydratedIsland(entry: any, root: any, listeners: any, strategy: any, backend?: any) {
     setIslandRecord(entry, root, "hydrated", {
       listeners: listeners,
       strategy: strategy,
@@ -615,26 +615,26 @@
     }, true);
   }
 
-  function rememberHydratedComputeIsland(entry) {
-    const g = window.__gosx;
+  function rememberHydratedComputeIsland(entry: any) {
+    const g: any = window.__gosx;
     (g.computeIslands || (g.computeIslands = new Map())).set(entry.id, { component: entry.component, capabilities: capabilityList(entry) });
   }
 
-  async function hydrateAllIslands(manifest) {
-    const catchLog = function(label) { return function(e) { console.error("[gosx]", label, e); }; };
-    const mapRun = function(arr, fn) { return (Array.isArray(arr) ? arr : []).map(function(e) { return fn(e).catch(catchLog(e.id)); }); };
+  async function hydrateAllIslands(manifest: any) {
+    const catchLog = function(label: any) { return function(e: any) { console.error("[gosx]", label, e); }; };
+    const mapRun = function(arr: any, fn: any) { return (Array.isArray(arr) ? arr : []).map(function(e: any) { return fn(e).catch(catchLog(e.id)); }); };
     await Promise.all(mapRun(manifest && manifest.islands, hydrateIsland).concat(mapRun(manifest && manifest.computeIslands, hydrateComputeIsland), hydrateResumableElements().catch(catchLog("resumable"))));
   }
 
-  const baseDispose = gosxHost.islands && gosxHost.islands.dispose;
+  const baseDispose = (gosxHost.islands as any)?.dispose;
   if (typeof baseDispose === "function") {
-    const wrappedDispose = function(id) {
-      const reg = ensureIslandRegistry();
-      const rec = reg && reg.get(id);
-      if (rec && rec.cancel) try { rec.cancel(); } catch (_) {}
+    const wrappedDispose = function(id: any) {
+      const reg: any = ensureIslandRegistry();
+      const rec: any = reg && reg.get(id);
+      if (rec && rec.cancel) try { rec.cancel(); } catch (_: any) {}
       return baseDispose(id);
     };
-    gosxHost.islands.dispose = wrappedDispose;
+    (gosxHost.islands as any).dispose = wrappedDispose;
     gosxHostCompatibility.install("__gosx_dispose_island", wrappedDispose);
   }
 

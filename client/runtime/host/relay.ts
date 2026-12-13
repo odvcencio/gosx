@@ -27,7 +27,39 @@
 (function() {
   "use strict";
 
-  const gosxHost = window.__gosx.host;
+  type RelayConfig = { prefix: string; allowedOrigin: string };
+  type RelayPeerTarget = { postMessage(message: unknown, targetOrigin: string): void };
+  type RelayPeer = { target: RelayPeerTarget; origin: string | null };
+  type RelayInbound = { name: string; valueJSON: string; origin: string };
+  type RelayState = {
+    configs: RelayConfig[];
+    peers: RelayPeer[];
+    configured: boolean;
+    listening: boolean;
+    preview?: boolean;
+    inboundBuffer?: RelayInbound[];
+    isPreview?: () => boolean;
+    configure?: (configs: unknown) => void;
+    registerPeer?: (target: RelayPeerTarget, origin?: unknown) => void;
+    send?: (name: string, valueJSON?: unknown) => void;
+    flushInboundBuffer?: () => void;
+  };
+  type RelayHost = {
+    compatibility: { install: (name: string, value: unknown) => void };
+    relay?: {
+      send: (name: string, valueJSON?: unknown) => void;
+      isPreview: () => boolean;
+      configure: (configs: unknown) => void;
+      registerPeer: (target: RelayPeerTarget, origin?: unknown) => void;
+      flushInbound: () => void;
+    };
+  };
+  type RelayWindow = Window & {
+    __gosx: { host: RelayHost; relay?: RelayState };
+    __gosx_relay_dispatch_inbound?: (name: string, valueJSON: string, origin: string) => void;
+  };
+  const relayWindow = window as unknown as RelayWindow;
+  const gosxHost = relayWindow.__gosx.host;
   const gosxHostCompatibility = gosxHost.compatibility;
 
   if (typeof window === "undefined") {
@@ -36,22 +68,22 @@
 
   const MESSAGE_TYPE = "gosx:shared-signal";
 
-  function ensureRelayState() {
+  function ensureRelayState(): RelayState {
     // compatibility.ts creates the namespace even when relay loads before the
     // regular bootstrap in an embedded frame.
-    if (!window.__gosx.relay) {
-      window.__gosx.relay = {
+    if (!relayWindow.__gosx.relay) {
+      relayWindow.__gosx.relay = {
         configs: [],
         peers: [],
         configured: false,
         listening: false,
       };
     }
-    return window.__gosx.relay;
+    return relayWindow.__gosx.relay as RelayState;
   }
 
   // Keep preview context across soft navigation and reloads in the same tab.
-  function isPreview() {
+  function isPreview(): boolean {
     const state = ensureRelayState();
     state.preview = state.preview || /[?&]gosx-preview=1(&|$)/.test(location.search) || window.parent !== window;
     try {
@@ -64,7 +96,7 @@
   // configure pushes the relay configurations from the WASM-side. Idempotent
   // per (prefix, allowedOrigin) pair. Emits a console warning for any
   // dev-mode "*" origin so production deployments can audit.
-  function configure(configs) {
+  function configure(configs: unknown): void {
     const state = ensureRelayState();
     if (!Array.isArray(configs)) {
       return;
@@ -77,7 +109,7 @@
         continue;
       }
       const allowedOrigin = cfg.allowedOrigin;
-      const existing = state.configs.find((c) => c.prefix === cfg.prefix && c.allowedOrigin === allowedOrigin);
+      const existing = state.configs.find((c: RelayConfig) => c.prefix === cfg.prefix && c.allowedOrigin === allowedOrigin);
       if (existing) {
         continue;
       }
@@ -100,7 +132,7 @@
     ensureMessageListener(state);
   }
 
-  function matchPrefix(state, name) {
+  function matchPrefix(state: RelayState, name: unknown): RelayConfig | null {
     if (typeof name !== "string" || name === "") {
       return null;
     }
@@ -112,7 +144,7 @@
     return null;
   }
 
-  function originAllowed(cfg, origin) {
+  function originAllowed(cfg: RelayConfig | null, origin: string): boolean {
     if (!cfg) {
       return false;
     }
@@ -122,7 +154,7 @@
     return cfg.allowedOrigin === origin;
   }
 
-  function registeredSource(state, source, origin) {
+  function registeredSource(state: RelayState, source: unknown, origin: string): boolean {
     if (!source) {
       return false;
     }
@@ -134,7 +166,7 @@
     return false;
   }
 
-  function autoRegisterPeers(state) {
+  function autoRegisterPeers(state: RelayState): void {
     // Storefront-iframe-side: parent is the editor.
     try {
       if (window.parent && window.parent !== window) {
@@ -162,7 +194,7 @@
     }
   }
 
-  function registerPeerInternal(state, target, origin) {
+  function registerPeerInternal(state: RelayState, target: RelayPeerTarget | null | undefined, origin: string | null): void {
     if (!target) {
       return;
     }
@@ -179,7 +211,7 @@
 
   // registerPeer is the explicit API for callers that need precise control
   // (e.g. after iframe load events, multi-iframe editors).
-  function registerPeer(target, origin) {
+  function registerPeer(target: RelayPeerTarget | null | undefined, origin?: unknown): void {
     const state = ensureRelayState();
     registerPeerInternal(state, target, typeof origin === "string" ? origin : null);
   }
@@ -187,7 +219,7 @@
   // send is invoked by the WASM-side when a relayed-prefix signal write
   // happens locally. Posts to every registered peer with the configured
   // allowed origin (or "*" in dev mode).
-  function send(name, valueJSON) {
+  function send(name: string, valueJSON?: unknown): void {
     const state = ensureRelayState();
     const cfg = matchPrefix(state, name);
     if (!cfg) {
@@ -216,14 +248,14 @@
     }
   }
 
-  function ensureMessageListener(state) {
+  function ensureMessageListener(state: RelayState): void {
     if (state.listening) {
       return;
     }
     if (typeof window.addEventListener !== "function") {
       return;
     }
-    window.addEventListener("message", function(event) {
+    window.addEventListener("message", function(event: MessageEvent) {
       if (!event || !event.data || event.data.type !== MESSAGE_TYPE) {
         return;
       }
@@ -256,7 +288,7 @@
         }
         return;
       }
-      const dispatch = window.__gosx_relay_dispatch_inbound;
+      const dispatch = relayWindow.__gosx_relay_dispatch_inbound;
       if (typeof dispatch !== "function") {
         // WASM-side not ready yet — buffer briefly via deferred queue.
         const buffer = state.inboundBuffer || (state.inboundBuffer = []);
@@ -279,12 +311,12 @@
   // flushInboundBuffer is called by the WASM-side after it registers
   // __gosx_relay_dispatch_inbound, to deliver any messages that arrived
   // before the WASM Bridge was ready.
-  function flushInboundBuffer() {
+  function flushInboundBuffer(): void {
     const state = ensureRelayState();
     if (!state.inboundBuffer || state.inboundBuffer.length === 0) {
       return;
     }
-    const dispatch = window.__gosx_relay_dispatch_inbound;
+    const dispatch = relayWindow.__gosx_relay_dispatch_inbound;
     if (typeof dispatch !== "function") {
       return;
     }

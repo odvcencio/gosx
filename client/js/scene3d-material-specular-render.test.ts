@@ -24,11 +24,11 @@ const ts = require("../runtime/node_modules/typescript");
 const srcDir = path.join(__dirname, "bootstrap-src");
 const SHARED_API_EXPORT_MARKER = "// Scene3D shared API";
 
-function readBootstrapSource(name) {
+function readBootstrapSource(name: any) {
   return fs.readFileSync(path.join(srcDir, name), "utf8");
 }
 
-function readSceneRuntimeSource(name) {
+function readSceneRuntimeSource(name: any) {
   return fs.readFileSync(path.join(__dirname, "..", "runtime", "scene3d", name), "utf8");
 }
 
@@ -37,17 +37,17 @@ const gltfSource = ts.transpileModule(readSceneRuntimeSource("gltf.ts"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
-function trimBeforeSharedApiExport(source) {
+function trimBeforeSharedApiExport(source: any) {
   const at = source.indexOf(SHARED_API_EXPORT_MARKER);
   assert.ok(at >= 0, "core '// Scene3D shared API' export marker located");
   return source.slice(0, at);
 }
 
-function runFragment(context, source, filename) {
+function runFragment(context: any, source: any, filename: any) {
   vm.runInContext(source, context, { filename });
 }
 
-function sliceBetween(source, startMarker, endMarker) {
+function sliceBetween(source: any, startMarker: any, endMarker: any) {
   const start = source.indexOf(startMarker);
   assert.ok(start >= 0, "start marker located: " + startMarker);
   const end = source.indexOf(endMarker, start + startMarker.length);
@@ -74,16 +74,16 @@ function createSceneCoreContext() {
   return context;
 }
 
-function callIn(context, expression) {
+function callIn(context: any, expression: any) {
   return vm.runInContext(expression, context, { filename: "scene-specular-expression.js" });
 }
 
-const close6 = (actual, expected) => Math.abs(actual - expected) <= 1e-6;
+const close6 = (actual: any, expected: any) => Math.abs(actual - expected) <= 1e-6;
 
 // Spec formula used only to compute expectations: F0 = ((ior-1)/(ior+1))^2,
 // with ior 0 pinning the dielectric Fresnel to 1. The functions under test
 // are the production implementations.
-function expectedDielectricF0(ior) {
+function expectedDielectricF0(ior: any) {
   return ior === 0 ? 1 : Math.fround(((ior - 1) / (ior + 1)) ** 2);
 }
 
@@ -178,7 +178,7 @@ function setupWebGLRenderer() {
   return { source, context };
 }
 
-function webglUpload(context, literal) {
+function webglUpload(context: any, literal: any) {
   return callIn(context,
     "(() => { const gl = recordingGL(); const uniforms = uniformSlots();" +
     "uploadMaterial(gl, uniforms, " + literal + ", null);" +
@@ -202,7 +202,7 @@ test("imported PBR factors reach single-skin and GPU palette crowd uniforms", ()
     ],
   };
   const documentLiteral = JSON.stringify(document);
-  const importAndUpload = (index, skinKind) => callIn(context,
+  const importAndUpload = (index: any, skinKind: any) => callIn(context,
     '(() => {' +
       'const imported = gltfExtractMaterial(' + documentLiteral + ', ' + index + ', null);' +
       'const object = normalizeSceneObject({ kind: "mesh", material: imported' +
