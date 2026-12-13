@@ -562,7 +562,14 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_deformable_api",
 		// Host-set trusted preview-relay pairs read by the WASM runtime
 		// (client/wasm/cross_frame.go); absent entries authorize nothing.
-		"__gosx_preview_trusted_relays"))
+		"__gosx_preview_trusted_relays",
+		// Lazy Scene3D pose-interpolation chunk (bootstrap-feature-scene3d-pose-interp.js);
+		// bootstrap.js retains them inline, so they are full-anchor-only.
+		"__gosx_load_pose_interp",
+		"__gosx_scene3d_pose_interp_api",
+		// Lazy Scene3D Radiance HDR chunk (bootstrap-feature-scene3d-hdr.js);
+		// bootstrap.js retains it inline, so it is full-anchor-only.
+		"__gosx_scene3d_hdr_api"))
 	if !equalStrings(audit.Reconciliation.MissingFromAnchor, wantReceiptOnly) {
 		t.Fatalf("receipt-only names = %+v, want %+v", audit.Reconciliation.MissingFromAnchor, wantReceiptOnly)
 	}

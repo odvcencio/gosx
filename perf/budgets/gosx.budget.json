@@ -1,305 +1,3282 @@
 {
   "schema": "gosx.budget/v2",
-  "profile": {"file":"perf/profiles/mid-tier-mobile.v1.json","sha256":"9b0a475dcf760674ed2bbd9a104bcf07c0303918f2c95b99ce1931729b202343"},
-  "coefficients": {"file":"perf/profiles/mid-tier-mobile.v1.coefficients.json","sha256":"f4f3f9387f4e439444e92f09f3a744466fbf0a49767b5b94f661f583c1f99210"},
-  "toolchain": {"file":"perf/toolchain/v1.json","sha256":"64f5f8af8d10c18a1e92b41d21d8d9fd4801aa8017cad0b351b9e82435c0dc27"},
-  "fixtures": {"file":"perf/fixtures/catalog.v1.json","sha256":"cda9ebc0d060f7cebfaea47d7e83806514c2661331e08dec61aff66a1a79ebd1"},
-  "tripwire": {"minBytes":1024,"fractionPPM":10000},
+  "profile": {
+    "file": "perf/profiles/mid-tier-mobile.v1.json",
+    "sha256": "9b0a475dcf760674ed2bbd9a104bcf07c0303918f2c95b99ce1931729b202343"
+  },
+  "coefficients": {
+    "file": "perf/profiles/mid-tier-mobile.v1.coefficients.json",
+    "sha256": "f4f3f9387f4e439444e92f09f3a744466fbf0a49767b5b94f661f583c1f99210"
+  },
+  "toolchain": {
+    "file": "perf/toolchain/v1.json",
+    "sha256": "64f5f8af8d10c18a1e92b41d21d8d9fd4801aa8017cad0b351b9e82435c0dc27"
+  },
+  "fixtures": {
+    "file": "perf/fixtures/catalog.v1.json",
+    "sha256": "0cb87a4c122e09f5dc0925bbc6a693a30f9dc1de010aa2105d245b7737c530e8"
+  },
+  "tripwire": {
+    "minBytes": 1024,
+    "fractionPPM": 10000
+  },
   "pageTypes": {
     "engine/js": {
       "network": "p75",
-      "goals": [{"metric":"engine_first_tick","max":3500,"unit":"ms"}],
+      "goals": [
+        {
+          "metric": "engine_first_tick",
+          "max": 3500,
+          "unit": "ms"
+        }
+      ],
       "primaryMetric": "engine_first_tick",
-      "mix": {"jsPPM":650000,"wasmPPM":0,"programPPM":0,"otherPPM":350000,"wasmExpansionNumerator":100,"wasmExpansionDenominator":100},
+      "mix": {
+        "jsPPM": 650000,
+        "wasmPPM": 0,
+        "programPPM": 0,
+        "otherPPM": 350000,
+        "wasmExpansionNumerator": 100,
+        "wasmExpansionDenominator": 100
+      },
       "appReserveBytes": 51200,
       "minAppPPM": 500000,
-      "workload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":1,"wasmModules":0},
-      "allocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"2ad30130699fc65db6caf1356c315e23e2ee3d1f046538392441acff8bd8d3fd","totalBytes":771072,"appCriticalReserveBytes":51200,"minAppBytes":360448,"frameworkBytes":359424,"steps":[{"name":"window","numerator":"2900000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"8050976","denominator":"9","unit":"us"},{"name":"cpu","numerator":"10023936","denominator":"5","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"121088000","denominator":"157","unit":"B"},{"name":"total","numerator":"771072","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"51200","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"360448","denominator":"1","unit":"B"},{"name":"framework","numerator":"359424","denominator":"1","unit":"B"}]},
+      "workload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 1,
+        "wasmModules": 0
+      },
+      "allocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "4ad4fa215503a58a047d695001c1042848fac25db40b2fda2e2a3157c2f7b4d0",
+        "totalBytes": 771072,
+        "appCriticalReserveBytes": 51200,
+        "minAppBytes": 360448,
+        "frameworkBytes": 359424,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "2900000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "8050976",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "10023936",
+            "denominator": "5",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "121088000",
+            "denominator": "157",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "771072",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "51200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "360448",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "359424",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
       "memory": null,
-      "requiredPolicies": ["html-compressed","assets-compressed","no-cookie","immutable-hashed","runtime-hashed","no-inline-runtime","html-shareable"],
+      "requiredPolicies": [
+        "html-compressed",
+        "assets-compressed",
+        "no-cookie",
+        "immutable-hashed",
+        "runtime-hashed",
+        "no-inline-runtime",
+        "html-shareable"
+      ],
       "coefficientSet": "illustrative-cold",
-      "afterReadyWorkload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "afterReadyAllocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"bc0452fe119d55ceb7b9320df7e3975e6668c4e6e52c0d8ae8680cc4563cc7ad","totalBytes":140288,"appCriticalReserveBytes":0,"minAppBytes":70656,"frameworkBytes":69632,"steps":[{"name":"window","numerator":"700000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"333856","denominator":"1","unit":"us"},{"name":"cpu","numerator":"1823744","denominator":"5","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"22088000","denominator":"157","unit":"B"},{"name":"total","numerator":"140288","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"70656","denominator":"1","unit":"B"},{"name":"framework","numerator":"69632","denominator":"1","unit":"B"}]},
-      "wireEnvelope": {"kind":"production","compressor":"canonical","totalBytes":771072},
+      "afterReadyWorkload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "afterReadyAllocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "da5edcab884e660f6b7a745bc60342f05ab65952601fbf1dd709542a0578bf8f",
+        "totalBytes": 140288,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 70656,
+        "frameworkBytes": 69632,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "700000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "333856",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "1823744",
+            "denominator": "5",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "22088000",
+            "denominator": "157",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "140288",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "70656",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "69632",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
+      "wireEnvelope": {
+        "kind": "production",
+        "compressor": "canonical",
+        "totalBytes": 771072
+      },
       "backend": "none"
     },
     "engine/shared": {
       "network": "p75",
-      "goals": [{"metric":"engine_first_tick","max":3500,"unit":"ms"}],
+      "goals": [
+        {
+          "metric": "engine_first_tick",
+          "max": 3500,
+          "unit": "ms"
+        }
+      ],
       "primaryMetric": "engine_first_tick",
-      "mix": {"jsPPM":250000,"wasmPPM":650000,"programPPM":0,"otherPPM":100000,"wasmExpansionNumerator":343,"wasmExpansionDenominator":100},
+      "mix": {
+        "jsPPM": 250000,
+        "wasmPPM": 650000,
+        "programPPM": 0,
+        "otherPPM": 100000,
+        "wasmExpansionNumerator": 343,
+        "wasmExpansionDenominator": 100
+      },
       "appReserveBytes": 51200,
       "minAppPPM": 500000,
-      "workload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":1,"wasmModules":1},
-      "allocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"7022aec300191ad0750c490999143c1c79e9ed9edf44ba49ba996bfdcd85d065","totalBytes":1241088,"appCriticalReserveBytes":51200,"minAppBytes":594944,"frameworkBytes":594944,"steps":[{"name":"window","numerator":"2900000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"11811104","denominator":"9","unit":"us"},{"name":"cpu","numerator":"198370464","denominator":"125","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"387481600000","denominator":"312131","unit":"B"},{"name":"total","numerator":"1241088","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"51200","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"594944","denominator":"1","unit":"B"},{"name":"framework","numerator":"594944","denominator":"1","unit":"B"}]},
+      "workload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 1,
+        "wasmModules": 1
+      },
+      "allocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "afcc95ad11deb1f9eac9f236d435065eb8bbb872d3e3ec86068de290afedbfcb",
+        "totalBytes": 1241088,
+        "appCriticalReserveBytes": 51200,
+        "minAppBytes": 594944,
+        "frameworkBytes": 594944,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "2900000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "11811104",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "198370464",
+            "denominator": "125",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "387481600000",
+            "denominator": "312131",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "1241088",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "51200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "594944",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "594944",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
       "memory": null,
-      "requiredPolicies": ["html-compressed","assets-compressed","no-cookie","immutable-hashed","runtime-hashed","no-inline-runtime","html-shareable"],
+      "requiredPolicies": [
+        "html-compressed",
+        "assets-compressed",
+        "no-cookie",
+        "immutable-hashed",
+        "runtime-hashed",
+        "no-inline-runtime",
+        "html-shareable"
+      ],
       "coefficientSet": "illustrative-cold",
-      "afterReadyWorkload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "afterReadyAllocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"a9938f23520653b2bd9da1acdbe1f02fd35955cad9a98d0c4d10d26bf2bac5a6","totalBytes":226304,"appCriticalReserveBytes":0,"minAppBytes":113664,"frameworkBytes":112640,"steps":[{"name":"window","numerator":"700000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"1230944","denominator":"3","unit":"us"},{"name":"cpu","numerator":"36171512","denominator":"125","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"70681600000","denominator":"312131","unit":"B"},{"name":"total","numerator":"226304","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"113664","denominator":"1","unit":"B"},{"name":"framework","numerator":"112640","denominator":"1","unit":"B"}]},
-      "wireEnvelope": {"kind":"production","compressor":"canonical","totalBytes":1241088},
+      "afterReadyWorkload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "afterReadyAllocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "2592fbf0f39e69d83cb926a4b87719172c43009f87380586ad49f1e8588485ee",
+        "totalBytes": 226304,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 113664,
+        "frameworkBytes": 112640,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "700000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "1230944",
+            "denominator": "3",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "36171512",
+            "denominator": "125",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "70681600000",
+            "denominator": "312131",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "226304",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "113664",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "112640",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
+      "wireEnvelope": {
+        "kind": "production",
+        "compressor": "canonical",
+        "totalBytes": 1241088
+      },
       "backend": "none"
     },
     "enhanced": {
       "network": "slow4g",
-      "goals": [{"metric":"lcp","max":2000,"unit":"ms"}],
+      "goals": [
+        {
+          "metric": "lcp",
+          "max": 2000,
+          "unit": "ms"
+        }
+      ],
       "primaryMetric": "lcp",
-      "mix": {"jsPPM":650000,"wasmPPM":0,"programPPM":0,"otherPPM":350000,"wasmExpansionNumerator":100,"wasmExpansionDenominator":100},
+      "mix": {
+        "jsPPM": 650000,
+        "wasmPPM": 0,
+        "programPPM": 0,
+        "otherPPM": 350000,
+        "wasmExpansionNumerator": 100,
+        "wasmExpansionDenominator": 100
+      },
       "appReserveBytes": 51200,
       "minAppPPM": 500000,
-      "workload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "allocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"fdf4330d412309bdf160fa13ae0b6d23bbc02211ef880f5635ff910466e950a0","totalBytes":148480,"appCriticalReserveBytes":51200,"minAppBytes":49152,"frameworkBytes":48128,"steps":[{"name":"window","numerator":"1200000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"12978125","denominator":"16","unit":"us"},{"name":"cpu","numerator":"386048","denominator":"1","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"712875000","denominator":"4789","unit":"B"},{"name":"total","numerator":"148480","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"51200","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"49152","denominator":"1","unit":"B"},{"name":"framework","numerator":"48128","denominator":"1","unit":"B"}]},
+      "workload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "allocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "5a9bbb9b9799873b183ab68826ae14c5ddf87102e499f920316271b01fa38af8",
+        "totalBytes": 148480,
+        "appCriticalReserveBytes": 51200,
+        "minAppBytes": 49152,
+        "frameworkBytes": 48128,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "1200000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "12978125",
+            "denominator": "16",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "386048",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "712875000",
+            "denominator": "4789",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "148480",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "51200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "49152",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "48128",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
       "memory": null,
-      "requiredPolicies": ["html-compressed","assets-compressed","no-cookie","immutable-hashed","runtime-hashed","no-inline-runtime","html-shareable"],
+      "requiredPolicies": [
+        "html-compressed",
+        "assets-compressed",
+        "no-cookie",
+        "immutable-hashed",
+        "runtime-hashed",
+        "no-inline-runtime",
+        "html-shareable"
+      ],
       "coefficientSet": "illustrative-cold",
-      "afterReadyWorkload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "afterReadyAllocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"0c482a58265985e269006ebf07eda6d8343403425c9deb35103dfde0da6e24fc","totalBytes":74752,"appCriticalReserveBytes":0,"minAppBytes":37888,"frameworkBytes":36864,"steps":[{"name":"window","numerator":"650000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"7218125","denominator":"16","unit":"us"},{"name":"cpu","numerator":"971776","denominator":"5","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"360875000","denominator":"4789","unit":"B"},{"name":"total","numerator":"74752","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"37888","denominator":"1","unit":"B"},{"name":"framework","numerator":"36864","denominator":"1","unit":"B"}]},
-      "wireEnvelope": {"kind":"production","compressor":"canonical","totalBytes":148480},
+      "afterReadyWorkload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "afterReadyAllocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "000fee275f87e88415421572075ac102e5187535069d94bb54fb929a9fa2d893",
+        "totalBytes": 74752,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 37888,
+        "frameworkBytes": 36864,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "650000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "7218125",
+            "denominator": "16",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "971776",
+            "denominator": "5",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "360875000",
+            "denominator": "4789",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "74752",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "37888",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "36864",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
+      "wireEnvelope": {
+        "kind": "production",
+        "compressor": "canonical",
+        "totalBytes": 148480
+      },
       "backend": "none"
     },
     "game/js-webgl2": {
       "network": "p75",
-      "goals": [{"metric":"fif","max":3000,"unit":"ms"}],
+      "goals": [
+        {
+          "metric": "fif",
+          "max": 3000,
+          "unit": "ms"
+        }
+      ],
       "primaryMetric": "fif",
-      "mix": {"jsPPM":750000,"wasmPPM":0,"programPPM":0,"otherPPM":250000,"wasmExpansionNumerator":100,"wasmExpansionDenominator":100},
+      "mix": {
+        "jsPPM": 750000,
+        "wasmPPM": 0,
+        "programPPM": 0,
+        "otherPPM": 250000,
+        "wasmExpansionNumerator": 100,
+        "wasmExpansionDenominator": 100
+      },
       "appReserveBytes": 51200,
       "minAppPPM": 500000,
-      "workload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":1,"wasmModules":0},
-      "allocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"14fbd77628e1c1090513553abf465400fc6a86b692d2a776c914e1f9c1dd9ad5","totalBytes":563200,"appCriticalReserveBytes":51200,"minAppBytes":256000,"frameworkBytes":256000,"steps":[{"name":"window","numerator":"2400000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"6388000","denominator":"9","unit":"us"},{"name":"cpu","numerator":"1689600","denominator":"1","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"563360","denominator":"1","unit":"B"},{"name":"total","numerator":"563200","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"51200","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"256000","denominator":"1","unit":"B"},{"name":"framework","numerator":"256000","denominator":"1","unit":"B"}]},
+      "workload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 1,
+        "wasmModules": 0
+      },
+      "allocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "10f7d960d6824b820bd3983d0313c25daf9ead0da2cb562d30c9adb7b082e269",
+        "totalBytes": 563200,
+        "appCriticalReserveBytes": 51200,
+        "minAppBytes": 256000,
+        "frameworkBytes": 256000,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "2400000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "6388000",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "1689600",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "563360",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "563200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "51200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "256000",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "256000",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
       "memory": null,
-      "requiredPolicies": ["html-compressed","assets-compressed","no-cookie","immutable-hashed","runtime-hashed","no-inline-runtime","html-shareable"],
+      "requiredPolicies": [
+        "html-compressed",
+        "assets-compressed",
+        "no-cookie",
+        "immutable-hashed",
+        "runtime-hashed",
+        "no-inline-runtime",
+        "html-shareable"
+      ],
       "coefficientSet": "illustrative-cold-webgl2",
-      "afterReadyWorkload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "afterReadyAllocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"524f67caa0538acb4fe70d5252499023f556ae46520b69d9ae67651dac81961c","totalBytes":125952,"appCriticalReserveBytes":0,"minAppBytes":63488,"frameworkBytes":62464,"steps":[{"name":"window","numerator":"700000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"2890016","denominator":"9","unit":"us"},{"name":"cpu","numerator":"377856","denominator":"1","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"883520","denominator":"7","unit":"B"},{"name":"total","numerator":"125952","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"63488","denominator":"1","unit":"B"},{"name":"framework","numerator":"62464","denominator":"1","unit":"B"}]},
-      "wireEnvelope": {"kind":"production","compressor":"canonical","totalBytes":563200},
+      "afterReadyWorkload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "afterReadyAllocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "fc6385a8ac40de4a02043472817ac5fbf804a9c8d6b8e8d0e8c13d9dcd6748e6",
+        "totalBytes": 125952,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 63488,
+        "frameworkBytes": 62464,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "700000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "2890016",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "377856",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "883520",
+            "denominator": "7",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "125952",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "63488",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "62464",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
+      "wireEnvelope": {
+        "kind": "production",
+        "compressor": "canonical",
+        "totalBytes": 563200
+      },
       "backend": "webgl2"
     },
     "game/js-webgpu": {
       "network": "p75",
-      "goals": [{"metric":"fif","max":3000,"unit":"ms"}],
+      "goals": [
+        {
+          "metric": "fif",
+          "max": 3000,
+          "unit": "ms"
+        }
+      ],
       "primaryMetric": "fif",
-      "mix": {"jsPPM":750000,"wasmPPM":0,"programPPM":0,"otherPPM":250000,"wasmExpansionNumerator":100,"wasmExpansionDenominator":100},
+      "mix": {
+        "jsPPM": 750000,
+        "wasmPPM": 0,
+        "programPPM": 0,
+        "otherPPM": 250000,
+        "wasmExpansionNumerator": 100,
+        "wasmExpansionDenominator": 100
+      },
       "appReserveBytes": 51200,
       "minAppPPM": 500000,
-      "workload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":1,"wasmModules":0},
-      "allocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"b0fd1c701fd11cf8694d69793961b1fe5f9ea7081465a1baa96680fdb18dc114","totalBytes":563200,"appCriticalReserveBytes":51200,"minAppBytes":256000,"frameworkBytes":256000,"steps":[{"name":"window","numerator":"2400000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"6388000","denominator":"9","unit":"us"},{"name":"cpu","numerator":"1689600","denominator":"1","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"563360","denominator":"1","unit":"B"},{"name":"total","numerator":"563200","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"51200","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"256000","denominator":"1","unit":"B"},{"name":"framework","numerator":"256000","denominator":"1","unit":"B"}]},
+      "workload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 1,
+        "wasmModules": 0
+      },
+      "allocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "212c853695ff7f531a5929c3cc3ed5c8a9c68ac2abff6659f092547c690cb8ad",
+        "totalBytes": 563200,
+        "appCriticalReserveBytes": 51200,
+        "minAppBytes": 256000,
+        "frameworkBytes": 256000,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "2400000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "6388000",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "1689600",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "563360",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "563200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "51200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "256000",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "256000",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
       "memory": null,
-      "requiredPolicies": ["html-compressed","assets-compressed","no-cookie","immutable-hashed","runtime-hashed","no-inline-runtime","html-shareable"],
+      "requiredPolicies": [
+        "html-compressed",
+        "assets-compressed",
+        "no-cookie",
+        "immutable-hashed",
+        "runtime-hashed",
+        "no-inline-runtime",
+        "html-shareable"
+      ],
       "coefficientSet": "illustrative-cold-webgpu",
-      "afterReadyWorkload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "afterReadyAllocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"0dfbb0613355eea42ffa5c6f7024a54e961775432e4eee879246f41d9df4c34a","totalBytes":125952,"appCriticalReserveBytes":0,"minAppBytes":63488,"frameworkBytes":62464,"steps":[{"name":"window","numerator":"700000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"2890016","denominator":"9","unit":"us"},{"name":"cpu","numerator":"377856","denominator":"1","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"883520","denominator":"7","unit":"B"},{"name":"total","numerator":"125952","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"63488","denominator":"1","unit":"B"},{"name":"framework","numerator":"62464","denominator":"1","unit":"B"}]},
-      "wireEnvelope": {"kind":"production","compressor":"canonical","totalBytes":563200},
+      "afterReadyWorkload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "afterReadyAllocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "ddbf6422a60b6cf62d3a6d6fb5d6a06fb1e441a32ad5065fcdb5c4c04fdcd63c",
+        "totalBytes": 125952,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 63488,
+        "frameworkBytes": 62464,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "700000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "2890016",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "377856",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "883520",
+            "denominator": "7",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "125952",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "63488",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "62464",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
+      "wireEnvelope": {
+        "kind": "production",
+        "compressor": "canonical",
+        "totalBytes": 563200
+      },
       "backend": "webgpu"
     },
     "game/shared-webgl2": {
       "network": "p75",
-      "goals": [{"metric":"fif","max":3000,"unit":"ms"}],
+      "goals": [
+        {
+          "metric": "fif",
+          "max": 3000,
+          "unit": "ms"
+        }
+      ],
       "primaryMetric": "fif",
-      "mix": {"jsPPM":350000,"wasmPPM":600000,"programPPM":0,"otherPPM":50000,"wasmExpansionNumerator":343,"wasmExpansionDenominator":100},
+      "mix": {
+        "jsPPM": 350000,
+        "wasmPPM": 600000,
+        "programPPM": 0,
+        "otherPPM": 50000,
+        "wasmExpansionNumerator": 343,
+        "wasmExpansionDenominator": 100
+      },
       "appReserveBytes": 51200,
       "minAppPPM": 500000,
-      "workload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":1,"wasmModules":1},
-      "allocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"804c6038e3f1bc17c5da6092af7dd8713181f9f004359889620578114cec2ff3","totalBytes":860160,"appCriticalReserveBytes":51200,"minAppBytes":404480,"frameworkBytes":404480,"steps":[{"name":"window","numerator":"2400000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"8763680","denominator":"9","unit":"us"},{"name":"cpu","numerator":"35637504","denominator":"25","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"78870400000","denominator":"91661","unit":"B"},{"name":"total","numerator":"860160","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"51200","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"404480","denominator":"1","unit":"B"},{"name":"framework","numerator":"404480","denominator":"1","unit":"B"}]},
+      "workload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 1,
+        "wasmModules": 1
+      },
+      "allocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "e7569ec36524a4573ab5e3c86e26c655feb43f972935088211f751c2a9f47d98",
+        "totalBytes": 860160,
+        "appCriticalReserveBytes": 51200,
+        "minAppBytes": 404480,
+        "frameworkBytes": 404480,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "2400000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "8763680",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "35637504",
+            "denominator": "25",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "78870400000",
+            "denominator": "91661",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "860160",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "51200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "404480",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "404480",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
       "memory": null,
-      "requiredPolicies": ["html-compressed","assets-compressed","no-cookie","immutable-hashed","runtime-hashed","no-inline-runtime","html-shareable"],
+      "requiredPolicies": [
+        "html-compressed",
+        "assets-compressed",
+        "no-cookie",
+        "immutable-hashed",
+        "runtime-hashed",
+        "no-inline-runtime",
+        "html-shareable"
+      ],
       "coefficientSet": "illustrative-cold-webgl2",
-      "afterReadyWorkload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "afterReadyAllocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"f4e9a1ae5b5d31115cb10d71b91dc8f67433489f1511ed48360e0951624e717c","totalBytes":192512,"appCriticalReserveBytes":0,"minAppBytes":96256,"frameworkBytes":96256,"steps":[{"name":"window","numerator":"700000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"1140832","denominator":"3","unit":"us"},{"name":"cpu","numerator":"39880064","denominator":"125","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"17670400000","denominator":"91661","unit":"B"},{"name":"total","numerator":"192512","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"96256","denominator":"1","unit":"B"},{"name":"framework","numerator":"96256","denominator":"1","unit":"B"}]},
-      "wireEnvelope": {"kind":"production","compressor":"canonical","totalBytes":860160},
+      "afterReadyWorkload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "afterReadyAllocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "8b918402858fd775e1dda8a2ca5825eb0507c164d6e508812aacbc1c8565ea5f",
+        "totalBytes": 192512,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 96256,
+        "frameworkBytes": 96256,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "700000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "1140832",
+            "denominator": "3",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "39880064",
+            "denominator": "125",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "17670400000",
+            "denominator": "91661",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "192512",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "96256",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "96256",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
+      "wireEnvelope": {
+        "kind": "production",
+        "compressor": "canonical",
+        "totalBytes": 860160
+      },
       "backend": "webgl2"
     },
     "game/shared-webgpu": {
       "network": "p75",
-      "goals": [{"metric":"fif","max":3000,"unit":"ms"}],
+      "goals": [
+        {
+          "metric": "fif",
+          "max": 3000,
+          "unit": "ms"
+        }
+      ],
       "primaryMetric": "fif",
-      "mix": {"jsPPM":350000,"wasmPPM":600000,"programPPM":0,"otherPPM":50000,"wasmExpansionNumerator":343,"wasmExpansionDenominator":100},
+      "mix": {
+        "jsPPM": 350000,
+        "wasmPPM": 600000,
+        "programPPM": 0,
+        "otherPPM": 50000,
+        "wasmExpansionNumerator": 343,
+        "wasmExpansionDenominator": 100
+      },
       "appReserveBytes": 51200,
       "minAppPPM": 500000,
-      "workload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":1,"wasmModules":1},
-      "allocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"a810b891d364b38932dc58137d85fe9a68f6288061e0959d239b3fc14f74db98","totalBytes":860160,"appCriticalReserveBytes":51200,"minAppBytes":404480,"frameworkBytes":404480,"steps":[{"name":"window","numerator":"2400000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"8763680","denominator":"9","unit":"us"},{"name":"cpu","numerator":"35637504","denominator":"25","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"78870400000","denominator":"91661","unit":"B"},{"name":"total","numerator":"860160","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"51200","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"404480","denominator":"1","unit":"B"},{"name":"framework","numerator":"404480","denominator":"1","unit":"B"}]},
+      "workload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 1,
+        "wasmModules": 1
+      },
+      "allocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "a8ff7f5e6b1be4c562df914cf7d5cededa599e04068a731f62301bda5ffaebf4",
+        "totalBytes": 860160,
+        "appCriticalReserveBytes": 51200,
+        "minAppBytes": 404480,
+        "frameworkBytes": 404480,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "2400000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "8763680",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "35637504",
+            "denominator": "25",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "78870400000",
+            "denominator": "91661",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "860160",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "51200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "404480",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "404480",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
       "memory": null,
-      "requiredPolicies": ["html-compressed","assets-compressed","no-cookie","immutable-hashed","runtime-hashed","no-inline-runtime","html-shareable"],
+      "requiredPolicies": [
+        "html-compressed",
+        "assets-compressed",
+        "no-cookie",
+        "immutable-hashed",
+        "runtime-hashed",
+        "no-inline-runtime",
+        "html-shareable"
+      ],
       "coefficientSet": "illustrative-cold-webgpu",
-      "afterReadyWorkload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "afterReadyAllocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"23b0b87a88bd82213fbb28bcd2d0492622ebc104f6f5e65ff16f01fb5c7e230c","totalBytes":192512,"appCriticalReserveBytes":0,"minAppBytes":96256,"frameworkBytes":96256,"steps":[{"name":"window","numerator":"700000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"1140832","denominator":"3","unit":"us"},{"name":"cpu","numerator":"39880064","denominator":"125","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"17670400000","denominator":"91661","unit":"B"},{"name":"total","numerator":"192512","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"96256","denominator":"1","unit":"B"},{"name":"framework","numerator":"96256","denominator":"1","unit":"B"}]},
-      "wireEnvelope": {"kind":"production","compressor":"canonical","totalBytes":860160},
+      "afterReadyWorkload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "afterReadyAllocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "f72c3291384cf035e60e4fa95f910609e01b01edd673425e1adb53888bbead8c",
+        "totalBytes": 192512,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 96256,
+        "frameworkBytes": 96256,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "700000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "1140832",
+            "denominator": "3",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "39880064",
+            "denominator": "125",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "17670400000",
+            "denominator": "91661",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "192512",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "96256",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "96256",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
+      "wireEnvelope": {
+        "kind": "production",
+        "compressor": "canonical",
+        "totalBytes": 860160
+      },
       "backend": "webgpu"
     },
     "go-wasm": {
       "network": "p75",
-      "goals": [{"metric":"engine_first_tick","max":4000,"unit":"ms"}],
+      "goals": [
+        {
+          "metric": "engine_first_tick",
+          "max": 4000,
+          "unit": "ms"
+        }
+      ],
       "primaryMetric": "engine_first_tick",
-      "mix": {"jsPPM":120000,"wasmPPM":780000,"programPPM":0,"otherPPM":100000,"wasmExpansionNumerator":343,"wasmExpansionDenominator":100},
+      "mix": {
+        "jsPPM": 120000,
+        "wasmPPM": 780000,
+        "programPPM": 0,
+        "otherPPM": 100000,
+        "wasmExpansionNumerator": 343,
+        "wasmExpansionDenominator": 100
+      },
       "appReserveBytes": 51200,
       "minAppPPM": 500000,
-      "workload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":1},
-      "allocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"1d3d1674c2bebc4c82e82f529bca1d10a57d17adc20d75acfe3f088c073269cc","totalBytes":1872896,"appCriticalReserveBytes":51200,"minAppBytes":911360,"frameworkBytes":910336,"steps":[{"name":"window","numerator":"3400000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"1873952","denominator":"1","unit":"us"},{"name":"cpu","numerator":"953333328","denominator":"625","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"1148704000000","denominator":"613193","unit":"B"},{"name":"total","numerator":"1872896","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"51200","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"911360","denominator":"1","unit":"B"},{"name":"framework","numerator":"910336","denominator":"1","unit":"B"}]},
+      "workload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 1
+      },
+      "allocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "036de7eb0149a5001d9bb29fc134ed7202063c01131c01989f9555618e8b5dd1",
+        "totalBytes": 1872896,
+        "appCriticalReserveBytes": 51200,
+        "minAppBytes": 911360,
+        "frameworkBytes": 910336,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "3400000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "1873952",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "953333328",
+            "denominator": "625",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "1148704000000",
+            "denominator": "613193",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "1872896",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "51200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "911360",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "910336",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
       "memory": null,
-      "requiredPolicies": ["html-compressed","assets-compressed","no-cookie","immutable-hashed","runtime-hashed","no-inline-runtime","html-shareable"],
+      "requiredPolicies": [
+        "html-compressed",
+        "assets-compressed",
+        "no-cookie",
+        "immutable-hashed",
+        "runtime-hashed",
+        "no-inline-runtime",
+        "html-shareable"
+      ],
       "coefficientSet": "illustrative-cold",
-      "afterReadyWorkload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "afterReadyAllocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"91cfc761c13f774bb8c6aa993c1e589165039af61ff7f35d121f6e1656dd9a34","totalBytes":287744,"appCriticalReserveBytes":0,"minAppBytes":144384,"frameworkBytes":143360,"steps":[{"name":"window","numerator":"700000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"464928","denominator":"1","unit":"us"},{"name":"cpu","numerator":"146466192","denominator":"625","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"704000000","denominator":"2443","unit":"B"},{"name":"total","numerator":"287744","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"144384","denominator":"1","unit":"B"},{"name":"framework","numerator":"143360","denominator":"1","unit":"B"}]},
-      "wireEnvelope": {"kind":"production","compressor":"canonical","totalBytes":1872896},
+      "afterReadyWorkload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "afterReadyAllocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "252e41866010f408586c8f61583236d6d49b07c2a9da6282f0f405eaca7f7261",
+        "totalBytes": 287744,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 144384,
+        "frameworkBytes": 143360,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "700000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "464928",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "146466192",
+            "denominator": "625",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "704000000",
+            "denominator": "2443",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "287744",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "144384",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "143360",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
+      "wireEnvelope": {
+        "kind": "production",
+        "compressor": "canonical",
+        "totalBytes": 1872896
+      },
       "backend": "none"
     },
     "island": {
       "network": "slow4g",
-      "goals": [{"metric":"island_interactive","max":3500,"unit":"ms"}],
+      "goals": [
+        {
+          "metric": "island_interactive",
+          "max": 3500,
+          "unit": "ms"
+        }
+      ],
       "primaryMetric": "island_interactive",
-      "mix": {"jsPPM":200000,"wasmPPM":730000,"programPPM":0,"otherPPM":70000,"wasmExpansionNumerator":304,"wasmExpansionDenominator":100},
+      "mix": {
+        "jsPPM": 200000,
+        "wasmPPM": 730000,
+        "programPPM": 0,
+        "otherPPM": 70000,
+        "wasmExpansionNumerator": 304,
+        "wasmExpansionDenominator": 100
+      },
       "appReserveBytes": 51200,
       "minAppPPM": 500000,
-      "workload": {"islands":1,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":1},
-      "allocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"51d53bfe7bef41f1f8bf230dd09663aa5a90fd6323af7fcaeb52c8f4fb5eb700","totalBytes":438272,"appCriticalReserveBytes":51200,"minAppBytes":193536,"frameworkBytes":193536,"steps":[{"name":"window","numerator":"2700000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"35618125","denominator":"16","unit":"us"},{"name":"cpu","numerator":"295121408","denominator":"625","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"69703125000","denominator":"158939","unit":"B"},{"name":"total","numerator":"438272","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"51200","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"193536","denominator":"1","unit":"B"},{"name":"framework","numerator":"193536","denominator":"1","unit":"B"}]},
+      "workload": {
+        "islands": 1,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 1
+      },
+      "allocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "7c919107b7d25aacfad67175e104ea5c36d2f2c37989faeab8f43c4deb8062fc",
+        "totalBytes": 438272,
+        "appCriticalReserveBytes": 51200,
+        "minAppBytes": 193536,
+        "frameworkBytes": 193536,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "2700000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "35618125",
+            "denominator": "16",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "295121408",
+            "denominator": "625",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "69703125000",
+            "denominator": "158939",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "438272",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "51200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "193536",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "193536",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
       "memory": null,
-      "requiredPolicies": ["html-compressed","assets-compressed","no-cookie","immutable-hashed","runtime-hashed","no-inline-runtime","html-shareable"],
+      "requiredPolicies": [
+        "html-compressed",
+        "assets-compressed",
+        "no-cookie",
+        "immutable-hashed",
+        "runtime-hashed",
+        "no-inline-runtime",
+        "html-shareable"
+      ],
       "coefficientSet": "illustrative-cold",
-      "afterReadyWorkload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "afterReadyAllocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"392f156da723a0ef272fdee8e07b2616b49486dddca67d116698349969ce371e","totalBytes":94208,"appCriticalReserveBytes":0,"minAppBytes":47104,"frameworkBytes":47104,"steps":[{"name":"window","numerator":"650000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"8738125","denominator":"16","unit":"us"},{"name":"cpu","numerator":"63437312","denominator":"625","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"45109375000","denominator":"476817","unit":"B"},{"name":"total","numerator":"94208","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"47104","denominator":"1","unit":"B"},{"name":"framework","numerator":"47104","denominator":"1","unit":"B"}]},
-      "wireEnvelope": {"kind":"production","compressor":"canonical","totalBytes":438272},
+      "afterReadyWorkload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "afterReadyAllocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "3f75119cff8740f0bd1540ef8365b837b7962526b251fb85c3e8c85370bec180",
+        "totalBytes": 94208,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 47104,
+        "frameworkBytes": 47104,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "650000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "8738125",
+            "denominator": "16",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "63437312",
+            "denominator": "625",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "45109375000",
+            "denominator": "476817",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "94208",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "47104",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "47104",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
+      "wireEnvelope": {
+        "kind": "production",
+        "compressor": "canonical",
+        "totalBytes": 438272
+      },
       "backend": "none"
     },
     "preview": {
       "network": "p75",
-      "goals": [{"metric":"enhancement_ready","max":4000,"unit":"ms"}],
+      "goals": [
+        {
+          "metric": "enhancement_ready",
+          "max": 4000,
+          "unit": "ms"
+        }
+      ],
       "primaryMetric": "enhancement_ready",
-      "mix": {"jsPPM":500000,"wasmPPM":450000,"programPPM":0,"otherPPM":50000,"wasmExpansionNumerator":304,"wasmExpansionDenominator":100},
+      "mix": {
+        "jsPPM": 500000,
+        "wasmPPM": 450000,
+        "programPPM": 0,
+        "otherPPM": 50000,
+        "wasmExpansionNumerator": 304,
+        "wasmExpansionDenominator": 100
+      },
       "appReserveBytes": 51200,
       "minAppPPM": 500000,
-      "workload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":1},
-      "allocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"a26282402b2175ad5207c81da2db0b7538f6bb13b7836ffe166563f79ae1de1a","totalBytes":1042432,"appCriticalReserveBytes":51200,"minAppBytes":495616,"frameworkBytes":495616,"steps":[{"name":"window","numerator":"3400000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"10221856","denominator":"9","unit":"us"},{"name":"cpu","numerator":"282889984","denominator":"125","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"28717600000","denominator":"27539","unit":"B"},{"name":"total","numerator":"1042432","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"51200","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"495616","denominator":"1","unit":"B"},{"name":"framework","numerator":"495616","denominator":"1","unit":"B"}]},
+      "workload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 1
+      },
+      "allocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "4d99ed8cb6699a67ae82bf272084231673afdd7085cd55b4f82b3a68eb410318",
+        "totalBytes": 1042432,
+        "appCriticalReserveBytes": 51200,
+        "minAppBytes": 495616,
+        "frameworkBytes": 495616,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "3400000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "10221856",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "282889984",
+            "denominator": "125",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "28717600000",
+            "denominator": "27539",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "1042432",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "51200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "495616",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "495616",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
       "memory": null,
-      "requiredPolicies": ["html-compressed","assets-compressed","no-cookie","immutable-hashed","runtime-hashed","no-inline-runtime","html-shareable"],
+      "requiredPolicies": [
+        "html-compressed",
+        "assets-compressed",
+        "no-cookie",
+        "immutable-hashed",
+        "runtime-hashed",
+        "no-inline-runtime",
+        "html-shareable"
+      ],
       "coefficientSet": "illustrative-cold",
-      "afterReadyWorkload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "afterReadyAllocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"3cf6f789aedd18a8c5cdc4f1962c2890ea86e60e6f2a38e79cedf7f87982ae4d","totalBytes":159744,"appCriticalReserveBytes":0,"minAppBytes":79872,"frameworkBytes":79872,"steps":[{"name":"window","numerator":"700000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"3160352","denominator":"9","unit":"us"},{"name":"cpu","numerator":"43350528","denominator":"125","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"4417600000","denominator":"27539","unit":"B"},{"name":"total","numerator":"159744","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"79872","denominator":"1","unit":"B"},{"name":"framework","numerator":"79872","denominator":"1","unit":"B"}]},
-      "wireEnvelope": {"kind":"production","compressor":"canonical","totalBytes":1042432},
+      "afterReadyWorkload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "afterReadyAllocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "469c6fe27a8afaddcc824df398716e5e165f4d99dfa8f840989291148660b0ab",
+        "totalBytes": 159744,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 79872,
+        "frameworkBytes": 79872,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "700000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "3160352",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "43350528",
+            "denominator": "125",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "4417600000",
+            "denominator": "27539",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "159744",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "79872",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "79872",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
+      "wireEnvelope": {
+        "kind": "production",
+        "compressor": "canonical",
+        "totalBytes": 1042432
+      },
       "backend": "none"
     },
     "scene3d/js-webgl2": {
       "network": "p75",
-      "goals": [{"metric":"fif","max":3000,"unit":"ms"}],
+      "goals": [
+        {
+          "metric": "fif",
+          "max": 3000,
+          "unit": "ms"
+        }
+      ],
       "primaryMetric": "fif",
-      "mix": {"jsPPM":750000,"wasmPPM":0,"programPPM":0,"otherPPM":250000,"wasmExpansionNumerator":100,"wasmExpansionDenominator":100},
+      "mix": {
+        "jsPPM": 750000,
+        "wasmPPM": 0,
+        "programPPM": 0,
+        "otherPPM": 250000,
+        "wasmExpansionNumerator": 100,
+        "wasmExpansionDenominator": 100
+      },
       "appReserveBytes": 51200,
       "minAppPPM": 500000,
-      "workload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":1,"wasmModules":0},
-      "allocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"7cf5eddd7db27fe2ab835ec197a4c370c754c1cfbaac4276e0dffa3854047785","totalBytes":563200,"appCriticalReserveBytes":51200,"minAppBytes":256000,"frameworkBytes":256000,"steps":[{"name":"window","numerator":"2400000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"6388000","denominator":"9","unit":"us"},{"name":"cpu","numerator":"1689600","denominator":"1","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"563360","denominator":"1","unit":"B"},{"name":"total","numerator":"563200","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"51200","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"256000","denominator":"1","unit":"B"},{"name":"framework","numerator":"256000","denominator":"1","unit":"B"}]},
+      "workload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 1,
+        "wasmModules": 0
+      },
+      "allocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "01db55377507be12bc392f4f4cd4e61ee96d4a11f63f51f6c98076c27a65c9c3",
+        "totalBytes": 563200,
+        "appCriticalReserveBytes": 51200,
+        "minAppBytes": 256000,
+        "frameworkBytes": 256000,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "2400000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "6388000",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "1689600",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "563360",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "563200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "51200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "256000",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "256000",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
       "memory": null,
-      "requiredPolicies": ["html-compressed","assets-compressed","no-cookie","immutable-hashed","runtime-hashed","no-inline-runtime","html-shareable"],
+      "requiredPolicies": [
+        "html-compressed",
+        "assets-compressed",
+        "no-cookie",
+        "immutable-hashed",
+        "runtime-hashed",
+        "no-inline-runtime",
+        "html-shareable"
+      ],
       "coefficientSet": "illustrative-cold-webgl2",
-      "afterReadyWorkload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "afterReadyAllocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"3dfe1087af9cd16078ca9786160530694888591111c2c13a8030a79d0e8e21eb","totalBytes":125952,"appCriticalReserveBytes":0,"minAppBytes":63488,"frameworkBytes":62464,"steps":[{"name":"window","numerator":"700000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"2890016","denominator":"9","unit":"us"},{"name":"cpu","numerator":"377856","denominator":"1","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"883520","denominator":"7","unit":"B"},{"name":"total","numerator":"125952","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"63488","denominator":"1","unit":"B"},{"name":"framework","numerator":"62464","denominator":"1","unit":"B"}]},
-      "wireEnvelope": {"kind":"production","compressor":"canonical","totalBytes":563200},
+      "afterReadyWorkload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "afterReadyAllocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "e1faa816705feeaea1d2eebd65b7e6715fab71925f03facefd9bf257fe714dc9",
+        "totalBytes": 125952,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 63488,
+        "frameworkBytes": 62464,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "700000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "2890016",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "377856",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "883520",
+            "denominator": "7",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "125952",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "63488",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "62464",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
+      "wireEnvelope": {
+        "kind": "production",
+        "compressor": "canonical",
+        "totalBytes": 563200
+      },
       "backend": "webgl2"
     },
     "scene3d/js-webgpu": {
       "network": "p75",
-      "goals": [{"metric":"fif","max":3000,"unit":"ms"}],
+      "goals": [
+        {
+          "metric": "fif",
+          "max": 3000,
+          "unit": "ms"
+        }
+      ],
       "primaryMetric": "fif",
-      "mix": {"jsPPM":750000,"wasmPPM":0,"programPPM":0,"otherPPM":250000,"wasmExpansionNumerator":100,"wasmExpansionDenominator":100},
+      "mix": {
+        "jsPPM": 750000,
+        "wasmPPM": 0,
+        "programPPM": 0,
+        "otherPPM": 250000,
+        "wasmExpansionNumerator": 100,
+        "wasmExpansionDenominator": 100
+      },
       "appReserveBytes": 51200,
       "minAppPPM": 500000,
-      "workload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":1,"wasmModules":0},
-      "allocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"c67a0d26ce79856d3d7b4467d7099db7256cb04085f4d0465b20e77afd4c37fd","totalBytes":563200,"appCriticalReserveBytes":51200,"minAppBytes":256000,"frameworkBytes":256000,"steps":[{"name":"window","numerator":"2400000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"6388000","denominator":"9","unit":"us"},{"name":"cpu","numerator":"1689600","denominator":"1","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"563360","denominator":"1","unit":"B"},{"name":"total","numerator":"563200","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"51200","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"256000","denominator":"1","unit":"B"},{"name":"framework","numerator":"256000","denominator":"1","unit":"B"}]},
+      "workload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 1,
+        "wasmModules": 0
+      },
+      "allocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "4564ec92c566e7f605d4ec50350e9322bda3f87349b5948e568fc79b034f39d3",
+        "totalBytes": 563200,
+        "appCriticalReserveBytes": 51200,
+        "minAppBytes": 256000,
+        "frameworkBytes": 256000,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "2400000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "6388000",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "1689600",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "563360",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "563200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "51200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "256000",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "256000",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
       "memory": null,
-      "requiredPolicies": ["html-compressed","assets-compressed","no-cookie","immutable-hashed","runtime-hashed","no-inline-runtime","html-shareable"],
+      "requiredPolicies": [
+        "html-compressed",
+        "assets-compressed",
+        "no-cookie",
+        "immutable-hashed",
+        "runtime-hashed",
+        "no-inline-runtime",
+        "html-shareable"
+      ],
       "coefficientSet": "illustrative-cold-webgpu",
-      "afterReadyWorkload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "afterReadyAllocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"ead5cc1aed23c4bd642aefec440631071590a723c43a4894c359079fd80c43ff","totalBytes":125952,"appCriticalReserveBytes":0,"minAppBytes":63488,"frameworkBytes":62464,"steps":[{"name":"window","numerator":"700000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"2890016","denominator":"9","unit":"us"},{"name":"cpu","numerator":"377856","denominator":"1","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"883520","denominator":"7","unit":"B"},{"name":"total","numerator":"125952","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"63488","denominator":"1","unit":"B"},{"name":"framework","numerator":"62464","denominator":"1","unit":"B"}]},
-      "wireEnvelope": {"kind":"production","compressor":"canonical","totalBytes":563200},
+      "afterReadyWorkload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "afterReadyAllocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "7745d1ecedfdae6491da919bfce0f918e285e05702694fa8d6ea8193d0d953b7",
+        "totalBytes": 125952,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 63488,
+        "frameworkBytes": 62464,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "700000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "2890016",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "377856",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "883520",
+            "denominator": "7",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "125952",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "63488",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "62464",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
+      "wireEnvelope": {
+        "kind": "production",
+        "compressor": "canonical",
+        "totalBytes": 563200
+      },
       "backend": "webgpu"
     },
     "scene3d/shared-webgl2": {
       "network": "p75",
-      "goals": [{"metric":"fif","max":3000,"unit":"ms"}],
+      "goals": [
+        {
+          "metric": "fif",
+          "max": 3000,
+          "unit": "ms"
+        }
+      ],
       "primaryMetric": "fif",
-      "mix": {"jsPPM":350000,"wasmPPM":600000,"programPPM":0,"otherPPM":50000,"wasmExpansionNumerator":343,"wasmExpansionDenominator":100},
+      "mix": {
+        "jsPPM": 350000,
+        "wasmPPM": 600000,
+        "programPPM": 0,
+        "otherPPM": 50000,
+        "wasmExpansionNumerator": 343,
+        "wasmExpansionDenominator": 100
+      },
       "appReserveBytes": 51200,
       "minAppPPM": 500000,
-      "workload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":1,"wasmModules":1},
-      "allocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"44e981624f68fb67f226f369fd66c816bcefa60c7df60aadfe1029f2727b21f9","totalBytes":860160,"appCriticalReserveBytes":51200,"minAppBytes":404480,"frameworkBytes":404480,"steps":[{"name":"window","numerator":"2400000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"8763680","denominator":"9","unit":"us"},{"name":"cpu","numerator":"35637504","denominator":"25","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"78870400000","denominator":"91661","unit":"B"},{"name":"total","numerator":"860160","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"51200","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"404480","denominator":"1","unit":"B"},{"name":"framework","numerator":"404480","denominator":"1","unit":"B"}]},
+      "workload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 1,
+        "wasmModules": 1
+      },
+      "allocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "67f7e10752de5619f90923b0f910ddefe5a36925af4291f5431b76c330d146f8",
+        "totalBytes": 860160,
+        "appCriticalReserveBytes": 51200,
+        "minAppBytes": 404480,
+        "frameworkBytes": 404480,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "2400000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "8763680",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "35637504",
+            "denominator": "25",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "78870400000",
+            "denominator": "91661",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "860160",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "51200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "404480",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "404480",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
       "memory": null,
-      "requiredPolicies": ["html-compressed","assets-compressed","no-cookie","immutable-hashed","runtime-hashed","no-inline-runtime","html-shareable"],
+      "requiredPolicies": [
+        "html-compressed",
+        "assets-compressed",
+        "no-cookie",
+        "immutable-hashed",
+        "runtime-hashed",
+        "no-inline-runtime",
+        "html-shareable"
+      ],
       "coefficientSet": "illustrative-cold-webgl2",
-      "afterReadyWorkload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "afterReadyAllocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"72bd6a1dae1de4d0d1ea1cf853f02ee80dea537cac35afb683d1590b961114ec","totalBytes":192512,"appCriticalReserveBytes":0,"minAppBytes":96256,"frameworkBytes":96256,"steps":[{"name":"window","numerator":"700000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"1140832","denominator":"3","unit":"us"},{"name":"cpu","numerator":"39880064","denominator":"125","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"17670400000","denominator":"91661","unit":"B"},{"name":"total","numerator":"192512","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"96256","denominator":"1","unit":"B"},{"name":"framework","numerator":"96256","denominator":"1","unit":"B"}]},
-      "wireEnvelope": {"kind":"production","compressor":"canonical","totalBytes":860160},
+      "afterReadyWorkload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "afterReadyAllocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "e4662d2ad053139f957e4a1345790de66a3e32a1e85007bafe370cb959328d98",
+        "totalBytes": 192512,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 96256,
+        "frameworkBytes": 96256,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "700000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "1140832",
+            "denominator": "3",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "39880064",
+            "denominator": "125",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "17670400000",
+            "denominator": "91661",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "192512",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "96256",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "96256",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
+      "wireEnvelope": {
+        "kind": "production",
+        "compressor": "canonical",
+        "totalBytes": 860160
+      },
       "backend": "webgl2"
     },
     "scene3d/shared-webgpu": {
       "network": "p75",
-      "goals": [{"metric":"fif","max":3000,"unit":"ms"}],
+      "goals": [
+        {
+          "metric": "fif",
+          "max": 3000,
+          "unit": "ms"
+        }
+      ],
       "primaryMetric": "fif",
-      "mix": {"jsPPM":350000,"wasmPPM":600000,"programPPM":0,"otherPPM":50000,"wasmExpansionNumerator":343,"wasmExpansionDenominator":100},
+      "mix": {
+        "jsPPM": 350000,
+        "wasmPPM": 600000,
+        "programPPM": 0,
+        "otherPPM": 50000,
+        "wasmExpansionNumerator": 343,
+        "wasmExpansionDenominator": 100
+      },
       "appReserveBytes": 51200,
       "minAppPPM": 500000,
-      "workload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":1,"wasmModules":1},
-      "allocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"bc23f1744431070cea727718b173af1941a5b222ce5f9a01787f68fdef95c1c3","totalBytes":860160,"appCriticalReserveBytes":51200,"minAppBytes":404480,"frameworkBytes":404480,"steps":[{"name":"window","numerator":"2400000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"8763680","denominator":"9","unit":"us"},{"name":"cpu","numerator":"35637504","denominator":"25","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"78870400000","denominator":"91661","unit":"B"},{"name":"total","numerator":"860160","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"51200","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"404480","denominator":"1","unit":"B"},{"name":"framework","numerator":"404480","denominator":"1","unit":"B"}]},
+      "workload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 1,
+        "wasmModules": 1
+      },
+      "allocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "7457ad27126351254ad7d5ea3d1ca1281364d2cb8346361e0517856d061e681c",
+        "totalBytes": 860160,
+        "appCriticalReserveBytes": 51200,
+        "minAppBytes": 404480,
+        "frameworkBytes": 404480,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "2400000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "8763680",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "35637504",
+            "denominator": "25",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "78870400000",
+            "denominator": "91661",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "860160",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "51200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "404480",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "404480",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
       "memory": null,
-      "requiredPolicies": ["html-compressed","assets-compressed","no-cookie","immutable-hashed","runtime-hashed","no-inline-runtime","html-shareable"],
+      "requiredPolicies": [
+        "html-compressed",
+        "assets-compressed",
+        "no-cookie",
+        "immutable-hashed",
+        "runtime-hashed",
+        "no-inline-runtime",
+        "html-shareable"
+      ],
       "coefficientSet": "illustrative-cold-webgpu",
-      "afterReadyWorkload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "afterReadyAllocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"15cd9e4b7ce6ee59806830048505c2b455b5fdf28f59a6cf900ded25f0b0727d","totalBytes":192512,"appCriticalReserveBytes":0,"minAppBytes":96256,"frameworkBytes":96256,"steps":[{"name":"window","numerator":"700000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"1140832","denominator":"3","unit":"us"},{"name":"cpu","numerator":"39880064","denominator":"125","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"17670400000","denominator":"91661","unit":"B"},{"name":"total","numerator":"192512","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"96256","denominator":"1","unit":"B"},{"name":"framework","numerator":"96256","denominator":"1","unit":"B"}]},
-      "wireEnvelope": {"kind":"production","compressor":"canonical","totalBytes":860160},
+      "afterReadyWorkload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "afterReadyAllocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "44fc29c72df427ba32590abb2cbe5638a04b2ce84c2f98f7405adb19f272e207",
+        "totalBytes": 192512,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 96256,
+        "frameworkBytes": 96256,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "700000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "1140832",
+            "denominator": "3",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "39880064",
+            "denominator": "125",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "17670400000",
+            "denominator": "91661",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "192512",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "96256",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "96256",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
+      "wireEnvelope": {
+        "kind": "production",
+        "compressor": "canonical",
+        "totalBytes": 860160
+      },
       "backend": "webgpu"
     },
     "static": {
       "network": "slow4g",
-      "goals": [{"metric":"lcp","max":1500,"unit":"ms"}],
+      "goals": [
+        {
+          "metric": "lcp",
+          "max": 1500,
+          "unit": "ms"
+        }
+      ],
       "primaryMetric": "lcp",
-      "mix": {"jsPPM":0,"wasmPPM":0,"programPPM":0,"otherPPM":1000000,"wasmExpansionNumerator":100,"wasmExpansionDenominator":100},
+      "mix": {
+        "jsPPM": 0,
+        "wasmPPM": 0,
+        "programPPM": 0,
+        "otherPPM": 1000000,
+        "wasmExpansionNumerator": 100,
+        "wasmExpansionDenominator": 100
+      },
       "appReserveBytes": 0,
       "minAppPPM": 500000,
-      "workload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "allocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"42b40a70f2d8e105fb1e13ca367bb1d3c247d06a78901f6d1e3ccead44d9a8e7","totalBytes":124928,"appCriticalReserveBytes":0,"minAppBytes":124928,"frameworkBytes":0,"steps":[{"name":"window","numerator":"700000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"11138125","denominator":"16","unit":"us"},{"name":"cpu","numerator":"0","denominator":"1","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"125720","denominator":"1","unit":"B"},{"name":"total","numerator":"124928","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"124928","denominator":"1","unit":"B"},{"name":"framework","numerator":"0","denominator":"1","unit":"B"}]},
+      "workload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "allocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "2329dfc44361c7ae753d6e5cb9cbb06627a077677aec2a35e8d8ee6b9c0d91da",
+        "totalBytes": 124928,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 124928,
+        "frameworkBytes": 0,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "700000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "11138125",
+            "denominator": "16",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "125720",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "124928",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "124928",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
       "memory": null,
-      "requiredPolicies": ["html-compressed","assets-compressed","no-cookie","immutable-hashed","runtime-hashed","no-inline-runtime","html-shareable"],
+      "requiredPolicies": [
+        "html-compressed",
+        "assets-compressed",
+        "no-cookie",
+        "immutable-hashed",
+        "runtime-hashed",
+        "no-inline-runtime",
+        "html-shareable"
+      ],
       "coefficientSet": "illustrative-cold",
-      "afterReadyWorkload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "afterReadyAllocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"d4bc3278463e9b30faee8106de6fc3d0aafe7b28c9d228ff51a52e1e1a25b60f","totalBytes":114688,"appCriticalReserveBytes":0,"minAppBytes":114688,"frameworkBytes":0,"steps":[{"name":"window","numerator":"650000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"10338125","denominator":"16","unit":"us"},{"name":"cpu","numerator":"0","denominator":"1","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"115480","denominator":"1","unit":"B"},{"name":"total","numerator":"114688","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"114688","denominator":"1","unit":"B"},{"name":"framework","numerator":"0","denominator":"1","unit":"B"}]},
-      "wireEnvelope": {"kind":"production","compressor":"canonical","totalBytes":124928},
+      "afterReadyWorkload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "afterReadyAllocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "d026678ca9f9d2d1415b099c342ce456375ea2af90466d8152bfe1652d5eb19a",
+        "totalBytes": 114688,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 114688,
+        "frameworkBytes": 0,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "650000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "10338125",
+            "denominator": "16",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "115480",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "114688",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "114688",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
+      "wireEnvelope": {
+        "kind": "production",
+        "compressor": "canonical",
+        "totalBytes": 124928
+      },
       "backend": "none"
     },
     "video": {
       "network": "p75",
-      "goals": [{"metric":"video_first_frame","max":3000,"unit":"ms"}],
+      "goals": [
+        {
+          "metric": "video_first_frame",
+          "max": 3000,
+          "unit": "ms"
+        }
+      ],
       "primaryMetric": "video_first_frame",
-      "mix": {"jsPPM":150000,"wasmPPM":0,"programPPM":0,"otherPPM":850000,"wasmExpansionNumerator":100,"wasmExpansionDenominator":100},
+      "mix": {
+        "jsPPM": 150000,
+        "wasmPPM": 0,
+        "programPPM": 0,
+        "otherPPM": 850000,
+        "wasmExpansionNumerator": 100,
+        "wasmExpansionDenominator": 100
+      },
       "appReserveBytes": 51200,
       "minAppPPM": 500000,
-      "workload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "allocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"2c58bf36162a175dead6906f6a3f79a3380a177c86308a8be81506db0662f14a","totalBytes":1470464,"appCriticalReserveBytes":51200,"minAppBytes":709632,"frameworkBytes":709632,"steps":[{"name":"window","numerator":"2400000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"4548704","denominator":"3","unit":"us"},{"name":"cpu","numerator":"4411392","denominator":"5","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"98588000","denominator":"67","unit":"B"},{"name":"total","numerator":"1470464","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"51200","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"709632","denominator":"1","unit":"B"},{"name":"framework","numerator":"709632","denominator":"1","unit":"B"}]},
+      "workload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "allocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "dd7d355637e29affab63068f9596cb0301c4f260837b3a10675eb554658c01e6",
+        "totalBytes": 1470464,
+        "appCriticalReserveBytes": 51200,
+        "minAppBytes": 709632,
+        "frameworkBytes": 709632,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "2400000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "4548704",
+            "denominator": "3",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "4411392",
+            "denominator": "5",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "98588000",
+            "denominator": "67",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "1470464",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "51200",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "709632",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "709632",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
       "memory": null,
-      "requiredPolicies": ["html-compressed","assets-compressed","no-cookie","immutable-hashed","runtime-hashed","no-inline-runtime","html-shareable"],
+      "requiredPolicies": [
+        "html-compressed",
+        "assets-compressed",
+        "no-cookie",
+        "immutable-hashed",
+        "runtime-hashed",
+        "no-inline-runtime",
+        "html-shareable"
+      ],
       "coefficientSet": "illustrative-cold",
-      "afterReadyWorkload": {"islands":0,"pipelines":0,"shaderKB":0,"engines":0,"wasmModules":0},
-      "afterReadyAllocation": {"kind":"transfer-cpu","status":"illustrative","inputSHA256":"6e11f3cd5502150c8628fd87d95330fb4c0c304f7dde3e6e7669736f0b30044e","totalBytes":328704,"appCriticalReserveBytes":0,"minAppBytes":164864,"frameworkBytes":163840,"steps":[{"name":"window","numerator":"700000","denominator":"1","unit":"us"},{"name":"slow-start","numerator":"300000","denominator":"1","unit":"us"},{"name":"transfer","numerator":"4512032","denominator":"9","unit":"us"},{"name":"cpu","numerator":"986112","denominator":"5","unit":"us"},{"name":"fixed","numerator":"0","denominator":"1","unit":"us"},{"name":"unrounded-total","numerator":"22088000","denominator":"67","unit":"B"},{"name":"total","numerator":"328704","denominator":"1","unit":"B"},{"name":"app-reserve","numerator":"0","denominator":"1","unit":"B"},{"name":"app-minimum","numerator":"164864","denominator":"1","unit":"B"},{"name":"framework","numerator":"163840","denominator":"1","unit":"B"}]},
-      "wireEnvelope": {"kind":"production","compressor":"canonical","totalBytes":1470464},
+      "afterReadyWorkload": {
+        "islands": 0,
+        "pipelines": 0,
+        "shaderKB": 0,
+        "engines": 0,
+        "wasmModules": 0
+      },
+      "afterReadyAllocation": {
+        "kind": "transfer-cpu",
+        "status": "illustrative",
+        "inputSHA256": "49e21425b24c195398cbe123530a0601cd2d1d0e7b2103411f90955a1adec1c7",
+        "totalBytes": 328704,
+        "appCriticalReserveBytes": 0,
+        "minAppBytes": 164864,
+        "frameworkBytes": 163840,
+        "steps": [
+          {
+            "name": "window",
+            "numerator": "700000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "slow-start",
+            "numerator": "300000",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "transfer",
+            "numerator": "4512032",
+            "denominator": "9",
+            "unit": "us"
+          },
+          {
+            "name": "cpu",
+            "numerator": "986112",
+            "denominator": "5",
+            "unit": "us"
+          },
+          {
+            "name": "fixed",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "us"
+          },
+          {
+            "name": "unrounded-total",
+            "numerator": "22088000",
+            "denominator": "67",
+            "unit": "B"
+          },
+          {
+            "name": "total",
+            "numerator": "328704",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-reserve",
+            "numerator": "0",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "app-minimum",
+            "numerator": "164864",
+            "denominator": "1",
+            "unit": "B"
+          },
+          {
+            "name": "framework",
+            "numerator": "163840",
+            "denominator": "1",
+            "unit": "B"
+          }
+        ]
+      },
+      "wireEnvelope": {
+        "kind": "production",
+        "compressor": "canonical",
+        "totalBytes": 1470464
+      },
       "backend": "none"
     }
   },
   "routes": [
-    {"app":"docs","routeTemplate":"/","pageTypes":["engine/js","scene3d/js-webgl2","scene3d/js-webgpu"],"source":"detected","scenario":"hard-cold"},
-    {"app":"docs","routeTemplate":"/capabilities/","pageTypes":["enhanced"],"source":"detected","scenario":"hard-cold"},
-    {"app":"docs","routeTemplate":"/demos/","pageTypes":["enhanced"],"source":"detected","scenario":"hard-cold"},
-    {"app":"docs","routeTemplate":"/demos/scene3d/","pageTypes":["engine/js","scene3d/js-webgl2","scene3d/js-webgpu"],"source":"detected","scenario":"hard-cold"},
-    {"app":"docs","routeTemplate":"/demos/water","pageTypes":["engine/js","scene3d/js-webgl2","scene3d/js-webgpu"],"source":"detected","scenario":"hard-cold"},
-    {"app":"docs","routeTemplate":"/docs/getting-started/","pageTypes":["enhanced"],"source":"detected","scenario":"hard-cold"},
-    {"app":"docs","routeTemplate":"/docs/islands/","pageTypes":["island"],"source":"detected","scenario":"hard-cold"},
-    {"app":"docs","routeTemplate":"/performance/","pageTypes":["enhanced"],"source":"detected","scenario":"hard-cold"},
-    {"app":"scaffold","routeTemplate":"/","pageTypes":["enhanced"],"source":"detected","scenario":"hard-cold"},
-    {"app":"scaffold","routeTemplate":"/counter/","pageTypes":["island"],"source":"detected","scenario":"hard-cold"},
-    {"app":"scaffold","routeTemplate":"/stack/","pageTypes":["enhanced"],"source":"detected","scenario":"hard-cold"}
+    {
+      "app": "docs",
+      "routeTemplate": "/",
+      "pageTypes": [
+        "engine/js",
+        "scene3d/js-webgl2",
+        "scene3d/js-webgpu"
+      ],
+      "source": "detected",
+      "scenario": "hard-cold"
+    },
+    {
+      "app": "docs",
+      "routeTemplate": "/capabilities/",
+      "pageTypes": [
+        "enhanced"
+      ],
+      "source": "detected",
+      "scenario": "hard-cold"
+    },
+    {
+      "app": "docs",
+      "routeTemplate": "/demos/",
+      "pageTypes": [
+        "enhanced"
+      ],
+      "source": "detected",
+      "scenario": "hard-cold"
+    },
+    {
+      "app": "docs",
+      "routeTemplate": "/demos/scene3d/",
+      "pageTypes": [
+        "engine/js",
+        "scene3d/js-webgl2",
+        "scene3d/js-webgpu"
+      ],
+      "source": "detected",
+      "scenario": "hard-cold"
+    },
+    {
+      "app": "docs",
+      "routeTemplate": "/demos/water",
+      "pageTypes": [
+        "engine/js",
+        "scene3d/js-webgl2",
+        "scene3d/js-webgpu"
+      ],
+      "source": "detected",
+      "scenario": "hard-cold"
+    },
+    {
+      "app": "docs",
+      "routeTemplate": "/docs/getting-started/",
+      "pageTypes": [
+        "enhanced"
+      ],
+      "source": "detected",
+      "scenario": "hard-cold"
+    },
+    {
+      "app": "docs",
+      "routeTemplate": "/docs/islands/",
+      "pageTypes": [
+        "island"
+      ],
+      "source": "detected",
+      "scenario": "hard-cold"
+    },
+    {
+      "app": "docs",
+      "routeTemplate": "/performance/",
+      "pageTypes": [
+        "enhanced"
+      ],
+      "source": "detected",
+      "scenario": "hard-cold"
+    },
+    {
+      "app": "scaffold",
+      "routeTemplate": "/",
+      "pageTypes": [
+        "enhanced"
+      ],
+      "source": "detected",
+      "scenario": "hard-cold"
+    },
+    {
+      "app": "scaffold",
+      "routeTemplate": "/counter/",
+      "pageTypes": [
+        "island"
+      ],
+      "source": "detected",
+      "scenario": "hard-cold"
+    },
+    {
+      "app": "scaffold",
+      "routeTemplate": "/stack/",
+      "pageTypes": [
+        "enhanced"
+      ],
+      "source": "detected",
+      "scenario": "hard-cold"
+    }
   ],
   "exceptions": [],
   "guardrails": [
-    {"key":"criticalRequests","limit":10,"unit":"count","mode":"target","reasonCode":"guardrail"},
-    {"key":"startupRequests","limit":20,"unit":"count","mode":"target","reasonCode":"guardrail"},
-    {"key":"afterReadyRequests","limit":24,"unit":"count","mode":"target","reasonCode":"guardrail"},
-    {"key":"inlineAppExecutableBytes","limit":1024,"unit":"B","mode":"gate","reasonCode":"guardrail"},
-    {"key":"htmlFirstFlightBytes","limit":14600,"unit":"B","mode":"target","reasonCode":"initial-cwnd"},
-    {"key":"fontCount","limit":2,"unit":"count","mode":"target","reasonCode":"first-paint"}
+    {
+      "key": "criticalRequests",
+      "limit": 10,
+      "unit": "count",
+      "mode": "target",
+      "reasonCode": "guardrail"
+    },
+    {
+      "key": "startupRequests",
+      "limit": 20,
+      "unit": "count",
+      "mode": "target",
+      "reasonCode": "guardrail"
+    },
+    {
+      "key": "afterReadyRequests",
+      "limit": 24,
+      "unit": "count",
+      "mode": "target",
+      "reasonCode": "guardrail"
+    },
+    {
+      "key": "inlineAppExecutableBytes",
+      "limit": 1024,
+      "unit": "B",
+      "mode": "gate",
+      "reasonCode": "guardrail"
+    },
+    {
+      "key": "htmlFirstFlightBytes",
+      "limit": 14600,
+      "unit": "B",
+      "mode": "target",
+      "reasonCode": "initial-cwnd"
+    },
+    {
+      "key": "fontCount",
+      "limit": 2,
+      "unit": "count",
+      "mode": "target",
+      "reasonCode": "first-paint"
+    }
   ],
   "hubBudgets": []
 }
