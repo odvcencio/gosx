@@ -649,7 +649,7 @@ func NewNPlayerSession[I any](cfg NPlayerConfig[I]) (*NPlayerSession[I], error) 
 	if cfg.DelayFallback > cfg.MaxInputDelay {
 		cfg.DelayFallback = cfg.MaxInputDelay
 	}
-	if cfg.StallTimeout < cfg.RTTWait {
+	if cfg.InputDelay == AutoDelay && cfg.StallTimeout < cfg.RTTWait {
 		return nil, errors.New("netplay: StallTimeout must be at least RTTWait")
 	}
 	if cfg.HandshakeTimeout == 0 {

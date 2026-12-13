@@ -915,30 +915,28 @@ func (d *Doc) applyRemoteChangeLocked(change Change) ([]Patch, error) {
 	// change must leave the document exactly as it was, however often it is
 	// retried.
 	savedMaxOp := d.maxOp
-	preExisting := make(map[ObjID]bool, len(d.objects))
-	for id := range d.objects {
-		preExisting[id] = true
-	}
+	// Record only touched objects. A nil backup means this change
+	// introduced the object, so rollback must remove it.
 	backups := make(map[ObjID]*object)
 	rollback := func() {
 		for id, backup := range backups {
-			d.objects[id] = backup
-		}
-		for id := range d.objects {
-			if !preExisting[id] {
+			if backup == nil {
 				delete(d.objects, id)
+			} else {
+				d.objects[id] = backup
 			}
 		}
 		d.maxOp = savedMaxOp
 	}
 	var patches []Patch
 	for _, op := range change.Ops {
-		if preExisting[op.Obj] {
-			if _, done := backups[op.Obj]; !done {
-				if orig, ok := d.objects[op.Obj]; ok {
-					backups[op.Obj] = cloneObject(orig)
-				}
+		if _, done := backups[op.Obj]; !done {
+			if orig := d.objects[op.Obj]; orig != nil {
+				backups[op.Obj] = cloneObject(orig)
 			}
+		}
+		if op.Value.IsObject() && d.objects[op.Value.Obj] == nil {
+			backups[op.Value.Obj] = nil
 		}
 		patch, err := d.applyOpLocked(op)
 		if err != nil {

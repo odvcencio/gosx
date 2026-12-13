@@ -56,55 +56,56 @@ type BinaryChangeAuthorizer func(client *Client, docName string, changes []crdt.
 // actors without carrying identity in the payload.
 type BinaryMessageHandler func(client *Client, data []byte) bool
 
+type peerDocument struct {
+	binding *syncedDoc
+	state   *crdtsync.State
+}
 type peerSyncState struct {
-	mu       sync.Mutex
-	state    map[byte]*crdtsync.State
-	retrying map[byte]bool
+	mu    sync.Mutex
+	state map[byte]peerDocument
+	// Presence owns the retry worker. The bit records another dropped
+	// message while the worker was running, including during its last send.
+	retrying map[*syncedDoc]bool
 }
 
 func newPeerSyncState() *peerSyncState {
-	return &peerSyncState{
-		state:    make(map[byte]*crdtsync.State),
-		retrying: make(map[byte]bool),
-	}
+	return &peerSyncState{state: make(map[byte]peerDocument), retrying: make(map[*syncedDoc]bool)}
 }
-
-// beginRetry marks a (client, doc) retry as running, reporting false if one
-// is already active so concurrent drops do not spawn duplicate retries.
-func (p *peerSyncState) beginRetry(prefix byte) bool {
+func (p *peerSyncState) beginRetry(binding *syncedDoc) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.retrying == nil {
-		p.retrying = make(map[byte]bool)
-	}
-	if p.retrying[prefix] {
+	_, active := p.retrying[binding]
+	p.retrying[binding] = active
+	return !active
+}
+func (p *peerSyncState) finishRetry(binding *syncedDoc) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.retrying[binding] {
+		p.retrying[binding] = false
 		return false
 	}
-	p.retrying[prefix] = true
+	delete(p.retrying, binding)
 	return true
 }
 
-func (p *peerSyncState) endRetry(prefix byte) {
-	p.mu.Lock()
-	delete(p.retrying, prefix)
-	p.mu.Unlock()
-}
-
-func (p *peerSyncState) docState(prefix byte) *crdtsync.State {
+func (p *peerSyncState) docState(binding *syncedDoc) *crdtsync.State {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if value, ok := p.state[prefix]; ok {
-		return value
+	if v := p.state[binding.prefix]; v.binding == binding {
+		return v.state
 	}
 	value := crdtsync.NewState()
-	p.state[prefix] = value
+	p.state[binding.prefix] = peerDocument{binding, value}
 	return value
 }
 
-func (p *peerSyncState) delete(prefix byte) {
+func (p *peerSyncState) forget(binding *syncedDoc) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	delete(p.state, prefix)
+	if p.state[binding.prefix].binding == binding {
+		delete(p.state, binding.prefix)
+	}
 }
 
 // SetBinaryAuthorizer installs fn as the hub's inbound binary sync gate (see
@@ -158,7 +159,7 @@ func (h *Hub) SyncDoc(name string, doc *crdt.Doc) {
 	h.syncMu.Unlock()
 
 	doc.OnChange(func(_ []crdt.Patch) {
-		h.broadcastSyncDoc(prefix)
+		h.broadcastSyncDoc(binding)
 	})
 }
 
@@ -183,6 +184,7 @@ func (h *Hub) UnsyncDoc(name string) bool {
 	}
 	h.syncMu.Lock()
 	prefix, ok := h.syncDocName[name]
+	binding := h.syncDocs[prefix]
 	if ok {
 		delete(h.syncDocName, name)
 		delete(h.syncDocs, prefix)
@@ -199,7 +201,7 @@ func (h *Hub) UnsyncDoc(name string) bool {
 	h.mu.RUnlock()
 	for _, client := range clients {
 		if client.syncStates != nil {
-			client.syncStates.delete(prefix)
+			client.syncStates.forget(binding)
 		}
 	}
 	return true
@@ -282,7 +284,7 @@ const (
 
 func (h *Hub) queueSyncMessage(client *Client, binding *syncedDoc) {
 	if h.queueSyncMessageResult(client, binding) == syncDropped &&
-		client.syncStates.beginRetry(binding.prefix) {
+		client.syncStates.beginRetry(binding) {
 		go h.retrySyncMessage(client, binding)
 	}
 }
@@ -301,18 +303,32 @@ func (h *Hub) queueSyncMessageResult(client *Client, binding *syncedDoc) syncQue
 	if authorizer != nil && !authorizer(client, binding.name) {
 		return syncDone
 	}
-	state := client.syncStates.docState(binding.prefix)
+	// A prefix can be reassigned during backoff or authorization.
+	h.syncMu.RLock()
+	if h.syncDocs[binding.prefix] != binding {
+		h.syncMu.RUnlock()
+		return syncDone
+	}
+	state := client.syncStates.docState(binding)
+	h.syncMu.RUnlock()
 	msg, ok := binding.doc.GenerateSyncMessage(state)
 	if !ok {
 		return syncDone
 	}
 	payload := append([]byte{binding.prefix}, msg...)
-	sent, dropped := client.tryBinarySendResult(payload)
+	h.syncMu.RLock()
+	if h.syncDocs[binding.prefix] != binding {
+		h.syncMu.RUnlock()
+		return syncDone
+	}
+	sent, dropped, event, publish := client.offer(payload, true)
+	h.syncMu.RUnlock()
+	client.reportOffer(true, dropped, event, publish, nil)
 	switch {
 	case sent:
 		return syncQueued
 	case dropped:
-		client.syncStates.delete(binding.prefix)
+		client.syncStates.forget(binding)
 		return syncDropped
 	default:
 		return syncDone
@@ -322,11 +338,10 @@ func (h *Hub) queueSyncMessageResult(client *Client, binding *syncedDoc) syncQue
 // retrySyncMessage redelivers a dropped sync frame with capped backoff until
 // it is queued, the client is gone, or there is nothing left to send.
 func (h *Hub) retrySyncMessage(client *Client, binding *syncedDoc) {
-	defer client.syncStates.endRetry(binding.prefix)
 	backoff := 10 * time.Millisecond
 	for {
 		time.Sleep(backoff)
-		if h.queueSyncMessageResult(client, binding) != syncDropped {
+		if h.queueSyncMessageResult(client, binding) != syncDropped && client.syncStates.finishRetry(binding) {
 			return
 		}
 		backoff *= 2
@@ -336,11 +351,11 @@ func (h *Hub) retrySyncMessage(client *Client, binding *syncedDoc) {
 	}
 }
 
-func (h *Hub) broadcastSyncDoc(prefix byte) {
+func (h *Hub) broadcastSyncDoc(binding *syncedDoc) {
 	h.syncMu.RLock()
-	binding := h.syncDocs[prefix]
+	current := h.syncDocs[binding.prefix] == binding
 	h.syncMu.RUnlock()
-	if binding == nil {
+	if !current {
 		return
 	}
 
@@ -395,12 +410,18 @@ func (h *Hub) handleBinaryMessage(client *Client, data []byte) {
 		}
 	}
 
-	state := client.syncStates.docState(prefix)
+	h.syncMu.RLock()
+	if h.syncDocs[prefix] != binding {
+		h.syncMu.RUnlock()
+		return
+	}
+	state := client.syncStates.docState(binding)
+	h.syncMu.RUnlock()
 	if err := binding.doc.ReceiveSyncMessage(state, data[1:]); err != nil {
 		h.sendCRDTError(client, prefix, err)
 		return
 	}
-	h.broadcastSyncDoc(prefix)
+	h.broadcastSyncDoc(binding)
 }
 
 func decodeSyncChanges(data []byte) ([]crdt.Change, error) {

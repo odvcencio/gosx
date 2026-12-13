@@ -431,3 +431,24 @@ func TestNewSessionRejectsNegativePredictionWindow(t *testing.T) {
 		t.Fatal("overflowing PredictionWindow: expected error")
 	}
 }
+
+func TestNewSessionStallTimeoutBelowRTTWait(t *testing.T) {
+	// Fixed input delay: RTTWait is unused, so StallTimeout < RTTWait is ok.
+	transport, _ := NewLoopbackPair()
+	fixed := Config[pad]{
+		Game: newFightGame(), Codec: padCodec{}, Transport: transport,
+		InputDelay: 2, StallTimeout: 100 * time.Millisecond, RTTWait: time.Second,
+	}
+	if _, err := NewSession(fixed); err != nil {
+		t.Fatalf("fixed InputDelay with StallTimeout < RTTWait: %v", err)
+	}
+	// AutoDelay still enforces StallTimeout >= RTTWait.
+	transport, _ = NewLoopbackPair()
+	auto := Config[pad]{
+		Game: newFightGame(), Codec: padCodec{}, Transport: transport,
+		InputDelay: AutoDelay, StallTimeout: 100 * time.Millisecond, RTTWait: time.Second,
+	}
+	if _, err := NewSession(auto); err == nil {
+		t.Fatal("AutoDelay with StallTimeout < RTTWait: expected error")
+	}
+}

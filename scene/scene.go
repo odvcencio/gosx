@@ -475,6 +475,17 @@ type Shadows struct {
 	// light with MaxPixels=1_048_576 gets a 1024 shadow map; memory
 	// drops from 64 MB to 4 MB per light (depth24).
 	MaxPixels int
+	// Atlas opts shadow-casting lights into a single shared shadow atlas
+	// texture instead of one texture per light. PointLight shadows pack
+	// their six cube faces as tiles when Atlas is set.
+	Atlas bool
+	// AtlasSize is the side length, in pixels, of the shared atlas
+	// texture. Zero leaves the size to the renderer default.
+	AtlasSize int
+	// AtlasMaxPixels caps the aggregate pixels (summed over all atlas
+	// tiles) the atlas may allocate. Zero leaves the cap to the renderer
+	// default.
+	AtlasMaxPixels int
 }
 
 // Graph is the typed scene graph lowered into the legacy Scene3D prop bag.
@@ -1485,16 +1496,20 @@ type DirectionalLight struct {
 
 // PointLight adds a positioned scene light with optional range falloff.
 type PointLight struct {
-	ID         string
-	Color      string
-	Intensity  float64
-	Position   Vector3
-	Range      float64
-	Decay      float64
-	Transition Transition
-	InState    *LightProps
-	OutState   *LightProps
-	Live       []string
+	ID             string
+	Color          string
+	Intensity      float64
+	Position       Vector3
+	Range          float64
+	Decay          float64
+	CastShadow     bool
+	ShadowBias     float64
+	ShadowSize     int
+	ShadowSoftness float64
+	Transition     Transition
+	InState        *LightProps
+	OutState       *LightProps
+	Live           []string
 }
 
 // SpotLight adds a positioned cone light with falloff.
@@ -4318,19 +4333,23 @@ func (l *graphLowerer) lowerDirectionalLight(light DirectionalLight, parent worl
 func (l *graphLowerer) lowerPointLight(light PointLight, parent worldTransform) {
 	world := combineTransforms(parent, localTransform(light.Position, Euler{}))
 	l.lights = append(l.lights, LightIR{
-		ID:         l.nextSceneLightID("point-light", light.ID),
-		Kind:       "point",
-		Color:      strings.TrimSpace(light.Color),
-		Intensity:  light.Intensity,
-		X:          world.Position.X,
-		Y:          world.Position.Y,
-		Z:          world.Position.Z,
-		Range:      light.Range,
-		Decay:      light.Decay,
-		Transition: lowerTransition(light.Transition),
-		InState:    light.InState.legacyProps(),
-		OutState:   light.OutState.legacyProps(),
-		Live:       normalizeLive(light.Live),
+		ID:             l.nextSceneLightID("point-light", light.ID),
+		Kind:           "point",
+		Color:          strings.TrimSpace(light.Color),
+		Intensity:      light.Intensity,
+		X:              world.Position.X,
+		Y:              world.Position.Y,
+		Z:              world.Position.Z,
+		Range:          light.Range,
+		Decay:          light.Decay,
+		CastShadow:     light.CastShadow,
+		ShadowBias:     light.ShadowBias,
+		ShadowSize:     light.ShadowSize,
+		ShadowSoftness: normalizeShadowSoftness(light.ShadowSoftness),
+		Transition:     lowerTransition(light.Transition),
+		InState:        light.InState.legacyProps(),
+		OutState:       light.OutState.legacyProps(),
+		Live:           normalizeLive(light.Live),
 	})
 }
 

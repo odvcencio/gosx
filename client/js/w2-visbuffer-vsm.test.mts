@@ -713,3 +713,265 @@ test("LTC area light LUTs, Jimenez Separable SSS kernel/passes, and Marschner ha
   ctrl.dispose();
   assert.equal(ctrl.isDisposed(), true);
 });
+
+test("S3D-44 constant-time O(1) meshlet instance lookup, dispatch packing, partial upload, and bounds rejection", () => {
+  type InstanceInput = {
+    model: number[];
+    boundsCenter: [number, number, number];
+    boundsRadius: number;
+    firstMeshlet: number;
+    meshletCount: number;
+    materialId: number;
+    flags?: number;
+  };
+  type MaterialInput = {
+    baseColor?: [number, number, number, number];
+    roughness?: number;
+    metallic?: number;
+  };
+  type MeshletInput = {
+    boundsCenter: [number, number, number];
+    boundsRadius: number;
+    coneAxisI8: [number, number, number, number];
+    vertexOffset: number;
+    indexOffset: number;
+    vertexCount: number;
+    triangleCount: number;
+    lodError: number;
+    parentError: number;
+    materialId: number;
+    level: number;
+  };
+  type PackedInstancesMaterials = {
+    data: Uint8Array;
+    instanceVec4Offset: number;
+    materialVec4Offset: number;
+    dispatchVec4Offset: number;
+    totalClusterDraws: number;
+  };
+  type SyncResult = {
+    ok: boolean;
+    reason?: string;
+    geometryUploaded: boolean;
+    instancesUploaded: boolean;
+    materialsUploaded: boolean;
+    bytesUploaded: number;
+  };
+  type UploadInput = {
+    vertexPool: Uint8Array;
+    indexPool: Uint32Array;
+    meshlets: Uint8Array;
+    meshletCount?: number;
+    instances: InstanceInput[];
+    materials: MaterialInput[];
+  };
+  type Host = {
+    syncScene: (input: UploadInput) => SyncResult;
+    counts: () => { instanceCount: number; totalClusterDraws: number; dispatchVec4Offset?: number };
+    stats: () => Record<string, unknown>;
+    dispose: () => void;
+  };
+  type GpuSceneApi = {
+    WGSL_GPU_SCENE_CULL_CS: string;
+    INST_MAT_HEADER_VEC4S?: number;
+    packGPUMeshletDescs: (meshlets: MeshletInput[]) => Uint8Array;
+    packInstancesMaterialsBuffer: (instances: InstanceInput[], materials: MaterialInput[]) => PackedInstancesMaterials;
+    createGPUSceneHost: (resources: { device: unknown }) => Host;
+  };
+
+  const makeInstance = (meshletCount: number, translateX: number, firstMeshlet: number): InstanceInput => {
+    const model: number[] = makeIdentityMat4();
+    model[12] = translateX;
+    return {
+      model,
+      boundsCenter: [translateX, 0, 0],
+      boundsRadius: 1,
+      firstMeshlet,
+      meshletCount,
+      materialId: 0,
+      flags: 0,
+    };
+  };
+  const asGpuSceneApi = (ctx: unknown): GpuSceneApi =>
+    (ctx as { __gosx_scene3d_gpu_scene_wgpu_api: GpuSceneApi }).__gosx_scene3d_gpu_scene_wgpu_api;
+
+  const { ctx, device, calls } = loadWave2Context();
+  const gs: GpuSceneApi = asGpuSceneApi(ctx);
+
+  // WGSL: cullClusters must use the O(1) dispatch table, with no instance-scanning loop before frustum culling.
+  const wgsl: string = gs.WGSL_GPU_SCENE_CULL_CS;
+  const cullStart: number = wgsl.indexOf("fn cullClusters");
+  assert.ok(cullStart >= 0, "cullClusters entry point missing");
+  const frustumStart: number = wgsl.indexOf("// Frustum cull", cullStart);
+  assert.ok(frustumStart > cullStart, "frustum cull marker missing after cullClusters");
+  const cullHead: string = wgsl.slice(cullStart, frustumStart);
+  assert.doesNotMatch(cullHead, /for \(/, "cullClusters must not scan instances with a loop");
+  assert.doesNotMatch(wgsl, /for \(var i = 0u; i < instCount/, "legacy linear instance scan must be gone");
+  assert.match(cullHead, /let hdr1 = instancesMaterials\[1\];/);
+  assert.match(cullHead, /let dispatchVec4Off = hdr1\.x;/);
+  assert.match(cullHead, /let dispatchCount = hdr1\.y;/);
+  assert.match(cullHead, /if \(clusterSlot >= dispatchCount\) \{ return; \}/);
+  assert.match(cullHead, /instancesMaterials\[dispatchVec4Off \+ \(clusterSlot >> 2u\)\]\[clusterSlot & 3u\]/);
+  assert.match(cullHead, /let instId = dispatchWord >> 14u;/);
+  assert.match(cullHead, /let localMeshlet = dispatchWord & 0x3fffu;/);
+
+  // Packing: 100 instances with varying meshlet counts (including zero) produce exact dispatch words.
+  const packedInstances: InstanceInput[] = [];
+  const meshletCounts: number[] = [];
+  let firstMeshletCursor = 0;
+  let expectedTotal = 0;
+  for (let i = 0; i < 100; i++) {
+    const meshletCount: number = i % 7;
+    meshletCounts.push(meshletCount);
+    packedInstances.push(makeInstance(meshletCount, i, firstMeshletCursor));
+    firstMeshletCursor += meshletCount;
+    expectedTotal += meshletCount;
+  }
+  const packedMaterials: MaterialInput[] = [
+    { baseColor: [1, 0, 0, 1], roughness: 0.5, metallic: 0 },
+    { baseColor: [0, 1, 0, 1], roughness: 0.25, metallic: 0.1 },
+  ];
+  const packed: PackedInstancesMaterials = gs.packInstancesMaterialsBuffer(packedInstances, packedMaterials);
+  assert.equal(gs.INST_MAT_HEADER_VEC4S, 2);
+  assert.equal(packed.instanceVec4Offset, 2);
+  const expectedMaterialOffset: number = packed.instanceVec4Offset + packedInstances.length * 8;
+  assert.equal(packed.materialVec4Offset, expectedMaterialOffset);
+  assert.equal(packed.totalClusterDraws, expectedTotal);
+  const expectedDispatchOffset: number = expectedMaterialOffset + packedMaterials.length * 4;
+  assert.equal(packed.dispatchVec4Offset, expectedDispatchOffset);
+  const expectedVec4s: number = expectedDispatchOffset + Math.ceil(expectedTotal / 4);
+  assert.equal(packed.data.byteLength, Math.max(64, expectedVec4s * 16));
+  const words: Uint32Array = new Uint32Array(packed.data.buffer, packed.data.byteOffset, packed.data.byteLength / 4);
+  assert.equal(words[0], packedInstances.length);
+  assert.equal(words[1], packedMaterials.length);
+  assert.equal(words[2], packed.instanceVec4Offset);
+  assert.equal(words[3], packed.materialVec4Offset);
+  assert.equal(words[4], expectedDispatchOffset);
+  assert.equal(words[5], expectedTotal);
+  assert.equal(words[6], 0);
+  assert.equal(words[7], 0);
+  let expectedSlot = 0;
+  for (let instId = 0; instId < packedInstances.length; instId++) {
+    const meshletCountForInst: number = meshletCounts[instId]!;
+    for (let localMeshlet = 0; localMeshlet < meshletCountForInst; localMeshlet++) {
+      const expectedWord: number = ((instId << 14) | (localMeshlet & 0x3fff)) >>> 0;
+      assert.equal(words[expectedDispatchOffset * 4 + expectedSlot], expectedWord, `dispatch slot ${expectedSlot} inst ${instId} local ${localMeshlet}`);
+      expectedSlot++;
+    }
+  }
+  assert.equal(expectedSlot, expectedTotal);
+  assert.throws(
+    (): PackedInstancesMaterials => gs.packInstancesMaterialsBuffer([makeInstance(0x4000, 0, 0)], packedMaterials),
+    /GPU_MAX_MESHLETS_PER_INSTANCE \(0x3fff\)/
+  );
+
+  // Sync: initial upload, then transform-only (partial instances range, no geometry), then index-only (geometry re-upload).
+  const baseMeshlet: MeshletInput = {
+    boundsCenter: [0, 0, 0],
+    boundsRadius: 1,
+    coneAxisI8: [0, 0, 127, 20],
+    vertexOffset: 0,
+    indexOffset: 0,
+    vertexCount: 3,
+    triangleCount: 1,
+    lodError: 0,
+    parentError: 1000,
+    materialId: 0,
+    level: 0,
+  };
+  const meshletBytes: Uint8Array = gs.packGPUMeshletDescs([
+    baseMeshlet,
+    { ...baseMeshlet, indexOffset: 3 },
+    { ...baseMeshlet, indexOffset: 6 },
+  ]);
+  const vertexPool: Uint8Array = new Uint8Array(3 * 32);
+  const syncMaterials: MaterialInput[] = [{ baseColor: [0.8, 0.2, 0.1, 1], roughness: 0.35, metallic: 0.1 }];
+  const initialInstances: InstanceInput[] = [makeInstance(2, 0, 0), makeInstance(1, 2, 2)];
+  const ctrl: Host = gs.createGPUSceneHost({ device });
+  const first: SyncResult = ctrl.syncScene({
+    vertexPool,
+    indexPool: new Uint32Array([0, 1, 2]),
+    meshlets: meshletBytes,
+    meshletCount: 3,
+    instances: initialInstances,
+    materials: syncMaterials,
+  });
+  assert.equal(first.ok, true);
+  assert.equal(first.geometryUploaded, true);
+  assert.equal(first.instancesUploaded, true);
+  assert.equal(first.materialsUploaded, true);
+  assert.equal(ctrl.counts().totalClusterDraws, 3);
+  assert.equal(ctrl.counts().dispatchVec4Offset, 2 + 2 * 8 + 1 * 4);
+  assert.equal(ctrl.stats().dispatchVec4Offset, 2 + 2 * 8 + 1 * 4);
+
+  const writesBeforeTransform: number = calls.bufferWrites.length;
+  const transformedInstances: InstanceInput[] = [makeInstance(2, 5, 0), makeInstance(1, 7, 2)];
+  const transformOnly: SyncResult = ctrl.syncScene({
+    vertexPool,
+    indexPool: new Uint32Array([0, 1, 2]),
+    meshlets: meshletBytes,
+    meshletCount: 3,
+    instances: transformedInstances,
+    materials: syncMaterials,
+  });
+  assert.equal(transformOnly.ok, true);
+  assert.equal(transformOnly.geometryUploaded, false);
+  assert.equal(transformOnly.instancesUploaded, true);
+  assert.equal(transformOnly.materialsUploaded, false);
+  const transformLabels: string[] = (calls.bufferWrites as Array<{ label?: unknown; offset?: number; byteLength?: number }>).slice(writesBeforeTransform).map((write): string => String(write.label));
+  assert.deepEqual(transformLabels, ["gosx-gpusecene-instances-materials"], "transform-only update writes only the instances range");
+  const transformWrite = (calls.bufferWrites as Array<{ label?: unknown; offset?: number; byteLength?: number }>)[writesBeforeTransform]!;
+  assert.equal(transformWrite.offset, 2 * 16);
+  assert.equal(transformWrite.byteLength, initialInstances.length * 8 * 16);
+
+  const indexOnly: SyncResult = ctrl.syncScene({
+    vertexPool,
+    indexPool: new Uint32Array([0, 2, 1]),
+    meshlets: meshletBytes,
+    meshletCount: 3,
+    instances: transformedInstances,
+    materials: syncMaterials,
+  });
+  assert.equal(indexOnly.ok, true);
+  assert.equal(indexOnly.geometryUploaded, true, "changed indexPool content must re-upload geometry");
+  assert.equal(indexOnly.instancesUploaded, false);
+  assert.equal(indexOnly.materialsUploaded, false);
+  ctrl.dispose();
+
+  // Bounds: oversized meshletCount and instance count fail cleanly before any GPU buffer allocation.
+  const oversized = loadWave2Context();
+  const oversizedGs: GpuSceneApi = asGpuSceneApi(oversized.ctx);
+  const oversizedCtrl: Host = oversizedGs.createGPUSceneHost({ device: oversized.device });
+  const buffersBefore: number = oversized.calls.buffers.length;
+  const writesBefore: number = oversized.calls.bufferWrites.length;
+  const rejectedMeshlets: SyncResult = oversizedCtrl.syncScene({
+    vertexPool,
+    indexPool: new Uint32Array([0, 1, 2]),
+    meshlets: meshletBytes,
+    meshletCount: 3,
+    instances: [makeInstance(0x4000, 0, 0)],
+    materials: syncMaterials,
+  });
+  assert.equal(rejectedMeshlets.ok, false);
+  assert.match(rejectedMeshlets.reason ?? "", /GPU_MAX_MESHLETS_PER_INSTANCE|0x3fff/);
+  assert.equal(rejectedMeshlets.geometryUploaded, false);
+  assert.equal(rejectedMeshlets.instancesUploaded, false);
+  assert.equal(rejectedMeshlets.materialsUploaded, false);
+  const manyInstances: InstanceInput[] = [];
+  manyInstances.length = 0x40000;
+  manyInstances.fill(makeInstance(1, 0, 0));
+  const rejectedCount: SyncResult = oversizedCtrl.syncScene({
+    vertexPool,
+    indexPool: new Uint32Array([0, 1, 2]),
+    meshlets: meshletBytes,
+    meshletCount: 3,
+    instances: manyInstances,
+    materials: syncMaterials,
+  });
+  assert.equal(rejectedCount.ok, false);
+  assert.match(rejectedCount.reason ?? "", /GPU_MAX_INSTANCES|0x3ffff/);
+  assert.equal(oversized.calls.buffers.length, buffersBefore, "oversized input must fail before GPU allocation");
+  assert.equal(oversized.calls.bufferWrites.length, writesBefore, "oversized input must fail before any buffer writes");
+  assert.equal(oversizedCtrl.counts().instanceCount, 0);
+  oversizedCtrl.dispose();
+});

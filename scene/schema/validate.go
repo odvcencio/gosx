@@ -63,6 +63,9 @@ type Document struct {
 	Deformables        []scene.DeformableIR       `json:"deformables,omitempty"`
 	PostFXMaxPixels    int                        `json:"postFXMaxPixels,omitempty"`
 	ShadowMaxPixels    int                        `json:"shadowMaxPixels,omitempty"`
+	ShadowAtlas        bool                       `json:"shadowAtlas,omitempty"`
+	ShadowAtlasSize    int                        `json:"shadowAtlasSize,omitempty"`
+	ShadowAtlasMaxPixels int                      `json:"shadowAtlasMaxPixels,omitempty"`
 	GPUDriven          json.RawMessage            `json:"gpuDriven,omitempty"`
 	BackendCaps        *capability.BackendCaps    `json:"backendCaps,omitempty"`
 }
@@ -201,6 +204,12 @@ func validateDocument(report *Report, doc Document, opts Options) {
 	}
 	if doc.ShadowMaxPixels < 0 {
 		report.add(Error, "scene.shadow.invalid_max_pixels", "shadowMaxPixels must not be negative", "shadowMaxPixels", "", nil)
+	}
+	if doc.ShadowAtlasSize < 0 {
+		report.add(Error, "scene.shadow.invalid_atlas_size", "shadowAtlasSize must not be negative", "shadowAtlasSize", "", nil)
+	}
+	if doc.ShadowAtlasMaxPixels < 0 {
+		report.add(Error, "scene.shadow.invalid_atlas_max_pixels", "shadowAtlasMaxPixels must not be negative", "shadowAtlasMaxPixels", "", nil)
 	}
 	validateGPUDriven(report, doc.GPUDriven, len(doc.InstancedMeshes)+len(doc.InstancedGLBMeshes))
 

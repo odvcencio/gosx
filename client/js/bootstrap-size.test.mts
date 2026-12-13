@@ -2037,7 +2037,8 @@ const budgets = [
     // 7 December 2026 (WebGPU watchdog compile grace, in-flight pacing, idle VRAM trim, review fixes): measured raw 645899, gzip 188970; exact passing minima.
     // NeDO deformables (lazy deformable chunk hooks): measured bootstrap-feature-scene3d.js raw 647389 / gzip 189303 against hard limit 645955 / 188971; only exhausted targets rise (+1366 / +317), allowance unchanged.
     // v0.64.0 runtime TS/optimization bundle: raw 621774 -> 621945, gzip 182413 -> 183156, exact passing minima.
-    file: "bootstrap-feature-scene3d.js", raw: 621945, gzip: 183156,
+    // Wave B WebGPU upgrades (S3D-13, S3D-44, S3D-47, S3D-50) and Wave A/C changes: raw 621945 -> 622282, gzip 183156 -> 183222, exact passing minima, allowance unchanged.
+    file: "bootstrap-feature-scene3d.js", raw: 622282, gzip: 183222,
     // Moving model controls and validating the lazy API reduces core Brotli bytes
     // from 153692 to 153112. Lock in the saving; allowances stay fixed.
     // Ocean scene-clock alignment measures 161438 B; raise only this exceeded
@@ -2072,7 +2073,8 @@ const budgets = [
     // 7 December 2026 (WebGPU watchdog compile grace, in-flight pacing, idle VRAM trim): measured brotli 160567 against 160383; exact passing minimum.
     // NeDO deformables (lazy deformable chunk hooks): measured bootstrap-feature-scene3d.js.br brotli 160851 against hard limit 160568; only exhausted target rises (+271), allowance unchanged.
     // v0.64.0 runtime TS/optimization bundle: brotli 154999 -> 155994, exact passing minimum.
-    brotli: 155994 },
+    // Wave B WebGPU upgrades (S3D-13, S3D-44, S3D-47, S3D-50) and Wave A/C changes: brotli 155994 -> 156210, exact passing minimum, allowance unchanged.
+    brotli: 156210 },
   // The compute chunk: the WGSL particle simulation, the CPU particle
   // fallback, the particle force registry and the GPU instanced-cull system.
   // The mount fetches it when the scene declares a compute particle system or
@@ -2101,7 +2103,8 @@ const budgets = [
   { file: "bootstrap-feature-scene3d-terrain.js", raw: 41809, gzip: 11444, brotli: 10502 },
   // 6 December 2026 (iff-2112 port branch merged with main 9b0ac93 (#995, #997, #998)): measured bootstrap-feature-scene3d-compute.js.gz gzip 18919 against hard limit 18596; only this exhausted target rises by the measured 323 bytes (17572 -> 17895), allowance unchanged.
   // 6 December 2026 (iff-2112 port branch merged with main 9b0ac93 (#995, #997, #998)): measured bootstrap-feature-scene3d-compute.js.br brotli 17530 against hard limit 17200; only this exhausted target rises by the measured 330 bytes (16176 -> 16506), allowance unchanged.
-  { file: "bootstrap-feature-scene3d-compute.js", raw: 60304, gzip: 17895, brotli: 16506 },
+  // Wave B WebGPU upgrades (S3D-13, S3D-44, S3D-47, S3D-50) and Wave A/C changes: gzip 17895 -> 17907, brotli 16506 -> 16509, exact passing minima, allowance unchanged.
+  { file: "bootstrap-feature-scene3d-compute.js", raw: 60304, gzip: 17907, brotli: 16509 },
   // The decompress chunk: the quantized-array decoder, the progressive and
   // level-of-detail ladders, and the procedural point generators. The mount
   // fetches it before it builds the scene state, and only for a scene that
@@ -2445,7 +2448,8 @@ const budgets = [
     // NeDO deformables (deformableHost shadowInfo and pass hooks in WebGPU): measured bootstrap-feature-scene3d-webgpu.js gzip 142412 against hard limit 142373; only exhausted target rises (+39), allowance unchanged.
     // The deformable Selena owner change measures 142462 B gzip.
     // v0.64.0 runtime TS/optimization bundle: gzip 138648 -> 139549, exact passing minimum.
-    raw: 462474, gzip: 139549,
+    // Wave B WebGPU upgrades (S3D-13, S3D-44, S3D-47, S3D-50) and Wave A/C changes: raw 462474 -> 465730, gzip 139549 -> 140223, exact passing minima, allowance unchanged.
+    raw: 465730, gzip: 140223,
     // Baseline = shipped size with #474 (decision 0014 exception, owner-approved 2026-10-07); measured 97961.
     // 2026-11-09 Selena scene lighting: the WebGPU chunk gains the on-demand lighting loader and the shadow-map texture binding; brotli measures 111475 bytes; only this exhausted target moves (106069 -> 106166), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured bootstrap-feature-scene3d-webgpu.js brotli 120625; only the exhausted targets move, to their exact minima under the unchanged allowance.
@@ -2494,7 +2498,8 @@ const budgets = [
     // 7 December 2026 (WebGPU startup and GPU pacing): measured brotli 121013 against 120487; exact passing minimum.
     // NeDO deformables native Selena/PBR pass routing: measured bootstrap-feature-scene3d-webgpu.js.br brotli 121342 against hard limit 121265; only exhausted target rises (+73), allowance unchanged.
     // v0.64.0 runtime TS/optimization bundle: brotli 118081 -> 118861, exact passing minimum.
-    brotli: 118861 },
+    // Wave B WebGPU upgrades (S3D-13, S3D-44, S3D-47, S3D-50) and Wave A/C changes: brotli 118861 -> 119550, exact passing minimum, allowance unchanged.
+    brotli: 119550 },
   // Bumped raw 22_000 -> 27_500, gzip 8_000 -> 10_300, brotli 7_000 -> 9_200
   // for the KTX2 work: the variant swap in 19-scene-gltf.js and the browser
   // KTX2 reader in 19a-scene-ktx2.ts, which ships in this chunk because only
@@ -3151,7 +3156,8 @@ const routeBudgets = [
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D Chromium route (WebGPU, with labels) raw 1456056 against hard limit 1454045; only this exhausted target rises by the measured 2011 bytes (1388509 -> 1390520), allowance unchanged.
     // 7 December 2026 (WebGPU startup and GPU pacing): measured raw 1458798 against 1456056; exact passing minimum.
     // NeDO deformables (lazy deformable chunk hooks in mount/webgpu): measured Scene3D Chromium route (WebGPU, with labels) raw 1461573 against hard limit 1458885; only this exhausted target rises by the measured 2688 bytes (1393349 -> 1396037), allowance unchanged.
-    raw: 1412575, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // Wave B WebGPU upgrades (S3D-13, S3D-44, S3D-47, S3D-50) and Wave A/C changes: raw 1412575 -> 1414260, exact passing minimum, allowance unchanged.
+    raw: 1414260, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // 2026-11-09 Selena scene lighting: Scene3D Chromium route (WebGPU, with labels) includes the larger WebGL/WebGPU chunks (on-demand lighting loader and Selena lighting bindings); gzip measures 427783 bytes; only this exhausted target moves (411074 -> 411399), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured Scene3D Chromium route (WebGPU, with labels) gzip 439916; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: Scene3D Chromium route (WebGPU, with labels) gzip measures 430169 bytes; only this exhausted target moves (411399 -> 413785), allowance unchanged.
@@ -3266,7 +3272,8 @@ const routeBudgets = [
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D Chromium route (WebGPU, with labels).br brotli 367400 against hard limit 366709; only this exhausted target rises by the measured 691 bytes (350325 -> 351016), allowance unchanged.
     // 7 December 2026 (WebGPU startup and GPU pacing): measured brotli 368142 against 367400; exact passing minimum.
     // NeDO deformables native Selena/PBR pass routing: measured Scene3D Chromium route (WebGPU, with labels).br brotli 368755 against hard limit 368677; only exhausted target rises (+78), allowance unchanged.
-    brotli: 357018,
+    // Wave B WebGPU upgrades (S3D-13, S3D-44, S3D-47, S3D-50) and Wave A/C changes: brotli 357018 -> 357107, exact passing minimum, allowance unchanged.
+    brotli: 357107,
   },
   // Volume transmission adds 7086 raw / 2090 gzip / 1289 Brotli bytes for scene capture, mip filtering and volume controls. Targets move only by this measured delta.
   // Integrated renderer changes: raw 1215500 -> 1222300 (measured 1283355); gzip 348800 -> 350800 (measured 367126); brotli 293300 -> 294500 (measured 309202). Existing allowances stay fixed.
@@ -3971,7 +3978,8 @@ const routeBudgets = [
     // NeDO deformables (lazy deformable chunk hooks in mount/webgpu): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).gz gzip 540466 against hard limit 540005; only exhausted target rises (+461), allowance unchanged.
     // NeDO deformables native Selena/PBR pass, TAA velocity hook, and backface orientation: measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).gz gzip 540489 against hard limit 540471; only exhausted target rises (+18), allowance unchanged.
     // The deformable Selena owner change measures 540539 B gzip.
-    gzip: 530921,
+    // Wave B WebGPU upgrades (S3D-13, S3D-44, S3D-47, S3D-50) and Wave A/C changes: gzip 530921 -> 531349, exact passing minimum, allowance unchanged.
+    gzip: 531349,
     // The PBR binding also changes the dual-backend Brotli sum: 401,686 bytes.
     // Merged dual-backend sources measure 417,218 Brotli bytes; raise only this target by 1,330 B under the unchanged allowance.
     // The combined renderer route measures 418623 Brotli bytes; allowance unchanged.
@@ -4034,7 +4042,8 @@ const routeBudgets = [
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).br brotli 465382 against hard limit 464719; only this exhausted target rises by the measured 663 bytes (448335 -> 448998), allowance unchanged.
     // 7 December 2026 (WebGPU startup and GPU pacing): measured brotli 466124 against 465382; exact passing minimum.
     // NeDO deformables native Selena/PBR pass routing: measured Scene3D Chromium route after a WebGPU device loss (both backends, with labels).br brotli 466737 against hard limit 466659; only exhausted target rises (+78), allowance unchanged.
-    brotli: 456055,
+    // Wave B WebGPU upgrades (S3D-13, S3D-44, S3D-47, S3D-50) and Wave A/C changes: brotli 456055 -> 456662, exact passing minimum, allowance unchanged.
+    brotli: 456662,
   },
   // Volume transmission adds 8052 raw / 2713 gzip / 1689 Brotli bytes for scene capture, mip filtering and volume controls. Targets move only by this measured delta.
   // Integrated renderer changes: raw 1220200 -> 1227800 (measured 1289171); gzip 335300 -> 337500 (measured 353851); brotli 279200 -> 280800 (measured 294775). Existing allowances stay fixed.
@@ -4271,7 +4280,8 @@ const routeBudgets = [
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels) raw 1321157 against hard limit 1319233; only this exhausted target rises by the measured 1924 bytes (1256412 -> 1258336), allowance unchanged.
     // 7 December 2026 (WebGPU startup and GPU pacing): measured raw 1323899 against 1321253; exact passing minimum.
     // NeDO deformables (lazy deformable chunk hooks): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels) raw 1326674 against hard limit 1323991; only exhausted target rises (+2556), allowance unchanged.
-    raw: 1279249, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
+    // Wave B WebGPU upgrades (S3D-13, S3D-44, S3D-47, S3D-50) and Wave A/C changes: raw 1279249 -> 1280866, exact passing minimum, allowance unchanged.
+    raw: 1280866, // v0.62+ Wave 3 integrated AAA pipeline exact minimum
     // 2026-11-09 Selena scene lighting: Scene3D minimal route (WebGPU, no islands, no hub, no labels) includes the larger WebGL/WebGPU chunks (on-demand lighting loader and Selena lighting bindings); gzip measures 383698 bytes; only this exhausted target moves (366989 -> 367314), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels) gzip 395831; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 9 November 2026 (unshadowed PBR fragment for frames without a shadow slot): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels) gzip 395963; only this exhausted target moves (379447 -> 379579) under the unchanged allowance.
@@ -4331,7 +4341,8 @@ const routeBudgets = [
     // 7 December 2026 (WebGPU startup, GPU pacing, review fixes): measured gzip 389483; exact passing minimum.
     // NeDO deformables native Selena/PBR pass, TAA velocity hook, and backface orientation: measured Scene3D minimal route (WebGPU, no islands, no hub, no labels).gz gzip 389967 against hard limit 389949; only exhausted target rises (+18), allowance unchanged.
     // The deformable Selena owner change measures 390017 B gzip.
-    gzip: 379219,
+    // Wave B WebGPU upgrades (S3D-13, S3D-44, S3D-47, S3D-50) and Wave A/C changes: gzip 379219 -> 379317, exact passing minimum, allowance unchanged.
+    gzip: 379317,
     // The same 564-byte shared runtime addition exceeds this route's cap.
     // Baseline = shipped size with #474 (decision 0014 exception, owner-approved 2026-10-07); measured 299314.
     // 2026-11-09 Selena scene lighting: Scene3D minimal route (WebGPU, no islands, no hub, no labels) includes the larger WebGL/WebGPU chunks (on-demand lighting loader and Selena lighting bindings); brotli measures 328222 bytes; only this exhausted target moves (312495 -> 312592), allowance unchanged.
@@ -4384,7 +4395,8 @@ const routeBudgets = [
     // 6 December 2026 (physical sky horizon tint (#989) merged with main after #998): measured Scene3D minimal route (WebGPU, no islands, no hub, no labels).br brotli 332989 against hard limit 332351; only this exhausted target rises by the measured 638 bytes (316524 -> 317162), allowance unchanged.
     // 7 December 2026 (WebGPU startup and GPU pacing): measured brotli 333731 against 333021; exact passing minimum.
     // NeDO deformables native Selena/PBR pass routing: measured Scene3D minimal route (WebGPU, no islands, no hub, no labels).br brotli 334344 against hard limit 334267; only exhausted target rises (+73), allowance unchanged.
-    brotli: 322848,
+    // Wave B WebGPU upgrades (S3D-13, S3D-44, S3D-47, S3D-50) and Wave A/C changes: brotli 322848 -> 323283, exact passing minimum, allowance unchanged.
+    brotli: 323283,
   },
 
   // PR #964 measured 1225063 B raw, 363551 B gzip, 313526 B brotli.

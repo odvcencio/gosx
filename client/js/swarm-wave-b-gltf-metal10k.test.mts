@@ -615,7 +615,7 @@ test("B.3/B.4: coalesces translucent _crowdSkin records (eliminating 7*N buffer 
   harness.renderer.dispose();
 });
 
-test("B.3/B.2: gpuDriven + crowd active together perform Hi-Z once (no double split) and keep gosx-frame compute-free", async () => {
+test("B.3/B.2: gpuDriven + crowd active together perform one late pass split cleanly with unstamped compute passes on gosx-frame", async () => {
   const submits = [];
   const harness = await makeTrackedHarness(null, submits);
   const F32 = vm.runInContext("Float32Array", harness.env.context);
@@ -671,16 +671,20 @@ test("B.3/B.2: gpuDriven + crowd active together perform Hi-Z once (no double sp
   for (let f = 1; f <= 4; f++) {
     submits.length = 0;
     harness.fake.state.computePasses.length = 0;
+    harness.fake.state.renderPasses.length = 0;
     await renderPreparedFrame(harness.renderer, makeBundle(), { width: 320, height: 180 }, { nowMS: f * 16, sceneTime: 0.5, active: true });
     await flushAsyncWork();
     await flushAsyncWork();
   }
-  const frameEnc = submits.find((s) => s.label === "gosx-frame");
+  const frameEnc = submits.find((s: any) => s.label === "gosx-frame");
   assert.ok(frameEnc);
-  const frameComputeDispatches = frameEnc.computePasses.filter((p) => p.label !== "gosx-frame-timer-start" && p.label !== "gosx-frame-timer-end");
-  assert.equal(frameComputeDispatches.length, 0, "zero cull/hiz compute passes inside timestamped gosx-frame, got: " + JSON.stringify(frameComputeDispatches));
-  const hizPasses = harness.fake.state.computePasses.filter((p) => p.descriptor?.label === "gosx-gpu-driven-hiz" || p.descriptor?.label === "gosx-crowd-hiz");
-  assert.equal(hizPasses.length, 1, "Hi-Z built only once per frame when both gpuDriven and crowd occlude");
+  const lateFrameComputePasses = frameEnc.computePasses.filter((p: any) => p.label === "gosx-crowd-hiz" || p.label === "gosx-crowd-cull" || p.label === "gosx-gpu-driven-hiz" || p.label === "gosx-gpu-driven-cull");
+  assert.ok(lateFrameComputePasses.every((p: any) => p.hasTimestampWrites === false), "every late Hi-Z/cull compute pass on gosx-frame is unstamped, got: " + JSON.stringify(lateFrameComputePasses));
+  assert.equal(submits.filter((s: any) => s.label === "gosx-crowd-hiz" || s.label === "gosx-gpu-driven-hiz").length, 0, "no standalone mid-frame Hi-Z encoder was submitted");
+  const hizPasses = harness.fake.state.computePasses.filter((p: any) => p.descriptor?.label === "gosx-gpu-driven-hiz" || p.descriptor?.label === "gosx-crowd-hiz");
+  assert.equal(hizPasses.length, 1, "single Hi-Z pass built for the active occluding crowd host here");
+  const lateRenderPasses = harness.fake.state.renderPasses.filter((p: any) => p.descriptor?.label === "gosx-main-late");
+  assert.equal(lateRenderPasses.length, 1, "only one late render pass (gosx-main-late) is opened");
   harness.renderer.dispose();
 });
 

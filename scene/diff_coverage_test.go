@@ -59,6 +59,9 @@ var sceneIRFieldMutators = map[string]func(ir *SceneIR){
 	"PostEffects":        func(ir *SceneIR) { ir.PostEffects = append(ir.PostEffects, BloomIR{Threshold: 0.55}) },
 	"PostFXMaxPixels":    func(ir *SceneIR) { ir.PostFXMaxPixels = PostFXMaxPixels720p },
 	"ShadowMaxPixels":    func(ir *SceneIR) { ir.ShadowMaxPixels = 4096 },
+	"ShadowAtlas":          func(ir *SceneIR) { ir.ShadowAtlas = true },
+	"ShadowAtlasSize":      func(ir *SceneIR) { ir.ShadowAtlasSize = 2048 },
+	"ShadowAtlasMaxPixels": func(ir *SceneIR) { ir.ShadowAtlasMaxPixels = 1048576 },
 	"GPUDriven":          func(ir *SceneIR) { ir.GPUDriven = &GPUDrivenIR{Occlusion: true, ShadowCulling: true} },
 	"QualityLadder":      func(ir *SceneIR) { ir.QualityLadder = append(ir.QualityLadder, QualityRungIR{Name: "low"}) },
 	"QualityStartRung":   func(ir *SceneIR) { ir.QualityStartRung = 2 },
@@ -463,6 +466,21 @@ var sceneIRFieldPolicies = map[string]sceneIRFieldPolicy{
 		reason: "A shadow atlas budget. The runtime sizes the atlas once at mount and no command " +
 			"kind resizes it.",
 		changed: func(previous, next *SceneIR) bool { return previous.ShadowMaxPixels != next.ShadowMaxPixels },
+	},
+	"ShadowAtlas": {
+		policy: sceneIRRemount,
+		reason: "The shared shadow atlas toggle, read at mount; no command kind switches shadow allocation modes.",
+		changed: func(previous, next *SceneIR) bool { return previous.ShadowAtlas != next.ShadowAtlas },
+	},
+	"ShadowAtlasSize": {
+		policy: sceneIRRemount,
+		reason: "The shared shadow atlas texture side length, allocated once at mount; no command kind resizes it.",
+		changed: func(previous, next *SceneIR) bool { return previous.ShadowAtlasSize != next.ShadowAtlasSize },
+	},
+	"ShadowAtlasMaxPixels": {
+		policy: sceneIRRemount,
+		reason: "The shared shadow atlas aggregate pixel cap, read once at mount; no command kind resizes it.",
+		changed: func(previous, next *SceneIR) bool { return previous.ShadowAtlasMaxPixels != next.ShadowAtlasMaxPixels },
 	},
 	"GPUDriven": {
 		policy: sceneIRRemount,

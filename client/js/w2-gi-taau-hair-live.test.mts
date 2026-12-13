@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import ts from "../runtime/node_modules/typescript/lib/typescript.js";
 
 const require = createRequire(import.meta.url);
-const { rendererBackendSources } = require("./scene3d-renderer-source-set.ts");
+const { rendererBackendSources, readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.join(__dirname, "..", "..");
@@ -23,6 +23,13 @@ function readWebGPUPostFXSource() {
   const sources = rendererBackendSources("webgpu");
   const entry = sources.find((s) => s.includes("webgpu") && s.endsWith("-postfx.ts"));
   assert.ok(entry, "postfx chunk source found via canonical rendererBackendSources");
+  return fs.readFileSync(path.join(__dirname, entry), "utf8");
+}
+
+function readWebGPULazyDispatchSource() {
+  const sources = rendererBackendSources("webgpu", { leaves: ["webgpu-lazy-feature-dispatch"] });
+  const entry = sources.find((s: string) => s.endsWith("-lazy-feature-dispatch.ts"));
+  assert.ok(entry, "lazy feature dispatch source found via canonical rendererBackendSources");
   return fs.readFileSync(path.join(__dirname, entry), "utf8");
 }
 
@@ -887,4 +894,128 @@ test("hair-sss-wgpu.renderHairSSSFrame evaluates LTC rect/disk/tube lights, Sepa
   hair.disposeHairSSSResources(mock.device);
   assert.ok(mock.createdTextures.some((t) => t.destroyed));
   assert.ok(mock.createdBuffers.some((b) => b.destroyed));
+});
+
+test("S3D-50 PBR diffuse-albedo entrypoints compile under Naga and stage selects them", () => {
+  const src = readSceneRendererBackendSrc("webgpu");
+  assert.match(src, /gosxLastDiffuseAlbedo: vec4f = vec4f\(0\.0, 0\.0, 0\.0, 1\.0\)/);
+  assert.match(src, /gosxLastDiffuseAlbedo = vec4f\(albedo, 1\.0\)/);
+  assert.match(src, /gosxLastDiffuseAlbedo = vec4f\(albedo \* \(1\.0 - metalness\) \* \(1\.0 - transmission\), 1\.0\)/);
+  for (const name of ["GosxNormalAlbedo", "fragmentMainNormalAlbedo", "fragmentMainNormalAlbedoDoubleSided", "GosxNormalSSSAlbedo", "fragmentMainNormalSSSAlbedo", "fragmentMainNormalSSSAlbedoDoubleSided", "fragmentMainNormalSSSDoubleSided"]) {
+    assert.ok(src.includes(name), `${name} present in WGSL_PBR_FRAGMENT / stage dispatch`);
+  }
+  assert.match(src, /targetFormat\.diffuseAlbedo === true/);
+  assert.match(src, /fragmentMainNormalSSSAlbedoDoubleSided/);
+  const extracted = [];
+  for (const rawLine of src.split("\n")) {
+    const line = rawLine.trim();
+    if (!line.startsWith('"')) continue;
+    const end = line.indexOf('",', 1);
+    if (end < 0) continue;
+    const wgsl = line.slice(1, end);
+    if (wgsl.includes("GosxNormal") || wgsl.includes("fragmentMainNormal")) extracted.push(wgsl);
+  }
+  assert.ok(extracted.some((l) => l.includes("fn fragmentMainNormalAlbedo(")), "fragmentMainNormalAlbedo extracted from webgpu WGSL");
+  assert.ok(extracted.some((l) => l.includes("fn fragmentMainNormalSSSAlbedo(")), "fragmentMainNormalSSSAlbedo extracted from webgpu WGSL");
+  const snippet = [
+    "struct VertexOutput { @builtin(position) clipPos: vec4f, @location(0) worldPos: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f, @location(3) tangent: vec3f, @location(4) bitangent: vec3f, @location(5) @interpolate(flat) instanceColor: vec4f, };",
+    "struct MaterialUniforms { pbrLobeMapMask: u32, unlit: u32, };",
+    "@group(0) @binding(0) var<uniform> material: MaterialUniforms;",
+    "var<private> gosxFrontFacing: bool = true;",
+    "var<private> gosxLastNR: vec4f = vec4f(0.5, 0.5, 1.0, 0.5);",
+    "var<private> gosxLastDiffuseAlbedo: vec4f = vec4f(0.0, 0.0, 0.0, 1.0);",
+    "fn gosxPBRColor(in: VertexOutput) -> vec4f { return vec4f(1.0); }",
+    ...extracted,
+  ].join("\n");
+  const nagaBin = findNagaBinary();
+  if (nagaBin) {
+    execFileSync(nagaBin, ["--input-kind", "wgsl", "--stdin-file-path", "s3d50-pbr-albedo.wgsl"], {
+      input: snippet,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+  } else {
+    assert.ok(snippet.length > 200, "WGSL snippet non-empty when naga is unavailable");
+    assert.match(snippet, /fragmentMainNormalAlbedo/);
+    assert.match(snippet, /fragmentMainNormalSSSAlbedo/);
+  }
+});
+
+test("S3D-50 wgpuLazyCtx passes diffuseAlbedoView through as albedoView", () => {
+  const ctx = loadWave2AndPostfxSandbox();
+  const lazySrc = readWebGPULazyDispatchSource();
+  const out = ts.transpileModule(lazySrc, {
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.None,
+    },
+    reportDiagnostics: true,
+  });
+  assert.equal(out.diagnostics?.length || 0, 0, "lazy dispatch transpile errors");
+  vm.runInContext(out.outputText, ctx, { filename: "webgpu-lazy-feature-dispatch" });
+  assert.equal(typeof ctx.wgpuLazyCtx, "function");
+  const albedoView = { label: "diffuse-albedo-view" };
+  const baseFrame = {
+    bundle: { lights: [] },
+    cam: { x: 0 },
+    scaledW: 32, scaledH: 16, width: 32, height: 16,
+    resolvedDepthView: {}, depthView: {}, normalRoughnessView: {}, sssMaskView: {},
+    viewProj: [], invViewProj: [], cameraPos: [0, 0, 0],
+  };
+  const withAlb = ctx.wgpuLazyCtx({ device: {} }, {}, {}, { ...baseFrame, diffuseAlbedoView: albedoView }, null);
+  assert.equal(withAlb.albedoView, albedoView);
+  const withoutAlb = ctx.wgpuLazyCtx({ device: {} }, {}, {}, baseFrame, null);
+  assert.equal(withoutAlb.albedoView, null);
+});
+
+test("S3D-50 gi-wgpu albedoSource diagnostics report gbuffer, fallback, and missing-disabled", () => {
+  const ctx = loadWave2AndPostfxSandbox();
+  const gi = ctx.__gosx_scene3d_gi_wgpu_api;
+  assert.ok(gi && typeof gi.createController === "function");
+  function controllerWith(extra: Record<string, unknown>) {
+    const mock = createMockWebGPUDevice();
+    const controller = gi.createController(mock.device, { config: { width: 16, height: 16, ...extra } });
+    return { mock, controller };
+  }
+  {
+    const { mock, controller } = controllerWith({});
+    const encoder = mock.device.createCommandEncoder({ label: "gi-fallback" });
+    assert.equal(controller.compositeHDR(encoder, {}), true, "fallback composite still runs for backward compatibility");
+    assert.equal(controller.getStats().albedoSource, "fallback");
+    assert.ok(mock.recordedPasses.some((p) => p.label.includes("gi-composite-hdr")));
+    controller.dispose();
+  }
+  {
+    const { mock, controller } = controllerWith({});
+    const albTex = mock.device.createTexture({ label: "alb", size: [16, 16, 1], format: "rgba16float", usage: 0x14 });
+    const encoder = mock.device.createCommandEncoder({ label: "gi-gbuffer" });
+    assert.equal(controller.compositeHDR(encoder, { albedoView: albTex.createView({}) }), true);
+    assert.equal(controller.getStats().albedoSource, "gbuffer");
+    controller.dispose();
+  }
+  {
+    const { mock, controller } = controllerWith({ requireAlbedo: true });
+    const encoder = mock.device.createCommandEncoder({ label: "gi-missing" });
+    assert.equal(controller.compositeHDR(encoder, {}), false, "composite is skipped when a required albedo is missing");
+    assert.equal(controller.getStats().albedoSource, "missing-disabled");
+    assert.ok(!mock.recordedPasses.some((p) => p.label.includes("gi-composite-hdr")), "no indirect diffuse composite dispatch when disabled");
+    controller.dispose();
+  }
+  {
+    const mock = createMockWebGPUDevice();
+    const dummyTex = mock.device.createTexture({ label: "ext-hdr", size: [128, 64, 1], format: "rgba16float", usage: 0x1c });
+    const depthTex = mock.device.createTexture({ label: "ext-depth", size: [128, 64, 1], format: "depth32float", usage: 0x04 });
+    const normalTex = mock.device.createTexture({ label: "ext-norm", size: [128, 64, 1], format: "rgba16float", usage: 0x04 });
+    const albTex = mock.device.createTexture({ label: "ext-alb", size: [128, 64, 1], format: "rgba16float", usage: 0x04 });
+    const encoder = mock.device.createCommandEncoder({ label: "gi-frame-alb" });
+    const res = gi.renderGIFrame({
+      device: mock.device, encoder, width: 128, height: 64, scene: makeSampleScene(),
+      depthView: depthTex.createView({}), normalView: normalTex.createView({}), albedoView: albTex.createView({}),
+      hdrColorView: dummyTex.createView({}), hdrOutputView: dummyTex.createView({}), cameraPos: [0, 2, 5],
+      config: { cascadeCount: 2, indirectStrength: 1 }, host: { inlineTiming: true },
+    });
+    assert.equal(res.rendered, true);
+    assert.equal(res.albedoSource, "gbuffer", "renderGIFrame exposes albedoSource");
+    assert.equal(res.giStats.albedoSource, "gbuffer");
+    gi.disposeGIResources(mock.device);
+  }
 });

@@ -317,6 +317,15 @@ func sceneIRRemountFieldsDirect(previous, next *SceneIR) []string {
 	if mapJSONChanged(previous.ShaderLib, next.ShaderLib) {
 		changed = append(changed, "ShaderLib")
 	}
+	if previous.ShadowAtlas != next.ShadowAtlas {
+		changed = append(changed, "ShadowAtlas")
+	}
+	if previous.ShadowAtlasMaxPixels != next.ShadowAtlasMaxPixels {
+		changed = append(changed, "ShadowAtlasMaxPixels")
+	}
+	if previous.ShadowAtlasSize != next.ShadowAtlasSize {
+		changed = append(changed, "ShadowAtlasSize")
+	}
 	if previous.ShadowMaxPixels != next.ShadowMaxPixels {
 		changed = append(changed, "ShadowMaxPixels")
 	}

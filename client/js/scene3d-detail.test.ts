@@ -126,7 +126,8 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   // Shadow atlas reuse: shadowAtlas uniforms at @binding(19); sampling reuses @binding(6)/@binding(7) (shadowMap1/shadowSampler1) as texture_depth_2d_array layer 0 to stay <= 16 fragment sampled textures.
   // Reviewed WBOIT base: GOSX_WBOIT_WEIGHT_POWER / GOSX_WBOIT_DEPTH_SCALE overrides
   // (defaults 3.0 / 1.0) parameterize gosxWBOITAccumOut; nil detail keeps this base exact.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "aca330cd3aa3d69e87de828d742b842b6659e6ca3ee87ef9c58b12fd939cd517");
+  // Reviewed S3D-50 base: gosxLastDiffuseAlbedo output and MRT normal-albedo entrypoints leave detail splice points unchanged.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "77450353d714a4ad6d520bebe018f1c5b480a7e63cbd634c9a8c465e87520cb3");
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);

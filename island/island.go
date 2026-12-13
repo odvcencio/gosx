@@ -1131,6 +1131,24 @@ func (r *Renderer) runtimeScriptAttrs(path string, nonce string) string {
 	return attrs + cspNonceAttr(nonce)
 }
 
+// scriptPreloadAttrs returns the attributes for a script preload link. It
+// mirrors runtimeScriptAttrs without the script type: a preload link still
+// needs the same cross-origin and referrer policy, and the same SRI
+// integrity when the manifest carries a complete digest. Compatibility or
+// test hashes that are not complete digests omit integrity rather than
+// emitting a value the browser would reject.
+func (r *Renderer) scriptPreloadAttrs(path string, nonce string) string {
+	attrs := ` crossorigin="anonymous" referrerpolicy="no-referrer"`
+	integrity := r.compatRuntimeIntegrity(path)
+	if integrity == "" {
+		integrity = sriIntegrity(r.compatRuntimeHash(path))
+	}
+	if integrity != "" {
+		attrs += ` integrity="` + html.EscapeString(integrity) + `"`
+	}
+	return attrs + preloadNonceAttr(nonce)
+}
+
 func sriIntegrity(hash string) string {
 	raw, err := hex.DecodeString(strings.TrimSpace(hash))
 	if err != nil || len(raw) != sha256.Size {
@@ -2584,7 +2602,7 @@ func (r *Renderer) PreloadHintsWithNonce(nonce string) gosx.Node {
 			if strings.TrimSpace(path) == "" || emittedScriptSrcs[path] || (r.allSceneEnginesDeferred() && path == r.selectedBootstrapFeaturePath("scene3d")) {
 				continue
 			}
-			b.WriteString(fmt.Sprintf(`<link rel="preload" href="%s" as="script" crossorigin="anonymous" referrerpolicy="no-referrer"%s>`, path, preloadNonceAttr(nonce)))
+			b.WriteString(fmt.Sprintf(`<link rel="preload" href="%s" as="script"%s>`, path, r.scriptPreloadAttrs(path, nonce)))
 			b.WriteByte('\n')
 		}
 		// Required opt-in chunks are fetched by the loader, never by a script
@@ -2594,7 +2612,7 @@ func (r *Renderer) PreloadHintsWithNonce(nonce string) gosx.Node {
 			if strings.TrimSpace(path) == "" || emittedScriptSrcs[path] {
 				continue
 			}
-			b.WriteString(fmt.Sprintf(`<link rel="preload" href="%s" as="script" crossorigin="anonymous" referrerpolicy="no-referrer"%s>`, path, preloadNonceAttr(nonce)))
+			b.WriteString(fmt.Sprintf(`<link rel="preload" href="%s" as="script"%s>`, path, r.scriptPreloadAttrs(path, nonce)))
 			b.WriteByte('\n')
 		}
 	}

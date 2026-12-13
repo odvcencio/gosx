@@ -3506,6 +3506,9 @@
       postFXMaxPixels: postFXMaxPixels,
       // The shadow map cap is set once: a scene that changes it remounts.
       shadowMaxPixels: Math.max(0, Math.floor(sceneNumber(scene && scene.shadowMaxPixels, 0))),
+      shadowAtlas: sceneBool(scene && scene.shadowAtlas, false),
+      shadowAtlasSize: Math.max(0, Math.floor(sceneNumber(scene && scene.shadowAtlasSize, 0))),
+      shadowAtlasMaxPixels: Math.max(0, Math.floor(sceneNumber(scene && scene.shadowAtlasMaxPixels, 0))),
       gpuDriven: sceneGPUDrivenMode(props),
       _deferredPostEffects: deferPostFX ? postEffects : null,
       _adaptiveSourcePostEffects: postEffects,
@@ -6082,6 +6085,15 @@
     // so a scene's Shadows.MaxPixels had no effect until it was copied here.
     if (hierarchyState && hierarchyState.shadowMaxPixels > 0) {
       bundle.shadowMaxPixels = hierarchyState.shadowMaxPixels;
+    }
+    if (hierarchyState && hierarchyState.shadowAtlas) {
+      bundle.shadowAtlas = true;
+    }
+    if (hierarchyState && hierarchyState.shadowAtlasSize > 0) {
+      bundle.shadowAtlasSize = hierarchyState.shadowAtlasSize;
+    }
+    if (hierarchyState && hierarchyState.shadowAtlasMaxPixels > 0) {
+      bundle.shadowAtlasMaxPixels = hierarchyState.shadowAtlasMaxPixels;
     }
     const materialLookup = new Map();
     if (sceneBool(showDebugGrid, false)) {

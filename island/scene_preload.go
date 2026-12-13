@@ -76,10 +76,11 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 			return
 		}
 		seen[key] = true
-		fmt.Fprintf(b, `<link rel="preload" href="%s" as="%s" crossorigin="anonymous"`, html.EscapeString(path), as)
+		fmt.Fprintf(b, `<link rel="preload" href="%s" as="%s"`, html.EscapeString(path), as)
 		if as == "script" {
-			b.WriteString(` referrerpolicy="no-referrer"`)
-			b.WriteString(preloadNonceAttr(nonce))
+			b.WriteString(r.scriptPreloadAttrs(path, nonce))
+		} else {
+			b.WriteString(` crossorigin="anonymous"`)
 		}
 		b.WriteString(">\n")
 	}
@@ -243,8 +244,29 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 	if gpuPath == "" && glPath == "" {
 		return
 	}
-	fmt.Fprintf(b, `<script data-gosx-script="scene3d-backend-preload" data-gosx-scene3d-webgpu-url="%s" data-gosx-scene3d-webgl-url="%s"%s>`,
-		html.EscapeString(gpuPath), html.EscapeString(glPath), preloadNonceAttr(nonce))
+	gpuIntegrity := ""
+	if gpuPath != "" {
+		gpuIntegrity = r.compatRuntimeIntegrity(gpuPath)
+		if gpuIntegrity == "" {
+			gpuIntegrity = sriIntegrity(r.compatRuntimeHash(gpuPath))
+		}
+	}
+	glIntegrity := ""
+	if glPath != "" {
+		glIntegrity = r.compatRuntimeIntegrity(glPath)
+		if glIntegrity == "" {
+			glIntegrity = sriIntegrity(r.compatRuntimeHash(glPath))
+		}
+	}
+	integrityAttrs := ""
+	if gpuIntegrity != "" {
+		integrityAttrs += ` data-gosx-scene3d-webgpu-integrity="` + html.EscapeString(gpuIntegrity) + `"`
+	}
+	if glIntegrity != "" {
+		integrityAttrs += ` data-gosx-scene3d-webgl-integrity="` + html.EscapeString(glIntegrity) + `"`
+	}
+	fmt.Fprintf(b, `<script data-gosx-script="scene3d-backend-preload" data-gosx-scene3d-webgpu-url="%s" data-gosx-scene3d-webgl-url="%s"%s%s>`,
+		html.EscapeString(gpuPath), html.EscapeString(glPath), integrityAttrs, preloadNonceAttr(nonce))
 	b.WriteString(sceneBackendPreload)
 	b.WriteString("</script>\n")
 }

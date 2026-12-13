@@ -19,7 +19,9 @@ type StreamOptions struct {
 }
 
 type streamBackend interface {
-	Play() error
+	// beginPlay mutates the backend under the track lock. Its optional
+	// continuation waits for the browser promise without accessing the backend.
+	beginPlay() (wait func() error, err error)
 	Pause()
 	Stop()
 	Close()
@@ -122,11 +124,12 @@ func (t *StreamTrack) Play() error {
 		t.mu.Unlock()
 		return errors.New("audio: stream is closed")
 	}
-	backend := t.backend
+	wait, err := t.backend.beginPlay()
 	t.mu.Unlock()
-	// The backend may wait for playback to settle; the track lock must be
-	// free meanwhile so Pause and Close can still run.
-	return backend.Play()
+	if err != nil || wait == nil {
+		return err
+	}
+	return wait()
 }
 
 // Pause pauses stream playback while retaining the current playback position.

@@ -303,10 +303,18 @@ func (c *Client) trySendResult(msg []byte) (sent, dropped bool) {
 }
 
 func (c *Client) enqueue(msg []byte, binary bool, batch *enqueueBatch) (sent, dropped bool) {
+	sent, dropped, event, publish := c.offer(msg, binary)
+	c.reportOffer(binary, dropped, event, publish, batch)
+	return sent, dropped
+}
+
+// offer touches only queue state. Call reportOffer after releasing any
+// document locks so observer callbacks may reenter the hub.
+func (c *Client) offer(msg []byte, binary bool) (sent, dropped bool, event TrafficEvent, publish bool) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.closed {
-		c.mu.Unlock()
-		return false, false
+		return
 	}
 	queue := c.send
 	if binary {
@@ -314,20 +322,19 @@ func (c *Client) enqueue(msg []byte, binary bool, batch *enqueueBatch) (sent, dr
 	}
 	select {
 	case queue <- msg:
-		event, sample := c.queueEventLocked(binary, len(msg), false)
-		c.mu.Unlock()
-		if sample {
-			c.publishEnqueue(event, batch)
-		}
-		return true, false
+		sent = true
 	default:
-		event, publish := c.queueEventLocked(binary, len(msg), true)
-		c.mu.Unlock()
+		dropped = true
+	}
+	event, publish = c.queueEventLocked(binary, len(msg), dropped)
+	return
+}
+func (c *Client) reportOffer(binary, dropped bool, event TrafficEvent, publish bool, batch *enqueueBatch) {
+	if dropped {
 		c.recordDrop(binary)
-		if publish {
-			c.publishEnqueue(event, batch)
-		}
-		return false, true
+	}
+	if publish {
+		c.publishEnqueue(event, batch)
 	}
 }
 

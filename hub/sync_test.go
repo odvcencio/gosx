@@ -185,7 +185,7 @@ func TestUnsyncDocReleasesBindingPrefixAndPeerState(t *testing.T) {
 		t.Fatalf("registered docs=%d", len(h.syncDocs))
 	}
 	prefix := h.syncDocName["doc-100"]
-	client.syncStates.docState(prefix)
+	client.syncStates.docState(h.syncDocs[prefix])
 	if !h.UnsyncDoc("doc-100") {
 		t.Fatal("registered document was not removed")
 	}
@@ -644,4 +644,45 @@ func TestDroppedSyncFrameIsRetriedAfterQueueDrains(t *testing.T) {
 		}
 	}
 delivered:
+}
+
+func TestSyncRetryHandoffAndReplacement(t *testing.T) {
+	h := New("retry")
+	defer h.Close(context.Background())
+	h.SyncDoc("a", crdt.NewDoc())
+	prefix := h.syncDocName["a"]
+	old := h.syncDocs[prefix]
+	p := newPeerSyncState()
+	if !p.beginRetry(old) || p.beginRetry(old) || p.finishRetry(old) {
+		t.Fatal("drop during retry must keep exactly one worker active")
+	}
+	if !p.finishRetry(old) {
+		t.Fatal("idle retry worker not released")
+	}
+	prior := p.docState(old)
+	h.SyncDoc("a", crdt.NewDoc())
+	current := h.syncDocs[prefix]
+	if !p.beginRetry(old) || !p.beginRetry(current) {
+		t.Fatal("old retry suppressed the replacement")
+	}
+	next := p.docState(current)
+	if prior == next {
+		t.Fatal("replacement inherited stale peer state")
+	}
+	client := &Client{syncStates: p, binarySend: make(chan []byte, 1)}
+	if result := h.queueSyncMessageResult(client, old); result != syncDone || len(client.binarySend) != 0 {
+		t.Fatal("retired binding sent a frame")
+	}
+	h.clients["test"] = client
+	calls := 0
+	h.SetBinaryReadAuthorizer(func(*Client, string) bool { calls++; return false })
+	h.broadcastSyncDoc(old)
+	if calls != 0 {
+		t.Fatal("retired document triggered replacement broadcast")
+	}
+	delete(h.clients, "test")
+	p.forget(old)
+	if next != p.docState(current) {
+		t.Fatal("late cleanup removed the replacement")
+	}
 }

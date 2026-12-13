@@ -287,12 +287,17 @@ test("wave1 1A-d: main WebGPU backend fixes (lighting order, jitter VP, resumeMa
   const vpAfterJitter = webgpu.indexOf("scratchSelenaViewProjection", jitterIdx);
   assert.ok(jitterIdx > 0 && vpAfterJitter > jitterIdx, "Selena viewProjection must refresh after TAA projection jitter");
 
-  // iii. gpuDriven.resumeMainPass + crowd.resumeMainPass called before prepareOceanReflection
+  // iii. gpuDriven.resumeMainPass + crowd.resumeMainPass called inside wgpuExecuteOcclusionMainPassSplit (S3D-13), called before prepareOceanReflection
   const oceanReflIdx = webgpu.indexOf("prepareOceanReflection()");
   assert.ok(oceanReflIdx > 0);
   const beforeOcean = webgpu.slice(Math.max(0, oceanReflIdx - 900), oceanReflIdx);
-  assert.match(beforeOcean, /gpuDriven\.resumeMainPass\(mainPassDescriptor\)/);
-  assert.match(beforeOcean, /crowd\.resumeMainPass\(mainPassDescriptor\)/);
+  assert.match(beforeOcean, /wgpuExecuteOcclusionMainPassSplit\(/);
+  const splitFnStart = webgpu.indexOf("function wgpuExecuteOcclusionMainPassSplit(");
+  assert.ok(splitFnStart > 0);
+  const splitFnEnd = webgpu.indexOf("function ", splitFnStart + 10);
+  const splitFnBody = webgpu.slice(splitFnStart, splitFnEnd > splitFnStart ? splitFnEnd : splitFnStart + 1500);
+  assert.match(splitFnBody, /gpuDriven\.resumeMainPass\(descriptor\)/);
+  assert.match(splitFnBody, /crowd\.resumeMainPass\(descriptor\)/);
 
   // iv. dispose cleans up temporalAA, autoExposure, specularTarget, postProcessor
   const disposeMatch = webgpu.match(/function dispose\(s\s*\)\s*\{/);

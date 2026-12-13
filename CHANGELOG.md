@@ -31,6 +31,18 @@
   on WebGPU and WebGL, at the cost of one extra instanced skinned draw per batch
   primitive per pass. A casting crowd also redraws cached shadow-atlas tiles
   every frame, so its shadows follow the animation.
+- WebGPU rendering: unified single-encoder Hi-Z and late-cull frame
+  submission ordering (`wgpuPrepareOcclusionMainPass` /
+  `wgpuExecuteOcclusionMainPassSplit`, eliminating mid-frame `queue.submit`
+  stalls), $O(1)$ GPU-scene cluster dispatch packing with hard
+  instance/meshlet bounds validation, typed `scene.Shadows.Atlas` /
+  `AtlasSize` / `AtlasMaxPixels` plus `scene.PointLight` shadow fields and
+  six-face point-light atlas allocation under hard pixel caps, and PBR MRT
+  diffuse-albedo output for the `gi-wgpu` composite with `albedoSource`
+  diagnostics (`gbuffer`, `fallback`, `missing-disabled`).
+- Subresource Integrity (`integrity="sha256-..."`) attributes on script
+  preloads (`island` `scriptPreloadAttrs`) and Scene3D backend preload links
+  when complete SHA-256 digests are available (#776).
 
 ### Fixed
 
@@ -61,6 +73,12 @@
   triangles and left rooms joined by a wide doorway unconnected (`FindPath`
   returned a `Partial` path). Bridges are now checked against every hole and
   against the angle at both ends, and repeated vertices no longer veto an ear.
+- Hub sync retry handoff and pending-offer tracking, $O(touched)$ CRDT
+  rollback backups, lock-safe audio `beginPlay()` allowing closes while
+  pending, and externalized `GeometryAssets` handling in
+  `scene.compileScene` are fixed.
+- `netplay.NewSession` and `NewNPlayerSession` no longer reject a custom
+  `StallTimeout < RTTWait` when using a fixed `InputDelay` (#842).
 
 ### Changed (action needed)
 
@@ -98,6 +116,12 @@
   keeps a `Request`'s existing headers. Programmatic actions used to send the
   document's CSRF token to any origin. Point managed actions at a same-origin
   endpoint.
+- `scene.FitPerspectivePoints` now returns `Rotate(-o.Pitch, 0, 0)`, matching
+  Scene3D's `-Z` forward (it previously returned positive `o.Pitch`).
+  Consumers that negated `Camera.Rotation.X` locally must remove that sign
+  flip.
+- `scene/preview` (`viewRotation`) and `scene/geom` box/plane UVs now match
+  browser orientation; regenerate committed `scene/preview` golden images.
 
 ### Changed
 

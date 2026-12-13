@@ -63,7 +63,7 @@ func (b *jsStreamBackend) tryRoute() {
 	}
 }
 
-func (b *jsStreamBackend) Play() (err error) {
+func (b *jsStreamBackend) beginPlay() (wait func() error, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("audio: stream play: %v", r)
@@ -82,15 +82,17 @@ func (b *jsStreamBackend) Play() (err error) {
 	}
 	promise := b.elem.Call("play")
 	if promise.IsUndefined() || promise.IsNull() {
-		return nil
+		return nil, nil
 	}
 	// Observe the one play() promise to settlement: a rejection (autoplay
 	// policy, bad resource) reaches the caller instead of surfacing as an
 	// unhandled rejection on a finally-chain nobody kept.
-	if _, err := jsutil.AwaitPromise(promise); err != nil {
-		return fmt.Errorf("audio: stream play: %w", err)
-	}
-	return nil
+	return func() error {
+		if _, err := jsutil.AwaitPromise(promise); err != nil {
+			return fmt.Errorf("audio: stream play: %w", err)
+		}
+		return nil
+	}, nil
 }
 
 func (b *jsStreamBackend) Pause() {

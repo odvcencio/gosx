@@ -21,9 +21,9 @@ func openPlatformStream(opts StreamOptions) (streamBackend, error) {
 	}, nil
 }
 
-func (b *stubStreamBackend) Play() error {
+func (b *stubStreamBackend) beginPlay() (func() error, error) {
 	b.playing = true
-	return nil
+	return nil, nil
 }
 
 func (b *stubStreamBackend) Pause() {

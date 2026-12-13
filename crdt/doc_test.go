@@ -842,7 +842,11 @@ func TestRejectedRemoteChangeDoesNotMutate(t *testing.T) {
 				Value:  CounterValue(5),
 			},
 			{
-				ID:     OpID{Counter: 2, Actor: other.String()},
+				ID: OpID{Counter: 2, Actor: other.String()}, Action: "put", Obj: Root, Prop: "tmp", Value: MapValue(ObjID("new-map")),
+			}, {
+				ID: OpID{Counter: 3, Actor: other.String()}, Action: "put", Obj: ObjID("new-map"), Prop: "a", Value: StringValue("b"),
+			}, {
+				ID:     OpID{Counter: 4, Actor: other.String()},
 				Action: "put",
 				Obj:    ObjID("missing-object"),
 				Prop:   "x",
@@ -875,6 +879,9 @@ func TestRejectedRemoteChangeDoesNotMutate(t *testing.T) {
 		}
 		if v.Counter != 10 {
 			t.Fatalf("attempt %d: counter = %d, want unchanged 10", attempt, v.Counter)
+		}
+		if _, ok := doc.objects[ObjID("new-map")]; ok {
+			t.Fatal("rejected change left its child map behind")
 		}
 		if len(doc.changes) != headsBefore {
 			t.Fatalf("attempt %d: rejected change was indexed", attempt)

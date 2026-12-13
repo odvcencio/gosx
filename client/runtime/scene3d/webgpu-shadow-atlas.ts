@@ -151,6 +151,12 @@ function wgpuCollectShadowRequests(lights: any[], camera: any, maxPixels: number
     }
     if (!shrunk) break;
   }
+  // Minimum tile sizes can still exceed the budget. The budget is a hard
+  // ceiling, not a target: drop the lowest-priority requests (the tail
+  // after the priority sort) until the aggregate area fits.
+  while (capped.length > 0 && capped.reduce((s: number, r: any) => s + tileArea(r), 0) > budget) {
+    capped.pop();
+  }
   return capped;
 }
 

@@ -69,8 +69,11 @@ type SceneIR struct {
 	Lights             []LightIR            `json:"lights,omitempty"`
 	Environment        EnvironmentIR        `json:"environment,omitzero"`
 	PostEffects        []PostEffectIR       `json:"postEffects,omitempty"`
-	PostFXMaxPixels    int                  `json:"postFXMaxPixels,omitempty"`
-	ShadowMaxPixels    int                  `json:"shadowMaxPixels,omitempty"`
+	PostFXMaxPixels       int  `json:"postFXMaxPixels,omitempty"`
+	ShadowMaxPixels       int  `json:"shadowMaxPixels,omitempty"`
+	ShadowAtlas           bool `json:"shadowAtlas,omitempty"`
+	ShadowAtlasSize       int  `json:"shadowAtlasSize,omitempty"`
+	ShadowAtlasMaxPixels int  `json:"shadowAtlasMaxPixels,omitempty"`
 	// GPUDriven: see Props.GPUDriven (scene/gpu_driven.go). Nil when the scene
 	// does not opt in, so the wire carries nothing.
 	GPUDriven *GPUDrivenIR `json:"gpuDriven,omitempty"`
@@ -1330,6 +1333,9 @@ func (p Props) completeSceneIR(ir SceneIR, composition *Composition) SceneIR {
 		ir.PostFXMaxPixels = p.PostFX.resolveMaxPixels()
 	}
 	ir.ShadowMaxPixels = p.Shadows.resolveMaxPixels()
+	ir.ShadowAtlas = p.Shadows.Atlas
+	ir.ShadowAtlasSize = p.Shadows.AtlasSize
+	ir.ShadowAtlasMaxPixels = p.Shadows.AtlasMaxPixels
 	ir.ComputeGraphs = computeGraphsSceneIR(p.ComputeGraphs)
 	ir.Deformables = deformablesSceneIR(p.Deformables)
 	ir.GPUDriven = p.GPUDriven.sceneIR()
@@ -2311,6 +2317,15 @@ func (ir SceneIR) legacyProps() map[string]any {
 	}
 	if ir.ShadowMaxPixels != 0 {
 		out["shadowMaxPixels"] = ir.ShadowMaxPixels
+	}
+	if ir.ShadowAtlas {
+		out["shadowAtlas"] = true
+	}
+	if ir.ShadowAtlasSize != 0 {
+		out["shadowAtlasSize"] = ir.ShadowAtlasSize
+	}
+	if ir.ShadowAtlasMaxPixels != 0 {
+		out["shadowAtlasMaxPixels"] = ir.ShadowAtlasMaxPixels
 	}
 	if ir.GPUDriven != nil {
 		out["gpuDriven"] = ir.GPUDriven.legacyProps()

@@ -92,7 +92,7 @@ interface GPUSceneHostController {
   buffers: () => { vertexPool: any; indexPool: any; meshlets: any; instancesMaterials: any; drawArgsAndVis: any; viewUniforms: any; viewUniformsLate: any; };
   hizView: () => any;
   hizLevels: () => Array<{ x: number; y: number; w: number; h: number }>;
-  counts: () => { instanceCount: number; meshletCount: number; materialCount: number; totalClusterDraws: number; maxDrawArgs: number; drawIndirectByteOffset: number; };
+  counts: () => { instanceCount: number; meshletCount: number; materialCount: number; totalClusterDraws: number; maxDrawArgs: number; drawIndirectByteOffset: number; dispatchVec4Offset?: number; };
   stats: () => Record<string, unknown>;
   dispose: () => void;
   isDisposed: () => boolean;
@@ -110,7 +110,9 @@ interface GPUSceneHostController {
   const GPU_MESHLET_STRIDE_BYTES = 48;
   const GPU_INSTANCE_VEC4_STRIDE = 8; // 128 bytes
   const GPU_MATERIAL_VEC4_STRIDE = 4; // 64 bytes
-  const INST_MAT_HEADER_VEC4S = 4; // 64 bytes header inside instancesMaterials
+  const INST_MAT_HEADER_VEC4S = 2; // vec4u[0] counts/offsets + vec4u[1] O(1) dispatch table header (S3D-44)
+  const GPU_MAX_INSTANCES = 0x3ffff;
+  const GPU_MAX_MESHLETS_PER_INSTANCE = 0x3fff;
   const DRAW_ARGS_HEADER_U32S = 16; // 64 bytes header inside drawArgsAndVis
   const VIEW_UNIFORM_BYTES = 640; // 40 * vec4
 
@@ -226,14 +228,38 @@ interface GPUSceneHostController {
     return out;
   }
 
+  function validateGPUInstanceCounts(instances: GPUSceneInstanceInput[]): string | null {
+    if (!Array.isArray(instances)) return "instances must be an array";
+    if (instances.length > GPU_MAX_INSTANCES) {
+      return "instance count " + instances.length + " exceeds GPU_MAX_INSTANCES (0x3ffff)";
+    }
+    for (let i = 0; i < instances.length; i++) {
+      const inst = instances[i];
+      if (!inst) return "instance " + i + " is missing";
+      const meshletCount = (inst.meshletCount | 0);
+      if (meshletCount < 0 || meshletCount > GPU_MAX_MESHLETS_PER_INSTANCE) {
+        return "instance " + i + " meshletCount " + meshletCount + " exceeds GPU_MAX_MESHLETS_PER_INSTANCE (0x3fff)";
+      }
+    }
+    return null;
+  }
+
   function packInstancesMaterialsBuffer(
     instances: GPUSceneInstanceInput[],
     materials: GPUSceneMaterialInput[]
-  ): { data: Uint8Array; instanceVec4Offset: number; materialVec4Offset: number } {
+  ): { data: Uint8Array; instanceVec4Offset: number; materialVec4Offset: number; dispatchVec4Offset: number; totalClusterDraws: number } {
+    // S3D-44: reject oversized counts before allocating or packing anything.
+    const invalidReason = validateGPUInstanceCounts(instances);
+    if (invalidReason) throw new Error(invalidReason);
     const safeMats = materials.length > 0 ? materials : [{}];
     const instanceVec4Offset = INST_MAT_HEADER_VEC4S;
     const materialVec4Offset = instanceVec4Offset + instances.length * GPU_INSTANCE_VEC4_STRIDE;
-    const totalVec4s = materialVec4Offset + safeMats.length * GPU_MATERIAL_VEC4_STRIDE;
+    let totalClusterDraws = 0;
+    for (let i = 0; i < instances.length; i++) {
+      totalClusterDraws += Math.max(0, instances[i]!.meshletCount | 0);
+    }
+    const dispatchVec4Offset = materialVec4Offset + safeMats.length * GPU_MATERIAL_VEC4_STRIDE;
+    const totalVec4s = dispatchVec4Offset + Math.ceil(totalClusterDraws / 4);
     const out = new Uint8Array(Math.max(64, totalVec4s * 16));
     const dv = new DataView(out.buffer);
 
@@ -242,6 +268,11 @@ interface GPUSceneHostController {
     dv.setUint32(4, safeMats.length >>> 0, true);
     dv.setUint32(8, instanceVec4Offset >>> 0, true);
     dv.setUint32(12, materialVec4Offset >>> 0, true);
+    // Header vec4[1] (S3D-44 O(1) dispatch): dispatchVec4Offset, totalClusterDraws, 0, 0
+    dv.setUint32(16, dispatchVec4Offset >>> 0, true);
+    dv.setUint32(20, totalClusterDraws >>> 0, true);
+    dv.setUint32(24, 0, true);
+    dv.setUint32(28, 0, true);
 
     for (let i = 0; i < instances.length; i++) {
       const inst = instances[i]!;
@@ -282,7 +313,18 @@ interface GPUSceneHostController {
       dv.setUint32(base + 60, (mat.flags || 0) >>> 0, true);
     }
 
-    return { data: out, instanceVec4Offset, materialVec4Offset };
+    // S3D-44 compact O(1) dispatch table: 4 slots per vec4u, instance-major slot order.
+    let clusterSlot = 0;
+    for (let i = 0; i < instances.length; i++) {
+      const meshletCount = Math.max(0, instances[i]!.meshletCount | 0);
+      for (let localMeshlet = 0; localMeshlet < meshletCount; localMeshlet++) {
+        const word = ((i << 14) | (localMeshlet & GPU_MAX_MESHLETS_PER_INSTANCE)) >>> 0;
+        dv.setUint32((dispatchVec4Offset + (clusterSlot >> 2)) * 16 + (clusterSlot & 3) * 4, word, true);
+        clusterSlot++;
+      }
+    }
+
+    return { data: out, instanceVec4Offset, materialVec4Offset, dispatchVec4Offset, totalClusterDraws };
   }
 
   function extractFrustumPlanes(m: ArrayLike<number>): Float32Array {
@@ -493,24 +535,14 @@ interface GPUSceneHostController {
     "fn cullClusters(@builtin(global_invocation_id) gid: vec3u) {",
     "    let clusterSlot = gid.x;",
     "    if (clusterSlot >= view.control.x) { return; }",
-    "    let hdr = instancesMaterials[0];",
-    "    let instCount = hdr.x;",
+    "    let hdr1 = instancesMaterials[1];",
+    "    let dispatchVec4Off = hdr1.x;",
+    "    let dispatchCount = hdr1.y;",
+    "    if (clusterSlot >= dispatchCount) { return; }",
+    "    let dispatchWord = instancesMaterials[dispatchVec4Off + (clusterSlot >> 2u)][clusterSlot & 3u];",
+    "    let instId = dispatchWord >> 14u;",
+    "    let localMeshlet = dispatchWord & 0x3fffu;",
     "    let instStride = 8u;",
-    "    var instId = 0u;",
-    "    var localMeshlet = 0u;",
-    "    var found = false;",
-    "    var accum = 0u;",
-    "    for (var i = 0u; i < instCount; i = i + 1u) {",
-    "        let loopMeta = instancesMaterials[view.offsets.x + i * instStride + 5u];",
-    "        if (clusterSlot < accum + loopMeta.y) {",
-    "            instId = i;",
-    "            localMeshlet = clusterSlot - accum;",
-    "            found = true;",
-    "            break;",
-    "        }",
-    "        accum = accum + loopMeta.y;",
-    "    }",
-    "    if (!found) { return; }",
     "    let instBase = view.offsets.x + instId * instStride;",
     "    let model = mat4x4f(bitcast<vec4f>(instancesMaterials[instBase + 0u]), bitcast<vec4f>(instancesMaterials[instBase + 1u]), bitcast<vec4f>(instancesMaterials[instBase + 2u]), bitcast<vec4f>(instancesMaterials[instBase + 3u]));",
     "    let instMeta = instancesMaterials[instBase + 5u];",
@@ -646,6 +678,7 @@ interface GPUSceneHostController {
       totalClusterDraws: 0,
       instVec4Offset: INST_MAT_HEADER_VEC4S,
       matVec4Offset: INST_MAT_HEADER_VEC4S,
+      dispatchVec4Offset: 0,
       drawArgsU32Offset: DRAW_ARGS_HEADER_U32S,
       maxDrawArgs: 1024,
       cullDispatches: 0,
@@ -656,6 +689,7 @@ interface GPUSceneHostController {
       lastInstCount: -1,
       lastMatCount: -1,
       lastTotalClusterDraws: -1,
+      lastDispatchLayoutHash: null as string | null,
       geometryUploads: 0,
       geometryCacheHits: 0,
       instanceUploads: 0,
@@ -668,6 +702,10 @@ interface GPUSceneHostController {
       WGSL_GPU_SCENE_HIZ_SEED_CS,
       WGSL_GPU_SCENE_HIZ_DOWNSAMPLE_CS,
       VIEW_UNIFORM_BYTES,
+      INST_MAT_HEADER_VEC4S,
+      GPU_MAX_INSTANCES,
+      GPU_MAX_MESHLETS_PER_INSTANCE,
+      validateGPUInstanceCounts,
       GPU_MESHLET_STRIDE_BYTES,
       DRAW_ARGS_HEADER_U32S,
       packGPUMeshletDescs,
@@ -710,6 +748,7 @@ interface GPUSceneHostController {
         totalClusterDraws: st.totalClusterDraws,
         maxDrawArgs: st.maxDrawArgs,
         drawIndirectByteOffset: st.drawArgsU32Offset * 4,
+        dispatchVec4Offset: st.dispatchVec4Offset,
       }),
       stats: () => gpuSceneHostStats(st),
       dispose: () => gpuSceneDisposeHostState(st, host),
@@ -726,6 +765,10 @@ interface GPUSceneHostController {
     GPU_MESHLET_STRIDE_BYTES,
     GPU_INSTANCE_VEC4_STRIDE,
     GPU_MATERIAL_VEC4_STRIDE,
+    INST_MAT_HEADER_VEC4S,
+    GPU_MAX_INSTANCES,
+    GPU_MAX_MESHLETS_PER_INSTANCE,
+    validateGPUInstanceCounts,
     WGSL_GPU_SCENE_STRUCTS,
     WGSL_GPU_SCENE_CULL_CS,
     WGSL_GPU_SCENE_HIZ_SEED_CS,
@@ -742,6 +785,7 @@ interface GPUSceneHostController {
 
 interface GPUSceneSyncResult {
   ok: boolean;
+  reason?: string;
   geometryUploaded: boolean;
   instancesUploaded: boolean;
   materialsUploaded: boolean;
@@ -950,6 +994,41 @@ function gpuSceneHashMaterials(materials: GPUSceneMaterialInput[]): string {
   return materials.length + ":" + h.toString(16);
 }
 
+function gpuSceneValidateInstanceCounts(instances: unknown): string | null {
+  if (!Array.isArray(instances)) return "instances must be an array";
+  if (instances.length > 0x3ffff) {
+    return "instance count " + instances.length + " exceeds GPU_MAX_INSTANCES (0x3ffff)";
+  }
+  for (let i = 0; i < instances.length; i++) {
+    const inst: unknown = instances[i];
+    if (!inst || typeof inst !== "object") return "instance " + i + " is missing";
+    const meshletCount = ((inst as GPUSceneInstanceInput).meshletCount | 0);
+    if (meshletCount < 0 || meshletCount > 0x3fff) {
+      return "instance " + i + " meshletCount " + meshletCount + " exceeds GPU_MAX_MESHLETS_PER_INSTANCE (0x3fff)";
+    }
+  }
+  return null;
+}
+
+function gpuSceneDispatchLayoutHash(instances: GPUSceneInstanceInput[], materialCount: number): string {
+  let h = 0x811c9dc5 >>> 0;
+  const mix = (value: number): void => {
+    h ^= value | 0;
+    h = Math.imul(h, 0x01000193) >>> 0;
+    h ^= (value >>> 16) | 0;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  };
+  mix(instances.length);
+  mix(materialCount);
+  let totalClusterDraws = 0;
+  for (let i = 0; i < instances.length; i++) {
+    const meshletCount = (instances[i]!.meshletCount | 0);
+    totalClusterDraws += Math.max(0, meshletCount);
+    mix(meshletCount);
+  }
+  return instances.length + ":" + materialCount + ":" + totalClusterDraws + ":" + h.toString(16);
+}
+
 function gpuSceneSyncGeometry(st: any, device: any, input: GPUSceneUploadInput): { uploaded: boolean; bytes: number } {
   const force = input.force === true;
   const vBytes = input.vertexPool instanceof Uint8Array ? input.vertexPool : new Uint8Array(input.vertexPool);
@@ -998,11 +1077,15 @@ function gpuSceneSyncInstancesMaterials(
   const force = input.force === true;
   const instHash = input.instancesHash !== undefined ? String(input.instancesHash) : gpuSceneHashInstances(input.instances);
   const matHash = input.materialsHash !== undefined ? String(input.materialsHash) : gpuSceneHashMaterials(input.materials);
+  // S3D-44: lightweight layout hash over instance/material counts + per-instance meshletCounts.
+  // Transform-only changes keep this clean; any dispatch-table redistribution does not.
+  const dispatchLayoutHash = gpuSceneDispatchLayoutHash(input.instances, Math.max(1, input.materials.length));
+  const dispatchClean = Boolean(st.instancesMaterialsBuf) && dispatchLayoutHash === st.lastDispatchLayoutHash;
   const instClean = !force && input.instancesDirty !== true && Boolean(st.instancesMaterialsBuf) &&
     st.instanceCount === st.lastInstCount && (input.instancesDirty === false || instHash === st.lastInstHash);
   const matClean = !force && input.materialsDirty !== true && Boolean(st.instancesMaterialsBuf) &&
     st.materialCount === st.lastMatCount && (input.materialsDirty === false || matHash === st.lastMatHash);
-  if (instClean && matClean) {
+  if (instClean && matClean && dispatchClean) {
     st.instanceCacheHits++;
     st.materialCacheHits++;
     return { instancesUploaded: false, materialsUploaded: false, bytes: 0 };
@@ -1010,15 +1093,20 @@ function gpuSceneSyncInstancesMaterials(
   const packedIM = st.packInstancesMaterialsBuffer(input.instances, input.materials);
   st.instVec4Offset = packedIM.instanceVec4Offset;
   st.matVec4Offset = packedIM.materialVec4Offset;
+  st.dispatchVec4Offset = packedIM.dispatchVec4Offset;
   const needed = packedIM.data.byteLength;
+  // Partial upload is only safe when layout/sizes are unchanged: transforms rewrite
+  // [instVec4Offset*16, matVec4Offset*16) only, never geometry or the dispatch table.
   const canPartial = Boolean(!force && st.instancesMaterialsBuf && st.instancesMaterialsBuf.size >= needed &&
-    st.instanceCount === st.lastInstCount && st.materialCount === st.lastMatCount);
+    st.instanceCount === st.lastInstCount && st.materialCount === st.lastMatCount &&
+    dispatchClean && packedIM.totalClusterDraws === st.totalClusterDraws);
 
   if (!canPartial) {
     st.instancesMaterialsBuf = gpuSceneEnsureStorageBuf(device, st.instancesMaterialsBuf, "gosx-gpusecene-instances-materials", needed);
     device.queue.writeBuffer(st.instancesMaterialsBuf, 0, packedIM.data);
     st.lastInstHash = instHash; st.lastMatHash = matHash;
     st.lastInstCount = st.instanceCount; st.lastMatCount = st.materialCount;
+    st.lastDispatchLayoutHash = dispatchLayoutHash;
     st.instanceUploads++; st.materialUploads++;
     return { instancesUploaded: true, materialsUploaded: true, bytes: needed };
   }
@@ -1037,12 +1125,16 @@ function gpuSceneSyncInstancesMaterials(
   } else {
     st.materialCacheHits++;
   }
+  st.lastDispatchLayoutHash = dispatchLayoutHash;
   return { instancesUploaded, materialsUploaded, bytes };
 }
 
 function gpuSceneSyncBuffers(st: any, input: GPUSceneUploadInput): GPUSceneSyncResult {
   const empty = { ok: false, geometryUploaded: false, instancesUploaded: false, materialsUploaded: false, bytesUploaded: 0 };
   if (st.disposed || !input) return empty;
+  // S3D-44: validate before resolving/preparing or allocating any GPU buffer.
+  const invalidReason = gpuSceneValidateInstanceCounts(input.instances);
+  if (invalidReason) return { ...empty, reason: invalidReason };
   const device = gpuSceneResolveDevice(st);
   if (!device) return empty;
   gpuScenePrepareHostPipelines(st);
@@ -1205,7 +1297,7 @@ function gpuSceneBuildHostHiZ(st: any, encoder: any, depthView: any, width: numb
 function gpuSceneHostStats(st: any): Record<string, unknown> {
   return {
     instanceCount: st.instanceCount, meshletCount: st.meshletCount, materialCount: st.materialCount,
-    totalClusterDraws: st.totalClusterDraws, cullDispatches: st.cullDispatches, hizBuilds: st.hizBuilds,
+    totalClusterDraws: st.totalClusterDraws, dispatchVec4Offset: st.dispatchVec4Offset, cullDispatches: st.cullDispatches, hizBuilds: st.hizBuilds,
     hizWidth: st.hizW, hizHeight: st.hizH, geometryUploads: st.geometryUploads, geometryCacheHits: st.geometryCacheHits,
     instanceUploads: st.instanceUploads, instanceCacheHits: st.instanceCacheHits, materialUploads: st.materialUploads,
     materialCacheHits: st.materialCacheHits, ssboBytesUploaded: st.ssboBytesUploaded, lastFrameUploadSkipped: st.lastFrameUploadSkipped,

@@ -34,6 +34,8 @@
       }
       validateSceneStrictOptionalInteger(diagnostics, ir.postFXMaxPixels, "postFXMaxPixels", "scene.postfx.invalid_max_pixels", "postFXMaxPixels must not be negative", "", true);
       validateSceneStrictOptionalInteger(diagnostics, ir.shadowMaxPixels, "shadowMaxPixels", "scene.shadow.invalid_max_pixels", "shadowMaxPixels must not be negative", "", true);
+      validateSceneStrictOptionalInteger(diagnostics, ir.shadowAtlasSize, "shadowAtlasSize", "scene.shadow.invalid_atlas_size", "shadowAtlasSize must not be negative", "", true);
+      validateSceneStrictOptionalInteger(diagnostics, ir.shadowAtlasMaxPixels, "shadowAtlasMaxPixels", "scene.shadow.invalid_atlas_max_pixels", "shadowAtlasMaxPixels must not be negative", "", true);
 
       var groups = sceneStrictTopLevelArray(diagnostics, ir, "groups");
       var objects = sceneStrictTopLevelArray(diagnostics, ir, "objects");

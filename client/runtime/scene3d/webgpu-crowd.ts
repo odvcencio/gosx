@@ -1049,17 +1049,33 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
       const splitState = wgpuCrowdSplitState(descriptor);
       const depthView = descriptor.depthStencilAttachment.view;
       if (splitState && splitState.hizDone && splitState.latePass === pass) {
-        wgpuCrowdSubmitEncoder(device, encoder, "gosx-crowd-cull", function(enc: any) { dispatchCull(enc, 1); });
+        dispatchCull(encoder, 1);
         drawColor(pass, frameBindGroup, materials, 1);
         return pass;
       }
       pass.end();
-      wgpuCrowdSubmitEncoder(device, encoder, "gosx-crowd-hiz", function(enc: any) { buildHiZ(enc, depthView); dispatchCull(enc, 1); });
+      buildHiZ(encoder, depthView); dispatchCull(encoder, 1);
       const late = { label: "gosx-crowd-late", colorAttachments: descriptor.colorAttachments.map(function(color: any, index: number) { return { ...color, loadOp: "load", storeOp: "store", resolveTarget: occlusion.resolveTargets[index] }; }), depthStencilAttachment: { view: depthView, depthLoadOp: "load", depthStoreOp: "store" }, timestampWrites: occlusion.timestamps || undefined };
       const latePass = encoder.beginRenderPass(late);
       if (splitState) { splitState.hizDone = true; splitState.latePass = latePass; }
       drawColor(latePass, frameBindGroup, materials, 1);
       return latePass;
+    },
+
+    // encodeLateCull builds this host's Hi-Z pyramid from the early pass's
+    // depth and culls the camera's late slot against it, directly on the
+    // frame encoder between the early and late render passes. It submits
+    // nothing: the caller owns the encoder and its single submit.
+    encodeLateCull: function(encoder: any, depthView: any): boolean {
+      if (!culling || !occlusion.on) return false;
+      buildHiZ(encoder, depthView); dispatchCull(encoder, 1);
+      return true;
+    },
+
+    // drawLatePass draws the late (slot 1) crowd lists into the late pass
+    // the caller opened on the frame encoder.
+    drawLatePass: function(pass: any, frameBindGroup: any, materials: any): void {
+      drawColor(pass, frameBindGroup, materials, 1);
     },
 
     // A later color capture (transmission) opens a third pass. Restore the MSAA

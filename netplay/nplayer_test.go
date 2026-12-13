@@ -566,3 +566,24 @@ func TestRollbackAndReplayUseHistoricalActiveMask(t *testing.T) {
 		t.Fatalf("replay tick mask = %#x, want B and C active", uint32(mask))
 	}
 }
+
+func TestNewNPlayerSessionStallTimeoutBelowRTTWait(t *testing.T) {
+	// Fixed input delay: RTTWait is unused, so StallTimeout < RTTWait is ok.
+	fixed := NPlayerConfig[arenaInput]{
+		Game: newArenaGame(2), Codec: arenaCodec{},
+		MaxPlayers: 2, LocalPlayer: 0, InputDelay: 2,
+		StallTimeout: 100 * time.Millisecond, RTTWait: time.Second,
+	}
+	if _, err := NewNPlayerSession(fixed); err != nil {
+		t.Fatalf("fixed InputDelay with StallTimeout < RTTWait: %v", err)
+	}
+	// AutoDelay still enforces StallTimeout >= RTTWait.
+	auto := NPlayerConfig[arenaInput]{
+		Game: newArenaGame(2), Codec: arenaCodec{},
+		MaxPlayers: 2, LocalPlayer: 0, InputDelay: AutoDelay,
+		StallTimeout: 100 * time.Millisecond, RTTWait: time.Second,
+	}
+	if _, err := NewNPlayerSession(auto); err == nil {
+		t.Fatal("AutoDelay with StallTimeout < RTTWait: expected error")
+	}
+}
