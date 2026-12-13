@@ -38,8 +38,8 @@ func TestWaterSimWebGL2SolvesARealHeightField(t *testing.T) {
 	webgl := readRenderer(t, webglRendererPath)
 
 	for _, symbol := range []string{
-		"function createSceneWaterSimWebGL(gl, entry) {",
-		"function sceneWaterGLFloatCaps(gl) {",
+		"function createSceneWaterSimWebGL(gl: any, entry: any) {",
+		"function sceneWaterGLFloatCaps(gl: any) {",
 		"if (!caps.colorBufferFloat && !caps.colorBufferHalfFloat) return null;",
 		"formats.push({ internal: gl.RGBA32F, type: gl.FLOAT });",
 		"formats.push({ internal: gl.RGBA16F, type: gl.HALF_FLOAT });",
@@ -63,7 +63,7 @@ func TestWaterSimWebGL2SolvesARealHeightField(t *testing.T) {
 
 	// And the renderer must be reachable, or the definition is dead code and the
 	// cell is a promise. The mount chunk resolves it.
-	if !strings.Contains(webgl, "function createSceneWaterRendererWebGL(gl, canvas, entry) {") {
+	if !strings.Contains(webgl, "function createSceneWaterRendererWebGL(gl: any, canvas: any, entry: any) {") {
 		t.Errorf("%s must define createSceneWaterRendererWebGL; the mount chunk resolves it by that name",
 			webglRendererPath)
 	}
@@ -87,7 +87,7 @@ func TestWaterSimWebGPURunsTheSameFiveStages(t *testing.T) {
 	}
 	webgpu := readRenderer(t, webgpuWaterChunkPath)
 	for _, symbol := range []string{
-		"function dispatchWaterComputeStage(encoder, system, entry, stage, fallbackPipeline, sharedPass, waterState: any, device: any, eventBindGroup?: any) {",
+		"function dispatchWaterComputeStage(encoder: any, system: any, entry: any, stage: any, fallbackPipeline: any, sharedPass: any, waterState: any, device: any, eventBindGroup?: any) {",
 		`encoder.beginComputePass({ label: "gosx-water-sim-normal-pass" })`,
 		`dispatchWaterComputeStage(encoder, system, entry, "simulation", simulationCompute.pipeline, waterSimPass, waterState, device)`,
 		`dispatchWaterComputeStage(encoder, system, entry, "normal", normalCompute.pipeline, waterSimPass, waterState, device)`,
