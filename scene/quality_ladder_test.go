@@ -410,3 +410,175 @@ func TestPointQualityGroupsRoundTrip(t *testing.T) {
 		t.Errorf("LegacyProps()[scene] missing pointQualityGroups key: %v", sceneMap)
 	}
 }
+
+func TestAutoQualityGovernorDefaultsResolveToAutoBudget(t *testing.T) {
+	g := AutoQualityGovernor{}.Resolve()
+	if g.TargetFrameMS != 33.3 || g.SevereFrameMS != 50 || g.CooldownMS != 1500 || g.SevereCooldownMS != 750 {
+		t.Errorf("resolved defaults = %+v, want target 33.3 severe 50 cooldown 1500 severeCooldown 750", g)
+	}
+	if g.BadFrames != 20 || g.SevereFrames != 3 || g.PromoteFrames != 120 || g.PromoteThreshold != 0.7 {
+		t.Errorf("resolved counts = bad %d severe %d promote %d threshold %v, want 20/3/120/0.7", g.BadFrames, g.SevereFrames, g.PromoteFrames, g.PromoteThreshold)
+	}
+	// An authored cooldown is honored as written, never raised to the old
+	// 5000 ms floor.
+	g = AutoQualityGovernor{CooldownMS: 2000}.Resolve()
+	if g.CooldownMS != 2000 || g.SevereCooldownMS != 750 {
+		t.Errorf("authored cooldown resolved = %v/%v, want 2000/750", g.CooldownMS, g.SevereCooldownMS)
+	}
+}
+
+// TestAutoQualityGovernorConvergesFromSevereGPUFrames simulates the
+// GOSX-01 field conditions: a top rung costing 47-70 ms GPU per frame
+// (12-19 fps) drains down a five-rung ladder whose per-rung costs are
+// [12 24 39 58 70] ms. The governor must reach a rung whose p95 is
+// <= 33.3 ms promptly, stop producing >50 ms stalls, and then stay put
+// (no oscillation) for hundreds of further frames.
+func TestAutoQualityGovernorConvergesFromSevereGPUFrames(t *testing.T) {
+	costs := []float64{12, 24, 39, 58, 70}
+	pattern := []float64{1.0, 1.08, 0.92, 1.05, 0.97, 1.02}
+	state := NewAutoQualityGovernorState(AutoQualityGovernor{}, len(costs), len(costs)-1)
+	var now float64
+	frame := 0
+	convergedAtFrame := -1
+	var convergedAtMS float64
+	lastChangeFrame := -1
+	stallsAfterConverge := 0
+	stallsInLastWindow := 0
+	for ; frame < 900; frame++ {
+		ms := costs[state.RungIndex] * pattern[frame%len(pattern)]
+		// Snow-sheet condition: the top rung reads the full 47-70 ms band.
+		if state.RungIndex == len(costs)-1 && ms < 47 {
+			ms = 47 + ms*0.3
+		}
+		now += ms
+		changed, _ := state.Observe(ms, now)
+		if changed {
+			lastChangeFrame = frame
+		}
+		if convergedAtFrame < 0 && state.P95FrameMS > 0 && state.P95FrameMS <= 33.3 && ms <= 33.3 {
+			convergedAtFrame = frame
+			convergedAtMS = now
+		}
+		if convergedAtFrame >= 0 && ms > 50 {
+			stallsAfterConverge++
+		}
+		if frame >= 700 && ms > 50 {
+			stallsInLastWindow++
+		}
+	}
+	if convergedAtFrame < 0 {
+		t.Fatalf("governor never reached p95 <= 33.3 ms; final rung %d p95 %v ewma %v", state.RungIndex, state.P95FrameMS, state.EWMAFrameMS)
+	}
+	if convergedAtFrame > 60 || convergedAtMS > 3000 {
+		t.Errorf("convergence too slow: frame %d at %.0f ms, want within 60 frames / 3000 ms", convergedAtFrame, convergedAtMS)
+	}
+	if stallsAfterConverge > 0 {
+		t.Errorf("%d frames over 50 ms after convergence, want 0 (no repeated >50 ms stalls)", stallsAfterConverge)
+	}
+	if stallsInLastWindow > 0 {
+		t.Errorf("%d frames over 50 ms in the final window, want 0", stallsInLastWindow)
+	}
+	if state.P95FrameMS > 33.3 {
+		t.Errorf("final p95 = %.2f ms, want <= 33.3", state.P95FrameMS)
+	}
+	if lastChangeFrame > 400 {
+		t.Errorf("rung still changing at frame %d (oscillation); last change must precede the settle window", lastChangeFrame)
+	}
+	if state.Transitions > 6 {
+		t.Errorf("transitions = %d, want <= 6 for a 5-rung ladder walk-down", state.Transitions)
+	}
+}
+
+func TestAutoQualityGovernorSevereMultiStepAndFastCooldown(t *testing.T) {
+	state := NewAutoQualityGovernorState(AutoQualityGovernor{}, 5, 4)
+	var now float64
+	observe := func(ms float64) (bool, string) {
+		now += ms
+		return state.Observe(ms, now)
+	}
+	// Egregious misses drop two rungs on the third severe frame.
+	changed, reason := false, ""
+	for i := 0; i < 3; i++ {
+		changed, reason = observe(62)
+	}
+	if !changed || reason != "severe" {
+		t.Fatalf("third severe frame: changed=%v reason=%q, want severe demotion", changed, reason)
+	}
+	if state.RungIndex != 2 {
+		t.Fatalf("rung after egregious severe demote = %d, want 2 (two steps from 4)", state.RungIndex)
+	}
+	firstDemoteAt := now
+	// A second severe demote becomes available on the 750 ms severe clock,
+	// well inside the 1500 ms sustained cooldown.
+	secondAt := -1.0
+	for i := 0; i < 40 && secondAt < 0; i++ {
+		c, r := observe(62)
+		if c && r == "severe" {
+			secondAt = now
+		}
+	}
+	if secondAt < 0 {
+		t.Fatal("no second severe demote within 40 frames at 62 ms")
+	}
+	if delta := secondAt - firstDemoteAt; delta >= 1500 {
+		t.Errorf("second severe demote after %.0f ms, want < 1500 ms sustained cooldown (severe fast path)", delta)
+	}
+}
+
+func TestAutoQualityGovernorSustainedDemotionWithoutSevereStalls(t *testing.T) {
+	state := NewAutoQualityGovernorState(AutoQualityGovernor{TargetFrameMS: 16.7}, 3, 2)
+	var now float64
+	// 20 ms frames against a 16.7 ms target: sustained misses (ewma/p95
+	// above budget), never severe (20 < 33.4 and < 50). Demotion needs the
+	// full BadFrames count, matching the TS governor contract.
+	for i := 0; i < 19; i++ {
+		now += 20
+		if changed, _ := state.Observe(20, now); changed {
+			t.Fatalf("demoted after %d sustained frames, want BadFrames=20", i+1)
+		}
+	}
+	now += 20
+	changed, reason := state.Observe(20, now)
+	if !changed || reason != "sustained" || state.RungIndex != 1 {
+		t.Errorf("20th sustained frame: changed=%v reason=%q rung=%d, want sustained demote to rung 1", changed, reason, state.RungIndex)
+	}
+}
+
+func TestPropsAutoQualityGovernorRoundTrip(t *testing.T) {
+	p := Props{
+		AdaptiveCooldownMS:       1500,
+		AdaptiveSevereCooldownMS: 750,
+		AutoQualityGovernor:      &AutoQualityGovernor{TargetFrameMS: 33.3},
+	}
+	ir := p.SceneIR()
+	if ir.AdaptiveCooldownMS != 1500 || ir.AdaptiveSevereCooldownMS != 750 {
+		t.Errorf("IR cooldowns = %v/%v, want 1500/750", ir.AdaptiveCooldownMS, ir.AdaptiveSevereCooldownMS)
+	}
+	if ir.AutoQualityGovernor == nil || ir.AutoQualityGovernor.TargetFrameMS != 33.3 || ir.AutoQualityGovernor.BadFrames != 20 {
+		t.Fatalf("IR governor = %+v, want resolved target 33.3 badFrames 20", ir.AutoQualityGovernor)
+	}
+	payload, err := json.Marshal(ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(payload), `"adaptiveCooldownMS":1500`) || !strings.Contains(string(payload), `"autoQualityGovernor"`) {
+		t.Errorf("wire JSON missing governor keys: %s", payload)
+	}
+	bundle := ir.legacyProps()
+	if bundle["adaptiveCooldownMS"] != 1500.0 {
+		t.Errorf("legacyProps adaptiveCooldownMS = %v, want 1500", bundle["adaptiveCooldownMS"])
+	}
+	govMap, ok := bundle["autoQualityGovernor"].(map[string]any)
+	if !ok || govMap["cooldownMS"] != 1500.0 {
+		t.Errorf("legacyProps autoQualityGovernor = %v, want cooldownMS 1500", bundle["autoQualityGovernor"])
+	}
+	legacy := p.LegacyProps()
+	if legacy["adaptiveCooldownMS"] != 1500.0 || legacy["adaptiveSevereCooldownMS"] != 750.0 {
+		t.Errorf("LegacyProps cooldowns = %v/%v, want 1500/750", legacy["adaptiveCooldownMS"], legacy["adaptiveSevereCooldownMS"])
+	}
+	// Unauthored scenes emit nothing (byte-identical wire).
+	plain := Props{}.SceneIR()
+	if plain.AdaptiveCooldownMS != 0 || plain.AutoQualityGovernor != nil {
+		t.Errorf("unauthored Props must not emit governor state: %+v", plain.AutoQualityGovernor)
+	}
+}

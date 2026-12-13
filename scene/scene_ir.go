@@ -88,6 +88,13 @@ type SceneIR struct {
 	// GLB-baked layer) to a QualityRung.LayerGroups tag, for point layers
 	// that cannot carry PointsIR.QualityGroup directly.
 	PointQualityGroups map[string]string `json:"pointQualityGroups,omitempty"`
+	// AdaptiveCooldownMS / AdaptiveSevereCooldownMS / AutoQualityGovernor:
+	// see Props.AdaptiveCooldownMS et al. (scene/quality_ladder.go). Set
+	// only when the author tuned a governor knob; omitted otherwise so the
+	// wire stays byte-identical for unauthored scenes.
+	AdaptiveCooldownMS       float64                `json:"adaptiveCooldownMS,omitempty"`
+	AdaptiveSevereCooldownMS float64                `json:"adaptiveSevereCooldownMS,omitempty"`
+	AutoQualityGovernor      *AutoQualityGovernorIR `json:"autoQualityGovernor,omitempty"`
 	// BackendCaps is the honesty-gate verdict: which rendering backends can
 	// faithfully render this scene, plus per-backend feature degradations. It
 	// is computed once during Props.SceneIR() and ships to the JS runtime.
@@ -1343,6 +1350,12 @@ func (p Props) completeSceneIR(ir SceneIR, composition *Composition) SceneIR {
 	if len(ir.QualityLadder) > 0 {
 		ir.QualityStartRung = resolveQualityStartRung(p.QualityLadder, p.QualityStartRung)
 	}
+	if p.autoQualityGovernorAuthored() {
+		gov := p.autoQualityGovernorConfig()
+		ir.AdaptiveCooldownMS = gov.CooldownMS
+		ir.AdaptiveSevereCooldownMS = gov.SevereCooldownMS
+		ir.AutoQualityGovernor = autoQualityGovernorSceneIR(gov)
+	}
 	if len(p.PointQualityGroups) > 0 {
 		groups := make(map[string]string, len(p.PointQualityGroups))
 		// Sorted so that two names that trim to one resolve the same way every run.
@@ -2233,7 +2246,7 @@ func inflateShaderLibStruct(ir *SceneIR) {
 }
 
 func (ir SceneIR) isZero() bool {
-	return strings.TrimSpace(ir.Schema) == "" && len(ir.Groups) == 0 && len(ir.Objects) == 0 && len(ir.Models) == 0 && len(ir.Points) == 0 && len(ir.InstancedMeshes) == 0 && len(ir.InstancedGLBMeshes) == 0 && len(ir.ComputeParticles) == 0 && len(ir.ComputeGraphs) == 0 && len(ir.Deformables) == 0 && len(ir.WaterSystems) == 0 && len(ir.Animations) == 0 && len(ir.Labels) == 0 && len(ir.Sprites) == 0 && len(ir.Ribbons) == 0 && len(ir.HTML) == 0 && len(ir.Lights) == 0 && ir.Environment.IsZero() && len(ir.PostEffects) == 0 && len(ir.QualityLadder) == 0 && len(ir.PointQualityGroups) == 0
+	return strings.TrimSpace(ir.Schema) == "" && len(ir.Groups) == 0 && len(ir.Objects) == 0 && len(ir.Models) == 0 && len(ir.Points) == 0 && len(ir.InstancedMeshes) == 0 && len(ir.InstancedGLBMeshes) == 0 && len(ir.ComputeParticles) == 0 && len(ir.ComputeGraphs) == 0 && len(ir.Deformables) == 0 && len(ir.WaterSystems) == 0 && len(ir.Animations) == 0 && len(ir.Labels) == 0 && len(ir.Sprites) == 0 && len(ir.Ribbons) == 0 && len(ir.HTML) == 0 && len(ir.Lights) == 0 && ir.Environment.IsZero() && len(ir.PostEffects) == 0 && len(ir.QualityLadder) == 0 && len(ir.PointQualityGroups) == 0 && ir.AutoQualityGovernor == nil && ir.AdaptiveCooldownMS == 0 && ir.AdaptiveSevereCooldownMS == 0
 }
 
 func (ir SceneIR) legacyProps() map[string]any {
@@ -2347,6 +2360,15 @@ func (ir SceneIR) legacyProps() map[string]any {
 			groups[name] = group
 		}
 		out["pointQualityGroups"] = groups
+	}
+	if ir.AdaptiveCooldownMS != 0 {
+		out["adaptiveCooldownMS"] = ir.AdaptiveCooldownMS
+	}
+	if ir.AdaptiveSevereCooldownMS != 0 {
+		out["adaptiveSevereCooldownMS"] = ir.AdaptiveSevereCooldownMS
+	}
+	if ir.AutoQualityGovernor != nil {
+		out["autoQualityGovernor"] = ir.AutoQualityGovernor.legacyProps()
 	}
 	if ir.BackendCaps != nil {
 		out["backendCaps"] = ir.BackendCaps

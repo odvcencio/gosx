@@ -3840,8 +3840,16 @@
       missingRendererSamples: 0,
       rendererTimingFallbackFrames: Math.max(2, Math.floor(sceneNumber(props && props.adaptiveRendererTimingFallbackFrames, 8))),
       resumePending: true,
-      cooldownMS: Math.max(5000, sceneNumber(props && props.adaptiveCooldownMS, 5000)),
+      // GOSX-01: the sustained cooldown defaults to 1500 ms and severe
+      // demotions run on a separate 750 ms clock. Authored
+      // props.adaptiveCooldownMS / adaptiveSevereCooldownMS (or the Go
+      // autoQualityGovernor object) are honored as written, clamped to
+      // sane ranges — the old Math.max(5000, ...) floor trapped a
+      // 12-19 fps scene above its fitting rung for >10 s.
+      cooldownMS: Math.max(250, Math.min(5000, sceneNumber(props && props.adaptiveCooldownMS, sceneNumber(props && props.autoQualityGovernor && props.autoQualityGovernor.cooldownMS, 1500)) || 1500)),
+      severeCooldownMS: Math.max(100, Math.min(5000, sceneNumber(props && props.adaptiveSevereCooldownMS, sceneNumber(props && props.autoQualityGovernor && props.autoQualityGovernor.severeCooldownMS, 750)) || 750)),
       cooldownUntilMS: 0,
+      severeCooldownUntilMS: 0,
       transitionReason: tierEnabled ? "initial" : "disabled",
       currentMaxDevicePixelRatio: profiles[requestedTier].dprCap,
       renderDevicePixelRatio: 0,
@@ -4089,19 +4097,19 @@
     state.lastMeasurement = sample;
     state.validSamples += 1;
     state.ewmaFrameMS = state.ewmaFrameMS > 0
-      ? state.ewmaFrameMS * 0.84 + frameMS * 0.16
+      ? state.ewmaFrameMS * 0.65 + frameMS * 0.35
       : frameMS;
     if (state.sampleWindow.length < 120) state.sampleWindow.push(frameMS);
     else {
       state.sampleWindow[state.sampleCursor] = frameMS;
       state.sampleCursor = (state.sampleCursor + 1) % 120;
     }
-    if (state.validSamples === 1 || state.validSamples % 10 === 0) state.p95FrameMS = sceneAdaptiveP95(state);
+    state.p95FrameMS = sceneAdaptiveP95(state); // every sample (GOSX-01): no 10-sample p95 lag
 
     const cpuMeasured = isRAFMeasured || sample.source.indexOf("cpu-work+") === 0;
     const target = sceneAdaptiveTarget(state, cpuMeasured);
     const missesBudget = state.ewmaFrameMS > target * 1.15 || state.p95FrameMS > target * 1.35;
-    const severeMiss = frameMS > target * 2;
+    const severeMiss = frameMS > target * 2 || frameMS >= 50;
     if (missesBudget) {
       state.badFrames += 1;
       state.goodFrames = 0;
@@ -4120,14 +4128,23 @@
     const order = ["full", "balanced", "survival"];
     const activeIndex = Math.max(0, order.indexOf(state.activeTier));
     const requestedIndex = Math.max(0, order.indexOf(state.requestedTier));
-    if (now >= state.cooldownUntilMS && (state.badFrames >= 20 || state.severeFrames >= 3)) {
+    // Demotion (GOSX-01): sustained misses keep badFrames>=20 on the
+    // sustained cooldown; severe misses bypass it on the 750 ms severe
+    // clock, and an egregious miss drops two tiers at once. Promotion
+    // keeps its 300-frame + cooldown hysteresis.
+    const severeReady = state.severeFrames >= 3 && now >= sceneNumber(state.severeCooldownUntilMS, 0);
+    const sustainedReady = state.badFrames >= 20 && now >= state.cooldownUntilMS;
+    if (severeReady || sustainedReady) {
       if (activeIndex < order.length - 1) {
-        changed = sceneAdaptiveSetTier(state, order[activeIndex + 1], state.severeFrames >= 3 ? "severe" : "sustained", now);
+        const steps = severeReady && frameMS >= 50 && state.ewmaFrameMS > target * 1.6 ? 2 : 1;
+        const nextIndex = Math.min(order.length - 1, activeIndex + steps);
+        changed = sceneAdaptiveSetTier(state, order[nextIndex], severeReady ? "severe" : "sustained", now);
       } else if (state.adaptivePostFX && !state.postFXSuppressed && sceneAdaptivePostFXSheds(sceneState, renderer)) {
         state.postFXSuppressed = true;
         state.qualityRevision += 1;
         state.transitionReason = "postfx";
-        state.cooldownUntilMS = now + state.cooldownMS;
+        state.cooldownUntilMS = now + sceneAdaptiveTransitionCooldownMS(state, severeReady ? "severe" : "sustained");
+        state.severeCooldownUntilMS = now + Math.max(100, sceneNumber(state.severeCooldownMS, 750));
         changed = true;
       }
     } else if (now >= state.cooldownUntilMS && state.validSamples >= sceneAdaptivePromotionFrames(state, 300) && state.goodFrames >= sceneAdaptivePromotionFrames(state, 300)) {
@@ -4136,6 +4153,7 @@
         state.qualityRevision += 1;
         state.transitionReason = "postfx-restore";
         state.cooldownUntilMS = now + state.cooldownMS;
+        state.severeCooldownUntilMS = now + Math.max(100, sceneNumber(state.severeCooldownMS, 750));
         changed = true;
       } else if (activeIndex > requestedIndex) {
         changed = sceneAdaptiveSetTier(state, order[activeIndex - 1], "recovered", now);

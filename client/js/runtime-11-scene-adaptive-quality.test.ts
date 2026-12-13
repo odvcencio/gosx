@@ -142,10 +142,10 @@ test("Scene3D adaptive controller keeps tone mapping and FXAA while it suppresse
   assert.deepEqual(h.events.map((e) => e.name), ["adaptive-quality-transition"]);
   assert.equal(h.events[0].detail.reason, "postfx");
 
-  for (let i = 0; i < 300; i++) h.sample(5);
+  for (let i = 0; i < 300; i++) h.sample(5, 4); // 300 good frames inside the 1500 ms sustained cooldown
   assert.equal(h.state.postFXSuppressed, true, "the cooldown holds the shed chain");
   assert.deepEqual(Array.from(h.sceneState.postEffects), [tone, fxaa]);
-  h.sample(5, 5001);
+  h.sample(5, 1501); // advance past cooldownMS (1500)
   assert.equal(h.state.postFXSuppressed, false);
   assert.equal(h.state.transitionReason, "postfx-restore");
   assert.deepEqual(Array.from(h.sceneState.postEffects), [bloom, tone, fxaa], "recovery restores the survival-tier chain");
@@ -752,9 +752,11 @@ test("Scene3D adaptive controller is hysteretic, cooldown-safe, and recovers one
   assert.equal(sustained.state.activeTier, "survival");
   assert.equal(sustained.state.qualityRevision, 1);
   assert.equal(sustained.state.postFXSuppressed, false, "postFX must remain until after survival");
-  for (let i = 0; i < 300; i++) sustained.sample(5);
+  assert.equal(sustained.state.cooldownMS, 1500, "sustained cooldown is the 1500 ms default");
+  assert.equal(sustained.state.severeCooldownMS, 750, "severe cooldown is the 750 ms default");
+  for (let i = 0; i < 300; i++) sustained.sample(5, 4); // 300 good frames inside the 1500 ms sustained cooldown
   assert.equal(sustained.state.activeTier, "survival", "cooldown must prevent oscillation");
-  sustained.sample(5, 5001);
+  sustained.sample(5, 1501); // advance past cooldownMS (1500)
   assert.equal(sustained.state.activeTier, "balanced", "recovery is one tier and never above requested balanced");
 
   const severe = createAdaptiveQualityHarness();
@@ -901,9 +903,9 @@ test("Scene3D QualityLadder: hysteresis/cooldown prevent oscillation and recover
   assert.equal(state.rungIndex, 1, "sustained bad frames demote from the top rung");
   // Cooldown must suppress further transitions even under continued good
   // frames (the dprCap-tier controller's cooldownMS is reused verbatim).
-  for (let i = 0; i < 300; i++) sample(5);
+  for (let i = 0; i < 300; i++) sample(5, 4); // 300 good frames inside the 1500 ms sustained cooldown
   assert.equal(state.rungIndex, 1, "cooldown must prevent an immediate re-promote");
-  sample(5, 5001); // advance past cooldownMS (5000)
+  sample(5, 1501); // advance past cooldownMS (1500)
   assert.equal(state.rungIndex, 2, "recovery promotes exactly one rung once the cooldown elapses");
 });
 

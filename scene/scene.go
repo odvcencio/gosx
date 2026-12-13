@@ -309,6 +309,25 @@ type Props struct {
 	// renderer has a GPU timer, so a frame that is slow on the CPU keeps its
 	// resolution and effects. Empty (default): the slower of CPU and GPU time.
 	AdaptiveBudget string `json:"adaptiveBudget,omitempty"`
+	// AdaptiveCooldownMS is the sustained-demotion/promotion cooldown for
+	// the auto quality governor, in milliseconds. Zero (the default)
+	// resolves to 1500 ms — the old hard 5000 ms floor is gone, so a scene
+	// running 47-70 ms GPU frames converges down the ladder in about a
+	// second per rung instead of five. Positive values are honored as
+	// authored (clamped by AutoQualityGovernor.Resolve), never raised to a
+	// floor. See AutoQualityGovernor in scene/quality_ladder.go.
+	AdaptiveCooldownMS float64 `json:"adaptiveCooldownMS,omitempty"`
+	// AdaptiveSevereCooldownMS gates consecutive severe-miss demotions
+	// (frames over the severe threshold, 50 ms by default). Zero resolves
+	// to 750 ms. Severe demotions bypass AdaptiveCooldownMS entirely.
+	AdaptiveSevereCooldownMS float64 `json:"adaptiveSevereCooldownMS,omitempty"`
+	// AutoQualityGovernor optionally carries the full governor config
+	// (target, severe threshold, frame counts, promote threshold). Its
+	// fields override the Adaptive* props above field by field; a zero
+	// TargetFrameMS falls back to AdaptiveTargetFrameMS, then to the
+	// 33.3 ms Auto budget. Nil (the default) emits nothing on the wire and
+	// the client runtime's own defaults — the same values — apply.
+	AutoQualityGovernor *AutoQualityGovernor `json:"-"`
 	// GeometryAssets, when set, takes immutable mesh vertex data of at least
 	// GeometryAssetMinBytes out of the page: the scene carries a verticesURL
 	// for each such object and instanced mesh, and the browser fetches the
@@ -2362,6 +2381,13 @@ func (p Props) legacyBaseProps() map[string]any {
 	setInt(out, "adaptiveWarmupFrames", p.AdaptiveWarmupFrames)
 	setBool(out, "adaptivePostFX", p.AdaptivePostFX)
 	setString(out, "adaptiveBudget", p.AdaptiveBudget)
+	if p.autoQualityGovernorAuthored() {
+		gov := p.autoQualityGovernorConfig()
+		setNumeric(out, "adaptiveCooldownMS", gov.CooldownMS)
+		setNumeric(out, "adaptiveSevereCooldownMS", gov.SevereCooldownMS)
+		setNumeric(out, "autoQualityTargetFrameMS", gov.TargetFrameMS)
+		out["autoQualityGovernor"] = autoQualityGovernorSceneIR(gov).legacyProps()
+	}
 	setInt(out, "msaaSamples", p.MSAASamples)
 	setString(out, "webgpuAlphaMode", p.WebGPUAlphaMode)
 	setString(out, "webgpuColorSpace", p.WebGPUColorSpace)

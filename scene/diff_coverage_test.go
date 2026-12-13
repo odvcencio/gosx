@@ -65,6 +65,11 @@ var sceneIRFieldMutators = map[string]func(ir *SceneIR){
 	"GPUDriven":            func(ir *SceneIR) { ir.GPUDriven = &GPUDrivenIR{Occlusion: true, ShadowCulling: true} },
 	"QualityLadder":        func(ir *SceneIR) { ir.QualityLadder = append(ir.QualityLadder, QualityRungIR{Name: "low"}) },
 	"QualityStartRung":     func(ir *SceneIR) { ir.QualityStartRung = 2 },
+	"AdaptiveCooldownMS": func(ir *SceneIR) { ir.AdaptiveCooldownMS = 1500 },
+	"AdaptiveSevereCooldownMS": func(ir *SceneIR) { ir.AdaptiveSevereCooldownMS = 750 },
+	"AutoQualityGovernor": func(ir *SceneIR) {
+		ir.AutoQualityGovernor = &AutoQualityGovernorIR{TargetFrameMS: 33.3, CooldownMS: 1500, SevereCooldownMS: 750}
+	},
 	"PointQualityGroups":   func(ir *SceneIR) { ir.PointQualityGroups = map[string]string{"dust": "props"} },
 	"BackendCaps": func(ir *SceneIR) {
 		ir.BackendCaps = &capability.BackendCaps{Capable: []capability.Backend{"webgl"}}
@@ -501,6 +506,25 @@ var sceneIRFieldPolicies = map[string]sceneIRFieldPolicy{
 		policy:  sceneIRRemount,
 		reason:  "The governor's starting rung, read at mount with the ladder.",
 		changed: func(previous, next *SceneIR) bool { return previous.QualityStartRung != next.QualityStartRung },
+	},
+	"AdaptiveCooldownMS": {
+		policy:  sceneIRRemount,
+		reason:  "The auto governor's sustained demotion/promotion cooldown, read at mount from the authored props; no command kind retunes it through the diff protocol.",
+		changed: func(previous, next *SceneIR) bool { return previous.AdaptiveCooldownMS != next.AdaptiveCooldownMS },
+	},
+	"AdaptiveSevereCooldownMS": {
+		policy:  sceneIRRemount,
+		reason:  "The auto governor's severe-miss cooldown, read at mount from the authored props; no command kind retunes it through the diff protocol.",
+		changed: func(previous, next *SceneIR) bool {
+			return previous.AdaptiveSevereCooldownMS != next.AdaptiveSevereCooldownMS
+		},
+	},
+	"AutoQualityGovernor": {
+		policy: sceneIRRemount,
+		reason: "The resolved auto-governor config (target, severe threshold, cooldowns, frame counts), read at mount; no command kind replaces it.",
+		changed: func(previous, next *SceneIR) bool {
+			return !sceneRecordJSONEqual(previous.AutoQualityGovernor, next.AutoQualityGovernor)
+		},
 	},
 	"PointQualityGroups": {
 		policy: sceneIRRemount,

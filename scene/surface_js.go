@@ -325,6 +325,26 @@ func (s *Surface) Update(options SurfaceOptions) (err error) {
 		}
 		partial["qualityRung"] = *options.QualityRung
 	}
+	if options.AdaptiveCooldownMS != nil {
+		v := *options.AdaptiveCooldownMS
+		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			return errors.New("scene: invalid adaptive cooldown")
+		}
+		partial["adaptiveCooldownMS"] = v
+	}
+	if options.AdaptiveSevereCooldownMS != nil {
+		v := *options.AdaptiveSevereCooldownMS
+		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			return errors.New("scene: invalid adaptive severe cooldown")
+		}
+		partial["adaptiveSevereCooldownMS"] = v
+	}
+	if options.AutoQualityGovernor != nil {
+		gov := options.AutoQualityGovernor.Resolve()
+		partial["autoQualityGovernor"] = autoQualityGovernorSceneIR(gov).legacyProps()
+		partial["adaptiveCooldownMS"] = gov.CooldownMS
+		partial["adaptiveSevereCooldownMS"] = gov.SevereCooldownMS
+	}
 	if len(partial) == 0 {
 		return nil
 	}

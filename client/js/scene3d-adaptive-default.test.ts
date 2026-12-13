@@ -40,11 +40,11 @@ test("rAF-only timing demotes under load and recovers on sustained 60 Hz cadence
   for (let i = 0; i < 40; i++) s.tick(60);
   const demoted = s.mount.getAttribute("data-gosx-scene3d-quality-active");
   console.log(`slow rAF tier: ${demoted}, DPR ${s.mount.getAttribute("data-gosx-scene3d-pixel-ratio")}`);
-  assert.equal(demoted, "balanced");
-  assert.equal(s.canvas.width, 1000, "default governor may reduce resolution");
-  for (let i = 0; i < 480; i++) s.tick(1000 / 60);
+  assert.equal(demoted, "survival", "1500 ms sustained / 750 ms severe cooldowns let a 60 ms load demote twice in 40 frames");
+  assert.equal(s.canvas.width, 800, "default governor may reduce resolution");
+  for (let i = 0; i < 1200; i++) s.tick(1000 / 60);
   const recovered = s.mount.getAttribute("data-gosx-scene3d-quality-active");
-  console.log(`healthy rAF tier after 480 frames: ${recovered}`);
+  console.log(`healthy rAF tier after recovery ticks: ${recovered}`);
   assert.equal(recovered, "full");
   assert.equal(s.canvas.width, 1600);
   assert.equal(s.env.consoleLogs.error.length, 0);
@@ -54,9 +54,9 @@ for (const [refreshHz, maxFrameRate] of [[90, 60], [120, 60], [144, 60], [120, 3
   test(`rAF recovery respects a ${maxFrameRate} FPS scene on a ${refreshHz} Hz display`, async () => {
     const s = await mountQuality({ maxFrameRate });
     for (let i = 0; i < 40; i++) s.tick(60);
-    assert.equal(s.mount.getAttribute("data-gosx-scene3d-quality-active"), "balanced");
+    assert.equal(s.mount.getAttribute("data-gosx-scene3d-quality-active"), "survival");
     // A 30 FPS cap needs time for both cooldowns and two recovery steps.
-    for (let i = 0; i < refreshHz * (maxFrameRate === 30 ? 28 : 16); i++) s.tick(1000 / refreshHz);
+    for (let i = 0; i < refreshHz * (maxFrameRate === 30 ? 36 : 24); i++) s.tick(1000 / refreshHz);
     const q = s.mount.__gosxScene3DQualityState;
     assert.equal(s.mount.getAttribute("data-gosx-scene3d-quality-active"), "full", JSON.stringify({refreshHz, maxFrameRate, quality:q, pacing:s.mount.getAttribute("data-gosx-scene3d-frame-pacing-k")}));
     assert.equal(s.canvas.width, 1600);
@@ -149,7 +149,7 @@ test("CPU-bound ticks do not raise the measured display budget", () => {
     h.api.sceneObserveAdaptiveQualityRAF(h.state, h.clock.now);
     h.api.sceneUpdateAdaptiveQuality(h.state, h.mount, h.sceneState, {}, h.clock.now - 30, h.clock.now, null);
   }
-  assert.equal(h.state.activeTier, "balanced");
+  assert.equal(h.state.activeTier, "survival", "severe cooldown demotes twice within 40 CPU-bound ticks");
   assert.equal(h.state.vsyncIntervalMS, 0, "heavy frames never feed the display estimate");
 });
 

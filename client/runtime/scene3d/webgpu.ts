@@ -4352,22 +4352,21 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     if (!ps.nrT || ps.nrW !== f.scaledW || ps.nrH !== f.scaledH) {
       ps.nrT?.destroy(); ps.nrD?.destroy(); ps.sssT?.destroy(); ps.sssT = ps.sssV = null; ps.albT?.destroy(); ps.albT = ps.albV = null;
       const mkNR = (format: string, usage: number) => s.device.createTexture({ size: [f.scaledW, f.scaledH, 1], format, usage });
-      ps.nrT = mkNR("rgba16float", GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING);
-      ps.nrV = ps.nrT.createView();
-      ps.nrD = mkNR("depth24plus", GPUTextureUsage.RENDER_ATTACHMENT);
-      ps.nrDV = ps.nrD.createView(); ps.nrW = f.scaledW; ps.nrH = f.scaledH;
+      ps.nrT = mkNR("rgba16float", GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING); ps.nrV = ps.nrT.createView();
+      ps.nrD = mkNR("depth24plus", GPUTextureUsage.RENDER_ATTACHMENT); ps.nrDV = ps.nrD.createView(); ps.nrW = f.scaledW; ps.nrH = f.scaledH; ps._nrDrawn = false;
     }
     if (wantSSS && !ps.sssT) {
-      ps.sssT = s.device.createTexture({ label: "gosx-sss-mask", size: [f.scaledW, f.scaledH, 1], format: "rgba8unorm",
-        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
-      ps.sssV = ps.sssT.createView();
+      ps.sssT = s.device.createTexture({ label: "gosx-sss-mask", size: [f.scaledW, f.scaledH, 1], format: "rgba8unorm", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+      ps.sssV = ps.sssT.createView(); ps._sssDrawn = false;
     }
     if (!wantGI && ps.albT) { ps.albT.destroy?.(); ps.albT = ps.albV = null; }
     if (wantGI && !ps.albT) {
-      ps.albT = s.device.createTexture({ label: "gosx-diffuse-albedo", size: [f.scaledW, f.scaledH, 1], format: "rgba16float",
-        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
-      ps.albV = ps.albT.createView();
+      ps.albT = s.device.createTexture({ label: "gosx-diffuse-albedo", size: [f.scaledW, f.scaledH, 1], format: "rgba16float", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+      ps.albV = ps.albT.createView(); ps._albDrawn = false;
     }
+    // GOSX-01 cadence gate (NR/AO/SSR prepass): skipped frames reuse the retained NR/SSS/albedo textures; a never-drawn texture always draws.
+    var nrNeverDrawn = !ps._nrDrawn || (wantSSS && !ps._sssDrawn) || (wantGI && !ps._albDrawn);
+    if (!wgpuExpensivePassDue(s.timingState ? s.timingState.gpuTimingFrameSeq : 0, wgpuActiveExpensivePassCadence(s.drawState, f.bundle), nrNeverDrawn)) { f.normalRoughnessView = ps.nrV; f.sssMaskView = wantSSS ? ps.sssV : null; f.diffuseAlbedoView = wantGI ? ps.albV : null; return; }
     var colorAttachments = [{ view: ps.nrV, loadOp: "clear", storeOp: "store", clearValue: { r: 0.5, g: 0.5, b: 1, a: 0.5 } }];
     if (wantSSS) colorAttachments.push({ view: ps.sssV, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } });
     if (wantGI) colorAttachments.push({ view: ps.albV, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } });
@@ -4380,6 +4379,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     } finally {
       ps._nrP = ps._sssP = ps._albP = false; pass.end();
     }
+    ps._nrDrawn = true; if (wantSSS) ps._sssDrawn = true; if (wantGI) ps._albDrawn = true;
     f.normalRoughnessView = ps.nrV;
     f.sssMaskView = wantSSS ? ps.sssV : null;
     f.diffuseAlbedoView = wantGI ? ps.albV : null;

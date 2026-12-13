@@ -905,3 +905,125 @@ func TestBloomModeIR(t *testing.T) {
 		t.Fatalf("unknown mode retained: %q", ir.Mode)
 	}
 }
+
+// GOSX-02: thin field lines under oblique minification average down to a
+// subpixel luma step. ThinLineSMAA must keep such a line inside the edge
+// pass (threshold 0.05, the former classic 0.1 default lowered) and must
+// not truncate the along-edge walk at the former 16 steps on long
+// receding lines.
+func TestThinLineSMAAKeepsSubpixelThinLinesInEdgePass(t *testing.T) {
+	ir := ThinLineSMAA().lower()
+	if ir.Threshold != float64(float32(0.05)) {
+		t.Fatalf("ThinLineSMAA threshold = %v, want 0.05 (subpixel thin-line coverage)", ir.Threshold)
+	}
+	if ir.MaxSearchSteps != 32 {
+		t.Fatalf("ThinLineSMAA max search steps = %v, want 32 (documented cap)", ir.MaxSearchSteps)
+	}
+	if ir.CornerRounding != 0.25 {
+		t.Fatalf("ThinLineSMAA corner rounding = %v, want 0.25 (unchanged; sharp yard numerals)", ir.CornerRounding)
+	}
+	// Coverage model for the acceptance repro: a white painted line over turf
+	// spans roughly 0.55 luma. At 12% pixel coverage (a line well under one
+	// pixel wide in the middle distance) the averaged step is ~0.066: below
+	// the former classic 0.1 threshold (dropout/shimmer as coverage oscillates
+	// across a pan) and above the 0.05 default (line stays detected).
+	const lineContrast = 0.55
+	stepAt := func(coverage float64) float64 { return coverage * lineContrast }
+	if stepAt(0.12) >= 0.1 {
+		t.Fatalf("test premise broken: 12%% coverage step %v should miss the former classic 0.1 threshold", stepAt(0.12))
+	}
+	if stepAt(0.12) < ir.Threshold {
+		t.Fatalf("12%%-coverage thin line step %v would still miss preset threshold %v", stepAt(0.12), ir.Threshold)
+	}
+	// High-contrast text/numeral edges sit far above both thresholds, so the
+	// preset does not change which text edges are detected.
+	if stepAt(1.0) < 2*ir.Threshold {
+		t.Fatalf("full-coverage text edge step %v unexpectedly near threshold %v", stepAt(1.0), ir.Threshold)
+	}
+	// The zero value now takes the same thin-line defaults (0.05 / 32), so a
+	// bare SMAA{} cannot drop oblique field lines either.
+	if classic := (SMAA{}).lower(); classic.Threshold != 0.05 || classic.MaxSearchSteps != 32 {
+		t.Fatalf("SMAA zero-value defaults changed: %+v, want threshold 0.05 / steps 32", classic)
+	}
+}
+
+func TestThinLineSMAAEmittedExplicitlyInLegacyProps(t *testing.T) {
+	// Go lowering always emits every field, so the runtime never falls back
+	// to its own built-in defaults on the Go path.
+	ir := ThinLineSMAA().lower()
+	props := ir.legacyProps()
+	if props["kind"] != PostEffectKindSMAA {
+		t.Fatalf("kind = %v, want %q", props["kind"], PostEffectKindSMAA)
+	}
+	if props["threshold"] != float64(float32(0.05)) || props["maxSearchSteps"] != 32 || props["cornerRounding"] != 0.25 {
+		t.Fatalf("legacy props = %v, want threshold 0.05 / maxSearchSteps 32 / cornerRounding 0.25", props)
+	}
+	raw, err := json.Marshal(ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded["threshold"] != float64(float32(0.05)) || decoded["maxSearchSteps"] != float64(32) {
+		t.Fatalf("marshaled SMAA IR = %s, want preset threshold/steps present", raw)
+	}
+}
+
+func TestSMAAExplicitValuesStillClampToDocumentedRanges(t *testing.T) {
+	cases := []struct {
+		name string
+		in   SMAA
+		want SMAAIR
+	}{
+		{"explicit passthrough", SMAA{Threshold: 0.0625, MaxSearchSteps: 24, CornerRounding: 0.5}, SMAAIR{Threshold: 0.0625, MaxSearchSteps: 24, CornerRounding: 0.5}},
+		{"below-range clamps up", SMAA{Threshold: 0.001, MaxSearchSteps: 1}, SMAAIR{Threshold: float64(float32(0.02)), MaxSearchSteps: 4, CornerRounding: 0.25}},
+		{"above-range clamps down", SMAA{Threshold: 0.9, MaxSearchSteps: 99, CornerRounding: 3}, SMAAIR{Threshold: float64(float32(0.5)), MaxSearchSteps: 32, CornerRounding: 1}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.in.lower(); got != tc.want {
+				t.Fatalf("lower() = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// GOSX-02 (specular-AA half): under oblique minification the geometric normal
+// is interpolated across a stretched footprint. SelenaSpecularAASource must
+// normalize before taking derivatives (so interpolated-length drift does not
+// pollute the Toksvig variance kernel) and must return the clamped authored
+// roughness on the zero-kernel path (never the raw, possibly out-of-range
+// perceptualRoughness).
+func TestSelenaSpecularAANormalizesBeforeDerivatives(t *testing.T) {
+	src := SelenaSpecularAASource
+	norm := strings.Index(src, "normalize(normalWorld)")
+	dx := strings.Index(src, "dpdx(")
+	dy := strings.Index(src, "dpdy(")
+	if norm < 0 || dx < 0 || dy < 0 {
+		t.Fatalf("specular AA source missing normalize/dpdx/dpdy:\n%s", src)
+	}
+	if !(norm < dx && norm < dy) {
+		t.Fatalf("normal must be normalized before derivatives are taken:\n%s", src)
+	}
+	if !strings.Contains(src, "dpdx(n)") || !strings.Contains(src, "dpdy(n)") {
+		t.Fatalf("derivatives must be taken of the normalized normal n:\n%s", src)
+	}
+}
+
+func TestSelenaSpecularAAZeroKernelReturnsClampedRoughness(t *testing.T) {
+	src := SelenaSpecularAASource
+	if strings.Contains(src, ": perceptualRoughness") {
+		t.Fatalf("zero-kernel path returns raw perceptualRoughness (unclamped):\n%s", src)
+	}
+	if !strings.Contains(src, ": r") {
+		t.Fatalf("zero-kernel path must return clamped r:\n%s", src)
+	}
+	if !strings.Contains(src, "clamp(perceptualRoughness, 0.0, 1.0)") {
+		t.Fatalf("authored roughness must be clamped once into r:\n%s", src)
+	}
+	if !strings.Contains(src, "min(r * r * r * r + kernel, 1.0)") {
+		t.Fatalf("filtered roughness must stay bounded by perceptual fourth power + kernel:\n%s", src)
+	}
+}

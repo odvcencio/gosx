@@ -372,17 +372,38 @@ func (FXAA) isPostEffect() {}
 // history, so cuts and new objects never ghost; it cannot recover detail smaller
 // than a pixel (TAA can).
 //
+// Thin strokes under oblique minification (receding sidelines, yard hashes)
+// average down to a subpixel luma step that oscillates across a pan: at the
+// classic 0.1 threshold a roughly 12%-coverage white-on-turf line (~0.066
+// luma step) drops out of the edge pass and pops back in as coverage shifts.
+// ThinLineSMAA lowers the threshold to 0.05 and extends the along-edge walk
+// to the 32-pixel cap so such lines stay continuous; only edge pixels are
+// blended, so high-contrast text and numeral edges — already far above
+// either threshold — are unaffected. The zero value now takes the same
+// 0.05 / 32 defaults, so thin lines stay continuous by default; raise
+// Threshold or lower MaxSearchSteps for texture-rich scenes that need the
+// stricter edge pass.
+//
 // Place it LAST, after Tonemap, instead of FXAA or TAA. It runs three passes
 // (edges, blend weights, blend) from its own on-demand chunk; a scene without
 // SMAA loads no SMAA code and runs no SMAA pass. FXAA stands in until the
 // chunk arrives. Zero fields take the defaults.
 type SMAA struct {
-	Threshold      float32 // luma edge threshold, 0.02..0.5 (default 0.1)
-	MaxSearchSteps int     // pixels searched each way along an edge, 4..32 (default 16)
+	Threshold      float32 // luma edge threshold, 0.02..0.5 (default 0.05)
+	MaxSearchSteps int     // pixels searched each way along an edge, 4..32 (default 32)
 	CornerRounding float32 // share of the rounding kept at a sharp corner, 0..1 (default 0.25)
 }
 
 func (SMAA) isPostEffect() {}
+
+// ThinLineSMAA returns the SMAA settings for scenes dominated by thin
+// high-contrast strokes at glancing angles — field lines, yard hashes,
+// railings — under perspective minification. See the SMAA doc for the
+// coverage model behind the numbers. These are now also the zero-value
+// defaults; the explicit form retains the intent if the defaults change.
+func ThinLineSMAA() SMAA {
+	return SMAA{Threshold: 0.05, MaxSearchSteps: 32, CornerRounding: 0.25}
+}
 
 // TAA accumulates jittered frames with depth reprojection and neighborhood clamping.
 // Place one TAA last, replacing FXAA, and admit "taa" only on quality rungs with
