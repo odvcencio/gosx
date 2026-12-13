@@ -465,4 +465,3 @@ test("4. createFrameBindGroup reuses cached bind group on unchanged deps and inv
   assert.ok(bg6 === bg5, "repeat call with new transmissionView must return the cached bind group");
   assert.equal(calls.bindGroups.length, base + 2, "repeat call must create 0 new bind groups");
 });
-
