@@ -79,25 +79,25 @@ func studioFramingFor(preset string) studioFraming {
 	switch preset {
 	case PresetClothFold:
 		// Low wide drape; the fold crest is the silhouette top.
-		return studioFraming{Target: scene.Vector3{0, 0.66, 0}, Height: 1.35, Width: 2.6, Fill: 0.70, Azimuth: 44, ElevDeg: 17, Portrait: 50}
+		return studioFraming{Target: scene.Vector3{X: 0, Y: 0.66, Z: 0}, Height: 1.35, Width: 2.6, Fill: 0.70, Azimuth: 44, ElevDeg: 17, Portrait: 50}
 	case PresetTrampolineDrop:
 		// Cannonball apex to floor is the tall axis; rim is the wide axis.
-		return studioFraming{Target: scene.Vector3{0, 0.98, 0}, Height: 2.35, Width: 3.2, Fill: 0.72, Azimuth: 42, ElevDeg: 20, Portrait: 54}
+		return studioFraming{Target: scene.Vector3{X: 0, Y: 0.98, Z: 0}, Height: 2.35, Width: 3.2, Fill: 0.72, Azimuth: 42, ElevDeg: 20, Portrait: 54}
 	case PresetJellyDrop:
 		// Cube top at rest height; keep headroom for the rebound squash.
-		return studioFraming{Target: scene.Vector3{0, 0.92, 0}, Height: 1.85, Width: 1.5, Fill: 0.70, Azimuth: 46, ElevDeg: 18, Portrait: 47}
+		return studioFraming{Target: scene.Vector3{X: 0, Y: 0.92, Z: 0}, Height: 1.85, Width: 1.5, Fill: 0.70, Azimuth: 46, ElevDeg: 18, Portrait: 47}
 	case PresetSquishyBar:
 		// Horizontal bar: width is the constraint, so aim a touch looser
 		// vertically and give portrait the widest safety margin.
-		return studioFraming{Target: scene.Vector3{0, 1.02, 0}, Height: 1.70, Width: 3.4, Fill: 0.68, Azimuth: 46, ElevDeg: 16, Portrait: 56}
+		return studioFraming{Target: scene.Vector3{X: 0, Y: 1.02, Z: 0}, Height: 1.70, Width: 3.4, Fill: 0.68, Azimuth: 46, ElevDeg: 16, Portrait: 56}
 	case PresetCrushShell:
 		// Plate apex (top of travel) to floor.
-		return studioFraming{Target: scene.Vector3{0, 0.86, 0}, Height: 1.95, Width: 2.2, Fill: 0.71, Azimuth: 44, ElevDeg: 19, Portrait: 50}
+		return studioFraming{Target: scene.Vector3{X: 0, Y: 0.86, Z: 0}, Height: 1.95, Width: 2.2, Fill: 0.71, Azimuth: 44, ElevDeg: 19, Portrait: 50}
 	default: // PresetHeroCape and any unknown slug
 		// Hanging cape with sphere/arm in front of it: the most oblique
 		// three-quarter view, so the sphere and brass arm separate
 		// laterally from the cloth rather than covering it.
-		return studioFraming{Target: scene.Vector3{0, 1.15, 0}, Height: 2.05, Width: 2.3, Fill: 0.73, Azimuth: 40, ElevDeg: 14, Portrait: 50}
+		return studioFraming{Target: scene.Vector3{X: 0, Y: 1.15, Z: 0}, Height: 2.05, Width: 2.3, Fill: 0.73, Azimuth: 40, ElevDeg: 14, Portrait: 50}
 	}
 }
 
@@ -147,8 +147,8 @@ func studioMoodFor(lighting string) studioMood {
 	switch NormalizeLightingMood(lighting) {
 	case LightingChiaroscuro: // Amber
 		return studioMood{
-			KeyColor: "#ffd9a0", KeyDir: scene.Vector3{-0.62, -0.74, -0.28}, KeyLux: 1.65,
-			RimColor: "#ff9448", RimDir: scene.Vector3{0.88, -0.16, 0.45}, RimLux: 0.88,
+			KeyColor: "#ffd9a0", KeyDir: scene.Vector3{X: -0.62, Y: -0.74, Z: -0.28}, KeyLux: 1.65,
+			RimColor: "#ff9448", RimDir: scene.Vector3{X: 0.88, Y: -0.16, Z: 0.45}, RimLux: 0.88,
 			Ambient: "#8a6a4a", AmbientLux: 0.16,
 			Bounce: "#6b4d33", BounceLux: 0.30,
 			Floor: "#2b1d12", SkyTop: "#0a0605", SkyHorizon: "#2b1d12", SkyBottom: "#120b06",
@@ -156,8 +156,8 @@ func studioMoodFor(lighting string) studioMood {
 		}
 	case LightingCyberSilk: // Neon
 		return studioMood{
-			KeyColor: "#bfe2ff", KeyDir: scene.Vector3{-0.38, -0.88, -0.30}, KeyLux: 1.25,
-			RimColor: "#ff5fa8", RimDir: scene.Vector3{0.86, -0.20, 0.47}, RimLux: 1.13,
+			KeyColor: "#bfe2ff", KeyDir: scene.Vector3{X: -0.38, Y: -0.88, Z: -0.30}, KeyLux: 1.25,
+			RimColor: "#ff5fa8", RimDir: scene.Vector3{X: 0.86, Y: -0.20, Z: 0.47}, RimLux: 1.13,
 			Ambient: "#7186c4", AmbientLux: 0.24,
 			Bounce: "#3d3a63", BounceLux: 0.34,
 			Floor: "#191631", SkyTop: "#070512", SkyHorizon: "#191631", SkyBottom: "#0a0820",
@@ -165,8 +165,8 @@ func studioMoodFor(lighting string) studioMood {
 		}
 	default: // LightingAtelier — Daylight
 		return studioMood{
-			KeyColor: "#fff4e2", KeyDir: scene.Vector3{-0.44, -0.85, -0.28}, KeyLux: 1.45,
-			RimColor: "#a8ccff", RimDir: scene.Vector3{0.90, -0.18, 0.40}, RimLux: 0.60,
+			KeyColor: "#fff4e2", KeyDir: scene.Vector3{X: -0.44, Y: -0.85, Z: -0.28}, KeyLux: 1.45,
+			RimColor: "#a8ccff", RimDir: scene.Vector3{X: 0.90, Y: -0.18, Z: 0.40}, RimLux: 0.60,
 			Ambient: "#aebfd6", AmbientLux: 0.32,
 			Bounce: "#8d99a8", BounceLux: 0.38,
 			Floor: "#232c38", SkyTop: "#0b1220", SkyHorizon: "#232c38", SkyBottom: "#0e141d",
@@ -180,7 +180,7 @@ func normalizeVec3(v scene.Vector3) scene.Vector3 {
 	if l == 0 {
 		return v
 	}
-	return scene.Vector3{v.X / l, v.Y / l, v.Z / l}
+	return scene.Vector3{X: v.X / l, Y: v.Y / l, Z: v.Z / l}
 }
 
 // configureStudio applies the cinematic framing and mood to an already
