@@ -963,7 +963,7 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
     "}",
   ].join("\n");
   var WGSL_SHADOW_FRAGMENT = `struct VertexOutput { @location(0) @interpolate(flat) orientation: f32, };
-@fragment fn fragmentMain(in: VertexOutput, @builtin(front_facing) frontFacing: bool) { if (frontFacing == (in.orientation > 0.0)) { discard; } }`;
+@fragment fn fragmentMain(in: VertexOutput, @builtin(front_facing) frontFacing: bool) { if (frontFacing != (in.orientation > 0.0)) { discard; } }`;
   var WGSL_COLOR_OUTPUT_STRUCT = "struct ColorOutput { @builtin(position) clipPos: vec4f, @location(0) color: vec4f, @location(1) material: vec3f, };";
   var WGSL_COLOR_INPUT_STRUCT = "struct ColorInput { @location(0) position: vec3f, @location(1) color: vec4f, @location(2) material: vec3f, };";
   var WGSL_SCENE_COLOR_FRAGMENT = `${WGSL_COLOR_OUTPUT_STRUCT}
@@ -5794,8 +5794,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     const env = bundle.environment;
     let sk = 0;
     for (const f of [hasLazy, webGPUCrowdHost(drawState, s.device).present(bundle), bundle.deformables?.length, env?.sky, env?.ocean, env?.clouds, env?.terrain, env && (env.autoExposure || wgpuEnvUsesHDR(env) || wgpuLazyFlag(env.vsm) || wgpuLazyFlag(env.visBuffer)), postEffects.some((e: any) => e.kind === SCENE_POST_CUSTOM_POST || e.kind === "taa" || e.kind === "wboit" || wgpuIsVolumetricEffect(e))]) sk = sk * 2 + (f ? 1 : 0);
-    pipelineGuard._nk = sk;
+    pipelineGuard._lazyNext = sk;
     const warmed = Boolean(s.preparedPipelineKey && s.warmPipelineKey === s.preparedPipelineKey);
-    return (!sk || (warmed && pipelineGuard._sp === startPipeCount && pipelineGuard._sk === sk && s.initialPipelinesReady === true)) && (!(hasPoints || (bundle.materials || []).some(sceneWebGPUIsSelenaMaterial)) || warmed);
+    return (!sk || (warmed && pipelineGuard._lazySettledCount === startPipeCount && pipelineGuard._lazySettledKey === sk && s.initialPipelinesReady === true)) && (!(hasPoints || (bundle.materials || []).some(sceneWebGPUIsSelenaMaterial)) || warmed);
   }
-  function wgpuFrameSettled(g: any, n: number): void { g._sp = (!g.pending && g.pipelinesCreated === n) ? n : -1; g._sk = g._sp >= 0 ? g._nk : -1; }
+  function wgpuFrameSettled(g: any, n: number): void { g._lazySettledCount = (!g.pending && g.pipelinesCreated === n) ? n : -1; g._lazySettledKey = g._lazySettledCount >= 0 ? g._lazyNext : -1; }

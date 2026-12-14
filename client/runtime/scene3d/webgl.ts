@@ -1458,8 +1458,8 @@
       var o = meshObjects[j];
       if (!o || !o.castShadow || (o.shadowCulled !== undefined ? o.shadowCulled : o.viewCulled)) continue;
       if (opts.skipStatic && sceneShadowIsStaticCaster(o)) continue;
-      h += (o.vertexOffset || 0) + (o.vertexCount || 0);
-      // Static shadows stay valid across camera orbit (no view depthNear/depthFar).
+      h += (o.vertexOffset || 0) + (o.vertexCount || 0)
+         + (o.depthNear || 0) + (o.depthFar || 0);
       if (o.retainedGeometry && o.modelMatrix) {
         // Retained casters draw from model-space vertices, so their
         // transform belongs in the pass hash: a spin that keeps the bounds and

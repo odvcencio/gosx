@@ -223,7 +223,7 @@ var litSharedTerms = []sharedTerm{
 		id:     "ambient-scaled-by-base-colour",
 		effect: "Ambient light stops taking the surface colour, so every shadowed face turns grey.",
 		goPat:  `let ambient = envDiffuse \* baseColor;`,
-		jsPat:  `GosxLit\(envDiffuse \* albedo \* \(1\.0 - transmission\) \* select\(1\.0, 1\.0 - metalness, env\.lightModel == 1u\), vec3f\(0\.0\)\)`,
+		jsPat:  `GosxLit\(envDiffuse \* albedo \* \(1\.0 - transmission\) \* select\(1\.0, 1\.0 - metalness, env\.lightModel == 1u\) \+ envHemiSpec, envHemiSpec\)`,
 	},
 	{
 		// The emissive map replaces the emissive colour. The native copy used to
@@ -261,7 +261,16 @@ var litSharedTerms = []sharedTerm{
 		id:     "ambient-three-term-sum",
 		effect: "One intensity gates a colour it does not own, so the whole scene reads darker on one backend.",
 		goPat:  `let envDiffuse = scene\.ambientColor\.rgb \* scene\.ambientColor\.a\n\+ scene\.skyColor\.rgb \* hemi\n\+ scene\.groundColor\.rgb \* \(1\.0 - hemi\);`,
-		jsPat:  `let envDiffuse = env\.ambientColor \* env\.ambientIntensity \+ env\.skyColor \* env\.skyIntensity \* hemi \+ env\.groundColor \* env\.groundIntensity \* \(1\.0 - hemi\);`,
+		jsPat:  `let eA = env\.ambientColor \* env\.ambientIntensity; let eS = env\.skyColor \* env\.skyIntensity; let eG = env\.groundColor \* env\.groundIntensity; let hemi = N\.y \* 0\.5 \+ 0\.5; let envDiffuse = eA \+ mix\(eG, eS, hemi\);`,
+	},
+	{
+		// Closed from litDivergentTerms: both browser renderers adopted height-correlated
+		// Smith GGX visibility (vSmithGGXCorrelated), folding in 1/(4*NdotV*NdotL)
+		// to match native geometrySmith (Hammon 2017) with no explicit divide.
+		id:     "specular-visibility-correlated",
+		effect: "Specular brightness diverges at grazing angles when one backend reverts to uncorrelated Schlick-GGX or re-introduces a separate 4*NdotV*NdotL divide.",
+		goPat:  `return 0\.5 / max\(ggxV \+ ggxL, 1e-5\);`,
+		jsPat:  `return 0\.5 / max\(lv \+ ll, 0\.00001\);`,
 	},
 
 	// The rows below arrived with the scene light array. The native copy read
@@ -784,49 +793,7 @@ var litDivergentTerms = []divergentTerm{
 		goLine:  "color = mix(color, ambient + baseColor * 0.1, transmission * 0.55);",
 		jsLine:  "color = color + transmission * (vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
 	},
-	{
-		// This row stayed open on purpose. The audit of 2026-07-26 moved the
-		// native copy to the browser form on seven numeric terms. In each of
-		// those the native copy broke a specification, or carried an arbitrary
-		// constant. This one is different. Both formulations are accepted, and
-		// the native one is the better of the two.
-		//
-		// Measured ratio of the native visibility term to the browser one, at
-		// NdotV = NdotL, both terms including their own divide:
-		//
-		//	facing  roughness 0.1  roughness 0.5  roughness 1.0
-		//	1.00    1.00           1.00           1.00
-		//	0.70    1.13           1.13           1.03
-		//	0.50    1.31           1.31           1.13
-		//	0.30    1.79           1.73           1.41
-		//	0.15    3.27           2.79           2.21
-		//	0.05    12.74          7.07           5.57
-		//
-		// The two agree exactly head on. They part company toward the silhouette,
-		// where the native copy is brighter, and the native copy is right there.
-		// Smith masking must approach 1 as the surface approaches a mirror, and
-		// the Hammon form does. The browser k = (roughness + 1)^2 / 8 never falls
-		// below 0.125. It therefore keeps shadowing a mirror smooth surface and
-		// reads too dark at grazing angles. It also costs three divides, not one.
-		//
-		// So the browser copies are the ones to move, in
-		// client/js/bootstrap-src/16a-scene-webgpu.js and 16-scene-webgl.js. Both
-		// files sit outside this audit's scope. The other direction reaches
-		// agreement by making the server side renderer less accurate, and that
-		// renderer is also the test oracle.
-		id:      "specular-geometry-term",
-		effect:  "Specular brightness differs at grazing angles, from 1.13 times at a facing ratio of 0.7 up to 12.7 times at 0.05.",
-		verdict: "Keep the native form. Go uses the Hammon height correlated Smith visibility, which folds in the 1/(4 NdotL NdotV) factor and approaches no masking as roughness approaches zero. The browser uses Schlick GGX with k = (roughness + 1)^2 / 8, which keeps masking a mirror and reads too dark at grazing angles. Move both browser copies to the correlated form.",
-		goLine:  "return 0.5 / max(ggxV + ggxL, 1e-5);",
-		jsLine:  "let k = (r * r) / 8.0;",
-	},
-	{
-		id:      "specular-denominator",
-		effect:  "Follows from the geometry term above. Listed so both halves stay pinned.",
-		verdict: "Go carries no explicit divide because its visibility term already contains it. The browser divides. Each copy is consistent with itself and inconsistent with the other. This row closes when the browser copies adopt the correlated visibility term and drop their divide.",
-		goLine:  "let specular = D * G * F;",
-		jsLine:  "let denominator = 4.0 * NdotV * NdotL + 0.0001;",
-	},
+	// Closed rows specular-geometry-term and specular-denominator were moved to litSharedTerms (specular-visibility-correlated).
 	{
 		// Opened 2026-11-09, when both browser renderers moved their standard
 		// lighting into the GLSL_BRDF and WGSL_BRDF modules and added multiple
@@ -1177,6 +1144,20 @@ var litSharedGuardMutations = []litGuardMutation{
 		to:      "let ambient = envDiffuse;",
 		wantRow: "ambient-scaled-by-base-colour",
 	},
+	{
+		name:    "native renderer reverts to uncorrelated specular visibility",
+		side:    "go",
+		from:    "return 0.5 / max(ggxV + ggxL, 1e-5);",
+		to:      "return NdotV / (NdotV * (1.0 - 0.25) + 0.25);",
+		wantRow: "specular-visibility-correlated",
+	},
+	{
+		name:    "browser renderer alters correlated specular visibility denominator",
+		side:    "js",
+		from:    "return 0.5 / max(lv + ll, 0.00001);",
+		to:      "return 1.0;",
+		wantRow: "specular-visibility-correlated",
+	},
 
 	// The mutations below cover the rows the scene light array added. Each one
 	// breaks a light term on one backend only, which is exactly how a scene
@@ -1283,27 +1264,6 @@ var litDivergentGuardMutations = []litGuardMutation{
 		from:    "color = color + transmission * (vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
 		to:      "color = mix(color, ambient + albedo * 0.1, transmission * 0.55);",
 		wantRow: "volume-transmission",
-	},
-	{
-		name:    "native renderer adopts the browser specular visibility without updating the ledger",
-		side:    "go",
-		from:    "return 0.5 / max(ggxV + ggxL, 1e-5);",
-		to:      "return NdotV / (NdotV * (1.0 - 0.25) + 0.25);",
-		wantRow: "specular-geometry-term",
-	},
-	{
-		name:    "browser adopts the correlated visibility without updating the ledger",
-		side:    "js",
-		from:    "let k = (r * r) / 8.0;",
-		to:      "let k = 0.0;",
-		wantRow: "specular-geometry-term",
-	},
-	{
-		name:    "native renderer divides the specular term without updating the ledger",
-		side:    "go",
-		from:    "let specular = D * G * F;",
-		to:      "let specular = D * G * F / (4.0 * NdotV * NdotL + 0.0001);",
-		wantRow: "specular-denominator",
 	},
 	{
 		name:    "native renderer folds a per instance alpha into the output without updating the ledger",

@@ -232,7 +232,9 @@
     let environmentSignature = sceneViewportEnvironmentSignature(sceneEnvironmentState());
     stopEnvironment = window.__gosx.environment?.observe?.(function(environment: any) {
       const nextSignature = sceneViewportEnvironmentSignature(environment);
-      if (environmentSignature === nextSignature) return;
+      if (environmentSignature === nextSignature) {
+        return;
+      }
       environmentSignature = nextSignature;
       refresh("environment");
     }, { immediate: false });

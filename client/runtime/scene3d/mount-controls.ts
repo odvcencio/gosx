@@ -152,12 +152,12 @@
             const key = [binding.target, binding.node || "", property].join("|");
             const entry = entries.get(key);
             if (entry) entry.value = components[i];
-            else entries.set(key, {key, binding: { ...binding, property }, value: components[i]});
+            else entries.set(key, {key, binding: Object.assign({}, binding, {property}), value: components[i]});
           }
           return;
         }
         const key = [binding.target, binding.node || "", binding.property || ""].join("|");
-        entries.set(key, { key, binding: { ...binding }, value });
+        entries.set(key, { key, binding: Object.assign({}, binding), value });
       },
       pin: function() {
         const pin = arguments[0], elementRect = arguments[1], sceneRect = arguments[2], programToken = arguments[3] || "motion";
@@ -182,7 +182,7 @@
         const layers = sceneState._gosxMotionRuntimeBindings;
         if (!layers?.delete?.(arguments[0] || "motion")) return;
         const baseCamera = sceneState.camera;
-        let camera = baseCamera && typeof baseCamera === "object" ? { ...baseCamera } : {};
+        let camera = baseCamera && typeof baseCamera === "object" ? Object.assign({}, baseCamera) : {};
         let hasCameraOverride = false;
         for (const layer of layers.values()) for (const item of layer.values()) if (item.binding.target === "camera") {
           const field = motionSceneCameraProperty.call(null, item.binding.property);
@@ -315,7 +315,7 @@
   function sceneCameraBetween(from: any, to: any, progress: any) {
     const ease = window.__gosx.motion?.ease;
     const eased = ease ? ease(progress, SCENE_CAMERA_EASE) : progress;
-    const camera = { ...to, transitionMS: 0 };
+    const camera = Object.assign({}, to, { transitionMS: 0 });
     for (const key of SCENE_CAMERA_MOVE_FIELDS) {
       const start = sceneNumber(from[key], to[key]);
       camera[key] = start + (to[key] - start) * eased;
@@ -357,7 +357,7 @@
         if (!heading) state._cameraMove = null;
         // The orbit target and limits change first, as for a cut; the pose stays put.
         from.portraitFOV = sceneNumber(state.camera.portraitFOV, 0);
-        const settled = host.cut({ ...from, orbit: camera.orbit }, reason);
+        const settled = host.cut(Object.assign({}, from, { orbit: camera.orbit }), reason);
         if (heading || sceneCameraEquivalent(from, to)) return settled;
         const move = state._cameraMove = { start: sceneNowMilliseconds(), to };
         const step = () => {
@@ -365,7 +365,7 @@
           const progress = (sceneNowMilliseconds() - move.start) / to.transitionMS;
           const done = !(progress < 1) || host.reduced();
           if (done) state._cameraMove = null; else sceneMotionRequestFrame.call(null, step);
-          host.cut(done ? { ...to, transitionMS: 0 } : sceneCameraBetween(from, to, progress), reason);
+          host.cut(done ? Object.assign({}, to, { transitionMS: 0 }) : sceneCameraBetween(from, to, progress), reason);
         };
         sceneMotionRequestFrame.call(null, step);
         return true;
@@ -377,7 +377,7 @@
   // pan may have moved since mount, else the mount-time prop.
   //
   function sceneControlsCurrentTarget(controls: any, props: any) {
-    return controls && controls.target ? { ...controls.target } : sceneControlsTarget(props);
+    return controls && controls.target ? Object.assign({}, controls.target) : sceneControlsTarget(props);
   }
 
   function sceneControlsRotateSpeed(props: any) {
@@ -624,7 +624,7 @@
     const base = sceneRenderCamera(fallbackCamera);
     const orbit = state || sceneOrbitStateFromCamera(base, { x: 0, y: 0, z: 0 });
     const radius = sceneOrbitClampRadius(orbit, orbit.target, sceneNumber(orbit.radius, 6));
-    const pitch = sceneOrbitClampPitch(orbit, { ...orbit, radius }, sceneNumber(orbit.pitch, 0));
+    const pitch = sceneOrbitClampPitch(orbit, Object.assign({}, orbit, { radius }), sceneNumber(orbit.pitch, 0));
     const yaw = sceneNumber(orbit.yaw, 0);
     const target = orbit.target || { x: 0, y: 0, z: 0 };
     const cosPitch = Math.cos(pitch);
@@ -960,9 +960,8 @@
       : (sample.deltaY / Math.max(metrics.height, 1)) * Math.PI * rotateSpeed * pitchDirection;
     controls.orbit.yaw += deltaYaw;
     controls.orbit.pitch = sceneOrbitClampPitch(controls, controls.orbit, controls.orbit.pitch + deltaPitch);
-    const w = seconds < 0.08 ? 0.55 : 0, smoothV = (cur: any, d: number) => sceneClamp(w * sceneNumber(cur, 0) + (1 - w) * (d / seconds), -SCENE_ORBIT_MAX_SPEED, SCENE_ORBIT_MAX_SPEED);
-    controls.orbitVelocityYaw = smoothV(controls.orbitVelocityYaw, deltaYaw);
-    controls.orbitVelocityPitch = smoothV(controls.orbitVelocityPitch, deltaPitch);
+    controls.orbitVelocityYaw = sceneClamp(deltaYaw / seconds, -SCENE_ORBIT_MAX_SPEED, SCENE_ORBIT_MAX_SPEED);
+    controls.orbitVelocityPitch = sceneClamp(deltaPitch / seconds, -SCENE_ORBIT_MAX_SPEED, SCENE_ORBIT_MAX_SPEED);
     controls.orbitLastMoveMS = now;
     consumeScenePointer(event);
     scheduleRender("controls");
@@ -984,7 +983,9 @@
     detachDocumentListeners();
     if (pointerId != null) try { canvas.releasePointerCapture?.(pointerId); } catch (_error) {}
     consumeScenePointer(event);
-    scheduleOrbitInertia?.();
+    if (typeof scheduleOrbitInertia === "function") {
+      scheduleOrbitInertia();
+    }
   }
 
   function sceneOrbitApplyWheel(controls: any, readSourceCamera: any, scheduleRender: any, event: any) {
@@ -1216,7 +1217,7 @@
       subscribe: typeof gosxSubscribeSharedSignal === "function" ? gosxSubscribeSharedSignal : undefined,
       publish: typeof setSharedSignalValue === "function" ? setSharedSignalValue : undefined,
       //
-      addObject: (state: any, id: any, object: any) => state.objects.set(id, normalizeSceneObject({ id, kind: "mesh", ...object }, id)),
+      addObject: (state: any, id: any, object: any) => state.objects.set(id, normalizeSceneObject(Object.assign({ id, kind: "mesh" }, object), id)),
       lowHardware: sceneLowHardware,
     });
     if ((!props.controlZoom && !props.optics) || !base.controller) return base;
@@ -1249,9 +1250,9 @@
         const camera = read();
         if (controller.mode === "orbit") {
           for (const key of ["x", "y", "z"]) controller.orbit.target[key] += delta[key];
-          controller.target = { ...controller.orbit.target };
+          controller.target = Object.assign({}, controller.orbit.target);
         } else if (controller.mode === "fixed") {
-          controller.camera = { ...camera, x: camera.x + delta.x, y: camera.y + delta.y, z: camera.z + delta.z };
+          controller.camera = Object.assign({}, camera, { x: camera.x + delta.x, y: camera.y + delta.y, z: camera.z + delta.z });
           for (const key of ["x", "y", "z"]) controller.target[key] += delta[key];
         } else if (controller.fly) {
           for (const key of ["x", "y", "z"]) controller.fly.position[key] += delta[key];
