@@ -17,6 +17,8 @@ const (
 	motionDBVersion = uint32(1)
 )
 
+const motionSearchBlockSize = 32
+
 // MotionClipMeta describes one animation clip stored in a MotionDatabase.
 type MotionClipMeta struct {
 	Name       string
@@ -54,6 +56,14 @@ type MotionDatabase struct {
 	FeatureMean        []float64
 	FeatureInvStd      []float64
 	Features           []float64 // Flat normalized feature matrix: len(Frames) * FeatureDim
+
+	searchBlockCount  int
+	searchBlockDim    int
+	searchBlockFrames int
+	searchBlockMin    []float64
+	searchBlockMax    []float64
+	searchIndexValid  bool
+	searchIndexFinite bool
 }
 
 // MotionMatchWeights controls the relative contribution of trajectory and pose
@@ -141,6 +151,7 @@ func (db *MotionDatabase) ComputeFeatureStats() error {
 		db.FeatureMean = nil
 		db.FeatureInvStd = nil
 		db.Features = nil
+		db.BuildSearchIndex()
 		return nil
 	}
 
@@ -207,7 +218,70 @@ func (db *MotionDatabase) ComputeFeatureStats() error {
 	db.FeatureMean = mean
 	db.FeatureInvStd = invStd
 	db.Features = norm
+	db.BuildSearchIndex()
 	return nil
+}
+
+// BuildSearchIndex builds the block-bounded runtime search index over the
+// normalized feature matrix. It is not serialized.
+func (db *MotionDatabase) BuildSearchIndex() {
+	if db == nil || len(db.Frames) == 0 || db.FeatureDim <= 0 || len(db.Features) != len(db.Frames)*db.FeatureDim {
+		if db != nil {
+			db.searchBlockCount = 0
+			db.searchBlockDim = 0
+			db.searchBlockFrames = 0
+			db.searchBlockMin = nil
+			db.searchBlockMax = nil
+			db.searchIndexValid = false
+			db.searchIndexFinite = false
+		}
+		return
+	}
+	nFrames := len(db.Frames)
+	dim := db.FeatureDim
+	nBlocks := (nFrames + motionSearchBlockSize - 1) / motionSearchBlockSize
+	minBuf := make([]float64, nBlocks*dim)
+	maxBuf := make([]float64, nBlocks*dim)
+	allFinite := true
+	for b := 0; b < nBlocks; b++ {
+		start := b * motionSearchBlockSize
+		end := start + motionSearchBlockSize
+		if end > nFrames {
+			end = nFrames
+		}
+		base := b * dim
+		seedBase := start * dim
+		for d := 0; d < dim; d++ {
+			v := db.Features[seedBase+d]
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				allFinite = false
+			}
+			minBuf[base+d] = v
+			maxBuf[base+d] = v
+		}
+		for fi := start + 1; fi < end; fi++ {
+			fiBase := fi * dim
+			for d := 0; d < dim; d++ {
+				v := db.Features[fiBase+d]
+				if math.IsNaN(v) || math.IsInf(v, 0) {
+					allFinite = false
+				}
+				if v < minBuf[base+d] {
+					minBuf[base+d] = v
+				}
+				if v > maxBuf[base+d] {
+					maxBuf[base+d] = v
+				}
+			}
+		}
+	}
+	db.searchBlockCount = nBlocks
+	db.searchBlockDim = dim
+	db.searchBlockFrames = nFrames
+	db.searchBlockMin = minBuf
+	db.searchBlockMax = maxBuf
+	db.searchIndexValid = true
+	db.searchIndexFinite = allFinite
 }
 
 // Digest returns a deterministic FNV-1a 64-bit hash of the serialized database.
@@ -564,6 +638,7 @@ func UnmarshalMotionDatabase(data []byte) (*MotionDatabase, error) {
 	if err := db.validateClipRefs(); err != nil {
 		return nil, err
 	}
+	db.BuildSearchIndex()
 	return db, nil
 }
 
@@ -752,16 +827,17 @@ type MotionMatcher struct {
 	RootPos      [3]float64
 	RootYaw      float64
 
-	searchTimer float64
-	frameAccum  float64
-	inertial    *Inertializer
-	prevT       [][3]float64
-	prevR       [][4]float64
-	currT       [][3]float64
-	currR       [][4]float64
-	hasPrev     bool
-	prevDt      float64
-	queryVec    []float64
+	searchTimer        float64
+	frameAccum         float64
+	inertial           *Inertializer
+	prevT              [][3]float64
+	prevR              [][4]float64
+	currT              [][3]float64
+	currR              [][4]float64
+	hasPrev            bool
+	prevDt             float64
+	queryVec           []float64
+	lastExaminedFrames int
 }
 
 // validateClipRefs checks that every clip range lies inside Frames and
@@ -817,6 +893,9 @@ func NewMotionMatcher(db *MotionDatabase, skel *Skeleton) (*MotionMatcher, error
 	if n != len(db.BoneNames) {
 		return nil, fmt.Errorf("animgraph: skeleton bone count %d != database %d", n, len(db.BoneNames))
 	}
+	if !db.searchIndexValid || db.searchBlockFrames != len(db.Frames) || db.searchBlockDim != db.FeatureDim {
+		db.BuildSearchIndex()
+	}
 	m := &MotionMatcher{
 		DB:             db,
 		Skel:           skel,
@@ -836,15 +915,19 @@ func NewMotionMatcher(db *MotionDatabase, skel *Skeleton) (*MotionMatcher, error
 	return m, nil
 }
 
-// Search performs a deterministic nearest-neighbor search over db.Frames,
-// breaking ties by lowest frame index.
-func (m *MotionMatcher) Search(q MotionQuery) MotionMatchResult {
+// LastSearchExaminedFrames returns the number of database frames evaluated
+// during the most recent Search or SearchExhaustive call.
+func (m *MotionMatcher) LastSearchExaminedFrames() int {
+	if m == nil {
+		return 0
+	}
+	return m.lastExaminedFrames
+}
+
+func (m *MotionMatcher) encodeQuery(q MotionQuery) {
 	db := m.DB
-	dim := db.FeatureDim
 	nHoriz := len(db.TrajectoryHorizons)
 	nFeatBones := len(db.FeatureBones)
-
-	// Encode and normalize query vector into m.queryVec.
 	off := 0
 	for h := 0; h < nHoriz; h++ {
 		var px, pz, dx, dz float64
@@ -874,55 +957,56 @@ func (m *MotionMatcher) Search(q MotionQuery) MotionMatchResult {
 		}
 		off += 6
 	}
+}
 
-	bestIdx := 0
-	bestCost := math.Inf(1)
-	bestTraj := 0.0
-	bestPose := 0.0
+func (m *MotionMatcher) frameTrajCost(fi int) float64 {
+	db := m.DB
+	dim := db.FeatureDim
+	nHoriz := len(db.TrajectoryHorizons)
 	wTrajP := m.Weights.TrajectoryPos
 	wTrajD := m.Weights.TrajectoryDir
+	base := fi * dim
+	trajCost := 0.0
+	for h := 0; h < nHoriz; h++ {
+		hb := base + h*4
+		qb := h * 4
+		dx0 := m.queryVec[qb] - db.Features[hb]
+		dx1 := m.queryVec[qb+1] - db.Features[hb+1]
+		dd0 := m.queryVec[qb+2] - db.Features[hb+2]
+		dd1 := m.queryVec[qb+3] - db.Features[hb+3]
+		trajCost += float64(wTrajP*(float64(dx0*dx0)+float64(dx1*dx1))) +
+			float64(wTrajD*(float64(dd0*dd0)+float64(dd1*dd1)))
+	}
+	return trajCost
+}
+
+func (m *MotionMatcher) framePoseCost(fi int) float64 {
+	db := m.DB
+	dim := db.FeatureDim
+	nHoriz := len(db.TrajectoryHorizons)
+	nFeatBones := len(db.FeatureBones)
 	wBoneP := m.Weights.BonePos
 	wBoneV := m.Weights.BoneVel
 	trajEnd := nHoriz * 4
-
-	for fi := range db.Frames {
-		base := fi * dim
-		trajCost := 0.0
-		for h := 0; h < nHoriz; h++ {
-			hb := base + h*4
-			qb := h * 4
-			dx0 := m.queryVec[qb] - db.Features[hb]
-			dx1 := m.queryVec[qb+1] - db.Features[hb+1]
-			dd0 := m.queryVec[qb+2] - db.Features[hb+2]
-			dd1 := m.queryVec[qb+3] - db.Features[hb+3]
-			trajCost += float64(wTrajP*(float64(dx0*dx0)+float64(dx1*dx1))) +
-				float64(wTrajD*(float64(dd0*dd0)+float64(dd1*dd1)))
+	base := fi * dim
+	poseCost := 0.0
+	for b := 0; b < nFeatBones; b++ {
+		pb := base + trajEnd + b*6
+		qb := trajEnd + b*6
+		var pSum, vSum float64
+		for k := 0; k < 3; k++ {
+			dp := m.queryVec[qb+k] - db.Features[pb+k]
+			dv := m.queryVec[qb+3+k] - db.Features[pb+3+k]
+			pSum += float64(dp * dp)
+			vSum += float64(dv * dv)
 		}
-		poseCost := 0.0
-		for b := 0; b < nFeatBones; b++ {
-			pb := base + trajEnd + b*6
-			qb := trajEnd + b*6
-			var pSum, vSum float64
-			for k := 0; k < 3; k++ {
-				dp := m.queryVec[qb+k] - db.Features[pb+k]
-				dv := m.queryVec[qb+3+k] - db.Features[pb+3+k]
-				pSum += float64(dp * dp)
-				vSum += float64(dv * dv)
-			}
-			poseCost += float64(wBoneP*pSum) + float64(wBoneV*vSum)
-		}
-		total := trajCost + poseCost
-		if q.CurrentFrame >= 0 && (fi == q.CurrentFrame || fi == q.CurrentFrame+1) {
-			total -= m.Weights.ContinuityBonus
-		}
-		if total < bestCost {
-			bestCost = total
-			bestIdx = fi
-			bestTraj = trajCost
-			bestPose = poseCost
-		}
+		poseCost += float64(wBoneP*pSum) + float64(wBoneV*vSum)
 	}
+	return poseCost
+}
 
+func (m *MotionMatcher) buildResult(bestIdx int, bestCost, bestTraj, bestPose float64, q MotionQuery) MotionMatchResult {
+	db := m.DB
 	fr := &db.Frames[bestIdx]
 	clipName := ""
 	if fr.ClipIndex >= 0 && fr.ClipIndex < len(db.Clips) {
@@ -938,6 +1022,198 @@ func (m *MotionMatcher) Search(q MotionQuery) MotionMatchResult {
 		PoseCost:       bestPose,
 		Switched:       q.CurrentFrame >= 0 && bestIdx != q.CurrentFrame && bestIdx != q.CurrentFrame+1,
 	}
+}
+
+func axisBoundDist(q, lo, hi float64) float64 {
+	if q < lo {
+		return lo - q
+	}
+	if q > hi {
+		return q - hi
+	}
+	return 0
+}
+
+func allFiniteWeightsAndQuery(w MotionMatchWeights, qVec []float64) bool {
+	for _, v := range [4]float64{w.TrajectoryPos, w.TrajectoryDir, w.BonePos, w.BoneVel} {
+		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+			return false
+		}
+	}
+	if math.IsNaN(w.ContinuityBonus) || math.IsInf(w.ContinuityBonus, 0) {
+		return false
+	}
+	for _, v := range qVec {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return false
+		}
+	}
+	return true
+}
+
+// SearchExhaustive performs a linear reference scan over all frames in db.
+func (m *MotionMatcher) SearchExhaustive(q MotionQuery) MotionMatchResult {
+	m.encodeQuery(q)
+	db := m.DB
+	bestIdx := 0
+	bestCost := math.Inf(1)
+	bestTraj := 0.0
+	bestPose := 0.0
+	for fi := range db.Frames {
+		trajCost := m.frameTrajCost(fi)
+		poseCost := m.framePoseCost(fi)
+		total := trajCost + poseCost
+		if q.CurrentFrame >= 0 && (fi == q.CurrentFrame || fi == q.CurrentFrame+1) {
+			total -= m.Weights.ContinuityBonus
+		}
+		if total < bestCost {
+			bestCost = total
+			bestIdx = fi
+			bestTraj = trajCost
+			bestPose = poseCost
+		}
+	}
+	m.lastExaminedFrames = len(db.Frames)
+	return m.buildResult(bestIdx, bestCost, bestTraj, bestPose, q)
+}
+
+// Search performs a deterministic nearest-neighbor search over db.Frames,
+// breaking ties by lowest frame index using exact block-bounded pruning.
+func (m *MotionMatcher) Search(q MotionQuery) MotionMatchResult {
+	db := m.DB
+	nFrames := len(db.Frames)
+	if !db.searchIndexValid || db.searchBlockFrames != nFrames || db.searchBlockDim != db.FeatureDim {
+		db.BuildSearchIndex()
+	}
+	m.encodeQuery(q)
+	if !db.searchIndexValid || !db.searchIndexFinite || db.searchBlockCount == 0 || !allFiniteWeightsAndQuery(m.Weights, m.queryVec) {
+		return m.SearchExhaustive(q)
+	}
+
+	dim := db.FeatureDim
+	nHoriz := len(db.TrajectoryHorizons)
+	nFeatBones := len(db.FeatureBones)
+	trajEnd := nHoriz * 4
+	wTrajP := m.Weights.TrajectoryPos
+	wTrajD := m.Weights.TrajectoryDir
+	wBoneP := m.Weights.BonePos
+	wBoneV := m.Weights.BoneVel
+	qVec := m.queryVec
+
+	bestIdx := 0
+	bestCost := math.Inf(1)
+	bestTraj := 0.0
+	bestPose := 0.0
+	examined := 0
+
+	updateBest := func(fi int, total, traj, pose float64) {
+		if total < bestCost || (total == bestCost && fi < bestIdx) {
+			bestCost = total
+			bestIdx = fi
+			bestTraj = traj
+			bestPose = pose
+		}
+	}
+
+	seed0, seed1 := -1, -1
+	if q.CurrentFrame >= 0 && q.CurrentFrame < nFrames {
+		seed0 = q.CurrentFrame
+		traj := m.frameTrajCost(seed0)
+		pose := m.framePoseCost(seed0)
+		examined++
+		updateBest(seed0, traj+pose-m.Weights.ContinuityBonus, traj, pose)
+	}
+	if q.CurrentFrame >= 0 && q.CurrentFrame+1 < nFrames {
+		seed1 = q.CurrentFrame + 1
+		traj := m.frameTrajCost(seed1)
+		pose := m.framePoseCost(seed1)
+		examined++
+		updateBest(seed1, traj+pose-m.Weights.ContinuityBonus, traj, pose)
+	}
+
+	if bestCost >= 0 {
+		if nFrames > motionSearchBlockSize*2 {
+			const maxAnchors = 32
+			for a := 0; a < maxAnchors; a++ {
+				fi := (a*nFrames + nFrames/2) / maxAnchors
+				if fi >= nFrames || fi == seed0 || fi == seed1 {
+					continue
+				}
+				examined++
+				traj := m.frameTrajCost(fi)
+				if traj > bestCost || (fi > bestIdx && traj >= bestCost) {
+					continue
+				}
+				pose := m.framePoseCost(fi)
+				updateBest(fi, traj+pose, traj, pose)
+			}
+		}
+		for blk := 0; blk < db.searchBlockCount; blk++ {
+			start := blk * motionSearchBlockSize
+			end := start + motionSearchBlockSize
+			if end > nFrames {
+				end = nFrames
+			}
+			bMin := db.searchBlockMin[blk*dim : (blk+1)*dim]
+			bMax := db.searchBlockMax[blk*dim : (blk+1)*dim]
+			strictPrune := start > bestIdx
+
+			lbTraj := 0.0
+			pruned := false
+			for h := 0; h < nHoriz; h++ {
+				qb := h * 4
+				dx0 := axisBoundDist(qVec[qb], bMin[qb], bMax[qb])
+				dx1 := axisBoundDist(qVec[qb+1], bMin[qb+1], bMax[qb+1])
+				dd0 := axisBoundDist(qVec[qb+2], bMin[qb+2], bMax[qb+2])
+				dd1 := axisBoundDist(qVec[qb+3], bMin[qb+3], bMax[qb+3])
+				lbTraj += float64(wTrajP*(float64(dx0*dx0)+float64(dx1*dx1))) +
+					float64(wTrajD*(float64(dd0*dd0)+float64(dd1*dd1)))
+				if lbTraj > bestCost || (strictPrune && lbTraj >= bestCost) {
+					pruned = true
+					break
+				}
+			}
+			if pruned {
+				continue
+			}
+
+			lbPose := 0.0
+			for b := 0; b < nFeatBones; b++ {
+				qb := trajEnd + b*6
+				var pSum, vSum float64
+				for k := 0; k < 3; k++ {
+					dp := axisBoundDist(qVec[qb+k], bMin[qb+k], bMax[qb+k])
+					dv := axisBoundDist(qVec[qb+3+k], bMin[qb+3+k], bMax[qb+3+k])
+					pSum += float64(dp * dp)
+					vSum += float64(dv * dv)
+				}
+				lbPose += float64(wBoneP*pSum) + float64(wBoneV*vSum)
+				if lbTraj+lbPose > bestCost || (strictPrune && lbTraj+lbPose >= bestCost) {
+					pruned = true
+					break
+				}
+			}
+			if pruned {
+				continue
+			}
+
+			for fi := start; fi < end; fi++ {
+				if fi == seed0 || fi == seed1 {
+					continue
+				}
+				examined++
+				traj := m.frameTrajCost(fi)
+				if traj > bestCost || (fi > bestIdx && traj >= bestCost) {
+					continue
+				}
+				pose := m.framePoseCost(fi)
+				updateBest(fi, traj+pose, traj, pose)
+			}
+		}
+	}
+
+	m.lastExaminedFrames = examined
+	return m.buildResult(bestIdx, bestCost, bestTraj, bestPose, q)
 }
 
 // Step advances the motion matcher by dt, searches the database when the search

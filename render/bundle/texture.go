@@ -32,6 +32,7 @@ type textureResources struct {
 	// role's format. Nil for every other texture.
 	srcRGBA             []byte
 	srcWidth, srcHeight int
+	mipLevelCount       int
 }
 
 // checkerBytes generates a size×size sRGB checkerboard as RGBA8 bytes. Used
@@ -129,6 +130,11 @@ func (r *Renderer) evictTextureCacheEntries(key string) {
 		}
 		delete(r.textureCache, k)
 	}
+	delete(r.textureCache, "\x00envcube:"+key)
+	if old := r.textureCache["\x00env:"+key]; old != nil && old.tex != nil {
+		old.tex.Destroy()
+	}
+	delete(r.textureCache, "\x00env:"+key)
 }
 
 // materialTextureCacheKey separates the linear (data-map) variant of a source
@@ -298,6 +304,10 @@ func (r *Renderer) ensureFallbackTexture() (*textureResources, error) {
 	return res, nil
 }
 
+func textureIs2D(tex *textureResources) bool {
+	return tex != nil && (tex.viewDimension == gpu.TextureViewDimensionUndefined || tex.viewDimension == gpu.TextureViewDimension2D)
+}
+
 // ensureMaterialTexture vends a textureResources for a material's Texture URL
 // in the color space its role needs: linear=true for data maps (normal,
 // roughness, metalness), false for color maps (base color, emissive). The
@@ -316,9 +326,9 @@ func (r *Renderer) ensureMaterialTexture(url string, linear bool) (*textureResou
 	}
 	// A texture registered under the plain key in the requested format (a
 	// linear KTX2 payload, say) already serves this role.
-	if cached, ok := r.textureCache[url]; ok && cached.format == format {
+	if cached, ok := r.textureCache[url]; ok && textureIs2D(cached) && (cached.format == format || (linear && cached.format == gpu.FormatRGBA16Float)) {
 		return cached, nil
-	} else if ok && cached.srcRGBA != nil {
+	} else if ok && textureIs2D(cached) && cached.srcRGBA != nil {
 		// Same source, other role: re-upload the retained pixels in the
 		// requested format instead of falling through to a checkerboard.
 		res, err := r.createTextureFromRGBAFormat(cached.srcRGBA, cached.srcWidth, cached.srcHeight, "bundle.texture:"+url, format)

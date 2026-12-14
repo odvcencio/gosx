@@ -3,11 +3,16 @@ package bundle
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
+	"strings"
 	"testing"
 
+	"m31labs.dev/gosx/assetpipe/hdrimage"
+	"m31labs.dev/gosx/assetpipe/ibl"
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/render/bundle/ktx2"
 	"m31labs.dev/gosx/render/gpu"
+	"m31labs.dev/gosx/render/gpu/headless"
 )
 
 func TestLoadKTX2TextureUploadsCompressedFormat(t *testing.T) {
@@ -221,5 +226,226 @@ func TestRegisterKTX2CubeArrayFeedsEnvironmentAsSingleCube(t *testing.T) {
 	view := bg.desc.Entries[3].TextureView.(*fakeTextureView)
 	if view.desc.Dimension != gpu.TextureViewDimensionCube || view.desc.ArrayLayerCount != 6 {
 		t.Fatalf("environment view desc = %+v, want single-cube view over 6 layers", view.desc)
+	}
+}
+
+func TestRegisterCookedIBLProductsConstantAndDirectional(t *testing.T) {
+	if fmtGPU, ok := KTX2UploadFormat(ktx2.VkFormatR16G16B16A16Sfloat); !ok || fmtGPU != gpu.FormatRGBA16Float {
+		t.Fatalf("KTX2UploadFormat(RGBA16F) = (%v, %v), want (RGBA16Float, true)", fmtGPU, ok)
+	}
+	if fmtGPU, ok := KTX2UploadFormat(ktx2.VkFormatR16G16Sfloat); !ok || fmtGPU != gpu.FormatRGBA16Float {
+		t.Fatalf("KTX2UploadFormat(RG16F) = (%v, %v), want (RGBA16Float, true)", fmtGPU, ok)
+	}
+
+	d, surface := headless.New(8, 8)
+	defer d.Destroy()
+	r, err := New(Config{Device: d, Surface: surface})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	constProbe, err := ibl.BakeProbeFunc(8, func(ibl.Vec3) ibl.Vec3 {
+		return ibl.Vec3{X: 3.0, Y: 1.5, Z: 0.5}
+	}, ibl.ProbeBakeOptions{IrradianceSize: 4, Samples: 16, DisableMipSelect: true})
+	if err != nil {
+		t.Fatalf("BakeProbeFunc constant: %v", err)
+	}
+	dirProbe, err := ibl.BakeProbeFunc(8, func(dir ibl.Vec3) ibl.Vec3 {
+		if dir.X > 0 {
+			return ibl.Vec3{X: 4.0, Y: 1.0, Z: 0.25}
+		}
+		return ibl.Vec3{X: 0.2, Y: 0.5, Z: 2.5}
+	}, ibl.ProbeBakeOptions{IrradianceSize: 4, Samples: 16, DisableMipSelect: true})
+	if err != nil {
+		t.Fatalf("BakeProbeFunc directional: %v", err)
+	}
+	brdfBytes, err := ibl.BakeBRDFLUT(16, 16)
+	if err != nil {
+		t.Fatalf("BakeBRDFLUT: %v", err)
+	}
+	refLUT := ibl.GenerateBRDFLUT(16, 16)
+
+	for _, item := range []struct {
+		key  string
+		data []byte
+	}{
+		{"rad-const.ktx2", constProbe.RadianceKTX2},
+		{"irr-const.ktx2", constProbe.IrradianceKTX2},
+		{"rad-dir.ktx2", dirProbe.RadianceKTX2},
+		{"irr-dir.ktx2", dirProbe.IrradianceKTX2},
+		{"brdf.ktx2", brdfBytes},
+	} {
+		if err := r.RegisterKTX2Texture(item.key, item.data); err != nil {
+			t.Fatalf("RegisterKTX2Texture(%q): %v", item.key, err)
+		}
+	}
+
+	constRadRes := r.textureCache["rad-const.ktx2"]
+	if constRadRes.format != gpu.FormatRGBA16Float || constRadRes.viewDimension != gpu.TextureViewDimensionCube {
+		t.Fatalf("rad-const resource = %+v, want RGBA16Float Cube", constRadRes)
+	}
+	if constRadRes.mipLevelCount != constProbe.RadianceMipLevels {
+		t.Fatalf("rad-const mipLevelCount = %d, want %d", constRadRes.mipLevelCount, constProbe.RadianceMipLevels)
+	}
+	constRadTex := constRadRes.tex.(*headless.Texture)
+	for face := 0; face < 6; face++ {
+		got, ok := constRadTex.SampleTexelFloat32(0, face, 0, 0)
+		if !ok {
+			t.Fatalf("constRad SampleTexelFloat32 face=%d returned false", face)
+		}
+		if math.Abs(float64(got[0]-3.0)) > 0.05 || math.Abs(float64(got[1]-1.5)) > 0.05 || math.Abs(float64(got[2]-0.5)) > 0.05 || math.Abs(float64(got[3]-1.0)) > 1e-3 {
+			t.Fatalf("constRad face=%d got=%v, want ~[3.0 1.5 0.5 1.0]", face, got)
+		}
+	}
+
+	dirRadTex := r.textureCache["rad-dir.ktx2"].tex.(*headless.Texture)
+	posX, ok0 := dirRadTex.SampleTexelFloat32(0, 0, 2, 2)
+	negX, ok1 := dirRadTex.SampleTexelFloat32(0, 1, 2, 2)
+	if !ok0 || !ok1 {
+		t.Fatalf("dirRad SampleTexelFloat32 failed: ok0=%v ok1=%v", ok0, ok1)
+	}
+	if !(posX[0] > 2.5 && negX[2] > 1.5 && posX[0] > negX[0]) {
+		t.Fatalf("directional radiance mismatch: +X=%v -X=%v", posX, negX)
+	}
+
+	dirIrrTex := r.textureCache["irr-dir.ktx2"].tex.(*headless.Texture)
+	irrPosX, ok2 := dirIrrTex.SampleTexelFloat32(0, 0, 1, 1)
+	irrNegX, ok3 := dirIrrTex.SampleTexelFloat32(0, 1, 1, 1)
+	if !ok2 || !ok3 || !(irrPosX[0] > irrNegX[0]) {
+		t.Fatalf("directional irradiance mismatch: ok=(%v,%v) +X=%v -X=%v", ok2, ok3, irrPosX, irrNegX)
+	}
+
+	brdfRes := r.textureCache["brdf.ktx2"]
+	if brdfRes.format != gpu.FormatRGBA16Float || brdfRes.viewDimension != gpu.TextureViewDimensionUndefined {
+		// 2D textures without array layers leave TextureViewDimensionUndefined in ktx2TextureViewDesc.
+		if brdfRes.viewDimension != gpu.TextureViewDimension2D {
+			t.Fatalf("brdf resource = format=%v dim=%v, want RGBA16Float 2D", brdfRes.format, brdfRes.viewDimension)
+		}
+	}
+	brdfTex := brdfRes.tex.(*headless.Texture)
+	for _, pt := range [][2]int{{0, 0}, {7, 9}, {15, 15}} {
+		got, ok := brdfTex.SampleTexelFloat32(0, 0, pt[0], pt[1])
+		if !ok {
+			t.Fatalf("brdf SampleTexelFloat32(%v) returned false", pt)
+		}
+		wantR, wantG := refLUT.At(pt[0], pt[1])
+		wantR = hdrimage.HalfToFloat32(hdrimage.Float32ToHalf(wantR))
+		wantG = hdrimage.HalfToFloat32(hdrimage.Float32ToHalf(wantG))
+		if math.Abs(float64(got[0]-wantR)) > 1e-3 || math.Abs(float64(got[1]-wantG)) > 1e-3 || got[2] != 0 || got[3] != 1 {
+			t.Fatalf("brdf texel %v = %v, want [%v %v 0 1]", pt, got, wantR, wantG)
+		}
+	}
+
+	if err := r.ensureEnvironmentBindGroups(engine.RenderEnvironment{EnvMap: "rad-dir.ktx2"}); err != nil {
+		t.Fatalf("ensureEnvironmentBindGroups(rad-dir): %v", err)
+	}
+	if err := r.ensureEnvironmentBindGroups(engine.RenderEnvironment{EnvMap: "irr-dir.ktx2"}); err != nil {
+		t.Fatalf("ensureEnvironmentBindGroups(irr-dir): %v", err)
+	}
+	if err := r.ensureEnvironmentBindGroups(engine.RenderEnvironment{EnvMap: "brdf.ktx2"}); err == nil || !strings.Contains(err.Error(), "want cube or cube-array") {
+		t.Fatalf("ensureEnvironmentBindGroups(brdf.ktx2) err = %v, want usage-role error", err)
+	}
+}
+
+func TestLoadKTX2TextureValidationAndUnsupportedFloatPrecision(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	for _, vk := range []int{
+		ktx2.VkFormatR16Sfloat,
+		ktx2.VkFormatR32Sfloat,
+		ktx2.VkFormatR32G32Sfloat,
+		ktx2.VkFormatR32G32B32A32Sfloat,
+	} {
+		bpp := ktx2.BytesPerPixel(vk)
+		before := len(d.textures)
+		data := buildBundleKTX2(vk, 2, 2, 1, 1, 1, [][]byte{make([]byte, 4*bpp)})
+		if _, err := r.LoadKTX2Texture(data); err == nil || !strings.Contains(err.Error(), "unsupported floating-point precision") {
+			t.Fatalf("vk=%d err=%v, want unsupported floating-point precision", vk, err)
+		}
+		if len(d.textures) != before {
+			t.Fatalf("vk=%d allocated texture despite error", vk)
+		}
+	}
+
+	cases := []struct {
+		name   string
+		data   []byte
+		substr string
+	}{
+		{
+			name:   "invalid-faces",
+			data:   buildBundleKTX2(ktx2.VkFormatR8G8B8A8Unorm, 2, 2, 1, 1, 3, [][]byte{make([]byte, 2*2*3*4)}),
+			substr: "invalid face count",
+		},
+		{
+			name:   "non-square-cubemap",
+			data:   buildBundleKTX2(ktx2.VkFormatR8G8B8A8Unorm, 4, 2, 1, 1, 6, [][]byte{make([]byte, 4*2*6*4)}),
+			substr: "cubemap faces must be square",
+		},
+		{
+			name:   "3d-cubemap",
+			data:   buildBundleKTX2(ktx2.VkFormatR8G8B8A8Unorm, 2, 2, 2, 1, 6, [][]byte{make([]byte, 2*2*2*6*4)}),
+			substr: "3D cubemaps are not supported",
+		},
+		{
+			name: "excess-mips",
+			data: buildBundleKTX2(ktx2.VkFormatR8G8B8A8Unorm, 2, 2, 1, 1, 1, [][]byte{
+				make([]byte, 16), make([]byte, 4), make([]byte, 4),
+			}),
+			substr: "mip levels exceed maximum",
+		},
+	}
+	for _, tc := range cases {
+		before := len(d.textures)
+		if _, err := r.LoadKTX2Texture(tc.data); err == nil || !strings.Contains(err.Error(), tc.substr) {
+			t.Fatalf("%s err=%v, want %q", tc.name, err, tc.substr)
+		}
+		if len(d.textures) != before {
+			t.Fatalf("%s allocated texture despite error", tc.name)
+		}
+	}
+}
+
+func TestRegisterKTX2ReplacingCubeArrayEvictsDerivedEnvView(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	arrPayload := make([]byte, 12*4)
+	arrData := buildBundleKTX2(ktx2.VkFormatR8G8B8A8Unorm, 1, 1, 1, 2, 6, [][]byte{arrPayload})
+	if err := r.RegisterKTX2Texture("env-arr.ktx2", arrData); err != nil {
+		t.Fatalf("RegisterKTX2Texture arr: %v", err)
+	}
+	if err := r.ensureEnvironmentBindGroups(engine.RenderEnvironment{EnvMap: "env-arr.ktx2"}); err != nil {
+		t.Fatalf("ensureEnvironmentBindGroups arr: %v", err)
+	}
+	if _, ok := r.textureCache["\x00envcube:env-arr.ktx2"]; !ok {
+		t.Fatal("expected derived \\x00envcube:env-arr.ktx2 before replacement")
+	}
+
+	cubePayload := make([]byte, 6*8)
+	cubeData := buildBundleKTX2(ktx2.VkFormatR16G16B16A16Sfloat, 1, 1, 1, 1, 6, [][]byte{cubePayload})
+	if err := r.RegisterKTX2Texture("env-arr.ktx2", cubeData); err != nil {
+		t.Fatalf("RegisterKTX2Texture cube: %v", err)
+	}
+	if _, ok := r.textureCache["\x00envcube:env-arr.ktx2"]; ok {
+		t.Fatal("derived \\x00envcube entry should be evicted when key is replaced")
+	}
+	if err := r.ensureEnvironmentBindGroups(engine.RenderEnvironment{EnvMap: "env-arr.ktx2"}); err != nil {
+		t.Fatalf("ensureEnvironmentBindGroups cube: %v", err)
+	}
+	bg := r.litBindGrp.(*fakeBindGroup)
+	view := bg.desc.Entries[3].TextureView.(*fakeTextureView)
+	if view != r.textureCache["env-arr.ktx2"].view {
+		t.Fatal("environment bind group still bound stale cube-array view")
 	}
 }

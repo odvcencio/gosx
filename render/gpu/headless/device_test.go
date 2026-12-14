@@ -1099,3 +1099,84 @@ func TestHeadlessShadowPCFHonorsLightParams(t *testing.T) {
 		t.Fatalf("PCF shadow = %v, want partial coverage strictly between the taps", pcf)
 	}
 }
+
+func encodeTestHalf(f float32) uint16 {
+	bits := math.Float32bits(f)
+	sign := uint16((bits >> 16) & 0x8000)
+	exp := int32((bits>>23)&0xff) - 127
+	mant := bits & 0x7fffff
+	if exp <= -15 {
+		return sign
+	}
+	if exp >= 16 {
+		return sign | 0x7c00
+	}
+	return sign | uint16(exp+15)<<10 | uint16(mant>>13)
+}
+
+func packTestRGBA16F(r, g, b, a float32) []byte {
+	out := make([]byte, 8)
+	binary.LittleEndian.PutUint16(out[0:], encodeTestHalf(r))
+	binary.LittleEndian.PutUint16(out[2:], encodeTestHalf(g))
+	binary.LittleEndian.PutUint16(out[4:], encodeTestHalf(b))
+	binary.LittleEndian.PutUint16(out[6:], encodeTestHalf(a))
+	return out
+}
+
+func TestHeadlessRGBA16FloatWriteAndSamplePreservesHDR(t *testing.T) {
+	d, _ := New(4, 4)
+	defer d.Destroy()
+	rawTex, err := d.CreateTexture(gpu.TextureDesc{
+		Width:              2,
+		Height:             2,
+		DepthOrArrayLayers: 6,
+		MipLevelCount:      2,
+		Format:             gpu.FormatRGBA16Float,
+		Usage:              gpu.TextureUsageTextureBinding | gpu.TextureUsageCopyDst,
+	})
+	if err != nil {
+		t.Fatalf("CreateTexture: %v", err)
+	}
+	tex := rawTex.(*Texture)
+
+	makeFace := func(r, g, b, a float32, count int) []byte {
+		px := packTestRGBA16F(r, g, b, a)
+		buf := make([]byte, 0, count*8)
+		for i := 0; i < count; i++ {
+			buf = append(buf, px...)
+		}
+		return buf
+	}
+	d.Queue().WriteTextureLevelLayer(tex, 0, 0, makeFace(3.25, 1.5, 0.25, 1.0, 4), 16, 2, 2, 2)
+	d.Queue().WriteTextureLevelLayer(tex, 0, 1, makeFace(0.125, 0.5, 2.5, 1.0, 4), 16, 2, 2, 2)
+	d.Queue().WriteTextureLevelLayer(tex, 1, 0, makeFace(2.0, 0.75, 0.5, 1.0, 1), 8, 1, 1, 1)
+
+	gotL0F0, ok := tex.SampleTexelFloat32(0, 0, 1, 1)
+	if !ok || gotL0F0 != [4]float32{3.25, 1.5, 0.25, 1.0} {
+		t.Fatalf("SampleTexelFloat32(0,0,1,1) = (%v, %v), want [3.25 1.5 0.25 1.0]", gotL0F0, ok)
+	}
+	gotL0F1, ok := tex.SampleTexelFloat32(0, 1, 0, 1)
+	if !ok || gotL0F1 != [4]float32{0.125, 0.5, 2.5, 1.0} {
+		t.Fatalf("SampleTexelFloat32(0,1,0,1) = (%v, %v), want [0.125 0.5 2.5 1.0]", gotL0F1, ok)
+	}
+	gotL1F0, ok := tex.SampleTexelFloat32(1, 0, 0, 0)
+	if !ok || gotL1F0 != [4]float32{2.0, 0.75, 0.5, 1.0} {
+		t.Fatalf("SampleTexelFloat32(1,0,0,0) = (%v, %v), want [2.0 0.75 0.5 1.0]", gotL1F0, ok)
+	}
+	if _, ok := tex.SampleTexelFloat32(2, 0, 0, 0); ok {
+		t.Fatal("expected out-of-bounds mip level to return false")
+	}
+
+	b := textureBinding{tex: tex, layer: -1}
+	if cubePos := b.sampleCube([3]float32{1, 0, 0}); cubePos != [3]float32{3.25, 1.5, 0.25} {
+		t.Fatalf("sampleCube(+X) = %v, want [3.25 1.5 0.25]", cubePos)
+	}
+	if cubeNeg := b.sampleCube([3]float32{-1, 0, 0}); cubeNeg != [3]float32{0.125, 0.5, 2.5} {
+		t.Fatalf("sampleCube(-X) = %v, want [0.125 0.5 2.5]", cubeNeg)
+	}
+
+	rgba := readTextureRGBA(tex, 1, 0, 0)
+	if rgba != (color.RGBA{R: 32, G: 128, B: 255, A: 255}) {
+		t.Fatalf("readTextureRGBA(tex, 1, 0, 0) = %+v, want {32 128 255 255}", rgba)
+	}
+}
