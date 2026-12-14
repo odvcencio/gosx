@@ -15,7 +15,7 @@
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
           "jsWireBytes": 276955,
-          "lazyJsWireBytes": 360514,
+          "lazyJsWireBytes": 307470,
           "requests": 10,
           "totalWireBytes": 351196,
           "wasmWireBytes": 256
@@ -102,7 +102,7 @@
           "imageWireBytes": 13062,
           "inlineScriptBytes": 256,
           "jsWireBytes": 258988,
-          "lazyJsWireBytes": 360514,
+          "lazyJsWireBytes": 307470,
           "requests": 8,
           "totalWireBytes": 314124,
           "wasmWireBytes": 256
@@ -135,7 +135,7 @@
           "imageWireBytes": 193942,
           "inlineScriptBytes": 256,
           "jsWireBytes": 258988,
-          "lazyJsWireBytes": 360514,
+          "lazyJsWireBytes": 343213,
           "requests": 14,
           "totalWireBytes": 531431,
           "wasmWireBytes": 256

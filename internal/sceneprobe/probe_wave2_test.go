@@ -53,3 +53,24 @@ func TestProbeDetectsComputeGraphs(t *testing.T) {
 		t.Fatal("expected ocean spectrum to satisfy NeedsElioGraphs")
 	}
 }
+
+func TestProbeDetectsWaterSystems(t *testing.T) {
+	for _, raw := range []string{
+		`{"waterSystems":[{"id":"pool"}]}`,
+		`{"scene":{"waterSystems":[{"id":"pool"}]}}`,
+		`{"waterSystems":[{"id":"pool"}],"controls":123}`,
+	} {
+		if !Decode(json.RawMessage(raw)).NeedsWaterSystems() {
+			t.Fatalf("expected waterSystems in %s to satisfy NeedsWaterSystems", raw)
+		}
+	}
+	for _, raw := range []string{
+		`{"waterSystems":[]}`,
+		`{"scene":{"objects":[{"id":"box"}]}}`,
+		`{invalid`,
+	} {
+		if Decode(json.RawMessage(raw)).NeedsWaterSystems() {
+			t.Fatalf("did not expect %s to satisfy NeedsWaterSystems", raw)
+		}
+	}
+}

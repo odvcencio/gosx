@@ -447,9 +447,18 @@ func (p *Probe) NeedsTerrain() bool {
 
 // NeedsCrowds reports whether the scene declares at least one
 // Environment.Crowds entry, in either accepted props shape. Only such a scene
-// fetches bootstrap-feature-scene3d-crowd.js.
+// fetches bootstrap-feature-scene3d-crowd.js or
+// bootstrap-feature-scene3d-webgpu-crowd.js.
 func (p *Probe) NeedsCrowds() bool {
 	return p != nil && (p.Environment.Crowds.Any || p.Scene.NeedsCrowds())
+}
+
+// NeedsWaterSystems reports whether the scene declares at least one
+// WaterSystems entry, in either accepted props shape. Only such a scene
+// fetches bootstrap-feature-scene3d-webgpu-water.js or
+// bootstrap-feature-scene3d-control-forms.js.
+func (p *Probe) NeedsWaterSystems() bool {
+	return p != nil && (len(p.WaterSystems) > 0 || p.Scene.NeedsWaterSystems())
 }
 
 // NeedsRibbons reports whether the scene declares at least one ribbon, in
