@@ -375,7 +375,7 @@ test("mount, backend selector, and WebGPU renderer source-set wire lazy deformab
   assert.doesNotMatch(combinedWebgpuSrc, /WGSL_DEFORMABLE_CLOTH_SURFACE/);
 });
 
-test("naga validates all nedo_v2_newton WGSL shaders with <= 8 storage buffers each", (t: { skip(reason: string): void }) => {
+test("naga validates all NeDO v4 and deformable WGSL shaders with <= 8 storage buffers each", (t: { skip(reason: string): void }) => {
   const nagaBin = resolveNagaBinary();
   if (!nagaBin) {
     t.skip("naga binary not found on PATH");
@@ -384,20 +384,25 @@ test("naga validates all nedo_v2_newton WGSL shaders with <= 8 storage buffers e
   const ctx = loadDeformableHostSandbox();
   const api = ctx.__gosx_scene3d_deformable_api;
   const shaders: Record<string, string> = {
-    ...api.WGSL_NEDO_V2_SHADERS,
+    ...api.WGSL_NEDO_V4_SHADERS,
     WGSL_STRAIN_WRINKLE: api.WGSL_STRAIN_WRINKLE,
     WGSL_GRAD_INERTIAL_EXTERNAL: api.WGSL_GRAD_INERTIAL_EXTERNAL,
     WGSL_GRAD_TET_INTERNAL_CONTACT: api.WGSL_GRAD_TET_INTERNAL_CONTACT,
     WGSL_DEFORMABLE_VELOCITY_RENDER: api.WGSL_DEFORMABLE_VELOCITY_RENDER,
+    WGSL_DIAG_H_CLOTH: api.WGSL_DIAG_H_CLOTH,
+    WGSL_DIAG_H_TET: api.WGSL_DIAG_H_TET,
     shadowVertex: api.WGSL_DEFORMABLE_SHADOW_VERTEX,
   };
-  assert.ok(api.WGSL_NEDO_V2_SHADERS && Object.keys(api.WGSL_NEDO_V2_SHADERS).length >= 11);
-  assert.equal(typeof api.WGSL_NEDO_V2_SHADERS.WGSL_NEDO_V2_ENCODE_NORM1, "string");
-  assert.equal(typeof api.WGSL_NEDO_V2_SHADERS.WGSL_NEDO_V2_BLOCK_DIR, "string");
+  assert.ok(api.WGSL_NEDO_V2_SHADERS === undefined);
+  assert.ok(api.WGSL_NEDO_EOS_V234_SHADERS === undefined);
+  assert.ok(api.WGSL_NEDO_V4_SHADERS && Object.keys(api.WGSL_NEDO_V4_SHADERS).length >= 15);
+  assert.ok(typeof api.WGSL_NEDO_V4_SHADERS.WGSL_NEDO_V4_CSR_AGG_FFN === "string");
+  assert.ok(typeof api.WGSL_DIAG_H_CLOTH === "string");
+  assert.ok(typeof api.WGSL_DIAG_H_TET === "string");
   assert.equal(api.WGSL_DEFORMABLE_CLOTH_SURFACE, undefined);
   assert.equal(typeof api.WGSL_DEFORMABLE_SHADOW_VERTEX, "string");
 
-  const tmpDir = fs.mkdtempSync(path.join(REPO_ROOT, ".tmp-naga-v2-"));
+  const tmpDir = fs.mkdtempSync(path.join(REPO_ROOT, ".tmp-naga-v4-"));
   try {
     for (const [name, wgsl] of Object.entries(shaders)) {
       const storageMatches = wgsl.match(/var<storage\b/g) || [];
@@ -718,38 +723,66 @@ test("async createValidatedPipeline placeholders resolve via requirePipeline wit
 
 test("shared compute pass, zero steady-state geometry rebuilds, and cached parsed weights", async () => {
   const cfgObj = {
-    arch: "nedo_v1",
+    arch: "nedo_v4",
     latent_dim: 16,
-    k_his: 1,
-    input_dim: 9,
+    k_his: 4,
+    input_dim: 31,
     activation: "gelu_tanh",
     layer_norm_eps: 1e-5,
-    scale_init: 1e-4,
+    scale_init: 0.25,
     rms_eps: 1e-8,
-    max_log_scale_delta: 2.0,
-    scale_min: 1e-8,
-    scale_max: 100.0,
+    max_log_scale_delta: 0.5,
+    scale_min: 1e-4,
+    scale_max: 2.0,
+    num_agg_layers: 4,
+    laplacian_agg: true,
+    global_context: true,
+    local_scale: true,
+    local_scale_max: 2.0,
+    curvature_precond: true,
+    edge_weight_agg: true,
+    residual_skip: true,
   };
   const H = 16;
-  const F = 9;
+  const F = 31;
   const H4 = 64;
+  const aggIn = 48;
+  const dirOut = 5;
   const tensorDefs: [name: string, shape: number[]][] = [
     ["enc.w1", [H, F]],
     ["enc.b1", [H]],
     ["enc.w2", [H, H]],
     ["enc.b2", [H]],
-    ["agg.ln.weight", [H]],
-    ["agg.ln.bias", [H]],
-    ["agg.w1", [H4, H]],
+    ["agg.ln.weight", [aggIn]],
+    ["agg.ln.bias", [aggIn]],
+    ["agg.w1", [H4, aggIn]],
     ["agg.b1", [H4]],
     ["agg.w2", [H, H4]],
     ["agg.b2", [H]],
+    ["agg.1.ln.weight", [aggIn]],
+    ["agg.1.ln.bias", [aggIn]],
+    ["agg.1.w1", [H4, aggIn]],
+    ["agg.1.b1", [H4]],
+    ["agg.1.w2", [H, H4]],
+    ["agg.1.b2", [H]],
+    ["agg.2.ln.weight", [aggIn]],
+    ["agg.2.ln.bias", [aggIn]],
+    ["agg.2.w1", [H4, aggIn]],
+    ["agg.2.b1", [H4]],
+    ["agg.2.w2", [H, H4]],
+    ["agg.2.b2", [H]],
+    ["agg.3.ln.weight", [aggIn]],
+    ["agg.3.ln.bias", [aggIn]],
+    ["agg.3.w1", [H4, aggIn]],
+    ["agg.3.b1", [H4]],
+    ["agg.3.w2", [H, H4]],
+    ["agg.3.b2", [H]],
     ["dir.ln.weight", [H]],
     ["dir.ln.bias", [H]],
     ["dir.w1", [H, H]],
     ["dir.b1", [H]],
-    ["dir.w2", [3, H]],
-    ["dir.b2", [3]],
+    ["dir.w2", [dirOut, H]],
+    ["dir.b2", [dirOut]],
     ["scale.ln.weight", [H]],
     ["scale.ln.bias", [H]],
     ["scale.w1", [H, H]],
@@ -1594,4 +1627,121 @@ test("explicit gd mode never waits or requests model: new entries and updates ig
   assert.ok(systems.every((sys: any, i: number) => sys.frames.length > framesBefore[i]), "gd updates keep stepping");
   assert.ok(systems.every((sys: any) => sys.loaded.length === 0));
   host.dispose();
+});
+
+test("host loads real Eos v4 q8 checkpoints cleanly, reports modelArch/latentDim, and infers latent dim from model URL", async () => {
+  const modelsDir = path.join(REPO_ROOT, "examples/gosx-docs/public/models");
+  const cases = [
+    { file: "eos-nedo-v4-96-q8.mll", url: "/models/eos-nedo-v4-96-q8.mll", modelArch: "nedo_v4", latentDim: 96 },
+    { file: "eos-nedo-v4-32-q8.mll", url: "/models/eos-nedo-v4-32-q8.mll", modelArch: "nedo_v4", latentDim: 32 },
+  ];
+  const readCheckpoint = (file: string) => {
+    const bytes = fs.readFileSync(path.join(modelsDir, file));
+    assert.ok(bytes.byteLength > 0, `${file} must exist and be non-empty`);
+    return bytes;
+  };
+
+  // The sealed parser alone must identify each real checkpoint's arch/width.
+  {
+    const ctx = loadDeformableHostSandbox();
+    const api = ctx.__gosx_scene3d_deformable_api;
+    for (const c of cases) {
+      const bytes = readCheckpoint(c.file);
+      const parsed = api.parseNeDOMLL(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      assert.equal(parsed.config.arch, c.modelArch, `${c.file} arch`);
+      assert.equal(parsed.config.latent_dim, c.latentDim, `${c.file} latent_dim`);
+    }
+  }
+
+  const mkBundle = (url: string) => ({
+    materials: [{ color: "#b8222a", roughness: 0.78, sheen: 0.35, sheenRoughness: 0.45 }],
+    meshObjects: [
+      { id: "banner", kind: "plane", materialIndex: 0, castShadow: true, receiveShadow: true, bounds: { minX: -1, minY: 0.5, minZ: 0, maxX: 1, maxY: 2.5, maxZ: 0.01 } },
+    ],
+    deformables: [
+      {
+        id: "banner-cloth",
+        targetObjectId: "banner",
+        kind: "cloth",
+        pinnedVertices: [0, 20],
+        solver: { optimizerModel: url, iterations: 2, substeps: 1, collisionMode: "dat" },
+        material: { density: 220, mu: 500, lambda: 900, bendingStiffness: 0.08, friction: 0.4 },
+      },
+    ],
+  });
+
+  for (const c of cases) {
+    const bytes = readCheckpoint(c.file);
+    const fetchCalls: string[] = [];
+    const warned: string[] = [];
+    const fetchMock: ModelFetch = (url: string) => {
+      fetchCalls.push(url);
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        arrayBuffer: () => Promise.resolve(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)),
+      });
+    };
+    const { device, state } = makeMockWebGPUDevice();
+    const ctx = loadDeformableHostSandbox({ fetchMock, consoleWarn: (...args: unknown[]) => warned.push(args.join(" ")) });
+    const { s } = makeRendererState(device);
+    const host = createHost(ctx, s);
+    const encoder = device.createCommandEncoder({ label: "eos-checkpoint-frame" });
+    const bundle = mkBundle(c.url);
+
+    let active = host.syncAndStep(encoder, bundle, 1 / 60, {});
+    // Fetch/parse/load settle asynchronously; keep stepping until the loaded
+    // weights have been applied and reported by a post-load step.
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (host.stats.weightsLoaded >= 1 && host.stats.lastModelArch === c.modelArch) break;
+      await new Promise((r) => setTimeout(r, 10));
+      active = host.syncAndStep(encoder, bundle, 1 / 60, {});
+    }
+
+    assert.deepEqual(fetchCalls, [c.url], `${c.file} must be fetched once`);
+    assert.deepEqual(warned, [], `${c.file} must load without warnings`);
+    assert.equal(host.stats.weightsFailed, 0, `${c.file} must not record a weight failure`);
+    assert.ok(host.stats.weightsLoaded >= 1, `${c.file} must be applied via loadWeights`);
+    assert.equal(host.stats.lastModelArch, c.modelArch, `${c.file} modelArch`);
+    assert.equal(host.stats.lastLatentDim, c.latentDim, `${c.file} latentDim`);
+    assert.equal(active, 1);
+    assert.equal(host.hasActive(), true);
+    assert.equal(state.mapAsyncCalls, 0);
+    host.dispose();
+  }
+
+  // URL-based latent dim inference: explicit 32/128 tokens in the model URL
+  // win, otherwise the 96 default applies. Captured from the create options
+  // the host hands to createDeformableSystem (stub system, fetch left pending).
+  const urlCases = [
+    { url: "/models/eos-nedo-v4-32-q8.mll", latentDim: 32 },
+    { url: "/models/eos-nedo-v4-96-q8.mll", latentDim: 96 },
+    { url: "/models/eos-nedo-v4-128-q8.mll", latentDim: 128 },
+  ];
+  for (const c of urlCases) {
+    const fetchMock: ModelFetch = () => new Promise(() => {});
+    const ctx = loadDeformableHostSandbox({ fetchMock });
+    const createdOpts: any[] = [];
+    const api: any = ctx.__gosx_scene3d_deformable_api;
+    api.createDeformableSystem = (_device: unknown, _meshData: unknown, opts: any) => {
+      createdOpts.push(opts);
+      const sys: any = {
+        frames: [] as any[], copies: 0, loaded: [] as any[],
+        step(_enc: any, frame: any) { sys.frames.push(frame); return true; },
+        stats() { return { lastPassesEncoded: 2, lastDispatchesEncoded: 5 }; },
+        copyPrevPositions() { sys.copies++; },
+        setColliders() {}, loadWeights(p: any) { sys.loaded.push(p); }, resetWeights() {},
+        dispose() {}, buffers() { return null; },
+      };
+      return sys;
+    };
+    const { device } = makeMockWebGPUDevice();
+    const { s } = makeRendererState(device);
+    const host = createHost(ctx, s);
+    const encoder = device.createCommandEncoder();
+    host.syncAndStep(encoder, mkBundle(c.url), 1 / 60, {});
+    assert.equal(createdOpts.length, 1, `${c.url} must create exactly one system`);
+    assert.equal(createdOpts[0].latentDim, c.latentDim, `${c.url} must infer latentDim ${c.latentDim}`);
+    host.dispose();
+  }
 });

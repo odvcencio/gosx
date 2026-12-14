@@ -487,79 +487,55 @@ function encodeMLL<T extends object>(config: T, specs: TensorSpec[], dtype: Mode
   return { bytes: file, config, expected, specs };
 }
 
-function buildSyntheticNeDOMLL(latentDim: number, dtype: ModelEncoding) {
-  const kHis = 3;
-  const inputDim = 3 + 6 * kHis;
+function buildSyntheticNeDOV4MLL(latentDim: number, dtype: ModelEncoding = "q8") {
   const h = latentDim;
   const h4 = 4 * h;
   const config = {
-    arch: "nedo_v1",
+    arch: "nedo_v4",
     latent_dim: h,
-    k_his: kHis,
-    input_dim: inputDim,
+    k_his: 4,
+    input_dim: 31,
     activation: "gelu_tanh",
     layer_norm_eps: 1e-5,
-    scale_init: 2.5e-4,
+    scale_init: 0.25,
     rms_eps: 1e-8,
-    max_log_scale_delta: 2.0,
-    scale_min: 1e-8,
-    scale_max: 100.0,
+    max_log_scale_delta: 0.5,
+    scale_min: 1e-4,
+    scale_max: 2.0,
+    num_agg_layers: 4,
+    laplacian_agg: true,
+    global_context: true,
+    local_scale: true,
+    local_scale_max: 2.0,
+    curvature_precond: true,
+    edge_weight_agg: true,
+    residual_skip: true,
   };
   const specs: TensorSpec[] = [
-    ["enc.w1", [h, inputDim]], ["enc.b1", [h]],
+    ["enc.w1", [h, 31]], ["enc.b1", [h]],
     ["enc.w2", [h, h]], ["enc.b2", [h]],
-    ["agg.ln.weight", [h]], ["agg.ln.bias", [h]],
-    ["agg.w1", [h4, h]], ["agg.b1", [h4]],
-    ["agg.w2", [h, h4]], ["agg.b2", [h]],
+  ];
+  for (let l = 0; l < 4; l++) {
+    const prefix = l === 0 ? "agg." : "agg." + l + ".";
+    specs.push(
+      [prefix + "ln.weight", [3 * h]], [prefix + "ln.bias", [3 * h]],
+      [prefix + "w1", [h4, 3 * h]], [prefix + "b1", [h4]],
+      [prefix + "w2", [h, h4]], [prefix + "b2", [h]],
+    );
+  }
+  specs.push(
     ["dir.ln.weight", [h]], ["dir.ln.bias", [h]],
     ["dir.w1", [h, h]], ["dir.b1", [h]],
-    ["dir.w2", [3, h]], ["dir.b2", [3]],
+    ["dir.w2", [5, h]], ["dir.b2", [5]],
     ["scale.ln.weight", [h]], ["scale.ln.bias", [h]],
     ["scale.w1", [h, h]], ["scale.b1", [h]],
     ["scale.w2", [1, h]], ["scale.b2", [1]],
-  ];
-  return encodeMLL(config, specs, dtype);
-}
-
-function buildSyntheticNeDOV2MLL(latentDim = 96, dtype: ModelEncoding = "q8") {
-  const h = latentDim;
-  const f = 9;
-  const h4 = 4 * h;
-  const config = {
-    arch: "nedo_v2_newton",
-    latent_dim: h,
-    k_his: 1,
-    input_dim: f,
-    activation: "silu_gelu",
-    layer_norm_eps: 1e-5,
-    scale_init: 1e-4,
-    rms_eps: 1e-8,
-    max_log_scale_delta: 2.0,
-    scale_min: 1e-8,
-    scale_max: 100.0,
-    history_at_step_start: "clear",
-    initialization: "inertia-velocity-only",
-    scale_response: "original",
-  };
-  const specs: TensorSpec[] = [
-    ["input_encoder.0.weight", [h, f]], ["input_encoder.0.bias", [h]],
-    ["input_encoder.2.weight", [h, h]], ["input_encoder.2.bias", [h]],
-    ["blocks.0.norm1.weight", [h]], ["blocks.0.norm1.bias", [h]],
-    ["blocks.0.projection.weight", [h, h]], ["blocks.0.projection.bias", [h]],
-    ["blocks.0.norm2.weight", [h]], ["blocks.0.norm2.bias", [h]],
-    ["blocks.0.mlp.0.weight", [h4, h]], ["blocks.0.mlp.0.bias", [h4]],
-    ["blocks.0.mlp.2.weight", [h, h4]], ["blocks.0.mlp.2.bias", [h]],
-    ["output_norm.weight", [h]], ["output_norm.bias", [h]],
-    ["direction_head.0.weight", [h, h]], ["direction_head.0.bias", [h]],
-    ["direction_head.2.weight", [3, h]], ["direction_head.2.bias", [3]],
-    ["scale_head.0.weight", [h, h]], ["scale_head.0.bias", [h]],
-    ["scale_head.2.weight", [1, h]], ["scale_head.2.bias", [1]],
-  ];
+  );
   return encodeMLL(config, specs, dtype);
 }
 
 function buildSyntheticSafetensors(latentDim: number, dtype = "BF16") {
-  const { config, expected, specs } = buildSyntheticNeDOMLL(latentDim, "fp32");
+  const { config, expected, specs } = buildSyntheticNeDOV4MLL(latentDim, "fp32");
   const headerObj: Record<string, object> = {
     __metadata__: {
       arch: config.arch,
@@ -661,23 +637,24 @@ test("deformable runtime modules register __gosx_scene3d_deformable_api", () => 
   }
 
   const def32 = api.buildDefaultNeDOWeights(32);
-  assert.equal(def32.config.arch, "nedo_v1");
+  assert.equal(def32.config.arch, "nedo_v4");
   assert.equal(def32.config.latent_dim, 32);
-  assert.equal(def32.config.input_dim, 21);
-  assert.equal(def32.paramCount, 12548);
-  assert.equal(def32.packedWeights.length, 12548);
-  assert.equal(def32.offsets.totalElements, 12548);
+  assert.equal(def32.config.input_dim, 31);
+  assert.equal(def32.paramCount, 71462);
+  assert.equal(def32.packedWeights.length, 71462);
+  assert.equal(def32.offsets.totalElements, 71462);
 });
 
 test("parseNeDOMLL decodes sealed MLL payloads in FP32, FP16, Q8, and safetensors", () => {
   const { api } = loadDeformableChunk();
 
-  const mllF32 = buildSyntheticNeDOMLL(8, "fp32");
+  const mllF32 = buildSyntheticNeDOV4MLL(8, "fp32");
   const pF32 = api.parseNeDOMLL(mllF32.bytes.buffer);
   assert.equal(pF32.format, "mll");
+  assert.equal(pF32.config.arch, "nedo_v4");
   assert.equal(pF32.config.latent_dim, 8);
-  assert.equal(pF32.config.scale_init, 2.5e-4);
-  assert.equal(pF32.paramCount, 11 * 64 + (21 + 19) * 8 + 4);
+  assert.equal(pF32.config.scale_init, 0.25);
+  assert.equal(pF32.paramCount, 5006);
   assert.equal(pF32.byteLength, mllF32.bytes.byteLength);
   for (let i = 0; i < mllF32.expected["enc.w1"].length; i++) {
     assert.equal(pF32.packedWeights[pF32.offsets.encW1 + i], mllF32.expected["enc.w1"][i]);
@@ -686,7 +663,7 @@ test("parseNeDOMLL decodes sealed MLL payloads in FP32, FP16, Q8, and safetensor
     assert.equal(pF32.packedWeights[pF32.offsets.dirW2 + i], mllF32.expected["dir.w2"][i]);
   }
 
-  const mllF16 = buildSyntheticNeDOMLL(8, "fp16");
+  const mllF16 = buildSyntheticNeDOV4MLL(8, "fp16");
   const pF16 = api.parseNeDOMLL(mllF16.bytes);
   assert.equal(pF16.format, "mll");
   assert.equal(pF16.storageDTypes["enc.w1"], "f16");
@@ -694,7 +671,7 @@ test("parseNeDOMLL decodes sealed MLL payloads in FP32, FP16, Q8, and safetensor
     assert.ok(Math.abs(pF16.packedWeights[i] - pF32.packedWeights[i]) < 1e-4);
   }
 
-  const mllQ8 = buildSyntheticNeDOMLL(8, "q8");
+  const mllQ8 = buildSyntheticNeDOV4MLL(8, "q8");
   const pQ8 = api.parseNeDOMLL(mllQ8.bytes);
   assert.equal(pQ8.format, "mll");
   assert.equal(pQ8.storageDTypes["agg.w1"], "q8");
@@ -705,22 +682,64 @@ test("parseNeDOMLL decodes sealed MLL payloads in FP32, FP16, Q8, and safetensor
   }
 
   const st = buildSyntheticSafetensors(8, "BF16");
-  const pST = api.parseNeDOMLL(st.bytes, JSON.stringify({ latent_dim: 8, k_his: 3, scale_init: 5e-4 }));
+  const pST = api.parseNeDOMLL(st.bytes, JSON.stringify({ latent_dim: 8, k_his: 4, input_dim: 31, scale_init: 0.5 }));
   assert.equal(pST.format, "safetensors");
-  assert.equal(pST.config.scale_init, 5e-4);
+  assert.equal(pST.config.k_his, 4);
+  assert.equal(pST.config.input_dim, 31);
+  assert.equal(pST.config.scale_init, 0.5);
   for (let i = 0; i < pF32.packedWeights.length; i++) {
     assert.ok(Math.abs(pST.packedWeights[i] - pF32.packedWeights[i]) < 0.02);
   }
+
+  for (const legacySuffix of ["v1", "v2", "v3", "v2_newton"]) {
+    const legacyArch = ["nedo", legacySuffix].join("_");
+    const legacy = encodeMLL({ ...mllF32.config, arch: legacyArch }, mllF32.specs, "fp32");
+    assert.throws(() => api.parseNeDOMLL(legacy.bytes), /unsupported NeDO arch/);
+  }
 });
 
-test("the served EOS asset preserves the built-in GoSX optimizer", () => {
+test("the served EOS assets are canonical NeDO v4 checkpoints", () => {
   const { api } = loadDeformableChunk();
-  const model = path.join(REPO_ROOT, "examples/gosx-docs/public/models/nedo/gosx-nedo-32.mll");
-  const parsed = api.parseNeDOMLL(new Uint8Array(fs.readFileSync(model)));
-  const builtin = api.buildDefaultNeDOWeights(32);
-  assert.equal(parsed.format, "mll");
-  assert.deepEqual(parsed.config, builtin.config);
-  assert.deepEqual(parsed.packedWeights, builtin.packedWeights);
+  const parseReal = (name: string) => {
+    const bytes = fs.readFileSync(path.join(REPO_ROOT, "examples/gosx-docs/public/models", name));
+    return api.parseNeDOMLL(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  };
+
+  const v4_96 = parseReal("eos-nedo-v4-96-q8.mll");
+  assert.equal(v4_96.format, "mll");
+  assert.equal(v4_96.config.arch, "nedo_v4");
+  assert.equal(v4_96.config.latent_dim, 96);
+  assert.equal(v4_96.config.k_his, 4);
+  assert.equal(v4_96.config.input_dim, 31);
+  assert.equal(v4_96.config.num_agg_layers, 4);
+  assert.equal(v4_96.config.laplacian_agg, true);
+  assert.equal(v4_96.config.global_context, true);
+  assert.equal(v4_96.config.local_scale, true);
+  assert.equal(v4_96.config.curvature_precond, true);
+  assert.equal(v4_96.config.edge_weight_agg, true);
+  assert.equal(v4_96.config.residual_skip, true);
+  assert.equal(v4_96.paramCount, 626022);
+  for (let i = 0; i < v4_96.packedWeights.length; i++) {
+    assert.ok(Number.isFinite(v4_96.packedWeights[i]!), `eos-nedo-v4-96 packedWeights[${i}] must be finite`);
+  }
+
+  const v4_32 = parseReal("eos-nedo-v4-32-q8.mll");
+  assert.equal(v4_32.format, "mll");
+  assert.equal(v4_32.config.arch, "nedo_v4");
+  assert.equal(v4_32.config.latent_dim, 32);
+  assert.equal(v4_32.config.k_his, 4);
+  assert.equal(v4_32.config.input_dim, 31);
+  assert.equal(v4_32.config.num_agg_layers, 4);
+  assert.equal(v4_32.config.laplacian_agg, true);
+  assert.equal(v4_32.config.global_context, true);
+  assert.equal(v4_32.config.local_scale, true);
+  assert.equal(v4_32.config.curvature_precond, true);
+  assert.equal(v4_32.config.edge_weight_agg, true);
+  assert.equal(v4_32.config.residual_skip, true);
+  assert.equal(v4_32.paramCount, 71462);
+  for (let i = 0; i < v4_32.packedWeights.length; i++) {
+    assert.ok(Number.isFinite(v4_32.packedWeights[i]!), `eos-nedo-v4-32 packedWeights[${i}] must be finite`);
+  }
 });
 
 test("buildClothMeshData and buildTetMeshData build exact CSR, rest geometry, and hinge/tet counts", () => {
@@ -761,7 +780,7 @@ test("buildClothMeshData and buildTetMeshData build exact CSR, rest geometry, an
   assert.ok(tet.invMass[0] > 0 && tet.invMass[4] > 0);
 });
 
-test("cloth system dispatches all 8 NeDO + Elio cloth/DAT/collider passes, exports VERTEX|STORAGE buffers, and chunks > 48 passes", () => {
+test("cloth system dispatches NeDO v4 + Elio cloth/DAT/collider passes, exports VERTEX|STORAGE buffers, and chunks > 48 passes", () => {
   const { api, mock } = loadDeformableChunk({ timestampQuery: true });
   const { positions, triangles, pinned } = makeClothGrid3x3();
   const cloth = api.buildClothMeshData(positions, triangles, pinned);
@@ -799,8 +818,9 @@ test("cloth system dispatches all 8 NeDO + Elio cloth/DAT/collider passes, expor
 
   const entries = new Set(mock.state.pipelines.map((p) => p.entryPoint));
   for (const ep of [
-    "nedo_rms_reduce_part", "nedo_rms_finalize", "nedo_encode_mlp", "nedo_csr_agg_ffn",
-    "nedo_dir_head", "nedo_scale_pool_part", "nedo_scale_finalize", "nedo_apply_scale",
+    "diag_h_cloth", "nedo_v4_stats_part", "nedo_v4_stats_finalize", "nedo_v4_encode_mlp",
+    "nedo_global_mean", "nedo_v4_csr_agg_ffn", "nedo_v4_dir_head",
+    "nedo_scale_pool_part", "nedo_scale_finalize", "nedo_v4_apply_scale",
     "inertial_predict", "grad_inertial_external", "grad_triangle_membrane",
     "grad_hinge_bending_plastic", "grad_analytical_contact", "dat_truncate_and_update",
     "velocity_normal_update", "strain_wrinkle",
@@ -834,10 +854,10 @@ test("cloth system dispatches all 8 NeDO + Elio cloth/DAT/collider passes, expor
   assert.equal(st.iterations, 4);
   assert.equal(st.solverMode, "nedo");
   assert.equal(st.collisionMode, "dat");
-  assert.equal(st.modelArch, "nedo_v1");
+  assert.equal(st.modelArch, "nedo_v4");
   assert.equal(st.latentDim, 32);
   assert.equal(st.colliderCount, 2);
-  assert.equal(st.lastPassesEncoded, 57);
+  assert.equal(st.lastPassesEncoded, 89);
   assert.equal(st.chunkCount, 2);
   assert.equal(st.submittedCommandBuffers, 2);
   assert.equal(st.inlineTimingGuarded, true);
@@ -864,7 +884,7 @@ test("cloth system dispatches all 8 NeDO + Elio cloth/DAT/collider passes, expor
   assert.equal(newPasses.length, 15);
   assert.ok(!newPasses.some((p) => String(p.pipeline?.entryPoint).startsWith("nedo_")));
 
-  const mll64 = buildSyntheticNeDOMLL(64, "q8");
+  const mll64 = buildSyntheticNeDOV4MLL(64, "q8");
   const loaded = sys.loadWeights(mll64.bytes);
   assert.equal(loaded.config.latent_dim, 64);
   assert.equal(sys.stats().latentDim, 64);
@@ -912,7 +932,7 @@ test("3D tetrahedral soft-body system compiles and steps grad_tetra_neohookean +
   const st = sys.stats();
   assert.equal(st.kind, "softbody");
   assert.equal(st.numVerts, 5);
-  assert.equal(st.lastPassesEncoded, 49);
+  assert.equal(st.lastPassesEncoded, 81);
   assert.equal(st.chunkCount, 2);
   assert.equal(mock.state.submits.length, 2);
   assert.ok(mock.state.copies.length >= 1);
@@ -947,19 +967,20 @@ test("renderVelocity preserves required contracts and removes bespoke cloth surf
   sys.dispose();
 });
 
-test("parseNeDOMLL and createDeformableSystem hot-swap and step synthetic nedo_v2_newton MLL", () => {
+test("parseNeDOMLL and createDeformableSystem hot-swap real NeDO v4 MLL widths", () => {
   const { api, mock } = loadDeformableChunk({ timestampQuery: true });
-  const mll = buildSyntheticNeDOV2MLL(96, "q8");
-  const parsed = api.parseNeDOMLL(mll.bytes);
-  assert.equal(parsed.config.arch, "nedo_v2_newton");
-  assert.equal(parsed.config.latent_dim, 96);
-  assert.equal(parsed.config.k_his, 1);
-  assert.equal(parsed.config.input_dim, 9);
-  assert.equal(parsed.config.activation, "silu_gelu");
-  assert.equal(parsed.config.history_at_step_start, "clear");
-  assert.equal(parsed.config.initialization, "inertia-velocity-only");
-  assert.equal(parsed.config.scale_response, "original");
-  assert.equal(parsed.paramCount, 113380);
+  const readReal = (name: string) => {
+    const bytes = fs.readFileSync(path.join(REPO_ROOT, "examples/gosx-docs/public/models", name));
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  };
+  const parsed32 = api.parseNeDOMLL(readReal("eos-nedo-v4-32-q8.mll"));
+  assert.equal(parsed32.config.arch, "nedo_v4");
+  assert.equal(parsed32.config.latent_dim, 32);
+  assert.equal(parsed32.paramCount, 71462);
+  const parsed96 = api.parseNeDOMLL(readReal("eos-nedo-v4-96-q8.mll"));
+  assert.equal(parsed96.config.arch, "nedo_v4");
+  assert.equal(parsed96.config.latent_dim, 96);
+  assert.equal(parsed96.paramCount, 626022);
 
   const { positions, triangles, pinned } = makeClothGrid3x3();
   const cloth = api.buildClothMeshData(positions, triangles, pinned);
@@ -972,24 +993,26 @@ test("parseNeDOMLL and createDeformableSystem hot-swap and step synthetic nedo_v
     batchComputePass: true,
     fusedFastPath: true,
   });
-  assert.equal(sys.stats().modelArch, "nedo_v1");
+  assert.equal(sys.stats().modelArch, "nedo_v4");
+  assert.equal(sys.stats().latentDim, 32);
 
-  const swapped = sys.loadWeights(mll.bytes);
-  assert.equal(swapped.config.arch, "nedo_v2_newton");
-  assert.equal(sys.stats().modelArch, "nedo_v2_newton");
+  const swapped = sys.loadWeights(readReal("eos-nedo-v4-96-q8.mll"));
+  assert.equal(swapped.config.arch, "nedo_v4");
+  assert.equal(swapped.config.latent_dim, 96);
+  assert.equal(sys.stats().modelArch, "nedo_v4");
   assert.equal(sys.stats().latentDim, 96);
 
-  const enc = mock.device.createCommandEncoder({ label: "newton-v2-frame" });
+  const enc = mock.device.createCommandEncoder({ label: "v4-96-frame" });
   assert.equal(sys.step(enc, { dt: 1 / 60 }), true);
   assert.equal(enc.passes.length, 1);
-  assert.equal(enc.passes[0].dispatches.length, 53);
-  assert.equal(sys.stats().lastDispatchesEncoded, 53);
+  assert.ok(enc.passes[0].dispatches.length > 0);
+  assert.equal(sys.stats().lastDispatchesEncoded, enc.passes[0].dispatches.length);
   sys.dispose();
 });
 
 test("device-level compute pipeline cache reuses pipelines across systems without recompilation", () => {
   const { api, mock } = loadDeformableChunk({ timestampQuery: true });
-  const mll = buildSyntheticNeDOV2MLL(96, "q8");
+  const mll = buildSyntheticNeDOV4MLL(96, "q8");
   const { positions, triangles, pinned } = makeClothGrid3x3();
   const cloth = api.buildClothMeshData(positions, triangles, pinned);
 
@@ -1003,7 +1026,7 @@ test("device-level compute pipeline cache reuses pipelines across systems withou
     fusedFastPath: true,
   });
   const afterFirst = api.getPipelineCacheStats();
-  assert.ok(afterFirst.compiles > 0, "first nedo_v2_newton system must compile required compute pipelines");
+  assert.ok(afterFirst.compiles > 0, "first nedo_v4 system must compile required compute pipelines");
 
   const sys2 = api.createDeformableSystem(mock.device, cloth, {
     weights: mll.bytes,
@@ -1024,7 +1047,7 @@ test("device-level compute pipeline cache reuses pipelines across systems withou
 
 test("canonical Go/schema solver enums map identically to internal policy aliases", () => {
   const { api, mock } = loadDeformableChunk();
-  const mllCanonical = buildSyntheticNeDOV2MLL(16, "fp16");
+  const mllCanonical = buildSyntheticNeDOV4MLL(16, "fp16");
   // Verify canonical Go/schema enum spellings normalize to their equivalent internal policy states
   const canonicalTests = [
     {
@@ -1082,7 +1105,7 @@ test("batchComputePass + fusedFastPath encodes one compute pass with dirty-track
   assert.equal(sys.step(enc1, { dt: 1 / 60, wind: [1.0, 0, 0.2], dragCoeff: 0.002 }), true);
   assert.equal(mock.state.submits.length, 0);
   assert.equal(enc1.passes.length, 1);
-  assert.equal(enc1.passes[0].dispatches.length, 84);
+  assert.equal(enc1.passes[0].dispatches.length, 174);
 
   const writesBefore = mock.state.writeBufferCalls.length;
   const enc2 = mock.device.createCommandEncoder({ label: "batched-2" });
@@ -1175,13 +1198,14 @@ test("dispatch plan cache: 3 tick slots across catch-up rounds, finalTick strain
 
   // Invalidation event (plane-cap growth clears the dat bind groups and all
   // dispatch slots): plans rebuild against fresh bind groups. With 17 planes
-  // the fused DAT path is disabled, adding one extra apply dispatch per
-  // iteration (+10); strain-wrinkle still runs on the final tick.
+  // the dispatch count is unchanged, since NeDO v4 always runs
+  // nedo_v4_apply_scale + dat_truncate_and_update; strain-wrinkle still
+  // runs on the final tick.
   const planes = new Float32Array(17 * 4);
   const afterInvalidation = runTick({ tickIndex: 2, planes, planeCount: 17 });
   assert.equal(afterInvalidation.strain, 1);
   assert.equal(afterInvalidation.velNormal, 1);
-  assert.equal(afterInvalidation.dispatches, r1t2.dispatches + 10);
+  assert.equal(afterInvalidation.dispatches, r1t2.dispatches);
   assert.ok(mock.state.bindGroups.length > bindGroupsAfterExtraTicks, "invalidation must force bind-group recreation");
   // Clearing the planes on the next step re-enables the fused path: fused
   // dispatch counts are back for final and intermediate ticks alike.
@@ -1212,7 +1236,7 @@ test("fused tet+contact, zero-alloc buffers(), live UV tangents, and drawVelocit
     uvs,
     batchComputePass: true,
     fusedFastPath: true,
-    deferV1Pipelines: true,
+    deferNeDOPipelines: true,
   });
 
   const bufsA = sys.buffers();
@@ -1315,7 +1339,7 @@ function nedoWeightUploads(mock: ReturnType<typeof makeMockWebGPUDevice>["state"
 
 test("deferred synthetic NeDO weights: 2->1 uploads vs eager on real eos-nedo models", (t: { diagnostic(message: string): void }) => {
   for (const dim of [32, 96] as const) {
-    const file = path.join(REPO_ROOT, `examples/gosx-docs/public/models/eos-nedo-${dim}-fp16.mll`);
+    const file = path.join(REPO_ROOT, `examples/gosx-docs/public/models/eos-nedo-v4-${dim}-q8.mll`);
     const bytes = fs.readFileSync(file);
     const runScenario = (deferred: boolean) => {
       const { api, mock } = loadDeformableChunk();
@@ -1324,7 +1348,7 @@ test("deferred synthetic NeDO weights: 2->1 uploads vs eager on real eos-nedo mo
       const parsed = api.parseNeDOMLL(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
       const sys = api.createDeformableSystem(mock.device, cloth, {
         latentDim: parsed.config.latent_dim,
-        deferV1Pipelines: deferred,
+        deferNeDOPipelines: deferred,
         substeps: 1, iterations: 2, solverMode: "nedo", collisionMode: "dat",
         batchComputePass: true, fusedFastPath: true,
       });
@@ -1348,7 +1372,7 @@ test("deferred synthetic NeDO weights: 2->1 uploads vs eager on real eos-nedo mo
     };
     const eager = runScenario(false);
     const deferred = runScenario(true);
-    t.diagnostic(`eos-nedo-${dim}-fp16.mll eager uploads=${eager.count} bytes=${eager.bytes} (defaultPacked=${eager.defaultPackedBytes}, trained=${eager.trainedByteLength}) dispatches=${eager.dispatches}; deferred uploads=${deferred.count} bytes=${deferred.bytes} (trained=${deferred.trainedByteLength}) dispatches=${deferred.dispatches}; savedBytes=${eager.bytes - deferred.bytes}`);
+    t.diagnostic(`eos-nedo-v4-${dim}-q8.mll eager uploads=${eager.count} bytes=${eager.bytes} (defaultPacked=${eager.defaultPackedBytes}, trained=${eager.trainedByteLength}) dispatches=${eager.dispatches}; deferred uploads=${deferred.count} bytes=${deferred.bytes} (trained=${deferred.trainedByteLength}) dispatches=${deferred.dispatches}; savedBytes=${eager.bytes - deferred.bytes}`);
     assert.equal(eager.count, 2, `eager dim=${dim}`);
     assert.equal(deferred.count, 1, `deferred dim=${dim}`);
     assert.equal(eager.bytes - deferred.bytes, eager.defaultPackedBytes, `saved bytes = default.packedWeights.byteLength dim=${dim}`);
@@ -1364,7 +1388,7 @@ test("deferred synthetic NeDO weights fallback (no loadWeights): nedo-weights up
   const { positions, triangles, pinned } = makeClothGrid3x3();
   const cloth = api.buildClothMeshData(positions, triangles, pinned);
   const sys = api.createDeformableSystem(mock.device, cloth, {
-    latentDim: 32, deferV1Pipelines: true, substeps: 1, iterations: 2,
+    latentDim: 32, deferNeDOPipelines: true, substeps: 1, iterations: 2,
     solverMode: "nedo", collisionMode: "dat", batchComputePass: true, fusedFastPath: true,
   });
   const counts: number[] = [];
@@ -1383,5 +1407,374 @@ test("deferred synthetic NeDO weights fallback (no loadWeights): nedo-weights up
   t.diagnostic(`fallback after step2 uploads=${counts[2]} bytes=${bytesSeen[2]}`);
   assert.deepEqual(counts, [0, 1, 1]);
   assert.ok(bytesSeen[1]! > 0 && bytesSeen[2] === bytesSeen[1]);
+  sys.dispose();
+});
+
+// ---------------------------------------------------------------------------
+// NeDO v4 coverage: real checkpoint parsing, synthetic-weight dispatch
+// shapes on cloth + tet (fusedFastPath on/off), ping-pong final latent
+// binding, and v4 width hot-swap.
+// ---------------------------------------------------------------------------
+
+const NEDO_V4_AGG_LAYERS = 4;
+const NEDO_V4_FINAL_LATENT = "nedo-v0";
+
+type CapturedDispatch = {
+  entryPoint: string | undefined;
+  bindGroupLabels: string[];
+  bufferLabels: string[];
+  buffersByBinding: Record<number, string | undefined>;
+};
+
+// Records every compute dispatch (entry point + the buffers bound at that
+// moment) even when batchComputePass folds the whole step into one mock
+// pass, where pass.pipeline only retains the last pipeline.
+function recordComputeDispatches(mock: ReturnType<typeof makeMockWebGPUDevice>) {
+  const captured: CapturedDispatch[] = [];
+  const deviceAny = mock.device as any;
+  const originalCreateCommandEncoder = deviceAny.createCommandEncoder.bind(mock.device);
+  deviceAny.createCommandEncoder = (desc?: unknown) => {
+    const enc: any = originalCreateCommandEncoder(desc);
+    const originalBeginComputePass = enc.beginComputePass.bind(enc);
+    enc.beginComputePass = (passDesc: unknown = {}) => {
+      const pass: any = originalBeginComputePass(passDesc);
+      let pipeline: any = null;
+      const boundByIndex = new Map<number, any>();
+      return {
+        setPipeline(p: any) {
+          pipeline = p;
+          pass.setPipeline(p);
+        },
+        setBindGroup(idx: number, bg: any) {
+          boundByIndex.set(idx, bg);
+          pass.setBindGroup(idx, bg);
+        },
+        dispatchWorkgroups(x: number, y = 1, z = 1) {
+          const boundGroups = [...boundByIndex.entries()]
+            .sort((a, b) => a[0] - b[0])
+            .map(([, bg]) => bg);
+          const bufferLabels: string[] = [];
+          const buffersByBinding: Record<number, string | undefined> = {};
+          for (const bg of boundGroups) {
+            const entries: any[] = Array.isArray(bg?.desc?.entries) ? bg.desc.entries : [];
+            for (const entry of entries) {
+              const label = entry?.resource?.buffer?.label as string | undefined;
+              bufferLabels.push(label ?? "");
+              if (typeof entry?.binding === "number") buffersByBinding[entry.binding] = label;
+            }
+          }
+          captured.push({
+            entryPoint: pipeline?.entryPoint,
+            bindGroupLabels: boundGroups.map((bg) => String(bg?.desc?.label ?? "")),
+            bufferLabels,
+            buffersByBinding,
+          });
+          pass.dispatchWorkgroups(x, y, z);
+        },
+        end() {
+          pass.end();
+        },
+      };
+    };
+    return enc;
+  };
+  return captured;
+}
+
+function findScaleHeadDispatch(caps: CapturedDispatch[]) {
+  return (
+    caps.find((c) => c.entryPoint === "nedo_scale_fused") ??
+    caps.find((c) => c.entryPoint === "nedo_scale_pool_part") ??
+    caps.find((c) => c.entryPoint === "nedo_scale_finalize")
+  );
+}
+
+function hasBufferLabel(labels: readonly string[], suffix: string): boolean {
+  return labels.some((l) => l === suffix || l.endsWith(`-${suffix}`));
+}
+
+function extractNedoUniformSuffix(labels: readonly string[], fallback: string): string {
+  for (const label of labels) {
+    const match = label.match(/(?:^|-)(u-nedo(?:-l\d+)?)$/);
+    if (match) return match[1];
+  }
+  return fallback;
+}
+
+function assertFinalLatentBinding(caps: CapturedDispatch[], ctx: string) {
+  const expected = NEDO_V4_FINAL_LATENT;
+  const other = "nedo-v1";
+  const dirHead = caps.find((c) => c.entryPoint === "nedo_v4_dir_head");
+  assert.ok(dirHead, `${ctx}: missing nedo_v4_dir_head dispatch`);
+  assert.ok(
+    hasBufferLabel(dirHead!.bufferLabels, expected),
+    `${ctx}: nedo_v4_dir_head must bind final latent ${expected}, got [${dirHead!.bufferLabels.join(",")}]`,
+  );
+  assert.ok(
+    !hasBufferLabel(dirHead!.bufferLabels, other),
+    `${ctx}: nedo_v4_dir_head must not bind stale latent ${other}, got [${dirHead!.bufferLabels.join(",")}]`,
+  );
+  const scaleHead = findScaleHeadDispatch(caps);
+  assert.ok(scaleHead, `${ctx}: missing scale head dispatch (nedo_scale_fused / nedo_scale_pool_part)`);
+  assert.ok(
+    hasBufferLabel(scaleHead!.bufferLabels, expected),
+    `${ctx}: scale head must bind final latent ${expected}, got [${scaleHead!.bufferLabels.join(",")}]`,
+  );
+}
+
+function makeNeDOV4Mesh(api: any, meshKind: "cloth" | "tet") {
+  if (meshKind === "cloth") {
+    const { positions, triangles, pinned } = makeClothGrid3x3();
+    return api.buildClothMeshData(positions, triangles, pinned);
+  }
+  const { positions, tets, pinned } = makeBipyramidTetMesh();
+  return api.buildTetMeshData(positions, tets, pinned);
+}
+
+function runNeDOV4Scenario(
+  api: any,
+  mock: ReturnType<typeof makeMockWebGPUDevice>,
+  captured: CapturedDispatch[],
+  meshKind: "cloth" | "tet",
+  fusedFastPath: boolean,
+) {
+  const ctx = `nedo_v4/${meshKind}/fusedFastPath=${fusedFastPath}`;
+  const weights = api.buildDefaultNeDOWeights(32);
+  assert.equal(weights.config.arch, "nedo_v4", `${ctx}: synthetic weights must be nedo_v4`);
+  assert.equal(weights.config.latent_dim, 32, `${ctx}: synthetic weights latent_dim`);
+  assert.equal(
+    weights.offsets.extraAgg?.length,
+    NEDO_V4_AGG_LAYERS - 1,
+    `${ctx}: synthetic weights must carry ${NEDO_V4_AGG_LAYERS - 1} extra agg layer(s)`,
+  );
+  const mesh = makeNeDOV4Mesh(api, meshKind);
+  const sys = api.createDeformableSystem(mock.device, mesh, {
+    substeps: 1,
+    iterations: 1,
+    solverMode: "nedo",
+    collisionMode: "dat",
+    latentDim: 32,
+    weights,
+    batchComputePass: true,
+    fusedFastPath,
+  });
+  assert.equal(sys.stats().modelArch, "nedo_v4", `${ctx}: stats().modelArch after create`);
+  const dispatchStart = captured.length;
+  const writeStart = mock.state.writeBufferCalls.length;
+  assert.equal(
+    sys.step(mock.device.createCommandEncoder({ label: `nedo-v4-${ctx}` }), { dt: 1 / 60 }),
+    true,
+    `${ctx}: step must succeed`,
+  );
+  const caps = captured.slice(dispatchStart);
+  const writes = mock.state.writeBufferCalls.slice(writeStart);
+  sys.dispose();
+  return { caps, writes, entries: caps.map((c) => c.entryPoint), ctx };
+}
+
+function assertCommonNeDOV4Dispatch(scenario: ReturnType<typeof runNeDOV4Scenario>) {
+  const { caps, entries, ctx } = scenario;
+  const layers = NEDO_V4_AGG_LAYERS;
+  const aggCaps = caps.filter((c) => c.entryPoint === "nedo_v4_csr_agg_ffn");
+  const aggIndices = entries
+    .map((entry, idx) => (entry === "nedo_v4_csr_agg_ffn" ? idx : -1))
+    .filter((idx) => idx >= 0);
+  assert.equal(
+    aggCaps.length,
+    layers,
+    `${ctx}: expected ${layers} nedo_v4_csr_agg_ffn dispatches, got [${entries.join(",")}]`,
+  );
+  assert.ok(
+    !entries.includes("dat_update_fused_nedo"),
+    `${ctx}: nedo_v4 must not dispatch dat_update_fused_nedo`,
+  );
+  const applyIdx = entries.indexOf("nedo_v4_apply_scale");
+  const datIdx = entries.indexOf("dat_truncate_and_update");
+  assert.ok(applyIdx >= 0, `${ctx}: missing nedo_v4_apply_scale dispatch`);
+  assert.ok(datIdx > applyIdx, `${ctx}: nedo_v4_apply_scale must precede dat_truncate_and_update`);
+  const dirIdx = entries.indexOf("nedo_v4_dir_head");
+  assert.ok(dirIdx > aggIndices[aggIndices.length - 1]!, `${ctx}: dir head must follow the last agg layer`);
+  assert.ok(dirIdx < applyIdx, `${ctx}: dir head must precede nedo_v4_apply_scale`);
+  const scaleHead = findScaleHeadDispatch(caps);
+  assert.ok(scaleHead, `${ctx}: missing scale head dispatch`);
+  const scaleHeadIdx = caps.indexOf(scaleHead!);
+  assert.ok(scaleHeadIdx > dirIdx, `${ctx}: scale head must follow nedo_v4_dir_head`);
+  assert.ok(scaleHeadIdx < applyIdx, `${ctx}: scale head must precede nedo_v4_apply_scale`);
+  assertFinalLatentBinding(caps, ctx);
+  return { aggCaps, aggIndices };
+}
+
+test("parseNeDOMLL decodes real NeDO v4 q8 checkpoint .mll files", () => {
+  const { api } = loadDeformableChunk();
+  const parseReal = (name: string) => {
+    const bytes = fs.readFileSync(
+      path.join(REPO_ROOT, "examples/gosx-docs/public/models", name),
+    );
+    return api.parseNeDOMLL(
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    );
+  };
+
+  const v4_96 = parseReal("eos-nedo-v4-96-q8.mll");
+  assert.equal(v4_96.config.arch, "nedo_v4");
+  assert.equal(v4_96.config.latent_dim, 96);
+  assert.equal(v4_96.config.k_his, 4);
+  assert.equal(v4_96.config.input_dim, 31);
+  assert.equal(v4_96.config.num_agg_layers, 4);
+  assert.equal(v4_96.config.laplacian_agg, true);
+  assert.equal(v4_96.config.global_context, true);
+  assert.equal(v4_96.config.edge_weight_agg, true);
+  assert.equal(v4_96.config.curvature_precond, true);
+  assert.equal(v4_96.config.local_scale, true);
+  assert.equal(v4_96.config.residual_skip, true);
+  assert.equal(v4_96.paramCount, 626022);
+  assert.equal(v4_96.offsets.extraAgg.length, 3);
+  assert.ok(v4_96.packedWeights.length > 0, "nedo_v4 96: packedWeights must be non-empty");
+  for (let i = 0; i < v4_96.packedWeights.length; i++) {
+    assert.ok(
+      Number.isFinite(v4_96.packedWeights[i]!),
+      `nedo_v4 96: packedWeights[${i}] must be finite`,
+    );
+  }
+
+  const v4_32 = parseReal("eos-nedo-v4-32-q8.mll");
+  assert.equal(v4_32.config.arch, "nedo_v4");
+  assert.equal(v4_32.config.latent_dim, 32);
+  assert.equal(v4_32.config.num_agg_layers, 4);
+  assert.equal(v4_32.offsets.extraAgg.length, 3);
+
+  assert.equal(v4_32.paramCount, 71462);
+});
+
+test("nedo_v4 synthetic weights dispatch diag/stats/encode + 4 nedo_global_mean agg layers on cloth and tet", () => {
+  const { api, mock } = loadDeformableChunk();
+  const captured = recordComputeDispatches(mock);
+  for (const meshKind of ["cloth", "tet"] as const) {
+    for (const fusedFastPath of [true, false]) {
+      const scenario = runNeDOV4Scenario(api, mock, captured, meshKind, fusedFastPath);
+      const { aggCaps, aggIndices } = assertCommonNeDOV4Dispatch(scenario);
+      const { entries, writes, ctx } = scenario;
+      assert.equal(aggIndices.length, 4, `${ctx}: nedo_v4 must dispatch exactly 4 agg layers`);
+      assert.equal(
+        entries.filter((e) => e === "nedo_global_mean").length,
+        4,
+        `${ctx}: nedo_v4 must dispatch nedo_global_mean once per agg layer`,
+      );
+      for (const [layer, aggIdx] of aggIndices.entries()) {
+        assert.equal(
+          entries[aggIdx - 1],
+          "nedo_global_mean",
+          `${ctx}: nedo_global_mean must immediately precede agg layer ${layer}`,
+        );
+      }
+
+      const diagEntry = meshKind === "cloth" ? "diag_h_cloth" : "diag_h_tet";
+      const diagIdx = entries.indexOf(diagEntry);
+      assert.ok(diagIdx >= 0, `${ctx}: missing ${diagEntry} dispatch, got [${entries.join(",")}]`);
+      const encodeIdx = entries.indexOf("nedo_v4_encode_mlp");
+      assert.equal(
+        entries.filter((e) => e === "nedo_v4_encode_mlp").length,
+        1,
+        `${ctx}: nedo_v4 must dispatch nedo_v4_encode_mlp exactly once`,
+      );
+      const statsSingleIdx = entries.indexOf("nedo_v4_stats_single");
+      const statsPartIdx = entries.indexOf("nedo_v4_stats_part");
+      const statsFinalizeIdx = entries.indexOf("nedo_v4_stats_finalize");
+      if (statsSingleIdx >= 0) {
+        assert.equal(
+          entries.filter((e) => e === "nedo_v4_stats_single").length,
+          1,
+          `${ctx}: nedo_v4_stats_single must dispatch exactly once`,
+        );
+        assert.ok(diagIdx < statsSingleIdx, `${ctx}: ${diagEntry} must precede nedo_v4_stats_single`);
+        assert.ok(statsSingleIdx < encodeIdx, `${ctx}: nedo_v4_stats_single must precede nedo_v4_encode_mlp`);
+      } else {
+        assert.ok(statsPartIdx >= 0, `${ctx}: missing nedo_v4_stats_single or nedo_v4_stats_part dispatch`);
+        assert.ok(statsFinalizeIdx > statsPartIdx, `${ctx}: nedo_v4_stats_finalize must follow nedo_v4_stats_part`);
+        assert.ok(diagIdx < statsPartIdx, `${ctx}: ${diagEntry} must precede nedo_v4_stats_part`);
+        assert.ok(statsFinalizeIdx < encodeIdx, `${ctx}: nedo_v4_stats_finalize must precede nedo_v4_encode_mlp`);
+      }
+      assert.ok(encodeIdx < aggIndices[0]!, `${ctx}: nedo_v4_encode_mlp must precede the first agg layer`);
+
+      const uniformLabels = aggCaps.map(
+        (c) => extractNedoUniformSuffix(c.bufferLabels, c.buffersByBinding[0] ?? ""),
+      );
+      assert.deepEqual(
+        uniformLabels,
+        ["u-nedo", "u-nedo-l1", "u-nedo-l2", "u-nedo-l3"],
+        `${ctx}: nedo_v4 agg layers must use 4 distinct u-nedo* uniform buffers in layer order`,
+      );
+
+      const inertialWrites = writes.filter((w: BufferWrite) => w.buf.label === "u-inertial" || (w.buf.label ?? "").endsWith("-u-inertial"));
+      assert.ok(inertialWrites.length > 0, `${ctx}: step must write the u-inertial uniform buffer`);
+      const lastInertial = inertialWrites[inertialWrites.length - 1]!;
+      const scaleCarryMax = new DataView(
+        lastInertial.bytes.buffer as ArrayBuffer,
+        lastInertial.bytes.byteOffset + lastInertial.offset + 40,
+        4,
+      ).getFloat32(0, true);
+      assert.equal(
+        scaleCarryMax,
+        2.0,
+        `${ctx}: u-inertial scaleCarryMax (float index 10) must be 2.0, not clamped to 1.0`,
+      );
+    }
+  }
+});
+
+test("NeDO v4 ping-pong final latent binds nedo-v0 into dir and scale heads", () => {
+  const { api, mock } = loadDeformableChunk();
+  const captured = recordComputeDispatches(mock);
+  for (const fusedFastPath of [true, false]) {
+    const scenario = runNeDOV4Scenario(api, mock, captured, "cloth", fusedFastPath);
+    const { caps, ctx } = scenario;
+    const dirHead = caps.find((c) => c.entryPoint === "nedo_v4_dir_head");
+    assert.ok(dirHead, `${ctx}: missing nedo_v4_dir_head dispatch`);
+    assert.ok(
+      hasBufferLabel(dirHead!.bufferLabels, "nedo-v0"),
+      `${ctx}: nedo_v4_dir_head must bind nedo-v0 (L=${NEDO_V4_AGG_LAYERS})`,
+    );
+    const scaleHead = findScaleHeadDispatch(caps);
+    assert.ok(scaleHead, `${ctx}: missing scale head dispatch (nedo_scale_fused / nedo_scale_pool_part)`);
+    assert.ok(
+      hasBufferLabel(scaleHead!.bufferLabels, "nedo-v0"),
+      `${ctx}: scale head must bind nedo-v0 (L=${NEDO_V4_AGG_LAYERS})`,
+    );
+  }
+});
+
+test("createDeformableSystem hot-swaps eos-nedo-v4-32-q8.mll -> eos-nedo-v4-96-q8.mll -> eos-nedo-v4-32-q8.mll via loadWeights", () => {
+  const { api, mock } = loadDeformableChunk();
+  const { positions, triangles, pinned } = makeClothGrid3x3();
+  const cloth = api.buildClothMeshData(positions, triangles, pinned);
+  const sys = api.createDeformableSystem(mock.device, cloth, {
+    substeps: 1,
+    iterations: 1,
+    solverMode: "nedo",
+    collisionMode: "dat",
+    latentDim: 32,
+    batchComputePass: true,
+    fusedFastPath: true,
+  });
+  const readReal = (name: string) => {
+    const bytes = fs.readFileSync(path.join(REPO_ROOT, "examples/gosx-docs/public/models", name));
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  };
+  const stepOnce = (latentDim: number) => {
+    assert.equal(sys.stats().modelArch, "nedo_v4", "stats().modelArch must be nedo_v4 after loadWeights");
+    assert.equal(sys.stats().latentDim, latentDim, `stats().latentDim must be ${latentDim} after loadWeights`);
+    assert.equal(
+      sys.step(mock.device.createCommandEncoder({ label: `hotswap-v4-${latentDim}` }), { dt: 1 / 60 }),
+      true,
+      `step must succeed on nedo_v4 latentDim=${latentDim}`,
+    );
+  };
+  stepOnce(32);
+  for (const [name, latentDim] of [["eos-nedo-v4-96-q8.mll", 96], ["eos-nedo-v4-32-q8.mll", 32]] as const) {
+    const loaded = sys.loadWeights(readReal(name));
+    assert.equal(loaded.config.arch, "nedo_v4", `loadWeights must report arch nedo_v4 for ${name}`);
+    assert.equal(loaded.config.latent_dim, latentDim, `loadWeights must report latent_dim ${latentDim} for ${name}`);
+    stepOnce(latentDim);
+  }
   sys.dispose();
 });

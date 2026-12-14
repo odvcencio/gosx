@@ -32,7 +32,7 @@ scene.Props{
 				Damping:          0.02,
 			},
 			Solver: scene.DeformableSolverConfig{
-				OptimizerModel:     "/models/nedo/gosx-nedo-32.mll",
+				OptimizerModel:     "/models/eos-nedo-v4-96-q8.mll",
 				Substeps:           1,
 				Iterations:         4,
 				CollisionMode:      scene.DeformableCollisionDAT,
@@ -84,20 +84,32 @@ Update deformable time scaling and wind impulses on a mounted WebGPU surface wit
 ### Serve an Eos optimizer model
 
 The [Scene3D Deformables demo](https://gosx.m31labs.dev/demos/deformable) defaults
-to a 96-wide checkpoint trained by the Eos Go/CUDA trainer. It also offers a
-32-wide checkpoint. Both sealed FP16 MLL files are served from the docs app
-and loaded by the native Scene3D WebGPU host.
+to `eos-nedo-v4-96-q8.mll` (677 KB default), a 96-wide checkpoint trained by
+the Eos Go/CUDA trainer and served as a Q8 MLL file. It also offers the
+compact 32-wide `eos-nedo-v4-32-q8.mll` (93 KB). Both checkpoints can be
+selected explicitly with `?model=`. All served MLL files are loaded by the
+native Scene3D WebGPU host.
 
 For your own app, copy the model into `public/models/nedo/` and set
 `Solver.OptimizerModel` to its URL. The browser fetches it only when a WebGPU
 deformable requests it. The solver uses built-in weights if the URL is omitted
-or loading fails. The runtime also accepts compatible NeDO v1 and Newton v2
-checkpoints in EOS `.mll` or `.safetensors` format. Set `Solver.WaitForOptimizer`
+or loading fails. The runtime also accepts compatible Eos NeDO v4 checkpoints
+in EOS `.mll` or `.safetensors` format. Set `Solver.WaitForOptimizer`
 to `true` to hold solver stepping while a fetchable model loads. Rendering and
 controls continue during that wait. The built-in fallback starts after eight
 seconds or after a fetch or apply failure. A late successful model can still
 take over. Leave the setting at its default `false` value to start simulating
 at once. The deformables demo opts in and preloads the selected checkpoint.
+
+NeDO v4 is curvature-preconditioned. Its `diag_h` input is the per-vertex
+diagonal Hessian computed after the energy gradients and before the optimizer
+step in each iteration. The v4 architecture combines a 4-layer Laplacian
+aggregation with global context and edge-weighted aggregation, a local scale
+head, and a residual skip connection. In Go,
+`render/compute.DeformableCurvatureKernels` (`RecordDiagH`) computes that
+preconditioner into `NeDOBindingSet.DiagH`; `render/compute.DeformablePass`
+runs `RecordDiagH` after `RecordGradients` and before the optimizer step
+when the kernel implements the interface and the `DiagH` buffer is present.
 
 ### Solver Policy Enums
 

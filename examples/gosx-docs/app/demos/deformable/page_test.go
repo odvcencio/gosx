@@ -12,25 +12,54 @@ import (
 )
 
 func TestDeformableDemoSelectsServedEOSCheckpoint(t *testing.T) {
+	if DefaultWeightsURL != "/models/eos-nedo-v4-96-q8.mll" {
+		t.Errorf("DefaultWeightsURL = %q, want /models/eos-nedo-v4-96-q8.mll", DefaultWeightsURL)
+	}
+	if LiteWeightsURL != "/models/eos-nedo-v4-32-q8.mll" {
+		t.Errorf("LiteWeightsURL = %q, want /models/eos-nedo-v4-32-q8.mll", LiteWeightsURL)
+	}
 	for _, tc := range []struct {
 		query string
+		model string
 		want  string
 	}{
-		{"", DefaultWeightsURL},
-		{"?model=" + LiteOptimizerModel, LiteWeightsURL},
-		{"?model=https://other.example/weights.mll", DefaultWeightsURL},
+		{"", DefaultOptimizerModel, DefaultWeightsURL},
+		{"?model=" + LiteOptimizerModel, LiteOptimizerModel, LiteWeightsURL},
+		{"?model=https://other.example/weights.mll", DefaultOptimizerModel, DefaultWeightsURL},
 	} {
 		req := httptest.NewRequest("GET", "/demos/deformable"+tc.query, nil)
 		page, err := loadDeformableDemo(&route.RouteContext{Request: req}, route.FilePage{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		props := page.(map[string]any)["scene"].(scene.Props)
+		data := page.(map[string]any)
+		if got := data["model"]; got != tc.model {
+			t.Errorf("%q: selected model = %v, want %q", tc.query, got, tc.model)
+		}
+		props := data["scene"].(scene.Props)
 		if got := props.Deformables[0].Solver.OptimizerModel; got != tc.want {
 			t.Errorf("%q: native Scene3D model = %q, want %q", tc.query, got, tc.want)
 		}
 		if !props.Deformables[0].Solver.WaitForOptimizer {
 			t.Errorf("%q: WaitForOptimizer = false, want true (optimizer model %q is the allowlisted preload)", tc.query, tc.want)
+		}
+		choices := data["models"].([]sceneChoice)
+		wantChoices := 2
+		if len(choices) != wantChoices {
+			t.Errorf("%q: models has %d choices, want %d", tc.query, len(choices), wantChoices)
+		}
+		active := 0
+		for _, choice := range choices {
+			if !choice.Current {
+				continue
+			}
+			active++
+			if got := httptest.NewRequest("GET", choice.Href, nil).URL.Query().Get("model"); got != tc.model {
+				t.Errorf("%q: active model choice links to model=%q, want %q", tc.query, got, tc.model)
+			}
+		}
+		if active != 1 {
+			t.Errorf("%q: models has %d active choices, want 1", tc.query, active)
 		}
 	}
 }
@@ -87,7 +116,7 @@ func TestDeformableShortLabelsAndSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := page.(map[string]any)
-	if got, want := data["solverSummary"], "Solver settings · 5 iterations · 96-wide"; got != want {
+	if got, want := data["solverSummary"], "Solver settings · 5 iterations · v4 96-wide"; got != want {
 		t.Errorf("solverSummary = %v, want %q", got, want)
 	}
 	for _, group := range []struct {

@@ -95,8 +95,9 @@ func (m DeformableMaterial) legacyProps() map[string]any {
 // DeformableSolverConfig configures the NeDO neural descent optimizer and
 // Elio physics substeps/collision solver for a Deformable mesh.
 type DeformableSolverConfig struct {
-	// OptimizerModel identifies the precompiled Eos NeDO model asset
-	// (for example, "nedo-96-fp16.mll").
+	// OptimizerModel identifies the precompiled Eos NeDO v4 model asset
+	// (for example, "/models/eos-nedo-v4-96-q8.mll" or
+	// "/models/eos-nedo-v4-32-q8.mll").
 	OptimizerModel string `json:"optimizerModel,omitempty"`
 	// WaitForOptimizer is an opt-in setting for a fetchable NeDO model.
 	// When it is true rendering and controls continue while solver stepping

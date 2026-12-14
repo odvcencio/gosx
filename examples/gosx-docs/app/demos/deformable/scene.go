@@ -15,14 +15,12 @@ const (
 	PresetSquishyBar     = "squishy-bar"
 	PresetCrushShell     = "crush-shell"
 
-	DefaultOptimizerModel = "eos-nedo-96-fp16.mll"
+	DefaultOptimizerModel = "eos-nedo-v4-96-q8.mll"
 	DefaultWeightsURL     = "/models/" + DefaultOptimizerModel
-	DefaultWeightsBadge   = "Eos NeDO 96 · 216 KB · Colab L4"
-	LiteOptimizerModel    = "eos-nedo-32-fp16.mll"
+	DefaultWeightsBadge   = "Eos NeDO v4 96 · 677 KB · Q8"
+	LiteOptimizerModel    = "eos-nedo-v4-32-q8.mll"
 	LiteWeightsURL        = "/models/" + LiteOptimizerModel
-	LiteWeightsBadge      = "Eos NeDO 32 · 30 KB · Colab L4"
-	legacyOptimizerModel  = "nedo-96-q8.mll"
-	legacyLiteModel       = "nedo-32-fp16.mll"
+	LiteWeightsBadge      = "Eos NeDO v4 32 · 93 KB · Q8"
 
 	MaterialVelvetSheen  = "velvet-sheen"
 	MaterialBacklitSilk  = "backlit-silk"
@@ -456,12 +454,10 @@ func SceneConfigForOptions(opts DemoOptions) PresetConfig {
 	}
 	weightsURL := DefaultWeightsURL
 	switch optModel {
+	case DefaultOptimizerModel:
+		weightsURL = DefaultWeightsURL
 	case LiteOptimizerModel:
 		weightsURL = LiteWeightsURL
-	case legacyOptimizerModel:
-		weightsURL = "/models/" + optModel
-	case legacyLiteModel:
-		weightsURL = "/models/" + optModel
 	}
 	if override := strings.TrimSpace(opts.WeightsURL); override != "" {
 		weightsURL = override
@@ -950,13 +946,34 @@ func rungIndexForTier(tier string) int {
 	}
 }
 
+func modelFileName(model string) string {
+	name := strings.ToLower(strings.TrimSpace(model))
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	return name
+}
+
+func solverLabel(model string) string {
+	switch modelFileName(model) {
+	case DefaultOptimizerModel:
+		return "v4 96-wide"
+	case LiteOptimizerModel:
+		return "v4 32-wide"
+	case "classical-gd":
+		return "classical GD"
+	default:
+		return modelFileName(model)
+	}
+}
+
 func modelSizeLabel(model string) string {
-	lower := strings.ToLower(strings.TrimSpace(model))
+	lower := modelFileName(model)
 	switch {
 	case lower == DefaultOptimizerModel:
-		return "216 KB · Eos on Colab L4"
+		return "677 KB · Q8"
 	case lower == LiteOptimizerModel:
-		return "30 KB · Eos on Colab L4"
+		return "93 KB · Q8"
 	case lower == "classical-gd":
 		return "0 KB (analytical)"
 	case strings.Contains(lower, "q8"):

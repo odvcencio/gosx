@@ -53,6 +53,12 @@
     return /^(https?:\/\/|\/|\.\/|\.\.\/|blob:|data:)/i.test(url);
   }
 
+  function inferLatentDimFromURL(url: string): number {
+    if (/(?:^|[-_/])128(?:[-_.]|$)/.test(url)) return 128;
+    if (/(?:^|[-_/])32(?:[-_.]|$)/.test(url)) return 32;
+    return 96;
+  }
+
   function weldDeformableMesh(
     positions: Float32Array,
     uvs: Float32Array | null,
@@ -832,7 +838,7 @@
     const solverMode = (solverIn.mode || solverIn.solverMode || (typeof def.solver === "string" ? def.solver : "")) === "gd" ? "gd" : "nedo";
     const collisionMode = String(solverIn.collisionMode || def.collisionMode || "").toLowerCase() === "analytical" ? "analytical" : "dat";
     const modelUrl = String(solverIn.optimizerModel ?? def.optimizerModel ?? "").trim();
-    const inferredDim = modelUrl.toLowerCase().indexOf("32") !== -1 ? 32 : 96;
+    const inferredDim = inferLatentDimFromURL(modelUrl);
     const latentDim = Number(solverIn.latentDim ?? def.latentDim) || inferredDim;
     return [
       geomKey,
@@ -1214,7 +1220,7 @@
           const modelUrl = String(solverIn.optimizerModel ?? def.optimizerModel ?? "").trim();
           const solverMode = (solverIn.mode || solverIn.solverMode || (typeof def.solver === "string" ? def.solver : "")) === "gd" ? "gd" : "nedo";
           const cachedW = solverMode === "gd" ? undefined : (modelUrl ? weightCache.get(modelUrl) : undefined);
-          const inferredDim = modelUrl.toLowerCase().indexOf("32") !== -1 ? 32 : 96;
+          const inferredDim = inferLatentDimFromURL(modelUrl);
           const createOpts: any = {
             kind: defKind,
             substeps: Number(solverIn.substeps ?? def.substeps) || undefined,
@@ -1244,7 +1250,7 @@
             batchComputePass: true,
             fusedFastPath: true,
             uvs: geom.uvs,
-            deferV1Pipelines: Boolean(modelUrl) && solverMode !== "gd",
+            deferNeDOPipelines: Boolean(modelUrl) && solverMode !== "gd",
             labelPrefix: "gosx-deformable-" + item.key + "-",
             host: hostOpts,
           };

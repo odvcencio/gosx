@@ -30,7 +30,7 @@ func TestDeformableLoweringRoundTripAndLegacyParity(t *testing.T) {
 					FractureStretchThreshold: 1.8,
 				},
 				Solver: DeformableSolverConfig{
-					OptimizerModel:     "nedo-newton-96-q8.mll",
+					OptimizerModel:     "eos-nedo-v4-96-q8.mll",
 					WaitForOptimizer:   true,
 					Substeps:           2,
 					Iterations:         4,
@@ -64,7 +64,7 @@ func TestDeformableLoweringRoundTripAndLegacyParity(t *testing.T) {
 	if got.Material.Thickness != 0.002 || got.Material.Damping != 0.02 {
 		t.Fatalf("unexpected DeformableIR thickness/damping: %+v", got.Material)
 	}
-	if got.Solver.OptimizerModel != "nedo-newton-96-q8.mll" || !got.Solver.WaitForOptimizer || got.Solver.CollisionMode != DeformableCollisionDAT || got.Solver.TierIterations["ultra"] != 6 ||
+	if got.Solver.OptimizerModel != "eos-nedo-v4-96-q8.mll" || !got.Solver.WaitForOptimizer || got.Solver.CollisionMode != DeformableCollisionDAT || got.Solver.TierIterations["ultra"] != 6 ||
 		got.Solver.HistoryAtStepStart != "clear" || got.Solver.Initialization != "inertia-velocity-only" || got.Solver.ScaleResponse != "original" {
 		t.Fatalf("unexpected DeformableIR solver: %+v", got.Solver)
 	}

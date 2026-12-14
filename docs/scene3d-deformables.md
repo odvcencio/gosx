@@ -16,7 +16,7 @@ Copy the URL to share the preset, surface, lighting, checkpoint and solver budge
 
 ## Compare Eos checkpoints
 
-The default 96-wide and smaller 32-wide NeDO models are served by GoSX as FP16 `.mll` files. Keep the scene, lighting and iteration count fixed when comparing the two. Then fix one checkpoint and change the solver iterations. Watch the cloth edge during fast contact and look for visible stretching or penetration.
+GoSX serves two Eos NeDO v4 checkpoints as `.mll` files: `eos-nedo-v4-96-q8.mll` (default, 96-wide v4 · 677 KB) and `eos-nedo-v4-32-q8.mll` (compact, 32-wide v4 · 93 KB). Keep the scene, lighting and iteration count fixed when comparing checkpoints. Then fix one checkpoint and change the solver iterations. Watch the cloth edge during fast contact and look for visible stretching or penetration.
 
 More iterations allow more work per step. The quality ladder can adjust to the device, so the selected budget alone cannot establish frame rate. Use the [Scene3D performance guide](/docs/scene3d-performance) to measure the result.
 

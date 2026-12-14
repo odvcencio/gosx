@@ -1,15 +1,15 @@
-// WebGPU Declarative Deformable Simulation Runtime (NeDO v1 + Elio Physics/DAT)
+// WebGPU Declarative Deformable Simulation Runtime (Eos NeDO v4 + Elio Physics/DAT)
 // for GoSX Scene3D.
 // Exposed via window.__gosx_scene3d_deformable_api.
 //
 // Features:
 //   - Zero-dependency browser parser for sealed Eos .mll (MLL0 + XNDO + XWGT:
 //     FP32, IEEE-754 FP16, and per-row/per-tensor packed Q8) and .safetensors
-//   - Deterministic fallback NeDO v1 initializer with hot-swap loadWeights()
+//   - Deterministic fallback NeDO v4 initializer with hot-swap loadWeights()
 //   - Cloth (1-ring, incident triangles, rest 2D DmInv, interior dihedral hinges)
 //     and 3D Tetrahedral (1-ring, incident tets, 3x3 DmInv, boundary surface tris)
 //     CSR builders matching elio/kernelsets/deformable.go
-//   - All 8 Eos NeDO v1 WGSL compute shaders (exact 144-byte NeDOUniforms)
+//   - All Eos NeDO v4 WGSL compute shaders (exact 144-byte NeDOUniforms)
 //   - All 8 Elio-compatible deformable physics, 48-byte analytical collider,
 //     DAT truncation (gamma=0.85) + GD fallback, and smooth normal WGSL shaders
 //   - Zero CPU readback: positions & normals carry STORAGE | VERTEX | COPY_DST
@@ -29,10 +29,17 @@ interface NeDOConfig {
   max_log_scale_delta: number;
   scale_min: number;
   scale_max: number;
-  soft_clip?: number;
   history_at_step_start?: "clear" | "preserve" | "carry" | "keep_scale" | "reset_scale";
   initialization?: "default" | "inertia" | "adaptive-gravity" | "inertia-velocity-only" | "inertia-adaptive" | "inertia-full";
   scale_response?: "original" | "log_reciprocal" | "legacy";
+  num_agg_layers?: number;
+  laplacian_agg?: boolean;
+  local_scale?: boolean;
+  global_context?: boolean;
+  local_scale_max?: number;
+  curvature_precond?: boolean;
+  edge_weight_agg?: boolean;
+  residual_skip?: boolean;
 }
 
 interface NeDOWeightOffsets {
@@ -58,30 +65,7 @@ interface NeDOWeightOffsets {
   scaleB1: number;
   scaleW2: number;
   scaleB2: number;
-  inEnc0W?: number;
-  inEnc0B?: number;
-  inEnc2W?: number;
-  inEnc2B?: number;
-  blk0Norm1W?: number;
-  blk0Norm1B?: number;
-  blk0ProjW?: number;
-  blk0ProjB?: number;
-  blk0Norm2W?: number;
-  blk0Norm2B?: number;
-  blk0Mlp0W?: number;
-  blk0Mlp0B?: number;
-  blk0Mlp2W?: number;
-  blk0Mlp2B?: number;
-  outNormW?: number;
-  outNormB?: number;
-  dir0W?: number;
-  dir0B?: number;
-  dir2W?: number;
-  dir2B?: number;
-  scale0W?: number;
-  scale0B?: number;
-  scale2W?: number;
-  scale2B?: number;
+  extraAgg?: Array<{ lnWeight: number; lnBias: number; w1: number; b1: number; w2: number; b2: number }>;
   totalElements: number;
 }
 
@@ -219,7 +203,7 @@ interface DeformableCreateOptions {
   scaleResponse?: "original" | "log_reciprocal" | "legacy";
   weights?: ParsedNeDOWeights | ArrayBuffer | Uint8Array;
   uvs?: Float32Array;
-  deferV1Pipelines?: boolean;
+  deferNeDOPipelines?: boolean;
   latentDim?: number;
   maxPassesPerCB?: number;
   batchComputePass?: boolean;
@@ -346,23 +330,21 @@ interface DeformableSystem {
   const MLL_DTYPE_F32 = 10;
   const MLL_DTYPE_Q8 = 13;
 
-  // Canonical NeDO v1 defaults matching eos/runtime/nedo/config.go, plus Newton PR #8 nedo_v2_newton.
-  const NEDO_ARCH_V1 = "nedo_v1";
-  const NEDO_ARCH_V2_NEWTON = "nedo_v2_newton";
+  // Canonical NeDO v4 defaults.
+  const NEDO_ARCH_V4 = "nedo_v4";
+  const NEDO_V4_AGG_LAYERS = 4;
+  const NEDO_MAX_AGG_LAYERS = 4;
+  const DEFAULT_LOCAL_SCALE_MAX = 2.0;
   const NEDO_ACTIVATION_GELU_TANH = "gelu_tanh";
-  const NEDO_ACTIVATION_SILU_GELU = "silu_gelu";
-  const NEDO_V2_UNIFORM_BYTES = 160;
   const NEDO_MAX_LATENT_DIM = 128;
   const NEDO_MAX_K_HIS = 4;
-  const DEFAULT_K_HIS = 3;
+  const DEFAULT_K_HIS = 4;
   const DEFAULT_LN_EPS = 1e-5;
-  const DEFAULT_SCALE_INIT = 1e-4;
+  const DEFAULT_SCALE_INIT = 0.25;
   const DEFAULT_RMS_EPS = 1e-8;
-  const DEFAULT_MAX_LOG_SCALE_DELTA = 2.0;
-  const DEFAULT_SCALE_MIN = 1e-8;
-  const DEFAULT_SCALE_MAX = 1e2;
-  const SUBSTEP_SCALE_CARRY_MIN = 1e-6;
-  const SUBSTEP_SCALE_CARRY_MAX = 1.0;
+  const DEFAULT_MAX_LOG_SCALE_DELTA = 0.5;
+  const DEFAULT_SCALE_MIN = 1e-4;
+  const DEFAULT_SCALE_MAX = 2.0;
 
   const DEFAULT_TIER_ITERATIONS: Record<string, number> = {
     ultra: 6,
@@ -373,7 +355,7 @@ interface DeformableSystem {
   };
 
   // =========================================================================
-  // Part 1: Exact 8 Eos NeDO v1 WGSL Shaders (144-byte NeDOUniforms)
+  // Part 1: Eos NeDO v4 WGSL Shaders (144-byte NeDOUniforms)
   // =========================================================================
 
   const WGSL_NEDO_UNIFORMS = [
@@ -389,7 +371,7 @@ interface DeformableSystem {
     "  max_log_scale_delta: f32,",
     "  scale_min: f32,",
     "  scale_max: f32,",
-    "  pad0: u32,",
+    "  local_scale_max: f32,",
     "  off_enc_w1: u32,",
     "  off_enc_b1: u32,",
     "  off_enc_w2: u32,",
@@ -412,8 +394,8 @@ interface DeformableSystem {
     "  off_scale_b1: u32,",
     "  off_scale_w2: u32,",
     "  off_scale_b2: u32,",
-    "  pad1: u32,",
-    "  pad2: u32,",
+    "  agg_flags: u32,",
+    "  out_flags: u32,",
     "}",
   ].join("\n");
 
@@ -422,339 +404,6 @@ interface DeformableSystem {
     "  let x3 = x * x * x;",
     "  let inner = clamp(0.7978845608 * (x + 0.044715 * x3), -15.0, 15.0);",
     "  return 0.5 * x * (1.0 + tanh(inner));",
-    "}",
-  ].join("\n");
-
-  const WGSL_NEDO_RMS_REDUCE_PART = [
-    WGSL_NEDO_UNIFORMS,
-    "@group(0) @binding(0) var<uniform> u: NeDOUniforms;",
-    "@group(0) @binding(1) var<storage, read_write> grad_curr: array<f32>;",
-    "@group(0) @binding(2) var<storage, read_write> rms_partials: array<f32>;",
-    "@group(0) @binding(3) var<storage, read> inv_mass: array<f32>;",
-    "var<workgroup> smem: array<f32, 256>;",
-    "@compute @workgroup_size(256, 1, 1)",
-    "fn nedo_rms_reduce_part(",
-    "  @builtin(global_invocation_id) gid: vec3<u32>,",
-    "  @builtin(local_invocation_id) lid: vec3<u32>,",
-    "  @builtin(workgroup_id) wid: vec3<u32>,",
-    ") {",
-    "  let total = 3u * u.num_verts;",
-    "  let stride_grid = u.rms_num_groups * 256u;",
-    "  var acc: f32 = 0.0;",
-    "  var idx = gid.x;",
-    "  loop {",
-    "    if (idx >= total) { break; }",
-    "    let v = idx / 3u;",
-    "    var g = grad_curr[idx];",
-    "    if (inv_mass[v] <= 0.0) {",
-    "      g = 0.0;",
-    "      grad_curr[idx] = 0.0;",
-    "    }",
-    "    acc = acc + g * g;",
-    "    idx = idx + stride_grid;",
-    "  }",
-    "  smem[lid.x] = acc;",
-    "  workgroupBarrier();",
-    "  var step: u32 = 128u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem[lid.x] = smem[lid.x] + smem[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  if (lid.x == 0u) { rms_partials[wid.x] = smem[0]; }",
-    "}",
-  ].join("\n");
-
-  const WGSL_NEDO_RMS_FINALIZE = [
-    WGSL_NEDO_UNIFORMS,
-    "@group(0) @binding(0) var<uniform> u: NeDOUniforms;",
-    "@group(0) @binding(1) var<storage, read> rms_partials: array<f32>;",
-    "@group(0) @binding(2) var<storage, read_write> scale_state: array<f32>;",
-    "var<workgroup> smem: array<f32, 256>;",
-    "@compute @workgroup_size(256, 1, 1)",
-    "fn nedo_rms_finalize(@builtin(local_invocation_id) lid: vec3<u32>) {",
-    "  var acc: f32 = 0.0;",
-    "  if (lid.x < u.rms_num_groups) { acc = rms_partials[lid.x]; }",
-    "  smem[lid.x] = acc;",
-    "  workgroupBarrier();",
-    "  var step: u32 = 128u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem[lid.x] = smem[lid.x] + smem[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  if (lid.x == 0u) {",
-    "    let denom = max(f32(3u * u.num_verts), 1.0);",
-    "    scale_state[1] = sqrt(smem[0] / denom) + u.rms_eps;",
-    "  }",
-    "}",
-  ].join("\n");
-
-  // Zero-spill 1-vertex-per-warp (32-thread) NeDO Encoder MLP:
-  // eliminates all private array<f32, 128> local-memory spills and exposes 32x GPU thread parallelism!
-  const WGSL_NEDO_ENCODE_MLP = [
-    WGSL_NEDO_UNIFORMS,
-    WGSL_NEDO_GELU,
-    "@group(0) @binding(0) var<uniform> u: NeDOUniforms;",
-    "@group(0) @binding(1) var<storage, read> grad_curr: array<f32>;",
-    "@group(0) @binding(2) var<storage, read> grad_hist: array<f32>;",
-    "@group(0) @binding(3) var<storage, read> dx_hist: array<f32>;",
-    "@group(0) @binding(4) var<storage, read> scale_state: array<f32>;",
-    "@group(0) @binding(5) var<storage, read> weights: array<f32>;",
-    "@group(0) @binding(6) var<storage, read_write> v0: array<f32>;",
-    "var<workgroup> smem_feat: array<f32, 32>;",
-    "var<workgroup> smem_h1: array<f32, 128>;",
-    "@compute @workgroup_size(32, 1, 1)",
-    "fn nedo_encode_mlp(",
-    "  @builtin(workgroup_id) wid: vec3<u32>,",
-    "  @builtin(local_invocation_id) lid: vec3<u32>,",
-    ") {",
-    "  let i = wid.y * 65535u + wid.x;",
-    "  let h = u.latent_dim;",
-    "  let f = u.input_dim;",
-    "  if (i >= u.num_verts || h == 0u || h > 128u || f == 0u || f > 32u) { return; }",
-    "  let inv_s = 1.0 / scale_state[0];",
-    "  let inv_rms = 1.0 / scale_state[1];",
-    "  let k3 = 3u * u.k_his;",
-    "  if (lid.x < f) {",
-    "    if (lid.x < 3u) {",
-    "      smem_feat[lid.x] = grad_curr[i * 3u + lid.x] * inv_rms;",
-    "    } else if (lid.x < 3u + k3) {",
-    "      let t = lid.x - 3u;",
-    "      let slot = t / 3u;",
-    "      let ax = t - slot * 3u;",
-    "      smem_feat[lid.x] = grad_hist[(slot * u.num_verts + i) * 3u + ax] * inv_rms;",
-    "    } else {",
-    "      let t = lid.x - 3u - k3;",
-    "      let slot = t / 3u;",
-    "      let ax = t - slot * 3u;",
-    "      smem_feat[lid.x] = dx_hist[(slot * u.num_verts + i) * 3u + ax] * inv_s;",
-    "    }",
-    "  }",
-    "  workgroupBarrier();",
-    "  let f4 = f & ~3u;",
-    "  for (var o: u32 = lid.x; o < h; o = o + 32u) {",
-    "    var acc = weights[u.off_enc_b1 + o];",
-    "    let row = u.off_enc_w1 + o * f;",
-    "    for (var k: u32 = 0u; k < f4; k = k + 4u) {",
-    "      acc = acc + weights[row + k] * smem_feat[k] + weights[row + k + 1u] * smem_feat[k + 1u] + weights[row + k + 2u] * smem_feat[k + 2u] + weights[row + k + 3u] * smem_feat[k + 3u];",
-    "    }",
-    "    for (var k: u32 = f4; k < f; k = k + 1u) {",
-    "      acc = acc + weights[row + k] * smem_feat[k];",
-    "    }",
-    "    smem_h1[o] = gelu_tanh(acc);",
-    "  }",
-    "  workgroupBarrier();",
-    "  let v0_base = i * h;",
-    "  let hAligned4 = h & ~3u;",
-    "  for (var o: u32 = lid.x; o < h; o = o + 32u) {",
-    "    var acc = weights[u.off_enc_b2 + o];",
-    "    let row = u.off_enc_w2 + o * h;",
-    "    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {",
-    "      acc = acc + weights[row + k] * smem_h1[k] + weights[row + k + 1u] * smem_h1[k + 1u] + weights[row + k + 2u] * smem_h1[k + 2u] + weights[row + k + 3u] * smem_h1[k + 3u];",
-    "    }",
-    "    for (var k: u32 = hAligned4; k < h; k = k + 1u) {",
-    "      acc = acc + weights[row + k] * smem_h1[k];",
-    "    }",
-    "    v0[v0_base + o] = acc;",
-    "  }",
-    "}",
-  ].join("\n");
-
-  // Zero-spill 1-vertex-per-workgroup (64-thread) NeDO CSR Aggregation + 4x FFN:
-  // keeps m[128] & act[512] in 2.8 KB on-chip SRAM (0 bytes private spill!), 64x GPU thread parallelism,
-  // 100% coalesced CSR neighbor gathers & contiguous W2 row dot products!
-  const WGSL_NEDO_CSR_AGG_FFN = [
-    WGSL_NEDO_UNIFORMS,
-    WGSL_NEDO_GELU,
-    "@group(0) @binding(0) var<uniform> u: NeDOUniforms;",
-    "@group(0) @binding(1) var<storage, read> v0: array<f32>;",
-    "@group(0) @binding(2) var<storage, read> csr_row_ptr: array<u32>;",
-    "@group(0) @binding(3) var<storage, read> csr_col_idx: array<u32>;",
-    "@group(0) @binding(4) var<storage, read> weights: array<f32>;",
-    "@group(0) @binding(5) var<storage, read_write> v1: array<f32>;",
-    "var<workgroup> smem_m: array<f32, 128>;",
-    "var<workgroup> smem_act: array<f32, 512>;",
-    "var<workgroup> smem_red: array<f32, 64>;",
-    "@compute @workgroup_size(64, 1, 1)",
-    "fn nedo_csr_agg_ffn(",
-    "  @builtin(workgroup_id) wid: vec3<u32>,",
-    "  @builtin(local_invocation_id) lid: vec3<u32>,",
-    ") {",
-    "  let i = wid.y * 65535u + wid.x;",
-    "  let h = u.latent_dim;",
-    "  if (i >= u.num_verts || h == 0u || h > 128u) { return; }",
-    "  let start = csr_row_ptr[i];",
-    "  let end = csr_row_ptr[i + 1u];",
-    "  let deg = end - start;",
-    "  let inv_deg = select(0.0, 1.0 / f32(deg), deg > 0u);",
-    "  var localSum: f32 = 0.0;",
-    "  for (var c: u32 = lid.x; c < h; c = c + 64u) {",
-    "    var acc: f32 = 0.0;",
-    "    for (var e: u32 = start; e < end; e = e + 1u) {",
-    "      acc = acc + v0[csr_col_idx[e] * h + c];",
-    "    }",
-    "    let mv = acc * inv_deg;",
-    "    smem_m[c] = mv;",
-    "    localSum = localSum + mv;",
-    "  }",
-    "  smem_red[lid.x] = localSum;",
-    "  workgroupBarrier();",
-    "  var step: u32 = 32u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let mean = smem_red[0] / f32(h);",
-    "  workgroupBarrier();",
-    "  var localVar: f32 = 0.0;",
-    "  for (var c: u32 = lid.x; c < h; c = c + 64u) {",
-    "    let diff = smem_m[c] - mean;",
-    "    localVar = localVar + diff * diff;",
-    "  }",
-    "  smem_red[lid.x] = localVar;",
-    "  workgroupBarrier();",
-    "  step = 32u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let inv_std = 1.0 / sqrt(smem_red[0] / f32(h) + u.ln_eps);",
-    "  workgroupBarrier();",
-    "  for (var c: u32 = lid.x; c < h; c = c + 64u) {",
-    "    smem_m[c] = (smem_m[c] - mean) * inv_std * weights[u.off_agg_ln_w + c] + weights[u.off_agg_ln_b + c];",
-    "  }",
-    "  workgroupBarrier();",
-    "  let h4 = 4u * h;",
-    "  let hAligned4 = h & ~3u;",
-    "  for (var j: u32 = lid.x; j < h4; j = j + 64u) {",
-    "    var pre = weights[u.off_agg_b1 + j];",
-    "    let row1 = u.off_agg_w1 + j * h;",
-    "    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {",
-    "      pre = pre + weights[row1 + k] * smem_m[k] + weights[row1 + k + 1u] * smem_m[k + 1u] + weights[row1 + k + 2u] * smem_m[k + 2u] + weights[row1 + k + 3u] * smem_m[k + 3u];",
-    "    }",
-    "    for (var k: u32 = hAligned4; k < h; k = k + 1u) {",
-    "      pre = pre + weights[row1 + k] * smem_m[k];",
-    "    }",
-    "    smem_act[j] = gelu_tanh(pre);",
-    "  }",
-    "  workgroupBarrier();",
-    "  let v_base = i * h;",
-    "  for (var o: u32 = lid.x; o < h; o = o + 64u) {",
-    "    var acc = weights[u.off_agg_b2 + o];",
-    "    let row2 = u.off_agg_w2 + o * h4;",
-    "    for (var j: u32 = 0u; j < h4; j = j + 4u) {",
-    "      acc = acc + weights[row2 + j] * smem_act[j] + weights[row2 + j + 1u] * smem_act[j + 1u] + weights[row2 + j + 2u] * smem_act[j + 2u] + weights[row2 + j + 3u] * smem_act[j + 3u];",
-    "    }",
-    "    v1[v_base + o] = v0[v_base + o] + acc;",
-    "  }",
-    "}",
-  ].join("\n");
-
-  // Zero-spill 1-vertex-per-warp (32-thread) NeDO Direction Head MLP:
-  // 896 bytes SRAM, 0 bytes private spill, 100% coalesced v1 loads & warp-reduced 3D output!
-  const WGSL_NEDO_DIR_HEAD = [
-    WGSL_NEDO_UNIFORMS,
-    WGSL_NEDO_GELU,
-    "@group(0) @binding(0) var<uniform> u: NeDOUniforms;",
-    "@group(0) @binding(1) var<storage, read> v1: array<f32>;",
-    "@group(0) @binding(2) var<storage, read> weights: array<f32>;",
-    "@group(0) @binding(3) var<storage, read_write> dir_out: array<f32>;",
-    "var<workgroup> smem_v: array<f32, 128>;",
-    "var<workgroup> smem_r0: array<f32, 32>;",
-    "var<workgroup> smem_r1: array<f32, 32>;",
-    "var<workgroup> smem_r2: array<f32, 32>;",
-    "@compute @workgroup_size(32, 1, 1)",
-    "fn nedo_dir_head(",
-    "  @builtin(workgroup_id) wid: vec3<u32>,",
-    "  @builtin(local_invocation_id) lid: vec3<u32>,",
-    ") {",
-    "  let i = wid.y * 65535u + wid.x;",
-    "  let h = u.latent_dim;",
-    "  if (i >= u.num_verts || h == 0u || h > 128u) { return; }",
-    "  let v_base = i * h;",
-    "  var localSum: f32 = 0.0;",
-    "  for (var c: u32 = lid.x; c < h; c = c + 32u) {",
-    "    let val = v1[v_base + c];",
-    "    smem_v[c] = val;",
-    "    localSum = localSum + val;",
-    "  }",
-    "  smem_r0[lid.x] = localSum;",
-    "  workgroupBarrier();",
-    "  var step: u32 = 16u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_r0[lid.x] = smem_r0[lid.x] + smem_r0[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let mean = smem_r0[0] / f32(h);",
-    "  workgroupBarrier();",
-    "  var localVar: f32 = 0.0;",
-    "  for (var c: u32 = lid.x; c < h; c = c + 32u) {",
-    "    let diff = smem_v[c] - mean;",
-    "    localVar = localVar + diff * diff;",
-    "  }",
-    "  smem_r0[lid.x] = localVar;",
-    "  workgroupBarrier();",
-    "  step = 16u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_r0[lid.x] = smem_r0[lid.x] + smem_r0[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let inv_std = 1.0 / sqrt(smem_r0[0] / f32(h) + u.ln_eps);",
-    "  workgroupBarrier();",
-    "  for (var c: u32 = lid.x; c < h; c = c + 32u) {",
-    "    smem_v[c] = (smem_v[c] - mean) * inv_std * weights[u.off_dir_ln_w + c] + weights[u.off_dir_ln_b + c];",
-    "  }",
-    "  workgroupBarrier();",
-    "  let hAligned4 = h & ~3u;",
-    "  var p0: f32 = 0.0;",
-    "  var p1: f32 = 0.0;",
-    "  var p2: f32 = 0.0;",
-    "  for (var j: u32 = lid.x; j < h; j = j + 32u) {",
-    "    var pre = weights[u.off_dir_b1 + j];",
-    "    let row1 = u.off_dir_w1 + j * h;",
-    "    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {",
-    "      pre = pre + weights[row1 + k] * smem_v[k] + weights[row1 + k + 1u] * smem_v[k + 1u] + weights[row1 + k + 2u] * smem_v[k + 2u] + weights[row1 + k + 3u] * smem_v[k + 3u];",
-    "    }",
-    "    for (var k: u32 = hAligned4; k < h; k = k + 1u) {",
-    "      pre = pre + weights[row1 + k] * smem_v[k];",
-    "    }",
-    "    let act = gelu_tanh(pre);",
-    "    p0 = p0 + weights[u.off_dir_w2 + j] * act;",
-    "    p1 = p1 + weights[u.off_dir_w2 + h + j] * act;",
-    "    p2 = p2 + weights[u.off_dir_w2 + 2u * h + j] * act;",
-    "  }",
-    "  smem_r0[lid.x] = p0;",
-    "  smem_r1[lid.x] = p1;",
-    "  smem_r2[lid.x] = p2;",
-    "  workgroupBarrier();",
-    "  step = 16u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) {",
-    "      smem_r0[lid.x] = smem_r0[lid.x] + smem_r0[lid.x + step];",
-    "      smem_r1[lid.x] = smem_r1[lid.x] + smem_r1[lid.x + step];",
-    "      smem_r2[lid.x] = smem_r2[lid.x] + smem_r2[lid.x + step];",
-    "    }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  if (lid.x == 0u) {",
-    "    let out_base = i * 3u;",
-    "    dir_out[out_base + 0u] = weights[u.off_dir_b2 + 0u] + smem_r0[0];",
-    "    dir_out[out_base + 1u] = weights[u.off_dir_b2 + 1u] + smem_r1[0];",
-    "    dir_out[out_base + 2u] = weights[u.off_dir_b2 + 2u] + smem_r2[0];",
-    "  }",
     "}",
   ].join("\n");
 
@@ -874,59 +523,6 @@ interface DeformableSystem {
     "}",
   ].join("\n");
 
-  const WGSL_NEDO_APPLY_SCALE = [
-    WGSL_NEDO_UNIFORMS,
-    "@group(0) @binding(0) var<uniform> u: NeDOUniforms;",
-    "@group(0) @binding(1) var<storage, read> dir_out: array<f32>;",
-    "@group(0) @binding(2) var<storage, read> scale_state: array<f32>;",
-    "@group(0) @binding(3) var<storage, read_write> dx_pred: array<f32>;",
-    "@group(0) @binding(4) var<storage, read> inv_mass: array<f32>;",
-    "@compute @workgroup_size(256, 1, 1)",
-    "fn nedo_apply_scale(@builtin(global_invocation_id) gid: vec3<u32>) {",
-    "  let idx = gid.x;",
-    "  if (idx >= 3u * u.num_verts) { return; }",
-    "  let v = idx / 3u;",
-    "  dx_pred[idx] = select(0.0, scale_state[0] * dir_out[idx], inv_mass[v] > 0.0);",
-    "}",
-  ].join("\n");
-
-  // Single-workgroup fused RMS reduction (replaces rms_reduce_part + rms_finalize in fusedFastPath).
-  const WGSL_NEDO_RMS_SINGLE = [
-    WGSL_NEDO_UNIFORMS,
-    "@group(0) @binding(0) var<uniform> u: NeDOUniforms;",
-    "@group(0) @binding(1) var<storage, read_write> grad_curr: array<f32>;",
-    "@group(0) @binding(2) var<storage, read> inv_mass: array<f32>;",
-    "@group(0) @binding(3) var<storage, read_write> scale_state: array<f32>;",
-    "var<workgroup> smem: array<f32, 256>;",
-    "@compute @workgroup_size(256, 1, 1)",
-    "fn nedo_rms_single(@builtin(local_invocation_id) lid: vec3<u32>) {",
-    "  let total = 3u * u.num_verts;",
-    "  var acc: f32 = 0.0;",
-    "  for (var idx: u32 = lid.x; idx < total; idx = idx + 256u) {",
-    "    let v = idx / 3u;",
-    "    var g = grad_curr[idx];",
-    "    if (inv_mass[v] <= 0.0) {",
-    "      g = 0.0;",
-    "      grad_curr[idx] = 0.0;",
-    "    }",
-    "    acc = acc + g * g;",
-    "  }",
-    "  smem[lid.x] = acc;",
-    "  workgroupBarrier();",
-    "  var step: u32 = 128u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem[lid.x] = smem[lid.x] + smem[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  if (lid.x == 0u) {",
-    "    let denom = max(f32(total), 1.0);",
-    "    scale_state[1] = sqrt(smem[0] / denom) + u.rms_eps;",
-    "  }",
-    "}",
-  ].join("\n");
-
   // Single-workgroup coalesced channel pool + LayerNorm + Scale MLP (replaces scale_pool_part + scale_finalize).
   const WGSL_NEDO_SCALE_FUSED = [
     WGSL_NEDO_UNIFORMS,
@@ -1026,970 +622,551 @@ interface DeformableSystem {
   ].join("\n");
 
   // =========================================================================
-  // Part 1B: Newton PR #8 (nedo_v2_newton) WGSL Compute Shaders (<= 6 storage buffers each)
-  // =========================================================================
+  // Part 1A: Eos NeDO v4 WGSL Compute Shaders (144-byte NeDOUniforms)
+  // v4 curvature stats, multi-workgroup partial pass: per-vertex preconditioned
+  // gradient p = g / max(diag_h, 1e-8) plus g/p/log-h sums -> rms_partials[3*groups).
+  const WGSL_NEDO_V4_STATS_PART = `${WGSL_NEDO_UNIFORMS}
+@group(0) @binding(0) var<uniform> u: NeDOUniforms;
+@group(0) @binding(1) var<storage, read_write> grad_curr: array<f32>;
+@group(0) @binding(2) var<storage, read> diag_h: array<f32>;
+@group(0) @binding(3) var<storage, read> inv_mass: array<f32>;
+@group(0) @binding(4) var<storage, read_write> rms_partials: array<f32>;
+@group(0) @binding(5) var<storage, read_write> precond_stats: array<f32>;
+@group(0) @binding(6) var<storage, read_write> p_curr: array<f32>;
+@group(0) @binding(7) var<storage, read_write> sqrt_diag: array<f32>;
+var<workgroup> smem_g: array<f32, 256>;
+var<workgroup> smem_p: array<f32, 256>;
+var<workgroup> smem_l: array<f32, 256>;
+@compute @workgroup_size(256, 1, 1)
+fn nedo_v4_stats_part(
+  @builtin(global_invocation_id) gid: vec3<u32>,
+  @builtin(local_invocation_id) lid: vec3<u32>,
+  @builtin(workgroup_id) wid: vec3<u32>,
+) {
+  if (u.rms_num_groups == 0u) { return; }
+  var acc_g: f32 = 0.0;
+  var acc_p: f32 = 0.0;
+  var acc_l: f32 = 0.0;
+  for (var i: u32 = gid.x; i < u.num_verts; i = i + u.rms_num_groups * 256u) {
+    let base3 = i * 3u;
+    var g0 = grad_curr[base3];
+    var g1 = grad_curr[base3 + 1u];
+    var g2 = grad_curr[base3 + 2u];
+    if (inv_mass[i] <= 0.0) {
+      g0 = 0.0;
+      g1 = 0.0;
+      g2 = 0.0;
+      grad_curr[base3] = 0.0;
+      grad_curr[base3 + 1u] = 0.0;
+      grad_curr[base3 + 2u] = 0.0;
+    }
+    let hi = max(diag_h[i], 1e-8);
+    let p0 = g0 / hi;
+    let p1 = g1 / hi;
+    let p2 = g2 / hi;
+    p_curr[base3] = p0;
+    p_curr[base3 + 1u] = p1;
+    p_curr[base3 + 2u] = p2;
+    sqrt_diag[i] = sqrt(hi);
+    acc_g = acc_g + g0 * g0 + g1 * g1 + g2 * g2;
+    acc_p = acc_p + p0 * p0 + p1 * p1 + p2 * p2;
+    acc_l = acc_l + log(hi);
+  }
+  smem_g[lid.x] = acc_g;
+  smem_p[lid.x] = acc_p;
+  smem_l[lid.x] = acc_l;
+  workgroupBarrier();
+  var step: u32 = 128u;
+  loop {
+    if (step == 0u) { break; }
+    if (lid.x < step) {
+      smem_g[lid.x] = smem_g[lid.x] + smem_g[lid.x + step];
+      smem_p[lid.x] = smem_p[lid.x] + smem_p[lid.x + step];
+      smem_l[lid.x] = smem_l[lid.x] + smem_l[lid.x + step];
+    }
+    workgroupBarrier();
+    step = step >> 1u;
+  }
+  if (lid.x == 0u) {
+    rms_partials[wid.x] = smem_g[0];
+    precond_stats[wid.x * 2u] = smem_p[0];
+    precond_stats[wid.x * 2u + 1u] = smem_l[0];
+  }
+}
+`;
 
-  const WGSL_NEDO_V2_UNIFORMS = [
-    "struct NeDOV2Uniforms {",
-    "  num_verts: u32,",
-    "  latent_dim: u32,",
-    "  k_his: u32,",
-    "  dx_hist_float_offset: u32,",
-    "  history_policy: u32,",
-    "  scale_response: u32,",
-    "  rms_eps: f32,",
-    "  ln_eps: f32,",
-    "  scale_init: f32,",
-    "  scale_min: f32,",
-    "  scale_max: f32,",
-    "  soft_clip: f32,",
-    "  off_in_enc0_w: u32,",
-    "  off_in_enc0_b: u32,",
-    "  off_in_enc2_w: u32,",
-    "  off_in_enc2_b: u32,",
-    "  off_blk0_norm1_w: u32,",
-    "  off_blk0_norm1_b: u32,",
-    "  off_blk0_proj_w: u32,",
-    "  off_blk0_proj_b: u32,",
-    "  off_blk0_norm2_w: u32,",
-    "  off_blk0_norm2_b: u32,",
-    "  off_blk0_mlp0_w: u32,",
-    "  off_blk0_mlp0_b: u32,",
-    "  off_blk0_mlp2_w: u32,",
-    "  off_blk0_mlp2_b: u32,",
-    "  off_out_norm_w: u32,",
-    "  off_out_norm_b: u32,",
-    "  off_dir0_w: u32,",
-    "  off_dir0_b: u32,",
-    "  off_dir2_w: u32,",
-    "  off_dir2_b: u32,",
-    "  off_scale0_w: u32,",
-    "  off_scale0_b: u32,",
-    "  off_scale2_w: u32,",
-    "  off_scale2_b: u32,",
-    "  max_log_scale_delta: f32,",
-    "  pad0: u32,",
-    "  pad1: u32,",
-    "  pad2: u32,",
-    "}",
-  ].join("\n");
+  // v4 curvature stats finalize (single 256-thread workgroup): reduces the
+  // per-group partials into scale_state[1] (rms_g), [4] (rms_p), [5] (mean log h).
+  const WGSL_NEDO_V4_STATS_FINALIZE = `${WGSL_NEDO_UNIFORMS}
+@group(0) @binding(0) var<uniform> u: NeDOUniforms;
+@group(0) @binding(1) var<storage, read> rms_partials: array<f32>;
+@group(0) @binding(2) var<storage, read> precond_stats: array<f32>;
+@group(0) @binding(3) var<storage, read_write> scale_state: array<f32>;
+var<workgroup> smem_g: array<f32, 256>;
+var<workgroup> smem_p: array<f32, 256>;
+var<workgroup> smem_l: array<f32, 256>;
+@compute @workgroup_size(256, 1, 1)
+fn nedo_v4_stats_finalize(@builtin(local_invocation_id) lid: vec3<u32>) {
+  var acc_g: f32 = 0.0;
+  var acc_p: f32 = 0.0;
+  var acc_l: f32 = 0.0;
+  if (lid.x < u.rms_num_groups) {
+    acc_g = rms_partials[lid.x];
+    acc_p = precond_stats[lid.x * 2u];
+    acc_l = precond_stats[lid.x * 2u + 1u];
+  }
+  smem_g[lid.x] = acc_g;
+  smem_p[lid.x] = acc_p;
+  smem_l[lid.x] = acc_l;
+  workgroupBarrier();
+  var step: u32 = 128u;
+  loop {
+    if (step == 0u) { break; }
+    if (lid.x < step) {
+      smem_g[lid.x] = smem_g[lid.x] + smem_g[lid.x + step];
+      smem_p[lid.x] = smem_p[lid.x] + smem_p[lid.x + step];
+      smem_l[lid.x] = smem_l[lid.x] + smem_l[lid.x + step];
+    }
+    workgroupBarrier();
+    step = step >> 1u;
+  }
+  if (lid.x == 0u) {
+    let denom3 = max(f32(3u * u.num_verts), 1.0);
+    let denom_n = max(f32(u.num_verts), 1.0);
+    scale_state[1] = sqrt(smem_g[0] / denom3) + u.rms_eps;
+    scale_state[4] = sqrt(smem_p[0] / denom3) + u.rms_eps;
+    scale_state[5] = smem_l[0] / denom_n;
+  }
+}
+`;
 
-  const WGSL_NEDO_V2_ACT = [
-    "fn silu(x: f32) -> f32 {",
-    "  return x / (1.0 + exp(-clamp(x, -60.0, 60.0)));",
-    "}",
-    "fn soft_clip(x: f32, c: f32) -> f32 {",
-    "  let lim = max(c, 1e-3);",
-    "  return lim * tanh(clamp(x / lim, -15.0, 15.0));",
-    "}",
-    "fn erf_approx(x: f32) -> f32 {",
-    "  let ax = abs(x);",
-    "  let t = 1.0 / (1.0 + 0.3275911 * ax);",
-    "  let poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));",
-    "  let y = 1.0 - poly * exp(-min(ax * ax, 80.0));",
-    "  return select(-y, y, x >= 0.0);",
-    "}",
-    "fn gelu_exact(x: f32) -> f32 {",
-    "  return 0.5 * x * (1.0 + erf_approx(x * 0.7071067811865475));",
-    "}",
-  ].join("\n");
+  // v4 curvature stats, single-workgroup variant (no partial buffers).
+  const WGSL_NEDO_V4_STATS_SINGLE = `${WGSL_NEDO_UNIFORMS}
+@group(0) @binding(0) var<uniform> u: NeDOUniforms;
+@group(0) @binding(1) var<storage, read_write> grad_curr: array<f32>;
+@group(0) @binding(2) var<storage, read> diag_h: array<f32>;
+@group(0) @binding(3) var<storage, read> inv_mass: array<f32>;
+@group(0) @binding(4) var<storage, read_write> p_curr: array<f32>;
+@group(0) @binding(5) var<storage, read_write> sqrt_diag: array<f32>;
+@group(0) @binding(6) var<storage, read_write> scale_state: array<f32>;
+var<workgroup> smem_g: array<f32, 256>;
+var<workgroup> smem_p: array<f32, 256>;
+var<workgroup> smem_l: array<f32, 256>;
+@compute @workgroup_size(256, 1, 1)
+fn nedo_v4_stats_single(@builtin(local_invocation_id) lid: vec3<u32>) {
+  var acc_g: f32 = 0.0;
+  var acc_p: f32 = 0.0;
+  var acc_l: f32 = 0.0;
+  for (var i: u32 = lid.x; i < u.num_verts; i = i + 256u) {
+    let base3 = i * 3u;
+    var g0 = grad_curr[base3];
+    var g1 = grad_curr[base3 + 1u];
+    var g2 = grad_curr[base3 + 2u];
+    if (inv_mass[i] <= 0.0) {
+      g0 = 0.0;
+      g1 = 0.0;
+      g2 = 0.0;
+      grad_curr[base3] = 0.0;
+      grad_curr[base3 + 1u] = 0.0;
+      grad_curr[base3 + 2u] = 0.0;
+    }
+    let hi = max(diag_h[i], 1e-8);
+    let p0 = g0 / hi;
+    let p1 = g1 / hi;
+    let p2 = g2 / hi;
+    p_curr[base3] = p0;
+    p_curr[base3 + 1u] = p1;
+    p_curr[base3 + 2u] = p2;
+    sqrt_diag[i] = sqrt(hi);
+    acc_g = acc_g + g0 * g0 + g1 * g1 + g2 * g2;
+    acc_p = acc_p + p0 * p0 + p1 * p1 + p2 * p2;
+    acc_l = acc_l + log(hi);
+  }
+  smem_g[lid.x] = acc_g;
+  smem_p[lid.x] = acc_p;
+  smem_l[lid.x] = acc_l;
+  workgroupBarrier();
+  var step: u32 = 128u;
+  loop {
+    if (step == 0u) { break; }
+    if (lid.x < step) {
+      smem_g[lid.x] = smem_g[lid.x] + smem_g[lid.x + step];
+      smem_p[lid.x] = smem_p[lid.x] + smem_p[lid.x + step];
+      smem_l[lid.x] = smem_l[lid.x] + smem_l[lid.x + step];
+    }
+    workgroupBarrier();
+    step = step >> 1u;
+  }
+  if (lid.x == 0u) {
+    let denom3 = max(f32(3u * u.num_verts), 1.0);
+    let denom_n = max(f32(u.num_verts), 1.0);
+    scale_state[1] = sqrt(smem_g[0] / denom3) + u.rms_eps;
+    scale_state[4] = sqrt(smem_p[0] / denom3) + u.rms_eps;
+    scale_state[5] = smem_l[0] / denom_n;
+  }
+}
+`;
 
-  const WGSL_NEDO_V2_STEP_START = [
-    WGSL_NEDO_V2_UNIFORMS,
-    "@group(0) @binding(0) var<uniform> u: NeDOV2Uniforms;",
-    "@group(0) @binding(1) var<storage, read_write> hist: array<f32>;",
-    "@group(0) @binding(2) var<storage, read_write> scale_state: array<f32>;",
-    "@compute @workgroup_size(64, 1, 1)",
-    "fn nedo_v2_step_start(@builtin(global_invocation_id) gid: vec3<u32>) {",
-    "  let i = gid.x;",
-    "  if (i == 0u) {",
-    "    scale_state[0] = u.scale_init;",
-    "    scale_state[1] = 1.0;",
-    "    scale_state[2] = 0.0;",
-    "    scale_state[3] = u.scale_init;",
-    "  }",
-    "  if (i >= u.num_verts || u.history_policy == 0u) { return; }",
-    "  for (var s: u32 = 0u; s < u.k_his; s = s + 1u) {",
-    "    let gOff = (s * u.num_verts + i) * 3u;",
-    "    let dOff = u.dx_hist_float_offset + gOff;",
-    "    hist[gOff] = 0.0; hist[gOff + 1u] = 0.0; hist[gOff + 2u] = 0.0;",
-    "    hist[dOff] = 0.0; hist[dOff + 1u] = 0.0; hist[dOff + 2u] = 0.0;",
-    "  }",
-    "}",
-  ].join("\n");
+  // Zero-spill 1-vertex-per-warp (32-thread) v4 curvature-aware Encoder MLP:
+  // features are preconditioned grads/history plus raw-grad and centered-log-diag
+  // channels (eos/runtime/backends/webgpu/nedo_wgsl.go:1370-1430).
+  // Workgroup SRAM only, 0 private spill.
+  const WGSL_NEDO_V4_ENCODE_MLP = `${WGSL_NEDO_UNIFORMS}
+${WGSL_NEDO_GELU}
+@group(0) @binding(0) var<uniform> u: NeDOUniforms;
+@group(0) @binding(1) var<storage, read> grad_curr: array<f32>;
+@group(0) @binding(2) var<storage, read> grad_hist: array<f32>;
+@group(0) @binding(3) var<storage, read> dx_hist: array<f32>;
+@group(0) @binding(4) var<storage, read> sqrt_diag: array<f32>;
+@group(0) @binding(5) var<storage, read> scale_state: array<f32>;
+@group(0) @binding(6) var<storage, read> weights: array<f32>;
+@group(0) @binding(7) var<storage, read_write> v0: array<f32>;
+var<workgroup> smem_feat: array<f32, 32>;
+var<workgroup> smem_h1: array<f32, 128>;
+@compute @workgroup_size(32, 1, 1)
+fn nedo_v4_encode_mlp(
+  @builtin(workgroup_id) wid: vec3<u32>,
+  @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+  let i = wid.y * 65535u + wid.x;
+  let h = u.latent_dim;
+  let f = u.input_dim;
+  if (i >= u.num_verts || h == 0u || h > 128u || f == 0u || f > 32u) { return; }
+  let k3 = 3u * u.k_his;
+  if (lid.x < f) {
+    let hi = max(sqrt_diag[i] * sqrt_diag[i], 1e-8);
+    let rms_p = scale_state[4];
+    let rms_g = scale_state[1];
+    let s_prev = scale_state[0];
+    let scale_prev_norm = s_prev * rms_p + u.rms_eps;
+    let mean_log_h = scale_state[5];
+    if (lid.x < 3u) {
+      smem_feat[lid.x] = (grad_curr[i * 3u + lid.x] / hi) / rms_p;
+    } else if (lid.x < 3u + k3) {
+      let t = lid.x - 3u;
+      let slot = t / 3u;
+      let ax = t - slot * 3u;
+      smem_feat[lid.x] = (grad_hist[(slot * u.num_verts + i) * 3u + ax] / hi) / rms_p;
+    } else if (lid.x < 3u + 2u * k3) {
+      let t = lid.x - 3u - k3;
+      let slot = t / 3u;
+      let ax = t - slot * 3u;
+      smem_feat[lid.x] = dx_hist[(slot * u.num_verts + i) * 3u + ax] / scale_prev_norm;
+    } else if (lid.x < 3u + 2u * k3 + 3u) {
+      let ax = lid.x - (3u + 2u * k3);
+      smem_feat[lid.x] = grad_curr[i * 3u + ax] / rms_g;
+    } else if (lid.x == 3u + 2u * k3 + 3u) {
+      smem_feat[lid.x] = clamp(log(hi) - mean_log_h, -8.0, 8.0) / 4.0;
+    }
+  }
+  workgroupBarrier();
+  let f4 = f & ~3u;
+  for (var o: u32 = lid.x; o < h; o = o + 32u) {
+    var acc = weights[u.off_enc_b1 + o];
+    let row = u.off_enc_w1 + o * f;
+    for (var k: u32 = 0u; k < f4; k = k + 4u) {
+      acc = acc + weights[row + k] * smem_feat[k] + weights[row + k + 1u] * smem_feat[k + 1u] + weights[row + k + 2u] * smem_feat[k + 2u] + weights[row + k + 3u] * smem_feat[k + 3u];
+    }
+    for (var k: u32 = f4; k < f; k = k + 1u) {
+      acc = acc + weights[row + k] * smem_feat[k];
+    }
+    smem_h1[o] = gelu_tanh(acc);
+  }
+  workgroupBarrier();
+  let v0_base = i * h;
+  let hAligned4 = h & ~3u;
+  for (var o: u32 = lid.x; o < h; o = o + 32u) {
+    var acc = weights[u.off_enc_b2 + o];
+    let row = u.off_enc_w2 + o * h;
+    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {
+      acc = acc + weights[row + k] * smem_h1[k] + weights[row + k + 1u] * smem_h1[k + 1u] + weights[row + k + 2u] * smem_h1[k + 2u] + weights[row + k + 3u] * smem_h1[k + 3u];
+    }
+    for (var k: u32 = hAligned4; k < h; k = k + 1u) {
+      acc = acc + weights[row + k] * smem_h1[k];
+    }
+    v0[v0_base + o] = acc;
+  }
+}
+`;
 
-  const WGSL_NEDO_V2_FIT_FRAMES = [
-    WGSL_NEDO_V2_UNIFORMS,
-    "@group(0) @binding(0) var<uniform> u: NeDOV2Uniforms;",
-    "@group(0) @binding(1) var<storage, read> pos: array<f32>;",
-    "@group(0) @binding(2) var<storage, read> rest_pos: array<f32>;",
-    "@group(0) @binding(3) var<storage, read> csr_row_ptr: array<u32>;",
-    "@group(0) @binding(4) var<storage, read> csr_col_idx: array<u32>;",
-    "@group(0) @binding(5) var<storage, read> rest_frames: array<f32>;",
-    "@group(0) @binding(6) var<storage, read_write> frames: array<f32>;",
-    "fn q_mul(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {",
-    "  return vec4<f32>(",
-    "    a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,",
-    "    a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,",
-    "    a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,",
-    "    a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z",
-    "  );",
-    "}",
-    "@compute @workgroup_size(64, 1, 1)",
-    "fn nedo_v2_fit_frames(@builtin(global_invocation_id) gid: vec3<u32>) {",
-    "  let i = gid.x;",
-    "  if (i >= u.num_verts) { return; }",
-    "  let b = i * 3u;",
-    "  let p0 = vec3<f32>(pos[b], pos[b + 1u], pos[b + 2u]);",
-    "  let r0p = vec3<f32>(rest_pos[b], rest_pos[b + 1u], rest_pos[b + 2u]);",
-    "  let start = csr_row_ptr[i];",
-    "  let end = csr_row_ptr[i + 1u];",
-    "  var a0 = vec3<f32>(0.0);",
-    "  var a1 = vec3<f32>(0.0);",
-    "  var a2 = vec3<f32>(0.0);",
-    "  for (var e: u32 = start; e < end; e = e + 1u) {",
-    "    let jb = csr_col_idx[e] * 3u;",
-    "    let dp = vec3<f32>(pos[jb], pos[jb + 1u], pos[jb + 2u]) - p0;",
-    "    let dr = vec3<f32>(rest_pos[jb], rest_pos[jb + 1u], rest_pos[jb + 2u]) - r0p;",
-    "    a0 = a0 + dp * dr.x;",
-    "    a1 = a1 + dp * dr.y;",
-    "    a2 = a2 + dp * dr.z;",
-    "  }",
-    "  var q = vec4<f32>(0.0, 0.0, 0.0, 1.0);",
-    "  for (var it: u32 = 0u; it < 10u; it = it + 1u) {",
-    "    let xx = q.x * q.x; let yy = q.y * q.y; let zz = q.z * q.z;",
-    "    let xy = q.x * q.y; let xz = q.x * q.z; let yz = q.y * q.z;",
-    "    let wx = q.w * q.x; let wy = q.w * q.y; let wz = q.w * q.z;",
-    "    let r0 = vec3<f32>(1.0 - 2.0 * (yy + zz), 2.0 * (xy + wz), 2.0 * (xz - wy));",
-    "    let r1 = vec3<f32>(2.0 * (xy - wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz + wx));",
-    "    let r2 = vec3<f32>(2.0 * (xz + wy), 2.0 * (yz - wx), 1.0 - 2.0 * (xx + yy));",
-    "    let num = cross(r0, a0) + cross(r1, a1) + cross(r2, a2);",
-    "    let dotSum = dot(r0, a0) + dot(r1, a1) + dot(r2, a2);",
-    "    let numLen = length(num);",
-    "    if (numLen < 1e-8 || !(numLen < 1e10)) { break; }",
-    "    let halfA = 0.5 * atan2(numLen, dotSum);",
-    "    if (abs(halfA) < 1e-5 && it > 0u) { break; }",
-    "    let axis = num / numLen;",
-    "    let dq = vec4<f32>(axis * sin(halfA), cos(halfA));",
-    "    let qn = q_mul(dq, q);",
-    "    let qLen = length(qn);",
-    "    if (qLen > 1e-8) { q = qn / qLen; }",
-    "  }",
-    "  let xx = q.x * q.x; let yy = q.y * q.y; let zz = q.z * q.z;",
-    "  let xy = q.x * q.y; let xz = q.x * q.z; let yz = q.y * q.z;",
-    "  let wx = q.w * q.x; let wy = q.w * q.y; let wz = q.w * q.z;",
-    "  let r0 = vec3<f32>(1.0 - 2.0 * (yy + zz), 2.0 * (xy + wz), 2.0 * (xz - wy));",
-    "  let r1 = vec3<f32>(2.0 * (xy - wz), 1.0 - 2.0 * (xx + zz), 2.0 * (yz + wx));",
-    "  let r2 = vec3<f32>(2.0 * (xz + wy), 2.0 * (yz - wx), 1.0 - 2.0 * (xx + yy));",
-    "  let fb = i * 9u;",
-    "  let ru = vec3<f32>(rest_frames[fb], rest_frames[fb + 1u], rest_frames[fb + 2u]);",
-    "  let rv = vec3<f32>(rest_frames[fb + 3u], rest_frames[fb + 4u], rest_frames[fb + 5u]);",
-    "  let rn = vec3<f32>(rest_frames[fb + 6u], rest_frames[fb + 7u], rest_frames[fb + 8u]);",
-    "  var cu = r0 * ru.x + r1 * ru.y + r2 * ru.z;",
-    "  var cv = r0 * rv.x + r1 * rv.y + r2 * rv.z;",
-    "  var cn = r0 * rn.x + r1 * rn.y + r2 * rn.z;",
-    "  if (!(abs(cu.x + cv.y + cn.z) < 1e10) || dot(cu, cu) < 0.5) { cu = ru; cv = rv; cn = rn; }",
-    "  frames[fb] = cu.x; frames[fb + 1u] = cu.y; frames[fb + 2u] = cu.z;",
-    "  frames[fb + 3u] = cv.x; frames[fb + 4u] = cv.y; frames[fb + 5u] = cv.z;",
-    "  frames[fb + 6u] = cn.x; frames[fb + 7u] = cn.y; frames[fb + 8u] = cn.z;",
-    "}",
-  ].join("\n");
+  // Global-mean pooling of the encoded latents (one thread per channel).
+  const WGSL_NEDO_GLOBAL_MEAN = `${WGSL_NEDO_UNIFORMS}
+@group(0) @binding(0) var<uniform> u: NeDOUniforms;
+@group(0) @binding(1) var<storage, read> v_in: array<f32>;
+@group(0) @binding(2) var<storage, read_write> g_mean: array<f32>;
+@compute @workgroup_size(128, 1, 1)
+fn nedo_global_mean(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let c = gid.x;
+  if (c >= u.latent_dim || u.num_verts == 0u) { return; }
+  var sum: f32 = 0.0;
+  for (var i: u32 = 0u; i < u.num_verts; i = i + 1u) {
+    sum = sum + v_in[i * u.latent_dim + c];
+  }
+  g_mean[c] = sum / f32(u.num_verts);
+}
+`;
 
-  const WGSL_NEDO_V2_RMS_SINGLE = [
-    WGSL_NEDO_V2_UNIFORMS,
-    "@group(0) @binding(0) var<uniform> u: NeDOV2Uniforms;",
-    "@group(0) @binding(1) var<storage, read_write> grad_curr: array<f32>;",
-    "@group(0) @binding(2) var<storage, read> inv_mass: array<f32>;",
-    "@group(0) @binding(3) var<storage, read_write> scale_state: array<f32>;",
-    "var<workgroup> smem_max: array<f32, 256>;",
-    "var<workgroup> smem_sum: array<f32, 256>;",
-    "var<workgroup> smem_cnt: array<u32, 256>;",
-    "@compute @workgroup_size(256, 1, 1)",
-    "fn nedo_v2_rms_single(@builtin(local_invocation_id) lid: vec3<u32>) {",
-    "  let total = 3u * u.num_verts;",
-    "  var local_max: f32 = 0.0;",
-    "  var local_cnt: u32 = 0u;",
-    "  for (var idx: u32 = lid.x; idx < total; idx = idx + 256u) {",
-    "    let v = idx / 3u;",
-    "    var g = grad_curr[idx];",
-    "    if (inv_mass[v] <= 0.0) {",
-    "      grad_curr[idx] = 0.0;",
-    "    } else {",
-    "      let ag = abs(g);",
-    "      if (ag < 1e30) {",
-    "        local_max = max(local_max, ag);",
-    "      } else {",
-    "        grad_curr[idx] = 0.0;",
-    "      }",
-    "      local_cnt = local_cnt + 1u;",
-    "    }",
-    "  }",
-    "  smem_max[lid.x] = local_max;",
-    "  smem_cnt[lid.x] = local_cnt;",
-    "  workgroupBarrier();",
-    "  var step: u32 = 128u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) {",
-    "      smem_max[lid.x] = max(smem_max[lid.x], smem_max[lid.x + step]);",
-    "      smem_cnt[lid.x] = smem_cnt[lid.x] + smem_cnt[lid.x + step];",
-    "    }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let peak = smem_max[0];",
-    "  let free_scalars = smem_cnt[0];",
-    "  let inv_peak = select(0.0, 1.0 / peak, peak > 1e-30 && free_scalars > 0u);",
-    "  var local_sq: f32 = 0.0;",
-    "  if (inv_peak > 0.0) {",
-    "    for (var idx: u32 = lid.x; idx < total; idx = idx + 256u) {",
-    "      let v = idx / 3u;",
-    "      if (inv_mass[v] > 0.0) {",
-    "        let q = grad_curr[idx] * inv_peak;",
-    "        local_sq = local_sq + q * q;",
-    "      }",
-    "    }",
-    "  }",
-    "  smem_sum[lid.x] = local_sq;",
-    "  workgroupBarrier();",
-    "  step = 128u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_sum[lid.x] = smem_sum[lid.x] + smem_sum[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  if (lid.x == 0u) {",
-    "    let minRms = max(u.rms_eps, 1.175494e-38);",
-    "    var rms: f32 = minRms;",
-    "    var invRms: f32 = 0.0;",
-    "    if (inv_peak > 0.0 && free_scalars > 0u) {",
-    "      let safeRms = peak * sqrt(max(smem_sum[0] / f32(free_scalars), 1.175494e-38));",
-    "      if (safeRms > minRms && safeRms < 1e30) {",
-    "        rms = safeRms;",
-    "        invRms = 1.0 / rms;",
-    "      }",
-    "    }",
-    "    scale_state[1] = rms;",
-    "    scale_state[2] = invRms;",
-    "  }",
-    "}",
-  ].join("\n");
+  // Zero-spill 1-vertex-per-workgroup (64-thread) v4 CSR aggregation + FFN:
+  // sqrt_diag edge-weighted neighbor mean, laplacian [v0-mean] and
+  // global-mean context channels, LayerNorm over agg_in = 3h,
+  // agg_in -> 4h -> h FFN in workgroup SRAM, residual add into v1.
+  const WGSL_NEDO_V4_CSR_AGG_FFN = `${WGSL_NEDO_UNIFORMS}
+${WGSL_NEDO_GELU}
+@group(0) @binding(0) var<uniform> u: NeDOUniforms;
+@group(0) @binding(1) var<storage, read> v0: array<f32>;
+@group(0) @binding(2) var<storage, read> csr_row_ptr: array<u32>;
+@group(0) @binding(3) var<storage, read> csr_col_idx: array<u32>;
+@group(0) @binding(4) var<storage, read> weights: array<f32>;
+@group(0) @binding(5) var<storage, read> g_mean: array<f32>;
+@group(0) @binding(6) var<storage, read> sqrt_diag: array<f32>;
+@group(0) @binding(7) var<storage, read_write> v1: array<f32>;
+var<workgroup> smem_m: array<f32, 384>;
+var<workgroup> smem_act: array<f32, 512>;
+var<workgroup> smem_red: array<f32, 64>;
+@compute @workgroup_size(64, 1, 1)
+fn nedo_v4_csr_agg_ffn(
+  @builtin(workgroup_id) wid: vec3<u32>,
+  @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+  let i = wid.y * 65535u + wid.x;
+  let h = u.latent_dim;
+  let agg_in = 3u * h;
+  if (i >= u.num_verts || h == 0u || h > 128u || agg_in > 384u) { return; }
+  let start = csr_row_ptr[i];
+  let end = csr_row_ptr[i + 1u];
+  let deg = end - start;
+  let v_base = i * h;
+  var w_sum: f32 = 0.0;
+  for (var e: u32 = start; e < end; e = e + 1u) {
+    w_sum = w_sum + sqrt_diag[csr_col_idx[e]];
+  }
+  for (var c: u32 = lid.x; c < h; c = c + 64u) {
+    if (deg == 0u || w_sum <= 0.0) {
+      smem_m[c] = v0[v_base + c];
+    } else {
+      var acc: f32 = 0.0;
+      for (var e: u32 = start; e < end; e = e + 1u) {
+        let nb = csr_col_idx[e];
+        acc = acc + sqrt_diag[nb] * v0[nb * h + c];
+      }
+      smem_m[c] = acc / w_sum;
+    }
+  }
+  for (var c: u32 = lid.x; c < h; c = c + 64u) {
+    smem_m[h + c] = v0[v_base + c] - smem_m[c];
+  }
+  for (var c: u32 = lid.x; c < h; c = c + 64u) {
+    smem_m[2u * h + c] = g_mean[c];
+  }
+  workgroupBarrier();
+  var localSum: f32 = 0.0;
+  for (var c: u32 = lid.x; c < agg_in; c = c + 64u) {
+    localSum = localSum + smem_m[c];
+  }
+  smem_red[lid.x] = localSum;
+  workgroupBarrier();
+  var step: u32 = 32u;
+  loop {
+    if (step == 0u) { break; }
+    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }
+    workgroupBarrier();
+    step = step >> 1u;
+  }
+  let mean = smem_red[0] / f32(agg_in);
+  workgroupBarrier();
+  var localVar: f32 = 0.0;
+  for (var c: u32 = lid.x; c < agg_in; c = c + 64u) {
+    let diff = smem_m[c] - mean;
+    localVar = localVar + diff * diff;
+  }
+  smem_red[lid.x] = localVar;
+  workgroupBarrier();
+  step = 32u;
+  loop {
+    if (step == 0u) { break; }
+    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }
+    workgroupBarrier();
+    step = step >> 1u;
+  }
+  let inv_std = 1.0 / sqrt(smem_red[0] / f32(agg_in) + u.ln_eps);
+  workgroupBarrier();
+  for (var c: u32 = lid.x; c < agg_in; c = c + 64u) {
+    smem_m[c] = (smem_m[c] - mean) * inv_std * weights[u.off_agg_ln_w + c] + weights[u.off_agg_ln_b + c];
+  }
+  workgroupBarrier();
+  let h4 = 4u * h;
+  for (var j: u32 = lid.x; j < h4; j = j + 64u) {
+    var pre = weights[u.off_agg_b1 + j];
+    let row1 = u.off_agg_w1 + j * agg_in;
+    for (var k: u32 = 0u; k < agg_in; k = k + 1u) {
+      pre = pre + weights[row1 + k] * smem_m[k];
+    }
+    smem_act[j] = gelu_tanh(pre);
+  }
+  workgroupBarrier();
+  for (var o: u32 = lid.x; o < h; o = o + 64u) {
+    var acc = weights[u.off_agg_b2 + o];
+    let row2 = u.off_agg_w2 + o * h4;
+    for (var k: u32 = 0u; k < h4; k = k + 1u) {
+      acc = acc + weights[row2 + k] * smem_act[k];
+    }
+    v1[v_base + o] = v0[v_base + o] + acc;
+  }
+}
+`;
 
-  const WGSL_NEDO_V2_ENCODE = [
-    WGSL_NEDO_V2_UNIFORMS,
-    WGSL_NEDO_V2_ACT,
-    "@group(0) @binding(0) var<uniform> u: NeDOV2Uniforms;",
-    "@group(0) @binding(1) var<storage, read> grad_curr: array<f32>;",
-    "@group(0) @binding(2) var<storage, read> hist: array<f32>;",
-    "@group(0) @binding(3) var<storage, read> frames: array<f32>;",
-    "@group(0) @binding(4) var<storage, read> scale_state: array<f32>;",
-    "@group(0) @binding(5) var<storage, read> weights: array<f32>;",
-    "@group(0) @binding(6) var<storage, read_write> v0: array<f32>;",
-    "var<workgroup> smem_feat: array<f32, 9>;",
-    "var<workgroup> smem_h1: array<f32, 128>;",
-    "@compute @workgroup_size(64, 1, 1)",
-    "fn nedo_v2_encode(",
-    "  @builtin(workgroup_id) wid: vec3<u32>,",
-    "  @builtin(local_invocation_id) lid: vec3<u32>,",
-    ") {",
-    "  let i = wid.y * 65535u + wid.x;",
-    "  let h = u.latent_dim;",
-    "  if (i >= u.num_verts || h == 0u || h > 128u) { return; }",
-    "  if (lid.x == 0u) {",
-    "    let inv_rms = scale_state[2];",
-    "    let effScale = max(scale_state[0], u.scale_min);",
-    "    let inv_scale = 1.0 / effScale;",
-    "    let fb = i * 9u;",
-    "    let fu = vec3<f32>(frames[fb], frames[fb + 1u], frames[fb + 2u]);",
-    "    let fv = vec3<f32>(frames[fb + 3u], frames[fb + 4u], frames[fb + 5u]);",
-    "    let fnrm = vec3<f32>(frames[fb + 6u], frames[fb + 7u], frames[fb + 8u]);",
-    "    let b = i * 3u;",
-    "    let gc = vec3<f32>(grad_curr[b], grad_curr[b + 1u], grad_curr[b + 2u]) * inv_rms;",
-    "    smem_feat[0] = soft_clip(dot(fu, gc), u.soft_clip);",
-    "    smem_feat[1] = soft_clip(dot(fv, gc), u.soft_clip);",
-    "    smem_feat[2] = soft_clip(dot(fnrm, gc), u.soft_clip);",
-    "    var gp = vec3<f32>(0.0);",
-    "    var dxp = vec3<f32>(0.0);",
-    "    if (u.k_his > 0u) {",
-    "      gp = vec3<f32>(hist[b], hist[b + 1u], hist[b + 2u]) * inv_rms;",
-    "      let db = u.dx_hist_float_offset + b;",
-    "      dxp = vec3<f32>(hist[db], hist[db + 1u], hist[db + 2u]) * inv_scale;",
-    "    }",
-    "    smem_feat[3] = soft_clip(dot(fu, gp), u.soft_clip);",
-    "    smem_feat[4] = soft_clip(dot(fv, gp), u.soft_clip);",
-    "    smem_feat[5] = soft_clip(dot(fnrm, gp), u.soft_clip);",
-    "    smem_feat[6] = soft_clip(dot(fu, dxp), u.soft_clip);",
-    "    smem_feat[7] = soft_clip(dot(fv, dxp), u.soft_clip);",
-    "    smem_feat[8] = soft_clip(dot(fnrm, dxp), u.soft_clip);",
-    "  }",
-    "  workgroupBarrier();",
-    "  for (var o: u32 = lid.x; o < h; o = o + 64u) {",
-    "    var acc = weights[u.off_in_enc0_b + o];",
-    "    let row = u.off_in_enc0_w + o * 9u;",
-    "    for (var k: u32 = 0u; k < 9u; k = k + 1u) {",
-    "      acc = acc + weights[row + k] * smem_feat[k];",
-    "    }",
-    "    smem_h1[o] = silu(acc);",
-    "  }",
-    "  workgroupBarrier();",
-    "  let v0_base = i * h;",
-    "  let hAligned4 = h & ~3u;",
-    "  for (var o: u32 = lid.x; o < h; o = o + 64u) {",
-    "    var acc = weights[u.off_in_enc2_b + o];",
-    "    let row = u.off_in_enc2_w + o * h;",
-    "    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {",
-    "      acc = acc + weights[row + k] * smem_h1[k] + weights[row + k + 1u] * smem_h1[k + 1u] + weights[row + k + 2u] * smem_h1[k + 2u] + weights[row + k + 3u] * smem_h1[k + 3u];",
-    "    }",
-    "    for (var k: u32 = hAligned4; k < h; k = k + 1u) {",
-    "      acc = acc + weights[row + k] * smem_h1[k];",
-    "    }",
-    "    v0[v0_base + o] = acc;",
-    "  }",
-    "}",
-  ].join("\n");
+  // Zero-spill 1-vertex-per-warp (32-thread) v4 Direction Head:
+  // LayerNorm + MLP h -> h -> 5 (xyz dir, log-scale, residual alpha logit).
+  // Output channel 3 (log-scale) is clamped to [-lmax, lmax]; channel 4
+  // (residual alpha logit) is stored raw. Workgroup SRAM only.
+  const WGSL_NEDO_V4_DIR_HEAD = `${WGSL_NEDO_UNIFORMS}
+${WGSL_NEDO_GELU}
+@group(0) @binding(0) var<uniform> u: NeDOUniforms;
+@group(0) @binding(1) var<storage, read> v_in: array<f32>;
+@group(0) @binding(2) var<storage, read> weights: array<f32>;
+@group(0) @binding(3) var<storage, read_write> dir_out: array<f32>;
+var<workgroup> smem_v: array<f32, 128>;
+var<workgroup> smem_r0: array<f32, 32>;
+var<workgroup> smem_r1: array<f32, 32>;
+var<workgroup> smem_r2: array<f32, 32>;
+var<workgroup> smem_r3: array<f32, 32>;
+var<workgroup> smem_r4: array<f32, 32>;
+@compute @workgroup_size(32, 1, 1)
+fn nedo_v4_dir_head(
+  @builtin(workgroup_id) wid: vec3<u32>,
+  @builtin(local_invocation_id) lid: vec3<u32>,
+) {
+  let i = wid.y * 65535u + wid.x;
+  let h = u.latent_dim;
+  if (i >= u.num_verts || h == 0u || h > 128u) { return; }
+  let lmax = select(2.0, u.local_scale_max, u.local_scale_max > 0.0);
+  let v_base = i * h;
+  var localSum: f32 = 0.0;
+  for (var c: u32 = lid.x; c < h; c = c + 32u) {
+    let val = v_in[v_base + c];
+    smem_v[c] = val;
+    localSum = localSum + val;
+  }
+  smem_r0[lid.x] = localSum;
+  workgroupBarrier();
+  var step: u32 = 16u;
+  loop {
+    if (step == 0u) { break; }
+    if (lid.x < step) { smem_r0[lid.x] = smem_r0[lid.x] + smem_r0[lid.x + step]; }
+    workgroupBarrier();
+    step = step >> 1u;
+  }
+  let mean = smem_r0[0] / f32(h);
+  workgroupBarrier();
+  var localVar: f32 = 0.0;
+  for (var c: u32 = lid.x; c < h; c = c + 32u) {
+    let diff = smem_v[c] - mean;
+    localVar = localVar + diff * diff;
+  }
+  smem_r0[lid.x] = localVar;
+  workgroupBarrier();
+  step = 16u;
+  loop {
+    if (step == 0u) { break; }
+    if (lid.x < step) { smem_r0[lid.x] = smem_r0[lid.x] + smem_r0[lid.x + step]; }
+    workgroupBarrier();
+    step = step >> 1u;
+  }
+  let inv_std = 1.0 / sqrt(smem_r0[0] / f32(h) + u.ln_eps);
+  workgroupBarrier();
+  for (var c: u32 = lid.x; c < h; c = c + 32u) {
+    smem_v[c] = (smem_v[c] - mean) * inv_std * weights[u.off_dir_ln_w + c] + weights[u.off_dir_ln_b + c];
+  }
+  workgroupBarrier();
+  let hAligned4 = h & ~3u;
+  var p0: f32 = 0.0;
+  var p1: f32 = 0.0;
+  var p2: f32 = 0.0;
+  var p3: f32 = 0.0;
+  var p4: f32 = 0.0;
+  for (var j: u32 = lid.x; j < h; j = j + 32u) {
+    var pre = weights[u.off_dir_b1 + j];
+    let row1 = u.off_dir_w1 + j * h;
+    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {
+      pre = pre + weights[row1 + k] * smem_v[k] + weights[row1 + k + 1u] * smem_v[k + 1u] + weights[row1 + k + 2u] * smem_v[k + 2u] + weights[row1 + k + 3u] * smem_v[k + 3u];
+    }
+    for (var k: u32 = hAligned4; k < h; k = k + 1u) {
+      pre = pre + weights[row1 + k] * smem_v[k];
+    }
+    let act = gelu_tanh(pre);
+    p0 = p0 + weights[u.off_dir_w2 + j] * act;
+    p1 = p1 + weights[u.off_dir_w2 + h + j] * act;
+    p2 = p2 + weights[u.off_dir_w2 + 2u * h + j] * act;
+    p3 = p3 + weights[u.off_dir_w2 + 3u * h + j] * act;
+    p4 = p4 + weights[u.off_dir_w2 + 4u * h + j] * act;
+  }
+  smem_r0[lid.x] = p0;
+  smem_r1[lid.x] = p1;
+  smem_r2[lid.x] = p2;
+  smem_r3[lid.x] = p3;
+  smem_r4[lid.x] = p4;
+  workgroupBarrier();
+  step = 16u;
+  loop {
+    if (step == 0u) { break; }
+    if (lid.x < step) {
+      smem_r0[lid.x] = smem_r0[lid.x] + smem_r0[lid.x + step];
+      smem_r1[lid.x] = smem_r1[lid.x] + smem_r1[lid.x + step];
+      smem_r2[lid.x] = smem_r2[lid.x] + smem_r2[lid.x + step];
+      smem_r3[lid.x] = smem_r3[lid.x] + smem_r3[lid.x + step];
+      smem_r4[lid.x] = smem_r4[lid.x] + smem_r4[lid.x + step];
+    }
+    workgroupBarrier();
+    step = step >> 1u;
+  }
+  if (lid.x == 0u) {
+    let out_base = i * 5u;
+    dir_out[out_base + 0u] = weights[u.off_dir_b2 + 0u] + smem_r0[0];
+    dir_out[out_base + 1u] = weights[u.off_dir_b2 + 1u] + smem_r1[0];
+    dir_out[out_base + 2u] = weights[u.off_dir_b2 + 2u] + smem_r2[0];
+    let d3 = weights[u.off_dir_b2 + 3u] + smem_r3[0];
+    dir_out[out_base + 3u] = clamp(d3, -lmax, lmax);
+    dir_out[out_base + 4u] = weights[u.off_dir_b2 + 4u] + smem_r4[0];
+  }
+}
+`;
 
-  const WGSL_NEDO_V2_NORM1 = [
-    WGSL_NEDO_V2_UNIFORMS,
-    "@group(0) @binding(0) var<uniform> u: NeDOV2Uniforms;",
-    "@group(0) @binding(1) var<storage, read> v0: array<f32>;",
-    "@group(0) @binding(2) var<storage, read> weights: array<f32>;",
-    "@group(0) @binding(3) var<storage, read_write> v1: array<f32>;",
-    "var<workgroup> smem_x: array<f32, 128>;",
-    "var<workgroup> smem_red: array<f32, 64>;",
-    "@compute @workgroup_size(64, 1, 1)",
-    "fn nedo_v2_norm1(",
-    "  @builtin(workgroup_id) wid: vec3<u32>,",
-    "  @builtin(local_invocation_id) lid: vec3<u32>,",
-    ") {",
-    "  let i = wid.y * 65535u + wid.x;",
-    "  let h = u.latent_dim;",
-    "  if (i >= u.num_verts || h == 0u || h > 128u) { return; }",
-    "  let base = i * h;",
-    "  var localSum: f32 = 0.0;",
-    "  for (var c: u32 = lid.x; c < h; c = c + 64u) {",
-    "    let val = v0[base + c];",
-    "    smem_x[c] = val;",
-    "    localSum = localSum + val;",
-    "  }",
-    "  smem_red[lid.x] = localSum;",
-    "  workgroupBarrier();",
-    "  var step: u32 = 32u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let mean = smem_red[0] / f32(h);",
-    "  workgroupBarrier();",
-    "  var localVar: f32 = 0.0;",
-    "  for (var c: u32 = lid.x; c < h; c = c + 64u) {",
-    "    let diff = smem_x[c] - mean;",
-    "    localVar = localVar + diff * diff;",
-    "  }",
-    "  smem_red[lid.x] = localVar;",
-    "  workgroupBarrier();",
-    "  step = 32u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let inv_std = 1.0 / sqrt(smem_red[0] / f32(h) + u.ln_eps);",
-    "  for (var c: u32 = lid.x; c < h; c = c + 64u) {",
-    "    v1[base + c] = (smem_x[c] - mean) * inv_std * weights[u.off_blk0_norm1_w + c] + weights[u.off_blk0_norm1_b + c];",
-    "  }",
-    "}",
-  ].join("\n");
-
-  const WGSL_NEDO_V2_BLOCK = [
-    WGSL_NEDO_V2_UNIFORMS,
-    WGSL_NEDO_V2_ACT,
-    "@group(0) @binding(0) var<uniform> u: NeDOV2Uniforms;",
-    "@group(0) @binding(1) var<storage, read> v0: array<f32>;",
-    "@group(0) @binding(2) var<storage, read> v1: array<f32>;",
-    "@group(0) @binding(3) var<storage, read> csr_row_ptr: array<u32>;",
-    "@group(0) @binding(4) var<storage, read> csr_col_idx: array<u32>;",
-    "@group(0) @binding(5) var<storage, read> weights: array<f32>;",
-    "@group(0) @binding(6) var<storage, read_write> v_out: array<f32>;",
-    "var<workgroup> smem_m: array<f32, 128>;",
-    "var<workgroup> smem_h: array<f32, 128>;",
-    "var<workgroup> smem_act: array<f32, 512>;",
-    "var<workgroup> smem_red: array<f32, 64>;",
-    "@compute @workgroup_size(64, 1, 1)",
-    "fn nedo_v2_block(",
-    "  @builtin(workgroup_id) wid: vec3<u32>,",
-    "  @builtin(local_invocation_id) lid: vec3<u32>,",
-    ") {",
-    "  let i = wid.y * 65535u + wid.x;",
-    "  let h = u.latent_dim;",
-    "  if (i >= u.num_verts || h == 0u || h > 128u) { return; }",
-    "  let start = csr_row_ptr[i];",
-    "  let end = csr_row_ptr[i + 1u];",
-    "  let inv_count = 1.0 / f32((end - start) + 1u);",
-    "  let v_base = i * h;",
-    "  for (var c: u32 = lid.x; c < h; c = c + 64u) {",
-    "    var acc: f32 = v1[v_base + c];",
-    "    for (var e: u32 = start; e < end; e = e + 1u) {",
-    "      acc = acc + v1[csr_col_idx[e] * h + c];",
-    "    }",
-    "    smem_m[c] = acc * inv_count;",
-    "  }",
-    "  workgroupBarrier();",
-    "  let hAligned4 = h & ~3u;",
-    "  var localSum2: f32 = 0.0;",
-    "  for (var o: u32 = lid.x; o < h; o = o + 64u) {",
-    "    var acc = weights[u.off_blk0_proj_b + o];",
-    "    let row = u.off_blk0_proj_w + o * h;",
-    "    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {",
-    "      acc = acc + weights[row + k] * smem_m[k] + weights[row + k + 1u] * smem_m[k + 1u] + weights[row + k + 2u] * smem_m[k + 2u] + weights[row + k + 3u] * smem_m[k + 3u];",
-    "    }",
-    "    for (var k: u32 = hAligned4; k < h; k = k + 1u) {",
-    "      acc = acc + weights[row + k] * smem_m[k];",
-    "    }",
-    "    let hMid = v0[v_base + o] + acc;",
-    "    smem_h[o] = hMid;",
-    "    localSum2 = localSum2 + hMid;",
-    "  }",
-    "  smem_red[lid.x] = localSum2;",
-    "  workgroupBarrier();",
-    "  var step: u32 = 32u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let mean2 = smem_red[0] / f32(h);",
-    "  workgroupBarrier();",
-    "  var localVar2: f32 = 0.0;",
-    "  for (var c: u32 = lid.x; c < h; c = c + 64u) {",
-    "    let diff = smem_h[c] - mean2;",
-    "    localVar2 = localVar2 + diff * diff;",
-    "  }",
-    "  smem_red[lid.x] = localVar2;",
-    "  workgroupBarrier();",
-    "  step = 32u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let inv_std2 = 1.0 / sqrt(smem_red[0] / f32(h) + u.ln_eps);",
-    "  for (var c: u32 = lid.x; c < h; c = c + 64u) {",
-    "    smem_m[c] = (smem_h[c] - mean2) * inv_std2 * weights[u.off_blk0_norm2_w + c] + weights[u.off_blk0_norm2_b + c];",
-    "  }",
-    "  workgroupBarrier();",
-    "  let h4 = 4u * h;",
-    "  for (var j: u32 = lid.x; j < h4; j = j + 64u) {",
-    "    var pre = weights[u.off_blk0_mlp0_b + j];",
-    "    let row1 = u.off_blk0_mlp0_w + j * h;",
-    "    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {",
-    "      pre = pre + weights[row1 + k] * smem_m[k] + weights[row1 + k + 1u] * smem_m[k + 1u] + weights[row1 + k + 2u] * smem_m[k + 2u] + weights[row1 + k + 3u] * smem_m[k + 3u];",
-    "    }",
-    "    for (var k: u32 = hAligned4; k < h; k = k + 1u) {",
-    "      pre = pre + weights[row1 + k] * smem_m[k];",
-    "    }",
-    "    smem_act[j] = gelu_exact(pre);",
-    "  }",
-    "  workgroupBarrier();",
-    "  var localSumOut: f32 = 0.0;",
-    "  for (var o: u32 = lid.x; o < h; o = o + 64u) {",
-    "    var acc = weights[u.off_blk0_mlp2_b + o];",
-    "    let row2 = u.off_blk0_mlp2_w + o * h4;",
-    "    for (var j: u32 = 0u; j < h4; j = j + 4u) {",
-    "      acc = acc + weights[row2 + j] * smem_act[j] + weights[row2 + j + 1u] * smem_act[j + 1u] + weights[row2 + j + 2u] * smem_act[j + 2u] + weights[row2 + j + 3u] * smem_act[j + 3u];",
-    "    }",
-    "    let post = smem_h[o] + acc;",
-    "    smem_h[o] = post;",
-    "    localSumOut = localSumOut + post;",
-    "  }",
-    "  smem_red[lid.x] = localSumOut;",
-    "  workgroupBarrier();",
-    "  step = 32u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let meanOut = smem_red[0] / f32(h);",
-    "  workgroupBarrier();",
-    "  var localVarOut: f32 = 0.0;",
-    "  for (var c: u32 = lid.x; c < h; c = c + 64u) {",
-    "    let diff = smem_h[c] - meanOut;",
-    "    localVarOut = localVarOut + diff * diff;",
-    "  }",
-    "  smem_red[lid.x] = localVarOut;",
-    "  workgroupBarrier();",
-    "  step = 32u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let inv_stdOut = 1.0 / sqrt(smem_red[0] / f32(h) + u.ln_eps);",
-    "  for (var c: u32 = lid.x; c < h; c = c + 64u) {",
-    "    v_out[v_base + c] = (smem_h[c] - meanOut) * inv_stdOut * weights[u.off_out_norm_w + c] + weights[u.off_out_norm_b + c];",
-    "  }",
-    "}",
-  ].join("\n");
-
-  const WGSL_NEDO_V2_DIR_HEAD = [
-    WGSL_NEDO_V2_UNIFORMS,
-    WGSL_NEDO_V2_ACT,
-    "@group(0) @binding(0) var<uniform> u: NeDOV2Uniforms;",
-    "@group(0) @binding(1) var<storage, read> v_out: array<f32>;",
-    "@group(0) @binding(2) var<storage, read> frames: array<f32>;",
-    "@group(0) @binding(3) var<storage, read> weights: array<f32>;",
-    "@group(0) @binding(4) var<storage, read_write> dir_out: array<f32>;",
-    "var<workgroup> smem_v: array<f32, 128>;",
-    "var<workgroup> smem_h: array<f32, 128>;",
-    "var<workgroup> smem_r0: array<f32, 64>;",
-    "var<workgroup> smem_r1: array<f32, 64>;",
-    "var<workgroup> smem_r2: array<f32, 64>;",
-    "@compute @workgroup_size(64, 1, 1)",
-    "fn nedo_v2_dir_head(",
-    "  @builtin(workgroup_id) wid: vec3<u32>,",
-    "  @builtin(local_invocation_id) lid: vec3<u32>,",
-    ") {",
-    "  let i = wid.y * 65535u + wid.x;",
-    "  let h = u.latent_dim;",
-    "  if (i >= u.num_verts || h == 0u || h > 128u) { return; }",
-    "  let v_base = i * h;",
-    "  for (var c: u32 = lid.x; c < h; c = c + 64u) {",
-    "    smem_v[c] = v_out[v_base + c];",
-    "  }",
-    "  workgroupBarrier();",
-    "  let hAligned4 = h & ~3u;",
-    "  for (var o: u32 = lid.x; o < h; o = o + 64u) {",
-    "    var acc = weights[u.off_dir0_b + o];",
-    "    let row = u.off_dir0_w + o * h;",
-    "    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {",
-    "      acc = acc + weights[row + k] * smem_v[k] + weights[row + k + 1u] * smem_v[k + 1u] + weights[row + k + 2u] * smem_v[k + 2u] + weights[row + k + 3u] * smem_v[k + 3u];",
-    "    }",
-    "    for (var k: u32 = hAligned4; k < h; k = k + 1u) {",
-    "      acc = acc + weights[row + k] * smem_v[k];",
-    "    }",
-    "    smem_h[o] = silu(acc);",
-    "  }",
-    "  workgroupBarrier();",
-    "  var a0: f32 = 0.0; var a1: f32 = 0.0; var a2: f32 = 0.0;",
-    "  let row0 = u.off_dir2_w;",
-    "  let row1 = row0 + h;",
-    "  let row2 = row1 + h;",
-    "  for (var k: u32 = lid.x; k < h; k = k + 64u) {",
-    "    let dv = smem_h[k];",
-    "    a0 = a0 + weights[row0 + k] * dv;",
-    "    a1 = a1 + weights[row1 + k] * dv;",
-    "    a2 = a2 + weights[row2 + k] * dv;",
-    "  }",
-    "  smem_r0[lid.x] = a0; smem_r1[lid.x] = a1; smem_r2[lid.x] = a2;",
-    "  workgroupBarrier();",
-    "  var step: u32 = 32u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) {",
-    "      smem_r0[lid.x] = smem_r0[lid.x] + smem_r0[lid.x + step];",
-    "      smem_r1[lid.x] = smem_r1[lid.x] + smem_r1[lid.x + step];",
-    "      smem_r2[lid.x] = smem_r2[lid.x] + smem_r2[lid.x + step];",
-    "    }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  if (lid.x == 0u) {",
-    "    let z0 = clamp(weights[u.off_dir2_b] + smem_r0[0], -15.0, 15.0);",
-    "    let z1 = clamp(weights[u.off_dir2_b + 1u] + smem_r1[0], -15.0, 15.0);",
-    "    let z2 = clamp(weights[u.off_dir2_b + 2u] + smem_r2[0], -15.0, 15.0);",
-    "    let dl = vec3<f32>(tanh(z0), tanh(z1), tanh(z2));",
-    "    let fb = i * 9u;",
-    "    let fu = vec3<f32>(frames[fb], frames[fb + 1u], frames[fb + 2u]);",
-    "    let fv = vec3<f32>(frames[fb + 3u], frames[fb + 4u], frames[fb + 5u]);",
-    "    let fnrm = vec3<f32>(frames[fb + 6u], frames[fb + 7u], frames[fb + 8u]);",
-    "    let dw = fu * dl.x + fv * dl.y + fnrm * dl.z;",
-    "    let ok = abs(dw.x + dw.y + dw.z) < 1e20;",
-    "    let ob = i * 3u;",
-    "    dir_out[ob] = select(0.0, dw.x, ok);",
-    "    dir_out[ob + 1u] = select(0.0, dw.y, ok);",
-    "    dir_out[ob + 2u] = select(0.0, dw.z, ok);",
-    "  }",
-    "}",
-  ].join("\n");
-
-  const WGSL_NEDO_V2_ENCODE_NORM1 = [
-    WGSL_NEDO_V2_UNIFORMS,
-    WGSL_NEDO_V2_ACT,
-    "@group(0) @binding(0) var<uniform> u: NeDOV2Uniforms;",
-    "@group(0) @binding(1) var<storage, read> grad_curr: array<f32>;",
-    "@group(0) @binding(2) var<storage, read> hist: array<f32>;",
-    "@group(0) @binding(3) var<storage, read> frames: array<f32>;",
-    "@group(0) @binding(4) var<storage, read> scale_state: array<f32>;",
-    "@group(0) @binding(5) var<storage, read> weights: array<f32>;",
-    "@group(0) @binding(6) var<storage, read_write> v0: array<f32>;",
-    "@group(0) @binding(7) var<storage, read_write> v1: array<f32>;",
-    "var<workgroup> smem_feat: array<f32, 9>;",
-    "var<workgroup> smem_h1: array<f32, 128>;",
-    "var<workgroup> smem_v0: array<f32, 128>;",
-    "var<workgroup> smem_red: array<f32, 128>;",
-    "@compute @workgroup_size(128, 1, 1)",
-    "fn nedo_v2_encode_norm1(",
-    "  @builtin(workgroup_id) wid: vec3<u32>,",
-    "  @builtin(local_invocation_id) lid: vec3<u32>,",
-    ") {",
-    "  let i = wid.y * 65535u + wid.x;",
-    "  let h = u.latent_dim;",
-    "  if (i >= u.num_verts || h == 0u || h > 128u) { return; }",
-    "  if (lid.x == 0u) {",
-    "    let inv_rms = scale_state[2];",
-    "    let effScale = max(scale_state[0], u.scale_min);",
-    "    let inv_scale = 1.0 / effScale;",
-    "    let fb = i * 9u;",
-    "    let fu = vec3<f32>(frames[fb], frames[fb + 1u], frames[fb + 2u]);",
-    "    let fv = vec3<f32>(frames[fb + 3u], frames[fb + 4u], frames[fb + 5u]);",
-    "    let fnrm = vec3<f32>(frames[fb + 6u], frames[fb + 7u], frames[fb + 8u]);",
-    "    let b = i * 3u;",
-    "    let gc = vec3<f32>(grad_curr[b], grad_curr[b + 1u], grad_curr[b + 2u]) * inv_rms;",
-    "    smem_feat[0] = soft_clip(dot(fu, gc), u.soft_clip);",
-    "    smem_feat[1] = soft_clip(dot(fv, gc), u.soft_clip);",
-    "    smem_feat[2] = soft_clip(dot(fnrm, gc), u.soft_clip);",
-    "    var gp = vec3<f32>(0.0);",
-    "    var dxp = vec3<f32>(0.0);",
-    "    if (u.k_his > 0u) {",
-    "      gp = vec3<f32>(hist[b], hist[b + 1u], hist[b + 2u]) * inv_rms;",
-    "      let db = u.dx_hist_float_offset + b;",
-    "      dxp = vec3<f32>(hist[db], hist[db + 1u], hist[db + 2u]) * inv_scale;",
-    "    }",
-    "    smem_feat[3] = soft_clip(dot(fu, gp), u.soft_clip);",
-    "    smem_feat[4] = soft_clip(dot(fv, gp), u.soft_clip);",
-    "    smem_feat[5] = soft_clip(dot(fnrm, gp), u.soft_clip);",
-    "    smem_feat[6] = soft_clip(dot(fu, dxp), u.soft_clip);",
-    "    smem_feat[7] = soft_clip(dot(fv, dxp), u.soft_clip);",
-    "    smem_feat[8] = soft_clip(dot(fnrm, dxp), u.soft_clip);",
-    "  }",
-    "  workgroupBarrier();",
-    "  if (lid.x < h) {",
-    "    var acc = weights[u.off_in_enc0_b + lid.x];",
-    "    let row = u.off_in_enc0_w + lid.x * 9u;",
-    "    for (var k: u32 = 0u; k < 9u; k = k + 1u) {",
-    "      acc = acc + weights[row + k] * smem_feat[k];",
-    "    }",
-    "    smem_h1[lid.x] = silu(acc);",
-    "  }",
-    "  workgroupBarrier();",
-    "  let v0_base = i * h;",
-    "  let hAligned4 = h & ~3u;",
-    "  var v0Val: f32 = 0.0;",
-    "  if (lid.x < h) {",
-    "    var acc = weights[u.off_in_enc2_b + lid.x];",
-    "    let row = u.off_in_enc2_w + lid.x * h;",
-    "    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {",
-    "      acc = acc + weights[row + k] * smem_h1[k] + weights[row + k + 1u] * smem_h1[k + 1u] + weights[row + k + 2u] * smem_h1[k + 2u] + weights[row + k + 3u] * smem_h1[k + 3u];",
-    "    }",
-    "    for (var k: u32 = hAligned4; k < h; k = k + 1u) {",
-    "      acc = acc + weights[row + k] * smem_h1[k];",
-    "    }",
-    "    v0Val = acc;",
-    "    v0[v0_base + lid.x] = v0Val;",
-    "    smem_v0[lid.x] = v0Val;",
-    "  }",
-    "  smem_red[lid.x] = select(0.0, v0Val, lid.x < h);",
-    "  workgroupBarrier();",
-    "  var step: u32 = 64u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let mean = smem_red[0] / f32(h);",
-    "  workgroupBarrier();",
-    "  var diff2: f32 = 0.0;",
-    "  if (lid.x < h) {",
-    "    let d = smem_v0[lid.x] - mean;",
-    "    diff2 = d * d;",
-    "  }",
-    "  smem_red[lid.x] = diff2;",
-    "  workgroupBarrier();",
-    "  step = 64u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let inv_std = 1.0 / sqrt(smem_red[0] / f32(h) + u.ln_eps);",
-    "  if (lid.x < h) {",
-    "    v1[v0_base + lid.x] = (smem_v0[lid.x] - mean) * inv_std * weights[u.off_blk0_norm1_w + lid.x] + weights[u.off_blk0_norm1_b + lid.x];",
-    "  }",
-    "}",
-  ].join("\n");
-
-  const WGSL_NEDO_V2_BLOCK_DIR = [
-    WGSL_NEDO_V2_UNIFORMS,
-    WGSL_NEDO_V2_ACT,
-    "@group(0) @binding(0) var<uniform> u: NeDOV2Uniforms;",
-    "@group(0) @binding(1) var<storage, read> v0: array<f32>;",
-    "@group(0) @binding(2) var<storage, read> v1: array<f32>;",
-    "@group(0) @binding(3) var<storage, read> csr_row_ptr: array<u32>;",
-    "@group(0) @binding(4) var<storage, read> csr_col_idx: array<u32>;",
-    "@group(0) @binding(5) var<storage, read> weights: array<f32>;",
-    "@group(0) @binding(6) var<storage, read> frames: array<f32>;",
-    "@group(0) @binding(7) var<storage, read_write> v_out: array<f32>;",
-    "@group(0) @binding(8) var<storage, read_write> dir_out: array<f32>;",
-    "var<workgroup> smem_m: array<f32, 128>;",
-    "var<workgroup> smem_h: array<f32, 128>;",
-    "var<workgroup> smem_act: array<f32, 512>;",
-    "var<workgroup> smem_red: array<f32, 128>;",
-    "@compute @workgroup_size(128, 1, 1)",
-    "fn nedo_v2_block_dir(",
-    "  @builtin(workgroup_id) wid: vec3<u32>,",
-    "  @builtin(local_invocation_id) lid: vec3<u32>,",
-    ") {",
-    "  let i = wid.y * 65535u + wid.x;",
-    "  let h = u.latent_dim;",
-    "  if (i >= u.num_verts || h == 0u || h > 128u) { return; }",
-    "  let start = csr_row_ptr[i];",
-    "  let end = csr_row_ptr[i + 1u];",
-    "  let inv_count = 1.0 / f32((end - start) + 1u);",
-    "  let v_base = i * h;",
-    "  if (lid.x < h) {",
-    "    var acc: f32 = v1[v_base + lid.x];",
-    "    for (var e: u32 = start; e < end; e = e + 1u) {",
-    "      acc = acc + v1[csr_col_idx[e] * h + lid.x];",
-    "    }",
-    "    smem_m[lid.x] = acc * inv_count;",
-    "  }",
-    "  workgroupBarrier();",
-    "  let hAligned4 = h & ~3u;",
-    "  var hMidVal: f32 = 0.0;",
-    "  if (lid.x < h) {",
-    "    var acc = weights[u.off_blk0_proj_b + lid.x];",
-    "    let row = u.off_blk0_proj_w + lid.x * h;",
-    "    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {",
-    "      acc = acc + weights[row + k] * smem_m[k] + weights[row + k + 1u] * smem_m[k + 1u] + weights[row + k + 2u] * smem_m[k + 2u] + weights[row + k + 3u] * smem_m[k + 3u];",
-    "    }",
-    "    for (var k: u32 = hAligned4; k < h; k = k + 1u) {",
-    "      acc = acc + weights[row + k] * smem_m[k];",
-    "    }",
-    "    hMidVal = v0[v_base + lid.x] + acc;",
-    "    smem_h[lid.x] = hMidVal;",
-    "  }",
-    "  smem_red[lid.x] = select(0.0, hMidVal, lid.x < h);",
-    "  workgroupBarrier();",
-    "  var step: u32 = 64u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let mean2 = smem_red[0] / f32(h);",
-    "  workgroupBarrier();",
-    "  var var2: f32 = 0.0;",
-    "  if (lid.x < h) {",
-    "    let d = smem_h[lid.x] - mean2;",
-    "    var2 = d * d;",
-    "  }",
-    "  smem_red[lid.x] = var2;",
-    "  workgroupBarrier();",
-    "  step = 64u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let inv_std2 = 1.0 / sqrt(smem_red[0] / f32(h) + u.ln_eps);",
-    "  if (lid.x < h) {",
-    "    smem_m[lid.x] = (smem_h[lid.x] - mean2) * inv_std2 * weights[u.off_blk0_norm2_w + lid.x] + weights[u.off_blk0_norm2_b + lid.x];",
-    "  }",
-    "  workgroupBarrier();",
-    "  let h4 = 4u * h;",
-    "  for (var j: u32 = lid.x; j < h4; j = j + 128u) {",
-    "    var pre = weights[u.off_blk0_mlp0_b + j];",
-    "    let row1 = u.off_blk0_mlp0_w + j * h;",
-    "    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {",
-    "      pre = pre + weights[row1 + k] * smem_m[k] + weights[row1 + k + 1u] * smem_m[k + 1u] + weights[row1 + k + 2u] * smem_m[k + 2u] + weights[row1 + k + 3u] * smem_m[k + 3u];",
-    "    }",
-    "    for (var k: u32 = hAligned4; k < h; k = k + 1u) {",
-    "      pre = pre + weights[row1 + k] * smem_m[k];",
-    "    }",
-    "    smem_act[j] = gelu_exact(pre);",
-    "  }",
-    "  workgroupBarrier();",
-    "  var postVal: f32 = 0.0;",
-    "  if (lid.x < h) {",
-    "    var acc = weights[u.off_blk0_mlp2_b + lid.x];",
-    "    let row2 = u.off_blk0_mlp2_w + lid.x * h4;",
-    "    for (var j: u32 = 0u; j < h4; j = j + 4u) {",
-    "      acc = acc + weights[row2 + j] * smem_act[j] + weights[row2 + j + 1u] * smem_act[j + 1u] + weights[row2 + j + 2u] * smem_act[j + 2u] + weights[row2 + j + 3u] * smem_act[j + 3u];",
-    "    }",
-    "    postVal = smem_h[lid.x] + acc;",
-    "    smem_h[lid.x] = postVal;",
-    "  }",
-    "  smem_red[lid.x] = select(0.0, postVal, lid.x < h);",
-    "  workgroupBarrier();",
-    "  step = 64u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let meanOut = smem_red[0] / f32(h);",
-    "  workgroupBarrier();",
-    "  var varOut: f32 = 0.0;",
-    "  if (lid.x < h) {",
-    "    let d = smem_h[lid.x] - meanOut;",
-    "    varOut = d * d;",
-    "  }",
-    "  smem_red[lid.x] = varOut;",
-    "  workgroupBarrier();",
-    "  step = 64u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { smem_red[lid.x] = smem_red[lid.x] + smem_red[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  let inv_stdOut = 1.0 / sqrt(smem_red[0] / f32(h) + u.ln_eps);",
-    "  if (lid.x < h) {",
-    "    let outVal = (smem_h[lid.x] - meanOut) * inv_stdOut * weights[u.off_out_norm_w + lid.x] + weights[u.off_out_norm_b + lid.x];",
-    "    v_out[v_base + lid.x] = outVal;",
-    "    smem_m[lid.x] = outVal;",
-    "  }",
-    "  workgroupBarrier();",
-    "  if (lid.x < h) {",
-    "    var acc = weights[u.off_dir0_b + lid.x];",
-    "    let row = u.off_dir0_w + lid.x * h;",
-    "    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {",
-    "      acc = acc + weights[row + k] * smem_m[k] + weights[row + k + 1u] * smem_m[k + 1u] + weights[row + k + 2u] * smem_m[k + 2u] + weights[row + k + 3u] * smem_m[k + 3u];",
-    "    }",
-    "    for (var k: u32 = hAligned4; k < h; k = k + 1u) {",
-    "      acc = acc + weights[row + k] * smem_m[k];",
-    "    }",
-    "    smem_h[lid.x] = silu(acc);",
-    "  }",
-    "  workgroupBarrier();",
-    "  let row0 = u.off_dir2_w;",
-    "  let row1 = row0 + h;",
-    "  let row2 = row1 + h;",
-    "  var a0: f32 = 0.0; var a1: f32 = 0.0; var a2: f32 = 0.0;",
-    "  if (lid.x < h) {",
-    "    let dv = smem_h[lid.x];",
-    "    a0 = weights[row0 + lid.x] * dv;",
-    "    a1 = weights[row1 + lid.x] * dv;",
-    "    a2 = weights[row2 + lid.x] * dv;",
-    "  }",
-    "  smem_act[lid.x] = a0;",
-    "  smem_act[128u + lid.x] = a1;",
-    "  smem_act[256u + lid.x] = a2;",
-    "  workgroupBarrier();",
-    "  step = 64u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) {",
-    "      smem_act[lid.x] = smem_act[lid.x] + smem_act[lid.x + step];",
-    "      smem_act[128u + lid.x] = smem_act[128u + lid.x] + smem_act[128u + lid.x + step];",
-    "      smem_act[256u + lid.x] = smem_act[256u + lid.x] + smem_act[256u + lid.x + step];",
-    "    }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  if (lid.x == 0u) {",
-    "    let z0 = clamp(weights[u.off_dir2_b] + smem_act[0], -15.0, 15.0);",
-    "    let z1 = clamp(weights[u.off_dir2_b + 1u] + smem_act[128u], -15.0, 15.0);",
-    "    let z2 = clamp(weights[u.off_dir2_b + 2u] + smem_act[256u], -15.0, 15.0);",
-    "    let dl = vec3<f32>(tanh(z0), tanh(z1), tanh(z2));",
-    "    let fb = i * 9u;",
-    "    let fu = vec3<f32>(frames[fb], frames[fb + 1u], frames[fb + 2u]);",
-    "    let fv = vec3<f32>(frames[fb + 3u], frames[fb + 4u], frames[fb + 5u]);",
-    "    let fnrm = vec3<f32>(frames[fb + 6u], frames[fb + 7u], frames[fb + 8u]);",
-    "    let dw = fu * dl.x + fv * dl.y + fnrm * dl.z;",
-    "    let ok = abs(dw.x + dw.y + dw.z) < 1e20;",
-    "    let ob = i * 3u;",
-    "    dir_out[ob] = select(0.0, dw.x, ok);",
-    "    dir_out[ob + 1u] = select(0.0, dw.y, ok);",
-    "    dir_out[ob + 2u] = select(0.0, dw.z, ok);",
-    "  }",
-    "}",
-  ].join("\n");
-
-  const WGSL_NEDO_V2_SCALE_FUSED = [
-    WGSL_NEDO_V2_UNIFORMS,
-    WGSL_NEDO_V2_ACT,
-    "@group(0) @binding(0) var<uniform> u: NeDOV2Uniforms;",
-    "@group(0) @binding(1) var<storage, read> v_out: array<f32>;",
-    "@group(0) @binding(2) var<storage, read> weights: array<f32>;",
-    "@group(0) @binding(3) var<storage, read_write> scale_state: array<f32>;",
-    "var<workgroup> pool_smem: array<f32, 256>;",
-    "var<workgroup> v_bar: array<f32, 128>;",
-    "var<workgroup> reduce_buf: array<f32, 256>;",
-    "@compute @workgroup_size(256, 1, 1)",
-    "fn nedo_v2_scale_fused(@builtin(local_invocation_id) lid: vec3<u32>) {",
-    "  let h = u.latent_dim;",
-    "  if (h == 0u || h > 128u) { return; }",
-    "  let nRows = 256u / h;",
-    "  let laneR = lid.x / h;",
-    "  let laneC = lid.x - laneR * h;",
-    "  var pAcc: f32 = 0.0;",
-    "  if (laneR < nRows) {",
-    "    for (var i: u32 = laneR; i < u.num_verts; i = i + nRows) {",
-    "      pAcc = pAcc + v_out[i * h + laneC];",
-    "    }",
-    "  }",
-    "  pool_smem[lid.x] = pAcc;",
-    "  workgroupBarrier();",
-    "  let inv_n = 1.0 / max(f32(u.num_verts), 1.0);",
-    "  if (lid.x < h) {",
-    "    var s: f32 = 0.0;",
-    "    for (var r: u32 = 0u; r < nRows; r = r + 1u) { s = s + pool_smem[r * h + lid.x]; }",
-    "    v_bar[lid.x] = s * inv_n;",
-    "  }",
-    "  workgroupBarrier();",
-    "  var contrib: f32 = 0.0;",
-    "  if (lid.x < h) {",
-    "    var pre = weights[u.off_scale0_b + lid.x];",
-    "    let row = u.off_scale0_w + lid.x * h;",
-    "    let hAligned4 = h & ~3u;",
-    "    for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {",
-    "      pre = pre + weights[row + k] * v_bar[k] + weights[row + k + 1u] * v_bar[k + 1u] + weights[row + k + 2u] * v_bar[k + 2u] + weights[row + k + 3u] * v_bar[k + 3u];",
-    "    }",
-    "    for (var k: u32 = hAligned4; k < h; k = k + 1u) { pre = pre + weights[row + k] * v_bar[k]; }",
-    "    contrib = weights[u.off_scale2_w + lid.x] * silu(pre);",
-    "  }",
-    "  reduce_buf[lid.x] = contrib;",
-    "  workgroupBarrier();",
-    "  var step: u32 = 128u;",
-    "  loop {",
-    "    if (step == 0u) { break; }",
-    "    if (lid.x < step) { reduce_buf[lid.x] = reduce_buf[lid.x] + reduce_buf[lid.x + step]; }",
-    "    workgroupBarrier();",
-    "    step = step >> 1u;",
-    "  }",
-    "  if (lid.x == 0u) {",
-    "    let raw_c = weights[u.off_scale2_b] + reduce_buf[0];",
-    "    let c = select(0.0, raw_c, abs(raw_c) < 1e30);",
-    "    var delta: f32 = 0.0;",
-    "    if (u.scale_response == 0u) {",
-    "      delta = 2.0 * tanh(clamp(0.5 * c, -15.0, 15.0)) - 1.0;",
-    "    } else {",
-    "      delta = -log(1.0 + exp(clamp(c, -20.0, 20.0)));",
-    "    }",
-    "    delta = clamp(delta, -u.max_log_scale_delta, u.max_log_scale_delta);",
-    "    let sp_raw = scale_state[0];",
-    "    let s_prev = select(u.scale_init, sp_raw, sp_raw > 0.0 && sp_raw < 1e30);",
-    "    let s_new = clamp(s_prev * exp(delta), u.scale_min, u.scale_max);",
-    "    scale_state[0] = s_new;",
-    "    scale_state[2] = delta;",
-    "    scale_state[3] = s_prev;",
-    "  }",
-    "}",
-  ].join("\n");
+  // v4 scale application: residual-skip (stride 5,
+  // u_i = s * exp(clamped log-scale),
+  // u_i * rms_p * r - alpha * p_curr with alpha = 0.5*sigmoid(r4)).
+  const WGSL_NEDO_V4_APPLY_SCALE = `${WGSL_NEDO_UNIFORMS}
+@group(0) @binding(0) var<uniform> u: NeDOUniforms;
+@group(0) @binding(1) var<storage, read> dir_out: array<f32>;
+@group(0) @binding(2) var<storage, read> scale_state: array<f32>;
+@group(0) @binding(3) var<storage, read> p_curr: array<f32>;
+@group(0) @binding(4) var<storage, read> inv_mass: array<f32>;
+@group(0) @binding(5) var<storage, read_write> dx_pred: array<f32>;
+@compute @workgroup_size(64, 1, 1)
+fn nedo_v4_apply_scale(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= u.num_verts) { return; }
+  let base3 = i * 3u;
+  if (inv_mass[i] <= 0.0) {
+    dx_pred[base3 + 0u] = 0.0;
+    dx_pred[base3 + 1u] = 0.0;
+    dx_pred[base3 + 2u] = 0.0;
+    return;
+  }
+  let base = i * 5u;
+  let r0 = dir_out[base];
+  let r1 = dir_out[base + 1u];
+  let r2 = dir_out[base + 2u];
+  let r3 = dir_out[base + 3u];
+  let r4 = dir_out[base + 4u];
+  let lmax = select(2.0, u.local_scale_max, u.local_scale_max > 0.0);
+  let u_i = scale_state[0] * exp(clamp(r3, -lmax, lmax));
+  let rms_p = scale_state[4];
+  let alpha = 0.5 / (1.0 + exp(-clamp(r4, -12.0, 12.0)));
+  dx_pred[base3 + 0u] = u_i * rms_p * r0 - alpha * p_curr[base3];
+  dx_pred[base3 + 1u] = u_i * rms_p * r1 - alpha * p_curr[base3 + 1u];
+  dx_pred[base3 + 2u] = u_i * rms_p * r2 - alpha * p_curr[base3 + 2u];
+}
+`;
 
   // =========================================================================
   // Part 2: Elio-Compatible Deformable Physics, Collision & DAT WGSL Shaders
@@ -3339,144 +2516,254 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
     "}",
   ].join("\n");
 
-  // Fused nedo_apply_scale + dat_truncate_and_update (reads dir_out + scale_state directly,
-  // eliminates dx_pred round-trip & 1 dispatch/iter when planeCount == 0, exactly 8 storage buffers).
-  const WGSL_DAT_UPDATE_FUSED_NEDO = [
-    WGSL_COLLIDER_STRUCT,
-    "struct DATParams {",
-    "  vertCount: u32,",
-    "  colliderCount: u32,",
-    "  planeCount: u32,",
-    "  kHis: u32,",
-    "  solverMode: u32,",
-    "  collisionMode: u32,",
-    "  dxHistFloatOffset: u32,",
-    "  useAnchorLimit: u32,",
-    "  gamma: f32,",
-    "  queryRadius: f32,",
-    "  stepScale: f32,",
-    "  gdStepSize: f32,",
-    "  maxStepLen: f32,",
-    "  _pad0: f32,",
-    "  _pad1: f32,",
-    "  _pad2: f32,",
-    "}",
-    "@group(0) @binding(0) var<uniform> params: DATParams;",
-    "@group(0) @binding(1) var<storage, read_write> pos: array<f32>;",
-    "@group(0) @binding(2) var<storage, read> pos_anchor: array<f32>;",
-    "@group(0) @binding(3) var<storage, read> dir_out: array<f32>;",
-    "@group(0) @binding(4) var<storage, read> grad: array<f32>;",
-    "@group(0) @binding(5) var<storage, read> inv_mass: array<f32>;",
-    "@group(0) @binding(6) var<storage, read> colliders: array<ColliderRecord>;",
-    "@group(0) @binding(7) var<storage, read> scale_state: array<f32>;",
-    "@group(0) @binding(8) var<storage, read_write> hist: array<f32>;",
-    "fn shift_hist_slot_major_f(vertIdx: u32, n: u32, kHis: u32, baseOff: u32, v: vec3<f32>) {",
-    "  if (kHis == 0u) { return; }",
-    "  var s: u32 = kHis - 1u;",
-    "  loop {",
-    "    if (s == 0u) { break; }",
-    "    let dst = baseOff + (s * n + vertIdx) * 3u;",
-    "    let src = baseOff + ((s - 1u) * n + vertIdx) * 3u;",
-    "    hist[dst] = hist[src];",
-    "    hist[dst + 1u] = hist[src + 1u];",
-    "    hist[dst + 2u] = hist[src + 2u];",
-    "    s = s - 1u;",
-    "  }",
-    "  let slot0 = baseOff + vertIdx * 3u;",
-    "  hist[slot0] = v.x;",
-    "  hist[slot0 + 1u] = v.y;",
-    "  hist[slot0 + 2u] = v.z;",
-    "}",
-    "@compute @workgroup_size(64, 1, 1)",
-    "fn dat_update_fused_nedo(@builtin(global_invocation_id) gid: vec3<u32>) {",
-    "  let i = gid.x;",
-    "  let n = params.vertCount;",
-    "  if (i >= n) { return; }",
-    "  let b = i * 3u;",
-    "  let im = inv_mass[i];",
-    "  if (im <= 0.0) {",
-    "    let zero3 = vec3<f32>(0.0, 0.0, 0.0);",
-    "    shift_hist_slot_major_f(i, n, params.kHis, 0u, zero3);",
-    "    shift_hist_slot_major_f(i, n, params.kHis, params.dxHistFloatOffset, zero3);",
-    "    return;",
-    "  }",
-    "  let x = vec3<f32>(pos[b], pos[b + 1u], pos[b + 2u]);",
-    "  let xAnchor = vec3<f32>(pos_anchor[b], pos_anchor[b + 1u], pos_anchor[b + 2u]);",
-    "  let g = vec3<f32>(grad[b], grad[b + 1u], grad[b + 2u]);",
-    "  let effScale = params.stepScale * scale_state[0];",
-    "  var dxCand = effScale * vec3<f32>(dir_out[b], dir_out[b + 1u], dir_out[b + 2u]);",
-    "  let candNorm = length(dxCand);",
-    "  if (params.maxStepLen > 0.0 && candNorm > params.maxStepLen) {",
-    "    dxCand = dxCand * (params.maxStepLen / candNorm);",
-    "  }",
-    "  let gamma = clamp(params.gamma, 0.01, 0.999);",
-    "  var alpha: f32 = 1.0;",
-    "  if (params.collisionMode != 0u) {",
-    "    for (var ci: u32 = 0u; ci < params.colliderCount; ci = ci + 1u) {",
-    "      let col = colliders[ci];",
-    "      if (col.c.x > 0.0 && col.c.w >= -0.5) {",
-    "        let ev = eval_collider(col, x);",
-    "        let rc = col.c.z;",
-    "        if (ev.dist < rc + params.queryRadius) {",
-    "          let vn = dot(ev.nrm, dxCand);",
-    "          if (vn < -1e-10) {",
-    "            let d0 = ev.dist - rc;",
-    "            if (d0 <= 0.0) { alpha = 0.0; }",
-    "            else { alpha = min(alpha, gamma * d0 / (-vn)); }",
-    "          }",
-    "        }",
-    "      }",
-    "    }",
-    "    if (params.useAnchorLimit != 0u && params.queryRadius > 0.0) {",
-    "      let rAllow = 0.5 * gamma * params.queryRadius;",
-    "      let dA = x - xAnchor;",
-    "      let candOffset = dA + alpha * dxCand;",
-    "      let rAllow2 = rAllow * rAllow;",
-    "      if (dot(candOffset, candOffset) > rAllow2) {",
-    "        let qa = dot(dxCand, dxCand);",
-    "        if (qa > 1e-12) {",
-    "          let qb = dot(dA, dxCand);",
-    "          let qc = dot(dA, dA) - rAllow2;",
-    "          if (qc <= 0.0) {",
-    "            let disc = max(qb * qb - qa * qc, 0.0);",
-    "            let tBall = (-qb + sqrt(disc)) / qa;",
-    "            alpha = min(alpha, max(tBall, 0.0));",
-    "          } else if (qb < 0.0) {",
-    "            alpha = min(alpha, max(-qb / qa, 0.0));",
-    "          } else {",
-    "            alpha = 0.0;",
-    "          }",
-    "        }",
-    "      }",
-    "    }",
-    "  }",
-    "  alpha = clamp(alpha, 0.0, 1.0);",
-    "  var dxActual = alpha * dxCand;",
-    "  var xNew = x + dxActual;",
-    "  // Kinematic DAT depenetration projection: guarantees zero clipping even when moving colliders sweep into vertices.",
-    "  if (params.collisionMode != 0u) {",
-    "    for (var ci: u32 = 0u; ci < params.colliderCount; ci = ci + 1u) {",
-    "      let col = colliders[ci];",
-    "      if (col.c.x > 0.0 && col.c.w >= -0.5) {",
-    "        let evNew = eval_collider(col, xNew);",
-    "        let rc = col.c.z;",
-    "        if (evNew.dist < rc) {",
-    "          xNew = xNew + (rc - evNew.dist) * evNew.nrm;",
-    "        }",
-    "      }",
-    "    }",
-    "    dxActual = xNew - x;",
-    "  }",
-    "  pos[b] = xNew.x;",
-    "  pos[b + 1u] = xNew.y;",
-    "  pos[b + 2u] = xNew.z;",
-    "  shift_hist_slot_major_f(i, n, params.kHis, 0u, g);",
-    "  shift_hist_slot_major_f(i, n, params.kHis, params.dxHistFloatOffset, dxActual);",
-    "}",
-  ].join("\n");
+  // Curvature diagonal Hessian (eos/runtime/nedo/sim.go:1197-1460): per-vertex
+  // diag_h = inertial/target (free verts) + membrane/tet + hinge (all verts)
+  // + analytical contact/friction (free verts). Feeds the v4 stats shaders.
+  const WGSL_DIAG_H_CLOTH = `${WGSL_COLLIDER_STRUCT}
+struct DiagHClothParams {
+  vertCount: u32,
+  colliderCount: u32,
+  hasHinges: u32,
+  triRowOff: u32,
+  triIncOff: u32,
+  triSlotOff: u32,
+  triVOff: u32,
+  hingeRowOff: u32,
+  hingeIncOff: u32,
+  hingeSlotOff: u32,
+  hingeVOff: u32,
+  triDmInvOff: u32,
+  triAreaOff: u32,
+  hingeWeightOff: u32,
+  _pad0: u32,
+  _pad1: u32,
+  invDt2: f32,
+  targetStiffness: f32,
+  mu: f32,
+  lam: f32,
+  thickness: f32,
+  kb: f32,
+  frictionEps: f32,
+  _pad2: f32,
+}
+@group(0) @binding(0) var<uniform> params: DiagHClothParams;
+@group(0) @binding(1) var<storage, read> pos: array<f32>;
+@group(0) @binding(2) var<storage, read> pos_prev: array<f32>;
+@group(0) @binding(3) var<storage, read> inv_mass: array<f32>;
+@group(0) @binding(4) var<storage, read> target_weight: array<f32>;
+@group(0) @binding(5) var<storage, read> topo_u32: array<u32>;
+@group(0) @binding(6) var<storage, read> rest_f32: array<f32>;
+@group(0) @binding(7) var<storage, read> colliders: array<ColliderRecord>;
+@group(0) @binding(8) var<storage, read_write> diag_h: array<f32>;
+@compute @workgroup_size(64, 1, 1)
+fn diag_h_cloth(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= params.vertCount) { return; }
+  let im = inv_mass[i];
+  var hAcc: f32 = 0.0;
+  if (im > 0.0) {
+    hAcc += (1.0 / im) * params.invDt2 + params.targetStiffness * target_weight[i];
+  }
+  let tStart = topo_u32[params.triRowOff + i];
+  let tEnd = topo_u32[params.triRowOff + i + 1u];
+  for (var k: u32 = tStart; k < tEnd; k = k + 1u) {
+    let t = topo_u32[params.triIncOff + k];
+    let slot = topo_u32[params.triSlotOff + k];
+    let db = params.triDmInvOff + t * 4u;
+    let b00 = rest_f32[db];
+    let b01 = rest_f32[db + 1u];
+    let b10 = rest_f32[db + 2u];
+    let b11 = rest_f32[db + 3u];
+    let stiff = rest_f32[params.triAreaOff + t] * params.thickness * (params.mu + params.lam);
+    var diagTerm: f32 = 0.0;
+    if (slot == 0u) {
+      let s0 = b00 + b10;
+      let s1 = b01 + b11;
+      diagTerm = s0 * s0 + s1 * s1;
+    } else if (slot == 1u) {
+      diagTerm = b00 * b00 + b01 * b01;
+    } else {
+      diagTerm = b10 * b10 + b11 * b11;
+    }
+    hAcc += stiff * diagTerm;
+  }
+  if (params.hasHinges != 0u) {
+    let hStart = topo_u32[params.hingeRowOff + i];
+    let hEnd = topo_u32[params.hingeRowOff + i + 1u];
+    for (var k: u32 = hStart; k < hEnd; k = k + 1u) {
+      let h = topo_u32[params.hingeIncOff + k];
+      let slot = topo_u32[params.hingeSlotOff + k];
+      let hvb = params.hingeVOff + h * 4u;
+      let i0 = topo_u32[hvb] * 3u;
+      let i1 = topo_u32[hvb + 1u] * 3u;
+      let i2 = topo_u32[hvb + 2u] * 3u;
+      let i3 = topo_u32[hvb + 3u] * 3u;
+      let x0 = vec3<f32>(pos[i0], pos[i0 + 1u], pos[i0 + 2u]);
+      let x1 = vec3<f32>(pos[i1], pos[i1 + 1u], pos[i1 + 2u]);
+      let x2 = vec3<f32>(pos[i2], pos[i2 + 1u], pos[i2 + 2u]);
+      let x3 = vec3<f32>(pos[i3], pos[i3 + 1u], pos[i3 + 2u]);
+      let e = x1 - x0;
+      let e1 = x2 - x0;
+      let e2 = x3 - x0;
+      let eLen2 = dot(e, e);
+      let n1 = cross(e, e1);
+      let n2 = cross(e2, e);
+      let n1Len2 = dot(n1, n1);
+      let n2Len2 = dot(n2, n2);
+      if (eLen2 > 1e-10 && n1Len2 > 1e-10 && n2Len2 > 1e-10) {
+        let eLen = sqrt(eLen2);
+        let g2 = (-eLen / n1Len2) * n1;
+        let g3 = (-eLen / n2Len2) * n2;
+        let w1 = dot(e1, e) / eLen2;
+        let w2 = dot(e2, e) / eLen2;
+        let g1 = -w1 * g2 - w2 * g3;
+        let g0 = -g1 - g2 - g3;
+        var gSlot = g0;
+        if (slot == 1u) { gSlot = g1; }
+        else if (slot == 2u) { gSlot = g2; }
+        else if (slot == 3u) { gSlot = g3; }
+        hAcc += params.kb * rest_f32[params.hingeWeightOff + h] * dot(gSlot, gSlot);
+      }
+    }
+  }
+  if (im > 0.0 && params.colliderCount > 0u) {
+    let bi = i * 3u;
+    let x = vec3<f32>(pos[bi], pos[bi + 1u], pos[bi + 2u]);
+    let xPrev = vec3<f32>(pos_prev[bi], pos_prev[bi + 1u], pos_prev[bi + 2u]);
+    let dxStep = x - xPrev;
+    let eps = max(params.frictionEps, 1e-8);
+    for (var ci: u32 = 0u; ci < params.colliderCount; ci = ci + 1u) {
+      let col = colliders[ci];
+      let kc = col.c.x;
+      let muF = col.c.y;
+      let rc = col.c.z;
+      let flags = col.c.w;
+      if (kc > 0.0 && flags >= -0.5) {
+        let ev = eval_collider(col, x);
+        if (ev.dist < rc) {
+          let gap = rc - ev.dist;
+          let normalMag = 3.0 * kc * gap * gap;
+          hAcc += 6.0 * kc * gap;
+          if (muF > 0.0) {
+            let uTan = dxStep - dot(dxStep, ev.nrm) * ev.nrm;
+            let slip = length(uTan);
+            var fScale: f32 = 0.0;
+            if (slip < eps) { fScale = (2.0 - slip / eps) / eps; }
+            else { fScale = 1.0 / slip; }
+            hAcc += muF * normalMag * fScale;
+          }
+        }
+      }
+    }
+  }
+  diag_h[i] = hAcc;
+}
+`;
+
+  const WGSL_DIAG_H_TET = `${WGSL_COLLIDER_STRUCT}
+struct DiagHTetParams {
+  vertCount: u32,
+  colliderCount: u32,
+  tetRowOff: u32,
+  tetIncOff: u32,
+  tetSlotOff: u32,
+  tetVOff: u32,
+  tetDmInvOff: u32,
+  tetVolOff: u32,
+  invDt2: f32,
+  targetStiffness: f32,
+  mu: f32,
+  lam: f32,
+  frictionEps: f32,
+  _pad0: f32,
+  _pad1: f32,
+  _pad2: f32,
+}
+@group(0) @binding(0) var<uniform> params: DiagHTetParams;
+@group(0) @binding(1) var<storage, read> pos: array<f32>;
+@group(0) @binding(2) var<storage, read> pos_prev: array<f32>;
+@group(0) @binding(3) var<storage, read> inv_mass: array<f32>;
+@group(0) @binding(4) var<storage, read> target_weight: array<f32>;
+@group(0) @binding(5) var<storage, read> topo_u32: array<u32>;
+@group(0) @binding(6) var<storage, read> rest_f32: array<f32>;
+@group(0) @binding(7) var<storage, read> colliders: array<ColliderRecord>;
+@group(0) @binding(8) var<storage, read_write> diag_h: array<f32>;
+@compute @workgroup_size(64, 1, 1)
+fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.x;
+  if (i >= params.vertCount) { return; }
+  let im = inv_mass[i];
+  var hAcc: f32 = 0.0;
+  if (im > 0.0) {
+    hAcc += (1.0 / im) * params.invDt2 + params.targetStiffness * target_weight[i];
+  }
+  let tStart = topo_u32[params.tetRowOff + i];
+  let tEnd = topo_u32[params.tetRowOff + i + 1u];
+  for (var k: u32 = tStart; k < tEnd; k = k + 1u) {
+    let t = topo_u32[params.tetIncOff + k];
+    let slot = topo_u32[params.tetSlotOff + k];
+    let db = params.tetDmInvOff + t * 9u;
+    let b00 = rest_f32[db];
+    let b01 = rest_f32[db + 1u];
+    let b02 = rest_f32[db + 2u];
+    let b10 = rest_f32[db + 3u];
+    let b11 = rest_f32[db + 4u];
+    let b12 = rest_f32[db + 5u];
+    let b20 = rest_f32[db + 6u];
+    let b21 = rest_f32[db + 7u];
+    let b22 = rest_f32[db + 8u];
+    let stiff = rest_f32[params.tetVolOff + t] * (params.mu + params.lam);
+    var diagTerm: f32 = 0.0;
+    if (slot == 0u) {
+      let s0 = b00 + b10 + b20;
+      let s1 = b01 + b11 + b21;
+      let s2 = b02 + b12 + b22;
+      diagTerm = s0 * s0 + s1 * s1 + s2 * s2;
+    } else if (slot == 1u) {
+      diagTerm = b00 * b00 + b01 * b01 + b02 * b02;
+    } else if (slot == 2u) {
+      diagTerm = b10 * b10 + b11 * b11 + b12 * b12;
+    } else {
+      diagTerm = b20 * b20 + b21 * b21 + b22 * b22;
+    }
+    hAcc += stiff * diagTerm;
+  }
+  if (im > 0.0 && params.colliderCount > 0u) {
+    let bi = i * 3u;
+    let x = vec3<f32>(pos[bi], pos[bi + 1u], pos[bi + 2u]);
+    let xPrev = vec3<f32>(pos_prev[bi], pos_prev[bi + 1u], pos_prev[bi + 2u]);
+    let dxStep = x - xPrev;
+    let eps = max(params.frictionEps, 1e-8);
+    for (var ci: u32 = 0u; ci < params.colliderCount; ci = ci + 1u) {
+      let col = colliders[ci];
+      let kc = col.c.x;
+      let muF = col.c.y;
+      let rc = col.c.z;
+      let flags = col.c.w;
+      if (kc > 0.0 && flags >= -0.5) {
+        let ev = eval_collider(col, x);
+        if (ev.dist < rc) {
+          let gap = rc - ev.dist;
+          let normalMag = 3.0 * kc * gap * gap;
+          hAcc += 6.0 * kc * gap;
+          if (muF > 0.0) {
+            let uTan = dxStep - dot(dxStep, ev.nrm) * ev.nrm;
+            let slip = length(uTan);
+            var fScale: f32 = 0.0;
+            if (slip < eps) { fScale = (2.0 - slip / eps) / eps; }
+            else { fScale = 1.0 / slip; }
+            hAcc += muF * normalMag * fScale;
+          }
+        }
+      }
+    }
+  }
+  diag_h[i] = hAcc;
+}
+`;
 
   // Uses exactly 8 storage buffers (pos, pos_anchor, dx_pred, grad, inv_mass, colliders, planes, hist)
-  // and shifts K_his history in slot-major order (slot * vertCount + i) * 3u to match nedo_encode_mlp!
+  // and shifts K_his history in slot-major order (slot * vertCount + i) * 3u to match nedo_v4_encode_mlp!
   const WGSL_DAT_TRUNCATE_AND_UPDATE = [
     WGSL_COLLIDER_STRUCT,
     "struct DATParams {",
@@ -3986,32 +3273,16 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
     return Math.min(max, Math.max(min, n));
   }
 
-  function defaultNeDOConfig(latentDim = 32, arch = NEDO_ARCH_V1): NeDOConfig {
-    const h = clampInt(latentDim, arch === NEDO_ARCH_V2_NEWTON ? 96 : 32, 1, NEDO_MAX_LATENT_DIM);
-    if (arch === NEDO_ARCH_V2_NEWTON) {
-      return {
-        arch: NEDO_ARCH_V2_NEWTON,
-        latent_dim: h,
-        k_his: 1,
-        input_dim: 9,
-        activation: NEDO_ACTIVATION_SILU_GELU,
-        layer_norm_eps: DEFAULT_LN_EPS,
-        scale_init: DEFAULT_SCALE_INIT,
-        rms_eps: 1.175494e-38,
-        max_log_scale_delta: 3.0,
-        scale_min: DEFAULT_SCALE_MIN,
-        scale_max: DEFAULT_SCALE_MAX,
-        soft_clip: 10.0,
-        history_at_step_start: "clear",
-        initialization: "inertia-velocity-only",
-        scale_response: "original",
-      };
-    }
+  function effectiveLocalScaleMax(cfg: NeDOConfig): number {
+    return cfg.local_scale_max && cfg.local_scale_max > 0 ? cfg.local_scale_max : DEFAULT_LOCAL_SCALE_MAX;
+  }
+
+  function defaultNeDOConfig(latentDim = 32): NeDOConfig {
     return {
-      arch: NEDO_ARCH_V1,
-      latent_dim: h,
-      k_his: DEFAULT_K_HIS,
-      input_dim: 3 + 6 * DEFAULT_K_HIS,
+      arch: NEDO_ARCH_V4,
+      latent_dim: clampInt(latentDim, 32, 1, NEDO_MAX_LATENT_DIM),
+      k_his: 4,
+      input_dim: 31,
       activation: NEDO_ACTIVATION_GELU_TANH,
       layer_norm_eps: DEFAULT_LN_EPS,
       scale_init: DEFAULT_SCALE_INIT,
@@ -4019,22 +3290,35 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       max_log_scale_delta: DEFAULT_MAX_LOG_SCALE_DELTA,
       scale_min: DEFAULT_SCALE_MIN,
       scale_max: DEFAULT_SCALE_MAX,
+      num_agg_layers: 4,
+      laplacian_agg: true,
+      global_context: true,
+      local_scale: true,
+      local_scale_max: DEFAULT_LOCAL_SCALE_MAX,
+      curvature_precond: true,
+      edge_weight_agg: true,
+      residual_skip: true,
     };
   }
 
   function normalizeNeDOConfig(raw: Partial<NeDOConfig> | null | undefined, fallbackLatent = 96): NeDOConfig {
-    const rawArch = raw && typeof raw.arch === "string" && raw.arch ? raw.arch : NEDO_ARCH_V1;
-    const base = defaultNeDOConfig(raw && raw.latent_dim ? raw.latent_dim : (rawArch === NEDO_ARCH_V2_NEWTON ? 96 : fallbackLatent), rawArch);
+    const base = defaultNeDOConfig(raw && raw.latent_dim ? raw.latent_dim : fallbackLatent);
     if (raw) {
       if (typeof raw.arch === "string" && raw.arch) base.arch = raw.arch;
       if (Number.isFinite(raw.latent_dim)) base.latent_dim = Math.trunc(Number(raw.latent_dim));
       if (Number.isFinite(raw.k_his)) base.k_his = Math.trunc(Number(raw.k_his));
+      if (Number.isFinite(raw.num_agg_layers)) base.num_agg_layers = Math.trunc(Number(raw.num_agg_layers));
+      if (typeof raw.laplacian_agg === "boolean") base.laplacian_agg = raw.laplacian_agg;
+      if (typeof raw.local_scale === "boolean") base.local_scale = raw.local_scale;
+      if (typeof raw.global_context === "boolean") base.global_context = raw.global_context;
+      if (Number.isFinite(raw.local_scale_max)) base.local_scale_max = Number(raw.local_scale_max);
+      if (typeof raw.curvature_precond === "boolean") base.curvature_precond = raw.curvature_precond;
+      if (typeof raw.edge_weight_agg === "boolean") base.edge_weight_agg = raw.edge_weight_agg;
+      if (typeof raw.residual_skip === "boolean") base.residual_skip = raw.residual_skip;
       if (Number.isFinite(raw.input_dim)) {
         base.input_dim = Math.trunc(Number(raw.input_dim));
-      } else if (base.arch === NEDO_ARCH_V2_NEWTON) {
-        base.input_dim = 9;
       } else {
-        base.input_dim = 3 + 6 * base.k_his;
+        base.input_dim = 3 + 6 * base.k_his + 4;
       }
       if (typeof raw.activation === "string" && raw.activation) base.activation = raw.activation;
       if (Number.isFinite(raw.layer_norm_eps) && Number(raw.layer_norm_eps) > 0) base.layer_norm_eps = Number(raw.layer_norm_eps);
@@ -4043,7 +3327,6 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       if (Number.isFinite(raw.max_log_scale_delta) && Number(raw.max_log_scale_delta) > 0) base.max_log_scale_delta = Number(raw.max_log_scale_delta);
       if (Number.isFinite(raw.scale_min) && Number(raw.scale_min) > 0) base.scale_min = Number(raw.scale_min);
       if (Number.isFinite(raw.scale_max) && Number(raw.scale_max) > 0) base.scale_max = Number(raw.scale_max);
-      if (Number.isFinite(raw.soft_clip) && Number(raw.soft_clip) > 0) base.soft_clip = Number(raw.soft_clip);
       const rawHistory = typeof raw.history_at_step_start === "string" ? raw.history_at_step_start.trim().toLowerCase() : "";
       if (rawHistory === "clear" || rawHistory === "reset_scale") base.history_at_step_start = "clear";
       else if (rawHistory === "carry" || rawHistory === "keep_scale" || rawHistory === "preserve") base.history_at_step_start = "preserve";
@@ -4061,30 +3344,31 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
   }
 
   function validateNeDOConfig(cfg: NeDOConfig): void {
-    if (cfg.arch !== NEDO_ARCH_V1 && cfg.arch !== NEDO_ARCH_V2_NEWTON) {
+    if (cfg.arch !== NEDO_ARCH_V4) {
       throw new Error("deformable: unsupported NeDO arch " + JSON.stringify(cfg.arch));
     }
     if (cfg.latent_dim <= 0 || cfg.latent_dim > NEDO_MAX_LATENT_DIM) {
       throw new Error("deformable: latent_dim " + cfg.latent_dim + " out of [1, " + NEDO_MAX_LATENT_DIM + "]");
     }
-    if (cfg.arch === NEDO_ARCH_V2_NEWTON) {
-      if (cfg.k_his !== 1 || cfg.input_dim !== 9) {
-        throw new Error("deformable: nedo_v2_newton requires k_his=1 and input_dim=9");
-      }
-      if (cfg.activation !== NEDO_ACTIVATION_SILU_GELU && cfg.activation !== NEDO_ACTIVATION_GELU_TANH) {
-        throw new Error("deformable: unsupported nedo_v2_newton activation " + JSON.stringify(cfg.activation));
-      }
-    } else {
-      if (cfg.k_his < 0 || cfg.k_his > NEDO_MAX_K_HIS) {
-        throw new Error("deformable: k_his " + cfg.k_his + " out of [0, " + NEDO_MAX_K_HIS + "]");
-      }
-      const wantIn = 3 + 6 * cfg.k_his;
-      if (cfg.input_dim !== wantIn) {
-        throw new Error("deformable: input_dim " + cfg.input_dim + " != 3 + 6*k_his (" + wantIn + ")");
-      }
-      if (cfg.activation !== NEDO_ACTIVATION_GELU_TANH) {
-        throw new Error("deformable: unsupported activation " + JSON.stringify(cfg.activation));
-      }
+    if ((cfg.num_agg_layers ?? 0) !== NEDO_V4_AGG_LAYERS) {
+      throw new Error("deformable: nedo_v4 requires num_agg_layers=4");
+    }
+    if (cfg.laplacian_agg !== true || cfg.global_context !== true || cfg.local_scale !== true || cfg.curvature_precond !== true || cfg.edge_weight_agg !== true || cfg.residual_skip !== true) {
+      throw new Error("deformable: nedo_v4 requires laplacian_agg, global_context, local_scale, curvature_precond, edge_weight_agg and residual_skip");
+    }
+    if (cfg.k_his < 0 || cfg.k_his > NEDO_MAX_K_HIS) {
+      throw new Error("deformable: k_his " + cfg.k_his + " out of [0, " + NEDO_MAX_K_HIS + "]");
+    }
+    const wantIn = 3 + 6 * cfg.k_his + 4;
+    if (cfg.input_dim !== wantIn) {
+      throw new Error("deformable: input_dim " + cfg.input_dim + " != 3 + 6*k_his + 4 (" + wantIn + ")");
+    }
+    if (cfg.activation !== NEDO_ACTIVATION_GELU_TANH) {
+      throw new Error("deformable: unsupported activation " + JSON.stringify(cfg.activation));
+    }
+    const localScaleMax = cfg.local_scale_max ?? 0;
+    if (!(localScaleMax > 0 && localScaleMax <= 8)) {
+      throw new Error("deformable: local_scale_max " + localScaleMax + " out of (0, 8]");
     }
     if (!(cfg.scale_min > 0 && cfg.scale_max > cfg.scale_min)) {
       throw new Error("deformable: invalid scale bounds [" + cfg.scale_min + ", " + cfg.scale_max + "]");
@@ -4096,69 +3380,52 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
     field: keyof Omit<NeDOWeightOffsets, "totalElements">;
     shape: number[];
     elements: number;
+    layerIndex?: number;
+    key?: "lnWeight" | "lnBias" | "w1" | "b1" | "w2" | "b2";
   }
 
   function nedoTensorSpecs(cfg: NeDOConfig): TensorSpec[] {
     const h = cfg.latent_dim;
     const f = cfg.input_dim;
     const h4 = 4 * h;
-    const mk = (name: string, field: keyof Omit<NeDOWeightOffsets, "totalElements">, shape: number[]): TensorSpec => {
+    const mk = (name: string, field: keyof Omit<NeDOWeightOffsets, "totalElements">, shape: number[], layerIndex?: number, key?: TensorSpec["key"]): TensorSpec => {
       let el = 1;
       for (let i = 0; i < shape.length; i++) el *= shape[i];
-      return { name, field, shape, elements: el };
+      return { name, field, shape, elements: el, layerIndex, key };
     };
-    if (cfg.arch === NEDO_ARCH_V2_NEWTON) {
-      return [
-        mk("input_encoder.0.weight", "inEnc0W", [h, f]),
-        mk("input_encoder.0.bias", "inEnc0B", [h]),
-        mk("input_encoder.2.weight", "inEnc2W", [h, h]),
-        mk("input_encoder.2.bias", "inEnc2B", [h]),
-        mk("blocks.0.norm1.weight", "blk0Norm1W", [h]),
-        mk("blocks.0.norm1.bias", "blk0Norm1B", [h]),
-        mk("blocks.0.projection.weight", "blk0ProjW", [h, h]),
-        mk("blocks.0.projection.bias", "blk0ProjB", [h]),
-        mk("blocks.0.norm2.weight", "blk0Norm2W", [h]),
-        mk("blocks.0.norm2.bias", "blk0Norm2B", [h]),
-        mk("blocks.0.mlp.0.weight", "blk0Mlp0W", [h4, h]),
-        mk("blocks.0.mlp.0.bias", "blk0Mlp0B", [h4]),
-        mk("blocks.0.mlp.2.weight", "blk0Mlp2W", [h, h4]),
-        mk("blocks.0.mlp.2.bias", "blk0Mlp2B", [h]),
-        mk("output_norm.weight", "outNormW", [h]),
-        mk("output_norm.bias", "outNormB", [h]),
-        mk("direction_head.0.weight", "dir0W", [h, h]),
-        mk("direction_head.0.bias", "dir0B", [h]),
-        mk("direction_head.2.weight", "dir2W", [3, h]),
-        mk("direction_head.2.bias", "dir2B", [3]),
-        mk("scale_head.0.weight", "scale0W", [h, h]),
-        mk("scale_head.0.bias", "scale0B", [h]),
-        mk("scale_head.2.weight", "scale2W", [1, h]),
-        mk("scale_head.2.bias", "scale2B", [1]),
-      ];
-    }
-    return [
+    const aggIn = 3 * h;
+    const dirOut = 5;
+    const specs: TensorSpec[] = [
       mk("enc.w1", "encW1", [h, f]),
       mk("enc.b1", "encB1", [h]),
       mk("enc.w2", "encW2", [h, h]),
       mk("enc.b2", "encB2", [h]),
-      mk("agg.ln.weight", "aggLNWeight", [h]),
-      mk("agg.ln.bias", "aggLNBias", [h]),
-      mk("agg.w1", "aggW1", [h4, h]),
-      mk("agg.b1", "aggB1", [h4]),
-      mk("agg.w2", "aggW2", [h, h4]),
-      mk("agg.b2", "aggB2", [h]),
+    ];
+    const aggLayersCount = NEDO_V4_AGG_LAYERS;
+    for (let l = 0; l < aggLayersCount; l++) {
+      const prefix = l === 0 ? "agg." : "agg." + l + ".";
+      specs.push(mk(prefix + "ln.weight", "aggLNWeight", [aggIn], l, "lnWeight"));
+      specs.push(mk(prefix + "ln.bias", "aggLNBias", [aggIn], l, "lnBias"));
+      specs.push(mk(prefix + "w1", "aggW1", [h4, aggIn], l, "w1"));
+      specs.push(mk(prefix + "b1", "aggB1", [h4], l, "b1"));
+      specs.push(mk(prefix + "w2", "aggW2", [h, h4], l, "w2"));
+      specs.push(mk(prefix + "b2", "aggB2", [h], l, "b2"));
+    }
+    specs.push(
       mk("dir.ln.weight", "dirLNWeight", [h]),
       mk("dir.ln.bias", "dirLNBias", [h]),
       mk("dir.w1", "dirW1", [h, h]),
       mk("dir.b1", "dirB1", [h]),
-      mk("dir.w2", "dirW2", [3, h]),
-      mk("dir.b2", "dirB2", [3]),
+      mk("dir.w2", "dirW2", [dirOut, h]),
+      mk("dir.b2", "dirB2", [dirOut]),
       mk("scale.ln.weight", "scaleLNWeight", [h]),
       mk("scale.ln.bias", "scaleLNBias", [h]),
       mk("scale.w1", "scaleW1", [h, h]),
       mk("scale.b1", "scaleB1", [h]),
       mk("scale.w2", "scaleW2", [1, h]),
       mk("scale.b2", "scaleB2", [1]),
-    ];
+    );
+    return specs;
   }
 
   function shapesEqual(a: number[], b: number[]): boolean {
@@ -4178,28 +3445,18 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
     if (override && xndo) return normalizeNeDOConfig({ ...xndo, ...override });
     if (override) return normalizeNeDOConfig(override);
     if (xndo) return normalizeNeDOConfig(xndo);
-    const v2Shape = shapeOf("input_encoder.0.weight");
-    if (v2Shape && v2Shape.length === 2) {
-      const cfg = defaultNeDOConfig(v2Shape[0], NEDO_ARCH_V2_NEWTON);
-      cfg.input_dim = v2Shape[1];
-      if (meta) {
-        if (meta.arch) cfg.arch = meta.arch;
-        if (meta.activation) cfg.activation = meta.activation;
-      }
-      validateNeDOConfig(cfg);
-      return cfg;
-    }
     const encShape = shapeOf("enc.w1");
     if (!encShape || encShape.length !== 2) {
       throw new Error("deformable: cannot infer NeDO config without 2D enc.w1 tensor");
     }
     const h = encShape[0];
     const inputDim = encShape[1];
-    if (inputDim < 3 || (inputDim - 3) % 6 !== 0) {
-      throw new Error("deformable: enc.w1 input_dim " + inputDim + " is not 3 + 6*k_his");
+    if (!(inputDim >= 7 && (inputDim - 7) % 6 === 0)) {
+      throw new Error("deformable: enc.w1 input_dim " + inputDim + " is not 3 + 6*k_his + 4");
     }
+    const kHis = (inputDim - 7) / 6;
     const cfg = defaultNeDOConfig(h);
-    cfg.k_his = (inputDim - 3) / 6;
+    cfg.k_his = kHis;
     cfg.input_dim = inputDim;
     if (meta) {
       if (meta.arch) cfg.arch = meta.arch;
@@ -4212,6 +3469,7 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       cfg.scale_init = pf("scale_init") ?? cfg.scale_init;
       cfg.rms_eps = pf("rms_eps") ?? cfg.rms_eps;
       cfg.max_log_scale_delta = pf("max_log_scale_delta") ?? cfg.max_log_scale_delta;
+      cfg.local_scale_max = pf("local_scale_max") ?? cfg.local_scale_max;
     }
     validateNeDOConfig(cfg);
     return cfg;
@@ -4247,7 +3505,15 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
           throw new Error("deformable: tensor " + sp.name + "[" + j + "] is non-finite");
         }
       }
-      offsets[sp.field] = cursor;
+      if (sp.layerIndex !== undefined && sp.layerIndex > 0 && sp.key) {
+        if (!offsets.extraAgg) offsets.extraAgg = [];
+        while (offsets.extraAgg.length < sp.layerIndex) {
+          offsets.extraAgg.push({ lnWeight: 0, lnBias: 0, w1: 0, b1: 0, w2: 0, b2: 0 });
+        }
+        offsets.extraAgg[sp.layerIndex - 1][sp.key] = cursor;
+      } else {
+        offsets[sp.field] = cursor;
+      }
       packedWeights.set(vals, cursor);
       cursor += sp.elements;
     }
@@ -4502,7 +3768,7 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
     return parseSafetensorsContainer(data, parsedOverride);
   }
 
-  // Builds a well-conditioned deterministic NeDO v1 fallback weight pack so demos
+  // Builds a well-conditioned deterministic NeDO v4 fallback weight pack so demos
   // boot instantaneously before fetching a trained .mll checkpoint. Using the exact
   // odd identity gelu_tanh(x) - gelu_tanh(-x) == x, channels 0..5 route normalized
   // gradients cleanly to a stable descent direction while scale head stays neutral.
@@ -4538,19 +3804,37 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       }
     }
 
-    const aggLNWeight = new Float32Array(h).fill(1.0);
-    const aggLNBias = new Float32Array(h);
-    const aggW1 = fill(h4 * h, 0.02 / Math.sqrt(h));
-    const aggB1 = new Float32Array(h4);
-    const aggW2 = fill(h * h4, 0.02 / Math.sqrt(h4));
-    const aggB2 = new Float32Array(h);
+    const aggIn = 3 * h;
+    const dirOut = 5;
+    const tensors: Record<string, Float32Array> = {
+      "enc.w1": encW1,
+      "enc.b1": encB1,
+      "enc.w2": encW2,
+      "enc.b2": encB2,
+    };
+    const aggLayersCount = NEDO_V4_AGG_LAYERS;
+    for (let l = 0; l < aggLayersCount; l++) {
+      const prefix = l === 0 ? "agg." : "agg." + l + ".";
+      const aggLNWeight = new Float32Array(aggIn).fill(1.0);
+      const aggLNBias = new Float32Array(aggIn);
+      const aggW1 = fill(h4 * aggIn, 0.02 / Math.sqrt(aggIn));
+      const aggB1 = new Float32Array(h4);
+      const aggW2 = fill(h * h4, 0.02 / Math.sqrt(h4));
+      const aggB2 = new Float32Array(h);
+      tensors[prefix + "ln.weight"] = aggLNWeight;
+      tensors[prefix + "ln.bias"] = aggLNBias;
+      tensors[prefix + "w1"] = aggW1;
+      tensors[prefix + "b1"] = aggB1;
+      tensors[prefix + "w2"] = aggW2;
+      tensors[prefix + "b2"] = aggB2;
+    }
 
     const dirLNWeight = new Float32Array(h).fill(1.0);
     const dirLNBias = new Float32Array(h);
     const dirW1 = fill(h * h, 0.01);
     const dirB1 = new Float32Array(h);
-    const dirW2 = fill(3 * h, 0.01);
-    const dirB2 = new Float32Array(3);
+    const dirW2 = fill(dirOut * h, 0.01);
+    const dirB2 = new Float32Array(dirOut);
 
     if (h >= 6) {
       for (let d = 0; d < 3; d++) {
@@ -4568,30 +3852,18 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
     const scaleW2 = new Float32Array(h);
     const scaleB2 = new Float32Array(1);
 
-    const tensors: Record<string, Float32Array> = {
-      "enc.w1": encW1,
-      "enc.b1": encB1,
-      "enc.w2": encW2,
-      "enc.b2": encB2,
-      "agg.ln.weight": aggLNWeight,
-      "agg.ln.bias": aggLNBias,
-      "agg.w1": aggW1,
-      "agg.b1": aggB1,
-      "agg.w2": aggW2,
-      "agg.b2": aggB2,
-      "dir.ln.weight": dirLNWeight,
-      "dir.ln.bias": dirLNBias,
-      "dir.w1": dirW1,
-      "dir.b1": dirB1,
-      "dir.w2": dirW2,
-      "dir.b2": dirB2,
-      "scale.ln.weight": scaleLNWeight,
-      "scale.ln.bias": scaleLNBias,
-      "scale.w1": scaleW1,
-      "scale.b1": scaleB1,
-      "scale.w2": scaleW2,
-      "scale.b2": scaleB2,
-    };
+    tensors["dir.ln.weight"] = dirLNWeight;
+    tensors["dir.ln.bias"] = dirLNBias;
+    tensors["dir.w1"] = dirW1;
+    tensors["dir.b1"] = dirB1;
+    tensors["dir.w2"] = dirW2;
+    tensors["dir.b2"] = dirB2;
+    tensors["scale.ln.weight"] = scaleLNWeight;
+    tensors["scale.ln.bias"] = scaleLNBias;
+    tensors["scale.w1"] = scaleW1;
+    tensors["scale.b1"] = scaleB1;
+    tensors["scale.w2"] = scaleW2;
+    tensors["scale.b2"] = scaleB2;
 
     const packed = packTensors("default", cfg, tensors, 0);
     packed.byteLength = packed.packedWeights.byteLength;
@@ -4675,62 +3947,6 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       }
     }
     return normals;
-  }
-
-  function computeRestFrames(numVerts: number, positions: Float32Array, triangles: Uint32Array): Float32Array {
-    const normals = computeSmoothNormals(numVerts, positions, triangles);
-    const tangents = new Float32Array(numVerts * 3);
-    const triCount = (triangles.length / 3) | 0;
-    for (let t = 0; t < triCount; t++) {
-      const v0 = triangles[t * 3];
-      const v1 = triangles[t * 3 + 1];
-      const v2 = triangles[t * 3 + 2];
-      const i0 = v0 * 3;
-      const i1 = v1 * 3;
-      const ex = positions[i1] - positions[i0];
-      const ey = positions[i1 + 1] - positions[i0 + 1];
-      const ez = positions[i1 + 2] - positions[i0 + 2];
-      const len = Math.hypot(ex, ey, ez);
-      if (len > 1e-8) {
-        const ux = ex / len, uy = ey / len, uz = ez / len;
-        tangents[i0] += ux; tangents[i0 + 1] += uy; tangents[i0 + 2] += uz;
-        tangents[i1] += ux; tangents[i1 + 1] += uy; tangents[i1 + 2] += uz;
-        const i2 = v2 * 3;
-        tangents[i2] += ux; tangents[i2 + 1] += uy; tangents[i2 + 2] += uz;
-      }
-    }
-    const frames = new Float32Array(numVerts * 9);
-    for (let i = 0; i < numVerts; i++) {
-      const b = i * 3;
-      const nx = normals[b], ny = normals[b + 1], nz = normals[b + 2];
-      let tx = tangents[b], ty = tangents[b + 1], tz = tangents[b + 2];
-      const proj = tx * nx + ty * ny + tz * nz;
-      tx -= proj * nx; ty -= proj * ny; tz -= proj * nz;
-      let tLen = Math.hypot(tx, ty, tz);
-      if (tLen <= 1e-6) {
-        // Fallback orthogonal tangent axis.
-        const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
-        const rx = ax <= ay && ax <= az ? 1 : 0;
-        const ry = ay < ax && ay <= az ? 1 : 0;
-        const rz = (rx === 0 && ry === 0) ? 1 : 0;
-        tx = ny * rz - nz * ry;
-        ty = nz * rx - nx * rz;
-        tz = nx * ry - ny * rx;
-        tLen = Math.hypot(tx, ty, tz);
-      }
-      const ux = tLen > 1e-8 ? tx / tLen : 1;
-      const uy = tLen > 1e-8 ? ty / tLen : 0;
-      const uz = tLen > 1e-8 ? tz / tLen : 0;
-      // Right-handed v = n x u
-      const vx = ny * uz - nz * uy;
-      const vy = nz * ux - nx * uz;
-      const vz = nx * uy - ny * ux;
-      const fb = i * 9;
-      frames[fb] = ux; frames[fb + 1] = uy; frames[fb + 2] = uz;
-      frames[fb + 3] = vx; frames[fb + 4] = vy; frames[fb + 5] = vz;
-      frames[fb + 6] = nx; frames[fb + 7] = ny; frames[fb + 8] = nz;
-    }
-    return frames;
   }
 
   function buildClothMeshData(
@@ -5334,7 +4550,7 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
     const targetPosBuf = makeBuffer("target-pos", vertVecBytes, STORAGE_RW, meshData.positions);
     const targetWeightBuf = makeBuffer("target-weight", vertScalarBytes, STORAGE_RW);
     const gradBuf = makeBuffer("grad", vertVecBytes, STORAGE_RW);
-    const dirOutBuf = makeBuffer("dir-out", vertVecBytes, STORAGE_RW);
+    let dirOutBuf = makeBuffer("dir-out", numVerts * 5 * 4, STORAGE_RW);
     const dxPredBuf = makeBuffer("dx-pred", vertVecBytes, STORAGE_RW);
 
     // Unified slot-major K_his history buffer [grad_hist | dx_hist] (256B-aligned split).
@@ -5403,10 +4619,41 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
         hingeVBuf = makeBuffer("hinge-v", cm.hingeV.byteLength, STORAGE_RW, cm.hingeV);
         hingeWeightBuf = makeBuffer("hinge-weight", cm.hingeWeight.byteLength, STORAGE_RW, cm.hingeWeight);
         hingeStateBuf = makeBuffer("hinge-state", cm.hingeState.byteLength, STORAGE_RW, cm.hingeState);
-      } else if (fusedFastPath) {
-        hingeStateBuf = makeBuffer("hinge-state-dummy", 16, STORAGE_RW);
       }
-      if (fusedFastPath) {
+    }
+
+    // Tetrahedral-specific buffers.
+    let tetRowPtrBuf: any = null;
+    let tetIncIdxBuf: any = null;
+    let tetLocalSlotBuf: any = null;
+    let tetVBuf: any = null;
+    let tetDmInvBuf: any = null;
+    let tetVolBuf: any = null;
+    let tetTopoU32Buf: any = null;
+    let tetRestF32Buf: any = null;
+    let tetRowOff = 0;
+    let tetIncOff = 0;
+    let tetSlotOff = 0;
+    let tetVOff = 0;
+    let tetDmInvOff = 0;
+    let tetVolOff = 0;
+    if (isTet) {
+      const tm = meshData as TetMeshData;
+      tetRowPtrBuf = makeBuffer("tet-row-ptr", tm.tetRowPtr.byteLength, STORAGE_RW, tm.tetRowPtr);
+      tetIncIdxBuf = makeBuffer("tet-inc-idx", tm.tetIncIdx.byteLength, STORAGE_RW, tm.tetIncIdx);
+      tetLocalSlotBuf = makeBuffer("tet-local-slot", tm.tetLocalSlot.byteLength, STORAGE_RW, tm.tetLocalSlot);
+      tetVBuf = makeBuffer("tet-v", tm.tetV.byteLength, STORAGE_RW, tm.tetV);
+      tetDmInvBuf = makeBuffer("tet-dm-inv", tm.tetDmInv.byteLength, STORAGE_RW, tm.tetDmInv);
+      tetVolBuf = makeBuffer("tet-vol", tm.tetVol.byteLength, STORAGE_RW, tm.tetVol);
+    }
+
+    function ensurePackedTopoBuffers(): void {
+      if (isCloth) {
+        if (!hingeStateBuf && !hasHinges) {
+          hingeStateBuf = makeBuffer("hinge-state-dummy", 16, STORAGE_RW);
+        }
+        if (clothTopoU32Buf && clothRestF32Buf) return;
+        const cm = meshData as ClothMeshData;
         clothTriRowOff = 0;
         clothTriIncOff = clothTriRowOff + cm.triRowPtr.length;
         clothTriSlotOff = clothTriIncOff + cm.triIncIdx.length;
@@ -5438,33 +4685,9 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
         if (cm.triArea.length > 0) cRest.set(cm.triArea, clothTriAreaOff);
         if (hasHinges) cRest.set(cm.hingeWeight, clothHingeWeightOff);
         clothRestF32Buf = makeBuffer("cloth-rest-f32", cRest.byteLength, STORAGE_RW, cRest);
-      }
-    }
-
-    // Tetrahedral-specific buffers.
-    let tetRowPtrBuf: any = null;
-    let tetIncIdxBuf: any = null;
-    let tetLocalSlotBuf: any = null;
-    let tetVBuf: any = null;
-    let tetDmInvBuf: any = null;
-    let tetVolBuf: any = null;
-    let tetTopoU32Buf: any = null;
-    let tetRestF32Buf: any = null;
-    let tetRowOff = 0;
-    let tetIncOff = 0;
-    let tetSlotOff = 0;
-    let tetVOff = 0;
-    let tetDmInvOff = 0;
-    let tetVolOff = 0;
-    if (isTet) {
-      const tm = meshData as TetMeshData;
-      tetRowPtrBuf = makeBuffer("tet-row-ptr", tm.tetRowPtr.byteLength, STORAGE_RW, tm.tetRowPtr);
-      tetIncIdxBuf = makeBuffer("tet-inc-idx", tm.tetIncIdx.byteLength, STORAGE_RW, tm.tetIncIdx);
-      tetLocalSlotBuf = makeBuffer("tet-local-slot", tm.tetLocalSlot.byteLength, STORAGE_RW, tm.tetLocalSlot);
-      tetVBuf = makeBuffer("tet-v", tm.tetV.byteLength, STORAGE_RW, tm.tetV);
-      tetDmInvBuf = makeBuffer("tet-dm-inv", tm.tetDmInv.byteLength, STORAGE_RW, tm.tetDmInv);
-      tetVolBuf = makeBuffer("tet-vol", tm.tetVol.byteLength, STORAGE_RW, tm.tetVol);
-      if (fusedFastPath) {
+      } else if (isTet) {
+        if (tetTopoU32Buf && tetRestF32Buf) return;
+        const tm = meshData as TetMeshData;
         tetRowOff = 0;
         tetIncOff = tetRowOff + tm.tetRowPtr.length;
         tetSlotOff = tetIncOff + tm.tetIncIdx.length;
@@ -5484,6 +4707,9 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
         tetRestF32Buf = makeBuffer("tet-rest-f32", tRest.byteLength, STORAGE_RW, tRest);
       }
     }
+    if (fusedFastPath) {
+      ensurePackedTopoBuffers();
+    }
 
     // Dynamic analytical colliders (48 B / record) and separating planes (16 B / plane).
     let colliderCap = 16;
@@ -5501,34 +4727,36 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
     const rmsNumGroups = Math.min(NEDO_RMS_MAX_WORKGROUPS, Math.max(1, Math.ceil((3 * numVerts) / 256)));
     const poolNumGroups = Math.min(NEDO_POOL_MAX_WORKGROUPS, Math.max(1, Math.ceil(numVerts / 256)));
     const rmsPartialsBuf = makeBuffer("nedo-rms-partials", rmsNumGroups * 4, STORAGE_RW);
-    const initScaleArr = new Float32Array([activeWeights.config.scale_init, 1.0, 0.0, activeWeights.config.scale_init]);
-    const scaleStateBuf = makeBuffer("nedo-scale-state", 16, STORAGE_RW, initScaleArr);
+    const initScaleArr = new Float32Array([activeWeights.config.scale_init, 1.0, 0.0, activeWeights.config.scale_init, 1.0, 0.0]);
+    const scaleStateBuf = makeBuffer("nedo-scale-state", 24, STORAGE_RW, initScaleArr);
 
     let allocatedLatentDim = activeWeights.config.latent_dim;
-    const deferSyntheticWeights = solverMode === "nedo" && Boolean(options.deferV1Pipelines) && !options.weights;
+    const deferSyntheticWeights = solverMode === "nedo" && Boolean(options.deferNeDOPipelines) && !options.weights;
     let syntheticWeightsPending = deferSyntheticWeights;
     let weightsBuf = makeBuffer("nedo-weights", activeWeights.packedWeights.byteLength, STORAGE_RW, deferSyntheticWeights ? undefined : activeWeights.packedWeights);
     let v0Buf = makeBuffer("nedo-v0", numVerts * allocatedLatentDim * 4, STORAGE_RW);
     let v1Buf = makeBuffer("nedo-v1", numVerts * allocatedLatentDim * 4, STORAGE_RW);
-    let vOutBuf: any = activeWeights.config.arch === NEDO_ARCH_V2_NEWTON
-      ? makeBuffer("nedo-v-out", numVerts * allocatedLatentDim * 4, STORAGE_RW)
-      : null;
-    let restFramesBuf: any = null;
-    let framesBuf: any = null;
-    function ensureV2FrameBuffers(): void {
-      if (restFramesBuf && framesBuf) return;
-      const restFramesData = computeRestFrames(numVerts, meshData.positions, meshData.triV);
-      restFramesBuf = makeBuffer("nedo-rest-frames", restFramesData.byteLength, STORAGE_RW, restFramesData);
-      framesBuf = makeBuffer("nedo-frames", restFramesData.byteLength, STORAGE_RW, restFramesData);
-    }
-    if (activeWeights.config.arch === NEDO_ARCH_V2_NEWTON) {
-      ensureV2FrameBuffers();
-    }
     let poolPartialsBuf = makeBuffer("nedo-pool-partials", allocatedLatentDim * poolNumGroups * 4, STORAGE_RW);
+
+    let globalMeanBuf: any = null;
+    let pCurrBuf: any = null;
+    let sqrtDiagBuf: any = null;
+    let diagHBuf: any = null;
+    let precondStatsBuf: any = null;
+    let diagHUniformBuf: any = null;
+    function ensureNeDOBuffers(): void {
+      if (!globalMeanBuf) globalMeanBuf = makeBuffer("nedo-global-mean", Math.max(allocatedLatentDim, 128) * 4, STORAGE_RW);
+      if (!pCurrBuf) pCurrBuf = makeBuffer("nedo-p-curr", Math.max(numVerts * 12, 16), STORAGE_RW);
+      if (!sqrtDiagBuf) sqrtDiagBuf = makeBuffer("nedo-sqrt-diag", Math.max(numVerts * 4, 16), STORAGE_RW);
+      if (!diagHBuf) diagHBuf = makeBuffer("nedo-diag-h", Math.max(numVerts * 4, 16), STORAGE_RW);
+      if (!precondStatsBuf) precondStatsBuf = makeBuffer("nedo-precond-stats", Math.max(rmsNumGroups * 8, 16), STORAGE_RW);
+      if (!diagHUniformBuf) diagHUniformBuf = makeBuffer("u-diag-h", isCloth ? 96 : 64, UNIFORM_USAGE);
+      ensurePackedTopoBuffers();
+    }
 
     // Dedicated uniform buffers (zero write-after-encode aliasing across passes/chunks).
     const nedoUniformBuf = makeBuffer("u-nedo", NEDO_UNIFORM_BYTES, UNIFORM_USAGE);
-    const nedoV2UniformBuf = makeBuffer("u-nedo-v2", NEDO_V2_UNIFORM_BYTES, UNIFORM_USAGE);
+    const nedoLayerUniformBufs = [nedoUniformBuf, makeBuffer("u-nedo-l1", NEDO_UNIFORM_BYTES, UNIFORM_USAGE), makeBuffer("u-nedo-l2", NEDO_UNIFORM_BYTES, UNIFORM_USAGE), makeBuffer("u-nedo-l3", NEDO_UNIFORM_BYTES, UNIFORM_USAGE)];
     const inertialUniformBuf = makeBuffer("u-inertial", 48, UNIFORM_USAGE);
     const gradInertialUniforms = [makeBuffer("u-grad-inertial", 48, UNIFORM_USAGE)];
     const triUniformBuf = isCloth ? makeBuffer("u-tri", 32, UNIFORM_USAGE) : null;
@@ -5543,71 +4771,44 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
     const clothFusedUniformBuf = isCloth && fusedFastPath ? makeBuffer("u-cloth-fused", 96, UNIFORM_USAGE) : null;
     const tetFusedUniformBuf = isTet && fusedFastPath ? makeBuffer("u-tet-fused", 48, UNIFORM_USAGE) : null;
 
-    // Lazy NeDO v1 / v2 pipeline compilation (only the active architecture compiles).
-    let pNedoRMSPart: any = null;
-    let pNedoRMSFin: any = null;
-    let pNedoEnc: any = null;
-    let pNedoAgg: any = null;
-    let pNedoDir: any = null;
+    // Lazy NeDO v4 pipeline compilation.
     let pNedoPoolPart: any = null;
     let pNedoScaleFin: any = null;
-    let pNedoApplyScale: any = null;
-    let pNedoRMSSingle: any = null;
     let pNedoScaleFused: any = null;
-    function ensureApplyScalePipeline(): void {
-      if (!pNedoApplyScale) {
-        pNedoApplyScale = createComputePipeline(device, host, prefix + "nedo-apply-scale", WGSL_NEDO_APPLY_SCALE, "nedo_apply_scale");
-      }
-    }
-    function ensureV1Pipelines(): void {
-      ensureApplyScalePipeline();
-      if (pNedoRMSPart) return;
-      pNedoRMSPart = createComputePipeline(device, host, prefix + "nedo-rms-part", WGSL_NEDO_RMS_REDUCE_PART, "nedo_rms_reduce_part");
-      pNedoRMSFin = createComputePipeline(device, host, prefix + "nedo-rms-fin", WGSL_NEDO_RMS_FINALIZE, "nedo_rms_finalize");
-      pNedoEnc = createComputePipeline(device, host, prefix + "nedo-encode", WGSL_NEDO_ENCODE_MLP, "nedo_encode_mlp");
-      pNedoAgg = createComputePipeline(device, host, prefix + "nedo-agg", WGSL_NEDO_CSR_AGG_FFN, "nedo_csr_agg_ffn");
-      pNedoDir = createComputePipeline(device, host, prefix + "nedo-dir", WGSL_NEDO_DIR_HEAD, "nedo_dir_head");
-      pNedoPoolPart = createComputePipeline(device, host, prefix + "nedo-pool-part", WGSL_NEDO_SCALE_POOL_PART, "nedo_scale_pool_part");
-      pNedoScaleFin = createComputePipeline(device, host, prefix + "nedo-scale-fin", WGSL_NEDO_SCALE_FINALIZE, "nedo_scale_finalize");
-      if (fusedFastPath) {
-        pNedoRMSSingle = createComputePipeline(device, host, prefix + "nedo-rms-single", WGSL_NEDO_RMS_SINGLE, "nedo_rms_single");
-        pNedoScaleFused = createComputePipeline(device, host, prefix + "nedo-scale-fused", WGSL_NEDO_SCALE_FUSED, "nedo_scale_fused");
-      }
-    }
-
-    let pNedoV2StepStart: any = null;
-    let pNedoV2FitFrames: any = null;
-    let pNedoV2RMSSingle: any = null;
-    let pNedoV2EncodeNorm1: any = null;
-    let pNedoV2BlockDir: any = null;
-    let pNedoV2Encode: any = null;
-    let pNedoV2Norm1: any = null;
-    let pNedoV2Block: any = null;
-    let pNedoV2DirHead: any = null;
-    let pNedoV2ScaleFused: any = null;
-    function ensureV2Pipelines(): void {
-      if (!pNedoV2StepStart) {
-        pNedoV2StepStart = createComputePipeline(device, host, prefix + "nedo-v2-step-start", WGSL_NEDO_V2_STEP_START, "nedo_v2_step_start");
-        pNedoV2FitFrames = createComputePipeline(device, host, prefix + "nedo-v2-fit-frames", WGSL_NEDO_V2_FIT_FRAMES, "nedo_v2_fit_frames");
-        pNedoV2RMSSingle = createComputePipeline(device, host, prefix + "nedo-v2-rms-single", WGSL_NEDO_V2_RMS_SINGLE, "nedo_v2_rms_single");
-        pNedoV2ScaleFused = createComputePipeline(device, host, prefix + "nedo-v2-scale-fused", WGSL_NEDO_V2_SCALE_FUSED, "nedo_v2_scale_fused");
-      }
-      if (fusedFastPath) {
-        if (!pNedoV2EncodeNorm1) {
-          pNedoV2EncodeNorm1 = createComputePipeline(device, host, prefix + "nedo-v2-encode-norm1", WGSL_NEDO_V2_ENCODE_NORM1, "nedo_v2_encode_norm1");
-          pNedoV2BlockDir = createComputePipeline(device, host, prefix + "nedo-v2-block-dir", WGSL_NEDO_V2_BLOCK_DIR, "nedo_v2_block_dir");
+    let pNedoGlobalMean: any = null;
+    let pNedoV4Agg: any = null;
+    let pNedoV4Dir: any = null;
+    let pNedoV4ApplyScale: any = null;
+    let pDiagH: any = null;
+    let pNedoV4StatsPart: any = null;
+    let pNedoV4StatsFin: any = null;
+    let pNedoV4StatsSingle: any = null;
+    let pNedoV4Enc: any = null;
+    function ensureNeDOPipelines(): void {
+      if (!pNedoGlobalMean) {
+        pNedoGlobalMean = createComputePipeline(device, host, prefix + "nedo-global-mean", WGSL_NEDO_GLOBAL_MEAN, "nedo_global_mean");
+        pNedoV4Agg = createComputePipeline(device, host, prefix + "nedo-v4-agg", WGSL_NEDO_V4_CSR_AGG_FFN, "nedo_v4_csr_agg_ffn");
+        pNedoV4Dir = createComputePipeline(device, host, prefix + "nedo-v4-dir", WGSL_NEDO_V4_DIR_HEAD, "nedo_v4_dir_head");
+        pNedoV4ApplyScale = createComputePipeline(device, host, prefix + "nedo-v4-apply-scale", WGSL_NEDO_V4_APPLY_SCALE, "nedo_v4_apply_scale");
+        pNedoPoolPart = createComputePipeline(device, host, prefix + "nedo-pool-part", WGSL_NEDO_SCALE_POOL_PART, "nedo_scale_pool_part");
+        pNedoScaleFin = createComputePipeline(device, host, prefix + "nedo-scale-fin", WGSL_NEDO_SCALE_FINALIZE, "nedo_scale_finalize");
+        if (fusedFastPath) {
+          pNedoScaleFused = createComputePipeline(device, host, prefix + "nedo-scale-fused", WGSL_NEDO_SCALE_FUSED, "nedo_scale_fused");
         }
-      } else if (!pNedoV2Encode) {
-        pNedoV2Encode = createComputePipeline(device, host, prefix + "nedo-v2-encode", WGSL_NEDO_V2_ENCODE, "nedo_v2_encode");
-        pNedoV2Norm1 = createComputePipeline(device, host, prefix + "nedo-v2-norm1", WGSL_NEDO_V2_NORM1, "nedo_v2_norm1");
-        pNedoV2Block = createComputePipeline(device, host, prefix + "nedo-v2-block", WGSL_NEDO_V2_BLOCK, "nedo_v2_block");
-        pNedoV2DirHead = createComputePipeline(device, host, prefix + "nedo-v2-dir-head", WGSL_NEDO_V2_DIR_HEAD, "nedo_v2_dir_head");
+      }
+      if (!pDiagH) {
+        pDiagH = createComputePipeline(device, host, prefix + "diag-h", isCloth ? WGSL_DIAG_H_CLOTH : WGSL_DIAG_H_TET, isCloth ? "diag_h_cloth" : "diag_h_tet");
+        pNedoV4StatsPart = createComputePipeline(device, host, prefix + "nedo-v4-stats-part", WGSL_NEDO_V4_STATS_PART, "nedo_v4_stats_part");
+        pNedoV4StatsFin = createComputePipeline(device, host, prefix + "nedo-v4-stats-fin", WGSL_NEDO_V4_STATS_FINALIZE, "nedo_v4_stats_finalize");
+        pNedoV4StatsSingle = createComputePipeline(device, host, prefix + "nedo-v4-stats-single", WGSL_NEDO_V4_STATS_SINGLE, "nedo_v4_stats_single");
+        pNedoV4Enc = createComputePipeline(device, host, prefix + "nedo-v4-encode", WGSL_NEDO_V4_ENCODE_MLP, "nedo_v4_encode_mlp");
       }
     }
-    if (activeWeights.config.arch === NEDO_ARCH_V2_NEWTON) {
-      ensureV2Pipelines();
-    } else if (solverMode === "nedo" && !options.deferV1Pipelines) {
-      ensureV1Pipelines();
+    if (solverMode === "nedo") {
+      ensureNeDOBuffers();
+      if (!options.deferNeDOPipelines) {
+        ensureNeDOPipelines();
+      }
     }
 
     const pInertial = createComputePipeline(device, host, prefix + "inertial-predict", WGSL_INERTIAL_PREDICT, "inertial_predict");
@@ -5621,7 +4822,6 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
     const pContactWarmStart = createComputePipeline(device, host, prefix + "contact-warm-start", WGSL_CONTACT_WARM_START, "contact_warm_start");
     let pSweptContact: any = null;
     const pDAT = createComputePipeline(device, host, prefix + "dat-update", WGSL_DAT_TRUNCATE_AND_UPDATE, "dat_truncate_and_update");
-    const pDATFusedNedo = fusedFastPath ? createComputePipeline(device, host, prefix + "dat-update-fused", WGSL_DAT_UPDATE_FUSED_NEDO, "dat_update_fused_nedo") : null;
     const pVelNormal = createComputePipeline(device, host, prefix + "vel-normal", WGSL_VELOCITY_NORMAL_UPDATE, "velocity_normal_update");
     const pStrainWrinkle = createComputePipeline(device, host, prefix + "strain-wrinkle", WGSL_STRAIN_WRINKLE, "strain_wrinkle");
 
@@ -5630,16 +4830,9 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
     const nedoU32 = new Uint32Array(nedoUBytes);
     const nedoF32 = new Float32Array(nedoUBytes);
 
-    const nedoV2UBytes = new ArrayBuffer(NEDO_V2_UNIFORM_BYTES);
-    const nedoV2U32 = new Uint32Array(nedoV2UBytes);
-    const nedoV2F32 = new Float32Array(nedoV2UBytes);
-
-    function effectiveHistoryPolicy(): "clear" | "preserve" {
-      const raw = String(options.historyAtStepStart || activeWeights.config.history_at_step_start || "").toLowerCase();
-      if (raw === "clear" || raw === "reset_scale") return "clear";
-      if (raw === "carry" || raw === "keep_scale" || raw === "preserve") return "preserve";
-      return activeWeights.config.arch === NEDO_ARCH_V2_NEWTON ? "clear" : "preserve";
-    }
+    const uDiagHArr = new ArrayBuffer(isCloth ? 96 : 64);
+    const uDiagHU32 = new Uint32Array(uDiagHArr);
+    const uDiagHF32 = new Float32Array(uDiagHArr);
 
     function effectiveInitialization(): "default" | "inertia" | "adaptive-gravity" | "inertia-velocity-only" {
       const raw = String(options.initialization || activeWeights.config.initialization || "").toLowerCase();
@@ -5650,64 +4843,7 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       return useAdaptiveGravity ? "adaptive-gravity" : "inertia";
     }
 
-    function effectiveScaleResponse(): "original" | "log_reciprocal" {
-      const raw = String(options.scaleResponse || activeWeights.config.scale_response || "").trim().toLowerCase();
-      return raw === "log_reciprocal" ? "log_reciprocal" : "original";
-    }
-
-    function writeNeDOV2Uniforms(): void {
-      const c = activeWeights.config;
-      const o = activeWeights.offsets;
-      nedoV2U32[0] = numVerts >>> 0;
-      nedoV2U32[1] = c.latent_dim >>> 0;
-      nedoV2U32[2] = c.k_his >>> 0;
-      nedoV2U32[3] = dxHistFloatOffset >>> 0;
-      nedoV2U32[4] = effectiveHistoryPolicy() === "clear" ? 1 : 0;
-      nedoV2U32[5] = effectiveScaleResponse() === "log_reciprocal" ? 1 : 0;
-      nedoV2F32[6] = c.rms_eps;
-      nedoV2F32[7] = c.layer_norm_eps;
-      nedoV2F32[8] = c.scale_init;
-      nedoV2F32[9] = c.scale_min;
-      nedoV2F32[10] = c.scale_max;
-      nedoV2F32[11] = c.soft_clip ?? 10.0;
-      nedoV2U32[12] = (o.inEnc0W ?? 0) >>> 0;
-      nedoV2U32[13] = (o.inEnc0B ?? 0) >>> 0;
-      nedoV2U32[14] = (o.inEnc2W ?? 0) >>> 0;
-      nedoV2U32[15] = (o.inEnc2B ?? 0) >>> 0;
-      nedoV2U32[16] = (o.blk0Norm1W ?? 0) >>> 0;
-      nedoV2U32[17] = (o.blk0Norm1B ?? 0) >>> 0;
-      nedoV2U32[18] = (o.blk0ProjW ?? 0) >>> 0;
-      nedoV2U32[19] = (o.blk0ProjB ?? 0) >>> 0;
-      nedoV2U32[20] = (o.blk0Norm2W ?? 0) >>> 0;
-      nedoV2U32[21] = (o.blk0Norm2B ?? 0) >>> 0;
-      nedoV2U32[22] = (o.blk0Mlp0W ?? 0) >>> 0;
-      nedoV2U32[23] = (o.blk0Mlp0B ?? 0) >>> 0;
-      nedoV2U32[24] = (o.blk0Mlp2W ?? 0) >>> 0;
-      nedoV2U32[25] = (o.blk0Mlp2B ?? 0) >>> 0;
-      nedoV2U32[26] = (o.outNormW ?? 0) >>> 0;
-      nedoV2U32[27] = (o.outNormB ?? 0) >>> 0;
-      nedoV2U32[28] = (o.dir0W ?? 0) >>> 0;
-      nedoV2U32[29] = (o.dir0B ?? 0) >>> 0;
-      nedoV2U32[30] = (o.dir2W ?? 0) >>> 0;
-      nedoV2U32[31] = (o.dir2B ?? 0) >>> 0;
-      nedoV2U32[32] = (o.scale0W ?? 0) >>> 0;
-      nedoV2U32[33] = (o.scale0B ?? 0) >>> 0;
-      nedoV2U32[34] = (o.scale2W ?? 0) >>> 0;
-      nedoV2U32[35] = (o.scale2B ?? 0) >>> 0;
-      nedoV2F32[36] = c.max_log_scale_delta;
-      nedoV2U32[37] = 0;
-      nedoV2U32[38] = 0;
-      nedoV2U32[39] = 0;
-      device.queue.writeBuffer(nedoV2UniformBuf, 0, nedoV2UBytes);
-    }
-
     function writeNeDOUniforms(): void {
-      if (activeWeights.config.arch === NEDO_ARCH_V2_NEWTON) {
-        nedoU32[0] = numVerts >>> 0;
-        device.queue.writeBuffer(nedoUniformBuf, 0, nedoUBytes);
-        writeNeDOV2Uniforms();
-        return;
-      }
       const c = activeWeights.config;
       const o = activeWeights.offsets;
       nedoU32[0] = numVerts >>> 0;
@@ -5721,7 +4857,7 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       nedoF32[8] = c.max_log_scale_delta;
       nedoF32[9] = c.scale_min;
       nedoF32[10] = c.scale_max;
-      nedoU32[11] = 0;
+      nedoF32[11] = effectiveLocalScaleMax(c);
       nedoU32[12] = o.encW1 >>> 0;
       nedoU32[13] = o.encB1 >>> 0;
       nedoU32[14] = o.encW2 >>> 0;
@@ -5744,9 +4880,24 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       nedoU32[31] = o.scaleB1 >>> 0;
       nedoU32[32] = o.scaleW2 >>> 0;
       nedoU32[33] = o.scaleB2 >>> 0;
-      nedoU32[34] = 0;
-      nedoU32[35] = 0;
+      nedoU32[34] = 7;
+      nedoU32[35] = 7;
       device.queue.writeBuffer(nedoUniformBuf, 0, nedoUBytes);
+      const aggLayers = NEDO_V4_AGG_LAYERS;
+      for (let l = 1; l < aggLayers; l++) {
+        const extraAgg = o.extraAgg?.[l - 1];
+        const layerBuf = nedoLayerUniformBufs[l];
+        if (!extraAgg || !layerBuf) continue;
+        const scratch = new Uint32Array(36);
+        scratch.set(nedoU32);
+        scratch[16] = extraAgg.lnWeight >>> 0;
+        scratch[17] = extraAgg.lnBias >>> 0;
+        scratch[18] = extraAgg.w1 >>> 0;
+        scratch[19] = extraAgg.b1 >>> 0;
+        scratch[20] = extraAgg.w2 >>> 0;
+        scratch[21] = extraAgg.b2 >>> 0;
+        device.queue.writeBuffer(layerBuf, 0, scratch.buffer);
+      }
     }
     writeNeDOUniforms();
 
@@ -5946,6 +5097,7 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
         invalidateBindGroupsWithPrefix("grad-cloth-fused");
         invalidateBindGroupsWithPrefix("grad-tet-fused");
         invalidateBindGroupsWithPrefix("dat");
+        invalidateBindGroupsWithPrefix("diag-h");
       }
       if (ids) {
         const nextPoses = new Map<string, Float32Array>();
@@ -6030,30 +5182,23 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       }
       syntheticWeightsPending = false;
 
-      if (newLatent > allocatedLatentDim || (parsed.config.arch === NEDO_ARCH_V2_NEWTON && !vOutBuf)) {
+      if (newLatent > allocatedLatentDim) {
         allocatedLatentDim = Math.max(allocatedLatentDim, newLatent);
         destroyOwnedBuffer(v0Buf);
         destroyOwnedBuffer(v1Buf);
-        destroyOwnedBuffer(vOutBuf);
         destroyOwnedBuffer(poolPartialsBuf);
         v0Buf = makeBuffer("nedo-v0", numVerts * allocatedLatentDim * 4, STORAGE_RW);
         v1Buf = makeBuffer("nedo-v1", numVerts * allocatedLatentDim * 4, STORAGE_RW);
-        vOutBuf = parsed.config.arch === NEDO_ARCH_V2_NEWTON
-          ? makeBuffer("nedo-v-out", numVerts * allocatedLatentDim * 4, STORAGE_RW)
-          : null;
         poolPartialsBuf = makeBuffer("nedo-pool-partials", allocatedLatentDim * poolNumGroups * 4, STORAGE_RW);
         invalidateBindGroupsWithPrefix("nedo-");
       }
-      if (parsed.config.arch === NEDO_ARCH_V2_NEWTON) {
-        ensureV2FrameBuffers();
-        ensureV2Pipelines();
-        invalidateBindGroupsWithPrefix("nedo-");
-      } else {
-        ensureV1Pipelines();
-        invalidateBindGroupsWithPrefix("nedo-");
-      }
+      ensureNeDOBuffers();
+      ensureNeDOPipelines();
+      invalidateBindGroupsWithPrefix("nedo-");
+      invalidateBindGroupsWithPrefix("diag-h");
+      invalidateBindGroupsWithPrefix("dat");
 
-      const resetScale = new Float32Array([parsed.config.scale_init, 1.0, 0.0, parsed.config.scale_init]);
+      const resetScale = new Float32Array([parsed.config.scale_init, 1.0, 0.0, parsed.config.scale_init, 1.0, 0.0]);
       device.queue.writeBuffer(scaleStateBuf, 0, resetScale);
       writeNeDOUniforms();
 
@@ -6119,59 +5264,36 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       if (hasHinges && !pipeGradHinge) return false;
       if (isTet && !pipeGradTet) return false;
 
-      const isNedoV2 = activeWeights.config.arch === NEDO_ARCH_V2_NEWTON;
       const pipeGradClothFused = pGradClothFused ? resolvePipeline(host, pGradClothFused) : null;
       const pipeGradTetFused = pGradTetFused ? resolvePipeline(host, pGradTetFused) : null;
-      const pipeDATFusedNedo = pDATFusedNedo ? resolvePipeline(host, pDATFusedNedo) : null;
       const useFusedClothGrad = Boolean(fusedFastPath && isCloth && pipeGradClothFused && clothTopoU32Buf && clothRestF32Buf && clothFusedUniformBuf);
       const useFusedTetGrad = Boolean(fusedFastPath && isTet && pipeGradTetFused && tetTopoU32Buf && tetRestF32Buf && tetFusedUniformBuf);
-      const useFusedNedoDAT = Boolean(fusedFastPath && solverMode === "nedo" && pipeDATFusedNedo && planeCount === 0);
 
       if (solverMode === "nedo") {
-        if (isNedoV2) {
-          ensureV2FrameBuffers();
-          ensureV2Pipelines();
-        } else {
-          ensureV1Pipelines();
-        }
-        if (!isNedoV2 || !useFusedNedoDAT) {
-          ensureApplyScalePipeline();
-        }
+        ensureNeDOBuffers();
+        ensureNeDOPipelines();
       }
 
-      const pipeNedoRMSPart = !isNedoV2 && pNedoRMSPart ? resolvePipeline(host, pNedoRMSPart) : null;
-      const pipeNedoRMSFin = !isNedoV2 && pNedoRMSFin ? resolvePipeline(host, pNedoRMSFin) : null;
-      const pipeNedoEnc = !isNedoV2 && pNedoEnc ? resolvePipeline(host, pNedoEnc) : null;
-      const pipeNedoAgg = !isNedoV2 && pNedoAgg ? resolvePipeline(host, pNedoAgg) : null;
-      const pipeNedoDir = !isNedoV2 && pNedoDir ? resolvePipeline(host, pNedoDir) : null;
-      const pipeNedoPoolPart = !isNedoV2 && pNedoPoolPart ? resolvePipeline(host, pNedoPoolPart) : null;
-      const pipeNedoScaleFin = !isNedoV2 && pNedoScaleFin ? resolvePipeline(host, pNedoScaleFin) : null;
-      const pipeNedoApplyScale = pNedoApplyScale ? resolvePipeline(host, pNedoApplyScale) : null;
-      const pipeNedoRMSSingle = !isNedoV2 && pNedoRMSSingle ? resolvePipeline(host, pNedoRMSSingle) : null;
-      const pipeNedoScaleFused = !isNedoV2 && pNedoScaleFused ? resolvePipeline(host, pNedoScaleFused) : null;
-      const pipeV2StepStart = isNedoV2 && pNedoV2StepStart ? resolvePipeline(host, pNedoV2StepStart) : null;
-      const pipeV2FitFrames = isNedoV2 && pNedoV2FitFrames ? resolvePipeline(host, pNedoV2FitFrames) : null;
-      const pipeV2RMSSingle = isNedoV2 && pNedoV2RMSSingle ? resolvePipeline(host, pNedoV2RMSSingle) : null;
-      const pipeV2EncodeNorm1 = isNedoV2 && pNedoV2EncodeNorm1 ? resolvePipeline(host, pNedoV2EncodeNorm1) : null;
-      const pipeV2BlockDir = isNedoV2 && pNedoV2BlockDir ? resolvePipeline(host, pNedoV2BlockDir) : null;
-      const pipeV2Encode = isNedoV2 && pNedoV2Encode ? resolvePipeline(host, pNedoV2Encode) : null;
-      const pipeV2Norm1 = isNedoV2 && pNedoV2Norm1 ? resolvePipeline(host, pNedoV2Norm1) : null;
-      const pipeV2Block = isNedoV2 && pNedoV2Block ? resolvePipeline(host, pNedoV2Block) : null;
-      const pipeV2DirHead = isNedoV2 && pNedoV2DirHead ? resolvePipeline(host, pNedoV2DirHead) : null;
-      const pipeV2ScaleFused = isNedoV2 && pNedoV2ScaleFused ? resolvePipeline(host, pNedoV2ScaleFused) : null;
-      const useFusedV2MLPs = Boolean(isNedoV2 && fusedFastPath && pipeV2EncodeNorm1 && pipeV2BlockDir);
+      const pipeNedoPoolPart = pNedoPoolPart ? resolvePipeline(host, pNedoPoolPart) : null;
+      const pipeNedoScaleFin = pNedoScaleFin ? resolvePipeline(host, pNedoScaleFin) : null;
+      const pipeNedoScaleFused = pNedoScaleFused ? resolvePipeline(host, pNedoScaleFused) : null;
+      const pipeNedoGlobalMean = pNedoGlobalMean ? resolvePipeline(host, pNedoGlobalMean) : null;
+      const pipeNedoV4Agg = pNedoV4Agg ? resolvePipeline(host, pNedoV4Agg) : null;
+      const pipeNedoV4Dir = pNedoV4Dir ? resolvePipeline(host, pNedoV4Dir) : null;
+      const pipeNedoV4ApplyScale = pNedoV4ApplyScale ? resolvePipeline(host, pNedoV4ApplyScale) : null;
+      const pipeDiagH = pDiagH ? resolvePipeline(host, pDiagH) : null;
+      const pipeV4StatsPart = pNedoV4StatsPart ? resolvePipeline(host, pNedoV4StatsPart) : null;
+      const pipeV4StatsFin = pNedoV4StatsFin ? resolvePipeline(host, pNedoV4StatsFin) : null;
+      const pipeV4StatsSingle = pNedoV4StatsSingle ? resolvePipeline(host, pNedoV4StatsSingle) : null;
+      const pipeV4Enc = pNedoV4Enc ? resolvePipeline(host, pNedoV4Enc) : null;
+      const useFusedNedoScale = Boolean(fusedFastPath && solverMode === "nedo" && pipeNedoScaleFused && activeWeights.config.latent_dim <= 128);
+      const useV4StatsSingle = Boolean(fusedFastPath && solverMode === "nedo" && pipeV4StatsSingle && numVerts <= 8192);
 
       if (solverMode === "nedo") {
-        if (isNedoV2) {
-          const v2CoreReady = Boolean(pipeV2StepStart && pipeV2FitFrames && pipeV2RMSSingle && pipeV2ScaleFused);
-          const v2MlpReady = fusedFastPath
-            ? Boolean(pipeV2EncodeNorm1 && pipeV2BlockDir)
-            : Boolean(pipeV2Encode && pipeV2Norm1 && pipeV2Block && pipeV2DirHead);
-          const scaleReady = useFusedNedoDAT || Boolean(pipeNedoApplyScale);
-          if (!v2CoreReady || !v2MlpReady || !scaleReady) return false;
-        } else if (!pipeNedoRMSPart || !pipeNedoRMSFin || !pipeNedoEnc || !pipeNedoAgg || !pipeNedoDir || !pipeNedoPoolPart || !pipeNedoScaleFin || !pipeNedoApplyScale) {
-          return false;
-        }
+        const coreReady = Boolean(pipeNedoV4Agg && pipeNedoV4Dir && pipeNedoV4ApplyScale && pipeNedoGlobalMean);
+        const scaleReady = useFusedNedoScale ? Boolean(pipeNedoScaleFused) : Boolean(pipeNedoPoolPart && pipeNedoScaleFin);
+        const statsReady = Boolean(pipeDiagH && pipeV4Enc && (useV4StatsSingle || (pipeV4StatsPart && pipeV4StatsFin)));
+        if (!coreReady || !scaleReady || !statsReady) return false;
       }
 
       if (syntheticWeightsPending && solverMode === "nedo") {
@@ -6179,8 +5301,6 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
         syntheticWeightsPending = false;
       }
 
-      const useFusedNedoRMS = Boolean(fusedFastPath && solverMode === "nedo" && pipeNedoRMSSingle && numVerts <= 8192);
-      const useFusedNedoScale = Boolean(fusedFastPath && solverMode === "nedo" && pipeNedoScaleFused && activeWeights.config.latent_dim <= 128);
 
       const frameDT = clampNum(frameInput.dt, 1 / 60, 1e-5, 0.25);
       const subDT = frameDT / substeps;
@@ -6194,9 +5314,8 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
       const targetStiffness = clampNum(frameInput.targetStiffness, 0.0, 0.0, 1e7);
 
       // Write all uniform buffers up front (dirty-tracked to skip redundant steady-state uploads).
-      const carryMax = Math.min(SUBSTEP_SCALE_CARRY_MAX, activeWeights.config.scale_max);
-      const carryBaseMin = isNedoV2 ? Math.min(SUBSTEP_SCALE_CARRY_MIN, activeWeights.config.scale_init) : SUBSTEP_SCALE_CARRY_MIN;
-      const carryMin = Math.min(carryMax, Math.max(carryBaseMin, activeWeights.config.scale_min));
+      const carryMax = activeWeights.config.scale_max;
+      const carryMin = Math.min(carryMax, activeWeights.config.scale_min);
       const carryFallback = clampNum(activeWeights.config.scale_init, DEFAULT_SCALE_INIT, carryMin, carryMax);
       const initMode = effectiveInitialization();
       uInertialU32[0] = numVerts >>> 0;
@@ -6486,7 +5605,53 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
         { binding: 8, resource: { buffer: tangentsBuf } },
       ]);
 
-      const clearAtStart = isNedoV2 && effectiveHistoryPolicy() === "clear";
+      if (solverMode === "nedo" && diagHUniformBuf) {
+        if (isCloth) {
+          uDiagHU32[0] = numVerts >>> 0;
+          uDiagHU32[1] = colliderCount >>> 0;
+          uDiagHU32[2] = hasHinges ? 1 : 0;
+          uDiagHU32[3] = clothTriRowOff >>> 0;
+          uDiagHU32[4] = clothTriIncOff >>> 0;
+          uDiagHU32[5] = clothTriSlotOff >>> 0;
+          uDiagHU32[6] = clothTriVOff >>> 0;
+          uDiagHU32[7] = clothHingeRowOff >>> 0;
+          uDiagHU32[8] = clothHingeIncOff >>> 0;
+          uDiagHU32[9] = clothHingeSlotOff >>> 0;
+          uDiagHU32[10] = clothHingeVOff >>> 0;
+          uDiagHU32[11] = clothTriDmInvOff >>> 0;
+          uDiagHU32[12] = clothTriAreaOff >>> 0;
+          uDiagHU32[13] = clothHingeWeightOff >>> 0;
+          uDiagHU32[14] = 0;
+          uDiagHU32[15] = 0;
+          uDiagHF32[16] = invDt2;
+          uDiagHF32[17] = targetStiffness;
+          uDiagHF32[18] = mu;
+          uDiagHF32[19] = lam;
+          uDiagHF32[20] = thickness;
+          uDiagHF32[21] = bendingStiffness;
+          uDiagHF32[22] = frictionEps;
+          uDiagHF32[23] = 0;
+        } else if (isTet) {
+          uDiagHU32[0] = numVerts >>> 0;
+          uDiagHU32[1] = colliderCount >>> 0;
+          uDiagHU32[2] = tetRowOff >>> 0;
+          uDiagHU32[3] = tetIncOff >>> 0;
+          uDiagHU32[4] = tetSlotOff >>> 0;
+          uDiagHU32[5] = tetVOff >>> 0;
+          uDiagHU32[6] = tetDmInvOff >>> 0;
+          uDiagHU32[7] = tetVolOff >>> 0;
+          uDiagHF32[8] = invDt2;
+          uDiagHF32[9] = targetStiffness;
+          uDiagHF32[10] = mu;
+          uDiagHF32[11] = lam;
+          uDiagHF32[12] = frictionEps;
+          uDiagHF32[13] = 0;
+          uDiagHF32[14] = 0;
+          uDiagHF32[15] = 0;
+        }
+        writeUniformIfChanged(diagHUniformBuf, uDiagHArr, uDiagHU32);
+      }
+
       // Strain-wrinkle writes only render outputs (strain AO + tangents);
       // no physics pass reads them, so intermediate catch-up ticks skip it.
       const finalTick = frameInput.finalTick !== false;
@@ -6496,44 +5661,33 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
         substeps,
         iterations,
         solverMode,
-        isNedoV2 ? 1 : 0,
+        activeWeights.config.arch,
+        activeWeights.config.latent_dim,
         useFusedClothGrad ? 1 : 0,
         useFusedTetGrad ? 1 : 0,
-        useFusedNedoRMS ? 1 : 0,
+        useV4StatsSingle ? 1 : 0,
         useFusedNedoScale ? 1 : 0,
-        useFusedNedoDAT ? 1 : 0,
-        useFusedV2MLPs ? 1 : 0,
         colliderCount > 0 ? 1 : 0,
         pipeSweptContact ? 1 : 0,
-        clearAtStart ? 1 : 0,
         finalTick ? 1 : 0,
       ].join("|");
 
       let dispatches = cacheSlot >= 0 && cachedDispatchKeys[cacheSlot] === dispatchKey ? cachedDispatchPlans[cacheSlot] : null;
       if (!dispatches) {
-        let bgNedoRMSPart: any = null;
-        let bgNedoRMSFin: any = null;
-        let bgNedoEnc: any = null;
-        let bgNedoAgg: any = null;
-        let bgNedoDir: any = null;
         let bgNedoPoolPart: any = null;
         let bgNedoScaleFin: any = null;
-        let bgNedoApplyScale: any = null;
-        let bgNedoRMSSingle: any = null;
         let bgNedoScaleFused: any = null;
-        let bgV2StepStart: any = null;
-        let bgV2FitFrames: any = null;
-        let bgV2RMSSingle: any = null;
-        let bgV2EncodeNorm1: any = null;
-        let bgV2BlockDir: any = null;
-        let bgV2Encode: any = null;
-        let bgV2Norm1: any = null;
-        let bgV2Block: any = null;
-        let bgV2DirHead: any = null;
-        let bgV2ScaleFused: any = null;
+        let bgDiagH: any = null;
+        let bgV4StatsSingle: any = null;
+        let bgV4StatsPart: any = null;
+        let bgV4StatsFin: any = null;
+        let bgV4Enc: any = null;
+        let bgV4Dir: any = null;
+        let bgV4ApplyScale: any = null;
+        const bgGlobalMean: any[] = [];
+        const bgV4Agg: any[] = [];
         let bgGradClothFused: any = null;
         let bgGradTetFused: any = null;
-        let bgDATFusedNedo: any = null;
         if (useFusedClothGrad && pipeGradClothFused) {
           bgGradClothFused = cachedBindGroup("grad-cloth-fused", pipeGradClothFused, [
             { binding: 0, resource: { buffer: clothFusedUniformBuf } },
@@ -6559,166 +5713,104 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
             { binding: 7, resource: { buffer: gradBuf } },
           ]);
         }
-        if (useFusedNedoDAT && pipeDATFusedNedo) {
-          bgDATFusedNedo = cachedBindGroup(pipeContactWarmStart ? "dat-fused-warm-anchor" : "dat-fused-nedo", pipeDATFusedNedo, [
-            { binding: 0, resource: { buffer: datUniformBuf } },
-            { binding: 1, resource: { buffer: positionsBuf } },
-            { binding: 2, resource: { buffer: datAnchor } },
-            { binding: 3, resource: { buffer: dirOutBuf } },
-            { binding: 4, resource: { buffer: gradBuf } },
-            { binding: 5, resource: { buffer: invMassBuf } },
-            { binding: 6, resource: { buffer: collidersBuf } },
-            { binding: 7, resource: { buffer: scaleStateBuf } },
-            { binding: 8, resource: { buffer: histBuf } },
-          ]);
-        }
         if (solverMode === "nedo") {
-          if (isNedoV2) {
-            bgV2StepStart = cachedBindGroup("nedo-v2-step-start", pipeV2StepStart, [
-              { binding: 0, resource: { buffer: nedoV2UniformBuf } },
-              { binding: 1, resource: { buffer: histBuf } },
-              { binding: 2, resource: { buffer: scaleStateBuf } },
-            ]);
-            bgV2FitFrames = cachedBindGroup("nedo-v2-fit-frames", pipeV2FitFrames, [
-              { binding: 0, resource: { buffer: nedoV2UniformBuf } },
-              { binding: 1, resource: { buffer: positionsBuf } },
-              { binding: 2, resource: { buffer: restPosBuf } },
-              { binding: 3, resource: { buffer: csrRowPtrBuf } },
-              { binding: 4, resource: { buffer: csrColIdxBuf } },
-              { binding: 5, resource: { buffer: restFramesBuf } },
-              { binding: 6, resource: { buffer: framesBuf } },
-            ]);
-            bgV2RMSSingle = cachedBindGroup("nedo-v2-rms-single", pipeV2RMSSingle, [
-              { binding: 0, resource: { buffer: nedoV2UniformBuf } },
-              { binding: 1, resource: { buffer: gradBuf } },
-              { binding: 2, resource: { buffer: invMassBuf } },
-              { binding: 3, resource: { buffer: scaleStateBuf } },
-            ]);
-            if (useFusedV2MLPs) {
-              bgV2EncodeNorm1 = cachedBindGroup("nedo-v2-encode-norm1", pipeV2EncodeNorm1, [
-                { binding: 0, resource: { buffer: nedoV2UniformBuf } },
-                { binding: 1, resource: { buffer: gradBuf } },
-                { binding: 2, resource: { buffer: histBuf } },
-                { binding: 3, resource: { buffer: framesBuf } },
-                { binding: 4, resource: { buffer: scaleStateBuf } },
-                { binding: 5, resource: { buffer: weightsBuf } },
-                { binding: 6, resource: { buffer: v0Buf } },
-                { binding: 7, resource: { buffer: v1Buf } },
-              ]);
-              bgV2BlockDir = cachedBindGroup("nedo-v2-block-dir", pipeV2BlockDir, [
-                { binding: 0, resource: { buffer: nedoV2UniformBuf } },
-                { binding: 1, resource: { buffer: v0Buf } },
-                { binding: 2, resource: { buffer: v1Buf } },
-                { binding: 3, resource: { buffer: csrRowPtrBuf } },
-                { binding: 4, resource: { buffer: csrColIdxBuf } },
-                { binding: 5, resource: { buffer: weightsBuf } },
-                { binding: 6, resource: { buffer: framesBuf } },
-                { binding: 7, resource: { buffer: vOutBuf } },
-                { binding: 8, resource: { buffer: dirOutBuf } },
-              ]);
-            } else {
-              bgV2Encode = cachedBindGroup("nedo-v2-encode", pipeV2Encode, [
-                { binding: 0, resource: { buffer: nedoV2UniformBuf } },
-                { binding: 1, resource: { buffer: gradBuf } },
-                { binding: 2, resource: { buffer: histBuf } },
-                { binding: 3, resource: { buffer: framesBuf } },
-                { binding: 4, resource: { buffer: scaleStateBuf } },
-                { binding: 5, resource: { buffer: weightsBuf } },
-                { binding: 6, resource: { buffer: v0Buf } },
-              ]);
-              bgV2Norm1 = cachedBindGroup("nedo-v2-norm1", pipeV2Norm1, [
-                { binding: 0, resource: { buffer: nedoV2UniformBuf } },
+              if (pipeDiagH) {
+                bgDiagH = cachedBindGroup("diag-h", pipeDiagH, [
+                  { binding: 0, resource: { buffer: diagHUniformBuf } },
+                  { binding: 1, resource: { buffer: positionsBuf } },
+                  { binding: 2, resource: { buffer: posPrevBuf } },
+                  { binding: 3, resource: { buffer: invMassBuf } },
+                  { binding: 4, resource: { buffer: targetWeightBuf } },
+                  { binding: 5, resource: { buffer: isCloth ? clothTopoU32Buf : tetTopoU32Buf } },
+                  { binding: 6, resource: { buffer: isCloth ? clothRestF32Buf : tetRestF32Buf } },
+                  { binding: 7, resource: { buffer: collidersBuf } },
+                  { binding: 8, resource: { buffer: diagHBuf } },
+                ]);
+              }
+              if (useV4StatsSingle && pipeV4StatsSingle) {
+                bgV4StatsSingle = cachedBindGroup("nedo-v4-stats-single", pipeV4StatsSingle, [
+                  { binding: 0, resource: { buffer: nedoUniformBuf } },
+                  { binding: 1, resource: { buffer: gradBuf } },
+                  { binding: 2, resource: { buffer: diagHBuf } },
+                  { binding: 3, resource: { buffer: invMassBuf } },
+                  { binding: 4, resource: { buffer: pCurrBuf } },
+                  { binding: 5, resource: { buffer: sqrtDiagBuf } },
+                  { binding: 6, resource: { buffer: scaleStateBuf } },
+                ]);
+              } else {
+                bgV4StatsPart = cachedBindGroup("nedo-v4-stats-part", pipeV4StatsPart, [
+                  { binding: 0, resource: { buffer: nedoUniformBuf } },
+                  { binding: 1, resource: { buffer: gradBuf } },
+                  { binding: 2, resource: { buffer: diagHBuf } },
+                  { binding: 3, resource: { buffer: invMassBuf } },
+                  { binding: 4, resource: { buffer: rmsPartialsBuf } },
+                  { binding: 5, resource: { buffer: precondStatsBuf } },
+                  { binding: 6, resource: { buffer: pCurrBuf } },
+                  { binding: 7, resource: { buffer: sqrtDiagBuf } },
+                ]);
+                bgV4StatsFin = cachedBindGroup("nedo-v4-stats-fin", pipeV4StatsFin, [
+                  { binding: 0, resource: { buffer: nedoUniformBuf } },
+                  { binding: 1, resource: { buffer: rmsPartialsBuf } },
+                  { binding: 2, resource: { buffer: precondStatsBuf } },
+                  { binding: 3, resource: { buffer: scaleStateBuf } },
+                ]);
+              }
+              if (pipeV4Enc) {
+                bgV4Enc = cachedBindGroup("nedo-v4-encode", pipeV4Enc, [
+                  { binding: 0, resource: { buffer: nedoUniformBuf } },
+                  { binding: 1, resource: { buffer: gradBuf } },
+                  { binding: 2, resource: { buffer: histBuf, offset: 0, size: histSectionBytes } },
+                  { binding: 3, resource: { buffer: histBuf, offset: dxHistByteOffset, size: histSectionBytes } },
+                  { binding: 4, resource: { buffer: sqrtDiagBuf } },
+                  { binding: 5, resource: { buffer: scaleStateBuf } },
+                  { binding: 6, resource: { buffer: weightsBuf } },
+                  { binding: 7, resource: { buffer: v0Buf } },
+                ]);
+              }
+            for (let l = 0; l < NEDO_V4_AGG_LAYERS; l++) {
+              const inBuf = (l & 1) === 0 ? v0Buf : v1Buf;
+              const outBuf = (l & 1) === 0 ? v1Buf : v0Buf;
+              const dirKey = (l & 1) === 0 ? "01" : "10";
+              const layerUni = nedoLayerUniformBufs[l];
+              if (activeWeights.config.global_context && pipeNedoGlobalMean) {
+                bgGlobalMean[l] = cachedBindGroup("nedo-global-mean-l" + l + "-" + dirKey, pipeNedoGlobalMean, [
+                  { binding: 0, resource: { buffer: layerUni } },
+                  { binding: 1, resource: { buffer: inBuf } },
+                  { binding: 2, resource: { buffer: globalMeanBuf } },
+                ]);
+              }
+              if (pipeNedoV4Agg) {
+                bgV4Agg[l] = cachedBindGroup("nedo-v4-agg-l" + l + "-" + dirKey, pipeNedoV4Agg, [
+                  { binding: 0, resource: { buffer: layerUni } },
+                  { binding: 1, resource: { buffer: inBuf } },
+                  { binding: 2, resource: { buffer: csrRowPtrBuf } },
+                  { binding: 3, resource: { buffer: csrColIdxBuf } },
+                  { binding: 4, resource: { buffer: weightsBuf } },
+                  { binding: 5, resource: { buffer: globalMeanBuf } },
+                  { binding: 6, resource: { buffer: sqrtDiagBuf } },
+                  { binding: 7, resource: { buffer: outBuf } },
+                ]);
+              }
+            }
+            if (pipeNedoV4Dir) {
+              bgV4Dir = cachedBindGroup("nedo-v4-dir-v0", pipeNedoV4Dir, [
+                { binding: 0, resource: { buffer: nedoUniformBuf } },
                 { binding: 1, resource: { buffer: v0Buf } },
                 { binding: 2, resource: { buffer: weightsBuf } },
-                { binding: 3, resource: { buffer: v1Buf } },
-              ]);
-              bgV2Block = cachedBindGroup("nedo-v2-block", pipeV2Block, [
-                { binding: 0, resource: { buffer: nedoV2UniformBuf } },
-                { binding: 1, resource: { buffer: v0Buf } },
-                { binding: 2, resource: { buffer: v1Buf } },
-                { binding: 3, resource: { buffer: csrRowPtrBuf } },
-                { binding: 4, resource: { buffer: csrColIdxBuf } },
-                { binding: 5, resource: { buffer: weightsBuf } },
-                { binding: 6, resource: { buffer: vOutBuf } },
-              ]);
-              bgV2DirHead = cachedBindGroup("nedo-v2-dir-head", pipeV2DirHead, [
-                { binding: 0, resource: { buffer: nedoV2UniformBuf } },
-                { binding: 1, resource: { buffer: vOutBuf } },
-                { binding: 2, resource: { buffer: framesBuf } },
-                { binding: 3, resource: { buffer: weightsBuf } },
-                { binding: 4, resource: { buffer: dirOutBuf } },
+                { binding: 3, resource: { buffer: dirOutBuf } },
               ]);
             }
-            bgV2ScaleFused = cachedBindGroup("nedo-v2-scale-fused", pipeV2ScaleFused, [
-              { binding: 0, resource: { buffer: nedoV2UniformBuf } },
-              { binding: 1, resource: { buffer: vOutBuf } },
-              { binding: 2, resource: { buffer: weightsBuf } },
-              { binding: 3, resource: { buffer: scaleStateBuf } },
-            ]);
-            if (!useFusedNedoDAT) {
-              bgNedoApplyScale = cachedBindGroup("nedo-apply-scale", pipeNedoApplyScale, [
-                { binding: 0, resource: { buffer: nedoUniformBuf } },
-                { binding: 1, resource: { buffer: dirOutBuf } },
-                { binding: 2, resource: { buffer: scaleStateBuf } },
-                { binding: 3, resource: { buffer: dxPredBuf } },
-                { binding: 4, resource: { buffer: invMassBuf } },
-              ]);
-            }
-          } else {
-            if (useFusedNedoRMS && pipeNedoRMSSingle) {
-              bgNedoRMSSingle = cachedBindGroup("nedo-rms-single", pipeNedoRMSSingle, [
-                { binding: 0, resource: { buffer: nedoUniformBuf } },
-                { binding: 1, resource: { buffer: gradBuf } },
-                { binding: 2, resource: { buffer: invMassBuf } },
-                { binding: 3, resource: { buffer: scaleStateBuf } },
-              ]);
-            } else {
-              bgNedoRMSPart = cachedBindGroup("nedo-rms-part", pipeNedoRMSPart, [
-                { binding: 0, resource: { buffer: nedoUniformBuf } },
-                { binding: 1, resource: { buffer: gradBuf } },
-                { binding: 2, resource: { buffer: rmsPartialsBuf } },
-                { binding: 3, resource: { buffer: invMassBuf } },
-              ]);
-              bgNedoRMSFin = cachedBindGroup("nedo-rms-fin", pipeNedoRMSFin, [
-                { binding: 0, resource: { buffer: nedoUniformBuf } },
-                { binding: 1, resource: { buffer: rmsPartialsBuf } },
-                { binding: 2, resource: { buffer: scaleStateBuf } },
-              ]);
-            }
-            bgNedoEnc = cachedBindGroup("nedo-encode", pipeNedoEnc, [
-              { binding: 0, resource: { buffer: nedoUniformBuf } },
-              { binding: 1, resource: { buffer: gradBuf } },
-              { binding: 2, resource: { buffer: histBuf, offset: 0, size: histSectionBytes } },
-              { binding: 3, resource: { buffer: histBuf, offset: dxHistByteOffset, size: histSectionBytes } },
-              { binding: 4, resource: { buffer: scaleStateBuf } },
-              { binding: 5, resource: { buffer: weightsBuf } },
-              { binding: 6, resource: { buffer: v0Buf } },
-            ]);
-            bgNedoAgg = cachedBindGroup("nedo-agg", pipeNedoAgg, [
-              { binding: 0, resource: { buffer: nedoUniformBuf } },
-              { binding: 1, resource: { buffer: v0Buf } },
-              { binding: 2, resource: { buffer: csrRowPtrBuf } },
-              { binding: 3, resource: { buffer: csrColIdxBuf } },
-              { binding: 4, resource: { buffer: weightsBuf } },
-              { binding: 5, resource: { buffer: v1Buf } },
-            ]);
-            bgNedoDir = cachedBindGroup("nedo-dir", pipeNedoDir, [
-              { binding: 0, resource: { buffer: nedoUniformBuf } },
-              { binding: 1, resource: { buffer: v1Buf } },
-              { binding: 2, resource: { buffer: weightsBuf } },
-              { binding: 3, resource: { buffer: dirOutBuf } },
-            ]);
             if (useFusedNedoScale && pipeNedoScaleFused) {
-              bgNedoScaleFused = cachedBindGroup("nedo-scale-fused", pipeNedoScaleFused, [
+              bgNedoScaleFused = cachedBindGroup("nedo-scale-fused-v0", pipeNedoScaleFused, [
                 { binding: 0, resource: { buffer: nedoUniformBuf } },
-                { binding: 1, resource: { buffer: v1Buf } },
+                { binding: 1, resource: { buffer: v0Buf } },
                 { binding: 2, resource: { buffer: weightsBuf } },
                 { binding: 3, resource: { buffer: scaleStateBuf } },
               ]);
             } else {
-              bgNedoPoolPart = cachedBindGroup("nedo-pool-part", pipeNedoPoolPart, [
+              bgNedoPoolPart = cachedBindGroup("nedo-pool-part-v0", pipeNedoPoolPart, [
                 { binding: 0, resource: { buffer: nedoUniformBuf } },
-                { binding: 1, resource: { buffer: v1Buf } },
+                { binding: 1, resource: { buffer: v0Buf } },
                 { binding: 2, resource: { buffer: poolPartialsBuf } },
               ]);
               bgNedoScaleFin = cachedBindGroup("nedo-scale-fin", pipeNedoScaleFin, [
@@ -6728,20 +5820,19 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
                 { binding: 3, resource: { buffer: scaleStateBuf } },
               ]);
             }
-            if (!useFusedNedoDAT) {
-              bgNedoApplyScale = cachedBindGroup("nedo-apply-scale", pipeNedoApplyScale, [
+            if (pipeNedoV4ApplyScale) {
+              bgV4ApplyScale = cachedBindGroup("nedo-v4-apply-scale", pipeNedoV4ApplyScale, [
                 { binding: 0, resource: { buffer: nedoUniformBuf } },
                 { binding: 1, resource: { buffer: dirOutBuf } },
                 { binding: 2, resource: { buffer: scaleStateBuf } },
-                { binding: 3, resource: { buffer: dxPredBuf } },
+                { binding: 3, resource: { buffer: pCurrBuf } },
                 { binding: 4, resource: { buffer: invMassBuf } },
+                { binding: 5, resource: { buffer: dxPredBuf } },
               ]);
             }
-          }
         }
 
         const wgVerts = Math.ceil(numVerts / DEFAULT_WORKGROUP_SIZE);
-        const wgScalars = Math.ceil((3 * numVerts) / 256);
         const wgPerVertX = Math.min(numVerts, 65535);
         const wgPerVertY = Math.ceil(numVerts / 65535);
         const latentDimNow = activeWeights.config.latent_dim;
@@ -6757,9 +5848,6 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
             enqueue("contact-swept-warm-start", pipeSweptContact, bgSweptContact, wgVerts);
           } else if (bgWarmStart) {
             enqueue("contact-warm-start-" + s, pipeContactWarmStart, bgWarmStart, wgVerts);
-          }
-          if (clearAtStart && s === 0 && pipeV2StepStart && bgV2StepStart) {
-            enqueue("nedo-v2-step-start", pipeV2StepStart, bgV2StepStart, wgVerts);
           }
 
           for (let k = 0; k < iterations; k++) {
@@ -6785,46 +5873,33 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
             }
 
             if (solverMode === "nedo") {
-              if (isNedoV2) {
-                enqueue("nedo-v2-fit-frames-" + tag, pipeV2FitFrames, bgV2FitFrames, wgVerts);
-                enqueue("nedo-v2-rms-single-" + tag, pipeV2RMSSingle, bgV2RMSSingle, 1);
-                if (useFusedV2MLPs && pipeV2EncodeNorm1 && bgV2EncodeNorm1 && pipeV2BlockDir && bgV2BlockDir) {
-                  enqueue("nedo-v2-encode-norm1-" + tag, pipeV2EncodeNorm1, bgV2EncodeNorm1, wgPerVertX, wgPerVertY, 1);
-                  enqueue("nedo-v2-block-dir-" + tag, pipeV2BlockDir, bgV2BlockDir, wgPerVertX, wgPerVertY, 1);
-                } else {
-                  enqueue("nedo-v2-encode-" + tag, pipeV2Encode, bgV2Encode, wgPerVertX, wgPerVertY, 1);
-                  enqueue("nedo-v2-norm1-" + tag, pipeV2Norm1, bgV2Norm1, wgPerVertX, wgPerVertY, 1);
-                  enqueue("nedo-v2-block-" + tag, pipeV2Block, bgV2Block, wgPerVertX, wgPerVertY, 1);
-                  enqueue("nedo-v2-dir-head-" + tag, pipeV2DirHead, bgV2DirHead, wgPerVertX, wgPerVertY, 1);
+                  if (pipeDiagH && bgDiagH) {
+                    enqueue("diag-h-" + tag, pipeDiagH, bgDiagH, wgVerts);
+                  }
+                  if (useV4StatsSingle && pipeV4StatsSingle && bgV4StatsSingle) {
+                    enqueue("nedo-v4-stats-single-" + tag, pipeV4StatsSingle, bgV4StatsSingle, 1);
+                  } else {
+                    enqueue("nedo-v4-stats-part-" + tag, pipeV4StatsPart, bgV4StatsPart, rmsNumGroups);
+                    enqueue("nedo-v4-stats-fin-" + tag, pipeV4StatsFin, bgV4StatsFin, 1);
+                  }
+                  enqueue("nedo-v4-encode-" + tag, pipeV4Enc, bgV4Enc, wgPerVertX, wgPerVertY, 1);
+                for (let l = 0; l < NEDO_V4_AGG_LAYERS; l++) {
+                  if (bgGlobalMean[l]) {
+                    enqueue("nedo-global-mean-l" + l + "-" + tag, pipeNedoGlobalMean, bgGlobalMean[l], 1);
+                  }
+                  enqueue("nedo-v4-agg-l" + l + "-" + tag, pipeNedoV4Agg, bgV4Agg[l], wgPerVertX, wgPerVertY, 1);
                 }
-                enqueue("nedo-v2-scale-fused-" + tag, pipeV2ScaleFused, bgV2ScaleFused, 1);
-              } else {
-                if (useFusedNedoRMS && pipeNedoRMSSingle && bgNedoRMSSingle) {
-                  enqueue("nedo-rms-single-" + tag, pipeNedoRMSSingle, bgNedoRMSSingle, 1);
-                } else {
-                  enqueue("nedo-rms-part-" + tag, pipeNedoRMSPart, bgNedoRMSPart, rmsNumGroups);
-                  enqueue("nedo-rms-fin-" + tag, pipeNedoRMSFin, bgNedoRMSFin, 1);
-                }
-                enqueue("nedo-encode-" + tag, pipeNedoEnc, bgNedoEnc, wgPerVertX, wgPerVertY, 1);
-                enqueue("nedo-agg-" + tag, pipeNedoAgg, bgNedoAgg, wgPerVertX, wgPerVertY, 1);
-                enqueue("nedo-dir-" + tag, pipeNedoDir, bgNedoDir, wgPerVertX, wgPerVertY, 1);
+                enqueue("nedo-v4-dir-" + tag, pipeNedoV4Dir, bgV4Dir, wgPerVertX, wgPerVertY, 1);
                 if (useFusedNedoScale && pipeNedoScaleFused && bgNedoScaleFused) {
                   enqueue("nedo-scale-fused-" + tag, pipeNedoScaleFused, bgNedoScaleFused, 1);
                 } else {
                   enqueue("nedo-pool-part-" + tag, pipeNedoPoolPart, bgNedoPoolPart, poolNumGroups, latentDimNow, 1);
                   enqueue("nedo-scale-fin-" + tag, pipeNedoScaleFin, bgNedoScaleFin, 1);
                 }
-              }
-              if (!useFusedNedoDAT) {
-                enqueue("nedo-apply-scale-" + tag, pipeNedoApplyScale, bgNedoApplyScale, wgScalars);
-              }
+                enqueue("nedo-v4-apply-scale-" + tag, pipeNedoV4ApplyScale, bgV4ApplyScale, wgVerts);
             }
 
-            if (useFusedNedoDAT && pipeDATFusedNedo && bgDATFusedNedo) {
-              enqueue("dat-update-fused-" + tag, pipeDATFusedNedo, bgDATFusedNedo, wgVerts);
-            } else {
-              enqueue("dat-update-" + tag, pipeDAT, bgDAT, wgVerts);
-            }
+            enqueue("dat-update-" + tag, pipeDAT, bgDAT, wgVerts);
           }
 
           if (clothContact && pipeClothRefit && pipeClothGather && pipeClothApply) {
@@ -7141,29 +6216,33 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
     METAL_MAX_COMPUTE_PASSES_PER_CB,
     COLLIDER_RECORD_BYTES,
     NEDO_UNIFORM_BYTES,
-    NEDO_V2_UNIFORM_BYTES,
     WGSL_STRAIN_WRINKLE,
     WGSL_GRAD_INERTIAL_EXTERNAL,
     WGSL_GRAD_TET_INTERNAL_CONTACT,
     WGSL_DEFORMABLE_VELOCITY_RENDER,
-    WGSL_NEDO_V2_SHADERS: {
+    WGSL_DIAG_H_CLOTH,
+    WGSL_DIAG_H_TET,
+    WGSL_NEDO_V4_SHADERS: {
       WGSL_INERTIAL_PREDICT,
-      WGSL_NEDO_V2_STEP_START,
-      WGSL_NEDO_V2_FIT_FRAMES,
-      WGSL_NEDO_V2_RMS_SINGLE,
-      WGSL_NEDO_V2_ENCODE,
-      WGSL_NEDO_V2_NORM1,
-      WGSL_NEDO_V2_BLOCK,
-      WGSL_NEDO_V2_DIR_HEAD,
-      WGSL_NEDO_V2_ENCODE_NORM1,
-      WGSL_NEDO_V2_BLOCK_DIR,
-      WGSL_NEDO_V2_SCALE_FUSED,
+      WGSL_DIAG_H_CLOTH,
+      WGSL_DIAG_H_TET,
+      WGSL_NEDO_V4_STATS_PART,
+      WGSL_NEDO_V4_STATS_FINALIZE,
+      WGSL_NEDO_V4_STATS_SINGLE,
+      WGSL_NEDO_V4_ENCODE_MLP,
+      WGSL_NEDO_GLOBAL_MEAN,
+      WGSL_NEDO_V4_CSR_AGG_FFN,
+      WGSL_NEDO_V4_DIR_HEAD,
+      WGSL_NEDO_SCALE_POOL_PART,
+      WGSL_NEDO_SCALE_FINALIZE,
+      WGSL_NEDO_SCALE_FUSED,
+      WGSL_NEDO_V4_APPLY_SCALE,
+      WGSL_DAT_TRUNCATE_AND_UPDATE,
     },
     parseNeDOMLL,
     buildDefaultNeDOWeights,
     buildClothMeshData,
     buildTetMeshData,
-    computeRestFrames,
     getPipelineCacheStats,
     createDeformableSystem,
   };

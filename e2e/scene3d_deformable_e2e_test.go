@@ -509,12 +509,12 @@ func deformableDirectClothProps(mllURL string) scene.Props {
 func resolveDeformableMLL(t *testing.T) (dir, url, arch string) {
 	t.Helper()
 	dir = strings.TrimSpace(os.Getenv("GOSX_DEFORMABLE_MLL_DIR"))
-	filename := "nedo-newton-96-q8.mll"
-	arch = "nedo_v2_newton"
+	filename := "eos-nedo-v4-96-q8.mll"
+	arch = "nedo_v4"
 	if dir == "" {
-		dir = filepath.Join("..", "examples", "gosx-docs", "public", "models", "nedo")
-		filename = "gosx-nedo-32.mll"
-		arch = "nedo_v1"
+		dir = filepath.Join("..", "examples", "gosx-docs", "public", "models")
+		filename = "eos-nedo-v4-32-q8.mll"
+		arch = "nedo_v4"
 	}
 	if _, err := os.Stat(filepath.Join(dir, filename)); err != nil {
 		t.Fatalf("deformable optimizer model: %v", err)
