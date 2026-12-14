@@ -7,6 +7,7 @@ import (
 	gotreesitter "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -14,7 +15,10 @@ type shaderEdit struct {
 	start, end int
 	text       string
 }
-type shaderPiece struct{ start, end, offset int }
+type shaderPiece struct {
+	start, end, offset int
+	masked             string
+}
 type shaderToken struct {
 	text       string
 	start, end int
@@ -368,23 +372,7 @@ func packBuiltinShaders(code string, wgsl bool) string {
 				if text == "materialBlock" || text == "normalBlock" {
 					pinReplacement(value)
 				}
-				selected := strings.HasPrefix(text, "SCENE_") && (strings.Contains(text, "SOURCE") || strings.Contains(text, "GLSL") || text == "SCENE_SKY_FRAGMENT")
-				if wgsl {
-					selected = strings.HasPrefix(text, "WGSL_") || strings.HasPrefix(text, "SCENE_") && (strings.Contains(text, "SOURCE") || strings.Contains(text, "WGSL"))
-					// Generated shaders share their bytes with native embeds.
-					for _, kernel := range elioKernels {
-						if text == kernel.exportName {
-							selected = false
-							break
-						}
-					}
-					for _, post := range selenaPostShaders {
-						if text == post.exportName {
-							selected = false
-						}
-					}
-				}
-				if selected && !textPatchedShaders[text] {
+				if isSelectedBuiltinShader(text, wgsl) {
 					if !strings.Contains(value.Text(bytes), ".replace(") {
 						constants = append(constants, value)
 					}
@@ -414,7 +402,7 @@ func packBuiltinShaders(code string, wgsl bool) string {
 						}
 					}
 				}
-				pieces = append(pieces, shaderPiece{start, end, joined.Len()})
+				pieces = append(pieces, shaderPiece{start, end, joined.Len(), value})
 				joined.WriteString(value)
 				joined.WriteByte('\n')
 				return
@@ -444,6 +432,7 @@ func packBuiltinShaders(code string, wgsl bool) string {
 					offset += found + len(needle)
 				}
 			}
+			inBlockComment := false
 			for row := piece.start; row < piece.end; {
 				end := row
 				for end < piece.end && (bytes[end] == ' ' || bytes[end] == '\t') {
@@ -462,6 +451,77 @@ func packBuiltinShaders(code string, wgsl bool) string {
 				next := row
 				for next < piece.end && bytes[next] != '\n' {
 					next++
+				}
+				if end+2 <= next && bytes[end] == '/' && bytes[end+1] == '/' && (end+2 == next || bytes[end+2] == ' ' || bytes[end+2] == '\t') {
+					keepComment := false
+					for _, span := range protected {
+						if end < span.end && next > span.start {
+							keepComment = true
+							break
+						}
+					}
+					if !keepComment {
+						edits = append(edits, shaderEdit{end, next, ""})
+						row = next + 1
+						continue
+					}
+				}
+				trail := next
+				for trail > end && (bytes[trail-1] == ' ' || bytes[trail-1] == '\t') {
+					trail--
+				}
+				if trail < next {
+					keepTrail := false
+					for _, span := range protected {
+						if trail < span.end && next > span.start {
+							keepTrail = true
+							break
+						}
+					}
+					if !keepTrail {
+						edits = append(edits, shaderEdit{trail, next, ""})
+					}
+				}
+				if !(end < trail && bytes[end] == '#') {
+					for pos := end; pos < trail; pos++ {
+						m := piece.masked[pos-piece.start]
+						if inBlockComment {
+							if m == '*' && pos+1 < trail && piece.masked[pos+1-piece.start] == '/' {
+								inBlockComment = false
+								pos++
+							}
+							continue
+						}
+						if m == '/' && pos+1 < trail {
+							nx := piece.masked[pos+1-piece.start]
+							if nx == '*' {
+								inBlockComment = true
+								pos++
+								continue
+							}
+							if nx == '/' {
+								break
+							}
+						}
+						if m == ',' || m == ';' {
+							s := pos + 1
+							for s < trail && (bytes[s] == ' ' || bytes[s] == '\t') && piece.masked[s-piece.start] == bytes[s] {
+								s++
+							}
+							if s > pos+1 && s < trail && bytes[s] != '}' {
+								keepSep := false
+								for _, span := range protected {
+									if pos+1 < span.end && s > span.start {
+										keepSep = true
+										break
+									}
+								}
+								if !keepSep {
+									edits = append(edits, shaderEdit{pos + 1, s, ""})
+								}
+							}
+						}
+					}
 				}
 				row = next + 1
 			}
@@ -488,7 +548,7 @@ func packBuiltinShaders(code string, wgsl bool) string {
 		cursor = edit.end
 	}
 	out.WriteString(code[cursor:])
-	return out.String()
+	return foldShaderArrayJoins(out.String(), wgsl)
 }
 
 // Compaction may remove JavaScript comments, never text inside a literal.
@@ -516,4 +576,188 @@ func literalSourceLines(code string) map[int]bool {
 	}
 	walk(tree.RootNode())
 	return lines
+}
+
+func isSelectedBuiltinShader(text string, wgsl bool) bool {
+	if textPatchedShaders[text] {
+		return false
+	}
+	if !wgsl {
+		return strings.HasPrefix(text, "GLSL_") || strings.HasPrefix(text, "SCENE_") && (strings.Contains(text, "SOURCE") || strings.Contains(text, "GLSL") || text == "SCENE_SKY_FRAGMENT")
+	}
+	if !(strings.HasPrefix(text, "WGSL_") || strings.HasSuffix(text, "_WGSL") || strings.HasPrefix(text, "SCENE_") && (strings.Contains(text, "SOURCE") || strings.Contains(text, "WGSL"))) {
+		return false
+	}
+	for _, kernel := range elioKernels {
+		if text == kernel.exportName {
+			return false
+		}
+	}
+	for _, post := range selenaPostShaders {
+		if text == post.exportName {
+			return false
+		}
+	}
+	return true
+}
+
+func isJoinNewlineArg(argText string) bool {
+	return argText == `"\n"` || argText == `'\n'` || argText == "\"\n\"" || (len(argText) == 4 && argText[0] == '`' && argText[3] == '`' && argText[1] == '\\' && argText[2] == 'n')
+}
+
+func decodeFoldableShaderNode(bytes []byte, node *gotreesitter.Node, grammar *gotreesitter.Language) (string, bool) {
+	kind := node.Type(grammar)
+	if kind == "string" {
+		raw := node.Text(bytes)
+		if len(raw) < 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+			return "", false
+		}
+		val, err := strconv.Unquote(raw)
+		if err != nil || strings.ContainsAny(val, "`\r\\") || strings.Contains(val, "${") {
+			return "", false
+		}
+		return strings.ReplaceAll(val, "\n", `\n`), true
+	}
+	if kind == "template_string" {
+		for i := 0; i < int(node.ChildCount()); i++ {
+			if node.Child(i).Type(grammar) == "template_substitution" {
+				return "", false
+			}
+		}
+		raw := node.Text(bytes)
+		if len(raw) < 2 {
+			return "", false
+		}
+		body := raw[1 : len(raw)-1]
+		if strings.ContainsAny(body, "`\r\\") || strings.Contains(body, "${") {
+			return "", false
+		}
+		return body, true
+	}
+	return "", false
+}
+
+func cleanArrayGapNewlines(gap string) (int, bool) {
+	nl := 0
+	for i := 0; i < len(gap); i++ {
+		switch gap[i] {
+		case ',', ' ', '\t', '\r':
+		case '\n':
+			nl++
+		default:
+			return 0, false
+		}
+	}
+	return nl, nl <= 1
+}
+
+func foldShaderArrayJoins(code string, wgsl bool) string {
+	grammar := grammars.TypescriptLanguage()
+	tree, err := gotreesitter.NewParser(grammar).Parse([]byte(code))
+	if err != nil || tree.RootNode() == nil {
+		return code
+	}
+	defer tree.Release()
+	bytes := []byte(code)
+	var edits []shaderEdit
+	var walk func(*gotreesitter.Node)
+	walk = func(node *gotreesitter.Node) {
+		if node.Type(grammar) == "variable_declarator" && !node.HasError() {
+			name := node.ChildByFieldName("name", grammar)
+			value := node.ChildByFieldName("value", grammar)
+			if name != nil && value != nil && isSelectedBuiltinShader(name.Text(bytes), wgsl) && !strings.Contains(value.Text(bytes), ".replace(") {
+				if value.Type(grammar) == "call_expression" {
+					fn := value.ChildByFieldName("function", grammar)
+					args := value.ChildByFieldName("arguments", grammar)
+					if fn != nil && fn.Type(grammar) == "member_expression" && args != nil && args.NamedChildCount() == 1 && isJoinNewlineArg(args.NamedChild(0).Text(bytes)) {
+						arr := fn.ChildByFieldName("object", grammar)
+						prop := fn.ChildByFieldName("property", grammar)
+						if arr != nil && arr.Type(grammar) == "array" && prop != nil && prop.Text(bytes) == "join" {
+							count := int(arr.NamedChildCount())
+							if count >= 2 {
+								elems := make([]*gotreesitter.Node, count)
+								vals := make([]string, count)
+								ok := make([]bool, count)
+								for k := 0; k < count; k++ {
+									elems[k] = arr.NamedChild(k)
+									vals[k], ok[k] = decodeFoldableShaderNode(bytes, elems[k], grammar)
+								}
+								gapNL := make([]int, count-1)
+								gapOK := make([]bool, count-1)
+								for k := 0; k < count-1; k++ {
+									gapNL[k], gapOK[k] = cleanArrayGapNewlines(code[elems[k].EndByte():elems[k+1].StartByte()])
+								}
+								for a := 0; a < count; {
+									if !ok[a] {
+										a++
+										continue
+									}
+									b := a
+									for b+1 < count && ok[b+1] && gapOK[b] {
+										b++
+									}
+									if strings.Contains(code[elems[a].StartByte():elems[b].EndByte()], "\n") {
+										var tpl strings.Builder
+										tpl.WriteByte('`')
+										tpl.WriteString(vals[a])
+										for k := a; k < b; k++ {
+											if gapNL[k] == 1 {
+												tpl.WriteByte('\n')
+											} else {
+												tpl.WriteString(`\n`)
+											}
+											tpl.WriteString(vals[k+1])
+										}
+										tpl.WriteByte('`')
+										start, end, repl := 0, 0, ""
+										full := false
+										if a == 0 && b == count-1 {
+											prefix := code[value.StartByte():elems[0].StartByte()]
+											suffix := code[elems[b].EndByte():value.EndByte()]
+											if !strings.Contains(prefix, "//") && !strings.Contains(prefix, "/*") && !strings.Contains(suffix, "//") && !strings.Contains(suffix, "/*") {
+												full = true
+												start = int(value.StartByte())
+												end = int(value.EndByte())
+												repl = "(" + strings.Repeat("\n", strings.Count(prefix, "\n")) + tpl.String() + strings.Repeat("\n", strings.Count(suffix, "\n")) + ")"
+											}
+										}
+										if !full && b > a {
+											start = int(elems[a].StartByte())
+											end = int(elems[b].EndByte())
+											repl = tpl.String()
+										}
+										if repl != "" && strings.Count(repl, "\n") == strings.Count(code[start:end], "\n") {
+											edits = append(edits, shaderEdit{start, end, repl})
+										}
+									}
+									a = b + 1
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		for i := 0; i < int(node.ChildCount()); i++ {
+			walk(node.Child(i))
+		}
+	}
+	walk(tree.RootNode())
+	if len(edits) == 0 {
+		return code
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
+	var out strings.Builder
+	out.Grow(len(code))
+	cursor := 0
+	for _, edit := range edits {
+		if edit.start < cursor || edit.end < edit.start || edit.end > len(code) {
+			continue
+		}
+		out.WriteString(code[cursor:edit.start])
+		out.WriteString(edit.text)
+		cursor = edit.end
+	}
+	out.WriteString(code[cursor:])
+	return out.String()
 }

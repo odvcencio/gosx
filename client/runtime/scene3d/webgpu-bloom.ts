@@ -34,7 +34,7 @@ const WGSL_BLOOM_UPSAMPLE = [
   "}",
 ].join("\n");
 function createSceneWebGPUMipBloom(host: any) {
-  var device = host.device, levels: any[] = [], chains = new Map(), paramData = new Float32Array(4), bgs: any = {};
+  var device = host.device, levels: any[] = [], chains = new Map(), paramData = new Float32Array(4), bgs: any = {}, lastParams: any = {};
   var prefilterSource = WGSL_BLOOM_PREFILTER, downsampleSource = WGSL_BLOOM_DOWNSAMPLE, upsampleSource = WGSL_BLOOM_UPSAMPLE;
 
   function number(value: any, fallback: any) {
@@ -45,7 +45,7 @@ function createSceneWebGPUMipBloom(host: any) {
     for (var i = 0; i < levels.length; i++) { levels[i].base.texture.destroy(); if (levels[i].scratch) levels[i].scratch.texture.destroy(); }
     levels = [];
   }
-  function dispose() { chains.forEach(function(chain) { levels = chain; disposeLevels(); }); chains.clear(); bgs = {}; }
+  function dispose() { chains.forEach(function(chain) { levels = chain; disposeLevels(); }); chains.clear(); bgs = {}; lastParams = {}; }
 
   function target(w: any, h: any, label: string) {
     var texture = device.createTexture({ label: label, size: [w, h, 1], format: host.format,
@@ -69,7 +69,8 @@ function createSceneWebGPUMipBloom(host: any) {
 
   function pass(args: any) {
     var dual = !!args.bloom, layout = dual ? host.compositeLayout() : host.paramsLayout(), pipeline = host.getPipeline(args.name, args.source, layout);
-    var bk = args.bufferName || args.name, buffer = host.getParamBuffer(bk, 16); paramData[0] = args.value || 0; device.queue.writeBuffer(buffer, 0, paramData);
+    var bk = args.bufferName || args.name, buffer = host.getParamBuffer(bk, 16), val = args.value || 0;
+    if (!args.skipUpload && lastParams[bk] !== val) { paramData[0] = val; device.queue.writeBuffer(buffer, 0, paramData); lastParams[bk] = val; }
     var entries = [{ binding: 0, resource: args.input }, { binding: 1, resource: host.sampler }];
     if (dual) entries.push({ binding: 2, resource: args.bloom }, { binding: 3, resource: host.sampler });
     entries.push({ binding: dual ? 4 : 2, resource: { buffer } });
@@ -91,7 +92,7 @@ function createSceneWebGPUMipBloom(host: any) {
       var radius = Math.min(2, Math.max(0.25, (effect.radius > 0 ? number(effect.radius, 5) : 5) / 5));
       pass({ encoder: args.encoder, name: "bloomMipPrefilter", bufferName: "bloomMipPrefilter-" + args.index, source: prefilterSource, input: args.source || args.input,
         output: levels[0].base.view, value: Math.max(0, number(effect.threshold, 0.8)) });
-      for (var i = 1; i < levels.length; i++) pass({ encoder: args.encoder, name: "bloomMipDownsample", passKey: "ds-"+args.index+":"+i, source: downsampleSource, input: levels[i - 1].base.view, output: levels[i].base.view });
+      for (var i = 1; i < levels.length; i++) pass({ encoder: args.encoder, name: "bloomMipDownsample", passKey: "ds-"+args.index+":"+i, source: downsampleSource, input: levels[i - 1].base.view, output: levels[i].base.view, skipUpload: true });
       var smaller = levels[levels.length - 1].base;
       for (var j = levels.length - 2; j >= 0; j--) {
         var level = levels[j];

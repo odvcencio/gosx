@@ -22,12 +22,11 @@ var<private> gosxSheenColor: vec3f = vec3f(0.0);
 var<private> gosxSheenRoughness: f32 = 0.5;
 
 fn distributionGGX(N: vec3f, H: vec3f, roughness: f32) -> f32 {
-    let a = roughness * roughness;
+    let a = max(roughness * roughness, 0.0016);
     let a2 = a * a;
-    let NdotH = max(dot(N, H), 0.0);
-    let NdotH2 = NdotH * NdotH;
-    let denom = NdotH2 * (a2 - 1.0) + 1.0;
-    return a2 / max(PI * denom * denom, 0.0000001);
+    let NdotH = clamp(dot(N, H), 0.0, 1.0);
+    let denom = (1.0 - NdotH * NdotH) + NdotH * NdotH * a2;
+    return a2 / (PI * denom * denom);
 }
 fn vSmithGGXCorrelated(NdotV: f32, NdotL: f32, roughness: f32) -> f32 {
     let a = roughness * roughness; let a2 = a * a;
@@ -50,16 +49,12 @@ fn gosxAnisotropicGGX(N: vec3f, V: vec3f, L: vec3f, T: vec3f, B: vec3f, roughnes
     let H = gosxHalfVector(N, V, L);
     let a = roughness * roughness;
     let s = clamp(anisotropyStrength, 0.0, 1.0);
-    let at = max(mix(a, 1.0, s * s), 0.001);
-    let ab = max(a, 0.001);
-    let ToH = dot(T, H);
-    let BoH = dot(B, H);
-    let NoH = max(dot(N, H), 0.0);
-    let a2 = at * ab;
-    let v = vec3f(ab * ToH, at * BoH, a2 * NoH);
-    let v2 = dot(v, v);
-    let w2 = a2 / max(v2, 0.0000001);
-    let D = a2 * w2 * w2 / PI;
+    let at = max(mix(a, 1.0, s * s), 0.0016);
+    let ab = max(a, 0.0016);
+    let ToH = dot(T, H); let BoH = dot(B, H); let NoH = max(dot(N, H), 0.0);
+    let q = vec3f(ToH / at, BoH / ab, NoH);
+    let q2 = max(dot(q, q), 1e-6);
+    let D = 1.0 / (PI * at * ab * q2 * q2);
     let NoV = max(dot(N, V), 0.0001);
     let NoL = max(dot(N, L), 0.0001);
     let lambdaV = NoL * length(vec3f(at * dot(T, V), ab * dot(B, V), NoV));
@@ -248,11 +243,9 @@ fn rectAreaLightRadiance(light: Light, P: vec3f, N: vec3f, V: vec3f, albedo: vec
     let NdotL = max(dot(N, L), 0.0);
     if (NdotL > 0.0) {
         let H = gosxHalfVector(N, V, L);
-        let specTerm = select(
-            distributionGGX(N, H, roughness) * vSmithGGXCorrelated(NoV, NdotL, roughness),
-            gosxAnisotropicGGX(N, V, L, gosxAnisoT, gosxAnisoB, roughness, gosxAnisoStrength),
-            gosxAnisoStrength > 0.0001
-        );
+        var specTerm: f32;
+        if (gosxAnisoStrength > 0.0001) { specTerm = gosxAnisotropicGGX(N, V, L, gosxAnisoT, gosxAnisoB, roughness, gosxAnisoStrength); }
+        else { specTerm = distributionGGX(N, H, roughness) * vSmithGGXCorrelated(NoV, NdotL, roughness); }
         let F = fresnelSchlick(clamp(dot(H, V), 0.0, 1.0), F0, F90);
         let brdf = specTerm * F;
         out = out + radiance * brdf * formFactor;
@@ -260,7 +253,7 @@ fn rectAreaLightRadiance(light: Light, P: vec3f, N: vec3f, V: vec3f, albedo: vec
     }
     return out;
 }
-struct GosxLayer { energy: vec3f, coat: f32, coatRoughness: f32 };
+struct GosxLayer { energy: vec3f, coat: f32, coatRoughness: f32, dfg: vec2f };
 struct GosxLit { color: vec3f, specular: vec3f };
 fn gosxDFGApprox(NoV: f32, roughness: f32) -> vec2f {
     let r = roughness * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04);
@@ -273,7 +266,7 @@ fn gosxDFG(NoV: f32, roughness: f32) -> vec2f {
 }
 fn gosxLayerSetup(NoV: f32, roughness: f32, F0: vec3f, coat: f32, coatRoughness: f32) -> GosxLayer {
     let dfg = gosxDFG(NoV, roughness);
-    return GosxLayer(vec3f(1.0) + F0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0), clamp(coat, 0.0, 1.0), clamp(coatRoughness, 0.04, 1.0));
+    return GosxLayer(vec3f(1.0) + F0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0), clamp(coat, 0.0, 1.0), clamp(coatRoughness, 0.04, 1.0), dfg);
 }
 fn gosxSetupLobes(
     geoN: vec3f, N: vec3f, baseT: vec3f, baseB: vec3f, uv: vec2f,
@@ -334,11 +327,9 @@ fn gosxDirectBRDF(N: vec3f, V: vec3f, L: vec3f, albedo: vec3f, metalness: f32, r
     let NdotV = max(dot(N, V), 0.0);
     let NdotL = max(dot(N, L), 0.0);
     let VdotH = clamp(dot(H, V), 0.0, 1.0);
-    let ndfVis = select(
-        distributionGGX(N, H, roughness) * vSmithGGXCorrelated(NdotV, NdotL, roughness),
-        gosxAnisotropicGGX(N, V, L, gosxAnisoT, gosxAnisoB, roughness, gosxAnisoStrength),
-        gosxAnisoStrength > 0.0001
-    );
+    var ndfVis: f32;
+    if (gosxAnisoStrength > 0.0001) { ndfVis = gosxAnisotropicGGX(N, V, L, gosxAnisoT, gosxAnisoB, roughness, gosxAnisoStrength); }
+    else { ndfVis = distributionGGX(N, H, roughness) * vSmithGGXCorrelated(NdotV, NdotL, roughness); }
     let specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;
     let Fdiel = fresnelSchlick(VdotH, specF0, specF90);
     let kD = (1.0 - max(Fdiel.x, max(Fdiel.y, Fdiel.z))) * (1.0 - metalness);
@@ -382,7 +373,7 @@ fn gosxImageLight(N: vec3f, V: vec3f, NoV: f32, albedo: vec3f, metalness: f32, r
     let Rbent = reflect(-V, gosxAnisoBentNormal(N, V, gosxAnisoB, roughness, gosxAnisoStrength));
     let Rr = rotateEnvY(Rbent, env.envRotation);
     let maxLod = f32(max(env.radianceMipLevels, 1u) - 1u);
-    let dfg = textureSampleLevel(iblBRDFLUT, iblSampler, vec2f(NoV, roughness), 0.0).rg;
+    let dfg = layer.dfg;
     let irradiance = textureSampleLevel(iblIrradiance, iblSampler, Nr, 0, 0.0).rgb;
     let radiance = textureSampleLevel(iblRadiance, iblSampler, Rr, 0, roughness * maxLod).rgb;
     var lit = gosxImageLightFrom(irradiance, radiance, dfg, albedo, metalness, F0, F90, specF0, specF90, transmission);
@@ -432,7 +423,7 @@ function wgpuPackPBRMaterialExtra(uniformState: any, material: any): number {
   f[80] = mat.iridescenceThicknessMax != null ? Math.max(0, sceneNumber(mat.iridescenceThicknessMax, 400)) : 400;
   f[81] = sceneNumber(mat.anisotropyRotation, 0);
   f[82] = Math.max(0, sceneNumber(mat.dispersion, 0));
-  u[83] = 0;
+  u[83] = u[83] & 0xff000000;
   return 84;
 }
 
@@ -519,7 +510,7 @@ function wgpuResolvePBRLobeAtlas(device: any, gpuRes: any, res: any, material: a
     const encoder = device.createCommandEncoder({ label: "gosx-lobe-bake" });
     const pipe = wgpuRequirePipeline(bake.pipeline);
     for (let layer = 0; layer < 7; layer++) {
-      if (!views[layer]) continue;
+      if (!views[layer] || atlas.views[layer] === views[layer]) continue;
       const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
         { binding: 0, resource: views[layer] },
         { binding: 1, resource: res.sampler },

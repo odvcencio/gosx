@@ -1452,7 +1452,7 @@ func compactSceneRelease(name string) bool {
 	case "bootstrap.js", "bootstrap-runtime.js", "bootstrap-lite.js",
 		"bootstrap-feature-engines.js", "bootstrap-feature-hubs.js",
 		"bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-webgl.js", "bootstrap-feature-scene3d-webgpu.js",
-		"bootstrap-feature-scene3d-postfx-webgpu.js", "bootstrap-feature-scene3d-deformable.js",
+		"bootstrap-feature-scene3d-webgpu-water.js", "bootstrap-feature-scene3d-postfx-webgpu.js", "bootstrap-feature-scene3d-deformable.js",
 		"bootstrap-feature-scene3d-gltf.js", "bootstrap-feature-scene3d-animation.js",
 		"bootstrap-feature-scene3d-webgpu-crowd.js", "bootstrap-feature-scene3d-command.js",
 		"bootstrap-feature-scene3d-crowd.js", "bootstrap-feature-scene3d-ocean-fft.js",

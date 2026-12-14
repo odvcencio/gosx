@@ -273,7 +273,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
     if (st.hizTexture) st.hizTexture.destroy();
     if (st.hitTexture) st.hitTexture.destroy();
     st.bgs = {};
-    st.hizMipCount = Math.max(1, Math.min(5, Math.floor(Math.log2(Math.max(2, width, height)))));
+    st.hizMipCount = Math.max(1, Math.min(2, Math.floor(Math.log2(Math.max(2, width, height)))));
     st.hizTexture = device.createTexture({
       label: "gosx-ssr-hiz", size: [width, height, 1], mipLevelCount: st.hizMipCount,
       format: "r32float", usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,

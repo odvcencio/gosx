@@ -845,7 +845,7 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
     "if (material.hasAlbedoMap != 0u) { let texAlbedo = textureSample(albedoTex, albedoSamp, in.uv); albedo = albedo * texAlbedo.rgb; texAlpha = texAlbedo.a; }",
     "albedo = albedo * in.instanceColor.rgb; let finalOpacity = material.opacity * clamp(in.instanceColor.a, 0.0, 1.0); let cutoff = material.alphaCutoff; let alphaEnabled = cutoff >= 0.0; let coverage = finalOpacity * texAlpha; let blendOpacity = select(finalOpacity, coverage, cutoff < -1.5);",
     "var roughness = material.roughness; if (material.hasRoughnessMap != 0u) { roughness = roughness * textureSample(roughnessTex, roughnessSamp, in.uv).g; }",
-    "roughness = gsxSpecularRoughness(normalize(in.normal), clamp(roughness, 0.04, 1.0), vec2f(material.specularAAVariance, material.volume.w));",
+    "roughness = clamp(roughness, 0.04, 1.0);",
     "let volumePathLength = volumeThickness(in.uv) * volumeThicknessScale(gosxObject.model);",
     "var metalness = material.metalness; if (material.hasMetalnessMap != 0u) { metalness = metalness * textureSample(metalnessTex, metalnessSamp, in.uv).b; } metalness = clamp(metalness, 0.0, 1.0);",
     "var ambientOcclusion = 1.0;",
@@ -855,7 +855,7 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
     "if (material.unlit != 0u) { gosxLastNR = vec4f(normalize(in.normal) * 0.5 + 0.5, roughness); var color = albedo + emissiveColor * emissiveStrength; if (alphaEnabled && coverage < cutoff) { discard; } gosxLastDiffuseAlbedo = vec4f(albedo, 1.0); if (frame.toneMap != 4u && frame.toneMap != 3u) { color = gosxEncodeSRGB(color); } return vec4f(color, select(blendOpacity, 1.0, alphaEnabled)); }",
     "if (alphaEnabled && coverage < cutoff) { discard; }",
     "var N = normalize(in.normal); if (!gosxFrontFacing) { N = -N; }",
-    "if (material.hasNormalMap != 0u) { let T = normalize(in.tangent); let B = normalize(in.bitangent) * select(-1.0, 1.0, gosxFrontFacing); let TBN = mat3x3f(T, B, N); var mapNormal = textureSample(normalTex, normalSamp, in.uv * vec2f(material.modelScaleSigns.w, material.normalUVScaleV)).rgb * 2.0 - 1.0; mapNormal = vec3f(mapNormal.xy * material.normalScale, mapNormal.z); N = normalize(TBN * mapNormal); }",
+    "if (material.hasNormalMap != 0u) { let T = normalize(in.tangent); let B = normalize(in.bitangent) * select(-1.0, 1.0, gosxFrontFacing); let TBN = mat3x3f(T, B, N); var mapNormal = textureSample(normalTex, normalSamp, in.uv * vec2f(material.modelScaleSigns.w, material.normalUVScaleV)).rgb * 2.0 - 1.0; mapNormal = vec3f(mapNormal.xy * material.normalScale, mapNormal.z); N = normalize(TBN * mapNormal); } roughness = gsxSpecularRoughness(N, roughness, vec2f(material.specularAAVariance, material.volume.w));",
     "let surfaceClearcoat = material.clearcoat; var surfaceClearcoatRoughness = material.clearcoatRoughness; let surfaceSheen = material.sheen; var surfaceTransmission = material.transmission;",
     "/* @selena:frag:surface-override */ gosxLastNR = vec4f(N * 0.5 + 0.5, roughness);",
     "    let V = normalize(frame.cameraPos - in.worldPos);",
@@ -1126,16 +1126,16 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
   var WGSL_POST_FXAA_FRAGMENT = sceneWebGPUPostShaderSource(WGSL_POST_FXAA_BODY, false);
   var WGSL_POST_FXAA_FRAGMENT_F16 = sceneWebGPUPostShaderSource(WGSL_POST_FXAA_BODY, true);
 
+  var POST_DEPTH_VIEW_WGSL = "\n@group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSamp: sampler; @group(0) @binding(2) var depthTex: texture_depth_2d;\nfn depthAt(uv: vec2f) -> f32 { let dims = vec2f(textureDimensions(depthTex)); let p = vec2i(clamp(uv * dims, vec2f(0), dims - vec2f(1))); return textureLoad(depthTex, p, 0); }\nfn viewAt(uv: vec2f, d: f32) -> vec3f { let m = params.projection; let ndc = vec3f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d * 2.0 - 1.0); let z = (m[3].z - ndc.z * m[3].w) / (ndc.z * m[2].w - m[2].z); let w = m[2].w * z + m[3].w; return vec3f((ndc.xy * w - m[2].xy * z - m[3].xy) / vec2f(m[0].x, m[1].y), z); }\nfn normalAt(uv: vec2f, p: vec3f) -> vec3f { let t = 1.0 / vec2f(textureDimensions(depthTex)); let l = viewAt(uv - vec2f(t.x, 0), depthAt(uv - vec2f(t.x, 0))); let r = viewAt(uv + vec2f(t.x, 0), depthAt(uv + vec2f(t.x, 0))); let a = viewAt(uv - vec2f(0, t.y), depthAt(uv - vec2f(0, t.y))); let b = viewAt(uv + vec2f(0, t.y), depthAt(uv + vec2f(0, t.y))); let dx = select(p - l, r - p, abs(r.z - p.z) < abs(p.z - l.z)); let dy = select(p - b, a - p, abs(a.z - p.z) < abs(p.z - b.z)); var n = cross(dx, dy); n = n / max(length(n), 0.000001); let viewRay = select(p, vec3f(0, 0, -1), params.projection[2].w == 0.0); return select(n, -n, dot(n, viewRay) > 0.0); }";
   var WGSL_POST_SSAO_FRAGMENT = [
-    "struct SSAOParams { radius: f32, intensity: f32, bias: f32, _pad0: f32, texelSize: vec2f, _pad1: vec2f, };",
-    "@group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSamp: sampler; @group(0) @binding(2) var depthTex: texture_depth_2d; @group(0) @binding(3) var<uniform> params: SSAOParams;",
-    "fn depthAt(uv: vec2f) -> f32 { let dims = vec2f(textureDimensions(depthTex)); let p = vec2i(clamp(uv * dims, vec2f(0.0), dims - vec2f(1.0))); return textureLoad(depthTex, p, 0); }",
-    "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
-    "let color = textureSample(inputTex, inputSamp, uv).rgb; let centerDepth = depthAt(uv); if (centerDepth >= 0.9999) { return vec4f(color, 1.0); }",
-    "let offsets = array<vec2f, 8>(vec2f(1.0, 0.0), vec2f(-1.0, 0.0), vec2f(0.0, 1.0), vec2f(0.0, -1.0), vec2f(0.707, 0.707), vec2f(-0.707, 0.707), vec2f(0.707, -0.707), vec2f(-0.707, -0.707));",
-    "let radius = clamp(params.radius, 1.0, 64.0); var occlusion = 0.0;",
-    "for (var i = 0u; i < 8u; i = i + 1u) { let delta = centerDepth - depthAt(uv + offsets[i] * params.texelSize * radius); let range = 1.0 - smoothstep(0.0, 0.035 * radius, abs(delta)); if (delta > max(params.bias, 0.0001)) { occlusion = occlusion + range; } }",
-    "return vec4f(color * (1.0 - clamp((occlusion / 8.0) * clamp(params.intensity, 0.0, 2.0), 0.0, 0.92)), 1.0); }",
+    "struct SSAOParams { projection: mat4x4f, settings: vec4f, texel: vec4f, };\n@group(0) @binding(3) var<uniform> params: SSAOParams;",
+    POST_DEPTH_VIEW_WGSL,
+    "@fragment fn fragmentMain(@builtin(position) pos: vec4f, @location(0) uv: vec2f) -> @location(0) vec4f {",
+    "let src = textureSample(inputTex, inputSamp, uv); let centerDepth = depthAt(uv); if (centerDepth >= 0.9999) { return src; }",
+    "let p = viewAt(uv, centerDepth); let n = normalAt(uv, p); let pxRadius = clamp(params.settings.x, 1.0, 64.0); let bias = max(params.settings.z, 0.005);",
+    "let ang0 = fract(52.9829189 * fract(dot(pos.xy, vec2f(0.06711056, 0.00583715)))) * 6.2831853; let maxR = max(0.08, pxRadius * max(abs(p.z), 0.5) * params.texel.x * 2.0);",
+    "var occlusion = 0.0; for (var i = 0u; i < 8u; i = i + 1u) { let a = ang0 + f32(i) * 2.3999632; let suv = uv + vec2f(cos(a), sin(a)) * params.texel.xy * (pxRadius * (f32(i) + 0.5) * 0.125); let sd = depthAt(suv); if (sd < 0.9999) { let diff = viewAt(suv, sd) - p; let dist = length(diff); if (dist > 1e-4) { occlusion += clamp(dot(n, diff / dist) - bias, 0.0, 1.0) * (1.0 - smoothstep(0.0, maxR, dist)); } } }",
+    "return vec4f(src.rgb * (1.0 - clamp((occlusion * 0.2) * clamp(params.settings.y, 0.0, 2.0), 0.0, 0.92)), src.a); }",
   ].join("\n");
 
   // -----------------------------------------------------------------------
@@ -1728,7 +1728,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
   function wgpuLeanPBRFragmentWGSL(src: string): string {
     return wgpuPBRWithoutScreenTransmission(src).split("\n").filter((l: string) => !/@group\((0\) @binding\(1[34]|1\) @binding\(1[3-8])\)/.test(l)).join("\n")
       .replace(/textureSample\((specularIntensity|specularColor|thickness)Tex[^)]*\)\.(a|rgb|g)/g, (_, _n, sw) => sw === "rgb" ? "vec3f(1.0)" : "1.0")
-      .replace(/textureSampleLevel\(envMapTex,[^,]+, envEquirectUV\([^)]*\), [^)]*\)\.rgb/g, "vec3f(0.0)");
+      .replace(/textureSampleLevel\(envMapTex,[^,]+,\s*envEquirectUV\([^)]*\),\s*[^)]*\)\.rgb/g, "vec3f(0.0)");
   }
   function wgpuBundleNeedsFullLayouts(bundle: any, pipeState: any): boolean {
     if (pipeState.wboitActive || bundle?.transmission || bundle?.environment?.transmission || bundle?.environment?.envMap) return true;
@@ -2528,7 +2528,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
               break;
             }
             case SCENE_POST_SSAO:
-              runPostDepthPass("ssao", WGSL_POST_SSAO_FRAGMENT, [sceneNumber(effect.radius, 4.0), sceneNumber(effect.intensity, 0.55), sceneNumber(effect.bias, 0.01), 0, 1 / Math.max(1, scaledW), 1 / Math.max(1, scaledH), 0, 0], outputView);
+              runPostDepthPass("ssao", WGSL_POST_SSAO_FRAGMENT, sceneWebGPUSSAOUniforms(effect, camera, scaledW, scaledH), outputView, "ssao:" + activePostIndex, 96);
               stats.postSSAOPasses += 1; break;
             case "contactShadows":
               runPostDepthPass("contactShadows", WGSL_POST_CONTACT_SHADOWS_FRAGMENT, sceneWebGPUContactUniforms(effect, camera, canvasW, canvasH, lights), outputView, "contactShadows:" + activePostIndex, 96);

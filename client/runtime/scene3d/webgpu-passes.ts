@@ -1466,7 +1466,7 @@
     f.set(sceneTransmissionVolume(mat), 64);
     f[67] = clamp01(sceneNumber(aa.threshold, 0));
     u[71] = 0; // thickness texture ready flag; existing padding, no buffer growth
-    u[83] = Math.round(clamp01(sceneNumber(mat.subsurface, 0)) * 255) << 24; // Preserve the low lobe-map bits.
+    u[83] = (u[83] & 0x00ffffff) | ((Math.round(clamp01(sceneNumber(mat.subsurface, 0)) * 255) & 0xff) << 24); // Preserve the low lobe-map bits.
     return { data: f, u: u };
   }
 

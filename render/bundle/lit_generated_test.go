@@ -26,10 +26,14 @@ import (
 // They changed a third time when the main vertex shaders learned to remap
 // OpenGL clip depth into WebGPU's 0..w range at the pass boundary, matching
 // what shadow.wgsl already did for cascade depth.
+//
+// They changed a fourth time when distributionGGX adopted the clamped
+// (1.0 - nh * nh) + nh * nh * a2 denominator without the +1e-7 floor that
+// crushed glossy peaks, matching browser WebGPU/WebGL2 and validated with naga.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "e68701489f079eca7adf5a0d0a8d423c30fbc074a98c708d1dc8d7c4d27bc8ce"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "0075853301d865d7cb6b77df77345394f58ff9235e5331483aacb0fa1bd4db80"},
+		{"lit.wgsl", "litWGSL", litWGSL, "e007fa975f6b3cffd5904ba128622c9c3f6bd72fd15bc80c6e418cadca0a0db1"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "b74a20814b42698558dd8c2b88209a57bf525ed5d534520d02dc89074455f326"},
 		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "ccdc0bb51598deba5de4d7f16e3518864b7367a2b835a77043a0994a080bd680"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {

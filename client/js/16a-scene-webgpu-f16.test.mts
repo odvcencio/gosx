@@ -235,7 +235,7 @@ function loadBuiltinPostShaders() {
     if (!ts.isVariableStatement(node)) continue;
     for (const declaration of node.declarationList.declarations) {
       const name = declaration.name.getText(tree);
-      if (!name.startsWith("WGSL_POST_") && name !== "WGSL_ENCODE_SRGB" && !name.startsWith("SCENE_SELENA_")) continue;
+      if (!name.startsWith("WGSL_POST_") && name !== "WGSL_ENCODE_SRGB" && name !== "POST_DEPTH_VIEW_WGSL" && !name.startsWith("SCENE_SELENA_")) continue;
       statements.push(`var ${name} = ${declaration.initializer.getText(tree)};`);
       if (name.startsWith("WGSL_POST_") && !name.endsWith("_BODY")) names.push(name);
     }

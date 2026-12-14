@@ -129,7 +129,7 @@ var litSharedTerms = []sharedTerm{
 		id:     "roughness-floor",
 		effect: "A polished material turns into a pinpoint mirror on one backend only.",
 		goPat:  `clamp\(roughness \* \(1\.0 - abs\([A-Za-z.]+\) \* [0-9.]+\), ([0-9.]+), 1\.0\)`,
-		jsPat:  `roughness = gsxSpecularRoughness\(normalize\(in\.normal\), clamp\(roughness, ([0-9.]+), 1\.0\), vec2f\(material\.specularAAVariance, material\.volume\.w\)\);`,
+		jsPat:  `roughness = clamp\(roughness, ([0-9.]+), 1\.0\);`,
 		want:   "0.04",
 	},
 	{
@@ -147,8 +147,8 @@ var litSharedTerms = []sharedTerm{
 	{
 		id:     "ggx-denominator-shape",
 		effect: "The specular peak moves off the mirror direction on one backend.",
-		goPat:  `NdotH \* NdotH \* \(a2 - 1\.0\) \+ 1\.0`,
-		jsPat:  `NdotH2 \* \(a2 - 1\.0\) \+ 1\.0`,
+		goPat:  `\(1\.0 - nh \* nh\) \+ nh \* nh \* a2`,
+		jsPat:  `\(1\.0 - NdotH \* NdotH\) \+ NdotH \* NdotH \* a2`,
 	},
 	{
 		id:     "fresnel-schlick-exponent",
@@ -826,7 +826,7 @@ var litDivergentTerms = []divergentTerm{
 		effect:  "Brushed/anisotropic specular highlights stretch asymmetrically in browser WebGPU while native stays isotropic with scaled roughness.",
 		verdict: "Keep the browser form. Browser WebGPU uses Burley/Heitz tangent-frame anisotropic GGX (gosxAnisotropicGGX); native lit.go scales scalar roughness by 0.28 because its vertex format has no tangent attribute.",
 		goLine:  "roughness = clamp(roughness * (1.0 - abs(anisotropy) * 0.28), 0.04, 1.0);",
-		jsLine:  "let at = max(mix(a, 1.0, s * s), 0.001);",
+		jsLine:  "let at = max(mix(a, 1.0, s * s), 0.0016);",
 	},
 	{
 		id:      "sheen-lobe",
@@ -1338,8 +1338,8 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "browser drops anisotropic GGX stretch without updating the ledger",
 		side:    "js",
-		from:    "let at = max(mix(a, 1.0, s * s), 0.001);",
-		to:      "let at = max(a, 0.001);",
+		from:    "let at = max(mix(a, 1.0, s * s), 0.0016);",
+		to:      "let at = max(a, 0.0016);",
 		wantRow: "anisotropy-lobe",
 	},
 	{

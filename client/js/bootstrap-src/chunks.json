@@ -765,6 +765,7 @@
     },
     {
       "name": "bootstrap-feature-scene3d-webgpu-water.js",
+      "sourceMap": "debug-only",
       "sources": [
         "bootstrap-src/scene3d-webgpu-water-shaders.ts",
         "../runtime/scene3d/webgpu-water.ts"

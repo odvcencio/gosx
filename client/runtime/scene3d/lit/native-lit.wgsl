@@ -250,8 +250,9 @@ fn sampleStaticShadow(worldPos : vec3<f32>) -> f32 {
 fn distributionGGX(NdotH : f32, roughness : f32) -> f32 {
   let a  = roughness * roughness;
   let a2 = a * a;
-  let d  = NdotH * NdotH * (a2 - 1.0) + 1.0;
-  return a2 / (3.141592653589793 * d * d + 1e-7);
+  let nh = clamp(NdotH, 0.0, 1.0);
+  let d  = (1.0 - nh * nh) + nh * nh * a2;
+  return a2 / (3.141592653589793 * d * d);
 }
 
 // Smith joint visibility approximation (Hammon 2017): cancels out the 4*NdotL*NdotV.
