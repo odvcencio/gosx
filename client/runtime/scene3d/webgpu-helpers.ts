@@ -420,107 +420,27 @@
   // Infinity, and the result is bounded to [0, 1]. A future specular
   // texture must multiply its colour into `color` BEFORE this clamp, never
   // into an already-clamped F0.
-  function sceneWebGPUSpecularFactors(material: any) {
-    var mat = material || {};
-    var intensity = mat.specularIntensity;
-    if (!(typeof intensity === "number" && Number.isFinite(intensity) && intensity >= 0 && intensity <= 1)) {
-      intensity = 1;
-    }
-    var color = mat.specularColor;
-    var valid = Boolean(color) && typeof color.length === "number" && color.length === 3;
-    if (valid) {
-      for (var i = 0; i < 3; i++) {
-        var component = color[i];
-        if (!(typeof component === "number" && Number.isFinite(component) && component >= 0)) {
-          valid = false;
-          break;
-        }
-      }
-    }
-    if (!valid) {
-      color = [1, 1, 1];
-    }
-    var iorF0 = sceneWebGPUDielectricF0(mat.ior);
-    return {
-      f0: [
-        Math.min(iorF0 * color[0], 1) * intensity,
-        Math.min(iorF0 * color[1], 1) * intensity,
-        Math.min(iorF0 * color[2], 1) * intensity,
-      ],
-      f90: intensity,
-    };
-  }
-
-  // Log-space coefficients for the optional specular-colour texture:
-  // log2(IOR F0) + log2(authored colour) per channel, so the shader can add
-  // log2 of the sampled texel and exp2 back the unclamped HDR product
-  // without ever forming a float32 overflow on the CPU. Exact-zero channels
-  // (IOR F0 or colour component 0) use a finite sentinel far below any real
-  // log2 value; the shader maps the sentinel to zero. Invalid or omitted
-  // colour arrays fall back to white, matching sceneWebGPUSpecularFactors.
-  function sceneWebGPUSpecularColorLogs(material: any) {
-    var mat = material || {};
-    var color = mat.specularColor;
-    var valid = Boolean(color) && typeof color.length === "number" && color.length === 3;
-    if (valid) {
-      for (var i = 0; i < 3; i++) {
-        var component = color[i];
-        if (!(typeof component === "number" && Number.isFinite(component) && component >= 0)) {
-          valid = false;
-          break;
-        }
-      }
-    }
-    var iorF0 = sceneWebGPUDielectricF0(mat.ior);
-    var out = [0, 0, 0];
-    for (var j = 0; j < 3; j++) {
-      var c = valid ? color[j] : 1;
-      out[j] = (iorF0 > 0 && c > 0) ? Math.log2(iorF0) + Math.log2(c) : -1e30;
-    }
-    return out;
-  }
-
-  // Whether the material carries a valid authored emissive colour factor:
-  // exactly three finite, non-negative components (the glTF emissiveFactor
-  // triple). Mirrors the WebGL2 renderer's scenePBRHasEmissiveColor. The
-  // gltf.ts loader always sets this, even to [0, 0, 0]; hand-authored
-  // materials that only set the scalar `emissive` glow knob never do,
-  // which keeps their pre-existing albedo-tinted glow in the shader.
-  function sceneWebGPUHasEmissiveColor(material: any) {
-    var color = material && material.emissiveColor;
-    if (!(color && typeof color.length === "number" && color.length === 3)) {
-      return false;
-    }
-    for (var i = 0; i < 3; i++) {
-      var component = color[i];
-      if (!(typeof component === "number" && Number.isFinite(component) && component >= 0)) {
-        return false;
-      }
-    }
+  function wgpuIsNonNegRGB(color: any): boolean {
+    if (!(color && typeof color.length === "number" && color.length === 3)) return false;
+    for (var i = 0; i < 3; i++) if (!(typeof color[i] === "number" && Number.isFinite(color[i]) && color[i] >= 0)) return false;
     return true;
   }
-
-  function sceneWebGPUEmissiveColor(material: any) {
-    var mat = material || {};
-    return sceneWebGPUHasEmissiveColor(mat) ? mat.emissiveColor : [0, 0, 0];
+  function sceneWebGPUSpecularFactors(material: any) {
+    var mat = material || {}, intensity = mat.specularIntensity;
+    if (!(typeof intensity === "number" && Number.isFinite(intensity) && intensity >= 0 && intensity <= 1)) intensity = 1;
+    var color = wgpuIsNonNegRGB(mat.specularColor) ? mat.specularColor : [1, 1, 1];
+    var iorF0 = sceneWebGPUDielectricF0(mat.ior);
+    return { f0: [Math.min(iorF0 * color[0], 1) * intensity, Math.min(iorF0 * color[1], 1) * intensity, Math.min(iorF0 * color[2], 1) * intensity], f90: intensity };
   }
-
-  // Rim highlight tint. Off by default (rimStrength 0 in materialUniformData).
-  // Mirrors scenePBRRimColor on the WebGL2 renderer.
-  function sceneWebGPURimColor(material: any) {
-    var color = material && material.rimColor;
-    var valid = Boolean(color) && typeof color.length === "number" && color.length === 3;
-    if (valid) {
-      for (var i = 0; i < 3; i++) {
-        var component = color[i];
-        if (!(typeof component === "number" && Number.isFinite(component) && component >= 0)) {
-          valid = false;
-          break;
-        }
-      }
-    }
-    return valid ? color : [1, 1, 1];
+  function sceneWebGPUSpecularColorLogs(material: any) {
+    var mat = material || {}, color = wgpuIsNonNegRGB(mat.specularColor) ? mat.specularColor : null;
+    var iorF0 = sceneWebGPUDielectricF0(mat.ior), out = [0, 0, 0];
+    for (var j = 0; j < 3; j++) { var c = color ? color[j] : 1; out[j] = (iorF0 > 0 && c > 0) ? Math.log2(iorF0) + Math.log2(c) : -1e30; }
+    return out;
   }
+  function sceneWebGPUHasEmissiveColor(material: any) { return wgpuIsNonNegRGB(material && material.emissiveColor); }
+  function sceneWebGPUEmissiveColor(material: any) { return sceneWebGPUHasEmissiveColor(material) ? material.emissiveColor : [0, 0, 0]; }
+  function sceneWebGPURimColor(material: any) { return wgpuIsNonNegRGB(material && material.rimColor) ? material.rimColor : [1, 1, 1]; }
 
   function webGPUObjectVertexCount(obj: any) {
     var n = obj && obj.vertexCount;

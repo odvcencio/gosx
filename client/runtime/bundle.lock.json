@@ -331,16 +331,16 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-compute.js",
-      "sha256": "14b36f94fc21cdd6aa51c0af8413fa8f19d7af03739c00de0836a6f38a369d45",
-      "size": 61591,
+      "sha256": "633b75cd092ae3a28b6d9586d99d00af9413deae5cb9b099287d4ad51aaa7adb",
+      "size": 61221,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-compute.js.map",
-      "sha256": "842aac1bd6061f68645e06ebdc2fe53d92d7934004f37af4b23c19abb0156318",
-      "size": 221917,
+      "sha256": "b8b01d20734dffad03ba35b8718f78161dc2d7d314e879a23a466e68bd797d3b",
+      "size": 219397,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -979,8 +979,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-webgl.js",
-      "sha256": "239ac39a588b072b4c37b0775d6a4606d94f3a39758b90814704a15354286c6b",
-      "size": 364756,
+      "sha256": "bc832647d5dc0ebc2c8cb660a6b86ade1b5c0b8574b7a338752cbfbdd92f72e0",
+      "size": 362413,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1011,8 +1011,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-webgpu.js",
-      "sha256": "f89cc2e62d597c56cd109928a92fae26f2a9ebd7af302092124b6302c4f1a00e",
-      "size": 484434,
+      "sha256": "5d8f7963e7ba8da4dfb017dfc6c16e3b30de429830544a980ab1ae25055a4925",
+      "size": 482913,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1051,8 +1051,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "769bdf7fef975306168b95022d7f103e3f30ebff358cc3831984bedbc994a258",
-      "size": 654716,
+      "sha256": "e6956bc1d7cb554fd2c42c5d012bc385343b609e8b0443ec5b3630c83c86e019",
+      "size": 650580,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1130,8 +1130,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "5adf0f63f3bbe4d9e4671ca29767d6f0169c99d9e721ed041f30547522f35d39",
-      "size": 2414171,
+      "sha256": "103d7373a307955d83a4036a993be96b82fb32acb9c7811e49f65c75e8491be8",
+      "size": 2409477,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true

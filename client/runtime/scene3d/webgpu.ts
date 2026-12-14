@@ -39,8 +39,8 @@
       notificationPending = true;
       Promise.resolve().then(function() {
         notificationPending = false;
-        if (!guard.disposed && !guard.pending && typeof canvas.dispatchEvent === "function") {
-          canvas.dispatchEvent(new CustomEvent("gosx:scene3d:resource-ready"));
+        if (!guard.disposed && !guard.pending) {
+          canvas.dispatchEvent?.(new CustomEvent("gosx:scene3d:resource-ready"));
         }
       });
     }
@@ -48,7 +48,7 @@
       wgpuRecoverPipeline(guard, canvas, renderTruth(), label, message);
     }
     function uncaptured(event: any) {
-      if (event && typeof event.preventDefault === "function") event.preventDefault();
+      event?.preventDefault?.();
       var error = event && event.error;
       fail("", String(error && error.message || error || "unknown WebGPU error"));
     }
@@ -64,7 +64,7 @@
     }
     function release(raw: any) {
       guard.disposed = true;
-      if (typeof raw.removeEventListener === "function") raw.removeEventListener("uncapturederror", uncaptured);
+      if (raw.removeEventListener) raw.removeEventListener("uncapturederror", uncaptured);
       else if (raw.onuncapturederror === uncaptured) raw.onuncapturederror = null;
     }
     function snapshot(out: any) {
@@ -2397,10 +2397,10 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       if (!wgpuNeedsDepthResolve(effects, samples, force)) return false;
       if (!depthResolvePipeline) {
         depthResolveLayout = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", multisampled: true } }] });
-        var module = device.createShaderModule({ label: "post-depth-resolve", code: `@group(0) @binding(0) var source: texture_depth_multisampled_2d;
+        const WGSL_POST_DEPTH_RESOLVE = `@group(0) @binding(0) var source: texture_depth_multisampled_2d;
 @fragment fn fragmentMain(@builtin(position) pos: vec4f) -> @builtin(frag_depth) f32 {
   var depth = 1.0; for (var sample = 0; sample < 4; sample++) { depth = min(depth, textureLoad(source, vec2i(pos.xy), sample)); } return depth;
-}` });
+}`; var module = device.createShaderModule({ label: "post-depth-resolve", code: WGSL_POST_DEPTH_RESOLVE });
         depthResolvePipeline = wgpuCreateValidatedPipeline(device, "render", { label: "gosx-post-depth-resolve", layout: device.createPipelineLayout({ bindGroupLayouts: [depthResolveLayout] }),
           vertex: { module: device.createShaderModule({ code: WGSL_POST_VERTEX }), entryPoint: "vertexMain" }, fragment: { module: module, entryPoint: "fragmentMain", targets: [] },
           primitive: { topology: "triangle-strip" }, depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "always" } });
@@ -2955,7 +2955,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
       } catch (err) {
         initFailed = true;
         stats.lastError = String(err && (err.message || err) || "pick-init-failed");
-        if (typeof adapter.onError === "function") adapter.onError(stats.lastError);
+        adapter.onError?.(stats.lastError);
         return false;
       }
     }
@@ -2987,7 +2987,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
         return true;
       } catch (err) {
         stats.lastError = String(err && (err.message || err) || "pick-target-failed");
-        if (typeof adapter.onError === "function") adapter.onError(stats.lastError);
+        adapter.onError?.(stats.lastError);
         return false;
       }
     }
@@ -3144,7 +3144,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
       // the last value.
       var slots = uploadPickUniforms(
         plan,
-        typeof adapter.viewProjection === "function" ? adapter.viewProjection() : null,
+        adapter.viewProjection?.() ?? null,
         bundle
       );
 
@@ -3194,7 +3194,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     // the uniform buffer can serve; entries past it are dropped, not misdrawn.
     function drawPickPass(pass: any, bundle: any, plan: any, slots: any) {
       var draws = 0;
-      var meshRecord = typeof adapter.meshPositions === "function" ? adapter.meshPositions() : null;
+      var meshRecord = adapter.meshPositions?.() ?? null;
       var meshObjects = Array.isArray(bundle.meshObjects) ? bundle.meshObjects : [];
       var instanced = Array.isArray(bundle.instancedMeshes) ? bundle.instancedMeshes : [];
       var boundPipeline = "";
@@ -5126,9 +5126,9 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     if (drawState.scenePicker) Object.assign(out, drawState.scenePicker.diagnostics());
     Object.assign(out, {
       implementation: truthApi.implementation(out.adapterInfo || {}),
-      browserEngine: typeof truthApi.browserEngine === "function" ? truthApi.browserEngine() : "",
-      renderTruthEvents: typeof truthApi.events === "function" ? truthApi.events() : [],
-      shaderDiagnostics: typeof truthApi.shaderCounts === "function" ? truthApi.shaderCounts() : { messages: 0, errors: 0 },
+      browserEngine: truthApi.browserEngine?.() ?? "",
+      renderTruthEvents: truthApi.events?.() ?? [],
+      shaderDiagnostics: truthApi.shaderCounts?.() ?? { messages: 0, errors: 0 },
       uniformTime: selenaState.frame.time,
       textureVariantContext: { backend: s.textureVariantContext.backend, uploadReady: s.textureVariantContext.uploadReady, tokens: s.textureVariantContext.tokens.slice() },
       retainedGeometry: webGPURetainedMeshBufferStats(meshState),

@@ -474,3 +474,125 @@ test("gpu-driven: changed palettes upload correctly while CPU color storage is r
   assert.deepEqual(Array.from(values.slice(16,20)), [0,0,1,1]);
   harness.renderer.dispose();
 });
+
+test("S3D-48: 300 unchanged frames skip transform scans for revision-owned instances while mutable arrays still fingerprint", async () => {
+  const { harness, api } = await gpuDrivenHarness({});
+  const F32 = require("node:vm").runInContext("Float32Array", harness.env.context);
+  let fingerprintCalls = 0;
+  const origFingerprint = api.sceneInstanceTransformFingerprint;
+  api.sceneInstanceTransformFingerprint = function(tf: any, count: any) {
+    fingerprintCalls += 1;
+    return origFingerprint(tf, count);
+  };
+  try {
+    const tf256 = new F32(transformsFor(256));
+    const tf8 = new F32(transformsFor(8));
+    const revState = api.createSceneState({
+      scene: {
+        instancedMeshes: [
+          { id: "rev-culled", count: 256, kind: "box", transforms: tf256, transformRevision: 1 },
+          { id: "rev-direct", count: 8, kind: "box", transforms: tf8, transformRevision: 1 },
+        ],
+      },
+    }, { tier: "full" });
+    for (let f = 0; f < 300; f += 1) {
+      const bundle = api.createSceneRenderBundle(
+        64, 64, "#000000",
+        { x: 0, y: 2, z: 20, fov: 60, near: 0.05, far: 200 },
+        [], [], [], [], [], {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(revState), [], [], [], 0, false,
+      );
+      harness.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: f * 16, active: true });
+      if (f === 0) await flushAsyncWork();
+    }
+    assert.equal(fingerprintCalls, 0, "revision-owned instances must perform 0 transform scans across 300 frames");
+
+    const beforeBump = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length;
+    assert.ok(beforeBump >= 1, "initial culled transforms upload must have occurred");
+    revState.instancedMeshes[0].transforms[12] += 1;
+    revState.instancedMeshes[0].transformRevision = 2;
+    const bumpedBundle = api.createSceneRenderBundle(
+      64, 64, "#000000",
+      { x: 0, y: 2, z: 20, fov: 60, near: 0.05, far: 200 },
+      [], [], [], [], [], {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(revState), [], [], [], 0, false,
+    );
+    harness.renderer.render(bumpedBundle, { width: 64, height: 64 }, { nowMS: 5000, active: true });
+    assert.equal(fingerprintCalls, 0);
+    const afterBump = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length;
+    assert.equal(afterBump, beforeBump + 1, "bumping transformRevision triggers input buffer upload");
+
+    const mutTf = new F32(transformsFor(256));
+    const mutState = api.createSceneState({
+      scene: { instancedMeshes: [{ id: "mutable-culled", count: 256, kind: "box", transforms: mutTf }] },
+    }, { tier: "full" });
+    const mutB1 = api.createSceneRenderBundle(
+      64, 64, "#000000", { x: 0, y: 2, z: 20, fov: 60, near: 0.05, far: 200 },
+      [], [], [], [], [], {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(mutState), [], [], [], 0, false,
+    );
+    harness.renderer.render(mutB1, { width: 64, height: 64 }, { nowMS: 5020, active: true });
+    await flushAsyncWork();
+    const mutB1Ready = api.createSceneRenderBundle(
+      64, 64, "#000000", { x: 0, y: 2, z: 20, fov: 60, near: 0.05, far: 200 },
+      [], [], [], [], [], {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(mutState), [], [], [], 0, false,
+    );
+    harness.renderer.render(mutB1Ready, { width: 64, height: 64 }, { nowMS: 5030, active: true });
+    const mutBefore = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length;
+    mutTf[12] += 2;
+    const mutB2 = api.createSceneRenderBundle(
+      64, 64, "#000000", { x: 0, y: 2, z: 20, fov: 60, near: 0.05, far: 200 },
+      [], [], [], [], [], {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(mutState), [], [], [], 0, false,
+    );
+    harness.renderer.render(mutB2, { width: 64, height: 64 }, { nowMS: 5040, active: true });
+    assert.ok(fingerprintCalls >= 2, "unowned mutable transforms must keep fingerprinting");
+    const mutAfter = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length;
+    assert.equal(mutAfter, mutBefore + 1, "in-place mutation without transformRevision must upload via fingerprint");
+  } finally {
+    api.sceneInstanceTransformFingerprint = origFingerprint;
+    harness.renderer.dispose();
+  }
+});
+
+test("S3D-48: built-in indexed indirect cull uses 20B drawIndexedIndirect while custom kernels keep 16B drawIndirect", async () => {
+  const { harness, api } = await gpuDrivenHarness({});
+  const vm = require("node:vm");
+  const F32 = vm.runInContext("Float32Array", harness.env.context);
+  const U32 = vm.runInContext("Uint32Array", harness.env.context);
+  const quadVerts = {
+    immutable: true,
+    revision: 1,
+    count: 4,
+    positions: new F32([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0]),
+    normals: new F32([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    uvs: new F32([0, 0, 1, 0, 1, 1, 0, 1]),
+    tangents: new F32([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1]),
+    indices: new U32([0, 1, 2, 0, 2, 3]),
+  };
+  const state = api.createSceneState({
+    scene: {
+      instancedMeshes: [
+        { id: "indexed-builtin", count: 256, vertices: quadVerts, transforms: new F32(transformsFor(256)), transformRevision: 1 },
+        { id: "indexed-custom", count: 256, vertices: quadVerts, transforms: new F32(transformsFor(256)), transformRevision: 1, cullKernelWGSL: api.SCENE_INSTANCED_CULL_BUILTIN_WGSL, cullRadius: 1.0 },
+      ],
+    },
+  }, { tier: "full" });
+  const renderOnce = async (tMS: any) => {
+    harness.fake.state.renderPasses.length = 0;
+    const bundle = api.createSceneRenderBundle(
+      64, 64, "#000000",
+      { x: 0, y: 2, z: 20, fov: 60, near: 0.05, far: 200 },
+      [], [], [], [], [], {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(state), [], [], [], 0, false,
+    );
+    harness.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: tMS, active: true });
+    await flushAsyncWork();
+  };
+  await renderOnce(0);
+  await renderOnce(16);
+  const drawArgsBufs = harness.fake.state.buffers.filter((b: any) => label(b) === "gosx.cull.drawArgs");
+  assert.ok(drawArgsBufs.some((b: any) => b.size === 20), "built-in indexed cull allocates 20B DrawIndexedIndirect args");
+  assert.ok(drawArgsBufs.some((b: any) => b.size === 16), "custom-kernel cull preserves 16B drawIndirect args");
+  const main = mainPasses(harness.fake).at(-1);
+  assert.ok(main.drawIndexedIndirects.length >= 1, "built-in indexed mesh draws with drawIndexedIndirect");
+  assert.ok(main.drawIndexedIndirects[0].indexBuffer, "index buffer is bound before drawIndexedIndirect");
+  assert.equal(main.drawIndexedIndirects[0].buffer.size, 20);
+  assert.ok(main.drawIndirects.some((d: any) => d.buffer.size === 16), "custom-kernel indexed mesh keeps 16B drawIndirect");
+  harness.renderer.dispose();
+});

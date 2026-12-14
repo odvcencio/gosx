@@ -7536,10 +7536,8 @@
       return Math.floor(data.length / components);
     }
 
-    //
+    // Commands replace JS arrays; own mutable streams by batch ID and revision.
     function uploadInstancedStream(mesh: any, index: any, slot: any, data: any, activeLength = data.length, dirtyRanges: any = null) {
-      // Commands replace JS arrays frequently. Their identity is not a GPU
-      // lifetime: own mutable streams by batch ID, with frame retirement.
       const record = instancedStreamOwner(mesh, index);
       let stream = record[slot];
       if (!stream) {
@@ -7548,32 +7546,34 @@
         pointsEntryBuffers.add(stream.buffer);
       }
       stream.epoch = instancedStreamEpoch;
-      gl.bindBuffer(gl.ARRAY_BUFFER, stream.buffer);
-      const resized = stream.bytes !== data.byteLength;
-      if (resized) {
-        gl.bufferData(gl.ARRAY_BUFFER, dirtyRanges ? data.byteLength : data, gl.DYNAMIC_DRAW);
-        stream.bytes = data.byteLength;
-        stream.snapshot = null;
-      }
-      if (dirtyRanges) {
-        stream.snapshot = stream.words = null;
-        for (let i = 0; i < dirtyRanges.length; i += 2) {
-          const start = Math.max(0, Math.min(data.length, dirtyRanges[i]));
-          const end = Math.max(start, Math.min(data.length, dirtyRanges[i + 1]));
-          if (end > start) gl.bufferSubData(gl.ARRAY_BUFFER, start * data.BYTES_PER_ELEMENT, data.subarray(start, end));
-        }
-      } else {
-        const length = Number.isFinite(activeLength)
-          ? Math.max(0, Math.min(data.length, Math.floor(activeLength)))
-          : data.length;
-        if (data.BYTES_PER_ELEMENT === 4) {
-          uploadChangedInstancedStream(stream, data, length, resized);
-        } else {
-          stream.snapshot = stream.words = null;
-          if (!resized) gl.bufferSubData(gl.ARRAY_BUFFER, 0, length === data.length ? data : data.subarray(0, length));
-        }
-      }
-      return stream.buffer;
+      return webglUploadInstancedStream(gl, stream, data, activeLength, dirtyRanges, webglInstancedOwnedRevision(mesh, slot, data), uploadChangedInstancedStream);
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
+      //
     }
 
     // Own bit-exact snapshots: fresh equal arrays and camera-only frames skip
@@ -10279,36 +10279,37 @@
     else { for (var j: number = 0; j < h.length; j += 2) out.push(parseInt(h.substring(j, j + 2), 16) / 255); }
     if (cache.size >= 256) { var oldest: string | undefined = cache.keys().next().value; if (oldest !== undefined) cache.delete(oldest); else cache.clear(); } cache.set(key, out.slice()); return out;
   }
+  function sceneWebGLIsSeq(v: any): boolean { return Boolean(v && typeof v !== "string" && typeof v.length === "number"); }
   function sceneWebGLSelenaColorComponents(value: any, size: number): number[] {
-    var raw: number[] | null = sceneWebGLSelenaDecodeHexColor(value); var c: number[] | null = raw ? raw.slice() : null;
-    if (!c) { var z: number[] = []; for (var zi: number = 0; zi < size; zi++) z.push(0); return z; }
+    var c: number[] | null = sceneWebGLSelenaDecodeHexColor(value);
+    if (!c) return Array(size).fill(0);
     while (c.length < size) c.push(size === 4 ? 1 : 0);
     return c.slice(0, size);
   }
   function sceneWebGLSelenaElementComponents(value: any, size: number): number[] {
     if (typeof value === "string") return sceneWebGLSelenaColorComponents(value, size);
-    var nested: boolean = Boolean(value && typeof value !== "string" && typeof value.length === "number"), out: number[] = [];
+    var nested = sceneWebGLIsSeq(value), out: number[] = [];
     for (var i: number = 0; i < size; i++) out.push(sceneNumber(nested ? value[i] : (i === 0 ? value : 0), 0));
     return out;
   }
   function sceneWebGLSelenaIntValue(value: any, type: any): number {
-    var raw: any = value && typeof value !== "string" && typeof value.length === "number" ? value[0] : value;
+    var raw: any = sceneWebGLIsSeq(value) ? value[0] : value;
     if (String(type || "") === "bool") return raw === true || raw === "true" || (typeof raw === "number" && raw !== 0) ? 1 : 0;
     return Math.trunc(sceneNumber(raw, 0)) | 0;
   }
   function sceneWebGLSelenaUploadIntScalar(gl: any, loc: any, type: any, value: any): void { gl.uniform1i(loc, sceneWebGLSelenaIntValue(value, type)); }
-  function sceneWebGLSelenaUploadUintScalar(gl: any, loc: any, value: any): void { var raw: any = value && typeof value !== "string" && typeof value.length === "number" ? value[0] : value; gl.uniform1ui(loc, Math.trunc(sceneNumber(raw, 0)) >>> 0); }
+  function sceneWebGLSelenaUploadUintScalar(gl: any, loc: any, value: any): void { gl.uniform1ui(loc, Math.trunc(sceneNumber(sceneWebGLIsSeq(value) ? value[0] : value, 0)) >>> 0); }
   function sceneWebGLSelenaUploadHexColor(gl: any, loc: any, type: any, value: any): void {
-    var size: number = String(type || "") === "vec4" ? 4 : 3, c: number[] = sceneWebGLSelenaColorComponents(value, size);
+    var size: number = String(type || "") === "vec4" ? 4 : 3, c = sceneWebGLSelenaColorComponents(value, size);
     if (size === 4) gl.uniform4f(loc, c[0], c[1], c[2], c[3]); else gl.uniform3f(loc, c[0], c[1], c[2]);
   }
   function sceneWebGLSelenaUploadUniformArrayImpl(gl: any, loc: any, type: any, value: any, count: number): void {
-    var t: string = String(type || ""), size: number = sceneSelenaFloatCount(type);
-    if (t === "int" || t === "bool") { var ints: Int32Array = new Int32Array(count); for (var ii: number = 0; ii < count; ii++) ints[ii] = sceneWebGLSelenaIntValue(value && typeof value !== "string" && typeof value.length === "number" ? value[ii] : (ii === 0 ? value : 0), t); gl.uniform1iv(loc, ints); return; }
-    if (t === "uint") { var uints: Uint32Array = new Uint32Array(count); for (var ui: number = 0; ui < count; ui++) { var uraw: any = value && typeof value !== "string" && typeof value.length === "number" ? value[ui] : (ui === 0 ? value : 0); uints[ui] = Math.trunc(sceneNumber(uraw, 0)) >>> 0; } gl.uniform1uiv(loc, uints); return; }
-    var nested: boolean = (t === "vec3" || t === "vec4") && (typeof value === "string" || (Boolean(value && typeof value !== "string" && typeof value.length === "number") && count > 0 && (typeof value[0] === "string" || Boolean(value[0] && typeof value[0] !== "string" && typeof value[0].length === "number"))));
-    if (nested) { var packed: Float32Array = new Float32Array(size * count); for (var ni: number = 0; ni < count; ni++) { var comps: number[] = sceneWebGLSelenaElementComponents(typeof value === "string" ? value : value[ni], size); for (var nc: number = 0; nc < size; nc++) packed[ni * size + nc] = comps[nc]; } if (size === 4) gl.uniform4fv(loc, packed); else gl.uniform3fv(loc, packed); return; }
-    var flat: any = value && typeof value !== "string" && typeof value.length === "number" ? value : [], data: Float32Array;
+    var t: string = String(type || ""), size: number = sceneSelenaFloatCount(type), seq = sceneWebGLIsSeq(value);
+    if (t === "int" || t === "bool") { var ints = new Int32Array(count); for (var ii = 0; ii < count; ii++) ints[ii] = sceneWebGLSelenaIntValue(seq ? value[ii] : (ii === 0 ? value : 0), t); gl.uniform1iv(loc, ints); return; }
+    if (t === "uint") { var uints = new Uint32Array(count); for (var ui = 0; ui < count; ui++) uints[ui] = Math.trunc(sceneNumber(seq ? value[ui] : (ui === 0 ? value : 0), 0)) >>> 0; gl.uniform1uiv(loc, uints); return; }
+    var nested: boolean = (t === "vec3" || t === "vec4") && (typeof value === "string" || (seq && count > 0 && (typeof value[0] === "string" || sceneWebGLIsSeq(value[0]))));
+    if (nested) { var packed = new Float32Array(size * count); for (var ni = 0; ni < count; ni++) { var comps = sceneWebGLSelenaElementComponents(typeof value === "string" ? value : value[ni], size); for (var nc = 0; nc < size; nc++) packed[ni * size + nc] = comps[nc]; } if (size === 4) gl.uniform4fv(loc, packed); else gl.uniform3fv(loc, packed); return; }
+    var flat: any = seq ? value : [], data: Float32Array;
     if (flat instanceof Float32Array && flat.length >= size * count) data = flat.subarray(0, size * count);
     else { data = new Float32Array(size * count); for (var fi: number = 0; fi < data.length; fi++) data[fi] = sceneNumber(flat[fi], 0); }
     if (size === 4) gl.uniform4fv(loc, data); else if (size === 3) gl.uniform3fv(loc, data); else if (size === 2) gl.uniform2fv(loc, data); else gl.uniform1fv(loc, data);
@@ -10391,15 +10392,11 @@
   function sceneWebGLRetireInstancedRecord(rec: any, gl?: WebGL2RenderingContext, cacheOwner?: any, ownedBuffers?: Set<any>): void {
     if (!rec || rec.retired === true) return;
     rec.retired = true;
-    const owners = [rec.geom, rec.geom?._unindexed];
-    for (const owner of owners) {
+    const drop = (m: any, k: any) => { const b = k && m?.get?.(k); if (b) { m.delete?.(k); ownedBuffers?.delete?.(b); gl?.deleteBuffer?.(b); } };
+    for (const owner of [rec.geom, rec.geom?._unindexed]) {
       if (!owner) continue;
-      for (const array of [owner.positions, owner.normals, owner.uvs, owner.tangents]) {
-        const vbo = array && cacheOwner?.get?.(array);
-        if (vbo) { cacheOwner.delete?.(array); ownedBuffers?.delete?.(vbo); gl?.deleteBuffer?.(vbo); }
-      }
-      const buffer = owner.indices && cacheOwner?._elem?.get?.(owner.indices);
-      if (buffer) { cacheOwner._elem.delete?.(owner.indices); ownedBuffers?.delete?.(buffer); gl?.deleteBuffer?.(buffer); }
+      for (const array of [owner.positions, owner.normals, owner.uvs, owner.tangents]) drop(cacheOwner, array);
+      drop(cacheOwner?._elem, owner.indices);
     }
   }
   // sceneShadowGeometryGeneration reads the generation of a custom caster's resolved geometry; it rises each
@@ -10422,24 +10419,54 @@
     // input arrays, and GPU buffers are cached by array identity, so aliasing the caller's
     // array would keep serving the old upload after the next in-place edit.
     const snap = retained ? null : sceneWebGLInstancedSnapshot(v);
-    const geom = gen("gltf-mesh", { vertices: snap ? Object.assign({}, v, { positions: snap.positions, normals: snap.normals, uvs: snap.uvs, tangents: snap.tangents, indices: snap.indices }) : v });
+    const geom = gen("gltf-mesh", { vertices: snap ? Object.assign({}, v, snap) : v });
+    if (geom && typeof geom === "object") geom._webglGeomRev = retained ? (v.revision || 0) : 0;
     const rec: any = { count: v.count, positions: v.positions, normals: v.normals, uvs: v.uvs, tangents: v.tangents, indices: v.indices, revision: retained ? v.revision : null, snap, retired: false, geom };
     if (geom && typeof geom === "object") geom.generation = cache._generation = (cache._generation | 0) + 1;
     bufCache.set(v, rec);
     if (byId) byId.set(mesh.id, rec);
     return geom;
   }
-  function sceneWebGLInstancedIndicesValid(indices: any, count: number, vertexCount: number): boolean {
+  function webglInstancedOwnedRevision(mesh: any, slot: any, data: any): string | null {
+    if (!mesh || !data || (slot !== "transforms" && slot !== "colors")) return null;
+    const isT = slot === "transforms", r = mesh._instanceStreamRevision;
+    if (r > 0 && (isT ? mesh._instanceStreamBuffer : mesh._instanceStreamColorStorage?.colorView) === data) return "i" + r + ":" + data.length;
+    const rev = isT ? mesh.transformRevision : mesh.colorRevision;
+    return Number.isFinite(rev) && rev > 0 && (isT ? mesh.transforms : mesh.colors) === data ? "r" + rev + ":" + data.length : null;
+  }
+  function webglUploadInstancedStream(gl: any, stream: any, data: any, activeLength: any, dirtyRanges: any, ownedRev: any, uploadChangedFn: any): any {
+    const n = data.length, clamp = (v: number) => Math.max(0, Math.min(n, v));
+    const length = Number.isFinite(activeLength) ? clamp(Math.floor(activeLength)) : n, resized = stream.bytes !== data.byteLength;
+    if (ownedRev && !dirtyRanges && !resized && stream.ownedRev === ownedRev && stream.ownedData === data && stream.ownedLen === length) return stream.buffer;
+    gl.bindBuffer(gl.ARRAY_BUFFER, stream.buffer);
+    if (resized) { gl.bufferData(gl.ARRAY_BUFFER, dirtyRanges ? data.byteLength : data, gl.DYNAMIC_DRAW); stream.bytes = data.byteLength; stream.snapshot = null; }
+    if (dirtyRanges) {
+      stream.ownedRev = stream.snapshot = stream.words = null;
+      for (let i = 0; i < dirtyRanges.length; i += 2) { const s = clamp(dirtyRanges[i]), e = Math.max(s, clamp(dirtyRanges[i + 1])); if (e > s) gl.bufferSubData(gl.ARRAY_BUFFER, s * data.BYTES_PER_ELEMENT, data.subarray(s, e)); }
+      return stream.buffer;
+    }
+    const sub = () => length === n ? data : data.subarray(0, length);
+    if (ownedRev) { if (!resized) gl.bufferSubData(gl.ARRAY_BUFFER, 0, sub()); stream.ownedRev = ownedRev; stream.ownedData = data; stream.ownedLen = length; stream.snapshot = null; return stream.buffer; }
+    stream.ownedRev = null;
+    if (data.BYTES_PER_ELEMENT === 4) { uploadChangedFn(stream, data, length, resized); return stream.buffer; }
+    stream.snapshot = stream.words = null; if (!resized) gl.bufferSubData(gl.ARRAY_BUFFER, 0, sub());
+    return stream.buffer;
+  }
+  function sceneWebGLInstancedIndicesValid(indices: any, count: number, vertexCount: number, geom?: any): boolean {
     if (!indices || !(count > 0) || !(vertexCount > 0) || indices.length < count) return false;
-    for (let i = 0; i < count; i++) if (!Number.isInteger(indices[i]) || indices[i] < 0 || indices[i] >= vertexCount) return false;
-    return true;
+    const rev = geom ? (geom._webglGeomRev || 0) : -1, c = geom && geom._webglValidIdx;
+    if (c && c.indices === indices && c.count === count && c.vertexCount === vertexCount && c.rev === rev) return c.ok;
+    let ok = true;
+    for (let i = 0; i < count; i++) if (!Number.isInteger(indices[i]) || indices[i] < 0 || indices[i] >= vertexCount) { ok = false; break; }
+    if (geom) geom._webglValidIdx = { indices, count, vertexCount, rev, ok };
+    return ok;
   }
   function sceneWebGLDrawInstancedMeshGeometry(gl: WebGL2RenderingContext, cacheOwner: WeakMap<object, any>, ownedBuffers: Set<any>, geom: any, vertexCount: number, instanceCount: number, cachedBufferFn: any): void {
     if (!(vertexCount > 0) || !(instanceCount > 0)) return;
     //
     if (typeof sceneWebGLTurboDrawInstancedMesh === "function" && sceneWebGLTurboDrawInstancedMesh(gl, cacheOwner, ownedBuffers, geom, vertexCount, instanceCount, cachedBufferFn)) return;
     if (geom?.indices && geom.indexCount > 0) {
-      if (vertexCount < geom.vertexCount || !sceneWebGLInstancedIndicesValid(geom.indices, geom.indexCount, vertexCount)) return;
+      if (vertexCount < geom.vertexCount || !sceneWebGLInstancedIndicesValid(geom.indices, geom.indexCount, vertexCount, geom)) return;
       const ec = (cacheOwner as any)._elem || ((cacheOwner as any)._elem = new WeakMap());
       const eb = cachedBufferFn(ec, geom.indices, () => { const b = gl.createBuffer(); ownedBuffers.add(b); return b; }, (b: any, d: Uint32Array) => { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, d, gl.STATIC_DRAW); });
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, eb); gl.drawElementsInstanced(gl.TRIANGLES, geom.indexCount, gl.UNSIGNED_INT, 0, instanceCount); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);

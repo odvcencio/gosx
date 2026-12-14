@@ -471,7 +471,7 @@ function wgpuDisposePBRLobeResources(res: any): void {
 
 function wgpuPBRLobeBakeResources(device: any, res: any, placeholderView: any): any {
   if (res.bake) return res.bake;
-  const code = `
+  const WGSL_PBR_LOBE_BAKE = `
     @group(0) @binding(0) var src: texture_2d<f32>;
     @group(0) @binding(1) var samp: sampler;
     struct Out { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
@@ -480,7 +480,7 @@ function wgpuPBRLobeBakeResources(device: any, res: any, placeholderView: any): 
       return Out(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
     }
     @fragment fn fragmentMain(in: Out) -> @location(0) vec4f { return textureSample(src, samp, in.uv); }`;
-  const module = device.createShaderModule({ label: "gosx-lobe-bake", code });
+  const module = device.createShaderModule({ label: "gosx-lobe-bake", code: WGSL_PBR_LOBE_BAKE });
   const pipeline = wgpuCreateValidatedPipeline(device, "render", {
     label: "gosx-lobe-bake",
     layout: "auto",

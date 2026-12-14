@@ -923,6 +923,8 @@ fn gdDepthAt(p: vec2u) -> f32 {
       entry.transforms = mesh.transforms;
       entry.colors = mesh.colors;
       entry.revision = mesh._instanceStreamRevision || 0;
+      entry.tRev = mesh.transformRevision || 0;
+      entry.cRev = mesh.colorRevision || 0;
       counters.uploads += 1;
       counters.uploadedBytes += bytes;
     }
@@ -1038,6 +1040,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
       return false;
     }
 
+
     function ownedEntry(mesh: any) {
       if (!active || !mesh || typeof mesh.id !== "string") return null;
       var entry = records.get(mesh.id);
@@ -1108,7 +1111,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
           var pick = selection.list[i];
           var entry = records.get(pick.mesh.id);
           if (!entry) {
-            entry = { transforms: null, colors: null, revision: -1 };
+            entry = { transforms: null, colors: null, revision: -1, tRev: -1, cRev: -1 };
             records.set(pick.mesh.id, entry);
           }
           entry.mesh = pick.mesh;
@@ -1132,7 +1135,9 @@ fn gdDepthAt(p: vec2u) -> f32 {
           var record = owned[m];
           var mesh = record.mesh;
           if (relayout || record.transforms !== mesh.transforms || record.colors !== mesh.colors ||
-            record.revision !== (mesh._instanceStreamRevision || 0)) {
+            record.revision !== (mesh._instanceStreamRevision || 0) ||
+            record.tRev !== (mesh.transformRevision || 0) ||
+            record.cRev !== (mesh.colorRevision || 0)) {
             packInstances(record);
           }
         }
