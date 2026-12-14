@@ -628,16 +628,13 @@
     }
   }
 
-  function sceneCompileComputePipeline(device: any, mod: any, layout: any, entryPoint: any, onOk: any, onErr: any) {
-    return device.createComputePipelineAsync({
-      layout: layout,
-      compute: { module: mod, entryPoint: entryPoint },
-    }).then(function(pipeline: any) {
-      return sceneShaderModuleError([mod]).then(function(compileErr: any) {
+  function sceneCompileComputePipeline(device: any, built: any, onOk: any, onErr: any) {
+    return device.createComputePipelineAsync(built.descriptor).then(function(pipeline: any) {
+      return sceneShaderModuleError([built.module]).then(function(compileErr: any) {
         return compileErr ? onErr(compileErr) : onOk(pipeline);
       });
     }).catch(function(err: any) {
-      return sceneShaderModuleError([mod]).then(function(compileErr: any) {
+      return sceneShaderModuleError([built.module]).then(function(compileErr: any) {
         return onErr(compileErr || err);
       });
     });
@@ -679,26 +676,17 @@
       guard.pending--;
       if (!guard.pending && typeof guard.changed === "function") guard.changed();
     };
-    cached.promise = device.createComputePipelineAsync({
-      layout: cached.pipelineLayout,
-      compute: { module: mod, entryPoint: "simulate" },
-    }).then(function(pipeline: any) {
-      return sceneShaderModuleError([mod]).then(function(compileErr: any) {
-        if (compileErr) {
-          cached.error = compileErr;
-          finishGuard();
-          return cached;
-        }
-        cached.pipeline = pipeline;
-        finishGuard();
-        return cached;
-      });
-    }).catch(function(err: any) {
-      return sceneShaderModuleError([mod]).then(function(compileErr: any) {
-        cached.error = compileErr || err;
-        finishGuard();
-        return cached;
-      });
+    cached.promise = sceneCompileComputePipeline(device, {
+      module: mod,
+      descriptor: { layout: cached.pipelineLayout, compute: { module: mod, entryPoint: "simulate" } },
+    }, function(pipeline: any) {
+      cached.pipeline = pipeline;
+      finishGuard();
+      return cached;
+    }, function(reason: any) {
+      cached.error = reason;
+      finishGuard();
+      return cached;
     });
     return cached.promise;
   }
@@ -765,6 +753,14 @@
     var payloadEntry = (typeof entry.computeEntry === "string" && entry.computeEntry.trim()) ? entry.computeEntry : "simulate";
     var systemID = (entry && typeof entry.id === "string") ? entry.id : "";
 
+    function buildPipelineFromSource(wgslSource: any, entryPoint: any, label: any) {
+      var mod = device.createShaderModule({ label: label, code: wgslSource });
+      return {
+        module: mod,
+        descriptor: { layout: pipelineLayout, compute: { module: mod, entryPoint: entryPoint } },
+      };
+    }
+
     function buildBuiltinPipeline() {
       if (disposed) return;
       if (builtinShared.pipeline) {
@@ -779,8 +775,8 @@
         });
         return;
       }
-      var mod = device.createShaderModule({ label: "compute-particle-builtin", code: SCENE_COMPUTE_PARTICLE_SOURCE });
-      builtinShared.promise = sceneCompileComputePipeline(device, mod, pipelineLayout, "simulate", function(pipeline: any) {
+      var built = buildPipelineFromSource(SCENE_COMPUTE_PARTICLE_SOURCE, "simulate", "compute-particle-builtin");
+      builtinShared.promise = sceneCompileComputePipeline(device, built, function(pipeline: any) {
         builtinShared.pipeline = pipeline;
         markComputePipelineReady(pipeline);
         return builtinShared;
@@ -805,8 +801,8 @@
 
     function tryBuildPayloadPipelineAsync() {
       if (disposed) return;
-      var mod = device.createShaderModule({ label: "compute-particle-payload", code: payloadWGSL });
-      sceneCompileComputePipeline(device, mod, pipelineLayout, payloadEntry, markComputePipelineReady, function(reason: any) {
+      var built = buildPipelineFromSource(payloadWGSL, payloadEntry, "compute-particle-payload");
+      sceneCompileComputePipeline(device, built, markComputePipelineReady, function(reason: any) {
         if (!disposed) failPayloadKernel(reason);
       });
     }
@@ -1529,7 +1525,10 @@
     // build. See sceneShaderModuleError.
     var cullMeshID = (mesh && mesh.id) || "?";
     var cullModule = device.createShaderModule({ label: "gpu-cull-kernel", code: cullWGSL });
-    sceneCompileComputePipeline(device, cullModule, pipelineLayout, entryPoint, markReady, function(reason: any) {
+    sceneCompileComputePipeline(device, {
+      module: cullModule,
+      descriptor: { layout: pipelineLayout, compute: { module: cullModule, entryPoint: entryPoint } },
+    }, markReady, function(reason: any) {
       if (disposed) return;
       console.warn("[gosx] gpu-cull: kernel pipeline failed for mesh '" + cullMeshID + "':", reason);
       sceneReportPipelineFailure("gpu-cull", cullMeshID, reason);
