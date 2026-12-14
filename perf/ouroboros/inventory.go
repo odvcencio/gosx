@@ -16,10 +16,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/andybalholm/brotli"
@@ -765,6 +767,9 @@ func collectFiles(root string, inv *Inventory) error {
 	sort.Slice(inv.Files.Included, func(i, j int) bool { return inv.Files.Included[i].Path < inv.Files.Included[j].Path })
 	sort.Slice(inv.Files.Sidecars, func(i, j int) bool { return inv.Files.Sidecars[i].Path < inv.Files.Sidecars[j].Path })
 	sort.Slice(inv.Files.Embedded, func(i, j int) bool { return inv.Files.Embedded[i].Path < inv.Files.Embedded[j].Path })
+	if err := populateCompressedSizes(root, inv); err != nil {
+		return err
+	}
 	sort.Slice(inv.Files.Excluded, func(i, j int) bool { return inv.Files.Excluded[i].Path < inv.Files.Excluded[j].Path })
 	sort.Slice(inv.Files.Audit, func(i, j int) bool { return inv.Files.Audit[i].Path < inv.Files.Audit[j].Path })
 	sort.Strings(inv.Structural.FreeGlobalReads)
@@ -803,14 +808,12 @@ func collectSidecarFile(root, path string, inv *Inventory) error {
 	rel = filepath.ToSlash(rel)
 	lines := countLines(body)
 	src := SourceFile{
-		Path:        rel,
-		Language:    "javascript",
-		SourceKind:  "sidecar",
-		Reason:      "first-party hand-authored browser runtime sidecar served from /gosx",
-		Lines:       lines,
-		Bytes:       int64(len(body)),
-		GzipBytes:   compressedSize(body, "gzip"),
-		BrotliBytes: compressedSize(body, "brotli"),
+		Path:       rel,
+		Language:   "javascript",
+		SourceKind: "sidecar",
+		Reason:     "first-party hand-authored browser runtime sidecar served from /gosx",
+		Lines:      lines,
+		Bytes:      int64(len(body)),
 	}
 	if err := parseJavaScript(body); err != nil {
 		src.ParseError = err.Error()
@@ -881,14 +884,12 @@ func collectEmbeddedFile(root, path string, inv *Inventory) error {
 	rel = filepath.ToSlash(rel)
 	lines := countLines(body)
 	src := SourceFile{
-		Path:        rel,
-		Language:    languageForPath(rel),
-		SourceKind:  "embedded",
-		Reason:      "first-party browser source discovered from //go:embed",
-		Lines:       lines,
-		Bytes:       int64(len(body)),
-		GzipBytes:   compressedSize(body, "gzip"),
-		BrotliBytes: compressedSize(body, "brotli"),
+		Path:       rel,
+		Language:   languageForPath(rel),
+		SourceKind: "embedded",
+		Reason:     "first-party browser source discovered from //go:embed",
+		Lines:      lines,
+		Bytes:      int64(len(body)),
 	}
 	if isBrowserSourceExt(rel) {
 		if err := parseBrowserSource(rel, body); err != nil {
@@ -982,14 +983,12 @@ func collectRuntimeHostFile(root, path string, inv *Inventory) error {
 	rel = filepath.ToSlash(rel)
 	lines := countLines(body)
 	src := SourceFile{
-		Path:        rel,
-		Language:    languageForPath(rel),
-		SourceKind:  "runtime-host",
-		Reason:      "first-party typed-authority browser host source, embedded on its own migration schedule",
-		Lines:       lines,
-		Bytes:       int64(len(body)),
-		GzipBytes:   compressedSize(body, "gzip"),
-		BrotliBytes: compressedSize(body, "brotli"),
+		Path:       rel,
+		Language:   languageForPath(rel),
+		SourceKind: "runtime-host",
+		Reason:     "first-party typed-authority browser host source, embedded on its own migration schedule",
+		Lines:      lines,
+		Bytes:      int64(len(body)),
 	}
 	if err := parseBrowserSource(rel, body); err != nil {
 		src.ParseError = err.Error()
@@ -1051,14 +1050,12 @@ func collectRuntimeSceneFile(root, path string, inv *Inventory) error {
 	rel = filepath.ToSlash(rel)
 	lines := countLines(body)
 	src := SourceFile{
-		Path:        rel,
-		Language:    languageForPath(rel),
-		SourceKind:  "runtime-scene3d",
-		Reason:      "first-party typed-authority scene3d browser runtime source, bundled by cmd/buildbootstrap",
-		Lines:       lines,
-		Bytes:       int64(len(body)),
-		GzipBytes:   compressedSize(body, "gzip"),
-		BrotliBytes: compressedSize(body, "brotli"),
+		Path:       rel,
+		Language:   languageForPath(rel),
+		SourceKind: "runtime-scene3d",
+		Reason:     "first-party typed-authority scene3d browser runtime source, bundled by cmd/buildbootstrap",
+		Lines:      lines,
+		Bytes:      int64(len(body)),
 	}
 	if err := parseBrowserSource(rel, body); err != nil {
 		src.ParseError = err.Error()
@@ -1081,14 +1078,12 @@ func collectIncludedFile(root, path string, inv *Inventory) error {
 	rel = filepath.ToSlash(rel)
 	lines := countLines(body)
 	src := SourceFile{
-		Path:        rel,
-		Language:    "javascript",
-		SourceKind:  "scoreboard",
-		Reason:      "historical first-party authored browser runtime source scoreboard",
-		Lines:       lines,
-		Bytes:       int64(len(body)),
-		GzipBytes:   compressedSize(body, "gzip"),
-		BrotliBytes: compressedSize(body, "brotli"),
+		Path:       rel,
+		Language:   "javascript",
+		SourceKind: "scoreboard",
+		Reason:     "historical first-party authored browser runtime source scoreboard",
+		Lines:      lines,
+		Bytes:      int64(len(body)),
 	}
 	if err := parseBrowserSource(rel, body); err != nil {
 		src.ParseError = err.Error()
@@ -1102,10 +1097,72 @@ func collectIncludedFile(root, path string, inv *Inventory) error {
 	inv.Files.Included = append(inv.Files.Included, src)
 	inv.Totals.IncludedJavaScriptLines += lines
 	inv.Totals.IncludedBytes += int64(len(body))
-	inv.Totals.IncludedGzipBytes += src.GzipBytes
-	inv.Totals.IncludedBrotliBytes += src.BrotliBytes
 	inv.Totals.ByExtension[".js"]++
 	collectTextEvidence(rel, string(body), inv)
+	return nil
+}
+
+func populateCompressedSizes(root string, inv *Inventory) error {
+	total := len(inv.Files.Included) + len(inv.Files.Sidecars) + len(inv.Files.Embedded)
+	if total == 0 {
+		return nil
+	}
+	targets := make([]*SourceFile, 0, total)
+	for i := range inv.Files.Included {
+		targets = append(targets, &inv.Files.Included[i])
+	}
+	for i := range inv.Files.Sidecars {
+		targets = append(targets, &inv.Files.Sidecars[i])
+	}
+	for i := range inv.Files.Embedded {
+		targets = append(targets, &inv.Files.Embedded[i])
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(targets) {
+		workers = len(targets)
+	}
+	var next atomic.Int64
+	var errMu sync.Mutex
+	var firstErr error
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				idx := int(next.Add(1) - 1)
+				if idx >= len(targets) {
+					return
+				}
+				sf := targets[idx]
+				body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(sf.Path)))
+				if err != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					errMu.Unlock()
+					return
+				}
+				sf.GzipBytes = compressedSize(body, "gzip")
+				sf.BrotliBytes = compressedSize(body, "brotli")
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	var gzipTotal, brotliTotal int
+	for i := range inv.Files.Included {
+		gzipTotal += inv.Files.Included[i].GzipBytes
+		brotliTotal += inv.Files.Included[i].BrotliBytes
+	}
+	inv.Totals.IncludedGzipBytes = gzipTotal
+	inv.Totals.IncludedBrotliBytes = brotliTotal
 	return nil
 }
 

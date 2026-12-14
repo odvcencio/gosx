@@ -23,8 +23,9 @@ const fallbackQueueLen = 128
 // Fallback is the server side of netplay's WebSocket fallback. It carries
 // netplay datagrams in hub binary frames: FrameTag, then the packet.
 type Fallback struct {
-	h    *hub.Hub
-	next hub.BinaryMessageHandler
+	h          *hub.Hub
+	next       hub.BinaryMessageHandler
+	onDatagram atomic.Pointer[func(string)]
 
 	mu    sync.Mutex
 	peers map[string]*FallbackPeer
@@ -39,6 +40,16 @@ func AttachFallback(h *hub.Hub, next hub.BinaryMessageHandler) *Fallback {
 	return f
 }
 
+// SetOnDatagram registers a callback invoked with the hub client ID whenever
+// a netplay fallback datagram arrives. Pass nil to clear.
+func (f *Fallback) SetOnDatagram(fn func(clientID string)) {
+	if fn == nil {
+		f.onDatagram.Store(nil)
+		return
+	}
+	f.onDatagram.Store(&fn)
+}
+
 func (f *Fallback) handle(c *hub.Client, data []byte) bool {
 	if len(data) == 0 || data[0] != FrameTag {
 		return f.next != nil && f.next(c, data)
@@ -49,6 +60,9 @@ func (f *Fallback) handle(c *hub.Client, data []byte) bool {
 	p := f.Peer(c.ID)
 	p.active.Store(true)
 	p.in.Push(data[1:]) // oversize frames are dropped and counted
+	if fn := f.onDatagram.Load(); fn != nil && *fn != nil {
+		(*fn)(c.ID)
+	}
 	return true
 }
 

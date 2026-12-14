@@ -66,29 +66,52 @@ func islandSignalTypesFromChecked(checked *aotCheckedSource, component string) m
 	}
 	result := map[string]types.Type{}
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		assign, ok := n.(*ast.AssignStmt)
-		if !ok || len(assign.Lhs) != len(assign.Rhs) {
-			return true
-		}
-		for i, rhs := range assign.Rhs {
-			name, ok := assign.Lhs[i].(*ast.Ident)
-			call, isCall := rhs.(*ast.CallExpr)
-			if !ok || !isCall {
-				continue
+		switch stmt := n.(type) {
+		case *ast.AssignStmt:
+			if len(stmt.Lhs) != len(stmt.Rhs) {
+				return true
 			}
-			ptr, ok := types.Unalias(checked.info.TypeOf(call)).(*types.Pointer)
-			if !ok {
-				continue
+			for i, rhs := range stmt.Rhs {
+				name, ok := stmt.Lhs[i].(*ast.Ident)
+				if !ok {
+					continue
+				}
+				if typ := signalCallValueType(checked.info, rhs); typ != nil {
+					result[name.Name] = typ
+				}
 			}
-			named, ok := types.Unalias(ptr.Elem()).(*types.Named)
-			if !ok || named.Obj().Name() != "Signal" || named.TypeArgs().Len() != 1 {
-				continue
+		case *ast.ValueSpec:
+			if len(stmt.Names) != len(stmt.Values) {
+				return true
 			}
-			result[name.Name] = named.TypeArgs().At(0)
+			for i, rhs := range stmt.Values {
+				if stmt.Names[i] == nil {
+					continue
+				}
+				if typ := signalCallValueType(checked.info, rhs); typ != nil {
+					result[stmt.Names[i].Name] = typ
+				}
+			}
 		}
 		return true
 	})
 	return result
+}
+
+func signalCallValueType(info *types.Info, rhs ast.Expr) types.Type {
+	call, isCall := rhs.(*ast.CallExpr)
+	if !isCall {
+		return nil
+	}
+	ptr, ok := types.Unalias(info.TypeOf(call)).(*types.Pointer)
+	if !ok {
+		return nil
+	}
+	named, ok := types.Unalias(ptr.Elem()).(*types.Named)
+	if !ok || named.Obj().Name() != "Signal" || named.TypeArgs().Len() != 1 {
+		return nil
+	}
+	return named.TypeArgs().At(0)
 }
 
 // completeSignalZero fills the struct initializer at root with the typed Go

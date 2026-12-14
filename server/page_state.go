@@ -28,6 +28,7 @@ type PageState struct {
 	cache           *CacheState
 	runtime         *PageRuntime
 	runtimeDisabled bool
+	runtimeRoot     string
 	nonce           string
 	language        string
 	navigationHead  func(nonce string) gosx.Node
@@ -365,6 +366,10 @@ func (s *PageState) Head() gosx.Node {
 			nodes = append(nodes, runtimeHead)
 		}
 	} else if s.runtime != nil {
+		if developmentErrorsEnabled() && s.runtime.active {
+			safeRoot := strings.ReplaceAll(s.runtimeRoot, "--", "- -")
+			nodes = append(nodes, gosx.RawHTML(`<!-- gosx: no runtime build under `+safeRoot+`; islands, engines, Scene3D, soft navigation and runtime scripts are off. Run "gosx dev" or "gosx build-runtime build", or call SetRuntimeRoot. -->`))
+		}
 		if unbuiltHead := s.runtime.unbuiltHeadWithNonce(s.nonce); !unbuiltHead.IsZero() {
 			nodes = append(nodes, unbuiltHead)
 		}

@@ -138,3 +138,36 @@ func Panel() Node {
 		t.Fatalf("rendered %s, want it to contain %s", got, want)
 	}
 }
+
+// Signals declared with `var` receive the same typed Go zero fields as `:=`.
+func TestVarDeclaredSharedAndLocalSignalFieldsReadTypedZero(t *testing.T) {
+	const source = `package app
+import "m31labs.dev/gosx/signal"
+type T struct{ S string; N int; B bool }
+//gosx:island
+func Panel() Node {
+	var x = signal.NewShared("x", T{})
+	var (
+		y = signal.Shared("y", T{N: 7})
+		z = signal.New(T{})
+	)
+	return <section hidden={x.Get().N == 0}>
+		<p data-b={x.Get().B}>{x.Get().S}</p>
+		<span data-b={y.Get().B}>{y.Get().S}|{y.Get().N}</span>
+		<em data-b={z.Get().B}>{z.Get().S}</em>
+	</section>
+}
+`
+	prog := lowerSharedSignalIsland(t, nil, source)
+	got := island.RenderResolvedHTML(prog, vm.ResolveInitialTree(prog, "{}"))
+	for _, want := range []string{
+		`hidden`,
+		`<p data-b="false"></p>`,
+		`<span data-b="false">|7</span>`,
+		`<em data-b="false"></em>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("rendered %s, want it to contain %s", got, want)
+		}
+	}
+}

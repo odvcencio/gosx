@@ -72,6 +72,41 @@ var epoch = time.Now()
 
 func nowNanos() int64 { return int64(time.Since(epoch)) + 1 }
 
+func storeMaxInt64(dst *atomic.Int64, v int64) {
+	for {
+		cur := dst.Load()
+		if v <= cur {
+			return
+		}
+		if dst.CompareAndSwap(cur, v) {
+			return
+		}
+	}
+}
+
+func (l *Link) nowNanos() int64 {
+	if l.s != nil {
+		return l.s.clock()
+	}
+	return nowNanos()
+}
+
+func (l *Link) recordWS(ns int64)  { storeMaxInt64(&l.lastWS, ns) }
+func (l *Link) recordRTC(ns int64) { storeMaxInt64(&l.lastRTC, ns) }
+
+func (l *Link) lastDatagramNanos() int64 {
+	last := l.lastWS.Load()
+	if rtc := l.lastRTC.Load(); rtc > last {
+		last = rtc
+	}
+	if p := l.peer.Load(); p != nil {
+		if pr := p.lastDatagramNanos(); pr > last {
+			last = pr
+		}
+	}
+	return last
+}
+
 // Mode reports the path in use: ModeWebRTC while the data channel is open and
 // the client reads it, ModeWebSocket when the client has fallen back, and
 // ModeConnecting before either carries traffic.
@@ -109,7 +144,7 @@ func (l *Link) useRTC() bool {
 // useRTCPeer reports whether a captured peer should carry the next datagram.
 func (l *Link) useRTCPeer(p *Peer) bool {
 	ws := l.lastWS.Load()
-	return !(ws > l.lastRTC.Load() && nowNanos()-ws < int64(wsPreference))
+	return !(ws > l.lastRTC.Load() && l.nowNanos()-ws < int64(wsPreference))
 }
 
 // Send implements netplay.Transport.
@@ -133,13 +168,13 @@ func (l *Link) Send(b []byte) error {
 func (l *Link) Recv(buf []byte) (int, bool) {
 	if p := l.peer.Load(); p != nil {
 		if n, ok := p.Recv(buf); ok {
-			l.lastRTC.Store(nowNanos())
+			l.recordRTC(l.nowNanos())
 			return n, true
 		}
 	}
 	if fb := l.fallback(); fb != nil {
 		if n, ok := fb.Recv(buf); ok {
-			l.lastWS.Store(nowNanos())
+			l.recordWS(l.nowNanos())
 			return n, true
 		}
 	}

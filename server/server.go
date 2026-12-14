@@ -1096,6 +1096,9 @@ func (a *App) decoratePageContext(ctx *Context) {
 
 func (a *App) configurePageRuntime(ctx *Context) (gosx.Node, bool) {
 	ctx.runtimeDisabled = !a.hasRuntimeBuild()
+	if ctx.runtimeDisabled {
+		ctx.runtimeRoot = a.effectiveRuntimeRoot()
+	}
 	return gosx.Node{}, false
 }
 
