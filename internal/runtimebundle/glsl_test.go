@@ -190,3 +190,38 @@ func TestBuiltinShaderPackingIgnoresEscapedWhitespaceReplacementNeedles(t *testi
 		t.Fatalf("escaped newline replacement needle defeated indentation stripping: %q", packed)
 	}
 }
+
+func TestPackBuiltinShadersFoldsMultilineArraysPreservingLines(t *testing.T) {
+	pure := "const WGSL_ARRAY_FOLD = [\n  \"fn sampleOne() -> f32 {\",\n  \"  return 1.0;\",\n  \"}\",\n].join(\"\\n\");\n"
+	gotPure := packBuiltinWGSL(pure)
+	if strings.Contains(gotPure, ".join(") {
+		t.Fatalf("expected pure multiline array to fold .join: %q", gotPure)
+	}
+	if !strings.Contains(gotPure, "fn sampleOne() -> f32") {
+		t.Fatalf("lost function body: %q", gotPure)
+	}
+	if strings.Count(gotPure, "\n") != strings.Count(pure, "\n") {
+		t.Fatalf("newline count changed: got %d want %d", strings.Count(gotPure, "\n"), strings.Count(pure, "\n"))
+	}
+
+	mixed := "const WGSL_MIXED_FOLD = [\n  HEADER,\n  \"let x = 1.0;\",\n  \"let y = 2.0;\",\n  FOOTER,\n].join(\"\\n\");\n"
+	gotMixed := packBuiltinWGSL(mixed)
+	if !strings.Contains(gotMixed, "HEADER") || !strings.Contains(gotMixed, "FOOTER") || !strings.Contains(gotMixed, `.join("\n")`) {
+		t.Fatalf("expected mixed array to preserve HEADER/FOOTER/.join: %q", gotMixed)
+	}
+	if !strings.Contains(gotMixed, "`let x = 1.0;\nlet y = 2.0;`") {
+		t.Fatalf("expected inner string pair to fold into template literal: %q", gotMixed)
+	}
+	if strings.Count(gotMixed, "\n") != strings.Count(mixed, "\n") {
+		t.Fatalf("mixed newline count changed: got %d want %d", strings.Count(gotMixed, "\n"), strings.Count(mixed, "\n"))
+	}
+
+	unsafe := "const WGSL_UNSAFE_FOLD = [\n  \"let a = 1; // `ok`\",\n  \"let b = `${x}`;\",\n  \"let c = 1\\\\2;\",\n  \"let d = 2.0;\",\n].join(\"\\n\");\n"
+	gotUnsafe := packBuiltinWGSL(unsafe)
+	if !strings.Contains(gotUnsafe, `.join("\n")`) || !strings.Contains(gotUnsafe, "`ok`") || !strings.Contains(gotUnsafe, "${x}") {
+		t.Fatalf("expected unsafe elements to remain unfolded: %q", gotUnsafe)
+	}
+	if strings.Count(gotUnsafe, "\n") != strings.Count(unsafe, "\n") {
+		t.Fatalf("unsafe newline count changed: got %d want %d", strings.Count(gotUnsafe, "\n"), strings.Count(unsafe, "\n"))
+	}
+}

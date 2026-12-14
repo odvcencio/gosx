@@ -30,6 +30,12 @@ type selenaCacheEntry struct {
 	bytes  int
 }
 
+type selenaInflight struct {
+	done   chan struct{}
+	result selena.Result
+	err    error
+}
+
 // SelenaCacheStats reports Selena compile cache telemetry.
 type SelenaCacheStats struct {
 	Hits      int64
@@ -49,13 +55,17 @@ type SelenaWarmupSpec struct {
 var compiledSelena = struct {
 	sync.Mutex
 	entries   map[selenaCacheKey]*list.Element
+	inflight  map[selenaCacheKey]*selenaInflight
 	order     list.List
 	bytes     int
 	hits      int64
 	misses    int64
 	warmups   int64
 	evictions int64
-}{entries: make(map[selenaCacheKey]*list.Element)}
+}{
+	entries:  make(map[selenaCacheKey]*list.Element),
+	inflight: make(map[selenaCacheKey]*selenaInflight),
+}
 
 // SelenaCompileCacheStats returns a consistent snapshot of the native Selena
 // shader compile cache counters and current occupancy.
@@ -123,24 +133,42 @@ func compileSelenaCachedWithMode(source []byte, opts selena.CompileOptions, modu
 	}
 	key := selenaCacheKey{sha256.Sum256(source), opts.Material, targets.String(), strings.Join(modules, "\x00"), opts.SpecularMRT, opts.FirstInstanceLocation}
 	compiledSelena.Lock()
-	entry := compiledSelena.entries[key]
-	if entry != nil {
+	if entry := compiledSelena.entries[key]; entry != nil {
 		compiledSelena.order.MoveToFront(entry)
 		compiledSelena.hits++
-	}
-	compiledSelena.Unlock()
-	if entry != nil {
 		result := entry.Value.(selenaCacheEntry).result
+		compiledSelena.Unlock()
 		result.Layout = cloneSelenaLayout(result.Layout)
 		return result, true, nil
 	}
+	if flight := compiledSelena.inflight[key]; flight != nil {
+		compiledSelena.Unlock()
+		<-flight.done
+		if flight.err != nil {
+			return flight.result, false, flight.err
+		}
+		compiledSelena.Lock()
+		compiledSelena.hits++
+		compiledSelena.Unlock()
+		result := flight.result
+		result.Layout = cloneSelenaLayout(result.Layout)
+		return result, true, nil
+	}
+	flight := &selenaInflight{done: make(chan struct{})}
+	compiledSelena.inflight[key] = flight
+	compiledSelena.Unlock()
+
 	result, err := selenaCompile(source, opts, modules)
 	if err != nil {
+		compiledSelena.Lock()
+		delete(compiledSelena.inflight, key)
 		if !warmup {
-			compiledSelena.Lock()
 			compiledSelena.misses++
-			compiledSelena.Unlock()
 		}
+		compiledSelena.Unlock()
+		flight.result = result
+		flight.err = err
+		close(flight.done)
 		return result, false, err
 	}
 	// Retain the binding contract and shader strings; release parser and IR data.
@@ -154,6 +182,7 @@ func compileSelenaCachedWithMode(source []byte, opts selena.CompileOptions, modu
 		}
 	}
 	compiledSelena.Lock()
+	delete(compiledSelena.inflight, key)
 	if warmup {
 		compiledSelena.warmups++
 	} else {
@@ -176,6 +205,8 @@ func compileSelenaCachedWithMode(source []byte, opts selena.CompileOptions, modu
 		}
 	}
 	compiledSelena.Unlock()
+	flight.result = result
+	close(flight.done)
 	result.Layout = cloneSelenaLayout(result.Layout)
 	return result, false, nil
 }

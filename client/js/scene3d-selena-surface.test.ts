@@ -288,21 +288,20 @@ test("WebGPU retains one @group(2) buffer and uploads changed surface parameters
 // material block in the shipped text, and the names it declares must survive.
 test("the surface splice matches the packed shaders in the shipped chunks", () => {
   for (const [backend, chunk, start, albedoRead, end, splice, names] of [
-    ["webgpu", "bootstrap-feature-scene3d-webgpu.js", "fn gosxPBRColor(in: VertexOutput) -> vec4f {", /"[ \t]*var albedo = material\.albedo;/, /"@fragment fn fragmentMain/, "sceneWebGPUSelenaSurfaceFragment",
+    ["webgpu", "bootstrap-feature-scene3d-webgpu.js", "fn gosxPBRColor(in: VertexOutput) -> vec4f {", /["`\n][ \t]*var albedo = material\.albedo;/, /["`\n]@fragment fn fragmentMain/, "sceneWebGPUSelenaSurfaceFragment",
       ["albedo", "roughness", "metalness", "volumePathLength", "ambientOcclusion", "emissiveColor", "emissiveStrength", "alphaEnabled", "coverage", "cutoff", "blendOpacity", "surfaceClearcoat", "surfaceClearcoatRoughness", "surfaceSheen", "surfaceTransmission"]],
-    ["webgl", "bootstrap-feature-scene3d-webgl.js", "void main() {", /"[ \t]*vec3 albedo ?= ?u_albedo;"/, /"[ \t]*gosxSpecularOutput ?= ?vec4\(max\(/, "sceneWebGLSelenaSurfaceFragment",
+    ["webgl", "bootstrap-feature-scene3d-webgl.js", "void main() {", /["`\n][ \t]*vec3 albedo ?= ?u_albedo;/, /["`\n][ \t]*gosxSpecularOutput ?= ?vec4\(max\(/, "sceneWebGLSelenaSurfaceFragment",
       ["albedo", "roughness", "metalness", "volumePathLength", "ambientOcclusion", "emissiveColor", "emissiveStrength", "masked", "blendTexAlpha", "surfaceClearcoat", "surfaceClearcoatRoughness", "surfaceSheen", "surfaceTransmission"]],
   ]) {
     const code = readBuilt(chunk);
-    // The shipped PBR fragment is an array of JSON string literals. Find its
-    // albedo read (an array element), then the entry line before it and the
-    // end of the color function after it.
+    // The shipped PBR fragment packs multiline shader runs into backtick template
+    // literals or JSON string literals. Find its albedo read, entry line, and end.
     const read = code.search(albedoRead);
     assert.ok(read >= 0, `${chunk} ships the ${backend} PBR fragment`);
-    const at = code.lastIndexOf(JSON.stringify(start), read);
+    const at = code.lastIndexOf(start, read);
     const stop = read + code.slice(read).search(end);
     assert.ok(at >= 0 && stop > read, `${chunk} PBR fragment bounds`);
-    const body = code.slice(at, stop).split(/",\s*(?:[A-Za-z_$][\w$]*,\s*)*"/).map((piece) => piece.replace(/^"|"$/g, "")).join("\n").replace(/\\"/g, '"');
+    const body = code.slice(at, stop).replace(/["`],\s*(?:[A-Za-z_$][\w$]*,\s*)*["`]/g, "\n").replace(/^["`]|["`]$/g, "").replace(/\\"/g, '"');
     const c = rendererContext(backend);
     const spliced = c[splice](body, surfaceMaterial());
     const split = spliced.search(/(?:vec3|let) V ?= ?normalize/);

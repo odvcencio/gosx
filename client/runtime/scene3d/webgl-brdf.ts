@@ -18,11 +18,11 @@ vec3 gosxSheenColor = vec3(0.0);
 float gosxSheenRoughness = 0.5;
 
 float distributionGGX(vec3 N, vec3 H, float roughness) {
-    float a = roughness * roughness;
+    float a = max(roughness * roughness, 0.0016);
     float a2 = a * a;
-    float NdotH = max(dot(N, H), 0.0);
-    float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
-    return a2 / max(PI * denom * denom, 0.0000001);
+    float NdotH = clamp(dot(N, H), 0.0, 1.0);
+    float denom = (1.0 - NdotH * NdotH) + NdotH * NdotH * a2;
+    return a2 / (PI * denom * denom);
 }
 float vSmithGGXCorrelated(float NdotV, float NdotL, float roughness) {
     float a = roughness * roughness; float a2 = a * a;
@@ -45,16 +45,11 @@ float gosxAnisotropicGGX(vec3 N, vec3 V, vec3 L, vec3 T, vec3 B, float roughness
     vec3 H = gosxHalfVector(N, V, L);
     float a = roughness * roughness;
     float s = clamp(anisotropyStrength, 0.0, 1.0);
-    float at = max(mix(a, 1.0, s * s), 0.001);
-    float ab = max(a, 0.001);
-    float ToH = dot(T, H);
-    float BoH = dot(B, H);
-    float NoH = max(dot(N, H), 0.0);
-    float a2 = at * ab;
-    vec3 v = vec3(ab * ToH, at * BoH, a2 * NoH);
-    float v2 = dot(v, v);
-    float w2 = a2 / max(v2, 0.0000001);
-    float D = a2 * w2 * w2 / PI;
+    float at = max(mix(a, 1.0, s * s), 0.0016), ab = max(a, 0.0016);
+    float ToH = dot(T, H), BoH = dot(B, H), NoH = max(dot(N, H), 0.0);
+    vec3 q = vec3(ToH / at, BoH / ab, NoH);
+    float q2 = max(dot(q, q), 1e-6);
+    float D = 1.0 / (PI * at * ab * q2 * q2);
     float NoV = max(dot(N, V), 0.0001);
     float NoL = max(dot(N, L), 0.0001);
     float lambdaV = NoL * length(vec3(at * dot(T, V), ab * dot(B, V), NoV));
@@ -437,7 +432,7 @@ function sceneWebGLPreparePBRLobeAtlas(gl: any, res: any, mat: any, textureCache
     gl.useProgram(bake.program); gl.bindVertexArray(bake.vao); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, bake.fbo);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.viewport(0, 0, 512, 512);
     for (let layer = 0; layer < 7; layer++) {
-      if (!textures[layer]) continue;
+      if (!textures[layer] || atlas.textures[layer] === textures[layer]) continue;
       gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, atlas.texture, 0, layer);
       scenePBRBindTexture(gl, 15, textures[layer], gl.TEXTURE_2D);
       gl.uniform1i(bake.srcLoc, 15);

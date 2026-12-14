@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -256,8 +257,11 @@ type Renderer struct {
 	// nothing for the light array.
 	lightRecords         []packedLight
 	lightEncodeScratch   []byte
+	lastLightBytes       []byte
 	sceneUniformScratch  [sceneUniformSize]byte
 	shadowUniformScratch [64]byte
+	lastShadowUniforms   [shadowLayerCount][64]byte
+	lastShadowValid      [shadowLayerCount]bool
 	cullUniformScratch   [cullUniformSize]byte
 	drawArgsScratch      [16]byte
 
@@ -703,11 +707,13 @@ func (r *Renderer) Destroy() {
 		r.lightStorageBuf.Destroy()
 		r.lightStorageBuf = nil
 		r.lightStorageCap = 0
+		r.lastLightBytes = r.lastLightBytes[:0]
 	}
 	for i := range r.shadowUniformBufs {
 		if r.shadowUniformBufs[i] != nil {
 			r.shadowUniformBufs[i].Destroy()
 		}
+		r.lastShadowValid[i] = false
 	}
 	if r.unlitPipeline != nil {
 		r.unlitPipeline.Destroy()
@@ -803,8 +809,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 	lightBytes, lightCount := r.lightStorageBytes(r.lightRecords)
-	if lightCount > 0 {
+	if lightCount > 0 && !bytes.Equal(r.lastLightBytes, lightBytes) {
 		r.device.Queue().WriteBuffer(r.lightStorageBuf, 0, lightBytes)
+		r.lastLightBytes = append(r.lastLightBytes[:0], lightBytes...)
 	}
 	if shadowLightIndex >= lightCount {
 		shadowLightIndex = -1
@@ -837,11 +844,19 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	}))
 	for i := 0; i < cascadeCount; i++ {
 		putFloat32s(r.shadowUniformScratch[:], cascades.viewProjs[i][:])
-		r.device.Queue().WriteBuffer(r.shadowUniformBufs[i], 0, r.shadowUniformScratch[:])
+		if !r.lastShadowValid[i] || r.lastShadowUniforms[i] != r.shadowUniformScratch {
+			r.device.Queue().WriteBuffer(r.shadowUniformBufs[i], 0, r.shadowUniformScratch[:])
+			r.lastShadowUniforms[i] = r.shadowUniformScratch
+			r.lastShadowValid[i] = true
+		}
 	}
 	if static.active {
 		putFloat32s(r.shadowUniformScratch[:], static.matrix[:])
-		r.device.Queue().WriteBuffer(r.shadowUniformBufs[staticShadowLayer], 0, r.shadowUniformScratch[:])
+		if !r.lastShadowValid[staticShadowLayer] || r.lastShadowUniforms[staticShadowLayer] != r.shadowUniformScratch {
+			r.device.Queue().WriteBuffer(r.shadowUniformBufs[staticShadowLayer], 0, r.shadowUniformScratch[:])
+			r.lastShadowUniforms[staticShadowLayer] = r.shadowUniformScratch
+			r.lastShadowValid[staticShadowLayer] = true
+		}
 	}
 
 	// Extract frustum planes once per frame for GPU-driven culling.
@@ -2525,6 +2540,7 @@ func (r *Renderer) ensureLightStorage(count int) error {
 		// Force ensureEnvironmentBindGroups to rebuild the lit bind groups.
 		r.envBindGroupKey = ""
 	}
+	r.lastLightBytes = r.lastLightBytes[:0]
 	r.lightStorageBuf = buf
 	r.lightStorageCap = capacity
 	return nil

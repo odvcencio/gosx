@@ -37,7 +37,16 @@ if (light.kind == 2u) { return shadowAtlasSampleTile(atlas, samp, tiles[light.ti
 if (light.kind == 3u) { return shadowAtlasParaboloid(atlas, samp, light, light.tileStart, tiles, worldPos, atlasTexel); }
 var c = 0u;
 if (light.kind == 0u && light.tileCount > 1u) { for (var k = 0u; k + 1u < light.tileCount; k++) { if (viewDepth >= tiles[light.tileStart + k].params.z) { c = k + 1u; } } }
-return shadowAtlasSampleTile(atlas, samp, tiles[light.tileStart + c], worldPos, atlasTexel);
+var factor = shadowAtlasSampleTile(atlas, samp, tiles[light.tileStart + c], worldPos, atlasTexel);
+if (light.kind == 0u && c + 1u < light.tileCount) {
+    let split = tiles[light.tileStart + c].params.z;
+    let blendStart = split * 0.88;
+    if (viewDepth > blendStart && split > blendStart) {
+        let nextF = shadowAtlasSampleTile(atlas, samp, tiles[light.tileStart + c + 1u], worldPos, atlasTexel);
+        factor = mix(factor, nextF, clamp((viewDepth - blendStart) / (split - blendStart), 0.0, 1.0));
+    }
+}
+return factor;
 }`;
 
 // Alpha-cutout depth-discard shaders (WGSL_SHADOW_ALPHA_CUTOUT_VERTEX /
