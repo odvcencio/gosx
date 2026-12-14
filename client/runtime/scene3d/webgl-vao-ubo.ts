@@ -439,31 +439,22 @@ function sceneWebGLResolveMaterialAlphaCutoff(mat: any): number {
   return pass === "alpha" || pass === "additive" ? -2 : -1;
 }
 
-const _glTexK = ["texture", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "occlusionMap", "specularIntensityMap", "specularColorMap"];
-const _dC = [0.8, 0.8, 0.8, 1], _dS = [1, 1, 1, 1], _dSF = { f0: [0.04, 0.04, 0.04], f90: 1 }, _dSL = [-4.643856, -4.643856, -4.643856], _dE = [0, 0, 0], _dR = [1, 1, 1], _dO: any = {};
-function _glC01(v: unknown): number { return Math.max(0, Math.min(1, sceneWebGLTurboNum(v, 0))); }
-function _glW3(f: Float32Array, o: number, v: any, n: (x: unknown, d: number) => number) { f[o] = n(v[0], 0); f[o + 1] = n(v[1], 0); f[o + 2] = n(v[2], 0); }
-
 function sceneWebGLMaterialTextureMask(mat: any): number {
   let mask = 0;
-  for (let i = 0; i < _glTexK.length; i++) if (mat[_glTexK[i]]) mask |= 1 << i;
+  "texture normalMap roughnessMap metalnessMap emissiveMap occlusionMap specularIntensityMap specularColorMap".split(" ").forEach((k, i) => { if (mat[k]) mask |= 1 << i; });
   return mask >>> 0;
 }
 
 function sceneWebGLPackStd140MaterialUBO(scratch: SceneWebGLStd140Scratch, material: any, materialIndex = 0, textureMask?: number, lobeMapMask = 0): SceneWebGLStd140Scratch {
-  const f = scratch.f32, u = scratch.u32, m = material || _dO, n = sceneWebGLTurboNum, c = _glC01, s = sceneWebGLTurboSRGBToLinear;
-  const a = sceneWebGLTurboColorRGBA(m.color, _dC), sf = typeof scenePBRSpecularFactors === "function" ? scenePBRSpecularFactors(m) : _dSF;
-  const sl = typeof scenePBRSpecularColorLogs === "function" ? scenePBRSpecularColorLogs(m) : _dSL;
-  const em = typeof scenePBREmissiveColor === "function" ? scenePBREmissiveColor(m) : _dE, rm = typeof scenePBRRimColor === "function" ? scenePBRRimColor(m) : _dR;
-  const sh = sceneWebGLTurboColorRGBA(m.sheenColor, _dS), uv = m.normalUVScale, aa = m.specularAA || _dO;
-  f[0] = n(s(a[0]), 0); f[1] = n(s(a[1]), 0); f[2] = n(s(a[2]), 0); f[3] = n(m.roughness, 0.5); _glW3(f, 4, em, n); f[7] = n(m.metalness, 0);
-  _glW3(f, 8, sf.f0, n); f[11] = n(sf.f90, 1); _glW3(f, 12, sl, n); f[15] = n(m.emissive, 0);
-  _glW3(f, 16, sh, n); f[19] = c(m.sheen); _glW3(f, 20, rm, n); f[23] = Math.max(1e-4, n(m.rimPower, 2));
-  f[24] = c(m.clearcoat); f[25] = c(m.clearcoatRoughness); f[26] = n(m.clearcoatNormalScale, 1); f[27] = c(m.sheenRoughness);
-  f[28] = c(m.transmission); f[29] = c(m.iridescence); f[30] = Math.max(1, n(m.iridescenceIOR, 1.3)); f[31] = n(m.iridescenceThicknessMin, 100);
-  f[32] = n(m.iridescenceThicknessMax, 400); f[33] = Math.max(-1, Math.min(1, n(m.anisotropy, 0))); f[34] = n(m.anisotropyRotation, 0); f[35] = n(m.normalScale, 1);
-  f[36] = uv ? n(uv[0], 1) : 1; f[37] = uv ? n(uv[1], 1) : 1; f[38] = c(aa.variance); f[39] = c(aa.threshold);
-  f[40] = c(m.occlusionStrength ?? 1); f[41] = Math.max(0, n(m.rimStrength, 0)); f[42] = c(m.opacity ?? 1); f[43] = n(sceneWebGLResolveMaterialAlphaCutoff(m), 0);
+  const f = scratch.f32, u = scratch.u32, m = material || {}, n = sceneWebGLTurboNum, c = (v: unknown) => Math.max(0, Math.min(1, n(v, 0))), s = sceneWebGLTurboSRGBToLinear;
+  const a = sceneWebGLTurboColorRGBA(m.color, [0.8, 0.8, 0.8, 1]), sf = typeof scenePBRSpecularFactors === "function" ? scenePBRSpecularFactors(m) : { f0: [0.04, 0.04, 0.04], f90: 1 };
+  const sl = typeof scenePBRSpecularColorLogs === "function" ? scenePBRSpecularColorLogs(m) : [-4.643856, -4.643856, -4.643856];
+  const em = typeof scenePBREmissiveColor === "function" ? scenePBREmissiveColor(m) : [0, 0, 0], rm = typeof scenePBRRimColor === "function" ? scenePBRRimColor(m) : [1, 1, 1], uv = m.normalUVScale, aa = m.specularAA || {};
+  [s(a[0]), s(a[1]), s(a[2]), n(m.roughness, 0.5), em[0], em[1], em[2], n(m.metalness, 0), sf.f0[0], sf.f0[1], sf.f0[2], n(sf.f90, 1), sl[0], sl[1], sl[2], n(m.emissive, 0),
+    ...sceneWebGLTurboColorRGBA(m.sheenColor, [1, 1, 1, 1]).slice(0, 3), c(m.sheen), rm[0], rm[1], rm[2], Math.max(1e-4, n(m.rimPower, 2)),
+    c(m.clearcoat), c(m.clearcoatRoughness), n(m.clearcoatNormalScale, 1), c(m.sheenRoughness), c(m.transmission), c(m.iridescence), Math.max(1, n(m.iridescenceIOR, 1.3)), n(m.iridescenceThicknessMin, 100),
+    n(m.iridescenceThicknessMax, 400), Math.max(-1, Math.min(1, n(m.anisotropy, 0))), n(m.anisotropyRotation, 0), n(m.normalScale, 1), uv ? n(uv[0], 1) : 1, uv ? n(uv[1], 1) : 1, c(aa.variance), c(aa.threshold),
+    c(m.occlusionStrength ?? 1), Math.max(0, n(m.rimStrength, 0)), c(m.opacity ?? 1), sceneWebGLResolveMaterialAlphaCutoff(m)].forEach((v, i) => f[i] = n(v, 0));
   const hasE = typeof scenePBRHasEmissiveColor === "function" ? scenePBRHasEmissiveColor(m) : Boolean(m.emissiveColor), tm = typeof textureMask === "number" ? textureMask : sceneWebGLMaterialTextureMask(m);
   u[44] = ((m.unlit ? 1 : 0) | (hasE ? 2 : 0) | ((tm & 255) << 3)) >>> 0; u[45] = lobeMapMask >>> 0; u[46] = Math.max(0, Math.floor(n(materialIndex, 0))) >>> 0; u[47] = 0;
   return scratch;

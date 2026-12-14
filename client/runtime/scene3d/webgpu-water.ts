@@ -2768,25 +2768,41 @@ function createSceneWebGPUWater(...args: any[]) {
     var waterColor = hasHDRWaterColor
       ? [sceneNumber(entry.aboveWaterColorR, 0.25), sceneNumber(entry.aboveWaterColorG, 1), sceneNumber(entry.aboveWaterColorB, 1.25)]
       : fallbackWaterColor;
-    var rc = waterState.surfaceRenderCtxScratch || (waterState.surfaceRenderCtxScratch = { uniformSlotSuffix: "", uniforms: { waterColor: [0, 0, 0], lightDir: [0, 0, 0], cameraPos: [0, 0, 0], objectCenter: [0, 0, 0], objectHalf: [0, 0, 0] }, grid: 256 });
-    var u = rc.uniforms;
-    rc.uniformSlotSuffix = uniformSlotName + "-" + String((system && system.id) || "water");
-    rc.grid = sceneNumber(system && system.waterResolution, 256);
-    u.poolWidth = sceneNumber(system && system.waterPoolWidth, 1); u.poolLength = sceneNumber(system && system.waterPoolLength, 1); u.poolHeight = sceneNumber(system && system.waterPoolHeight, 1);
-    u.cornerRadius = sceneNumber(system && system.waterCornerRadius, 0); u.poolShape = wgpuSceneWaterPoolShapeRounded(entry) ? 1 : 0;
-    u.normalScale = sceneNumber(entry.normalScale, 1.0); u.objectRadius = sceneNumber(system && system.waterObjectRadius, 0.3); u.opticsCaustic = optics.caustics ? 1 : 0;
-    u.gridResolution = sceneNumber(system && system.surfaceResolution, rc.grid);
-    u.objectKind = sceneNumber(system && system.waterObjectKind, 0); u.objectSubtype = sceneNumber(system && system.waterObjectSubtype, 0); u.objectCount = sceneNumber(system && system.waterObjectSphereCount, 0);
-    u.meshTextureEnable = waterSystemHasObjectTextureSubject(system) && sceneWaterObjectTextureTargetSlots(system).every(slot => (system.waterObjectTextureReadySlots & (1 << slot)) !== 0) ? 1 : 0;
-    u.opticsEnable = optics.object ? 1 : 0;
-    u.waterColor[0] = waterColor[0]; u.waterColor[1] = waterColor[1]; u.waterColor[2] = waterColor[2];
-    u.lightDir[0] = sceneNumber(light.x, 0.3); u.lightDir[1] = sceneNumber(light.y, 0.9); u.lightDir[2] = sceneNumber(light.z, 0.45);
-    u.cameraPos[0] = camPos.x; u.cameraPos[1] = camPos.y; u.cameraPos[2] = camPos.z;
-    u.objectCenter[0] = sceneNumber(center.x, 0); u.objectCenter[1] = sceneNumber(center.y, 0); u.objectCenter[2] = sceneNumber(center.z, 0);
-    u.objectHalf[0] = sceneNumber(half.x, 0); u.objectHalf[1] = sceneNumber(half.y, 0); u.objectHalf[2] = sceneNumber(half.z, 0);
-    u.refractionMatrix = refractionMatrix; u.reflectionMatrix = reflectionMatrix;
-    u.spheres = sceneWaterSpheresContextArray(system); u.knot = sceneWaterKnotContextArray(waterState);
-    return rc;
+    return {
+      uniformSlotSuffix: uniformSlotName + "-" + String((system && system.id) || "water"),
+      uniforms: {
+        poolWidth: sceneNumber(system && system.waterPoolWidth, 1),
+        poolLength: sceneNumber(system && system.waterPoolLength, 1),
+        poolHeight: sceneNumber(system && system.waterPoolHeight, 1),
+        cornerRadius: sceneNumber(system && system.waterCornerRadius, 0),
+        poolShape: wgpuSceneWaterPoolShapeRounded(entry) ? 1 : 0,
+        // normalScale has a compiled descriptor default (1.0, matching
+        // surface.sel's own `param normalScale : float = 1.0`), so this
+        // omission was never a zeroing bug like waterColor -- but it DID
+        // silently ignore a live entry.normalScale override the way
+        // WebGL2's sceneWaterUniformData packs it. Forward it explicitly
+        // (mirrors the caustics render context's identical fix above).
+        normalScale: sceneNumber(entry.normalScale, 1.0),
+        objectRadius: sceneNumber(system && system.waterObjectRadius, 0.3),
+        opticsCaustic: optics.caustics ? 1 : 0,
+        gridResolution: sceneNumber(system && system.surfaceResolution, sceneNumber(system && system.waterResolution, 256)),
+        objectKind: sceneNumber(system && system.waterObjectKind, 0),
+        objectSubtype: sceneNumber(system && system.waterObjectSubtype, 0),
+        objectCount: sceneNumber(system && system.waterObjectSphereCount, 0),
+        meshTextureEnable: waterSystemHasObjectTextureSubject(system) && sceneWaterObjectTextureTargetSlots(system).every(slot => (system.waterObjectTextureReadySlots & (1 << slot)) !== 0) ? 1 : 0,
+        opticsEnable: optics.object ? 1 : 0,
+        waterColor: [waterColor[0], waterColor[1], waterColor[2]],
+        lightDir: [sceneNumber(light.x, 0.3), sceneNumber(light.y, 0.9), sceneNumber(light.z, 0.45)],
+        cameraPos: [camPos.x, camPos.y, camPos.z],
+        objectCenter: [sceneNumber(center.x, 0), sceneNumber(center.y, 0), sceneNumber(center.z, 0)],
+        objectHalf: [sceneNumber(half.x, 0), sceneNumber(half.y, 0), sceneNumber(half.z, 0)],
+        refractionMatrix: refractionMatrix,
+        reflectionMatrix: reflectionMatrix,
+        spheres: sceneWaterSpheresContextArray(system),
+        knot: sceneWaterKnotContextArray(waterState),
+      },
+      grid: sceneNumber(system && system.waterResolution, 256),
+    };
   }
 
   // getWaterSurfaceSelenaDraw / getWaterSurfaceBelowSelenaDraw resolve the
@@ -4033,7 +4049,10 @@ function createSceneWebGPUWater(...args: any[]) {
       stats.waterDroppedTicksThisFrame += Math.max(0, waterClock.dropped || 0);
       stats.waterSimulationTickSeq += Math.max(0, waterClock.tickSeq || 0);
       stats.waterSolverSubstepSeq += Math.max(0, waterClock.solverSubstepSeq || 0);
-      device.queue.writeBuffer(system.uniformBuffer, 0, sceneWaterUniformData(system, entry, fixedDeltaSeconds, currentTime, waterState.transientWaterOpts || (waterState.transientWaterOpts = { transientObject: true }), waterState, device));
+      device.queue.writeBuffer(system.uniformBuffer, 0, sceneWaterUniformData(
+        system, entry, fixedDeltaSeconds, currentTime,
+        { transientObject: true }, waterState, device
+      ));
       if (system.waterLightDir) {
         stats.waterLightDirX = sceneNumber(system.waterLightDir.x, 0);
         stats.waterLightDirY = sceneNumber(system.waterLightDir.y, 0);

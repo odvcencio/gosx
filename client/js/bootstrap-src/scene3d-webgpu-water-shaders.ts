@@ -150,7 +150,7 @@ return mix(mix(params.deepColor.rgb * 0.55, params.shallowColor.rgb * 1.12, clam
 fn sampleProjectedTexture(tex: texture_2d<f32>, matrix: mat4x4f, worldPos: vec3f) -> vec4f {
 let c = matrix * vec4f(worldPos, 1.0); if (c.w <= 0.0001) { return vec4f(0.0); }
 let uv = (c.xy / c.w) * vec2f(0.5, -0.5) + vec2f(0.5);
-if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { return vec4f(0.0); }
+if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0); }
 let inBounds = 1.0; return textureSampleLevel(tex, causticSampler, uv, 0.0) * inBounds;
 }
 fn intersectSurfaceSphereBounds(origin: vec3f, ray: vec3f, c: vec3f, rad: f32) -> f32 {

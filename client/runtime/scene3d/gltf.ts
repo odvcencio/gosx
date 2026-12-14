@@ -1831,16 +1831,6 @@
 
   var GLTF_MORPH_CACHE_KEYS = ["_skinnedLocalBounds", "_localBounds", "_bounds"];
   var GLTF_ANIM_STREAM_KEYS = ["positions", "normals", "tangents", "uvs", "indices", "colors"] as const;
-  var gltfCombinedAnimMatrix = new Float32Array(16);
-  function gltfMat4MultiplyInto(out: Float32Array, a: any, b: any) {
-    for (var col = 0; col < 4; col++) {
-      var b0 = b[col * 4], b1 = b[col * 4 + 1], b2 = b[col * 4 + 2], b3 = b[col * 4 + 3];
-      for (var row = 0; row < 4; row++) {
-        out[col * 4 + row] = a[row] * b0 + a[4 + row] * b1 + a[8 + row] * b2 + a[12 + row] * b3;
-      }
-    }
-    return out;
-  }
 
   function gltfDropVertexCaches(vertices: any) {
     for (var i = 0; i < GLTF_MORPH_CACHE_KEYS.length; i++) {
@@ -1917,18 +1907,14 @@
         };
         var needLocal = Boolean(entry.modelLocalVertices?.positions);
         var local = (nodeMatrix && (!model || needLocal)) ? gltfTransformMorphedStreams(base, nodeMatrix) : base;
-        var finalStreams;
-        if (model && nodeMatrix && !needLocal) {
-          gltfMat4MultiplyInto(gltfCombinedAnimMatrix, model, nodeMatrix);
-          finalStreams = gltfTransformMorphedStreams(base, gltfCombinedAnimMatrix);
-        } else {
-          finalStreams = model ? gltfTransformMorphedStreams(local, model) : local;
-        }
+        var finalStreams = (model && nodeMatrix && !needLocal)
+          ? gltfTransformMorphedStreams(base, sceneMat4Multiply(model, nodeMatrix))
+          : (model ? gltfTransformMorphedStreams(local, model) : local);
         for (const key of GLTF_ANIM_STREAM_KEYS) {
           if (finalStreams[key]) entry.vertices[key] = finalStreams[key];
-          if (local[key] && entry.modelLocalVertices?.positions) entry.modelLocalVertices[key] = local[key];
+          if (local[key] && needLocal) entry.modelLocalVertices[key] = local[key];
         }
-        if (entry.modelLocalVertices?.positions) entry.modelLocalVertices.count = meta.vertexCount;
+        if (needLocal) entry.modelLocalVertices.count = meta.vertexCount;
         gltfDropVertexCaches(entry.vertices);
         entry.lastNodeMatrix = nodeMatrix ? gltfCopyMat4(nodeMatrix) : null;
         entry.lastModelMatrix = model ? gltfCopyMat4(model) : null;
@@ -3266,21 +3252,10 @@
         throw new Error("glTF buffer " + i + " is unavailable");
       }
       var uri = typeof declaration.uri === "string" ? declaration.uri.trim() : "";
-      var embedded = !uri && i === 0 && embeddedBuffer != null;
-      if (embedded) {
-        var declLen = gltfBufferByteLength(i, declaration.byteLength, embeddedBuffer.byteLength);
-        if (embeddedBuffer.byteLength > declLen + 3) {
-          throw new Error("glTF buffer 0 embedded BIN has more than 3 padding bytes");
-        }
+      if (!uri && i === 0 && embeddedBuffer != null) {
         pending[i] = embeddedBuffer;
       } else if (uri) {
-        var resolved = /^data:/i.test(uri) ? uri : new URL(uri, baseURL).toString();
-        pending[i] = (async function(idx: number, decl: any, url: string) {
-          var response = await gltfFetchModelResource(url, "glTF buffer " + idx, signal);
-          var data = await response.arrayBuffer();
-          gltfBufferByteLength(idx, decl.byteLength, data.byteLength);
-          return data;
-        })(i, declaration, resolved);
+        pending[i] = gltfFetchModelResource(/^data:/i.test(uri) ? uri : new URL(uri, baseURL).toString(), "glTF buffer " + i, signal).then((r: any) => r.arrayBuffer());
       } else if (declaration.extensions?.EXT_meshopt_compression?.fallback === true) {
         pending[i] = null;
       } else {
@@ -3288,6 +3263,14 @@
       }
     }
     var buffers = await Promise.all(pending);
+    for (var i = 0; i < buffers.length; i++) {
+      var data = buffers[i];
+      if (data == null) continue;
+      var declaredLength = gltfBufferByteLength(i, declarations[i].byteLength, data.byteLength);
+      if (i === 0 && data === embeddedBuffer && data.byteLength > declaredLength + 3) {
+        throw new Error("glTF buffer 0 embedded BIN has more than 3 padding bytes");
+      }
+    }
     return buffers.length === 1 ? buffers[0] : buffers;
   }
 

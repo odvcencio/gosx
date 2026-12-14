@@ -661,12 +661,9 @@
               const sample = new Array(value.length);
               for (let i = 0; i < value.length; i++) sample[i] = value[i];
               let rec = _mixerResultPool[_poolUsed];
-              if (!rec) rec = _mixerResultPool[_poolUsed] = { targetID: null, property: null, value: null, totalWeight: 0 };
+              if (!rec) rec = _mixerResultPool[_poolUsed] = {};
               _poolUsed++;
-              rec.targetID = channel.targetID;
-              rec.property = channel.property;
-              rec.value = sample;
-              rec.totalWeight = weight;
+              rec.targetID = channel.targetID; rec.property = channel.property; rec.value = sample; rec.totalWeight = weight;
               _mixerResults.set(key, rec);
             } else {
               sceneAnimBlendValue(existing, value, weight, channel.property);
@@ -1237,19 +1234,9 @@
         was.weight = layer.weight; was.time = layer.time; was.loop = layer.loop; was.name = layer.name; was.index = layer.index;
       }
       var own = record.jointScales || null;
-      if (!own) {
-        last.own = null;
-      } else {
-        if (!last.own || last.own.length !== own.length) last.own = new Float64Array(own.length);
-        for (var oi = 0; oi < own.length; oi++) last.own[oi] = own[oi];
-      }
+      last.own = own ? Array.prototype.slice.call(own) : null;
       var root = record.rootTransform || null;
-      if (!root) {
-        last.root = null;
-      } else {
-        if (!last.root) last.root = new Float32Array(16);
-        for (var ri = 0; ri < 16; ri++) last.root[ri] = root[ri];
-      }
+      last.root = root ? Array.prototype.slice.call(root, 0, 16) : null;
     }
 
     return { sample: sample, pose: pose };
