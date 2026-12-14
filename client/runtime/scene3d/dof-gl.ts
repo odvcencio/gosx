@@ -31,8 +31,10 @@ void main() {
     float centerDepth = linearDepth(texture(u_depthTexture, v_uv).r);
     float centerCoC = cocOf(centerDepth, maxBlur);
     vec3 rawCenter = texture(u_texture, v_uv).rgb;
-    vec3 color = clamp(mix(rawCenter, vec3(0.0), isnan(rawCenter)), vec3(0.0), vec3(64.0));
-    float total = 1.0;
+    vec3 safeCenter = clamp(mix(rawCenter, vec3(0.0), isnan(rawCenter)), vec3(0.0), vec3(64.0));
+    float centerWeight = clamp(1.0 / max(centerCoC, 1.0), 0.05, 1.0);
+    vec3 color = safeCenter * centerWeight;
+    float total = centerWeight;
     // Squared radius grows by 2 * stride per tap, so DOF_TAPS taps reach maxBlur.
     float stride = maxBlur * maxBlur / float(2 * DOF_TAPS);
     float radius = stride, angle = 0.0;
@@ -44,8 +46,9 @@ void main() {
         float sampleDepth = linearDepth(texture(u_depthTexture, uv).r);
         float sampleCoC = cocOf(sampleDepth, maxBlur);
         if (sampleDepth > centerDepth) sampleCoC = min(sampleCoC, centerCoC * 2.0);
-        color += mix(color / total, sampleColor, smoothstep(radius - 0.5, radius + 0.5, sampleCoC));
-        total += 1.0;
+        float weight = smoothstep(radius - 0.5, radius + 0.5, sampleCoC);
+        color += sampleColor * weight;
+        total += weight;
         radius += stride / radius;
         angle += GOLDEN_ANGLE;
     }

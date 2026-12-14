@@ -22,6 +22,16 @@ test("both DOF shaders gather over a fixed golden-angle spiral with the same cir
   }
 });
 
+test("both DOF shaders weight-accumulate taps instead of reinforcing the sharp centre", () => {
+  for (const name of ["dof-gl.ts", "dof-wgpu.ts"]) {
+    const source = read(name);
+    assert.match(source, /centerWeight = clamp\(1\.0 \/ max\(centerCoC, 1\.0\), 0\.05, 1\.0\)/, name + ": blurry centre tap is down-weighted, sharp centre stays at full weight");
+    assert.match(source, /sampleColor \* weight/, name + ": taps accumulate by weight");
+    assert.match(source, /total \+= weight|total = total \+ weight/, name + ": total accumulates by weight");
+    assert.doesNotMatch(source, /mix\(color \/ total, sampleColor/, name + ": zero-weight taps must not repeat the running average");
+  }
+});
+
 test("WebGPU DOF uploads the focus distance and the camera clip planes", async () => {
   const h = await createBoardWebGPUHarness({ fresh: true });
   try {
