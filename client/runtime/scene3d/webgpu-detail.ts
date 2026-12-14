@@ -25,7 +25,7 @@ function sceneWebGPUEnsureDetailResources(device: any, resources: any, materials
 
 function sceneWebGPUDetailBakeResources(device: any, resources: any, placeholderView: any) {
   if (resources.bake) return resources.bake;
-  const code = `
+  const WGSL_DETAIL_ATLAS_BAKE = `
     @group(0) @binding(0) var src: texture_2d<f32>;
     @group(0) @binding(1) var rough: texture_2d<f32>;
     @group(0) @binding(2) var samp: sampler;
@@ -41,7 +41,7 @@ function sceneWebGPUDetailBakeResources(device: any, resources: any, placeholder
       if (flags.w > 0.5) { return select(vec4f(0.5, 0.5, 1.0, 1.0), color, flags.y > 0.5); }
       return vec4f(select(vec3f(0.5), color.rgb, flags.x > 0.5), select(0.5, r, flags.z > 0.5));
     }`;
-  const module = device.createShaderModule({ label: "detail-atlas-bake", code: code });
+  const module = device.createShaderModule({ label: "detail-atlas-bake", code: WGSL_DETAIL_ATLAS_BAKE });
   const pipeline = wgpuCreateValidatedPipeline(device, "render", { label: "detail-atlas-bake", layout: "auto",
     vertex: { module: module, entryPoint: "vertexMain" }, fragment: { module: module, entryPoint: "fragmentMain", targets: [{ format: "rgba8unorm" }] },
     primitive: { topology: "triangle-list" },

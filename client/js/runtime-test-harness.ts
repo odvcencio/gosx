@@ -4182,6 +4182,7 @@ function makeFakeGPUDevice(options) {
       draws: [],
       dispatches: [],
       drawIndirects: [],
+      drawIndexedIndirects: [] as any[],
       drawIndexeds: [],
       indexBuffers: [],
       pipelines: [],
@@ -4243,6 +4244,15 @@ function makeFakeGPUDevice(options) {
           offset: offset == null ? 0 : offset,
           pipeline: pass.pipelines.length ? pass.pipelines[pass.pipelines.length - 1] : null,
           materialBinding: pass.bindGroups.findLast(binding => binding.slot === 1),
+        });
+      },
+      drawIndexedIndirect(buffer: any, offset?: any) {
+        pass.drawIndexedIndirects.push({
+          buffer,
+          offset: offset == null ? 0 : offset,
+          pipeline: pass.pipelines.length ? pass.pipelines[pass.pipelines.length - 1] : null,
+          indexBuffer: pass.indexBuffers.length ? pass.indexBuffers[pass.indexBuffers.length - 1] : null,
+          materialBinding: (pass.bindGroups as any[]).findLast((binding: any) => binding.slot === 1),
         });
       },
       // dispatchWorkgroups: mirrors draw() recording for the compute path.

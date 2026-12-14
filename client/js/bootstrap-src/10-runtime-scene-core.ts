@@ -6,8 +6,12 @@
     return sceneNumber(source[key], sceneNumber(base[key], fallback));
   }
 
+  function sceneHasOwn(obj, key) {
+    return Object.prototype.hasOwnProperty.call(obj, key);
+  }
+
   function sceneBoolFallback(source, base, key, fallback) {
-    return sceneBool(Object.prototype.hasOwnProperty.call(source, key) ? source[key] : base[key], fallback);
+    return sceneBool(sceneHasOwn(source, key) ? source[key] : base[key], fallback);
   }
 
   function sceneCSSVarReference(value) {
@@ -224,7 +228,7 @@
   function normalizeSceneRibbon(raw, index, fallback) {
     const item = raw && typeof raw === "object" ? raw : {};
     const current = fallback || {};
-    const pick = function(key, def) { return Object.prototype.hasOwnProperty.call(item, key) ? item[key] : (current[key] !== undefined ? current[key] : def); };
+    const pick = function(key, def) { return sceneHasOwn(item, key) ? item[key] : (current[key] !== undefined ? current[key] : def); };
     const id = typeof item.id === "string" && item.id ? item.id : (typeof current.id === "string" && current.id ? current.id : "scene-ribbon-" + index);
     const alpha = function(key, def) { return Math.max(0, Math.min(1, sceneNumber(pick(key, def), def))); };
     const color = pick("color", "#ffffff");
@@ -526,9 +530,9 @@
   function sceneNormalizeLifecycle(item, fallback) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const source = sceneIsPlainObject(item) ? item : {};
-    const hasInState = Object.prototype.hasOwnProperty.call(source, "inState");
-    const hasOutState = Object.prototype.hasOwnProperty.call(source, "outState");
-    const hasLive = Object.prototype.hasOwnProperty.call(source, "live");
+    const hasInState = sceneHasOwn(source, "inState");
+    const hasOutState = sceneHasOwn(source, "outState");
+    const hasLive = sceneHasOwn(source, "live");
     const result = {
       _transition: normalizeSceneTransition(source.transition, current._transition),
       _inState: sceneCloneData(hasInState ? source.inState : current._inState),
@@ -754,7 +758,7 @@
       return null;
     }
     // Malformed streams and out-of-contract meshes fail closed like indices.
-    const revision = Object.prototype.hasOwnProperty.call(item, "revision") &&
+    const revision = sceneHasOwn(item, "revision") &&
       Number.isFinite(Number(item.revision)) && Number(item.revision) >= 0
         ? Math.floor(Number(item.revision))
         : null;
@@ -944,7 +948,7 @@
     const kind = normalizeSceneKind(item.kind || current.kind);
     const size = sceneFallbackNumber(item, current, "size", 1.2);
     const points = kind === "lines"
-      ? sceneLinePoints(Object.prototype.hasOwnProperty.call(item, "points") ? item.points : current.points)
+      ? sceneLinePoints(sceneHasOwn(item, "points") ? item.points : current.points)
       : [];
     const lineMetrics = kind === "lines" ? sceneLineGeometryMetrics(points) : null;
     const materialKind = normalizeSceneMaterialKind(sceneObjectMaterialKindValue(item) || current.materialKind);
@@ -975,9 +979,9 @@
       sceneRoutedPassExplicit(item, current,
         sceneObjectMaterialHasValue(item, "renderPass"));
     const lifecycle = sceneNormalizeLifecycle(item, current);
-    const segmentSource = Object.prototype.hasOwnProperty.call(item, "segments") ? item.segments : current.segments;
-    const radialSegmentSource = Object.prototype.hasOwnProperty.call(item, "radialSegments") ? item.radialSegments : current.radialSegments;
-    const tubularSegmentSource = Object.prototype.hasOwnProperty.call(item, "tubularSegments") ? item.tubularSegments : current.tubularSegments;
+    const segmentSource = sceneHasOwn(item, "segments") ? item.segments : current.segments;
+    const radialSegmentSource = sceneHasOwn(item, "radialSegments") ? item.radialSegments : current.radialSegments;
+    const tubularSegmentSource = sceneHasOwn(item, "tubularSegments") ? item.tubularSegments : current.tubularSegments;
     const radius = sceneNumber(item.radius, sceneNumber(current.radius, lineMetrics ? lineMetrics.radius : (kind === "torus" ? 0.7 : (size / 2))));
     const radiusTop = Math.max(0, sceneFallbackNumber(item, current, "radiusTop", radius));
     const radiusBottom = Math.max(0, sceneFallbackNumber(item, current, "radiusBottom", radius));
@@ -1051,15 +1055,15 @@
         sceneObjectMaterialHasValue(item, "wireframe") ? sceneObjectMaterialValue(item, "wireframe") : current.wireframe,
         materialKind !== "standard" && texture === "",
       ),
-      interactive: sceneBool(Object.prototype.hasOwnProperty.call(item, "interactive") ? item.interactive : current.interactive, false),
+      interactive: sceneBoolFallback(item, current, "interactive", false),
       label: typeof item.label === "string" ? item.label.trim() : (typeof current.label === "string" ? current.label.trim() : ""),
       interactiveOrder: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "interactiveOrder", 0))),
-      pickable: sceneBool(Object.prototype.hasOwnProperty.call(item, "interactive") ? item.interactive : current.interactive, false)
+      pickable: sceneBoolFallback(item, current, "interactive", false)
         ? true
-        : (Object.prototype.hasOwnProperty.call(item, "pickable") ? sceneBool(item.pickable, false) : current.pickable),
-      visible: Object.prototype.hasOwnProperty.call(item, "visible")
+        : (sceneHasOwn(item, "pickable") ? sceneBool(item.pickable, false) : current.pickable),
+      visible: sceneHasOwn(item, "visible")
         ? sceneBool(item.visible, true)
-        : (Object.prototype.hasOwnProperty.call(current, "visible") ? sceneBool(current.visible, true) : true),
+        : (sceneHasOwn(current, "visible") ? sceneBool(current.visible, true) : true),
       rotationX: sceneFallbackNumber(item, current, "rotationX", 0),
       rotationY: sceneFallbackNumber(item, current, "rotationY", 0),
       rotationZ: sceneFallbackNumber(item, current, "rotationZ", 0),
@@ -1079,22 +1083,22 @@
       // fallback). Non-zero values come from scene.LinesGeometry.Width on the
       // Go side and flow into per-segment width buffers at bundle build time.
       lineWidth: sceneFallbackNumber(item, current, "lineWidth", 0),
-      selected: sceneBool(Object.prototype.hasOwnProperty.call(item, "selected") ? item.selected : current.selected, false),
+      selected: sceneBoolFallback(item, current, "selected", false),
       // gizmoRing marks a TransformControls rotate-mode ring helper; the mount
       // layer flips its `visible` off Props.GizmoInputSignal at runtime (see
       // applyMountedSceneGizmoMode in 20-scene-mount.js).
-      gizmoRing: sceneBool(Object.prototype.hasOwnProperty.call(item, "gizmoRing") ? item.gizmoRing : current.gizmoRing, false),
+      gizmoRing: sceneBoolFallback(item, current, "gizmoRing", false),
       // gizmoHelper/gizmoFormMode: this object is one piece of a
       // TransformControls live helper group. The mount layer hides the whole
       // group when the selection signal is empty, repositions it onto the
       // selected object's world transform, and shows only the piece whose
       // gizmoFormMode matches the active gizmo-mode signal (see
       // syncMountedSceneGizmoHelpers in 20-scene-mount.js).
-      gizmoHelper: sceneBool(Object.prototype.hasOwnProperty.call(item, "gizmoHelper") ? item.gizmoHelper : current.gizmoHelper, false),
+      gizmoHelper: sceneBoolFallback(item, current, "gizmoHelper", false),
       gizmoFormMode: typeof item.gizmoFormMode === "string" && item.gizmoFormMode
         ? item.gizmoFormMode
         : (typeof current.gizmoFormMode === "string" ? current.gizmoFormMode : ""),
-      _modelHidden: Object.prototype.hasOwnProperty.call(item, "_modelHidden")
+      _modelHidden: sceneHasOwn(item, "_modelHidden")
         ? sceneBool(item._modelHidden, false)
         : sceneBool(current._modelHidden, false),
       // qualityGroup: G2 QualityLadder layer tagging (see scene.Mesh.QualityGroup
@@ -1108,16 +1112,16 @@
         : (typeof current.qualityGroup === "string" ? current.qualityGroup : ""),
       outlineColor: typeof item.outlineColor === "string" && item.outlineColor ? item.outlineColor : (typeof current.outlineColor === "string" ? current.outlineColor : ""),
       outlineWidth: sceneFallbackNumber(item, current, "outlineWidth", 0),
-      viewCulled: sceneBool(Object.prototype.hasOwnProperty.call(item, "viewCulled") ? item.viewCulled : current.viewCulled, false),
-      castShadow: sceneBool(Object.prototype.hasOwnProperty.call(item, "castShadow") ? item.castShadow : current.castShadow, false),
-      receiveShadow: sceneBool(Object.prototype.hasOwnProperty.call(item, "receiveShadow") ? item.receiveShadow : current.receiveShadow, false),
+      viewCulled: sceneBoolFallback(item, current, "viewCulled", false),
+      castShadow: sceneBoolFallback(item, current, "castShadow", false),
+      receiveShadow: sceneBoolFallback(item, current, "receiveShadow", false),
       // staticShadow: true moves the shadow into the static shadow layer (scene.Mesh.StaticShadow).
-      staticShadow: sceneBool(Object.prototype.hasOwnProperty.call(item, "staticShadow") ? item.staticShadow : current.staticShadow, false),
+      staticShadow: sceneBoolFallback(item, current, "staticShadow", false),
       // planarReflection: false keeps this mesh out of the ocean's planar mirror (scene.Mesh.PlanarReflection). Every other mesh reflects.
-      planarReflection: sceneBool(Object.prototype.hasOwnProperty.call(item, "planarReflection") ? item.planarReflection : current.planarReflection, true),
-      doubleSided: sceneBool(Object.prototype.hasOwnProperty.call(item, "doubleSided") ? item.doubleSided : current.doubleSided, false),
-      depthWrite: Object.prototype.hasOwnProperty.call(item, "depthWrite") ? sceneBool(item.depthWrite, true) : current.depthWrite,
-      overlay: sceneOverlayMode(Object.prototype.hasOwnProperty.call(item, "overlay") ? item : current),
+      planarReflection: sceneBoolFallback(item, current, "planarReflection", true),
+      doubleSided: sceneBoolFallback(item, current, "doubleSided", false),
+      depthWrite: sceneHasOwn(item, "depthWrite") ? sceneBool(item.depthWrite, true) : current.depthWrite,
+      overlay: sceneOverlayMode(sceneHasOwn(item, "overlay") ? item : current),
       overlayOrder: sceneFallbackNumber(item, current, "overlayOrder", 0),
       lodGroup: typeof item.lodGroup === "string" && item.lodGroup ? item.lodGroup : (typeof current.lodGroup === "string" ? current.lodGroup : ""),
       lodLevel: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "lodLevel", 0))),
@@ -1127,7 +1131,7 @@
       ...lifecycle,
     };
     normalized.static = sceneBool(
-      Object.prototype.hasOwnProperty.call(item, "static") ? item.static : current.static,
+      sceneHasOwn(item, "static") ? item.static : current.static,
       !sceneObjectAnimated(normalized),
     );
     if (!normalized.vertices && normalized.wireframe === false && typeof scenePrimitiveTriangleMesh === "function") {
@@ -1215,7 +1219,7 @@
       width: Math.max(0, sceneFallbackNumber(item, current, "width", kind === "rect-area" ? 1 : 0)),
       height: Math.max(0, sceneFallbackNumber(item, current, "height", kind === "rect-area" ? 1 : 0)),
       coefficients: Array.isArray(item.coefficients) ? item.coefficients.slice() : (Array.isArray(current.coefficients) ? current.coefficients.slice() : []),
-      castShadow: sceneBool(Object.prototype.hasOwnProperty.call(item, "castShadow") ? item.castShadow : current.castShadow, false),
+      castShadow: sceneBoolFallback(item, current, "castShadow", false),
       shadowBias: sceneFallbackNumber(item, current, "shadowBias", 0),
       shadowSize: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "shadowSize", 0))),
       shadowCascades: kind === "directional"
@@ -1286,7 +1290,7 @@
       anchorX: Math.max(0, Math.min(1, sceneFallbackNumber(item, current, "anchorX", 0.5))),
       anchorY: Math.max(0, Math.min(1, sceneFallbackNumber(item, current, "anchorY", 1))),
       collision: normalizeSceneLabelCollision(item.collision || current.collision),
-      occlude: sceneBool(Object.prototype.hasOwnProperty.call(item, "occlude") ? item.occlude : current.occlude, false),
+      occlude: sceneBoolFallback(item, current, "occlude", false),
       whiteSpace: normalizeSceneLabelWhiteSpace(item.whiteSpace || current.whiteSpace),
       textAlign: normalizeSceneLabelAlign(item.textAlign || current.textAlign),
       ...lifecycle,
@@ -1334,7 +1338,7 @@
       offsetY: sceneFallbackNumber(item, current, "offsetY", 0),
       anchorX: sceneClamp(sceneFallbackNumber(item, current, "anchorX", 0.5), 0, 1),
       anchorY: sceneClamp(sceneFallbackNumber(item, current, "anchorY", 0.5), 0, 1),
-      occlude: sceneBool(Object.prototype.hasOwnProperty.call(item, "occlude") ? item.occlude : current.occlude, false),
+      occlude: sceneBoolFallback(item, current, "occlude", false),
       fit: normalizeSceneSpriteFit(item.fit || current.fit),
       ...lifecycle,
     };
@@ -1393,7 +1397,7 @@
     const lifecycle = sceneNormalizeLifecycle(item, current);
     const id = item.id || current.id || ("scene-html-" + index);
     const mode = normalizeSceneHTMLMode(item.mode, normalizeSceneHTMLMode(current.mode, "dom"));
-    const perspective = sceneBool(Object.prototype.hasOwnProperty.call(item, "perspective") ? item.perspective : current.perspective, false);
+    const perspective = sceneBoolFallback(item, current, "perspective", false);
     const fallbackMode = sceneHTMLStringField(item, current, ["fallback", "fallbackMode"]);
     const fallbackReason = sceneHTMLStringField(item, current, ["fallbackReason", "degradeReason", "degradationReason"]);
     const textureWidth = sceneHTMLTextureDimension(item.textureWidth, current.textureWidth, mode === "texture" ? 512 : 0);
@@ -1412,7 +1416,7 @@
       textureWidth,
       textureHeight,
       maxTexturePixels,
-      textureReady: sceneBool(Object.prototype.hasOwnProperty.call(item, "textureReady") ? item.textureReady : current.textureReady, false),
+      textureReady: sceneBoolFallback(item, current, "textureReady", false),
       surfaceWidth: perspective ? sceneFallbackNumber(item, current, "surfaceWidth", 0) : Math.max(0.05, sceneFallbackNumber(item, current, "surfaceWidth", width)),
       surfaceHeight: perspective ? sceneFallbackNumber(item, current, "surfaceHeight", 0) : Math.max(0.05, sceneFallbackNumber(item, current, "surfaceHeight", height)),
       x: sceneFallbackNumber(item, current, "x", 0),
@@ -1438,7 +1442,7 @@
       offsetY: sceneFallbackNumber(item, current, "offsetY", 0),
       anchorX: sceneClamp(sceneFallbackNumber(item, current, "anchorX", 0.5), 0, 1),
       anchorY: sceneClamp(sceneFallbackNumber(item, current, "anchorY", 0.5), 0, 1),
-      occlude: sceneBool(Object.prototype.hasOwnProperty.call(item, "occlude") ? item.occlude : current.occlude, false),
+      occlude: sceneBoolFallback(item, current, "occlude", false),
       pointerEvents: normalizeSceneHTMLPointerEvents(item.pointerEvents, normalizeSceneHTMLPointerEvents(current.pointerEvents, "none")),
       ...lifecycle,
     };
@@ -1573,17 +1577,17 @@
     const fullSrc = typeof current.fullSrc === "string" && current.fullSrc.trim() ? current.fullSrc.trim() : "";
     const progressive = Boolean(current.progressive && previewSrc && fullSrc);
     const scaleSource = current.scale && typeof current.scale === "object" ? current.scale : null;
-    const hasStatic = Object.prototype.hasOwnProperty.call(current, "static");
-    const hasPickable = Object.prototype.hasOwnProperty.call(current, "pickable");
-    const hasVisible = Object.prototype.hasOwnProperty.call(current, "visible");
-    const hasCastShadow = Object.prototype.hasOwnProperty.call(current, "castShadow");
-    const hasReceiveShadow = Object.prototype.hasOwnProperty.call(current, "receiveShadow");
-    const hasPlanarReflection = Object.prototype.hasOwnProperty.call(current, "planarReflection");
-    const hasStaticShadow = Object.prototype.hasOwnProperty.call(current, "staticShadow");
-    const hasAnimationSpeed = Object.prototype.hasOwnProperty.call(current, "animationSpeed");
-    const hasAnimationWeight = Object.prototype.hasOwnProperty.call(current, "animationWeight");
-    const hasAnimationFadeInMS = Object.prototype.hasOwnProperty.call(current, "animationFadeInMS");
-    const hasAnimationFadeOutMS = Object.prototype.hasOwnProperty.call(current, "animationFadeOutMS");
+    const hasStatic = sceneHasOwn(current, "static");
+    const hasPickable = sceneHasOwn(current, "pickable");
+    const hasVisible = sceneHasOwn(current, "visible");
+    const hasCastShadow = sceneHasOwn(current, "castShadow");
+    const hasReceiveShadow = sceneHasOwn(current, "receiveShadow");
+    const hasPlanarReflection = sceneHasOwn(current, "planarReflection");
+    const hasStaticShadow = sceneHasOwn(current, "staticShadow");
+    const hasAnimationSpeed = sceneHasOwn(current, "animationSpeed");
+    const hasAnimationWeight = sceneHasOwn(current, "animationWeight");
+    const hasAnimationFadeInMS = sceneHasOwn(current, "animationFadeInMS");
+    const hasAnimationFadeOutMS = sceneHasOwn(current, "animationFadeOutMS");
     const override = {};
     const lifecycle = sceneNormalizeLifecycle(current, null);
     const materialKind = sceneObjectMaterialKindValue(current);
@@ -1697,7 +1701,7 @@
       morphWeights: current.morphWeights && typeof current.morphWeights === "object" && !Array.isArray(current.morphWeights) ? current.morphWeights : null,
       attachments: sceneNormalizeModelAttachments(current.attachments),
       jointScales: current.jointScales && typeof current.jointScales === "object" && !Array.isArray(current.jointScales) ? current.jointScales : null,
-      loop: Object.prototype.hasOwnProperty.call(current, "loop") ? sceneBool(current.loop, true) : true,
+      loop: sceneHasOwn(current, "loop") ? sceneBool(current.loop, true) : true,
       interactive: sceneBool(current.interactive, false),
       label: typeof current.label === "string" ? current.label.trim() : "",
       interactiveOrder: Math.max(0, Math.floor(sceneNumber(current.interactiveOrder, 0))),
@@ -1754,7 +1758,7 @@
     if (tint > 0) instance.tint = tint;
     // Preserve absence for legacy rigid declarations. Explicit empty clip is
     // still meaningful (bind pose), so check property presence, not truthiness.
-    if (["animation", "animationTime", "animationLoop"].some(key => Object.prototype.hasOwnProperty.call(current, key))) {
+    if (["animation", "animationTime", "animationLoop"].some(key => sceneHasOwn(current, key))) {
       instance.animation = typeof current.animation === "string" ? current.animation.trim() : "";
       instance.animationTime = Math.max(0, sceneNumber(current.animationTime, 0));
       instance.animationLoop = sceneBool(current.animationLoop, false);
@@ -1780,7 +1784,7 @@
       opacity: sceneObjectMaterialHasValue(raw, "opacity") ? sceneClampNumberOrCSSVar(sceneObjectMaterialValue(raw, "opacity"), sceneNumber(current.opacity, 1), 0, 1) : current.opacity,
       emissive: sceneObjectMaterialHasValue(raw, "emissive")
         ? sceneNonnegativeNumberOrCSSVar(sceneObjectMaterialValue(raw, "emissive"), sceneNonnegativeNumberOrCSSVar(current.emissive, 0))
-        : (Object.prototype.hasOwnProperty.call(current, "emissive")
+        : (sceneHasOwn(current, "emissive")
           ? sceneNonnegativeNumberOrCSSVar(current.emissive, 0)
           : undefined),
       emissiveColor: sceneObjectMaterialHasValue(raw, "emissiveColor")
@@ -1789,10 +1793,10 @@
       normalUVScale: sceneNormalUVScale(sceneObjectMaterialValue(raw, "normalUVScale"), current.normalUVScale),
       normalScale: sceneObjectMaterialHasValue(raw, "normalScale")
         ? sceneNumber(sceneObjectMaterialValue(raw, "normalScale"), sceneNumber(current.normalScale, 1))
-        : (Object.prototype.hasOwnProperty.call(current, "normalScale") ? sceneNumber(current.normalScale, 1) : undefined),
+        : (sceneHasOwn(current, "normalScale") ? sceneNumber(current.normalScale, 1) : undefined),
       occlusionStrength: sceneObjectMaterialHasValue(raw, "occlusionStrength")
         ? clamp01(sceneNumber(sceneObjectMaterialValue(raw, "occlusionStrength"), sceneNumber(current.occlusionStrength, 1)))
-        : (Object.prototype.hasOwnProperty.call(current, "occlusionStrength")
+        : (sceneHasOwn(current, "occlusionStrength")
           ? clamp01(sceneNumber(current.occlusionStrength, 1))
           : undefined),
       ...sceneMaterialUVSets(sceneObjectMaterialValue(raw, "occlusionTexCoord") ?? current.occlusionTexCoord, sceneObjectMaterialValue(raw, "emissiveTexCoord") ?? current.emissiveTexCoord),
@@ -1805,30 +1809,30 @@
       metalness: sceneObjectMaterialHasValue(raw, "metalness") ? sceneNumberOrCSSVar(sceneObjectMaterialValue(raw, "metalness"), sceneNumber(current.metalness, 0)) : current.metalness,
       ior: sceneObjectMaterialHasValue(raw, "ior")
         ? sceneNormalizeMaterialIor(sceneObjectMaterialValue(raw, "ior"), current.ior)
-        : (Object.prototype.hasOwnProperty.call(current, "ior")
+        : (sceneHasOwn(current, "ior")
           ? sceneNormalizeMaterialIor(current.ior, 1.5)
           : undefined),
       specularIntensity: sceneObjectMaterialHasValue(raw, "specularIntensity")
         ? sceneNormalizeMaterialSpecularIntensity(sceneObjectMaterialValue(raw, "specularIntensity"), current.specularIntensity)
-        : (Object.prototype.hasOwnProperty.call(current, "specularIntensity")
+        : (sceneHasOwn(current, "specularIntensity")
           ? sceneNormalizeMaterialSpecularIntensity(current.specularIntensity, 1)
           : undefined),
       specularColor: sceneObjectMaterialHasValue(raw, "specularColor")
         ? sceneNormalizeMaterialSpecularColor(sceneObjectMaterialValue(raw, "specularColor"), current.specularColor)
-        : (Object.prototype.hasOwnProperty.call(current, "specularColor")
+        : (sceneHasOwn(current, "specularColor")
           ? sceneNormalizeMaterialSpecularColor(current.specularColor, null)
           : undefined),
-      pickable: Object.prototype.hasOwnProperty.call(raw, "pickable") ? sceneBool(raw.pickable, false) : current.pickable,
-      visible: Object.prototype.hasOwnProperty.call(raw, "visible")
+      pickable: sceneHasOwn(raw, "pickable") ? sceneBool(raw.pickable, false) : current.pickable,
+      visible: sceneHasOwn(raw, "visible")
         ? sceneBool(raw.visible, true)
-        : (Object.prototype.hasOwnProperty.call(current, "visible") ? sceneBool(current.visible, true) : true),
-      static: Object.prototype.hasOwnProperty.call(raw, "static") ? sceneBool(raw.static, false) : current.static,
+        : (sceneHasOwn(current, "visible") ? sceneBool(current.visible, true) : true),
+      static: sceneHasOwn(raw, "static") ? sceneBool(raw.static, false) : current.static,
       castShadow: "castShadow" in raw ? sceneBool(raw.castShadow, false) : current.castShadow,
-      sharedAppearance: Object.prototype.hasOwnProperty.call(raw, "sharedAppearance")
+      sharedAppearance: sceneHasOwn(raw, "sharedAppearance")
         ? sceneBool(raw.sharedAppearance, false)
         : sceneBool(current.sharedAppearance, false),
       // Scene node whose world matrix carries the whole crowd batch ("" for none).
-      parentNode: Object.prototype.hasOwnProperty.call(raw, "parentNode")
+      parentNode: sceneHasOwn(raw, "parentNode")
         ? (typeof raw.parentNode === "string" ? raw.parentNode.trim() : "")
         : (typeof current.parentNode === "string" ? current.parentNode : ""),
       instances: rawInstances.map(function(instance, instanceIndex) {
@@ -1844,7 +1848,7 @@
     for (const key of ["customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles"]) {
       if (sceneObjectMaterialHasValue(raw, key)) {
         batch[key] = sceneCloneData(sceneObjectMaterialValue(raw, key));
-      } else if (Object.prototype.hasOwnProperty.call(current, key)) {
+      } else if (sceneHasOwn(current, key)) {
         batch[key] = sceneCloneData(current[key]);
       }
     }
@@ -1966,7 +1970,7 @@
         parentMatrix: sceneNormalizeParentMatrix(instance.parentMatrix),
       };
       if (batch.parentNode) model.parentNode = batch.parentNode;
-      if (["animation", "animationTime", "animationLoop"].some(key => Object.prototype.hasOwnProperty.call(instance, key))) {
+      if (["animation", "animationTime", "animationLoop"].some(key => sceneHasOwn(instance, key))) {
         model._crowdPose = { animation: instance.animation || "", animationTime: instance.animationTime || 0, animationLoop: instance.animationLoop === true };
       }
       sceneInstancedGLBHydrationTemplates.set(model, hydrationTemplate);
@@ -2215,7 +2219,7 @@
       minPixelSize: sceneClampNumberOrCSSVar(item.minPixelSize, sceneNumber(current.minPixelSize, 0), 0, Number.POSITIVE_INFINITY),
       opacity: sceneClampNumberOrCSSVar(item.opacity, sceneNumber(current.opacity, 1), 0, 1),
       blendMode: normalizeSceneMaterialBlendMode(item.blendMode || current.blendMode, "flat", sceneFallbackNumber(item, current, "opacity", 1)),
-      depthWrite: Object.prototype.hasOwnProperty.call(item, "depthWrite") ? sceneBool(item.depthWrite, true) : current.depthWrite,
+      depthWrite: sceneHasOwn(item, "depthWrite") ? sceneBool(item.depthWrite, true) : current.depthWrite,
       attenuation: sceneBoolFallback(item, current, "attenuation", false),
       maxPixelSize: sceneClampNumberOrCSSVar(item.maxPixelSize, sceneNumber(current.maxPixelSize, 0), 0, Number.POSITIVE_INFINITY),
       x: sceneFallbackNumber(item, current, "x", 0),
@@ -2334,56 +2338,43 @@
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const item = sceneIsPlainObject(entry) ? entry : {};
     const lifecycle = sceneNormalizeLifecycle(item, current);
-    const transforms = Array.isArray(item.transforms) ? item.transforms.slice() : (Array.isArray(current.transforms) ? current.transforms : []);
-    const colors = Object.prototype.hasOwnProperty.call(item, "colors")
+    const transforms = Array.isArray(item.transforms) ? item.transforms.slice() : (ArrayBuffer.isView(item.transforms) ? item.transforms : (Array.isArray(current.transforms) || ArrayBuffer.isView(current.transforms) ? current.transforms : []));
+    const colors = sceneHasOwn(item, "colors")
       ? sceneCloneData(item.colors)
-      : (Object.prototype.hasOwnProperty.call(current, "colors") ? current.colors : []);
-    const attributes = Object.prototype.hasOwnProperty.call(item, "attributes")
+      : (sceneHasOwn(current, "colors") ? current.colors : []);
+    const attributes = sceneHasOwn(item, "attributes")
       ? sceneCloneData(item.attributes)
-      : (Object.prototype.hasOwnProperty.call(current, "attributes") ? current.attributes : undefined);
-    const hasVertices = Object.prototype.hasOwnProperty.call(item, "vertices");
+      : (sceneHasOwn(current, "attributes") ? current.attributes : undefined);
+    const hasVertices = sceneHasOwn(item, "vertices");
     const vertices = hasVertices
       ? (item.vertices == null ? null : sceneNormalizeInstancedVertexDataCached(item.vertices))
       : (current.vertices || null);
     const kind = normalizeSceneKind(item.kind || current.kind);
     const size = Math.max(0.0001, sceneFallbackNumber(item, current, "size", 1.2));
     const radius = Math.max(0.0001, sceneNumber(item.radius, sceneNumber(current.radius, kind === "torus" ? 0.7 : (size * 0.5))));
-    const segmentSource = Object.prototype.hasOwnProperty.call(item, "segments") ? item.segments : current.segments;
-    const radialSegmentSource = Object.prototype.hasOwnProperty.call(item, "radialSegments") ? item.radialSegments : current.radialSegments;
-    const tubularSegmentSource = Object.prototype.hasOwnProperty.call(item, "tubularSegments") ? item.tubularSegments : current.tubularSegments;
+    const segmentSource = sceneHasOwn(item, "segments") ? item.segments : current.segments;
+    const radialSegmentSource = sceneHasOwn(item, "radialSegments") ? item.radialSegments : current.radialSegments;
+    const tubularSegmentSource = sceneHasOwn(item, "tubularSegments") ? item.tubularSegments : current.tubularSegments;
+    const mv = (k) => sceneObjectMaterialValue(item, k), mh = (k) => sceneObjectMaterialHasValue(item, k);
     const materialKind = normalizeSceneMaterialKind(sceneObjectMaterialKindValue(item) || current.materialKind);
-    const opacity = sceneClampNumberOrCSSVar(sceneObjectMaterialValue(item, "opacity"), sceneNumber(current.opacity, sceneDefaultMaterialOpacity(materialKind)), 0, 1);
-    const unlit = sceneBool(sceneObjectMaterialValue(item, "unlit"), sceneBool(current.unlit, false));
+    const opacity = sceneClampNumberOrCSSVar(mv("opacity"), sceneNumber(current.opacity, sceneDefaultMaterialOpacity(materialKind)), 0, 1);
+    const unlit = sceneBool(mv("unlit"), sceneBool(current.unlit, false));
     const numericOpacity = sceneNumber(opacity, sceneNumber(current.opacity, sceneDefaultMaterialOpacity(materialKind)));
-    const maskCutoff = sceneNormalizeMaterialAlphaCutoff(
-      sceneObjectMaterialValue(item, "alphaCutoff"), current.alphaCutoff);
-    const maskOpaque = sceneMaterialMaskActive(maskCutoff) &&
-      !sceneMaterialHasDirectAuthoredShaderValues(
-        sceneEffectiveShaderValues(item, current, false));
-    const rawBlendMode = sceneObjectMaterialHasValue(item, "blendMode")
-      ? sceneObjectMaterialValue(item, "blendMode") : current.blendMode;
-    const blendExplicit = sceneMaterialProfileBlendMode(rawBlendMode) !== "" &&
-      sceneRoutedBlendExplicit(item, current,
-        sceneObjectMaterialHasValue(item, "blendMode"), "material");
-    const blendMode = normalizeSceneMaterialBlendMode(
-      blendExplicit ? rawBlendMode : "",
-      materialKind,
-      numericOpacity,
-      maskOpaque,
-    );
-    const rawRenderPass = sceneObjectMaterialHasValue(item, "renderPass")
-      ? sceneObjectMaterialValue(item, "renderPass") : current.renderPass;
-    const passExplicit = sceneMaterialProfileRenderPass(rawRenderPass) !== "" &&
-      sceneRoutedPassExplicit(item, current,
-        sceneObjectMaterialHasValue(item, "renderPass"));
+    const maskCutoff = sceneNormalizeMaterialAlphaCutoff(mv("alphaCutoff"), current.alphaCutoff);
+    const maskOpaque = sceneMaterialMaskActive(maskCutoff) && !sceneMaterialHasDirectAuthoredShaderValues(sceneEffectiveShaderValues(item, current, false));
+    const rawBlendMode = mh("blendMode") ? mv("blendMode") : current.blendMode;
+    const blendExplicit = sceneMaterialProfileBlendMode(rawBlendMode) !== "" && sceneRoutedBlendExplicit(item, current, mh("blendMode"), "material");
+    const blendMode = normalizeSceneMaterialBlendMode(blendExplicit ? rawBlendMode : "", materialKind, numericOpacity, maskOpaque);
+    const rawRenderPass = mh("renderPass") ? mv("renderPass") : current.renderPass;
+    const passExplicit = sceneMaterialProfileRenderPass(rawRenderPass) !== "" && sceneRoutedPassExplicit(item, current, mh("renderPass"));
     const normalized = {
       id: item.id || current.id || ("scene-instanced-" + index),
       count: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "count", 0))),
       kind,
       vertices,
-      material: Object.prototype.hasOwnProperty.call(item, "material")
+      material: sceneHasOwn(item, "material")
         ? sceneCloneData(item.material)
-        : (Object.prototype.hasOwnProperty.call(current, "material") ? current.material : undefined),
+        : (sceneHasOwn(current, "material") ? current.material : undefined),
       size,
       width: Math.max(0.0001, sceneFallbackNumber(item, current, "width", size)),
       height: Math.max(0.0001, sceneFallbackNumber(item, current, "height", size)),
@@ -2396,36 +2387,30 @@
       radialSegments: scenePrimitiveSegmentResolution(radialSegmentSource, 32, 3, 256),
       tubularSegments: scenePrimitiveSegmentResolution(tubularSegmentSource, 16, 3, 128),
       materialKind,
-      color: typeof sceneObjectMaterialValue(item, "color") === "string" && sceneObjectMaterialValue(item, "color") ? sceneObjectMaterialValue(item, "color") : (typeof current.color === "string" ? current.color : "#8de1ff"),
-      texture: typeof sceneObjectMaterialValue(item, "texture") === "string" ? sceneObjectMaterialValue(item, "texture").trim() : (typeof current.texture === "string" ? current.texture : ""),
+      color: typeof mv("color") === "string" && mv("color") ? mv("color") : (typeof current.color === "string" ? current.color : "#8de1ff"),
+      texture: typeof mv("texture") === "string" ? mv("texture").trim() : (typeof current.texture === "string" ? current.texture : ""),
       opacity,
       unlit,
-      emissive: sceneNonnegativeNumberOrCSSVar(
-        sceneObjectMaterialValue(item, "emissive"),
-        sceneNonnegativeNumberOrCSSVar(current.emissive, sceneDefaultMaterialEmissive(materialKind)),
-      ),
-      emissiveColor: sceneCopyFiniteRGB(sceneObjectMaterialValue(item, "emissiveColor"), current.emissiveColor),
-      roughness: sceneNumberOrCSSVar(sceneObjectMaterialValue(item, "roughness"), sceneNumber(current.roughness, 0.5)),
-      metalness: sceneNumberOrCSSVar(sceneObjectMaterialValue(item, "metalness"), sceneNumber(current.metalness, 0)),
-      ior: sceneNormalizeMaterialIor(sceneObjectMaterialValue(item, "ior"), current.ior),
-      normalScale: sceneNumber(sceneObjectMaterialValue(item, "normalScale"), sceneNumber(current.normalScale, 1)),
-      normalUVScale: sceneNormalUVScale(sceneObjectMaterialValue(item, "normalUVScale"), current.normalUVScale),
-      occlusionStrength: clamp01(sceneNumber(sceneObjectMaterialValue(item, "occlusionStrength"), sceneNumber(current.occlusionStrength, 1))),
-      ...sceneMaterialUVSets(sceneObjectMaterialValue(item, "occlusionTexCoord") ?? current.occlusionTexCoord, sceneObjectMaterialValue(item, "emissiveTexCoord") ?? current.emissiveTexCoord),
-      specularIntensity: sceneNormalizeMaterialSpecularIntensity(sceneObjectMaterialValue(item, "specularIntensity"), current.specularIntensity),
-      specularColor: sceneNormalizeMaterialSpecularColor(sceneObjectMaterialValue(item, "specularColor"), current.specularColor),
+      emissive: sceneNonnegativeNumberOrCSSVar(mv("emissive"), sceneNonnegativeNumberOrCSSVar(current.emissive, sceneDefaultMaterialEmissive(materialKind))),
+      emissiveColor: sceneCopyFiniteRGB(mv("emissiveColor"), current.emissiveColor),
+      roughness: sceneNumberOrCSSVar(mv("roughness"), sceneNumber(current.roughness, 0.5)),
+      metalness: sceneNumberOrCSSVar(mv("metalness"), sceneNumber(current.metalness, 0)),
+      ior: sceneNormalizeMaterialIor(mv("ior"), current.ior),
+      normalScale: sceneNumber(mv("normalScale"), sceneNumber(current.normalScale, 1)),
+      normalUVScale: sceneNormalUVScale(mv("normalUVScale"), current.normalUVScale),
+      occlusionStrength: clamp01(sceneNumber(mv("occlusionStrength"), sceneNumber(current.occlusionStrength, 1))),
+      ...sceneMaterialUVSets(mv("occlusionTexCoord") ?? current.occlusionTexCoord, mv("emissiveTexCoord") ?? current.emissiveTexCoord),
+      specularIntensity: sceneNormalizeMaterialSpecularIntensity(mv("specularIntensity"), current.specularIntensity),
+      specularColor: sceneNormalizeMaterialSpecularColor(mv("specularColor"), current.specularColor),
       ...sceneNormalizeMaterialLobes(item, current),
-      alphaCutoff: sceneNormalizeMaterialAlphaCutoff(sceneObjectMaterialValue(item, "alphaCutoff"), current.alphaCutoff),
-      detail: sceneNormalizeDetail(sceneObjectMaterialValue(item, "detail") === undefined ? current.detail : sceneObjectMaterialValue(item, "detail")),
+      alphaCutoff: sceneNormalizeMaterialAlphaCutoff(mv("alphaCutoff"), current.alphaCutoff),
+      detail: sceneNormalizeDetail(mv("detail") === undefined ? current.detail : mv("detail")),
       normalMap: sceneMaterialString(item, current, "normalMap", true),
       roughnessMap: sceneMaterialString(item, current, "roughnessMap", true),
       metalnessMap: sceneMaterialString(item, current, "metalnessMap", true),
       occlusionMap: sceneMaterialString(item, current, "occlusionMap", true),
       emissiveMap: sceneMaterialString(item, current, "emissiveMap", true),
-      textureDescriptors: normalizeSceneMaterialTextureDescriptors(
-        sceneObjectMaterialValue(item, "textureDescriptors"),
-        current.textureDescriptors,
-      ),
+      textureDescriptors: normalizeSceneMaterialTextureDescriptors(mv("textureDescriptors"), current.textureDescriptors),
       blendMode,
       _blendModeDerived: !blendExplicit,
       _renderPassDerived: !passExplicit,
@@ -2436,48 +2421,38 @@
         materialKind,
         maskOpaque,
       ),
-      wireframe: sceneBool(sceneObjectMaterialHasValue(item, "wireframe") ? sceneObjectMaterialValue(item, "wireframe") : current.wireframe, false),
-      doubleSided: sceneBool(sceneObjectMaterialHasValue(item, "doubleSided") ? sceneObjectMaterialValue(item, "doubleSided") : current.doubleSided, false),
-      depthWrite: sceneObjectMaterialHasValue(item, "depthWrite") ? sceneBool(sceneObjectMaterialValue(item, "depthWrite"), true) : current.depthWrite,
-      overlay: sceneOverlayMode(Object.prototype.hasOwnProperty.call(item, "overlay") ? item : current),
+      wireframe: sceneBool(mh("wireframe") ? mv("wireframe") : current.wireframe, false),
+      doubleSided: sceneBool(mh("doubleSided") ? mv("doubleSided") : current.doubleSided, false),
+      depthWrite: mh("depthWrite") ? sceneBool(mv("depthWrite"), true) : current.depthWrite,
+      overlay: sceneOverlayMode(sceneHasOwn(item, "overlay") ? item : current),
       overlayOrder: sceneFallbackNumber(item, current, "overlayOrder", 0),
-      lineDash: sceneBool(sceneObjectMaterialHasValue(item, "lineDash") ? sceneObjectMaterialValue(item, "lineDash") : current.lineDash, false),
-      dashSize: sceneNumber(sceneObjectMaterialValue(item, "dashSize"), sceneNumber(current.dashSize, 0)),
-      gapSize: sceneNumber(sceneObjectMaterialValue(item, "gapSize"), sceneNumber(current.gapSize, 0)),
+      lineDash: sceneBool(mh("lineDash") ? mv("lineDash") : current.lineDash, false),
+      dashSize: sceneNumber(mv("dashSize"), sceneNumber(current.dashSize, 0)),
+      gapSize: sceneNumber(mv("gapSize"), sceneNumber(current.gapSize, 0)),
       ...sceneNormalizedShaderFields(item, current, true),
-      // Elio GPU cull kernel (WebGPU compute cull pass). Carried end-to-end
-      // from scene/scene_ir.go InstancedMeshIR.Cull* fields through the
-      // manifest; without these, updateInstancedCullSystems in
-      // 16a-scene-webgpu.js never sees cullKernelWGSL and no GPU cull system
-      // is created (cullSurvivors telemetry stays empty).
-      cullKernelWGSL: typeof sceneObjectMaterialValue(item, "cullKernelWGSL") === "string" ? sceneObjectMaterialValue(item, "cullKernelWGSL").trim() : (typeof current.cullKernelWGSL === "string" ? current.cullKernelWGSL : ""),
-      cullKernelEntry: typeof sceneObjectMaterialValue(item, "cullKernelEntry") === "string" ? sceneObjectMaterialValue(item, "cullKernelEntry").trim() : (typeof current.cullKernelEntry === "string" ? current.cullKernelEntry : ""),
-      cullRadius: sceneNumber(sceneObjectMaterialValue(item, "cullRadius"), sceneNumber(current.cullRadius, 0)),
-      cullBackend: typeof sceneObjectMaterialValue(item, "cullBackend") === "string" ? sceneObjectMaterialValue(item, "cullBackend").trim().toLowerCase() : (typeof current.cullBackend === "string" ? current.cullBackend : ""),
+      cullKernelWGSL: typeof mv("cullKernelWGSL") === "string" ? mv("cullKernelWGSL").trim() : (typeof current.cullKernelWGSL === "string" ? current.cullKernelWGSL : ""),
+      cullKernelEntry: typeof mv("cullKernelEntry") === "string" ? mv("cullKernelEntry").trim() : (typeof current.cullKernelEntry === "string" ? current.cullKernelEntry : ""),
+      cullRadius: sceneNumber(mv("cullRadius"), sceneNumber(current.cullRadius, 0)),
+      cullBackend: typeof mv("cullBackend") === "string" ? mv("cullBackend").trim().toLowerCase() : (typeof current.cullBackend === "string" ? current.cullBackend : ""),
       transforms,
       colors,
       attributes,
-      pickable: Object.prototype.hasOwnProperty.call(item, "pickable")
+      pickable: sceneHasOwn(item, "pickable")
         ? sceneBool(item.pickable, true)
-        : (Object.prototype.hasOwnProperty.call(current, "pickable") ? sceneBool(current.pickable, true) : undefined),
-      castShadow: sceneBool(Object.prototype.hasOwnProperty.call(item, "castShadow") ? item.castShadow : current.castShadow, false),
-      receiveShadow: sceneBool(Object.prototype.hasOwnProperty.call(item, "receiveShadow") ? item.receiveShadow : current.receiveShadow, false),
+        : (sceneHasOwn(current, "pickable") ? sceneBool(current.pickable, true) : undefined),
+      castShadow: sceneBoolFallback(item, current, "castShadow", false),
+      receiveShadow: sceneBoolFallback(item, current, "receiveShadow", false),
       // Scatter (scene/scatter.go): the distance band, its cell centre and the wind sway; terrain.ts selects the bands.
       ...(({ lodGroup, lodLevel, lodMinDistance, lodMaxDistance, x, y, z, wind }) => ({ lodGroup, lodLevel, lodMinDistance, lodMaxDistance, x, y, z, wind }))(item.lodGroup || item.wind ? item : current),
       ...lifecycle,
     };
-    // Carry the cached Float32Array view of transforms forward when the
-    // underlying array reference is unchanged (i.e. item.transforms was
-    // not re-supplied this tick, so we fell through to current.transforms).
-    // Mirrors the same pattern used for scene points at line 1469. Without
-    // this, every tick would allocate a fresh Float32Array and VBO for
-    // instanced meshes — defeating the static VBO cache in 16-scene-webgl.
     if (transforms === current.transforms && current._cachedTransforms) {
       normalized._cachedTransforms = current._cachedTransforms;
     }
     if (colors === current.colors && current._cachedInstanceColors) {
       normalized._cachedInstanceColors = current._cachedInstanceColors;
     }
+    for (const k of ["transformRevision", "colorRevision"]) if (item[k] > 0 || current[k] > 0) normalized[k] = item[k] > 0 ? item[k] : current[k];
     return normalized;
   }
 
@@ -2547,8 +2522,8 @@
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const item = sceneIsPlainObject(entry) ? entry : {};
     const lifecycle = sceneNormalizeLifecycle(item, current);
-    const emitterSource = Object.prototype.hasOwnProperty.call(item, "emitter") ? item.emitter : current.emitter;
-    const materialSource = Object.prototype.hasOwnProperty.call(item, "material") ? item.material : current.material;
+    const emitterSource = sceneHasOwn(item, "emitter") ? item.emitter : current.emitter;
+    const materialSource = sceneHasOwn(item, "material") ? item.material : current.material;
     const forcesSource = Array.isArray(item.forces) ? item.forces : (Array.isArray(current.forces) ? current.forces : []);
     const normalized = {
       id: item.id || current.id || ("scene-particles-" + index),
@@ -2775,9 +2750,9 @@
         radius = sceneNumber(raw[3], 0);
       } else if (sceneIsPlainObject(raw)) {
         const offset = sceneIsPlainObject(raw.offset) ? raw.offset : {};
-        offsetX = sceneNumber(Object.prototype.hasOwnProperty.call(raw, "offsetX") ? raw.offsetX : offset.x, 0);
-        offsetY = sceneNumber(Object.prototype.hasOwnProperty.call(raw, "offsetY") ? raw.offsetY : offset.y, 0);
-        offsetZ = sceneNumber(Object.prototype.hasOwnProperty.call(raw, "offsetZ") ? raw.offsetZ : offset.z, 0);
+        offsetX = sceneNumber(sceneHasOwn(raw, "offsetX") ? raw.offsetX : offset.x, 0);
+        offsetY = sceneNumber(sceneHasOwn(raw, "offsetY") ? raw.offsetY : offset.y, 0);
+        offsetZ = sceneNumber(sceneHasOwn(raw, "offsetZ") ? raw.offsetZ : offset.z, 0);
         radius = sceneNumber(raw.radius, 0);
       }
       if (radius <= 0) continue;
@@ -2823,9 +2798,9 @@
     const item = sceneIsPlainObject(raw) ? raw : {};
     const kind = normalizeSceneMaterialKind(item.kind || item.materialKind || current.kind);
     const colorSpecified = typeof item.color === "string" && item.color !== "";
-    const opacitySpecified = Object.prototype.hasOwnProperty.call(item, "opacity");
-    const blendModeSpecified = Object.prototype.hasOwnProperty.call(item, "blendMode") && String(item.blendMode || "").trim() !== "";
-    const depthWriteSpecified = Object.prototype.hasOwnProperty.call(item, "depthWrite");
+    const opacitySpecified = sceneHasOwn(item, "opacity");
+    const blendModeSpecified = sceneHasOwn(item, "blendMode") && String(item.blendMode || "").trim() !== "";
+    const depthWriteSpecified = sceneHasOwn(item, "depthWrite");
     const opacity = sceneClampNumberOrCSSVar(item.opacity, sceneNumber(current.opacity, sceneDefaultMaterialOpacity(kind)), 0, 1);
     const numericOpacity = sceneNumber(opacity, sceneNumber(current.opacity, sceneDefaultMaterialOpacity(kind)));
     const maskCutoff = sceneObjectMaterialValue(item, "alphaCutoff") !== undefined
@@ -2890,13 +2865,13 @@
         kind,
         maskOpaque,
       ),
-      wireframe: sceneBool(Object.prototype.hasOwnProperty.call(item, "wireframe") ? item.wireframe : current.wireframe, false),
-      doubleSided: Object.prototype.hasOwnProperty.call(item, "doubleSided") ? sceneBool(item.doubleSided, false) : current.doubleSided,
-      lineDash: sceneBool(Object.prototype.hasOwnProperty.call(item, "lineDash") ? item.lineDash : current.lineDash, false),
+      wireframe: sceneBoolFallback(item, current, "wireframe", false),
+      doubleSided: sceneHasOwn(item, "doubleSided") ? sceneBool(item.doubleSided, false) : current.doubleSided,
+      lineDash: sceneBoolFallback(item, current, "lineDash", false),
       dashSize: sceneFallbackNumber(item, current, "dashSize", 0),
       gapSize: sceneFallbackNumber(item, current, "gapSize", 0),
       ...sceneNormalizedShaderFields(item, current, false),
-      depthWrite: Object.prototype.hasOwnProperty.call(item, "depthWrite") ? sceneBool(item.depthWrite, true) : current.depthWrite,
+      depthWrite: sceneHasOwn(item, "depthWrite") ? sceneBool(item.depthWrite, true) : current.depthWrite,
       // Screen-space floor/cap a named material may declare for the point
       // layers bound to it. A GLB-derived layer carries no Points struct of
       // its own, so the material is its only route to a pixel floor — and

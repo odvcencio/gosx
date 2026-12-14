@@ -202,19 +202,17 @@
     const background = sceneColorRGBA(bundle && bundle.background, [0.03, 0.08, 0.12, 1]);
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clearColor(background[0], background[1], background[2], background[3]);
-    if (usePerspective && typeof gl.clearDepth === "function") {
-      gl.clearDepth(1);
-    }
+    if (usePerspective) gl.clearDepth?.(1);
     gl.clear(usePerspective ? resources.colorBufferBit | resources.depthBufferBit : resources.colorBufferBit);
   }
 
   function applySceneLegacyCamera(gl, canvas, camera, camLoc, rotLoc, aspLoc, modeLoc, orthoLoc) {
     const aspect = Math.max(0.0001, canvas.width / Math.max(1, canvas.height));
-    if (typeof gl.uniform4f === "function" && camLoc) gl.uniform4f(camLoc, camera.x, camera.y, camera.z, camera.fov);
-    if (typeof gl.uniform3f === "function" && rotLoc) gl.uniform3f(rotLoc, camera.rotationX, camera.rotationY, camera.rotationZ);
-    if (typeof gl.uniform1f === "function" && aspLoc) gl.uniform1f(aspLoc, aspect);
-    if (typeof gl.uniform1f === "function" && modeLoc) gl.uniform1f(modeLoc, camera.kind === "orthographic" ? 1 : 0);
-    if (typeof gl.uniform4f === "function" && orthoLoc) {
+    if (camLoc) gl.uniform4f?.(camLoc, camera.x, camera.y, camera.z, camera.fov);
+    if (rotLoc) gl.uniform3f?.(rotLoc, camera.rotationX, camera.rotationY, camera.rotationZ);
+    if (aspLoc) gl.uniform1f?.(aspLoc, aspect);
+    if (modeLoc) gl.uniform1f?.(modeLoc, camera.kind === "orthographic" ? 1 : 0);
+    if (orthoLoc && gl.uniform4f) {
       const b = sceneOrthographicBounds(camera, canvas.width, canvas.height);
       gl.uniform4f(orthoLoc, b.left, b.right, b.top, b.bottom);
     }
@@ -223,12 +221,8 @@
   function applySceneWebGLUniforms(gl, bundle, canvas, usePerspective, resources) {
     const camera = sceneRenderCamera(bundle && bundle.camera);
     applySceneLegacyCamera(gl, canvas, camera, resources.cameraLocation, resources.cameraRotationLocation, resources.aspectLocation, resources.cameraModeLocation, resources.orthoLocation);
-    if (typeof gl.uniform2f === "function" && resources.depthRangeLocation) {
-      gl.uniform2f(resources.depthRangeLocation, camera.near, camera.far);
-    }
-    if (typeof gl.uniform1f === "function" && resources.perspectiveLocation) {
-      gl.uniform1f(resources.perspectiveLocation, usePerspective ? 1 : 0);
-    }
+    if (resources.depthRangeLocation && gl.uniform2f) gl.uniform2f(resources.depthRangeLocation, camera.near, camera.far);
+    if (resources.perspectiveLocation) gl.uniform1f?.(resources.perspectiveLocation, usePerspective ? 1 : 0);
   }
 
   // renderSceneWebGLWorldBundle draws the world-space half of a bundle: HTML
@@ -484,9 +478,7 @@
     const camera = sceneRenderCamera(bundle && bundle.camera);
     gl.uniform1i(resources.surfaceOutputLinearLocation, bundle && bundle.outputLinear ? 1 : 0);
     applySceneLegacyCamera(gl, canvas, camera, resources.surfaceCameraLocation, resources.surfaceCameraRotationLocation, resources.surfaceAspectLocation, resources.surfaceCameraModeLocation, resources.surfaceOrthoLocation);
-    if (typeof gl.uniform2f === "function" && resources.surfaceDepthRangeLocation) {
-      gl.uniform2f(resources.surfaceDepthRangeLocation, camera.near, camera.far);
-    }
+    if (resources.surfaceDepthRangeLocation && gl.uniform2f) gl.uniform2f(resources.surfaceDepthRangeLocation, camera.near, camera.far);
   }
 
   function uploadSceneWebGLSurfaceBuffers(gl, resources, surface) {
@@ -497,26 +489,16 @@
   }
 
   function bindSceneWebGLSurfaceTexture(gl, resources, record) {
-    if (typeof gl.activeTexture === "function") {
-      gl.activeTexture(resources.texture0);
-    }
-    if (typeof gl.bindTexture === "function") {
-      gl.bindTexture(resources.texture2D, record.texture);
-    }
-    if (typeof gl.uniform1i === "function" && resources.surfaceTextureLocation) {
-      gl.uniform1i(resources.surfaceTextureLocation, 0);
-    }
+    gl.activeTexture?.(resources.texture0);
+    gl.bindTexture?.(resources.texture2D, record.texture);
+    if (resources.surfaceTextureLocation) gl.uniform1i?.(resources.surfaceTextureLocation, 0);
   }
 
   function applySceneWebGLSurfaceMaterial(gl, resources, material) {
     const tint = sceneColorRGBA(material && material.color, [1, 1, 1, 1]);
     tint[3] = clamp01(tint[3] * sceneMaterialOpacity(material));
-    if (typeof gl.uniform4f === "function" && resources.surfaceTintLocation) {
-      gl.uniform4f(resources.surfaceTintLocation, tint[0], tint[1], tint[2], tint[3]);
-    }
-    if (typeof gl.uniform1f === "function" && resources.surfaceEmissiveLocation) {
-      gl.uniform1f(resources.surfaceEmissiveLocation, sceneMaterialEmissive(material));
-    }
+    if (resources.surfaceTintLocation) gl.uniform4f?.(resources.surfaceTintLocation, tint[0], tint[1], tint[2], tint[3]);
+    if (resources.surfaceEmissiveLocation) gl.uniform1f?.(resources.surfaceEmissiveLocation, sceneMaterialEmissive(material));
   }
 
   function drawSceneWebGLSurface(gl, resources, vertexCount) {
@@ -630,7 +612,7 @@
   }
 
   function disposeSceneWebGLRenderer(gl, program, resources) {
-    if (typeof gl.deleteBuffer === "function") {
+    if (gl.deleteBuffer) {
       for (const b of [resources.fallbackBuffers, resources.passBuffers.staticOpaque, resources.passBuffers.alpha, resources.passBuffers.additive, resources.passBuffers.dynamicOpaque, resources.surfaceBuffers, resources.thickLineBuffers]) {
         deleteSceneWebGLBufferSet(gl, b);
       }
@@ -642,12 +624,10 @@
           // record must not upload through the deleted texture afterwards.
           record.disposed = true;
         }
-        if (record && record.texture && typeof gl.deleteTexture === "function") {
-          gl.deleteTexture(record.texture);
-        }
+        if (record && record.texture) gl.deleteTexture?.(record.texture);
       }
     }
-    if (typeof gl.deleteProgram === "function") {
+    if (gl.deleteProgram) {
       gl.deleteProgram(program);
       if (resources && resources.surfaceProgram) {
         gl.deleteProgram(resources.surfaceProgram);
@@ -858,48 +838,20 @@
     if (stateCache) {
       stateCache.blendMode = mode;
     }
-    const blendConst = typeof gl.BLEND === "number" ? gl.BLEND : 0x0BE2;
-    if (mode !== "alpha" && mode !== "additive") {
-      if (typeof gl.disable === "function") {
-        gl.disable(blendConst);
-      }
-      return;
-    }
-    if (typeof gl.enable === "function") {
-      gl.enable(blendConst);
-    }
-    if (typeof gl.blendFunc === "function") {
-      const srcAlpha = typeof gl.SRC_ALPHA === "number" ? gl.SRC_ALPHA : 0x0302;
-      const dst = mode === "alpha"
-        ? (typeof gl.ONE_MINUS_SRC_ALPHA === "number" ? gl.ONE_MINUS_SRC_ALPHA : 0x0303)
-        : (typeof gl.ONE === "number" ? gl.ONE : 1);
-      gl.blendFunc(srcAlpha, dst);
-    }
+    const blendConst = gl.BLEND ?? 0x0BE2;
+    if (mode !== "alpha" && mode !== "additive") { gl.disable?.(blendConst); return; }
+    gl.enable?.(blendConst);
+    gl.blendFunc?.(gl.SRC_ALPHA ?? 0x0302, mode === "alpha" ? (gl.ONE_MINUS_SRC_ALPHA ?? 0x0303) : (gl.ONE ?? 1));
   }
 
   function applySceneWebGLDepth(gl, mode, stateCache) {
-    if (stateCache && stateCache.depthMode === mode) {
-      return;
-    }
-    if (stateCache) {
-      stateCache.depthMode = mode;
-    }
-    const depthTest = typeof gl.DEPTH_TEST === "number" ? gl.DEPTH_TEST : 0x0B71;
-    if (mode !== "opaque" && mode !== "translucent") {
-      if (typeof gl.disable === "function") {
-        gl.disable(depthTest);
-      }
-      return;
-    }
-    if (typeof gl.enable === "function") {
-      gl.enable(depthTest);
-    }
-    if (typeof gl.depthFunc === "function") {
-      gl.depthFunc(typeof gl.LEQUAL === "number" ? gl.LEQUAL : 0x0203);
-    }
-    if (typeof gl.depthMask === "function") {
-      gl.depthMask(mode === "opaque");
-    }
+    if (stateCache && stateCache.depthMode === mode) return;
+    if (stateCache) stateCache.depthMode = mode;
+    const depthTest = gl.DEPTH_TEST ?? 0x0B71;
+    if (mode !== "opaque" && mode !== "translucent") { gl.disable?.(depthTest); return; }
+    gl.enable?.(depthTest);
+    gl.depthFunc?.(gl.LEQUAL ?? 0x0203);
+    gl.depthMask?.(mode === "opaque");
   }
 
 
@@ -1176,12 +1128,8 @@
 
     const camera = sceneRenderCamera(bundle && bundle.camera);
     applySceneLegacyCamera(gl, canvas, camera, thickProgram.cameraLocation, thickProgram.cameraRotationLocation, thickProgram.aspectLocation, thickProgram.cameraModeLocation, thickProgram.orthoLocation);
-    if (thickProgram.depthRangeLocation && typeof gl.uniform2f === "function") {
-      gl.uniform2f(thickProgram.depthRangeLocation, camera.near, camera.far);
-    }
-    if (thickProgram.viewportLocation && typeof gl.uniform2f === "function") {
-      gl.uniform2f(thickProgram.viewportLocation, canvas.width, canvas.height);
-    }
+    if (thickProgram.depthRangeLocation && gl.uniform2f) gl.uniform2f(thickProgram.depthRangeLocation, camera.near, camera.far);
+    if (thickProgram.viewportLocation) gl.uniform2f?.(thickProgram.viewportLocation, canvas.width, canvas.height);
 
     const arrayBuffer = resources.arrayBuffer;
     const floatType = resources.floatType;

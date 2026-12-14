@@ -628,6 +628,18 @@
     }
   }
 
+  function sceneCompileComputePipeline(device: any, built: any, onOk: any, onErr: any) {
+    return device.createComputePipelineAsync(built.descriptor).then(function(pipeline: any) {
+      return sceneShaderModuleError([built.module]).then(function(compileErr: any) {
+        return compileErr ? onErr(compileErr) : onOk(pipeline);
+      });
+    }).catch(function(err: any) {
+      return sceneShaderModuleError([built.module]).then(function(compileErr: any) {
+        return onErr(compileErr || err);
+      });
+    });
+  }
+
   const sceneComputeBuiltinCache = new WeakMap<any, any>();
 
   function sceneComputeBuiltinEntry(device: any) {
@@ -664,26 +676,17 @@
       guard.pending--;
       if (!guard.pending && typeof guard.changed === "function") guard.changed();
     };
-    cached.promise = device.createComputePipelineAsync({
-      layout: cached.pipelineLayout,
-      compute: { module: mod, entryPoint: "simulate" },
-    }).then(function(pipeline: any) {
-      return sceneShaderModuleError([mod]).then(function(compileErr: any) {
-        if (compileErr) {
-          cached.error = compileErr;
-          finishGuard();
-          return cached;
-        }
-        cached.pipeline = pipeline;
-        finishGuard();
-        return cached;
-      });
-    }).catch(function(err: any) {
-      return sceneShaderModuleError([mod]).then(function(compileErr: any) {
-        cached.error = compileErr || err;
-        finishGuard();
-        return cached;
-      });
+    cached.promise = sceneCompileComputePipeline(device, {
+      module: mod,
+      descriptor: { layout: cached.pipelineLayout, compute: { module: mod, entryPoint: "simulate" } },
+    }, function(pipeline: any) {
+      cached.pipeline = pipeline;
+      finishGuard();
+      return cached;
+    }, function(reason: any) {
+      cached.error = reason;
+      finishGuard();
+      return cached;
     });
     return cached.promise;
   }
@@ -692,25 +695,18 @@
     var count = entry.count || 0;
     if (count <= 0) return null;
 
-    // Particle state: 8 floats per particle (pos xyz, vel xyz, age, lifetime).
     var particleBuffer = device.createBuffer({
       size: count * 32,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
-
-    // Render output: 8 floats per vertex (pos xyz, size, rgba).
     var renderBuffer = device.createBuffer({
       size: count * 32,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX,
     });
-
-    // Uniform buffer for simulation parameters.
     var paramsBuffer = device.createBuffer({
       size: 256,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-
-    // Storage buffer for force descriptors.
     var forceCount = (entry.forces || []).length;
     var forceBuffer = device.createBuffer({
       size: Math.max(32, forceCount * 32),
@@ -753,20 +749,17 @@
       ready = true;
     }
 
+    var payloadWGSL = (typeof entry.computeWGSL === "string" && entry.computeWGSL.trim()) ? entry.computeWGSL : null;
+    var payloadEntry = (typeof entry.computeEntry === "string" && entry.computeEntry.trim()) ? entry.computeEntry : "simulate";
+    var systemID = (entry && typeof entry.id === "string") ? entry.id : "";
+
     function buildPipelineFromSource(wgslSource: any, entryPoint: any, label: any) {
       var mod = device.createShaderModule({ label: label, code: wgslSource });
       return {
         module: mod,
-        descriptor: {
-          layout: pipelineLayout,
-          compute: { module: mod, entryPoint: entryPoint },
-        },
+        descriptor: { layout: pipelineLayout, compute: { module: mod, entryPoint: entryPoint } },
       };
     }
-
-    var payloadWGSL = (typeof entry.computeWGSL === "string" && entry.computeWGSL.trim()) ? entry.computeWGSL : null;
-    var payloadEntry = (typeof entry.computeEntry === "string" && entry.computeEntry.trim()) ? entry.computeEntry : "simulate";
-    var systemID = (entry && typeof entry.id === "string") ? entry.id : "";
 
     function buildBuiltinPipeline() {
       if (disposed) return;
@@ -783,37 +776,21 @@
         return;
       }
       var built = buildPipelineFromSource(SCENE_COMPUTE_PARTICLE_SOURCE, "simulate", "compute-particle-builtin");
-      builtinShared.promise = device.createComputePipelineAsync(built.descriptor).then(function(pipeline: any) {
-        return sceneShaderModuleError([built.module]).then(function(compileErr) {
-          if (compileErr) {
-            builtinShared.error = compileErr;
-            if (!disposed) {
-              console.warn("[gosx] Compute particle builtin pipeline validation error:", compileErr);
-              sceneReportPipelineFailure("compute-builtin", systemID, compileErr);
-            }
-            return builtinShared;
-          }
-          builtinShared.pipeline = pipeline;
-          markComputePipelineReady(pipeline);
-          return builtinShared;
-        });
-      }).catch(function(err: any) {
-        return sceneShaderModuleError([built.module]).then(function(compileErr) {
-          var reason = compileErr || err;
-          builtinShared.error = reason;
-          if (!disposed) {
-            console.warn("[gosx] Compute particle builtin pipeline failed:", reason);
-            sceneReportPipelineFailure("compute-builtin", systemID, reason);
-          }
-          return builtinShared;
-        });
+      builtinShared.promise = sceneCompileComputePipeline(device, built, function(pipeline: any) {
+        builtinShared.pipeline = pipeline;
+        markComputePipelineReady(pipeline);
+        return builtinShared;
+      }, function(reason: any) {
+        builtinShared.error = reason;
+        if (!disposed) {
+          console.warn("[gosx] Compute particle builtin pipeline failed:", reason);
+          sceneReportPipelineFailure("compute-builtin", systemID, reason);
+        }
+        return builtinShared;
       });
     }
 
     function failPayloadKernel(reason: any) {
-      // Published, not just logged. An authored kernel the driver refuses used
-      // to leave nothing behind but this console.warn while the scene ran on
-      // the builtin fallback and every counter read healthy.
       sceneReportPipelineFailure("compute-payload", systemID, reason);
       if (!payloadKernelFailed) {
         payloadKernelFailed = true;
@@ -825,20 +802,8 @@
     function tryBuildPayloadPipelineAsync() {
       if (disposed) return;
       var built = buildPipelineFromSource(payloadWGSL, payloadEntry, "compute-particle-payload");
-      device.createComputePipelineAsync(built.descriptor).then(function(pipeline: any) {
-        return sceneShaderModuleError([built.module]).then(function(compileErr) {
-          if (disposed) return;
-          if (compileErr) {
-            failPayloadKernel(compileErr);
-            return;
-          }
-          markComputePipelineReady(pipeline);
-        });
-      }).catch(function(err: any) {
-        return sceneShaderModuleError([built.module]).then(function(compileErr) {
-          if (disposed) return;
-          failPayloadKernel(compileErr || err);
-        });
+      sceneCompileComputePipeline(device, built, markComputePipelineReady, function(reason: any) {
+        if (!disposed) failPayloadKernel(reason);
       });
     }
 
@@ -1185,13 +1150,8 @@
             var freq = sceneNumber(f.frequency, 1);
 
             switch (fKind) {
-              case 0: { // gravity
-                velX += fx * str * deltaTime;
-                velY += fy * str * deltaTime;
-                velZ += fz * str * deltaTime;
-                break;
-              }
-              case 1: { // wind
+              case 0:
+              case 1: {
                 velX += fx * str * deltaTime;
                 velY += fy * str * deltaTime;
                 velZ += fz * str * deltaTime;
@@ -1446,7 +1406,8 @@
   // Scratch buffers shared by every cull system. update() runs once per mesh per
   // frame, and it finishes with the data before it returns, so one shared
   // allocation is safe and it removes two per-mesh allocations per frame.
-  var _cullResetScratch = new Uint32Array(4);
+  var _cullResetScratch5 = new Uint32Array(5);
+  var _cullResetScratch = _cullResetScratch5.subarray(0, 4);
   var _cullUniformBytes = new ArrayBuffer(INSTANCED_CULL_UNIFORM_SIZE);
   var _cullUniformF = new Float32Array(_cullUniformBytes);
   var _cullUniformU = new Uint32Array(_cullUniformBytes);
@@ -1461,6 +1422,7 @@
     // renderer cannot see.
     var cullWGSL = authoredWGSL || SCENE_INSTANCED_CULL_BUILTIN_WGSL;
     var usesBuiltinKernel = !authoredWGSL;
+    var isIndexed = usesBuiltinKernel && createOptions.indexed === true;
     var entryPoint = (!usesBuiltinKernel && typeof mesh.cullKernelEntry === "string" && mesh.cullKernelEntry.trim()) ? mesh.cullKernelEntry : "main";
     // Radius resolution order: the authored cullRadius, then the caller's
     // geometry-derived bound, then 2.0. The 2.0 tail is a last resort and it
@@ -1505,39 +1467,32 @@
       label: "gosx.cull.input",
     });
     var outputBuf = device.createBuffer({
-      // STORAGE for compute write + VERTEX for the main draw pass.
       size: bufBytes,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
       label: "gosx.cull.output",
     });
     var drawArgsBuf = device.createBuffer({
-      // STORAGE for atomicAdd in the shader + INDIRECT for drawIndirect +
-      // COPY_SRC so we can blit to the staging buffer for survivor readback.
-      size: 16,
+      size: isIndexed ? 20 : 16,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
       label: "gosx.cull.drawArgs",
     });
-
-    // Staging buffer for CPU-side survivor readback (telemetry only).
-    // 16 bytes = [vertexCount, instanceCount, firstVertex, firstInstance].
     var stagingBuf = device.createBuffer({
       size: 16,
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
       label: "gosx.cull.staging",
     });
-    var stagingMapping = false; // guard against overlapping mapAsync calls
+    var stagingMapping = false;
     var cullUniformBuf = device.createBuffer({
       size: INSTANCED_CULL_UNIFORM_SIZE,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
       label: "gosx.cull.uniform",
     });
-
     var bindGroupLayout = device.createBindGroupLayout({
       entries: [
-        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform"            } },
-        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage"  } },
-        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage"            } },
-        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage"            } },
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
       ],
     });
     var pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] });
@@ -1570,27 +1525,13 @@
     // build. See sceneShaderModuleError.
     var cullMeshID = (mesh && mesh.id) || "?";
     var cullModule = device.createShaderModule({ label: "gpu-cull-kernel", code: cullWGSL });
-    device.createComputePipelineAsync({
-      layout: pipelineLayout,
-      compute: { module: cullModule, entryPoint: entryPoint },
-    }).then(function(pipeline: any) {
-      return sceneShaderModuleError([cullModule]).then(function(compileErr: any) {
-        if (disposed) return;
-        if (compileErr) {
-          console.warn("[gosx] gpu-cull: kernel validation error for mesh '" + cullMeshID + "':", compileErr);
-          sceneReportPipelineFailure("gpu-cull", cullMeshID, compileErr);
-          // Stay not-ready — caller draws-all.
-          return;
-        }
-        markReady(pipeline);
-      });
-    }).catch(function(err: any) {
-      return sceneShaderModuleError([cullModule]).then(function(compileErr: any) {
-        if (disposed) return;
-        var reason = compileErr || err;
-        console.warn("[gosx] gpu-cull: kernel pipeline rejected for mesh '" + cullMeshID + "':", reason);
-        sceneReportPipelineFailure("gpu-cull", cullMeshID, reason);
-      });
+    sceneCompileComputePipeline(device, {
+      module: cullModule,
+      descriptor: { layout: pipelineLayout, compute: { module: cullModule, entryPoint: entryPoint } },
+    }, markReady, function(reason: any) {
+      if (disposed) return;
+      console.warn("[gosx] gpu-cull: kernel pipeline failed for mesh '" + cullMeshID + "':", reason);
+      sceneReportPipelineFailure("gpu-cull", cullMeshID, reason);
     });
 
     return {
@@ -1602,6 +1543,7 @@
       cullRadius: cullRadius,
       instanceCount: instanceCount,
       usesBuiltinKernel: usesBuiltinKernel,
+      indexed: isIndexed,
       lastSurvivors: null as any,  // null until first successful poll; then a number
       lastVertexCount: 0,
       // dispatchCount / skippedDispatchCount feed the renderer diagnostics so a
@@ -1678,8 +1620,9 @@
         // CRITICAL (Risk #1): reset drawArgs EVERY frame before dispatch.
         // drawArgs[1] = instanceCount accumulates via atomicAdd in the shader;
         // if not reset each frame it compounds across frames.
-        _cullResetScratch[0] = vertexCount;
-        device.queue.writeBuffer(drawArgsBuf, 0, _cullResetScratch);
+        var resetBuf = isIndexed ? _cullResetScratch5 : _cullResetScratch;
+        resetBuf[0] = vertexCount;
+        device.queue.writeBuffer(drawArgsBuf, 0, resetBuf);
 
         // Upload instance records.
         if (instanceRecords && instanceRecords.byteLength > 0) {
