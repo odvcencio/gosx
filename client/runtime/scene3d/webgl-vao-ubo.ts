@@ -221,9 +221,7 @@ function sceneWebGLDetachVAORecord(gl: any, cache: SceneWebGLVAOCache, key: stri
     }
   }
   if (cache.boundVAO === record.vao) cache.boundVAO = null;
-  if (gl && typeof gl.deleteVertexArray === "function") {
-    gl.deleteVertexArray(record.vao);
-  }
+  gl?.deleteVertexArray?.(record.vao);
 }
 
 function sceneWebGLCheckBufferResizes(gl: any, cache: SceneWebGLVAOCache, attrs: SceneWebGLVAOAttributeSpec[], indexBuffer: object | null, indexByteLength?: number): void {
@@ -505,7 +503,7 @@ function sceneWebGLUploadUBO(gl: any, pool: SceneWebGLUBOPool, name: string, bin
   else { slot.snapshot.set(words); slot.hash = hash; slot.initialized = true; gl.bindBuffer(gl.UNIFORM_BUFFER, slot.buffer); gl.bufferSubData(gl.UNIFORM_BUFFER, 0, dataView); pool.stats.uploads++; pool.stats.bytesUploaded += words.byteLength; uploaded = true; }
   const prev = pool.boundRanges.get(bindingPoint);
   if (prev && prev.buffer === slot.buffer && !prev.offset && prev.size === bytes) pool.stats.skippedBindRanges++;
-  else if (typeof gl.bindBufferRange === "function") { gl.bindBufferRange(gl.UNIFORM_BUFFER, bindingPoint, slot.buffer, 0, bytes); pool.boundRanges.set(bindingPoint, { buffer: slot.buffer, offset: 0, size: bytes }); pool.stats.bindRangeCalls++; }
+  else if (gl.bindBufferRange) { gl.bindBufferRange(gl.UNIFORM_BUFFER, bindingPoint, slot.buffer, 0, bytes); pool.boundRanges.set(bindingPoint, { buffer: slot.buffer, offset: 0, size: bytes }); pool.stats.bindRangeCalls++; }
   if (name === "SceneFrameUBO" || name === "uboFrame") pool.uboFrame = slot;
   else if (name === "SceneMaterialUBO") pool.uboMaterial = slot;
   else if (name === "SceneLightsUBO" || name === "uboLights") pool.uboLights = slot;
@@ -605,9 +603,7 @@ function sceneWebGLBindDirectVAO(gl: any, program: object | null, obj: any, attr
   const state: any = sceneWebGLGetTurboState(gl), map = state && obj?.vertices && directMeshCache && attribs ? directMeshCache.get(obj.vertices)?.attributes : null;
   if (!map || !state) return false;
   if (program) state.activeProgram = program;
-  if (!(Number.isFinite(attribs.uv1) && attribs.uv1 >= 0) && map.uvs1 && program && typeof gl.getAttribLocation === "function") {
-    attribs.uv1 = gl.getAttribLocation(program, "a_uv1");
-  }
+  if (!(Number.isFinite(attribs.uv1) && attribs.uv1 >= 0) && map.uvs1 && program && gl.getAttribLocation) attribs.uv1 = gl.getAttribLocation(program, "a_uv1");
   const attrs: SceneWebGLVAOAttributeSpec[] = [];
   for (const row of "positions:position:3 normals:normal:3 uvs:uv:2 uvs1:uv1:2 tangents:tangent:4 joints:joints:4 weights:weights:4".split(" ")) {
     const [k, ak, sz] = row.split(":"), rec = map[k], loc = attribs[ak];

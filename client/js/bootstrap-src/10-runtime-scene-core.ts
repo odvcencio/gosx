@@ -3360,7 +3360,7 @@
 
   function normalizeSceneEnvironment(raw, fallback) {
     const base = sceneIsPlainObject(fallback) ? fallback : {}, src = sceneIsPlainObject(raw) ? raw : {};
-    const has = k => sceneHasOwn(src, k), pick = k => has(k) ? src[k] : base[k];
+    const has = k => Object.prototype.hasOwnProperty.call(src, k), pick = k => has(k) ? src[k] : base[k];
     const text = k => sceneEnvironmentText(src, k) || sceneEnvironmentText(base, k);
     const scalar = (k, mn, mx) => sceneClampNumberOrCSSVar(src[k], sceneNumber(base[k], 0), mn, mx);
     const hz = pick("haze"), ae = pick("autoExposure"), vf = pick("volumetricFog");
@@ -3394,7 +3394,7 @@
 
   function sceneResolveLightingEnvironment(environment, hasLights) {
     const e = environment, base = normalizeSceneEnvironment(e, null);
-    if (e && sceneHasOwn(e, "specified")) {
+    if (e && Object.prototype.hasOwnProperty.call(e, "specified")) {
       for (const k of "ocean,haze,volumetricFog,autoExposure,crowds".split(",")) base[k] = e[k] || null;
       base.clusteredLighting = e.clusteredLighting; base.specified = Boolean(e.specified || base.specified);
     }
@@ -3756,7 +3756,7 @@
           if (bag) {
             return bag;
           }
-          if (sceneHasOwn(target, "renderUniforms") || sceneIsPlainObject(target.material)) {
+          if (Object.prototype.hasOwnProperty.call(target, "renderUniforms") || sceneIsPlainObject(target.material)) {
             return ensureBag(target, "renderUniforms");
           }
           return ensureBag(target, "customUniforms");
@@ -3773,7 +3773,7 @@
         if (bag) {
           return bag;
         }
-        if (sceneIsPlainObject(target.materialOverride) || sceneHasOwn(target, "materialOverride")) {
+        if (sceneIsPlainObject(target.materialOverride) || Object.prototype.hasOwnProperty.call(target, "materialOverride")) {
           if (!sceneIsPlainObject(target.materialOverride)) {
             target.materialOverride = {};
           }
@@ -3970,7 +3970,7 @@
 
   function sceneTransitionTimingForPhase(entry, phase) {
     const transition = sceneIsPlainObject(entry && entry._transition) ? entry._transition : null;
-    const hasPhase = transition && sceneHasOwn(transition, phase);
+    const hasPhase = transition && Object.prototype.hasOwnProperty.call(transition, phase);
     const fallback = transition && phase === "update" && !hasPhase ? transition.in : null;
     const timing = transition && sceneIsPlainObject(transition[phase]) ? transition[phase] : null;
     const duration = Math.max(0, Math.round(sceneNumber(timing && timing.duration, sceneNumber(fallback && fallback.duration, 0))));
@@ -4157,7 +4157,7 @@
     if (!delta || typeof delta !== "object") {
       return null;
     }
-    if (sceneHasOwn(delta, "__from")) {
+    if (Object.prototype.hasOwnProperty.call(delta, "__from")) {
       return sceneTransitionLeafValue(delta.__from, delta.__to, t, delta.__key);
     }
     const patch = {};
@@ -4196,17 +4196,17 @@
         // patch correctly mutates entry.colors — but the galaxy never
         // actually re-paints because _cachedColors is never invalidated.
         if (key === "colors") {
-          if (sceneHasOwn(target, "_cachedColors")) {
+          if (Object.prototype.hasOwnProperty.call(target, "_cachedColors")) {
             target._cachedColors = null;
           }
-          if (sceneHasOwn(target, "_cachedInstanceColors")) {
+          if (Object.prototype.hasOwnProperty.call(target, "_cachedInstanceColors")) {
             target._cachedInstanceColors = null;
           }
-        } else if (key === "positions" && sceneHasOwn(target, "_cachedPos")) {
+        } else if (key === "positions" && Object.prototype.hasOwnProperty.call(target, "_cachedPos")) {
           target._cachedPos = null;
-        } else if (key === "sizes" && sceneHasOwn(target, "_cachedSizes")) {
+        } else if (key === "sizes" && Object.prototype.hasOwnProperty.call(target, "_cachedSizes")) {
           target._cachedSizes = null;
-        } else if (key === "transforms" && sceneHasOwn(target, "_cachedTransforms")) {
+        } else if (key === "transforms" && Object.prototype.hasOwnProperty.call(target, "_cachedTransforms")) {
           // Same pattern for instanced mesh transforms — without this,
           // live transition patches mutating mesh.transforms would
           // leave the renderer binding the stale cached typed array
@@ -4272,7 +4272,7 @@
     let changed = false;
     for (let i = 0; i < keys.length; i += 1) {
       const key = keys[i];
-      if (!sceneHasOwn(payload, key)) {
+      if (!Object.prototype.hasOwnProperty.call(payload, key)) {
         continue;
       }
       if (!sceneTransitionValuesEqual(entry[key], target[key])) {
@@ -4938,7 +4938,7 @@
     state.postEffects = postEffects;
     state._adaptiveSourcePostEffects = postEffects.slice();
     state._deferredPostEffects = null;
-    if (sceneHasOwn(payload, "postFXMaxPixels")) {
+    if (Object.prototype.hasOwnProperty.call(payload, "postFXMaxPixels")) {
       state.postFXMaxPixels = Math.max(0, Math.floor(sceneNumber(payload.postFXMaxPixels, 0)));
     }
   }
@@ -5026,7 +5026,7 @@
       if (!sceneIsPlainObject(entry)) continue;
       const name = typeof entry.name === "string" ? entry.name.trim() : "";
       const patch = sceneIsPlainObject(entry.uniforms) ? entry.uniforms : null;
-      const ownsBounds = sceneHasOwn(entry, "domRegionBounds");
+      const ownsBounds = Object.prototype.hasOwnProperty.call(entry, "domRegionBounds");
       const bounds = ownsBounds && entry.domRegionBounds !== null
         ? sceneNormalizePostDOMRegionBounds(entry.domRegionBounds)
         : null;
@@ -5103,7 +5103,7 @@
       const entry = rawEntries[index];
       if (!sceneIsPlainObject(entry) || !sceneIsPlainObject(entry.params)) continue;
       const kind = sceneCanonicalPostEffectKind(entry.kind);
-      const spec = sceneHasOwn(SCENE_POST_EFFECT_PATCHABLE, kind) ? SCENE_POST_EFFECT_PATCHABLE[kind] : null;
+      const spec = Object.prototype.hasOwnProperty.call(SCENE_POST_EFFECT_PATCHABLE, kind) ? SCENE_POST_EFFECT_PATCHABLE[kind] : null;
       const keys = Array.isArray(spec) ? spec : (spec && Array.isArray(spec.params) ? spec.params : null);
       if (!keys) {
         state.postEffectPatchMisses += 1;
@@ -5464,7 +5464,7 @@
     // The fallback already owns normalized streams. Passing those back as
     // authored input creates another snapshot (and another GPU buffer set) on
     // every transform/state patch. Geometry changes still normalize explicitly.
-    if (!sceneHasOwn(props, "vertices")) delete merged.vertices;
+    if (!Object.prototype.hasOwnProperty.call(props, "vertices")) delete merged.vertices;
     merged.id = current.id || merged.id || ("scene-object-" + objectID);
     merged.kind = normalizeSceneKind(merged.kind || geometry);
     // Route provenance: a route value authored in the incoming props must
@@ -7483,11 +7483,11 @@
 	  }
 
 	  function sceneMeshGeometryRevision(object, vertices) {
-	    if (object && sceneHasOwn(object, "geometryRevision") && object.geometryRevision != null) {
+	    if (object && Object.prototype.hasOwnProperty.call(object, "geometryRevision") && object.geometryRevision != null) {
 	      const revision = Number(object.geometryRevision);
 	      return Number.isFinite(revision) && revision >= 0 ? Math.floor(revision) : null;
 	    }
-	    if (vertices && sceneHasOwn(vertices, "revision") && vertices.revision != null) {
+	    if (vertices && Object.prototype.hasOwnProperty.call(vertices, "revision") && vertices.revision != null) {
 	      const revision = Number(vertices.revision);
 	      return Number.isFinite(revision) && revision >= 0 ? Math.floor(revision) : null;
 	    }
