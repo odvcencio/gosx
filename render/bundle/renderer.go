@@ -201,9 +201,9 @@ type Renderer struct {
 
 	// Per-system authored render pipelines keyed by content hash. Built lazily
 	// when a bundle entry carries RenderVertexWGSL/RenderFragmentWGSL.
-	particleRenderOverrideCache map[string]*particleRenderOverride
+	particleRenderOverrideCache map[particleRenderOverrideKeyStruct]*particleRenderOverride
 	// Failed authored render keys — avoid re-attempting broken shaders.
-	particleRenderOverrideFailed map[string]bool
+	particleRenderOverrideFailed map[particleRenderOverrideKeyStruct]bool
 
 	// cascadeLambda blends the logarithmic and uniform cascade split schedules.
 	// Set from Config.ShadowCascadeLambda at construction.
@@ -479,8 +479,8 @@ func New(cfg Config) (*Renderer, error) {
 		particleOverrideWGSL:         cfg.ParticleUpdateWGSL,
 		particleOverrideEntryPoint:   cfg.ParticleUpdateEntryPoint,
 		particleCache:                make(map[string]*particleResources),
-		particleRenderOverrideCache:  make(map[string]*particleRenderOverride),
-		particleRenderOverrideFailed: make(map[string]bool),
+		particleRenderOverrideCache:  make(map[particleRenderOverrideKeyStruct]*particleRenderOverride),
+		particleRenderOverrideFailed: make(map[particleRenderOverrideKeyStruct]bool),
 		skinCache:                    make(map[string]*skinResources),
 		bonePalettes:                 make(map[string]*BonePalette),
 		cascadeLambda:                resolveCascadeLambda(cfg.ShadowCascadeLambda),

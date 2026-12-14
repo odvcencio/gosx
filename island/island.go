@@ -2737,23 +2737,7 @@ func (r *Renderer) scene3DNeedsWBOITChunk() bool {
 	if r == nil || r.manifest == nil {
 		return false
 	}
-	for i := range r.manifest.Engines {
-		entry := &r.manifest.Engines[i]
-		if !strings.EqualFold(strings.TrimSpace(entry.Component), "GoSXScene3D") || len(entry.Props) == 0 {
-			continue
-		}
-		var env rawLazyChunkEnvelope
-		if json.Unmarshal(entry.Props, &env) != nil {
-			continue
-		}
-		if hasLazyPostEffect(env.PostEffects, "wboit") || hasLazyPostEffect(env.PostFX, "wboit") {
-			return true
-		}
-		if env.Scene != nil && (hasLazyPostEffect(env.Scene.PostEffects, "wboit") || hasLazyPostEffect(env.Scene.PostFX, "wboit")) {
-			return true
-		}
-	}
-	return false
+	return r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWBOIT)
 }
 
 // bootstrapScriptSrcs returns the set of URLs BootstrapScript() emits as
@@ -3669,34 +3653,6 @@ func (r *Renderer) scene3DNeedsExperienceChunk() bool {
 	return false
 }
 
-type scene3DOptionalPayloadProbe struct {
-	HTML            []scene3DHTMLProbe       `json:"html"`
-	PostEffects     []scene3DPostEffectProbe `json:"postEffects"`
-	PostFX          []scene3DPostEffectProbe `json:"postFX"`
-	Scene3DRules    json.RawMessage          `json:"scene3dRules"`
-	Scene3DBindings json.RawMessage          `json:"scene3dBindings"`
-	CSSUniforms     json.RawMessage          `json:"cssUniforms"`
-	Scene           *struct {
-		HTML            []scene3DHTMLProbe       `json:"html"`
-		PostEffects     []scene3DPostEffectProbe `json:"postEffects"`
-		PostFX          []scene3DPostEffectProbe `json:"postFX"`
-		Scene3DRules    json.RawMessage          `json:"scene3dRules"`
-		Scene3DBindings json.RawMessage          `json:"scene3dBindings"`
-		CSSUniforms     json.RawMessage          `json:"cssUniforms"`
-	} `json:"scene"`
-}
-
-type scene3DHTMLProbe struct {
-	Mode        string          `json:"mode"`
-	Interactive bool            `json:"interactive"`
-	WheelScroll bool            `json:"wheelScroll"`
-	TextQuad    json.RawMessage `json:"textQuad"`
-}
-
-type scene3DPostEffectProbe struct {
-	DOMRegions json.RawMessage `json:"domRegions"`
-}
-
 func (r *Renderer) optionalScene3DFeaturePath(override, featureName string) string {
 	if strings.TrimSpace(override) != "" {
 		return override
@@ -3704,74 +3660,12 @@ func (r *Renderer) optionalScene3DFeaturePath(override, featureName string) stri
 	return r.requiredFeaturePath(featureName)
 }
 
-func jsonNonNullPresent(raw json.RawMessage) bool {
-	trimmed := strings.TrimSpace(string(raw))
-	return trimmed != "" && trimmed != "null" && trimmed != "[]" && trimmed != "{}"
-}
-
 func (r *Renderer) scene3DNeedsHTMLSurfaceChunk() bool {
-	for i := range r.manifest.Engines {
-		entry := &r.manifest.Engines[i]
-		if !strings.EqualFold(strings.TrimSpace(entry.Component), "GoSXScene3D") || len(entry.Props) == 0 {
-			continue
-		}
-		var probe scene3DOptionalPayloadProbe
-		if json.Unmarshal(entry.Props, &probe) != nil {
-			continue
-		}
-		entries := probe.HTML
-		if probe.Scene != nil && len(probe.Scene.HTML) > 0 {
-			entries = append(entries, probe.Scene.HTML...)
-		}
-		for _, item := range entries {
-			if strings.EqualFold(strings.TrimSpace(item.Mode), "texture") || item.Interactive || item.WheelScroll || jsonNonNullPresent(item.TextQuad) {
-				return true
-			}
-		}
-	}
-	return false
+	return r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsHTMLSurface)
 }
 
 func (r *Renderer) scene3DNeedsDOMRegionsChunk() bool {
-	for i := range r.manifest.Engines {
-		entry := &r.manifest.Engines[i]
-		if !strings.EqualFold(strings.TrimSpace(entry.Component), "GoSXScene3D") || len(entry.Props) == 0 {
-			continue
-		}
-		var probe scene3DOptionalPayloadProbe
-		if json.Unmarshal(entry.Props, &probe) != nil {
-			continue
-		}
-		if jsonNonNullPresent(probe.Scene3DRules) || jsonNonNullPresent(probe.Scene3DBindings) || jsonNonNullPresent(probe.CSSUniforms) {
-			return true
-		}
-		if probe.Scene != nil && (jsonNonNullPresent(probe.Scene.Scene3DRules) || jsonNonNullPresent(probe.Scene.Scene3DBindings) || jsonNonNullPresent(probe.Scene.CSSUniforms)) {
-			return true
-		}
-		for _, fx := range probe.PostEffects {
-			if jsonNonNullPresent(fx.DOMRegions) {
-				return true
-			}
-		}
-		for _, fx := range probe.PostFX {
-			if jsonNonNullPresent(fx.DOMRegions) {
-				return true
-			}
-		}
-		if probe.Scene != nil {
-			for _, fx := range probe.Scene.PostEffects {
-				if jsonNonNullPresent(fx.DOMRegions) {
-					return true
-				}
-			}
-			for _, fx := range probe.Scene.PostFX {
-				if jsonNonNullPresent(fx.DOMRegions) {
-					return true
-				}
-			}
-		}
-	}
-	return false
+	return r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsDOMRegions)
 }
 
 // Scene3DChunkGates reports the content-gated optional Scene3D sub-chunk flags

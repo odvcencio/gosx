@@ -568,10 +568,11 @@
       var b1 = webGPUFiniteOr(b[bi + 1], col === 1 ? 1 : 0);
       var b2 = webGPUFiniteOr(b[bi + 2], col === 2 ? 1 : 0);
       var b3 = webGPUFiniteOr(b[bi + 3], col === 3 ? 1 : 0);
-      out[outOffset + col * 4] = a0 * b0 + a4 * b1 + a8 * b2 + a12 * b3;
-      out[outOffset + col * 4 + 1] = a1 * b0 + a5 * b1 + a9 * b2 + a13 * b3;
-      out[outOffset + col * 4 + 2] = a2 * b0 + a6 * b1 + a10 * b2 + a14 * b3;
-      out[outOffset + col * 4 + 3] = a3 * b0 + a7 * b1 + a11 * b2 + a15 * b3;
+      var oi = outOffset + col * 4;
+      out[oi] = a0 * b0 + a4 * b1 + a8 * b2 + a12 * b3;
+      out[oi + 1] = a1 * b0 + a5 * b1 + a9 * b2 + a13 * b3;
+      out[oi + 2] = a2 * b0 + a6 * b1 + a10 * b2 + a14 * b3;
+      out[oi + 3] = a3 * b0 + a7 * b1 + a11 * b2 + a15 * b3;
     }
   }
 

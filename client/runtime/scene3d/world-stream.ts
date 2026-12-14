@@ -683,6 +683,8 @@ interface ImpostorSelectionResult {
 
     const resident = new Map<string, ResidentWorldCell>();
     const loading = new Map<string, { tier: WorldStreamLODTier; cancelled: boolean }>();
+    const entryByKeyScratch = new Map<string, WorldStreamPlanEntry>();
+    const defaultFwd: readonly [number, number, number] = [0, 0, -1];
 
     let tick = 0;
     let loadCount = 0;
@@ -700,7 +702,7 @@ interface ImpostorSelectionResult {
       cameraWorld: readonly [number, number, number],
       cameraForward?: readonly [number, number, number]
     ): WorldStreamPlanEntry[] {
-      const fwdRaw = cameraForward || [0, 0, -1];
+      const fwdRaw = cameraForward || defaultFwd;
       const fwd = normalize3(
         finiteNum(fwdRaw[0], 0),
         finiteNum(fwdRaw[1], 0),
@@ -766,7 +768,8 @@ interface ImpostorSelectionResult {
       }
 
       const entries = plan(cameraWorld, cameraForward);
-      const entryByKey = new Map<string, WorldStreamPlanEntry>();
+      const entryByKey = entryByKeyScratch;
+      entryByKey.clear();
       for (let i = 0; i < entries.length; i++) {
         entryByKey.set(entries[i].key, entries[i]);
       }
@@ -775,7 +778,7 @@ interface ImpostorSelectionResult {
       const tierChanged: string[] = [];
 
       // 1. Evict cells outside unloadRadius (hysteresis boundary) and cancel stale inflight loads.
-      for (const [key, inflight] of loading.entries()) {
+      for (const [key, inflight] of loading) {
         const p = entryByKey.get(key);
         if (!p || p.distance > unloadRadius) {
           inflight.cancelled = true;
@@ -783,7 +786,7 @@ interface ImpostorSelectionResult {
         }
       }
 
-      for (const [key, entry] of Array.from(resident.entries())) {
+      for (const [key, entry] of resident) {
         const p = entryByKey.get(key);
         if (!p || p.distance > unloadRadius) {
           if (evictEntry(key)) evicted.push(key);
@@ -963,7 +966,8 @@ interface ImpostorSelectionResult {
         return { evicted: [], tierChanged: [], plan: [], fullCells: [], hlodCells: [], impostorCells: [], culledCells: [] };
       }
       const entries = plan(cameraWorld, cameraForward);
-      const entryByKey = new Map<string, WorldStreamPlanEntry>();
+      const entryByKey = entryByKeyScratch;
+      entryByKey.clear();
       const fullCells: string[] = [];
       const hlodCells: string[] = [];
       const impostorCells: string[] = [];
@@ -979,14 +983,14 @@ interface ImpostorSelectionResult {
 
       const evicted: string[] = [];
       const tierChanged: string[] = [];
-      for (const [key, inflight] of loading.entries()) {
+      for (const [key, inflight] of loading) {
         const p = entryByKey.get(key);
         if (!p || p.distance > unloadRadius) {
           inflight.cancelled = true;
           loading.delete(key);
         }
       }
-      for (const [key, entry] of Array.from(resident.entries())) {
+      for (const [key, entry] of resident) {
         const p = entryByKey.get(key);
         if (!p || p.distance > unloadRadius) {
           if (evictEntry(key)) evicted.push(key);

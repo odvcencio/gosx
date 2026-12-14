@@ -301,7 +301,8 @@ func TestParticleRenderOverrideKeyUsesFullSource(t *testing.T) {
 	b := engine.RenderComputeParticles{RenderVertexWGSL: prefix + "blue", RenderFragmentWGSL: "frag"}
 	ka := particleRenderOverrideKey(a)
 	kb := particleRenderOverrideKey(b)
-	if ka == "" || kb == "" {
+	var empty particleRenderOverrideKeyStruct
+	if ka == empty || kb == empty {
 		t.Fatal("override keys must be non-empty for complete sources")
 	}
 	if ka == kb {

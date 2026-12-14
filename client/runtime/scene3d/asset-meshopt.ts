@@ -106,6 +106,7 @@
         if (pos + (stride >> 2) > end) fail("truncated vertex data");
         pos += stride >> 2;
       }
+      var MODE_BITS_V0 = [0, 2, 4, 8], MODE_BITS_C0 = [0, 1, 2, 4], MODE_BITS_C1 = [1, 2, 4, 8];
       for (var c = 0; c < (stride >> 2); c++) {
         var kBase = c * 4;
         var ch = channels ? channels[c] : 0;
@@ -125,7 +126,7 @@
             pos += headerSize;
             for (var g = 0; g < groups; g++) {
               var groupMode = (src[header + (g >> 2)] >> ((g & 3) * 2)) & 3;
-              var modeBits = version === 0 ? [0, 2, 4, 8][groupMode] : controlMode === 0 ? [0, 1, 2, 4][groupMode] : [1, 2, 4, 8][groupMode];
+              var modeBits = (version === 0 ? MODE_BITS_V0 : controlMode === 0 ? MODE_BITS_C0 : MODE_BITS_C1)[groupMode]!;
               pos = decodeGroup(src, pos, modeBits, cols[j], g * GROUP);
             }
           }

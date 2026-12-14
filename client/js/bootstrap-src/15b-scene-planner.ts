@@ -376,68 +376,70 @@
     "vertexCount", "color", "opacity", "roughness", "metalness", "ior", "alphaCutoff",
     "specularIntensity", "specularColor", "blendMode", "renderPass", "_blendModeDerived", "_renderPassDerived",
   ];
+  const sceneCSSMaterialInputKeys = [
+    "id", "name", "kind", "color", "opacity", "emissive", "roughness", "metalness", "ior",
+    "specularIntensity", "specularColor", "alphaCutoff",
+    "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "blendMode",
+    "renderPass", "_blendModeDerived", "_renderPassDerived",
+    "depthWrite", "style", "size", "attenuation",
+  ];
+  const sceneCSSLightInputKeys = [
+    "id", "kind", "color", "groundColor", "intensity", "x", "y", "z",
+    "directionX", "directionY", "directionZ", "angle", "penumbra",
+    "range", "decay", "shadowBias", "shadowSize",
+  ];
+  const sceneCSSObjectInputKeys = [
+    "id", "kind", "material", "materialIndex", "color", "opacity", "emissive",
+    "roughness", "metalness", "ior", "specularIntensity", "specularColor", "alphaCutoff", "lineWidth", "x", "y", "z", "rotationX",
+    "rotationY", "rotationZ", "spinX", "spinY", "spinZ",
+    "blendMode", "renderPass", "_blendModeDerived", "_renderPassDerived",
+  ];
+  const sceneCSSPointsInputKeys = [
+    "id", "material", "materialIndex", "count", "color", "size", "opacity",
+    "blendMode", "depthWrite", "x", "y", "z", "rotationX", "rotationY",
+    "rotationZ", "spinX", "spinY", "spinZ",
+  ];
+  const sceneCSSInstancedInputKeys = [
+    "id", "kind", "material", "materialIndex", "count", "color", "roughness",
+    "metalness", "ior", "specularIntensity", "specularColor", "alphaCutoff", "width", "height", "depth", "radius",
+    "blendMode", "renderPass", "_blendModeDerived", "_renderPassDerived",
+  ];
+  const sceneCSSLabelInputKeys = ["id", "color", "background", "borderColor", "offsetX", "offsetY", "opacity"];
+  const sceneCSSSpriteInputKeys = ["id", "width", "height", "scale", "opacity", "offsetX", "offsetY"];
+  const sceneCSSWaterInputKeys = [
+    "id", "resolution", "surfaceResolution", "poolShape", "poolWidth", "poolHeight", "poolLength",
+    "cornerRadius", "waveSpeed", "damping", "normalScale", "seedDrops",
+    "dropRadius", "dropStrength", "dropEventID", "dropX", "dropZ",
+    "dropEventRadius", "dropEventStrength", "tileTexture", "cubeMap", "shallowColor", "deepColor",
+    "aboveWaterColorR", "aboveWaterColorG", "aboveWaterColorB", "caustics",
+    "reflection", "refraction", "followCamera", "activeObject",
+    "objectKind", "objectX", "objectY", "objectZ", "objectRadius",
+    "objectHalfSizeX", "objectHalfSizeY", "objectHalfSizeZ",
+    "objectPreviousX", "objectPreviousY", "objectPreviousZ",
+    "objectDriftX", "objectDriftY", "objectDriftZ",
+    "objectBobAmplitude", "objectBobSpeed", "objectDisplacementScale",
+    "computeBackend", "materialBackend",
+  ];
+  const sceneCSSPostEffectInputKeys = [
+    "kind", "threshold", "intensity", "radius", "scale", "bias", "saturation", "contrast", "exposure",
+  ];
 
   function sceneCSSInputSignature(bundle) {
     let hash = 2166136261 >>> 0;
     hash = scenePlannerHashString(hash, "css");
     hash = scenePlannerHashAny(hash, bundle && bundle.environment, 0);
-    hash = sceneCSSHashCollection(hash, bundle && bundle.materials, [
-      "id", "name", "kind", "color", "opacity", "emissive", "roughness", "metalness", "ior",
-      "specularIntensity", "specularColor",
-      "alphaCutoff",
-      "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "blendMode",
-      "renderPass", "_blendModeDerived", "_renderPassDerived",
-      "depthWrite", "style", "size", "attenuation",
-    ]);
-    hash = sceneCSSHashCollection(hash, bundle && bundle.lights, [
-      "id", "kind", "color", "groundColor", "intensity", "x", "y", "z",
-      "directionX", "directionY", "directionZ", "angle", "penumbra",
-      "range", "decay", "shadowBias", "shadowSize",
-    ]);
-    hash = sceneCSSHashCollection(hash, bundle && bundle.objects, [
-      "id", "kind", "material", "materialIndex", "color", "opacity", "emissive",
-      "roughness", "metalness", "ior", "specularIntensity", "specularColor", "alphaCutoff", "lineWidth", "x", "y", "z", "rotationX",
-      "rotationY", "rotationZ", "spinX", "spinY", "spinZ",
-      "blendMode", "renderPass", "_blendModeDerived", "_renderPassDerived",
-    ]);
+    hash = sceneCSSHashCollection(hash, bundle && bundle.materials, sceneCSSMaterialInputKeys);
+    hash = sceneCSSHashCollection(hash, bundle && bundle.lights, sceneCSSLightInputKeys);
+    hash = sceneCSSHashCollection(hash, bundle && bundle.objects, sceneCSSObjectInputKeys);
     hash = sceneCSSHashCollection(hash, bundle && bundle.meshObjects, sceneCSSMeshInputKeys);
-    hash = sceneCSSHashCollection(hash, bundle && bundle.points, [
-      "id", "material", "materialIndex", "count", "color", "size", "opacity",
-      "blendMode", "depthWrite", "x", "y", "z", "rotationX", "rotationY",
-      "rotationZ", "spinX", "spinY", "spinZ",
-    ]);
-    hash = sceneCSSHashCollection(hash, bundle && bundle.instancedMeshes, [
-      "id", "kind", "material", "materialIndex", "count", "color", "roughness",
-      "metalness", "ior", "specularIntensity", "specularColor", "alphaCutoff", "width", "height", "depth", "radius",
-      "blendMode", "renderPass", "_blendModeDerived", "_renderPassDerived",
-    ]);
-    hash = sceneCSSHashCollection(hash, bundle && bundle.labels, [
-      "id", "color", "background", "borderColor", "offsetX", "offsetY", "opacity",
-    ]);
-    hash = sceneCSSHashCollection(hash, bundle && bundle.sprites, [
-      "id", "width", "height", "scale", "opacity", "offsetX", "offsetY",
-    ]);
+    hash = sceneCSSHashCollection(hash, bundle && bundle.points, sceneCSSPointsInputKeys);
+    hash = sceneCSSHashCollection(hash, bundle && bundle.instancedMeshes, sceneCSSInstancedInputKeys);
+    hash = sceneCSSHashCollection(hash, bundle && bundle.labels, sceneCSSLabelInputKeys);
+    hash = sceneCSSHashCollection(hash, bundle && bundle.sprites, sceneCSSSpriteInputKeys);
     hash = sceneCSSHashComputeParticles(hash, bundle && bundle.computeParticles);
-    hash = sceneCSSHashCollection(hash, bundle && bundle.waterSystems, [
-      "id", "resolution", "surfaceResolution", "poolShape", "poolWidth", "poolHeight", "poolLength",
-      "cornerRadius", "waveSpeed", "damping", "normalScale", "seedDrops",
-      "dropRadius", "dropStrength", "dropEventID", "dropX", "dropZ",
-      "dropEventRadius", "dropEventStrength", "tileTexture", "cubeMap", "shallowColor", "deepColor",
-      "aboveWaterColorR", "aboveWaterColorG", "aboveWaterColorB", "caustics",
-      "reflection", "refraction", "followCamera", "activeObject",
-      "objectKind", "objectX", "objectY", "objectZ", "objectRadius",
-      "objectHalfSizeX", "objectHalfSizeY", "objectHalfSizeZ",
-      "objectPreviousX", "objectPreviousY", "objectPreviousZ",
-      "objectDriftX", "objectDriftY", "objectDriftZ",
-      "objectBobAmplitude", "objectBobSpeed", "objectDisplacementScale",
-      "computeBackend", "materialBackend",
-    ]);
-    hash = sceneCSSHashCollection(hash, bundle && bundle.postEffects, [
-      "kind", "threshold", "intensity", "radius", "scale", "bias", "saturation", "contrast", "exposure",
-    ]);
-    hash = sceneCSSHashCollection(hash, bundle && bundle.postFX, [
-      "kind", "threshold", "intensity", "radius", "scale", "bias", "saturation", "contrast", "exposure",
-    ]);
+    hash = sceneCSSHashCollection(hash, bundle && bundle.waterSystems, sceneCSSWaterInputKeys);
+    hash = sceneCSSHashCollection(hash, bundle && bundle.postEffects, sceneCSSPostEffectInputKeys);
+    hash = sceneCSSHashCollection(hash, bundle && bundle.postFX, sceneCSSPostEffectInputKeys);
     return String(hash);
   }
 
@@ -1403,7 +1405,7 @@
     for (let i = 0; i < ai.length; i += 1) alpha[i] = objects[ai[i]];
     for (let i = 0; i < di.length; i += 1) additive[i] = objects[di[i]];
     const spans = plan.opaqueSpans;
-    if (spans.length > 0 && opaque.every(function(object) { return Number.isFinite(object.depthCenter); })) {
+    if (spans.length > 0 && scenePlannerAllFiniteDepth(opaque)) {
       for (let s = 0; s < spans.length; s += 2) {
         scenePlannerSortOpaqueSpan(opaque, spans[s], spans[s + 1]);
       }
@@ -1412,6 +1414,13 @@
     if (alpha.length > 1) alpha.sort(sortFn);
     if (additive.length > 1) additive.sort(sortFn);
     return cached;
+  }
+
+  function scenePlannerAllFiniteDepth(list) {
+    for (let i = 0; i < list.length; i += 1) {
+      if (!Number.isFinite(list[i].depthCenter)) return false;
+    }
+    return true;
   }
 
   function prepareScenePBRPasses(bundle, reuse) {
@@ -1476,7 +1485,7 @@
     const keys = new Map();
     for (const object of opaque) keys.set(object, pipelineKey(object));
     // Board wire bundles omit depth metadata and require painter order.
-    if (opaque.every(function(object) { return Number.isFinite(object.depthCenter); })) opaque.sort(function(a, b) {
+    if (scenePlannerAllFiniteDepth(opaque)) opaque.sort(function(a, b) {
       const aOverride = isDepthOverride(a);
       const bOverride = isDepthOverride(b);
       if (aOverride || bOverride) return Number(aOverride) - Number(bOverride);
@@ -1692,15 +1701,15 @@
     return scenePlannerHashAny(hash, water || null, 0);
   }
 
+  function scenePlannerHashShadowMesh(next, object) {
+    if (!object || !object.castShadow) return next;
+    return scenePlannerHashMeshObject(next, object);
+  }
+
   function scenePlannerShadowHash(bundle) {
     let hash = 2166136261 >>> 0;
     hash = scenePlannerHashCollection(hash, bundle && bundle.lights, scenePlannerHashLight);
-    hash = scenePlannerHashCollection(hash, bundle && bundle.meshObjects, function(next, object) {
-      if (!object || !object.castShadow) {
-        return next;
-      }
-      return scenePlannerHashMeshObject(next, object);
-    });
+    hash = scenePlannerHashCollection(hash, bundle && bundle.meshObjects, scenePlannerHashShadowMesh);
     return String(hash);
   }
 

@@ -236,7 +236,7 @@ func CompileSelenaBundle(source []byte, materials ...SelenaMaterialOptions) ([]S
 // is not "points", or if the linked Selena bindings are too old to expose
 // surface-kind metadata.
 func CompileSelenaPoints(source []byte, opts SelenaMaterialOptions) (CustomMaterial, bindings.Layout, error) {
-	result, err := selenaCompile(source, selena.CompileOptions{
+	result, err := compileSelenaCached(source, selena.CompileOptions{
 		Material:              opts.Material,
 		SpecularMRT:           opts.SpecularMRT,
 		Targets:               selenaMaterialTargets(opts),
@@ -285,7 +285,7 @@ func CompileSelenaParticleRender(source []byte, opts SelenaMaterialOptions) (Cus
 // An error is returned if the compiled material's kind is not "post", or if the
 // linked Selena bindings are too old to expose surface-kind metadata.
 func CompileSelenaPost(source []byte, opts SelenaMaterialOptions) (CustomMaterial, bindings.Layout, error) {
-	result, err := selenaCompile(source, selena.CompileOptions{
+	result, err := compileSelenaCached(source, selena.CompileOptions{
 		Material:              opts.Material,
 		SpecularMRT:           opts.SpecularMRT,
 		Targets:               selenaMaterialTargets(opts),

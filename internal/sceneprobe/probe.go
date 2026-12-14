@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"m31labs.dev/gosx/internal/scenechunks"
 )
 
 type Texture struct{ URI string }
@@ -78,6 +80,13 @@ type Record struct {
 	PreviewTransforms    Presence `json:"previewTransforms"`
 	PreviewTimes         Presence `json:"previewTimes"`
 	PreviewValues        Presence `json:"previewValues"`
+
+	HairSSS        json.RawMessage `json:"hairSSS"`
+	HairSSSKebab   json.RawMessage `json:"hair-sss"`
+	ElioVFX        json.RawMessage `json:"elioVFX"`
+	ElioVFXKebab   json.RawMessage `json:"elio-vfx"`
+	ElioSynth      json.RawMessage `json:"elioSynth"`
+	ElioSynthKebab json.RawMessage `json:"elio-synth"`
 }
 
 func (rec Record) NeedsDecompress() bool {
@@ -170,10 +179,37 @@ func (p *Probe) HasExperience() bool {
 	return false
 }
 
+// LazyFields captures raw feature-toggle JSON blobs during the single Probe decode.
+type LazyFields struct {
+	VisBuffer             json.RawMessage `json:"visBuffer"`
+	VSM                   json.RawMessage `json:"vsm"`
+	TAAU                  json.RawMessage `json:"taau"`
+	HairSSS               json.RawMessage `json:"hairSSS"`
+	HairSSSKebab          json.RawMessage `json:"hair-sss"`
+	GPUBVH                json.RawMessage `json:"gpuBVH"`
+	GPUBVHKebab           json.RawMessage `json:"gpu-bvh"`
+	GI                    json.RawMessage `json:"gi"`
+	PathTracer            json.RawMessage `json:"pathTracer"`
+	ElioVFX               json.RawMessage `json:"elioVFX"`
+	ElioVFXKebab          json.RawMessage `json:"elio-vfx"`
+	ElioSynth             json.RawMessage `json:"elioSynth"`
+	ElioSynthKebab        json.RawMessage `json:"elio-synth"`
+	FloatingOrigin        json.RawMessage `json:"floatingOrigin"`
+	FloatingOriginKebab   json.RawMessage `json:"floating-origin"`
+	WorldStream           json.RawMessage `json:"worldStream"`
+	WorldStreamKebab      json.RawMessage `json:"world-stream"`
+	PipelineIDBCache      json.RawMessage `json:"pipelineIDBCache"`
+	PipelineIDBCacheKebab json.RawMessage `json:"pipeline-idb-cache"`
+	AreaLights            json.RawMessage `json:"areaLights"`
+}
+
 type Probe struct {
 	experienceFields
+	LazyFields
 	ComputeChunk, DecompressChunk, WebGPU, WebGL bool            `json:"-"`
 	MaterialMotion                               bool            `json:"-"`
+	wboit, htmlSurface, domRegions               bool            `json:"-"`
+	lazyFlags                                    map[string]bool `json:"-"`
 	MaterialMotionProgram                        json.RawMessage `json:"materialMotionProgram,omitempty"`
 
 	Controls string
@@ -181,6 +217,10 @@ type Probe struct {
 	Scene                                                                                                                                    *Probe
 	ParticleBursts, Timelines, ControlZoom, ModelPreparation                                                                                 bool
 	PostEffects, PostFX                                                                                                                      json.RawMessage
+	HTML                                                                                                                                     json.RawMessage `json:"html"`
+	Scene3DRules                                                                                                                             json.RawMessage `json:"scene3dRules"`
+	Scene3DBindings                                                                                                                          json.RawMessage `json:"scene3dBindings"`
+	CSSUniforms                                                                                                                              json.RawMessage `json:"cssUniforms"`
 	ForceWebGL, RequireWebGL, PreferCanvas                                                                                                   bool
 	PreferWebGL                                                                                                                              *bool
 	BackendCaps                                                                                                                              *struct{ Capable []string }
@@ -192,6 +232,7 @@ type Probe struct {
 	Deformables                                                                                                                              []struct{ Enabled *bool }
 	Animations                                                                                                                               []Clip
 	Environment                                                                                                                              struct {
+		LazyFields
 		EnvMap            string
 		IBL               IBLTextures
 		Probes            []struct{ IBL IBLTextures }
@@ -538,7 +579,197 @@ func Decode(raw json.RawMessage) *Probe {
 	p.ComputeChunk = p.NeedsCompute()
 	p.DecompressChunk = p.NeedsDecompress()
 	p.WebGPU, p.WebGL = p.Backends()
+	p.finalizeDerived()
 	return p
+}
+
+func (p *Probe) NeedsWBOIT() bool       { return p != nil && p.wboit }
+func (p *Probe) NeedsHTMLSurface() bool { return p != nil && p.htmlSurface }
+func (p *Probe) NeedsDOMRegions() bool  { return p != nil && p.domRegions }
+func (p *Probe) LazyChunkFlags() map[string]bool {
+	if p == nil || len(p.lazyFlags) == 0 {
+		return nil
+	}
+	return p.lazyFlags
+}
+
+func probeNonNullPresent(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) && !bytes.Equal(trimmed, []byte("[]")) && !bytes.Equal(trimmed, []byte("{}"))
+}
+
+func probeLazyFieldEnabled(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("false")) {
+		return false
+	}
+	if bytes.Equal(trimmed, []byte("true")) {
+		return true
+	}
+	if trimmed[0] != '{' {
+		return false
+	}
+	var opt struct {
+		Enabled bool `json:"enabled"`
+	}
+	return json.Unmarshal(trimmed, &opt) == nil && opt.Enabled
+}
+
+func probeLazyFieldTwo(primary, fallback json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(primary)
+	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		return probeLazyFieldEnabled(primary)
+	}
+	return probeLazyFieldEnabled(fallback)
+}
+
+func probeHasNonEmptyArray(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) <= 2 || trimmed[0] != '[' {
+		return false
+	}
+	var items []json.RawMessage
+	return json.Unmarshal(trimmed, &items) == nil && len(items) > 0
+}
+
+func (p *Probe) finalizeDerived() {
+	if p == nil {
+		return
+	}
+	p.wboit, p.htmlSurface, p.domRegions, p.lazyFlags = false, false, false, nil
+	addLazy := func(key string) {
+		if p.lazyFlags == nil {
+			p.lazyFlags = map[string]bool{}
+		}
+		p.lazyFlags[key] = true
+	}
+	scanLazy := func(lf *LazyFields) {
+		if probeLazyFieldEnabled(lf.VisBuffer) {
+			addLazy(scenechunks.VisBuffer)
+		}
+		if probeLazyFieldEnabled(lf.VSM) {
+			addLazy(scenechunks.VSM)
+		}
+		if probeLazyFieldEnabled(lf.TAAU) {
+			addLazy(scenechunks.TAAU)
+		}
+		if probeLazyFieldTwo(lf.HairSSS, lf.HairSSSKebab) || probeHasNonEmptyArray(lf.AreaLights) {
+			addLazy(scenechunks.HairSSS)
+		}
+		if probeLazyFieldTwo(lf.GPUBVH, lf.GPUBVHKebab) {
+			addLazy(scenechunks.GPUBVH)
+		}
+		if probeLazyFieldEnabled(lf.GI) {
+			addLazy(scenechunks.GI)
+			addLazy(scenechunks.GPUBVH)
+		}
+		if probeLazyFieldEnabled(lf.PathTracer) {
+			addLazy(scenechunks.PathTracer)
+			addLazy(scenechunks.GPUBVH)
+		}
+		if probeLazyFieldTwo(lf.ElioVFX, lf.ElioVFXKebab) {
+			addLazy(scenechunks.ElioVFX)
+		}
+		if probeLazyFieldTwo(lf.ElioSynth, lf.ElioSynthKebab) {
+			addLazy(scenechunks.ElioSynth)
+		}
+		if probeLazyFieldTwo(lf.FloatingOrigin, lf.FloatingOriginKebab) || probeLazyFieldTwo(lf.WorldStream, lf.WorldStreamKebab) {
+			addLazy(scenechunks.WorldStream)
+		}
+		if probeLazyFieldTwo(lf.PipelineIDBCache, lf.PipelineIDBCacheKebab) {
+			addLazy(scenechunks.PipelineIDBCache)
+		}
+	}
+	scanLazy(&p.LazyFields)
+	scanLazy(&p.Environment.LazyFields)
+	for _, rec := range p.Materials {
+		if probeLazyFieldTwo(rec.HairSSS, rec.HairSSSKebab) {
+			addLazy(scenechunks.HairSSS)
+		}
+		if probeLazyFieldTwo(rec.ElioSynth, rec.ElioSynthKebab) {
+			addLazy(scenechunks.ElioSynth)
+		}
+	}
+	for _, rec := range p.Objects {
+		if probeLazyFieldTwo(rec.HairSSS, rec.HairSSSKebab) {
+			addLazy(scenechunks.HairSSS)
+		}
+		if probeLazyFieldTwo(rec.ElioSynth, rec.ElioSynthKebab) {
+			addLazy(scenechunks.ElioSynth)
+		}
+	}
+	for _, rec := range p.ComputeParticles {
+		if probeLazyFieldTwo(rec.ElioVFX, rec.ElioVFXKebab) {
+			addLazy(scenechunks.ElioVFX)
+		}
+	}
+	if probeNonNullPresent(p.Scene3DRules) || probeNonNullPresent(p.Scene3DBindings) || probeNonNullPresent(p.CSSUniforms) {
+		p.domRegions = true
+	}
+	if len(bytes.TrimSpace(p.HTML)) > 2 {
+		var entries []struct {
+			Mode        string          `json:"mode"`
+			Interactive bool            `json:"interactive"`
+			WheelScroll bool            `json:"wheelScroll"`
+			TextQuad    json.RawMessage `json:"textQuad"`
+		}
+		if json.Unmarshal(p.HTML, &entries) == nil {
+			for _, item := range entries {
+				if strings.EqualFold(strings.TrimSpace(item.Mode), "texture") || item.Interactive || item.WheelScroll || probeNonNullPresent(item.TextQuad) {
+					p.htmlSurface = true
+					break
+				}
+			}
+		}
+	}
+	for _, rawFX := range []json.RawMessage{p.PostEffects, p.PostFX} {
+		trimmedFX := bytes.TrimSpace(rawFX)
+		if len(trimmedFX) <= 2 || trimmedFX[0] != '[' {
+			continue
+		}
+		var items []json.RawMessage
+		if json.Unmarshal(trimmedFX, &items) != nil {
+			continue
+		}
+		for _, item := range items {
+			var fx struct {
+				Kind       string          `json:"kind"`
+				Enabled    *bool           `json:"enabled"`
+				DOMRegions json.RawMessage `json:"domRegions"`
+			}
+			if json.Unmarshal(item, &fx) != nil {
+				continue
+			}
+			kind := strings.TrimSpace(fx.Kind)
+			enabled := fx.Enabled == nil || *fx.Enabled
+			if enabled && strings.EqualFold(kind, "wboit") {
+				p.wboit = true
+			}
+			if enabled && strings.EqualFold(kind, scenechunks.TAAU) {
+				addLazy(scenechunks.TAAU)
+			}
+			if probeNonNullPresent(fx.DOMRegions) {
+				p.domRegions = true
+			}
+		}
+	}
+	if p.Scene != nil {
+		p.Scene.finalizeDerived()
+		if p.Scene.wboit {
+			p.wboit = true
+		}
+		if p.Scene.htmlSurface {
+			p.htmlSurface = true
+		}
+		if p.Scene.domRegions {
+			p.domRegions = true
+		}
+		for k, v := range p.Scene.lazyFlags {
+			if v {
+				addLazy(k)
+			}
+		}
+	}
 }
 
 func (p *Probe) Backends() (webgpu, webgl bool) {

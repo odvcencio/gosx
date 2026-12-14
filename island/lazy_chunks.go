@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"m31labs.dev/gosx/internal/scenechunks"
+	"m31labs.dev/gosx/internal/sceneprobe"
 )
 
 // Content-gated Scene3D feature keys from the shared registry.
@@ -219,10 +220,10 @@ func (r *Renderer) Scene3DLazyChunkFlags() map[string]bool {
 	var merged map[string]bool
 	for i := range r.manifest.Engines {
 		entry := &r.manifest.Engines[i]
-		if !strings.EqualFold(strings.TrimSpace(entry.Component), "GoSXScene3D") {
+		if !strings.EqualFold(strings.TrimSpace(entry.Component), "GoSXScene3D") || len(entry.Props) == 0 {
 			continue
 		}
-		detected := DetectLazyChunkFlags(entry.Props)
+		detected := sceneProbe(entry).LazyChunkFlags()
 		if len(detected) == 0 {
 			continue
 		}
@@ -243,170 +244,18 @@ func (r *Renderer) Scene3DLazyChunkFlags() map[string]bool {
 // when no Lazy features are opted in.
 func DetectLazyChunkFlags(propsJSON []byte) map[string]bool {
 	trimmed := bytes.TrimSpace(propsJSON)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
+	if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
 		return nil
 	}
-	var root rawLazyChunkEnvelope
-	if json.Unmarshal(trimmed, &root) != nil {
+	detected := sceneprobe.Decode(trimmed).LazyChunkFlags()
+	if len(detected) == 0 {
 		return nil
 	}
-	var flags map[string]bool
-	add := func(key string) {
-		if flags == nil {
-			flags = map[string]bool{}
-		}
-		flags[key] = true
-	}
-	collectLazyChunkEnvelope(&root, add)
-	if root.Environment != nil {
-		collectLazyChunkEnvelope(root.Environment, add)
-	}
-	if root.Scene != nil {
-		collectLazyChunkEnvelope(root.Scene, add)
-		if root.Scene.Environment != nil {
-			collectLazyChunkEnvelope(root.Scene.Environment, add)
+	flags := make(map[string]bool, len(detected))
+	for k, v := range detected {
+		if v {
+			flags[k] = true
 		}
 	}
 	return flags
-}
-
-type rawLazyChunkPostEffect struct {
-	Kind    string `json:"kind"`
-	Enabled *bool  `json:"enabled"`
-}
-
-type rawLazyChunkNode struct {
-	HairSSS        json.RawMessage `json:"hairSSS"`
-	HairSSSKebab   json.RawMessage `json:"hair-sss"`
-	ElioVFX        json.RawMessage `json:"elioVFX"`
-	ElioVFXKebab   json.RawMessage `json:"elio-vfx"`
-	ElioSynth      json.RawMessage `json:"elioSynth"`
-	ElioSynthKebab json.RawMessage `json:"elio-synth"`
-}
-
-type rawLazyChunkEnvelope struct {
-	VisBuffer             json.RawMessage          `json:"visBuffer"`
-	VSM                   json.RawMessage          `json:"vsm"`
-	TAAU                  json.RawMessage          `json:"taau"`
-	HairSSS               json.RawMessage          `json:"hairSSS"`
-	HairSSSKebab          json.RawMessage          `json:"hair-sss"`
-	GPUBVH                json.RawMessage          `json:"gpuBVH"`
-	GPUBVHKebab           json.RawMessage          `json:"gpu-bvh"`
-	GI                    json.RawMessage          `json:"gi"`
-	PathTracer            json.RawMessage          `json:"pathTracer"`
-	ElioVFX               json.RawMessage          `json:"elioVFX"`
-	ElioVFXKebab          json.RawMessage          `json:"elio-vfx"`
-	ElioSynth             json.RawMessage          `json:"elioSynth"`
-	ElioSynthKebab        json.RawMessage          `json:"elio-synth"`
-	FloatingOrigin        json.RawMessage          `json:"floatingOrigin"`
-	FloatingOriginKebab   json.RawMessage          `json:"floating-origin"`
-	WorldStream           json.RawMessage          `json:"worldStream"`
-	WorldStreamKebab      json.RawMessage          `json:"world-stream"`
-	PipelineIDBCache      json.RawMessage          `json:"pipelineIDBCache"`
-	PipelineIDBCacheKebab json.RawMessage          `json:"pipeline-idb-cache"`
-	AreaLights            []json.RawMessage        `json:"areaLights"`
-	PostEffects           []rawLazyChunkPostEffect `json:"postEffects"`
-	PostFX                []rawLazyChunkPostEffect `json:"postFX"`
-	Materials             []rawLazyChunkNode       `json:"materials"`
-	Objects               []rawLazyChunkNode       `json:"objects"`
-	ComputeParticles      []rawLazyChunkNode       `json:"computeParticles"`
-	Environment           *rawLazyChunkEnvelope    `json:"environment"`
-	Scene                 *rawLazyChunkEnvelope    `json:"scene"`
-}
-
-func collectLazyChunkEnvelope(env *rawLazyChunkEnvelope, add func(string)) {
-	if env == nil {
-		return
-	}
-	if isLazyFieldEnabled(env.VisBuffer) {
-		add(LazyChunkVisBuffer)
-	}
-	if isLazyFieldEnabled(env.VSM) {
-		add(LazyChunkVSM)
-	}
-	if isLazyFieldEnabled(env.TAAU) || hasLazyPostEffect(env.PostEffects, LazyChunkTAAU) || hasLazyPostEffect(env.PostFX, LazyChunkTAAU) {
-		add(LazyChunkTAAU)
-	}
-	if isLazyFieldEnabledTwo(env.HairSSS, env.HairSSSKebab) || len(env.AreaLights) > 0 || anyNodeLazyField(env.Materials, env.Objects, func(n rawLazyChunkNode) bool {
-		return isLazyFieldEnabledTwo(n.HairSSS, n.HairSSSKebab)
-	}) {
-		add(LazyChunkHairSSS)
-	}
-	if isLazyFieldEnabledTwo(env.GPUBVH, env.GPUBVHKebab) {
-		add(LazyChunkGPUBVH)
-	}
-	if isLazyFieldEnabled(env.GI) {
-		add(LazyChunkGI)
-		add(LazyChunkGPUBVH)
-	}
-	if isLazyFieldEnabled(env.PathTracer) {
-		add(LazyChunkPathTracer)
-		add(LazyChunkGPUBVH)
-	}
-	if isLazyFieldEnabledTwo(env.ElioVFX, env.ElioVFXKebab) || anyNodeLazyField(env.ComputeParticles, nil, func(n rawLazyChunkNode) bool {
-		return isLazyFieldEnabledTwo(n.ElioVFX, n.ElioVFXKebab)
-	}) {
-		add(LazyChunkElioVFX)
-	}
-	if isLazyFieldEnabledTwo(env.ElioSynth, env.ElioSynthKebab) || anyNodeLazyField(env.Materials, env.Objects, func(n rawLazyChunkNode) bool {
-		return isLazyFieldEnabledTwo(n.ElioSynth, n.ElioSynthKebab)
-	}) {
-		add(LazyChunkElioSynth)
-	}
-	if isLazyFieldEnabledTwo(env.FloatingOrigin, env.FloatingOriginKebab) || isLazyFieldEnabledTwo(env.WorldStream, env.WorldStreamKebab) {
-		add(LazyChunkWorldStream)
-	}
-	if isLazyFieldEnabledTwo(env.PipelineIDBCache, env.PipelineIDBCacheKebab) {
-		add(LazyChunkPipelineIDBCache)
-	}
-}
-
-func anyNodeLazyField(a, b []rawLazyChunkNode, match func(rawLazyChunkNode) bool) bool {
-	for i := range a {
-		if match(a[i]) {
-			return true
-		}
-	}
-	for i := range b {
-		if match(b[i]) {
-			return true
-		}
-	}
-	return false
-}
-
-func hasLazyPostEffect(effects []rawLazyChunkPostEffect, kind string) bool {
-	for _, fx := range effects {
-		if strings.EqualFold(strings.TrimSpace(fx.Kind), kind) && (fx.Enabled == nil || *fx.Enabled) {
-			return true
-		}
-	}
-	return false
-}
-
-func isLazyFieldEnabledTwo(primary, fallback json.RawMessage) bool {
-	if len(bytes.TrimSpace(primary)) > 0 && !bytes.Equal(bytes.TrimSpace(primary), []byte("null")) {
-		return isLazyFieldEnabled(primary)
-	}
-	return isLazyFieldEnabled(fallback)
-}
-
-func isLazyFieldEnabled(raw json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("false")) {
-		return false
-	}
-	if bytes.Equal(trimmed, []byte("true")) {
-		return true
-	}
-	if trimmed[0] != '{' {
-		return false
-	}
-	var opt struct {
-		Enabled bool `json:"enabled"`
-	}
-	if json.Unmarshal(trimmed, &opt) != nil {
-		return false
-	}
-	return opt.Enabled
 }

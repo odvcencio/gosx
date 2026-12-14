@@ -99,6 +99,7 @@ func selenaUniforms(layout bindings.Layout, overrides map[string]any) map[string
 	if out == nil {
 		out = make(map[string]any, len(overrides))
 	}
+	fields := selenaLayoutFieldMap(layout)
 	//gosx:allow map-range copies each entry independently; order does not matter
 	for name, value := range overrides {
 		if strings.TrimSpace(name) == "" {
@@ -108,7 +109,16 @@ func selenaUniforms(layout bindings.Layout, overrides map[string]any) map[string
 		// strings) to numeric slices locally so selena v0.9.0 packing works
 		// identically to newer local selena. On error keep the cloned
 		// original; layout validation surfaces the clear error.
-		if normalized, err := normalizeSelenaUniformForLayout(layout, name, value); err == nil {
+		var (
+			normalized any
+			err        error
+		)
+		if field, ok := fields[name]; ok {
+			normalized, err = normalizeSelenaUniformValueForField(field, value)
+		} else {
+			normalized, err = normalizeSelenaUnknownUniformValue(value)
+		}
+		if err == nil {
 			out[name] = normalized
 		} else {
 			out[name] = cloneSelenaUniformValue(value)

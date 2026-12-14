@@ -61,8 +61,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/andybalholm/brotli"
 	esbuild "github.com/evanw/esbuild/pkg/api"
@@ -885,18 +888,64 @@ func brotliCompress(raw []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+func runWorkerPool(n int, fn func(i int) error) error {
+	if n <= 0 {
+		return nil
+	}
+	if n == 1 {
+		return fn(0)
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > n {
+		workers = n
+	}
+	var next atomic.Int64
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= n {
+					return
+				}
+				errs[i] = fn(i)
+			}
+		}()
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func compressedSidecars(filePath, code string) ([]sidecar, error) {
 	raw := []byte(code)
 	if len(raw) == 0 {
 		return nil, nil
 	}
-	gz, err := gzipCompress(raw)
-	if err != nil {
-		return nil, fmt.Errorf("gzip %s: %w", filePath, err)
+	var (
+		gz, br       []byte
+		gzErr, brErr error
+		wg           sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() { defer wg.Done(); gz, gzErr = gzipCompress(raw) }()
+	go func() { defer wg.Done(); br, brErr = brotliCompress(raw) }()
+	wg.Wait()
+	if gzErr != nil {
+		return nil, fmt.Errorf("gzip %s: %w", filePath, gzErr)
 	}
-	br, err := brotliCompress(raw)
-	if err != nil {
-		return nil, fmt.Errorf("brotli %s: %w", filePath, err)
+	if brErr != nil {
+		return nil, fmt.Errorf("brotli %s: %w", filePath, brErr)
 	}
 	sidecars := []sidecar{
 		{path: filePath + ".gz", bytes: gz},
@@ -1071,6 +1120,10 @@ func compactedMapJSON(file string, sources, sourcesContent []string, mappings st
 }
 
 func buildCompactedBundle(dir string, entry output) (builtBundle, error) {
+	return buildCompactedBundleWithMap(dir, entry, true)
+}
+
+func buildCompactedBundleWithMap(dir string, entry output, needMap bool) (builtBundle, error) {
 	type section struct {
 		label     string
 		raw       string
@@ -1088,7 +1141,7 @@ func buildCompactedBundle(dir string, entry output) (builtBundle, error) {
 		return builtBundle{}, err
 	}
 	if allTypeScript {
-		return buildCompactedTypeScriptChunk(dir, entry)
+		return buildCompactedTypeScriptChunkWithMap(dir, entry, needMap)
 	}
 
 	sections := make([]section, 0, len(entry.sources))
@@ -1122,16 +1175,18 @@ func buildCompactedBundle(dir string, entry output) (builtBundle, error) {
 			// the whole chunk's. A .js source beside a .ts source must never
 			// reach the TypeScript parser: reparsing `a < b > (c)` as a
 			// generic-argument call silently drops the comparison against b.
-			erased, mappings, err := transpileSource(src, bodyForCompaction)
+			erased, mappings, err := transpileSourceWithMap(src, bodyForCompaction, needMap)
 			if err != nil {
 				return builtBundle{}, err
 			}
-			origins, err := firstOriginalLinePerGeneratedLine(mappings)
-			if err != nil {
-				return builtBundle{}, fmt.Errorf("decode transpile map for %s: %w", src.rel, err)
-			}
 			bodyForCompaction = erased
-			lineOrigins = origins
+			if needMap {
+				origins, err := firstOriginalLinePerGeneratedLine(mappings)
+				if err != nil {
+					return builtBundle{}, fmt.Errorf("decode transpile map for %s: %w", src.rel, err)
+				}
+				lineOrigins = origins
+			}
 		}
 
 		compactedSection := compactSource(bodyForCompaction)
@@ -1164,17 +1219,24 @@ func buildCompactedBundle(dir string, entry output) (builtBundle, error) {
 	for index, sec := range sections {
 		if index > 0 && code.Len() != 0 {
 			code.WriteByte('\n')
-			lines = append(lines, nil)
+			if needMap {
+				lines = append(lines, nil)
+			}
 		}
 		code.WriteString(sec.compacted.code)
-		for _, originalLine := range sec.compacted.lineMap {
-			lines = append(lines, &mappingLine{source: index, originalLine: originalLine})
+		if needMap {
+			for _, originalLine := range sec.compacted.lineMap {
+				lines = append(lines, &mappingLine{source: index, originalLine: originalLine})
+			}
 		}
 	}
 
 	joined := code.String()
 	if !strings.HasSuffix(joined, "\n") {
 		joined += "\n"
+	}
+	if !needMap {
+		return builtBundle{code: joined}, nil
 	}
 
 	sources := make([]string, 0, len(sections))
@@ -1200,6 +1262,10 @@ func buildCompactedBundle(dir string, entry output) (builtBundle, error) {
 // the chunk's erase map to a line in the joined body, and then through the
 // section offsets to (source, line within that source).
 func buildCompactedTypeScriptChunk(dir string, entry output) (builtBundle, error) {
+	return buildCompactedTypeScriptChunkWithMap(dir, entry, true)
+}
+
+func buildCompactedTypeScriptChunkWithMap(dir string, entry output, needMap bool) (builtBundle, error) {
 	labels := make([]string, 0, len(entry.sources))
 	raws := make([]string, 0, len(entry.sources))
 	for _, src := range entry.sources {
@@ -1225,16 +1291,23 @@ func buildCompactedTypeScriptChunk(dir string, entry output) (builtBundle, error
 		}
 	}
 	joinedRaw, sectionStartLines := joinChunkSources(buildSources)
-	erased, mappings, err := transpileChunkBody(entry, joinedRaw, labels, sectionStartLines)
+	erased, mappings, err := transpileChunkBodyWithMap(entry, joinedRaw, labels, sectionStartLines, needMap)
 	if err != nil {
 		return builtBundle{}, err
+	}
+	compactedChunk := compactSource(erased)
+	code := compactedChunk.code
+	if !strings.HasSuffix(code, "\n") {
+		code += "\n"
+	}
+	if !needMap {
+		return builtBundle{code: code}, nil
 	}
 	erasedToJoined, err := firstOriginalLinePerGeneratedLine(mappings)
 	if err != nil {
 		return builtBundle{}, fmt.Errorf("decode transpile map for chunk %s: %w", entry.name, err)
 	}
 
-	compactedChunk := compactSource(erased)
 	lines := make([]*mappingLine, 0, len(compactedChunk.lineMap))
 	lastJoined := 0
 	for _, erasedLine := range compactedChunk.lineMap {
@@ -1243,11 +1316,6 @@ func buildCompactedTypeScriptChunk(dir string, entry output) (builtBundle, error
 		}
 		sectionIndex, lineWithin := sectionForJoinedLine(sectionStartLines, lastJoined)
 		lines = append(lines, &mappingLine{source: sectionIndex, originalLine: lineWithin})
-	}
-
-	code := compactedChunk.code
-	if !strings.HasSuffix(code, "\n") {
-		code += "\n"
 	}
 	m := compactedMapJSON(entry.name, labels, raws, encodeMappings(lines))
 	return builtBundle{code: code, m: m}, nil
@@ -1265,14 +1333,23 @@ func buildCompactedTypeScriptChunk(dir string, entry output) (builtBundle, error
 // .js source's `a < b > (c)` as a generic-argument call and silently drop
 // the comparison against b.
 func minifyESBuild(entry output, built builtBundle) (builtBundle, error) {
-	dataURL := "data:application/json;base64," + base64.StdEncoding.EncodeToString([]byte(built.m))
+	return minifyESBuildWithMap(entry, built, true)
+}
+
+func minifyESBuildWithMap(entry output, built builtBundle, needMap bool) (builtBundle, error) {
 	code := built.code
 	if entry.name == "bootstrap-feature-scene3d-webgl.js" {
 		code = packBuiltinGLSL(code)
 	} else if entry.name == "bootstrap-feature-scene3d-webgpu.js" || entry.name == "bootstrap-feature-scene3d-webgpu-water.js" || entry.name == "bootstrap-feature-scene3d-compute.js" || entry.name == "bootstrap-feature-scene3d-postfx-webgpu.js" {
 		code = packBuiltinWGSL(code)
 	}
-	input := code + "\n//# sourceMappingURL=" + dataURL
+	input := code
+	sourcemap := esbuild.SourceMapNone
+	if needMap {
+		dataURL := "data:application/json;base64," + base64.StdEncoding.EncodeToString([]byte(built.m))
+		input = code + "\n//# sourceMappingURL=" + dataURL
+		sourcemap = esbuild.SourceMapExternal
+	}
 	options := esbuild.TransformOptions{
 		Charset:           esbuild.CharsetUTF8,
 		LegalComments:     esbuild.LegalCommentsNone,
@@ -1281,7 +1358,7 @@ func minifyESBuild(entry output, built builtBundle) (builtBundle, error) {
 		MinifyIdentifiers: true,
 		MinifySyntax:      true,
 		Sourcefile:        entry.name,
-		Sourcemap:         esbuild.SourceMapExternal,
+		Sourcemap:         sourcemap,
 		Target:            esbuild.ES2020,
 	}
 	if entry.name == "bootstrap-feature-scene3d-crowd.js" || entry.name == "bootstrap-feature-scene3d-terrain.js" {
@@ -1297,6 +1374,9 @@ func minifyESBuild(entry output, built builtBundle) (builtBundle, error) {
 	result := esbuild.Transform(input, options)
 	if len(result.Errors) > 0 {
 		return builtBundle{}, fmt.Errorf("esbuild %s: %s", entry.name, result.Errors[0].Text)
+	}
+	if !needMap {
+		return builtBundle{code: string(result.Code)}, nil
 	}
 	m, err := normalizeESBuildMap(result.Map, entry.name)
 	if err != nil {
@@ -1397,13 +1477,14 @@ func writeBundleMap(path, sourceMap string) error {
 }
 
 func buildBundle(dir string, entry output, minifier string, debugSourcemaps bool) (builtBundle, error) {
-	built, err := buildCompactedBundle(dir, entry)
+	needMap := debugSourcemaps || minifier != "esbuild" || !compactSceneRelease(entry.name)
+	built, err := buildCompactedBundleWithMap(dir, entry, needMap)
 	if err != nil {
 		return builtBundle{}, err
 	}
 	switch minifier {
 	case "esbuild":
-		minified, err := minifyESBuild(entry, built)
+		minified, err := minifyESBuildWithMap(entry, built, needMap)
 		if err != nil {
 			return builtBundle{}, err
 		}
@@ -1487,7 +1568,8 @@ func emitBundles(dir, out, minifier string, debugSourcemaps bool) error {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	for _, entry := range outputs {
+	return runWorkerPool(len(outputs), func(i int) error {
+		entry := outputs[i]
 		built, err := buildBundle(dir, entry, minifier, debugSourcemaps)
 		if err != nil {
 			return err
@@ -1499,11 +1581,8 @@ func emitBundles(dir, out, minifier string, debugSourcemaps bool) error {
 		if err := writeBundleMap(bundlePath+".map", built.m); err != nil {
 			return err
 		}
-		if err := writeCompressedSidecars(bundlePath, built.code); err != nil {
-			return err
-		}
-	}
-	return nil
+		return writeCompressedSidecars(bundlePath, built.code)
+	})
 }
 
 // checkedInFiles lists the files of a bundle path that someone committed or
@@ -1667,14 +1746,19 @@ func Run(args []string) error {
 		if current, _ := os.ReadFile(manifestPath); string(current) != manifest {
 			recordStale(chunksManifestRel)
 		}
-		for _, entry := range outputs {
-			// Compile every bundle so a broken source fails --check, and
-			// remember it for the bundle lock.
-			next, err := buildBundle(dir, entry, *minifier, debugSourcemaps)
+		builtList := make([]builtBundle, len(outputs))
+		if err := runWorkerPool(len(outputs), func(i int) error {
+			next, err := buildBundle(dir, outputs[i], *minifier, debugSourcemaps)
 			if err != nil {
 				return err
 			}
-			compiled[entry.name] = next
+			builtList[i] = next
+			return nil
+		}); err != nil {
+			return err
+		}
+		for i, entry := range outputs {
+			compiled[entry.name] = builtList[i]
 			if present := checkedInFiles(filepath.Join(dir, entry.name)); len(present) > 0 {
 				recordStale(entry.name + " (not committed: remove " + strings.Join(present, ", ") + ")")
 			}
@@ -1709,12 +1793,19 @@ func Run(args []string) error {
 	if err := os.WriteFile(manifestPath, []byte(manifest), 0o644); err != nil {
 		return err
 	}
-	for _, entry := range outputs {
-		built, err := buildBundle(dir, entry, *minifier, debugSourcemaps)
+	builtList := make([]builtBundle, len(outputs))
+	if err := runWorkerPool(len(outputs), func(i int) error {
+		built, err := buildBundle(dir, outputs[i], *minifier, debugSourcemaps)
 		if err != nil {
 			return err
 		}
-		compiled[entry.name] = built
+		builtList[i] = built
+		return nil
+	}); err != nil {
+		return err
+	}
+	for i, entry := range outputs {
+		compiled[entry.name] = builtList[i]
 		// Remove files an older build wrote. Bundles are compiled, not committed.
 		for _, stale := range checkedInFiles(filepath.Join(dir, entry.name)) {
 			if err := os.Remove(stale); err != nil {

@@ -3493,34 +3493,16 @@
         var ownerKey = drawSlot++;
         var owner = drawState.boardTextOwners.get(ownerKey);
         if (!owner) { owner = {}; drawState.boardTextOwners.set(ownerKey, owner); }
+        var ms = drawState.meshState, vU = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST;
         var uniformData = sceneSelenaUniformData(boardTextMaterial, null, null, drawState.selenaState.frame);
-        var uniformBuffer = wgpuCachedTrackedBuffer(drawState.meshState, device,
-          owner, "_gosxBoardTextUniform", uniformData,
-          GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, true
-        );
-        var posBuffer = wgpuCachedTrackedBuffer(drawState.meshState, device,
-          owner, "_gosxBoardTextPos", new Float32Array(positions),
-          GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, true
-        );
-        var uvBuffer = wgpuCachedTrackedBuffer(drawState.meshState, device,
-          owner, "_gosxBoardTextUV", new Float32Array(uvs),
-          GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST, true
-        );
+        var uniformBuffer = wgpuCachedTrackedBuffer(ms, device, owner, "_gosxBoardTextUniform", uniformData, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, true);
+        var posBuffer = wgpuCachedTrackedBuffer(ms, device, owner, "_gosxBoardTextPos", new Float32Array(positions), vU, true);
+        var uvBuffer = wgpuCachedTrackedBuffer(ms, device, owner, "_gosxBoardTextUV", new Float32Array(uvs), vU, true);
         if (!uniformBuffer || !posBuffer || !uvBuffer) continue;
-
-        var bindGroup = device.createBindGroup({
-          layout: resource.bindGroupLayout,
-          entries: [
-            { binding: 0, resource: { buffer: uniformBuffer } },
-            { binding: 1, resource: atlas.view },
-            { binding: 2, resource: drawState.gpuRes.linearSampler },
-          ],
-        });
-
-        if (!pipelineSet) {
-          pass.setPipeline(wgpuRequirePipeline(resource.pipeline));
-          pipelineSet = true;
-        }
+        var bindGroup = device.createBindGroup({ layout: resource.bindGroupLayout, entries: [
+          { binding: 0, resource: { buffer: uniformBuffer } }, { binding: 1, resource: atlas.view }, { binding: 2, resource: drawState.gpuRes.linearSampler },
+        ] });
+        if (!pipelineSet) { pass.setPipeline(wgpuRequirePipeline(resource.pipeline)); pipelineSet = true; }
         pass.setBindGroup(0, bindGroup);
         pass.setVertexBuffer(0, posBuffer);
         pass.setVertexBuffer(1, uvBuffer);

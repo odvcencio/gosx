@@ -1,7 +1,6 @@
 package scene
 
 import (
-	"encoding/binary"
 	"math"
 )
 
@@ -170,11 +169,6 @@ func compressFloat64Array(data []float64, bitWidth int) []CompressedArray {
 		packed := make([]byte, packedSizeScene(count, bitWidth))
 		packIndicesScene(packed, indices, bitWidth)
 
-		// Encode min/max as the "norm" field (8 bytes: min as float32 + max as float32)
-		var minMax [8]byte
-		binary.LittleEndian.PutUint32(minMax[0:4], math.Float32bits(float32(minVal)))
-		binary.LittleEndian.PutUint32(minMax[4:8], math.Float32bits(float32(maxVal)))
-
 		chunks = append(chunks, CompressedArray{
 			Packed:   packed,
 			Norm:     float32(minVal),
@@ -190,7 +184,13 @@ func compressFloat64Array(data []float64, bitWidth int) []CompressedArray {
 
 // DecompressFloat64Array reconstructs a float64 slice from compressed chunks.
 func DecompressFloat64Array(chunks []CompressedArray) []float64 {
-	var result []float64
+	total := 0
+	for _, chunk := range chunks {
+		if chunk.Count >= 2 {
+			total += chunk.Count
+		}
+	}
+	result := make([]float64, 0, total)
 	for _, chunk := range chunks {
 		if chunk.Count < 2 {
 			continue
@@ -246,17 +246,39 @@ func packIndicesScene(dst []byte, indices []int, bitWidth int) {
 		for i, idx := range indices {
 			dst[i] = byte(idx)
 		}
+	case 12:
+		n := len(indices)
+		i, o := 0, 0
+		for ; i+1 < n; i += 2 {
+			a, b := indices[i]&0xfff, indices[i+1]&0xfff
+			dst[o] = byte(a)
+			dst[o+1] = byte(a>>8) | byte((b&0xf)<<4)
+			dst[o+2] = byte(b >> 4)
+			o += 3
+		}
+		if i < n {
+			a := indices[i] & 0xfff
+			dst[o] = byte(a)
+			dst[o+1] = byte(a >> 8)
+		}
 	default:
-		bitPos := 0
+		var acc uint64
+		var accBits uint
+		pos := 0
+		mask := (1 << uint(bitWidth)) - 1
+		bw := uint(bitWidth)
 		for _, idx := range indices {
-			val := idx
-			for b := 0; b < bitWidth; b++ {
-				if val&1 != 0 {
-					dst[bitPos/8] |= 1 << uint(bitPos%8)
-				}
-				val >>= 1
-				bitPos++
+			acc |= uint64(idx&mask) << accBits
+			accBits += bw
+			for accBits >= 8 {
+				dst[pos] = byte(acc)
+				pos++
+				acc >>= 8
+				accBits -= 8
 			}
+		}
+		if accBits > 0 {
+			dst[pos] = byte(acc)
 		}
 	}
 }
@@ -342,18 +364,32 @@ func unpackIndicesScene(indices []int, src []byte, count, bitWidth int) {
 		for i := 0; i < count; i++ {
 			indices[i] = int(src[i])
 		}
+	case 12:
+		i, o := 0, 0
+		for ; i+1 < count; i += 2 {
+			b0, b1, b2 := int(src[o]), int(src[o+1]), int(src[o+2])
+			indices[i] = b0 | ((b1 & 0xf) << 8)
+			indices[i+1] = (b1 >> 4) | (b2 << 4)
+			o += 3
+		}
+		if i < count {
+			indices[i] = int(src[o]) | ((int(src[o+1]) & 0xf) << 8)
+		}
 	default:
-		bitPos := 0
-		mask := (1 << uint(bitWidth)) - 1
+		mask := uint64((1 << uint(bitWidth)) - 1)
+		var acc uint64
+		var accBits uint
+		pos := 0
+		bw := uint(bitWidth)
 		for i := 0; i < count; i++ {
-			val := 0
-			for b := 0; b < bitWidth; b++ {
-				if src[bitPos/8]&(1<<uint(bitPos%8)) != 0 {
-					val |= 1 << uint(b)
-				}
-				bitPos++
+			for accBits < bw {
+				acc |= uint64(src[pos]) << accBits
+				pos++
+				accBits += 8
 			}
-			indices[i] = val & mask
+			indices[i] = int(acc & mask)
+			acc >>= bw
+			accBits -= bw
 		}
 	}
 }

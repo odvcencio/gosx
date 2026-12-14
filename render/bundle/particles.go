@@ -1,8 +1,6 @@
 package bundle
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"math"
 	"strings"
@@ -330,6 +328,9 @@ type particleResources struct {
 	sceneUniformBuf  gpu.Buffer // ParticleSceneUniforms
 	updateBindGrp    gpu.BindGroup
 	renderBindGrp    gpu.BindGroup
+	authoredBG       gpu.BindGroup
+	authoredOv       *particleRenderOverride
+	authoredBGCount  int
 	// initialized flag so the first-frame respawn logic seeds lifetimes.
 	initialized bool
 }
@@ -341,17 +342,18 @@ type particleRenderOverride struct {
 	bgLayout gpu.BindGroupLayout
 }
 
-// particleRenderOverrideKey is the dedup key for authored render pipelines:
-// a hash of the full combined vertex+fragment WGSL source. Truncating the
-// source aliased distinct shaders that shared a common prefix.
-func particleRenderOverrideKey(cp engine.RenderComputeParticles) string {
+type particleRenderOverrideKeyStruct struct {
+	vert string
+	frag string
+}
+
+func particleRenderOverrideKey(cp engine.RenderComputeParticles) particleRenderOverrideKeyStruct {
 	v := strings.TrimSpace(cp.RenderVertexWGSL)
 	f := strings.TrimSpace(cp.RenderFragmentWGSL)
 	if v == "" || f == "" {
-		return ""
+		return particleRenderOverrideKeyStruct{}
 	}
-	sum := sha256.Sum256([]byte(v + "\n---\n" + f))
-	return hex.EncodeToString(sum[:])
+	return particleRenderOverrideKeyStruct{vert: v, frag: f}
 }
 
 // buildParticlePipelines constructs the compute (state integration) and
@@ -659,7 +661,7 @@ func (r *Renderer) ensureParticleRenderOverride(cp engine.RenderComputeParticles
 		return nil
 	}
 	key := particleRenderOverrideKey(cp)
-	if key == "" {
+	if key == (particleRenderOverrideKeyStruct{}) {
 		return nil
 	}
 	if r.particleRenderOverrideFailed[key] {
@@ -762,18 +764,26 @@ func (r *Renderer) drawParticles(pass gpu.RenderPassEncoder, b engine.RenderBund
 		// Use authored render pipeline when available; fall back to shared builtin.
 		ov := r.ensureParticleRenderOverride(cp)
 		if ov != nil {
-			// Authored path: rebuild render bind group using the override layout.
-			renderBG, err := r.device.CreateBindGroup(gpu.BindGroupDesc{
-				Layout: ov.bgLayout,
-				Entries: []gpu.BindGroupEntry{
-					{Binding: 0, Buffer: res.sceneUniformBuf, Size: particleSceneUniformSize},
-					{Binding: 1, Buffer: res.particleBuf, Size: res.count * particleStride},
-				},
-				Label: "bundle.particles.renderBG.authored:" + cp.ID,
-			})
-			if err == nil {
+			if res.authoredBG == nil || res.authoredOv != ov || res.authoredBGCount != res.count {
+				renderBG, err := r.device.CreateBindGroup(gpu.BindGroupDesc{
+					Layout: ov.bgLayout,
+					Entries: []gpu.BindGroupEntry{
+						{Binding: 0, Buffer: res.sceneUniformBuf, Size: particleSceneUniformSize},
+						{Binding: 1, Buffer: res.particleBuf, Size: res.count * particleStride},
+					},
+					Label: "bundle.particles.renderBG.authored:" + cp.ID,
+				})
+				if err == nil {
+					res.authoredBG = renderBG
+					res.authoredOv = ov
+					res.authoredBGCount = res.count
+				} else {
+					res.authoredBG = nil
+				}
+			}
+			if res.authoredBG != nil {
 				pass.SetPipeline(ov.pipeline)
-				pass.SetBindGroup(0, renderBG)
+				pass.SetBindGroup(0, res.authoredBG)
 				pass.Draw(6, cp.Count, 0, 0)
 				continue
 			}

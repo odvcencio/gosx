@@ -214,5 +214,26 @@ func decodeFallback(raw json.RawMessage, original *Probe) *Probe {
 	if json.Unmarshal(raw, &vessel) == nil {
 		p.Vessel = vessel.Vessel
 	}
+	var extra struct {
+		LazyFields
+		HTML            json.RawMessage      `json:"html"`
+		PostEffects     json.RawMessage      `json:"postEffects"`
+		PostFX          json.RawMessage      `json:"postFX"`
+		Scene3DRules    json.RawMessage      `json:"scene3dRules"`
+		Scene3DBindings json.RawMessage      `json:"scene3dBindings"`
+		CSSUniforms     json.RawMessage      `json:"cssUniforms"`
+		Environment     struct{ LazyFields } `json:"environment"`
+	}
+	if json.Unmarshal(raw, &extra) == nil {
+		p.LazyFields = extra.LazyFields
+		p.Environment.LazyFields = extra.Environment.LazyFields
+		p.HTML = extra.HTML
+		p.PostEffects = extra.PostEffects
+		p.PostFX = extra.PostFX
+		p.Scene3DRules = extra.Scene3DRules
+		p.Scene3DBindings = extra.Scene3DBindings
+		p.CSSUniforms = extra.CSSUniforms
+	}
+	p.finalizeDerived()
 	return &p
 }

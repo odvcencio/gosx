@@ -116,11 +116,12 @@ interface GPUSceneHostController {
   const DRAW_ARGS_HEADER_U32S = 16; // 64 bytes header inside drawArgsAndVis
   const VIEW_UNIFORM_BYTES = 640; // 40 * vec4
 
+  const _halfF32 = new Float32Array(1);
+  const _halfU32 = new Uint32Array(_halfF32.buffer);
+
   function floatToHalfBits(val: number): number {
-    const f32 = new Float32Array(1);
-    const u32 = new Uint32Array(f32.buffer);
-    f32[0] = val;
-    const x = u32[0]!;
+    _halfF32[0] = val;
+    const x = _halfU32[0]!;
     const sign = (x >>> 16) & 0x8000;
     const exp = ((x >>> 23) & 0xff) - 127 + 15;
     const mant = x & 0x7fffff;
@@ -1558,20 +1559,44 @@ function gpuSceneExtractFromBundle(
   };
 }
 
-function gpuScenePushVertexAttrs(
+function gpuSceneWriteVertexAttrs(
   mesh: any,
+  vBase: number,
   vCount: number,
-  posParts: number[],
-  normParts: number[],
-  uvParts: number[],
-  tanParts: number[]
+  posOut: Float32Array,
+  normOut: Float32Array,
+  uvOut: Float32Array,
+  tanOut: Float32Array
 ): void {
   const p = mesh.positions, n = mesh.normals, u = mesh.uvs, t = mesh.tangents;
   for (let v = 0; v < vCount; v++) {
-    posParts.push(Number(p[v * 3] || 0), Number(p[v * 3 + 1] || 0), Number(p[v * 3 + 2] || 0));
-    normParts.push(n ? Number(n[v * 3] || 0) : 0, n ? Number(n[v * 3 + 1] || 1) : 1, n ? Number(n[v * 3 + 2] || 0) : 0);
-    uvParts.push(u ? Number(u[v * 2] || 0) : 0, u ? Number(u[v * 2 + 1] || 0) : 0);
-    tanParts.push(t ? Number(t[v * 4] || 1) : 1, t ? Number(t[v * 4 + 1] || 0) : 0, t ? Number(t[v * 4 + 2] || 0) : 0, t ? Number(t[v * 4 + 3] || 1) : 1);
+    const gv = vBase + v;
+    const i3 = gv * 3, v3 = v * 3;
+    posOut[i3] = Number(p[v3] || 0);
+    posOut[i3 + 1] = Number(p[v3 + 1] || 0);
+    posOut[i3 + 2] = Number(p[v3 + 2] || 0);
+    if (n) {
+      normOut[i3] = Number(n[v3] || 0);
+      normOut[i3 + 1] = Number(n[v3 + 1] || 1);
+      normOut[i3 + 2] = Number(n[v3 + 2] || 0);
+    } else {
+      normOut[i3 + 1] = 1;
+    }
+    const i2 = gv * 2, v2 = v * 2;
+    if (u) {
+      uvOut[i2] = Number(u[v2] || 0);
+      uvOut[i2 + 1] = Number(u[v2 + 1] || 0);
+    }
+    const i4 = gv * 4, v4 = v * 4;
+    if (t) {
+      tanOut[i4] = Number(t[v4] || 1);
+      tanOut[i4 + 1] = Number(t[v4 + 1] || 0);
+      tanOut[i4 + 2] = Number(t[v4 + 2] || 0);
+      tanOut[i4 + 3] = Number(t[v4 + 3] || 1);
+    } else {
+      tanOut[i4] = 1;
+      tanOut[i4 + 3] = 1;
+    }
   }
 }
 
@@ -1631,7 +1656,6 @@ function gpuSceneExtractFromMeshes(
   if (ctx.geometryDirty === true || (ctx.geometryDirty !== false && ctx.geometryHash == null)) {
     gpuSceneVertexPoolMemo.delete(meshes);
   }
-  const posParts: number[] = [], normParts: number[] = [], uvParts: number[] = [], tanParts: number[] = [];
   let totalVerts = 0, geomKey = "meshes:" + meshes.length;
   const eligibleMeshes: Array<{ mesh: any; matId: number; vBase: number; vCount: number; indices: ArrayLike<number> }> = [];
 
@@ -1655,8 +1679,15 @@ function gpuSceneExtractFromMeshes(
     vertexPool = memo.vertexPool;
   } else {
     if (!trustedVertexPool) gpuSceneVertexPoolMemo.delete(meshes);
-    for (let i = 0; i < eligibleMeshes.length; i++) gpuScenePushVertexAttrs(eligibleMeshes[i].mesh, eligibleMeshes[i].vCount, posParts, normParts, uvParts, tanParts);
-    vertexPool = api.packGPUVertexPool(posParts, normParts, uvParts, tanParts, 0) as Uint8Array;
+    const posOut = new Float32Array(totalVerts * 3);
+    const normOut = new Float32Array(totalVerts * 3);
+    const uvOut = new Float32Array(totalVerts * 2);
+    const tanOut = new Float32Array(totalVerts * 4);
+    for (let i = 0; i < eligibleMeshes.length; i++) {
+      const item = eligibleMeshes[i]!;
+      gpuSceneWriteVertexAttrs(item.mesh, item.vBase, item.vCount, posOut, normOut, uvOut, tanOut);
+    }
+    vertexPool = api.packGPUVertexPool(posOut, normOut, uvOut, tanOut, 0) as Uint8Array;
     if (trustedVertexPool) {
       gpuSceneVertexPoolMemo.set(meshes, { vertexPool, geomKey, explicitHash, eligibleMeshes: eligibleMeshes.map(({ mesh }) => mesh) });
     }
