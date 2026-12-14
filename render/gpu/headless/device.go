@@ -328,6 +328,64 @@ func (t *Texture) CreateLayerView(layer int) gpu.TextureView {
 }
 func (t *Texture) Destroy() {}
 
+// SampleTexelFloat32 decodes the texel at (level, layer, x, y) as linear RGBA float32.
+func (t *Texture) SampleTexelFloat32(level, layer, x, y int) ([4]float32, bool) {
+	if t == nil || level < 0 || level >= t.mipLevels {
+		return [4]float32{}, false
+	}
+	layers := max(1, t.layers)
+	if layer < 0 || layer >= layers {
+		return [4]float32{}, false
+	}
+	lw, lh := mipSize(t.width, t.height, level)
+	if x < 0 || x >= lw || y < 0 || y >= lh {
+		return [4]float32{}, false
+	}
+	bpp := bytesPerPixel(t.format)
+	if bpp <= 0 {
+		return [4]float32{}, false
+	}
+	data := t.levelData(level)
+	off := ((layer*lh+y)*lw + x) * bpp
+	if off < 0 || off+bpp > len(data) {
+		return [4]float32{}, false
+	}
+	switch t.format {
+	case gpu.FormatRGBA16Float:
+		if bpp < 8 {
+			return [4]float32{}, false
+		}
+		return [4]float32{
+			halfToFloat32(binary.LittleEndian.Uint16(data[off:])),
+			halfToFloat32(binary.LittleEndian.Uint16(data[off+2:])),
+			halfToFloat32(binary.LittleEndian.Uint16(data[off+4:])),
+			halfToFloat32(binary.LittleEndian.Uint16(data[off+6:])),
+		}, true
+	case gpu.FormatRGBA32Float:
+		if bpp < 16 {
+			return [4]float32{}, false
+		}
+		return [4]float32{
+			math.Float32frombits(binary.LittleEndian.Uint32(data[off:])),
+			math.Float32frombits(binary.LittleEndian.Uint32(data[off+4:])),
+			math.Float32frombits(binary.LittleEndian.Uint32(data[off+8:])),
+			math.Float32frombits(binary.LittleEndian.Uint32(data[off+12:])),
+		}, true
+	case gpu.FormatRGBA8Unorm, gpu.FormatRGBA8UnormSRGB:
+		if bpp < 4 {
+			return [4]float32{}, false
+		}
+		return [4]float32{float32(data[off]) / 255, float32(data[off+1]) / 255, float32(data[off+2]) / 255, float32(data[off+3]) / 255}, true
+	case gpu.FormatBGRA8Unorm, gpu.FormatBGRA8UnormSRGB:
+		if bpp < 4 {
+			return [4]float32{}, false
+		}
+		return [4]float32{float32(data[off+2]) / 255, float32(data[off+1]) / 255, float32(data[off]) / 255, float32(data[off+3]) / 255}, true
+	default:
+		return [4]float32{}, false
+	}
+}
+
 func (t *Texture) levelData(level int) []byte {
 	if t == nil || level < 0 {
 		return nil
@@ -3821,6 +3879,20 @@ func sampleTextureRGB(t *Texture, layer int, uv [2]float32) [3]float32 {
 func sampleTexturePixelRGB(t *Texture, layer, x, y int) [3]float32 {
 	x = wrapTextureIndex(x, t.width)
 	y = wrapTextureIndex(y, t.height)
+	switch t.format {
+	case gpu.FormatRGBA16Float:
+		off := texturePixelIndex(t, layer, x, y) * 8
+		if off >= 0 && off+8 <= len(t.data) {
+			return [3]float32{halfToFloat32(binary.LittleEndian.Uint16(t.data[off:])), halfToFloat32(binary.LittleEndian.Uint16(t.data[off+2:])), halfToFloat32(binary.LittleEndian.Uint16(t.data[off+4:]))}
+		}
+		return [3]float32{}
+	case gpu.FormatRGBA32Float:
+		off := texturePixelIndex(t, layer, x, y) * 16
+		if off >= 0 && off+16 <= len(t.data) {
+			return [3]float32{math.Float32frombits(binary.LittleEndian.Uint32(t.data[off:])), math.Float32frombits(binary.LittleEndian.Uint32(t.data[off+4:])), math.Float32frombits(binary.LittleEndian.Uint32(t.data[off+8:]))}
+		}
+		return [3]float32{}
+	}
 	col := readTextureRGBA(t, layer, x, y)
 	return [3]float32{
 		float32(col.R) / 255,
@@ -3869,6 +3941,30 @@ func saturatingAdd(a, b uint8) uint8 {
 func readTextureRGBA(t *Texture, layer, x, y int) color.RGBA {
 	if t == nil || x < 0 || x >= t.width || y < 0 || y >= t.height {
 		return color.RGBA{}
+	}
+	switch t.format {
+	case gpu.FormatRGBA16Float:
+		off := texturePixelIndex(t, layer, x, y) * 8
+		if off < 0 || off+8 > len(t.data) {
+			return color.RGBA{}
+		}
+		return color.RGBA{
+			R: clampByte(halfToFloat32(binary.LittleEndian.Uint16(t.data[off:]))),
+			G: clampByte(halfToFloat32(binary.LittleEndian.Uint16(t.data[off+2:]))),
+			B: clampByte(halfToFloat32(binary.LittleEndian.Uint16(t.data[off+4:]))),
+			A: clampByte(halfToFloat32(binary.LittleEndian.Uint16(t.data[off+6:]))),
+		}
+	case gpu.FormatRGBA32Float:
+		off := texturePixelIndex(t, layer, x, y) * 16
+		if off < 0 || off+16 > len(t.data) {
+			return color.RGBA{}
+		}
+		return color.RGBA{
+			R: clampByte(math.Float32frombits(binary.LittleEndian.Uint32(t.data[off:]))),
+			G: clampByte(math.Float32frombits(binary.LittleEndian.Uint32(t.data[off+4:]))),
+			B: clampByte(math.Float32frombits(binary.LittleEndian.Uint32(t.data[off+8:]))),
+			A: clampByte(math.Float32frombits(binary.LittleEndian.Uint32(t.data[off+12:]))),
+		}
 	}
 	if layer <= 0 {
 		rgbaOff := (y*t.width + x) * 4
@@ -4114,6 +4210,37 @@ func (t *Texture) refreshRGBA() {
 }
 
 func (t *Texture) refreshRGBALevel(level int) {
+	if t == nil {
+		return
+	}
+	switch t.format {
+	case gpu.FormatRGBA16Float:
+		rgba := t.levelRGBA(level)
+		data := t.levelData(level)
+		pixels := min(len(rgba)/4, len(data)/8)
+		for px := 0; px < pixels; px++ {
+			s := px * 8
+			d := px * 4
+			rgba[d+0] = clampByte(halfToFloat32(binary.LittleEndian.Uint16(data[s+0:])))
+			rgba[d+1] = clampByte(halfToFloat32(binary.LittleEndian.Uint16(data[s+2:])))
+			rgba[d+2] = clampByte(halfToFloat32(binary.LittleEndian.Uint16(data[s+4:])))
+			rgba[d+3] = clampByte(halfToFloat32(binary.LittleEndian.Uint16(data[s+6:])))
+		}
+		return
+	case gpu.FormatRGBA32Float:
+		rgba := t.levelRGBA(level)
+		data := t.levelData(level)
+		pixels := min(len(rgba)/4, len(data)/16)
+		for px := 0; px < pixels; px++ {
+			s := px * 16
+			d := px * 4
+			rgba[d+0] = clampByte(math.Float32frombits(binary.LittleEndian.Uint32(data[s+0:])))
+			rgba[d+1] = clampByte(math.Float32frombits(binary.LittleEndian.Uint32(data[s+4:])))
+			rgba[d+2] = clampByte(math.Float32frombits(binary.LittleEndian.Uint32(data[s+8:])))
+			rgba[d+3] = clampByte(math.Float32frombits(binary.LittleEndian.Uint32(data[s+12:])))
+		}
+		return
+	}
 	rgba := t.levelRGBA(level)
 	data := t.levelData(level)
 	if t == nil || len(rgba) == 0 {
@@ -4195,6 +4322,34 @@ func clampNonNegative(v float64) float64 {
 		return 0
 	}
 	return v
+}
+
+func halfToFloat32(h uint16) float32 {
+	sign := uint32(h>>15) << 31
+	exp := int((h >> 10) & 0x1f)
+	frac := uint32(h & 0x3ff)
+	switch {
+	case exp == 31:
+		if frac != 0 {
+			return math.Float32frombits(sign | 0x7fc00000)
+		}
+		return math.Float32frombits(sign | 0x7f800000)
+	case exp == 0:
+		if frac == 0 {
+			return math.Float32frombits(sign)
+		}
+		// Subnormal half: normalize.
+		e := -14
+		f := frac
+		for f&0x400 == 0 {
+			f <<= 1
+			e--
+		}
+		f &^= 0x400
+		return math.Float32frombits(sign | uint32(e+127)<<23 | f<<13)
+	default:
+		return math.Float32frombits(sign | uint32(exp-15+127)<<23 | frac<<13)
+	}
 }
 
 func float32ToHalf(f float32) uint16 {

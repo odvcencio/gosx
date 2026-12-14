@@ -45,7 +45,10 @@ func (r *Renderer) environmentTexture(url string) (string, *textureResources, er
 		tex, err := r.ensureFallbackCubeTexture()
 		return fallbackEnvironmentKey, tex, err
 	}
-	if cached, ok := r.textureCache[url]; ok && textureIsCube(cached) {
+	if cached, ok := r.textureCache[url]; ok {
+		if !textureIsCube(cached) {
+			return "", nil, fmt.Errorf("bundle.environment: texture %q has view dimension %v, want cube or cube-array", url, cached.viewDimension)
+		}
 		if cached.viewDimension == gpu.TextureViewDimensionCubeArray {
 			// The lit environment binding is a single cube. Derive a
 			// six-layer cube view over the first cube in the array
@@ -55,10 +58,12 @@ func (r *Renderer) environmentTexture(url string) (string, *textureResources, er
 				return key, cube, nil
 			}
 			view := cached.tex.CreateViewDesc(gpu.TextureViewDesc{
+				Format:          cached.format,
 				Dimension:       gpu.TextureViewDimensionCube,
+				MipLevelCount:   max(1, cached.mipLevelCount),
 				ArrayLayerCount: 6,
 			})
-			cube := &textureResources{tex: cached.tex, view: view, viewDimension: gpu.TextureViewDimensionCube, format: cached.format}
+			cube := &textureResources{tex: cached.tex, view: view, viewDimension: gpu.TextureViewDimensionCube, format: cached.format, mipLevelCount: cached.mipLevelCount}
 			if r.textureCache == nil {
 				r.textureCache = map[string]*textureResources{}
 			}

@@ -2,6 +2,7 @@ package animgraph
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 	"testing"
 )
@@ -352,5 +353,247 @@ func TestNewMotionMatcherComputesMissingFeatureStats(t *testing.T) {
 	r2 := m2.Search(q)
 	if r1.FrameIndex != r2.FrameIndex || math.Abs(r1.TotalCost-r2.TotalCost) > 1e-12 {
 		t.Fatalf("raw-built matcher search %+v, computed-stats matcher %+v", r1, r2)
+	}
+}
+
+func testNextRand64(state *uint64) uint64 {
+	x := *state
+	x ^= x << 13
+	x ^= x >> 7
+	x ^= x << 17
+	*state = x
+	return x
+}
+
+func testRandFloat(state *uint64, lo, hi float64) float64 {
+	u := float64(testNextRand64(state)>>11) / float64(uint64(1)<<53)
+	return lo + u*(hi-lo)
+}
+
+func buildRandomMotionDB(frameCount int, seed uint64, duplicateMod int) (*Skeleton, *MotionDatabase, error) {
+	skel, err := NewSkeleton([]BoneDef{
+		{Name: "hips", Parent: -1, Translation: [3]float64{0, 1.0, 0}},
+		{Name: "leftFoot", Parent: 0, Translation: [3]float64{-0.15, -1.0, 0}},
+		{Name: "rightFoot", Parent: 0, Translation: [3]float64{0.15, -1.0, 0}},
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	horizons := []float64{0.2, 0.4, 0.6}
+	db := &MotionDatabase{
+		SampleRate:         30,
+		BoneNames:          []string{"hips", "leftFoot", "rightFoot"},
+		FeatureBones:       []string{"hips", "leftFoot", "rightFoot"},
+		TrajectoryHorizons: horizons,
+		Clips: []MotionClipMeta{{
+			Name:       "loco",
+			Duration:   float64(frameCount) / 30.0,
+			StartFrame: 0,
+			FrameCount: frameCount,
+			Loop:       true,
+		}},
+		Frames: make([]MotionDBFrame, frameCount),
+	}
+	s := seed
+	for i := 0; i < frameCount; i++ {
+		if duplicateMod > 0 && i >= duplicateMod && i%duplicateMod == 0 {
+			db.Frames[i] = db.Frames[i-duplicateMod]
+			db.Frames[i].Time = float64(i) / 30.0
+			continue
+		}
+		speed := testRandFloat(&s, -1.0, 6.0)
+		yaw := testRandFloat(&s, -2.0, 2.0)
+		tp, td := BuildDesiredTrajectory(horizons, [2]float64{testRandFloat(&s, -0.5, 0.5), speed}, yaw)
+		bp := make([][3]float64, 3)
+		bv := make([][3]float64, 3)
+		for b := 0; b < 3; b++ {
+			bp[b] = [3]float64{testRandFloat(&s, -1, 1), testRandFloat(&s, 0, 2), testRandFloat(&s, -1, 1)}
+			bv[b] = [3]float64{testRandFloat(&s, -2, 2), testRandFloat(&s, -2, 2), testRandFloat(&s, -2, 2)}
+		}
+		db.Frames[i] = MotionDBFrame{
+			ClipIndex: 0,
+			Time:      float64(i) / 30.0,
+			TrajPos:   tp,
+			TrajDir:   td,
+			BonePos:   bp,
+			BoneVel:   bv,
+			LocalT:    [][3]float64{{0, 1.0, 0}, {-0.15, -1.0, 0}, {0.15, -1.0, 0}},
+			LocalR:    [][4]float64{quatIdentity, quatIdentity, quatIdentity},
+		}
+	}
+	if err := db.ComputeFeatureStats(); err != nil {
+		return nil, nil, err
+	}
+	return skel, db, nil
+}
+
+func TestMotionMatcherAcceleratedEqualsExhaustive(t *testing.T) {
+	weightSets := []MotionMatchWeights{
+		DefaultMotionMatchWeights(),
+		{TrajectoryPos: 0, TrajectoryDir: 0, BonePos: 1.0, BoneVel: 0.5, ContinuityBonus: 0},
+		{TrajectoryPos: 2.0, TrajectoryDir: 1.0, BonePos: 0, BoneVel: 0, ContinuityBonus: 50.0},
+		{TrajectoryPos: 1.5, TrajectoryDir: 1.0, BonePos: 1.0, BoneVel: 0.75, ContinuityBonus: -0.25},
+		{TrajectoryPos: 1.5, TrajectoryDir: 1.0, BonePos: -0.5, BoneVel: 0.75, ContinuityBonus: 0.05},
+	}
+	rng := uint64(0x9e3779b97f4a7c15)
+	for _, n := range []int{1, 31, 32, 33, 257, 1024} {
+		skel, db, err := buildRandomMotionDB(n, 0x1234567+uint64(n), 37)
+		if err != nil {
+			t.Fatalf("buildRandomMotionDB(%d): %v", n, err)
+		}
+		matcher, err := NewMotionMatcher(db, skel)
+		if err != nil {
+			t.Fatalf("NewMotionMatcher(%d): %v", n, err)
+		}
+		currentCandidates := []int{-1, 0, n / 2, n - 1}
+		for wi, w := range weightSets {
+			matcher.Weights = w
+			for qi := 0; qi < 6; qi++ {
+				tp, td := BuildDesiredTrajectory(db.TrajectoryHorizons, [2]float64{testRandFloat(&rng, -0.5, 0.5), testRandFloat(&rng, 0, 6)}, testRandFloat(&rng, -2, 2))
+				src := &db.Frames[int(testNextRand64(&rng)%uint64(n))]
+				for _, cur := range currentCandidates {
+					q := MotionQuery{
+						TrajPos:      tp,
+						TrajDir:      td,
+						BonePos:      src.BonePos,
+						BoneVel:      src.BoneVel,
+						CurrentFrame: cur,
+					}
+					want := matcher.SearchExhaustive(q)
+					got := matcher.Search(q)
+					if got != want {
+						t.Fatalf("n=%d weights=%d qi=%d cur=%d: Search=%+v, SearchExhaustive=%+v", n, wi, qi, cur, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestMotionMatcherAcceleratedPrunesBlocks(t *testing.T) {
+	skel, db, err := buildRandomMotionDB(4096, 0xcafebabe01020304, 0)
+	if err != nil {
+		t.Fatalf("buildRandomMotionDB: %v", err)
+	}
+	for i := 0; i < len(db.Frames); i++ {
+		clip := i / 256
+		frameInClip := i % 256
+		vel := float64(clip) * 0.6
+		yaw := (float64(clip%5) - 2.0) * 0.5
+		phase := float64(frameInClip) * 0.12
+		tp, td := BuildDesiredTrajectory(db.TrajectoryHorizons, [2]float64{0, vel}, yaw)
+		db.Frames[i].TrajPos = tp
+		db.Frames[i].TrajDir = td
+		for b := 0; b < len(db.Frames[i].BonePos); b++ {
+			off := float64(b) * 0.4
+			amp := 0.15 * float64(clip+1)
+			db.Frames[i].BonePos[b] = [3]float64{off * math.Cos(phase), 0.5 + 0.1*float64(clip), amp * math.Sin(phase)}
+			db.Frames[i].BoneVel[b] = [3]float64{-off * math.Sin(phase), 0.2 * float64(clip), vel + amp*math.Cos(phase)}
+		}
+	}
+	if err := db.ComputeFeatureStats(); err != nil {
+		t.Fatalf("ComputeFeatureStats: %v", err)
+	}
+	matcher, err := NewMotionMatcher(db, skel)
+	if err != nil {
+		t.Fatalf("NewMotionMatcher: %v", err)
+	}
+	for _, clip := range []int{0, 5, 11, 15} {
+		idx := clip*256 + 100
+		fr := &db.Frames[idx]
+		q := MotionQuery{
+			TrajPos:      fr.TrajPos,
+			TrajDir:      fr.TrajDir,
+			BonePos:      fr.BonePos,
+			BoneVel:      fr.BoneVel,
+			CurrentFrame: -1,
+		}
+		want := matcher.SearchExhaustive(q)
+		got := matcher.Search(q)
+		if got != want {
+			t.Fatalf("clip=%d: Search=%+v, SearchExhaustive=%+v", clip, got, want)
+		}
+		if matcher.LastSearchExaminedFrames() >= len(db.Frames)/4 {
+			t.Fatalf("clip=%d: examined %d of %d frames, want < %d", clip, matcher.LastSearchExaminedFrames(), len(db.Frames), len(db.Frames)/4)
+		}
+	}
+}
+
+func BenchmarkMotionMatcherSearch(b *testing.B) {
+	for _, n := range []int{1000, 10000, 100000} {
+		skel, db, err := buildRandomMotionDB(n, 0xfeedface0000+uint64(n), 0)
+		if err != nil {
+			b.Fatalf("buildRandomMotionDB(%d): %v", n, err)
+		}
+		matcher, err := NewMotionMatcher(db, skel)
+		if err != nil {
+			b.Fatalf("NewMotionMatcher(%d): %v", n, err)
+		}
+		queries := make([]MotionQuery, 16)
+		for i := range queries {
+			fr := &db.Frames[(i*n)/len(queries)]
+			queries[i] = MotionQuery{
+				TrajPos:      fr.TrajPos,
+				TrajDir:      fr.TrajDir,
+				BonePos:      fr.BonePos,
+				BoneVel:      fr.BoneVel,
+				CurrentFrame: (i * 97) % n,
+			}
+		}
+		b.Run(fmt.Sprintf("Accelerated/frames=%d", n), func(b *testing.B) {
+			var examined int64
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				_ = matcher.Search(queries[i&15])
+				examined += int64(matcher.LastSearchExaminedFrames())
+			}
+			b.ReportMetric(float64(examined)/float64(b.N), "examined/op")
+		})
+		b.Run(fmt.Sprintf("Exhaustive/frames=%d", n), func(b *testing.B) {
+			var examined int64
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				_ = matcher.SearchExhaustive(queries[i&15])
+				examined += int64(matcher.LastSearchExaminedFrames())
+			}
+			b.ReportMetric(float64(examined)/float64(b.N), "examined/op")
+		})
+		for i := range db.Frames {
+			clip := i / 256
+			phase := float64(i%256) * 0.12
+			vel := float64(clip%16) * 0.6
+			yaw := (float64(clip%5) - 2.0) * 0.5
+			tp, td := BuildDesiredTrajectory(db.TrajectoryHorizons, [2]float64{0, vel}, yaw)
+			db.Frames[i].TrajPos = tp
+			db.Frames[i].TrajDir = td
+			for bi := 0; bi < len(db.Frames[i].BonePos); bi++ {
+				off := float64(bi) * 0.4
+				amp := 0.15 * float64((clip%16)+1)
+				db.Frames[i].BonePos[bi] = [3]float64{off * math.Cos(phase), 0.5 + 0.1*float64(clip%16), amp * math.Sin(phase)}
+				db.Frames[i].BoneVel[bi] = [3]float64{-off * math.Sin(phase), 0.2 * float64(clip%16), vel + amp*math.Cos(phase)}
+			}
+		}
+		if err := db.ComputeFeatureStats(); err != nil {
+			b.Fatalf("ComputeFeatureStats(%d): %v", n, err)
+		}
+		for i := range queries {
+			fr := &db.Frames[(i*n)/len(queries)]
+			queries[i] = MotionQuery{
+				TrajPos:      fr.TrajPos,
+				TrajDir:      fr.TrajDir,
+				BonePos:      fr.BonePos,
+				BoneVel:      fr.BoneVel,
+				CurrentFrame: (i * 97) % n,
+			}
+		}
+		b.Run(fmt.Sprintf("CoherentAccelerated/frames=%d", n), func(b *testing.B) {
+			var examined int64
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				_ = matcher.Search(queries[i&15])
+				examined += int64(matcher.LastSearchExaminedFrames())
+			}
+			b.ReportMetric(float64(examined)/float64(b.N), "examined/op")
+		})
 	}
 }

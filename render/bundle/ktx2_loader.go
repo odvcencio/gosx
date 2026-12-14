@@ -18,10 +18,29 @@ func (r *Renderer) LoadKTX2Texture(data []byte) (*textureResources, error) {
 	}
 	gpuFormat := ktx2FormatToGPU(img.Format)
 	if gpuFormat == gpu.FormatUndefined {
+		switch img.Format {
+		case ktx2.VkFormatR16Sfloat, ktx2.VkFormatR32Sfloat, ktx2.VkFormatR32G32Sfloat, ktx2.VkFormatR32G32B32A32Sfloat:
+			return nil, fmt.Errorf("bundle.LoadKTX2Texture: unsupported floating-point precision VkFormat %d (supported float formats: RGBA16F, RG16F)", img.Format)
+		}
 		return nil, fmt.Errorf("bundle.LoadKTX2Texture: unmapped VkFormat %d", img.Format)
 	}
 	if img.Width <= 0 || img.Height <= 0 || len(img.Levels) == 0 {
 		return nil, fmt.Errorf("bundle.LoadKTX2Texture: invalid texture geometry %dx%d with %d levels", img.Width, img.Height, len(img.Levels))
+	}
+	if img.Faces != 1 && img.Faces != 6 {
+		return nil, fmt.Errorf("bundle.LoadKTX2Texture: invalid face count %d, want 1 or 6", img.Faces)
+	}
+	if img.Faces == 6 {
+		if img.Width != img.Height {
+			return nil, fmt.Errorf("bundle.LoadKTX2Texture: cubemap faces must be square, got %dx%d", img.Width, img.Height)
+		}
+		if img.Depth > 1 {
+			return nil, fmt.Errorf("bundle.LoadKTX2Texture: 3D cubemaps are not supported, depth %d", img.Depth)
+		}
+	}
+	maxMips := ktx2MaxMipLevels(img.Width, img.Height, max(1, img.Depth))
+	if len(img.Levels) > maxMips {
+		return nil, fmt.Errorf("bundle.LoadKTX2Texture: %d mip levels exceed maximum %d for %dx%dx%d", len(img.Levels), maxMips, img.Width, img.Height, max(1, img.Depth))
 	}
 	// Preflight every level before allocating GPU storage: a container
 	// declaring a large image with a short payload must fail here, not
@@ -29,6 +48,10 @@ func (r *Renderer) LoadKTX2Texture(data []byte) (*textureResources, error) {
 	// declared dimensions. Size products use uint64 with overflow
 	// checks so a hostile header cannot wrap them.
 	for level, mip := range img.Levels {
+		wantW, wantH := ktx2MipExtent(img.Width, level), ktx2MipExtent(img.Height, level)
+		if mip.Width != wantW || mip.Height != wantH {
+			return nil, fmt.Errorf("bundle.LoadKTX2Texture: mip level %d dimensions %dx%d do not match expected %dx%d", level, mip.Width, mip.Height, wantW, wantH)
+		}
 		rowPitch := mip.RowPitch(img.Format)
 		rowsPerImage := mip.BlockRows(img.Format)
 		if rowPitch <= 0 || rowsPerImage <= 0 {
@@ -75,21 +98,35 @@ func (r *Renderer) LoadKTX2Texture(data []byte) (*textureResources, error) {
 		}
 		for slice := 0; slice < slices; slice++ {
 			off := slice * sliceBytes
-			r.device.Queue().WriteTextureLevelLayer(
-				tex,
-				level,
-				slice,
-				mip.Bytes[off:off+sliceBytes],
-				rowPitch,
-				rowsPerImage,
-				mip.Width,
-				mip.Height,
-			)
+			if img.Format == ktx2.VkFormatR16G16Sfloat {
+				expanded := expandRG16FSliceToRGBA16F(mip.Bytes[off:off+sliceBytes], mip.Width, mip.Height, rowPitch)
+				r.device.Queue().WriteTextureLevelLayer(
+					tex,
+					level,
+					slice,
+					expanded,
+					mip.Width*8,
+					mip.Height,
+					mip.Width,
+					mip.Height,
+				)
+			} else {
+				r.device.Queue().WriteTextureLevelLayer(
+					tex,
+					level,
+					slice,
+					mip.Bytes[off:off+sliceBytes],
+					rowPitch,
+					rowsPerImage,
+					mip.Width,
+					mip.Height,
+				)
+			}
 		}
 	}
 
 	viewDesc := ktx2TextureViewDesc(img, gpuFormat)
-	return &textureResources{tex: tex, view: tex.CreateViewDesc(viewDesc), viewDimension: viewDesc.Dimension, format: gpuFormat}, nil
+	return &textureResources{tex: tex, view: tex.CreateViewDesc(viewDesc), viewDimension: viewDesc.Dimension, format: gpuFormat, mipLevelCount: max(1, len(img.Levels))}, nil
 }
 
 // RegisterKTX2Texture loads a KTX2 payload and caches it under key for later
@@ -183,6 +220,8 @@ func ktx2FormatToGPU(vk int) gpu.TextureFormat {
 		return gpu.FormatETC2RGBA8Unorm
 	case ktx2.VkFormatETC2R8G8B8A8SRGBBlock:
 		return gpu.FormatETC2RGBA8UnormSRGB
+	case ktx2.VkFormatR16G16B16A16Sfloat, ktx2.VkFormatR16G16Sfloat:
+		return gpu.FormatRGBA16Float
 	}
 	return gpu.FormatUndefined
 }
@@ -245,4 +284,49 @@ func checkedMul3(a, b, c uint64) uint64 {
 		return ^uint64(0)
 	}
 	return abc
+}
+
+// expandRG16FSliceToRGBA16F expands one RG16F slice (R+G, 4 bytes per texel)
+// to RGBA16F (8 bytes per texel), writing B=0.0 and A=1.0 in binary16.
+func expandRG16FSliceToRGBA16F(src []byte, width, height, rowPitch int) []byte {
+	if width <= 0 || height <= 0 {
+		return nil
+	}
+	dst := make([]byte, width*height*8)
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			srcOff := y*rowPitch + x*4
+			dstOff := (y*width + x) * 8
+			copy(dst[dstOff:dstOff+4], src[srcOff:srcOff+4])
+			dst[dstOff+4] = 0x00
+			dst[dstOff+5] = 0x00
+			dst[dstOff+6] = 0x00
+			dst[dstOff+7] = 0x3c
+		}
+	}
+	return dst
+}
+
+func ktx2MipExtent(size, level int) int {
+	extent := size
+	for i := 0; i < level && extent > 1; i++ {
+		extent >>= 1
+	}
+	if extent < 1 {
+		return 1
+	}
+	return extent
+}
+
+func ktx2MaxMipLevels(width, height, depth int) int {
+	maxDim := max(width, max(height, depth))
+	if maxDim < 1 {
+		return 1
+	}
+	count := 1
+	for maxDim > 1 {
+		maxDim >>= 1
+		count++
+	}
+	return count
 }
