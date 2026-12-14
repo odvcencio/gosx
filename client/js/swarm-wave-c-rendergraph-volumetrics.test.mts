@@ -325,9 +325,9 @@ test("3. 3D Froxel Volumetrics WGSL shaders, 3D volume pipeline, temporal ping-p
 
   vol.prepare("rgba16float");
   assert.deepEqual(Array.from(vol.gridSize()), [64, 36, 32]);
-  // Expect 5 3D textures: raw, accum, integrated, history-0, history-1.
+  // Expect 4 3D textures: raw, integrated, history-0, history-1 (ping-pong direct write).
   const vol3dTextures = calls.textures.filter((t) => t.desc.dimension === "3d" && t.desc.format === "rgba16float");
-  assert.equal(vol3dTextures.length, 5);
+  assert.equal(vol3dTextures.length, 4);
   assert.deepEqual(Array.from(vol3dTextures[0].desc.size), [64, 36, 32]);
 
   const enc = device.createCommandEncoder({ label: "vol-frame" });
@@ -349,7 +349,7 @@ test("3. 3D Froxel Volumetrics WGSL shaders, 3D volume pipeline, temporal ping-p
   assert.deepEqual(Array.from(calls.computePasses[0].dispatches[0]), [16, 9, 8]);
   assert.deepEqual(Array.from(calls.computePasses[1].dispatches[0]), [16, 9, 8]);
   assert.deepEqual(Array.from(calls.computePasses[2].dispatches[0]), [8, 5, 1]);
-  assert.equal(calls.copies.length, 1, "temporal pass copies accum into history ping-pong");
+  assert.equal(calls.copies.length, 0, "temporal pass writes history ping-pong directly without 3D copy");
   assert.notEqual(vol.historyView(), histBefore, "history ping-pong index advances each frame");
 
   const compOk = vol.composite(enc, { id: "color" }, { id: "depth" }, { id: "out" }, { outputFormat: "rgba16float" });
@@ -359,7 +359,7 @@ test("3. 3D Froxel Volumetrics WGSL shaders, 3D volume pipeline, temporal ping-p
 
   vol.dispose();
   assert.equal(vol.isDisposed(), true);
-  assert.equal(calls.destroyed.length, 9, "5 3D textures + 2 fallback textures + 2 GPU buffers destroyed on dispose");
+  assert.equal(calls.destroyed.length, 8, "4 3D textures + 2 fallback textures + 2 GPU buffers destroyed on dispose");
 });
 
 test("4. Volumetric froxel RenderGraph aliases froxel-raw and froxel-integrated across non-overlapping lifetimes", () => {

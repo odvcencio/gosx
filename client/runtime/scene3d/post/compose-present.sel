@@ -18,11 +18,27 @@ material ComposePresent kind post {
         let exposed = (inputColor.rgb + glow * bloomParams.y) * presentParams.y
         let color = displayParams.y > 0.0 ? max(exposed, splat3(0.0)) : exposed
         let mode = int(presentParams.x)
-        let mapped = toneMap(color, mode, presentParams.z, displayParams.x)
-        let encoded = displayParams.x > 0.0 && mode != toneMapCode_filmic() ? encodeSRGB(mapped) : mapped
-        let px = floor(post.uv * sceneSize())
-        let dither = (fract(52.9829189 * fract(dot(px, vec2f(0.06711056, 0.00583715)))) - 0.5) / 255.0
-        let noise = displayParams.x > 0.0 && mode == toneMapCode_gt() ? dither : 0.0
+        var mapped = color
+        if (mode == toneMapCode_linear()) {
+            mapped = clamp(color, splat3(0.0), splat3(1.0))
+        } else if (mode == toneMapCode_reinhard()) {
+            mapped = color / (color + splat3(1.0))
+        } else if (mode == toneMapCode_filmic()) {
+            mapped = filmicCurve(color)
+        } else if (mode == toneMapCode_gt() && displayParams.x > 0.0) {
+            mapped = gtCurve(color, max(presentParams.z, 0.01))
+        } else {
+            mapped = acesCurve(color)
+        }
+        var encoded = mapped
+        if (displayParams.x > 0.0 && mode != toneMapCode_filmic()) {
+            encoded = encodeSRGB(mapped)
+        }
+        var noise = 0.0
+        if (displayParams.x > 0.0 && mode == toneMapCode_gt()) {
+            let px = floor(post.uv * sceneSize())
+            noise = (fract(52.9829189 * fract(dot(px, vec2f(0.06711056, 0.00583715)))) - 0.5) / 255.0
+        }
         let alpha = displayParams.z > 0.0 ? 1.0 : inputColor.a
         return vec4f(encoded + splat3(noise), alpha)
     }
@@ -36,15 +52,13 @@ fn toneMapCode_reinhard() -> int { return 2i }
 fn toneMapCode_filmic() -> int { return 3i }
 fn toneMapCode_gt() -> int { return 5i }
 
-fn toneMap(color: vec3, mode: int, contrast: float, encode: float) -> vec3 {
+fn filmicCurve(color: vec3) -> vec3 {
     let y = max(splat3(0.0), color - splat3(0.004))
-    let filmic = clamp((y * (6.2 * y + splat3(0.5))) / (y * (6.2 * y + splat3(1.7)) + splat3(0.06)), splat3(0.0), splat3(1.0))
-    let aces = clamp((color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14), splat3(0.0), splat3(1.0))
-    let gt = gtCurve(color, max(contrast, 0.01))
-    return mode == toneMapCode_linear() ? clamp(color, splat3(0.0), splat3(1.0)) :
-           mode == toneMapCode_reinhard() ? color / (color + splat3(1.0)) :
-           mode == toneMapCode_filmic() ? filmic :
-           mode == toneMapCode_gt() && encode > 0.0 ? gt : aces
+    return clamp((y * (6.2 * y + splat3(0.5))) / (y * (6.2 * y + splat3(1.7)) + splat3(0.06)), splat3(0.0), splat3(1.0))
+}
+
+fn acesCurve(color: vec3) -> vec3 {
+    return clamp((color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14), splat3(0.0), splat3(1.0))
 }
 
 fn encodeSRGB(radiance: vec3) -> vec3 {

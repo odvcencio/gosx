@@ -193,6 +193,7 @@ float emissiveStrength = 1.0;
 vec3 emissiveColor = gosxS.emissive;
 `;
   const normalBlock = `vec3 N = normalize(gosxS.normal);
+if (!gl_FrontFacing) N = -N;
 float surfaceClearcoat = gosxS.clearcoat, surfaceClearcoatRoughness = gosxS.clearcoatRoughness, surfaceSheen = gosxS.sheen, surfaceTransmission = gosxS.transmission;
 ` + lobeDecls;
   let out = sceneWebGLSelenaInsertAtMarker(sceneWebGLSelenaInsertAtMarker(v2.source, sceneWebGLSelenaMarker(material, "fragDecls"), ovr + hook, "void main() {"), sceneWebGLSelenaMarker(material, "fragOverrides"), "", "");
@@ -339,7 +340,7 @@ function sceneWebGLSelenaSurfaceProgramLookup(gl: WebGL2RenderingContext, cache:
   const stats = sceneWebGLSelenaSurfaceCacheStatsRecord(cache);
   const slot = skinned === "instanced" ? "_gosxGLSurfaceInstanced" : skinned ? "_gosxGLSurfaceSkinned" : "_gosxGLSurfaceStatic";
   const memo = material[slot], surface = material.shaderLayout.surface;
-  const constants = JSON.stringify([surface.overrides, surface.stageConstants, material.overrideConstants]);
+  const constants = (surface.overrides || surface.stageConstants || material.overrideConstants) ? JSON.stringify([surface.overrides, surface.stageConstants, material.overrideConstants]) : "";
   let record = memo && memo.hook === material.customFragment && memo.vertexHook === material.customVertex && memo.surface === surface && memo.constants === constants && memo.cache === cache ? memo.record : null;
   if (record) {
     stats.hits++;

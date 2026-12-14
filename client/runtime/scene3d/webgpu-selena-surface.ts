@@ -486,24 +486,24 @@ function sceneWebGPUSelenaModule(device: any, resources: any, label: string, cod
 }
 
 function sceneWebGPUSelenaSurfaceVariantLookup(device: any, resources: any, material: any, layouts: any[], sources: { fragment: string; vertex: string; instanced: string }, warmup: boolean): any {
-  const frameLayout = layouts[0], materialLayout = layouts[1];
-  const base = sources.fragment, vertexBase = sources.vertex, instancedVertexBase = sources.instanced;
-  const hook = sceneWebGPUSelenaSurfaceHook(material);
-  if (!hook) return null;
+  const surface = sceneWebGPUSelenaSurfaceMeta(material);
+  if (!surface) return null;
+  const stats = resources.stats || (resources.stats = { hits: 0, misses: 0, warmups: 0 });
+  let fragConsts: Record<string, number> | undefined, vertConsts: Record<string, number> | undefined;
+  if (surface.overrides || surface.stageConstants || material.overrideConstants || material.shaderOverrides) {
+    fragConsts = sceneWebGPUSelenaStageConstants(material, "fragment");
+    vertConsts = sceneWebGPUSelenaStageConstants(material, "vertex");
+  }
+  const constsKey = (fragConsts || vertConsts) ? "\n#C\n" + JSON.stringify({ fragment: fragConsts || null, vertex: vertConsts || null }) : "";
+  const memo = material._gosxWGPUSurfaceVariant;
+  if (memo && memo.hook === material.customFragmentWGSL && memo.vertexHook === material.customVertexWGSL && memo.surface === surface && memo.constsKey === constsKey && memo.resources === resources) {
+    sceneWebGPUSelenaSurfaceTextures(material); stats.hits++; return memo.variant;
+  }
+  const frameLayout = layouts[0], materialLayout = layouts[1], base = sources.fragment, vertexBase = sources.vertex, instancedVertexBase = sources.instanced;
+  const hook = sceneWebGPUSelenaSurfaceHook(material); if (!hook) return null;
   const vHook = sceneWebGPUSelenaSurfaceVertexHook(material);
   sceneWebGPUSelenaSurfaceTextures(material);
-  const stats = resources.stats || (resources.stats = { hits: 0, misses: 0, warmups: 0 });
-  const fragConsts = sceneWebGPUSelenaStageConstants(material, "fragment");
-  const vertConsts = sceneWebGPUSelenaStageConstants(material, "vertex");
-  const constsKey = (fragConsts || vertConsts) ? "\n#C\n" + JSON.stringify({ fragment: fragConsts || null, vertex: vertConsts || null }) : "";
-  // Per-draw lookups reuse the material's last answer instead of rebuilding
-  // the cache key, which would copy the hook source every frame.
-  const memo = material._gosxWGPUSurfaceVariant;
-  if (memo && memo.hook === material.customFragmentWGSL && memo.vertexHook === material.customVertexWGSL && memo.surface === material.shaderLayout.surface && memo.constsKey === constsKey && memo.resources === resources) {
-    stats.hits++;
-    return memo.variant;
-  }
-  const key = JSON.stringify(material.shaderLayout.surface) + "\n" + hook + (vHook ? "\n#V\n" + vHook : "") + constsKey;
+  const key = JSON.stringify(surface) + "\n" + hook + (vHook ? "\n#V\n" + vHook : "") + constsKey;
   let variant = resources.variants.get(key);
   if (variant) {
     stats.hits++;
@@ -520,7 +520,7 @@ function sceneWebGPUSelenaSurfaceVariantLookup(device: any, resources: any, mate
     const staticVertexSrc = hasDisplace ? (vertexBase || (typeof WGSL_PBR_VERTEX === "string" ? WGSL_PBR_VERTEX : "")) : "";
     const instVertexSrc = hasDisplace ? (instancedVertexBase || (typeof WGSL_PBR_INSTANCED_VERTEX === "string" ? WGSL_PBR_INSTANCED_VERTEX : "")) : "";
     const cullVertexSrc = hasDisplace && typeof WGSL_PBR_INSTANCED_CULL_VERTEX === "string" ? WGSL_PBR_INSTANCED_CULL_VERTEX : "";
-    const constants = (fragConsts || vertConsts) ? { fragment: fragConsts || undefined, vertex: vertConsts || undefined } : null;
+    const constants = constsKey ? { fragment: fragConsts, vertex: vertConsts } : null;
     variant = {
       key: "surface" + resources.variants.size,
       groupLayout: group,
@@ -538,7 +538,7 @@ function sceneWebGPUSelenaSurfaceVariantLookup(device: any, resources: any, mate
     };
     resources.variants.set(key, variant);
   }
-  material._gosxWGPUSurfaceVariant = { hook: material.customFragmentWGSL, vertexHook: material.customVertexWGSL, surface: material.shaderLayout.surface, constsKey, resources, variant };
+  material._gosxWGPUSurfaceVariant = { hook: material.customFragmentWGSL, vertexHook: material.customVertexWGSL, surface, constsKey, resources, variant };
   return variant;
 }
 

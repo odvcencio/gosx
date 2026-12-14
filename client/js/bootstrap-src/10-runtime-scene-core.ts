@@ -3801,6 +3801,7 @@
     return target.customUniforms;
   }
 
+  const SCENE_NAMED_MATERIAL_COPY_KEYS = "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat clearcoatRoughness clearcoatRoughnessMap clearcoatNormalMap clearcoatNormalScale sheen sheenColor sheenRoughness sheenColorMap sheenRoughnessMap transmission transmissionMap dispersion iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax iridescenceThicknessMap anisotropy anisotropyRotation anisotropyMap thickness thicknessMap subsurface specularAA attenuationDistance attenuationColor opacity emissive wireframe doubleSided depthWrite lineDash dashSize gapSize".split(" ");
   function sceneApplyNamedMaterialToObject(object, material) {
     const resolved = Object.assign({}, object, {
       resourceOwner: object.resourceOwner || object,
@@ -3843,7 +3844,7 @@
       shaderSourceFiles: sceneIsPlainObject(material.shaderSourceFiles) ? sceneCloneData(material.shaderSourceFiles) : object.shaderSourceFiles,
       variantKey: material.variantKey || object.variantKey,
     });
-    for (const key of "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat clearcoatRoughness clearcoatRoughnessMap clearcoatNormalMap clearcoatNormalScale sheen sheenColor sheenRoughness sheenColorMap sheenRoughnessMap transmission transmissionMap dispersion iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax iridescenceThicknessMap anisotropy anisotropyRotation anisotropyMap thickness thicknessMap subsurface specularAA attenuationDistance attenuationColor opacity emissive wireframe doubleSided depthWrite lineDash dashSize gapSize".split(" ")) {
+    for (const key of SCENE_NAMED_MATERIAL_COPY_KEYS) {
       if (material[key] != null) resolved[key] = material[key];
     }
     return resolved;
@@ -3875,11 +3876,8 @@
       customFragmentWGSL: typeof material.customFragmentWGSL === "string" && material.customFragmentWGSL ? material.customFragmentWGSL : (point.customFragmentWGSL || ""),
       specularFragmentGLSL: typeof material.specularFragmentGLSL === "string" && material.specularFragmentGLSL ? material.specularFragmentGLSL : (point.specularFragmentGLSL || ""),
       specularFragmentWGSL: typeof material.specularFragmentWGSL === "string" && material.specularFragmentWGSL ? material.specularFragmentWGSL : (point.specularFragmentWGSL || ""),
-      customUniforms: sceneIsPlainObject(material.customUniforms) ? Object.assign({}, material.customUniforms) : (point.customUniforms || null),
       shaderBackend: typeof material.shaderBackend === "string" && material.shaderBackend ? material.shaderBackend : (point.shaderBackend || ""),
-      shaderLayout: sceneIsPlainObject(material.shaderLayout) ? sceneCloneData(material.shaderLayout) : (point.shaderLayout || null),
       shaderSource: typeof material.shaderSource === "string" && material.shaderSource ? material.shaderSource : (point.shaderSource || ""),
-      shaderSourceFiles: sceneIsPlainObject(material.shaderSourceFiles) ? sceneCloneData(material.shaderSourceFiles) : (point.shaderSourceFiles || null),
     };
     const cache = point._namedMaterialCache;
     if (
@@ -3901,10 +3899,14 @@
       cache.specularFragmentWGSL === nextValues.specularFragmentWGSL &&
       cache.customVertex === nextValues.customVertex &&
       cache.customFragment === nextValues.customFragment &&
+      cache.shaderBackend === nextValues.shaderBackend &&
       cache.shaderSource === nextValues.shaderSource
     ) {
       return cache.value;
     }
+    nextValues.customUniforms = sceneIsPlainObject(material.customUniforms) ? Object.assign({}, material.customUniforms) : (point.customUniforms || null);
+    nextValues.shaderLayout = sceneIsPlainObject(material.shaderLayout) ? sceneCloneData(material.shaderLayout) : (point.shaderLayout || null);
+    nextValues.shaderSourceFiles = sceneIsPlainObject(material.shaderSourceFiles) ? sceneCloneData(material.shaderSourceFiles) : (point.shaderSourceFiles || null);
     const previousValue = cache &&
       cache.positions === point.positions &&
       cache.sizes === point.sizes &&

@@ -623,7 +623,7 @@ test("Compute FSR2-class TAAU reactive masks, jitter/mipBias, camera-cut reset, 
   assert.equal(calls.computePasses.length, 4);
   assert.deepEqual(
     calls.computePasses.map((p) => p.label),
-    ["gosx-taau-reactive", "gosx-taau-dilate", "gosx-taau-accumulate", "gosx-taau-rcas"]
+    ["gosx-taau-dilate", "gosx-taau-reactive", "gosx-taau-accumulate", "gosx-taau-rcas"]
   );
   assert.ok(ctrl.outputView());
   assert.ok(ctrl.reactiveView());

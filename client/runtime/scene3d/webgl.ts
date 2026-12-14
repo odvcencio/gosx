@@ -5557,9 +5557,9 @@
     }
     var width = jointCount * 4;
     if (!jointPalette) { jointPalette = { texture: null, width: 0, unit: 0, warned: false }; sceneJointPalettes.set(gl, jointPalette); }
-    var unit = Math.floor(sceneNumber(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS), 0)) - 1;
-    var fragmentUnits = Math.floor(sceneNumber(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), 0));
-    if (unit < fragmentUnits || unit < 1 || width > gl.getParameter(gl.MAX_TEXTURE_SIZE)) return false;
+    var unit = jointPalette.maxUnit !== undefined ? jointPalette.maxUnit : (jointPalette.maxUnit = Math.floor(sceneNumber(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS), 0)) - 1);
+    var fragmentUnits = jointPalette.fragUnits !== undefined ? jointPalette.fragUnits : (jointPalette.fragUnits = Math.floor(sceneNumber(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), 0)));
+    if (unit < fragmentUnits || unit < 1 || width > (jointPalette.maxTexSize !== undefined ? jointPalette.maxTexSize : (jointPalette.maxTexSize = gl.getParameter(gl.MAX_TEXTURE_SIZE)))) return false;
     var previousActive = gl.getParameter(gl.ACTIVE_TEXTURE);
     var previousFlip = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
     gl.activeTexture(gl.TEXTURE0 + unit);
@@ -7860,7 +7860,7 @@
     // skinned, instanced) so the ~13µs hash cost is paid once per frame
     // instead of three times. Each uniforms struct still keeps its own
     // _lastLightsHash stamp so per-program dirty tracking works.
-    var _frameLightsHash = 0;
+    var _frameLightsHash = 0, sceneZeroClear4 = new Float32Array(4);
 
     var scratchBuffers: Record<string, Float32Array> = {};
     function ensureScratch(name: any, length: any) {
@@ -8329,7 +8329,7 @@
         gl.clearColor(bg[0], bg[1], bg[2], bg[3]);
         gl.clearDepth(1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-        if (selectiveBloom) gl.clearBufferfv(gl.COLOR, 1, new Float32Array(4));
+        if (selectiveBloom) gl.clearBufferfv(gl.COLOR, 1, sceneZeroClear4);
       }
 
       var skyState = "none";
@@ -8339,7 +8339,7 @@
           camera: cam, aspect: aspect, linear: frameLinear }) : "unavailable";
       }
       sceneCloudWebGLDraw(skyResources, gl, { environment: bundle.environment, meta: frameMeta, view: viewMatrix, camera: cam, aspect, linear: frameLinear, timeSeconds: performance.now()/1000 });
-      if (canvas.parentNode) canvas.parentNode.setAttribute("data-gosx-scene3d-sky", skyState);
+      if (canvas.parentNode && canvas.parentNode.getAttribute("data-gosx-scene3d-sky") !== skyState) canvas.parentNode.setAttribute("data-gosx-scene3d-sky", skyState);
 
       // Camera matrices were already computed above the shadow pass so CSM
       // could build per-cascade frusta; `cam`, `viewMatrix`, `projMatrix`,
@@ -9391,9 +9391,9 @@
         if (boundDirectVAO) retainedMeshBufferStats.hits += 1;
         let directIndexCount = 0;
         const setUV1Flags = () => {
-          const set1i = (n: string, v: number) => { const l = gl.getUniformLocation(currentProgram, n); if (l) gl.uniform1i(l, v); };
-          set1i("u_occlusionUV1", mat?.occlusionTexCoord === 1 ? 1 : 0);
-          set1i("u_emissiveUV1", mat?.emissiveTexCoord === 1 ? 1 : 0);
+          const set1i = sceneWebGLSetCached1i;
+          set1i(gl, currentProgram, currentAttribs, "u_occlusionUV1", mat?.occlusionTexCoord === 1 ? 1 : 0);
+          set1i(gl, currentProgram, currentAttribs, "u_emissiveUV1", mat?.emissiveTexCoord === 1 ? 1 : 0);
         };
         if (!boundDirectVAO) {
           const bindStream = (nm: string, loc: number, buf: any, n: number, wArr?: any, def?: number[]) => {
@@ -10447,7 +10447,7 @@
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, eb); gl.drawElementsInstanced(gl.TRIANGLES, geom.indexCount, gl.UNSIGNED_INT, 0, instanceCount); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
     } else gl.drawArraysInstanced(gl.TRIANGLES, 0, vertexCount, instanceCount);
   }
-  // Which post effects request temporal/spatial antialiasing, scanned once per frame.
+  function sceneWebGLSetCached1i(gl: WebGL2RenderingContext, prog: any, cache: any, name: string, val: number): void { const l = name in cache ? cache[name] : (cache[name] = gl.getUniformLocation(prog, name)); if (l) gl.uniform1i(l, val); }
   function sceneWebGLRequestedPostAA(postEffects: any): any {
     var temporalRequested = false, spatialRequested = false;
     for (var postIndex = 0; postIndex < postEffects.length; postIndex++) {

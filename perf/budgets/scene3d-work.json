@@ -30,7 +30,7 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 5
+        "domAttributeWrites": 4
       },
       "steadyTotal": {
         "draws": 1320,
@@ -45,7 +45,7 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 600
+        "domAttributeWrites": 480
       }
     },
     "post/desktop-full/webgl": {
@@ -76,7 +76,7 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 9
+        "domAttributeWrites": 8
       },
       "steadyTotal": {
         "draws": 720,
@@ -91,7 +91,7 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 1080
+        "domAttributeWrites": 960
       }
     },
     "dense/desktop-full/webgl": {
@@ -122,7 +122,7 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 9
+        "domAttributeWrites": 8
       },
       "steadyTotal": {
         "draws": 16080,
@@ -137,7 +137,7 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 1080
+        "domAttributeWrites": 960
       }
     },
     "static/desktop-full/webgl": {
@@ -324,7 +324,7 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 5
+        "domAttributeWrites": 4
       },
       "steadyTotal": {
         "draws": 1200,
@@ -339,7 +339,7 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 600
+        "domAttributeWrites": 480
       }
     },
     "post/phone-balanced/webgl": {
@@ -370,7 +370,7 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 9
+        "domAttributeWrites": 8
       },
       "steadyTotal": {
         "draws": 720,
@@ -385,7 +385,7 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 1080
+        "domAttributeWrites": 960
       }
     },
     "dense/phone-balanced/webgl": {
@@ -416,7 +416,7 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 9
+        "domAttributeWrites": 8
       },
       "steadyTotal": {
         "draws": 16080,
@@ -431,7 +431,7 @@
         "getParameter": 0,
         "getError": 0,
         "readPixels": 0,
-        "domAttributeWrites": 1080
+        "domAttributeWrites": 960
       }
     },
     "static/phone-balanced/webgl": {
