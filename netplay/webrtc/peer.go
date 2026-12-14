@@ -61,6 +61,7 @@ type Peer struct {
 	sig       *hubSignaler // set by DialHub; nil for a server-side Peer
 
 	sent, recv, sendDrop, sendBytes, recvBytes atomic.Uint64
+	lastRecv                                   atomic.Int64
 }
 
 var _ netplay.Transport = (*Peer)(nil)
@@ -72,12 +73,15 @@ func newPeer(id, session string, pc *pion.PeerConnection, dc *pion.DataChannel, 
 	p := &Peer{session: session, pc: pc, dc: dc, in: dgram.NewQueue(queueLen), done: make(chan struct{})}
 	p.id.Store(&id)
 	dc.OnMessage(func(m pion.DataChannelMessage) {
+		p.lastRecv.Store(nowNanos())
 		p.recv.Add(1)
 		p.recvBytes.Add(uint64(len(m.Data)))
 		p.in.Push(m.Data)
 	})
 	return p
 }
+
+func (p *Peer) lastDatagramNanos() int64 { return p.lastRecv.Load() }
 
 // ID returns the hub client ID the peer connected through ("" for a client-side Peer).
 func (p *Peer) ID() string { return *p.id.Load() }

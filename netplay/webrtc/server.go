@@ -68,10 +68,12 @@ type Server struct {
 	superseded map[string]string
 	// left marks hub clients the app reported gone with Leave; only such a
 	// client's seat can be moved by Rebind.
-	left   map[string]bool
-	fb     *hubnet.Fallback
-	accept chan *Peer
-	closed bool
+	left    map[string]bool
+	helloAt map[string]int64
+	now     func() int64
+	fb      *hubnet.Fallback
+	accept  chan *Peer
+	closed  bool
 }
 
 type serverConn struct {
@@ -121,13 +123,30 @@ func NewServer(cfg Config) (*Server, error) {
 	}, nil
 }
 
+func (s *Server) clock() int64 {
+	if s != nil && s.now != nil {
+		return s.now()
+	}
+	return nowNanos()
+}
+
 // AttachHub routes the netplay signaling events of h to the server and installs
 // the WebSocket fallback's binary frame handler (Config.NextBinary gets the
 // other binary frames). It does not install "join" or "leave" handlers; call
 // Remove from your own leave handler when a hub client disconnects.
 func (s *Server) AttachHub(h *hub.Hub) *hubnet.Signaling {
+	fb := hubnet.AttachFallback(h, s.cfg.NextBinary)
+	fb.SetOnDatagram(func(clientID string) {
+		now := s.clock()
+		s.mu.Lock()
+		l := s.links[clientID]
+		s.mu.Unlock()
+		if l != nil {
+			l.recordWS(now)
+		}
+	})
 	s.mu.Lock()
-	s.fb = hubnet.AttachFallback(h, s.cfg.NextBinary)
+	s.fb = fb
 	s.mu.Unlock()
 	var sig *hubnet.Signaling
 	sig = hubnet.AttachSignaling(h, func(clientID string, m signal.Message) {
@@ -184,16 +203,31 @@ func (s *Server) announce(clientID, session string) (previous string) {
 	if s.byClient == nil {
 		s.byClient, s.bySession, s.superseded, s.left = map[string]string{}, map[string]string{}, map[string]string{}, map[string]bool{}
 	}
+	if s.helloAt == nil {
+		s.helloAt = map[string]int64{}
+	}
 	if old, ok := s.byClient[clientID]; ok && old != session && s.bySession[old] == clientID {
 		delete(s.bySession, old)
 	}
+	seated := func(id string) bool {
+		return s.links[id] != nil || s.conns[id] != nil
+	}
 	if prev, ok := s.bySession[session]; ok && prev != clientID {
+		if !seated(prev) {
+			if older, hasOlder := s.superseded[session]; hasOlder && seated(older) {
+				delete(s.byClient, prev)
+				delete(s.left, prev)
+				delete(s.helloAt, prev)
+				prev = older
+			}
+		}
 		previous = prev
 		// The session moved to a new hub client. Keep the previous owner
 		// (one per session) so Rebind can move its seat.
-		if older, ok := s.superseded[session]; ok {
+		if older, ok := s.superseded[session]; ok && older != prev {
 			delete(s.byClient, older)
 			delete(s.left, older)
+			delete(s.helloAt, older)
 		}
 		s.superseded[session] = prev
 	}
@@ -204,7 +238,7 @@ func (s *Server) announce(clientID, session string) (previous string) {
 			return
 		}
 	}
-	s.byClient[clientID], s.bySession[session] = session, clientID
+	s.byClient[clientID], s.bySession[session], s.helloAt[clientID] = session, clientID, s.clock()
 	return previous
 }
 
@@ -451,6 +485,9 @@ var (
 	ErrDefaultSession = errors.New("netplay/webrtc: the default session label cannot identify a seat; use a seat token")
 	// ErrSeatTaken: the new client already has a Link or connection.
 	ErrSeatTaken = errors.New("netplay/webrtc: the new client already has a Link or connection")
+	// ErrStaleHello: the new client said hello before the old client's last
+	// inbound datagram, so it cannot be a reconnect after the old client left.
+	ErrStaleHello = errors.New("netplay/webrtc: the new client said hello before the old client's last datagram")
 )
 
 // DefaultSession is the label netplay/client uses when Options.Session is
@@ -475,7 +512,12 @@ func (s *Server) Leave(oldID string) (newID string) {
 		s.left = map[string]bool{}
 	}
 	s.left[oldID] = true
-	if cur := s.bySession[sess]; cur != oldID {
+	if cur := s.bySession[sess]; cur != "" && cur != oldID {
+		if l := s.links[oldID]; l != nil {
+			if last := l.lastDatagramNanos(); last > 0 && s.helloAt[cur] <= last {
+				return ""
+			}
+		}
 		return cur
 	}
 	return ""
@@ -529,6 +571,12 @@ func (s *Server) Rebind(oldID, newID string) error {
 		s.mu.Unlock()
 		return ErrSeatTaken
 	}
+	if l := s.links[oldID]; l != nil {
+		if last := l.lastDatagramNanos(); last > 0 && s.helloAt[newID] <= last {
+			s.mu.Unlock()
+			return ErrStaleHello
+		}
+	}
 	l, c, fb := s.links[oldID], s.conns[oldID], s.fb
 	if l == nil && c == nil {
 		s.mu.Unlock()
@@ -551,6 +599,7 @@ func (s *Server) Rebind(oldID, newID string) error {
 	}
 	delete(s.byClient, oldID)
 	delete(s.left, oldID)
+	delete(s.helloAt, oldID)
 	if s.superseded[so] == oldID {
 		delete(s.superseded, so)
 	}
@@ -572,6 +621,7 @@ func (s *Server) Remove(clientID string) {
 	delete(s.reserved, clientID)
 	delete(s.links, clientID)
 	delete(s.left, clientID)
+	delete(s.helloAt, clientID)
 	if sess, ok := s.byClient[clientID]; ok {
 		delete(s.byClient, clientID)
 		if s.bySession[sess] == clientID {

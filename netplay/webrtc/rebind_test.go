@@ -255,3 +255,85 @@ func TestLiveSeatCannotBeTaken(t *testing.T) {
 		t.Fatalf("rebind errors %v", errs)
 	}
 }
+
+// A client whose hello arrived before the seated owner's last datagram cannot
+// take the seat via Leave or Rebind, and an unseated intruder must not push the
+// seated owner out of the superseded slot.
+func TestRebindRejectsHelloBeforeLastDatagramAndAllowsOwnerReconnect(t *testing.T) {
+	var now int64 = 10
+	var lastPrev string
+	srv, err := NewServer(Config{OnHello: func(id, session, prev string) {
+		lastPrev = prev
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	srv.now = func() int64 { return now }
+
+	var c collector
+	srv.Handle("victim", &signal.Hello{Session: "tok-a"}, c.reply)
+	link := srv.Link("victim")
+	now = 20
+	link.recordRTC(now)
+
+	now = 30
+	srv.Handle("intruder", &signal.Hello{Session: "tok-a"}, c.reply)
+	if err := srv.Rebind("victim", "intruder"); !errors.Is(err, ErrClientLive) {
+		t.Fatalf("live rebind err = %v, want ErrClientLive", err)
+	}
+
+	now = 40
+	link.recordRTC(now)
+
+	if got := srv.Leave("victim"); got != "" {
+		t.Fatalf("Leave(victim) returned stale intruder %q, want empty", got)
+	}
+	if err := srv.Rebind("victim", "intruder"); !errors.Is(err, ErrStaleHello) {
+		t.Fatalf("stale rebind err = %v, want ErrStaleHello", err)
+	}
+	if link.ID() != "victim" {
+		t.Fatalf("link moved to %q after ErrStaleHello", link.ID())
+	}
+
+	now = 50
+	srv.Handle("victim-2", &signal.Hello{Session: "tok-a"}, c.reply)
+	if lastPrev != "victim" {
+		t.Fatalf("owner reconnect OnHello prev = %q, want victim", lastPrev)
+	}
+	if err := srv.Rebind("victim", "victim-2"); err != nil {
+		t.Fatalf("owner reconnect Rebind: %v", err)
+	}
+	if link.ID() != "victim-2" {
+		t.Fatalf("link ID = %q, want victim-2", link.ID())
+	}
+}
+
+func TestRebindAllowsRealOwnerReconnectBeforeLeaveAfterIntruder(t *testing.T) {
+	var now int64 = 10
+	srv, err := NewServer(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	srv.now = func() int64 { return now }
+
+	var c collector
+	srv.Handle("victim", &signal.Hello{Session: "tok-a"}, c.reply)
+	link := srv.Link("victim")
+	now = 20
+	srv.Handle("intruder", &signal.Hello{Session: "tok-a"}, c.reply)
+	now = 30
+	link.recordWS(now)
+	now = 40
+	srv.Handle("victim-2", &signal.Hello{Session: "tok-a"}, c.reply)
+	if got := srv.Leave("victim"); got != "victim-2" {
+		t.Fatalf("Leave(victim) = %q, want victim-2", got)
+	}
+	if err := srv.Rebind("victim", "victim-2"); err != nil {
+		t.Fatalf("Rebind(victim, victim-2): %v", err)
+	}
+	if link.ID() != "victim-2" {
+		t.Fatalf("link ID = %q, want victim-2", link.ID())
+	}
+}

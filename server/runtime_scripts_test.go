@@ -308,3 +308,37 @@ func TestRuntimeScriptsDevWithScriptsRetainsPriority(t *testing.T) {
 		t.Fatalf("dev priority: status=%d, want dev bytes", w.Code)
 	}
 }
+
+func TestNoRuntimeBuildEmitsDevDiagnosticComment(t *testing.T) {
+	app := New()
+	app.SetRuntimeRoot(t.TempDir())
+	app.Page("GET /", func(ctx *Context) gosx.Node {
+		return ctx.Runtime().Island(&program.Program{Name: "Counter"}, nil)
+	})
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	t.Setenv("GOSX_DEV", "1")
+	t.Setenv("GOSX_ENV", "")
+	w := httptest.NewRecorder()
+	app.Build().ServeHTTP(w, httptest.NewRequest("GET", "/", nil))
+	body := w.Body.String()
+	for _, want := range []string{
+		"<!-- gosx: no runtime build under " + app.runtimeRoot,
+		"gosx build-runtime build",
+		"SetRuntimeRoot",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("dev unbuilt page missing %q\n%s", want, body)
+		}
+	}
+
+	t.Setenv("GOSX_ENV", "production")
+	wProd := httptest.NewRecorder()
+	app.Build().ServeHTTP(wProd, httptest.NewRequest("GET", "/", nil))
+	if strings.Contains(wProd.Body.String(), "<!-- gosx: no runtime build under") {
+		t.Fatalf("production page must not emit dev diagnostic comment: %s", wProd.Body.String())
+	}
+}
