@@ -15,7 +15,8 @@ import (
 	"m31labs.dev/gosx/scene"
 )
 
-// resolveBoneMLL defaults to the Eos 32 FP16 checkpoint shipped in
+// resolveBoneMLL defaults to the Eos NeDO v4 32-wide Q8 checkpoint
+// (eos-nedo-v4-32-q8.mll) shipped in
 // examples/gosx-docs/public/models (served via the /models/ route by
 // openDeformablePage). When GOSX_DEFORMABLE_MLL_DIR is set explicitly,
 // the shared resolveDeformableMLL path is retained unchanged.
@@ -25,11 +26,11 @@ func resolveBoneMLL(t *testing.T) (dir, url, arch string) {
 		return resolveDeformableMLL(t)
 	}
 	dir = filepath.Join("..", "examples", "gosx-docs", "public", "models")
-	filename := "eos-nedo-32-fp16.mll"
+	filename := "eos-nedo-v4-32-q8.mll"
 	if _, err := os.Stat(filepath.Join(dir, filename)); err != nil {
 		t.Fatalf("bone-pin deformable optimizer model: %v", err)
 	}
-	return dir, "/models/" + filename, "nedo_v1"
+	return dir, "/models/" + filename, "nedo_v4"
 }
 
 // TestDeformableBonePinsOnTheGPU checks that a deformable vertex pinned to

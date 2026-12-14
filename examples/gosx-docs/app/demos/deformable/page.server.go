@@ -48,8 +48,9 @@ func init() {
 
 func loadDeformableDemo(ctx *route.RouteContext, _ route.FilePage) (any, error) {
 	model := DefaultOptimizerModel
-	if ctx.Query("model") == LiteOptimizerModel {
-		model = LiteOptimizerModel
+	switch ctx.Query("model") {
+	case DefaultOptimizerModel, LiteOptimizerModel:
+		model = ctx.Query("model")
 	}
 
 	iterations, _ := strconv.Atoi(ctx.Query("k"))
@@ -130,11 +131,21 @@ func loadDeformableDemo(ctx *route.RouteContext, _ route.FilePage) (any, error) 
 		})
 	}
 
-	modelWidth := "96"
-	if model == LiteOptimizerModel {
-		modelWidth = "32"
+	modelLabel := solverLabel(model)
+	solverSummary := "Solver settings · " + strconv.Itoa(config.Iterations) + " iterations · " + modelLabel
+
+	models := []sceneChoice{
+		{
+			Label:   "v4 96-wide · 677 KB",
+			Href:    selection(config.Preset, DefaultOptimizerModel, config.Iterations, material, lighting),
+			Current: model == DefaultOptimizerModel,
+		},
+		{
+			Label:   "v4 32-wide · 93 KB",
+			Href:    selection(config.Preset, LiteOptimizerModel, config.Iterations, material, lighting),
+			Current: model == LiteOptimizerModel,
+		},
 	}
-	solverSummary := "Solver settings · " + strconv.Itoa(config.Iterations) + " iterations · " + modelWidth + "-wide"
 
 	return map[string]any{
 		"solverSummary": solverSummary,
@@ -148,17 +159,6 @@ func loadDeformableDemo(ctx *route.RouteContext, _ route.FilePage) (any, error) 
 		"model":         model,
 		"presets":       presets,
 		"budgets":       budgets,
-		"models": []sceneChoice{
-			{
-				Label:   "96-wide · 216 KB",
-				Href:    selection(config.Preset, DefaultOptimizerModel, config.Iterations, material, lighting),
-				Current: model == DefaultOptimizerModel,
-			},
-			{
-				Label:   "32-wide · 30 KB",
-				Href:    selection(config.Preset, LiteOptimizerModel, config.Iterations, material, lighting),
-				Current: model == LiteOptimizerModel,
-			},
-		},
+		"models":        models,
 	}, nil
 }

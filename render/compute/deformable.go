@@ -31,10 +31,9 @@ type NeDOBindingSet struct {
 	StrainAO          gpu.Buffer // optional per-vertex [compression, stretch, creaseAO, speed] (vec4<f32>, RoleVertex | Storage)
 	InertialPositions gpu.Buffer // inertial target x_tilde = x + dt*v + dt^2*g
 	Gradients         gpu.Buffer // energy gradients per vertex written by RecordGradients
+	DiagH             gpu.Buffer // optional per-vertex diagonal Hessian curvature buffer (N floats, required by Eos NeDO v4)
 	OptimizerState    gpu.Buffer // persistent optimizer state / step buffer across iterations
 	RestState         gpu.Buffer // rest positions / inverse masses / pin weights
-	RestFrames        gpu.Buffer // optional per-vertex orthonormal rest frames (9*N floats)
-	Frames            gpu.Buffer // optional per-vertex fitted world frames (9*N floats)
 	Colliders         gpu.Buffer // analytical GPUColliderRecord storage buffer (48 B / record)
 	Params            gpu.Buffer // optional solver uniform buffer
 }
@@ -80,12 +79,13 @@ type DeformableOpticalKernels interface {
 	RecordStrainWrinkle(ctx PassContext, buffers NeDOBindingSet, params DeformableStepParams) error
 }
 
-// DeformableLocalFrameKernels is an optional extension interface that a
-// DeformablePhysicsKernels implementation may satisfy to fit per-vertex
-// polar-decomposition local frames (buffers.RestFrames -> buffers.Frames) right
-// before Optimizer.RecordStep executes (Newton PR #8 nedo_v2_newton contract).
-type DeformableLocalFrameKernels interface {
-	RecordFitLocalFrames(ctx PassContext, buffers NeDOBindingSet, params DeformableStepParams) error
+// DeformableCurvatureKernels is an optional extension interface that a
+// DeformablePhysicsKernels implementation may satisfy to compute the
+// per-vertex diagonal Hessian curvature preconditioner (buffers.DiagH)
+// for Eos NeDO v4 right after RecordGradients and before
+// Optimizer.RecordStep execute.
+type DeformableCurvatureKernels interface {
+	RecordDiagH(ctx PassContext, buffers NeDOBindingSet, params DeformableStepParams) error
 }
 
 // DeformablePassConfig configures a DeformablePass.
@@ -497,9 +497,9 @@ func (p *DeformablePass) Record(ctx PassContext) error {
 			if err := p.kernels.RecordGradients(ctx, buffers, iterParams); err != nil {
 				return fmt.Errorf("compute.DeformablePass %q: substep %d iter %d gradients: %w", p.id, s, k, err)
 			}
-			if lf, ok := p.kernels.(DeformableLocalFrameKernels); ok && buffers.Frames != nil {
-				if err := lf.RecordFitLocalFrames(ctx, buffers, iterParams); err != nil {
-					return fmt.Errorf("compute.DeformablePass %q: substep %d iter %d fit_local_frames: %w", p.id, s, k, err)
+			if ck, ok := p.kernels.(DeformableCurvatureKernels); ok && buffers.DiagH != nil {
+				if err := ck.RecordDiagH(ctx, buffers, iterParams); err != nil {
+					return fmt.Errorf("compute.DeformablePass %q: substep %d iter %d diag_h: %w", p.id, s, k, err)
 				}
 			}
 			if p.optimizer != nil {

@@ -403,8 +403,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-deformable.js",
-      "sha256": "adc7cb1aa1330fa8eb360d3f70b0f10c9807bcb538b8a3d19cd5489b83de390b",
-      "size": 227441,
+      "sha256": "4ad53186667a40723e1f473848d39e9a0ced2829e8efb0a5a326d22bbc07da4a",
+      "size": 195040,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true

@@ -1,8 +1,10 @@
 package compute
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -409,43 +411,45 @@ func TestDeformablePassOpticalStreamsAndStrainWrinkle(t *testing.T) {
 	}
 }
 
-type localFrameTraceRecorder struct {
+type diagHCurvatureRecorder struct {
 	traceRecorder
-	lastInit    string
+	lastDiagBuf gpu.Buffer
 	lastHistory string
+	lastInit    string
 	lastScale   string
+	diagCalls   int
+	diagErr     error
 }
 
-func (r *localFrameTraceRecorder) RecordFitLocalFrames(_ PassContext, buffers NeDOBindingSet, p DeformableStepParams) error {
-	r.lastInit = p.Initialization
+func (r *diagHCurvatureRecorder) RecordDiagH(_ PassContext, buffers NeDOBindingSet, p DeformableStepParams) error {
+	r.diagCalls++
+	r.lastDiagBuf = buffers.DiagH
 	r.lastHistory = p.HistoryAtStepStart
+	r.lastInit = p.Initialization
 	r.lastScale = p.ScaleResponse
-	if buffers.Frames == nil || buffers.RestFrames == nil {
-		return fmt.Errorf("missing frame buffers")
-	}
-	r.events = append(r.events, fmt.Sprintf("frames:s%d:k%d", p.Substep, p.Iteration))
-	return nil
+	r.events = append(r.events, fmt.Sprintf("diag_h:s%d:k%d", p.Substep, p.Iteration))
+	return r.diagErr
 }
 
-func TestDeformablePassLocalFrameHookAndNewtonConfig(t *testing.T) {
+func TestDeformablePassDiagHOrderAfterGradientsBeforeStep(t *testing.T) {
 	dev := newMockDevice()
-	posBuf, _ := dev.CreateBuffer(gpu.BufferDesc{Size: 4 * 12, Usage: gpu.BufferUsageStorage})
-	restFramesBuf, _ := dev.CreateBuffer(gpu.BufferDesc{Size: 4 * 36, Usage: gpu.BufferUsageStorage})
-	framesBuf, _ := dev.CreateBuffer(gpu.BufferDesc{Size: 4 * 36, Usage: gpu.BufferUsageStorage})
+	trace := &diagHCurvatureRecorder{traceRecorder: traceRecorder{queue: dev.queue}}
+	var _ DeformableCurvatureKernels = trace
 
-	trace := &localFrameTraceRecorder{traceRecorder: traceRecorder{queue: dev.queue}}
+	posBuf := &mockBuffer{size: 64 * VertexVec3Stride, label: "cape.pos"}
+	diagBuf := &mockBuffer{size: 64 * 4, label: "cape.diag_h"}
+
 	pass, err := NewDeformablePass(DeformablePassConfig{
-		MeshKey:  "object:banner",
-		NumVerts: 4,
+		MeshKey:  "object:cape",
+		NumVerts: 64,
 		Buffers: NeDOBindingSet{
-			Positions:  posBuf,
-			RestFrames: restFramesBuf,
-			Frames:     framesBuf,
+			Positions: posBuf,
+			DiagH:     diagBuf,
 		},
 		Optimizer:          trace,
 		Kernels:            trace,
-		Substeps:           1,
-		Iterations:         1,
+		Substeps:           2,
+		Iterations:         2,
 		HistoryAtStepStart: "clear",
 		Initialization:     "inertia-velocity-only",
 		ScaleResponse:      "original",
@@ -458,12 +462,110 @@ func TestDeformablePassLocalFrameHookAndNewtonConfig(t *testing.T) {
 	if err := pass.Record(PassContext{Device: dev, Frame: 1}); err != nil {
 		t.Fatalf("Record: %v", err)
 	}
-	want := []string{"inertial:s0", "gradients:s0:k0", "frames:s0:k0", "nedo:v4", "collision:s0:k0:c0", "normals:v4"}
+
+	want := []string{
+		"inertial:s0",
+		"gradients:s0:k0", "diag_h:s0:k0", "nedo:v64", "collision:s0:k0:c0",
+		"gradients:s0:k1", "diag_h:s0:k1", "nedo:v64", "collision:s0:k1:c0",
+		"inertial:s1",
+		"gradients:s1:k0", "diag_h:s1:k0", "nedo:v64", "collision:s1:k0:c0",
+		"gradients:s1:k1", "diag_h:s1:k1", "nedo:v64", "collision:s1:k1:c0",
+		"normals:v64",
+	}
 	if !reflect.DeepEqual(trace.events, want) {
-		t.Fatalf("local-frame call order = %v, want %v", trace.events, want)
+		t.Fatalf("diag_h call order mismatch:\n got: %v\nwant: %v", trace.events, want)
+	}
+	if trace.diagCalls != 4 || trace.lastDiagBuf != diagBuf {
+		t.Fatalf("diagCalls=%d lastDiagBuf=%v, want 4 and %v", trace.diagCalls, trace.lastDiagBuf, diagBuf)
 	}
 	if trace.lastHistory != "clear" || trace.lastInit != "inertia-velocity-only" || trace.lastScale != "original" {
-		t.Fatalf("unexpected Newton params: %q %q %q", trace.lastHistory, trace.lastInit, trace.lastScale)
+		t.Fatalf("unexpected history/init/scale params: %q %q %q", trace.lastHistory, trace.lastInit, trace.lastScale)
+	}
+}
+
+func TestDeformablePassDiagHSkippedWhenDiagHNil(t *testing.T) {
+	dev := newMockDevice()
+	trace := &diagHCurvatureRecorder{traceRecorder: traceRecorder{queue: dev.queue}}
+	var _ DeformableCurvatureKernels = trace
+
+	posBuf := &mockBuffer{size: 64 * VertexVec3Stride, label: "cape.pos"}
+
+	pass, err := NewDeformablePass(DeformablePassConfig{
+		MeshKey:  "object:cape",
+		NumVerts: 64,
+		Buffers: NeDOBindingSet{
+			Positions: posBuf,
+		},
+		Optimizer:  trace,
+		Kernels:    trace,
+		Substeps:   1,
+		Iterations: 2,
+	})
+	if err != nil {
+		t.Fatalf("NewDeformablePass: %v", err)
+	}
+	defer pass.Destroy()
+
+	if err := pass.Record(PassContext{Device: dev, Frame: 1}); err != nil {
+		t.Fatalf("Record: %v", err)
+	}
+	if trace.diagCalls != 0 {
+		t.Fatalf("expected 0 diag_h calls when DiagH is nil, got %d", trace.diagCalls)
+	}
+	want := []string{
+		"inertial:s0",
+		"gradients:s0:k0", "nedo:v64", "collision:s0:k0:c0",
+		"gradients:s0:k1", "nedo:v64", "collision:s0:k1:c0",
+		"normals:v64",
+	}
+	if !reflect.DeepEqual(trace.events, want) {
+		t.Fatalf("call order without diag_h mismatch:\n got: %v\nwant: %v", trace.events, want)
+	}
+}
+
+func TestDeformablePassDiagHErrorWrapping(t *testing.T) {
+	dev := newMockDevice()
+	sentinel := errors.New("diag h boom")
+	trace := &diagHCurvatureRecorder{traceRecorder: traceRecorder{queue: dev.queue}, diagErr: sentinel}
+	var _ DeformableCurvatureKernels = trace
+
+	posBuf := &mockBuffer{size: 64 * VertexVec3Stride, label: "cape.pos"}
+	diagBuf := &mockBuffer{size: 64 * 4, label: "cape.diag_h"}
+
+	pass, err := NewDeformablePass(DeformablePassConfig{
+		MeshKey:  "object:cape",
+		NumVerts: 64,
+		Buffers: NeDOBindingSet{
+			Positions: posBuf,
+			DiagH:     diagBuf,
+		},
+		Optimizer:  trace,
+		Kernels:    trace,
+		Substeps:   1,
+		Iterations: 2,
+	})
+	if err != nil {
+		t.Fatalf("NewDeformablePass: %v", err)
+	}
+	defer pass.Destroy()
+
+	err = pass.Record(PassContext{Device: dev, Frame: 1})
+	if err == nil {
+		t.Fatal("Record with failing RecordDiagH must error")
+	}
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("Record error %v does not wrap sentinel %v", err, sentinel)
+	}
+	wantMsg := `compute.DeformablePass "gosx.deformable.object:cape": substep 0 iter 0 diag_h: diag h boom`
+	if !strings.Contains(err.Error(), wantMsg) {
+		t.Fatalf("Record error = %q, want containing %q", err.Error(), wantMsg)
+	}
+	if trace.diagCalls != 1 {
+		t.Fatalf("diagCalls=%d, want 1", trace.diagCalls)
+	}
+	wantEvents := []string{"inertial:s0", "gradients:s0:k0", "diag_h:s0:k0"}
+	if !reflect.DeepEqual(trace.events, wantEvents) {
+		t.Fatalf("events after diag_h failure = %v, want %v", trace.events, wantEvents)
 	}
 }
 

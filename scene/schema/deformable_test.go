@@ -15,7 +15,7 @@ func TestValidateDeformablesValidAndInvalid(t *testing.T) {
 			"targetObjectId": "hero-cape",
 			"kind": "cloth",
 			"material": {"density": 0.25, "mu": 1000, "lambda": 500, "thickness": 0.002, "bendingStiffness": 0.1, "friction": 0.5, "damping": 0.01},
-			"solver": {"optimizerModel": "nedo-newton-96-q8.mll", "substeps": 2, "iterations": 6, "tierIterations": {"low": 2, "high": 6}, "collisionMode": "dat", "contactRadius": 0.01, "queryRadius": 0.03, "datRelaxation": 0.8, "historyAtStepStart": "clear", "initialization": "inertia-velocity-only", "scaleResponse": "original"},
+			"solver": {"optimizerModel": "eos-nedo-v4-96-q8.mll", "substeps": 2, "iterations": 6, "tierIterations": {"low": 2, "high": 6}, "collisionMode": "dat", "contactRadius": 0.01, "queryRadius": 0.03, "datRelaxation": 0.8, "historyAtStepStart": "clear", "initialization": "inertia-velocity-only", "scaleResponse": "original"},
 			"usePhysicsColliders": true,
 			"windCoupling": 0.6,
 			"pinnedVertices": [0, 1, 2]
