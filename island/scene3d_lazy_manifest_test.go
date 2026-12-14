@@ -29,7 +29,7 @@ func TestSceneLazyManifestUsesContentGatesAndRegistry(t *testing.T) {
 			t.Errorf("missing required %s: %v", key, manifest.LazyChunks)
 		}
 	}
-	for _, key := range []string{"decompress", "vessel", "crowd"} {
+	for _, key := range []string{"decompress", "vessel", "crowd", "webgpu-water", "webgpu-crowd", "control-forms", "dom-regions"} {
 		spec, _ := scenechunks.Lookup(key)
 		if manifest.LazyChunks[spec.FeatureName] != "" {
 			t.Errorf("unused %s: %v", key, manifest.LazyChunks)
