@@ -333,29 +333,31 @@ interface VisBufferController {
       "    let roughness = clamp(sqrt(mat1.w * mat1.w + normalVariance * 0.5), 0.04, 1.0);",
       "    let metallic = clamp(mat2.x, 0.0, 1.0); let ior = max(mat2.y, 1.0);",
       "    let clearcoat = clamp(mat2.z, 0.0, 1.0); let clearcoatRoughness = clamp(mat2.w, 0.06, 1.0);",
-      "    let dielectricF0 = pow((ior - 1.0) / (ior + 1.0), 2.0);",
+      "    let iorR = (ior - 1.0) / (ior + 1.0); let dielectricF0 = iorR * iorR;",
       "    let F0 = mix(vec3f(dielectricF0), baseColor, metallic);",
       "    let V = normalize(view.eyeAndMaxDist.xyz - worldPos);",
       "    let L = normalize(view.sunDir.xyz); let H = vbHalfVector(N, V, L);",
       "    let NdotV = max(dot(N, V), 1e-4); let NdotL = max(dot(N, L), 0.0);",
       "    let NdotH = max(dot(N, H), 0.0); let VdotH = clamp(dot(V, H), 0.0, 1.0);",
+      "    let f1v = 1.0 - VdotH; let f2v = f1v * f1v; let f5v = f2v * f2v * f1v;",
+      "    let f1n = 1.0 - NdotV; let f2n = f1n * f1n; let f5n = f2n * f2n * f1n;",
       "    let D = vbDGGX(NdotH, roughness); let G = vbSmith(NdotV, max(NdotL, 1e-4), roughness);",
-      "    let F = F0 + (vec3f(1.0) - F0) * pow(1.0 - VdotH, 5.0);",
+      "    let F = F0 + (vec3f(1.0) - F0) * f5v;",
       "    let spec = (D * G * F) / max(4.0 * NdotV * max(NdotL, 1e-4), 1e-4);",
       "    let diff = (vec3f(1.0) - F) * (1.0 - metallic) * baseColor / VB_PI;",
-      "    let coatD = vbDGGX(NdotH, clearcoatRoughness); let coatF = 0.04 + 0.96 * pow(1.0 - VdotH, 5.0);",
+      "    let coatD = vbDGGX(NdotH, clearcoatRoughness); let coatF = 0.04 + 0.96 * f5v;",
       "    let coatSpec = min(clearcoat * coatD * coatF * 0.25, 64.0);",
       "    let shadowDim = textureDimensions(shadowMaskTex);",
       "    let shadowPx = min(px, vec2i(i32(shadowDim.x) - 1, i32(shadowDim.y) - 1));",
       "    let shadowFactor = mix(1.0, textureLoad(shadowMaskTex, shadowPx, 0).r, clamp(view.shadowParams.y, 0.0, 1.0));",
       "    let direct = (diff + spec + vec3f(coatSpec)) * view.sunColor.rgb * NdotL * shadowFactor;",
       "    let R = reflect(-V, N); let iblStr = max(view.skyColor.w, 0.0); let envInt = max(view.groundColor.w, 0.0);",
-      "    let F_ibl = F0 + (max(vec3f(1.0 - roughness), F0) - F0) * pow(1.0 - NdotV, 5.0);",
+      "    let F_ibl = F0 + (max(vec3f(1.0 - roughness), F0) - F0) * f5n;",
       "    let irradiance = mix(view.groundColor.rgb, view.skyColor.rgb, N.y * 0.5 + 0.5) * view.ambientColor.rgb;",
       "    let envSpecCol = vbEnvIBL(R, roughness, view.skyColor.rgb, view.groundColor.rgb, L, view.sunColor.rgb);",
       "    let iblDiffuse = (vec3f(1.0) - F_ibl) * (1.0 - metallic) * baseColor * irradiance * iblStr;",
       "    let iblSpecular = F_ibl * envSpecCol * (1.0 - roughness * 0.65) * envInt;",
-      "    let coatIBL = clearcoat * (0.04 + 0.96 * pow(1.0 - NdotV, 5.0)) * envSpecCol * (1.0 - clearcoatRoughness * 0.6) * envInt;",
+      "    let coatIBL = clearcoat * (0.04 + 0.96 * f5n) * envSpecCol * (1.0 - clearcoatRoughness * 0.6) * envInt;",
       "    let mipHint = clamp(0.5 * log2(max(dot(duvdx, duvdx) + dot(duvdy, duvdy), 1e-8)), -2.0, 2.0) * 0.0001;",
       "    let hdr = direct + iblDiffuse + iblSpecular + vec3f(coatIBL) + emissive + vec3f(max(mipHint, 0.0) + (abs(B.x) + abs(uv.x)) * 0.0);",
       "    textureStore(outColor, px, vec4f(hdr, 1.0));",
@@ -883,18 +885,23 @@ function visBufferEncodeVSMPass(st: any, device: any, encoder: any, vsmBindings:
   const ptResource = vsmBindings.vsmPageTableView && vsmBindings.vsmPageTableView.buffer
     ? vsmBindings.vsmPageTableView
     : { buffer: vsmBindings.vsmPageTableBuffer || vsmBindings.vsmPageTableView };
-  const vsmBG = device.createBindGroup({
-    label: st.labelPrefix + "vsm-eval-bg",
-    layout: st.vsmEvalLayout,
-    entries: [
-      { binding: 0, resource: { buffer: vsmBindings.vsmUniformBuffer } },
-      { binding: 1, resource: ptResource },
-      { binding: 2, resource: vsmBindings.vsmPhysicalPoolView },
-      { binding: 3, resource: st.vsmCompSampler },
-      { binding: 4, resource: st.depthViewObj },
-      { binding: 5, resource: st.shadowMaskViewObj },
-    ],
-  });
+  const ptBuf = (vsmBindings.vsmPageTableView && vsmBindings.vsmPageTableView.buffer) || vsmBindings.vsmPageTableBuffer || vsmBindings.vsmPageTableView;
+  let vsmBG = st.cachedVsmBG;
+  if (!vsmBG || st.cachedVsmLayout !== st.vsmEvalLayout || st.cachedVsmUniform !== vsmBindings.vsmUniformBuffer || st.cachedVsmPt !== ptBuf || st.cachedVsmPool !== vsmBindings.vsmPhysicalPoolView || st.cachedVsmDepth !== st.depthViewObj || st.cachedVsmMask !== st.shadowMaskViewObj) {
+    vsmBG = device.createBindGroup({
+      label: st.labelPrefix + "vsm-eval-bg",
+      layout: st.vsmEvalLayout,
+      entries: [
+        { binding: 0, resource: { buffer: vsmBindings.vsmUniformBuffer } },
+        { binding: 1, resource: ptResource },
+        { binding: 2, resource: vsmBindings.vsmPhysicalPoolView },
+        { binding: 3, resource: st.vsmCompSampler },
+        { binding: 4, resource: st.depthViewObj },
+        { binding: 5, resource: st.shadowMaskViewObj },
+      ],
+    });
+    st.cachedVsmBG = vsmBG; st.cachedVsmLayout = st.vsmEvalLayout; st.cachedVsmUniform = vsmBindings.vsmUniformBuffer; st.cachedVsmPt = ptBuf; st.cachedVsmPool = vsmBindings.vsmPhysicalPoolView; st.cachedVsmDepth = st.depthViewObj; st.cachedVsmMask = st.shadowMaskViewObj;
+  }
   const vsmPass = encoder.beginComputePass({ label: st.labelPrefix + "vsm-shadow" });
   vsmPass.setPipeline(st.vsmEvalPipeline);
   vsmPass.setBindGroup(0, vsmBG);
@@ -937,22 +944,26 @@ function visBufferEncodeShadePass(opts: {
   frame: VisBufferFrameInput;
 }): void {
   const { st, device, encoder, bufs, activeShadowView, frame } = opts;
-  const shadeBG = device.createBindGroup({
-    label: st.labelPrefix + "shade-bg",
-    layout: st.shadeLayout,
-    entries: [
-      { binding: 0, resource: { buffer: bufs.viewUniforms } },
-      { binding: 1, resource: { buffer: bufs.vertexPool } },
-      { binding: 2, resource: { buffer: bufs.indexPool } },
-      { binding: 3, resource: { buffer: bufs.meshlets } },
-      { binding: 4, resource: { buffer: bufs.instancesMaterials } },
-      { binding: 5, resource: st.visViewObj },
-      { binding: 6, resource: st.depthViewObj },
-      { binding: 7, resource: st.colorViewObj },
-      { binding: 8, resource: st.normalRoughViewObj },
-      { binding: 9, resource: activeShadowView },
-    ],
-  });
+  let shadeBG = st.cachedShadeBG;
+  if (!shadeBG || st.cachedShadeLayout !== st.shadeLayout || st.cachedShadeViewU !== bufs.viewUniforms || st.cachedShadeVP !== bufs.vertexPool || st.cachedShadeIP !== bufs.indexPool || st.cachedShadeM !== bufs.meshlets || st.cachedShadeIM !== bufs.instancesMaterials || st.cachedShadeVis !== st.visViewObj || st.cachedShadeDepth !== st.depthViewObj || st.cachedShadeColor !== st.colorViewObj || st.cachedShadeNR !== st.normalRoughViewObj || st.cachedShadeShadow !== activeShadowView) {
+    shadeBG = device.createBindGroup({
+      label: st.labelPrefix + "shade-bg",
+      layout: st.shadeLayout,
+      entries: [
+        { binding: 0, resource: { buffer: bufs.viewUniforms } },
+        { binding: 1, resource: { buffer: bufs.vertexPool } },
+        { binding: 2, resource: { buffer: bufs.indexPool } },
+        { binding: 3, resource: { buffer: bufs.meshlets } },
+        { binding: 4, resource: { buffer: bufs.instancesMaterials } },
+        { binding: 5, resource: st.visViewObj },
+        { binding: 6, resource: st.depthViewObj },
+        { binding: 7, resource: st.colorViewObj },
+        { binding: 8, resource: st.normalRoughViewObj },
+        { binding: 9, resource: activeShadowView },
+      ],
+    });
+    st.cachedShadeBG = shadeBG; st.cachedShadeLayout = st.shadeLayout; st.cachedShadeViewU = bufs.viewUniforms; st.cachedShadeVP = bufs.vertexPool; st.cachedShadeIP = bufs.indexPool; st.cachedShadeM = bufs.meshlets; st.cachedShadeIM = bufs.instancesMaterials; st.cachedShadeVis = st.visViewObj; st.cachedShadeDepth = st.depthViewObj; st.cachedShadeColor = st.colorViewObj; st.cachedShadeNR = st.normalRoughViewObj; st.cachedShadeShadow = activeShadowView;
+  }
   const shadeDesc: Record<string, unknown> = { label: st.labelPrefix + "deferred-pbr" };
   if (frame.timestampWrites && !frame.inlineTiming) shadeDesc.timestampWrites = frame.timestampWrites;
   const shadePass = encoder.beginComputePass(shadeDesc);
@@ -985,16 +996,20 @@ function visBufferRenderFrameInternal(
     return false;
   }
 
-  const rasterBG = device.createBindGroup({
-    label: st.labelPrefix + "raster-bg",
-    layout: st.rasterLayout,
-    entries: [
-      { binding: 0, resource: { buffer: bufs.viewUniforms } },
-      { binding: 1, resource: { buffer: bufs.vertexPool } },
-      { binding: 2, resource: { buffer: bufs.meshlets } },
-      { binding: 3, resource: { buffer: bufs.instancesMaterials } },
-    ],
-  });
+  let rasterBG = st.cachedRasterBG;
+  if (!rasterBG || st.cachedRasterLayout !== st.rasterLayout || st.cachedRasterViewU !== bufs.viewUniforms || st.cachedRasterVP !== bufs.vertexPool || st.cachedRasterM !== bufs.meshlets || st.cachedRasterIM !== bufs.instancesMaterials) {
+    rasterBG = device.createBindGroup({
+      label: st.labelPrefix + "raster-bg",
+      layout: st.rasterLayout,
+      entries: [
+        { binding: 0, resource: { buffer: bufs.viewUniforms } },
+        { binding: 1, resource: { buffer: bufs.vertexPool } },
+        { binding: 2, resource: { buffer: bufs.meshlets } },
+        { binding: 3, resource: { buffer: bufs.instancesMaterials } },
+      ],
+    });
+    st.cachedRasterBG = rasterBG; st.cachedRasterLayout = st.rasterLayout; st.cachedRasterViewU = bufs.viewUniforms; st.cachedRasterVP = bufs.vertexPool; st.cachedRasterM = bufs.meshlets; st.cachedRasterIM = bufs.instancesMaterials;
+  }
 
   const vsmBindings = frame.vsm && frame.vsm.vsmPageTableView ? frame.vsm : null;
   const hasVSM = Boolean(vsmBindings && vsmBindings.vsmPageTableView && vsmBindings.vsmPhysicalPoolView && vsmBindings.vsmUniformBuffer && st.shadowMaskViewObj);
@@ -1038,6 +1053,7 @@ function visBufferDisposeController(st: any, ctrl: VisBufferController, dev: any
   visBufferDestroyTex(st.fallbackShadowTex);
   st.fallbackShadowTex = st.fallbackShadowView = st.vsmCompSampler = null;
   st.rasterLayout = st.rasterPipeline = st.shadeLayout = st.shadePipeline = st.vsmEvalLayout = st.vsmEvalPipeline = null;
+  st.cachedVsmBG = st.cachedShadeBG = st.cachedRasterBG = null;
   if (st.gpuScene && typeof st.gpuScene.dispose === "function") st.gpuScene.dispose();
   visAllControllers.delete(ctrl);
   if (dev && typeof dev === "object" && visActiveControllersByOwner.get(dev) === ctrl) {
@@ -1231,10 +1247,15 @@ function visBufferSeedForwardPass(ctx: any): void {
     });
     cache.pipelines.set(key, pipeline);
   }
+  const cView = vis.outputView || vis.colorView;
+  if (!cache.bg || cache.bgColor !== cView || cache.bgDepth !== vis.depthView) {
+    cache.bgColor = cView; cache.bgDepth = vis.depthView;
+    cache.bg = device.createBindGroup({ layout: cache.layout, entries: [
+      { binding: 0, resource: cView }, { binding: 1, resource: vis.depthView },
+    ] });
+  }
   pass.setPipeline(ctx.requirePipeline(pipeline));
-  pass.setBindGroup(0, device.createBindGroup({ layout: cache.layout, entries: [
-    { binding: 0, resource: vis.outputView || vis.colorView }, { binding: 1, resource: vis.depthView },
-  ] }));
+  pass.setBindGroup(0, cache.bg);
   pass.draw(3);
 }
 

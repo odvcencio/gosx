@@ -1830,6 +1830,7 @@
   }
 
   var GLTF_MORPH_CACHE_KEYS = ["_skinnedLocalBounds", "_localBounds", "_bounds"];
+  var GLTF_ANIM_STREAM_KEYS = ["positions", "normals", "tangents", "uvs", "indices", "colors"] as const;
 
   function gltfDropVertexCaches(vertices: any) {
     for (var i = 0; i < GLTF_MORPH_CACHE_KEYS.length; i++) {
@@ -1904,13 +1905,16 @@
           indices: meta.baseIndices || null,
           colors: meta.baseColors || null,
         };
-        var local = nodeMatrix ? gltfTransformMorphedStreams(base, nodeMatrix) : base;
-        var finalStreams = model ? gltfTransformMorphedStreams(local, model) : local;
-        for (const key of ["positions", "normals", "tangents", "uvs", "indices", "colors"] as const) {
+        var needLocal = Boolean(entry.modelLocalVertices?.positions);
+        var local = (nodeMatrix && (!model || needLocal)) ? gltfTransformMorphedStreams(base, nodeMatrix) : base;
+        var finalStreams = (model && nodeMatrix && !needLocal)
+          ? gltfTransformMorphedStreams(base, sceneMat4Multiply(model, nodeMatrix))
+          : (model ? gltfTransformMorphedStreams(local, model) : local);
+        for (const key of GLTF_ANIM_STREAM_KEYS) {
           if (finalStreams[key]) entry.vertices[key] = finalStreams[key];
-          if (local[key] && entry.modelLocalVertices?.positions) entry.modelLocalVertices[key] = local[key];
+          if (local[key] && needLocal) entry.modelLocalVertices[key] = local[key];
         }
-        if (entry.modelLocalVertices?.positions) entry.modelLocalVertices.count = meta.vertexCount;
+        if (needLocal) entry.modelLocalVertices.count = meta.vertexCount;
         gltfDropVertexCaches(entry.vertices);
         entry.lastNodeMatrix = nodeMatrix ? gltfCopyMat4(nodeMatrix) : null;
         entry.lastModelMatrix = model ? gltfCopyMat4(model) : null;
@@ -3241,33 +3245,31 @@
     if (!Array.isArray(declarations) || !declarations.length) {
       return embeddedBuffer == null ? null : embeddedBuffer;
     }
-    var buffers = [];
+    var pending = new Array(declarations.length);
     for (var i = 0; i < declarations.length; i++) {
       var declaration = declarations[i];
       if (!declaration || typeof declaration !== "object") {
         throw new Error("glTF buffer " + i + " is unavailable");
       }
       var uri = typeof declaration.uri === "string" ? declaration.uri.trim() : "";
-      var embedded = !uri && i === 0 && embeddedBuffer != null;
-      var data;
-      if (embedded) {
-        data = embeddedBuffer;
+      if (!uri && i === 0 && embeddedBuffer != null) {
+        pending[i] = embeddedBuffer;
       } else if (uri) {
-        var resolved = /^data:/i.test(uri) ? uri : new URL(uri, baseURL).toString();
-        var response = await gltfFetchModelResource(resolved, "glTF buffer " + i, signal);
-        data = await response.arrayBuffer();
+        pending[i] = gltfFetchModelResource(/^data:/i.test(uri) ? uri : new URL(uri, baseURL).toString(), "glTF buffer " + i, signal).then((r: any) => r.arrayBuffer());
       } else if (declaration.extensions?.EXT_meshopt_compression?.fallback === true) {
-        // The decoder replaces every view that reads the uncompressed fallback.
-        buffers.push(null);
-        continue;
+        pending[i] = null;
       } else {
         throw new Error("glTF buffer " + i + " has no URI or embedded data");
       }
-      var declaredLength = gltfBufferByteLength(i, declaration.byteLength, data.byteLength);
-      if (embedded && data.byteLength > declaredLength + 3) {
+    }
+    var buffers = await Promise.all(pending);
+    for (var i = 0; i < buffers.length; i++) {
+      var data = buffers[i];
+      if (data == null) continue;
+      var declaredLength = gltfBufferByteLength(i, declarations[i].byteLength, data.byteLength);
+      if (i === 0 && data === embeddedBuffer && data.byteLength > declaredLength + 3) {
         throw new Error("glTF buffer 0 embedded BIN has more than 3 padding bytes");
       }
-      buffers.push(data);
     }
     return buffers.length === 1 ? buffers[0] : buffers;
   }

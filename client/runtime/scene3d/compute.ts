@@ -953,79 +953,54 @@
     }
 
     function makeDormant(index: any, base: any, emitterConfig: any) {
-      base[0] = 0; base[1] = 0; base[2] = 0;
-      base[3] = 0; base[4] = 0; base[5] = 0;
-      base[6] = -particleDelay(index, emitterConfig);
-      base[7] = particleLifetime(index, emitterConfig);
+      var p = particles; p[base] = p[base + 1] = p[base + 2] = p[base + 3] = p[base + 4] = p[base + 5] = 0;
+      p[base + 6] = -particleDelay(index, emitterConfig); p[base + 7] = particleLifetime(index, emitterConfig);
     }
 
     function makeFinished(base: any) {
-      base[0] = 0; base[1] = 0; base[2] = 0;
-      base[3] = 0; base[4] = 0; base[5] = 0;
-      base[6] = -1;
-      base[7] = -1;
+      var p = particles; p[base] = p[base + 1] = p[base + 2] = p[base + 3] = p[base + 4] = p[base + 5] = 0;
+      p[base + 6] = p[base + 7] = -1;
     }
 
     function writeDormantOutput(index: any) {
       var pbase = index * 3;
-      positions[pbase] = 0;
-      positions[pbase + 1] = 0;
-      positions[pbase + 2] = 0;
-      sizes[index] = 0;
-      colors[pbase] = 1;
-      colors[pbase + 1] = 1;
-      colors[pbase + 2] = 1;
-      opacities[index] = 0;
+      positions[pbase] = positions[pbase + 1] = positions[pbase + 2] = sizes[index] = opacities[index] = 0;
+      colors[pbase] = colors[pbase + 1] = colors[pbase + 2] = 1;
     }
 
     function emitParticle(index: any, base: any, emitterConfig: any) {
-      // All emitters produce LOCAL coordinates (origin-centered). The render
-      // pipeline applies the emitter's world position, rotation, and spin via
-      // the model matrix on the Points entry.
+      var p = particles;
       switch (emitterConfig.kind) {
-        case 1: { // sphere
-          var theta = hash2(index, 10) * 6.283185;
-          var phi = Math.acos(2.0 * hash2(index, 11) - 1.0);
+        case 1: {
+          var theta = hash2(index, 10) * 6.283185, phi = Math.acos(2.0 * hash2(index, 11) - 1.0);
           var r = emitterConfig.radius * Math.pow(hash2(index, 12), 0.333);
-          base[0] = r * Math.sin(phi) * Math.cos(theta);
-          base[1] = r * Math.cos(phi);
-          base[2] = r * Math.sin(phi) * Math.sin(theta);
-          base[3] = 0; base[4] = 0; base[5] = 0;
+          p[base] = r * Math.sin(phi) * Math.cos(theta); p[base + 1] = r * Math.cos(phi); p[base + 2] = r * Math.sin(phi) * Math.sin(theta);
+          p[base + 3] = p[base + 4] = p[base + 5] = 0;
           break;
         }
-        case 2: { // disc
-          var angle = hash2(index, 20) * 6.283185;
-          var dr = emitterConfig.radius * Math.sqrt(hash2(index, 21));
-          base[0] = dr * Math.cos(angle);
-          base[1] = 0;
-          base[2] = dr * Math.sin(angle);
-          base[3] = 0; base[4] = 0; base[5] = 0;
+        case 2: {
+          var angle = hash2(index, 20) * 6.283185, dr = emitterConfig.radius * Math.sqrt(hash2(index, 21));
+          p[base] = dr * Math.cos(angle); p[base + 1] = p[base + 3] = p[base + 4] = p[base + 5] = 0; p[base + 2] = dr * Math.sin(angle);
           break;
         }
-        case 3: { // spiral (local space)
-          var radius = hash2(index, 30) * emitterConfig.radius;
-          var arm = index % emitterConfig.arms;
+        case 3: {
+          var radius = hash2(index, 30) * emitterConfig.radius, arm = index % emitterConfig.arms;
           var armAngle = arm * 3.14159265 / Math.max(emitterConfig.arms / 2, 1);
           var spiralAngle = armAngle + (radius / Math.max(emitterConfig.radius, 0.001)) * emitterConfig.wind;
           var scatter = (hash2(index, 31) - 0.5) * radius * emitterConfig.scatter;
-          base[0] = Math.cos(spiralAngle) * radius + scatter;
-          base[1] = (hash2(index, 32) - 0.5) * emitterConfig.radius * 0.05;
-          base[2] = Math.sin(spiralAngle) * radius + (hash2(index, 33) - 0.5) * radius * emitterConfig.scatter;
-          base[3] = 0; base[4] = 0; base[5] = 0;
+          p[base] = Math.cos(spiralAngle) * radius + scatter;
+          p[base + 1] = (hash2(index, 32) - 0.5) * emitterConfig.radius * 0.05;
+          p[base + 2] = Math.sin(spiralAngle) * radius + (hash2(index, 33) - 0.5) * radius * emitterConfig.scatter;
+          p[base + 3] = p[base + 4] = p[base + 5] = 0;
           break;
         }
-        default: { // point
-          base[0] = 0;
-          base[1] = 0;
-          base[2] = 0;
-          base[3] = (hash2(index, 0) - 0.5) * 0.1;
-          base[4] = (hash2(index, 1) - 0.5) * 0.1;
-          base[5] = (hash2(index, 2) - 0.5) * 0.1;
+        default: {
+          p[base] = p[base + 1] = p[base + 2] = 0;
+          p[base + 3] = (hash2(index, 0) - 0.5) * 0.1; p[base + 4] = (hash2(index, 1) - 0.5) * 0.1; p[base + 5] = (hash2(index, 2) - 0.5) * 0.1;
           break;
         }
       }
-      base[6] = 0.0;              // age
-      base[7] = particleLifetime(index, emitterConfig);   // lifetime
+      p[base + 6] = 0.0; p[base + 7] = particleLifetime(index, emitterConfig);
     }
 
     return {
@@ -1043,8 +1018,6 @@
         var customForceContext = null;
         for (var i = 0; i < count; i++) {
           var base = i * 8;
-
-          // Read particle state.
           var posX = particles[base];
           var posY = particles[base + 1];
           var posZ = particles[base + 2];
@@ -1054,21 +1027,20 @@
           var age = particles[base + 6];
           var lifetime = particles[base + 7];
 
-          // Initialize on first frame.
           if (age < 0) {
             if (emitterConfig.once && lifetime < -0.5) {
               writeDormantOutput(i);
               continue;
             }
             if (lifetime <= 0) {
-              emitParticle(i, particles.subarray(base, base + 8), emitterConfig);
+              emitParticle(i, base, emitterConfig);
             } else {
               particles[base + 6] += deltaTime;
               if (particles[base + 6] < 0) {
                 writeDormantOutput(i);
                 continue;
               }
-              emitParticle(i, particles.subarray(base, base + 8), emitterConfig);
+              emitParticle(i, base, emitterConfig);
             }
             posX = particles[base];
             posY = particles[base + 1];
@@ -1080,23 +1052,21 @@
             lifetime = particles[base + 7];
           }
 
-          // Age.
           age += deltaTime;
 
-          // Respawn dead particles.
           if (lifetime > 0 && age >= lifetime) {
             if (emitterConfig.once) {
-              makeFinished(particles.subarray(base, base + 8));
+              makeFinished(base);
               writeDormantOutput(i);
               continue;
             }
-            makeDormant(i, particles.subarray(base, base + 8), emitterConfig);
+            makeDormant(i, base, emitterConfig);
             particles[base + 6] += deltaTime;
             if (particles[base + 6] < 0) {
               writeDormantOutput(i);
               continue;
             }
-            emitParticle(i, particles.subarray(base, base + 8), emitterConfig);
+            emitParticle(i, base, emitterConfig);
             posX = particles[base];
             posY = particles[base + 1];
             posZ = particles[base + 2];
@@ -1107,21 +1077,13 @@
             lifetime = particles[base + 7];
           }
 
-          // Apply forces.
           for (var fi = 0; fi < forces.length; fi++) {
-            var f = forces[fi];
-            var handler = sceneParticleForceHandler(f && f.kind);
+            var f = forces[fi], handler = sceneParticleForceHandler(f && f.kind);
             if (handler) {
               if (!customForceContext) {
                 customForceContext = {
-                  index: 0,
-                  deltaTime: 0,
-                  totalTime: 0,
-                  age: 0,
-                  lifetime: 0,
-                  force: null,
-                  position: { x: 0, y: 0, z: 0 },
-                  velocity: { x: 0, y: 0, z: 0 },
+                  index: 0, deltaTime: 0, totalTime: 0, age: 0, lifetime: 0, force: null,
+                  position: { x: 0, y: 0, z: 0 }, velocity: { x: 0, y: 0, z: 0 },
                 };
               }
               customForceContext.index = i;
@@ -1137,97 +1099,40 @@
               customForceContext.velocity.y = velY;
               customForceContext.velocity.z = velZ;
               var customVelocity = sceneApplyParticleForceHandler(handler, customForceContext);
-              velX = customVelocity.x;
-              velY = customVelocity.y;
-              velZ = customVelocity.z;
+              velX = customVelocity.x; velY = customVelocity.y; velZ = customVelocity.z;
               continue;
             }
-            var fKind = sceneParticleForceKindCode(f && f.kind);
-            var str = sceneNumber(f.strength, 0);
-            var fx = sceneNumber(f.x, 0);
-            var fy = sceneNumber(f.y, 0);
-            var fz = sceneNumber(f.z, 0);
-            var freq = sceneNumber(f.frequency, 1);
-
+            var fKind = sceneParticleForceKindCode(f && f.kind), strDt = sceneNumber(f.strength, 0) * deltaTime;
+            var fx = sceneNumber(f.x, 0), fy = sceneNumber(f.y, 0), fz = sceneNumber(f.z, 0), freq = sceneNumber(f.frequency, 1);
             switch (fKind) {
               case 0:
-              case 1: {
-                velX += fx * str * deltaTime;
-                velY += fy * str * deltaTime;
-                velZ += fz * str * deltaTime;
+              case 1: velX += fx * strDt; velY += fy * strDt; velZ += fz * strDt; break;
+              case 2:
+                velX += Math.sin(posX * freq + totalTime * 1.3) * Math.cos(posZ * freq + totalTime * 0.7) * strDt;
+                velY += Math.sin(posY * freq + totalTime * 0.9) * Math.cos(posX * freq + totalTime * 1.1) * strDt;
+                velZ += Math.sin(posZ * freq + totalTime * 1.7) * Math.cos(posY * freq + totalTime * 0.5) * strDt;
                 break;
-              }
-              case 2: { // turbulence
-                var nx = Math.sin(posX * freq + totalTime * 1.3) * Math.cos(posZ * freq + totalTime * 0.7);
-                var ny = Math.sin(posY * freq + totalTime * 0.9) * Math.cos(posX * freq + totalTime * 1.1);
-                var nz = Math.sin(posZ * freq + totalTime * 1.7) * Math.cos(posY * freq + totalTime * 0.5);
-                velX += nx * str * deltaTime;
-                velY += ny * str * deltaTime;
-                velZ += nz * str * deltaTime;
-                break;
-              }
-              case 3: { // orbit
-                var dx = posX;
-                var dz = posZ;
-                var dist = Math.max(Math.sqrt(dx * dx + dz * dz), 0.001);
-                velX += (-dz / dist) * str * deltaTime;
-                velZ += (dx / dist) * str * deltaTime;
-                break;
-              }
-              case 4: { // drag
-                velX += -velX * str * deltaTime;
-                velY += -velY * str * deltaTime;
-                velZ += -velZ * str * deltaTime;
-                break;
-              }
-              case 5: { // radial / eject
-                var rx = posX;
-                var ry = posY;
-                var rz = posZ;
-                var biasLen = Math.sqrt(fx * fx + fy * fy + fz * fz);
-                if (biasLen > 0.001) {
-                  var radialLen = Math.max(Math.sqrt(rx * rx + ry * ry + rz * rz), 1);
-                  rx += (fx / biasLen) * radialLen * 0.35;
-                  ry += (fy / biasLen) * radialLen * 0.35;
-                  rz += (fz / biasLen) * radialLen * 0.35;
-                }
+              case 3: { var dist = Math.max(Math.sqrt(posX * posX + posZ * posZ), 0.001); velX += (-posZ / dist) * strDt; velZ += (posX / dist) * strDt; break; }
+              case 4: velX += -velX * strDt; velY += -velY * strDt; velZ += -velZ * strDt; break;
+              case 5: {
+                var rx = posX, ry = posY, rz = posZ, bLen = Math.sqrt(fx * fx + fy * fy + fz * fz);
+                if (bLen > 0.001) { var rl = Math.max(Math.sqrt(rx * rx + ry * ry + rz * rz), 1) * 0.35 / bLen; rx += fx * rl; ry += fy * rl; rz += fz * rl; }
                 var rdist = Math.max(Math.sqrt(rx * rx + ry * ry + rz * rz), 0.001);
-                velX += (rx / rdist) * str * deltaTime;
-                velY += (ry / rdist) * str * deltaTime;
-                velZ += (rz / rdist) * str * deltaTime;
+                velX += (rx / rdist) * strDt; velY += (ry / rdist) * strDt; velZ += (rz / rdist) * strDt;
                 break;
               }
             }
           }
 
-          // Integrate position.
-          posX += velX * deltaTime;
-          posY += velY * deltaTime;
-          posZ += velZ * deltaTime;
-
-          if (emitterConfig.once && emitterConfig.bounds > 0 && Math.sqrt(posX * posX + posY * posY + posZ * posZ) > emitterConfig.bounds) {
-            makeFinished(particles.subarray(base, base + 8));
-            writeDormantOutput(i);
-            continue;
+          posX += velX * deltaTime; posY += velY * deltaTime; posZ += velZ * deltaTime;
+          if (emitterConfig.once && emitterConfig.bounds > 0 && (posX * posX + posY * posY + posZ * posZ) > emitterConfig.bounds * emitterConfig.bounds) {
+            makeFinished(base); writeDormantOutput(i); continue;
           }
-
-          // Write state back.
-          particles[base] = posX;
-          particles[base + 1] = posY;
-          particles[base + 2] = posZ;
-          particles[base + 3] = velX;
-          particles[base + 4] = velY;
-          particles[base + 5] = velZ;
-          particles[base + 6] = age;
-          particles[base + 7] = lifetime;
-
-          // Compute interpolation t.
+          particles[base] = posX; particles[base + 1] = posY; particles[base + 2] = posZ;
+          particles[base + 3] = velX; particles[base + 4] = velY; particles[base + 5] = velZ;
+          particles[base + 6] = age; particles[base + 7] = lifetime;
           var t = lifetime > 0 ? Math.min(1, Math.max(0, age / lifetime)) : 0;
-
-          // Write render output.
-          positions[i * 3] = posX;
-          positions[i * 3 + 1] = posY;
-          positions[i * 3 + 2] = posZ;
+          positions[i * 3] = posX; positions[i * 3 + 1] = posY; positions[i * 3 + 2] = posZ;
           sizes[i] = materialConfig.sizeStart + (materialConfig.sizeEnd - materialConfig.sizeStart) * t;
           colors[i * 3] = materialConfig.colorStart[0] + (materialConfig.colorEnd[0] - materialConfig.colorStart[0]) * t;
           colors[i * 3 + 1] = materialConfig.colorStart[1] + (materialConfig.colorEnd[1] - materialConfig.colorStart[1]) * t;

@@ -105,7 +105,8 @@
     // wake's own turbulence beyond that window. Density maps to opacity on a curve (thin foam 0.12 to 0.42, the core up to 0.75), and the lace
     // strands lift it, so the foam is translucent and its edges fade over a wide band with the strands breaking up.
     "    float sDen = mix(smoothstep(0.1, 0.9, swf.w) * swv.z, sFoamTex.b, sNear);\n" +
-    "    float sStr = mix(0.4, spLace(wxz, t, sFw), 1. - smoothstep(" + WAKE.fadeNear.toFixed(1) + ", " + WAKE.fadeFar.toFixed(1) + ", dist));\n" +
+    "    float sFade = 1. - smoothstep(" + WAKE.fadeNear.toFixed(1) + ", " + WAKE.fadeFar.toFixed(1) + ", dist);\n" +
+    "    float sStr=.4;if(sDen>.02&&sFade>.001){sStr=mix(.4,spLace(wxz, t, sFw),sFade);}\n" +
     "    sStr *= mix(0.55, 1., smoothstep(0.1, 0.6, sDen));\n" +
     "    float sThin = smoothstep(0.02, 0.5, sDen), sBody = smoothstep(0.5, 1., sDen);\n" +
     "    sOp = sThin * mix(" + WAKE.thinBase.toFixed(2) + " + " + WAKE.thinLace.toFixed(2) + " * sStr, " + WAKE.bodyBase.toFixed(2) + " + " + WAKE.bodyLace.toFixed(2) + " * sStr, sBody);\n" +

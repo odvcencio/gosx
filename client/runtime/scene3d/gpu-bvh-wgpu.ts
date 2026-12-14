@@ -1443,15 +1443,18 @@ function gpuBvhTransformAABB(
   bmin: [number, number, number],
   bmax: [number, number, number]
 ): { min: [number, number, number]; max: [number, number, number] } {
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  for (let i = 0; i < 8; i++) {
-    const tp = gpuBvhTransformPoint(m, (i & 1) ? bmax[0] : bmin[0], (i & 2) ? bmax[1] : bmin[1], (i & 4) ? bmax[2] : bmin[2]);
-    if (tp[0] < minX) minX = tp[0]; if (tp[0] > maxX) maxX = tp[0];
-    if (tp[1] < minY) minY = tp[1]; if (tp[1] > maxY) maxY = tp[1];
-    if (tp[2] < minZ) minZ = tp[2]; if (tp[2] > maxZ) maxZ = tp[2];
-  }
-  return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
+  const cx = (bmin[0] + bmax[0]) * 0.5, cy = (bmin[1] + bmax[1]) * 0.5, cz = (bmin[2] + bmax[2]) * 0.5;
+  const ex = (bmax[0] - bmin[0]) * 0.5, ey = (bmax[1] - bmin[1]) * 0.5, ez = (bmax[2] - bmin[2]) * 0.5;
+  const m0 = m[0] || 0, m1 = m[1] || 0, m2 = m[2] || 0;
+  const m4 = m[4] || 0, m5 = m[5] || 0, m6 = m[6] || 0;
+  const m8 = m[8] || 0, m9 = m[9] || 0, m10 = m[10] || 0;
+  const wx = m0 * cx + m4 * cy + m8 * cz + (m[12] || 0);
+  const wy = m1 * cx + m5 * cy + m9 * cz + (m[13] || 0);
+  const wz = m2 * cx + m6 * cy + m10 * cz + (m[14] || 0);
+  const rx = Math.abs(m0) * ex + Math.abs(m4) * ey + Math.abs(m8) * ez;
+  const ry = Math.abs(m1) * ex + Math.abs(m5) * ey + Math.abs(m9) * ez;
+  const rz = Math.abs(m2) * ex + Math.abs(m6) * ey + Math.abs(m10) * ez;
+  return { min: [wx - rx, wy - ry, wz - rz], max: [wx + rx, wy + ry, wz + rz] };
 }
 
 function gpuBvhNormalizeColor(c: any, def: [number, number, number]): [number, number, number] {
@@ -1815,11 +1818,13 @@ function gpuBvhBuildWorldTriangles(
   return worldTriangles;
 }
 
+const _gpuBvhInstF32 = new Float32Array(18);
+const _gpuBvhInstU8 = new Uint8Array(_gpuBvhInstF32.buffer);
+
 function gpuBvhHashInstance(instId: string, blasHash: string, mm: ArrayLike<number>, matIdx: number, objIdx: number): string {
-  const f = new Float32Array(18);
-  for (let i = 0; i < 16; i++) f[i] = Number(mm[i] ?? (i % 5 === 0 ? 1 : 0));
-  f[16] = matIdx; f[17] = objIdx;
-  return `${instId}|${blasHash}|${gpuBvhFnv1a64Hex(new Uint8Array(f.buffer))}`;
+  for (let i = 0; i < 16; i++) _gpuBvhInstF32[i] = Number(mm[i] ?? (i % 5 === 0 ? 1 : 0));
+  _gpuBvhInstF32[16] = matIdx; _gpuBvhInstF32[17] = objIdx;
+  return `${instId}|${blasHash}|${gpuBvhFnv1a64Hex(_gpuBvhInstU8)}`;
 }
 
 function gpuBvhSyncBLAS(
@@ -1828,7 +1833,7 @@ function gpuBvhSyncBLAS(
   forceRebuild: boolean
 ): { activeBlas: Map<string, GPUBVHBLASRecord>; blasRebuilt: number } {
   let blasRebuilt = 0;
-  for (const cachedId of Array.from(blasCache.keys())) {
+  for (const cachedId of blasCache.keys()) {
     if (!extracted.meshes.has(cachedId)) blasCache.delete(cachedId);
   }
   const activeBlas = new Map<string, GPUBVHBLASRecord>();
@@ -1854,7 +1859,8 @@ function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHS
   const prefix = (opts && opts.labelPrefix) || "gosx-bvh-sync-";
   const storageUsage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | ((opts && opts.extraUsage) || 0);
   const blasCache = new Map<string, GPUBVHBLASRecord>();
-  const prevInstanceHashes = new Map<string, string>();
+  let prevInstanceHashes = new Map<string, string>();
+  let nextInstanceHashes = new Map<string, string>();
   const st = { prevGeometryHash: "", prevMatHash: "", incrementalSkips: 0, totalSyncs: 0, lastBlasRebuilt: 0, lastTlasRebuilt: 0, lastDirtyInstances: 0, lastTlasNodeCount: 0, lastInstanceCount: 0, disposed: false };
   const handle: GPUBVHResourceHandle = api.upload(device, api.buildFromTriangles([]), { labelPrefix: prefix, extraUsage: opts?.extraUsage });
   let tlasNodeBuffer = device.createBuffer({ label: prefix + "tlas-nodes", size: 32, usage: storageUsage });
@@ -1873,7 +1879,7 @@ function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHS
     const matDirty = matHash !== st.prevMatHash;
     const { activeBlas, blasRebuilt } = gpuBvhSyncBLAS(extracted, blasCache, Boolean(sceneInput?.forceRebuild));
 
-    const nextInstanceHashes = new Map<string, string>();
+    nextInstanceHashes.clear();
     const resolved: Array<{ id: string; objectIndex: number; materialIndex: number; blas: GPUBVHBLASRecord; modelMatrix: ArrayLike<number> }> = [];
     let dirtyInstances = 0;
     for (let i = 0; i < extracted.instances.length; i++) {
@@ -1901,8 +1907,9 @@ function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHS
 
     const worldPack = gpuBvhBuildLBVH(gpuBvhBuildWorldTriangles(resolved), extracted.materials);
     handle.update(worldPack);
-    prevInstanceHashes.clear();
-    for (const [k, v] of nextInstanceHashes.entries()) prevInstanceHashes.set(k, v);
+    const tmpHashes = prevInstanceHashes;
+    prevInstanceHashes = nextInstanceHashes;
+    nextInstanceHashes = tmpHashes;
     st.prevMatHash = matHash; st.prevGeometryHash = worldPack.digestHex; st.lastBlasRebuilt = blasRebuilt; st.lastTlasRebuilt = 1;
     st.lastDirtyInstances = dirtyInstances; st.lastTlasNodeCount = tlas.nodeCount; st.lastInstanceCount = resolved.length;
     return cleanResult(true, true, dirtyInstances, blasRebuilt, 1, resolved.length, worldPack.triCount);
@@ -1913,7 +1920,7 @@ function gpuBvhCreateSceneSync(device: any, opts?: GPUBVHUploadOptions): GPUBVHS
     getHandle: () => handle,
     getTLASBuffers: () => ({ nodes: tlasNodeBuffer, instances: tlasInstBuffer, nodeCount: st.lastTlasNodeCount, instanceCount: st.lastInstanceCount }),
     stats: () => ({ ...st, blasCount: blasCache.size, bvh: handle.stats() }),
-    dispose: () => { if (st.disposed) return; st.disposed = true; handle.dispose(); tlasNodeBuffer?.destroy?.(); tlasInstBuffer?.destroy?.(); blasCache.clear(); prevInstanceHashes.clear(); },
+    dispose: () => { if (st.disposed) return; st.disposed = true; handle.dispose(); tlasNodeBuffer?.destroy?.(); tlasInstBuffer?.destroy?.(); blasCache.clear(); prevInstanceHashes.clear(); nextInstanceHashes.clear(); },
     isDisposed: () => st.disposed,
   };
 }

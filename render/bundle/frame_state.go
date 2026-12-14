@@ -151,14 +151,59 @@ func skinDataHash(im engine.RenderInstancedMesh, vertexCount int) uint64 {
 	const fnvOffset64 = uint64(14695981039346656037)
 	const fnvPrime64 = uint64(1099511628211)
 	h := fnvOffset64
-	mix := func(data []byte) {
-		for _, b := range data {
-			h = (h ^ uint64(b)) * fnvPrime64
+	mixU32 := func(u uint32) {
+		h = (h ^ uint64(byte(u))) * fnvPrime64
+		h = (h ^ uint64(byte(u>>8))) * fnvPrime64
+		h = (h ^ uint64(byte(u>>16))) * fnvPrime64
+		h = (h ^ uint64(byte(u>>24))) * fnvPrime64
+	}
+	mixZeros := func(u32Count int) {
+		for i := 0; i < u32Count; i++ {
+			mixU32(0)
 		}
 	}
-	mix(skinJointBytes(im.JointIndices, vertexCount))
-	mix(skinWeightBytes(im.Weights, vertexCount))
-	mix(skinBindPoseBytes(im.BindPose, vertexCount))
+	jointWords := vertexCount * 4
+	neededJoints := min(len(im.JointIndices), jointWords)
+	for i := 0; i < neededJoints; i++ {
+		mixU32(im.JointIndices[i])
+	}
+	mixZeros(jointWords - neededJoints)
+
+	if len(im.Weights) == 0 {
+		one := math.Float32bits(1)
+		for i := 0; i < vertexCount; i++ {
+			mixU32(one)
+			mixU32(0)
+			mixU32(0)
+			mixU32(0)
+		}
+	} else {
+		neededWeights := min(len(im.Weights), jointWords)
+		for i := 0; i < neededWeights; i++ {
+			mixU32(math.Float32bits(float32(im.Weights[i])))
+		}
+		mixZeros(jointWords - neededWeights)
+	}
+
+	poseWords := vertexCount * 16
+	if len(im.BindPose) > 0 {
+		neededPose := min(len(im.BindPose), poseWords)
+		for i := 0; i < neededPose; i++ {
+			mixU32(math.Float32bits(float32(im.BindPose[i])))
+		}
+		mixZeros(poseWords - neededPose)
+	} else {
+		one := math.Float32bits(1)
+		for i := 0; i < vertexCount; i++ {
+			for j := 0; j < 16; j++ {
+				if j == 0 || j == 5 || j == 10 || j == 15 {
+					mixU32(one)
+				} else {
+					mixU32(0)
+				}
+			}
+		}
+	}
 	return h
 }
 

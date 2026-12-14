@@ -71,13 +71,21 @@ func outputIsAllTypeScript(entry output) (bool, error) {
 // erased text back to that concatenated body. Callers map a concatenated
 // line back to its (source, line) with chunkSectionOffsets.
 func transpileChunkBody(entry output, body string, labels []string, sectionStartLines []int) (code string, mappings string, err error) {
+	return transpileChunkBodyWithMap(entry, body, labels, sectionStartLines, true)
+}
+
+func transpileChunkBodyWithMap(entry output, body string, labels []string, sectionStartLines []int, needMap bool) (code string, mappings string, err error) {
+	sourcemap := esbuild.SourceMapNone
+	if needMap {
+		sourcemap = esbuild.SourceMapExternal
+	}
 	result := esbuild.Transform(body, esbuild.TransformOptions{
 		Charset:       esbuild.CharsetUTF8,
 		LegalComments: esbuild.LegalCommentsNone,
 		Loader:        esbuild.LoaderTS,
 		Sourcefile:    entry.name,
 		Target:        esbuild.ES2020,
-		Sourcemap:     esbuild.SourceMapExternal,
+		Sourcemap:     sourcemap,
 	})
 	if len(result.Errors) > 0 {
 		// Report the position in the file that AUTHORED the line, not an
@@ -89,6 +97,9 @@ func transpileChunkBody(entry output, body string, labels []string, sectionStart
 			return "", "", fmt.Errorf("transpile %s:%d:%d: %s", labels[section], within+1, first.Location.Column+1, first.Text)
 		}
 		return "", "", fmt.Errorf("transpile chunk %s: %s", entry.name, first.Text)
+	}
+	if !needMap {
+		return string(result.Code), "", nil
 	}
 	var parsed struct {
 		Mappings string `json:"mappings"`
@@ -219,12 +230,20 @@ func firstSyntaxError(node *gotreesitter.Node) *gotreesitter.Node {
 // chunk parses exactly as authored, generic-looking comparison operators
 // included.
 func transpileSource(src source, body string) (code string, mappings string, err error) {
+	return transpileSourceWithMap(src, body, true)
+}
+
+func transpileSourceWithMap(src source, body string, needMap bool) (code string, mappings string, err error) {
 	language, err := languageForSource(src)
 	if err != nil {
 		return "", "", err
 	}
 	if language == sourceJavaScript {
 		return body, "", nil
+	}
+	sourcemap := esbuild.SourceMapNone
+	if needMap {
+		sourcemap = esbuild.SourceMapExternal
 	}
 
 	result := esbuild.Transform(body, esbuild.TransformOptions{
@@ -233,10 +252,13 @@ func transpileSource(src source, body string) (code string, mappings string, err
 		Loader:        language.esbuildLoader(),
 		Sourcefile:    src.rel,
 		Target:        esbuild.ES2020,
-		Sourcemap:     esbuild.SourceMapExternal,
+		Sourcemap:     sourcemap,
 	})
 	if len(result.Errors) > 0 {
 		return "", "", fmt.Errorf("transpile %s: %s", src.rel, result.Errors[0].Text)
+	}
+	if !needMap {
+		return string(result.Code), "", nil
 	}
 
 	var parsed struct {
@@ -274,7 +296,7 @@ func transpileTypedChunk(entry output, sourceBodies []string) (string, error) {
 		for _, src := range entry.sources {
 			labels = append(labels, src.label)
 		}
-		code, _, err := transpileChunkBody(entry, joined, labels, starts)
+		code, _, err := transpileChunkBodyWithMap(entry, joined, labels, starts, false)
 		if err != nil {
 			return "", err
 		}
@@ -286,7 +308,7 @@ func transpileTypedChunk(entry output, sourceBodies []string) (string, error) {
 
 	var b strings.Builder
 	for index, src := range entry.sources {
-		code, _, err := transpileSource(src, sourceBodies[index])
+		code, _, err := transpileSourceWithMap(src, sourceBodies[index], false)
 		if err != nil {
 			return "", err
 		}

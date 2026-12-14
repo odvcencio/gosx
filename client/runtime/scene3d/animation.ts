@@ -21,6 +21,7 @@
   var _nodeTransforms = new Map();
   var _childSet = new Set();
   var _mixerResults = new Map();
+  var _mixerResultPool: any[] = [];
 
   // Walk the node hierarchy and compute world transforms for every node.
   // nodes: glTF node array (each has optional children, translation, rotation, scale).
@@ -630,6 +631,7 @@
         }
       }
 
+      let _poolUsed = 0;
       _mixerResults.clear();
       for (const entry of active.values()) {
         // Only a positive fade-out keeps a stopped entry in the mixer.
@@ -658,12 +660,11 @@
               // typed-array iterator for wide morph channels.
               const sample = new Array(value.length);
               for (let i = 0; i < value.length; i++) sample[i] = value[i];
-              _mixerResults.set(key, {
-                targetID: channel.targetID,
-                property: channel.property,
-                value: sample,
-                totalWeight: weight,
-              });
+              let rec = _mixerResultPool[_poolUsed];
+              if (!rec) rec = _mixerResultPool[_poolUsed] = {};
+              _poolUsed++;
+              rec.targetID = channel.targetID; rec.property = channel.property; rec.value = sample; rec.totalWeight = weight;
+              _mixerResults.set(key, rec);
             } else {
               sceneAnimBlendValue(existing, value, weight, channel.property);
             }

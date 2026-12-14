@@ -475,11 +475,20 @@ func packBuiltinShaders(code string, wgsl bool) string {
 			}
 		}
 	}
-	sort.Slice(edits, func(i, j int) bool { return edits[i].start > edits[j].start })
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
+	var out strings.Builder
+	out.Grow(len(code))
+	cursor := 0
 	for _, edit := range edits {
-		code = code[:edit.start] + edit.text + code[edit.end:]
+		if edit.start < cursor || edit.end < edit.start || edit.end > len(code) {
+			continue
+		}
+		out.WriteString(code[cursor:edit.start])
+		out.WriteString(edit.text)
+		cursor = edit.end
 	}
-	return code
+	out.WriteString(code[cursor:])
+	return out.String()
 }
 
 // Compaction may remove JavaScript comments, never text inside a literal.

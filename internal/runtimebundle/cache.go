@@ -218,29 +218,52 @@ func CompileCached(moduleRoot, cacheRoot string) (CachedRuntime, error) {
 	sourceDir := filepath.Join(moduleRoot, "client/js")
 	debugMaps := os.Getenv("GOSX_BUNDLE_DEBUG") == "1"
 	for group, entries := range [][]output{chunks, inline} {
-		for _, entry := range entries {
+		type builtCacheItem struct {
+			code     []byte
+			m        string
+			sidecars []sidecar
+		}
+		items := make([]builtCacheItem, len(entries))
+		if err := runWorkerPool(len(entries), func(i int) error {
+			entry := entries[i]
 			var builtCode []byte
 			var builtMap string
+			var buildErr error
 			if entry.standalone {
-				builtCode, err = buildEmbeddedScript(sourceDir, embeddedScript{source: entry.sources[0].rel, output: entry.name})
+				builtCode, buildErr = buildEmbeddedScript(sourceDir, embeddedScript{source: entry.sources[0].rel, output: entry.name})
 			} else {
 				var built builtBundle
-				built, err = buildBundle(sourceDir, entry, "esbuild", debugMaps && group == 0)
+				built, buildErr = buildBundle(sourceDir, entry, "esbuild", debugMaps && group == 0)
 				builtCode, builtMap = []byte(built.code), built.m
 			}
-			if err != nil {
+			if buildErr != nil {
+				return buildErr
+			}
+			sc, scErr := compressedSidecars(filepath.Join(tmp, "client/js", entry.name), string(builtCode))
+			if scErr != nil {
+				return scErr
+			}
+			items[i] = builtCacheItem{code: builtCode, m: builtMap, sidecars: sc}
+			return nil
+		}); err != nil {
+			return result, err
+		}
+		for i, entry := range entries {
+			item := items[i]
+			if err := write(entry.name, item.code); err != nil {
 				return result, err
 			}
-			if err := write(entry.name, builtCode); err != nil {
-				return result, err
-			}
-			if group == 0 && builtMap != "" {
-				if err := write(entry.name+".map", []byte(builtMap)); err != nil {
+			if group == 0 && item.m != "" {
+				if err := write(entry.name+".map", []byte(item.m)); err != nil {
 					return result, err
 				}
 			}
-			if err := writeCompressedSidecars(filepath.Join(tmp, "client/js", entry.name), string(builtCode)); err != nil {
-				return result, err
+			for _, sc := range item.sidecars {
+				if sc.bytes != nil {
+					if err := os.WriteFile(sc.path, sc.bytes, 0o644); err != nil {
+						return result, err
+					}
+				}
 			}
 		}
 	}

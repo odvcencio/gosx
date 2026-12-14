@@ -148,10 +148,10 @@ fn sampleWaterSky(direction: vec3f) -> vec3f {
 return mix(mix(params.deepColor.rgb * 0.55, params.shallowColor.rgb * 1.12, clamp(direction.y * 0.5 + 0.5, 0.0, 1.0)), textureSample(waterSkyTexture, causticSampler, normalize(direction)).rgb, 0.82);
 }
 fn sampleProjectedTexture(tex: texture_2d<f32>, matrix: mat4x4f, worldPos: vec3f) -> vec4f {
-let c = matrix * vec4f(worldPos, 1.0); let ndc = c.xyz / select(0.0001, c.w, abs(c.w) > 0.0001);
-let uv = clamp(ndc.xy * vec2f(0.5, -0.5) + vec2f(0.5), vec2f(0.0), vec2f(1.0));
-let inBounds = step(0.0, uv.x) * step(0.0, uv.y) * step(uv.x, 1.0) * step(uv.y, 1.0) * step(0.0, c.w);
-return textureSampleLevel(tex, causticSampler, uv, 0.0) * inBounds;
+let c = matrix * vec4f(worldPos, 1.0); if (c.w <= 0.0001) { return vec4f(0.0); }
+let uv = (c.xy / c.w) * vec2f(0.5, -0.5) + vec2f(0.5);
+if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return vec4f(0.0); }
+let inBounds = 1.0; return textureSampleLevel(tex, causticSampler, uv, 0.0) * inBounds;
 }
 fn intersectSurfaceSphereBounds(origin: vec3f, ray: vec3f, c: vec3f, rad: f32) -> f32 {
 let ts = origin - c; let a = dot(ray, ray); let b = 2.0 * dot(ts, ray); let d = b * b - 4.0 * a * (dot(ts, ts) - rad * rad);
@@ -190,7 +190,7 @@ let viewDir = normalize(frame.cameraPos - in.worldPos); let reflectDir = reflect
 let refractEta = select(1.0 / 1.333, 1.333 / 1.0, WATER_SURFACE_VIEW_BELOW);
 let refractDir = refract(-viewDir, n, refractEta);
 let fresnelBase = select(0.25, 0.50, WATER_SURFACE_VIEW_BELOW);
-let fresnel = mix(fresnelBase, 1.0, pow(1.0 - clamp(dot(n, viewDir), 0.0, 1.0), 3.0));
+let f1 = 1.0 - clamp(dot(n, viewDir), 0.0, 1.0); let fresnel = mix(fresnelBase, 1.0, f1 * f1 * f1);
 let causticsEnabled = clamp(params.opticsFlags.x, 0.0, 1.0); let reflectionEnabled = clamp(params.opticsFlags.y, 0.0, 1.0); let refractionEnabled = clamp(params.opticsFlags.z, 0.0, 1.0);
 var causticTexel = vec3f(0.0);
 if (causticsEnabled > 0.0) { causticTexel = textureSample(causticTexture, causticSampler, clamp(in.uv, vec2f(0.0), vec2f(1.0))).rgb; }

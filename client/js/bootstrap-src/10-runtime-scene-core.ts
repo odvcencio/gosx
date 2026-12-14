@@ -5651,19 +5651,21 @@
   // The inverse rotation math matches sceneInverseRotatePoint's rotation
   // order. The final sign matches the renderer's positive forward depth.
   const sceneDepthCameraCache = new WeakMap();
+  const SCENE_ZERO_BOUNDS = { minX: 0, minY: 0, minZ: 0, maxX: 0, maxY: 0, maxZ: 0 };
+  const _sceneBoundsDepthScratch = { near: 0, far: 0, center: 0 };
 
-  function sceneBoundsDepthMetrics(bounds, camera, cacheOwner) {
+  function sceneBoundsDepthMetrics(bounds, camera, cacheOwner, out) {
     if (!bounds) {
       const depth = sceneWorldPointDepth(0, camera);
+      if (out) { out.near = out.far = out.center = depth; return out; }
       return { near: depth, far: depth, center: depth };
     }
     // The support function of an AABB gives exact near/far depth without
     // transforming eight corners. Cache the view's depth row once per camera
     // pose; never use a sum of coordinates as a cache identity.
-    const fields = ["x", "y", "z", "rotationX", "rotationY", "rotationZ"];
     const owner = camera && typeof camera === "object" ? camera : null;
     let view = owner && sceneDepthCameraCache.get(owner);
-    if (view && fields.some(function(key, i) { return owner[key] !== view.inputs[i]; })) view = null;
+    if (view && (owner.x !== view.ix || owner.y !== view.iy || owner.z !== view.iz || owner.rotationX !== view.irx || owner.rotationY !== view.iry || owner.rotationZ !== view.irz)) view = null;
     if (!view) {
       const cam = sceneRenderCamera(camera, _sceneBoundsDepthCameraScratch);
       const sx = Math.sin(-cam.rotationX), cx = Math.cos(-cam.rotationX);
@@ -5671,12 +5673,14 @@
       const sz = Math.sin(-cam.rotationZ), cz = Math.cos(-cam.rotationZ);
       view = { x: cam.x, y: cam.y, z: cam.z,
         a: sx*sz-cx*sy*cz, b: sx*cz+cx*sy*sz, c: cx*cy,
-        inputs: fields.map(function(key) { return owner && owner[key]; }) };
+        ix: owner ? owner.x : undefined, iy: owner ? owner.y : undefined, iz: owner ? owner.z : undefined,
+        irx: owner ? owner.rotationX : undefined, iry: owner ? owner.rotationY : undefined, irz: owner ? owner.rotationZ : undefined };
       if (owner) sceneDepthCameraCache.set(owner, view);
     }
     const x = (bounds.minX + bounds.maxX) * .5, y = (bounds.minY + bounds.maxY) * .5, z = (bounds.minZ + bounds.maxZ) * .5;
     const center = -(view.a*(x-view.x) + view.b*(y-view.y) + view.c*(z-view.z));
     const radius = Math.abs(view.a)*(bounds.maxX-bounds.minX)*.5 + Math.abs(view.b)*(bounds.maxY-bounds.minY)*.5 + Math.abs(view.c)*(bounds.maxZ-bounds.minZ)*.5;
+    if (out) { out.near = center - radius; out.far = center + radius; out.center = center; return out; }
     return { near: center-radius, far: center+radius, center };
   }
 
@@ -5684,7 +5688,7 @@
     if (!bounds) {
       return false;
     }
-    const depth = sceneBoundsDepthMetrics(bounds, camera, cacheOwner);
+    const depth = sceneBoundsDepthMetrics(bounds, camera, cacheOwner, _sceneBoundsDepthScratch);
     const near = sceneNumber(camera && camera.near, 0.05);
     const far = sceneNumber(camera && camera.far, 128);
     return depth.far <= near || depth.near >= far;
@@ -7692,18 +7696,11 @@
         castShadow: Boolean(object.castShadow),
         receiveShadow: Boolean(object.receiveShadow),
         depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
-        bounds: bounds || {
-          minX: 0,
-          minY: 0,
-          minZ: 0,
-          maxX: 0,
-          maxY: 0,
-          maxZ: 0,
-        },
+        bounds: bounds || SCENE_ZERO_BOUNDS,
         depthNear: depth.near,
         depthFar: depth.far,
         depthCenter: depth.center,
-        viewCulled: Boolean(object.viewCulled) || sceneBoundsViewCulled(bounds, camera, object),
+        viewCulled: Boolean(object.viewCulled) || (Boolean(bounds) && (depth.far <= sceneNumber(camera && camera.near, 0.05) || depth.near >= sceneNumber(camera && camera.far, 128))),
       });
       appendSceneSurfaceToBundle(bundle, camera, object, materialIndex, material, bounds, depth, timeSeconds);
     }

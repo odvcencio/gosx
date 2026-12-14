@@ -123,7 +123,7 @@ fn atmosphereDepth(uv: vec2f) -> f32 {
  ].join("\n");
 }
 function createSceneAtmospherePostWebGPU(host: any) {
- const device=host.device,data=new Float32Array(64),layouts=new Map();let bgCache: any={},rays: any=null;
+ const device=host.device,data=new Float32Array(64),layouts=new Map(),wgslCache: any={};let bgCache: any={},rays: any=null;
  function release(){if(rays)rays.texture.destroy();rays=null;bgCache={};}
  function layout(key: any,depth: any,samples: number,composite: any) {
    if(layouts.has(key))return layouts.get(key);
@@ -138,7 +138,7 @@ function createSceneAtmospherePostWebGPU(host: any) {
    const depth=rayOnly || effect.haze,depthSamples=depth?(args.context.depthResolved?1:args.context.samples):1;
    const key="atmosphere:"+(rayOnly?"rays":sceneAtmospherePostKey(effect))+":"+depthSamples;
    const bgl=layout(key,depth,depthSamples,!rayOnly && effect.rays);
-   const pipeline=host.getPipeline(key,sceneAtmospherePostWGSL(effect,depthSamples,rayOnly),bgl);
+   const pipeline=host.getPipeline(key,wgslCache[key]||(wgslCache[key]=sceneAtmospherePostWGSL(effect,depthSamples,rayOnly)),bgl);
    const buffer=host.getParamBuffer(key,256);device.queue.writeBuffer(buffer,0,data);
    const entries: any[]=[{binding:0,resource:args.input},{binding:1,resource:host.sampler},{binding:2,resource:{buffer}}];
    if(depth)entries.push({binding:3,resource:args.context.depthView});

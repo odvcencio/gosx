@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // CommandKind mirrors the Scene3D client command protocol. The numeric values
@@ -931,19 +932,24 @@ func sceneRecordPointerJSONEqual[T any](a, b *T) bool {
 			return false
 		}
 	}
-	proven := false
-	if object, ok := any(a).(*ObjectIR); ok && objectProofEnabled() {
-		proven = provenObjectFieldsEqual(object, any(b).(*ObjectIR), 0)
-	} else {
-		proven = provenJSONEqual(reflect.ValueOf(a).Elem(), reflect.ValueOf(b).Elem())
+	if object, ok := any(a).(*ObjectIR); ok {
+		other := any(b).(*ObjectIR)
+		if objectProofEnabled() && provenObjectFieldsEqual(object, other, 0) {
+			return true
+		}
+		if objectRecordJSONDifferent(object, other) {
+			return false
+		}
+		return sceneRecordMarshalEqual(*a, *b)
 	}
-	if proven {
+	switch compareProvenJSON(reflect.ValueOf(a).Elem(), reflect.ValueOf(b).Elem()) {
+	case jsonEqEqual:
 		return true
-	}
-	if object, ok := any(a).(*ObjectIR); ok && objectRecordJSONDifferent(object, any(b).(*ObjectIR)) {
+	case jsonEqDifferent:
 		return false
+	default:
+		return sceneRecordMarshalEqual(*a, *b)
 	}
-	return sceneRecordMarshalEqual(*a, *b)
 }
 
 // sceneRecordMarshalEqual is the reference comparison: encode both values and
@@ -983,113 +989,217 @@ func sceneRecordMarshalEqual(a, b any) bool {
 // The walk assumes one thing: a MarshalJSON method is a pure function of the
 // value it receives. Every marshaler in this package builds its output from its
 // own fields, so two structurally identical values produce identical bytes.
+type jsonEqResult uint8
+
+const (
+	jsonEqUnknown jsonEqResult = iota
+	jsonEqEqual
+	jsonEqDifferent
+)
+
 func provenJSONEqual(a, b reflect.Value) bool {
+	return compareProvenJSON(a, b) == jsonEqEqual
+}
+
+func compareProvenJSON(a, b reflect.Value) jsonEqResult {
 	if a.Kind() != b.Kind() || a.Type() != b.Type() {
-		return false
+		return jsonEqUnknown
 	}
 	switch a.Kind() {
 	case reflect.Bool:
-		return a.Bool() == b.Bool()
+		if a.Bool() == b.Bool() {
+			return jsonEqEqual
+		}
+		return jsonEqDifferent
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		return a.Int() == b.Int()
+		if a.Int() == b.Int() {
+			return jsonEqEqual
+		}
+		return jsonEqDifferent
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
-		return a.Uint() == b.Uint()
+		if a.Uint() == b.Uint() {
+			return jsonEqEqual
+		}
+		return jsonEqDifferent
 	case reflect.Float32, reflect.Float64:
 		left, right := a.Float(), b.Float()
 		if math.IsNaN(left) || math.IsNaN(right) || math.IsInf(left, 0) || math.IsInf(right, 0) {
-			return false
+			return jsonEqUnknown
 		}
-		return math.Float64bits(left) == math.Float64bits(right)
+		if math.Float64bits(left) == math.Float64bits(right) {
+			return jsonEqEqual
+		}
+		if left != right {
+			return jsonEqDifferent
+		}
+		return jsonEqUnknown
 	case reflect.String:
-		return a.String() == b.String()
+		ls, rs := a.String(), b.String()
+		if ls == rs {
+			return jsonEqEqual
+		}
+		if utf8.ValidString(ls) && utf8.ValidString(rs) {
+			return jsonEqDifferent
+		}
+		return jsonEqUnknown
 	case reflect.Struct:
 		// Omitted alpha cutoffs have no standalone wire form. Only a carrying
 		// omitzero field may prove them equal without invoking the encoder.
 		if a.Type() == reflect.TypeFor[AlphaCutoff]() {
 			left, right := alphaCutoffProofValue(a), alphaCutoffProofValue(b)
-			return !left.IsZero() && !right.IsZero() && left.state == right.state && provenFloatEqual(left.value, right.value) && provenAlphaCutoffFieldEqual(left, right)
+			if !left.IsZero() && !right.IsZero() && left.state == right.state && provenFloatEqual(left.value, right.value) && provenAlphaCutoffFieldEqual(left, right) {
+				return jsonEqEqual
+			}
+			return jsonEqUnknown
 		}
 		// Model and aggregate records embed ObjectIR. Reuse its typed proof
 		// when reflection can expose the actual record without copying it.
 		if a.Type() == reflect.TypeFor[ObjectIR]() && a.CanAddr() && b.CanAddr() && a.CanInterface() && b.CanInterface() && objectProofEnabled() {
-			return provenObjectFieldsEqual(a.Addr().Interface().(*ObjectIR), b.Addr().Interface().(*ObjectIR), 0)
+			ao, bo := a.Addr().Interface().(*ObjectIR), b.Addr().Interface().(*ObjectIR)
+			if provenObjectFieldsEqual(ao, bo, 0) {
+				return jsonEqEqual
+			}
+			if objectRecordJSONDifferent(ao, bo) {
+				return jsonEqDifferent
+			}
+			return jsonEqUnknown
 		}
+		customMarshaler := sceneRecordHasJSONMarshaler(a.Type())
+		allEqual := true
+		typ := a.Type()
 		for index := range a.NumField() {
 			left, right := a.Field(index), b.Field(index)
-			if left.Kind() == reflect.Struct && left.Type() == reflect.TypeFor[AlphaCutoff]() && alphaCutoffFieldOmitsZero(a.Type(), index) {
+			if left.Kind() == reflect.Struct && left.Type() == reflect.TypeFor[AlphaCutoff]() && alphaCutoffFieldOmitsZero(typ, index) {
 				x, y := alphaCutoffProofValue(left), alphaCutoffProofValue(right)
 				if !provenAlphaCutoffFieldEqual(x, y) {
-					return false
+					allEqual = false
 				}
 				continue
 			}
-			if !provenJSONEqual(left, right) {
-				return false
+			res := compareProvenJSON(left, right)
+			if res == jsonEqEqual {
+				continue
+			}
+			allEqual = false
+			if res == jsonEqDifferent && !customMarshaler {
+				field := typ.Field(index)
+				tag := field.Tag.Get("json")
+				if field.IsExported() && tag != "-" && !strings.Contains(tag, "omitzero") {
+					return jsonEqDifferent
+				}
 			}
 		}
-		return true
-	case reflect.Slice:
-		if a.IsNil() != b.IsNil() {
-			return false
+		if allEqual {
+			return jsonEqEqual
 		}
+		return jsonEqUnknown
+	case reflect.Slice:
 		if a.Len() != b.Len() {
-			return false
+			return jsonEqDifferent
+		}
+		if a.IsNil() != b.IsNil() {
+			return jsonEqUnknown
 		}
 		if a.Len() == 0 {
-			return true
+			return jsonEqEqual
 		}
 		if equal, decided := provenNumericSliceEqual(a, b); decided {
-			return equal
+			if equal {
+				return jsonEqEqual
+			}
+			elemKind := a.Type().Elem().Kind()
+			if elemKind != reflect.Float32 && elemKind != reflect.Float64 && !sceneRecordHasJSONMarshaler(a.Type()) {
+				return jsonEqDifferent
+			}
+			return jsonEqUnknown
 		}
+		allEqual := true
 		for index := range a.Len() {
-			if !provenJSONEqual(a.Index(index), b.Index(index)) {
-				return false
+			res := compareProvenJSON(a.Index(index), b.Index(index))
+			if res == jsonEqEqual {
+				continue
+			}
+			allEqual = false
+			if res == jsonEqDifferent && !sceneRecordHasJSONMarshaler(a.Type()) {
+				return jsonEqDifferent
 			}
 		}
-		return true
+		if allEqual {
+			return jsonEqEqual
+		}
+		return jsonEqUnknown
 	case reflect.Array:
+		allEqual := true
 		for index := range a.Len() {
-			if !provenJSONEqual(a.Index(index), b.Index(index)) {
-				return false
+			res := compareProvenJSON(a.Index(index), b.Index(index))
+			if res == jsonEqEqual {
+				continue
+			}
+			allEqual = false
+			if res == jsonEqDifferent {
+				return jsonEqDifferent
 			}
 		}
-		return true
-	case reflect.Map:
-		if a.IsNil() != b.IsNil() {
-			return false
+		if allEqual {
+			return jsonEqEqual
 		}
+		return jsonEqUnknown
+	case reflect.Map:
 		if a.Len() != b.Len() {
-			return false
+			return jsonEqDifferent
+		}
+		if a.IsNil() != b.IsNil() {
+			return jsonEqUnknown
 		}
 		if a.Len() == 0 {
-			return true
+			return jsonEqEqual
 		}
+		allEqual := true
 		entries := a.MapRange()
+		keyValid := a.Type().Key().Kind() == reflect.String
 		for entries.Next() {
 			other := b.MapIndex(entries.Key())
 			if !other.IsValid() {
-				return false
+				if keyValid && utf8.ValidString(entries.Key().String()) {
+					return jsonEqDifferent
+				}
+				allEqual = false
+				continue
 			}
-			if !provenJSONEqual(entries.Value(), other) {
-				return false
+			res := compareProvenJSON(entries.Value(), other)
+			if res == jsonEqEqual {
+				continue
+			}
+			allEqual = false
+			if res == jsonEqDifferent {
+				return jsonEqDifferent
 			}
 		}
-		return true
+		if allEqual {
+			return jsonEqEqual
+		}
+		return jsonEqUnknown
 	case reflect.Pointer:
-		if a.IsNil() || b.IsNil() {
-			return a.IsNil() && b.IsNil()
+		if a.IsNil() != b.IsNil() {
+			return jsonEqDifferent
 		}
-		return provenJSONEqual(a.Elem(), b.Elem())
+		if a.IsNil() {
+			return jsonEqEqual
+		}
+		return compareProvenJSON(a.Elem(), b.Elem())
 	case reflect.Interface:
-		if a.IsNil() || b.IsNil() {
-			return a.IsNil() && b.IsNil()
+		if a.IsNil() != b.IsNil() {
+			return jsonEqDifferent
+		}
+		if a.IsNil() {
+			return jsonEqEqual
 		}
 		if a.Elem().Type() != b.Elem().Type() {
-			return false
+			return jsonEqUnknown
 		}
-		return provenJSONEqual(a.Elem(), b.Elem())
+		return compareProvenJSON(a.Elem(), b.Elem())
 	default:
-		return false
+		return jsonEqUnknown
 	}
 }
 

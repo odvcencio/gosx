@@ -454,12 +454,16 @@ interface VSMController {
     "fn vsmSampleShadow(pageEntry: u32, poolTex: texture_depth_2d, samp: sampler_comparison, vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f) -> f32 {",
     "    let tr = vsmTranslateAddress(pageEntry, vsm, lightIdx, worldPos);",
     "    if (!tr.valid) { return 1.0; }",
-    "    let poolTexel = 1.0 / f32(max(vsm.dims.z * vsm.dims.w, 1u));",
+    "    let poolPages = f32(max(vsm.dims.z, 1u));",
+    "    let poolTexel = 1.0 / max(poolPages * f32(max(vsm.dims.w, 1u)), 1.0);",
+    "    let physOrigin = vec2f(f32(pageEntry & 0xfffu), f32((pageEntry >> 12u) & 0xfffu));",
+    "    let pageMin = physOrigin / poolPages + vec2f(0.5 * poolTexel);",
+    "    let pageMax = (physOrigin + vec2f(1.0)) / poolPages - vec2f(0.5 * poolTexel);",
     "    let r = max(1.0, 1.0 + vsm.lights[lightIdx].params.y * 2.5);",
     "    let offs = array<vec2f, 4>(vec2f(0.85, 0.35), vec2f(-0.85, -0.35), vec2f(-0.35, 0.85), vec2f(0.35, -0.85));",
     "    var lit = 0.0;",
     "    for (var i = 0u; i < 4u; i = i + 1u) {",
-    "        let suv = clamp(tr.poolUV + offs[i] * poolTexel * r, vec2f(0.0), vec2f(1.0));",
+    "        let suv = clamp(tr.poolUV + offs[i] * poolTexel * r, pageMin, pageMax);",
     "        lit = lit + textureSampleCompareLevel(poolTex, samp, suv, tr.receiverDepth);",
     "    }",
     "    return lit * 0.25;",
@@ -563,6 +567,14 @@ interface VSMController {
     let dirtyTilesRendered = 0;
     let markPassesRun = 0;
     let cachedFramesSkipped = 0;
+    const uniformBufData = new ArrayBuffer(1408);
+    const uniformBufF32 = new Float32Array(uniformBufData);
+    const uniformBufU32 = new Uint32Array(uniformBufData);
+    const tileDataScratch = new Float32Array(20);
+    const lightByIdScratch = new Map<number, VSMVirtualLight>();
+    let tileBindGroups: any[] = [];
+    let cachedMarkBG: any = null;
+    let cachedMarkDepthView: any = null;
 
     function ensureTileUniformPool(device: any, tileCount: number): void {
       const neededSlots = Math.max(1, tileCount);
@@ -574,6 +586,7 @@ interface VSMController {
         size: tileUniformPoolCapacity * 256,
         usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
       });
+      tileBindGroups = [];
     }
 
     function prepare(): boolean {
@@ -672,9 +685,8 @@ interface VSMController {
     function writeUniforms(invViewProj: ArrayLike<number>, lights: VSMVirtualLight[]): void {
       const device = resolveDevice();
       if (!device || !uniformBuf) return;
-      const buf = new ArrayBuffer(1408);
-      const f32 = new Float32Array(buf);
-      const u32 = new Uint32Array(buf);
+      const f32 = uniformBufF32;
+      const u32 = uniformBufU32;
       for (let i = 0; i < 16; i++) {
         f32[i] = invViewProj[i] ?? (i % 5 === 0 ? 1 : 0);
       }
@@ -695,7 +707,7 @@ interface VSMController {
         f32[base + 18] = l.splitFar !== undefined ? l.splitFar : 100.0;
         f32[base + 19] = l.lightId;
       }
-      device.queue.writeBuffer(uniformBuf, 0, buf);
+      device.queue.writeBuffer(uniformBuf, 0, uniformBufData);
     }
 
     function markPages(
@@ -717,18 +729,21 @@ interface VSMController {
         device.queue.writeBuffer(requestMaskBuf, 0, new Uint8Array(requestMaskBytes));
       }
       void inlineTiming;
-      const bg = device.createBindGroup({
-        label: labelPrefix + "mark-bg",
-        layout: markLayout,
-        entries: [
-          { binding: 0, resource: { buffer: uniformBuf } },
-          { binding: 1, resource: depthView },
-          { binding: 2, resource: { buffer: requestMaskBuf } },
-        ],
-      });
+      if (!cachedMarkBG || cachedMarkDepthView !== depthView) {
+        cachedMarkDepthView = depthView;
+        cachedMarkBG = device.createBindGroup({
+          label: labelPrefix + "mark-bg",
+          layout: markLayout,
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuf } },
+            { binding: 1, resource: depthView },
+            { binding: 2, resource: { buffer: requestMaskBuf } },
+          ],
+        });
+      }
       const pass = encoder.beginComputePass({ label: labelPrefix + "mark-pages" });
       pass.setPipeline(markPipeline);
-      pass.setBindGroup(0, bg);
+      pass.setBindGroup(0, cachedMarkBG);
       pass.dispatchWorkgroups(Math.ceil(Math.max(1, width) / 8), Math.ceil(Math.max(1, height) / 8), 1);
       pass.end();
       markPassesRun++;
@@ -778,7 +793,8 @@ interface VSMController {
       if (!drawTileCasters || !prepare() || !poolView || !clearPipeline) return 0;
       const device = resolveDevice();
       ensureTileUniformPool(device, dirtyPages.length);
-      const lightById = new Map<number, VSMVirtualLight>();
+      const lightById = lightByIdScratch;
+      lightById.clear();
       for (let i = 0; i < lights.length; i++) lightById.set(lights[i]!.lightId, lights[i]!);
 
       const renderedIndices: number[] = [];
@@ -804,7 +820,7 @@ interface VSMController {
         pass.setPipeline(clearPipeline);
         pass.draw(3);
         pass.setPipeline(rasterPipeline);
-        const tileData = new Float32Array(20);
+        const tileData = tileDataScratch;
         for (let k = 0; k < 16; k++) tileData[k] = light.viewProj[k] ?? (k % 5 === 0 ? 1 : 0);
         tileData[16] = slot.vx / virtualPagesPerAxis;
         tileData[17] = slot.vy / virtualPagesPerAxis;
@@ -814,14 +830,16 @@ interface VSMController {
         device.queue.writeBuffer(tileUniformBuf, tileByteOffset, tileData);
 
         if (rasterLayout) {
-          pass.setBindGroup(
-            0,
-            device.createBindGroup({
+          let bg = tileBindGroups[i];
+          if (!bg) {
+            bg = device.createBindGroup({
               label: labelPrefix + "tile-bg-" + i,
               layout: rasterLayout,
               entries: [{ binding: 0, resource: { buffer: tileUniformBuf, offset: tileByteOffset, size: 80 } }],
-            })
-          );
+            });
+            tileBindGroups[i] = bg;
+          }
+          pass.setBindGroup(0, bg);
         }
         if (drawTileCasters(pass, slot, light, { index: i, count: dirtyPages.length, axis: virtualPagesPerAxis }) === false) continue;
         renderedIndices.push(slot.physIndex);
@@ -877,6 +895,9 @@ interface VSMController {
         if (tileUniformBuf && typeof tileUniformBuf.destroy === "function") tileUniformBuf.destroy();
         poolTex = poolView = compSampler = pageTableBuf = requestMaskBuf = uniformBuf = tileUniformBuf = null;
         markLayout = markPipeline = rasterLayout = rasterPipeline = clearPipeline = null;
+        tileBindGroups = [];
+        cachedMarkBG = cachedMarkDepthView = null;
+        lightByIdScratch.clear();
         alloc.clear();
         allVSMControllers.delete(ctrl);
         const owner = resolveOwner();
