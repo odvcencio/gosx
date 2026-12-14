@@ -167,10 +167,8 @@
     setStyleValue(mount.style, "--gosx-scene-css-width", viewport.cssWidth + "px");
     setStyleValue(mount.style, "--gosx-scene-css-height", viewport.cssHeight + "px");
     setStyleValue(mount.style, "--gosx-scene-pixel-ratio", String(viewport.devicePixelRatio));
-    canvas.width = viewport.pixelWidth;
-    canvas.height = viewport.pixelHeight;
-    canvas.setAttribute("width", String(viewport.pixelWidth));
-    canvas.setAttribute("height", String(viewport.pixelHeight));
+    if (canvas.width !== viewport.pixelWidth) { canvas.width = viewport.pixelWidth; canvas.setAttribute("width", String(viewport.pixelWidth)); }
+    if (canvas.height !== viewport.pixelHeight) { canvas.height = viewport.pixelHeight; canvas.setAttribute("height", String(viewport.pixelHeight)); }
     if (labelLayer) {
       // The canvas is a direct child of the positioned mount. Its offsets
       // share the absolute label layer's local CSS coordinate system.
@@ -220,49 +218,29 @@
         return;
       }
       resizeRefreshPending = true;
-      if (typeof Promise === "function") {
-        Promise.resolve().then(function() {
-          resizeRefreshPending = false;
-          refresh("resize");
-        });
-      } else {
-        resizeRefreshPending = false;
-        refresh("resize");
-      }
+      Promise.resolve().then(() => { resizeRefreshPending = false; refresh("resize"); });
     }
 
     if (typeof ResizeObserver === "function") {
       resizeObserver = new ResizeObserver(scheduleResizeRefresh);
-      if (typeof resizeObserver.observe === "function") {
-        resizeObserver.observe(mount);
-      }
-    } else if (typeof window.addEventListener === "function") {
+      resizeObserver.observe?.(mount);
+    } else {
       windowResizeListener = scheduleResizeRefresh;
-      window.addEventListener("resize", windowResizeListener);
+      window.addEventListener?.("resize", windowResizeListener);
     }
 
-    if (window.__gosx.environment && typeof window.__gosx.environment.observe === "function") {
-      let environmentSignature = sceneViewportEnvironmentSignature(sceneEnvironmentState());
-      stopEnvironment = window.__gosx.environment.observe(function(environment: any) {
-        const nextSignature = sceneViewportEnvironmentSignature(environment);
-        if (environmentSignature === nextSignature) {
-          return;
-        }
-        environmentSignature = nextSignature;
-        refresh("environment");
-      }, { immediate: false });
-    }
+    let environmentSignature = sceneViewportEnvironmentSignature(sceneEnvironmentState());
+    stopEnvironment = window.__gosx.environment?.observe?.(function(environment: any) {
+      const nextSignature = sceneViewportEnvironmentSignature(environment);
+      if (environmentSignature === nextSignature) return;
+      environmentSignature = nextSignature;
+      refresh("environment");
+    }, { immediate: false });
 
     return function() {
-      if (resizeObserver && typeof resizeObserver.disconnect === "function") {
-        resizeObserver.disconnect();
-      }
-      if (windowResizeListener && typeof window.removeEventListener === "function") {
-        window.removeEventListener("resize", windowResizeListener);
-      }
-      if (typeof stopEnvironment === "function") {
-        stopEnvironment();
-      }
+      resizeObserver?.disconnect?.();
+      if (windowResizeListener) window.removeEventListener?.("resize", windowResizeListener);
+      stopEnvironment?.();
     };
   }
 
@@ -298,11 +276,9 @@
     }
 
     applySceneMotionState(mount, motion);
-    if (!motion.respectReducedMotion || !(window.__gosx.environment && typeof window.__gosx.environment.observe === "function")) {
-      return function() {};
-    }
-
-    return window.__gosx.environment.observe(function(environment: any) {
+    const observeEnv = motion.respectReducedMotion && window.__gosx.environment?.observe;
+    if (!observeEnv) return function() {};
+    return observeEnv(function(environment: any) {
       const next = Boolean(environment && environment.reducedMotion);
       if (motion.reducedMotion === next) {
         return;
@@ -359,35 +335,21 @@
           onChange("intersection");
         }
       }, { threshold: [0, 0.01, 0.25] });
-      if (typeof observer.observe === "function") {
-        observer.observe(mount);
-      }
-      stopIntersection = function() {
-        if (typeof observer.disconnect === "function") {
-          observer.disconnect();
-        }
-      };
+      observer.observe?.(mount);
+      stopIntersection = () => observer.disconnect?.();
     }
 
-    if (window.__gosx.environment && typeof window.__gosx.environment.observe === "function") {
-      stopEnvironment = window.__gosx.environment.observe(function(environment: any) {
-        const next = Boolean(environment && environment.pageVisible);
-        if (lifecycle.pageVisible === next) {
-          return;
-        }
-        lifecycle.pageVisible = next;
-        applySceneLifecycleState(mount, lifecycle);
-        onChange("visibility");
-      }, { immediate: false });
-    }
+    stopEnvironment = window.__gosx.environment?.observe?.(function(environment: any) {
+      const next = Boolean(environment?.pageVisible);
+      if (lifecycle.pageVisible === next) return;
+      lifecycle.pageVisible = next;
+      applySceneLifecycleState(mount, lifecycle);
+      onChange("visibility");
+    }, { immediate: false });
 
     applySceneLifecycleState(mount, lifecycle);
     return function() {
-      if (stopIntersection) {
-        stopIntersection();
-      }
-      if (typeof stopEnvironment === "function") {
-        stopEnvironment();
-      }
+      stopIntersection?.();
+      stopEnvironment?.();
     };
   }

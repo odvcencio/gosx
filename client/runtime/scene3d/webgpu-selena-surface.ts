@@ -283,23 +283,23 @@ function sceneWebGPUSelenaSurfaceFragment(source: string, material: any): string
   const v2 = sceneWebGPUSelenaSurfaceApplyV2Lobes(source, sceneWebGPUSelenaSurfaceOutputs(material));
   const lobeDecls = v2.decls ? v2.decls + "\n" : "";
   const overrideDecls = sceneWebGPUSelenaEmitOverrides(material, "fragment", v2.source + "\n" + hook);
-  const materialBlock = `    let gosxS = selenaSurface(SelenaSurfaceGeo(in.worldPos, normalize(in.normal), in.uv, in.tangent, in.bitangent, normalize(frame.cameraPos - in.worldPos), in.instanceColor));
-    var albedo = gosxS.baseColor${hook.indexOf("selenaGeo.color") < 0 ? " * in.instanceColor.rgb" : ""};
-    let finalOpacity = material.opacity * clamp(in.instanceColor.a, 0.0, 1.0);
-    let cutoff = material.alphaCutoff;
-    let alphaEnabled = cutoff >= 0.0;
-    let coverage = finalOpacity * gosxS.alpha;
-    let blendOpacity = coverage;
-    var roughness = clamp(gosxS.roughness, 0.04, 1.0);
-    roughness = gsxSpecularRoughness(normalize(in.normal), roughness, vec2f(material.specularAAVariance, material.volume.w));
-    let volumePathLength = volumeThickness(in.uv);
-    var metalness = clamp(gosxS.metallic, 0.0, 1.0);
-    var ambientOcclusion = clamp(gosxS.occlusion, 0.0, 1.0);
-    let emissiveStrength = 1.0;
-    var emissiveColor = gosxS.emissive;
+  const materialBlock = `let gosxS = selenaSurface(SelenaSurfaceGeo(in.worldPos, normalize(in.normal), in.uv, in.tangent, in.bitangent, normalize(frame.cameraPos - in.worldPos), in.instanceColor));
+var albedo = gosxS.baseColor${hook.indexOf("selenaGeo.color") < 0 ? " * in.instanceColor.rgb" : ""};
+let finalOpacity = material.opacity * clamp(in.instanceColor.a, 0.0, 1.0);
+let cutoff = material.alphaCutoff;
+let alphaEnabled = cutoff >= 0.0;
+let coverage = finalOpacity * gosxS.alpha;
+let blendOpacity = coverage;
+var roughness = clamp(gosxS.roughness, 0.04, 1.0);
+roughness = gsxSpecularRoughness(normalize(in.normal), roughness, vec2f(material.specularAAVariance, material.volume.w));
+let volumePathLength = volumeThickness(in.uv);
+var metalness = clamp(gosxS.metallic, 0.0, 1.0);
+var ambientOcclusion = clamp(gosxS.occlusion, 0.0, 1.0);
+let emissiveStrength = 1.0;
+var emissiveColor = gosxS.emissive;
 `;
-  const normalBlock = `    var N = normalize(gosxS.normal); if (!gosxFrontFacing) { N = -N; }
-    let surfaceClearcoat = gosxS.clearcoat; var surfaceClearcoatRoughness = gosxS.clearcoatRoughness; let surfaceSheen = gosxS.sheen; var surfaceTransmission = gosxS.transmission;
+  const normalBlock = `var N = normalize(gosxS.normal); if (!gosxFrontFacing) { N = -N; }
+let surfaceClearcoat = gosxS.clearcoat; var surfaceClearcoatRoughness = gosxS.clearcoatRoughness; let surfaceSheen = gosxS.sheen; var surfaceTransmission = gosxS.transmission;
 ` + lobeDecls;
 
   const pbrColorAnchor = "fn gosxPBRColor(in: VertexOutput) -> vec4f {";
@@ -386,9 +386,9 @@ function sceneWebGPUSelenaSurfaceVertex(source: string, material: any): string {
   const overrideDecls = sceneWebGPUSelenaEmitOverrides(material, "vertex", source + "\n" + vHook);
   const declsSnippet = overrideDecls + structOut + params.decl + vHook + "\n";
   const call = /->\s*SelenaDisplaceOut\b/.test(vHook)
-    ? "    let gosxD = selenaDisplace(gosxPos, gosxNorm, gosxUV, " + params.timeExpr + "); gosxPos = gosxD.position; gosxNorm = normalize(gosxD.normal);"
-    : "    gosxPos = selenaDisplace(gosxPos, gosxNorm, gosxUV, " + params.timeExpr + ");";
-  const displaceInit = "    var gosxPos = in.position;\n    var gosxNorm = in.normal;\n    var gosxUV = in.uv;\n" + call + "\n";
+    ? "let gosxD = selenaDisplace(gosxPos, gosxNorm, gosxUV, " + params.timeExpr + "); gosxPos = gosxD.position; gosxNorm = normalize(gosxD.normal);"
+    : "gosxPos = selenaDisplace(gosxPos, gosxNorm, gosxUV, " + params.timeExpr + ");";
+  const displaceInit = "var gosxPos = in.position;\nvar gosxNorm = in.normal;\nvar gosxUV = in.uv;\n" + call + "\n";
 
   const entryMarker = "@vertex fn vertexMain(";
   const displaceMarker = sceneWebGPUSelenaMarker(material, "vertDisplace");

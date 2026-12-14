@@ -2,10 +2,10 @@
 function sceneWebGPUDetailFragment(source: string, detail: boolean) {
   if (!detail) return source;
   return source.replace("@fragment fn fragmentMain(in: VertexOutput)", sceneDetailShaderSource("wgsl") + "\n@fragment fn fragmentMain(in: VertexOutput)")
-    .replace("fn gosxPBRColor(in: VertexOutput) -> vec4f {", "fn gosxPBRColor(in: VertexOutput) -> vec4f {\n    let detailDx = dpdx(in.worldPos);\n    let detailDy = dpdy(in.worldPos);")
-    .replace("let V = normalize(frame.cameraPos - in.worldPos);", `    let detailResult = detailApply(in.worldPos, normalize(in.normal), detailDx, detailDy, frame.cameraPos, albedo, N, roughness);
-    albedo = detailResult.albedo; N = detailResult.normal; roughness = detailResult.roughness;
-    let V = normalize(frame.cameraPos - in.worldPos);`);
+    .replace("fn gosxPBRColor(in: VertexOutput) -> vec4f {", "fn gosxPBRColor(in: VertexOutput) -> vec4f {\nlet detailDx = dpdx(in.worldPos);\nlet detailDy = dpdy(in.worldPos);")
+    .replace("let V = normalize(frame.cameraPos - in.worldPos);", `let detailResult = detailApply(in.worldPos, normalize(in.normal), detailDx, detailDy, frame.cameraPos, albedo, N, roughness);
+albedo = detailResult.albedo; N = detailResult.normal; roughness = detailResult.roughness;
+let V = normalize(frame.cameraPos - in.worldPos);`);
 }
 
 function sceneWebGPUEnsureDetailResources(device: any, resources: any, materials: any[], frameLayout: any, materialLayout: any, source: string) {

@@ -1,5 +1,5 @@
 // Geometry reflection capture; independent of the material shading path.
-function sceneOceanReflectWGSL() { return [
+const WGSL_SCENE_OCEAN_REFLECT = [
   "struct Reflection { vp: mat4x4f, inverse: mat4x4f, planarVP: mat4x4f, settings: vec4f };",
   "@group(1) @binding(0) var<uniform> reflection: Reflection;",
   "@group(1) @binding(1) var reflectionSampler: sampler;",
@@ -70,7 +70,8 @@ function sceneOceanReflectWGSL() { return [
   "  let visibility = max(L.y,0.0)/(max(L.y,0.0)+0.12)*smoothstep(-0.01,0.02,L.y);",
   "  return min(sun*D*fresnel*visibility/max(4.0*max(dot(N,V),0.05),0.2),vec3f(32.0));",
   "}"
-].join("\n"); }
+].join("\n");
+function sceneOceanReflectWGSL() { return WGSL_SCENE_OCEAN_REFLECT; }
 
 // Capture is a reduced MRT colour+depth pass. Multisampled depth resolves by
 // the closest covered sample so silhouettes occlude reflections consistently.
@@ -115,8 +116,7 @@ function createSceneReflectWebGPU(device: any) {
         vertex: { module,entryPoint: "vertexMain" },fragment: { module,entryPoint: "fragmentMain",targets: [{format: opts.format},{format: "r32float"}] },primitive: {topology:"triangle-strip"} });
       pipelines.set(k,pipeline);
     }
-    const group = device.createBindGroup({ layout: wgpuRequirePipeline(pipeline).getBindGroupLayout(0),entries: [
-      {binding: 0,resource: opts.colorView},{binding: 1,resource: opts.depthView} ] });
+    const pipe = wgpuRequirePipeline(pipeline), group = wgpuCachedBindGroup(device, targets, "_capBG", pipe.getBindGroupLayout(0), [{ binding: 0, resource: opts.colorView }, { binding: 1, resource: opts.depthView }]);
     const pass = encoder.beginRenderPass({ label: "gosx-reflection-capture",colorAttachments: [targets.color,targets.depth].map(view => ({view,loadOp: "clear",storeOp: "store",clearValue: {r:1,g:1,b:1,a:1}})) });
     pass.setPipeline(wgpuRequirePipeline(pipeline)); pass.setBindGroup(0,group); pass.draw(4); pass.end();
   }
@@ -132,10 +132,10 @@ function createSceneReflectWebGPU(device: any) {
         data.set(matrices.view,0); data.set(matrices.projection,16);
         data[33] = 2*(opts.environment.ocean.level || 0)-opts.camera.y; data[39] = 0; // The reflected view uses the forward loop.
         device.queue.writeBuffer(frame,0,data);
-        const attachment: {view: any; loadOp: string; storeOp: string; clearValue: any; resolveTarget?: any} = { view: targets.planarMSAA || targets.planar,loadOp: "clear",storeOp: "store",clearValue: {r:0,g:0,b:0,a:0} };
+        const attachment: {view: any; loadOp: string; storeOp: string; clearValue: any; resolveTarget?: any} = { view: targets.planarMSAA || targets.planar,loadOp: "clear",storeOp: targets.planarMSAA?"discard":"store",clearValue: {r:0,g:0,b:0,a:0} };
         if (targets.planarMSAA) attachment.resolveTarget = targets.planar;
         const pass = opts.encoder.beginRenderPass({ label: "gosx-planar-reflection",colorAttachments: [attachment],
-          depthStencilAttachment: {view: targets.planarDepth,depthLoadOp: "clear",depthStoreOp: "store",depthClearValue: 1} });
+          depthStencilAttachment: {view: targets.planarDepth,depthLoadOp: "clear",depthStoreOp: "discard",depthClearValue: 1} });
         opts.draw(pass,opts.frameGroup(frame)); pass.end();
       }
       const data = new Float32Array(52); data.set(matrices.vp); data.set(matrices.inverse,16); data.set(matrices.planarVP,32);
@@ -157,18 +157,10 @@ function sceneReflectWebGPU(resources: any,device: any,opts: any) {
   return resources.reflection.prepare(opts,config,quality);
 }
 function sceneReflectWebGPUGroup(device: any,layout: any,record: any) {
-  return device.createBindGroup({layout,entries: [
-    {binding: 0,resource: {buffer: record.uniform}}, {binding: 1,resource: record.sampler},
-    {binding: 2,resource: record.color},{binding: 3,resource: record.depth},{binding: 4,resource: record.planar} ]});
+  return wgpuCachedBindGroup(device, record, "_bg", layout, [{ binding: 0, resource: { buffer: record.uniform } }, { binding: 1, resource: record.sampler }, { binding: 2, resource: record.color }, { binding: 3, resource: record.depth }, { binding: 4, resource: record.planar }]);
 }
 function sceneReflectWebGPULayout(device: any) {
-  return device.createBindGroupLayout({ entries: [
-    {binding: 0,visibility: GPUShaderStage.FRAGMENT,buffer: {type: "uniform"}},
-    {binding: 1,visibility: GPUShaderStage.FRAGMENT,sampler: {type: "filtering"}},
-    {binding: 2,visibility: GPUShaderStage.FRAGMENT,texture: {sampleType: "float"}},
-    {binding: 3,visibility: GPUShaderStage.FRAGMENT,texture: {sampleType: "unfilterable-float"}},
-    {binding: 4,visibility: GPUShaderStage.FRAGMENT,texture: {sampleType: "float"}},
-  ] });
+  return wgpuBGL(device, "", [[_uB], [{ sampler: { type: "filtering" } }], [_fT], [{ texture: { sampleType: "unfilterable-float" } }], [_fT]]);
 }
 function sceneReflectWebGPUFallback(device: any,view: any) {
   return { uniform: device.createBuffer({size: 208,usage: GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST}),

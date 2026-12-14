@@ -42,12 +42,12 @@ struct ExposureState { exposure: f32, averageLuminance: f32, valid: f32, pad: f3
 @group(0) @binding(0) var<storage, read> state: ExposureState;
 ${separate ? "@group(0) @binding(1) var source: texture_2d<f32>;" : ""}
 @vertex fn vertexMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-    let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
-    return vec4f(p[i], 0.0, 1.0);
+let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+return vec4f(p[i], 0.0, 1.0);
 }
 @fragment fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
-    let e = state.exposure;
-    ${separate ? "let color = textureLoad(source, vec2i(position.xy), 0); return vec4f(color.rgb * e, color.a);" : "return vec4f(e, e, e, 1.0);"}
+let e = state.exposure;
+${separate ? "let color = textureLoad(source, vec2i(position.xy), 0); return vec4f(color.rgb * e, color.a);" : "return vec4f(e, e, e, 1.0);"}
 }`;
 }
 

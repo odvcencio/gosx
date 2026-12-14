@@ -452,7 +452,7 @@
     "",
     "vec2 envEquirectUV(vec3 dir) {",
     "    vec3 d = normalize(dir);",
-    "    return vec2(atan(d.z, d.x) / (2.0 * PI) + 0.5, asin(clamp(d.y, -1.0, 1.0)) / PI + 0.5);",
+    "    return vec2(atan(d.z, d.x) / (2.0 * PI) + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / PI);",
     "}",
     "",
     // Point light distance attenuation.
@@ -555,7 +555,7 @@
     "        vec3 color = albedo + emissiveColor * emissiveStrength;",
     "        float opacity = u_opacity;",
     "        gosxApplyCustomFragment(color, opacity, normalize(v_normal), v_worldPosition, v_uv);",
-    "        fragColor = vec4(color, masked ? 1.0 : opacity * v_instanceColor.a * blendTexAlpha);",
+    "        fragColor = vec4(u_outputLinear == 0 ? gosxEncodeSRGB(color) : color, masked ? 1.0 : opacity * v_instanceColor.a * blendTexAlpha);",
     "        gosxSpecularOutput = vec4(0.0, 0.0, 0.0, fragColor.a);",
     "        return;",
     "    }",
@@ -567,7 +567,7 @@
     "    }",
     "    if (u_hasNormalMap) {",
     "        vec3 T = normalize(v_tangent);",
-    "        vec3 B = normalize(v_bitangent);",
+    "        vec3 B = normalize(v_bitangent) * (gl_FrontFacing ? 1.0 : -1.0);",
     "        mat3 TBN = mat3(T, B, N);",
     "        vec3 mapNormal = texture(u_normalMap, v_uv * u_normalUVScale).rgb * 2.0 - 1.0;",
     "        mapNormal.xy *= u_normalScale;",
@@ -1365,9 +1365,9 @@
     // With the standard GL view convention (+forward becomes the *negative*
     // Z row in the view matrix), points inside the box have view_z in
     // [-(maxF-minF), 0], which matches what the ortho proj below expects.
-    var eyeX = cx - fx * maxF;
-    var eyeY = cy - fy * maxF;
-    var eyeZ = cz - fz * maxF;
+    var eyeX = cx + fx * minF;
+    var eyeY = cy + fy * minF;
+    var eyeZ = cz + fz * minF;
 
     // View matrix rows: right, up, -forward. The negative-forward row is the
     // standard GL lookAt convention that makes view_z negative for points in
@@ -1458,8 +1458,8 @@
       var o = meshObjects[j];
       if (!o || !o.castShadow || (o.shadowCulled !== undefined ? o.shadowCulled : o.viewCulled)) continue;
       if (opts.skipStatic && sceneShadowIsStaticCaster(o)) continue;
-      h += (o.vertexOffset || 0) + (o.vertexCount || 0)
-         + (o.depthNear || 0) + (o.depthFar || 0);
+      h += (o.vertexOffset || 0) + (o.vertexCount || 0);
+      // Static shadows stay valid across camera orbit (no view depthNear/depthFar).
       if (o.retainedGeometry && o.modelMatrix) {
         // Retained casters draw from model-space vertices, so their
         // transform belongs in the pass hash: a spin that keeps the bounds and
@@ -4636,10 +4636,10 @@
         scenePBRTextureUpload(gl, gl.TEXTURE_2D, function() {
           if (!scenePBRTextureLive(record)) return;
           gl.bindTexture(gl.TEXTURE_2D, texture);
+          if (gl._gosxCBF === undefined) gl._gosxCBF = typeof gl.getExtension === "function" ? gl.getExtension("EXT_color_buffer_float") : null;
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F || 0x881A, linear.width, linear.height, 0, gl.RGBA, gl.FLOAT, linear.pixels);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        });
+          if (gl._gosxCBF && typeof gl.generateMipmap === "function" && gl.LINEAR_MIPMAP_LINEAR !== undefined) { gl.generateMipmap(gl.TEXTURE_2D); record.levels = Math.floor(Math.log2(Math.max(1, linear.width, linear.height))) + 1; gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); } else { gl.texParameteri(gl.TEXTURE_2D, 0x813D, 0); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); }
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); });
         if (!scenePBRTextureLive(record)) return;
         Object.assign(record, { loaded: true, width: linear.width, height: linear.height,
           hdr: true, colorSpace: "linear", format: "rgba16f" });
@@ -6795,7 +6795,7 @@
     "float c = cos(u_sky[2].w), s = sin(u_sky[2].w);",
     "vec3 d = vec3(ray.x*c+ray.z*s, ray.y, -ray.x*s+ray.z*c);",
     "if (u_sky[5].w == 1.) {",
-    "vec2 uv = vec2(atan(d.z,d.x)/6.28318530718+.5, asin(clamp(d.y,-1.,1.))/3.14159265359+.5);",
+    "vec2 uv = vec2(atan(d.z,d.x)/6.28318530718+.5, 0.5-asin(clamp(d.y,-1.,1.))/3.14159265359);",
     "color = textureLod(u_skyImage, uv, u_sky[4].w).rgb;",
     "} else if (u_sky[5].w == 2.) { color = textureLod(u_skyCube,d,u_sky[4].w).rgb;",
     "} else if (u_sky[5].w == 3.) { color = u_sky[4].xyz;",

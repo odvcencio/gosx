@@ -4050,7 +4050,7 @@
     setAttrValue(mount, "data-gosx-scene3d-ibl-radiance-mips", String(ibl && ibl.active ? (ibl.radianceMipLevels || 0) : 0));
   }
 
-  function sceneUpdateAdaptiveQuality(state: any, mount: any, sceneState: any, viewport: any, frameStart: any, frameNowMS: any, renderer: any) {
+  function sceneUpdateAdaptiveQuality(state: any, mount: any, sceneState: any, viewport: any, frameStart: any, frameNowMS: any, renderer: any, onDemand?: boolean) {
     sceneMirrorIBLState(mount, renderer);
     if (state && viewport && viewport.devicePixelRatio > 0 && state.renderDevicePixelRatio !== viewport.devicePixelRatio) {
       state.renderDevicePixelRatio = viewport.devicePixelRatio;
@@ -4074,7 +4074,7 @@
     else if (rendererTimingLocked) state.missingRendererSamples += 1;
     else state.missingRendererSamples = 0;
     const rendererTimingStale = rendererTimingLocked && state.missingRendererSamples >= state.rendererTimingFallbackFrames;
-    if (!sample && (!rendererTimingLocked || (rendererTimingStale && state.gpuBudget !== true)) && rafIntervalMS > 0 && cpuDurationMS >= 0) {
+    if (!sample && !onDemand && (!rendererTimingLocked || (rendererTimingStale && state.gpuBudget !== true)) && rafIntervalMS > 0 && cpuDurationMS >= 0) {
       sample = {
         durationMS: Math.max(rafIntervalMS, cpuDurationMS),
         rendererDurationMS: 0,
@@ -4109,7 +4109,7 @@
     const cpuMeasured = isRAFMeasured || sample.source.indexOf("cpu-work+") === 0;
     const target = sceneAdaptiveTarget(state, cpuMeasured);
     const missesBudget = state.ewmaFrameMS > target * 1.15 || state.p95FrameMS > target * 1.35;
-    const severeMiss = frameMS > target * 2 || frameMS >= 50;
+    const severeMiss = frameMS > target * 2 || (target < 50 && frameMS >= 50);
     if (missesBudget) {
       state.badFrames += 1;
       state.goodFrames = 0;

@@ -74,7 +74,8 @@ test("WebGL detail is a cached compile variant with nil source unchanged", () =>
   // Use the exact sRGB transfer for the final display color.
   // Double-sided back-face normals flip N via gl_FrontFacing before normal mapping and lighting.
   // BRDF NaN/+Inf guards: gosxHalfVector zero-length fallback, clamped VdotH, capped clearcoat weight/roughness/lobe.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "c0e0745ec7629fb98092da3d91bda699ef20e4b180df48794119a63ff45d557a");
+  // Wave 4A: height-correlated Smith GGX BRDF, equirect V-coord fix, unlit sRGB encode, backface TBN bitangent flip.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "f5dad0a22d311245cc344db2be276a883fb67d218a50499938d57ededad91bc1");
   const shader = c.sceneWebGLDetailFragment(base, true);
   const glWithUnits = units => ({ MAX_TEXTURE_IMAGE_UNITS: 1, getParameter: () => units });
   assert.match(c.scenePBRFragmentSourceForContext(glWithUnits(16), base), /#define GOSX_HDR_IBL 1/);
@@ -127,7 +128,8 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   // Reviewed WBOIT base: GOSX_WBOIT_WEIGHT_POWER / GOSX_WBOIT_DEPTH_SCALE overrides
   // (defaults 3.0 / 1.0) parameterize gosxWBOITAccumOut; nil detail keeps this base exact.
   // Reviewed S3D-50 base: gosxLastDiffuseAlbedo output and MRT normal-albedo entrypoints leave detail splice points unchanged.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "77450353d714a4ad6d520bebe018f1c5b480a7e63cbd634c9a8c465e87520cb3");
+  // Wave 4A: height-correlated Smith GGX BRDF, ortho PCSS + rotated shadow disk, equirect V-coord fix, early alpha-cutoff discard, unlit sRGB encode, hemisphere specular fallback, and frosted transmission env LOD.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "b74393a532ee83f1418adcbb84bbf806166c368a162862173e3e5f675bcd1c8e");
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);

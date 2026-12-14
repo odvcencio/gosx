@@ -123,15 +123,13 @@ fn atmosphereDepth(uv: vec2f) -> f32 {
  ].join("\n");
 }
 function createSceneAtmospherePostWebGPU(host: any) {
- const device=host.device,data=new Float32Array(64),layouts=new Map();let rays: any=null;
- function release(){if(rays)rays.texture.destroy();rays=null;}
+ const device=host.device,data=new Float32Array(64),layouts=new Map();let bgCache: any={},rays: any=null;
+ function release(){if(rays)rays.texture.destroy();rays=null;bgCache={};}
  function layout(key: any,depth: any,samples: number,composite: any) {
    if(layouts.has(key))return layouts.get(key);
-   const entries: Array<{binding: number; visibility: number; texture?: {sampleType: string; multisampled?: boolean}; sampler?: {type: string}; buffer?: {type: string}}> = [{binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}},
-     {binding:1,visibility:GPUShaderStage.FRAGMENT,sampler:{type:"filtering"}},
-     {binding:2,visibility:GPUShaderStage.FRAGMENT,buffer:{type:"uniform"}}];
-   if(depth)entries.push({binding:3,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"depth",multisampled:samples>1}});
-   if(composite)entries.push({binding:4,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:"float"}});
+   const F=GPUShaderStage.FRAGMENT,entries: any[]=[{binding:0,visibility:F,texture:{sampleType:"float"}},{binding:1,visibility:F,sampler:{type:"filtering"}},{binding:2,visibility:F,buffer:{type:"uniform"}}];
+   if(depth)entries.push({binding:3,visibility:F,texture:{sampleType:"depth",multisampled:samples>1}});
+   if(composite)entries.push({binding:4,visibility:F,texture:{sampleType:"float"}});
    const result=device.createBindGroupLayout({entries});layouts.set(key,result);return result;
  }
  function pass(args: any,effect: any,target: any,rayOnly: any) {
@@ -142,10 +140,11 @@ function createSceneAtmospherePostWebGPU(host: any) {
    const bgl=layout(key,depth,depthSamples,!rayOnly && effect.rays);
    const pipeline=host.getPipeline(key,sceneAtmospherePostWGSL(effect,depthSamples,rayOnly),bgl);
    const buffer=host.getParamBuffer(key,256);device.queue.writeBuffer(buffer,0,data);
-   const entries = [{binding:0,resource:args.input},{binding:1,resource:host.sampler},{binding:2,resource:{buffer}}];
+   const entries: any[]=[{binding:0,resource:args.input},{binding:1,resource:host.sampler},{binding:2,resource:{buffer}}];
    if(depth)entries.push({binding:3,resource:args.context.depthView});
    if(!rayOnly && effect.rays)entries.push({binding:4,resource:rays.view});
-   host.fullscreenPass(args.encoder,pipeline,device.createBindGroup({layout:bgl,entries}),target);
+   const g=typeof wgpuCachedBindGroup==="function"?wgpuCachedBindGroup(device,bgCache,key,bgl,entries):device.createBindGroup({layout:bgl,entries});
+   host.fullscreenPass(args.encoder,pipeline,g,target);
  }
  return {begin:function(effects: any){if(!effects.some((e: any)=>e.rays))release();},
    apply:function(args: any){

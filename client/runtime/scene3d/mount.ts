@@ -3091,7 +3091,7 @@
       renderSceneLayers(bundle);
       if (statsOverlay) statsOverlay.update(bundle, frameStart, renderer, viewport);
       if (inspectorOverlay) inspectorOverlay.update();
-      if (frameOutcome !== "pending" && sceneUpdateAdaptiveQuality(adaptiveQuality, mount, sceneState, viewport, frameStart, now, renderer)) {
+      if (frameOutcome !== "pending" && sceneUpdateAdaptiveQuality(adaptiveQuality, mount, sceneState, viewport, frameStart, now, renderer, typeof lastRenderReason === "string" && lastRenderReason !== "animation" && adaptiveQuality.lastTickNowMS !== now)) {
         viewportDirty = true;
         scheduleRender("quality-transition");
       }

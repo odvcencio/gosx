@@ -82,18 +82,21 @@ function sceneNodesOptIn(nodes: any, camel: string, kebab: string): boolean {
 
 function collectLazyFlagsFromSource(src: any, flags: Record<string, boolean>): void {
   if (!src || typeof src !== "object") return;
-  if (sceneLazyEnabled(src.visBuffer)) flags["visbuffer"] = true;
-  if (sceneLazyEnabled(src.vsm)) flags["vsm"] = true;
-  if (sceneLazyEnabled(src.taau) || sceneHasPostEffectKind(src.postEffects, "taau") || sceneHasPostEffectKind(src.postFX, "taau")) flags["taau"] = true;
-  if (sceneLazyEnabled(src.hairSSS) || sceneLazyEnabled(src["hair-sss"]) || (Array.isArray(src.areaLights) && src.areaLights.length > 0) || sceneNodesOptIn(src.materials, "hairSSS", "hair-sss") || sceneNodesOptIn(src.objects, "hairSSS", "hair-sss")) flags["hair-sss"] = true;
-  if (sceneLazyEnabled(src.gpuBVH) || sceneLazyEnabled(src["gpu-bvh"])) flags["gpu-bvh"] = true;
-  if (sceneLazyEnabled(src.gi)) { flags["gi"] = true; flags["gpu-bvh"] = true; }
-  if (sceneLazyEnabled(src.pathTracer) || sceneLazyEnabled(src.pathtracer)) { flags["pathtracer"] = true; flags["gpu-bvh"] = true; }
-  if (sceneLazyEnabled(src.elioVFX) || sceneLazyEnabled(src["elio-vfx"]) || sceneNodesOptIn(src.computeParticles, "elioVFX", "elio-vfx")) flags["elio-vfx"] = true;
-  if (sceneLazyEnabled(src.elioSynth) || sceneLazyEnabled(src["elio-synth"]) || sceneNodesOptIn(src.materials, "elioSynth", "elio-synth") || sceneNodesOptIn(src.objects, "elioSynth", "elio-synth")) flags["elio-synth"] = true;
-  if (sceneLazyEnabled(src.worldStream) || sceneLazyEnabled(src["world-stream"]) || sceneLazyEnabled(src.floatingOrigin) || sceneLazyEnabled(src["floating-origin"])) flags["world-stream"] = true;
-  if (sceneLazyEnabled(src.pipelineIDBCache) || sceneLazyEnabled(src["pipeline-idb-cache"])) flags["pipeline-idb-cache"] = true;
-  if (sceneHasPostEffectKind(src.postEffects, "wboit") || sceneHasPostEffectKind(src.postFX, "wboit")) flags["postfx-webgpu"] = true;
+  const on = (k: string) => sceneLazyEnabled(src[k]);
+  const fx = (k: string) => sceneHasPostEffectKind(src.postEffects, k) || sceneHasPostEffectKind(src.postFX, k);
+  const nodes = (a: string, b: string) => on(a) || on(b) || sceneNodesOptIn(src.materials, a, b) || sceneNodesOptIn(src.objects, a, b);
+  if (on("visBuffer")) flags["visbuffer"] = true;
+  if (on("vsm")) flags["vsm"] = true;
+  if (on("taau") || fx("taau")) { flags["taau"] = true; flags["postfx-webgpu"] = true; }
+  if (nodes("hairSSS", "hair-sss") || src.areaLights?.length > 0) flags["hair-sss"] = true;
+  if (on("gpuBVH") || on("gpu-bvh")) flags["gpu-bvh"] = true;
+  if (on("gi")) flags["gi"] = flags["gpu-bvh"] = true;
+  if (on("pathTracer") || on("pathtracer")) flags["pathtracer"] = flags["gpu-bvh"] = true;
+  if (on("elioVFX") || on("elio-vfx") || sceneNodesOptIn(src.computeParticles, "elioVFX", "elio-vfx")) flags["elio-vfx"] = true;
+  if (nodes("elioSynth", "elio-synth")) flags["elio-synth"] = true;
+  if (on("worldStream") || on("world-stream") || on("floatingOrigin") || on("floating-origin")) flags["world-stream"] = true;
+  if (on("pipelineIDBCache") || on("pipeline-idb-cache")) flags["pipeline-idb-cache"] = true;
+  if (on("wboit") || ["wboit", "gtao", "ssr", "taau"].some(fx)) flags["postfx-webgpu"] = true;
 }
 
 // sceneDetectLazyChunks inspects a Props, SceneIR, or SceneRenderBundle
@@ -108,20 +111,12 @@ function sceneDetectLazyChunks(bundle: any): string[] {
     collectLazyFlagsFromSource(bundle.scene, flags);
     if (bundle.scene.environment) collectLazyFlagsFromSource(bundle.scene.environment, flags);
   }
-  const out: string[] = [];
-  for (let i = 0; i < SCENE_LAZY_CHUNK_SPECS.length; i++) {
-    const key = SCENE_LAZY_CHUNK_SPECS[i]!.key;
-    if (flags[key]) out.push(key);
-  }
-  return out;
+  return SCENE_LAZY_CHUNK_SPECS.filter(s => flags[s.key]).map(s => s.key);
 }
 
 function findLazyChunkSpec(key: string): SceneLazyChunkSpec | null {
   const norm = typeof key === "string" ? key.trim().toLowerCase() : "";
-  for (let i = 0; i < SCENE_LAZY_CHUNK_SPECS.length; i++) {
-    if (SCENE_LAZY_CHUNK_SPECS[i]!.key === norm) return SCENE_LAZY_CHUNK_SPECS[i]!;
-  }
-  return null;
+  return SCENE_LAZY_CHUNK_SPECS.find(s => s.key === norm) || null;
 }
 
 function publishedLazyChunkAPI(spec: SceneLazyChunkSpec): any {
@@ -137,13 +132,11 @@ function resolveLazyChunkMeta(spec: SceneLazyChunkSpec, opts?: SceneLazyLoadOpti
     if (res && typeof res === "object") return { url: String(res.url || "").trim(), integrity: String(res.integrity || "").trim() };
   }
   try {
-    if (typeof document !== "undefined" && typeof document.querySelector === "function") {
-      const tag = document.querySelector<HTMLScriptElement>('script[data-gosx-script="feature-scene3d"]') || document.querySelector<HTMLScriptElement>('script[data-gosx-script="bootstrap"]');
-      if (tag) {
-        const url = (tag.dataset && tag.dataset[spec.datasetKey]) || (typeof tag.getAttribute === "function" && tag.getAttribute(spec.urlAttr)) || "";
-        const integrity = (tag.dataset && tag.dataset[spec.integrityKey]) || (typeof tag.getAttribute === "function" && tag.getAttribute(spec.integrityAttr)) || "";
-        return { url: String(url).trim(), integrity: String(integrity).trim() };
-      }
+    const tag = typeof document !== "undefined" && (document.querySelector?.<HTMLScriptElement>('script[data-gosx-script="feature-scene3d"]') || document.querySelector?.<HTMLScriptElement>('script[data-gosx-script="bootstrap"]'));
+    if (tag) {
+      const url = tag.dataset?.[spec.datasetKey] || tag.getAttribute?.(spec.urlAttr) || "";
+      const integrity = tag.dataset?.[spec.integrityKey] || tag.getAttribute?.(spec.integrityAttr) || "";
+      return { url: String(url).trim(), integrity: String(integrity).trim() };
     }
   } catch (_e) {}
   return { url: "", integrity: "" };
@@ -154,9 +147,7 @@ function reportLazyChunkIssue(key: string, url: string, error: any): void {
   if (sceneLazyReported[name]) return;
   sceneLazyReported[name] = true;
   const message = String(error && error.message || error);
-  if (typeof console !== "undefined" && typeof console.error === "function") {
-    console.error("[gosx] " + message + (url ? " (" + url + ")" : ""));
-  }
+  if (typeof console !== "undefined") console.error?.("[gosx] " + message + (url ? " (" + url + ")" : ""));
   if (typeof window !== "undefined") {
     (window as any).__gosx?.reportIssue?.({ scope: "scene3d", type: "chunk", component: "GoSXScene3D", ref: name, source: url, message, error, fallback: "none" });
   }
@@ -260,9 +251,7 @@ function sceneLoadLazyChunks(bundle: any, opts?: SceneLazyLoadOptions): Promise<
     )
   );
   return Promise.all(tasks).then(() => {
-    if (loaded.length > 0 && opts && opts.mount && typeof opts.mount.dispatchEvent === "function" && typeof CustomEvent === "function") {
-      opts.mount.dispatchEvent(new CustomEvent("gosx:scene3d:lazy-chunks-ready", { detail: { loaded, requested } }));
-    }
+    if (loaded.length > 0 && typeof CustomEvent === "function") opts?.mount?.dispatchEvent?.(new CustomEvent("gosx:scene3d:lazy-chunks-ready", { detail: { loaded, requested } }));
     if (opts && opts.throwOnError && failed.length > 0) {
       throw new Error("failed Lazy chunks: " + failed.map((f) => f.key + " (" + f.error + ")").join(", "));
     }
@@ -275,7 +264,7 @@ function sceneGetLazyChunkTelemetry(): { dedupHits: number; entries: Record<stri
   const keys = Object.keys(sceneLazyTelemetryEntries);
   for (let i = 0; i < keys.length; i++) {
     const k = keys[i]!;
-    entries[k] = Object.assign({}, sceneLazyTelemetryEntries[k]);
+    entries[k] = { ...sceneLazyTelemetryEntries[k] };
   }
   return { dedupHits: sceneLazyDedupHits, entries };
 }
@@ -303,8 +292,7 @@ function sceneShaderWarmupSettle(meta: any, outcome: any): any {
 // sceneReleaseTextAtlases releases the atlas revisions a mount currently
 // holds; the chunk forgets a revision when its last mount lets go.
 function sceneReleaseTextAtlases(mount: any): void {
-  const api: any = (window as any).__gosx_scene3d_text_atlas_api;
-  if (api && typeof api.release === "function") api.release(mount);
+  (window as any).__gosx_scene3d_text_atlas_api?.release?.(mount);
 }
 
 // sceneRegisterTextAtlases draws the scene's atlases. Atlases that arrive in a
@@ -317,7 +305,7 @@ function sceneRegisterTextAtlases(props: any, mount: any): void {
   const api: any = (window as any).__gosx_scene3d_text_atlas_api;
   if (api) return api.register(list, mount);
   ensureSceneGatedFeatureLoaded("text-atlas", "gosxScene3dTextAtlasUrl", "").then(function() {
-    if (mount && typeof mount.dispatchEvent === "function") mount.dispatchEvent(new CustomEvent("gosx:scene3d:program-ready"));
+    mount?.dispatchEvent?.(new CustomEvent("gosx:scene3d:program-ready"));
   }, function() {});
 }
 

@@ -145,61 +145,61 @@
   // pass that reflects the sky include these; inputs come from
   // sceneSkyPhysicalParams.
   var SCENE_SKY_PHYSICAL_GLSL = `vec3 gosxPhysicalSky(vec3 dir, vec4 betaR, vec4 betaM, vec4 sun, float g, vec3 tint) {
-  float zenith = acos(clamp(dir.y, 0., 1.));
-  float inv = 1. / (cos(zenith) + 0.15 * pow(93.885 - zenith * 57.29577951, -1.253));
-  vec3 fex = exp(-(betaR.xyz * (8400. * inv) + betaM.xyz * (1250. * inv)));
-  float ct = dot(dir, sun.xyz);
-  float rPhase = 0.0596831 * (1. + ct * ct);
-  float g2 = g * g;
-  float mPhase = 0.0795775 * (1. - g2) / pow(max(1. - 2. * g * ct + g2, 1e-6), 1.5);
-  vec3 scatter = (betaR.xyz * rPhase + betaM.xyz * mPhase) / max(betaR.xyz + betaM.xyz, vec3(1e-30));
-  vec3 lin = pow(max(betaR.w * scatter * (1. - fex), vec3(0.)), vec3(1.5));
-  lin *= mix(vec3(1.), pow(max(betaR.w * scatter * fex, vec3(0.)), vec3(.5)), clamp(pow(max(1. - sun.y, 0.), 5.), 0., 1.));
-  float disk = sun.w <= 1. ? smoothstep(sun.w, sun.w + 0.00002, ct) : 0.;
-  vec3 l0 = 0.1 * fex + betaR.w * 19000. * fex * disk;
-  vec3 c = (lin + l0) * 0.04 + vec3(0., 0.0003, 0.00075);
-  vec3 rad = pow(max(c, vec3(0.)), vec3(1. / (1.2 + 1.2 * betaM.w)));
-  if (tint.z > 0.) rad *= 1. - tint.z * smoothstep(0.2, 1., dir.y);
-  if (tint.y > 0.) {
-    float hi = floor(tint.x / 65536.), mid = floor(tint.x / 256.) - hi * 256., lo = tint.x - floor(tint.x / 256.) * 256.;
-    vec3 tc = pow(vec3(hi, mid, lo) / 255., vec3(2.2));
-    vec2 d2 = dir.xz, s2 = sun.xz;
-    float face = 0.5 + 0.5 * dot(d2, s2) / sqrt(max(dot(d2, d2) * dot(s2, s2), 1e-12));
-    float k = pow(1. - max(dir.y, 0.), 3.) * face * tint.y;
-    rad = rad * (1. - k) + tc * k;
-  }
-  return rad;
+float zenith = acos(clamp(dir.y, 0., 1.));
+float inv = 1. / (cos(zenith) + 0.15 * pow(93.885 - zenith * 57.29577951, -1.253));
+vec3 fex = exp(-(betaR.xyz * (8400. * inv) + betaM.xyz * (1250. * inv)));
+float ct = dot(dir, sun.xyz);
+float rPhase = 0.0596831 * (1. + ct * ct);
+float g2 = g * g;
+float mPhase = 0.0795775 * (1. - g2) / pow(max(1. - 2. * g * ct + g2, 1e-6), 1.5);
+vec3 scatter = (betaR.xyz * rPhase + betaM.xyz * mPhase) / max(betaR.xyz + betaM.xyz, vec3(1e-30));
+vec3 lin = pow(max(betaR.w * scatter * (1. - fex), vec3(0.)), vec3(1.5));
+lin *= mix(vec3(1.), pow(max(betaR.w * scatter * fex, vec3(0.)), vec3(.5)), clamp(pow(max(1. - sun.y, 0.), 5.), 0., 1.));
+float disk = sun.w <= 1. ? smoothstep(sun.w, sun.w + 0.00002, ct) : 0.;
+vec3 l0 = 0.1 * fex + betaR.w * 19000. * fex * disk;
+vec3 c = (lin + l0) * 0.04 + vec3(0., 0.0003, 0.00075);
+vec3 rad = pow(max(c, vec3(0.)), vec3(1. / (1.2 + 1.2 * betaM.w)));
+if (tint.z > 0.) rad *= 1. - tint.z * smoothstep(0.2, 1., dir.y);
+if (tint.y > 0.) {
+float hi = floor(tint.x / 65536.), mid = floor(tint.x / 256.) - hi * 256., lo = tint.x - floor(tint.x / 256.) * 256.;
+vec3 tc = pow(vec3(hi, mid, lo) / 255., vec3(2.2));
+vec2 d2 = dir.xz, s2 = sun.xz;
+float face = 0.5 + 0.5 * dot(d2, s2) / sqrt(max(dot(d2, d2) * dot(s2, s2), 1e-12));
+float k = pow(1. - max(dir.y, 0.), 3.) * face * tint.y;
+rad = rad * (1. - k) + tc * k;
+}
+return rad;
 }`;
 
   var SCENE_SKY_PHYSICAL_WGSL = `fn gosxPhysicalSky(dir: vec3f, betaR: vec4f, betaM: vec4f, sun: vec4f, g: f32, tint: vec3f) -> vec3f {
-  let zenith = acos(clamp(dir.y, 0.0, 1.0));
-  let inv = 1.0 / (cos(zenith) + 0.15 * pow(93.885 - zenith * 57.29577951, -1.253));
-  let fex = exp(-(betaR.xyz * (8400.0 * inv) + betaM.xyz * (1250.0 * inv)));
-  let ct = dot(dir, sun.xyz);
-  let rPhase = 0.0596831 * (1.0 + ct * ct);
-  let g2 = g * g;
-  let mPhase = 0.0795775 * (1.0 - g2) / pow(max(1.0 - 2.0 * g * ct + g2, 1e-6), 1.5);
-  let scatter = (betaR.xyz * rPhase + betaM.xyz * mPhase) / max(betaR.xyz + betaM.xyz, vec3f(1e-30));
-  var lin = pow(max(betaR.w * scatter * (1.0 - fex), vec3f(0.0)), vec3f(1.5));
-  lin = lin * mix(vec3f(1.0), pow(max(betaR.w * scatter * fex, vec3f(0.0)), vec3f(0.5)), clamp(pow(max(1.0 - sun.y, 0.0), 5.0), 0.0, 1.0));
-  var disk = 0.0;
-  if (sun.w <= 1.0) { disk = smoothstep(sun.w, sun.w + 0.00002, ct); }
-  let l0 = 0.1 * fex + betaR.w * 19000.0 * fex * disk;
-  let c = (lin + l0) * 0.04 + vec3f(0.0, 0.0003, 0.00075);
-  var rad = pow(max(c, vec3f(0.0)), vec3f(1.0 / (1.2 + 1.2 * betaM.w)));
-  if (tint.z > 0.0) { rad = rad * (1.0 - tint.z * smoothstep(0.2, 1.0, dir.y)); }
-  if (tint.y > 0.0) {
-    let hi = floor(tint.x / 65536.0);
-    let mid = floor(tint.x / 256.0) - hi * 256.0;
-    let lo = tint.x - floor(tint.x / 256.0) * 256.0;
-    let tc = pow(vec3f(hi, mid, lo) / 255.0, vec3f(2.2));
-    let d2 = dir.xz;
-    let s2 = sun.xz;
-    let face = 0.5 + 0.5 * dot(d2, s2) / sqrt(max(dot(d2, d2) * dot(s2, s2), 1e-12));
-    let k = pow(1.0 - max(dir.y, 0.0), 3.0) * face * tint.y;
-    rad = rad * (1.0 - k) + tc * k;
-  }
-  return rad;
+let zenith = acos(clamp(dir.y, 0.0, 1.0));
+let inv = 1.0 / (cos(zenith) + 0.15 * pow(93.885 - zenith * 57.29577951, -1.253));
+let fex = exp(-(betaR.xyz * (8400.0 * inv) + betaM.xyz * (1250.0 * inv)));
+let ct = dot(dir, sun.xyz);
+let rPhase = 0.0596831 * (1.0 + ct * ct);
+let g2 = g * g;
+let mPhase = 0.0795775 * (1.0 - g2) / pow(max(1.0 - 2.0 * g * ct + g2, 1e-6), 1.5);
+let scatter = (betaR.xyz * rPhase + betaM.xyz * mPhase) / max(betaR.xyz + betaM.xyz, vec3f(1e-30));
+var lin = pow(max(betaR.w * scatter * (1.0 - fex), vec3f(0.0)), vec3f(1.5));
+lin = lin * mix(vec3f(1.0), pow(max(betaR.w * scatter * fex, vec3f(0.0)), vec3f(0.5)), clamp(pow(max(1.0 - sun.y, 0.0), 5.0), 0.0, 1.0));
+var disk = 0.0;
+if (sun.w <= 1.0) { disk = smoothstep(sun.w, sun.w + 0.00002, ct); }
+let l0 = 0.1 * fex + betaR.w * 19000.0 * fex * disk;
+let c = (lin + l0) * 0.04 + vec3f(0.0, 0.0003, 0.00075);
+var rad = pow(max(c, vec3f(0.0)), vec3f(1.0 / (1.2 + 1.2 * betaM.w)));
+if (tint.z > 0.0) { rad = rad * (1.0 - tint.z * smoothstep(0.2, 1.0, dir.y)); }
+if (tint.y > 0.0) {
+let hi = floor(tint.x / 65536.0);
+let mid = floor(tint.x / 256.0) - hi * 256.0;
+let lo = tint.x - floor(tint.x / 256.0) * 256.0;
+let tc = pow(vec3f(hi, mid, lo) / 255.0, vec3f(2.2));
+let d2 = dir.xz;
+let s2 = sun.xz;
+let face = 0.5 + 0.5 * dot(d2, s2) / sqrt(max(dot(d2, d2) * dot(s2, s2), 1e-12));
+let k = pow(1.0 - max(dir.y, 0.0), 3.0) * face * tint.y;
+rad = rad * (1.0 - k) + tc * k;
+}
+return rad;
 }`;
 
   // --- Ocean ---

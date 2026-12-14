@@ -1923,19 +1923,7 @@
   // wgpuCreatePostProcessor comment above); duplicated here rather than
   // threading a lazily-created object through water's earlier render phase.
   function getSelenaWaterPostBGL(selenaState: any, device: any) {
-    if (!selenaState.waterPostBGL) {
-      selenaState.waterPostBGL = device.createBindGroupLayout({
-        label: "gosx-selena-water-post",
-        entries: [
-          { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
-          { binding: 1, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, sampler: {} },
-          { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } },
-          { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
-          { binding: 4, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
-        ],
-      });
-    }
-    return selenaState.waterPostBGL;
+    return selenaState.waterPostBGL || (selenaState.waterPostBGL = wgpuBGL(device, "gosx-selena-water-post", [[_fT, 3], [_s, 3], [{ texture: { sampleType: "depth" } }], [_s], [_uB, 3]]));
   }
 
   function getSelenaWaterPostDepthSampler(selenaState: any, device: any) {
