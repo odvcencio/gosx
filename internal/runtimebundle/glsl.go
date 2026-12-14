@@ -431,7 +431,7 @@ func packBuiltinShaders(code string, wgsl bool) string {
 			var protected []shaderPiece
 			literal := string(bytes[piece.start:piece.end])
 			for _, needle := range replacementText {
-				if needle == "" {
+				if strings.TrimSpace(needle) == "" {
 					continue
 				}
 				for offset := 0; offset < len(literal); {

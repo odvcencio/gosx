@@ -1,8 +1,24 @@
 // Binding and draw setup for the two complete Selena post emissions.
 // The unused scene-depth slots stay reserved by Selena's binding contract.
+function wgpuPostCachedBindGroup(device: any, owner: any, layout: any, entries: any) {
+  var cache = owner.bgCache;
+  if (cache && cache.layout === layout && cache.ids.length === entries.length) { var match = true; for (var ci = 0; ci < entries.length && match; ci++) { var res = entries[ci].resource; if (cache.ids[ci] !== (res && res.buffer ? res.buffer : res)) match = false; } if (match) return cache.bg; }
+  var ids: any[] = []; for (var ii = 0; ii < entries.length; ii++) { var r = entries[ii].resource; ids.push(r && r.buffer ? r.buffer : r); }
+  var bg = device.createBindGroup({ layout: layout, entries: entries }); owner.bgCache = { layout: layout, ids: ids, bg: bg }; return bg;
+}
+function wgpuPostKeyOwner(map: Map<string, any>, key: string) { var owner = map.get(key); if (!owner) { owner = {}; map.set(key, owner); } return owner; }
+function wgpuPostParamScratch(bufs: Record<string, Float32Array>, key: string, data: any): Float32Array {
+  if (data instanceof Float32Array) return data; var n = data.length, scratch = bufs[key]; if (!scratch || scratch.length !== n) scratch = bufs[key] = new Float32Array(n); for (var pi = 0; pi < n; pi++) scratch[pi] = data[pi]; return scratch;
+}
+function wgpuPostBlitBindGroup(device: any, cache: WeakMap<object, any>, fallbackOwner: any, layout: any, sampler: any, inputView: any) {
+  var owner = fallbackOwner;
+  if (inputView && typeof inputView === "object") { owner = cache.get(inputView); if (!owner) { owner = {}; cache.set(inputView, owner); } }
+  return wgpuPostCachedBindGroup(device, owner, layout, [{ binding: 0, resource: inputView }, { binding: 1, resource: sampler }]);
+}
 function wgpuCreateBuiltinSelenaPost(host: any) {
   const layouts: any[] = [];
   const uploads = new Map<string, { buffer: any; values: number[] }>();
+  const bgOwners = new Map<string, any>();
   function layout(compose: boolean) {
     const index = compose ? 1 : 0;
     return layouts[index] || (layouts[index] = host.device.createBindGroupLayout({
@@ -33,7 +49,7 @@ function wgpuCreateBuiltinSelenaPost(host: any) {
     // Browser bloom is already composed. Bind a valid sampled input to
     // Selena's bloom slots with intensity zero; no dummy texture needed.
     if (compose) entries.push({ binding: 5, resource: inV }, { binding: 6, resource: host.sampler });
-    host.fullscreenPass(encoder, host.getPipeline(name, src, bgl, format), host.device.createBindGroup({ layout: bgl, entries }), outV, { vertexCount: 3 });
+    host.fullscreenPass(encoder, host.getPipeline(name, src, bgl, format), wgpuPostCachedBindGroup(host.device, wgpuPostKeyOwner(bgOwners, slot), bgl, entries), outV, { vertexCount: 3 });
   }
   return { layout, run };
 }

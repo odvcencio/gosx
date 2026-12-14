@@ -1861,7 +1861,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "wgpuCreatePostProcessor@2084:3",
+      "name": "wgpuCreatePostProcessor@2082:3",
       "lines": 558,
       "cyclomatic": 151,
       "cognitive": 243,
@@ -1871,7 +1871,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "anonymous@2500:14",
+      "name": "anonymous@2468:14",
       "lines": 288,
       "cyclomatic": 41,
       "cognitive": 96,
@@ -1881,7 +1881,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "createSceneWebGPUPicker@2939:3",
+      "name": "createSceneWebGPUPicker@2896:3",
       "lines": 404,
       "cyclomatic": 116,
       "cognitive": 172,
@@ -1890,7 +1890,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "queuePick@3101:5",
+      "name": "queuePick@3058:5",
       "lines": 31,
       "cyclomatic": 9,
       "cognitive": 18,
@@ -1899,7 +1899,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "createSceneWebGPURenderer@5183:3",
+      "name": "createSceneWebGPURenderer@5140:3",
       "lines": 622,
       "cyclomatic": 64,
       "cognitive": 73,
@@ -1918,7 +1918,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "updateInstancedCullSystems@1888:3",
+      "name": "updateInstancedCullSystems@1887:3",
       "lines": 164,
       "cyclomatic": 69,
       "cognitive": 114,
@@ -1936,7 +1936,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawPBRObjects@2244:3",
+      "name": "drawPBRObjects@2243:3",
       "lines": 193,
       "cyclomatic": 96,
       "cognitive": 178,
@@ -1945,7 +1945,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawPointsEntries@3031:3",
+      "name": "drawPointsEntries@3030:3",
       "lines": 158,
       "cyclomatic": 51,
       "cognitive": 86,
@@ -1954,7 +1954,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawBoardLabels@3405:3",
+      "name": "drawBoardLabels@3404:3",
       "lines": 117,
       "cyclomatic": 39,
       "cognitive": 76,
@@ -1963,7 +1963,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "render@4518:3",
+      "name": "render@4475:3",
       "lines": 731,
       "cyclomatic": 267,
       "cognitive": 327,
@@ -2033,7 +2033,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu.ts",
-      "name": "wgpuPostAtmosphereVolumetrics@2074:3",
+      "name": "wgpuPostAtmosphereVolumetrics@2072:3",
       "lines": 200,
       "cyclomatic": 40,
       "cognitive": 60,
