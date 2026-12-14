@@ -106,8 +106,8 @@
 
   function applyMotionBindingsToRuntimeBundle() {
     const bundle = arguments[0], sceneState = arguments[1], controls = arguments[2];
-    const layers = sceneState && sceneState._gosxMotionRuntimeBindings;
-    if (!bundle || !layers || typeof layers.values !== "function") return;
+    const layers = sceneState?._gosxMotionRuntimeBindings;
+    if (!bundle || !layers?.values) return;
     const materials = new Map();
     let cameraOverride = false;
     for (const layer of layers.values()) {
@@ -157,7 +157,7 @@
           return;
         }
         const key = [binding.target, binding.node || "", binding.property || ""].join("|");
-        entries.set(key, { key: key, binding: Object.assign({}, binding), value: value });
+        entries.set(key, { key, binding: Object.assign({}, binding), value });
       },
       pin: function() {
         const pin = arguments[0], elementRect = arguments[1], sceneRect = arguments[2], programToken = arguments[3] || "motion";
@@ -180,7 +180,7 @@
       },
       disposeProgram: function() {
         const layers = sceneState._gosxMotionRuntimeBindings;
-        if (!layers || typeof layers.delete !== "function" || !layers.delete(arguments[0] || "motion")) return;
+        if (!layers?.delete?.(arguments[0] || "motion")) return;
         const baseCamera = sceneState.camera;
         let camera = baseCamera && typeof baseCamera === "object" ? Object.assign({}, baseCamera) : {};
         let hasCameraOverride = false;
@@ -819,7 +819,9 @@
     } else if (Math.abs(target - current) < 0.0005) {
       current = target;
     } else {
-      current += (target - current) * 0.08;
+      const now = sceneNowMilliseconds(), dt = Math.min(0.1, Math.max(0.001, (now - sceneNumber(scrollCamera._lastSmoothMS, now - 16.67)) / 1000));
+      scrollCamera._lastSmoothMS = now;
+      current += (target - current) * (1 - Math.exp(-5 * dt));
     }
     scrollCamera._smoothProgress = current;
   }
@@ -883,16 +885,15 @@
   }
 
   function sceneControlsMetrics(readViewport: any, props: any) {
-    const viewport = typeof readViewport === "function" ? readViewport() : null;
+    const viewport = readViewport?.() || null;
     return {
-      width: Math.max(1, sceneViewportValue(viewport, "cssWidth", sceneNumber(props && props.width, 720))),
-      height: Math.max(1, sceneViewportValue(viewport, "cssHeight", sceneNumber(props && props.height, 420))),
+      width: Math.max(1, sceneViewportValue(viewport, "cssWidth", sceneNumber(props?.width, 720))),
+      height: Math.max(1, sceneViewportValue(viewport, "cssHeight", sceneNumber(props?.height, 420))),
     };
   }
 
   function syncSceneControlsFromSource(controls: any, readSourceCamera: any) {
-    const sourceCamera = typeof readSourceCamera === "function" ? readSourceCamera() : null;
-    syncSceneControlsFromCamera(controls, sourceCamera);
+    syncSceneControlsFromCamera(controls, readSourceCamera?.() || null);
   }
 
   // Pointer and wheel gestures belong to the active canvas. Cancellation
@@ -911,18 +912,14 @@
     controls.lastX = point.x;
     controls.lastY = point.y;
     canvas.style.cursor = "grabbing";
-    if (fly && typeof canvas.focus === "function") {
-      canvas.focus({ preventScroll: true });
-    }
+    if (fly) canvas.focus?.({ preventScroll: true });
     attachDocumentListeners();
     if (fly && controls.pointerLock) {
       sceneRequestPointerLock(canvas);
       controls.pointerLocked = scenePointerLockActive(canvas);
     }
-    if (event.isTrusted === true && event.pointerType !== "" && typeof canvas.setPointerCapture === "function" && event.pointerId != null) {
-      try {
-        canvas.setPointerCapture(event.pointerId);
-      } catch (_) {}
+    if (event.isTrusted === true && event.pointerType !== "" && event.pointerId != null) {
+      try { canvas.setPointerCapture?.(event.pointerId); } catch (_) {}
     }
     consumeScenePointer(event);
   }
@@ -984,11 +981,7 @@
     controls.pointerId = null;
     canvas.style.cursor = "grab";
     detachDocumentListeners();
-    if (pointerId != null && typeof canvas.releasePointerCapture === "function") {
-      try {
-        canvas.releasePointerCapture(pointerId);
-      } catch (_error) {}
-    }
+    if (pointerId != null) try { canvas.releasePointerCapture?.(pointerId); } catch (_error) {}
     consumeScenePointer(event);
     if (typeof scheduleOrbitInertia === "function") {
       scheduleOrbitInertia();
@@ -999,8 +992,9 @@
     syncSceneControlsFromSource(controls, readSourceCamera);
     sceneOrbitStopInertia(controls);
     controls.touched = true;
+    const dy = sceneNumber(event?.deltaY, 0) * (event?.deltaMode === 1 ? 16 : event?.deltaMode === 2 ? 400 : 1);
     controls.orbit.radius = sceneOrbitClampRadius(controls.orbit, controls.orbit.target,
-      controls.orbit.radius * Math.exp(sceneNumber(event && event.deltaY, 0) * 0.001 * controls.zoomSpeed));
+      controls.orbit.radius * Math.exp(dy * 0.001 * controls.zoomSpeed));
     controls.orbit.pitch = sceneOrbitClampPitch(controls, controls.orbit, controls.orbit.pitch);
     consumeScenePointer(event);
     scheduleRender("controls");
@@ -1452,6 +1446,7 @@
       if (!key) {
         return;
       }
+      if (event && event.repeat) { event.preventDefault?.(); return; }
       controls.keys.add(key);
       sceneCameraMoveStop(sceneState);
       sceneFlyApplyMovement(controls, readSourceCamera, 1 / 60);

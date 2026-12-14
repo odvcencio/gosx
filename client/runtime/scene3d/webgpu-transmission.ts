@@ -11,7 +11,7 @@ ${WGSL_TRANSMISSION_SCREEN_BINDINGS}fn transmissionEnvironment(ray: vec3f, rough
         return textureSampleLevel(iblRadiance, iblSampler, d, 0, roughness * f32(max(env.radianceMipLevels, 1u) - 1u)).rgb * env.envIntensity;
     }
     if (env.hasEnvMap != 0u) {
-        return textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(d), 0.0).rgb * env.envIntensity;
+        return textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(d), roughness * env.envMapMaxLod).rgb * env.envIntensity;
     }
     let hemi = clamp(ray.y * 0.5 + 0.5, 0.0, 1.0);
     return env.ambientColor * env.ambientIntensity + env.skyColor * env.skyIntensity * hemi + env.groundColor * env.groundIntensity * (1.0 - hemi);
@@ -61,20 +61,17 @@ fn volumeTransmission(P: vec3f, N: vec3f, V: vec3f, roughness: f32, pathLength: 
     return light;
 }
 `;
-const WGSL_TRANSMISSION_NO_SCREEN_FALLBACK = "fn volumeSampleRefracted(P: vec3f, ray: vec3f, roughness: f32, pathLength: f32) -> vec3f {\n    if (dot(ray, ray) < 0.0001) { return vec3f(0.0); }\n    return transmissionEnvironment(ray, roughness);\n}";
+const WGSL_TRANSMISSION_NO_SCREEN_FALLBACK = "fn volumeSampleRefracted(P: vec3f, ray: vec3f, roughness: f32, pathLength: f32) -> vec3f {\nif (dot(ray, ray) < 0.0001) { return vec3f(0.0); }\nreturn transmissionEnvironment(ray, roughness);\n}";
 function wgpuPBRWithoutScreenTransmission(src: string): string {
     return src.replace(WGSL_TRANSMISSION_SCREEN_BINDINGS, "").replace(/fn volumeSampleRefracted\([\s\S]*?(?=\nfn volumeTransmission\()/, WGSL_TRANSMISSION_NO_SCREEN_FALLBACK);
 }
 function wgpuCreateTransmissionResources(device: any) {
     var sampler = device.createSampler({ minFilter: "linear", magFilter: "linear", mipmapFilter: "linear" });
     var uniform = device.createBuffer({ label: "gosx-transmission-capture", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    var texture: any = null, view: any = null, views: any[] = [], bindings: any[] = [], copyBinding: any = null, sourceView: any = null;
+    var texture: any = null, view: any = null, views: any[] = [], bindings: any[] = [], copyBinding: any = null, sourceView: any = null, uData = new Float32Array(4), fbWritten = false;
     var width = 0, height = 0, levels = 0, format = "", pipeline: any = null;
     var module = device.createShaderModule({ label: "gosx-transmission-copy", code: WGSL_POST_VERTEX + "\n" + WGSL_POST_BLIT_FRAGMENT });
-    var layout = device.createBindGroupLayout({ entries: [
-        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: {} },
-        { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
-    ] });
+    var layout = wgpuBGL(device, "", [[{ texture: {} }], [_s]]);
     function bind(input: any) {
         return device.createBindGroup({ layout: layout, entries: [{ binding: 0, resource: input }, { binding: 1, resource: sampler }] });
     }
@@ -103,8 +100,7 @@ function wgpuCreateTransmissionResources(device: any) {
                     if (i > 0) bindings.push(bind(views[i - 1]));
                 }
             }
-            device.queue.writeBuffer(uniform, 0, new Float32Array([levels - 1, 1, 0, 0]));
-            return view;
+            uData[0] = levels - 1; uData[1] = 1; uData[2] = 0; uData[3] = 0; fbWritten = false; device.queue.writeBuffer(uniform, 0, uData); return view;
         },
         capture: function(encoder: any, input: any) {
             if (!texture || !input) return;
@@ -115,7 +111,7 @@ function wgpuCreateTransmissionResources(device: any) {
                 pass.setPipeline(wgpuRequirePipeline(pipeline)); pass.setBindGroup(0, i === 0 ? copyBinding : bindings[i - 1]); pass.draw(4); pass.end();
             }
         },
-        fallback: function() { device.queue.writeBuffer(uniform, 0, new Float32Array(4)); },
+        fallback: function() { if (fbWritten) return; uData.fill(0); fbWritten = true; device.queue.writeBuffer(uniform, 0, uData); },
         dispose: function() { release(); uniform.destroy(); },
     };
 }

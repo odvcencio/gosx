@@ -75,10 +75,8 @@ function wgpuCreateSoftParticles(resources: () => any) {
   function layoutFor(r: any, samples: number) {
     var key = samples > 1 ? "ms" : "single";
     if (layouts[key]) return layouts[key];
-    var emptyLayout = r.device.createBindGroupLayout({ label: "gosx-soft-particle-empty", entries: [] });
-    var depthLayout = r.device.createBindGroupLayout({ label: "gosx-soft-particle-depth", entries: [
-      { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", multisampled: samples > 1 } },
-    ] });
+    var emptyLayout = wgpuBGL(r.device, "gosx-soft-particle-empty", []);
+    var depthLayout = wgpuBGL(r.device, "gosx-soft-particle-depth", [[{ texture: { sampleType: "depth", multisampled: samples > 1 } }]]);
     layouts[key] = {
       depth: depthLayout,
       emptyGroup: r.device.createBindGroup({ label: "gosx-soft-particle-empty", layout: emptyLayout, entries: [] }),

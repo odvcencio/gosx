@@ -6,7 +6,6 @@
 //   - revealTex (r8unorm):     transmittance product prod(1 - alpha_i)
 
 const WGSL_WBOIT_WEIGHT_FNS = [
-  "// McGuire-Bavoil 2013 depth-weighted WBOIT weight, clamped to f16-safe range.",
   "fn gosxWBOITWeight(viewZ: f32, alpha: f32, weightPower: f32, depthScale: f32) -> f32 {",
   "    let a = clamp(alpha, 0.0, 1.0);",
   "    let z = clamp(abs(viewZ) * max(depthScale, 0.001) * 0.01, 0.0, 1.0);",
@@ -25,16 +24,7 @@ const WGSL_WBOIT_ACCUM_FRAGMENT = [
   "}",
 ].join("\n");
 
-const WGSL_WBOIT_FULLSCREEN_VERTEX = [
-  "struct WBOITVertexOut { @builtin(position) position: vec4f, @location(0) uv: vec2f };",
-  "@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> WBOITVertexOut {",
-  "    let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));",
-  "    var out: WBOITVertexOut;",
-  "    out.position = vec4f(p[i], 0.0, 1.0);",
-  "    out.uv = vec2f(p[i].x * 0.5 + 0.5, 0.5 - p[i].y * 0.5);",
-  "    return out;",
-  "}",
-].join("\n");
+const WGSL_WBOIT_FULLSCREEN_VERTEX = "struct WBOITVertexOut { @builtin(position) position: vec4f, @location(0) uv: vec2f };\n@vertex fn vertexMain(@builtin(vertex_index) i: u32) -> WBOITVertexOut { let p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0)); return WBOITVertexOut(vec4f(p[i], 0.0, 1.0), vec2f(p[i].x * 0.5 + 0.5, 0.5 - p[i].y * 0.5)); }";
 
 const WGSL_WBOIT_RESOLVE_FRAGMENT = [
   "struct WBOITParams { opacity: f32, weightPower: f32, depthScale: f32, _pad: f32 };",

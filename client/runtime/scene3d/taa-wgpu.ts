@@ -360,25 +360,22 @@ ${WGSL_TAA_FULLSCREEN}
 @fragment fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f { return textureLoad(source, vec2i(position.xy), 0); }`;
 }
 
-// AMD FidelityFX RCAS pass for sharpening TAA's resolved output.
-function wgpuTAARCASWGSL(): string {
-  return `struct TAARCASParams { strength: f32, clampLimit: f32, _p0: f32, _p1: f32 };
+const WGSL_TAA_RCAS = `struct TAARCASParams { strength: f32, clampLimit: f32, _p0: f32, _p1: f32 };
 @group(0) @binding(0) var source: texture_2d<f32>; @group(0) @binding(1) var<uniform> rcas: TAARCASParams;
 ${WGSL_TAA_FULLSCREEN}
-fn rcT(p: vec2i, dm: vec2i) -> vec3f { return clamp(textureLoad(source, clamp(p, vec2i(0), dm), 0).rgb, vec3f(0.0), vec3f(1.0)); }
+fn rcIn(v: vec3f) -> vec3f { let p = max(v, vec3f(0.0)); return p / (vec3f(1.0) + p); }
+fn rcT(p: vec2i, dm: vec2i) -> vec3f { return rcIn(textureLoad(source, clamp(p, vec2i(0), dm), 0).rgb); }
 @fragment fn fragmentMain(@builtin(position) position: vec4f) -> @location(0) vec4f {
 let dm = vec2i(textureDimensions(source)) - vec2i(1); let px = clamp(vec2i(position.xy), vec2i(0), dm);
-let cRaw = textureLoad(source, px, 0); let c = clamp(cRaw.rgb, vec3f(0.0), vec3f(1.0));
-let n = rcT(px + vec2i(0, -1), dm); let s = rcT(px + vec2i(0, 1), dm); let w = rcT(px + vec2i(-1, 0), dm); let e = rcT(px + vec2i(1, 0), dm);
+let cRaw = textureLoad(source, px, 0); let c = rcIn(cRaw.rgb); let n = rcT(px + vec2i(0, -1), dm); let s = rcT(px + vec2i(0, 1), dm); let w = rcT(px + vec2i(-1, 0), dm); let e = rcT(px + vec2i(1, 0), dm);
 let min4 = min(min(n, s), min(w, e)); let max4 = max(max(n, s), max(w, e));
 let lobe3 = min(min(min4, c) / max(4.0 * max4, vec3f(1e-4)), (vec3f(1.0) - max(max4, c)) / max(4.0 * (vec3f(1.0) - min4), vec3f(1e-4)));
 let limit = clamp(0.25 - 0.18 * clamp(rcas.clampLimit, 0.0, 1.0), 0.04, 0.25);
-let lobe = max(-limit, -min(lobe3.r, min(lobe3.g, lobe3.b)));
-let weight = clamp(lobe * clamp(rcas.strength, 0.0, 1.0), -0.24, 0.0);
-let outRGB = (c + weight * (n + s + w + e)) / (1.0 + 4.0 * weight);
-return vec4f(max(outRGB, vec3f(0.0)), cRaw.a);
+let weight = clamp(max(-limit, -min(lobe3.r, min(lobe3.g, lobe3.b))) * clamp(rcas.strength, 0.0, 1.0), -0.24, 0.0);
+let outRGB = clamp((c + weight * (n + s + w + e)) / (1.0 + 4.0 * weight), vec3f(0.0), vec3f(0.9999));
+return vec4f(outRGB / (vec3f(1.0) - outRGB), cRaw.a);
 }`;
-}
+function wgpuTAARCASWGSL(): string { return WGSL_TAA_RCAS; }
 
 const SCENE_WEBGPU_TAA_IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
@@ -452,7 +449,7 @@ function taaDestroyTargets(st: any) {
   }
   st.velocity?.destroy();
   st.velocityDepth?.destroy();
-  st.history = []; st.reconstructed = st.velocity = st.velocityDepth = st.velocityView = null; st.valid = false;
+  st.history = []; st.reconstructed = st.velocity = st.velocityDepth = st.velocityView = st.velocityDepthView = null; st.valid = false;
   taaReleaseDepthHistory(st);
 }
 function taaReleaseDepthHistory(st: any) {
@@ -481,10 +478,8 @@ function taaEnsureTargets(st: any, r: any, w: number, h: number, outputWidth: nu
     const confidence = target("confidence", st.upscale ? "rgba8unorm" : "r8unorm", outputWidth, outputHeight);
     st.history.push({ texture, view: texture.createView(), confidenceTexture: confidence, confidenceView: confidence.createView() });
   }
-  st.velocity = target("velocity", "rgba16float", w, h, sampled | GPUTextureUsage.COPY_SRC);
-  st.velocityDepth = target("velocity-depth", "depth24plus", w, h, attachment);
-  st.velocityView = st.velocity.createView();
-  st.width = w; st.height = h; st.outputWidth = outputWidth; st.outputHeight = outputHeight;
+  st.velocity = target("velocity", "rgba16float", w, h, sampled | GPUTextureUsage.COPY_SRC); st.velocityDepth = target("velocity-depth", "depth24plus", w, h, attachment);
+  st.velocityView = st.velocity.createView(); st.velocityDepthView = st.velocityDepth.createView(); st.width = w; st.height = h; st.outputWidth = outputWidth; st.outputHeight = outputHeight;
 }
 function taaPipeline(st: any, r: any, key: string, build: () => any) { return st.pipelines[key] || (st.pipelines[key] = build()); }
 function taaBuildPass(r: any, label: string, wgslLabel: string, code: string, entries: any[], targets: any[], bglLabel?: string, geometry?: { buffers: any[]; depthStencil: any; layout?: any; depthLayout?: any }) {
@@ -736,7 +731,7 @@ function taaBeginFrame(st: any, effects: any[], frame: any): boolean {
   st.jitterPhases = Math.min(32, Math.ceil(8 * outputWidth * outputHeight / (frame.width * frame.height)));
   const offset = frame.projectionOffset || 0;
   sceneTemporalCameraSnapshot(st.pending, frame.view, frame.projection, offset, frame.now);
-  const stamp = JSON.stringify(effects);
+  const stamp = Array.isArray(effects) ? effects.map((e: any) => e ? [e.kind, +(e.enabled !== false), +!!e.upscale, e.historyWeight, e.clampGamma, e.depthThreshold, +!!e.trackInstances].join(":") : "").join("|") : "";
   const resized = st.width !== frame.width || st.height !== frame.height || st.outputWidth !== outputWidth || st.outputHeight !== outputHeight;
   const reason = sceneTemporalCameraResetReason(st.cameraState, st.pending) ||
     (resized ? "resize" : st.samples !== frame.samples ? "samples-change" : st.stamp !== stamp ? "chain-change" : "");
@@ -768,12 +763,10 @@ function taaCommitCamera(st: any) {
 
 // All fullscreen passes use consecutive bindings and the same triangle.
 function taaFullscreen(r: any, encoder: any, label: string, pipeline: any, resources: any[], colorAttachments: any[]) {
-  const entries = resources.map((resource, binding) => ({ binding, resource }));
+  const c = pipeline._bgC; let bg = c && c.r.length === resources.length && c.r.every((x: any, i: number) => x === resources[i] || (x?.buffer && x.buffer === resources[i]?.buffer)) ? c.g : null;
+  if (!bg) { bg = r.device.createBindGroup({ layout: pipeline.layout, entries: resources.map((resource, binding) => ({ binding, resource })) }); pipeline._bgC = { r: resources.slice(), g: bg }; }
   const pass = encoder.beginRenderPass({ label, colorAttachments });
-  pass.setPipeline(wgpuRequirePipeline(pipeline.pipeline));
-  pass.setBindGroup(0, r.device.createBindGroup({ layout: pipeline.layout, entries }));
-  pass.draw(3);
-  pass.end();
+  pass.setPipeline(wgpuRequirePipeline(pipeline.pipeline)); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
 }
 
 // Native TAA blits to the scene. Upsampling passes read-only history to post.
@@ -787,7 +780,7 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
   var effect = effects.find(function(e: any) { return e && e.kind === "taa"; }) || {};
   const clr = (view: any) => ({ view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } });
   var vpass = encoder.beginRenderPass({ label: "gosx-taa-velocity", colorAttachments: [clr(st.velocityView)],
-    depthStencilAttachment: { view: st.velocityDepth.createView(), depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "discard" } });
+    depthStencilAttachment: { view: st.velocityDepthView || st.velocityDepth.createView(), depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "discard" } });
   var defHost = frame.deformableHost;
   st.moverCount = taaDrawMovers(st, r, vpass, frame.objects || [], defHost?.activeTargetIds?.());
   if (defHost?.hasActive?.()) st.moverCount += defHost.drawVelocity(vpass, st.viewProjection, st.previousViewProjection, st.jitter, st.previousJitter);
@@ -911,7 +904,7 @@ function wgpuCreateTemporalAA(resources: () => any) {
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } },
       ], [{ format }], "gosx-taa-rcas"));
       if (!st.rcasBuffer) st.rcasBuffer = r.device.createBuffer({ label: "gosx-taa-rcas-params", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      r.device.queue.writeBuffer(st.rcasBuffer, 0, new Float32Array([Math.max(0, Math.min(1, sceneNumber(strength, 0.5))), Math.max(0, Math.min(1, sceneNumber(clampLimit, 0.25))), 0, 0]));
+      const rf = st.rcasFloats || (st.rcasFloats = new Float32Array(4)); rf[0] = Math.max(0, Math.min(1, sceneNumber(strength, 0.5))); rf[1] = Math.max(0, Math.min(1, sceneNumber(clampLimit, 0.25))); r.device.queue.writeBuffer(st.rcasBuffer, 0, rf);
       taaFullscreen(r, encoder, "gosx-taa-rcas", rp, [inputView, { buffer: st.rcasBuffer }],
         [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }]);
       return true;

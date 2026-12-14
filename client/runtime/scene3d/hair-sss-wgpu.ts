@@ -631,7 +631,8 @@ interface HairSSSController {
     "        return;",
     "    }",
     "    let uv = (vec2f(px) + vec2f(0.5)) * params.screenSize.zw;",
-    "    let scale = params.direction.z * sssMask / max(centerDepth * 100.0, 0.1);",
+    "    let centerZ = 0.1 / max(1.0 - centerDepth, 1e-4);",
+    "    let scale = clamp(params.direction.z * sssMask * 4.0 / max(centerZ, 0.2), 0.25, 24.0);",
     "    let stepUV = params.direction.xy * params.screenSize.zw * scale;",
     "    var accum = vec3f(0.0);",
     "    var wNorm = vec3f(0.0);",
@@ -641,7 +642,8 @@ interface HairSSSController {
     "        let suv = clamp(uv + stepUV * k.w, vec2f(0.0), vec2f(1.0));",
     "        let spx = clamp(vec2i(suv * params.screenSize.xy), vec2i(0), dim - vec2i(1));",
     "        let sampleDepth = textureLoad(depthTex, spx, 0);",
-    "        let depthDiff = abs(centerDepth - sampleDepth);",
+    "        let sampleZ = 0.1 / max(1.0 - sampleDepth, 1e-4);",
+    "        let depthDiff = abs(centerZ - sampleZ) / max(centerZ, 0.2);",
     "        let bilateral = exp(-depthDiff * params.direction.w);",
     "        let thicknessDelta = max(sampleDepth - centerDepth, 0.0) * max(params.direction.w, 1.0);",
     "        let depthTransmittance = exp(-thicknessDelta * vec3f(1.8, 4.5, 9.0));",
@@ -971,6 +973,7 @@ interface HairSSSController {
     let ltcPassPipeline: any = null;
     let fallbackAlbedoTex: any = null;
     let fallbackAlbedoView: any = null;
+    let fallbackAlbedoInit = false;
     let areaLightPassesRun = 0;
 
     let hairLayout: any = null;
@@ -1309,6 +1312,7 @@ interface HairSSSController {
       u[23] = 1 / h;
       device.queue.writeBuffer(ltcPassParamBuf, 0, u);
 
+      if (!input.albedoView && !fallbackAlbedoInit && fallbackAlbedoTex) { fallbackAlbedoInit = true; device.queue?.writeTexture?.({ texture: fallbackAlbedoTex }, new Uint16Array([0x3c00, 0x3c00, 0x3c00, 0x3c00]), { bytesPerRow: 8 }, { width: 1, height: 1, depthOrArrayLayers: 1 }); }
       const pass = beginCompute(encoder, "ltc-area-lights", input);
       pass.setPipeline(ltcPassPipeline);
       pass.setBindGroup(
@@ -1456,6 +1460,7 @@ interface HairSSSController {
         if (hairUniformBuf && typeof hairUniformBuf.destroy === "function") hairUniformBuf.destroy();
         if (fallbackAlbedoTex && typeof fallbackAlbedoTex.destroy === "function") fallbackAlbedoTex.destroy();
         ltcTex = ltcView = ltcSamp = sssParamBufH = sssParamBufV = ltcPassParamBuf = ltcLightBuf = hairUniformBuf = fallbackAlbedoTex = fallbackAlbedoView = hairPipelineObj = hairLayout = null;
+        fallbackAlbedoInit = false;
       },
       isDisposed: () => disposed,
     };

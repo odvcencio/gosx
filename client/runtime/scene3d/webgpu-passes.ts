@@ -2379,7 +2379,7 @@
         pass.draw(count); recDraw(); continue;
       }
       if (obj.retainedGeometry) {
-        if ([["positions", 3], ["normals", 3], ["uvs", 2], ["tangents", 4]].some(([k, d]: any, loc: number) => !webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, loc, obj, k, d))) continue;
+        if (!webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, 0, obj, "positions", 3) || !webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, 1, obj, "normals", 3) || !webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, 2, obj, "uvs", 2) || !webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, 3, obj, "tangents", 4)) continue;
         var pbrIndexCount = webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj);
         if (pbrIndexCount > 0) pass.drawIndexed(pbrIndexCount); else pass.draw(count);
         recDraw(); continue;

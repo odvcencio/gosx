@@ -455,9 +455,10 @@ test("WebGL backend module-level typeof-guarded safe hooks never throw Reference
   vm.runInContext(core.slice(0, core.indexOf("// Scene3D shared API")), env.context);
   vm.runInContext(transpileTS(webglSource), env.context);
   // Static shadow layer (PR 975): shadowFactor takes a clampDepth flag and each light samples its cascade and static layer in one loop.
+  // Wave 4A: height-correlated Smith GGX BRDF, equirect V-coord fix, unlit sRGB encode, backface TBN bitangent flip.
   assert.equal(
     crypto.createHash("sha256").update(vm.runInContext("SCENE_PBR_FRAGMENT_SOURCE", env.context)).digest("hex"),
-    "c0e0745ec7629fb98092da3d91bda699ef20e4b180df48794119a63ff45d557a"
+    "f5dad0a22d311245cc344db2be276a883fb67d218a50499938d57ededad91bc1"
   );
 
   const safeSliceStart = webglSource.indexOf("function sceneWebGLSafeInvalidateVAOBuffer");

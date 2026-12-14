@@ -32,8 +32,6 @@ void main() {
         float d = texture(u_depthTexture, uv).r;
         if (d >= 0.999999) continue;
         float delta = postViewPosition(uv, d).z - q.z;
-        // Smooth thickness and distance fades soften contacts without a blur
-        // that would leak through object silhouettes or cost another target.
         float hit = smoothstep(bias, bias * 3.0, delta) *
                     (1.0 - smoothstep(thickness * 0.5, thickness, delta));
         shadow = max(shadow, hit * (1.0 - smoothstep(0.0, distanceLimit, distance)));

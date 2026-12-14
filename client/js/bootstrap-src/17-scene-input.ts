@@ -411,19 +411,13 @@
     return extents[0] > SCENE_PICK_MIN_EXTENT_X && extents[1] > SCENE_PICK_MIN_EXTENT_Y;
   }
 
-  function sceneWorldPointAt(source, vertexIndex) {
-    if (!source || typeof source.length !== "number") {
-      return null;
-    }
+  function sceneWorldPointAt(source, vertexIndex, out) {
+    if (!source || typeof source.length !== "number") return null;
     const offset = Math.max(0, vertexIndex * 3);
-    if (offset + 2 >= source.length) {
-      return null;
-    }
-    return {
-      x: sceneNumber(source[offset], 0),
-      y: sceneNumber(source[offset + 1], 0),
-      z: sceneNumber(source[offset + 2], 0),
-    };
+    if (offset + 2 >= source.length) return null;
+    const x = sceneNumber(source[offset], 0), y = sceneNumber(source[offset + 1], 0), z = sceneNumber(source[offset + 2], 0);
+    if (out) { out.x = x; out.y = y; out.z = z; return out; }
+    return { x, y, z };
   }
 
   function sceneWorldUVAt(source, vertexIndex) {
@@ -810,30 +804,14 @@
         ? obj.modelMatrix
         : null;
 
-      function meshPointAt(localIndex) {
-        if (!directPositions || typeof directPositions.length !== "number") {
-          return sceneWorldPointAt(positions, vertexOffset + localIndex);
-        }
-        var offset = localIndex * 3;
-        if (offset + 2 >= directPositions.length) return null;
-        var x = sceneNumber(directPositions[offset], 0);
-        var y = sceneNumber(directPositions[offset + 1], 0);
-        var z = sceneNumber(directPositions[offset + 2], 0);
-        if (!modelMatrix) return { x: x, y: y, z: z };
-        return sceneMatrixTransformInto({}, modelMatrix, x, y, z, 4, true);
+      function meshPointAt(localIndex, out) {
+        if (!directPositions || typeof directPositions.length !== "number") return sceneWorldPointAt(positions, vertexOffset + localIndex, out);
+        var p = sceneWorldPointAt(directPositions, localIndex, out);
+        return p && modelMatrix ? sceneMatrixTransformInto(out || {}, modelMatrix, p.x, p.y, p.z, 4, true) : p;
       }
 
       function meshLocalPointAt(localIndex) {
-        if (!directPositions || typeof directPositions.length !== "number") {
-          return null;
-        }
-        var offset = localIndex * 3;
-        if (offset + 2 >= directPositions.length) return null;
-        return {
-          x: sceneNumber(directPositions[offset], 0),
-          y: sceneNumber(directPositions[offset + 1], 0),
-          z: sceneNumber(directPositions[offset + 2], 0),
-        };
+        return directPositions && typeof directPositions.length === "number" ? sceneWorldPointAt(directPositions, localIndex) : null;
       }
 
       function meshUVAt(localIndex) {
@@ -843,13 +821,14 @@
       }
 
       var pickTriangleCount = directIndices ? directIndices.length : vertexCount;
+      var sv0 = { x: 0, y: 0, z: 0 }, sv1 = { x: 0, y: 0, z: 0 }, sv2 = { x: 0, y: 0, z: 0 };
       for (var tri = 0; tri + 2 < pickTriangleCount; tri += 3) {
         var corner0 = directIndices ? directIndices[tri] : tri;
         var corner1 = directIndices ? directIndices[tri + 1] : tri + 1;
         var corner2 = directIndices ? directIndices[tri + 2] : tri + 2;
-        var v0 = meshPointAt(corner0);
-        var v1 = meshPointAt(corner1);
-        var v2 = meshPointAt(corner2);
+        var v0 = meshPointAt(corner0, sv0);
+        var v1 = meshPointAt(corner1, sv1);
+        var v2 = meshPointAt(corner2, sv2);
         if (!v0 || !v1 || !v2) continue;
 
         var hit = sceneRayIntersectsTriangle(ray.origin, ray.dir, v0, v1, v2);
@@ -2012,7 +1991,10 @@
       document.removeEventListener("pointercancel", onPointerCancel);
     }
 
+    var lastMoveEvent = null;
     function onPointerMove(event) {
+      if (event && event === lastMoveEvent) return;
+      lastMoveEvent = event;
       const before = scenePickStateSnapshot(state);
       if (!sceneHandlePickMove(state, event, canvas, readViewport, readSceneBundle, initialWidth, initialHeight)) {
         return;
@@ -2031,12 +2013,8 @@
         emitFocusPointer("down", state.downID, false);
         attachDocumentListeners();
         sceneCapturePointer(canvas, state.pointerId);
-        if (typeof event.preventDefault === "function") {
-          event.preventDefault();
-        }
-        if (typeof event.stopPropagation === "function") {
-          event.stopPropagation();
-        }
+        event.preventDefault?.();
+        event.stopPropagation?.();
       }
       publish();
     }

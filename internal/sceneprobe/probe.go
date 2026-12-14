@@ -394,7 +394,7 @@ func (p *Probe) NeedsPostFX() bool {
 // motion blur reads the velocity pass and froxel volumetrics run in the WebGPU
 // post-effects chunk. WebGL2 ignores volumetrics and keeps motion blur camera-only.
 func (p *Probe) NeedsWebGPUPostFX() bool {
-	return p != nil && (p.NeedsPostFX() || p.Environment.VolumetricFog.Active() || p.hasPostEffect("motionBlur", "volumetric", "volumetrics", "volumetricFog", "volumetricClouds") || p.Scene.NeedsWebGPUPostFX())
+	return p != nil && (p.NeedsPostFX() || p.Environment.VolumetricFog.Active() || p.hasPostEffect("gtao", "ssr", "taau", "wboit", "motionBlur", "volumetric", "volumetrics", "volumetricFog", "volumetricClouds") || p.Scene.NeedsWebGPUPostFX())
 }
 
 // NeedsSMAA reports whether the scene declares an smaa post effect in either

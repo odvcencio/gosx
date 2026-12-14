@@ -31,10 +31,10 @@ const WGSL_POST_GTAO_FRAGMENT = [
   "let ar = cross(vec3f(om.x, -om.y, 0.0), V); let al = length(ar); let av = select(vec3f(0.0, 1.0, 0.0), ar / max(al, 1e-5), al > 1e-5);",
   "let projNorm = vn - av * dot(vn, av); let pl = length(projNorm);",
   "let na = sign(dot(projNorm, cross(V, av))) * acos(clamp(dot(projNorm, V) / max(pl, 1e-5), -1.0, 1.0));",
-  "var m1 = cos(clamp(na - HP, -HP, 0.0)); var m2 = cos(clamp(na + HP, 0.0, HP));",
+  "var m1 = -1.0; var m2 = -1.0;",
   "for (var k = 0; k < steps; k = k + 1) { let t = (f32(k) + 0.15 + sj * 0.7) / f32(steps); let so = om * (t * t * sr) * params.settings1.zw;",
   "m1 = gtaoTap(uv, so, dims, vp, V, bs, vr, fo, m1); m2 = gtaoTap(uv, -so, dims, vp, V, bs, vr, fo, m2); }",
-  "let h1 = clamp(-acos(clamp(m1, -1.0, 1.0)), na - HP, 0.0); let h2 = clamp(acos(clamp(m2, -1.0, 1.0)), 0.0, na + HP);",
+  "let h1 = na + max(-acos(clamp(m1, -1.0, 1.0)) - na, -HP); let h2 = na + min(acos(clamp(m2, -1.0, 1.0)) - na, HP);",
   "let uo = gtaoIntegrateArc(na - HP, na) + gtaoIntegrateArc(na + HP, na);",
   "vs = vs + clamp((gtaoIntegrateArc(h1, na) + gtaoIntegrateArc(h2, na)) / max(uo, 1e-4), 0.0, 1.0) * pl; }",
   "let ao = clamp(1.0 - (1.0 - clamp(vs / f32(slices), 0.0, 1.0)) * clamp(params.settings0.y, 0.0, 2.0), 0.04, 1.0); return vec4f(ao, -vp.z, 0.0, 1.0); }",
@@ -51,12 +51,18 @@ const WGSL_POST_GTAO_DENOISE_FRAGMENT = [
   "let occludedAmbient = mix(ae, ae * ao, clamp(params.settings.w, 0.0, 1.0) * directProtection); return vec4f(direct + occludedAmbient, sc.a); }",
 ].join("\n");
 
+function wgpuPostCachedBG(c: any, k: string, dev: any, l: any, res: any[]) {
+  const e = c[k];
+  if (e && e.l === l && e.r.length === res.length && e.r.every((v: any, i: number) => v === res[i] || (v?.buffer && v.buffer === res[i]?.buffer))) return e.g;
+  return (c[k] = { l, r: res, g: dev.createBindGroup({ layout: l, entries: res.map((resource, binding) => ({ binding, resource })) }) }).g;
+}
+
 function wgpuCreateGTAO(resources: () => any, helpers?: any) {
   const h = helpers || {}, cf = h.wgpuCreateValidatedPipeline || (typeof wgpuCreateValidatedPipeline === "function" ? wgpuCreateValidatedPipeline : null);
   const rf = h.wgpuRequirePipeline || (typeof wgpuRequirePipeline === "function" ? wgpuRequirePipeline : null);
   const createPipe = (kind: "render" | "compute", desc: any) => cf ? cf(resources().device, kind, desc) : resources().device.createRenderPipeline(desc);
   const reqPipe = (p: any) => rf ? rf(p) : p;
-  let ip: any = null, il: any = null, dp: any = null, dl: any = null, pb: any = null, db: any = null;
+  let ip: any = null, il: any = null, dp: any = null, dl: any = null, pb: any = null, db: any = null, bgs: any = {};
   let at: any = null, av: any = null, fn: any = null, fnv: any = null, ls: any = null;
   let aw = 0, ah = 0, fc = 0, disposed = false, dFmt = "";
   const invProj = new Float32Array(16), paramFloats = new Float32Array(60), denoiseFloats = new Float32Array(8);
@@ -90,7 +96,7 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
     if (at && aw === w && ah === h) return;
     if (at) at.destroy();
     at = device.createTexture({ label: "gosx-gtao-raw", size: [w, h, 1], format: "rg16float", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
-    av = at.createView(); aw = w; ah = h;
+    av = at.createView(); aw = w; ah = h; bgs = {};
   }
 
   return {
@@ -118,27 +124,29 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
       device.queue.writeBuffer(pb, 0, paramFloats);
 
       const env = opts?.environment || {}, defAmb = [0.22, 0.25, 0.30], ambRgb = Array.isArray(env.ambientColor) ? env.ambientColor : defAmb;
-      const ambScale = Math.max(0.05, sn(env.ambientIntensity, 0.35) + sn(env.iblIntensity, 0.35) * 0.5);
+      const ambScale = Math.max(0.05, sn(env.ambientIntensity, 0.35) + sn(env.envIntensity, sn(env.iblIntensity, 0.35)) * 0.5);
       denoiseFloats[0] = 1 / w; denoiseFloats[1] = 1 / h;
       denoiseFloats[2] = sn(effect?.bilateralBlur, 1.0);
       denoiseFloats[3] = sn(effect?.indirectStrength, 1.0);
       for (let i = 0; i < 3; i++) denoiseFloats[4 + i] = Math.max(0, sn(ambRgb[i], defAmb[i]!)) * ambScale;
       denoiseFloats[7] = 1.0;
       device.queue.writeBuffer(db, 0, denoiseFloats);
-
-      const runPass = (label: string, pipe: any, layout: any, res: any[], view: any) => {
+      const nr = opts?.normalRoughnessView || fnv;
+      const ibg = wgpuPostCachedBG(bgs, "i", device, il, [depthView, { buffer: pb }, nr]);
+      const dbg = wgpuPostCachedBG(bgs, "d", device, dl, [av, inputView, ls, { buffer: db }]);
+      const runPass = (label: string, pipe: any, bg: any, view: any) => {
         const c = label === "gosx-gtao-integrate" ? 1 : 0;
         const pass = encoder.beginRenderPass({ label, colorAttachments: [{ view, loadOp: "clear", storeOp: "store", clearValue: { r: c, g: c, b: 0, a: 1 } }] });
-        pass.setPipeline(reqPipe(pipe)); pass.setBindGroup(0, device.createBindGroup({ layout, entries: res.map((resource, binding) => ({ binding, resource })) })); pass.draw(3); pass.end();
+        pass.setPipeline(reqPipe(pipe)); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
       };
-      runPass("gosx-gtao-integrate", ip, il, [depthView, { buffer: pb }, opts?.normalRoughnessView || fnv], av);
-      runPass("gosx-gtao-denoise", dp, dl, [av, inputView, ls, { buffer: db }], outputView);
+      runPass("gosx-gtao-integrate", ip, ibg, av);
+      runPass("gosx-gtao-denoise", dp, dbg, outputView);
       return true;
     },
     dispose: function() {
       disposed = true;
       for (const r of [at, fn, pb, db]) r?.destroy?.();
-      at = av = fn = fnv = pb = db = ip = dp = null;
+      at = av = fn = fnv = pb = db = ip = dp = null; bgs = {};
     },
   };
 }
