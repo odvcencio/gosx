@@ -160,10 +160,11 @@ textureStore(outR, px, vec4f(clamp(max(auth, inst * 0.65) * params.settings.z, 0
 let dm = textureDimensions(depthTex); if (gid.x >= dm.x || gid.y >= dm.y) { return; } let px = vec2i(gid.xy); var bd = 1.0; var bo = vec2i(0);
 for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) { let d = textureLoad(depthTex, clamp(px + vec2i(dx, dy), vec2i(0), vec2i(dm) - vec2i(1)), 0); if (d < bd) { bd = d; bo = vec2i(dx, dy); } } }
 let np = clamp(px + bo, vec2i(0), vec2i(dm) - vec2i(1)); let vd = vec2i(textureDimensions(velT)); let mv0 = textureLoad(velT, clamp(np, vec2i(0), vd - vec2i(1)), 0); var mv = mv0.xy;
-if (abs(mv0.z) <= 1e-5 && bd < 0.99999) {
+if (abs(mv0.z) <= 1e-5) {
+  let d = min(bd, 0.999999);
   let uv = (vec2f(np) + vec2f(0.5)) * params.renderSize.zw;
   let ndc = vec2f(uv.x, 1.0 - uv.y) * 2.0 - 1.0 - params.jitter.xy;
-  let wp = params.invViewProj * vec4f(ndc, bd, 1.0);
+  let wp = params.invViewProj * vec4f(ndc, d, 1.0);
   let pc = params.prevViewProj * wp;
   if (pc.w > 1e-5) { mv = (pc.xy / pc.w - ndc) * vec2f(0.5, -0.5); }
 }
@@ -200,8 +201,9 @@ let wt = -sqrt(clamp(min(lMin, 2.0 - lMax) / max(lMax, 1e-4), 0.0, 1.0)) * clamp
 let sh = (c + (n + s + w + e) * wt) / max(1.0 + 4.0 * wt, 1e-4); let lm = clamp(params.rcasParams.y, 0.01, 1.0);
 textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec3f(0.0)), 1.0)); }`;
 
+  const invScratchA = new Float32Array(16), invScratchOut = new Float32Array(16);
   function invertMat4(m: ArrayLike<number>): Float32Array {
-    const a = new Float32Array(16), out = new Float32Array(16);
+    const a = invScratchA, out = invScratchOut;
     for (let i = 0; i < 16; i++) { a[i] = m[i] || 0; out[i] = i % 5 === 0 ? 1 : 0; }
     for (let i = 0; i < 4; i++) {
       let p = i; for (let r = i + 1; r < 4; r++) if (Math.abs(a[r * 4 + i]!) > Math.abs(a[p * 4 + i]!)) p = r;
@@ -299,12 +301,28 @@ textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec
       }
       const pass = encoder.beginRenderPass({ label: labelPrefix + "msaa-depth-resolve", colorAttachments: [], depthStencilAttachment: { view: msaaDepthViewObj, depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "store" } });
       pass.setPipeline(msaaDepthResolvePipeline);
-      pass.setBindGroup(0, device.createBindGroup({ layout: msaaDepthResolveLayout, entries: [{ binding: 0, resource: frame.depthView }] }));
+      pass.setBindGroup(0, getCachedBG("msaaDepth", msaaDepthResolveLayout, [frame.depthView]));
       pass.draw(3); pass.end();
       return msaaDepthViewObj;
     }
 
+    let bgCache: Record<string, { layout: any; res: any[]; bg: any }> = {};
+    function getCachedBG(slot: string, layout: any, res: any[]): any {
+      const c = bgCache[slot];
+      if (c && c.layout === layout && c.res.length === res.length) {
+        let ok = true;
+        for (let i = 0; i < res.length; i++) { if (c.res[i] !== res[i]) { ok = false; break; } }
+        if (ok) return c.bg;
+      }
+      const bg = resolveDevice().createBindGroup({ layout, entries: res.map((resource, binding) => ({ binding, resource })) });
+      bgCache[slot] = { layout, res: res.slice(), bg };
+      return bg;
+    }
+    const paramBufData = new ArrayBuffer(256), paramBufF32 = new Float32Array(paramBufData), paramBufU32 = new Uint32Array(paramBufData);
+    let paramBufRes: any = null;
+
     function destroyTargets(): void {
+      bgCache = {};
       const kill = (t: any): void => {
         if (t && typeof t.destroy === "function") {
           try {
@@ -464,38 +482,36 @@ textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec
 
       const device = resolveDevice();
       const cfg = frame.config || pendingConfig || {};
-      const buf = new ArrayBuffer(256);
-      const f32 = new Float32Array(buf);
-      const u32 = new Uint32Array(buf);
+      const f32 = paramBufF32;
+      const u32 = paramBufU32;
       f32.set(invertMat4(pendingVP), 0);
       f32.set(prevVP, 16);
-      f32.set([
-        rw, rh, 1 / rw, 1 / rh, ow, oh, 1 / ow, 1 / oh,
-        currJitter[0], currJitter[1], prevJitter[0], prevJitter[1],
-        cfg.historyWeight ?? 0.92, cfg.clampGamma ?? 1, cfg.reactiveWeight ?? 1, cfg.depthThreshold ?? 0.01,
-      ], 32);
+      f32[32] = rw; f32[33] = rh; f32[34] = 1 / rw; f32[35] = 1 / rh;
+      f32[36] = ow; f32[37] = oh; f32[38] = 1 / ow; f32[39] = 1 / oh;
+      f32[40] = currJitter[0]; f32[41] = currJitter[1]; f32[42] = prevJitter[0]; f32[43] = prevJitter[1];
+      f32[44] = cfg.historyWeight ?? 0.92; f32[45] = cfg.clampGamma ?? 1; f32[46] = cfg.reactiveWeight ?? 1; f32[47] = cfg.depthThreshold ?? 0.01;
       u32[48] = historyValid ? 1 : 0; u32[49] = ow > rw || oh > rh ? 1 : 0; u32[50] = frame.reactiveView ? 1 : 0; u32[51] = frameIndex >>> 0;
       f32[52] = cfg.sharpness ?? 0.6; f32[53] = cfg.rcasClampLimit ?? 0.25; f32[54] = computeMipBias(rw, ow); f32[55] = 0;
-      device.queue.writeBuffer(paramBuf, 0, buf);
+      device.queue.writeBuffer(paramBuf, 0, paramBufData);
 
       const dstIdx = historyIdx % 2;
       const prevIdx = (historyIdx + 1) % 2;
       const velView = frame.velocityView || fallbackVelViewObj;
       const resolvedDepth = resolveDepthIfMSAA(device, encoder, rw, rh, frame);
 
-      const runPass = (name: string, pipe: any, layout: any, res: any[], w: number, h: number) => {
+      const runPass = (name: string, slot: string, pipe: any, layout: any, res: any[], w: number, h: number) => {
         const p = beginCompute(encoder, name, frame);
         p.setPipeline(pipe);
-        p.setBindGroup(0, device.createBindGroup({ layout, entries: res.map((resource, binding) => ({ binding, resource })) }));
+        p.setBindGroup(0, getCachedBG(slot, layout, res));
         p.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8), 1);
         p.end();
       };
-      const pb = { buffer: paramBuf };
-      runPass("reactive", reactivePipeline, reactiveLayout, [pb, frame.colorView, velView, frame.reactiveView || fallbackReactiveViewObj, lumaViews[prevIdx], reactiveViewObj, linearSampler], rw, rh);
-      runPass("dilate", dilatePipeline, dilateLayout, [pb, resolvedDepth, velView, dilatedVelViewObj], rw, rh);
-      runPass("accumulate", accumPipeline, accumLayout, [pb, frame.colorView, historyViews[prevIdx], dilatedVelViewObj, reactiveViewObj, linearSampler, historyViews[dstIdx], lumaViews[dstIdx]], ow, oh);
+      const pb = paramBufRes || (paramBufRes = { buffer: paramBuf });
+      runPass("dilate", "dilate", dilatePipeline, dilateLayout, [pb, resolvedDepth, velView, dilatedVelViewObj], rw, rh);
+      runPass("reactive", "reactive:" + prevIdx, reactivePipeline, reactiveLayout, [pb, frame.colorView, dilatedVelViewObj, frame.reactiveView || fallbackReactiveViewObj, lumaViews[prevIdx], reactiveViewObj, linearSampler], rw, rh);
+      runPass("accumulate", "accum:" + dstIdx, accumPipeline, accumLayout, [pb, frame.colorView, historyViews[prevIdx], dilatedVelViewObj, reactiveViewObj, linearSampler, historyViews[dstIdx], lumaViews[dstIdx]], ow, oh);
       if (cfg.enableRCAS !== false) {
-        runPass("rcas", rcasPipeline, rcasLayout, [pb, historyViews[dstIdx], rcasViewObj], ow, oh);
+        runPass("rcas", "rcas:" + dstIdx, rcasPipeline, rcasLayout, [pb, historyViews[dstIdx], rcasViewObj], ow, oh);
         finalOutputView = rcasViewObj; finalOutputTexture = rcasTex;
       } else {
         finalOutputView = historyViews[dstIdx]; finalOutputTexture = historyTexs[dstIdx];

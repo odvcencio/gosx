@@ -754,6 +754,7 @@ interface GIController {
     "    let maxDist = max(ssrParams.ssrSettings.x, 0.5);",
     "    let thickness = max(ssrParams.ssrSettings.y, 0.005);",
     "    let maxSteps = i32(clamp(ssrParams.screenMeta.z, 4.0, 64.0));",
+    "    let stepLen = maxDist / f32(maxSteps);",
     "    let rayStart = worldPos + N * 0.03;",
     "    var hit = false;",
     "    var prevT = 0.0;",
@@ -769,11 +770,14 @@ interface GIController {
     "        if (proj.z > hizD) {",
     "            let finePx = clamp(vec2i(proj.xy * vec2f(dims)), vec2i(0), dims - vec2i(1));",
     "            let fineD = textureLoad(depthTex, finePx, 0);",
-    "            if (fineD < 0.99999 && abs(proj.z - fineD) < thickness * 0.02) {",
-    "                hit = true;",
-    "                hitT = curT;",
-    "                hitUV = proj.xy;",
-    "                break;",
+    "            if (fineD < 0.99999 && proj.z >= fineD) {",
+    "                let surfP = giReconstructWorld(proj.xy, fineD, ssrParams.invViewProj);",
+    "                if (length(sampleP - surfP) < max(thickness, stepLen * 1.15)) {",
+    "                    hit = true;",
+    "                    hitT = curT;",
+    "                    hitUV = proj.xy;",
+    "                    break;",
+    "                }",
     "            }",
     "        }",
     "        prevT = curT;",
@@ -997,6 +1001,24 @@ interface GIController {
     let irrB = makeAtlasTex("ddgi-irr-b", irrW, irrH, "rgba16float");
     let distA = makeAtlasTex("ddgi-dist-a", distW, distH, "rgba16float");
     let distB = makeAtlasTex("ddgi-dist-b", distW, distH, "rgba16float");
+    const irrInitA = irrA;
+    const bgCache = new Map<string, { layout: any; res: any[]; bg: any }>();
+    const getCachedBG = (key: string, layout: any, res: any[]): any => {
+      const hit = bgCache.get(key);
+      if (hit && hit.layout === layout && hit.res.length === res.length) {
+        let same = true;
+        for (let i = 0; i < res.length; i++) {
+          if (hit.res[i] !== res[i]) { same = false; break; }
+        }
+        if (same) return hit.bg;
+      }
+      const entries: any[] = [];
+      for (let i = 0; i < res.length; i++) entries.push({ binding: i, resource: res[i] });
+      const bg = device.createBindGroup({ layout, entries });
+      bgCache.set(key, { layout, res, bg });
+      return bg;
+    };
+    const clearBGCache = (): void => { bgCache.clear(); };
 
     let rcCascadesA: { tex: any; view: any }[] = [];
     let rcCascadesB: { tex: any; view: any }[] = [];
@@ -1017,6 +1039,7 @@ interface GIController {
     let lastAlbedoSource = "fallback";
 
     const allocScreenTextures = (w: number, h: number): void => {
+      clearBGCache();
       const destroyPair = (p: { tex: any } | null): void => {
         if (p && p.tex && typeof p.tex.destroy === "function") p.tex.destroy();
       };
@@ -1232,6 +1255,9 @@ interface GIController {
         usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
       });
     }
+    const mainUBufRes = { buffer: mainUniformBuffer };
+    const ddgiRayRes = { buffer: ddgiRayBuffer };
+    const cascadeUBufRes = cascadeUniformBuffers.map((b) => ({ buffer: b }));
 
     const beginCompute = (encoder: any, name: string, frame: GIFrameInput | undefined): any => {
       const inlineTiming = Boolean((frame && frame.host && frame.host.inlineTiming) || (defaultHost && defaultHost.inlineTiming));
@@ -1256,16 +1282,8 @@ interface GIController {
         const tracePass = beginCompute(encoder, "ddgi-trace", frame);
         const tracePipe = pipelines.ddgiTrace;
         const bvhBG = activeBVH.createBindGroup(device, tracePipe.getBindGroupLayout(0));
-        const ddgiBG = device.createBindGroup({
-          layout: tracePipe.getBindGroupLayout(1),
-          entries: [
-            { binding: 0, resource: { buffer: mainUniformBuffer } },
-            { binding: 1, resource: { buffer: ddgiRayBuffer } },
-            { binding: 2, resource: irrA.view },
-            { binding: 3, resource: distA.view },
-            { binding: 4, resource: linearSampler },
-          ],
-        });
+        const ddgiParity = irrA === irrInitA ? "0" : "1";
+        const ddgiBG = getCachedBG("ddgi-trace:" + ddgiParity, tracePipe.getBindGroupLayout(1), [mainUBufRes, ddgiRayRes, irrA.view, distA.view, linearSampler]);
         tracePass.setPipeline(tracePipe);
         tracePass.setBindGroup(0, bvhBG);
         tracePass.setBindGroup(1, ddgiBG);
@@ -1277,15 +1295,7 @@ interface GIController {
         const irrPass = beginCompute(encoder, "ddgi-irr", frame);
         const irrPipe = pipelines.ddgiIrr;
         irrPass.setPipeline(irrPipe);
-        irrPass.setBindGroup(0, device.createBindGroup({
-          layout: irrPipe.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: mainUniformBuffer } },
-            { binding: 1, resource: { buffer: ddgiRayBuffer } },
-            { binding: 2, resource: irrA.view },
-            { binding: 3, resource: irrB.view },
-          ],
-        }));
+        irrPass.setBindGroup(0, getCachedBG("ddgi-irr:" + ddgiParity, irrPipe.getBindGroupLayout(0), [mainUBufRes, ddgiRayRes, irrA.view, irrB.view]));
         irrPass.dispatchWorkgroups(Math.ceil(irrW / 8), Math.ceil(irrH / 8), 1);
         irrPass.end();
 
@@ -1293,15 +1303,7 @@ interface GIController {
         const distPass = beginCompute(encoder, "ddgi-dist", frame);
         const distPipe = pipelines.ddgiDist;
         distPass.setPipeline(distPipe);
-        distPass.setBindGroup(0, device.createBindGroup({
-          layout: distPipe.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: mainUniformBuffer } },
-            { binding: 1, resource: { buffer: ddgiRayBuffer } },
-            { binding: 2, resource: distA.view },
-            { binding: 3, resource: distB.view },
-          ],
-        }));
+        distPass.setBindGroup(0, getCachedBG("ddgi-dist:" + ddgiParity, distPipe.getBindGroupLayout(0), [mainUBufRes, ddgiRayRes, distA.view, distB.view]));
         distPass.dispatchWorkgroups(Math.ceil(distW / 8), Math.ceil(distH / 8), 1);
         distPass.end();
 
@@ -1322,15 +1324,7 @@ interface GIController {
           const pipe = pipelines.rcTrace;
           pass.setPipeline(pipe);
           pass.setBindGroup(0, activeBVH.createBindGroup(device, pipe.getBindGroupLayout(0)));
-          pass.setBindGroup(1, device.createBindGroup({
-            layout: pipe.getBindGroupLayout(1),
-            entries: [
-              { binding: 0, resource: { buffer: cascadeUniformBuffers[c]! } },
-              { binding: 1, resource: depthView },
-              { binding: 2, resource: normalView },
-              { binding: 3, resource: target.view },
-            ],
-          }));
+          pass.setBindGroup(1, getCachedBG("rc-trace:" + c, pipe.getBindGroupLayout(1), [cascadeUBufRes[c]!, depthView, normalView, target.view]));
           const cw = target.tex.width || cfg.width;
           const ch = target.tex.height || cfg.height;
           pass.dispatchWorkgroups(Math.ceil(cw / 8), Math.ceil(ch / 8), 1);
@@ -1345,15 +1339,7 @@ interface GIController {
           const pass = beginCompute(encoder, `rc-merge-${c}`, frame);
           const pipe = pipelines.rcMerge;
           pass.setPipeline(pipe);
-          pass.setBindGroup(0, device.createBindGroup({
-            layout: pipe.getBindGroupLayout(0),
-            entries: [
-              { binding: 0, resource: { buffer: cascadeUniformBuffers[c]! } },
-              { binding: 1, resource: nearSrc.view },
-              { binding: 2, resource: farSrc.view },
-              { binding: 3, resource: mergedDst.view },
-            ],
-          }));
+          pass.setBindGroup(0, getCachedBG("rc-merge:" + c, pipe.getBindGroupLayout(0), [cascadeUBufRes[c]!, nearSrc.view, farSrc.view, mergedDst.view]));
           const mw = mergedDst.tex.width || cfg.width;
           const mh = mergedDst.tex.height || cfg.height;
           pass.dispatchWorkgroups(Math.ceil(mw / 8), Math.ceil(mh / 8), 1);
@@ -1365,16 +1351,7 @@ interface GIController {
         const resPass = beginCompute(encoder, "rc-resolve", frame);
         const resPipe = pipelines.rcResolve;
         resPass.setPipeline(resPipe);
-        resPass.setBindGroup(0, device.createBindGroup({
-          layout: resPipe.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: cascadeUniformBuffers[0]! } },
-            { binding: 1, resource: mergedC0.view },
-            { binding: 2, resource: depthView },
-            { binding: 3, resource: normalView },
-            { binding: 4, resource: rcResolved!.view },
-          ],
-        }));
+        resPass.setBindGroup(0, getCachedBG("rc-resolve", resPipe.getBindGroupLayout(0), [cascadeUBufRes[0]!, mergedC0.view, depthView, normalView, rcResolved!.view]));
         resPass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
         resPass.end();
       }
@@ -1456,6 +1433,7 @@ interface GIController {
       size: 72 * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
+    const ssrFullUBufRes = { buffer: ssrFullUniformBuffer };
 
     const writeFullSSRParams = (frame: GIFrameInput | undefined): void => {
       writeSSRParams(frame);
@@ -1481,19 +1459,7 @@ interface GIController {
       const pass = beginCompute(encoder, "gi-combine", frame);
       const pipe = pipelines.combine;
       pass.setPipeline(pipe);
-      pass.setBindGroup(0, device.createBindGroup({
-        layout: pipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: mainUniformBuffer } },
-          { binding: 1, resource: rcResolved!.view },
-          { binding: 2, resource: irrA.view },
-          { binding: 3, resource: distA.view },
-          { binding: 4, resource: depthView },
-          { binding: 5, resource: normalView },
-          { binding: 6, resource: linearSampler },
-          { binding: 7, resource: giOutput!.view },
-        ],
-      }));
+      pass.setBindGroup(0, getCachedBG("gi-combine:" + (irrA === irrInitA ? "0" : "1"), pipe.getBindGroupLayout(0), [mainUBufRes, rcResolved!.view, irrA.view, distA.view, depthView, normalView, linearSampler, giOutput!.view]));
       pass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
       pass.end();
       return true;
@@ -1512,13 +1478,7 @@ interface GIController {
       // Build Hi-Z depth pyramid (mip 0..hizMipCount-1)
       const initPass = beginCompute(encoder, "gi-hiz-init", frame);
       initPass.setPipeline(pipelines.hizInit);
-      initPass.setBindGroup(0, device.createBindGroup({
-        layout: hizInitLayout || pipelines.hizInit.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: depthView },
-          { binding: 1, resource: hizMips[0] },
-        ],
-      }));
+      initPass.setBindGroup(0, getCachedBG("gi-hiz-init", hizInitLayout || pipelines.hizInit.getBindGroupLayout(0), [depthView, hizMips[0]]));
       initPass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
       initPass.end();
 
@@ -1527,13 +1487,7 @@ interface GIController {
         const mh = Math.max(1, cfg.height >> m);
         const mipPass = beginCompute(encoder, `gi-hiz-mip-${m}`, frame);
         mipPass.setPipeline(pipelines.hizMip);
-        mipPass.setBindGroup(0, device.createBindGroup({
-          layout: hizMipLayout || pipelines.hizMip.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: hizMips[m - 1] },
-            { binding: 1, resource: hizMips[m] },
-          ],
-        }));
+        mipPass.setBindGroup(0, getCachedBG("gi-hiz-mip:" + m, hizMipLayout || pipelines.hizMip.getBindGroupLayout(0), [hizMips[m - 1], hizMips[m]]));
         mipPass.dispatchWorkgroups(Math.ceil(mw / 8), Math.ceil(mh / 8), 1);
         mipPass.end();
       }
@@ -1541,20 +1495,7 @@ interface GIController {
       // Hi-Z screen-space reflection ray-march with roughness-gated DDGI/IBL fallback
       const ssrPass = beginCompute(encoder, "gi-ssr-trace", frame);
       ssrPass.setPipeline(pipelines.ssrTrace);
-      ssrPass.setBindGroup(0, device.createBindGroup({
-        layout: ssrTraceLayout || pipelines.ssrTrace.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: ssrFullUniformBuffer } },
-          { binding: 1, resource: depthView },
-          { binding: 2, resource: normalView },
-          { binding: 3, resource: hizAllView },
-          { binding: 4, resource: hdrView },
-          { binding: 5, resource: irrA.view },
-          { binding: 6, resource: distA.view },
-          { binding: 7, resource: linearSampler },
-          { binding: 8, resource: ssrOutput!.view },
-        ],
-      }));
+      ssrPass.setBindGroup(0, getCachedBG("gi-ssr-trace:" + (irrA === irrInitA ? "0" : "1"), ssrTraceLayout || pipelines.ssrTrace.getBindGroupLayout(0), [ssrFullUBufRes, depthView, normalView, hizAllView, hdrView, irrA.view, distA.view, linearSampler, ssrOutput!.view]));
       ssrPass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
       ssrPass.end();
       ssrPasses++;
@@ -1579,19 +1520,7 @@ interface GIController {
       const pass = beginCompute(encoder, "gi-composite-hdr", frame);
       const pipe = pipelines.compositeHDR;
       pass.setPipeline(pipe);
-      pass.setBindGroup(0, device.createBindGroup({
-        layout: pipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: ssrFullUniformBuffer } },
-          { binding: 1, resource: hdrInView },
-          { binding: 2, resource: giOutput!.view },
-          { binding: 3, resource: ssrOutput!.view },
-          { binding: 4, resource: albedoView },
-          { binding: 5, resource: normalView },
-          { binding: 6, resource: depthView },
-          { binding: 7, resource: hdrOutView },
-        ],
-      }));
+      pass.setBindGroup(0, getCachedBG("gi-composite-hdr", pipe.getBindGroupLayout(0), [ssrFullUBufRes, hdrInView, giOutput!.view, ssrOutput!.view, albedoView, normalView, depthView, hdrOutView]));
       pass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
       pass.end();
       compositePasses++;
@@ -1666,6 +1595,7 @@ interface GIController {
         fallbackAlbedo?.tex.destroy?.();
         fallbackHDR?.tex.destroy?.();
         if (fallbackBVH && typeof fallbackBVH.dispose === "function") fallbackBVH.dispose();
+        clearBGCache();
         pipelines = {};
       },
       isDisposed: () => disposed,

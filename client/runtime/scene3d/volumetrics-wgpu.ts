@@ -131,26 +131,26 @@ const VOL_EXTRA_FLOATS = 24;
     let pBuf: any = null, lBuf: any = null, lSamp: any = null, sSamp: any = null, kSamp: any = null;
     let fbS: any = null, fbSV: any = null, fbK: any = null, fbKV: any = null;
     let iL: any = null, iP: any = null, tL: any = null, tP: any = null, rL: any = null, rP: any = null, cL: any = null, cP: any = null, cFmt = "";
-    let rawT: any = null, rawV: any = null, accT: any = null, accV: any = null, intT: any = null, intV: any = null;
+    let rawT: any = null, rawV: any = null, intT: any = null, intV: any = null;
     let hT: [any, any] = [null, null], hV: [any, any] = [null, null];
     let bgI: VolBGCache = { bg: null, keys: [] }, bgT: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }];
-    let bgR: VolBGCache = { bg: null, keys: [] }, bgC: VolBGCache = { bg: null, keys: [] };
+    let bgR: [VolBGCache, VolBGCache] = [{ bg: null, keys: [] }, { bg: null, keys: [] }], bgC: VolBGCache = { bg: null, keys: [] };
 
-    function clearBGs() { for (const c of [bgI, bgT[0], bgT[1], bgR, bgC]) { c.bg = null; c.keys = []; } }
+    function clearBGs() { for (const c of [bgI, bgT[0], bgT[1], bgR[0], bgR[1], bgC]) { c.bg = null; c.keys = []; } }
     const tu = volTextureUsage();
     function mk3d(device: any, name: string, g: [number, number, number], extra: number) {
       const texture = device.createTexture({ label: prefix + name, dimension: "3d", size: g, format: "rgba16float", usage: tu.STORAGE_BINDING | tu.TEXTURE_BINDING | extra });
       return [texture, texture.createView({ dimension: "3d" })];
     }
     function dropVols() {
-      for (const t of [rawT, accT, intT, hT[0], hT[1]]) if (t && t.destroy) t.destroy();
-      rawT = rawV = accT = accV = intT = intV = null; hT = [null, null]; hV = [null, null]; clearBGs();
+      for (const t of [rawT, intT, hT[0], hT[1]]) if (t && t.destroy) t.destroy();
+      rawT = rawV = intT = intV = null; hT = [null, null]; hV = [null, null]; clearBGs();
     }
     function ensureVols(device: any, g: [number, number, number]) {
       if (rawT && grid[0] === g[0] && grid[1] === g[1] && grid[2] === g[2]) return;
       dropVols();
-      [rawT, rawV] = mk3d(device, "raw", g, 0); [accT, accV] = mk3d(device, "accum", g, tu.COPY_SRC); [intT, intV] = mk3d(device, "integrated", g, 0);
-      const [h0, h0v] = mk3d(device, "history-0", g, tu.COPY_DST), [h1, h1v] = mk3d(device, "history-1", g, tu.COPY_DST);
+      [rawT, rawV] = mk3d(device, "raw", g, 0); [intT, intV] = mk3d(device, "integrated", g, 0);
+      const [h0, h0v] = mk3d(device, "history-0", g, 0), [h1, h1v] = mk3d(device, "history-1", g, 0);
       hT = [h0, h1]; hV = [h0v, h1v]; grid = [g[0], g[1], g[2]];
     }
     function ensureCompute(device: any) {
@@ -183,7 +183,7 @@ const VOL_EXTRA_FLOATS = 24;
     }
 
     function dispatchComputePasses(device: any, encoder: any, inlineTiming: boolean, frame: VolumetricsFrameInput | undefined): void {
-      const tsMap = frame?.timestampWrites, readHist = hV[hi]!, writeHistTex = hT[hi ^ 1]!;
+      const tsMap = frame?.timestampWrites, readHist = hV[hi]!, writeHist = hV[hi ^ 1]!;
       const gx4 = Math.ceil(grid[0] / 4), gy4 = Math.ceil(grid[1] / 4), gz4 = Math.ceil(grid[2] / 4);
       const sView = frame?.shadowView || fbSV, sSampArg = frame?.shadowSampler || sSamp;
       const [skyTrans, skyView] = volSkyViews(frame, fbKV);
@@ -195,9 +195,8 @@ const VOL_EXTRA_FLOATS = 24;
         pass.dispatchWorkgroups(wx, wy, wz); pass.end();
       };
       runComp("inject", iP, iL, bgI, [pBuf, lBuf, rawV, sView, sSampArg, skyTrans, skyView, kSamp, "extra"], gx4, gy4, gz4);
-      runComp("temporal", tP, tL, bgT[hi], [pBuf, rawV, readHist, lSamp, accV, "extra"], gx4, gy4, gz4);
-      encoder.copyTextureToTexture?.({ texture: accT }, { texture: writeHistTex }, grid);
-      runComp("raymarch", rP, rL, bgR, [pBuf, accV, intV], Math.ceil(grid[0] / 8), Math.ceil(grid[1] / 8), 1);
+      runComp("temporal", tP, tL, bgT[hi], [pBuf, rawV, readHist, lSamp, writeHist, "extra"], gx4, gy4, gz4);
+      runComp("raymarch", rP, rL, bgR[hi], [pBuf, writeHist, intV], Math.ceil(grid[0] / 8), Math.ceil(grid[1] / 8), 1);
       hi ^= 1;
     }
 

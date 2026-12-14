@@ -991,7 +991,25 @@ interface HairSSSController {
     let hairPassesRun = 0;
     let sssPassesRun = 0;
 
+    let bgCache: Record<string, { layout: any; res: any[]; bg: any }> = {};
+    const clearBGCache = (): void => { bgCache = {}; };
+    const getCachedBG = (slot: string, layout: any, res: any[]): any => {
+      const c = bgCache[slot];
+      if (c && c.layout === layout && c.res.length === res.length) {
+        let ok = true;
+        for (let i = 0; i < res.length; i++) { if (c.res[i] !== res[i]) { ok = false; break; } }
+        if (ok) return c.bg;
+      }
+      const bg = resolveDevice().createBindGroup({ layout, entries: res.map((resource, binding) => ({ binding, resource })) });
+      bgCache[slot] = { layout, res: res.slice(), bg };
+      return bg;
+    };
+    const sssParamData = new ArrayBuffer(288), sssF32 = new Float32Array(sssParamData), sssU32 = new Uint32Array(sssParamData);
+    const ltcUniformScratch = new Float32Array(24);
+    let sssParamHRes: any = null, sssParamVRes: any = null, ltcParamRes: any = null, ltcLightRes: any = null;
+
     function destroySSSTargets(): void {
+      clearBGCache();
       if (sssTempTex && typeof sssTempTex.destroy === "function") {
         try {
           sssTempTex.destroy();
@@ -1227,40 +1245,26 @@ interface HairSSSController {
       const maxDepthDelta = cfg && cfg.maxDepthDelta !== undefined ? cfg.maxDepthDelta : 250.0;
 
       const writePassParams = (targetBuf: any, dx: number, dy: number): void => {
-        const buf = new ArrayBuffer(288);
-        const f32 = new Float32Array(buf);
-        const u32 = new Uint32Array(buf);
-        f32[0] = dx;
-        f32[1] = dy;
-        f32[2] = sssWidth;
-        f32[3] = maxDepthDelta;
-        f32[4] = sssW;
-        f32[5] = sssH;
-        f32[6] = 1 / sssW;
-        f32[7] = 1 / sssH;
-        u32[8] = numSamples >>> 0;
-        f32.set(kernel, 12);
-        device.queue.writeBuffer(targetBuf, 0, buf);
+        sssF32[0] = dx;
+        sssF32[1] = dy;
+        sssF32[2] = sssWidth;
+        sssF32[3] = maxDepthDelta;
+        sssF32[4] = sssW;
+        sssF32[5] = sssH;
+        sssF32[6] = 1 / sssW;
+        sssF32[7] = 1 / sssH;
+        sssU32[8] = numSamples >>> 0;
+        sssF32.set(kernel, 12);
+        device.queue.writeBuffer(targetBuf, 0, sssParamData);
       };
+      const pHRes = sssParamHRes || (sssParamHRes = { buffer: sssParamBufH });
+      const pVRes = sssParamVRes || (sssParamVRes = { buffer: sssParamBufV });
 
       // Horizontal pass: inputColorView -> sssTempView
       writePassParams(sssParamBufH, 1, 0);
       const pH = beginCompute(encoder, "sss-horiz", cfg);
       pH.setPipeline(sssPipeline);
-      pH.setBindGroup(
-        0,
-        device.createBindGroup({
-          layout: sssLayout,
-          entries: [
-            { binding: 0, resource: { buffer: sssParamBufH } },
-            { binding: 1, resource: inputColorView },
-            { binding: 2, resource: depthView },
-            { binding: 3, resource: normalRoughnessView },
-            { binding: 4, resource: ltcSamp },
-            { binding: 5, resource: sssTempView },
-          ],
-        })
-      );
+      pH.setBindGroup(0, getCachedBG("sss-horiz", sssLayout, [pHRes, inputColorView, depthView, normalRoughnessView, ltcSamp, sssTempView]));
       pH.dispatchWorkgroups(Math.ceil(sssW / 8), Math.ceil(sssH / 8), 1);
       pH.end();
 
@@ -1268,20 +1272,7 @@ interface HairSSSController {
       writePassParams(sssParamBufV, 0, 1);
       const pV = beginCompute(encoder, "sss-vert", cfg);
       pV.setPipeline(sssPipeline);
-      pV.setBindGroup(
-        0,
-        device.createBindGroup({
-          layout: sssLayout,
-          entries: [
-            { binding: 0, resource: { buffer: sssParamBufV } },
-            { binding: 1, resource: sssTempView },
-            { binding: 2, resource: depthView },
-            { binding: 3, resource: normalRoughnessView },
-            { binding: 4, resource: ltcSamp },
-            { binding: 5, resource: outputColorView },
-          ],
-        })
-      );
+      pV.setBindGroup(0, getCachedBG("sss-vert", sssLayout, [pVRes, sssTempView, depthView, normalRoughnessView, ltcSamp, outputColorView]));
       pV.dispatchWorkgroups(Math.ceil(sssW / 8), Math.ceil(sssH / 8), 1);
       pV.end();
 
@@ -1300,7 +1291,7 @@ interface HairSSSController {
       const packed = packAreaLights(input.areaLights);
       device.queue.writeBuffer(ltcLightBuf, 0, packed.buffer);
 
-      const u = new Float32Array(24);
+      const u = ltcUniformScratch;
       for (let i = 0; i < 16; i++) u[i] = input.invViewProj[i] ?? (i % 5 === 0 ? 1 : 0);
       u[16] = input.cameraPos[0] ?? 0;
       u[17] = input.cameraPos[1] ?? 1.5;
@@ -1313,25 +1304,11 @@ interface HairSSSController {
       device.queue.writeBuffer(ltcPassParamBuf, 0, u);
 
       if (!input.albedoView && !fallbackAlbedoInit && fallbackAlbedoTex) { fallbackAlbedoInit = true; device.queue?.writeTexture?.({ texture: fallbackAlbedoTex }, new Uint16Array([0x3c00, 0x3c00, 0x3c00, 0x3c00]), { bytesPerRow: 8 }, { width: 1, height: 1, depthOrArrayLayers: 1 }); }
+      const lpRes = ltcParamRes || (ltcParamRes = { buffer: ltcPassParamBuf });
+      const llRes = ltcLightRes || (ltcLightRes = { buffer: ltcLightBuf });
       const pass = beginCompute(encoder, "ltc-area-lights", input);
       pass.setPipeline(ltcPassPipeline);
-      pass.setBindGroup(
-        0,
-        device.createBindGroup({
-          layout: ltcPassLayout,
-          entries: [
-            { binding: 0, resource: { buffer: ltcPassParamBuf } },
-            { binding: 1, resource: { buffer: ltcLightBuf } },
-            { binding: 2, resource: input.inputColorView },
-            { binding: 3, resource: input.depthView },
-            { binding: 4, resource: input.normalRoughnessView },
-            { binding: 5, resource: input.albedoView || fallbackAlbedoView },
-            { binding: 6, resource: ltcView },
-            { binding: 7, resource: ltcSamp },
-            { binding: 8, resource: input.outputColorView },
-          ],
-        })
-      );
+      pass.setBindGroup(0, getCachedBG("ltc-area", ltcPassLayout, [lpRes, llRes, input.inputColorView, input.depthView, input.normalRoughnessView, input.albedoView || fallbackAlbedoView, ltcView, ltcSamp, input.outputColorView]));
       pass.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8), 1);
       pass.end();
       areaLightPassesRun++;
@@ -1459,7 +1436,8 @@ interface HairSSSController {
         if (ltcLightBuf && typeof ltcLightBuf.destroy === "function") ltcLightBuf.destroy();
         if (hairUniformBuf && typeof hairUniformBuf.destroy === "function") hairUniformBuf.destroy();
         if (fallbackAlbedoTex && typeof fallbackAlbedoTex.destroy === "function") fallbackAlbedoTex.destroy();
-        ltcTex = ltcView = ltcSamp = sssParamBufH = sssParamBufV = ltcPassParamBuf = ltcLightBuf = hairUniformBuf = fallbackAlbedoTex = fallbackAlbedoView = hairPipelineObj = hairLayout = null;
+        ltcTex = ltcView = ltcSamp = sssParamBufH = sssParamBufV = ltcPassParamBuf = ltcLightBuf = hairUniformBuf = fallbackAlbedoTex = fallbackAlbedoView = hairPipelineObj = hairLayout = sssParamHRes = sssParamVRes = ltcParamRes = ltcLightRes = null;
+        clearBGCache();
         fallbackAlbedoInit = false;
       },
       isDisposed: () => disposed,

@@ -27,10 +27,10 @@ struct Params {
 @group(0) @binding(1) var depthTex: texture_depth_2d;
 @group(0) @binding(2) var moverTex: texture_2d<f32>;
 @fragment fn fs(in: VOut) -> @location(0) vec4f {
+  let uv = in.pos.xy * P.size.zw;
   let dims = vec2i(textureDimensions(depthTex));
-  let px = clamp(vec2i(in.pos.xy), vec2i(0), dims - vec2i(1));
+  let px = clamp(vec2i(uv * vec2f(dims)), vec2i(0), dims - vec2i(1));
   let depth = textureLoad(depthTex, px, 0);
-  let uv = (vec2f(px) + 0.5) * P.size.zw;
   var world = P.invViewProj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
   world = world / world.w;
   var v = vec2f(0.0);
@@ -39,7 +39,8 @@ struct Params {
     if (prev.w > 0.0) { v = vec2f(prev.x / prev.w * 0.5 + 0.5, 0.5 - prev.y / prev.w * 0.5) - uv; }
   }
   if (P.settings.w > 0.5) {
-    let m = textureLoad(moverTex, px, 0);
+    let mDims = vec2i(textureDimensions(moverTex));
+    let m = textureLoad(moverTex, clamp(vec2i(uv * vec2f(mDims)), vec2i(0), mDims - vec2i(1)), 0);
     let surfaceW = (P.viewProj * vec4f(world.xyz, 1.0)).w;
     if (m.a < 0.0 && abs(m.b - surfaceW) <= 0.02 * abs(surfaceW) + 0.02) { v = m.xy; }
   }
@@ -141,7 +142,20 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
     const pipelines = new Map<string, any>();
     const layouts = new Map<string, any>();
     let targets: any = null;   // {w, h, tile, velocity, tileMax, neighbor, views...}
+    let bgCache: Record<string, { layout: any; res: any[]; bg: any }> = {};
+    const paramsRes = { buffer: paramsBuffer };
     let failed = false, disposed = false;
+    function cachedBG(slot: string, l: any, res: any[]): any {
+      const c = bgCache[slot];
+      if (c && c.layout === l && c.res.length === res.length) {
+        let ok = true;
+        for (let i = 0; i < res.length; i++) { if (c.res[i] !== res[i]) { ok = false; break; } }
+        if (ok) return c.bg;
+      }
+      const bg = device.createBindGroup({ layout: l, entries: res.map((resource, binding) => ({ binding, resource })) });
+      bgCache[slot] = { layout: l, res: res.slice(), bg };
+      return bg;
+    }
 
     function layout(key: string, entries: any[]): any {
       let l = layouts.get(key);
@@ -172,6 +186,7 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
       return targets;
     }
     function destroyTargets(): void {
+      bgCache = {};
       if (!targets) return;
       for (const k of ["velocity", "tileMax", "neighbor"]) targets[k].texture.destroy();
       targets = null;
@@ -198,23 +213,24 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
         const t = ensureTargets(width, height, plan.tile);
         fx.stats.motionBlur.frames++; if (moverView) fx.stats.motionBlur.moverFrames++;
         snapshot.set(invVP, 0); snapshot.set(prevVP, 16); snapshot.set(frame.viewProj, 32);
-        snapshot.set([eye[0], eye[1], eye[2], 0], 48); snapshot.set([forward[0], forward[1], forward[2], 0], 52);
-        snapshot.set([plan.strength, plan.maxBlur, 1, moverView ? 1 : 0], 56);
-        snapshot.set([width, height, 1 / width, 1 / height], 60);
+        snapshot[48] = eye[0]; snapshot[49] = eye[1]; snapshot[50] = eye[2]; snapshot[51] = 0;
+        snapshot[52] = forward[0]; snapshot[53] = forward[1]; snapshot[54] = forward[2]; snapshot[55] = 0;
+        snapshot[56] = plan.strength; snapshot[57] = plan.maxBlur; snapshot[58] = 1; snapshot[59] = moverView ? 1 : 0;
+        snapshot[60] = width; snapshot[61] = height; snapshot[62] = 1 / width; snapshot[63] = 1 / height;
         device.queue.writeBuffer(paramsBuffer, 0, snapshot);
 
         const velBGL = layout("velocity", [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } }, { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } }, tex(2)]);
         const unf = (n: number) => layout("tex" + n, Array.from({ length: n }, (_v, i) => tex(i)));
-        const velGroup = device.createBindGroup({ layout: velBGL, entries: [{ binding: 0, resource: { buffer: paramsBuffer } }, { binding: 1, resource: depthView }, { binding: 2, resource: moverView || dummyView }] });
+        const velGroup = cachedBG("vel", velBGL, [paramsRes, depthView, moverView || dummyView]);
         draw(encoder, "gosx-motion-velocity", t.velocity.view, pipeline("velocity:" + format, VELOCITY_WGSL, velBGL, "rgba16float"), velGroup);
         const tileBGL = unf(1);
         draw(encoder, "gosx-motion-tilemax", t.tileMax.view, pipeline("tile:" + plan.tile, tileWGSL(plan.tile), tileBGL, "rg16float"),
-          device.createBindGroup({ layout: tileBGL, entries: [{ binding: 0, resource: t.velocity.view }] }));
+          cachedBG("tile", tileBGL, [t.velocity.view]));
         draw(encoder, "gosx-motion-neighbor", t.neighbor.view, pipeline("neighbor", NEIGHBOR_WGSL, tileBGL, "rg16float"),
-          device.createBindGroup({ layout: tileBGL, entries: [{ binding: 0, resource: t.tileMax.view }] }));
+          cachedBG("neighbor", tileBGL, [t.tileMax.view]));
         const gatherBGL = unf(3);
         draw(encoder, "gosx-motion-gather", output, pipeline("gather:" + plan.tile + ":" + plan.samples + ":" + format, gatherWGSL(plan.tile, plan.samples), gatherBGL, format),
-          device.createBindGroup({ layout: gatherBGL, entries: [{ binding: 0, resource: input }, { binding: 1, resource: t.velocity.view }, { binding: 2, resource: t.neighbor.view }] }));
+          cachedBG("gather", gatherBGL, [input, t.velocity.view, t.neighbor.view]));
         return true;
       } catch (error: any) {
         failed = true;
