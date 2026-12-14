@@ -288,7 +288,7 @@
   "../js/scene3d-renderer-source-set.ts": 68,
   "../js/scene3d-selena-environment.test.ts": 26,
   "../js/scene3d-selena-lighting.test.ts": 61,
-  "../js/scene3d-selena-surface.test.ts": 78,
+  "../js/scene3d-selena-surface.test.ts": 77,
   "../js/scene3d-selena-texture-anisotropy.test.ts": 4,
   "../js/scene3d-selena-vertex-texture.test.ts": 35,
   "../js/scene3d-shader-clock.test.ts": 5,
