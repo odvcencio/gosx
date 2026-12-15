@@ -979,8 +979,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-webgl.js",
-      "sha256": "54ccd25a1d9e41dcf38a77c0589fbf6a58f31c4bbc41bb2e2b4ed0b48b8dc44d",
-      "size": 356388,
+      "sha256": "f814be443acb31b29fd26f63645f1eccc7a85540d5f429b40884ecd2ecf32df4",
+      "size": 356392,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true

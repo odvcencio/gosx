@@ -211,6 +211,10 @@ func shaderLocalEditsLanguage(code string, pinned map[string]bool, wgsl bool) []
 				continue
 			}
 			add(tokens[i+1].text)
+			// A parameter comma introduces a new declaration, possibly starting with out, inout, const, a precision qualifier or a struct type. Each parameter's type is visited separately.
+			if i < fn.body {
+				continue
+			}
 			// Commas in calls or initializers are not additional declarators.
 			depth := 0
 			for j := i + 2; j <= fn.end; j++ {

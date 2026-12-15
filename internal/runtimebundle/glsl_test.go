@@ -14,6 +14,27 @@ func applyShaderEdits(code string, edits []shaderEdit) string {
 	return code
 }
 
+func TestShaderLocalsKeepGLSLParameterQualifiers(t *testing.T) {
+	source := `vec3 shade(float incidentEnergy, out vec3 specularOutput, inout vec3 tangentInput, const highp float fresnel, mediump float roughness, in lowp vec3 coat) { float scaledEnergy = incidentEnergy * fresnel, extraEnergy = roughness; specularOutput = tangentInput * scaledEnergy; tangentInput += coat; return specularOutput + extraEnergy; }`
+	result := applyShaderEdits(source, shaderLocalEdits(source, nil))
+	for _, qualified := range []string{", out vec3", ", inout vec3", ", const highp float", ", mediump float", ", in lowp vec3"} {
+		if got := strings.Count(result, qualified); got != 1 {
+			t.Errorf("qualified parameter %q survived %d times, want exactly once in:\n%s", qualified, got, result)
+		}
+	}
+	for _, name := range []string{"incidentEnergy", "scaledEnergy", "extraEnergy"} {
+		if strings.Contains(result, name) {
+			t.Errorf("local/parameter name %q was not shortened in:\n%s", name, result)
+		}
+	}
+
+	source = "vec3 reflected(vec3 surface, Layer layer, out vec3 specular) { specular = surface; return specular; }"
+	result = applyShaderEdits(source, shaderLocalEdits(source, nil))
+	if !strings.Contains(result, ", Layer layer, out vec3 ") {
+		t.Errorf("parameter list was not retained in:\n%s", result)
+	}
+}
+
 func TestShaderLocalsPreserveInterfacesNumbersAndSwizzles(t *testing.T) {
 	source := `uniform float globalValue;
 vec4 sampleValue;
