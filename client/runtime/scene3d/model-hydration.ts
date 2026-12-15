@@ -1163,9 +1163,11 @@ function createSceneModelHydration(host: any, ...values: any[]) {
   }
 
   // Attachments (scene.Attachment): meshes of another glTF fixed to one joint
-  // of a model's skin. Each is authored where it sits on the model in its
-  // bind pose and is bound wholly to the joint, so the joint matrices that
-  // pose the body pose it, on the same frame, with no per-frame work.
+  // of a model's skin. By default each is authored where it sits on the model
+  // in its bind pose and is bound wholly to the joint. A named mesh may instead
+  // carry skin weights remapped onto the host skin's bind pose. Either way the
+  // joint matrices that pose the body pose it, on the same frame, with no
+  // per-frame work.
   async function sceneInstantiateModelAttachments(state: any, generation: any, model: any, asset: any, skinInstances: any, prefix: any, staged: any, objectIDs: any) {
     const list = Array.isArray(model.attachments) ? model.attachments : [];
     const hostObject = staged.objects.find(function(o: any) { return o && o._morphAnim && o.skin && o.vertices; });
@@ -1189,8 +1191,10 @@ function createSceneModelHydration(host: any, ...values: any[]) {
       const objects = gear && Array.isArray(gear.objects) ? gear.objects : [];
       for (let i = 0; i < objects.length; i += 1) {
         const raw = objects[i];
-        if (!raw || !raw.vertices || raw.skin || (attach.mesh && String(raw.id || "").indexOf(attach.mesh + "-prim-") !== 0)) continue;
-        const object = sceneInstantiateModelObject(sceneAttachmentBound(raw, bind), owner, prefix + "/" + attach.name, i, skinInstances);
+        if (!raw || !raw.vertices || (raw.skin && !attach.mesh) || (attach.mesh && String(raw.id || "").indexOf(attach.mesh + "-prim-") !== 0)) continue;
+        const bound = raw.skin ? sceneAttachmentSkin(raw, gear, asset, skinInstances[bind.skin], bind, attach.name) : sceneAttachmentBound(raw, bind);
+        if (!bound) continue;
+        const object = sceneInstantiateModelObject(bound, owner, prefix + "/" + attach.name, i, skinInstances);
         if (!object) continue;
         if (merging && !attach.material && !deformableTargetIds.has(object.id)) {
           const pieces = hostObject._gearPieces || (hostObject._gearPieces = Object.create(null));
@@ -1217,6 +1221,61 @@ function createSceneModelHydration(host: any, ...values: any[]) {
       }
     }
     return null;
+  }
+
+  // A copy of a skinned attachment with influences remapped by joint name onto
+  // the host skin (shared bind pose), or null if malformed or incompatible.
+  function sceneAttachmentSkin(raw: any, gear: any, asset: any, host: any, bind: any, name: any) {
+    function fail(reason: string): null { console.warn("[gosx] incompatible attachment skin", name, reason); return null; }
+    const v = raw && raw.vertices;
+    const source = raw && raw.skin;
+    if (!v || !source || !host) return fail("invalid skin");
+    if (!bind || !Number.isInteger(bind.slot) || bind.slot < 0 || !Number.isInteger(bind.skin)) return fail("invalid slot");
+    const count = v.count;
+    if (!Number.isInteger(count) || count <= 0 || !v.joints || !v.weights || v.joints.length !== count * 4 || v.weights.length !== count * 4) return fail("invalid skin");
+    const sJoints = source.joints, hJoints = host.joints, sIBM = source.inverseBindMatrices, hIBM = host.inverseBindMatrices;
+    if (!Array.isArray(sJoints) || !Array.isArray(hJoints) || !sIBM || !hIBM || sIBM.length !== 16 * sJoints.length || hIBM.length !== 16 * hJoints.length) return fail("invalid skin");
+    for (let j = 0; j < sJoints.length; j += 1) if (!Number.isInteger(sJoints[j]) || sJoints[j] < 0) return fail("invalid skin");
+    for (let j = 0; j < hJoints.length; j += 1) if (!Number.isInteger(hJoints[j]) || hJoints[j] < 0) return fail("invalid skin");
+    if (!gear || !Array.isArray(gear.nodes) || !asset || !Array.isArray(asset.nodes)) return fail("invalid skin");
+    const hostByName = new Map<string, number>();
+    for (let j = 0; j < hJoints.length; j += 1) {
+      const node = asset.nodes[hJoints[j]];
+      if (node && typeof node.name === "string") hostByName.set(node.name, hostByName.has(node.name) ? -1 : j);
+    }
+    const remap = new Map<number, number>();
+    const joints = new Float32Array(count * 4);
+    let boundUsed = false;
+    for (let vert = 0; vert < count; vert += 1) {
+      let sum = 0;
+      for (let k = 0; k < 4; k += 1) {
+        const idx = vert * 4 + k;
+        const weight = v.weights[idx];
+        if (typeof weight !== "number" || !Number.isFinite(weight) || weight < 0) return fail("nonfinite or negative weight");
+        sum += weight;
+        if (weight === 0) continue;
+        const slot = v.joints[idx];
+        if (!Number.isInteger(slot) || slot < 0 || slot >= sJoints.length) return fail("invalid slot");
+        let hostSlot = remap.get(slot);
+        if (hostSlot === undefined) {
+          const node = gear.nodes[sJoints[slot]];
+          const found = node && typeof node.name === "string" ? hostByName.get(node.name) : undefined;
+          if (found === undefined) return fail("unknown joint");
+          if (found < 0) return fail("ambiguous joint");
+          for (let e = 0; e < 16; e += 1) {
+            const a = sIBM[slot * 16 + e], b = hIBM[found * 16 + e];
+            if (typeof a !== "number" || typeof b !== "number" || !Number.isFinite(a) || !Number.isFinite(b) || Math.abs(a - b) > 1e-5) return fail("inverse-bind mismatch");
+          }
+          hostSlot = found;
+          remap.set(slot, hostSlot);
+        }
+        joints[idx] = hostSlot;
+        if (hostSlot === bind.slot) boundUsed = true;
+      }
+      if (Math.abs(sum - 1) > 1e-4) return fail("bad total weight");
+    }
+    if (!boundUsed) return fail("unused declared joint");
+    return Object.assign({}, raw, { skinIndex: bind.skin, skin: host, vertices: Object.assign({}, v, { joints }) });
   }
 
   // A copy of an attachment's primitive bound wholly to one joint.

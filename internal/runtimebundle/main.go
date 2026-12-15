@@ -1158,7 +1158,8 @@ func buildCompactedBundleWithMap(dir string, entry output, needMap bool) (builtB
 
 		raw := normalizeNewlines(string(data))
 		bodyForCompaction := raw
-		if entry.name == "bootstrap-feature-scene3d-webgl.js" {
+		// Compact the supported WebGL sources the same way in both bundles.
+		if entry.name == "bootstrap.js" || entry.name == "bootstrap-feature-scene3d-webgl.js" {
 			bodyForCompaction = compactBrowserSource(src, raw)
 		}
 		var lineOrigins []int
@@ -1286,7 +1287,8 @@ func buildCompactedTypeScriptChunkWithMap(dir string, entry output, needMap bool
 	buildSources := make([]string, len(raws))
 	for i, raw := range raws {
 		buildSources[i] = raw
-		if entry.name == "bootstrap-feature-scene3d-webgl.js" {
+		// Compact the supported WebGL sources the same way in both bundles.
+		if entry.name == "bootstrap.js" || entry.name == "bootstrap-feature-scene3d-webgl.js" {
 			buildSources[i] = compactBrowserSource(entry.sources[i], raw)
 		}
 	}
