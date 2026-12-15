@@ -296,7 +296,7 @@
     const first = rig.lastSerial < 0;
     rig.lastSerial = holder.serial;
     const dt = fresh ? data.dt : 0;
-    const chains = rig.ik, looks = rig.lookAt, v = ikV;
+    const chains = rig.ik, looks = rig.lookAt;
     for (let i = 0; i < chains.length; i++) chains[i].input = null;
     for (let i = 0; i < looks.length; i++) looks[i].input = null;
     for (let k = 0; k < data.ikCount; k++) {
@@ -388,6 +388,15 @@
       const c = looks[i];
       if (!c.valid) continue;
       if (c.input) ikLookAt(m, c, c.input.target[0], c.input.target[1], c.input.target[2], c.input.weight);
+    }
+  }
+
+  function agReadSolvedPose(m: any, rig: any) {
+    if (!rig) return;
+    const chains = rig.ik, looks = rig.lookAt, v = ikV;
+    for (let i = 0; i < looks.length; i++) {
+      const c = looks[i];
+      if (!c.valid) continue;
       ikWorldRot(m.world, c.pivot * 16, ikP, 0);
       ikRotateVec(v, ikP[0], ikP[1], ikP[2], ikP[3], c.axisLocal[0], c.axisLocal[1], c.axisLocal[2]);
       ikPos(m, c.pivot, c.feedback, 0);

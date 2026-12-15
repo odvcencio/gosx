@@ -1070,6 +1070,43 @@ test("retargeting keeps the target's bone lengths (mascot proportions)", () => {
   near([(b[0] - a[0]) / len, (b[1] - a[1]) / len], [0.5, Math.sqrt(3) / 2], 1e-6, "direction carried");
 });
 
+test("bone pose overrides are reflected in IK and look-at feedback after hips rotation", () => {
+  const { api } = loadChunk();
+  const rig = { ...RIG, lookAt: RIG.lookAt.map((entry) => ({ ...entry, pivot: "head" })) };
+  assert.equal(rig.lookAt[0].pivot, "head");
+  const f = setup(api, base([]), { rig });
+  api.evaluate(f.m, f.holder);
+  const preLeftFoot = pos(f.m, 4);
+  const preHead = pos(f.m, 9);
+  const preFeedback3to5 = Array.from(f.holder.feedback.subarray(3, 6));
+  const preFeedback9to11 = Array.from(f.holder.feedback.subarray(9, 12));
+  near(preFeedback3to5, [0.1, 0.1, 0], 1e-5, "pre-override feedback 3..5");
+  near(preFeedback9to11, [0.1, 0.1, 0], 1e-5, "pre-override feedback 9..11");
+
+  f.step(base([], {
+    overrides: [
+      { bone: "hips", rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2], weight: 1 },
+      { bone: "spine", translation: [0, 0.26, 0], weight: 1 },
+    ],
+  }));
+  api.evaluate(f.m, f.holder);
+  near(Array.from(f.holder.feedback.subarray(6, 9)), pos(f.m, 4), 1e-5, "left-foot IK feedback matches final left foot transform");
+  near(Array.from(f.holder.feedback.subarray(3, 6)), preFeedback3to5, 1e-5, "feedback 3..5 unchanged by overrides");
+  near(Array.from(f.holder.feedback.subarray(9, 12)), preFeedback9to11, 1e-5, "feedback 9..11 unchanged by overrides");
+  near(Array.from(f.holder.feedback.subarray(3, 6)), [0.1, 0.1, 0], 1e-5, "feedback 3..5 remains pre-override value");
+  near(Array.from(f.holder.feedback.subarray(9, 12)), [0.1, 0.1, 0], 1e-5, "feedback 9..11 remains pre-override value");
+  near(Array.from(f.holder.feedback.subarray(21, 24)), pos(f.m, 9), 1e-5, "look-at pivot feedback matches head transform");
+  near(Array.from(f.holder.feedback.subarray(24, 27)), [1, 0, 0], 1e-5, "forward feedback after 90-degree hips Y rotation");
+
+  f.step(base([]));
+  api.evaluate(f.m, f.holder);
+  near(pos(f.m, 4), preLeftFoot, 1e-5, "clearing overrides restores original left-foot endpoint");
+  near(pos(f.m, 9), preHead, 1e-5, "clearing overrides restores original head endpoint");
+  near(Array.from(f.holder.feedback.subarray(6, 9)), pos(f.m, 4), 1e-5, "left-foot IK feedback matches restored left foot");
+  near(Array.from(f.holder.feedback.subarray(21, 24)), pos(f.m, 9), 1e-5, "look-at pivot feedback matches restored head");
+  near(Array.from(f.holder.feedback.subarray(24, 27)), [0, 0, 1], 1e-5, "forward feedback restored after clearing overrides");
+});
+
 test("bone pose overrides drive local and world-space rotations and propagate children", () => {
   const { api } = loadChunk();
   // Rotate spine (node 8) 90 degrees about +Z: Head (node 9, child +0.5 Y) moves to (-0.5, +1.1, 0).

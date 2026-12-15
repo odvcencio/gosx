@@ -283,8 +283,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-animation-graph.js",
-      "sha256": "e38c683f79362aee6c06becd04fb3c054bfc87de8486cbf59af31c27ca9a1f14",
-      "size": 64408,
+      "sha256": "d280cd8c3c57372a97e0b7b4dfc2f8f8f8493df7c734cb01d9f6c7974e2cda8b",
+      "size": 64521,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true

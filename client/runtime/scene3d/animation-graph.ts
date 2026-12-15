@@ -925,6 +925,8 @@
     agSolveIK(m, holder, rig);
     agApplyOverrides(m, holder, rig, root);
     agSolveSprings(m, holder, rig);
+    // Read final transforms after overrides/springs so IK/look-at feedback is not stale.
+    agReadSolvedPose(m, rig);
     agSkin(m, root);
     m.posed = true;
     m.posedSerial = holder.serial;
