@@ -48,7 +48,7 @@ const WGSL_POST_GTAO_DENOISE_FRAGMENT = [
   "let cd = ca.g; let blur = clamp(params.settings.z, 0.0, 2.0); var os = ca.r; var ws = 1.0;",
   "if (blur > 0.01) { let su = params.settings.xy * blur; for (var y = -1; y <= 1; y = y + 1) { for (var x = -1; x <= 1; x = x + 1) { if (x == 0 && y == 0) { continue; } let s = textureSampleLevel(aoTex, linearSamp, clamp(uv + vec2f(f32(x), f32(y)) * su, vec2f(0.0), vec2f(1.0)), 0.0); let depthDiff = abs(s.g - cd) / max(cd, 0.25); let w = exp(-0.5 * f32(x * x + y * y)) * exp(-depthDiff * 24.0); os += s.r * w; ws += w; } } }",
   "let ao = clamp(os / max(ws, 1e-4), 0.04, 1.0); let ac = max(params.ambientColor.rgb, vec3f(0.0)); let ae = min(sc.rgb, ac); let direct = max(sc.rgb - ae, vec3f(0.0)); let directProtection = clamp(params.ambientColor.w, 0.0, 1.0);",
-  "let occludedAmbient = mix(ae, ae * ao, clamp(params.settings.w, 0.0, 1.0) * directProtection); return vec4f(direct + occludedAmbient, sc.a); }",
+  "let mb = vec3f(ao) / (vec3f(ao) + (1.0 - ao) * (1.0 - clamp(ae, vec3f(0.0), vec3f(0.95)))); let occludedAmbient = mix(ae, ae * mb, clamp(params.settings.w, 0.0, 1.0) * directProtection); return vec4f(direct + occludedAmbient, sc.a); }",
 ].join("\n");
 
 function wgpuPostCachedBG(c: any, k: string, dev: any, l: any, res: any[]) {

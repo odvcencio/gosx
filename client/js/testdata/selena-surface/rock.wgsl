@@ -34,9 +34,9 @@ fn selenaSurface(selenaGeo : SelenaSurfaceGeo) -> SelenaSurface {
   let selenaOut_metallic = 0.0;
   let selenaOut_occlusion = 0.9;
   let selenaOut_emissive = vec3<f32>(0.0, 0.0, 0.0);
-  let selenaOut_clearcoat = 0.0;
+  let selenaOut_clearcoat = selenaOut_metallic;
   let selenaOut_clearcoatRoughness = 0.03;
-  let selenaOut_sheen = 0.0;
-  let selenaOut_transmission = 0.0;
+  let selenaOut_sheen = selenaOut_metallic;
+  let selenaOut_transmission = selenaOut_metallic;
   return SelenaSurface(selenaOut_baseColor, selenaOut_alpha, selenaOut_normal, selenaOut_roughness, selenaOut_metallic, selenaOut_occlusion, selenaOut_emissive, selenaOut_clearcoat, selenaOut_clearcoatRoughness, selenaOut_sheen, selenaOut_transmission);
 }

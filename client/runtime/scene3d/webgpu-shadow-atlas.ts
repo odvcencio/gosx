@@ -24,17 +24,9 @@ if (a.x >= a.y && a.x >= a.z) { return select(1u, 0u, d.x >= 0.0); }
 if (a.y >= a.x && a.y >= a.z) { return select(3u, 2u, d.y >= 0.0); }
 return select(5u, 4u, d.z >= 0.0);
 }
-fn shadowAtlasParaboloid(atlas: texture_depth_2d_array, samp: sampler_comparison, light: ShadowAtlasLight, tileBase: u32, tiles: array<ShadowAtlasTile, 64>, worldPos: vec3f, atlasTexel: f32) -> f32 {
-let rel = worldPos - light.posRange.xyz; let dist = length(rel); let rng = max(light.posRange.w, 0.001);
-if (dist <= 0.0001 || dist >= rng) { return 1.0; }
-let dir = rel / dist; let tile = tiles[tileBase + select(1u, 0u, dir.z >= 0.0)];
-let dn = abs(dir.z) + 1.0; let pUV = vec2f(dir.x / dn * 0.5 + 0.5, 0.5 - dir.y / dn * 0.5);
-return shadowAtlasPCF4(atlas, samp, tile.uvRect.xy + pUV * tile.uvRect.zw, tile, atlasTexel, 1.0, clamp(dist / rng - tile.params.x, 0.0, 1.0));
-}
 fn shadowAtlasFactor(atlas: texture_depth_2d_array, samp: sampler_comparison, light: ShadowAtlasLight, tiles: array<ShadowAtlasTile, 64>, worldPos: vec3f, viewDepth: f32, atlasTexel: f32) -> f32 {
 if (light.tileCount == 0u) { return 1.0; }
 if (light.kind == 2u) { return shadowAtlasSampleTile(atlas, samp, tiles[light.tileStart + min(shadowAtlasPointCubeFace(worldPos - light.posRange.xyz), light.tileCount - 1u)], worldPos, atlasTexel); }
-if (light.kind == 3u) { return shadowAtlasParaboloid(atlas, samp, light, light.tileStart, tiles, worldPos, atlasTexel); }
 var c = 0u;
 if (light.kind == 0u && light.tileCount > 1u) { for (var k = 0u; k + 1u < light.tileCount; k++) { if (viewDepth >= tiles[light.tileStart + k].params.z) { c = k + 1u; } } }
 var factor = shadowAtlasSampleTile(atlas, samp, tiles[light.tileStart + c], worldPos, atlasTexel);
@@ -192,7 +184,7 @@ function wgpuBuildShadowTileData(req: any, size: number, cam: any, viewMatrix: F
   } else if (req.kind === "point") {
     const px = sceneNumber(req.light.x, 0), py = sceneNumber(req.light.y, 0), pz = sceneNumber(req.light.z, 0);
     const range = Math.max(0.5, sceneNumber(req.light.range, 25));
-    const faceMats = req.tileCount === 6 ? wgpuPointFaceMatrices(px, py, pz, range) : [new Float32Array(16), new Float32Array(16)];
+    const faceMats = wgpuPointFaceMatrices(px, py, pz, range);
     for (let f = 0; f < req.tileCount; f++) {
       matrices.push(faceMats[f]);
       splitFars.push(range);
@@ -252,7 +244,7 @@ function wgpuPlanShadowAtlas(lights: any[], camera: any, viewMatrix: Float32Arra
     allocatedLights.push({
       lightIndex: req.lightIndex,
       kind: req.kind,
-      kindCode: req.kind === "directional" ? 0 : (req.kind === "point" ? (req.tileCount === 2 ? 3 : 2) : 1),
+      kindCode: req.kind === "directional" ? 0 : (req.kind === "point" ? 2 : 1),
       tileStart,
       tileCount: coords.length,
       x: sceneNumber(req.light.x, 0),
@@ -297,8 +289,9 @@ function wgpuPackShadowAtlasUniforms(plan: any, buffer?: ArrayBuffer): ArrayBuff
 function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = SCENE_WEBGPU_SHADOW_ATLAS_DEFAULT_SIZE) {
   let tex: any = null, view: any = null, rView: any = null, allocSize = 0, uBuf: any = null, init = false, clearPipe: any = null;
   const scratchU = new ArrayBuffer(6672);
+  const scratchU32 = new Uint32Array(scratchU); let lastUHash: number | null = null;
   let tileCache: Record<string, string> = {}, lastStats = { totalTiles: 0, renderedTiles: 0, cachedTiles: 0 };
-  const resetCache = () => { init = false; tileCache = {}; };
+  const resetCache = () => { init = false; tileCache = {}; lastUHash = null; };
   function ensureAtlas(size: number) {
     const limit = (device.limits && device.limits.maxTextureDimension2D) || 8192;
     const want = wgpuNormalizeShadowAtlasSize(Math.min(limit, maxSize, size));
@@ -319,7 +312,13 @@ function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = SCENE_WEBG
     ensureAtlas,
     renderView: () => rView, atlasView: () => view, atlasSize: () => allocSize,
     uniformBuffer: () => uBuf || (uBuf = device.createBuffer({ label: "gosx-shadow-atlas-uniforms", size: 6672, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })),
-    uploadPlan: function(plan: any) { wgpuPackShadowAtlasUniforms(plan, scratchU); device.queue.writeBuffer(this.uniformBuffer(), 0, scratchU); },
+    uploadPlan: function(plan: any) {
+      wgpuPackShadowAtlasUniforms(plan, scratchU);
+      let h = 2166136261;
+      for (let i = 0; i < 1668; i++) h = Math.imul(h ^ scratchU32[i], 16777619);
+      if (lastUHash === h) return;
+      lastUHash = h; device.queue.writeBuffer(this.uniformBuffer(), 0, scratchU);
+    },
     renderTiles: function(encoder: any, plan: any, renderTileFn: (tile: any, atlasView: any, index: number) => void, opts?: { staticHash?: string; dynamicHash?: string; hasDynamicCasters?: boolean }) {
       const tiles = plan && plan.tiles;
       if (!encoder || !tiles || !tiles.length) return 0;

@@ -173,37 +173,32 @@ function sceneWebGPUSelenaStageConstants(material: any, stage: "fragment" | "ver
   const surface = sceneWebGPUSelenaSurfaceMeta(material);
   if (!surface) return undefined;
   const out: Record<string, number> = {};
-  const specs = sceneWebGPUSelenaOverrideSpecs(material);
-  const specByName: Record<string, any> = {};
-  for (const spec of specs) {
-    specByName[String(spec.name).trim()] = spec;
-    if (!sceneWebGPUSelenaStageMatches(spec.stage, stage)) continue;
+  const specByName: Record<string, [string, string, boolean]> = {};
+  for (const spec of sceneWebGPUSelenaOverrideSpecs(material)) {
     const name = String(spec.name).trim();
-    const typeName = typeof spec.type === "string" && spec.type ? spec.type.trim() : "f32";
-    const raw = spec.value !== undefined && spec.value !== null ? spec.value : spec.default;
-    const n = sceneWebGPUSelenaNormalizeConstantValue(typeName, raw !== undefined ? raw : 0);
-    if (n === null) continue;
-    const key = spec.id !== undefined && spec.id !== null && Number.isFinite(Number(spec.id)) ? String(Math.trunc(Number(spec.id))) : name;
-    out[key] = n;
+    const t = typeof spec.type === "string" && spec.type ? spec.type.trim() : "f32";
+    const k = spec.id != null && Number.isFinite(Number(spec.id)) ? String(Math.trunc(Number(spec.id))) : name;
+    const ok = sceneWebGPUSelenaStageMatches(spec.stage, stage);
+    specByName[name] = [k, t, ok];
+    if (!ok) continue;
+    const n = sceneWebGPUSelenaNormalizeConstantValue(t, spec.value ?? spec.default ?? 0);
+    if (n !== null) out[k] = n;
   }
-  const precomputed = surface.stageConstants && surface.stageConstants[stage];
+  const precomputed = surface.stageConstants?.[stage];
   if (precomputed && typeof precomputed === "object") {
     for (const k of Object.keys(precomputed)) {
-      const n = sceneWebGPUSelenaNormalizeConstantValue("f32", precomputed[k]);
-      if (n !== null) out[k] = n;
+      const info = specByName[k], n = sceneWebGPUSelenaNormalizeConstantValue(info ? info[1] : "f32", precomputed[k]);
+      if (n !== null) out[info ? info[0] : k] = n;
     }
   }
   const overridesBag = (material && (material.overrideConstants || material.shaderOverrides)) || null;
   for (const bag of [overridesBag, extraConstants || null]) {
     if (!bag || typeof bag !== "object") continue;
-    for (const rawKey of Object.keys(bag)) {
-      const spec = specByName[rawKey];
-      if (spec && !sceneWebGPUSelenaStageMatches(spec.stage, stage)) continue;
-      const typeName = spec && typeof spec.type === "string" ? spec.type : (typeof bag[rawKey] === "boolean" ? "bool" : "f32");
-      const n = sceneWebGPUSelenaNormalizeConstantValue(typeName, bag[rawKey]);
-      if (n === null) continue;
-      const key = spec && spec.id !== undefined && spec.id !== null && Number.isFinite(Number(spec.id)) ? String(Math.trunc(Number(spec.id))) : rawKey;
-      out[key] = n;
+    for (const k of Object.keys(bag)) {
+      const info = specByName[k];
+      if (info && !info[2]) continue;
+      const n = sceneWebGPUSelenaNormalizeConstantValue(info ? info[1] : (typeof bag[k] === "boolean" ? "bool" : "f32"), bag[k]);
+      if (n !== null) out[info ? info[0] : k] = n;
     }
   }
   return Object.keys(out).length > 0 ? out : undefined;
@@ -292,7 +287,7 @@ let coverage = finalOpacity * gosxS.alpha;
 let blendOpacity = coverage;
 var roughness = clamp(gosxS.roughness, 0.04, 1.0);
 roughness = gsxSpecularRoughness(normalize(gosxS.normal), roughness, vec2f(material.specularAAVariance, material.volume.w));
-let volumePathLength = volumeThickness(in.uv);
+let volumePathLength = volumeThickness(in.uv) * volumeThicknessScale(gosxObject.model);
 var metalness = clamp(gosxS.metallic, 0.0, 1.0);
 var ambientOcclusion = clamp(gosxS.occlusion, 0.0, 1.0);
 let emissiveStrength = 1.0;

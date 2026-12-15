@@ -16,16 +16,16 @@ var<workgroup> sums: array<f32, 256>;
         let grid = vec2f(f32(cell % 64u), f32(cell / 64u));
         let px = vec2i(min((grid + vec2f(0.5)) / 64.0 * size, size - vec2f(1.0)));
         let c = textureLoad(scene, px, 0).rgb;
-        sum = sum + log2(max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.0001));
+        let d = (grid + vec2f(0.5)) / 64.0 - vec2f(0.5); sum += log2(clamp(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.0001, 64.0)) * exp(-dot(d, d) * 6.0);
     }
     sums[index] = sum;
     workgroupBarrier();
     for (var stride = 128u; stride > 0u; stride = stride / 2u) {
-        if (index < stride) { sums[index] = sums[index] + sums[index + stride]; }
+        if (index < stride) { sums[index] += sums[index + stride]; }
         workgroupBarrier();
     }
     if (index == 0u) {
-        let average = exp2(sums[0] / 4096.0);
+        let average = exp2(sums[0] / 1802.529236);
         let best = clamp(params.key / max(average, 0.0001) * exp2(params.compensation), params.minExposure, params.maxExposure);
         var current = state.exposure;
         if (params.reset > 0.5 || state.valid < 0.5 || !(current > 0.0)) { current = best; }

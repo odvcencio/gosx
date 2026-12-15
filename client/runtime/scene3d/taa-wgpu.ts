@@ -325,7 +325,7 @@ let hTx = hPx(hU, oSz);
 var hSm: vec4f;
 if (dil) { hSm = textureLoad(hT, hTx, 0); }
 else if (reactive > 0.0) { hSm = taaHist(hU); }
-else { hSm = sHist(hU, vec2f(oSz)); }
+else { hSm = max(sHist(hU, vec2f(oSz)), vec4f(0.0)); }
 let hSig = vec4f(toYCoCg(hSm.rgb), hSm.a);
 let bounded = clamp(hSig, low, high);
 var cf = 0.0; var hTr = 1.0; var cSc = 8.0;

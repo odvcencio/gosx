@@ -536,7 +536,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
   let pipelines: any = {};
   const shaderModules: any = {};
   let target: any = { format: "", sampleCount: 1, specular: false };
-  let config: any = null;
+  let config: any = null, visOnes: Uint32Array | null = null;
   let argsBuffer: any = null;
   let argsCapacity = 0;
   let hzb: any = null;
@@ -839,9 +839,9 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
   }
 
   function resetVisibility(): void {
-    for (let i = 0; i < frameBatches.length; i++) {
-      const state = frameBatches[i];
-      device.queue.writeBuffer(state.visibility, 0, new Uint32Array(state.count).fill(1));
+    for (let i = 0; i < frameBatches.length; i++) { const state = frameBatches[i];
+      if (!visOnes || visOnes.length < state.count) visOnes = new Uint32Array(state.count).fill(1);
+      device.queue.writeBuffer(state.visibility, 0, visOnes, 0, state.count);
     }
   }
 

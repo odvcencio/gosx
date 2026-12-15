@@ -119,6 +119,7 @@ type bloomConfig struct {
 type toneMapConfig struct {
 	mode     string
 	exposure float64
+	contrast float64
 }
 
 // buildBloomPipelines constructs the three bloom pipelines (bright pass +
@@ -448,6 +449,7 @@ func resolveToneMapConfig(b engine.RenderBundle) toneMapConfig {
 	cfg := toneMapConfig{
 		mode:     strings.TrimSpace(b.Environment.ToneMapping),
 		exposure: b.Environment.Exposure,
+		contrast: 1,
 	}
 	if cfg.mode == "" {
 		cfg.mode = "aces"
@@ -465,6 +467,9 @@ func resolveToneMapConfig(b engine.RenderBundle) toneMapConfig {
 		}
 		if value, ok := effect.Params["exposure"]; ok && value > 0 {
 			cfg.exposure = value
+		}
+		if value, ok := effect.Params["contrast"]; ok && value > 0 {
+			cfg.contrast = value
 		}
 		return cfg
 	}
@@ -500,13 +505,17 @@ func (r *Renderer) configureToneMap(cfg toneMapConfig) {
 	if exposure <= 0 {
 		exposure = 1
 	}
+	contrast := cfg.contrast
+	if contrast <= 0 {
+		contrast = 1
+	}
 	bloom := r.bloom.paramsCache.value
 	var encodeSRGB float32
 	if r.srgbColors && (r.surfaceFormat == gpu.FormatBGRA8Unorm || r.surfaceFormat == gpu.FormatRGBA8Unorm) {
 		encodeSRGB = 1
 	}
 	next := [12]float32{bloom[0], bloom[1], bloom[2], bloom[3],
-		toneMapModeCode(cfg.mode), float32(exposure), 0, 0,
+		toneMapModeCode(cfg.mode), float32(exposure), float32(contrast), 0,
 		encodeSRGB, 1, 1, 0} // display encoding, clamp negative inputs, opaque alpha
 	if r.bloom.presentValid && r.bloom.presentCache == next {
 		return

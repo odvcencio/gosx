@@ -113,7 +113,7 @@ func TestSelenaLightingModuleCompilesAndLoads(t *testing.T) {
 	if len(layout.Textures) != 2 || layout.Textures[0].Engine != "shadowMap0" || layout.Textures[1].Dimension != "depth2d-array" {
 		t.Fatalf("textures = %+v", layout.Textures)
 	}
-	file, err := builder.Build(source, builder.Options{Path: "scene-lit.sel", Targets: []selena.Target{selena.TargetWGSL, selena.TargetGLES}, Modules: []materiallib.Module{materiallib.Lighting}})
+	file, err := builder.Build(source, builder.Options{Path: "scene-lit.sel", Targets: []selena.Target{selena.TargetWGSL, selena.TargetGLES}, Modules: []materiallib.Module{materiallib.Lighting}, Optimize: true})
 	if err != nil {
 		t.Fatal(err)
 	}

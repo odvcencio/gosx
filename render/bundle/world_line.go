@@ -179,8 +179,16 @@ func worldLineVertexCount(b engine.RenderBundle) int {
 
 func (r *Renderer) ensureWorldLineBuffers(positions, colors []byte, vertexCount int) (*worldLineResources, error) {
 	if cached := r.worldLineCache; cached != nil && cached.positionLen == len(positions) && cached.colorLen == len(colors) {
-		r.device.Queue().WriteBuffer(cached.positions, 0, positions)
-		r.device.Queue().WriteBuffer(cached.colors, 0, colors)
+		posH, colH := bytesHash64(positions), bytesHash64(colors)
+		if !cached.haveHashes || cached.posHash != posH {
+			r.device.Queue().WriteBuffer(cached.positions, 0, positions)
+		}
+		if !cached.haveHashes || cached.colorHash != colH {
+			r.device.Queue().WriteBuffer(cached.colors, 0, colors)
+		}
+		cached.posHash = posH
+		cached.colorHash = colH
+		cached.haveHashes = true
 		cached.vertexCount = vertexCount
 		return cached, nil
 	}
@@ -210,6 +218,9 @@ func (r *Renderer) ensureWorldLineBuffers(positions, colors []byte, vertexCount 
 		positionLen: len(positions),
 		colorLen:    len(colors),
 		vertexCount: vertexCount,
+		posHash:     bytesHash64(positions),
+		colorHash:   bytesHash64(colors),
+		haveHashes:  true,
 	}
 	r.worldLineCache = res
 	r.device.Queue().WriteBuffer(posBuf, 0, positions)
