@@ -14,19 +14,22 @@ import (
 // one clobbering another. On a host with a shared mixer the bus is the page
 // mixer's bus, and its state lives there.
 type Bus struct {
-	id           string
-	host         Host
-	gain         GainNode // local buses only
-	parent       Node     // local buses only
-	graph        *BusGraph
-	shared       MixerBus // set when the page mixer owns the bus
-	filter       BiquadFilterNode
-	filterActive bool
-	reverbSend   GainNode
-	wetGain      GainNode
-	volume       float64
-	muted        bool
-	ducks        map[string]float64
+	id            string
+	host          Host
+	gain          GainNode // local buses only
+	parent        Node     // local buses only
+	graph         *BusGraph
+	shared        MixerBus // set when the page mixer owns the bus
+	filter        BiquadFilterNode
+	filterActive  bool
+	limiter       CompressorNode
+	limiterActive bool
+	limiterConfig LimiterConfig
+	reverbSend    GainNode
+	wetGain       GainNode
+	volume        float64
+	muted         bool
+	ducks         map[string]float64
 }
 
 // ID returns the bus's manifest ID.
@@ -178,12 +181,19 @@ func (b *Bus) rewireLocal() {
 	if b.filter != nil {
 		b.filter.Disconnect()
 	}
-	if b.filterActive && b.filter != nil {
-		b.gain.Connect(b.filter)
-		b.filter.Connect(b.parent)
-	} else {
-		b.gain.Connect(b.parent)
+	if b.limiter != nil {
+		b.limiter.Disconnect()
 	}
+	var out Node = b.gain
+	if b.filterActive && b.filter != nil {
+		out.Connect(b.filter)
+		out = b.filter
+	}
+	if b.limiterActive && b.limiter != nil {
+		out.Connect(b.limiter)
+		out = b.limiter
+	}
+	out.Connect(b.parent)
 	if b.reverbSend != nil {
 		b.gain.Connect(b.reverbSend)
 	}
@@ -255,6 +265,98 @@ func (b *Bus) ClearFilter() error {
 		b.rewireLocal()
 	}
 	return nil
+}
+
+// SetLimiter inserts or updates a WebAudio DynamicsCompressorNode acting as a
+// peak limiter in series on this bus. Passing a zero LimiterConfig uses
+// DefaultLimiterConfig.
+func (b *Bus) SetLimiter(cfg LimiterConfig) error {
+	if b == nil {
+		return errors.New("audio: nil bus")
+	}
+	cfg, err := audiohost.NormalizeLimiterConfig(cfg)
+	if err != nil {
+		return err
+	}
+	if b.shared != nil {
+		lb, ok := b.shared.(LimitableMixerBus)
+		if !ok {
+			return errors.New("audio: shared bus does not support limiters")
+		}
+		if err := lb.SetLimiter(cfg); err != nil {
+			return err
+		}
+		b.limiterConfig = cfg
+		b.limiterActive = true
+		return nil
+	}
+	if b.graph != nil {
+		b.graph.mu.Lock()
+		defer b.graph.mu.Unlock()
+	}
+	if b.host == nil {
+		return errors.New("audio: bus has no host")
+	}
+	if b.limiter == nil {
+		c := b.host.CreateCompressor()
+		if c == nil {
+			return errors.New("audio: host failed to create limiter compressor")
+		}
+		b.limiter = c
+	}
+	b.limiter.Configure(cfg.Threshold, cfg.Ratio, cfg.Attack, cfg.Release)
+	if kn, ok := b.limiter.(KneeCompressorNode); ok {
+		kn.SetKnee(cfg.Knee)
+	}
+	b.limiterConfig = cfg
+	if !b.limiterActive {
+		b.limiterActive = true
+		b.rewireLocal()
+	}
+	return nil
+}
+
+// ClearLimiter bypasses and removes any active peak limiter on this bus.
+func (b *Bus) ClearLimiter() error {
+	if b == nil {
+		return nil
+	}
+	if b.shared != nil {
+		if lb, ok := b.shared.(LimitableMixerBus); ok {
+			if err := lb.ClearLimiter(); err != nil {
+				return err
+			}
+		}
+		b.limiterActive = false
+		b.limiterConfig = LimiterConfig{}
+		return nil
+	}
+	if b.graph != nil {
+		b.graph.mu.Lock()
+		defer b.graph.mu.Unlock()
+	}
+	if b.limiterActive {
+		b.limiterActive = false
+		b.limiterConfig = LimiterConfig{}
+		b.rewireLocal()
+	}
+	return nil
+}
+
+// Limiter returns this bus's active peak limiter configuration and whether a
+// limiter is currently enabled on the bus.
+func (b *Bus) Limiter() (LimiterConfig, bool) {
+	if b == nil {
+		return LimiterConfig{}, false
+	}
+	if b.graph != nil && b.shared == nil {
+		b.graph.mu.Lock()
+		defer b.graph.mu.Unlock()
+	}
+	if !b.limiterActive {
+		return LimiterConfig{}, false
+	}
+	return b.limiterConfig, true
 }
 
 func (b *Bus) hasReverbSend() bool {

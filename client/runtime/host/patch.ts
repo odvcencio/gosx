@@ -44,6 +44,13 @@
   // in its place. A <tbody> the author wrote has no mark and counts as itself.
   var IMPLICIT_ATTR = "data-gosx-implicit";
 
+  // Placeholder comment emitted by SSR for an empty text node that has
+  // following siblings. HTML parsers drop empty text nodes between tags, which
+  // would shift later sibling indices relative to the Go VDOM; counting this
+  // marker as an effective child preserves sibling indices, and SetText
+  // replaces it in-place with a live Text node.
+  var EMPTY_TEXT_MARKER = "gosx-empty-text";
+
   // Namespaces for elements created after load. document.createElement always
   // makes an HTML element, so <svg> and <path> created that way draw nothing.
   var HTML_NS = "http://www.w3.org/1999/xhtml";
@@ -329,7 +336,7 @@
     for (; raw < total; raw++) {
       var child = children[raw];
       var kind = child.nodeType;
-      if (kind !== elementType && kind !== textType) continue;
+      if (kind !== elementType && kind !== textType && !isEmptyTextMarker(child)) continue;
       if (count === index) {
         entry.cursorIndex = index;
         entry.cursorRaw = raw;
@@ -530,10 +537,22 @@
   }
 
   /**
-   * Return the "effective" child list of a node — elements and text nodes,
-   * excluding comment nodes and other non-renderable nodes.  This matches the
-   * child list the Go VDOM sees. A table's list reads through its marked
-   * implicit <tbody> (see IMPLICIT_ATTR).
+   * True for an SSR placeholder comment standing in for an empty text node.
+   *
+   * @param {any} node
+   * @returns {boolean}
+   */
+  function isEmptyTextMarker(node: any): boolean {
+    return node !== null &&
+      node.nodeType === Node.COMMENT_NODE &&
+      node.data === EMPTY_TEXT_MARKER;
+  }
+
+  /**
+   * Return the "effective" child list of a node — elements, text nodes, and
+   * SSR empty-text markers, excluding ordinary comment nodes and other
+   * non-renderable nodes. This matches the child list the Go VDOM sees. A
+   * table's list reads through its marked implicit <tbody> (see IMPLICIT_ATTR).
    *
    * @param {Node} node
    * @returns {Node[]}
@@ -552,7 +571,8 @@
         appendEffectiveChildren(result, child, false);
       } else if (
         child.nodeType === Node.ELEMENT_NODE ||
-        child.nodeType === Node.TEXT_NODE
+        child.nodeType === Node.TEXT_NODE ||
+        isEmptyTextMarker(child)
       ) {
         result.push(child);
       }
@@ -586,6 +606,12 @@
 
     switch (op.kind) {
       case PATCH_SET_TEXT:
+        if (isEmptyTextMarker(target)) {
+          if (replaceEmptyTextMarker(target, op.text)) {
+            dropParentChildState(root, op.path);
+          }
+          break;
+        }
         applySetText(target, op);
         // textContent replaces every child of an element target.
         dropChildState(entry);
@@ -680,6 +706,26 @@
     // For text nodes, textContent sets the node's data.
     // For elements, it replaces all children with a single text node.
     target.textContent = op.text;
+  }
+
+  /**
+   * Replace an SSR empty-text comment marker in-place with a real Text node
+   * carrying `text`. Setting textContent directly on a comment node would
+   * leave an invisible comment and break marker recognition.
+   *
+   * @param {any} marker
+   * @param {any} text
+   * @returns {boolean}
+   */
+  function replaceEmptyTextMarker(marker: any, text: any): boolean {
+    var parent = marker && marker.parentNode;
+    if (!parent) return false;
+    var doc = parent.ownerDocument || marker.ownerDocument ||
+      (typeof document !== "undefined" ? document : null);
+    if (!doc || typeof doc.createTextNode !== "function") return false;
+    var textNode = doc.createTextNode(text == null ? "" : String(text));
+    parent.replaceChild(textNode, marker);
+    return true;
   }
 
   /**

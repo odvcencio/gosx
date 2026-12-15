@@ -604,7 +604,7 @@ func CopyTree(src, dst string, root Root, cfg Config) error {
 		if stat.IsDir() {
 			return os.MkdirAll(filepath.Join(dst, filepath.FromSlash(within)), 0755)
 		}
-		if !stat.Mode().IsRegular() || strings.HasSuffix(stat.Name(), "_test.go") {
+		if !stat.Mode().IsRegular() || strings.HasSuffix(stat.Name(), "_test.go") || (root == RootPublic && strings.HasSuffix(stat.Name(), ".go")) {
 			return nil
 		}
 		target := filepath.Join(dst, filepath.FromSlash(within))

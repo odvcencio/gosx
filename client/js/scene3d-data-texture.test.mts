@@ -568,7 +568,7 @@ test("sceneWebGPUAppendSelenaTextures binds a data texture view and the nearest 
     sceneDataTextureView: (context, mat, tex) => (mat.customUniforms[tex.name] === "gosx:data:spectrum" ? dataView : null),
     sceneDataTextureSampler: (context, tex) => (tex.sampleMode === "load" ? nearest : null),
   });
-  vm.runInContext(["sceneWebGPUSelenaEnvironmentSlot", "sceneWebGPUAppendSelenaTextures"].map((n) => fn(source, n)).join("\n") + "\nthis.append = sceneWebGPUAppendSelenaTextures;", ctx);
+  vm.runInContext(["sceneWebGPUSelenaEnvironmentSlot", "sceneWebGPULoadSelenaTextureWithPrev", "sceneWebGPUAppendSelenaTextures"].map((n) => fn(source, n)).join("\n") + "\nthis.append = sceneWebGPUAppendSelenaTextures;", ctx);
   const context = { device: {}, textureCache: {}, iblResources: { active: false }, placeholderCubeView: {}, placeholderView, envMapSampler: {}, linearSampler: linear, liveView: () => null, url: () => "" };
   const textures = [spectrum({ wgsl: { textureBinding: 1, samplerBinding: 2 } }), { name: "albedo", dimension: "2d", wgsl: { textureBinding: 3, samplerBinding: 4 } }];
   const entries = [], views = [];

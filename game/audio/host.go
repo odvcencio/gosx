@@ -8,6 +8,7 @@ type Buffer = audiohost.Buffer
 type Node = audiohost.Node
 type GainNode = audiohost.GainNode
 type CompressorNode = audiohost.CompressorNode
+type KneeCompressorNode = audiohost.KneeCompressorNode
 type SourceNode = audiohost.SourceNode
 type ScheduledSource = audiohost.ScheduledSource
 type Host = audiohost.Host
@@ -31,11 +32,13 @@ type BiquadFilterConfig = audiohost.BiquadFilterConfig
 type BiquadFilterNode = audiohost.BiquadFilterNode
 type ConvolverNode = audiohost.ConvolverNode
 type ReverbConfig = audiohost.ReverbConfig
+type LimiterConfig = audiohost.LimiterConfig
 type DSPHost = audiohost.DSPHost
 type DelayHost = audiohost.DelayHost
 type SoundCone = audiohost.SoundCone
 type DirectionalPannerNode = audiohost.DirectionalPannerNode
 type FilterableMixerBus = audiohost.FilterableMixerBus
+type LimitableMixerBus = audiohost.LimitableMixerBus
 type ReverbMixerBus = audiohost.ReverbMixerBus
 type ReverbMixer = audiohost.ReverbMixer
 
@@ -45,6 +48,18 @@ const (
 	FilterBandpass = audiohost.FilterBandpass
 	FilterPeaking  = audiohost.FilterPeaking
 )
+
+func DefaultLimiterConfig() LimiterConfig {
+	return audiohost.DefaultLimiterConfig()
+}
+
+func ValidateLimiterConfig(cfg LimiterConfig) error {
+	return audiohost.ValidateLimiterConfig(cfg)
+}
+
+func NormalizeLimiterConfig(cfg LimiterConfig) (LimiterConfig, error) {
+	return audiohost.NormalizeLimiterConfig(cfg)
+}
 
 func GenerateImpulseResponse(channels, sampleRate int, duration, decay float64) ([][]float32, error) {
 	return audiohost.GenerateImpulseResponse(channels, sampleRate, duration, decay)

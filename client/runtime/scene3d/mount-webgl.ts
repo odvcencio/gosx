@@ -751,6 +751,52 @@
     return sceneObjectModelMatrix(model, 0);
   }
 
+  function sceneSampledModelAnimations(animations: any, snapshots: WeakMap<object, any[]> | undefined) {
+    if (!Array.isArray(animations) || !snapshots) {
+      return sceneCloneModelAnimations(animations);
+    }
+    let snapshot = snapshots.get(animations);
+    if (!snapshot) {
+      snapshot = sceneCloneModelAnimations(animations);
+      snapshots.set(animations, snapshot);
+    }
+    return snapshot.map(function(clip) {
+      const wrapper: any = {
+        name: clip.name,
+        duration: clip.duration,
+      };
+      Object.defineProperty(wrapper, "_gosxLazySampledChannels", {
+        value: true,
+        enumerable: false,
+        configurable: false,
+        writable: false,
+      });
+      Object.defineProperty(wrapper, "channels", {
+        enumerable: true,
+        configurable: true,
+        get() {
+          const channels = sceneCloneModelAnimations([clip])[0].channels;
+          Object.defineProperty(wrapper, "channels", {
+            value: channels,
+            enumerable: true,
+            configurable: true,
+            writable: true,
+          });
+          return channels;
+        },
+        set(value) {
+          Object.defineProperty(wrapper, "channels", {
+            value,
+            enumerable: true,
+            configurable: true,
+            writable: true,
+          });
+        },
+      });
+      return wrapper;
+    });
+  }
+
   function sceneCloneModelAnimations(animations: any) {
     if (!Array.isArray(animations)) {
       return [];
@@ -2000,17 +2046,18 @@
       }
     }
 
-    const clips = sceneCloneModelAnimations(asset.animations);
     if (instanceModel._instancedGLB && instanceModel._crowdPose && animationApi.sampleExplicitAnimation) {
-      record.explicitClips = clips;
+      record.explicitClips = sceneCloneModelAnimations(asset.animations);
       sceneApplyModelSkinPose(record, 0, false);
       return;
     }
     if (instanceModel.clipSampled === true && animationApi.configureSampledRecord) {
+      const clips = sceneSampledModelAnimations(asset.animations, state._sampledClipSnapshots);
       animationApi.configureSampledRecord(state, record, clips, instanceModel);
       sceneRegisterModelAnimationRecord(state, record); sceneApplyModelSkinPose(record, 0, false);
       return;
     }
+    const clips = sceneCloneModelAnimations(asset.animations);
     const wantWasmMixer = clips.length > 0
       && typeof window !== "undefined"
       && window.__gosx_motion_wasm

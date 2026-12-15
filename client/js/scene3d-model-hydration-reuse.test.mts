@@ -1,5 +1,6 @@
 // Hydration keeps the staged objects and playback record of an animated model whose declaration did not
 // change, so a command that rebuilds the hydration set restages only the models it touched.
+// Sampled-clip snapshots are likewise shared within a generation but isolated per player.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -85,4 +86,56 @@ test("hydration keeps the staged objects and record of a model whose declaration
     return { first: first.committed, same, movedOnly, removed, replaced };
   })()`, c);
   assert.deepEqual({ ...out }, { first: true, same: true, movedOnly: true, removed: true, replaced: true });
+});
+
+test("two same-asset sampled models share one generation snapshot but isolated lazy clips", async () => {
+  const c = hydrationFixture();
+  const out = await vm.runInContext(`(async () => {
+    const buffer = new ArrayBuffer(512), f = new Float32Array(buffer), u8 = new Uint8Array(buffer);
+    f.set([0,0,0, 1,0,0, 0,1,0], 0);
+    u8.set([0,1,0,0, 0,1,0,0, 0,1,0,0], 36);
+    f.set([.5,.5,0,0, .5,.5,0,0, .5,.5,0,0], 12);
+    const ibm = [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1, 1,0,0,0,0,1,0,0,0,0,1,0,0,-1,0,1]; f.set(ibm, 28);
+    f.set([0,1], 60); f.set([0,0,0,1, 0,0,.3,.95], 62);
+    const doc = { asset:{version:"2.0"}, buffers:[{byteLength:512}],
+      bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:12},{buffer:0,byteOffset:48,byteLength:48},{buffer:0,byteOffset:112,byteLength:128},{buffer:0,byteOffset:240,byteLength:8},{buffer:0,byteOffset:248,byteLength:32}],
+      accessors:[{bufferView:0,componentType:5126,count:3,type:"VEC3",min:[0,0,0],max:[1,1,0]},{bufferView:1,componentType:5121,count:3,type:"VEC4"},{bufferView:2,componentType:5126,count:3,type:"VEC4"},
+        {bufferView:3,componentType:5126,count:2,type:"MAT4"},{bufferView:4,componentType:5126,count:2,type:"SCALAR",min:[0],max:[1]},{bufferView:5,componentType:5126,count:2,type:"VEC4"}],
+      nodes:[{mesh:0,skin:0},{name:"j0",children:[2]},{name:"j1",translation:[0,1,0]}], scenes:[{nodes:[0,1]}],
+      skins:[{joints:[1,2],inverseBindMatrices:3,skeleton:1}], meshes:[{primitives:[{attributes:{POSITION:0,JOINTS_0:1,WEIGHTS_0:2},mode:4}]}],
+      animations:[{name:"Run",samplers:[{input:4,output:5}],channels:[{sampler:0,target:{node:2,path:"rotation"}}]}] };
+    const asset = Object.assign({ points: [], labels: [], sprites: [], html: [], lights: [] }, gltfExtractScene(doc, buffer));
+    globalThis.loadSceneModelAsset = async () => asset;
+    window.__gosx_scene3d_gltf_api = { sceneLoadGLTFModel: async () => asset };
+    const state = { objects: sceneObjectTable(), labels: new Map(), sprites: new Map(), html: new Map(), lights: new Map(), points: [], models: [
+      normalizeSceneModel({ id: "p0", src: "/p.glb", clipSampled: true, x: 0 }, 0),
+      normalizeSceneModel({ id: "p1", src: "/p.glb", clipSampled: true, x: 3 }, 1)] };
+    const animationApi = window.__gosx_scene3d_animation_api;
+    const realConfigure = animationApi.configureSampledRecord;
+    const captured = [];
+    animationApi.configureSampledRecord = (stage, record, clips, model) => { captured.push({ snapshots: stage._sampledClipSnapshots, id: record.id, clip: clips[0] }); return realConfigure(stage, record, clips, model); };
+    const first = await hydrateSceneStateModels(state, null);
+    const [firstCapture, secondCapture] = captured;
+    const clipA = firstCapture?.clip, clipB = secondCapture?.clip;
+    const descA = clipA ? Object.getOwnPropertyDescriptor(clipA, "channels") : undefined;
+    const descB = clipB ? Object.getOwnPropertyDescriptor(clipB, "channels") : undefined;
+    const eagerGetter = !!(clipA && clipB && descA?.enumerable && typeof descA.get === "function" && !("value" in descA) && descB?.enumerable && typeof descB.get === "function" && !("value" in descB));
+    const sourceValues = asset.animations[0].channels[0].values;
+    const originalValue = sourceValues[0];
+    sourceValues[0] = 0.75;
+    const channelsA = clipA?.channels, channelsB = clipB?.channels;
+    const memoized = !!(clipA && clipA.channels === channelsA && clipB && clipB.channels === channelsB);
+    const originalRetained = channelsA?.[0].values[0] === originalValue && channelsB?.[0].values[0] === originalValue;
+    const storageIsolated = !!channelsA && channelsA !== channelsB && channelsA[0].values !== channelsB[0].values && channelsA[0].values !== sourceValues && channelsB[0].values !== sourceValues;
+    state.models[1] = Object.assign({}, state.models[1], { x: 9 });
+    await hydrateSceneStateModels(state, null);
+    const lastCapture = captured[captured.length - 1];
+    return { first: first.committed, capturedTwo: captured.length >= 2 && !!clipA && !!clipB && firstCapture.id !== secondCapture.id,
+      sameWeakMap: !!firstCapture?.snapshots && firstCapture.snapshots === secondCapture?.snapshots && firstCapture.snapshots instanceof WeakMap,
+      distinctWrappers: !!clipA && !!clipB && clipA !== clipB && clipA !== asset.animations[0] && clipB !== asset.animations[0], eagerGetter, memoized,
+      channelsIsolated: !!channelsA && channelsA !== channelsB, storageIsolated, originalRetained,
+      freshWeakMap: !!lastCapture?.snapshots && lastCapture.snapshots !== firstCapture?.snapshots && lastCapture.snapshots instanceof WeakMap,
+      newIncludesLater: lastCapture?.clip?.channels?.[0].values[0] === 0.75 };
+  })()`, c);
+  assert.deepEqual({ ...out }, { first: true, capturedTwo: true, sameWeakMap: true, distinctWrappers: true, eagerGetter: true, memoized: true, channelsIsolated: true, storageIsolated: true, originalRetained: true, freshWeakMap: true, newIncludesLater: true });
 });

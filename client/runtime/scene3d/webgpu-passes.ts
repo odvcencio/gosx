@@ -1541,7 +1541,7 @@
         var dataView = typeof sceneDataTextureView === "function" ? sceneDataTextureView({ device: device }, mat, Object.assign({ name: tm.descriptor }, descriptor)) : null;
         u[tm.index] = dataView ? 1 : 0; texViews.push(dataView || gpuRes.placeholderView); texSamplers.push((typeof sceneDataTextureSampler === "function" && sceneDataTextureSampler({ device: device }, descriptor)) || gpuRes.linearSampler); continue;
       }
-      var record = url ? wgpuLoadTexture(device, url, gpuRes.textureCache, descriptor, tm.role, tm.colorSpace) : null, loaded = Boolean(record && record.loaded);
+      var record = wgpuLoadMaterialTextureWithPrev(device, gpuRes.textureCache, mat, tm, descriptor, url), loaded = Boolean(record && record.loaded);
       u[tm.index] = loaded ? 1 : 0; texViews.push(loaded ? record.view : gpuRes.placeholderView);
       texSamplers.push(wgpuMaterialSampler(device, gpuRes.linearSampler, descriptor, tm.role, gpuRes.owner));
     }
@@ -4132,3 +4132,14 @@ function wgpuFrameBGMatchesBase(d: any, gpuRes: any, u: any) {
 }
 
 function wgpuFrameBGMatchesIBL(d: any, i0: any, i1: any, i2: any, e: any, a0: any, a1: any) { return d[5] === i0 && d[6] === i1 && d[7] === i2 && d[8] === e && d[9] === a0 && d[10] === a1; }
+
+  function wgpuLoadMaterialTextureWithPrev(device: any, cache: any, mat: any, tm: any, descriptor: any, url: any): any {
+    var record = url ? wgpuLoadTexture(device, url, cache, descriptor, tm.role, tm.colorSpace) : null;
+    if (!record || record.loaded || record.failed || !mat || !mat._previousMaterial) return record;
+    var prevMat = mat._previousMaterial;
+    var prevDesc = prevMat.textureDescriptors && prevMat.textureDescriptors[tm.descriptor];
+    var prevUrl = prevDesc && typeof prevDesc.uri === "string" && prevDesc.uri.trim() ? prevDesc.uri.trim() : prevMat[tm.prop];
+    if (!prevUrl || typeof prevUrl !== "string" || prevUrl === url || prevUrl.indexOf("gosx:data:") === 0) return record;
+    var prevRec = wgpuLoadTexture(device, prevUrl, cache, prevDesc, tm.role, tm.colorSpace);
+    return prevRec && prevRec.loaded && !prevRec.failed ? prevRec : record;
+  }

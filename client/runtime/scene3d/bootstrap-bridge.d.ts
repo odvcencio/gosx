@@ -112,6 +112,7 @@ declare var inflateSceneShaderLib: any;
 declare var instancePassesCullTest: any;
 declare var layoutBrowserText: any;
 declare var loadManifest: any;
+declare var loadManifestAsync: any;
 declare var normalizeInstancedGeometryKind: any;
 declare var normalizeSceneCamera: any;
 declare var normalizeSceneHTML: any;

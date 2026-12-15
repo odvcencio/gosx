@@ -1,4 +1,4 @@
-  type SceneSelenaTextureMaterial = { customUniforms?: Record<string, unknown> };
+  type SceneSelenaTextureMaterial = { customUniforms?: Record<string, unknown>; _previousMaterial?: { customUniforms?: Record<string, unknown> } };
   type SceneSelenaTextureDescriptor = { name?: string; engine?: string; dimension?: string; format?: string; sampleMode?: string; vertexStage?: boolean; wgsl?: { textureBinding?: number; samplerBinding?: number } };
   type SceneSelenaIBLTextures = { active: boolean; radiance?: { view: unknown }; irradiance?: { view: unknown }; brdfLUT?: { view: unknown } };
   type SceneSelenaTextureBindingContext = {
@@ -42,7 +42,7 @@
       // of the plain-2d wgpuLoadTexture/placeholderView path every other
       // Selena texture uses; this mirrors the hand-written
       // createWaterRenderBindGroup's cubeMap handling.
-      var record = url ? (isCube ? wgpuLoadCubeTexture(device, url, textureCache) : wgpuLoadTexture(device, url, textureCache, null, undefined, undefined)) : null;
+      var record = sceneWebGPULoadSelenaTextureWithPrev(context, material, tex, i, url, isCube);
       var view = liveView || (record && record.view ? record.view : (isCube ? placeholderCubeView : placeholderView));
       var wgsl = tex.wgsl || {};
       entries.push({ binding: sceneNumber(wgsl.textureBinding, 1 + i * 2), resource: view });
@@ -53,4 +53,21 @@
 
   function sceneWebGPUSelenaEnvironmentInfo(ibl: { active: boolean; diagnostics: { radianceMipLevels: number } }, env: { envIntensity?: number; envRotation?: number }) {
     return ibl.active ? [1, Math.max(0, sceneNumber(env.envIntensity, 1)), sceneNumber(env.envRotation, 0), Math.max(0, ibl.diagnostics.radianceMipLevels - 1)] : [0, 0, 0, 0];
+  }
+  function sceneWebGPULoadSelenaTextureWithPrev(
+    context: SceneSelenaTextureBindingContext,
+    material: SceneSelenaTextureMaterial,
+    tex: SceneSelenaTextureDescriptor,
+    index: number,
+    url: string,
+    isCube: boolean,
+  ) {
+    if (!url) return null;
+    if (isCube) return wgpuLoadCubeTexture(context.device, url, context.textureCache);
+    const record = wgpuLoadTexture(context.device, url, context.textureCache, null, undefined, undefined);
+    if (!record || record.loaded || record.failed || !material || !material._previousMaterial) return record;
+    const prevUrl = context.url(material._previousMaterial, tex, index);
+    if (!prevUrl || prevUrl === url) return record;
+    const prevRec = wgpuLoadTexture(context.device, prevUrl, context.textureCache, null, undefined, undefined);
+    return prevRec && prevRec.loaded && !prevRec.failed && prevRec.view ? prevRec : record;
   }

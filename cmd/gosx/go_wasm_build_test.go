@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -393,4 +394,49 @@ func TestGoWASMBuildTagsApplyToDiscoveryAndWASMOnly(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "dist", "go-wasm", "build.json")); err != nil {
 		t.Fatalf("wasm-only build produced no manifest: %v", err)
 	}
+}
+
+func TestGoWASMBuildVCS(t *testing.T) {
+	t.Setenv("GOFLAGS", "")
+	t.Setenv("GIT_DIR", "")
+	t.Setenv("GIT_WORK_TREE", "")
+	envValue := func(env []string, key string) string {
+		for _, kv := range env {
+			if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+				return v
+			}
+		}
+		return ""
+	}
+	check := func(dir string, wantDisabled bool) {
+		t.Helper()
+		env := goWASMBuildEnv(dir)
+		if got := envValue(env, "GOOS"); got != "js" {
+			t.Fatalf("GOOS = %q, want js", got)
+		}
+		if got := envValue(env, "GOARCH"); got != "wasm" {
+			t.Fatalf("GOARCH = %q, want wasm", got)
+		}
+		flags := envValue(env, "GOFLAGS")
+		if !strings.Contains(flags, "-mod=mod") {
+			t.Fatalf("GOFLAGS = %q, want -mod=mod", flags)
+		}
+		if disabled := strings.Contains(flags, "-buildvcs=false"); disabled != wantDisabled {
+			t.Fatalf("GOFLAGS = %q, -buildvcs=false present = %v, want %v", flags, disabled, wantDisabled)
+		}
+	}
+	// Plain directory: automatic VCS stamping stays enabled.
+	check(t.TempDir(), false)
+	// Empty .git placeholder: stamping disabled only when git is available.
+	if _, err := exec.LookPath("git"); err == nil {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, ".git"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		check(dir, true)
+	}
+	// Nonempty .git metadata: automatic stamping again.
+	dir := t.TempDir()
+	mustWriteFile(t, filepath.Join(dir, ".git", "HEAD"), "ref: refs/heads/main\n")
+	check(dir, false)
 }

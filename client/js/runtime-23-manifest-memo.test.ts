@@ -140,3 +140,53 @@ test("textHasLabel ignores string-valued accessible labels", async () => {
     assert.equal(env.context.__gosx_manifest.textHasLabel, want, JSON.stringify(props));
   }
 });
+
+test("boot fetches external manifest via data-gosx-manifest-src and memoizes it", async () => {
+  const externalManifest = {
+    runtime: { path: "/runtime.wasm" },
+    islands: [
+      {
+        id: "gosx-island-ext",
+        component: "Counter",
+        props: { initial: 7 },
+        programRef: "/counter.json",
+      },
+    ],
+    engines: [
+      {
+        component: "Probe",
+        mountId: "x",
+        props: { labels: [{ id: "hud", text: "Score" }] },
+      },
+    ],
+  };
+  let manifestFetches = 0;
+  let externalJSON = "";
+  const env = createContext({
+    fetchRoutes: {
+      "/runtime.wasm": { bytes: [0, 97, 115, 109] },
+      "/counter.json": { text: '{"name":"Counter"}' },
+      "gosx/assets/manifest.deadbeef12345678.json": () => {
+        manifestFetches += 1;
+        return { text: externalJSON };
+      },
+    },
+    manifest: externalManifest,
+    onAction: () => 1,
+  });
+  const el = env.context.document.getElementById("gosx-manifest");
+  externalJSON = el.textContent;
+  el.textContent = "{}";
+  el.setAttribute("data-gosx-manifest-src", "gosx/assets/manifest.deadbeef12345678.json");
+
+  runScript(bootstrapSource, env.context, "bootstrap.js");
+  await flushAsyncWork();
+
+  assert.equal(manifestFetches, 1, "external manifest must be fetched exactly once");
+  const memo = env.context.__gosx_manifest;
+  assert.ok(memo, "external manifest must be published on window.__gosx_manifest");
+  assert.equal(memo.element, el);
+  assert.equal(memo.value.islands[0].id, "gosx-island-ext");
+  assert.equal(memo.textHasLabel, true, "textHasLabel must be captured from fetched manifest JSON");
+  assert.equal(env.context.__gosx.ready, true, "boot must complete and signal ready");
+});

@@ -726,7 +726,13 @@
       // engine's model patch changes them (and advances it), so an equal
       // revision needs no walk of every input, nested uniform maps included.
       if (object._matRev >= 0 && object._matRev === cached.rev) return cached.profile;
-      if (sceneObjectMaterialInputsMatch(object, cached.inputs)) return cached.profile;
+      if (sceneObjectMaterialInputsMatch(object, cached.inputs)) {
+        // Shared cache entries are immutable snapshots; replace this
+        // object's entry (never the shared one) at the new revision so
+        // the next use takes the revision fast path.
+        if (object._matRev >= 0 && object._matRev !== cached.rev) sceneObjectMaterialProfiles.set(object, { ...cached, rev: object._matRev });
+        return cached.profile;
+      }
     }
     if (cacheable && typeof WeakRef === "function" && sceneLastMaterialProfileEntryRef) {
       const lastEntry = sceneLastMaterialProfileEntryRef.deref();

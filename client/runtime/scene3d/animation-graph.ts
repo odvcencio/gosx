@@ -112,16 +112,37 @@
   // Bind a clip list. Names resolve exactly, and a name without "|" also
   // matches the part after "|" of a Blender "Armature|Action" export name.
   function agBindClips(clips: any[], nodeCount: number, into: any) {
-    for (let i = 0; i < clips.length; i++) {
-      const clip = clips[i];
-      if (!clip || !Array.isArray(clip.channels)) continue;
+    const bindChannels = (input: any) => {
       const channels: any[] = [];
-      for (let c = 0; c < clip.channels.length; c++) {
-        const bound = agBindChannel(clip.channels[c], nodeCount);
+      if (!Array.isArray(input)) return channels;
+      for (let c = 0; c < input.length; c++) {
+        const bound = agBindChannel(input[c], nodeCount);
         if (bound) channels.push(bound);
       }
+      return channels;
+    };
+    for (let i = 0; i < clips.length; i++) {
+      const clip = clips[i];
+      if (!clip) continue;
       const name = typeof clip.name === "string" ? clip.name : "";
-      const binding = { name, duration: Number(clip.duration) > 0 ? Number(clip.duration) : 0, channels };
+      const duration = Number(clip.duration) > 0 ? Number(clip.duration) : 0;
+      let binding: any;
+      if (clip._gosxLazySampledChannels === true) {
+        binding = { name, duration };
+        Object.defineProperty(binding, "channels", {
+          enumerable: true,
+          configurable: true,
+          get() {
+            const channels = bindChannels(clip.channels);
+            Object.defineProperty(binding, "channels", { value: channels, writable: true, enumerable: true, configurable: true });
+            return channels;
+          },
+        });
+      } else {
+        const input = clip.channels;
+        if (!Array.isArray(input)) continue;
+        binding = { name, duration, channels: bindChannels(input) };
+      }
       const index = into.list.length;
       into.list.push(binding);
       if (name && !into.byName.has(name)) into.byName.set(name, index);

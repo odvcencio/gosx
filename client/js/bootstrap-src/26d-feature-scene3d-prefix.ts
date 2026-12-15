@@ -52,6 +52,7 @@
   // 20-scene-mount.js). Leave them undefined when the runtime is absent so the
   // guards keep working.
   var loadManifest = runtimeApi.loadManifest;
+  var loadManifestAsync = runtimeApi.loadManifestAsync;
   var gosxApplyCurrentScriptNonce = runtimeApi.gosxApplyCurrentScriptNonce;
   var cancelEngineFrame = runtimeApi.cancelEngineFrame || function(handle) {
     if (typeof window.cancelAnimationFrame === "function") window.cancelAnimationFrame(handle);

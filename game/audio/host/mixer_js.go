@@ -81,6 +81,38 @@ func (b *mixerBusJS) ClearFilter() (err error) {
 	b.host.mixer.Call("clearBusFilter", b.id)
 	return nil
 }
+func (b *mixerBusJS) SetLimiter(cfg LimiterConfig) (err error) {
+	defer recoverAudio("set bus limiter", &err)
+	if b.host.closed {
+		return ErrClosed
+	}
+	cfg, err = NormalizeLimiterConfig(cfg)
+	if err != nil {
+		return err
+	}
+	if b.host.mixer.Get("setBusLimiter").Type() != js.TypeFunction {
+		return ErrUnsupported
+	}
+	b.host.mixer.Call("setBusLimiter", b.id, map[string]any{
+		"threshold": cfg.Threshold,
+		"knee":      cfg.Knee,
+		"ratio":     cfg.Ratio,
+		"attack":    cfg.Attack,
+		"release":   cfg.Release,
+	})
+	return nil
+}
+func (b *mixerBusJS) ClearLimiter() (err error) {
+	defer recoverAudio("clear bus limiter", &err)
+	if b.host.closed {
+		return ErrClosed
+	}
+	if b.host.mixer.Get("clearBusLimiter").Type() != js.TypeFunction {
+		return ErrUnsupported
+	}
+	b.host.mixer.Call("clearBusLimiter", b.id)
+	return nil
+}
 func (b *mixerBusJS) SetReverbSend(amount float64) (err error) {
 	defer recoverAudio("set bus reverb send", &err)
 	if b.host.closed {

@@ -25,6 +25,10 @@ type staticRewriteOptions struct {
 	// file in the output. Strings in JSON contracts that name such a file are
 	// rewritten; route paths and prose are not.
 	AssetExists func(rel string) bool
+	// PublicAssets maps root-relative public stylesheet URLs ("/style.css") to
+	// their build-time content-hashed copies ("style.<hash>.css"). Static HTML
+	// stylesheet links matching an entry are rewritten to the hashed filename.
+	PublicAssets map[string]HashedAsset
 	// TelemetryOff marks pages so the client sends no events. Set it for a
 	// bundle that ships without a server (gosx export).
 	TelemetryOff bool
@@ -168,13 +172,42 @@ func dropDormantRuntimeBundles(manifestJSON string) string {
 	return manifestJSON
 }
 
+func scanJSONServerEndpoints(text string, note func(string)) {
+	for i := 0; i < len(text); i++ {
+		if text[i] != '"' {
+			continue
+		}
+		j := i + 1
+		for j < len(text) && text[j] != '"' {
+			if text[j] == '\\' {
+				j++
+			}
+			j++
+		}
+		if j >= len(text) {
+			break
+		}
+		var v string
+		if json.Unmarshal([]byte(text[i:j+1]), &v) == nil {
+			note(v)
+		}
+		i = j
+	}
+}
+
 // staticServerEndpoints lists root-absolute `/_gosx/` references in the URL
 // positions of a static page: attribute values and the string values of the
 // GoSX JSON scripts. Page text that merely mentions an endpoint does not count.
 // A reference that names a file the export staged (for example generated CSS
 // under /_gosx/docs-css/) is not a server call, so exists reports those.
 func staticServerEndpoints(page string, exists func(path string) bool) []string {
+	hits, _ := staticServerEndpointsWithManifestRefs(page, exists)
+	return hits
+}
+
+func staticServerEndpointsWithManifestRefs(page string, exists func(path string) bool) ([]string, []string) {
 	seen := map[string]bool{}
+	var manifestSrcs []string
 	note := func(value string) {
 		value = strings.TrimSpace(value)
 		if !strings.HasPrefix(value, "/_gosx/") {
@@ -199,13 +232,21 @@ func staticServerEndpoints(page string, exists func(path string) bool) []string 
 				out = append(out, v)
 			}
 			sort.Strings(out)
-			return out
+			return out, manifestSrcs
 		case html.StartTagToken, html.SelfClosingTagToken:
 			tok := z.Token()
 			inJSON = false
+			isManifest := false
+			manifestSrc := ""
 			for _, a := range tok.Attr {
 				if tok.Data == "script" && a.Key == "id" && (a.Val == "gosx-manifest" || a.Val == "gosx-document") {
 					inJSON = true
+					if a.Val == "gosx-manifest" {
+						isManifest = true
+					}
+				}
+				if tok.Data == "script" && strings.EqualFold(a.Key, "data-gosx-manifest-src") {
+					manifestSrc = strings.TrimSpace(a.Val)
 				}
 				if a.Key == "srcset" {
 					for _, part := range strings.Split(a.Val, ",") {
@@ -217,31 +258,14 @@ func staticServerEndpoints(page string, exists func(path string) bool) []string 
 				}
 				note(a.Val)
 			}
+			if isManifest && manifestSrc != "" {
+				manifestSrcs = append(manifestSrcs, manifestSrc)
+			}
 		case html.TextToken:
 			if !inJSON {
 				continue
 			}
-			text := string(z.Text())
-			for i := 0; i < len(text); i++ {
-				if text[i] != '"' {
-					continue
-				}
-				j := i + 1
-				for j < len(text) && text[j] != '"' {
-					if text[j] == '\\' {
-						j++
-					}
-					j++
-				}
-				if j >= len(text) {
-					break
-				}
-				var v string
-				if json.Unmarshal([]byte(text[i:j+1]), &v) == nil {
-					note(v)
-				}
-				i = j
-			}
+			scanJSONServerEndpoints(string(z.Text()), note)
 		case html.EndTagToken:
 			inJSON = false
 		}
@@ -249,14 +273,19 @@ func staticServerEndpoints(page string, exists func(path string) bool) []string 
 }
 
 // auditStaticServerEndpoints walks the static tree and reports every HTML file
-// that still names a `/_gosx/` endpoint.
+// that still names a `/_gosx/` endpoint (including inside externalized
+// manifests referenced by data-gosx-manifest-src).
 func auditStaticServerEndpoints(root string) ([]string, error) {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
 	exists := func(p string) bool {
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(p, "/"))))
+		info, err := os.Stat(filepath.Join(absRoot, filepath.FromSlash(strings.TrimPrefix(p, "/"))))
 		return err == nil && info.Mode().IsRegular()
 	}
 	var findings []string
-	err := filepath.Walk(root, func(p string, info os.FileInfo, err error) error {
+	err = filepath.Walk(absRoot, func(p string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() || !strings.HasSuffix(p, ".html") {
 			return err
 		}
@@ -264,8 +293,55 @@ func auditStaticServerEndpoints(root string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		if hits := staticServerEndpoints(string(data), exists); len(hits) > 0 {
-			rel, _ := filepath.Rel(root, p)
+		hits, manifestSrcs := staticServerEndpointsWithManifestRefs(string(data), exists)
+		if len(manifestSrcs) > 0 {
+			seen := make(map[string]bool, len(hits))
+			for _, h := range hits {
+				seen[h] = true
+			}
+			note := func(value string) {
+				value = strings.TrimSpace(value)
+				if !strings.HasPrefix(value, "/_gosx/") {
+					return
+				}
+				trimmed := value
+				if i := strings.IndexAny(trimmed, "?#"); i >= 0 {
+					trimmed = trimmed[:i]
+				}
+				if exists(trimmed) {
+					return
+				}
+				seen[value] = true
+			}
+			for _, src := range manifestSrcs {
+				if i := strings.IndexAny(src, "?#"); i >= 0 {
+					src = src[:i]
+				}
+				var candidate string
+				if strings.HasPrefix(src, "/") {
+					candidate = filepath.Join(absRoot, filepath.FromSlash(strings.TrimPrefix(src, "/")))
+				} else {
+					candidate = filepath.Join(filepath.Dir(p), filepath.FromSlash(src))
+				}
+				candidate = filepath.Clean(candidate)
+				relCheck, relErr := filepath.Rel(absRoot, candidate)
+				if relErr != nil || strings.HasPrefix(relCheck, "..") {
+					continue
+				}
+				raw, readErr := os.ReadFile(candidate)
+				if readErr != nil {
+					continue
+				}
+				scanJSONServerEndpoints(string(raw), note)
+			}
+			hits = hits[:0]
+			for h := range seen {
+				hits = append(hits, h)
+			}
+			sort.Strings(hits)
+		}
+		if len(hits) > 0 {
+			rel, _ := filepath.Rel(absRoot, p)
 			findings = append(findings, fmt.Sprintf("%s: %s", filepath.ToSlash(rel), strings.Join(hits, ", ")))
 		}
 		return nil
