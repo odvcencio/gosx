@@ -3036,9 +3036,9 @@
     var fogDensity = sceneNumber(env.fogDensity, 0);
     var fogColorRGBA = sceneColorRGBA(env.fogColor, [0.5, 0.5, 0.5, 1]);
 
-    var _pointsModelMat = new Float32Array(16);
-    var _pointsTilt = new Float32Array(16);
-    var _pointsSpin = new Float32Array(16);
+    var _pm = drawState._pMats || (drawState._pMats = [new Float32Array(16), new Float32Array(16), new Float32Array(16)]);
+    var _pointsModelMat = _pm[0], _pointsTilt = _pm[1];
+    var _pointsSpin = _pm[2];
 
     for (var i = 0; i < pointsArray.length; i++) {
       var entry = pointsArray[i];

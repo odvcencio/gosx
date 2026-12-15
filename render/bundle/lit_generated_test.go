@@ -30,10 +30,14 @@ import (
 // They changed a fourth time when distributionGGX adopted the clamped
 // (1.0 - nh * nh) + nh * nh * a2 denominator without the +1e-7 floor that
 // crushed glossy peaks, matching browser WebGPU/WebGL2 and validated with naga.
+//
+// They changed a fifth time when perturbNormal multiplied the bitangent by
+// select(-1.0, 1.0, det >= 0.0) so mirrored UVs keep consistent handedness,
+// validated with naga.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "e007fa975f6b3cffd5904ba128622c9c3f6bd72fd15bc80c6e418cadca0a0db1"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "b74a20814b42698558dd8c2b88209a57bf525ed5d534520d02dc89074455f326"},
+		{"lit.wgsl", "litWGSL", litWGSL, "d47aba57151b240e6ed5f893f1e1480a6a64a9ef3e7604bb7a34fb6d07615009"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "b0516b8dee87aac0ba5686a6d952e64772529d1dac99cbf3afcbf32b21d57427"},
 		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "ccdc0bb51598deba5de4d7f16e3518864b7367a2b835a77043a0994a080bd680"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {

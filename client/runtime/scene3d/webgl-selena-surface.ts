@@ -383,11 +383,30 @@ function sceneWebGLAuthoredProgram(gl: WebGL2RenderingContext, cache: Map<string
   return (creators && window.__gosx_scene3d_asset_ext.uv1.use?.(gl, obj, material, skinned, creators)) || (skinned ? null : ensureCustom(material));
 }
 
+function sceneSelenaUniformValueEqual(a: any, b: any): boolean {
+  if (a === b) return true;
+  if (typeof a === "number" || typeof b === "number" || !a || !b || typeof a.length !== "number" || b.length !== a.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+function sceneSelenaSnapshotUniformValue(v: any): any {
+  return (typeof v === "number" || typeof v === "boolean") ? v : (v && typeof v.length === "number" && v.length <= 64 ? Array.from(v as any) : undefined);
+}
+
 function sceneWebGLUploadSelenaSurface(gl: WebGL2RenderingContext, info: any, material: any, resolve: any): void {
   if (!info || !info.surface) return;
   const layout = material.shaderLayout;
-  for (const param of info.surface) sceneSelenaUploadUniform(gl, param.location, param.field.type, resolve(material, layout, param.field, material), Math.floor(sceneNumber(param.field.count, 0)));
-  if (info.surfaceTime) gl.uniform1f(info.surfaceTime, sceneNumber(resolve(material, layout, { name: "time", type: "float", class: "context" }, material), 0));
+  const cache: any[] = info._lastUniforms || (info._lastUniforms = []);
+  for (let i = 0; i < info.surface.length; i++) {
+    const param = info.surface[i], val = resolve(material, layout, param.field, material);
+    if (i in cache && cache[i] !== undefined && sceneSelenaUniformValueEqual(cache[i], val)) continue;
+    sceneSelenaUploadUniform(gl, param.location, param.field.type, val, Math.floor(sceneNumber(param.field.count, 0)));
+    cache[i] = sceneSelenaSnapshotUniformValue(val);
+  }
+  if (info.surfaceTime) {
+    const t = sceneNumber(resolve(material, layout, { name: "time", type: "float", class: "context" }, material), 0);
+    if (info._lastTime !== t) { gl.uniform1f(info.surfaceTime, t); info._lastTime = t; }
+  }
 }
 
 function sceneWebGLDisposeSelenaSurfaces(cache: Map<string, any>, disposeProgram: (info: any) => void): void {

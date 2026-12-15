@@ -360,17 +360,23 @@ type primitiveResources struct {
 }
 
 type objectMeshResources struct {
-	positions   gpu.Buffer
-	colors      gpu.Buffer
-	normals     gpu.Buffer
-	uvs         gpu.Buffer
-	instance    gpu.Buffer
-	positionLen int
-	colorLen    int
-	normalLen   int
-	uvLen       int
-	instanceLen int
-	vertexCount int
+	positions    gpu.Buffer
+	colors       gpu.Buffer
+	normals      gpu.Buffer
+	uvs          gpu.Buffer
+	instance     gpu.Buffer
+	positionLen  int
+	colorLen     int
+	normalLen    int
+	uvLen        int
+	instanceLen  int
+	vertexCount  int
+	posHash      uint64
+	colorHash    uint64
+	normalHash   uint64
+	uvHash       uint64
+	instanceHash uint64
+	haveHashes   bool
 }
 
 type surfaceResources struct {
@@ -381,6 +387,10 @@ type surfaceResources struct {
 	uvLen       int
 	pickIDLen   int
 	vertexCount int
+	posHash     uint64
+	uvHash      uint64
+	pickIDHash  uint64
+	haveHashes  bool
 }
 
 type worldLineResources struct {
@@ -389,6 +399,9 @@ type worldLineResources struct {
 	positionLen int
 	colorLen    int
 	vertexCount int
+	posHash     uint64
+	colorHash   uint64
+	haveHashes  bool
 }
 
 type skinResources struct {

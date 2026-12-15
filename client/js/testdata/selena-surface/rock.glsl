@@ -31,9 +31,9 @@ SelenaSurface selenaSurface(SelenaSurfaceGeo selenaGeo) {
   float selenaOut_metallic = 0.0;
   float selenaOut_occlusion = 0.9;
   vec3 selenaOut_emissive = vec3(0.0, 0.0, 0.0);
-  float selenaOut_clearcoat = 0.0;
+  float selenaOut_clearcoat = selenaOut_metallic;
   float selenaOut_clearcoatRoughness = 0.03;
-  float selenaOut_sheen = 0.0;
-  float selenaOut_transmission = 0.0;
+  float selenaOut_sheen = selenaOut_metallic;
+  float selenaOut_transmission = selenaOut_metallic;
   return SelenaSurface(selenaOut_baseColor, selenaOut_alpha, selenaOut_normal, selenaOut_roughness, selenaOut_metallic, selenaOut_occlusion, selenaOut_emissive, selenaOut_clearcoat, selenaOut_clearcoatRoughness, selenaOut_sheen, selenaOut_transmission);
 }

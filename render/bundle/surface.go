@@ -318,9 +318,20 @@ func (r *Renderer) ensureSurfaceBuffers(index int, surface engine.RenderSurface)
 	uvBytes := float64sToFloat32Bytes(surface.UV[:vertexCount*2])
 	pickBytes := surfacePickIDBytes(r.pickBaseForSurface(index), vertexCount)
 	if cached := r.surfaceCache[key]; cached != nil && cached.positionLen == len(posBytes) && cached.uvLen == len(uvBytes) && cached.pickIDLen == len(pickBytes) {
-		r.device.Queue().WriteBuffer(cached.positions, 0, posBytes)
-		r.device.Queue().WriteBuffer(cached.uvs, 0, uvBytes)
-		r.device.Queue().WriteBuffer(cached.pickIDs, 0, pickBytes)
+		posH, uvH, pickH := bytesHash64(posBytes), bytesHash64(uvBytes), bytesHash64(pickBytes)
+		if !cached.haveHashes || cached.posHash != posH {
+			r.device.Queue().WriteBuffer(cached.positions, 0, posBytes)
+		}
+		if !cached.haveHashes || cached.uvHash != uvH {
+			r.device.Queue().WriteBuffer(cached.uvs, 0, uvBytes)
+		}
+		if !cached.haveHashes || cached.pickIDHash != pickH {
+			r.device.Queue().WriteBuffer(cached.pickIDs, 0, pickBytes)
+		}
+		cached.posHash = posH
+		cached.uvHash = uvH
+		cached.pickIDHash = pickH
+		cached.haveHashes = true
 		cached.vertexCount = vertexCount
 		return cached, nil
 	}
@@ -363,6 +374,10 @@ func (r *Renderer) ensureSurfaceBuffers(index int, surface engine.RenderSurface)
 		uvLen:       len(uvBytes),
 		pickIDLen:   len(pickBytes),
 		vertexCount: vertexCount,
+		posHash:     bytesHash64(posBytes),
+		uvHash:      bytesHash64(uvBytes),
+		pickIDHash:  bytesHash64(pickBytes),
+		haveHashes:  true,
 	}
 	r.surfaceCache[key] = res
 	r.device.Queue().WriteBuffer(posBuf, 0, posBytes)

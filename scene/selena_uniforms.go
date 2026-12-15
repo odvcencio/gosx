@@ -826,7 +826,11 @@ func validateSelenaLayoutUniforms(layout bindings.Layout, values map[string]any,
 	if len(packBlock.Fields) == 0 {
 		return nil
 	}
-	if _, err := bindings.PackUniformBlockWithDefaults(packBlock, normalized); err != nil {
+	plan, err := bindings.NewBlockPackPlan(packBlock)
+	if err != nil {
+		return err
+	}
+	if err := plan.Validate(normalized, true); err != nil {
 		return err
 	}
 	return nil

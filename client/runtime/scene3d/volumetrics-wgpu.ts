@@ -35,7 +35,7 @@ const VOL_EXTRA_FLOATS = 24;
     "fn froxelSliceFromViewZ(vz: f32, n: f32, nz: f32, fz: f32, dp: f32) -> f32 { let sn = max(nz, 0.001); let sf = max(fz, sn + 0.01); return pow(clamp(log(clamp(vz, sn, sf) / sn) / max(log(sf / sn), 1e-5), 0.0, 1.0), 1.0 / max(dp, 0.25)) * n; }",
     "fn froxelWorldAtSlice(uv: vec2f, s: f32, p: FroxelParams) -> vec3f { let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0); let fc = p.invViewProj * vec4f(ndc, 1.0, 1.0); let fw = select(max(abs(fc.w), 1e-5), -max(abs(fc.w), 1e-5), fc.w < 0.0); let nc = p.invViewProj * vec4f(ndc, 0.0, 1.0); let nw = select(max(abs(nc.w), 1e-5), -max(abs(nc.w), 1e-5), nc.w < 0.0); let rd = (fc.xyz / fw) - (nc.xyz / nw); let rl = length(rd); return p.cameraPos.xyz + select(vec3f(0.0, 0.0, -1.0), rd / max(rl, 1e-6), rl > 1e-6) * froxelSliceDepth(s, p.gridParams.z, p.gridParams.w, p.depthParams.x, p.depthParams.y); }",
     "fn froxelHeightDensity(y: f32, bd: f32, fo: f32, bh: f32) -> f32 { return max(0.0, bd) * exp(-clamp(max(0.0, fo) * max(0.0, y - bh), 0.0, 40.0)); }",
-    "fn froxelHenyeyGreenstein(ct: f32, g: f32) -> f32 { let gc = clamp(g, -0.95, 0.95); let g2 = gc * gc; let d = max(1e-5, 1.0 + g2 - 2.0 * gc * clamp(ct, -1.0, 1.0)); return (1.0 - g2) / (12.5663706 * d * sqrt(d)); }",
+    "fn froxelHenyeyGreenstein(ct: f32, g: f32) -> f32 { let gc = clamp(g, -0.88, 0.88); let g2 = gc * gc; let d = max(1e-5, 1.0 + g2 - 2.0 * gc * clamp(ct, -1.0, 1.0)); return (1.0 - g2) / (12.5663706 * d * sqrt(d)); }",
     "fn froxelIGN3(c: vec3f, f: f32) -> f32 { return fract(52.9829189 * fract(dot(c.xy + vec2f(c.z * 11.3 + f * 5.588238, c.z * 17.7 + f * 5.588238), vec2f(0.06711056, 0.00583715)))); }",
   ].join("\n");
 

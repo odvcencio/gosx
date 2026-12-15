@@ -1092,7 +1092,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
 @fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { let sampled = textureSample(inputTex, inputSamp, uv); return vec4f(sampled.rgb * (1.0 - smoothstep(0.3, 0.7, length(uv - 0.5) * params.intensity)), sampled.a); }`;
   var WGSL_POST_COLORGRADE_FRAGMENT = `struct ColorGradeParams { exposure: f32, contrast: f32, saturation: f32, _pad0: f32, };
 @group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSamp: sampler; @group(0) @binding(2) var<uniform> params: ColorGradeParams;
-@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { let sampled = textureSample(inputTex, inputSamp, uv); var color = mix(vec3f(0.5), sampled.rgb * params.exposure, params.contrast); let gray = dot(color, vec3f(0.2126, 0.7152, 0.0722)); return vec4f(clamp(mix(vec3f(gray), color, params.saturation), vec3f(0.0), vec3f(1.0)), sampled.a); }`;
+@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { let sampled = textureSample(inputTex, inputSamp, uv); var color = mix(vec3f(0.5), sampled.rgb * params.exposure, params.contrast); let gray = dot(color, vec3f(0.2126, 0.7152, 0.0722)); return vec4f(max(mix(vec3f(gray), color, params.saturation), vec3f(0.0)), sampled.a); }`;
 
   // FXAA 3.11 quality-preset edge anti-aliasing — the chain-end pass. Uses
   // the same 2-binding (texture + sampler) layout as WGSL_POST_BLIT_FRAGMENT
@@ -2035,11 +2035,11 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       return outputView;
     }
     var ssaoPipeline = opts.getPipeline("ssao", WGSL_POST_SSAO_FRAGMENT, opts.getSSAOLayout());
-    var ssaoBuf = opts.getParamBuffer("ssao:" + (opts.index ?? 0), 32);
-    const d: Float32Array = ext._ssaoScratch || (ext._ssaoScratch = new Float32Array(8));
-    d[0] = sceneNumber(effect.radius, 4.0); d[1] = sceneNumber(effect.intensity, 0.55); d[2] = sceneNumber(effect.bias, 0.01); d[3] = 0;
-    d[4] = 1 / Math.max(1, opts.scaledW); d[5] = 1 / Math.max(1, opts.scaledH); d[6] = 0; d[7] = 0;
-    opts.device.queue.writeBuffer(ssaoBuf, 0, d);
+    var ssaoBuf = opts.getParamBuffer("ssao:" + (opts.index ?? 0), 96);
+    const sd = sceneWebGPUSSAOUniforms(effect, opts.camera, opts.scaledW, opts.scaledH);
+    opts.device.queue.writeBuffer(ssaoBuf, 0, sd);
+    // SSAOParams declares 96 bytes (projection mat4x4f + settings + texel).
+    // Matches WGSL_POST_SSAO_FRAGMENT binding 3 layout.
     var ssaoEntries = [{ binding: 0, resource: currentTexView }, { binding: 1, resource: opts.linearSampler }, { binding: 2, resource: depthTexView }, { binding: 3, resource: { buffer: ssaoBuf } }];
     var ssaoBG = opts.postCachedBindGroup && opts.bindGroupOwner ? opts.postCachedBindGroup(opts.bindGroupOwner, opts.getSSAOLayout(), ssaoEntries) : opts.device.createBindGroup({ layout: opts.getSSAOLayout(), entries: ssaoEntries });
     opts.fullscreenPass(encoder, ssaoPipeline, ssaoBG, outputView);
@@ -3762,7 +3762,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
           savedLayout === layoutKey &&
           sceneWebGPUBundleTokensMatch(recorder.tokens(), recorder.length(), savedTokens);
         consecutiveMisses = reusable ? 0 : consecutiveMisses + 1;
-        previousMissTokens = reusable ? null : sceneWebGPUCopyBundleTokens(recorder.tokens(), recorder.length());
+        previousMissTokens = !reusable && consecutiveMisses >= 3 ? sceneWebGPUCopyBundleTokens(recorder.tokens(), recorder.length()) : null;
         if (consecutiveMisses >= 4) return { reusable: false, eligible: false, reason: "binding-thrash" };
         return { reusable: reusable, eligible: true, reason: reusable ? "replay" : "re-encode" };
       },

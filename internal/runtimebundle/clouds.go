@@ -22,7 +22,7 @@ func compileCloudSurface() (selena.Result, error) {
 	for i := range program.Funcs {
 		program.Funcs[i].BindLocals = true
 	}
-	return selena.CompileProgram(program, selena.CompileOptions{Targets: []selena.Target{selena.TargetGLSL, selena.TargetWGSL}})
+	return selena.CompileProgram(program, selena.CompileOptions{Targets: []selena.Target{selena.TargetGLSL, selena.TargetWGSL}, Optimize: true})
 }
 
 // cloudLibrary adapts Selena's emitted post surface to the renderer's shared

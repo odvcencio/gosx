@@ -325,7 +325,7 @@ fn perturbNormal(geomN : vec3<f32>, worldPos : vec3<f32>, uv : vec2<f32>) -> vec
 
   let tangentRaw = (q1 * st2.y - q2 * st1.y) / det;
   let T = normalize(tangentRaw - geomN * dot(geomN, tangentRaw));
-  let B = normalize(cross(geomN, T));
+  let B = normalize(cross(geomN, T)) * select(-1.0, 1.0, det >= 0.0);
   return normalize(mat3x3<f32>(T, B, geomN) * mapped);
 }
 

@@ -26,8 +26,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"m31labs.dev/selena/artifact"
 	"m31labs.dev/selena/artifact/builder"
@@ -51,6 +53,8 @@ type Options struct {
 	// FirstInstanceLocation sets the vertex location of the first declared
 	// `instance` attribute (for example 4 when consuming Elio cull output).
 	FirstInstanceLocation int `json:"firstInstanceLocation,omitempty"`
+	// Optimize enables Selena compiler optimizations when building and checking artifacts.
+	Optimize bool `json:"optimize,omitempty"`
 	// Disabled skips the Selena step in `gosx build`, for a project that
 	// commits its artifacts or keeps .sel sources it does not want built.
 	// `gosx selena build` and `gosx selena check` still run.
@@ -176,45 +180,113 @@ func BuildFiles(root string, opts Options, paths []string) (Report, error) {
 	return buildSources(root, opts, relPaths)
 }
 
+type buildSlotResult struct {
+	library string
+	written string
+	err     error
+}
+
 func buildSources(root string, opts Options, sources []string) (Report, error) {
 	targets, err := opts.targets()
 	if err != nil {
 		return Report{}, err
 	}
 	report := Report{Sources: sources}
-	for _, rel := range sources {
-		source, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil {
-			return report, err
-		}
-		file, err := builder.Build(source, builder.Options{
-			Path:                  rel,
-			Targets:               targets,
-			SpecularMRT:           opts.SpecularMRT,
-			Modules:               opts.modules(),
-			FirstInstanceLocation: opts.FirstInstanceLocation,
-		})
-		if err != nil {
-			if isLibrary(err) {
-				report.Libraries = append(report.Libraries, rel)
-				continue
+	if len(sources) == 0 {
+		return report, nil
+	}
+	want := artifact.Options{
+		Targets:               targets,
+		SpecularMRT:           opts.SpecularMRT,
+		Modules:               opts.Modules,
+		FirstInstanceLocation: opts.FirstInstanceLocation,
+		Optimize:              opts.Optimize,
+	}
+	if len(want.Modules) == 0 {
+		want.Modules = nil
+	}
+	ver := builder.Version()
+	buildOpts := builder.Options{
+		Targets:               targets,
+		SpecularMRT:           opts.SpecularMRT,
+		Modules:               opts.modules(),
+		FirstInstanceLocation: opts.FirstInstanceLocation,
+		Optimize:              opts.Optimize,
+	}
+	results := make([]buildSlotResult, len(sources))
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(sources) {
+		workers = len(sources)
+	}
+	slots := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range slots {
+				results[i] = buildSource(root, sources[i], buildOpts, want, ver)
 			}
-			return report, fmt.Errorf("selena %s: %w", rel, err)
+		}()
+	}
+	for i := range sources {
+		slots <- i
+	}
+	close(slots)
+	wg.Wait()
+	for _, res := range results {
+		if res.library != "" {
+			report.Libraries = append(report.Libraries, res.library)
 		}
-		data, err := artifact.Encode(file)
-		if err != nil {
-			return report, err
+		if res.written != "" {
+			report.Written = append(report.Written, res.written)
 		}
-		dest := filepath.Join(root, filepath.FromSlash(artifact.PathFor(rel)))
-		if existing, err := os.ReadFile(dest); err == nil && bytes.Equal(existing, data) {
-			continue
+		if res.err != nil {
+			return report, res.err
 		}
-		if err := os.WriteFile(dest, data, 0o644); err != nil {
-			return report, err
-		}
-		report.Written = append(report.Written, artifact.PathFor(rel))
 	}
 	return report, nil
+}
+
+// buildSource compiles one .sel source unless its shipped artifact already
+// matches the source, the build options and the linked compiler.
+func buildSource(root, rel string, buildOpts builder.Options, want artifact.Options, ver string) buildSlotResult {
+	source, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		return buildSlotResult{err: err}
+	}
+	dest := filepath.Join(root, filepath.FromSlash(artifact.PathFor(rel)))
+	if existing, err := os.ReadFile(dest); err == nil {
+		if shipped, err := artifact.Decode(existing); err == nil &&
+			shipped.Validate() == nil &&
+			shipped.Matches(source) &&
+			sameOptions(shipped.Options, want) &&
+			shipped.Compiler == ver {
+			return buildSlotResult{}
+		}
+	}
+	buildOpts.Path = rel
+	file, err := builder.Build(source, buildOpts)
+	if err != nil {
+		if isLibrary(err) {
+			return buildSlotResult{library: rel}
+		}
+		return buildSlotResult{err: fmt.Errorf("selena %s: %w", rel, err)}
+	}
+	data, err := artifact.Encode(file)
+	if err != nil {
+		return buildSlotResult{err: err}
+	}
+	if existing, err := os.ReadFile(dest); err == nil && bytes.Equal(existing, data) {
+		return buildSlotResult{}
+	}
+	if err := os.WriteFile(dest, data, 0o644); err != nil {
+		return buildSlotResult{err: err}
+	}
+	return buildSlotResult{written: artifact.PathFor(rel)}
 }
 
 // Problem is one artifact that does not match its source.
@@ -249,7 +321,7 @@ func Check(root string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	want := artifact.Options{Targets: targets, SpecularMRT: opts.SpecularMRT, Modules: opts.Modules, FirstInstanceLocation: opts.FirstInstanceLocation}
+	want := artifact.Options{Targets: targets, SpecularMRT: opts.SpecularMRT, Modules: opts.Modules, FirstInstanceLocation: opts.FirstInstanceLocation, Optimize: opts.Optimize}
 	if len(want.Modules) == 0 {
 		want.Modules = nil
 	}
@@ -294,7 +366,7 @@ func Check(root string, opts Options) error {
 }
 
 func sameOptions(a, b artifact.Options) bool {
-	return slices.Equal(a.Targets, b.Targets) && a.SpecularMRT == b.SpecularMRT && a.FirstInstanceLocation == b.FirstInstanceLocation && slices.Equal(a.Modules, b.Modules)
+	return slices.Equal(a.Targets, b.Targets) && a.SpecularMRT == b.SpecularMRT && a.FirstInstanceLocation == b.FirstInstanceLocation && slices.Equal(a.Modules, b.Modules) && a.Optimize == b.Optimize
 }
 
 func describe(o artifact.Options) string {
@@ -311,6 +383,9 @@ func describe(o artifact.Options) string {
 	}
 	if o.FirstInstanceLocation != 0 {
 		out += fmt.Sprintf(" firstInstanceLocation=%d", o.FirstInstanceLocation)
+	}
+	if o.Optimize {
+		out += " optimize"
 	}
 	return out
 }

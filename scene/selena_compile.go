@@ -11,7 +11,6 @@ import (
 	"m31labs.dev/selena"
 	"m31labs.dev/selena/bindings"
 	"m31labs.dev/selena/materiallib"
-	"m31labs.dev/selena/parse"
 )
 
 // The functions in this file compile .sel source at run time. They link the
@@ -30,6 +29,7 @@ func CompileSelenaMaterial(source []byte, opts SelenaMaterialOptions) (CustomMat
 		SpecularMRT:           opts.SpecularMRT,
 		Targets:               selenaMaterialTargets(opts),
 		FirstInstanceLocation: opts.FirstInstanceLocation,
+		Optimize:              true,
 	}, opts.Modules)
 	if err != nil {
 		return CustomMaterial{}, bindings.Layout{}, err
@@ -174,14 +174,10 @@ func ApplySelenaSurfaceV3(mat CustomMaterial, opts SelenaSurfaceV3Options) (Cust
 }
 
 // CompileSelenaBundle compiles one .sel source into an ordered set of Scene3D
-// custom materials. It parses the source once, then compiles each requested
-// material name with its own standard material and host uniform overrides.
+// custom materials. Each requested material name is compiled through the shared
+// compile cache with its own standard material and host uniform overrides.
 // Passing no material options compiles Selena's default material.
 func CompileSelenaBundle(source []byte, materials ...SelenaMaterialOptions) ([]SelenaCompiledMaterial, error) {
-	program, err := parse.Program(source)
-	if err != nil {
-		return nil, err
-	}
 	if len(materials) == 0 {
 		materials = []SelenaMaterialOptions{{}}
 	}
@@ -195,20 +191,16 @@ func CompileSelenaBundle(source []byte, materials ...SelenaMaterialOptions) ([]S
 			}
 		}
 	}
-	if len(modules) > 0 {
-		if program, err = materiallib.Link(program, selenaLibraryModules(modules)...); err != nil {
-			return nil, err
-		}
-	}
 
 	out := make([]SelenaCompiledMaterial, 0, len(materials))
 	for _, opts := range materials {
-		result, err := selena.CompileProgram(program, selena.CompileOptions{
+		result, err := compileSelenaCached(source, selena.CompileOptions{
 			Material:              opts.Material,
 			SpecularMRT:           opts.SpecularMRT,
 			Targets:               selenaMaterialTargets(opts),
 			FirstInstanceLocation: opts.FirstInstanceLocation,
-		})
+			Optimize:              true,
+		}, modules)
 		if err != nil {
 			label := opts.Material
 			if strings.TrimSpace(label) == "" {
@@ -241,6 +233,7 @@ func CompileSelenaPoints(source []byte, opts SelenaMaterialOptions) (CustomMater
 		SpecularMRT:           opts.SpecularMRT,
 		Targets:               selenaMaterialTargets(opts),
 		FirstInstanceLocation: opts.FirstInstanceLocation,
+		Optimize:              true,
 	}, opts.Modules)
 	if err != nil {
 		return CustomMaterial{}, bindings.Layout{}, err
@@ -290,6 +283,7 @@ func CompileSelenaPost(source []byte, opts SelenaMaterialOptions) (CustomMateria
 		SpecularMRT:           opts.SpecularMRT,
 		Targets:               selenaMaterialTargets(opts),
 		FirstInstanceLocation: opts.FirstInstanceLocation,
+		Optimize:              true,
 	}, opts.Modules)
 	if err != nil {
 		return CustomMaterial{}, bindings.Layout{}, err

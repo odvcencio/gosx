@@ -187,7 +187,7 @@ for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) { let s = ti
 let mu = m1 / 9.0; let sg = sqrt(max(m2 / 9.0 - mu * mu, vec3f(0.0))); let gm = params.settings.y; let mn = min(cY, mu - gm * sg); let mx = max(cY, mu + gm * sg);
 let dl = textureLoad(dVelTex, rC, 0); let rD2 = textureLoad(rTex, rC, 0); let pUV = uv + dl.xy;
 var res = cS; var cf = 0.0;
-if ((params.flags.x != 0u) && all(pUV >= vec2f(0.0)) && all(pUV <= vec2f(1.0))) { let hc = fromYCoCg(clipAABB(mn, mx, toYCoCg(max(sHistCR(pUV, params.outputSize.xy).rgb, vec3f(0.0))))); let rct = rD2.r; let bw = params.settings.x * (1.0 - rct * 0.85) * (1.0 - rD2.b * 0.45); res = mix(cS, max(hc, vec3f(0.0)), clamp(bw, 0.05, 0.96)); cf = clamp(1.0 - rct, 0.0, 1.0); }
+if ((params.flags.x != 0u) && all(pUV >= vec2f(0.0)) && all(pUV <= vec2f(1.0))) { let hc = max(fromYCoCg(clipAABB(mn, mx, toYCoCg(max(sHistCR(pUV, params.outputSize.xy).rgb, vec3f(0.0))))), vec3f(0.0)); let rct = rD2.r; let bw = clamp(params.settings.x * (1.0 - rct * 0.85) * (1.0 - rD2.b * 0.45), 0.05, 0.96); let kC = (1.0 - bw) / (1.0 + max(cS.r, max(cS.g, cS.b))); let kH = bw / (1.0 + max(hc.r, max(hc.g, hc.b))); res = (cS * kC + hc * kH) / max(kC + kH, 1e-4); cf = clamp(1.0 - rct, 0.0, 1.0); }
 textureStore(outH, oPx, vec4f(res, 1.0)); textureStore(outL, oPx, vec4f(log2(max(dot(res, vec3f(0.2126, 0.7152, 0.0722)), 1e-4)), cf, 0.0, 1.0)); }`;
   const WGSL_TAAU_RCAS_CS = `${WGSL_TAAU_PARAMS}
 @group(0) @binding(0) var<uniform> params: TAAUParams; @group(0) @binding(1) var inTex: texture_2d<f32>; @group(0) @binding(2) var outTex: texture_storage_2d<rgba16float, write>;

@@ -145,8 +145,9 @@ material SurfaceV2Full {
 func TestSelenaSurfaceV2FromArtifactAndV1BackwardCompat(t *testing.T) {
 	src := surfaceRockSource(t)
 	file, err := builder.Build(src, builder.Options{
-		Path:    "surface-rock.sel",
-		Targets: []selena.Target{selena.TargetWGSL, selena.TargetGLES},
+		Path:     "surface-rock.sel",
+		Targets:  []selena.Target{selena.TargetWGSL, selena.TargetGLES},
+		Optimize: true,
 	})
 	if err != nil {
 		t.Fatal(err)

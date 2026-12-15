@@ -8033,9 +8033,9 @@
         }
       }
 
-      // Sort translucent passes back-to-front by depth center.
-      _drawListAlpha.sort(scenePBRDepthSort);
-      _drawListAdditive.sort(scenePBRDepthSort);
+      // Sort opaque (coarse depth band + material) and translucent passes.
+      if (_drawListOpaque.length > 1) _drawListOpaque.sort(scenePBRDepthMatSort);
+      _drawListAlpha.sort(scenePBRDepthSort); _drawListAdditive.sort(scenePBRDepthSort);
 
       return _drawListResult;
     }
@@ -10448,6 +10448,13 @@
     } else gl.drawArraysInstanced(gl.TRIANGLES, 0, vertexCount, instanceCount);
   }
   function sceneWebGLSetCached1i(gl: WebGL2RenderingContext, prog: any, cache: any, name: string, val: number): void { const l = name in cache ? cache[name] : (cache[name] = gl.getUniformLocation(prog, name)); if (l) gl.uniform1i(l, val); }
+  function scenePBRDepthMatSort(a: any, b: any): number {
+    const da = sceneNumber(a && a.depthCenter, 0), db = sceneNumber(b && b.depthCenter, 0);
+    const ba = Math.floor(da * 0.25), bb = Math.floor(db * 0.25);
+    if (ba !== bb) return bb - ba;
+    const ma = ((a && a.materialIndex) | 0) - ((b && b.materialIndex) | 0);
+    return ma !== 0 ? ma : db - da;
+  }
   function sceneWebGLRequestedPostAA(postEffects: any): any {
     var temporalRequested = false, spatialRequested = false;
     for (var postIndex = 0; postIndex < postEffects.length; postIndex++) {

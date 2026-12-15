@@ -1340,7 +1340,7 @@ func minifyESBuildWithMap(entry output, built builtBundle, needMap bool) (builtB
 	code := built.code
 	if entry.name == "bootstrap-feature-scene3d-webgl.js" {
 		code = packBuiltinGLSL(code)
-	} else if entry.name == "bootstrap-feature-scene3d-webgpu.js" || entry.name == "bootstrap-feature-scene3d-webgpu-water.js" || entry.name == "bootstrap-feature-scene3d-compute.js" || entry.name == "bootstrap-feature-scene3d-postfx-webgpu.js" {
+	} else if entry.name == "bootstrap-feature-scene3d-webgpu.js" || entry.name == "bootstrap-feature-scene3d-webgpu-water.js" || entry.name == "bootstrap-feature-scene3d-compute.js" || entry.name == "bootstrap-feature-scene3d-postfx-webgpu.js" || entry.name == "bootstrap-feature-scene3d-visbuffer.js" || entry.name == "bootstrap-feature-scene3d-vsm.js" || entry.name == "bootstrap-feature-scene3d-webgpu-crowd.js" || entry.name == "bootstrap-feature-scene3d-gi.js" || entry.name == "bootstrap-feature-scene3d-taau.js" || entry.name == "bootstrap-feature-scene3d-hair-sss.js" {
 		code = packBuiltinWGSL(code)
 	}
 	input := code
