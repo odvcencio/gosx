@@ -490,6 +490,28 @@ test("specular-color and base-color WebGPU uploads decode unpremultiplied; other
     "specular-intensity linear format must be unchanged");
 });
 
+function builtMipPart() {
+  return (loadGateGlobal(gltfChunk) as unknown as { __gosx_scene3d_ktx2: { mipPart: (image: unknown, stage: string, preview?: unknown) => unknown } }).__gosx_scene3d_ktx2.mipPart;
+}
+
+test("KTX2 mipPart rejects malformed streamed mip parts", () => {
+  const mipPart = builtMipPart();
+  const part = (width: number, levels: number, format: string, id: string | null): any => ({
+    width, height: width, depth: 1, layers: 1, faces: 1,
+    levels: Array.from({ length: levels }), layout: { webgpuFormat: format }, keyValues: { GoSXMipChain: id },
+  });
+  const rejects = (run: () => any, message: string): void => {
+    let caught: any = null;
+    try { run(); } catch (error) { caught = error; }
+    if (!caught || caught.message !== message) throw new Error("expected " + message + ", got " + (caught?.message || caught));
+  };
+  const chain: string = "a".repeat(64);
+  const preview: any = part(64, 7, "bc7-rgba-unorm", chain);
+  rejects(() => mipPart(part(64, 7, "bc7-rgba-unorm", "bad"), "preview"), "bad BC7 preview");
+  rejects(() => mipPart(part(256, 8, "rgba8unorm", null), "fallback"), "bad RGBA8 fallback");
+  rejects(() => mipPart(part(512, 2, "bc7-rgba-unorm", chain), "head", preview), "BC7 refine mismatch");
+  rejects(() => mipPart(part(64, 1, "bc7-rgba-unorm", chain), "head", preview), "BC7 refine mismatch");
+});
 function mipStreamHarness({ bc = true, chainMatches = true, fallbackFails = false } = {}) {
   const { win, loader } = loadInternalTextureLoader(webgpuChunk,
     "({ load: wgpuLoadTexture, refine: wgpuStartTextureRefinements, retire: wgpuReleaseRetiredTextures })");
@@ -506,6 +528,7 @@ function mipStreamHarness({ bc = true, chainMatches = true, fallbackFails = fals
     textureRefinements: new Set(), retiredTextures: [], onResourceReady() {},
   };
   win.__gosx_scene3d_ktx2 = {
+    mipPart: builtMipPart(),
     async load(url) {
       requests.push(url);
       if (url === "/tail.ktx2") return part(64, 7, "bc7-rgba-unorm", chain);

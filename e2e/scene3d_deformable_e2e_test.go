@@ -664,6 +664,10 @@ func TestDeformableTriadOnTheGPU(t *testing.T) {
 		t.Fatalf("expected visible cloth/shell wind gust reaction, got only %d differing pixels", diffGust)
 	}
 
+	// A frame may run several fixed ticks on a busy GPU. Slow the clock so a
+	// single active tick tests sharing across all three systems before pause.
+	browser.eval(t, `(() => { window.stageHandle.setDeformableTimeScale(0.1); return true; })()`, nil)
+	browser.waitFor(t, `window.__gosx_scene3d_deformable_api.stats.lastPassesEncoded === 1 && window.__gosx_scene3d_deformable_api.stats.lastDispatchesEncoded > 0`, 10*time.Second, "single shared compute pass on an active simulation tick")
 	browser.eval(t, `(() => { window.stageHandle.setDeformableTimeScale(0); return true; })()`, nil)
 	time.Sleep(250 * time.Millisecond)
 	frozenA := decodeAndSavePNG(t, browser.screenshotElement(t, "#s canvas"), "03b-frozen-a.png")
@@ -688,8 +692,8 @@ func TestDeformableTriadOnTheGPU(t *testing.T) {
 	if st.WeightsFailed != 0 {
 		t.Fatalf("expected weightsFailed == 0, got %d\nconsole=%s", st.WeightsFailed, browser.Console())
 	}
-	if st.LastPassesEncoded != 1 {
-		t.Fatalf("expected single shared compute pass (lastPassesEncoded == 1), got %v", st.LastPassesEncoded)
+	if st.LastPassesEncoded != 0 || st.LastDispatchesEncoded != 0 {
+		t.Fatalf("expected ZERO passes and dispatches on a frozen step, got lastPassesEncoded=%v lastDispatchesEncoded=%v", st.LastPassesEncoded, st.LastDispatchesEncoded)
 	}
 	if st.PipelineCacheHits <= 0 {
 		t.Fatalf("expected pipelineCacheHits > 0 across 3 deformables, got %+v", st)

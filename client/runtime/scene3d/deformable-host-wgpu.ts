@@ -714,6 +714,38 @@
     }
     return hasTargets;
   }
+  const attachmentIdentity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  function attachmentWorld(body: any, joint: number): Float32Array | null {
+    if (!body || !Number.isInteger(joint) || joint < 0) return null;
+    const palette = body.skin ? body.skin.jointMatrices : null;
+    if (!palette || palette.length < (joint + 1) * 16) return null;
+    const offset = joint * 16;
+    for (let i = 0; i < 16; i++) {
+      if (!Number.isFinite(palette[offset + i])) return null;
+    }
+    const m = body.modelMatrix ?? attachmentIdentity;
+    if (m !== attachmentIdentity) {
+      if (!m || m.length < 16) return null;
+      for (let i = 0; i < 16; i++) {
+        if (!Number.isFinite(m[i])) return null;
+      }
+    }
+    const out = new Float32Array(16);
+    for (let col = 0; col < 4; col++) {
+      for (let row = 0; row < 4; row++) {
+        let sum = 0;
+        for (let k = 0; k < 4; k++) {
+          sum += Number(m[k * 4 + row]) * Number(palette[offset + col * 4 + k]);
+        }
+        if (!Number.isFinite(sum)) return null;
+        out[col * 4 + row] = sum;
+      }
+    }
+    for (let i = 0; i < 16; i++) {
+      if (!Number.isFinite(out[i])) return null;
+    }
+    return out;
+  }
   function resolveSkinnedBody(objectMap: Map<string, any>, bodyId: string): any {
     if (!bodyId) return null;
     const direct = objectMap.get(bodyId);
@@ -976,7 +1008,25 @@
       if (m && typeof m.removeAttribute === "function") m.removeAttribute("data-gosx-deformable-optimizer");
     }
 
+    let lastAttachmentCount: number | null = null;
+    function setAttachmentCount(count: number): void {
+      if (count === lastAttachmentCount) return;
+      lastAttachmentCount = count;
+      const m = mountElement();
+      if (!m) return;
+      if (count > 0) {
+        if (typeof m.setAttribute === "function") m.setAttribute("data-gosx-deformable-attachments", String(count));
+      } else if (typeof m.removeAttribute === "function") {
+        m.removeAttribute("data-gosx-deformable-attachments");
+      }
+    }
+
     function refreshOptimizerAttr(): void {
+      let attachmentCount = 0;
+      entries.forEach((entry) => {
+        if (entry && entry.attachmentAnchor != null && entry.bonePins?.length > 0) attachmentCount++;
+      });
+      setAttachmentCount(attachmentCount);
       let agg: string | null = null;
       entries.forEach((entry) => {
         const st = optimizerStatus(entry);
@@ -1150,7 +1200,29 @@
         const def = item.def;
         const targetId = String(def.targetObjectId);
         const obj = objectMap.get(targetId);
-        if (!obj) continue;
+        let entry = entries.get(item.key);
+        const attachmentSlot: any = obj ? (obj.resourceOwner?._attachmentJoint ?? obj._attachmentJoint) : undefined;
+        const wasAttachment = Boolean(entry && entry.attachmentAnchor != null);
+        if (!obj) {
+          if (entry && wasAttachment) { destroyEntry(entry); entries.delete(item.key); entry = undefined; }
+          continue;
+        }
+        if (obj._modelHidden || obj.resourceOwner?._modelHidden || obj.visible === false || obj.resourceOwner?.visible === false) {
+          if (entry) { destroyEntry(entry); entries.delete(item.key); entry = undefined; }
+          continue;
+        }
+        let jointWorld: Float32Array | null = null;
+        let isAttachment = false;
+        const attachmentBodyId = String(def.skinnedBodyId || "");
+        if (Number.isInteger(attachmentSlot) && attachmentBodyId.length > 0) {
+          const body = resolveSkinnedBody(objectMap, attachmentBodyId);
+          jointWorld = body ? attachmentWorld(body, attachmentSlot) : null;
+          if (!jointWorld) {
+            if (entry) { destroyEntry(entry); entries.delete(item.key); entry = undefined; }
+            continue;
+          }
+          isAttachment = true;
+        }
 
         const kindRaw = String(def.kind || "cloth").toLowerCase();
         const defKind: "cloth" | "softbody" | "shell" = (kindRaw === "softbody" || kindRaw === "tet") ? "softbody" : (kindRaw === "shell" ? "shell" : "cloth");
@@ -1159,19 +1231,46 @@
         const selfContactRadius = Number(solverIn.selfContactRadius ?? def.selfContactRadius) || undefined;
         const drawBothSides = defKind === "shell" || (defKind === "cloth" && Number(selfContactRadius) > 0) ||
           (defKind === "softbody" ? Boolean(obj.doubleSided) : obj.doubleSided !== false);
-        let entry = entries.get(item.key);
+        let attachmentSeam: [number, number, number] | null = null;
+        if (isAttachment && jointWorld) {
+          const firstPin = entry?.bonePins?.[0] ?? parseBonePins(def)[0];
+          const bind = firstPin?.bind ?? [0, 0, 0];
+          const bx = Number(bind[0]) || 0;
+          const by = Number(bind[1]) || 0;
+          const bz = Number(bind[2]) || 0;
+          attachmentSeam = [
+            jointWorld[0]! * bx + jointWorld[4]! * by + jointWorld[8]! * bz + jointWorld[12]!,
+            jointWorld[1]! * bx + jointWorld[5]! * by + jointWorld[9]! * bz + jointWorld[13]!,
+            jointWorld[2]! * bx + jointWorld[6]! * by + jointWorld[10]! * bz + jointWorld[14]!,
+          ];
+        }
+        if (entry) {
+          // Rebuild on rigid<->attachment switches and on teleports/replay cuts so cloth reseeds at the joint.
+          const prevAnchor: any = entry.attachmentAnchor;
+          const switched = (prevAnchor != null) !== isAttachment;
+          let jumped = false;
+          if (!switched && attachmentSeam && Array.isArray(prevAnchor) && prevAnchor.length >= 3) {
+            const dx = attachmentSeam[0] - (Number(prevAnchor[0]) || 0);
+            const dy = attachmentSeam[1] - (Number(prevAnchor[1]) || 0);
+            const dz = attachmentSeam[2] - (Number(prevAnchor[2]) || 0);
+            const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            const thresh = Number(entry.attachmentJump) || 0.01;
+            jumped = Number.isFinite(dist) && dist > thresh;
+          }
+          if (switched || jumped) { destroyEntry(entry); entries.delete(item.key); entry = undefined; }
+        }
         const peekKey = entry ? peekDeformableGeometryKey(obj, bundle, defKind, def, num) : null;
         const peekConfigKey = entry && peekKey ? buildStructuralConfigKey(peekKey, targetId, defKind, def, matIn, solverIn, num) : "";
 
         let geom: ReturnType<typeof extractDeformableGeometry> | null = null;
         let nextConfigKey = peekConfigKey;
         if (!entry || !peekKey || entry.configKey !== peekConfigKey) {
-          geom = extractDeformableGeometry(obj, bundle, defKind, def, num);
+          geom = extractDeformableGeometry(jointWorld ? { ...obj, modelMatrix: jointWorld } : obj, bundle, defKind, def, num);
           nextConfigKey = buildStructuralConfigKey(geom.geometryKey, targetId, defKind, def, matIn, solverIn, num);
         }
 
         if (!entry || entry.configKey !== nextConfigKey) {
-          if (!geom) geom = extractDeformableGeometry(obj, bundle, defKind, def, num);
+          if (!geom) geom = extractDeformableGeometry(jointWorld ? { ...obj, modelMatrix: jointWorld } : obj, bundle, defKind, def, num);
           if (entry) destroyEntry(entry);
           const youngs = Number(def.youngsModulus);
           const poisson = Number(def.poissonRatio);
@@ -1328,8 +1427,18 @@
             pinTargets,
             bonePins: pinTargets ? bonePins : null,
             bonePinBodyId: pinTargets ? String(def.skinnedBodyId || "") : "",
+            attachmentAnchor: null as [number, number, number] | null,
+            attachmentJump: 0.01,
           };
           entries.set(item.key, entry);
+          if (attachmentSeam) {
+            const cb = computePositionBounds(geom.positions);
+            const cdx = Number(cb.maxX) - Number(cb.minX);
+            const cdy = Number(cb.maxY) - Number(cb.minY);
+            const cdz = Number(cb.maxZ) - Number(cb.minZ);
+            const cdiag = Math.sqrt(cdx * cdx + cdy * cdy + cdz * cdz);
+            entry.attachmentJump = Number.isFinite(cdiag) ? Math.max(0.01, 2 * cdiag) : 0.01;
+          }
           if (modelUrl && solverMode !== "gd" && !entry.weightsAppliedUrl) requestWeights(modelUrl);
         } else {
           entry.def = def;
@@ -1372,6 +1481,8 @@
           entry.system.applyQualityTier(tier);
           entry.lastTier = tier;
         }
+        entry.attachmentAnchor = isAttachment ? attachmentSeam : null;
+        if (isAttachment) entry.center = attachmentSeam;
         activeTargets.add(targetId);
         targetEntries.set(targetId, entry);
       }
@@ -1691,6 +1802,7 @@
     }
 
     function dispose(): void {
+      setAttachmentCount(0);
       if (disposed) return;
       disposed = true;
       weightCache.forEach((record) => {

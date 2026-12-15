@@ -1153,6 +1153,85 @@ test("boneCapsules: capped at 64 records in declaration order", () => {
   fx.host.dispose();
 });
 
+test("bonePins: falsy attachment slot 0 on explicit indexed quad, small modelMatrix move without rebuild, large teleport rebuilds", () => {
+  const fx = bonePinSetup();
+  const { state, host, skinOwner, bundle, enc } = fx;
+  const quad: any = {
+    id: "banner",
+    kind: "buffer",
+    vertices: {
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]),
+      indices: new Uint32Array([0, 1, 2, 2, 1, 3]),
+    },
+    resourceOwner: { _attachmentJoint: 0 },
+  };
+  bundle.meshObjects[0] = quad;
+  host.syncAndStep(enc, bundle, { sceneTime: 10 });
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 1 / 60 });
+  // Rz90*(Rz90*(1,1,0)+(2,3,4))+(10,20,30) = (6,21,34) for free vertex 3.
+  assert.deepEqual(required(boneVertex(boneRestPositions(state), 3), "missing initial vertex 3"), [6, 21, 34]);
+  assert.ok(host.getDrawRecord("banner"), "draw record must be present for attachment slot 0");
+
+  const buffersBeforeSmallMove = state.buffers.length;
+  const destroyedBeforeSmallMove = state.destroyed.length;
+  skinOwner.modelMatrix[12] += 0.04;
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 2 / 60 });
+  assert.equal(state.buffers.length, buffersBeforeSmallMove, "small modelMatrix move must not allocate new GPU buffers");
+  assert.equal(state.destroyed.length, destroyedBeforeSmallMove, "small modelMatrix move must not rebuild the solver");
+  assert.ok(host.getDrawRecord("banner"), "draw record must remain present after small modelMatrix move");
+
+  const destroyedBeforeTeleport = state.destroyed.length;
+  skinOwner.modelMatrix[12] += 50;
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 3 / 60 });
+  assert.ok(state.destroyed.length > destroyedBeforeTeleport, "large modelMatrix teleport must dispose old GPU resources");
+  const positionWrites = state.writeBufferCalls.filter((w: any) => String(w.buf.label).endsWith("-positions"));
+  const teleportedVertex = required(boneVertex(boneFloats(positionWrites.at(-1)), 3), "missing teleported vertex 3");
+  const expectedTeleported = [56.04, 21, 34];
+  for (let i = 0; i < 3; i++) {
+    assert.ok(Math.abs(required(teleportedVertex[i], `missing teleported component ${i}`) - required(expectedTeleported[i], `missing expected component ${i}`)) < 0.05, `teleported vertex 3 component ${i} must be approximately ${expectedTeleported[i]}`);
+  }
+  assert.ok(host.getDrawRecord("banner"), "draw record must remain present after teleport rebuild");
+});
+
+test("bonePins: falsy attachment slot 0 stays inactive until hydrated, removal disposes, re-add revives, NaN palette inactive", () => {
+  const fx = bonePinSetup({ hydrated: false });
+  const { state, host, joint, skinOwner, bundle, enc } = fx;
+  const quad: any = {
+    id: "banner",
+    kind: "buffer",
+    vertices: {
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]),
+      indices: new Uint32Array([0, 1, 2, 2, 1, 3]),
+    },
+    resourceOwner: { _attachmentJoint: 0 },
+  };
+  bundle.meshObjects[0] = quad;
+  const buffersBeforeHydration = state.buffers.length;
+  host.syncAndStep(enc, bundle, { sceneTime: 10 });
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 1 / 60 });
+  assert.ok(!host.getDrawRecord("banner"), "unhydrated skin must not produce an active draw record for attachment slot 0");
+  assert.equal(state.buffers.length, buffersBeforeHydration, "unhydrated skin must not allocate simulation resources");
+
+  skinOwner.skin = { jointMatrices: joint };
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 2 / 60 });
+  assert.ok(host.getDrawRecord("banner"), "hydrated skin must produce a live draw record for attachment slot 0");
+
+  const destroyedBeforeRemoval = state.destroyed.length;
+  const removed = bundle.meshObjects.splice(0, 1);
+  assert.equal(removed[0], quad);
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 3 / 60 });
+  assert.ok(!host.getDrawRecord("banner"), "removing the attachment target must remove its draw record");
+  assert.ok(state.destroyed.length > destroyedBeforeRemoval, "removing the attachment target must dispose its GPU resources");
+
+  bundle.meshObjects.unshift(quad);
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 4 / 60 });
+  assert.ok(host.getDrawRecord("banner"), "re-adding the attachment target must restore its draw record");
+
+  joint[0] = Number.NaN;
+  host.syncAndStep(enc, bundle, { sceneTime: 10 + 5 / 60 });
+  assert.ok(!host.getDrawRecord("banner"), "a NaN joint palette must never be active");
+});
+
 test("bonePins: late skin hydration, joint*modelMatrix targets, no-tick/catch-up upload counts, in-place palette update without rebuild", () => {
   const fx = bonePinSetup({ hydrated: false });
   const { state, host, bundle, enc } = fx;
@@ -1351,7 +1430,13 @@ test("bonePins: noncontiguous last-vertex pin on explicit indexed quad, inverse 
   // Last vertex (3) is bone-pinned (noncontiguous with any static pin): invMass 0 there, positive elsewhere.
   const invMass = required(boneLastInvMass(state), "target-pos/inv-mass writes must be recorded by the mock device");
   assert.ok(invMass, "target-pos/inv-mass writes must be recorded by the mock device");
-  assert.equal(invMass.length, 4, "explicit indexed quad must produce exactly 4 vertices");
+  assert.equal(required(boneLastTarget(state), "missing quad positions").length, 4 * 3, "explicit indexed quad must produce exactly 4 vertices");
+  assert.equal(invMass.length, 4 * 3, "four inverse masses, four roots and four reaches");
+  assert.deepEqual(Array.from(invMass.slice(4, 8)), [3,3,3,0]);
+  assert.equal(invMass[11],0);
+  assert.ok(Math.abs(invMass[8] - (2 * 1.035 + 0.00001)) < 0.00001);
+  assert.ok(Math.abs(invMass[9] - (1 * 1.035 + 0.00001)) < 0.00001);
+  assert.ok(Math.abs(invMass[10] - (1 * 1.035 + 0.00001)) < 0.00001);
   assert.equal(invMass[3], 0, "bone-pinned last vertex must have inverse mass 0");
   for (const v of [0, 1, 2]) assert.ok(invMass[v] > 0, `free vertex ${v} must have positive inverse mass`);
 

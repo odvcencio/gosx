@@ -44,16 +44,17 @@
   }
 
   function effectiveDOMChildren(node: any) {
-    if (!node || !node.childNodes) return [];
+    const nodes = node?.childNodes;
+    if (!nodes) return [];
     const out: any[] = [];
     const isTbl = node.nodeType === AOT_ELEMENT_NODE && tagLower(node) === "table";
-    const pushIf = function(c: any) {
-      if (c && (c.nodeType === AOT_ELEMENT_NODE || c.nodeType === AOT_TEXT_NODE || isAOTEmptyTextMarker(c))) out.push(c);
+    const pushIf = (c: any) => {
+      if (c?.nodeType === AOT_ELEMENT_NODE || c?.nodeType === AOT_TEXT_NODE || isAOTEmptyTextMarker(c)) out.push(c);
     };
-    for (let i = 0; i < node.childNodes.length; i++) {
-      const c = node.childNodes[i];
+    for (let i = 0; i < nodes.length; i++) {
+      const c = nodes[i];
       if (!c) continue;
-      if (isTbl && c.nodeType === AOT_ELEMENT_NODE && tagLower(c) === "tbody" && c.hasAttribute && c.hasAttribute("data-gosx-implicit")) {
+      if (isTbl && c.nodeType === AOT_ELEMENT_NODE && tagLower(c) === "tbody" && c.hasAttribute?.("data-gosx-implicit")) {
         const inner = c.childNodes || [];
         for (let j = 0; j < inner.length; j++) pushIf(inner[j]);
         continue;
@@ -64,11 +65,10 @@
   }
 
   function resolveDOMPath(root: any, path: any) {
-    if (!root || !path || path === "") return root;
-    const parts = String(path).split("/");
+    if (!root || !path) return root;
     let cur: any = root;
-    for (let i = 0; i < parts.length; i++) {
-      const idx = parseInt(parts[i], 10);
+    for (const part of String(path).split("/")) {
+      const idx = parseInt(part, 10);
       if (isNaN(idx) || idx < 0) return null;
       const children = effectiveDOMChildren(cur);
       if (idx >= children.length) return null;
@@ -76,6 +76,8 @@
     }
     return cur;
   }
+
+  function createAOTText(parent: any, txt: string, owner?: any) { const doc = parent?.ownerDocument || owner || (typeof document !== "undefined" ? document : null); return typeof doc?.createTextNode === "function" ? doc.createTextNode(txt) : null; }
 
   function createMissingDOMTextNode(root: any, path: any) {
     if (!root || !path) return null;
@@ -86,9 +88,8 @@
     if (!parent || parent.nodeType !== AOT_ELEMENT_NODE) return null;
     const children = effectiveDOMChildren(parent);
     if (idx > children.length) return null;
-    const doc = parent.ownerDocument || (typeof document !== "undefined" ? document : null);
-    if (!doc || typeof doc.createTextNode !== "function") return null;
-    const textNode = doc.createTextNode("");
+    const textNode = createAOTText(parent, "");
+    if (!textNode) return null;
     if (idx >= children.length || !children[idx] || typeof parent.insertBefore !== "function") {
       if (typeof parent.appendChild === "function") parent.appendChild(textNode);
       else return null;
@@ -107,13 +108,13 @@
       let target: any = resolveDOMPath(componentRoot, p);
       if (!target && op.kind === 0) target = createMissingDOMTextNode(componentRoot, p);
       if (!target) continue;
-      const txt = String(op.text == null ? "" : op.text);
+      const txt = String(op.text ?? "");
       const attr = op.attrName ? String(op.attrName) : "";
       const isBool = attr && AOT_BOOL_ATTRS.has(attr);
       if (op.kind === 0) {
         if (isAOTEmptyTextMarker(target) && target.parentNode) {
-          const doc = target.parentNode.ownerDocument || target.ownerDocument || (typeof document !== "undefined" ? document : null);
-          if (doc && typeof doc.createTextNode === "function") target.parentNode.replaceChild(doc.createTextNode(txt), target);
+          const replacement = createAOTText(target.parentNode, txt, target.ownerDocument);
+          if (replacement) target.parentNode.replaceChild(replacement, target);
         } else {
           target.textContent = txt;
         }
@@ -121,8 +122,8 @@
       else if (op.kind === 8) target.value = txt;
       else if (attr) {
         const setB = op.kind === 1;
-        if (setB) target.setAttribute && target.setAttribute(attr, isBool ? "" : txt);
-        else target.removeAttribute && target.removeAttribute(attr);
+        if (setB) target.setAttribute?.(attr, isBool ? "" : txt);
+        else target.removeAttribute?.(attr);
         if (isBool && (attr in target)) target[attr] = setB;
       }
     }
@@ -635,17 +636,15 @@
   }
 
   async function hydrateAllIslands(manifest: any) {
-    const catchLog = function(label: any) { return function(e: any) { console.error("[gosx]", label, e); }; };
-    const mapRun = function(arr: any, fn: any) { return (Array.isArray(arr) ? arr : []).map(function(e: any) { return fn(e).catch(catchLog(e.id)); }); };
-    await Promise.all(mapRun(manifest && manifest.islands, hydrateIsland).concat(mapRun(manifest && manifest.computeIslands, hydrateComputeIsland), hydrateResumableElements().catch(catchLog("resumable"))));
+    const catchLog = (label: any) => (e: any) => { console.error("[gosx]", label, e); };
+    const mapRun = (arr: any, fn: any) => (Array.isArray(arr) ? arr : []).map((e: any) => fn(e).catch(catchLog(e.id)));
+    await Promise.all(mapRun(manifest?.islands, hydrateIsland).concat(mapRun(manifest?.computeIslands, hydrateComputeIsland), hydrateResumableElements().catch(catchLog("resumable"))));
   }
 
   const baseDispose = (gosxHost.islands as any)?.dispose;
   if (typeof baseDispose === "function") {
     const wrappedDispose = function(id: any) {
-      const reg: any = ensureIslandRegistry();
-      const rec: any = reg && reg.get(id);
-      if (rec && rec.cancel) try { rec.cancel(); } catch (_: any) {}
+      try { ensureIslandRegistry()?.get(id)?.cancel?.(); } catch {}
       return baseDispose(id);
     };
     (gosxHost.islands as any).dispose = wrappedDispose;

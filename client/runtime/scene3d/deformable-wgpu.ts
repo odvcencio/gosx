@@ -1890,7 +1890,11 @@ fn cloth_apply(@builtin(global_invocation_id) id: vec3u) {
     "    let vRel = wField - vCurr;",
     "    let vn = dot(vRel, n) * n;",
     "    let vt = vRel - vn;",
-    "    let areaWeight = clamp(mass * 20.0, 0.25, 2.5);",
+    "    // A 10 cm square has weight 0.25. Refined cloth must not inherit a force floor per vertex.",
+    "    var areaWeight = clamp(mass * 20.0, 0.25, 2.5);",
+    "    if (arrayLength(&target_weight) >= params.vertCount * 2u) {",
+    "      areaWeight = min(25.0 * target_weight[params.vertCount + i], 2.5);",
+    "    }",
     "    fWind = (params.dragCoeff * vn + params.liftCoeff * vt) * areaWeight;",
     "  }",
     "  let g = gInertial + gTarget - fWind;",
@@ -2913,6 +2917,21 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
     "      }",
     "    }",
     "    dxActual = xNew - x;",
+    "  }",
+    "  if (params.useAnchorLimit != 0u && arrayLength(&inv_mass) >= 3u * n) {",
+    "    let reach = inv_mass[2u * n + i];",
+    "    if (reach > 0.0) {",
+    "      let anchorIndex = u32(inv_mass[n + i]);",
+    "      if (anchorIndex < n && inv_mass[anchorIndex] <= 0.0) {",
+    "        // Anchor pins are read-only in this dispatch: pinned threads already returned.",
+    "        let ab = anchorIndex * 3u;",
+    "        let anchorPos = vec3<f32>(pos[ab], pos[ab + 1u], pos[ab + 2u]);",
+    "        let delta = xNew - anchorPos;",
+    "        let r2 = dot(delta, delta);",
+    "        if (!(r2 < 1e30)) { xNew = anchorPos; } else if (r2 > reach * reach) { xNew = anchorPos + delta * (reach * inverseSqrt(r2)); }",
+    "        dxActual = xNew - x;",
+    "      }",
+    "    }",
     "  }",
     "  pos[b] = xNew.x;",
     "  pos[b + 1u] = xNew.y;",
@@ -4407,6 +4426,127 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
     return rem === 0 ? n : n + (align - rem);
   }
 
+  // Pack [invMass(n) | pinnedRoot(n) | pinnedReach(n)]. Reach is the shortest
+  // rest-edge path to the nearest pinned vertex: a triangle-mesh geodesic
+  // upper bound (straight-line pin distance can only be shorter, so the ball
+  // never cuts valid motion). Islands with no pin stay zero (unreachable), so
+  // there is no cross-island coupling; pinned vertices also stay zero.
+  function packPinnedReach(mesh: ClothMeshData): Float32Array {
+    const n = mesh.numVerts;
+    const invMass = mesh.invMass;
+    if (n > 16777216) return invMass;
+    const positions = mesh.positions;
+    const pinnedMask = mesh.pinnedMask;
+    const rowPtr = mesh.csrRowPtr;
+    const colIdx = mesh.csrColIdx;
+    let sourceCount = 0;
+    for (let i = 0; i < n; i++) {
+      if (pinnedMask[i]! && invMass[i]! === 0) sourceCount++;
+    }
+    if (sourceCount === 0 || sourceCount === n) return invMass;
+    const dist = new Float64Array(n).fill(Infinity);
+    const root = new Uint32Array(n);
+    const heap = new Int32Array(n);
+    const heapSlot = new Int32Array(n).fill(-1);
+    let heapSize = 0;
+    const heapLess = (a: number, b: number): boolean => {
+      const da = dist[a]!;
+      const db = dist[b]!;
+      return da < db || (da === db && a < b);
+    };
+    const heapSwap = (a: number, b: number): void => {
+      const va = heap[a]!;
+      const vb = heap[b]!;
+      heap[a] = vb;
+      heap[b] = va;
+      heapSlot[va] = b;
+      heapSlot[vb] = a;
+    };
+    const siftUp = (start: number): void => {
+      let p = start;
+      while (p > 0) {
+        const parent = (p - 1) >> 1;
+        if (!heapLess(heap[p]!, heap[parent]!)) break;
+        heapSwap(p, parent);
+        p = parent;
+      }
+    };
+    const siftDown = (start: number): void => {
+      let p = start;
+      for (;;) {
+        const left = p * 2 + 1;
+        const right = left + 1;
+        let smallest = p;
+        if (left < heapSize && heapLess(heap[left]!, heap[smallest]!)) smallest = left;
+        if (right < heapSize && heapLess(heap[right]!, heap[smallest]!)) smallest = right;
+        if (smallest === p) break;
+        heapSwap(p, smallest);
+        p = smallest;
+      }
+    };
+    const heapPushOrDecrease = (v: number): void => {
+      const slot = heapSlot[v]!;
+      if (slot >= 0) { siftUp(slot); return; }
+      heap[heapSize] = v;
+      heapSlot[v] = heapSize;
+      heapSize++;
+      siftUp(heapSize - 1);
+    };
+    const heapPop = (): number => {
+      const top = heap[0]!;
+      heapSlot[top] = -1;
+      heapSize--;
+      if (heapSize > 0) {
+        const last = heap[heapSize]!;
+        heap[0] = last;
+        heapSlot[last] = 0;
+        siftDown(0);
+      }
+      return top;
+    };
+    for (let i = 0; i < n; i++) {
+      if (pinnedMask[i]! && invMass[i]! === 0) {
+        dist[i] = 0;
+        root[i] = i;
+        heapPushOrDecrease(i);
+      }
+    }
+    while (heapSize > 0) {
+      const u = heapPop();
+      const du = dist[u]!;
+      const ub = u * 3;
+      const ux = positions[ub]!;
+      const uy = positions[ub + 1]!;
+      const uz = positions[ub + 2]!;
+      const begin = rowPtr[u]!;
+      const end = rowPtr[u + 1]!;
+      for (let e = begin; e < end; e++) {
+        const v = colIdx[e]!;
+        if (v >= n || v === u) continue;
+        const vb = v * 3;
+        const edgeLen = Math.hypot(ux - positions[vb]!, uy - positions[vb + 1]!, uz - positions[vb + 2]!);
+        if (!Number.isFinite(edgeLen)) continue;
+        const nd = du + edgeLen;
+        if (!Number.isFinite(nd)) continue;
+        if (nd < dist[v]!) {
+          dist[v] = nd;
+          root[v] = root[u]!;
+          heapPushOrDecrease(v);
+        }
+      }
+    }
+    const out = new Float32Array(3 * n);
+    for (let i = 0; i < n; i++) out[i] = invMass[i]!;
+    for (let i = 0; i < n; i++) {
+      if (pinnedMask[i]! && invMass[i]! === 0) continue;
+      const d = dist[i]!;
+      if (!Number.isFinite(d)) continue;
+      out[n + i] = root[i]!;
+      out[2 * n + i] = d * 1.035 + 1e-5;
+    }
+    return out;
+  }
+
   function createDeformableSystem(
     device: any,
     meshData: DeformableMeshData,
@@ -4523,7 +4663,8 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
     const posYBuf = makeBuffer("pos-y", vertVecBytes, STORAGE_RW, meshData.positions);
     const velBuf = makeBuffer("vel", vertVecBytes, STORAGE_RW);
     const velPrevBuf = makeBuffer("vel-prev", vertVecBytes, STORAGE_RW);
-    const invMassBuf = makeBuffer("inv-mass", vertScalarBytes, STORAGE_RW, meshData.invMass);
+    const massData = useAnchorLimit && meshData.kind === "cloth" ? packPinnedReach(meshData) : meshData.invMass;
+    const invMassBuf = makeBuffer("inv-mass", massData.byteLength, STORAGE_RW, massData);
     const selfContactRadius = clampNum(options.selfContactRadius, 0, 0, 1);
     const selfContactTopology = isCloth && meshData.numTris > 1 && selfContactRadius > 0
       ? buildClothContactTopology(meshData as ClothMeshData) : null;
@@ -4548,7 +4689,11 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
     })() : null;
 
     const targetPosBuf = makeBuffer("target-pos", vertVecBytes, STORAGE_RW, meshData.positions);
-    const targetWeightBuf = makeBuffer("target-weight", vertScalarBytes, STORAGE_RW);
+    // Append the rest area for each cloth vertex after the target weights.
+    // This keeps the external gradient at eight storage bindings.
+    const targetData = meshData.kind === "cloth" ? new Float32Array(numVerts * 2) : undefined;
+    if (targetData && meshData.kind === "cloth") targetData.set(meshData.vertArea, numVerts);
+    const targetWeightBuf = makeBuffer("target-weight", targetData?.byteLength ?? vertScalarBytes, STORAGE_RW, targetData);
     const gradBuf = makeBuffer("grad", vertVecBytes, STORAGE_RW);
     let dirOutBuf = makeBuffer("dir-out", numVerts * 5 * 4, STORAGE_RW);
     const dxPredBuf = makeBuffer("dx-pred", vertVecBytes, STORAGE_RW);

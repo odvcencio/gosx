@@ -225,6 +225,7 @@
     {
       "name": "bootstrap-feature-islands.js",
       "requires": ["../runtime/host/host-compat.js"],
+      "sourceMap": "debug-only",
       "sources": [
         "bootstrap-src/26a-feature-islands-prefix.ts",
         "../runtime/host/events.ts",

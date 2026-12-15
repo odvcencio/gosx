@@ -486,6 +486,31 @@
     return texture;
   }
 
+  // sceneKTX2MipPart selects or completes a texture for the given stage. For
+  // "head", preview is the complete low-resolution tail and the head supplies
+  // the missing higher levels of the same mip chain.
+  function sceneKTX2MipPart(image, stage, preview = null) {
+    const complete = stage !== "head";
+    const valid = image != null && image.depth === 1 && image.layers === 1 && image.faces === 1 &&
+      Array.isArray(image.levels) && image.levels.length > 0 &&
+      image.layout?.webgpuFormat === (stage === "fallback" ? "rgba8unorm" : "bc7-rgba-unorm") &&
+      (!complete || image.levels.length === Math.floor(Math.log2(Math.max(image.width, image.height))) + 1);
+    if (stage === "preview") {
+      if (!valid || !/^[0-9a-f]{64}$/.test(image.keyValues?.GoSXMipChain || "")) throw new Error("bad BC7 preview");
+      return image;
+    }
+    if (stage === "fallback") {
+      if (!valid) throw new Error("bad RGBA8 fallback");
+      return image;
+    }
+    const offset = image?.levels?.length;
+    if (stage !== "head" || !preview || !valid || !preview.keyValues?.GoSXMipChain || image.keyValues?.GoSXMipChain !== preview.keyValues?.GoSXMipChain ||
+        Math.max(1, image.width >> offset) !== preview.width || Math.max(1, image.height >> offset) !== preview.height ||
+        image.width === preview.width && image.height === preview.height) {
+      throw new Error("BC7 refine mismatch");
+    }
+    return { ...image, levels: image.levels.concat(preview.levels) };
+  }
   // sceneKTX2UploadPathReady reports whether a renderer registered a texture
   // loader that can upload a KTX2 container.
   //
@@ -504,6 +529,7 @@
       parse: sceneKTX2Parse,
       decode: sceneKTX2Decode,
       load: sceneKTX2Load,
+      mipPart: sceneKTX2MipPart,
       formatInfo: sceneKTX2FormatInfo,
       uploadWebGPU: sceneKTX2UploadWebGPU,
       uploadWebGL2: sceneKTX2UploadWebGL2,

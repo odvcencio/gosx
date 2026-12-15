@@ -760,31 +760,16 @@
       snapshot = sceneCloneModelAnimations(animations);
       snapshots.set(animations, snapshot);
     }
-    return snapshot.map(function(clip) {
+    return snapshot.map(function (clip) {
       const wrapper: any = {
         name: clip.name,
         duration: clip.duration,
-      };
-      Object.defineProperty(wrapper, "_gosxLazySampledChannels", {
-        value: true,
-        enumerable: false,
-        configurable: false,
-        writable: false,
-      });
-      Object.defineProperty(wrapper, "channels", {
-        enumerable: true,
-        configurable: true,
-        get() {
+        get channels(): any {
           const channels = sceneCloneModelAnimations([clip])[0].channels;
-          Object.defineProperty(wrapper, "channels", {
-            value: channels,
-            enumerable: true,
-            configurable: true,
-            writable: true,
-          });
+          wrapper.channels = channels;
           return channels;
         },
-        set(value) {
+        set channels(value: any) {
           Object.defineProperty(wrapper, "channels", {
             value,
             enumerable: true,
@@ -792,8 +777,10 @@
             writable: true,
           });
         },
+      };
+      return Object.defineProperty(wrapper, "_gosxLazySampledChannels", {
+        value: true,
       });
-      return wrapper;
     });
   }
 
@@ -1383,27 +1370,6 @@
     }
   }
 
-  function publishSceneProgressiveModelStatus(mount: any, status: any, detail?: any) {
-    if (!mount) return;
-    const source = detail && typeof detail === "object" ? detail : {};
-    const eventDetail = {
-      status: String(status || ""),
-      modelID: String(source.modelID || ""),
-      modelIndex: Math.max(0, Math.floor(sceneNumber(source.modelIndex, 0))),
-      previewSrc: String(source.previewSrc || ""),
-      fullSrc: String(source.fullSrc || ""),
-      error: source.error ? String(source.error) : "",
-    };
-    setAttrValue(mount, "data-gosx-scene3d-progressive-model-status", eventDetail.status);
-    setAttrValue(mount, "data-gosx-scene3d-progressive-model-id", eventDetail.modelID);
-    setAttrValue(mount, "data-gosx-scene3d-progressive-model-preview-src", eventDetail.previewSrc);
-    setAttrValue(mount, "data-gosx-scene3d-progressive-model-full-src", eventDetail.fullSrc);
-    setAttrValue(mount, "data-gosx-scene3d-progressive-model-error", eventDetail.error);
-    if (typeof CustomEvent === "function" && typeof mount.dispatchEvent === "function") {
-      mount.dispatchEvent(new CustomEvent("gosx:scene3d:progressive-model", { detail: eventDetail, bubbles: true }));
-    }
-  }
-
   function sceneProgressiveModelEntries(models: any) {
     const entries = [];
     const source = Array.isArray(models) ? models : [];
@@ -1415,26 +1381,6 @@
       entries.push({ model, index });
     }
     return entries;
-  }
-
-  function sceneFullModelFromProgressive(model: any) {
-    const next = Object.assign({}, model);
-    next.src = String(model.fullSrc || "").trim();
-    next.progressive = false;
-    return next;
-  }
-
-  function sceneModelAssetHasContent(asset: any) {
-    if (!asset || typeof asset !== "object") return false;
-    return (Array.isArray(asset.objects) && asset.objects.length > 0)
-      || (Array.isArray(asset.points) && asset.points.length > 0)
-      || (Array.isArray(asset.labels) && asset.labels.length > 0)
-      || (Array.isArray(asset.sprites) && asset.sprites.length > 0)
-      || (Array.isArray(asset.html) && asset.html.length > 0)
-      || (Array.isArray(asset.lights) && asset.lights.length > 0)
-      || (Array.isArray(asset.animations) && asset.animations.length > 0)
-      || (Array.isArray(asset.skins) && asset.skins.length > 0)
-      || (Array.isArray(asset.nodes) && asset.nodes.length > 0);
   }
 
   function sceneModelHydrationOutcomeDetail(outcome: any, expectedGeneration?: any) {
@@ -1497,42 +1443,6 @@
     resolve(sceneProgressiveModelTokenCurrent(state, token));
   }
 
-  function sceneProgressiveModelWaitForRender(state: any, token: any, mount: any, entry: any, canRender: any, timeoutMS?: any) {
-    return new Promise(function(resolve) {
-      if (!sceneProgressiveModelTokenCurrent(state, token)) {
-        resolve(false);
-        return;
-      }
-      token.resolveRender = resolve;
-      if (typeof canRender === "function" && !canRender()) {
-        publishSceneProgressiveModelStatus(mount, "full-pending-render", {
-          modelID: entry && entry.model ? entry.model.id : "",
-          modelIndex: entry ? entry.index : 0,
-          previewSrc: entry && entry.model ? entry.model.previewSrc : "",
-          fullSrc: entry && entry.model ? entry.model.fullSrc : "",
-          error: "render paused",
-        });
-        return;
-      }
-      token.renderTimeout = setTimeout(function() {
-        if (token.resolveRender !== resolve) return;
-        token.renderTimeout = null;
-        token.resolveRender = null;
-        if (state && state._modelProgressiveToken === token) {
-          state._modelProgressiveToken = null;
-        }
-        token.cancelled = true;
-        publishSceneProgressiveModelStatus(mount, "full-render-timeout", {
-          modelID: entry && entry.model ? entry.model.id : "",
-          modelIndex: entry ? entry.index : 0,
-          previewSrc: entry && entry.model ? entry.model.previewSrc : "",
-          fullSrc: entry && entry.model ? entry.model.fullSrc : "",
-          error: "render wait timed out",
-        });
-      }, Math.max(1, Math.floor(sceneNumber(timeoutMS, 2000))));
-    });
-  }
-
   function scheduleSceneProgressiveModelLifecycle(state: any, mount: any, initialHydration: any, applyModels: any, options?: any) {
     if (!state || typeof applyModels !== "function") return null;
     const opts = options && typeof options === "object" ? options : {};
@@ -1554,110 +1464,12 @@
       if (!sceneProgressiveModelTokenCurrent(state, token)) {
         return null;
       }
-      entries.forEach(function(entry) {
-        publishSceneProgressiveModelStatus(mount, "preview-ready", {
-          modelID: entry.model.id,
-          modelIndex: entry.index,
-          previewSrc: entry.model.previewSrc,
-          fullSrc: entry.model.fullSrc,
-        });
-      });
-      return Promise.all(entries.map(function(entry) {
-        return loadSceneModelAsset(entry.model.fullSrc, mount, {
-          state,
-          generation: previewGeneration,
-          modelID: entry.model.id || "",
-          modelIndex: entry.index,
-          morphWeights: entry.model.morphWeights || null,
-          stage: "progressive-preload",
-          variantScope,
-        }).then(function(asset) {
-          if (!sceneModelAssetHasContent(asset)) {
-            publishSceneProgressiveModelStatus(mount, "full-preload-failed", {
-              modelID: entry.model.id,
-              modelIndex: entry.index,
-              previewSrc: entry.model.previewSrc,
-              fullSrc: entry.model.fullSrc,
-              error: "empty model asset",
-            });
-            return { ok: false, entry, error: "empty model asset" };
-          }
-          return { ok: true, entry, asset };
-        }, function(error) {
-          publishSceneProgressiveModelStatus(mount, "full-preload-failed", {
-            modelID: entry.model.id,
-            modelIndex: entry.index,
-            previewSrc: entry.model.previewSrc,
-            fullSrc: entry.model.fullSrc,
-            error: error && error.message ? error.message : error,
-          });
-          return { ok: false, entry, error };
-        });
-      }));
-    }).then(function(results) {
-      if (!sceneProgressiveModelTokenCurrent(state, token) || !Array.isArray(results) || !results.some(function(result) { return result && result.ok; })) {
-        return null;
-      }
-      const nextModels = models.map(function(model: any, index: any) {
-        const matched = results.find(function(result) {
-          return result && result.ok && result.entry && result.entry.index === index;
-        });
-        return matched ? sceneFullModelFromProgressive(model) : model;
-      });
-      const firstOK = results.find(function(result) { return result && result.ok; });
-      publishSceneProgressiveModelStatus(mount, "swap-issued", {
-        modelID: firstOK.entry.model.id,
-        modelIndex: firstOK.entry.index,
-        previewSrc: firstOK.entry.model.previewSrc,
-        fullSrc: firstOK.entry.model.fullSrc,
-      });
-      if (!sceneProgressiveModelTokenCurrent(state, token) || state.models !== models) {
-        return null;
-      }
-      const swapResult = applyModels(nextModels);
-      token.fullGeneration = Math.max(0, Math.floor(sceneNumber(state._modelHydrationGeneration, 0)));
-      return Promise.resolve(swapResult).then(function(outcome) {
-        const hydration = sceneModelHydrationOutcomeDetail(outcome, token.fullGeneration);
-        if (!sceneProgressiveModelTokenCurrent(state, token) || !hydration || hydration.committed !== true || hydration.stale === true || Number(hydration.generation) !== Number(token.fullGeneration)) {
-          if (restorePreview) {
-            restorePreview(models);
-          }
-          publishSceneProgressiveModelStatus(mount, "full-preload-failed", {
-            modelID: firstOK.entry.model.id,
-            modelIndex: firstOK.entry.index,
-            previewSrc: firstOK.entry.model.previewSrc,
-            fullSrc: firstOK.entry.model.fullSrc,
-            error: hydration && hydration.failureStage ? hydration.failureStage : "full hydration failed",
-          });
-          return null;
-        }
-        return sceneProgressiveModelWaitForRender(state, token, mount, firstOK.entry, canRender, renderTimeoutMS).then(function(rendered) {
-          if (!rendered || !sceneProgressiveModelTokenCurrent(state, token)) {
-            return null;
-          }
-          const settled = firstOK;
-          state._modelProgressiveToken = null;
-          state._modelProgressiveLastSettledGeneration = token.fullGeneration;
-          token.cancelled = true;
-          token.resolveRender = null;
-          return settled;
-        });
-      }).then((settled: any): any => {
-        if (!settled) return null;
-        publishSceneProgressiveModelStatus(mount, "full-settled", {
-          modelID: settled.entry.model.id,
-          modelIndex: settled.entry.index,
-          previewSrc: settled.entry.model.previewSrc,
-          fullSrc: settled.entry.model.fullSrc,
-        });
-        return null;
-      });
-    }).catch(function(error) {
-      if (sceneProgressiveModelTokenCurrent(state, token)) {
-        publishSceneProgressiveModelStatus(mount, "full-preload-failed", {
-          error: error && error.message ? error.message : error,
-        });
-      }
+      // A committed preview has already loaded the hydration chunk. Keep the
+      // full-model fetch, swap and render wait out of scenes without models.
+      return sceneModelHydrationAPI().refinePreview(
+        state, mount, models, entries, token, applyModels, canRender, renderTimeoutMS,
+        restorePreview, variantScope, setAttrValue, sceneModelHydrationOutcomeDetail, sceneProgressiveModelTokenCurrent,
+      );
     });
     return lifecycle;
   }
@@ -3559,34 +3371,58 @@
     const webgpuDiagnostics = renderer && renderer.kind === "webgpu" && typeof renderer.diagnostics === "function"
       ? renderer.diagnostics()
       : null;
-    const webgpuAdapterLimits = webgpuDiagnostics && webgpuDiagnostics.adapterLimits ? webgpuDiagnostics.adapterLimits : null;
-    const webgpuDeviceLimits = webgpuDiagnostics && webgpuDiagnostics.deviceLimits ? webgpuDiagnostics.deviceLimits : null;
-    const webgpuRequiredLimits = webgpuDiagnostics && webgpuDiagnostics.requiredLimits ? webgpuDiagnostics.requiredLimits : null;
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-features", webgpuDiagnostics && Array.isArray(webgpuDiagnostics.requestedFeatures) ? webgpuDiagnostics.requestedFeatures.join(",") : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-required-features", webgpuDiagnostics && Array.isArray(webgpuDiagnostics.requiredFeatures) ? webgpuDiagnostics.requiredFeatures.join(",") : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-device-features", webgpuDiagnostics && Array.isArray(webgpuDiagnostics.deviceFeatures) ? webgpuDiagnostics.deviceFeatures.join(",") : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-required-limits", sceneWebGPULimitList(webgpuRequiredLimits));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-sample-count", webgpuDiagnostics && webgpuDiagnostics.activeSampleCount > 0 ? webgpuDiagnostics.activeSampleCount : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-target-format", webgpuDiagnostics && webgpuDiagnostics.targetFormat ? webgpuDiagnostics.targetFormat : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-presentation-alpha-mode", webgpuDiagnostics && webgpuDiagnostics.presentationAlphaMode ? webgpuDiagnostics.presentationAlphaMode : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-presentation-color-space", webgpuDiagnostics && webgpuDiagnostics.presentationColorSpace ? webgpuDiagnostics.presentationColorSpace : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-presentation-tone-mapping", webgpuDiagnostics && webgpuDiagnostics.presentationToneMappingMode ? webgpuDiagnostics.presentationToneMappingMode : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-power-preference", webgpuDiagnostics && webgpuDiagnostics.powerPreference ? webgpuDiagnostics.powerPreference : "");
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-adapter-limits", sceneWebGPULimitList(webgpuAdapterLimits));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-device-limits", sceneWebGPULimitList(webgpuDeviceLimits));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-adapter-max-texture-2d", sceneWebGPULimitValue(webgpuAdapterLimits, "maxTextureDimension2D"));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-device-max-texture-2d", sceneWebGPULimitValue(webgpuDeviceLimits, "maxTextureDimension2D"));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-adapter-max-buffer-size", sceneWebGPULimitValue(webgpuAdapterLimits, "maxBufferSize"));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-device-max-buffer-size", sceneWebGPULimitValue(webgpuDeviceLimits, "maxBufferSize"));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-adapter-max-compute-workgroup-size-x", sceneWebGPULimitValue(webgpuAdapterLimits, "maxComputeWorkgroupSizeX"));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-device-max-compute-workgroup-size-x", sceneWebGPULimitValue(webgpuDeviceLimits, "maxComputeWorkgroupSizeX"));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-adapter-max-compute-workgroups-per-dimension", sceneWebGPULimitValue(webgpuAdapterLimits, "maxComputeWorkgroupsPerDimension"));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-device-max-compute-workgroups-per-dimension", sceneWebGPULimitValue(webgpuDeviceLimits, "maxComputeWorkgroupsPerDimension"));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-adapter", webgpuDiagnostics && webgpuDiagnostics.adapterInfo ? [
-      webgpuDiagnostics.adapterInfo.vendor || "",
-      webgpuDiagnostics.adapterInfo.architecture || "",
-      webgpuDiagnostics.adapterInfo.device || "",
-    ].filter(Boolean).join(" ") : "");
+    const gpu = (key: string, value: any) => {
+      setAttrValue(mount, "data-gosx-scene3d-webgpu-" + key, value);
+    };
+    const diag = webgpuDiagnostics || {};
+    const featureList = (v: any) => (Array.isArray(v) ? v.join(",") : "");
+    gpu("features", featureList(diag.requestedFeatures));
+    gpu("required-features", featureList(diag.requiredFeatures));
+    gpu("device-features", featureList(diag.deviceFeatures));
+    gpu("required-limits", sceneWebGPULimitList(diag.requiredLimits || null));
+    gpu(
+      "sample-count",
+      diag.activeSampleCount > 0 ? diag.activeSampleCount : "",
+    );
+    gpu("target-format", diag.targetFormat || "");
+    gpu("presentation-alpha-mode", diag.presentationAlphaMode || "");
+    gpu(
+      "presentation-color-space",
+      diag.presentationColorSpace || "",
+    );
+    gpu(
+      "presentation-tone-mapping",
+      diag.presentationToneMappingMode || "",
+    );
+    gpu("power-preference", diag.powerPreference || "");
+    gpu("adapter-limits", sceneWebGPULimitList(diag.adapterLimits || null));
+    gpu("device-limits", sceneWebGPULimitList(diag.deviceLimits || null));
+    const limit = (label: string, key: string) => {
+      gpu(
+        "adapter-" + label,
+        sceneWebGPULimitValue(diag.adapterLimits || null, key),
+      );
+      gpu(
+        "device-" + label,
+        sceneWebGPULimitValue(diag.deviceLimits || null, key),
+      );
+    };
+    limit("max-texture-2d", "maxTextureDimension2D");
+    limit("max-buffer-size", "maxBufferSize");
+    limit("max-compute-workgroup-size-x", "maxComputeWorkgroupSizeX");
+    limit(
+      "max-compute-workgroups-per-dimension",
+      "maxComputeWorkgroupsPerDimension",
+    );
+    const info = diag.adapterInfo;
+    gpu(
+      "adapter",
+      info
+        ? [info.vendor || "", info.architecture || "", info.device || ""]
+            .filter(Boolean)
+            .join(" ")
+        : "",
+    );
     sceneSyncStatusBindings(mount);
   }
 

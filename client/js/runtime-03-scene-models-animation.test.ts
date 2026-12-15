@@ -35,14 +35,17 @@ const {
 
 test("typed Scene3D host stages progressive model previews and publishes terminal lifecycle states", () => {
   const coreSource = readBootstrapSrc("10-runtime-scene-core.ts");
+  const hydrationSource = readBootstrapSrc("../runtime/scene3d/model-hydration.ts");
 
   assert.match(coreSource, /const progressive = Boolean\(current\.progressive && previewSrc && fullSrc\)/);
   assert.match(coreSource, /src: progressive \? previewSrc/);
   assert.match(bootstrapScene3DMountSourceFile, /function scheduleSceneProgressiveModelLifecycle/);
-  assert.match(bootstrapScene3DMountSourceFile, /"preview-ready"/);
-  assert.match(bootstrapScene3DMountSourceFile, /"full-preload-failed"/);
-  assert.match(bootstrapScene3DMountSourceFile, /"full-settled"/);
+  assert.match(hydrationSource, /"preview-ready"/);
+  assert.match(hydrationSource, /"full-preload-failed"/);
+  assert.match(hydrationSource, /"full-settled"/);
   assert.match(bootstrapScene3DMountSourceFile, /cancelSceneProgressiveModelLifecycle/);
+  assert.match(bootstrapScene3DMountSourceFile, /\.refinePreview\(/);
+  assert.match(hydrationSource, /function refinePreview\(/);
 });
 
 test("bootstrap loads declarative Scene3D model assets without authored JS", async () => {

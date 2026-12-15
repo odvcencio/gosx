@@ -568,7 +568,7 @@ test("sceneWebGPUAppendSelenaTextures binds a data texture view and the nearest 
     sceneDataTextureView: (context, mat, tex) => (mat.customUniforms[tex.name] === "gosx:data:spectrum" ? dataView : null),
     sceneDataTextureSampler: (context, tex) => (tex.sampleMode === "load" ? nearest : null),
   });
-  vm.runInContext(["sceneWebGPUSelenaEnvironmentSlot", "sceneWebGPULoadSelenaTextureWithPrev", "sceneWebGPUAppendSelenaTextures"].map((n) => fn(source, n)).join("\n") + "\nthis.append = sceneWebGPUAppendSelenaTextures;", ctx);
+  vm.runInContext(["sceneWebGPUSelenaEnvironmentSlot", "sceneWebGPUAppendSelenaTextures"].map((n) => fn(source, n)).join("\n") + "\nthis.append = sceneWebGPUAppendSelenaTextures;", ctx);
   const context = { device: {}, textureCache: {}, iblResources: { active: false }, placeholderCubeView: {}, placeholderView, envMapSampler: {}, linearSampler: linear, liveView: () => null, url: () => "" };
   const textures = [spectrum({ wgsl: { textureBinding: 1, samplerBinding: 2 } }), { name: "albedo", dimension: "2d", wgsl: { textureBinding: 3, samplerBinding: 4 } }];
   const entries = [], views = [];
@@ -578,6 +578,40 @@ test("sceneWebGPUAppendSelenaTextures binds a data texture view and the nearest 
   const unbound = [];
   ctx.append(context, material("spectrum", "gosx:data:missing"), textures, unbound, []);
   assert.deepEqual(unbound.map((e) => e.resource.name).slice(0, 2), ["placeholder", "nearest"], "an unwritten key binds the placeholder with the same sampler, so the layout still matches");
+  type ImageView = { name: string };
+  const prevView: ImageView = { name: "prev" }, newView: ImageView = { name: "new" };
+  const prevMaterial = { customUniforms: { albedo: "prev-url" } };
+  const currentMaterial = { customUniforms: { albedo: "new-url" }, _previousMaterial: prevMaterial };
+  let currentRecord: { loaded: boolean; failed: boolean; view: ImageView | null } = { loaded: false, failed: false, view: null };
+  let prevLoads = 0, prevUrlLookups = 0;
+  ctx.wgpuLoadTexture = (_device: unknown, u: string) => {
+    if (u === "prev-url") { prevLoads++; return { loaded: true, failed: false, view: prevView }; }
+    return u === "new-url" ? currentRecord : null;
+  };
+  ctx.wgpuMaterialSampler = () => linear;
+  const switching = {
+    ...context,
+    url: (mat: unknown) => {
+      if (mat === prevMaterial) prevUrlLookups++;
+      return mat === prevMaterial ? "prev-url" : mat === currentMaterial ? "new-url" : "";
+    },
+  };
+  const pendingEntries: { binding: number; resource: ImageView }[] = [], pendingViews: ImageView[] = [];
+  ctx.append(switching, currentMaterial, [textures[1]], pendingEntries, pendingViews);
+  assert.deepEqual(pendingEntries.map((e) => [e.binding, e.resource.name]), [[3, "prev"], [4, "linear"]], "while the new albedo is pending, the previous view is bound");
+  assert.deepEqual(pendingViews.map((v) => v.name), ["prev"], "while the new albedo is pending, the previous view is cached");
+  currentRecord = { loaded: true, failed: false, view: newView }; prevLoads = 0; prevUrlLookups = 0;
+  const readyEntries: { resource: ImageView }[] = [], readyViews: ImageView[] = [];
+  ctx.append(switching, currentMaterial, [textures[1]], readyEntries, readyViews);
+  assert.deepEqual(readyEntries.map((e) => e.resource.name), ["new", "linear"], "once ready, the new albedo is bound");
+  assert.deepEqual(readyViews.map((v) => v.name), ["new"]);
+  assert.equal(prevLoads + prevUrlLookups, 0, "once ready, the previous albedo is not looked up");
+  currentRecord = { loaded: false, failed: true, view: null }; prevLoads = 0; prevUrlLookups = 0;
+  const failedEntries: { resource: ImageView }[] = [], failedViews: ImageView[] = [];
+  ctx.append(switching, currentMaterial, [textures[1]], failedEntries, failedViews);
+  assert.deepEqual(failedEntries.map((e) => e.resource.name), ["placeholder", "linear"], "on failure, the new albedo's fallback is bound");
+  assert.deepEqual(failedViews.map((v) => v.name), ["placeholder"]);
+  assert.equal(prevLoads + prevUrlLookups, 0, "on failure, the previous albedo is not looked up");
 });
 
 test("the WebGL renderer hands each Selena texture to the data-texture hook before the URL path", () => {

@@ -193,6 +193,16 @@ func TestWebGPURenameListHasNoUnusedName(t *testing.T) {
 	checkRenameListHasNoUnusedName(t, webGPUChunkName, webGPUPrivatePropertyPattern)
 }
 
+func TestScenePrivatePropertyBoundaries(t *testing.T) {
+	checkRenamedPropertiesStayInside(t, "bootstrap-feature-scene3d.js", sceneInternalPropertyPattern)
+	checkRenameListHasNoUnusedName(t, "bootstrap-feature-scene3d.js", sceneInternalPropertyPattern)
+}
+
+func TestGraphPrivatePropertyBoundaries(t *testing.T) {
+	checkRenamedPropertiesStayInside(t, "bootstrap-feature-scene3d-animation-graph.js", graphInternalPropertyPattern)
+	checkRenameListHasNoUnusedName(t, "bootstrap-feature-scene3d-animation-graph.js", graphInternalPropertyPattern)
+}
+
 const webGPUChunkName = "bootstrap-feature-scene3d-webgpu.js"
 
 func checkRenameListHasNoUnusedName(t *testing.T, chunkName, pattern string) {

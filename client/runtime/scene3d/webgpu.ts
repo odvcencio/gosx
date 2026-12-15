@@ -210,7 +210,7 @@
     guard.frameEncoder = encoder;
     guard.framePass = null;
     guard.frameAbort = null;
-    if (guard.framePipelinesReady) return encoder;
+    if (guard.framePipelinesReady && !guard._lazyNext) return encoder; // Lazy passes can still suspend for a newly validated pipeline.
     var commands: any[] = [], state = { recording: false }, methods: any = Object.create(null);
     guard.frameAbort = function() { state.recording = false; commands.length = 0; };
     return new Proxy(encoder, { get: function(target, key) {
@@ -264,14 +264,14 @@
         if (key === "__gosxRawDevice") return raw; if (typeof methods[key] === "function") return methods[key];
         if (key === "createCommandEncoder") return (methods[key] = function(descriptor: any) {
           var encoder = target.createCommandEncoder(descriptor);
-          return descriptor && descriptor.label === "gosx-frame" ? wgpuTrackFrameEncoder(encoder, guard) : encoder;
+          return descriptor?.label === "gosx-frame" ? wgpuTrackFrameEncoder(encoder, guard) : encoder;
         });
         if (key === "createBindGroup") return (methods[key] = function(descriptor: any) {
-          if (guard.canvasView && descriptor.entries.some(function(entry: any) { return entry.resource === guard.canvasView; })) {
+          if (guard.canvasView && descriptor.entries.some((entry: any) => entry.resource === guard.canvasView)) {
             var handle = {}, record: any = { view: null, group: null, create: function(view: any) {
-              return target.createBindGroup(Object.assign({}, descriptor, { entries: descriptor.entries.map(function(entry: any) {
-                return entry.resource === guard.canvasView ? Object.assign({}, entry, { resource: view }) : entry;
-              }) }));
+              return target.createBindGroup({ ...descriptor, entries: descriptor.entries.map((entry: any) =>
+                entry.resource === guard.canvasView ? { ...entry, resource: view } : entry
+              ) });
             } };
             if (!guard.canvasGroups) guard.canvasGroups = new WeakMap();
             guard.canvasGroups.set(handle, record);
@@ -1254,10 +1254,6 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       return record;
     });
   }
-  function wgpuMipStreamImage(image: any, format: string, complete: boolean) {
-    return image?.layout.webgpuFormat === format && image.depth === 1 && image.layers === 1 && image.faces === 1 &&
-      (!complete || image.levels.length === Math.floor(Math.log2(Math.max(image.width, image.height))) + 1);
-  }
   async function wgpuPublishMipStreamTexture(device: any, ktx2: any, record: any, image: any, url: string, preview: boolean) {
     if (wgpuTextureRecordDisposed(record)) return false;
     let texture, view, failure;
@@ -1291,31 +1287,19 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     const warn = (url: string, error: any) => console.warn("[gosx] KTX2 mip " + url + ": " + (error?.message || error));
     let stage = previewURI;
     try {
-      const preview = await load(previewURI);
-      const chain = preview?.keyValues?.GoSXMipChain;
-      if (!wgpuMipStreamImage(preview, "bc7-rgba-unorm", true) || !/^[0-9a-f]{64}$/.test(chain || "")) {
-        throw new Error("bad BC7 preview");
-      }
+      const preview = ktx2.mipPart(await load(previewURI), "preview");
       if (!await wgpuPublishMipStreamTexture(device, ktx2, record, preview, previewURI, true)) return;
       // Defer refinement until the mount has submitted a usable preview.
       await new Promise<void>(resolve => record.generation.textureRefinements.add(resolve));
       if (wgpuTextureRecordDisposed(record)) return;
       stage = refinementURI;
-      const head = await load(refinementURI);
-      const offset = head.levels.length;
-      if (!wgpuMipStreamImage(head, "bc7-rgba-unorm", false) || head.keyValues?.GoSXMipChain !== chain ||
-          Math.max(1, head.width >> offset) !== preview.width || Math.max(1, head.height >> offset) !== preview.height ||
-          head.width === preview.width && head.height === preview.height) {
-        throw new Error("BC7 refine mismatch");
-      }
-      const full = { ...head, levels: head.levels.concat(preview.levels) };
+      const full = ktx2.mipPart(await load(refinementURI), "head", preview);
       await wgpuPublishMipStreamTexture(device, ktx2, record, full, refinementURI, false);
     } catch (error) {
       if (wgpuTextureRecordDisposed(record)) return;
       warn(stage, error);
       try {
-        const fallback = await load(record.src);
-        if (!wgpuMipStreamImage(fallback, "rgba8unorm", true)) throw new Error("bad RGBA8 fallback");
+        const fallback = ktx2.mipPart(await load(record.src), "fallback");
         await wgpuPublishMipStreamTexture(device, ktx2, record, fallback, record.src, false);
       } catch (fallbackError) {
         if (wgpuTextureRecordDisposed(record)) return;
@@ -1544,7 +1528,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
   function wgpuStartKTX2Load(device: any, record: any): boolean {
     var descriptor = record.descriptor, key = record.src, ktx2 = wgpuKTX2API();
     if (!wgpuIsKTX2URL(key) || !ktx2) return false;
-    if (descriptor.view !== "cube" && descriptor.colorSpace === "linear" && record.generation?.textureRefinements &&
+    if (typeof ktx2.mipPart === "function" && descriptor.view !== "cube" && descriptor.colorSpace === "linear" && record.generation?.textureRefinements &&
         device.features?.has("texture-compression-bc") &&
         wgpuIsKTX2URL(descriptor.previewURI) && wgpuIsKTX2URL(descriptor.refinementURI)) {
       void wgpuLoadMipStream(device, ktx2, record);

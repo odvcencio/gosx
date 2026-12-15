@@ -1370,6 +1370,12 @@ func minifyESBuildWithMap(entry output, built builtBundle, needMap bool) (builtB
 	} else if entry.name == "bootstrap-feature-scene3d-webgpu.js" {
 		options.MangleProps = webGPUPrivatePropertyPattern
 		options.MangleQuoted = esbuild.MangleQuotedTrue
+	} else if entry.name == "bootstrap-feature-scene3d.js" {
+		options.MangleProps = sceneInternalPropertyPattern
+		options.MangleQuoted = esbuild.MangleQuotedTrue
+	} else if entry.name == "bootstrap-feature-scene3d-animation-graph.js" {
+		options.MangleProps = graphInternalPropertyPattern
+		options.MangleQuoted = esbuild.MangleQuotedTrue
 	}
 	result := esbuild.Transform(input, options)
 	if len(result.Errors) > 0 {
@@ -1450,7 +1456,7 @@ func normalizeGeneratedCode(code, mapName string, debugSourcemaps bool) string {
 func compactSceneRelease(name string) bool {
 	switch name {
 	case "bootstrap.js", "bootstrap-runtime.js", "bootstrap-lite.js",
-		"bootstrap-feature-engines.js", "bootstrap-feature-hubs.js",
+		"bootstrap-feature-engines.js", "bootstrap-feature-hubs.js", "bootstrap-feature-islands.js",
 		"bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-webgl.js", "bootstrap-feature-scene3d-webgpu.js",
 		"bootstrap-feature-scene3d-webgpu-water.js", "bootstrap-feature-scene3d-postfx-webgpu.js", "bootstrap-feature-scene3d-deformable.js",
 		"bootstrap-feature-scene3d-gltf.js", "bootstrap-feature-scene3d-animation.js",

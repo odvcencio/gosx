@@ -185,6 +185,12 @@ func rendererVariantESBuild(entry output, built builtBundle, mutate func(*esbuil
 	} else if entry.name == "bootstrap-feature-scene3d-webgpu.js" {
 		options.MangleProps = webGPUPrivatePropertyPattern
 		options.MangleQuoted = esbuild.MangleQuotedTrue
+	} else if entry.name == "bootstrap-feature-scene3d.js" {
+		options.MangleProps = sceneInternalPropertyPattern
+		options.MangleQuoted = esbuild.MangleQuotedTrue
+	} else if entry.name == "bootstrap-feature-scene3d-animation-graph.js" {
+		options.MangleProps = graphInternalPropertyPattern
+		options.MangleQuoted = esbuild.MangleQuotedTrue
 	}
 	if mutate != nil {
 		mutate(&options)

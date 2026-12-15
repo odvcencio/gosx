@@ -780,6 +780,101 @@ test("buildClothMeshData and buildTetMeshData build exact CSR, rest geometry, an
   assert.ok(tet.invMass[0] > 0 && tet.invMass[4] > 0);
 });
 
+test("cloth wind follows area and pinned reach stays inside connected components", () => {
+  const positions: number[] = [
+    0, 0, 0,
+    1, 0, 0,
+    0, 5, 0,
+    1, 1, 0,
+    2.5, 1, 0,
+    0.02, 0.02, 0,
+    0.04, 0.02, 0,
+    0.02, 0.05, 0,
+  ];
+  const triangles: number[] = [0, 1, 2, 2, 1, 3, 3, 1, 4, 5, 6, 7];
+
+  type RunResult = {
+    invMass: Float32Array;
+    targetWeight: Float32Array;
+    meshInvMass: readonly number[];
+    meshVertArea: readonly number[];
+  };
+
+  const runCase = (pinned: readonly number[], useAnchorLimit: boolean): RunResult => {
+    const { api, mock } = loadDeformableChunk();
+    const mesh = api.buildClothMeshData(positions, triangles, [...pinned]);
+    const sys = api.createDeformableSystem(mock.device, mesh, { useAnchorLimit });
+    try {
+      const invMassCall = mock.state.writeBufferCalls.find(
+        (w): boolean => w.buf.label?.endsWith("inv-mass") === true,
+      );
+      if (!invMassCall) throw new Error("missing inverse mass upload");
+      const targetWeightCall = mock.state.writeBufferCalls.find(
+        (w): boolean => w.buf.label?.endsWith("target-weight") === true,
+      );
+      if (!targetWeightCall) throw new Error("missing target weight upload");
+      const invMassBytes: Uint8Array = invMassCall.bytes;
+      const targetWeightBytes: Uint8Array = targetWeightCall.bytes;
+      const invMass: Float32Array = new Float32Array(
+        invMassBytes.buffer.slice(
+          invMassBytes.byteOffset,
+          invMassBytes.byteOffset + invMassBytes.byteLength,
+        ),
+      );
+      const targetWeight: Float32Array = new Float32Array(
+        targetWeightBytes.buffer.slice(
+          targetWeightBytes.byteOffset,
+          targetWeightBytes.byteOffset + targetWeightBytes.byteLength,
+        ),
+      );
+      return {
+        invMass,
+        targetWeight,
+        meshInvMass: mesh.invMass,
+        meshVertArea: mesh.vertArea,
+      };
+    } finally {
+      sys.dispose();
+    }
+  };
+
+  const assertCommon = (result: RunResult): void => {
+    assert.deepEqual(Array.from(result.invMass.subarray(0, 8)), Array.from(result.meshInvMass));
+    assert.equal(result.targetWeight.length, 16);
+    for (let i: number = 0; i < 8; i += 1) {
+      assert.equal(result.targetWeight[i], 0);
+    }
+    assert.deepEqual(
+      Array.from(result.targetWeight.subarray(8, 16)),
+      Array.from(result.meshVertArea),
+    );
+  };
+
+  const pinnedOnly: RunResult = runCase([0], true);
+  assertCommon(pinnedOnly);
+  assert.equal(pinnedOnly.invMass.length, 24);
+  assert.equal(pinnedOnly.invMass[8 + 3], 0);
+  assert.ok(Math.abs(pinnedOnly.invMass[16 + 3] - (2 * 1.035 + 0.00001)) <= 0.00001);
+  assert.equal(pinnedOnly.invMass[16 + 0], 0);
+  assert.equal(pinnedOnly.invMass[16 + 5], 0);
+  assert.equal(pinnedOnly.invMass[16 + 6], 0);
+  assert.equal(pinnedOnly.invMass[16 + 7], 0);
+
+  const pinnedTwo: RunResult = runCase([0, 4], true);
+  assertCommon(pinnedTwo);
+  assert.equal(pinnedTwo.invMass.length, 24);
+  assert.equal(pinnedTwo.invMass[8 + 3], 4);
+  assert.ok(Math.abs(pinnedTwo.invMass[16 + 3] - (1.5 * 1.035 + 0.00001)) <= 0.00001);
+
+  const unpinned: RunResult = runCase([], true);
+  assertCommon(unpinned);
+  assert.equal(unpinned.invMass.length, 8);
+
+  const noAnchorLimit: RunResult = runCase([0], false);
+  assertCommon(noAnchorLimit);
+  assert.equal(noAnchorLimit.invMass.length, 8);
+});
+
 test("cloth system dispatches NeDO v4 + Elio cloth/DAT/collider passes, exports VERTEX|STORAGE buffers, and chunks > 48 passes", () => {
   const { api, mock } = loadDeformableChunk({ timestampQuery: true });
   const { positions, triangles, pinned } = makeClothGrid3x3();

@@ -33,6 +33,31 @@ test("ready frame pipelines use the native encoder and pass without recording", 
   assert.equal(encoder.beginRenderPass({ colorAttachments: [] }), h.pass);
 });
 
+test("lazy validation ends the active pass before resolving timers and submitting", () => {
+  const api = loadSection("  function wgpuSubmitPendingFrame", "  function wgpuGuardDevice");
+  for (const begin of ["beginRenderPass", "beginComputePass"]) {
+    const calls: string[] = [];
+    let open = false;
+    const pass = { end() { assert.equal(open, true, `${begin} end with no active pass`); open = false; calls.push("end"); } };
+    const encoder = {
+      [begin]() { open = true; return pass; },
+      finish() { assert.equal(open, false, `${begin} still open at finish`); calls.push("finish"); return calls; },
+    };
+    const guard = {
+      framePipelinesReady: true,
+      _lazyNext: 1,
+      frameCleanup() { assert.equal(open, false, `${begin} still open at frameCleanup`); calls.push("resolve"); },
+      submit(commands: unknown[]) { assert.equal(commands.length, 1); calls.push("submit"); },
+      fail(scope: string, message: string) { throw new Error(`${scope}: ${message}`); },
+    };
+    const tracked = api.wgpuTrackFrameEncoder(encoder, guard);
+    tracked[begin]({});
+    assert.equal(open, true, `${begin} should be open before late validation`);
+    api.wgpuSubmitPendingFrame(guard, { pipelineValidation: true });
+    assert.deepEqual(calls, ["end", "resolve", "finish", "submit"], `${begin} cleanup order`);
+  }
+});
+
 test("pass wrappers are cached and preserve missing optional methods", () => {
   const api = loadSection("  function wgpuReplayFrameCommands", "  function wgpuGuardDevice");
   const h = encoderFixture();

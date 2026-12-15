@@ -149,7 +149,7 @@ function attachFixture() {
     _modelHidden: context.sceneModelEffectivelyHidden(model, raw) });
   context.sceneModelMaxScale = () => 1;
   context.sceneModelZeroOpacityHidesObject = () => false;
-  vm.runInContext(functions('sceneModelEffectivelyHidden', 'sceneApplyModelObjectHiddenState') + looks +
+  vm.runInContext(functions('sceneModelEffectivelyHidden', 'sceneModelTransformMatrix') + looks +
     hydrationAsyncFunction('sceneInstantiateModelAttachments', 'sceneStageModelHydration'), context);
   vm.runInContext([
     "const asset = { nodes: [{ name: 'pelvis' }, { name: 'chest' }, { name: 'head' }] };",
@@ -232,6 +232,34 @@ test('a patch with joint scales and a new scale poses once, at the new placement
 });
 
 
+test('gear targeted by an enabled deformable stays a separate object at its original id', async () => {
+  const run = attachFixture();
+  run("window.__gosx_scene3d_gltf_api = { mergeGear(entry, pieces) { entry.merged.push(pieces.map(p => p.count)); } }");
+  run("staged.objects.push({ id: 'home-00/body', skin: skins[0], vertices: { count: 6 }, _morphAnim: { merged: [] } })");
+  run("state = { deformables: [{ enabled: true, targetObjectId: 'home-00/mask/0' }] }");
+  await run('sceneInstantiateModelAttachments(state, 1, model, asset, skins, "home-00", staged, ids)');
+  assert.deepEqual([...run('ids')], ['home-00/mask/0', 'home-00/visor/1'], 'the deformable-targeted mask stays an object of its own, before the visor');
+  assert.deepEqual(JSON.parse(run('JSON.stringify(staged.objects[0]._morphAnim.merged)')), [], 'no merged mask');
+  assert.equal(run('staged.objects.find(function(o) { return o.id === "home-00/mask/0"; })._attachmentJoint'), 2, 'the separate mask carries its attachment joint slot');
+  assert.equal(run('Object.prototype.hasOwnProperty.call(staged.objects.find(function(o) { return o.id === "home-00/mask/0"; }), "_attachmentMaterial")'), false, 'the separate mask inherits the model material, so it has no attachment material flag');
+  const maskHidden = () => run('state.objects.get("home-00/mask/0")._modelHidden');
+  run("lineman = { id: 'home-00', model, objectIDs: ['home-00/body'].concat(ids) }");
+  run("state = { objects: new Map(staged.objects.map(function(o) { return [o.id, o]; })) }");
+  run("scenePatchModelAttachments(state, lineman, [{ name: 'mask', hidden: true }, { name: 'visor', hidden: false }, { name: 'tail', hidden: true }])");
+  assert.equal(maskHidden(), true, 'hiding hides the separate mask');
+  run("scenePatchModelAttachments(state, lineman, [{ name: 'mask', hidden: false }, { name: 'visor', hidden: false }, { name: 'tail', hidden: true }])");
+  assert.equal(maskHidden(), false, 'showing redisplays the separate mask');
+  assert.deepEqual(JSON.parse(run('JSON.stringify(staged.objects[0]._morphAnim.merged)')), [], 'mask is still not merged after patching');
+  for (const deformables of [[{ enabled: false, targetObjectId: 'home-00/mask/0' }], [{ enabled: true, targetObjectId: 'home-00/mask/01' }]]) {
+    const freshRun = attachFixture();
+    freshRun("window.__gosx_scene3d_gltf_api = { mergeGear(entry, pieces) { entry.merged.push(pieces.map(p => p.count)); } }");
+    freshRun("staged.objects.push({ id: 'home-00/body', skin: skins[0], vertices: { count: 6 }, _morphAnim: { merged: [] } })");
+    freshRun('state = { deformables: ' + JSON.stringify(deformables) + ' }');
+    await freshRun('sceneInstantiateModelAttachments(state, 1, model, asset, skins, "home-00", staged, ids)');
+    assert.deepEqual([...freshRun('ids')], ['home-00/visor/1'], 'a disabled deformable or a near-match id still merges the mask');
+    assert.deepEqual(JSON.parse(freshRun('JSON.stringify(staged.objects[0]._morphAnim.merged)')), [[3]], 'the mask joins the body');
+  }
+});
 test('gear in the model\'s own material joins the body mesh; gear with its own material stays an object', async () => {
   const run = attachFixture();
   run("window.__gosx_scene3d_gltf_api = { mergeGear(entry, pieces) { entry.merged.push(pieces.map(p => p.count)); } }");
