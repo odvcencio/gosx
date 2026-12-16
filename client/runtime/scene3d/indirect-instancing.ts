@@ -1168,12 +1168,16 @@ fn gdDepthAt(p: vec2u) -> f32 {
 
       // drawMesh draws one owned mesh's current camera list. The caller has
       // bound the frame, material and any Selena parameters.
-      drawMesh: function(pass: any, mesh: any, depthWrite: any) {
+      drawMesh: function(pass: any, mesh: any, depthWrite: any, bindings?: any) {
         var entry = ownedEntry(mesh);
         if (!entry || depthWrite === false) return false;
         var geom = entry.geom;
-        pass.setPipeline(entry.pipeline);
-        pass.setBindGroup(entry.instanceGroup, instancesGroup);
+        if (!bindings || bindings.pipeline !== entry.pipeline) pass.setPipeline(entry.pipeline);
+        if (!bindings || bindings.instanceSlot !== entry.instanceGroup) pass.setBindGroup(entry.instanceGroup, instancesGroup);
+        if (bindings) {
+          bindings.pipeline = entry.pipeline;
+          bindings.instanceSlot = entry.instanceGroup;
+        }
         pass.setVertexBuffer(0, hooks.ensureInstancedGeometryGPUBuffer(geom, "_gosxWGPUInstancedPositionBuffer", geom.positions));
         pass.setVertexBuffer(1, hooks.ensureInstancedGeometryGPUBuffer(geom, "_gosxWGPUInstancedNormalBuffer", geom.normals));
         pass.setVertexBuffer(2, hooks.ensureInstancedGeometryGPUBuffer(geom, "_gosxWGPUInstancedUVBuffer", geom.uvs));
@@ -1195,20 +1199,14 @@ fn gdDepthAt(p: vec2u) -> f32 {
           viewProj: lightMatrix, passAll: !config.shadowCulling, width: target.width, height: target.height,
           eye: null, total: total, slot: v, phase: 2, levels: null,
         });
-        var lightEnc = typeof device.createCommandEncoder === "function"
-          ? device.createCommandEncoder({ label: "gosx-gpu-driven-cull" })
-          : encoder;
-        dispatchCull(lightEnc, v);
-        if (lightEnc !== encoder && device.queue && typeof device.queue.submit === "function") {
-          device.queue.submit([lightEnc.finish()]);
-        }
+        dispatchCull(encoder, v);
         lightDispatched[light] = frameSerial;
         return true;
       },
 
       // drawShadowMesh draws one owned mesh's casters for a shadow light. The
       // caller has bound group 0 (the shadow uniform at its dynamic offset).
-      drawShadowMesh: function(pass: any, mesh: any, lightSlot: any) {
+      drawShadowMesh: function(pass: any, mesh: any, lightSlot: any, alreadyBound = false) {
         var entry = ownedEntry(mesh);
         var light = lightSlot === 1 ? 1 : 0;
         if (!entry || lightDispatched[light] !== frameSerial) return false;
@@ -1216,8 +1214,10 @@ fn gdDepthAt(p: vec2u) -> f32 {
         if (!pipeline) return false;
         var slot = 2 + light;
         var geom = entry.geom;
-        pass.setPipeline(pipeline);
-        pass.setBindGroup(1, instancesGroup);
+        if (!alreadyBound) {
+          pass.setPipeline(pipeline);
+          pass.setBindGroup(1, instancesGroup);
+        }
         pass.setVertexBuffer(0, hooks.ensureInstancedGeometryGPUBuffer(geom, "_gosxWGPUInstancedShadowPositionBuffer", geom.positions));
         pass.setVertexBuffer(1, buffers.visible, (entry.listBase + slot * entry.count) * 4, entry.count * 4);
         pass.drawIndirect(buffers.args, (entry.argsBase + slot) * 16);

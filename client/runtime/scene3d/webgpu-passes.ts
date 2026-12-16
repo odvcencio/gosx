@@ -2169,6 +2169,18 @@
     var pass = encoder.beginRenderPass(shadowPassDescriptor);
     applyShadowPassViewport(pass, shadowResource);
     try {
+      // Only full cascade layers opt in. Atlas tiles and the static layer
+      // keep their own viewport and lifetime. Light matrices, offsets and
+      // geometry uploads are refreshed even on a matching command stream.
+      if (shadowResource.bundleOwner && !shadowResource.viewport) {
+        let count = 0;
+        const size = (bundle.meshObjects?.length || 0) + (bundle.instancedMeshes?.length || 0);
+        wgpuDrawOpaqueRun(shadowResource.bundleOwner, pass, "gosx-shadow-" + shadowResource.arenaSlot,
+          size, "depth24plus", (target: any) => {
+            count = wgpuDrawShadowCasters(drawState, device, target, lightMatrix, bundle, shadowResource, pbrBuffers);
+          });
+        return count;
+      }
       return wgpuDrawShadowCasters(drawState, device, pass, lightMatrix, bundle, shadowResource, pbrBuffers);
     } finally {
       // A pending pipeline can submit the commands already recorded in this pass.
@@ -2569,6 +2581,16 @@
   }
 
   function drawInstancedMeshes(drawState: any, device: any, pass: any, meshList: any, materials: any, blendMode: any, depthWrite: any) {
+    // The pass, an intervening draw or executeBundles can reset bindings.
+    // Only consecutive draws in this call share state.
+    const bindings = { pipeline: null, instanceSlot: -1 };
+    let boundFrame, boundMaterial;
+    const gpuDriven = webGPUGPUDrivenHost(drawState, device);
+    const groupFor = (material: any, shadows: boolean, owner: any, lean: boolean) =>
+      createMaterialBindGroup(drawState.uniformState, drawState.gpuRes, drawState.meshState, device, material, shadows, owner,
+        lean ? drawState.gpuRes._lmb : drawState.gpuRes.materialBindGroupLayout);
+    const fullGroup = (m: any, r: boolean, o: any) => groupFor(m, r, o, false);
+    const leanGroup = (m: any, r: boolean, o: any) => groupFor(m, r, o, true);
     for (var i = 0; i < meshList.length; i++) {
       var mesh = meshList[i];
       var instanceCount = instancedMeshCount(mesh);
@@ -2580,12 +2602,26 @@
 
       var mat = instancedMeshMaterial(mesh, materials), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, mat), surface = wgpuInstancedSurface(variant);
       var meshDepthWrite = sceneTransmissionDepthWrite(mesh, mat, depthWrite), meshDepthState = sceneOverlayDepthState(mesh, meshDepthWrite);
-      var gpuDriven = webGPUGPUDrivenHost(drawState, device), lean = !(meshDepthWrite && gpuDriven.owns(mesh)) && wgpuPBRUsesLean(drawState.pipeState, variant);
-      pass.setBindGroup(0, lean ? drawState.uniformState._lfg : drawState.uniformState._ffg);
-      pass.setBindGroup(1, createMaterialBindGroup(drawState.uniformState, drawState.gpuRes, drawState.meshState, device, mesh.wind ? Object.assign({}, mat, { wind: mesh.wind }) : mat, !!mesh.receiveShadow, webGPUInstancedCacheOwner(drawState, device, mesh.id) || mesh, lean ? drawState.gpuRes._lmb : drawState.gpuRes.materialBindGroupLayout), [0]);
+      var lean = !(meshDepthWrite && gpuDriven.owns(mesh)) && wgpuPBRUsesLean(drawState.pipeState, variant);
+      const frameGroup = lean ? drawState.uniformState._lfg : drawState.uniformState._ffg;
+      // The main and normal passes share the frame's signed material table.
+      // Wind packs per-mesh data and subsurface has extra uniforms outside
+      // the signature. Preserve the original owner for those and fallbacks.
+      const index = mesh.materialIndex;
+      const shared = Number.isInteger(index) && index >= 0 && materials[index] === mat &&
+        !mesh.wind && !mat.wind && !mat.subsurface;
+      const materialGroup = shared
+        ? webGPUFrameMaterialGroup(drawState.uniformState.materialFrame, index, mat, !!mesh.receiveShadow, lean, lean ? leanGroup : fullGroup)
+        : groupFor(mesh.wind ? Object.assign({}, mat, { wind: mesh.wind }) : mat, !!mesh.receiveShadow,
+            webGPUInstancedCacheOwner(drawState, device, mesh.id) || mesh, lean);
+      if (frameGroup !== boundFrame) pass.setBindGroup(0, boundFrame = frameGroup);
+      if (materialGroup !== boundMaterial) pass.setBindGroup(1, boundMaterial = materialGroup, [0]);
+      if (bindings.instanceSlot === 2 && (mat?.detail || surface?.groupLayout)) bindings.instanceSlot = -1;
       if (mat && mat.detail) pass.setBindGroup(2, sceneWebGPUUploadDetail(device, drawState.pipeState.detailResources, mat, drawState.pipeState.detailEnabled));
       else wgpuBindInstancedSurfaceGroup(pass, device, drawState.pipeState.selenaSurfaces, mat, surface, drawState.selenaState.frame);
-      if (gpuDriven.drawMesh(pass, mesh, meshDepthWrite)) continue;
+      if (gpuDriven.drawMesh(pass, mesh, meshDepthWrite, bindings)) continue;
+      bindings.pipeline = null;
+      bindings.instanceSlot = -1;
 
       // Indirect draw via GPU cull (D3: ready cull record → drawIndirect;
       // not-ready / no kernel / capability absent → draw-all).
@@ -2635,17 +2671,22 @@
 
   function drawInstancedShadowMeshes(drawState: any, device: any, pass: any, bundle: any, lightSlot = 0) {
     var meshes = Array.isArray(bundle && bundle.instancedMeshes) ? bundle.instancedMeshes : [];
-    var drew = false;
+    var drew = false, indirectBound = false;
     for (var i = 0; i < meshes.length; i++) {
       var mesh = meshes[i];
       if (!mesh || (mesh.shadowCulled !== undefined ? mesh.shadowCulled : mesh.viewCulled) || !mesh.castShadow) continue;
-      if (lightSlot >= 0 && webGPUGPUDrivenHost(drawState, device).drawShadowMesh(pass, mesh, lightSlot)) { drew = false; continue; }
+      if (lightSlot >= 0 && webGPUGPUDrivenHost(drawState, device).drawShadowMesh(pass, mesh, lightSlot, indirectBound)) {
+        indirectBound = true;
+        drew = false;
+        continue;
+      }
       var instanceCount = instancedMeshCount(mesh);
       var transformData = instancedMeshTransformData(drawState, device, mesh, instanceCount);
       if (!transformData) continue;
       var geom = getInstancedGeometry(drawState, device, mesh);
       if (!geom || geom.vertexCount <= 0) continue;
       if (!drew) {
+        indirectBound = false;
         pass.setPipeline(wgpuRequirePipeline(getShadowInstancedPipeline(drawState.pipeState, device)));
         drew = true;
       }

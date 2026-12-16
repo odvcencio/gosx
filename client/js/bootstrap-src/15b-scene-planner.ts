@@ -443,13 +443,129 @@
     return String(hash);
   }
 
+  // The planner receives fresh wrappers every frame. A positional hit
+  // requires the exact incoming hash and every input, even absent fields.
+  // Store only bounded primitive snapshots, never mutable scene objects.
+  const sceneCSSSlots = new Map([
+    [sceneCSSMaterialInputKeys, []], [sceneCSSInstancedInputKeys, []], [sceneCSSMeshInputKeys, []],
+  ]);
+
+  function sceneCSSSlotMatches(record, keys, values) {
+    if (keys === sceneCSSMaterialInputKeys) {
+      return Object.is(record.id, values[0]) &&
+        Object.is(record.name, values[1]) &&
+        Object.is(record.kind, values[2]) &&
+        Object.is(record.color, values[3]) &&
+        Object.is(record.opacity, values[4]) &&
+        Object.is(record.emissive, values[5]) &&
+        Object.is(record.roughness, values[6]) &&
+        Object.is(record.metalness, values[7]) &&
+        Object.is(record.ior, values[8]) &&
+        Object.is(record.specularIntensity, values[9]) &&
+        sceneCSSColorMatches(record.specularColor, values[10]) &&
+        Object.is(record.alphaCutoff, values[11]) &&
+        Object.is(record.normalMap, values[12]) &&
+        Object.is(record.roughnessMap, values[13]) &&
+        Object.is(record.metalnessMap, values[14]) &&
+        Object.is(record.emissiveMap, values[15]) &&
+        Object.is(record.blendMode, values[16]) &&
+        Object.is(record.renderPass, values[17]) &&
+        Object.is(record._blendModeDerived, values[18]) &&
+        Object.is(record._renderPassDerived, values[19]) &&
+        Object.is(record.depthWrite, values[20]) &&
+        Object.is(record.style, values[21]) &&
+        Object.is(record.size, values[22]) &&
+        Object.is(record.attenuation, values[23]);
+    }
+    if (keys === sceneCSSInstancedInputKeys) {
+      return Object.is(record.id, values[0]) &&
+        Object.is(record.kind, values[1]) &&
+        Object.is(record.material, values[2]) &&
+        Object.is(record.materialIndex, values[3]) &&
+        Object.is(record.count, values[4]) &&
+        Object.is(record.color, values[5]) &&
+        Object.is(record.roughness, values[6]) &&
+        Object.is(record.metalness, values[7]) &&
+        Object.is(record.ior, values[8]) &&
+        Object.is(record.specularIntensity, values[9]) &&
+        sceneCSSColorMatches(record.specularColor, values[10]) &&
+        Object.is(record.alphaCutoff, values[11]) &&
+        Object.is(record.width, values[12]) &&
+        Object.is(record.height, values[13]) &&
+        Object.is(record.depth, values[14]) &&
+        Object.is(record.radius, values[15]) &&
+        Object.is(record.blendMode, values[16]) &&
+        Object.is(record.renderPass, values[17]) &&
+        Object.is(record._blendModeDerived, values[18]) &&
+        Object.is(record._renderPassDerived, values[19]);
+    }
+    if (keys === sceneCSSMeshInputKeys) {
+      return Object.is(record.id, values[0]) &&
+        Object.is(record.kind, values[1]) &&
+        Object.is(record.material, values[2]) &&
+        Object.is(record.materialIndex, values[3]) &&
+        Object.is(record.depthCenter, values[4]) &&
+        Object.is(record.vertexOffset, values[5]) &&
+        Object.is(record.vertexCount, values[6]) &&
+        Object.is(record.color, values[7]) &&
+        Object.is(record.opacity, values[8]) &&
+        Object.is(record.roughness, values[9]) &&
+        Object.is(record.metalness, values[10]) &&
+        Object.is(record.ior, values[11]) &&
+        Object.is(record.alphaCutoff, values[12]) &&
+        Object.is(record.specularIntensity, values[13]) &&
+        sceneCSSColorMatches(record.specularColor, values[14]) &&
+        Object.is(record.blendMode, values[15]) &&
+        Object.is(record.renderPass, values[16]) &&
+        Object.is(record._blendModeDerived, values[17]) &&
+        Object.is(record._renderPassDerived, values[18]);
+    }
+
+    return false;
+  }
+
+  function sceneCSSColorMatches(value, previous) {
+    return Object.is(value, previous) || (Array.isArray(previous) && Array.isArray(value) &&
+      value.length === 3 && Object.is(value[0], previous[0]) &&
+      Object.is(value[1], previous[1]) && Object.is(value[2], previous[2]));
+  }
+
+  function sceneCSSHashSlot(hash, record, keys, slots, index) {
+    if (!record || typeof record !== "object" || index >= 512 ||
+        (keys === sceneCSSMeshInputKeys && sceneRetainedMeshCSSInputFingerprint(record))) {
+      return sceneCSSHashRecordKeys(hash, record, keys);
+    }
+    const slot = slots[index] ??= { prefix: -1, values: [], result: 0 };
+    const values = slot.values;
+    if (slot.prefix === hash && sceneCSSSlotMatches(record, keys, values)) return slot.result;
+    slot.prefix = -1;
+    for (let i = 0; i < keys.length; i++) {
+      const value = record[keys[i]];
+      if (keys[i] === "specularColor" && Array.isArray(value) && value.length === 3 &&
+          typeof value[0] === "number" && typeof value[1] === "number" && typeof value[2] === "number") {
+        values[i] = [value[0], value[1], value[2]];
+      } else if ((value !== null && typeof value === "object") || typeof value === "function" ||
+          (typeof value === "string" && value.length > 1024)) {
+        return sceneCSSHashRecordKeys(hash, record, keys);
+      } else {
+        values[i] = value;
+      }
+    }
+    slot.result = sceneCSSHashRecordKeys(hash, record, keys);
+    slot.prefix = hash;
+    return slot.result;
+  }
+
   function sceneCSSHashCollection(hash, collection, keys) {
     if (!Array.isArray(collection)) {
       return scenePlannerHashNumber(hash, 0);
     }
     hash = scenePlannerHashNumber(hash, collection.length);
+    const slots = sceneCSSSlots.get(keys);
     for (let index = 0; index < collection.length; index += 1) {
-      hash = sceneCSSHashRecordKeys(hash, collection[index], keys);
+      hash = slots
+        ? sceneCSSHashSlot(hash, collection[index], keys, slots, index)
+        : sceneCSSHashRecordKeys(hash, collection[index], keys);
     }
     return hash;
   }
@@ -491,6 +607,15 @@
     "depthCenter", "vertexOffset", "vertexCount",
   ]);
 
+  // These fixed schemas account for most of the field names hashed on
+  // every frame. Mix one tag per present field instead of walking each
+  // name again. Values (including mutable inputs) still use the live record.
+  const sceneCSSFieldHashes = new Map(
+    [sceneCSSInstancedInputKeys, sceneCSSMaterialInputKeys, sceneCSSMeshInputKeys].map(
+      keys => [keys, keys.map(key => scenePlannerHashString(2166136261, key))]
+    )
+  );
+
   function sceneCSSHashRecordKeys(hash, record, keys) {
     if (!record || typeof record !== "object") {
       return scenePlannerHashString(hash, "null");
@@ -500,6 +625,7 @@
       if (fingerprint > 0) return scenePlannerHashNumber(hash, fingerprint);
     }
     scenePlannerTelemetryState.cssRecordHashes += 1;
+    const fields = sceneCSSFieldHashes.get(keys);
     for (let index = 0; index < keys.length; index += 1) {
       const key = keys[index];
       const value = record[key];
@@ -507,7 +633,7 @@
       // mesh records only supply a few fields in this shared schema.
       if (value === undefined) continue;
       if (typeof value === "number" && sceneCSSPoseInputKeys.has(key)) continue;
-      hash = scenePlannerHashString(hash, key);
+      hash = fields ? Math.imul(hash ^ fields[index], 16777619) >>> 0 : scenePlannerHashString(hash, key);
       if (key === "specularIntensity" || key === "specularColor") {
         // Full-precision factor hashing: the shared *1000 number
         // quantization would collapse close specular factors, so these

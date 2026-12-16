@@ -6190,12 +6190,15 @@
       }
       const material = sceneObjectMaterialProfile(mesh);
       const materialIndex = sceneBundleMaterialIndex(bundle, materialLookup, material);
-      const entry = Object.assign({}, mesh, {
+      // Keep a fresh snapshot for this bundle. Object spread can copy the
+      // normalized mesh shape directly, including the shared stream views.
+      const entry = {
+        ...mesh,
         materialIndex,
         materialKind: material.kind || mesh.materialKind,
         renderPass: material.renderPass || mesh.renderPass,
         _renderPassDerived: (mesh && mesh._renderPassDerived) === true,
-      });
+      };
       if (typeof mesh.parentNode === "string" && mesh.parentNode !== "") {
         const retained = hierarchy && hierarchy.get(mesh.parentNode);
         const node = retained ? null : sceneCrowdBatchParentObject(objects, mesh.parentNode, mesh.id);
@@ -8082,6 +8085,9 @@
   }
 
   function appendSceneMeshObjectToBundle(bundle, materialLookup, camera, width, height, object, lights, environment, timeSeconds) {
+    // Explicit visibility wins even over selection. A hidden mesh needs
+    // no material validation until it can contribute to the bundle again.
+    if (object && object.visible === false) return;
     const vertices = object && object.vertices;
     if (!vertices || !vertices.positions || !vertices.count) {
       return;

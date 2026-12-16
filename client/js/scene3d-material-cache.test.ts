@@ -65,6 +65,25 @@ for (const selena of [false, true]) test(`persistent ${selena ? "Selena" : "name
   }
 });
 
+test("explicitly hidden meshes defer material validation until visible again", async t => {
+  const h = await materialHarness(false, 1);
+  t.after(() => h.renderer.dispose());
+  // Use the mesh's own inputs, without a named material overlay.
+  h.state.materials = [];
+  const mesh = h.state.objects.get("box-0");
+  assert.equal(h.bundle().meshObjects.length, 1);
+  let reads = 0;
+  Object.defineProperty(mesh, "color", { get() { reads++; return "#00ff00"; } });
+  mesh.visible = false;
+  mesh.selected = true;
+  assert.equal(h.bundle().meshObjects.length, 0);
+  assert.equal(reads, 0);
+  mesh.visible = true;
+  mesh.selected = false;
+  const shown = h.bundle();
+  assert.equal(shown.materials[shown.meshObjects[0].materialIndex].color, "#00ff00");
+});
+
 test("replacing a retained resource owner reuses the shared material uniform", async t => {
   const h = await materialHarness(false, 1, false);
   t.after(() => h.renderer.dispose());

@@ -503,8 +503,71 @@ test("the dynamic-mesh scan covers all three passes", () => {
 // prove the wiring is the wiring these unit tests reason about. The executing
 // end-to-end test lives in runtime.test.js.
 
+test("opaque runs replay only matching bindings and update their live data once per frame", () => {
+  const run = vm.runInContext("wgpuDrawOpaqueRun", createContext().context);
+  const draws = [], descriptors = [], replay = [];
+  const target = () => ({
+    setPipeline(pipeline) { draws.push(pipeline); },
+    setBindGroup(slot, group, offsets) { draws.push([slot, group, ...offsets]); },
+    setVertexBuffer(slot, buf, offset, size) { draws.push([slot, buf, offset, size]); },
+    setIndexBuffer(buf, format, offset, size) { draws.push([buf, format, offset, size]); },
+    drawIndexedIndirect(buf, offset) { draws.push([buf, offset]); },
+  });
+  const pass = { ...target(), executeBundles([bundle]) { replay.push(bundle); } };
+  const s = { device: { createRenderBundleEncoder(desc) {
+    descriptors.push(desc);
+    return { ...target(), finish() { return {}; } };
+  } } };
+  let updates = 0, buffer = {}, offset = 256;
+  const pipeline = {}, group = {}, offsets = new Uint32Array(1);
+  function frame(format = "rgba16float") {
+    run(s, pass, "opaque", 32, format, encoder => {
+      updates++;
+      encoder.setPipeline(pipeline);
+      offsets[0] = offset;
+      encoder.setBindGroup(1, group, offsets);
+      offsets[0] = 0;
+      encoder.setVertexBuffer(0, buffer, 12, 144);
+      encoder.setIndexBuffer(buffer, "uint16", 8, 128);
+      encoder.drawIndexedIndirect(buffer, 32);
+    });
+  }
+  frame();
+  assert.deepEqual(draws, [pipeline, [1, group, 256], [0, buffer, 12, 144], [buffer, "uint16", 8, 128], [buffer, 32]]);
+  frame();
+  frame();
+  assert.equal(updates, 3);
+  assert.equal(descriptors.length, 1);
+  assert.equal(descriptors[0].colorFormats[0], "rgba16float");
+  assert.equal(descriptors[0].depthStencilFormat, "depth24plus");
+  assert.equal(descriptors[0].sampleCount, 1);
+  assert.equal(replay.length, 2);
+  assert.equal(replay[0], replay[1]);
+  offset = 512;
+  frame();
+  assert.equal(replay.length, 2);
+  assert.deepEqual(draws.at(-4), [1, group, 512]);
+  frame();
+  assert.notEqual(replay[2], replay[1]);
+  buffer = {};
+  frame();
+  frame("bgra8unorm");
+  assert.equal(replay.length, 3);
+  assert.equal(draws.at(-1)[0], buffer);
+  frame("bgra8unorm");
+  assert.equal(replay.length, 4);
+  assert.equal(descriptors.at(-1).colorFormats[0], "bgra8unorm");
+  assert.equal(updates, 8);
+  frame("depth24plus");
+  frame("depth24plus");
+  assert.equal(descriptors.at(-1).colorFormats.length, 0);
+  assert.equal(descriptors.at(-1).depthStencilFormat, "depth24plus");
+  assert.equal(replay.length, 5);
+  assert.equal(updates, 10);
+});
+
 test("the bundle encoder is created with the same formats the main pass uses", () => {
-  const start = webgpuSource.indexOf("device.createRenderBundleEncoder({");
+  const start = webgpuSource.indexOf("device.createRenderBundleEncoder({", webgpuSource.indexOf("var bundleContext ="));
   assert.notEqual(start, -1, "the renderer must create a render bundle encoder");
   const body = webgpuSource.slice(start, start + 400);
   assert.match(body, /colorFormats: \[pipeState\.targetFormat\]/);

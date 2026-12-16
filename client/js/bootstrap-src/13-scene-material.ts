@@ -670,7 +670,12 @@
   ];
 
   function sceneMaterialInputEqual(value, snapshot) {
-    if (Object.is(value, snapshot)) return true;
+    // Keep the common scalar guard small enough for the JS engine to
+    // inline at each fixed field. Only nested values need the recursive walk.
+    return Object.is(value, snapshot) || sceneMaterialNestedEqual(value, snapshot);
+  }
+
+  function sceneMaterialNestedEqual(value, snapshot) {
     if (!value || !snapshot || typeof value !== "object" || typeof snapshot !== "object") return false;
     if (Array.isArray(value) !== Array.isArray(snapshot)) return false;
     const keys = Object.keys(value);
@@ -691,16 +696,80 @@
     return true;
   }
 
+  // Direct property reads let the browser specialize the normalized mesh
+  // shapes. Keep the order in lockstep with the snapshot schema (tested).
   function sceneObjectMaterialInputsMatch(object, inputs) {
-    for (let i = 0; i < sceneObjectMaterialInputKeys.length; i++) {
-      const value = object[sceneObjectMaterialInputKeys[i]], prior = inputs[i];
-      // Most fields are absent, scalar or immutable strings. Keep those on
-      // the direct comparison path instead of calling the recursive walker
-      // for every field of every primitive in a swarm.
-      if (Object.is(value, prior)) continue;
-      if (!value || typeof value !== "object" || !sceneMaterialInputEqual(value, prior)) return false;
-    }
-    return true;
+    return sceneMaterialInputEqual(object.detail, inputs[0]) &&
+      sceneMaterialInputEqual(object.materialKind, inputs[1]) &&
+      sceneMaterialInputEqual(object.opacity, inputs[2]) &&
+      sceneMaterialInputEqual(object.color, inputs[3]) &&
+      sceneMaterialInputEqual(object.texture, inputs[4]) &&
+      sceneMaterialInputEqual(object.wireframe, inputs[5]) &&
+      sceneMaterialInputEqual(object.unlit, inputs[6]) &&
+      sceneMaterialInputEqual(object.alphaCutoff, inputs[7]) &&
+      sceneMaterialInputEqual(object.blendMode, inputs[8]) &&
+      sceneMaterialInputEqual(object.emissive, inputs[9]) &&
+      sceneMaterialInputEqual(object.emissiveColor, inputs[10]) &&
+      sceneMaterialInputEqual(object.normalScale, inputs[11]) &&
+      sceneMaterialInputEqual(object.normalUVScale, inputs[12]) &&
+      sceneMaterialInputEqual(object.occlusionStrength, inputs[13]) &&
+      sceneMaterialInputEqual(object.occlusionTexCoord, inputs[14]) &&
+      sceneMaterialInputEqual(object.emissiveTexCoord, inputs[15]) &&
+      sceneMaterialInputEqual(object.roughness, inputs[16]) &&
+      sceneMaterialInputEqual(object.metalness, inputs[17]) &&
+      sceneMaterialInputEqual(object.ior, inputs[18]) &&
+      sceneMaterialInputEqual(object.specularIntensity, inputs[19]) &&
+      sceneMaterialInputEqual(object.specularColor, inputs[20]) &&
+      sceneMaterialInputEqual(object.clearcoat, inputs[21]) &&
+      sceneMaterialInputEqual(object.clearcoatRoughness, inputs[22]) &&
+      sceneMaterialInputEqual(object.clearcoatRoughnessMap, inputs[23]) &&
+      sceneMaterialInputEqual(object.clearcoatNormalMap, inputs[24]) &&
+      sceneMaterialInputEqual(object.clearcoatNormalScale, inputs[25]) &&
+      sceneMaterialInputEqual(object.sheen, inputs[26]) &&
+      sceneMaterialInputEqual(object.sheenColor, inputs[27]) &&
+      sceneMaterialInputEqual(object.sheenRoughness, inputs[28]) &&
+      sceneMaterialInputEqual(object.sheenColorMap, inputs[29]) &&
+      sceneMaterialInputEqual(object.sheenRoughnessMap, inputs[30]) &&
+      sceneMaterialInputEqual(object.subsurface, inputs[31]) &&
+      sceneMaterialInputEqual(object.thickness, inputs[32]) &&
+      sceneMaterialInputEqual(object.thicknessMap, inputs[33]) &&
+      sceneMaterialInputEqual(object.specularAA, inputs[34]) &&
+      sceneMaterialInputEqual(object.attenuationDistance, inputs[35]) &&
+      sceneMaterialInputEqual(object.attenuationColor, inputs[36]) &&
+      sceneMaterialInputEqual(object.transmission, inputs[37]) &&
+      sceneMaterialInputEqual(object.transmissionMap, inputs[38]) &&
+      sceneMaterialInputEqual(object.dispersion, inputs[39]) &&
+      sceneMaterialInputEqual(object.iridescence, inputs[40]) &&
+      sceneMaterialInputEqual(object.iridescenceIOR, inputs[41]) &&
+      sceneMaterialInputEqual(object.iridescenceThicknessMin, inputs[42]) &&
+      sceneMaterialInputEqual(object.iridescenceThicknessMax, inputs[43]) &&
+      sceneMaterialInputEqual(object.iridescenceThicknessMap, inputs[44]) &&
+      sceneMaterialInputEqual(object.anisotropy, inputs[45]) &&
+      sceneMaterialInputEqual(object.anisotropyRotation, inputs[46]) &&
+      sceneMaterialInputEqual(object.anisotropyMap, inputs[47]) &&
+      sceneMaterialInputEqual(object.lineDash, inputs[48]) &&
+      sceneMaterialInputEqual(object.dashSize, inputs[49]) &&
+      sceneMaterialInputEqual(object.gapSize, inputs[50]) &&
+      sceneMaterialInputEqual(object.customVertex, inputs[51]) &&
+      sceneMaterialInputEqual(object.customFragment, inputs[52]) &&
+      sceneMaterialInputEqual(object.customVertexWGSL, inputs[53]) &&
+      sceneMaterialInputEqual(object.customFragmentWGSL, inputs[54]) &&
+      sceneMaterialInputEqual(object.specularFragmentGLSL, inputs[55]) &&
+      sceneMaterialInputEqual(object.specularFragmentWGSL, inputs[56]) &&
+      sceneMaterialInputEqual(object.customUniforms, inputs[57]) &&
+      sceneMaterialInputEqual(object.shaderBackend, inputs[58]) &&
+      sceneMaterialInputEqual(object.shaderLayout, inputs[59]) &&
+      sceneMaterialInputEqual(object.shaderSource, inputs[60]) &&
+      sceneMaterialInputEqual(object.shaderSourceFiles, inputs[61]) &&
+      sceneMaterialInputEqual(object.normalMap, inputs[62]) &&
+      sceneMaterialInputEqual(object.roughnessMap, inputs[63]) &&
+      sceneMaterialInputEqual(object.metalnessMap, inputs[64]) &&
+      sceneMaterialInputEqual(object.occlusionMap, inputs[65]) &&
+      sceneMaterialInputEqual(object.emissiveMap, inputs[66]) &&
+      sceneMaterialInputEqual(object.textureDescriptors, inputs[67]) &&
+      sceneMaterialInputEqual(object.renderPass, inputs[68]) &&
+      sceneMaterialInputEqual(object._blendModeDerived, inputs[69]) &&
+      sceneMaterialInputEqual(object._renderPassDerived, inputs[70]);
   }
 
   // sceneNormalUVScale normalizes a normal-map UV scale (a tiling detail map)
