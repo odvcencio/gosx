@@ -1,0 +1,172 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createSplatMountBridge } from './splat-mount-bridge.ts';
+import {
+  Scene3DSplatController, composeTransformMatrix, reorientGaussianSplats, selectSplatBackend,
+  type SplatCameraState, type SplatNodeSnapshot,
+} from './splat-runtime.ts';
+
+const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+const camera: SplatCameraState = { viewMatrix: identity, projMatrix: identity, viewport: [640, 480], upAxis: 'y' };
+function syntheticPLY(): ArrayBuffer {
+  const text = 'ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nproperty float scale_0\nproperty float scale_1\nproperty float scale_2\nproperty float rot_0\nproperty float rot_1\nproperty float rot_2\nproperty float rot_3\nproperty float opacity\nend_header\n1 2 3 0 0 0 1 0 0 0 0\n';
+  return new TextEncoder().encode(text).buffer;
+}
+function response(buffer = syntheticPLY()): Response {
+  return { ok: true, status: 200, arrayBuffer: async () => buffer } as Response;
+}
+function mockPass(onRender: (args: any[]) => void = () => {}) {
+  return { render: (...args: any[]) => onRender(args), dispose() {} };
+}
+
+test('selects GPU, WebGL2, remote, then none based on available capability', () => {
+  assert.equal(selectSplatBackend({ gpuDevice: {} }), 'webgpu');
+  assert.equal(selectSplatBackend({ webgl2: {} }), 'webgl2');
+  assert.equal(selectSplatBackend({ microcosmEndpoint: 'https://render.test' }), 'microcosm-http');
+  assert.equal(selectSplatBackend({}), 'none');
+});
+
+test('composes column-major translation, rotation, and scale', () => {
+  const matrix = composeTransformMatrix([2, 3, 4], [0, 0, Math.SQRT1_2, Math.SQRT1_2], [2, 3, 4]);
+  const expectedRotation = [0, 2, 0, 0];
+  Array.from(matrix.slice(0, 4)).forEach((value, index) => assert.ok(Math.abs(value - expectedRotation[index]) < 1e-6));
+  Array.from(matrix.slice(4, 8)).forEach((value, index) => assert.ok(Math.abs(value - [-3, 0, 0, 0][index]) < 1e-6));
+  assert.deepEqual(Array.from(matrix.slice(8, 12)), [0, 0, 4, 0]);
+  assert.deepEqual(Array.from(matrix.slice(12)), [2, 3, 4, 1]);
+});
+
+test('reorients an already parsed cloud without mutating the cached source', async () => {
+  const controller = new Scene3DSplatController({ fetchFn: async () => response(), gl: {} });
+  await controller.initRenderer();
+  // Exercise through an injected renderer to inspect the transformed asset.
+  let positions: number[] = [];
+  const axisController = new Scene3DSplatController({ fetchFn: async () => response(), gl: {}, createWebGL2Renderer: (_gl, cloud) => { positions = Array.from(cloud.positions); return mockPass(); } });
+  await axisController.initRenderer();
+  axisController.upsertNode({ id: 'z', src: '/cloud.ply', upAxis: 'z' });
+  await axisController.render(camera);
+  assert.deepEqual(positions, [1, 3, -2]);
+  const source = (await import('./splat-ply.ts')).parseSplatPLY(syntheticPLY());
+  const rotated = reorientGaussianSplats(source, '-z');
+  assert.deepEqual(Array.from(source.positions), [1, 2, 3]);
+  assert.deepEqual(Array.from(rotated.positions), [1, -3, 2]);
+  assert.deepEqual(Array.from(rotated.scales), Array.from(source.scales));
+  assert.ok(Math.abs(rotated.quats[0]! - Math.SQRT1_2) < 1e-6);
+  assert.ok(Math.abs(rotated.quats[1]! - Math.SQRT1_2) < 1e-6);
+  controller.dispose(); axisController.dispose();
+});
+
+test('loads and caches a PLY, applies CRDT-like add, patch, remove updates, and renders visible nodes', async () => {
+  let fetchCount = 0, passCount = 0, renders = 0, disposed = 0;
+  let builtPosition: number[] = [];
+  const controller = new Scene3DSplatController({
+    fetchFn: async () => { fetchCount++; return response(); }, gl: {},
+    createWebGL2Renderer: (_gl, cloud) => { passCount++; builtPosition = Array.from(cloud.positions); return { render: () => renders++, dispose: () => disposed++ }; },
+  });
+  assert.equal(await controller.initRenderer(), 'webgl2');
+  const node: SplatNodeSnapshot = { id: 'a', src: '/a.ply', transform: { position: [10, 0, 0], scale: [2, 2, 2] } };
+  controller.syncFromSceneIR([node, { id: 'b', src: '/a.ply', visible: false }]);
+  await controller.render(camera);
+  assert.equal(fetchCount, 1, 'same URL fetch is deduplicated and cached');
+  assert.deepEqual(builtPosition, [12, 4, 6]);
+  assert.equal(renders, 1, 'invisible node is not rendered');
+  assert.deepEqual(controller.stats(), { backend: 'webgl2', cachedAssets: 1, activeNodes: 2, totalSplats: 1, lastRenderMS: controller.stats().lastRenderMS });
+
+  controller.upsertNode({ id: 'a', src: '/a.ply', transform: { position: [20, 0, 0] } });
+  await controller.render(camera);
+  assert.equal(fetchCount, 1);
+  assert.deepEqual(builtPosition, [22, 4, 6]);
+  assert.equal(passCount, 2);
+  assert.equal(disposed, 1);
+  controller.removeNode('a');
+  controller.removeNode('b');
+  assert.equal(controller.stats().activeNodes, 0);
+  assert.equal(disposed, 2);
+  controller.dispose();
+});
+
+test('deduplicates concurrent PLY fetches and aborts a request when its last node is removed', async () => {
+  let fetches = 0, signal: AbortSignal | undefined;
+  const fetchFn: typeof fetch = async (_input, init) => {
+    fetches++; signal = init?.signal as AbortSignal;
+    return await new Promise<Response>((_resolve, reject) => signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+  };
+  const controller = new Scene3DSplatController({ fetchFn, gl: {}, createWebGL2Renderer: () => mockPass() });
+  await controller.initRenderer();
+  controller.syncFromSceneIR([{ id: 'one', src: '/shared.ply' }, { id: 'two', src: '/shared.ply' }]);
+  const rendering = controller.render(camera);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(fetches, 1);
+  controller.removeNode('one');
+  assert.equal(signal?.aborted, false, 'request stays alive while a duplicate node is active');
+  controller.removeNode('two');
+  assert.equal(signal?.aborted, true);
+  await rendering.catch(() => {});
+  controller.dispose();
+});
+
+test('prefers WebGPU and WebGL2 renderer factories and passes camera matrices', async () => {
+  let webgpuArgs: any[] = [], webglArgs: any[] = [];
+  const gpuController = new Scene3DSplatController({
+    gpu: { requestAdapter: async () => ({ requestDevice: async () => ({ device: true }) }) }, gl: {}, fetchFn: async () => response(),
+    createWebGPURenderer: (_device, cloud) => { assert.equal(cloud.count, 1); return mockPass((args) => { webgpuArgs = args; }); },
+  });
+  assert.equal(await gpuController.initRenderer(), 'webgpu');
+  gpuController.upsertNode({ id: 'gpu', src: '/gpu.ply' });
+  const target = { pass: true };
+  await gpuController.render(camera, target);
+  assert.equal(webgpuArgs[0], target);
+  assert.deepEqual(webgpuArgs[1].view, Array.from(identity));
+
+  const glController = new Scene3DSplatController({ gl: {}, fetchFn: async () => response(), createWebGL2Renderer: () => mockPass((args) => { webglArgs = args; }) });
+  assert.equal(await glController.initRenderer(), 'webgl2');
+  glController.upsertNode({ id: 'gl', src: '/gl.ply' });
+  await glController.render(camera);
+  assert.equal(webglArgs[0].viewport[0], 640);
+  gpuController.dispose(); glController.dispose();
+});
+
+test('uses the microcosm HTTP render endpoint when no local GPU context exists', async () => {
+  const calls: Array<{ url: string; init?: RequestInit }> = [];
+  const controller = new Scene3DSplatController({
+    microcosmEndpoint: 'https://microcosm.test/',
+    fetchFn: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init });
+      return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) } as Response;
+    }) as typeof fetch,
+  });
+  assert.equal(await controller.initRenderer(), 'microcosm-http');
+  controller.upsertNode({ id: 'remote', src: 'https://assets.test/a.ply', visible: true });
+  await controller.render(camera);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://microcosm.test/v1/render');
+  assert.equal(calls[0].init?.method, 'POST');
+  const body = JSON.parse(String(calls[0].init?.body));
+  assert.equal(body.splats[0].id, 'remote');
+  assert.equal(body.camera.viewport[0], 640);
+  assert.equal(controller.stats().backend, 'microcosm-http');
+  controller.dispose();
+});
+
+
+test('mount bridge syncs splat nodes and disposes its controller exactly once', () => {
+  let active = 0;
+  const bridge = createSplatMountBridge({ controller: {
+    initRenderer: async () => 'webgpu', syncFromSceneIR(nodes: any[]) { active = nodes.length; },
+    attachSharedPass() {}, render: async () => {}, dispose() { active = -1; },
+  } as any });
+  bridge.sync({ nodes: [{ kind: 'splat', id: 's', src: '/s.ply' }] });
+  assert.equal(active, 1);
+  bridge.dispose(); bridge.dispose();
+  assert.equal(active, -1);
+});
+test('dispose aborts requests, releases passes, and is safe when repeated', async () => {
+  let signal: AbortSignal | undefined, disposed = 0;
+  const controller = new Scene3DSplatController({ gl: {}, fetchFn: async (_input, init) => { signal = init?.signal as AbortSignal; return response(); }, createWebGL2Renderer: () => ({ render() {}, dispose() { disposed++; } }) });
+  await controller.initRenderer();
+  controller.upsertNode({ id: 'dispose', src: '/dispose.ply' });
+  await controller.render(camera);
+  controller.dispose(); controller.dispose();
+  assert.equal(disposed, 1);
+  assert.equal(signal?.aborted, false, 'completed requests do not need cancellation');
+  assert.equal(controller.stats().activeNodes, 0);
+});

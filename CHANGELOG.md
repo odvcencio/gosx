@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## v0.65.0
+
+### Added
+
+- **Scene3D Gaussian Splatting & Soft-Body NeDO Cages (`scene`, `hub/scene3d`, `server`, `client/runtime/scene3d`):**
+  - Declarative `scene.Props.Splats` (`scene.SplatIR`, `scene.SplatDeformConfig`, `scene.IRSplatNode`, `scene.LowerSplat`) with content-gated lazy loading (`bootstrap-feature-scene3d-splat.js` via `data-gosx-scene3d-splat-url`) so scenes without splats pay zero script bytes or GPU overhead.
+  - Native browser rendering on **WebGPU** (compute bitonic depth sort, SH0–SH3 instanced splatting, MSAA sample count and selective-bloom MRT alignment, shared `depth24plus` testing, and behind-camera culling) and **WebGL2** fallback.
+  - Real-time Neo-Hookean **NeDO tetrahedral cage** soft-body deformation (`ElasticTetCageSolver`, `deformGaussiansByTetCageCPU`, `window.__gosx_scene3d_splat_api` `poke`, `handleCanvasClick`, `bounceFloor`, `setYoungsModulus`, `reset`, `setSource`, `getStatus`).
+  - Live CRDT replication and tick-ordered interaction messages (`(*scene3d.Doc).ApplySplatDiff`, `ExtractSplatSnapshots`, `SplatImpulseEvent`, `SplatCageKeyframe`, `SplatEventQueue`).
+  - Server-side `.ply` serving with SHA-256 ETag caching, async generation jobs, and EOS Microcosm SSR poster rendering (`server.NewMicrocosmSplatHandler`, `server.FetchMicrocosmPoster`, `server.RenderMicrocosmPosterFromPLY`).
+  - Live `/demos/splat-lab` interactive demo and documentation (`docs/scene3d-splats.md`, `/docs/guides/splats`).
+- **Scene3D Wave 4–6 Rendering, Instancing, Motion & Deformable Upgrades (`scene`, `render`, `motion`, `assetpipe`):**
+  - Upgraded WebGPU/WebGL2 PostFX, GI/SSR, TAAU, PBR specular/transmission, GPU-driven instancing & indirect draw (`S3D-48`), accelerated motion matching (`S3D-46`), cooked KTX2 HDR IBL (`S3D-28`), and Eos NeDO v4-only deformable optimizer support (`#1050`–`#1054`).
+  - Content-gated `webgpu-water`, `webgpu-crowd`, `control-forms`, and `dom-regions` chunks (`#1044`) and zero-churn WebGPU bind-group/material caching (`#1043`).
+
 ## v0.64.0
 
 ### Added

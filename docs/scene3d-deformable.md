@@ -148,3 +148,7 @@ object ID. The first substep searches the full relative segment for contact,
 including crossings where both endpoint poses are clear. Rotating or
 resizing colliders still use end-pose recovery. This path does not perform
 swept mesh self-contact.
+
+### Deformable Gaussian Splats (`scene.SplatDeformConfig`)
+
+When rendering 3D Gaussian Splatting assets via `scene.Props.Splats`, enable real-time soft-body deformation with `SplatDeformConfig{Enabled: true, YoungsModulus: 12000, PoissonRatio: 0.3, Density: 600, FloorY: -0.9, GridRes: 5}`. The browser builds a compact tetrahedral cage around the cloud and deforms Gaussian means, rotations, and scales cleanly on interactive poke, floor-bounce, or canvas clicks. See [Scene3D Gaussian splats](scene3d-splats.md) and the live [`/demos/splat-lab`](/demos/splat-lab) demo.

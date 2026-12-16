@@ -34,6 +34,7 @@ var demoSummaries = map[string]string{
 	"cms":           "Build a block page, inspect its live preview, and publish a validated draft.",
 	"rooms":         "Steer a body in a 30 second round against a bot, then see the results.",
 	"orrery":        "Pause a 24-second star-system animation and orbit its keyframed scene.",
+	"splat-lab":     "Switch between z-up chair and Lego splats, deform them, and generate local PLY jobs.",
 }
 
 // demoShows is the one-line "what this shows" on every gallery card. It names
@@ -55,6 +56,7 @@ var demoShows = map[string]string{
 	"cms":           "A client-side block editor and a CSRF-protected server action on one page.",
 	"rooms":         "A server-run room with lobby, countdown, bots, prediction and reconnect.",
 	"orrery":        "Animation channels and material keyframes declared as deterministic data.",
+	"splat-lab":     "Scene3D Gaussian splats with low-resolution deformation and an optional Microcosm generation backend.",
 }
 
 // demoDocPages names the site doc page that teaches each demo's subject. A
@@ -76,6 +78,7 @@ var demoDocPages = map[string]string{
 	"cms":           "/docs/forms",
 	"orrery":        "/docs/scene3d",
 	"rooms":         "/docs/guides/rooms",
+	"splat-lab":     "/docs/guides/splats",
 }
 
 var demoGroups = map[string]string{
@@ -85,6 +88,7 @@ var demoGroups = map[string]string{
 	"scene3d":       "Scenes and materials",
 	"html-surface":  "Scenes and materials",
 	"orrery":        "Scenes and materials",
+	"splat-lab":     "Scenes and materials",
 	"checkers":      "Games and interaction",
 	"rooms":         "Games and interaction",
 	"fluid":         "Live systems",
@@ -248,6 +252,13 @@ var demoSources = map[string][]string{
 		"examples/gosx-docs/app/demos/rooms/route.config.json",
 		"examples/rooms/client/main_js.go",
 		"room/roomtest/bodies.go",
+	},
+	"splat-lab": {
+		"examples/gosx-docs/app/demos/splat-lab/page.gsx",
+		"examples/gosx-docs/app/demos/splat-lab/page.server.go",
+		"examples/gosx-docs/app/demos/splat-lab/page.css",
+		"client/runtime/scene3d/splat-mount-bridge.ts",
+		"server/scene_splat_handler.go",
 	},
 	"orrery": {
 		"examples/gosx-docs/app/demos/orrery/page.css",
@@ -468,6 +479,8 @@ func scenePropsForDemo(slug string) (scene.Props, bool) {
 		return scene3dBenchDemo.BenchPBRHeavyScene(), true
 	case "html-surface":
 		return htmlSurfaceDemo.HTMLSurfaceProgram(), true
+	case "splat-lab":
+		return scene.Props{}, true
 	case "orrery":
 		return orreryDemo.LodestarMeridianProgram(), true
 	default:

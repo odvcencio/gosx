@@ -184,6 +184,7 @@
       "sprites",
       "ribbons",
       "deformables",
+      "splats",
       "html",
       "htmlOverlays",
       "lights",
@@ -262,6 +263,30 @@
 
   function sceneStateRibbons(state) {
     return state && state.ribbons ? Array.from(state.ribbons.values()) : [];
+  }
+
+  function sceneSplats(props) {
+    const scene = sceneProps(props);
+    const authored = (scene && Array.isArray(scene.splats) ? scene.splats : []).concat(
+      props && Array.isArray(props.splats) ? props.splats : []
+    );
+    const nodes = scene && Array.isArray(scene.nodes) ? scene.nodes : (props && Array.isArray(props.nodes) ? props.nodes : []);
+    const out = authored.map(function(entry, index) {
+      const item = entry && typeof entry === "object" ? entry : {};
+      return Object.assign({id: item.id || "scene-splat-" + index, transform: {}}, sceneCloneData(item));
+    });
+    for (const node of nodes) {
+      if (!node || node.kind !== "splat") continue;
+      const splat = node.splat && typeof node.splat === "object" ? node.splat : {};
+      out.push(Object.assign({}, sceneCloneData(splat), {
+        id: node.id || splat.id || "",
+        transform: sceneCloneData(node.transform || splat.transform || {}),
+      }));
+    }
+    if (out.length > 0 && typeof window !== "undefined" && typeof ensureSceneGatedFeatureLoaded === "function") {
+      ensureSceneGatedFeatureLoaded("splat", "gosxScene3dSplatUrl", "", true).catch(function() {});
+    }
+    return out;
   }
 
   function sceneDeformables(props) { const s = sceneProps(props); return (s && Array.isArray(s.deformables) ? s.deformables : (props && Array.isArray(props.deformables) ? props.deformables : [])).map(sceneCloneData); }
@@ -3472,6 +3497,7 @@
       computeParticles: sceneComputeParticles(props),
       waterSystems: sceneWaterSystems(props),
       computeGraphs: rawSceneComputeGraphs(props).map(sceneCloneData),
+      splats: sceneSplats(props),
       deformables: sceneDeformables(props),
       animations: sceneAnimations(props),
       materials: sceneMaterials(props, capability),
@@ -5961,7 +5987,7 @@
 
   // retention, optional, is the mount's bundle array retention object (see
   // sceneRetentionSlot); pass the same object every frame.
-  function createSceneRenderBundle(width, height, background, camera, objects, labels, sprites, html, lights, environment, timeSeconds, points, instancedMeshes, computeParticles, waterSystems, postEffects, postFXMaxPixels, showDebugGrid, rendererCapabilities, hierarchyState, retention) {
+  function createSceneRenderBundle(width, height, background, camera, objects, labels, sprites, html, lights, environment, timeSeconds, points, instancedMeshes, computeParticles, waterSystems, postEffects, postFXMaxPixels, showDebugGrid, rendererCapabilities, hierarchyState, retention, splats) {
     const bundleBuildStartedAt = typeof performance !== "undefined" && typeof performance.now === "function"
       ? performance.now()
       : Date.now();
@@ -5998,6 +6024,7 @@
       instancedMeshes: [],
       computeParticles: Array.isArray(computeParticles) ? computeParticles : [],
       waterSystems: Array.isArray(waterSystems) ? waterSystems : [],
+      splats: Array.isArray(splats) ? splats : [],
       computeGraphs: Array.isArray(hierarchyState && hierarchyState.computeGraphs) ? hierarchyState.computeGraphs : [],
       positions: [],
       colors: [],

@@ -389,6 +389,8 @@ type Props struct {
 	// driven by the NeDO + Elio deformable compute pass and published onto the
 	// renderer's RoleVertex bus.
 	Deformables []Deformable
+	// Splats declares 3D Gaussian-splat assets streamed into the Scene3D runtime.
+	Splats []SplatIR
 	// GPUDriven opts the scene into GPU-driven instancing on the WebGPU
 	// backend. Nil (the default) keeps the classic instanced path. See the
 	// GPUDriven type (scene/gpu_driven.go).
