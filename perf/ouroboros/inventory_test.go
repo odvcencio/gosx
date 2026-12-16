@@ -569,7 +569,9 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_pose_interp_api",
 		// Lazy Scene3D Radiance HDR chunk (bootstrap-feature-scene3d-hdr.js);
 		// bootstrap.js retains it inline, so it is full-anchor-only.
-		"__gosx_scene3d_hdr_api"))
+		"__gosx_scene3d_hdr_api",
+		// Lazy Scene3D Gaussian Splatting chunk (bootstrap-feature-scene3d-splat.js).
+		"__gosx_scene3d_splat_api"))
 	if !equalStrings(audit.Reconciliation.MissingFromAnchor, wantReceiptOnly) {
 		t.Fatalf("receipt-only names = %+v, want %+v", audit.Reconciliation.MissingFromAnchor, wantReceiptOnly)
 	}

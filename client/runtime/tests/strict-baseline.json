@@ -1,7 +1,7 @@
 {
   "../../engine/wasm/internal/browserworker/cdp.mts": 11,
   "../../engine/wasm/internal/browserworker/run-hidden.mts": 15,
-  "../../engine/wasm/internal/browserworker/run.mts": 25,
+  "../../engine/wasm/internal/browserworker/run.mts": 29,
   "../../engine/wasm/internal/browserworker/scripts/calls.mts": 42,
   "../../engine/wasm/internal/browserworker/scripts/input.mts": 15,
   "../../engine/wasm/internal/browserworker/scripts/remount.mts": 27,
@@ -18,7 +18,7 @@
   "../../scripts/showcase-gpu-capture.mts": 30,
   "../../scripts/showcase-receipts.mts": 17,
   "../../scripts/validate-scene-detail-shaders.mts": 10,
-  "../../scripts/water-profile-evidence.mts": 112,
+  "../../scripts/water-profile-evidence.mts": 114,
   "../../scripts/water-profile-evidence.test.mts": 1,
   "../../scripts/windows-scene3d-probe.mts": 68,
   "../../scripts/windows-water-probe.mts": 106,
