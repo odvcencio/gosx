@@ -17,6 +17,10 @@
   - Upgraded WebGPU/WebGL2 PostFX, GI/SSR, TAAU, PBR specular/transmission, GPU-driven instancing & indirect draw (`S3D-48`), accelerated motion matching (`S3D-46`), cooked KTX2 HDR IBL (`S3D-28`), and Eos NeDO v4-only deformable optimizer support (`#1050`–`#1054`).
   - Content-gated `webgpu-water`, `webgpu-crowd`, `control-forms`, and `dom-regions` chunks (`#1044`) and zero-churn WebGPU bind-group/material caching (`#1043`).
 
+### Fixed
+
+- Preserved GLSL `out`/`inout` parameter qualifiers during WebGL2 shader local minification (`internal/runtimebundle/glsl.go`) so `gosxDirectBRDF` and every non-water WebGL2 scene compile cleanly.
+
 ## v0.64.0
 
 ### Added
