@@ -1,6 +1,6 @@
 import { parseSplatPLY, type ParsedSplatCloud } from './splat-ply.ts';
 import { createWebGPUSplatPass } from './splat-wgpu.ts';
-import { createWebGLSplatPass } from './splat-gl.ts';
+import { createWebGLSplatPass, type SplatCameraUniforms } from './splat-gl.ts';
 
 export type SplatBackendKind = 'webgpu' | 'webgl2' | 'microcosm-http' | 'none';
 export type SplatUpAxis = 'y' | '-y' | 'z' | '-z';
@@ -16,6 +16,7 @@ export interface SplatNodeSnapshot {
   clipMin?: [number, number, number];
   clipMax?: [number, number, number];
   pointScale?: number;
+  visible?: boolean;
   deformable?: { enabled?: boolean; youngsModulus?: number; poissonRatio?: number; density?: number; floorY?: number; gridRes?: number; modelUrl?: string; weightUrl?: string };
   transform?: {
     x?: number; y?: number; z?: number;
@@ -104,7 +105,7 @@ export function reorientGaussianSplats(scene: ParsedSplatCloud, upAxis: SplatUpA
 export interface SplatRenderPass {
   render(...args: any[]): void;
   prepareFrame?(encoder: any, camera: SplatCameraUniforms, viewProj: ArrayLike<number>, view: ArrayLike<number>, count?: number): void;
-  setExternalSplatBuffer?(buffer: GPUBuffer): void;
+  setExternalSplatBuffer?(buffer: any): void;
   dispose?(): void;
 }
 export interface Scene3DSplatControllerOptions {
@@ -114,7 +115,7 @@ export interface Scene3DSplatControllerOptions {
   gl?: any;
   canvas?: any;
   format?: string;
-  depthFormat?: GPUTextureFormat;
+  depthFormat?: string;
   device?: any;
   createWebGPURenderer?: (device: any, cloud: ParsedSplatCloud) => SplatRenderPass;
   createWebGL2Renderer?: (gl: any, cloud: ParsedSplatCloud) => SplatRenderPass;
@@ -186,7 +187,7 @@ export class Scene3DSplatController {
     this.setBackendContext(options);
   }
 
-  setBackendContext(ctx: { device?: any; gl?: any; format?: string; depthFormat?: GPUTextureFormat; microcosmEndpoint?: string }): boolean {
+  setBackendContext(ctx: { device?: any; gl?: any; format?: string; depthFormat?: string; microcosmEndpoint?: string }): boolean {
     if (this.disposed) return false;
     if (ctx.format) this.options.format = ctx.format;
     if (ctx.depthFormat) this.options.depthFormat = ctx.depthFormat;
@@ -332,15 +333,12 @@ export class Scene3DSplatController {
     } else if (this.backend !== 'none') {
       const visible = [...this.nodes.values()].filter((entry) => entry.node.visible !== false);
       await Promise.all(visible.map((entry) => this.prepare(entry)));
-      const view = Array.from(camera.viewMatrix), proj = Array.from(camera.projMatrix);
-      const viewProj = camera.viewProjMatrix ? Array.from(camera.viewProjMatrix) : multiply4(proj, view);
-    const viewport: [number, number] = [camera.viewport[0], camera.viewport[1]];
+      const uniforms = buildCameraUniforms(camera);
       const renderTarget = target ?? this.sharedPass;
-    const uniforms = { view, viewProj, focal: camera.focal ? Array.from(camera.focal) : [0.5 * viewport[0] * Math.abs(proj[0] || 1), 0.5 * viewport[1] * Math.abs(proj[5] || 1)], viewport };
       for (const entry of visible) {
         if (entry.pass) {
           if (this.backend === 'webgpu') {
-            entry.pass.prepareFrame?.(renderTarget, uniforms, viewProj, view, entry.cloud?.count);
+            entry.pass.prepareFrame?.(renderTarget, uniforms, uniforms.viewProj, uniforms.view, entry.cloud?.count);
             entry.pass.render(renderTarget, uniforms, entry.cloud?.count);
           } else entry.pass.render(uniforms);
         }
@@ -349,26 +347,18 @@ export class Scene3DSplatController {
     this.lastRenderMS = performanceNow() - started;
   }
 
-  prepareWebGPUSync(encoder: any, camera: SplatCameraState, opts: any = {}): void {
-    const view = Array.from(camera.viewMatrix), proj = Array.from(camera.projMatrix);
-    const viewProj = camera.viewProjMatrix ? Array.from(camera.viewProjMatrix) : multiply4(proj, view);
-    const viewport: [number, number] = [camera.viewport[0], camera.viewport[1]];
-    const uniforms = { view, viewProj, focal: camera.focal ? Array.from(camera.focal) : [0.5 * viewport[0] * Math.abs(proj[0] || 1), 0.5 * viewport[1] * Math.abs(proj[5] || 1)], viewport };
-    for (const entry of this.getVisibleEntries()) if (entry.pass) entry.pass.prepareFrame?.(encoder, uniforms, viewProj, view, entry.cloud?.count);
+  prepareWebGPUSync(encoder: any, camera: SplatCameraState, _opts: any = {}): void {
+    const uniforms = buildCameraUniforms(camera);
+    for (const entry of this.getVisibleEntries()) if (entry.pass) entry.pass.prepareFrame?.(encoder, uniforms, uniforms.viewProj, uniforms.view, entry.cloud?.count);
   }
 
   drawWebGPUSync(pass: any, camera: SplatCameraState, opts: any = {}): void {
-    const view = Array.from(camera.viewMatrix), proj = Array.from(camera.projMatrix);
-    const viewProj = camera.viewProjMatrix ? Array.from(camera.viewProjMatrix) : multiply4(proj, view);
-    const viewport: [number, number] = [camera.viewport[0], camera.viewport[1]];
-    const uniforms = { view, viewProj, focal: camera.focal ? Array.from(camera.focal) : [0.5 * viewport[0] * Math.abs(proj[0] || 1), 0.5 * viewport[1] * Math.abs(proj[5] || 1)], viewport };
+    const uniforms = buildCameraUniforms(camera);
     for (const entry of this.getVisibleEntries()) entry.pass?.render(pass, uniforms, entry.cloud?.count, opts);
   }
 
-  drawWebGLSync(gl: any, camera: SplatCameraState): void {
-    const view = Array.from(camera.viewMatrix), proj = Array.from(camera.projMatrix);
-    const viewport: [number, number] = [camera.viewport[0], camera.viewport[1]];
-    const uniforms = { view, viewProj: multiply4(proj, view), focal: camera.focal ? Array.from(camera.focal) : [0.5 * viewport[0] * Math.abs(proj[0] || 1), 0.5 * viewport[1] * Math.abs(proj[5] || 1)], viewport };
+  drawWebGLSync(_gl: any, camera: SplatCameraState): void {
+    const uniforms = buildCameraUniforms(camera, false);
     for (const entry of this.getVisibleEntries()) entry.pass?.render(uniforms);
   }
 
@@ -389,6 +379,16 @@ export class Scene3DSplatController {
     this.sharedPass = null;
     this.backend = 'none';
   }
+}
+
+function buildCameraUniforms(camera: SplatCameraState, useViewProj = true): SplatCameraUniforms {
+  const view = Array.from(camera.viewMatrix), proj = Array.from(camera.projMatrix);
+  const viewProj = useViewProj && camera.viewProjMatrix ? Array.from(camera.viewProjMatrix) : multiply4(proj, view);
+  const viewport: [number, number] = [camera.viewport[0] ?? 1, camera.viewport[1] ?? 1];
+  const focal: [number, number] = camera.focal
+    ? [Number(camera.focal[0] ?? 0), Number(camera.focal[1] ?? 0)]
+    : [0.5 * viewport[0] * Math.abs(proj[0] || 1), 0.5 * viewport[1] * Math.abs(proj[5] || 1)];
+  return { view, viewProj, focal, viewport };
 }
 
 function multiply4(a: number[], b: number[]): number[] {

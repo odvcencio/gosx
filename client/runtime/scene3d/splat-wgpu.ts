@@ -6,7 +6,7 @@ import { SPLAT_SORT_KEYS_WGSL, SPLAT_BITONIC_SORT_WGSL } from './splat-sort-wgsl
 const usage = (name: string, fallback: number) => (globalThis as any).GPUBufferUsage?.[name] ?? fallback;
 const shaderStage = () => (globalThis as any).GPUShaderStage ?? { VERTEX: 1, COMPUTE: 4 };
 
-export function createWebGPUSplatPass(device: any, format: string, cloud: ParsedSplatCloud, depthFormat?: GPUTextureFormat) {
+export function createWebGPUSplatPass(device: any, format: string, cloud: ParsedSplatCloud, depthFormat?: string) {
   const splatData = new Float32Array(cloud.count * 16);
   const positions = new Float32Array(cloud.count * 4);
   const shPacked = new Float32Array(cloud.count * 15 * 4);
@@ -113,7 +113,7 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
   }
 
   return {
-    setExternalSplatBuffer(buf: GPUBuffer) {
+    setExternalSplatBuffer(buf: any) {
       if (!buf || buf === activeSplats) return;
       if (!external) splatBuffer.destroy();
       activeSplats = buf; external = true; activeGroup = bindGroup(orderBuffer, activeSplats);

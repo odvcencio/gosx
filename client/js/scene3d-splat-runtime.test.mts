@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSplatMountBridge } from './splat-mount-bridge.ts';
+import { createSplatMountBridge } from '../runtime/scene3d/splat-mount-bridge.ts';
 import {
   Scene3DSplatController, composeTransformMatrix, reorientGaussianSplats, selectSplatBackend,
   type SplatCameraState, type SplatNodeSnapshot,
-} from './splat-runtime.ts';
+} from '../runtime/scene3d/splat-runtime.ts';
 
 const identity = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 const camera: SplatCameraState = { viewMatrix: identity, projMatrix: identity, viewport: [640, 480], upAxis: 'y' };
@@ -45,7 +45,7 @@ test('reorients an already parsed cloud without mutating the cached source', asy
   axisController.upsertNode({ id: 'z', src: '/cloud.ply', upAxis: 'z' });
   await axisController.render(camera);
   assert.deepEqual(positions, [1, 3, -2]);
-  const source = (await import('./splat-ply.ts')).parseSplatPLY(syntheticPLY());
+  const source = (await import('../runtime/scene3d/splat-ply.ts')).parseSplatPLY(syntheticPLY());
   const rotated = reorientGaussianSplats(source, '-z');
   assert.deepEqual(Array.from(source.positions), [1, 2, 3]);
   assert.deepEqual(Array.from(rotated.positions), [1, -3, 2]);

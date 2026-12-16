@@ -5,7 +5,9 @@
       "DOM",
       "ES2022"
     ],
-    "module": "none",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
     "noEmit": true,
     "skipLibCheck": true,
     "strict": false,

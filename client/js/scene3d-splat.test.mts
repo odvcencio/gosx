@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSplatPLY, parseSplatPLYAsync, sortSplatsBackToFront } from './splat-ply.ts';
-import { SPLAT_RENDER_WGSL, SPLAT_RENDER_SPECULAR_WGSL } from './splat-wgsl.ts';
-import { SPLAT_GL_VERT, SPLAT_GL_FRAG } from './splat-gl.ts';
-import { SPLAT_SORT_KEYS_WGSL, SPLAT_BITONIC_SORT_WGSL } from './splat-sort-wgsl.ts';
-import { createWebGPUSplatPass } from './splat-wgpu.ts';
+import { parseSplatPLY, parseSplatPLYAsync, sortSplatsBackToFront } from '../runtime/scene3d/splat-ply.ts';
+import { SPLAT_RENDER_WGSL, SPLAT_RENDER_SPECULAR_WGSL } from '../runtime/scene3d/splat-wgsl.ts';
+import { SPLAT_GL_VERT, SPLAT_GL_FRAG } from '../runtime/scene3d/splat-gl.ts';
+import { SPLAT_SORT_KEYS_WGSL, SPLAT_BITONIC_SORT_WGSL } from '../runtime/scene3d/splat-sort-wgsl.ts';
+import { createWebGPUSplatPass } from '../runtime/scene3d/splat-wgpu.ts';
 
 function plyBuffer(header: string, rows: number[][]): ArrayBuffer {
   const body = rows.map((row) => row.join(' ')).join('\n');
@@ -117,4 +117,3 @@ test('WebGPU pass supports shared depth, external storage, and compute-sort disp
   pass.dispose();
   assert.equal(external.destroyed, false);
 });
-

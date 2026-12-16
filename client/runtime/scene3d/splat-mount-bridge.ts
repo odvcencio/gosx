@@ -6,7 +6,7 @@ export interface SplatMountBridgeOptions {
   gl?: any;
   canvas?: any;
   format?: string;
-  depthFormat?: GPUTextureFormat;
+  depthFormat?: string;
   fetchFn?: typeof fetch;
   controller?: Scene3DSplatController;
   ownerKey?: any;
@@ -260,6 +260,10 @@ const api = {
     mount.controller.drawWebGLSync(gl, cam);
     if (opts.program && gl?.useProgram) gl.useProgram(opts.program);
   },
+  syncMount(mountEl: any, canvasEl: any, rendererObj: any, bundle: any, onReady: () => void) {
+    const key = mountEl?.id || canvasEl?.id || '';
+    api.sync(key, bundle, { ownerKey: key, renderer: rendererObj || canvasEl, sceneId: key, canvas: canvasEl, gl: rendererObj?.gl, device: rendererObj?.device, onReady });
+  },
   dispose(ownerOrKey: any) {
     const mount = getMount(ownerOrKey);
     if (!mount) return;
@@ -325,7 +329,7 @@ const api = {
     mount.deform.delete(entry.node.id);
     const nextNode: SplatNodeSnapshot = { ...entry.node, src, ...(upAxis ? { upAxis } : {}) };
     mount.controller.upsertNode(nextNode);
-    const splats = mount.controller.getVisibleEntries().map((e) => e.node);
+    const splats = mount.controller.getVisibleEntries().map((e: any) => e.node);
     mount.lastSyncSignature = JSON.stringify(splats);
     mount.controller.syncFromSceneIR(splats, () => {
       updateDeforms(mount);
