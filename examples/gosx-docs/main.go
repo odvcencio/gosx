@@ -113,7 +113,7 @@ func buildDocsApp(root, port string) (*server.App, error) {
 	if err := router.AddDir(filepath.Join(root, "app"), route.FileRoutesOptions{
 		ExternalCSS: "/_gosx/docs-css/",
 		ExternalCSSFilter: func(page route.FilePage) bool {
-			return page.RoutePath == "/demos/beacon" || strings.HasPrefix(page.RoutePath, "/demos/beacon/")
+			return page.RoutePath == "/demos/beacon" || strings.HasPrefix(page.RoutePath, "/demos/beacon/") || page.RoutePath == "/demos/splat-lab"
 		},
 	}); err != nil {
 		return nil, err
@@ -142,7 +142,7 @@ func buildDocsApp(root, port string) (*server.App, error) {
 	app.Use(func(next http.Handler) http.Handler {
 		protected := sessions.Protect(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == server.ClientEventsRoute || r.URL.Path == "/api/site/probe" {
+			if r.URL.Path == server.ClientEventsRoute || r.URL.Path == "/api/site/probe" || strings.HasPrefix(r.URL.Path, "/demos/splat-lab/") {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -150,6 +150,18 @@ func buildDocsApp(root, port string) (*server.App, error) {
 		})
 	})
 	app.SetPublicDir(filepath.Join(root, "public"))
+	splatAssetDir := getenv("GOSX_SPLAT_ASSET_DIR", filepath.Join(root, "public", "assets"))
+	splatHandler := server.NewMicrocosmSplatHandler(server.MicrocosmSplatHandlerConfig{
+		AssetDir:           splatAssetDir,
+		MicrocosmEndpoint:  os.Getenv("GOSX_MICROCOSM_URL"),
+		PosterOutDir:       filepath.Join(root, "public", "demos", "posters"),
+		PosterPublicPrefix: "/demos/posters",
+	})
+	app.Mount("/assets/", splatHandler)
+	app.Mount("/demos/splat-lab/jobs", http.StripPrefix("/demos/splat-lab", splatHandler))
+	app.Mount("/demos/splat-lab/jobs/", http.StripPrefix("/demos/splat-lab", splatHandler))
+	app.Mount("/demos/splat-lab/health", http.StripPrefix("/demos/splat-lab", splatHandler))
+	app.Mount("/demos/splat-lab/poster", http.StripPrefix("/demos/splat-lab", splatHandler))
 	gameboy.Install(app)
 	app.Page("GET /demos/blackglass-handheld/pocket.html", func(ctx *server.Context) gosx.Node {
 		ctx.SetNavigationHead(nil)

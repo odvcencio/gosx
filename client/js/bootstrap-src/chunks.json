@@ -859,6 +859,22 @@
       ]
     },
     {
+      "name": "bootstrap-feature-scene3d-splat.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/splat-ply.ts",
+        "../runtime/scene3d/splat-wgsl.ts",
+        "../runtime/scene3d/splat-sort-wgsl.ts",
+        "../runtime/scene3d/splat-deform-wgsl.ts",
+        "../runtime/scene3d/splat-wgpu.ts",
+        "../runtime/scene3d/splat-gl.ts",
+        "../runtime/scene3d/splat-deform.ts",
+        "../runtime/scene3d/splat-deform-bridge.ts",
+        "../runtime/scene3d/splat-runtime.ts",
+        "../runtime/scene3d/splat-mount-bridge.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-scene3d-deformable.js",
       "sourceMap": "debug-only",
       "sources": [

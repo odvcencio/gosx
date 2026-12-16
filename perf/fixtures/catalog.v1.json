@@ -99,6 +99,7 @@
     {"id":"app/docs/public/demos/posters/scene3d-bench.webp","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/public/demos/posters/scene3d.webp","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/public/demos/posters/showreel.webp","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},
+    {"id":"app/docs/public/demos/posters/splat-lab.webp","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/public/demos/posters/water.webp","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/public/docs/quickstart-app.jpg","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},
     {"id":"app/docs/public/docs/tutorial/step-01.jpg","owner":"app","kind":"image","phase":"dormant","condition":"always","dependencies":[]},

@@ -174,6 +174,15 @@ var demoCatalog = []DemoDefinition{
 		Limitations: "Adding blocks and live preview run entirely in the browser; publish validates and stores the full draft in memory only — there is no persistence across restarts, no reordering, and no block removal.",
 	},
 	{
+		Slug: "splat-lab", Title: "Gaussian Splat Lab", Tag: "Microcosm · elastic point clouds",
+		Promise: "Load chair or Lego splats, deform them in a compact tet cage, and generate a PLY scene.",
+		Lesson:  "Scene3D loads z-up Gaussian splats, exposes live renderer telemetry, and couples interactive pokes to a low-resolution Eos-style deformation cage.",
+		Accent:  "#79e0c2", Facets: []string{"Scene3D", "Gaussian splats", "Simulation", "Microcosm", "Eos"},
+		SourcePath: "examples/gosx-docs/app/demos/splat-lab/page.gsx", Packages: []string{"scene", "route", "server"},
+		Status: "lab", RenderMode: "SSR + Scene3D splat runtime + optional Microcosm generation",
+		Limitations: "PLY generation uses the configured Microcosm endpoint when available; without it, generation selects a matching local chair or Lego asset. Scene rendering and deformation depend on browser GPU capability, and telemetry fields vary by runtime backend.",
+	},
+	{
 		Slug: "orrery", Title: "Lodestar Meridian", Tag: "declarative animation choreography",
 		Promise: "Watch a clockwork solar system complete an orbit and transit cycle.",
 		Lesson:  "GoSX Scene3D ships graph animation channels and material keyframe tracks as typed data — targets, keys, and timing stay stable, deterministic, and asset-free, with declared node, vertex, and pixel budgets.",
@@ -328,7 +337,7 @@ func DemoNativeNavigation(slug string) any {
 
 func demoNativeNavigation(slug string) any {
 	switch slug {
-	case "checkers", "playground", "fluid", "livesim", "collab", "cms", "scene3d-bench":
+	case "checkers", "playground", "fluid", "livesim", "collab", "cms", "scene3d-bench", "splat-lab":
 		return "true"
 	default:
 		return nil

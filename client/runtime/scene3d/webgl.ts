@@ -8121,7 +8121,7 @@
           return surface && !(surface.sourceKind === "html" && !surface.textureReady);
         }));
       beginWebGLDirectMeshBufferFrame(bundle);
-      if (!scenePBRHasFrameData(hasPBRData, hasPointsData, hasInstancedData, hasLineData, frameMeta, oceanResources) && !(bundle.environment && (bundle.environment.sky || bundle.environment.ocean || bundle.environment.terrain)) && !skyResources.renderer) {
+      if (!scenePBRHasFrameData(hasPBRData, hasPointsData, hasInstancedData, hasLineData, frameMeta, oceanResources) && !(bundle.environment && (bundle.environment.sky || bundle.environment.ocean || bundle.environment.terrain)) && !skyResources.renderer && !bundle.splats?.length) {
         sweepWebGLDirectMeshBuffers();
         retireInstancedStreams();
         return "empty";
@@ -8422,7 +8422,7 @@
       activeStaticPointKeys.clear();
       drawPointsEntries(gl, Array.isArray(bundle.points) ? bundle.points : [], bundle.environment, viewMatrix, projMatrix, sceneSelenaFrameTime, renderH);
       softParticles.beginFrame(renderTarget, renderW, renderH); drawPointsEntries(gl, buildComputePointsEntries(bundle.computeParticles, frameTimeSeconds), bundle.environment, viewMatrix, projMatrix, frameTimeSeconds, renderH);
-      releaseInactiveStaticPointBuffers(); window.__gosx_scene3d_ribbon_api?.webgl(gl, { ribbons: bundle.ribbons, view: viewMatrix, proj: projMatrix, height: canvas.clientHeight || renderH, program }); // Ribbons (ribbon.ts); screen widths are CSS pixels, so the height is the displayed canvas height, not the render target's; it skips an empty list and rebinds program
+      releaseInactiveStaticPointBuffers(); window.__gosx_scene3d_ribbon_api?.webgl(gl, { ribbons: bundle.ribbons, view: viewMatrix, proj: projMatrix, height: canvas.clientHeight || renderH, program }); (window as any).__gosx_scene3d_splat_api?.drawWebGL?.(gl, { owner: gl, canvas, bundle, camera: cam, view: viewMatrix, proj: projMatrix, width: renderW, height: renderH, program, frameMeta }); // Ribbons (ribbon.ts); screen widths are CSS pixels, so the height is the displayed canvas height, not the render target's; it skips an empty list and rebinds program
       publishWebGLComputeParticleDrawStats();
 
       sceneReflectWebGLEnd(oceanResources, renderW, renderH);
@@ -9962,7 +9962,7 @@
       if (skyResources.renderer) skyResources.renderer.dispose(); sceneCloudDispose(skyResources);
       if (oceanResources.renderer) oceanResources.renderer.dispose(); terrainResources.dispose?.(); if (oceanResources.fft) oceanResources.fft.dispose(); sceneReflectDispose(oceanResources); sceneWebGLSyncElioGraphs(gl, oceanResources, null, null, textureCache, 0, true);
       skyResources.renderer = null; oceanResources.renderer = null; oceanResources.failed = false;
-      transmissionResources.dispose(); window.__gosx_scene3d_crowd_api?.dispose(gl); window.__gosx_scene3d_ribbon_api?.dispose(gl);
+      transmissionResources.dispose(); window.__gosx_scene3d_crowd_api?.dispose(gl); window.__gosx_scene3d_ribbon_api?.dispose(gl); window.__gosx_scene3d_splat_api?.dispose?.(canvas?.parentNode?.id || canvas?.id || "");
       softParticles.dispose(); exposureGL.dispose();
       scenePBRDisposeProgramQueue(gl);
 

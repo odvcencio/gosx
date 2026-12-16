@@ -1549,6 +1549,8 @@
           if (ok) {
             steppedAny = true;
             steppedThisTick = true;
+            // Optional splat bridge encodes deformation after solver writes using this same encoder.
+            try { item.entry.splatDeformBridge?.afterStep?.(encoder, item.entry.system.buffers().positions, item.entry.objectId); } catch { /* rendering can safely retain its undeformed fallback */ }
             if (typeof item.entry.system.stats === "function") {
               const sysStats = item.entry.system.stats();
               if (sysStats) {

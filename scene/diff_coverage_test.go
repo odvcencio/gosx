@@ -47,6 +47,7 @@ var sceneIRFieldMutators = map[string]func(ir *SceneIR){
 	},
 	"Labels":  func(ir *SceneIR) { ir.Labels = append(ir.Labels, LabelIR{ID: "added-label", Text: "hello"}) },
 	"Sprites": func(ir *SceneIR) { ir.Sprites = append(ir.Sprites, SpriteIR{ID: "added-sprite", Src: "/s.png"}) },
+	"Splats":  func(ir *SceneIR) { ir.Splats = append(ir.Splats, SplatIR{ID: "added-splat", Src: "/s.ply"}) },
 	"Ribbons": func(ir *SceneIR) {
 		ir.Ribbons = append(ir.Ribbons, RibbonIR{ID: "added-ribbon", Capacity: 8, HeadAlpha: 1})
 	},
@@ -390,11 +391,12 @@ func diffKindScenarioCommands(t *testing.T, options DiffOptions) []Command {
 	previous.Ribbons = []RibbonIR{{ID: "trail", Capacity: 8, Count: 1, Points: EncodeRibbonPoints([]Vector3{{X: 0}}), HeadAlpha: 1}}
 	commands := DiffScene(previous, next, options).Commands
 	commands = append(commands, DiffIRCommands(
-		IR{Camera: IRCamera{Kind: "perspective"}},
+		IR{Camera: IRCamera{Kind: "perspective"}, Nodes: []IRNode{{Kind: "splat", ID: "splat", Splat: &IRSplatNode{Src: "a.ply"}}}},
 		IR{
 			Camera:      IRCamera{Kind: "orthographic"},
 			Environment: IREnvironment{AmbientColor: "#333333"},
 			Materials:   []IRMaterial{{Name: "steel"}},
+			Nodes:       []IRNode{{Kind: "splat", ID: "splat", Splat: &IRSplatNode{Src: "b.ply"}}},
 		},
 	)...)
 	if len(commands) == 0 {
@@ -453,6 +455,7 @@ var sceneIRFieldPolicies = map[string]sceneIRFieldPolicy{
 	"Animations":         {policy: sceneIRDiffed},
 	"Labels":             {policy: sceneIRDiffed},
 	"Sprites":            {policy: sceneIRDiffed},
+	"Splats":             {policy: sceneIRDiffed},
 	"Ribbons":            {policy: sceneIRDiffed},
 	"HTML":               {policy: sceneIRDiffed},
 	"Lights":             {policy: sceneIRDiffed},

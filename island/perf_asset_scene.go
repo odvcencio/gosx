@@ -50,6 +50,12 @@ func (r *Renderer) legacyPerfSceneStartupGates() (map[string]bool, bool, error) 
 			gates["ocean-fft"] = gates["ocean-fft"] || present && spectrum != nil
 		}
 		gates["compute"] = gates["compute"] || len(list("computeParticles")) > 0 || len(list("instancedMeshes")) > 0
+		gates["splat"] = gates["splat"] || len(list("splats")) > 0
+		for _, value := range list("nodes") {
+			node, _ := value.(map[string]any)
+			kind, _ := node["kind"].(string)
+			gates["splat"] = gates["splat"] || strings.EqualFold(strings.TrimSpace(kind), "splat")
+		}
 		gates["decompress"] = gates["decompress"] || perfJSTruthy(props["compression"])
 		compressed := func(values []any) bool {
 			for _, value := range values {
@@ -174,6 +180,7 @@ func (r *Renderer) perfSceneStartupGates() (map[string]bool, bool, error) {
 		gates["text-atlas"] = gates["text-atlas"] || p.NeedsTextAtlases()
 		gates["terrain"] = gates["terrain"] || p.NeedsTerrain()
 		gates["crowd"] = gates["crowd"] || p.NeedsCrowds()
+		gates["splat"] = gates["splat"] || p.NeedsSplats()
 		gates["ribbon"] = gates["ribbon"] || p.NeedsRibbons()
 		gates["deformable"] = gates["deformable"] || p.NeedsDeformable()
 		particles, meshes := p.ComputeParticles, p.InstancedMeshes

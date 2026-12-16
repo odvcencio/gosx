@@ -208,9 +208,8 @@
       if (mount && mount.__gosxScene3DCSSDynamic && Date.now() < sceneCSSAnimationUntil) {
         return { wants: true, reason: "css-transition" };
       }
-      if (sceneHasActiveTransitions(sceneState)) {
-        return { wants: true, reason: "scene-transition" };
-      }
+      if (sceneHasActiveTransitions(sceneState)) { return { wants: true, reason: "scene-transition" }; }
+      if ((window as any).__gosx_scene3d_splat_api?.isAnimating?.(mount?.id || canvas?.id || "")) { return { wants: true, reason: "splat-deformation" }; }
       if (runtimeScene) {
         return { wants: true, reason: "runtime-program" };
       }
@@ -385,7 +384,7 @@
       return nextCanvas;
     }
 
-    let canvas = createSceneMountCanvas();
+    let canvas = createSceneMountCanvas(); canvas.addEventListener("click", (ev: any) => { if (latestBundle?.splats?.length) (window as any).__gosx_scene3d_splat_api?.handleCanvasClick?.(mount?.id || canvas?.id || "", ev, canvas); });
     // Submit the two measured cold-start programs on the final canvas/context
     // while the initial GLB hydration above continues. Do this before attaching
     // mount layers so a superseded factory has only private state to release.
@@ -494,6 +493,7 @@
       else showSceneRequiredRendererMessage(mount, props, unsupportedReason);
       return {
         dispose() {
+          (window as any).__gosx_scene3d_splat_api?.dispose?.(mount?.id || canvas?.id || "");
           if (mount.__gosxScene3DOwner !== sceneMountOwner) return;
           const unsupported = mount.querySelector("[" + sceneAttr("unsupported") + "]");
           if (unsupported && unsupported.parentNode === mount) {
@@ -675,6 +675,7 @@
     }
 
     function renderSceneLayers(bundle: any = latestBundle) {
+      if (bundle?.splats?.length) { const a = (window as any).__gosx_scene3d_splat_api; if (a?.syncMount) a.syncMount(mount, canvas, renderer, bundle, () => scheduleRender("splat-ready")); else (window as any).ensureSceneGatedFeatureLoaded?.("splat", "gosxScene3dSplatUrl", "", true)?.then?.(() => scheduleRender("splat-chunk-loaded")); }
       syncSceneNodeFocusProxies.call(null, sceneFocusProxies, bundle, sceneState);
       overlay.render(bundle, viewport.cssWidth, viewport.cssHeight);
     }
@@ -3046,7 +3047,7 @@
         }
         if ((Array.isArray(bundle.surfaces) && bundle.surfaces.length > 0)
             || (Array.isArray(bundle.meshObjects) && bundle.meshObjects.length > 0)
-            || (Array.isArray(bundle.instancedMeshes) && bundle.instancedMeshes.length > 0)) {
+            || (Array.isArray(bundle.instancedMeshes) && bundle.instancedMeshes.length > 0) || (Array.isArray(bundle.splats) && bundle.splats.length > 0)) {
           return true;
         }
       }
@@ -3168,7 +3169,7 @@
             applySceneMotionBindings(runtimeBundle, sceneState, sceneControlHandle),
             sceneCurrentControlCamera(sceneControlController(sceneControlHandle), runtimeBundle.camera || sceneState.camera, sceneState._scrollCamera),
           );
-          effectiveBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : []; effectiveBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); effectiveBundle.waterShaderSourcesByID = mountedWaterShaderSources; effectiveBundle.gpuDriven = sceneState.gpuDriven; effectiveBundle.simAlpha = frameOwner.alpha;
+          effectiveBundle.splats = sceneState.splats; effectiveBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : []; effectiveBundle.cameraProximity = sceneCameraProximityValue(sceneState._scrollCamera); effectiveBundle.waterShaderSourcesByID = mountedWaterShaderSources; effectiveBundle.gpuDriven = sceneState.gpuDriven; effectiveBundle.simAlpha = frameOwner.alpha;
           sceneHydrateBundleWaterShaderSources(effectiveBundle, effectiveBundle.waterShaderSourcesByID);
           latestBundle = effectiveBundle;
           publishMountedSceneCamera(effectiveBundle.camera, reason || "render");
@@ -3239,7 +3240,7 @@
           // Only the PBR WebGL renderer can draw a crowd batch record.
           crowdBatches: Boolean(renderer && typeof renderer.prepareCrowdMotionShaders === "function"),
           meshWireframeFallback: renderer?.kind === "canvas",
-        }, sceneState, frameOwner.arrays,
+        }, sceneState, frameOwner.arrays, sceneState.splats,
       ), sceneState, sceneControlHandle);
       sceneFrameOwnerRetain(frameOwner, bundleSerial, renderer, viewport, activeCamera);
       latestBundle.ribbons = sceneStateRibbons(sceneState);

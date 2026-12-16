@@ -1266,6 +1266,19 @@ func buildCompactedTypeScriptChunk(dir string, entry output) (builtBundle, error
 }
 
 func buildCompactedTypeScriptChunkWithMap(dir string, entry output, needMap bool) (builtBundle, error) {
+	if entry.name == "bootstrap-feature-scene3d-splat.js" {
+		code, rawMap, err := bundleSplatFeatureChunk(needMap)
+		if err != nil {
+			return builtBundle{}, err
+		}
+		if !strings.HasSuffix(code, "\n") {
+			code += "\n"
+		}
+		if !needMap {
+			return builtBundle{code: code}, nil
+		}
+		return builtBundle{code: code, m: rawMap}, nil
+	}
 	labels := make([]string, 0, len(entry.sources))
 	raws := make([]string, 0, len(entry.sources))
 	for _, src := range entry.sources {
@@ -1451,6 +1464,7 @@ func compactSceneRelease(name string) bool {
 	switch name {
 	case "bootstrap.js", "bootstrap-runtime.js", "bootstrap-lite.js",
 		"bootstrap-feature-engines.js", "bootstrap-feature-hubs.js",
+		"bootstrap-feature-scene3d-splat.js",
 		"bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-webgl.js", "bootstrap-feature-scene3d-webgpu.js",
 		"bootstrap-feature-scene3d-webgpu-water.js", "bootstrap-feature-scene3d-postfx-webgpu.js", "bootstrap-feature-scene3d-deformable.js",
 		"bootstrap-feature-scene3d-gltf.js", "bootstrap-feature-scene3d-animation.js",

@@ -1,0 +1,169 @@
+import type { ParsedSplatCloud } from './splat-ply.ts';
+
+export const SPLAT_GL_VERT = `#version 300 es
+precision highp float;
+precision highp int;
+layout(location=0) in vec2 corner;
+layout(location=1) in vec4 positionOpacity;
+layout(location=2) in vec4 scale;
+layout(location=3) in vec4 rotation;
+layout(location=4) in vec4 color;
+uniform mat4 view;
+uniform mat4 viewProj;
+uniform vec2 focal;
+uniform vec2 viewport;
+out vec4 vColor;
+out vec2 vOffset;
+out vec3 vConic;
+vec3 rotateQuat(vec4 q, vec3 v) { return v + 2.0 * cross(q.yzw, cross(q.yzw, v) + q.x * v); }
+void main() {
+  vec3 vc = (view * vec4(positionOpacity.xyz, 1.0)).xyz;
+  vec4 clip = viewProj * vec4(positionOpacity.xyz, 1.0);
+  float z = max(abs(vc.z), 0.0001);
+  vec4 q = normalize(rotation);
+  vec3 r0 = rotateQuat(q, vec3(1.0,0.0,0.0));
+  vec3 r1 = rotateQuat(q, vec3(0.0,1.0,0.0));
+  vec3 r2 = rotateQuat(q, vec3(0.0,0.0,1.0));
+  mat3 sigma = mat3(
+    r0.x*r0*scale.x*scale.x + r1.x*r1*scale.y*scale.y + r2.x*r2*scale.z*scale.z,
+    r0.y*r0*scale.x*scale.x + r1.y*r1*scale.y*scale.y + r2.y*r2*scale.z*scale.z,
+    r0.z*r0*scale.x*scale.x + r1.z*r1*scale.y*scale.y + r2.z*r2*scale.z*scale.z);
+  mat3 w = mat3(view[0].xyz, view[1].xyz, view[2].xyz);
+  mat3 sv = w * sigma * transpose(w);
+  mat3 j = mat3(vec3(focal.x/z,0.0,0.0), vec3(0.0,focal.y/z,0.0), vec3(-focal.x*vc.x/(z*z),-focal.y*vc.y/(z*z),0.0));
+  mat3 cov = j * sv * transpose(j);
+  float a = cov[0][0] + 0.3;
+  float b = cov[1][0];
+  float c = cov[1][1] + 0.3;
+  float det = max(a*c-b*b, 0.000001);
+  float root = sqrt(max(0.0, 0.25*(a-c)*(a-c)+b*b));
+  float l1 = max(0.3, 0.5*(a+c)+root);
+  float l2 = max(0.3, 0.5*(a+c)-root);
+  vec2 axis1 = normalize(vec2(b,l1-a));
+  if (dot(axis1,axis1) < 0.5) axis1 = vec2(1.0,0.0);
+  vec2 axis2 = vec2(-axis1.y,axis1.x);
+  vec2 offset = 3.0 * (axis1*sqrt(l1)*corner.x + axis2*sqrt(l2)*corner.y);
+  gl_Position = clip;
+  gl_Position.xy += 2.0 * offset / viewport * clip.w;
+  vColor = vec4(color.rgb, positionOpacity.w * color.a);
+  vOffset = offset;
+  vConic = vec3(c/det,-b/det,a/det);
+}`;
+
+export const SPLAT_GL_FRAG = `#version 300 es
+precision highp float;
+in vec4 vColor;
+in vec2 vOffset;
+in vec3 vConic;
+out vec4 outColor;
+void main() {
+  float q = vConic.x*vOffset.x*vOffset.x + 2.0*vConic.y*vOffset.x*vOffset.y + vConic.z*vOffset.y*vOffset.y;
+  float alpha = vColor.a * exp(-0.5*q);
+  if (alpha < (1.0/255.0)) discard;
+  outColor = vec4(vColor.rgb*alpha,alpha);
+}`;
+
+export interface SplatCameraUniforms {
+  view: Float32Array | number[];
+  viewProj: Float32Array | number[];
+  focal: [number, number] | Float32Array;
+  viewport: [number, number] | Float32Array;
+}
+
+function compile(gl: WebGL2RenderingContext, type: number, source: string): WebGLShader {
+  const shader = gl.createShader(type);
+  if (!shader) throw new Error('Unable to create splat shader');
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    const message = gl.getShaderInfoLog(shader) || 'Splat shader compilation failed';
+    gl.deleteShader(shader);
+    throw new Error(message);
+  }
+  return shader;
+}
+
+export function createWebGLSplatPass(gl: WebGL2RenderingContext, cloud: ParsedSplatCloud) {
+  const vertex = compile(gl, gl.VERTEX_SHADER, SPLAT_GL_VERT);
+  const fragment = compile(gl, gl.FRAGMENT_SHADER, SPLAT_GL_FRAG);
+  const program = gl.createProgram();
+  if (!program) throw new Error('Unable to create splat program');
+  gl.attachShader(program, vertex); gl.attachShader(program, fragment); gl.linkProgram(program);
+  gl.deleteShader(vertex); gl.deleteShader(fragment);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || 'Splat program link failed');
+  const vao = gl.createVertexArray(), dataBuffer = gl.createBuffer(), cornerBuffer = gl.createBuffer();
+  if (!vao || !dataBuffer || !cornerBuffer) throw new Error('Unable to create splat buffers');
+  let activeCloud = cloud;
+  const packed = new Float32Array(cloud.count * 16);
+  const depths = new Float32Array(cloud.count), order = new Uint32Array(cloud.count), ordered = new Float32Array(cloud.count * 16);
+  let lastDirection: [number, number, number] | null = null;
+  let positionsDirty = true;
+  const packCloud = (source: ParsedSplatCloud) => {
+    for (let i = 0; i < source.count; i++) {
+      const dst = i * 16;
+      packed.set([source.positions[i*3], source.positions[i*3+1], source.positions[i*3+2], source.opacities[i]], dst);
+      packed.set([source.scales[i*3], source.scales[i*3+1], source.scales[i*3+2], 1], dst+4);
+      packed.set(source.quats.subarray(i*4, i*4+4), dst+8);
+      packed.set([source.colors[i*3], source.colors[i*3+1], source.colors[i*3+2], 1], dst+12);
+      order[i] = i;
+    }
+  };
+  packCloud(cloud);
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, cornerBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,1,-1,-1,1,1,1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, dataBuffer); gl.bufferData(gl.ARRAY_BUFFER, packed, gl.STATIC_DRAW);
+  for (let i = 1; i <= 4; i++) {
+    gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 64, (i-1)*16); gl.vertexAttribDivisor(i, 1);
+  }
+  const uniform = (name: string) => gl.getUniformLocation(program, name);
+  const uniforms = { view: uniform('view'), viewProj: uniform('viewProj'), focal: uniform('focal'), viewport: uniform('viewport') };
+  return {
+    render(camera: SplatCameraUniforms, indices?: Uint32Array) {
+      gl.useProgram(program); gl.bindVertexArray(vao);
+      gl.uniformMatrix4fv(uniforms.view, false, camera.view as Float32List);
+      gl.uniformMatrix4fv(uniforms.viewProj, false, camera.viewProj as Float32List);
+      gl.uniform2fv(uniforms.focal, camera.focal); gl.uniform2fv(uniforms.viewport, camera.viewport);
+      gl.enable(gl.DEPTH_TEST); gl.depthMask(false); gl.depthFunc(gl.LEQUAL);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      if (indices) {
+        const length = Math.min(indices.length, activeCloud.count);
+        for (let i = 0; i < length; i++) ordered.set(packed.subarray(indices[i]! * 16, indices[i]! * 16 + 16), i * 16);
+        gl.bindBuffer(gl.ARRAY_BUFFER, dataBuffer); gl.bufferData(gl.ARRAY_BUFFER, ordered.subarray(0, length * 16), gl.DYNAMIC_DRAW);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, length);
+      } else {
+        const view = camera.view;
+        const direction: [number, number, number] = [view[2]!, view[6]!, view[10]!];
+        const length = Math.hypot(...direction) || 1;
+        direction[0] /= length; direction[1] /= length; direction[2] /= length;
+        const changed = positionsDirty || !lastDirection || direction[0]*lastDirection[0] + direction[1]*lastDirection[1] + direction[2]*lastDirection[2] < 0.999;
+        if (changed) {
+          for (let i = 0; i < activeCloud.count; i++) {
+            const p = i * 3;
+            depths[i] = -(view[2]!*activeCloud.positions[p]! + view[6]!*activeCloud.positions[p+1]! + view[10]!*activeCloud.positions[p+2]! + view[14]!);
+          }
+          for (let i = 0; i < activeCloud.count; i++) order[i] = i;
+          order.sort((a, b) => depths[b]! - depths[a]!);
+          lastDirection = direction; positionsDirty = false;
+        }
+        for (let i = 0; i < activeCloud.count; i++) ordered.set(packed.subarray(order[i]! * 16, order[i]! * 16 + 16), i * 16);
+        gl.bindBuffer(gl.ARRAY_BUFFER, dataBuffer); gl.bufferData(gl.ARRAY_BUFFER, ordered, gl.DYNAMIC_DRAW);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, activeCloud.count);
+      }
+      gl.bindVertexArray(null); gl.depthMask(true); gl.disable(gl.BLEND);
+    },
+    updatePositions(positions: Float32Array) {
+      const count = Math.min(activeCloud.count, Math.floor(positions.length / 3));
+      activeCloud.positions.set(positions.subarray(0, count * 3));
+      for (let i = 0; i < count; i++) packed.set(positions.subarray(i*3, i*3+3), i*16);
+      positionsDirty = true;
+    },
+    updateCloud(next: ParsedSplatCloud) {
+      if (next.count !== activeCloud.count) throw new Error('WebGL splat cloud count cannot change');
+      activeCloud = next; packCloud(next); positionsDirty = true;
+      gl.bindBuffer(gl.ARRAY_BUFFER, dataBuffer); gl.bufferData(gl.ARRAY_BUFFER, packed, gl.DYNAMIC_DRAW);
+    },
+    dispose() { gl.deleteBuffer(dataBuffer); gl.deleteBuffer(cornerBuffer); gl.deleteVertexArray(vao); gl.deleteProgram(program); },
+  };
+}
