@@ -68,20 +68,15 @@ void main() {
   float s = u_terrain[2].x;
   vec2 index = a_terrainTile.xy + ij * a_terrainTile.z;
   vec2 p0 = min(lo + index * s, hi);
-  float d = distance(u_cameraPosition, vec3(p0.x, terrainSurface(p0), p0.y));
+  float p0Height = terrainSurface(p0);
+  float d = distance(u_cameraPosition, vec3(p0.x, p0Height, p0.y));
   vec4 m = u_terrain[4 + min(level, 11)];
   float k = clamp((d - m.x) * m.y, 0.0, 1.0);
   index -= (ij - 2.0 * floor(ij * 0.5)) * a_terrainTile.z * k;
   vec2 xz = min(lo + index * s, hi);
-  vec2 texel = u_terrain[0].zw / (u_terrain[1].zw - 1.0);
-  float dx = terrainSurface(xz + vec2(texel.x, 0.0)) - terrainSurface(xz - vec2(texel.x, 0.0));
-  float dz = terrainSurface(xz + vec2(0.0, texel.y)) - terrainSurface(xz - vec2(0.0, texel.y));
-  vec3 N = normalize(vec3(-dx / (2.0 * texel.x), 1.0, -dz / (2.0 * texel.y)));
-  v_worldPosition = vec3(xz.x, terrainSurface(xz), xz.y);
-  v_normal = N;
   v_uv = (terrainGrid(xz) + 0.5) / u_terrain[1].zw;
-  v_tangent = normalize(vec3(1.0, 0.0, 0.0) - N * N.x);
-  v_bitangent = cross(N, v_tangent);
+  v_tangent = vec3(1.0, 0.0, 0.0);
+  v_bitangent = vec3(0.0, 0.0, 1.0);
   v_instanceColor = u_terrain[3].w > 0.5 ? terrainTint(level) : vec4(1.0);
   gl_Position = u_projectionMatrix * u_viewMatrix * vec4(v_worldPosition, 1.0);
 }`;
@@ -260,7 +255,6 @@ function sceneTerrainGLStatic(res: any, gl: any): void {
   if (res.kind === "webgl" && res.gl === gl) return;
   sceneTerrainGLDispose(res);
   res.kind = "webgl"; res.gl = gl; res.dispose = function() { sceneTerrainGLDispose(res); };
-  const previousVAO = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
   res.vao = gl.createVertexArray();
   gl.bindVertexArray(res.vao);
   res.patchBuffer = gl.createBuffer();
@@ -274,7 +268,7 @@ function sceneTerrainGLStatic(res: any, gl: any): void {
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, res.indexBuffer);
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
   res.indexCount = indices.length;
-  gl.bindVertexArray(previousVAO);
+  gl.bindVertexArray(null);
   res.white = sceneTerrainGLTexture(gl, [{ width: 1, height: 1, data: new Uint8Array([255, 255, 255, 255]) }], gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, true);
   res.uniformData = new Float32Array(SCENE_TERRAIN_VEC4S * 4);
   res.repeat = gl.createSampler();
@@ -318,9 +312,9 @@ function sceneTerrainGLDraw(res: any, gl: any, o: any): string {
     for (let i = 0; i < 4 && i < layers.length; i++) {
       const layer = layers[i] || {};
       const record = layer.albedo && typeof o.load === "function" ? o.load(gl, layer.albedo, o.textureCache, null, "base-color", "srgb") : null;
-      if (record && record.loaded && record.texture) { layerTextures[i] = record.texture; flags[i] |= 1; }
+      if (record && record.loaded && !record.failed && record.texture) { layerTextures[i] = record.texture; flags[i] |= 1; }
       const nRecord = layer.normal && typeof o.load === "function" ? o.load(gl, layer.normal, o.textureCache, null, "normal", "linear") : null;
-      if (nRecord && nRecord.loaded && nRecord.texture) { normalTextures[i] = nRecord.texture; flags[i] |= 2; }
+      if (nRecord && nRecord.loaded && !nRecord.failed && nRecord.texture) { normalTextures[i] = nRecord.texture; flags[i] |= 2; }
     }
     const count = sceneTerrainFrame(res, model, o.camera, o.viewProj, o.height, SCENE_TERRAIN_GL_PIXEL_SCALE);
     sceneTerrainUniforms(model, res.ranges, flags, sceneTerrainTint(), res.uniformData);
@@ -344,14 +338,13 @@ function sceneTerrainGLDraw(res: any, gl: any, o: any): string {
     gl.activeTexture(gl.TEXTURE0 + res.heightUnit);
     gl.bindTexture(gl.TEXTURE_2D, res.heightTex);
     gl.uniform1i(u.terrainHeights, res.heightUnit);
-    gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL);
-    const previousVAO = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+    gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL);
     gl.bindVertexArray(res.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, res.patchBuffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, res.patches, 0, count * 4);
     gl.drawElementsInstanced(gl.TRIANGLES, res.indexCount, gl.UNSIGNED_SHORT, 0, count);
     for (const unit of repeatUnits) gl.bindSampler(unit, null);
-    gl.bindVertexArray(previousVAO);
+    gl.bindVertexArray(null);
     gl.activeTexture(gl.TEXTURE0);
     if (o.textureCache) o.textureCache._sceneTextureEpoch = (o.textureCache._sceneTextureEpoch || 0) + 1;
     if (o.program) gl.useProgram(o.program);

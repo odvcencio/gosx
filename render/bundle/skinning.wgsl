@@ -31,5 +31,8 @@ fn applySkinningNormal(localNrm : vec3<f32>, joints : vec4<u32>, weights : vec4<
   if (total < 1e-4) {
     return localNrm;
   }
-  return normalize(nSkinned);
+  if (dot(nSkinned, nSkinned) > 1e-12) {
+    return normalize(nSkinned);
+  }
+  return localNrm;
 }

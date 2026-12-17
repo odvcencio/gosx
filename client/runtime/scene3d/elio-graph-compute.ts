@@ -149,7 +149,7 @@
     // It exists when the device offers timestamp-query and the host does not opt out with host.timing = false.
     const RING = 3, TIME_SAMPLES = 120;
     let timing: any = null;
-    if (host.timing !== false && device.features && device.features.has && device.features.has("timestamp-query")) {
+    if (host.timing === true && device.features && device.features.has && device.features.has("timestamp-query")) {
       const beforeTiming = owned.length;
       try {
         const slots: any[] = [];
@@ -161,6 +161,14 @@
         timing = { querySet: querySet, resolve: resolve, slots: slots, samples: [] as number[], ms: null as any };
       } catch (_e) { destroyOwned(owned, beforeTiming); }
     }
+    const feedSnapshots = new Map<string, any[]>();
+
+    function byteEqual(a: Uint8Array, b: Uint8Array | null): boolean {
+      if (!b || a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+      return true;
+    }
+
     function pollTiming(): void {
       if (!timing) return;
       for (const slot of timing.slots) {
@@ -211,7 +219,16 @@
       run: function (params: any, frame: any, changed: any) {
         const encoder = frame.encoder;
         if (!encoder) throw new Error("elio-graph: a webgpu frame needs frame.encoder");
-        for (const r of graph.resources) if (r.feed) queue.writeBuffer(resources[r.name].buffer, 0, params[r.feed]);
+        for (const r of graph.resources) if (r.feed) {
+          const data = params[r.feed];
+          const prior = feedSnapshots.get(r.name);
+          let changed = !prior || prior.length !== data.length;
+          if (!changed) for (let i = 0; i < data.length; i++) if (prior[i] !== data[i]) { changed = true; break; }
+          if (changed) {
+            queue.writeBuffer(resources[r.name].buffer, 0, data);
+            feedSnapshots.set(r.name, Array.from(data));
+          }
+        }
         pollTiming();
         const running = plans.filter(function (plan: any) { return ctx.holds(plan.pass.when, params, changed); });
         // With GPU timing on, the graph's passes always run in a command buffer of their own (even if host.inlineTiming is set) and the
@@ -232,7 +249,10 @@
           for (const b of plan.blocks) {
             if (b.constant && b.written) continue;
             ctx.pack(b.layout, b.values, params, pass.name, b.scratch);
-            queue.writeBuffer(b.buffer, 0, b.scratch.u8);
+            if (!byteEqual(b.scratch.u8, b.lastBytes)) {
+              queue.writeBuffer(b.buffer, 0, b.scratch.u8);
+              b.lastBytes = b.scratch.u8.slice();
+            }
             b.written = true;
           }
           const cp = target.beginComputePass({ label: prefix + pass.name });

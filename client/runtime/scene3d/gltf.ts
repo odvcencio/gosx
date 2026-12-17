@@ -399,7 +399,7 @@
 
     function gltfGenerateFlatNormals(positions: any) {
       var normals = new Float32Array(positions.length);
-      var triCount = positions.length / 9;
+      var triCount = Math.floor(positions.length / 9);
       for (var t = 0; t < triCount; t++) {
         var i = t * 9;
         var ax = positions[i],     ay = positions[i + 1], az = positions[i + 2];
@@ -1332,7 +1332,7 @@
     function decode(job: any) {
       const { json, binaryBuffer } = job.document || sceneParseGLB(job.arrayBuffer);
       const overlay = (job.overlay ?? !job.document) && !!gltfPointOverlayBaseSrc(json);
-      const uses = gltfValidateDocument(json, job.retainMorphs, binaryBuffer, overlay);
+      const uses = json.__gosxValidated || (json.__gosxValidated = gltfValidateDocument(json, job.retainMorphs, binaryBuffer, overlay));
       const views = json.bufferViews || [];
       if (job.deferExternal && json.buffers?.some((b: any) => b?.uri))
         return { json, binaryBuffer, meshoptDecoded: [], staticGeometry: [] };
@@ -1712,22 +1712,20 @@
     var vertexCount = Math.floor(streams.positions.length / 3);
     var normalMatrix = sceneAffineNormalMatrix(worldTransform);
     var outNormals = new Float32Array(streams.normals.length);
-    function copyStream(values: any, width: number) {
-      if (!values) return null;
-      const out = new Float32Array(values);
-      if (flipCorners) {
-        for (let i = width; i + 2 * width <= out.length; i += 3 * width) {
+    const outUVs = streams.uvs ? new Float32Array(streams.uvs) : null;
+    const outUVs1 = streams.uvs1 ? new Float32Array(streams.uvs1) : null;
+    const outColors = streams.colors ? new Float32Array(streams.colors) : null;
+    if (flipCorners) {
+      for (const [source, target, width] of [[streams.uvs, outUVs, 2], [streams.uvs1, outUVs1, 2], [streams.colors, outColors, 4]] as any) {
+        if (!source || !target) continue;
+        for (let i = width; i + 2 * width <= target.length; i += 3 * width) {
           for (let c = i; c < i + width; c++) {
-            out[c] = values[c + width];
-            out[c + width] = values[c];
+            target[c] = source[c + width];
+            target[c + width] = source[c];
           }
         }
       }
-      return out;
     }
-    const outUVs = copyStream(streams.uvs, 2);
-    const outUVs1 = copyStream(streams.uvs1, 2);
-    const outColors = copyStream(streams.colors, 4);
     var outTangents = new Float32Array(streams.tangents.length);
     // A reflection permutes all three vertex streams identically.
     for (let vertex = 0; vertex < vertexCount; vertex++) {
@@ -1918,7 +1916,8 @@
         gltfDropVertexCaches(entry.vertices);
         entry.lastNodeMatrix = nodeMatrix ? gltfCopyMat4(nodeMatrix) : null;
         entry.lastModelMatrix = model ? gltfCopyMat4(model) : null;
-      } else if ((entry.kind === "points" || entry.kind === "lines") && entry.object) {
+      } else if ((entry.kind === "points" || entry.kind === "lines") && entry.object &&
+          (gltfMatrixChanged(entry.lastNodeMatrix, nodeMatrix) || gltfMatrixChanged(entry.lastModelMatrix, entry.modelMatrix || null))) {
         var source = entry.basePositions || null;
         var target = entry.object;
         if (source && source.length >= 3 && nodeMatrix) {
@@ -2055,10 +2054,10 @@
       }
       // Node stage → model-local asset-space geometry (the _modelLocalVertices
       // contract: node transform INCLUDED). Model stage → world, once.
-      var foldedStreams = { positions: folded.positions, normals: folded.normals, tangents: folded.tangents, uvs: meta.baseUVs };
+      var foldedStreams = { positions: folded.positions, normals: folded.normals, tangents: folded.tangents, indices: entry.vertices.indices, uvs: meta.baseUVs, uvs1: meta.baseUVs1, colors: meta.baseColors };
       var local = nodeMatrix ? gltfTransformMorphedStreams(foldedStreams, nodeMatrix) : foldedStreams;
       var finalStreams = modelMatrix ? gltfTransformMorphedStreams(local, modelMatrix) : local;
-      for (const key of ["positions", "normals", "tangents", "uvs"] as const) {
+      for (const key of ["positions", "normals", "tangents", "indices", "uvs", "uvs1", "colors"] as const) {
         entry.vertices[key] = finalStreams[key];
         if (entry.modelLocalVertices?.positions) entry.modelLocalVertices[key] = local[key];
       }
@@ -2321,6 +2320,8 @@
       occlusionMap: urls.occlusion,
       occlusionStrength: occlusionStrength,
       emissiveMap: urls.emissive,
+      specularIntensityMap: urls.specularIntensity,
+      specularColorMap: urls.specularColor,
       alphaMode: effectiveAlphaMode,
       doubleSided: mat.doubleSided || false,
     };
@@ -2523,7 +2524,8 @@
       var primitive = mesh.primitives[p];
       gltfRejectCompressedPrimitive(primitive);
       var mode = primitive.mode != null ? primitive.mode : 4;
-      var material = gltfExtractMaterial(gltf, primitive.material, binaryBuffer);
+      var materialCache = gltf.__gosxMaterialCache || (gltf.__gosxMaterialCache = new Map());
+      var material = materialCache.has(primitive.material) ? materialCache.get(primitive.material) : materialCache.set(primitive.material, gltfExtractMaterial(gltf, primitive.material, binaryBuffer)).get(primitive.material);
       var blobKeeper = gltfBlobURLKeepers.get(gltf);
       if (blobKeeper && material && typeof material === "object") Reflect.set(material, GLTF_BLOB_URL_KEEPER, blobKeeper);
       var extras = gltfCollectScene3DExtras(node, mesh, primitive);
@@ -3066,7 +3068,7 @@
     gltfBlobURLKeepers.set(gltf, blobKeeper);
     try {
       gltfCheckExtensions(gltf);
-      var sharedMeshes = gltfValidateDocument(gltf, gltfRetainMorphs, binaryBuffer);
+      var sharedMeshes = gltf.__gosxValidated || (gltf.__gosxValidated = gltfValidateDocument(gltf, gltfRetainMorphs, binaryBuffer));
       var result = {
         objects: [] as any,
         instancedMeshes: [] as any,

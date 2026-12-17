@@ -199,6 +199,54 @@ function poke(sceneId: string, splatId?: string, opts: any = {}) {
   return true;
 }
 
+function unprojectPoint(inverseViewProjection: number[][], x: number, y: number, z: number): [number, number, number] | undefined {
+  const clip = [x, y, z, 1];
+  const point = inverseViewProjection.map((row) => row.reduce((sum, value, index) => sum + value * clip[index]!, 0));
+  const w = point[3]!;
+  if (!Number.isFinite(w) || Math.abs(w) < 1e-12) return undefined;
+  return [point[0]! / w, point[1]! / w, point[2]! / w];
+}
+
+function unprojectRay(camera: SplatCameraState, x: number, y: number): { origin: [number, number, number]; direction: [number, number, number] } | undefined {
+  const view = camera.viewMatrix;
+  const projection = camera.projMatrix;
+  const viewProjection = camera.viewProjMatrix;
+  if (!view || !projection) return undefined;
+  const matrix = viewProjection?.length === 16
+    ? Array.from(viewProjection)
+    : Array.from({ length: 16 }, (_, index) => {
+        const row = index % 4, column = Math.floor(index / 4);
+        return [0, 1, 2, 3].reduce((sum, k) => sum + Number(projection[k * 4 + row]) * Number(view[column * 4 + k]), 0);
+      });
+  const augmented = Array.from({ length: 4 }, (_, row) => [
+    ...Array.from({ length: 4 }, (_, column) => Number(matrix[column * 4 + row])),
+    ...Array.from({ length: 4 }, (_, column) => row === column ? 1 : 0),
+  ]);
+  for (let column = 0; column < 4; column++) {
+    let pivot = column;
+    for (let row = column + 1; row < 4; row++) {
+      if (Math.abs(augmented[row]![column]!) > Math.abs(augmented[pivot]![column]!)) pivot = row;
+    }
+    const divisor = augmented[pivot]![column]!;
+    if (!Number.isFinite(divisor) || Math.abs(divisor) < 1e-12) return undefined;
+    [augmented[column], augmented[pivot]] = [augmented[pivot]!, augmented[column]!];
+    for (let c = 0; c < 8; c++) augmented[column]![c] = augmented[column]![c]! / divisor;
+    for (let row = 0; row < 4; row++) {
+      if (row === column) continue;
+      const factor = augmented[row]![column]!;
+      for (let c = 0; c < 8; c++) augmented[row]![c] = augmented[row]![c]! - factor * augmented[column]![c]!;
+    }
+  }
+  const inverse = augmented.map((row) => row.slice(4));
+  const near = unprojectPoint(inverse, x, y, -1);
+  const far = unprojectPoint(inverse, x, y, 1);
+  if (!near || !far) return undefined;
+  const direction = [far[0] - near[0], far[1] - near[1], far[2] - near[2]];
+  const length = Math.hypot(...direction);
+  if (!Number.isFinite(length) || length < 1e-12) return undefined;
+  return { origin: near, direction: direction.map((value) => value / length) as [number, number, number] };
+}
+
 const api = {
   sync(ownerKeyOrOpts: any, bundle?: any, opts: any = {}) {
     const merged = typeof ownerKeyOrOpts === 'object' && !bundle ? ownerKeyOrOpts : { ...opts, ownerKey: ownerKeyOrOpts, bundle };
@@ -285,7 +333,9 @@ const api = {
     const x = (((event?.clientX ?? 0) - (rect?.left ?? 0)) / (rect?.width || 1)) * 2 - 1;
     const y = 1 - (((event?.clientY ?? 0) - (rect?.top ?? 0)) / (rect?.height || 1)) * 2;
     const state = found.state;
-    const hit = pickTetCageRay(state.cage, state.solver.positions, [x, y, 10], [0, 0, -1]);
+    const camera = found.mount.lastCamera;
+    const ray = camera && unprojectRay(camera, x, y);
+    const hit = pickTetCageRay(state.cage, state.solver.positions, ray?.origin ?? [x, y, 10], ray?.direction ?? [0, 0, -1]);
     return poke(sceneId, state.node.id, {
       point: hit.hit ? hit.hitPoint : state.cage.scene.center,
       impulse: [0, -2, -3],

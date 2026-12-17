@@ -308,25 +308,32 @@
       } catch (_err) {}
     }
     // Descendant bounding-box walk for offscreen / fake DOM environments.
+    var nodes = rootElement.__gosxSceneHTMLTargetNodes;
+    if (!Array.isArray(nodes)) {
+      nodes = [];
+      function collect(node: any): void {
+        if (!node || !node.children) return;
+        for (var i = 0; i < node.children.length; i += 1) {
+          var child = node.children[i];
+          nodes.push(child);
+          collect(child);
+        }
+      }
+      collect(rootElement);
+      rootElement.__gosxSceneHTMLTargetNodes = nodes;
+    }
     var deepest: any = rootElement;
-    function walk(node: any): void {
-      if (!node || !node.children) return;
-      for (var i = 0; i < node.children.length; i += 1) {
-        var child = node.children[i];
-        var rect = resolveRect(child);
-        if (rect && rect.width > 0 && rect.height > 0) {
-          var relLeft = rootRect ? rect.left - rootRect.left : rect.left;
-          var relTop = rootRect ? rect.top - rootRect.top : rect.top;
-          if (domX >= relLeft && domX <= relLeft + rect.width && domY >= relTop && domY <= relTop + rect.height) {
-            deepest = child;
-            walk(child);
-          }
-        } else {
-          walk(child);
+    for (var i = 0; i < nodes.length; i += 1) {
+      var child = nodes[i];
+      var rect = resolveRect(child);
+      if (rect && rect.width > 0 && rect.height > 0) {
+        var relLeft = rootRect ? rect.left - rootRect.left : rect.left;
+        var relTop = rootRect ? rect.top - rootRect.top : rect.top;
+        if (domX >= relLeft && domX <= relLeft + rect.width && domY >= relTop && domY <= relTop + rect.height) {
+          deepest = child;
         }
       }
     }
-    walk(rootElement);
     return deepest;
   }
 
@@ -593,15 +600,18 @@
         ? resolveHTMLSurfaceDOMTarget(rootElement, hit.domX, hit.domY, hit.textureWidth, hit.textureHeight)
         : null;
 
+      var hoverTransition = false;
       if (type === "pointermove" || type === "hover") {
+        hoverTransition = hoveredSurfaceID !== hit.id || !rootElement || rootElement.__gosxSceneHTMLHoverTarget !== targetElement;
         clearHover(hit.id, targetElement);
+        if (rootElement) rootElement.__gosxSceneHTMLHoverTarget = targetElement;
         if (rootElement && typeof rootElement.setAttribute === "function") {
           rootElement.setAttribute("data-gosx-scene-html-hover", "true");
         }
         if (targetElement && targetElement !== rootElement && typeof targetElement.setAttribute === "function") {
           targetElement.setAttribute("data-gosx-scene-html-hover", "true");
         }
-        if (targetElement && typeof targetElement.dispatchEvent === "function") {
+        if (hoverTransition && targetElement && typeof targetElement.dispatchEvent === "function") {
           targetElement.dispatchEvent(createDOMEvent("pointerenter", { surfaceID: hit.id }, { bubbles: false }));
         }
       }
@@ -681,7 +691,7 @@
       if (rootElement && typeof rootElement.dispatchEvent === "function") {
         rootElement.dispatchEvent(createDOMEvent("gosx:scene-html-texture-pointer", pointerDetail, { bubbles: true }));
       }
-      if (type === "click" || type === "pointerdown" || type === "pointerup" || type === "wheel" || type === "hover" || type === "pointermove") {
+      if (type === "click" || type === "pointerdown" || type === "pointerup" || type === "wheel" || ((type === "hover" || type === "pointermove") && hoverTransition)) {
         onDirty(hit.id, type);
       }
 
@@ -713,7 +723,10 @@
       for (var i = 0; i < handlers.length; i += 1) {
         canvas.addEventListener(handlers[i][0], handlers[i][1], handlers[i][2]);
       }
+      var detached = false;
       var detach = function() {
+        if (detached) return;
+        detached = true;
         attachedCanvases = Math.max(0, attachedCanvases - 1);
         for (var j = 0; j < handlers.length; j += 1) {
           if (typeof canvas.removeEventListener === "function") {

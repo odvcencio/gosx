@@ -1234,9 +1234,15 @@
         was.weight = layer.weight; was.time = layer.time; was.loop = layer.loop; was.name = layer.name; was.index = layer.index;
       }
       var own = record.jointScales || null;
-      last.own = own ? Array.prototype.slice.call(own) : null;
+      if (own) {
+        if (!last.own || last.own.length !== own.length) last.own = new Float64Array(own.length);
+        last.own.set(own);
+      } else last.own = null;
       var root = record.rootTransform || null;
-      last.root = root ? Array.prototype.slice.call(root, 0, 16) : null;
+      if (root) {
+        if (!last.root || last.root.length !== 16) last.root = new Float64Array(16);
+        for (var ri = 0; ri < 16; ri++) last.root[ri] = root[ri];
+      } else last.root = null;
     }
 
     return { sample: sample, pose: pose };

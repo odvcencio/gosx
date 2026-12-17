@@ -318,10 +318,12 @@
       if (nameCount > 0x8000) throw new RangeError("too many animation graph clip names");
       for (let n = 0; n < nameCount; n++) names[n] = text();
       const count = u16();
+      const modelIDs = new Set<string>();
       for (let i = 0; i < count; i++) {
         const m = model(i);
         m.id = text();
-        for (let d = 0; d < i; d++) if (frame.models[d].id === m.id) throw new TypeError("duplicate animation graph model ID");
+        if (modelIDs.has(m.id)) throw new TypeError("duplicate animation graph model ID");
+        modelIDs.add(m.id);
         m.rigHash = u32();
         m.dt = f();
         if (m.dt < 0) throw new RangeError("negative animation graph frame dt");
@@ -932,6 +934,10 @@
   function agSameFrame(data: any, src: any) {
     if (data.rigHash !== src.rigHash || data.detail !== (src.detail || 0) || data.layerCount !== src.layerCount) return false;
     if (data.morphCount !== (src.morphCount || 0)) return false;
+    if ((data.overrideCount || 0) !== (src.overrideCount || 0)) return false;
+    for (let k = 0; k < (src.overrideCount || 0); k++) {
+      if (JSON.stringify(data.overrides[k]) !== JSON.stringify(src.overrides[k])) return false;
+    }
     for (let l = 0; l < src.layerCount; l++) {
       const a = src.layers[l], b = data.layers[l];
       if (a.weight !== b.weight || a.count !== b.count) return false;

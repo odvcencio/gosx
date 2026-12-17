@@ -161,12 +161,12 @@ function sceneWebGLSelenaOverrideVal(sp: any, raw: any): any {
 function sceneWebGLSelenaEmitOverrides(mat: any, stage: string, existing: string): string {
   const s = sceneWebGLSelenaSurfaceMeta(mat), specs = s?.overrides;
   if (!Array.isArray(specs) || !specs.length) return "";
-  const sc = s.stageConstants?.[stage], mc = mat?.overrideConstants;
+  const sc = s.stageConstants?.[stage], mc = mat?.shaderOverrides || mat?.overrideConstants;
   let out = "";
   for (const sp of specs) {
     const n = sp?.name?.trim?.(), stg = (sp?.stage || "fragment").toLowerCase();
     if (!n || (stg !== "both" && stg !== stage) || new RegExp("#\\s*define\\s+" + n + "\\b").test(existing)) continue;
-    const raw = mc && n in mc ? mc[n] : sc && n in sc ? sc[n] : sp.default;
+    const raw = mat?.shaderOverrides && n in mat.shaderOverrides ? mat.shaderOverrides[n] : mc && n in mc ? mc[n] : sc && n in sc ? sc[n] : sp.default;
     out += "#ifndef " + n + "\n#define " + n + " " + sceneWebGLSelenaOverrideVal(sp, raw) + "\n#endif\n";
   }
   return out;
@@ -182,7 +182,7 @@ function sceneWebGLSelenaSurfaceFragment(source: string, material: any): string 
 vec3 albedo = gosxS.baseColor${hook.indexOf("selenaGeo.color") < 0 ? " * v_instanceColor.rgb" : ""};
 float roughness = clamp(gosxS.roughness, 0.04, 1.0);
 roughness = gsxSpecularRoughness(normalize(gosxS.normal), roughness, u_specularAA);
-float volumePathLength = volumeThickness(v_uv);
+float volumePathLength = volumeThickness(v_uv) * volumeThicknessScale(u_modelMatrix);
 float metalness = clamp(gosxS.metallic, 0.0, 1.0);
 float coverage = u_opacity * clamp(v_instanceColor.a, 0.0, 1.0) * gosxS.alpha;
 bool masked = u_alphaCutoff >= 0.0;
@@ -328,7 +328,7 @@ function sceneWebGLCreateSelenaSurfaceProgram(gl: WebGL2RenderingContext, materi
 
 function sceneWebGLSelenaSurfaceProgramKey(material: any, skinned: boolean | "instanced", hook: string, vHook: string): string {
   const mode = skinned === "instanced" ? "instanced\n" : skinned ? "skinned\n" : "static\n";
-  const mc = material && material.overrideConstants ? JSON.stringify(material.overrideConstants) : "";
+  const mc = material && (material.shaderOverrides || material.overrideConstants) ? JSON.stringify([material.shaderOverrides, material.overrideConstants]) : "";
   return mode + JSON.stringify(material.shaderLayout.surface) + "\n" + mc + "\n" + hook + (vHook ? "\n#V\n" + vHook : "");
 }
 
@@ -340,8 +340,9 @@ function sceneWebGLSelenaSurfaceProgramLookup(gl: WebGL2RenderingContext, cache:
   const stats = sceneWebGLSelenaSurfaceCacheStatsRecord(cache);
   const slot = skinned === "instanced" ? "_gosxGLSurfaceInstanced" : skinned ? "_gosxGLSurfaceSkinned" : "_gosxGLSurfaceStatic";
   const memo = material[slot], surface = material.shaderLayout.surface;
-  const constants = (surface.overrides || surface.stageConstants || material.overrideConstants) ? JSON.stringify([surface.overrides, surface.stageConstants, material.overrideConstants]) : "";
-  let record = memo && memo.hook === material.customFragment && memo.vertexHook === material.customVertex && memo.surface === surface && memo.constants === constants && memo.cache === cache ? memo.record : null;
+  const shaderOverrides = material.shaderOverrides, overrideConstants = material.overrideConstants;
+  const stageConstants = surface.stageConstants, surfaceOverrides = surface.overrides;
+  let record = memo && memo.hook === material.customFragment && memo.vertexHook === material.customVertex && memo.surface === surface && memo.shaderOverrides === shaderOverrides && memo.overrideConstants === overrideConstants && memo.stageConstants === stageConstants && memo.surfaceOverrides === surfaceOverrides && memo.cache === cache ? memo.record : null;
   if (record) {
     stats.hits++;
   } else {
@@ -357,7 +358,7 @@ function sceneWebGLSelenaSurfaceProgramLookup(gl: WebGL2RenderingContext, cache:
       record = info ? { program: info } : { failed: true };
       cache.set(key, record);
     }
-    material[slot] = { hook: material.customFragment, vertexHook: material.customVertex, surface, constants, cache, record };
+    material[slot] = { hook: material.customFragment, vertexHook: material.customVertex, surface, shaderOverrides, overrideConstants, stageConstants, surfaceOverrides, cache, record };
   }
   if (record.failed || scenePBRProgramFailed(record.program.program)) return null;
   return scenePBRProgramReady(gl, record.program.program) ? record.program : false;

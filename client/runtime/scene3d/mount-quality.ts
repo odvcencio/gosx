@@ -36,7 +36,7 @@
   // both), reusing the "honest gpu-ms/interval sampling" the spec calls for.
   // --------------------------------------------------------------------------
 
-  function sceneUpdateQualityLadder(state: any, mount: any, sceneState: any, viewport: any, frameStart: any, frameNowMS: any, renderer: any) {
+  function sceneUpdateQualityLadder(state: any, mount: any, sceneState: any, viewport: any, frameStart: any, frameNowMS: any, renderer: any, onDemand?: boolean) {
     if (!state || state.mode !== "ladder" || !Array.isArray(state.ladder) || state.ladder.length === 0) {
       return false;
     }
@@ -53,7 +53,7 @@
     else state.missingRendererSamples = 0;
     if (state.rungPinned) return false;
     const rendererTimingStale = rendererTimingLocked && state.missingRendererSamples >= state.rendererTimingFallbackFrames;
-    if (!sample && (!rendererTimingLocked || (rendererTimingStale && state.gpuBudget !== true)) && rafIntervalMS > 0 && cpuDurationMS >= 0) {
+    if (!sample && !onDemand && (!rendererTimingLocked || (rendererTimingStale && state.gpuBudget !== true)) && rafIntervalMS > 0 && cpuDurationMS >= 0) {
       sample = {
         durationMS: Math.max(rafIntervalMS, cpuDurationMS),
         rendererDurationMS: 0,
@@ -107,7 +107,7 @@
     const missesBudget = state.ewmaFrameMS > target * 1.15 || state.p95FrameMS > target * 1.35;
     // Severe (GOSX-01): a >2x-budget frame OR an absolute >50 ms stall.
     // At a 33.3 ms Auto target the 50 ms arm fires well before 2x (66 ms).
-    const severeMiss = frameMS > target * 2 || frameMS >= 50;
+    const severeMiss = frameMS > target * 2 || (target < 50 && frameMS >= 50);
     // rungPromoteRule: which promotion rule this frame's measurement source
     // uses — published on data-gosx-scene3d-quality-promote-rule below.
     state.rungPromoteRule = isRAFMeasured ? "raf-cadence" : "gpu-headroom";
@@ -220,8 +220,8 @@
     // the floor (or block promotion) for the next 120 samples (GOSX-01).
     if (Array.isArray(state.sampleWindow)) state.sampleWindow.length = 0;
     state.sampleCursor = 0;
-    state.ewmaFrameMS = sceneNumber(state.lastFrameMS, 0);
-    state.p95FrameMS = state.ewmaFrameMS;
+    state.ewmaFrameMS = 0;
+    state.p95FrameMS = 0;
     return true;
   }
 
@@ -826,8 +826,8 @@
     state.severeFrames = 0;
     if (Array.isArray(state.sampleWindow)) state.sampleWindow.length = 0;
     state.sampleCursor = 0;
-    state.ewmaFrameMS = sceneNumber(state.lastFrameMS, 0);
-    state.p95FrameMS = state.ewmaFrameMS;
+    state.ewmaFrameMS = 0;
+    state.p95FrameMS = 0;
     return true;
   }
 

@@ -10,7 +10,7 @@
   return vec4f(c.x * 2.0 - 1.0, 1.0 - c.y * 2.0, 0.0, 1.0);
 }
 `;
-  const PARAMS = `struct SMAAParams { threshold: f32, steps: f32, corner: f32, pad: f32 };
+  const PARAMS = `struct SMAAParams { threshold: f32, steps: f32, corner: f32, pad: f32, targetDims: vec2f };
 @group(0) @binding(1) var<uniform> prm: SMAAParams;
 `;
 
@@ -23,7 +23,7 @@ fn luma(p: vec2i) -> f32 {
   return dot(clamp(c, vec3f(0.0), vec3f(1.0)), vec3f(0.2126, 0.7152, 0.0722));
 }
 @fragment fn fragmentMain(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  let p = vec2i(pos.xy);
+  let p = vec2i(pos.xy * vec2f(textureDimensions(src)) / prm.targetDims);
   let c = luma(p);
   let l = luma(p + vec2i(-1, 0));
   let t = luma(p + vec2i(0, -1));
@@ -112,11 +112,13 @@ fn area(d1: f32, d2: f32, h1: f32, h2: f32) -> vec2f {
 
   // Pass 3. This pixel takes w.x from above and w.z from the left; the pixel
   // below gives its .y and the pixel to the right its .w.
-  const BLEND = `@group(0) @binding(0) var src: texture_2d<f32>;
+  const BLEND = `struct SMAAParams { threshold: f32, steps: f32, corner: f32, pad: f32, targetDims: vec2f };
+@group(0) @binding(2) var<uniform> prm: SMAAParams;
+@group(0) @binding(0) var src: texture_2d<f32>;
 @group(0) @binding(1) var wts: texture_2d<f32>;
 var<private> dims: vec2i;
 fn lin(p: vec2i) -> vec4f {
-  let c = textureLoad(src, clamp(p, vec2i(0), dims - 1), 0);
+  let c = textureLoad(src, clamp(p, vec2i(0), vec2i(textureDimensions(src)) - 1), 0);
   return vec4f(pow(max(c.rgb, vec3f(0.0)), vec3f(2.2)), c.a);
 }
 fn W(p: vec2i) -> vec4f {
@@ -124,19 +126,20 @@ fn W(p: vec2i) -> vec4f {
   return textureLoad(wts, p, 0);
 }
 @fragment fn fragmentMain(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  dims = vec2i(textureDimensions(src));
+  dims = vec2i(textureDimensions(wts));
   let p = vec2i(pos.xy);
+  let srcP = clamp(vec2i(pos.xy * vec2f(textureDimensions(src)) / prm.targetDims), vec2i(0), textureDimensions(src) - 1);
   let own = W(p);
   let up = own.x;
   let left = own.z;
   let down = W(p + vec2i(0, 1)).y;
   let right = W(p + vec2i(1, 0)).w;
-  if (up + left + down + right == 0.0) { return textureLoad(src, p, 0); }
+  if (up + left + down + right == 0.0) { return textureLoad(src, srcP, 0); }
   var a = vec2i(0, -1);
   var wa = up;
   var wb = down;
   if (max(left, right) > max(up, down)) { a = vec2i(-1, 0); wa = left; wb = right; }
-  let m = lin(p) * (1.0 - wa - wb) + lin(p + a) * wa + lin(p - a) * wb;
+  let m = lin(srcP) * (1.0 - wa - wb) + lin(srcP + a) * wa + lin(srcP - a) * wb;
   return vec4f(pow(m.rgb, vec3f(1.0 / 2.2)), m.a);
 }
 `;
@@ -147,9 +150,9 @@ fn W(p: vec2i) -> vec4f {
     const bufferUsage = (globalThis as any).GPUBufferUsage || { UNIFORM: 64, COPY_DST: 8 };
     const tex = { texture: { sampleType: "unfilterable-float" } };
     const withParams = device.createBindGroupLayout({ label: "gosx-smaa-params", entries: [{ binding: 0, visibility: FRAG, ...tex }, { binding: 1, visibility: FRAG, buffer: { type: "uniform" } }] });
-    const twoTextures = device.createBindGroupLayout({ label: "gosx-smaa-blend", entries: [{ binding: 0, visibility: FRAG, ...tex }, { binding: 1, visibility: FRAG, ...tex }] });
-    const params = device.createBuffer({ label: "gosx-smaa-params", size: 16, usage: bufferUsage.UNIFORM | bufferUsage.COPY_DST });
-    const pipelines = new Map<string, any>(), groups = new Map<any, any>();
+    const twoTextures = device.createBindGroupLayout({ label: "gosx-smaa-blend", entries: [{ binding: 0, visibility: FRAG, ...tex }, { binding: 1, visibility: FRAG, ...tex }, { binding: 2, visibility: FRAG, buffer: { type: "uniform" } }] });
+    const params = device.createBuffer({ label: "gosx-smaa-params", size: 32, usage: bufferUsage.UNIFORM | bufferUsage.COPY_DST });
+    const pipelines = new Map<string, any>(); let groups = new WeakMap<any, WeakMap<any, WeakMap<any, any>>>();
     let width = 0, height = 0, edges: any = null, weights: any = null, edgesView: any = null, weightsView: any = null, written = "";
 
     function pipeline(name: string, code: string, layout: any, format: string): any {
@@ -170,12 +173,12 @@ fn W(p: vec2i) -> vec4f {
     // alternates between two targets, so a frame reuses its groups.
     function group(layout: any, a: any, b: any): any {
       let byA = groups.get(layout);
-      if (!byA) groups.set(layout, byA = new Map());
+      if (!byA) groups.set(layout, byA = new WeakMap());
       let byB = byA.get(a);
-      if (!byB) byA.set(a, byB = new Map());
+      if (!byB) byA.set(a, byB = new WeakMap());
       let g = byB.get(b);
       if (!g) {
-        g = device.createBindGroup({ layout, entries: [{ binding: 0, resource: a }, { binding: 1, resource: b === params ? { buffer: params } : b }] });
+        g = device.createBindGroup({ layout, entries: [{ binding: 0, resource: a }, { binding: 1, resource: b === params ? { buffer: params } : b }, ...(layout === twoTextures ? [{ binding: 2, resource: { buffer: params } }] : [])] });
         byB.set(b, g);
       }
       return g;
@@ -192,11 +195,11 @@ fn W(p: vec2i) -> vec4f {
       if (edges) edges.destroy();
       if (weights) weights.destroy();
       edges = weights = edgesView = weightsView = null;
-      groups.clear();
+      groups = new WeakMap();
       width = height = 0;
     }
     function draw(encoder: any, p: any, g: any, target: any): void {
-      const pass = encoder.beginRenderPass({ label: p.label, colorAttachments: [{ view: target, loadOp: "clear", clearValue: { r: 0, g: 0, b: 0, a: 0 }, storeOp: "store" }] });
+      const pass = encoder.beginRenderPass({ label: p.label, colorAttachments: [{ view: target, loadOp: "dont-care", storeOp: "store" }] });
       pass.setPipeline(p);
       pass.setBindGroup(0, g);
       pass.draw(3);
@@ -207,7 +210,8 @@ fn W(p: vec2i) -> vec4f {
         if (!input || !output || w2 < 1 || h2 < 1) return false;
         resize(w2, h2);
         const s = api.settings(effect), key = s.threshold + ":" + s.steps + ":" + s.corner;
-        if (key !== written) { device.queue.writeBuffer(params, 0, new Float32Array([s.threshold, s.steps, s.corner, 0])); written = key; }
+        if (key !== written) { device.queue.writeBuffer(params, 0, new Float32Array([s.threshold, s.steps, s.corner, 0, w2, h2])); written = key; }
+        else device.queue.writeBuffer(params, 16, new Float32Array([w2, h2]));
         draw(encoder, pipeline("edges", EDGES, withParams, "rg8unorm"), group(withParams, input, params), edgesView);
         draw(encoder, pipeline("weights", WEIGHTS, withParams, "rgba8unorm"), group(withParams, edgesView, params), weightsView);
         draw(encoder, pipeline("blend", BLEND, twoTextures, format), group(twoTextures, input, weightsView), output);

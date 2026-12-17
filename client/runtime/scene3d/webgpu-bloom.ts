@@ -5,7 +5,7 @@ const WGSL_BLOOM_PREFILTER = [
   "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
   "  let h = 0.5 / vec2f(textureDimensions(inputTex)); var cs = vec3f(0.0); var ws = 0.0;",
   "  for (var i = 0u; i < 4u; i++) { let o = vec2f(select(-h.x, h.x, (i & 1u) != 0u), select(-h.y, h.y, i >= 2u));",
-  "    let t = clamp(textureSample(inputTex, inputSamp, uv + o).rgb, vec3f(0.0), vec3f(64.0)); let w = 1.0 / (1.0 + max(t.r, max(t.g, t.b))); cs += t * w; ws += w; } let color = cs / max(ws, 1e-4);",
+  "    let raw = textureSample(inputTex, inputSamp, uv + o).rgb; let safe = vec3f(select(0.0, raw.r, raw.r == raw.r && abs(raw.r) < 65504.0), select(0.0, raw.g, raw.g == raw.g && abs(raw.g) < 65504.0), select(0.0, raw.b, raw.b == raw.b && abs(raw.b) < 65504.0)); let t = clamp(safe, vec3f(0.0), vec3f(64.0)); let w = 1.0 / (1.0 + max(t.r, max(t.g, t.b))); cs += t * w; ws += w; } let color = cs / max(ws, 1e-4);",
   "  let br = max(color.r, max(color.g, color.b)); let knee = params.value * 0.5;",
   "  let soft = clamp(br - params.value + knee, 0.0, 2.0 * knee); let curved = soft * soft / (4.0 * knee + 1e-4);",
   "  let contribution = max(curved, br - params.value) / max(br, 1e-4);",

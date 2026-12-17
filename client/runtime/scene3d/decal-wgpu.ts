@@ -45,10 +45,10 @@ fn depthAt(t: vec2i) -> f32 {
   let dims = vec2i(textureDimensions(depthTex));
   return textureLoad(depthTex, clamp(t, vec2i(0), dims - vec2i(1)), 0);
 }
-fn worldAt(t: vec2i) -> vec3f {
+fn worldAt(t: vec2i, d: f32) -> vec3f {
   let dims = vec2f(textureDimensions(depthTex));
   let uv = (vec2f(t) + 0.5) / dims;
-  let w = frame.invViewProj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depthAt(t), 1.0);
+  let w = frame.invViewProj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
   return w.xyz / w.w;
 }
 struct FOut { @location(0) color: vec4f };
@@ -58,11 +58,11 @@ struct FOut { @location(0) color: vec4f };
   let d = depthAt(tc);
   if (d >= 0.999999) { discard; }
   let inst = insts[in.id];
-  let p = worldAt(tc);
+  let p = worldAt(tc, d);
   let lp = (inst.inv * vec4f(p, 1.0)).xyz;
   if (any(abs(lp) > vec3f(0.5))) { discard; }
-  let pl = worldAt(tc + vec2i(-1, 0)); let pr = worldAt(tc + vec2i(1, 0));
-  let pu = worldAt(tc + vec2i(0, -1)); let pd = worldAt(tc + vec2i(0, 1));
+  let pl = worldAt(tc + vec2i(-1, 0), depthAt(tc + vec2i(-1, 0))); let pr = worldAt(tc + vec2i(1, 0), depthAt(tc + vec2i(1, 0)));
+  let pu = worldAt(tc + vec2i(0, -1), depthAt(tc + vec2i(0, -1))); let pd = worldAt(tc + vec2i(0, 1), depthAt(tc + vec2i(0, 1)));
   let useR = length(pr - p) < length(p - pl);
   let useD = length(pd - p) < length(p - pu);
   let dx = select(p - pl, pr - p, useR);
@@ -263,14 +263,16 @@ struct FOut { @location(0) color: vec4f };
     function apply(effect: any, encoder: any, input: any, output: any, format: string, depthView: any, width: number, height: number, frame: any): boolean {
       if (failed || disposed || !frame || !frame.viewProj) return false;
       try {
-        const rebuilt = set.update(effect);
-        if (rebuilt || materialsFor !== set.materials) { materialsFor = set.materials; buildMaterials(); }
+        set.update(effect);
+        if (materialsFor !== set.materials) { materialsFor = set.materials; buildMaterials(); }
         const cam = frame.camera || {};
         eye[0] = +cam.x || 0; eye[1] = +cam.y || 0; eye[2] = +cam.z || 0;
         const count = set.prepare(frame.viewProj, true, eye);
         if (count === 0 || !fx.invert(invVP, frame.viewProj)) return false;
-        ensureInstanceBuffer(count * fx.DECAL_INSTANCE_FLOATS);
-        device.queue.writeBuffer(instBuffer, 0, set.instances, 0, count * fx.DECAL_INSTANCE_FLOATS);
+        if (!set.prepareCached) {
+          ensureInstanceBuffer(count * fx.DECAL_INSTANCE_FLOATS);
+          device.queue.writeBuffer(instBuffer, 0, set.instances, 0, count * fx.DECAL_INSTANCE_FLOATS);
+        }
         const sun = fx.lightSummary(frame, ambient, sunDir, sunColor);
         frameData.set(frame.viewProj, 0); frameData.set(invVP, 16);
         frameData[32] = eye[0]; frameData[33] = eye[1]; frameData[34] = eye[2];

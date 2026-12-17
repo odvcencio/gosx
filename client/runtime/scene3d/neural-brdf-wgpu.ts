@@ -14,8 +14,9 @@ const WGSL_NEURAL_BRDF_BAKE = [
   "@group(0) @binding(1) var<storage, read> mlpWeights: array<f32>;", // 6->32->32->3 = 1379 floats
   "@group(0) @binding(2) var lutOut: texture_storage_2d_array<rgba16float, write>;",
   "fn brdfGeluTanh(x: f32) -> f32 {",
-  "    let x3 = x * x * x;",
-  "    return 0.5 * x * (1.0 + tanh(0.7978845608028654 * (x + 0.044715 * x3)));",
+  "    let xc = clamp(x, -10.0, 10.0);",
+  "    let x3 = xc * xc * xc;",
+  "    return 0.5 * xc * (1.0 + tanh(0.7978845608028654 * (xc + 0.044715 * x3)));",
   "}",
   "@compute @workgroup_size(8, 8, 1)",
   "fn bakeNeuralBRDF(@builtin(global_invocation_id) gid: vec3u) {",
@@ -63,12 +64,15 @@ const WGSL_SAMPLE_NEURAL_BRDF = [
   "    roughness: f32",
   ") -> vec3f {",
   "    let uv = vec2f(clamp(nDotH, 0.01, 0.99), clamp(nDotV, 0.02, 0.99));",
-  "    let fSlice = clamp((roughness - 0.06) / 0.90, 0.0, 1.0) * 3.0;",
+  "    let sliceCount = textureNumLayers(lut);",
+  "    let fSlice = clamp((roughness - 0.06) / 0.90, 0.0, 1.0) * f32(max(sliceCount - 1u, 1u));",
   "    let i0 = i32(floor(fSlice));",
-  "    let i1 = min(i0 + 1, 3);",
+  "    let i1 = min(i0 + 1, i32(sliceCount) - 1);",
   "    let t = fSlice - f32(i0);",
-  "    let c0 = textureSampleLevel(lut, lutSamp, uv, i0, 0.0).rgb;",
-  "    let c1 = textureSampleLevel(lut, lutSamp, uv, i1, 0.0).rgb;",
+  "    let dims = vec2f(textureDimensions(lut, 0));",
+  "    let sampleUv = (uv * (dims - vec2f(1.0)) + vec2f(0.5)) / dims;",
+  "    let c0 = textureSampleLevel(lut, lutSamp, sampleUv, i0, 0.0).rgb;",
+  "    let c1 = textureSampleLevel(lut, lutSamp, sampleUv, i1, 0.0).rgb;",
   "    return max(mix(c0, c1, t), vec3f(0.0));",
   "}",
 ].join("\n");
@@ -103,6 +107,8 @@ const WGSL_SAMPLE_NEURAL_BRDF = [
     const mod = device.createShaderModule({ label: "neural-brdf-bake", code: WGSL_NEURAL_BRDF_BAKE });
     const pipe = device.createComputePipeline({ label: "neural-brdf-bake-pipe", layout: "auto", compute: { module: mod, entryPoint: "bakeNeuralBRDF" } });
 
+    let bakeBindGroup: any;
+
     const encodeBake = (encoder: any, tintParam = 0.5) => {
       if (disposed) return;
       const buf = new ArrayBuffer(64);
@@ -115,7 +121,7 @@ const WGSL_SAMPLE_NEURAL_BRDF = [
       f[12] = tintParam; f[13] = 1.0; f[14] = 0.0; f[15] = 0.0;
       device.queue.writeBuffer(uniformBuf, 0, buf);
 
-      const bg = device.createBindGroup({
+      const bg = bakeBindGroup || (bakeBindGroup = device.createBindGroup({
         label: "neural-brdf-bg",
         layout: pipe.getBindGroupLayout(0),
         entries: [
@@ -123,7 +129,7 @@ const WGSL_SAMPLE_NEURAL_BRDF = [
           { binding: 1, resource: { buffer: weightsBuf } },
           { binding: 2, resource: lutStorageView },
         ],
-      });
+      }));
       const pass = encoder.beginComputePass({ label: "neural-brdf-bake-pass" });
       pass.setPipeline(pipe);
       pass.setBindGroup(0, bg);

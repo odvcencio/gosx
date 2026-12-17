@@ -27,9 +27,15 @@ const WGSL_SPLAT_RELIGHT_COMPUTE = [
   "    let u = q.yzw;",
   "    return v + 2.0 * cross(u, cross(u, v) + q.x * v);",
   "}",
+  "fn srSafeNormalize(v: vec3f, fallback: vec3f) -> vec3f {",
+  "    let len2 = dot(v, v);",
+  "    if (all(v == v) && all(abs(v) < vec3f(1e20)) && len2 > 1e-12 && len2 < 1e20) { return v * inverseSqrt(len2); }",
+  "    return fallback;",
+  "}",
   "fn srGeluTanh(x: f32) -> f32 {",
-  "    let x3 = x * x * x;",
-  "    return 0.5 * x * (1.0 + tanh(0.7978845608028654 * (x + 0.044715 * x3)));",
+  "    let xClamped = clamp(x, -10.0, 10.0);",
+  "    let x3 = xClamped * xClamped * xClamped;",
+  "    return 0.5 * xClamped * (1.0 + tanh(0.7978845608028654 * (xClamped + 0.044715 * x3)));",
   "}",
   "fn srSigmoid(x: f32) -> f32 {",
   "    return 1.0 / (1.0 + exp(-clamp(x, -16.0, 16.0)));",
@@ -51,8 +57,8 @@ const WGSL_SPLAT_RELIGHT_COMPUTE = [
   "    let idx = gid.x;",
   "    if (idx >= params.offsets1.z) { return; }",
   "    let sp = splatsIn[idx];",
-  "    let viewDir = normalize(params.cameraPos.xyz - sp.positionOpacity.xyz);",
-  "    let lightDir = normalize(params.sunDirShadow.xyz);",
+  "    let viewDir = srSafeNormalize(params.cameraPos.xyz - sp.positionOpacity.xyz, vec3f(0.0, 0.0, 1.0));",
+  "    let lightDir = srSafeNormalize(params.sunDirShadow.xyz, vec3f(0.0, 1.0, 0.0));",
   "    let n = srExtractNormal(sp.scale.xyz, sp.rotation, viewDir);",
   "",
   "    var feat: array<f32, 12>;",
@@ -89,10 +95,10 @@ const WGSL_SPLAT_RELIGHT_COMPUTE = [
   "    let rough = clamp(srSigmoid(out4[3]), 0.08, 0.96);",
   "",
   "    let ndotl = max(dot(n, lightDir), 0.0);",
-  "    let halfVec = normalize(lightDir + viewDir);",
+  "    let halfVec = srSafeNormalize(lightDir + viewDir, n);",
   "    let ndoth = max(dot(n, halfVec), 0.0);",
   "    let specExp = 4.0 + 48.0 * (1.0 - rough) * (1.0 - rough);",
-  "    let spec = (0.04 + 0.25 * (1.0 - rough)) * pow(ndoth, specExp) * ndotl;",
+  "    let spec = (0.04 + 0.25 * (1.0 - rough)) * pow(ndoth, specExp) * ((specExp + 8.0) / (8.0 * 3.14159265)) * ndotl * params.sunColorInt.w;",
   "    let hemi = params.skyGroundTint.xyz * (0.28 + 0.22 * n.y);",
   "    let shadow = clamp(params.sunDirShadow.w, 0.0, 1.0);",
   "    let litRGB = intrinsic * (hemi + params.sunColorInt.rgb * params.sunColorInt.w * ndotl * shadow) + params.sunColorInt.rgb * spec * shadow;",
@@ -148,6 +154,7 @@ const WGSL_SPLAT_RELIGHT_COMPUTE = [
 
     const mod = device.createShaderModule({ label: "splat-relight", code: WGSL_SPLAT_RELIGHT_COMPUTE });
     const pipe = device.createComputePipeline({ label: "splat-relight-pipe", layout: "auto", compute: { module: mod, entryPoint: "splatRelight" } });
+    let cachedInBuf: any = null, cachedOutBuf: any = null, cachedBindGroup: any = null;
 
     const loadWeights = (bytes: ArrayBuffer | ArrayBufferView) => {
       if (disposed || !mllApi) return activeWeights;
@@ -188,16 +195,20 @@ const WGSL_SPLAT_RELIGHT_COMPUTE = [
       u[20] = 912; u[21] = 1008; u[22] = splatCount >>> 0; u[23] = 0;
       device.queue.writeBuffer(uniformBuf, 0, buf);
 
-      const bg = device.createBindGroup({
-        label: "splat-relight-bg",
-        layout: pipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: uniformBuf } },
-          { binding: 1, resource: { buffer: splatsInBuf } },
-          { binding: 2, resource: { buffer: weightsBuf } },
-          { binding: 3, resource: { buffer: splatsOutBuf } },
-        ],
-      });
+      let bg = cachedBindGroup;
+      if (!bg || cachedInBuf !== splatsInBuf || cachedOutBuf !== splatsOutBuf) {
+        bg = device.createBindGroup({
+          label: "splat-relight-bg",
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuf } },
+            { binding: 1, resource: { buffer: splatsInBuf } },
+            { binding: 2, resource: { buffer: weightsBuf } },
+            { binding: 3, resource: { buffer: splatsOutBuf } },
+          ],
+        });
+        cachedInBuf = splatsInBuf; cachedOutBuf = splatsOutBuf; cachedBindGroup = bg;
+      }
       const pass = encoder.beginComputePass({ label: "splat-relight-pass" });
       pass.setPipeline(pipe);
       pass.setBindGroup(0, bg);

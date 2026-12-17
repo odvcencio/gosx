@@ -160,6 +160,9 @@ textureStore(outR, px, vec4f(clamp(max(auth, inst * 0.65) * params.settings.z, 0
 let dm = textureDimensions(depthTex); if (gid.x >= dm.x || gid.y >= dm.y) { return; } let px = vec2i(gid.xy); var bd = 1.0; var bo = vec2i(0);
 for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) { let d = textureLoad(depthTex, clamp(px + vec2i(dx, dy), vec2i(0), vec2i(dm) - vec2i(1)), 0); if (d < bd) { bd = d; bo = vec2i(dx, dy); } } }
 let np = clamp(px + bo, vec2i(0), vec2i(dm) - vec2i(1)); let vd = vec2i(textureDimensions(velT)); let mv0 = textureLoad(velT, clamp(np, vec2i(0), vd - vec2i(1)), 0); var mv = mv0.xy;
+let sceneDepth = textureLoad(depthTex, px, 0);
+let moverVisible = bd <= sceneDepth + 0.001;
+if (!moverVisible) { mv = vec2f(0.0); }
 if (abs(mv0.z) <= 1e-5) {
   let d = min(bd, 0.999999);
   let uv = (vec2f(np) + vec2f(0.5)) * params.renderSize.zw;
@@ -181,25 +184,27 @@ let rD = vec2i(textureDimensions(colorTex)); let oD = vec2i(i32(params.outputSiz
 for (var k = lidx; k < 100u; k = k + 64u) { let rp = clamp(wgO + vec2i(i32(k % 10u), i32(k / 10u)), vec2i(0), rD - vec2i(1)); tileYCoCg[k] = vec4f(toYCoCg(max(textureLoad(colorTex, rp, 0).rgb, vec3f(0.0))), 1.0); }
 workgroupBarrier(); if (i32(gid.x) >= oD.x || i32(gid.y) >= oD.y) { return; }
 let oPx = vec2i(gid.xy); let uv = (vec2f(oPx) + vec2f(0.5)) * params.outputSize.zw; let rUV = clamp(uv + params.jitter.xy * vec2f(0.5, -0.5), vec2f(0.0), vec2f(1.0));
-let cS = max(textureSampleLevel(colorTex, smp, rUV, 0.0).rgb, vec3f(0.0)); let cY = toYCoCg(cS);
-let rC = clamp(vec2i(rUV * params.renderSize.xy), vec2i(0), rD - vec2i(1)); let lC = clamp(rC - wgO, vec2i(1), vec2i(8)); var m1 = vec3f(0.0); var m2 = vec3f(0.0);
-for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) { let s = tileYCoCg[u32((lC.y + dy) * 10 + (lC.x + dx))].rgb; m1 = m1 + s; m2 = m2 + s * s; } }
+let cSample = textureSampleLevel(colorTex, smp, rUV, 0.0); let cS = max(cSample.rgb, vec3f(0.0)); let cY = toYCoCg(cS);
+let rC = clamp(vec2i(rUV * params.renderSize.xy), vec2i(0), rD - vec2i(1)); let lC = clamp(rC - wgO, vec2i(0), vec2i(9)); var m1 = vec3f(0.0); var m2 = vec3f(0.0);
+for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) { let ti = clamp(lC + vec2i(dx, dy), vec2i(0), vec2i(9)); let s = tileYCoCg[u32(ti.y * 10 + ti.x)].rgb; m1 = m1 + s; m2 = m2 + s * s; } }
 let mu = m1 / 9.0; let sg = sqrt(max(m2 / 9.0 - mu * mu, vec3f(0.0))); let gm = params.settings.y; let mn = min(cY, mu - gm * sg); let mx = max(cY, mu + gm * sg);
 let dl = textureLoad(dVelTex, rC, 0); let rD2 = textureLoad(rTex, rC, 0); let pUV = uv + dl.xy;
-var res = cS; var cf = 0.0;
-if ((params.flags.x != 0u) && all(pUV >= vec2f(0.0)) && all(pUV <= vec2f(1.0))) { let hc = max(fromYCoCg(clipAABB(mn, mx, toYCoCg(max(sHistCR(pUV, params.outputSize.xy).rgb, vec3f(0.0))))), vec3f(0.0)); let rct = rD2.r; let bw = clamp(params.settings.x * (1.0 - rct * 0.85) * (1.0 - rD2.b * 0.45), 0.05, 0.96); let kC = (1.0 - bw) / (1.0 + max(cS.r, max(cS.g, cS.b))); let kH = bw / (1.0 + max(hc.r, max(hc.g, hc.b))); res = (cS * kC + hc * kH) / max(kC + kH, 1e-4); cf = clamp(1.0 - rct, 0.0, 1.0); }
-textureStore(outH, oPx, vec4f(res, 1.0)); textureStore(outL, oPx, vec4f(log2(max(dot(res, vec3f(0.2126, 0.7152, 0.0722)), 1e-4)), cf, 0.0, 1.0)); }`;
+var res = cS; var resA = cSample.a; var cf = 0.0;
+if ((params.flags.x != 0u) && all(pUV >= vec2f(0.0)) && all(pUV <= vec2f(1.0))) { let hSample = sHistCR(pUV, params.outputSize.xy); let hc = max(fromYCoCg(clipAABB(mn, mx, toYCoCg(max(hSample.rgb, vec3f(0.0))))), vec3f(0.0)); let rct = rD2.r; let bw = clamp(params.settings.x * (1.0 - rct * 0.85) * (1.0 - rD2.b * 0.45), 0.05, 0.96); let kC = (1.0 - bw) / (1.0 + max(cS.r, max(cS.g, cS.b))); let kH = bw / (1.0 + max(hc.r, max(hc.g, hc.b))); res = (cS * kC + hc * kH) / max(kC + kH, 1e-4); resA = mix(cSample.a, hSample.a, bw); cf = clamp(1.0 - rct, 0.0, 1.0); }
+textureStore(outH, oPx, vec4f(res, resA)); textureStore(outL, oPx, vec4f(log2(max(dot(res, vec3f(0.2126, 0.7152, 0.0722)), 1e-4)), cf, 0.0, 1.0)); }`;
   const WGSL_TAAU_RCAS_CS = `${WGSL_TAAU_PARAMS}
 @group(0) @binding(0) var<uniform> params: TAAUParams; @group(0) @binding(1) var inTex: texture_2d<f32>; @group(0) @binding(2) var outTex: texture_storage_2d<rgba16float, write>;
 fn rLuma(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
-fn rTap(p: vec2i, mx: vec2i) -> vec3f { return textureLoad(inTex, clamp(p, vec2i(0), mx), 0).rgb; }
+fn rCompress(c: vec3f) -> vec3f { let p = max(c, vec3f(0.0)); return p / (1.0 + rLuma(p)); }
+fn rExpand(c: vec3f) -> vec3f { let l = min(rLuma(c), 0.9999); return c / max(1.0 - l, 1e-4); }
+fn rTap(p: vec2i, mx: vec2i) -> vec3f { return rCompress(textureLoad(inTex, clamp(p, vec2i(0), mx), 0).rgb); }
 @compute @workgroup_size(8, 8, 1) fn sharpenRCAS(@builtin(global_invocation_id) gid: vec3u) {
 let dm = vec2i(textureDimensions(inTex)); if (i32(gid.x) >= dm.x || i32(gid.y) >= dm.y) { return; } let px = vec2i(gid.xy); let mx = dm - vec2i(1);
-let c = textureLoad(inTex, px, 0).rgb; let n = rTap(px + vec2i(0, -1), mx); let s = rTap(px + vec2i(0, 1), mx); let w = rTap(px + vec2i(-1, 0), mx); let e = rTap(px + vec2i(1, 0), mx);
+let cSample = textureLoad(inTex, px, 0); let c = rCompress(cSample.rgb); let n = rTap(px + vec2i(0, -1), mx); let s = rTap(px + vec2i(0, 1), mx); let w = rTap(px + vec2i(-1, 0), mx); let e = rTap(px + vec2i(1, 0), mx);
 let lC = rLuma(c); let lMin = min(lC, min(min(rLuma(n), rLuma(s)), min(rLuma(w), rLuma(e)))); let lMax = max(lC, max(max(rLuma(n), rLuma(s)), max(rLuma(w), rLuma(e))));
-let wt = -sqrt(clamp(min(lMin, 2.0 - lMax) / max(lMax, 1e-4), 0.0, 1.0)) * clamp(params.rcasParams.x, 0.0, 1.0) * 0.25;
+let wt = -sqrt(clamp(lMin / max(lMax, 1e-4), 0.0, 1.0)) * clamp(params.rcasParams.x, 0.0, 1.0) * 0.25;
 let sh = (c + (n + s + w + e) * wt) / max(1.0 + 4.0 * wt, 1e-4); let lm = clamp(params.rcasParams.y, 0.01, 1.0);
-textureStore(outTex, px, vec4f(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec3f(0.0)), 1.0)); }`;
+textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(lm)), vec3f(0.0))), cSample.a)); }`;
 
   const invScratchA = new Float32Array(16), invScratchOut = new Float32Array(16);
   function invertMat4(m: ArrayLike<number>): Float32Array {

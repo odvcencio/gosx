@@ -105,6 +105,7 @@ function wgpuCreateShadowAtlasAllocator(atlasSize: number = SCENE_WEBGPU_SHADOW_
   };
 }
 
+const WGPU_POINT_FACE_VIEW_SCRATCH = new Float32Array(16);
 function wgpuPointFaceMatrices(px: number, py: number, pz: number, range: number): Float32Array[] {
   const far = Math.max(0.5, sceneNumber(range, 25)), near = Math.min(0.1, far * 0.05), nf = 1 / (near - far);
   const dirs = [[1, 0, 0, 0, 1, 0], [-1, 0, 0, 0, 1, 0], [0, 1, 0, 0, 0, -1], [0, -1, 0, 0, 0, 1], [0, 0, 1, 0, 1, 0], [0, 0, -1, 0, 1, 0]];
@@ -113,8 +114,12 @@ function wgpuPointFaceMatrices(px: number, py: number, pz: number, range: number
   return dirs.map(([fx, fy, fz, ux0, uy0, uz0]) => {
     const rx = fy * uz0 - fz * uy0, ry = fz * ux0 - fx * uz0, rz = fx * uy0 - fy * ux0;
     const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
-    const m = new Float32Array(16);
-    sceneMat4MultiplyInto(m, proj, new Float32Array([rx, ux, -fx, 0, ry, uy, -fy, 0, rz, uz, -fz, 0, -(rx * px + ry * py + rz * pz), -(ux * px + uy * py + uz * pz), fx * px + fy * py + fz * pz, 1]));
+    const m = new Float32Array(16), v = WGPU_POINT_FACE_VIEW_SCRATCH;
+    v[0] = rx; v[1] = ux; v[2] = -fx; v[3] = 0;
+    v[4] = ry; v[5] = uy; v[6] = -fy; v[7] = 0;
+    v[8] = rz; v[9] = uz; v[10] = -fz; v[11] = 0;
+    v[12] = -(rx * px + ry * py + rz * pz); v[13] = -(ux * px + uy * py + uz * pz); v[14] = fx * px + fy * py + fz * pz; v[15] = 1;
+    sceneMat4MultiplyInto(m, proj, v);
     return m;
   });
 }

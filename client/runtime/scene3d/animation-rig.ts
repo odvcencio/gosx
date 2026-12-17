@@ -673,7 +673,14 @@
     if (!promise) {
       const api = window.__gosx_scene3d_gltf_api;
       if (!api || typeof api.sceneLoadGLTFModel !== "function") return Promise.reject(new Error("glTF loader not loaded"));
-      promise = Promise.resolve(api.sceneLoadGLTFModel(src));
+      promise = Promise.resolve(api.sceneLoadGLTFModel(src)).then(function(model: any) {
+        if (model) {
+          delete model.meshes;
+          delete model.materials;
+          delete model.blobURLs;
+        }
+        return model;
+      });
       agSourceCache.set(src, promise);
       promise.catch(function() { agSourceCache.delete(src); });
     }

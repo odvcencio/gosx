@@ -2154,7 +2154,6 @@
     // GOSX-01 cadence gate: skipped frames return before encoding; the first-ever shadow draw always runs (typeof guards keep this pass safe when extracted standalone).
     var cadence = typeof wgpuActiveExpensivePassCadence === "function" ? wgpuActiveExpensivePassCadence(drawState, bundle) : 1, frameSeq = drawState && drawState.timingState ? drawState.timingState.gpuTimingFrameSeq : 0;
     if (!(typeof wgpuExpensivePassDue === "function" ? wgpuExpensivePassDue(frameSeq, cadence, !(drawState && drawState._expensiveShadowDrawn)) : true)) return 0;
-    if (drawState) drawState._expensiveShadowDrawn = true;
     var shadowPassDescriptor: any = {
       colorAttachments: [],
       depthStencilAttachment: {
@@ -3493,22 +3492,34 @@
         var ownerKey = drawSlot++;
         var owner = drawState.boardTextOwners.get(ownerKey);
         if (!owner) { owner = {}; drawState.boardTextOwners.set(ownerKey, owner); }
-        var ms = drawState.meshState, vU = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST;
-        var uniformData = sceneSelenaUniformData(boardTextMaterial, null, null, drawState.selenaState.frame);
-        var uniformBuffer = wgpuCachedTrackedBuffer(ms, device, owner, "_gosxBoardTextUniform", uniformData, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, true);
-        var posBuffer = wgpuCachedTrackedBuffer(ms, device, owner, "_gosxBoardTextPos", new Float32Array(positions), vU, true);
-        var uvBuffer = wgpuCachedTrackedBuffer(ms, device, owner, "_gosxBoardTextUV", new Float32Array(uvs), vU, true);
-        if (!uniformBuffer || !posBuffer || !uvBuffer) continue;
-        var bindGroup = device.createBindGroup({ layout: resource.bindGroupLayout, entries: [
-          { binding: 0, resource: { buffer: uniformBuffer } }, { binding: 1, resource: atlas.view }, { binding: 2, resource: drawState.gpuRes.linearSampler },
-        ] });
+        var slot = wgpuBoardTextDrawSlot(drawState, device, resource, atlas, owner, positions, uvs);
+        if (!slot) continue;
         if (!pipelineSet) { pass.setPipeline(wgpuRequirePipeline(resource.pipeline)); pipelineSet = true; }
-        pass.setBindGroup(0, bindGroup);
-        pass.setVertexBuffer(0, posBuffer);
-        pass.setVertexBuffer(1, uvBuffer);
+        pass.setBindGroup(0, slot.bindGroup);
+        pass.setVertexBuffer(0, slot.posBuffer);
+        pass.setVertexBuffer(1, slot.uvBuffer);
         pass.draw(vertexCount);
       }
     }
+  }
+  function wgpuBoardTextDrawSlot(drawState: any, device: any, resource: any, atlas: any, owner: any, positions: number[], uvs: number[]) {
+    var ms = drawState.meshState, vU = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST;
+    var uniformData = sceneSelenaUniformData(boardTextMaterial, null, null, drawState.selenaState.frame);
+    var uniformBuffer = wgpuCachedTrackedBuffer(ms, device, owner, "_gosxBoardTextUniform", uniformData, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, true);
+    var posData = owner._gosxBoardTextPositions;
+    if (!posData || posData.length !== positions.length) posData = owner._gosxBoardTextPositions = new Float32Array(positions.length);
+    posData.set(positions);
+    var uvData = owner._gosxBoardTextUVs;
+    if (!uvData || uvData.length !== uvs.length) uvData = owner._gosxBoardTextUVs = new Float32Array(uvs.length);
+    uvData.set(uvs);
+    var posBuffer = wgpuCachedTrackedBuffer(ms, device, owner, "_gosxBoardTextPos", posData, vU, true);
+    var uvBuffer = wgpuCachedTrackedBuffer(ms, device, owner, "_gosxBoardTextUV", uvData, vU, true);
+    if (!uniformBuffer || !posBuffer || !uvBuffer) return null;
+    var sampler = drawState.gpuRes.linearSampler, bgc = owner._gosxBoardTextBindGroup;
+    if (!bgc || bgc.device !== device || bgc.layout !== resource.bindGroupLayout || bgc.uniformBuffer !== uniformBuffer || bgc.atlasView !== atlas.view || bgc.sampler !== sampler) {
+      bgc = owner._gosxBoardTextBindGroup = { device: device, layout: resource.bindGroupLayout, uniformBuffer: uniformBuffer, atlasView: atlas.view, sampler: sampler, bindGroup: device.createBindGroup({ layout: resource.bindGroupLayout, entries: [{ binding: 0, resource: { buffer: uniformBuffer } }, { binding: 1, resource: atlas.view }, { binding: 2, resource: sampler }] }) };
+    }
+    return { bindGroup: bgc.bindGroup, posBuffer: posBuffer, uvBuffer: uvBuffer };
   }
 
   // -----------------------------------------------------------------------

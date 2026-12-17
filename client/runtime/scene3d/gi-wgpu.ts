@@ -379,8 +379,8 @@ interface GIController {
       "    if (localX == 0u || localX == tileSize - 1u || localY == 0u || localY == tileSize - 1u) {",
       "        if (localX == 0u) { innerX = 0; } else if (localX == tileSize - 1u) { innerX = i32(probeSize) - 1; }",
       "        if (localY == 0u) { innerY = 0; } else if (localY == tileSize - 1u) { innerY = i32(probeSize) - 1; }",
-      "        innerX = i32(probeSize) - 1 - innerX;",
-      "        innerY = i32(probeSize) - 1 - innerY;",
+      "        if (localX == 0u || localX == tileSize - 1u) { innerY = i32(probeSize) - 1 - innerY; }",
+      "        if (localY == 0u || localY == tileSize - 1u) { innerX = i32(probeSize) - 1 - innerX; }",
       "    }",
       "    let octUV = (vec2f(f32(innerX), f32(innerY)) + 0.5) / f32(probeSize);",
       "    let texelDir = giOctDecode(octUV);",
@@ -425,8 +425,12 @@ interface GIController {
       "    let localX = gid.x % tileSize;",
       "    let localY = gid.y % tileSize;",
       "    let probeIdx = tileX + tileY * (nx * ny);",
-      "    var innerX = clamp(i32(localX) - 1, 0, i32(probeSize) - 1);",
-      "    var innerY = clamp(i32(localY) - 1, 0, i32(probeSize) - 1);",
+      "    var innerX = i32(localX) - 1;",
+      "    var innerY = i32(localY) - 1;",
+      "    if (localX == 0u) { innerX = 0; } else if (localX == tileSize - 1u) { innerX = i32(probeSize) - 1; }",
+      "    if (localY == 0u) { innerY = 0; } else if (localY == tileSize - 1u) { innerY = i32(probeSize) - 1; }",
+      "    if (localX == 0u || localX == tileSize - 1u) { innerY = i32(probeSize) - 1 - innerY; }",
+      "    if (localY == 0u || localY == tileSize - 1u) { innerX = i32(probeSize) - 1 - innerX; }",
       "    let octUV = (vec2f(f32(innerX), f32(innerY)) + 0.5) / f32(probeSize);",
       "    let texelDir = giOctDecode(octUV);",
       "    let raysPerProbe = max(giParams.ddgiGrid.w, 1u);",
@@ -739,7 +743,7 @@ interface GIController {
     "    }",
     "    let uv = (vec2f(px) + 0.5) / vec2f(dims);",
     "    let nr = textureLoad(normalRoughTex, px, 0);",
-    "    let N = normalize(nr.xyz * 2.0 - 1.0);",
+    "    let N = normalize(select(vec3f(0.0, 0.0, 1.0), nr.xyz * 2.0 - 1.0, dot(nr.xyz * 2.0 - 1.0, nr.xyz * 2.0 - 1.0) > 1e-8));",
     "    let roughness = clamp(select(nr.a, 0.25, nr.a <= 0.0001), 0.04, 1.0);",
     "    let worldPos = giReconstructWorld(uv, depth, ssrParams.invViewProj);",
     "    let V = normalize(ssrParams.cameraPos.xyz - worldPos);",
@@ -845,7 +849,7 @@ interface GIController {
     "    let uv = (vec2f(px) + 0.5) / vec2f(dims);",
     "    let worldPos = giReconstructWorld(uv, depth, compParams.invViewProj);",
     "    let nr = textureLoad(normalRoughTex, px, 0);",
-    "    let N = normalize(nr.xyz * 2.0 - 1.0);",
+    "    let N = normalize(select(vec3f(0.0, 0.0, 1.0), nr.xyz * 2.0 - 1.0, dot(nr.xyz * 2.0 - 1.0, nr.xyz * 2.0 - 1.0) > 1e-8));",
     "    let V = normalize(compParams.cameraPos.xyz - worldPos);",
     "    let NoV = clamp(dot(N, V), 0.0, 1.0);",
     "    let rough = clamp(select(nr.a, 0.25, nr.a <= 0.0001), 0.04, 1.0);",
@@ -958,7 +962,7 @@ interface GIController {
     const uniformF32 = new Float32Array(uniformData);
     const uniformU32 = new Uint32Array(uniformData);
 
-    const uniformBuffer = device.createBuffer({
+    const mainUniformBuffer = device.createBuffer({
       label: prefix + "params",
       size: GI_UNIFORM_FLOATS * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -1032,7 +1036,7 @@ interface GIController {
     let hizTex: any = null;
     let hizMips: any[] = [];
     let hizAllView: any = null;
-    let hizMipCount = 1;
+    let hizMipCount = 2;
     let fallbackDepth: { tex: any; view: any } | null = null;
     let fallbackNormal: { tex: any; view: any } | null = null;
     let fallbackAlbedo: { tex: any; view: any } | null = null;
@@ -1182,7 +1186,7 @@ interface GIController {
       };
     };
 
-    const writeParams = (frame: GIFrameInput | undefined, cascadeIdx: number, targetBuf: any): void => {
+    const writeParams = (frame: GIFrameInput | undefined, cascadeIdx: number, targetBuf: any, writeToBuffer = true): void => {
       const invVP = frame && frame.invViewProj;
       if (invVP && invVP.length >= 16) {
         for (let i = 0; i < 16; i++) uniformF32[i] = invVP[i] ?? 0;
@@ -1220,7 +1224,7 @@ interface GIController {
       uniformU32[47] = cfg.ddgi.raysPerProbe >>> 0;
 
       // Note: GI_UNIFORM_FLOATS = 48 covers up to index 47; ensure buffer >= 56 floats if rcParams/atlasParams appended.
-      device.queue.writeBuffer(targetBuf, 0, uniformData);
+      if (writeToBuffer) device.queue.writeBuffer(targetBuf, 0, uniformData);
       void cascadeIdx;
     };
 
@@ -1230,7 +1234,7 @@ interface GIController {
     const fullU32 = new Uint32Array(fullUniformData);
 
     const writeFullParams = (frame: GIFrameInput | undefined, cascadeIdx: number, targetBuf: any): void => {
-      writeParams(frame, cascadeIdx, targetBuf);
+      writeParams(frame, cascadeIdx, targetBuf, false);
       fullF32.set(uniformF32, 0);
       fullU32[48] = cfg.cascades.cascadeCount >>> 0;
       fullU32[49] = cfg.cascades.baseProbeSpacing >>> 0;
@@ -1239,25 +1243,10 @@ interface GIController {
       fullU32[52] = cfg.ddgi.irradianceProbeSize >>> 0;
       fullU32[53] = cfg.ddgi.distanceProbeSize >>> 0;
       fullU32[54] = cascadeIdx >>> 0;
-      fullU32[55] = 0;
+      fullU32[55] = typeof window !== "undefined" && Boolean((window as any).__gosx_scene3d_nrc_api?.nrcEnabled) ? 1 : 0;
       device.queue.writeBuffer(targetBuf, 0, fullUniformData);
     };
 
-    // Reallocate uniform buffers at 224 bytes
-    uniformBuffer.destroy?.();
-    const mainUniformBuffer = device.createBuffer({
-      label: prefix + "params-full",
-      size: 56 * 4,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-    for (let c = 0; c < cascadeUniformBuffers.length; c++) {
-      cascadeUniformBuffers[c].destroy?.();
-      cascadeUniformBuffers[c] = device.createBuffer({
-        label: `${prefix}rc-params-${c}`,
-        size: 56 * 4,
-        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-      });
-    }
     const mainUBufRes = { buffer: mainUniformBuffer };
     const ddgiRayRes = { buffer: ddgiRayBuffer };
     const cascadeUBufRes = cascadeUniformBuffers.map((b) => ({ buffer: b }));
@@ -1269,6 +1258,21 @@ interface GIController {
       // CRITICAL: Never attach timestampWrites to compute passes when host.inlineTiming is active.
       if (tsWrites && !inlineTiming) desc.timestampWrites = tsWrites;
       return encoder.beginComputePass(desc);
+    };
+
+    const bvhBindGroupCache = new WeakMap<object, Map<any, any>>();
+    const getBVHBindGroup = (bvh: any, layout: any): any => {
+      let byLayout = bvhBindGroupCache.get(bvh);
+      if (!byLayout) {
+        byLayout = new Map<any, any>();
+        bvhBindGroupCache.set(bvh, byLayout);
+      }
+      let bindGroup = byLayout.get(layout);
+      if (!bindGroup) {
+        bindGroup = bvh.createBindGroup(device, layout);
+        byLayout.set(layout, bindGroup);
+      }
+      return bindGroup;
     };
 
     const update = (encoder: any, frame?: GIFrameInput): boolean => {
@@ -1284,7 +1288,7 @@ interface GIController {
         const bvhBuffers = activeBVH.getBuffers();
         const tracePass = beginCompute(encoder, "ddgi-trace", frame);
         const tracePipe = pipelines.ddgiTrace;
-        const bvhBG = activeBVH.createBindGroup(device, tracePipe.getBindGroupLayout(0));
+        const bvhBG = getBVHBindGroup(activeBVH, tracePipe.getBindGroupLayout(0));
         const ddgiParity = irrA === irrInitA ? "0" : "1";
         const ddgiBG = getCachedBG("ddgi-trace:" + ddgiParity, tracePipe.getBindGroupLayout(1), [mainUBufRes, ddgiRayRes, irrA.view, distA.view, linearSampler]);
         tracePass.setPipeline(tracePipe);

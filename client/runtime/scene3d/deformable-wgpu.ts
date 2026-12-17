@@ -4813,12 +4813,12 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     const pInertial = createComputePipeline(device, host, prefix + "inertial-predict", WGSL_INERTIAL_PREDICT, "inertial_predict");
     const pGradInertial = createComputePipeline(device, host, prefix + "grad-inertial", WGSL_GRAD_INERTIAL_EXTERNAL, "grad_inertial_external");
-    const pGradTri = isCloth ? createComputePipeline(device, host, prefix + "grad-tri", WGSL_GRAD_TRIANGLE_MEMBRANE, "grad_triangle_membrane") : null;
+    const pGradTri = isCloth && !fusedFastPath ? createComputePipeline(device, host, prefix + "grad-tri", WGSL_GRAD_TRIANGLE_MEMBRANE, "grad_triangle_membrane") : null;
     const pGradHinge = hasHinges ? createComputePipeline(device, host, prefix + "grad-hinge", WGSL_GRAD_HINGE_BENDING_PLASTIC, "grad_hinge_bending_plastic") : null;
     const pGradClothFused = isCloth && fusedFastPath ? createComputePipeline(device, host, prefix + "grad-cloth-fused", WGSL_GRAD_CLOTH_INTERNAL_CONTACT, "grad_cloth_internal_contact") : null;
-    const pGradTet = isTet ? createComputePipeline(device, host, prefix + "grad-tet", WGSL_GRAD_TETRA_NEOHOOKEAN, "grad_tetra_neohookean") : null;
+    const pGradTet = isTet && !fusedFastPath ? createComputePipeline(device, host, prefix + "grad-tet", WGSL_GRAD_TETRA_NEOHOOKEAN, "grad_tetra_neohookean") : null;
     const pGradTetFused = isTet && fusedFastPath ? createComputePipeline(device, host, prefix + "grad-tet-fused", WGSL_GRAD_TET_INTERNAL_CONTACT, "grad_tet_internal_contact") : null;
-    const pGradContact = createComputePipeline(device, host, prefix + "grad-contact", WGSL_GRAD_ANALYTICAL_CONTACT, "grad_analytical_contact");
+    const pGradContact = !fusedFastPath ? createComputePipeline(device, host, prefix + "grad-contact", WGSL_GRAD_ANALYTICAL_CONTACT, "grad_analytical_contact") : null;
     const pContactWarmStart = createComputePipeline(device, host, prefix + "contact-warm-start", WGSL_CONTACT_WARM_START, "contact_warm_start");
     let pSweptContact: any = null;
     const pDAT = createComputePipeline(device, host, prefix + "dat-update", WGSL_DAT_TRUNCATE_AND_UPDATE, "dat_truncate_and_update");
@@ -5227,7 +5227,7 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
       // working via the fallback below). Invalid input is ignored.
       const pinTargets = frameInput.pinTargets;
       let pinTargetsValid = false;
-      if (pinTargets !== undefined && pinTargets.length === numVerts * 3) {
+      if (pinTargets !== undefined && (frameInput.tickIndex === undefined || frameInput.tickIndex === 0) && pinTargets.length === numVerts * 3) {
         pinTargetsValid = true;
         for (let i = 0; i < pinTargets.length; i++) {
           if (!Number.isFinite(pinTargets[i])) { pinTargetsValid = false; break; }

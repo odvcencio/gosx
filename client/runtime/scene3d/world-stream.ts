@@ -1118,6 +1118,7 @@ interface ImpostorSelectionResult {
 
     const syncReport = ctrl.evictOutOfRange(camWorld, camFwd);
     const streamPromise = ctrl.update(camWorld, camFwd);
+    if (streamPromise && typeof streamPromise.catch === "function") streamPromise.catch(() => {});
 
     if (grid) {
       const cells = ctrl.getResidentCells();

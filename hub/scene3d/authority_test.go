@@ -335,6 +335,30 @@ func TestGateIgnoresAnotherDocument(t *testing.T) {
 	}
 }
 
+func TestGateRejectsInvalidObjectIndexValues(t *testing.T) {
+	bound, err := Bind(crdt.NewDoc(), "scene")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate := ChangeGate("room", bound, AllowAll, nil)
+	for _, value := range []crdt.Value{{Kind: crdt.ValueKindString, Str: ""}, {Kind: crdt.ValueKindNull}} {
+		change := crdt.Change{Ops: []crdt.Op{{Obj: bound.indexObj, Action: "insert", Value: value}}}
+		if err := gate(nil, "room", []crdt.Change{change}); err == nil {
+			t.Fatalf("accepted invalid index value: %+v", value)
+		}
+	}
+}
+
+func TestClientMaterialPatchSupportsBrowserFieldsAndRejectsTrailingJSON(t *testing.T) {
+	payload := `{"anisotropyRotation":0.5,"clearcoatNormalScale":1,"emissiveTexCoord":1,"iridescenceIOR":1.3,"occlusionTexCoord":1,"sheenColor":[0.1,0.2,0.3],"specularAA":true}`
+	if err := validateClientPatch(payload, clientPatchSchemas[fieldMaterial]); err != nil {
+		t.Fatalf("supported material fields were rejected: %v", err)
+	}
+	if err := validateClientPatch(`{"roughness":0.4} {}`, clientPatchSchemas[fieldMaterial]); err == nil {
+		t.Fatal("accepted trailing JSON token")
+	}
+}
+
 // -----------------------------------------------------------------------------
 // helpers
 // -----------------------------------------------------------------------------

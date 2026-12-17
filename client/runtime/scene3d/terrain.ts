@@ -221,12 +221,14 @@ function sceneTerrainRanges(model: any, viewportHeight: number, fovDegrees: numb
   return out;
 }
 
-// sceneTerrainPlanes extracts the left, right, bottom and top clip planes from
+// sceneTerrainPlanes extracts the left, right, bottom, top, near and far clip planes from
 // a column-major view-projection matrix. They are the same for GL and WebGPU
 // depth conventions, which differ only in the z row.
 function sceneTerrainPlanes(m: ArrayLike<number>, out: Float64Array): Float64Array {
-  for (let p = 0; p < 4; p++) {
-    const row = p >> 1, sign = p & 1 ? -1 : 1;
+  for (let p = 0; p < 6; p++) {
+    let row: number, sign: number;
+    if (p < 4) { row = p >> 1; sign = p & 1 ? -1 : 1; }
+    else { row = 2; sign = p === 4 ? 1 : -1; }
     for (let c = 0; c < 4; c++) out[p * 4 + c] = m[c * 4 + 3] + sign * m[c * 4 + row];
   }
   return out;
@@ -234,7 +236,7 @@ function sceneTerrainPlanes(m: ArrayLike<number>, out: Float64Array): Float64Arr
 
 function sceneTerrainBoxVisible(planes: Float64Array | null, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
   if (!planes) return true;
-  for (let p = 0; p < 4; p++) {
+  for (let p = 0; p < 6; p++) {
     const a = planes[p * 4], b = planes[p * 4 + 1], c = planes[p * 4 + 2], d = planes[p * 4 + 3];
     if (a * (a >= 0 ? x1 : x0) + b * (b >= 0 ? y1 : y0) + c * (c >= 0 ? z1 : z0) + d < 0) return false;
   }
@@ -389,7 +391,7 @@ function sceneTerrainFrame(res: any, model: any, camera: any, viewProj: ArrayLik
   if (!res.patches) {
     res.patches = new Float32Array(SCENE_TERRAIN_MAX_PATCHES * 4);
     res.ranges = new Float64Array(SCENE_TERRAIN_MAX_LEVELS);
-    res.planes = new Float64Array(16);
+    res.planes = new Float64Array(24);
   }
   const started = typeof performance !== "undefined" ? performance.now() : 0;
   const pixelError = sceneTerrainNumber(model.ir.pixelError, 1) * pixelScale;

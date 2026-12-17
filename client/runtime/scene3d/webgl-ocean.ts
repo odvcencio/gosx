@@ -219,10 +219,7 @@ function createSceneOceanWebGLRenderer(gl: any, textureCache: any, placeholder: 
       if (cull) gl.enable(gl.CULL_FACE);
       return fft ? state + "+spectrum" : state;
     },
-    dispose: function() {
-      gl.deleteVertexArray(vao);
-      gl.deleteProgram(program); gl.deleteShader(vertex); gl.deleteShader(fragment);
-    },
+    dispose: function() { gl.deleteVertexArray(vao); gl.deleteProgram(program); gl.deleteShader(vertex); gl.deleteShader(fragment); },
   };
 }
 // sceneOceanWebGLDraw is the one call the WebGL renderer makes per frame.
@@ -233,11 +230,13 @@ function sceneOceanWebGLDraw(resources: any, gl: any, opts: any) {
     // A spectral ocean runs its gather passes first (float render targets, EXT_color_buffer_float); null keeps the Gerstner surface.
     const api = window.__gosx_scene3d_ocean_fft_gl_api, fft = env.ocean.spectrum && api ? api.run(resources, gl, { ocean: env.ocean, tier: opts.quality, time: opts.timeSeconds, camera: opts.camera, textureCache: opts.textureCache, mount: opts.mount, caps: sceneWaterGLFloatCaps }) : null;
     if (!fft && resources.fft) { resources.fft.dispose(); resources.fft = null; } if (opts.textureCache) (opts.textureCache._gosxElioExports ||= Object.create(null)).ocean = fft?.exports?.() || null;
-    const featureKey = (sceneOceanReflections(oceanReflections(env)) ? 1 : 0) + (env.sky && env.sky.mode === "physical" && env.sky.clouds ? 2 : 0) + (fft ? 4 : 0);
-    if (resources.renderer && resources.featureKey !== featureKey) { resources.renderer.dispose(); resources.renderer = null; resources.failed = false; }
+    const featureBits = (sceneOceanReflections(oceanReflections(env)) ? 1 : 0) + (env.sky && env.sky.mode === "physical" && env.sky.clouds ? 2 : 0) + (fft ? 4 : 0);
+    const featureKey = [featureBits, fft, opts.quality];
+    const featureChanged = !resources.featureKey || resources.featureKey[0] !== featureKey[0] || resources.featureKey[1] !== featureKey[1] || resources.featureKey[2] !== featureKey[2];
+    if ((resources.renderer || resources.failed) && featureChanged) { resources.renderer?.dispose(); resources.renderer = null; resources.failed = false; }
     if (!resources.renderer && !resources.failed) {
       resources.featureKey = featureKey;
-      resources.renderer = createSceneOceanWebGLRenderer(gl, opts.textureCache, opts.placeholder, Boolean(featureKey & 1), Boolean(featureKey & 2), fft);
+      resources.renderer = createSceneOceanWebGLRenderer(gl, opts.textureCache, opts.placeholder, Boolean(featureBits & 1), Boolean(featureBits & 2), fft);
       resources.failed = !resources.renderer;
     }
     state = resources.renderer ? resources.renderer.draw(opts) : "unavailable";

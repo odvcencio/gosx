@@ -1,6 +1,5 @@
 // Lazy vessel authority. The mount calls advance exactly once per rendered frame.
 (function() {
-  //
   function loadFloor(ocean: any, accept: any, current: any) {
     const mapping=ocean.bathymetry;if(!mapping||!mapping.src||typeof Image!=='function')return;
     const image=new Image();image.crossOrigin='anonymous';
@@ -13,7 +12,6 @@
     };
     image.src=mapping.src;
   }
-  //
   function deck(state: any, physics: any, surface: any) {
     const centre=physics.localPoint(state,0,state.deck,0);
     const x=physics.localPoint(state,1,state.deck,0),z=physics.localPoint(state,0,state.deck,1);
@@ -21,7 +19,6 @@
     surface.slopeX=x.y-centre.y;surface.slopeZ=z.y-centre.y;
     surface.sizeX=state.beam*.78;surface.sizeZ=state.length*.74;
   }
-  //
   function setup(canvas: any,props: any,base: any,sceneState: any,helpers: any) {
     const physics=window.__gosx_scene3d_vessel_physics,query=window.__gosx_scene3d_ocean_query;
     const ocean=sceneState.environment.ocean||{},walk=props.walk||{},state=physics.create(props.vessel,ocean,walk);
@@ -31,12 +28,9 @@
     const motion=typeof window.matchMedia==='function'?window.matchMedia('(prefers-reduced-motion: reduce)'):null;
     const walkAPI=window.__gosx_scene3d_walk_api,ground=walkAPI?walkAPI.decodeGround(walk.ground):null,outsideHeight=props.vessel.openWater?-1e4:undefined;
     const grounds=walkAPI?(walk.grounds||[]).map(walkAPI.decodeGround):[];
-  //
     const floor=(x: any,z: any)=>walkAPI&&(ground||grounds.length)?walkAPI.sampleGrounds(ground,grounds,x,z,outsideHeight):-1e4;
     let waveFloor: any=()=>-1e4,disposed=false,first=true,lastBob=0;
-  //
     const high=query.create(ocean,'high',(x: any,z: any)=>waveFloor(x,z),true),low=query.create(ocean,'low',(x: any,z: any)=>waveFloor(x,z),true);
-  //
     loadFloor(ocean,(sample: any)=>{waveFloor=sample;helpers.schedule('vessel-bathymetry');},()=>!disposed);
     const mount=canvas.closest('[data-gosx-engine="GoSXScene3D"]')||canvas.parentElement;
     const model=window.__gosx_scene3d_vessel_model.create(sceneState,props.vessel,physics),surface={x:0,y:0,z:0,sizeX:0,sizeZ:0,rotationY:0,slopeX:0,slopeZ:0};
@@ -90,11 +84,12 @@
   //
       // A spectral ocean's waves live in the water frame, and on WebGPU its graph answers the buoyancy points (see sampler in ocean-fft.ts); without it these are the plain CPU swell waves.
       const q=helpers.lowHardware()?low:high,fft=window.__gosx_scene3d_ocean_fft_api,ws=fft?fft.sampler(query,q,waterSeconds):null,sample=ws?ws.sample:(x: any,z: any)=>query.sample(q,x,z,waterSeconds);
+      const probe=sceneVesselWaveProbe(ws?ws.probed:sample);
       if(first) {if(!link)state.y=sample(state.x,state.z).y;physics.presentation(state,true);first=false;}
       const input=link?link.input:window.__gosx_scene3d_vessel_input.value(controls.input,true);
       physics.look(state,input.lookYaw*Math.min(.1,dt)*1.4,input.lookPitch*Math.min(.1,dt)*1.4);
       if(link)link.apply(state);
-      else if(!paused){if(ws)ws.begin();physics.advance(state,dt,seconds,input,ws?ws.probed:sample,floor);}
+      else if(!paused){if(ws)ws.begin();physics.advance(state,dt,seconds,input,probe,floor);}
       const pose=link?state:physics.presentation(state);
       // Publish the hull for scene-node readers (the ocean wake): bow forward is (sin, cos) of heading + pi, speed in m/s.
       (window.__gosx_scene3d_node_poses||(window.__gosx_scene3d_node_poses={}))[props.vessel.nodeId]={x:pose.x,z:pose.z,heading:pose.heading+Math.PI,speed:state.speed||0};
@@ -119,3 +114,4 @@
   }
   window.__gosx_scene3d_vessel_api={setup};
 })();
+function sceneVesselWaveProbe(fn: any) { const cache = new Map(); return (x: any, z: any) => { const key = x + ',' + z; if (!cache.has(key)) cache.set(key, fn(x, z)); return cache.get(key); }; }

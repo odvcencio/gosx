@@ -89,7 +89,7 @@
     "  if ((scale > 0.0)) {",
     "    radius = (ls.w * scale);",
     "  }",
-    "  var keep = true;",
+    "  var keep = scale > 0.0;",
     "  if ((phase == 2u)) {",
     "    if ((gm.castShadow == 0u)) {",
     "      keep = false;",
@@ -295,8 +295,11 @@ fn gdDepthAt(p: vec2u) -> f32 {
   var SCENE_GPU_DRIVEN_HIZ_SEED_MS_WGSL = SCENE_GPU_DRIVEN_HIZ_WGSL.replace("GD_DEPTH_READER", `
 @group(0) @binding(2) var gdDepth: texture_depth_multisampled_2d;
 fn gdDepthAt(p: vec2u) -> f32 {
-  return max(max(textureLoad(gdDepth, p, 0), textureLoad(gdDepth, p, 1)),
-             max(textureLoad(gdDepth, p, 2), textureLoad(gdDepth, p, 3)));
+  var depth = textureLoad(gdDepth, p, 0);
+  for (var sample = 1u; sample < textureNumSamples(gdDepth); sample += 1u) {
+    depth = max(depth, textureLoad(gdDepth, p, sample));
+  }
+  return depth;
 }
 `);
 
@@ -1152,13 +1155,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
         lightDispatched = [0, 0];
         active = true;
         reason = occlusion.thisFrame ? "occlusion" : "frustum";
-        var cullEnc = typeof device.createCommandEncoder === "function"
-          ? device.createCommandEncoder({ label: "gosx-gpu-driven-cull" })
-          : encoder;
-        dispatchCull(cullEnc, 0);
-        if (cullEnc !== encoder && device.queue && typeof device.queue.submit === "function") {
-          device.queue.submit([cullEnc.finish()]);
-        }
+        dispatchCull(encoder, 0);
         return true;
       },
 
@@ -1286,7 +1283,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
             splitState.hizDone = true;
             splitState.latePass = latePass;
           }
-        } else {
+        } else if (!latePass) {
           dispatchCull(encoder, 1);
         }
         cameraSlot = 1;

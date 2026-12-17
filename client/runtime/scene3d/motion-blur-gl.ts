@@ -126,6 +126,7 @@ void main() {
     const history = fx.createMotionHistory();
     const invVP = new Float32Array(16), eye = new Float32Array(3), forward = new Float32Array(3);
     const programs = new Map<string, any>();
+    const locations = new WeakMap<any, Record<string, any>>();
     let vao: any = null;
     let targets: any = null;
     let failed = false, disposed = false;
@@ -133,9 +134,16 @@ void main() {
 
     function program(key: string, source: string): any {
       let p = programs.get(key);
-      if (!p) { p = compile(gl, source); programs.set(key, p); }
+      if (!p) {
+        p = compile(gl, source);
+        const uniforms: Record<string, any> = {};
+        for (const match of source.matchAll(/uniform\s+\w+\s+(\w+)/g)) uniforms[match[1]] = gl.getUniformLocation(p, match[1]);
+        locations.set(p, uniforms);
+        programs.set(key, p);
+      }
       return p;
     }
+    function uniform(program: any, name: string): any { return locations.get(program)[name]; }
     function makeTarget(width: number, height: number, internal: number, format: number): any {
       const texture = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -174,7 +182,7 @@ void main() {
     }
     function bind(unit: number, texture: any, program: any, name: string): void {
       gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.uniform1i(gl.getUniformLocation(program, name), unit);
+      gl.uniform1i(uniform(program, name), unit);
     }
     function pass(target: any, width: number, height: number, program: any): void {
       gl.bindFramebuffer(gl.FRAMEBUFFER, target);
@@ -202,11 +210,11 @@ void main() {
         const vel = program("velocity", VELOCITY);
         gl.useProgram(vel);
         bind(0, depthTex, vel, "u_depth");
-        gl.uniformMatrix4fv(gl.getUniformLocation(vel, "u_invViewProj"), false, invVP);
-        gl.uniformMatrix4fv(gl.getUniformLocation(vel, "u_prevViewProj"), false, prevVP);
-        gl.uniform3fv(gl.getUniformLocation(vel, "u_eye"), eye); gl.uniform3fv(gl.getUniformLocation(vel, "u_forward"), forward);
-        gl.uniform4f(gl.getUniformLocation(vel, "u_settings"), plan.strength, plan.maxBlur, 1, 0);
-        gl.uniform2f(gl.getUniformLocation(vel, "u_size"), width, height);
+        gl.uniformMatrix4fv(uniform(vel, "u_invViewProj"), false, invVP);
+        gl.uniformMatrix4fv(uniform(vel, "u_prevViewProj"), false, prevVP);
+        gl.uniform3fv(uniform(vel, "u_eye"), eye); gl.uniform3fv(uniform(vel, "u_forward"), forward);
+        gl.uniform4f(uniform(vel, "u_settings"), plan.strength, plan.maxBlur, 1, 0);
+        gl.uniform2f(uniform(vel, "u_size"), width, height);
         pass(t.velocity.fbo, width, height, vel);
 
         const tile = program("tile:" + plan.tile, tileSource(plan.tile));

@@ -93,8 +93,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (vx < vy) { let v=vx; vx=vy; vy=v; let c=c0; c0=c1; c1=c; }
   if (dot(cross(c0, c1), c2) < 0.0) { c2 = -c2; }
   let root = sqrt(clamp(select(vec3<f32>(0.0), vec3<f32>(vx,vy,vz), all(vec3<f32>(vx,vy,vz) == vec3<f32>(vx,vy,vz))), vec3<f32>(0.0), vec3<f32>(1e20)));
-  let scale = clamp(root, 0.1 * bind.restScaleOp.xyz, 4.0 * bind.restScaleOp.xyz);
-  let safeScale = select(bind.restScaleOp.xyz, scale, all(scale == scale) && all(abs(scale) < vec3<f32>(1e20)));
+  let restScale = bind.restScaleOp.xyz;
+  let restMin = min(restScale.x, min(restScale.y, restScale.z));
+  let restMax = max(restScale.x, max(restScale.y, restScale.z));
+  let restSorted = vec3<f32>(restMax, restScale.x + restScale.y + restScale.z - restMin - restMax, restMin);
+  let scale = clamp(root, 0.1 * restSorted, 4.0 * restSorted);
+  let safeScale = select(restSorted, scale, all(scale == scale) && all(abs(scale) < vec3<f32>(1e20)));
   let safeRotation = quatFromBasis(mat3x3<f32>(c0,c1,c2));
   outSplats[i] = RenderSplat(vec4<f32>(pos, bind.restScaleOp.w), vec4<f32>(safeScale, 0.0), safeRotation, vec4<f32>(bind.colorOpacity.xyz, bind.colorOpacity.w));
 }

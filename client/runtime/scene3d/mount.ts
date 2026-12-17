@@ -62,7 +62,7 @@
     // usable WebGPU device needs no throwaway WebGL context.
     if (scenePrefersWebGPU(props)) {
       const clusters = (props.scene || props).environment?.clusteredLighting === true ? loadSceneClusteredLights().catch(() => null as any) : null;
-      await Promise.all([ensurePreferredWebGPUBackend(props, null), clusters]);
+      await clusters;
       if (!scene3DFactoryCurrent()) return {};
     }
     const capability = { ...sceneCapabilityProfile(props), webgpuWaterReady: true };
@@ -675,7 +675,7 @@
     }
 
     function renderSceneLayers(bundle: any = latestBundle) {
-      if (bundle?.splats?.length) { const a = (window as any).__gosx_scene3d_splat_api; if (a?.syncMount) a.syncMount(mount, canvas, renderer, bundle, () => scheduleRender("splat-ready")); else (window as any).ensureSceneGatedFeatureLoaded?.("splat", "gosxScene3dSplatUrl", "", true)?.then?.(() => scheduleRender("splat-chunk-loaded")); }
+      if (bundle?.splats?.length) { const a = (window as any).__gosx_scene3d_splat_api; if (a?.syncMount) a.syncMount(mount, canvas, renderer, bundle, () => scheduleRender("splat-ready")); else (window as any).ensureSceneGatedFeatureLoaded?.("splat", "gosxScene3dSplatUrl", "", true)?.then?.(() => scheduleRender("splat-chunk-loaded"))?.catch?.(() => {}); }
       syncSceneNodeFocusProxies.call(null, sceneFocusProxies, bundle, sceneState);
       overlay.render(bundle, viewport.cssWidth, viewport.cssHeight);
     }
@@ -1447,7 +1447,9 @@
     // surface window.__gosx_scene3d_telemetry reads (see mount-telemetry.ts).
     // A disabled mount (the default) never calls this, so it never gains
     // these attributes.
+    let lastSceneFramePacingPublishMS = -Infinity;
     function publishSceneFramePacingState() {
+      const now = sceneNowMilliseconds(); if (now - lastSceneFramePacingPublishMS < 250) return; lastSceneFramePacingPublishMS = now;
       setAttrValue(mount, sceneAttr("frame-pacing"), framePacingMode);
       setAttrValue(mount, sceneAttr("frame-pacing-k"), String(framePacingActiveK));
       setAttrValue(mount, sceneAttr("frame-pacing-vsync-ms"), framePacingVsyncMS > 0 ? framePacingVsyncMS.toFixed(2) : "");
@@ -1679,13 +1681,9 @@
 	      canvas = nextCanvas;
 	      attachSceneCanvasContextListeners(canvas);
 	      viewportDirty = true;
-	      if (domRegionTracker) {
-	        domRegionTracker.schedule();
-	      }
-	      reinstallSceneCanvasInteractionHandles(reason || "canvas-replaced");
-	      gosxSceneEmit("info", "renderer-canvas-replaced", {
-	        reason: reason || "",
-	      });
+	      if (domRegionTracker) domRegionTracker.schedule();
+	      renderSceneLayers(); reinstallSceneCanvasInteractionHandles(reason || "canvas-replaced");
+	      gosxSceneEmit("info", "renderer-canvas-replaced", { reason: reason || "" });
 	      return true;
 	    }
 
@@ -3156,7 +3154,7 @@
       // Publish the scene clock for tests, QA diffing, and honest telemetry:
       // both render paths (wasm runtime bundle and JS fall-through) sample it,
       // so a frozen value proves the pause contract observably.
-      publishSceneFrameAttr(sceneAttr("animation-clock"), timeSeconds.toFixed(3));
+      if (Math.floor(timeSeconds * 4) !== Math.floor((timeSeconds - frameDeltaSeconds) * 4)) publishSceneFrameAttr(sceneAttr("animation-clock"), timeSeconds.toFixed(3));
       const modelAnimationDelta = lastModelAnimationTimeSeconds == null ? 0 : Math.max(0, Math.min(0.1, timeSeconds - lastModelAnimationTimeSeconds));
       lastModelAnimationTimeSeconds = timeSeconds;
       if (perfEnabled) performance.mark("scene3d-model-animations-start");
@@ -3740,7 +3738,7 @@
     (handle as any).setDayHour = (hour: number) => { if (dayCycle) {dayCycle.seek(hour);scheduleRender("day-cycle-seek");} };
     disposePresentation=experience?experience.presentation(mount,props,handle,scheduleRender):()=>{};
 
-    function disposeMountedScene() {
+    function disposeMountedScene() { if (disposed) return;
       pendingFrameRequest = null;
       const ownsMount = mount.__gosxScene3DOwner === sceneMountOwner;
       disposed = true; sceneFrameOwnerDispose(frameOwner, sceneNowMilliseconds());
@@ -3807,7 +3805,9 @@
       releaseManagedControlForms();
       releaseTextLayoutListener();
       releaseSceneDebugSurface();
-      dragHandle.dispose();
+      dragHandle.dispose(); gizmoDragHandle?.dispose(); pickHandle.dispose();
+      if (typeof disposeSceneNodeFocusProxies === "function") disposeSceneNodeFocusProxies(sceneFocusProxies);
+      (window as any).__gosx_scene3d_splat_api?.dispose?.(mount?.id || canvas?.id || "");
       pickHandle.dispose();
       if (releaseControllerPickBridge) releaseControllerPickBridge();
       sceneControlHandle.dispose();

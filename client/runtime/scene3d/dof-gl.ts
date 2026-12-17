@@ -18,8 +18,7 @@ uniform float u_maxBlur;
 uniform float u_near;
 uniform float u_far;
 out vec4 fragColor;
-const float GOLDEN_ANGLE = 2.39996323;
-const int DOF_TAPS = 48;
+const float GOLDEN_ANGLE = 2.39996323; const int DOF_TAPS = 48;
 float linearDepth(float depth) {
     float z = depth * 2.0 - 1.0;
     return (2.0 * u_near * u_far) / max(0.0001, u_far + u_near - z * (u_far - u_near));
@@ -30,7 +29,8 @@ void main() {
     float maxBlur = clamp(u_maxBlur, 0.0, 64.0);
     float centerDepth = linearDepth(texture(u_depthTexture, v_uv).r);
     float centerCoC = cocOf(centerDepth, maxBlur);
-    vec3 rawCenter = texture(u_texture, v_uv).rgb;
+    vec4 centerSample = texture(u_texture, v_uv);
+    vec3 rawCenter = centerSample.rgb;
     vec3 color = clamp(mix(rawCenter, vec3(0.0), isnan(rawCenter)), vec3(0.0), vec3(64.0));
     float total = 1.0;
     // Squared radius grows by 2 * stride per tap, so DOF_TAPS taps reach maxBlur.
@@ -49,5 +49,5 @@ void main() {
         radius += stride / radius;
         angle += GOLDEN_ANGLE;
     }
-    fragColor = vec4(color / total, 1.0);
+    fragColor = vec4(color / total, centerSample.a);
 }`;

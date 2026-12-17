@@ -8,6 +8,7 @@ const WGSL_POST_CONTACT_SHADOWS_FRAGMENT = "struct ContactParams { projection: m
     let n = normalAt(uv, p);
     let light = normalize(params.light.xyz);
     let facing = max(0.0, dot(n, light));
+    if (facing <= 0.0) { return vec4f(1.0); }
     let distanceLimit = params.settings.x;
     let thickness = params.settings.y;
     let bias = params.settings.z;
@@ -28,6 +29,8 @@ const WGSL_POST_CONTACT_SHADOWS_FRAGMENT = "struct ContactParams { projection: m
     return vec4f(color.rgb * (1.0 - shadow * params.settings.w * facing), color.a);
 }`;
 
+var _contactScratch = new Float32Array(24);
+var _ssaoScratch = new Float32Array(24);
 function sceneWebGPUContactUniforms(effect: any, camera: any, width: number, height: number, lights: any[]) {
     var view = scenePBRViewMatrix(camera);
     var projection = scenePBRProjectionMatrixForCamera(camera, width / Math.max(1, height));
@@ -35,7 +38,7 @@ function sceneWebGPUContactUniforms(effect: any, camera: any, width: number, hei
     var direction = effect.direction || (sun ? { x: sun.directionX, y: sun.directionY, z: sun.directionZ } : { x: 0.5, y: -1, z: 0.3 });
     var x = -sceneNumber(direction.x, 0), y = -sceneNumber(direction.y, 0), z = -sceneNumber(direction.z, 0);
     var length = Math.max(0.000001, Math.hypot(x, y, z));
-    var data = new Float32Array(24); data.set(projection);
+    var data = _contactScratch; data.set(projection);
     data.set([(view[0] * x + view[4] * y + view[8] * z) / length,
         (view[1] * x + view[5] * y + view[9] * z) / length,
         (view[2] * x + view[6] * y + view[10] * z) / length, 0], 16);
@@ -45,7 +48,6 @@ function sceneWebGPUContactUniforms(effect: any, camera: any, width: number, hei
         Math.max(0, Math.min(1, sceneNumber(effect.intensity, 0.45)))], 20);
     return data;
 }
-var _ssaoScratch = new Float32Array(24);
 function sceneWebGPUSSAOUniforms(effect: any, camera: any, width: number, height: number) {
     var aspect = width / Math.max(1, height);
     if (typeof scenePBRProjectionMatrixForCamera === "function") scenePBRProjectionMatrixForCamera(camera, aspect, _ssaoScratch);

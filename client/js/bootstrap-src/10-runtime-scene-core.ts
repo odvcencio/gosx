@@ -285,6 +285,9 @@
     }
     if (out.length > 0 && typeof window !== "undefined" && typeof ensureSceneGatedFeatureLoaded === "function") {
       ensureSceneGatedFeatureLoaded("splat", "gosxScene3dSplatUrl", "", true).catch(function() {});
+      if (out.some(function(entry) { return entry && entry.relight; })) {
+        ensureSceneGatedFeatureLoaded("neural-ml", "gosxScene3dNeuralMLUrl", "", true).catch(function() {});
+      }
     }
     return out;
   }
@@ -4621,6 +4624,7 @@
   // SCENE_CMD_SET_RIBBON_POINTS: one ribbon's points, replaced in place each frame.
   const SCENE_CMD_SET_RIBBON_POINTS = 18;
   const SCENE_CMD_PATCH_UNIFORMS = 19;
+  const SCENE_CMD_PATCH_SPLAT = 20;
 
   function applySceneCommands(state, commands) {
     if (!state || !Array.isArray(commands) || commands.length === 0) return;
@@ -4659,6 +4663,11 @@
     if (counts) {
       counts.total += 1;
       counts.byKind[command.kind] = (counts.byKind[command.kind] || 0) + 1;
+    }
+    const settings = command.data;
+    const giSettings = settings && (settings.gi || settings.GI || settings.pathTracer || settings.pathtracer);
+    if (settings && (settings.neuralDenoise === true || settings.nrcEnabled === true || (giSettings && (giSettings.neuralDenoise === true || giSettings.nrcEnabled === true))) && typeof ensureSceneGatedFeatureLoaded === "function") {
+      ensureSceneGatedFeatureLoaded("neural-ml", "gosxScene3dNeuralMLUrl", "", true).catch(function() {});
     }
     switch (command.kind) {
       case SCENE_CMD_CREATE_OBJECT:
@@ -4727,6 +4736,8 @@
       case SCENE_CMD_PATCH_UNIFORMS:
         applyScenePatchUniformsCommand(state, command.data);
         return;
+      case SCENE_CMD_PATCH_SPLAT:
+        return window.__gosx_scene3d_splat_api?.patch?.(state, command.data);
       default:
         return;
     }
@@ -5275,6 +5286,12 @@
     }
     if (payload.kind === "particles") {
       return;
+    }
+    if (payload.kind === "splat") {
+      if (typeof window !== "undefined" && !window.__gosx_scene3d_splat_api && typeof ensureSceneGatedFeatureLoaded === "function") {
+        ensureSceneGatedFeatureLoaded("splat", "gosxScene3dSplatUrl", "", true).catch(function() {});
+      }
+      return window.__gosx_scene3d_splat_api?.create?.(state, objectID, payload);
     }
     if (payload.kind === "label") {
       const label = sceneLabelFromPayload(objectID, payload, state.labels.get(sceneObjectKey(objectID)));

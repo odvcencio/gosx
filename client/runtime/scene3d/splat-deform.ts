@@ -40,6 +40,14 @@ export function buildGaussianTetCage(scene: ParsedGaussianSplatScene, gridRes = 
     const corner=(b:number)=>idx(x+(b&1),y+((b>>1)&1),z+((b>>2)&1),n+1);
     for(const base of pattern){const bits=(x+y+z)&1?base.map(b=>b^7):base; tets.push(bits.map(corner));}
   }
+  const tetBounds=new Float32Array(tets.length*6);
+  for(let t=0;t<tets.length;t++){
+    const ids=tets[t]!;
+    for(let k=0;k<3;k++){
+      const a=vertices[ids[0]!*3+k]!,b=vertices[ids[1]!*3+k]!,c=vertices[ids[2]!*3+k]!,d=vertices[ids[3]!*3+k]!;
+      tetBounds[t*6+k]=Math.min(a,b,c,d); tetBounds[t*6+3+k]=Math.max(a,b,c,d);
+    }
+  }
   const inv=new Float32Array(tets.length*12);
   for(let t=0;t<tets.length;t++){
     const ids=tets[t], point=(id:number)=>Array.from(vertices.slice(id*3,id*3+3));
@@ -48,14 +56,17 @@ export function buildGaussianTetCage(scene: ParsedGaussianSplatScene, gridRes = 
     const mat=inverseColumns(e1,e2,e3); inv.set(mat,t*12);
   }
   const bary=new Float32Array(scene.count*4), tetIndices=new Uint32Array(scene.count), identityTet=tets[0];
-  const cellSize=[(hi[0]-lo[0])/n,(hi[1]-lo[1])/n,(hi[2]-lo[2])/n];
+  const cellSize=[(hi[0]-lo[0])/n,(hi[1]-lo[1])/n,(hi[2]-lo[2])/n], aabbPad=Math.max(...cellSize)*1e-5;
   for(let s=0;s<scene.count;s++){
     const px=p[s*3],py=p[s*3+1],pz=p[s*3+2];
     const ix=Math.floor((px-lo[0])/cellSize[0]),iy=Math.floor((py-lo[1])/cellSize[1]),iz=Math.floor((pz-lo[2])/cellSize[2]);
     const inGrid=ix>=0&&ix<n&&iy>=0&&iy<n&&iz>=0&&iz<n;
-    const cellStart=inGrid?((iz*n+iy)*n+ix)*5:0, cellEnd=inGrid?cellStart+5:tets.length;
+    const axisCells=(q:number,cell:number)=>{const cells=[cell],nearest=Math.round(q);if(Math.abs(q-nearest)<1.1e-5&&nearest>0)cells.push(nearest-1);return cells.filter(v=>v>=0&&v<n);};
+    const cellStarts=inGrid?axisCells((px-lo[0])/cellSize[0],ix).flatMap(x=>axisCells((py-lo[1])/cellSize[1],iy).flatMap(y=>axisCells((pz-lo[2])/cellSize[2],iz).map(z=>((z*n+y)*n+x)*5))).sort((a,b)=>a-b):[0];
     let found=false;
-    for(let t=cellStart;t<cellEnd&&!found;t++){
+    for(const cellStart of cellStarts)for(let t=cellStart;t<cellStart+(inGrid?5:tets.length)&&!found;t++){
+      const bounds=t*6;
+      if(px<tetBounds[bounds]!-aabbPad||py<tetBounds[bounds+1]!-aabbPad||pz<tetBounds[bounds+2]!-aabbPad||px>tetBounds[bounds+3]!+aabbPad||py>tetBounds[bounds+4]!+aabbPad||pz>tetBounds[bounds+5]!+aabbPad)continue;
       const ids=tets[t], v0=ids[0]*3, dx=px-vertices[v0],dy=py-vertices[v0+1],dz=pz-vertices[v0+2],m=t*12;
       const u=inv[m]*dx+inv[m+1]*dy+inv[m+2]*dz,v=inv[m+3]*dx+inv[m+4]*dy+inv[m+5]*dz,w=inv[m+6]*dx+inv[m+7]*dy+inv[m+8]*dz;
       if(u>=-1e-5&&v>=-1e-5&&w>=-1e-5&&u+v+w<=1.00001){bary[s*4]=1-u-v-w;bary[s*4+1]=u;bary[s*4+2]=v;bary[s*4+3]=w;tetIndices[s]=t;found=true;}
@@ -133,7 +144,8 @@ export function deformGaussiansByTetCageCPU(cage:GaussianTetCage,deformedPositio
     const r=[1-2*(qy*qy+qz*qz),2*(qx*qy-qw*qz),2*(qx*qz+qw*qy),2*(qx*qy+qw*qz),1-2*(qx*qx+qz*qz),2*(qy*qz-qw*qx),2*(qx*qz-qw*qy),2*(qy*qz+qw*qx),1-2*(qx*qx+qy*qy)];
     const sx=cage.restScales[out]!,sy=cage.restScales[out+1]!,sz=cage.restScales[out+2]!;
     const m=multiply(multiply(fe,r),[sx,0,0,0,sy,0,0,0,sz]),sigma=multiply(m,transpose(m)),eig=jacobiEigen(sigma),rot=quaternion(eig.vectors);
-    rotations.set(rot,q);for(let k=0;k<3;k++)scales[out+k]=Math.max(.1*[sx,sy,sz][k]!,Math.min(4*[sx,sy,sz][k]!,Math.sqrt(Math.max(eig.values[k]!,0))));
+    const restSorted=[sx,sy,sz].sort((a,b)=>b-a);
+    rotations.set(rot,q);for(let k=0;k<3;k++)scales[out+k]=Math.max(.1*restSorted[k]!,Math.min(4*restSorted[k]!,Math.sqrt(Math.max(eig.values[k]!,0))));
   }
   return {positions,rotations,scales};
 }
@@ -216,7 +228,7 @@ export class SplatDeformWebGPUPass {
     }
     const pass=encoder.beginComputePass();pass.setPipeline(this.pipeline);pass.setBindGroup(0,group);pass.dispatchWorkgroups(Math.ceil(this.count/64));pass.end();return output;
   }
-  dispose(){this.tetBuffer.destroy?.();this.restBuffer.destroy?.();this.paramsBuffer.destroy?.();this.outputBuffer?.destroy?.();}
+  dispose(){this.tetBuffer.destroy?.();this.restBuffer.destroy?.();this.restVerts.destroy?.();this.paramsBuffer.destroy?.();this.outputBuffer?.destroy?.();}
 }
 import { SPLAT_DEFORM_TET_WGSL } from './splat-deform-wgsl.ts';
 export { SPLAT_DEFORM_TET_WGSL };

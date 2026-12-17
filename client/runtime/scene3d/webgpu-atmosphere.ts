@@ -97,7 +97,7 @@ const SCENE_ATMOSPHERE_WGSL_RAYS = [
 
 const SCENE_ATMOSPHERE_WGSL_GRAIN = [
  "let grain=(atmosphereHash(position.xy)-0.5)*atmo.p[12].y;",
- " color=clamp(color+grain*(0.4+0.6*sqrt(max(dot(color,vec3f(0.2126,0.7152,0.0722)),0.0))),vec3f(0.0),vec3f(1.0));"
+ " color=max(color+grain*(0.4+0.6*sqrt(max(dot(color,vec3f(0.2126,0.7152,0.0722)),0.0))),vec3f(0.0));"
 ].join("\n");
 function sceneAtmospherePostWGSL(effect: any,samples: number,rayOnly: any) {
  const needsDepth=rayOnly || effect.haze;
@@ -119,7 +119,7 @@ fn atmosphereDepth(uv: vec2f) -> f32 {
    effect.agx?"color=gosxEncodeSRGB(gosxAgX(color*atmo.p[12].x));":"",
    effect.grain?SCENE_ATMOSPHERE_WGSL_GRAIN:"",
    effect.agx || effect.grain?"color+=vec3f(atmosphereHash(position.xy)-0.5)/255.0;":"",
-   "return vec4f(max(color,vec3f(0.0)),1.0);}",
+   "return vec4f(max(color,vec3f(0.0)),"+(rayOnly?"1.0":"textureSampleLevel(inputTex,inputSampler,uv,0.0).a")+");}",
  ].join("\n");
 }
 function createSceneAtmospherePostWebGPU(host: any) {

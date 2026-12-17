@@ -1568,7 +1568,7 @@
           sharedComputePass.end();
         }
         for (const { bridge, item } of splatBridgesAfterStep) {
-          try { bridge.afterStep(encoder, item.entry.system.buffers().positions, item.entry.objectId); } catch { /* rendering can safely retain its undeformed fallback */ }
+          try { bridge.afterStep(encoder, item.entry.system.buffers().positions, item.entry.targetObjectId ?? item.entry.objectId); } catch { /* rendering can safely retain its undeformed fallback */ }
         }
         if (steppedThisTick) {
           totalDispatches += tickDispatches;

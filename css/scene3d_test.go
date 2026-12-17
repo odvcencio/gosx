@@ -65,6 +65,32 @@ func TestExtractScene3DStylesMirrorsSceneFilterForBrowserCSS(t *testing.T) {
 	}
 }
 
+func TestExtractScene3DStylesMirrorsSceneLightingAndCameraProperties(t *testing.T) {
+	properties := []string{
+		"scene-cam-target-x", "scene-cam-target-y", "scene-cam-target-z",
+		"scene-sky-color", "scene-sky-intensity",
+		"scene-ground-color", "scene-ground-intensity",
+		"scene-sun-dir", "scene-light-color", "scene-light-intensity",
+	}
+	var source strings.Builder
+	for i, property := range properties {
+		source.WriteString(".scene { ")
+		source.WriteString(property)
+		source.WriteString(": ")
+		source.WriteString(strings.TrimSpace(strings.Repeat("1 ", i+1)))
+		source.WriteString("; }\n")
+	}
+	cssText, _ := ExtractScene3DStyles(source.String())
+	for _, property := range properties {
+		if strings.Contains(cssText, " "+property+":") {
+			t.Errorf("native property %q was not mirrored: %q", property, cssText)
+		}
+		if !strings.Contains(cssText, "--"+property+":") {
+			t.Errorf("expected mirrored custom property --%s in %q", property, cssText)
+		}
+	}
+}
+
 func TestScene3DCommentsAreDeclarationTrivia(t *testing.T) {
 	plain := ".a { scene-cam-x: 2; }\n@scene3d { Scene3D.hero { camera-x: 2; } }"
 	commented := ".a { /* note */ scene-cam-x: 2; }\n@scene3d { Scene3D.hero { /* note */ camera-x: 2; } }"

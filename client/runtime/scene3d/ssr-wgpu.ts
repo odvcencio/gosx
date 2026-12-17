@@ -16,7 +16,7 @@ const WGSL_SSR_HIZ_INIT_COMPUTE = [
   "    let dstDims = textureDimensions(hizOut);",
   "    if (gid.x >= dstDims.x || gid.y >= dstDims.y) { return; }",
   "    let srcDims = vec2i(textureDimensions(depthTex));",
-  "    let p = clamp(vec2i(gid.xy), vec2i(0), srcDims - vec2i(1));",
+  "    let p = clamp(vec2i(gid.xy * vec2u(srcDims) / dstDims), vec2i(0), srcDims - vec2i(1));",
   "    let d = textureLoad(depthTex, p, 0);",
   "    textureStore(hizOut, vec2i(gid.xy), vec4f(d, 0.0, 0.0, 0.0));",
   "}",
@@ -96,9 +96,9 @@ const WGSL_SSR_TRACE_FRAGMENT = [
   "}",
   "@fragment fn fragmentMain(@builtin(position) pos: vec4f, @location(0) uv: vec2f) -> @location(0) vec4f {",
   "    let dims = vec2i(textureDimensions(depthTex)); let px = clamp(vec2i(uv * vec2f(dims)), vec2i(0), dims - vec2i(1));", "    let centerDepth = textureLoad(depthTex, px, 0); if (centerDepth >= 0.99999) { return vec4f(0.0); }",
-  "    let nrD = vec2i(textureDimensions(normalRoughTex)); let surfRough = select(0.2, textureLoad(normalRoughTex, clamp(vec2i(uv * vec2f(nrD)), vec2i(0), nrD - vec2i(1)), 0).a, params.settings2.w > 0.5); if (surfRough >= params.settings0.z) { return vec4f(0.0); }",
+  "    let nrD = vec2i(textureDimensions(normalRoughTex)); let nr = textureLoad(normalRoughTex, clamp(vec2i(uv * vec2f(nrD)), vec2i(0), nrD - vec2i(1)), 0); let surfRough = select(0.2, nr.a, params.settings2.w > 0.5); if (surfRough >= params.settings0.z) { return vec4f(0.0); }",
   "    let viewPos = ssrViewPos(uv, centerDepth);",
-  "    let viewNormal = ssrViewNormal(uv, px, dims, viewPos);",
+  "    let depthNormal = ssrViewNormal(uv, px, dims, viewPos); let encodedNormal = nr.xyz * 2.0 - 1.0; let viewNormal = normalize(select(depthNormal, encodedNormal, params.settings2.w > 0.5 && length(nr.xyz) > 1e-4));",
   "    let V = normalize(viewPos);",
   "    let R = normalize(reflect(V, viewNormal));",
   "    if (R.z > 0.35) { return vec4f(0.0, 0.0, 0.0, 0.0); }",
@@ -161,7 +161,7 @@ const WGSL_SSR_TRACE_FRAGMENT = [
   "    let NoV = clamp(dot(viewNormal, -V), 0.0, 1.0);",
   "    let fresnel = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);",
   "    let rFade = 1.0 - smoothstep(params.settings0.z * 0.7, max(params.settings0.z, 0.05), surfRough); let confidence = clamp(edgeW * distW * fresnel * rFade, 0.0, 1.0);",
-  "    return vec4f(hitUV.x, hitUV.y, hitT / maxDist, confidence);",
+  "    return vec4f(hitUV.x, hitUV.y, surfRough, confidence);",
   "}",
 ].join("\n");
 
@@ -179,7 +179,8 @@ const WGSL_SSR_RESOLVE_FRAGMENT = [
   "",
   "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
   "    let baseColor = textureSampleLevel(inputTex, linearSamp, uv, 0.0);",
-  "    let hit = textureSampleLevel(ssrHitTex, linearSamp, uv, 0.0);",
+  "    let hitDims = vec2i(textureDimensions(ssrHitTex)); let hitPx = clamp(vec2i(uv * vec2f(hitDims)), vec2i(0), hitDims - vec2i(1));",
+  "    let hit = textureLoad(ssrHitTex, hitPx, 0);",
   "    let confidence = hit.a;",
   "    if (confidence <= 0.001) {",
   "        // IBL fallback: miss or off-screen rays preserve existing scene/IBL lighting.",
@@ -319,7 +320,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       traceParams[43] = o.normalRoughnessView ? 1.0 : 0.0;
       device.queue.writeBuffer(st.paramBuffer, 0, traceParams);
 
-      const tracePass = encoder.beginRenderPass({ label: "gosx-ssr-trace", colorAttachments: [{ view: st.hitView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } }] });
+      const tracePass = encoder.beginRenderPass({ label: "gosx-ssr-trace", colorAttachments: [{ view: st.hitView, loadOp: "dont-care", storeOp: "store" }] });
       tracePass.setPipeline(requirePipeline(st.tracePipeline));
       tracePass.setBindGroup(0, wgpuPostCachedBG(st.bgs, "t", device, st.traceLayout, [inputView, st.linearSampler, depthView, st.hizAllView, { buffer: st.paramBuffer }, nr]));
       tracePass.draw(3); tracePass.end();
@@ -329,7 +330,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       resolveParams[3] = sceneNumber(ef.roughnessLimit, 0.65);
       device.queue.writeBuffer(st.resolveParamBuffer, 0, resolveParams);
 
-      const resolvePass = encoder.beginRenderPass({ label: "gosx-ssr-resolve", colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+      const resolvePass = encoder.beginRenderPass({ label: "gosx-ssr-resolve", colorAttachments: [{ view: outputView, loadOp: "dont-care", storeOp: "store" }] });
       resolvePass.setPipeline(requirePipeline(st.resolvePipeline));
       resolvePass.setBindGroup(0, wgpuPostCachedBG(st.bgs, "r", device, st.resolveLayout, [st.hitView, inputView, st.linearSampler, { buffer: st.resolveParamBuffer }]));
       resolvePass.draw(3); resolvePass.end();

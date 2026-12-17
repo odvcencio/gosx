@@ -43,9 +43,9 @@ float depthAt(ivec2 t) {
   ivec2 dims = textureSize(u_depth, 0);
   return texelFetch(u_depth, clamp(t, ivec2(0), dims - ivec2(1)), 0).r;
 }
-vec3 worldAt(ivec2 t) {
+vec3 worldAt(ivec2 t, float d) {
   vec2 uv = (vec2(t) + 0.5) / vec2(textureSize(u_depth, 0));
-  vec4 w = u_invViewProj * vec4(uv * 2.0 - 1.0, depthAt(t) * 2.0 - 1.0, 1.0);
+  vec4 w = u_invViewProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
   return w.xyz / w.w;
 }
 void main() {
@@ -54,11 +54,11 @@ void main() {
   float d = depthAt(tc);
   if (d >= 0.999999) discard;
   mat4 inv = mat4(v_i0, v_i1, v_i2, v_i3);
-  vec3 p = worldAt(tc);
+  vec3 p = worldAt(tc, d);
   vec3 lp = (inv * vec4(p, 1.0)).xyz;
   if (any(greaterThan(abs(lp), vec3(0.5)))) discard;
-  vec3 pl = worldAt(tc + ivec2(-1, 0)); vec3 pr = worldAt(tc + ivec2(1, 0));
-  vec3 pu = worldAt(tc + ivec2(0, -1)); vec3 pd = worldAt(tc + ivec2(0, 1));
+  vec3 pl = worldAt(tc + ivec2(-1, 0), depthAt(tc + ivec2(-1, 0))); vec3 pr = worldAt(tc + ivec2(1, 0), depthAt(tc + ivec2(1, 0)));
+  vec3 pu = worldAt(tc + ivec2(0, -1), depthAt(tc + ivec2(0, -1))); vec3 pd = worldAt(tc + ivec2(0, 1), depthAt(tc + ivec2(0, 1)));
   bool useR = length(pr - p) < length(p - pl);
   bool useD = length(pd - p) < length(p - pu);
   vec3 dx = useR ? pr - p : p - pl;
@@ -197,8 +197,8 @@ void main() { fragColor = texture(u_texture, v_uv); }`;
       if (failed || disposed || !depthTex || !frame || !frame.viewProj) return false;
       try {
         if (!program) setup();
-        const rebuilt = set.update(effect);
-        if (rebuilt || materialsFor !== set.materials) {
+        set.update(effect);
+        if (materialsFor !== set.materials) {
           materialsFor = set.materials;
           materialTextures = set.materials.map((m: any) => [textureFor(m.albedo, "albedo"), textureFor(m.normal, "normal"), textureFor(m.roughness, "rough"), textureFor(m.emissive, "emissive")]);
         }
@@ -217,10 +217,12 @@ void main() { fragColor = texture(u_texture, v_uv); }`;
         gl.uniform1i(blitUniforms.texture, 0);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-        gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
-        const bytes = count * STRIDE;
-        if (bytes > instanceCapacity) { instanceCapacity = Math.max(bytes, instanceCapacity * 2); gl.bufferData(gl.ARRAY_BUFFER, instanceCapacity, gl.DYNAMIC_DRAW); }
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, set.instances, 0, count * fx.DECAL_INSTANCE_FLOATS);
+        if (!set.prepareCached) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
+          const bytes = count * STRIDE;
+          if (bytes > instanceCapacity) { instanceCapacity = Math.max(bytes, instanceCapacity * 2); gl.bufferData(gl.ARRAY_BUFFER, instanceCapacity, gl.DYNAMIC_DRAW); }
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, set.instances, 0, count * fx.DECAL_INSTANCE_FLOATS);
+        }
 
         gl.useProgram(program);
         gl.uniformMatrix4fv(uniforms.u_viewProj, false, frame.viewProj);

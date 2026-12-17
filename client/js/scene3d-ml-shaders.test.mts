@@ -226,6 +226,34 @@ test("splat geometric normal extractor handles shortest axis and NeDO quaternion
   assert.ok(Math.abs(nFlip[1] + 1) < 1e-5);
 });
 
+test("ML shader activations clamp extreme inputs and IBL safely handles zero sun direction", () => {
+  for (const shader of [
+    RUNTIME.win.__gosx_scene3d_nrc_api.WGSL_NRC_QUERY,
+    RUNTIME.win.__gosx_scene3d_neural_brdf_api.WGSL_NEURAL_BRDF_BAKE,
+    RUNTIME.win.__gosx_scene3d_neural_ibl_api.WGSL_NEURAL_IBL_RADIANCE,
+  ]) {
+    assert.match(shader, /clamp\(x, -10\.0, 10\.0\)/);
+  }
+  assert.match(RUNTIME.win.__gosx_scene3d_neural_ibl_api.WGSL_NEURAL_IBL_RADIANCE, /sunLen > 0\.000001/);
+  const { device } = makeMockDevice();
+  const ibl = RUNTIME.win.__gosx_scene3d_neural_ibl_api.createNeuralIBLPredictor(device, { radianceSize: 8, mipLevels: 5 });
+  assert.equal(ibl.getStats().mipLevels, 4);
+  assert.doesNotThrow(() => ibl.encode(device.createCommandEncoder(), { sunDirection: [0, 0, 0] }));
+  ibl.dispose();
+});
+
+test("evalNRCStepJS trains first-layer weights and produces finite predictions", () => {
+  const nrc = RUNTIME.win.__gosx_scene3d_nrc_api;
+  const hashSize = 256;
+  const grid = new Float32Array(8 * hashSize * 2);
+  const weights = new Float32Array(1891);
+  for (let i = 0; i < 1888; i++) weights[i] = Math.sin(i * 0.37) * 0.08;
+  const before = weights.slice(0, 736);
+  const result = nrc.evalNRCStepJS(grid, weights, hashSize, [0.42, 0.31, 0.65], [0, 1, 0], [1.2, 0.6, 0.3], 0.02);
+  assert.ok(result.pred.every((v: number) => Number.isFinite(v)) && Number.isFinite(result.mse));
+  assert.ok(weights.slice(0, 736).some((v: number, i: number) => v !== before[i]), "w1 and b1 should update during the step");
+});
+
 test("NRC hash grid + online SGD reduces MSE on target radiance signal", () => {
   const nrc = RUNTIME.win.__gosx_scene3d_nrc_api;
   const hashSize = 256;

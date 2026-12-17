@@ -21,8 +21,9 @@ interface ParsedShaderMLP {
 
 const WGSL_GELU_TANH = [
   "fn gosxGeluTanh(x: f32) -> f32 {",
-  "    let x3 = x * x * x;",
-  "    return 0.5 * x * (1.0 + tanh(0.7978845608028654 * (x + 0.044715 * x3)));",
+  "    let xc = clamp(x, -10.0, 10.0);",
+  "    let x3 = xc * xc * xc;",
+  "    return 0.5 * xc * (1.0 + tanh(0.7978845608028654 * (xc + 0.044715 * x3)));",
   "}",
   "fn gosxSigmoid(x: f32) -> f32 {",
   "    return 1.0 / (1.0 + exp(-clamp(x, -20.0, 20.0)));",
@@ -206,7 +207,9 @@ const WGSL_MLP_HELPERS = [
       const offset = readU64LE(dv, base + 4);
       const size = readU64LE(dv, base + 12);
       const flags = dv.getUint16(base + 52, true);
-      if (offset + size > data.byteLength) throw new Error(`neural-mll: section ${tag} out of bounds`);
+      if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(size) || offset < MLL_HEADER_SIZE + sectionCount * MLL_DIR_ENTRY_SIZE || size > data.byteLength - offset) {
+        throw new Error(`neural-mll: section ${tag} out of bounds`);
+      }
       if ((flags & MLL_FLAG_EXTERNAL) !== 0 || (flags & MLL_FLAG_COMPRESSED) !== 0) {
         throw new Error(`neural-mll: section ${tag} uses unsupported external/compressed flag`);
       }
@@ -224,8 +227,10 @@ const WGSL_MLP_HELPERS = [
     const strings: string[] = [];
     let sp = 4;
     for (let i = 0; i < strCount; i++) {
+      if (sp > strg.byteLength - 4) throw new Error("neural-mll: STRG cursor out of bounds");
       const len = strgDV.getUint32(sp, true);
       sp += 4;
+      if (len > strg.byteLength - sp) throw new Error("neural-mll: STRG string body out of bounds");
       strings.push(decodeUTF8(strg.subarray(sp, sp + len)));
       sp += len;
     }
@@ -240,21 +245,31 @@ const WGSL_MLP_HELPERS = [
     const storageDTypes: Record<string, string> = {};
 
     for (let i = 0; i < tensorCount; i++) {
+      if (tp > tnsr.byteLength - 9) throw new Error("neural-mll: TNSR tensor header out of bounds");
       const nameIdx = tnsrDV.getUint32(tp, true); tp += 4;
       const dtype = tnsr[tp++]!;
       const rank = tnsrDV.getUint32(tp, true); tp += 4;
+      if (rank > Math.floor((tnsr.byteLength - tp - 20) / 8)) throw new Error("neural-mll: TNSR shape cursor out of bounds");
       const shape: number[] = [];
       let elements = 1;
       for (let r = 0; r < rank; r++) {
+        if (tp > tnsr.byteLength - 8) throw new Error("neural-mll: TNSR shape out of bounds");
         const d = readU64LE(tnsrDV, tp); tp += 8;
+        if (!Number.isSafeInteger(d) || d <= 0 || elements > Number.MAX_SAFE_INTEGER / d) throw new Error("neural-mll: invalid tensor shape");
         shape.push(d);
         elements *= d;
       }
+      if (tp > tnsr.byteLength - 20) throw new Error("neural-mll: TNSR body descriptor out of bounds");
       const bodyOffset = readU64LE(tnsrDV, tp); tp += 8;
       const bodySize = readU64LE(tnsrDV, tp); tp += 8;
       tp += 4;
       const name = strings[nameIdx];
       if (!name) throw new Error("neural-mll: missing STRG name for index " + nameIdx);
+      if (!Number.isSafeInteger(bodyOffset) || !Number.isSafeInteger(bodySize) || bodyOffset > tnsr.byteLength || bodySize > tnsr.byteLength - bodyOffset) {
+        throw new Error(`neural-mll: tensor body out of bounds for ${name}`);
+      }
+      const expectedBodySize = elements * (dtype === MLL_DTYPE_F32 ? 4 : dtype === MLL_DTYPE_F16 ? 2 : 1);
+      if (!Number.isSafeInteger(expectedBodySize) || bodySize !== expectedBodySize) throw new Error(`neural-mll: invalid body size for ${name}`);
       const body = tnsr.subarray(bodyOffset, bodyOffset + bodySize);
       const edv = new DataView(body.buffer, body.byteOffset, body.byteLength);
       const out = new Float32Array(elements);
@@ -266,13 +281,18 @@ const WGSL_MLP_HELPERS = [
         for (let k = 0; k < elements; k++) out[k] = halfToFloat32(edv.getUint16(k * 2, true));
       } else if (dtype === MLL_DTYPE_Q8) {
         storageDTypes[name] = "q8";
+        if (shape.length !== 1 && shape.length !== 2) throw new Error(`neural-mll: Q8 tensor ${name} must be a vector or matrix`);
+        const rows = shape[0]!;
+        const cols = shape.length === 2 ? shape[1]! : 1;
         const rowScales = xwgt.tensor_row_scales ? xwgt.tensor_row_scales[name] : undefined;
-        if (rowScales && rowScales.length > 0 && shape.length === 2) {
-          const rows = shape[0]!;
-          const cols = shape[1]!;
+        const rowScalesValid = rowScales != null && rowScales.length === rows && Array.from(rowScales as ArrayLike<unknown>).every((scale) => Number.isFinite(Number(scale)) && Number(scale) >= 0);
+        const rawTensorScale = xwgt.tensor_scales ? xwgt.tensor_scales[name] : undefined;
+        const tensorScale = rawTensorScale == null ? NaN : Number(rawTensorScale);
+        const tensorScaleValid = Number.isFinite(tensorScale) && tensorScale >= 0;
+        if (!rowScalesValid && !tensorScaleValid) throw new Error(`neural-mll: Q8 tensor ${name} requires valid row scales or tensor scale`);
+        if (rowScalesValid) {
           for (let r = 0; r < rows; r++) {
             const rs = Number(rowScales[r]);
-            if (rs === 0) continue;
             const base = r * cols;
             for (let c = 0; c < cols; c++) {
               const raw = body[base + c]!;
@@ -280,12 +300,9 @@ const WGSL_MLP_HELPERS = [
             }
           }
         } else {
-          const sc = xwgt.tensor_scales ? Number(xwgt.tensor_scales[name] ?? 0) : 0;
-          if (sc !== 0) {
-            for (let k = 0; k < elements; k++) {
-              const raw = body[k]!;
-              out[k] = (raw > 127 ? raw - 256 : raw) * sc;
-            }
+          for (let k = 0; k < elements; k++) {
+            const raw = body[k]!;
+            out[k] = (raw > 127 ? raw - 256 : raw) * tensorScale;
           }
         }
       } else {
@@ -300,8 +317,17 @@ const WGSL_MLP_HELPERS = [
     const inferredDims = w1s && w3s && w1s.length === 2 && w3s.length === 2
       ? [w1s[1]!, w1s[0]!, w3s[1]!, w3s[0]!]
       : xshd.dims;
-    if (!inferredDims || inferredDims.length !== 4) {
+    if (!inferredDims || inferredDims.length !== 4 || inferredDims.some((d) => !Number.isSafeInteger(d) || d <= 0)) {
       throw new Error("neural-mll: cannot infer 4-layer MLP dims");
+    }
+    const [d0, d1, d2, d3] = inferredDims;
+    const expectedShapes: Record<string, number[]> = {
+      w1: [d1!, d0!], b1: [d1!], w2: [d2!, d1!], b2: [d2!], w3: [d3!, d2!], b3: [d3!],
+    };
+    for (const [name, expected] of Object.entries(expectedShapes)) {
+      if (!shapes[name] || shapes[name]!.length !== expected.length || expected.some((dim, idx) => shapes[name]![idx] !== dim)) {
+        throw new Error(`neural-mll: tensor ${name} shape ${JSON.stringify(shapes[name])} != expected ${JSON.stringify(expected)}`);
+      }
     }
     if (expectedDims && !expectedDims.every((v, idx) => v === inferredDims[idx])) {
       throw new Error(`neural-mll: dims mismatch got ${JSON.stringify(inferredDims)}, want ${JSON.stringify(expectedDims)}`);

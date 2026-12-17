@@ -28,7 +28,8 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
   const storage = usage('STORAGE', 128), copyDst = usage('COPY_DST', 8), uniform = usage('UNIFORM', 64);
   const makeBuffer = (label: string, bytes: number, flags: number) => device.createBuffer({ label, size: Math.max(16, bytes), usage: flags });
   const splatBuffer = makeBuffer('gaussian-splats', splatData.byteLength, storage | copyDst);
-  const shBuffer = makeBuffer('gaussian-splat-sh-rest', cloud.shRest ? shPacked.byteLength : 16, storage | copyDst);
+  const shBufferBytes = cloud.shBands === 0 || !cloud.shRest ? 16 : shPacked.byteLength;
+  const shBuffer = makeBuffer('gaussian-splat-sh-rest', shBufferBytes, storage | copyDst);
   const cameraBuffer = makeBuffer('gaussian-splat-camera', 176, uniform | copyDst);
   const paddedCount = Math.max(1, 2 ** Math.ceil(Math.log2(Math.max(1, cloud.count))));
   const keyBuffer = makeBuffer('gaussian-splat-sort-keys', paddedCount * 4, storage);
@@ -37,9 +38,8 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
   for (let i = 0; i < cloud.count; i++) orderInitial[i] = i;
   for (let i = cloud.count; i < paddedCount; i++) orderInitial[i] = 0;
   device.queue.writeBuffer(orderBuffer, 0, orderInitial);
-  for (const [buffer, data] of [[splatBuffer, splatData], [shBuffer, shPacked]] as const) {
-    if (data.byteLength) device.queue.writeBuffer(buffer, 0, data);
-  }
+  device.queue.writeBuffer(splatBuffer, 0, splatData);
+  if (shBufferBytes > 16) device.queue.writeBuffer(shBuffer, 0, shPacked);
   const blend = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } };
   const pipelines = new Map<string, any>();
   const getPipeline = (targetFormat: string, targetDepth: string | undefined, sampleCount: number, specular: boolean) => {
@@ -142,12 +142,13 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
       const keyParams = new Float32Array(20); const keyWords = new Uint32Array(keyParams.buffer); keyWords[0] = n; keyParams.set(view as ArrayLike<number>, 4);
       device.queue.writeBuffer(keyParamsBuffer, 0, keyParams);
       let pass = encoder.beginComputePass({ label: 'gaussian-splat-sort-keys' });
-      pass.setPipeline(keyPipeline); pass.setBindGroup(0, keyGroup); pass.dispatchWorkgroups(Math.ceil(paddedCount / 256)); pass.end();
+      const dispatchCount = Math.min(65535, Math.ceil(paddedCount / 256));
+      pass.setPipeline(keyPipeline); pass.setBindGroup(0, keyGroup); pass.dispatchWorkgroups(dispatchCount); pass.end();
       const sortPass = encoder.beginComputePass({ label: 'gaussian-splat-bitonic-sort' });
       sortPass.setPipeline(sortPipeline);
       for (let stageIndex = 0; stageIndex < sortStages.length; stageIndex++) {
         sortPass.setBindGroup(0, sortGroup, [stageIndex * 256]);
-        sortPass.dispatchWorkgroups(Math.ceil(paddedCount / 256));
+        sortPass.dispatchWorkgroups(dispatchCount);
       }
       sortPass.end();
     },

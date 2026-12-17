@@ -963,8 +963,9 @@ fn ocean_foam(@builtin(global_invocation_id) gid : vec3<u32>) {
       let gz = ((f32((foam.originZ + i32(rv))) + 0.5) * foam.cell);
       let ga = ((gx * fwx) + (gz * fwz));
       let gb = ((gx * fwz) - (gz * fwx));
-      var nsum = 0.0;
-      for (var o : u32 = 0u; (o < 3u); o = (o + 1u)) {
+      if (turb > 0.0) {
+        var nsum = 0.0;
+        for (var o : u32 = 0u; (o < 3u); o = (o + 1u)) {
         var sa = 16.0;
         var sb = 1.6;
         var amp = 0.35;
@@ -995,8 +996,9 @@ fn ocean_foam(@builtin(global_invocation_id) gid : vec3<u32>) {
         let h11 = fract((sin((((12.9898 * (ma + 1.0)) + (78.233 * (mb + 1.0))) + ph)) * 43758.5453));
         nsum = (nsum + (amp * mix(mix(h00, h10, ea), mix(h01, h11, ea), eb)));
       }
-      let nn = clamp(((nsum - 0.25) / 0.5), 0.0, 1.0);
-      wf = clamp(((foam.wakeGain * turb) * (0.55 + (0.9 * nn))), 0.0, 1.0);
+        let nn = clamp(((nsum - 0.25) / 0.5), 0.0, 1.0);
+        wf = clamp(((foam.wakeGain * turb) * (0.55 + (0.9 * nn))), 0.0, 1.0);
+      }
     }
   }
   foamOut[i] = f;

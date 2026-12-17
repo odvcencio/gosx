@@ -250,6 +250,11 @@
       ikRotateVec(v, q[0], q[1], q[2], q[3], fx, fy, fz);
       dx = v[0]; dy = v[1]; dz = v[2];
     }
+    // Apply input weight to the requested turn once, before distributing the
+    // remaining turn across the bones in the chain.
+    ikFromTo(q, 0, fx, fy, fz, dx, dy, dz, weight);
+    ikRotateVec(v, q[0], q[1], q[2], q[3], fx, fy, fz);
+    dx = v[0]; dy = v[1]; dz = v[2];
     const bones = chain.bones, weights = chain.weights;
     let remaining = 0;
     for (let i = 0; i < bones.length; i++) remaining += weights.length ? weights[i] : 1;
@@ -259,7 +264,7 @@
       remaining -= share;
       ikWorldRot(m.world, pivot * 16, ikP, 0);
       ikRotateVec(v, ikP[0], ikP[1], ikP[2], ikP[3], al[0], al[1], al[2]);
-      ikFromTo(q, 0, v[0], v[1], v[2], dx, dy, dz, f * weight);
+      ikFromTo(q, 0, v[0], v[1], v[2], dx, dy, dz, f);
       ikRotateNode(m, bones[i], q, 0);
       // Only the path down to the pivot matters for the next bone; the full
       // subtree refreshes once after the loop.
@@ -364,7 +369,6 @@
       const e = c.input, fb = c.feedback;
       ikTwoBone(m, c.a, c.b, c.c, fb[0], fb[1] + c.offset, fb[2], e.flags & 2 ? e.pole : null, 1);
       if (c.align) {
-        ikWorldRot(m.world, c.c * 16, ikP, 0);
         ikFromTo(ikQ, 0, 0, 1, 0, e.normal[0], e.normal[1], e.normal[2], e.weight);
         ikRotateNode(m, c.c, ikQ, 0);
         ikRefresh(m, c.c);
