@@ -963,8 +963,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-vsm.js.map",
-      "sha256": "b3caed20aad557e80fb37f487546bf8128fa519f57d35468340b44456ff616b7",
-      "size": 91564,
+      "sha256": "cd9d3a96856f4063fa51f5234aab272deccd2c20c0dd93ec2207ff17857c6480",
+      "size": 91586,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true

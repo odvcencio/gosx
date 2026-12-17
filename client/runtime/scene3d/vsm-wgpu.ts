@@ -59,7 +59,7 @@ interface VSMBindings {
 }
 
 type VSMDrawCasters = (pass: any, slot: VSMPhysicalSlot, light: VSMVirtualLight,
-  tile: { index: number; count: number; axis: number }) => boolean | void;
+  tile: { index: number; count: number; axis: number; deferFlush?: boolean }) => boolean | void;
 
 interface VSMController {
   prepare: () => boolean;

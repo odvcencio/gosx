@@ -144,7 +144,7 @@ test('WebGPU splat sort dirtying writes world camera position and transform upda
   const encoder = { beginComputePass() { computePasses++; return { setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} }; } };
   const view = new Float32Array(identity);
   view[12] = -3; view[13] = -4; view[14] = -5;
-  const uniforms = { view: Array.from(view), viewProj: Array.from(view), focal: [320, 240], viewport: [640, 480] };
+  const uniforms = { view: Array.from(view), viewProj: Array.from(view), focal: [320, 240] as [number, number], viewport: [640, 480] as [number, number] };
   splatPass.prepareFrame(encoder, uniforms, uniforms.viewProj, uniforms.view);
   const cameraWrite = writes.find((write) => write.label === 'gaussian-splat-camera')!;
   assert.deepEqual(Array.from(cameraWrite.data.slice(36, 39)), [3, 4, 5], 'camera uniform stores world-space camPos');
