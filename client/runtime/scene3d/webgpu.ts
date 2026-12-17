@@ -7,9 +7,10 @@
 
   // wgpuPackElioSkinVertices packs the Elio skin kernel's input: per vertex, position, normalized weights, clamped joint
   // indices, normal and tangent, 72 bytes. src is [positions, joints, weights, normals, tangents]; padding vertices get weight 1.
-  function wgpuPackElioSkinVertices(src: any[], count: number, paddedCount: number, jointCount: number) {
-    var [positions, joints, weights, normals, tangents] = src, stride = 18, bytes = new Uint8Array(paddedCount * stride * 4);
-    var f32 = new Float32Array(bytes.buffer), u32 = new Uint32Array(bytes.buffer), maxJoint = Math.max(0, jointCount - 1);
+  function wgpuPackElioSkinVertices(src: any[], count: number, paddedCount: number, jointCount: number, out?: Uint8Array) {
+    var [positions, joints, weights, normals, tangents] = src, stride = 18, needBytes = paddedCount * stride * 4;
+    var bytes = !out || out.byteLength < needBytes ? new Uint8Array(needBytes) : out.subarray(0, needBytes);
+    var f32 = new Float32Array(bytes.buffer, bytes.byteOffset, needBytes / 4), u32 = new Uint32Array(bytes.buffer, bytes.byteOffset, needBytes / 4), maxJoint = Math.max(0, jointCount - 1);
     var num = function(v: any, d: number) { if (typeof v !== "number") v = Number(v); return v - v === 0 ? v : d; };
     for (var i = 0; i < paddedCount; i++) {
       var o = i * stride;

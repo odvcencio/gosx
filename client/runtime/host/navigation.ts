@@ -1883,6 +1883,30 @@
     return !(isElement(child, "SCRIPT") && child.hasAttribute(SCRIPT_ROLE) && child.getAttribute("src"));
   }
 
+  function longestIncreasingSubsequencePositions(values: any[]) {
+    const tails: number[] = [];
+    const previous = new Array(values.length).fill(-1);
+    for (let i = 0; i < values.length; i++) {
+      if (values[i] < 0) continue;
+      let low = 0;
+      let high = tails.length;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if (values[tails[mid]] < values[i]) low = mid + 1;
+        else high = mid;
+      }
+      if (low > 0) previous[i] = tails[low - 1];
+      tails[low] = i;
+    }
+    const positions = new Set();
+    let cursor = tails.length ? tails[tails.length - 1] : -1;
+    while (cursor >= 0) {
+      positions.add(cursor);
+      cursor = previous[cursor];
+    }
+    return positions;
+  }
+
   // Reconcile siblings in incoming order. Unique keys may move while keeping
   // identity; unkeyed nodes are reused only in the same position and only
   // when their element type is safe. This intentionally avoids a fuzzy global
@@ -1891,10 +1915,13 @@
     const keyed = uniqueNavigationChildrenByKey(parent);
     const seenIncomingKeys = new Set();
     const incomingChildren = toArray(incomingParent && incomingParent.childNodes).filter(navigatedBodyChildIncluded);
-    let outputIndex = 0;
+    const originalChildren = toArray(parent.childNodes);
+    const desired: any[] = [];
+    const retainedIndices: number[] = [];
 
-    for (const incoming of incomingChildren) {
-      const atPosition = parent.childNodes[outputIndex] || null;
+    for (let outputIndex = 0; outputIndex < incomingChildren.length; outputIndex++) {
+      const incoming = incomingChildren[outputIndex];
+      const atPosition = originalChildren[outputIndex] || null;
       const key = navigationNodeKey(incoming);
       const adopted = reusableNavigationNode(incoming, reused);
       let current: any = null;
@@ -1912,19 +1939,27 @@
       if (current && !adopted && !navigationNodesCanReconcile(current, incoming)) {
         current = null;
       }
-      if (current) {
-        if (current !== atPosition) parent.insertBefore(current, atPosition);
-        if (!adopted) reconcileNavigationNode(current, incoming, baseURL, reused);
-        if (key) keyed.delete(key);
-      } else {
-        const inserted = adoptOrClone(incoming, baseURL, reused);
-        parent.insertBefore(inserted, atPosition);
-      }
-      outputIndex += 1;
+      desired.push({ current, incoming, adopted, key });
+      retainedIndices.push(current && !adopted && current.parentNode === parent ? originalChildren.indexOf(current) : -1);
     }
 
-    while (parent.childNodes.length > outputIndex) {
-      parent.removeChild(parent.childNodes[outputIndex]);
+    const stationary = longestIncreasingSubsequencePositions(retainedIndices);
+    for (const item of desired) {
+      if (item.current && !item.adopted) reconcileNavigationNode(item.current, item.incoming, baseURL, reused);
+      if (item.key) keyed.delete(item.key);
+    }
+    const keep = new Set(desired.filter(item => item.current).map(item => item.current));
+    for (const child of originalChildren) {
+      if (!keep.has(child)) parent.removeChild(child);
+    }
+    let anchor: any = null;
+    for (let i = desired.length - 1; i >= 0; i--) {
+      const item = desired[i];
+      if (!item.current) item.current = adoptOrClone(item.incoming, baseURL, reused);
+      if (!stationary.has(i) || item.current.parentNode !== parent) {
+        if (item.current !== anchor) parent.insertBefore(item.current, anchor);
+      }
+      anchor = item.current;
     }
   }
 

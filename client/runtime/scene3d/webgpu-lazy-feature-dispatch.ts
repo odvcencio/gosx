@@ -74,7 +74,16 @@ function wgpuLazyPostFrame(s: any, encoder: any, f: any): any {
   };
   if ((wgpuLazyFlag(env.wboit) || f.bundle.wboit === true) && !s.postProcessor?.wboitPass) step("wboit_wgpu_api", "renderTransparentPass");
   if (wgpuLazyFlag(env.hairSSS) || (env.areaLights && env.areaLights.length)) step("hair_sss_wgpu_api", "renderHairSSSFrame", { config: env.hairSSS, areaLights: env.areaLights });
-  if (wgpuLazyFlag(env.gi)) step("gi_wgpu_api", "renderGIFrame", { config: env.gi });
+  if (wgpuLazyFlag(env.gi)) {
+    const postSSR = s.postProcessor?.ssrPost || f?.ssrPost;
+    const info = postSSR?.hizInfo?.() || f?.ssrHiZInfo || null;
+    const dims = info || postSSR;
+    const mipCount = info?.mipCount || f?.sharedHiZMipCount || dims?.hizMipCount?.();
+    const width = info?.width || f?.sharedHiZWidth || dims?.hizDims?.()?.[0];
+    const height = info?.height || f?.sharedHiZHeight || dims?.hizDims?.()?.[1];
+    step("gi_wgpu_api", "renderGIFrame", { config: env.gi, sharedHiZView: info?.view || f?.sharedHiZView || dims?.hizView?.(),
+      sharedHiZMipCount: mipCount, sharedHiZWidth: width, sharedHiZHeight: height });
+  }
   if (wgpuLazyFlag(env.pathTracer)) step("pathtracer_wgpu_api", "renderPathTracerFrame", { config: env.pathTracer, historyViewProj: f.historyViewProj });
   const elioVFX = wgpuLazyFlag(env.elioVFX);
   // Producers may own storage-only views or progressive history. Copy back

@@ -132,7 +132,8 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   // Wave 4A: height-correlated Smith GGX BRDF, ortho PCSS + rotated shadow disk, equirect V-coord fix, early alpha-cutoff discard, unlit sRGB encode, hemisphere specular fallback, and frosted transmission env LOD.
   // Wave 5: post-normal-map gosxSpecularRoughness and high-gloss distributionGGX.
   // Wave 6: remove dead shadowAtlasParaboloid branch from embedded WGSL_SHADOW_ATLAS_SAMPLE (point lights always use cube-face tiles).
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "b115306958415da23b1c82b4ea425b34a228d377fa5d69be78131936f6ab1151");
+  // Wave 9: PCSS blocker search and rotated 12-tap Vogel-disk PCF in WGSL_SHADOW_ATLAS_SAMPLE.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "d6bc58aa1dff5d4eade918f4f288c195993f11ba2654635ae807bdc6e411cd89");
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);

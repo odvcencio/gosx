@@ -495,8 +495,10 @@ func (p *Probe) NeedsCrowds() bool {
 }
 
 // NeedsWaterSystems reports whether the scene declares at least one
-// WaterSystems entry, in either accepted props shape. Only such a scene
-// fetches bootstrap-feature-scene3d-webgpu-water.js or
+// WaterSystems entry, in either accepted props shape. This is deliberately
+// independent of NeedsOceanFFT: flat/ordinary water uses the water feature
+// chunks, while only Environment.Ocean.Spectrum opts into ocean-fft.
+// Only such a scene fetches bootstrap-feature-scene3d-webgpu-water.js or
 // bootstrap-feature-scene3d-control-forms.js.
 func (p *Probe) NeedsWaterSystems() bool {
 	return p != nil && (len(p.WaterSystems) > 0 || p.Scene.NeedsWaterSystems())
@@ -596,10 +598,11 @@ func (p *Probe) NeedsClusteredLighting() bool {
 	return p != nil && (p.Environment.ClusteredLighting || p.Scene.NeedsClusteredLighting())
 }
 
-// NeedsOceanFFT reports whether the scene's ocean carries a wave spectrum, in
-// either accepted props shape. Only such a scene fetches the spectral ocean chunk.
+// NeedsOceanFFT reports whether the scene's ocean carries an active wave
+// spectrum, in either accepted props shape. Falsy spectrum placeholders (such
+// as false or 0) do not opt into spectral simulation.
 func (p *Probe) NeedsOceanFFT() bool {
-	return p != nil && (p.Environment.Ocean.Spectrum.NonNull || p.Scene.NeedsOceanFFT())
+	return p != nil && (p.Environment.Ocean.Spectrum.Truthy || p.Scene.NeedsOceanFFT())
 }
 
 // NeedsElioGraphs reports whether the scene uses any Elio pass graph (either an

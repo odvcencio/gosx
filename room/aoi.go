@@ -1,8 +1,8 @@
 package room
 
 import (
+	"container/heap"
 	"math"
-	"sort"
 
 	"m31labs.dev/gosx/room/wire"
 )
@@ -72,10 +72,36 @@ type aoiCandidate struct {
 	always   bool
 }
 
-// SpatialAOI maintains a uniform spatial hash grid over entities and a
-// per-client priority accumulator so bandwidth-constrained rooms replicate
-// nearby, high-priority entities first while preventing starvation of deferred
-// entities.
+type aoiCandidates struct {
+	items    []aoiCandidate
+	entities []AOIEntity
+}
+
+func (h aoiCandidates) Len() int { return len(h.items) }
+func (h aoiCandidates) Less(i, j int) bool {
+	a, b := h.items[i], h.items[j]
+	if a.always != b.always {
+		return a.always
+	}
+	if a.accum != b.accum {
+		return a.accum > b.accum
+	}
+	return h.entities[a.idx].ID < h.entities[b.idx].ID
+}
+func (h aoiCandidates) Swap(i, j int)   { h.items[i], h.items[j] = h.items[j], h.items[i] }
+func (h *aoiCandidates) Push(value any) { h.items = append(h.items, value.(aoiCandidate)) }
+func (h *aoiCandidates) Pop() any {
+	last := len(h.items) - 1
+	value := h.items[last]
+	h.items = h.items[:last]
+	return value
+}
+
+type aoiScratch struct {
+	candidates []aoiCandidate
+	relevant   map[uint32]struct{}
+}
+
 type SpatialAOI struct {
 	cfg      AOIConfig
 	entities []AOIEntity
@@ -83,15 +109,17 @@ type SpatialAOI struct {
 	wide     []int
 	always   []int
 	accum    map[string]map[uint32]float64
+	scratch  map[string]*aoiScratch
 	stats    AOIStats
 }
 
 // NewSpatialAOI constructs a SpatialAOI filter with cfg.
 func NewSpatialAOI(cfg AOIConfig) *SpatialAOI {
 	return &SpatialAOI{
-		cfg:   cfg.normalized(),
-		grid:  make(map[aoiCell][]int),
-		accum: make(map[string]map[uint32]float64),
+		cfg:     cfg.normalized(),
+		grid:    make(map[aoiCell][]int),
+		accum:   make(map[string]map[uint32]float64),
+		scratch: make(map[string]*aoiScratch),
 	}
 }
 
@@ -157,6 +185,7 @@ func (a *SpatialAOI) UpdateEntities(entities []AOIEntity) {
 // ForgetClient drops accumulated priority state for a disconnected client.
 func (a *SpatialAOI) ForgetClient(clientID string) {
 	delete(a.accum, clientID)
+	delete(a.scratch, clientID)
 }
 
 func uvarintSize(v uint64) int {
@@ -192,8 +221,17 @@ func (a *SpatialAOI) SelectForObserver(clientID string, observerPos [3]float64, 
 	minCZ := clampGridCoord(math.Floor((observerPos[2] - radius) * invCell))
 	maxCZ := clampGridCoord(math.Floor((observerPos[2] + radius) * invCell))
 
-	candidates := make([]aoiCandidate, 0, 32)
-	relevant := make(map[uint32]struct{}, 32)
+	scratch := a.scratch[clientID]
+	if scratch == nil {
+		scratch = &aoiScratch{
+			candidates: make([]aoiCandidate, 0, 32),
+			relevant:   make(map[uint32]struct{}),
+		}
+		a.scratch[clientID] = scratch
+	}
+	candidates := scratch.candidates[:0]
+	relevant := scratch.relevant
+	clear(relevant)
 
 	consider := func(idx int) {
 		e := &a.entities[idx]
@@ -203,11 +241,12 @@ func (a *SpatialAOI) SelectForObserver(clientID string, observerPos [3]float64, 
 		dx := e.Pos[0] - observerPos[0]
 		dy := e.Pos[1] - observerPos[1]
 		dz := e.Pos[2] - observerPos[2]
-		dist := math.Sqrt(dx*dx + dy*dy + dz*dz)
+		distSq := dx*dx + dy*dy + dz*dz
 		maxDist := radius + max(e.Radius, 0)
-		if !e.AlwaysRelevant && dist > maxDist {
+		if !e.AlwaysRelevant && distSq > maxDist*maxDist {
 			return
 		}
+		dist := math.Sqrt(distSq)
 		relevant[e.ID] = struct{}{}
 
 		prio := e.Priority
@@ -277,22 +316,15 @@ func (a *SpatialAOI) SelectForObserver(clientID string, observerPos [3]float64, 
 
 	culled = len(a.entities) - len(candidates)
 
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].always != candidates[j].always {
-			return candidates[i].always
-		}
-		if candidates[i].accum != candidates[j].accum {
-			return candidates[i].accum > candidates[j].accum
-		}
-		return a.entities[candidates[i].idx].ID < a.entities[candidates[j].idx].ID
-	})
-
 	budget := a.cfg.ByteBudget
-	for _, c := range candidates {
+	ordered := aoiCandidates{items: candidates, entities: a.entities}
+	heap.Init(&ordered)
+	for ordered.Len() > 0 {
 		if a.cfg.MaxEntities > 0 && len(dst) >= a.cfg.MaxEntities {
-			deferred++
-			continue
+			deferred += ordered.Len()
+			break
 		}
+		c := heap.Pop(&ordered).(aoiCandidate)
 		if usedBytes+c.byteSize > budget && !c.always {
 			deferred++
 			continue
@@ -301,6 +333,7 @@ func (a *SpatialAOI) SelectForObserver(clientID string, observerPos [3]float64, 
 		usedBytes += c.byteSize
 		clientAccum[a.entities[c.idx].ID] = 0
 	}
+	scratch.candidates = candidates[:0]
 
 	a.stats.Snapshots++
 	a.stats.EntitiesConsidered += uint64(len(a.entities))

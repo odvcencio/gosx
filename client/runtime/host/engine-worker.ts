@@ -1339,7 +1339,8 @@
       if (options && typeof options === "object") {
         sent = Object.assign({}, options);
         var fb: any = sent.fallbackPoseFrame;
-        if (fb && typeof fb === "object" && !(fb instanceof ArrayBuffer) && fb.buffer) { sent.fallbackPoseFrame = ownedBuffer(fb); transfer.push(sent.fallbackPoseFrame); }
+        if (fb && typeof fb === "object" && !(fb instanceof ArrayBuffer) && fb.buffer) sent.fallbackPoseFrame = ownedBuffer(fb);
+        if (sent.fallbackPoseFrame instanceof ArrayBuffer && transfer.indexOf(sent.fallbackPoseFrame) < 0) transfer.push(sent.fallbackPoseFrame);
       }
       post({ t: "frame", kind: kind, target: String(target), buf: buf, options: sent }, transfer);
     }

@@ -25,6 +25,30 @@ async function litCreateWebGPU(canvas: HTMLCanvasElement): Promise<LitDriver | n
   interface Pipeline { pipeline: LitGPUPipeline; buffer: LitGPUBuffer | null; samplers: readonly object[] }
   const pipelines = new Map<LitScreenMaterial, Map<string, Promise<Pipeline>>>();
   const buffers = new Set<LitGPUBuffer>();
+  let textureViews = new WeakMap<LitTexture, object>();
+  let textureBindings = new WeakMap<LitTexture, Set<{ pipeline: LitGPUPipeline; key: string; textures: LitTexture[] }>>();
+  let viewIDs = new WeakMap<object, number>();
+  const bindGroups = new Map<LitGPUPipeline, Map<string, object>>();
+  let nextViewID = 1;
+  function textureView(texture: LitTexture): object {
+    let view = textureViews.get(texture);
+    if (!view) { view = texture.createView(); textureViews.set(texture, view); }
+    return view;
+  }
+  function viewID(view: object): number {
+    let id = viewIDs.get(view);
+    if (!id) { id = nextViewID++; viewIDs.set(view, id); }
+    return id;
+  }
+  function invalidateTexture(texture: LitTexture): void {
+    textureViews.delete(texture);
+    const uses = textureBindings.get(texture);
+    if (uses) for (const use of uses) {
+      bindGroups.get(use.pipeline)?.delete(use.key);
+      for (const other of use.textures) textureBindings.get(other)?.delete(use);
+    }
+    textureBindings.delete(texture);
+  }
   let closed = false;
   d.lost.then(info => {
     if (!closed) canvas.dispatchEvent(new CustomEvent("gosx:lit2d:lost", { detail: { message: info.message } }));
@@ -76,7 +100,7 @@ async function litCreateWebGPU(canvas: HTMLCanvasElement): Promise<LitDriver | n
       // textures cannot receive queue.writeTexture; R1 never uploads them.
       const usage = spec.format === "depth24plus" ? 4 | 16 : 1 | 2 | 4 | (spec.sampledOnly ? 0 : 16);
       const texture = d.createTexture({ label: "lit2d/" + name, size: [spec.width, spec.height, 1], format: spec.format, usage });
-      return { ...spec, name, texture, bytes: spec.width * spec.height * LIT_FORMAT_BYTES[spec.format], destroy() { texture.destroy(); } };
+      return { ...spec, name, texture, bytes: spec.width * spec.height * LIT_FORMAT_BYTES[spec.format], destroy() { invalidateTexture(texture); texture.destroy(); } };
     },
     upload(target, bytes) {
       if (!target.texture || bytes.byteLength !== target.bytes || target.format === "depth24plus") throw new Error("lit2d: invalid upload");
@@ -97,19 +121,38 @@ async function litCreateWebGPU(canvas: HTMLCanvasElement): Promise<LitDriver | n
       if (closed) throw new Error("lit2d: device disposed");
       const width = target?.width ?? canvas.width, height = target?.height ?? canvas.height;
       const entries: object[] = [];
+      const inputTextures: LitTexture[] = [];
+      const inputViews: object[] = [];
       if (p.buffer) {
         d.queue.writeBuffer(p.buffer, 0, litScreenUniforms(material.layout, uniforms, width, height));
         entries.push({ binding: material.layout.wgsl.binding, resource: { buffer: p.buffer } });
       }
       material.layout.textures.forEach((t, i) => {
         const input = inputs[t.name]; if (!input?.texture) throw new Error("lit2d: missing texture " + t.name);
-        entries.push({ binding: t.wgsl.textureBinding, resource: input.texture.createView() });
+        const view = textureView(input.texture);
+        inputTextures.push(input.texture); inputViews.push(view);
+        entries.push({ binding: t.wgsl.textureBinding, resource: view });
         entries.push({ binding: t.wgsl.samplerBinding, resource: p.samplers[i] });
       });
       const encoder = d.createCommandEncoder();
-      const pass = encoder.beginRenderPass({ colorAttachments: [{ view: (target?.texture ?? context.getCurrentTexture()).createView(), loadOp: "load", storeOp: "store" }],
-        ...(depth?.texture ? { depthStencilAttachment: { view: depth.texture.createView(), depthLoadOp: depth.depthInitialized ? "load" : "clear", depthClearValue: 1, depthStoreOp: "store" } } : {}) });
-      pass.setPipeline(p.pipeline); pass.setBindGroup(0, d.createBindGroup({ layout: p.pipeline.getBindGroupLayout(0), entries }));
+      const pass = encoder.beginRenderPass({ colorAttachments: [{ view: textureView(target?.texture ?? context.getCurrentTexture()), loadOp: "load", storeOp: "store" }],
+        ...(depth?.texture ? { depthStencilAttachment: { view: textureView(depth.texture), depthLoadOp: depth.depthInitialized ? "load" : "clear", depthClearValue: 1, depthStoreOp: "store" } } : {}) });
+      pass.setPipeline(p.pipeline);
+      let groups = bindGroups.get(p.pipeline);
+      if (!groups) { groups = new Map(); bindGroups.set(p.pipeline, groups); }
+      const groupKey = inputViews.map(viewID).join(",");
+      let group = groups.get(groupKey);
+      if (!group) {
+        group = d.createBindGroup({ layout: p.pipeline.getBindGroupLayout(0), entries });
+        groups.set(groupKey, group);
+        const use = { pipeline: p.pipeline, key: groupKey, textures: Array.from(new Set(inputTextures)) };
+        for (const texture of use.textures) {
+          let uses = textureBindings.get(texture);
+          if (!uses) { uses = new Set(); textureBindings.set(texture, uses); }
+          uses.add(use);
+        }
+      }
+      pass.setBindGroup(0, group);
       pass.draw(3); pass.end(); d.queue.submit([encoder.finish()]);
       if (depth) depth.depthInitialized = true;
     },
@@ -133,6 +176,6 @@ async function litCreateWebGPU(canvas: HTMLCanvasElement): Promise<LitDriver | n
         buffer.unmap(); return bytes;
       } finally { buffer.destroy(); }
     },
-    dispose() { closed = true; for (const buffer of buffers) buffer.destroy(); buffers.clear(); pipelines.clear(); context.unconfigure(); if (owned) d.destroy(); },
+    dispose() { closed = true; for (const buffer of buffers) buffer.destroy(); buffers.clear(); pipelines.clear(); bindGroups.clear(); textureViews = new WeakMap(); textureBindings = new WeakMap(); viewIDs = new WeakMap(); context.unconfigure(); if (owned) d.destroy(); },
   };
 }

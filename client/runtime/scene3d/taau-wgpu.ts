@@ -515,7 +515,7 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
       runPass("dilate", "dilate", dilatePipeline, dilateLayout, [pb, resolvedDepth, velView, dilatedVelViewObj], rw, rh);
       runPass("reactive", "reactive:" + prevIdx, reactivePipeline, reactiveLayout, [pb, frame.colorView, dilatedVelViewObj, frame.reactiveView || fallbackReactiveViewObj, lumaViews[prevIdx], reactiveViewObj, linearSampler], rw, rh);
       runPass("accumulate", "accum:" + dstIdx, accumPipeline, accumLayout, [pb, frame.colorView, historyViews[prevIdx], dilatedVelViewObj, reactiveViewObj, linearSampler, historyViews[dstIdx], lumaViews[dstIdx]], ow, oh);
-      if (cfg.enableRCAS !== false) {
+      if (cfg.enableRCAS !== false && (cfg.sharpness ?? 0.6) > 0) {
         runPass("rcas", "rcas:" + dstIdx, rcasPipeline, rcasLayout, [pb, historyViews[dstIdx], rcasViewObj], ow, oh);
         finalOutputView = rcasViewObj; finalOutputTexture = rcasTex;
       } else {

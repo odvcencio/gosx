@@ -358,32 +358,29 @@ type enqueueBatch struct {
 
 func (h *Hub) fanout(payload []byte, binary bool, predicate func(*Client) bool) (sent, dropped int) {
 	h.mu.RLock()
-	if h.observers.Load() != nil {
-		return h.observedFanoutLocked(payload, binary, predicate)
-	}
-	// Keep the ordinary path out of the sampled fanout's scratch frame.
+	clients := make([]*Client, 0, len(h.clients))
 	for _, c := range h.clients {
-		if predicate != nil && !predicate(c) {
-			continue
-		}
-		accepted, full := c.enqueue(payload, binary, nil)
-		if accepted {
-			sent++
-		}
-		if full {
-			dropped++
+		if predicate == nil || predicate(c) {
+			clients = append(clients, c)
 		}
 	}
+	observed := h.observers.Load() != nil
 	h.mu.RUnlock()
-	return
-}
 
-func (h *Hub) observedFanoutLocked(payload []byte, binary bool, predicate func(*Client) bool) (sent, dropped int) {
-	var batch enqueueBatch
-	for _, c := range h.clients {
-		if predicate != nil && !predicate(c) {
-			continue
+	if !observed {
+		for _, c := range clients {
+			accepted, full := c.enqueue(payload, binary, nil)
+			if accepted {
+				sent++
+			}
+			if full {
+				dropped++
+			}
 		}
+		return
+	}
+	var batch enqueueBatch
+	for _, c := range clients {
 		accepted, full := c.enqueue(payload, binary, &batch)
 		if accepted {
 			sent++
@@ -392,7 +389,6 @@ func (h *Hub) observedFanoutLocked(payload []byte, binary bool, predicate func(*
 			dropped++
 		}
 	}
-	h.mu.RUnlock()
 	h.publishBatch(&batch, binary, len(payload))
 	return
 }
