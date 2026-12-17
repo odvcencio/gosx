@@ -129,7 +129,7 @@ const RUNTIME = loadRuntimeModules([
   "neural-ibl-wgpu.ts",
 ]);
 
-test("naga validates all Scene3D ML WGSL shaders and storage buffer limits <= 8", (t) => {
+test("naga validates all Scene3D ML WGSL shaders and storage buffer limits <= 8", (t: { skip: (message?: string) => void }) => {
   const wgslShaders: Array<[string, string]> = [
     ["neural-denoise-temporal", RUNTIME.win.__gosx_scene3d_neural_denoise_api.WGSL_NEURAL_DENOISE_TEMPORAL],
     ["neural-upscale-2x", RUNTIME.win.__gosx_scene3d_neural_denoise_api.WGSL_NEURAL_UPSCALE_2X],
