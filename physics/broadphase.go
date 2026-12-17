@@ -79,6 +79,9 @@ type SpatialHash struct {
 	// staticFree lists slots a removed static collider left behind, so a
 	// later static collider reuses the slot instead of growing the array.
 	staticFree []int32
+	// staticVisited counts unique static slots touched this build, allowing
+	// pruneStatic to detect removals without scanning when every slot was seen.
+	staticVisited int
 
 	pairs []ColliderPair
 	// pairKeys is the raw (pre-dedupe) candidate list, packed as two side IDs
@@ -124,6 +127,7 @@ func (s *SpatialHash) Rebuild(colliders []*Collider) {
 	s.reset(len(colliders))
 	s.built++
 	build := s.built
+	s.staticVisited = 0
 
 	for _, collider := range colliders {
 		if collider == nil {
@@ -217,11 +221,15 @@ func (s *SpatialHash) syncStatic(collider *Collider, aabb AABB, build uint64) {
 		slot = s.allocStaticSlot()
 		s.staticSlot[collider] = slot
 		s.staticEntries[slot] = spatialEntry{collider: collider, aabb: aabb, touchedBuild: build, treeLeaf: dbvhNull, smallTreeLeaf: dbvhNull}
+		s.staticVisited++
 		s.insertStatic(slot, aabb)
 		return
 	}
 
 	entry := &s.staticEntries[slot]
+	if entry.touchedBuild != build {
+		s.staticVisited++
+	}
 	entry.touchedBuild = build
 	if entry.collider == collider && entry.aabb == aabb {
 		// Unchanged: skip the cell map entirely. This is the case a static
@@ -335,6 +343,9 @@ func removeInt32Value(list []int32, v int32) []int32 {
 // for the (normally zero) slots that actually left. Slots are visited in index
 // order, so the free list is the same on every run.
 func (s *SpatialHash) pruneStatic(build uint64) {
+	if s.staticVisited == len(s.staticSlot) {
+		return
+	}
 	if len(s.staticSlot) == 0 {
 		return
 	}

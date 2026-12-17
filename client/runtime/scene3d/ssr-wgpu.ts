@@ -112,28 +112,31 @@ const WGSL_SSR_TRACE_FRAGMENT = [
   "    var hitT = 0.0;",
   "    var hitUV = vec2f(0.0);",
   "    var hit = false;",
-  "    let hizMip = select(0, 1, params.settings2.y > 1.5);",
-  "    for (var i = 1; i <= maxSteps; i = i + 1) {",
-  "        let frac = (f32(i) - 0.5 + jitter * 0.5) / f32(maxSteps);",
-  "        let curT = frac * maxDist;",
+  "    let maxMip = max(0, min(4, i32(params.settings2.y) - 1));",
+  "    var mip = maxMip;",
+  "    let baseStep = maxDist / f32(maxSteps);",
+  "    var curT = baseStep * (0.5 + jitter * 0.5);",
+  "    for (var i = 0; i < maxSteps && curT <= maxDist; i = i + 1) {",
   "        let sampleView = rayStart + R * curT;",
   "        if (sampleView.z >= -0.05) { break; }",
   "        let proj = ssrProjectUVDepth(sampleView);",
   "        if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0 || proj.z < 0.0 || proj.z > 1.0) { break; }",
-  "        let hizDepth = ssrReadHiZ(proj.xy, hizMip);",
-  "        if (proj.z > hizDepth) {",
+  "        let hizDepth = ssrReadHiZ(proj.xy, mip);",
+  "        let potentialHit = proj.z > hizDepth - thickness * 0.01;",
+  "        if (potentialHit && mip > 0) {",
+  "            mip = mip - 1;",
+  "        } else if (potentialHit) {",
   "            let finePx = clamp(vec2i(proj.xy * vec2f(dims)), vec2i(0), dims - vec2i(1));",
   "            let fineDepth = textureLoad(depthTex, finePx, 0);",
   "            let sceneViewZ = ssrViewPos(proj.xy, fineDepth).z;",
   "            let deltaZ = sceneViewZ - sampleView.z;",
   "            if (deltaZ >= 0.0 && deltaZ < thickness && fineDepth < 0.99999) {",
-  "                hit = true;",
-  "                hitT = curT;",
-  "                hitUV = proj.xy;",
-  "                break;",
+  "                hit = true; hitT = curT; hitUV = proj.xy; break;",
   "            }",
+  "            prevT = curT; curT += baseStep; mip = maxMip;",
+  "        } else {",
+  "            prevT = curT; curT += baseStep * exp2(f32(mip)); mip = maxMip;",
   "        }",
-  "        prevT = curT;",
   "    }",
   "    if (hit && binarySteps > 0) {",
   "        var lo = prevT;",
@@ -186,12 +189,13 @@ const WGSL_SSR_RESOLVE_FRAGMENT = [
   "        // IBL fallback: miss or off-screen rays preserve existing scene/IBL lighting.",
   "        return baseColor;",
   "    }",
-  "    let coneRadius = clamp(params.settings0.w * hit.b * 12.0, 0.0, 8.0);",
+  "    let coneRadius = clamp(params.settings0.w * hit.b * 16.0, 0.0, 12.0);",
+  "    let mipLevel = clamp(hit.b * 4.0, 0.0, 4.0);",
   "    let texel = params.settings0.xy;",
   "    var reflSum = vec3f(0.0); var wSum = 0.0;",
   "    for (var i = 0u; i < 5u; i = i + 1u) {",
   "        let suv = clamp(hit.xy + SSR_DISK[i] * texel * coneRadius, vec2f(0.0), vec2f(1.0));",
-  "        let tap = max(textureSampleLevel(inputTex, linearSamp, suv, 0.0).rgb, vec3f(0.0)); let tw = select(1.0, 2.0, i == 0u) / (1.0 + max(tap.r, max(tap.g, tap.b))); reflSum += tap * tw; wSum += tw;",
+  "        let tap = max(textureSampleLevel(inputTex, linearSamp, suv, mipLevel).rgb, vec3f(0.0)); let tw = select(1.0, 2.0, i == 0u) / (1.0 + max(tap.r, max(tap.g, tap.b))); reflSum += tap * tw; wSum += tw;",
   "    }",
   "    let reflColor = reflSum / max(wSum, 1e-4);",
   "    let blendW = clamp(confidence * params.settings0.z, 0.0, 0.95);",
@@ -263,7 +267,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
     tracePipeline: null, traceLayout: null, resolvePipeline: null, resolveLayout: null,
     paramBuffer: null, resolveParamBuffer: null, hizTexture: null, hizViews: [],
     hizAllView: null, hitTexture: null, hitView: null, linearSampler: null,
-    curW: 0, curH: 0, hizMipCount: 1, frameCounter: 0, disposed: false, bgs: {},
+    curW: 0, curH: 0, hizMipCount: 1, frameCounter: 0, latestHiZFrame: null, disposed: false, bgs: {},
   };
   const invProj = new Float32Array(16), traceParams = new Float32Array(44), resolveParams = new Float32Array(4);
   const fns = ssrCreateHelperFns(helpers);
@@ -274,7 +278,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
     if (st.hizTexture) st.hizTexture.destroy();
     if (st.hitTexture) st.hitTexture.destroy();
     st.bgs = {};
-    st.hizMipCount = Math.max(1, Math.min(2, Math.floor(Math.log2(Math.max(2, width, height)))));
+    st.hizMipCount = Math.max(1, Math.min(6, Math.floor(Math.log2(Math.max(2, width, height)))));
     st.hizTexture = device.createTexture({
       label: "gosx-ssr-hiz", size: [width, height, 1], mipLevelCount: st.hizMipCount,
       format: "r32float", usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
@@ -294,6 +298,10 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
     prepare: function(outputFormat: string = "rgba16float") {
       if (!st.disposed) ssrEnsurePipelines(st, resources().device, outputFormat, helpers);
     },
+    hizView: function() { return st.hizAllView; },
+    hizMipCount: function() { return st.hizMipCount; },
+    hizDims: function() { return [st.curW, st.curH]; },
+    hizInfo: function() { return st.latestHiZFrame; },
     apply: function(encoder: any, inputView: any, outputView: any, depthView: any, effect: any, camera: any, opts: any) {
       if (st.disposed || !encoder || !inputView || !outputView || !depthView) return false;
       const o = opts || {}, ef = effect || {}, nr = o.normalRoughnessView || st.fallbackNRView;
@@ -303,6 +311,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       ensureTargets(device, w, h);
       st.frameCounter = (st.frameCounter + 1) & 1023;
       ssrRunHiZ(st, device, encoder, depthView, w, h, requirePipeline);
+      st.latestHiZFrame = { frame: o.frameIndex ?? st.frameCounter, width: w, height: h, view: st.hizAllView, mipCount: st.hizMipCount };
 
       const proj = o.projMatrix?.length >= 16 ? o.projMatrix : wgpuGTAODefaultProjection(camera, w / Math.max(1, h));
       wgpuGTAOInvertMat4(proj, invProj);
@@ -340,7 +349,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       st.disposed = true;
       for (const r of [st.fallbackNRTex, st.hizTexture, st.hitTexture, st.paramBuffer, st.resolveParamBuffer]) r?.destroy?.();
       st.fallbackNRTex = st.fallbackNRView = st.hizTexture = st.hizAllView = st.hitTexture = st.hitView = st.paramBuffer = st.resolveParamBuffer = null;
-      st.hizViews = []; st.bgs = {};
+      st.hizViews = []; st.bgs = {}; st.latestHiZFrame = null;
       st.hizInitPipeline = st.hizMipPipeline = st.tracePipeline = st.resolvePipeline = null;
     },
   };

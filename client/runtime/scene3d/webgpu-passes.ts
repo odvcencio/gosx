@@ -796,19 +796,22 @@
   }
 
   // webGPUElioSkinVertexBuffer returns the GPU copy of a mesh's packed skin input. The bytes are packed from the source
-  // attributes, uploaded once and dropped: the cache keeps only the source arrays, which rebuild them after a device loss.
+  // attributes into renderer-owned scratch, uploaded once and dropped from geometry: no CPU copy stays on the geometry.
   function webGPUElioSkinVertexBuffer(meshState: any, device: any, obj: any, count: number, paddedCount: number, jointCount: number) {
     var vertices = obj && obj.vertices;
     // Same source defaults the CPU draw path used before skinning moved to
     // the compute pass: normals fall back to +Z, tangents to (1,0,0,w=1).
     var key = [webGPUDirectAttribute(obj, "positions", count, 3), webGPUDirectAttribute(obj, "joints", count, 4),
       webGPUDirectAttribute(obj, "weights", count, 4), webGPUDefaultAttributeData(meshState, obj, "normals", count, 3, [0, 0, 1]),
-      webGPUDefaultAttributeData(meshState, obj, "tangents", count, 4, [1, 0, 0, 1]), count, paddedCount, jointCount];
+      webGPUDefaultAttributeData(meshState, obj, "tangents", count, 4, [1, 0, 0, 1]), webGPUDirectAttribute(obj, "uvs", count, 2),
+      count, paddedCount, jointCount, obj.geometryRevision];
     if (!vertices || !key[0] || !key[1] || !key[2] || !key[3] || !key[4] || count <= 0 || paddedCount <= 0) return null;
     var cache = vertices._gosxWGPUElioSkinVertexData;
     var buffer = cache && meshState.pointsEntryGPUBuffers.has(cache.buffer) ? cache.buffer : null;
     if (buffer && wgpuSameItems(cache.key, key)) return buffer;
-    var bytes = wgpuPackElioSkinVertices(key, count, paddedCount, jointCount);
+    var scratch = meshState._gosxPackedElioSkinScratch;
+    var bytes = wgpuPackElioSkinVertices(key, count, paddedCount, jointCount, scratch);
+    if (!scratch || scratch.byteLength < bytes.byteLength) meshState._gosxPackedElioSkinScratch = bytes;
     if (buffer && wgpuTrackedBufferSize(buffer) !== bytes.byteLength) { meshState.pointsEntryGPUBuffers.delete(buffer); buffer.destroy(); buffer = null; } // exact size: the kernel counts vertices by arrayLength(&verts)
     if (!buffer) buffer = wgpuCreateTrackedBuffer(meshState, device, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, bytes.byteLength);
     device.queue.writeBuffer(buffer, 0, bytes);

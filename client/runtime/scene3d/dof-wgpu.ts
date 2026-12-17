@@ -2,7 +2,7 @@
 // the WebGL2 pass, so one DOF{FocusDistance, Aperture, MaxBlur} looks the same
 // on both backends. Depth is linearized from the [0, 1] depth buffer (WebGPU
 // and remapped GL projections store the same value, f(1 - n/z)/(f - n)).
-// DOFParams: focusDistance, aperture, maxBlur, near, texelSize.xy, far, pad.
+// DOFParams: focusDistance, aperture, maxBlur, near, texelSize.xy, far, blades.
 // Kept as an array of lines like the other WebGPU post shaders.
 var WGSL_POST_DOF_FRAGMENT = [
   "struct DOFParams {",
@@ -12,7 +12,7 @@ var WGSL_POST_DOF_FRAGMENT = [
   "    near: f32,",
   "    texelSize: vec2f,",
   "    far: f32,",
-  "    _pad: f32,",
+  "    blades: f32,",
   "};",
   "@group(0) @binding(0) var inputTex: texture_2d<f32>;",
   "@group(0) @binding(1) var inputSamp: sampler;",
@@ -36,24 +36,21 @@ var WGSL_POST_DOF_FRAGMENT = [
   "if (maxBlur < 0.5) { return vec4f(color, centerSample.a); }",
   "let centerDepth = linearDepthAt(uv);",
   "let centerCoC = cocOf(centerDepth, maxBlur);",
-  "var total = 1.0;",
-  "let stride = maxBlur * maxBlur / f32(2 * DOF_TAPS);",
-  "var radius = stride;",
-  "var angle = 0.0;",
+  "var colorSum = color * (1.0 + max(dot(color, vec3f(0.2126, 0.7152, 0.0722)) - 1.0, 0.0) * 1.5); var weightSum = 1.0 + max(dot(color, vec3f(0.2126, 0.7152, 0.0722)) - 1.0, 0.0) * 1.5;",
+  "let stride = maxBlur * maxBlur / f32(2 * DOF_TAPS); let blades = params.blades; let n = clamp(blades, 3.0, 12.0); var baseRadius = stride; var angle = 0.0;",
   "for (var i = 0; i < DOF_TAPS; i = i + 1) {",
-  "if (radius >= maxBlur) { break; }",
-  "let tapUV = uv + vec2f(cos(angle), sin(angle)) * params.texelSize * radius;",
+  "if (baseRadius >= maxBlur) { break; }",
+  "let sector = 6.2831853 / n; let sectorAngle = angle - floor(angle / sector + 0.5) * sector; let rScale = select(1.0, cos(3.14159265 / n) / cos(sectorAngle), blades >= 3.0); let radius = baseRadius * rScale; let tapUV = uv + vec2f(cos(angle), sin(angle)) * params.texelSize * radius;",
   "let rawSample = textureSampleLevel(inputTex, inputSamp, tapUV, 0.0).rgb;",
   "let sampleColor = clamp(select(vec3f(0.0), rawSample, rawSample == rawSample), vec3f(0.0), vec3f(64.0));",
   "let sampleDepth = linearDepthAt(tapUV);",
   "var sampleCoC = cocOf(sampleDepth, maxBlur);",
   "if (sampleDepth > centerDepth) { sampleCoC = min(sampleCoC, centerCoC * 2.0); }",
-  "color = color + mix(color / total, sampleColor, smoothstep(radius - 0.5, radius + 0.5, sampleCoC));",
-  "total = total + 1.0;",
-  "radius = radius + stride / radius;",
-  "angle = angle + GOLDEN_ANGLE;",
+  "let bokW = 1.0 + max(dot(sampleColor, vec3f(0.2126, 0.7152, 0.0722)) - 1.0, 0.0) * 1.5;",
+  "let contribution = smoothstep(radius - 0.5, radius + 0.5, sampleCoC) * bokW; colorSum = colorSum + sampleColor * contribution; weightSum = weightSum + contribution;",
+  "baseRadius = baseRadius + stride / baseRadius; angle = angle + GOLDEN_ANGLE;",
   "}",
-  "return vec4f(color / total, centerSample.a);",
+  "return vec4f(colorSum / weightSum, centerSample.a);",
   "}",
 ].join("\n");
 
@@ -62,5 +59,5 @@ var wgpuDOFParamsScratch = new Float32Array(8);
 function wgpuDOFParams(effect: any, camera: any, width: number, height: number): Float32Array {
   var cam = camera || {}, s = wgpuDOFParamsScratch;
   s[0] = Math.max(0, sceneNumber(effect.focusDistance, 8)); s[1] = sceneNumber(effect.aperture, 0.04); s[2] = sceneNumber(effect.maxBlur, 8); s[3] = Math.max(0.0001, sceneNumber(cam.near, 0.1));
-  s[4] = 1 / Math.max(1, width); s[5] = 1 / Math.max(1, height); s[6] = Math.max(0.1, sceneNumber(cam.far, 1000)); s[7] = 0; return s;
+  s[4] = 1 / Math.max(1, width); s[5] = 1 / Math.max(1, height); s[6] = Math.max(0.1, sceneNumber(cam.far, 1000)); s[7] = Math.max(0, Math.min(12, sceneNumber(effect.blades, 6))); return s;
 }

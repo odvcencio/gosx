@@ -79,6 +79,10 @@ interface GIFrameInput {
   frameIndex?: number;
   bvh?: any;
   depthView?: any;
+  sharedHiZView?: any;
+  sharedHiZMipCount?: number;
+  sharedHiZWidth?: number;
+  sharedHiZHeight?: number;
   normalView?: any;
   albedoView?: any;
   hdrColorView?: any;
@@ -1397,7 +1401,9 @@ interface GIController {
       ssrF32[40] = cfg.width;
       ssrF32[41] = cfg.height;
       ssrF32[42] = cfg.ssrMaxSteps;
-      ssrF32[43] = hizMipCount;
+      ssrF32[43] = frame && frame.sharedHiZView && typeof frame.sharedHiZMipCount === "number" && frame.sharedHiZMipCount >= 1
+        && frame.sharedHiZWidth === cfg.width && frame.sharedHiZHeight === cfg.height
+        ? Math.floor(frame.sharedHiZMipCount) : hizMipCount;
 
       const sky = (frame && frame.skyColor) || cfg.skyColor;
       ssrF32[44] = sky[0] ?? 0.35;
@@ -1481,28 +1487,29 @@ interface GIController {
       const depthView = (frame && frame.depthView) || fallbackDepth!.view;
       const normalView = (frame && frame.normalView) || fallbackNormal!.view;
       const hdrView = (frame && frame.hdrColorView) || fallbackHDR!.view;
-
-      // Build Hi-Z depth pyramid (mip 0..hizMipCount-1)
-      const initPass = beginCompute(encoder, "gi-hiz-init", frame);
-      initPass.setPipeline(pipelines.hizInit);
-      initPass.setBindGroup(0, getCachedBG("gi-hiz-init", hizInitLayout || pipelines.hizInit.getBindGroupLayout(0), [depthView, hizMips[0]]));
-      initPass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
-      initPass.end();
-
-      for (let m = 1; m < hizMipCount; m++) {
-        const mw = Math.max(1, cfg.width >> m);
-        const mh = Math.max(1, cfg.height >> m);
-        const mipPass = beginCompute(encoder, `gi-hiz-mip-${m}`, frame);
-        mipPass.setPipeline(pipelines.hizMip);
-        mipPass.setBindGroup(0, getCachedBG("gi-hiz-mip:" + m, hizMipLayout || pipelines.hizMip.getBindGroupLayout(0), [hizMips[m - 1], hizMips[m]]));
-        mipPass.dispatchWorkgroups(Math.ceil(mw / 8), Math.ceil(mh / 8), 1);
-        mipPass.end();
+      const sharedHiZ = frame && frame.sharedHiZView && typeof frame.sharedHiZMipCount === "number" && frame.sharedHiZMipCount >= 1
+        && frame.sharedHiZWidth === cfg.width && frame.sharedHiZHeight === cfg.height ? frame.sharedHiZView : null;
+      const frameHiZMips = sharedHiZ ? Math.floor(frame!.sharedHiZMipCount!) : hizMipCount;
+      if (!sharedHiZ) {
+        const initPass = beginCompute(encoder, "gi-hiz-init", frame);
+        initPass.setPipeline(pipelines.hizInit);
+        initPass.setBindGroup(0, getCachedBG("gi-hiz-init", hizInitLayout || pipelines.hizInit.getBindGroupLayout(0), [depthView, hizMips[0]]));
+        initPass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
+        initPass.end();
+        for (let m = 1; m < hizMipCount; m++) {
+          const mw = Math.max(1, cfg.width >> m);
+          const mh = Math.max(1, cfg.height >> m);
+          const mipPass = beginCompute(encoder, `gi-hiz-mip-${m}`, frame);
+          mipPass.setPipeline(pipelines.hizMip);
+          mipPass.setBindGroup(0, getCachedBG("gi-hiz-mip:" + m, hizMipLayout || pipelines.hizMip.getBindGroupLayout(0), [hizMips[m - 1], hizMips[m]]));
+          mipPass.dispatchWorkgroups(Math.ceil(mw / 8), Math.ceil(mh / 8), 1);
+          mipPass.end();
+        }
       }
-
-      // Hi-Z screen-space reflection ray-march with roughness-gated DDGI/IBL fallback
+      const traceHiZView = sharedHiZ || hizAllView;
       const ssrPass = beginCompute(encoder, "gi-ssr-trace", frame);
       ssrPass.setPipeline(pipelines.ssrTrace);
-      ssrPass.setBindGroup(0, getCachedBG("gi-ssr-trace:" + (irrA === irrInitA ? "0" : "1"), ssrTraceLayout || pipelines.ssrTrace.getBindGroupLayout(0), [ssrFullUBufRes, depthView, normalView, hizAllView, hdrView, irrA.view, distA.view, linearSampler, ssrOutput!.view]));
+      ssrPass.setBindGroup(0, getCachedBG("gi-ssr-trace:" + (irrA === irrInitA ? "0" : "1"), ssrTraceLayout || pipelines.ssrTrace.getBindGroupLayout(0), [ssrFullUBufRes, depthView, normalView, traceHiZView, hdrView, irrA.view, distA.view, linearSampler, ssrOutput!.view]));
       ssrPass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
       ssrPass.end();
       ssrPasses++;
@@ -1731,6 +1738,10 @@ interface GIController {
       frameIndex: ctx.frameIndex,
       bvh: activeBVH,
       depthView: ctx.depthView,
+      sharedHiZView: ctx.sharedHiZView,
+      sharedHiZMipCount: ctx.sharedHiZMipCount,
+      sharedHiZWidth: ctx.sharedHiZWidth,
+      sharedHiZHeight: ctx.sharedHiZHeight,
       normalView: ctx.normalView || ctx.normalRoughnessView,
       albedoView: ctx.albedoView,
       hdrColorView: ctx.hdrColorView || ctx.colorView,

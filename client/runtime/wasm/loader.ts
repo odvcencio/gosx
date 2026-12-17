@@ -111,9 +111,17 @@
       if (typeof Go === "undefined") throw new Error("wasm_exec.js must be loaded before bootstrap.js");
 
       const go = new Go();
+      const cacheKey = moduleCacheKey(runtimeRef.path, runtimeRef.hash);
+      const cachedModule = aotModuleCache.get(cacheKey);
+      if (cachedModule) {
+        const instance = await WebAssembly.instantiate(cachedModule, go.importObject);
+        await runUntilVerifiedReady(go, instance, runtimeRef);
+        return;
+      }
       const response = await fetch(runtimeRef.path);
       if (!response.ok) throw new Error("runtime fetch failed with status " + response.status);
       const result = await instantiateVerified(response, go.importObject, runtimeRef.hash);
+      if (result && result.module) aotModuleCache.set(cacheKey, result.module);
       await runUntilVerifiedReady(go, result.instance, runtimeRef);
     } catch (error) {
       reportRuntimeIssue(runtimeRef, "failed to load verified WASM runtime", error);
@@ -133,10 +141,11 @@
     const ref = String(programRef || "").trim();
     if (!ref) throw new Error("AOT island programRef is missing");
     const expected = String(expectedHash || "").toLowerCase();
-    const cached = aotModuleCache.get(ref);
-    if (cached && cached.module && (!expected || cached.hash === expected)) {
-      const instance = await WebAssembly.instantiate(cached.module, importObject || {});
-      return { instance: instance, module: cached.module };
+    const key = moduleCacheKey(ref, expected);
+    const cached = aotModuleCache.get(key);
+    if (cached) {
+      const instance = await WebAssembly.instantiate(cached, importObject || {});
+      return { instance: instance, module: cached };
     }
 
     const response = await fetch(ref);
@@ -146,10 +155,14 @@
 
     const result = await instantiateVerified(response, importObject || {}, expected);
 
-    if (result && result.module) {
-      aotModuleCache.set(ref, { module: result.module, hash: expected });
-    }
+    if (result && result.module) aotModuleCache.set(key, result.module);
     return result;
+  }
+
+  function moduleCacheKey(ref: any, expectedHash: any) {
+    let url = String(ref);
+    try { url = new URL(url, window.location.href).href; } catch (_) { /* retain the caller's URL */ }
+    return JSON.stringify([url, String(expectedHash || "").toLowerCase()]);
   }
 
   async function verifyAssetHash(expectedHash: any, bytes: any) {

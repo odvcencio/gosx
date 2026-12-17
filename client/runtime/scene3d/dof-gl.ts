@@ -1,12 +1,5 @@
-// WebGL2 depth of field: a single-pass circle-of-confusion gather.
-//
-// Each pixel's blur radius (its CoC, in pixels) grows with its distance from
-// the focus plane: |depth - focus| * aperture * maxBlur, capped at maxBlur.
-// The pass walks a golden-angle spiral out to maxBlur with a fixed tap count
-// and keeps a tap only where that tap's own CoC reaches back to this pixel, so
-// a blurred background never pulls in the sharp subject in front of it. A tap
-// behind this pixel may spread at most twice this pixel's CoC, so a sharp
-// foreground edge does not smear across the blurred background behind it.
+// WebGL2 depth of field: golden-angle CoC gather with polygonal aperture bokeh and highlight-preserving normalized accumulation.
+// Foreground taps may bleed over sharp pixels; background taps cannot pull across a sharp subject.
 const SCENE_POST_DOF_SOURCE = `#version 300 es
 precision highp float;
 in vec2 v_uv;
@@ -18,7 +11,7 @@ uniform float u_maxBlur;
 uniform float u_near;
 uniform float u_far;
 out vec4 fragColor;
-const float GOLDEN_ANGLE = 2.39996323; const int DOF_TAPS = 48;
+const float GOLDEN_ANGLE = 2.39996323; const int DOF_TAPS = 48; const float BLADES = 6.0;
 float linearDepth(float depth) {
     float z = depth * 2.0 - 1.0;
     return (2.0 * u_near * u_far) / max(0.0001, u_far + u_near - z * (u_far - u_near));
@@ -32,22 +25,23 @@ void main() {
     vec4 centerSample = texture(u_texture, v_uv);
     vec3 rawCenter = centerSample.rgb;
     vec3 color = clamp(mix(rawCenter, vec3(0.0), isnan(rawCenter)), vec3(0.0), vec3(64.0));
-    float total = 1.0;
+    if (maxBlur < 0.5) { fragColor = vec4(color, centerSample.a); return; }
+    float total = 1.0 + max(dot(color, vec3(0.2126, 0.7152, 0.0722)) - 1.0, 0.0) * 1.5; vec3 colorSum = color * total;
     // Squared radius grows by 2 * stride per tap, so DOF_TAPS taps reach maxBlur.
-    float stride = maxBlur * maxBlur / float(2 * DOF_TAPS);
-    float radius = stride, angle = 0.0;
+    float stride = maxBlur * maxBlur / float(2 * DOF_TAPS), baseRadius = stride, angle = 0.0; float n = clamp(BLADES, 3.0, 12.0);
     for (int i = 0; i < DOF_TAPS; i++) {
-        if (radius >= maxBlur || maxBlur < 0.5) break;
+        if (baseRadius >= maxBlur || maxBlur < 0.5) break;
+        float sector = 6.2831853 / n, sectorAngle = mod(angle + 3.14159265 / n, sector) - 3.14159265 / n;
+        float rScale = BLADES >= 3.0 ? cos(3.14159265 / n) / cos(sectorAngle) : 1.0, radius = baseRadius * rScale;
         vec2 uv = v_uv + vec2(cos(angle), sin(angle)) * texel * radius;
         vec3 rawSample = texture(u_texture, uv).rgb;
         vec3 sampleColor = clamp(mix(rawSample, vec3(0.0), isnan(rawSample)), vec3(0.0), vec3(64.0));
         float sampleDepth = linearDepth(texture(u_depthTexture, uv).r);
         float sampleCoC = cocOf(sampleDepth, maxBlur);
         if (sampleDepth > centerDepth) sampleCoC = min(sampleCoC, centerCoC * 2.0);
-        color += mix(color / total, sampleColor, smoothstep(radius - 0.5, radius + 0.5, sampleCoC));
-        total += 1.0;
-        radius += stride / radius;
-        angle += GOLDEN_ANGLE;
+        float bokW = 1.0 + max(dot(sampleColor, vec3(0.2126, 0.7152, 0.0722)) - 1.0, 0.0) * 1.5;
+        float contribution = smoothstep(radius - 0.5, radius + 0.5, sampleCoC) * bokW; colorSum += sampleColor * contribution; total += contribution;
+        baseRadius += stride / baseRadius; angle += GOLDEN_ANGLE;
     }
-    fragColor = vec4(color / total, centerSample.a);
+    fragColor = vec4(colorSum / total, centerSample.a);
 }`;

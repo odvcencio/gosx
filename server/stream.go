@@ -356,31 +356,71 @@ func emitDeferredChunk(w http.ResponseWriter, flusher http.Flusher, nonce, prefi
 	}
 }
 
+func emitDeferredBatch(w http.ResponseWriter, flusher http.Flusher, nonce, prefix string, chunks []deferredChunk) {
+	for _, chunk := range chunks {
+		io.WriteString(w, renderDeferredChunk(chunk.slotID, basepath.HTML(prefix, chunk.html), nonce))
+	}
+	if flusher != nil {
+		flusher.Flush()
+	}
+}
+
 func drainDeferredChunks(w http.ResponseWriter, flusher http.Flusher, nonce, prefix string, chunks <-chan deferredChunk, count int) {
-	for i := 0; i < count; i++ {
-		emitDeferredChunk(w, flusher, nonce, prefix, <-chunks)
+	for i := 0; i < count; {
+		var storage [8]deferredChunk
+		batch := storage[:0]
+		batch = append(batch, <-chunks)
+		i++
+		for i < count {
+			select {
+			case chunk := <-chunks:
+				batch = append(batch, chunk)
+				i++
+			default:
+				goto flushBatch
+			}
+		}
+	flushBatch:
+		emitDeferredBatch(w, flusher, nonce, prefix, batch)
 	}
 }
 
 func drainDeferredPair(w http.ResponseWriter, flusher http.Flusher, nonce, prefix string, a <-chan deferredChunk, countA int, b <-chan deferredChunk, countB int) {
 	remA, remB := countA, countB
 	for remA > 0 || remB > 0 {
-		var chA <-chan deferredChunk
-		var chB <-chan deferredChunk
-		if remA > 0 {
-			chA = a
-		}
-		if remB > 0 {
-			chB = b
-		}
+		var storage [8]deferredChunk
+		batch := storage[:0]
 		select {
-		case chunk := <-chA:
+		case chunk := <-a:
 			remA--
-			emitDeferredChunk(w, flusher, nonce, prefix, chunk)
-		case chunk := <-chB:
+			batch = append(batch, chunk)
+		case chunk := <-b:
 			remB--
-			emitDeferredChunk(w, flusher, nonce, prefix, chunk)
+			batch = append(batch, chunk)
 		}
+		// Coalesce only chunks already queued. A lone completion is flushed
+		// immediately; bursts share one write/flush without waiting for work.
+		for remA > 0 || remB > 0 {
+			var chA, chB <-chan deferredChunk
+			if remA > 0 {
+				chA = a
+			}
+			if remB > 0 {
+				chB = b
+			}
+			select {
+			case chunk := <-chA:
+				remA--
+				batch = append(batch, chunk)
+			case chunk := <-chB:
+				remB--
+				batch = append(batch, chunk)
+			default:
+				goto flushPairBatch
+			}
+		}
+	flushPairBatch:
+		emitDeferredBatch(w, flusher, nonce, prefix, batch)
 	}
 }
 

@@ -160,14 +160,16 @@ func (s *Signal[T]) Set(value T) {
 	// so a reader that took the revision first can never store a number
 	// that is newer than the value it read. See Revision.
 	s.rev.Add(1)
-	invalidators, subs := s.snapshotSubscribersLocked()
+	subs := s.snapshotSubscribersLocked()
 	s.mu.Unlock()
 	locked = false
 
-	for _, fn := range invalidators {
-		fn()
+	for _, e := range subs {
+		if e.invalidate != nil {
+			e.invalidate()
+		}
 	}
-	batchNotify(subs)
+	batchNotifyEntries(subs)
 }
 
 // Update applies a transformation to the current value without holding the
@@ -179,39 +181,20 @@ func (s *Signal[T]) Update(fn func(T) T) {
 	s.Set(fn(cur))
 }
 
-// snapshotSubscribersLocked copies the callback list so notification runs with
-// the mutex released. The caller must hold s.mu.
-func (s *Signal[T]) snapshotSubscribersLocked() ([]Subscriber, []Subscriber) {
-	n := 0
-	for _, e := range s.subs {
-		if e.invalidate != nil {
-			n++
-		}
-	}
-	callbacks := make([]Subscriber, n+len(s.subs))
-	subs := callbacks[n:]
-	next := 0
-	for i, e := range s.subs {
-		subs[i] = e.fn
-		if e.invalidate != nil {
-			callbacks[next] = e.invalidate
-			next++
-		}
-	}
-	return callbacks[:n:n], subs
+// snapshotSubscribersLocked returns the copy-on-write subscriber slice so
+// notification runs with the mutex released without allocating. The caller must hold s.mu.
+func (s *Signal[T]) snapshotSubscribersLocked() []subscriberEntry {
+	return s.subs
 }
 
 func (s *Signal[T]) invalidateSubscribers() {
 	s.mu.Lock()
-	var callbacks []Subscriber
-	for _, e := range s.subs {
-		if e.invalidate != nil {
-			callbacks = append(callbacks, e.invalidate)
-		}
-	}
+	subs := s.subs
 	s.mu.Unlock()
-	for _, fn := range callbacks {
-		fn()
+	for _, e := range subs {
+		if e.invalidate != nil {
+			e.invalidate()
+		}
 	}
 }
 
@@ -224,16 +207,20 @@ func (s *Signal[T]) subscribe(fn, invalidate Subscriber) func() {
 	s.mu.Lock()
 	id := s.next
 	s.next++
-	s.subs = append(s.subs, subscriberEntry{id: id, fn: fn, invalidate: invalidate})
+	next := make([]subscriberEntry, len(s.subs)+1)
+	copy(next, s.subs)
+	next[len(s.subs)] = subscriberEntry{id: id, fn: fn, invalidate: invalidate}
+	s.subs = next
 	s.mu.Unlock()
 
 	return func() {
 		s.mu.Lock()
 		for i, e := range s.subs {
 			if e.id == id {
-				copy(s.subs[i:], s.subs[i+1:])
-				s.subs[len(s.subs)-1] = subscriberEntry{}
-				s.subs = s.subs[:len(s.subs)-1]
+				next := make([]subscriberEntry, len(s.subs)-1)
+				copy(next, s.subs[:i])
+				copy(next[i:], s.subs[i+1:])
+				s.subs = next
 				break
 			}
 		}
@@ -394,21 +381,23 @@ func (c *Computed[T]) refresh() {
 		// Deliver callbacks afterward: an observer can write a dependency
 		// and synchronously read its newly derived value without a stale
 		// cache being pinned by the preceding publication.
-		var invalidators, subscribers []Subscriber
+		var subs []subscriberEntry
 		if notify {
 			c.signal.mu.Lock()
 			c.signal.value = value
 			c.signal.rev.Add(1)
-			invalidators, subscribers = c.signal.snapshotSubscribersLocked()
+			subs = c.signal.snapshotSubscribersLocked()
 			c.signal.mu.Unlock()
 		}
 		c.refreshing = false
 		completed = true
 		c.mu.Unlock()
-		for _, fn := range invalidators {
-			fn()
+		for _, e := range subs {
+			if e.invalidate != nil {
+				e.invalidate()
+			}
 		}
-		batchNotify(subscribers)
+		batchNotifyEntries(subs)
 		return
 	}
 }

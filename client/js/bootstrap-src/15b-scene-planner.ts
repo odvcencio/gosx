@@ -1484,7 +1484,8 @@
     };
     const keys = new Map();
     for (const object of opaque) keys.set(object, pipelineKey(object));
-    // Board wire bundles omit depth metadata and require painter order.
+    // Keep the material/pipeline grouping stable; depth ordering is needed only
+    // when an explicit depth center exists, otherwise preserve authored order.
     if (scenePlannerAllFiniteDepth(opaque)) opaque.sort(function(a, b) {
       const aOverride = isDepthOverride(a);
       const bOverride = isDepthOverride(b);
@@ -1916,8 +1917,78 @@
     return scenePlannerHashNumber(hash, object && object._renderPassDerived === true ? 1 : 0);
   }
 
+  function scenePlannerDetailSnapshot(value, depth) {
+    if (value === null || typeof value !== "object" || depth >= 8) return value;
+    if (Array.isArray(value)) {
+      const copy = new Array(value.length);
+      for (let i = 0; i < value.length; i += 1) copy[i] = scenePlannerDetailSnapshot(value[i], depth + 1);
+      return copy;
+    }
+    const copy = {};
+    for (const key in value) {
+      if (Object.prototype.hasOwnProperty.call(value, key)) copy[key] = scenePlannerDetailSnapshot(value[key], depth + 1);
+    }
+    return copy;
+  }
+
+  function scenePlannerDetailMatchesSnapshot(value, snapshot, depth) {
+    if (value === null || typeof value !== "object" || depth >= 8) return value === snapshot;
+    if (Array.isArray(value)) {
+      if (!Array.isArray(snapshot) || value.length !== snapshot.length) return false;
+      for (let i = 0; i < value.length; i += 1) {
+        if (!scenePlannerDetailMatchesSnapshot(value[i], snapshot[i], depth + 1)) return false;
+      }
+      return true;
+    }
+    if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return false;
+    let count = 0;
+    for (const key in value) {
+      if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+      count += 1;
+      if (!Object.prototype.hasOwnProperty.call(snapshot, key) || !scenePlannerDetailMatchesSnapshot(value[key], snapshot[key], depth + 1)) return false;
+    }
+    let snapshotCount = 0;
+    for (const key in snapshot) if (Object.prototype.hasOwnProperty.call(snapshot, key)) snapshotCount += 1;
+    return count === snapshotCount;
+  }
+
+  function scenePlannerHashDetailValue(hash, value, depth) {
+    if (depth >= 12) return scenePlannerHashString(hash, "depth");
+    if (value === null) return scenePlannerHashString(hash, "null");
+    if (value === undefined) return scenePlannerHashString(hash, "undefined");
+    if (typeof value === "number") return scenePlannerHashNumber(hash, value);
+    if (typeof value === "string") return scenePlannerHashString(hash, value);
+    if (typeof value === "boolean") return scenePlannerHashNumber(hash, value ? 1 : 0);
+    if (Array.isArray(value)) {
+      hash = scenePlannerHashNumber(hash, value.length);
+      for (let i = 0; i < value.length; i += 1) hash = scenePlannerHashDetailValue(hash, value[i], depth + 1);
+      return hash;
+    }
+    if (typeof value === "object") {
+      const keys = Object.keys(value).sort();
+      hash = scenePlannerHashNumber(hash, keys.length);
+      for (const key of keys) {
+        hash = scenePlannerHashString(hash, key);
+        hash = scenePlannerHashDetailValue(hash, value[key], depth + 1);
+      }
+      return hash;
+    }
+    return scenePlannerHashString(hash, String(value));
+  }
+
+  const scenePlannerDetailFingerprintCache = new WeakMap();
+
+  function scenePlannerDetailFingerprint(detail) {
+    if (!detail || typeof detail !== "object") return 0;
+    const cached = scenePlannerDetailFingerprintCache.get(detail);
+    if (cached && scenePlannerDetailMatchesSnapshot(detail, cached.snapshot, 0)) return cached.hash;
+    const hash = scenePlannerHashDetailValue(2166136261 >>> 0, detail, 0);
+    scenePlannerDetailFingerprintCache.set(detail, { snapshot: scenePlannerDetailSnapshot(detail, 0), hash });
+    return hash;
+  }
+
   function scenePlannerHashMaterial(hash, material) {
-    if (material && material.detail) hash = scenePlannerHashString(hash, JSON.stringify(material.detail));
+    if (material && material.detail) hash = scenePlannerHashNumber(hash, scenePlannerDetailFingerprint(material.detail));
     // Historical shortcut: if a material has a stable `key`, hash only the key
     // to avoid churn on unrelated fields. But that also excluded `color`/
     // `opacity`/`emissive`/`roughness`/`metalness`/`texture` from the hash —

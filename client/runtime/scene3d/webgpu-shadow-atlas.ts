@@ -11,12 +11,43 @@ var lit = 0.0;
 for (var i = 0u; i < 4u; i++) { let suv = clamp(bUV + kAtlasHard4[i] * atlasTexel * rd, uMn, uMx); lit += textureSampleCompareLevel(atlas, samp, suv, 0, receiver); }
 return lit * 0.25;
 }
+fn shadowAtlasPCSS(atlas: texture_depth_2d_array, samp: sampler_comparison, bUV: vec2f, tile: ShadowAtlasTile, worldPos: vec3f, atlasTexel: f32, receiver: f32) -> f32 {
+let h = vec2f(atlasTexel * 0.5); let uMn = tile.uvRect.xy + h; let uMx = tile.uvRect.xy + tile.uvRect.zw - h;
+let atlasDims = textureDimensions(atlas, 0);
+let tileMinPx = vec2i(floor(tile.uvRect.xy * vec2f(atlasDims)));
+let tileMaxPx = vec2i(ceil((tile.uvRect.xy + tile.uvRect.zw) * vec2f(atlasDims))) - vec2i(1, 1);
+let searchRadius = atlasTexel * (6.0 + tile.params.y * 18.0);
+var blockerSum = 0.0; var blockerCount = 0i;
+for (var i = 0u; i < 8u; i++) {
+    let fi = f32(i); let radius = sqrt((fi + 0.5) / 8.0); let angle = fi * 2.39996323;
+    let offset = vec2f(cos(angle), sin(angle)) * radius * searchRadius;
+    let suv = clamp(bUV + offset, uMn, uMx);
+    let blockerDepth = textureLoad(atlas, clamp(vec2i(suv * vec2f(atlasDims)), tileMinPx, tileMaxPx), 0, 0);
+    if (blockerDepth < receiver) { blockerSum += blockerDepth; blockerCount += 1i; }
+}
+if (blockerCount == 0i) { return 1.0; }
+let avgBlockerDepth = blockerSum / f32(blockerCount);
+let penumbra = clamp((receiver - avgBlockerDepth) / max(avgBlockerDepth, 0.02) * (6.0 + tile.params.y * 18.0), 1.0, 2.5 + tile.params.y * 14.0);
+let noisePos = worldPos.xz * 37.3 + vec2f(worldPos.y * 19.7);
+let rotation = fract(52.9829189 * fract(dot(noisePos, vec2f(0.06711056, 0.00583715)))) * 6.2831853;
+var lit = 0.0;
+for (var j = 0u; j < 12u; j++) {
+    let fj = f32(j); let radius = sqrt((fj + 0.5) / 12.0); let angle = fj * 2.39996323 + rotation;
+    let offset = vec2f(cos(angle), sin(angle)) * radius * penumbra * atlasTexel;
+    let suv = clamp(bUV + offset, uMn, uMx);
+    lit += textureSampleCompareLevel(atlas, samp, suv, 0, receiver);
+}
+return lit / 12.0;
+}
 fn shadowAtlasSampleTile(atlas: texture_depth_2d_array, samp: sampler_comparison, tile: ShadowAtlasTile, worldPos: vec3f, atlasTexel: f32) -> f32 {
 let p = tile.matrix * vec4f(worldPos, 1.0);
 if (p.w <= 0.0) { return 1.0; }
 let ndc = p.xyz / p.w; let lUV = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
 if (lUV.x < 0.0 || lUV.x > 1.0 || lUV.y < 0.0 || lUV.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0) { return 1.0; }
-return shadowAtlasPCF4(atlas, samp, tile.uvRect.xy + lUV * tile.uvRect.zw, tile, atlasTexel, max(1.0, 1.0 + tile.params.y * 3.0), clamp(ndc.z - tile.params.x, 0.0, 1.0));
+let bUV = tile.uvRect.xy + lUV * tile.uvRect.zw;
+let receiver = clamp(ndc.z - tile.params.x, 0.0, 1.0);
+if (tile.params.y <= 0.0) { return shadowAtlasPCF4(atlas, samp, bUV, tile, atlasTexel, 1.0, receiver); }
+return shadowAtlasPCSS(atlas, samp, bUV, tile, worldPos, atlasTexel, receiver);
 }
 fn shadowAtlasPointCubeFace(d: vec3f) -> u32 {
 let a = abs(d);

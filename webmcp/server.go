@@ -308,15 +308,18 @@ func (s *Server[C]) handleCall(w http.ResponseWriter, r *http.Request, caller C,
 		})
 		return
 	}
-	formatted, mErr := json.MarshalIndent(value, "", "  ")
+	formatted, mErr := json.Marshal(value)
 	if mErr != nil {
 		writeRPCError(w, http.StatusOK, req.ID, wire.CodeInternalError, "Failed to serialize tool result")
 		return
 	}
-	writeRPCResult(w, req.ID, wire.CallResult{
-		Content:           []wire.ContentBlock{{Type: "text", Text: string(formatted)}},
-		StructuredContent: value,
-	})
+	callResult := wire.CallResult{
+		Content: []wire.ContentBlock{{Type: "text", Text: string(formatted)}},
+	}
+	if value != nil {
+		callResult.StructuredContent = json.RawMessage(formatted)
+	}
+	writeRPCResult(w, req.ID, callResult)
 }
 
 func writeRPCResult(w http.ResponseWriter, id json.RawMessage, result any) {

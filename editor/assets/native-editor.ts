@@ -315,6 +315,9 @@
     let galleryLoaded = false;
     let lastPreviewSource = null;
     let lineMeasure = null;
+    let visualRowMeasureFrame = 0;
+    let visualRowMeasureRevision = 0;
+    const visualRowHeightCache = new Map();
     let renderFrame = 0;
     let visualRowToLine = [];
     let visualRowMapSource = null;
@@ -490,52 +493,77 @@
     };
 
     const buildVisualRows = () => {
-      const html = [];
-      const rowToLine = [];
-      const lines = textarea.value.split("\n");
+      const source = textarea.value;
+      const lines = source.split("\n");
       const width = sourceContentWidth();
       const lineHeight = sourceLineHeight();
       const measure = ensureLineMeasure();
+      const style = getComputedStyle(textarea);
+      const fontKey = [style.font, style.letterSpacing, style.fontVariantLigatures, style.fontFeatureSettings, style.tabSize, style.lineHeight, style.whiteSpace, style.overflowWrap, style.wordBreak].join("|");
       syncLineMeasureStyle(measure, width);
 
+      // Populate the measurement subtree as a single write batch. Layout reads
+      // happen together in the next animation frame, never while building rows.
       const fragment = document.createDocumentFragment();
-      for (const line of lines) {
+      const entries = lines.map((line, index) => {
         const row = document.createElement("span");
         row.style.display = "block";
         row.style.minHeight = `${lineHeight}px`;
         row.textContent = line === "" ? "\u00a0" : line;
         fragment.appendChild(row);
-      }
+        const cacheKey = `${width}|${lineHeight}|${fontKey}|${line}`;
+        return { row, index, line, cacheKey };
+      });
       measure.replaceChildren(fragment);
 
-      Array.from(measure.children).forEach((row, index) => {
-        const height = row.getBoundingClientRect().height;
-        const visualRows = Math.max(1, Math.round(height / lineHeight));
-        html.push(`<span>${index + 1}</span>`);
-        rowToLine.push(index);
-        for (let i = 1; i < visualRows; i += 1) {
-          html.push('<span class="editor-line-continuation">.</span>');
-          rowToLine.push(index);
+      const revision = ++visualRowMeasureRevision;
+      if (visualRowMeasureFrame) cancelAnimationFrame(visualRowMeasureFrame);
+      visualRowMeasureFrame = requestAnimationFrame(() => {
+        visualRowMeasureFrame = 0;
+        if (revision !== visualRowMeasureRevision || !live()) return;
+
+        const html = [];
+        const rowToLine = [];
+        for (const entry of entries) {
+          let visualRows = visualRowHeightCache.get(entry.cacheKey);
+          if (visualRows === undefined) {
+            const height = entry.row.getBoundingClientRect().height;
+            visualRows = Math.max(1, Math.round(height / lineHeight));
+            visualRowHeightCache.set(entry.cacheKey, visualRows);
+          }
+          html.push(`<span>${entry.index + 1}</span>`);
+          rowToLine.push(entry.index);
+          for (let i = 1; i < visualRows; i += 1) {
+            html.push('<span class="editor-line-continuation">.</span>');
+            rowToLine.push(entry.index);
+          }
         }
+        // Keep the small cache bounded for long editing sessions.
+        if (visualRowHeightCache.size > 10000) visualRowHeightCache.clear();
+        visualRowToLine = rowToLine;
+        visualRowMapSource = source;
+        visualRowMapWidth = width;
+        if (lineNumbers) lineNumbers.innerHTML = html.join("");
       });
-      return { html: html.join(""), rowToLine, source: textarea.value, width };
+      return { source, width };
     };
 
     const renderLineNumbers = () => {
       const rows = buildVisualRows();
-      visualRowToLine = rows.rowToLine;
+      // Provide a safe one-number-per-line mapping until measured wrapped rows
+      // are available; the scheduled frame replaces it with the precise map.
+      visualRowToLine = rows.source.split("\n").map((_, index) => index);
       visualRowMapSource = rows.source;
       visualRowMapWidth = rows.width;
-      if (lineNumbers) lineNumbers.innerHTML = rows.html;
     };
 
     const ensureVisualRowMap = () => {
       const width = sourceContentWidth();
       if (visualRowMapSource === textarea.value && visualRowMapWidth === width) return;
-      const rows = buildVisualRows();
-      visualRowToLine = rows.rowToLine;
-      visualRowMapSource = rows.source;
-      visualRowMapWidth = rows.width;
+      buildVisualRows();
+      visualRowToLine = textarea.value.split("\n").map((_, index) => index);
+      visualRowMapSource = textarea.value;
+      visualRowMapWidth = width;
     };
 
     const lineStartOffsets = () => {

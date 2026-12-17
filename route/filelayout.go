@@ -36,11 +36,20 @@ import (
 // and APFS report nanoseconds and cannot.
 var gsxCompileCache struct {
 	mu sync.RWMutex
-	// Allocation-heavy cold compiles share one process-wide slot. Cache hits
-	// bypass this lock; waiters recheck the content cache before compiling.
-	compileMu sync.Mutex
-	progs     map[string]*ir.Program
-	files     map[string]gsxFileProgram
+	// Distinct source hashes compile independently; same-hash misses share a flight.
+	progs map[string]*ir.Program
+	files map[string]gsxFileProgram
+}
+
+var gsxCompileFlights = struct {
+	sync.Mutex
+	calls map[string]*gsxCompileCall
+}{calls: make(map[string]*gsxCompileCall)}
+
+type gsxCompileCall struct {
+	done chan struct{}
+	prog *ir.Program
+	err  error
 }
 
 // gsxFileProgram is one stat-keyed cache entry. It stores the compile error too
@@ -205,18 +214,34 @@ func compileCachedGSXFile(path string, data []byte) (*ir.Program, error) {
 	}
 	gsxCompileCache.mu.RUnlock()
 
-	gsxCompileCache.compileMu.Lock()
-	defer gsxCompileCache.compileMu.Unlock()
+	call := &gsxCompileCall{done: make(chan struct{})}
+	gsxCompileFlights.Lock()
+	if existing := gsxCompileFlights.calls[hash]; existing != nil {
+		gsxCompileFlights.Unlock()
+		<-existing.done
+		return existing.prog, existing.err
+	}
+	gsxCompileFlights.calls[hash] = call
+	gsxCompileFlights.Unlock()
+
+	defer func() {
+		gsxCompileFlights.Lock()
+		delete(gsxCompileFlights.calls, hash)
+		close(call.done)
+		gsxCompileFlights.Unlock()
+	}()
 	gsxCompileCache.mu.RLock()
 	prog, cached := gsxCompileCache.progs[hash]
 	gsxCompileCache.mu.RUnlock()
 	if cached {
+		call.prog = prog
 		return prog, nil
 	}
 
 	tree, _, prog, err := gosx.ParseAndCompileFile(path, data)
 	tree.Release()
 	if err != nil {
+		call.err = err
 		return nil, err
 	}
 	// Lower every {expr} hole now. After this the render path never calls
@@ -229,6 +254,7 @@ func compileCachedGSXFile(path string, data []byte) (*ir.Program, error) {
 	}
 	gsxCompileCache.mu.Unlock()
 
+	call.prog = prog
 	return prog, nil
 }
 
