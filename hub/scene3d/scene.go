@@ -106,6 +106,12 @@ const (
 	slotAnimations         = "animations"
 	slotPostEffects        = "postEffects"
 	slotPostUniforms       = "postUniforms"
+	slotGroups             = "groups"
+	slotPatchModels        = "patchModels"
+	slotPostEffectParams   = "postEffectParams"
+	slotPatchUniforms      = "patchUniforms"
+	fieldRibbonPoints      = "r"
+	fieldSplat             = "s"
 )
 
 // collectionOrder lists the whole-collection slots in the order a bootstrap
@@ -126,6 +132,10 @@ var collectionOrder = []struct {
 	{slotAnimations, scene.CommandSetAnimations},
 	{slotPostEffects, scene.CommandSetPostEffects},
 	{slotPostUniforms, scene.CommandSetPostUniforms},
+	{slotGroups, scene.CommandSetGroups},
+	{slotPatchModels, scene.CommandPatchModels},
+	{slotPostEffectParams, scene.CommandSetPostEffectParams},
+	{slotPatchUniforms, scene.CommandPatchUniforms},
 }
 
 // slotForKind maps every whole-collection command kind to its slot.
@@ -140,29 +150,37 @@ var slotForKind = map[scene.CommandKind]string{
 	scene.CommandSetAnimations:         slotAnimations,
 	scene.CommandSetPostEffects:        slotPostEffects,
 	scene.CommandSetPostUniforms:       slotPostUniforms,
+	scene.CommandSetGroups:             slotGroups,
+	scene.CommandPatchModels:           slotPatchModels,
+	scene.CommandSetPostEffectParams:   slotPostEffectParams,
+	scene.CommandPatchUniforms:         slotPatchUniforms,
 }
 
 // fieldForKind maps every per-object patch command kind to its field code.
 // A create and a removal are not in this table, because both change the
 // object's presence and need extra work. See encodeCommands.
 var fieldForKind = map[scene.CommandKind]string{
-	scene.CommandSetTransform: fieldTransform,
-	scene.CommandSetMaterial:  fieldMaterial,
-	scene.CommandSetLight:     fieldLight,
+	scene.CommandSetTransform:    fieldTransform,
+	scene.CommandSetMaterial:     fieldMaterial,
+	scene.CommandSetLight:        fieldLight,
+	scene.CommandSetRibbonPoints: fieldRibbonPoints,
+	scene.CommandPatchSplat:      fieldSplat,
 }
 
 // kindForField reverses fieldForKind so a document read can rebuild the
 // command that produced a patch field.
 var kindForField = map[string]scene.CommandKind{
-	fieldTransform: scene.CommandSetTransform,
-	fieldMaterial:  scene.CommandSetMaterial,
-	fieldLight:     scene.CommandSetLight,
+	fieldTransform:    scene.CommandSetTransform,
+	fieldMaterial:     scene.CommandSetMaterial,
+	fieldLight:        scene.CommandSetLight,
+	fieldRibbonPoints: scene.CommandSetRibbonPoints,
+	fieldSplat:        scene.CommandPatchSplat,
 }
 
 // patchFieldOrder fixes the order of the per-object patch commands a bootstrap
 // stream emits, so two peers that hold the same document produce the same
 // stream byte for byte.
-var patchFieldOrder = []string{fieldTransform, fieldMaterial, fieldLight}
+var patchFieldOrder = []string{fieldTransform, fieldMaterial, fieldLight, fieldRibbonPoints, fieldSplat}
 
 // ErrEmptyObjectID reports a command that changes one object but names none.
 // The diff API always fills ObjectID for a create or a removal; a hand-built
@@ -331,7 +349,7 @@ func (d *Doc) parseKey(prop crdt.Prop) (parsedKey, bool) {
 	}
 	objectID, field := rest[:cut], rest[cut+1:]
 	switch field {
-	case fieldCreate, fieldTransform, fieldMaterial, fieldLight, fieldGone:
+	case fieldCreate, fieldTransform, fieldMaterial, fieldLight, fieldGone, fieldRibbonPoints, fieldSplat:
 	default:
 		return parsedKey{}, false
 	}
@@ -456,21 +474,39 @@ func (d *Doc) encodeCommands(commands []scene.Command) ([]func() error, error) {
 		}
 	}
 
-	// Read the object index ONCE, not once per command. A per-command
-	// membership scan costs one read per index entry, so building a scene of n
-	// objects cost n squared reads. Measured at 5000 objects that was over six
-	// seconds. See BenchmarkDiffAndApplyFullScene.
-	indexed, err := d.indexSet()
-	if err != nil {
-		return nil, err
+	// Read the object index only when an object create or per-object patch
+	// needs membership checks. Whole-scene state updates and removals do not
+	// need this O(N) scan.
+	var indexed map[string]bool
+	needIndex := false
+	for _, command := range commands {
+		if command.Kind == scene.CommandCreateObject {
+			needIndex = true
+			break
+		}
+		if _, ok := fieldForKind[command.Kind]; ok {
+			needIndex = true
+			break
+		}
+	}
+	if needIndex {
+		var err error
+		indexed, err = d.indexSet()
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	writes := make([]func() error, 0, len(commands)+2)
 	keys := keyBuf{d: d}
 	for _, command := range commands {
-		payload, err := encodeData(command.Data)
-		if err != nil {
-			return nil, fmt.Errorf("scene3d: encode command kind %d: %w", command.Kind, err)
+		var payload string
+		if command.Kind != scene.CommandRemoveObject {
+			encoded, err := encodeData(command.Data)
+			if err != nil {
+				return nil, fmt.Errorf("scene3d: encode command kind %d: %w", command.Kind, err)
+			}
+			payload = encoded
 		}
 		switch command.Kind {
 		case scene.CommandCreateObject:
@@ -840,6 +876,15 @@ func (d *Doc) CommandsForPatches(patches []crdt.Patch) []scene.Command {
 							ObjectID: key.objectID,
 							Data:     decodeData(payload),
 						})
+					for _, field := range []string{fieldTransform, fieldMaterial, fieldLight} {
+						if value, ok := keys.value(key.objectID, field); ok && value != "" {
+							commands = append(commands, scene.Command{
+								Kind:     kindForField[field],
+								ObjectID: key.objectID,
+								Data:     decodeData(value),
+							})
+						}
+					}
 					continue
 				}
 			}
@@ -1059,6 +1104,18 @@ func (c *createDecoder) addCreate(v *View, objectID, payload string) error {
 		if err := c.decodeProps(&v.IR.Lights[len(v.IR.Lights)-1]); err != nil {
 			v.IR.Lights = v.IR.Lights[:len(v.IR.Lights)-1]
 			return fmt.Errorf("scene3d: decode light %q: %w", objectID, err)
+		}
+	case "ribbon":
+		v.IR.Ribbons = append(v.IR.Ribbons, scene.RibbonIR{})
+		if err := c.decodeProps(&v.IR.Ribbons[len(v.IR.Ribbons)-1]); err != nil {
+			v.IR.Ribbons = v.IR.Ribbons[:len(v.IR.Ribbons)-1]
+			return fmt.Errorf("scene3d: decode ribbon %q: %w", objectID, err)
+		}
+	case "splat":
+		v.IR.Splats = append(v.IR.Splats, scene.SplatIR{})
+		if err := c.decodeProps(&v.IR.Splats[len(v.IR.Splats)-1]); err != nil {
+			v.IR.Splats = v.IR.Splats[:len(v.IR.Splats)-1]
+			return fmt.Errorf("scene3d: decode splat %q: %w", objectID, err)
 		}
 	default:
 		return fmt.Errorf("scene3d: object %q has unsupported create kind %q", objectID, c.envelope.Kind)

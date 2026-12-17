@@ -130,9 +130,9 @@
     "fn emitSpiral(index: u32, p: SimParams) -> Particle {",
     "    var out: Particle;",
     "    let radius = hash2(index, 30u) * p.emitterRadius;",
-    "    let arm = index % p.emitterArms;",
+    "    let arm = index % max(p.emitterArms, 1u);",
     "    let armAngle = f32(arm) * 3.14159265 / f32(max(p.emitterArms / 2u, 1u));",
-    "    let spiralAngle = armAngle + (radius / p.emitterRadius) * p.emitterWind;",
+    "    let spiralAngle = armAngle + (radius / max(abs(p.emitterRadius), 0.0001)) * p.emitterWind;",
     "    let scatter = (hash2(index, 31u) - 0.5) * radius * p.emitterScatter;",
     "    let lx = cos(spiralAngle) * radius + scatter;",
     "    let ly = (hash2(index, 32u) - 0.5) * p.emitterRadius * 0.05;",
@@ -453,6 +453,9 @@
 
   // --- SimParams Upload Helper ---
 
+  var SCENE_COMPUTE_SIM_PARAMS_BUFFER = new ArrayBuffer(256);
+  var SCENE_COMPUTE_SIM_PARAMS_VIEW = new DataView(SCENE_COMPUTE_SIM_PARAMS_BUFFER);
+
   function sceneComputeUploadSimParams(device: any, buffer: any, entry: any, deltaTime: any, totalTime: any) {
     var emitter = entry.emitter || {};
     var material = entry.material || {};
@@ -464,8 +467,8 @@
     var colorStart = sceneColorRGBA(material.color || "#ffffff", [1, 1, 1, 1]);
     var colorEnd = sceneColorRGBA(material.colorEnd || material.color || "#ffffff", [1, 1, 1, 1]);
 
-    var buf = new ArrayBuffer(256);
-    var view = new DataView(buf);
+    var buf = SCENE_COMPUTE_SIM_PARAMS_BUFFER;
+    var view = SCENE_COMPUTE_SIM_PARAMS_VIEW;
     var offset = 0;
 
     // SimParams layout (must match WGSL struct alignment):

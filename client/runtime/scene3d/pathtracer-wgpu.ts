@@ -1868,6 +1868,19 @@ interface PathTracerController {
         finalTag = "p0";
       }
 
+      // Optional neural denoising is supplied by the gated neural-ml feature.
+      // Keep the regular path tracer output when the feature is unavailable.
+      if (cfg.neuralDenoise && typeof window !== "undefined") {
+        const neuralDenoise = (window as any).__gosx_scene3d_neural_denoise_api;
+        if (typeof neuralDenoise?.denoise === "function") {
+          const denoisedView = neuralDenoise.denoise({ device, encoder, frame, input: finalFrameView });
+          if (denoisedView) {
+            finalFrameView = denoisedView;
+            finalTag = "neural";
+          }
+        }
+      }
+
       // 6. Progressive Accumulation
       {
         const pass = beginCompute(encoder, "pt-accumulate", frame);

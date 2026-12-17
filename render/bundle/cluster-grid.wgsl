@@ -40,11 +40,13 @@ if ((id >= frame.lightCount)) {
 return;
 }
 if (((id % 2u) == 0u)) {
+if (((id / 2u) < 128u)) {
 var _s = 0u;
 if (((id + 1u) < frame.lightCount)) {
 _s = (id + 1u);
 }
 lists[((8u + grid.control.z) + (id / 2u))] = (id + (_s * 65536u));
+}
 }
 let _j = lights[id];
 let _d = _j.color.w;
@@ -139,8 +141,8 @@ prepared[id].screen = vec4<f32>(_h, _i);
 }
 
 @compute @workgroup_size(32)
-fn buildGrid(@builtin(global_invocation_id) _ac : vec3<u32>) {
-let _d = _ac.x;
+fn buildGrid(@builtin(global_invocation_id) _ab : vec3<u32>) {
+let _d = _ab.x;
 if ((_d >= grid.control.z)) {
 return;
 }
@@ -149,8 +151,8 @@ let _g = (2u * _s);
 let _t = (8u + grid.control.z);
 let _h = ((_t + 128u) + (_d * _s));
 let _i = grid.viewport.w;
-let _ad = (_i * grid.control.x);
-let _j = (_d / _ad);
+let _ac = (_i * grid.control.x);
+let _j = (_d / _ac);
 let _u = ((_d / _i) % grid.control.x);
 let _v = (_d % _i);
 let _e = grid.viewport.z;
@@ -159,12 +161,12 @@ let _x = grid.edges[(_j / 4u)][(_j % 4u)];
 let _y = grid.edges[(_w / 4u)][(_w % 4u)];
 let z0 = max(0.0, (_x - (0.0001 * (1.0 + _x))));
 let z1 = (_y + (0.0001 * (1.0 + _y)));
-let _ae = (f32((_v * _e)) - 2.0);
-let _af = (f32(min(((_v + 1u) * _e), grid.viewport.x)) + 2.0);
-let _ag = (f32((_u * _e)) - 2.0);
-let _ah = (f32(min(((_u + 1u) * _e), grid.viewport.y)) + 2.0);
-let _k = vec2<f32>((((2.0 * _ae) / f32(grid.viewport.x)) - 1.0), (1.0 - ((2.0 * _ah) / f32(grid.viewport.y))));
-let _l = vec2<f32>((((2.0 * _af) / f32(grid.viewport.x)) - 1.0), (1.0 - ((2.0 * _ag) / f32(grid.viewport.y))));
+let _ad = (f32((_v * _e)) - 2.0);
+let _ae = (f32(min(((_v + 1u) * _e), grid.viewport.x)) + 2.0);
+let _af = (f32((_u * _e)) - 2.0);
+let _ag = (f32(min(((_u + 1u) * _e), grid.viewport.y)) + 2.0);
+let _k = vec2<f32>((((2.0 * _ad) / f32(grid.viewport.x)) - 1.0), (1.0 - ((2.0 * _ag) / f32(grid.viewport.y))));
+let _l = vec2<f32>((((2.0 * _ae) / f32(grid.viewport.x)) - 1.0), (1.0 - ((2.0 * _af) / f32(grid.viewport.y))));
 let _m = ((_k + grid.projection.zw) / grid.projection.xy);
 let _n = ((_l + grid.projection.zw) / grid.projection.xy);
 var lo = _m;
@@ -173,11 +175,9 @@ if ((grid.control.y == 0u)) {
 lo = min((_m * z0), (_m * z1));
 hi = max((_n * z0), (_n * z1));
 }
-let _z = vec3<f32>(lo, z0);
-let _ai = vec3<f32>(hi, z1);
-let _o = ((_ai - _z) * 0.5);
-let _aj = (_z + _o);
-let _ak = length(_o);
+let _o = ((vec3<f32>(hi, z1) - vec3<f32>(lo, z0)) * 0.5);
+let _ah = (vec3<f32>(lo, z0) + _o);
+let _ai = length(_o);
 var _c = 0u;
 var _p = 0u;
 for (var id : u32 = 0u; (id < frame.lightCount); id = (id + 1u)) {
@@ -203,20 +203,20 @@ if ((_k.y > _a.screen.w)) {
 _b = false;
 }
 if (_b) {
-let _f = (_aj - _a.sphere.xyz);
-let _aa = max((abs(_f) - _o), vec3<f32>(0.0));
-if ((dot(_aa, _aa) > _a.sphere.w)) {
+let _f = (_ah - _a.sphere.xyz);
+let _z = max((abs(_f) - _o), vec3<f32>(0.0));
+if ((dot(_z, _z) > _a.sphere.w)) {
 _b = false;
 }
 if (_b) {
 if ((_a.cone.w > 0.0)) {
 let _q = dot(_f, _a.cone.xyz);
-let _r = ((_ak + _a.depth.w) + (_a.depth.z * _q));
-let _al = max(0.0, (dot(_f, _f) - (_q * _q)));
+let _r = ((_ai + _a.depth.w) + (_a.depth.z * _q));
+let _aj = max(0.0, (dot(_f, _f) - (_q * _q)));
 if ((_r < 0.0)) {
 _b = false;
 }
-if (((_a.cone.w * _al) > (_r * _r))) {
+if (((_a.cone.w * _aj) > (_r * _r))) {
 _b = false;
 }
 }
@@ -239,10 +239,10 @@ if (((_c % 2u) == 1u)) {
 lists[(_h + (_c / 2u))] = _p;
 }
 }
-var _ab = _h;
+var _aa = _h;
 if ((_c > _g)) {
-_ab = _t;
+_aa = _t;
 _c = frame.lightCount;
 }
-lists[(8u + _d)] = ((2u * _ab) + (_c * 1048576u));
+lists[(8u + _d)] = ((2u * _aa) + (_c * 1048576u));
 }

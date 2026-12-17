@@ -40,9 +40,11 @@ struct CullLight {
   if id >= frame.lightCount { return; }
   // The overflow span addresses a packed identity list in the same buffer.
   if id % 2u == 0u {
-    var odd = 0u;
-    if id + 1u < frame.lightCount { odd = id + 1u; }
-    lists[8u + grid.control.z + id / 2u] = id + odd * 65536u;
+    if id / 2u < 128u {
+      var odd = 0u;
+      if id + 1u < frame.lightCount { odd = id + 1u; }
+      lists[8u + grid.control.z + id / 2u] = id + odd * 65536u;
+    }
   }
 
   let light = lights[id];
@@ -154,10 +156,8 @@ struct CullLight {
     lo = min(low * z0, low * z1);
     hi = max(high * z0, high * z1);
   }
-  let minCorner = vec3(lo, z0);
-  let maxCorner = vec3(hi, z1);
-  let extent = (maxCorner - minCorner) * 0.5;
-  let center = minCorner + extent;
+  let extent = (vec3(hi, z1) - vec3(lo, z0)) * 0.5;
+  let center = vec3(lo, z0) + extent;
   let cellRadius = length(extent);
   var count = 0u;
   var even = 0u;

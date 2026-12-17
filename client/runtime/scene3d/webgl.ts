@@ -1445,41 +1445,48 @@
   //     silhouette is unchanged).
   function sceneShadowPassHash(lightMatrix: any, meshObjects: any, options?: any) {
     var opts = options || {};
-    var h = 0;
-    if (lightMatrix) {
-      for (var i = 0; i < 16; i++) h += lightMatrix[i] || 0;
+    // Hash quantized float values byte-by-byte with FNV-1a. Unlike the old
+    // additive hash, this is sensitive to both values and caster ordering.
+    var h = 0x811c9dc5;
+    function mix(value: any) {
+      var n = Number(value);
+      if (!Number.isFinite(n)) n = 0;
+      var word = Math.round(n * 10000) | 0;
+      h = Math.imul(h ^ (word & 255), 0x01000193);
+      h = Math.imul(h ^ ((word >>> 8) & 255), 0x01000193);
+      h = Math.imul(h ^ ((word >>> 16) & 255), 0x01000193);
+      h = Math.imul(h ^ ((word >>> 24) & 255), 0x01000193);
     }
-    h += sceneFiniteNumber(opts.cascadeIndex, 0) * 101.0;
-    h += sceneFiniteNumber(opts.splitNear, 0) * 103.0;
-    h += sceneFiniteNumber(opts.splitFar, 0) * 107.0;
-    h += sceneFiniteNumber(opts.shadowSize, 0) * 109.0;
+    if (lightMatrix) {
+      for (var i = 0; i < 16; i++) mix(lightMatrix[i]);
+    }
+    mix(opts.cascadeIndex); mix(opts.splitNear); mix(opts.splitFar); mix(opts.shadowSize);
     var casterCount = 0;
     for (var j = 0; j < meshObjects.length; j++) {
       var o = meshObjects[j];
       if (!o || !o.castShadow || (o.shadowCulled !== undefined ? o.shadowCulled : o.viewCulled)) continue;
       if (opts.skipStatic && sceneShadowIsStaticCaster(o)) continue;
-      h += (o.vertexOffset || 0) + (o.vertexCount || 0)
-         + (o.depthNear || 0) + (o.depthFar || 0);
+      mix(o.vertexOffset); mix(o.vertexCount); mix(o.depthNear); mix(o.depthFar);
       if (o.retainedGeometry && o.modelMatrix) {
         // Retained casters draw from model-space vertices, so their
         // transform belongs in the pass hash: a spin that keeps the bounds and
         // depth metrics constant must still invalidate the shadow map.
-        for (var k = 0; k < 16; k++) h += o.modelMatrix[k] || 0;
+        for (var k = 0; k < 16; k++) mix(o.modelMatrix[k]);
       }
       // A skinned caster's pose moves its shadow without moving its bounds.
-      if (o.skin && o.skin.jointMatrices) h += sceneShadowSkinHash(o.skin.jointMatrices);
+      if (o.skin && o.skin.jointMatrices) mix(sceneShadowSkinHash(o.skin.jointMatrices));
       // A crowd batch record holds one matrix; its revision tracks every agent.
       if (o._crowdBatch === true) {
-        h += (o.crowdRevision || 0) * 13.0 + (o.instanceCount || 0) * 7.0;
+        mix(o.crowdRevision); mix(o.instanceCount);
         // The parent matrix moves every agent without changing the revision.
-        if (o.crowdParentMatrix) for (var p = 0; p < 16; p++) h += (o.crowdParentMatrix[p] || 0) * (p + 3);
-        if (o.crowdCut) for (var c = 0; c < 8; c++) h += (o.crowdCut[c] || 0) * (c + 5);
+        if (o.crowdParentMatrix) for (var p = 0; p < 16; p++) mix((o.crowdParentMatrix[p] || 0) * (p + 3));
+        if (o.crowdCut) for (var c = 0; c < 8; c++) mix((o.crowdCut[c] || 0) * (c + 5));
       }
       casterCount++;
     }
-    h += casterCount * 17.0;
-    h += sceneShadowInstancedHash(opts.instancedMeshes, opts.geometryGeneration);
-    return h;
+    mix(casterCount);
+    mix(sceneShadowInstancedHash(opts.instancedMeshes, opts.geometryGeneration));
+    return h >>> 0;
   }
 
   function sceneShadowSkinHash(m: any) {
@@ -1833,9 +1840,9 @@
   ].join("\n");
 
   const SCENE_POST_HDR = "#version 300 es\nprecision highp float;\nin vec2 v_uv;\nuniform sampler2D u_texture;\n";
-  const SCENE_POST_BLOOM_COMPOSITE_SOURCE = SCENE_POST_HDR + "uniform sampler2D u_bloomTexture;\nuniform float u_intensity;\nout vec4 fragColor;\nvoid main() {\nvec3 scene = texture(u_texture, v_uv).rgb;\nvec3 bloom = texture(u_bloomTexture, v_uv).rgb;\nfragColor = vec4(scene + bloom * u_intensity, 1.0);\n}";
-  const SCENE_POST_VIGNETTE_SOURCE = SCENE_POST_HDR + "uniform float u_intensity;\nout vec4 fragColor;\nvoid main() {\nvec3 color = texture(u_texture, v_uv).rgb;\nfloat vignette = 1.0 - smoothstep(0.3, 0.7, length(v_uv - 0.5) * u_intensity);\nfragColor = vec4(color * vignette, 1.0);\n}";
-  const SCENE_POST_COLORGRADE_SOURCE = SCENE_POST_HDR + "uniform float u_exposure;\nuniform float u_contrast;\nuniform float u_saturation;\nout vec4 fragColor;\nvoid main() {\nvec3 color = mix(vec3(0.5), texture(u_texture, v_uv).rgb * u_exposure, u_contrast);\ncolor = mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, u_saturation);\nfragColor = vec4(clamp(color, 0.0, 1.0), 1.0);\n}";
+  const SCENE_POST_BLOOM_COMPOSITE_SOURCE = SCENE_POST_HDR + "uniform sampler2D u_bloomTexture;\nuniform float u_intensity;\nout vec4 fragColor;\nvoid main() {\nvec4 base = texture(u_texture, v_uv);\nvec3 scene = base.rgb;\nvec3 bloom = texture(u_bloomTexture, v_uv).rgb;\nfragColor = vec4(scene + bloom * u_intensity, base.a);\n}";
+  const SCENE_POST_VIGNETTE_SOURCE = SCENE_POST_HDR + "uniform float u_intensity;\nout vec4 fragColor;\nvoid main() {\nvec4 sampleColor = texture(u_texture, v_uv);\nfloat vignette = 1.0 - smoothstep(0.3, 0.7, length(v_uv - 0.5) * u_intensity);\nfragColor = vec4(sampleColor.rgb * vignette, sampleColor.a);\n}";
+  const SCENE_POST_COLORGRADE_SOURCE = SCENE_POST_HDR + "uniform float u_exposure;\nuniform float u_contrast;\nuniform float u_saturation;\nout vec4 fragColor;\nvoid main() {\nvec4 sampleColor = texture(u_texture, v_uv);\nvec3 color = mix(vec3(0.5), sampleColor.rgb * u_exposure, u_contrast);\ncolor = mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, u_saturation);\nfragColor = vec4(clamp(color, 0.0, 1.0), sampleColor.a);\n}";
   const SCENE_POST_FXAA_SOURCE = [
     "#version 300 es",
     "precision highp float;",
@@ -5560,8 +5567,8 @@
     var unit = jointPalette.maxUnit !== undefined ? jointPalette.maxUnit : (jointPalette.maxUnit = Math.floor(sceneNumber(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS), 0)) - 1);
     var fragmentUnits = jointPalette.fragUnits !== undefined ? jointPalette.fragUnits : (jointPalette.fragUnits = Math.floor(sceneNumber(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), 0)));
     if (unit < fragmentUnits || unit < 1 || width > (jointPalette.maxTexSize !== undefined ? jointPalette.maxTexSize : (jointPalette.maxTexSize = gl.getParameter(gl.MAX_TEXTURE_SIZE)))) return false;
-    var previousActive = gl.getParameter(gl.ACTIVE_TEXTURE);
-    var previousFlip = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
+    var previousActive = gl.TEXTURE0;
+    var previousFlip = false;
     gl.activeTexture(gl.TEXTURE0 + unit);
     try {
       if (!jointPalette.texture) {
@@ -8367,19 +8374,23 @@
       const drawList = hasPBRData ? (preparedScene && preparedScene.pbrPasses
         ? preparedScene.pbrPasses : buildPBRDrawList(bundle)) : null;
       const materials = Array.isArray(bundle.materials) ? bundle.materials : [];
+      const viewProjMatrix = sceneMat4Multiply(projMatrix, viewMatrix, scratchSelenaViewProjection);
+      // UBO synchronization also serves instanced, terrain, and crowd-only frames.
+      bundle._gosxUBOFrameMeta = Object.assign({ exposure: uniforms._lastExposure, toneMapMode: uniforms._lastToneMapMode }, uniforms._uboEnv);
+      sceneWebGLSafeSyncFrameUBO(gl, program, viewMatrix, projMatrix, cam, bundle, frameLinear);
+      sceneWebGLSafeSyncLightsUBO(gl, program, bundle.lights, bundle.environment);
       // Only activate PBR mesh program if there are mesh objects to draw.
       if (hasPBRData) {
       gl.useProgram(program);
       if (!uniforms._hasFrameUBO) { gl.uniformMatrix4fv(uniforms.viewMatrix, false, viewMatrix); gl.uniformMatrix4fv(uniforms.projectionMatrix, false, projMatrix); gl.uniform3f(uniforms.cameraPosition, cam.x, cam.y, cam.z); }
       uploadSceneFrameTo(uniforms, bundle, viewMatrix, projMatrix, true);
-      bundle._gosxUBOFrameMeta = Object.assign({ exposure: uniforms._lastExposure, toneMapMode: uniforms._lastToneMapMode }, uniforms._uboEnv); sceneWebGLSafeSyncFrameUBO(gl, program, viewMatrix, projMatrix, cam, bundle, frameLinear); sceneWebGLSafeSyncLightsUBO(gl, program, bundle.lights, bundle.environment);
 
       // Draw opaque pass.
       applyBlendMode(gl, "opaque");
       applyDepthMode(gl, "opaque");
       drawPBRObjectList(gl, drawList.opaque, bundle, materials, frameMeta?.frameRequest);
       } // end if (hasPBRData)
-      const extraCfg = { environment: bundle.environment, camera: cam, viewProj: sceneMat4Multiply(projMatrix, viewMatrix), height: renderH, uniforms: scenePBRCacheBaseUniforms, fragment: () => scenePBRFragmentSourceForContext(gl, SCENE_PBR_FRAGMENT_SOURCE), program, mount: canvas.parentNode, textureCache, prepare: (u: any, m: any) => { uploadSceneFrameTo(u, bundle, viewMatrix, projMatrix); uploadMaterial(u, m); } };
+      const extraCfg = { environment: bundle.environment, camera: cam, viewProj: viewProjMatrix, height: renderH, uniforms: scenePBRCacheBaseUniforms, fragment: () => scenePBRFragmentSourceForContext(gl, SCENE_PBR_FRAGMENT_SOURCE), program, mount: canvas.parentNode, textureCache, prepare: (u: any, m: any) => { uploadSceneFrameTo(u, bundle, viewMatrix, projMatrix); uploadMaterial(u, m); } };
       drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "opaque"); window.__gosx_scene3d_terrain_api?.webgl(terrainResources, gl, Object.assign({ time: sceneSelenaFrameTime, load: scenePBRLoadTexture }, extraCfg));
       const oceanReflection = sceneReflectWebGL(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, draw: (v = viewMatrix,p = projMatrix) => sceneReflectWebGLDrawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, linear: frameLinear, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list: any[] = []) => drawPBRObjectList(gl, list, bundle, materials) }, v, p) });
       sceneWebGLSyncEngineTextures(textureCache, oceanReflection, null);
@@ -8429,7 +8440,7 @@
 
       // Apply post-processing chain if active.
       if (usePostProcessing && postProcessor) {
-        if (temporalActive) postProcessor.temporalMotion(bundle, motionHelpers); exposureGL.apply(renderTarget, renderW, renderH, bundle.environment, cam); var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: sceneMat4Multiply(projMatrix,viewMatrix), meta: frameMeta });
+        if (temporalActive) postProcessor.temporalMotion(bundle, motionHelpers); exposureGL.apply(renderTarget, renderW, renderH, bundle.environment, cam); var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: viewProjMatrix, meta: frameMeta });
         // Post passes replace material texture bindings, including unit zero.
         textureCache._sceneTextureEpoch++;
         if (postResult && postResult.postChain) {
@@ -9994,6 +10005,7 @@
         if (record) { record.disposed = true; if (record.image) record.image.onload = record.image.onerror = null; if (record.texture) gl.deleteTexture(record.texture); }
       }
       textureCache.clear();
+      if (shadowState && shadowState.skinnedProgram) { gl.deleteProgram(shadowState.skinnedProgram); shadowState.skinnedProgram = null; }
       for (var si = 0; si < shadowSlots.length; si++) { disposeShadowSlot(gl, shadowSlots[si]); shadowSlots[si] = null; }
       if (postProcessor) { postProcessor.dispose(); postProcessor = null; }
       for (const p of [rigidShadowProgram, shadowProgram, skinnedProgram, pointsProgram, instancedProgram]) disposeOwnedProgram(p);

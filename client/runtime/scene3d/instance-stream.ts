@@ -201,7 +201,9 @@
     // The buffer above keeps its identity across frames, so stamp the entry
     // with a local change counter (the wire revision can exceed the exact
     // integer range): indirect-instancing.ts re-uploads when this changes.
-    entry._instanceStreamRevision = (entry._instanceStreamChangeCounter = (entry._instanceStreamChangeCounter || 0) + 1);
+    if (entry._dirtyEnd > entry._dirtyStart) {
+      entry._instanceStreamRevision = (entry._instanceStreamChangeCounter = (entry._instanceStreamChangeCounter || 0) + 1);
+    }
     scheduleRender("instance-stream");
     return { applied: true, revision: frame.revision };
   }

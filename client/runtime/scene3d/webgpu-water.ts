@@ -3576,7 +3576,7 @@ function createSceneWebGPUWater(...args: any[]) {
     var drawCalls = 0;
     for (var i = 0; i < objectList.length; i++) {
       var obj = objectList[i];
-      if (!obj || obj.viewCulled) continue;
+      if (!obj) continue;
       var count = obj.vertexCount;
       if (!Number.isFinite(count) || count <= 0) continue;
       if (bindWaterObjectMeshVertexBuffers(pass, obj, pbrBuffers, waterState, device)) {
@@ -3602,7 +3602,7 @@ function createSceneWebGPUWater(...args: any[]) {
     var drawCalls = 0;
     for (var i = 0; i < objectList.length; i++) {
       var obj = objectList[i];
-      if (!obj || obj.viewCulled) continue;
+      if (!obj) continue;
       var count = obj.vertexCount;
       if (!Number.isFinite(count) || count <= 0) continue;
       if (bindWaterObjectSelenaAttributes(pass, selenaDraw, obj, pbrBuffers, waterState, device)) {
@@ -3614,7 +3614,7 @@ function createSceneWebGPUWater(...args: any[]) {
   }
 
   function renderWaterObjectMeshTargetPass(encoder: any, system: any, view: any, objectList: any, bundle: any, materials: any, frameBindGroup: any, pbrBuffers: any, texturePassMode: any, label: any, targetName: any, waterState: any, device: any): any {
-    if (!encoder || !system || !view || !system.objectTextureDepthView || !Array.isArray(objectList) || objectList.length === 0) return 0;
+    if (!encoder || !system || !view || !system.objectTextureDepthView || !Array.isArray(objectList) || objectList.length === 0) return { passes: 0, drawCalls: 0, selenaDrawCalls: 0 };
     var pass = encoder.beginRenderPass({
       label: label || "gosx-water-object-mesh-pass",
       colorAttachments: [{

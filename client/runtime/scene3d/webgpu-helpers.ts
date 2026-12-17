@@ -1504,7 +1504,7 @@
     // correctly; only when they differ do we fall through to the key build.
     var memo = material._gosxWGPUSelenaResource;
     if (
-      memo && memo.specular === selective &&
+      memo && memo.device === device && memo.specular === selective &&
       memo.blendMode === blendMode &&
       memo.depthWrite === depthWrite &&
       memo.targetFormat === pipelineTargetFormat &&
@@ -1537,6 +1537,7 @@
     ].join("|");
     function stamp(resource: any, failed: any) {
       material._gosxWGPUSelenaResource = {
+        device: device,
         blendMode: blendMode,
         depthWrite: depthWrite,
         specular: selective, targetFormat: pipelineTargetFormat,
@@ -1779,13 +1780,13 @@
   function getSelenaComputePipeline(selenaState: any, device: any, material: any) {
     if (!sceneWebGPUIsSelenaMaterial(material)) return null;
     var memo = material._gosxWGPUSelenaComputeResource;
-    if (memo) return memo.failed ? null : memo.resource;
+    if (memo && memo.device === device) return memo.failed ? null : memo.resource;
     var layout = sceneSelenaMaterialLayout(material);
     var shader = sceneSelenaWGSLSource(material);
     var key = ["selena-compute", shader, JSON.stringify(layout)].join("|");
     var cached = selenaState.computePipelineCache.get(key);
     if (cached) {
-      material._gosxWGPUSelenaComputeResource = { resource: cached.failed ? null : cached, failed: !!cached.failed };
+      material._gosxWGPUSelenaComputeResource = { device: device, resource: cached.failed ? null : cached, failed: !!cached.failed };
       return cached.failed ? null : cached;
     }
     try {
@@ -1801,12 +1802,12 @@
       });
       cached = { pipeline: pipeline, bindGroupLayout: bindGroupLayout, layout: layout };
       selenaState.computePipelineCache.set(key, cached);
-      material._gosxWGPUSelenaComputeResource = { resource: cached, failed: false };
+      material._gosxWGPUSelenaComputeResource = { device: device, resource: cached, failed: false };
       return cached;
     } catch (err) {
       console.warn("[gosx] Selena WebGPU compute pipeline failed; falling back to hardcoded kernel.", err);
       selenaState.computePipelineCache.set(key, { failed: true });
-      material._gosxWGPUSelenaComputeResource = { resource: null, failed: true };
+      material._gosxWGPUSelenaComputeResource = { device: device, resource: null, failed: true };
       return null;
     }
   }
@@ -1941,7 +1942,7 @@
     var pipelineTargetFormat = options && options.targetFormat ? options.targetFormat : pipeState.targetFormat;
     var pipelineLabelSuffix = options && options.labelSuffix ? String(options.labelSuffix) + "-" : "";
     var memo = material._gosxWGPUSelenaPostResource;
-    if (memo && memo.targetFormat === pipelineTargetFormat) {
+    if (memo && memo.device === device && memo.targetFormat === pipelineTargetFormat) {
       return memo.failed ? null : memo.resource;
     }
     var shader = sceneSelenaWGSLSource(material);
@@ -1949,6 +1950,7 @@
     var cached = selenaState.postPipelineCache.get(key);
     if (cached) {
       material._gosxWGPUSelenaPostResource = {
+        device: device,
         targetFormat: pipelineTargetFormat,
         resource: cached.failed ? null : cached,
         failed: !!cached.failed,
@@ -1969,12 +1971,12 @@
       });
       cached = { pipeline: pipeline, bindGroupLayout: bgl, layout: layout };
       selenaState.postPipelineCache.set(key, cached);
-      material._gosxWGPUSelenaPostResource = { targetFormat: pipelineTargetFormat, resource: cached, failed: false };
+      material._gosxWGPUSelenaPostResource = { device: device, targetFormat: pipelineTargetFormat, resource: cached, failed: false };
       return cached;
     } catch (err) {
       console.warn("[gosx] Selena WebGPU post pipeline failed; falling back.", err);
       selenaState.postPipelineCache.set(key, { failed: true });
-      material._gosxWGPUSelenaPostResource = { targetFormat: pipelineTargetFormat, resource: null, failed: true };
+      material._gosxWGPUSelenaPostResource = { device: device, targetFormat: pipelineTargetFormat, resource: null, failed: true };
       return null;
     }
   }

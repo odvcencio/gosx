@@ -50,17 +50,17 @@ const VOL_EXTRA_FLOATS = 24;
     "@compute @workgroup_size(4, 4, 4) fn injectMain(@builtin(global_invocation_id) gid: vec3u) {",
     "let dm = textureDimensions(rawOut); if (gid.x >= dm.x || gid.y >= dm.y || gid.z >= dm.z) { return; }",
     "let j = select(0.0, froxelIGN3(vec3f(gid), params.cameraPos.w) - 0.5, params.depthParams.w > 0.5);",
-    "let wp = froxelWorldAtSlice((vec2f(gid.xy) + 0.5) / vec2f(dm.xy), clamp(f32(gid.z) + 0.5 + j, 0.01, f32(dm.z)), params);",
+    "let wp = froxelWorldAtSlice((vec2f(gid.xy) + 0.5) / vec2f(dm.xy), clamp(f32(gid.z) + 0.5 + j, 0.5, f32(dm.z) - 0.5), params);",
     "let vv = wp - params.cameraPos.xyz; let vl = length(vv); let vd = select(vec3f(0.0, 0.0, -1.0), vv / max(vl, 1e-6), vl > 1e-6);",
     "let dn = froxelHeightDensity(wp.y, params.fogParams.x, params.fogParams.y, params.fogParams.z); let ex = dn * max(0.0, params.fogParams.w);",
     "let sl = length(params.sunDir.xyz); let sd = select(vec3f(0.0, 1.0, 0.0), params.sunDir.xyz / max(sl, 1e-6), sl > 1e-6);",
     "let sp = froxelHenyeyGreenstein(dot(vd, sd), params.sunColor.w);",
     "let sc = extra.shadowMatrix * vec4f(wp, 1.0); let sn = sc.xyz / select(1.0, sc.w, abs(sc.w) > 1e-5); let suv = vec2f(sn.x * 0.5 + 0.5, 0.5 - sn.y * 0.5);",
-    "let ss = textureSampleCompareLevel(shadowMapTex, shadowSamp, clamp(suv, vec2f(0.0), vec2f(1.0)), i32(max(0.0, extra.shadowParams.y)), clamp(sn.z - extra.shadowParams.x, 0.0, 1.0));",
-    "let sh = select(1.0, ss, extra.prevCameraPos.w > 0.5 && sc.w > 1e-5 && all(suv >= vec2f(0.0)) && all(suv <= vec2f(1.0)) && sn.z >= 0.0 && sn.z <= 1.0);",
-    "let st = textureSampleLevel(skyTransmittanceLUT, skySamp, vec2f(clamp(sd.y * 0.5 + 0.5, 0.0, 1.0), clamp(max(0.0, wp.y) / 80000.0, 0.0, 1.0)), 0.0).rgb;",
-    "let sv = textureSampleLevel(skyViewLUT, skySamp, vec2f(atan2(vd.z, vd.x) / 6.2831853 + 0.5, asin(clamp(vd.y, -1.0, 1.0)) / 3.14159265 + 0.5), 0.0).rgb;",
-    "let hs = extra.shadowParams.z > 0.5; let kt = select(vec3f(1.0), clamp(st, vec3f(0.0), vec3f(4.0)), hs);",
+    "var ss = 1.0; if (extra.prevCameraPos.w > 0.5 && sc.w > 1e-5 && all(suv >= vec2f(0.0)) && all(suv <= vec2f(1.0)) && sn.z >= 0.0 && sn.z <= 1.0) { ss = textureSampleCompareLevel(shadowMapTex, shadowSamp, suv, i32(max(0.0, extra.shadowParams.y)), clamp(sn.z - extra.shadowParams.x, 0.0, 1.0)); }",
+    "let sh = ss;",
+    "let hs = extra.shadowParams.z > 0.5; var st = vec3f(1.0); var sv = params.ambientColor.rgb; if (hs) { st = textureSampleLevel(skyTransmittanceLUT, skySamp, vec2f(clamp(sd.y * 0.5 + 0.5, 0.0, 1.0), clamp(max(0.0, wp.y) / 80000.0, 0.0, 1.0)), 0.0).rgb; sv = textureSampleLevel(skyViewLUT, skySamp, vec2f(atan2(vd.z, vd.x) / 6.2831853 + 0.5, asin(clamp(vd.y, -1.0, 1.0)) / 3.14159265 + 0.5), 0.0).rgb; }",
+    "",
+    "let kt = select(vec3f(1.0), clamp(st, vec3f(0.0), vec3f(4.0)), hs);",
     "let ka = select(params.ambientColor.rgb, mix(params.ambientColor.rgb, sv, clamp(extra.shadowParams.w, 0.0, 1.0)), hs);",
     "var sct = max(params.sunColor.rgb, vec3f(0.0)) * kt * max(0.0, params.sunDir.w) * max(0.0, params.ambientColor.w) * sp * sh + max(ka, vec3f(0.0)) * 0.07957747;",
     "let lc = min(u32(max(0.0, params.albedoParams.w) + 0.5), 64u);",
@@ -226,7 +226,7 @@ const VOL_EXTRA_FLOATS = 24;
         if (disposed || !encoder || !inputView || !depthView || !outputView || !intV) return false;
         const device = resolveDevice();
         ensureComp(device, compOpts?.outputFormat || "rgba16float");
-        const pass = encoder.beginRenderPass({ label: prefix + "composite", colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+        const pass = encoder.beginRenderPass({ label: prefix + "composite", colorAttachments: [{ view: outputView, loadOp: "dont-care", storeOp: "store" }] });
         pass.setPipeline(cP);
         pass.setBindGroup(0, volBindGroup(device, bgC, cL, [pBuf, inputView, depthView, intV, lSamp], pBuf, lBuf));
         pass.draw(3); pass.end();

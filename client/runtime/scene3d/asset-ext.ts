@@ -132,7 +132,7 @@
   function gpuState(device: any, owner?: any) {
     var k = owner || (device && device.owner) || device;
     var g = gpuStates.get(k);
-    if (!g) { g = { modules: Object.create(null), buffers: new Map() }; gpuStates.set(k, g); }
+    if (!g) { g = { modules: Object.create(null), buffers: new WeakMap(), owned: new Set() }; gpuStates.set(k, g); }
     return g;
   }
 
@@ -168,13 +168,19 @@
     if (!data || data.length < count * 2) return null;
     var g = gpuState(device, owner);
     var bytes = Math.max(16, count * 8);
-    var entry = g.buffers.get(obj.id || obj);
+    var entry = g.buffers.get(data);
+    var revision = obj.revision === undefined ? (data.revision || 0) : obj.revision;
     if (!entry || entry.size < bytes) {
-      if (entry) entry.buffer.destroy();
-      entry = { size: bytes, buffer: device.createBuffer({ label: "uv1-" + (obj.id || "mesh"), size: bytes, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) };
-      g.buffers.set(obj.id || obj, entry);
+      if (entry) { entry.buffer.destroy(); g.owned.delete(entry.buffer); }
+      entry = { size: bytes, revision: null, count: 0, buffer: device.createBuffer({ label: "uv1-" + (obj.id || "mesh"), size: bytes, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) };
+      g.buffers.set(data, entry);
+      g.owned.add(entry.buffer);
     }
-    device.queue.writeBuffer(entry.buffer, 0, data.subarray(0, count * 2));
+    if (entry.revision !== revision || entry.count !== count) {
+      device.queue.writeBuffer(entry.buffer, 0, data.subarray(0, count * 2));
+      entry.revision = revision;
+      entry.count = count;
+    }
     return entry.buffer;
   }
 
@@ -254,7 +260,7 @@
   uv1.gpuDispose = function (ownerOrDevice: any): void {
     var g = gpuStates.get(ownerOrDevice);
     if (!g) return;
-    g.buffers.forEach(function (entry: any) { entry.buffer.destroy(); });
+    g.owned.forEach(function (buffer: any) { buffer.destroy(); });
     gpuStates.delete(ownerOrDevice);
   };
 
@@ -275,7 +281,7 @@
   function colorGPUState(device: any, owner?: any): any {
     var k = owner || (device && device.owner) || device;
     var g = colorGpuStates.get(k);
-    if (!g) { g = { modules: Object.create(null), buffers: new Map() }; colorGpuStates.set(k, g); }
+    if (!g) { g = { modules: Object.create(null), buffers: new WeakMap(), owned: new Set() }; colorGpuStates.set(k, g); }
     return g;
   }
 
@@ -284,13 +290,19 @@
     if (!data || data.length < count * 4) return null;
     var g = colorGPUState(device, owner);
     var bytes = Math.max(16, count * 16);
-    var entry = g.buffers.get(obj.id || obj);
+    var entry = g.buffers.get(data);
+    var revision = obj.revision === undefined ? (data.revision || 0) : obj.revision;
     if (!entry || entry.size < bytes) {
-      if (entry) entry.buffer.destroy();
-      entry = { size: bytes, buffer: device.createBuffer({ label: "color0-" + (obj.id || "mesh"), size: bytes, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) };
-      g.buffers.set(obj.id || obj, entry);
+      if (entry) { entry.buffer.destroy(); g.owned.delete(entry.buffer); }
+      entry = { size: bytes, revision: null, count: 0, buffer: device.createBuffer({ label: "color0-" + (obj.id || "mesh"), size: bytes, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) };
+      g.buffers.set(data, entry);
+      g.owned.add(entry.buffer);
     }
-    device.queue.writeBuffer(entry.buffer, 0, data.subarray(0, count * 4));
+    if (entry.revision !== revision || entry.count !== count) {
+      device.queue.writeBuffer(entry.buffer, 0, data.subarray(0, count * 4));
+      entry.revision = revision;
+      entry.count = count;
+    }
     return entry.buffer;
   }
 
@@ -429,7 +441,7 @@
     gpuDispose: function (ownerOrDevice: any): void {
       var g = colorGpuStates.get(ownerOrDevice);
       if (!g) return;
-      g.buffers.forEach(function (entry: any) { entry.buffer.destroy(); });
+      g.owned.forEach(function (buffer: any) { buffer.destroy(); });
       colorGpuStates.delete(ownerOrDevice);
     },
   };

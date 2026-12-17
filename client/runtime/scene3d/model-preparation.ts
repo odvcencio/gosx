@@ -63,14 +63,9 @@ interface SceneModelPreparationSpec { id: string; src: string; rigidGeometry?: b
       if (done) return;
       async function load() {
         while (!done && selected.length) {
-          const req = selected.shift()!;
-          const asset = await window.__gosx_scene3d_preload_model(req.src, {
-            variantScope: selectedScope || state._modelTextureVariantScope, signal, scope: mount,
-          });
-          check();
-          if (done) return;
-          scenePrepareOneModel(req, asset);
-          sceneModelPreparationMaps(asset, renderer, records);
+          const req = selected.shift()!, asset = await window.__gosx_scene3d_preload_model(req.src, { variantScope: selectedScope || state._modelTextureVariantScope, signal, scope: mount });
+          check(); if (done) return;
+          scenePrepareOneModel(req, asset); sceneModelPreparationMaps(asset, renderer, records);
         }
       }
       Promise.all(Array.from({ length: 4 }, load)).then(() => { decoded = true; check(); }, close);

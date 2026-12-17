@@ -94,7 +94,7 @@ const SCENE_ATMOSPHERE_GLSL_RAYS = [
 
 const SCENE_ATMOSPHERE_GLSL_GRAIN = [
  "float grain=(atmosphereHash(gl_FragCoord.xy)-0.5)*u_atmo[12].y;",
- " color=clamp(color+grain*(0.4+0.6*sqrt(max(dot(color,vec3(0.2126,0.7152,0.0722)),0.))),0.,1.);"
+ " color=max(color+grain*(0.4+0.6*sqrt(max(dot(color,vec3(0.2126,0.7152,0.0722)),0.))),vec3(0.));"
 ].join("\n");
 function sceneAtmospherePostGLSL(effect: any,rayOnly: any) {
  const needsDepth=rayOnly || effect.haze;
@@ -107,10 +107,10 @@ function sceneAtmospherePostGLSL(effect: any,rayOnly: any) {
    "void main(){",rayOnly?"vec3 color=vec3(0.);":"vec3 color=texture(u_texture,v_uv).rgb;",
    !rayOnly && effect.haze?SCENE_ATMOSPHERE_GLSL_HAZE:"",
    rayOnly?SCENE_ATMOSPHERE_GLSL_RAYS:effect.rays?"color+=texture(u_shafts,v_uv).rgb;":"",
-   effect.agx?"color=gosxAgX(color*u_atmo[12].x); color=mix(1.055*pow(color,vec3(1./2.4))-.055,color*12.92,lessThanEqual(color,vec3(.0031308)));":"",
    effect.grain?SCENE_ATMOSPHERE_GLSL_GRAIN:"",
+   effect.agx?"color=gosxAgX(color*u_atmo[12].x); color=mix(1.055*pow(color,vec3(1./2.4))-.055,color*12.92,lessThanEqual(color,vec3(.0031308)));":"",
    effect.agx || effect.grain?"color+=vec3(atmosphereHash(gl_FragCoord.xy)-0.5)/255.;":"",
-   "fragColor=vec4(max(color,vec3(0.)),1.);}",
+   "fragColor=vec4(max(color,vec3(0.)),"+(rayOnly?"1.":"texture(u_texture,v_uv).a")+");}",
  ].join("\n");
 }
 function createSceneAtmospherePostWebGL(host: any) {

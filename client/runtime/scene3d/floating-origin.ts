@@ -868,7 +868,7 @@ interface FloatingOriginRebaseFrameResult {
         }
       } else {
         const originCfg = ctx.originConfig || ctx.floatingOrigin || ctx.config;
-        if (!defaultOwnerController || originCfg) {
+        if (!defaultOwnerController) {
           defaultOwnerController = createFloatingOriginState(originCfg);
         }
         ctrl = defaultOwnerController;

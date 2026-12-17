@@ -62,7 +62,7 @@
     // usable WebGPU device needs no throwaway WebGL context.
     if (scenePrefersWebGPU(props)) {
       const clusters = (props.scene || props).environment?.clusteredLighting === true ? loadSceneClusteredLights().catch(() => null as any) : null;
-      await Promise.all([ensurePreferredWebGPUBackend(props, null), clusters]);
+      await clusters;
       if (!scene3DFactoryCurrent()) return {};
     }
     const capability = { ...sceneCapabilityProfile(props), webgpuWaterReady: true };
@@ -675,7 +675,7 @@
     }
 
     function renderSceneLayers(bundle: any = latestBundle) {
-      if (bundle?.splats?.length) { const a = (window as any).__gosx_scene3d_splat_api; if (a?.syncMount) a.syncMount(mount, canvas, renderer, bundle, () => scheduleRender("splat-ready")); else (window as any).ensureSceneGatedFeatureLoaded?.("splat", "gosxScene3dSplatUrl", "", true)?.then?.(() => scheduleRender("splat-chunk-loaded")); }
+      if (bundle?.splats?.length) { const a = (window as any).__gosx_scene3d_splat_api; if (a?.syncMount) a.syncMount(mount, canvas, renderer, bundle, () => scheduleRender("splat-ready")); else (window as any).ensureSceneGatedFeatureLoaded?.("splat", "gosxScene3dSplatUrl", "", true)?.then?.(() => scheduleRender("splat-chunk-loaded"))?.catch?.(() => {}); }
       syncSceneNodeFocusProxies.call(null, sceneFocusProxies, bundle, sceneState);
       overlay.render(bundle, viewport.cssWidth, viewport.cssHeight);
     }
@@ -1679,13 +1679,9 @@
 	      canvas = nextCanvas;
 	      attachSceneCanvasContextListeners(canvas);
 	      viewportDirty = true;
-	      if (domRegionTracker) {
-	        domRegionTracker.schedule();
-	      }
-	      reinstallSceneCanvasInteractionHandles(reason || "canvas-replaced");
-	      gosxSceneEmit("info", "renderer-canvas-replaced", {
-	        reason: reason || "",
-	      });
+	      if (domRegionTracker) domRegionTracker.schedule();
+	      renderSceneLayers(); reinstallSceneCanvasInteractionHandles(reason || "canvas-replaced");
+	      gosxSceneEmit("info", "renderer-canvas-replaced", { reason: reason || "" });
 	      return true;
 	    }
 
@@ -3740,7 +3736,7 @@
     (handle as any).setDayHour = (hour: number) => { if (dayCycle) {dayCycle.seek(hour);scheduleRender("day-cycle-seek");} };
     disposePresentation=experience?experience.presentation(mount,props,handle,scheduleRender):()=>{};
 
-    function disposeMountedScene() {
+    function disposeMountedScene() { if (disposed) return;
       pendingFrameRequest = null;
       const ownsMount = mount.__gosxScene3DOwner === sceneMountOwner;
       disposed = true; sceneFrameOwnerDispose(frameOwner, sceneNowMilliseconds());
@@ -3807,7 +3803,9 @@
       releaseManagedControlForms();
       releaseTextLayoutListener();
       releaseSceneDebugSurface();
-      dragHandle.dispose();
+      dragHandle.dispose(); gizmoDragHandle?.dispose(); pickHandle.dispose();
+      if (typeof disposeSceneNodeFocusProxies === "function") disposeSceneNodeFocusProxies(sceneFocusProxies);
+      (window as any).__gosx_scene3d_splat_api?.dispose?.(mount?.id || canvas?.id || "");
       pickHandle.dispose();
       if (releaseControllerPickBridge) releaseControllerPickBridge();
       sceneControlHandle.dispose();

@@ -16,6 +16,7 @@ export interface SplatNodeSnapshot {
   clipMin?: [number, number, number];
   clipMax?: [number, number, number];
   pointScale?: number;
+  relight?: boolean | Record<string, unknown>;
   visible?: boolean;
   deformable?: { enabled?: boolean; youngsModulus?: number; poissonRatio?: number; density?: number; floorY?: number; gridRes?: number; modelUrl?: string; weightUrl?: string };
   transform?: {
@@ -316,6 +317,15 @@ export class Scene3DSplatController {
     const parsed = this.parsed.get(node.src) ?? parseSplatPLY(bytes);
     this.parsed.set(node.src, parsed);
     entry.cloud = applyMatrix(reorientGaussianSplats(parsed, node.upAxis ?? 'y'), nodeMatrix(node), quaternionForNode(node));
+    if (node.relight) {
+      const relightApi = (globalThis as any).window?.__gosx_scene3d_splat_relight_api;
+      if (typeof relightApi?.relightSplat === 'function') {
+        try {
+          const relit = await relightApi.relightSplat({ node, cloud: entry.cloud, device: this.rendererContext, backend: this.backend });
+          if (relit && typeof relit === 'object' && relit.positions) entry.cloud = relit as ParsedSplatCloud;
+        } catch { /* Optional relighting must not prevent regular splat rendering. */ }
+      }
+    }
     entry.source = node.src;
     if (this.backend === 'webgpu') {
       const factory = this.options.createWebGPURenderer ?? ((device, cloud) => createWebGPUSplatPass(device, this.options.format ?? 'bgra8unorm', cloud, this.options.depthFormat));

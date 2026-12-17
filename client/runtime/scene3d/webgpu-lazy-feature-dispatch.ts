@@ -76,17 +76,18 @@ function wgpuLazyPostFrame(s: any, encoder: any, f: any): any {
   if (wgpuLazyFlag(env.hairSSS) || (env.areaLights && env.areaLights.length)) step("hair_sss_wgpu_api", "renderHairSSSFrame", { config: env.hairSSS, areaLights: env.areaLights });
   if (wgpuLazyFlag(env.gi)) step("gi_wgpu_api", "renderGIFrame", { config: env.gi });
   if (wgpuLazyFlag(env.pathTracer)) step("pathtracer_wgpu_api", "renderPathTracerFrame", { config: env.pathTracer, historyViewProj: f.historyViewProj });
-  // Producers may own storage-only views or progressive history. All
-  // subsequent raster writes happen on the renderer's HDR attachment.
-  if (active !== hdr) s.postProcessor.copySceneColor(encoder, active, hdr);
-  if (wgpuLazyFlag(env.elioVFX)) {
+  const elioVFX = wgpuLazyFlag(env.elioVFX);
+  // Producers may own storage-only views or progressive history. Copy back
+  // only when the VFX pass needs the renderer's HDR attachment as its input.
+  if (active !== hdr && elioVFX) s.postProcessor.copySceneColor(encoder, active, hdr);
+  if (elioVFX) {
     const depth = f.samples <= 1 ? f.depthView : f.resolvedDepthView !== f.depthView ? f.resolvedDepthView : null;
     wgpuLazyGlobal("elio_vfx_api")?.stepAndRenderVFX?.(wgpuLazyCtx(s, encoder, env, f, hdr, {
       config: env.elioVFX, dt: f.dt, time: f.time, targetFormat: f.targetFormat, sampleCount: 1,
       depthView: depth, depthAttachmentView: depth,
     }));
   }
-  return hdr;
+  return elioVFX ? hdr : active;
 }
 
 function wgpuLazyCameraBeforeJitter(env: any, uniforms: any): any {

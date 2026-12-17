@@ -526,6 +526,53 @@ func (p *Probe) NeedsSplats() bool {
 	return p.Scene.NeedsSplats()
 }
 
+// NeedsNeuralML reports whether the scene opts into neural rendering or
+// denoising features, including relit splats, in either accepted props shape.
+func (p *Probe) NeedsNeuralML() bool {
+	if p == nil {
+		return false
+	}
+	for _, raw := range []json.RawMessage{p.GI, p.PathTracer, p.Environment.GI, p.Environment.PathTracer} {
+		if hasNeuralMLToggle(raw) {
+			return true
+		}
+	}
+	for _, record := range append(append([]Record(nil), p.Splats...), p.Nodes...) {
+		kind := strings.ToLower(strings.TrimSpace(record.Kind))
+		if kind == "relit" || kind == "relit-splat" || kind == "relitsplat" {
+			return true
+		}
+	}
+	return p.Scene.NeedsNeuralML()
+}
+
+func hasNeuralMLToggle(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	for key, value := range fields {
+		normalized := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(key, "-", ""), "_", ""))
+		switch normalized {
+		case "neuraldenoise", "nrcenabled", "neuralbrdf", "neuralbrdfenabled", "neuralibl", "neuraliblenabled":
+			var enabled bool
+			if json.Unmarshal(value, &enabled) == nil && enabled {
+				return true
+			}
+			if len(value) > 0 && string(value) != "false" && string(value) != "null" && string(value) != `""` {
+				return true
+			}
+		}
+		if hasNeuralMLToggle(value) {
+			return true
+		}
+	}
+	return false
+}
+
 // NeedsDeformable reports whether the scene declares at least one enabled
 // deformable mesh, in either accepted props shape. Only such a scene fetches
 // bootstrap-feature-scene3d-deformable.js.

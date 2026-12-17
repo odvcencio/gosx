@@ -168,9 +168,11 @@ interface PipelineIDBCache {
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
   ]);
 
+  const sharedTextEncoder = typeof TextEncoder !== "undefined" ? new TextEncoder() : null;
+
   function utf8Encode(text: string): Uint8Array {
-    if (typeof TextEncoder !== "undefined") {
-      return new TextEncoder().encode(text);
+    if (sharedTextEncoder) {
+      return sharedTextEncoder.encode(text);
     }
     const out: number[] = [];
     for (let i = 0; i < text.length; i++) {
@@ -448,7 +450,7 @@ interface PipelineIDBCache {
     const memoryStore = new Map<string, PipelineCacheRecord>();
     const liveModulesByOwner = new WeakMap<object, Map<string, unknown>>();
     const livePipelinesByOwner = new WeakMap<object, Map<string, unknown>>();
-    const trackedLiveOwners = new Set<object>();
+    const trackedLiveOwners = new Set<WeakRef<object>>();
     const ownerGenerations = new WeakMap<object, object>();
 
     function ownerIsCurrent(owner: object): () => boolean {
@@ -474,20 +476,27 @@ interface PipelineIDBCache {
       if (!m) {
         m = new Map<string, unknown>();
         wm.set(owner, m);
-        trackedLiveOwners.add(owner);
+        trackedLiveOwners.add(new WeakRef(owner));
       }
       return m;
     }
 
     function deleteFromAllOwners(key: string): void {
-      for (const o of trackedLiveOwners) {
+      for (const ownerRef of trackedLiveOwners) {
+        const o = ownerRef.deref();
+        if (!o) {
+          trackedLiveOwners.delete(ownerRef);
+          continue;
+        }
         liveModulesByOwner.get(o)?.delete(key);
         livePipelinesByOwner.get(o)?.delete(key);
       }
     }
 
     function clearAllOwners(): void {
-      for (const o of trackedLiveOwners) {
+      for (const ownerRef of trackedLiveOwners) {
+        const o = ownerRef.deref();
+        if (!o) continue;
         liveModulesByOwner.delete(o);
         livePipelinesByOwner.delete(o);
       }
@@ -1168,7 +1177,7 @@ interface PipelineIDBCache {
       ownerGenerations.delete(key);
       liveModulesByOwner.delete(key);
       livePipelinesByOwner.delete(key);
-      trackedLiveOwners.delete(key);
+      for (const ref of trackedLiveOwners) { const d = ref.deref(); if (!d || d === key) trackedLiveOwners.delete(ref); }
     }
 
     function close(ownerOrDevice?: object): void {

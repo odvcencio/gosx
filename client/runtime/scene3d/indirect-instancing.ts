@@ -295,8 +295,11 @@ fn gdDepthAt(p: vec2u) -> f32 {
   var SCENE_GPU_DRIVEN_HIZ_SEED_MS_WGSL = SCENE_GPU_DRIVEN_HIZ_WGSL.replace("GD_DEPTH_READER", `
 @group(0) @binding(2) var gdDepth: texture_depth_multisampled_2d;
 fn gdDepthAt(p: vec2u) -> f32 {
-  return max(max(textureLoad(gdDepth, p, 0), textureLoad(gdDepth, p, 1)),
-             max(textureLoad(gdDepth, p, 2), textureLoad(gdDepth, p, 3)));
+  var depth = textureLoad(gdDepth, p, 0);
+  for (var sample = 1u; sample < textureNumSamples(gdDepth); sample += 1u) {
+    depth = max(depth, textureLoad(gdDepth, p, sample));
+  }
+  return depth;
 }
 `);
 
@@ -1286,7 +1289,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
             splitState.hizDone = true;
             splitState.latePass = latePass;
           }
-        } else {
+        } else if (!latePass) {
           dispatchCull(encoder, 1);
         }
         cameraSlot = 1;

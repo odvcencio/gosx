@@ -430,6 +430,9 @@
             webglPreference: webglPreference,
             webgpuFactoryErrorBefore: String(window.__gosx_scene3d_webgpu_factory_error || ""),
           });
+          if (window.__gosx_scene3d_backend_attempts.length > 100) {
+            window.__gosx_scene3d_backend_attempts.splice(0, window.__gosx_scene3d_backend_attempts.length - 100);
+          }
         }
       } catch (_err) {}
       const renderer = entry.create(canvas, props, capability);
@@ -3608,30 +3611,44 @@
 
   function scheduleSceneIdleTask(callback: any, delayMS: any) {
     if (typeof callback !== "function") {
-      return;
+      return () => {};
     }
     const delay = Math.max(0, sceneNumber(delayMS, 0));
+    let cancelled = false;
+    let delayTimer: any = null;
+    let idleTimer: any = null;
+    let idleHandle: any = null;
+    const cancel = function() {
+      if (cancelled) return;
+      cancelled = true;
+      if (delayTimer !== null) clearTimeout(delayTimer);
+      if (idleTimer !== null) clearTimeout(idleTimer);
+      if (idleHandle !== null && typeof cancelIdleCallback === "function") cancelIdleCallback(idleHandle);
+    };
     const runIdle = function() {
+      if (cancelled) return;
       if (typeof requestIdleCallback === "function") {
         let fired = false;
         const invoke = function(deadline: any) {
-          if (fired) {
+          if (fired || cancelled) {
             return;
           }
           fired = true;
+          if (idleTimer !== null) clearTimeout(idleTimer);
           callback(deadline);
         };
-        requestIdleCallback(invoke, { timeout: 1000 });
-        setTimeout(invoke, 1200);
+        idleHandle = requestIdleCallback(invoke, { timeout: 1000 });
+        idleTimer = setTimeout(invoke, 1200);
       } else {
-        setTimeout(callback, 0);
+        idleTimer = setTimeout(() => { if (!cancelled) callback(); }, 0);
       }
     };
     if (delay > 0) {
-      setTimeout(runIdle, delay);
-      return;
+      delayTimer = setTimeout(runIdle, delay);
+    } else {
+      runIdle();
     }
-    runIdle();
+    return cancel;
   }
 
   function sceneCompressionProgressiveDelay(props: any) {
@@ -3896,6 +3913,9 @@
     }
     const profile = state.activeProfile || (state.profiles && state.profiles.full) || {};
     const dprCap = state.renderDevicePixelRatio > 0 ? state.renderDevicePixelRatio : state.currentMaxDevicePixelRatio;
+    const now = Number.isFinite(Number(nowMS)) ? Number(nowMS) : (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
+    const changed = state.lastPublishedRevision !== state.qualityRevision;
+    if (!force && !changed && now - state.lastPublishedAtMS < 250) return;
     mount.__gosxScene3DQualityState = {
       enabled: Boolean(state.enabled),
       requestedTier: state.requestedTier,
@@ -3913,9 +3933,6 @@
       dprCap,
       postFXSuppressed: Boolean(state.postFXSuppressed),
     };
-    const now = Number.isFinite(Number(nowMS)) ? Number(nowMS) : (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
-    const changed = state.lastPublishedRevision !== state.qualityRevision;
-    if (!force && !changed && now - state.lastPublishedAtMS < 250) return;
     state.lastPublishedAtMS = now;
     state.lastPublishedRevision = state.qualityRevision;
     setAttrValue(mount, "data-gosx-scene3d-adaptive-quality", state.enabled ? "true" : "false");
@@ -4057,7 +4074,7 @@
       applySceneAdaptiveQualityState(mount, state, frameNowMS, true);
     }
     if (state && state.mode === "ladder") {
-      return sceneUpdateQualityLadder(state, mount, sceneState, viewport, frameStart, frameNowMS, renderer);
+      return sceneUpdateQualityLadder(state, mount, sceneState, viewport, frameStart, frameNowMS, renderer, onDemand);
     }
     if (!state || !state.enabled) {
       return false;
@@ -4141,6 +4158,10 @@
         changed = sceneAdaptiveSetTier(state, order[nextIndex], severeReady ? "severe" : "sustained", now);
       } else if (state.adaptivePostFX && !state.postFXSuppressed && sceneAdaptivePostFXSheds(sceneState, renderer)) {
         state.postFXSuppressed = true;
+        state.badFrames = 0;
+        state.goodFrames = 0;
+        state.severeFrames = 0;
+        state.promotionBackoff = 1;
         state.qualityRevision += 1;
         state.transitionReason = "postfx";
         state.cooldownUntilMS = now + sceneAdaptiveTransitionCooldownMS(state, severeReady ? "severe" : "sustained");
@@ -4150,6 +4171,10 @@
     } else if (now >= state.cooldownUntilMS && state.validSamples >= sceneAdaptivePromotionFrames(state, 300) && state.goodFrames >= sceneAdaptivePromotionFrames(state, 300)) {
       if (state.postFXSuppressed) {
         state.postFXSuppressed = false;
+        state.badFrames = 0;
+        state.goodFrames = 0;
+        state.severeFrames = 0;
+        state.promotionBackoff = 1;
         state.qualityRevision += 1;
         state.transitionReason = "postfx-restore";
         state.cooldownUntilMS = now + state.cooldownMS;

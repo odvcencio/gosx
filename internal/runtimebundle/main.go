@@ -1351,9 +1351,9 @@ func minifyESBuild(entry output, built builtBundle) (builtBundle, error) {
 
 func minifyESBuildWithMap(entry output, built builtBundle, needMap bool) (builtBundle, error) {
 	code := built.code
-	if entry.name == "bootstrap-feature-scene3d-webgl.js" {
+	if entry.name == "bootstrap-feature-scene3d-webgl.js" || entry.name == "bootstrap-feature-scene3d-postfx-webgl.js" || entry.name == "bootstrap-feature-scene3d-crowd.js" || entry.name == "bootstrap-feature-scene3d-terrain.js" {
 		code = packBuiltinGLSL(code)
-	} else if entry.name == "bootstrap-feature-scene3d-webgpu.js" || entry.name == "bootstrap-feature-scene3d-webgpu-water.js" || entry.name == "bootstrap-feature-scene3d-compute.js" || entry.name == "bootstrap-feature-scene3d-postfx-webgpu.js" || entry.name == "bootstrap-feature-scene3d-visbuffer.js" || entry.name == "bootstrap-feature-scene3d-vsm.js" || entry.name == "bootstrap-feature-scene3d-webgpu-crowd.js" || entry.name == "bootstrap-feature-scene3d-gi.js" || entry.name == "bootstrap-feature-scene3d-taau.js" || entry.name == "bootstrap-feature-scene3d-hair-sss.js" {
+	} else if entry.name == "bootstrap-feature-scene3d-webgpu.js" || entry.name == "bootstrap-feature-scene3d-webgpu-water.js" || entry.name == "bootstrap-feature-scene3d-compute.js" || entry.name == "bootstrap-feature-scene3d-postfx-webgpu.js" || entry.name == "bootstrap-feature-scene3d-visbuffer.js" || entry.name == "bootstrap-feature-scene3d-vsm.js" || entry.name == "bootstrap-feature-scene3d-webgpu-crowd.js" || entry.name == "bootstrap-feature-scene3d-gi.js" || entry.name == "bootstrap-feature-scene3d-taau.js" || entry.name == "bootstrap-feature-scene3d-hair-sss.js" || entry.name == "bootstrap-feature-scene3d-ocean-fft.js" || entry.name == "bootstrap-feature-scene3d-deformable.js" || entry.name == "bootstrap-feature-scene3d-pathtracer.js" || entry.name == "bootstrap-feature-scene3d-gpu-bvh.js" || entry.name == "bootstrap-feature-scene3d-depthfx.js" || entry.name == "bootstrap-feature-scene3d-smaa.js" || entry.name == "bootstrap-feature-scene3d-clustered-lights.js" || entry.name == "bootstrap-feature-scene3d-elio-vfx.js" || entry.name == "bootstrap-feature-scene3d-elio-synth.js" || entry.name == "bootstrap-feature-scene3d-neural-ml.js" {
 		code = packBuiltinWGSL(code)
 	}
 	input := code
@@ -1462,16 +1462,18 @@ func normalizeGeneratedCode(code, mapName string, debugSourcemaps bool) string {
 
 func compactSceneRelease(name string) bool {
 	switch name {
+	case "bootstrap-feature-scene3d-compute.js",
+		"bootstrap-feature-scene3d-hydrate.js",
+		"bootstrap-feature-scene3d-decompress.js",
+		"bootstrap-feature-scene3d-instance-stream.js":
+		return false
+	}
+	if name == "bootstrap-feature-scene3d.js" || strings.HasPrefix(name, "bootstrap-feature-scene3d-") {
+		return true
+	}
+	switch name {
 	case "bootstrap.js", "bootstrap-runtime.js", "bootstrap-lite.js",
-		"bootstrap-feature-engines.js", "bootstrap-feature-hubs.js",
-		"bootstrap-feature-scene3d-splat.js",
-		"bootstrap-feature-scene3d.js", "bootstrap-feature-scene3d-webgl.js", "bootstrap-feature-scene3d-webgpu.js",
-		"bootstrap-feature-scene3d-webgpu-water.js", "bootstrap-feature-scene3d-postfx-webgpu.js", "bootstrap-feature-scene3d-deformable.js",
-		"bootstrap-feature-scene3d-gltf.js", "bootstrap-feature-scene3d-animation.js",
-		"bootstrap-feature-scene3d-webgpu-crowd.js", "bootstrap-feature-scene3d-command.js",
-		"bootstrap-feature-scene3d-crowd.js", "bootstrap-feature-scene3d-ocean-fft.js",
-		"bootstrap-feature-scene3d-pose-interp.js",
-		"bootstrap-feature-scene3d-animation-graph.js", "bootstrap-feature-scene3d-terrain.js":
+		"bootstrap-feature-engines.js", "bootstrap-feature-hubs.js":
 		return true
 	}
 	return false

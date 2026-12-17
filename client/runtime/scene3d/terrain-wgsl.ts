@@ -71,22 +71,20 @@ fn terrainTint(level: u32) -> vec4f {
   let s = terrain.p[2].x;
   var index = in.tile.xy + ij * in.tile.z;
   let p0 = min(lo + index * s, hi);
-  let d = distance(frame.cameraPos, vec3f(p0.x, terrainSurface(p0), p0.y));
+  let p0Height = terrainSurface(p0);
+  let d = distance(frame.cameraPos, vec3f(p0.x, p0Height, p0.y));
   let m = terrain.p[4u + min(level, 11u)];
   let k = clamp((d - m.x) * m.y, 0.0, 1.0);
   index = index - (ij - 2.0 * floor(ij * 0.5)) * in.tile.z * k;
   let xz = min(lo + index * s, hi);
-  let texel = terrain.p[0].zw / (terrain.p[1].zw - vec2f(1.0));
-  let dx = terrainSurface(xz + vec2f(texel.x, 0.0)) - terrainSurface(xz - vec2f(texel.x, 0.0));
-  let dz = terrainSurface(xz + vec2f(0.0, texel.y)) - terrainSurface(xz - vec2f(0.0, texel.y));
-  let N = normalize(vec3f(-dx / (2.0 * texel.x), 1.0, -dz / (2.0 * texel.y)));
   var out: VertexOutput;
-  out.worldPos = vec3f(xz.x, terrainSurface(xz), xz.y);
-  out.normal = N;
+  var vertexHeight = p0Height;
+  if (k != 0.0) { vertexHeight = terrainSurface(xz); }
+  out.worldPos = vec3f(xz.x, vertexHeight, xz.y);
+  out.normal = vec3f(0.0, 1.0, 0.0);
   out.uv = (terrainGrid(xz) + vec2f(0.5)) / terrain.p[1].zw;
-  let T = normalize(vec3f(1.0, 0.0, 0.0) - N * N.x);
-  out.tangent = T;
-  out.bitangent = cross(N, T);
+  out.tangent = vec3f(1.0, 0.0, 0.0);
+  out.bitangent = vec3f(0.0, 0.0, 1.0);
   out.instanceColor = select(vec4f(1.0), terrainTint(level), TERRAIN_LOD_TINT_FORCE != 0u || terrain.p[3].w > 0.5);
   out.clipPos = frame.projMatrix * frame.viewMatrix * vec4f(out.worldPos, 1.0);
   return out;
@@ -244,6 +242,7 @@ function sceneTerrainGPUDispose(res: any): void {
   sceneTerrainGPUDisposeModel(res);
   for (const key of ["index", "patchBuffer", "uniform", "material", "slot", "white"]) { if (res[key]) res[key].destroy(); res[key] = null; }
   res.pipelines = null; res.kind = ""; res.model = null; res.modelKey = "";
+  res.stageConstsKey = ""; res.materialData = null; res.materialKey = null;
 }
 
 // sceneTerrainGPUStatic creates the per-device buffers, samplers and layout.
@@ -326,7 +325,9 @@ function sceneTerrainGPUGroups(res: any, o: any): void {
 
 function sceneTerrainGPUPipeline(res: any, o: any): any {
   const stageConsts = sceneTerrainStageConstants(o);
-  const key = o.format + "|" + o.samples + "|" + (o.specular ? 1 : 0) + "|" + JSON.stringify(stageConsts);
+  const stageConstsKey = JSON.stringify(stageConsts);
+  if (res.stageConstsKey !== stageConstsKey) res.stageConstsKey = stageConstsKey;
+  const key = o.format + "|" + o.samples + "|" + (o.specular ? 1 : 0) + "|" + res.stageConstsKey;
   let pipeline = res.pipelines.get(key);
   if (pipeline) return pipeline;
   const device = o.device;
@@ -368,14 +369,19 @@ function sceneTerrainGPUDraw(res: any, pass: any, o: any): string {
     if (!model) return state;
     sceneTerrainGPUModel(res, o.device, model);
     const flags = sceneTerrainGPULayers(res, o, model);
-    const material = o.material({ color: "#ffffff", roughness: 1, metalness: 0 }, ir.receiveShadow !== false);
-    const data = material && material.data;
-    if (!res.material || res.materialSize !== data.byteLength) {
-      if (res.material) res.material.destroy();
-      res.material = o.device.createBuffer({ label: "gosx-terrain-material", size: Math.max(256, data.byteLength), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      res.materialSize = data.byteLength;
+    const materialKey = ir.receiveShadow !== false;
+    if (res.materialKey !== materialKey || !res.materialData || !res.material) {
+      const material = o.material({ color: "#ffffff", roughness: 1, metalness: 0 }, materialKey);
+      const data = material && material.data;
+      if (!data) throw new Error("terrain material data missing");
+      if (!res.material || res.materialSize !== data.byteLength) {
+        if (res.material) res.material.destroy();
+        res.material = o.device.createBuffer({ label: "gosx-terrain-material", size: Math.max(256, data.byteLength), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        res.materialSize = data.byteLength;
+      }
+      o.device.queue.writeBuffer(res.material, 0, data);
+      res.materialData = data; res.materialKey = materialKey;
     }
-    o.device.queue.writeBuffer(res.material, 0, data);
     const pipeline = sceneTerrainGPUPipeline(res, o);
     const validation = o.validation && o.validation.get(pipeline);
     if (validation && !validation.ready) return "pending";

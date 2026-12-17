@@ -500,6 +500,7 @@
     },
     {
       "name": "bootstrap-feature-scene3d-experience.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/mount-presentation.ts"
       ]
@@ -581,6 +582,7 @@
     },
     {
       "name": "bootstrap-feature-scene3d-ocean-query.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/ocean-query.ts"
       ]
@@ -600,6 +602,7 @@
     },
     {
       "name": "bootstrap-feature-scene3d-vessel.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/vessel-instruments.ts",
         "../runtime/scene3d/vessel-navigation.ts",
@@ -615,12 +618,14 @@
     },
     {
       "name": "bootstrap-feature-scene3d-hierarchy.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/hierarchy.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-selena-lighting.js",
+      "sourceMap": "debug-only",
       "sources": [
         "bootstrap-src/26n-feature-scene3d-selena-lighting-prefix.ts",
         "bootstrap-src/16c2-scene-selena-lighting.ts",
@@ -629,24 +634,28 @@
     },
     {
       "name": "bootstrap-feature-scene3d-data-texture.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/data-texture.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-warmup.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/pipeline-warmup.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-text-atlas.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/text-atlas.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-particle-burst.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/particle-burst.ts"
       ]
@@ -670,6 +679,7 @@
     },
     {
       "name": "bootstrap-feature-scene3d-postfx-webgl.js",
+      "sourceMap": "debug-only",
       "sources": [
         "bootstrap-src/26o-feature-scene3d-postfx-webgl-prefix.ts",
         "../runtime/scene3d/temporal-camera.ts",
@@ -682,6 +692,7 @@
     },
     {
       "name": "bootstrap-feature-scene3d-depthfx.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/depthfx.ts",
         "../runtime/scene3d/decal-data.ts",
@@ -694,6 +705,7 @@
     },
     {
       "name": "bootstrap-feature-scene3d-smaa.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/smaa.ts",
         "../runtime/scene3d/smaa-wgpu.ts",
@@ -702,6 +714,7 @@
     },
     {
       "name": "bootstrap-feature-scene3d-visbuffer.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/gpu-scene-wgpu.ts",
         "../runtime/scene3d/visbuffer-wgpu.ts"
@@ -709,12 +722,14 @@
     },
     {
       "name": "bootstrap-feature-scene3d-vsm.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/vsm-wgpu.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-taau.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/temporal-camera.ts",
         "../runtime/scene3d/taau-wgpu.ts"
@@ -722,42 +737,49 @@
     },
     {
       "name": "bootstrap-feature-scene3d-hair-sss.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/hair-sss-wgpu.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-gpu-bvh.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/gpu-bvh-wgpu.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-gi.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/gi-wgpu.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-pathtracer.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/pathtracer-wgpu.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-elio-vfx.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/elio-vfx.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-elio-synth.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/elio-synth.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-world-stream.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/floating-origin.ts",
         "../runtime/scene3d/world-stream.ts"
@@ -780,60 +802,70 @@
     },
     {
       "name": "bootstrap-feature-scene3d-model-hydration.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/model-hydration.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-hdr.js",
+      "sourceMap": "debug-only",
       "sources": [
         "bootstrap-src/16b-scene-hdr.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-control-forms.js",
+      "sourceMap": "debug-only",
       "sources": [
         "bootstrap-src/scene3d-control-forms.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-overlay-dom.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/overlay-dom.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-dom-regions.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/dom-regions.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-pipeline-idb-cache.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/pipeline-idb-cache.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-model-preparation.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/model-preparation.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-timeline.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/timeline.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-environment-probes.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/environment-probes.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-clustered-lights.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/clustered-lights.ts",
         "../runtime/scene3d/clustered-lights-kernel.ts",
@@ -854,6 +886,7 @@
     },
     {
       "name": "bootstrap-feature-scene3d-ribbon.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/ribbon.ts"
       ]
@@ -884,6 +917,7 @@
     },
     {
       "name": "bootstrap-feature-scene3d-neural-ml.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/neural-mll-wgpu.ts",
         "../runtime/scene3d/neural-denoise-wgpu.ts",
@@ -895,6 +929,7 @@
     },
     {
       "name": "bootstrap-feature-scene3d-zoom.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/mount-pan.ts",
         "../runtime/scene3d/mount-zoom.ts"
@@ -902,6 +937,7 @@
     },
     {
       "name": "bootstrap-feature-scene3d-html-surface.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/html-surface.ts"
       ]
@@ -917,6 +953,7 @@
     },
     {
       "name": "bootstrap-feature-scene3d-walk.js",
+      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/walk-surfaces.ts",
         "../runtime/scene3d/walk-input.ts",

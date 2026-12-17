@@ -63,6 +63,7 @@
     let setVersion = 0;
     const poolSig = new Float64Array(16); // [count, revision] per pool name, up to 8 pools
     let lastPrepared = -1;
+    let prepareCached = false;
     const lastVP = new Float32Array(16);
 
     let vis = new Float32Array(0);        // culled instances
@@ -187,6 +188,7 @@
       get runFirst() { return runFirst; },
       get runLength() { return runCount; },
       get version() { return setVersion; },
+      get prepareCached() { return prepareCached; },
       // update ingests the effect and pool streams. Returns true when the sorted
       // set changed.
       update(next: any): boolean {
@@ -202,6 +204,7 @@
       prepare(vp: Float32Array, zeroToOne: boolean, eye: Float32Array): number {
         let same = lastPrepared === setVersion;
         for (let i = 0; same && i < 16; i++) if (lastVP[i] !== vp[i]) same = false;
+        prepareCached = same;
         if (same) return visible;
         lastVP.set(vp); lastPrepared = setVersion;
         fx.frustumPlanes(planes, vp, zeroToOne);

@@ -161,6 +161,8 @@
     if (!mount || !canvas || !viewport) {
       return viewport;
     }
+    const canvasOffsetLeft = sceneNumber(canvas.offsetLeft, 0);
+    const canvasOffsetTop = sceneNumber(canvas.offsetTop, 0);
     setAttrValue(mount, "data-gosx-scene3d-css-width", viewport.cssWidth);
     setAttrValue(mount, "data-gosx-scene3d-css-height", viewport.cssHeight);
     setAttrValue(mount, "data-gosx-scene3d-pixel-ratio", viewport.devicePixelRatio);
@@ -172,8 +174,8 @@
     if (labelLayer) {
       // The canvas is a direct child of the positioned mount. Its offsets
       // share the absolute label layer's local CSS coordinate system.
-      const left = sceneNumber(canvas.offsetLeft, 0);
-      const top = sceneNumber(canvas.offsetTop, 0);
+      const left = canvasOffsetLeft;
+      const top = canvasOffsetTop;
       labelLayer.style.position = "absolute";
       labelLayer.style.left = left + "px";
       labelLayer.style.top = top + "px";

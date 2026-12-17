@@ -100,11 +100,12 @@ interface HairSSSController {
   const LTC_LUT_SIZE = 64;
   const SSS_MAX_SAMPLES = 15;
 
+  const HALF_FLOAT_SCRATCH = new Float32Array(1);
+  const HALF_UINT_SCRATCH = new Uint32Array(HALF_FLOAT_SCRATCH.buffer);
+
   function floatToHalfBits(val: number): number {
-    const f32 = new Float32Array(1);
-    const u32 = new Uint32Array(f32.buffer);
-    f32[0] = val;
-    const x = u32[0]!;
+    HALF_FLOAT_SCRATCH[0] = val;
+    const x = HALF_UINT_SCRATCH[0]!;
     const sign = (x >>> 16) & 0x8000;
     const exp = ((x >>> 23) & 0xff) - 127 + 15;
     const mant = x & 0x7fffff;
@@ -528,8 +529,8 @@ interface HairSSSController {
     "}",
     "",
     "fn ltcEvaluatePolygon(N: vec3f, V: vec3f, P: vec3f, mInv: mat3x3f, p0: vec3f, p1: vec3f, p2: vec3f, p3: vec3f, twoSided: bool) -> f32 {",
-    "    var T1 = normalize(V - N * dot(V, N));",
-    "    if (dot(T1, T1) < 1e-6) { T1 = normalize(cross(select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), abs(N.z) > 0.99), N)); }",
+    "    var T1 = V - N * dot(V, N);",
+    "    if (dot(T1, T1) < 1e-6) { T1 = normalize(cross(select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), abs(N.z) > 0.99), N)); } else { T1 = normalize(T1); }",
     "    let T2 = cross(N, T1);",
     "    let minv = mInv * transpose(mat3x3f(T1, T2, N));",
     "    var L = array<vec3f, 5>(",
@@ -641,6 +642,8 @@ interface HairSSSController {
     "        let k = params.kernel[i];",
     "        let suv = clamp(uv + stepUV * k.w, vec2f(0.0), vec2f(1.0));",
     "        let spx = clamp(vec2i(suv * params.screenSize.xy), vec2i(0), dim - vec2i(1));",
+    "        let sampleMask = textureLoad(normalMaskTex, spx, 0).a;",
+    "        if (sampleMask <= 0.0) { continue; }",
     "        let sampleDepth = textureLoad(depthTex, spx, 0);",
     "        let sampleZ = 0.1 / max(1.0 - sampleDepth, 1e-4);",
     "        let depthDiff = abs(centerZ - sampleZ) / max(centerZ, 0.2);",
@@ -714,7 +717,7 @@ interface HairSSSController {
     "    let invCosThetaT = 1.0 / max(sqrt(1.0 - (1.0 - cosThetaD * cosThetaD) / (HAIR_IOR * HAIR_IOR)), 0.1);",
     "    let T_fiber = exp(-sigmaA * (2.0 * invCosThetaT));",
     "    let aTT = (1.0 - f0) * (1.0 - f0) * T_fiber;",
-    "    let aTRT = aTT * f0 * T_fiber * (1.0 - f0);",
+    "    let aTRT = aTT * f0 * T_fiber;",
     "",
     "    let nR = 0.25 * abs(cosHalfPhi);",
     "    let nTT = hairGaussian(betaN * 0.75, phi - HAIR_PI);",
@@ -1236,11 +1239,17 @@ interface HairSSSController {
       if (!prepare(width, height) || !sssPipeline || !sssTempView) return false;
       const device = resolveDevice();
       const numSamples = Math.max(3, Math.min(SSS_MAX_SAMPLES, (cfg && cfg.numSamples) || 11)) | 1;
-      const kernel = computeSeparableSSSKernel(
-        numSamples,
-        (cfg && cfg.strength) || [0.48, 0.41, 0.28],
-        (cfg && cfg.falloff) || [1.0, 0.37, 0.3]
-      );
+      const kernelKey = `${numSamples}:${JSON.stringify((cfg && cfg.strength) || [0.48, 0.41, 0.28])}:${JSON.stringify((cfg && cfg.falloff) || [1.0, 0.37, 0.3])}`;
+      const kernelCache = (computeSeparableSSSKernel as any)._cache || ((computeSeparableSSSKernel as any)._cache = new Map<string, Float32Array>());
+      let kernel = kernelCache.get(kernelKey) as Float32Array | undefined;
+      if (!kernel) {
+        kernel = computeSeparableSSSKernel(
+          numSamples,
+          (cfg && cfg.strength) || [0.48, 0.41, 0.28],
+          (cfg && cfg.falloff) || [1.0, 0.37, 0.3]
+        );
+        kernelCache.set(kernelKey, kernel);
+      }
       const sssWidth = cfg && cfg.sssWidth !== undefined ? cfg.sssWidth : 1.5;
       const maxDepthDelta = cfg && cfg.maxDepthDelta !== undefined ? cfg.maxDepthDelta : 250.0;
 
@@ -1389,10 +1398,16 @@ interface HairSSSController {
       if (tsWrites && !input.inlineTiming) passDesc.timestampWrites = tsWrites;
       const pass = encoder.beginRenderPass(passDesc);
       pass.setPipeline(hairPipelineObj);
-      pass.setBindGroup(0, device.createBindGroup({
-        layout: hairLayout,
-        entries: [{ binding: 0, resource: { buffer: hairUniformBuf } }],
-      }));
+      const hairBindGroupCache = (renderHair as any)._bindGroupCache || ((renderHair as any)._bindGroupCache = new WeakMap<object, any>());
+      let hairBindGroup = hairBindGroupCache.get(hairUniformBuf);
+      if (!hairBindGroup) {
+        hairBindGroup = device.createBindGroup({
+          layout: hairLayout,
+          entries: [{ binding: 0, resource: { buffer: hairUniformBuf } }],
+        });
+        hairBindGroupCache.set(hairUniformBuf, hairBindGroup);
+      }
+      pass.setBindGroup(0, hairBindGroup);
       pass.setVertexBuffer(0, hairPosBuf);
       pass.setVertexBuffer(1, hairTanBuf);
       pass.setVertexBuffer(2, hairUvBuf);

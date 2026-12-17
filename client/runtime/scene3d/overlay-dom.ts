@@ -202,6 +202,11 @@ function createSceneOverlayDom(host: any) {
     if (!bundle || !bundle.camera || !Array.isArray(bundle.objects) || !bundle.objects.length) {
       return [];
     }
+    var frame = bundle.frameId != null ? bundle.frameId : (bundle.frame != null ? bundle.frame : bundle.timestamp);
+    var cached = bundle.__gosxSceneLabelOccluderCache;
+    if (cached && cached.width === width && cached.height === height && cached.camera === bundle.camera && cached.objects === bundle.objects && (frame == null || cached.frame === frame)) {
+      return cached.value;
+    }
     const occluders = [];
     for (const object of bundle.objects) {
       if (!object || object.viewCulled) {
@@ -224,6 +229,7 @@ function createSceneOverlayDom(host: any) {
     occluders.sort(function(a, b) {
       return a.depth - b.depth;
     });
+    bundle.__gosxSceneLabelOccluderCache = { frame, width, height, camera: bundle.camera, objects: bundle.objects, value: occluders };
     return occluders;
   }
 
@@ -480,7 +486,7 @@ function createSceneOverlayDom(host: any) {
 
   function renderSceneSpriteElement(element: any, sprite: any, box: any, hidden: any, occluded: any) {
     const zIndex = Math.max(1, 1000 + Math.round(sceneNumber(sprite.priority, 0) * 10) - Math.round(sceneNumber(sprite.depth, 0) * 10));
-    element.setAttribute("data-gosx-scene-sprite", sprite.id || "");
+    setAttrValue(element, "data-gosx-scene-sprite", sprite.id || "");
     setAttrValue(element, "aria-hidden", "true");
     setAttrValue(element, "class", sprite.className ? ("gosx-scene-sprite " + sprite.className) : "gosx-scene-sprite");
     setAttrValue(element, "data-gosx-scene-sprite-fit", normalizeSceneSpriteFit(sprite.fit));
@@ -1525,7 +1531,7 @@ function createSceneOverlayDom(host: any) {
     let size = element.__gosxHTMLPerspectiveSize;
     if (!size) {
       size = { width: Number(element.offsetWidth), height: Number(element.offsetHeight) };
-      element.__gosxHTMLPerspectiveSize = size;
+      if (size.width > 0 && size.height > 0) element.__gosxHTMLPerspectiveSize = size;
     }
     const width = size.width, height = size.height;
     if (!(width > 0) || !(height > 0)) return null;

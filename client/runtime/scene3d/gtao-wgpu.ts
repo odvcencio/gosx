@@ -34,7 +34,7 @@ const WGSL_POST_GTAO_FRAGMENT = [
   "var m1 = -1.0; var m2 = -1.0;",
   "for (var k = 0; k < steps; k = k + 1) { let t = (f32(k) + 0.15 + sj * 0.7) / f32(steps); let so = om * (t * t * sr) * params.settings1.zw;",
   "m1 = gtaoTap(uv, so, dims, vp, V, bs, vr, fo, m1); m2 = gtaoTap(uv, -so, dims, vp, V, bs, vr, fo, m2); }",
-  "let h1 = na + max(-acos(clamp(m1, -1.0, 1.0)) - na, -HP); let h2 = na + min(acos(clamp(m2, -1.0, 1.0)) - na, HP);",
+  "let h1 = na + max(-acos(clamp(m2, -1.0, 1.0)) - na, -HP); let h2 = na + min(acos(clamp(m1, -1.0, 1.0)) - na, HP);",
   "let uo = gtaoIntegrateArc(na - HP, na) + gtaoIntegrateArc(na + HP, na);",
   "vs = vs + clamp((gtaoIntegrateArc(h1, na) + gtaoIntegrateArc(h2, na)) / max(uo, 1e-4), 0.0, 1.0) * pl; }",
   "let ao = clamp(1.0 - (1.0 - clamp(vs / f32(slices), 0.0, 1.0)) * clamp(params.settings0.y, 0.0, 2.0), 0.04, 1.0); return vec4f(ao, -vp.z, 0.0, 1.0); }",
@@ -136,7 +136,7 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
       const dbg = wgpuPostCachedBG(bgs, "d", device, dl, [av, inputView, ls, { buffer: db }]);
       const runPass = (label: string, pipe: any, bg: any, view: any) => {
         const c = label === "gosx-gtao-integrate" ? 1 : 0;
-        const pass = encoder.beginRenderPass({ label, colorAttachments: [{ view, loadOp: "clear", storeOp: "store", clearValue: { r: c, g: c, b: 0, a: 1 } }] });
+        const pass = encoder.beginRenderPass({ label, colorAttachments: [{ view, loadOp: "dont-care", storeOp: "store" }] });
         pass.setPipeline(reqPipe(pipe)); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
       };
       runPass("gosx-gtao-integrate", ip, ibg, av);

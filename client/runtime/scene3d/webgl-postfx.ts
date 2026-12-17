@@ -97,17 +97,17 @@ var SCENE_POST_RCAS_SOURCE = [
   "out vec4 fragColor;",
   "vec3 rcasCompress(vec3 c) {",
   "    float l = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0);",
-  "    return c / (1.0 + max(0.0, l - 1.0));",
+  "    return c / (1.0 + l);",
   "}",
   "void main() {",
   "    ivec2 dims = textureSize(u_texture, 0);",
   "    ivec2 px = clamp(ivec2(v_uv * vec2(dims)), ivec2(0), dims - ivec2(1));",
   "    vec4 cRaw = texelFetch(u_texture, px, 0);",
-  "    vec3 c = clamp(rcasCompress(cRaw.rgb), 0.0, 1.0);",
-  "    vec3 n = clamp(rcasCompress(texelFetch(u_texture, clamp(px + ivec2(0, -1), ivec2(0), dims - ivec2(1)), 0).rgb), 0.0, 1.0);",
-  "    vec3 s = clamp(rcasCompress(texelFetch(u_texture, clamp(px + ivec2(0,  1), ivec2(0), dims - ivec2(1)), 0).rgb), 0.0, 1.0);",
-  "    vec3 w = clamp(rcasCompress(texelFetch(u_texture, clamp(px + ivec2(-1, 0), ivec2(0), dims - ivec2(1)), 0).rgb), 0.0, 1.0);",
-  "    vec3 e = clamp(rcasCompress(texelFetch(u_texture, clamp(px + ivec2( 1, 0), ivec2(0), dims - ivec2(1)), 0).rgb), 0.0, 1.0);",
+  "    vec3 c = max(rcasCompress(cRaw.rgb), 0.0);",
+  "    vec3 n = max(rcasCompress(texelFetch(u_texture, clamp(px + ivec2(0, -1), ivec2(0), dims - ivec2(1)), 0).rgb), 0.0);",
+  "    vec3 s = max(rcasCompress(texelFetch(u_texture, clamp(px + ivec2(0,  1), ivec2(0), dims - ivec2(1)), 0).rgb), 0.0);",
+  "    vec3 w = max(rcasCompress(texelFetch(u_texture, clamp(px + ivec2(-1, 0), ivec2(0), dims - ivec2(1)), 0).rgb), 0.0);",
+  "    vec3 e = max(rcasCompress(texelFetch(u_texture, clamp(px + ivec2( 1, 0), ivec2(0), dims - ivec2(1)), 0).rgb), 0.0);",
   "    vec3 min4 = min(min(n, s), min(w, e));",
   "    vec3 max4 = max(max(n, s), max(w, e));",
   "    vec3 hitMin = min(min4, c) / max(4.0 * max4, vec3(1e-4));",
@@ -118,7 +118,7 @@ var SCENE_POST_RCAS_SOURCE = [
   "    float weight = clamp(lobe * clamp(u_strength, 0.0, 1.0), -0.24, 0.0);",
   "    vec3 sharpened = (c + weight * (n + s + w + e)) / (1.0 + 4.0 * weight);",
   "    float scale = max(dot(cRaw.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0);",
-  "    float restore = 1.0 + max(0.0, scale - 1.0);",
+  "    float restore = 1.0 + scale;",
   "    fragColor = vec4(max(sharpened * restore, vec3(0.0)), cRaw.a);",
   "}",
 ].join("\n");
@@ -139,6 +139,7 @@ function sceneWebGLApplySharpen(gl: any, pass: any, inputTex: any, effect: any, 
 // MSAA renderbufferStorageMultisample + blitFramebuffer resolve helper for WebGL2 postfx.
 function createSceneWebGLMSAAResolveHelper(gl: any) {
   var fbo: any = null, colorRB: any = null, specularRB: any = null, depthRB: any = null;
+  var maxSamples = Math.max(1, Math.floor(sceneNumber(gl.getParameter(gl.MAX_SAMPLES), 1)));
   var curW = 0, curH = 0, curSamples = 0, curHDR = false, curSelective = false;
 
   function dispose() {
@@ -150,7 +151,6 @@ function createSceneWebGLMSAAResolveHelper(gl: any) {
   }
 
   function ensure(width: number, height: number, requestedSamples: number, hdrSupported: boolean, selective: boolean) {
-    var maxSamples = Math.max(1, Math.floor(sceneNumber(gl.getParameter(gl.MAX_SAMPLES), 1)));
     var samples = Math.max(1, Math.min(maxSamples, Math.floor(sceneNumber(requestedSamples, 4))));
     if (samples <= 1) {
       dispose();
@@ -194,7 +194,7 @@ function createSceneWebGLMSAAResolveHelper(gl: any) {
     gl.blitFramebuffer(0, 0, curW, curH, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     if (specularRB && targetFBO.specularTex) {
       gl.readBuffer(gl.COLOR_ATTACHMENT1);
-      gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, targetFBO.specularTex, 0);
+      if (targetFBO._gosxSpecularAttachment !== targetFBO.specularTex) { gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, targetFBO.specularTex, 0); targetFBO._gosxSpecularAttachment = targetFBO.specularTex; }
       gl.drawBuffers([gl.NONE, gl.COLOR_ATTACHMENT1]);
       gl.blitFramebuffer(0, 0, curW, curH, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
       gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);

@@ -1171,16 +1171,22 @@ function createSceneModelHydration(host: any, ...values: any[]) {
     const hostObject = staged.objects.find(function(o: any) { return o && o._morphAnim && o.skin && o.vertices; });
     const gltfApi = window.__gosx_scene3d_gltf_api;
     const merging = Boolean(hostObject && gltfApi && typeof gltfApi.mergeGear === "function");
-    for (let a = 0; a < list.length; a += 1) {
-      const attach = list[a];
+    const loaded = await Promise.all(list.map(async function(attach: any) {
       const bind = attach ? sceneAttachmentJoint(asset, skinInstances, attach.joint) : null;
       if (!bind) {
         if (attach) console.warn("[gosx] attachment " + attach.name + " names no joint of " + (model.id || "a model") + "'s skin:", attach.joint);
-        continue;
+        return { attach, bind: null, gear: null };
       }
       const gear = await loadSceneModelAsset(attach.src, state && state._modelStatusMount, {
         state, generation, modelID: model.id || "", stage: "attachment", variantScope: state && state._modelTextureVariantScope,
       });
+      return { attach, bind, gear };
+    }));
+    for (const result of loaded) {
+      const attach = result.attach;
+      const bind = result.bind;
+      const gear = result.gear;
+      if (!bind) continue;
       const owner = Object.assign({}, model, { _attachment: attach.name, castShadow: false }, attach.material ? { materialOverride: attach.material } : null);
       const objects = gear && Array.isArray(gear.objects) ? gear.objects : [];
       for (let i = 0; i < objects.length; i += 1) {

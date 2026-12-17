@@ -42,7 +42,8 @@ struct Params {
     let mDims = vec2i(textureDimensions(moverTex));
     let m = textureLoad(moverTex, clamp(vec2i(uv * vec2f(mDims)), vec2i(0), mDims - vec2i(1)), 0);
     let surfaceW = (P.viewProj * vec4f(world.xyz, 1.0)).w;
-    if (m.a < 0.0 && abs(m.b - surfaceW) <= 0.02 * abs(surfaceW) + 0.02) { v = m.xy; }
+    let moverDepthMatch = m.b >= 0.0 && m.b <= 1.0 && abs(m.b - depth) <= 0.02 * abs(depth) + 0.02;
+    if (m.a < 0.0 && (moverDepthMatch || abs(m.b - surfaceW) <= 0.02 * abs(surfaceW) + 0.02)) { v = m.xy; }
   }
   var vp = v * P.size.xy * P.settings.x;
   let len = length(vp);
@@ -193,7 +194,7 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
     }
 
     function draw(encoder: any, label: string, target: any, pipe: any, group: any): void {
-      const pass = encoder.beginRenderPass({ label, colorAttachments: [{ view: target, loadOp: "clear", clearValue: { r: 0, g: 0, b: 0, a: 0 }, storeOp: "store" }] });
+      const pass = encoder.beginRenderPass({ label, colorAttachments: [{ view: target, loadOp: "dont-care", storeOp: "store" }] });
       pass.setPipeline(pipe); pass.setBindGroup(0, group); pass.draw(3); pass.end();
     }
 
