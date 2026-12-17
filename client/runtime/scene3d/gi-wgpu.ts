@@ -48,6 +48,7 @@ interface GIConfig {
   sunColor: [number, number, number];
   sunIntensity: number;
   requireAlbedo?: boolean;
+  nrcEnabled?: boolean;
   cascades: GICascadeConfig;
   ddgi: GIDDGIConfig;
 }
@@ -933,6 +934,7 @@ interface GIController {
       sunColor: [sunC[0] ?? 1.0, sunC[1] ?? 0.96, sunC[2] ?? 0.9],
       sunIntensity: Math.max(0, src.sunIntensity ?? 3.0),
       requireAlbedo: Boolean((src as any).requireAlbedo),
+      nrcEnabled: Boolean((src as any).nrcEnabled),
       cascades: buildCascadeConfig(cascadesSrc),
       ddgi: buildDDGIConfig(ddgiSrc),
     };

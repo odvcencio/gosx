@@ -883,6 +883,17 @@
       ]
     },
     {
+      "name": "bootstrap-feature-scene3d-neural-ml.js",
+      "sources": [
+        "../runtime/scene3d/neural-mll-wgpu.ts",
+        "../runtime/scene3d/neural-denoise-wgpu.ts",
+        "../runtime/scene3d/neural-radiance-cache-wgpu.ts",
+        "../runtime/scene3d/splat-relight-wgsl.ts",
+        "../runtime/scene3d/neural-brdf-wgpu.ts",
+        "../runtime/scene3d/neural-ibl-wgpu.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-scene3d-zoom.js",
       "sources": [
         "../runtime/scene3d/mount-pan.ts",
