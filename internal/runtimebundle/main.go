@@ -1461,7 +1461,11 @@ func normalizeGeneratedCode(code, mapName string, debugSourcemaps bool) string {
 }
 
 func compactSceneRelease(name string) bool {
-	if name == "bootstrap-feature-scene3d-compute.js" {
+	switch name {
+	case "bootstrap-feature-scene3d-compute.js",
+		"bootstrap-feature-scene3d-hydrate.js",
+		"bootstrap-feature-scene3d-decompress.js",
+		"bootstrap-feature-scene3d-instance-stream.js":
 		return false
 	}
 	if name == "bootstrap-feature-scene3d.js" || strings.HasPrefix(name, "bootstrap-feature-scene3d-") {

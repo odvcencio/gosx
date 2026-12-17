@@ -521,14 +521,12 @@
     },
     {
       "name": "bootstrap-feature-scene3d-instance-stream.js",
-      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/instance-stream.ts"
       ]
     },
     {
       "name": "bootstrap-feature-scene3d-hydrate.js",
-      "sourceMap": "debug-only",
       "sources": [
         "../runtime/scene3d/hydrate-input.ts"
       ]
@@ -964,7 +962,6 @@
     },
     {
       "name": "bootstrap-feature-scene3d-decompress.js",
-      "sourceMap": "debug-only",
       "sources": [
         "bootstrap-src/26l-feature-scene3d-decompress-prefix.ts",
         "bootstrap-src/11a-scene-decompress.ts",
