@@ -32,6 +32,8 @@ interface PathTracerConfig {
   restirGI: boolean;
   svgf: boolean;
   svgfIterations: number;
+  neuralDenoise?: boolean;
+  neuralUpscaleScale?: number;
   diCandidates: number;
   diSpatialNeighbors: number;
   giSpatialNeighbors: number;
@@ -170,6 +172,8 @@ interface PathTracerController {
       restirGI: true,
       svgf: true,
       svgfIterations: 4,
+      neuralDenoise: false,
+      neuralUpscaleScale: 1.0,
       diCandidates: 8,
       diSpatialNeighbors: 4,
       giSpatialNeighbors: 3,
@@ -198,6 +202,8 @@ interface PathTracerController {
       restirGI: s.restirGI !== false,
       svgf: s.svgf !== false,
       svgfIterations: Math.max(1, Math.min(5, (s.svgfIterations ?? d.svgfIterations) | 0)),
+      neuralDenoise: s.neuralDenoise === true,
+      neuralUpscaleScale: Math.max(0.5, Math.min(2.0, s.neuralUpscaleScale ?? (d.neuralUpscaleScale ?? 1.0))),
       diCandidates: Math.max(1, Math.min(32, (s.diCandidates ?? d.diCandidates) | 0)),
       diSpatialNeighbors: Math.max(0, Math.min(8, (s.diSpatialNeighbors ?? d.diSpatialNeighbors) | 0)),
       giSpatialNeighbors: Math.max(0, Math.min(8, (s.giSpatialNeighbors ?? d.giSpatialNeighbors) | 0)),
