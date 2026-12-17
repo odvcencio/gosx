@@ -148,6 +148,95 @@ func (s *Server[C]) ToolsFor(caller C) []wire.ManifestTool {
 	return out
 }
 
+// DevInspectionRequest bounds a development inspection query. Limit is clamped
+// to maxDevInspectionItems, and Categories may contain scene, performance, or
+// quality. An empty Categories list requests all three.
+type DevInspectionRequest struct {
+	Scene      string   `json:"scene,omitempty"`
+	Categories []string `json:"categories,omitempty"`
+	Limit      int      `json:"limit,omitempty"`
+}
+
+// DevInspectionResult contains the requested scene, performance, and quality
+// data. Implementations should honor the request limit before building it.
+type DevInspectionResult struct {
+	Scenes      any `json:"scenes,omitempty"`
+	Performance any `json:"performance,omitempty"`
+	Quality     any `json:"quality,omitempty"`
+}
+
+const (
+	devInspectionToolName = "gosx.dev.inspect"
+	maxDevInspectionItems = 100
+	maxDevInspectionBytes = 64 << 10
+)
+
+// DevInspectionTool constructs an opt-in development-only inspection tool.
+// Register the returned tool explicitly in Config.Tools; it is not installed
+// by NewServer. The caller predicate must identify development callers. Query
+// limits are clamped and serialized results above 64 KiB are rejected.
+func DevInspectionTool[C any](isDevelopment func(C) bool, inspect func(context.Context, C, DevInspectionRequest) (DevInspectionResult, error)) Tool[C] {
+	return Tool[C]{
+		Name:        devInspectionToolName,
+		Description: "Inspect bounded development scene, performance, and quality data.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"scene": map[string]any{"type": "string", "maxLength": 128},
+				"categories": map[string]any{
+					"type":     "array",
+					"items":    map[string]any{"type": "string", "enum": []string{"scene", "performance", "quality"}},
+					"maxItems": 3,
+				},
+				"limit": map[string]any{"type": "integer", "minimum": 1, "maximum": maxDevInspectionItems},
+			},
+			"additionalProperties": false,
+		},
+		Allow: func(caller C) bool {
+			return isDevelopment != nil && isDevelopment(caller)
+		},
+		Execute: func(ctx context.Context, caller C, rawArgs json.RawMessage) (any, error) {
+			if inspect == nil || isDevelopment == nil || !isDevelopment(caller) {
+				return nil, errors.New("development inspection is unavailable")
+			}
+			var request DevInspectionRequest
+			if err := json.Unmarshal(rawArgs, &request); err != nil {
+				return nil, err
+			}
+			if len(request.Scene) > 128 {
+				return nil, errors.New("scene selector exceeds 128 bytes")
+			}
+			if request.Limit <= 0 {
+				request.Limit = 20
+			} else if request.Limit > maxDevInspectionItems {
+				request.Limit = maxDevInspectionItems
+			}
+			if len(request.Categories) > 3 {
+				return nil, errors.New("at most three inspection categories are allowed")
+			}
+			for _, category := range request.Categories {
+				switch category {
+				case "scene", "performance", "quality":
+				default:
+					return nil, errors.New("unsupported inspection category: " + category)
+				}
+			}
+			result, err := inspect(ctx, caller, request)
+			if err != nil {
+				return nil, err
+			}
+			encoded, err := json.Marshal(result)
+			if err != nil {
+				return nil, err
+			}
+			if len(encoded) > maxDevInspectionBytes {
+				return nil, errors.New("development inspection result exceeds 64 KiB")
+			}
+			return json.RawMessage(encoded), nil
+		},
+	}
+}
+
 // ServeManifest writes the W3C WebMCP discovery JSON for browser bridges.
 func (s *Server[C]) ServeManifest(w http.ResponseWriter, r *http.Request, caller C, role string, manifestCtx ...map[string]any) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {

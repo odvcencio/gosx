@@ -20,9 +20,8 @@ func arityWidth(property string) (motion.ValueArity, int) {
 	}
 }
 
-// interpFromString maps the glTF/AnimationChannel interpolation string to
-// motion.Interp. "STEP" maps to InterpStep; everything else (including
-// "CUBICSPLINE") degrades to InterpLinear.
+// interpFromString maps glTF/AnimationChannel interpolation strings to
+// motion.Interp. Unknown values retain the existing linear fallback.
 func interpFromString(s string) motion.Interp {
 	if s == "STEP" {
 		return motion.InterpStep
@@ -30,28 +29,28 @@ func interpFromString(s string) motion.Interp {
 	return motion.InterpLinear
 }
 
+func interpFromStringCubic(s string, preserveCubic bool) motion.Interp {
+	if s == "CUBICSPLINE" && preserveCubic {
+		return motion.InterpCubicSpline
+	}
+	return interpFromString(s)
+}
+
 // AnimationClipMotionTimeline converts an AnimationClip to an evaluable
-// motion.Timeline. Each AnimationChannel becomes one motion.Track inside a
-// Positioned child at absolute time 0.
-//
-// Target mapping: TargetNode (int node index) → stable ref = strconv.Itoa(TargetNode).
-// This matches the native consumer's index-string keying convention.
-//
-// Flat Values layout:
-//   - translation / scale → vec3 chunks of width 3 → ArityVec3
-//   - rotation            → quat chunks of width 4  → ArityQuat
-//
-// Cubicspline interpolation degrades to InterpLinear (GoSX has no cubic tangent
-// evaluator in the motion package yet).
-//
-// Malformed channels (Values slice too short for Times×width) are silently
-// skipped rather than panicking.
-//
-// PrepareTracks is called on the resulting timeline with fresh interners so
-// TargetID/PropID are populated and the timeline is wire-ready. The interner
-// refs are discarded; pass the timeline to motion.EncodeProgram with the ref
-// slices from fresh interners if you need the round-trip tables.
+// motion.Timeline, keeping legacy CUBICSPLINE linear degradation. Call
+// AnimationClipMotionTimelinePreserveCubic to retain glTF Hermite tangents.
 func AnimationClipMotionTimeline(clip AnimationClip) *motion.Timeline {
+	return animationClipMotionTimeline(clip, false)
+}
+
+// AnimationClipMotionTimelinePreserveCubic converts an AnimationClip to a
+// motion.Timeline while preserving glTF CUBICSPLINE in/out Hermite tangents
+// (falling back to linear on malformed tangent counts).
+func AnimationClipMotionTimelinePreserveCubic(clip AnimationClip) *motion.Timeline {
+	return animationClipMotionTimeline(clip, true)
+}
+
+func animationClipMotionTimeline(clip AnimationClip, preserveCubic bool) *motion.Timeline {
 	children := make([]motion.Positioned, 0, len(clip.Channels))
 
 	for _, ch := range clip.Channels {
@@ -69,6 +68,11 @@ func AnimationClipMotionTimeline(clip AnimationClip) *motion.Timeline {
 		if cubic {
 			// glTF cubic keys store incoming tangent, value, outgoing tangent.
 			stride = w * 3
+			if preserveCubic && len(ch.Values) != nKeys*stride {
+				// Incorrectly-sized cubic layout: try the regular key layout.
+				cubic = false
+				stride = w
+			}
 		}
 		// Guard: flat Values must contain nKeys keys at the channel stride.
 		if len(ch.Values) < nKeys*stride {
@@ -76,23 +80,37 @@ func AnimationClipMotionTimeline(clip AnimationClip) *motion.Timeline {
 			continue
 		}
 
-		interp := interpFromString(ch.Interpolation)
+		interp := interpFromStringCubic(ch.Interpolation, preserveCubic)
+		if ch.Interpolation == "CUBICSPLINE" && !cubic {
+			interp = motion.InterpLinear
+		}
 		ref := strconv.Itoa(ch.TargetNode)
 
 		keys := make([]motion.Key, nKeys)
 		for i := 0; i < nKeys; i++ {
 			offset := i * stride
+			valueOffset := offset
 			if cubic {
-				offset += w // the value is the middle vector of the triplet
+				valueOffset += w // the value is the middle vector of the triplet
 			}
 			var f [4]float64
 			for j := 0; j < w; j++ {
-				f[j] = ch.Values[offset+j]
+				f[j] = ch.Values[valueOffset+j]
 			}
-			keys[i] = motion.Key{
+			key := motion.Key{
 				T:     ch.Times[i],
 				Value: motion.Value{Arity: arity, F: f},
 			}
+			if cubic && preserveCubic {
+				var in, out [4]float64
+				for j := 0; j < w; j++ {
+					in[j] = ch.Values[offset+j]
+					out[j] = ch.Values[offset+2*w+j]
+				}
+				key.InTangent = &motion.Value{Arity: arity, F: in}
+				key.OutTangent = &motion.Value{Arity: arity, F: out}
+			}
+			keys[i] = key
 		}
 
 		track := motion.Track{

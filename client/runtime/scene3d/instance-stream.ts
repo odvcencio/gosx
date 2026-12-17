@@ -189,10 +189,20 @@
       entry._dirtyStart = 0; entry._dirtyEnd = frame.count;
     } else {
       var lo = frame.count, hi = 0, dst = entry._instanceStreamBuffer, src = frame.data;
-      for (var inst = 0; inst < frame.count; inst++) {
-        var b = inst * 16, diff = false;
-        for (var k = 0; k < 16; k++) if (dst[b + k] !== src[b + k]) { diff = true; break; }
-        if (diff) { if (inst < lo) lo = inst; hi = inst + 1; dst.set(src.subarray(b, b + 16), b); }
+      var suppliedLo = entry._dirtyStart, suppliedHi = entry._dirtyEnd;
+      if (Number.isInteger(suppliedLo) && Number.isInteger(suppliedHi) && suppliedLo >= 0 && suppliedHi > suppliedLo && suppliedHi <= frame.count) {
+        // Producers that track their own mutations can mark the changed span
+        // before dispatch. Trust that declaration and avoid the 16*N scan.
+        lo = suppliedLo; hi = suppliedHi;
+        dst.set(src.subarray(lo * 16, hi * 16), lo * 16);
+      } else {
+        // Legacy callers do not declare dirty ranges; retain exact comparison
+        // and only copy changed matrices.
+        for (var inst = 0; inst < frame.count; inst++) {
+          var b = inst * 16, diff = false;
+          for (var k = 0; k < 16; k++) if (dst[b + k] !== src[b + k]) { diff = true; break; }
+          if (diff) { if (inst < lo) lo = inst; hi = inst + 1; dst.set(src.subarray(b, b + 16), b); }
+        }
       }
       entry._dirtyStart = lo; entry._dirtyEnd = hi;
     }

@@ -37,10 +37,6 @@ func Prefilter(source *Cube, opts PrefilterOptions) Chain {
 	if levels == 1 {
 		return out
 	}
-	// saTexel is the solid angle of one source texel. The mip selection below
-	// compares it against the solid angle a single sample represents.
-	saTexel := 4 * math.Pi / (6 * float64(source.Size) * float64(source.Size))
-
 	for level := 1; level < levels; level++ {
 		size := sourceChain[level].Size
 		roughness := float64(level) / float64(levels-1)
@@ -51,6 +47,7 @@ func Prefilter(source *Cube, opts PrefilterOptions) Chain {
 			y := row % size
 			for x := 0; x < size; x++ {
 				normal := FaceDirection(face, x, y, size)
+				saTexel := cubeTexelSolidAngleForDirection(normal, source.Size)
 				dst.Set(face, x, y, prefilterTexel(sourceChain, normal, alpha, samples, saTexel, opts.MipSelect))
 			}
 		})

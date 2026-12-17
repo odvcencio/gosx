@@ -240,15 +240,18 @@ type DistanceConstraint struct {
 
 	// Warm-starting state.
 	accumImpulse float64
+	xpbdLambda   float64
 }
 
 func (c *DistanceConstraint) Prepare(dt float64) {
 	if c == nil || !constraintActive(c.BodyA, c.BodyB) {
 		if c != nil {
 			c.effMass = 0
+			c.xpbdLambda = 0
 		}
 		return
 	}
+	c.xpbdLambda = 0
 
 	c.anchor = prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
 
@@ -327,6 +330,32 @@ func (c *DistanceConstraint) SolvePosition() {
 	}
 	lambda := -corr / k
 	applyJointPositionImpulse(c.BodyA, c.BodyB, axis.Mul(lambda), anchor.rA, anchor.rB)
+}
+
+func (c *DistanceConstraint) solveXPBDPosition(dt float64) {
+	if c == nil || dt <= 0 || !constraintActive(c.BodyA, c.BodyB) {
+		return
+	}
+	anchor := prepareAnchor(c.BodyA, c.BodyB, c.AttachA, c.AttachB)
+	delta := anchor.worldB.Sub(anchor.worldA)
+	distance := delta.Len()
+	if distance <= epsilon {
+		return
+	}
+	axis := delta.Div(distance)
+	constraintError := distance - c.TargetDistance
+	if math.Abs(constraintError) <= constraintSlop {
+		return
+	}
+	k := effectiveMassAlong(axis, anchor.invMA, anchor.invMB, anchor.invIA, anchor.invIB, anchor.rA, anchor.rB)
+	alpha := math.Max(0, c.Softness) / (dt * dt)
+	denom := k + alpha
+	if denom <= epsilon {
+		return
+	}
+	deltaLambda := -(constraintError + alpha*c.xpbdLambda) / denom
+	c.xpbdLambda += deltaLambda
+	applyJointPositionImpulse(c.BodyA, c.BodyB, axis.Mul(deltaLambda), anchor.rA, anchor.rB)
 }
 
 // PointConstraint is a ball and socket joint. It holds one point of body A on
