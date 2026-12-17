@@ -35,6 +35,16 @@ func TestApplyAndExtractSplatSnapshots(t *testing.T) {
 	}
 }
 
+func TestApplySplatDiffPreservesNonSplatCreateCommands(t *testing.T) {
+	mesh := scene.Command{Kind: scene.CommandCreateObject, ObjectID: "mesh", Data: scene.CommandPayload{Geometry: "box"}}
+	light := scene.Command{Kind: scene.CommandCreateObject, ObjectID: "light", Data: scene.CommandPayload{Kind: "light"}}
+	splat := scene.Command{Kind: scene.CommandCreateObject, ObjectID: "splat", Data: scene.CommandPayload{Kind: "splat"}}
+	got := filterCanonicalSplatCommands([]scene.Command{mesh, light, splat}, map[string]scene.IRNode{}, map[string]scene.IRNode{})
+	if len(got) != 2 || got[0].ObjectID != "mesh" || got[1].ObjectID != "light" {
+		t.Fatalf("non-splat creates were not preserved: %#v", got)
+	}
+}
+
 func TestSplatEventEncodingQueueAndDedup(t *testing.T) {
 	first := SplatImpulseEvent{ObjectID: "chair", Tick: 4, EventID: "b"}
 	encoded, err := EncodeSplatImpulse(first)

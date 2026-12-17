@@ -79,65 +79,79 @@ export function parseSplatPLY(buf: ArrayBuffer, opts: ParseSplatOptions = {}): P
     if (!TYPE_READERS[property.type]) throw new Error(`Unsupported PLY property type: ${property.type}`);
   }
   const propertyIndex = new Map(properties.map((property, index) => [property.name, index]));
-  const values = new Float64Array(vertexCount * properties.length);
-  if (format === 'ascii') {
-    const tokens = decoder.decode(bytes.subarray(dataOffset)).trim().split(/\s+/);
-    const width = properties.length;
-    if (tokens.length < vertexCount * width) throw new Error('PLY vertex data is truncated');
-    for (let i = 0; i < vertexCount * width; i++) {
-      const value = Number(tokens[i]);
-      values[i] = Number.isFinite(value) ? value : 0;
-    }
-  } else {
-    const view = new DataView(buf);
-    const rowBytes = properties.reduce((sum, property) => sum + TYPE_BYTES[property.type], 0);
-    if (dataOffset + rowBytes * vertexCount > bytes.length) throw new Error('PLY vertex data is truncated');
-    for (let row = 0; row < vertexCount; row++) {
-      let offset = dataOffset + row * rowBytes;
-      for (let col = 0; col < properties.length; col++) {
-        const prop = properties[col];
-        values[row * properties.length + col] = TYPE_READERS[prop.type](view, offset);
-        offset += TYPE_BYTES[prop.type];
-      }
-    }
+  const propertyByteOffsets = new Uint32Array(properties.length);
+  let rowBytes = 0;
+  for (let col = 0; col < properties.length; col++) {
+    propertyByteOffsets[col] = rowBytes;
+    rowBytes += TYPE_BYTES[properties[col]!.type];
   }
-  const get = (row: number, name: string, fallback: number): number => {
-    const col = propertyIndex.get(name);
-    return col === undefined ? fallback : values[row * properties.length + col];
+  const columns = {
+    x: propertyIndex.get('x'), y: propertyIndex.get('y'), z: propertyIndex.get('z'),
+    scale0: propertyIndex.get('scale_0'), scale1: propertyIndex.get('scale_1'), scale2: propertyIndex.get('scale_2'),
+    rot0: propertyIndex.get('rot_0'), rot1: propertyIndex.get('rot_1'), rot2: propertyIndex.get('rot_2'), rot3: propertyIndex.get('rot_3'),
+    dc0: propertyIndex.get('f_dc_0'), dc1: propertyIndex.get('f_dc_1'), dc2: propertyIndex.get('f_dc_2'),
+    opacity: propertyIndex.get('opacity'),
   };
+  const restIndices = properties.map((p) => /^f_rest_(\d+)$/.exec(p.name)).filter((m): m is RegExpExecArray => !!m).map((m) => Number(m[1])).sort((a, b) => a - b);
+  const restColumns = restIndices.map((index) => propertyIndex.get(`f_rest_${index}`)!);
   const positions = new Float32Array(vertexCount * 3);
   const scales = new Float32Array(vertexCount * 3);
   const quats = new Float32Array(vertexCount * 4);
   const colors = new Float32Array(vertexCount * 3);
   const opacities = new Float32Array(vertexCount);
-  const restIndices = properties.map((p) => /^f_rest_(\d+)$/.exec(p.name)).filter((m): m is RegExpExecArray => !!m).map((m) => Number(m[1])).sort((a, b) => a - b);
   const shRest = restIndices.length ? new Float32Array(vertexCount * restIndices.length) : null;
   const axis = axisTransform(opts.upAxis || 'y');
+  const upAxis = opts.upAxis || 'y';
   let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  let tokens: string[] | null = null;
+  let view: DataView | null = null;
+  if (format === 'ascii') {
+    tokens = decoder.decode(bytes.subarray(dataOffset)).trim().split(/\s+/);
+    if (tokens.length < vertexCount * properties.length) throw new Error('PLY vertex data is truncated');
+  } else {
+    view = new DataView(buf);
+    if (dataOffset + rowBytes * vertexCount > bytes.length) throw new Error('PLY vertex data is truncated');
+  }
+  const valueReaders = properties.map((property, col) => {
+    const readBinary = TYPE_READERS[property.type]!;
+    const byteOffset = propertyByteOffsets[col]!;
+    return (row: number): number => {
+      if (tokens) {
+        const value = Number(tokens[row * properties.length + col]);
+        return Number.isFinite(value) ? value : 0;
+      }
+      return readBinary(view!, dataOffset + row * rowBytes + byteOffset);
+    };
+  });
+  const read = (col: number | undefined, fallback: number, row: number): number => col === undefined ? fallback : valueReaders[col]!(row);
   for (let i = 0; i < vertexCount; i++) {
-    let x = get(i, 'x', 0), y = get(i, 'y', 0), z = get(i, 'z', 0);
-    [x, y, z] = axis.map(x, y, z);
-    positions.set([x, y, z], i * 3);
+    let x = read(columns.x, 0, i), y = read(columns.y, 0, i), z = read(columns.z, 0, i);
+    if (upAxis === 'z') { const oldY = y; y = z; z = -oldY; }
+    else if (upAxis === '-z') { const oldY = y; y = -z; z = oldY; }
+    else if (upAxis === '-y') { y = -y; z = -z; }
+    positions[i * 3] = x; positions[i * 3 + 1] = y; positions[i * 3 + 2] = z;
     if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
       minX = Math.min(minX, x); minY = Math.min(minY, y); minZ = Math.min(minZ, z);
       maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); maxZ = Math.max(maxZ, z);
     }
-    let sx = Math.exp(get(i, 'scale_0', 0)), sy = Math.exp(get(i, 'scale_1', 0)), sz = Math.exp(get(i, 'scale_2', 0));
-    if (opts.upAxis === 'z' || opts.upAxis === '-z') [sy, sz] = [sz, sy];
-    scales.set([sx, sy, sz], i * 3);
-    let qw = get(i, 'rot_0', 1), qx = get(i, 'rot_1', 0), qy = get(i, 'rot_2', 0), qz = get(i, 'rot_3', 0);
+    const sx = Math.exp(read(columns.scale0, 0, i));
+    const sy = Math.exp(read(columns.scale1, 0, i));
+    const sz = Math.exp(read(columns.scale2, 0, i));
+    scales[i * 3] = sx; scales[i * 3 + 1] = sy; scales[i * 3 + 2] = sz;
+    let qw = read(columns.rot0, 1, i), qx = read(columns.rot1, 0, i), qy = read(columns.rot2, 0, i), qz = read(columns.rot3, 0, i);
     const length = Math.hypot(qw, qx, qy, qz) || 1;
     qw /= length; qx /= length; qy /= length; qz /= length;
     const [aw, ax, ay, az] = axis.q;
-    const nw = aw * qw - ax * qx - ay * qy - az * qz;
-    const nx = aw * qx + ax * qw + ay * qz - az * qy;
-    const ny = aw * qy - ax * qz + ay * qw + az * qx;
-    const nz = aw * qz + ax * qy - ay * qx + az * qw;
-    quats.set([nw, nx, ny, nz], i * 4);
-    for (let c = 0; c < 3; c++) colors[i * 3 + c] = 0.5 + 0.28209479177387814 * get(i, `f_dc_${c}`, 0);
-    const opacityLogit = get(i, 'opacity', 0);
+    quats[i * 4] = aw * qw - ax * qx - ay * qy - az * qz;
+    quats[i * 4 + 1] = aw * qx + ax * qw + ay * qz - az * qy;
+    quats[i * 4 + 2] = aw * qy - ax * qz + ay * qw + az * qx;
+    quats[i * 4 + 3] = aw * qz + ax * qy - ay * qx + az * qw;
+    colors[i * 3] = 0.5 + 0.28209479177387814 * read(columns.dc0, 0, i);
+    colors[i * 3 + 1] = 0.5 + 0.28209479177387814 * read(columns.dc1, 0, i);
+    colors[i * 3 + 2] = 0.5 + 0.28209479177387814 * read(columns.dc2, 0, i);
+    const opacityLogit = read(columns.opacity, 0, i);
     opacities[i] = 1 / (1 + Math.exp(-opacityLogit));
-    if (shRest) for (let j = 0; j < restIndices.length; j++) shRest[i * restIndices.length + j] = get(i, `f_rest_${restIndices[j]}`, 0);
+    if (shRest) for (let j = 0; j < restColumns.length; j++) shRest[i * restColumns.length + j] = read(restColumns[j], 0, i);
   }
   let center: [number, number, number] = [0, 0, 0], radius = 0;
   if (vertexCount && Number.isFinite(minX)) {
@@ -161,7 +175,6 @@ export async function parseSplatPLYAsync(bytesOrStream: ArrayBuffer | Uint8Array
         const { value, done } = await reader.read();
         if (done) break;
         if (value) { chunks.push(value); length += value.byteLength; }
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
     } finally { reader.releaseLock(); }
     const merged = new Uint8Array(length);
@@ -186,6 +199,8 @@ export function sortSplatsBackToFront(positions: Float32Array, count: number, vi
     const vz = viewMat[2] * x + viewMat[6] * y + viewMat[10] * z + viewMat[14];
     return vx * vx + vy * vy + vz * vz;
   };
-  indices.sort((a, b) => distance(b) - distance(a) || a - b);
+  const distances = new Float32Array(count);
+  for (let i = 0; i < count; i++) distances[i] = distance(i);
+  indices.sort((a, b) => distances[b]! - distances[a]! || a - b);
   return Uint32Array.from(indices);
 }

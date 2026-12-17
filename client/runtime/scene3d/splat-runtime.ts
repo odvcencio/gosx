@@ -171,6 +171,7 @@ function applyMatrix(cloud: ParsedSplatCloud, matrix: Float32Array, modelQuat: A
 export class Scene3DSplatController {
   private readonly nodes = new Map<string, ActiveSplat>();
   private readonly buffers = new Map<string, ArrayBuffer>();
+  private readonly parsed = new Map<string, ParsedSplatCloud>();
   private readonly inflight = new Map<string, Inflight>();
   private readonly fetchFn: typeof fetch;
   private readonly options: Scene3DSplatControllerOptions;
@@ -312,7 +313,8 @@ export class Scene3DSplatController {
     if (entry.pass && entry.source === node.src) return;
     const bytes = await this.loadBuffer(node.src);
     if (this.disposed || !this.nodes.has(node.id) || this.nodes.get(node.id) !== entry) return;
-    const parsed = parseSplatPLY(bytes);
+    const parsed = this.parsed.get(node.src) ?? parseSplatPLY(bytes);
+    this.parsed.set(node.src, parsed);
     entry.cloud = applyMatrix(reorientGaussianSplats(parsed, node.upAxis ?? 'y'), nodeMatrix(node), quaternionForNode(node));
     entry.source = node.src;
     if (this.backend === 'webgpu') {
@@ -324,7 +326,7 @@ export class Scene3DSplatController {
     }
   }
 
-  async render(camera: SplatCameraState, target?: any): Promise<void> {
+  async render(camera: SplatCameraState, target?: any, encoder?: any): Promise<void> {
     if (this.disposed) return;
     const started = performanceNow();
     if (this.backend === 'microcosm-http') {
@@ -335,10 +337,11 @@ export class Scene3DSplatController {
       await Promise.all(visible.map((entry) => this.prepare(entry)));
       const uniforms = buildCameraUniforms(camera);
       const renderTarget = target ?? this.sharedPass;
+      const prepareEncoder = encoder ?? (typeof renderTarget?.beginComputePass === 'function' ? renderTarget : undefined);
       for (const entry of visible) {
         if (entry.pass) {
           if (this.backend === 'webgpu') {
-            entry.pass.prepareFrame?.(renderTarget, uniforms, uniforms.viewProj, uniforms.view, entry.cloud?.count);
+            entry.pass.prepareFrame?.(prepareEncoder, uniforms, uniforms.viewProj, uniforms.view, entry.cloud?.count);
             entry.pass.render(renderTarget, uniforms, entry.cloud?.count);
           } else entry.pass.render(uniforms);
         }
@@ -375,6 +378,7 @@ export class Scene3DSplatController {
     for (const request of this.inflight.values()) request.controller.abort();
     this.inflight.clear();
     this.buffers.clear();
+    this.parsed.clear();
     this.rendererContext = null;
     this.sharedPass = null;
     this.backend = 'none';

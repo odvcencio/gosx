@@ -28,8 +28,7 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
   const storage = usage('STORAGE', 128), copyDst = usage('COPY_DST', 8), uniform = usage('UNIFORM', 64);
   const makeBuffer = (label: string, bytes: number, flags: number) => device.createBuffer({ label, size: Math.max(16, bytes), usage: flags });
   const splatBuffer = makeBuffer('gaussian-splats', splatData.byteLength, storage | copyDst);
-  const positionBuffer = makeBuffer('gaussian-splat-sort-positions', positions.byteLength, storage | copyDst);
-  const shBuffer = makeBuffer('gaussian-splat-sh-rest', shPacked.byteLength, storage | copyDst);
+  const shBuffer = makeBuffer('gaussian-splat-sh-rest', cloud.shRest ? shPacked.byteLength : 16, storage | copyDst);
   const cameraBuffer = makeBuffer('gaussian-splat-camera', 176, uniform | copyDst);
   const paddedCount = Math.max(1, 2 ** Math.ceil(Math.log2(Math.max(1, cloud.count))));
   const keyBuffer = makeBuffer('gaussian-splat-sort-keys', paddedCount * 4, storage);
@@ -38,7 +37,7 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
   for (let i = 0; i < cloud.count; i++) orderInitial[i] = i;
   for (let i = cloud.count; i < paddedCount; i++) orderInitial[i] = 0;
   device.queue.writeBuffer(orderBuffer, 0, orderInitial);
-  for (const [buffer, data] of [[splatBuffer, splatData], [positionBuffer, positions], [shBuffer, shPacked]] as const) {
+  for (const [buffer, data] of [[splatBuffer, splatData], [shBuffer, shPacked]] as const) {
     if (data.byteLength) device.queue.writeBuffer(buffer, 0, data);
   }
   const blend = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } };
@@ -52,7 +51,7 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
       pipeline = device.createRenderPipeline({
         label: 'gaussian-splat-pipeline', layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
         vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets },
-        primitive: { topology: 'triangle-list' }, multisample: { count: sampleCount },
+        primitive: { topology: 'triangle-strip' }, multisample: { count: sampleCount },
         ...(targetDepth ? { depthStencil: { format: targetDepth, depthWriteEnabled: false, depthCompare: 'less' } } : {}),
       });
       pipelines.set(key, pipeline);
@@ -74,10 +73,12 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
   let external = false;
   const cameraData = new Float32Array(44);
   const cameraDataU32 = new Uint32Array(cameraData.buffer);
+  let cameraDataValid = false;
   let sortDirty = true;
   let lastFwdX = NaN, lastFwdY = 0, lastFwdZ = 0, lastPosT = NaN;
 
   let keyParamsBuffer: any, keyPipeline: any, keyGroup: any, sortParamsBuffer: any, sortPipeline: any, sortGroup: any;
+  const sortStages: Array<{ j: number; k: number }> = [];
   if (device.createComputePipeline && device.createBindGroupLayout) {
     const keyModule = device.createShaderModule({ label: 'gaussian-splat-sort-keys', code: SPLAT_SORT_KEYS_WGSL });
     const keyLayout = device.createBindGroupLayout({ entries: [
@@ -89,27 +90,26 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
     keyPipeline = device.createComputePipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: [keyLayout] }), compute: { module: keyModule, entryPoint: 'main' } });
     keyParamsBuffer = makeBuffer('gaussian-splat-sort-key-params', 80, uniform | copyDst);
     keyGroup = device.createBindGroup({ layout: keyLayout, entries: [
-      { binding: 0, resource: { buffer: keyParamsBuffer } }, { binding: 1, resource: { buffer: positionBuffer } },
+      { binding: 0, resource: { buffer: keyParamsBuffer } }, { binding: 1, resource: { buffer: activeSplats } },
       { binding: 2, resource: { buffer: keyBuffer } }, { binding: 3, resource: { buffer: orderBuffer } },
     ] });
     const sortModule = device.createShaderModule({ label: 'gaussian-splat-bitonic-sort', code: SPLAT_BITONIC_SORT_WGSL });
     const sortLayout = device.createBindGroupLayout({ entries: [
-      { binding: 0, visibility: shaderStage().COMPUTE, buffer: { type: 'uniform' } },
+      { binding: 0, visibility: shaderStage().COMPUTE, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 16 } },
       { binding: 1, visibility: shaderStage().COMPUTE, buffer: { type: 'storage' } },
       { binding: 2, visibility: shaderStage().COMPUTE, buffer: { type: 'storage' } },
     ] });
     sortPipeline = device.createComputePipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: [sortLayout] }), compute: { module: sortModule, entryPoint: 'main' } });
-  const sortStages: Array<{ buffer: any; group: any; j: number; k: number }> = [];
-    for (let k = 2; k <= paddedCount; k <<= 1) for (let j = k >> 1; j > 0; j >>= 1) {
-      const buffer = makeBuffer('gaussian-splat-sort-stage-params', 16, uniform | copyDst);
-      device.queue.writeBuffer(buffer, 0, new Uint32Array([paddedCount, j, k, 0]));
-      sortStages.push({ buffer, group: device.createBindGroup({ layout: sortLayout, entries: [
-        { binding: 0, resource: { buffer } }, { binding: 1, resource: { buffer: keyBuffer } },
-        { binding: 2, resource: { buffer: orderBuffer } },
-      ] }), j, k });
+    for (let k = 2; k <= paddedCount; k <<= 1) for (let j = k >> 1; j > 0; j >>= 1) sortStages.push({ j, k });
+    sortParamsBuffer = makeBuffer('gaussian-splat-sort-stage-params', Math.max(256, sortStages.length * 256), uniform | copyDst);
+    for (let index = 0; index < sortStages.length; index++) {
+      const stage = sortStages[index]!;
+      device.queue.writeBuffer(sortParamsBuffer, index * 256, new Uint32Array([paddedCount, stage.j, stage.k, 0]));
     }
-    sortParamsBuffer = sortStages.map((stage) => stage.buffer);
-    sortGroup = sortStages.map((stage) => stage.group);
+    sortGroup = device.createBindGroup({ layout: sortLayout, entries: [
+      { binding: 0, resource: { buffer: sortParamsBuffer, offset: 0, size: 16 } },
+      { binding: 1, resource: { buffer: keyBuffer } }, { binding: 2, resource: { buffer: orderBuffer } },
+    ] });
   }
 
   return {
@@ -117,43 +117,59 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
       if (!buf || buf === activeSplats) return;
       if (!external) splatBuffer.destroy();
       activeSplats = buf; external = true; activeGroup = bindGroup(orderBuffer, activeSplats);
+      if (keyPipeline) keyGroup = device.createBindGroup({ layout: keyGroup.layout, entries: [
+        { binding: 0, resource: { buffer: keyParamsBuffer } }, { binding: 1, resource: { buffer: activeSplats } },
+        { binding: 2, resource: { buffer: keyBuffer } }, { binding: 3, resource: { buffer: orderBuffer } },
+      ] });
     },
+    markSortDirty() { sortDirty = true; },
     prepareFrame(encoder: any, camera: SplatCameraUniforms, viewProj: ArrayLike<number>, view: ArrayLike<number>, count = cloud.count) {
       const n = Math.max(0, Math.min(count, cloud.count));
-      cameraData.fill(0); cameraData.set(viewProj as ArrayLike<number>, 0); cameraData.set(view as ArrayLike<number>, 16);
-      cameraData.set(camera.focal, 32); cameraData.set(camera.viewport, 34); cameraDataU32[36] = cloud.shBands;
-      device.queue.writeBuffer(cameraBuffer, 0, cameraData);
+      cameraData.set(viewProj as ArrayLike<number>, 0); cameraData.set(view as ArrayLike<number>, 16);
+      cameraData.set(camera.focal, 32); cameraData.set(camera.viewport, 34);
+      const tx = Number(view[12] ?? 0), ty = Number(view[13] ?? 0), tz = Number(view[14] ?? 0);
+      cameraData[36] = -(Number(view[0] ?? 1) * tx + Number(view[1] ?? 0) * ty + Number(view[2] ?? 0) * tz);
+      cameraData[37] = -(Number(view[4] ?? 0) * tx + Number(view[5] ?? 1) * ty + Number(view[6] ?? 0) * tz);
+      cameraData[38] = -(Number(view[8] ?? 0) * tx + Number(view[9] ?? 0) * ty + Number(view[10] ?? 1) * tz);
+      cameraDataU32[40] = cloud.shBands;
+      device.queue.writeBuffer(cameraBuffer, 0, cameraData); cameraDataValid = true;
       if (!encoder || !keyPipeline || !sortPipeline || !n) return;
       const fx = Number(view[2] ?? 0), fy = Number(view[6] ?? 0), fz = Number(view[10] ?? 1);
-      const tx = Number(view[14] ?? 0);
-      const sameView = !sortDirty && (fx * lastFwdX + fy * lastFwdY + fz * lastFwdZ) > 0.9999 && Math.abs(tx - lastPosT) < 1e-3;
+      const viewTz = Number(view[14] ?? 0);
+      const sameView = !sortDirty && (fx * lastFwdX + fy * lastFwdY + fz * lastFwdZ) > 0.9999 && Math.abs(viewTz - lastPosT) < 1e-3;
       if (sameView) return;
-      sortDirty = false; lastFwdX = fx; lastFwdY = fy; lastFwdZ = fz; lastPosT = tx;
+      sortDirty = false; lastFwdX = fx; lastFwdY = fy; lastFwdZ = fz; lastPosT = viewTz;
       const keyParams = new Float32Array(20); const keyWords = new Uint32Array(keyParams.buffer); keyWords[0] = n; keyParams.set(view as ArrayLike<number>, 4);
       device.queue.writeBuffer(keyParamsBuffer, 0, keyParams);
       let pass = encoder.beginComputePass({ label: 'gaussian-splat-sort-keys' });
       pass.setPipeline(keyPipeline); pass.setBindGroup(0, keyGroup); pass.dispatchWorkgroups(Math.ceil(paddedCount / 256)); pass.end();
-      let stageIndex = 0;
-      for (let k = 2; k <= paddedCount; k <<= 1) for (let j = k >> 1; j > 0; j >>= 1) {
-        pass = encoder.beginComputePass({ label: 'gaussian-splat-bitonic-step' });
-        pass.setPipeline(sortPipeline); pass.setBindGroup(0, sortGroup[stageIndex++]); pass.dispatchWorkgroups(Math.ceil(paddedCount / 256)); pass.end();
+      const sortPass = encoder.beginComputePass({ label: 'gaussian-splat-bitonic-sort' });
+      sortPass.setPipeline(sortPipeline);
+      for (let stageIndex = 0; stageIndex < sortStages.length; stageIndex++) {
+        sortPass.setBindGroup(0, sortGroup, [stageIndex * 256]);
+        sortPass.dispatchWorkgroups(Math.ceil(paddedCount / 256));
       }
+      sortPass.end();
     },
     render(pass: any, camera: SplatCameraUniforms, count = cloud.count, opts: { format?: string; depthFormat?: string; sampleCount?: number; samples?: number; specular?: boolean } = {}) {
-      cameraData.fill(0); cameraData.set(camera.viewProj, 0); cameraData.set(camera.view, 16);
-      cameraData.set(camera.focal, 32); cameraData.set(camera.viewport, 34); cameraDataU32[36] = cloud.shBands;
-      device.queue.writeBuffer(cameraBuffer, 0, cameraData);
+      if (!cameraDataValid) {
+        cameraData.fill(0); cameraData.set(camera.viewProj, 0); cameraData.set(camera.view, 16);
+        cameraData.set(camera.focal, 32); cameraData.set(camera.viewport, 34);
+        const tx = Number(camera.view[12] ?? 0), ty = Number(camera.view[13] ?? 0), tz = Number(camera.view[14] ?? 0);
+        cameraData[36] = -(Number(camera.view[0] ?? 1) * tx + Number(camera.view[1] ?? 0) * ty + Number(camera.view[2] ?? 0) * tz);
+        cameraData[37] = -(Number(camera.view[4] ?? 0) * tx + Number(camera.view[5] ?? 1) * ty + Number(camera.view[6] ?? 0) * tz);
+        cameraData[38] = -(Number(camera.view[8] ?? 0) * tx + Number(camera.view[9] ?? 0) * ty + Number(camera.view[10] ?? 1) * tz);
+        cameraDataU32[40] = cloud.shBands;
+        device.queue.writeBuffer(cameraBuffer, 0, cameraData);
+      }
+      cameraDataValid = false;
       const samples = opts.sampleCount ?? opts.samples ?? 1;
       pass.setPipeline(getPipeline(opts.format ?? format, opts.depthFormat ?? depthFormat, samples, !!opts.specular));
-      pass.setBindGroup(0, activeGroup); pass.draw(6, Math.max(0, Math.min(count, cloud.count)));
+      pass.setBindGroup(0, activeGroup); pass.draw(4, Math.max(0, Math.min(count, cloud.count)));
     },
     getSplatsBuffer() { return activeSplats; },
     getCloud() { return cloud; },
-    updateSortPositionsFromSplats(next?: Float32Array) {
-      if (next) positions.set(next.subarray(0, positions.length));
-      else for (let i = 0; i < cloud.count; i++) positions.set([splatData[i*16]!, splatData[i*16+1]!, splatData[i*16+2]!, 1], i*4);
-      device.queue.writeBuffer(positionBuffer, 0, positions);
-    },
+    updateSortPositionsFromSplats() { sortDirty = true; },
     updatePositions(next: Float32Array) {
       sortDirty = true;
       for (let i = 0; i < Math.min(cloud.count, next.length / 3); i++) {
@@ -161,7 +177,6 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
         positions.set([next[i*3]!, next[i*3+1]!, next[i*3+2]!, 1], i*4);
       }
       device.queue.writeBuffer(activeSplats, 0, splatData);
-      device.queue.writeBuffer(positionBuffer, 0, positions);
     },
     updateCloud(next: ParsedSplatCloud) {
       sortDirty = true;
@@ -174,14 +189,13 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
         splatData.set([next.colors[i*3]!,next.colors[i*3+1]!,next.colors[i*3+2]!,1],at+12);
         positions.set([next.positions[i*3]!,next.positions[i*3+1]!,next.positions[i*3+2]!,1],i*4);
       }
-      device.queue.writeBuffer(activeSplats,0,splatData); device.queue.writeBuffer(positionBuffer,0,positions);
+      device.queue.writeBuffer(activeSplats,0,splatData);
     },
     dispose() {
       if (!external) splatBuffer.destroy();
-      positionBuffer.destroy(); shBuffer.destroy(); cameraBuffer.destroy(); keyBuffer.destroy(); orderBuffer.destroy();
+      shBuffer.destroy(); cameraBuffer.destroy(); keyBuffer.destroy(); orderBuffer.destroy();
       keyParamsBuffer?.destroy();
-      if (Array.isArray(sortParamsBuffer)) sortParamsBuffer.forEach((buffer) => buffer?.destroy());
-      else sortParamsBuffer?.destroy();
+      sortParamsBuffer?.destroy();
     },
   };
 }

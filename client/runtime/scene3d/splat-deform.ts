@@ -48,14 +48,19 @@ export function buildGaussianTetCage(scene: ParsedGaussianSplatScene, gridRes = 
     const mat=inverseColumns(e1,e2,e3); inv.set(mat,t*12);
   }
   const bary=new Float32Array(scene.count*4), tetIndices=new Uint32Array(scene.count), identityTet=tets[0];
+  const cellSize=[(hi[0]-lo[0])/n,(hi[1]-lo[1])/n,(hi[2]-lo[2])/n];
   for(let s=0;s<scene.count;s++){
-    const pos=[p[s*3],p[s*3+1],p[s*3+2]]; let found=false;
-    for(let t=0;t<tets.length&&!found;t++){
-      const ids=tets[t], x0=Array.from(vertices.slice(ids[0]*3,ids[0]*3+3)), d=pos.map((v,k)=>v-x0[k]), m=Array.from(inv.slice(t*12,t*12+9));
-      const u=m[0]*d[0]+m[1]*d[1]+m[2]*d[2],v=m[3]*d[0]+m[4]*d[1]+m[5]*d[2],w=m[6]*d[0]+m[7]*d[1]+m[8]*d[2];
-      if(u>=-1e-5&&v>=-1e-5&&w>=-1e-5&&u+v+w<=1.00001){bary.set([1-u-v-w,u,v,w],s*4);tetIndices[s]=t;found=true;}
+    const px=p[s*3],py=p[s*3+1],pz=p[s*3+2];
+    const ix=Math.floor((px-lo[0])/cellSize[0]),iy=Math.floor((py-lo[1])/cellSize[1]),iz=Math.floor((pz-lo[2])/cellSize[2]);
+    const inGrid=ix>=0&&ix<n&&iy>=0&&iy<n&&iz>=0&&iz<n;
+    const cellStart=inGrid?((iz*n+iy)*n+ix)*5:0, cellEnd=inGrid?cellStart+5:tets.length;
+    let found=false;
+    for(let t=cellStart;t<cellEnd&&!found;t++){
+      const ids=tets[t], v0=ids[0]*3, dx=px-vertices[v0],dy=py-vertices[v0+1],dz=pz-vertices[v0+2],m=t*12;
+      const u=inv[m]*dx+inv[m+1]*dy+inv[m+2]*dz,v=inv[m+3]*dx+inv[m+4]*dy+inv[m+5]*dz,w=inv[m+6]*dx+inv[m+7]*dy+inv[m+8]*dz;
+      if(u>=-1e-5&&v>=-1e-5&&w>=-1e-5&&u+v+w<=1.00001){bary[s*4]=1-u-v-w;bary[s*4+1]=u;bary[s*4+2]=v;bary[s*4+3]=w;tetIndices[s]=t;found=true;}
     }
-    if(!found){const ids=identityTet, x0=Array.from(vertices.slice(ids[0]*3,ids[0]*3+3)); const d=pos.map((v,k)=>v-x0[k]); const m=Array.from(inv.slice(0,9)); const u=m[0]*d[0]+m[1]*d[1]+m[2]*d[2],v=m[3]*d[0]+m[4]*d[1]+m[5]*d[2],w=m[6]*d[0]+m[7]*d[1]+m[8]*d[2]; bary.set([1-u-v-w,u,v,w],s*4);}
+    if(!found&&!inGrid){const ids=identityTet,v0=ids[0]*3,dx=px-vertices[v0],dy=py-vertices[v0+1],dz=pz-vertices[v0+2],m=0;const u=inv[m]*dx+inv[m+1]*dy+inv[m+2]*dz,v=inv[m+3]*dx+inv[m+4]*dy+inv[m+5]*dz,w=inv[m+6]*dx+inv[m+7]*dy+inv[m+8]*dz;bary.set([1-u-v-w,u,v,w],s*4);}
   }
   return {scene,vertices,indices:Uint32Array.from(tets.flat()),invDm:inv,bary,tetIndices,restScales:scene.scales.slice(),restRotations:scene.quats.slice(),restPositions:scene.positions.slice(),count:scene.count};
 }
@@ -111,15 +116,24 @@ function quaternion(m:number[]):number[]{
 }
 export function deformGaussiansByTetCageCPU(cage:GaussianTetCage,deformedPositions:Float32Array):{positions:Float32Array;rotations:Float32Array;scales:Float32Array}{
   const positions=new Float32Array(cage.count*3),rotations=new Float32Array(cage.count*4),scales=new Float32Array(cage.count*3);
+  const feByTet=new Map<number,number[]>();
   for(let i=0;i<cage.count;i++){
-    const t=cage.tetIndices[i], ids=Array.from(cage.indices.slice(t*4,t*4+4)), p=ids.map(id=>Array.from(deformedPositions.slice(id*3,id*3+3))), b=Array.from(cage.bary.slice(i*4,i*4+4));
-    positions.set([0,1,2].map(k=>b.reduce((sum,w,j)=>sum+w*p[j][k],0)),i*3);
-    const ds=[p[1][0]-p[0][0],p[2][0]-p[0][0],p[3][0]-p[0][0],p[1][1]-p[0][1],p[2][1]-p[0][1],p[3][1]-p[0][1],p[1][2]-p[0][2],p[2][2]-p[0][2],p[3][2]-p[0][2]];
-    const inv=Array.from(cage.invDm.slice(t*12,t*12+9)); let fe=multiply(ds,inv); const detFe=det3([fe[0],fe[3],fe[6]],[fe[1],fe[4],fe[7]],[fe[2],fe[5],fe[8]]); if(!(detFe>=1e-6)||!Number.isFinite(detFe))fe=[1,0,0,0,1,0,0,0,1]; const q=Array.from(cage.restRotations.slice(i*4,i*4+4));
-    // quaternion is stored [w,x,y,z]; rotation matrix in row-major order.
-    const r=[1-2*(q[2]**2+q[3]**2),2*(q[1]*q[2]-q[0]*q[3]),2*(q[1]*q[3]+q[0]*q[2]),2*(q[1]*q[2]+q[0]*q[3]),1-2*(q[1]**2+q[3]**2),2*(q[2]*q[3]-q[0]*q[1]),2*(q[1]*q[3]-q[0]*q[2]),2*(q[2]*q[3]+q[0]*q[1]),1-2*(q[1]**2+q[2]**2)];
-    const s=Array.from(cage.restScales.slice(i*3,i*3+3)),m=multiply(multiply(fe,r),[s[0],0,0,0,s[1],0,0,0,s[2]]),sigma=multiply(m,transpose(m)),eig=jacobiEigen(sigma),rot=quaternion(eig.vectors);
-    rotations.set(rot,i*4); scales.set(eig.values.map((v,k)=>Math.max(.1*s[k],Math.min(4*s[k],Math.sqrt(Math.max(v,0))))),i*3);
+    const t=cage.tetIndices[i]!, base=t*4, a=cage.indices[base]!*3,b=cage.indices[base+1]!*3,c=cage.indices[base+2]!*3,d=cage.indices[base+3]!*3;
+    const bary=i*4, w0=cage.bary[bary]!,w1=cage.bary[bary+1]!,w2=cage.bary[bary+2]!,w3=cage.bary[bary+3]!,out=i*3;
+    for(let k=0;k<3;k++)positions[out+k]=w0*deformedPositions[a+k]!+w1*deformedPositions[b+k]!+w2*deformedPositions[c+k]!+w3*deformedPositions[d+k]!;
+    let fe=feByTet.get(t);
+    if(!fe){
+      const ds=[deformedPositions[b]!-deformedPositions[a]!,deformedPositions[c]!-deformedPositions[a]!,deformedPositions[d]!-deformedPositions[a]!,deformedPositions[b+1]!-deformedPositions[a+1]!,deformedPositions[c+1]!-deformedPositions[a+1]!,deformedPositions[d+1]!-deformedPositions[a+1]!,deformedPositions[b+2]!-deformedPositions[a+2]!,deformedPositions[c+2]!-deformedPositions[a+2]!,deformedPositions[d+2]!-deformedPositions[a+2]!];
+      const inv=cage.invDm, m=t*12; const im=[inv[m]!,inv[m+1]!,inv[m+2]!,inv[m+3]!,inv[m+4]!,inv[m+5]!,inv[m+6]!,inv[m+7]!,inv[m+8]!];
+      fe=multiply(ds,im);const determinant=det3([fe[0]!,fe[3]!,fe[6]!],[fe[1]!,fe[4]!,fe[7]!],[fe[2]!,fe[5]!,fe[8]!]);
+      if(!(determinant>=1e-6)||!Number.isFinite(determinant))fe=[1,0,0,0,1,0,0,0,1];
+      feByTet.set(t,fe);
+    }
+    const q=i*4,qw=cage.restRotations[q]!,qx=cage.restRotations[q+1]!,qy=cage.restRotations[q+2]!,qz=cage.restRotations[q+3]!;
+    const r=[1-2*(qy*qy+qz*qz),2*(qx*qy-qw*qz),2*(qx*qz+qw*qy),2*(qx*qy+qw*qz),1-2*(qx*qx+qz*qz),2*(qy*qz-qw*qx),2*(qx*qz-qw*qy),2*(qy*qz+qw*qx),1-2*(qx*qx+qy*qy)];
+    const sx=cage.restScales[out]!,sy=cage.restScales[out+1]!,sz=cage.restScales[out+2]!;
+    const m=multiply(multiply(fe,r),[sx,0,0,0,sy,0,0,0,sz]),sigma=multiply(m,transpose(m)),eig=jacobiEigen(sigma),rot=quaternion(eig.vectors);
+    rotations.set(rot,q);for(let k=0;k<3;k++)scales[out+k]=Math.max(.1*[sx,sy,sz][k]!,Math.min(4*[sx,sy,sz][k]!,Math.sqrt(Math.max(eig.values[k]!,0))));
   }
   return {positions,rotations,scales};
 }
@@ -131,7 +145,7 @@ export function deformGaussiansByTetCageRenderCPU(cage:GaussianTetCage,deformedP
     out.set([reference.positions[p]!,reference.positions[p+1]!,reference.positions[p+2]!,cage.scene.opacities[i]??1],at);
     out.set([reference.scales[p]!,reference.scales[p+1]!,reference.scales[p+2]!,0],at+4);
     out.set(reference.rotations.subarray(q,q+4),at+8);
-    out.set([cage.scene.colors[p]!,cage.scene.colors[p+1]!,cage.scene.colors[p+2]!,cage.scene.opacities[i]??1],at+12);
+    out.set([cage.scene.colors[p]!,cage.scene.colors[p+1]!,cage.scene.colors[p+2]!,1.0],at+12);
   }
   return out;
 }
@@ -174,17 +188,18 @@ export class SplatDeformWebGPUPass {
   readonly tetBuffer:any; readonly restBuffer:any; readonly restVerts:any; readonly paramsBuffer:any; readonly pipeline:any; readonly bindGroupLayout:any; readonly count:number;
   readonly outputBuffer:any;
   private readonly device:any;
+  private cachedLive:any=null; private cachedOutput:any=null; private cachedGroup:any=null;
   readonly cage:GaussianTetCage;
   constructor(device:any,cage:GaussianTetCage,persistent=true){
     this.device=device; this.cage=cage;
     this.count=cage.count; const usage=(globalThis as any).GPUBufferUsage??{STORAGE:128,COPY_DST:8,UNIFORM:64,VERTEX:32};
     this.outputBuffer=persistent?device.createBuffer({size:Math.max(64,this.count*64),usage:usage.STORAGE|usage.VERTEX}):null;
     const tetData=new ArrayBuffer(cage.indices.length*64/4),view=new DataView(tetData);
-    for(let i=0;i<cage.indices.length/4;i++){const at=i*64; for(let k=0;k<4;k++)view.setUint32(at+k*4,cage.indices[i*4+k],true); for(let k=0;k<3;k++)view.setFloat32(at+16+k*4,cage.invDm[i*12+k*3],true); for(let k=0;k<3;k++)view.setFloat32(at+28+k*4,cage.invDm[i*12+k*3+1],true); for(let k=0;k<3;k++)view.setFloat32(at+40+k*4,cage.invDm[i*12+k*3+2],true);}
+    for(let i=0;i<cage.indices.length/4;i++){const at=i*64; for(let k=0;k<4;k++)view.setUint32(at+k*4,cage.indices[i*4+k],true); for(let k=0;k<3;k++)view.setFloat32(at+16+k*4,cage.invDm[i*12+k*3],true); for(let k=0;k<3;k++)view.setFloat32(at+32+k*4,cage.invDm[i*12+k*3+1],true); for(let k=0;k<3;k++)view.setFloat32(at+48+k*4,cage.invDm[i*12+k*3+2],true);}
     this.restVerts=device.createBuffer({size:Math.max(12,cage.vertices.byteLength),usage:usage.STORAGE|usage.COPY_DST}); if(cage.vertices.byteLength)device.queue.writeBuffer(this.restVerts,0,cage.vertices);
     this.tetBuffer=device.createBuffer({size:Math.max(64,tetData.byteLength),usage:usage.STORAGE|usage.COPY_DST}); if(tetData.byteLength)device.queue.writeBuffer(this.tetBuffer,0,tetData);
     const rest=new ArrayBuffer(Math.max(96,cage.count*96)), rv=new DataView(rest);
-    for(let i=0;i<cage.count;i++){const at=i*96; const vectors=[cage.restPositions.subarray(i*3,i*3+3),cage.restScales.subarray(i*3,i*3+3),cage.restRotations.subarray(i*4,i*4+4),cage.bary.subarray(i*4,i*4+4),cage.scene.colors.subarray(i*3,i*3+3)]; for(let v=0;v<5;v++)for(let k=0;k<4;k++)rv.setFloat32(at+v*16+k*4,vectors[v][k]??0,true); rv.setFloat32(at+28,cage.scene.opacities[i]??1,true); rv.setFloat32(at+76,cage.scene.opacities[i]??1,true); rv.setUint32(at+80,cage.tetIndices[i],true);}
+    for(let i=0;i<cage.count;i++){const at=i*96; const vectors=[cage.restPositions.subarray(i*3,i*3+3),cage.restScales.subarray(i*3,i*3+3),cage.restRotations.subarray(i*4,i*4+4),cage.bary.subarray(i*4,i*4+4),cage.scene.colors.subarray(i*3,i*3+3)]; for(let v=0;v<5;v++)for(let k=0;k<4;k++)rv.setFloat32(at+v*16+k*4,vectors[v][k]??0,true); rv.setFloat32(at+28,cage.scene.opacities[i]??1,true); rv.setFloat32(at+76,1.0,true); rv.setUint32(at+80,cage.tetIndices[i],true);}
     this.restBuffer=device.createBuffer({size:rest.byteLength,usage:usage.STORAGE|usage.COPY_DST}); if(cage.count)device.queue.writeBuffer(this.restBuffer,0,rest);
     this.paramsBuffer=device.createBuffer({size:16,usage:usage.UNIFORM|usage.COPY_DST}); device.queue.writeBuffer(this.paramsBuffer,0,new Uint32Array([cage.count,0,0,0]));
     const shader=device.createShaderModule({code:SPLAT_DEFORM_TET_WGSL}); const stage=(globalThis as any).GPUShaderStage??{COMPUTE:4};
@@ -194,7 +209,11 @@ export class SplatDeformWebGPUPass {
   dispatch(encoder:any,liveTetPositions:any,outputBuffer?:any):any{
     const usage=(globalThis as any).GPUBufferUsage??{STORAGE:128};
     const output=outputBuffer??this.outputBuffer??this.device.createBuffer({size:Math.max(64,this.count*64),usage:usage.STORAGE|((globalThis as any).GPUBufferUsage?.VERTEX??32)});
-    const group=this.device.createBindGroup({layout:this.bindGroupLayout,entries:[{binding:0,resource:{buffer:liveTetPositions}},{binding:1,resource:{buffer:this.tetBuffer}},{binding:2,resource:{buffer:this.restBuffer}},{binding:3,resource:{buffer:output}},{binding:4,resource:{buffer:this.paramsBuffer}}]});
+    let group=this.cachedGroup;
+    if(!group||this.cachedLive!==liveTetPositions||this.cachedOutput!==output){
+      group=this.device.createBindGroup({layout:this.bindGroupLayout,entries:[{binding:0,resource:{buffer:liveTetPositions}},{binding:1,resource:{buffer:this.tetBuffer}},{binding:2,resource:{buffer:this.restBuffer}},{binding:3,resource:{buffer:output}},{binding:4,resource:{buffer:this.paramsBuffer}}]});
+      this.cachedLive=liveTetPositions;this.cachedOutput=output;this.cachedGroup=group;
+    }
     const pass=encoder.beginComputePass();pass.setPipeline(this.pipeline);pass.setBindGroup(0,group);pass.dispatchWorkgroups(Math.ceil(this.count/64));pass.end();return output;
   }
   dispose(){this.tetBuffer.destroy?.();this.restBuffer.destroy?.();this.paramsBuffer.destroy?.();this.outputBuffer?.destroy?.();}

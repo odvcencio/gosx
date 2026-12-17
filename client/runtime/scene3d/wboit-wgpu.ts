@@ -10,7 +10,7 @@ const WGSL_WBOIT_WEIGHT_FNS = [
   "    let a = clamp(alpha, 0.0, 1.0);",
   "    let z = clamp(abs(viewZ) * max(depthScale, 0.001) * 0.01, 0.0, 1.0);",
   "    let w = pow(min(1.0, a * 10.0) + 0.01, 3.0) * 1e4 * pow(max(0.05, 1.0 - z * 0.9), clamp(weightPower, 0.5, 8.0));",
-  "    return clamp(a * w, 0.01, 3000.0);",
+  "    return clamp(w, 0.01, 500.0);",
   "}",
 ].join("\n");
 
@@ -34,10 +34,11 @@ const WGSL_WBOIT_RESOLVE_FRAGMENT = [
   "@group(0) @binding(3) var linearSamp: sampler;",
   "@group(0) @binding(4) var<uniform> params: WBOITParams;",
   "",
-  "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
-  "    let opaque = textureSampleLevel(opaqueTex, linearSamp, uv, 0.0);",
-  "    let accum = textureSampleLevel(accumTex, linearSamp, uv, 0.0);",
-  "    let revealage = textureSampleLevel(revealTex, linearSamp, uv, 0.0).r;",
+  "@fragment fn fragmentMain(@builtin(position) pos: vec4f) -> @location(0) vec4f {",
+  "    let px = min(vec2i(pos.xy), vec2i(textureDimensions(accumTex)) - vec2i(1));",
+  "    let opaque = textureLoad(opaqueTex, px, 0);",
+  "    let accum = textureLoad(accumTex, px, 0);",
+  "    let revealage = textureLoad(revealTex, px, 0).r;",
   "    if (revealage >= 0.9999 || accum.a <= 1e-5) { return opaque; }",
   "    let safeAccum = clamp(accum, vec4f(0.0), vec4f(65000.0));",
   "    let avgColor = safeAccum.rgb / max(safeAccum.a, 1e-5);",
@@ -104,7 +105,7 @@ const wboitDrop = (t: any) => t?.destroy?.();
 function wboitDestroyTargets(st: any): void {
   wboitDrop(st.accumTex); wboitDrop(st.revealTex); wboitDrop(st.compositeTex);
   st.accumTex = st.accumView = st.revealTex = st.revealView = st.compositeTex = st.compositeView = null;
-  st.compositeFormat = ""; st.curW = st.curH = 0;
+  st.compositeFormat = ""; st.compW = st.compH = 0; st.curW = st.curH = 0;
   st._rbg = null;
 }
 
@@ -182,7 +183,7 @@ function wgpuCreateWBOIT(resources: () => any, helpers?: any, opts?: { revealFor
   const st: any = {
     resources, helpers, resolvePipeline: null, resolveLayout: null, paramBuffer: null,
     accumTex: null, accumView: null, revealTex: null, revealView: null, compositeTex: null, compositeView: null,
-    compositeFormat: "", linearSampler: null, curW: 0, curH: 0, curRevealFormat: initReveal,
+    compositeFormat: "", compW: 0, compH: 0, linearSampler: null, curW: 0, curH: 0, curRevealFormat: initReveal,
     disposed: false, accumPassesRun: 0, resolvePassesRun: 0,
     labelPrefix: (opts && opts.labelPrefix) || "gosx-wboit-", _rbg: null, resolveFloats: new Float32Array(4),
   };
@@ -203,11 +204,12 @@ function wgpuCreateWBOIT(resources: () => any, helpers?: any, opts?: { revealFor
     ensureCompositeView(width: number, height: number, outputFormat = "rgba16float") {
       if (st.disposed) return null;
       const w = Math.max(1, width | 0), h = Math.max(1, height | 0);
-      if (st.compositeTex && st.curW === w && st.curH === h && st.compositeFormat === outputFormat) return st.compositeView;
+      if (st.compositeTex && st.compW === w && st.compH === h && st.compositeFormat === outputFormat) return st.compositeView;
       wboitDrop(st.compositeTex);
       st.compositeTex = resources().device.createTexture({ label: st.labelPrefix + "composite", size: [w, h, 1], format: outputFormat, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC });
       st.compositeView = st.compositeTex.createView();
       st.compositeFormat = outputFormat;
+      st.compW = w; st.compH = h;
       return st.compositeView;
     },
     views() { return { accumView: st.accumView, revealView: st.revealView, compositeView: st.compositeView }; },

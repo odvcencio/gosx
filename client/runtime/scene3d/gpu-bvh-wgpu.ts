@@ -225,15 +225,15 @@ interface GPUBVHResourceHandle {
     "    var best = BVHHit(tMax, 0.0, 0.0, 0u, 0u, 0u, 0u, 0u);",
     "    if (bvhHeader.nodeCount == 0u || bvhHeader.triCount == 0u) { return best; }",
     "    let invDir = bvhSafeInvDir(dir);",
-    "    var stack: array<u32, 64>;",
+    "    var stack: array<u32, 64>; var tStack: array<f32, 64>;",
     "    var sp: u32 = 1u;",
     "    stack[0] = bvhHeader.rootIndex;",
+    "    tStack[0] = tMin;",
     "    while (sp > 0u) {",
     "        sp -= 1u;",
-    "        let idx = stack[sp];",
+    "        let idx = stack[sp]; let boxT = tStack[sp];",
     "        let node = bvhNodes[idx];",
-    "        let boxT = bvhIntersectAABB(origin, invDir, vec3f(node.minX, node.minY, node.minZ), vec3f(node.maxX, node.maxY, node.maxZ), tMin, best.t);",
-    "        if (boxT >= 1e29) { continue; }",
+    "        if (boxT >= 1e29 || boxT > best.t) { continue; }",
     "        if (node.meta1 > 0u) {",
     "            let endIdx = node.meta0 + node.meta1;",
     "            for (var k = node.meta0; k < endIdx; k += 1u) {",
@@ -254,14 +254,14 @@ interface GPUBVHResourceHandle {
     "        let tRight = bvhIntersectAABB(origin, invDir, vec3f(rightNode.minX, rightNode.minY, rightNode.minZ), vec3f(rightNode.maxX, rightNode.maxY, rightNode.maxZ), tMin, best.t);",
     "        if (tLeft < 1e29 && tRight < 1e29) {",
     "            if (tLeft <= tRight) {",
-    "                if (sp < 63u) { stack[sp] = rightIdx; stack[sp + 1u] = leftIdx; sp += 2u; }",
+    "                if (sp < 63u) { stack[sp] = rightIdx; tStack[sp] = tRight; stack[sp + 1u] = leftIdx; tStack[sp + 1u] = tLeft; sp += 2u; }",
     "            } else {",
-    "                if (sp < 63u) { stack[sp] = leftIdx; stack[sp + 1u] = rightIdx; sp += 2u; }",
+    "                if (sp < 63u) { stack[sp] = leftIdx; tStack[sp] = tLeft; stack[sp + 1u] = rightIdx; tStack[sp + 1u] = tRight; sp += 2u; }",
     "            }",
     "        } else if (tLeft < 1e29) {",
-    "            if (sp < 64u) { stack[sp] = leftIdx; sp += 1u; }",
+    "            if (sp < 64u) { stack[sp] = leftIdx; tStack[sp] = tLeft; sp += 1u; }",
     "        } else if (tRight < 1e29) {",
-    "            if (sp < 64u) { stack[sp] = rightIdx; sp += 1u; }",
+    "            if (sp < 64u) { stack[sp] = rightIdx; tStack[sp] = tRight; sp += 1u; }",
     "        }",
     "    }",
     "    return best;",
@@ -866,10 +866,10 @@ interface GPUBVHResourceHandle {
       shading,
       materials: matPacked.data,
     };
-    const encoded = encodePack(pack);
-    const dv = new DataView(encoded.buffer, encoded.byteOffset, encoded.byteLength);
-    const digest = BigInt(dv.getUint32(32, true)) | (BigInt(dv.getUint32(36, true)) << 32n);
-    pack.digestHex = digest.toString(16).padStart(16, "0");
+    // Compute digest directly from packed typed buffers without a redundant full copy.
+    const digest = gpuBvhHashPack(pack);
+    pack.digestHex = digest;
+
     return pack;
   }
 
@@ -956,12 +956,9 @@ interface GPUBVHResourceHandle {
         return true;
       };
 
-      const resized =
-        ensure("nodes", NODE_STRIDE_BYTES, pack.nodes.byteLength, "nodes") ||
-        ensure("triIndices", 16, pack.triIndices.byteLength, "tri-indices") ||
-        ensure("triangles", TRI_STRIDE_BYTES, pack.triangles.byteLength, "triangles") ||
-        ensure("shading", SHADING_STRIDE_BYTES, pack.shading.byteLength, "shading") ||
-        ensure("materials", MATERIAL_STRIDE_BYTES, pack.materials.byteLength, "materials");
+      const r0 = ensure("nodes", NODE_STRIDE_BYTES, pack.nodes.byteLength, "nodes"), r1 = ensure("triIndices", 16, pack.triIndices.byteLength, "tri-indices");
+      const r2 = ensure("triangles", TRI_STRIDE_BYTES, pack.triangles.byteLength, "triangles"), r3 = ensure("shading", SHADING_STRIDE_BYTES, pack.shading.byteLength, "shading");
+      const r4 = ensure("materials", MATERIAL_STRIDE_BYTES, pack.materials.byteLength, "materials"), resized = r0 || r1 || r2 || r3 || r4;
       if (resized) cachedBindGroup = null;
 
       writeHeaderFull(buffers.header, pack);
@@ -1164,6 +1161,25 @@ const WGSL_BVH_TLAS_TRAVERSAL = [
 
 function gpuBvhAlign16(n: number): number {
   return (n + 15) & ~15;
+}
+
+function gpuBvhHashPack(pack: GPUBVHPackData): string {
+  let lo = 0x84222325, hi = 0xcbf29ce4;
+  const hashByte = (b: number): void => {
+    const x = (lo ^ b) >>> 0, product = x * 435;
+    lo = product >>> 0;
+    hi = (Math.imul(hi, 435) + Math.imul(x, 256) + Math.floor(product / 0x100000000)) >>> 0;
+  };
+  const add = (bytes: Uint8Array): void => {
+    for (let i = 0; i < bytes.length; i++) hashByte(bytes[i]!);
+  };
+  add(new Uint8Array(pack.nodes.buffer, pack.nodes.byteOffset, Math.min(pack.nodeCount * 32, pack.nodes.byteLength)));
+  add(new Uint8Array(pack.triIndices.buffer, pack.triIndices.byteOffset, Math.min(pack.triIndexCount * 4, pack.triIndices.byteLength)));
+  for (let i = pack.triIndices.byteLength; i < gpuBvhAlign16(pack.triIndexCount * 4); i++) hashByte(0);
+  add(new Uint8Array(pack.triangles.buffer, pack.triangles.byteOffset, Math.min(pack.triCount * 48, pack.triangles.byteLength)));
+  add(new Uint8Array(pack.shading.buffer, pack.shading.byteOffset, Math.min(pack.triCount * 64, pack.shading.byteLength)));
+  add(new Uint8Array(pack.materials.buffer, pack.materials.byteOffset, Math.min(pack.materialCount * 96, pack.materials.byteLength)));
+  return hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
 }
 
 function gpuBvhFnv1a64Hex(bytes: Uint8Array): string {
@@ -1431,9 +1447,10 @@ function gpuBvhTransformPoint(m: ArrayLike<number>, x: number, y: number, z: num
 }
 
 function gpuBvhTransformNormal(m: ArrayLike<number>, nx: number, ny: number, nz: number): [number, number, number] {
-  const x = (m[0] || 0) * nx + (m[4] || 0) * ny + (m[8] || 0) * nz;
-  const y = (m[1] || 0) * nx + (m[5] || 0) * ny + (m[9] || 0) * nz;
-  const z = (m[2] || 0) * nx + (m[6] || 0) * ny + (m[10] || 0) * nz;
+  const a = m[0] || 0, b = m[4] || 0, c = m[8] || 0, d = m[1] || 0, e = m[5] || 0, f = m[9] || 0, g = m[2] || 0, h = m[6] || 0, i = m[10] || 0;
+  const x = (e * i - f * h) * nx + (f * g - d * i) * ny + (d * h - e * g) * nz;
+  const y = (c * h - b * i) * nx + (a * i - c * g) * ny + (b * g - a * h) * nz;
+  const z = (b * f - c * e) * nx + (c * d - a * f) * ny + (a * e - b * d) * nz;
   const len = Math.hypot(x, y, z) || 1;
   return [x / len, y / len, z / len];
 }
@@ -1838,9 +1855,11 @@ function gpuBvhSyncBLAS(
   }
   const activeBlas = new Map<string, GPUBVHBLASRecord>();
   for (const [meshId, mesh] of extracted.meshes.entries()) {
-    const tris = gpuBvhMeshToTriangles(mesh);
-    const h = gpuBvhHashMesh(mesh, tris);
     const cached = blasCache.get(meshId);
+    const stableHash = mesh.geometryHash ?? mesh.version;
+    if (cached && stableHash != null && cached.hash === String(stableHash) && !forceRebuild) { activeBlas.set(meshId, cached); continue; }
+    const tris = gpuBvhMeshToTriangles(mesh);
+    const h = stableHash != null ? String(stableHash) : gpuBvhHashMesh(mesh, tris);
     if (!cached || cached.hash !== h || forceRebuild) {
       const built = { id: meshId, hash: h, triangles: tris, pack: gpuBvhBuildLBVH(tris, extracted.materials) };
       blasCache.set(meshId, built);
