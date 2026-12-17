@@ -4049,6 +4049,10 @@ function createSceneWebGPUWater(...args: any[]) {
       stats.waterDroppedTicksThisFrame += Math.max(0, waterClock.dropped || 0);
       stats.waterSimulationTickSeq += Math.max(0, waterClock.tickSeq || 0);
       stats.waterSolverSubstepSeq += Math.max(0, waterClock.solverSubstepSeq || 0);
+      device.queue.writeBuffer(system.uniformBuffer, 0, sceneWaterUniformData(
+        system, entry, fixedDeltaSeconds, currentTime,
+        { transientObject: true }, waterState, device
+      ));
       if (system.waterLightDir) {
         stats.waterLightDirX = sceneNumber(system.waterLightDir.x, 0);
         stats.waterLightDirY = sceneNumber(system.waterLightDir.y, 0);

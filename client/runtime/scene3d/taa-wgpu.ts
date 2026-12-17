@@ -773,7 +773,6 @@ function taaFullscreen(r: any, encoder: any, label: string, pipeline: any, resou
   pass.setPipeline(wgpuRequirePipeline(pipeline.pipeline)); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
 }
 
-function taaHasVelCandidates(frame: any, valid: any, defHost: any) { return !!((frame.objects && frame.objects.length) || (Array.isArray(frame.particles) && frame.particles.length) || (frame.instancedMeshes && frame.instancedMeshes.length) || (frame.instancedGLBMeshes && frame.instancedGLBMeshes.length) || defHost?.hasActive?.() || (valid && frame.proceduralGeometry)); }
 function taaUpdateUpscaleMat(st: any) { if (st.valid && st.upscale && !st.stationary) { if (sceneWebGPUInvertMat4(st.previousViewProjection, st.previousInverse)) { sceneMat4MultiplyInto(st.previousToCurrent, st.viewProjection, st.previousInverse); st.params.set(st.previousToCurrent, 80); } else st.valid = false; } }
 // Native TAA blits to the scene. Upsampling passes read-only history to post.
 function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
@@ -784,18 +783,18 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
   taaVelocityPipeline(st, r);
   if (Array.isArray(frame.particles) && frame.particles.length) taaMaskPipeline(st, r, ms);
   var effect = effects.find(function(e: any) { return e && e.kind === "taa"; }) || {};
-  const clr = (view: any) => ({ view, loadOp: "dont-care", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } });
-  var defHost = frame.deformableHost, instanced = 0, masked = 0; st.moverCount = 0; st.trackInstances = effect.trackInstances === true;
-  if (taaHasVelCandidates(frame, st.valid, defHost)) {
-    var vpass = encoder.beginRenderPass({ label: "gosx-taa-velocity", colorAttachments: [clr(st.velocityView)],
-      depthStencilAttachment: { view: st.velocityDepthView || st.velocityDepth.createView(), depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "discard" } });
-    st.moverCount = taaDrawMovers(st, r, vpass, frame.objects || [], defHost?.activeTargetIds?.());
-    if (defHost?.hasActive?.()) st.moverCount += defHost.drawVelocity(vpass, st.viewProjection, st.previousViewProjection, st.jitter, st.previousJitter);
-    if (st.valid) st.moverCount += frame.proceduralGeometry?.drawVelocity?.(vpass, st.viewProjection, st.previousViewProjection, st.jitter, st.previousJitter) ?? 0;
-    instanced = taaDrawInstancedMovers(st, r, vpass, frame, ms, st.valid);
-    masked = st.valid ? taaDrawParticleMask(st, r, vpass, frame.particles, frame.depthView, ms, frame.frameGroup) : 0;
-    vpass.end(); taaReadback(st, r, encoder);
-  }
+  const clr = (view: any) => ({ view, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } });
+  var vpass = encoder.beginRenderPass({ label: "gosx-taa-velocity", colorAttachments: [clr(st.velocityView)],
+    depthStencilAttachment: { view: st.velocityDepthView || st.velocityDepth.createView(), depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "discard" } });
+  var defHost = frame.deformableHost;
+  st.moverCount = taaDrawMovers(st, r, vpass, frame.objects || [], defHost?.activeTargetIds?.());
+  if (defHost?.hasActive?.()) st.moverCount += defHost.drawVelocity(vpass, st.viewProjection, st.previousViewProjection, st.jitter, st.previousJitter);
+  if (st.valid) st.moverCount += frame.proceduralGeometry?.drawVelocity?.(vpass, st.viewProjection, st.previousViewProjection, st.jitter, st.previousJitter) ?? 0;
+  st.trackInstances = effect.trackInstances === true;
+  var instanced = taaDrawInstancedMovers(st, r, vpass, frame, ms, st.valid);
+  var masked = st.valid ? taaDrawParticleMask(st, r, vpass, frame.particles, frame.depthView, ms, frame.frameGroup) : 0;
+  vpass.end();
+  taaReadback(st, r, encoder);
   if (!st.taa) { taaCommitCamera(st); return effects; } // velocity only, for motion blur
   if (!sceneWebGPUInvertMat4(st.viewProjection, st.inverse)) st.valid = false;
   taaUpdateUpscaleMat(st);

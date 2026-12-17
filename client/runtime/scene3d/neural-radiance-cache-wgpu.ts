@@ -125,7 +125,7 @@ const WGSL_NRC_TRAIN = [
   "    }",
   "    let gClamp = nrcParams.trainParams.y;",
   "    let trainCount = max(f32(nrcParams.counts.y), 1.0);",
-  "    let gScale = min(4096.0, 2147483000.0 / (trainCount * 192.0 * max(gClamp, 0.000001)));", 
+  "    let gScale = min(4096.0, 2147483000.0 / (trainCount * 192.0 * max(gClamp, 0.000001)));",
   "    var dH2: array<f32, 32>;",
   "    for (var i: u32 = 0u; i < 32u; i++) { dH2[i] = 0.0; }",
   "    for (var o: u32 = 0u; o < 3u; o++) {",

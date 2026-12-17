@@ -344,8 +344,8 @@ const budgets = [
   // Shared render interpolation, stable foam and the touch dead zone measure 31,260 / 11,914 / 10,914 bytes.
   // Only exhausted targets rise to the measured minimum; allowances remain fixed.
   // 31 October 2026 (spectral ocean renderer, supersedes #737): measured raw 43,914 / gzip 16,628 / brotli 15,254 bytes; only the exhausted targets move, to their exact minima under the unchanged allowance. The spectral ocean renderer's plumbing in this shared chunk (see bootstrap-feature-scene3d-ocean-fft.js for the lazy renderer).
-  // Wave 8 Scene3D overhaul (gpt-6-luna): exhausted raw target moves 41822 -> 42251 (measured 44364), allowance unchanged.
-  { file: "bootstrap-feature-scene3d-vessel.js", raw: 42251, gzip: 15604, brotli: 14230 },
+  // Wave 8 Scene3D overhaul (gpt-6-luna): exhausted raw target moves 41822 -> 42345 (measured 44458), allowance unchanged.
+  { file: "bootstrap-feature-scene3d-vessel.js", raw: 42345, gzip: 15604, brotli: 14230 },
   // bootstrap.js raw bumped 806_000 -> 812_000 for 28-video-sync-fallback.ts
   // (parity-locked JS drift engine on the brain-absent video path). gzip/brotli
   // headroom unchanged.
@@ -2111,8 +2111,8 @@ const budgets = [
   // 6 December 2026 (iff-2112 port branch merged with main 9b0ac93 (#995, #997, #998)): measured bootstrap-feature-scene3d-compute.js.gz gzip 18919 against hard limit 18596; only this exhausted target rises by the measured 323 bytes (17572 -> 17895), allowance unchanged.
   // 6 December 2026 (iff-2112 port branch merged with main 9b0ac93 (#995, #997, #998)): measured bootstrap-feature-scene3d-compute.js.br brotli 17530 against hard limit 17200; only this exhausted target rises by the measured 330 bytes (16176 -> 16506), allowance unchanged.
   // Wave B WebGPU upgrades (S3D-13, S3D-44, S3D-47, S3D-50) and Wave A/C changes: gzip 17895 -> 17907, brotli 16506 -> 16509, exact passing minima, allowance unchanged.
-  // Wave 8 Scene3D overhaul (gpt-6-luna): exhausted gzip/brotli targets move to exact passing minima (measured 18964 / 17581), allowance unchanged.
-  { file: "bootstrap-feature-scene3d-compute.js", raw: 60304, gzip: 17940, brotli: 16557 },
+  // Wave 8 Scene3D overhaul (gpt-6-luna): exhausted gzip/brotli targets move to exact passing minima (measured 18976 / 17608), allowance unchanged.
+  { file: "bootstrap-feature-scene3d-compute.js", raw: 60304, gzip: 17952, brotli: 16584 },
   // The decompress chunk: the quantized-array decoder, the progressive and
   // level-of-detail ladders, and the procedural point generators. The mount
   // fetches it before it builds the scene state, and only for a scene that

@@ -1775,27 +1775,6 @@
     "return clamp(toe * w0 + (vec3(0.22) + a * (cx - vec3(0.22))) * w1 + shoulder * w2, 0.0, 1.0);",
     "}",
     "",
-    // AgX look and matrices follow the WebGPU compose-present tone mapper.
-    "vec3 agx(vec3 color) {",
-    "const mat3 inset = mat3(0.8566271533, 0.0951212405, 0.0452516061, 0.1373189729, 0.7612419906, 0.1014390365, 0.1118982129, 0.0767994186, 0.8113023685);",
-    "const mat3 outset = mat3(1.1271005818, -0.1106066431, -0.0164939387, -0.1413297635, 1.1578237022, -0.0164939387, -0.1413297635, -0.1106066431, 1.2519364066);",
-    "color = inset * max(color, vec3(0.0));",
-    "color = clamp((log2(max(color, vec3(1e-10))) + 12.47393) / 16.5, 0.0, 1.0);",
-    "vec3 x = color; color = x * (x * (x * (x * (x * 15.5 - 40.14) + 31.96) - 6.868) + 0.4298) + 0.0001;",
-    "color = clamp(outset * color, 0.0, 1.0);",
-    "float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));",
-    "return clamp(mix(vec3(luma), color, 1.4), 0.0, 1.0);",
-    "}",
-    "vec3 pbrNeutral(vec3 color) {",
-    "float x = min(color.r, min(color.g, color.b));",
-    "float offset = x < 0.08 ? x - 6.25 * x * x : 0.04; color = max(color - offset, vec3(0.0));",
-    "float peak = max(color.r, max(color.g, color.b)); const float startCompression = 0.76;",
-    "if (peak < startCompression) return color;",
-    "float d = 1.0 - startCompression; float newPeak = 1.0 - d * d / (peak + d - startCompression);",
-    "color *= newPeak / max(peak, 1e-6); float g = 1.0 - 1.0 / (0.15 * (peak - newPeak) + 1.0);",
-    "return mix(color, vec3(newPeak), g);",
-    "}",
-    "",
     "void main() {",
     "vec4 texColor = texture(u_texture, v_uv);",
     "if (u_background.a >= 0.0 && texColor.a == 0.0) { fragColor = u_background; return; }",
@@ -1812,10 +1791,6 @@
     "color = gosxEncodeSRGB(color);",
     "fragColor = vec4(color + vec3(fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0, texColor.a);",
     "return;",
-    "} else if (u_toneMapMode == 6) {",
-    "color = agx(color);",
-    "} else if (u_toneMapMode == 7) {",
-    "color = pbrNeutral(color);",
     "} else {",
     "color = aces(color);",
     "}",
@@ -1865,7 +1840,7 @@
   ].join("\n");
 
   const SCENE_POST_HDR = "#version 300 es\nprecision highp float;\nin vec2 v_uv;\nuniform sampler2D u_texture;\n";
-  const SCENE_POST_BLOOM_COMPOSITE_SOURCE = SCENE_POST_HDR + "uniform sampler2D u_bloomTexture;\nuniform float u_intensity;\nout vec4 fragColor;\nvoid main() {\nvec4 scene = texture(u_texture, v_uv);\nvec3 bloom = texture(u_bloomTexture, v_uv).rgb;\nfragColor = vec4(scene.rgb + bloom * u_intensity, scene.a);\n}";
+  const SCENE_POST_BLOOM_COMPOSITE_SOURCE = SCENE_POST_HDR + "uniform sampler2D u_bloomTexture;\nuniform float u_intensity;\nout vec4 fragColor;\nvoid main() {\nvec4 base = texture(u_texture, v_uv);\nvec3 scene = base.rgb;\nvec3 bloom = texture(u_bloomTexture, v_uv).rgb;\nfragColor = vec4(scene + bloom * u_intensity, base.a);\n}";
   const SCENE_POST_VIGNETTE_SOURCE = SCENE_POST_HDR + "uniform float u_intensity;\nout vec4 fragColor;\nvoid main() {\nvec4 sampleColor = texture(u_texture, v_uv);\nfloat vignette = 1.0 - smoothstep(0.3, 0.7, length(v_uv - 0.5) * u_intensity);\nfragColor = vec4(sampleColor.rgb * vignette, sampleColor.a);\n}";
   const SCENE_POST_COLORGRADE_SOURCE = SCENE_POST_HDR + "uniform float u_exposure;\nuniform float u_contrast;\nuniform float u_saturation;\nout vec4 fragColor;\nvoid main() {\nvec4 sampleColor = texture(u_texture, v_uv);\nvec3 color = mix(vec3(0.5), sampleColor.rgb * u_exposure, u_contrast);\ncolor = mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, u_saturation);\nfragColor = vec4(clamp(color, 0.0, 1.0), sampleColor.a);\n}";
   const SCENE_POST_FXAA_SOURCE = [
@@ -3989,8 +3964,6 @@
       if (normalized === "reinhard") return 2;
       if (normalized === "filmic") return 3;
       if (normalized === "gt") return 5;
-      if (normalized === "agx") return 6;
-      if (normalized === "pbr_neutral" || normalized === "pbr neutral") return 7;
     }
     return 1;
   }
@@ -6396,8 +6369,6 @@
       if (s === "linear" || s === "none") return 0;
       if (s === "reinhard") return 2;
       if (s === "filmic") return 3;
-      if (s === "agx") return 6;
-      if (s === "pbr_neutral" || s === "pbr neutral") return 7;
     }
     return 1; // default: ACES
   }

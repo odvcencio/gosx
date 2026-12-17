@@ -217,7 +217,7 @@ const VOL_EXTRA_FLOATS = 24;
         prevCam = [paramFloats[32]!, paramFloats[33]!, paramFloats[34]!];
         volPackLights(lightFloats, cfg.lights);
         device.queue.writeBuffer(pBuf, 0, paramFloats);
-        if (cfg.lights && cfg.lights.length > 0) device.queue.writeBuffer(lBuf, 0, lightFloats);
+        device.queue.writeBuffer(lBuf, 0, lightFloats);
         if (volNeedsExtraUniforms(fc, frame, extraFloats)) device.queue.writeBuffer(lBuf, VOL_MAX_LIGHTS * 48, extraFloats);
         dispatchComputePasses(device, encoder, volInlineTiming(frame, opts), frame);
         return true;

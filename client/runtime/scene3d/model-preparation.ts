@@ -7,11 +7,6 @@ interface SceneModelPreparationSpec { id: string; src: string; rigidGeometry?: b
     ['emissiveMap', 'emissive', 'emissive', 'srgb'], ['occlusionMap', 'occlusion', 'ambient-occlusion', 'linear'],
     ['specularIntensityMap', 'specularIntensity', 'specular-intensity', 'linear'],
     ['specularColorMap', 'specularColor', 'specular-color', 'srgb'], ['thicknessMap', 'thickness', 'data', 'linear'],
-    ['clearcoatMap', 'clearcoat', 'data', 'linear'], ['clearcoatRoughnessMap', 'clearcoatRoughness', 'data', 'linear'],
-    ['clearcoatNormalMap', 'clearcoatNormal', 'normal', 'linear'], ['sheenColorMap', 'sheenColor', 'sheen-color', 'srgb'],
-    ['sheenRoughnessMap', 'sheenRoughness', 'data', 'linear'], ['transmissionMap', 'transmission', 'data', 'linear'],
-    ['iridescenceMap', 'iridescence', 'data', 'linear'], ['iridescenceThicknessMap', 'iridescenceThickness', 'data', 'linear'],
-    ['anisotropyMap', 'anisotropy', 'data', 'linear'],
   ];
   const sceneModelPreparationSnapshot = (requests: SceneModelPreparationSpec[]) => {
     if (!Array.isArray(requests) || !requests.length || requests.length > 32) throw new TypeError('Scene3D preparation requires 1–32 models');

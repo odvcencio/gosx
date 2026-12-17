@@ -1332,7 +1332,7 @@
     function decode(job: any) {
       const { json, binaryBuffer } = job.document || sceneParseGLB(job.arrayBuffer);
       const overlay = (job.overlay ?? !job.document) && !!gltfPointOverlayBaseSrc(json);
-      const uses = json.__gosxValidated || (json.__gosxValidated = gltfValidateDocument(json, job.retainMorphs, binaryBuffer, overlay));
+      const uses = gltfValidateDocument(json, job.retainMorphs, binaryBuffer, overlay);
       const views = json.bufferViews || [];
       if (job.deferExternal && json.buffers?.some((b: any) => b?.uri))
         return { json, binaryBuffer, meshoptDecoded: [], staticGeometry: [] };
@@ -2524,8 +2524,7 @@
       var primitive = mesh.primitives[p];
       gltfRejectCompressedPrimitive(primitive);
       var mode = primitive.mode != null ? primitive.mode : 4;
-      var materialCache = gltf.__gosxMaterialCache || (gltf.__gosxMaterialCache = new Map());
-      var material = materialCache.has(primitive.material) ? materialCache.get(primitive.material) : materialCache.set(primitive.material, gltfExtractMaterial(gltf, primitive.material, binaryBuffer)).get(primitive.material);
+      var material = gltfExtractMaterial(gltf, primitive.material, binaryBuffer);
       var blobKeeper = gltfBlobURLKeepers.get(gltf);
       if (blobKeeper && material && typeof material === "object") Reflect.set(material, GLTF_BLOB_URL_KEEPER, blobKeeper);
       var extras = gltfCollectScene3DExtras(node, mesh, primitive);
@@ -3068,7 +3067,7 @@
     gltfBlobURLKeepers.set(gltf, blobKeeper);
     try {
       gltfCheckExtensions(gltf);
-      var sharedMeshes = gltf.__gosxValidated || (gltf.__gosxValidated = gltfValidateDocument(gltf, gltfRetainMorphs, binaryBuffer));
+      var sharedMeshes = gltfValidateDocument(gltf, gltfRetainMorphs, binaryBuffer);
       var result = {
         objects: [] as any,
         instancedMeshes: [] as any,

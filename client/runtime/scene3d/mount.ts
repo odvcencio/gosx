@@ -1447,9 +1447,7 @@
     // surface window.__gosx_scene3d_telemetry reads (see mount-telemetry.ts).
     // A disabled mount (the default) never calls this, so it never gains
     // these attributes.
-    let lastSceneFramePacingPublishMS = -Infinity;
     function publishSceneFramePacingState() {
-      const now = sceneNowMilliseconds(); if (now - lastSceneFramePacingPublishMS < 250) return; lastSceneFramePacingPublishMS = now;
       setAttrValue(mount, sceneAttr("frame-pacing"), framePacingMode);
       setAttrValue(mount, sceneAttr("frame-pacing-k"), String(framePacingActiveK));
       setAttrValue(mount, sceneAttr("frame-pacing-vsync-ms"), framePacingVsyncMS > 0 ? framePacingVsyncMS.toFixed(2) : "");
@@ -3154,7 +3152,7 @@
       // Publish the scene clock for tests, QA diffing, and honest telemetry:
       // both render paths (wasm runtime bundle and JS fall-through) sample it,
       // so a frozen value proves the pause contract observably.
-      if (Math.floor(timeSeconds * 4) !== Math.floor((timeSeconds - frameDeltaSeconds) * 4)) publishSceneFrameAttr(sceneAttr("animation-clock"), timeSeconds.toFixed(3));
+      publishSceneFrameAttr(sceneAttr("animation-clock"), timeSeconds.toFixed(3));
       const modelAnimationDelta = lastModelAnimationTimeSeconds == null ? 0 : Math.max(0, Math.min(0.1, timeSeconds - lastModelAnimationTimeSeconds));
       lastModelAnimationTimeSeconds = timeSeconds;
       if (perfEnabled) performance.mark("scene3d-model-animations-start");

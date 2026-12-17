@@ -209,9 +209,8 @@ fn W(p: vec2i) -> vec4f {
       apply(effect: any, encoder: any, input: any, output: any, format: string, w2: number, h2: number): boolean {
         if (!input || !output || w2 < 1 || h2 < 1) return false;
         resize(w2, h2);
-        const s = api.settings(effect), key = s.threshold + ":" + s.steps + ":" + s.corner;
+        const s = api.settings(effect), key = s.threshold + ":" + s.steps + ":" + s.corner + ":" + w2 + ":" + h2;
         if (key !== written) { device.queue.writeBuffer(params, 0, new Float32Array([s.threshold, s.steps, s.corner, 0, w2, h2])); written = key; }
-        else device.queue.writeBuffer(params, 16, new Float32Array([w2, h2]));
         draw(encoder, pipeline("edges", EDGES, withParams, "rg8unorm"), group(withParams, input, params), edgesView);
         draw(encoder, pipeline("weights", WEIGHTS, withParams, "rgba8unorm"), group(withParams, edgesView, params), weightsView);
         draw(encoder, pipeline("blend", BLEND, twoTextures, format), group(twoTextures, input, weightsView), output);

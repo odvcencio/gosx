@@ -806,8 +806,6 @@
       };
     } catch (_error) {
       window.__gosx.scene3dWebGLProbe = { available: false, software: false, vendor: "", renderer: "" };
-    } finally {
-      try { (gl as any)?.getExtension?.("WEBGL_lose_context")?.loseContext?.(); } catch (_error) {}
     }
     return window.__gosx.scene3dWebGLProbe;
   }

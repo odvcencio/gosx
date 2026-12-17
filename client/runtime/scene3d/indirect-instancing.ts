@@ -89,7 +89,7 @@
     "  if ((scale > 0.0)) {",
     "    radius = (ls.w * scale);",
     "  }",
-    "  var keep = scale > 0.0;",
+    "  var keep = true;",
     "  if ((phase == 2u)) {",
     "    if ((gm.castShadow == 0u)) {",
     "      keep = false;",
@@ -1155,7 +1155,13 @@ fn gdDepthAt(p: vec2u) -> f32 {
         lightDispatched = [0, 0];
         active = true;
         reason = occlusion.thisFrame ? "occlusion" : "frustum";
-        dispatchCull(encoder, 0);
+        var cullEnc = typeof device.createCommandEncoder === "function"
+          ? device.createCommandEncoder({ label: "gosx-gpu-driven-cull" })
+          : encoder;
+        dispatchCull(cullEnc, 0);
+        if (cullEnc !== encoder && device.queue && typeof device.queue.submit === "function") {
+          device.queue.submit([cullEnc.finish()]);
+        }
         return true;
       },
 

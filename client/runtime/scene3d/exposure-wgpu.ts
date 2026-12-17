@@ -145,7 +145,7 @@ function wgpuCreateAutoExposure(resources: () => any) {
       compute.setBindGroup(0, bindGroup("measure", measureLayout, [target.colorView, paramResource, stateResource]));
       compute.dispatchWorkgroups(1);
       compute.end();
-      var pass = encoder.beginRenderPass({ label: "gosx-exposure-apply", colorAttachments: [{ view: target.outputColorView || target.colorView, loadOp: "dont-care", storeOp: "store" }] });
+      var pass = encoder.beginRenderPass({ label: "gosx-exposure-apply", colorAttachments: [{ view: target.outputColorView || target.colorView, loadOp: separate ? "clear" : "load", storeOp: "store" }] });
       pass.setPipeline(wgpuRequirePipeline(separate ? separatePipeline : applyPipeline));
       pass.setBindGroup(0, bindGroup(separate ? "apply-separate" : "apply", separate ? separateLayout : applyLayout, separate ? [stateResource, target.colorView] : [stateResource]));
       pass.draw(3); pass.end(); frames += 1;

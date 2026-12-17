@@ -4,7 +4,8 @@
   const channels = new Map();
   const MAGIC = [0x47, 0x53, 0x56, 0x31];
   const teleport = 500, minGap = 1 / 240, maxGap = 1;
-  const decoder = new TextDecoder();
+  let decoder: any = null;
+  const decodeId = (b: Uint8Array) => (decoder || (decoder = typeof TextDecoder === 'function' ? new TextDecoder() : null)) ? decoder.decode(b) : String.fromCharCode(...b);
   const angle = (v: any) => Math.atan2(Math.sin(v), Math.cos(v));
   function decode(input: any) {
     const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
@@ -15,7 +16,7 @@
       if (at + 3 > bytes.length) throw new Error('truncated vessel pose frame');
       const flags = bytes[at], n = view.getUint16(at + 1, true);
       if (n === 0 || at + 3 + n + 48 > bytes.length) throw new Error('truncated vessel pose frame');
-      const id = decoder.decode(bytes.subarray(at + 3, at + 3 + n)), p = at + 3 + n;
+      const id = decodeId(bytes.subarray(at + 3, at + 3 + n)), p = at + 3 + n;
       const pose = {id, snap: (flags & 1) === 1, time: view.getFloat64(p, true), x: view.getFloat64(p + 8, true), y: view.getFloat64(p + 16, true), z: view.getFloat64(p + 24, true),
         heading: view.getFloat32(p + 32, true), pitch: view.getFloat32(p + 36, true), roll: view.getFloat32(p + 40, true), speed: view.getFloat32(p + 44, true)};
       if (![pose.time, pose.x, pose.y, pose.z, pose.heading, pose.pitch, pose.roll, pose.speed].every(Number.isFinite)) throw new Error('non-finite vessel pose');

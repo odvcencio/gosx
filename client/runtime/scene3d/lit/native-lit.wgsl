@@ -187,7 +187,6 @@ fn pickCascade(viewZ : f32) -> i32 {
 fn sampleShadowCascade(worldPos : vec3<f32>, idx : i32) -> f32 {
   let lm  = cascadeLightMatrix(idx);
   let lightUV = lm * vec4<f32>(worldPos, 1.0);
-  if (lightUV.w <= 1e-6) { return 1.0; }
   let proj = lightUV.xyz / lightUV.w;
   let uv   = vec2<f32>(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
@@ -238,7 +237,6 @@ fn sampleStaticShadow(worldPos : vec3<f32>) -> f32 {
     return 1.0;
   }
   let lightUV = scene.staticLightViewProj * vec4<f32>(worldPos, 1.0);
-  if (lightUV.w <= 1e-6) { return 1.0; }
   let proj = lightUV.xyz / lightUV.w;
   let uv   = vec2<f32>(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
@@ -315,48 +313,25 @@ fn perturbNormal(geomN : vec3<f32>, worldPos : vec3<f32>, uv : vec2<f32>) -> vec
   }
 
   let tangentRaw = (q1 * st2.y - q2 * st1.y) / det;
-  let tangentProjected = tangentRaw - geomN * dot(geomN, tangentRaw);
-  if (dot(tangentProjected, tangentProjected) <= 1e-12) {
-    return geomN;
-  }
-  let T = normalize(tangentProjected);
-  let bitangentRaw = cross(geomN, T);
-  if (dot(bitangentRaw, bitangentRaw) <= 1e-12) {
-    return geomN;
-  }
-  let B = normalize(bitangentRaw) * select(-1.0, 1.0, det >= 0.0);
-  let perturbed = mat3x3<f32>(T, B, geomN) * mapped;
-  if (dot(perturbed, perturbed) <= 1e-12) {
-    return geomN;
-  }
-  return normalize(perturbed);
+  let T = normalize(tangentRaw - geomN * dot(geomN, tangentRaw));
+  let B = normalize(cross(geomN, T)) * select(-1.0, 1.0, det >= 0.0);
+  return normalize(mat3x3<f32>(T, B, geomN) * mapped);
 }
 
 @fragment
 fn fs_main(in : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut {
   if (frontFacing != (in.orientation > 0.0)) { discard; }
-  var geomN = vec3<f32>(0.0, 1.0, 0.0);
-  if (dot(in.worldNrm, in.worldNrm) > 1e-12) {
-    geomN = normalize(in.worldNrm);
-  }
+  let geomN = normalize(in.worldNrm);
   let mappedN = perturbNormal(geomN, in.worldPos, in.uv);
   let hasNormalMap = step(0.5, material.textureParams.y);
-  let mixedN = mix(geomN, mappedN, hasNormalMap);
-  var N = geomN;
-  if (dot(mixedN, mixedN) > 1e-12) {
-    N = normalize(mixedN);
-  }
+  let N = normalize(mix(geomN, mappedN, hasNormalMap));
   let V = normalize(scene.cameraPos.xyz - in.worldPos);
   // scene.lightDir still carries the primary directional light. The cascade fit
   // uses it, and the image-based terms at the end of this function take their
   // Fresnel from it. The light loop below shades every light from the light
   // array instead, and declares its own copy of each term.
   let L = normalize(-scene.lightDir.xyz);
-  let lightHalf = V + L;
-  var H = N;
-  if (dot(lightHalf, lightHalf) > 1e-12) {
-    H = normalize(lightHalf);
-  }
+  let H = normalize(V + L);
 
   let NdotV = max(dot(N, V), 1e-4);
   let VdotH = max(dot(V, H), 0.0);
@@ -478,11 +453,7 @@ fn fs_main(in : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut {
       attenuation = pointLightAttenuation(dist, range, decay);
     }
 
-    let lightHalf = V + L;
-    var H = N;
-  if (dot(lightHalf, lightHalf) > 1e-12) {
-    H = normalize(lightHalf);
-  }
+    let H = normalize(V + L);
     let NdotL = max(dot(N, L), 0.0);
     let NdotH = max(dot(N, H), 0.0);
     let VdotH = max(dot(V, H), 0.0);
