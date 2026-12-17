@@ -27,6 +27,16 @@ type MicrocosmSplatHandlerConfig struct {
 	RunGeneration      func(context.Context, string, string) (string, error)
 }
 
+const (
+	maxSplatETagEntries = 1024
+	maxSplatJobEntries  = 1024
+	maxSplatWorkers     = 4
+)
+
+var splatHTTPClient = &http.Client{Timeout: 90 * time.Second}
+var splatHealthHTTPClient = &http.Client{Timeout: 2 * time.Second}
+var splatWorkerSlots = make(chan struct{}, maxSplatWorkers)
+
 type splatETagEntry struct {
 	size, modified int64
 	etag           string
@@ -55,6 +65,14 @@ func cachedSplatETag(path string, info os.FileInfo, file *os.File) (string, erro
 	etag := `"` + hex.EncodeToString(hash.Sum(nil)) + `"`
 	splatETags.Lock()
 	splatETags.entries[path] = splatETagEntry{size: info.Size(), modified: modified, etag: etag}
+	if len(splatETags.entries) > maxSplatETagEntries {
+		for key := range splatETags.entries {
+			if key != path {
+				delete(splatETags.entries, key)
+				break
+			}
+		}
+	}
 	splatETags.Unlock()
 	return etag, nil
 }
@@ -82,6 +100,33 @@ type splatJob struct {
 var splatJobMu sync.RWMutex
 var splatJobState = map[string]splatJob{}
 var splatJobSequence atomic.Uint64
+
+func storeSplatJob(id string, job splatJob) bool {
+	splatJobMu.Lock()
+	defer splatJobMu.Unlock()
+	if len(splatJobState) >= maxSplatJobEntries {
+		for key, existing := range splatJobState {
+			if existing.Status != "queued" && existing.Status != "running" {
+				delete(splatJobState, key)
+				break
+			}
+		}
+	}
+	if len(splatJobState) >= maxSplatJobEntries {
+		return false
+	}
+	splatJobState[id] = job
+	return true
+}
+
+func updateSplatJob(id string, update func(*splatJob)) {
+	splatJobMu.Lock()
+	defer splatJobMu.Unlock()
+	if job, ok := splatJobState[id]; ok {
+		update(&job)
+		splatJobState[id] = job
+	}
+}
 
 func resolveLocalMatchingSplatAsset(dir, prompt string) (string, bool) {
 	if strings.TrimSpace(dir) == "" {
@@ -128,7 +173,7 @@ func NewMicrocosmSplatHandler(cfg MicrocosmSplatHandlerConfig) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/health":
-			if r.Method != http.MethodGet {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				methodNotAllowed(w, http.MethodGet)
 				return
 			}
@@ -137,7 +182,7 @@ func NewMicrocosmSplatHandler(cfg MicrocosmSplatHandlerConfig) http.Handler {
 				ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(cfg.MicrocosmEndpoint, "/")+"/v1/health", nil)
 				if err == nil {
-					response, err := (&http.Client{Timeout: 2 * time.Second}).Do(req)
+					response, err := splatHealthHTTPClient.Do(req)
 					if err == nil {
 						upstreamOK = response.StatusCode == http.StatusOK
 						_, _ = io.Copy(io.Discard, response.Body)
@@ -154,8 +199,8 @@ func NewMicrocosmSplatHandler(cfg MicrocosmSplatHandlerConfig) http.Handler {
 				Jobs        uint64 `json:"jobs"`
 			}{strings.TrimSpace(cfg.AssetDir) != "", strings.TrimSpace(cfg.MicrocosmEndpoint) != "", upstreamOK, splatRequests.Load(), splatJobs.Load()})
 		case strings.HasPrefix(r.URL.Path, "/assets/"):
-			if r.Method != http.MethodGet {
-				methodNotAllowed(w, http.MethodGet)
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				methodNotAllowed(w, "GET, HEAD")
 				return
 			}
 			serveMicrocosmSplatAsset(w, r, cfg.AssetDir)
@@ -282,9 +327,10 @@ func serveSplatJobs(w http.ResponseWriter, r *http.Request, cfg MicrocosmSplatHa
 			}
 			id := fmt.Sprintf("splat-%d", splatJobSequence.Add(1))
 			job := splatJob{JobID: id, Status: "ready", PLYURL: "/assets/" + asset, prompt: input.Prompt}
-			splatJobMu.Lock()
-			splatJobState[id] = job
-			splatJobMu.Unlock()
+			if !storeSplatJob(id, job) {
+				http.Error(w, "job capacity reached", http.StatusServiceUnavailable)
+				return
+			}
 			splatJobs.Add(1)
 			writeMicrocosmJSON(w, http.StatusAccepted, struct {
 				JobID  string `json:"jobId"`
@@ -302,11 +348,19 @@ func serveSplatJobs(w http.ResponseWriter, r *http.Request, cfg MicrocosmSplatHa
 			}
 			posterURL = poster.URL
 		}
+		select {
+		case splatWorkerSlots <- struct{}{}:
+		default:
+			http.Error(w, "job workers are busy", http.StatusServiceUnavailable)
+			return
+		}
 		id := fmt.Sprintf("splat-%d", splatJobSequence.Add(1))
 		job := splatJob{JobID: id, Status: "queued", PosterURL: posterURL, prompt: input.Prompt}
-		splatJobMu.Lock()
-		splatJobState[id] = job
-		splatJobMu.Unlock()
+		if !storeSplatJob(id, job) {
+			<-splatWorkerSlots
+			http.Error(w, "job capacity reached", http.StatusServiceUnavailable)
+			return
+		}
 		splatJobs.Add(1)
 		runner := cfg.RunGeneration
 		useDefaultRunner := runner == nil
@@ -316,38 +370,32 @@ func serveSplatJobs(w http.ResponseWriter, r *http.Request, cfg MicrocosmSplatHa
 			}
 		}
 		go func() {
-			splatJobMu.Lock()
-			current := splatJobState[id]
-			current.Status = "running"
-			splatJobState[id] = current
-			splatJobMu.Unlock()
+			defer func() { <-splatWorkerSlots }()
+			updateSplatJob(id, func(current *splatJob) { current.Status = "running" })
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
 			output := filepath.Join(cfg.AssetDir, id+".ply")
 			path, err := runner(ctx, job.prompt, output)
-			splatJobMu.Lock()
-			defer splatJobMu.Unlock()
-			current = splatJobState[id]
-			if err != nil {
-				if useDefaultRunner {
-					if fallbackAsset, ok := resolveLocalMatchingSplatAsset(cfg.AssetDir, job.prompt); ok {
-						current.Status = "ready"
-						current.PLYURL = "/assets/" + fallbackAsset
-						splatJobState[id] = current
-						return
+			updateSplatJob(id, func(current *splatJob) {
+				if err != nil {
+					if useDefaultRunner {
+						if fallbackAsset, ok := resolveLocalMatchingSplatAsset(cfg.AssetDir, job.prompt); ok {
+							current.Status = "ready"
+							current.PLYURL = "/assets/" + fallbackAsset
+							return
+						}
+					}
+					current.Status = "failed"
+					current.Error = err.Error()
+				} else {
+					current.Status = "ready"
+					if useDefaultRunner {
+						current.PLYURL = "/assets/" + id + ".ply"
+					} else {
+						current.PLYURL = path
 					}
 				}
-				current.Status = "failed"
-				current.Error = err.Error()
-			} else {
-				current.Status = "ready"
-				if useDefaultRunner {
-					current.PLYURL = "/assets/" + id + ".ply"
-				} else {
-					current.PLYURL = path
-				}
-			}
-			splatJobState[id] = current
+			})
 		}()
 		writeMicrocosmJSON(w, http.StatusAccepted, struct {
 			JobID     string `json:"jobId"`
@@ -418,7 +466,7 @@ func serveMicrocosmRender(w http.ResponseWriter, r *http.Request, endpoint strin
 		return
 	}
 	upstreamReq.Header.Set("Content-Type", "application/json")
-	response, err := (&http.Client{Timeout: 90 * time.Second}).Do(upstreamReq)
+	response, err := splatHTTPClient.Do(upstreamReq)
 	if err != nil {
 		http.Error(w, "Microcosm render request failed", http.StatusBadGateway)
 		return

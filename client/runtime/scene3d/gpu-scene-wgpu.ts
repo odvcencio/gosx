@@ -328,9 +328,8 @@ interface GPUSceneHostController {
     return { data: out, instanceVec4Offset, materialVec4Offset, dispatchVec4Offset, totalClusterDraws };
   }
 
-  function extractFrustumPlanes(m: ArrayLike<number>): Float32Array {
+  function extractFrustumPlanes(m: ArrayLike<number>, planes = new Float32Array(24)): Float32Array {
     // Column-major 4x4 projection * view -> 6 normalized planes (Gribb/Hartmann, WebGPU z in [0,1]).
-    const planes = new Float32Array(24);
     const row = (r: number): [number, number, number, number] => [
       m[0 + r] || 0,
       m[4 + r] || 0,
@@ -519,11 +518,10 @@ interface GPUSceneHostController {
     "    if (mipCount == 0u) { return true; }",
     "    let mip = min(u32(max(ceil(log2(max(extent, 1.0))) - 1.0, 0.0)), mipCount - 1u);",
     "    let lv = view.hzbSizes[min(mip, 11u)];",
-    "    let scale = exp2(f32(mip) + 1.0);",
-    "    let tx0 = min(u32(x0 / scale), max(lv.x, 1u) - 1u);",
-    "    let tx1 = min(u32(x1 / scale), max(lv.x, 1u) - 1u);",
-    "    let ty0 = min(u32(y0 / scale), max(lv.y, 1u) - 1u);",
-    "    let ty1 = min(u32(y1 / scale), max(lv.y, 1u) - 1u);",
+    "    let tx0 = min(u32(x0 / w * f32(lv.x)), max(lv.x, 1u) - 1u);",
+    "    let tx1 = min(u32(x1 / w * f32(lv.x)), max(lv.x, 1u) - 1u);",
+    "    let ty0 = min(u32(y0 / h * f32(lv.y)), max(lv.y, 1u) - 1u);",
+    "    let ty1 = min(u32(y1 / h * f32(lv.y)), max(lv.y, 1u) - 1u);",
     "    let z00 = textureLoad(hizTex, vec2i(i32(tx0), i32(ty0)), i32(mip)).r;",
     "    let z10 = textureLoad(hizTex, vec2i(i32(tx1), i32(ty0)), i32(mip)).r;",
     "    let z01 = textureLoad(hizTex, vec2i(i32(tx0), i32(ty1)), i32(mip)).r;",
@@ -575,8 +573,8 @@ interface GPUSceneHostController {
     "    let cone = decodeCone(m.conePacked);",
     "    if (cone.w < 0.99) {",
     "        let worldAxis = normalize((model * vec4f(cone.xyz, 0.0)).xyz);",
-    "        let toCenter = normalize(worldCenter - view.eyeAndMaxDist.xyz);",
-    "        if (dot(toCenter, worldAxis) >= cone.w) { if (phase == 0u) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); } return; }",
+    "        let toC = worldCenter - view.eyeAndMaxDist.xyz;",
+    "        if (dot(toC, worldAxis) >= cone.w * length(toC) + worldRadius) { if (phase == 0u) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); } return; }",
     "    }",
     "    // Hi-Z occlusion & subpixel cull in Late pass (or Early pass against previous Hi-Z)",
     "    if (!hizTestSphere(worldCenter, worldRadius)) { atomicAnd(&drawArgsAndVis[prevBitWordOff], ~bitMask); return; }",
@@ -611,6 +609,17 @@ interface GPUSceneHostController {
     "            maxZ = max(maxZ, textureLoad(depthTex, p, 0));",
     "        }",
     "    }",
+    "    if ((srcDim.x & 1u) != 0u && gid.x == dstDim.x - 1u) {",
+    "        maxZ = max(maxZ, textureLoad(depthTex, vec2i(i32(srcDim.x - 1u), i32(base.y)), 0));",
+    "        maxZ = max(maxZ, textureLoad(depthTex, vec2i(i32(srcDim.x - 1u), i32(min(base.y + 1u, srcDim.y - 1u))), 0));",
+    "    }",
+    "    if ((srcDim.y & 1u) != 0u && gid.y == dstDim.y - 1u) {",
+    "        maxZ = max(maxZ, textureLoad(depthTex, vec2i(i32(base.x), i32(srcDim.y - 1u)), 0));",
+    "        maxZ = max(maxZ, textureLoad(depthTex, vec2i(i32(min(base.x + 1u, srcDim.x - 1u)), i32(srcDim.y - 1u)), 0));",
+    "    }",
+    "    if ((srcDim.x & 1u) != 0u && (srcDim.y & 1u) != 0u && gid.x == dstDim.x - 1u && gid.y == dstDim.y - 1u) {",
+    "        maxZ = max(maxZ, textureLoad(depthTex, vec2i(i32(srcDim.x - 1u), i32(srcDim.y - 1u)), 0));",
+    "    }",
     "    textureStore(dstMip, vec2i(gid.xy), vec4f(maxZ, 0.0, 0.0, 1.0));",
     "}",
   ].join("\n");
@@ -630,6 +639,17 @@ interface GPUSceneHostController {
     "            let p = vec2i(i32(min(base.x + dx, srcDim.x - 1u)), i32(min(base.y + dy, srcDim.y - 1u)));",
     "            maxZ = max(maxZ, textureLoad(srcMip, p, 0).r);",
     "        }",
+    "    }",
+    "    if ((srcDim.x & 1u) != 0u && gid.x == dstDim.x - 1u) {",
+    "        maxZ = max(maxZ, textureLoad(srcMip, vec2i(i32(srcDim.x - 1u), i32(base.y)), 0).r);",
+    "        maxZ = max(maxZ, textureLoad(srcMip, vec2i(i32(srcDim.x - 1u), i32(min(base.y + 1u, srcDim.y - 1u))), 0).r);",
+    "    }",
+    "    if ((srcDim.y & 1u) != 0u && gid.y == dstDim.y - 1u) {",
+    "        maxZ = max(maxZ, textureLoad(srcMip, vec2i(i32(base.x), i32(srcDim.y - 1u)), 0).r);",
+    "        maxZ = max(maxZ, textureLoad(srcMip, vec2i(i32(min(base.x + 1u, srcDim.x - 1u)), i32(srcDim.y - 1u)), 0).r);",
+    "    }",
+    "    if ((srcDim.x & 1u) != 0u && (srcDim.y & 1u) != 0u && gid.x == dstDim.x - 1u && gid.y == dstDim.y - 1u) {",
+    "        maxZ = max(maxZ, textureLoad(srcMip, vec2i(i32(srcDim.x - 1u), i32(srcDim.y - 1u)), 0).r);",
     "    }",
     "    textureStore(dstMip, vec2i(gid.xy), vec4f(maxZ, 0.0, 0.0, 1.0));",
     "}",
@@ -922,6 +942,8 @@ function gpuSceneEnsureHostHiZ(st: any, width: number, height: number): void {
   const h = Math.max(2, Math.floor(height));
   if (st.hizTexture && st.hizW === w && st.hizH === h) return;
   if (st.hizTexture && typeof st.hizTexture.destroy === "function") st.hizTexture.destroy();
+  st.hizMipBindGroups = null;
+  st.cullBG = null;
   st.hizW = w;
   st.hizH = h;
   st.hizLevelList = st.computeHiZLevels(w, h);
@@ -934,6 +956,8 @@ function gpuSceneEnsureHostHiZ(st: any, width: number, height: number): void {
   });
   st.hizFullView = st.hizTexture.createView({ baseMipLevel: 0, mipLevelCount: st.hizLevelList.length });
   st.hizMipViews = st.hizLevelList.map((_lv: any, i: number) => st.hizTexture.createView({ baseMipLevel: i, mipLevelCount: 1 }));
+  st.hizMipBindGroups = st.hizLevelList.slice(1).map((_lv: any, i: number) => device.createBindGroup({ layout: st.hizDownLayout, entries: [{ binding: 0, resource: st.hizMipViews[i] }, { binding: 1, resource: st.hizMipViews[i + 1] }] }));
+  st.hizSeedBindGroup = null;
 }
 
 function gpuSceneFnv1aBytes(bytes: Uint8Array): string {
@@ -1194,13 +1218,13 @@ function gpuSceneInvertMat4(m: ArrayLike<number>): Float32Array {
 function gpuSceneWriteViewUniforms(st: any, frame: GPUSceneCullFrameInput, phase: number, targetBuf: any): void {
   const device = gpuSceneResolveDevice(st);
   if (!device || !targetBuf) return;
-  const buf = new ArrayBuffer(st.VIEW_UNIFORM_BYTES);
+  const buf = st.viewUniformData || (st.viewUniformData = new ArrayBuffer(st.VIEW_UNIFORM_BYTES));
   const f32 = new Float32Array(buf);
   const u32 = new Uint32Array(buf);
 
   for (let i = 0; i < 16; i++) f32[i] = frame.viewProj[i] ?? (i % 5 === 0 ? 1 : 0);
   f32.set(frame.invViewProj || gpuSceneInvertMat4(frame.viewProj), 16);
-  f32.set(st.extractFrustumPlanes(frame.viewProj), 32);
+  f32.set(st.extractFrustumPlanes(frame.viewProj, st.planesScratch || (st.planesScratch = new Float32Array(24))), 32);
   f32[56] = frame.eye[0]; f32[57] = frame.eye[1]; f32[58] = frame.eye[2]; f32[59] = frame.maxDistance || 0;
   f32[60] = Math.max(1, frame.viewportWidth); f32[61] = Math.max(1, frame.viewportHeight);
   f32[62] = frame.lodErrorThreshold ?? 0.0; f32[63] = frame.minScreenExtentPx ?? 1.0;
@@ -1241,17 +1265,21 @@ function gpuSceneRunCullPhase(st: any, encoder: any, frame: GPUSceneCullFrameInp
 
   const uniformTarget = phase === 0 ? st.viewUniformBuf : st.viewUniformBufLate;
   gpuSceneWriteViewUniforms(st, frame, phase, uniformTarget);
-  const bg = device.createBindGroup({
-    label: "gosx-gpusecene-cull-bg-" + phase,
-    layout: st.cullLayout,
-    entries: [
-      { binding: 0, resource: { buffer: uniformTarget } },
-      { binding: 1, resource: { buffer: st.meshletsBuf } },
-      { binding: 2, resource: { buffer: st.instancesMaterialsBuf } },
-      { binding: 3, resource: { buffer: st.drawArgsAndVisBuf } },
-      { binding: 4, resource: st.hizFullView },
-    ],
-  });
+  const cullBG = st.cullBG || (st.cullBG = []);
+  let bg = cullBG[phase];
+  if (!bg || bg.meshlets !== st.meshletsBuf || bg.instances !== st.instancesMaterialsBuf || bg.drawArgs !== st.drawArgsAndVisBuf || bg.hiz !== st.hizTexture || bg.uniform !== uniformTarget) {
+    bg = cullBG[phase] = {
+      meshlets: st.meshletsBuf, instances: st.instancesMaterialsBuf, drawArgs: st.drawArgsAndVisBuf, hiz: st.hizTexture, uniform: uniformTarget,
+      group: device.createBindGroup({ label: "gosx-gpusecene-cull-bg-" + phase, layout: st.cullLayout, entries: [
+        { binding: 0, resource: { buffer: uniformTarget } },
+        { binding: 1, resource: { buffer: st.meshletsBuf } },
+        { binding: 2, resource: { buffer: st.instancesMaterialsBuf } },
+        { binding: 3, resource: { buffer: st.drawArgsAndVisBuf } },
+        { binding: 4, resource: st.hizFullView },
+      ] })
+    };
+  }
+  bg = bg.group;
   const passDesc: Record<string, unknown> = { label: phase === 0 ? "gosx-gpusecene-cull-early" : "gosx-gpusecene-cull-late" };
   if (frame.timestampWrites && !frame.inlineTiming) passDesc.timestampWrites = frame.timestampWrites;
   const pass = encoder.beginComputePass(passDesc);
@@ -1273,10 +1301,9 @@ function gpuSceneBuildHostHiZ(st: any, encoder: any, depthView: any, width: numb
 
   const seedPass = encoder.beginComputePass({ label: "gosx-gpusecene-hiz-seed" });
   seedPass.setPipeline(st.hizSeedPipeline);
-  seedPass.setBindGroup(0, device.createBindGroup({
-    layout: st.hizSeedLayout,
-    entries: [{ binding: 0, resource: depthView }, { binding: 1, resource: st.hizMipViews[0] }],
-  }));
+  const seedBG = st.hizSeedBindGroup;
+  const seedBindGroup = seedBG && seedBG.depth === depthView && seedBG.texture === st.hizTexture ? seedBG.group : (st.hizSeedBindGroup = { depth: depthView, texture: st.hizTexture, group: device.createBindGroup({ layout: st.hizSeedLayout, entries: [{ binding: 0, resource: depthView }, { binding: 1, resource: st.hizMipViews[0] }] }) }).group;
+  seedPass.setBindGroup(0, seedBindGroup);
   seedPass.dispatchWorkgroups(Math.ceil(st.hizLevelList[0].w / 8), Math.ceil(st.hizLevelList[0].h / 8), 1);
   seedPass.end();
 
@@ -1284,10 +1311,7 @@ function gpuSceneBuildHostHiZ(st: any, encoder: any, depthView: any, width: numb
     const lv = st.hizLevelList[i];
     const pass = encoder.beginComputePass({ label: "gosx-gpusecene-hiz-mip-" + i });
     pass.setPipeline(st.hizDownPipeline);
-    pass.setBindGroup(0, device.createBindGroup({
-      layout: st.hizDownLayout,
-      entries: [{ binding: 0, resource: st.hizMipViews[i - 1] }, { binding: 1, resource: st.hizMipViews[i] }],
-    }));
+    pass.setBindGroup(0, st.hizMipBindGroups[i - 1]);
     pass.dispatchWorkgroups(Math.ceil(lv.w / 8), Math.ceil(lv.h / 8), 1);
     pass.end();
   }
@@ -1510,6 +1534,8 @@ function gpuScenePushBundleObject(
   return null;
 }
 
+let gpuSceneBundleExtractCache: { positions: any; indices: any; geometryHash: any; result: GPUSceneExtractedBundle } | null = null;
+
 function gpuSceneExtractFromBundle(
   ctx: any,
   bundle: any,
@@ -1520,6 +1546,9 @@ function gpuSceneExtractFromBundle(
   if (!bundle || !Array.isArray(bundle.meshObjects)) return null;
   if (!bundle.worldMeshPositions) return gpuSceneCollectInlineMeshes(ctx, bundle.meshObjects, rawMats, gpuMaterials, fallbackDraws);
   const positions: ArrayLike<number> = bundle.worldMeshPositions;
+  const indicesKey = bundle.worldMeshIndices;
+  const geometryHashKey = ctx.geometryHash;
+  const cached = gpuSceneBundleExtractCache;
   const normals: ArrayLike<number> | undefined = bundle.worldMeshNormals;
   const eligible: Array<{ obj: any; matId: number; vStart: number; vCount: number; iStart: number; iCount: number; idxArr: ArrayLike<number>; model: ArrayLike<number> }> = [];
   for (let i = 0; i < bundle.meshObjects.length; i++) {
@@ -1529,7 +1558,9 @@ function gpuSceneExtractFromBundle(
   if (eligible.length === 0) return null;
 
   const api = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
-  const vertexPool = api.packGPUVertexPool(positions, normals, bundle.worldMeshUVs, bundle.worldMeshTangents, 0);
+  const vertexPool = cached && cached.positions === positions && cached.indices === indicesKey && cached.geometryHash === geometryHashKey
+    ? cached.result.uploadInput.vertexPool
+    : api.packGPUVertexPool(positions, normals, bundle.worldMeshUVs, bundle.worldMeshTangents, 0);
   const instances: GPUSceneInstanceInput[] = [];
   const meshlets: GPUSceneMeshletInput[] = [];
   const indexPoolList: number[] = [];
@@ -1548,8 +1579,10 @@ function gpuSceneExtractFromBundle(
   fallbackDraws.coveredDraws = eligible.map(item => item.obj);
   const indexPool = new Uint32Array(indexPoolList);
   const explicitHash = gpuSceneExplicitHash(ctx.geometryHash);
-  const geomHash = explicitHash !== null ? explicitHash : "bundle:" + gpuSceneHashPackedGeometry(vertexPool, gpuSceneIndexBytes(indexPool), api.packGPUMeshletDescs(meshlets));
-  return {
+  const geomHash = cached && cached.positions === positions && cached.indices === indicesKey && cached.geometryHash === geometryHashKey
+    ? cached.result.geometryHash
+    : explicitHash !== null ? explicitHash : "bundle:" + gpuSceneHashPackedGeometry(vertexPool, gpuSceneIndexBytes(indexPool), api.packGPUMeshletDescs(meshlets));
+  const result: GPUSceneExtractedBundle = {
     uploadInput: {
       vertexPool, indexPool, meshlets, instances, materials: gpuMaterials, geometryHash: geomHash,
       geometryDirty: ctx.geometryDirty, instancesDirty: ctx.instancesDirty, materialsDirty: ctx.materialsDirty,
@@ -1557,6 +1590,8 @@ function gpuSceneExtractFromBundle(
     fallbackDraws,
     geometryHash: geomHash,
   };
+  gpuSceneBundleExtractCache = { positions, indices: indicesKey, geometryHash: geometryHashKey, result };
+  return result;
 }
 
 function gpuSceneWriteVertexAttrs(

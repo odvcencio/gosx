@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSplatMountBridge } from '../runtime/scene3d/splat-mount-bridge.ts';
+import { createWebGPUSplatPass } from '../runtime/scene3d/splat-wgpu.ts';
+import { parseSplatPLY } from '../runtime/scene3d/splat-ply.ts';
 import {
   Scene3DSplatController, composeTransformMatrix, reorientGaussianSplats, selectSplatBackend,
   type SplatCameraState, type SplatNodeSnapshot,
@@ -124,6 +126,58 @@ test('prefers WebGPU and WebGL2 renderer factories and passes camera matrices', 
   assert.equal(webglArgs[0].viewport[0], 640);
   gpuController.dispose(); glController.dispose();
 });
+
+test('WebGPU splat sort dirtying writes world camera position and transform updates reuse parsed clouds', async () => {
+  const writes: Array<{ label: string; data: Float32Array | Uint32Array }> = [];
+  const device: any = {
+    queue: { writeBuffer(buffer: any, _offset: number, data: Float32Array | Uint32Array) { writes.push({ label: buffer.label, data: data.slice() }); } },
+    createBuffer(descriptor: any) { return { ...descriptor, destroy() {} }; },
+    createBindGroupLayout(descriptor: any) { return descriptor; },
+    createPipelineLayout(descriptor: any) { return descriptor; },
+    createBindGroup(descriptor: any) { return { ...descriptor, layout: descriptor.layout }; },
+    createShaderModule(descriptor: any) { return descriptor; },
+    createComputePipeline(descriptor: any) { return descriptor; },
+  };
+  const cloud = parseSplatPLY(syntheticPLY());
+  const splatPass = createWebGPUSplatPass(device, 'bgra8unorm', cloud);
+  let computePasses = 0;
+  const encoder = { beginComputePass() { computePasses++; return { setPipeline() {}, setBindGroup() {}, dispatchWorkgroups() {}, end() {} }; } };
+  const view = new Float32Array(identity);
+  view[12] = -3; view[13] = -4; view[14] = -5;
+  const uniforms = { view: Array.from(view), viewProj: Array.from(view), focal: [320, 240] as [number, number], viewport: [640, 480] as [number, number] };
+  splatPass.prepareFrame(encoder, uniforms, uniforms.viewProj, uniforms.view);
+  const cameraWrite = writes.find((write) => write.label === 'gaussian-splat-camera')!;
+  assert.deepEqual(Array.from(cameraWrite.data.slice(36, 39)), [3, 4, 5], 'camera uniform stores world-space camPos');
+  const initialComputePasses = computePasses;
+  splatPass.prepareFrame(encoder, uniforms, uniforms.viewProj, uniforms.view);
+  assert.equal(computePasses, initialComputePasses, 'unchanged view reuses the sort');
+  splatPass.markSortDirty();
+  splatPass.prepareFrame(encoder, uniforms, uniforms.viewProj, uniforms.view);
+  assert.ok(computePasses > initialComputePasses, 'markSortDirty schedules sorting again');
+  splatPass.dispose();
+
+  const preparedEncoders: any[] = [], transformedPositions: number[][] = [];
+  const controller = new Scene3DSplatController({
+    device: {}, fetchFn: async () => response(),
+    createWebGPURenderer: (_device, transformedCloud) => {
+      transformedPositions.push(Array.from(transformedCloud.positions));
+      return { prepareFrame(prepareEncoder: any) { preparedEncoders.push(prepareEncoder); }, render() {}, dispose() {} };
+    },
+  });
+  controller.upsertNode({ id: 'cached', src: '/cached.ply' });
+  const target = { end() {} };
+  await controller.render(camera, target);
+  assert.equal(preparedEncoders[0], undefined, 'a render pass target is not used as the compute encoder');
+  await controller.render(camera, target, encoder);
+  assert.equal(preparedEncoders[1], encoder, 'an explicit compute encoder is forwarded');
+  const parsed = (controller as any).parsed.get('/cached.ply');
+  controller.upsertNode({ id: 'cached', src: '/cached.ply', transform: { position: [10, 0, 0] } });
+  await controller.render(camera, target);
+  assert.equal((controller as any).parsed.get('/cached.ply'), parsed, 'transform-only update reuses its parsed source cloud');
+  assert.deepEqual(transformedPositions[transformedPositions.length - 1], [11, 2, 3]);
+  controller.dispose();
+});
+
 
 test('uses the microcosm HTTP render endpoint when no local GPU context exists', async () => {
   const calls: Array<{ url: string; init?: RequestInit }> = [];

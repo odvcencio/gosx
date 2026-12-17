@@ -16,13 +16,15 @@ test('tet cage has 12B XYZ nodes, positive tets, and shared mesh data',()=>{
   assert.deepEqual(Array.from(shared.meshData.positions),Array.from(cage.vertices));
   assert.deepEqual(Array.from(shared.meshData.tetV),Array.from(cage.indices));
   assert.equal(shared.meshData.tetDmInv.length,cage.indices.length/4*9);
+  assert.equal(cage.invDm.byteLength,cage.indices.length/4*48);
+  for(let t=0;t<cage.indices.length/4;t++){const offset=t*48; for(const stride of [0,16,32,48]) assert.equal((cage.invDm.byteOffset+offset+stride)%16,0,'invDm vec4 stride is 16-byte aligned');}
   for(let i=0;i<cage.indices.length;i+=4){const ids=Array.from(cage.indices.slice(i,i+4)),p=ids.map(id=>Array.from(cage.vertices.slice(id*3,id*3+3))),a=p[1]!.map((v,k)=>v-p[0]![k]!),b=p[2]!.map((v,k)=>v-p[0]![k]!),c=p[3]!.map((v,k)=>v-p[0]![k]!); const det=a[0]!*(b[1]!*c[2]!-b[2]!*c[1]!)-b[0]!*(a[1]!*c[2]!-a[2]!*c[1]!)+c[0]!*(a[1]!*b[2]!-a[2]!*b[1]!); assert.ok(det>0);}
 });
 test('CPU reference remains rigid-rotation stable and WGSL has 64B splat output',()=>{
   const cage=buildGaussianTetCage(cloud(),2), result=deformGaussiansByTetCageCPU(cage,live(cage,(x,y,z)=>[-y+3,x-2,z+4]));
   assert.ok(Math.hypot(result.positions[0]!-3,result.positions[1]!+2,result.positions[2]!-4)<1e-4);
   assert.equal(deformGaussiansByTetCageRenderCPU(cage,cage.vertices).byteLength,64);
-  const render=deformGaussiansByTetCageRenderCPU(cage,cage.vertices); assert.deepEqual(Array.from(render.slice(12,16)),[1,1,1,1]);
+  const render=deformGaussiansByTetCageRenderCPU(cage,cage.vertices); assert.deepEqual(Array.from(render.slice(12,16)),[1,1,1,1]); assert.equal(render[15],1,'CPU render color.a is one');
   assert.match(SPLAT_DEFORM_TET_WGSL,/array<f32>/); assert.match(SPLAT_DEFORM_TET_WGSL,/struct RenderSplat \{ positionOpacity: vec4<f32>, scale: vec4<f32>, rotation: vec4<f32>, color: vec4<f32> \}/);
 });
 test('inverted tet deformation remains finite',()=>{
@@ -44,7 +46,7 @@ test('elastic cage responds to poke and bounce, then reset restores rest state',
 });
 
 test('persistent output buffer is reused and sized for a 64B splat',()=>{
-  let dispatch=0,uploads=0; const buffers:any[]=[]; const buffer=(desc:any)=>{const b={desc,destroy(){}};buffers.push(b);return b;}; const device={createBuffer:buffer,queue:{writeBuffer(){uploads++;}},createShaderModule:()=>({}),createBindGroupLayout:()=>({}),createPipelineLayout:()=>({}),createComputePipeline:()=>({}),createBindGroup:()=>({})};
-  const pass=new SplatDeformWebGPUPass(device,buildGaussianTetCage(cloud(),2)); assert.equal(pass.outputBuffer.desc.size,64); const output=pass.outputBuffer; const encoder={beginComputePass:()=>({setPipeline(){},setBindGroup(){},dispatchWorkgroups(n:number){dispatch=n;},end(){}})};
+  let dispatch=0,uploads=0; const buffers:any[]=[],writes:any[]=[]; const buffer=(desc:any)=>{const b={desc,destroy(){}};buffers.push(b);return b;}; const device={createBuffer:buffer,queue:{writeBuffer(_buffer:any,_offset:number,data:any){uploads++;writes.push(data);}},createShaderModule:()=>({}),createBindGroupLayout:()=>({}),createPipelineLayout:()=>({}),createComputePipeline:()=>({}),createBindGroup:()=>({})};
+  const pass=new SplatDeformWebGPUPass(device,buildGaussianTetCage(cloud(),2)); assert.equal(pass.outputBuffer.desc.size,64); const output=pass.outputBuffer; const restBufferData=writes[2] as ArrayBuffer; assert.equal(new DataView(restBufferData).getFloat32(76,true),1,'WebGPU rest color.a is one'); const encoder={beginComputePass:()=>({setPipeline(){},setBindGroup(){},dispatchWorkgroups(n:number){dispatch=n;},end(){}})};
   assert.equal(pass.dispatch(encoder,buffer({})),output); assert.equal(pass.dispatch(encoder,buffer({})),output); assert.equal(dispatch,1); assert.equal(uploads,4); pass.dispose();
 });

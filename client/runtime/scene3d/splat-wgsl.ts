@@ -1,6 +1,6 @@
 export const SPLAT_RENDER_WGSL = `
 struct Splat { positionOpacity: vec4f, scale: vec4f, rotation: vec4f, color: vec4f };
-struct Camera { viewProj: mat4x4f, view: mat4x4f, focal: vec2f, viewport: vec2f, shBands: u32, _pad: vec3u };
+struct Camera { viewProj: mat4x4f, view: mat4x4f, focal: vec2f, viewport: vec2f, camPos: vec4f, shBands: u32 };
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var<storage, read> splats: array<Splat>;
 @group(0) @binding(2) var<storage, read> order: array<u32>;
@@ -42,7 +42,7 @@ fn shColor(splatIndex: u32, direction: vec3f, base: vec3f) -> vec3f {
     culled.position = vec4f(0.0, 0.0, 2.0, 1.0);
     return culled;
   }
-  let safeZ = max(abs(viewCenter.z), 0.0001);
+  let safeZ = max(-viewCenter.z, 0.0001);
   let sx = splat.scale.x * splat.scale.x;
   let sy = splat.scale.y * splat.scale.y;
   let sz = splat.scale.z * splat.scale.z;
@@ -53,7 +53,11 @@ fn shColor(splatIndex: u32, direction: vec3f, base: vec3f) -> vec3f {
   let sigma3 = mat3x3f(rx.x * rx * sx + ry.x * ry * sy + rz.x * rz * sz, rx.y * rx * sx + ry.y * ry * sy + rz.y * rz * sz, rx.z * rx * sx + ry.z * ry * sy + rz.z * rz * sz);
   let w = mat3x3f(camera.view[0].xyz, camera.view[1].xyz, camera.view[2].xyz);
   let sigmaView = w * sigma3 * transpose(w);
-  let j = mat3x3f(vec3f(camera.focal.x / safeZ, 0.0, 0.0), vec3f(0.0, camera.focal.y / safeZ, 0.0), vec3f(-camera.focal.x * viewCenter.x / (safeZ * safeZ), -camera.focal.y * viewCenter.y / (safeZ * safeZ), 0.0));
+  let limx = 1.3 * (0.5 * camera.viewport.x / max(camera.focal.x, 1e-4));
+  let limy = 1.3 * (0.5 * camera.viewport.y / max(camera.focal.y, 1e-4));
+  let tx = clamp(viewCenter.x, -limx * safeZ, limx * safeZ);
+  let ty = clamp(viewCenter.y, -limy * safeZ, limy * safeZ);
+  let j = mat3x3f(vec3f(camera.focal.x / safeZ, 0.0, 0.0), vec3f(0.0, camera.focal.y / safeZ, 0.0), vec3f(camera.focal.x * tx / (safeZ * safeZ), camera.focal.y * ty / (safeZ * safeZ), 0.0));
   let covariance = j * sigmaView * transpose(j);
   let a = covariance[0][0] + 0.3; let b = covariance[1][0]; let c = covariance[1][1] + 0.3;
   let determinant = max(a * c - b * b, 0.000001);
@@ -63,13 +67,13 @@ fn shColor(splatIndex: u32, direction: vec3f, base: vec3f) -> vec3f {
   let rawAxis = vec2f(b, lambda1 - a);
   let axis1 = select(vec2f(1.0, 0.0), normalize(rawAxis), dot(rawAxis, rawAxis) > 1e-12);
   let axis2 = vec2f(-axis1.y, axis1.x);
-  let corners = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0));
+  let corners = array<vec2f, 4>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0));
   let corner = corners[vertex];
   let offsetPx = 3.0 * (axis1 * sqrt(lambda1) * corner.x + axis2 * sqrt(lambda2) * corner.y);
   var out: VertexOut;
   let ndcOffset = 2.0 * offsetPx / camera.viewport * clip.w;
   out.position = vec4f(clip.x + ndcOffset.x, clip.y + ndcOffset.y, clip.z, clip.w);
-  let viewDirection = normalize((camera.view * vec4f(center, 1.0)).xyz);
+  let viewDirection = normalize(center - camera.camPos.xyz);
   let rgb = shColor(splatIndex, viewDirection, splat.color.rgb);
   out.color = vec4f(rgb, splat.positionOpacity.w * splat.color.a);
   out.offset = offsetPx;

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -45,6 +46,12 @@ func TestMicrocosmSplatAssetServingAndRejection(t *testing.T) {
 	}
 	if response.Header().Get("ETag") == "" {
 		t.Fatal("missing ETag")
+	}
+
+	head := httptest.NewRecorder()
+	handler.ServeHTTP(head, httptest.NewRequest(http.MethodHead, "/assets/scene.ply", nil))
+	if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("ETag") == "" {
+		t.Fatalf("HEAD response %d body=%q etag=%q", head.Code, head.Body.String(), head.Header().Get("ETag"))
 	}
 
 	nestedRequest := httptest.NewRecorder()
@@ -155,6 +162,64 @@ func TestMicrocosmRenderHandler(t *testing.T) {
 	badProxy.ServeHTTP(failed, httptest.NewRequest(http.MethodPost, "/render", strings.NewReader(`{}`)))
 	if failed.Code != http.StatusBadGateway {
 		t.Fatalf("bad upstream status = %d, want 502", failed.Code)
+	}
+}
+
+func TestSplatStateCacheBounds(t *testing.T) {
+	splatETags.Lock()
+	splatETags.entries = make(map[string]splatETagEntry)
+	splatETags.Unlock()
+	for i := 0; i <= maxSplatETagEntries; i++ {
+		path := filepath.Join(t.TempDir(), "asset.ply")
+		if err := os.WriteFile(path, []byte("asset"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := file.Stat()
+		if err != nil {
+			file.Close()
+			t.Fatal(err)
+		}
+		if _, err := cachedSplatETag(path, info, file); err != nil {
+			file.Close()
+			t.Fatal(err)
+		}
+		file.Close()
+	}
+	splatETags.RLock()
+	etagCount := len(splatETags.entries)
+	splatETags.RUnlock()
+	if etagCount > maxSplatETagEntries {
+		t.Fatalf("ETag cache has %d entries, cap is %d", etagCount, maxSplatETagEntries)
+	}
+
+	splatJobMu.Lock()
+	oldState := splatJobState
+	splatJobState = make(map[string]splatJob, maxSplatJobEntries)
+	for i := 0; i < maxSplatJobEntries; i++ {
+		splatJobState[fmt.Sprintf("active-%d", i)] = splatJob{Status: "running"}
+	}
+	splatJobMu.Unlock()
+	t.Cleanup(func() {
+		splatJobMu.Lock()
+		splatJobState = oldState
+		splatJobMu.Unlock()
+	})
+	if storeSplatJob("overflow", splatJob{Status: "queued"}) {
+		t.Fatal("active jobs should not exceed the state cap")
+	}
+	updateSplatJob("active-0", func(job *splatJob) { job.Status = "ready" })
+	if !storeSplatJob("replacement", splatJob{Status: "queued"}) {
+		t.Fatal("completed job should be evicted to admit new jobs")
+	}
+	splatJobMu.RLock()
+	jobCount := len(splatJobState)
+	splatJobMu.RUnlock()
+	if jobCount > maxSplatJobEntries {
+		t.Fatalf("job state has %d entries, cap is %d", jobCount, maxSplatJobEntries)
 	}
 }
 

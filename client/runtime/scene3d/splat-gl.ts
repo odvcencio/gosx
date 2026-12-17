@@ -19,6 +19,7 @@ vec3 rotateQuat(vec4 q, vec3 v) { return v + 2.0 * cross(q.yzw, cross(q.yzw, v) 
 void main() {
   vec3 vc = (view * vec4(positionOpacity.xyz, 1.0)).xyz;
   vec4 clip = viewProj * vec4(positionOpacity.xyz, 1.0);
+  if (vc.z >= -0.05 || clip.w <= 0.0001) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); vColor = vec4(0.0); return; }
   float z = max(abs(vc.z), 0.0001);
   vec4 q = normalize(rotation);
   vec3 r0 = rotateQuat(q, vec3(1.0,0.0,0.0));
@@ -30,7 +31,7 @@ void main() {
     r0.z*r0*scale.x*scale.x + r1.z*r1*scale.y*scale.y + r2.z*r2*scale.z*scale.z);
   mat3 w = mat3(view[0].xyz, view[1].xyz, view[2].xyz);
   mat3 sv = w * sigma * transpose(w);
-  mat3 j = mat3(vec3(focal.x/z,0.0,0.0), vec3(0.0,focal.y/z,0.0), vec3(-focal.x*vc.x/(z*z),-focal.y*vc.y/(z*z),0.0));
+  mat3 j = mat3(vec3(focal.x/z,0.0,0.0), vec3(0.0,focal.y/z,0.0), vec3(focal.x*clamp(vc.x/z,-1.3*viewport.x/(2.0*focal.x),1.3*viewport.x/(2.0*focal.x))/z,focal.y*clamp(vc.y/z,-1.3*viewport.y/(2.0*focal.y),1.3*viewport.y/(2.0*focal.y))/z,0.0));
   mat3 cov = j * sv * transpose(j);
   float a = cov[0][0] + 0.3;
   float b = cov[1][0];
@@ -39,8 +40,7 @@ void main() {
   float root = sqrt(max(0.0, 0.25*(a-c)*(a-c)+b*b));
   float l1 = max(0.3, 0.5*(a+c)+root);
   float l2 = max(0.3, 0.5*(a+c)-root);
-  vec2 axis1 = normalize(vec2(b,l1-a));
-  if (dot(axis1,axis1) < 0.5) axis1 = vec2(1.0,0.0);
+  vec2 rawAxis = vec2(b, l1-a); float len2 = dot(rawAxis, rawAxis); vec2 axis1 = len2 > 1e-12 ? rawAxis * inversesqrt(len2) : vec2(1.0, 0.0);
   vec2 axis2 = vec2(-axis1.y,axis1.x);
   vec2 offset = 3.0 * (axis1*sqrt(l1)*corner.x + axis2*sqrt(l2)*corner.y);
   gl_Position = clip;
@@ -144,11 +144,20 @@ export function createWebGLSplatPass(gl: WebGL2RenderingContext, cloud: ParsedSp
             depths[i] = -(view[2]!*activeCloud.positions[p]! + view[6]!*activeCloud.positions[p+1]! + view[10]!*activeCloud.positions[p+2]! + view[14]!);
           }
           for (let i = 0; i < activeCloud.count; i++) order[i] = i;
-          order.sort((a, b) => depths[b]! - depths[a]!);
+          let minDepth=Infinity,maxDepth=-Infinity;
+          for(let i=0;i<activeCloud.count;i++){const depth=depths[i]!;if(depth<minDepth)minDepth=depth;if(depth>maxDepth)maxDepth=depth;}
+          const range=maxDepth-minDepth||1, counts=new Uint32Array(65536);
+          for(let i=0;i<activeCloud.count;i++){const key=65535-Math.max(0,Math.min(65535,Math.floor((depths[i]!-minDepth)/range*65535)));counts[key]++;}
+          let cursor=0;for(let key=0;key<counts.length;key++){const n=counts[key]!;counts[key]=cursor;cursor+=n;}
+          const sorted=new Uint32Array(activeCloud.count);
+          for(let i=0;i<activeCloud.count;i++){const key=65535-Math.max(0,Math.min(65535,Math.floor((depths[i]!-minDepth)/range*65535)));sorted[counts[key]!] = i;counts[key]++;}
+          order.set(sorted);
           lastDirection = direction; positionsDirty = false;
         }
-        for (let i = 0; i < activeCloud.count; i++) ordered.set(packed.subarray(order[i]! * 16, order[i]! * 16 + 16), i * 16);
-        gl.bindBuffer(gl.ARRAY_BUFFER, dataBuffer); gl.bufferData(gl.ARRAY_BUFFER, ordered, gl.DYNAMIC_DRAW);
+        if (changed) {
+          for (let i = 0; i < activeCloud.count; i++) ordered.set(packed.subarray(order[i]! * 16, order[i]! * 16 + 16), i * 16);
+          gl.bindBuffer(gl.ARRAY_BUFFER, dataBuffer); gl.bufferData(gl.ARRAY_BUFFER, ordered, gl.DYNAMIC_DRAW);
+        }
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, activeCloud.count);
       }
       gl.bindVertexArray(null); gl.depthMask(true); gl.disable(gl.BLEND);

@@ -570,7 +570,7 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
   function rgBuildRenderPassDesc(
     state: ExecutorState,
     pass: RenderGraphPassSpec,
-    frameExt: Record<string, ExternalTargetBinding> | undefined
+    frameExt: Record<string, ExternalTargetBinding> | undefined, frameCtx: RenderGraphFrameContext | undefined, inlineTiming: boolean
   ): Record<string, unknown> {
     const colorAttachments: any[] = [];
     let depthStencilAttachment: any = undefined;
@@ -597,6 +597,7 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
       }
     }
     const passDesc: Record<string, unknown> = { label: pass.label || (state.prefix + pass.name), colorAttachments };
+    const writes = rgOwnValue(frameCtx?.timestampWrites, pass.name) || pass.timestampWrites; if (writes && !inlineTiming) passDesc.timestampWrites = writes;
     if (depthStencilAttachment) passDesc.depthStencilAttachment = depthStencilAttachment;
     return passDesc;
   }
@@ -618,7 +619,7 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
       if (writes && !inlineTiming) passDesc.timestampWrites = writes;
       passEncoder = encoder.beginComputePass(passDesc);
     } else if (pass.kind !== "copy") {
-      passEncoder = encoder.beginRenderPass(rgBuildRenderPassDesc(state, pass, frameCtx?.external));
+      passEncoder = encoder.beginRenderPass(rgBuildRenderPassDesc(state, pass, frameCtx?.external, frameCtx, inlineTiming));
     }
     try {
       if (handler) handler(rgMakePassContext(state, device, encoder, passEncoder, cp, frameCtx, inlineTiming));
@@ -679,7 +680,6 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
       },
       execute: (encoder: any, frameCtx?: RenderGraphFrameContext): RenderGraphExecutionReport => {
         if (state.disposed || !encoder) return { executedPasses: [], skippedPasses: [], passCount: 0 };
-        validateAcyclicOrder(state.plan);
         const external = { ...state.externalTargets, ...frameCtx?.external };
         for (const name of Object.keys(frameCtx?.external || {})) external[name] = rgImport(external[name]!);
         frameCtx = { ...frameCtx, external, skipPasses: { ...frameCtx?.skipPasses } };

@@ -80,7 +80,7 @@
     // The wake first: the slick (calmer water where it churned, T = swf.w) damps the small cascades' slopes below.
     s += "  var sOp = 0.0; var sAlb = 1.0;\n";
     s += "  let swv = spWake(in.rest, ocean.p[7].xz);\n";
-    s += "  let swf = textureSample(spWakeTex, spSampler, swv.xy);\n";
+    s += "  var swf = vec4f(0.0); if (sp.k[1].y > 0.5) { swf = textureSample(spWakeTex, spSampler, swv.xy); }\n";
     s += "  let sSlick = swv.z * smoothstep(" + WAKE.slickLo.toFixed(2) + ", " + WAKE.slickHi.toFixed(2) + ", swf.w);\n";
     for (let i = 0; i < 4; i++) {
       const damp = i >= 2 ? WAKE.slickFine : i === 1 ? WAKE.slickMid : 0;
@@ -93,7 +93,7 @@
     s += "  let swm = swv.z * smoothstep(0.0, 1.2, in.depth0 * " + WAKE.k.toFixed(2) + ");\n";
     s += "  sGx += swf.y * swm * " + WAKE.slope.toFixed(2) + "; sGz += swf.z * swm * " + WAKE.slope.toFixed(2) + ";\n";
     s += "  let sJ = (1.0 + sXX) * (1.0 + sZZ) - sXZ * sXZ;\n";
-    s += "  let sFoamTex = textureSampleLevel(spFoam, spSampler, wxz * sp.f.x, 0.0);\n";
+    s += "  let sFoamTex = textureSample(spFoam, spSampler, wxz * sp.f.x);\n";
     s += "  let sPersist = sFoamTex.r;\n";
     s += "  let N = normalize(vec3f(sGz * sXZ - (1.0 + sZZ) * sGx, max(sJ, 0.1), sXZ * sGx - sGz * (1.0 + sXX)));\n";
     return s;

@@ -29,7 +29,7 @@ interface VSMPhysicalSlot {
   physX: number;
   physY: number;
   allocated: boolean;
-  key: string;
+  key: number;
   lightId: number;
   mip: number;
   vx: number;
@@ -59,13 +59,13 @@ interface VSMBindings {
 }
 
 type VSMDrawCasters = (pass: any, slot: VSMPhysicalSlot, light: VSMVirtualLight,
-  tile: { index: number; count: number; axis: number }) => boolean | void;
+  tile: { index: number; count: number; axis: number; deferFlush?: boolean }) => boolean | void;
 
 interface VSMController {
   prepare: () => boolean;
   allocator: () => any;
   markPages: (encoder: any, depthView: any, invViewProj: ArrayLike<number>, lights: VSMVirtualLight[], width: number, height: number, inlineTiming?: boolean) => boolean;
-  allocateAndInvalidate: (requests: VSMPageRequest[], movedAABBs: VSMAABB[], lights: VSMVirtualLight[], frameNumber: number) => {
+  allocateAndInvalidate: (requests: VSMPageRequest[], movedAABBs: VSMAABB[], lights: VSMVirtualLight[], frameNumber: number, deferPageTableUpload?: boolean) => {
     dirtyPages: VSMPhysicalSlot[];
     cacheHits: number;
     allocations: number;
@@ -125,8 +125,8 @@ interface VSMController {
     return Math.max(4, Math.min(axis, byStorage, byCpu));
   }
 
-  function pageKey(lightId: number, mip: number, vx: number, vy: number): string {
-    return lightId + ":" + mip + ":" + vx + ":" + vy;
+  function pageKey(lightId: number, mip: number, vx: number, vy: number): number {
+    return ((lightId & 0x1f) << 25) | ((mip & 0x1f) << 20) | ((vy & 0x3ff) << 10) | (vx & 0x3ff);
   }
 
   function projectWorldPoint(m: ArrayLike<number>, x: number, y: number, z: number): [number, number, number, number] {
@@ -150,7 +150,7 @@ interface VSMController {
         physX: i % poolPagesPerAxis,
         physY: Math.floor(i / poolPagesPerAxis),
         allocated: false,
-        key: "",
+        key: 0,
         lightId: -1,
         mip: 0,
         vx: 0,
@@ -161,7 +161,8 @@ interface VSMController {
       });
     }
 
-    const virtualMap = new Map<string, number>();
+    const virtualMap = new Map<number, number>();
+    const pageTableScratch = new Uint32Array(VSM_MAX_LIGHTS * vPagesAxis * vPagesAxis);
     let totalHits = 0;
     let totalAllocations = 0;
     let totalEvictions = 0;
@@ -302,7 +303,8 @@ interface VSMController {
 
     function packPageTable(maxLights = VSM_MAX_LIGHTS): Uint32Array {
       const perLight = vPagesAxis * vPagesAxis;
-      const out = new Uint32Array(maxLights * perLight);
+      const out = pageTableScratch;
+      out.fill(0);
       for (let i = 0; i < slots.length; i++) {
         const s = slots[i]!;
         if (!s.allocated || s.lightId < 0 || s.lightId >= maxLights) continue;
@@ -381,7 +383,7 @@ interface VSMController {
         for (let i = 0; i < slots.length; i++) {
           const s = slots[i]!;
           s.allocated = false;
-          s.key = "";
+          s.key = 0;
           s.dirty = false;
           s.staticCached = false;
           s.lastUsedFrame = -1;
@@ -423,7 +425,7 @@ interface VSMController {
     "    let vPages = vsm.dims.y;",
     "    let fPage = uv * f32(vPages);",
     "    let vCoord = min(vec2u(u32(fPage.x), u32(fPage.y)), vec2u(vPages - 1u));",
-    "    return lightIdx * vPages * vPages + vCoord.y * vPages + vCoord.x;",
+    "    return u32(light.params.w) * vPages * vPages + vCoord.y * vPages + vCoord.x;",
     "}",
     "",
     "fn vsmTranslateAddress(entry: u32, vsm: VSMUniforms, lightIdx: u32, worldPos: vec3f) -> VSMTranslation {",
@@ -497,7 +499,11 @@ interface VSMController {
     "        let vx = min(u32(luv.x * f32(vPages)), vPages - 1u);",
     "        let vy = min(u32(luv.y * f32(vPages)), vPages - 1u);",
     "        let bitIdx = l * perLight + vy * vPages + vx;",
-    "        atomicOr(&requestMask[bitIdx >> 5u], 1u << (bitIdx & 31u));",
+    "        let wordIdx = bitIdx >> 5u;",
+    "        let bitMask = 1u << (bitIdx & 31u);",
+    "        if ((atomicLoad(&requestMask[wordIdx]) & bitMask) == 0u) {",
+    "            atomicOr(&requestMask[wordIdx], bitMask);",
+    "        }",
     "    }",
     "}",
   ].join("\n");
@@ -510,14 +516,9 @@ interface VSMController {
     "@group(0) @binding(0) var<uniform> tile: VSMTileUniform;",
     "@vertex fn vertexMain(@location(0) position: vec3f) -> @builtin(position) vec4f {",
     "    let clip = tile.lightViewProj * vec4f(position, 1.0);",
-    "    let invW = 1.0 / max(abs(clip.w), 1e-5);",
-    "    let ndcX = clip.x * invW;",
-    "    let ndcY = clip.y * invW;",
-    "    let u = ndcX * 0.5 + 0.5;",
-    "    let v = 0.5 - ndcY * 0.5;",
-    "    let tx = ((u - tile.tileRect.x) / max(tile.tileRect.z, 1e-5)) * 2.0 - 1.0;",
-    "    let ty = 1.0 - ((v - tile.tileRect.y) / max(tile.tileRect.w, 1e-5)) * 2.0;",
-    "    return vec4f(tx * clip.w, ty * clip.w, clip.z, clip.w);",
+    "    let cx = (clip.x + clip.w * (1.0 - 2.0 * tile.tileRect.x - tile.tileRect.z)) / max(tile.tileRect.z, 1e-5);",
+    "    let cy = (clip.y + clip.w * (2.0 * tile.tileRect.y + tile.tileRect.w - 1.0)) / max(tile.tileRect.w, 1e-5);",
+    "    return vec4f(cx, cy, clip.z, clip.w);",
     "}",
   ].join("\n");
 
@@ -571,6 +572,7 @@ interface VSMController {
     const uniformBufF32 = new Float32Array(uniformBufData);
     const uniformBufU32 = new Uint32Array(uniformBufData);
     const tileDataScratch = new Float32Array(20);
+    let tileUniformStaging = new Float32Array(16 * 64);
     const lightByIdScratch = new Map<number, VSMVirtualLight>();
     let tileBindGroups: any[] = [];
     let cachedMarkBG: any = null;
@@ -581,6 +583,7 @@ interface VSMController {
       if (tileUniformBuf && tileUniformPoolCapacity >= neededSlots) return;
       if (tileUniformBuf && typeof tileUniformBuf.destroy === "function") tileUniformBuf.destroy();
       tileUniformPoolCapacity = Math.max(16, neededSlots);
+      tileUniformStaging = new Float32Array(tileUniformPoolCapacity * 64);
       tileUniformBuf = device.createBuffer({
         label: labelPrefix + "tile-uniform",
         size: tileUniformPoolCapacity * 256,
@@ -754,7 +757,8 @@ interface VSMController {
       requests: VSMPageRequest[],
       movedAABBs: VSMAABB[],
       lights: VSMVirtualLight[],
-      frameNumber: number
+      frameNumber: number,
+      deferPageTableUpload = false
     ) {
       let invalidatedCount = 0;
       for (let i = 0; i < movedAABBs.length; i++) {
@@ -772,7 +776,7 @@ interface VSMController {
       }
       const dirtyPages = alloc.getDirtySlots();
       const device = resolveDevice();
-      if (device && pageTableBuf) {
+      if (!deferPageTableUpload && device && pageTableBuf) {
         const packed = alloc.packPageTable(maxLights);
         device.queue.writeBuffer(pageTableBuf, 0, packed);
       }
@@ -790,12 +794,32 @@ interface VSMController {
         cachedFramesSkipped++;
         return 0;
       }
-      if (!drawTileCasters || !prepare() || !poolView || !clearPipeline) return 0;
+      if (!drawTileCasters || !prepare() || !poolView || !clearPipeline) {
+        const device = resolveDevice();
+        if (device && pageTableBuf) device.queue.writeBuffer(pageTableBuf, 0, alloc.packPageTable(maxLights));
+        return 0;
+      }
       const device = resolveDevice();
       ensureTileUniformPool(device, dirtyPages.length);
       const lightById = lightByIdScratch;
       lightById.clear();
       for (let i = 0; i < lights.length; i++) lightById.set(lights[i]!.lightId, lights[i]!);
+
+      // Stage per-tile uniforms in persistent CPU memory, then upload them in
+      // one contiguous write before encoding the tiles that consume them.
+      for (let i = 0; i < dirtyPages.length; i++) {
+        const slot = dirtyPages[i]!;
+        const light = lightById.get(slot.lightId);
+        if (!light) continue;
+        const tileData = tileDataScratch;
+        for (let k = 0; k < 16; k++) tileData[k] = light.viewProj[k] ?? (k % 5 === 0 ? 1 : 0);
+        tileData[16] = slot.vx / virtualPagesPerAxis;
+        tileData[17] = slot.vy / virtualPagesPerAxis;
+        tileData[18] = 1 / virtualPagesPerAxis;
+        tileData[19] = 1 / virtualPagesPerAxis;
+        tileUniformStaging.set(tileData, i * 64);
+      }
+      device.queue.writeBuffer(tileUniformBuf, 0, tileUniformStaging.subarray(0, dirtyPages.length * 64));
 
       const renderedIndices: number[] = [];
       const pass = encoder.beginRenderPass({
@@ -820,14 +844,7 @@ interface VSMController {
         pass.setPipeline(clearPipeline);
         pass.draw(3);
         pass.setPipeline(rasterPipeline);
-        const tileData = tileDataScratch;
-        for (let k = 0; k < 16; k++) tileData[k] = light.viewProj[k] ?? (k % 5 === 0 ? 1 : 0);
-        tileData[16] = slot.vx / virtualPagesPerAxis;
-        tileData[17] = slot.vy / virtualPagesPerAxis;
-        tileData[18] = 1 / virtualPagesPerAxis;
-        tileData[19] = 1 / virtualPagesPerAxis;
         const tileByteOffset = i * 256;
-        device.queue.writeBuffer(tileUniformBuf, tileByteOffset, tileData);
 
         if (rasterLayout) {
           let bg = tileBindGroups[i];
@@ -841,11 +858,12 @@ interface VSMController {
           }
           pass.setBindGroup(0, bg);
         }
-        if (drawTileCasters(pass, slot, light, { index: i, count: dirtyPages.length, axis: virtualPagesPerAxis }) === false) continue;
+        if (drawTileCasters(pass, slot, light, { index: i, count: dirtyPages.length, axis: virtualPagesPerAxis, deferFlush: true }) === false) continue;
         renderedIndices.push(slot.physIndex);
         dirtyTilesRendered++;
       }
       pass.end();
+      (drawTileCasters as any).flush?.();
 
       alloc.markClean(renderedIndices, true);
       if (device && pageTableBuf) {
@@ -1077,25 +1095,24 @@ interface VSMController {
     const axis = Math.max(4, Math.floor(poolSize / VSM_PAGE_SIZE / Math.sqrt(vsmLights.length)));
     const dynamicCasters = (bundle.meshObjects || []).some((obj: any) => obj?.castShadow &&
       (obj.isDynamic || obj.skin || obj.computedMorph || obj.dynamic || obj._crowdBatch || obj._crowdSkin));
-    return {
+    const inputs = {
       vsmLights, options: { ...config, depthFormat: "depth24plus", physicalPoolSize: poolSize, virtualPagesPerAxis: authoredAxis || axis },
       bounds: { min: [bounds.minX, bounds.minY, bounds.minZ], max: [bounds.maxX, bounds.maxY, bounds.maxZ] },
       staticGeometryHash: vsmCasterHash(bundle),
       invalidateCasters: dynamicCasters || Boolean(bundle.instancedMeshes?.some((mesh: any) => mesh.castShadow)),
-      drawTileCasters: (pass: any, slot: VSMPhysicalSlot, light: VSMVirtualLight, tile: { axis: number; index: number; count: number }) => {
+      drawTileCasters: (pass: any, slot: VSMPhysicalSlot, light: VSMVirtualLight, tile: { axis: number; index: number; count: number; deferFlush?: boolean }) => {
         let drawn: any;
         try {
           drawn = host.drawCasters(state, device, pass, vsmTileMatrix(light.viewProj, slot, tile.axis), bundle,
             { arenaSlot: tile.index, arenaSlots: tile.count, lightSlot: -1 }, buffers);
         } finally {
-          // wgpuDrawShadowCasters only stages matrices in CPU memory; the
-          // ordinary shadow pass flushes in renderShadowPass's finally, and
-          // this callback must do the same for its separate caster state.
-          host.flushCasters?.(state, device);
+          if (!tile?.deferFlush) host.flushCasters?.(state, device);
         }
         return drawn !== undefined;
       },
     };
+    (inputs.drawTileCasters as any).flush = () => host.flushCasters?.(state, device);
+    return inputs;
   }
 
   function visiblePageRequests(invViewProj: ArrayLike<number>, bounds: VSMAABB, lights: VSMVirtualLight[], stats: any): VSMPageRequest[] {
@@ -1273,7 +1290,7 @@ interface VSMController {
       ? ctx.movedAABBs
       : (Array.isArray(ctx.dynamicAABBs) ? ctx.dynamicAABBs : []);
     const frameNumber = typeof ctx.frameNumber === "number" ? ctx.frameNumber : state.frameSeq;
-    const allocRes = ctrl.allocateAndInvalidate(requests, movedAABBs, lights, frameNumber);
+    const allocRes = ctrl.allocateAndInvalidate(requests, movedAABBs, lights, frameNumber, true);
 
     const drawCasters = ctx.drawTileCasters || ctx.drawCasters;
     const dirtyPagesRendered = ctrl.renderDirtyPages(encoder, allocRes.dirtyPages, lights, drawCasters);
