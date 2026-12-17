@@ -79,9 +79,11 @@ const WGSL_NRC_QUERY = [
 const WGSL_NRC_TRAIN = [
   WGSL_NRC_COMMON,
   "@group(0) @binding(0) var<uniform> nrcParams: NRCParams;",
-  "@group(0) @binding(1) var<storage, read_write> hashGrid: array<f32>;",
-  "@group(0) @binding(2) var<storage, read_write> mlpWeights: array<f32>;",
+  "@group(0) @binding(1) var<storage, read> hashGrid: array<f32>;",
+  "@group(0) @binding(2) var<storage, read> mlpWeights: array<f32>;",
   "@group(0) @binding(3) var<storage, read> samples: array<vec4f>;", // 3 vec4 per sample: pos, dir, targetRGB+wt
+  "@group(0) @binding(4) var<storage, read_write> hashGrads: array<atomic<i32>>;",
+  "@group(0) @binding(5) var<storage, read_write> mlpGrads: array<atomic<i32>>;",
   "@compute @workgroup_size(64, 1, 1)",
   "fn nrcTrainStep(@builtin(global_invocation_id) gid: vec3u) {",
   "    let si = gid.x;",
@@ -119,8 +121,8 @@ const WGSL_NRC_TRAIN = [
   "        for (var i: u32 = 0u; i < 32u; i++) { acc += mlpWeights[row + i] * h1[i]; }",
   "        z2[o] = acc; h2[o] = nrcGeluTanh(acc);",
   "    }",
-  "    let lr = nrcParams.trainParams.x / max(f32(nrcParams.counts.y), 1.0);",
   "    let gClamp = nrcParams.trainParams.y;",
+  "    let gScale = 4096.0;",
   "    var dH2: array<f32, 32>;",
   "    for (var i: u32 = 0u; i < 32u; i++) { dH2[i] = 0.0; }",
   "    for (var o: u32 = 0u; o < 3u; o++) {",
@@ -131,10 +133,11 @@ const WGSL_NRC_TRAIN = [
   "        let tgtLog = log(max(sTgt[o] + 0.1, 0.01));",
   "        let err = clamp((predLog - tgtLog) * sTgt.w, -gClamp, gClamp);",
   "        for (var i: u32 = 0u; i < 32u; i++) {",
-  "            dH2[i] += err * mlpWeights[row + i];",
-  "            mlpWeights[row + i] -= lr * clamp(err * h2[i], -gClamp, gClamp);",
+  "            let w = mlpWeights[row + i];",
+  "            dH2[i] += err * w;",
+  "            atomicAdd(&mlpGrads[row + i], i32(round(clamp(err * h2[i], -gClamp, gClamp) * gScale)));",
   "        }",
-  "        mlpWeights[1888u + o] -= lr * err;",
+  "        atomicAdd(&mlpGrads[1888u + o], i32(round(err * gScale)));",
   "    }",
   "    var dH1: array<f32, 32>;",
   "    for (var i: u32 = 0u; i < 32u; i++) { dH1[i] = 0.0; }",
@@ -142,19 +145,58 @@ const WGSL_NRC_TRAIN = [
   "        let dz2 = clamp(dH2[o] * nrcGeluTanhDeriv(z2[o]), -gClamp, gClamp);",
   "        let row = 736u + o * 32u;",
   "        for (var i: u32 = 0u; i < 32u; i++) {",
-  "            dH1[i] += dz2 * mlpWeights[row + i];",
-  "            mlpWeights[row + i] -= lr * clamp(dz2 * h1[i], -gClamp, gClamp);",
+  "            let w = mlpWeights[row + i];",
+  "            dH1[i] += dz2 * w;",
+  "            atomicAdd(&mlpGrads[row + i], i32(round(clamp(dz2 * h1[i], -gClamp, gClamp) * gScale)));",
   "        }",
-  "        mlpWeights[1760u + o] -= lr * dz2;",
+  "        atomicAdd(&mlpGrads[1760u + o], i32(round(dz2 * gScale)));",
   "    }",
   "    for (var o: u32 = 0u; o < 32u; o++) {",
   "        let dz1 = clamp(dH1[o] * nrcGeluTanhDeriv(z1[o]), -gClamp, gClamp);",
   "        let row = o * 22u;",
+  "        for (var i: u32 = 0u; i < 22u; i++) {",
+  "            atomicAdd(&mlpGrads[row + i], i32(round(clamp(dz1 * x[i], -gClamp, gClamp) * gScale)));",
+  "        }",
+  "        atomicAdd(&mlpGrads[704u + o], i32(round(dz1 * gScale)));",
   "        for (var l: u32 = 0u; l < 8u; l++) {",
   "            let sl = slots[l];",
-  "            hashGrid[sl] -= lr * clamp(dz1 * mlpWeights[row + l * 2u], -gClamp, gClamp);",
-  "            hashGrid[sl + 1u] -= lr * clamp(dz1 * mlpWeights[row + l * 2u + 1u], -gClamp, gClamp);",
+  "            let g0 = clamp(dz1 * mlpWeights[row + l * 2u], -gClamp, gClamp);",
+  "            let g1 = clamp(dz1 * mlpWeights[row + l * 2u + 1u], -gClamp, gClamp);",
+  "            atomicAdd(&hashGrads[sl], i32(round(g0 * gScale)));",
+  "            atomicAdd(&hashGrads[sl + 1u], i32(round(g1 * gScale)));",
   "        }",
+  "    }",
+  "}",
+].join("\n");
+
+const WGSL_NRC_APPLY = [
+  "struct NRCParams {",
+  "    sceneMin: vec4f,",
+  "    trainParams: vec4f,",
+  "    counts: vec4u,",
+  "};",
+  "@group(0) @binding(0) var<uniform> nrcParams: NRCParams;",
+  "@group(0) @binding(1) var<storage, read_write> hashGrid: array<f32>;",
+  "@group(0) @binding(2) var<storage, read_write> mlpWeights: array<f32>;",
+  "@group(0) @binding(3) var<storage, read_write> hashGrads: array<atomic<i32>>;",
+  "@group(0) @binding(4) var<storage, read_write> mlpGrads: array<atomic<i32>>;",
+  "@compute @workgroup_size(64, 1, 1)",
+  "fn nrcApplyGrads(@builtin(global_invocation_id) gid: vec3u) {",
+  "    let idx = gid.x;",
+  "    let invScale = 1.0 / 4096.0;",
+  "    let nSamples = max(f32(nrcParams.counts.y), 1.0);",
+  "    let lr = nrcParams.trainParams.x;",
+  "    if (idx < 1891u) {",
+  "        let gSum = f32(atomicExchange(&mlpGrads[idx], 0)) * invScale;",
+  "        let gAvg = clamp(gSum / nSamples, -nrcParams.trainParams.y, nrcParams.trainParams.y);",
+  "        mlpWeights[idx] = clamp(mlpWeights[idx] - lr * gAvg, -6.0, 6.0);",
+  "    }",
+  "    let totalHash = nrcParams.counts.z * 16u;",
+  "    if (idx < totalHash) {",
+  "        let hSum = f32(atomicExchange(&hashGrads[idx], 0)) * invScale;",
+  "        let hDenom = max(nSamples * 0.005, 1.0);",
+  "        let hAvg = clamp(hSum / hDenom, -nrcParams.trainParams.y, nrcParams.trainParams.y);",
+  "        hashGrid[idx] = clamp(hashGrid[idx] - lr * hAvg, -4.0, 4.0);",
   "    }",
   "}",
 ].join("\n");
@@ -253,40 +295,46 @@ const WGSL_NRC_TRAIN = [
     let stepIndex = 0;
     let disposed = false;
 
-    const uniformBuf = device.createBuffer({ label: "nrc-params", size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const queryUniformBuf = device.createBuffer({ label: "nrc-query-params", size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const trainUniformBuf = device.createBuffer({ label: "nrc-train-params", size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const initGrid = new Float32Array(8 * hashSize * 2);
-    for (let i = 0; i < initGrid.length; i++) initGrid[i] = ((i % 17) - 8) * 0.002;
+    for (let i = 0; i < initGrid.length; i++) initGrid[i] = ((i % 17) - 8) * 0.025;
     const hashBuf = device.createBuffer({ label: "nrc-hash-grid", size: initGrid.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(hashBuf, 0, initGrid);
 
     const initW = new Float32Array(NRC_WEIGHT_FLOATS);
-    for (let i = 0; i < 1888; i++) initW[i] = Math.sin(i * 0.37) * 0.08;
+    for (let i = 0; i < 1888; i++) initW[i] = Math.sin(i * 0.37) * 0.14;
     const weightsBuf = device.createBuffer({ label: "nrc-mlp-weights", size: initW.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(weightsBuf, 0, initW);
 
+    const hashGradsBuf = device.createBuffer({ label: "nrc-hash-grads", size: initGrid.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    const mlpGradsBuf = device.createBuffer({ label: "nrc-mlp-grads", size: initW.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+
     const qMod = device.createShaderModule({ label: "nrc-query", code: WGSL_NRC_QUERY });
     const tMod = device.createShaderModule({ label: "nrc-train", code: WGSL_NRC_TRAIN });
+    const aMod = device.createShaderModule({ label: "nrc-apply", code: WGSL_NRC_APPLY });
     const queryPipe = device.createComputePipeline({ label: "nrc-query-pipe", layout: "auto", compute: { module: qMod, entryPoint: "nrcQuery" } });
     const trainPipe = device.createComputePipeline({ label: "nrc-train-pipe", layout: "auto", compute: { module: tMod, entryPoint: "nrcTrainStep" } });
+    const applyPipe = device.createComputePipeline({ label: "nrc-apply-pipe", layout: "auto", compute: { module: aMod, entryPoint: "nrcApplyGrads" } });
 
-    const writeParams = (qCount: number, tCount: number) => {
+    const writeParams = (targetBuf: any, qCount: number, tCount: number) => {
       const buf = new ArrayBuffer(48);
       const f = new Float32Array(buf);
       const u = new Uint32Array(buf);
       f[0] = sceneMin[0] ?? 0; f[1] = sceneMin[1] ?? 0; f[2] = sceneMin[2] ?? 0; f[3] = sceneInvExtent;
       f[4] = learningRate; f[5] = 2.0; f[6] = 1.0; f[7] = 0.99;
       u[8] = qCount >>> 0; u[9] = tCount >>> 0; u[10] = hashSize >>> 0; u[11] = stepIndex >>> 0;
-      device.queue.writeBuffer(uniformBuf, 0, buf);
+      device.queue.writeBuffer(targetBuf, 0, buf);
     };
 
     const encodeQuery = (encoder: any, queriesBuf: any, resultsBuf: any, count: number) => {
       if (disposed || count <= 0) return;
-      writeParams(count, 0);
+      writeParams(queryUniformBuf, count, 0);
       const bg = device.createBindGroup({
         label: "nrc-query-bg",
         layout: queryPipe.getBindGroupLayout(0),
         entries: [
-          { binding: 0, resource: { buffer: uniformBuf } },
+          { binding: 0, resource: { buffer: queryUniformBuf } },
           { binding: 1, resource: { buffer: hashBuf } },
           { binding: 2, resource: { buffer: weightsBuf } },
           { binding: 3, resource: { buffer: queriesBuf } },
@@ -303,15 +351,17 @@ const WGSL_NRC_TRAIN = [
     const encodeTrain = (encoder: any, samplesBuf: any, count: number) => {
       if (disposed || count <= 0) return;
       stepIndex++;
-      writeParams(0, count);
+      writeParams(trainUniformBuf, 0, count);
       const bg = device.createBindGroup({
         label: "nrc-train-bg",
         layout: trainPipe.getBindGroupLayout(0),
         entries: [
-          { binding: 0, resource: { buffer: uniformBuf } },
+          { binding: 0, resource: { buffer: trainUniformBuf } },
           { binding: 1, resource: { buffer: hashBuf } },
           { binding: 2, resource: { buffer: weightsBuf } },
           { binding: 3, resource: { buffer: samplesBuf } },
+          { binding: 4, resource: { buffer: hashGradsBuf } },
+          { binding: 5, resource: { buffer: mlpGradsBuf } },
         ],
       });
       const pass = encoder.beginComputePass({ label: "nrc-train-pass" });
@@ -319,6 +369,23 @@ const WGSL_NRC_TRAIN = [
       pass.setBindGroup(0, bg);
       pass.dispatchWorkgroups(Math.ceil(count / 64), 1, 1);
       pass.end();
+
+      const abg = device.createBindGroup({
+        label: "nrc-apply-bg",
+        layout: applyPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: trainUniformBuf } },
+          { binding: 1, resource: { buffer: hashBuf } },
+          { binding: 2, resource: { buffer: weightsBuf } },
+          { binding: 3, resource: { buffer: hashGradsBuf } },
+          { binding: 4, resource: { buffer: mlpGradsBuf } },
+        ],
+      });
+      const applyPass = encoder.beginComputePass({ label: "nrc-apply-pass" });
+      applyPass.setPipeline(applyPipe);
+      applyPass.setBindGroup(0, abg);
+      applyPass.dispatchWorkgroups(Math.ceil(Math.max(NRC_WEIGHT_FLOATS, hashSize * 16) / 64), 1, 1);
+      applyPass.end();
     };
 
     const reset = () => {
@@ -331,9 +398,12 @@ const WGSL_NRC_TRAIN = [
     const dispose = () => {
       if (disposed) return;
       disposed = true;
-      uniformBuf?.destroy?.();
+      queryUniformBuf?.destroy?.();
+      trainUniformBuf?.destroy?.();
       hashBuf?.destroy?.();
       weightsBuf?.destroy?.();
+      hashGradsBuf?.destroy?.();
+      mlpGradsBuf?.destroy?.();
     };
 
     return {
@@ -348,6 +418,7 @@ const WGSL_NRC_TRAIN = [
   const api = {
     WGSL_NRC_QUERY,
     WGSL_NRC_TRAIN,
+    WGSL_NRC_APPLY,
     evalNRCStepJS,
     createNeuralRadianceCache,
   };

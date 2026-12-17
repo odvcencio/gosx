@@ -15,7 +15,7 @@ const SCENE3D_DIR = path.join(REPO_ROOT, "client", "runtime", "scene3d");
 const MODELS_DIR = path.join(REPO_ROOT, "examples", "gosx-docs", "public", "models", "scene3d-ml");
 const ts = createRequire(path.join(REPO_ROOT, "client", "runtime", "package.json"))("typescript");
 
-function findNaga(): string {
+function findNaga(): string | null {
   const cand = [process.env.NAGA_BIN, path.join(os.homedir(), ".cargo", "bin", "naga"), "naga"].filter(Boolean) as string[];
   for (const bin of cand) {
     try {
@@ -23,7 +23,7 @@ function findNaga(): string {
       return bin;
     } catch (_) {}
   }
-  throw new Error("naga binary not found");
+  return null;
 }
 
 function makeMockDevice() {
@@ -129,24 +129,36 @@ const RUNTIME = loadRuntimeModules([
   "neural-ibl-wgpu.ts",
 ]);
 
-test("naga validates all Scene3D ML WGSL shaders and storage buffer limits <= 8", () => {
-  const naga = findNaga();
+test("naga validates all Scene3D ML WGSL shaders and storage buffer limits <= 8", (t) => {
   const wgslShaders: Array<[string, string]> = [
     ["neural-denoise-temporal", RUNTIME.win.__gosx_scene3d_neural_denoise_api.WGSL_NEURAL_DENOISE_TEMPORAL],
     ["neural-upscale-2x", RUNTIME.win.__gosx_scene3d_neural_denoise_api.WGSL_NEURAL_UPSCALE_2X],
     ["nrc-query", RUNTIME.win.__gosx_scene3d_nrc_api.WGSL_NRC_QUERY],
     ["nrc-train", RUNTIME.win.__gosx_scene3d_nrc_api.WGSL_NRC_TRAIN],
+    ["nrc-apply", RUNTIME.win.__gosx_scene3d_nrc_api.WGSL_NRC_APPLY],
     ["splat-relight", RUNTIME.win.__gosx_scene3d_splat_relight_api.WGSL_SPLAT_RELIGHT_COMPUTE],
     ["neural-brdf-bake", RUNTIME.win.__gosx_scene3d_neural_brdf_api.WGSL_NEURAL_BRDF_BAKE],
     ["neural-ibl-radiance", RUNTIME.win.__gosx_scene3d_neural_ibl_api.WGSL_NEURAL_IBL_RADIANCE],
     ["neural-ibl-irradiance", RUNTIME.win.__gosx_scene3d_neural_ibl_api.WGSL_NEURAL_IBL_IRRADIANCE],
   ];
 
+  for (const [name, code] of wgslShaders) {
+    const storageMatches = code.match(/var<\s*storage\b/g) || [];
+    assert.ok(storageMatches.length <= 8, `${name} uses ${storageMatches.length} storage buffers (max 8)`);
+  }
+
+  const naga = findNaga();
+  if (!naga) {
+    if (process.env.GOSX_REQUIRE_NAGA === "1") {
+      assert.fail("GOSX_REQUIRE_NAGA=1 set but naga binary was not found");
+    }
+    t.skip("naga CLI not installed");
+    return;
+  }
+
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gosx-ml-naga-"));
   try {
     for (const [name, code] of wgslShaders) {
-      const storageMatches = code.match(/var<\s*storage\b/g) || [];
-      assert.ok(storageMatches.length <= 8, `${name} uses ${storageMatches.length} storage buffers (max 8)`);
       const file = path.join(tmpDir, `${name}.wgsl`);
       fs.writeFileSync(file, code, "utf8");
       execFileSync(naga, [file], { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });

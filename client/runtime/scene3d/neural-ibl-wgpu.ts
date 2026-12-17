@@ -32,7 +32,7 @@ const WGSL_NEURAL_IBL_COMMON = [
   "fn iblPredictSky(dir: vec3f, rough: f32) -> vec4f {",
   "    let sunDir = normalize(params.sunDirElev.xyz);",
   "    let rayY = clamp(dir.y, -1.0, 1.0);",
-  "    let zenith = clamp(abs(rayY), 0.02, 1.0);",
+  "    let zenith = clamp(rayY, 0.02, 1.0);",
   "    let horizonF = exp(-4.0 * zenith);",
   "    let sunDot = clamp(dot(dir, sunDir), -1.0, 1.0);",
   "    var x: array<f32, 16>;",
@@ -114,7 +114,10 @@ const WGSL_NEURAL_IBL_IRRADIANCE = [
       ? mllApi.buildDefaultShaderMLP(IBL_DIMS, "sky_ibl", 0.04)
       : { packedWeights: new Float32Array(1732), paramCount: 1732, format: "default" };
 
-    const uniformBuf = device.createBuffer({ label: "neural-ibl-params", size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const radUniformBufs = Array.from({ length: mipLevels }, (_, mip) =>
+      device.createBuffer({ label: `neural-ibl-rad-params-${mip}`, size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }),
+    );
+    const irrUniformBuf = device.createBuffer({ label: "neural-ibl-irr-params", size: 80, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     const weightsBuf = device.createBuffer({ label: "neural-ibl-weights", size: activeWeights.packedWeights.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(weightsBuf, 0, activeWeights.packedWeights);
 
@@ -174,14 +177,14 @@ const WGSL_NEURAL_IBL_IRRADIANCE = [
         // 16->32->32->4 exact offsets: w1=0 (512), b1=512 (32), w2=544 (1024), b2=1568 (32), w3=1600 (128), b3=1728 (4)
         u[12] = 0; u[13] = 512; u[14] = 544; u[15] = 1568;
         u[16] = 1600; u[17] = 1728; u[18] = mSize >>> 0; u[19] = 0;
-        device.queue.writeBuffer(uniformBuf, 0, buf);
+        device.queue.writeBuffer(radUniformBufs[mip]!, 0, buf);
 
         const mipView = radTex.createView({ dimension: "2d-array", baseMipLevel: mip, mipLevelCount: 1 });
         const bg = device.createBindGroup({
           label: `neural-ibl-rad-bg-${mip}`,
           layout: radPipe.getBindGroupLayout(0),
           entries: [
-            { binding: 0, resource: { buffer: uniformBuf } },
+            { binding: 0, resource: { buffer: radUniformBufs[mip]! } },
             { binding: 1, resource: { buffer: weightsBuf } },
             { binding: 2, resource: mipView },
           ],
@@ -201,14 +204,14 @@ const WGSL_NEURAL_IBL_IRRADIANCE = [
       if32[8] = ga[0] ?? 0.22; if32[9] = ga[1] ?? 0.24; if32[10] = ga[2] ?? 0.2; if32[11] = sky.exposureScale ?? 1.0;
       iu32[12] = 0; iu32[13] = 512; iu32[14] = 544; iu32[15] = 1568;
       iu32[16] = 1600; iu32[17] = 1728; iu32[18] = irrSize >>> 0; iu32[19] = 0;
-      device.queue.writeBuffer(uniformBuf, 0, ibuf);
+      device.queue.writeBuffer(irrUniformBuf, 0, ibuf);
 
       const irrView = irrTex.createView({ dimension: "2d-array", baseMipLevel: 0, mipLevelCount: 1 });
       const bg = device.createBindGroup({
         label: "neural-ibl-irr-bg",
         layout: irrPipe.getBindGroupLayout(0),
         entries: [
-          { binding: 0, resource: { buffer: uniformBuf } },
+          { binding: 0, resource: { buffer: irrUniformBuf } },
           { binding: 1, resource: { buffer: weightsBuf } },
           { binding: 2, resource: irrView },
         ],
@@ -223,7 +226,8 @@ const WGSL_NEURAL_IBL_IRRADIANCE = [
     const dispose = () => {
       if (disposed) return;
       disposed = true;
-      uniformBuf?.destroy?.();
+      for (const b of radUniformBufs) b?.destroy?.();
+      irrUniformBuf?.destroy?.();
       weightsBuf?.destroy?.();
       radTex?.destroy?.();
       irrTex?.destroy?.();
