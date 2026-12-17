@@ -333,6 +333,17 @@
       const target = e && (e.flags & 4) ? (e.height - originY) * e.weight : 0;
       if (first) c.offset = target;
       else if (fresh) c.offset = ikSmooth(c.offset, target, dt);
+      const contact = !!(e && (e.flags & 4));
+      if (contact && !c.footLockActive) {
+        const anchor = c.footLockAnchor || (c.footLockAnchor = new Float64Array(3));
+        anchor[0] = c.feedback[0];
+        anchor[1] = e.height;
+        anchor[2] = c.feedback[2];
+      }
+      c.footLockActive = contact;
+      const lockTarget = contact ? Math.min(1, e.weight) : 0;
+      if (first) c.footLockWeight = lockTarget;
+      else if (fresh) c.footLockWeight = ikSmooth(c.footLockWeight || 0, lockTarget, dt);
       if (target < drop) drop = target;
     }
     if (rig.hips >= 0 && rig.maxDrop > 0) {
@@ -367,7 +378,14 @@
       const c = chains[i];
       if (!c.valid || !c.foot || !c.input || !(c.input.flags & 4)) continue;
       const e = c.input, fb = c.feedback;
-      ikTwoBone(m, c.a, c.b, c.c, fb[0], fb[1] + c.offset, fb[2], e.flags & 2 ? e.pole : null, 1);
+      let tx = fb[0], ty = fb[1] + c.offset, tz = fb[2];
+      const lockWeight = c.footLockWeight || 0, anchor = c.footLockAnchor;
+      if (anchor && lockWeight > 0) {
+        tx += (anchor[0] - tx) * lockWeight;
+        ty += (anchor[1] - ty) * lockWeight;
+        tz += (anchor[2] - tz) * lockWeight;
+      }
+      ikTwoBone(m, c.a, c.b, c.c, tx, ty, tz, e.flags & 2 ? e.pole : null, 1);
       if (c.align) {
         ikFromTo(ikQ, 0, 0, 1, 0, e.normal[0], e.normal[1], e.normal[2], e.weight);
         ikRotateNode(m, c.c, ikQ, 0);

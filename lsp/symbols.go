@@ -376,6 +376,9 @@ func positionOffset(source string, pos Position) int {
 	lineEnd := len(source)
 	if nl := strings.IndexByte(source[lineStart:], '\n'); nl >= 0 {
 		lineEnd = lineStart + nl
+		if lineEnd > lineStart && source[lineEnd-1] == '\r' {
+			lineEnd--
+		}
 	}
 	units := 0
 	i := lineStart
@@ -407,8 +410,12 @@ func positionForOffset(source string, offset int) Position {
 		}
 	}
 	units := 0
-	for i := lineStart; i < offset; {
-		r, width := utf8.DecodeRuneInString(source[i:offset])
+	contentEnd := offset
+	if contentEnd > lineStart && contentEnd < len(source) && source[contentEnd-1] == '\r' && source[contentEnd] == '\n' {
+		contentEnd--
+	}
+	for i := lineStart; i < contentEnd; {
+		r, width := utf8.DecodeRuneInString(source[i:contentEnd])
 		u := utf16.RuneLen(r)
 		if u < 0 {
 			u = 1

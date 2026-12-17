@@ -25,6 +25,9 @@ type WorldConfig struct {
 	// zero to use 0.05 and 0.1.
 	SleepLinearSpeed  float64
 	SleepAngularSpeed float64
+	// ConstraintSubsteps enables opt-in substepped constraint projection.
+	// Zero preserves the legacy constraint solver and JSON spec digest.
+	ConstraintSubsteps int `json:",omitempty"`
 }
 
 type bodyPairKey struct {
@@ -54,16 +57,17 @@ type cachedManifold struct {
 }
 
 type World struct {
-	gravity           Vec3
-	fixedTimestep     float64
-	accumulator       float64
-	solverIterations  int
-	broadphase        *SpatialHash
-	bodies            []*RigidBody
-	colliders         []*Collider
-	contacts          []ContactManifold
-	nextBodyIndex     int
-	nextColliderIndex int
+	gravity            Vec3
+	fixedTimestep      float64
+	accumulator        float64
+	solverIterations   int
+	constraintSubsteps int
+	broadphase         *SpatialHash
+	bodies             []*RigidBody
+	colliders          []*Collider
+	contacts           []ContactManifold
+	nextBodyIndex      int
+	nextColliderIndex  int
 
 	continuousCollision bool
 	dynamicCCD          bool
@@ -190,6 +194,7 @@ func NewWorld(config WorldConfig) *World {
 		gravity:             config.Gravity,
 		fixedTimestep:       config.FixedTimestep,
 		solverIterations:    iterations,
+		constraintSubsteps:  config.ConstraintSubsteps,
 		broadphase:          NewSpatialHash(config.BroadPhaseCell),
 		continuousCollision: !config.DisableCCD,
 		warmStart:           !config.DisableWarmStart,
@@ -689,7 +694,7 @@ func (w *World) WakeAll() {
 // must run before contact generation.
 func (w *World) refreshInertia() {
 	for _, body := range w.bodies {
-		if body == nil || !body.IsDynamic() {
+		if body == nil || !body.IsDynamic() || body.IsSleeping() {
 			continue
 		}
 		body.refreshWorldInertia()
@@ -698,7 +703,11 @@ func (w *World) refreshInertia() {
 
 func (w *World) prepareConstraints(dt float64) {
 	for _, c := range w.constraints {
-		if c != nil {
+		if c == nil {
+			continue
+		}
+		a, b := constraintBodies(c)
+		if constraintActive(a, b) {
 			c.Prepare(dt)
 		}
 	}
@@ -724,10 +733,34 @@ func (w *World) solveContactsAndConstraints(dt float64) {
 		}
 	}
 	w.solveContactPositions(dt)
-	for iter := 0; iter < positionIterations; iter++ {
+	if w.constraintSubsteps > 1 && dt > 0 {
+		// Keep constraints without an XPBD position solver on their legacy
+		// position-iteration path. DistanceConstraint opts into the substepped
+		// projection; do not also apply its full-step NGS correction first.
 		for _, c := range w.constraints {
-			if c != nil {
-				c.SolvePosition()
+			if c == nil {
+				continue
+			}
+			if _, ok := c.(interface{ solveXPBDPosition(float64) }); !ok {
+				for iter := 0; iter < positionIterations; iter++ {
+					c.SolvePosition()
+				}
+			}
+		}
+		dtSub := dt / float64(w.constraintSubsteps)
+		for step := 0; step < w.constraintSubsteps; step++ {
+			for _, c := range w.constraints {
+				if xpbd, ok := c.(interface{ solveXPBDPosition(float64) }); ok {
+					xpbd.solveXPBDPosition(dtSub)
+				}
+			}
+		}
+	} else {
+		for iter := 0; iter < positionIterations; iter++ {
+			for _, c := range w.constraints {
+				if c != nil {
+					c.SolvePosition()
+				}
 			}
 		}
 	}

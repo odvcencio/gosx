@@ -13,8 +13,10 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 
 	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/game/navmesh"
@@ -288,36 +290,83 @@ func BakeTiled(cfg BakeConfig) (*navmesh.NavMesh, error) {
 		}
 	}
 
+	type tileResult struct {
+		verts []navmesh.Vec3
+		polys []rawPoly
+	}
+	tileResults := make([]tileResult, tilesX*tilesZ)
+	workerCount := runtime.GOMAXPROCS(0)
+	if workerCount < 1 {
+		workerCount = 1
+	}
+	if workerCount > len(tileResults) {
+		workerCount = len(tileResults)
+	}
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < workerCount; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for tileIdx := range jobs {
+				tz, tx := tileIdx/tilesX, tileIdx%tilesX
+				tris := tileTris[tileIdx]
+				if len(tris) == 0 {
+					continue
+				}
+				coreGZ0 := tz * tileSize
+				coreGZ1 := minInt(p.depth, coreGZ0+tileSize)
+				extGZ0 := maxInt(0, coreGZ0-border)
+				extGZ1 := minInt(p.depth, coreGZ1+border)
+				coreGX0 := tx * tileSize
+				coreGX1 := minInt(p.width, coreGX0+tileSize)
+				extGX0 := maxInt(0, coreGX0-border)
+				extGX1 := minInt(p.width, coreGX1+border)
+				localVerts := make([]navmesh.Vec3, 0)
+				localVertMap := make(map[[3]int64]int32)
+				tileResults[tileIdx].polys = bakeGridRegion(
+					cfg, p, extGX0, extGZ0, extGX1-extGX0, extGZ1-extGZ0,
+					coreGX0-extGX0, coreGX1-extGX0, coreGZ0-extGZ0, coreGZ1-extGZ0,
+					tris, &localVerts, localVertMap,
+				)
+				tileResults[tileIdx].verts = localVerts
+			}
+		}()
+	}
+	for tileIdx := range tileResults {
+		jobs <- tileIdx
+	}
+	close(jobs)
+	wg.Wait()
+
+	// Merge local tile meshes in canonical (tz, tx) order. Re-interning here
+	// preserves the same global vertex and polygon order as a serial tile pass.
 	var outVerts []navmesh.Vec3
 	vertMap := make(map[[3]int64]int32)
 	var rawPolys []rawPoly
-
-	for tz := 0; tz < tilesZ; tz++ {
-		coreGZ0 := tz * tileSize
-		coreGZ1 := minInt(p.depth, coreGZ0+tileSize)
-		extGZ0 := maxInt(0, coreGZ0-border)
-		extGZ1 := minInt(p.depth, coreGZ1+border)
-		localDepth := extGZ1 - extGZ0
-
-		for tx := 0; tx < tilesX; tx++ {
-			tris := tileTris[tz*tilesX+tx]
-			if len(tris) == 0 {
+	for _, tile := range tileResults {
+		remap := make([]int32, len(tile.verts))
+		for vi, v := range tile.verts {
+			key := [3]int64{
+				int64(math.Round((v.X - p.bmin[0]) / p.cs)),
+				int64(math.Round(v.Y * 10000)),
+				int64(math.Round((v.Z - p.bmin[2]) / p.cs)),
+			}
+			if idx, ok := vertMap[key]; ok {
+				remap[vi] = idx
 				continue
 			}
-			coreGX0 := tx * tileSize
-			coreGX1 := minInt(p.width, coreGX0+tileSize)
-			extGX0 := maxInt(0, coreGX0-border)
-			extGX1 := minInt(p.width, coreGX1+border)
-			localWidth := extGX1 - extGX0
-
-			tilePolys := bakeGridRegion(
-				cfg, p,
-				extGX0, extGZ0, localWidth, localDepth,
-				coreGX0-extGX0, coreGX1-extGX0,
-				coreGZ0-extGZ0, coreGZ1-extGZ0,
-				tris, &outVerts, vertMap,
-			)
-			rawPolys = append(rawPolys, tilePolys...)
+			remap[vi] = int32(len(outVerts))
+			vertMap[key] = remap[vi]
+			outVerts = append(outVerts, v)
+		}
+		for _, rp := range tile.polys {
+			verts := make([]int32, len(rp.verts))
+			for i, localIdx := range rp.verts {
+				verts[i] = remap[localIdx]
+			}
+			rp.verts = verts
+			rawPolys = append(rawPolys, rp)
 		}
 	}
 

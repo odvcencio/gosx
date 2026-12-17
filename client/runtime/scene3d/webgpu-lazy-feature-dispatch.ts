@@ -7,7 +7,10 @@ function wgpuLazyWarmIDB(s: any, env: any): void {
   if (!api || typeof api.warmFromCache !== "function") return;
   s._gosxLazyIDBWarmed = true;
   const key = (typeof env.pipelineIDBCache === "object" && env.pipelineIDBCache.cacheKey) || "gosx-scene3d-default";
-  try { api.warmFromCache(s.device, key, { owner: s })?.catch?.((): null => null); } catch (_err) {}
+  // Start IDB work after the current frame hook returns; cache warming must never stall first-frame dispatch.
+  setTimeout((): void => {
+    try { api.warmFromCache(s.device, key, { owner: s })?.catch?.((): null => null); } catch (_err) {}
+  }, 0);
 }
 function wgpuLazyWorldOrigin(s: any, bundle: any, env: any, frame: any): void {
   if (!wgpuLazyFlag(env.floatingOrigin) && !wgpuLazyFlag(env.worldStream)) return;

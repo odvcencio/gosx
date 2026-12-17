@@ -193,7 +193,35 @@ type FullBodyIKResult struct {
 	Converged  bool
 }
 
-// SolveFABRIKChain runs deterministic single-chain FABRIK between rootBone and
+// FullBodyIKSolver owns scratch memory reused across solves. Do not call a
+// solver concurrently; use one solver per goroutine or character.
+type FullBodyIKSolver struct {
+	workspace fullBodyIKWorkspace
+}
+
+type fullBodyIKWorkspace struct {
+	active, hasTarget  []bool
+	targetIdx          []int
+	activeTargets      []EffectorTarget
+	constraints        []BoneConstraint
+	hasConstraint      []bool
+	origPos, solvedPos [][3]float64
+	boneLen            []float64
+	animDir            [][3]float64
+	activeChildren     [][]int
+	activeRoots        []int
+	propSum            [][3]float64
+	propCount          []float64
+	curPos             [][3]float64
+}
+
+func resizeIKScratch[T any](buf []T, n int) []T {
+	if cap(buf) < n {
+		return make([]T, n)
+	}
+	return buf[:n]
+}
+
 // endBone toward target.
 func SolveFABRIKChain(pose *WorldPose, rootBone, endBone string, target [3]float64, weight float64, maxIter int, tol float64) (FullBodyIKResult, error) {
 	return SolveFullBodyIK(pose, []EffectorTarget{{
@@ -212,6 +240,11 @@ func SolveFABRIKChain(pose *WorldPose, rootBone, endBone string, target [3]float
 // hips/chest shared by limbs & spine), bone swing/hinge limits, and bounded root
 // translation.
 func SolveFullBodyIK(pose *WorldPose, targets []EffectorTarget, cfg FullBodyIKConfig) (FullBodyIKResult, error) {
+	return (&FullBodyIKSolver{}).Solve(pose, targets, cfg)
+}
+
+// Solve performs full-body FABRIK using reusable per-solver scratch memory.
+func (solver *FullBodyIKSolver) Solve(pose *WorldPose, targets []EffectorTarget, cfg FullBodyIKConfig) (FullBodyIKResult, error) {
 	if pose == nil || pose.skel == nil {
 		return FullBodyIKResult{}, errors.New("animgraph: SolveFullBodyIK requires non-nil pose and skeleton")
 	}
@@ -229,14 +262,45 @@ func SolveFullBodyIK(pose *WorldPose, targets []EffectorTarget, cfg FullBodyIKCo
 	skel := pose.skel
 	n := skel.Len()
 
-	active := make([]bool, n)
-	hasTarget := make([]bool, n)
-	targetIdx := make([]int, n)
+	w := &solver.workspace
+	w.active = resizeIKScratch(w.active, n)
+	w.hasTarget = resizeIKScratch(w.hasTarget, n)
+	w.targetIdx = resizeIKScratch(w.targetIdx, n)
+	w.constraints = resizeIKScratch(w.constraints, n)
+	w.hasConstraint = resizeIKScratch(w.hasConstraint, n)
+	w.origPos = resizeIKScratch(w.origPos, n)
+	w.solvedPos = resizeIKScratch(w.solvedPos, n)
+	w.boneLen = resizeIKScratch(w.boneLen, n)
+	w.animDir = resizeIKScratch(w.animDir, n)
+	w.activeChildren = resizeIKScratch(w.activeChildren, n)
+	w.propSum = resizeIKScratch(w.propSum, n)
+	w.propCount = resizeIKScratch(w.propCount, n)
+	w.curPos = resizeIKScratch(w.curPos, n)
+	w.activeTargets = resizeIKScratch(w.activeTargets, len(targets))[:0]
+	clear(w.active)
+	clear(w.hasTarget)
+	clear(w.constraints)
+	clear(w.hasConstraint)
+	clear(w.origPos)
+	clear(w.solvedPos)
+	clear(w.boneLen)
+	clear(w.animDir)
+	clear(w.propSum)
+	clear(w.propCount)
+	for i := range w.activeChildren {
+		w.activeChildren[i] = w.activeChildren[i][:0]
+	}
+	w.activeRoots = w.activeRoots[:0]
+	active, hasTarget, targetIdx := w.active, w.hasTarget, w.targetIdx
+	activeTargets := w.activeTargets
+	constraints, hasConstraint := w.constraints, w.hasConstraint
+	origPos, solvedPos, boneLen, animDir := w.origPos, w.solvedPos, w.boneLen, w.animDir
+	activeChildren, activeRoots := w.activeChildren, w.activeRoots
+	propSum, propCount := w.propSum, w.propCount
 	for i := range targetIdx {
 		targetIdx[i] = -1
 	}
 
-	activeTargets := make([]EffectorTarget, 0, len(targets))
 	for _, tgt := range targets {
 		endIdx := skel.BoneIndex(tgt.Bone)
 		if endIdx < 0 {
@@ -272,8 +336,6 @@ func SolveFullBodyIK(pose *WorldPose, targets []EffectorTarget, cfg FullBodyIKCo
 		}
 	}
 
-	constraints := make([]BoneConstraint, n)
-	hasConstraint := make([]bool, n)
 	for _, c := range cfg.Constraints {
 		idx := skel.BoneIndex(c.Bone)
 		if idx >= 0 {
@@ -283,10 +345,6 @@ func SolveFullBodyIK(pose *WorldPose, targets []EffectorTarget, cfg FullBodyIKCo
 	}
 
 	// Capture initial animated positions, segment lengths, and directions.
-	origPos := make([][3]float64, n)
-	solvedPos := make([][3]float64, n)
-	boneLen := make([]float64, n)
-	animDir := make([][3]float64, n)
 	for _, b := range skel.order {
 		origPos[b] = worldPosFromMat(pose.world[b])
 		solvedPos[b] = origPos[b]
@@ -303,7 +361,6 @@ func SolveFullBodyIK(pose *WorldPose, targets []EffectorTarget, cfg FullBodyIKCo
 	}
 
 	// Build active children lists in deterministic order.
-	activeChildren := make([][]int, n)
 	for _, b := range skel.order {
 		if !active[b] {
 			continue
@@ -316,7 +373,6 @@ func SolveFullBodyIK(pose *WorldPose, targets []EffectorTarget, cfg FullBodyIKCo
 	}
 
 	// Identify active roots (active bones whose parent is < 0 or inactive).
-	var activeRoots []int
 	for _, b := range skel.order {
 		if !active[b] {
 			continue
@@ -326,9 +382,6 @@ func SolveFullBodyIK(pose *WorldPose, targets []EffectorTarget, cfg FullBodyIKCo
 			activeRoots = append(activeRoots, b)
 		}
 	}
-
-	propSum := make([][3]float64, n)
-	propCount := make([]float64, n)
 
 	res := FullBodyIKResult{}
 	for iter := 0; iter < maxIter; iter++ {
@@ -456,7 +509,7 @@ func SolveFullBodyIK(pose *WorldPose, targets []EffectorTarget, cfg FullBodyIKCo
 
 		children := activeChildren[b]
 		if len(children) > 1 {
-			curPos := make([][3]float64, n)
+			curPos := w.curPos
 			curPos[b] = worldPosFromMat(pose.world[b])
 			for _, ch := range children {
 				curPos[ch] = worldPosFromMat(pose.world[ch])

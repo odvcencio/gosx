@@ -2,7 +2,6 @@ package room
 
 import (
 	"math"
-	"sort"
 	"sync"
 )
 
@@ -68,6 +67,8 @@ type HitboxRewindBuffer struct {
 	frames []rewindFrame
 	head   int
 	size   int
+	rayIDs []uint32
+	slabs  [][]HitboxCapsule
 }
 
 // NewHitboxRewindBuffer constructs a HitboxRewindBuffer with cfg.
@@ -143,6 +144,11 @@ func (b *HitboxRewindBuffer) RecordPose(tick uint64, poses ...EntityPose) {
 		}
 		f = &b.frames[b.head]
 		f.tick = tick
+		for _, old := range f.poses {
+			if cap(old.Capsules) > 0 {
+				b.slabs = append(b.slabs, old.Capsules[:0])
+			}
+		}
 		clear(f.poses)
 	}
 
@@ -155,7 +161,19 @@ func (b *HitboxRewindBuffer) RecordPose(tick uint64, poses ...EntityPose) {
 			Position: p.Position,
 		}
 		if len(p.Capsules) > 0 {
-			cp.Capsules = make([]HitboxCapsule, 0, len(p.Capsules))
+			var slab []HitboxCapsule
+			for i := len(b.slabs) - 1; i >= 0; i-- {
+				if cap(b.slabs[i]) >= len(p.Capsules) {
+					slab = b.slabs[i][:0]
+					b.slabs[i] = b.slabs[len(b.slabs)-1]
+					b.slabs = b.slabs[:len(b.slabs)-1]
+					break
+				}
+			}
+			if slab == nil {
+				slab = make([]HitboxCapsule, 0, len(p.Capsules))
+			}
+			cp.Capsules = slab
 			for _, c := range p.Capsules {
 				if !finite3(c.A) || !finite3(c.B) || math.IsNaN(c.Radius) || math.IsInf(c.Radius, 0) || c.Radius < 0 {
 					continue
@@ -273,8 +291,10 @@ func (b *HitboxRewindBuffer) RewindRaycast(compensatedTick float64, origin, dir 
 	}
 	unitDir := [3]float64{dir[0] / dirLen, dir[1] / dirLen, dir[2] / dirLen}
 
-	b.mu.RLock()
-	defer b.mu.RUnlock()
+	// The buffer lock protects reusable ray scratch. Raycasts take the write
+	// lock so concurrent queries do not allocate per-call ID slices.
+	b.mu.Lock()
+	defer b.mu.Unlock()
 
 	tComp, ok := b.clampTickLocked(compensatedTick)
 	if !ok {
@@ -282,23 +302,45 @@ func (b *HitboxRewindBuffer) RewindRaycast(compensatedTick float64, origin, dir 
 	}
 	lo, hi, alpha := b.bracketLocked(tComp)
 
-	ids := make([]uint32, 0, len(lo.poses))
+	ids := b.rayIDs[:0]
 	for id := range lo.poses {
-		if id == ignoreEntity {
-			continue
+		if id != ignoreEntity {
+			ids = append(ids, id)
 		}
-		ids = append(ids, id)
 	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	// Insertion sort avoids the closure and temporary state used by sort.Slice.
+	for i := 1; i < len(ids); i++ {
+		id := ids[i]
+		j := i
+		for j > 0 && ids[j-1] > id {
+			ids[j] = ids[j-1]
+			j--
+		}
+		ids[j] = id
+	}
+	b.rayIDs = ids
 
 	best := RewindHit{Distance: maxDist + 1}
 	for _, id := range ids {
 		pa := lo.poses[id]
-		pose := pa
-		if pb, hasB := hi.poses[id]; hasB && lo != hi && alpha > 0 {
-			pose = lerpEntityPose(pa, pb, alpha)
-		}
-		for _, cap := range pose.Capsules {
+		pb, hasB := hi.poses[id]
+		interpolate := hasB && lo != hi && alpha > 0
+		for _, cap := range pa.Capsules {
+			if interpolate {
+				// Match the corresponding part without materializing an
+				// interpolated pose or capsule slice.
+				for _, next := range pb.Capsules {
+					if next.PartID == cap.PartID {
+						cap.A = lerp3(cap.A, next.A, alpha)
+						cap.B = lerp3(cap.B, next.B, alpha)
+						cap.Radius += (next.Radius - cap.Radius) * alpha
+						break
+					}
+				}
+			}
+			if !rayMayHitCapsuleAABB(origin, unitDir, maxDist, cap.A, cap.B, cap.Radius) {
+				continue
+			}
 			dist, pt, nrm, hit := rayIntersectCapsule(origin, unitDir, maxDist, cap.A, cap.B, cap.Radius)
 			if !hit {
 				continue
@@ -320,6 +362,37 @@ func (b *HitboxRewindBuffer) RewindRaycast(compensatedTick float64, origin, dir 
 		return RewindHit{}, false
 	}
 	return best, true
+}
+
+func rayMayHitCapsuleAABB(origin, dir [3]float64, maxDist float64, a, b [3]float64, radius float64) bool {
+	lo, hi := [3]float64{}, [3]float64{}
+	for axis := 0; axis < 3; axis++ {
+		lo[axis] = math.Min(a[axis], b[axis]) - radius
+		hi[axis] = math.Max(a[axis], b[axis]) + radius
+	}
+	tmin, tmax := 0.0, maxDist
+	for axis := 0; axis < 3; axis++ {
+		if math.Abs(dir[axis]) < 1e-12 {
+			if origin[axis] < lo[axis] || origin[axis] > hi[axis] {
+				return false
+			}
+			continue
+		}
+		t1, t2 := (lo[axis]-origin[axis])/dir[axis], (hi[axis]-origin[axis])/dir[axis]
+		if t1 > t2 {
+			t1, t2 = t2, t1
+		}
+		if t1 > tmin {
+			tmin = t1
+		}
+		if t2 < tmax {
+			tmax = t2
+		}
+		if tmin > tmax {
+			return false
+		}
+	}
+	return true
 }
 
 func cloneEntityPose(p EntityPose) EntityPose {
