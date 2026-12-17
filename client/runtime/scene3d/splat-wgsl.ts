@@ -59,8 +59,12 @@ fn shColor(splatIndex: u32, direction: vec3f, base: vec3f) -> vec3f {
   let ty = clamp(viewCenter.y, -limy * safeZ, limy * safeZ);
   let j = mat3x3f(vec3f(camera.focal.x / safeZ, 0.0, 0.0), vec3f(0.0, camera.focal.y / safeZ, 0.0), vec3f(camera.focal.x * tx / (safeZ * safeZ), camera.focal.y * ty / (safeZ * safeZ), 0.0));
   let covariance = j * sigmaView * transpose(j);
-  let a = covariance[0][0] + 0.3; let b = covariance[1][0]; let c = covariance[1][1] + 0.3;
+  let a0 = covariance[0][0]; let b = covariance[1][0]; let c0 = covariance[1][1];
+  let originalDeterminant = max(a0 * c0 - b * b, 0.000001);
+  let a = a0 + 0.3; let c = c0 + 0.3;
   let determinant = max(a * c - b * b, 0.000001);
+  let opacityCompensation = sqrt(originalDeterminant / determinant);
+  opacityCompensation = min(opacityCompensation, 1.0);
   let trace = a + c;
   let root = sqrt(max(0.0, 0.25 * (a - c) * (a - c) + b * b));
   let lambda1 = max(0.3, 0.5 * trace + root); let lambda2 = max(0.3, 0.5 * trace - root);
@@ -75,7 +79,7 @@ fn shColor(splatIndex: u32, direction: vec3f, base: vec3f) -> vec3f {
   out.position = vec4f(clip.x + ndcOffset.x, clip.y + ndcOffset.y, clip.z, clip.w);
   let viewDirection = normalize(center - camera.camPos.xyz);
   let rgb = shColor(splatIndex, viewDirection, splat.color.rgb);
-  out.color = vec4f(rgb, splat.positionOpacity.w * splat.color.a);
+  out.color = vec4f(rgb, splat.positionOpacity.w * splat.color.a * opacityCompensation);
   out.offset = offsetPx;
   out.conic = vec3f(c / determinant, -b / determinant, a / determinant);
   return out;

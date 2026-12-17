@@ -684,7 +684,15 @@ interface ImpostorSelectionResult {
     const resident = new Map<string, ResidentWorldCell>();
     const loading = new Map<string, { tier: WorldStreamLODTier; cancelled: boolean }>();
     const entryByKeyScratch = new Map<string, WorldStreamPlanEntry>();
+    const spatial = new Map<string, WorldStreamCell[]>();
+    for (let i = 0; i < manifest.cells.length; i++) {
+      const cell = manifest.cells[i], key = cell.coord.x + "," + cell.coord.y + "," + cell.coord.z;
+      const bucket = spatial.get(key);
+      if (bucket) bucket.push(cell); else spatial.set(key, [cell]);
+    }
     const defaultFwd: readonly [number, number, number] = [0, 0, -1];
+    let previousCamera: [number, number, number] | null = null;
+    let previousPlanTime = 0;
 
     let tick = 0;
     let loadCount = 0;
@@ -715,12 +723,29 @@ interface ImpostorSelectionResult {
       ];
 
       const out: WorldStreamPlanEntry[] = [];
-      for (let i = 0; i < manifest.cells.length; i++) {
-        const cell = manifest.cells[i];
-        const distance = cellSurfaceDistance(cell, cam);
-        const tier = resolveTier(distance);
-        const score = computePriorityScore(cell, cam, fwd, distance);
-        out.push({ key: cell.key, tier, distance, score });
+      const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const dt = previousPlanTime > 0 ? Math.max(0.016, Math.min(1, (now - previousPlanTime) / 1000)) : 0.016;
+      const velocity: [number, number, number] = previousCamera ? [
+        (cam[0] - previousCamera[0]) / dt, (cam[1] - previousCamera[1]) / dt, (cam[2] - previousCamera[2]) / dt
+      ] : [0, 0, 0];
+      previousCamera = cam; previousPlanTime = now;
+      const lookAhead = Math.min(loadRadius, Math.hypot(velocity[0], velocity[1], velocity[2]) * 0.5);
+      const predicted: [number, number, number] = [cam[0] + velocity[0] * 0.5, cam[1] + velocity[1] * 0.5, cam[2] + velocity[2] * 0.5];
+      const cellSize = manifest.cellSize, reach = Math.ceil((unloadRadius + lookAhead) / cellSize);
+      const cx = Math.floor(cam[0] / cellSize), cy = Math.floor(cam[1] / cellSize), cz = Math.floor(cam[2] / cellSize);
+      const started = now, budgetMS = 4;
+      for (let y = manifest.partition3d ? -reach : 0; y <= (manifest.partition3d ? reach : 0); y++) {
+        for (let z = -reach; z <= reach; z++) for (let x = -reach; x <= reach; x++) {
+          if (typeof performance !== "undefined" && performance.now() - started > budgetMS) break;
+          const bucket = spatial.get((cx + x) + "," + (cy + y) + "," + (cz + z));
+          if (!bucket) continue;
+          for (let i = 0; i < bucket.length; i++) {
+            const cell = bucket[i], distance = cellSurfaceDistance(cell, cam);
+            if (distance > unloadRadius + lookAhead) continue;
+            const tier = resolveTier(distance), score = computePriorityScore(cell, predicted, fwd, distance);
+            out.push({ key: cell.key, tier, distance, score });
+          }
+        }
       }
       out.sort((a, b) => {
         if (b.score !== a.score) return b.score - a.score;
@@ -729,6 +754,12 @@ interface ImpostorSelectionResult {
         const cb = cellsByKey.get(b.key)!;
         return compareCoord(ca.coord, cb.coord);
       });
+      let bytes = 0, keep = out.length;
+      for (let i = 0; i < out.length; i++) {
+        bytes += Math.max(0, cellsByKey.get(out[i].key)!.totalBytes);
+        if (i >= maxResidentCells || bytes > 64 * 1024 * 1024) { keep = i; break; }
+      }
+      out.length = keep;
       return out;
     }
 

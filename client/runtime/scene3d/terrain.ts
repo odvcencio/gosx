@@ -250,16 +250,18 @@ function sceneTerrainSphereBox(eye: any, radius: number, x0: number, y0: number,
 
 // sceneTerrainSelect walks the quadtree (CDLOD) and writes one patch record
 // per drawn quarter node into out. It returns the patch count.
-function sceneTerrainSelect(model: any, eye: any, planes: Float64Array | null, ranges: Float64Array, out: Float32Array): number {
-  const state = { model, eye, planes, ranges, out, count: 0, max: Math.floor(out.length / 4) };
+function sceneTerrainSelect(model: any, eye: any, planes: Float64Array | null, ranges: Float64Array, out: Float32Array, status?: any): number {
+  const state = { model, eye, planes, ranges, out, count: 0, max: Math.floor(out.length / 4), overflow: false };
   sceneTerrainSelectNode(state, model.levels - 1, 0, 0);
+  if (status) status.overflow = state.overflow;
   return state.count;
 }
 
 function sceneTerrainEmit(state: any, level: number, a: number, b: number, quadrant: number): void {
   const model = state.model, half = model.nodeSize[level] / 2;
   const qa = 2 * a + (quadrant & 1), qb = 2 * b + (quadrant >> 1);
-  if (qa * half >= model.sizeX || qb * half >= model.sizeZ || state.count >= state.max) return;
+  if (qa * half >= model.sizeX || qb * half >= model.sizeZ) return;
+  if (state.count >= state.max) { state.overflow = true; return; }
   const scale = Math.pow(2, level), o = state.count * 4;
   state.out[o] = qa * SCENE_TERRAIN_PATCH_QUADS * scale;
   state.out[o + 1] = qb * SCENE_TERRAIN_PATCH_QUADS * scale;
@@ -398,7 +400,27 @@ function sceneTerrainFrame(res: any, model: any, camera: any, viewProj: ArrayLik
   sceneTerrainRanges(model, viewportHeight, camera && camera.fov, pixelError, res.ranges);
   const eye = { x: sceneTerrainNumber(camera && camera.x, 0), y: sceneTerrainNumber(camera && camera.y, 0), z: sceneTerrainNumber(camera && camera.z, 0) };
   const planes = viewProj && viewProj.length >= 16 ? sceneTerrainPlanes(viewProj, res.planes) : null;
-  res.count = sceneTerrainSelect(model, eye, planes, res.ranges, res.patches);
+  res.count = sceneTerrainSelect(model, eye, planes, res.ranges, res.patches, res);
+  // Adapt the LOD globally until the selected set fits; keep the finest fitting
+  // factor so crossing the cap changes detail continuously instead of dropping patches.
+  if (res.overflow) {
+    const base = res.ranges.slice(0, model.levels - 1);
+    let coarse = 0, fine = 1, best = 0;
+    for (let retry = 0; retry < 14; retry++) {
+      const factor = (coarse + fine) * 0.5;
+      for (let level = 0; level < base.length; level++) res.ranges[level] = base[level] * factor;
+      res.count = sceneTerrainSelect(model, eye, planes, res.ranges, res.patches, res);
+      if (res.overflow) fine = factor; else { coarse = factor; best = factor; }
+    }
+    for (let level = 0; level < base.length; level++) res.ranges[level] = base[level] * best;
+    res.count = sceneTerrainSelect(model, eye, planes, res.ranges, res.patches, res);
+    // At the zero-range limit only nodes containing the eye refine; this is
+    // the coarsest complete fallback and keeps visible terrain under the cap.
+    if (res.overflow) {
+      for (let level = 0; level < base.length; level++) res.ranges[level] = 0;
+      res.count = sceneTerrainSelect(model, eye, planes, res.ranges, res.patches, res);
+    }
+  }
   res.selectMS = typeof performance !== "undefined" ? performance.now() - started : 0;
   return res.count;
 }

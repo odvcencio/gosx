@@ -138,9 +138,7 @@ function sceneWebGLApplySharpen(gl: any, pass: any, inputTex: any, effect: any, 
 
 // MSAA renderbufferStorageMultisample + blitFramebuffer resolve helper for WebGL2 postfx.
 function createSceneWebGLMSAAResolveHelper(gl: any) {
-  var fbo: any = null, colorRB: any = null, specularRB: any = null, depthRB: any = null;
-  var maxSamples = Math.max(1, Math.floor(sceneNumber(gl.getParameter(gl.MAX_SAMPLES), 1)));
-  var curW = 0, curH = 0, curSamples = 0, curHDR = false, curSelective = false;
+  var fbo: any = null, colorRB: any = null, specularRB: any = null, depthRB: any = null, curW = 0, curH = 0, curSamples = 0, curHDR = false, curSelective = false;
 
   function dispose() {
     if (fbo) { gl.deleteFramebuffer(fbo); fbo = null; }
@@ -150,8 +148,8 @@ function createSceneWebGLMSAAResolveHelper(gl: any) {
     curW = curH = curSamples = 0;
   }
 
-  function ensure(width: number, height: number, requestedSamples: number, hdrSupported: boolean, selective: boolean) {
-    var samples = Math.max(1, Math.min(maxSamples, Math.floor(sceneNumber(requestedSamples, 4))));
+  function ensure(width: number, height: number, requestedSamples: number, hdrSupported: boolean, selective: boolean, qualityOptions: any = {}) {
+    var samples = Math.max(1, Math.min(Number(gl.getParameter(gl.MAX_SAMPLES)) || 1, Math.floor(sceneNumber(qualityOptions.msaaSampleCap, Number(gl.getParameter(gl.MAX_SAMPLES)) || 1)), Math.floor(sceneNumber(requestedSamples, 4)))); selective = selective && qualityOptions.selectiveSpecular !== false;
     if (samples <= 1) {
       dispose();
       return null;

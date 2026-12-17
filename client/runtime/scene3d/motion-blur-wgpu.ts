@@ -52,7 +52,7 @@ struct Params {
   return vec4f(vp, -dot(world.xyz - P.eye.xyz, P.forward.xyz), 1.0); // view-space z: negative in front, as the gather expects
 }`;
 
-  function tileWGSL(tile: number): string {
+  function tileFragmentWGSL(tile: number): string {
     return FULLSCREEN + `
 @group(0) @binding(0) var velTex: texture_2d<f32>;
 @fragment fn fs(in: VOut) -> @location(0) vec2f {
@@ -69,6 +69,27 @@ struct Params {
     }
   }
   return best;
+}`;
+  }
+
+  function tileWGSL(tile: number): string {
+    return `
+@group(0) @binding(0) var velTex: texture_2d<f32>;
+@group(0) @binding(1) var tileOut: texture_storage_2d<rg32float, write>;
+var<workgroup> best: array<vec2f, 256>;
+@compute @workgroup_size(16, 16) fn tileMax(@builtin(local_invocation_index) index: u32, @builtin(workgroup_id) group: vec3u) {
+  let dims = vec2i(textureDimensions(velTex)); let base = vec2i(group.xy) * ${tile};
+  var chosen = vec2f(0.0);
+  for (var sample = index; sample < ${tile}u * ${tile}u; sample += 256u) {
+    let p = base + vec2i(sample % ${tile}u, sample / ${tile}u);
+    if (p.x < dims.x && p.y < dims.y) { let v = textureLoad(velTex, p, 0).xy; if (dot(v, v) > dot(chosen, chosen)) { chosen = v; } }
+  }
+  best[index] = chosen; workgroupBarrier();
+  for (var stride = 128u; stride > 0u; stride /= 2u) {
+    if (index < stride && dot(best[index + stride], best[index + stride]) > dot(best[index], best[index])) { best[index] = best[index + stride]; }
+    workgroupBarrier();
+  }
+  if (index == 0u) { textureStore(tileOut, vec2i(group.xy), vec4f(best[0], 0.0, 0.0)); }
 }`;
   }
 
@@ -179,11 +200,11 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
       if (targets && targets.w === w && targets.h === h && targets.tile === tile) return targets;
       destroyTargets();
       const tw = Math.ceil(w / tile), th = Math.ceil(h / tile);
-      const make = (width: number, height: number, format: string) => {
-        const texture = device.createTexture({ size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+      const make = (width: number, height: number, format: string, extraUsage = 0) => {
+        const texture = device.createTexture({ size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | extraUsage });
         return { texture, view: texture.createView() };
       };
-      targets = { w, h, tile, velocity: make(w, h, "rgba16float"), tileMax: make(tw, th, "rg16float"), neighbor: make(tw, th, "rg16float") };
+      targets = { w, h, tile, velocity: make(w, h, "rgba16float"), tileMax: make(tw, th, "rg32float", GPUTextureUsage.STORAGE_BINDING), neighbor: make(tw, th, "rg16float") };
       return targets;
     }
     function destroyTargets(): void {
@@ -224,11 +245,28 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
         const unf = (n: number) => layout("tex" + n, Array.from({ length: n }, (_v, i) => tex(i)));
         const velGroup = cachedBG("vel", velBGL, [paramsRes, depthView, moverView || dummyView]);
         draw(encoder, "gosx-motion-velocity", t.velocity.view, pipeline("velocity:" + format, VELOCITY_WGSL, velBGL, "rgba16float"), velGroup);
-        const tileBGL = unf(1);
-        draw(encoder, "gosx-motion-tilemax", t.tileMax.view, pipeline("tile:" + plan.tile, tileWGSL(plan.tile), tileBGL, "rg16float"),
-          cachedBG("tile", tileBGL, [t.velocity.view]));
-        draw(encoder, "gosx-motion-neighbor", t.neighbor.view, pipeline("neighbor", NEIGHBOR_WGSL, tileBGL, "rg16float"),
-          cachedBG("neighbor", tileBGL, [t.tileMax.view]));
+        if (typeof device.createComputePipeline === "function" && typeof encoder.beginComputePass === "function") {
+          const tileBGL = layout("tile-compute", [
+            { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
+            { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rg32float", viewDimension: "2d" } },
+          ]);
+          let tilePipe = pipelines.get("tile:" + plan.tile);
+          if (!tilePipe) {
+            const module = device.createShaderModule({ label: "gosx-motion-blur:tile", code: tileWGSL(plan.tile) });
+            tilePipe = device.createComputePipeline({ label: "gosx-motion-blur:tile", layout: device.createPipelineLayout({ bindGroupLayouts: [tileBGL] }), compute: { module, entryPoint: "tileMax" } });
+            pipelines.set("tile:" + plan.tile, tilePipe);
+          }
+          const tilePass = encoder.beginComputePass({ label: "gosx-motion-tilemax" });
+          tilePass.setPipeline(tilePipe); tilePass.setBindGroup(0, cachedBG("tile", tileBGL, [t.velocity.view, t.tileMax.view]));
+          tilePass.dispatchWorkgroups(Math.ceil(width / plan.tile), Math.ceil(height / plan.tile)); tilePass.end();
+        } else {
+          const tileFragBGL = unf(1);
+          draw(encoder, "gosx-motion-tilemax", t.tileMax.view, pipeline("tile-frag:" + plan.tile, tileFragmentWGSL(plan.tile), tileFragBGL, "rg16float"),
+            cachedBG("tile-frag", tileFragBGL, [t.velocity.view]));
+        }
+        const neighborBGL = layout("neighbor", [tex(0)]);
+        draw(encoder, "gosx-motion-neighbor", t.neighbor.view, pipeline("neighbor", NEIGHBOR_WGSL, neighborBGL, "rg16float"),
+          cachedBG("neighbor", neighborBGL, [t.tileMax.view]));
         const gatherBGL = unf(3);
         draw(encoder, "gosx-motion-gather", output, pipeline("gather:" + plan.tile + ":" + plan.samples + ":" + format, gatherWGSL(plan.tile, plan.samples), gatherBGL, format),
           cachedBG("gather", gatherBGL, [input, t.velocity.view, t.neighbor.view]));

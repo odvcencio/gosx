@@ -179,7 +179,10 @@ function wboitRunResolve(st: any, encoder: any, opaqueView: any, outputView: any
 }
 
 function wgpuCreateWBOIT(resources: () => any, helpers?: any, opts?: { revealFormat?: string; labelPrefix?: string }) {
-  const initReveal = (opts && (opts.revealFormat === "r16float" || opts.revealFormat === "rgba8unorm")) ? opts.revealFormat : "r8unorm";
+  const explicitReveal = opts && (opts.revealFormat === "r16float" || opts.revealFormat === "rgba8unorm" || opts.revealFormat === "r8unorm") ? opts.revealFormat : "";
+  const device = resources && resources().device;
+  const float16Reveal = Boolean(device && device.features && device.features.has("float16-filterable"));
+  const initReveal = explicitReveal || (float16Reveal ? "r16float" : "r8unorm");
   const st: any = {
     resources, helpers, resolvePipeline: null, resolveLayout: null, paramBuffer: null,
     accumTex: null, accumView: null, revealTex: null, revealView: null, compositeTex: null, compositeView: null,

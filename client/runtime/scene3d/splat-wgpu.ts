@@ -1,10 +1,12 @@
 import type { ParsedSplatCloud } from './splat-ply.ts';
 import type { SplatCameraUniforms } from './splat-gl.ts';
 import { SPLAT_RENDER_WGSL, SPLAT_RENDER_SPECULAR_WGSL } from './splat-wgsl.ts';
-import { SPLAT_SORT_KEYS_WGSL, SPLAT_BITONIC_SORT_WGSL } from './splat-sort-wgsl.ts';
+import { SPLAT_SORT_KEYS_WGSL, SPLAT_BITONIC_SORT_WGSL, SPLAT_RADIX_HISTOGRAM_WGSL, SPLAT_RADIX_PREFIX_WGSL, SPLAT_RADIX_SCATTER_WGSL } from './splat-sort-wgsl.ts';
 
 const usage = (name: string, fallback: number) => (globalThis as any).GPUBufferUsage?.[name] ?? fallback;
 const shaderStage = () => (globalThis as any).GPUShaderStage ?? { VERTEX: 1, COMPUTE: 4 };
+
+const groupsCount = (count: number) => Math.ceil(count / 256);
 
 export function createWebGPUSplatPass(device: any, format: string, cloud: ParsedSplatCloud, depthFormat?: string) {
   const splatData = new Float32Array(cloud.count * 16);
@@ -75,10 +77,12 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
   const cameraDataU32 = new Uint32Array(cameraData.buffer);
   let cameraDataValid = false;
   let sortDirty = true;
-  let lastFwdX = NaN, lastFwdY = 0, lastFwdZ = 0, lastPosT = NaN;
+  let lastFwdX = NaN, lastFwdY = 0, lastFwdZ = 0, lastPosX = NaN, lastPosY = NaN, lastPosZ = NaN;
 
   let keyParamsBuffer: any, keyPipeline: any, keyGroup: any, sortParamsBuffer: any, sortPipeline: any, sortGroup: any;
   const sortStages: Array<{ j: number; k: number }> = [];
+  let radixScratchKeys: any, radixScratchOrder: any, radixHistogram: any, radixOffsets: any;
+  let radixPipelines: any, radixGroups: any[] = [];
   if (device.createComputePipeline && device.createBindGroupLayout) {
     const keyModule = device.createShaderModule({ label: 'gaussian-splat-sort-keys', code: SPLAT_SORT_KEYS_WGSL });
     const keyLayout = device.createBindGroupLayout({ entries: [
@@ -100,7 +104,9 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
       { binding: 2, visibility: shaderStage().COMPUTE, buffer: { type: 'storage' } },
     ] });
     sortPipeline = device.createComputePipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: [sortLayout] }), compute: { module: sortModule, entryPoint: 'main' } });
-    for (let k = 2; k <= paddedCount; k <<= 1) for (let j = k >> 1; j > 0; j >>= 1) sortStages.push({ j, k });
+    if (cloud.count <= 4096) {
+      for (let k = 2; k <= paddedCount; k <<= 1) for (let j = k >> 1; j > 0; j >>= 1) sortStages.push({ j, k });
+    }
     sortParamsBuffer = makeBuffer('gaussian-splat-sort-stage-params', Math.max(256, sortStages.length * 256), uniform | copyDst);
     for (let index = 0; index < sortStages.length; index++) {
       const stage = sortStages[index]!;
@@ -110,6 +116,37 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
       { binding: 0, resource: { buffer: sortParamsBuffer, offset: 0, size: 16 } },
       { binding: 1, resource: { buffer: keyBuffer } }, { binding: 2, resource: { buffer: orderBuffer } },
     ] });
+    if (cloud.count > 4096) {
+      const radixCount = paddedCount;
+      const groups = Math.ceil(radixCount / 256);
+      radixScratchKeys = makeBuffer('gaussian-splat-radix-scratch-keys', radixCount * 4, storage);
+      radixScratchOrder = makeBuffer('gaussian-splat-radix-scratch-order', radixCount * 4, storage);
+      radixHistogram = makeBuffer('gaussian-splat-radix-histogram', groups * 256 * 4, storage);
+      radixOffsets = makeBuffer('gaussian-splat-radix-offsets', groups * 256 * 4, storage);
+      const stages = [
+        { code: SPLAT_RADIX_HISTOGRAM_WGSL, bindings: [{ binding: 0, visibility: shaderStage().COMPUTE, buffer: { type: 'uniform' } }, { binding: 1, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } }, { binding: 2, visibility: shaderStage().COMPUTE, buffer: { type: 'storage' } }] },
+        { code: SPLAT_RADIX_PREFIX_WGSL, bindings: [{ binding: 0, visibility: shaderStage().COMPUTE, buffer: { type: 'uniform' } }, { binding: 1, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } }, { binding: 2, visibility: shaderStage().COMPUTE, buffer: { type: 'storage' } }] },
+        { code: SPLAT_RADIX_SCATTER_WGSL, bindings: [{ binding: 0, visibility: shaderStage().COMPUTE, buffer: { type: 'uniform' } }, { binding: 1, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } }, { binding: 2, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } }, { binding: 3, visibility: shaderStage().COMPUTE, buffer: { type: 'storage' } }, { binding: 4, visibility: shaderStage().COMPUTE, buffer: { type: 'storage' } }, { binding: 5, visibility: shaderStage().COMPUTE, buffer: { type: 'read-only-storage' } }] },
+      ];
+      radixPipelines = stages.map((stage: { code: string; bindings: any[] }) => {
+        const stageLayout = device.createBindGroupLayout({ entries: stage.bindings });
+        const module = device.createShaderModule({ label: 'gaussian-splat-radix-sort', code: stage.code });
+        return { layout: stageLayout, pipeline: device.createComputePipeline({ layout: device.createPipelineLayout({ bindGroupLayouts: [stageLayout] }), compute: { module, entryPoint: 'main' } }) };
+      });
+      for (let shift = 0; shift < 32; shift += 8) {
+        const paramsBuffer = makeBuffer('gaussian-splat-radix-params', 16, uniform | copyDst);
+        device.queue.writeBuffer(paramsBuffer, 0, new Uint32Array([radixCount, groups, shift, 0]));
+        const common = { binding: 0, resource: { buffer: paramsBuffer } };
+        const sourceKeys = shift % 16 === 0 ? keyBuffer : radixScratchKeys;
+        const sourceOrder = shift % 16 === 0 ? orderBuffer : radixScratchOrder;
+        const destinationKeys = shift % 16 === 0 ? radixScratchKeys : keyBuffer;
+        const destinationOrder = shift % 16 === 0 ? radixScratchOrder : orderBuffer;
+        const histGroup = device.createBindGroup({ layout: radixPipelines[0].layout, entries: [common, { binding: 1, resource: { buffer: sourceKeys } }, { binding: 2, resource: { buffer: radixHistogram } }] });
+        const prefixGroup = device.createBindGroup({ layout: radixPipelines[1].layout, entries: [common, { binding: 1, resource: { buffer: radixHistogram } }, { binding: 2, resource: { buffer: radixOffsets } }] });
+        const scatterGroup = device.createBindGroup({ layout: radixPipelines[2].layout, entries: [common, { binding: 1, resource: { buffer: sourceKeys } }, { binding: 2, resource: { buffer: sourceOrder } }, { binding: 3, resource: { buffer: destinationKeys } }, { binding: 4, resource: { buffer: destinationOrder } }, { binding: 5, resource: { buffer: radixOffsets } }] });
+        radixGroups.push({ histGroup, prefixGroup, scatterGroup, paramsBuffer });
+      }
+    }
   }
 
   return {
@@ -135,22 +172,33 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
       device.queue.writeBuffer(cameraBuffer, 0, cameraData); cameraDataValid = true;
       if (!encoder || !keyPipeline || !sortPipeline || !n) return;
       const fx = Number(view[2] ?? 0), fy = Number(view[6] ?? 0), fz = Number(view[10] ?? 1);
-      const viewTz = Number(view[14] ?? 0);
-      const sameView = !sortDirty && (fx * lastFwdX + fy * lastFwdY + fz * lastFwdZ) > 0.9999 && Math.abs(viewTz - lastPosT) < 1e-3;
+      const viewTx = Number(view[12] ?? 0), viewTy = Number(view[13] ?? 0), viewTz = Number(view[14] ?? 0);
+      const sameView = !sortDirty && (fx * lastFwdX + fy * lastFwdY + fz * lastFwdZ) > 0.9999 &&
+        Math.abs(viewTx - lastPosX) < 1e-3 && Math.abs(viewTy - lastPosY) < 1e-3 && Math.abs(viewTz - lastPosZ) < 1e-3;
       if (sameView) return;
-      sortDirty = false; lastFwdX = fx; lastFwdY = fy; lastFwdZ = fz; lastPosT = viewTz;
+      sortDirty = false; lastFwdX = fx; lastFwdY = fy; lastFwdZ = fz; lastPosX = viewTx; lastPosY = viewTy; lastPosZ = viewTz;
       const keyParams = new Float32Array(20); const keyWords = new Uint32Array(keyParams.buffer); keyWords[0] = n; keyParams.set(view as ArrayLike<number>, 4);
       device.queue.writeBuffer(keyParamsBuffer, 0, keyParams);
       let pass = encoder.beginComputePass({ label: 'gaussian-splat-sort-keys' });
       const dispatchCount = Math.min(65535, Math.ceil(paddedCount / 256));
       pass.setPipeline(keyPipeline); pass.setBindGroup(0, keyGroup); pass.dispatchWorkgroups(dispatchCount); pass.end();
-      const sortPass = encoder.beginComputePass({ label: 'gaussian-splat-bitonic-sort' });
-      sortPass.setPipeline(sortPipeline);
-      for (let stageIndex = 0; stageIndex < sortStages.length; stageIndex++) {
-        sortPass.setBindGroup(0, sortGroup, [stageIndex * 256]);
-        sortPass.dispatchWorkgroups(dispatchCount);
+      if (radixPipelines) {
+        const radixDispatch = encoder.beginComputePass({ label: 'gaussian-splat-radix-sort' });
+        for (const groups of radixGroups) {
+          radixDispatch.setPipeline(radixPipelines[0].pipeline); radixDispatch.setBindGroup(0, groups.histGroup); radixDispatch.dispatchWorkgroups(groupsCount(paddedCount));
+          radixDispatch.setPipeline(radixPipelines[1].pipeline); radixDispatch.setBindGroup(0, groups.prefixGroup); radixDispatch.dispatchWorkgroups(1);
+          radixDispatch.setPipeline(radixPipelines[2].pipeline); radixDispatch.setBindGroup(0, groups.scatterGroup); radixDispatch.dispatchWorkgroups(groupsCount(paddedCount));
+        }
+        radixDispatch.end();
+      } else {
+        const sortPass = encoder.beginComputePass({ label: 'gaussian-splat-bitonic-sort' });
+        sortPass.setPipeline(sortPipeline);
+        for (let stageIndex = 0; stageIndex < sortStages.length; stageIndex++) {
+          sortPass.setBindGroup(0, sortGroup, [stageIndex * 256]);
+          sortPass.dispatchWorkgroups(dispatchCount);
+        }
+        sortPass.end();
       }
-      sortPass.end();
     },
     render(pass: any, camera: SplatCameraUniforms, count = cloud.count, opts: { format?: string; depthFormat?: string; sampleCount?: number; samples?: number; specular?: boolean } = {}) {
       if (!cameraDataValid) {

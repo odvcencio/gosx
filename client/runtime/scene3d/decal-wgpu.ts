@@ -61,10 +61,12 @@ struct FOut { @location(0) color: vec4f };
   let p = worldAt(tc, d);
   let lp = (inst.inv * vec4f(p, 1.0)).xyz;
   if (any(abs(lp) > vec3f(0.5))) { discard; }
-  let pl = worldAt(tc + vec2i(-1, 0), depthAt(tc + vec2i(-1, 0))); let pr = worldAt(tc + vec2i(1, 0), depthAt(tc + vec2i(1, 0)));
-  let pu = worldAt(tc + vec2i(0, -1), depthAt(tc + vec2i(0, -1))); let pd = worldAt(tc + vec2i(0, 1), depthAt(tc + vec2i(0, 1)));
-  let useR = length(pr - p) < length(p - pl);
-  let useD = length(pd - p) < length(p - pu);
+  let dl = depthAt(tc + vec2i(-1, 0)); let dr = depthAt(tc + vec2i(1, 0));
+  let du = depthAt(tc + vec2i(0, -1)); let dd = depthAt(tc + vec2i(0, 1));
+  let pl = worldAt(tc + vec2i(-1, 0), select(d, dl, dl < 0.999999)); let pr = worldAt(tc + vec2i(1, 0), select(d, dr, dr < 0.999999));
+  let pu = worldAt(tc + vec2i(0, -1), select(d, du, du < 0.999999)); let pd = worldAt(tc + vec2i(0, 1), select(d, dd, dd < 0.999999));
+  let useR = dr < 0.999999 && (dl >= 0.999999 || length(pr - p) < length(p - pl));
+  let useD = dd < 0.999999 && (du >= 0.999999 || length(pd - p) < length(p - pu));
   let dx = select(p - pl, pr - p, useR);
   let dy = select(p - pu, pd - p, useD);
   var n = normalize(cross(dx, dy));

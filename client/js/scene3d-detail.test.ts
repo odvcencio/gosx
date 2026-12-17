@@ -76,7 +76,8 @@ test("WebGL detail is a cached compile variant with nil source unchanged", () =>
   // BRDF NaN/+Inf guards: gosxHalfVector zero-length fallback, clamped VdotH, capped clearcoat weight/roughness/lobe.
   // Wave 4A: height-correlated Smith GGX BRDF, equirect V-coord fix, unlit sRGB encode, backface TBN bitangent flip.
   // Wave 5: post-normal-map gosxSpecularRoughness and high-gloss distributionGGX.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "9c91cb9bbe2c24d153d87c59aa13b90bbb366eeab0ddf32b51b52f2efe4eba66");
+  // Wave 10: screen-space IGN soft-shadow disk rotation with adaptive tap count and horizon aerial perspective blending.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "bd0751870f9fa3df3a029436ae5ccd0b47d30e89a3f5535addaa0d52e3b5dac7");
   const shader = c.sceneWebGLDetailFragment(base, true);
   const glWithUnits = units => ({ MAX_TEXTURE_IMAGE_UNITS: 1, getParameter: () => units });
   assert.match(c.scenePBRFragmentSourceForContext(glWithUnits(16), base), /#define GOSX_HDR_IBL 1/);
@@ -133,7 +134,8 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   // Wave 5: post-normal-map gosxSpecularRoughness and high-gloss distributionGGX.
   // Wave 6: remove dead shadowAtlasParaboloid branch from embedded WGSL_SHADOW_ATLAS_SAMPLE (point lights always use cube-face tiles).
   // Wave 9: PCSS blocker search and rotated 12-tap Vogel-disk PCF in WGSL_SHADOW_ATLAS_SAMPLE.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "d6bc58aa1dff5d4eade918f4f288c195993f11ba2654635ae807bdc6e411cd89");
+  // Wave 10: analytic LTC area-light specular + polygon irradiance scaling in shared WebGPU BRDF and horizon aerial blending.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "c8acf2be11ce1971e435fe5b4107a3677490c595337b847fedaadfc6ccf4f69b");
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);

@@ -242,9 +242,14 @@
     if (!rung) {
       return false;
     }
+    sceneState.webglQualityOptions = Object.assign({}, sceneState.webglQualityOptions || {}, {
+      auxiliaryScale: sceneQualityLadderAuxiliaryScale(ladderState),
+      msaaSampleCap: rung.msaaSampleCap,
+      selectiveSpecular: rung.selectiveSpecular,
+    });
     const source = sceneAdaptivePostFXSource(sceneState);
-    const admitted = rung.postEffects && rung.postEffects.length > 0
-      ? source.filter(function(effect) { return sceneQualityLadderEffectAdmitted(effect, rung.postEffects); })
+    const admitted = source.length > 0 && Array.isArray(rung.postEffects) && rung.postEffects.length > 0
+      ? source.filter(function(effect: any) { return sceneQualityLadderEffectAdmitted(effect, rung.postEffects); })
       : [];
     const current = Array.isArray(sceneState.postEffects) ? sceneState.postEffects : [];
     const same = current.length === admitted.length && current.every(function(effect: any, index: any) { return effect === admitted[index]; });
@@ -496,6 +501,13 @@
     const result = filtered || points;
     result.qualitySkippedCount = skipped;
     return result;
+  }
+
+  function sceneQualityLadderAuxiliaryScale(adaptiveQuality: any): number {
+    if (!adaptiveQuality || adaptiveQuality.mode !== "ladder" || !Array.isArray(adaptiveQuality.ladder)) return 1;
+    const rung = adaptiveQuality.ladder[adaptiveQuality.rungIndex];
+    const scale = sceneNumber(rung && rung.auxiliaryScale, 0);
+    return scale === 0 ? 1 : Math.max(0, Math.min(1, scale));
   }
 
   function sceneQualityLadderPointBudgetScale(adaptiveQuality: any) {
