@@ -87,7 +87,7 @@ const (
 //	hemisphere   same sky/ground blend by normal Y
 //
 // The graph lowerer requests rectangular-light and light-probe features
-// through collectFeatures. Canvas2D still lacks spherical harmonics and
+// through collectFeatures. Canvas2D still lacks spherical harmonics.
 // Both PBR backends integrate the rectangular emitter over its surface.
 func LightKindFeatures(kind string) []Feature {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
