@@ -77,6 +77,20 @@ for (const fragment of fragments) {
 }
 
 const host = ts.createCompilerHost(config.options);
+// The strict test count must be reproducible in a standalone checkout.
+// A parent workspace may install optional browser tools for its own apps.
+// Let TypeScript resolve every package in this repo, and stop the ancestor
+// search at its root so that those unrelated packages cannot change counts.
+if (name === "tests-strict" && host.directoryExists) {
+  const root = path.resolve(runtimeRoot, "../..");
+  const external = new Set<string>();
+  for (let dir = path.dirname(root); ; dir = path.dirname(dir)) {
+    external.add(path.join(dir, "node_modules"));
+    if (dir === path.dirname(dir)) break;
+  }
+  const exists = host.directoryExists.bind(host);
+  host.directoryExists = dir => !external.has(path.resolve(dir)) && exists(dir);
+}
 const getSourceFile = host.getSourceFile.bind(host);
 host.getSourceFile = (file, languageVersion, onError, shouldCreate) => {
   const entry = joined.get(path.resolve(file));
