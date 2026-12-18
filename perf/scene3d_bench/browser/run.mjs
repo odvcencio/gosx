@@ -41,7 +41,7 @@ const revisions = JSON.parse(fs.readFileSync(path.join(here,'package.json'))).de
 const hash = value => createHash('sha256').update(value).digest('hex');
 const known = ['gosx','three','babylon','playcanvas','bevy'];
 const supported = new Set(workloads.map(w=>w.id));
-const reserved = new Set(['500-skinned-rigs','pbr-postfx-hero','10k-animated-agents','10m-splats','streamed-world','dynamic-indoor-gi','vegetation-overdraw','ocean-weather']);
+const reserved = new Set(['500-skinned-rigs','pbr-postfx-hero','10m-splats','streamed-world','dynamic-indoor-gi','vegetation-overdraw','ocean-weather']);
 if (engines.some(e=>!known.includes(e)) || new Set(engines).size!==engines.length ||
     cases.some(c=>!supported.has(c) && !reserved.has(c)) ||
     modes.some(m=>!['uncapped','presented'].includes(m)) ||
@@ -134,7 +134,7 @@ const browser = await openSceneBrowser();
 report.browserVersion = browser.version();
 async function run(engine, spec, mode, round, fixtureHash) {
   const common = { engine, backend:spec.backend, workload:spec.id, width,height,warmup,frames,mode,round,fixtureHash,
-    animationHash:hash('frame@60/cameraSin60/amplitude3/bob30/v1'),
+    animationHash:hash(spec.kind === 'agents' ? 'rigid-agents@60/v1' : 'frame@60/cameraSin60/amplitude3/bob30/v1'),
     quality: ['pbr','lights','shadow'].includes(spec.kind) ? 'pbr-rough55-metal10' : 'unlit-noaa',
     status:'error',matched:false,software,version:versions[engine],browserVersion:report.browserVersion };
   const context = await browser.newContext({viewport:{width,height},deviceScaleFactor:1, serviceWorkers:'block'});
@@ -182,6 +182,9 @@ async function run(engine, spec, mode, round, fixtureHash) {
     const brotli = Object.values(assets).reduce((s,f)=>s+f.brotliBytes,0);
     const samples = captures.map(s=>Buffer.from(s,'base64'));
     const frameHashes = samples.map(hash);
+    if (spec.kind === 'agents' && new Set(frameHashes).size < 2) {
+      throw new Error('Agent poses did not change the captured images');
+    }
     if (args.includes('--capture')) {
       for (let i=0;i<samples.length;i++) fs.writeFileSync(path.join(output,frameHashes[i]+'.rgba'),samples[i]);
     }

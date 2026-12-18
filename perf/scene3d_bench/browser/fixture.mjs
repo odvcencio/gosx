@@ -4,6 +4,7 @@ export const workloads = [
   { id: '10k-unique-meshes', kind: 'unique', count: 10_000, lightCount: 0, shadowCount: 0 },
   { id: '100k-instances', kind: 'instances', count: 100_000, lightCount: 0, shadowCount: 0 },
   { id: '1m-instances', kind: 'instances', count: 1_000_000, lightCount: 0, shadowCount: 0 },
+  { id: '10k-animated-agents', kind: 'agents', count: 10_000, lightCount: 0, shadowCount: 0 },
   { id: '10k-animated-objects', kind: 'animated', count: 10_000, lightCount: 0, shadowCount: 0 },
   { id: 'dense-pbr', kind: 'pbr', count: 2_500, lightCount: 0, shadowCount: 0 },
   { id: '1k-lights', kind: 'lights', count: 256, lightCount: 1_000, shadowCount: 0 },
@@ -52,7 +53,7 @@ export function makeFixture(spec) {
     positions[i * 3 + 1] = (0.5 - (row + 0.5) / rows) * visibleHeight * 0.8 * depthScale;
     positions[i * 3 + 2] = z;
     sizes[i] = Math.min(cellWidth, cellHeight) * 0.75 * depthScale;
-    colors[i] = spec.kind === 'instances' ? palette[0] : palette[i % palette.length];
+    colors[i] = spec.kind === 'instances' || spec.kind === 'agents' ? palette[0] : palette[i % palette.length];
   }
   const lights = new Float32Array(lightCount * 3);
   for (let i = 0; i < lightCount; i++) {
@@ -66,3 +67,59 @@ export function makeFixture(spec) {
 }
 
 export { palette };
+
+// One head, torso and four rigid limbs per agent. Every adapter receives the
+// same column-major transforms at the same 60 Hz clock, including pose cost.
+export const partsPerAgent = 6;
+export function updateAgents(fixture, frame, out) {
+  const { positions, sizes } = fixture;
+  if (!(out instanceof Float32Array) || out.length !== sizes.length * partsPerAgent * 16) {
+    throw new RangeError('wrong agent matrix buffer size');
+  }
+  let offset = 0;
+  function box(x, y, z, w, h, d, sin, cos) {
+    out[offset] = w * cos;
+    out[offset + 1] = w * sin;
+    out[offset + 4] = -h * sin;
+    out[offset + 5] = h * cos;
+    out[offset + 10] = d;
+    out[offset + 12] = x;
+    out[offset + 13] = y;
+    out[offset + 14] = z;
+    out[offset + 15] = 1;
+    offset += 16;
+  }
+  for (let i = 0; i < sizes.length; i++) {
+    const h = sizes[i] * 1.17;
+    const x = positions[3*i], z = positions[3*i+2];
+    const phase = frame * .16 + i * .31;
+    const swing = Math.sin(phase);
+    const y = positions[3*i+1] + h * .04 * (1 - Math.abs(swing));
+    const sin = swing * .53;
+    box(x, y + .39*h, z, .19*h, .19*h, .19*h, 0, 1);
+    box(x, y + .1*h, z, .26*h, .36*h, .17*h, 0, 1);
+    for (let side = -1; side <= 1; side += 2) {
+      const a = .38 * side - .58 * sin;
+      const c = Math.sqrt(1 - a * a);
+      // Rotate about shoulders and hips, keeping the upper endpoints fixed.
+      box(x + h * (side*.15 + .17*a), y + h*(.24 - .17*c), z, .075*h, .34*h, .09*h, a, c);
+      const leg = .1 * side + sin;
+      const down = Math.sqrt(1 - leg * leg);
+      box(x + h * (side*.07 + .2*leg), y - h*(.08 + .2*down), z + side*.035*h,
+        .105*h, .4*h, .13*h, leg, down);
+    }
+  }
+  return out;
+}
+
+export function liveFixture(spec) {
+  const fixture = makeFixture(spec);
+  if (spec.kind === 'agents') {
+    const count = spec.count * partsPerAgent;
+    const transforms = new Float32Array(count * 16);
+    const update = frame => updateAgents(fixture, frame, transforms);
+    fixture.pose = { count, transforms, update };
+    update(0);
+  }
+  return fixture;
+}

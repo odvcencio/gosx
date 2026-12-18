@@ -52,8 +52,8 @@ try {
   }
   files.set('/fixture.js', fs.readFileSync(path.join(here, 'fixture.mjs')));
   await page.evaluate(async spec => {
-    const { makeFixture } = await import('/fixture.js');
-    const fixture = makeFixture(spec);
+    const { liveFixture } = await import('/fixture.js');
+    const fixture = liveFixture(spec);
     const { create } = await import('/engine.js');
     const canvas = document.querySelector('#bench'); canvas.width = spec.width; canvas.height = spec.height;
     const adapter = await create(canvas, spec, fixture);

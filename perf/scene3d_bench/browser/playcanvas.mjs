@@ -4,7 +4,7 @@ import {
     Entity,
     createGraphicsDevice,
     StandardMaterial,
-    VertexBuffer, VertexFormat, BUFFER_STATIC, Mesh, BoxGeometry
+    VertexBuffer, VertexFormat, BUFFER_STATIC, BUFFER_DYNAMIC, Mesh, BoxGeometry
 } from 'playcanvas';
 
 export async function create(canvas, spec, fixture) {
@@ -50,7 +50,7 @@ export async function create(canvas, spec, fixture) {
     material.update();
 
     const objects = [];
-    const count = spec.kind === 'instances' ? 1 : spec.count;
+    const count = fixture.pose || spec.kind === 'instances' ? 1 : spec.count;
     let instances;
     const palette = new Map();
     for (let i = 0; i < count; i++) {
@@ -77,7 +77,11 @@ export async function create(canvas, spec, fixture) {
         const y = fixture.positions[i * 3 + 1];
         const z = fixture.positions[i * 3 + 2];
         const size = fixture.sizes[i];
-        if (spec.kind === 'instances') {
+        if (fixture.pose) {
+            instances = new VertexBuffer(device, VertexFormat.getDefaultInstancingFormat(device),
+                fixture.pose.count, { usage: BUFFER_DYNAMIC, data: fixture.pose.transforms.buffer });
+            draw.setInstancing(instances);
+        } else if (spec.kind === 'instances') {
             const matrices = new Float32Array(spec.count * 16);
             for(let n=0;n<spec.count;n++) {
                 const k = n * 16;
@@ -123,6 +127,9 @@ export async function create(canvas, spec, fixture) {
         backend: actualBackend,
         device: gpuDevice,
         frame(index) {
+            if (fixture.pose) {
+                instances.setData(fixture.pose.update(index).buffer);
+            }
             camera.setPosition(spec.kind === 'camera' ? Math.sin(index / 60) * 3 : 0, 0, 18);
             if (spec.kind === 'animated') for (const object of objects) {
                 object.entity.setPosition(object.x, object.y + 0.1 * Math.sin(index / 30 + object.index * 0.31), object.z);

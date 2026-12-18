@@ -63,7 +63,12 @@ export async function create(canvas, spec, fixture) {
 
   let instanced = null;
   const meshes = [];
-  if (spec.kind === 'instances') {
+  if (fixture.pose) {
+    instanced = new THREE.InstancedMesh(geometry, materialFor(fixture.colors[0]), fixture.pose.count);
+    instanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    instanced.instanceMatrix.array = fixture.pose.transforms;
+    root.add(instanced);
+  } else if (spec.kind === 'instances') {
     if (spec.count > 0) {
       instanced = new THREE.InstancedMesh(geometry, materialFor(fixture.colors[0]), spec.count);
       const transform = new THREE.Object3D();
@@ -94,6 +99,10 @@ export async function create(canvas, spec, fixture) {
     backend: spec.backend,
     device,
     frame(index) {
+      if (fixture.pose) {
+        fixture.pose.update(index);
+        instanced.instanceMatrix.needsUpdate = true;
+      }
       if (spec.kind === 'animated') {
         for (let i = 0; i < meshes.length; i++) {
           meshes[i].position.y = fixture.positions[i * 3 + 1] + 0.1 * Math.sin(index / 30 + i * 0.31);
@@ -104,6 +113,7 @@ export async function create(canvas, spec, fixture) {
       renderer.render(scene, camera);
     },
     dispose() {
+      instanced?.dispose();
       geometry.dispose();
       scene.traverse((object) => {
         if (object.geometry && object.geometry !== geometry) object.geometry.dispose();

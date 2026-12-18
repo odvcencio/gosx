@@ -62,7 +62,10 @@ export async function create(canvas, spec, fixture) {
     palette.set(w,m);
     return m;
   }
-  if (spec.kind === "instances") {
+  if (fixture.pose) {
+    mesh.thinInstanceSetBuffer("matrix", fixture.pose.transforms, 16, false);
+    mesh.material = materialFor(fixture.colors[0]);
+  } else if (spec.kind === "instances") {
     const matrices = new Float32Array(spec.count * 16);
     for (let i=0;i<spec.count;i++) {
       const s=fixture.sizes[i], x=fixture.positions[i*3], y=fixture.positions[i*3+1], z=fixture.positions[i*3+2], o=i*16;
@@ -85,6 +88,10 @@ export async function create(canvas, spec, fixture) {
     backend: spec.backend,
     device: spec.backend === "webgpu" ? engine._device : null,
     frame(index) {
+      if (fixture.pose) {
+        fixture.pose.update(index);
+        mesh.thinInstanceBufferUpdated("matrix");
+      }
       if (spec.kind === "camera") camera.position.x = Math.sin(index/60)*3;
       if (spec.kind === "animated") for(let i=0;i<spec.count;i++) objects[i].position.y=fixture.positions[i*3+1]+0.1*Math.sin(index/30+i*0.31);
       // WebGPUEngine flushes its current command encoders in endFrame.

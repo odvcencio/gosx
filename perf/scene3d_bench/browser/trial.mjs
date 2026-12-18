@@ -1,5 +1,5 @@
 // A fresh document drives exactly one backend, scene and measured run.
-import { makeFixture } from './fixture.mjs';
+import { liveFixture } from './fixture.mjs';
 import { installMeter } from './gpu-meter.mjs';
 import { installTimer } from './gpu-timer.mjs';
 import { summarize } from './measure.mjs';
@@ -52,7 +52,7 @@ export async function trial({ spec, engine, scripts, warmup, frames, mode, durat
   const canvas = document.querySelector('#bench');
   canvas.width = spec.width;
   canvas.height = spec.height;
-  const fixture = makeFixture(spec);
+  const fixture = liveFixture(spec);
   const gpu = spec.backend === 'webgpu';
   const timer = gpu && timing ? installTimer() : null;
   const meter = installMeter();
@@ -174,7 +174,7 @@ export async function trial({ spec, engine, scripts, warmup, frames, mode, durat
     }
     const stamps = timer ? await timer.resolve() : { ms:null, reason:gpu ? 'timing disabled' : 'WebGL2', passCount:0 };
     const captures = [];
-    for (const index of ['animated','camera'].includes(spec.kind) ? [0, 15, 30] : [0]) {
+    for (const index of ['animated','agents','camera'].includes(spec.kind) ? [0, 15, 30] : [0]) {
       await adapter.frame(index);
       const data = capture(canvas);
       if (!hasGeometry(data)) throw new Error('Blank verification frame');

@@ -32,7 +32,7 @@ This command runs the same workload, backend, frame settings, modes and trial co
 ```sh
 node perf/scene3d_bench/browser/run.mjs \
   --engines=gosx,three,babylon,playcanvas \
-  --cases=cold-start-first-frame,1k-unique-meshes,100k-instances,10k-animated-objects,fast-camera \
+  --cases=cold-start-first-frame,1k-unique-meshes,100k-instances,10k-animated-objects,10k-animated-agents,fast-camera \
   --modes=uncapped,presented --backends=webgpu --trials=5 \
   --width=1280 --height=720 --warmup=60 --frames=240 \
   --out=scene3d-hardware-run
@@ -41,7 +41,7 @@ node perf/scene3d_bench/browser/summarize.mjs scene3d-hardware-run/report.json
 
 Select `--backends=webgpu` or `--backends=webgl2` explicitly. Compare only matching backends, dimensions, fixtures, browser/device, quality and software/hardware conditions. GoSX must be built for its selected backend. Bevy is optional and WebGPU-only. Build its pinned wasm target and wasm-bindgen output in `perf/scene3d_bench/bevy` if including it, then pass `--bevy=...` or set `GOSX_BEVY_DIR`.
 
-`10k-animated-objects` moves ten thousand objects. Skinned rigs need separate workloads. The unique-mesh fixtures use independent copies of one shape. `100k-instances` and `1m-instances` reuse geometry across instances. Check each trial’s `status` and `reason` before comparing results.
+`10k-animated-objects` moves ten thousand objects. `10k-animated-agents` updates six rigid parts for each of ten thousand agents. Each engine computes the same 60,000 transforms from a fixed 60 Hz clock and submits them for rendering. This includes pose generation, CPU updates and buffer uploads. Skinned rigs need separate workloads. The unique-mesh fixtures use independent copies of one shape. `100k-instances` and `1m-instances` reuse geometry across instances. Check each trial’s `status` and `reason` before comparing results.
 
 ## Profile static geometry
 

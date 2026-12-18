@@ -56,6 +56,11 @@ struct Fixture {
 #[derive(Resource, Default)]
 struct Frame(u32);
 
+const PARTS_PER_AGENT: usize = 6;
+
+#[derive(Resource, Default)]
+struct AgentTransforms(Vec<f32>);
+
 #[derive(Component)]
 struct Moving(usize);
 
@@ -116,6 +121,17 @@ fn setup(
                 ..default()
             })
         });
+        if bench.kind == "agents" {
+            for part in 0..PARTS_PER_AGENT {
+                commands.spawn((
+                    Mesh3d(unit.clone()),
+                    MeshMaterial3d(material.clone()),
+                    Transform::default(),
+                    Moving(i * PARTS_PER_AGENT + part),
+                ));
+            }
+            continue;
+        }
         let mesh = if bench.kind == "unique" {
             meshes.add(Cuboid::new(1., 1., 1.))
         } else {
@@ -135,6 +151,7 @@ fn setup(
 fn move_scene(
     frame: Res<Frame>,
     scene: Res<Fixture>,
+    pose: Res<AgentTransforms>,
     mut moving: Query<(&Moving, &mut Transform), Without<Camera3d>>,
     mut camera: Query<&mut Transform, With<Camera3d>>,
 ) {
@@ -143,6 +160,15 @@ fn move_scene(
         for mut t in &mut camera {
             t.translation.x = ((i / 60.).sin() * 3.) as f32;
         }
+    }
+    if scene.kind == "agents" {
+        if pose.0.is_empty() {
+            return;
+        }
+        for (Moving(k), mut t) in &mut moving {
+            *t = Transform::from_matrix(Mat4::from_cols_slice(&pose.0[k * 16..]));
+        }
+        return;
     }
     for (Moving(k), mut t) in &mut moving {
         t.translation.y =
@@ -189,6 +215,7 @@ impl Benchmark {
             lights,
         })
         .init_resource::<Frame>()
+        .init_resource::<AgentTransforms>()
         .insert_resource(ClearColor(Color::srgb_u8(16, 24, 32)))
         .add_plugins(
             DefaultPlugins
@@ -215,6 +242,18 @@ impl Benchmark {
             self.ready = true;
         }
         self.ready
+    }
+
+    pub fn frame_agents(&mut self, index: u32, matrices: &[f32]) -> Result<(), JsValue> {
+        let scene = self.app.world().resource::<Fixture>();
+        if scene.kind != "agents" || matrices.len() != scene.sizes.len() * PARTS_PER_AGENT * 16 {
+            return Err(JsValue::from_str("invalid agent transforms"));
+        }
+        let mut pose = self.app.world_mut().resource_mut::<AgentTransforms>();
+        pose.0.clear();
+        pose.0.extend_from_slice(matrices);
+        self.frame(index);
+        Ok(())
     }
 
     pub fn frame(&mut self, index: u32) {

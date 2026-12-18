@@ -11,11 +11,18 @@ export async function create(canvas, spec, fixture) {
     if (performance.now() > deadline) throw new Error('Bevy initialization timed out');
     await new Promise(resolve => setTimeout(resolve, 8));
   }
+  if (fixture.pose && typeof app.frame_agents !== 'function') {
+    app.free();
+    throw new Error('unsupported: rebuild the Bevy adapter for animated agents');
+  }
   const device = globalThis.__benchDevice;
   if (!device || !canvas.getContext('webgpu')) throw new Error('Bevy WebGPU device unavailable');
   return {
     backend: 'webgpu', device,
-    frame(index) { app.frame(index); },
+    frame(index) {
+      if (fixture.pose) app.frame_agents(index, fixture.pose.update(index));
+      else app.frame(index);
+    },
     dispose() { app.free(); canvas.removeAttribute('data-raw-handle'); },
   };
 }

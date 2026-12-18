@@ -57,7 +57,12 @@ function makeScene(target, device, spec, fixture, api) {
   if (positions.length !== 3 * objectsCount || colors.length !== objectsCount || sizes.length !== objectsCount) throw new Error("Invalid fixture");
   const hex = (v) => `#${(v >>> 0).toString(16).padStart(6,'0').slice(-6)}`;
   let instanceEntry = null;
-  if (instanced) {
+  if (fixture.pose) {
+    instanceEntry = api.normalizeSceneInstancedMeshEntry({
+      id: 'bench-agents', kind: 'box', count: fixture.pose.count, transforms: fixture.pose.transforms,
+      transformRevision: 1, materialKind: 'standard', color: hex(colors[0]), size: 1, unlit: true, pickable: false,
+    }, 0, null);
+  } else if (instanced) {
     const transforms = new Float32Array(objectsCount * 16);
     for (let i=0;i<objectsCount;i++) {
       const k=i*16;
@@ -97,6 +102,10 @@ function makeScene(target, device, spec, fixture, api) {
   return {
     backend: target.kind === 'webgpu' ? 'webgpu' : 'webgl2', device,
     frame(index) {
+      if (fixture.pose) {
+        fixture.pose.update(index);
+        bundle.instancedMeshes[0].transformRevision++;
+      }
       if (spec.kind === 'camera') camera.x = Math.sin(index/60)*3;
       if (spec.kind === 'animated') for (let i=0;i<objectsCount;i++) objects[i].y = positions[i*3+1] + .1*Math.sin(index/30+i*.31);
       if (spec.kind === 'animated' || spec.kind === 'camera') bundle = rebuild();
