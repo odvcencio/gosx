@@ -149,6 +149,18 @@ func (w *World) applyInputs(inputs map[string]Input, authorize InputAuthorizer) 
 	if w == nil || len(inputs) == 0 {
 		return
 	}
+	bodyByID := make(map[string]*RigidBody, len(w.bodies))
+	bodyByIndex := make(map[int]*RigidBody, len(w.bodies))
+	for _, body := range w.bodies {
+		if body != nil {
+			if _, exists := bodyByID[body.ID]; !exists {
+				bodyByID[body.ID] = body
+			}
+			if _, exists := bodyByIndex[body.index]; !exists {
+				bodyByIndex[body.index] = body
+			}
+		}
+	}
 	players := make([]string, 0, len(inputs))
 	//gosx:allow map-range the keys are sorted before use
 	for playerID := range inputs {
@@ -160,26 +172,26 @@ func (w *World) applyInputs(inputs map[string]Input, authorize InputAuthorizer) 
 		if len(input.Data) == 0 {
 			continue
 		}
-		w.applyInputData(playerID, input.Data, authorize)
+		w.applyInputData(playerID, input.Data, authorize, bodyByID, bodyByIndex)
 	}
 }
 
-func (w *World) applyInputData(playerID string, data []byte, authorize InputAuthorizer) {
+func (w *World) applyInputData(playerID string, data []byte, authorize InputAuthorizer, bodyByID map[string]*RigidBody, bodyByIndex map[int]*RigidBody) {
 	var commands []inputCommand
 	if err := json.Unmarshal(data, &commands); err == nil {
 		for _, command := range commands {
-			w.applyInputCommand(playerID, command, authorize)
+			w.applyInputCommand(playerID, command, authorize, bodyByID, bodyByIndex)
 		}
 		return
 	}
 	var command inputCommand
 	if err := json.Unmarshal(data, &command); err == nil {
-		w.applyInputCommand(playerID, command, authorize)
+		w.applyInputCommand(playerID, command, authorize, bodyByID, bodyByIndex)
 	}
 }
 
-func (w *World) applyInputCommand(playerID string, command inputCommand, authorize InputAuthorizer) {
-	body := w.bodyForInput(command)
+func (w *World) applyInputCommand(playerID string, command inputCommand, authorize InputAuthorizer, bodyByID map[string]*RigidBody, bodyByIndex map[int]*RigidBody) {
+	body := bodyForInput(command, bodyByID, bodyByIndex)
 	if body == nil {
 		return
 	}
@@ -207,25 +219,22 @@ func (w *World) applyInputCommand(playerID string, command inputCommand, authori
 	}
 }
 
-func (w *World) bodyForInput(command inputCommand) *RigidBody {
+func bodyForInput(command inputCommand, bodyByID map[string]*RigidBody, bodyByIndex map[int]*RigidBody) *RigidBody {
 	id := strings.TrimSpace(command.BodyID)
 	if id == "" {
 		id = strings.TrimSpace(command.ID)
+	}
+	if id != "" {
+		if body := bodyByID[id]; body != nil {
+			return body
+		}
 	}
 	index := command.BodyIndex
 	if index == 0 {
 		index = command.Index
 	}
-	for _, body := range w.bodies {
-		if body == nil {
-			continue
-		}
-		if id != "" && body.ID == id {
-			return body
-		}
-		if index > 0 && body.index == index {
-			return body
-		}
+	if index > 0 {
+		return bodyByIndex[index]
 	}
 	return nil
 }

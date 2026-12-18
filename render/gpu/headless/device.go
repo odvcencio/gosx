@@ -2,6 +2,7 @@ package headless
 
 import (
 	"encoding/binary"
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -132,6 +133,25 @@ func (d *Device) CreateTexture(desc gpu.TextureDesc) (gpu.Texture, error) {
 	if mips <= 0 {
 		mips = 1
 	}
+	if w > 16384 || h > 16384 || layers > 16384 || mips > 32 {
+		return nil, fmt.Errorf("headless texture dimensions exceed limits: %dx%dx%d with %d mip levels", w, h, layers, mips)
+	}
+	bpp := bytesPerPixel(desc.Format)
+	var allocation int64
+	for level := 0; level < mips; level++ {
+		lw, lh := mipSize(w, h, level)
+		pixels := int64(lw) * int64(lh)
+		allocation += pixels * int64(layers) * int64(bpp)
+		if !desc.Format.HasDepth() {
+			allocation += pixels * 4
+		}
+	}
+	if desc.Format.HasDepth() {
+		allocation += int64(w) * int64(h) * int64(layers) * 4
+	}
+	if allocation > 256<<20 {
+		return nil, fmt.Errorf("headless texture allocation exceeds 256 MiB: %d bytes", allocation)
+	}
 	t := &Texture{width: w, height: h, layers: layers, format: desc.Format, mipLevels: mips}
 	t.dimension = desc.Dimension
 	if t.dimension == gpu.TextureDimensionUndefined {
@@ -149,7 +169,11 @@ func (d *Device) CreateTexture(desc gpu.TextureDesc) (gpu.Texture, error) {
 		t.mipRGBA = make([][]byte, mips)
 		for level := 0; level < mips; level++ {
 			lw, lh := mipSize(w, h, level)
-			t.mipRGBA[level] = make([]byte, lw*lh*4)
+			if !desc.Format.HasDepth() && layers == 1 && bpp == 4 && (desc.Format == gpu.FormatRGBA8Unorm || desc.Format == gpu.FormatRGBA8UnormSRGB) {
+				t.mipRGBA[level] = t.mipData[level]
+			} else {
+				t.mipRGBA[level] = make([]byte, lw*lh*4)
+			}
 		}
 		t.rgba = t.mipRGBA[0]
 	} else {

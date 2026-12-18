@@ -329,35 +329,68 @@ func Check(root string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	var drift DriftError
-	for _, rel := range sources {
-		source, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil {
-			return err
-		}
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(artifact.PathFor(rel))))
-		if errors.Is(err, fs.ErrNotExist) {
-			if isLibrarySource(source, rel, opts, targets) {
-				continue
+	type checkSlotResult struct {
+		problems []Problem
+		err      error
+	}
+	results := make([]checkSlotResult, len(sources))
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(sources) {
+		workers = len(sources)
+	}
+	slots := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range slots {
+				rel := sources[i]
+				source, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+				if err != nil {
+					results[i].err = err
+					continue
+				}
+				data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(artifact.PathFor(rel))))
+				if errors.Is(err, fs.ErrNotExist) {
+					if !isLibrarySource(source, rel, opts, targets) {
+						results[i].problems = append(results[i].problems, Problem{rel, "no artifact " + artifact.PathFor(rel)})
+					}
+					continue
+				}
+				if err != nil {
+					results[i].err = err
+					continue
+				}
+				shipped, err := artifact.Decode(data)
+				if err != nil {
+					results[i].problems = append(results[i].problems, Problem{rel, err.Error()})
+					continue
+				}
+				if !sameOptions(shipped.Options, want) {
+					results[i].problems = append(results[i].problems, Problem{rel, fmt.Sprintf("built with %s, config wants %s", describe(shipped.Options), describe(want))})
+					continue
+				}
+				if err := builder.Check(shipped, source); err != nil {
+					results[i].problems = append(results[i].problems, Problem{rel, err.Error()})
+				}
 			}
-			drift.Problems = append(drift.Problems, Problem{rel, "no artifact " + artifact.PathFor(rel)})
-			continue
+		}()
+	}
+	for i := range sources {
+		slots <- i
+	}
+	close(slots)
+	wg.Wait()
+	var drift DriftError
+	for _, res := range results {
+		if res.err != nil {
+			return res.err
 		}
-		if err != nil {
-			return err
-		}
-		shipped, err := artifact.Decode(data)
-		if err != nil {
-			drift.Problems = append(drift.Problems, Problem{rel, err.Error()})
-			continue
-		}
-		if !sameOptions(shipped.Options, want) {
-			drift.Problems = append(drift.Problems, Problem{rel, fmt.Sprintf("built with %s, config wants %s", describe(shipped.Options), describe(want))})
-			continue
-		}
-		if err := builder.Check(shipped, source); err != nil {
-			drift.Problems = append(drift.Problems, Problem{rel, err.Error()})
-		}
+		drift.Problems = append(drift.Problems, res.problems...)
 	}
 	if len(drift.Problems) > 0 {
 		return &drift

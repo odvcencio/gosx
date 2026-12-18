@@ -247,6 +247,8 @@ interface GIController {
     "    let baseCoord = vec3i(floor(gridFloat));",
     "    let alpha = clamp(gridFloat - vec3f(baseCoord), vec3f(0.0), vec3f(1.0));",
     "    let maxCoord = vec3i(grid) - vec3i(1);",
+    "    let outDist = max(vec3f(0.0), max(-gridFloat, gridFloat - vec3f(maxCoord)));",
+    "    let volWeight = clamp(1.0 - max(outDist.x, max(outDist.y, outDist.z)), 0.0, 1.0);",
     "    let irrOct = giOctEncode(normalize(normal));",
     "    var sumIrr = vec3f(0.0);",
     "    var sumWeight = 0.0;",
@@ -278,7 +280,7 @@ interface GIController {
     "        sumIrr += irr * w;",
     "        sumWeight += w;",
     "    }",
-    "    return sumIrr / max(sumWeight, 1e-5);",
+    "    return (sumIrr / max(sumWeight, 1e-5)) * volWeight;",
     "}",
   ].join("\n");
 

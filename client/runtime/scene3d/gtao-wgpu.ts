@@ -79,7 +79,7 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
   let aw = 0, ah = 0, fc = 0, disposed = false, dFmt = "", historyValid = false;
   let previousProj = new Float32Array(16), previousView = new Float32Array(16);
   const identity = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
-  const invProj = new Float32Array(16), temporalFloats = new Float32Array(36), paramFloats = new Float32Array(60), denoiseFloats = new Float32Array(8);
+  const invProj = new Float32Array(16), invView = new Float32Array(16), invertScratch = new Float32Array(16), mulScratch = new Float32Array(16), prevVPScratch = new Float32Array(16), defaultProj = new Float32Array(16), temporalFloats = new Float32Array(36), paramFloats = new Float32Array(60), denoiseFloats = new Float32Array(8);
 
   function ensurePipes(device: any, fmt: string) {
     if (!ls) ls = device.createSampler({ magFilter: "linear", minFilter: "linear" });
@@ -129,17 +129,18 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
       const outputFormat = opts?.outputFormat || "rgba16float", device = resources().device;
       ensurePipes(device, outputFormat); ensureTargets(device, w, h);
       fc = (fc + 1) & 1023;
-      const proj = opts?.projMatrix?.length >= 16 ? opts.projMatrix : wgpuGTAODefaultProjection(camera, w / Math.max(1, h));
-      wgpuGTAOInvertMat4(proj instanceof Float32Array ? proj : new Float32Array(proj), invProj);
+      const proj = opts?.projMatrix?.length >= 16 ? opts.projMatrix : wgpuGTAODefaultProjection(camera, w / Math.max(1, h), defaultProj);
+      wgpuGTAOInvertMat4(proj, invProj, invertScratch);
       const vm = opts?.viewMatrix?.length >= 16 ? opts.viewMatrix : identity;
       wgpuGTAOPackIntegrateParams(paramFloats, invProj, proj, vm, { effect, camera, w, h, fc, hasNR: Boolean(opts?.normalRoughnessView) });
       device.queue.writeBuffer(pb, 0, paramFloats);
-      const invView = new Float32Array(16); wgpuGTAOInvertMat4(vm instanceof Float32Array ? vm : new Float32Array(vm), invView);
-      const prevP = historyValid ? previousProj : new Float32Array(proj), prevV = historyValid ? previousView : new Float32Array(vm);
-      const prevVP = wgpuGTAOMulMat4(wgpuGTAOMulMat4(prevP, prevV), invView);
-      temporalFloats.set(invProj, 0); temporalFloats.set(prevVP, 16); temporalFloats[32] = historyValid ? 1 : 0;
+      wgpuGTAOInvertMat4(vm, invView, invertScratch);
+      const prevP = historyValid ? previousProj : proj, prevV = historyValid ? previousView : vm;
+      wgpuGTAOMulMat4(prevP, prevV, mulScratch, prevVPScratch);
+      wgpuGTAOMulMat4(mulScratch, invView, prevVPScratch, mulScratch);
+      temporalFloats.set(invProj, 0); temporalFloats.set(mulScratch, 16); temporalFloats[32] = historyValid ? 1 : 0;
       device.queue.writeBuffer(tb, 0, temporalFloats);
-      previousProj = new Float32Array(proj); previousView = new Float32Array(vm); historyValid = true;
+      previousProj.set(proj); previousView.set(vm); historyValid = true;
 
       wgpuGTAOPackDenoiseParams(denoiseFloats, effect, opts, w, h);
       device.queue.writeBuffer(db, 0, denoiseFloats);
@@ -187,16 +188,17 @@ function wgpuGTAOPackDenoiseParams(denoiseFloats: Float32Array, effect: any, opt
   denoiseFloats[7] = 1.0;
 }
 
-function wgpuGTAOMulMat4(a: Float32Array, b: Float32Array): Float32Array {
-  const out = new Float32Array(16);
+function wgpuGTAOMulMat4(a: ArrayLike<number>, b: ArrayLike<number>, out: Float32Array = new Float32Array(16), scratch: Float32Array = new Float32Array(16)): Float32Array {
+  const target = a === out || b === out ? scratch! : out;
   for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
-    out[c * 4 + r] = a[r]! * b[c * 4]! + a[4 + r]! * b[c * 4 + 1]! + a[8 + r]! * b[c * 4 + 2]! + a[12 + r]! * b[c * 4 + 3]!;
+    target[c * 4 + r] = a[r]! * b[c * 4]! + a[4 + r]! * b[c * 4 + 1]! + a[8 + r]! * b[c * 4 + 2]! + a[12 + r]! * b[c * 4 + 3]!;
   }
+  if (target !== out) out.set(target);
   return out;
 }
 
-function wgpuGTAOInvertMat4(m: Float32Array, out: Float32Array): boolean {
-  const a = new Float32Array(m); out.fill(0); for (let i = 0; i < 4; i++) out[i * 5] = 1;
+function wgpuGTAOInvertMat4(m: ArrayLike<number>, out: Float32Array, a: Float32Array = new Float32Array(16)): boolean {
+  for (let i = 0; i < 16; i++) a[i] = m[i]!; out.fill(0); for (let i = 0; i < 4; i++) out[i * 5] = 1;
   for (let i = 0; i < 4; i++) {
     let p = i; for (let r = i + 1; r < 4; r++) if (Math.abs(a[r * 4 + i]!) > Math.abs(a[p * 4 + i]!)) p = r;
     const d = a[p * 4 + i]!; if (!d) { out.set(m); return false; }
@@ -205,10 +207,11 @@ function wgpuGTAOInvertMat4(m: Float32Array, out: Float32Array): boolean {
   }
   return true;
 }
-function wgpuGTAODefaultProjection(camera: any, aspect: number): Float32Array {
+function wgpuGTAODefaultProjection(camera: any, aspect: number, out: Float32Array = new Float32Array(16)): Float32Array {
   const fov = (sceneNumber(camera?.fov, 60) * Math.PI) / 180;
   const near = Math.max(0.01, sceneNumber(camera?.near, 0.1));
   const far = Math.max(near + 1, sceneNumber(camera?.far, 1000));
   const f = 1 / Math.tan(fov * 0.5), nf = 1 / (near - far);
-  return new Float32Array([f / Math.max(0.01, aspect), 0, 0, 0, 0, f, 0, 0, 0, 0, far * nf, -1, 0, 0, far * near * nf, 0]);
+  out.set([f / Math.max(0.01, aspect), 0, 0, 0, 0, f, 0, 0, 0, 0, far * nf, -1, 0, 0, far * near * nf, 0]);
+  return out;
 }

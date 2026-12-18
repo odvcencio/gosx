@@ -317,7 +317,8 @@ const budgets = [
   // Camera-facing ribbon trails (scene/ribbon.go), loaded only by scenes that declare a ribbon. Measured 10,871 raw / 4,532 gzip / 4,048 Brotli bytes.
   { file: "bootstrap-feature-scene3d-ribbon.js", raw: 11_000, gzip: 4_700, brotli: 4_200 },
   // Projected decals and motion blur, loaded only by scenes that declare them. Measured 49,311 raw / 15,404 gzip / 14,156 Brotli bytes.
-  { file: "bootstrap-feature-scene3d-depthfx.js", raw: 49_500, gzip: 15_500, brotli: 14_200 },
+  // Wave 13 hardening: decal-gl clear-depth neighbor clamp moves exhausted raw target 49500 -> 49575 (measured 52054), allowance unchanged.
+  { file: "bootstrap-feature-scene3d-depthfx.js", raw: 49_575, gzip: 15_500, brotli: 14_200 },
   // SMAA (scene.SMAA), loaded only by scenes that declare it. Measured 14,864 raw / 5,283 gzip / 4,876 Brotli bytes; the design allows 6 kB Brotli.
   { file: "bootstrap-feature-scene3d-smaa.js", raw: 15_000, gzip: 5_300, brotli: 4_900 },
   // TAA (with the WebGL2 motion vectors), depth of field and auto exposure, one chunk
@@ -332,7 +333,8 @@ const budgets = [
   // Wave 9 next-gen rendering (gpt-6-luna): Hi-Z SSR + Bokeh DoF move exhausted gzip/brotli targets to exact passing minima under unchanged governed allowances.
   // Wave 11 Scene3D beauty overhaul (gpt-6-luna): exhausted gzip/brotli targets move to exact passing minima under unchanged governed allowances.
   // Wave 12 Scene3D rendering upgrade (gpt-6-luna): GTAO multibounce, WBOIT energy/NaN guards, and aligned motion blur move exhausted gzip/brotli targets to exact passing minima under unchanged governed allowances.
-  { file: "bootstrap-feature-scene3d-postfx-webgpu.js", raw: 118434, gzip: 35528, brotli: 32091 },
+  // Wave 13 hardening: volumetrics 3D limit clamping + GTAO scratch reuse move exhausted gzip/brotli targets 35528 -> 35686 and 32091 -> 32322 (measured 37450 / 33939), allowances unchanged.
+  { file: "bootstrap-feature-scene3d-postfx-webgpu.js", raw: 118434, gzip: 35686, brotli: 32322 },
   // 2026-12-03 TrackInstances: measured 27625 raw / 9339 gzip / 8694 Brotli bytes; targets rise by 4777 / 1115 / 870 bytes to the minimum passing values. Allowances unchanged.
   // Wave 9 next-gen rendering (gpt-6-luna): Bokeh DoF aperture highlight preservation moves exhausted brotli target to exact passing minimum under unchanged governed allowance.
   // Wave 12 Scene3D rendering upgrade (gpt-6-luna): WebGL DoF cat's-eye/bleed guard + aligned motion blur move exhausted gzip/brotli targets to exact passing minima under unchanged governed allowances.
@@ -1291,7 +1293,8 @@ const budgets = [
     // Wave 9 next-gen rendering & optimization overhaul (gpt-6-luna): exhausted gzip target moves 696630 -> 697134 (measured 713518), allowance unchanged.
     // Wave 11 Scene3D beauty overhaul (gpt-6-luna): exhausted gzip target moves 698903 -> 699498 (measured 715882), allowance unchanged.
     // Wave 12 Scene3D rendering upgrade (gpt-6-luna): exhausted gzip target moves 699498 -> 699692 (measured 716076), allowance unchanged.
-    file: "bootstrap.js", raw: 2369649, gzip: 701632,
+    // Wave 13 hardening: exhausted raw/gzip targets move 2369649 -> 2370036 and 701632 -> 701759 (measured 2435572 / 718143), allowances unchanged.
+    file: "bootstrap.js", raw: 2370036, gzip: 701759,
     // 2026-11-09 Selena scene lighting: bootstrap.js carries the Selena lighting module inline; brotli measures 480983 bytes; only this exhausted target moves (463596 -> 464599), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured bootstrap.js brotli 494026; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: bootstrap.js brotli measures 484107 bytes; only this exhausted target moves (464599 -> 467723), allowance unchanged.
@@ -1347,7 +1350,8 @@ const budgets = [
     // 7 December 2026 (WebGPU startup optimizations, GPU pacing, review fixes): measured bootstrap.js.br brotli 573005; exact passing minimum.
     // NeDO deformables native Selena/PBR pass routing: measured bootstrap.js.br brotli 573358 against hard limit 573154; only exhausted target rises (+204), allowance unchanged.
     // Retaining the original mesh for deformable Selena attributes measures 573421 B Brotli.
-    brotli: 563370 },
+    // Wave 13 hardening: exhausted brotli target moves 563370 -> 563581 (measured 579965), allowance unchanged.
+    brotli: 563581 },
   // Bumped raw 124_000 -> 126_000, gzip 34_000 -> 35_000, brotli 29_000 ->
   // 30_000 for the same generic region/action/stream contracts. Bumped raw
   // 126_000 -> 129_000 for the core request transport bridge. Bumped raw
@@ -2758,7 +2762,8 @@ const budgets = [
   // measurement rounded up to 100 bytes.
   // v0.62+ capabilities exact minima (streaming SSR + AOT WASM loader/hydration).
   // v0.64.0 runtime TS/optimization bundle: gzip 6921 -> 6925, exact passing minimum.
-  { file: "bootstrap-feature-islands.js", raw: 20906, gzip: 6925, brotli: 6325 },
+  // Wave 13 hardening: AOT fallback SHA-256 verification moves exhausted raw/gzip/brotli targets 20906 -> 21290, 6925 -> 7062, 6325 -> 6415 (measured 23338 / 8086 / 7439), allowances unchanged.
+  { file: "bootstrap-feature-islands.js", raw: 21290, gzip: 7062, brotli: 6415 },
   // Wave 1 M3: drag handles, style binds, tabs and collapsible.
   // Measured 12976 / 5007 / 4598; delta +8539 / +3031 / +2821
   // from M2's 4437 / 1976 / 1777. M2 targets 4900 / 2200 / 2000

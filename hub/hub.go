@@ -18,6 +18,7 @@ import (
 	"log"
 	"net/http"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -437,6 +438,10 @@ func sameOrigin(r *http.Request, require bool) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
 		return !require
+	}
+	isTLS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	if isTLS {
+		return origin == "https://"+r.Host
 	}
 	return origin == "http://"+r.Host || origin == "https://"+r.Host
 }

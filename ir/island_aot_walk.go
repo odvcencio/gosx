@@ -14,6 +14,11 @@ func aotWalkSource(src *Program, root Component) (map[string]bool, error) {
 	active := map[NodeID]bool{}
 	heights := map[NodeID]int{}
 	var visit func(NodeID, int) error
+	byName := make(map[string][]*Component, len(src.Components))
+	for i := range src.Components {
+		comp := &src.Components[i]
+		byName[comp.Name] = append(byName[comp.Name], comp)
+	}
 	visit = func(id NodeID, depth int) error {
 		if int(id) >= len(src.Nodes) || depth > 64 || active[id] {
 			return fmt.Errorf("invalid source node graph at %d", id)
@@ -61,7 +66,7 @@ func aotWalkSource(src *Program, root Component) (map[string]bool, error) {
 			}
 		}
 		if n.Kind == NodeComponent && !n.IsSyntheticConditional() {
-			for _, callee := range src.Components {
+			for _, callee := range byName[n.Tag] {
 				if callee.Name == n.Tag {
 					names[callee.Name] = true
 					if err := edge(callee.Root); err != nil {

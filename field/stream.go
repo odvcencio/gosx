@@ -19,14 +19,18 @@ type streamState struct {
 	topics map[*hub.Hub]map[string]*topicState
 }
 
+type fieldSubscriber struct {
+	send chan<- *Field
+	receive <-chan *Field
+}
 type topicState struct {
 	// mu serializes one publish end to end (baseline selection, encoding,
 	// delivery, baseline commit) so concurrent publishers on a topic
 	// cannot emit deltas against the same predecessor.
 	mu          sync.Mutex
-	last        *Field          // privately owned reconstruction of the last publish (delta base)
-	subscribers []chan<- *Field // local in-process subscribers, guarded by mu
-	resync      bool            // a subscriber joined since the last publish; next auto publish is a keyframe
+	last        *Field
+	subscribers []fieldSubscriber
+	resync      bool
 }
 
 var streams = &streamState{topics: make(map[*hub.Hub]map[string]*topicState)}
@@ -210,9 +214,9 @@ func quantizeAndDispatchLocked(state *topicState, f *Field, opts QuantizeOptions
 		state.resync = false
 	}
 
-	for _, ch := range state.subscribers {
+	for _, subscriber := range state.subscribers {
 		select {
-		case ch <- decoded:
+		case subscriber.send <- decoded:
 		default:
 			// Drop if the subscriber is slow; never block the publisher.
 		}
@@ -232,6 +236,22 @@ func decodeForSubscriber(q *Quantized, base *Field) (*Field, error) {
 	return q.DecompressChecked()
 }
 
+// UnsubscribeField removes a channel returned by SubscribeField from future
+// dispatches. The channel is not closed; callers may continue draining buffered fields.
+func UnsubscribeField(h *hub.Hub, topic string, ch <-chan *Field) {
+	state := topicStateFor(h, topic)
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	for i, subscriber := range state.subscribers {
+		if subscriber.receive == ch {
+			copy(state.subscribers[i:], state.subscribers[i+1:])
+			state.subscribers[len(state.subscribers)-1] = fieldSubscriber{}
+			state.subscribers = state.subscribers[:len(state.subscribers)-1]
+			return
+		}
+	}
+}
+
 // SubscribeField returns a channel that receives every field published to
 // the topic on the given hub. The channel is buffered (size 4); if a
 // subscriber is slow, updates are dropped to avoid blocking publishers.
@@ -240,16 +260,12 @@ func decodeForSubscriber(q *Quantized, base *Field) (*Field, error) {
 // Subscriptions are scoped to the (hub, topic) pair. Calling SubscribeField
 // twice on the same hub/topic returns two independent channels.
 //
-// Subscriptions are permanent for the lifetime of the process — there is no
-// unsubscribe API yet. Use this for long-lived consumers (rendering loops,
-// sim-state mirrors). Short-lived subscribers will leak channels and grow
-// the per-topic dispatch list. A cancellation API will be added in a
-// follow-up if/when needed.
+// Subscriptions are removed with UnsubscribeField when no longer needed.
 func SubscribeField(h *hub.Hub, topic string) <-chan *Field {
 	ch := make(chan *Field, 4)
 	state := topicStateFor(h, topic)
 	state.mu.Lock()
-	state.subscribers = append(state.subscribers, ch)
+	state.subscribers = append(state.subscribers, fieldSubscriber{send: ch, receive: ch})
 	if state.last != nil {
 		// Late joiner: hand over the current baseline now, and make the
 		// next automatic publish a keyframe for wire receivers, which

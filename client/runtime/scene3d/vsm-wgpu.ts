@@ -257,12 +257,13 @@ interface VSMController {
         let minV = 1.0;
         let maxV = 0.0;
         let anyFront = false;
+        let crossesNear = false;
 
         for (let ix = 0; ix < 2; ix++) {
           for (let iy = 0; iy < 2; iy++) {
             for (let iz = 0; iz < 2; iz++) {
               const clip = projectWorldPoint(light.viewProj, xs[ix]!, ys[iy]!, zs[iz]!);
-              if (clip[3] <= 1e-5) continue;
+              if (clip[3] <= 0) { crossesNear = true; continue; }
               anyFront = true;
               const ndcX = clip[0] / clip[3];
               const ndcY = clip[1] / clip[3];
@@ -275,7 +276,9 @@ interface VSMController {
             }
           }
         }
-        if (!anyFront || maxU < 0 || minU > 1 || maxV < 0 || minV > 1) continue;
+        if (crossesNear) {
+          minU = 0; maxU = 1; minV = 0; maxV = 1;
+        } else if (!anyFront || maxU < 0 || minU > 1 || maxV < 0 || minV > 1) continue;
         const vx0 = Math.max(0, Math.min(vPagesAxis - 1, Math.floor(minU * vPagesAxis)));
         const vx1 = Math.max(0, Math.min(vPagesAxis - 1, Math.floor(maxU * vPagesAxis)));
         const vy0 = Math.max(0, Math.min(vPagesAxis - 1, Math.floor(minV * vPagesAxis)));
@@ -335,15 +338,16 @@ interface VSMController {
       const perLight = vPagesAxis * vPagesAxis;
       const out = pageTableScratch;
       out.fill(0);
+      const lightLimit = Math.max(0, Math.min(VSM_MAX_LIGHTS, maxLights | 0));
       for (let i = 0; i < slots.length; i++) {
         const s = slots[i]!;
-        if (!s.allocated || s.lightId < 0 || s.lightId >= maxLights) continue;
+        if (!s.allocated || s.lightId < 0 || s.lightId >= lightLimit) continue;
         let entry = PAGE_VALID_BIT | ((s.physY & 0xfff) << 12) | (s.physX & 0xfff);
         if (s.dirty) entry |= PAGE_DIRTY_BIT;
         if (s.staticCached) entry |= PAGE_STATIC_CACHED_BIT;
         out[s.lightId * perLight + s.vy * vPagesAxis + s.vx] = entry >>> 0;
       }
-      return out;
+      return pageTableScratch.subarray(0, lightLimit * perLight);
     }
 
     function translate(lightId: number, virtualU: number, virtualV: number, mip = 0) {

@@ -341,7 +341,10 @@ const WGSL_NRC_APPLY = [
     let queryBindGroups = new Map<any, Map<any, any>>();
     const queryBindGroup = (queriesBuf: any, resultsBuf: any) => {
       let byResults = queryBindGroups.get(queriesBuf);
-      if (!byResults) queryBindGroups.set(queriesBuf, byResults = new Map());
+      if (!byResults) {
+        if (queryBindGroups.size >= 64) queryBindGroups.clear();
+        queryBindGroups.set(queriesBuf, byResults = new Map());
+      }
       let bg = byResults.get(resultsBuf);
       if (!bg) {
         bg = device.createBindGroup({ label: "nrc-query-bg", layout: queryPipe.getBindGroupLayout(0), entries: [
@@ -349,6 +352,7 @@ const WGSL_NRC_APPLY = [
           { binding: 2, resource: { buffer: weightsBuf } }, { binding: 3, resource: { buffer: queriesBuf } },
           { binding: 4, resource: { buffer: resultsBuf } },
         ] });
+        if (byResults.size >= 64) byResults.clear();
         byResults.set(resultsBuf, bg);
       }
       return bg;
@@ -388,6 +392,7 @@ const WGSL_NRC_APPLY = [
           { binding: 2, resource: { buffer: weightsBuf } }, { binding: 3, resource: { buffer: samplesBuf } },
           { binding: 4, resource: { buffer: hashGradsBuf } }, { binding: 5, resource: { buffer: mlpGradsBuf } },
         ] });
+        if (trainBindGroups.size >= 64) trainBindGroups.clear();
         trainBindGroups.set(samplesBuf, bg);
       }
       const pass = encoder.beginComputePass({ label: "nrc-train-pass" });
@@ -424,6 +429,8 @@ const WGSL_NRC_APPLY = [
     const dispose = () => {
       if (disposed) return;
       disposed = true;
+      queryBindGroups.clear();
+      trainBindGroups.clear();
       queryUniformBuf?.destroy?.();
       trainUniformBuf?.destroy?.();
       hashBuf?.destroy?.();

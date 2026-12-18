@@ -151,6 +151,7 @@ const VOL_EXTRA_FLOATS = 24;
       rawT = rawV = intT = intV = null; hT = [null, null]; hV = [null, null]; clearBGs();
     }
     function ensureVols(device: any, g: [number, number, number]) {
+      g = volClampGrid(device, g);
       if (rawT && grid[0] === g[0] && grid[1] === g[1] && grid[2] === g[2]) return;
       dropVols();
       [rawT, rawV] = mk3d(device, "raw", g, 0); [intT, intV] = mk3d(device, "integrated", g, 0);
@@ -270,6 +271,25 @@ function volNormalizeGrid(cfg: VolumetricConfigInput): [number, number, number] 
   const gw = Math.min(512, Math.max(8, (cfg.gridWidth || 160) | 0));
   const gh = Math.min(256, Math.max(8, (cfg.gridHeight || 90) | 0));
   const gd = Math.min(256, Math.max(8, (cfg.gridDepth || 64) | 0));
+  return [gw, gh, gd];
+}
+
+function volClampGrid(device: any, g: [number, number, number]): [number, number, number] {
+  const maxDim = Math.max(1, Number(device?.limits?.maxTextureDimension3D) || 256);
+  let [gw, gh, gd] = g.map((v) => Math.max(1, Math.min(maxDim, Math.floor(v)))) as [number, number, number];
+  const maxFroxels = 256 * 128 * 128;
+  const count = gw * gh * gd;
+  if (count > maxFroxels) {
+    const scale = Math.cbrt(maxFroxels / count);
+    gw = Math.max(1, Math.floor(gw * scale));
+    gh = Math.max(1, Math.floor(gh * scale));
+    gd = Math.max(1, Math.floor(gd * scale));
+    while (gw * gh * gd > maxFroxels) {
+      if (gw >= gh && gw >= gd) gw--;
+      else if (gh >= gd) gh--;
+      else gd--;
+    }
+  }
   return [gw, gh, gd];
 }
 

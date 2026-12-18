@@ -110,7 +110,13 @@ type Doc struct {
 	// BenchmarkTextTypeCharCommitted shows the committed cost.
 	pending        []Op
 	pendingPatches []Patch
-	changeHooks    []func([]Patch)
+	changeHooks    []changeHookEntry
+	nextHookID     uint64
+}
+
+type changeHookEntry struct {
+	id uint64
+	fn func([]Patch)
 }
 
 var fallbackActorSeq atomic.Uint64
@@ -706,11 +712,22 @@ func (d *Doc) Merge(other *Doc) error {
 		}
 		patches = append(patches, applied...)
 	}
-	hooks = append([]func([]Patch){}, d.changeHooks...)
+	hooks = d.snapshotHooksLocked()
 	d.mu.Unlock()
 
 	fireHooks(hooks, patches)
 	return nil
+}
+
+func (d *Doc) snapshotHooksLocked() []func([]Patch) {
+	if len(d.changeHooks) == 0 {
+		return nil
+	}
+	out := make([]func([]Patch), len(d.changeHooks))
+	for i, e := range d.changeHooks {
+		out[i] = e.fn
+	}
+	return out
 }
 
 func (d *Doc) Fork() (*Doc, error) {
@@ -858,7 +875,7 @@ func (d *Doc) ReceiveSyncMessage(state *crdtsync.State, msg []byte) error {
 		}
 	}
 	state.MarkPeerBloom(decoded.Bloom)
-	hooks = append([]func([]Patch){}, d.changeHooks...)
+	hooks = d.snapshotHooksLocked()
 	d.mu.Unlock()
 
 	fireHooks(hooks, patches)
@@ -866,9 +883,30 @@ func (d *Doc) ReceiveSyncMessage(state *crdtsync.State, msg []byte) error {
 }
 
 func (d *Doc) OnChange(fn func(patches []Patch)) {
+	d.OnChangeCancel(fn)
+}
+
+func (d *Doc) OnChangeCancel(fn func(patches []Patch)) func() {
+	if fn == nil {
+		return func() {}
+	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.changeHooks = append(d.changeHooks, fn)
+	d.nextHookID++
+	id := d.nextHookID
+	d.changeHooks = append(d.changeHooks, changeHookEntry{id: id, fn: fn})
+	d.mu.Unlock()
+	return func() {
+		d.mu.Lock()
+		for i, e := range d.changeHooks {
+			if e.id == id {
+				copy(d.changeHooks[i:], d.changeHooks[i+1:])
+				d.changeHooks[len(d.changeHooks)-1] = changeHookEntry{}
+				d.changeHooks = d.changeHooks[:len(d.changeHooks)-1]
+				break
+			}
+		}
+		d.mu.Unlock()
+	}
 }
 
 func (d *Doc) ActorID() ActorID {
@@ -917,7 +955,7 @@ func (d *Doc) commitPendingLocked(msg, changeGroupID string) ([]func([]Patch), [
 	patches := append([]Patch(nil), d.pendingPatches...)
 	d.pending = nil
 	d.pendingPatches = nil
-	hooks := append([]func([]Patch){}, d.changeHooks...)
+	hooks := d.snapshotHooksLocked()
 	return hooks, patches, hash, nil
 }
 
