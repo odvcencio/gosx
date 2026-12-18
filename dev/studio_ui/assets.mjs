@@ -95,6 +95,7 @@ export class LocalAssets {
     if (!Number.isSafeInteger(byteBudget) || byteBudget < 0) throw new RangeError('invalid byte budget');
     this.byteBudget = byteBudget;
     this.assets = [];
+    this.files = new Map();
     this.pendingBytes = 0;
     this.disposed = false;
   }
@@ -111,6 +112,7 @@ export class LocalAssets {
       const metadata = inspectDrop(data, file.name);
       const url = URL.createObjectURL(file);
       const record = { ...metadata, url };
+      this.files.set(url, file);
       this.assets.unshift(record);
       return { ...record };
     } finally {
@@ -120,10 +122,13 @@ export class LocalAssets {
 
   list() { return this.assets.map(asset => ({ ...asset })); }
 
+  file(url) { return this.files.get(url); }
+
   remove(url) {
     const index = this.assets.findIndex(asset => asset.url === url);
     if (index < 0) return false;
     const [asset] = this.assets.splice(index, 1);
+    this.files.delete(asset.url);
     URL.revokeObjectURL(asset.url);
     return true;
   }
@@ -132,6 +137,7 @@ export class LocalAssets {
     if (this.disposed) return;
     this.disposed = true;
     for (const asset of this.assets) URL.revokeObjectURL(asset.url);
+    this.files.clear();
     this.assets.length = 0;
   }
 }

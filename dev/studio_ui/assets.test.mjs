@@ -61,12 +61,17 @@ test('LocalAssets revokes each imported object URL once', async t => {
   const assets = new LocalAssets(20);
   await assert.rejects(assets.add(file('bad.png', enc.encode('bad'))));
   assert.equal(created, 0);
-  const a = await assets.add(file('a.png', png));
+  const local = file('a.png', png);
+  const a = await assets.add(local);
+  assert.equal(assets.file(a.url), local);
   const b = await assets.add(file('b.png', png));
   assert.deepEqual(assets.list().map(x => x.url), [b.url, a.url]);
   assert.equal(assets.remove(a.url), true);
+  assert.equal(assets.file(a.url), undefined);
+  assert.equal(assets.file(b.url).name, 'b.png');
   assert.deepEqual(revoked, [a.url]);
   assets.dispose(); assets.dispose();
+  assert.equal(assets.file(b.url), undefined);
   assert.deepEqual(revoked, [a.url, b.url]);
   await assert.rejects(assets.add(file('c.png', png)));
 });
