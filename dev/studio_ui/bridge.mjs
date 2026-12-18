@@ -94,6 +94,7 @@ export function openScene(win, id = '') {
       return {snapshot: snap, telemetry: tel, stats: mount?.__gosxScene3DWebGPUStats || null};
     },
     edit,
+    canSeek() { return typeof mountFor(snapshot())?.__gosxScene3DHandle?.setAnimationClock === 'function'; },
     seek(seconds) {
       if (!finite(seconds) || seconds<0) throw new RangeError('Invalid animation time');
       const handle=mountFor(snapshot())?.__gosxScene3DHandle;

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GoSX Studio</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/gosx/dev/studio/node-editor.css">
+<link rel="stylesheet" href="/gosx/dev/studio/timeline.css">
+<link rel="stylesheet" href="/gosx/dev/studio/profiler.css">
+<link rel="stylesheet" href="/gosx/dev/studio/studio.css">
+</head>
+<body>
+<svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 2 21 7V17L12 22 3 17V7L12 2ZM3 7 12 12 21 7M12 12V22M7.5 4.5 16.5 9.5"/></symbol>
+<symbol id="i-box" viewBox="0 0 24 24"><path d="M4 4H20V20H4ZM4 10H20M10 10V20"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><path d="M16 12A4 4 0 1 1 8 12a4 4 0 1 1 8 0ZM12 2V5M12 19V22M2 12H5M19 12H22M5 5 7 7M17 17 19 19M5 19 7 17M17 7 19 5"/></symbol>
+<symbol id="i-sphere" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 3C6 6 6 18 12 21M12 3C18 6 18 18 12 21M3 12Q12 18 21 12"/></symbol>
+<symbol id="i-material" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM7 13C7 8 10 7 13 7M5 17 18 5"/></symbol>
+<symbol id="i-slide" viewBox="0 0 24 24"><path d="M3 6H8M13 6H21M3 18H13M18 18H21M8 4H13V8H8ZM13 16H18V20H13Z"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M2 6V18Q2 20 4 20H20Q22 20 22 18V9Q22 7 20 7H12L10 4H4Q2 4 2 6ZM2 10H22"/></symbol>
+<symbol id="i-timeline" viewBox="0 0 24 24"><path d="M3 4H21M3 11H21M3 18H21M9 2V22M14 9 16 11 14 13 12 11Z"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12H19M12 5V19"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="M6 9 12 15 18 9"/></symbol>
+<symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 5 3 11 9 17M3 11H15C20 11 21 14 21 19"/></symbol>
+<symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 5 21 11 15 17M21 11H9C4 11 3 14 3 19"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><path d="M17 10A7 7 0 1 1 3 10 7 7 0 1 1 17 10ZM15 15 21 21"/></symbol>
+<symbol id="i-frame" viewBox="0 0 24 24"><path d="M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15M16 12A4 4 0 1 1 8 12 4 4 0 1 1 16 12Z"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 4H20V20H4ZM4 10H20M4 15H20M10 4V20M15 4V20"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3H16L21 8V21H3V3ZM7 3V10H16V3M7 21V14H17V21"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M5 5 19 19M5 19 19 5"/></symbol>
+<symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3V16M6 10 12 16 18 10M3 15V21H21V15"/></symbol>
+<symbol id="i-move" viewBox="0 0 24 24"><path d="M12 3V21M3 12H21M9 6 12 3 15 6M9 18 12 21 15 18M6 9 3 12 6 15M18 9 21 12 18 15"/></symbol>
+<symbol id="i-rotate" viewBox="0 0 24 24"><path d="M5 5V11H11M5 11A8 8 0 1 1 8 18"/></symbol>
+<symbol id="i-camera" viewBox="0 0 24 24"><path d="M3 6H15V18H3ZM15 10 21 6V18L15 14"/></symbol>
+<symbol id="i-shader" viewBox="0 0 24 24"><path d="M3 3H9V9H3ZM15 15H21V21H15ZM15 3H21V9H15ZM9 6H15M6 9V14Q6 18 10 18H15"/></symbol>
+<symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3V21H21M7 16V12M12 16V6M17 16V9"/></symbol>
+<symbol id="i-show" viewBox="0 0 24 24"><path d="M2 12Q12-2 22 12 12 26 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z"/></symbol>
+<symbol id="i-group" viewBox="0 0 24 24"><path d="M12 8A4 4 0 1 1 4 8 4 4 0 1 1 12 8ZM1 21A7 6 0 0 1 15 21M16 5Q22 8 16 12M17 15Q22 16 22 21"/></symbol>
+<symbol id="i-import" viewBox="0 0 24 24"><path d="M12 17V3M6 9 12 3 18 9M3 16V21H21V16"/></symbol>
+<symbol id="i-project" viewBox="0 0 24 24"><path d="M12 5V3H3V12H5M12 19V21H21V12H19M7 7H17V17H7Z"/></symbol></svg>
+<header>
+  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 1 30 9 16 17 2 9Z" fill="#ffb782"/><path d="M2 12 14 19V31L2 24Z" fill="#fc8349"/><path d="M18 19 30 12V24L18 31Z" fill="#e45d29"/><path d="M16 6 21.5 9 16 12 10.5 9Z" fill="#202124"/></svg>GoSX <span>Studio</span></div>
+  <button id="open" title="Open project" aria-label="Open project" class="project"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg><span>Material study</span></button>
+  <nav aria-label="Workspace">
+    <button data-mode="scene" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg>Scene</button>
+    <button data-mode="material" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-shader"/></svg>Material</button>
+    <button data-mode="frame" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg>Frame</button>
+  </nav>
+  <div class="actions">
+    <button id="undo" title="Undo (Ctrl Z)" aria-label="Undo (Ctrl Z)" disabled><svg class="icon" aria-hidden="true"><use href="#i-undo"/></svg></button><button id="redo" title="Redo (Ctrl Shift Z)" aria-label="Redo (Ctrl Shift Z)" disabled><svg class="icon" aria-hidden="true"><use href="#i-redo"/></svg></button>
+    <button id="share" title="Sync editor tabs" aria-label="Sync editor tabs" ><svg class="icon" aria-hidden="true"><use href="#i-group"/></svg></button><button id="export" title="Export patch or preview" aria-label="Export patch or preview" ><svg class="icon" aria-hidden="true"><use href="#i-export"/></svg><span>Export</span></button>
+    <button id="save" title="Save changes (Ctrl S)" aria-label="Save changes (Ctrl S)" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-save"/></svg><span>Save</span></button>
+  </div>
+</header>
+<div class="mobTabs" aria-label="Panels">
+  <button data-pane="hierarchy"><svg class="icon" aria-hidden="true"><use href="#i-box"/></svg>Scene</button>
+  <button data-pane="stage" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg>Viewport</button>
+  <button data-pane="properties"><svg class="icon" aria-hidden="true"><use href="#i-slide"/></svg>Inspector</button>
+</div>
+<main>
+  <aside id="hierarchy">
+    <section id="sceneTree">
+      <div class="row bar"><h2>Hierarchy</h2><span class="count" id="nodeCount"></span><button id="import" title="Import local assets" aria-label="Import local assets" ><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button></div>
+      <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" aria-label="Find an object" id="filter" placeholder="Find an object" spellcheck="false" autocomplete="off"></label>
+      <select id="surfaces" aria-label="Scene surface" hidden></select>
+      <div id="rootName"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg><svg class="icon" aria-hidden="true"><use href="#i-project"/></svg><b>Material study</b></div>
+      <div id="tree" aria-label="Scene objects"></div>
+    </section>
+    <section class="assetDock">
+      <div class="row bar"><h2>Assets</h2><span class="count" id="assetCount"></span><button id="refresh" title="Refresh project assets" aria-label="Refresh project assets" ><svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg></button></div>
+      <div id="assets"></div>
+      <input id="files" type="file" multiple accept=".glb,.ply,.splat,.png,.jpg,.jpeg,.webp,.json" hidden>
+      <button id="drop"><svg class="icon" aria-hidden="true"><use href="#i-import"/></svg><span>Import assets</span><small>GLB, PLY, SPLAT or images</small></button>
+    </section>
+  </aside>
+  <section id="center" aria-label="Scene workspace">
+    <div class="row bar stagebar">
+      <label class="row"><svg class="icon" aria-hidden="true"><use href="#i-cube"/></svg><select id="view" aria-label="Viewport shading"><option>Shaded</option><option>Wireframe</option><option>Physics</option></select></label>
+      <span class="dim" id="size"></span>
+      <div class="push"></div>
+      <button id="grid" title="Toggle floor grid" aria-label="Toggle floor grid" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-grid"/></svg></button>
+      <button id="fit" title="Frame selection (F)" aria-label="Frame selection (F)" ><svg class="icon" aria-hidden="true"><use href="#i-frame"/></svg></button>
+      <button id="detach" title="Return to material study" aria-label="Return to material study" hidden><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div id="viewport">
+      <canvas id="stage" width="900" height="720" aria-label="Material study. Drag to rotate and scroll to zoom." tabindex="0"></canvas>
+      <iframe id="project" title="Project scene" hidden></iframe>
+      <canvas id="spatial" aria-label="Top-down world preview" hidden></canvas>
+      <div class="corner"><strong id="viewName">Perspective</strong><span id="viewSub"></span></div>
+      <div id="gizmo" aria-label="Object orientation"><svg viewBox="0 0 84 84"><g id="axis"></g></svg></div>
+      <div id="viewportHint">Drag to rotate<span></span>Scroll to zoom</div>
+      <div id="load" role="status" hidden></div>
+    </div>
+    <section id="material" hidden>
+      <div id="graph"></div>
+      <div id="playground">
+        <div class="bar row"><h2>Shader preview</h2><button id="language">GLSL</button><button id="compile">Run</button></div>
+        <canvas id="preview" aria-label="Compiled surface preview"></canvas>
+        <textarea id="code" spellcheck="false" aria-label="Surface shader"></textarea>
+        <output id="shaderStatus"></output>
+      </div>
+    </section>
+    <div id="timeline"></div>
+  </section>
+  <aside id="properties">
+    <div class="row bar"><h2>Inspector</h2><div class="push"></div><button id="reset" title="Reset selected object" aria-label="Reset selected object" ><svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg></button></div>
+    <div id="params"></div>
+    <div id="profiler" hidden></div>
+  </aside>
+</main>
+<footer><span id="status" role="status">Loading renderer…</span><span id="peers"></span><span class="push"></span><span id="counts"></span><span id="backend"></span></footer>
+<dialog id="dialog">
+  <div class="row"><h1></h1><span class="push"></span><button id="close" title="Close dialog" aria-label="Close dialog" ><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  <form id="form"><div id="dialogBody"></div><p id="alert" role="alert"></p><div class="row"><span class="push"></span><button type="button" id="cancel">Cancel</button><button type="submit" class="primary" id="accept"></button></div></form>
+</dialog>
+<script type="module" src="/gosx/dev/studio/app.mjs"></script>
+</body></html>

@@ -198,6 +198,9 @@ type ProjectAsset struct {
 	URL   string `json:"url"`
 }
 
+// ErrNoAssetDirectory reports a project with no public or assets directory.
+var ErrNoAssetDirectory = errors.New("not a GoSX project root: public/ or assets/ directory required")
+
 // ErrAssetScanTruncated indicates that the listing was safely capped; the returned slice is partial.
 var ErrAssetScanTruncated = errors.New("project asset scan truncated")
 
@@ -274,7 +277,7 @@ func ListProjectAssets(rootDir string, limit int) ([]ProjectAsset, error) {
 		}
 	}
 	if !foundRoot {
-		return nil, errors.New("not a GoSX project root: public/ or assets/ directory required")
+		return nil, ErrNoAssetDirectory
 	}
 	sort.Slice(assets, func(i, j int) bool {
 		if assets[i].Kind != assets[j].Kind {
