@@ -47,19 +47,18 @@ func (f *Field) QuantizeChecked(opts QuantizeOptions) (*Quantized, error) {
 		return nil, fieldError("field.Quantize", "BitWidth must be 4..8, got %d", opts.BitWidth)
 	}
 
-	source := f
 	isDelta := false
+	var reference *Field
 	if opts.DeltaAgainst != nil {
 		if err := validateSameShape("field.Quantize", f, opts.DeltaAgainst); err != nil {
 			return nil, err
 		}
-		source = subtractFields(f, opts.DeltaAgainst)
+		reference = opts.DeltaAgainst
 		isDelta = true
 	}
 
-	mins, maxs := perComponentRange(source)
-	indices := quantizeIndices(source, mins, maxs, opts.BitWidth)
-	packed := packBits(indices, opts.BitWidth)
+	mins, maxs := perComponentRangeAgainst(f, reference)
+	packed := quantizePacked(f, reference, mins, maxs, opts.BitWidth)
 
 	q := &Quantized{
 		Resolution: f.Resolution,
@@ -72,8 +71,7 @@ func (f *Field) QuantizeChecked(opts QuantizeOptions) (*Quantized, error) {
 		IsDelta:    isDelta,
 	}
 	if opts.PreviewBits > 0 && opts.PreviewBits < opts.BitWidth {
-		previewIdx := quantizeIndices(source, mins, maxs, opts.PreviewBits)
-		q.Preview = packBits(previewIdx, opts.PreviewBits)
+		q.Preview = quantizePacked(f, reference, mins, maxs, opts.PreviewBits)
 		q.PreviewBits = opts.PreviewBits
 	}
 	return q, nil
@@ -175,16 +173,26 @@ func ApplyDeltaChecked(reference *Field, q *Quantized) (*Field, error) {
 
 // perComponentRange returns the min and max for each component across the field.
 func perComponentRange(f *Field) (mins, maxs []float32) {
+	return perComponentRangeAgainst(f, nil)
+}
+
+func perComponentRangeAgainst(f, reference *Field) (mins, maxs []float32) {
 	mins = make([]float32, f.Components)
 	maxs = make([]float32, f.Components)
+	value := func(i int) float32 {
+		if reference != nil {
+			return f.Data[i] - reference.Data[i]
+		}
+		return f.Data[i]
+	}
 	for c := 0; c < f.Components; c++ {
-		mins[c] = f.Data[c]
-		maxs[c] = f.Data[c]
+		mins[c] = value(c)
+		maxs[c] = mins[c]
 	}
 	want, _ := checkedElementCount(f.Resolution, f.Components)
-	for i := 0; i < int(want); i += f.Components {
+	for i := f.Components; i < int(want); i += f.Components {
 		for c := 0; c < f.Components; c++ {
-			v := f.Data[i+c]
+			v := value(i + c)
 			if v < mins[c] {
 				mins[c] = v
 			}
@@ -194,6 +202,42 @@ func perComponentRange(f *Field) (mins, maxs []float32) {
 		}
 	}
 	return
+}
+
+// quantizePacked streams component-major indices directly into their wire
+// bytes. In particular, delta input is subtracted as it is visited, avoiding
+// both a temporary float field and the full temporary index array.
+func quantizePacked(f, reference *Field, mins, maxs []float32, bitWidth int) []byte {
+	levels := (1 << uint(bitWidth)) - 1
+	totalVoxels := f.Resolution[0] * f.Resolution[1] * f.Resolution[2]
+	out := make([]byte, (totalVoxels*f.Components*bitWidth+7)/8)
+	bitPos := 0
+	for c := 0; c < f.Components; c++ {
+		span := float64(maxs[c]) - float64(mins[c])
+		scale := 0.0
+		if span > 0 {
+			scale = float64(levels) / span
+		}
+		for v := 0; v < totalVoxels; v++ {
+			value := f.Data[v*f.Components+c]
+			if reference != nil {
+				value -= reference.Data[v*f.Components+c]
+			}
+			idx := int((float64(value)-float64(mins[c]))*scale + 0.5)
+			if idx < 0 {
+				idx = 0
+			} else if idx > levels {
+				idx = levels
+			}
+			for b := 0; b < bitWidth; b++ {
+				if idx&(1<<uint(b)) != 0 {
+					out[bitPos/8] |= 1 << uint(bitPos%8)
+				}
+				bitPos++
+			}
+		}
+	}
+	return out
 }
 
 // quantizeIndices maps each value to its bin index. Output is deinterleaved:

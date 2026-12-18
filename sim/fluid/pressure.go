@@ -76,9 +76,9 @@ type ProjectionOptions struct {
 	Iterations int
 	// Tolerance is the absolute RMS divergence target, default 1e-5.
 	Tolerance float32
-	// CoarseBlockSize enables a cached two-level preconditioner with a
-	// Galerkin coarse solve. Zero disables the coarse correction. If the
-	// coarse graph exceeds 512 nodes, only the fine preconditioner is used.
+	// CoarseBlockSize enables a cached geometric coarse correction. If the
+	// coarse graph exceeds 512 nodes, the solver increases the block size
+	// deterministically until the coarse solve fits.
 	CoarseBlockSize int
 	// FineRelaxation selects symmetric successive over-relaxation (SSOR)
 	// for a value strictly between zero and two. Zero uses the diagonal.
@@ -260,6 +260,19 @@ func (g *Grid) Project(opts ProjectionOptions) (ProjectionStats, error) {
 		opts.CoarseWeight = 1
 	}
 	coarse := g.coarsePreconditioner(opts.CoarseBlockSize)
+	// Keep the Galerkin solve bounded, but do not silently drop the coarse
+	// correction for large grids. Larger geometric blocks deterministically
+	// reduce its node count below the direct-solve limit.
+	if coarse == nil && opts.CoarseBlockSize > 0 {
+		blockSize := opts.CoarseBlockSize
+		for blockSize <= int(^uint(0)>>1)/2 {
+			blockSize *= 2
+			coarse = g.coarsePreconditioner(blockSize)
+			if coarse != nil {
+				break
+			}
+		}
+	}
 	stats.UsedCoarse = coarse != nil
 	// Solve below the published threshold to leave room for cancellation
 	// when pressure gradients are rounded back to float32 face velocities.

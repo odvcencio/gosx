@@ -156,7 +156,7 @@ func Build(mesh Mesh, opts Options) (Result, error) {
 		bx, by, bz := float64(mesh.Positions[i1*3+0]), float64(mesh.Positions[i1*3+1]), float64(mesh.Positions[i1*3+2])
 		cx, cy, cz := float64(mesh.Positions[i2*3+0]), float64(mesh.Positions[i2*3+1]), float64(mesh.Positions[i2*3+2])
 
-		mx, my, mz := (ax+bx+cx)/3.0, (ay+by+cz)/3.0, (az+bz+cz)/3.0
+		mx, my, mz := (ax+bx+cx)/3.0, (ay+by+cy)/3.0, (az+bz+cz)/3.0
 		if mx < minX {
 			minX = mx
 		}
@@ -313,12 +313,35 @@ func Build(mesh Mesh, opts Options) (Result, error) {
 
 			invCount := 1.0 / float64(len(clusterTris))
 			mcx, mcy, mcz := sumCX*invCount, sumCY*invCount, sumCZ*invCount
-			mnx, mny, mnz := sumNX, sumNY, sumNZ
-			mnLen := math.Sqrt(mnx*mnx + mny*mny + mnz*mnz)
-			if mnLen > 1e-12 {
-				mnx /= mnLen
-				mny /= mnLen
-				mnz /= mnLen
+			conePenaltyFor := func(t int) float64 {
+				if o.ConeWeight == 0 {
+					return 0
+				}
+				axisX, axisY, axisZ := sumNX+tris[t].nx, sumNY+tris[t].ny, sumNZ+tris[t].nz
+				axisLen := math.Sqrt(axisX*axisX + axisY*axisY + axisZ*axisZ)
+				if axisLen <= 1e-12 {
+					return float64(o.ConeWeight) * 2.0
+				}
+				axisX, axisY, axisZ = axisX/axisLen, axisY/axisLen, axisZ/axisLen
+				minDot := 1.0
+				for _, clusterTri := range clusterTris {
+					n := tris[clusterTri]
+					if n.nx == 0 && n.ny == 0 && n.nz == 0 {
+						continue
+					}
+					dot := axisX*n.nx + axisY*n.ny + axisZ*n.nz
+					if dot < minDot {
+						minDot = dot
+					}
+				}
+				if tris[t].nx != 0 || tris[t].ny != 0 || tris[t].nz != 0 {
+					dot := axisX*tris[t].nx + axisY*tris[t].ny + axisZ*tris[t].nz
+					if dot < minDot {
+						minDot = dot
+					}
+				}
+				// Penalize the worst normal in the prospective cone, not its average.
+				return float64(o.ConeWeight) * (1.0 - minDot)
 			}
 
 			bestTri := -1
@@ -340,12 +363,8 @@ func Build(mesh Mesh, opts Options) (Result, error) {
 				dy := tris[t].cy - mcy
 				dz := tris[t].cz - mcz
 				dist2 := dx*dx + dy*dy + dz*dz
-				// Prefer sharing more existing vertices first, then spatial closeness + normal alignment.
-				conePenalty := 0.0
-				if o.ConeWeight > 0 && mnLen > 1e-12 {
-					dot := mnx*tris[t].nx + mny*tris[t].ny + mnz*tris[t].nz
-					conePenalty = float64(o.ConeWeight) * (1.0 - dot) * (dist2 + 1.0)
-				}
+				// Prefer sharing more existing vertices first, then spatial closeness + conservative cone fit.
+				conePenalty := conePenaltyFor(t) * (dist2 + 1.0)
 				score := float64(newVerts)*1e6 + dist2 + conePenalty
 				if score < bestScore || (score == bestScore && t < bestTri) {
 					bestScore = score
@@ -358,7 +377,6 @@ func Build(mesh Mesh, opts Options) (Result, error) {
 			// If no 1-ring boundary triangle fits, try nearest remaining Morton-window unemitted triangle
 			// only if the meshlet is small (< MaxTriangles/2), else close the tight meshlet.
 			if bestTri < 0 && len(clusterTris) < o.MaxTriangles/2 && len(localVerts)+3 <= o.MaxVertices {
-				bestDist2 := math.Inf(1)
 				scanned := 0
 				for idx := seedCursor; idx < tCount && scanned < 128; idx++ {
 					t := seedOrder[idx]
@@ -380,8 +398,9 @@ func Build(mesh Mesh, opts Options) (Result, error) {
 					dy := tris[t].cy - mcy
 					dz := tris[t].cz - mcz
 					d2 := dx*dx + dy*dy + dz*dz
-					if d2 < bestDist2 || (d2 == bestDist2 && t < bestTri) {
-						bestDist2 = d2
+					score := float64(newVerts)*1e6 + d2 + conePenaltyFor(t)*(d2+1.0)
+					if score < bestScore || (score == bestScore && t < bestTri) {
+						bestScore = score
 						bestTri = t
 					}
 				}

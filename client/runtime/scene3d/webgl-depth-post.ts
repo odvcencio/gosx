@@ -93,8 +93,8 @@ float sceneShadowAtlasSampleTile(mat4 lightMat, vec4 uvRect, float bias, float s
     }
     return lit * 0.25;
 }`;
-
-function sceneWebGLPlanShadowAtlas(lights: any[], atlasSize: number = 2048, maxPixels: number = 0) {
+function sceneWebGLPlanShadowAtlas(lights: any[], atlasSize: number = 2048, maxPixels: any = 0, opts: any = null) {
+    if (maxPixels && typeof maxPixels === "object") { opts = maxPixels; maxPixels = 0; }
     const size = Math.max(256, Math.min(4096, Math.floor(sceneNumber(atlasSize, 2048))));
     const lightArray = Array.isArray(lights) ? lights : [];
     const requests: any[] = [];
@@ -108,7 +108,7 @@ function sceneWebGLPlanShadowAtlas(lights: any[], atlasSize: number = 2048, maxP
         requests.push({ light: l, lightIndex: i, kind: kind, cascades: cascades, tileSize: tileSize, priority: kind === "directional" ? 1e6 : Math.max(0.1, sceneNumber(l.intensity, 1)) });
     }
     requests.sort(function(a: any, b: any) { return b.priority - a.priority || a.lightIndex - b.lightIndex; });
-    const budget = maxPixels > 0 ? Math.min(maxPixels, size * size) : size * size;
+    const budget = Math.floor((maxPixels > 0 ? Math.min(maxPixels, size * size) : size * size) * Math.pow(Math.max(0, Math.min(1, sceneNumber(opts && opts.auxiliaryScale, 1))), 2));
     let totalArea = 0;
     for (let i = 0; i < requests.length; i++) totalArea += requests[i].cascades * requests[i].tileSize * requests[i].tileSize;
     while (totalArea > budget) {

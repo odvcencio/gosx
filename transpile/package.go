@@ -1,6 +1,7 @@
 package transpile
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"go/build"
 	"go/parser"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/ir"
@@ -67,11 +69,90 @@ func LoadPackage(path string) ([]PackageFile, error) {
 // LoadPackageWithBuildContext is LoadPackage with an explicit build context
 // for companion Go schema selection.
 func LoadPackageWithBuildContext(path string, ctx build.Context) ([]PackageFile, error) {
+	schemaFingerprint, err := packageSchemaFingerprint(path, ctx)
+	if err != nil {
+		return nil, err
+	}
 	return loadPackage(path, func(path string, source []byte) (*ir.Program, error) {
-		tree, _, program, err := gosx.ParseAndCompileFileWithBuildContext(path, source, ctx)
-		tree.Release()
-		return program, err
+		return cachedPackageCompile(path, source, schemaFingerprint, func() (*ir.Program, error) {
+			tree, _, program, err := gosx.ParseAndCompileFileWithBuildContext(path, source, ctx)
+			if tree != nil {
+				tree.Release()
+			}
+			return program, err
+		})
 	})
+}
+
+// packageCompileCache stores immutable compiled IR for the last known inputs
+// of each source file. Package loading often revisits unchanged files during
+// dev/check; source and companion Go schema fingerprints make reuse safe when
+// either the GSX text or the selected Go schema changes.
+var packageCompileCache = struct {
+	sync.Mutex
+	files map[string]packageCompileEntry
+}{files: make(map[string]packageCompileEntry)}
+
+type packageCompileEntry struct {
+	fingerprint [32]byte
+	program     *ir.Program
+}
+
+func cachedPackageCompile(path string, source []byte, schemaFingerprint [32]byte, compile func() (*ir.Program, error)) (*ir.Program, error) {
+	sourceFingerprint := sha256.Sum256(source)
+	fingerprint := sha256.Sum256(append(schemaFingerprint[:], sourceFingerprint[:]...))
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	packageCompileCache.Lock()
+	entry, ok := packageCompileCache.files[abs]
+	if ok && entry.fingerprint == fingerprint {
+		packageCompileCache.Unlock()
+		return entry.program, nil
+	}
+	packageCompileCache.Unlock()
+
+	program, err := compile()
+	if err != nil {
+		return nil, err
+	}
+	packageCompileCache.Lock()
+	packageCompileCache.files[abs] = packageCompileEntry{fingerprint: fingerprint, program: program}
+	packageCompileCache.Unlock()
+	return program, nil
+}
+
+// packageSchemaFingerprint includes every companion Go source file, including
+// files excluded by the current build tags. This conservative invalidation
+// means a schema edit or tag change can never reuse stale typed IR.
+func packageSchemaFingerprint(path string, ctx build.Context) ([32]byte, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	dir := filepath.Dir(abs)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\\x00%s\\x00%s\\x00%s\\x00%s\\x00%v\\x00%v\\x00%v\\x00%v\\x00", ctx.GOOS, ctx.GOARCH, ctx.GOROOT, ctx.GOPATH, ctx.Compiler, ctx.BuildTags, ctx.ToolTags, ctx.ReleaseTags, ctx.InstallSuffix)
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".go" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return [32]byte{}, fmt.Errorf("read schema source %s: %w", entry.Name(), err)
+		}
+		fmt.Fprintf(h, "%s\\x00", entry.Name())
+		h.Write(data)
+		h.Write([]byte{0})
+	}
+	var fingerprint [32]byte
+	copy(fingerprint[:], h.Sum(nil))
+	return fingerprint, nil
 }
 
 func loadPackage(path string, compile func(string, []byte) (*ir.Program, error)) ([]PackageFile, error) {

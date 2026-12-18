@@ -23,6 +23,8 @@
     pose: null,
     listenerValues: null,
     reverb: { duration: 1.8, decay: 2.5, wet: 0.35, inNode: null, convolver: null, wetNode: null },
+    impulseCache: new Map(),
+    impulseCacheLimit: 4,
   };
 
   function gosxMixerBusID(id) {
@@ -162,6 +164,14 @@
     const rate = context.sampleRate || 44100;
     const len = Math.max(1, Math.floor(rate * Math.max(0.05, gosxNumber(duration, 1.8))));
     const exp = Math.max(0.1, gosxNumber(decay, 2.5));
+    const cache = gosxMixerState.impulseCache;
+    const key = rate + ":" + len + ":" + exp;
+    if (cache.has(key)) {
+      const cached = cache.get(key);
+      cache.delete(key);
+      cache.set(key, cached);
+      return cached;
+    }
     const buf = context.createBuffer(2, len, rate);
     let seed = 0x12345678;
     for (let ch = 0; ch < 2; ch++) {
@@ -174,6 +184,10 @@
         const noise = ((seed >>> 0) / 4294967295) * 2 - 1;
         data[i] = noise * Math.pow(1 - i / len, exp);
       }
+    }
+    cache.set(key, buf);
+    while (cache.size > gosxMixerState.impulseCacheLimit) {
+      cache.delete(cache.keys().next().value);
     }
     return buf;
   }

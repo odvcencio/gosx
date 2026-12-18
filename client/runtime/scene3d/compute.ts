@@ -513,11 +513,18 @@
     device.queue.writeBuffer(buffer, 0, buf, 0, 256);
   }
 
+  var SCENE_COMPUTE_FORCE_SCRATCH = new ArrayBuffer(32);
+  var SCENE_COMPUTE_FORCE_VIEW = new DataView(SCENE_COMPUTE_FORCE_SCRATCH);
+  var SCENE_COMPUTE_FORCE_UPLOADS = new WeakMap<object, { buffer: ArrayBuffer; byteLen: number }>();
+
   function sceneComputeUploadForces(device: any, buffer: any, forces: any) {
     var byteLen = Math.max(32, forces.length * 32);
-    var buf = new ArrayBuffer(byteLen);
-    var view = new DataView(buf);
-
+    if (SCENE_COMPUTE_FORCE_SCRATCH.byteLength < byteLen) {
+      SCENE_COMPUTE_FORCE_SCRATCH = new ArrayBuffer(Math.max(byteLen, SCENE_COMPUTE_FORCE_SCRATCH.byteLength * 2));
+      SCENE_COMPUTE_FORCE_VIEW = new DataView(SCENE_COMPUTE_FORCE_SCRATCH);
+    }
+    var buf = SCENE_COMPUTE_FORCE_SCRATCH;
+    var view = SCENE_COMPUTE_FORCE_VIEW;
     for (var i = 0; i < forces.length; i++) {
       var f = forces[i];
       var off = i * 32;
@@ -527,10 +534,24 @@
       view.setFloat32(off + 12, sceneNumber(f.y, 0), true);
       view.setFloat32(off + 16, sceneNumber(f.z, 0), true);
       view.setFloat32(off + 20, sceneNumber(f.frequency, 1), true);
-      // 8 bytes padding (offsets 24-31)
+      view.setUint32(off + 24, 0, true);
+      view.setUint32(off + 28, 0, true);
     }
-
-    device.queue.writeBuffer(buffer, 0, buf);
+    var previous = SCENE_COMPUTE_FORCE_UPLOADS.get(buffer);
+    var unchanged = !!previous && previous.byteLen === byteLen;
+    if (unchanged && previous) {
+      var before = new Uint8Array(previous.buffer, 0, byteLen);
+      var now = new Uint8Array(buf, 0, byteLen);
+      for (var b = 0; b < byteLen; b++) if (before[b] !== now[b]) { unchanged = false; break; }
+    }
+    if (unchanged) return;
+    if (!previous || previous.buffer.byteLength < byteLen) {
+      previous = { buffer: new ArrayBuffer(Math.max(byteLen, previous ? previous.buffer.byteLength * 2 : 32)), byteLen: 0 };
+      SCENE_COMPUTE_FORCE_UPLOADS.set(buffer, previous);
+    }
+    new Uint8Array(previous.buffer, 0, byteLen).set(new Uint8Array(buf, 0, byteLen));
+    previous.byteLen = byteLen;
+    device.queue.writeBuffer(buffer, 0, buf, 0, byteLen);
   }
 
   // --- GPU Compute Particle System ---

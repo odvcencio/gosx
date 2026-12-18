@@ -348,13 +348,14 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
     const degree = deps.map(d => d.length);
     const ready = passes.map((_, i) => i).filter(i => !degree[i]);
     const order: number[] = [];
+    const readyScore = (i: number): number => (passes[i]!.edges || []).reduce((score, edge) => score + (edge.access === "read" ? 1 : 0), 0);
     while (ready.length) {
+      ready.sort((a, b) => readyScore(b) - readyScore(a) || a - b);
       const i = ready.shift()!;
       order.push(i);
       for (const next of adj[i]!) {
         if (--degree[next]! === 0) {
           ready.push(next);
-          ready.sort((a, b) => a - b);
         }
       }
     }
@@ -608,7 +609,8 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
     encoder: any,
     cp: CompiledGraphPass,
     frameCtx: RenderGraphFrameContext | undefined,
-    inlineTiming: boolean
+    inlineTiming: boolean,
+    sharedComputePass?: any
   ): void {
     const pass = cp.pass;
     const handler = rgOwnValue(frameCtx?.handlers, pass.name);
@@ -617,14 +619,14 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
       const passDesc: Record<string, unknown> = { label: pass.label || (state.prefix + pass.name) };
       const writes = rgOwnValue(frameCtx?.timestampWrites, pass.name) || pass.timestampWrites;
       if (writes && !inlineTiming) passDesc.timestampWrites = writes;
-      passEncoder = encoder.beginComputePass(passDesc);
+      passEncoder = sharedComputePass || encoder.beginComputePass(passDesc);
     } else if (pass.kind !== "copy") {
       passEncoder = encoder.beginRenderPass(rgBuildRenderPassDesc(state, pass, frameCtx?.external, frameCtx, inlineTiming));
     }
     try {
       if (handler) handler(rgMakePassContext(state, device, encoder, passEncoder, cp, frameCtx, inlineTiming));
     } finally {
-      passEncoder?.end();
+      if (!sharedComputePass) passEncoder?.end();
     }
   }
 
@@ -688,14 +690,35 @@ function rgImport(binding: ExternalTargetBinding): ExternalTargetBinding {
         const inlineTiming = Boolean(frameCtx?.host?.inlineTiming || opts?.host?.inlineTiming);
         const executedPasses: string[] = [];
         const skippedPasses: string[] = [];
-        for (let i = 0; i < state.plan.orderedPasses.length; i++) {
+        for (let i = 0; i < state.plan.orderedPasses.length;) {
           const cp = state.plan.orderedPasses[i]!;
           if (rgOwnValue(frameCtx?.skipPasses, cp.pass.name)) {
             skippedPasses.push(cp.pass.name);
+            i++;
+            continue;
+          }
+          const writes = rgOwnValue(frameCtx?.timestampWrites, cp.pass.name) || cp.pass.timestampWrites;
+          if (cp.pass.kind === "compute" && !writes) {
+            let end = i + 1;
+            while (end < state.plan.orderedPasses.length) {
+              const next = state.plan.orderedPasses[end]!;
+              const nextWrites = rgOwnValue(frameCtx?.timestampWrites, next.pass.name) || next.pass.timestampWrites;
+              if (next.pass.kind !== "compute" || nextWrites || rgOwnValue(frameCtx?.skipPasses, next.pass.name)) break;
+              end++;
+            }
+            const computePass = encoder.beginComputePass({ label: state.prefix + "compute-batch" });
+            try {
+              for (; i < end; i++) {
+                const batchPass = state.plan.orderedPasses[i]!;
+                rgRunSinglePass(state, device, encoder, batchPass, frameCtx, inlineTiming, computePass);
+                executedPasses.push(batchPass.pass.name);
+              }
+            } finally { computePass.end(); }
             continue;
           }
           rgRunSinglePass(state, device, encoder, cp, frameCtx, inlineTiming);
           executedPasses.push(cp.pass.name);
+          i++;
         }
         return { executedPasses, skippedPasses, passCount: executedPasses.length };
       },

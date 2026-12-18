@@ -87,7 +87,13 @@
       s += "  if (sp.c[" + i + "].w > 0.5) {\n";
       s += "    let uv = (in.rest - sp.w[" + i + "].xy) / sp.c[" + i + "].x; let k = smoothstep(0.0, 1.2, in.depth0 * sp.c[" + i + "].y)" + (damp ? " * (1.0 - " + damp.toFixed(2) + " * sSlick)" : "") + ";\n";
       s += "    let a = textureSample(spDisp" + i + ", spSampler, uv); let b = textureSample(spSlope" + i + ", spSampler, uv);\n";
-      s += "    sGx += b.x * k; sGz += b.y * k; sXX += b.z * k; sZZ += b.w * k; sXZ += a.w * k;\n";
+      // Retire fine tiers with distance while keeping the coarsest tier available; near-field
+      // foam and wake sampling remain untouched, and adjacent tiers overlap during the fade.
+      const tierMask = i < 3
+        ? " * (1.0 - smoothstep(0.5 * sp.c[" + i + "].x, 1.5 * sp.c[" + i + "].x, dist))"
+        : "";
+      s += "    let tier = k" + tierMask + ";\n";
+      s += "    sGx += b.x * tier; sGz += b.y * tier; sXX += b.z * tier; sZZ += b.w * tier; sXZ += a.w * tier;\n";
       s += "  }\n";
     }
     s += "  let swm = swv.z * smoothstep(0.0, 1.2, in.depth0 * " + WAKE.k.toFixed(2) + ");\n";

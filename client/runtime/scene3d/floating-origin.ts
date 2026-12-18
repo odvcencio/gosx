@@ -84,6 +84,7 @@ interface FloatingOriginController {
   rebasePoint: (worldPos: readonly [number, number, number], out?: Float32Array) => Float32Array;
   rebasePoint64: (worldPos: readonly [number, number, number]) => [number, number, number];
   rebaseCellPosition: (pos: CellRelativePosition, out?: Float32Array) => Float32Array;
+  rebaseCellPositions: (positions: readonly CellRelativePosition[], out: Float32Array, outOffset?: number) => number;
   computeLocalModelMatrix: (
     worldPos: readonly [number, number, number],
     rotation?: readonly [number, number, number],
@@ -278,6 +279,50 @@ interface FloatingOriginRebaseFrameResult {
       Math.fround((pos.cell[1] - originCell[1]) * step + (pos.offset[1] - originOffset[1])),
       Math.fround((pos.cell[2] - originCell[2]) * step + (pos.offset[2] - originOffset[2])),
     ];
+  }
+
+  function rebaseCellPositionsInto(
+    positions: readonly CellRelativePosition[],
+    originCell: readonly [number, number, number],
+    originOffset: readonly [number, number, number],
+    cellSize: number,
+    out: Float32Array,
+    outOffset = 0
+  ): number {
+    const cs = finiteNum(cellSize, DEFAULT_CELL_SIZE);
+    const step = cs > 0 ? cs : DEFAULT_CELL_SIZE;
+    for (let i = 0; i < positions.length; i++) {
+      const pos = positions[i];
+      const dst = outOffset + i * 3;
+      out[dst] = Math.fround((pos.cell[0] - originCell[0]) * step + (pos.offset[0] - originOffset[0]));
+      out[dst + 1] = Math.fround((pos.cell[1] - originCell[1]) * step + (pos.offset[1] - originOffset[1]));
+      out[dst + 2] = Math.fround((pos.cell[2] - originCell[2]) * step + (pos.offset[2] - originOffset[2]));
+    }
+    return positions.length;
+  }
+
+  function rebaseCellOffsetBufferInto(
+    records: DataView,
+    originCell: readonly [number, number, number],
+    originOffset: readonly [number, number, number],
+    cellSize: number,
+    out: Float32Array,
+    outOffset = 0
+  ): number {
+    if (records.byteLength % CELL_OFFSET_RECORD_BYTES !== 0) {
+      throw new Error("floating-origin: buffer length must be a multiple of 32 bytes");
+    }
+    const count = records.byteLength / CELL_OFFSET_RECORD_BYTES;
+    const cs = finiteNum(cellSize, DEFAULT_CELL_SIZE);
+    const step = cs > 0 ? cs : DEFAULT_CELL_SIZE;
+    for (let i = 0; i < count; i++) {
+      const src = i * CELL_OFFSET_RECORD_BYTES;
+      const dst = outOffset + i * 3;
+      out[dst] = Math.fround((records.getInt32(src, true) - originCell[0]) * step + (records.getFloat32(src + 16, true) - originOffset[0]));
+      out[dst + 1] = Math.fround((records.getInt32(src + 4, true) - originCell[1]) * step + (records.getFloat32(src + 20, true) - originOffset[1]));
+      out[dst + 2] = Math.fround((records.getInt32(src + 8, true) - originCell[2]) * step + (records.getFloat32(src + 24, true) - originOffset[2]));
+    }
+    return count;
   }
 
   function packCellOffsetBuffer(records: CellOffsetPackInput[], cellSize?: number): ArrayBuffer {
@@ -553,6 +598,10 @@ interface FloatingOriginRebaseFrameResult {
       return target;
     }
 
+    function rebaseCellPositions(positions: readonly CellRelativePosition[], out: Float32Array, outOffset = 0): number {
+      return rebaseCellPositionsInto(positions, originCell, originOffset, config.cellSize, out, outOffset);
+    }
+
     function resolvedScaleAxis(v: number | undefined): number {
       const n = finiteNum(v, 1);
       return n === 0 ? 1 : n;
@@ -769,6 +818,7 @@ interface FloatingOriginRebaseFrameResult {
       rebasePoint,
       rebasePoint64,
       rebaseCellPosition,
+      rebaseCellPositions,
       computeLocalModelMatrix,
       computeCameraRelativeModelMatrix,
       computeLocalViewMatrix,
@@ -939,6 +989,8 @@ interface FloatingOriginRebaseFrameResult {
     packCellRelative,
     unpackCellRelative,
     rebaseCellRelative,
+    rebaseCellPositionsInto,
+    rebaseCellOffsetBufferInto,
     packCellOffsetBuffer,
     unpackCellOffsetBuffer,
     createFloatingOriginState,

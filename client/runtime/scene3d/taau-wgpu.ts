@@ -173,7 +173,7 @@ if (abs(mv0.z) <= 1e-5) {
 }
 textureStore(outV, px, vec4f(mv, bd, mv0.a)); }`;
   const WGSL_TAAU_ACCUMULATE_CS = `${WGSL_TAAU_PARAMS}
-@group(0) @binding(0) var<uniform> params: TAAUParams; @group(0) @binding(1) var colorTex: texture_2d<f32>; @group(0) @binding(2) var hTex: texture_2d<f32>; @group(0) @binding(3) var dVelTex: texture_2d<f32>; @group(0) @binding(4) var rTex: texture_2d<f32>; @group(0) @binding(5) var smp: sampler; @group(0) @binding(6) var outH: texture_storage_2d<rgba16float, write>; @group(0) @binding(7) var outL: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(0) var<uniform> params: TAAUParams; @group(0) @binding(1) var colorTex: texture_2d<f32>; @group(0) @binding(2) var hTex: texture_2d<f32>; @group(0) @binding(3) var dVelTex: texture_2d<f32>; @group(0) @binding(4) var rTex: texture_2d<f32>; @group(0) @binding(5) var smp: sampler; @group(0) @binding(6) var outH: texture_storage_2d<rgba16float, write>; @group(0) @binding(7) var outL: texture_storage_2d<rgba16float, write>; @group(0) @binding(8) var prevDepthTex: texture_2d<f32>; @group(0) @binding(9) var outDepth: texture_storage_2d<rgba16float, write>;
 var<workgroup> tileYCoCg: array<vec4f, 100>;
 fn toYCoCg(c: vec3f) -> vec3f { return vec3f(dot(c, vec3f(0.25, 0.5, 0.25)), c.r * 0.5 - c.b * 0.5, -c.r * 0.25 + c.g * 0.5 - c.b * 0.25); }
 fn fromYCoCg(c: vec3f) -> vec3f { return vec3f(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
@@ -189,9 +189,34 @@ let rC = clamp(vec2i(rUV * params.renderSize.xy), vec2i(0), rD - vec2i(1)); let 
 for (var dy = -1; dy <= 1; dy++) { for (var dx = -1; dx <= 1; dx++) { let ti = clamp(lC + vec2i(dx, dy), vec2i(0), vec2i(9)); let s = tileYCoCg[u32(ti.y * 10 + ti.x)].rgb; m1 = m1 + s; m2 = m2 + s * s; } }
 let mu = m1 / 9.0; let sg = sqrt(max(m2 / 9.0 - mu * mu, vec3f(0.0))); let gm = params.settings.y; let mn = min(cY, mu - gm * sg); let mx = max(cY, mu + gm * sg);
 let dl = textureLoad(dVelTex, rC, 0); let rD2 = textureLoad(rTex, rC, 0); let pUV = uv + dl.xy;
-var res = cS; var resA = cSample.a; var cf = 0.0;
-if ((params.flags.x != 0u) && all(pUV >= vec2f(0.0)) && all(pUV <= vec2f(1.0))) { let hSample = sHistCR(pUV, params.outputSize.xy); let hc = max(fromYCoCg(clipAABB(mn, mx, toYCoCg(max(hSample.rgb, vec3f(0.0))))), vec3f(0.0)); let rct = rD2.r; let bw = clamp(params.settings.x * (1.0 - rct * 0.85) * (1.0 - rD2.b * 0.45), 0.05, 0.96); let kC = (1.0 - bw) / (1.0 + max(cS.r, max(cS.g, cS.b))); let kH = bw / (1.0 + max(hc.r, max(hc.g, hc.b))); res = (cS * kC + hc * kH) / max(kC + kH, 1e-4); resA = mix(cSample.a, hSample.a, bw); cf = clamp(1.0 - rct, 0.0, 1.0); }
-textureStore(outH, oPx, vec4f(res, resA)); textureStore(outL, oPx, vec4f(log2(max(dot(res, vec3f(0.2126, 0.7152, 0.0722)), 1e-4)), cf, 0.0, 1.0)); }`;
+var res = cS; var resA = cSample.a; var cf = 0.0; let historyDepth = dl.z;
+var depthMatched = false; var historyPixel = vec2i(0);
+if ((params.flags.x != 0u) && all(pUV >= vec2f(0.0)) && all(pUV <= vec2f(1.0))) {
+  let historyDims = vec2i(textureDimensions(prevDepthTex));
+  let candidate = clamp(vec2i(pUV * vec2f(historyDims)), vec2i(0), historyDims - vec2i(1));
+  let threshold = max(params.settings.w, 0.001);
+  let candidateDepth = textureLoad(prevDepthTex, candidate, 0).r;
+  if (abs(candidateDepth - historyDepth) <= threshold) { depthMatched = true; historyPixel = candidate; }
+  else {
+    var closestDelta = threshold;
+    for (var oy = -1; oy <= 1; oy++) { for (var ox = -1; ox <= 1; ox++) {
+      let neighbor = clamp(candidate + vec2i(ox, oy), vec2i(0), historyDims - vec2i(1));
+      let neighborDepth = textureLoad(prevDepthTex, neighbor, 0).r;
+      let delta = abs(neighborDepth - historyDepth);
+      if (delta < closestDelta) { closestDelta = delta; historyPixel = neighbor; depthMatched = true; }
+    } }
+  }
+  if (depthMatched) {
+    var hSample: vec4f;
+    if (any(historyPixel != candidate)) { hSample = textureLoad(hTex, historyPixel, 0); }
+    else { hSample = sHistCR(pUV, params.outputSize.xy); }
+    let hc = max(fromYCoCg(clipAABB(mn, mx, toYCoCg(max(hSample.rgb, vec3f(0.0))))), vec3f(0.0));
+    let rct = rD2.r; let bw = clamp(params.settings.x * (1.0 - rct * 0.85) * (1.0 - rD2.b * 0.45), 0.05, 0.96);
+    let kC = (1.0 - bw) / (1.0 + max(cS.r, max(cS.g, cS.b))); let kH = bw / (1.0 + max(hc.r, max(hc.g, hc.b)));
+    res = (cS * kC + hc * kH) / max(kC + kH, 1e-4); resA = mix(cSample.a, hSample.a, bw); cf = clamp(1.0 - rct, 0.0, 1.0);
+  }
+}
+textureStore(outH, oPx, vec4f(res, resA)); textureStore(outL, oPx, vec4f(log2(max(dot(res, vec3f(0.2126, 0.7152, 0.0722)), 1e-4)), cf, 0.0, 1.0)); textureStore(outDepth, oPx, vec4f(historyDepth, 0.0, 0.0, 1.0)); }`;
   const WGSL_TAAU_RCAS_CS = `${WGSL_TAAU_PARAMS}
 @group(0) @binding(0) var<uniform> params: TAAUParams; @group(0) @binding(1) var inTex: texture_2d<f32>; @group(0) @binding(2) var outTex: texture_storage_2d<rgba16float, write>;
 fn rLuma(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
@@ -267,6 +292,8 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
     let historyViews: any[] = [];
     let lumaTexs: any[] = [];
     let lumaViews: any[] = [];
+    let depthHistoryTexs: any[] = [];
+    let depthHistoryViews: any[] = [];
     let rcasTex: any = null;
     let rcasViewObj: any = null;
     let finalOutputView: any = null, finalOutputTexture: any = null;
@@ -343,6 +370,7 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
       kill(msaaDepthTex);
       for (const t of historyTexs) kill(t);
       for (const t of lumaTexs) kill(t);
+      for (const t of depthHistoryTexs) kill(t);
       reactiveTex = reactiveViewObj = fallbackReactiveTex = fallbackReactiveViewObj = fallbackVelTex = fallbackVelViewObj = null;
       dilatedVelTex = dilatedVelViewObj = rcasTex = rcasViewObj = finalOutputView = finalOutputTexture = msaaDepthTex = msaaDepthViewObj = null;
       msaaDepthW = msaaDepthH = 0;
@@ -350,6 +378,8 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
       historyViews = [];
       lumaTexs = [];
       lumaViews = [];
+      depthHistoryTexs = [];
+      depthHistoryViews = [];
       renderW = renderH = outputW = outputH = 0;
     }
 
@@ -387,7 +417,7 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
       const storage = { storageTexture: { access: "write-only", format: "rgba16float" } };
       if (!reactiveLayout) [reactiveLayout, reactivePipeline] = mkComp("reactive", [uniform, sampled, sampled, sampled, sampled, { storageTexture: { access: "write-only", format: "rgba8unorm" } }, { sampler: {} }], WGSL_TAAU_REACTIVE_MASK_CS, "buildReactiveMask");
       if (!dilateLayout) [dilateLayout, dilatePipeline] = mkComp("dilate", [uniform, { texture: { sampleType: "depth" } }, sampled, storage], WGSL_TAAU_DILATE_VELOCITY_CS, "dilateVelocity");
-      if (!accumLayout) [accumLayout, accumPipeline] = mkComp("accum", [uniform, sampled, sampled, sampled, sampled, { sampler: {} }, storage, storage], WGSL_TAAU_ACCUMULATE_CS, "accumulateTAAU");
+      if (!accumLayout) [accumLayout, accumPipeline] = mkComp("accum", [uniform, sampled, sampled, sampled, sampled, { sampler: {} }, storage, storage, sampled, storage], WGSL_TAAU_ACCUMULATE_CS, "accumulateTAAU");
       if (!rcasLayout) [rcasLayout, rcasPipeline] = mkComp("rcas", [uniform, sampled, storage], WGSL_TAAU_RCAS_CS, "sharpenRCAS");
 
       if (renderW !== nrw || renderH !== nrh || outputW !== now || outputH !== noh) {
@@ -409,6 +439,7 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
         for (let i = 0; i < 2; i++) {
           const [ht, hv] = mkTex("history-" + i, now, noh, "rgba16float"); historyTexs.push(ht); historyViews.push(hv);
           const [lt, lv] = mkTex("luma-" + i, now, noh, "rgba16float"); lumaTexs.push(lt); lumaViews.push(lv);
+          const [dt, dv] = mkTex("depth-prev-" + i, now, noh, "rgba16float"); depthHistoryTexs.push(dt); depthHistoryViews.push(dv);
         }
         [rcasTex, rcasViewObj] = mkTex("rcas-out", now, noh, "rgba16float");
       }
@@ -514,7 +545,7 @@ textureStore(outTex, px, vec4f(rExpand(max(c + clamp(sh - c, vec3f(-lm), vec3f(l
       const pb = paramBufRes || (paramBufRes = { buffer: paramBuf });
       runPass("dilate", "dilate", dilatePipeline, dilateLayout, [pb, resolvedDepth, velView, dilatedVelViewObj], rw, rh);
       runPass("reactive", "reactive:" + prevIdx, reactivePipeline, reactiveLayout, [pb, frame.colorView, dilatedVelViewObj, frame.reactiveView || fallbackReactiveViewObj, lumaViews[prevIdx], reactiveViewObj, linearSampler], rw, rh);
-      runPass("accumulate", "accum:" + dstIdx, accumPipeline, accumLayout, [pb, frame.colorView, historyViews[prevIdx], dilatedVelViewObj, reactiveViewObj, linearSampler, historyViews[dstIdx], lumaViews[dstIdx]], ow, oh);
+      runPass("accumulate", "accum:" + dstIdx, accumPipeline, accumLayout, [pb, frame.colorView, historyViews[prevIdx], dilatedVelViewObj, reactiveViewObj, linearSampler, historyViews[dstIdx], lumaViews[dstIdx], depthHistoryViews[prevIdx], depthHistoryViews[dstIdx]], ow, oh);
       if (cfg.enableRCAS !== false && (cfg.sharpness ?? 0.6) > 0) {
         runPass("rcas", "rcas:" + dstIdx, rcasPipeline, rcasLayout, [pb, historyViews[dstIdx], rcasViewObj], ow, oh);
         finalOutputView = rcasViewObj; finalOutputTexture = rcasTex;

@@ -3,6 +3,7 @@ const SCENE_CLOUD_LIBRARY_WGSL = "fn gosxCloudSurface(ray:vec3f,eye:vec3f,settin
 // END SELENA CLOUDS
 // Living daylight sky overlay, drawn before opaque geometry.
 const SCENE_CLOUD_WGSL = SCENE_CLOUD_LIBRARY_WGSL + [
+ "fn gosxVolumeNoise(p:vec2f)->f32 { let i=floor(p); let f=fract(p); let u=f*f*(3.0-2.0*f); let a=fract(sin(dot(i,vec2f(127.1,311.7)))*43758.5453); let b=fract(sin(dot(i+vec2f(1.0,0.0),vec2f(127.1,311.7)))*43758.5453); let c=fract(sin(dot(i+vec2f(0.0,1.0),vec2f(127.1,311.7)))*43758.5453); let d=fract(sin(dot(i+vec2f(1.0,1.0),vec2f(127.1,311.7)))*43758.5453); return mix(mix(a,b,u.x),mix(c,d,u.x),u.y); } fn gosxVolumetricCloud(ray:vec3f,eye:vec3f,settings:vec4f,drift:vec4f,ambient:vec3f,sunLight:vec3f,sun:vec3f)->vec4f { if(ray.y<=0.025||settings.x<=0.0){return vec4f(0.0);} let start=max(0.0,(settings.y-eye.y)/max(ray.y,0.025)); let span=min(12000.0,6000.0/max(ray.y,0.15)); let steps=select(6,select(10,14,drift.w>=4.0),drift.w>=2.0); var tau=0.0; var light=vec3f(0.0); for(var i=0;i<14;i++){if(i>=steps){break;} let f=(f32(i)+0.5)/f32(steps); let pos=eye+ray*(start+span*f); let p=(pos.xz-drift.xy*drift.z)/max(settings.z,1.0); let shape=smoothstep(1.0-settings.x-0.16,1.0-settings.x+0.12,gosxVolumeNoise(p))*smoothstep(0.0,0.12,f)*(1.0-smoothstep(0.75,1.0,f)); var shadow=0.0; for(var k=1;k<=3;k++){let sp=p+sun.xz*(f32(k)*0.045); shadow+=smoothstep(1.0-settings.x-0.16,1.0-settings.x+0.12,gosxVolumeNoise(sp));} let g=0.72; let mu=dot(ray,-sun); let phase=(1.0-g*g)/(12.56637*pow(max(1.0+g*g-2.0*g*mu,0.02),1.5)); let trans=exp(-tau); light+=trans*shape*(ambient+sunLight*exp(-shadow*0.7)*phase); tau+=shape*span/f32(steps)*0.00035;} let alpha=1.0-exp(-tau); return vec4f(light*alpha/max(tau,0.001),alpha); }",
  "fn gosxClouds(ray:vec3f,eye:vec3f,settings:vec4f,drift:vec4f,ambient:vec3f,sunLight:vec3f,sun:vec3f)->vec4f {",
  " let horizon=gosxPhysicalSky(normalize(vec3f(ray.x,0.025,ray.z)),cloud.p[7],cloud.p[8],vec4f(cloud.p[9].xyz,2.0),cloud.p[10].x,cloud.p[10].yzw)*cloud.p[3].w;",
  " return gosxCloudSurface(ray,eye,settings,drift,ambient,sunLight,sun,horizon); }"
@@ -15,7 +16,7 @@ const SCENE_CLOUD_SHADER_WGSL = [
  WGSL_ENCODE_SRGB, "//SKY", "//CLOUD",
  "@fragment fn fragmentMain(in: Out) -> @location(0) vec4f {",
  " let ray=normalize(cloud.p[2].xyz+cloud.p[0].xyz*in.ndc.x*cloud.p[0].w+cloud.p[1].xyz*in.ndc.y*cloud.p[1].w);",
- " var c=gosxClouds(ray,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz);",
+ " var c=gosxClouds(ray,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz); let v=gosxVolumetricCloud(ray,cloud.p[13].xyz,cloud.p[11],cloud.p[12],cloud.p[14].xyz,cloud.p[15].xyz,cloud.p[9].xyz); c=vec4f(v.rgb+c.rgb*(1.0-v.a),v.a+c.a*(1.0-v.a));",
  " if(cloud.p[6].x==0.0) {c=vec4f(gosxEncodeSRGB(c.rgb/max(c.a,1e-5))*c.a,c.a);} return c; }",
 ].join("\n");
 function createSceneCloudWebGPU(device: any) {

@@ -7,6 +7,7 @@ function wgpuLazyWarmIDB(s: any, env: any): void {
   if (!api || typeof api.warmFromCache !== "function") return;
   s._gosxLazyIDBWarmed = true;
   const key = (typeof env.pipelineIDBCache === "object" && env.pipelineIDBCache.cacheKey) || "gosx-scene3d-default";
+  // cache warming returns a Promise so it must never block first-frame dispatch.
   try { api.warmFromCache(s.device, key, { owner: s })?.catch?.((): null => null); } catch (_err) {}
 }
 function wgpuLazyWorldOrigin(s: any, bundle: any, env: any, frame: any): void {

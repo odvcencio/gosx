@@ -176,9 +176,10 @@ test("1. Horizon-Based GTAO: Jimenez 2016 slice integration, bilateral denoise &
     { width: 640, height: 360 }
   );
   assert.equal(ok, true);
-  assert.equal(calls.renderPasses.length, 2);
+  assert.equal(calls.renderPasses.length, 3);
   assert.equal(calls.renderPasses[0].label, "gosx-gtao-integrate");
-  assert.equal(calls.renderPasses[1].label, "gosx-gtao-denoise");
+  assert.equal(calls.renderPasses[1].label, "gosx-gtao-temporal");
+  assert.equal((calls.renderPasses[2] as any).label, "gosx-gtao-denoise");
   assert.ok(gtao.aoView(), "exposes raw AO view");
 
   // Verify lazy postfx module wrapper delegates once __gosx_scene3d_postfx_webgpu_api.gtao is wired.

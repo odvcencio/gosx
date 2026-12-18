@@ -163,21 +163,48 @@ interface VSMController {
 
     const virtualMap = new Map<number, number>();
     const pageTableScratch = new Uint32Array(VSM_MAX_LIGHTS * vPagesAxis * vPagesAxis);
+    const freeSlots: number[] = [];
+    const lruPrev = new Int32Array(totalPhysicalPages);
+    const lruNext = new Int32Array(totalPhysicalPages);
+    lruPrev.fill(-1);
+    lruNext.fill(-1);
+    let lruHead = -1;
+    let lruTail = -1;
+    for (let i = 0; i < totalPhysicalPages; i++) freeSlots.push(i);
     let totalHits = 0;
     let totalAllocations = 0;
     let totalEvictions = 0;
     let totalInvalidations = 0;
 
+    function removeFromLRU(index: number): void {
+      const prev = lruPrev[index]!;
+      const next = lruNext[index]!;
+      if (prev >= 0) lruNext[prev] = next;
+      else lruHead = next;
+      if (next >= 0) lruPrev[next] = prev;
+      else lruTail = prev;
+      lruPrev[index] = -1;
+      lruNext[index] = -1;
+    }
+
+    function appendToLRU(index: number): void {
+      lruPrev[index] = lruTail;
+      lruNext[index] = -1;
+      if (lruTail >= 0) lruNext[lruTail] = index;
+      else lruHead = index;
+      lruTail = index;
+    }
+
+    function touchLRU(index: number): void {
+      if (lruTail === index) return;
+      if (lruPrev[index] >= 0 || lruNext[index] >= 0 || lruHead === index) removeFromLRU(index);
+      appendToLRU(index);
+    }
+
     function findVictimSlot(): VSMPhysicalSlot {
-      let oldest: VSMPhysicalSlot | null = null;
-      for (let i = 0; i < slots.length; i++) {
-        const s = slots[i]!;
-        if (!s.allocated) return s;
-        if (!oldest || s.lastUsedFrame < oldest.lastUsedFrame) {
-          oldest = s;
-        }
-      }
-      return oldest!;
+      const freeIndex = freeSlots.pop();
+      if (freeIndex !== undefined) return slots[freeIndex]!;
+      return slots[lruHead]!;
     }
 
     function requestPage(lightId: number, mip: number, vx: number, vy: number, frameNumber: number): { slot: VSMPhysicalSlot; hit: boolean; evicted: boolean } {
@@ -188,6 +215,7 @@ interface VSMController {
       if (existingIdx !== undefined) {
         const slot = slots[existingIdx]!;
         slot.lastUsedFrame = frameNumber;
+        touchLRU(slot.physIndex);
         const hit = !slot.dirty && slot.staticCached;
         if (hit) totalHits++;
         return { slot, hit, evicted: false };
@@ -196,6 +224,7 @@ interface VSMController {
       const victim = findVictimSlot();
       const evicted = victim.allocated;
       if (evicted) {
+        removeFromLRU(victim.physIndex);
         virtualMap.delete(victim.key);
         totalEvictions++;
       }
@@ -209,6 +238,7 @@ interface VSMController {
       victim.dirty = true;
       victim.staticCached = false;
       virtualMap.set(key, victim.physIndex);
+      appendToLRU(victim.physIndex);
       totalAllocations++;
       return { slot: victim, hit: false, evicted };
     }
@@ -380,8 +410,14 @@ interface VSMController {
       stats,
       clear: () => {
         virtualMap.clear();
+        freeSlots.length = 0;
+        lruHead = -1;
+        lruTail = -1;
+        lruPrev.fill(-1);
+        lruNext.fill(-1);
         for (let i = 0; i < slots.length; i++) {
           const s = slots[i]!;
+          freeSlots.push(i);
           s.allocated = false;
           s.key = 0;
           s.dirty = false;
@@ -496,13 +532,20 @@ interface VSMController {
     "        let lndc = clip.xyz / clip.w;",
     "        let luv = vec2f(lndc.x * 0.5 + 0.5, 0.5 - lndc.y * 0.5);",
     "        if (luv.x < 0.0 || luv.x >= 1.0 || luv.y < 0.0 || luv.y >= 1.0 || lndc.z < 0.0 || lndc.z > 1.0) { continue; }",
-    "        let vx = min(u32(luv.x * f32(vPages)), vPages - 1u);",
+        "        let vx = min(u32(luv.x * f32(vPages)), vPages - 1u);",
     "        let vy = min(u32(luv.y * f32(vPages)), vPages - 1u);",
-    "        let bitIdx = l * perLight + vy * vPages + vx;",
-    "        let wordIdx = bitIdx >> 5u;",
-    "        let bitMask = 1u << (bitIdx & 31u);",
-    "        if ((atomicLoad(&requestMask[wordIdx]) & bitMask) == 0u) {",
-    "            atomicOr(&requestMask[wordIdx], bitMask);",
+    "        for (var oy = -1; oy <= 1; oy = oy + 1) {",
+    "            for (var ox = -1; ox <= 1; ox = ox + 1) {",
+    "                let nx = i32(vx) + ox;",
+    "                let ny = i32(vy) + oy;",
+    "                if (nx < 0 || ny < 0 || nx >= i32(vPages) || ny >= i32(vPages)) { continue; }",
+    "                let bitIdx = l * perLight + u32(ny) * vPages + u32(nx);",
+    "                let wordIdx = bitIdx >> 5u;",
+    "                let bitMask = 1u << (bitIdx & 31u);",
+    "                if ((atomicLoad(&requestMask[wordIdx]) & bitMask) == 0u) {",
+    "                    atomicOr(&requestMask[wordIdx], bitMask);",
+    "                }",
+    "            }",
     "        }",
     "    }",
     "}",

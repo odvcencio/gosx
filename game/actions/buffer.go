@@ -14,8 +14,9 @@ import (
 // frames. Held levels and RepeatEdges do not refresh it. PulseEdges do.
 // Cancellation and Ticks.Clear discard remembered presses.
 type Buffer struct {
-	ticks   *Ticks
-	history pressbuffer.Buffer
+	ticks           *Ticks
+	history         pressbuffer.Buffer
+	coyoteRemaining uint64
 }
 
 // NewBuffer attaches a press buffer to ticks. Pass the simulation's configured
@@ -31,6 +32,9 @@ func NewBuffer(ticks *Ticks, fixedStep time.Duration) *Buffer {
 
 func (b *Buffer) tick(edges []Edge) {
 	b.history.Tick()
+	if b.coyoteRemaining > 0 {
+		b.coyoteRemaining--
+	}
 	for _, e := range edges {
 		switch {
 		case e.Kind == PressEdge || e.Kind == PulseEdge:
@@ -57,7 +61,24 @@ func (b *Buffer) BufferedTicks(name string, ticks uint64) bool {
 func (b *Buffer) Consume(name string) { b.history.Consume(normalize(name)) }
 
 // Clear forgets all presses without changing the tick clock.
-func (b *Buffer) Clear() { b.history.Clear() }
+func (b *Buffer) Clear() { b.history.Clear(); b.ResetCoyote() }
+
+// RecordGrounded refreshes the coyote-time window. Call while grounded and
+// pass the number of following fixed ticks during which a jump remains valid.
+func (b *Buffer) RecordGrounded(ticks uint64) { b.coyoteRemaining = ticks }
+
+// ConsumeCoyote consumes the coyote-time grace window, returning whether one
+// was available. Calling it after a teleport is safe because ResetCoyote clears it.
+func (b *Buffer) ConsumeCoyote() bool {
+	if b.coyoteRemaining == 0 {
+		return false
+	}
+	b.coyoteRemaining = 0
+	return true
+}
+
+// ResetCoyote clears grounded grace, for example after teleporting.
+func (b *Buffer) ResetCoyote() { b.coyoteRemaining = 0 }
 
 // Detach stops observing ticks and clears the buffer.
 func (b *Buffer) Detach() {

@@ -1063,6 +1063,7 @@ interface GPUBVHResourceHandle {
     WGSL_BVH_TRAVERSAL_STACKLESS,
     WGSL_BVH_LIBRARY,
     buildTraversalWGSL,
+    refitFromTriangles: gpuBvhBindRefit(normalizePackInput, encodePack, fnv1a64Hex, HEADER_BYTES),
     decodePack,
     encodePack,
     buildFromTriangles,
@@ -1243,13 +1244,26 @@ function gpuBvhBuildLBVHSort(centroids: Float32Array, count: number): { sortedCo
   const invY = cMaxY > cMinY ? 1 / (cMaxY - cMinY) : 0;
   const invZ = cMaxZ > cMinZ ? 1 / (cMaxZ - cMinZ) : 0;
   const codes = new Uint32Array(count);
-  const order = new Array<number>(count);
-  for (let i = 0; i < count; i++) {
-    const bo = i * 3;
-    codes[i] = gpuBvhMorton3D((centroids[bo]! - cMinX) * invX, (centroids[bo + 1]! - cMinY) * invY, (centroids[bo + 2]! - cMinZ) * invZ);
-    order[i] = i;
+  const order = new Uint32Array(count);
+  const scratchOrder = new Uint32Array(count);
+  for (let i = 0; i < count; i++) order[i] = i;
+  for (let shift = 0; shift < 32; shift += 8) {
+    const buckets = new Uint32Array(256);
+    for (let i = 0; i < count; i++) buckets[(codes[order[i]!]! >>> shift) & 0xff]++;
+    let offset = 0;
+    for (let bucket = 0; bucket < 256; bucket++) {
+      const size = buckets[bucket]!;
+      buckets[bucket] = offset;
+      offset += size;
+    }
+    for (let i = 0; i < count; i++) {
+      const item = order[i]!;
+      const bucket = (codes[item]! >>> shift) & 0xff;
+      scratchOrder[buckets[bucket]!] = item;
+      buckets[bucket]++;
+    }
+    order.set(scratchOrder);
   }
-  order.sort((a, b) => (codes[a]! !== codes[b]! ? codes[a]! - codes[b]! : a - b));
   const sortedCodes = new Uint32Array(count);
   const indices = new Uint32Array(count);
   for (let i = 0; i < count; i++) {
@@ -1975,6 +1989,51 @@ function gpuBvhDispose(ownerOrDevice?: any): void {
     sync.dispose();
     gpuBvhSyncsByOwner.delete(key);
   }
+}
+
+function gpuBvhRefitLeafBounds(nodes: Float32Array, triIndices: Uint32Array, triangles: Float32Array, nodeIndex: number, first: number, count: number): void {
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let k = first; k < first + count; k++) {
+    const tri = triIndices[k]! * 12;
+    for (let v = 0; v < 3; v++) {
+      const x = triangles[tri]! + (v === 0 ? 0 : triangles[tri + 4 * v - 1]!);
+      const y = triangles[tri + 1]! + (v === 0 ? 0 : triangles[tri + 4 * v]!);
+      const z = triangles[tri + 2]! + (v === 0 ? 0 : triangles[tri + 4 * v + 1]!);
+      minX = Math.min(minX, x); minY = Math.min(minY, y); minZ = Math.min(minZ, z);
+      maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); maxZ = Math.max(maxZ, z);
+    }
+  }
+  const o = nodeIndex * 8;
+  nodes[o] = minX; nodes[o + 1] = minY; nodes[o + 2] = minZ;
+  nodes[o + 4] = maxX; nodes[o + 5] = maxY; nodes[o + 6] = maxZ;
+}
+
+function gpuBvhRefitFromTriangles(source: GPUBVHPackData, triangles: Float32Array, encodePack: (p: GPUBVHPackData) => Uint8Array, hashHex: (b: Uint8Array) => string, headerBytes: number): GPUBVHPackData {
+  if (triangles.length !== source.triCount * 12) throw new Error("GPUBVH refit triangle data length mismatch");
+  const nodes = new Float32Array(source.nodes), nodeWords = new Uint32Array(nodes.buffer);
+  const triIndices = new Uint32Array(source.triIndices), updatedTriangles = new Float32Array(triangles);
+  for (let i = source.nodeCount - 1; i >= 0; i--) {
+    const o = i * 8, triCount = nodeWords[o + 7]!;
+    if (triCount > 0) {
+      gpuBvhRefitLeafBounds(nodes, triIndices, updatedTriangles, i, nodeWords[o + 3]!, triCount);
+    } else {
+      const leftO = (i + 1) * 8;
+      const rightO = (nodeWords[leftO + 7]! > 0 ? nodeWords[leftO + 3]! : i + 2) * 8;
+      nodes[o] = Math.min(nodes[leftO]!, nodes[rightO]!); nodes[o + 1] = Math.min(nodes[leftO + 1]!, nodes[rightO + 1]!); nodes[o + 2] = Math.min(nodes[leftO + 2]!, nodes[rightO + 2]!);
+      nodes[o + 4] = Math.max(nodes[leftO + 4]!, nodes[rightO + 4]!); nodes[o + 5] = Math.max(nodes[leftO + 5]!, nodes[rightO + 5]!); nodes[o + 6] = Math.max(nodes[leftO + 6]!, nodes[rightO + 6]!);
+    }
+  }
+  const worldMin: [number, number, number] = source.nodeCount ? [nodes[0]!, nodes[1]!, nodes[2]!] : [...source.worldMin];
+  const worldMax: [number, number, number] = source.nodeCount ? [nodes[4]!, nodes[5]!, nodes[6]!] : [...source.worldMax];
+  const result: GPUBVHPackData = { ...source, nodes, triIndices, triangles: updatedTriangles, worldMin, worldMax, digestHex: "" };
+  result.digestHex = hashHex(encodePack(result).subarray(headerBytes));
+  return result;
+}
+
+function gpuBvhBindRefit(normalizePack: (p: GPUBVHPackData | ArrayBuffer | Uint8Array) => GPUBVHPackData, encodePack: (p: GPUBVHPackData) => Uint8Array, hashHex: (b: Uint8Array) => string, headerBytes: number) {
+  return (packOrBytes: GPUBVHPackData | ArrayBuffer | Uint8Array, triangles: Float32Array): GPUBVHPackData =>
+    gpuBvhRefitFromTriangles(normalizePack(packOrBytes), triangles, encodePack, hashHex, headerBytes);
 }
 
 Object.assign((window as any).__gosx_scene3d_bvh_wgpu_api, {
