@@ -4,7 +4,7 @@ import { installMeter } from './gpu-meter.mjs';
 import { installTimer } from './gpu-timer.mjs';
 import { summarize } from './measure.mjs';
 import { classifyDevice } from './check-device.mjs';
-import { createSoakMonitor } from './soak.mjs';
+import { createSoakWindows } from './soak-windows.mjs';
 
 const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -56,6 +56,7 @@ export async function trial({ spec, engine, scripts, warmup, frames, mode, durat
   const timer = gpu && timing ? installTimer() : null;
   const meter = installMeter();
   const monitor = createSoakMonitor();
+  const soakWindows = durationMs > 0 ? createSoakWindows({ targetSeconds: durationMs / 1000 }) : null;
   let adapter;
   const begin = performance.now();
   try {
@@ -99,13 +100,32 @@ export async function trial({ spec, engine, scripts, warmup, frames, mode, durat
     const initial = meter.snapshot();
     if (mode === 'presented') await tick();
     const start = performance.now();
-    let previous = start, lastMonitor = 0, i = 0;
+    let previous = start, lastMonitor = 0, i = 0, lastLosses = initial.deviceLosses.length;
     const cpu = [], frame = [];
-    function sample(elapsedMs) {
+    let randomState = 0x6d2b79f5, lastObservation = -1;
+    // Normal trials retain every observation. For duration-based runs, take
+    // one uniform reservoir slot per frame so CPU and frame samples stay paired.
+    function recordTiming(cpuMs, frameMs) {
+      let slot = i - 1;
+      if (soakWindows && i > 8192) {
+        randomState ^= randomState << 13; randomState ^= randomState >>> 17; randomState ^= randomState << 5;
+        slot = Math.floor((randomState >>> 0) / 4294967296 * i);
+        if (slot >= 8192) return;
+      }
+      cpu[slot] = cpuMs;
+      frame[slot] = frameMs;
+    }
+    function sample(elapsedMs, frameMs, cpuMs) {
       const m = meter.snapshot();
       monitor.push({ elapsedMs, frames: i, liveBytes: m.liveBytes, peakBytes: m.peakBytes,
         heapBytes: performance.memory?.usedJSHeapSize, deviceLosses: m.deviceLosses.length,
         validationErrors: m.validationErrors.length });
+      if (soakWindows && elapsedMs > lastObservation) {
+        soakWindows.observe({ elapsedMs, frameMs, cpuMs, memoryBytes: performance.memory?.usedJSHeapSize,
+          residentBytes: m.liveBytes, deviceLost: m.deviceLosses.length > lastLosses });
+        lastObservation = elapsedMs;
+      }
+      lastLosses = m.deviceLosses.length;
       lastMonitor = elapsedMs;
     }
     sample(0);
@@ -121,14 +141,18 @@ export async function trial({ spec, engine, scripts, warmup, frames, mode, durat
         throw new Error('Incomplete measured frame ' + i + ' (' + outcome + ') ' +
           JSON.stringify({ errors:m.validationErrors.slice(-2), scoped:m.handledErrors.slice(-2), loss:m.deviceLosses, stats:adapter.stats?.() }).slice(0,980));
       }
-      cpu.push(t1-t0);
       i++;
       if (mode === 'presented') await tick();
       else if (i % 8 === 0) await idle(); // bounded queue for uncapped throughput
       const now = performance.now();
-      frame.push(now - previous);
+      const delta = now - previous, elapsed = now - start;
+      recordTiming(t1-t0, delta);
+      if (elapsed - lastMonitor >= 5000) sample(elapsed, delta, t1-t0);
+      else if (soakWindows && elapsed > lastObservation) {
+        soakWindows.observe({ elapsedMs:elapsed, frameMs:delta, cpuMs:t1-t0 });
+        lastObservation = elapsed;
+      }
       previous = now;
-      if (now - start - lastMonitor >= 5000) sample(now - start);
     } while (i < frames || previous - start < durationMs);
     await idle();
     const elapsedMs = performance.now() - start;
@@ -168,7 +192,7 @@ export async function trial({ spec, engine, scripts, warmup, frames, mode, durat
       submissions:final.submissions-initial.submissions, gpuAllocations:final.allocations-initial.allocations,
       peakBytes:final.peakBytes, liveBytes:final.liveBytes, residencyEstimate:final.estimate,
       compilerWaitMs:final.compilerWaitMs, pipelines:final.pipelines,
-      soak:monitor.report(), captures };
+      timingSamples:cpu.length, soak:monitor.report(), ...(soakWindows ? { soakWindows: soakWindows.finish() } : {}), captures };
   } finally {
     timer?.dispose();
     await adapter?.dispose();

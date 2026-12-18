@@ -15,6 +15,8 @@ import { temporalQuality } from './quality.mjs';
 import { compareFrames, temporalError } from './measure.mjs';
 import { compareTrials } from './report.mjs';
 import { hardwareMatrix } from './check-device.mjs';
+import { auditProfile } from './hardware-profile.mjs';
+import { compareSequence } from './temporal.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -53,6 +55,13 @@ const driverID = hash(JSON.stringify(fs.readdirSync(here).sort()
   .filter(name => name.endsWith('.mjs') || name === 'pnpm-lock.yaml')
   .map(name => [name,hash(fs.readFileSync(path.join(here,name)))])));
 const versions = { gosx:buildID, three:revisions.three, babylon:revisions['@babylonjs/core'], playcanvas:revisions.playcanvas, bevy:'0.20.1' };
+const profileFile = option('hardware-profile', null);
+const hardwareProfile = profileFile ? JSON.parse(fs.readFileSync(path.resolve(profileFile), 'utf8')) : null;
+const bufferHashes = new WeakMap();
+function hashBuffer(body) {
+  if (!bufferHashes.has(body)) bufferHashes.set(body, hash(body));
+  return bufferHashes.get(body);
+}
 const cache = new Map();
 async function bundle(name) {
   if (!cache.has(name)) {
@@ -63,13 +72,16 @@ async function bundle(name) {
   return cache.get(name);
 }
 const metadata = new Map();
+const assetsCache = new Map();
 function describe(body) {
-  const sha256 = hash(body);
+  const sha256 = hashBuffer(body);
   if (!metadata.has(sha256)) metadata.set(sha256,{sha256,bytes:body.byteLength,
     brotliBytes:brotliCompressSync(body,{params:{[constants.BROTLI_PARAM_QUALITY]:4}}).byteLength});
   return metadata.get(sha256);
 }
 async function assetsFor(engine, backend) {
+  const key = `${engine}:${backend}`;
+  if (assetsCache.has(key)) return assetsCache.get(key);
   const files = new Map(), scripts = [];
   files.set('/trial.js', await bundle('trial'));
   files.set('/engine.js', await bundle(engine));
@@ -92,7 +104,9 @@ async function assetsFor(engine, backend) {
     for (const name of ['glslang.js','glslang.wasm','twgsl.js','twgsl.wasm']) files.set('/codec/'+name,fs.readFileSync(path.join(codecDir,name)));
   }
   for (const body of files.values()) describe(body);
-  return {files,scripts};
+  const result = {files,scripts};
+  assetsCache.set(key, result);
+  return result;
 }
 const trials = [];
 const report = {
@@ -129,7 +143,7 @@ async function run(engine, spec, mode, round, fixtureHash) {
   let deadline;
   try {
     const {files,scripts} = await assetsFor(engine,spec.backend);
-    common.inputHash = hash(JSON.stringify([engine,spec.backend,[...files].map(([name,data])=>[name,hash(data)])]));
+    common.inputHash = hash(JSON.stringify([engine,spec.backend,[...files].map(([name,data])=>[name,hashBuffer(data)])]));
     if (engine === 'gosx') common.runtimeID = runtimeID;
     page.on('pageerror',e=>{if(errors.length<4) errors.push(e.message.slice(0,500))});
     page.on('console',m=>{if(['error','warning'].includes(m.type()) && notes.length<8) notes.push(m.text().slice(0,430))});
@@ -155,6 +169,13 @@ async function run(engine, spec, mode, round, fixtureHash) {
     })]);
     if (errors.length) throw new Error(errors.join(' / '));
     if (result.software && !software) throw new Error('Hardware run selected a software adapter');
+    if (hardwareProfile) common.hardwareProfile = auditProfile(hardwareProfile, {
+      selectedBackend: result.selectedBackend,
+      backend: spec.backend,
+      adapter: result.deviceInfo,
+      userAgent: result.userAgent || await page.evaluate(() => navigator.userAgent),
+      software: result.software,
+    });
     const {captures,...values}=result;
     const assets=Object.fromEntries([...requested].filter(k=>k!=='/trial.js').map(k=>[k,describe(files.get(k))]));
     const transfer = Object.values(assets).reduce((s,f)=>s+f.bytes,0);
@@ -203,7 +224,10 @@ try {
         const row=item.row;
         row.images=item.samples.map((img,i)=>compareFrames(reference.samples[i],img,width,height));
         row.temporalMAE=item.samples.length>1?temporalError(reference.samples,item.samples,width,height):null;
-        if (item.samples.length>1) row.temporal = temporalQuality(reference.samples,item.samples,width,height);
+        if (item.samples.length>1) {
+          row.temporal = temporalQuality(reference.samples,item.samples,width,height);
+          row.temporalSequence = compareSequence(reference.samples,item.samples,width,height);
+        }
         // Reject blank, differently framed or visually divergent passes. A
         // matching image is necessary but insufficient for hardware ranking.
         row.visualMatch=row.images.every(m=>m.mae<=1.5 && m.ssim>=.98 &&
