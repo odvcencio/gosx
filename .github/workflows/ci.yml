@@ -970,6 +970,23 @@ jobs:
           fi
           exit "$proof_status"
 
+      - name: Run Scene3D desktop browser proof
+        env:
+          GOSX_CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+          GOSX_EXPECTED_CHROME_VERSION: ${{ steps.chrome.outputs.chrome-version }}
+        run: |
+          set -eu
+          if [ -z "${RUNNER_TEMP:-}" ] || [ "$RUNNER_TEMP" = "/" ]; then
+            echo "unsafe RUNNER_TEMP" >&2
+            exit 2
+          fi
+          tools="$(mktemp -d "$RUNNER_TEMP/gosx-scene-tools.XXXXXX")"
+          trap 'rm -rf -- "$tools"' EXIT
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --no-save playwright-core@1.58.2
+          npm ci --prefix client/runtime --ignore-scripts --no-audit --no-fund
+          export SCENE3D_TOOLS_DIR="$tools"
+          node client/js/testdata/scene3d-desktop-browser.cts "$GITHUB_WORKSPACE" "$RUNNER_TEMP/gosx-cubic-proof/desktop"
+
       - name: Upload Scene3D proof diagnostics
         if: ${{ failure() }}
         uses: actions/upload-artifact@v4
@@ -1417,7 +1434,7 @@ jobs:
   water-webgpu-certification:
     if: ${{ vars.WATER_WEBGPU_RUNNER != '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') }}
     runs-on: ${{ vars.WATER_WEBGPU_RUNNER }}
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     steps:
       - name: Check out repository
@@ -1428,6 +1445,41 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Set up Node for the Scene3D hardware run
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.4'
+
+      - name: Run Scene3D hardware corpus
+        shell: bash
+        env:
+          GOSX_CHROME_BIN: ${{ vars.WATER_WEBGPU_CHROME }}
+          GOWORK: 'off'
+        run: |
+          set -eu
+          tools="$(mktemp -d "${RUNNER_TEMP:?}/gosx-scene-tools.XXXXXX")"
+          trap 'rm -rf -- "$tools"' EXIT
+          npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --no-save playwright-core@1.58.2
+          npm ci --prefix client/runtime --ignore-scripts --no-audit --no-fund
+          export SCENE3D_TOOLS_DIR="$tools"
+          proof="$RUNNER_TEMP/gosx-scene3d-hardware"
+          node scripts/scene3d-browser-proof.mts --release="$GITHUB_SHA" --frames=1800 --out="$RUNNER_TEMP/gosx-scene3d-hardware"
+          for mode in sky motion cutouts optics passes; do
+            node scripts/scene3d-browser-proof.mts "--$mode" --out="$proof/$mode"
+          done
+          node scripts/scene3d-ml-gpu.mts | tee "$proof/compute.log"
+          GOSX_VERIFY_POST_PIXELS=hardware node --test client/js/scene3d-webgpu-post-pixels.test.ts | tee "$proof/post.log"
+          node scripts/scene3d-crowd-webgpu-bench.mts --verify agents=5000,7800 frames=240 | tee "$proof/crowd.log"
+
+      - name: Retain Scene3D hardware evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gosx-scene3d-hardware-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gosx-scene3d-hardware
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Certify water on hardware WebGPU
         env:
