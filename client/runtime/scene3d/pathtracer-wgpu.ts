@@ -393,7 +393,7 @@ interface PathTracerController {
     "}",
     "fn ptClampRad(c: vec3f, maxLum: f32) -> vec3f {",
     "    let lum = ptLuminance(c);",
-    "    if (lum > maxLum) { return c * (maxLum / max(lum, 1e-5)); }",
+    "    if (lum > maxLum) { return c * (maxLum / max(lum, 1e-6)); }",
     "    return c;",
     "}",
   ].join("\n");
