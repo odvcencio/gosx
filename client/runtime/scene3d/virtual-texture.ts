@@ -41,7 +41,7 @@ const tileMip = (key: number) => key >>> 24;
 const tileX = (key: number) => key & 4095;
 const tileY = (key: number) => (key >>> 12) & 4095;
 
-export function createVirtualTexture(device: any, options: VirtualTextureOptions) {
+function virtualTextureLayout(device: any, options: VirtualTextureOptions) {
   const { size, tileSize, cacheBytes, load, maxInFlight = 4 } = options;
   const side = size / tileSize;
   const limit = device.limits?.maxTextureDimension2D ?? 8192;
@@ -58,6 +58,12 @@ export function createVirtualTexture(device: any, options: VirtualTextureOptions
     Math.floor((cacheBytes - tableBytes) / tileBytes));
   if (layers < 1) throw new RangeError("Budget cannot fit the page table and root tile");
   if (typeof load !== "function") throw new TypeError("Expected a virtual tile loader");
+  return { side, lastMip, root, tileBytes, tableBytes, layers, tileSize, load, maxInFlight };
+}
+
+export function createVirtualTexture(device: any, options: VirtualTextureOptions) {
+  const { side, lastMip, root, tileBytes, tableBytes, layers, tileSize, load, maxInFlight } =
+    virtualTextureLayout(device, options);
 
   // TEXTURE_BINDING | COPY_DST. The R32 table stores layer+1, leaving zero for a miss.
   const table = device.createTexture({ label: "gosx-vt-pages", size: [side, side, 1],

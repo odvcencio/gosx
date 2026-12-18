@@ -11,9 +11,9 @@ interface BVHUploadRange { offsetBytes: number; sizeBytes: number }
 const NODE_WORDS = 8;
 const TRI_WORDS = 12;
 
-function createBVHRefitter(pack: BVHRefitPack): {
-  refit(dirtyTriangles: readonly number[] | Uint32Array): { nodes: BVHUploadRange[]; triangles: BVHUploadRange[] };
-} {
+// Build the inverse index once. Reject malformed packets before the refitter
+// can write any node bounds, even when a caller starts with a partial update.
+function indexBVHRefitPack(pack: BVHRefitPack) {
   if (!(pack.nodes instanceof Float32Array) || !(pack.triIndices instanceof Uint32Array) || !(pack.triangles instanceof Float32Array) ||
       !Number.isInteger(pack.nodeCount) || pack.nodeCount < 0 || pack.nodes.length < pack.nodeCount * NODE_WORDS ||
       !Number.isInteger(pack.triCount) || pack.triCount < 0 || pack.triangles.length < pack.triCount * TRI_WORDS) throw new TypeError("Invalid packed BVH");
@@ -44,6 +44,13 @@ function createBVHRefitter(pack: BVHRefitPack): {
       parents[left] = parents[right] = i;
     }
   }
+  return { tags, parents, leafForTriangle, endOf };
+}
+
+function createBVHRefitter(pack: BVHRefitPack): {
+  refit(dirtyTriangles: readonly number[] | Uint32Array): { nodes: BVHUploadRange[]; triangles: BVHUploadRange[] };
+} {
+  const { tags, parents, leafForTriangle, endOf } = indexBVHRefitPack(pack);
 
   const merge = (indices: number[], stride: number): BVHUploadRange[] => {
     indices.sort((a, b) => a - b);
