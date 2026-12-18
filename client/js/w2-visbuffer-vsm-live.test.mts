@@ -271,9 +271,9 @@ function makeTriangleBundle() {
   };
 }
 
-test("visbuffer requires primitive-index + indirect-first-instance, live raster has no vertex-id triangle substitution", () => {
+test("explicit indexed visibility requires both extensions and the portable path keeps triangle IDs", () => {
   type VisBufferApi = {
-    negotiateSupport(device: unknown): {
+    negotiateSupport(device: unknown, opts?: { requirePrimitiveIndex: boolean }): {
       supported: boolean; mode: string; reason: string;
       usePrimitiveIndex: boolean; indirectFirstInstance: boolean;
     };
@@ -289,7 +289,8 @@ test("visbuffer requires primitive-index + indirect-first-instance, live raster 
   for (const [features, usePrimitiveIndex, indirectFirstInstance, reason] of matrixRows) {
     const { ctx, device } = loadLiveContext({ features });
     const vb = (ctx as unknown as VisBufferCtx).__gosx_scene3d_visbuffer_wgpu_api;
-    const neg = vb.negotiateSupport(device);
+    assert.equal(vb.negotiateSupport(device).supported, true);
+    const neg = vb.negotiateSupport(device, { requirePrimitiveIndex: true });
     assert.equal(neg.usePrimitiveIndex, usePrimitiveIndex, features.join(","));
     assert.equal(neg.indirectFirstInstance, indirectFirstInstance, features.join(","));
     assert.equal(neg.reason, reason, features.join(","));
@@ -719,4 +720,86 @@ test("WGSL shaders validate with naga if installed (and always pass structural W
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }
+});
+
+test("GSD1 imports Go pools by reference and rejects invalid ranges before allocation", () => {
+  const { ctx, calls } = loadLiveContext();
+  const gpu = (ctx as any).__gosx_scene3d_gpu_scene_wgpu_api;
+  const fixture = fs.readFileSync(path.join(ROOT, "assetpipe/meshlet/testdata/quad.gsd"));
+  const prefix = new Uint8Array(fixture.length + 3);
+  prefix.set(fixture, 3);
+  const bytes = prefix.subarray(3);
+  const parsed = gpu.decodeDAG(bytes);
+  assert.equal(parsed.vertexPool.buffer, bytes.buffer);
+  assert.equal(parsed.meshlets.buffer, bytes.buffer);
+  assert.equal(parsed.indexPool.buffer, bytes.buffer);
+  assert.deepEqual([parsed.vertexPool.length, parsed.indexPool.length, parsed.meshlets.length], [128, 24, 48]);
+  assert.equal(parsed.instances[0].meshletCount, 1);
+  assert.throws(() => gpu.decodeDAG(bytes.subarray(1)), /GSD1/);
+  assert.throws(() => gpu.decodeDAG(bytes.subarray(0, 15)), /header/);
+  assert.throws(() => gpu.decodeDAG(bytes.subarray(0, -1)), /length/);
+  assert.throws(() => gpu.decodeDAG(bytes, [{}], { maxStorageBufferBindingSize: 64 }), /dimensions/);
+  for (const offset of [4, 8, 12, 16, 144, 168 + 24, 168 + 28, 168 + 32, 168 + 36, 168 + 40]) {
+    const bad = new Uint8Array(bytes);
+    new DataView(bad.buffer).setUint32(offset, 0xffffffff, true);
+    assert.throws(() => gpu.decodeDAG(bad), /meshlet/, "corrupt byte " + offset);
+  }
+  assert.equal(calls.buffers.length, 0);
+  const count = 16385;
+  const large = new Uint8Array(144 + 72 * count);
+  const d = new DataView(large.buffer);
+  large.set(bytes.subarray(0, 144));
+  d.setUint32(8, count * 6, true); d.setUint32(12, count, true);
+  for (let i = 0; i < count; ++i) {
+    const at = 144 + 24 * count + 48 * i;
+    large.set(bytes.subarray(144, 168), 144 + 24 * i);
+    large.set(bytes.subarray(168), at);
+    d.setUint32(at + 24, i * 6, true);
+  }
+  const split = gpu.decodeDAG(large);
+  assert.deepEqual(Array.from(split.instances, (s: any) => [s.firstMeshlet, s.meshletCount]), [[0, 16383], [16383, 2]]);
+  assert.deepEqual(split.instances[0].boundsCenter, split.instances[1].boundsCenter);
+  assert.equal(split.instances[0].boundsRadius, split.instances[1].boundsRadius);
+});
+
+test("the DAG loader streams fragmented headers once and cancels a superseded owner", async () => {
+  const { ctx, device } = loadLiveContext();
+  const w = ctx as any;
+  const api = w.__gosx_scene3d_visbuffer_wgpu_api;
+  w.AbortController = AbortController; w.URL = URL; w.location = new URL("https://scene.test/");
+  const fixture = fs.readFileSync(path.join(ROOT, "assetpipe/meshlet/testdata/quad.gsd"));
+  let requests = 0, ready = 0, cancelled = 0;
+  w.fetch = (url: URL, opts: any) => {
+    ++requests;
+    if (url.pathname === "/pending") return new Promise((_resolve, reject) => {
+      opts.signal.addEventListener("abort", () => { ++cancelled; reject(new Error("released")); });
+    });
+    const body = new ReadableStream({ start(controller) {
+      for (const chunk of [fixture.subarray(0, 3), fixture.subarray(3, 11), fixture.subarray(11, 90), fixture.subarray(90)]) controller.enqueue(chunk);
+      controller.close();
+    } });
+    return Promise.resolve({ ok: true, body });
+  };
+  const owner = {};
+  const frame = (dagURL: string, done?: () => void) => api.renderVisBufferFrame({
+    device, owner, encoder: device.createCommandEncoder({}), options: { dagURL },
+    width: 65, height: 65, viewProj: makeIdentityMat4(), eye: [0, 0, 3],
+    onDAGReady() { ++ready; done?.(); },
+  });
+  assert.equal(frame("/pending").reason, "loading-dag");
+  assert.equal(frame("/pending").reason, "loading-dag");
+  assert.equal(requests, 1);
+  await new Promise<void>(resolve => assert.equal(frame("/quad", resolve).reason, "loading-dag"));
+  assert.equal(cancelled, 1);
+  assert.equal(ready, 1);
+  assert.equal(frame("/quad").rendered, true);
+  assert.equal(frame("/quad").syncStats.bytesUploaded, 0);
+  assert.equal(requests, 2);
+  assert.equal(frame("/pending").reason, "loading-dag");
+  api.dispose(owner);
+  await Promise.resolve();
+  assert.equal(cancelled, 2);
+  assert.equal(ready, 1);
+  await assert.rejects(w.__gosx_scene3d_gpu_scene_wgpu_api.fetchDAG("https://else.test/asset", [], {}, new AbortController().signal), /same-origin/);
+  assert.equal(requests, 3);
 });

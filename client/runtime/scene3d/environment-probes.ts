@@ -82,7 +82,8 @@ function prepareLocalEnvironmentProbes(source: any[], textureCache: any, device:
     diagnostics: previous?.diagnostics };
 }
 
-function syncLocalEnvironmentProbes(state: any, device: any, source: any[], textureCache: any, environmentBuffer: any, globalRadiance: any, globalIrradiance: any, api: any) {
+function syncLocalEnvironmentProbes(state: any, device: any, source: any[], textureCache: any, environmentBuffer: any, globalIBL: any, api: any, sceneEncoder?: any) {
+  const globalRadiance = globalIBL?.radiance ?? null, globalIrradiance = globalIBL?.irradiance ?? null;
   state = prepareLocalEnvironmentProbes(source, textureCache, device, api, state);
   if (state.settled && state.globalRadiance === globalRadiance && state.globalIrradiance === globalIrradiance) return state;
   const pending = state.entries.filter((entry: any) => entry.records.some((record: any) => record.pending)).length;
@@ -111,10 +112,10 @@ function syncLocalEnvironmentProbes(state: any, device: any, source: any[], text
     const rDirty = rTokens.map((token: any, slot: number) => !state.radiance || state.uploadedRadiance?.[slot] !== token);
     const iDirty = iTokens.map((token: any, slot: number) => !state.irradiance || state.uploadedIrradiance?.[slot] !== token);
     if (rDirty.some(Boolean) || iDirty.some(Boolean)) {
-      const encoder = device.createCommandEncoder({ label: "gosx-environment-probes" });
+      const encoder = sceneEncoder || device.createCommandEncoder({ label: "gosx-environment-probes" });
       state.radiance = wgpuProbeCubeArray(device, encoder, radiance, "gosx-probe-radiance", state.radiance, rDirty, api.capacity);
       state.irradiance = wgpuProbeCubeArray(device, encoder, irradiance, "gosx-probe-irradiance", state.irradiance, iDirty, api.capacity);
-      device.queue.submit([encoder.finish()]);
+      if (!sceneEncoder) device.queue.submit([encoder.finish()]);
       state.uploadedRadiance = rTokens; state.uploadedIrradiance = iTokens;
       state.radianceView = state.radiance.createView({ dimension: "cube-array" });
       state.irradianceView = state.irradiance.createView({ dimension: "cube-array" });

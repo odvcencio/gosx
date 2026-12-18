@@ -48,6 +48,17 @@ vec3 worldAt(ivec2 t, float d) {
   vec4 w = u_invViewProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
   return w.xyz / w.w;
 }
+// Pick the closest valid surface before unprojecting. A clear texel
+// represents sky and may unproject to infinity with a reversed camera.
+vec3 decalGradient(ivec2 tc, ivec2 axis, vec3 p, float center) {
+  ivec2 prev = tc - axis, next = tc + axis;
+  ivec2 size = textureSize(u_depth, 0);
+  float a = any(lessThan(prev, ivec2(0))) ? 1.0 : depthAt(prev);
+  float b = any(greaterThanEqual(next, size)) ? 1.0 : depthAt(next);
+  if (a >= 0.999999 && b >= 0.999999) return vec3(0.0);
+  if (a >= 0.999999 || (b < 0.999999 && abs(b - center) < abs(a - center))) return worldAt(next, b) - p;
+  return p - worldAt(prev, a);
+}
 void main() {
   vec2 dims = vec2(textureSize(u_depth, 0));
   ivec2 tc = ivec2(gl_FragCoord.xy / u_size * dims);
@@ -57,13 +68,11 @@ void main() {
   vec3 p = worldAt(tc, d);
   vec3 lp = (inv * vec4(p, 1.0)).xyz;
   if (any(greaterThan(abs(lp), vec3(0.5)))) discard;
-  vec3 pl = worldAt(tc + ivec2(-1, 0), depthAt(tc + ivec2(-1, 0))); vec3 pr = worldAt(tc + ivec2(1, 0), depthAt(tc + ivec2(1, 0)));
-  vec3 pu = worldAt(tc + ivec2(0, -1), depthAt(tc + ivec2(0, -1))); vec3 pd = worldAt(tc + ivec2(0, 1), depthAt(tc + ivec2(0, 1)));
-  bool useR = length(pr - p) < length(p - pl);
-  bool useD = length(pd - p) < length(p - pu);
-  vec3 dx = useR ? pr - p : p - pl;
-  vec3 dy = useD ? pd - p : p - pu;
-  vec3 n = normalize(cross(dx, dy));
+  vec3 dx = decalGradient(tc, ivec2(1,0), p, d);
+  vec3 dy = decalGradient(tc, ivec2(0,1), p, d);
+  vec3 gradient = cross(dx, dy);
+  float norm2 = dot(gradient, gradient);
+  vec3 n = norm2 > 1e-16 ? gradient * inversesqrt(norm2) : normalize(u_eye - p);
   vec3 toEye = u_eye - p;
   if (dot(n, toEye) < 0.0) n = -n;
   float facing = abs(dot(n, normalize(toEye)));

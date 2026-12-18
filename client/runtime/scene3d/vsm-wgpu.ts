@@ -162,7 +162,8 @@ interface VSMController {
     }
 
     const virtualMap = new Map<number, number>();
-    const pageTableScratch = new Uint32Array(VSM_MAX_LIGHTS * vPagesAxis * vPagesAxis);
+    // Reuse a table sized to the actual GPU allocation on every frame.
+    let pageTableScratch = new Uint32Array(0);
     const freeSlots: number[] = [];
     const lruPrev = new Int32Array(totalPhysicalPages);
     const lruNext = new Int32Array(totalPhysicalPages);
@@ -257,12 +258,16 @@ interface VSMController {
         let minV = 1.0;
         let maxV = 0.0;
         let anyFront = false;
+        let anyBehind = false;
 
         for (let ix = 0; ix < 2; ix++) {
           for (let iy = 0; iy < 2; iy++) {
             for (let iz = 0; iz < 2; iz++) {
               const clip = projectWorldPoint(light.viewProj, xs[ix]!, ys[iy]!, zs[iz]!);
-              if (clip[3] <= 1e-5) continue;
+              if (clip[3] <= 1e-5) {
+                anyBehind = true;
+                continue;
+              }
               anyFront = true;
               const ndcX = clip[0] / clip[3];
               const ndcY = clip[1] / clip[3];
@@ -274,6 +279,11 @@ interface VSMController {
               if (v > maxV) maxV = v;
             }
           }
+        }
+        if (anyBehind && anyFront) {
+          // A box crossing the near plane may cover the full light frustum.
+          minU = minV = 0;
+          maxU = maxV = 1;
         }
         if (!anyFront || maxU < 0 || minU > 1 || maxV < 0 || minV > 1) continue;
         const vx0 = Math.max(0, Math.min(vPagesAxis - 1, Math.floor(minU * vPagesAxis)));
@@ -333,8 +343,10 @@ interface VSMController {
 
     function packPageTable(maxLights = VSM_MAX_LIGHTS): Uint32Array {
       const perLight = vPagesAxis * vPagesAxis;
+      const entries = maxLights * perLight;
+      if (pageTableScratch.length !== entries) pageTableScratch = new Uint32Array(entries);
+      else pageTableScratch.fill(0);
       const out = pageTableScratch;
-      out.fill(0);
       for (let i = 0; i < slots.length; i++) {
         const s = slots[i]!;
         if (!s.allocated || s.lightId < 0 || s.lightId >= maxLights) continue;

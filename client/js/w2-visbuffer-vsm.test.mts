@@ -152,7 +152,12 @@ function makeMockWebGPUDevice(opts = {}) {
               rec.draws.push(d);
               calls.draws.push(d);
             },
-            drawIndexedIndirect(buf, offset) {
+            drawIndirect(buf: { id: number }, offset: number) {
+              const d = { type: "drawIndirect", bufId: buf.id, offset };
+              (rec.draws as any[]).push(d);
+              (calls.draws as any[]).push(d);
+            },
+            drawIndexedIndirect(buf: { id: number }, offset: number) {
               const d = { type: "drawIndexedIndirect", bufId: buf.id, offset };
               rec.draws.push(d);
               calls.draws.push(d);
@@ -258,7 +263,7 @@ test("Wave 2 global APIs register cleanly and WGSL shaders are structurally vali
     ["WGSL_GPU_SCENE_CULL_CS", gs.WGSL_GPU_SCENE_CULL_CS],
     ["WGSL_GPU_SCENE_HIZ_SEED_CS", gs.WGSL_GPU_SCENE_HIZ_SEED_CS],
     ["WGSL_GPU_SCENE_HIZ_DOWNSAMPLE_CS", gs.WGSL_GPU_SCENE_HIZ_DOWNSAMPLE_CS],
-    ["visRasterCore", vb.wgpuVisBufferRasterWGSL(false)],
+    ["visRasterCore", (vb as any).wgpuVisBufferRasterWGSL(false, true)],
     ["visRasterPrimId", vb.wgpuVisBufferRasterWGSL(true)],
     ["visShadeCS", vb.wgpuVisBufferShadeCS()],
     ["WGSL_VSM_MARK_PAGES_CS", vsm.WGSL_VSM_MARK_PAGES_CS],
@@ -430,8 +435,8 @@ test("VisBuffer WebGPU feature negotiation triggers clean zero-allocation forwar
     assert.equal(neg.reason, "maxStorageBuffersInVertexStage<3");
   }
 
-  // Case 3: primitive-index AND indirect-first-instance are both required;
-  // absent/either feature falls back with a stable reason regardless of requirePrimitiveIndex.
+  // An explicit native primitive-index requirement still falls back when
+  // either extension is missing. The normal path also supports vertex pulling.
   const matrix: Array<[string[], boolean, boolean, string]> = [
     [["timestamp-query"], false, false, "missing-primitive-index-and-indirect-first-instance"],
     [["timestamp-query", "primitive-index"], true, false, "missing-indirect-first-instance"],
@@ -450,11 +455,12 @@ test("VisBuffer WebGPU feature negotiation triggers clean zero-allocation forwar
     const vb = (ctx as unknown as { __gosx_scene3d_visbuffer_wgpu_api: VisBufferApi }).__gosx_scene3d_visbuffer_wgpu_api;
     for (const opts of [undefined, { requirePrimitiveIndex: true }, { requirePrimitiveIndex: false }]) {
       const neg = vb.negotiateSupport(device, opts);
+      const expected = opts?.requirePrimitiveIndex ? reason : "ok";
       assert.equal(neg.usePrimitiveIndex, usePrimitiveIndex, features.join(","));
       assert.equal(neg.indirectFirstInstance, indirectFirstInstance, features.join(","));
-      assert.equal(neg.reason, reason, features.join(","));
-      assert.equal(neg.supported, reason === "ok", features.join(","));
-      assert.equal(neg.mode, reason === "ok" ? "visbuffer" : "forward-fallback", features.join(","));
+      assert.equal(neg.reason, expected, features.join(","));
+      assert.equal(neg.supported, expected === "ok", features.join(","));
+      assert.equal(neg.mode, expected === "ok" ? "visbuffer" : "forward-fallback", features.join(","));
     }
   }
 
@@ -974,4 +980,69 @@ test("S3D-44 constant-time O(1) meshlet instance lookup, dispatch packing, parti
   assert.equal(oversized.calls.bufferWrites.length, writesBefore, "oversized input must fail before any buffer writes");
   assert.equal(oversizedCtrl.counts().instanceCount, 0);
   oversizedCtrl.dispose();
+});
+
+test('VSM page-table packing scales with light count and includes requested pages', () => {
+  const alloc = (loadWave2Context().ctx as any).__gosx_scene3d_vsm_wgpu_api.createVSMPageAllocator(512, 8);
+
+  for (const k of [1, 4, 16, 1]) {
+    const packed = alloc.packPageTable(k);
+    assert.equal(packed.byteLength, k * 8 * 8 * 4);
+    assert.equal(alloc.packPageTable(k), packed);
+  }
+
+  alloc.requestPage(3, 0, 1, 1, 1);
+  assert.notEqual(alloc.packPageTable(4)[3 * 64 + 9], 0);
+});
+
+test('VSM AABB invalidation conservatively handles a w crossing', () => {
+  const alloc = (loadWave2Context().ctx as any).__gosx_scene3d_vsm_wgpu_api.createVSMPageAllocator(512, 8);
+  alloc.markClean([alloc.requestPage(0, 0, 7, 7, 1).slot.physIndex], true);
+
+  const m = makeIdentityMat4();
+  m[11] = 1;
+  m[15] = 0;
+  const lights = [{ lightId: 0, mipLevel: 0, viewProj: m }];
+
+  assert.equal(
+    alloc.invalidateAABB({ min: [-0.1, -0.1, -2], max: [0.1, 0.1, -1] }, lights),
+    0,
+  );
+  assert.equal(
+    alloc.invalidateAABB({ min: [-0.1, -0.1, -1], max: [0.1, 0.1, 1] }, lights),
+    1,
+  );
+});
+
+test("compact visibility pulls shared indices and issues one draw per phase on baseline WebGPU", () => {
+  for (const features of [[], ["primitive-index", "indirect-first-instance"]]) {
+    const { ctx, device, calls }: any = loadWave2Context({ features } as any);
+    const vb = ctx.__gosx_scene3d_visbuffer_wgpu_api;
+    const gs = ctx.__gosx_scene3d_gpu_scene_wgpu_api;
+    const shader = vb.wgpuVisBufferRasterWGSL(false, true);
+    assert.match(shader, /vid = indexPool\[first \+ corner\]/);
+    assert.match(shader, /out\.triangle = corner \/ 3u/);
+    assert.doesNotMatch(shader, /primitive_index|@builtin\(instance_index\)/);
+    const ctrl = vb.createVisBufferController({ device });
+    const cluster = {
+      boundsCenter: [0, 0, 0], boundsRadius: 1, coneAxisI8: [0, 0, 0, 127],
+      vertexOffset: 0, indexOffset: 0, vertexCount: 4, triangleCount: 2,
+      lodError: 0, parentError: 1000, materialId: 0, level: 0,
+    };
+    const meshletCount = features.length ? 1024 : 1;
+    assert.equal(ctrl.uploadScene({
+      vertexPool: gs.packGPUVertexPool([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]),
+      indexPool: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      meshlets: Array(meshletCount).fill(cluster),
+      instances: [{ model: makeIdentityMat4(), boundsCenter: [0, 0, 0], boundsRadius: 1,
+        firstMeshlet: 0, meshletCount, materialId: 0 }],
+      materials: [{}],
+    }), true);
+    const encoder = device.createCommandEncoder({});
+    assert.ok(ctrl.render(encoder, { width: 64, height: 64, viewProj: makeIdentityMat4(),
+      eye: [0, 0, 2], lodErrorPixels: 1.5 }));
+    assert.equal(ctrl.stats().compactRaster, true);
+    assert.deepEqual(calls.draws.map((d: any) => [d.type, d.offset]), [["drawIndirect", 16], ["drawIndirect", 32]]);
+    ctrl.dispose();
+  }
 });
