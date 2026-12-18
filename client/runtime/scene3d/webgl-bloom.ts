@@ -22,13 +22,13 @@ function createSceneWebGLMipBloom(host: any) {
   // Weights sum to one: 1/8 + 4/32 + 4/16 + 4/8.
   var downsampleSource = header + [
     "uniform vec2 u_texelSize;",
-    "vec3 tap(vec2 offset) { return texture(u_texture, v_uv + offset * u_texelSize).rgb; }",
+    "vec4 tap(vec2 offset, float w) { vec3 c = texture(u_texture, v_uv + offset * u_texelSize).rgb; float kw = w / (1.0 + max(c.r, max(c.g, c.b))); return vec4(c * kw, kw); }",
     "void main() {",
-    "vec3 color = tap(vec2(0.0)) * 0.125;",
-    "color += (tap(vec2(-2.0, -2.0)) + tap(vec2(2.0, -2.0)) + tap(vec2(-2.0, 2.0)) + tap(vec2(2.0, 2.0))) * 0.03125;",
-    "color += (tap(vec2(-2.0, 0.0)) + tap(vec2(2.0, 0.0)) + tap(vec2(0.0, -2.0)) + tap(vec2(0.0, 2.0))) * 0.0625;",
-    "color += (tap(vec2(-1.0, -1.0)) + tap(vec2(1.0, -1.0)) + tap(vec2(-1.0, 1.0)) + tap(vec2(1.0, 1.0))) * 0.125;",
-    "fragColor = vec4(color, 1.0);",
+    "vec4 acc = tap(vec2(0.0), 0.125);",
+    "acc += tap(vec2(-2.0, -2.0), 0.03125) + tap(vec2(2.0, -2.0), 0.03125) + tap(vec2(-2.0, 2.0), 0.03125) + tap(vec2(2.0, 2.0), 0.03125);",
+    "acc += tap(vec2(-2.0, 0.0), 0.0625) + tap(vec2(2.0, 0.0), 0.0625) + tap(vec2(0.0, -2.0), 0.0625) + tap(vec2(0.0, 2.0), 0.0625);",
+    "acc += tap(vec2(-1.0, -1.0), 0.125) + tap(vec2(1.0, -1.0), 0.125) + tap(vec2(-1.0, 1.0), 0.125) + tap(vec2(1.0, 1.0), 0.125);",
+    "fragColor = vec4(acc.rgb / max(acc.a, 1e-4), 1.0);",
     "}",
   ].join("\n");
   var upsampleSource = header + [
@@ -39,7 +39,7 @@ function createSceneWebGLMipBloom(host: any) {
     "vec3 color = tap(vec2(0.0)) * 4.0;",
     "color += (tap(vec2(-1.0, 0.0)) + tap(vec2(1.0, 0.0)) + tap(vec2(0.0, -1.0)) + tap(vec2(0.0, 1.0))) * 2.0;",
     "color += tap(vec2(-1.0, -1.0)) + tap(vec2(1.0, -1.0)) + tap(vec2(-1.0, 1.0)) + tap(vec2(1.0, 1.0));",
-    "fragColor = vec4(texture(u_texture, v_uv).rgb + color / 16.0, 1.0);",
+    "fragColor = vec4(texture(u_texture, v_uv).rgb + (color / 16.0) * vec3(1.04, 0.99, 0.94), 1.0);",
     "}",
   ].join("\n");
 

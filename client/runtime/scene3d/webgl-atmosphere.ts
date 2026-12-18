@@ -13,7 +13,7 @@ const SCENE_CLOUD_FRAGMENT_GLSL = [
  "void main() {",
  " vec2 ndc=v_uv*2.-1.; vec3 ray=normalize(u_cloud[2].xyz+u_cloud[0].xyz*ndc.x*u_cloud[0].w+u_cloud[1].xyz*ndc.y*u_cloud[1].w);",
  " vec4 c=gosxClouds(ray,u_cloud[13].xyz,u_cloud[11],u_cloud[12],u_cloud[14].xyz,u_cloud[15].xyz,u_cloud[9].xyz);",
- " if(u_cloud[6].x==0.) { vec3 rgb=c.rgb/max(c.a,1e-5); c.rgb=mix(1.055*pow(rgb,vec3(1./2.4))-.055,rgb*12.92,lessThanEqual(rgb,vec3(.0031308)))*c.a; }",
+ " float mu=max(dot(ray,u_cloud[9].xyz),0.); float hg=0.42/pow(max(1.5625-1.5*mu,0.01),1.5); float jit=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(0.06711056,0.00583715))))-0.5; c.rgb=max(c.rgb+u_cloud[15].rgb*(c.a*(1.-c.a)*hg*0.28*smoothstep(-0.04,0.05,u_cloud[9].y))+vec3(jit*c.a/512.),vec3(0.)); if(u_cloud[6].x==0.) { vec3 rgb=c.rgb/max(c.a,1e-5); c.rgb=mix(1.055*pow(rgb,vec3(1./2.4))-.055,rgb*12.92,lessThanEqual(rgb,vec3(.0031308)))*c.a; }",
  " fragColor=c; }",
 ].join("\n");
 function createSceneCloudWebGL(gl: any) {

@@ -40,10 +40,14 @@ void main() {
   mat3 sv = w * sigma * transpose(w);
   mat3 j = mat3(vec3(focal.x/z,0.0,0.0), vec3(0.0,focal.y/z,0.0), vec3(focal.x*clamp(vc.x/z,-1.3*viewport.x/(2.0*focal.x),1.3*viewport.x/(2.0*focal.x))/z,focal.y*clamp(vc.y/z,-1.3*viewport.y/(2.0*focal.y),1.3*viewport.y/(2.0*focal.y))/z,0.0));
   mat3 cov = j * sv * transpose(j);
-  float a = cov[0][0] + 0.3;
+  float a0 = cov[0][0];
   float b = cov[1][0];
-  float c = cov[1][1] + 0.3;
+  float c0 = cov[1][1];
+  float origDet = max(a0*c0-b*b, 0.000001);
+  float a = a0 + 0.3;
+  float c = c0 + 0.3;
   float det = max(a*c-b*b, 0.000001);
+  float opacityCompensation = clamp(sqrt(origDet / det), 0.0, 1.0);
   float root = sqrt(max(0.0, 0.25*(a-c)*(a-c)+b*b));
   float l1 = max(0.3, 0.5*(a+c)+root);
   float l2 = max(0.3, 0.5*(a+c)-root);
@@ -52,7 +56,7 @@ void main() {
   vec2 offset = 3.0 * (axis1*sqrt(l1)*corner.x + axis2*sqrt(l2)*corner.y);
   gl_Position = clip;
   gl_Position.xy += 2.0 * offset / viewport * clip.w;
-  vColor = vec4(color.rgb, positionOpacity.w * color.a);
+  vColor = vec4(color.rgb, positionOpacity.w * color.a * opacityCompensation);
   vOffset = offset;
   vConic = vec3(c/det,-b/det,a/det);
 }`;
@@ -65,8 +69,9 @@ in vec3 vConic;
 out vec4 outColor;
 void main() {
   float q = vConic.x*vOffset.x*vOffset.x + 2.0*vConic.y*vOffset.x*vOffset.y + vConic.z*vOffset.y*vOffset.y;
+  if (isnan(q) || isinf(q)) discard;
   float alpha = vColor.a * exp(-0.5*q);
-  if (alpha < (1.0/255.0)) discard;
+  if (isnan(alpha) || isinf(alpha) || alpha < (1.0/255.0)) discard;
   outColor = vec4(vColor.rgb*alpha,alpha);
 }`;
 

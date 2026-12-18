@@ -109,7 +109,7 @@
     "    let sJf = (1.0 + sp.f.y * sXX) * (1.0 + sp.f.y * sZZ) - sp.f.y * sp.f.y * sXZ * sXZ;\n" +
     "    let sStateless = clamp((sp.f.z - sJf) * sp.f.w, 0.0, 1.0) * lace * bu;\n" +
     "    let sKept = smoothstep(0.04, 0.6, sPersist) * (0.55 + 0.45 * lace);\n" +
-    "    foam = mix(sStateless, sKept, sNear);\n" +
+    "    foam = mix(sStateless, sKept, sNear) * mix(0.72, 1.0, smoothstep(0.15, 0.75, sJf)) * mix(0.82, 1.0, lace);\n" +
     // The wake's foam, composited after the crest foam (see the colour step): its density is the foam texture's wake lane near the camera, the
     // wake's own turbulence beyond that window. Density maps to opacity on a curve (thin foam 0.12 to 0.42, the core up to 0.75), and the lace
     // strands lift it, so the foam is translucent and its edges fade over a wide band with the strands breaking up.

@@ -66,9 +66,11 @@ void main() {
   vec3 n = normalize(cross(dx, dy));
   vec3 toEye = u_eye - p;
   if (dot(n, toEye) < 0.0) n = -n;
-  float angle = smoothstep(u_fade.y, u_fade.x, dot(n, v_az));
-  float e = u_fade.z;
-  float edge = (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.x))) * (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.y))) * (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.z)));
+  float facing = abs(dot(n, normalize(toEye)));
+  float angle = smoothstep(u_fade.y, u_fade.x, facing);
+  float e = max(u_fade.z, 1e-4);
+  vec3 edgeDist = vec3(0.5) - abs(lp);
+  float edge = smoothstep(0.0, e + fwidth(min(edgeDist.x, min(edgeDist.y, edgeDist.z))), min(edgeDist.x, min(edgeDist.y, edgeDist.z)));
   vec2 inset = 0.5 / vec2(textureSize(u_albedo, 0));
   vec2 uv = clamp(vec2(lp.x + 0.5, 0.5 - lp.y) * v_rect.zw + v_rect.xy, v_rect.xy + inset, v_rect.xy + v_rect.zw - inset);
   vec2 lx = (inv * vec4(dx + p, 1.0)).xy - lp.xy;

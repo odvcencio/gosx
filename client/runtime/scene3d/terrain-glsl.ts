@@ -117,6 +117,15 @@ vec3 terrainPerturb(vec3 N, vec3 tY, vec3 tX, vec3 tZ, vec3 w, float tri) {
   vec3 nZ = normalize(vec3(tZ.x + N.x, tZ.y + N.y, N.z * tZ.z));
   return normalize(mix(nY, normalize(nX * w.x + nY * w.y + nZ * w.z), tri));
 }
+float terrainNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = fract(sin(dot(i, vec2(127.1, 311.7))) * 43758.5453);
+  float b = fract(sin(dot(i + vec2(1.0, 0.0), vec2(127.1, 311.7))) * 43758.5453);
+  float c = fract(sin(dot(i + vec2(0.0, 1.0), vec2(127.1, 311.7))) * 43758.5453);
+  float d = fract(sin(dot(i + vec2(1.0), vec2(127.1, 311.7))) * 43758.5453);
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
 vec3 terrainLayer(int layer, vec3 p, vec3 dx, vec3 dy, vec3 w, float tri) {
   vec4 a = u_terrain[16 + layer * 4];
   vec4 b = u_terrain[17 + layer * 4];
@@ -163,6 +172,10 @@ void terrainSurfaceAt(vec3 dx, vec3 dy, vec2 ux, vec2 uy, out vec3 albedoOut, ou
     vec4 hb = u_terrain[18 + i * 4];
     vec4 sb = u_terrain[19 + i * 4];
     float paint = i == 1 ? splat.r : (i == 2 ? splat.g : splat.b);
+    float contrast = max(hb.w, 0.0);
+    paint = clamp((paint - 0.5) * (1.0 + contrast) + 0.5, 0.0, 1.0);
+    float macro = terrainNoise(p.xz * 0.035);
+    paint *= mix(0.96, 1.04, macro);
     float m = terrainMask(hb.x, hb.y, hb.z, p.y) * terrainMask(sb.x, sb.y, sb.z, slope) * paint;
     if (m > 0.001) {
       albedo = mix(albedo, terrainLayer(i, p, dx, dy, w, tri), m);
@@ -170,7 +183,7 @@ void terrainSurfaceAt(vec3 dx, vec3 dy, vec2 ux, vec2 uy, out vec3 albedoOut, ou
       normalSum = normalize(mix(normalSum, terrainLayerNormal(i, N, p, dx, dy, w, tri), m));
     }
   }
-  albedoOut = albedo * v_instanceColor.rgb;
+  albedoOut = albedo * v_instanceColor.rgb * mix(0.985, 1.015, terrainNoise(p.xz * 0.12));
   normalOut = normalSum;
   roughOut = clamp(rough, 0.04, 1.0);
 }
