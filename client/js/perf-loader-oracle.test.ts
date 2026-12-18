@@ -15,10 +15,16 @@ const files = fs.readdirSync(dir).filter(name => name.endsWith(".json")).sort();
 const sources = new Map();
 const timeline = JSON.parse(fs.readFileSync(path.join(__dirname, "../../scene/testdata/timeline.json")));
 const burst = JSON.parse(fs.readFileSync(path.join(__dirname, "../../scene/testdata/particle_burst.json")));
-function body(asset) {
-  if (!asset.source) return Buffer.from(asset.body, "base64");
-  if (!sources.has(asset.source)) sources.set(asset.source, hasBuilt(asset.source) ? readBuilt(asset.source, null) : fs.readFileSync(path.join(__dirname, asset.source))); // client/js outputs are built, not committed; vendor files are not
-  return sources.get(asset.source);
+// Each fixture gets its own route table and VM. Reuse decoded sources,
+// and expand bytes only for assets fetched as binary responses.
+function fixtureRoute(asset: {source?: string, body?: string}) {
+  if (asset.source && sources.has(asset.source)) return sources.get(asset.source);
+  const body = !asset.source ? Buffer.from(asset.body!, "base64")
+    : hasBuilt(asset.source) ? readBuilt(asset.source, null) : fs.readFileSync(path.join(__dirname, asset.source));
+  let binary: number[] | undefined;
+  const route = { text: body.toString(), get bytes() { return binary ??= Array.from(body); } };
+  if (asset.source) sources.set(asset.source, route);
+  return route;
 }
 
 // This parser only materializes the generated server fixture vocabulary. It
@@ -80,10 +86,7 @@ async function visit(pair, page) {
   const gpu = makeFakeGPUDevice({lost});
   gpu.device.features.add("texture-compression-bc");
   const fetchRoutes = {};
-  for (const asset of pair.assets) {
-    const bytes = body(asset);
-    fetchRoutes[asset.url] = {text: bytes.toString(), bytes: [...bytes]};
-  }
+  for (const asset of pair.assets) fetchRoutes[asset.url] = fixtureRoute(asset);
   fetchRoutes["/fixture.glb"] = {bytes: [...buildMinimalGLBBytes()]};
   fetchRoutes["/fixture.ktx2"] = {bytes: [...fs.readFileSync(path.join(__dirname, "../../render/bundle/ktx2/testdata/bc1.ktx2"))]};
   const env = createContext({
@@ -145,13 +148,13 @@ async function visit(pair, page) {
     // navigator.gpu loader itself decides whether to insert its script.
     for (const script of scripts.filter(node => !node.hasAttribute("defer"))) {
       const url = script.getAttribute("src");
-      runScript(url ? body(pair.assets.find(asset => asset.url === url)).toString() : script.textContent, env.context, url || "inline-loader.js");
+      runScript(url ? fetchRoutes[url].text : script.textContent, env.context, url || "inline-loader.js");
     }
     for (const script of scripts.filter(node => node.hasAttribute("defer"))) {
       const url = script.getAttribute("src");
       const asset = pair.assets.find(asset => asset.url === url);
       assert.ok(asset, "emitted script is outside the graph: " + url);
-      runScript(body(asset).toString(), env.context, url);
+      runScript(fetchRoutes[url].text, env.context, url);
     }
     env.document.readyState = "complete";
     env.document.dispatchEvent(new env.context.CustomEvent("DOMContentLoaded"));
