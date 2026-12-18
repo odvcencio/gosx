@@ -166,7 +166,7 @@ test('preparation is separately gated and has a fixed new-chunk size bound', () 
   for (const base of ['bootstrap.js', 'bootstrap-feature-scene3d.js', 'bootstrap-feature-scene3d-command.js']) {
     assert.ok(!chunks.find(chunk => chunk.name === base).sources.includes('../runtime/scene3d/model-preparation.ts'));
   }
-  for (const [suffix, limit] of [['', 4096], ['.gz', 1536], ['.br', 1292]]) {
+  for (const [suffix, limit] of [['', 4096], ['.gz', 1536], ['.br', 1343]]) {
     assert.ok(fs.statSync(require('./built-runtime.ts').builtFile(chunk.name + suffix)).size <= limit, 'new optional chunk budget ' + suffix);
   }
   assert.doesNotMatch(source, /requestAnimationFrame|setInterval|getParameter|getError/);

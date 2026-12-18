@@ -23,6 +23,10 @@ function wgpuLazySynth(s: any, encoder: any, bundle: any, env: any): void {
 
 function wgpuLazyVisVSM(s: any, encoder: any, bundle: any, env: any, frame: any): any {
   const wantVSM = wgpuLazyFlag(env.vsm), wantVis = wgpuLazyFlag(env.visBuffer);
+  if (!wantVis && s.dagActive) {
+    wgpuLazyGlobal("visbuffer_wgpu_api")?.releaseDAG?.(s);
+    s.dagActive = false;
+  }
   if (!wantVSM && !wantVis) return null;
   const base = wgpuLazyCtx(s, encoder, env, frame, null, { bundle, lights: bundle.lights });
   let vsmBindings: any = null;
@@ -34,8 +38,7 @@ function wgpuLazyVisVSM(s: any, encoder: any, bundle: any, env: any, frame: any)
         depthMatrix: sceneWebGPUShadowDepthMatrix, drawCasters: wgpuDrawShadowCasters,
         flushCasters: (state: any) => wgpuShadowArenaFlush(state, s.device),
       });
-      // No eligible light yet: creating the controller now would cache its
-      // default depth format ahead of the renderer's depth24plus pools.
+      // Wait for an eligible light so the controller uses the renderer's depth24plus pools.
       if (Array.isArray(shadow?.vsmLights) && shadow.vsmLights.length === 0) {
         vsmBindings = vsmApi.getBindings?.(s);
       } else vsmApi.renderVSMFrame({
@@ -46,7 +49,9 @@ function wgpuLazyVisVSM(s: any, encoder: any, bundle: any, env: any, frame: any)
     }
   }
   if (!wantVis || frame.usePostProcessing === false) return null;
-  const vb = wgpuLazyGlobal("visbuffer_wgpu_api")?.renderVisBufferFrame?.({ ...base, options: env.visBuffer, vsm: vsmBindings });
+  s.dagActive = Boolean(env.visBuffer?.dagURL);
+  const vb = wgpuLazyGlobal("visbuffer_wgpu_api")?.renderVisBufferFrame?.({ ...base, options: env.visBuffer, vsm: vsmBindings,
+    onDAGReady: s.gpuRes?.textureCache?._gosxGeneration?.onResourceReady });
   return vb && vb.rendered !== false && (vb.outputView || vb.colorView) && vb.depthView ? vb : null;
 }
 
@@ -71,6 +76,7 @@ function wgpuLazyPostFrame(s: any, encoder: any, f: any): any {
   let active = hdr;
   const step = (g: string, m: string, extra?: any) => {
     const r = wgpuLazyGlobal(g)?.[m]?.(wgpuLazyCtx(s, encoder, env, f, active, extra));
+    if (r?.irradianceAtlasView && f.meta?.inspectBuffer?.view === "ddgi") f.irradianceView = r.irradianceAtlasView;
     if (r && r.rendered !== false && (r.outputView || r.colorView)) active = r.outputView || r.colorView;
   };
   if ((wgpuLazyFlag(env.wboit) || f.bundle.wboit === true) && !s.postProcessor?.wboitPass) step("wboit_wgpu_api", "renderTransparentPass");

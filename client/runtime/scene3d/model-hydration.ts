@@ -43,9 +43,9 @@ function createSceneModelHydration(host: any, ...values: any[]) {
       host.sceneRigidMembershipDescriptor, host.sceneRigidPrimitiveGeometry, host.sceneRotatePoint,
       host.sceneStaticModelHydrationKey, host.sceneTypedFloatArray];
   const namedSceneInstantiateModelAttachments = !values.length && host && typeof host.sceneInstantiateModelAttachments === "function" ? host.sceneInstantiateModelAttachments : null;
-  const SCENE_MATERIAL_OVERRIDE_SOURCE_KEYS = ["material", "materialKind", "detail", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "renderPass", "wireframe", "roughness", "metalness", "ior", "specularIntensity", "specularColor", "alphaCutoff", "unlit", "clearcoat", "sheen", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor", "transmission", "iridescence", "anisotropy", "rimColor", "rimPower", "rimStrength", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles"];
+  const SCENE_MATERIAL_OVERRIDE_SOURCE_KEYS = ["material", "materialKind", "detail", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "renderPass", "wireframe", "roughness", "metalness", "ior", "specularIntensity", "specularColor", "diffuseTransmission", "diffuseTransmissionColor", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "alphaCutoff", "unlit", "clearcoat", "sheen", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor", "transmission", "iridescence", "anisotropy", "rimColor", "rimPower", "rimStrength", "normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "textureDescriptors", "clearcoatRoughness", "clearcoatRoughnessMap", "clearcoatNormalMap", "clearcoatNormalScale", "sheenColor", "sheenRoughness", "sheenColorMap", "sheenRoughnessMap", "transmissionMap", "dispersion", "iridescenceIOR", "iridescenceThicknessMin", "iridescenceThicknessMax", "iridescenceThicknessMap", "anisotropyRotation", "anisotropyMap", "subsurface", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles"];
   const SCENE_MATERIAL_OVERRIDE_BEFORE_CUTOFF_KEYS = ["detail", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "renderPass", "wireframe", "roughness", "metalness", "ior", "specularIntensity", "specularColor"];
-  const SCENE_MATERIAL_OVERRIDE_AFTER_UNLIT_KEYS = ["clearcoat", "sheen", "transmission", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor", "iridescence", "anisotropy", "rimColor", "rimPower", "rimStrength", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles"];
+  const SCENE_MATERIAL_OVERRIDE_AFTER_UNLIT_KEYS = ["clearcoat", "sheen", "transmission", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor", "iridescence", "anisotropy", "rimColor", "rimPower", "rimStrength", "normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "textureDescriptors", "clearcoatRoughness", "clearcoatRoughnessMap", "clearcoatNormalMap", "clearcoatNormalScale", "sheenColor", "sheenRoughness", "sheenColorMap", "sheenRoughnessMap", "diffuseTransmission", "diffuseTransmissionColor", "transmissionMap", "dispersion", "iridescenceIOR", "iridescenceThicknessMin", "iridescenceThicknessMax", "iridescenceThicknessMap", "anisotropyRotation", "anisotropyMap", "subsurface", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles"];
   function sceneModelMaterialOverrideSource(model: any) {
     if (!model || typeof model !== "object") return null;
     if (model.materialOverride && typeof model.materialOverride === "object") return model.materialOverride;
@@ -58,7 +58,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
     if (ArrayBuffer.isView(value) && !(value instanceof DataView)) return new (value.constructor as any)(value);
     return value;
   }
-  const SCENE_MATERIAL_OVERRIDE_COLOR3_KEYS = new Set(["specularColor", "emissiveColor", "rimColor"]);
+  const SCENE_MATERIAL_OVERRIDE_COLOR3_KEYS = new Set(["specularColor", "emissiveColor", "rimColor", "diffuseTransmissionColor"]);
   function sceneAssignMaterialOverride(next: any, material: any, sourceKey: any, targetKey: any, override: any) {
     if (!override || !Object.prototype.hasOwnProperty.call(override, sourceKey)) return;
     const key = targetKey || sourceKey;
@@ -87,6 +87,23 @@ function createSceneModelHydration(host: any, ...values: any[]) {
     const unlitOverride = sceneBool(override.unlit, undefined);
     if (unlitOverride !== undefined) { next.unlit = unlitOverride; if (material) material.unlit = unlitOverride; }
     for (let index = 0; index < SCENE_MATERIAL_OVERRIDE_AFTER_UNLIT_KEYS.length; index += 1) { const key = SCENE_MATERIAL_OVERRIDE_AFTER_UNLIT_KEYS[index]; sceneAssignMaterialOverride(next, material, key, key, override); }
+    // Imported glTF descriptors take precedence over URL fields. Retire
+    // only the replaced slots and keep the original asset immutable.
+    const inherited = material?.textureDescriptors || raw?.textureDescriptors;
+    if (inherited || override.textureDescriptors) {
+      let updated = override.textureDescriptors ? { ...inherited, ...override.textureDescriptors } : null;
+      for (const key of Object.keys(override)) {
+        if (key !== "texture" && !key.endsWith("Map")) continue;
+        const slot = key === "texture" ? "baseColor" : key.slice(0, -3);
+        if (!inherited?.[slot] || override.textureDescriptors?.[slot]) continue;
+        updated ??= { ...inherited };
+        delete updated[slot];
+      }
+      if (updated) {
+        next.textureDescriptors = updated;
+        if (material) material.textureDescriptors = updated;
+      }
+    }
     if (material && !namedMaterialOverride) next.material = material;
     return next;
   }
