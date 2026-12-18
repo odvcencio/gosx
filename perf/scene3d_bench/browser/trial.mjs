@@ -4,6 +4,7 @@ import { installMeter } from './gpu-meter.mjs';
 import { installTimer } from './gpu-timer.mjs';
 import { summarize } from './measure.mjs';
 import { classifyDevice } from './check-device.mjs';
+import { createSoakMonitor } from './soak.mjs';
 import { createSoakWindows } from './soak-windows.mjs';
 
 const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
@@ -47,7 +48,7 @@ function glInfo(gl) {
     renderer: gl.getParameter(debug?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER) };
 }
 
-export async function trial({ spec, engine, scripts, warmup, frames, mode, durationMs, timing }) {
+export async function trial({ spec, engine, scripts, warmup, frames, mode, durationMs, timing }, loadEngine) {
   const canvas = document.querySelector('#bench');
   canvas.width = spec.width;
   canvas.height = spec.height;
@@ -61,7 +62,7 @@ export async function trial({ spec, engine, scripts, warmup, frames, mode, durat
   const begin = performance.now();
   try {
     for (const path of scripts) await loadScript(path);
-    const { create } = await import('/engine.js');
+    const { create } = loadEngine ? await loadEngine() : await import('/engine.js');
     const imported = performance.now();
     adapter = await create(canvas, spec, fixture);
     if (adapter.backend !== spec.backend) throw new Error('Selected ' + adapter.backend + ', requested ' + spec.backend);

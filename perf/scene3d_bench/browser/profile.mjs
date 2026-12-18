@@ -23,7 +23,7 @@ const workload = option('case', '1k-unique-meshes');
 const width = positive('width', 640, 8192), height = positive('height', 360, 8192);
 const frames = positive('frames', 180, 100000);
 const output = path.resolve(option('out', path.join(here, 'profile')));
-const spec = { ...specFor(workload, width, height, backend), mutableInstances: process.argv.includes('--mutable-instances') };
+const spec = { ...specFor(workload, width, height, backend), mutableInstances: process.argv.includes('--mutable-instances'), mutableMeshes: process.argv.includes('--mutable-meshes') };
 
 const files = new Map();
 for (const [name, file] of [['/host.js', path.join(root, 'client/runtime/host/host-compat.js')],
@@ -122,7 +122,7 @@ try {
       column: frame.columnNumber, selfSamples: count.selfSamples, inclusiveSamples: count.inclusiveSamples };
   }).sort((a, b) => b.inclusiveSamples - a.inclusiveSamples || b.selfSamples - a.selfSamples).slice(0, 20);
   const summary = { workload, backend, software, width, height, warmupFrames: 25, frames, samplingIntervalUs: 100,
-    mutableInstances: spec.mutableInstances, stats, top, profile: path.join(output, stem + '.cpuprofile') };
+    mutableInstances: spec.mutableInstances, mutableMeshes: spec.mutableMeshes, stats, top, profile: path.join(output, stem + '.cpuprofile') };
   fs.writeFileSync(path.join(output, stem + '.json'), JSON.stringify(summary, null, 2) + '\n');
   for (const row of top) console.log(`${row.inclusiveSamples} inclusive / ${row.selfSamples} self  ${row.functionName} ${row.url}:${row.line}`);
   await page.evaluate(() => globalThis.__profileAdapter?.dispose());

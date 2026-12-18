@@ -66,7 +66,7 @@ const cache = new Map();
 async function bundle(name) {
   if (!cache.has(name)) {
     const b = await build({absWorkingDir:here, entryPoints:[name+'.mjs'],bundle:true,platform:'browser',
-      format:'esm',target:'es2022', minify:true, write:false,external:['/bevy/bevy.js']});
+      format:'esm',target:'es2022', minify:true, write:false,external:['/engine.js','/bevy/bevy.js']});
     cache.set(name,Buffer.from(b.outputFiles[0].contents));
   }
   return cache.get(name);

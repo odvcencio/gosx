@@ -89,7 +89,8 @@ function makeScene(target, device, spec, fixture, api) {
   const rebuild = () => {
     const bundle = api.createSceneRenderBundle(spec.width,spec.height,'#101820',camera,objects,[],[],[],lights,{},0,[],instanceEntry ? [instanceEntry] : [],[],[],[],0,false,{retainedGeometry:true});
     bundle.lights = lights;
-
+    // Only these retained fixtures keep object data fixed for the whole trial.
+    if (!spec.mutableMeshes && ['unique','cold','pbr','lights'].includes(spec.kind)) bundle.staticMeshRevision = 1;
     return bundle;
   };
   let bundle = rebuild();
