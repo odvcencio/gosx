@@ -67,6 +67,8 @@
   }
 
   const MESSAGE_TYPE = "gosx:shared-signal";
+  const MAX_PENDING_INBOUND = 256;
+  const MAX_INBOUND_STRING_LENGTH = 64 * 1024;
 
   function ensureRelayState(): RelayState {
     // compatibility.ts creates the namespace even when relay loads before the
@@ -292,7 +294,11 @@
       if (typeof dispatch !== "function") {
         // WASM-side not ready yet — buffer briefly via deferred queue.
         const buffer = state.inboundBuffer || (state.inboundBuffer = []);
-        buffer.push({ name: name, valueJSON: valueJSON, origin: originatingOrigin });
+        // Keep complete messages only. Truncation can change a name or corrupt JSON.
+        if (buffer.length < MAX_PENDING_INBOUND && typeof name === "string" && typeof valueJSON === "string"
+            && name.length + valueJSON.length + originatingOrigin.length <= MAX_INBOUND_STRING_LENGTH) {
+          buffer.push({ name, valueJSON, origin: originatingOrigin });
+        }
         return;
       }
       try {
