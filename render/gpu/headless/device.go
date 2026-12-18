@@ -11,6 +11,7 @@ import (
 
 	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/render/gpu"
+	"m31labs.dev/gosx/render/internal/litmaps"
 )
 
 // ComputeExecutor is the interface for a CPU-side implementation of a named
@@ -2340,7 +2341,7 @@ func clampIndex(i, size int) int {
 }
 
 // materialState is the CPU copy of the Material uniform litWGSL reads at group 1
-// binding 0, plus the five texture views bound beside it.
+// binding 0, plus the nine texture views bound beside it.
 //
 // The byte offsets follow materialUniformBytes in render/bundle/material.go. Add
 // a lane there and add a field here, or the rasterizer shades a material the
@@ -2353,10 +2354,8 @@ type materialState struct {
 	roughness      float32
 	emissiveScale  float32
 	useVertexColor bool
-	// emissive holds the Material.emissive vec4. litWGSL no longer reads it:
-	// the emissive colour comes from the base colour, or from the emissive map
-	// when one is bound. Keep the field so a dedicated emissive colour has a
-	// place to arrive.
+	// A specular tint map uses Material.emissive.rgb for unclamped dielectric
+	// reflectance. Emission comes from the base colour or the emissive map.
 	emissive [3]float32
 
 	clearcoat    float32
@@ -2383,11 +2382,14 @@ type materialState struct {
 	hasMetalMap    bool
 	hasEmissiveMap bool
 
-	baseColorMap textureBinding
-	normalMap    textureBinding
-	roughMap     textureBinding
-	metalMap     textureBinding
-	emissiveMap  textureBinding
+	baseColorMap                                            textureBinding
+	normalMap                                               textureBinding
+	roughMap                                                textureBinding
+	metalMap                                                textureBinding
+	emissiveMap                                             textureBinding
+	mapFlags                                                uint32
+	parallaxScale, occlusionStrength                        float32
+	occlusionMap, heightMap, specIntensityMap, specColorMap textureBinding
 }
 
 // defaultMaterialState matches defaultVertexColorMaterial in render/bundle: a
@@ -2463,6 +2465,11 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			state.hasMetalMap = readFloat32At(data, offset+60) >= 0.5
 			state.hasEmissiveMap = readFloat32At(data, offset+64) >= 0.5
 			state.alphaCutoff = readFloat32At(data, offset+68)
+			state.mapFlags = uint32(readFloat32At(data, offset+72))
+			if state.mapFlags&(litmaps.Height|litmaps.ORM) != 0 {
+				state.parallaxScale = clampRange(readFloat32At(data, offset+76), 0, litmaps.MaxScale)
+			}
+			state.occlusionStrength = clamp01f(readFloat32At(data, offset+104))
 			state.clearcoat = readFloat32At(data, offset+80)
 			state.sheen = readFloat32At(data, offset+84)
 			state.transmission = readFloat32At(data, offset+88)
@@ -2493,6 +2500,14 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			state.metalMap = bind(entry)
 		case 7:
 			state.emissiveMap = bind(entry)
+		case 8:
+			state.occlusionMap = bind(entry)
+		case 9:
+			state.heightMap = bind(entry)
+		case 10:
+			state.specIntensityMap = bind(entry)
+		case 11:
+			state.specColorMap = bind(entry)
 		}
 	}
 	return state
@@ -2917,11 +2932,12 @@ func max32(a, b float32) float32 {
 // texture-space basis of the triangle, which a normal map needs and every other
 // material reads past.
 type fragment struct {
-	base   [3]float32
-	world  [3]float32
-	normal [3]float32
-	uv     [2]float32
-	frame  tangentFrame
+	base            [3]float32
+	world           [3]float32
+	normal          [3]float32
+	uv              [2]float32
+	frame           tangentFrame
+	reliefDepth, ao float32
 }
 
 // tangentFrame is the texture-space tangent of one triangle.
@@ -2935,6 +2951,7 @@ type fragment struct {
 type tangentFrame struct {
 	tangent [3]float32
 	valid   bool
+	flip    bool
 }
 
 // triangleTangent solves the same linear system litWGSL solves with dpdx and
@@ -2960,24 +2977,20 @@ func triangleTangent(verts [3]rasterVertex) tangentFrame {
 	if length3(tangent) < 1e-8 {
 		return tangentFrame{}
 	}
-	return tangentFrame{tangent: tangent, valid: true}
+	// Determine handedness from dP/dv, including mirrored islands.
+	dv := scaleVec3(subVec3(scaleVec3(e2, du1), scaleVec3(e1, du2)), inv)
+	flip := dotVec3(crossVec3(verts[0].normal, tangent), dv) < 0
+	return tangentFrame{tangent: tangent, valid: true, flip: flip}
 }
 
 // perturbNormal rotates the geometric normal by a tangent-space normal map
 // sample. It copies perturbNormal in litWGSL, including the Gram-Schmidt step
 // that squares the tangent against the normal.
 func perturbNormal(geomN [3]float32, frame tangentFrame, sample [3]float32) [3]float32 {
-	if !frame.valid {
+	tangent, bitangent, ok := frame.axes(geomN)
+	if !ok {
 		return geomN
 	}
-	raw := frame.tangent
-	along := dotVec3(geomN, raw)
-	tangent := normalize3([3]float32{
-		raw[0] - float32(geomN[0]*along),
-		raw[1] - float32(geomN[1]*along),
-		raw[2] - float32(geomN[2]*along),
-	})
-	bitangent := normalize3(crossVec3(geomN, tangent))
 	mapped := [3]float32{sample[0]*2 - 1, sample[1]*2 - 1, sample[2]*2 - 1}
 	return normalize3([3]float32{
 		float32(tangent[0]*mapped[0]) + float32(bitangent[0]*mapped[1]) + float32(geomN[0]*mapped[2]),
@@ -3114,14 +3127,14 @@ func (p *litProgram) directLight(
 		switch light.kind {
 		case lightKindAmbient:
 			for i := 0; i < 3; i++ {
-				sum[i] += float32(baseColor[i] * light.color[i] * light.intensity)
+				sum[i] += float32(baseColor[i] * light.color[i] * light.intensity * f.ao)
 			}
 			continue
 		case lightKindHemisphere:
 			hemiBlend := N[1]*0.5 + 0.5
 			for i := 0; i < 3; i++ {
 				hemiColor := mix(light.groundColor[i], light.color[i], hemiBlend)
-				sum[i] += float32(baseColor[i] * hemiColor * light.intensity)
+				sum[i] += float32(baseColor[i] * hemiColor * light.intensity * f.ao)
 			}
 			continue
 		case lightKindRectArea:
@@ -3133,6 +3146,10 @@ func (p *litProgram) directLight(
 		switch light.kind {
 		case lightKindDirectional:
 			L = normalize3([3]float32{-light.direction[0], -light.direction[1], -light.direction[2]})
+			if f.reliefDepth > 0 {
+				attenuation = p.material.reliefShadow(f, L)
+				f.reliefDepth = 0
+			}
 		case lightKindSpot:
 			toLight := subVec3(light.position, f.world)
 			dist := length3(toLight)
@@ -3212,16 +3229,8 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	// glTF 2.0 packs roughness in green and metalness in blue. Read the same two
 	// channels litWGSL reads, or a packed texture drives both factors from the
 	// occlusion channel.
-	metalness := m.metalness
-	if m.hasMetalMap {
-		metalness = float32(metalness * m.metalMap.sampleRGB(f.uv)[2])
-	}
-	metalness = clamp01f(metalness)
-	roughness := m.roughness
-	if m.hasRoughMap {
-		roughness = float32(roughness * m.roughMap.sampleRGB(f.uv)[1])
-	}
-	roughness = clampRange(roughness, roughnessFloor, 1)
+	roughness, metalness, ao := m.surfaceFactors(f.uv)
+	f.ao = ao
 	anisotropy := clampSignedUnit(m.anisotropy)
 	roughness = clampRange(float32(roughness*(1-float32(absf(anisotropy)*anisotropyRoughnessGain))), roughnessFloor, 1)
 
@@ -3229,12 +3238,13 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	// (min(IOR F0 * colour, 1) * intensity), and F90 its grazing reflectance
 	// (the intensity). A fully metallic surface takes the base colour
 	// exactly, so no dielectric lane can leak in through lerp rounding.
+	specF0, specF90 := m.dielectricAt(f.uv)
 	f0 := [3]float32{
-		mix(m.specularF0[0], baseColor[0], metalness),
-		mix(m.specularF0[1], baseColor[1], metalness),
-		mix(m.specularF0[2], baseColor[2], metalness),
+		mix(specF0[0], baseColor[0], metalness),
+		mix(specF0[1], baseColor[1], metalness),
+		mix(specF0[2], baseColor[2], metalness),
 	}
-	f90 := mix(m.specularF90, float32(1), metalness)
+	f90 := mix(specF90, float32(1), metalness)
 	if metalness >= 1 {
 		f0 = baseColor
 		f90 = 1
@@ -3247,11 +3257,11 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	// form tinted the diffuse by the metallic Fresnel and double-counted the
 	// base colour; the browser copy still does. See the divergence ledger.
 	fresnel := fresnelSchlick(f0, f90, VdotH)
-	fdiel := fresnelSchlick(m.specularF0, m.specularF90, VdotH)
+	fdiel := fresnelSchlick(specF0, specF90, VdotH)
 	kD := float32((1 - max32(fdiel[0], max32(fdiel[1], fdiel[2]))) * (1 - metalness))
 
 	// Direct light: one Cook-Torrance lobe per scene light, summed.
-	color := p.directLight(f, N, V, baseColor, f0, f90, m.specularF0, m.specularF90, metalness, roughness, NdotV)
+	color := p.directLight(f, N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, NdotV)
 
 	// Environment ambient: three independent terms, each gated by its own
 	// intensity only. The sky and ground intensities arrive premultiplied into
@@ -3261,7 +3271,7 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	for i := 0; i < 3; i++ {
 		envDiffuse := float32(l.ambientColor[i]*l.ambientColor[3]) +
 			float32(l.skyColor[i]*hemi) + float32(l.groundColor[i]*(1-hemi))
-		ambient[i] = float32(envDiffuse * baseColor[i])
+		ambient[i] = float32(envDiffuse * baseColor[i] * ao)
 		color[i] += ambient[i]
 	}
 
@@ -3272,7 +3282,7 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		diffuseEnv := l.envCube.sampleCube(rotateEnvY(N, rotation))
 		reflected := reflect3(V, N)
 		specularEnv := l.envCube.sampleCube(rotateEnvY(reflected, rotation))
-		gain := float32(l.envParams[0] * l.envParams[2])
+		gain := float32(l.envParams[0] * l.envParams[2] * ao)
 		roughFade := 1 - float32(roughness*envSpecularRoughFade)
 		for i := 0; i < 3; i++ {
 			cubeDiffuse := float32(diffuseEnv[i] * baseColor[i] * kD)
@@ -3585,9 +3595,9 @@ type rasterVertex struct {
 // shadow lands on.
 func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litProgram) {
 	// The texture-space basis is a property of the triangle, so solve it once
-	// outside the pixel loop, and only when a normal map is bound.
+	// outside the pixel loop, and only for a normal or height map.
 	var frame tangentFrame
-	if shading != nil && shading.material.hasNormalMap {
+	if shading != nil && !shading.depthOnly && (shading.material.hasNormalMap || shading.material.parallaxScale > 0) {
 		frame = triangleTangent(verts)
 	}
 	pts := [3][2]float32{
@@ -3650,6 +3660,15 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 				for i := 0; i < 2; i++ {
 					frag.uv[i] = float32(verts[0].uv[i]*p0) + float32(verts[1].uv[i]*p1) + float32(verts[2].uv[i]*p2)
 				}
+				if !shading.depthOnly {
+					for i := 0; i < 3; i++ {
+						frag.world[i] = float32(verts[0].world[i]*p0) + float32(verts[1].world[i]*p1) + float32(verts[2].world[i]*p2)
+						frag.normal[i] = float32(verts[0].normal[i]*p0) + float32(verts[1].normal[i]*p1) + float32(verts[2].normal[i]*p2)
+					}
+					if shading.material.parallaxScale > 0 && frame.valid {
+						shading.displace(&frag)
+					}
+				}
 				if m := &shading.material; m.alphaCutoff > 0 && m.opacity*m.baseColorMap.sampleAlpha(frag.uv) < m.alphaCutoff {
 					continue
 				}
@@ -3658,10 +3677,6 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 						writeDepth(target.depth, target.depthLayer, x, y, ndcToDepth(depth))
 					}
 					continue
-				}
-				for i := 0; i < 3; i++ {
-					frag.world[i] = float32(verts[0].world[i]*p0) + float32(verts[1].world[i]*p1) + float32(verts[2].world[i]*p2)
-					frag.normal[i] = float32(verts[0].normal[i]*p0) + float32(verts[1].normal[i]*p1) + float32(verts[2].normal[i]*p2)
 				}
 				lit := shading.shade(frag)
 				out[0], out[1], out[2] = lit[0], lit[1], lit[2]

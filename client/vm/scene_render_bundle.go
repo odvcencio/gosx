@@ -928,6 +928,13 @@ func renderMaterialEqual(left, right rootengine.RenderMaterial) bool {
 		left.RoughnessMap != right.RoughnessMap ||
 		left.MetalnessMap != right.MetalnessMap ||
 		left.EmissiveMap != right.EmissiveMap ||
+		left.ORMMap != right.ORMMap ||
+		left.HeightMap != right.HeightMap ||
+		left.OcclusionMap != right.OcclusionMap ||
+		left.SpecularIntensityMap != right.SpecularIntensityMap ||
+		left.SpecularColorMap != right.SpecularColorMap ||
+		left.ParallaxScale != right.ParallaxScale ||
+		(left.OcclusionStrength != right.OcclusionStrength && !reflect.DeepEqual(left.OcclusionStrength, right.OcclusionStrength)) ||
 		left.CustomVertex != right.CustomVertex ||
 		left.CustomFragment != right.CustomFragment ||
 		left.CustomVertexWGSL != right.CustomVertexWGSL ||
@@ -950,16 +957,23 @@ func renderMaterialEqual(left, right rootengine.RenderMaterial) bool {
 
 func resolveRenderMaterial(object sceneObject) rootengine.RenderMaterial {
 	profile := rootengine.RenderMaterial{
-		Kind:        stringFromAny(object.Material, "flat"),
-		Color:       object.Color,
-		Texture:     strings.TrimSpace(object.Texture),
-		AlphaCutoff: object.AlphaCutoff,
-		Opacity:     1,
-		Wireframe:   true,
-		BlendMode:   "opaque",
-		Emissive:    0,
-		Roughness:   0.55,
-		Metalness:   0,
+		Kind:                 stringFromAny(object.Material, "flat"),
+		Color:                object.Color,
+		Texture:              strings.TrimSpace(object.Texture),
+		AlphaCutoff:          object.AlphaCutoff,
+		ORMMap:               object.ORMMap,
+		HeightMap:            object.HeightMap,
+		OcclusionMap:         object.OcclusionMap,
+		SpecularIntensityMap: object.SpecularIntensityMap,
+		SpecularColorMap:     object.SpecularColorMap,
+		OcclusionStrength:    object.OcclusionStrength,
+		ParallaxScale:        object.ParallaxScale,
+		Opacity:              1,
+		Wireframe:            true,
+		BlendMode:            "opaque",
+		Emissive:             0,
+		Roughness:            0.55,
+		Metalness:            0,
 	}
 	profile.CustomVertex = object.CustomVertex
 	profile.CustomFragment = object.CustomFragment
@@ -1165,6 +1179,21 @@ func renderMaterialKey(profile rootengine.RenderMaterial) string {
 	if profile.AlphaCutoff > 0 {
 		b.WriteString("/cutoff=")
 		b.WriteString(strconv.FormatFloat(profile.AlphaCutoff, 'g', -1, 64))
+	}
+	if profile.ORMMap != "" ||
+		profile.HeightMap != "" ||
+		profile.OcclusionMap != "" ||
+		profile.SpecularIntensityMap != "" ||
+		profile.SpecularColorMap != "" || profile.OcclusionStrength != nil || profile.ParallaxScale != 0 {
+		b.WriteString("/pbr=")
+		for _, source := range [...]string{profile.ORMMap, profile.HeightMap, profile.OcclusionMap, profile.SpecularIntensityMap, profile.SpecularColorMap} {
+			b.WriteString(strconv.Quote(source))
+		}
+		b.WriteString(strconv.FormatFloat(profile.ParallaxScale, 'g', -1, 64))
+		if profile.OcclusionStrength != nil {
+			b.WriteByte('/')
+			b.WriteString(strconv.FormatFloat(*profile.OcclusionStrength, 'g', -1, 64))
+		}
 	}
 	b.WriteByte('|')
 	b.WriteString(strconv.FormatBool(profile.Wireframe))

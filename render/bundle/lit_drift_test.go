@@ -93,7 +93,7 @@ var litSharedTerms = []sharedTerm{
 		// the native copy must read the prepared effective F0 the material
 		// uploaded (specularParams.xyz), and the negative mutation below
 		// proves that reverting it fails this row.
-		goPat: `mix\(material\.specularParams\.xyz, baseColor, metalness\)`,
+		goPat: `var specF0 = material\.specularParams\.xyz;[\s\S]*?mix\(specF0, baseColor, metalness\)`,
 		jsPat: `mix\(specF0, albedo, metalness\)`,
 		want:  "",
 	},
@@ -113,7 +113,7 @@ var litSharedTerms = []sharedTerm{
 		// sub-1 intensity dims the whole specular lobe on both backends.
 		id:     "specular-f90-authored",
 		effect: "An authored specular intensity below 1 dims the specular lobe on one backend only.",
-		goPat:  `var F90 = mix\(material\.specularParams\.w, 1\.0, metalness\);`,
+		goPat:  `var specF90 = material\.specularParams\.w;[\s\S]*?var F90 = mix\(specF90, 1\.0, metalness\);`,
 		jsPat:  `var F90 = mix\(specF90, 1\.0, metalness\);`,
 	},
 	{
@@ -222,7 +222,7 @@ var litSharedTerms = []sharedTerm{
 		// select(1.0, 1.0 - metalness, env.lightModel == 1u).
 		id:     "ambient-scaled-by-base-colour",
 		effect: "Ambient light stops taking the surface colour, so every shadowed face turns grey.",
-		goPat:  `let ambient = envDiffuse \* baseColor;`,
+		goPat:  `let ambient = envDiffuse \* baseColor \* ao;`,
 		jsPat:  `GosxLit\(envDiffuse \* albedo \* \(1\.0 - transmission\) \* select\(1\.0, 1\.0 - metalness, env\.lightModel == 1u\) \+ envHemiSpec, envHemiSpec\)`,
 	},
 	{
@@ -864,7 +864,7 @@ var litDivergentTerms = []divergentTerm{
 		id:      "environment-map",
 		effect:  "The native renderer consumes the authored raw environment cube while browser WebGPU consumes only generated split-sum IBL products, so the two surfaces can light differently.",
 		verdict: "Keep both honest paths and record the remaining carrier gap. Browser WebGPU now consumes assetpipe split-sum products, but it still does not consume the raw EnvironmentMap field that the native renderer samples.",
-		goLine:  "let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z;",
+		goLine:  "let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z * ao;",
 		jsLine:  "ambient = ibl.color * env.envIntensity;",
 	},
 	{
@@ -881,7 +881,7 @@ var litDivergentTerms = []divergentTerm{
 		id:      "normal-map-tangent-basis",
 		effect:  "A normal mapped surface lights differently on the two backends, most visibly on low polygon geometry.",
 		verdict: "Go derives the tangent frame per pixel from screen space derivatives because its vertex format carries no tangent. The browser uses the authored vertex tangent. Neither is wrong, but the results differ. Record the gap, or add a tangent attribute to the native path.",
-		goLine:  "let tangentRaw = (q1 * st2.y - q2 * st1.y) / det;",
+		goLine:  "let raw = (q1 * dy.y - q2 * dx.y) / det;",
 		jsLine:  "let TBN = mat3x3f(T, B, N);",
 	},
 	{
@@ -1042,7 +1042,7 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer replaces the authored F0 with the fixed default",
 		side:    "go",
-		from:    "mix(material.specularParams.xyz, baseColor, metalness)",
+		from:    "mix(specF0, baseColor, metalness)",
 		to:      "mix(vec3f(0.04), baseColor, metalness)",
 		wantRow: "dielectric-f0-authored",
 	},
@@ -1063,7 +1063,7 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer drops the authored F90 from the specular mix",
 		side:    "go",
-		from:    "var F90 = mix(material.specularParams.w, 1.0, metalness);",
+		from:    "var F90 = mix(specF90, 1.0, metalness);",
 		to:      "var F90 = 1.0;",
 		wantRow: "specular-f90-authored",
 	},
@@ -1140,7 +1140,7 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer drops the base colour from the ambient term",
 		side:    "go",
-		from:    "let ambient = envDiffuse * baseColor;",
+		from:    "let ambient = envDiffuse * baseColor * ao;",
 		to:      "let ambient = envDiffuse;",
 		wantRow: "ambient-scaled-by-base-colour",
 	},
@@ -1275,7 +1275,7 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer drops the environment-map tap to reach parity without updating the ledger",
 		side:    "go",
-		from:    "let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z;",
+		from:    "let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z * ao;",
 		to:      "let cubeIBL = vec3f(0.0);",
 		wantRow: "environment-map",
 	},
@@ -1380,8 +1380,8 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer adopts an authored tangent basis without updating the ledger",
 		side:    "go",
-		from:    "let tangentRaw = (q1 * st2.y - q2 * st1.y) / det;",
-		to:      "let tangentRaw = in.tangent.xyz;",
+		from:    "let raw = (q1 * dy.y - q2 * dx.y) / det;",
+		to:      "let raw = in.tangent.xyz;",
 		wantRow: "normal-map-tangent-basis",
 	},
 	{

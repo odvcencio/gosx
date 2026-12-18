@@ -325,8 +325,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		if diagnostic, ok := geometryDiagnostic(object.Kind, object.ID); ok {
 			frame.Diagnostics = append(frame.Diagnostics, diagnostic)
 		}
-		object.Texture = textures.resolve(object.Texture)
-		material := materialFromObject(object)
+		material := textures.material(materialFromObject(object))
 		materialIndex := ensureMaterial(&frame, materialIndexes, material)
 		frame.InstancedMeshes = append(frame.InstancedMeshes, engine.RenderInstancedMesh{
 			ID: object.ID, Kind: object.Kind, Size: object.Size,
@@ -350,8 +349,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		if diagnostic, ok := geometryDiagnostic(mesh.Kind, mesh.ID); ok {
 			frame.Diagnostics = append(frame.Diagnostics, diagnostic)
 		}
-		mesh.Texture = textures.resolve(mesh.Texture)
-		material := materialFromInstance(mesh)
+		material := textures.material(materialFromInstance(mesh))
 		materialIndex := ensureMaterial(&frame, materialIndexes, material)
 		count := mesh.Count
 		if matrixCount := len(transforms) / 16; count <= 0 || count > matrixCount {
@@ -528,30 +526,47 @@ func renderEnvironment(env scene.EnvironmentIR) engine.RenderEnvironment {
 }
 
 func materialFromObject(o scene.ObjectIR) engine.RenderMaterial {
-	return newMaterial(o.MaterialKind, o.Color, o.Texture, o.Opacity, o.Emissive, o.BlendMode, o.RenderPass,
-		boolValue(o.Wireframe), o.Roughness, o.Metalness, o.Clearcoat, o.Sheen, o.Transmission,
-		o.Iridescence, o.Anisotropy, o.NormalMap, o.RoughnessMap, o.MetalnessMap, o.EmissiveMap,
-		o.CustomVertex, o.CustomFragment, o.CustomVertexWGSL, o.CustomFragmentWGSL, o.CustomUniforms, o.ShaderBackend, o.ShaderLayout, previewIOR(o.IOR),
-		previewSpecularIntensity(o.SpecularIntensity), previewSpecularColor(o.SpecularColor), o.AlphaCutoff)
+	return newMaterial(engine.RenderMaterial{
+		Kind: o.MaterialKind, Color: o.Color, Texture: o.Texture, Wireframe: boolValue(o.Wireframe),
+		BlendMode: o.BlendMode, RenderPass: o.RenderPass, Roughness: o.Roughness, Metalness: o.Metalness,
+		Clearcoat: o.Clearcoat, Sheen: o.Sheen, Transmission: o.Transmission,
+		Iridescence: o.Iridescence, Anisotropy: o.Anisotropy,
+		IOR: o.IOR, SpecularIntensity: o.SpecularIntensity, SpecularColor: o.SpecularColor,
+		NormalMap: o.NormalMap, RoughnessMap: o.RoughnessMap, MetalnessMap: o.MetalnessMap, EmissiveMap: o.EmissiveMap,
+		ORMMap: o.ORMMap, HeightMap: o.HeightMap, ParallaxScale: o.ParallaxScale,
+		OcclusionMap: o.OcclusionMap, OcclusionStrength: o.OcclusionStrength,
+		SpecularIntensityMap: o.SpecularIntensityMap, SpecularColorMap: o.SpecularColorMap,
+		CustomVertex: o.CustomVertex, CustomFragment: o.CustomFragment, CustomVertexWGSL: o.CustomVertexWGSL,
+		CustomFragmentWGSL: o.CustomFragmentWGSL, CustomUniforms: o.CustomUniforms,
+		ShaderBackend: o.ShaderBackend, ShaderLayout: o.ShaderLayout,
+	}, o.Opacity, o.Emissive, o.AlphaCutoff)
 }
 
 func materialFromInstance(m scene.InstancedMeshIR) engine.RenderMaterial {
-	return newMaterial(m.MaterialKind, m.Color, m.Texture, m.Opacity, m.Emissive, m.BlendMode, m.RenderPass,
-		boolValue(m.Wireframe), m.Roughness, m.Metalness, m.Clearcoat, m.Sheen, m.Transmission,
-		m.Iridescence, m.Anisotropy, m.NormalMap, m.RoughnessMap, m.MetalnessMap, m.EmissiveMap,
-		m.CustomVertex, m.CustomFragment, m.CustomVertexWGSL, m.CustomFragmentWGSL,
-		m.CustomUniforms, m.ShaderBackend, m.ShaderLayout, previewIOR(m.IOR),
-		previewSpecularIntensity(m.SpecularIntensity), previewSpecularColor(m.SpecularColor), m.AlphaCutoff)
+	return newMaterial(engine.RenderMaterial{
+		Kind: m.MaterialKind, Color: m.Color, Texture: m.Texture, Wireframe: boolValue(m.Wireframe),
+		BlendMode: m.BlendMode, RenderPass: m.RenderPass, Roughness: m.Roughness, Metalness: m.Metalness,
+		Clearcoat: m.Clearcoat, Sheen: m.Sheen, Transmission: m.Transmission,
+		Iridescence: m.Iridescence, Anisotropy: m.Anisotropy,
+		IOR: m.IOR, SpecularIntensity: m.SpecularIntensity, SpecularColor: m.SpecularColor,
+		NormalMap: m.NormalMap, RoughnessMap: m.RoughnessMap, MetalnessMap: m.MetalnessMap, EmissiveMap: m.EmissiveMap,
+		ORMMap: m.ORMMap, HeightMap: m.HeightMap, ParallaxScale: m.ParallaxScale,
+		OcclusionMap: m.OcclusionMap, OcclusionStrength: m.OcclusionStrength,
+		SpecularIntensityMap: m.SpecularIntensityMap, SpecularColorMap: m.SpecularColorMap,
+		CustomVertex: m.CustomVertex, CustomFragment: m.CustomFragment, CustomVertexWGSL: m.CustomVertexWGSL,
+		CustomFragmentWGSL: m.CustomFragmentWGSL, CustomUniforms: m.CustomUniforms,
+		ShaderBackend: m.ShaderBackend, ShaderLayout: m.ShaderLayout,
+	}, m.Opacity, m.Emissive, m.AlphaCutoff)
 }
 
-// previewSpecularIntensity passes an authored specular intensity through only
+// previewUnitFactor passes an authored occlusion or specular strength through only
 // when the native runtime can honour it verbatim: finite and within [0, 1],
 // with an explicit zero preserved. Anything else is dropped so the renderer
 // falls back to its own default of 1, and the JSON material key stays
 // marshallable and stable. The value is snapshotted into a fresh pointer so
 // later mutation of the IR field cannot retroactively invalidate a material
 // that was already keyed.
-func previewSpecularIntensity(v *float64) *float64 {
+func previewUnitFactor(v *float64) *float64 {
 	if v == nil {
 		return nil
 	}
@@ -565,7 +580,7 @@ func previewSpecularIntensity(v *float64) *float64 {
 // previewSpecularColor passes an authored linear RGB specular colour through
 // only when every channel is finite and non-negative; zero and HDR values
 // above 1 are honoured. Any invalid channel drops the whole pointer so the
-// renderer falls back to linear white. Like previewSpecularIntensity the
+// renderer falls back to linear white. Like previewUnitFactor the
 // array is snapshotted, so later mutation of the IR cannot change a material
 // after its key was minted.
 func previewSpecularColor(c *[3]float64) *[3]float64 {
@@ -603,42 +618,60 @@ func previewIOR(ior *float64) *float64 {
 	return ior
 }
 
-func newMaterial(kind, color, texture string, opacity, emissive *float64, blend, pass string, wire bool,
-	roughness, metalness, clearcoat, sheen, transmission, iridescence, anisotropy float64,
-	normalMap, roughnessMap, metalnessMap, emissiveMap, vertex, fragment, vertexWGSL, fragmentWGSL string,
-	uniforms map[string]any, backend string, layout map[string]any, ior *float64,
-	specularIntensity *float64, specularColor *[3]float64, cutoff scene.AlphaCutoff) engine.RenderMaterial {
-	if kind == "" {
-		kind = "standard"
+func newMaterial(m engine.RenderMaterial, opacity, emissive *float64, cutoff scene.AlphaCutoff) engine.RenderMaterial {
+	if m.Kind == "" {
+		m.Kind = "standard"
 	}
-	if color == "" {
-		color = "#ffffff"
+	if m.Color == "" {
+		m.Color = "#ffffff"
 	}
-	alpha := 1.0
+	m.Opacity = 1
 	if opacity != nil {
-		alpha = *opacity
+		m.Opacity = *opacity
 	}
-	emit := 0.0
 	if emissive != nil {
-		emit = *emissive
+		m.Emissive = *emissive
 	}
-	m := engine.RenderMaterial{Kind: kind, Color: color, Texture: texture, Opacity: alpha, Wireframe: wire,
-		BlendMode: blend, RenderPass: pass, Emissive: emit, Roughness: roughness, Metalness: metalness,
-		Clearcoat: clearcoat, Sheen: sheen, Transmission: transmission, Iridescence: iridescence,
-		Anisotropy: anisotropy, NormalMap: normalMap, RoughnessMap: roughnessMap,
-		MetalnessMap: metalnessMap, EmissiveMap: emissiveMap, CustomVertex: vertex,
-		CustomFragment: fragment, CustomVertexWGSL: vertexWGSL, CustomFragmentWGSL: fragmentWGSL,
-		CustomUniforms: uniforms, ShaderBackend: backend, ShaderLayout: layout}
-	if ior != nil {
-		m.IOR = ior
+	m.IOR = previewIOR(m.IOR)
+	m.SpecularIntensity = previewUnitFactor(m.SpecularIntensity)
+	m.SpecularColor = previewSpecularColor(m.SpecularColor)
+	m.OcclusionStrength = previewUnitFactor(m.OcclusionStrength)
+	if !(m.ParallaxScale > 0) || math.IsInf(m.ParallaxScale, 0) {
+		m.ParallaxScale = 0
+	} else if m.ParallaxScale > 0.15 {
+		m.ParallaxScale = 0.15
 	}
-	if specularIntensity != nil {
-		m.SpecularIntensity = specularIntensity
-	}
-	if specularColor != nil {
-		m.SpecularColor = specularColor
+	if m.ORMMap != "" {
+		m.OcclusionMap, m.RoughnessMap, m.MetalnessMap = "", "", ""
 	}
 	m.AlphaCutoff, _ = cutoff.Value()
+	return keyedMaterial(m)
+}
+
+// Resolve all sources against the same roots before caching the material.
+// Packed ORM overrides the individual channel maps, so skip those files.
+func (r *textureResolver) material(m engine.RenderMaterial) engine.RenderMaterial {
+	if len(r.roots) == 0 {
+		return m
+	}
+	changed := false
+	for _, source := range [...]*string{&m.Texture, &m.NormalMap, &m.RoughnessMap, &m.MetalnessMap, &m.EmissiveMap, &m.ORMMap, &m.HeightMap, &m.OcclusionMap, &m.SpecularColorMap, &m.SpecularIntensityMap} {
+		if *source == "" {
+			continue
+		}
+		if resolved := r.resolve(*source); resolved != *source {
+			*source = resolved
+			changed = true
+		}
+	}
+	if !changed {
+		return m
+	}
+	return keyedMaterial(m)
+}
+
+func keyedMaterial(m engine.RenderMaterial) engine.RenderMaterial {
+	m.Key = ""
 	keyBytes, _ := json.Marshal(m)
 	m.Key = string(keyBytes)
 	return m

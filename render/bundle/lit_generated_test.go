@@ -37,11 +37,12 @@ import (
 //
 // The native material and depth passes now share base texture alpha,
 // opacity and the cutoff at byte 68. The opaque shadow entry point keeps
-// the original two-buffer layout.
+// the original two-buffer layout. Lit materials also decode ORM, height,
+// occlusion and specular maps within the existing uniform footprint.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "45d4e32df92f036c9c14a71026aef818ebc858895440c2b0c60f4aa7fd7235a5"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "842f6359e2487348e5c7926fdfd98280f3dbf4e578d9dfb6fd92ffa1f5043be0"},
+		{"lit.wgsl", "litWGSL", litWGSL, "b51b2a6d659aae7e575fa8d111339b2902434c47964685c3ca9afe1d03b8fd71"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "0bc46fa0be2056fc6f17f9ca50a5cc1fbe745286c3933940a283a71d93c407f4"},
 		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "c38871c00209d28e3b290484cc607454af4c08a71f6f44ba80d5ce69817e080d"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {

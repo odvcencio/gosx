@@ -32,80 +32,87 @@ type sceneCamera struct {
 }
 
 type sceneObject struct {
-	ID                 string
-	Kind               string
-	Material           string
-	Size               float64
-	Width              float64
-	Height             float64
-	Depth              float64
-	Radius             float64
-	Segments           int
-	Points             []point3
-	LineSegments       [][2]int
-	X                  float64
-	Y                  float64
-	Z                  float64
-	Color              string
-	Texture            string
-	RotationX          float64
-	RotationY          float64
-	RotationZ          float64
-	ScaleX             float64
-	ScaleY             float64
-	ScaleZ             float64
-	ParentMatrix       [16]float64
-	DynamicParent      bool
-	HasParentMatrix    bool
-	SpinX              float64
-	SpinY              float64
-	SpinZ              float64
-	ShiftX             float64
-	ShiftY             float64
-	ShiftZ             float64
-	DriftSpeed         float64
-	DriftPhase         float64
-	Opacity            float64
-	AlphaCutoff        float64
-	Wireframe          bool
-	BlendMode          string
-	Emissive           float64
-	Roughness          float64
-	Metalness          float64
-	Clearcoat          float64
-	Sheen              float64
-	Transmission       float64
-	Iridescence        float64
-	Anisotropy         float64
-	NormalMap          string
-	RoughnessMap       string
-	MetalnessMap       string
-	EmissiveMap        string
-	CustomVertex       string
-	CustomFragment     string
-	CustomVertexWGSL   string
-	CustomFragmentWGSL string
-	CustomUniforms     map[string]any
-	ShaderBackend      string
-	ShaderLayout       map[string]any
-	Pickable           *bool
-	HasTexture         bool
-	HasOpacity         bool
-	HasWireframe       bool
-	HasBlendMode       bool
-	HasEmissive        bool
-	HasRoughness       bool
-	HasMetalness       bool
-	HasClearcoat       bool
-	HasSheen           bool
-	HasTransmission    bool
-	HasIridescence     bool
-	HasAnisotropy      bool
-	HasNormalMap       bool
-	HasRoughnessMap    bool
-	HasMetalnessMap    bool
-	HasEmissiveMap     bool
-	Static             bool
+	ID                   string
+	Kind                 string
+	Material             string
+	Size                 float64
+	Width                float64
+	Height               float64
+	Depth                float64
+	Radius               float64
+	Segments             int
+	Points               []point3
+	LineSegments         [][2]int
+	X                    float64
+	Y                    float64
+	Z                    float64
+	Color                string
+	Texture              string
+	RotationX            float64
+	RotationY            float64
+	RotationZ            float64
+	ScaleX               float64
+	ScaleY               float64
+	ScaleZ               float64
+	ParentMatrix         [16]float64
+	DynamicParent        bool
+	HasParentMatrix      bool
+	SpinX                float64
+	SpinY                float64
+	SpinZ                float64
+	ShiftX               float64
+	ShiftY               float64
+	ShiftZ               float64
+	DriftSpeed           float64
+	DriftPhase           float64
+	Opacity              float64
+	AlphaCutoff          float64
+	Wireframe            bool
+	BlendMode            string
+	Emissive             float64
+	Roughness            float64
+	Metalness            float64
+	Clearcoat            float64
+	Sheen                float64
+	Transmission         float64
+	Iridescence          float64
+	Anisotropy           float64
+	NormalMap            string
+	RoughnessMap         string
+	MetalnessMap         string
+	EmissiveMap          string
+	ORMMap               string
+	HeightMap            string
+	OcclusionMap         string
+	SpecularIntensityMap string
+	SpecularColorMap     string
+	OcclusionStrength    *float64
+	ParallaxScale        float64
+	CustomVertex         string
+	CustomFragment       string
+	CustomVertexWGSL     string
+	CustomFragmentWGSL   string
+	CustomUniforms       map[string]any
+	ShaderBackend        string
+	ShaderLayout         map[string]any
+	Pickable             *bool
+	HasTexture           bool
+	HasOpacity           bool
+	HasWireframe         bool
+	HasBlendMode         bool
+	HasEmissive          bool
+	HasRoughness         bool
+	HasMetalness         bool
+	HasClearcoat         bool
+	HasSheen             bool
+	HasTransmission      bool
+	HasIridescence       bool
+	HasAnisotropy        bool
+	HasNormalMap         bool
+	HasRoughnessMap      bool
+	HasMetalnessMap      bool
+	HasEmissiveMap       bool
+	Static               bool
 }
 
 func cloneAnyMap(value any) map[string]any {
@@ -839,85 +846,105 @@ func sceneObjectFromResolvedNode(index int, node resolvedNode) sceneObject {
 	rawRoughnessMap := propValue(node.Props, "roughnessMap")
 	rawMetalnessMap := propValue(node.Props, "metalnessMap")
 	rawEmissiveMap := propValue(node.Props, "emissiveMap")
+	var occlusionStrength *float64
+	if value := propValue(node.Props, "occlusionStrength"); value != nil {
+		strength := numberFromAny(value, 1)
+		if strength >= 0 && strength <= 1 {
+			occlusionStrength = &strength
+		}
+	}
+	parallaxScale := numberFromAny(propValue(node.Props, "parallaxScale"), 0)
+	if !(parallaxScale > 0) {
+		parallaxScale = 0
+	} else if parallaxScale > 0.15 {
+		parallaxScale = 0.15
+	}
 	rawPickable := propValue(node.Props, "pickable")
 	parentMatrix, hasParentMatrix := sceneParentMatrixFromAny(propValue(node.Props, "parentMatrix"))
 	kind := normalizeSceneKind(stringFromAny(propValue(node.Props, "kind"), node.Geometry))
 	points := scenePointList(propValue(node.Props, "points"))
 	lineMetrics := sceneLineGeometryMetrics(points)
 	return sceneObject{
-		ID:                 stringFromAny(propValue(node.Props, "id"), "scene-object-"+strconv.Itoa(index)),
-		Kind:               kind,
-		Material:           stringFromAny(node.Material, "flat"),
-		Size:               size,
-		Width:              numberFromAny(propValue(node.Props, "width"), fallbackLineMetric(lineMetrics, "width", size)),
-		Height:             numberFromAny(propValue(node.Props, "height"), fallbackLineMetric(lineMetrics, "height", size)),
-		Depth:              numberFromAny(propValue(node.Props, "depth"), fallbackSceneDepth(kind, node.Props, lineMetrics, size)),
-		Radius:             numberFromAny(propValue(node.Props, "radius"), fallbackLineMetric(lineMetrics, "radius", size/2)),
-		Segments:           sceneSegmentResolution(propValue(node.Props, "segments")),
-		Points:             points,
-		LineSegments:       sceneLineSegments(propValue(node.Props, "segments"), len(points)),
-		X:                  numberFromAny(propValue(node.Props, "x"), 0),
-		Y:                  numberFromAny(propValue(node.Props, "y"), 0),
-		Z:                  numberFromAny(propValue(node.Props, "z"), 0),
-		Color:              stringFromAny(propValue(node.Props, "color"), "#8de1ff"),
-		Texture:            strings.TrimSpace(stringFromAny(rawTexture, "")),
-		RotationX:          numberFromAny(propValue(node.Props, "rotationX"), 0),
-		RotationY:          numberFromAny(propValue(node.Props, "rotationY"), 0),
-		RotationZ:          numberFromAny(propValue(node.Props, "rotationZ"), 0),
-		ScaleX:             numberFromAny(propValue(node.Props, "scaleX"), 0),
-		ScaleY:             numberFromAny(propValue(node.Props, "scaleY"), 0),
-		ScaleZ:             numberFromAny(propValue(node.Props, "scaleZ"), 0),
-		ParentMatrix:       parentMatrix,
-		HasParentMatrix:    hasParentMatrix,
-		SpinX:              numberFromAny(propValue(node.Props, "spinX"), 0),
-		SpinY:              numberFromAny(propValue(node.Props, "spinY"), 0),
-		SpinZ:              numberFromAny(propValue(node.Props, "spinZ"), 0),
-		ShiftX:             numberFromAny(propValue(node.Props, "shiftX"), 0),
-		ShiftY:             numberFromAny(propValue(node.Props, "shiftY"), 0),
-		ShiftZ:             numberFromAny(propValue(node.Props, "shiftZ"), 0),
-		DriftSpeed:         numberFromAny(propValue(node.Props, "driftSpeed"), 0),
-		DriftPhase:         numberFromAny(propValue(node.Props, "driftPhase"), 0),
-		Opacity:            clamp(numberFromAny(rawOpacity, 1), 0, 1),
-		AlphaCutoff:        numberFromAny(propValue(node.Props, "alphaCutoff"), 0),
-		Wireframe:          boolFromAny(rawWireframe, rawTexture == nil),
-		BlendMode:          normalizeBlendMode(stringFromAny(rawBlendMode, "")),
-		Emissive:           clamp(numberFromAny(rawEmissive, 0), 0, 1),
-		Roughness:          clamp(numberFromAny(rawRoughness, 0.55), 0, 1),
-		Metalness:          clamp(numberFromAny(rawMetalness, 0), 0, 1),
-		Clearcoat:          clamp(numberFromAny(rawClearcoat, 0), 0, 1),
-		Sheen:              clamp(numberFromAny(rawSheen, 0), 0, 1),
-		Transmission:       clamp(numberFromAny(rawTransmission, 0), 0, 1),
-		Iridescence:        clamp(numberFromAny(rawIridescence, 0), 0, 1),
-		Anisotropy:         clamp(numberFromAny(rawAnisotropy, 0), -1, 1),
-		NormalMap:          strings.TrimSpace(stringFromAny(rawNormalMap, "")),
-		RoughnessMap:       strings.TrimSpace(stringFromAny(rawRoughnessMap, "")),
-		MetalnessMap:       strings.TrimSpace(stringFromAny(rawMetalnessMap, "")),
-		EmissiveMap:        strings.TrimSpace(stringFromAny(rawEmissiveMap, "")),
-		CustomVertex:       strings.TrimSpace(stringFromAny(propValue(node.Props, "customVertex"), "")),
-		CustomFragment:     strings.TrimSpace(stringFromAny(propValue(node.Props, "customFragment"), "")),
-		CustomVertexWGSL:   strings.TrimSpace(stringFromAny(propValue(node.Props, "customVertexWGSL"), "")),
-		CustomFragmentWGSL: strings.TrimSpace(stringFromAny(propValue(node.Props, "customFragmentWGSL"), "")),
-		CustomUniforms:     cloneAnyMap(propValue(node.Props, "customUniforms")),
-		ShaderBackend:      strings.TrimSpace(stringFromAny(propValue(node.Props, "shaderBackend"), "")),
-		ShaderLayout:       cloneAnyMap(propValue(node.Props, "shaderLayout")),
-		Pickable:           boolPtrFromAny(rawPickable),
-		HasTexture:         rawTexture != nil,
-		HasOpacity:         rawOpacity != nil,
-		HasWireframe:       rawWireframe != nil,
-		HasBlendMode:       rawBlendMode != nil,
-		HasEmissive:        rawEmissive != nil,
-		HasRoughness:       rawRoughness != nil,
-		HasMetalness:       rawMetalness != nil,
-		HasClearcoat:       rawClearcoat != nil,
-		HasSheen:           rawSheen != nil,
-		HasTransmission:    rawTransmission != nil,
-		HasIridescence:     rawIridescence != nil,
-		HasAnisotropy:      rawAnisotropy != nil,
-		HasNormalMap:       rawNormalMap != nil,
-		HasRoughnessMap:    rawRoughnessMap != nil,
-		HasMetalnessMap:    rawMetalnessMap != nil,
-		HasEmissiveMap:     rawEmissiveMap != nil,
-		Static:             node.Static,
+		ID:                   stringFromAny(propValue(node.Props, "id"), "scene-object-"+strconv.Itoa(index)),
+		Kind:                 kind,
+		Material:             stringFromAny(node.Material, "flat"),
+		Size:                 size,
+		Width:                numberFromAny(propValue(node.Props, "width"), fallbackLineMetric(lineMetrics, "width", size)),
+		Height:               numberFromAny(propValue(node.Props, "height"), fallbackLineMetric(lineMetrics, "height", size)),
+		Depth:                numberFromAny(propValue(node.Props, "depth"), fallbackSceneDepth(kind, node.Props, lineMetrics, size)),
+		Radius:               numberFromAny(propValue(node.Props, "radius"), fallbackLineMetric(lineMetrics, "radius", size/2)),
+		Segments:             sceneSegmentResolution(propValue(node.Props, "segments")),
+		Points:               points,
+		LineSegments:         sceneLineSegments(propValue(node.Props, "segments"), len(points)),
+		X:                    numberFromAny(propValue(node.Props, "x"), 0),
+		Y:                    numberFromAny(propValue(node.Props, "y"), 0),
+		Z:                    numberFromAny(propValue(node.Props, "z"), 0),
+		Color:                stringFromAny(propValue(node.Props, "color"), "#8de1ff"),
+		Texture:              strings.TrimSpace(stringFromAny(rawTexture, "")),
+		RotationX:            numberFromAny(propValue(node.Props, "rotationX"), 0),
+		RotationY:            numberFromAny(propValue(node.Props, "rotationY"), 0),
+		RotationZ:            numberFromAny(propValue(node.Props, "rotationZ"), 0),
+		ScaleX:               numberFromAny(propValue(node.Props, "scaleX"), 0),
+		ScaleY:               numberFromAny(propValue(node.Props, "scaleY"), 0),
+		ScaleZ:               numberFromAny(propValue(node.Props, "scaleZ"), 0),
+		ParentMatrix:         parentMatrix,
+		HasParentMatrix:      hasParentMatrix,
+		SpinX:                numberFromAny(propValue(node.Props, "spinX"), 0),
+		SpinY:                numberFromAny(propValue(node.Props, "spinY"), 0),
+		SpinZ:                numberFromAny(propValue(node.Props, "spinZ"), 0),
+		ShiftX:               numberFromAny(propValue(node.Props, "shiftX"), 0),
+		ShiftY:               numberFromAny(propValue(node.Props, "shiftY"), 0),
+		ShiftZ:               numberFromAny(propValue(node.Props, "shiftZ"), 0),
+		DriftSpeed:           numberFromAny(propValue(node.Props, "driftSpeed"), 0),
+		DriftPhase:           numberFromAny(propValue(node.Props, "driftPhase"), 0),
+		Opacity:              clamp(numberFromAny(rawOpacity, 1), 0, 1),
+		AlphaCutoff:          numberFromAny(propValue(node.Props, "alphaCutoff"), 0),
+		Wireframe:            boolFromAny(rawWireframe, rawTexture == nil),
+		BlendMode:            normalizeBlendMode(stringFromAny(rawBlendMode, "")),
+		Emissive:             clamp(numberFromAny(rawEmissive, 0), 0, 1),
+		Roughness:            clamp(numberFromAny(rawRoughness, 0.55), 0, 1),
+		Metalness:            clamp(numberFromAny(rawMetalness, 0), 0, 1),
+		Clearcoat:            clamp(numberFromAny(rawClearcoat, 0), 0, 1),
+		Sheen:                clamp(numberFromAny(rawSheen, 0), 0, 1),
+		Transmission:         clamp(numberFromAny(rawTransmission, 0), 0, 1),
+		Iridescence:          clamp(numberFromAny(rawIridescence, 0), 0, 1),
+		Anisotropy:           clamp(numberFromAny(rawAnisotropy, 0), -1, 1),
+		NormalMap:            strings.TrimSpace(stringFromAny(rawNormalMap, "")),
+		RoughnessMap:         strings.TrimSpace(stringFromAny(rawRoughnessMap, "")),
+		MetalnessMap:         strings.TrimSpace(stringFromAny(rawMetalnessMap, "")),
+		EmissiveMap:          strings.TrimSpace(stringFromAny(rawEmissiveMap, "")),
+		ORMMap:               strings.TrimSpace(stringFromAny(propValue(node.Props, "ormMap"), "")),
+		HeightMap:            strings.TrimSpace(stringFromAny(propValue(node.Props, "heightMap"), "")),
+		OcclusionMap:         strings.TrimSpace(stringFromAny(propValue(node.Props, "occlusionMap"), "")),
+		SpecularIntensityMap: strings.TrimSpace(stringFromAny(propValue(node.Props, "specularIntensityMap"), "")),
+		SpecularColorMap:     strings.TrimSpace(stringFromAny(propValue(node.Props, "specularColorMap"), "")),
+		OcclusionStrength:    occlusionStrength,
+		ParallaxScale:        parallaxScale,
+		CustomVertex:         strings.TrimSpace(stringFromAny(propValue(node.Props, "customVertex"), "")),
+		CustomFragment:       strings.TrimSpace(stringFromAny(propValue(node.Props, "customFragment"), "")),
+		CustomVertexWGSL:     strings.TrimSpace(stringFromAny(propValue(node.Props, "customVertexWGSL"), "")),
+		CustomFragmentWGSL:   strings.TrimSpace(stringFromAny(propValue(node.Props, "customFragmentWGSL"), "")),
+		CustomUniforms:       cloneAnyMap(propValue(node.Props, "customUniforms")),
+		ShaderBackend:        strings.TrimSpace(stringFromAny(propValue(node.Props, "shaderBackend"), "")),
+		ShaderLayout:         cloneAnyMap(propValue(node.Props, "shaderLayout")),
+		Pickable:             boolPtrFromAny(rawPickable),
+		HasTexture:           rawTexture != nil,
+		HasOpacity:           rawOpacity != nil,
+		HasWireframe:         rawWireframe != nil,
+		HasBlendMode:         rawBlendMode != nil,
+		HasEmissive:          rawEmissive != nil,
+		HasRoughness:         rawRoughness != nil,
+		HasMetalness:         rawMetalness != nil,
+		HasClearcoat:         rawClearcoat != nil,
+		HasSheen:             rawSheen != nil,
+		HasTransmission:      rawTransmission != nil,
+		HasIridescence:       rawIridescence != nil,
+		HasAnisotropy:        rawAnisotropy != nil,
+		HasNormalMap:         rawNormalMap != nil,
+		HasRoughnessMap:      rawRoughnessMap != nil,
+		HasMetalnessMap:      rawMetalnessMap != nil,
+		HasEmissiveMap:       rawEmissiveMap != nil,
+		Static:               node.Static,
 	}
 }
 

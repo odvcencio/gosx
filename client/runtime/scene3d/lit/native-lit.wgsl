@@ -40,11 +40,11 @@ struct Scene {
 struct Material {
   baseColor     : vec4<f32>, // rgba
   pbrParams     : vec4<f32>, // x=metalness, y=roughness, z=emissiveStrength, w=useVertexColor
-  emissive      : vec4<f32>,
+  emissive      : vec4<f32>, // xyz = unclamped dielectric F0 when tint map is active
   textureParams : vec4<f32>, // x=hasBaseColor, y=hasNormal, z=hasRoughMap, w=hasMetalMap
-  textureParams2: vec4<f32>, // x=hasEmissiveMap, y=alphaCutoff
+  textureParams2: vec4<f32>, // x=hasEmissiveMap, y=alphaCutoff, z=map flags, w=parallax scale
   physicalParams : vec4<f32>, // x=clearcoat, y=sheen, z=transmission, w=iridescence
-  physicalParams2: vec4<f32>, // x=anisotropy, y=dielectricF0
+  physicalParams2: vec4<f32>, // x=anisotropy, y=dielectricF0, z=occlusion strength
   specularParams : vec4<f32>, // xyz = effective dielectric F0, w = F90
 };
 
@@ -65,6 +65,10 @@ struct Material {
 @group(1) @binding(5) var          roughnessMapTex   : texture_2d<f32>;
 @group(1) @binding(6) var          metalnessMapTex   : texture_2d<f32>;
 @group(1) @binding(7) var          emissiveMapTex    : texture_2d<f32>;
+@group(1) @binding(8) var          occlusionMapTex   : texture_2d<f32>;
+@group(1) @binding(9) var          heightMapTex      : texture_2d<f32>;
+@group(1) @binding(10) var         specIntensityTex  : texture_2d<f32>;
+@group(1) @binding(11) var         specColorTex      : texture_2d<f32>;
 
 struct AffineNormalResult {
   normal : vec3<f32>,
@@ -299,33 +303,88 @@ fn rotateEnvY(v : vec3<f32>, radians : f32) -> vec3<f32> {
   );
 }
 
-fn perturbNormal(geomN : vec3<f32>, worldPos : vec3<f32>, uv : vec2<f32>) -> vec3<f32> {
-  let q1 = dpdx(worldPos);
-  let q2 = dpdy(worldPos);
-  let st1 = dpdx(uv);
-  let st2 = dpdy(uv);
-  let det = st1.x * st2.y - st2.x * st1.y;
-  // Sample before the per-pixel early return: WGSL allows textureSample only
-  // in uniform control flow, and Chrome rejects the module otherwise.
-  let mapped = textureSample(normalMapTexture, normalMapSampler, uv).xyz * 2.0 - vec3<f32>(1.0);
-  if (abs(det) < 1e-5) {
-    return geomN;
-  }
+// These bits are shared with render/internal/litmaps. A packed surface
+// replaces the roughness texture and needs only one ORM fetch.
+const MAP_ORM = 1u;
+const MAP_AO = 2u;
+const MAP_HEIGHT = 4u;
+const MAP_SPEC_INTENSITY = 8u;
+const MAP_SPEC_COLOR = 16u;
+const MAP_SHARED_SPEC = 32u;
 
-  let tangentRaw = (q1 * st2.y - q2 * st1.y) / det;
-  let T = normalize(tangentRaw - geomN * dot(geomN, tangentRaw));
-  let B = normalize(cross(geomN, T)) * select(-1.0, 1.0, det >= 0.0);
-  return normalize(mat3x3<f32>(T, B, geomN) * mapped);
+fn gosxDepthAt(uv: vec2f, dx: vec2f, dy: vec2f, source: u32) -> f32 {
+    if (source == MAP_HEIGHT) { return 1.0 - textureSampleGrad(heightMapTex, baseColorSampler, uv, dx, dy).r; }
+    return 1.0 - textureSampleGrad(roughnessMapTex, baseColorSampler, uv, dx, dy).a;
+}
+fn gosxParallax(uv: vec2f, dx: vec2f, dy: vec2f, view: vec3f, source: u32, scale: f32) -> vec3f {
+    if (view.z <= 0.0) { return vec3f(uv, 0.0); }
+    let layers = ceil(mix(28.0, 8.0, min(view.z, 1.0)));
+    let step = vec3f(-view.xy * (scale / max(view.z, 0.15)), 1.0) / layers;
+    var pos = vec3f(uv, 0.0);
+    var gap = gosxDepthAt(uv, dx, dy, source);
+    for (var i = 0; i < 28 && gap > 0.0; i++) {
+        let last = gap;
+        pos += step;
+        gap = gosxDepthAt(pos.xy, dx, dy, source) - pos.z;
+        if (gap <= 0.0) { return pos + step * (gap / max(last - gap, 1e-6)); }
+    }
+    return pos;
+}
+fn gosxReliefShadow(hit: vec3f, dx: vec2f, dy: vec2f, light: vec3f, source: u32, scale: f32) -> f32 {
+    if (hit.z < 0.02 || light.z <= 0.0) { return 1.0; }
+    let step = vec3f(light.xy * (scale / max(light.z, 0.15)), -1.0) * (hit.z / 6.0);
+    var visible = 1.0;
+    for (var i = 1; i < 6; i++) {
+        let ray = hit + f32(i) * step;
+        let above = ray.z - gosxDepthAt(ray.xy, dx, dy, source);
+        visible = min(visible, 1.0 - smoothstep(0.025, 0.12, above));
+        if (visible <= 0.0) { break; }
+    }
+    return visible;
+}
+
+// Use the original texture derivatives for the frame and the ray footprint.
+// The sign of dP/dv preserves mirrored UV islands on either screen axis.
+fn surfaceFrame(n: vec3f, q1: vec3f, q2: vec3f, dx: vec2f, dy: vec2f) -> mat3x3f {
+  let det = dx.x * dy.y - dy.x * dx.y;
+  let empty = mat3x3f(vec3f(0.0), vec3f(0.0), n);
+  if (abs(det) < 1e-12) { return empty; }
+  let raw = (q1 * dy.y - q2 * dx.y) / det;
+  let tangent = raw - n * dot(n, raw);
+  if (dot(tangent, tangent) < 1e-12) { return empty; }
+  let t = normalize(tangent);
+  let b = normalize(cross(n, t));
+  let dv = (q2 * dx.x - q1 * dy.x) / det;
+  return mat3x3f(t, b * select(-1.0, 1.0, dot(b, dv) >= 0.0), n);
 }
 
 @fragment
-fn fs_main(in : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut {
+fn fs_main(vertexIn : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut {
+  var in = vertexIn;
   if (frontFacing != (in.orientation > 0.0)) { discard; }
   let geomN = normalize(in.worldNrm);
-  let mappedN = perturbNormal(geomN, in.worldPos, in.uv);
-  let hasNormalMap = step(0.5, material.textureParams.y);
-  let N = normalize(mix(geomN, mappedN, hasNormalMap));
   let V = normalize(scene.cameraPos.xyz - in.worldPos);
+  let mapFlags = u32(material.textureParams2.z);
+  let scale = material.textureParams2.w;
+  let source = mapFlags & MAP_HEIGHT;
+  let uvDx = dpdx(in.uv);
+  let uvDy = dpdy(in.uv);
+  var basis: mat3x3f;
+  var hit = vec3f(in.uv, 0.0);
+  var N = geomN;
+  if (scale > 0.0 || material.textureParams.y > 0.5) {
+    basis = surfaceFrame(geomN, dpdx(in.worldPos), dpdy(in.worldPos), uvDx, uvDy);
+    let valid = dot(basis[0], basis[0]) > 0.5;
+    if (scale > 0.0 && valid) {
+      hit = gosxParallax(in.uv, uvDx, uvDy, transpose(basis) * V, source, scale);
+      in.uv = hit.xy;
+    }
+    if (material.textureParams.y > 0.5) {
+      let mapped = textureSampleGrad(normalMapTexture, normalMapSampler, in.uv, uvDx, uvDy).xyz * 2.0 - vec3f(1.0);
+      if (valid && dot(mapped, mapped) > 1e-12) { N = normalize(basis * mapped); }
+    }
+  }
+  var reliefPending = hit.z > 0.0;
   // scene.lightDir still carries the primary directional light. The cascade fit
   // uses it, and the image-based terms at the end of this function take their
   // Fresnel from it. The light loop below shades every light from the light
@@ -355,12 +414,25 @@ fn fs_main(in : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut {
   // choice changes the image only for a packed texture. hasRoughMap and
   // hasMetalMap gate the lookup, so a material with no map keeps its flat
   // factor.
-  let hasRoughMap = step(0.5, material.textureParams.z);
-  let hasMetalMap = step(0.5, material.textureParams.w);
-  let roughSample = textureSample(roughnessMapTex, baseColorSampler, in.uv).g;
-  let metalSample = textureSample(metalnessMapTex, baseColorSampler, in.uv).b;
-  let metalness = clamp(material.pbrParams.x * mix(1.0, metalSample, hasMetalMap), 0.0, 1.0);
-  var roughness = clamp(material.pbrParams.y * mix(1.0, roughSample, hasRoughMap), 0.04, 1.0);
+  var orm = vec3f(1.0);
+  if ((mapFlags & MAP_ORM) != 0u) {
+    orm = textureSample(roughnessMapTex, baseColorSampler, in.uv).rgb;
+  } else {
+    if (material.textureParams.z > 0.5) {
+      let roughSample = textureSample(roughnessMapTex, baseColorSampler, in.uv).g;
+      orm.g = roughSample;
+    }
+    if (material.textureParams.w > 0.5) {
+      let metalSample = textureSample(metalnessMapTex, baseColorSampler, in.uv).b;
+      orm.b = metalSample;
+    }
+    if ((mapFlags & MAP_AO) != 0u) {
+      orm.r = textureSample(occlusionMapTex, baseColorSampler, in.uv).r;
+    }
+  }
+  let ao = mix(1.0, clamp(orm.r, 0.0, 1.0), material.physicalParams2.z);
+  let metalness = clamp(material.pbrParams.x * orm.b, 0.0, 1.0);
+  var roughness = clamp(material.pbrParams.y * orm.g, 0.04, 1.0);
   let anisotropy = clamp(material.physicalParams2.x, -1.0, 1.0);
   roughness = clamp(roughness * (1.0 - abs(anisotropy) * 0.28), 0.04, 1.0);
 
@@ -369,14 +441,27 @@ fn fs_main(in : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut {
   // and its grazing reflectance F90 in specularParams.w (= the intensity).
   // Byte 100 still carries the legacy IOR F0 for readers without the vec4;
   // this shader reads the prepared one.
-  let specF0 = material.specularParams.xyz;
-  let specF90 = material.specularParams.w;
+  var specF0 = material.specularParams.xyz;
+  var specF90 = material.specularParams.w;
+  var specScale = 1.0;
+  if ((mapFlags & MAP_SPEC_INTENSITY) != 0u) {
+    specScale = textureSample(specIntensityTex, baseColorSampler, in.uv).a;
+  }
+  if ((mapFlags & MAP_SPEC_COLOR) != 0u) {
+    let tint = textureSample(specColorTex, baseColorSampler, in.uv);
+    if ((mapFlags & MAP_SHARED_SPEC) != 0u) { specScale = tint.a; }
+    // Apply the map before clamping an authored HDR tint to unit reflectance.
+    let tinted = min(material.emissive.xyz * tint.rgb, vec3f(1.0)) * specF90;
+    specF0 = select(tinted, specF0, tint.rgb == vec3f(1.0));
+  }
+  specF0 *= specScale;
+  specF90 *= specScale;
 
   // F0: the dielectric F0, the base colour for metals. A fully metallic
   // surface takes the base colour exactly, so no dielectric lane can leak in
   // through a rounding of the lerp.
-  var F0 = mix(material.specularParams.xyz, baseColor, metalness);
-  var F90 = mix(material.specularParams.w, 1.0, metalness);
+  var F0 = mix(specF0, baseColor, metalness);
+  var F90 = mix(specF90, 1.0, metalness);
   if (metalness >= 1.0) {
     F0 = baseColor;
     F90 = 1.0;
@@ -416,7 +501,7 @@ fn fs_main(in : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut {
     let light = lights[i];
     let kind = u32(light.position.w);
     let lightColor = light.color.rgb;
-    let intensity = light.direction.w;
+    let intensity = light.direction.w * select(1.0, ao, kind == 0u || kind == 4u);
     let range = light.color.a;
     let decay = light.params.x;
 
@@ -441,6 +526,10 @@ fn fs_main(in : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut {
     var attenuation = 1.0;
     if (kind == 1u) {
       L = normalize(-light.direction.xyz);
+      if (reliefPending) {
+        attenuation *= gosxReliefShadow(hit, uvDx, uvDy, transpose(basis) * L, source, scale);
+        reliefPending = false;
+      }
     } else if (kind == 3u) {
       let toLight = light.position.xyz - in.worldPos;
       let dist = length(toLight);
@@ -499,18 +588,17 @@ fn fs_main(in : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut {
   let envDiffuse = scene.ambientColor.rgb * scene.ambientColor.a
                  + scene.skyColor.rgb * hemi
                  + scene.groundColor.rgb * (1.0 - hemi);
-  let ambient = envDiffuse * baseColor;
+  let ambient = envDiffuse * baseColor * ao;
   let cubeDiffuse = textureSample(envCubeTexture, envCubeSampler, rotateEnvY(N, scene.envParams.y)).rgb * baseColor * kD;
   let envReflect = rotateEnvY(reflect(-V, N), scene.envParams.y);
   let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect).rgb * F * (1.0 - roughness * 0.65);
-  let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z;
-  // Emissive colour: start from the shaded base colour, and let the emissive
-  // map replace it. Both browser renderers do the same. The earlier form
-  // multiplied the map by material.emissive.rgb. materialFromRender fills those
-  // lanes from the base colour, so the native path applied the base colour
-  // twice and emitted the wrong hue.
+  let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z * ao;
+  // Emissive maps replace the shaded base color rather than tinting it.
   let hasEmissiveMap = step(0.5, material.textureParams2.x);
-  let emissiveSample = textureSample(emissiveMapTex, baseColorSampler, in.uv).rgb;
+  var emissiveSample = vec3f(1.0);
+  if (hasEmissiveMap > 0.0) {
+    emissiveSample = textureSample(emissiveMapTex, baseColorSampler, in.uv).rgb;
+  }
   let emissiveColor = mix(baseColor, emissiveSample, hasEmissiveMap);
   let emissive = emissiveColor * material.pbrParams.z;
   var color = direct + ambient + cubeIBL + emissive;
