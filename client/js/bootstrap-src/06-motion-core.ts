@@ -383,18 +383,19 @@
       deltaSeconds = lastFrameMS == null ? 0 : motionClamp((currentFrameMS - lastFrameMS) / 1000, 0, 0.25);
       lastFrameMS = currentFrameMS;
       inFrame = true;
-      const callbacks = frameCallbacks;
-      frameCallbacks = new Map();
-      activeFrameCallbacks = callbacks;
-
       let phaseStart = motionNow();
-      for (const [id, callback] of Array.from(callbacks)) {
-        if (!callbacks.delete(id)) continue;
-        try { callback(currentFrameMS); } catch (error) {
-          if (window.console && typeof window.console.error === "function") window.console.error("[gosx] scheduled frame failed:", error);
+      if (frameCallbacks.size) {
+        const callbacks = frameCallbacks;
+        frameCallbacks = new Map();
+        activeFrameCallbacks = callbacks;
+        for (const [id, callback] of callbacks) {
+          if (!callbacks.delete(id)) continue;
+          try { callback(currentFrameMS); } catch (error) {
+            if (window.console && typeof window.console.error === "function") window.console.error("[gosx] scheduled frame failed:", error);
+          }
         }
+        activeFrameCallbacks = null;
       }
-      activeFrameCallbacks = null;
       metrics.maxReadMS = Math.max(metrics.maxReadMS, motionNow() - phaseStart);
 
       phaseStart = motionNow();
@@ -423,6 +424,12 @@
       for (const record of Array.from(sceneRecords)) {
         if (record.disposed || (!record.active && !record.dirty)) continue;
         record.dirty = false;
+        // Signal demand for the next refresh before the renderer starts
+        // its CPU work. One-shot scenes and timer fallbacks still sleep.
+        if (record.active && frameHandle == null && typeof window.requestAnimationFrame === "function") {
+          frameKind = "raf";
+          frameHandle = window.requestAnimationFrame(runFrame);
+        }
         try { record.callback(currentFrameMS, deltaSeconds); } catch (error) {
           record.active = false;
           if (window.console && typeof window.console.error === "function") window.console.error("[gosx] scene frame failed:", error);
@@ -434,7 +441,7 @@
       metrics.lastFrameMS = Math.max(0, motionNow() - startMS);
       metrics.maxFrameMS = Math.max(metrics.maxFrameMS, metrics.lastFrameMS);
       if (hasWork()) wake();
-      else lastFrameMS = null;
+      else cancelScheduled();
     }
 
     function requestWork() { wake(); }

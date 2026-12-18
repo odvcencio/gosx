@@ -9,7 +9,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { createBoardWebGPUHarness, flushAsyncWork } = require("./runtime-test-harness.ts");
+const { createBoardWebGPUHarness, flushAsyncWork, mainRenderPasses } = require("./runtime-test-harness.ts");
 
 function instancedSceneState(api, id, count) {
   const transforms = [];
@@ -60,6 +60,35 @@ for (const count of [300, 8]) {
   });
 }
 
+test("instanced cache: equivalent meshes share a binding until their materials diverge", async () => {
+  const harness = await createBoardWebGPUHarness({ fresh: true });
+  const api = harness.env.context.__gosx_scene3d_api;
+  const [first] = api.sceneStateInstancedMeshesWithMaterials(instancedSceneState(api, "left", 8));
+  const second = { ...first, id: "right" };
+  const next = async (ms: number) => {
+    const bundle = frameBundle(api, [first, second]);
+    harness.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: ms, active: true });
+    await flushAsyncWork();
+    const pass = mainRenderPasses(harness.fake).at(-1);
+    assert.equal(pass.draws.length, 2);
+    const groups: { slot: number; group: object }[] = pass.bindGroups;
+    return groups.filter(g => g.slot === 1).map(g => g.group);
+  };
+  await next(0);
+  const shared = await next(16);
+  assert.equal(shared.length, 1);
+  second.color = "#e66440";
+  const changed = await next(32);
+  assert.equal(changed.length, 2);
+  assert.equal(changed[0], shared[0]);
+  assert.notEqual(changed[0], changed[1]);
+  second.color = first.color;
+  second.wind = { strength: 0.25 };
+  const wind = await next(48);
+  assert.equal(wind.length, 2);
+  assert.notEqual(wind[0], wind[1]);
+});
+
 test("instanced cache: owners of meshes gone for 120 frames are released", async () => {
   const harness = await createBoardWebGPUHarness({ fresh: true, fakeDeviceOptions: { renderBundles: true } });
   const api = harness.env.context.__gosx_scene3d_api;
@@ -69,6 +98,7 @@ test("instanced cache: owners of meshes gone for 120 frames are released", async
   const destroyedBefore = harness.fake.state.buffers.filter((buffer) => buffer.destroyed).length;
   await renderFrames(harness, api, null, 122, 3);
   const destroyedAfter = harness.fake.state.buffers.filter((buffer) => buffer.destroyed).length;
-  // The mesh owned a transform, a colour and a material uniform buffer.
+  // The transform and colour buffers age out with the mesh. Its shared
+  // material uniform also retires when the last mesh stops using it.
   assert.ok(destroyedAfter - destroyedBefore >= 3, `expected the three owner buffers to be destroyed, got ${destroyedAfter - destroyedBefore}`);
 });

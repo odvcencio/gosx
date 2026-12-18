@@ -2030,3 +2030,91 @@
     pool.push({ device: device, uniformBuffer: uniformBuffer, sceneColorView: sceneColorView, sceneDepthView: sceneDepthView, bg: newBG });
     return newBG;
   }
+
+  // Replay resource references and copied dynamic offsets from the draw recorder.
+  function wgpuEmitDrawStream(pass: any, stream: any[], end: number) {
+    for (let i = 0; i < end;) {
+      switch (stream[i++]) {
+        case SCENE_WEBGPU_BUNDLE_OP_PIPELINE: pass.setPipeline(stream[i++]); break;
+        case SCENE_WEBGPU_BUNDLE_OP_BIND_GROUP: {
+          const slot = stream[i++], group = stream[i++], n = stream[i++];
+          if (n < 1) pass.setBindGroup(slot, group);
+          else { pass.setBindGroup(slot, group, stream.slice(i, i + n)); i += n; }
+          break;
+        }
+        case SCENE_WEBGPU_BUNDLE_OP_VERTEX_BUFFER: {
+          const slot = stream[i++], b = stream[i++], offset = stream[i++], size = stream[i++];
+          pass.setVertexBuffer(slot, b, offset, size < 0 ? undefined : size);
+          break;
+        }
+        case SCENE_WEBGPU_BUNDLE_OP_INDEX_BUFFER: {
+          const b = stream[i++], fmt = stream[i++] === 16 ? "uint16" : "uint32", offset = stream[i++], size = stream[i++];
+          pass.setIndexBuffer(b, fmt, offset, size < 0 ? undefined : size);
+          break;
+        }
+        case SCENE_WEBGPU_BUNDLE_OP_DRAW: pass.draw(stream[i++], stream[i++], stream[i++], stream[i++]); break;
+        case SCENE_WEBGPU_BUNDLE_OP_DRAW_INDEXED: pass.drawIndexed(stream[i++], stream[i++], stream[i++], stream[i++], stream[i++]); break;
+        case SCENE_WEBGPU_BUNDLE_OP_DRAW_INDIRECT: pass.drawIndirect(stream[i++], stream[i++]); break;
+        case SCENE_WEBGPU_BUNDLE_OP_DRAW_INDEXED_INDIRECT: pass.drawIndexedIndirect(stream[i++], stream[i++]); break;
+        default: throw new Error("unknown WebGPU draw command");
+      }
+    }
+  }
+
+  // Refresh live uniforms and geometry first. Each run rebinds its own state
+  // because executeBundles resets the parent encoder's bindings.
+  function wgpuDrawOpaqueRun(s: any, pass: any, slot: string, count: number, format: string, draw: any) {
+    if (count < 16 || !format || s.pipelineGuard?.pending ||
+        typeof pass.executeBundles !== "function" || typeof s.device.createRenderBundleEncoder !== "function") {
+      draw(pass);
+      return;
+    }
+    const runs = s.opaqueRuns ??= Object.create(null);
+    const run = runs[slot] ??= { recorder: createSceneWebGPUDrawRecorder(true), saved: null, format: "", bundle: null };
+    const recorder = run.recorder;
+    recorder.reset();
+    draw(recorder);
+    const stream = recorder.tokens(), length = recorder.length();
+    stream.length = length;
+    if (run.format !== format || !sceneWebGPUBundleTokensMatch(stream, length, run.saved) || !recorder.drawCount()) {
+      run.format = format;
+      run.saved = stream.slice();
+      run.bundle = null;
+      wgpuEmitDrawStream(pass, stream, length);
+      return;
+    }
+    if (!run.bundle) {
+      const encoder = s.device.createRenderBundleEncoder({
+        label: slot, colorFormats: format === "depth24plus" ? [] : [format], depthStencilFormat: "depth24plus", sampleCount: 1,
+      });
+      wgpuEmitDrawStream(encoder, stream, length);
+      run.bundle = encoder.finish({ label: slot });
+    }
+    pass.executeBundles([run.bundle]);
+  }
+
+  function sceneWebGPUBundleTokensMatch(tokens: any, length: any, saved: any) {
+    if (!saved || saved.length !== length) return false;
+    for (var i = 0; i < length; i++) {
+      if (tokens[i] !== saved[i]) return false;
+    }
+    return true;
+  }
+
+  // Share signed material groups across passes. Wind and subsurface pack mesh-specific data.
+  function wgpuInstancedGroups(drawState: any, device: any, materials: any) {
+    const groupFor = (material: any, shadows: boolean, owner: any, lean: boolean) =>
+      createMaterialBindGroup(drawState.uniformState, drawState.gpuRes, drawState.meshState, device, material, shadows, owner,
+        lean ? drawState.gpuRes._lmb : drawState.gpuRes.materialBindGroupLayout);
+    const fullGroup = (m: any, r: boolean, o: any) => groupFor(m, r, o, false);
+    const leanGroup = (m: any, r: boolean, o: any) => groupFor(m, r, o, true);
+    return (mesh: any, mat: any, lean: boolean) => {
+      const index = mesh.materialIndex;
+      const shared = Number.isInteger(index) && index >= 0 && materials[index] === mat &&
+        !mesh.wind && !mat.wind && !mat.subsurface;
+      return shared
+        ? webGPUFrameMaterialGroup(drawState.uniformState.materialFrame, index, mat, !!mesh.receiveShadow, lean, lean ? leanGroup : fullGroup)
+        : groupFor(mesh.wind ? Object.assign({}, mat, { wind: mesh.wind }) : mat, !!mesh.receiveShadow,
+            webGPUInstancedCacheOwner(drawState, device, mesh.id) || mesh, lean);
+    };
+  }

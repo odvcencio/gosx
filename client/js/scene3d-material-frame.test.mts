@@ -106,3 +106,31 @@ test('uncut slots skip clearing until occupant cut state or matrix changes; grou
   prep(5);
   assert.equal(c.cutWrites.length, n);
 });
+
+test('material membership retains unused layouts, drops removed signatures and expires fallback draws', () => {
+  const c = fixture();
+  const f = c.frame;
+  const a = {kind: 'pbr', color: '#111111'};
+  const b = {kind: 'pbr', color: '#222222'};
+  const prep = (materials: any[]) => {
+    f.epoch = (f.epoch || 0) + 1;
+    c.webGPUMaterialFrameRefreshSignatures(f, materials, false);
+    c.webGPUSweepMaterialFrame(f, new Set());
+  };
+  prep([a, b]);
+  const keys = [...f.groupKeys[0]];
+  for (const key of keys) f.resources.set(key, {owner: {}, seenEpoch: 1});
+  const membership = f.activeKeys;
+  prep([a, b]);
+  assert.equal(f.activeKeys, membership);
+  assert.equal(f.resources.size, 4);
+  prep([b, a, a]);
+  assert.equal(f.resources.size, 4);
+  prep([b]);
+  assert.equal(f.resources.size, 0);
+  c.webGPUFrameMaterialGroup(f, 3, a, false, false, () => ({}));
+  c.webGPUSweepMaterialFrame(f, new Set());
+  assert.equal(f.resources.size, 1);
+  prep([b]);
+  assert.equal(f.resources.size, 0);
+});
