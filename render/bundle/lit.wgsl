@@ -38,7 +38,7 @@ struct Material {
   pbrParams     : vec4<f32>, // x=metalness, y=roughness, z=emissiveStrength, w=useVertexColor
   emissive      : vec4<f32>,
   textureParams : vec4<f32>, // x=hasBaseColor, y=hasNormal, z=hasRoughMap, w=hasMetalMap
-  textureParams2: vec4<f32>, // x=hasEmissiveMap
+  textureParams2: vec4<f32>, // x=hasEmissiveMap, y=alphaCutoff
   physicalParams : vec4<f32>, // x=clearcoat, y=sheen, z=transmission, w=iridescence
   physicalParams2: vec4<f32>, // x=anisotropy, y=dielectricF0
   specularParams : vec4<f32>, // xyz = effective dielectric F0, w = F90
@@ -308,8 +308,9 @@ fn fs_main(in : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut {
   // textures tint rather than replace.
   let useVertex = step(0.5, material.pbrParams.w);
   let solid = mix(material.baseColor.rgb, in.color, useVertex);
-  let sampled = textureSample(baseColorTexture, baseColorSampler, in.uv).rgb;
-  let baseColor = solid * sampled;
+  let sampled = textureSample(baseColorTexture, baseColorSampler, in.uv);
+  if (sampled.a * material.baseColor.a < material.textureParams2.y) { discard; }
+  let baseColor = solid * sampled.rgb;
 
   // Per-texel material inputs. glTF 2.0 packs roughness in green and metalness
   // in blue, and leaves red for the occlusion map that shares the texture. Read

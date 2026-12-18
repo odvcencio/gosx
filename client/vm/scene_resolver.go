@@ -66,6 +66,7 @@ type sceneObject struct {
 	DriftSpeed         float64
 	DriftPhase         float64
 	Opacity            float64
+	AlphaCutoff        float64
 	Wireframe          bool
 	BlendMode          string
 	Emissive           float64
@@ -877,6 +878,7 @@ func sceneObjectFromResolvedNode(index int, node resolvedNode) sceneObject {
 		DriftSpeed:         numberFromAny(propValue(node.Props, "driftSpeed"), 0),
 		DriftPhase:         numberFromAny(propValue(node.Props, "driftPhase"), 0),
 		Opacity:            clamp(numberFromAny(rawOpacity, 1), 0, 1),
+		AlphaCutoff:        numberFromAny(propValue(node.Props, "alphaCutoff"), 0),
 		Wireframe:          boolFromAny(rawWireframe, rawTexture == nil),
 		BlendMode:          normalizeBlendMode(stringFromAny(rawBlendMode, "")),
 		Emissive:           clamp(numberFromAny(rawEmissive, 0), 0, 1),

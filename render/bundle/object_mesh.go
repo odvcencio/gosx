@@ -23,8 +23,19 @@ func (r *Renderer) prepareObjectMeshResources(b engine.RenderBundle) error {
 			continue
 		}
 		key := objectMeshKey(i, object)
-		if _, err := r.ensureObjectMeshResources(key, i, b, object); err != nil {
+		res, err := r.ensureObjectMeshResources(key, i, b, object)
+		if err != nil {
 			return err
+		}
+		if res != nil {
+			res.shadowMask = nil
+			if object.CastShadow && object.MaterialIndex >= 0 && object.MaterialIndex < len(b.Materials) && b.Materials[object.MaterialIndex].AlphaCutoff > 0 {
+				mat, err := r.ensureMaterial(resolveObjectMaterialFingerprint(b, object))
+				if err != nil {
+					return err
+				}
+				res.shadowMask = mat.shadowMask
+			}
 		}
 		live[key] = struct{}{}
 	}

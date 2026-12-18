@@ -206,14 +206,14 @@ var litSharedTerms = []sharedTerm{
 		id:     "roughness-map-channel",
 		effect: "A packed glTF texture drives roughness from the occlusion channel on one backend.",
 		goPat:  `let roughSample = textureSample\(roughnessMapTex, baseColorSampler, in\.uv\)\.([rgba]);`,
-		jsPat:  `roughness = roughness \* textureSample\(roughnessTex, roughnessSamp, in\.uv\)\.([rgba]);`,
+		jsPat:  `orm = textureSample\(roughnessTex, roughnessSamp, materialUV\)\.rgb; } var roughness = material\.roughness \* orm\.([rgba]);`,
 		want:   "g",
 	},
 	{
 		id:     "metalness-map-channel",
 		effect: "A packed glTF texture drives metalness from the occlusion channel on one backend.",
 		goPat:  `let metalSample = textureSample\(metalnessMapTex, baseColorSampler, in\.uv\)\.([rgba]);`,
-		jsPat:  `metalness = metalness \* textureSample\(metalnessTex, metalnessSamp, in\.uv\)\.([rgba]);`,
+		jsPat:  `metalness = metalness \* textureSample\(metalnessTex, metalnessSamp, materialUV\)\.([rgba]);`,
 		want:   "b",
 	},
 	{
@@ -238,7 +238,7 @@ var litSharedTerms = []sharedTerm{
 		id:     "emissive-map-replaces-colour",
 		effect: "With an emissive map one backend emits the map colour and the other emits the map times the base colour.",
 		goPat:  `let emissiveColor = mix\(baseColor, emissiveSample, hasEmissiveMap\);`,
-		jsPat:  `emissiveColor = textureSample\(emissiveTex, emissiveSamp, in\.uv\)\.rgb;`,
+		jsPat:  `emissiveColor = textureSample\(emissiveTex, emissiveSamp, materialUV\)\.rgb;`,
 	},
 	{
 		id:     "emissive-strength-scales-colour",
@@ -802,7 +802,7 @@ var litDivergentTerms = []divergentTerm{
 		effect:  "Rough surfaces, rough metals most, read brighter in the browser than under server side rendering. Single scattering GGX loses the light that bounces between microfacets; the browser adds it back.",
 		verdict: "Keep the browser form. It follows Fdez-Aguera 2019: image light adds Fms * Ems lit by irradiance, and direct light scales the lobe by 1 + F0 * (1 / Ess - 1). The white-furnace test in e2e/selena_surface_e2e_test.go reads one uniform value across every roughness on both browser backends. Port gosxLayerSetup and gosxMultiscatter into litWGSL to close this row; the native copy has no lookup table, so it would use gosxDFGApprox.",
 		goLine:  "let specular = D * G * F;",
-		jsLine:  "let specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;",
+		jsLine:  "specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;",
 	},
 	{
 		// Opened 2026-11-09 together with the row above. Until then both
@@ -1112,8 +1112,8 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "browser moves the roughness map to the red channel",
 		side:    "js",
-		from:    "roughness = roughness * textureSample(roughnessTex, roughnessSamp, in.uv).g;",
-		to:      "roughness = roughness * textureSample(roughnessTex, roughnessSamp, in.uv).r;",
+		from:    "var roughness = material.roughness * orm.g;",
+		to:      "var roughness = material.roughness * orm.r;",
 		wantRow: "roughness-map-channel",
 	},
 	{
@@ -1289,8 +1289,8 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "browser drops the multiple-scattering energy without updating the ledger",
 		side:    "js",
-		from:    "let specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;",
-		to:      "let specular = ndfVis * fresnelSchlick(VdotH, F0, F90);",
+		from:    "specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;",
+		to:      "specular = ndfVis * fresnelSchlick(VdotH, F0, F90);",
 		wantRow: "specular-multiple-scattering",
 	},
 	{

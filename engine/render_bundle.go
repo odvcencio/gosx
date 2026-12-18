@@ -162,10 +162,13 @@ type RenderPoints struct {
 
 // RenderMaterial is a resolved material profile for a draw bundle.
 type RenderMaterial struct {
-	Key                string         `json:"key,omitempty"`
-	Kind               string         `json:"kind,omitempty"`
-	Color              string         `json:"color,omitempty"`
-	Texture            string         `json:"texture,omitempty"`
+	Key     string `json:"key,omitempty"`
+	Kind    string `json:"kind,omitempty"`
+	Color   string `json:"color,omitempty"`
+	Texture string `json:"texture,omitempty"`
+	// AlphaCutoff discards a surface or shadow fragment when texture alpha
+	// times opacity falls below the threshold. Zero disables the test.
+	AlphaCutoff        float64        `json:"alphaCutoff,omitempty"`
 	Opacity            float64        `json:"opacity,omitempty"`
 	Wireframe          bool           `json:"wireframe,omitempty"`
 	BlendMode          string         `json:"blendMode,omitempty"`

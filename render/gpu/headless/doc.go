@@ -58,8 +58,9 @@
 //   - Pipeline color write masks and the blend factors exposed by render/gpu
 //     are applied when writing rasterized color targets.
 //   - Fully near/far clipped geometry is rejected before rasterization.
-//   - Depth-only shadow passes execute the same instanced draw path and write
-//     into CPU-backed depth textures, including per-layer shadow views.
+//   - Depth-only passes write CPU-backed shadow layers. Lit surfaces and
+//     masked casters apply the same bilinear texture alpha and cutoff.
+//   - DrawIndexed supports 16- and 32-bit indices, first index and base vertex.
 //   - Compute-particle update and render passes execute deterministically on
 //     CPU: the update shader's state buffer advances, and the render pipeline
 //     draws small additive discs into the HDR target.
@@ -68,12 +69,10 @@
 //
 // # Approximation limits
 //
-//   - No tone mapping and no exposure. The browser path writes the lit colour to
-//     a high dynamic range target and tone maps it on the way to the swap chain.
-//     Every post-effect pass is an identity copy here, so a headless frame is the
-//     raw linear value clipped to the byte range. A frame therefore reads darker
-//     than the browser, and a bright emissive material clips instead of rolling
-//     off. This is the largest remaining parity gap in the package.
+//   - The device runs CPU versions of built-in effects including exposure,
+//     tone mapping, SSAO, depth of field and FXAA. RegisterPostExecutor adds
+//     a CPU implementation of a custom pass by label. Without one, the
+//     device copies the input and native preview reports the fallback.
 //   - One directional light. The browser walks a runtime-sized array of six light
 //     kinds; this package reads the first directional light and ignores the rest.
 //   - Soft-shadow filtering, exact billboard axes, colour-space parity, and

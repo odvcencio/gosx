@@ -34,11 +34,15 @@ import (
 // They changed a fifth time when perturbNormal multiplied the bitangent by
 // select(-1.0, 1.0, det >= 0.0) so mirrored UVs keep consistent handedness,
 // validated with naga.
+//
+// The native material and depth passes now share base texture alpha,
+// opacity and the cutoff at byte 68. The opaque shadow entry point keeps
+// the original two-buffer layout.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "d47aba57151b240e6ed5f893f1e1480a6a64a9ef3e7604bb7a34fb6d07615009"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "b0516b8dee87aac0ba5686a6d952e64772529d1dac99cbf3afcbf32b21d57427"},
-		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "ccdc0bb51598deba5de4d7f16e3518864b7367a2b835a77043a0994a080bd680"},
+		{"lit.wgsl", "litWGSL", litWGSL, "45d4e32df92f036c9c14a71026aef818ebc858895440c2b0c60f4aa7fd7235a5"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "842f6359e2487348e5c7926fdfd98280f3dbf4e578d9dfb6fd92ffa1f5043be0"},
+		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "c38871c00209d28e3b290484cc607454af4c08a71f6f44ba80d5ce69817e080d"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {
 		t.Run(shader.file, func(t *testing.T) {

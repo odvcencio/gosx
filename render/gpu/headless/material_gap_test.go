@@ -118,7 +118,7 @@ const materialProbeSize = 16
 // renderMaterialFrameAt draws one frame at one size and returns the framebuffer.
 func renderMaterialFrameAt(t *testing.T, frame engine.RenderBundle, size int) *image.RGBA {
 	t.Helper()
-	device, surface := New(size, size)
+	device, surface := newUnfilteredProbeDevice(size, size)
 	renderer, err := bundle.New(bundle.Config{Device: device, Surface: surface})
 	if err != nil {
 		t.Fatalf("bundle.New: %v", err)
@@ -749,5 +749,18 @@ func TestBaseColorMapIsSampledPerPixel(t *testing.T) {
 	if int(white.R)-int(black.R) < 16 {
 		t.Fatalf("two opposite checker cells read %+v and %+v; "+
 			"the base colour map is being sampled at the triangle corners, not per pixel", white, black)
+	}
+}
+
+func TestSurfaceAlphaCutoffAndOpacityReachPixels(t *testing.T) {
+	// A half-alpha white texel must leave the black background unchanged
+	// above the threshold, and shade normally below it.
+	texture := solidTextureURL(t, color.RGBA{R: 128, G: 128, B: 128, A: 128})
+	pixel := func(cutoff, opacity float64) color.RGBA {
+		return renderCenterPixel(t, litSurfaceScene(engine.RenderMaterial{Kind: "standard", Color: "#ffffff", Texture: texture, Opacity: opacity, AlphaCutoff: cutoff}, -1))
+	}
+	solid, hole, faded := pixel(.4, 1), pixel(.6, 1), pixel(.4, .5)
+	if solid.R < 16 || hole.R > 1 || faded.R > 1 {
+		t.Fatalf("solid=%+v cutout=%+v faded=%+v", solid, hole, faded)
 	}
 }

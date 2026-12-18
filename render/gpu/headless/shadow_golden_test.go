@@ -114,7 +114,7 @@ func renderShadowScene(t *testing.T, headingRadians float64) *image.RGBA {
 // empty name takes the default, which resolveToneMapConfig turns into ACES.
 func renderShadowSceneWithToneMap(t *testing.T, headingRadians float64, toneMapping string) *image.RGBA {
 	t.Helper()
-	d, surface := New(shadowSceneWidth, shadowSceneHeight)
+	d, surface := newUnfilteredProbeDevice(shadowSceneWidth, shadowSceneHeight)
 	r, err := bundle.New(bundle.Config{Device: d, Surface: surface})
 	if err != nil {
 		t.Fatalf("bundle.New: %v", err)
@@ -402,7 +402,7 @@ func TestShadowSkipDoesNotLeaveAStaleOccluder(t *testing.T) {
 		withCasters.InstancedMeshes[:1]...)
 
 	// One renderer, three frames, in the order that exposes a stale map.
-	device, surface := New(shadowSceneWidth, shadowSceneHeight)
+	device, surface := newUnfilteredProbeDevice(shadowSceneWidth, shadowSceneHeight)
 	renderer, err := bundle.New(bundle.Config{Device: device, Surface: surface})
 	if err != nil {
 		t.Fatalf("bundle.New: %v", err)
@@ -425,7 +425,7 @@ func TestShadowSkipDoesNotLeaveAStaleOccluder(t *testing.T) {
 
 	// A renderer that never saw a caster is the reference.
 	reference := func() *image.RGBA {
-		freshDevice, freshSurface := New(shadowSceneWidth, shadowSceneHeight)
+		freshDevice, freshSurface := newUnfilteredProbeDevice(shadowSceneWidth, shadowSceneHeight)
 		freshRenderer, err := bundle.New(bundle.Config{Device: freshDevice, Surface: freshSurface})
 		if err != nil {
 			t.Fatalf("bundle.New: %v", err)
@@ -537,3 +537,13 @@ func TestLuminanceGoldenCodecRoundTrips(t *testing.T) {
 // ground sample now reads 2 and an unlit cube face reads 1. Read the shape of
 // the three patches first; the gap between those two values is small.
 const shadowGoldenHeading0 = `0*241,6*46,0,6*112,1,6*14,1,6*26,1*7,6*4,1*6,6*4,1*7,6*20,1*7,6*4,1*6,6*4,1*7,6*20,1*8,6*3,1*6,6*3,1*8,6*21,1*6,6*4,1*6,6*4,1*6,6*22,1*6,6*4,1*6,6*4,1*6,6*72,2*5,6*4,2*4,6*4,2*5,6*26,2*4,6*5,2*4,6*5,2*4,6*733`
+
+// Measure material color and shadow coverage after tone mapping and before
+// FXAA mixes adjacent pixels. The production chain runs FXAA by default.
+func newUnfilteredProbeDevice(w, h int) (*Device, *Surface) {
+	d, s := New(w, h)
+	d.RegisterPostExecutor("bundle.fxaa311", func(uv [2]float32, sample func([2]float32) [3]float32) [3]float32 {
+		return sample(uv)
+	})
+	return d, s
+}

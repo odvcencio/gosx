@@ -532,7 +532,7 @@ func materialFromObject(o scene.ObjectIR) engine.RenderMaterial {
 		boolValue(o.Wireframe), o.Roughness, o.Metalness, o.Clearcoat, o.Sheen, o.Transmission,
 		o.Iridescence, o.Anisotropy, o.NormalMap, o.RoughnessMap, o.MetalnessMap, o.EmissiveMap,
 		o.CustomVertex, o.CustomFragment, o.CustomVertexWGSL, o.CustomFragmentWGSL, o.CustomUniforms, o.ShaderBackend, o.ShaderLayout, previewIOR(o.IOR),
-		previewSpecularIntensity(o.SpecularIntensity), previewSpecularColor(o.SpecularColor))
+		previewSpecularIntensity(o.SpecularIntensity), previewSpecularColor(o.SpecularColor), o.AlphaCutoff)
 }
 
 func materialFromInstance(m scene.InstancedMeshIR) engine.RenderMaterial {
@@ -541,7 +541,7 @@ func materialFromInstance(m scene.InstancedMeshIR) engine.RenderMaterial {
 		m.Iridescence, m.Anisotropy, m.NormalMap, m.RoughnessMap, m.MetalnessMap, m.EmissiveMap,
 		m.CustomVertex, m.CustomFragment, m.CustomVertexWGSL, m.CustomFragmentWGSL,
 		m.CustomUniforms, m.ShaderBackend, m.ShaderLayout, previewIOR(m.IOR),
-		previewSpecularIntensity(m.SpecularIntensity), previewSpecularColor(m.SpecularColor))
+		previewSpecularIntensity(m.SpecularIntensity), previewSpecularColor(m.SpecularColor), m.AlphaCutoff)
 }
 
 // previewSpecularIntensity passes an authored specular intensity through only
@@ -607,7 +607,7 @@ func newMaterial(kind, color, texture string, opacity, emissive *float64, blend,
 	roughness, metalness, clearcoat, sheen, transmission, iridescence, anisotropy float64,
 	normalMap, roughnessMap, metalnessMap, emissiveMap, vertex, fragment, vertexWGSL, fragmentWGSL string,
 	uniforms map[string]any, backend string, layout map[string]any, ior *float64,
-	specularIntensity *float64, specularColor *[3]float64) engine.RenderMaterial {
+	specularIntensity *float64, specularColor *[3]float64, cutoff scene.AlphaCutoff) engine.RenderMaterial {
 	if kind == "" {
 		kind = "standard"
 	}
@@ -638,6 +638,7 @@ func newMaterial(kind, color, texture string, opacity, emissive *float64, blend,
 	if specularColor != nil {
 		m.SpecularColor = specularColor
 	}
+	m.AlphaCutoff, _ = cutoff.Value()
 	keyBytes, _ := json.Marshal(m)
 	m.Key = string(keyBytes)
 	return m

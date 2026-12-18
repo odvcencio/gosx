@@ -17,6 +17,7 @@ type materialFingerprint struct {
 	// baseColor packs to vec4 (rgba). Stored as quantized uint16
 	// so the type stays comparable with == and usable as a map key.
 	baseColorR, baseColorG, baseColorB, opacity uint16
+	alphaCutoff                                 float32
 	metalness, roughness                        uint16
 	clearcoat, sheen, transmission, iridescence uint16
 	anisotropy                                  int16
@@ -61,6 +62,7 @@ type materialResources struct {
 	buf               gpu.Buffer
 	bindGroup         gpu.BindGroup
 	skinnedBindGroup  gpu.BindGroup
+	shadowMask        gpu.BindGroup
 	surfaceBindGroups map[string]gpu.BindGroup
 }
 
@@ -212,7 +214,17 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 		}
 	}
 	specF0, specF90 := effectiveDielectricSpecular(mat, dielectricF0)
+	var cutoff float32
+	if mat.AlphaCutoff > 0 {
+		// Values above one reject all fragments. Preserve that distinction
+		// even when the input rounds down to one in float32.
+		cutoff = float32(mat.AlphaCutoff)
+		if mat.AlphaCutoff > 1 {
+			cutoff = 2
+		}
+	}
 	return materialFingerprint{
+		alphaCutoff:      cutoff,
 		baseColorR:       quantize(base[0]),
 		baseColorG:       quantize(base[1]),
 		baseColorB:       quantize(base[2]),
@@ -405,6 +417,15 @@ func (r *Renderer) ensureMaterial(fp materialFingerprint) (*materialResources, e
 		return nil, fmt.Errorf("bundle: create skinned material bind group: %w", err)
 	}
 	res := &materialResources{buf: buf, bindGroup: bg, skinnedBindGroup: skinnedBG, surfaceBindGroups: make(map[string]gpu.BindGroup)}
+	if fp.alphaCutoff > 0 && r.shadowPipeline != nil {
+		res.shadowMask, err = r.newShadowMask(buf, tex.view)
+		if err != nil {
+			skinnedBG.Destroy()
+			bg.Destroy()
+			buf.Destroy()
+			return nil, fmt.Errorf("bundle: create shadow mask: %w", err)
+		}
+	}
 	r.materialCache[fp] = res
 	return res, nil
 }
@@ -441,7 +462,7 @@ func linearizeSRGB16(encoded uint16) uint16 {
 //	16..32  pbrParams     vec4 (metalness, roughness, emissiveStrength, useVertexColor)
 //	32..48  emissive      vec4 (rgba) — reserved, litWGSL reads baseColor
 //	48..64  textureParams vec4 (hasBaseColor, hasNormal, hasRoughMap, hasMetalMap)
-//	64..80  textureParams2 vec4 (hasEmissiveMap, 0, 0, 0)
+//	64..80  textureParams2 vec4 (hasEmissiveMap, alphaCutoff, 0, 0)
 //	80..96  physicalParams vec4 (clearcoat, sheen, transmission, iridescence)
 //	96..112 physicalParams2 vec4 (anisotropy, dielectricF0, 0, 0)
 //	112..128 specularParams vec4 (effective F0 rgb, F90)
@@ -465,8 +486,8 @@ func materialUniformBytes(fp materialFingerprint) []byte {
 		dequantize(fp.emissiveR), dequantize(fp.emissiveG), dequantize(fp.emissiveB), 1,
 		// textureParams (hasBaseColor, hasNormal, hasRough, hasMetal)
 		flag(fp.textureURL), flag(fp.normalURL), flag(fp.roughnessURL), flag(fp.metalnessURL),
-		// textureParams2 (hasEmissive, 0, 0, 0)
-		flag(fp.emissiveURL), 0, 0, 0,
+		// textureParams2 (hasEmissive, alphaCutoff, 0, 0)
+		flag(fp.emissiveURL), fp.alphaCutoff, 0, 0,
 		// physicalParams (clearcoat, sheen, transmission, iridescence)
 		dequantize(fp.clearcoat), dequantize(fp.sheen), dequantize(fp.transmission), dequantize(fp.iridescence),
 		// physicalParams2 (anisotropy, dielectricF0, 0, 0)

@@ -912,6 +912,7 @@ func renderMaterialEqual(left, right rootengine.RenderMaterial) bool {
 		left.Color != right.Color ||
 		left.Texture != right.Texture ||
 		left.Opacity != right.Opacity ||
+		left.AlphaCutoff != right.AlphaCutoff ||
 		left.Wireframe != right.Wireframe ||
 		left.BlendMode != right.BlendMode ||
 		left.RenderPass != right.RenderPass ||
@@ -949,15 +950,16 @@ func renderMaterialEqual(left, right rootengine.RenderMaterial) bool {
 
 func resolveRenderMaterial(object sceneObject) rootengine.RenderMaterial {
 	profile := rootengine.RenderMaterial{
-		Kind:      stringFromAny(object.Material, "flat"),
-		Color:     object.Color,
-		Texture:   strings.TrimSpace(object.Texture),
-		Opacity:   1,
-		Wireframe: true,
-		BlendMode: "opaque",
-		Emissive:  0,
-		Roughness: 0.55,
-		Metalness: 0,
+		Kind:        stringFromAny(object.Material, "flat"),
+		Color:       object.Color,
+		Texture:     strings.TrimSpace(object.Texture),
+		AlphaCutoff: object.AlphaCutoff,
+		Opacity:     1,
+		Wireframe:   true,
+		BlendMode:   "opaque",
+		Emissive:    0,
+		Roughness:   0.55,
+		Metalness:   0,
 	}
 	profile.CustomVertex = object.CustomVertex
 	profile.CustomFragment = object.CustomFragment
@@ -1160,6 +1162,10 @@ func renderMaterialKey(profile rootengine.RenderMaterial) string {
 	b.WriteString(emissiveMap)
 	b.WriteByte('|')
 	b.WriteString(strconv.FormatFloat(profile.Opacity, 'f', 3, 64))
+	if profile.AlphaCutoff > 0 {
+		b.WriteString("/cutoff=")
+		b.WriteString(strconv.FormatFloat(profile.AlphaCutoff, 'g', -1, 64))
+	}
 	b.WriteByte('|')
 	b.WriteString(strconv.FormatBool(profile.Wireframe))
 	b.WriteByte('|')
