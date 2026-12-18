@@ -178,7 +178,7 @@
     }
 
     function validateSceneStrictMaterialScalars(diagnostics, object, path) {
-      ["roughness", "metalness", "clearcoat", "sheen", "transmission", "iridescence", "anisotropy", "subsurface"].forEach(function(name) {
+      ["roughness", "metalness", "clearcoat", "sheen", "transmission", "diffuseTransmission", "iridescence", "anisotropy", "subsurface"].forEach(function(name) {
         var value = object[name];
         if (value != null && !sceneStrictIsFiniteNumber(value)) {
           pushSceneStrictDiagnostic(diagnostics, "error", "scene.material.non_finite", "Material scalar must be finite", path + "." + name, object.id);

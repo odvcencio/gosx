@@ -658,7 +658,32 @@
     };
   }
 
-  function scenePrimitiveTriangleMesh(object) {
+  // Use the same inputs as the solid mesh generators below. Appearance and
+  // pose belong to the draw. Authored vertex streams never enter this map.
+  function scenePrimitiveTriangleMesh(object, primitives) {
+    if (!primitives || !object || object.vertices) return sceneBuildSolidPrimitive(object);
+    const k = object.kind;
+    let key;
+    if (k === "cube" || k === "box" || k === "pyramid") {
+      key = k + ":" + object.width + ":" + object.height + ":" + object.depth;
+    } else if (k === "sphere") {
+      key = k + ":" + object.radius + ":" + object.segments;
+    } else if (k === "plane") {
+      key = k + ":" + object.width + ":" + object.depth;
+    } else if (k === "cylinder" || k === "cone") {
+      key = k + ":" + object.radiusTop + ":" + object.radiusBottom + ":" + object.height + ":" + object.segments;
+    } else if (k === "torus" || k === "torusknot") {
+      key = k + ":" + object.radius + ":" + object.tube + ":" + object.radialSegments + ":" + object.tubularSegments;
+    } else return null;
+    let mesh = primitives.get(key);
+    if (!mesh) {
+      mesh = sceneBuildSolidPrimitive(object);
+      if (mesh) primitives.set(key, mesh);
+    }
+    return mesh;
+  }
+
+  function sceneBuildSolidPrimitive(object) {
     switch (object && object.kind) {
       case "box":
       case "cube":

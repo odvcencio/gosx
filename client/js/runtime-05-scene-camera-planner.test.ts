@@ -504,3 +504,46 @@ test("bootstrap Scene3D cached planner keeps current mesh identities for crowd a
   assert.equal(alpha.length, 1);
   assert.equal(additive.length, 1);
 });
+
+test("static mesh revisions preserve content signatures and invalidate independently of materials", async () => {
+  const env = createContext({});
+  runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
+  runScript(freshFeatureBundleSource("scene3d"), env.context, "bootstrap-feature-scene3d.js");
+  await flushAsyncWork();
+  const api = env.context.__gosx_scene3d_api;
+  const row = {
+    id: "panel", kind: "mesh", materialIndex: 0, renderPass: "opaque", vertexOffset: 0,
+    vertexCount: 3, depthCenter: 4, directVertices: true, static: true, retainedGeometry: true,
+    vertices: { immutable: true, count: 3, revision: 0 },
+    modelMatrix: new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]),
+  };
+  const bundle = { meshObjects: [row], materials: [{ kind: "standard", roughness: .2 }],
+    objects: [], lights: [], points: [], environment: {}, camera: { z: 4 }, staticMeshRevision: 1 };
+  const prepare = (previous = null) => api.prepareScene(bundle, bundle.camera, {}, previous);
+  const first = prepare(), cache = first.staticMeshes;
+  assert.ok(cache);
+  assert.equal(prepare(first).staticMeshes, cache);
+  assert.equal(first.signature, api.prepareScene({ ...bundle, staticMeshRevision: 0 }, bundle.camera, {}, null).signature);
+  const original = first.signature;
+  bundle.materials[0].roughness = .8;
+  const material = prepare(first);
+  assert.notEqual(material.signature, original);
+  assert.equal(material.staticMeshes, cache);
+  row.modelMatrix[12] = 3;
+  bundle.staticMeshRevision++;
+  const moved = prepare(material);
+  assert.notEqual(moved.staticMeshes, cache);
+  assert.notEqual(moved.signature, material.signature);
+  const previous = moved.staticMeshes;
+  bundle.meshObjects = [{ ...row }];
+  const replaced = prepare(moved);
+  assert.notEqual(replaced.staticMeshes, previous);
+  assert.equal(replaced.pbrPasses.opaque[0], bundle.meshObjects[0]);
+  bundle.meshObjects[0].viewCulled = true;
+  bundle.staticMeshRevision++;
+  const hidden = prepare(replaced);
+  assert.equal(hidden.pbrPasses.opaque.length, 0);
+  bundle.meshObjects[0].static = false;
+  bundle.staticMeshRevision++;
+  assert.equal(prepare(hidden).staticMeshes, null);
+});

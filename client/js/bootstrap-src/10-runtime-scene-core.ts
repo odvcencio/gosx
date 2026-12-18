@@ -934,7 +934,7 @@
 
   function sceneNormalizeMaterialLobes(item, current) {
     const out = {};
-    for (const key of ["clearcoat", "clearcoatRoughness", "sheen", "sheenRoughness", "transmission", "iridescence", "anisotropy", "subsurface"]) {
+    for (const key of ["clearcoat", "clearcoatRoughness", "sheen", "sheenRoughness", "transmission", "diffuseTransmission", "iridescence", "anisotropy", "subsurface"]) {
       const val = sceneObjectMaterialValue(item, key);
       if (key === "sheenRoughness" && val === undefined && current.sheenRoughness === undefined) continue;
       const fallback = key === "sheenRoughness" ? 0.5 : 0;
@@ -949,11 +949,13 @@
     out.anisotropyRotation = sceneNumber(sceneObjectMaterialValue(item, "anisotropyRotation"), sceneNumber(current.anisotropyRotation, 0));
     const aa = sceneObjectMaterialValue(item, "specularAA");
     out.specularAA = sceneNormalizeSpecularAA(aa === undefined ? current.specularAA : aa);
-    for (const mkey of ["thicknessMap", "clearcoatRoughnessMap", "clearcoatNormalMap", "sheenColorMap", "sheenRoughnessMap", "transmissionMap", "iridescenceThicknessMap", "anisotropyMap"]) {
+    for (const mkey of ["thicknessMap", "clearcoatRoughnessMap", "clearcoatNormalMap", "sheenColorMap", "sheenRoughnessMap", "transmissionMap", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "iridescenceThicknessMap", "anisotropyMap"]) {
       out[mkey] = sceneMaterialString(item, current, mkey, true);
     }
     const sc = sceneObjectMaterialValue(item, "sheenColor");
     if (sc !== undefined || current.sheenColor !== undefined) out.sheenColor = sceneCopyFiniteRGB(sc, current.sheenColor || [1, 1, 1]);
+    const tint = sceneObjectMaterialValue(item, "diffuseTransmissionColor");
+    if (tint !== undefined || current.diffuseTransmissionColor !== undefined) out.diffuseTransmissionColor = sceneCopyFiniteRGB(tint, current.diffuseTransmissionColor);
     out.attenuationColor = sceneCopyFiniteRGB(sceneObjectMaterialValue(item, "attenuationColor"), current.attenuationColor || [1, 1, 1]);
     return out;
   }
@@ -968,7 +970,7 @@
   // Provenance for the color-only fast path; eligibility is checked at patch time.
   const sceneColorPatchProvenance = new WeakSet();
 
-  function normalizeSceneObject(object, index, fallback) {
+  function normalizeSceneObject(object, index, fallback, primitives) {
     const current = sceneIsPlainObject(fallback) ? fallback : {};
     const item = sceneIsPlainObject(object) ? object : {};
     const scaleSource = sceneIsPlainObject(item.scale) ? item.scale : (sceneIsPlainObject(current.scale) ? current.scale : null);
@@ -1060,10 +1062,14 @@
       roughnessMap: sceneMaterialString(item, current, "roughnessMap", true),
       metalnessMap: sceneMaterialString(item, current, "metalnessMap", true),
       occlusionMap: sceneMaterialString(item, current, "occlusionMap", true),
+      ormMap: sceneMaterialString(item, current, "ormMap", true),
+      heightMap: sceneMaterialString(item, current, "heightMap", true),
+      neuralBRDF: sceneMaterialString(item, current, "neuralBRDF", true),
+      parallaxScale: Math.max(0, Math.min(0.15, sceneFallbackNumber(item, current, "parallaxScale", 0))),
       emissiveMap: sceneMaterialString(item, current, "emissiveMap", true),
       textureDescriptors: normalizeSceneMaterialTextureDescriptors(
         sceneObjectMaterialValue(item, "textureDescriptors"),
-        current.textureDescriptors,
+        current.textureDescriptors, item,
       ),
       lineDash: sceneBool(sceneObjectMaterialHasValue(item, "lineDash") ? sceneObjectMaterialValue(item, "lineDash") : current.lineDash, false),
       dashSize: sceneNumber(sceneObjectMaterialValue(item, "dashSize"), sceneNumber(current.dashSize, 0)),
@@ -1163,7 +1169,7 @@
       !sceneObjectAnimated(normalized),
     );
     if (!normalized.vertices && normalized.wireframe === false && typeof scenePrimitiveTriangleMesh === "function") {
-      normalized.vertices = scenePrimitiveTriangleMesh(normalized);
+      normalized.vertices = scenePrimitiveTriangleMesh(normalized, primitives);
     }
     // Authored meshes normalize to kind "cube"; register only explicit vertex data, not generated primitive geometry.
     if (normalized.kind === "cube" && vertices) sceneColorPatchProvenance.add(normalized);
@@ -1581,8 +1587,12 @@
 
 
   function sceneObjects(props) {
-    return rawSceneObjects(props).map(function(object, index) {
-      return normalizeSceneObject(object, index, null);
+    const raw = rawSceneObjects(props);
+    // Only the initial normalization pass shares generated, immutable streams.
+    // After it returns, a scene retains exactly the geometry its objects use.
+    const primitives = raw.length > 1 ? new Map() : null;
+    return raw.map(function(object, index) {
+      return normalizeSceneObject(object, index, null, primitives);
     });
   }
 
@@ -1683,7 +1693,8 @@
       override.alphaCutoff = sceneNormalizeMaterialAlphaCutoff(sceneObjectMaterialValue(current, "alphaCutoff"), null);
     }
     if (sceneObjectMaterialHasValue(current, "detail")) override.detail = sceneNormalizeDetail(sceneObjectMaterialValue(current, "detail"));
-    for (const key of ["clearcoat", "clearcoatRoughness", "clearcoatRoughnessMap", "clearcoatNormalMap", "clearcoatNormalScale", "sheen", "sheenColor", "sheenRoughness", "sheenColorMap", "sheenRoughnessMap", "transmission", "transmissionMap", "dispersion", "iridescence", "iridescenceIOR", "iridescenceThicknessMin", "iridescenceThicknessMax", "iridescenceThicknessMap", "anisotropy", "anisotropyRotation", "anisotropyMap", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor", "subsurface"]) {
+    for (const key of ["normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "diffuseTransmission", "diffuseTransmissionColor", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "textureDescriptors",
+      "clearcoat", "clearcoatRoughness", "clearcoatRoughnessMap", "clearcoatNormalMap", "clearcoatNormalScale", "sheen", "sheenColor", "sheenRoughness", "sheenColorMap", "sheenRoughnessMap", "transmission", "transmissionMap", "dispersion", "iridescence", "iridescenceIOR", "iridescenceThicknessMin", "iridescenceThicknessMax", "iridescenceThicknessMap", "anisotropy", "anisotropyRotation", "anisotropyMap", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor", "subsurface"]) {
       if (sceneObjectMaterialHasValue(current, key)) {
         override[key] = sceneObjectMaterialValue(current, key);
       }
@@ -1890,6 +1901,10 @@
     // inherited field) stays absent for the same reason: the override
     // plumbing must not erase asset-authored specular factors with
     // defaulted values.
+    for (const key of ["normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "diffuseTransmission", "diffuseTransmissionColor", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "textureDescriptors"]) {
+      const value = sceneObjectMaterialHasValue(raw, key) ? sceneObjectMaterialValue(raw, key) : current[key];
+      if (value !== undefined) batch[key] = value;
+    }
     if (batch.specularIntensity === undefined) {
       delete batch.specularIntensity;
     }
@@ -1973,7 +1988,7 @@
     // identity and pose vary here. Do not share these across command batches:
     // material/lifecycle changes must still participate in hydration.
     const raw = { src: batch.src };
-    for (const key of ["material", "materialKind", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "roughness", "metalness", "ior", "specularIntensity", "specularColor", "unlit", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles", "pickable", "visible", "static", "castShadow"]) {
+    for (const key of ["material", "materialKind", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "roughness", "metalness", "ior", "specularIntensity", "specularColor", "unlit", "normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "diffuseTransmission", "diffuseTransmissionColor", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "textureDescriptors", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles", "pickable", "visible", "static", "castShadow"]) {
       if (batch[key] !== undefined && batch[key] !== null && batch[key] !== "") raw[key] = batch[key];
     }
     // Preserve an explicit null, which disables masking, as well as a numeric
@@ -2437,8 +2452,12 @@
       roughnessMap: sceneMaterialString(item, current, "roughnessMap", true),
       metalnessMap: sceneMaterialString(item, current, "metalnessMap", true),
       occlusionMap: sceneMaterialString(item, current, "occlusionMap", true),
+      ormMap: sceneMaterialString(item, current, "ormMap", true),
+      heightMap: sceneMaterialString(item, current, "heightMap", true),
+      neuralBRDF: sceneMaterialString(item, current, "neuralBRDF", true),
+      parallaxScale: Math.max(0, Math.min(0.15, sceneFallbackNumber(item, current, "parallaxScale", 0))),
       emissiveMap: sceneMaterialString(item, current, "emissiveMap", true),
-      textureDescriptors: normalizeSceneMaterialTextureDescriptors(mv("textureDescriptors"), current.textureDescriptors),
+      textureDescriptors: normalizeSceneMaterialTextureDescriptors(mv("textureDescriptors"), current.textureDescriptors, item),
       blendMode,
       _blendModeDerived: !blendExplicit,
       _renderPassDerived: !passExplicit,
@@ -2881,8 +2900,12 @@
       roughnessMap: sceneMaterialString(item, current, "roughnessMap", false),
       metalnessMap: sceneMaterialString(item, current, "metalnessMap", false),
       occlusionMap: sceneMaterialString(item, current, "occlusionMap", false),
+      ormMap: sceneMaterialString(item, current, "ormMap", false),
+      heightMap: sceneMaterialString(item, current, "heightMap", false),
+      neuralBRDF: sceneMaterialString(item, current, "neuralBRDF", false),
+      parallaxScale: Math.max(0, Math.min(0.15, sceneNumber(item.parallaxScale, 0))),
       emissiveMap: sceneMaterialString(item, current, "emissiveMap", false),
-      textureDescriptors: normalizeSceneMaterialTextureDescriptors(item.textureDescriptors, current.textureDescriptors),
+      textureDescriptors: normalizeSceneMaterialTextureDescriptors(item.textureDescriptors, current.textureDescriptors, item),
       blendMode,
       _blendModeDerived: !blendExplicit,
       _renderPassDerived: !passExplicit,
@@ -3240,12 +3263,18 @@
     };
   }
 
-  function normalizeSceneMaterialTextureDescriptors(raw, fallback) {
+  function normalizeSceneMaterialTextureDescriptors(raw, fallback, item) {
+    const nested = item && typeof item.material === "object" && item.material;
+    const intensity = nested?.specularIntensityMap ?? item?.specularIntensityMap;
+    const color = nested?.specularColorMap ?? item?.specularColorMap;
+    if (!raw && !fallback && !intensity && !color) return null;
     const source = sceneIsPlainObject(raw) ? raw : {};
     const base = sceneIsPlainObject(fallback) ? fallback : {};
     const out = {};
-    for (const name of ["baseColor", "normal", "roughness", "metalness", "occlusion", "emissive", "specularIntensity", "specularColor", "thickness"]) {
-      const descriptor = normalizeSceneTextureDescriptor(source[name], base[name]);
+    for (const name of ["baseColor", "normal", "roughness", "metalness", "occlusion", "emissive", "specularIntensity", "specularColor", "thickness",
+      "orm", "height", "clearcoatRoughness", "clearcoatNormal", "sheenColor", "sheenRoughness", "iridescenceThickness", "anisotropy", "transmission", "diffuseTransmission", "diffuseTransmissionColor"]) {
+      const url = name === "specularIntensity" ? intensity : name === "specularColor" ? color : undefined;
+      const descriptor = normalizeSceneTextureDescriptor(source[name], typeof url === "string" ? { uri: url } : base[name]);
       if (descriptor) out[name] = descriptor;
     }
     if (sceneIsPlainObject(source.data) || sceneIsPlainObject(base.data)) {
@@ -3296,6 +3325,7 @@
     const vec3 = o => { const g = sceneIsPlainObject(o) ? o : {}; return { x: sceneNumber(g.x, 0), y: sceneNumber(g.y, 0), z: sceneNumber(g.z, 0) }; };
     const clamp = (key, lo, hi) => { const v = sceneNumber(raw[key], 0); return v === 0 ? 0 : Math.max(lo, Math.min(hi, v)); };
     Object.assign(sky, {
+      ...(color("neuralIBL") ? { neuralIBL: color("neuralIBL") } : {}),
       sunDirection: vec3(raw.sunDirection),
       turbidity: clamp("turbidity", 1, 20), rayleigh: clamp("rayleigh", 0, 8),
       mieCoefficient: clamp("mieCoefficient", 0, 0.1), mieDirectionalG: clamp("mieDirectionalG", 0, 0.999),
@@ -3509,10 +3539,10 @@
       postEffects: deferPostFX ? [] : postEffects,
       postFXMaxPixels: postFXMaxPixels,
       // The shadow map cap is set once: a scene that changes it remounts.
-      shadowMaxPixels: Math.max(0, Math.floor(sceneNumber(scene && scene.shadowMaxPixels, 0))),
-      shadowAtlas: sceneBool(scene && scene.shadowAtlas, false),
-      shadowAtlasSize: Math.max(0, Math.floor(sceneNumber(scene && scene.shadowAtlasSize, 0))),
-      shadowAtlasMaxPixels: Math.max(0, Math.floor(sceneNumber(scene && scene.shadowAtlasMaxPixels, 0))),
+      shadowMaxPixels: Math.max(0, Math.floor(sceneNumber(scene?.shadowMaxPixels ?? props.shadowMaxPixels, 0))),
+      shadowAtlas: sceneBool(scene?.shadowAtlas ?? props.shadowAtlas, false),
+      shadowAtlasSize: Math.max(0, Math.floor(sceneNumber(scene?.shadowAtlasSize ?? props.shadowAtlasSize, 0))),
+      shadowAtlasMaxPixels: Math.max(0, Math.floor(sceneNumber(scene?.shadowAtlasMaxPixels ?? props.shadowAtlasMaxPixels, 0))),
       gpuDriven: sceneGPUDrivenMode(props),
       _deferredPostEffects: deferPostFX ? postEffects : null,
       _adaptiveSourcePostEffects: postEffects,
@@ -3830,7 +3860,7 @@
     return target.customUniforms;
   }
 
-  const SCENE_NAMED_MATERIAL_COPY_KEYS = "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat clearcoatRoughness clearcoatRoughnessMap clearcoatNormalMap clearcoatNormalScale sheen sheenColor sheenRoughness sheenColorMap sheenRoughnessMap transmission transmissionMap dispersion iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax iridescenceThicknessMap anisotropy anisotropyRotation anisotropyMap thickness thicknessMap subsurface specularAA attenuationDistance attenuationColor opacity emissive wireframe doubleSided depthWrite lineDash dashSize gapSize".split(" ");
+  const SCENE_NAMED_MATERIAL_COPY_KEYS = "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat clearcoatRoughness clearcoatRoughnessMap clearcoatNormalMap clearcoatNormalScale sheen sheenColor sheenRoughness sheenColorMap sheenRoughnessMap transmission transmissionMap diffuseTransmission diffuseTransmissionColor diffuseTransmissionMap diffuseTransmissionColorMap dispersion iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax iridescenceThicknessMap anisotropy anisotropyRotation anisotropyMap thickness thicknessMap subsurface specularAA attenuationDistance attenuationColor opacity emissive wireframe doubleSided depthWrite lineDash dashSize gapSize".split(" ");
   function sceneApplyNamedMaterialToObject(object, material) {
     const resolved = Object.assign({}, object, {
       resourceOwner: object.resourceOwner || object,
@@ -3848,6 +3878,10 @@
       roughnessMap: material.roughnessMap || object.roughnessMap,
       metalnessMap: material.metalnessMap || object.metalnessMap,
       occlusionMap: material.occlusionMap || object.occlusionMap,
+      ormMap: material.ormMap || object.ormMap,
+      heightMap: material.heightMap || object.heightMap,
+      neuralBRDF: material.neuralBRDF || object.neuralBRDF,
+      parallaxScale: material.parallaxScale !== undefined ? material.parallaxScale : object.parallaxScale,
       emissiveMap: material.emissiveMap || object.emissiveMap,
       textureDescriptors: material.textureDescriptors || object.textureDescriptors,
       blendMode: material.blendMode || object.blendMode,
@@ -6128,9 +6162,12 @@
     // per batch after the ordinary objects.
     const sceneObjects = bundle.crowdBatchesEnabled ? sceneCrowdBatchPartition(bundle, objects, timeSeconds, hierarchy, hierarchyState && hierarchyState.objects) : objects;
     const selectedObjects = sceneSelectLODObjects(sceneObjects, renderCamera);
-    sceneReserveBakedObjectAttributes(bundle, selectedObjects);
+    // Retained-only frames never need world-space vertex arrays. Delay the
+    // sizing pass until a mesh actually needs to write those attributes.
+    bundle.worldMeshPositions.pendingObjects = selectedObjects;
     appendSceneObjectsToBundle(bundle, materialLookup, renderCamera, width, height,
       selectedObjects, bundle.lights, resolvedEnvironment, timeSeconds);
+    bundle.worldMeshPositions.pendingObjects = null;
     if (bundle.crowdBatchesEnabled) {
       sceneAppendCrowdBatchRecords(bundle, materialLookup, renderCamera, width, height,
         bundle.lights, resolvedEnvironment, timeSeconds);
@@ -6276,13 +6313,17 @@
       record.alphaCutoff === undefined && record.specularIntensity === undefined &&
       record.specularColor === undefined && record.blendMode === undefined &&
       record._blendModeDerived === undefined &&
+      record.ormMap === undefined && record.heightMap === undefined &&
+      record.parallaxScale === undefined && record.neuralBRDF === undefined && record.diffuseTransmission === undefined &&
       (record.depthCenter === undefined || typeof record.depthCenter === "number") &&
       (record.vertexOffset === undefined || typeof record.vertexOffset === "number") &&
       (record.vertexCount === undefined || typeof record.vertexCount === "number");
   }
 
   function sceneStampRetainedMeshCSSInput(record, owner) {
-    if (!sceneRetainedMeshCSSFingerprintEligible(record) || !owner || typeof owner !== "object") return;
+    // Validate once when the planner consumes the record. A caller can
+    // still edit CSS inputs between bundle construction and that read.
+    if (!owner || typeof owner !== "object") return;
     let cached = sceneRetainedMeshCSSOwnerFingerprints.get(owner);
     if (!cached || cached.id !== record.id || cached.kind !== record.kind ||
         cached.materialIndex !== record.materialIndex || cached.renderPass !== record.renderPass ||
@@ -7468,9 +7509,16 @@
 	      out[0] = cy * cz * x; out[1] = cy * sz * x; out[2] = -sy * x; out[3] = 0;
 	      out[4] = (sx * sy * cz - cx * sz) * y; out[5] = (sx * sy * sz + cx * cz) * y; out[6] = sx * cy * y; out[7] = 0;
 	      out[8] = (cx * sy * cz + sx * sz) * z; out[9] = (cx * sy * sz - sx * cz) * z; out[10] = cx * cy * z; out[11] = 0;
-	      const origin = _objectMatrixOriginScratch;
-	      translateScenePointInto(origin, 0, 0, 0, object, timeSeconds);
-	      out[12] = origin.x; out[13] = origin.y; out[14] = origin.z; out[15] = 1;
+	      // The origin is invariant under the linear transform. Only drift can
+	      // change its translation when this object has no parent.
+	      if (object.shiftX || object.shiftY || object.shiftZ) {
+	        const origin = _objectMatrixOriginScratch;
+	        translateScenePointInto(origin, 0, 0, 0, object, timeSeconds);
+	        out[12] = origin.x; out[13] = origin.y; out[14] = origin.z;
+	      } else {
+	        out[12] = object.x; out[13] = object.y; out[14] = object.z;
+	      }
+	      out[15] = 1;
 	      return out;
 	    }
 	    const origin = _objectMatrixOriginScratch;
@@ -8349,7 +8397,14 @@
       : null;
     const cachedView = cachedGeometry && bundle.worldBakedAttributeViewsEnabled &&
       (!vertices.attributes || Object.keys(vertices.attributes).length === 0);
-    if (!cachedView) sceneReserveWorldMeshAttributes(bundle, bakedVertexCount);
+    if (!cachedView) {
+      const pending = bundle.worldMeshPositions.pendingObjects;
+      if (pending) {
+        bundle.worldMeshPositions.pendingObjects = null;
+        sceneReserveBakedObjectAttributes(bundle, pending);
+      }
+      sceneReserveWorldMeshAttributes(bundle, bakedVertexCount);
+    }
     if (!cacheEligible) sceneDropWorldBakedGeometryCache(object);
     // Occlusion and emissive maps on TEXCOORD_1 read this per-object stream. It
     // follows the same corner order as the world stream: index dereference and
@@ -9239,6 +9294,7 @@
     sceneShadowComputeBounds: typeof sceneShadowComputeBounds === "function" ? sceneShadowComputeBounds : undefined,
     sceneShadowIsStaticCaster: typeof sceneShadowIsStaticCaster === "function" ? sceneShadowIsStaticCaster : undefined,
     sceneShadowStaticLightSpaceMatrix: typeof sceneShadowStaticLightSpaceMatrix === "function" ? sceneShadowStaticLightSpaceMatrix : undefined,
+    sceneShadowMaskKey: typeof sceneShadowMaskKey === "function" ? sceneShadowMaskKey : undefined,
     sceneShadowStaticKey: typeof sceneShadowStaticKey === "function" ? sceneShadowStaticKey : undefined,
     generateInstancedGeometry: typeof generateInstancedGeometry === "function" ? generateInstancedGeometry : undefined,
     normalizeInstancedGeometryKind: typeof normalizeInstancedGeometryKind === "function" ? normalizeInstancedGeometryKind : undefined,
@@ -9250,6 +9306,8 @@
     // Color helper from 11-scene-math.js (already visible, re-exported
     // explicitly so the webgpu chunk has a stable lookup path).
     sceneColorRGBA: typeof sceneColorRGBA === "function" ? sceneColorRGBA : undefined,
+    scenePackProbeSH: typeof scenePackProbeSH === "function" ? scenePackProbeSH : undefined,
+    sceneReliefBindings: typeof sceneReliefBindings === "function" ? sceneReliefBindings : undefined,
 
     // Ortho-2D board camera helpers from 11-scene-math.js — the JS half of
     // the native computeOrthoCamera2DMVP golden contract, consumed by the

@@ -139,3 +139,20 @@ test("maxPixels budget drops lowest-priority requests at minimum tile size", () 
   assert.equal(shrunk[0].light.id, "near");
   assert.equal(shrunk[0].tileSize, 128, "tiles shrink to the minimum before anything is dropped");
 });
+
+test("flat and nested scene props preserve point atlas sizing and budget", () => {
+  const harness = createRequire(import.meta.url)("./runtime-test-harness.ts");
+  const { context } = harness.createContext({});
+  harness.runScript(harness.bootstrapRuntimeSource, context, "bootstrap-runtime.js");
+  harness.runScript(harness.freshFeatureBundleSource("scene3d"), context, "bootstrap-feature-scene3d.js");
+  const props = { shadowAtlas: true, shadowAtlasSize: 512, shadowMaxPixels: 1024, shadowAtlasMaxPixels: 262144 };
+  const api = context.__gosx_scene3d_api;
+  for (const input of [props, { scene: props }]) {
+    const state = api.createSceneState(input, { tier: "full" });
+    for (const [field, expected] of Object.entries(props)) assert.equal(state[field], expected, field);
+  }
+  const state = api.createSceneState({ ...props, scene: { shadowAtlas: false, shadowAtlasSize: 0 } }, { tier: "full" });
+  assert.equal(state.shadowAtlas, false);
+  assert.equal(state.shadowAtlasSize, 0);
+  assert.equal(state.shadowAtlasMaxPixels, 262144);
+});
