@@ -155,31 +155,41 @@ func (w *World) applyInputs(inputs map[string]Input, authorize InputAuthorizer) 
 		players = append(players, playerID)
 	}
 	sort.Strings(players)
+	var lookup inputBodyLookup
 	for _, playerID := range players {
 		input := inputs[playerID]
 		if len(input.Data) == 0 {
 			continue
 		}
-		w.applyInputData(playerID, input.Data, authorize)
+		w.applyInputData(playerID, input.Data, authorize, &lookup)
 	}
 }
 
-func (w *World) applyInputData(playerID string, data []byte, authorize InputAuthorizer) {
+// Track work, not just the number of commands. A few lookups or many
+// commands for bodies at the front cost less than indexing the whole world.
+// Positions are one-based, so zero is a miss and ties keep slice order.
+type inputBodyLookup struct {
+	byID      map[string]int
+	byIndex   map[int]int
+	inspected int
+}
+
+func (w *World) applyInputData(playerID string, data []byte, authorize InputAuthorizer, lookup *inputBodyLookup) {
 	var commands []inputCommand
 	if err := json.Unmarshal(data, &commands); err == nil {
 		for _, command := range commands {
-			w.applyInputCommand(playerID, command, authorize)
+			w.applyInputCommand(playerID, command, authorize, lookup)
 		}
 		return
 	}
 	var command inputCommand
 	if err := json.Unmarshal(data, &command); err == nil {
-		w.applyInputCommand(playerID, command, authorize)
+		w.applyInputCommand(playerID, command, authorize, lookup)
 	}
 }
 
-func (w *World) applyInputCommand(playerID string, command inputCommand, authorize InputAuthorizer) {
-	body := w.bodyForInput(command)
+func (w *World) applyInputCommand(playerID string, command inputCommand, authorize InputAuthorizer, lookup *inputBodyLookup) {
+	body := w.bodyForInput(command, lookup)
 	if body == nil {
 		return
 	}
@@ -207,7 +217,7 @@ func (w *World) applyInputCommand(playerID string, command inputCommand, authori
 	}
 }
 
-func (w *World) bodyForInput(command inputCommand) *RigidBody {
+func (w *World) bodyForInput(command inputCommand, lookup *inputBodyLookup) *RigidBody {
 	id := strings.TrimSpace(command.BodyID)
 	if id == "" {
 		id = strings.TrimSpace(command.ID)
@@ -216,16 +226,41 @@ func (w *World) bodyForInput(command inputCommand) *RigidBody {
 	if index == 0 {
 		index = command.Index
 	}
-	for _, body := range w.bodies {
-		if body == nil {
-			continue
+	if id == "" && index <= 0 {
+		return nil
+	}
+	if lookup.inspected < 10*len(w.bodies) || len(w.bodies) < 16 {
+		for i, body := range w.bodies {
+			if body != nil && ((id != "" && body.ID == id) || (index > 0 && body.index == index)) {
+				lookup.inspected += i + 1
+				return body
+			}
 		}
-		if id != "" && body.ID == id {
-			return body
-		}
-		if index > 0 && body.index == index {
-			return body
+		lookup.inspected += len(w.bodies)
+		return nil
+	}
+	if id != "" && lookup.byID == nil {
+		lookup.byID = make(map[string]int, len(w.bodies))
+		for i, body := range w.bodies {
+			if body != nil && body.ID != "" && lookup.byID[body.ID] == 0 {
+				lookup.byID[body.ID] = i + 1
+			}
 		}
 	}
-	return nil
+	if index > 0 && lookup.byIndex == nil {
+		lookup.byIndex = make(map[int]int, len(w.bodies))
+		for i, body := range w.bodies {
+			if body != nil && body.index > 0 && lookup.byIndex[body.index] == 0 {
+				lookup.byIndex[body.index] = i + 1
+			}
+		}
+	}
+	pos := lookup.byID[id]
+	if byIndex := lookup.byIndex[index]; byIndex > 0 && (pos == 0 || byIndex < pos) {
+		pos = byIndex
+	}
+	if pos == 0 {
+		return nil
+	}
+	return w.bodies[pos-1]
 }
