@@ -458,10 +458,16 @@ test("WebGL backend module-level typeof-guarded safe hooks never throw Reference
   // Wave 4A: height-correlated Smith GGX BRDF, equirect V-coord fix, unlit sRGB encode, backface TBN bitangent flip.
   // Wave 5: post-normal-map gosxSpecularRoughness and high-gloss distributionGGX.
   // Wave 10: IGN shadow rotation + physical aerial perspective.
+  // POM, packed ORM and diffuse transmission share this path.
+  const fragment = vm.runInContext("SCENE_PBR_FRAGMENT_SOURCE", env.context);
   assert.equal(
-    crypto.createHash("sha256").update(vm.runInContext("SCENE_PBR_FRAGMENT_SOURCE", env.context)).digest("hex"),
-    "bd0751870f9fa3df3a029436ae5ccd0b47d30e89a3f5535addaa0d52e3b5dac7"
+    crypto.createHash("sha256").update(fragment).digest("hex"),
+    "ae043517005f52e8a30cfa2e00d72a860c75a3be24e22a75e2237b62825b93dc"
   );
+  const cloud = vm.runInContext("SCENE_CLOUD_GLSL", env.context);
+  assert.doesNotMatch(cloud, /\bfma\s*\(/);
+  assert.match(cloud, /float gosxCloudMulAdd\(float a,float b,float c\)/);
+  assert.match(fragment, /int lightType = [^;]+;[\s\S]*float attenuation = 1\.0;[\s\S]*reliefPending && lightType == 1/);
 
   const safeSliceStart = webglSource.indexOf("function sceneWebGLSafeInvalidateVAOBuffer");
   const disposeStart = webglSource.indexOf("function sceneWebGLSafeDisposeTurbo", safeSliceStart);
@@ -637,4 +643,15 @@ test("a retained shadow caster must upload its shading streams before the first 
     assert.equal(state.vaoCache.stats.hits, hits + 1);
     ctx.sceneWebGLResetVAO(gl);
   }
+});
+
+test("material UBO macros survive a packed fragment with a local vector m", () => {
+  const ctx = createTurboContext();
+  const header = "#version 300 es\nprecision highp float;\n";
+  const shader = ctx.sceneWebGLInjectUBOSources({ bindBufferRange() {} },
+    header + "uniform mat4 u_viewMatrix;",
+    header + "uniform vec3 u_albedo; uniform float u_rimStrength; void main(){vec3 m=u_albedo; m*=u_rimStrength;}");
+  assert.match(shader.fragmentSource, /vec4 gosxMaterialRows\[11\]/);
+  assert.match(shader.fragmentSource, /#define u_rimStrength gosxMaterialRows\[10\]\.y/);
+  assert.doesNotMatch(shader.fragmentSource, /#define \w+ m\[/);
 });

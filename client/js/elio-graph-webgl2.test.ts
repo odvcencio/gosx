@@ -425,3 +425,16 @@ test("host uniform-buffer and pixel-buffer bindings survive a graph run", () => 
     { buffer: gl.uboBindings[2].buffer, offset: gl.uboBindings[2].offset, size: gl.uboBindings[2].size },
     { buffer: hostHigh, offset: 0, size: 16 }, "indexed UBO binding 2 restored with its range");
 });
+
+test("graph steps query only the uniform bindings in the draw plan", () => {
+  const { gl, step } = setup(undefined, undefined, undefined);
+  const indexed = gl.getIndexedParameter.bind(gl);
+  const queried = new Set<number>();
+  gl.getIndexedParameter = (p: number, index: number) => {
+    queried.add(index);
+    return indexed(p, index);
+  };
+  assert.equal(step({}), true);
+  assert.ok(queried.has(0), "the graph uses binding zero");
+  assert.ok(!queried.has(3), "an unused host binding must be left alone");
+});
