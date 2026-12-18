@@ -6,6 +6,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -440,5 +441,40 @@ func TestWhitespaceCheckUsesMergeCommitForPR(t *testing.T) {
 	script := stepRun(t, ci, "release-gate", "Patch whitespace check")
 	if !strings.Contains(script, "git rev-parse HEAD") || !strings.Contains(script, "pull_request") {
 		t.Errorf("whitespace check must diff PRs against the merge commit (git rev-parse HEAD):\n%s", script)
+	}
+}
+
+func TestBrowserShardsGateRendererChanges(t *testing.T) {
+	raw := read(t, ".github/workflows/ci.yml")
+	w := loadWorkflow(t, "ci.yml")
+	paths := emitFlagTokens(t, stepRun(t, w, "changes", "Detect changed domains"), "browser_e2e")
+	for _, file := range []string{
+		"client/runtime/scene3d/webgl-vao-ubo.ts", "client/runtime/scene3d/webgpu.ts",
+		"client/runtime/host/events.ts", "client/js/bootstrap-src/15b-scene-planner.ts",
+		"internal/runtimebundle/glsl.go", "internal/citest/main.go", "e2e/selena_surface_e2e_test.go",
+		"scene/scene.go", "examples/game-stress/web/page.go", "examples/gosx-docs/app/demos/playground/compile_handler.go",
+		"examples/gosx-docs/public/playground-editor.js",
+	} {
+		if !domainCovers(paths, file) {
+			t.Errorf("%s must trigger Chrome on a ready PR", file)
+		}
+	}
+	if domainCovers(paths, "docs/intro.md") {
+		t.Error("guide edits should not require the full browser suite")
+	}
+	for i, job := range []string{"browser-tests", "browser-tests-b", "browser-tests-c"} {
+		block := jobBlock(t, raw, job)
+		if !strings.Contains(block, "github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.browser_e2e == 'true')") {
+			t.Errorf("%s must run on pushes and relevant ready PRs", job)
+		}
+		if !anyContains(w.runs(job), "make test-e2e E2E_SHARD="+strconv.Itoa(i)) || !strings.Contains(block, `GOSX_REQUIRE_CHROME: "1"`) {
+			t.Errorf("%s must require Chrome and run shard %d", job, i)
+		}
+	}
+	test := jobBlock(t, raw, "test")
+	if !strings.Contains(test, "BROWSER_E2E: ${{ needs.changes.outputs.browser_e2e }}") ||
+		!strings.Contains(test, `browser-tests|browser-tests-b|browser-tests-c) [ "$BROWSER_E2E" = false ] && continue ;;`) ||
+		!strings.Contains(jobBlock(t, raw, "changes"), "browser_e2e: ${{ steps.paths.outputs.browser_e2e }}") {
+		t.Error("the test aggregate must treat a skipped required Chrome shard as a failure")
 	}
 }
