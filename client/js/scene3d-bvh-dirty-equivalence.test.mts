@@ -60,7 +60,7 @@ function expectedBounds(pack: Pack) {
 
 test("dirty GPU BVH refits match full refits and write only sparse changed byte ranges", () => {
   const api = (sandbox as { __gosx_scene3d_bvh_wgpu_api?: { buildFromTriangles(input: Triangle[], materials?: object[], opts?: { maxLeafSize?: number }): Pack; refitFromTriangles(pack: Pack, triangles: Float32Array): Pack; upload(device: Device, pack: Pack): Handle } }).__gosx_scene3d_bvh_wgpu_api;
-  assert.ok(api);
+  if (!api) throw new Error("BVH WebGPU API was not installed");
   const input = triangles(0x51a7, 137);
   const material = [{ baseColor: [0.4, 0.6, 0.8] }, { roughness: 0.3 }, { metalness: 0.7 }];
   const topology = api.buildFromTriangles(input, material, { maxLeafSize: 2 });

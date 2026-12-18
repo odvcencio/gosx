@@ -45,7 +45,7 @@ test('stream pages track translated camera with two resident slots and stable ra
     const url = String(input);
     if (url === '/paging.json') return new Response(JSON.stringify(manifest));
     const range = new Headers(init?.headers).get('Range');
-    assert.ok(range);
+    if (range === null) throw new Error('Missing Range header');
     requested.push(range);
     return response(Number(/^bytes=(\d+)-/.exec(range!)![1]));
   };
@@ -95,6 +95,7 @@ test('late ranged page response after source swap is ignored', async () => {
   await tick(controller, 0);
   assert.ok(finish, 'old request is in flight');
   controller.syncFromSceneIR([{ ...node, src: '/new.bin' }]);
+  if (!finish) throw new Error('old request did not start');
   finish(response(0));
   for (let frame = 1; frame < 10; frame++) await tick(controller, frame);
   assert.deepEqual(uploads, [0, 1]);

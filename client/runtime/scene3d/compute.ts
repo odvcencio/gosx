@@ -1276,28 +1276,23 @@
     return max > 0 ? max : 1;
   }
 
-  // sceneInstanceTransformFingerprint folds a packed mat4 array into four
-  // interleaved FNV-1a lanes. It allocates nothing and reads each float once.
-  // The renderer skips the instance-record encode AND the queue.writeBuffer
-  // when the fingerprint repeats, so a static 10 000-instance mesh stops
-  // re-uploading 800 KB every frame.
-  //
-  // Four lanes instead of one: a single 32-bit lane collides often on float
-  // data that differs in one component. Four lanes over interleaved strides
-  // make an undetected change far less likely, and they cost the same pass.
+  // Hash all 32 bits of each transform component. Four independent word lanes
+  // let the CPU overlap multiplies. Rotate first so neighboring float exponents
+  // and sign changes do not cancel at the same bit position across matrices.
   function sceneInstanceTransformFingerprint(transforms: any, count: any) {
     if (!transforms || !(count > 0)) return "0:0:0:0:0";
     var limit = Math.min(count * 16, transforms.length);
     var view = _sceneFingerprintView(transforms, limit);
     var h0 = 2166136261, h1 = 2166136261, h2 = 2166136261, h3 = 2166136261;
-    for (var i = 0; i < limit; i++) {
-      var bits = view[i];
-      h0 = (h0 ^ (bits & 0xff)) * 16777619;
-      h1 = (h1 ^ ((bits >>> 8) & 0xff)) * 16777619;
-      h2 = (h2 ^ ((bits >>> 16) & 0xff)) * 16777619;
-      h3 = (h3 ^ (bits >>> 24)) * 16777619;
-      h0 = h0 >>> 0; h1 = h1 >>> 0; h2 = h2 >>> 0; h3 = h3 >>> 0;
+    var i = 0;
+    for (; i + 3 < limit; i += 4) {
+      h0 ^= view[i];     h0 = Math.imul(h0 << 13 | h0 >>> 19, 16777619);
+      h1 ^= view[i + 1]; h1 = Math.imul(h1 << 13 | h1 >>> 19, 16777619);
+      h2 ^= view[i + 2]; h2 = Math.imul(h2 << 13 | h2 >>> 19, 16777619);
+      h3 ^= view[i + 3]; h3 = Math.imul(h3 << 13 | h3 >>> 19, 16777619);
     }
+    for (; i < limit; i++) h0 = Math.imul(h0 ^ view[i], 16777619);
+    return limit + ":" + (h0 >>> 0) + ":" + (h1 >>> 0) + ":" + (h2 >>> 0) + ":" + (h3 >>> 0);
     return limit + ":" + h0 + ":" + h1 + ":" + h2 + ":" + h3;
   }
 

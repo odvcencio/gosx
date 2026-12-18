@@ -47,7 +47,15 @@ try {
   await page.addScriptTag({ path: builtFile("bootstrap-feature-scene3d-splat.js") });
   for (const backend of ["webgl", "webgpu"]) {
     requests.length = 0;
-    const result = await page.evaluate(async ({ sceneId, sw }) => {
+    const result = await page.evaluate(async ({ sceneId, sw }: { sceneId: string; sw: string }) => {
+      const gpuGlobals = globalThis as unknown as {
+        GPUTextureUsage: { RENDER_ATTACHMENT: number; COPY_SRC: number };
+        GPUBufferUsage: { COPY_DST: number; MAP_READ: number };
+        GPUMapMode: { READ: number };
+      };
+      const textureUsage = gpuGlobals.GPUTextureUsage;
+      const bufferUsage = gpuGlobals.GPUBufferUsage;
+      const mapMode = gpuGlobals.GPUMapMode;
       const w = window as any, canvas = document.querySelector("canvas") as HTMLCanvasElement;
       const failures: string[] = [];
       const projection = [1,0,0,0, 0,1,0,0, 0,0,-.1,0, 0,0,0,1];
@@ -65,8 +73,8 @@ try {
         device = await adapter.requestDevice();
         device.pushErrorScope("validation");
         device.addEventListener("uncapturederror", (e: any) => failures.push(String(e.error?.message || e.error)));
-        const color = device.createTexture({ size: [64,64], format: "rgba8unorm", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
-        const depth = device.createTexture({ size: [64,64], format: "depth24plus", usage: GPUTextureUsage.RENDER_ATTACHMENT });
+        const color = device.createTexture({ size: [64,64], format: "rgba8unorm", usage: textureUsage.RENDER_ATTACHMENT | textureUsage.COPY_SRC });
+        const depth = device.createTexture({ size: [64,64], format: "depth24plus", usage: textureUsage.RENDER_ATTACHMENT });
         context = { device, color, depth };
       }
       const api = w.__gosx_scene3d_splat_api;
@@ -85,10 +93,10 @@ try {
         api.prepareWebGPU(encoder, options);
         const pass = encoder.beginRenderPass({ colorAttachments: [{ view: color.createView(), loadOp: "clear", storeOp: "store", clearValue: { r:0,g:0,b:0,a:1 } }], depthStencilAttachment: { view: depth.createView(), depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: occlude ? 0 : 1 } });
         api.drawWebGPU(pass, options); pass.end();
-        const buffer = device.createBuffer({ size: 256, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        const buffer = device.createBuffer({ size: 256, usage: bufferUsage.COPY_DST | bufferUsage.MAP_READ });
         encoder.copyTextureToBuffer({ texture: color, origin: [x, y, 0] }, { buffer, bytesPerRow: 256 }, [1, 1]);
         device.queue.submit([encoder.finish()]);
-        await buffer.mapAsync(GPUMapMode.READ);
+        await buffer.mapAsync(mapMode.READ);
         const bytes = new Uint8Array(buffer.getMappedRange()).slice(0, 4);
         buffer.unmap(); buffer.destroy();
         return [...bytes];
