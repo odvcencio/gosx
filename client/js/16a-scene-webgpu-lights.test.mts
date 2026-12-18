@@ -166,20 +166,14 @@ test("no light kind falls through to the point-light default any more", () => {
   }
 });
 
-test("codes 0 through 4 match the WebGL2 renderer, and only rect-area diverges", () => {
+test("WebGPU and WebGL2 agree on all light type codes", () => {
   const scene = api();
   const webgl = webglTypeCodes();
   for (const kind of ALL_KINDS) {
     const gpu = scene.sceneWebGPULightTypeCode(kind);
     const gl = webgl[kind];
     assert.equal(typeof gl, "number", `WebGL has no mapping for ${kind}`);
-    if (kind === "rect-area") {
-      // Documented divergence: WebGL2 draws a rect-area light as a point
-      // light (code 2); WebGPU shades the rectangle (code 5).
-      assert.equal(gpu, 5);
-      assert.equal(gl, 2);
-      continue;
-    }
+    if (kind === "rect-area") assert.equal(gpu, 5);
     assert.equal(gpu, gl, `${kind} must carry the same type code on both backends`);
   }
 });
@@ -728,7 +722,7 @@ test("the fragment shader carries a branch for every light type it declares", ()
   assert.match(body, /lightType == 3u/, "spot");
   assert.match(body, /spotConeAttenuation\(L, light\.direction\.xyz, light\.params\.w, light\.groundPenumbra\.a\)/);
   assert.match(body, /mix\(light\.groundPenumbra\.rgb, lightColor, hBlend\)/);
-  assert.match(body, /rectAreaLightRadiance\(light, in\.worldPos, N, V, albedo, roughness, metalness, F0, F90, NoV\)/);
+  assert.match(body, /rectAreaLightRadiance\(light, in\.worldPos, N, V, frontAlbedo, roughness, metalness, F0, F90, NoV\)/);
 });
 
 test("the WGSL spot cone reproduces the WebGL2 cone, term for term", () => {
@@ -822,12 +816,16 @@ test("the physical light model decodes light colours from sRGB to linear", () =>
 });
 
 test("the physical light model lights ambient and hemisphere terms as indirect diffuse on both backends", () => {
+  for (const source of [webgpuSource, webglSource]) {
+    assert.match(source, /frontAlbedo = albedo \* \(1\.0 - thin\.a\)/);
+    assert.match(source, /envAlbedo = frontAlbedo \+ tint/);
+  }
   assert.match(webgpuSource, /lightModel: u32,/, "EnvUniforms carries the light model");
   assert.match(webgpuSource, /if \(env\.lightModel == 1u\) \{ indirectLight = indirectLight \+ lightColor \* intensity; \}/);
-  assert.match(webgpuSource, /if \(env\.lightModel == 1u\) \{ ambient \+= indirectLight \* albedo \* \(1\.0 - metalness\) \* \(1\.0 - transmission\); \}[^\n]*ambient \*= ambientOcclusion;"/,
+  assert.match(webgpuSource, /if \(env\.lightModel == 1u\) \{ ambient \+= indirectLight \* envAlbedo \* \(1\.0 - metalness\) \* \(1\.0 - transmission\); \}[^\n]*ambient \*= ambientOcclusion;"/,
     "indirect light joins the ambient term before ambient occlusion");
   assert.match(webgpuSource, /words\[18\] = physical \? 1 : 0;/, "the environment upload sets the flag");
   assert.match(webglSource, /uniform int u_lightModel;/, "the WebGL shader declares the light model");
-  assert.match(webglSource, /if \(u_lightModel == 1\) \{ ambient \+= indirectLight \* albedo \* \(1\.0 - metalness\) \* \(1\.0 - transmission\); \}/);
+  assert.match(webglSource, /if \(u_lightModel == 1\) \{ ambient \+= indirectLight \* envAlbedo \* \(1\.0 - metalness\) \* \(1\.0 - transmission\); \}/);
   assert.match(webglSource, /scenePBRLightColor\(colorCache, env\.fogColor, \[0\.5, 0\.5, 0\.5, 1\], physical\)/);
 });

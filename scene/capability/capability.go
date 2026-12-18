@@ -88,7 +88,7 @@ const (
 //
 // The graph lowerer requests rectangular-light and light-probe features
 // through collectFeatures. Canvas2D still lacks spherical harmonics and
-// WebGL2 approximates rectangular emitters with point lights.
+// Both PBR backends integrate the rectangular emitter over its surface.
 func LightKindFeatures(kind string) []Feature {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
 	case "rect-area":
@@ -272,13 +272,14 @@ var Matrix = map[Feature]map[Backend]bool{
 	// from LTC_Evaluate with an identity matrix, so the diffuse response is
 	// exact and needs no lookup table.
 	//
-	// WebGL2: 16-scene-webgl.js maps kind "rect-area" to light type 2, the
-	// point light. Width and Height reach the IR and then stop. A rect-area
-	// light on WebGL2 has no shape, so this cell is false.
-	FeatureRectAreaLight: {BackendWebGPU: true, BackendWebGL: false},
-	// WebGPU loads the GGX LTC matrix and amplitude tables for rectangular
-	// lights. WebGL2 treats rectangular emitters as point lights.
-	FeatureRectAreaSpecular: {BackendWebGPU: true, BackendWebGL: false},
+	// Rect-area light dimensions reach the WebGL2 shader, which evaluates the
+	// one-sided polygon diffuse form factor and uses fitted LTC specular when
+	// the optional table is available. See lights_test.go.
+	FeatureRectAreaLight: {BackendWebGPU: true, BackendWebGL: true},
+	// Both GPU renderers use fitted GGX LTC for isotropic rectangular lights
+	// when the optional table is available. They use a representative point
+	// for anisotropic highlights and while the table is loading.
+	FeatureRectAreaSpecular: {BackendWebGPU: true, BackendWebGL: true},
 	// Both PBR backends evaluate the same nine linear RGB coefficients
 	// against the shaded world-space normal, including the quadratic band.
 	FeatureLightProbeSH: {BackendWebGPU: true, BackendWebGL: true},

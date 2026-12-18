@@ -286,6 +286,82 @@ vec4 gosxDiffuseTransmission(vec2 uv, vec4 thin, int mask) {
     return thin;
 }
 
+// Integrate the four spherical edges of a one-sided rectangle. The vector
+// stays in world space for diffuse light and in the fitted basis for GGX.
+vec3 gosxRectEdge(vec3 a, vec3 b) {
+    float x = dot(a, b), y = abs(x);
+    float t = (0.8543985 + (0.4965155 + 0.0145206 * y) * y) / (3.417594 + (4.1616724 + y) * y);
+    return cross(b, a) * (x > 0.0 ? t : 0.5 * inversesqrt(max(1.0 - x*x, 1e-7)) - t);
+}
+vec3 gosxRectEdges(vec3 d, vec3 w, vec3 h) {
+    vec3 a = normalize(d + w - h), b = normalize(d - w - h);
+    vec3 c = normalize(d - w + h), e = normalize(d + w + h);
+    return gosxRectEdge(a,b) + gosxRectEdge(b,c) + gosxRectEdge(c,e) + gosxRectEdge(e,a);
+}
+float gosxRectForm(vec3 edges, vec3 n) {
+    float l = length(edges);
+    return max((l*l + dot(edges,n)) / (l + 1.0), 0.0);
+}
+#ifdef GOSX_RECT_LTC
+// Columns hold the inverse matrix coefficients and the two Fresnel weights.
+mat3x2 gosxRectFit(int index) {
+    highp uvec4 fit = gosxRectLTC[index];
+    return mat3x2(unpackHalf2x16(fit.x), unpackHalf2x16(fit.y), unpackHalf2x16(fit.z));
+}
+vec3 gosxRectLTCSpecular(vec3 n, vec3 v, vec3 d, vec3 w, vec3 h, float rough, vec3 f0rgb, float f90) {
+    vec2 uv = vec2(sqrt(1.0 - clamp(dot(n,v), 0.001, 1.0)), clamp(rough, 0.02, 1.0)) * 30.0;
+    ivec2 cell = min(ivec2(uv), ivec2(29));
+    vec2 f = uv - vec2(cell);
+    int i = cell.y * 31 + cell.x;
+    mat3x2 a = gosxRectFit(i) * (1.0-f.x) + gosxRectFit(i+1) * f.x;
+    mat3x2 b = gosxRectFit(i+31) * (1.0-f.x) + gosxRectFit(i+32) * f.x;
+    mat3x2 fit = a * (1.0-f.y) + b * f.y;
+    vec4 k = vec4(fit[0], fit[1]);
+    mat3 inv = mat3(k.x,0.0,k.w, 0.0,k.z,0.0, k.y,0.0,1.0);
+    vec3 t = v - n * dot(n,v);
+    if (dot(t,t) < 1e-8) t = cross(abs(n.z) > 0.999 ? vec3(1,0,0) : vec3(0,0,1), n);
+    t = normalize(t);
+    mat3 basis = inv * transpose(mat3(t, cross(n,t), n));
+    vec3 edges = gosxRectEdges(basis*d, basis*w, basis*h);
+    return (f0rgb * fit[2].x + (vec3(f90) - f0rgb) * fit[2].y) * gosxRectForm(edges, vec3(0,0,1));
+}
+#endif
+vec3 gosxRectLight(vec3 d, vec3 dir, vec2 size, vec3 n, vec3 v, vec3 base, vec3 through,
+                   float rough, vec3 f0rgb, float f90, out vec3 spec) {
+    spec = vec3(0);
+    dir = dot(dir,dir) > 1e-12 ? normalize(dir) : vec3(0,-1,0);
+    float plane = dot(dir,d);
+    if (plane >= 0.0 || min(size.x,size.y) <= 0.0) return spec;
+    vec3 right = normalize(cross(abs(dir.z) > 0.9 ? vec3(1,0,0) : vec3(0,0,1), dir));
+    vec3 up = cross(right, dir);
+    vec3 w = right * (0.5 * size.x), h = up * (0.5 * size.y);
+    vec3 edges = gosxRectEdges(d,w,h);
+    float ff = gosxRectForm(edges,n);
+    vec3 diffuse = base * ff + through * gosxRectForm(edges,-n);
+    if (ff <= 0.0) return diffuse;
+#ifdef GOSX_RECT_LTC
+    if (lm.z != 0u && gosxAnisoStrength <= 0.0001) {
+        spec = gosxRectLTCSpecular(n,v,d,w,h,rough,f0rgb,f90);
+        return diffuse + spec;
+    }
+#endif
+    vec3 r = reflect(-v,n);
+    float denom = dot(dir,r);
+    vec3 offset = denom < -1e-5 ? r * (plane / denom) - d : vec3(0);
+    vec2 halfSize = 0.5 * size;
+    vec2 p = clamp(vec2(dot(offset,right),dot(offset,up)), -halfSize, halfSize);
+    vec3 l = normalize(d + right*p.x + up*p.y);
+    float nl = dot(n,l);
+    if (nl > 0.0) {
+        vec3 hv = gosxHalfVector(n,v,l);
+        float brdf = gosxAnisoStrength > 0.0001
+            ? gosxAnisotropicGGX(n,v,l,gosxAnisoT,gosxAnisoB,rough,gosxAnisoStrength)
+            : distributionGGX(n,hv,rough) * vSmithGGXCorrelated(max(dot(n,v),0.0001),nl,rough);
+        spec = brdf * fresnelSchlick(clamp(dot(hv,v),0.0,1.0),f0rgb,f90) * ff;
+    }
+    return diffuse + spec;
+}
+
 vec3 gosxDirectBRDF(vec3 N, vec3 V, vec3 L, vec3 albedo, float metalness, float roughness, vec3 F0, float F90, vec3 specF0, float specF90, float transmission, GosxLayer layer, out vec3 specular) {
     vec3 H = gosxHalfVector(N, V, L);
     float NdotV = max(dot(N, V), 0.0);

@@ -58,10 +58,13 @@ For this direction the width follows Y and the height follows X. Swap
 them to turn the reflection sideways. Rotate the light to face positive Z
 and the surface falls outside its emitting side.
 
-On WebGPU, isotropic GGX highlights use a fitted linearly transformed
-cosine (LTC) table. The first rectangular light loads 64 KiB of GPU data
-shared by the panels. Anisotropic highlights use a representative point.
-WebGL2 uses a point light, so panel dimensions have no effect there.
+Both browser renderers integrate the panel shape for diffuse light.
+For isotropic GGX highlights they use a fitted linearly transformed
+cosine (LTC) table. WebGPU uses a 64 × 64 table in 64 KiB of GPU memory.
+WebGL2 fits 31 × 31 samples into the existing lighting uniform block
+and shares the table across panels. The first panel uploads the table
+when it becomes available. Anisotropic highlights and frames rendered
+before the table loads use a representative point on the panel.
 
 ## Add directional ambient light
 

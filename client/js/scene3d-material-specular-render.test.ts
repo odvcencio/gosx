@@ -1237,9 +1237,9 @@ test("WebGPU WGSL consumes the uploaded factors in direct and IBL paths", () => 
   assert.doesNotMatch(source, /prefiltered \* \(F0 \* brdf\.x \+ brdf\.y\)/);
   // Roughness-adjusted environment Fresnel honours F90.
   assert.match(source, /fn fresnelSchlickRoughness\(cosTheta: f32, F0: vec3f, F90: f32, roughness: f32\) -> vec3f \{/);
-  // The rect-area approximate specular path takes the mixed factors too.
+  // The rect-area specular path takes the mixed factors too.
   assert.match(source, /fn rectAreaLightRadiance\(light: Light, P: vec3f, N: vec3f, V: vec3f, albedo: vec3f, roughness: f32, metalness: f32, F0: vec3f, F90: f32, NoV: f32\)/);
-  assert.match(source, /rectAreaLightRadiance\(light, in\.worldPos, N, V, albedo, roughness, metalness, F0, F90, NoV\)/);
+  assert.match(source, /rectAreaLightRadiance\(light, in\.worldPos, N, V, frontAlbedo, roughness, metalness, F0, F90, NoV\)/);
   // Fully-metal branch keeps dielectric settings out of a metal.
   assert.match(source, /if \(metalness >= 1\.0\) \{\s*F0 = albedo;\s*F90 = 1\.0;\s*\}/);
   // Specular-intensity texture slice: group1 bindings 13/14 exist, the flag

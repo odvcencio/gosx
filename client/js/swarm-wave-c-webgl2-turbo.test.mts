@@ -460,9 +460,11 @@ test("WebGL backend module-level typeof-guarded safe hooks never throw Reference
   // Wave 10: IGN shadow rotation + physical aerial perspective.
   // POM, packed ORM and diffuse transmission share this path.
   const fragment = vm.runInContext("SCENE_PBR_FRAGMENT_SOURCE", env.context);
+  assert.match(fragment, /gosxRectLTCSpecular\(/);
+  assert.match(fragment, /lightType == 5/);
   assert.equal(
     crypto.createHash("sha256").update(fragment).digest("hex"),
-    "ae043517005f52e8a30cfa2e00d72a860c75a3be24e22a75e2237b62825b93dc"
+    "6aef453b5e880c9c043628870a722355677578d21ba9e1297d2eb23ca22e8177"
   );
   const cloud = vm.runInContext("SCENE_CLOUD_GLSL", env.context);
   assert.doesNotMatch(cloud, /\bfma\s*\(/);
@@ -654,4 +656,56 @@ test("material UBO macros survive a packed fragment with a local vector m", () =
   assert.match(shader.fragmentSource, /vec4 gosxMaterialRows\[11\]/);
   assert.match(shader.fragmentSource, /#define u_rimStrength gosxMaterialRows\[10\]\.y/);
   assert.doesNotMatch(shader.fragmentSource, /#define \w+ m\[/);
+});
+
+test("rectangular lights reuse the light block and upload the fitted table once when available", () => {
+  const host: any = {};
+  const ctx = createTurboContext({ window: host });
+  const gl = createMockWebGL2({ blockIndices: { SceneLightsUBO: 2 } });
+  const program = { id: 81 };
+  const rect = { kind: "rect-area", width: 3, height: 0.25 };
+  const spot = { kind: "spot", angle: 0.75, penumbra: 0.125 };
+  const sync = (lights = [rect, spot]) => ctx.sceneWebGLSyncLightsUBO(gl, program, lights, {});
+  const tables = () => gl.ops.filter((op: any[]) => op[0] === "bufferSubData" && op[3] === 656);
+  assert.ok(sync());
+  const { uboPool: pool } = ctx.sceneWebGLGetTurboState(gl);
+  const buffer = pool.uboLights.buffer;
+  const data = gl.storage.get(buffer);
+  assert.equal(data.byteLength, 656 + 31 * 31 * 16);
+  const floats = new Float32Array(data.buffer);
+  assert.deepEqual([floats[7], floats[101], floats[102]], [5, 3, 0.25]);
+  assert.deepEqual([floats[11], floats[105], floats[106]], [3, 0.75, 0.125]);
+  const flags = new Uint32Array(data.buffer);
+  assert.equal(flags[2], 0);
+  assert.equal(tables().length, 0);
+  let calls = 0;
+  host.__gosx_scene3d_hair_sss_wgpu_api = {
+    generateLTCLUTData(size: number) {
+      calls++;
+      assert.equal(size, 31);
+      const ltc1Half = new Uint16Array(size * size * 4);
+      const ltc2Half = new Uint16Array(ltc1Half.length);
+      ltc1Half.set([1, 2, 3, 4]);
+      ltc2Half.set([5, 6, 7, 8]);
+      ltc1Half[ltc1Half.length - 1] = 23;
+      return { ltc1Half, ltc2Half };
+    },
+  };
+  assert.ok(sync([spot]));
+  assert.equal(calls, 0);
+  assert.ok(sync());
+  assert.equal(flags[2], 1);
+  const table = new Uint16Array(data.buffer, 656);
+  assert.deepEqual(Array.from(table.slice(0, 8)), [1, 2, 3, 4, 5, 6, 0, 0]);
+  assert.equal(table[table.length - 5], 23);
+  rect.width = 5;
+  assert.ok(sync());
+  assert.ok(sync());
+  assert.equal(floats[101], 5);
+  assert.equal(calls, 1);
+  assert.equal(tables().length, 1);
+  assert.equal(tables()[0][4], 31 * 31 * 16);
+  assert.equal(pool.uboLights.buffer, buffer);
+  ctx.sceneWebGLDisposeUBOPool(gl, pool);
+  assert.ok(!gl.buffers.has(buffer));
 });

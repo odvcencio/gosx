@@ -689,6 +689,15 @@
     "        vec3 L;",
     "        float attenuation = 1.0;",
     "",
+    "        if (lightType == 5) {",
+    "            vec3 panelSpecular;",
+    "            vec3 panel = gosxRectLight(u_lightPositions[i] - v_worldPosition, u_lightDirections[i],",
+    "                vec2(u_lightAngles[i],u_lightPenumbras[i]), N, V, frontAlbedo * (1.0 - metalness), back,",
+    "                roughness, F0, F90, panelSpecular);",
+    "            Lo += panel * lightColor * intensity;",
+    "            specularRadiance += panelSpecular * lightColor * intensity;",
+    "            continue;",
+    "        }",
     "        if (lightType == 1) {",
     // Directional light.
     "            L = normalize(-u_lightDirections[i]);",
@@ -6083,7 +6092,7 @@
     scenePBRUploadLegacyAmbient(gl, uniforms, environment, colorCache, physical);
   }
 
-  const scenePBRLegacyLightTypes = new Map([["ambient", 0], ["light-probe", 0], ["directional", 1], ["spot", 3], ["hemisphere", 4]]);
+  const scenePBRLegacyLightTypes = new Map([["ambient", 0], ["light-probe", 0], ["directional", 1], ["spot", 3], ["hemisphere", 4], ["rect-area", 5]]);
   function scenePBRUploadLegacyLight(gl: any, uniforms: any, light: any, i: number, colorCache: any, physical: boolean) {
     var kind = light && typeof light.kind === "string" ? light.kind.toLowerCase() : "";
     const lightType = light ? scenePBRLegacyLightTypes.get(kind) ?? 2 : 0;
@@ -6095,8 +6104,8 @@
     gl.uniform1f(uniforms.lightIntensities[i], light ? sceneNumber(light.intensity, 1) : 0);
     gl.uniform1f(uniforms.lightRanges[i], light ? sceneNumber(light.range, 0) : 0);
     gl.uniform1f(uniforms.lightDecays[i], light ? sceneNumber(light.decay, 2) : 2);
-    gl.uniform1f(uniforms.lightAngles[i], light ? sceneNumber(light.angle, 0) : 0);
-    gl.uniform1f(uniforms.lightPenumbras[i], light ? sceneNumber(light.penumbra, 0) : 0);
+    gl.uniform1f(uniforms.lightAngles[i], lightType === 5 ? sceneNumber(light.width, 1) : light ? sceneNumber(light.angle, 0) : 0);
+    gl.uniform1f(uniforms.lightPenumbras[i], lightType === 5 ? sceneNumber(light.height, 1) : light ? sceneNumber(light.penumbra, 0) : 0);
     var gc = light ? scenePBRLightColor(colorCache, light.groundColor, [0, 0, 0, 1], physical) : [0, 0, 0];
     gl.uniform3f(uniforms.lightGroundColors[i], gc[0], gc[1], gc[2]);
   }

@@ -16,8 +16,8 @@ import (
 // cells themselves are corroborated against renderer source in
 // scene/capability/lights_test.go.
 //
-// Only WebGPU uses a rectangular emitter and its fitted specular lobe.
-// Both PBR backends use probe coefficients. Canvas2D lacks that shading path.
+// Both PBR backends support rectangular emitters and light probes.
+// Canvas2D reports the missing shading features.
 func TestLightKindFeaturesReachTheWireVerdict(t *testing.T) {
 	wired := runtimeFeatureCollectionWired(t, "capability.LightKindFeatures(")
 	for _, tc := range []struct {
@@ -57,8 +57,11 @@ func TestLightKindFeaturesReachTheWireVerdict(t *testing.T) {
 		}
 		for _, want := range tc.wants {
 			found := false
-			for _, feats := range got {
+			for backend, feats := range got {
 				if slices.Contains(feats, want) {
+					if backend == capability.BackendWebGPU || backend == capability.BackendWebGL {
+						t.Errorf("%s: %s is supported on %s", tc.name, want, backend)
+					}
 					found = true
 				}
 			}

@@ -249,49 +249,26 @@ func TestRectAreaLightWebGPUEvidence(t *testing.T) {
 			"form factor with its edge integral, and the shader branch that runs them")
 }
 
-// TestRectAreaLightWebGLIsFalse records why the WebGL cell is false. The WebGL2
-// renderer folds kind "rect-area" onto light type 2, the point light, so the
-// authored Width and Height never reach a fragment. This test fails if WebGL
-// gains a rect-area path, which is the moment the cell must flip.
-// The test reads the renderer FIRST and then demands the cell match. It used to
-// skip when the cell read true, which is the one case worth catching: a true
-// rect-area cell on WebGL2 would report a point-light image as an exact one.
-func TestRectAreaLightWebGLIsFalse(t *testing.T) {
+func TestRectAreaLightingOnWebGL(t *testing.T) {
 	source := readRenderer(t, webglRendererPath)
-
-	// A rect-area path would need the shape uniforms or the linearly transformed
-	// cosine (LTC) evaluation. Their absence is the evidence for the false cell,
-	// so any of them appearing must flip it.
 	evidenceFor(t, FeatureRectAreaLight, BackendWebGL).
-		refutedBy(webglRendererPath, source, "u_lightWidths", "u_lightHeights", "LTC_Evaluate").
-		assertAgrees("the WebGL2 renderer folds kind \"rect-area\" onto light type 2, the point light, " +
-			"so the authored Width and Height never reach a fragment")
-
-	// And pin WHY it is false. The fold onto the point light is the mechanism,
-	// so a reader does not have to rediscover it.
-	anchor := strings.Index(source, `const scenePBRLegacyLightTypes = new Map(`)
-	if anchor < 0 {
-		t.Fatalf("the WebGL rect-area branch moved; re-check Matrix[rect-area-light][webgl]")
-	}
-	tableEnd := strings.Index(source[anchor:], "\n")
-	if tableEnd < 0 {
-		tableEnd = len(source) - anchor
-	}
-	tableLine := source[anchor : anchor+tableEnd]
-	if strings.Contains(tableLine, `"rect-area"`) {
-		t.Errorf("the WebGL rect-area branch no longer maps to the point light: %q\n"+
-			"If WebGL2 gained a real rect-area shape, flip the cell, fix the manifest and "+
-			"rewrite this test to corroborate the new path.", tableLine)
-	}
-	fnAnchor := strings.Index(source, `function scenePBRUploadLegacyLight(`)
-	if fnAnchor < 0 || !strings.Contains(source[fnAnchor:min(fnAnchor+300, len(source))], `scenePBRLegacyLightTypes.get(kind) ?? 2`) {
-		t.Errorf("the WebGL rect-area fallback no longer maps unmapped kinds to point light (code 2)")
-	}
+		needs(webglRendererPath, source,
+			`["rect-area", 5]`, `k === "rect-area" ? 5`,
+			"tc === 5 ? n(l.width, 1)", "tc === 5 ? n(l.height, 1)",
+			"if (lightType == 5)", "vec3 gosxRectLight(", "vec3 gosxRectEdges(",
+			"vec2(u_lightAngles[i],u_lightPenumbras[i])", "plane >= 0.0").
+		assertAgrees("both upload paths must send the shape to the one-sided polygon integral")
+	evidenceFor(t, FeatureRectAreaSpecular, BackendWebGL).
+		needs(webglRendererPath, source,
+			"gosxRectLTC[961]", "generateLTCLUTData?.(31)",
+			"gl.bufferSubData(gl.UNIFORM_BUFFER, SCENE_WEBGL_LIGHTS_UBO_BYTES, table)",
+			"vec3 gosxRectLTCSpecular(", "gosxRectFit(i+32)", "lm.z != 0u").
+		assertAgrees("the lighting block supplies the fitted GGX matrix and amplitude")
 }
 
 // The surface pipeline samples the fitted matrix and amplitude per fragment.
 func TestRectAreaSpecularUsesLTCOnWebGPU(t *testing.T) {
-	if !Matrix[FeatureRectAreaSpecular][BackendWebGPU] || Matrix[FeatureRectAreaSpecular][BackendWebGL] {
+	if !Matrix[FeatureRectAreaSpecular][BackendWebGPU] {
 		t.Fatal("rect-area specular requires the WebGPU lookup buffer")
 	}
 	source := readRenderer(t, webgpuRendererPath)
@@ -379,8 +356,8 @@ func TestLightFeaturesNeverExcludeWebGPU(t *testing.T) {
 	if got := caps.Degraded[BackendWebGPU]; len(got) != 0 {
 		t.Errorf("unexpected WebGPU lighting degradation: %v", got)
 	}
-	if got := caps.Degraded[BackendWebGL]; len(got) != 2 || got[0] == FeatureLightProbeSH || got[1] == FeatureLightProbeSH {
-		t.Errorf("WebGL must report only the two rectangular light gaps, got %v", got)
+	if got := caps.Degraded[BackendWebGL]; len(got) != 0 {
+		t.Errorf("unexpected WebGL lighting degradation: %v", got)
 	}
 }
 
