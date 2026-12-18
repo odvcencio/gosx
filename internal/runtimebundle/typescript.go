@@ -286,6 +286,8 @@ func sceneModuleEntry(name string) string {
 	switch name {
 	case "bootstrap-feature-scene3d-splat.js":
 		return "splat-mount-bridge.ts"
+	case "bootstrap-feature-scene3d-xr.js":
+		return "xr-session.ts"
 	case "bootstrap-feature-scene3d-visbuffer.js":
 		return "visbuffer-bridge.ts"
 	}

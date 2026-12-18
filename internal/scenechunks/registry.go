@@ -290,6 +290,8 @@ func specs() []Spec {
 			chunk(Deformable, "__gosx_scene3d_deformable_api", "", "deformables", 0, 0, true,
 				"../runtime/scene3d/deformable-wgpu.ts",
 				"../runtime/scene3d/deformable-host-wgpu.ts"),
+			chunk("xr", "__gosx_scene3d_xr_api", "", "explicit WebXR session", 0, 21, true,
+				"../runtime/scene3d/xr-session.ts"),
 			chunk(NeuralML, "__gosx_scene3d_neural_mll_api", "", "neural denoising, material, sky or splat model", 12, 20, true,
 				"../runtime/scene3d/neural-mll-wgpu.ts",
 				"../runtime/scene3d/ml-shader-wgpu.ts",

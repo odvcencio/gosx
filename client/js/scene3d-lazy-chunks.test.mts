@@ -353,3 +353,20 @@ test("optional-chunks reports missing URLs and failed loads cleanly and allows r
   assert.equal(retry.status, "loaded");
   assert.equal(h.api.getLazyChunkTelemetry().entries["visbuffer"].status, "loaded");
 });
+
+test("XR stays opt-in and exposes the compiled stereo session adapter before a gesture", async () => {
+  const { readBuilt } = await import("./built-runtime.mts");
+  const h = createHarness(null, {
+    onAppend(script, window) {
+      vm.runInNewContext(readBuilt("bootstrap-feature-scene3d-xr.js", "utf8"), { window });
+      script.onload();
+    },
+  });
+  assert.ok(!h.api.detectLazyChunks({}).includes("xr"));
+  assert.equal(h.appendedScripts.length, 0);
+  const opts = { resolveChunk: () => "/gosx/bootstrap-feature-scene3d-xr.js", throwOnError: true };
+  await h.api.ensureLazyChunkLoaded("xr", opts);
+  assert.equal(typeof h.window.__gosx_scene3d_xr_api.startSession, "function");
+  await h.api.ensureLazyChunkLoaded("xr", opts);
+  assert.equal(h.appendedScripts.length, 1);
+});
