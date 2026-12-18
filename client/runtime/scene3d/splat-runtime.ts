@@ -1,6 +1,9 @@
 import { parseSplatPLY, type ParsedSplatCloud } from './splat-ply.ts';
-import { createWebGPUSplatPass } from './splat-wgpu.ts';
+import { createWebGPUSplatPass, type SplatRelightOptions } from './splat-wgpu.ts';
 import { createWebGLSplatPass, type SplatCameraUniforms } from './splat-gl.ts';
+import { fetchSplatManifest } from './splat-fetch.ts';
+import { createResidentSplats, type SplatStreamConfig } from './splat-resident.ts';
+import type { SplatPageRange } from './splat-records.ts';
 
 export type SplatBackendKind = 'webgpu' | 'webgl2' | 'microcosm-http' | 'none';
 export type SplatUpAxis = 'y' | '-y' | 'z' | '-z';
@@ -9,6 +12,7 @@ export type SplatUpAxis = 'y' | '-y' | 'z' | '-z';
 export interface SplatNodeSnapshot {
   id: string;
   src: string;
+  stream?: SplatStreamConfig;
   upAxis?: SplatUpAxis;
   opacity?: number;
   shDegree?: number;
@@ -16,7 +20,7 @@ export interface SplatNodeSnapshot {
   clipMin?: [number, number, number];
   clipMax?: [number, number, number];
   pointScale?: number;
-  relight?: boolean | Record<string, unknown>;
+  relight?: boolean | (SplatRelightOptions & { model?: string; [key: string]: unknown });
   visible?: boolean;
   deformable?: { enabled?: boolean; youngsModulus?: number; poissonRatio?: number; density?: number; floorY?: number; gridRes?: number; modelUrl?: string; weightUrl?: string };
   transform?: {
@@ -105,8 +109,11 @@ export function reorientGaussianSplats(scene: ParsedSplatCloud, upAxis: SplatUpA
 
 export interface SplatRenderPass {
   render(...args: any[]): void;
+  uploadPage?(start: number, page: ParsedSplatCloud): void;
+  selectPages?(ranges: readonly SplatPageRange[]): void;
   prepareFrame?(encoder: any, camera: SplatCameraUniforms, viewProj: ArrayLike<number>, view: ArrayLike<number>, count?: number): void;
   setExternalSplatBuffer?(buffer: any): void;
+  setRelighting?(bytes: ArrayBuffer | ArrayBufferView | null, options?: SplatRelightOptions): boolean;
   dispose?(): void;
 }
 export interface Scene3DSplatControllerOptions {
@@ -122,7 +129,18 @@ export interface Scene3DSplatControllerOptions {
   createWebGL2Renderer?: (gl: any, cloud: ParsedSplatCloud) => SplatRenderPass;
 }
 
-interface ActiveSplat { node: SplatNodeSnapshot; source?: string; cloud?: ParsedSplatCloud; pass?: SplatRenderPass; preparing?: Promise<void>; }
+interface ActiveSplat {
+  node: SplatNodeSnapshot;
+  source?: string;
+  cloud?: ParsedSplatCloud;
+  pass?: SplatRenderPass;
+  preparing?: Promise<void>;
+  relightRequest?: AbortController;
+  relightError?: string;
+  manifestRequest?: AbortController;
+  stream?: ReturnType<typeof createResidentSplats>;
+  streamError?: string;
+}
 interface Inflight { controller: AbortController; promise: Promise<ArrayBuffer>; }
 
 function quaternionFromEuler(x: number, y: number, z: number): [number, number, number, number] {
@@ -181,6 +199,7 @@ export class Scene3DSplatController {
   private sharedPass: any = null;
   private lastRenderMS = 0;
   private disposed = false;
+  private onReady?: () => void;
 
   constructor(options: Scene3DSplatControllerOptions = {}) {
     this.options = options;
@@ -218,6 +237,7 @@ export class Scene3DSplatController {
   }
 
   preloadVisible(onReady?: () => void): void {
+    if (onReady) this.onReady = onReady;
     if (this.disposed || this.backend === 'none' || this.backend === 'microcosm-http') return;
     const visible = [...this.nodes.values()].filter((entry) => entry.node.visible !== false);
     if (visible.length === 0) return;
@@ -250,29 +270,36 @@ export class Scene3DSplatController {
   syncFromSceneIR(splats: SplatNodeSnapshot[], onReady?: () => void): void {
     const incoming = new Set(splats.map((s) => s.id));
     for (const id of this.nodes.keys()) if (!incoming.has(id)) this.removeNode(id);
-    for (const splat of splats) this.upsertNode(splat);
+    for (const splat of splats) this.upsertNode(splat, true);
     this.preloadVisible(onReady);
   }
 
-  getVisibleEntries(): Array<{ node: SplatNodeSnapshot; cloud?: ParsedSplatCloud; pass?: SplatRenderPass }> {
+  getVisibleEntries(): ActiveSplat[] {
     return [...this.nodes.values()].filter((entry) => entry.node.visible !== false);
   }
   getActiveEntry(id?: string): any { return id ? this.nodes.get(id) : this.getVisibleEntries()[0]; }
   get backendKind(): SplatBackendKind { return this.backend; }
   get lastRenderDurationMS(): number { return this.lastRenderMS; }
 
-  upsertNode(node: SplatNodeSnapshot): void {
+  upsertNode(node: SplatNodeSnapshot, snapshot = false): void {
     if (this.disposed) return;
     if (!node.id || !node.src) throw new Error('Splat node requires id and src');
     const previous = this.nodes.get(node.id);
-    const merged = { ...previous?.node, ...node, transform: node.transform ? { ...previous?.node.transform, ...node.transform } : previous?.node.transform };
+    const merged = snapshot ? { ...node } : { ...previous?.node, ...node, transform: node.transform ? { ...previous?.node.transform, ...node.transform } : previous?.node.transform };
     const srcChanged = previous?.node.src !== merged.src;
     const oldTransform = previous ? JSON.stringify(previous.node.transform ?? [previous.node.x, previous.node.y, previous.node.z, previous.node.rotationX, previous.node.rotationY, previous.node.rotationZ, previous.node.scaleX, previous.node.scaleY, previous.node.scaleZ]) : '';
     const newTransform = JSON.stringify(merged.transform ?? [merged.x, merged.y, merged.z, merged.rotationX, merged.rotationY, merged.rotationZ, merged.scaleX, merged.scaleY, merged.scaleZ]);
-    if (previous && (srcChanged || oldTransform !== newTransform || previous.node.upAxis !== merged.upAxis)) this.releasePass(previous);
-    const entry: ActiveSplat = previous && !srcChanged && previous.node.upAxis === merged.upAxis ? { ...previous, node: merged } : { node: merged };
+    const changed = previous && (srcChanged || oldTransform !== newTransform || previous.node.upAxis !== merged.upAxis ||
+      JSON.stringify(previous.node.relight) !== JSON.stringify(merged.relight) ||
+      JSON.stringify(previous.node.stream) !== JSON.stringify(merged.stream) ||
+      (previous.node.stream && merged.visible === false && previous.node.visible !== false));
+    if (previous && changed) this.releasePass(previous);
+    // Retain entry identity while the same asset is streaming. Repeated syncs
+    // must not strand a pending load on an entry no longer in the map.
+    const entry: ActiveSplat = previous && !changed ? previous : { node: merged };
+    entry.node = merged;
     this.nodes.set(node.id, entry);
-    if (srcChanged && previous && ![...this.nodes.values()].some((n) => n !== entry && n.node.src === previous.node.src)) this.inflight.get(previous.node.src)?.controller.abort();
+    if (srcChanged && previous) this.releaseUnusedSource(previous.node.src);
   }
 
   removeNode(id: string): void {
@@ -280,10 +307,53 @@ export class Scene3DSplatController {
     if (!previous) return;
     this.releasePass(previous);
     this.nodes.delete(id);
-    if (![...this.nodes.values()].some((n) => n.node.src === previous.node.src)) this.inflight.get(previous.node.src)?.controller.abort();
+    this.releaseUnusedSource(previous.node.src);
   }
 
-  private releasePass(entry: ActiveSplat): void { entry.pass?.dispose?.(); entry.pass = undefined; entry.cloud = undefined; entry.source = undefined; }
+  private releaseUnusedSource(src: string) {
+    for (const entry of this.nodes.values()) if (entry.node.src === src) return;
+    this.inflight.get(src)?.controller.abort();
+    this.inflight.delete(src);
+    this.buffers.delete(src);
+    this.parsed.delete(src);
+  }
+
+  private releasePass(entry: ActiveSplat): void {
+    entry.manifestRequest?.abort();
+    entry.manifestRequest = undefined;
+    entry.stream?.destroy();
+    entry.stream = undefined;
+    entry.streamError = undefined;
+    entry.relightRequest?.abort();
+    entry.relightRequest = undefined;
+    entry.pass?.dispose?.();
+    entry.pass = undefined;
+    entry.cloud = undefined;
+    entry.source = undefined;
+    entry.preparing = undefined;
+  }
+
+  private async configureRelighting(entry: ActiveSplat): Promise<void> {
+    const cfg = entry.node.relight, pass = entry.pass;
+    if (!pass?.setRelighting || !cfg || typeof cfg !== 'object' || !cfg.model?.trim()) return;
+    const request = new AbortController();
+    entry.relightRequest = request;
+    const runtime: any = (globalThis as any).window ?? globalThis;
+    try {
+      if (!runtime.__gosx_scene3d_splat_relight_api) {
+        await runtime.__gosx_scene3d_api?.ensureLazyChunkLoaded?.('neural-ml');
+      }
+      if (request.signal.aborted) return;
+      const bytes = await runtime.__gosx_scene3d_neural_mll_api.loadMLShaderBytes(cfg.model.trim(), request.signal, this.fetchFn);
+      if (this.disposed || request.signal.aborted || entry.pass !== pass) return;
+      if (!pass.setRelighting(bytes, cfg)) throw new Error('Splat relighting unavailable');
+    } catch (error) {
+      // The base cloud remains usable if a model cannot be fetched or decoded.
+      if (!request.signal.aborted) entry.relightError = String(error);
+    } finally {
+      if (entry.relightRequest === request) entry.relightRequest = undefined;
+    }
+  }
 
   private loadBuffer(src: string): Promise<ArrayBuffer> {
     const cached = this.buffers.get(src);
@@ -294,7 +364,7 @@ export class Scene3DSplatController {
     const promise = this.fetchFn(src, { signal: controller.signal }).then(async (response) => {
       if (!response.ok) throw new Error(`Failed to fetch splat ${src}: ${response.status}`);
       const buffer = await response.arrayBuffer();
-      this.buffers.set(src, buffer);
+      if (!this.disposed && !controller.signal.aborted) this.buffers.set(src, buffer);
       return buffer;
     }).finally(() => { if (this.inflight.get(src)?.promise === promise) this.inflight.delete(src); });
     this.inflight.set(src, { controller, promise });
@@ -308,16 +378,49 @@ export class Scene3DSplatController {
     try { await operation; } finally { if (entry.preparing === operation) entry.preparing = undefined; }
   }
 
+  private async prepareStream(entry: ActiveSplat, config: SplatStreamConfig) {
+    const node = entry.node, request = new AbortController();
+    entry.manifestRequest = request;
+    try {
+      if (!config.manifest?.trim() || node.deformable?.enabled) throw new Error('Invalid streamed splat configuration');
+      const manifest = await fetchSplatManifest(this.fetchFn, config.manifest, request.signal);
+      if (request.signal.aborted || this.disposed || this.nodes.get(node.id) !== entry) return;
+      const webgpu = this.backend === 'webgpu', ctx = this.rendererContext;
+      const model = nodeMatrix(node), quaternion = quaternionForNode(node), upAxis = node.upAxis ?? 'y';
+      const adapterLimit = webgpu ? Math.min(ctx.limits?.maxStorageBufferBindingSize ?? 134217728,
+        ctx.limits?.maxBufferSize ?? 268435456) : ctx.getParameter(ctx.MAX_TEXTURE_SIZE) ** 2 * 16;
+      entry.stream = createResidentSplats(manifest, config, {
+        model, upAxis, adapterLimit, webgpu, relight: !!node.relight,
+        binary: node.src, fetchFn: this.fetchFn,
+        transform: cloud => applyMatrix(reorientGaussianSplats(cloud, upAxis), model, quaternion),
+        create: (cloud, slotSize) => webgpu
+          ? this.options.createWebGPURenderer?.(ctx, cloud) ??
+            createWebGPUSplatPass(ctx, this.options.format ?? 'bgra8unorm', cloud, this.options.depthFormat, slotSize)
+          : this.options.createWebGL2Renderer?.(ctx, cloud) ?? createWebGLSplatPass(ctx, cloud, true),
+        invalidate: () => { if (!this.disposed && this.nodes.get(node.id) === entry) this.onReady?.(); },
+        onError: err => { entry.streamError = String(err); },
+      });
+      entry.pass = entry.stream?.pass;
+      entry.source = node.src;
+      if (webgpu && entry.pass) await this.configureRelighting(entry);
+    } catch (err) {
+      if (!request.signal.aborted) { entry.streamError = String(err); throw err; }
+    } finally {
+      if (entry.manifestRequest === request) entry.manifestRequest = undefined;
+    }
+  }
+
   private async prepareEntry(entry: ActiveSplat): Promise<void> {
     const node = entry.node;
     if (node.visible === false || this.backend === 'none' || this.backend === 'microcosm-http') return;
-    if (entry.pass && entry.source === node.src) return;
+    if ((entry.pass || node.stream) && entry.source === node.src) return;
+    if (node.stream) return this.prepareStream(entry, node.stream);
     const bytes = await this.loadBuffer(node.src);
     if (this.disposed || !this.nodes.has(node.id) || this.nodes.get(node.id) !== entry) return;
     const parsed = this.parsed.get(node.src) ?? parseSplatPLY(bytes);
     this.parsed.set(node.src, parsed);
     entry.cloud = applyMatrix(reorientGaussianSplats(parsed, node.upAxis ?? 'y'), nodeMatrix(node), quaternionForNode(node));
-    if (node.relight) {
+    if (node.relight && (typeof node.relight !== 'object' || !node.relight.model)) {
       const relightApi = (globalThis as any).window?.__gosx_scene3d_splat_relight_api;
       if (typeof relightApi?.relightSplat === 'function') {
         try {
@@ -326,10 +429,12 @@ export class Scene3DSplatController {
         } catch { /* Optional relighting must not prevent regular splat rendering. */ }
       }
     }
+    if (this.disposed || this.nodes.get(node.id) !== entry) return;
     entry.source = node.src;
     if (this.backend === 'webgpu') {
       const factory = this.options.createWebGPURenderer ?? ((device, cloud) => createWebGPUSplatPass(device, this.options.format ?? 'bgra8unorm', cloud, this.options.depthFormat));
       entry.pass = factory(this.rendererContext, entry.cloud);
+      await this.configureRelighting(entry);
     } else {
       const factory = this.options.createWebGL2Renderer ?? ((gl, cloud) => createWebGLSplatPass(gl, cloud));
       entry.pass = factory(this.rendererContext, entry.cloud);
@@ -350,9 +455,12 @@ export class Scene3DSplatController {
       const prepareEncoder = encoder ?? (typeof renderTarget?.beginComputePass === 'function' ? renderTarget : undefined);
       for (const entry of visible) {
         if (entry.pass) {
+          entry.stream?.frame(uniforms);
+          const count = entry.stream?.count ?? entry.cloud?.count;
+          if (count === 0) continue;
           if (this.backend === 'webgpu') {
-            entry.pass.prepareFrame?.(prepareEncoder, uniforms, uniforms.viewProj, uniforms.view, entry.cloud?.count);
-            entry.pass.render(renderTarget, uniforms, entry.cloud?.count);
+            entry.pass.prepareFrame?.(prepareEncoder, uniforms, uniforms.viewProj, uniforms.view, count);
+            entry.pass.render(renderTarget, uniforms, count);
           } else entry.pass.render(uniforms);
         }
       }
@@ -362,22 +470,38 @@ export class Scene3DSplatController {
 
   prepareWebGPUSync(encoder: any, camera: SplatCameraState, _opts: any = {}): void {
     const uniforms = buildCameraUniforms(camera);
-    for (const entry of this.getVisibleEntries()) if (entry.pass) entry.pass.prepareFrame?.(encoder, uniforms, uniforms.viewProj, uniforms.view, entry.cloud?.count);
+    for (const entry of this.getVisibleEntries()) {
+      entry.stream?.frame(uniforms);
+      const count = entry.stream?.count ?? entry.cloud?.count;
+      if (count !== 0) entry.pass?.prepareFrame?.(encoder, uniforms, uniforms.viewProj, uniforms.view, count);
+    }
   }
 
   drawWebGPUSync(pass: any, camera: SplatCameraState, opts: any = {}): void {
     const uniforms = buildCameraUniforms(camera);
-    for (const entry of this.getVisibleEntries()) entry.pass?.render(pass, uniforms, entry.cloud?.count, opts);
+    for (const entry of this.getVisibleEntries()) {
+      const count = entry.stream?.count ?? entry.cloud?.count;
+      if (count !== 0) entry.pass?.render(pass, uniforms, count, opts);
+    }
   }
 
   drawWebGLSync(_gl: any, camera: SplatCameraState): void {
     const uniforms = buildCameraUniforms(camera, false);
-    for (const entry of this.getVisibleEntries()) entry.pass?.render(uniforms);
+    for (const entry of this.getVisibleEntries()) {
+      entry.stream?.frame(uniforms);
+      if (entry.stream?.count !== 0) entry.pass?.render(uniforms);
+    }
+  }
+
+  streamStats(id: string) {
+    const entry = this.nodes.get(id);
+    if (!entry?.node.stream) return;
+    return { ...entry.stream?.stats(), error: entry.streamError };
   }
 
   stats(): { backend: SplatBackendKind; cachedAssets: number; activeNodes: number; totalSplats: number; lastRenderMS: number } {
     return { backend: this.backend, cachedAssets: this.buffers.size, activeNodes: this.nodes.size,
-      totalSplats: [...this.nodes.values()].reduce((sum, entry) => sum + (entry.cloud?.count ?? 0), 0), lastRenderMS: this.lastRenderMS };
+      totalSplats: [...this.nodes.values()].reduce((sum, entry) => sum + (entry.stream?.count ?? entry.cloud?.count ?? 0), 0), lastRenderMS: this.lastRenderMS };
   }
 
   dispose(): void {
@@ -391,6 +515,7 @@ export class Scene3DSplatController {
     this.parsed.clear();
     this.rendererContext = null;
     this.sharedPass = null;
+    this.onReady = undefined;
     this.backend = 'none';
   }
 }

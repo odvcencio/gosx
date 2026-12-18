@@ -21,7 +21,7 @@ const WGSL_SPLAT_RELIGHT_COMPUTE = [
   "};",
   "@group(0) @binding(0) var<uniform> params: SplatRelightParams;",
   "@group(0) @binding(1) var<storage, read> splatsIn: array<SplatRecord>;",
-  "@group(0) @binding(2) var<storage, read> mlpWeights: array<f32>;",
+  "@group(0) @binding(2) var<storage, read> mlpWeights: array<u32>;",
   "@group(0) @binding(3) var<storage, read_write> splatsOut: array<SplatRecord>;",
   "fn srQuatRotate(q: vec4f, v: vec3f) -> vec3f {",
   "    let u = q.yzw;",
@@ -32,11 +32,7 @@ const WGSL_SPLAT_RELIGHT_COMPUTE = [
   "    if (all(v == v) && all(abs(v) < vec3f(1e20)) && len2 > 1e-12 && len2 < 1e20) { return v * inverseSqrt(len2); }",
   "    return fallback;",
   "}",
-  "fn srGeluTanh(x: f32) -> f32 {",
-  "    let xClamped = clamp(x, -10.0, 10.0);",
-  "    let x3 = xClamped * xClamped * xClamped;",
-  "    return 0.5 * xClamped * (1.0 + tanh(0.7978845608028654 * (xClamped + 0.044715 * x3)));",
-  "}",
+  mlShaderWGSL([12, 24, 24, 4]),
   "fn srSigmoid(x: f32) -> f32 {",
   "    return 1.0 / (1.0 + exp(-clamp(x, -16.0, 16.0)));",
   "}",
@@ -67,27 +63,7 @@ const WGSL_SPLAT_RELIGHT_COMPUTE = [
   "    feat[6] = viewDir.x;  feat[7] = viewDir.y;  feat[8] = viewDir.z;",
   "    feat[9] = lightDir.x; feat[10] = lightDir.y; feat[11] = lightDir.z;",
   "",
-  "    var h1: array<f32, 24>;",
-  "    for (var o: u32 = 0u; o < 24u; o++) {",
-  "        var acc: f32 = mlpWeights[params.offsets0.y + o];",
-  "        let row = params.offsets0.x + o * 12u;",
-  "        for (var i: u32 = 0u; i < 12u; i++) { acc += mlpWeights[row + i] * feat[i]; }",
-  "        h1[o] = srGeluTanh(acc);",
-  "    }",
-  "    var h2: array<f32, 24>;",
-  "    for (var o: u32 = 0u; o < 24u; o++) {",
-  "        var acc: f32 = mlpWeights[params.offsets0.w + o];",
-  "        let row = params.offsets0.z + o * 24u;",
-  "        for (var i: u32 = 0u; i < 24u; i++) { acc += mlpWeights[row + i] * h1[i]; }",
-  "        h2[o] = srGeluTanh(acc);",
-  "    }",
-  "    var out4: array<f32, 4>;",
-  "    for (var o: u32 = 0u; o < 4u; o++) {",
-  "        var acc: f32 = mlpWeights[params.offsets1.y + o];",
-  "        let row = params.offsets1.x + o * 24u;",
-  "        for (var i: u32 = 0u; i < 24u; i++) { acc += mlpWeights[row + i] * h2[i]; }",
-  "        out4[o] = acc;",
-  "    }",
+  "    let out4 = mlEvaluate(feat, params.offsets1.w != 0u);",
   "",
   "    let predAlbedo = clamp(vec3f(out4[0], out4[1], out4[2]), vec3f(0.02), vec3f(1.2));",
   "    let blendRaw = params.skyGroundTint.w;",
@@ -155,28 +131,22 @@ const WGSL_SPLAT_RELIGHT_COMPUTE = [
     const intrinsicMix = Math.max(0, Math.min(1, config.intrinsicMix ?? 0.65));
     let disposed = false;
 
-    const mllApi = (typeof window !== "undefined" && (window as any).__gosx_scene3d_neural_mll_api)
-      || (globalThis as any).__gosx_scene3d_neural_mll_api;
-    let activeWeights = mllApi
-      ? mllApi.buildDefaultShaderMLP(RELIGHT_DIMS, "splat_relight", 0.04)
-      : { packedWeights: new Float32Array(1012), paramCount: 1012, format: "default" };
+    const weights = createMLShaderWeights(device, "splat-relight-weights", RELIGHT_DIMS, "splat_relight", 0.04, () => { cachedBindGroup = null; });
 
     const uniformBuf = device.createBuffer({ label: "splat-relight-params", size: 96, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const weightsBuf = device.createBuffer({ label: "splat-relight-weights", size: activeWeights.packedWeights.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(weightsBuf, 0, activeWeights.packedWeights);
+
 
     const mod = device.createShaderModule({ label: "splat-relight", code: WGSL_SPLAT_RELIGHT_COMPUTE });
     const pipe = device.createComputePipeline({ label: "splat-relight-pipe", layout: "auto", compute: { module: mod, entryPoint: "splatRelight" } });
     let cachedInBuf: any = null, cachedOutBuf: any = null, cachedBindGroup: any = null;
 
     const loadWeights = (bytes: ArrayBuffer | ArrayBufferView) => {
-      if (disposed || !mllApi) return activeWeights;
-      const parsed = mllApi.parseShaderMLL(bytes, RELIGHT_DIMS);
-      activeWeights = parsed;
-      device.queue.writeBuffer(weightsBuf, 0, parsed.packedWeights);
-      return parsed;
+      return disposed ? weights.current() : weights.load(bytes);
     };
 
+    const buf = new ArrayBuffer(96);
+    const f = new Float32Array(buf);
+    const u = new Uint32Array(buf);
     const encode = (
       encoder: any,
       splatsInBuf: any,
@@ -192,9 +162,7 @@ const WGSL_SPLAT_RELIGHT_COMPUTE = [
       } = {},
     ) => {
       if (disposed || splatCount <= 0) return;
-      const buf = new ArrayBuffer(96);
-      const f = new Float32Array(buf);
-      const u = new Uint32Array(buf);
+      const weightsBuf = weights.gpu();
       const cam = light.cameraPos || [0, 1.5, 4];
       const sunD = light.sunDirection || [0.4, 0.85, 0.35];
       const sunC = light.sunColor || [1.0, 0.96, 0.9];
@@ -205,7 +173,7 @@ const WGSL_SPLAT_RELIGHT_COMPUTE = [
       f[12] = sky[0] ?? 0.35; f[13] = sky[1] ?? 0.55; f[14] = sky[2] ?? 0.9; f[15] = intrinsicMix;
       // 12->24->24->4 exact offsets: w1=0 (288), b1=288 (24), w2=312 (576), b2=888 (24), w3=912 (96), b3=1008 (4)
       u[16] = 0; u[17] = 288; u[18] = 312; u[19] = 888;
-      u[20] = 912; u[21] = 1008; u[22] = splatCount >>> 0; u[23] = 0;
+      u[20] = 912; u[21] = 1008; u[22] = splatCount >>> 0; u[23] = weights.packed();
       device.queue.writeBuffer(uniformBuf, 0, buf);
 
       let bg = cachedBindGroup;
@@ -233,14 +201,14 @@ const WGSL_SPLAT_RELIGHT_COMPUTE = [
       if (disposed) return;
       disposed = true;
       uniformBuf?.destroy?.();
-      weightsBuf?.destroy?.();
+      weights.dispose();
     };
 
     return {
       loadWeights,
       encode,
       dispose,
-      getStats: () => ({ paramCount: activeWeights.paramCount, format: activeWeights.format, intrinsicMix, disposed }),
+      getStats: () => ({ ...weights.stats(), intrinsicMix, disposed }),
     };
   }
 

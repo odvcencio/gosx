@@ -59,8 +59,8 @@ export class ResidentPages<T> {
         this.reserved -= item.size;
         this.live.set(id, { value, size: item.size, used: ++this.clock });
         this.bytes += item.size; this.uploaded += item.uploadSize; uploadBudget -= item.uploadSize;
-        this.opts.onChange?.();
-      } catch (err) { this.reserved -= item.size; this.fail(id, err); }
+      } catch (err) { this.reserved -= item.size; this.fail(id, err); continue; }
+      this.opts.onChange?.();
     }
 
     let requests = 0;
@@ -102,7 +102,7 @@ export class ResidentPages<T> {
     for (const flight of this.flights.values()) flight.controller.abort();
     this.flights.clear(); this.pending.clear(); this.reserved = 0; this.pendingTotal = 0;
     for (const item of this.live.values()) this.opts.dispose(item.value);
-    this.live.clear(); this.bytes = 0;
+    this.live.clear(); this.wanted.clear(); this.failedIds.clear(); this.bytes = 0;
   }
   stats() { return { residentBytes: this.bytes, pendingBytes: this.pendingTotal, reservedBytes: this.reserved, uploadedBytes: this.uploaded, evictions: this.evictionCount, failed: this.failureCount, active: this.flights.size }; }
 

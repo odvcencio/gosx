@@ -38,9 +38,9 @@ export function validateSplatManifest(value: unknown): SplatStreamManifest {
   return { version: 1, count: m.count, pages };
 }
 
-export function selectSplatPages(manifest: SplatStreamManifest, camera: ArrayLike<number>, budgetBytes: number, pixelsPerRadian: number, minPixelRadius: number, visible?: (p: SplatStreamPage) => boolean): number[] {
+export function selectSplatPages(manifest: SplatStreamManifest, camera: ArrayLike<number>, budgetBytes: number, pixelsPerRadian: number, minPixelRadius: number, visible?: (p: SplatStreamPage) => boolean, maxPages = Infinity): number[] {
   const pages = manifest.pages;
-  if (!pages.length || !Number.isFinite(budgetBytes) || budgetBytes < pages[0]!.count * STREAM_SPLAT_BYTES || (visible && !visible(pages[0]!))) return [];
+  if (!pages.length || !(maxPages >= 1) || !Number.isFinite(budgetBytes) || budgetBytes < pages[0]!.count * STREAM_SPLAT_BYTES || (visible && !visible(pages[0]!))) return [];
   const score = (p: SplatStreamPage): number => {
     const dx = (p.min[0] + p.max[0]) / 2 - (camera[0] ?? 0), dy = (p.min[1] + p.max[1]) / 2 - (camera[1] ?? 0), dz = (p.min[2] + p.max[2]) / 2 - (camera[2] ?? 0);
     return Math.hypot(p.max[0]-p.min[0], p.max[1]-p.min[1], p.max[2]-p.min[2]) * .5 / Math.max(1e-6, Math.hypot(dx,dy,dz)) * pixelsPerRadian;
@@ -52,7 +52,7 @@ export function selectSplatPages(manifest: SplatStreamManifest, camera: ArrayLik
   const pop = (): Candidate => { const top=heap[0]!, last=heap.pop()!; if(heap.length){let i=0;while(true){let c=i*2+1;if(c>=heap.length)break;if(c+1<heap.length&&better(heap[c+1]!,heap[c]!))c++;if(!better(heap[c]!,last))break;heap[i]=heap[c]!;i=c;}heap[i]=last;}return top; };
   const out=[0]; let used=pages[0]!.count*STREAM_SPLAT_BYTES;
   for (const id of pages[0]!.children) { const p=pages[id]!; if ((!visible || visible(p))) push({id,score:score(p)}); }
-  while(heap.length){const c=pop();if(c.score<minPixelRadius)break;const p=pages[c.id]!;const cost=p.count*STREAM_SPLAT_BYTES;if(used+cost>budgetBytes)continue;used+=cost;out.push(c.id);for(const id of p.children){const child=pages[id]!;if(!visible||visible(child))push({id,score:score(child)});}}
+  while(heap.length && out.length < maxPages){const c=pop();if(c.score<minPixelRadius)break;const p=pages[c.id]!;const cost=p.count*STREAM_SPLAT_BYTES;if(used+cost>budgetBytes)continue;used+=cost;out.push(c.id);for(const id of p.children){const child=pages[id]!;if(!visible||visible(child))push({id,score:score(child)});}}
   return out;
 }
 
