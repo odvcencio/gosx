@@ -1275,8 +1275,8 @@ func buildCompactedTypeScriptChunk(dir string, entry output) (builtBundle, error
 }
 
 func buildCompactedTypeScriptChunkWithMap(dir string, entry output, needMap bool) (builtBundle, error) {
-	if entry.name == "bootstrap-feature-scene3d-splat.js" {
-		code, rawMap, err := bundleSplatFeatureChunk(needMap)
+	if module := sceneModuleEntry(entry.name); module != "" {
+		code, rawMap, err := bundleSceneModule(entry.name, module, needMap)
 		if err != nil {
 			return builtBundle{}, err
 		}

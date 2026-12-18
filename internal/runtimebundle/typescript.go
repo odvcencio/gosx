@@ -280,12 +280,24 @@ func transpileSourceWithMap(src source, body string, needMap bool) (code string,
 //
 // sourceBodies holds one already-read, newline-normalized body per entry in
 // entry.sources, in the same order.
-func bundleSplatFeatureChunk(needMap bool) (string, string, error) {
+// These feature chunks have ES module dependencies. Each entry point and its
+// transitive inputs are listed in scenechunks so changes invalidate the cache.
+func sceneModuleEntry(name string) string {
+	switch name {
+	case "bootstrap-feature-scene3d-splat.js":
+		return "splat-mount-bridge.ts"
+	case "bootstrap-feature-scene3d-visbuffer.js":
+		return "visbuffer-bridge.ts"
+	}
+	return ""
+}
+
+func bundleSceneModule(name, entry string, needMap bool) (string, string, error) {
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
-		return "", "", fmt.Errorf("bundle splat feature: unable to resolve source root")
+		return "", "", fmt.Errorf("bundle %s: unable to resolve source root", name)
 	}
-	entryPoint := filepath.Join(filepath.Dir(file), "..", "..", "client", "runtime", "scene3d", "splat-mount-bridge.ts")
+	entryPoint := filepath.Join(filepath.Dir(file), "..", "..", "client", "runtime", "scene3d", entry)
 	opts := esbuild.BuildOptions{
 		EntryPoints: []string{entryPoint},
 		Bundle:      true,
@@ -297,11 +309,11 @@ func bundleSplatFeatureChunk(needMap bool) (string, string, error) {
 	}
 	if needMap {
 		opts.Sourcemap = esbuild.SourceMapExternal
-		opts.Outfile = "bootstrap-feature-scene3d-splat.js"
+		opts.Outfile = name
 	}
 	result := esbuild.Build(opts)
 	if len(result.Errors) > 0 {
-		return "", "", fmt.Errorf("bundle splat feature: %s", result.Errors[0].Text)
+		return "", "", fmt.Errorf("bundle %s: %s", name, result.Errors[0].Text)
 	}
 	var code, rawMap string
 	for _, out := range result.OutputFiles {
@@ -312,14 +324,14 @@ func bundleSplatFeatureChunk(needMap bool) (string, string, error) {
 		}
 	}
 	if code == "" {
-		return "", "", fmt.Errorf("bundle splat feature produced no code")
+		return "", "", fmt.Errorf("bundle %s produced no code", name)
 	}
 	return code, rawMap, nil
 }
 
 func transpileTypedChunk(entry output, sourceBodies []string) (string, error) {
-	if entry.name == "bootstrap-feature-scene3d-splat.js" {
-		code, _, err := bundleSplatFeatureChunk(false)
+	if module := sceneModuleEntry(entry.name); module != "" {
+		code, _, err := bundleSceneModule(entry.name, module, false)
 		return code, err
 	}
 	if len(sourceBodies) != len(entry.sources) {
