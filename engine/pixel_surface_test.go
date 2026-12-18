@@ -168,3 +168,18 @@ func TestWindowToPixelRejectsZeroDimensions(t *testing.T) {
 		}
 	}
 }
+
+func TestFractionalFitKeepsFittedEdgeAtZero(t *testing.T) {
+	for _, mode := range []ScalingMode{ScaleFill, ScalePixelPerfect} {
+		for _, dims := range [][4]int{{320, 180, 200, 100}, {180, 320, 100, 200}, {320, 180, 176, 99}, {220, 110, 174, 87}} {
+			w, h, bw, bh := dims[0], dims[1], dims[2], dims[3]
+			_, x, y := ScalingTransform(w, h, bw, bh, mode)
+			if bw*h <= bh*w && x != 0 || bw*h >= bh*w && y != 0 {
+				t.Fatalf("fractional origin at %v mode %v: %g %g", dims, mode, x, y)
+			}
+			if px, py, inside := WindowToPixel(x, y, w, h, bw, bh, mode); !inside || px != 0 || py != 0 {
+				t.Fatalf("origin missed the first pixel at %v", dims)
+			}
+		}
+	}
+}
