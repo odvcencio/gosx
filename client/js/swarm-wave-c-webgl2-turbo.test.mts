@@ -461,10 +461,11 @@ test("WebGL backend module-level typeof-guarded safe hooks never throw Reference
   // POM, packed ORM and diffuse transmission share this path.
   const fragment = vm.runInContext("SCENE_PBR_FRAGMENT_SOURCE", env.context);
   assert.match(fragment, /gosxRectLTCSpecular\(/);
+  assert.match(fragment, /specularEnvironment = skyReflection \* fresnelSchlickRoughness/);
   assert.match(fragment, /lightType == 5/);
   assert.equal(
     crypto.createHash("sha256").update(fragment).digest("hex"),
-    "6aef453b5e880c9c043628870a722355677578d21ba9e1297d2eb23ca22e8177"
+    "b8fd49600e08c6496393a6bf0f384951e5118562b6dda56b35bcdd7c52da2f21"
   );
   const cloud = vm.runInContext("SCENE_CLOUD_GLSL", env.context);
   assert.doesNotMatch(cloud, /\bfma\s*\(/);

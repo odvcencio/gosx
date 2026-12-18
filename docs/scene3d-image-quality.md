@@ -1,5 +1,11 @@
 # Scene3D image quality
 
+## Preview a material without setting up lights
+
+In the browser, a standard material with no lights or lighting environment gets a cool sky and a softer warm reflection from below. Both WebGPU and WebGL2 use the existing hemisphere shader. The preview needs no environment texture, shadow pass or light slot.
+
+Add a light or supply your own environment to replace the preview. For a deliberately dark scene, set the ambient color to black. Unlit materials keep their authored color.
+
 ## Give a surface relief
 
 Use one linear texture for occlusion, roughness and metalness. Add a height

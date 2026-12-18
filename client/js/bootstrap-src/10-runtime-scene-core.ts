@@ -3445,7 +3445,8 @@
     }
     env.specified = Boolean((raw || base.specified) && (env.ambientColor || env.ambientIntensity || env.skyColor || env.skyIntensity ||
       env.groundColor || env.groundIntensity || env.envMap || env.ibl || (Array.isArray(env.probes) && env.probes.length) ||
-      env.volumetricFog || hm || env.envIntensity !== 1 || env.envRotation || env.fogColor || env.fogDensity || env.toneMapping || has("exposure")));
+      env.volumetricFog || hm || env.envIntensity !== 1 || env.envRotation || env.fogColor || env.fogDensity || env.toneMapping ||
+      (has("specified") ? src.specified : base.specified || has("exposure") || has("ambientIntensity") || has("skyIntensity") || has("groundIntensity"))));
     sceneStampEnvHash(env);
     return env;
   }
@@ -3456,7 +3457,17 @@
       for (const k of "ocean,haze,volumetricFog,autoExposure,crowds".split(",")) base[k] = e[k] || null;
       base.clusteredLighting = e.clusteredLighting; base.specified = Boolean(e.specified || base.specified);
     }
-    if (base.specified || !hasLights) return base;
+    if (base.specified) return base;
+    if (!hasLights) {
+      // Use the existing physical hemisphere without occupying a light slot.
+      // Keep a deliberate black setup and authored sky illumination intact.
+      if (base.lightModel || base.sky?.mode === "physical" || base.autoExposure) return base;
+      Object.assign(base, { lightModel: "physical", ambientColor: "#fff6ef", ambientIntensity: 0.14,
+        skyColor: "#eef5ff", skyIntensity: 1.15, groundColor: "#ffdbbe", groundIntensity: 0.2 });
+      sceneStampEnvHash(base);
+      return base;
+    }
+    if (e?.specified === false) return base;
     return normalizeSceneEnvironment({
       ambientColor: "#f5fbff", ambientIntensity: 0.18, skyColor: "#d5ebff", skyIntensity: 0.12,
       groundColor: "#102030", groundIntensity: 0.04, exposure: base.exposure,

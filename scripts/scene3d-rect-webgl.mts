@@ -47,7 +47,7 @@ try {
       let rect = { width: 3.5, height: 0.35, directionZ: -1 };
       const lights = [{ id: "rect", kind: "rect-area", x: 0, y: 0, z: 2,
         directionX: 0, directionY: 0, directionZ: -1, width: rect.width, height: rect.height, intensity: 8, color: "#ffffff" }];
-      const bundle = api.createSceneRenderBundle(640, 360, "#000000", camera, [surface], [], [], [], [], {}, 0.4, [], [], [], [], [], 0, false,
+      const bundle = api.createSceneRenderBundle(640, 360, "#000000", camera, [surface], [], [], [], lights, { ambientIntensity: 0 }, 0.4, [], [], [], [], [], 0, false,
         { retainedGeometry: true });
       bundle.lights = lights;
       const draw = async () => {
