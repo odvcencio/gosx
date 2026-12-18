@@ -16,10 +16,8 @@ import (
 // cells themselves are corroborated against renderer source in
 // scene/capability/lights_test.go.
 //
-// Expected shape: rect-area-light degrades on WebGL and canvas2d because only
-// WebGPU draws the shape. rect-area-specular and light-probe-sh degrade
-// everywhere, because no backend uploads the fitted LTC tables or evaluates
-// spherical harmonics. No light feature may exclude a backend.
+// Only WebGPU uses a rectangular emitter and its fitted specular lobe.
+// Both PBR backends use probe coefficients. Canvas2D lacks that shading path.
 func TestLightKindFeaturesReachTheWireVerdict(t *testing.T) {
 	wired := runtimeFeatureCollectionWired(t, "capability.LightKindFeatures(")
 	for _, tc := range []struct {
@@ -29,7 +27,7 @@ func TestLightKindFeaturesReachTheWireVerdict(t *testing.T) {
 	}{
 		{"rect-area", RectAreaLight{ID: "ra", Color: "#ffffff", Intensity: 1, Width: 2, Height: 1},
 			[]capability.Feature{capability.FeatureRectAreaLight, capability.FeatureRectAreaSpecular}},
-		{"light-probe", LightProbe{ID: "lp", Intensity: 1},
+		{"light-probe", LightProbe{ID: "lp", Intensity: 1, Coefficients: []Vector3{Vec3(1, 1, 1)}},
 			[]capability.Feature{capability.FeatureLightProbeSH}},
 		{"point-light-none", PointLight{ID: "p", Color: "#ffffff", Intensity: 1}, nil},
 	} {
@@ -38,6 +36,13 @@ func TestLightKindFeaturesReachTheWireVerdict(t *testing.T) {
 			t.Fatalf("%s: no BackendCaps on the wire", tc.name)
 		}
 		got := ir.BackendCaps.Degraded
+		if tc.name == "light-probe" {
+			for _, backend := range []capability.Backend{capability.BackendWebGL, capability.BackendWebGPU} {
+				if slices.Contains(got[backend], capability.FeatureLightProbeSH) {
+					t.Errorf("%s reports a degraded SH probe", backend)
+				}
+			}
+		}
 		if !wired {
 			for _, feats := range got {
 				for _, feature := range feats {

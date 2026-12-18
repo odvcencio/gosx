@@ -157,6 +157,17 @@ type InstancedGLBMeshIR struct {
 	MaterialKind         string      `json:"materialKind,omitempty"`
 	Color                string      `json:"color,omitempty"`
 	Texture              string      `json:"texture,omitempty"`
+	NormalMap            string      `json:"normalMap,omitempty"`
+	MetalnessMap         string      `json:"metalnessMap,omitempty"`
+	RoughnessMap         string      `json:"roughnessMap,omitempty"`
+	OcclusionMap         string      `json:"occlusionMap,omitempty"`
+	EmissiveMap          string      `json:"emissiveMap,omitempty"`
+	ORMMap               string      `json:"ormMap,omitempty"`
+	HeightMap            string      `json:"heightMap,omitempty"`
+	SpecularIntensityMap string      `json:"specularIntensityMap,omitempty"`
+	SpecularColorMap     string      `json:"specularColorMap,omitempty"`
+	NeuralBRDF           string      `json:"neuralBRDF,omitempty"`
+	ParallaxScale        float64     `json:"parallaxScale,omitempty"`
 	Opacity              *float64    `json:"opacity,omitempty"`
 	Emissive             *float64    `json:"emissive,omitempty"`
 	EmissiveColor        *[3]float64 `json:"emissiveColor,omitempty"`
@@ -340,6 +351,12 @@ type ObjectIR struct {
 	RoughnessMap            string               `json:"roughnessMap,omitempty"`
 	MetalnessMap            string               `json:"metalnessMap,omitempty"`
 	OcclusionMap            string               `json:"occlusionMap,omitempty"`
+	ORMMap                  string               `json:"ormMap,omitempty"`
+	HeightMap               string               `json:"heightMap,omitempty"`
+	SpecularIntensityMap    string               `json:"specularIntensityMap,omitempty"`
+	SpecularColorMap        string               `json:"specularColorMap,omitempty"`
+	NeuralBRDF              string               `json:"neuralBRDF,omitempty"`
+	ParallaxScale           float64              `json:"parallaxScale,omitempty"`
 	EmissiveMap             string               `json:"emissiveMap,omitempty"`
 	AlphaCutoff             AlphaCutoff          `json:"alphaCutoff,omitzero"`
 	// RimColor/RimPower/RimStrength: see StandardMaterial. Off by default.
@@ -803,6 +820,12 @@ type InstancedMeshIR struct {
 	RoughnessMap            string                     `json:"roughnessMap,omitempty"`
 	MetalnessMap            string                     `json:"metalnessMap,omitempty"`
 	OcclusionMap            string                     `json:"occlusionMap,omitempty"`
+	ORMMap                  string                     `json:"ormMap,omitempty"`
+	HeightMap               string                     `json:"heightMap,omitempty"`
+	SpecularIntensityMap    string                     `json:"specularIntensityMap,omitempty"`
+	SpecularColorMap        string                     `json:"specularColorMap,omitempty"`
+	NeuralBRDF              string                     `json:"neuralBRDF,omitempty"`
+	ParallaxScale           float64                    `json:"parallaxScale,omitempty"`
 	EmissiveMap             string                     `json:"emissiveMap,omitempty"`
 	AlphaCutoff             AlphaCutoff                `json:"alphaCutoff,omitzero"`
 	TextureDescriptors      MaterialTextureDescriptors `json:"textureDescriptors,omitzero"`
@@ -2590,6 +2613,12 @@ func (item ObjectIR) legacyProps() map[string]any {
 	setString(record, "roughnessMap", item.RoughnessMap)
 	setString(record, "metalnessMap", item.MetalnessMap)
 	setString(record, "occlusionMap", item.OcclusionMap)
+	setString(record, "ormMap", item.ORMMap)
+	setString(record, "heightMap", item.HeightMap)
+	setString(record, "specularIntensityMap", item.SpecularIntensityMap)
+	setString(record, "specularColorMap", item.SpecularColorMap)
+	setString(record, "neuralBRDF", item.NeuralBRDF)
+	setNumeric(record, "parallaxScale", item.ParallaxScale)
 	setString(record, "emissiveMap", item.EmissiveMap)
 	setAlphaCutoff(record, "alphaCutoff", item.AlphaCutoff)
 	if descriptors := legacyTextureDescriptors(item.TextureDescriptors); len(descriptors) > 0 {
@@ -2727,6 +2756,12 @@ func (item ModelIR) legacyProps() map[string]any {
 	setString(record, "roughnessMap", item.RoughnessMap)
 	setString(record, "metalnessMap", item.MetalnessMap)
 	setString(record, "occlusionMap", item.OcclusionMap)
+	setString(record, "ormMap", item.ORMMap)
+	setString(record, "heightMap", item.HeightMap)
+	setString(record, "specularIntensityMap", item.SpecularIntensityMap)
+	setString(record, "specularColorMap", item.SpecularColorMap)
+	setString(record, "neuralBRDF", item.NeuralBRDF)
+	setNumeric(record, "parallaxScale", item.ParallaxScale)
 	setString(record, "emissiveMap", item.EmissiveMap)
 	setAlphaCutoff(record, "alphaCutoff", item.AlphaCutoff)
 	if descriptors := legacyTextureDescriptors(item.TextureDescriptors); len(descriptors) > 0 {
@@ -2995,6 +3030,12 @@ func (item InstancedMeshIR) legacyProps() map[string]any {
 	setString(record, "roughnessMap", item.RoughnessMap)
 	setString(record, "metalnessMap", item.MetalnessMap)
 	setString(record, "occlusionMap", item.OcclusionMap)
+	setString(record, "ormMap", item.ORMMap)
+	setString(record, "heightMap", item.HeightMap)
+	setString(record, "specularIntensityMap", item.SpecularIntensityMap)
+	setString(record, "specularColorMap", item.SpecularColorMap)
+	setString(record, "neuralBRDF", item.NeuralBRDF)
+	setNumeric(record, "parallaxScale", item.ParallaxScale)
 	setString(record, "emissiveMap", item.EmissiveMap)
 	setAlphaCutoff(record, "alphaCutoff", item.AlphaCutoff)
 	if descriptors := legacyTextureDescriptors(item.TextureDescriptors); len(descriptors) > 0 {
@@ -3075,6 +3116,19 @@ func (item InstancedGLBMeshIR) legacyProps() map[string]any {
 	setString(record, "materialKind", item.MaterialKind)
 	setString(record, "color", item.Color)
 	setString(record, "texture", item.Texture)
+	setString(record, "normalMap", item.NormalMap)
+	setString(record, "metalnessMap", item.MetalnessMap)
+	setString(record, "roughnessMap", item.RoughnessMap)
+	setString(record, "occlusionMap", item.OcclusionMap)
+	setString(record, "emissiveMap", item.EmissiveMap)
+	setString(record, "ormMap", item.ORMMap)
+	setString(record, "heightMap", item.HeightMap)
+	setString(record, "specularIntensityMap", item.SpecularIntensityMap)
+	setString(record, "specularColorMap", item.SpecularColorMap)
+	setString(record, "neuralBRDF", item.NeuralBRDF)
+	if item.ParallaxScale > 0 {
+		record["parallaxScale"] = item.ParallaxScale
+	}
 	setNumericPtr(record, "opacity", item.Opacity)
 	setNumericPtr(record, "emissive", item.Emissive)
 	setColor3Ptr(record, "emissiveColor", item.EmissiveColor)
@@ -4238,14 +4292,8 @@ func collectFeatures(ir SceneIR) []capability.Feature {
 		}
 	}
 
-	// Per-light-kind features. The WebGPU renderer honours all seven light
-	// kinds, but two carry a known shortfall that the author must be told
-	// about: rect-area specular substitutes a representative-point lobe for
-	// the fitted LTC tables, and a light probe folds to ambient rather than
-	// evaluating its spherical-harmonic coefficients. capability.Matrix marks
-	// both false on every backend, so each reports a degradation. None of the
-	// three light features sits in DefaultPolicy().Required, so none can
-	// exclude a backend.
+	// These capabilities report per-backend lighting differences without
+	// excluding a backend from selection.
 	for i := range ir.Lights {
 		for _, f := range capability.LightKindFeatures(ir.Lights[i].Kind) {
 			seen[f] = true

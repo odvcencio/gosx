@@ -279,11 +279,18 @@ func selenaSurfaceMaterial(res result.Result, opts SelenaMaterialOptions) (Custo
 	// options would be ignored by the hook, so reject them instead.
 	for _, slot := range [...]struct{ name, url string }{
 		{"Texture", opts.Standard.Texture}, {"NormalMap", opts.Standard.NormalMap}, {"RoughnessMap", opts.Standard.RoughnessMap},
-		{"MetalnessMap", opts.Standard.MetalnessMap}, {"OcclusionMap", opts.Standard.OcclusionMap}, {"EmissiveMap", opts.Standard.EmissiveMap},
+		{"MetalnessMap", opts.Standard.MetalnessMap}, {"OcclusionMap", opts.Standard.OcclusionMap},
+		{"ORMMap", opts.Standard.ORMMap}, {"HeightMap", opts.Standard.HeightMap},
+		{"SpecularIntensityMap", opts.Standard.SpecularIntensityMap}, {"SpecularColorMap", opts.Standard.SpecularColorMap},
+		{"NeuralBRDF", opts.Standard.NeuralBRDF},
+		{"EmissiveMap", opts.Standard.EmissiveMap},
 	} {
 		if strings.TrimSpace(slot.url) != "" {
 			return CustomMaterial{}, fmt.Errorf("selena surface material %q: Standard.%s is not sampled by a surface hook; declare a texture2d param and sample it", res.Layout.Material, slot.name)
 		}
+	}
+	if opts.Standard.ParallaxScale != 0 {
+		return CustomMaterial{}, fmt.Errorf("selena surface material %q: Standard.ParallaxScale is not sampled by a surface hook; declare a texture2d param and sample it", res.Layout.Material)
 	}
 	if err := validateSelenaSurfaceUniforms(res.Layout, selenaSurfaceValidationValues(res.Layout, uniforms)); err != nil {
 		return CustomMaterial{}, fmt.Errorf("Selena material %s: %w", res.Layout.Material, err)

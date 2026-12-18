@@ -140,6 +140,12 @@ func objectProofSchemaMatchesType(t reflect.Type) bool {
 		{"RoughnessMap", reflect.TypeFor[string](), "json:\"roughnessMap,omitempty\""},
 		{"MetalnessMap", reflect.TypeFor[string](), "json:\"metalnessMap,omitempty\""},
 		{"OcclusionMap", reflect.TypeFor[string](), "json:\"occlusionMap,omitempty\""},
+		{"ORMMap", reflect.TypeFor[string](), "json:\"ormMap,omitempty\""},
+		{"HeightMap", reflect.TypeFor[string](), "json:\"heightMap,omitempty\""},
+		{"SpecularIntensityMap", reflect.TypeFor[string](), "json:\"specularIntensityMap,omitempty\""},
+		{"SpecularColorMap", reflect.TypeFor[string](), "json:\"specularColorMap,omitempty\""},
+		{"NeuralBRDF", reflect.TypeFor[string](), "json:\"neuralBRDF,omitempty\""},
+		{"ParallaxScale", reflect.TypeFor[float64](), "json:\"parallaxScale,omitempty\""},
 		{"EmissiveMap", reflect.TypeFor[string](), "json:\"emissiveMap,omitempty\""},
 		{"AlphaCutoff", reflect.TypeFor[AlphaCutoff](), "json:\"alphaCutoff,omitzero\""},
 		{"RimColor", reflect.TypeFor[*[3]float64](), "json:\"rimColor,omitempty\""},
@@ -203,6 +209,10 @@ func materialTextureDescriptorsProofSchemaMatchesType(t reflect.Type) bool {
 		{"Occlusion", reflect.TypeFor[TextureDescriptor](), "json:\"occlusion,omitzero\""},
 		{"Emissive", reflect.TypeFor[TextureDescriptor](), "json:\"emissive,omitzero\""},
 		{"Thickness", reflect.TypeFor[TextureDescriptor](), "json:\"thickness,omitzero\""},
+		{"ORM", reflect.TypeFor[TextureDescriptor](), "json:\"orm,omitzero\""},
+		{"Height", reflect.TypeFor[TextureDescriptor](), "json:\"height,omitzero\""},
+		{"SpecularIntensity", reflect.TypeFor[TextureDescriptor](), "json:\"specularIntensity,omitzero\""},
+		{"SpecularColor", reflect.TypeFor[TextureDescriptor](), "json:\"specularColor,omitzero\""},
 		{"Data", reflect.TypeFor[map[string]TextureDescriptor](), "json:\"data,omitempty\""},
 	}
 	if t.NumField() != len(fields) {
@@ -659,6 +669,24 @@ func provenObjectFieldsEqual(a, b *ObjectIR, omitted objectProofOmissions) bool 
 	if a.OcclusionMap != b.OcclusionMap {
 		return false
 	}
+	if a.ORMMap != b.ORMMap {
+		return false
+	}
+	if a.HeightMap != b.HeightMap {
+		return false
+	}
+	if a.SpecularIntensityMap != b.SpecularIntensityMap {
+		return false
+	}
+	if a.SpecularColorMap != b.SpecularColorMap {
+		return false
+	}
+	if a.NeuralBRDF != b.NeuralBRDF {
+		return false
+	}
+	if !provenFloatEqual(a.ParallaxScale, b.ParallaxScale) {
+		return false
+	}
 	if a.EmissiveMap != b.EmissiveMap {
 		return false
 	}
@@ -764,6 +792,18 @@ func provenMaterialTextureDescriptorsEqual(a, b *MaterialTextureDescriptors) boo
 		return false
 	}
 	if !provenTextureDescriptorEqual(&a.Thickness, &b.Thickness) {
+		return false
+	}
+	if !provenTextureDescriptorEqual(&a.ORM, &b.ORM) {
+		return false
+	}
+	if !provenTextureDescriptorEqual(&a.Height, &b.Height) {
+		return false
+	}
+	if !provenTextureDescriptorEqual(&a.SpecularIntensity, &b.SpecularIntensity) {
+		return false
+	}
+	if !provenTextureDescriptorEqual(&a.SpecularColor, &b.SpecularColor) {
 		return false
 	}
 	if a.Data != nil || b.Data != nil {

@@ -17,6 +17,7 @@ const (
 	LazyFeatureGPUBVH           = scenechunks.GPUBVH
 	LazyFeatureGI               = scenechunks.GI
 	LazyFeaturePathTracer       = scenechunks.PathTracer
+	LazyFeatureNeuralML         = scenechunks.NeuralML
 	LazyFeatureElioVFX          = scenechunks.ElioVFX
 	LazyFeatureElioSynth        = scenechunks.ElioSynth
 	LazyFeatureWorldStream      = scenechunks.WorldStream
@@ -39,7 +40,14 @@ type VisBufferConfig struct {
 	HiZOcclusion        bool `json:"hiZOcclusion,omitempty"`
 	MeshletMaxVertices  int  `json:"meshletMaxVertices,omitempty"`
 	MeshletMaxTriangles int  `json:"meshletMaxTriangles,omitempty"`
-	ForwardFallback     bool `json:"forwardFallback,omitempty"`
+	// DAGURL loads a same-origin meshlet.WriteDAG asset in world space.
+	// Its material IDs index the scene palette. Regular draws remain available
+	// while loading and on devices that use the forward fallback.
+	DAGURL string `json:"dagURL,omitempty"`
+	// LODErrorPixels selects a common cut for each instance of a meshlet
+	// hierarchy. Zero draws the finest available level.
+	LODErrorPixels  float64 `json:"lodErrorPixels,omitempty"`
+	ForwardFallback bool    `json:"forwardFallback,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into visibility-buffer rendering.
@@ -121,6 +129,10 @@ type PathTracerConfig struct {
 	ReSTIRDI        bool `json:"restirDI,omitempty"`
 	ReSTIRGI        bool `json:"restirGI,omitempty"`
 	SVGF            bool `json:"svgf,omitempty"`
+	// NeuralDenoise enables the trained reconstruction pass after indirect lighting.
+	// DenoiseModel is the URL of a 16→32→16→4 neural_denoise MLL file.
+	NeuralDenoise bool   `json:"neuralDenoise,omitempty"`
+	DenoiseModel  string `json:"denoiseModel,omitempty"`
 }
 
 // IsEnabled reports whether c explicitly opts into the progressive path tracer.
@@ -245,6 +257,7 @@ type LazyFeatureFlags struct {
 	GPUBVH           bool `json:"gpu-bvh,omitempty"`
 	GI               bool `json:"gi,omitempty"`
 	PathTracer       bool `json:"pathtracer,omitempty"`
+	NeuralML         bool `json:"neural-ml,omitempty"`
 	ElioVFX          bool `json:"elio-vfx,omitempty"`
 	ElioSynth        bool `json:"elio-synth,omitempty"`
 	WorldStream      bool `json:"world-stream,omitempty"`
@@ -260,6 +273,7 @@ func (f LazyFeatureFlags) Any() bool {
 		f.GPUBVH ||
 		f.GI ||
 		f.PathTracer ||
+		f.NeuralML ||
 		f.ElioVFX ||
 		f.ElioSynth ||
 		f.WorldStream ||
@@ -283,6 +297,8 @@ func (f LazyFeatureFlags) Has(key string) bool {
 		return f.GI
 	case LazyFeaturePathTracer:
 		return f.PathTracer
+	case LazyFeatureNeuralML:
+		return f.NeuralML
 	case LazyFeatureElioVFX, "eliovfx":
 		return f.ElioVFX
 	case LazyFeatureElioSynth, "eliosynth":
@@ -306,6 +322,7 @@ func (f LazyFeatureFlags) Merge(other LazyFeatureFlags) LazyFeatureFlags {
 		GPUBVH:           f.GPUBVH || other.GPUBVH,
 		GI:               f.GI || other.GI,
 		PathTracer:       f.PathTracer || other.PathTracer,
+		NeuralML:         f.NeuralML || other.NeuralML,
 		ElioVFX:          f.ElioVFX || other.ElioVFX,
 		ElioSynth:        f.ElioSynth || other.ElioSynth,
 		WorldStream:      f.WorldStream || other.WorldStream,
@@ -338,6 +355,7 @@ func (f LazyFeatureFlags) Map() map[string]bool {
 		LazyFeatureGPUBVH:           f.GPUBVH,
 		LazyFeatureGI:               f.GI,
 		LazyFeaturePathTracer:       f.PathTracer,
+		LazyFeatureNeuralML:         f.NeuralML,
 		LazyFeatureElioVFX:          f.ElioVFX,
 		LazyFeatureElioSynth:        f.ElioSynth,
 		LazyFeatureWorldStream:      f.WorldStream,
@@ -402,6 +420,7 @@ type rawLazyPostEffect struct {
 }
 
 type rawLazyNode struct {
+	NeuralBRDF     string          `json:"neuralBRDF"`
 	HairSSS        json.RawMessage `json:"hairSSS"`
 	HairSSSKebab   json.RawMessage `json:"hair-sss"`
 	ElioVFX        json.RawMessage `json:"elioVFX"`
@@ -410,34 +429,59 @@ type rawLazyNode struct {
 	ElioSynthKebab json.RawMessage `json:"elio-synth"`
 }
 
+type rawLazySplat struct {
+	Relight json.RawMessage `json:"relight"`
+}
+
+func (s rawLazySplat) needsRelighting() bool {
+	if len(s.Relight) == 0 {
+		return false
+	}
+	var config SplatRelightConfig
+	return json.Unmarshal(s.Relight, &config) == nil && strings.TrimSpace(config.Model) != ""
+}
+
 type rawLazyEnvelope struct {
-	VisBuffer             json.RawMessage     `json:"visBuffer"`
-	VSM                   json.RawMessage     `json:"vsm"`
-	TAAU                  json.RawMessage     `json:"taau"`
-	HairSSS               json.RawMessage     `json:"hairSSS"`
-	HairSSSKebab          json.RawMessage     `json:"hair-sss"`
-	GPUBVH                json.RawMessage     `json:"gpuBVH"`
-	GPUBVHKebab           json.RawMessage     `json:"gpu-bvh"`
-	GI                    json.RawMessage     `json:"gi"`
-	PathTracer            json.RawMessage     `json:"pathTracer"`
-	ElioVFX               json.RawMessage     `json:"elioVFX"`
-	ElioVFXKebab          json.RawMessage     `json:"elio-vfx"`
-	ElioSynth             json.RawMessage     `json:"elioSynth"`
-	ElioSynthKebab        json.RawMessage     `json:"elio-synth"`
-	FloatingOrigin        json.RawMessage     `json:"floatingOrigin"`
-	FloatingOriginKebab   json.RawMessage     `json:"floating-origin"`
-	WorldStream           json.RawMessage     `json:"worldStream"`
-	WorldStreamKebab      json.RawMessage     `json:"world-stream"`
-	PipelineIDBCache      json.RawMessage     `json:"pipelineIDBCache"`
-	PipelineIDBCacheKebab json.RawMessage     `json:"pipeline-idb-cache"`
-	AreaLights            []AreaLight         `json:"areaLights"`
-	PostEffects           []rawLazyPostEffect `json:"postEffects"`
-	PostFX                []rawLazyPostEffect `json:"postFX"`
-	Materials             []rawLazyNode       `json:"materials"`
-	Objects               []rawLazyNode       `json:"objects"`
-	ComputeParticles      []rawLazyNode       `json:"computeParticles"`
-	Environment           *rawLazyEnvelope    `json:"environment"`
-	Scene                 *rawLazyEnvelope    `json:"scene"`
+	Sky *struct {
+		Mode      string `json:"mode"`
+		NeuralIBL string `json:"neuralIBL"`
+	} `json:"sky"`
+	Splats []rawLazySplat `json:"splats"`
+	Nodes  []struct {
+		Splat rawLazySplat `json:"splat"`
+	} `json:"nodes"`
+	VisBuffer             json.RawMessage `json:"visBuffer"`
+	VSM                   json.RawMessage `json:"vsm"`
+	TAAU                  json.RawMessage `json:"taau"`
+	HairSSS               json.RawMessage `json:"hairSSS"`
+	HairSSSKebab          json.RawMessage `json:"hair-sss"`
+	GPUBVH                json.RawMessage `json:"gpuBVH"`
+	GPUBVHKebab           json.RawMessage `json:"gpu-bvh"`
+	GI                    json.RawMessage `json:"gi"`
+	PathTracer            json.RawMessage `json:"pathTracer"`
+	ElioVFX               json.RawMessage `json:"elioVFX"`
+	ElioVFXKebab          json.RawMessage `json:"elio-vfx"`
+	ElioSynth             json.RawMessage `json:"elioSynth"`
+	ElioSynthKebab        json.RawMessage `json:"elio-synth"`
+	FloatingOrigin        json.RawMessage `json:"floatingOrigin"`
+	FloatingOriginKebab   json.RawMessage `json:"floating-origin"`
+	WorldStream           json.RawMessage `json:"worldStream"`
+	WorldStreamKebab      json.RawMessage `json:"world-stream"`
+	PipelineIDBCache      json.RawMessage `json:"pipelineIDBCache"`
+	PipelineIDBCacheKebab json.RawMessage `json:"pipeline-idb-cache"`
+	AreaLights            []AreaLight     `json:"areaLights"`
+	Lights                []struct {
+		Kind string `json:"kind"`
+	} `json:"lights"`
+	PostEffects      []rawLazyPostEffect `json:"postEffects"`
+	PostFX           []rawLazyPostEffect `json:"postFX"`
+	Materials        []rawLazyNode       `json:"materials"`
+	Models           []rawLazyNode       `json:"models"`
+	Instances        []rawLazyNode       `json:"instancedMeshes"`
+	Objects          []rawLazyNode       `json:"objects"`
+	ComputeParticles []rawLazyNode       `json:"computeParticles"`
+	Environment      *rawLazyEnvelope    `json:"environment"`
+	Scene            *rawLazyEnvelope    `json:"scene"`
 }
 
 func parseLazyEnvelope(env *rawLazyEnvelope) LazyFeatures {
@@ -469,6 +513,12 @@ func parseLazyEnvelope(env *rawLazyEnvelope) LazyFeatures {
 		out.HairSSS = cfg
 		out.Flags.HairSSS = true
 	}
+	for _, light := range env.Lights {
+		if light.Kind == "rect-area" {
+			out.Flags.HairSSS = true
+			break
+		}
+	}
 	if len(env.AreaLights) > 0 {
 		out.AreaLights = normalizeAreaLights(env.AreaLights)
 		out.Flags.HairSSS = true
@@ -485,6 +535,33 @@ func parseLazyEnvelope(env *rawLazyEnvelope) LazyFeatures {
 	if cfg, ok := decodeOptInConfig[PathTracerConfig](env.PathTracer, func(c *PathTracerConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {
 		out.PathTracer = cfg
 		out.Flags.PathTracer = true
+		out.Flags.NeuralML = cfg.NeuralDenoise && strings.TrimSpace(cfg.DenoiseModel) != ""
+	}
+	if sky := env.Sky; sky != nil && strings.EqualFold(strings.TrimSpace(sky.Mode), "physical") && strings.TrimSpace(sky.NeuralIBL) != "" {
+		out.Flags.NeuralML = true
+	}
+	for _, group := range [][]rawLazyNode{env.Materials, env.Objects, env.Models, env.Instances} {
+		for _, m := range group {
+			if strings.TrimSpace(m.NeuralBRDF) != "" {
+				out.Flags.NeuralML = true
+				break
+			}
+		}
+		if out.Flags.NeuralML {
+			break
+		}
+	}
+	for _, splat := range env.Splats {
+		if splat.needsRelighting() {
+			out.Flags.NeuralML = true
+			break
+		}
+	}
+	for _, node := range env.Nodes {
+		if node.Splat.needsRelighting() {
+			out.Flags.NeuralML = true
+			break
+		}
 	}
 
 	if cfg, ok := decodeOptInConfigTwo[ElioVFXConfig](env.ElioVFX, env.ElioVFXKebab, func(c *ElioVFXConfig) { c.Enabled = true }); ok && cfg.IsEnabled() {

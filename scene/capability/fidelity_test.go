@@ -192,6 +192,7 @@ const (
 	motionBlurWebGPUPath = "../../client/runtime/scene3d/motion-blur-wgpu.ts"
 	motionBlurWebGLPath  = "../../client/runtime/scene3d/motion-blur-gl.ts"
 	taaWebGPUPath        = "../../client/runtime/scene3d/taa-wgpu.ts"
+	taaWebGLPath         = "../../client/runtime/scene3d/taa-motion-gl.ts"
 )
 
 // TestFidelityLabelsMatchRendererSource reads every renderer shader and checks
@@ -325,18 +326,20 @@ func TestFidelityLabelsMatchRendererSource(t *testing.T) {
 		core(gpuSrc.path, gpuSrc.text, "subsurface").
 		assertAgrees("Material subsurface mask drives opt-in screen-space separable SSS diffusion; direct lighting stays opaque without hairSSS.")
 
-	// Object motion blur. WebGPU adds a velocity for each retained or skinned
-	// mesh that moved, but not for instanced batches or crowds. WebGL2 has no
-	// per-object velocity input at all, so only the camera blurs.
+	// Retained and skinned movers supply velocities to both renderers.
 	lobeEvidenceFor(t, LobeObjectMotionBlur, BackendWebGPU).
 		core(motionBlurWebGPUPath, mbGPU, "motion.velocityView").
 		core(taaWebGPUPath, taa, "function taaDrawMovers(").
 		standIn(taaWebGPUPath, taa, "(!obj.retainedGeometry && !skin)").
 		full(taaWebGPUPath, taa, "taaDrawInstanceMovers").
 		assertAgrees("Moving retained and skinned meshes add their own velocity; instanced batches and crowds blur with the camera only.")
+	taaGL := readRenderer(t, taaWebGLPath)
 	lobeEvidenceFor(t, LobeObjectMotionBlur, BackendWebGL).
-		core(motionBlurWebGLPath, mbGL, "velocityView").
-		assertAgrees("The WebGL2 blur reprojects depth through the previous camera and reads no per-object velocity, so a moving object on a still camera stays sharp.")
+		core(motionBlurWebGLPath, mbGL, "frame.velocityView", "u_movers", "mover.b - surfaceW").
+		core(taaWebGLPath, taaGL, "sceneWebGLMotionDrawOne(", "sceneWebGLMotionDrawInstanced(").
+		standIn(taaWebGLPath, taaGL, "!obj.retainedGeometry && !joints").
+		full(taaWebGLPath, taaGL, "sceneWebGLMotionDrawCrowds(").
+		assertAgrees("Moving retained and skinned meshes supply velocities. Procedural crowds still use camera motion.")
 
 	// Every label in the table must carry a reading above: compare the pairs
 	// assertAgrees recorded with every lobe on both backends.

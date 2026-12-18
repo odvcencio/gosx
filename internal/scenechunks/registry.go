@@ -16,6 +16,7 @@ const (
 	GPUBVH           = "gpu-bvh"
 	GI               = "gi"
 	PathTracer       = "pathtracer"
+	NeuralML         = "neural-ml"
 	ElioVFX          = "elio-vfx"
 	ElioSynth        = "elio-synth"
 	WorldStream      = "world-stream"
@@ -30,7 +31,7 @@ type Spec struct {
 	DataAttr, IntegrityAttr, DatasetKey, IntegrityKey string
 	APIKey, AltAPIKey, Content                        string
 	Sources                                           []string
-	// LegacyOrder preserves the public eleven-feature flag order; zero is excluded.
+	// LegacyOrder preserves the public feature flag order; zero is excluded.
 	LegacyOrder int
 	// DemandOrder preserves the optional runtime's demand-load order.
 	DemandOrder int
@@ -64,12 +65,14 @@ func specs() []Spec {
 				"bootstrap-src/15a1-scene-texture-budget.ts",
 				"bootstrap-src/16c3-scene-data-texture-shims.ts",
 				"bootstrap-src/16e-scene-webgl-legacy.ts",
+				"../runtime/scene3d/webgl-material.ts",
 				"../runtime/scene3d/webgl-brdf.ts",
 				"../runtime/scene3d/webgl-transmission.ts",
 				"../runtime/scene3d/webgl-detail.ts",
 				"../runtime/scene3d/webgl-selena-surface.ts",
 				"../runtime/scene3d/webgl-points.ts",
 				"../runtime/scene3d/webgl-vao-ubo.ts",
+				"../runtime/scene3d/webgl-textures.ts",
 				"../runtime/scene3d/webgl.ts",
 				"../runtime/scene3d/webgl-ocean.ts",
 				"../runtime/scene3d/webgl-reflect.ts",
@@ -95,6 +98,7 @@ func specs() []Spec {
 				"bootstrap-src/26e-feature-scene3d-webgpu-prefix.ts",
 				"bootstrap-src/26e1-feature-scene3d-webgpu-compute-bridge.ts",
 				"bootstrap-src/16c3-scene-data-texture-shims.ts",
+				"../runtime/scene3d/webgpu-material.ts",
 				"../runtime/scene3d/webgpu-brdf.ts",
 				"../runtime/scene3d/webgpu-probes.ts",
 				"../runtime/scene3d/webgpu-clustered-lights.ts",
@@ -107,12 +111,15 @@ func specs() []Spec {
 				"../runtime/scene3d/webgpu-shadows.ts",
 				"../runtime/scene3d/webgpu-shadow-atlas.ts",
 				"../runtime/scene3d/webgpu-helpers.ts",
+				"../runtime/scene3d/webgpu-inspector.ts",
+				"../runtime/scene3d/webgpu-timing.ts",
 				"../runtime/scene3d/webgpu-passes.ts",
 				"../runtime/scene3d/webgpu-lazy-feature-dispatch.ts",
 				"../runtime/scene3d/webgpu-selena-post.ts",
 				"../runtime/scene3d/webgpu-post-shaders.ts",
 				"../runtime/scene3d/webgpu-compose-present-shader.ts",
 				"../runtime/scene3d/webgpu-bloom-bright-shader.ts",
+				"../runtime/scene3d/webgpu-textures.ts",
 				"../runtime/scene3d/webgpu.ts",
 				"bootstrap-src/16a1-scene-webgpu-selena-uniforms.ts",
 				"../runtime/scene3d/webgpu-ocean.ts",
@@ -271,8 +278,9 @@ func specs() []Spec {
 			chunk(Deformable, "__gosx_scene3d_deformable_api", "", "deformables", 0, 0, true,
 				"../runtime/scene3d/deformable-wgpu.ts",
 				"../runtime/scene3d/deformable-host-wgpu.ts"),
-			chunk("neural-ml", "__gosx_scene3d_neural_mll_api", "", "neural ML shaders (MLL decoder, denoiser, NRC, BRDF, IBL, splat relight)", 0, 0, true,
+			chunk(NeuralML, "__gosx_scene3d_neural_mll_api", "", "neural denoising, material, sky or splat model", 12, 20, true,
 				"../runtime/scene3d/neural-mll-wgpu.ts",
+				"../runtime/scene3d/ml-shader-wgpu.ts",
 				"../runtime/scene3d/neural-denoise-wgpu.ts",
 				"../runtime/scene3d/neural-radiance-cache-wgpu.ts",
 				"../runtime/scene3d/splat-relight-wgsl.ts",

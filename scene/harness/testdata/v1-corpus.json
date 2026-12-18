@@ -151,11 +151,15 @@
     },
     {
       "id": "desktop-gizmo-commit",
-      "state": "blocked",
+      "state": "enforced",
       "requirement": "Fly, pointer-lock, object-drag, and transform-gizmo commit behavior has one end-to-end proof.",
       "targetBackends": ["webgpu", "webgl2"],
-      "ciOwners": [],
-      "evidence": []
+      "ciOwners": [
+        {"label": "scene3d-v1-browser-renderer-proof", "job": "scene3d-v1-browser-renderer-proof", "step": "Run Scene3D desktop browser proof", "command": "node client/js/testdata/scene3d-desktop-browser.cts \"$GITHUB_WORKSPACE\" \"$RUNNER_TEMP/gosx-cubic-proof/desktop\""}
+      ],
+      "evidence": [
+        {"kind": "browser-e2e", "path": "client/js/testdata/scene3d-desktop-browser.cts", "contains": "desktop-flight-drag-and-gizmo", "backends": ["webgpu", "webgl2"], "ciLabel": "scene3d-v1-browser-renderer-proof"}
+      ]
     },
     {
       "id": "ordered-post-custom-uniforms",
@@ -209,11 +213,15 @@
     },
     {
       "id": "scene-p95-budget-route",
-      "state": "blocked",
+      "state": "enforced",
       "requirement": "A release-pinned Scene3D corpus route records p95 and p99 frame evidence under budgets.",
       "targetBackends": ["webgpu", "webgl2"],
-      "ciOwners": [],
-      "evidence": []
+      "ciOwners": [
+        {"label": "water-webgpu-certification", "job": "water-webgpu-certification", "step": "Run Scene3D hardware corpus", "command": "node scripts/scene3d-browser-proof.mts --release=\"$GITHUB_SHA\" --frames=1800 --out=\"$RUNNER_TEMP/gosx-scene3d-hardware\""}
+      ],
+      "evidence": [
+        {"kind": "hardware", "path": "scripts/scene3d-browser-proof.mts", "contains": "verifySceneFrameEvidence", "backends": ["webgpu", "webgl2"], "ciLabel": "water-webgpu-certification"}
+      ]
     },
     {
       "id": "generic-adapter-command-envelope",

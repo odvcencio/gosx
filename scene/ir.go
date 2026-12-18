@@ -181,6 +181,12 @@ type IRMaterial struct {
 	RoughnessMap            string                       `json:"roughnessMap,omitempty"`
 	MetalnessMap            string                       `json:"metalnessMap,omitempty"`
 	OcclusionMap            string                       `json:"occlusionMap,omitempty"`
+	ORMMap                  string                       `json:"ormMap,omitempty"`
+	HeightMap               string                       `json:"heightMap,omitempty"`
+	SpecularIntensityMap    string                       `json:"specularIntensityMap,omitempty"`
+	SpecularColorMap        string                       `json:"specularColorMap,omitempty"`
+	NeuralBRDF              string                       `json:"neuralBRDF,omitempty"`
+	ParallaxScale           float64                      `json:"parallaxScale,omitempty"`
 	EmissiveMap             string                       `json:"emissiveMap,omitempty"`
 	Detail                  *Detail                      `json:"detail,omitempty"`
 	AlphaCutoff             AlphaCutoff                  `json:"alphaCutoff,omitzero"`
@@ -252,6 +258,12 @@ type IRMaterialVariant struct {
 	RoughnessMap            string                     `json:"roughnessMap,omitempty"`
 	MetalnessMap            string                     `json:"metalnessMap,omitempty"`
 	OcclusionMap            string                     `json:"occlusionMap,omitempty"`
+	ORMMap                  string                     `json:"ormMap,omitempty"`
+	HeightMap               string                     `json:"heightMap,omitempty"`
+	SpecularIntensityMap    string                     `json:"specularIntensityMap,omitempty"`
+	SpecularColorMap        string                     `json:"specularColorMap,omitempty"`
+	NeuralBRDF              string                     `json:"neuralBRDF,omitempty"`
+	ParallaxScale           float64                    `json:"parallaxScale,omitempty"`
 	EmissiveMap             string                     `json:"emissiveMap,omitempty"`
 	AlphaCutoff             AlphaCutoff                `json:"alphaCutoff,omitzero"`
 	TextureDescriptors      MaterialTextureDescriptors `json:"textureDescriptors,omitzero"`
@@ -1231,6 +1243,12 @@ func materialFromObjectIR(object ObjectIR) IRMaterial {
 		RoughnessMap:            object.RoughnessMap,
 		MetalnessMap:            object.MetalnessMap,
 		OcclusionMap:            object.OcclusionMap,
+		ORMMap:                  object.ORMMap,
+		HeightMap:               object.HeightMap,
+		SpecularIntensityMap:    object.SpecularIntensityMap,
+		SpecularColorMap:        object.SpecularColorMap,
+		NeuralBRDF:              object.NeuralBRDF,
+		ParallaxScale:           object.ParallaxScale,
 		EmissiveMap:             object.EmissiveMap,
 		Detail:                  cloneDetail(object.Detail),
 		AlphaCutoff:             object.AlphaCutoff,
@@ -1300,6 +1318,12 @@ func materialFromInstancedIR(mesh InstancedMeshIR) IRMaterial {
 		RoughnessMap:            mesh.RoughnessMap,
 		MetalnessMap:            mesh.MetalnessMap,
 		OcclusionMap:            mesh.OcclusionMap,
+		ORMMap:                  mesh.ORMMap,
+		HeightMap:               mesh.HeightMap,
+		SpecularIntensityMap:    mesh.SpecularIntensityMap,
+		SpecularColorMap:        mesh.SpecularColorMap,
+		NeuralBRDF:              mesh.NeuralBRDF,
+		ParallaxScale:           mesh.ParallaxScale,
 		EmissiveMap:             mesh.EmissiveMap,
 		Detail:                  cloneDetail(mesh.Detail),
 		AlphaCutoff:             mesh.AlphaCutoff,

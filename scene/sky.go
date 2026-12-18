@@ -21,6 +21,10 @@ type Sky struct {
 	// fallback colors match what the browser draws.
 	Mode   string     `json:"mode,omitempty"`
 	Clouds *SkyClouds `json:"clouds,omitempty"`
+	// NeuralIBL is an optional sky_ibl .mll model for physical skies on
+	// WebGPU. It supplies diffuse and specular lighting when the scene has
+	// no baked Environment.IBL. The background still uses the physical sky.
+	NeuralIBL string `json:"neuralIBL,omitempty"`
 	// Gradient stops. HorizonColor also serves as the degrade target for
 	// backends that cannot draw the environment mode.
 	TopColor     string `json:"topColor,omitempty"`
@@ -91,6 +95,7 @@ func normalizeSky(s *Sky) *Sky {
 		Intensity:    s.Intensity,
 	}
 	if out.Mode == "physical" {
+		out.NeuralIBL = strings.TrimSpace(s.NeuralIBL)
 		out.SunDirection = normalizeSunDirection(s.SunDirection)
 		out.Turbidity = clampSkyParam(s.Turbidity, 1, 20)
 		out.Rayleigh = clampSkyParam(s.Rayleigh, 0, 8)

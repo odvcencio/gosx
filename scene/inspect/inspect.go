@@ -170,19 +170,42 @@ func InspectDocumentWithOptions(path string, doc sceneschema.Document, validatio
 		}
 	}
 
+	addMaps := func(id, docPath string, slots ...materialMap) {
+		for _, slot := range slots {
+			if strings.TrimSpace(slot.src) == "" {
+				continue
+			}
+			name := slot.key
+			if name == "texture" {
+				name = "textureMap"
+			}
+			addFeature("material." + name)
+			addAsset(slot.src, id, docPath+"."+slot.key)
+			report.Assets.Textures++
+			report.Memory.TextureBytes += defaultTextureBytes
+		}
+	}
+
 	for index, object := range doc.Objects {
 		docPath := fmt.Sprintf("objects[%d]", index)
 		kind := normalizeKind(object.Kind, "object")
 		addFeature("geometry." + kind)
 		report.Memory.GeometryBytes += objectGeometryBytes(object)
-		report.Memory.TextureBytes += materialTextureBytes(object.Texture, object.NormalMap, object.RoughnessMap, object.MetalnessMap, object.EmissiveMap, object.ThicknessMap)
-		addMaterialFeatures(addFeature, object.Texture, object.NormalMap, object.RoughnessMap, object.MetalnessMap, object.EmissiveMap, object.ThicknessMap)
-		addAsset(object.Texture, object.ID, docPath+".texture")
-		addAsset(object.NormalMap, object.ID, docPath+".normalMap")
-		addAsset(object.ThicknessMap, object.ID, docPath+".thicknessMap")
-		addAsset(object.RoughnessMap, object.ID, docPath+".roughnessMap")
-		addAsset(object.MetalnessMap, object.ID, docPath+".metalnessMap")
-		addAsset(object.EmissiveMap, object.ID, docPath+".emissiveMap")
+		addMaps(object.ID, docPath,
+			materialMap{"texture", object.Texture}, materialMap{"normalMap", object.NormalMap},
+			materialMap{"roughnessMap", object.RoughnessMap}, materialMap{"metalnessMap", object.MetalnessMap},
+			materialMap{"occlusionMap", object.OcclusionMap}, materialMap{"emissiveMap", object.EmissiveMap},
+			materialMap{"ormMap", object.ORMMap}, materialMap{"heightMap", object.HeightMap},
+			materialMap{"specularIntensityMap", object.SpecularIntensityMap}, materialMap{"specularColorMap", object.SpecularColorMap},
+			materialMap{"thicknessMap", object.ThicknessMap}, materialMap{"clearcoatRoughnessMap", object.ClearcoatRoughnessMap},
+			materialMap{"clearcoatNormalMap", object.ClearcoatNormalMap}, materialMap{"sheenColorMap", object.SheenColorMap},
+			materialMap{"sheenRoughnessMap", object.SheenRoughnessMap}, materialMap{"transmissionMap", object.TransmissionMap},
+			materialMap{"iridescenceThicknessMap", object.IridescenceThicknessMap}, materialMap{"anisotropyMap", object.AnisotropyMap},
+		)
+		if object.NeuralBRDF != "" {
+			addFeature("material.neuralBRDF")
+			addAsset(object.NeuralBRDF, object.ID, docPath+".neuralBRDF")
+		}
 		if object.CustomVertexWGSL != "" || object.CustomFragmentWGSL != "" {
 			addFeature("material.customWGSL")
 			report.Assets.Shaders++
@@ -206,6 +229,21 @@ func InspectDocumentWithOptions(path string, doc sceneschema.Document, validatio
 		} else if strings.EqualFold(filepath.Ext(stripQuery(model.Src)), ".gltf") {
 			addFeature("asset.gltf")
 		}
+		addMaps(model.ID, docPath,
+			materialMap{"texture", model.Texture}, materialMap{"normalMap", model.NormalMap},
+			materialMap{"roughnessMap", model.RoughnessMap}, materialMap{"metalnessMap", model.MetalnessMap},
+			materialMap{"occlusionMap", model.OcclusionMap}, materialMap{"emissiveMap", model.EmissiveMap},
+			materialMap{"ormMap", model.ORMMap}, materialMap{"heightMap", model.HeightMap},
+			materialMap{"specularIntensityMap", model.SpecularIntensityMap}, materialMap{"specularColorMap", model.SpecularColorMap},
+			materialMap{"thicknessMap", model.ThicknessMap}, materialMap{"clearcoatRoughnessMap", model.ClearcoatRoughnessMap},
+			materialMap{"clearcoatNormalMap", model.ClearcoatNormalMap}, materialMap{"sheenColorMap", model.SheenColorMap},
+			materialMap{"sheenRoughnessMap", model.SheenRoughnessMap}, materialMap{"transmissionMap", model.TransmissionMap},
+			materialMap{"iridescenceThicknessMap", model.IridescenceThicknessMap}, materialMap{"anisotropyMap", model.AnisotropyMap},
+		)
+		if model.NeuralBRDF != "" {
+			addFeature("material.neuralBRDF")
+			addAsset(model.NeuralBRDF, model.ID, docPath+".neuralBRDF")
+		}
 		if texCount := inspectShaderLayoutAssets(model.ShaderLayout, model.ID, docPath, addAsset, addFeature); texCount > 0 {
 			report.Assets.Textures += texCount
 			report.Memory.TextureBytes += int64(texCount) * defaultTextureBytes
@@ -222,6 +260,21 @@ func InspectDocumentWithOptions(path string, doc sceneschema.Document, validatio
 		addFeature("geometry." + kind)
 		report.Memory.GeometryBytes += primitiveGeometryBytes(kind, mesh.Segments, mesh.RadialSegments, mesh.TubularSegments)
 		report.Memory.InstanceBytes += int64(maxInt(mesh.Count, len(mesh.Transforms)/16)) * 64
+		addMaps(mesh.ID, docPath,
+			materialMap{"texture", mesh.Texture}, materialMap{"normalMap", mesh.NormalMap},
+			materialMap{"roughnessMap", mesh.RoughnessMap}, materialMap{"metalnessMap", mesh.MetalnessMap},
+			materialMap{"occlusionMap", mesh.OcclusionMap}, materialMap{"emissiveMap", mesh.EmissiveMap},
+			materialMap{"ormMap", mesh.ORMMap}, materialMap{"heightMap", mesh.HeightMap},
+			materialMap{"specularIntensityMap", mesh.SpecularIntensityMap}, materialMap{"specularColorMap", mesh.SpecularColorMap},
+			materialMap{"thicknessMap", mesh.ThicknessMap}, materialMap{"clearcoatRoughnessMap", mesh.ClearcoatRoughnessMap},
+			materialMap{"clearcoatNormalMap", mesh.ClearcoatNormalMap}, materialMap{"sheenColorMap", mesh.SheenColorMap},
+			materialMap{"sheenRoughnessMap", mesh.SheenRoughnessMap}, materialMap{"transmissionMap", mesh.TransmissionMap},
+			materialMap{"iridescenceThicknessMap", mesh.IridescenceThicknessMap}, materialMap{"anisotropyMap", mesh.AnisotropyMap},
+		)
+		if mesh.NeuralBRDF != "" {
+			addFeature("material.neuralBRDF")
+			addAsset(mesh.NeuralBRDF, mesh.ID, docPath+".neuralBRDF")
+		}
 		if texCount := inspectShaderLayoutAssets(mesh.ShaderLayout, mesh.ID, docPath, addAsset, addFeature); texCount > 0 {
 			report.Assets.Textures += texCount
 			report.Memory.TextureBytes += int64(texCount) * defaultTextureBytes
@@ -233,6 +286,17 @@ func InspectDocumentWithOptions(path string, doc sceneschema.Document, validatio
 		report.Assets.Models++
 		report.Memory.InstanceBytes += int64(len(mesh.Instances)) * 64
 		addAsset(mesh.Src, mesh.ID, docPath+".src")
+		addMaps(mesh.ID, docPath,
+			materialMap{"texture", mesh.Texture}, materialMap{"normalMap", mesh.NormalMap},
+			materialMap{"roughnessMap", mesh.RoughnessMap}, materialMap{"metalnessMap", mesh.MetalnessMap},
+			materialMap{"occlusionMap", mesh.OcclusionMap}, materialMap{"emissiveMap", mesh.EmissiveMap},
+			materialMap{"ormMap", mesh.ORMMap}, materialMap{"heightMap", mesh.HeightMap},
+			materialMap{"specularIntensityMap", mesh.SpecularIntensityMap}, materialMap{"specularColorMap", mesh.SpecularColorMap},
+		)
+		if mesh.NeuralBRDF != "" {
+			addFeature("material.neuralBRDF")
+			addAsset(mesh.NeuralBRDF, mesh.ID, docPath+".neuralBRDF")
+		}
 		if texCount := inspectShaderLayoutAssets(mesh.ShaderLayout, mesh.ID, docPath, addAsset, addFeature); texCount > 0 {
 			report.Assets.Textures += texCount
 			report.Memory.TextureBytes += int64(texCount) * defaultTextureBytes
@@ -367,7 +431,6 @@ func InspectDocumentWithOptions(path string, doc sceneschema.Document, validatio
 		}
 	}
 
-	report.Assets.Textures += materialAssetTextureCount(doc.Objects)
 	sort.Strings(report.Assets.Sources)
 	report.Memory.TotalGPUBytes = report.Memory.GeometryBytes + report.Memory.InstanceBytes + report.Memory.PointBytes + report.Memory.ParticleBytes + report.Memory.TextureBytes + report.Memory.HTMLTextureBytes + report.Memory.ShadowBytes + report.Memory.PostFXBytes
 	report.Surface.EstimatedUploadCount = len(report.Assets.Sources) + report.Surface.Objects + report.Surface.InstancedMeshes + report.Surface.Points + report.Surface.ComputeParticles
@@ -572,26 +635,7 @@ func polyhedronVertexCount(faces, detail int) int {
 	return faces * cols * cols * 3
 }
 
-func materialTextureBytes(values ...string) int64 {
-	return int64(nonEmptyStringCount(values...)) * defaultTextureBytes
-}
-
-func materialAssetTextureCount(objects []scene.ObjectIR) int {
-	total := 0
-	for _, object := range objects {
-		total += nonEmptyStringCount(object.Texture, object.NormalMap, object.RoughnessMap, object.MetalnessMap, object.EmissiveMap, object.ThicknessMap)
-	}
-	return total
-}
-
-func addMaterialFeatures(add func(string), values ...string) {
-	names := []string{"material.textureMap", "material.normalMap", "material.roughnessMap", "material.metalnessMap", "material.emissiveMap", "material.thicknessMap"}
-	for i, value := range values {
-		if i < len(names) && strings.TrimSpace(value) != "" {
-			add(names[i])
-		}
-	}
-}
+type materialMap struct{ key, src string }
 
 func inspectShaderLayoutAssets(layout map[string]any, ownerID, docPath string, addAsset func(src, id, docPath string), addFeature func(string)) int {
 	if len(layout) == 0 {
@@ -708,16 +752,6 @@ func positionsCount(values []float64) int {
 		return 0
 	}
 	return int(math.Ceil(float64(len(values)) / 3))
-}
-
-func nonEmptyStringCount(values ...string) int {
-	count := 0
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			count++
-		}
-	}
-	return count
 }
 
 func maxInt(a, b int) int {

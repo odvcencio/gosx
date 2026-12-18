@@ -9,43 +9,57 @@ import (
 
 // SplatIR is one Gaussian-splat asset in the SceneIR compatibility payload.
 type SplatIR struct {
-	ID                string             `json:"id"`
-	Src               string             `json:"src"`
-	FallbackPosterURL string             `json:"fallbackPosterUrl,omitempty"`
-	Deformable        *SplatDeformConfig `json:"deformable,omitempty"`
-	UpAxis            string             `json:"upAxis,omitempty"`
-	Opacity           float64            `json:"opacity,omitempty"`
-	SHDegree          int                `json:"shDegree,omitempty"`
-	Tint              string             `json:"tint,omitempty"`
-	ClipMin           *[3]float64        `json:"clipMin,omitempty"`
-	ClipMax           *[3]float64        `json:"clipMax,omitempty"`
-	PointScale        float64            `json:"pointScale,omitempty"`
-	Visible           *bool              `json:"visible,omitempty"`
-	X                 float64            `json:"x,omitempty"`
-	Y                 float64            `json:"y,omitempty"`
-	Z                 float64            `json:"z,omitempty"`
-	RotationX         float64            `json:"rotationX,omitempty"`
-	RotationY         float64            `json:"rotationY,omitempty"`
-	RotationZ         float64            `json:"rotationZ,omitempty"`
-	ScaleX            float64            `json:"scaleX,omitempty"`
-	ScaleY            float64            `json:"scaleY,omitempty"`
-	ScaleZ            float64            `json:"scaleZ,omitempty"`
-	ParentNode        string             `json:"parentNode,omitempty"`
+	ID                string              `json:"id"`
+	Src               string              `json:"src"`
+	FallbackPosterURL string              `json:"fallbackPosterUrl,omitempty"`
+	Deformable        *SplatDeformConfig  `json:"deformable,omitempty"`
+	Relight           *SplatRelightConfig `json:"relight,omitempty"`
+	UpAxis            string              `json:"upAxis,omitempty"`
+	Opacity           float64             `json:"opacity,omitempty"`
+	SHDegree          int                 `json:"shDegree,omitempty"`
+	Tint              string              `json:"tint,omitempty"`
+	ClipMin           *[3]float64         `json:"clipMin,omitempty"`
+	ClipMax           *[3]float64         `json:"clipMax,omitempty"`
+	PointScale        float64             `json:"pointScale,omitempty"`
+	Visible           *bool               `json:"visible,omitempty"`
+	X                 float64             `json:"x,omitempty"`
+	Y                 float64             `json:"y,omitempty"`
+	Z                 float64             `json:"z,omitempty"`
+	RotationX         float64             `json:"rotationX,omitempty"`
+	RotationY         float64             `json:"rotationY,omitempty"`
+	RotationZ         float64             `json:"rotationZ,omitempty"`
+	ScaleX            float64             `json:"scaleX,omitempty"`
+	ScaleY            float64             `json:"scaleY,omitempty"`
+	ScaleZ            float64             `json:"scaleZ,omitempty"`
+	ParentNode        string              `json:"parentNode,omitempty"`
 }
 
 // IRSplatNode describes a Gaussian-splat asset node.
 type IRSplatNode struct {
-	Src               string             `json:"src"`
-	FallbackPosterURL string             `json:"fallbackPosterUrl,omitempty"`
-	Deformable        *SplatDeformConfig `json:"deformable,omitempty"`
-	UpAxis            string             `json:"upAxis,omitempty"`
-	Opacity           float64            `json:"opacity,omitempty"`
-	SHDegree          int                `json:"shDegree,omitempty"`
-	Tint              string             `json:"tint,omitempty"`
-	ClipMin           *[3]float64        `json:"clipMin,omitempty"`
-	ClipMax           *[3]float64        `json:"clipMax,omitempty"`
-	PointScale        float64            `json:"pointScale,omitempty"`
-	Visible           *bool              `json:"visible,omitempty"`
+	Src               string              `json:"src"`
+	FallbackPosterURL string              `json:"fallbackPosterUrl,omitempty"`
+	Deformable        *SplatDeformConfig  `json:"deformable,omitempty"`
+	Relight           *SplatRelightConfig `json:"relight,omitempty"`
+	UpAxis            string              `json:"upAxis,omitempty"`
+	Opacity           float64             `json:"opacity,omitempty"`
+	SHDegree          int                 `json:"shDegree,omitempty"`
+	Tint              string              `json:"tint,omitempty"`
+	ClipMin           *[3]float64         `json:"clipMin,omitempty"`
+	ClipMax           *[3]float64         `json:"clipMax,omitempty"`
+	PointScale        float64             `json:"pointScale,omitempty"`
+	Visible           *bool               `json:"visible,omitempty"`
+}
+
+// SplatRelightConfig bakes a trained model's response into a separate
+// WebGPU color buffer. The source cloud remains available to deformation.
+type SplatRelightConfig struct {
+	Model        string      `json:"model"`
+	IntrinsicMix *float64    `json:"intrinsicMix,omitempty"`
+	SunDirection *[3]float64 `json:"sunDirection,omitempty"`
+	SunColor     *[3]float64 `json:"sunColor,omitempty"`
+	SunIntensity *float64    `json:"sunIntensity,omitempty"`
+	SkyTint      *[3]float64 `json:"skyTint,omitempty"`
+	ShadowFactor *float64    `json:"shadowFactor,omitempty"`
 }
 
 // SplatDeformConfig configures an optional deformable Gaussian-splat surface.
@@ -102,7 +116,7 @@ func splatToIRNode(record SplatIR) IRNode {
 		},
 		Splat: &IRSplatNode{
 			Src: record.Src, UpAxis: record.UpAxis, Opacity: record.Opacity,
-			FallbackPosterURL: record.FallbackPosterURL, Deformable: record.Deformable,
+			FallbackPosterURL: record.FallbackPosterURL, Deformable: record.Deformable, Relight: record.Relight,
 			SHDegree: record.SHDegree, Tint: record.Tint, ClipMin: record.ClipMin,
 			ClipMax: record.ClipMax, PointScale: record.PointScale, Visible: record.Visible,
 		},
@@ -115,6 +129,19 @@ func validateSplat(splat *IRSplatNode) error {
 	}
 	if strings.TrimSpace(splat.Src) == "" {
 		return errors.New("splat source is required")
+	}
+	if r := splat.Relight; r != nil {
+		if strings.TrimSpace(r.Model) == "" {
+			return errors.New("splat relighting requires a model")
+		}
+		for _, unit := range []*float64{r.IntrinsicMix, r.ShadowFactor} {
+			if unit != nil && !(*unit >= 0 && *unit <= 1) {
+				return errors.New("splat intrinsic mix and shadow factor must be in [0, 1]")
+			}
+		}
+		if r.SunIntensity != nil && !(*r.SunIntensity >= 0) {
+			return errors.New("splat sun intensity must be non-negative")
+		}
 	}
 	switch splat.UpAxis {
 	case "", "y", "-y", "z", "-z":

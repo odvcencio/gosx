@@ -53,11 +53,11 @@ type FidelityNote struct {
 // Fidelity holds the label for every lobe on each GPU backend.
 var Fidelity = map[Lobe]map[Backend]FidelityNote{
 	LobeClearcoat: {
-		BackendWebGPU: {Exact, "GGX clearcoat lobe evaluates clearcoatRoughness, clearcoatNormal perturbation and clearcoatNormalScale with energy conservation"},
+		BackendWebGPU: {Exact, "GGX clearcoat lobe evaluates clearcoatRoughness, clearcoatRoughnessMap, clearcoatNormalMap perturbation and clearcoatNormalScale with energy conservation"},
 		BackendWebGL:  {Exact, "GGX clearcoat lobe evaluates clearcoatRoughness, clearcoatRoughnessMap, clearcoatNormalMap perturbation and clearcoatNormalScale with energy conservation"},
 	},
 	LobeSheen: {
-		BackendWebGPU: {Exact, "Charlie sheen lobe (gosxSheenLobe) and directional albedo conservation (gosxSheenAlbedo) take sheenColor and sheenRoughness"},
+		BackendWebGPU: {Exact, "Charlie sheen lobe (gosxSheenLobe) and directional albedo conservation (gosxSheenAlbedo) take sheenColor, sheenRoughness and both maps"},
 		BackendWebGL:  {Exact, "Charlie sheen lobe (gosxSheenLobe) and directional albedo conservation (gosxSheenAlbedo) take sheenColor, sheenRoughness and both maps"},
 	},
 	LobeSpecular: {
@@ -65,11 +65,11 @@ var Fidelity = map[Lobe]map[Backend]FidelityNote{
 		BackendWebGL:  {Exact, "KHR specular factor, colour and both textures set the dielectric F0 and F90 that direct and image light share"},
 	},
 	LobeIridescence: {
-		BackendWebGPU: {Exact, "Belcour-Barla thin-film interference (gosxThinFilm) evaluates iridescenceIOR and thickness bounds on conductor and dielectric F0"},
+		BackendWebGPU: {Exact, "Belcour-Barla thin-film interference (gosxThinFilm) evaluates iridescenceIOR, thickness bounds and iridescenceThicknessMap"},
 		BackendWebGL:  {Exact, "Belcour-Barla thin-film interference (gosxThinFilm) evaluates iridescenceIOR, thickness bounds and iridescenceThicknessMap"},
 	},
 	LobeAnisotropy: {
-		BackendWebGPU: {Exact, "tangent-frame anisotropic GGX and correlated Smith visibility (gosxAnisotropicGGX) stretch highlights along anisotropyRotation"},
+		BackendWebGPU: {Exact, "tangent-frame anisotropic GGX and correlated Smith visibility (gosxAnisotropicGGX) stretch highlights along anisotropyRotation and anisotropyMap"},
 		BackendWebGL:  {Exact, "tangent-frame anisotropic GGX and correlated Smith visibility (gosxAnisotropicGGX) stretch highlights along anisotropyRotation and anisotropyMap"},
 	},
 	LobeTransmission: {
@@ -90,7 +90,7 @@ var Fidelity = map[Lobe]map[Backend]FidelityNote{
 	},
 	LobeObjectMotionBlur: {
 		BackendWebGPU: {Approximate, "retained and skinned meshes blur along their own motion; instanced batches and crowds blur with the camera only"},
-		BackendWebGL:  {Unsupported, "only camera motion blurs: an object that moves in front of a still camera stays sharp"},
+		BackendWebGL:  {Approximate, "retained and skinned meshes supply velocities on float targets. Tracked opaque instances can share the TAA velocity pass. Other geometry uses camera motion"},
 	},
 }
 
