@@ -456,6 +456,10 @@ test("WebGL backend module-level typeof-guarded safe hooks never throw Reference
   vm.runInContext(transpileTS(webglSource), env.context);
   // Static shadow layer (PR 975): shadowFactor takes a clampDepth flag and each light samples its cascade and static layer in one loop.
   // Wave 4A: height-correlated Smith GGX BRDF, equirect V-coord fix, unlit sRGB encode, backface TBN bitangent flip.
+  const cloud = vm.runInContext("SCENE_CLOUD_GLSL", env.context);
+  assert.doesNotMatch(cloud, /\bfma\s*\(/);
+  assert.match(cloud, /float gosxCloudMulAdd\(float a,float b,float c\)/);
+
   // Wave 5: post-normal-map gosxSpecularRoughness and high-gloss distributionGGX.
   // Wave 10: IGN shadow rotation + physical aerial perspective.
   assert.equal(
@@ -637,4 +641,15 @@ test("a retained shadow caster must upload its shading streams before the first 
     assert.equal(state.vaoCache.stats.hits, hits + 1);
     ctx.sceneWebGLResetVAO(gl);
   }
+});
+
+test("material UBO macros survive a packed fragment with a local vector m", () => {
+  const ctx = createTurboContext();
+  const header = "#version 300 es\nprecision highp float;\n";
+  const shader = ctx.sceneWebGLInjectUBOSources({ bindBufferRange() {} },
+    header + "uniform mat4 u_viewMatrix;",
+    header + "uniform vec3 u_albedo; uniform float u_rimStrength; void main(){vec3 m=u_albedo; m*=u_rimStrength;}");
+  assert.match(shader.fragmentSource, /vec4 gosxMaterialRows\[11\]/);
+  assert.match(shader.fragmentSource, /#define u_rimStrength gosxMaterialRows\[10\]\.y/);
+  assert.doesNotMatch(shader.fragmentSource, /#define \w+ m\[/);
 });

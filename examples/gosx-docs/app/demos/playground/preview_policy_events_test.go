@@ -1,7 +1,9 @@
 package playground
 
 import (
+	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -46,6 +48,11 @@ func Gestures() Node {
 	if len(result.Program) == 0 {
 		t.Fatal("expected a compiled program")
 	}
+	for _, name := range []string{"wheel", "dblclick", "contextmenu", "lostpointercapture"} {
+		if !slices.Contains(result.Events, PlaygroundEvent{EventType: name}) {
+			t.Errorf("compiled event list lacks %s: %v", name, result.Events)
+		}
+	}
 	for _, marker := range []string{
 		"data-gosx-on-wheel", "data-gosx-on-dblclick",
 		"data-gosx-on-contextmenu", "data-gosx-on-lostpointercapture",
@@ -56,7 +63,7 @@ func Gestures() Node {
 	}
 }
 
-func TestPlaygroundEditorRegistersFullEventSet(t *testing.T) {
+func TestPlaygroundEditorUsesCompiledEventSet(t *testing.T) {
 	source, err := os.ReadFile("../../../public/playground-editor.js")
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +72,33 @@ func TestPlaygroundEditorRegistersFullEventSet(t *testing.T) {
 	if strings.Contains(text, "previewEventSlots()") {
 		t.Fatal("playground editor still derives preview event slots from the visible DOM")
 	}
-	if !strings.Contains(text, "host.events.setup(preview, islandID, null)") {
-		t.Fatal("playground editor does not request the host's full delegated event set")
+	if !strings.Contains(text, "host.events.setup(preview, islandID, events)") || !strings.Contains(text, "registerPreviewEvents(data.component, data.events)") {
+		t.Fatal("editor must delegate the compiled event set across replacement")
+	}
+}
+
+func TestCompiledEventSetIsSelective(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		source string
+		want   string
+	}{
+		{"repeated click", DefaultPreset().Source, `[{"eventType":"click"}]`},
+		{"no handlers", `package playground
+
+//gosx:island
+func Greeting() Node { return <p>Hello</p> }
+`, `[]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := CompileSource([]byte(tc.source))
+			if err != nil || len(result.Diagnostics) > 0 || len(result.Program) == 0 {
+				t.Fatalf("compile: %v, %v", err, result.Diagnostics)
+			}
+			got, err := json.Marshal(result.Events)
+			if err != nil || string(got) != tc.want {
+				t.Fatalf("events = %s, want %s (%v)", got, tc.want, err)
+			}
+		})
 	}
 }

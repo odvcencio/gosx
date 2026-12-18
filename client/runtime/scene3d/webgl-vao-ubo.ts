@@ -580,9 +580,10 @@ function sceneWebGLInjectUBOSources(gl: any, vertexSource: string, fragmentSourc
   rows("lightCount lightModel toneMapMode outputLinear", i => "int(f0." + c[i] + ")");
   rows("hasFog hasEnvMap hasIBL", i => i ? "(f1." + c[i] + "!=0u)" : "int(f1.x)");
   const fMap = defs; defs = "";
-  rows("albedo roughness emissiveColor metalness specularF0 specularF90 specularColorLog emissive sheenColor sheen rimColor rimPower", i => "m[" + (i >> 1) + "]." + (i & 1 ? "w" : "xyz"));
-  rows("clearcoat clearcoatRoughness clearcoatNormalScale sheenRoughness transmission iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax anisotropy anisotropyRotation normalScale", i => "m[" + (6 + (i >> 2)) + "]." + c[i & 3]);
-  rows("normalUVScale specularAA occlusionStrength rimStrength opacity alphaCutoff", i => i < 2 ? "m[9]." + (i ? "zw" : "xy") : "m[10]." + c[i - 2]);
+  // Packed GLSL can name a local vector m. Keep injected array references out of its scope.
+  rows("albedo roughness emissiveColor metalness specularF0 specularF90 specularColorLog emissive sheenColor sheen rimColor rimPower", i => "gosxMaterialRows[" + (i >> 1) + "]." + (i & 1 ? "w" : "xyz"));
+  rows("clearcoat clearcoatRoughness clearcoatNormalScale sheenRoughness transmission iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax anisotropy anisotropyRotation normalScale", i => "gosxMaterialRows[" + (6 + (i >> 2)) + "]." + c[i & 3]);
+  rows("normalUVScale specularAA occlusionStrength rimStrength opacity alphaCutoff", i => i < 2 ? "gosxMaterialRows[9]." + (i ? "zw" : "xy") : "gosxMaterialRows[10]." + c[i - 2]);
   rows("unlit hasEmissiveColor pbrLobeMapMask", i => i > 1 ? "int(mf.y)" : "((mf.x&" + (i + 1) + "u)!=0u)");
   "Albedo Normal Roughness Metalness Emissive Occlusion SpecularIntensity SpecularColor".split(" ").forEach((s, i) => add("has" + s + "Map", "((mf.x&" + (8 << i) + "u)!=0u)"));
   "Types:int(lp#.w+0.5) Positions:lp#.xyz Directions:ld#.xyz Ranges:ld#.w Colors:lc#.rgb Intensities:lc#.w Decays:la#.x Angles:la#.y Penumbras:la#.z GroundColors:lg#.rgb".split(" ").forEach(p => {
@@ -593,7 +594,7 @@ function sceneWebGLInjectUBOSources(gl: any, vertexSource: string, fragmentSourc
   const fOut = fragmentSource.replace(new RegExp("\\buniform\\s+(?:\\w+\\s+)?\\w+\\s+u_(?:" + rm.join("|") + ")(?:\\s*\\[\\s*\\d+\\s*\\])?\\s*;", "g"), "").replace(/\bu_light([A-Za-z]+)\[([^\]]+)\]/g, (m, k, idx) => lm[k] ? lm[k].replace("#", "[" + idx + "]") : m);
   return {
     vertexSource: ins(vertexSource.replace(/\buniform\s+(?:\w+\s+)?mat4\s+u_(?:view|projection)Matrix\s*;\n?/g, ""), fH),
-    fragmentSource: ins(fOut, fH + fMap + "layout(std140) uniform SceneMaterialUBO{vec4 m[11];uvec4 mf;};\n" + defs + "layout(std140) uniform SceneLightsUBO{uvec4 lm;vec4 lp[8],ld[8],lc[8],la[8],lg[8];};\n"),
+    fragmentSource: ins(fOut, fH + fMap + "layout(std140) uniform SceneMaterialUBO{vec4 gosxMaterialRows[11];uvec4 mf;};\n" + defs + "layout(std140) uniform SceneLightsUBO{uvec4 lm;vec4 lp[8],ld[8],lc[8],la[8],lg[8];};\n"),
   };
 }
 

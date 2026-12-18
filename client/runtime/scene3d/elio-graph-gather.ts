@@ -13,15 +13,15 @@
 (function () {
   const FULLSCREEN_VERTEX = "#version 300 es\nvoid main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2. - 1., 0., 1.); }";
 
-  function saveState(gl: any): any {
+  function saveState(gl: any, bindingCount?: number): any {
     const uboBindings: any[] = [];
     if (typeof gl.getIndexedParameter === "function") {
-      const maxUbo = gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS);
+      const maxUbo = bindingCount ?? gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS);
       const count = typeof maxUbo === "number" && maxUbo > 0 ? maxUbo : 0;
       for (let i = 0; i < count; i++) {
         uboBindings.push({
           buffer: gl.getIndexedParameter(gl.UNIFORM_BUFFER_BINDING, i),
-          offset: gl.getIndexedParameter(gl.UNIFORM_BUFFER_OFFSET, i),
+          offset: gl.getIndexedParameter(gl.UNIFORM_BUFFER_START, i),
           size: gl.getIndexedParameter(gl.UNIFORM_BUFFER_SIZE, i),
         });
       }
@@ -42,8 +42,8 @@
     if (Array.isArray(s.uboBindings)) {
       for (let i = 0; i < s.uboBindings.length; i++) {
         const b = s.uboBindings[i];
-        if (b && b.buffer) gl.bindBufferRange(gl.UNIFORM_BUFFER, i, b.buffer, b.offset || 0, b.size || 0);
-        else gl.bindBufferBase(gl.UNIFORM_BUFFER, i, null);
+        if (b && b.buffer && b.size > 0) gl.bindBufferRange(gl.UNIFORM_BUFFER, i, b.buffer, b.offset, b.size);
+        else gl.bindBufferBase(gl.UNIFORM_BUFFER, i, b && b.buffer || null);
       }
     } else {
       gl.bindBufferBase(gl.UNIFORM_BUFFER, 0, null);
@@ -189,6 +189,9 @@
 
     // Per-pass plan: resolved once; resource objects are looked up by name each frame because swaps exchange them.
     let plans: any[] = [];
+    // A draw only disturbs its own uniform block indices. Avoid querying and
+    // rebinding every driver slot on each graph step.
+    let bindingCount = 0;
     const saved = saveState(gl);
     try {
     plans = ctx.steps.map(function (step: any) {
@@ -208,6 +211,7 @@
       const blocks = (pass.uniforms || []).map(function (u: any) {
         const index = layout.uniforms.findIndex(function (x: any) { return x.name === u.name; });
         if (index < 0) throw new Error("elio-graph: pass " + pass.name + " has no uniform block " + u.name);
+        bindingCount = Math.max(bindingCount, index + 1);
         const lay = uniformLayout(p.kernel, u.name), buf = gl.createBuffer(), size = Math.max(16, Math.ceil(lay.size / 16) * 16), raw = new ArrayBuffer(size);
         buffers.push(buf);
         gl.bindBuffer(gl.UNIFORM_BUFFER, buf); gl.bufferData(gl.UNIFORM_BUFFER, size, gl.DYNAMIC_DRAW);
@@ -334,7 +338,7 @@
       isReady: function () { return !state.disposed; },
       run: function (params: any, frame: any, changed: any, evaluator: any) {
         if (gl.isContextLost && gl.isContextLost()) return false; // the renderer's dispose path releases everything
-        const s = saveState(gl);
+        const s = saveState(gl, bindingCount);
         try {
           gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST);
           gl.colorMask(true, true, true, true); gl.bindVertexArray(vao);
