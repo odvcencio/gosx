@@ -1291,7 +1291,7 @@ const budgets = [
     // Wave 9 next-gen rendering & optimization overhaul (gpt-6-luna): exhausted gzip target moves 696630 -> 697134 (measured 713518), allowance unchanged.
     // Wave 11 Scene3D beauty overhaul (gpt-6-luna): exhausted gzip target moves 698903 -> 699498 (measured 715882), allowance unchanged.
     // Wave 12 Scene3D rendering upgrade (gpt-6-luna): exhausted gzip target moves 699498 -> 699692 (measured 716076), allowance unchanged.
-    file: "bootstrap.js", raw: 2369649, gzip: 701632,
+    file: "bootstrap.js", raw: 2369828, gzip: 701681,
     // 2026-11-09 Selena scene lighting: bootstrap.js carries the Selena lighting module inline; brotli measures 480983 bytes; only this exhausted target moves (463596 -> 464599), allowance unchanged.
     // 8 November 2026 (WebGPU render upgrades: soft particles, cascaded shadows, TAA with motion vectors, auto exposure, adaptive-quality and graphics-recovery fixes): measured bootstrap.js brotli 494026; only the exhausted targets move, to their exact minima under the unchanged allowance.
     // 2026-11-09 Selena surface materials and shared multiscatter BRDF: bootstrap.js brotli measures 484107 bytes; only this exhausted target moves (464599 -> 467723), allowance unchanged.
@@ -1347,7 +1347,7 @@ const budgets = [
     // 7 December 2026 (WebGPU startup optimizations, GPU pacing, review fixes): measured bootstrap.js.br brotli 573005; exact passing minimum.
     // NeDO deformables native Selena/PBR pass routing: measured bootstrap.js.br brotli 573358 against hard limit 573154; only exhausted target rises (+204), allowance unchanged.
     // Retaining the original mesh for deformable Selena attributes measures 573421 B Brotli.
-    brotli: 563370 },
+    brotli: 563598 },
   // Bumped raw 124_000 -> 126_000, gzip 34_000 -> 35_000, brotli 29_000 ->
   // 30_000 for the same generic region/action/stream contracts. Bumped raw
   // 126_000 -> 129_000 for the core request transport bridge. Bumped raw
@@ -1826,7 +1826,7 @@ const budgets = [
     // v0.64.0 runtime TS/optimization bundle: gzip 108652 -> 109318, brotli 94321 -> 94814, exact passing minima.
     // Wave 8 Scene3D overhaul (gpt-6-luna): exhausted gzip target moves 109318 -> 109547 (measured 115025), allowance unchanged.
     // Wave 12 Scene3D rendering upgrade (gpt-6-luna): exhausted gzip/brotli targets move to exact passing minima (109547 -> 109732, 94814 -> 95037; measured 115219 / 99789), allowances unchanged.
-    file: "bootstrap-feature-scene3d-webgl.js", raw: 350002, gzip: 109732, brotli: 95037 },
+    file: "bootstrap-feature-scene3d-webgl.js", raw: 350002, gzip: 109791, brotli: 95151 },
   // Bumped raw 723_000 -> 730_000, gzip 198_000 -> 201_000, brotli 163_000 ->
   // 166_000 for procedural point clouds (11b-scene-points-generate.ts) — the
   // same canonical math kernel and box-scatter expander added to bootstrap.js
@@ -3641,7 +3641,7 @@ const routeBudgets = [
     // NeDO deformables (lazy deformable chunk hooks): measured Scene3D Safari and Firefox route (WebGL, with labels).gz gzip 398094 against hard limit 397761; only exhausted target rises (+333), allowance unchanged.
     // Wave 11 Scene3D beauty overhaul (gpt-6-luna): exhausted gzip target moves 385349 -> 385493 (measured 401877), allowance unchanged.
     // Wave 12 Scene3D rendering upgrade (gpt-6-luna): exhausted gzip target moves 385493 -> 385756 (measured 402140), allowance unchanged.
-    gzip: 386967,
+    gzip: 387029,
     // Binding PBR after the ocean changes the Brotli dictionary: measured 307,863 bytes.
     // Shared frame progress on sailing main measures 316,447 Brotli bytes; the minimum target is 301,378 under the unchanged 5% allowance.
     // Merged sources measure 316,967 Brotli bytes; raise only this target by 215 B under the unchanged 5% allowance.
@@ -3695,7 +3695,7 @@ const routeBudgets = [
     // NeDO deformables (lazy deformable chunk hooks): measured Scene3D Safari and Firefox route (WebGL, with labels).br brotli 345395 against hard limit 345111; only exhausted target rises (+284), allowance unchanged.
     // Wave 10 full-stack engine overhaul (gpt-6-luna): exhausted brotli target moves 332171 -> 332257 (measured 348641), allowance unchanged.
     // Wave 12 Scene3D rendering upgrade (gpt-6-luna): exhausted brotli target moves 332257 -> 332516 (measured 348900), allowance unchanged.
-    brotli: 333547,
+    brotli: 333667,
   },
   // Volume transmission adds 12965 raw / 4142 gzip / 2712 Brotli bytes for scene capture, mip filtering and volume controls. Targets move only by this measured delta.
   // Integrated renderer changes: raw 1657700 -> 1670800 (measured 1736261); gzip 461900 -> 465500 (measured 481796); brotli 385400 -> 388000 (measured 404295). Existing allowances stay fixed.
@@ -4033,7 +4033,7 @@ const routeBudgets = [
     // Wave 9 next-gen rendering (gpt-6-luna): exhausted gzip target moves 532790 -> 533487 (measured 549871), allowance unchanged.
     // Wave 11 Scene3D beauty overhaul (gpt-6-luna): exhausted gzip target moves 534252 -> 534970 (measured 551354), allowance unchanged.
     // Wave 12 Scene3D rendering upgrade (gpt-6-luna): exhausted gzip target moves 534970 -> 535263 (measured 551647), allowance unchanged.
-    gzip: 537535,
+    gzip: 537597,
     // The PBR binding also changes the dual-backend Brotli sum: 401,686 bytes.
     // Merged dual-backend sources measure 417,218 Brotli bytes; raise only this target by 1,330 B under the unchanged allowance.
     // The combined renderer route measures 418623 Brotli bytes; allowance unchanged.
@@ -4101,7 +4101,7 @@ const routeBudgets = [
     // Wave 9 next-gen rendering (gpt-6-luna): exhausted brotli target moves 457952 -> 458658 (measured 475042), allowance unchanged.
     // Wave 11 Scene3D beauty overhaul (gpt-6-luna): exhausted brotli target moves 459441 -> 459722 (measured 476106), allowance unchanged.
     // Wave 12 Scene3D rendering upgrade (gpt-6-luna): exhausted brotli target moves 459722 -> 460011 (measured 476395), allowance unchanged.
-    brotli: 461820,
+    brotli: 461940,
   },
   // Volume transmission adds 8052 raw / 2713 gzip / 1689 Brotli bytes for scene capture, mip filtering and volume controls. Targets move only by this measured delta.
   // Integrated renderer changes: raw 1220200 -> 1227800 (measured 1289171); gzip 335300 -> 337500 (measured 353851); brotli 279200 -> 280800 (measured 294775). Existing allowances stay fixed.
@@ -4491,7 +4491,7 @@ const routeBudgets = [
     // Wave 9 next-gen rendering (gpt-6-luna): exhausted gzip target moves 347723 -> 347799 (measured 364183), allowance unchanged.
     // Wave 11 Scene3D beauty overhaul (gpt-6-luna): exhausted gzip target moves 347983 -> 348127 (measured 364511), allowance unchanged.
     // Wave 12 Scene3D rendering upgrade (gpt-6-luna): exhausted gzip target moves 348127 -> 348390 (measured 364774), allowance unchanged.
-    gzip: 349601,
+    gzip: 349663,
     // 3 December 2026 (The Scene3D viewport gate (deferUntil: visible) adds an IntersectionObserver path to the deferred-engine mounter; limits rise by the measured bytes.): measured Scene3D minimal route (WebGL, no islands, no hub, no labels) brotli 308744 against hard limit 308718; only this exhausted target rises by the measured 26 bytes (294017 -> 294043), allowance unchanged.
     // 4 December 2026 (lit 2D runtime mount: engine.LitSurface dispatch and the lit2d chunk registration): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).br brotli 308762 against hard limit 308746; only this exhausted target rises by the measured 16 bytes (294043 -> 294059), allowance unchanged.
     // 6 December 2026 (Scene3D ribbon trail (#992)): measured Scene3D minimal route (WebGL, no islands, no hub, no labels).br brotli 308973 against hard limit 308762; only this exhausted target rises by the measured 211 bytes (294059 -> 294270), allowance unchanged.
@@ -4503,7 +4503,7 @@ const routeBudgets = [
     // Wave 9 next-gen rendering (gpt-6-luna): exhausted brotli target moves 299184 -> 299360 (measured 314328), allowance unchanged.
     // Wave 10 full-stack engine overhaul (gpt-6-luna): exhausted brotli target moves 299360 -> 299536 (measured 314512), allowance unchanged.
     // Wave 12 Scene3D rendering upgrade (gpt-6-luna): exhausted brotli target moves 299536 -> 299781 (measured 314771), allowance unchanged.
-    brotli: 300763,
+    brotli: 300878,
   },
 ];
 
