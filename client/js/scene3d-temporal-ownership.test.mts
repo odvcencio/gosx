@@ -1399,3 +1399,39 @@ test("post dispatch accepts only the guard's deferred canvas and checks acquired
   assert.equal(gpu.recordedPasses.length, before);
   post.dispose();
 });
+
+test("taau: scale steps keep output history and replace only render-sized resources", () => {
+  const gpu: MockGpu = makeMockGpu();
+  const ctx: any = makeSandbox({});
+  for (const name of ["temporal-camera","taau-wgpu"]) loadInto(ctx, "client/runtime/scene3d/" + name + ".ts");
+  let device = gpu.device;
+  const ctrl = ctx.window.__gosx_scene3d_taau_wgpu_api.createTAAUController(() => ({device}));
+  let now=10;
+  function run(width: number, height: number, out=128) {
+    const f = {renderWidth:width, renderHeight:height, outputWidth:out, outputHeight:out,
+      projection:perspective(1.2), view:identityView(), viewProjection:identityView(), samples:1,
+      nowMs:now+=16, applyJitter:false, colorView:{}, depthView:{}, config:{ enableRCAS:false }};
+    const result=ctrl.beginFrame(f);
+    assert.equal(ctrl.resolve(device.createCommandEncoder({}),f),true);
+    return result.historyValid;
+  }
+  assert.equal(run(64,64),false);
+  const initial = gpu.createdTextures.slice();
+  const first = ctrl.outputView()._texId;
+  assert.equal(run(96,96),true);
+  assert.notEqual(ctrl.outputView()._texId,first);
+  assert.equal(gpu.createdTextures.length,initial.length+2);
+  assert.deepEqual(initial.filter((t:any)=>t.destroyed).map((t:any)=>t.label).sort(),["gosx-taau-dilated-vel","gosx-taau-reactive"]);
+  assert.equal(run(65,64),true);
+  assert.equal(ctrl.outputView()._texId,first);
+  assert.equal(ctrl.stats().resets,0);
+  assert.equal(run(72,72,144),false);
+  assert.equal(ctrl.stats().resets,1);
+  assert.ok(initial.every((t:any)=>t.destroyed));
+  const next: MockGpu = makeMockGpu();
+  device=next.device;
+  assert.equal(run(72,72,144),false);
+  assert.ok(gpu.createdTextures.every((t:any)=>t.destroyed));
+  ctrl.dispose();
+  assert.ok(next.createdTextures.every((t:any)=>t.destroyed));
+});
