@@ -42,7 +42,7 @@ export function mountProfiler(root) {
   const content = el('div', 'pf-content');
   panel.append(heading, content);
   root.append(panel);
-  let series = new FrameSeries(120), lastIdentity = null, hasIdentity = false, disposed = false, order = false;
+  let series = new FrameSeries(120), historyIdentities = [], lastIdentity = null, hasIdentity = false, disposed = false, order = false;
 
   const render = frame => {
     content.replaceChildren();
@@ -59,7 +59,14 @@ export function mountProfiler(root) {
     svg.classList.add('pf-plot');
     const values = series.values(), max = Math.max(1, ...values);
     values.forEach((v, i) => { const p = document.createElementNS(svg.namespaceURI, 'circle'); p.setAttribute('cx', String(4 + i * 352 / Math.max(1, values.length - 1))); p.setAttribute('cy', String(86 - v / max * 78)); p.setAttribute('r', '1.7'); p.classList.add('pf-point'); svg.append(p); });
-    history.append(svg); content.append(history);
+    history.append(svg);
+    const trace = el('div', 'pf-trace');
+    const identities = historyIdentities.slice(-3);
+    if (identities.length) {
+      trace.append(el('span', '', 'Frames'));
+      for (const identity of identities) trace.append(el('span', '', String(identity)));
+    }
+    history.append(trace); content.append(history);
 
     const costs = el('section', 'pf-section');
     const title = el('div', 'pf-section-title'); title.append(el('h2', '', 'Pass costs'));
@@ -87,11 +94,15 @@ export function mountProfiler(root) {
     if (disposed) return;
     const frame = normalizeFrame(raw);
     const duplicate = frame.identity != null && hasIdentity && frame.identity === lastIdentity;
-    if (!duplicate && frame.frameMS !== null) series.push(frame.frameMS);
+    if (!duplicate && frame.frameMS !== null) {
+      series.push(frame.frameMS);
+      historyIdentities.push(frame.identity == null ? 'time unavailable' : frame.identity);
+      if (historyIdentities.length > 120) historyIdentities.shift();
+    }
     if (frame.identity != null) { lastIdentity = frame.identity; hasIdentity = true; }
     render(frame);
   }
-  function dispose() { if (disposed) return; disposed = true; panel.remove(); series = new FrameSeries(); }
+  function dispose() { if (disposed) return; disposed = true; panel.remove(); series = new FrameSeries(); historyIdentities = []; }
   update({});
   return {update, dispose};
 }

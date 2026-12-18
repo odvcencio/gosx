@@ -44,6 +44,44 @@ function mockGL() {
   return { gl, deleted };
 }
 
+test('render sizes backing store from client dimensions and caps density without redundant writes', () => {
+  const { gl } = mockGL();
+  let width = 300, height = 150, widthWrites = 0, heightWrites = 0;
+  const canvas = {
+    get width() { return width; }, set width(value) { width = value; widthWrites++; },
+    get height() { return height; }, set height(value) { height = value; heightWrites++; },
+    clientWidth: 500, clientHeight: 250, getContext: name => name === 'webgl2' ? gl : null,
+  };
+  const preview = createPreview(canvas);
+  preview.compile('vec3 gosxSurface(vec2 uv,float time){return vec3(uv,time);}');
+  const originalDpr = globalThis.devicePixelRatio;
+  try {
+    globalThis.devicePixelRatio = 2;
+    preview.render(0);
+    assert.equal(canvas.width, 1000); assert.equal(canvas.height, 500);
+    assert.equal(widthWrites, 1); assert.equal(heightWrites, 1);
+    preview.render(1);
+    assert.equal(widthWrites, 1); assert.equal(heightWrites, 1);
+    canvas.clientWidth = 3000; canvas.clientHeight = 1500;
+    preview.render(2);
+    assert.equal(canvas.width, 2048); assert.equal(canvas.height, 1024);
+  } finally {
+    if (originalDpr === undefined) delete globalThis.devicePixelRatio;
+    else globalThis.devicePixelRatio = originalDpr;
+    preview.dispose();
+  }
+});
+
+test('render without client dimensions keeps existing backing store', () => {
+  const { gl } = mockGL();
+  const canvas = { width: 320, height: 200, getContext: name => name === 'webgl2' ? gl : null };
+  const preview = createPreview(canvas);
+  preview.compile('vec3 gosxSurface(vec2 uv,float time){return vec3(uv,time);}');
+  preview.render(0);
+  assert.equal(canvas.width, 320); assert.equal(canvas.height, 200);
+  preview.dispose();
+});
+
 test('preview retains valid program on compile failure and cleans GPU resources once', () => {
   const { gl, deleted } = mockGL();
   const canvas = { width: 320, height: 200, getContext: name => name === 'webgl2' ? gl : null };

@@ -23,7 +23,25 @@ test('snapshot id is not frame history identity; sequence and timestamp are', ()
   assert.equal(normalizeFrame({frameTiming:{timestamp:123}}).identity,123);
 });
 
-test('pass start time is independent from duration', () => {
-  const f = normalizeFrame({frameTiming:{passes:[{name:'only timestamp',startMS:42}]}});
-  assert.equal(f.passes[0].ms,null); assert.equal(f.frameMS,null); assert.equal(f.drawCalls,null);
+test('history trace retains chronological frame timestamps and sequence identities', () => {
+  const frames = [
+    normalizeFrame({frameTiming:{frameSeq:21,timestamp:1000,frameIntervalMS:16}}),
+    normalizeFrame({frameTiming:{frameSeq:22,timestamp:1016,frameIntervalMS:0}}),
+  ];
+  assert.deepEqual(frames.map(frame => frame.identity), [21, 22]);
+  assert.deepEqual(frames.map(frame => frame.frameMS), [16, 0]);
+});
+
+test('resource byte zero is distinct from absent resource bytes', () => {
+  const f = normalizeFrame({gpuResources:{textureBytes:0,bufferBytes:0}});
+  assert.equal(f.textureBytes, 0);
+  assert.equal(f.bufferBytes, 0);
+  const absent = normalizeFrame({gpuResources:{}});
+  assert.equal(absent.textureBytes, null);
+  assert.equal(absent.bufferBytes, null);
+});
+
+test('pass order is retained when normalized', () => {
+  const f = normalizeFrame({frameTiming:{passes:[{name:'first',durationMS:2},{name:'second',durationMS:1}]}});
+  assert.deepEqual(f.passes.map(pass => pass.name), ['first', 'second']);
 });

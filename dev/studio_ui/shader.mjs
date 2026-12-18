@@ -55,15 +55,17 @@ void main(){
  float r=length(p); vec3 bg=vec3(.035,.047,.06);
  float shadow=exp(-pow((p.y+.48)*8.,2.))*exp(-pow(p.x*3.,2.));
  bg-=shadow*.18;
- if(r>.405){ color=vec4(bg,1.); return; }
+ float edge=1.-smoothstep(.405-fwidth(r),.405+fwidth(r),r);
  vec3 n=vec3(p/.405,sqrt(max(0.,1.-r*r/(.405*.405))));
  vec2 uv=vec2(atan(n.z,n.x)*.15915+.5, asin(clamp(n.y,-1.,1.))*.3183+.5);
  vec3 base=gosxSurface(uv,time);
  vec3 l=normalize(vec3(-.48,.68,.9)); vec3 v=vec3(0.,0.,1.);
  float diffuse=max(dot(n,l),0.); vec3 h=normalize(l+v);
  float spec=pow(max(dot(n,h),0.),38.)*.48;
- float contour=.035+.035*pow(1.-abs(n.z),2.);
- color=vec4(base*(.28+.72*diffuse)+vec3(spec)+contour,1.);
+ float rim=pow(max(1.-n.z,0.),2.);
+ float contour=.035+.035*rim;
+ vec3 lit=base*(.24+.76*diffuse)+vec3(spec)+vec3(.12,.19,.24)*rim+contour;
+ color=vec4(mix(bg,lit,edge),1.);
 }`;
 
 export function createPreview(canvas) {
@@ -101,6 +103,16 @@ export function createPreview(canvas) {
   }
   function render(seconds) {
     if (disposed || !program) return;
+    const clientWidth = Number(canvas.clientWidth), clientHeight = Number(canvas.clientHeight);
+    if (clientWidth > 0 && clientHeight > 0) {
+      const dpr = Math.min(Number(globalThis.devicePixelRatio) || 1, 2);
+      let width = Math.max(1, Math.round(clientWidth * dpr));
+      let height = Math.max(1, Math.round(clientHeight * dpr));
+      const scale = Math.min(1, 2048 / width, 2048 / height);
+      width = Math.max(1, Math.round(width * scale)); height = Math.max(1, Math.round(height * scale));
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+    }
     const width = canvas.width || 1, height = canvas.height || 1;
     gl.viewport(0, 0, width, height); gl.clearColor(.035, .047, .06, 1); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(program); gl.uniform2f(resolutionLoc, width, height); gl.uniform1f(timeLoc, Number(seconds) || 0);

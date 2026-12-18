@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultGraph } from './shader.mjs';
-import { addGraphNode, removeGraphNode, wireGraphNode } from './node-editor.mjs';
+import { addGraphNode, removeGraphNode, wireGraphNode, layoutGraph } from './node-editor.mjs';
 
 test('add uses shader operation identifiers, stable collision-free IDs, and ordered inputs', () => {
   const g = defaultGraph();
@@ -24,7 +24,19 @@ test('remove rejects missing and used nodes, and removes disconnected nodes', ()
   assert.equal(clean.output, g.output);
   assert.throws(() => removeGraphNode(g, 'absent'), /missing/);
 });
-test('wire preserves input and rejects cycles and malformed graphs', () => {
+test('layered layout is deterministic, follows dependencies, and fits the default graph', () => {
+  const graph = defaultGraph(), first = layoutGraph(graph, 930, 510);
+  assert.deepEqual(layoutGraph(graph, 930, 510), first);
+  const nodes = new Map(graph.nodes.map(n => [n.id, n]));
+  for (const node of graph.nodes) for (const dependency of node.inputs) assert.ok(first[dependency].x < first[node.id].x);
+  for (const node of graph.nodes) {
+    assert.ok(first[node.id].x >= 0 && first[node.id].x + 190 <= 930, node.id);
+    assert.ok(first[node.id].y >= 0 && first[node.id].y + 150 <= 510, node.id);
+  }
+  assert.ok(nodes.has(graph.output));
+});
+
+test('rewiring keeps the original graph intact and rejects cycles', () => {
   const g = defaultGraph(), wired = wireGraphNode(g, 'vein', 0, 'time');
   const selectedOutput = { ...wired, output: 'time' };
   assert.equal(selectedOutput.output, 'time');
