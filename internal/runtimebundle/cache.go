@@ -36,9 +36,10 @@ type cacheFile struct {
 }
 
 type cacheReceipt struct {
-	Key        string      `json:"key"`
-	LockDigest string      `json:"lockDigest"`
-	Files      []cacheFile `json:"files"`
+	Key        string            `json:"key"`
+	LockDigest string            `json:"lockDigest"`
+	Files      []cacheFile       `json:"files"`
+	Inputs     map[string]string `json:"inputs,omitempty"`
 }
 
 // Read the selected module's build inventory too: a CLI installed from another
@@ -132,6 +133,10 @@ func builderVersion() string {
 }
 
 func runtimeCacheKey(root, version string) (key, lockDigest string, err error) {
+	return runtimeSourceDigests(root, version, nil)
+}
+
+func runtimeSourceDigests(root, version string, sources map[string]string) (key, lockDigest string, err error) {
 	_, chunks, inline, err := runtimeBuildInputs(root)
 	if err != nil {
 		return "", "", err
@@ -158,6 +163,9 @@ func runtimeCacheKey(root, version string) (key, lockDigest string, err error) {
 		}
 		fmt.Fprintf(h, "%s\x00%d\x00", name, len(data))
 		h.Write(data)
+		if sources != nil {
+			sources[name] = digest(data)
+		}
 		if name == LockPath {
 			lockDigest = digest(data)
 		}
@@ -170,7 +178,8 @@ func runtimeCacheKey(root, version string) (key, lockDigest string, err error) {
 // The completion receipt is published atomically with all compiled artifacts.
 func CompileCached(moduleRoot, cacheRoot string) (CachedRuntime, error) {
 	version := builderVersion()
-	key, lockDigest, err := runtimeCacheKey(moduleRoot, version)
+	sources := make(map[string]string)
+	key, lockDigest, err := runtimeSourceDigests(moduleRoot, version, sources)
 	if err != nil {
 		return CachedRuntime{}, err
 	}
@@ -217,15 +226,20 @@ func CompileCached(moduleRoot, cacheRoot string) (CachedRuntime, error) {
 	}
 	sourceDir := filepath.Join(moduleRoot, "client/js")
 	debugMaps := os.Getenv("GOSX_BUNDLE_DEBUG") == "1"
+	previous := previousRuntimeBuild(parent)
+	inputs := make(map[string]string, len(chunks)+len(inline))
 	for group, entries := range [][]output{chunks, inline} {
-		type builtCacheItem struct {
-			code     []byte
-			m        string
-			sidecars []sidecar
+		for _, entry := range entries {
+			inputs[entry.name] = entryInputDigest(version, entry, group, debugMaps, sources)
 		}
 		items := make([]builtCacheItem, len(entries))
 		if err := runWorkerPool(len(entries), func(i int) error {
 			entry := entries[i]
+			dest := filepath.Join(tmp, "client/js", entry.name)
+			if reused, ok := previous.lookup(entry.name, inputs[entry.name], dest); ok {
+				items[i] = reused
+				return nil
+			}
 			var builtCode []byte
 			var builtMap string
 			var buildErr error
@@ -239,7 +253,7 @@ func CompileCached(moduleRoot, cacheRoot string) (CachedRuntime, error) {
 			if buildErr != nil {
 				return buildErr
 			}
-			sc, scErr := compressedSidecars(filepath.Join(tmp, "client/js", entry.name), string(builtCode))
+			sc, scErr := compressedSidecars(dest, string(builtCode))
 			if scErr != nil {
 				return scErr
 			}
@@ -270,7 +284,7 @@ func CompileCached(moduleRoot, cacheRoot string) (CachedRuntime, error) {
 	if after, _, err := runtimeCacheKey(moduleRoot, version); err != nil || after != key {
 		return result, fmt.Errorf("runtime sources changed during compilation; retry the build: %v", err)
 	}
-	receipt := cacheReceipt{Key: key, LockDigest: lockDigest}
+	receipt := cacheReceipt{Key: key, LockDigest: lockDigest, Inputs: inputs}
 	if err := filepath.WalkDir(tmp, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
@@ -313,6 +327,7 @@ func CompileCached(moduleRoot, cacheRoot string) (CachedRuntime, error) {
 			return result, err
 		}
 	}
+	rememberRuntimeBuild(parent, key, data)
 	return result, nil
 }
 

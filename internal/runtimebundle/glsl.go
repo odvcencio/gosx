@@ -404,6 +404,23 @@ func packBuiltinShaders(code string, wgsl bool) string {
 		var gather func(*gotreesitter.Node)
 		gather = func(node *gotreesitter.Node) {
 			kind := node.Type(grammar)
+			// An array splice is just as opaque as a template substitution.
+			// Do not rename a light-loop variable out from under code inserted
+			// by a sibling literal, helper or spread from a different module.
+			if wgsl && kind == "array" {
+				for i := 0; i < int(node.NamedChildCount()); i++ {
+					child := node.NamedChild(i)
+					switch child.Type(grammar) {
+					case "string", "template_string":
+						gather(child)
+					case "comment":
+					default:
+						substitutions = append(substitutions, joined.Len())
+						joined.WriteByte('\n')
+					}
+				}
+				return
+			}
 			if kind == "string" || kind == "template_string" {
 				start, end, value := shaderLiteral(bytes, node, grammar)
 				if wgsl && kind == "template_string" {

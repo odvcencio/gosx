@@ -1,17 +1,24 @@
 package runtimebundle
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"m31labs.dev/gosx/buildmanifest"
 	runtimehost "m31labs.dev/gosx/client/runtime/host"
 )
+
+// The graph tests change files independently. Compress each immutable
+// synthetic body just once and write fresh copies into each test directory.
+var fixtureSidecars sync.Map
 
 func perfGraphFixture(t *testing.T) string {
 	t.Helper()
@@ -27,8 +34,19 @@ func perfGraphFixture(t *testing.T) string {
 		if err := os.WriteFile(path, []byte(body), 0644); err != nil {
 			t.Fatal(err)
 		}
-		if err := writeCompressedSidecars(path, body); err != nil {
+		load, _ := fixtureSidecars.LoadOrStore(body, sync.OnceValues(func() ([]sidecar, error) {
+			return compressedSidecars("", body)
+		}))
+		encoded, err := load.(func() ([]sidecar, error))()
+		if err != nil {
 			t.Fatal(err)
+		}
+		for _, file := range encoded {
+			if len(file.bytes) != 0 {
+				if err := os.WriteFile(path+file.path, file.bytes, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
 		}
 	}
 	for _, output := range outputs {
@@ -73,7 +91,7 @@ func TestPerfGraphWholeOutputInventory(t *testing.T) {
 		t.Fatal("navigation URL not bound to output")
 	}
 	out := filepath.Join(t.TempDir(), "graph.json")
-	if err := writePerfGraph(dir, out); err != nil {
+	if err := writePerfGraph(dir, out, nil); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(out)
@@ -119,7 +137,7 @@ func TestPerfGraphCommittedOutputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	graph, err := perfGraph(dir)
+	graph, err := perfGraphWith(dir, shippedOutputSet(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +173,32 @@ func TestPerfGraphMissingBodyAndCorruptSidecars(t *testing.T) {
 			}
 		})
 	}
-	if err := writePerfGraph("unused", ""); err != nil {
+	if err := writePerfGraph("unused", "", nil); err != nil {
 		t.Fatal("optional output changed ordinary builder behavior")
 	}
+}
+
+func TestPerfGraphUsesAlreadyCompiledBytes(t *testing.T) {
+	dir := perfGraphFixture(t)
+	name := outputs[0].name
+	if err := os.Remove(filepath.Join(dir, name)); err != nil {
+		t.Fatal(err)
+	}
+	// There are no sources for this synthetic output. Only a graph built
+	// from the exact supplied bytes can produce this digest.
+	const code = "const fixture = 123;"
+	graph, err := perfGraphWith(dir, map[string]builtBundle{name: {code: code}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(code))
+	for _, asset := range graph.Assets {
+		if asset.ID == "framework/runtime/"+name {
+			if asset.SHA256 != hex.EncodeToString(sum[:]) {
+				t.Fatalf("wrong compiler output for %s", name)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing compiled output %s", name)
 }

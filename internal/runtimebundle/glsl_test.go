@@ -233,3 +233,18 @@ func TestShaderLocalEditsPreserveOutAndInoutParameterQualifiers(t *testing.T) {
 		t.Fatalf("expected out/inout qualifiers preserved, got: %s", packed)
 	}
 }
+
+func TestWGSLPackingProtectsInjectedArrayFragments(t *testing.T) {
+	// A fragment from a separate source file can read values in its
+	// enclosing light loop. The packer cannot rewrite that other file.
+	for _, fragment := range []string{"WGSL_RELIEF_SHADOW", "selectShadowCode(options)", "...shadowLines"} {
+		input := "const WGSL_PBR_FRAGMENT = [\"fn f(lightType: u32) -> f32 {\", \"var attenuation = 1.0;\", " + fragment + ", \"return attenuation;\", \"}\"].join(\"\\n\");"
+		if got := packBuiltinWGSL(input); got != input {
+			t.Fatalf("shader references an external fragment but its locals changed: %s", got)
+		}
+	}
+	safe := "const WGSL_TEST = [MODULE_CONSTANTS, \"fn g(longValue: f32) -> f32 { return longValue; }\"].join(\"\\n\");"
+	if got := packBuiltinWGSL(safe); strings.Contains(got, "g(longValue") || !strings.Contains(got, "MODULE_CONSTANTS") {
+		t.Fatalf("a module-level include should still allow packing: %s", got)
+	}
+}
