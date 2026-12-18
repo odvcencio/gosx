@@ -52,7 +52,7 @@ export function makeFixture(spec) {
     positions[i * 3 + 1] = (0.5 - (row + 0.5) / rows) * visibleHeight * 0.8 * depthScale;
     positions[i * 3 + 2] = z;
     sizes[i] = Math.min(cellWidth, cellHeight) * 0.75 * depthScale;
-    colors[i] = palette[i % palette.length];
+    colors[i] = spec.kind === 'instances' ? palette[0] : palette[i % palette.length];
   }
   const lights = new Float32Array(lightCount * 3);
   for (let i = 0; i < lightCount; i++) {

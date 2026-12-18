@@ -1,0 +1,21 @@
+export async function create(canvas, spec, fixture) {
+  if (spec.backend !== 'webgpu') throw new Error('unsupported: Bevy is built with WebGPU only');
+  if (spec.shadowCount) throw new Error('unsupported: this Bevy adapter has no point shadow configuration');
+  canvas.setAttribute('data-raw-handle', '1');
+  const { default: init, Benchmark } = await import('/bevy/bevy.js');
+  await init();
+  const app = new Benchmark(spec.width, spec.height, spec.kind,
+    fixture.positions, fixture.colors, fixture.sizes, fixture.lights);
+  const deadline = performance.now() + 45000;
+  while (!app.ready()) {
+    if (performance.now() > deadline) throw new Error('Bevy initialization timed out');
+    await new Promise(resolve => setTimeout(resolve, 8));
+  }
+  const device = globalThis.__benchDevice;
+  if (!device || !canvas.getContext('webgpu')) throw new Error('Bevy WebGPU device unavailable');
+  return {
+    backend: 'webgpu', device,
+    frame(index) { app.frame(index); },
+    dispose() { app.free(); canvas.removeAttribute('data-raw-handle'); },
+  };
+}
