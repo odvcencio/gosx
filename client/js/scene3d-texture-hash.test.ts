@@ -19,7 +19,7 @@ function runtime() {
 
 test("material fast path checks every snapshot field including late mutations", () => {
   const api = runtime();
-  const keys = vm.runInContext("sceneObjectMaterialInputKeys", api);
+  const keys: string[] = vm.runInContext("sceneObjectMaterialInputKeys", api);
   const values = keys.map((_, i) => i + 1);
   const record = Object.fromEntries(keys.map((key, i) => [key, values[i]]));
   assert.equal(api.sceneObjectMaterialInputsMatch(record, values), true);
@@ -48,7 +48,7 @@ test("a leading edit rehashes one CSS row while preserving order and nested colo
 
 test("CSS instance slots track changed prefixes and nested edits", () => {
   const api = runtime();
-  const mesh = { id: "batch", color: "var(--ink)", count: 12 };
+  const mesh: { id: string; color: string; count: number; specularColor?: number[] } = { id: "batch", color: "var(--ink)", count: 12 };
   const sig = () => api.sceneCSSInputSignature({ instancedMeshes: [mesh] });
   const initial = sig();
   assert.equal(sig(), initial);
@@ -377,7 +377,7 @@ test("numeric camera depths and poses reuse CSS resolution while the draw plan s
 test("CSS field tags distinguish missing properties and in-place edits", () => {
   const api = runtime();
   for (const collection of ["materials", "meshObjects", "instancedMeshes"]) {
-    const record = { id: "panel", roughness: "var(--finish)" };
+    const record: { id: string; roughness?: string; metalness?: string } = { id: "panel", roughness: "var(--finish)" };
     const hash = () => api.sceneCSSInputSignature({ [collection]: [record] });
     const original = hash();
     delete record.roughness;
@@ -586,7 +586,7 @@ test("CSS hot schemas match uncached hashing across replacements and in-place ch
   const api = runtime();
   for (const schema of ["Material", "Mesh", "Instanced"]) {
     const keys = vm.runInContext("sceneCSS" + schema + "InputKeys", api);
-    const r = Object.fromEntries(keys.map((k,i) => [k, i + 1]));
+    const r = Object.fromEntries(keys.map((k: string, i: number) => [k, i + 1]));
     r.specularColor = [1, 0, 0];
     const check = (prefix = 17) => {
       const expected = api.sceneCSSHashRecordKeys(api.scenePlannerHashNumber(prefix, 1), r, keys);

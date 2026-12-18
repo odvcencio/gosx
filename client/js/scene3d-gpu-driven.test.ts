@@ -176,9 +176,9 @@ test("gpu-driven: frustum mode culls once and draws owned meshes indirectly", as
   const indirect = main.drawIndirects.filter((d) => label(d.buffer) === "gosx.gpu-driven.args");
   assert.deepEqual(indirect.map((d) => d.offset), [0, 64], "slot 0 of mesh 0 and mesh 1");
   assert.equal(indirect[0].pipeline.desc.label, "gosx-gpu-driven-pbr");
-  assert.equal(main.pipelines.filter(p => p === indirect[0].pipeline).length, 1,
+  assert.equal(main.pipelines.filter((p: unknown) => p === indirect[0].pipeline).length, 1,
     "consecutive indirect draws share a pipeline within one pass");
-  assert.equal(main.bindGroups.filter(b => b.slot === 2).length, 1,
+  assert.equal(main.bindGroups.filter((b: { slot: number }) => b.slot === 2).length, 1,
     "both camera draws read from the same instance buffer");
   const lists = main.vertexBuffers.filter((v) => v.slot === 4 && label(v.buffer) === "gosx.gpu-driven.visible");
   assert.deepEqual(lists.map((v) => [v.offset, v.size]), [[0, 120], [480, 48]]);

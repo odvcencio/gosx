@@ -65,13 +65,14 @@ test("instanced cache: equivalent meshes share a binding until their materials d
   const api = harness.env.context.__gosx_scene3d_api;
   const [first] = api.sceneStateInstancedMeshesWithMaterials(instancedSceneState(api, "left", 8));
   const second = { ...first, id: "right" };
-  const next = async (ms) => {
+  const next = async (ms: number) => {
     const bundle = frameBundle(api, [first, second]);
     harness.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: ms, active: true });
     await flushAsyncWork();
     const pass = mainRenderPasses(harness.fake).at(-1);
     assert.equal(pass.draws.length, 2);
-    return pass.bindGroups.filter(g => g.slot === 1).map(g => g.group);
+    const groups: { slot: number; group: object }[] = pass.bindGroups;
+    return groups.filter(g => g.slot === 1).map(g => g.group);
   };
   await next(0);
   const shared = await next(16);

@@ -65,7 +65,7 @@ for (const selena of [false, true]) test(`persistent ${selena ? "Selena" : "name
   }
 });
 
-test("explicitly hidden meshes defer material validation until visible again", async t => {
+test("explicitly hidden meshes defer material validation until visible again", async (t: { after(fn: () => void): void }) => {
   const h = await materialHarness(false, 1);
   t.after(() => h.renderer.dispose());
   // Use the mesh's own inputs, without a named material overlay.

@@ -505,23 +505,24 @@ test("the dynamic-mesh scan covers all three passes", () => {
 
 test("opaque runs replay only matching bindings and update their live data once per frame", () => {
   const run = vm.runInContext("wgpuDrawOpaqueRun", createContext().context);
-  const draws = [], descriptors = [], replay = [];
+  type BundleDescriptor = { colorFormats: string[]; depthStencilFormat: string; sampleCount: number };
+  const draws: unknown[] = [], descriptors: BundleDescriptor[] = [], replay: object[] = [];
   const target = () => ({
-    setPipeline(pipeline) { draws.push(pipeline); },
-    setBindGroup(slot, group, offsets) { draws.push([slot, group, ...offsets]); },
-    setVertexBuffer(slot, buf, offset, size) { draws.push([slot, buf, offset, size]); },
-    setIndexBuffer(buf, format, offset, size) { draws.push([buf, format, offset, size]); },
-    drawIndexedIndirect(buf, offset) { draws.push([buf, offset]); },
+    setPipeline(pipeline: object) { draws.push(pipeline); },
+    setBindGroup(slot: number, group: object, offsets: Iterable<number>) { draws.push([slot, group, ...offsets]); },
+    setVertexBuffer(slot: number, buf: object, offset: number, size: number) { draws.push([slot, buf, offset, size]); },
+    setIndexBuffer(buf: object, format: string, offset: number, size: number) { draws.push([buf, format, offset, size]); },
+    drawIndexedIndirect(buf: object, offset: number) { draws.push([buf, offset]); },
   });
-  const pass = { ...target(), executeBundles([bundle]) { replay.push(bundle); } };
-  const s = { device: { createRenderBundleEncoder(desc) {
+  const pass = { ...target(), executeBundles([bundle]: object[]) { replay.push(bundle); } };
+  const s = { device: { createRenderBundleEncoder(desc: BundleDescriptor) {
     descriptors.push(desc);
     return { ...target(), finish() { return {}; } };
   } } };
   let updates = 0, buffer = {}, offset = 256;
   const pipeline = {}, group = {}, offsets = new Uint32Array(1);
   function frame(format = "rgba16float") {
-    run(s, pass, "opaque", 32, format, encoder => {
+    run(s, pass, "opaque", 32, format, (encoder: ReturnType<typeof target>) => {
       updates++;
       encoder.setPipeline(pipeline);
       offsets[0] = offset;
@@ -553,15 +554,16 @@ test("opaque runs replay only matching bindings and update their live data once 
   frame();
   frame("bgra8unorm");
   assert.equal(replay.length, 3);
-  assert.equal(draws.at(-1)[0], buffer);
+  const lastDraw = draws.at(-1);
+  assert.equal(Array.isArray(lastDraw) && lastDraw[0], buffer);
   frame("bgra8unorm");
   assert.equal(replay.length, 4);
-  assert.equal(descriptors.at(-1).colorFormats[0], "bgra8unorm");
+  assert.equal(descriptors.at(-1)?.colorFormats[0], "bgra8unorm");
   assert.equal(updates, 8);
   frame("depth24plus");
   frame("depth24plus");
-  assert.equal(descriptors.at(-1).colorFormats.length, 0);
-  assert.equal(descriptors.at(-1).depthStencilFormat, "depth24plus");
+  assert.equal(descriptors.at(-1)?.colorFormats.length, 0);
+  assert.equal(descriptors.at(-1)?.depthStencilFormat, "depth24plus");
   assert.equal(replay.length, 5);
   assert.equal(updates, 10);
 });
