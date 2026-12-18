@@ -353,7 +353,7 @@ func (c *DistanceConstraint) solveXPBDPosition(dt float64) {
 	if denom <= epsilon {
 		return
 	}
-	deltaLambda := -(constraintError + alpha*c.xpbdLambda) / denom
+	deltaLambda := -(constraintError + float64(alpha*c.xpbdLambda)) / denom
 	c.xpbdLambda += deltaLambda
 	applyJointPositionImpulse(c.BodyA, c.BodyB, axis.Mul(deltaLambda), anchor.rA, anchor.rB)
 }
