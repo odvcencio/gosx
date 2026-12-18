@@ -183,10 +183,10 @@ dashboards, and interactive scenes. Its supported boundary is:
   translation, rotation, scale, and morph weights. The existing mixer
   play/stop/fade/loop/weight surface is the v1 action boundary.
 - The currently tested standard material/texture subset is supported.
-  Meshopt- and Draco-compressed geometry fails closed with named errors.
-  `KHR_texture_basisu` is not silently advertised: renderer KTX2 block upload
-  and glTF Basis import are separate browser capabilities. Asset-pipeline normalization is a separate area, and this row
-  makes no asset-pipeline support claim.
+  The browser decodes meshopt directly. The asynchronous loader can use
+  [self-hosted Draco and Basis decoders](scene3d-codecs.md). Draco handles
+  triangles and Basis decodes the base level of single-face KTX2 images.
+  Native GPU block upload and glTF transcoding have separate requirements.
 - Desktop orbit/fly/first-person controls, pointer lock, picking, object drag,
   and transform-gizmo commits are the v1 interaction boundary.
 - Browser post effects run in declaration order. Native rendering runs custom
@@ -289,7 +289,7 @@ without a jump:
 | `glb-bin-plus-external` | enforced | GLB BIN buffer 0 plus external buffer 1 is tested. |
 | `gltf-sparse-embedded-image` | enforced | Sparse overlays and embedded bufferView images are tested. |
 | `gltf-meshopt-rejection` | enforced | Meshopt input fails closed with a named error. |
-| `gltf-draco-rejection` | enforced | Draco input fails closed with a named error. |
+| `gltf-draco-rejection` | enforced | A required Draco primitive fails with a named error when no decoder is configured. |
 | `gltf-basis-ktx2-policy` | enforced | Basis import degradation and renderer KTX2 upload are separate browser facts; the asset pipeline owns that policy separately. |
 | `gltf-cubic-trs-morph` | enforced | Hosted checks compare TRS and morph channels to the cubic fixture. Hardware checks compare the projected silhouette to the analytic pose at three clip times. Seeking back to zero must restore the same pixels. |
 | `nested-group-scale-pick` | enforced | Nesting is proven in Go: scene lowering and `scene.RaycastGraph` handle nested non-uniform scale (`scene/group_scale_affine_test.go`), and VM lowering does too (`client/vm/scene_group_scale_test.go`). Rendering and pick are proven per backend. WebGPU and WebGL2 (hosted Chrome, `scene3d-v1-browser-renderer-proof`): the renderer draws one triangle under a scaled, reflected parent matrix, and a pointer pick at a pixel only the scaled triangle covers reports the world point and depth derived from that matrix; the check fails if the pick ignores the scale. Native preview (Go test `TestHeadlessNestedGroupScaleNormalsWindingAndPick`): the lit path shades with the inverse-transpose normal, discards fragments whose winding disagrees with the matrix's orientation, and its pick agrees with `scene.RaycastGraph`, under nested non-uniform scale, a reflection and nested uniform scale. Not proven: the browser fixture hand-writes one pre-composed parent matrix instead of nesting groups, the browser proof checks pick and transforms but not normals, and the native shadow depth pass does not yet discard by orientation. |
@@ -310,8 +310,7 @@ their dependency, byte, and certification cost:
 
 - generic Three.js feature parity or generic performance superiority;
 - WebXR/XR;
-- runtime meshopt, Draco, or BasisLZ transcoders (build-time normalization is
-  permitted as a separate feature);
+- bundled Draco and Basis decoders or compressed texture passthrough from glTF,
 - IK, retargeting, broad animation state machines, CSG, NURBS, Studio, or a
   modeling kernel;
 - advanced TAA, SSR, or motion-blur pipelines;

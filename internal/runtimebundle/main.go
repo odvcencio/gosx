@@ -278,6 +278,9 @@ var outputs = append([]output{
 			// variant.
 			sourceFile("bootstrap-src/19a-scene-ktx2.ts"),
 			sourceFile("../runtime/scene3d/gltf-decode-worker.ts"),
+			sourceFile("../runtime/scene3d/gltf-draco.ts"),
+			sourceFile("../runtime/scene3d/gltf-basis.ts"),
+			sourceFile("../runtime/scene3d/gltf-codecs.ts"),
 			sourceFile("../runtime/scene3d/gltf.ts"),
 			sourceFile("../runtime/scene3d/asset-ext.ts"),
 			sourceFile("../runtime/scene3d/asset-meshopt.ts"),

@@ -217,7 +217,7 @@
     function gltfRejectCompressedPrimitive(primitive: any) {
       if (gltfExtension(primitive, "KHR_draco_mesh_compression")) {
         throw new Error(
-          "glTF cannot decode KHR_draco_mesh_compression. Re-export the asset without Draco compression."
+          "Configure a Draco decoder for KHR_draco_mesh_compression and use the asynchronous loader. Re-export the asset without Draco compression to load it without the codec."
         );
       }
     }
@@ -1346,7 +1346,7 @@
         for (const m of uses.keys()) {
           const primitives = json.meshes[m].primitives || [];
           for (const [p, prim] of primitives.entries()) {
-            if ((prim.mode ?? 4) !== 4 || prim.targets?.length) continue;
+            if ((prim.mode ?? 4) !== 4 || prim.targets?.length || gltfExtension(prim, "KHR_draco_mesh_compression")) continue;
             const ids = Object.values(prim.attributes);
             if (prim.indices != null) ids.push(prim.indices);
             if (!ids.every((id: any) => {
@@ -2176,9 +2176,8 @@
       return "";
     }
     if (texture.source == null) {
-      // KHR_texture_basisu moves the image reference into the extension and
-      // points it at a KTX2 container. The loader has no Basis transcoder, so
-      // report the missing map and keep the mesh. Other maps still load.
+      // Synchronous callers and optional maps without a configured decoder
+      // may reach this point without a fallback source.
       if (gltfExtension(texture, "KHR_texture_basisu")) {
         console.warn("[gosx] glTF texture uses KHR_texture_basisu, skipping map.");
       }
@@ -2992,6 +2991,8 @@
     // normalized flag, and the node transform carries the dequantization, so
     // the loader needs no decoder for this one.
     "KHR_mesh_quantization",
+    "KHR_draco_mesh_compression",
+    "KHR_texture_basisu",
     "EXT_mesh_gpu_instancing",
     "KHR_materials_emissive_strength",
     "KHR_materials_ior",
@@ -3010,11 +3011,8 @@
     "EXT_meshopt_compression",
   ];
 
-  // An extension the loader neither lists nor rejects at the point of use.
-  // Draco is refused by name when a primitive uses it, so the file check
-  // leaves it to that message.
   function gltfExtensionIsUnsupported(name: any) {
-    return GLTF_SUPPORTED_EXTENSIONS.indexOf(name) === -1 && name !== "KHR_draco_mesh_compression";
+    return GLTF_SUPPORTED_EXTENSIONS.indexOf(name) === -1;
   }
 
   // A required extension the loader lacks fails the load, naming its JSON path
@@ -3666,6 +3664,10 @@
       }
       gltfThrowIfAborted(loadSignal);
       gltfSeedStaticGeometry(parsed);
+      if (typeof gltfPrepareCodecs === "function") {
+        const codecs = options?.codecs ?? (globalThis as any).__gosx_scene3d_gltf_codecs;
+        await gltfPrepareCodecs(parsed, base, codecs, loadSignal);
+      }
       return parsed;
     }
 
