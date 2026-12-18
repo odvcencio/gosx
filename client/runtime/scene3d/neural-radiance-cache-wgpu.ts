@@ -19,7 +19,7 @@ const WGSL_NRC_COMMON = [
   "fn nrcGeluTanh(x: f32) -> f32 {",
   "    let xc = clamp(x, -10.0, 10.0);",
   "    let x3 = xc * xc * xc;",
-  "    return 0.5 * xc * (1.0 + tanh(0.7978845608028654 * (xc + 0.044715 * x3)));",
+  "    return 0.5 * x * (1.0 + tanh(0.7978845608028654 * (xc + 0.044715 * x3)));",
   "}",
   "fn nrcGeluTanhDeriv(x: f32) -> f32 {",
   "    let xc = clamp(x, -10.0, 10.0);",
@@ -338,10 +338,12 @@ const WGSL_NRC_APPLY = [
     const trainPipe = device.createComputePipeline({ label: "nrc-train-pipe", layout: "auto", compute: { module: tMod, entryPoint: "nrcTrainStep" } });
     const applyPipe = device.createComputePipeline({ label: "nrc-apply-pipe", layout: "auto", compute: { module: aMod, entryPoint: "nrcApplyGrads" } });
 
-    let queryBindGroups = new Map<any, Map<any, any>>();
+    // Bind groups refer back to their buffers. Weak keys let retired buffers
+    // and their dependent groups expire together, including rotating outputs.
+    let queryBindGroups = new WeakMap<object, WeakMap<object, any>>();
     const queryBindGroup = (queriesBuf: any, resultsBuf: any) => {
       let byResults = queryBindGroups.get(queriesBuf);
-      if (!byResults) queryBindGroups.set(queriesBuf, byResults = new Map());
+      if (!byResults) queryBindGroups.set(queriesBuf, byResults = new WeakMap());
       let bg = byResults.get(resultsBuf);
       if (!bg) {
         bg = device.createBindGroup({ label: "nrc-query-bg", layout: queryPipe.getBindGroupLayout(0), entries: [
@@ -353,13 +355,13 @@ const WGSL_NRC_APPLY = [
       }
       return bg;
     };
-    let trainBindGroups = new Map<any, any>();
+    let trainBindGroups = new WeakMap<object, any>();
     let applyBindGroup: any;
 
+    const buf = new ArrayBuffer(48);
+    const f = new Float32Array(buf);
+    const u = new Uint32Array(buf);
     const writeParams = (targetBuf: any, qCount: number, tCount: number) => {
-      const buf = new ArrayBuffer(48);
-      const f = new Float32Array(buf);
-      const u = new Uint32Array(buf);
       f[0] = sceneMin[0] ?? 0; f[1] = sceneMin[1] ?? 0; f[2] = sceneMin[2] ?? 0; f[3] = sceneInvExtent;
       f[4] = learningRate; f[5] = 2.0; f[6] = 1.0; f[7] = 0.99;
       u[8] = qCount >>> 0; u[9] = tCount >>> 0; u[10] = hashSize >>> 0; u[11] = stepIndex >>> 0;
@@ -424,6 +426,9 @@ const WGSL_NRC_APPLY = [
     const dispose = () => {
       if (disposed) return;
       disposed = true;
+      queryBindGroups = new WeakMap();
+      trainBindGroups = new WeakMap();
+      applyBindGroup = undefined;
       queryUniformBuf?.destroy?.();
       trainUniformBuf?.destroy?.();
       hashBuf?.destroy?.();

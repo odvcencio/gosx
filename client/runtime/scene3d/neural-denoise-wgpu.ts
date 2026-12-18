@@ -3,7 +3,8 @@
 // temporal neural reconstruction for pathtracer-wgpu.ts / gi-wgpu.ts.
 // Exposed via window.__gosx_scene3d_neural_denoise_api.
 
-const WGSL_NEURAL_DENOISE_TEMPORAL = [
+function neuralDenoiseWGSL(pathTracer: boolean): string {
+  return [
   "struct NeuralDenoiseParams {",
   "    screenSize: vec4f,",   // width, height, invWidth, invHeight
   "    blendParams: vec4f,",  // fireflyClamp, historyMin, historyMax, temporalReset
@@ -13,18 +14,37 @@ const WGSL_NEURAL_DENOISE_TEMPORAL = [
   "@group(0) @binding(0) var<uniform> params: NeuralDenoiseParams;",
   "@group(0) @binding(1) var noisyHDRTex: texture_2d<f32>;",
   "@group(0) @binding(2) var historyHDRTex: texture_2d<f32>;",
-  "@group(0) @binding(3) var albedoTex: texture_2d<f32>;",
-  "@group(0) @binding(4) var normalRoughTex: texture_2d<f32>;",
-  "@group(0) @binding(5) var depthMotionTex: texture_2d<f32>;",
-  "@group(0) @binding(6) var<storage, read> mlpWeights: array<f32>;",
+  pathTracer ? [
+    // Same five vec4s as PTGBuffer. The tracer resets accumulation on
+    // camera, light or scene changes, so valid history uses this geometry.
+    "struct DNGBuffer { posDepth: vec4f, nr: vec4f, albedo: vec4f, motion: vec4f, extra: vec4f };",
+    "@group(0) @binding(3) var<storage,read> dnGBuffer: array<DNGBuffer>;",
+    "fn dnIndex(c: vec2i) -> u32 { return u32(c.y) * u32(params.screenSize.x) + u32(c.x); }",
+    "fn dnAlbedo(c: vec2i) -> vec4f { return dnGBuffer[dnIndex(c)].albedo; }",
+    "fn dnNormal(c: vec2i) -> vec4f { return dnGBuffer[dnIndex(c)].nr; }",
+    "fn dnPreviousAlbedo(c: vec2i) -> vec4f { return dnAlbedo(c); }",
+    "fn dnPreviousNormal(c: vec2i) -> vec4f { return dnNormal(c); }",
+    "fn dnDepthMotion(c: vec2i) -> vec4f {",
+    "    let id = dnIndex(c);",
+    "    let depth = max(0.0, dnGBuffer[id].posDepth.w);",
+    "    let z = select(1.0, min(depth / (1.0 + depth), 0.9998), depth > 0.0);",
+    "    return vec4f(dnGBuffer[id].motion.xy, z, 0.0);",
+    "}",
+  ].join("\n") : [
+    "@group(0) @binding(3) var albedoTex: texture_2d<f32>;",
+    "@group(0) @binding(4) var normalRoughTex: texture_2d<f32>;",
+    "@group(0) @binding(5) var depthMotionTex: texture_2d<f32>;",
+    "@group(0) @binding(8) var prevAlbedoTex: texture_2d<f32>;",
+    "@group(0) @binding(9) var prevNormalRoughTex: texture_2d<f32>;",
+    "fn dnAlbedo(c: vec2i) -> vec4f { return textureLoad(albedoTex, c, 0); }",
+    "fn dnNormal(c: vec2i) -> vec4f { return textureLoad(normalRoughTex, c, 0); }",
+    "fn dnPreviousAlbedo(c: vec2i) -> vec4f { return textureLoad(prevAlbedoTex, c, 0); }",
+    "fn dnPreviousNormal(c: vec2i) -> vec4f { return textureLoad(prevNormalRoughTex, c, 0); }",
+    "fn dnDepthMotion(c: vec2i) -> vec4f { return textureLoad(depthMotionTex, c, 0); }",
+  ].join("\n"),
+  "@group(0) @binding(6) var<storage, read> mlpWeights: array<u32>;",
   "@group(0) @binding(7) var outTex: texture_storage_2d<rgba16float, write>;",
-  "@group(0) @binding(8) var prevAlbedoTex: texture_2d<f32>;",
-  "@group(0) @binding(9) var prevNormalRoughTex: texture_2d<f32>;",
-  "fn dnGeluTanh(x: f32) -> f32 {",
-  "    let xc = clamp(x, -10.0, 10.0);",
-  "    let x3 = xc * xc * xc;",
-  "    return 0.5 * xc * (1.0 + tanh(0.7978845608028654 * (xc + 0.044715 * x3)));",
-  "}",
+  mlShaderWGSL([16, 32, 16, 4]),
   "fn dnSigmoid(x: f32) -> f32 {",
   "    return 1.0 / (1.0 + exp(-clamp(x, -20.0, 20.0)));",
   "}",
@@ -46,22 +66,23 @@ const WGSL_NEURAL_DENOISE_TEMPORAL = [
   "        let ty = i32(tileIndex / 12u) - 2;",
   "        let sampleCoord = clamp(vec2i(i32(wid.x * 8u) + tx, i32(wid.y * 8u) + ty), vec2i(0), dims);",
   "        dnNoisyTile[tileIndex] = textureLoad(noisyHDRTex, sampleCoord, 0);",
-  "        dnAlbedoTile[tileIndex] = textureLoad(albedoTex, sampleCoord, 0);",
-  "        dnNormalTile[tileIndex] = textureLoad(normalRoughTex, sampleCoord, 0);",
-  "        dnDepthTile[tileIndex] = textureLoad(depthMotionTex, sampleCoord, 0);",
+  "        dnAlbedoTile[tileIndex] = dnAlbedo(sampleCoord);",
+  "        dnNormalTile[tileIndex] = dnNormal(sampleCoord);",
+  "        dnDepthTile[tileIndex] = dnDepthMotion(sampleCoord);",
   "    }",
   "    workgroupBarrier();",
   "    if (gid.x >= w || gid.y >= h) { return; }",
   "    let tileCenter = vec2i(i32(lid.x) + 2, i32(lid.y) + 2);",
-  "    let albedo = max(textureLoad(albedoTex, coord, 0).rgb, vec3f(0.03));",
-  "    let nr = textureLoad(normalRoughTex, coord, 0);",
-  "    let dm = textureLoad(depthMotionTex, coord, 0);",
+  "    let centerIndex = u32(tileCenter.y * 12 + tileCenter.x);",
+  "    let albedo = max(dnAlbedoTile[centerIndex].rgb, vec3f(0.03));",
+  "    let nr = dnNormalTile[centerIndex];",
+  "    let dm = dnDepthTile[centerIndex];",
   "    let rawDepth = dm.z;",
   "    if (rawDepth >= 0.9999) {",
-  "        textureStore(outTex, coord, textureLoad(noisyHDRTex, coord, 0));",
+  "        textureStore(outTex, coord, dnNoisyTile[centerIndex]);",
   "        return;",
   "    }",
-  "    let centerNoisy = max(textureLoad(noisyHDRTex, coord, 0).rgb, vec3f(0.0)) / albedo;",
+  "    let centerNoisy = max(dnNoisyTile[centerIndex].rgb, vec3f(0.0)) / albedo;",
   "",
   "    var m1 = vec3f(0.0);",
   "    var m2 = vec3f(0.0);",
@@ -108,11 +129,11 @@ const WGSL_NEURAL_DENOISE_TEMPORAL = [
   "    let prevF = vec2f(f32(gid.x), f32(gid.y)) - motion * params.screenSize.xy;",
   "    let inBounds = prevF.x >= 0.0 && prevF.y >= 0.0 && prevF.x < params.screenSize.x && prevF.y < params.screenSize.y;",
   "    let prevC = clamp(vec2i(i32(round(prevF.x)), i32(round(prevF.y))), vec2i(0), dims);",
-  "    let histAlbedo = max(textureLoad(prevAlbedoTex, prevC, 0).rgb, vec3f(0.03));",
+  "    let histAlbedo = max(dnPreviousAlbedo(prevC).rgb, vec3f(0.03));",
   "    var histDemod = max(textureLoad(historyHDRTex, prevC, 0).rgb, vec3f(0.0)) / histAlbedo;",
   "    histDemod = clamp(histDemod, max(mean - (kClamp + 0.5) * stddev, vec3f(0.0)), mean + (kClamp + 0.5) * stddev);",
-  "    let prevN = normalize(textureLoad(prevNormalRoughTex, prevC, 0).xyz + vec3f(1e-6));",
-  "    let prevDepth = textureLoad(depthMotionTex, prevC, 0).z;",
+  "    let prevN = normalize(dnPreviousNormal(prevC).xyz + vec3f(1e-6));",
+  "    let prevDepth = dnDepthMotion(prevC).z;",
   "    let depthTolerance = max(0.01, abs(curDepth) * 0.02);",
   "    let depthMatch = abs(curDepth - prevDepth) <= depthTolerance;",
   "    let curN = curNSafe;",
@@ -134,34 +155,17 @@ const WGSL_NEURAL_DENOISE_TEMPORAL = [
   "    feat[14] = dnLuma(albedo);",
   "    feat[15] = length(motion);",
   "",
-  "    var h1: array<f32, 32>;",
-  "    for (var o: u32 = 0u; o < 32u; o++) {",
-  "        var acc: f32 = mlpWeights[params.offsets0.y + o];",
-  "        let row = params.offsets0.x + o * 16u;",
-  "        for (var i: u32 = 0u; i < 16u; i++) { acc += mlpWeights[row + i] * feat[i]; }",
-  "        h1[o] = dnGeluTanh(acc);",
-  "    }",
-  "    var h2: array<f32, 16>;",
-  "    for (var o: u32 = 0u; o < 16u; o++) {",
-  "        var acc: f32 = mlpWeights[params.offsets0.w + o];",
-  "        let row = params.offsets0.z + o * 32u;",
-  "        for (var i: u32 = 0u; i < 32u; i++) { acc += mlpWeights[row + i] * h1[i]; }",
-  "        h2[o] = dnGeluTanh(acc);",
-  "    }",
-  "    var out4: array<f32, 4>;",
-  "    for (var o: u32 = 0u; o < 4u; o++) {",
-  "        var acc: f32 = mlpWeights[params.offsets1.y + o];",
-  "        let row = params.offsets1.x + o * 16u;",
-  "        for (var i: u32 = 0u; i < 16u; i++) { acc += mlpWeights[row + i] * h2[i]; }",
-  "        out4[o] = acc;",
-  "    }",
+  "    let out4 = mlEvaluate(feat, params.offsets1.w != 0u);",
   "    let wHist = select(clamp(dnSigmoid(out4[3]), params.blendParams.y, params.blendParams.z), 0.0, disocc > 0.5);",
   "    let blended = mix(curFiltered, histDemod, wHist);",
   "    let residual = clamp(vec3f(out4[0], out4[1], out4[2]), vec3f(-0.25), vec3f(0.25)) * (1.0 - disocc * 0.8);",
   "    let resolved = max(blended + residual, vec3f(0.0)) * albedo;",
   "    textureStore(outTex, coord, vec4f(resolved, 1.0));",
   "}",
-].join("\n");
+  ].join("\n");
+}
+const WGSL_NEURAL_DENOISE_TEMPORAL = neuralDenoiseWGSL(false);
+const WGSL_NEURAL_DENOISE_PT = neuralDenoiseWGSL(true);
 
 const WGSL_NEURAL_UPSCALE_2X = [
   "struct NeuralUpscaleParams { outSize: vec4f, inSize: vec4f };",
@@ -207,31 +211,25 @@ const WGSL_NEURAL_UPSCALE_2X = [
 (function () {
   const DENOISE_DIMS = [16, 32, 16, 4];
 
-  function createNeuralDenoiser(device: any, config: { width?: number; height?: number; fireflyClamp?: number } = {}) {
+  function createNeuralDenoiser(device: any, config: { width?: number; height?: number; fireflyClamp?: number; pathTracer?: boolean } = {}) {
     let width = Math.max(1, (config.width ?? 640) | 0);
     let height = Math.max(1, (config.height ?? 360) | 0);
     const fireflyClamp = Math.max(1.0, config.fireflyClamp ?? 2.2);
     let disposed = false;
 
-    const mllApi = (typeof window !== "undefined" && (window as any).__gosx_scene3d_neural_mll_api)
-      || (globalThis as any).__gosx_scene3d_neural_mll_api;
-    let activeWeights = mllApi
-      ? mllApi.buildDefaultShaderMLP(DENOISE_DIMS, "neural_denoise", 0.02)
-      : { packedWeights: new Float32Array(1140), paramCount: 1140, format: "default" };
+    const pathTracer = config.pathTracer === true;
+    const bindings = new Map<any, any>();
+    const stride = Math.max(256, device.limits?.minUniformBufferOffsetAlignment ?? 256);
+    const weights = createMLShaderWeights(device, "neural-denoise-weights", DENOISE_DIMS, "neural_denoise", 0.02, () => bindings.clear());
 
     const uniformBuf = device.createBuffer({
       label: "neural-denoise-uniforms",
-      size: 64,
+      size: stride + 64,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    const weightsBuf = device.createBuffer({
-      label: "neural-denoise-weights",
-      size: activeWeights.packedWeights.byteLength,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-    });
-    device.queue.writeBuffer(weightsBuf, 0, activeWeights.packedWeights);
 
-    const mod = device.createShaderModule({ label: "neural-denoise-temporal", code: WGSL_NEURAL_DENOISE_TEMPORAL });
+
+    const mod = device.createShaderModule({ label: "neural-denoise-temporal", code: pathTracer ? WGSL_NEURAL_DENOISE_PT : WGSL_NEURAL_DENOISE_TEMPORAL });
     const pipeline = device.createComputePipeline({
       label: "neural-denoise-temporal-pipe",
       layout: "auto",
@@ -239,18 +237,19 @@ const WGSL_NEURAL_UPSCALE_2X = [
     });
 
     const bindGroupLayout = pipeline.getBindGroupLayout(0);
-    let cachedBindGroup: any = null;
-    let cachedViews: any[] = [];
+    const uData = new ArrayBuffer(64);
+    const f32 = new Float32Array(uData), u32 = new Uint32Array(uData);
+    let dirty = true;
 
     const loadWeights = (bytes: ArrayBuffer | ArrayBufferView) => {
-      if (disposed || !mllApi) return activeWeights;
-      const parsed = mllApi.parseShaderMLL(bytes, DENOISE_DIMS);
-      activeWeights = parsed;
-      device.queue.writeBuffer(weightsBuf, 0, parsed.packedWeights);
-      return parsed;
+      dirty = true;
+      return disposed ? weights.current() : weights.load(bytes);
     };
 
     const resize = (w: number, h: number) => {
+      if (w === width && h === height) return;
+      bindings.clear();
+      dirty = true;
       width = Math.max(1, w | 0);
       height = Math.max(1, h | 0);
     };
@@ -260,9 +259,10 @@ const WGSL_NEURAL_UPSCALE_2X = [
       inputs: {
         noisyView: any;
         historyView: any;
-        albedoView: any;
-        normalRoughView: any;
-        depthMotionView: any;
+        gbuffer?: any;
+        albedoView?: any;
+        normalRoughView?: any;
+        depthMotionView?: any;
         prevAlbedoTex?: any;
         prevNormalRoughTex?: any;
         prevAlbedoView?: any;
@@ -272,40 +272,49 @@ const WGSL_NEURAL_UPSCALE_2X = [
       },
     ) => {
       if (disposed) return;
-      const uData = new ArrayBuffer(64);
-      const f32 = new Float32Array(uData);
-      const u32 = new Uint32Array(uData);
-      f32[0] = width; f32[1] = height; f32[2] = 1 / width; f32[3] = 1 / height;
-      f32[4] = fireflyClamp; f32[5] = 0.05; f32[6] = 0.92; f32[7] = inputs.reset ? 1.0 : 0.0;
-      u32[8] = 0; u32[9] = 512; u32[10] = 544; u32[11] = 1056;
-      u32[12] = 1072; u32[13] = 1136; u32[14] = 0; u32[15] = 0;
-      device.queue.writeBuffer(uniformBuf, 0, uData);
-
+      const weightsBuf = weights.gpu();
+      if (dirty) {
+        f32[0] = width; f32[1] = height; f32[2] = 1 / width; f32[3] = 1 / height;
+        f32[4] = fireflyClamp; f32[5] = 0.05; f32[6] = 0.92; f32[7] = 0;
+        u32[15] = weights.packed();
+        // A command buffer can hold both the reset sample and later samples.
+        // Distinct uniform ranges avoid the last queue write winning for both.
+        device.queue.writeBuffer(uniformBuf, 0, uData);
+        f32[7] = 1;
+        device.queue.writeBuffer(uniformBuf, stride, uData);
+        dirty = false;
+      }
       const prevAlbedo = inputs.prevAlbedoTex ?? inputs.prevAlbedoView ?? inputs.albedoView;
-      const prevNormalRough = inputs.prevNormalRoughTex ?? inputs.prevNormalRoughView ?? inputs.normalRoughView;
-      const views = [inputs.noisyView, inputs.historyView, inputs.albedoView, inputs.normalRoughView, inputs.depthMotionView, inputs.outputView, prevAlbedo, prevNormalRough];
-      if (!cachedBindGroup || views.some((view, idx) => view !== cachedViews[idx])) {
-        cachedViews = views;
-        cachedBindGroup = device.createBindGroup({
-          label: "neural-denoise-bg",
-          layout: bindGroupLayout,
-          entries: [
-            { binding: 0, resource: { buffer: uniformBuf } },
-            { binding: 1, resource: inputs.noisyView },
-            { binding: 2, resource: inputs.historyView },
-            { binding: 3, resource: inputs.albedoView },
-            { binding: 4, resource: inputs.normalRoughView },
-            { binding: 5, resource: inputs.depthMotionView },
-            { binding: 6, resource: { buffer: weightsBuf } },
-            { binding: 7, resource: inputs.outputView },
-            { binding: 8, resource: prevAlbedo },
-            { binding: 9, resource: prevNormalRough },
-          ],
-        });
+      const prevNormal = inputs.prevNormalRoughTex ?? inputs.prevNormalRoughView ?? inputs.normalRoughView;
+      const offset = inputs.reset ? stride : 0;
+      let cached = bindings.get(inputs.historyView);
+      if (!cached || cached.noisyView !== inputs.noisyView || cached.outputView !== inputs.outputView ||
+          cached.gbuffer !== inputs.gbuffer || cached.offset !== offset || cached.albedoView !== inputs.albedoView ||
+          cached.normalRoughView !== inputs.normalRoughView || cached.depthMotionView !== inputs.depthMotionView ||
+          cached.prevAlbedo !== prevAlbedo || cached.prevNormal !== prevNormal) {
+        const entries = [
+          { binding: 0, resource: { buffer: uniformBuf, offset, size: 64 } },
+          { binding: 1, resource: inputs.noisyView },
+          { binding: 2, resource: inputs.historyView },
+          { binding: 6, resource: { buffer: weightsBuf } },
+          { binding: 7, resource: inputs.outputView },
+        ];
+        if (pathTracer) entries.push({ binding: 3, resource: { buffer: inputs.gbuffer } });
+        else entries.push(
+          { binding: 3, resource: inputs.albedoView },
+          { binding: 4, resource: inputs.normalRoughView },
+          { binding: 5, resource: inputs.depthMotionView },
+          { binding: 8, resource: prevAlbedo },
+          { binding: 9, resource: prevNormal },
+        );
+        const group = device.createBindGroup({ label: "neural-denoise-bg", layout: bindGroupLayout, entries });
+        if (!cached && bindings.size >= 2) bindings.clear();
+        cached = { ...inputs, prevAlbedo, prevNormal, offset, group };
+        bindings.set(inputs.historyView, cached);
       }
       const pass = encoder.beginComputePass({ label: "neural-denoise-pass" });
       pass.setPipeline(pipeline);
-      pass.setBindGroup(0, cachedBindGroup);
+      pass.setBindGroup(0, cached.group);
       pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8), 1);
       pass.end();
     };
@@ -314,7 +323,8 @@ const WGSL_NEURAL_UPSCALE_2X = [
       if (disposed) return;
       disposed = true;
       uniformBuf?.destroy?.();
-      weightsBuf?.destroy?.();
+      bindings.clear();
+      weights.dispose();
     };
 
     return {
@@ -323,12 +333,13 @@ const WGSL_NEURAL_UPSCALE_2X = [
       encode,
       denoise: encode,
       dispose,
-      getStats: () => ({ width, height, paramCount: activeWeights.paramCount, format: activeWeights.format, disposed }),
+      getStats: () => ({ width, height, ...weights.stats(), disposed }),
     };
   }
 
   const api = {
     WGSL_NEURAL_DENOISE_TEMPORAL,
+    WGSL_NEURAL_DENOISE_PT,
     WGSL_NEURAL_UPSCALE_2X,
     createNeuralDenoiser,
   };

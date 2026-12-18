@@ -122,7 +122,7 @@ try {
     await page.addScriptTag({ content: runtimeSource("neural-denoise-wgpu", "splat-relight-wgsl",
       "neural-brdf-wgpu", "neural-ibl-wgpu", "gpu-bvh-wgpu", "gi-wgpu", "pathtracer-wgpu",
       "neural-radiance-cache-wgpu", "vsm-wgpu") });
-    const splats = ["splat-sort-wgsl", "splat-wgsl", "splat-wgpu"].map(name =>
+    const splats = ["splat-records", "splat-sort-wgsl", "splat-wgsl", "splat-wgpu"].map(name =>
       fs.readFileSync(path.join(root, "client/runtime/scene3d", name + ".ts"), "utf8")
         .replace(/^import .*$/gm, "").replace(/^export /gm, "")).join("\n");
     await page.addScriptTag({ content: ts.transpileModule(splats + "\nwindow.createSplats = createWebGPUSplatPass;", {
@@ -144,7 +144,7 @@ try {
       const sorted: number[] = [];
       let relit = 0;
       try {
-        for (const n of [17, 4097, 65539]) {
+        for (const n of [17, 4097, 65539, 5, 258]) {
           device.pushErrorScope("validation");
           const captured = new Map<string, any>();
           // Enable readback only for this test. All compute and draw setup is
@@ -168,10 +168,28 @@ try {
             scales[3*i] = scales[3*i+1] = 0.02; scales[3*i+2] = 0.005;
             quats[4*i] = 1;
           }
-          const renderer = w.createSplats(instrumented, "rgba8unorm", {
+          // Two partial pages separated by a hole exercise a global sort
+          // with non-contiguous source offsets and both lookup paths.
+          const streamed = n === 5 || n === 258, slotSize = n === 5 ? 8 : 256;
+          const cloud = {
             count: n, positions, scales, quats, shRest: null, shBands: 0,
             colors: new Float32Array(n*3).fill(0.3), opacities: new Float32Array(n).fill(0.8),
-          });
+          };
+          const renderer = w.createSplats(instrumented, "rgba8unorm",
+            streamed ? { ...cloud, count: 3 * slotSize } : cloud, undefined, streamed ? slotSize : 0);
+          const first = n === 5 ? 2 : 256;
+          if (streamed) {
+            const ranges = [{start: 2*slotSize, count:first}, {start:0, count:n-first}];
+            let i = 0;
+            for (const {start,count} of ranges) {
+              renderer.uploadPage(start, { count, shBands:1, shRest:new Float32Array(count*9),
+                positions:positions.subarray(3*i,3*(i+count)), scales:scales.subarray(3*i,3*(i+count)),
+                quats:quats.subarray(4*i,4*(i+count)), colors:cloud.colors.subarray(3*i,3*(i+count)),
+                opacities:cloud.opacities.subarray(i,i+count) });
+              i += count;
+            }
+            renderer.selectPages(ranges);
+          }
           if (n === 4097 && !renderer.setRelighting(model("splat-relight"))) throw new Error("No trained relighter");
           const camera = { view: identity, viewProj: identity.slice(), focal: [16,16], viewport: [32,32] };
           camera.viewProj[10] = -0.001;
@@ -190,7 +208,9 @@ try {
           const mapped = order.getMappedRange(), indices = new Uint32Array(mapped, 0, n);
           source.sort((a, b) => positions[3*a+2]! - positions[3*b+2]!);
           for (let i = 0; i < n; i++) {
-            if (indices[i] !== source[i]) throw new Error("splat sort " + [n, i, indices[i], source[i]].join(" "));
+            const id = source[i]!;
+            const expected = !streamed ? id : id < first ? 2*slotSize + id : id - first;
+            if (indices[i] !== expected) throw new Error("splat sort " + [n, i, indices[i], expected].join(" "));
           }
           sorted.push(n);
           if (n === 4097) {
