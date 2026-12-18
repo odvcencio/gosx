@@ -189,23 +189,23 @@ func TestStructuralMutationsFailClosed(t *testing.T) {
 		{
 			name: "browser job skipped",
 			mutate: replace(
-				"  browser-tests:\n    needs: changes\n    if: "+mainOnlyLaneIf+"\n",
+				"  browser-tests:\n    needs: changes\n    if: "+changedLaneIf("browser_e2e", true)+"\n",
 				"  browser-tests:\n    needs: changes\n    if: false\n",
 			),
 			want: "browser-tests job.if",
 		},
 		{
-			name: "browser job runs on pull requests again",
+			name: "browser job reverts to pushes only",
 			mutate: replace(
-				"  browser-tests:\n    needs: changes\n    if: "+mainOnlyLaneIf+"\n",
-				"  browser-tests:\n    needs: changes\n    if: "+changedLaneIf("browser", true)+"\n",
+				"  browser-tests:\n    needs: changes\n    if: "+changedLaneIf("browser_e2e", true)+"\n",
+				"  browser-tests:\n    needs: changes\n    if: "+"${{ !cancelled() && github.event_name != 'pull_request' }}"+"\n",
 			),
 			want: "browser-tests job.if",
 		},
 		{
 			name: "browser job draft gate omitted",
 			mutate: replace(
-				"  browser-tests:\n    needs: changes\n    if: "+mainOnlyLaneIf+"\n",
+				"  browser-tests:\n    needs: changes\n    if: "+changedLaneIf("browser_e2e", true)+"\n",
 				"  browser-tests:\n    needs: changes\n",
 			),
 			want: "browser-tests job: missing field \"if\"",
@@ -850,10 +850,12 @@ func TestAggregateDomainSkips(t *testing.T) {
 		{"scene3d-v1-browser-renderer-proof", []string{"SCENE3D"}}, {"scene3d-v1-adapter-proof", []string{"SCENE3D"}},
 		{"wasm-tests", []string{"WASM"}}, {"wire-gates", []string{"JS_CLIENT", "WASM", "BROWSER"}},
 		{"go-nested-modules", []string{"NESTED_MODS"}},
+		{"browser-tests", []string{"BROWSER_E2E"}}, {"browser-tests-b", []string{"BROWSER_E2E"}},
+		{"browser-tests-c", []string{"BROWSER_E2E"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.job, func(t *testing.T) {
-			disabled := []string{"EVENT_NAME=pull_request", "DESKTOP=false", "FUZZ=false", "JS_CLIENT=false", "SCENE3D=false", "WASM=false", "BROWSER=false", "NESTED_MODS=false"}
+			disabled := []string{"EVENT_NAME=pull_request", "DESKTOP=false", "FUZZ=false", "JS_CLIENT=false", "SCENE3D=false", "WASM=false", "BROWSER=false", "BROWSER_E2E=false", "NESTED_MODS=false"}
 			if output, err := runAggregateWithEnv(t, needs, false, tc.job, "skipped", disabled); err != nil {
 				t.Fatalf("disabled domain skip rejected: %v\n%s", err, output)
 			}
@@ -875,22 +877,14 @@ func TestAggregateDomainSkips(t *testing.T) {
 	}
 }
 
-// Main-only jobs are skipped on every pull request, whatever the changed
-// domains, and must not be skipped on a push.
 func TestAggregateAcceptsMainOnlyJobSkipOnPullRequest(t *testing.T) {
 	needs := aggregateNeeds(true)
-	for _, job := range []string{"go-runtime-without-bundles", "browser-tests", "browser-tests-b", "browser-tests-c"} {
-		t.Run(job, func(t *testing.T) {
-			for _, browser := range []string{"true", "false", ""} {
-				env := []string{"EVENT_NAME=pull_request", "BROWSER=" + browser}
-				if output, err := runAggregateWithEnv(t, needs, false, job, "skipped", env); err != nil {
-					t.Fatalf("pull request skip rejected with BROWSER=%q: %v\n%s", browser, err, output)
-				}
-			}
-			if output, err := runAggregateWithEnv(t, needs, false, job, "skipped", []string{"EVENT_NAME=push"}); err == nil {
-				t.Fatalf("push skip accepted: %s", output)
-			}
-		})
+	const job = "go-runtime-without-bundles"
+	if output, err := runAggregateWithEnv(t, needs, false, job, "skipped", []string{"EVENT_NAME=pull_request"}); err != nil {
+		t.Fatalf("pull request skip rejected: %v\n%s", err, output)
+	}
+	if output, err := runAggregateWithEnv(t, needs, false, job, "skipped", []string{"EVENT_NAME=push"}); err == nil {
+		t.Fatalf("push skip accepted: %s", output)
 	}
 }
 
@@ -1230,12 +1224,12 @@ func TestShardLaneMutationsFailClosed(t *testing.T) {
 	}{
 		{
 			name:   "browser-tests-b draft gate removed",
-			mutate: replaceJobOnce("browser-tests-b", "    if: "+mainOnlyLaneIf+"\n", ""),
+			mutate: replaceJobOnce("browser-tests-b", "    if: "+changedLaneIf("browser_e2e", true)+"\n", ""),
 			want:   "browser-tests-b job: missing field \"if\"",
 		},
 		{
-			name:   "browser-tests-c runs on pull requests again",
-			mutate: replaceJobOnce("browser-tests-c", mainOnlyLaneIf, changedLaneIf("browser", true)),
+			name:   "browser-tests-c uses the wrong domain",
+			mutate: replaceJobOnce("browser-tests-c", changedLaneIf("browser_e2e", true), changedLaneIf("browser", true)),
 			want:   "browser-tests-c job.if",
 		},
 		{

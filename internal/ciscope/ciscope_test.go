@@ -449,7 +449,7 @@ func TestBrowserShardsGateRendererChanges(t *testing.T) {
 	w := loadWorkflow(t, "ci.yml")
 	paths := emitFlagTokens(t, stepRun(t, w, "changes", "Detect changed domains"), "browser_e2e")
 	for _, file := range []string{
-		"client/runtime/scene3d/webgl-vao-ubo.ts", "client/runtime/scene3d/webgpu.ts",
+		"client/runtime/scene3d/new-pass.ts", "client/runtime/scene3d/shaders/new.glsl",
 		"client/runtime/host/events.ts", "client/js/bootstrap-src/15b-scene-planner.ts",
 		"internal/runtimebundle/glsl.go", "internal/citest/main.go", "e2e/selena_surface_e2e_test.go",
 		"scene/scene.go", "examples/game-stress/web/page.go", "examples/gosx-docs/app/demos/playground/compile_handler.go",

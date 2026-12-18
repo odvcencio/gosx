@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"m31labs.dev/gosx/browsertest"
 	"m31labs.dev/gosx/internal/scene3drenderersource"
+	"m31labs.dev/gosx/internal/toolscript"
 	"m31labs.dev/gosx/scene"
 	"m31labs.dev/selena/bindings"
 )
@@ -25,7 +27,8 @@ func selenaWebGLLinkScript(t *testing.T) string {
 	if end < 0 {
 		t.Fatal("missing shader normalizer boundary")
 	}
-	return webgl[start:start+end] + `
+	normalizer := toolscript.Compile(webgl[start:start+end], "selena-webgl-normalizer.ts")
+	return normalizer + `
 	function linkSelenaProgram(gl, sources) {
 		const program = gl.createProgram();
 		for (const [i, source] of sources.entries()) {
@@ -41,7 +44,10 @@ func selenaWebGLLinkScript(t *testing.T) string {
 
 func TestSelenaProgramsLinkOnWebGL2(t *testing.T) {
 	linkScript := selenaWebGLLinkScript(t)
-	driver := requireDriver(t, 30*time.Second)
+	// This test checks shader linking and pixel values on CPU-only CI runners.
+	// ANGLE's GL EGL backend can start Chrome there but fail to create WebGL2.
+	d, err := newDriverWithGPUFlags(browsertest.SwiftShaderWebGPUFlags(), WithTimeout(30*time.Second))
+	driver := requireStartedDriver(t, d, err)
 	for _, tc := range []struct {
 		name, source string
 		compile      func([]byte, scene.SelenaMaterialOptions) (scene.CustomMaterial, bindings.Layout, error)
