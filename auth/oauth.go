@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -417,6 +418,21 @@ func decodeOAuthToken(res *http.Response) (OAuthToken, error) {
 	return token, nil
 }
 
+const oauthProfileMaxBytes = 1 << 20
+
+func decodeOAuthProfileJSON(body io.Reader, target any) error {
+	data, err := io.ReadAll(io.LimitReader(body, oauthProfileMaxBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(data) > oauthProfileMaxBytes {
+		return fmt.Errorf("oauth profile response exceeds %d bytes", oauthProfileMaxBytes)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode(target)
+}
+
 func resolveOAuthUser(ctx context.Context, client *http.Client, provider OAuthProvider, token OAuthToken) (User, error) {
 	if provider.Resolver != nil {
 		user, err := provider.Resolver.ResolveOAuthUser(ctx, provider, client, token)
@@ -438,9 +454,7 @@ func resolveOAuthUser(ctx context.Context, client *http.Client, provider OAuthPr
 		return User{}, fmt.Errorf("oauth userinfo failed: %s", strings.TrimSpace(string(body)))
 	}
 	var payload map[string]any
-	decoder := json.NewDecoder(res.Body)
-	decoder.UseNumber()
-	if err := decoder.Decode(&payload); err != nil {
+	if err := decodeOAuthProfileJSON(res.Body, &payload); err != nil {
 		return User{}, err
 	}
 	return normalizeOAuthUser(provider.Name, userFromOAuthPayload(provider.Name, payload), nil)
@@ -574,9 +588,7 @@ func fetchGitHubPrimaryEmail(ctx context.Context, client *http.Client, accessTok
 		return ""
 	}
 	var payload []map[string]any
-	decoder := json.NewDecoder(res.Body)
-	decoder.UseNumber()
-	if err := decoder.Decode(&payload); err != nil {
+	if err := decodeOAuthProfileJSON(res.Body, &payload); err != nil {
 		return ""
 	}
 	for _, item := range payload {

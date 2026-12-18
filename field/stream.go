@@ -240,20 +240,22 @@ func decodeForSubscriber(q *Quantized, base *Field) (*Field, error) {
 // Subscriptions are scoped to the (hub, topic) pair. Calling SubscribeField
 // twice on the same hub/topic returns two independent channels.
 //
-// Subscriptions are permanent for the lifetime of the process — there is no
-// unsubscribe API yet. Use this for long-lived consumers (rendering loops,
-// sim-state mirrors). Short-lived subscribers will leak channels and grow
-// the per-topic dispatch list. A cancellation API will be added in a
-// follow-up if/when needed.
+// Use SubscribeFieldWithCancel for subscribers with a shorter lifetime
+// than the topic.
 func SubscribeField(h *hub.Hub, topic string) <-chan *Field {
+	ch, _ := SubscribeFieldWithCancel(h, topic)
+	return ch
+}
+
+// SubscribeFieldWithCancel registers a local field subscriber and returns an
+// idempotent function that removes it. The channel is not closed on cancel;
+// this avoids racing sends from publishers that already hold the topic lock.
+func SubscribeFieldWithCancel(h *hub.Hub, topic string) (<-chan *Field, func()) {
 	ch := make(chan *Field, 4)
 	state := topicStateFor(h, topic)
 	state.mu.Lock()
 	state.subscribers = append(state.subscribers, ch)
 	if state.last != nil {
-		// Late joiner: hand over the current baseline now, and make the
-		// next automatic publish a keyframe for wire receivers, which
-		// otherwise only ever see deltas against a baseline they missed.
 		state.resync = true
 		select {
 		case ch <- cloneField(state.last):
@@ -261,5 +263,22 @@ func SubscribeField(h *hub.Hub, topic string) <-chan *Field {
 		}
 	}
 	state.mu.Unlock()
-	return ch
+
+	var once sync.Once
+	unsubscribe := func() {
+		once.Do(func() {
+			state.mu.Lock()
+			defer state.mu.Unlock()
+			for i, subscriber := range state.subscribers {
+				if subscriber == ch {
+					last := len(state.subscribers) - 1
+					state.subscribers[i] = state.subscribers[last]
+					state.subscribers[last] = nil
+					state.subscribers = state.subscribers[:last]
+					break
+				}
+			}
+		})
+	}
+	return ch, unsubscribe
 }
