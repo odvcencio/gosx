@@ -132,7 +132,7 @@ func Build(mesh Mesh, opts Options) (Result, error) {
 		return Result{}, nil
 	}
 	for i, idx := range mesh.Indices {
-		if int(idx) >= vCount {
+		if uint64(idx) >= uint64(vCount) {
 			return Result{}, fmt.Errorf("meshlet: index[%d]=%d out of range [0,%d)", i, idx, vCount)
 		}
 	}
