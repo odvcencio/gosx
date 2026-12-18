@@ -331,7 +331,7 @@ interface PathTracerController {
     "    invViewProj: mat4x4f,",
     "    viewProj: mat4x4f,",
     "    prevViewProj: mat4x4f,",
-    "    cameraPos: vec4f,",      // xyz, frameIndex
+    "    cameraPos: vec4f,",      // xyz, signed frameIndex (negative rejects stale history)
     "    cameraForward: vec4f,",  // xyz, aperture
     "    cameraRight: vec4f,",    // xyz, focusDistance
     "    cameraUp: vec4f,",       // xyz, sampleCount
@@ -581,7 +581,7 @@ interface PathTracerController {
     "    let h = ptParams.screenMeta.y;",
     "    if (gid.x >= w || gid.y >= h) { return; }",
     "    let pxIdx = gid.y * w + gid.x;",
-    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 71993u + 17u + ptParams.restirMeta.w * 2654435761u));",
+    "    var rng = ptHash(pxIdx ^ (u32(abs(ptParams.cameraPos.w)) * 71993u + 17u + ptParams.restirMeta.w * 2654435761u));",
     "    let jx = ptRand(&rng) - 0.5;",
     "    let jy = ptRand(&rng) - 0.5;",
     "    let uv = (vec2f(gid.xy) + 0.5 + vec2f(jx, jy)) / vec2f(f32(w), f32(h));",
@@ -688,7 +688,7 @@ interface PathTracerController {
     "        diResOut[pxIdx] = PTDIReservoir(vec4f(0.0), vec4f(0.0));",
     "        return;",
     "    }",
-    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 19349663u + 101u + ptParams.restirMeta.w * 83492791u));",
+    "    var rng = ptHash(pxIdx ^ (u32(abs(ptParams.cameraPos.w)) * 19349663u + 101u + ptParams.restirMeta.w * 83492791u));",
     "    let P = gb.worldPosDepth.xyz;",
     "    let N = normalize(gb.normalRough.xyz);",
     "    let V = normalize(ptParams.cameraPos.xyz - P);",
@@ -767,7 +767,7 @@ interface PathTracerController {
     "        return;",
     "    }",
     "    let prev = prevRes[u32(prevPx.y) * w + u32(prevPx.x)];",
-    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 83492791u + 313u));",
+    "    var rng = ptHash(pxIdx ^ (u32(abs(ptParams.cameraPos.w)) * 83492791u + 313u));",
     "    var wSum = cur.weightMeta.w * cur.weightMeta.y * cur.weightMeta.z;",
     "    var selIdx = bitcast<u32>(cur.lightPosIdx.w);",
     "    var selPdf = cur.weightMeta.w;",
@@ -807,7 +807,7 @@ interface PathTracerController {
     "        return;",
     "    }",
     "    let center = inRes[pxIdx];",
-    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 2971215073u + 997u));",
+    "    var rng = ptHash(pxIdx ^ (u32(abs(ptParams.cameraPos.w)) * 2971215073u + 997u));",
     "    let P = gb.worldPosDepth.xyz;",
     "    let N = normalize(gb.normalRough.xyz);",
     "    let V = normalize(ptParams.cameraPos.xyz - P);",
@@ -993,7 +993,7 @@ interface PathTracerController {
     "    let prevPx = clamp(vec2i(prevUV * vec2f(f32(w), f32(h))), vec2i(0), vec2i(i32(w) - 1, i32(h) - 1));",
     "    let prev = prevGI[u32(prevPx.y) * w + u32(prevPx.x)];",
     "    if (prev.samplePos.w < 0.5) { outGI[pxIdx] = cur; return; }",
-    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 4123123u + 59u));",
+    "    var rng = ptHash(pxIdx ^ (u32(abs(ptParams.cameraPos.w)) * 4123123u + 59u));",
     "    let curM = cur.weightMeta.y;",
     "    let prevM = min(prev.weightMeta.y, 16.0);",
     "    var wSum = cur.sampleNormal.w * cur.radianceW.w * curM;",
@@ -1026,7 +1026,7 @@ interface PathTracerController {
     "    let P = gb.worldPosDepth.xyz;",
     "    let N = normalize(gb.normalRough.xyz);",
     "    var chosen = inGI[pxIdx];",
-    "    var rng = ptHash(pxIdx ^ (u32(ptParams.cameraPos.w) * 1597334677u + 41u));",
+    "    var rng = ptHash(pxIdx ^ (u32(abs(ptParams.cameraPos.w)) * 1597334677u + 41u));",
     "    var wSum = chosen.sampleNormal.w * chosen.radianceW.w * chosen.weightMeta.y;",
     "    var totalM = chosen.weightMeta.y;",
     "    let neighbors = ptParams.restirMeta.z;",
@@ -1487,7 +1487,7 @@ interface PathTracerController {
 
     // One upload covers all subsamples and filter steps. A bind group
     // selects a distinct aligned slice, even when recorded before submit.
-    const writeUniforms = (frame: PathTracerFrameInput | undefined, samples: number): void => {
+    const writeUniforms = (frame: PathTracerFrameInput | undefined, samples: number, historyValid = true): void => {
       writeMat4(0, frame && frame.invViewProj);
       writeMat4(16, frame && frame.viewProj);
       writeMat4(32, (frame && frame.prevViewProj) || effectivePrevViewProj || (frame && frame.viewProj));
@@ -1498,7 +1498,9 @@ interface PathTracerController {
       const cu = frame?.cameraUp;
 
       uniformF32[48] = cp?.[0] ?? 0; uniformF32[49] = cp?.[1] ?? 1.5; uniformF32[50] = cp?.[2] ?? 4;
-      uniformF32[51] = frameIndex;
+      // Keep the noise sequence independent of history invalidation. The temporal
+      // passes reject nonpositive frame numbers on the first sample after a cut.
+      uniformF32[51] = historyValid ? frameIndex : -frameIndex;
       uniformF32[52] = cf?.[0] ?? 0; uniformF32[53] = cf?.[1] ?? 0; uniformF32[54] = cf?.[2] ?? -1;
       uniformF32[55] = cfg.aperture;
       uniformF32[56] = cr?.[0] ?? 1; uniformF32[57] = cr?.[1] ?? 0; uniformF32[58] = cr?.[2] ?? 0;
@@ -1526,6 +1528,7 @@ interface PathTracerController {
         for (let sample = 0; sample < samples; ++sample) {
           const offset = (iter * cfg.samplesPerPixel + sample) * words;
           if (offset) uniformU32.copyWithin(offset, 0, PT_UNIFORM_FLOATS);
+          if (sample > 0) uniformF32[offset + 51] = frameIndex;
           uniformF32[offset + 63] = sampleCount + sample + 1;
           uniformU32[offset + 71] = sample;
           uniformF32[offset + 83] = 1 << iter;
@@ -1659,10 +1662,11 @@ interface PathTracerController {
         return true;
       }
 
+      const historyValid = sampleCount > 0;
       if (!cfg.progressive) sampleCount = 0;
       const sampleTotal = cfg.progressive && cfg.maxFrames > 0 && !frame?.forceRender
         ? Math.min(cfg.samplesPerPixel, cfg.maxFrames - sampleCount) : cfg.samplesPerPixel;
-      writeUniforms(frame, sampleTotal);
+      writeUniforms(frame, sampleTotal, historyValid);
       for (let sampleSubIndex = 0; sampleSubIndex < sampleTotal; sampleSubIndex++) {
         currentSampleSubIndex = sampleSubIndex;
         sampleCount++;
@@ -1917,7 +1921,7 @@ interface PathTracerController {
       if (denoiser) {
         denoiser.encode(encoder, {
           noisyView: finalFrameView, historyView: accumA!.view, gbuffer: gbufferBuffer,
-          outputView: svgfPong!.view, reset: sampleCount === 1,
+          outputView: svgfPong!.view, reset: !historyValid && currentSampleSubIndex === 0,
         });
         finalFrameView = svgfPong!.view;
         finalTag = "neural";
