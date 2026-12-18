@@ -44,8 +44,8 @@ Exact means the shader evaluates the published model for the listed inputs. Appr
 | anisotropy | webgl | exact | tangent-frame anisotropic GGX and correlated Smith visibility (gosxAnisotropicGGX) stretch highlights along anisotropyRotation and anisotropyMap |
 | clearcoat | webgpu | exact | GGX clearcoat lobe evaluates clearcoatRoughness, clearcoatRoughnessMap, clearcoatNormalMap perturbation and clearcoatNormalScale with energy conservation |
 | clearcoat | webgl | exact | GGX clearcoat lobe evaluates clearcoatRoughness, clearcoatRoughnessMap, clearcoatNormalMap perturbation and clearcoatNormalScale with energy conservation |
-| diffuse-transmission | webgpu | unsupported | no scene input and no shader path: thin leaves and paper do not glow when lit from behind |
-| diffuse-transmission | webgl | unsupported | no scene input and no shader path: thin leaves and paper do not glow when lit from behind |
+| diffuse-transmission | webgpu | approximate | thin surfaces transmit diffuse backlighting with a linear alpha mask and sRGB tint. Indirect light from probes uses the front hemisphere |
+| diffuse-transmission | webgl | approximate | thin surfaces transmit diffuse backlighting with a linear alpha mask and sRGB tint. Indirect light from probes uses the front hemisphere |
 | dispersion | webgpu | exact | chromatic RGB refraction split in volumeTransmission shifts R/G/B IOR around material.dispersion |
 | dispersion | webgl | exact | chromatic RGB refraction split in volumeTransmission shifts R/G/B IOR around u_dispersion |
 | iridescence | webgpu | exact | Belcour-Barla thin-film interference (gosxThinFilm) evaluates iridescenceIOR, thickness bounds and iridescenceThicknessMap |

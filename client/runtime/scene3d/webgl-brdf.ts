@@ -10,6 +10,53 @@
 // split-sum image light. Both read the per-pixel GosxLayer and gosx* globals
 // set up once in main.
 const GLSL_BRDF = `
+// x is the bound height source, y the UV depth, z selects packed ORM.
+uniform vec3 u_relief;
+float gosxDepthAt(vec2 uv, vec2 dx, vec2 dy, int source) {
+    if (source == 1) return 1.0 - textureGrad(u_roughnessMap, uv, dx, dy).a;
+    if (source == 2) return 1.0 - textureGrad(u_roughnessMap, uv, dx, dy).r;
+    if (source == 3) return 1.0 - textureGrad(u_metalnessMap, uv, dx, dy).r;
+    if (source == 4) return 1.0 - textureGrad(u_emissiveMap, uv, dx, dy).r;
+    if (source == 6) return 1.0 - textureGrad(u_normalMap, uv, dx, dy).r;
+    if (source == 7) return 1.0 - gosxLobeMap(7, uv).r;
+#if GOSX_HDR_IBL
+    return 1.0 - textureGrad(u_occlusionMap, uv, dx, dy).r;
+#else
+    return 0.0;
+#endif
+}
+vec3 gosxToSurface(vec3 v) {
+    float side = gl_FrontFacing ? 1.0 : -1.0;
+    vec3 lengths = max(vec3(dot(v_tangent,v_tangent), dot(v_bitangent,v_bitangent), dot(v_normal,v_normal)), vec3(1e-8));
+    return vec3(dot(v,v_tangent), side*dot(v,v_bitangent), side*dot(v,v_normal)) * inversesqrt(lengths);
+}
+vec3 gosxParallax(vec2 uv, vec2 dx, vec2 dy, vec3 view, int source, float scale) {
+    if (view.z <= 0.0) return vec3(uv, 0.0);
+    float layers = ceil(mix(28.0, 8.0, min(view.z, 1.0)));
+    vec3 delta = vec3(-view.xy * (scale / max(view.z, 0.15)), 1.0) / layers;
+    vec3 pos = vec3(uv, 0.0);
+    float gap = gosxDepthAt(uv, dx, dy, source);
+    for (int i = 0; i < 28 && gap > 0.0; i++) {
+        float last = gap;
+        pos += delta;
+        gap = gosxDepthAt(pos.xy, dx, dy, source) - pos.z;
+        if (gap <= 0.0) return pos + delta * (gap / max(last - gap, 1e-6));
+    }
+    return pos;
+}
+float gosxReliefShadow(vec3 hit, vec2 dx, vec2 dy, vec3 light, int source, float scale) {
+    if (hit.z < 0.02 || light.z <= 0.0) return 1.0;
+    vec3 delta = vec3(light.xy * (scale / max(light.z, 0.15)), -1.0) * (hit.z / 6.0);
+    float visible = 1.0;
+    for (int i = 1; i < 6; i++) {
+        vec3 ray = hit + float(i) * delta;
+        float above = ray.z - gosxDepthAt(ray.xy, dx, dy, source);
+        visible = min(visible, 1.0 - smoothstep(0.025, 0.12, above));
+        if (visible <= 0.0) break;
+    }
+    return visible;
+}
+
 vec3 gosxCoatNormal = vec3(0.0, 1.0, 0.0);
 vec3 gosxAnisoT = vec3(1.0, 0.0, 0.0);
 vec3 gosxAnisoB = vec3(0.0, 0.0, 1.0);
@@ -230,6 +277,15 @@ vec3 gosxMultiscatter(vec3 FssEss, vec3 F0, vec2 dfg) {
     vec3 Favg = F0 + (1.0 - F0) / 21.0;
     return Ems * FssEss * Favg / (1.0 - Ems * Favg);
 }
+vec4 gosxDiffuseTransmission(vec2 uv, vec4 thin, int mask) {
+    if ((mask & 256) != 0) thin.a *= gosxLobeMap(8, uv).a;
+    if ((mask & 512) != 0) {
+        vec3 srgb = gosxLobeMap(9, uv).rgb;
+        thin.rgb *= mix(srgb / 12.92, pow((srgb + vec3(0.055)) / 1.055, vec3(2.4)), step(vec3(0.04045), srgb));
+    }
+    return thin;
+}
+
 vec3 gosxDirectBRDF(vec3 N, vec3 V, vec3 L, vec3 albedo, float metalness, float roughness, vec3 F0, float F90, vec3 specF0, float specF90, float transmission, GosxLayer layer, out vec3 specular) {
     vec3 H = gosxHalfVector(N, V, L);
     float NdotV = max(dot(N, V), 0.0);
@@ -295,192 +351,3 @@ vec3 gosxImageLight(vec3 N, vec3 V, float NoV, vec3 albedo, float metalness, flo
 }
 #endif
 `;
-
-const SCENE_WEBGL_PBR_LOBE_SLOTS = [
-  { prop: "clearcoatRoughnessMap", descriptor: "clearcoatRoughness", role: "data" },
-  { prop: "clearcoatNormalMap", descriptor: "clearcoatNormal", role: "normal" },
-  { prop: "sheenColorMap", descriptor: "sheenColor", role: "sheen-color" },
-  { prop: "sheenRoughnessMap", descriptor: "sheenRoughness", role: "data" },
-  { prop: "iridescenceThicknessMap", descriptor: "iridescenceThickness", role: "data" },
-  { prop: "anisotropyMap", descriptor: "anisotropy", role: "data" },
-  { prop: "transmissionMap", descriptor: "transmission", role: "data" },
-];
-
-function sceneWebGLMaterialHasPBRLobeMaps(mat: any): boolean {
-  if (!mat || typeof mat !== "object") return false;
-  for (let i = 0; i < SCENE_WEBGL_PBR_LOBE_SLOTS.length; i++) {
-    const s = SCENE_WEBGL_PBR_LOBE_SLOTS[i];
-    const desc = mat.textureDescriptors && mat.textureDescriptors[s.descriptor];
-    const url = desc && typeof desc.uri === "string" && desc.uri.trim() ? desc.uri.trim() : mat[s.prop];
-    if (typeof url === "string" && url.trim() !== "") return true;
-  }
-  return false;
-}
-
-function sceneWebGLPBRLobeBakeResources(gl: any, res: any): any {
-  if (res.bake) return res.bake;
-  const vsSrc = "#version 300 es\nprecision highp float;\nout vec2 uv;\nvoid main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));uv=p;gl_Position=vec4(p*2.0-1.0,0,1);}";
-  const fsSrc = "#version 300 es\nprecision highp float;\nin vec2 uv;\nout vec4 color;\nuniform sampler2D src;\nvoid main(){color=texture(src,uv);}";
-  const vs = scenePBRCompileShader(gl, gl.VERTEX_SHADER, vsSrc);
-  const fs = scenePBRCompileShader(gl, gl.FRAGMENT_SHADER, fsSrc);
-  const program = scenePBRLinkProgram(gl, vs, fs, "pbr lobe atlas");
-  res.bake = { program, vs, fs, vao: gl.createVertexArray(), fbo: gl.createFramebuffer(), srcLoc: gl.getUniformLocation(program, "src") };
-  return res.bake;
-}
-
-function sceneWebGLCreatePBRLobeResources(): any {
-  return { atlases: new Map(), bake: null, placeholder: null, programs: new Map() };
-}
-
-function sceneWebGLPBRLobePlaceholder(gl: any, res: any): any {
-  if (res.placeholder) return res.placeholder;
-  const tex = gl.createTexture();
-  scenePBRBindTexture(gl, 15, tex, gl.TEXTURE_2D_ARRAY);
-  if (typeof gl.texStorage3D === "function") gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, 1, 1, 7);
-  if (typeof gl.texSubImage3D === "function") {
-    const pixel = new Uint8Array([255, 255, 255, 255]);
-    for (let layer = 0; layer < 7; layer++) {
-      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
-    }
-  }
-  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
-  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
-  res.placeholder = tex;
-  return tex;
-}
-
-function sceneWebGLPBRLobeFragment(source: string = "", lobeMaps: boolean = false): string {
-  if (!lobeMaps) return source;
-  return String(source || "").replace("#define GOSX_PBR_LOBE_MAPS 0", "#define GOSX_PBR_LOBE_MAPS 1\nuniform highp sampler2DArray u_pbrLobeMaps;");
-}
-
-function sceneWebGLPBRLobeProgram(gl: any, resources: any, kind: string, builder: () => any): any {
-  if (resources.programs.has(kind)) return resources.programs.get(kind);
-  const program = builder();
-  resources.programs.set(kind, program);
-  return program;
-}
-
-function sceneWebGLDisposePBRLobeResources(gl: any, resources: any): void {
-  if (!resources) return;
-  if (resources.placeholder) { gl.deleteTexture(resources.placeholder); resources.placeholder = null; }
-  if (resources.atlases) {
-    for (const atlas of resources.atlases.values()) {
-      if (atlas && atlas.texture) gl.deleteTexture(atlas.texture);
-    }
-    resources.atlases.clear();
-  }
-  if (resources.programs) {
-    for (const p of resources.programs.values()) {
-      if (p) {
-        if (p.program) gl.deleteProgram(p.program);
-        if (p.vertexShader) gl.deleteShader(p.vertexShader);
-        if (p.fragmentShader) gl.deleteShader(p.fragmentShader);
-      }
-    }
-    resources.programs.clear();
-  }
-  const bake = resources.bake;
-  resources.bake = null;
-  if (bake) {
-    if (bake.program) gl.deleteProgram(bake.program);
-    if (bake.vs) gl.deleteShader(bake.vs);
-    if (bake.fs) gl.deleteShader(bake.fs);
-    if (bake.vao) gl.deleteVertexArray(bake.vao);
-    if (bake.fbo) gl.deleteFramebuffer(bake.fbo);
-  }
-}
-
-function sceneWebGLPreparePBRLobeAtlas(gl: any, res: any, mat: any, textureCache: any, readyOut: { ready: boolean }): { texture: any; mask: number } {
-  if (!res) res = sceneWebGLCreatePBRLobeResources();
-  let mask = 0;
-  const urls: string[] = [];
-  const records: any[] = [];
-  for (let i = 0; i < SCENE_WEBGL_PBR_LOBE_SLOTS.length; i++) {
-    const s = SCENE_WEBGL_PBR_LOBE_SLOTS[i];
-    const desc = mat.textureDescriptors && mat.textureDescriptors[s.descriptor];
-    const url = desc && typeof desc.uri === "string" && desc.uri.trim() ? desc.uri.trim() : (typeof mat[s.prop] === "string" ? mat[s.prop].trim() : "");
-    urls.push(url);
-    const rec = url ? scenePBRLoadTexture(gl, url, textureCache, desc, s.role, "linear") : null;
-    records.push(rec);
-    if (rec && !rec.loaded && !rec.failed) readyOut.ready = false;
-    if (rec && rec.texture && rec.loaded && !rec.failed) mask |= (1 << i);
-  }
-  if (mask === 0) return { texture: sceneWebGLPBRLobePlaceholder(gl, res), mask: 0 };
-  const key = urls.join("|");
-  let atlas = res.atlases.get(key);
-  if (!atlas) {
-    atlas = { texture: gl.createTexture(), mask: -1, textures: [] };
-    scenePBRBindTexture(gl, 15, atlas.texture, gl.TEXTURE_2D_ARRAY);
-    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA8, 512, 512, 7);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
-    res.atlases.set(key, atlas);
-  }
-  const textures = records.map(function(r: any) { return r && r.loaded && !r.failed && r.texture ? r.texture : null; });
-  if (atlas.mask !== mask || textures.some(function(t: any, idx: number) { return atlas.textures[idx] !== t; })) {
-    const bake = sceneWebGLPBRLobeBakeResources(gl, res);
-    const prev = {
-      program: gl.getParameter(gl.CURRENT_PROGRAM), vao: gl.getParameter(gl.VERTEX_ARRAY_BINDING),
-      draw: gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING), viewport: gl.getParameter(gl.VIEWPORT),
-      active: gl.getParameter(gl.ACTIVE_TEXTURE), depth: gl.isEnabled(gl.DEPTH_TEST), blend: gl.isEnabled(gl.BLEND),
-    };
-    gl.useProgram(bake.program); gl.bindVertexArray(bake.vao); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, bake.fbo);
-    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.viewport(0, 0, 512, 512);
-    for (let layer = 0; layer < 7; layer++) {
-      if (!textures[layer] || atlas.textures[layer] === textures[layer]) continue;
-      gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, atlas.texture, 0, layer);
-      scenePBRBindTexture(gl, 15, textures[layer], gl.TEXTURE_2D);
-      gl.uniform1i(bake.srcLoc, 15);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-    }
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, prev.draw); gl.bindVertexArray(prev.vao); gl.useProgram(prev.program);
-    gl.viewport(prev.viewport[0], prev.viewport[1], prev.viewport[2], prev.viewport[3]);
-    if (prev.depth) gl.enable(gl.DEPTH_TEST); if (prev.blend) gl.enable(gl.BLEND);
-    gl.activeTexture(prev.active);
-    atlas.mask = mask;
-    atlas.textures = textures;
-  }
-  return { texture: atlas.texture, mask };
-}
-
-function sceneWebGLUploadPBRLobeUniforms(gl: any, uniforms: any, mat: any, textureCache: any, readyOut: { ready: boolean }): number {
-  if (!uniforms) return 0;
-  if (uniforms.clearcoatRoughness) gl.uniform1f(uniforms.clearcoatRoughness, clamp01(sceneNumber(mat.clearcoatRoughness, 0)));
-  if (uniforms.clearcoatNormalScale) gl.uniform1f(uniforms.clearcoatNormalScale, sceneNumber(mat.clearcoatNormalScale, 1));
-  const sheenScalar = clamp01(sceneNumber(mat.sheen, 0));
-  const hasSheenColor = Array.isArray(mat.sheenColor) && mat.sheenColor.length >= 3;
-  const sheenScale = hasSheenColor ? (sheenScalar > 0 ? sheenScalar : 1) : (sheenScalar > 0 ? sheenScalar : (mat.sheenColorMap ? 1 : 0));
-  if (uniforms.sheenColor) {
-    gl.uniform3f(
-      uniforms.sheenColor,
-      (hasSheenColor ? Math.max(0, sceneNumber(mat.sheenColor[0], 1)) : 1) * sheenScale,
-      (hasSheenColor ? Math.max(0, sceneNumber(mat.sheenColor[1], 1)) : 1) * sheenScale,
-      (hasSheenColor ? Math.max(0, sceneNumber(mat.sheenColor[2], 1)) : 1) * sheenScale,
-    );
-  }
-  if (uniforms.sheenRoughness) {
-    gl.uniform1f(uniforms.sheenRoughness, mat.sheenRoughness != null ? clamp01(sceneNumber(mat.sheenRoughness, 0.5)) : (mat.sheenRoughnessMap ? 1 : 0.5));
-  }
-  if (uniforms.iridescenceIOR) gl.uniform1f(uniforms.iridescenceIOR, mat.iridescenceIOR != null ? Math.max(1, sceneNumber(mat.iridescenceIOR, 1.3)) : 1.3);
-  if (uniforms.iridescenceThicknessMin) gl.uniform1f(uniforms.iridescenceThicknessMin, mat.iridescenceThicknessMin != null ? Math.max(0, sceneNumber(mat.iridescenceThicknessMin, 100)) : 100);
-  if (uniforms.iridescenceThicknessMax) gl.uniform1f(uniforms.iridescenceThicknessMax, mat.iridescenceThicknessMax != null ? Math.max(0, sceneNumber(mat.iridescenceThicknessMax, 400)) : 400);
-  if (uniforms.anisotropyRotation) gl.uniform1f(uniforms.anisotropyRotation, sceneNumber(mat.anisotropyRotation, 0));
-  if (uniforms.dispersion) gl.uniform1f(uniforms.dispersion, Math.max(0, sceneNumber(mat.dispersion, 0)));
-  if (uniforms.pbrLobeMaps) {
-    const res = textureCache ? (textureCache._gosxPBRLobeAtlasRes || (textureCache._gosxPBRLobeAtlasRes = { atlases: new Map(), bake: null })) : null;
-    const baked = res ? sceneWebGLPreparePBRLobeAtlas(gl, res, mat, textureCache, readyOut) : { texture: null, mask: 0 };
-    if (uniforms.pbrLobeMapMask) gl.uniform1i(uniforms.pbrLobeMapMask, baked.mask);
-    if (baked.texture) {
-      const unit = uniforms.detail ? (scenePBRMaxTextureUnits(gl) >= 17 ? 16 : 11) : 15;
-      scenePBRBindTexture(gl, unit, baked.texture, gl.TEXTURE_2D_ARRAY);
-      gl.uniform1i(uniforms.pbrLobeMaps, unit);
-    }
-    return baked.mask;
-  } else if (uniforms.pbrLobeMapMask) gl.uniform1i(uniforms.pbrLobeMapMask, 0);
-  return 0;
-}

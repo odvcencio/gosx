@@ -314,7 +314,7 @@ func TestLightProbeSHOnBothGPUBackends(t *testing.T) {
 			t.Errorf("missing SH capability on %s", backend)
 		}
 		source := readRenderer(t, path)
-		for _, symbol := range []string{"scenePackProbeSH(", "N.xyzz * N.yzzx", "N.x * N.x - N.y * N.y", "indirectLight += probeDiffuse", "albedo * probeDiffuse"} {
+		for _, symbol := range []string{"scenePackProbeSH(", "N.xyzz * N.yzzx", "N.x * N.x - N.y * N.y", "indirectLight += probeDiffuse", "envAlbedo * probeDiffuse"} {
 			if !strings.Contains(source, symbol) {
 				t.Errorf("%s lacks %q", path, symbol)
 			}

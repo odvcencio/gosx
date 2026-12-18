@@ -18,7 +18,7 @@ function extractFunction(source: string, name: string, label: string) {
     if (source[i] === "{") depth++;
     else if (source[i] === "}" && --depth === 0) return source.slice(start, i + 1);
   }
-  assert.fail(`${label}: unbalanced body for ${marker}`);
+  throw new Error(`${label}: unbalanced body for ${marker}`);
 }
 
 function normalize(source: string) {

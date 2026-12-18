@@ -28,6 +28,23 @@ test("material fast path checks every snapshot field including late mutations", 
   }
 });
 
+test("material cache notices in-place edits to every specular and attenuation channel", () => {
+  const api = runtime();
+  for (const key of ["specularColor", "attenuationColor"]) {
+    const item = api.normalizeSceneObject({ id: "tint", kind: "box", material: "standard" });
+    let previous = api.sceneObjectMaterialProfile(item);
+    for (let channel = 0; channel < 3; channel++) {
+      const color = item[key];
+      color[channel] = 0.25 * channel;
+      const next = api.sceneObjectMaterialProfile(item);
+      assert.notEqual(next, previous);
+      assert.deepEqual(Array.from(next[key]), Array.from(color));
+      assert.equal(api.sceneObjectMaterialProfile(item), next);
+      previous = next;
+    }
+  }
+});
+
 test("a leading edit rehashes one CSS row while preserving order and nested colors", () => {
   const api = runtime();
   const rows = Array.from({ length: 64 }, (_, i) => ({ id: String(i), specularColor: [1, 1, 1] }));

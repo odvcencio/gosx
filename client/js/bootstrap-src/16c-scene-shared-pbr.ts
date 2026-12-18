@@ -759,6 +759,34 @@ return rad;
     return hash;
   }
 
+  // Texture uploads can complete after a stationary light draws its map.
+  // Include coverage and the upload generation only in scenes with cutouts.
+  function sceneShadowMaskKey(bundle, revision, active = true) {
+    const materials = active && bundle.materials;
+    if (!materials || !materials.length) return 0;
+    let h = 0;
+    for (let i = 0; i < materials.length; i++) {
+      const m = materials[i];
+      if (!(m && m.alphaCutoff > 0)) continue;
+      h = sceneShadowHashNumber(h || 2166136261, i);
+      h = sceneShadowHashNumber(h, m.alphaCutoff);
+      h = sceneShadowHashNumber(h, sceneNumber(m.opacity, 1));
+      const desc = m.textureDescriptors && m.textureDescriptors.baseColor;
+      const src = (desc && desc.uri) || m.texture || "";
+      if (typeof src === "string") for (let j = 0; j < src.length; j++) h = Math.imul(h ^ src.charCodeAt(j), 16777619);
+    }
+    if (!h) return 0;
+    for (const objects of [bundle.meshObjects, bundle.instancedMeshes]) {
+      if (objects) for (const obj of objects) if (obj && obj.castShadow) {
+        h = sceneShadowHashNumber(h, obj.materialIndex);
+        if (obj.colors && materials[obj.materialIndex || 0]?.alphaCutoff > 0) {
+          for (let i = 3; i < obj.colors.length; i += 4) h = sceneShadowHashNumber(h, obj.colors[i]);
+        }
+      }
+    }
+    return sceneShadowHashNumber(h, revision) || 1;
+  }
+
   // sceneShadowStaticKey changes when the static layer must be drawn again: the
   // light direction, the map size, or any static caster's geometry, bounds or
   // transform. World-baked casters carry no revision, so their vertex positions
@@ -1415,7 +1443,10 @@ return rad;
 
   function scenePBRLightsHashNumber(h, n) {
     _scenePBRLightsHashFloat[0] = (typeof n === "number" && n === n) ? n : 0;
-    return Math.imul((h ^ _scenePBRLightsHashInt[0]) >>> 0, 16777619) >>> 0;
+    // Mix the sign into the low half. Otherwise two sign changes cancel
+    // because multiplication by an odd number preserves the high-bit flip.
+    var bits = _scenePBRLightsHashInt[0];
+    return Math.imul(h ^ bits ^ (bits >>> 16), 16777619) >>> 0;
   }
 
   function scenePBRLightsHashString(h, s) {
@@ -1428,16 +1459,42 @@ return rad;
     return Math.imul((h ^ (len + 1)) >>> 0, 16777619) >>> 0;
   }
 
-  // hashLightContent computes the per-light sub-hash the frame-level
-  // scenePBRLightsHash combines. Called from normalizeSceneLight (in
-  // 10-runtime-scene-core.js) whenever a light is created or patched,
-  // so the expensive string/number walk runs at mutation time — rare —
-  // instead of per-frame. The result is stamped onto the light object
-  // as `_lightHash` and read by scenePBRLightsHash without rehashing.
-  //
-  // Kept in 16-scene-webgl.js alongside scenePBRLightsHash so the two
-  // must agree on what fields contribute to the hash; moving either
-  // without the other is a correctness bug.
+  // Three-band, real SH in world space. Convolve with the diffuse cosine
+  // kernel and divide by pi here. Each fragment then needs just two RGB
+  // dot-product groups and the x²-y² term, regardless of the probe count.
+  function scenePackProbeSH(out, lights, count, physical) {
+    if (out) out.fill(0);
+    for (var i = 0; i < count; i++) {
+      var light = lights[i], c = light && light.coefficients;
+      if (!Array.isArray(c) || !c.length || String(light.kind).toLowerCase() !== "light-probe") continue;
+      if (!out) out = new Float32Array(28);
+      var tint = sceneColorRGBA(light.color, [1, 1, 1, 1]);
+      for (var j = 0; j < 3; j++) {
+        var v = tint[j], k = "xyz"[j], a = 4 * j;
+        if (physical) v = v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        var gain = v * sceneNumber(light.intensity, 1);
+        var l1 = gain * 0.325735008, l2 = gain * 0.273137108;
+        var z2 = sceneNumber(c[6]?.[k], 0) * gain * 0.078847891;
+        out[a] += sceneNumber(c[3]?.[k], 0) * l1;
+        out[a+1] += sceneNumber(c[1]?.[k], 0) * l1;
+        out[a+2] += sceneNumber(c[2]?.[k], 0) * l1;
+        out[a+3] += sceneNumber(c[0]?.[k], 0) * gain * 0.282094792 - z2;
+        out[a+12] += sceneNumber(c[4]?.[k], 0) * l2;
+        out[a+13] += sceneNumber(c[5]?.[k], 0) * l2;
+        out[a+14] += 3 * z2;
+        out[a+15] += sceneNumber(c[7]?.[k], 0) * l2;
+        out[24+j] += sceneNumber(c[8]?.[k], 0) * gain * 0.136568554;
+      }
+      // WebGL has eight light slots. WebGPU keeps the flag per light and
+      // only tests this component for the presence of any coefficients.
+      out[27] |= 1 << (i & 7);
+    }
+    return out;
+  }
+
+  // Cache per-light hashes for the common point and directional lights.
+  // A probe also includes its first nine nested RGB coefficients.
+
   function hashLightContent(l) {
     if (!l) return 0;
     var h = 2166136261;
@@ -1461,6 +1518,14 @@ return rad;
     h = scenePBRLightsHashNumber(h, sceneNumber(l.shadowSize, 0));
     h = scenePBRLightsHashNumber(h, sceneNumber(l.shadowCascades, 0));
     h = scenePBRLightsHashNumber(h, sceneNumber(l.shadowSoftness, 0));
+    if (Array.isArray(l.coefficients) && l.coefficients.length) {
+      for (var i = 0; i < Math.min(l.coefficients.length, 9); i++) {
+        var c = l.coefficients[i];
+        h = scenePBRLightsHashNumber(h, c?.x);
+        h = scenePBRLightsHashNumber(h, c?.y);
+        h = scenePBRLightsHashNumber(h, c?.z);
+      }
+    }
     return h;
   }
 
@@ -1656,4 +1721,42 @@ return rad;
   /** @param {*} mount @param {*} state */
   function sceneTransmissionPublish(mount, state) {
     if (mount && mount.getAttribute("data-gosx-scene3d-transmission") !== state) mount.setAttribute("data-gosx-scene3d-transmission", state);
+  }
+
+// Both backends share the same first six slots. Reuse idle linear
+  // samplers, keeping packed ORM and parallax within WebGPU's baseline.
+  // The material's own descriptors and the cached base layout stay intact.
+  function sceneReliefBindings(mat, base, hasAO) {
+    const desc = mat.textureDescriptors;
+    const packed = !!(mat.ormMap || desc?.orm?.uri);
+    const height = !!(mat.heightMap || desc?.height?.uri);
+    const scale = Number.isFinite(mat.parallaxScale) ? Math.min(0.15, Math.max(0, mat.parallaxScale)) : 0;
+    if (!packed && (!height || !scale)) return null;
+    const maps = base.slice();
+    function data(i, slot) {
+      maps[i] = Object.assign({}, base[i], { prop: slot + "Map", descriptor: slot, role: "data", colorSpace: "linear" });
+    }
+    let source = 0;
+    if (packed) {
+      data(2, "orm");
+      // A missing entry binds a neutral placeholder and clears the old
+      // material's flag. No URL lookup or sample occurs for these slots.
+      maps[3] = maps[5] = null;
+    }
+    if (scale && height) {
+      for (const i of [3, 2, 5, 4, 1]) {
+        const slot = maps[i];
+        if (i === 5 && !hasAO) continue;
+        if (!slot || !(mat[slot.prop] || desc?.[slot.descriptor]?.uri)) {
+          data(i, "height");
+          source = i === 1 ? 6 : i;
+          break;
+        }
+      }
+      // A fully textured surface can still use the optical-map atlas.
+      if (!source) source = 7;
+    } else if (scale && packed) {
+      source = 1; // alpha of ORM
+    }
+    return { maps, packed, source, scale };
   }

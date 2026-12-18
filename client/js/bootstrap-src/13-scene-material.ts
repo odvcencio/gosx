@@ -667,6 +667,8 @@
     "shaderSource", "shaderSourceFiles", "normalMap", "roughnessMap", "metalnessMap",
     "occlusionMap", "emissiveMap", "textureDescriptors", "renderPass",
     "_blendModeDerived", "_renderPassDerived",
+    "ormMap", "heightMap", "parallaxScale", "neuralBRDF",
+    "diffuseTransmission", "diffuseTransmissionColor", "diffuseTransmissionMap", "diffuseTransmissionColorMap",
   ];
 
   function sceneMaterialInputEqual(value, snapshot) {
@@ -696,6 +698,15 @@
     return true;
   }
 
+  // Normalized PBR tints are RGB triples. Check the lanes directly so
+  // unchanged meshes do not allocate four Object.keys arrays per frame.
+  function sceneMaterialTintEqual(value, snapshot) {
+    if (Array.isArray(value) && Array.isArray(snapshot) && value.length === 3 && snapshot.length === 3) {
+      return Object.is(value[0], snapshot[0]) && Object.is(value[1], snapshot[1]) && Object.is(value[2], snapshot[2]);
+    }
+    return sceneMaterialInputEqual(value, snapshot);
+  }
+
   // Direct property reads let the browser specialize the normalized mesh
   // shapes. Keep the order in lockstep with the snapshot schema (tested).
   function sceneObjectMaterialInputsMatch(object, inputs) {
@@ -719,7 +730,7 @@
       sceneMaterialInputEqual(object.metalness, inputs[17]) &&
       sceneMaterialInputEqual(object.ior, inputs[18]) &&
       sceneMaterialInputEqual(object.specularIntensity, inputs[19]) &&
-      sceneMaterialInputEqual(object.specularColor, inputs[20]) &&
+      sceneMaterialTintEqual(object.specularColor, inputs[20]) &&
       sceneMaterialInputEqual(object.clearcoat, inputs[21]) &&
       sceneMaterialInputEqual(object.clearcoatRoughness, inputs[22]) &&
       sceneMaterialInputEqual(object.clearcoatRoughnessMap, inputs[23]) &&
@@ -735,7 +746,7 @@
       sceneMaterialInputEqual(object.thicknessMap, inputs[33]) &&
       sceneMaterialInputEqual(object.specularAA, inputs[34]) &&
       sceneMaterialInputEqual(object.attenuationDistance, inputs[35]) &&
-      sceneMaterialInputEqual(object.attenuationColor, inputs[36]) &&
+      sceneMaterialTintEqual(object.attenuationColor, inputs[36]) &&
       sceneMaterialInputEqual(object.transmission, inputs[37]) &&
       sceneMaterialInputEqual(object.transmissionMap, inputs[38]) &&
       sceneMaterialInputEqual(object.dispersion, inputs[39]) &&
@@ -769,7 +780,15 @@
       sceneMaterialInputEqual(object.textureDescriptors, inputs[67]) &&
       sceneMaterialInputEqual(object.renderPass, inputs[68]) &&
       sceneMaterialInputEqual(object._blendModeDerived, inputs[69]) &&
-      sceneMaterialInputEqual(object._renderPassDerived, inputs[70]);
+      sceneMaterialInputEqual(object._renderPassDerived, inputs[70]) &&
+      sceneMaterialInputEqual(object.ormMap, inputs[71]) &&
+      sceneMaterialInputEqual(object.heightMap, inputs[72]) &&
+      sceneMaterialInputEqual(object.parallaxScale, inputs[73]) &&
+      sceneMaterialInputEqual(object.neuralBRDF, inputs[74]) &&
+      sceneMaterialInputEqual(object.diffuseTransmission, inputs[75]) &&
+      sceneMaterialInputEqual(object.diffuseTransmissionColor, inputs[76]) &&
+      sceneMaterialInputEqual(object.diffuseTransmissionMap, inputs[77]) &&
+      sceneMaterialInputEqual(object.diffuseTransmissionColorMap, inputs[78]);
   }
 
   // sceneNormalUVScale normalizes a normal-map UV scale (a tiling detail map)
@@ -865,6 +884,10 @@
       sheenColorMap: object && typeof object.sheenColorMap === "string" ? object.sheenColorMap.trim() : "",
       sheenRoughnessMap: object && typeof object.sheenRoughnessMap === "string" ? object.sheenRoughnessMap.trim() : "",
       transmission: sceneNumberOrCSSVar(object && object.transmission, 0),
+      diffuseTransmission: sceneClampNumberOrCSSVar(object && object.diffuseTransmission, 0, 0, 1),
+      diffuseTransmissionColor: sceneCopyFiniteRGB(object && object.diffuseTransmissionColor, undefined),
+      diffuseTransmissionMap: object && typeof object.diffuseTransmissionMap === "string" ? object.diffuseTransmissionMap.trim() : "",
+      diffuseTransmissionColorMap: object && typeof object.diffuseTransmissionColorMap === "string" ? object.diffuseTransmissionColorMap.trim() : "",
       transmissionMap: object && typeof object.transmissionMap === "string" ? object.transmissionMap.trim() : "",
       dispersion: Math.max(0, sceneNumber(object && object.dispersion, 0)),
       subsurface: clamp01(sceneNumber(object && object.subsurface, 0)),
@@ -900,6 +923,10 @@
       roughnessMap: object && typeof object.roughnessMap === "string" ? object.roughnessMap.trim() : "",
       metalnessMap: object && typeof object.metalnessMap === "string" ? object.metalnessMap.trim() : "",
       occlusionMap: object && typeof object.occlusionMap === "string" ? object.occlusionMap.trim() : "",
+      ormMap: object && typeof object.ormMap === "string" ? object.ormMap.trim() : "",
+      heightMap: object && typeof object.heightMap === "string" ? object.heightMap.trim() : "",
+      neuralBRDF: object && typeof object.neuralBRDF === "string" ? object.neuralBRDF.trim() : "",
+      parallaxScale: Math.max(0, Math.min(0.15, sceneNumber(object && object.parallaxScale, 0))),
       emissiveMap: object && typeof object.emissiveMap === "string" ? object.emissiveMap.trim() : "",
       textureDescriptors: typeof normalizeSceneMaterialTextureDescriptors === "function"
         ? normalizeSceneMaterialTextureDescriptors(object && object.textureDescriptors, null)
@@ -999,6 +1026,10 @@
       String(sceneNumber(profile && profile.clearcoatNormalScale, 1)),
       sceneCSSVarReference(profile && profile.sheen) ? String(profile.sheen).trim() : sceneNumber(profile && profile.sheen, 0).toFixed(3),
       JSON.stringify(sceneCopyFiniteRGB(profile && profile.sheenColor, undefined)),
+      sceneCSSVarReference(profile && profile.diffuseTransmission) ? String(profile.diffuseTransmission).trim() : String(clamp01(sceneNumber(profile && profile.diffuseTransmission, 0))),
+      JSON.stringify(sceneCopyFiniteRGB(profile && profile.diffuseTransmissionColor, undefined)),
+      String(profile && profile.diffuseTransmissionMap || ""),
+      String(profile && profile.diffuseTransmissionColorMap || ""),
       String(profile && profile.sheenRoughness != null ? clamp01(sceneNumber(profile.sheenRoughness, 0.5)) : ""),
       String(profile && profile.sheenColorMap || ""),
       String(profile && profile.sheenRoughnessMap || ""),
@@ -1039,6 +1070,10 @@
       String(profile && profile.occlusionMap || ""),
       String(profile && profile.emissiveMap || ""),
       JSON.stringify(profile && profile.textureDescriptors || null),
+      String(profile && profile.ormMap || ""),
+      String(profile && profile.heightMap || ""),
+      Number(profile && profile.parallaxScale || 0),
+      String(profile && profile.neuralBRDF || ""),
     ];
     if (profile && profile.detail) parts.push("detail:" + JSON.stringify(profile.detail));
     if (registryProfile) {

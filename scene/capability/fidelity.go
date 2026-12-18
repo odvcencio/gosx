@@ -81,8 +81,8 @@ var Fidelity = map[Lobe]map[Backend]FidelityNote{
 		BackendWebGL:  {Exact, "chromatic RGB refraction split in volumeTransmission shifts R/G/B IOR around u_dispersion"},
 	},
 	LobeDiffuseTransmit: {
-		BackendWebGPU: {Unsupported, "no scene input and no shader path: thin leaves and paper do not glow when lit from behind"},
-		BackendWebGL:  {Unsupported, "no scene input and no shader path: thin leaves and paper do not glow when lit from behind"},
+		BackendWebGPU: {Approximate, "thin surfaces transmit diffuse backlighting with a linear alpha mask and sRGB tint. Indirect light from probes uses the front hemisphere"},
+		BackendWebGL:  {Approximate, "thin surfaces transmit diffuse backlighting with a linear alpha mask and sRGB tint. Indirect light from probes uses the front hemisphere"},
 	},
 	LobeSubsurface: {
 		BackendWebGPU: {Approximate, "material subsurface mask drives opt-in screen-space separable SSS diffusion via the hair-sss post pass; direct lighting shades as opaque without hairSSS enabled"},

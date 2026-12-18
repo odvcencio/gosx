@@ -292,36 +292,22 @@ func TestFidelityLabelsMatchRendererSource(t *testing.T) {
 		full(glSrc.path, gl, "u_dispersion").
 		assertAgrees("Chromatic RGB dispersion split uses u_dispersion in volumeTransmission.")
 
-	// Diffuse transmission and WebGL subsurface: no scene input and no
-	// shader symbol on those backends. Each lowercase stem would appear in a
-	// uniform, a struct field or a function name once a path existed.
-	// WebGPU now carries the material "subsurface" mask for separable SSS
-	// diffusion via the hair-sss post pass (direct lighting remains opaque).
 	for _, c := range []struct {
-		lobe    Lobe
 		backend Backend
 		src     src
-		stems   []string
+		factor  string
 	}{
-		{LobeDiffuseTransmit, BackendWebGPU, gpuSrc, []string{"diffuseTransmission", "DiffuseTransmission"}},
-		{LobeDiffuseTransmit, BackendWebGL, glSrc, []string{"diffuseTransmission", "DiffuseTransmission"}},
-		{LobeSubsurface, BackendWebGL, glSrc, []string{"subsurface", "Subsurface"}},
+		{BackendWebGPU, gpuSrc, "gosxLobeMap(10, uv).a"},
+		{BackendWebGL, glSrc, "gosxLobeMap(8, uv).a"},
 	} {
-		present := ""
-		for _, stem := range c.stems {
-			if strings.Contains(c.src.text, stem) {
-				present = stem
-				break
-			}
-		}
-		symbol := c.stems[0]
-		if present != "" {
-			symbol = present
-		}
-		lobeEvidenceFor(t, c.lobe, c.backend).
-			core(c.src.path, c.src.text, symbol).
-			assertAgrees(fmt.Sprintf("The renderer carries no %q symbol, so no path draws the lobe.", c.stems[0]))
+		lobeEvidenceFor(t, LobeDiffuseTransmit, c.backend).
+			core(c.src.path, c.src.text, "gosxDiffuseTransmission(", "diffuseTransmissionColorMap", c.factor,
+				"frontAlbedo = albedo * (1.0 - thin.a)", "(-NdotL / PI)", "envAlbedo * probeDiffuse").
+			assertAgrees("Direct lighting uses the back hemisphere. Diffuse probes still use the front hemisphere.")
 	}
+	lobeEvidenceFor(t, LobeSubsurface, BackendWebGL).
+		core(glSrc.path, glSrc.text, "subsurface").
+		assertAgrees("The WebGL renderer has no subsurface diffusion path.")
 	lobeEvidenceFor(t, LobeSubsurface, BackendWebGPU).
 		core(gpuSrc.path, gpuSrc.text, "subsurface").
 		assertAgrees("Material subsurface mask drives opt-in screen-space separable SSS diffusion; direct lighting stays opaque without hairSSS.")
