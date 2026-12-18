@@ -72,6 +72,10 @@ func WithRemoteWebSocketURL(wsURL string) Option {
 // New creates a browser Driver from a remote CDP endpoint or a local Chrome binary.
 // Local mode uses FindChrome to locate the binary.
 func New(opts ...Option) (*Driver, error) {
+	return newDriverWithGPUFlags(browsertest.HardwareOrSwiftShaderGPUFlags(), opts...)
+}
+
+func newDriverWithGPUFlags(gpuFlags []string, opts ...Option) (*Driver, error) {
 	d := &Driver{
 		headless:  true,
 		timeout:   30 * time.Second,
@@ -96,7 +100,7 @@ func New(opts ...Option) (*Driver, error) {
 		allocCancel = cancel
 		ctx, origCtxCancel = chromedp.NewContext(allocCtx)
 	case d.headless:
-		flags := browsertest.HardwareOrSwiftShaderGPUFlags()
+		flags := gpuFlags
 		if d.noSandbox {
 			flags = append(flags, "--no-sandbox")
 		}
@@ -113,7 +117,7 @@ func New(opts ...Option) (*Driver, error) {
 			chromedp.ExecPath(selection.ChromePath),
 			chromedp.Flag("headless", false),
 		)
-		allocOpts = append(allocOpts, execAllocatorFlags(browsertest.HardwareOrSwiftShaderGPUFlags())...)
+		allocOpts = append(allocOpts, execAllocatorFlags(gpuFlags)...)
 		if d.noSandbox {
 			allocOpts = append(allocOpts, chromedp.Flag("no-sandbox", true))
 		}

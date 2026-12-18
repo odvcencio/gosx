@@ -32,6 +32,11 @@ const requireChromeEnv = "GOSX_REQUIRE_CHROME"
 func requireDriver(t *testing.T, timeout time.Duration) *Driver {
 	t.Helper()
 	d, err := New(WithHeadless(true), WithTimeout(timeout))
+	return requireStartedDriver(t, d, err)
+}
+
+func requireStartedDriver(t *testing.T, d *Driver, err error) *Driver {
+	t.Helper()
 	if err == nil {
 		t.Cleanup(func() { d.Close() })
 		return d
