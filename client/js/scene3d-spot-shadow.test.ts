@@ -252,14 +252,14 @@ test("WebGPU shadow depth conversion maps GL near/far to 0/1 without mutating in
   assert.ok(Math.abs(project(raw, [0, 2.99, 0])[2] / project(raw, [0, 2.99, 0])[3] + 1) < 1e-4);
 });
 
-test("alpha-masked materials have a documented shared closed-silhouette caster limit", () => {
+test("ordinary shadow casters keep texture-free depth shaders", () => {
   const webgl = read(path.join(runtimeRoot, "webgl.ts"));
   const webgpu = read(path.join(runtimeRoot, "webgpu.ts"));
   const glShadow = between(webgl, "const SCENE_SHADOW_VERTEX_SOURCE", "// Each light owns one depth array.");
   const gpuShadow = between(webgpu, "var WGSL_SHADOW_VERTEX", "var WGSL_SCENE_COLOR_FRAGMENT");
   for (const [backend, source] of [["WebGL", glShadow], ["WebGPU", gpuShadow]]) {
     assert.doesNotMatch(source, /alphaCutoff|baseColorMap|albedoMap|textureSample|texture\(/,
-      backend + " shadow caster path must stay explicitly depth/geometry-only until cutout support is added");
+      backend + " opaque shadows must not sample material textures");
   }
 });
 

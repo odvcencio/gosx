@@ -1335,7 +1335,7 @@ test("Scene3D WebGPU water renders upstream-style object texture targets", () =>
   assert.match(geometry, /function torusTriangleMesh/);
   assert.match(core, /torusknot/);
   assert.match(core, /normalized\.wireframe === false/);
-  assert.match(core, /normalized\.vertices = scenePrimitiveTriangleMesh\(normalized\)/);
+  assert.match(core, /normalized\.vertices = scenePrimitiveTriangleMesh\(normalized, primitives\)/);
   assert.match(waterPage, /id="float-sphere"[\s\S]*wireframe=\{false\}/);
   assert.match(waterPage, /id="float-cube"[\s\S]*wireframe=\{false\}/);
   assert.match(waterPage, /id="float-torus"[\s\S]*wireframe=\{false\}/);

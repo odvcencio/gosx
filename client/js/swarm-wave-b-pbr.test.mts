@@ -265,7 +265,7 @@ test("13-scene-material profile preserves and caches all PBR lobe inputs and lea
 });
 
 test("WebGPU packs 336-byte uniform words 72..83 accurately and resets to neutral on null", () => {
-  const brdfSrc = fs.readFileSync(path.join(REPO_ROOT, "client/runtime/scene3d/webgpu-brdf.ts"), "utf8");
+  const brdfSrc = fs.readFileSync(path.join(REPO_ROOT, "client/runtime/scene3d/webgpu-material.ts"), "utf8");
   const packSlice = brdfSrc.slice(brdfSrc.indexOf("const SCENE_WEBGPU_PBR_LOBE_SLOTS"));
   const ctx = runTSInNewContext(packSlice, {
     wgpuCreateValidatedPipeline() { return {}; },

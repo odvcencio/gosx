@@ -296,6 +296,20 @@ func TestNoUnexpectedSourceFileShipsInTwoLazyChunks(t *testing.T) {
 		}
 	}
 	delete(current, temporalCameraSource)
+
+	// Sparse textures and streamed splats use the same bounded page cache.
+	// Either can load first, and WebGL splats must not load the WebGPU renderer.
+	// Sharing the source here saves a blocking network request on both paths.
+	owners = current[residentPagesSource]
+	if len(owners) != 2 {
+		t.Errorf("unexpected residency owners: %v", owners)
+	}
+	for _, chunk := range owners {
+		if !allowedResidentPagesChunk(chunk) {
+			t.Errorf("unexpected residency owner: %s", chunk)
+		}
+	}
+	delete(current, residentPagesSource)
 	for rel, chunks := range current {
 		if _, ok := allowed[rel]; ok {
 			continue

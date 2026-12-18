@@ -253,6 +253,14 @@ func rendererChunkRoleAuthorities(backend string, governedSources []string) map[
 	return authorities
 }
 
+// Both streaming chunks load independently, so each owns a copy of the
+// shared page residency policy. Keep it out of the eager renderer.
+const residentPagesSource = "../runtime/scene3d/residency.ts"
+
+func allowedResidentPagesChunk(chunk string) bool {
+	return chunk == "bootstrap-feature-scene3d-visbuffer.js" || chunk == "bootstrap-feature-scene3d-splat.js"
+}
+
 // Each temporal resolve must also work when its chunk loads alone. Only
 // these three outputs may carry the common camera comparison.
 const temporalCameraSource = "../runtime/scene3d/temporal-camera.ts"
@@ -281,6 +289,9 @@ func TestScene3DGovernedModulesAreLazy(t *testing.T) {
 			for _, source := range output.sources {
 				for _, expected := range module.Sources {
 					if source.rel != expected || output.name == module.Chunk {
+						continue
+					}
+					if expected == residentPagesSource && allowedResidentPagesChunk(output.name) {
 						continue
 					}
 					if expected == temporalCameraSource && allowedTemporalCameraChunk(output.name) {

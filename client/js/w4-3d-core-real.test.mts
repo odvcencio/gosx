@@ -21,13 +21,18 @@ function transpile(relPath) {
 }
 
 function makeMockDevice() {
-  const calls = { createBindGroup: 0, renderPasses: [], computePasses: [], bufferWrites: [], destroyed: [] };
+  const calls = { createBindGroup: 0, renderPasses: [], computePasses: [], bufferWrites: [] as Array<{ buf: unknown; data: Float32Array }>, destroyed: [] };
   let id = 1;
   const device = {
     features: new Set<string>(),
     limits: { maxTextureDimension2D: 4096, maxTextureDimension3D: 2048, maxStorageBuffersPerShaderStage: 0, maxStorageBuffersInVertexStage: 0 },
     queue: {
-      writeBuffer(buf, _off, data) { const n = Math.floor(Math.min(384, data && data.byteLength || 0) / 4); calls.bufferWrites.push({ buf, data: n > 0 ? new Float32Array(data.buffer || data, data.byteOffset || 0, n) : new Float32Array(0) }); },
+      writeBuffer(buf: unknown, _off: number, data: ArrayBuffer | ArrayBufferView) {
+        const n = Math.floor(Math.min(496, data.byteLength) / 4);
+        const words = ArrayBuffer.isView(data)
+          ? new Float32Array(data.buffer, data.byteOffset, n) : new Float32Array(data, 0, n);
+        calls.bufferWrites.push({ buf, data: words.slice() });
+      },
       writeTexture() {},
     },
     createShaderModule(d) { return { label: d && d.label, code: d && d.code }; },
@@ -147,7 +152,36 @@ test("2. Volumetrics binds directional shadow map, stores prevCameraPos, reuses 
   const bgAfterWarm = calls.createBindGroup;
   vol.update(enc, { cameraPos: [12, 20, 30], invViewProj: idMat, prevViewProj: idMat, shadowView: sharedShadowView, shadowSampler: sharedShadowSamp, shadowMatrix: idMat, skyTransmittanceLUT: sharedSkyT, skyViewLUT: sharedSkyV });
   assert.equal(calls.createBindGroup, bgAfterWarm, "steady frames incur zero createBindGroup allocations");
+
+  // Match the first 100 floats of the surface shadow slot. The third
+  // texture layer is static, so it must not count as a third cascade.
+  const slot = new Float32Array(100);
+  slot.set(idMat); slot.set(idMat, 16); slot[28] = 7;
+  slot.set([12, 96, 0, 0], 64);
+  slot.set([2, 0.005, 0, 0.12, 1, 2], 68);
+  slot.set(idMat, 80); slot[92] = 13; slot.set([1, 0.25], 96);
+  const view = [...idMat]; view[14] = -6;
+  const start = calls.bufferWrites.length;
+  vol.update(enc, { viewMatrix: view, shadowView: sharedShadowView, shadowSlotData: slot });
+  const packed = calls.bufferWrites[start + 2]!.data;
+  assert.equal(packed[4 + 14], -6);
+  assert.deepEqual(Array.from(packed.slice(24, 124)), Array.from(slot));
+  assert.match(api.WGSL_FROXEL_INJECT_COMPUTE, /extra\.splits\[k\]/);
+  assert.match(api.WGSL_FROXEL_INJECT_COMPUTE, /extra\.matrices\[c \+ 1u\]/);
+  assert.doesNotMatch(api.WGSL_FROXEL_INJECT_COMPUTE, /cascadePos/);
   vol.dispose();
+
+  for (const limit of [undefined, 128, 256, 512]) {
+    const gpu = Object.assign({}, device, { limits: { maxTextureDimension3D: limit } });
+    const config = { gridWidth: 512, gridHeight: 256, gridDepth: 256 };
+    const fog = api.createVolumetrics({ device: gpu }, { config });
+    const expected = [limit || 256, Math.min(limit || 256, 256), Math.min(limit || 256, 256)];
+    fog.prepare();
+    assert.deepEqual(Array.from(fog.gridSize()), expected);
+    fog.update(enc, { config });
+    assert.deepEqual(Array.from(fog.gridSize()), expected);
+    fog.dispose();
+  }
 });
 
 test("3. GTAO modulates ambient/IBL only without attenuating direct sunlight", () => {
