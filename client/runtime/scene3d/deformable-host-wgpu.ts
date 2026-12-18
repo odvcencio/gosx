@@ -1522,6 +1522,7 @@
       let totalPasses = 0;
       const effectiveTicks = stepQueue.length > 0 ? ticksToRun : 0;
       for (let tk = 0; tk < effectiveTicks; tk++) {
+        const splatBridgesAfterStep: { bridge: any; item: any }[] = [];
         simClockTime += FIXED_STEP_DT;
         const sharedComputePass = canSharePass
           ? encoder.beginComputePass({ label: "gosx-deformable-shared-step-" + tk })
@@ -1549,6 +1550,9 @@
           if (ok) {
             steppedAny = true;
             steppedThisTick = true;
+            if (tk === effectiveTicks - 1 && item.entry.splatDeformBridge?.afterStep) {
+              splatBridgesAfterStep.push({ bridge: item.entry.splatDeformBridge, item });
+            }
             if (typeof item.entry.system.stats === "function") {
               const sysStats = item.entry.system.stats();
               if (sysStats) {
@@ -1562,6 +1566,9 @@
         }
         if (sharedComputePass) {
           sharedComputePass.end();
+        }
+        for (const { bridge, item } of splatBridgesAfterStep) {
+          try { bridge.afterStep(encoder, item.entry.system.buffers().positions, item.entry.targetObjectId ?? item.entry.objectId); } catch { /* rendering can safely retain its undeformed fallback */ }
         }
         if (steppedThisTick) {
           totalDispatches += tickDispatches;

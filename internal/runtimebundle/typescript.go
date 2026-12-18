@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	esbuild "github.com/evanw/esbuild/pkg/api"
@@ -279,7 +280,48 @@ func transpileSourceWithMap(src source, body string, needMap bool) (code string,
 //
 // sourceBodies holds one already-read, newline-normalized body per entry in
 // entry.sources, in the same order.
+func bundleSplatFeatureChunk(needMap bool) (string, string, error) {
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		return "", "", fmt.Errorf("bundle splat feature: unable to resolve source root")
+	}
+	entryPoint := filepath.Join(filepath.Dir(file), "..", "..", "client", "runtime", "scene3d", "splat-mount-bridge.ts")
+	opts := esbuild.BuildOptions{
+		EntryPoints: []string{entryPoint},
+		Bundle:      true,
+		Write:       false,
+		Format:      esbuild.FormatIIFE,
+		Platform:    esbuild.PlatformBrowser,
+		Target:      esbuild.ES2020,
+		Loader:      map[string]esbuild.Loader{".ts": esbuild.LoaderTS},
+	}
+	if needMap {
+		opts.Sourcemap = esbuild.SourceMapExternal
+		opts.Outfile = "bootstrap-feature-scene3d-splat.js"
+	}
+	result := esbuild.Build(opts)
+	if len(result.Errors) > 0 {
+		return "", "", fmt.Errorf("bundle splat feature: %s", result.Errors[0].Text)
+	}
+	var code, rawMap string
+	for _, out := range result.OutputFiles {
+		if strings.HasSuffix(out.Path, ".map") {
+			rawMap = string(out.Contents)
+		} else {
+			code = string(out.Contents)
+		}
+	}
+	if code == "" {
+		return "", "", fmt.Errorf("bundle splat feature produced no code")
+	}
+	return code, rawMap, nil
+}
+
 func transpileTypedChunk(entry output, sourceBodies []string) (string, error) {
+	if entry.name == "bootstrap-feature-scene3d-splat.js" {
+		code, _, err := bundleSplatFeatureChunk(false)
+		return code, err
+	}
 	if len(sourceBodies) != len(entry.sources) {
 		return "", fmt.Errorf("transpile %s: got %d source bodies for %d sources", entry.name, len(sourceBodies), len(entry.sources))
 	}

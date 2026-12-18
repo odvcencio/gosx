@@ -2668,6 +2668,7 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		// Terrain and crowds ship as runtime feature chunks (build.json runtime.features).
 		{"terrain", r.requiredFeaturePath("scene3d-terrain"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain)},
 		{"crowd", r.requiredFeaturePath("scene3d-crowd"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds)},
+		{"splat", r.requiredFeaturePath("scene3d-splat"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSplats)},
 		{"ribbon", r.requiredFeaturePath("scene3d-ribbon"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsRibbons)},
 		{"deformable", r.requiredFeaturePath("scene3d-deformable"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsDeformable)},
 		{"environment-probes", r.requiredFeaturePath("scene3d-environment-probes"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsEnvironmentProbes)},
@@ -3697,6 +3698,7 @@ func (r *Renderer) Scene3DChunkGates() map[string]bool {
 		"webgpu-water":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems),
 		"webgpu-crowd":       r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsCrowds),
 		"control-forms":      r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsWaterSystems),
+		"splat":              r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsSplats),
 		"ribbon":             r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsRibbons),
 		"deformable":         r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsDeformable),
 		"environment-probes": r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsEnvironmentProbes),

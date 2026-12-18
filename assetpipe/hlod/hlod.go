@@ -571,10 +571,36 @@ func simplifyProxyMesh(
 
 	outTris := res.Mesh.TriangleCount()
 	outMats := make([]uint32, outTris)
-	if len(materialIDs) > 0 {
-		dominant := dominantMaterial(materialIDs)
-		for i := range outMats {
-			outMats[i] = dominant
+	for t := 0; t < outTris; t++ {
+		// Simplification can move and merge triangles, so associate each output
+		// triangle with the nearest input triangle instead of assigning one
+		// cluster-wide dominant material to the entire proxy.
+		var cx, cy, cz float64
+		for k := 0; k < 3; k++ {
+			v := res.Mesh.Indices[t*3+k]
+			cx += float64(res.Mesh.Positions[v*3+0]) / 3
+			cy += float64(res.Mesh.Positions[v*3+1]) / 3
+			cz += float64(res.Mesh.Positions[v*3+2]) / 3
+		}
+		bestInput := -1
+		bestDist2 := math.Inf(1)
+		for inputTri := 0; inputTri < inTris; inputTri++ {
+			var ix, iy, iz float64
+			for k := 0; k < 3; k++ {
+				v := indices[inputTri*3+k]
+				ix += float64(positions[v*3+0]) / 3
+				iy += float64(positions[v*3+1]) / 3
+				iz += float64(positions[v*3+2]) / 3
+			}
+			dx, dy, dz := cx-ix, cy-iy, cz-iz
+			dist2 := dx*dx + dy*dy + dz*dz
+			if dist2 < bestDist2 {
+				bestDist2 = dist2
+				bestInput = inputTri
+			}
+		}
+		if bestInput >= 0 && bestInput < len(materialIDs) {
+			outMats[t] = materialIDs[bestInput]
 		}
 	}
 

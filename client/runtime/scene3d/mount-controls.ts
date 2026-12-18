@@ -1278,6 +1278,7 @@
       };
     }
 
+    let disposed = false;
     let documentListenersAttached = false;
     let orbitFrame = 0;
     let orbitLastFrameMS = 0;
@@ -1338,6 +1339,7 @@
       orbitLastFrameMS = sceneNowMilliseconds();
       const step = function(now: any) {
         orbitFrame = 0;
+        if (disposed) return;
         const current = sceneNumber(now, sceneNowMilliseconds());
         const delta = Math.min(0.05, Math.max(0.001, (current - orbitLastFrameMS) / 1000));
         orbitLastFrameMS = current;
@@ -1398,6 +1400,7 @@
       flyLastFrameMS = sceneNowMilliseconds();
       const step = function(now: any) {
         flyFrame = 0;
+        if (disposed) return;
         const current = sceneNumber(now, sceneNowMilliseconds());
         const delta = Math.min(0.05, Math.max(0.001, (current - flyLastFrameMS) / 1000));
         flyLastFrameMS = current;
@@ -1431,6 +1434,20 @@
       const action = button.getAttribute("data-gosx-scene3d-orbit");
       if (!["left", "right", "up", "down", "zoom-in", "zoom-out", "reset"].includes(action)) return;
       if (applyOrbitAction(action)) event.preventDefault();
+    }
+
+    function clearFlyKeys() {
+      controls.keys.clear();
+      if (flyFrame) {
+        sceneMotionCancelFrame.call(null, flyFrame);
+        flyFrame = 0;
+      }
+    }
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("blur", clearFlyKeys);
+    }
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", clearFlyKeys);
     }
 
     function onKeyDown(event: any) {
@@ -1506,6 +1523,7 @@
         return true;
       },
       dispose() {
+        disposed = true;
         detachDocumentListeners();
         cancelOrbitInertia();
         if (sceneState) sceneState._gosxMotionController = null;

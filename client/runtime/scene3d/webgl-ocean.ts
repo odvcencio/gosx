@@ -119,14 +119,14 @@ const SCENE_OCEAN_FRAGMENT_GLSL = [
   "float al = rough * rough, al2 = al * al, dd = NdH * NdH * (al2 - 1.) + 1.;",
   "float k = al * 0.5, G = (NdL / (NdL * (1. - k) + k)) * (NdV / (NdV * (1. - k) + k));",
   "float Fh = 0.02 + 0.98 * pow(1. - max(dot(H, V), 0.), 5.);",
-  "vec3 spec = min(sunCol * (al2 / (3.14159265 * dd * dd)) * G * Fh / max(4. * NdV, 1e-3), vec3(u_ocean[33].w > 0. ? u_ocean[33].w : 64.));",
+  "vec3 spec = min(sunCol * (al2 / (3.14159265 * dd * dd)) * G * Fh / max(4. * NdV, 1e-3), vec3(u_ocean[33].w > 0. ? u_ocean[33].w : 64.)); float mR = max(rough * 0.42, 0.02), mA = mR * mR, mA2 = mA * mA, mD = NdH * NdH * (mA2 - 1.) + 1.; spec = min(spec + sunCol * (mA2 / (3.14159265 * mD * mD)) * G * Fh / max(4. * NdV, 1e-3) * 0.35, vec3(u_ocean[33].w > 0. ? u_ocean[33].w : 64.));",
   "//GOSX_SUN_PATH",
   "float crest = v_crest * v_crest;",
-  "vec3 scatter = u_ocean[3].xyz * (sunCol * 0.18 * pow(clamp(dot(V, -L) * 0.5 + 0.5, 0., 1.), 4.) + ambient * 0.12) * crest;",
+  "vec3 scatter = u_ocean[3].xyz * (sunCol * (0.18 * pow(clamp(dot(V, -L) * 0.5 + 0.5, 0., 1.), 4.) + 0.12 * max(dot(N, -L), 0.)) + ambient * 0.12) * crest;",
   "float depth = max(v_w.y - oceanFloor(v_w.xz), 0.); float sd = oceanShore(v_w.xz);",
   "float cl = u_ocean[1].w * (u_ocean[23].x > 0. ? mix(u_ocean[23].z, 1., smoothstep(0., u_ocean[23].y * 3., sd)) : 1.);",
   "float T = exp(-3. * depth * 0.5 * (1. + 1. / max(V.y, 0.08)) / cl);",
-  "vec3 water = mix(u_ocean[2].xyz * ambient, u_ocean[1].xyz * ambient + scatter, clamp(1. - exp(-depth / (cl * 0.6)), 0., 1.));",
+  "vec3 water = mix(u_ocean[2].xyz * exp(-min(depth, cl * 2.5) * vec3(0.44, 0.15, 0.06) * 0.5 / max(cl, 0.01)) * ambient, u_ocean[1].xyz * ambient + scatter, clamp(1. - exp(-depth / (cl * 0.6)), 0., 1.));",
   "float foam = 0.;",
   "  if (dist < 250.) {",
   // Sparse foam filaments drift with the wash; wide noise ridges painted sheets.
@@ -219,10 +219,7 @@ function createSceneOceanWebGLRenderer(gl: any, textureCache: any, placeholder: 
       if (cull) gl.enable(gl.CULL_FACE);
       return fft ? state + "+spectrum" : state;
     },
-    dispose: function() {
-      gl.deleteVertexArray(vao);
-      gl.deleteProgram(program); gl.deleteShader(vertex); gl.deleteShader(fragment);
-    },
+    dispose: function() { gl.deleteVertexArray(vao); gl.deleteProgram(program); gl.deleteShader(vertex); gl.deleteShader(fragment); },
   };
 }
 // sceneOceanWebGLDraw is the one call the WebGL renderer makes per frame.
@@ -233,11 +230,13 @@ function sceneOceanWebGLDraw(resources: any, gl: any, opts: any) {
     // A spectral ocean runs its gather passes first (float render targets, EXT_color_buffer_float); null keeps the Gerstner surface.
     const api = window.__gosx_scene3d_ocean_fft_gl_api, fft = env.ocean.spectrum && api ? api.run(resources, gl, { ocean: env.ocean, tier: opts.quality, time: opts.timeSeconds, camera: opts.camera, textureCache: opts.textureCache, mount: opts.mount, caps: sceneWaterGLFloatCaps }) : null;
     if (!fft && resources.fft) { resources.fft.dispose(); resources.fft = null; } if (opts.textureCache) (opts.textureCache._gosxElioExports ||= Object.create(null)).ocean = fft?.exports?.() || null;
-    const featureKey = (sceneOceanReflections(oceanReflections(env)) ? 1 : 0) + (env.sky && env.sky.mode === "physical" && env.sky.clouds ? 2 : 0) + (fft ? 4 : 0);
-    if (resources.renderer && resources.featureKey !== featureKey) { resources.renderer.dispose(); resources.renderer = null; resources.failed = false; }
+    const featureBits = (sceneOceanReflections(oceanReflections(env)) ? 1 : 0) + (env.sky && env.sky.mode === "physical" && env.sky.clouds ? 2 : 0) + (fft ? 4 : 0);
+    const featureKey = [featureBits, fft, opts.quality];
+    const featureChanged = !resources.featureKey || resources.featureKey[0] !== featureKey[0] || resources.featureKey[1] !== featureKey[1] || resources.featureKey[2] !== featureKey[2];
+    if ((resources.renderer || resources.failed) && featureChanged) { resources.renderer?.dispose(); resources.renderer = null; resources.failed = false; }
     if (!resources.renderer && !resources.failed) {
       resources.featureKey = featureKey;
-      resources.renderer = createSceneOceanWebGLRenderer(gl, opts.textureCache, opts.placeholder, Boolean(featureKey & 1), Boolean(featureKey & 2), fft);
+      resources.renderer = createSceneOceanWebGLRenderer(gl, opts.textureCache, opts.placeholder, Boolean(featureBits & 1), Boolean(featureBits & 2), fft);
       resources.failed = !resources.renderer;
     }
     state = resources.renderer ? resources.renderer.draw(opts) : "unavailable";

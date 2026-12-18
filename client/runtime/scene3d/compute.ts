@@ -130,9 +130,9 @@
     "fn emitSpiral(index: u32, p: SimParams) -> Particle {",
     "    var out: Particle;",
     "    let radius = hash2(index, 30u) * p.emitterRadius;",
-    "    let arm = index % p.emitterArms;",
+    "    let arm = index % max(p.emitterArms, 1u);",
     "    let armAngle = f32(arm) * 3.14159265 / f32(max(p.emitterArms / 2u, 1u));",
-    "    let spiralAngle = armAngle + (radius / p.emitterRadius) * p.emitterWind;",
+    "    let spiralAngle = armAngle + (radius / max(abs(p.emitterRadius), 0.0001)) * p.emitterWind;",
     "    let scatter = (hash2(index, 31u) - 0.5) * radius * p.emitterScatter;",
     "    let lx = cos(spiralAngle) * radius + scatter;",
     "    let ly = (hash2(index, 32u) - 0.5) * p.emitterRadius * 0.05;",
@@ -453,6 +453,9 @@
 
   // --- SimParams Upload Helper ---
 
+  var SCENE_COMPUTE_SIM_PARAMS_BUFFER = new ArrayBuffer(256);
+  var SCENE_COMPUTE_SIM_PARAMS_VIEW = new DataView(SCENE_COMPUTE_SIM_PARAMS_BUFFER);
+
   function sceneComputeUploadSimParams(device: any, buffer: any, entry: any, deltaTime: any, totalTime: any) {
     var emitter = entry.emitter || {};
     var material = entry.material || {};
@@ -464,8 +467,8 @@
     var colorStart = sceneColorRGBA(material.color || "#ffffff", [1, 1, 1, 1]);
     var colorEnd = sceneColorRGBA(material.colorEnd || material.color || "#ffffff", [1, 1, 1, 1]);
 
-    var buf = new ArrayBuffer(256);
-    var view = new DataView(buf);
+    var buf = SCENE_COMPUTE_SIM_PARAMS_BUFFER;
+    var view = SCENE_COMPUTE_SIM_PARAMS_VIEW;
     var offset = 0;
 
     // SimParams layout (must match WGSL struct alignment):
@@ -510,11 +513,18 @@
     device.queue.writeBuffer(buffer, 0, buf, 0, 256);
   }
 
+  var SCENE_COMPUTE_FORCE_SCRATCH = new ArrayBuffer(32);
+  var SCENE_COMPUTE_FORCE_VIEW = new DataView(SCENE_COMPUTE_FORCE_SCRATCH);
+  var SCENE_COMPUTE_FORCE_UPLOADS = new WeakMap<object, { buffer: ArrayBuffer; byteLen: number }>();
+
   function sceneComputeUploadForces(device: any, buffer: any, forces: any) {
     var byteLen = Math.max(32, forces.length * 32);
-    var buf = new ArrayBuffer(byteLen);
-    var view = new DataView(buf);
-
+    if (SCENE_COMPUTE_FORCE_SCRATCH.byteLength < byteLen) {
+      SCENE_COMPUTE_FORCE_SCRATCH = new ArrayBuffer(Math.max(byteLen, SCENE_COMPUTE_FORCE_SCRATCH.byteLength * 2));
+      SCENE_COMPUTE_FORCE_VIEW = new DataView(SCENE_COMPUTE_FORCE_SCRATCH);
+    }
+    var buf = SCENE_COMPUTE_FORCE_SCRATCH;
+    var view = SCENE_COMPUTE_FORCE_VIEW;
     for (var i = 0; i < forces.length; i++) {
       var f = forces[i];
       var off = i * 32;
@@ -524,10 +534,24 @@
       view.setFloat32(off + 12, sceneNumber(f.y, 0), true);
       view.setFloat32(off + 16, sceneNumber(f.z, 0), true);
       view.setFloat32(off + 20, sceneNumber(f.frequency, 1), true);
-      // 8 bytes padding (offsets 24-31)
+      view.setUint32(off + 24, 0, true);
+      view.setUint32(off + 28, 0, true);
     }
-
-    device.queue.writeBuffer(buffer, 0, buf);
+    var previous = SCENE_COMPUTE_FORCE_UPLOADS.get(buffer);
+    var unchanged = !!previous && previous.byteLen === byteLen;
+    if (unchanged && previous) {
+      var before = new Uint8Array(previous.buffer, 0, byteLen);
+      var now = new Uint8Array(buf, 0, byteLen);
+      for (var b = 0; b < byteLen; b++) if (before[b] !== now[b]) { unchanged = false; break; }
+    }
+    if (unchanged) return;
+    if (!previous || previous.buffer.byteLength < byteLen) {
+      previous = { buffer: new ArrayBuffer(Math.max(byteLen, previous ? previous.buffer.byteLength * 2 : 32)), byteLen: 0 };
+      SCENE_COMPUTE_FORCE_UPLOADS.set(buffer, previous);
+    }
+    new Uint8Array(previous.buffer, 0, byteLen).set(new Uint8Array(buf, 0, byteLen));
+    previous.byteLen = byteLen;
+    device.queue.writeBuffer(buffer, 0, buf, 0, byteLen);
   }
 
   // --- GPU Compute Particle System ---

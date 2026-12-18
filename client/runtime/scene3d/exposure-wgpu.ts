@@ -1,41 +1,43 @@
-// WebGPU auto exposure (Environment.AutoExposure): linear multiplier over 64x64 log2 luminance grid.
-// Compare adapted exposure against key; apply via blend or separate target before tone mapping.
-
+// WebGPU auto exposure: center-weighted 64x64 downsampled log-luminance histogram.
+// Clip the brightest and darkest 5% before adaptation; apply before tone mapping.
 const WGSL_AUTO_EXPOSURE_MEASURE = `
 struct ExposureParams { dt: f32, minExposure: f32, maxExposure: f32, key: f32, speedUp: f32, speedDown: f32, compensation: f32, reset: f32 };
 struct ExposureState { exposure: f32, averageLuminance: f32, valid: f32, pad: f32 };
 @group(0) @binding(0) var scene: texture_2d<f32>;
 @group(0) @binding(1) var<uniform> params: ExposureParams;
 @group(0) @binding(2) var<storage, read_write> state: ExposureState;
-var<workgroup> sums: array<f32, 256>;
+var<workgroup> bins: array<atomic<u32>, 64>;
 @compute @workgroup_size(256) fn measure(@builtin(local_invocation_index) index: u32) {
+    if (index < 64u) { atomicStore(&bins[index], 0u); } workgroupBarrier();
     let size = vec2f(textureDimensions(scene));
-    var sum = 0.0;
     for (var k = 0u; k < 16u; k = k + 1u) {
-        let cell = index * 16u + k;
-        let grid = vec2f(f32(cell % 64u), f32(cell / 64u));
-        let px = vec2i(min((grid + vec2f(0.5)) / 64.0 * size, size - vec2f(1.0)));
-        let c = textureLoad(scene, px, 0).rgb;
-        let d = (grid + vec2f(0.5)) / 64.0 - vec2f(0.5); sum += log2(clamp(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.0001, 64.0)) * exp(-dot(d, d) * 6.0);
+        let cell = index * 16u + k; let uv = (vec2f(f32(cell % 64u), f32(cell / 64u)) + vec2f(0.5)) / 64.0;
+        let px = vec2i(min(uv * size, size - vec2f(1.0))); let color = textureLoad(scene, px, 0).rgb;
+        let rawLum = dot(color, vec3f(0.2126, 0.7152, 0.0722));
+        let lum = clamp(select(0.0001, rawLum, rawLum == rawLum && abs(rawLum) < 65504.0), 0.0001, 16.0);
+        let bin = u32(clamp((log2(clamp(lum, 0.0001, 64.0)) + 10.0) * 4.0, 0.0, 63.0));
+        let d = uv - vec2f(0.5); let weight = u32(round(exp(-dot(d, d) * 2.2) * 1024.0));
+        atomicAdd(&bins[bin], max(weight, 1u));
     }
-    sums[index] = sum;
     workgroupBarrier();
-    for (var stride = 128u; stride > 0u; stride = stride / 2u) {
-        if (index < stride) { sums[index] += sums[index + stride]; }
-        workgroupBarrier();
-    }
     if (index == 0u) {
-        let average = exp2(sums[0] / 1802.529236);
+        var total = 0u; for (var i = 0u; i < 64u; i = i + 1u) { total += atomicLoad(&bins[i]); }
+        let low = total / 20u; let high = total - low;
+        var cumulative = 0u; var kept = 0u; var logSum = 0.0;
+        for (var i = 0u; i < 64u; i = i + 1u) {
+            let count = atomicLoad(&bins[i]); let a = max(cumulative, low); let b = min(cumulative + count, high);
+            if (b > a) { let n = b - a; kept += n; logSum += f32(n) * (-10.0 + (f32(i) + 0.5) * 0.25); }
+            cumulative += count;
+        }
+        let average = exp2(logSum / max(f32(kept), 1.0));
         let best = clamp(params.key / max(average, 0.0001) * exp2(params.compensation), params.minExposure, params.maxExposure);
         var current = state.exposure;
         if (params.reset > 0.5 || state.valid < 0.5 || !(current > 0.0)) { current = best; }
         let rate = select(params.speedDown, params.speedUp, best > current);
         state.exposure = current + (best - current) * (1.0 - exp(-max(params.dt, 0.0) * rate));
-        state.averageLuminance = average;
-        state.valid = 1.0;
+        state.averageLuminance = average; state.valid = 1.0;
     }
 }`;
-
 function wgpuExposureApplyWGSL(separate: boolean): string {
   return `
 struct ExposureState { exposure: f32, averageLuminance: f32, valid: f32, pad: f32 };
@@ -50,7 +52,6 @@ let e = state.exposure;
 ${separate ? "let color = textureLoad(source, vec2i(position.xy), 0); return vec4f(color.rgb * e, color.a);" : "return vec4f(e, e, e, 1.0);"}
 }`;
 }
-
 // wgpuAutoExposureSettings reads the environment record the scene state
 // already normalized (same defaults), or null when auto exposure is off.
 function wgpuAutoExposureSettings(raw: any) {
@@ -65,9 +66,15 @@ function wgpuCreateAutoExposure(resources: () => any) {
   var measurePipeline: any = null, applyPipeline: any = null, measureLayout: any = null, applyLayout: any = null;
   var separatePipeline: any = null, separateLayout: any = null;
   var stateBuffer: any = null, paramBuffer: any = null, staging: any = null, stagingBusy = false, disposed = false;
-  var params = new Float32Array(8), lastAt = -1, frames = 0, last = { exposure: 0, averageLuminance: 0 };
-  var previousEye: number[] | null = null, active = false;
+  var bindGroups: Record<string, { layout: any; resources: any[]; group: any }> = {}, device: any = null, paramResource: any = null, stateResource: any = null;
+  var params = new Float32Array(8), lastAt = -1, frames = 0, last = { exposure: 0, averageLuminance: 0 }, previousEye: number[] | null = null, active = false;
+  function bindGroup(slot: string, layout: any, resources: any[]): any {
+    var cached = bindGroups[slot];
+    if (cached && cached.layout === layout && cached.resources.length === resources.length && cached.resources.every((resource, i) => resource === resources[i])) return cached.group;
+    return (bindGroups[slot] = { layout, resources: resources.slice(), group: device.createBindGroup({ layout, entries: resources.map((resource, binding) => ({ binding, resource })) }) }).group;
+  }
   function ensure(r: any) {
+    device = r.device;
     if (disposed || measurePipeline) return;
     measureLayout = r.device.createBindGroupLayout({ label: "gosx-exposure-measure", entries: [
       { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
@@ -90,6 +97,7 @@ function wgpuCreateAutoExposure(resources: () => any) {
     stateBuffer = r.device.createBuffer({ label: "gosx-exposure-state", size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     paramBuffer = r.device.createBuffer({ label: "gosx-exposure-params", size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     staging = r.device.createBuffer({ label: "gosx-exposure-readback", size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    paramResource = { buffer: paramBuffer }; stateResource = { buffer: stateBuffer };
   }
   function ensureSeparate(r: any) {
     if (separatePipeline) return;
@@ -135,21 +143,13 @@ function wgpuCreateAutoExposure(resources: () => any) {
       r.device.queue.writeBuffer(paramBuffer, 0, params);
       var compute = encoder.beginComputePass({ label: "gosx-exposure-measure" });
       compute.setPipeline(wgpuRequirePipeline(measurePipeline));
-      compute.setBindGroup(0, r.device.createBindGroup({ layout: measureLayout, entries: [
-        { binding: 0, resource: target.colorView }, { binding: 1, resource: { buffer: paramBuffer } }, { binding: 2, resource: { buffer: stateBuffer } },
-      ] }));
+      compute.setBindGroup(0, bindGroup("measure", measureLayout, [target.colorView, paramResource, stateResource]));
       compute.dispatchWorkgroups(1);
       compute.end();
-      var pass = encoder.beginRenderPass({ label: "gosx-exposure-apply", colorAttachments: [{
-        view: target.outputColorView || target.colorView, loadOp: separate ? "clear" : "load", storeOp: "store",
-      }] });
-      var entries = [{ binding: 0, resource: { buffer: stateBuffer } }];
-      if (separate) entries.push({ binding: 1, resource: target.colorView });
+      var pass = encoder.beginRenderPass({ label: "gosx-exposure-apply", colorAttachments: [{ view: target.outputColorView || target.colorView, loadOp: separate ? "clear" : "load", storeOp: "store" }] });
       pass.setPipeline(wgpuRequirePipeline(separate ? separatePipeline : applyPipeline));
-      pass.setBindGroup(0, r.device.createBindGroup({ layout: separate ? separateLayout : applyLayout, entries }));
-      pass.draw(3);
-      pass.end();
-      frames += 1;
+      pass.setBindGroup(0, bindGroup(separate ? "apply-separate" : "apply", separate ? separateLayout : applyLayout, separate ? [stateResource, target.colorView] : [stateResource]));
+      pass.draw(3); pass.end(); frames += 1;
       if (!disposed && !stagingBusy && frames % 30 === 1 && staging) {
         stagingBusy = wgpuExposureScheduleReadback(r, stateBuffer, staging, encoder, function() { return disposed; }, function(e: number, l: number) { last = { exposure: e, averageLuminance: l }; }, function() { stagingBusy = false; });
       }
@@ -159,7 +159,7 @@ function wgpuCreateAutoExposure(resources: () => any) {
     dispose: function() {
       disposed = true; active = false;
       wgpuExposureDrop(stateBuffer); wgpuExposureDrop(paramBuffer); stateBuffer = paramBuffer = null;
-      if (!stagingBusy) wgpuExposureDrop(staging); staging = null;
+      if (!stagingBusy) wgpuExposureDrop(staging); staging = null; bindGroups = {}; paramResource = stateResource = null;
       measurePipeline = applyPipeline = measureLayout = applyLayout = separatePipeline = separateLayout = null;
     },
   };

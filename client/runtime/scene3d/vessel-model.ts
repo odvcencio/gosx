@@ -1,6 +1,5 @@
 // Model transforms and cloth geometry updates use existing scene records.
 (function() {
-  //
   function matrix(state: any, physics: any, out: any) {
     const origin=physics.localPoint(state,0,0,0);
     for(let axis=0;axis<3;axis++) {
@@ -9,12 +8,10 @@
     }
     out[12]=origin.x;out[13]=origin.y;out[14]=origin.z;out[15]=1;return out;
   }
-  //
   function inversePoint(transform: any, point: any) {
     const x=point.x-transform[12],y=point.y-transform[13],z=point.z-transform[14];
     return {x:transform[0]*x+transform[1]*y+transform[2]*z,y:transform[4]*x+transform[5]*y+transform[6]*z,z:transform[8]*x+transform[9]*y+transform[10]*z};
   }
-  //
   function cloth(object: any, saved: any, state: any, seconds: any) {
     const vertices=object.vertices,base=saved.positions,uv=vertices.uvs,top=saved.top;
     const trim=state.mode==='moored'?0:state.trim,wind=Math.min(1.5,state.strength/8),phase=seconds*2.2;
@@ -31,7 +28,6 @@
     normals(vertices);
     vertices.revision=(vertices.revision||0)+1;vertices.immutable=false;object.static=false;
   }
-  //
   function normals(vertices: any) {
     const p=vertices.positions,n=vertices.normals,indices=vertices.indices;
     if(!indices||!n)return;
@@ -43,7 +39,6 @@
     }
     for(let i=0;i<n.length;i+=3) {const l=Math.hypot(n[i],n[i+1],n[i+2])||1;n[i]/=l;n[i+1]/=l;n[i+2]/=l;}
   }
-  //
   function rig(object: any, saved: any, state: any, seconds: any) {
     const p=object.vertices.positions,base=saved.positions;
     for(let i=0;i<p.length;i+=3) {
@@ -53,7 +48,6 @@
     }
     object.vertices.revision=(object.vertices.revision||0)+1;object.vertices.immutable=false;
   }
-  //
   function create(sceneState: any, config: any, physics: any) {
     const roots=[{nodeId:config.nodeId,distance:0},...(config.lods||[])],saved=new WeakMap(),pose=new Float32Array(16);
   //
@@ -78,27 +72,24 @@
           rig(object,saved.get(object),state,time);
         }
         if(name.includes('/canvas-') && object.vertices) {
-  //
-          if(!saved.has(object))saved.set(object,{positions:new Float32Array(object.vertices.positions),top:Math.max(...object.vertices.positions.filter((v: any,i: any)=>i%3===1)),z:Math.min(...object.vertices.positions.filter((v: any,i: any)=>i%3===2))});
+          if(!saved.has(object)) saved.set(object, sceneVesselSaveCanvas(object.vertices.positions));
           cloth(object,saved.get(object),state,time);
         }
-        if(name.includes('/wind-flag')) {
-          // Rotate the pennant about its own masthead pivot into world wind.
-          const vertices=object.vertices;
-          if(vertices) {
-            if(!saved.has(object))saved.set(object,{positions:new Float32Array(vertices.positions)});
-            const base=saved.get(object).positions,dir=state.wind-state.heading;
-            for(let i=0;i<base.length;i+=3) {
-              const reach=base[i];vertices.positions[i]=Math.sin(dir)*reach;
-              vertices.positions[i+2]=Math.cos(dir)*reach;
-              vertices.normals[i]=Math.cos(dir);vertices.normals[i+1]=0;vertices.normals[i+2]=-Math.sin(dir);
-              vertices.positions[i+1]=base[i+1]+.12*Math.sin(time*6+reach*4)*Math.min(1,reach);
-            }
-            vertices.revision=(vertices.revision||0)+1;vertices.immutable=false;
-          }
-        }
+        if(name.includes('/wind-flag')) sceneVesselWindFlag(object,saved,state,time);
       }
     }};
   }
   window.__gosx_scene3d_vessel_model={create,matrix,inversePoint};
 })();
+function sceneVesselSaveCanvas(positions: any) { let top = -Infinity, z = Infinity; for (let i = 0; i < positions.length; i += 3) { top = Math.max(top, positions[i + 1]); z = Math.min(z, positions[i + 2]); } return { positions: new Float32Array(positions), top, z }; }
+function sceneVesselWindFlag(object: any, saved: any, state: any, seconds: any) {
+  const vertices=object.vertices; if(!vertices)return;
+  if(!saved.has(object))saved.set(object,{positions:new Float32Array(vertices.positions)});
+  const base=saved.get(object).positions,dir=state.wind-state.heading,wn=vertices.normals;
+  for(let i=0;i<base.length;i+=3) {
+    const reach=base[i]; vertices.positions[i]=Math.sin(dir)*reach; vertices.positions[i+2]=Math.cos(dir)*reach;
+    if(wn) {wn[i]=Math.cos(dir);wn[i+1]=0;wn[i+2]=-Math.sin(dir);}
+    vertices.positions[i+1]=base[i+1]+.12*Math.sin(seconds*6+reach*4)*Math.min(1,reach);
+  }
+  vertices.revision=(vertices.revision||0)+1;vertices.immutable=false;
+}

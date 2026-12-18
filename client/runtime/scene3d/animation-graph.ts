@@ -318,10 +318,12 @@
       if (nameCount > 0x8000) throw new RangeError("too many animation graph clip names");
       for (let n = 0; n < nameCount; n++) names[n] = text();
       const count = u16();
+      const modelIDs = new Set<string>();
       for (let i = 0; i < count; i++) {
         const m = model(i);
         m.id = text();
-        for (let d = 0; d < i; d++) if (frame.models[d].id === m.id) throw new TypeError("duplicate animation graph model ID");
+        if (modelIDs.has(m.id)) throw new TypeError("duplicate animation graph model ID");
+        modelIDs.add(m.id);
         m.rigHash = u32();
         m.dt = f();
         if (m.dt < 0) throw new RangeError("negative animation graph frame dt");
@@ -605,15 +607,32 @@
     }
     const skins: any[] = Array.isArray(record.skins) ? record.skins : [];
     m.rootSet = agRootNodes(nodes, parent, skins, roots);
+    // Build shared contiguous palettes when the total fits the renderer's
+    // 256-joint palette limit. Oversized models retain per-skin buffers.
+    let totalJoints = 0;
+    for (let s = 0; s < skins.length; s++) {
+      const joints = skins[s] && skins[s].joints;
+      if (Array.isArray(joints)) totalJoints += joints.length;
+    }
+    const sharePalettes = totalJoints <= 256;
+    const palette = sharePalettes ? new Float32Array(totalJoints * 16) : null;
+    const modelPalette = sharePalettes ? new Float32Array(totalJoints * 16) : null;
+    let paletteOffset = 0;
     for (let s = 0; s < skins.length; s++) {
       const skin = skins[s];
       const joints: any[] = skin && Array.isArray(skin.joints) ? skin.joints : [];
+      const floatOffset = paletteOffset * 16;
+      paletteOffset += joints.length;
       let buffer = skin && skin._jointMatricesBuffer;
-      if (joints.length && (!buffer || buffer.length !== joints.length * 16)) buffer = skin._jointMatricesBuffer = new Float32Array(joints.length * 16);
+      if (joints.length) {
+        if (sharePalettes) buffer = palette!.subarray(floatOffset, floatOffset + joints.length * 16);
+        else if (!buffer || buffer.length !== joints.length * 16 || buffer.buffer === palette?.buffer) buffer = skin._jointMatricesBuffer = new Float32Array(joints.length * 16);
+      }
       const ibmSrc = skin && skin.inverseBindMatrices && typeof skin.inverseBindMatrices.length === "number" ? skin.inverseBindMatrices : null;
       const ibm = new Float32Array(joints.length * 16);
       for (let j = 0; j < joints.length; j++) ibm.set(ibmSrc && j * 16 + 16 <= ibmSrc.length ? ibmSrc.subarray(j * 16, j * 16 + 16) : AG_IDENTITY, j * 16);
-      m.skins.push({ skin, joints: Int32Array.from(joints.map((v: any) => (Number.isInteger(v) && v >= 0 && v < n ? v : -1))), ibm, buffer, model: new Float32Array(joints.length * 16) });
+      const model = sharePalettes ? modelPalette!.subarray(floatOffset, floatOffset + joints.length * 16) : new Float32Array(joints.length * 16);
+      m.skins.push({ skin, joints: Int32Array.from(joints.map((v: any) => (Number.isInteger(v) && v >= 0 && v < n ? v : -1))), ibm, buffer, model });
     }
     return m;
   }
@@ -932,6 +951,10 @@
   function agSameFrame(data: any, src: any) {
     if (data.rigHash !== src.rigHash || data.detail !== (src.detail || 0) || data.layerCount !== src.layerCount) return false;
     if (data.morphCount !== (src.morphCount || 0)) return false;
+    if ((data.overrideCount || 0) !== (src.overrideCount || 0)) return false;
+    for (let k = 0; k < (src.overrideCount || 0); k++) {
+      if (JSON.stringify(data.overrides[k]) !== JSON.stringify(src.overrides[k])) return false;
+    }
     for (let l = 0; l < src.layerCount; l++) {
       const a = src.layers[l], b = data.layers[l];
       if (a.weight !== b.weight || a.count !== b.count) return false;

@@ -5,7 +5,7 @@ const WGSL_BLOOM_PREFILTER = [
   "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
   "  let h = 0.5 / vec2f(textureDimensions(inputTex)); var cs = vec3f(0.0); var ws = 0.0;",
   "  for (var i = 0u; i < 4u; i++) { let o = vec2f(select(-h.x, h.x, (i & 1u) != 0u), select(-h.y, h.y, i >= 2u));",
-  "    let t = clamp(textureSample(inputTex, inputSamp, uv + o).rgb, vec3f(0.0), vec3f(64.0)); let w = 1.0 / (1.0 + max(t.r, max(t.g, t.b))); cs += t * w; ws += w; } let color = cs / max(ws, 1e-4);",
+  "    let raw = textureSample(inputTex, inputSamp, uv + o).rgb; let safe = vec3f(select(0.0, raw.r, raw.r == raw.r && abs(raw.r) < 65504.0), select(0.0, raw.g, raw.g == raw.g && abs(raw.g) < 65504.0), select(0.0, raw.b, raw.b == raw.b && abs(raw.b) < 65504.0)); let t = clamp(safe, vec3f(0.0), vec3f(64.0)); let w = 1.0 / (1.0 + max(t.r, max(t.g, t.b))); cs += t * w; ws += w; } let color = cs / max(ws, 1e-4);",
   "  let br = max(color.r, max(color.g, color.b)); let knee = params.value * 0.5;",
   "  let soft = clamp(br - params.value + knee, 0.0, 2.0 * knee); let curved = soft * soft / (4.0 * knee + 1e-4);",
   "  let contribution = max(curved, br - params.value) / max(br, 1e-4);",
@@ -16,11 +16,9 @@ const WGSL_BLOOM_DOWNSAMPLE = [
   "@group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSamp: sampler;",
   "fn tap(uv: vec2f, offset: vec2f) -> vec3f { return textureSample(inputTex, inputSamp, uv + offset / vec2f(textureDimensions(inputTex))).rgb; }",
   "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
-  "  var color = tap(uv, vec2f(0.0)) * 0.125;",
-  "  color += (tap(uv, vec2f(-2.0, -2.0)) + tap(uv, vec2f(2.0, -2.0)) + tap(uv, vec2f(-2.0, 2.0)) + tap(uv, vec2f(2.0, 2.0))) * 0.03125;",
-  "  color += (tap(uv, vec2f(-2.0, 0.0)) + tap(uv, vec2f(2.0, 0.0)) + tap(uv, vec2f(0.0, -2.0)) + tap(uv, vec2f(0.0, 2.0))) * 0.0625;",
-  "  color += (tap(uv, vec2f(-1.0, -1.0)) + tap(uv, vec2f(1.0, -1.0)) + tap(uv, vec2f(-1.0, 1.0)) + tap(uv, vec2f(1.0, 1.0))) * 0.125;",
-  "  return vec4f(color, 1.0);",
+  "  let a = tap(uv, vec2f(-1.0, -1.0)); let b = tap(uv, vec2f(1.0, -1.0)); let c = tap(uv, vec2f(-1.0, 1.0)); let d = tap(uv, vec2f(1.0, 1.0));",
+  "  let wa = vec3f(1.0) / (vec3f(1.0) + vec3f(max(dot(a, vec3f(0.2126, 0.7152, 0.0722)), 0.0))); let wb = vec3f(1.0) / (vec3f(1.0) + vec3f(max(dot(b, vec3f(0.2126, 0.7152, 0.0722)), 0.0))); let wc = vec3f(1.0) / (vec3f(1.0) + vec3f(max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.0))); let wd = vec3f(1.0) / (vec3f(1.0) + vec3f(max(dot(d, vec3f(0.2126, 0.7152, 0.0722)), 0.0)));",
+  "  let color = (a * wa + b * wb + c * wc + d * wd) / max(wa + wb + wc + wd, vec3f(1e-4)); return vec4f(color, 1.0);",
   "}",
 ].join("\n");
 const WGSL_BLOOM_UPSAMPLE = [
@@ -32,7 +30,8 @@ const WGSL_BLOOM_UPSAMPLE = [
   "  var color = tap(uv, vec2f(0.0)) * 4.0;",
   "  color += (tap(uv, vec2f(-1.0, 0.0)) + tap(uv, vec2f(1.0, 0.0)) + tap(uv, vec2f(0.0, -1.0)) + tap(uv, vec2f(0.0, 1.0))) * 2.0;",
   "  color += tap(uv, vec2f(-1.0, -1.0)) + tap(uv, vec2f(1.0, -1.0)) + tap(uv, vec2f(-1.0, 1.0)) + tap(uv, vec2f(1.0, 1.0));",
-  "  return vec4f(textureSample(inputTex, inputSamp, uv).rgb + color / 16.0, 1.0);",
+  "  let glow = color / 16.0; let energy = max(glow.r, max(glow.g, glow.b)); let halation = smoothstep(2.0, 12.0, energy) * 0.08; let tint = glow * vec3f(1.0 + halation, 1.0, 1.0 - halation * 0.45);",
+  "  return vec4f(textureSample(inputTex, inputSamp, uv).rgb + tint, 1.0);",
   "}",
 ].join("\n");
 function createSceneWebGPUMipBloom(host: any) {

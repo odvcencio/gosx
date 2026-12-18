@@ -600,6 +600,12 @@ func (r *reader) blob(limit int) []byte {
 
 func (r *reader) done() bool { return !r.bad && r.off == len(r.b) }
 
+// AOI encoding limits. AOIVersion is carried in each AOI snapshot.
+const (
+	AOIVersion     = 1
+	MaxAOIEntities = 65536
+)
+
 // AOIEntity describes one replicable spatial entity on the wire or in AOI
 // filtering.
 type AOIEntity struct {
@@ -637,7 +643,7 @@ func DecodeAOISnapshot(frame []byte) (uint64, []AOIEntity, error) {
 	r := reader{b: frame, off: 2}
 	tick := r.uvarint()
 	count := r.uvarint()
-	if r.bad || count > 65536 {
+	if r.bad || count > MaxAOIEntities {
 		return 0, nil, ErrMalformed
 	}
 	entities := make([]AOIEntity, 0, count)
@@ -668,4 +674,114 @@ func DecodeAOISnapshot(frame []byte) (uint64, []AOIEntity, error) {
 		return 0, nil, ErrMalformed
 	}
 	return tick, entities, nil
+}
+
+// AppendAOISnapshotQuantized encodes a filtered AOI entity slice into a binary
+// room frame starting with Prefix and KindAOISnapshot. Version 1 quantizes
+// positions to millimeters and delta-encodes each coordinate from the previous
+// entity. The complete frame is capped at MaxStateSize.
+func AppendAOISnapshotQuantized(dst []byte, tick uint64, entities []AOIEntity) []byte {
+	const version = 1
+	start := len(dst)
+	body := make([]byte, 0, min(min(len(entities), MaxAOIEntities)*24, MaxStateSize))
+	count := 0
+	var prev [3]int64
+	for _, e := range entities {
+		if count >= MaxAOIEntities || len(e.Payload) > MaxStateSize {
+			break
+		}
+		q := [3]int64{quantizeAOI(e.Pos[0]), quantizeAOI(e.Pos[1]), quantizeAOI(e.Pos[2])}
+		item := make([]byte, 0, 20+len(e.Payload))
+		item = binary.AppendUvarint(item, uint64(e.ID))
+		for axis := range q {
+			item = binary.AppendVarint(item, q[axis]-prev[axis])
+		}
+		item = binary.AppendUvarint(item, uint64(len(e.Payload)))
+		item = append(item, e.Payload...)
+		frameHeader := start + 3 + uvarintLen(tick) + uvarintLen(uint64(count+1))
+		if frameHeader+len(body)+len(item) > MaxStateSize {
+			break
+		}
+		body = append(body, item...)
+		prev = q
+		count++
+	}
+	dst = append(dst, Prefix, byte(KindAOISnapshot), version)
+	dst = binary.AppendUvarint(dst, tick)
+	dst = binary.AppendUvarint(dst, uint64(count))
+	if len(dst)+len(body) > MaxStateSize {
+		return dst[:start]
+	}
+	return append(dst, body...)
+}
+
+// DecodeAOISnapshotQuantized decodes a frame encoded by AppendAOISnapshotQuantized.
+func DecodeAOISnapshotQuantized(frame []byte) (uint64, []AOIEntity, error) {
+	if len(frame) < 3 || len(frame) > MaxStateSize || frame[0] != Prefix || Kind(frame[1]) != KindAOISnapshot || frame[2] != AOIVersion {
+		return 0, nil, ErrMalformed
+	}
+	r := reader{b: frame, off: 3}
+	tick := r.uvarint()
+	count := r.uvarint()
+	if r.bad || count > MaxAOIEntities {
+		return 0, nil, ErrMalformed
+	}
+	entities := make([]AOIEntity, 0, count)
+	var prev [3]int64
+	for i := uint64(0); i < count; i++ {
+		id := r.uvarint()
+		if r.bad || id > math.MaxUint32 {
+			return 0, nil, ErrMalformed
+		}
+		var q [3]int64
+		for axis := range q {
+			delta := r.varint()
+			if r.bad || delta > math.MaxInt32*2 || delta < math.MinInt32*2 {
+				return 0, nil, ErrMalformed
+			}
+			q[axis] = prev[axis] + delta
+			if q[axis] > math.MaxInt32 || q[axis] < math.MinInt32 {
+				return 0, nil, ErrMalformed
+			}
+		}
+		payload := r.blob(MaxStateSize)
+		if r.bad {
+			return 0, nil, ErrMalformed
+		}
+		var payloadCopy []byte
+		if len(payload) > 0 {
+			payloadCopy = append([]byte(nil), payload...)
+		}
+		entities = append(entities, AOIEntity{
+			ID: uint32(id), Pos: [3]float64{float64(q[0]) / 1000, float64(q[1]) / 1000, float64(q[2]) / 1000},
+			Payload: payloadCopy,
+		})
+		prev = q
+	}
+	if !r.done() {
+		return 0, nil, ErrMalformed
+	}
+	return tick, entities, nil
+}
+
+func quantizeAOI(v float64) int64 {
+	if math.IsNaN(v) {
+		return 0
+	}
+	if v >= float64(math.MaxInt32)/1000 {
+		return math.MaxInt32
+	}
+	if v <= float64(math.MinInt32)/1000 {
+		return math.MinInt32
+	}
+	return int64(math.Round(v * 1000))
+}
+
+func uvarintLen(v uint64) int {
+	n := 1
+	for v >= 0x80 {
+		v >>= 7
+		n++
+	}
+	return n
 }

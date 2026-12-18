@@ -11,12 +11,14 @@ const WGSL_POST_GTAO_FRAGMENT = [
   "let t = 1.0 / vec2f(dims); let pl = gtaoViewPos(uv - vec2f(t.x, 0.0), gtaoDepthAt(px + vec2i(-1, 0), dims)); let pr = gtaoViewPos(uv + vec2f(t.x, 0.0), gtaoDepthAt(px + vec2i(1, 0), dims)); let pt = gtaoViewPos(uv - vec2f(0.0, t.y), gtaoDepthAt(px + vec2i(0, -1), dims)); let pb = gtaoViewPos(uv + vec2f(0.0, t.y), gtaoDepthAt(px + vec2i(0, 1), dims));",
   "let n = cross(select(p - pl, pr - p, abs(pr.z - p.z) < abs(p.z - pl.z)), select(p - pb, pt - p, abs(pt.z - p.z) < abs(p.z - pb.z))); let len = length(n); if (len < 1e-6) { return vec3f(0.0, 0.0, 1.0); }",
   "var nn = n / len; if (dot(nn, select(p, vec3f(0.0, 0.0, -1.0), params.proj[2][3] == 0.0)) > 0.0) { nn = -nn; } return nn; }",
+  "fn gtaoEncodeOct(n0: vec3f) -> vec2f { let n = n0 / max(abs(n0.x) + abs(n0.y) + abs(n0.z), 1e-5); var p = n.xy; if (n.z < 0.0) { p = (1.0 - abs(p.yx)) * sign(p); } return p * 0.5 + vec2f(0.5); }",
+  "fn gtaoDecodeOct(e: vec2f) -> vec3f { let f = e * 2.0 - vec2f(1.0); var n = vec3f(f, 1.0 - abs(f.x) - abs(f.y)); if (n.z < 0.0) { n.xy = (1.0 - abs(n.yx)) * sign(n.xy); } return normalize(n); }",
   "fn gtaoIGN(px: vec2f, frame: f32) -> f32 { return fract(52.9829189 * fract(dot(px + vec2f(5.588238 * frame, 5.588238 * frame), vec2f(0.06711056, 0.00583715)))); }",
   "fn gtaoIntegrateArc(h: f32, n: f32) -> f32 { return 0.25 * (-cos(2.0 * h - n) + cos(n) + 2.0 * h * sin(n)); }",
   "fn gtaoTap(uv: vec2f, off: vec2f, dims: vec2i, vp: vec3f, V: vec3f, bias: f32, vr: f32, fo: f32, cur: f32) -> f32 {",
   "let u = uv + off; if (!all(u >= vec2f(0.0)) || !all(u <= vec2f(1.0))) { return cur; }",
   "let d = gtaoDepthAt(clamp(vec2i(u * vec2f(dims)), vec2i(0), dims - vec2i(1)), dims); if (d >= 0.99999) { return cur; }",
-  "let dl = gtaoViewPos(u, d) - vp; let ds = length(dl); return max(cur, mix(cur, dot(dl / max(ds, 1e-5), V) - bias, clamp(1.0 - ds / (vr * fo), 0.0, 1.0))); }",
+  "let dl = gtaoViewPos(u, d) - vp; let ds = length(dl); return max(cur, mix(cur, dot(dl / max(ds, 1e-5), V) - bias, smoothstep(0.0, 1.0, 1.0 - ds / (vr * fo)))); }",
   "@fragment fn fragmentMain(@builtin(position) pos: vec4f, @location(0) uv: vec2f) -> @location(0) vec4f {",
   "let dims = vec2i(textureDimensions(depthTex)); let px = clamp(vec2i(uv * vec2f(dims)), vec2i(0), dims - vec2i(1)); let cd = gtaoDepthAt(px, dims);",
   "if (cd >= 0.99999) { return vec4f(1.0, 1.0, 0.0, 1.0); } let vp = gtaoViewPos(uv, cd);",
@@ -26,29 +28,39 @@ const WGSL_POST_GTAO_FRAGMENT = [
   "let V = normalize(-vp); let slices = i32(clamp(params.settings1.x, 1.0, 8.0)); let steps = i32(clamp(params.settings1.y, 2.0, 12.0));",
   "let fo = max(params.settings0.w, 0.05); let bs = max(params.settings0.z, 0.0001); let sr = clamp(clamp(params.settings0.x, 1.0, 64.0) * 4.0, 4.0, 96.0);",
   "let vr = max(0.15, abs(vp.z) * sr * params.settings1.w / max(abs(params.proj[1][1]), 0.1));",
-  "let p0 = gtaoIGN(pos.xy, params.settings2.z) * PI; let sj = gtaoIGN(pos.xy + vec2f(17.0, 31.0), params.settings2.z); var vs = 0.0;",
+  "let p0 = gtaoIGN(pos.xy, params.settings2.z) * PI; let sj = gtaoIGN(pos.xy + vec2f(17.0, 31.0), params.settings2.z); var vs = 0.0; var bent = vn;",
   "for (var s = 0; s < slices; s = s + 1) { let phi = p0 + (f32(s) / f32(slices)) * PI; let om = vec2f(cos(phi), sin(phi));",
   "let ar = cross(vec3f(om.x, -om.y, 0.0), V); let al = length(ar); let av = select(vec3f(0.0, 1.0, 0.0), ar / max(al, 1e-5), al > 1e-5);",
   "let projNorm = vn - av * dot(vn, av); let pl = length(projNorm);",
   "let na = sign(dot(projNorm, cross(V, av))) * acos(clamp(dot(projNorm, V) / max(pl, 1e-5), -1.0, 1.0));",
   "var m1 = -1.0; var m2 = -1.0;",
-  "for (var k = 0; k < steps; k = k + 1) { let t = (f32(k) + 0.15 + sj * 0.7) / f32(steps); let so = om * (t * t * sr) * params.settings1.zw;",
+  "for (var k = 0; k < steps; k = k + 1) { let frac = (f32(k) + sj) / f32(steps); let stepDist = mix(frac, frac * frac, 0.55); let so = om * (stepDist * sr) * params.settings1.zw;",
   "m1 = gtaoTap(uv, so, dims, vp, V, bs, vr, fo, m1); m2 = gtaoTap(uv, -so, dims, vp, V, bs, vr, fo, m2); }",
-  "let h1 = na + max(-acos(clamp(m1, -1.0, 1.0)) - na, -HP); let h2 = na + min(acos(clamp(m2, -1.0, 1.0)) - na, HP);",
+  "let h1 = na + max(-acos(clamp(m2, -1.0, 1.0)) - na, -HP); let h2 = na + min(acos(clamp(m1, -1.0, 1.0)) - na, HP);",
   "let uo = gtaoIntegrateArc(na - HP, na) + gtaoIntegrateArc(na + HP, na);",
-  "vs = vs + clamp((gtaoIntegrateArc(h1, na) + gtaoIntegrateArc(h2, na)) / max(uo, 1e-4), 0.0, 1.0) * pl; }",
-  "let ao = clamp(1.0 - (1.0 - clamp(vs / f32(slices), 0.0, 1.0)) * clamp(params.settings0.y, 0.0, 2.0), 0.04, 1.0); return vec4f(ao, -vp.z, 0.0, 1.0); }",
+  "let accessibility = clamp((gtaoIntegrateArc(h1, na) + gtaoIntegrateArc(h2, na)) / max(uo, 1e-4), 0.0, 1.0); vs = vs + accessibility * pl; bent = bent + normalize(vn + av) * accessibility; }",
+  "let ao = clamp(1.0 - (1.0 - clamp(vs / f32(slices), 0.0, 1.0)) * clamp(params.settings0.y, 0.0, 2.0), 0.04, 1.0); let bentOct = gtaoEncodeOct(normalize(bent)); return vec4f(ao, bentOct, -vp.z); }",
+].join("\n");
+
+const WGSL_POST_GTAO_TEMPORAL_FRAGMENT = [
+  "struct GTAOTemporalParams { invProj: mat4x4f, previousVP: mat4x4f, valid: vec4f, };",
+  "@group(0) @binding(0) var currentTex: texture_2d<f32>; @group(0) @binding(1) var historyTex: texture_2d<f32>; @group(0) @binding(2) var linearSamp: sampler; @group(0) @binding(3) var<uniform> params: GTAOTemporalParams;",
+  "fn decodeOct(e: vec2f) -> vec3f { let f = e * 2.0 - vec2f(1.0); var n = vec3f(f, 1.0 - abs(f.x) - abs(f.y)); if (n.z < 0.0) { n.xy = (1.0 - abs(n.yx)) * sign(n.xy); } return normalize(n); }",
+  "fn encodeOct(n0: vec3f) -> vec2f { let n = n0 / max(abs(n0.x) + abs(n0.y) + abs(n0.z), 1e-5); var p = n.xy; if (n.z < 0.0) { p = (1.0 - abs(p.yx)) * sign(p); } return p * 0.5 + vec2f(0.5); }",
+  "@fragment fn fragmentMain(@builtin(position) pos: vec4f, @location(0) uv: vec2f) -> @location(0) vec4f { let cdims = textureDimensions(currentTex); let cpx = clamp(vec2i(pos.xy), vec2i(0), cdims - vec2i(1)); let cur = textureLoad(currentTex, cpx, 0); let clip = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 1.0, 1.0); let ray4 = params.invProj * clip; let ray = ray4.xyz / max(abs(ray4.w), 1e-6) * sign(ray4.w); let viewPos = ray * (cur.a / max(-ray.z, 1e-5)); let oldClip = params.previousVP * vec4f(viewPos, 1.0); let oldUv = vec2f(oldClip.x / max(abs(oldClip.w), 1e-6) * sign(oldClip.w) * 0.5 + 0.5, 0.5 - oldClip.y / max(abs(oldClip.w), 1e-6) * sign(oldClip.w) * 0.5);",
+  "var result = cur; if (params.valid.x > 0.5 && oldClip.w > 0.0 && all(oldUv >= vec2f(0.0)) && all(oldUv <= vec2f(1.0))) { let hdims = textureDimensions(historyTex); let hpx = clamp(vec2i(oldUv * vec2f(hdims)), vec2i(0), hdims - vec2i(1)); let hist = textureLoad(historyTex, hpx, 0); let depthOk = abs(hist.a - cur.a) <= max(0.03, cur.a * 0.025); let normalOk = dot(decodeOct(hist.gb), decodeOct(cur.gb)) > 0.75; if (depthOk && normalOk) { let blend = 0.88; result = vec4f(mix(cur.r, hist.r, blend), encodeOct(normalize(mix(decodeOct(cur.gb), decodeOct(hist.gb), blend))), cur.a); } } return result; }",
 ].join("\n");
 
 const WGSL_POST_GTAO_DENOISE_FRAGMENT = [
   "struct GTAODenoiseParams { settings: vec4f, ambientColor: vec4f, };",
   "@group(0) @binding(0) var aoTex: texture_2d<f32>; @group(0) @binding(1) var inputTex: texture_2d<f32>; @group(0) @binding(2) var linearSamp: sampler; @group(0) @binding(3) var<uniform> params: GTAODenoiseParams;",
+  "fn gtaoDecodeBent(e: vec2f) -> vec3f { let f = e * 2.0 - vec2f(1.0); var n = vec3f(f, 1.0 - abs(f.x) - abs(f.y)); if (n.z < 0.0) { n.xy = (1.0 - abs(n.yx)) * sign(n.xy); } return normalize(n); }",
   "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
   "let ca = textureSampleLevel(aoTex, linearSamp, uv, 0.0); let sc = textureSampleLevel(inputTex, linearSamp, uv, 0.0);",
-  "let cd = ca.g; let blur = clamp(params.settings.z, 0.0, 2.0); var os = ca.r; var ws = 1.0;",
-  "if (blur > 0.01) { let su = params.settings.xy * blur; for (var y = -1; y <= 1; y = y + 1) { for (var x = -1; x <= 1; x = x + 1) { if (x == 0 && y == 0) { continue; } let s = textureSampleLevel(aoTex, linearSamp, clamp(uv + vec2f(f32(x), f32(y)) * su, vec2f(0.0), vec2f(1.0)), 0.0); let depthDiff = abs(s.g - cd) / max(cd, 0.25); let w = exp(-0.5 * f32(x * x + y * y)) * exp(-depthDiff * 24.0); os += s.r * w; ws += w; } } }",
-  "let ao = clamp(os / max(ws, 1e-4), 0.04, 1.0); let ac = max(params.ambientColor.rgb, vec3f(0.0)); let ae = min(sc.rgb, ac); let direct = max(sc.rgb - ae, vec3f(0.0)); let directProtection = clamp(params.ambientColor.w, 0.0, 1.0);",
-  "let mb = vec3f(ao) / (vec3f(ao) + (1.0 - ao) * (1.0 - clamp(ae, vec3f(0.0), vec3f(0.95)))); let occludedAmbient = mix(ae, ae * mb, clamp(params.settings.w, 0.0, 1.0) * directProtection); return vec4f(direct + occludedAmbient, sc.a); }",
+  "let cd = ca.a; let centerBent = gtaoDecodeBent(ca.gb); let blur = clamp(params.settings.z, 0.0, 2.0); var os = ca.r; var bs = ca.gb; var ws = 1.0;",
+  "if (blur > 0.01) { let su = params.settings.xy * blur; for (var y = -1; y <= 1; y = y + 1) { for (var x = -1; x <= 1; x = x + 1) { if (x == 0 && y == 0) { continue; } let s = textureSampleLevel(aoTex, linearSamp, clamp(uv + vec2f(f32(x), f32(y)) * su, vec2f(0.0), vec2f(1.0)), 0.0); let depthDiff = abs(s.a - cd) / max(cd, 0.25); let w = exp(-0.5 * f32(x * x + y * y)) * exp(-depthDiff * 24.0) * pow(max(dot(gtaoDecodeBent(s.gb), centerBent), 0.0), 4.0); os += s.r * w; bs += s.gb * w; ws += w; } } }",
+  "let ao = clamp(os / max(ws, 1e-4), 0.04, 1.0); let bent = gtaoDecodeBent(bs / max(ws, 1e-4)); let ac = max(params.ambientColor.rgb, vec3f(0.0)); let ae = min(sc.rgb, ac); let direct = max(sc.rgb - ae, vec3f(0.0)); let directProtection = clamp(params.ambientColor.w, 0.0, 1.0);",
+  "let directional = clamp(0.5 + 0.5 * bent, vec3f(0.0), vec3f(1.0)); let alb = clamp(ae * directional, vec3f(0.0), vec3f(0.95)); let a = 2.0404 * alb - 0.3324; let b = -4.7951 * alb + 0.6417; let c = 2.7552 * alb + 0.6903; let mb = clamp(((ao * a + b) * ao + c) * ao, vec3f(0.04), vec3f(1.0)); let occludedAmbient = mix(ae, ae * mb, clamp(params.settings.w, 0.0, 1.0) * directProtection); return vec4f(direct + occludedAmbient, sc.a); }",
 ].join("\n");
 
 function wgpuPostCachedBG(c: any, k: string, dev: any, l: any, res: any[]) {
@@ -58,14 +70,16 @@ function wgpuPostCachedBG(c: any, k: string, dev: any, l: any, res: any[]) {
 }
 
 function wgpuCreateGTAO(resources: () => any, helpers?: any) {
-  const h = helpers || {}, cf = h.wgpuCreateValidatedPipeline || (typeof wgpuCreateValidatedPipeline === "function" ? wgpuCreateValidatedPipeline : null);
+  let h = helpers || {}, cf = h.wgpuCreateValidatedPipeline || (typeof wgpuCreateValidatedPipeline === "function" ? wgpuCreateValidatedPipeline : null);
   const rf = h.wgpuRequirePipeline || (typeof wgpuRequirePipeline === "function" ? wgpuRequirePipeline : null);
   const createPipe = (kind: "render" | "compute", desc: any) => cf ? cf(resources().device, kind, desc) : resources().device.createRenderPipeline(desc);
   const reqPipe = (p: any) => rf ? rf(p) : p;
-  let ip: any = null, il: any = null, dp: any = null, dl: any = null, pb: any = null, db: any = null, bgs: any = {};
-  let at: any = null, av: any = null, fn: any = null, fnv: any = null, ls: any = null;
-  let aw = 0, ah = 0, fc = 0, disposed = false, dFmt = "";
-  const invProj = new Float32Array(16), paramFloats = new Float32Array(60), denoiseFloats = new Float32Array(8);
+  let ip: any = null, il: any = null, tp: any = null, tl: any = null, dp: any = null, dl: any = null, pb: any = null, tb: any = null, db: any = null, bgs: any = {};
+  let at: any = null, av: any = null, ht: any[] = [], hv: any[] = [], hi = 0, fn: any = null, fnv: any = null, ls: any = null;
+  let aw = 0, ah = 0, fc = 0, disposed = false, dFmt = "", historyValid = false;
+  let previousProj = new Float32Array(16), previousView = new Float32Array(16);
+  const identity = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
+  const invProj = new Float32Array(16), temporalFloats = new Float32Array(36), paramFloats = new Float32Array(60), denoiseFloats = new Float32Array(8);
 
   function ensurePipes(device: any, fmt: string) {
     if (!ls) ls = device.createSampler({ magFilter: "linear", minFilter: "linear" });
@@ -80,8 +94,11 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
     };
     if (!il) {
       il = device.createBindGroupLayout({ label: "gosx-gtao-integrate", entries: [{ binding: 0, visibility: F, texture: { sampleType: "depth" } }, { binding: 1, visibility: F, buffer: { type: "uniform" } }, { binding: 2, visibility: F, texture: { sampleType: "float" } }] });
-      ip = mk("gosx-gtao-integrate", il, WGSL_POST_GTAO_FRAGMENT, "rg16float");
+      ip = mk("gosx-gtao-integrate", il, WGSL_POST_GTAO_FRAGMENT, "rgba16float");
       pb = device.createBuffer({ label: "gosx-gtao-params", size: 240, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      tl = device.createBindGroupLayout({ label: "gosx-gtao-temporal", entries: [{ binding: 0, visibility: F, texture: { sampleType: "float" } }, { binding: 1, visibility: F, texture: { sampleType: "float" } }, { binding: 2, visibility: F, sampler: {} }, { binding: 3, visibility: F, buffer: { type: "uniform" } }] });
+      tp = mk("gosx-gtao-temporal", tl, WGSL_POST_GTAO_TEMPORAL_FRAGMENT, "rgba16float");
+      tb = device.createBuffer({ label: "gosx-gtao-temporal-params", size: 144, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     }
     if (!dl || dFmt !== fmt) {
       if (!dl) {
@@ -95,8 +112,10 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
   function ensureTargets(device: any, w: number, h: number) {
     if (at && aw === w && ah === h) return;
     if (at) at.destroy();
-    at = device.createTexture({ label: "gosx-gtao-raw", size: [w, h, 1], format: "rg16float", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
-    av = at.createView(); aw = w; ah = h; bgs = {};
+    for (const t of ht) t.destroy();
+    at = device.createTexture({ label: "gosx-gtao-raw", size: [w, h, 1], format: "rgba16float", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+    av = at.createView(); ht = [0, 1].map((i) => device.createTexture({ label: `gosx-gtao-history-${i}`, size: [w, h, 1], format: "rgba16float", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }));
+    hv = ht.map((t) => t.createView()); hi = 0; historyValid = false; aw = w; ah = h; bgs = {};
   }
 
   return {
@@ -106,49 +125,74 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
     aoView: function() { return av; },
     apply: function(encoder: any, inputView: any, outputView: any, depthView: any, effect: any, camera: any, opts: any) {
       if (disposed || !encoder || !inputView || !outputView || !depthView) return false;
-      const sn = sceneNumber, w = Math.max(1, opts?.width | 0 || 1), h = Math.max(1, opts?.height | 0 || 1);
+      const w = Math.max(1, opts?.width | 0 || 1), h = Math.max(1, opts?.height | 0 || 1);
       const outputFormat = opts?.outputFormat || "rgba16float", device = resources().device;
       ensurePipes(device, outputFormat); ensureTargets(device, w, h);
       fc = (fc + 1) & 1023;
       const proj = opts?.projMatrix?.length >= 16 ? opts.projMatrix : wgpuGTAODefaultProjection(camera, w / Math.max(1, h));
       wgpuGTAOInvertMat4(proj instanceof Float32Array ? proj : new Float32Array(proj), invProj);
-      paramFloats.set(invProj.subarray(0, 16), 0); paramFloats.set(proj.subarray(0, 16), 16);
-      const vm = opts?.viewMatrix?.length >= 16 ? opts.viewMatrix : [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
-      for (let i = 0; i < 16; i++) paramFloats[32 + i] = vm[i]!;
-      paramFloats[48] = sn(effect?.radius, 4.0); paramFloats[49] = sn(effect?.intensity, 0.55);
-      paramFloats[50] = sn(effect?.bias, 0.01); paramFloats[51] = sn(effect?.falloff, 1.0);
-      paramFloats[52] = sn(effect?.slices, 3); paramFloats[53] = sn(effect?.steps, 6);
-      paramFloats[54] = 1 / w; paramFloats[55] = 1 / h;
-      paramFloats[56] = Math.max(0.001, sn(camera?.near, 0.1)); paramFloats[57] = Math.max(1.0, sn(camera?.far, 1000));
-      paramFloats[58] = fc; paramFloats[59] = opts?.normalRoughnessView ? 1.0 : 0.0;
+      const vm = opts?.viewMatrix?.length >= 16 ? opts.viewMatrix : identity;
+      wgpuGTAOPackIntegrateParams(paramFloats, invProj, proj, vm, { effect, camera, w, h, fc, hasNR: Boolean(opts?.normalRoughnessView) });
       device.queue.writeBuffer(pb, 0, paramFloats);
+      const invView = new Float32Array(16); wgpuGTAOInvertMat4(vm instanceof Float32Array ? vm : new Float32Array(vm), invView);
+      const prevP = historyValid ? previousProj : new Float32Array(proj), prevV = historyValid ? previousView : new Float32Array(vm);
+      const prevVP = wgpuGTAOMulMat4(wgpuGTAOMulMat4(prevP, prevV), invView);
+      temporalFloats.set(invProj, 0); temporalFloats.set(prevVP, 16); temporalFloats[32] = historyValid ? 1 : 0;
+      device.queue.writeBuffer(tb, 0, temporalFloats);
+      previousProj = new Float32Array(proj); previousView = new Float32Array(vm); historyValid = true;
 
-      const env = opts?.environment || {}, defAmb = [0.22, 0.25, 0.30], ambRgb = Array.isArray(env.ambientColor) ? env.ambientColor : defAmb;
-      const ambScale = Math.max(0.05, sn(env.ambientIntensity, 0.35) + sn(env.envIntensity, sn(env.iblIntensity, 0.35)) * 0.5);
-      denoiseFloats[0] = 1 / w; denoiseFloats[1] = 1 / h;
-      denoiseFloats[2] = sn(effect?.bilateralBlur, 1.0);
-      denoiseFloats[3] = sn(effect?.indirectStrength, 1.0);
-      for (let i = 0; i < 3; i++) denoiseFloats[4 + i] = Math.max(0, sn(ambRgb[i], defAmb[i]!)) * ambScale;
-      denoiseFloats[7] = 1.0;
+      wgpuGTAOPackDenoiseParams(denoiseFloats, effect, opts, w, h);
       device.queue.writeBuffer(db, 0, denoiseFloats);
       const nr = opts?.normalRoughnessView || fnv;
+      const historyOut = 1 - hi;
       const ibg = wgpuPostCachedBG(bgs, "i", device, il, [depthView, { buffer: pb }, nr]);
-      const dbg = wgpuPostCachedBG(bgs, "d", device, dl, [av, inputView, ls, { buffer: db }]);
+      const tbg = wgpuPostCachedBG(bgs, "t", device, tl, [av, hv[hi], ls, { buffer: tb }]);
+      const dbg = wgpuPostCachedBG(bgs, "d", device, dl, [hv[historyOut], inputView, ls, { buffer: db }]);
       const runPass = (label: string, pipe: any, bg: any, view: any) => {
-        const c = label === "gosx-gtao-integrate" ? 1 : 0;
-        const pass = encoder.beginRenderPass({ label, colorAttachments: [{ view, loadOp: "clear", storeOp: "store", clearValue: { r: c, g: c, b: 0, a: 1 } }] });
+        const pass = encoder.beginRenderPass({ label, colorAttachments: [{ view, loadOp: "dont-care", storeOp: "store" }] });
         pass.setPipeline(reqPipe(pipe)); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
       };
       runPass("gosx-gtao-integrate", ip, ibg, av);
+      runPass("gosx-gtao-temporal", tp, tbg, hv[historyOut]);
+      hi = historyOut;
       runPass("gosx-gtao-denoise", dp, dbg, outputView);
       return true;
     },
     dispose: function() {
       disposed = true;
-      for (const r of [at, fn, pb, db]) r?.destroy?.();
-      at = av = fn = fnv = pb = db = ip = dp = null; bgs = {};
+      for (const r of [at, ...ht, fn, pb, tb, db]) r?.destroy?.();
+      at = av = fn = fnv = pb = tb = db = ip = tp = dp = null; ht = []; hv = []; bgs = {}; historyValid = false;
     },
   };
+}
+
+function wgpuGTAOPackIntegrateParams(paramFloats: Float32Array, invProj: Float32Array, proj: ArrayLike<number>, vm: ArrayLike<number>, cfg: { effect: any; camera: any; w: number; h: number; fc: number; hasNR: boolean }): void {
+  const sn = sceneNumber;
+  paramFloats.set(invProj.subarray(0, 16), 0);
+  for (let i = 0; i < 16; i++) { paramFloats[16 + i] = proj[i]!; paramFloats[32 + i] = vm[i]!; }
+  paramFloats[48] = sn(cfg.effect?.radius, 4.0); paramFloats[49] = sn(cfg.effect?.intensity, 0.55);
+  paramFloats[50] = sn(cfg.effect?.bias, 0.01); paramFloats[51] = sn(cfg.effect?.falloff, 1.0);
+  paramFloats[52] = sn(cfg.effect?.slices, 3); paramFloats[53] = sn(cfg.effect?.steps, 6);
+  paramFloats[54] = 1 / cfg.w; paramFloats[55] = 1 / cfg.h;
+  paramFloats[56] = Math.max(0.001, sn(cfg.camera?.near, 0.1)); paramFloats[57] = Math.max(1.0, sn(cfg.camera?.far, 1000));
+  paramFloats[58] = cfg.fc; paramFloats[59] = cfg.hasNR ? 1.0 : 0.0;
+}
+
+function wgpuGTAOPackDenoiseParams(denoiseFloats: Float32Array, effect: any, opts: any, w: number, h: number): void {
+  const sn = sceneNumber, env = opts?.environment || {}, defAmb = [0.22, 0.25, 0.30], ambRgb = Array.isArray(env.ambientColor) ? env.ambientColor : defAmb;
+  const ambScale = Math.max(0.05, sn(env.ambientIntensity, 0.35) + sn(env.envIntensity, sn(env.iblIntensity, 0.35)) * 0.5);
+  denoiseFloats[0] = 1 / w; denoiseFloats[1] = 1 / h;
+  denoiseFloats[2] = sn(effect?.bilateralBlur, 1.0); denoiseFloats[3] = sn(effect?.indirectStrength, 1.0);
+  for (let i = 0; i < 3; i++) denoiseFloats[4 + i] = Math.max(0, sn(ambRgb[i], defAmb[i]!)) * ambScale;
+  denoiseFloats[7] = 1.0;
+}
+
+function wgpuGTAOMulMat4(a: Float32Array, b: Float32Array): Float32Array {
+  const out = new Float32Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+    out[c * 4 + r] = a[r]! * b[c * 4]! + a[4 + r]! * b[c * 4 + 1]! + a[8 + r]! * b[c * 4 + 2]! + a[12 + r]! * b[c * 4 + 3]!;
+  }
+  return out;
 }
 
 function wgpuGTAOInvertMat4(m: Float32Array, out: Float32Array): boolean {

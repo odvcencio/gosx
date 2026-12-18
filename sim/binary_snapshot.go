@@ -15,9 +15,11 @@ import (
 // keyframeState[len-suffixLen:]. It depends only on its keyframe, never on an
 // earlier delta, as the hub snapshot lane requires.
 const (
-	binaryKeyframe  = 'K'
-	binaryDelta     = 'D'
-	binaryHeaderLen = 2 + 8 + 8
+	binaryKeyframe      = 'K'
+	binaryDelta         = 'D'
+	binarySparseDelta   = 'S'
+	binaryHeaderLen     = 2 + 8 + 8
+	binarySparseVersion = 1
 )
 
 func binaryHeader(kind byte, epoch, frame uint64, extra int) []byte {
@@ -53,6 +55,48 @@ func encodeBinaryDelta(epoch, frame uint64, base, state []byte) []byte {
 	return append(buf, middle...)
 }
 
+// encodeBinarySparseDelta returns a versioned delta containing only contiguous
+// runs of bytes that differ from the keyframe. It is opt-in; callers that need
+// the legacy prefix/suffix format should continue to use encodeBinaryDelta.
+// Like the legacy encoder, it returns nil unless the delta is smaller than the
+// complete state.
+func encodeBinarySparseDelta(epoch, frame uint64, base, state []byte) []byte {
+	if uint64(len(state)) > uint64(^uint32(0)) {
+		return nil
+	}
+
+	const sparseHeaderLen = binaryHeaderLen + 1 + 4 + 4
+	buf := binaryHeader(binarySparseDelta, epoch, frame, 9)
+	buf = append(buf, binarySparseVersion)
+	buf = binary.BigEndian.AppendUint32(buf, uint32(len(state)))
+	runCountOffset := len(buf)
+	buf = binary.BigEndian.AppendUint32(buf, 0)
+	var runs uint32
+	for i := 0; i < len(state); {
+		if i < len(base) && state[i] == base[i] {
+			i++
+			continue
+		}
+		start := i
+		for i < len(state) && (i >= len(base) || state[i] != base[i]) {
+			i++
+		}
+		length := i - start
+		if uint64(start) > uint64(^uint32(0)) || uint64(length) > uint64(^uint32(0)) || runs == ^uint32(0) {
+			return nil
+		}
+		buf = binary.BigEndian.AppendUint32(buf, uint32(start))
+		buf = binary.BigEndian.AppendUint32(buf, uint32(length))
+		buf = append(buf, state[start:i]...)
+		runs++
+	}
+	binary.BigEndian.PutUint32(buf[runCountOffset:], runs)
+	if len(buf)-binaryHeaderLen >= len(state) || len(buf) < sparseHeaderLen {
+		return nil
+	}
+	return buf
+}
+
 // ErrBinarySnapshot reports a malformed or mismatched binary snapshot frame.
 var ErrBinarySnapshot = errors.New("sim: invalid binary snapshot frame")
 
@@ -68,8 +112,48 @@ func DecodeBinarySnapshot(frame, baseline []byte) (epoch, simFrame uint64, state
 	switch frame[1] {
 	case binaryKeyframe:
 		return epoch, simFrame, append([]byte(nil), frame[binaryHeaderLen:]...), nil
+	case binarySparseDelta:
+		if len(frame) < binaryHeaderLen+9 || frame[binaryHeaderLen] != binarySparseVersion ||
+			len(baseline) < binaryHeaderLen || baseline[0] != 0 || baseline[1] != binaryKeyframe ||
+			binary.BigEndian.Uint64(baseline[2:]) != epoch {
+			return 0, 0, nil, ErrBinarySnapshot
+		}
+		stateLen := binary.BigEndian.Uint32(frame[binaryHeaderLen+1:])
+		runCount := binary.BigEndian.Uint32(frame[binaryHeaderLen+5:])
+		payload := frame[binaryHeaderLen+9:]
+		if uint64(runCount)*8 > uint64(len(payload)) {
+			return 0, 0, nil, ErrBinarySnapshot
+		}
+		base := baseline[binaryHeaderLen:]
+		if uint64(stateLen) > uint64(len(base))+uint64(len(payload)) || uint64(stateLen) > uint64(^uint(0)>>1) {
+			return 0, 0, nil, ErrBinarySnapshot
+		}
+		out := make([]byte, int(stateLen))
+		copy(out, base)
+		pos := 0
+		var previousEnd uint64
+		for range runCount {
+			if pos+8 > len(payload) {
+				return 0, 0, nil, ErrBinarySnapshot
+			}
+			offset := binary.BigEndian.Uint32(payload[pos:])
+			length := binary.BigEndian.Uint32(payload[pos+4:])
+			pos += 8
+			end := uint64(offset) + uint64(length)
+			if length == 0 || uint64(offset) < previousEnd || end > uint64(stateLen) ||
+				uint64(length) > uint64(len(payload)-pos) {
+				return 0, 0, nil, ErrBinarySnapshot
+			}
+			copy(out[int(offset):int(end)], payload[pos:pos+int(length)])
+			pos += int(length)
+			previousEnd = end
+		}
+		if pos != len(payload) {
+			return 0, 0, nil, ErrBinarySnapshot
+		}
+		return epoch, simFrame, out, nil
 	case binaryDelta:
-		if len(frame) < binaryHeaderLen+8 || len(baseline) < binaryHeaderLen || baseline[1] != binaryKeyframe ||
+		if len(frame) < binaryHeaderLen+8 || len(baseline) < binaryHeaderLen || baseline[0] != 0 || baseline[1] != binaryKeyframe ||
 			binary.BigEndian.Uint64(baseline[2:]) != epoch {
 			return 0, 0, nil, ErrBinarySnapshot
 		}

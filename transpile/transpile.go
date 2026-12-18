@@ -9,6 +9,8 @@
 package transpile
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -18,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -57,12 +60,87 @@ type Options struct {
 
 // Transpile converts GoSX source into valid Go code that uses the gosx/node package.
 func Transpile(source []byte, opts Options) (string, error) {
+	key, cacheable := transpileCacheKey(source, opts)
+	if cacheable {
+		if generated, ok := transpileOutputCache.get(key); ok {
+			return generated, nil
+		}
+	}
 	tree, lang, compiled, err := gosx.ParseAndCompileFile(opts.SourceFile, source)
 	defer tree.Release()
 	if err != nil {
 		return "", err
 	}
-	return transpileCompiled(source, opts, tree.RootNode(), lang, compiled)
+	generated, err := transpileCompiled(source, opts, tree.RootNode(), lang, compiled)
+	if err == nil && cacheable {
+		transpileOutputCache.put(key, generated)
+	}
+	return generated, err
+}
+
+type transpileCacheOptions struct {
+	SourceFile       string
+	Debug            bool
+	StudioOrigins    bool
+	StrictProjection bool
+	ImportNames      map[string]string
+	SharedImports    map[string]SharedImport
+}
+
+func transpileCacheKey(source []byte, opts Options) ([32]byte, bool) {
+	options, err := json.Marshal(transpileCacheOptions{
+		SourceFile:       opts.SourceFile,
+		Debug:            opts.Debug,
+		StudioOrigins:    opts.StudioOrigins,
+		StrictProjection: opts.strictProjection,
+		ImportNames:      opts.importNames,
+		SharedImports:    opts.SharedImports,
+	})
+	if err != nil {
+		return [32]byte{}, false
+	}
+	// The source digest fingerprints declarations, including embedded schema
+	// and struct tags; the option digest covers every setting that can change
+	// the emitted projection. Never key by path/stat metadata alone: editors
+	// frequently rewrite a file without changing its size or timestamp granularity.
+	h := sha256.New()
+	_, _ = h.Write(source)
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(options)
+	var key [32]byte
+	copy(key[:], h.Sum(nil))
+	return key, true
+}
+
+type transpileOutputCacheType struct {
+	mu      sync.RWMutex
+	outputs map[[32]byte]string
+	order   [][32]byte
+}
+
+var transpileOutputCache = transpileOutputCacheType{outputs: make(map[[32]byte]string)}
+
+func (c *transpileOutputCacheType) get(key [32]byte) (string, bool) {
+	c.mu.RLock()
+	generated, ok := c.outputs[key]
+	c.mu.RUnlock()
+	return generated, ok
+}
+
+func (c *transpileOutputCacheType) put(key [32]byte, generated string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.outputs[key]; exists {
+		return
+	}
+	const maxEntries = 128
+	if len(c.order) == maxEntries {
+		delete(c.outputs, c.order[0])
+		copy(c.order, c.order[1:])
+		c.order = c.order[:maxEntries-1]
+	}
+	c.outputs[key] = generated
+	c.order = append(c.order, key)
 }
 
 func transpileCompiled(source []byte, opts Options, root *gotreesitter.Node, lang *gotreesitter.Language, compiled *ir.Program) (string, error) {

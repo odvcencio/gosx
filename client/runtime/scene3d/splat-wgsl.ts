@@ -1,0 +1,97 @@
+export const SPLAT_RENDER_WGSL = `
+struct Splat { positionOpacity: vec4f, scale: vec4f, rotation: vec4f, color: vec4f };
+struct Camera { viewProj: mat4x4f, view: mat4x4f, focal: vec2f, viewport: vec2f, camPos: vec4f, shBands: u32 };
+@group(0) @binding(0) var<uniform> camera: Camera;
+@group(0) @binding(1) var<storage, read> splats: array<Splat>;
+@group(0) @binding(2) var<storage, read> order: array<u32>;
+@group(0) @binding(3) var<storage, read> shRest: array<vec4f>;
+struct VertexOut {
+  @builtin(position) position: vec4f,
+  @location(0) color: vec4f,
+  @location(1) offset: vec2f,
+  @location(2) conic: vec3f,
+};
+fn quatRotate(q: vec4f, v: vec3f) -> vec3f {
+  let u = q.yzw;
+  return v + 2.0 * cross(u, cross(u, v) + q.x * v);
+}
+fn shColor(splatIndex: u32, direction: vec3f, base: vec3f) -> vec3f {
+  var result = base;
+  if (camera.shBands == 0u) { return result; }
+  let x = direction.x; let y = direction.y; let z = direction.z;
+  let b1 = array<f32, 3>(-0.4886025*y, 0.4886025*z, -0.4886025*x);
+  for (var i = 0u; i < min(camera.shBands, 1u) * 3u; i++) { result += shRest[splatIndex * 15u + i].xyz * b1[i]; }
+  if (camera.shBands >= 2u) {
+    let b2 = array<f32, 5>(1.0925484*x*y, -1.0925484*y*z, 0.3153916*(3.0*z*z-1.0), -1.0925484*x*z, 0.5462742*(x*x-y*y));
+    for (var i = 0u; i < 5u; i++) { result += shRest[splatIndex * 15u + 3u + i].xyz * b2[i]; }
+  }
+  if (camera.shBands >= 3u) {
+    let b3 = array<f32, 7>(-0.5900436*y*(3.0*x*x-y*y), 2.8906114*x*y*z, -0.4570458*y*(5.0*z*z-1.0), 0.3731763*z*(5.0*z*z-3.0), -0.4570458*x*(5.0*z*z-1.0), 1.4453057*z*(x*x-y*y), -0.5900436*x*(x*x-3.0*y*y));
+    for (var i = 0u; i < 7u; i++) { result += shRest[splatIndex * 15u + 8u + i].xyz * b3[i]; }
+  }
+  return max(result, vec3f(0.0));
+}
+@vertex fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> VertexOut {
+  let splatIndex = order[instance];
+  let splat = splats[splatIndex];
+  let center = splat.positionOpacity.xyz;
+  let viewCenter = (camera.view * vec4f(center, 1.0)).xyz;
+  let clip = camera.viewProj * vec4f(center, 1.0);
+  if (viewCenter.z >= -0.05 || clip.w <= 0.0001) {
+    var culled: VertexOut;
+    culled.position = vec4f(0.0, 0.0, 2.0, 1.0);
+    return culled;
+  }
+  let safeZ = max(-viewCenter.z, 0.0001);
+  let sx = splat.scale.x * splat.scale.x;
+  let sy = splat.scale.y * splat.scale.y;
+  let sz = splat.scale.z * splat.scale.z;
+  let q = normalize(splat.rotation);
+  let rx = quatRotate(q, vec3f(1.0, 0.0, 0.0));
+  let ry = quatRotate(q, vec3f(0.0, 1.0, 0.0));
+  let rz = quatRotate(q, vec3f(0.0, 0.0, 1.0));
+  let sigma3 = mat3x3f(rx.x * rx * sx + ry.x * ry * sy + rz.x * rz * sz, rx.y * rx * sx + ry.y * ry * sy + rz.y * rz * sz, rx.z * rx * sx + ry.z * ry * sy + rz.z * rz * sz);
+  let w = mat3x3f(camera.view[0].xyz, camera.view[1].xyz, camera.view[2].xyz);
+  let sigmaView = w * sigma3 * transpose(w);
+  let limx = 1.3 * (0.5 * camera.viewport.x / max(camera.focal.x, 1e-4));
+  let limy = 1.3 * (0.5 * camera.viewport.y / max(camera.focal.y, 1e-4));
+  let tx = clamp(viewCenter.x, -limx * safeZ, limx * safeZ);
+  let ty = clamp(viewCenter.y, -limy * safeZ, limy * safeZ);
+  let j = mat3x3f(vec3f(camera.focal.x / safeZ, 0.0, 0.0), vec3f(0.0, camera.focal.y / safeZ, 0.0), vec3f(camera.focal.x * tx / (safeZ * safeZ), camera.focal.y * ty / (safeZ * safeZ), 0.0));
+  let covariance = j * sigmaView * transpose(j);
+  let a0 = covariance[0][0]; let b = covariance[1][0]; let c0 = covariance[1][1];
+  let originalDeterminant = max(a0 * c0 - b * b, 0.000001);
+  let a = a0 + 0.3; let c = c0 + 0.3;
+  let determinant = max(a * c - b * b, 0.000001);
+  let opacityCompensation = clamp(sqrt(originalDeterminant / determinant), 0.0, 1.0);
+  let trace = a + c;
+  let root = sqrt(max(0.0, 0.25 * (a - c) * (a - c) + b * b));
+  let lambda1 = max(0.3, 0.5 * trace + root); let lambda2 = max(0.3, 0.5 * trace - root);
+  let rawAxis = vec2f(b, lambda1 - a);
+  let axis1 = select(vec2f(1.0, 0.0), normalize(rawAxis), dot(rawAxis, rawAxis) > 1e-12);
+  let axis2 = vec2f(-axis1.y, axis1.x);
+  let corners = array<vec2f, 4>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0));
+  let corner = corners[vertex];
+  let offsetPx = 3.0 * (axis1 * sqrt(lambda1) * corner.x + axis2 * sqrt(lambda2) * corner.y);
+  var out: VertexOut;
+  let ndcOffset = 2.0 * offsetPx / camera.viewport * clip.w;
+  out.position = vec4f(clip.x + ndcOffset.x, clip.y + ndcOffset.y, clip.z, clip.w);
+  let viewDirection = normalize(center - camera.camPos.xyz);
+  let rgb = shColor(splatIndex, viewDirection, splat.color.rgb);
+  out.color = vec4f(rgb, splat.positionOpacity.w * splat.color.a * opacityCompensation);
+  out.offset = offsetPx;
+  out.conic = vec3f(c / determinant, -b / determinant, a / determinant);
+  return out;
+}
+@fragment fn fs(input: VertexOut) -> @location(0) vec4f {
+  let q = input.conic.x * input.offset.x * input.offset.x + 2.0 * input.conic.y * input.offset.x * input.offset.y + input.conic.z * input.offset.y * input.offset.y;
+  if (!(q == q) || abs(q) >= 1e20) { discard; }
+  let alpha = input.color.a * exp(-0.5 * q);
+  if (!(alpha == alpha) || abs(alpha) >= 1e20 || alpha < (1.0 / 255.0)) { discard; }
+  return vec4f(input.color.rgb * alpha, alpha);
+}
+`;
+
+export const SPLAT_RENDER_SPECULAR_WGSL = SPLAT_RENDER_WGSL
+  .replace('@fragment fn fs(input: VertexOut) -> @location(0) vec4f {', 'struct FragOut { @location(0) color: vec4f, @location(1) specular: vec4f }\n@fragment fn fs(input: VertexOut) -> FragOut {')
+  .replace('return vec4f(input.color.rgb * alpha, alpha);', 'var out: FragOut; out.color = vec4f(input.color.rgb * alpha, alpha); out.specular = vec4f(0.0); return out;');

@@ -32,111 +32,86 @@ struct PostInput {
 @location(0) v_uv:vec2f,
 };
 @fragment fn fragmentMain(in:PostInput)->@location(0) vec4f {
-let _ae=textureSample(_sceneColorTex,_sceneColorSamp,in.v_uv);
-let _m=0.0;
-let _c=vec3f(_m,_m,_m);
-let _ao=select(_c,textureSample(bloom,bloomSampler,in.v_uv).rgb,(u.bloomParams.y!=0.0));
-let _af=((_ae.rgb+(_ao*u.bloomParams.y))*u.presentParams.y);
-let _a=select(_af,max(_af,_c),(u.displayParams.y>0.0));
-let _d=i32(u.presentParams.x);
-let _ap=vec3f(0.0,0.0,0.0);
-let _aq=vec3f(1.0,1.0,1.0);
+let _t=textureSample(_sceneColorTex,_sceneColorSamp,in.v_uv);
+let _ad=select(vec3f(0.0,0.0,0.0),textureSample(bloom,bloomSampler,in.v_uv).rgb,(u.bloomParams.y!=0.0));
+let _u=((_t.rgb+(_ad*u.bloomParams.y))*u.presentParams.y);
+let _a=select(_u,max(_u,vec3f(0.0,0.0,0.0)),(u.displayParams.y>0.0));
+let _c=i32(u.presentParams.x);
 var _b:vec3f=_a;
-let _ar=0i;
-if ((_d==_ar)){
+if ((_c==0i)){
 _b=_a;
 }else{
-let _as=2i;
-if ((_d==_as)){
+if ((_c==2i)){
 _b=(_a/(_a+1.0));
 }else{
-let _at=3i;
-if ((_d==_at)){
-let _j=max(_c,(_a - 0.004));
-let _au=((_j*((6.2*_j)+0.5))/((_j*((6.2*_j)+1.7))+0.06));
-_b=_au;
+if ((_c==3i)){
+let _i=max(vec3f(0.0,0.0,0.0),(_a - 0.004));
+let _ae=((_i*((6.2*_i)+0.5))/((_i*((6.2*_i)+1.7))+0.06));
+_b=_ae;
 }else{
-let _av=5i;
-if ((_d==_av)){
-let _k=max(u.presentParams.z,0.01);
-let _aw=vec3f(select(0.0,_a.r,(_a.r==_a.r)),select(0.0,_a.g,(_a.g==_a.g)),select(0.0,_a.b,(_a.b==_a.b)));
-let _n=1024.0;
-let _ax=vec3f(_n,_n,_n);
-let _f=clamp(_aw,_c,_ax);
-let _ag=(0.312/_k);
-let _o=(0.22+_ag);
-let _ah=(0.22+(_k*_ag));
-let _p=1.0;
-let _q=vec3f(_p,_p,_p);
-let _r=0.22;
-let _s=vec3f(_r,_r,_r);
-let _ai=(_q - smoothstep(_c,_s,_f));
-let _aj=vec3f(_o,_o,_o);
-let _ak=step(_aj,_f);
-let _ay=((_q - _ai) - _ak);
-let _t=1.33;
-let _az=vec3f(_t,_t,_t);
-let _ba=(0.22*pow((_f/0.22),_az));
-let _bb=(_q - ((1.0 - _ah)*exp((((-_k)/(1.0 - _ah))*(_f - _aj)))));
-let _bc=(((_ba*_ai)+((_s+(_k*(_f - _s)))*_ay))+(_bb*_ak));
-_b=_bc;
+if ((_c==5i)){
+let _j=max(u.presentParams.z,0.01);
+let _af=vec3f(select(0.0,_a.r,(_a.r==_a.r)),select(0.0,_a.g,(_a.g==_a.g)),select(0.0,_a.b,(_a.b==_a.b)));
+let _e=clamp(_af,vec3f(0.0,0.0,0.0),vec3f(1024.0,1024.0,1024.0));
+let _v=(0.312/_j);
+let _l=(0.22+_v);
+let _w=fma(_j,_v,0.22);
+let _x=(vec3f(1.0,1.0,1.0) - smoothstep(vec3f(0.0,0.0,0.0),vec3f(0.22,0.22,0.22),_e));
+let _y=vec3f(_l,_l,_l);
+let _z=step(_y,_e);
+let _ag=((vec3f(1.0,1.0,1.0) - _x) - _z);
+let _ah=(0.22*pow((_e*4.545454545454546),vec3f(1.33,1.33,1.33)));
+let _ai=(vec3f(1.0,1.0,1.0) - ((1.0 - _w)*exp((((-_j)/(1.0 - _w))*(_e - _y)))));
+let _aj=fma(_ai,_z,fma(_ah,_x,((vec3f(0.22,0.22,0.22)+(_j*(_e - vec3f(0.22,0.22,0.22))))*_ag)));
+_b=_aj;
 }else{
-let _bd=6i;
-if ((_d==_bd)){
-let _u=max(_a,_c);
-let _be=vec3f(dot(vec3f(0.8425,0.0784,0.0792),_u),dot(vec3f(0.0423,0.8785,0.0792),_u),dot(vec3f(0.0424,0.0784,0.8791),_u));
-let _v=0.0001;
-let _bf=vec3f(_v,_v,_v);
-let _w=1.0;
-let _bg=vec3f(_w,_w,_w);
-let _e=clamp(((log2(max(_be,_bf))+12.47393)/16.5),_c,_bg);
-let _x=((((((((((((15.5*_e) - 40.14)*_e)+31.96)*_e) - 6.868)*_e)+0.4298)*_e)*_e)+(0.1191*_e)) - 0.0023);
-let _bh=vec3f(dot(vec3f(1.1969,-0.098,-0.099),_x),dot(vec3f(-0.0529,1.1519,-0.099),_x),dot(vec3f(-0.053,-0.098,1.1511),_x));
-let _y=2.2;
-let _bi=vec3f(_y,_y,_y);
-let _bj=pow(max(_bh,_c),_bi);
-_b=_bj;
+if ((_c==6i)){
+let _m=max(_a,vec3f(0.0,0.0,0.0));
+let _ak=vec3f(dot(vec3f(0.8425,0.0784,0.0792),_m),dot(vec3f(0.0423,0.8785,0.0792),_m),dot(vec3f(0.0424,0.0784,0.8791),_m));
+let _d=clamp(((log2(max(_ak,vec3f(0.0001,0.0001,0.0001)))+12.47393)*0.06060606060606061),vec3f(0.0,0.0,0.0),vec3f(1.0,1.0,1.0));
+let _n=((((((((((((15.5*_d) - 40.14)*_d)+31.96)*_d) - 6.868)*_d)+0.4298)*_d)*_d)+(0.1191*_d)) - 0.0023);
+let _al=vec3f(dot(vec3f(1.1969,-0.098,-0.099),_n),dot(vec3f(-0.0529,1.1519,-0.099),_n),dot(vec3f(-0.053,-0.098,1.1511),_n));
+let _am=pow(max(_al,vec3f(0.0,0.0,0.0)),vec3f(2.2,2.2,2.2));
+_b=_am;
 }else{
-let _bk=7i;
-if ((_d==_bk)){
-let _l=min(_a.r,min(_a.g,_a.b));
-let _g=(_a - select(0.04,(_l - ((6.25*_l)*_l)),(_l<0.08)));
-let _al=max(_g.r,max(_g.g,_g.b));
-let _z=max(_al,0.76);
-let _h=(1.0 - (0.0576/(_z - 0.52)));
-let _bl=vec3f(_h,_h,_h);
-let _bm=mix((_g*(_h/_z)),_bl,(1.0 - (1.0/((0.15*(_z - _h))+1.0))));
-let _bn=select(_bm,_g,(_al<0.76));
-_b=_bn;
+if ((_c==7i)){
+let _k=min(_a.r,min(_a.g,_a.b));
+let _f=(_a - select(0.04,fma((-(6.25*_k)),_k,_k),(_k<0.08)));
+let _aa=max(_f.r,max(_f.g,_f.b));
+let _o=max(_aa,0.76);
+let _g=(1.0 - (0.0576/(_o - 0.52)));
+let _an=vec3f(_g,_g,_g);
+let _ao=mix((_f*(_g/_o)),_an,(1.0 - (1.0/fma(0.15,(_o - _g),1.0))));
+let _ap=select(_ao,_f,(_aa<0.76));
+_b=_ap;
 }else{
-let _bo=((_a*((2.51*_a)+0.03))/((_a*((2.43*_a)+0.59))+0.14));
-_b=_bo;
+let _aq=((_a*((2.51*_a)+0.03))/((_a*((2.43*_a)+0.59))+0.14));
+_b=_aq;
 }
 }
 }
 }
 }
 }
-_b=clamp(_b,_ap,_aq);
-var _am:vec3f=_b;
-let _bp=3i;
-if (((u.displayParams.x>0.0) && (_d!=_bp))){
-let _bq=_b;
-let _i=max(_bq,_c);
-let _aa=0.4166666666666667;
-let _br=vec3f(_aa,_aa,_aa);
-let _ab=((1.055*pow(_i,_br)) - 0.055);
-let _ac=(_i*12.92);
-let _bs=vec3f(select(_ab.r,_ac.r,(_i.r<=0.0031308)),select(_ab.g,_ac.g,(_i.g<=0.0031308)),select(_ab.b,_ac.b,(_i.b<=0.0031308)));
-_am=_bs;
+_b=clamp(_b,vec3f(0.0,0.0,0.0),vec3f(1.0,1.0,1.0));
+var _ab:vec3f=_b;
+if (((u.displayParams.x>0.0) && (_c!=3i))){
+let _ar=_b;
+let _h=max(_ar,vec3f(0.0,0.0,0.0));
+let _p=(1.0*0.4166666666666667);
+let _as=vec3f(_p,_p,_p);
+let _q=((1.055*pow(_h,_as)) - 0.055);
+let _r=(_h*12.92);
+let _at=vec3f(select(_q.r,_r.r,(_h.r<=0.0031308)),select(_q.g,_r.g,(_h.g<=0.0031308)),select(_q.b,_r.b,(_h.b<=0.0031308)));
+_ab=_at;
 }
-var _an:f32=0.0;
+var _ac:f32=0.0;
 if ((u.displayParams.x>0.0)){
 let px=floor((in.v_uv*vec2f(textureDimensions(_sceneColorTex,0))));
-_an=((fract((52.9829189*fract(dot(px,vec2f(0.06711056,0.00583715))))) - 0.5)/255.0);
+_ac=((fract((52.9829189*fract(dot(px,vec2f(0.06711056,0.00583715))))) - 0.5)*0.00392156862745098);
 }
-let _bt=select(_ae.a,1.0,(u.displayParams.z>0.0));
-let _ad=_an;
-let _bu=vec3f(_ad,_ad,_ad);
-return vec4f((_am+_bu),_bt);
+let _au=select(_t.a,1.0,(u.displayParams.z>0.0));
+let _s=_ac;
+let _av=vec3f(_s,_s,_s);
+return vec4f((_ab+_av),_au);
 }

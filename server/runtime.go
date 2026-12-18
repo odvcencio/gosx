@@ -373,12 +373,9 @@ func (r *PageRuntime) headWithNonce(nonce string, hostProvided bool) gosx.Node {
 	if r == nil {
 		return gosx.Text("")
 	}
-	nodes := []gosx.Node{}
+	nodes := []gosx.Node{r.PreloadHintsWithNonce(nonce)}
 	if r.active {
-		nodes = append(nodes,
-			r.renderer.PreloadHintsWithNonce(nonce),
-			r.renderer.PageHeadWithHost(nonce, hostProvided),
-		)
+		nodes = append(nodes, r.renderer.PageHeadWithHost(nonce, hostProvided))
 	}
 	for _, entry := range r.head {
 		if entry.script != nil {
@@ -398,6 +395,34 @@ func (r *PageRuntime) headWithNonce(nonce string, hostProvided bool) gosx.Node {
 	return gosx.Fragment(nodes...)
 }
 
+// managedScriptPreloadHint emits the matching early resource hint for a
+// managed executable. Module scripts use modulepreload; classic scripts use a
+// script preload so the browser can reuse the response for the later script tag.
+func managedScriptPreloadHint(src string, opts ManagedScriptOptions) gosx.Node {
+	src = AssetURL(strings.TrimSpace(src))
+	if src == "" {
+		return gosx.Text("")
+	}
+	rel := "preload"
+	attrs := []any{
+		gosx.Attr("rel", rel),
+		gosx.Attr("href", src),
+	}
+	if strings.EqualFold(strings.TrimSpace(opts.Type), "module") {
+		attrs[0] = gosx.Attr("rel", "modulepreload")
+	} else {
+		attrs = append(attrs, gosx.Attr("as", "script"))
+	}
+	attrs = append(attrs, gosx.Attr("crossorigin", normalizeManagedScriptCrossOrigin(opts.CrossOrigin)))
+	if integrity := strings.TrimSpace(opts.Integrity); integrity != "" {
+		attrs = append(attrs, gosx.Attr("integrity", integrity))
+	}
+	if policy := normalizeManagedScriptReferrerPolicy(opts.ReferrerPolicy); policy != "" {
+		attrs = append(attrs, gosx.Attr("referrerpolicy", policy))
+	}
+	return gosx.El("link", gosx.Attrs(attrs...))
+}
+
 // unbuiltHeadWithNonce keeps the inert manifest and any prefetches for programs
 // served directly by the app when the framework runtime build is missing.
 func (r *PageRuntime) unbuiltHeadWithNonce(nonce string) gosx.Node {
@@ -407,23 +432,46 @@ func (r *PageRuntime) unbuiltHeadWithNonce(nonce string) gosx.Node {
 	return gosx.Fragment(r.renderer.AppProgramPrefetchHints(), r.renderer.DataHeadWithNonce(nonce))
 }
 
-// PreloadHints renders <link rel="preload"/rel="prefetch"> hints for every
-// island, engine, and hub this page runtime has registered so far — the
-// half of Head/HeadWithNonce that belongs in <head>, split out on its own
-// (gosx#249) so a caller that needs to place it separately from the
-// manifest/bootstrap script — a strict .gsx layout's {slotPreloadHints}
-// versus its {slotPageHead}, most often — can bind each to its own named
-// slot without also getting the other's markup bundled in.
+// PreloadHints renders link preload/prefetch hints for every
+// island, engine, and hub this page runtime has registered, plus early hints
+// for managed scripts. The half of Head/HeadWithNonce that belongs in the head is
+// split out on its own (gosx#249) so a caller that needs to place it separately
+// from the manifest/bootstrap script — a strict .gsx layout's {slotPreloadHints}
+// versus its {slotPageHead}, most often — can bind each to its own named slot
+// without also getting the other's markup bundled in.
 func (r *PageRuntime) PreloadHints() gosx.Node {
 	return r.PreloadHintsWithNonce("")
 }
 
 // PreloadHintsWithNonce attaches the request nonce to script preload hints.
 func (r *PageRuntime) PreloadHintsWithNonce(nonce string) gosx.Node {
-	if r == nil || !r.active {
+	if r == nil {
 		return gosx.Text("")
 	}
-	return r.renderer.PreloadHintsWithNonce(nonce)
+	nodes := make([]gosx.Node, 0, len(r.head)+1)
+	if r.active && r.renderer != nil {
+		nodes = append(nodes, r.renderer.PreloadHintsWithNonce(nonce))
+	}
+	seen := make(map[string]struct{}, len(r.head))
+	for _, entry := range r.head {
+		if entry.script == nil {
+			continue
+		}
+		hint := managedScriptPreloadHint(entry.script.src, entry.script.opts)
+		if hint.IsZero() {
+			continue
+		}
+		key := AssetURL(entry.script.src)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		nodes = append(nodes, hint)
+	}
+	if len(nodes) == 0 {
+		return gosx.Text("")
+	}
+	return gosx.Fragment(nodes...)
 }
 
 // PageHead renders the hydration manifest and bootstrap script for every

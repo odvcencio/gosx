@@ -381,12 +381,14 @@
   }
 
   function textLayoutRuneCount(text) {
-    return Array.from(String(text || "")).length;
+    let count = 0;
+    for (const _char of String(text || "")) count += 1;
+    return count;
   }
 
   function textLayoutByteLength(text) {
     let total = 0;
-    for (const char of Array.from(String(text || ""))) {
+    for (const char of String(text || "")) {
       total += textLayoutCodePointByteLength(char.codePointAt(0));
     }
     return total;
@@ -531,34 +533,64 @@
     }
   }
 
-  function splitPreparedTextLayoutToken(token, locale) {
+  function splitPreparedTextLayoutToken(token, locale, expanded) {
     if (!token || token.kind === "newline" || token.kind === "tab" || token.kind === "soft-hyphen" || token.kind === "break" || !token.text) {
-      return [token];
+      expanded.push(token);
+      return;
     }
 
-    const graphemes = [];
     const segmenter = gosxTextLayoutGraphemeSegmenter(locale);
-    if (segmenter) {
-      for (const entry of segmenter.segment(token.text)) {
-        graphemes.push(entry.segment);
+    if (!segmenter) {
+      let byteOffset = token.byteStart;
+      let runeOffset = token.runeStart;
+      let first = null;
+      let count = 0;
+      for (const grapheme of token.text) {
+        if (count++ === 0) {
+          first = grapheme;
+          continue;
+        }
+        if (count === 2) {
+          const firstByteLen = textLayoutCodePointByteLength(first.codePointAt(0));
+          expanded.push({ kind: token.kind, text: first, byteStart: byteOffset, byteEnd: byteOffset + firstByteLen, runeStart: runeOffset, runeEnd: runeOffset + 1 });
+          byteOffset += firstByteLen;
+          runeOffset += 1;
+        }
+        const byteLen = textLayoutCodePointByteLength(grapheme.codePointAt(0));
+        expanded.push({ kind: token.kind, text: grapheme, byteStart: byteOffset, byteEnd: byteOffset + byteLen, runeStart: runeOffset, runeEnd: runeOffset + 1 });
+        byteOffset += byteLen;
+        runeOffset += 1;
       }
-    } else {
-      graphemes.push(...Array.from(token.text));
+      if (count === 1 || count === 0) expanded.push(token);
+      return;
     }
 
-    if (graphemes.length <= 1) {
-      return [token];
-    }
-
-    const expanded = [];
     let byteOffset = token.byteStart;
     let runeOffset = token.runeStart;
-    for (const grapheme of graphemes) {
-      const runeLen = Array.from(grapheme).length;
-      let byteLen = 0;
-      for (const char of Array.from(grapheme)) {
-        byteLen += textLayoutCodePointByteLength(char.codePointAt(0));
+    let first = null;
+    let count = 0;
+    for (const entry of segmenter.segment(token.text)) {
+      const grapheme = entry.segment;
+      if (count++ === 0) {
+        first = grapheme;
+        continue;
       }
+      if (count === 2) {
+        const firstRuneLen = textLayoutRuneCount(first);
+        const firstByteLen = textLayoutByteLength(first);
+        expanded.push({
+          kind: token.kind,
+          text: first,
+          byteStart: byteOffset,
+          byteEnd: byteOffset + firstByteLen,
+          runeStart: runeOffset,
+          runeEnd: runeOffset + firstRuneLen,
+        });
+        byteOffset += firstByteLen;
+        runeOffset += firstRuneLen;
+      }
+      const runeLen = textLayoutRuneCount(grapheme);
+      const byteLen = textLayoutByteLength(grapheme);
       expanded.push({
         kind: token.kind,
         text: grapheme,
@@ -570,7 +602,7 @@
       byteOffset += byteLen;
       runeOffset += runeLen;
     }
-    return expanded;
+    if (count <= 1) expanded.push(token);
   }
 
   function prepareBrowserTextLayout(text, whiteSpace, tabSize, locale) {
@@ -749,7 +781,7 @@
   function measurePreparedBrowserTextLayout(prepared, font) {
     const expandedTokens = [];
     for (const token of prepared.tokens) {
-      expandedTokens.push(...splitPreparedTextLayoutToken(token, prepared.locale));
+      splitPreparedTextLayoutToken(token, prepared.locale, expandedTokens);
     }
     const measured = {
       source: prepared.source,

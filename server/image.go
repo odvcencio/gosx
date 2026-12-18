@@ -2,6 +2,9 @@ package server
 
 import (
 	"bytes"
+	"container/list"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"image"
 	"image/gif"
@@ -16,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp" // register the WebP decoder (gosx#199)
@@ -243,22 +247,26 @@ func ImageHandler(rootDir string) http.Handler {
 			return
 		}
 
-		release, ok := acquireImageTransform()
-		if !ok {
-			w.Header().Set("Retry-After", "1")
-			http.Error(w, "image optimizer is busy", http.StatusServiceUnavailable)
-			return
-		}
-		defer release()
-
-		variant, err := renderImageVariant(path, req)
+		variant, err := cachedImageVariant(path, req)
 		if err != nil {
+			if err.Error() == "image optimizer is busy" {
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, "image optimizer is busy", http.StatusServiceUnavailable)
+				return
+			}
 			respondImageOptimizerError(w, path, req, err)
 			return
 		}
 
+		etagSum := sha256.Sum256(variant.data)
+		etag := `"` + hex.EncodeToString(etagSum[:]) + `"`
+		w.Header().Set("ETag", etag)
 		w.Header().Set("Content-Type", variant.contentType)
 		w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(variant.data)
 	})
@@ -281,7 +289,85 @@ const (
 	maxImageDimension          = 4096
 	maxImagePixels             = 8 * 1024 * 1024
 	maxConcurrentImageVariants = 2
+	maxImageVariantCacheBytes  = 32 << 20
 )
+
+type imageVariantCacheEntry struct {
+	key     string
+	variant imageVariant
+	bytes   int
+}
+
+type imageVariantFlight struct {
+	done    chan struct{}
+	variant imageVariant
+	err     error
+}
+
+var imageVariantCache = struct {
+	sync.Mutex
+	items   map[string]*list.Element
+	order   *list.List
+	flights map[string]*imageVariantFlight
+	bytes   int
+}{items: make(map[string]*list.Element), order: list.New(), flights: make(map[string]*imageVariantFlight)}
+
+func cachedImageVariant(filePath string, req imageRequest) (imageVariant, error) {
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return imageVariant{}, err
+	}
+	info, err := os.Stat(filePath)
+	if err != nil {
+		return imageVariant{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return imageVariant{}, fmt.Errorf("image source is not a regular file")
+	}
+	sourceHash := sha256.Sum256(data)
+	keyData := fmt.Sprintf("%x:%d:%d:%d:%d:%s", sourceHash, info.ModTime().UnixNano(), req.Width, req.Height, req.Quality, req.Format)
+	key := keyData
+	imageVariantCache.Lock()
+	if el := imageVariantCache.items[key]; el != nil {
+		imageVariantCache.order.MoveToFront(el)
+		variant := el.Value.(imageVariantCacheEntry).variant
+		imageVariantCache.Unlock()
+		return variant, nil
+	}
+	if flight := imageVariantCache.flights[key]; flight != nil {
+		imageVariantCache.Unlock()
+		<-flight.done
+		return flight.variant, flight.err
+	}
+	flight := &imageVariantFlight{done: make(chan struct{})}
+	imageVariantCache.flights[key] = flight
+	imageVariantCache.Unlock()
+
+	release, ok := acquireImageTransform()
+	if !ok {
+		flight.err = fmt.Errorf("image optimizer is busy")
+	} else {
+		flight.variant, flight.err = renderImageVariant(filePath, req)
+		release()
+	}
+	imageVariantCache.Lock()
+	if flight.err == nil && len(flight.variant.data) <= maxImageVariantCacheBytes {
+		entry := imageVariantCacheEntry{key: key, variant: flight.variant, bytes: len(flight.variant.data)}
+		imageVariantCache.items[key] = imageVariantCache.order.PushFront(entry)
+		imageVariantCache.bytes += entry.bytes
+		for imageVariantCache.bytes > maxImageVariantCacheBytes {
+			oldest := imageVariantCache.order.Back()
+			cached := oldest.Value.(imageVariantCacheEntry)
+			delete(imageVariantCache.items, cached.key)
+			imageVariantCache.order.Remove(oldest)
+			imageVariantCache.bytes -= cached.bytes
+		}
+	}
+	delete(imageVariantCache.flights, key)
+	close(flight.done)
+	imageVariantCache.Unlock()
+	return flight.variant, flight.err
+}
 
 var imageTransformSlots = make(chan struct{}, maxConcurrentImageVariants)
 

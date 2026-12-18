@@ -7,9 +7,10 @@
 
   // wgpuPackElioSkinVertices packs the Elio skin kernel's input: per vertex, position, normalized weights, clamped joint
   // indices, normal and tangent, 72 bytes. src is [positions, joints, weights, normals, tangents]; padding vertices get weight 1.
-  function wgpuPackElioSkinVertices(src: any[], count: number, paddedCount: number, jointCount: number) {
-    var [positions, joints, weights, normals, tangents] = src, stride = 18, bytes = new Uint8Array(paddedCount * stride * 4);
-    var f32 = new Float32Array(bytes.buffer), u32 = new Uint32Array(bytes.buffer), maxJoint = Math.max(0, jointCount - 1);
+  function wgpuPackElioSkinVertices(src: any[], count: number, paddedCount: number, jointCount: number, out?: Uint8Array) {
+    var [positions, joints, weights, normals, tangents] = src, stride = 18, needBytes = paddedCount * stride * 4;
+    var bytes = !out || out.byteLength < needBytes ? new Uint8Array(needBytes) : out.subarray(0, needBytes);
+    var f32 = new Float32Array(bytes.buffer, bytes.byteOffset, needBytes / 4), u32 = new Uint32Array(bytes.buffer, bytes.byteOffset, needBytes / 4), maxJoint = Math.max(0, jointCount - 1);
     var num = function(v: any, d: number) { if (typeof v !== "number") v = Number(v); return v - v === 0 ? v : d; };
     for (var i = 0; i < paddedCount; i++) {
       var o = i * stride;
@@ -1625,12 +1626,12 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     var base = typeof value === "string" ? value.trim() : "";
     if (!base) return null;
     if (base.indexOf("{face}") >= 0) {
-      return ["xpos", "xneg", "ypos", "ypos", "zpos", "zneg"].map(function(face) {
+      return ["xpos", "xneg", "ypos", "yneg", "zpos", "zneg"].map(function(face) {
         return base.replace("{face}", face);
       });
     }
     if (base.charAt(base.length - 1) !== "/") base += "/";
-    return ["xpos.jpg", "xneg.jpg", "ypos.jpg", "ypos.jpg", "zpos.jpg", "zneg.jpg"].map(function(face) {
+    return ["xpos.jpg", "xneg.jpg", "ypos.jpg", "yneg.jpg", "zpos.jpg", "zneg.jpg"].map(function(face) {
       return base + face;
     });
   }
@@ -1675,7 +1676,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       pending: true,
       failed: false,
     };
-    const fail = () => { record.failed = true; record.pending = false; };
+    const fail = () => { record.failed = true; record.pending = false; wgpuNotifyTextureSettled(record); };
     cache.set(key, record);
     if (typeof Image !== "function" || typeof createImageBitmap !== "function") { fail(); return record; }
     var images = new Array(6), loaded = 0, failed = false;
@@ -1685,10 +1686,19 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       if (!w || !h) { fail(); return; }
       var tex = device.createTexture({ size: [w, h, 6], format: "rgba8unorm", dimension: "2d", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
       Promise.all(images.map((im: any) => createImageBitmap(im))).then((bitmaps: any[]) => {
-        bitmaps.forEach((bitmap, faceIndex) => device.queue.copyExternalImageToTexture({ source: bitmap }, { texture: tex, origin: [0, 0, faceIndex] }, [w, h]));
+        if (wgpuTextureRecordDisposed(record)) {
+          bitmaps.forEach((bitmap) => bitmap.close());
+          tex.destroy();
+          return;
+        }
+        bitmaps.forEach((bitmap, faceIndex) => {
+          try { device.queue.copyExternalImageToTexture({ source: bitmap }, { texture: tex, origin: [0, 0, faceIndex] }, [w, h]); }
+          finally { bitmap.close(); }
+        });
         record.texture.destroy(); record.texture = tex; record.view = tex.createView({ dimension: "cube" });
         record.loaded = true; record.pending = false;
-      }).catch(fail);
+        wgpuNotifyTextureSettled(record);
+      }).catch(() => { tex.destroy(); fail(); });
     }
     urls.forEach(function(url, index) {
       var image = new Image();
@@ -1859,8 +1869,16 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     return wgpuRenderPipe(device, "gosx-points-vertex-" + blendMode, pipelineLayout, wgpuVertexStage(vertexModule, WGPU_POINTS_INSTANCE_VERTEX_LAYOUT), wgpuSimpleFragment(fragmentModule, targetFormat, blendMode), { topology: "triangle-list" }, depthWrite, sampleCount || 1);
   }
 
+  var wgpuPostVertexModules = new WeakMap();
   function wgpuCreatePostPipeline(device: any, layout: any, fragmentModule: any, targetFormat: any, name: any, selena = false) {
-    var vertModule = selena ? fragmentModule : device.createShaderModule({ label: "post-vert", code: WGSL_POST_VERTEX });
+    var vertModule = fragmentModule;
+    if (!selena) {
+      vertModule = wgpuPostVertexModules.get(device);
+      if (!vertModule) {
+        vertModule = device.createShaderModule({ label: "post-vert", code: WGSL_POST_VERTEX });
+        wgpuPostVertexModules.set(device, vertModule);
+      }
+    }
     return wgpuCreateValidatedPipeline(device, "render", {
       label: "gosx-post" + (name ? "-" + name : ""),
       layout: layout,
@@ -3704,85 +3722,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     };
   }
 
-  // Only used for the resource-retaining recorder. The values come from
-  // the draw functions above, including copies of mutable dynamic offsets.
-  function wgpuEmitDrawStream(pass: any, stream: any[], end: number) {
-    for (let i = 0; i < end;) {
-      switch (stream[i++]) {
-        case SCENE_WEBGPU_BUNDLE_OP_PIPELINE: pass.setPipeline(stream[i++]); break;
-        case SCENE_WEBGPU_BUNDLE_OP_BIND_GROUP: {
-          const slot = stream[i++], group = stream[i++], n = stream[i++];
-          if (n < 1) pass.setBindGroup(slot, group);
-          else { pass.setBindGroup(slot, group, stream.slice(i, i + n)); i += n; }
-          break;
-        }
-        case SCENE_WEBGPU_BUNDLE_OP_VERTEX_BUFFER: {
-          const slot = stream[i++], b = stream[i++], offset = stream[i++], size = stream[i++];
-          pass.setVertexBuffer(slot, b, offset, size < 0 ? undefined : size);
-          break;
-        }
-        case SCENE_WEBGPU_BUNDLE_OP_INDEX_BUFFER: {
-          const b = stream[i++], fmt = stream[i++] === 16 ? "uint16" : "uint32", offset = stream[i++], size = stream[i++];
-          pass.setIndexBuffer(b, fmt, offset, size < 0 ? undefined : size);
-          break;
-        }
-        case SCENE_WEBGPU_BUNDLE_OP_DRAW: pass.draw(stream[i++], stream[i++], stream[i++], stream[i++]); break;
-        case SCENE_WEBGPU_BUNDLE_OP_DRAW_INDEXED: pass.drawIndexed(stream[i++], stream[i++], stream[i++], stream[i++], stream[i++]); break;
-        case SCENE_WEBGPU_BUNDLE_OP_DRAW_INDIRECT: pass.drawIndirect(stream[i++], stream[i++]); break;
-        case SCENE_WEBGPU_BUNDLE_OP_DRAW_INDEXED_INDIRECT: pass.drawIndexedIndirect(stream[i++], stream[i++]); break;
-        default: throw new Error("unknown WebGPU draw command");
-      }
-    }
-  }
-
-  // A dynamic scene can still have a stable opaque pass. Rebuild live
-  // uniforms and GPU buffer contents every frame. Compare commands by
-  // exact resource identity and arguments, then bundle only a repeated run.
-  // Each run must establish its own bindings because executeBundles resets
-  // the parent pass's pipeline, vertex buffers, index buffer and groups.
-  function wgpuDrawOpaqueRun(s: any, pass: any, slot: string, count: number, format: string, draw: any) {
-    if (count < 16 || !format || s.pipelineGuard?.pending ||
-        typeof pass.executeBundles !== "function" || typeof s.device.createRenderBundleEncoder !== "function") {
-      draw(pass);
-      return;
-    }
-    const runs = s.opaqueRuns ??= Object.create(null);
-    const run = runs[slot] ??= { recorder: createSceneWebGPUDrawRecorder(true), saved: null, format: "", bundle: null };
-    const recorder = run.recorder;
-    recorder.reset();
-    draw(recorder);
-    const stream = recorder.tokens(), length = recorder.length();
-    stream.length = length;
-    if (run.format !== format || !sceneWebGPUBundleTokensMatch(stream, length, run.saved) || !recorder.drawCount()) {
-      run.format = format;
-      run.saved = stream.slice();
-      run.bundle = null;
-      wgpuEmitDrawStream(pass, stream, length);
-      return;
-    }
-    if (!run.bundle) {
-      const encoder = s.device.createRenderBundleEncoder({
-        label: slot, colorFormats: format === "depth24plus" ? [] : [format], depthStencilFormat: "depth24plus", sampleCount: 1,
-      });
-      wgpuEmitDrawStream(encoder, stream, length);
-      run.bundle = encoder.finish({ label: slot });
-    }
-    pass.executeBundles([run.bundle]);
-  }
-
-  // sceneWebGPUBundleTokensMatch compares a recorder's current stream against a
-  // saved copy. It bails at the first difference.
-  function sceneWebGPUBundleTokensMatch(tokens: any, length: any, saved: any) {
-    if (!saved || saved.length !== length) return false;
-    for (var i = 0; i < length; i++) {
-      if (tokens[i] !== saved[i]) return false;
-    }
-    return true;
-  }
-
-  // sceneWebGPUCopyBundleTokens snapshots the recorder's stream. The snapshot is
-  // a plain array of numbers, so it holds no reference to a GPU object and keeps
-  // nothing alive.
+  // The numeric snapshot holds no GPU resources.
   function sceneWebGPUCopyBundleTokens(tokens: any, length: any) {
     var out = new Array(length);
     for (var i = 0; i < length; i++) out[i] = tokens[i];
@@ -4291,7 +4231,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       if (shadowSlot.staticKey !== staticKey) {
         // Pipeline validation can submit an interrupted pass with only its clear.
         shadowSlot.staticKey = null;
-        var draws = renderShadowPass(drawState, s.device, encoder, shadowSlot.staticMatrix, frame.bundle, { view: shadowSlot.staticView, lightSlot: slot, arenaSlot: 8 + slot, arenaSlots: 10, staticLayer: true }, frame.buffers);
+        var draws = renderShadowPass(drawState, s.device, encoder, shadowSlot.staticMatrix, frame.bundle, { view: shadowSlot.staticView, lightSlot: slot, arenaSlot: 8, arenaSlots: 10, staticLayer: true }, frame.buffers);
         shadowSlot.staticReady = draws > 0;
         if (shadowSlot.staticReady) {
           staticDrawn = 1;
@@ -4496,7 +4436,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var atlasPlan = wgpuPlanShadowAtlas(lightArray, cam, opts.viewMatrix, sceneBounds, opts.aspect, shadowAtlasSize, (typeof bundle.shadowAtlasMaxPixels === "number" && bundle.shadowAtlasMaxPixels > 0) ? bundle.shadowAtlasMaxPixels : (typeof bundle.shadowMaxPixels === "number" ? bundle.shadowMaxPixels : 0));
     const casters = wgpuShadowAtlasCastersHash(bundle);
     casters.hasDynamicCasters ||= typeof drawState.proceduralGeometry?.drawShadow === "function";
-    s.shadowAtlas.renderTiles(encoder, atlasPlan, (tile: any, atlasView: any, idx: number) => renderShadowPass(drawState, s.device, encoder, tile.matrix, bundle, { view: atlasView, viewport: { x: tile.x, y: tile.y, width: tile.size, height: tile.size, loadOp: "load" }, arenaSlot: 8 + idx, arenaSlots: 8 + atlasPlan.tiles.length }, opts.pbrSceneBuffers), casters);
+    s.shadowAtlas.renderTiles(encoder, atlasPlan, (tile: any, atlasView: any, idx: number) => renderShadowPass(drawState, s.device, encoder, tile.matrix, bundle, { view: atlasView, viewport: { x: tile.x, y: tile.y, width: tile.size, height: tile.size, loadOp: "load" }, arenaSlot: 10 + idx, arenaSlots: 10 + atlasPlan.tiles.length }, opts.pbrSceneBuffers), casters);
     if (atlasPlan?.tiles?.length) {
       s.shadowAtlasOwnedLights = new Set((atlasPlan?.lights || []).map((l: any) => l.lightIndex));
       s.shadowAtlasActive = true; s.shadowSlotLimit = 1; s.shadowAtlasBinding = s.shadowAtlas;
@@ -4609,7 +4549,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     webGPUPrepareMaterialFrame(uniformState.materialFrame, s.device, bundle, meshState.retainedMeshAttributeEpoch, function(usage: any, size: any) { return wgpuCreateTrackedBuffer(meshState, s.device, usage, size); }, meshState.pointsEntryGPUBuffers);
     meshState.instancedCacheOwnerEpoch += 1;
     webGPUSweepInstancedCacheOwners(drawState, s.device);
-    if (!procedural && !hasPBRData && !hasPointsData && !(Array.isArray(bundle.ribbons) && bundle.ribbons.length > 0) && !(Array.isArray(bundle.deformables) && bundle.deformables.length > 0) && !hasInstancedData && !hasWorldLines && !hasScreenLines && !hasSurfaces && !hasLabels && !hasWaterData && !(bundle.environment && (bundle.environment.sky || bundle.environment.ocean || bundle.environment.terrain)) && !s.skyResources.renderer && !s.oceanResources.renderer) {
+    if (!procedural && !hasPBRData && !hasPointsData && !(Array.isArray(bundle.ribbons) && bundle.ribbons.length > 0) && !(Array.isArray(bundle.deformables) && bundle.deformables.length > 0) && !(Array.isArray(bundle.splats) && bundle.splats.length > 0) && !hasInstancedData && !hasWorldLines && !hasScreenLines && !hasSurfaces && !hasLabels && !hasWaterData && !(bundle.environment && (bundle.environment.sky || bundle.environment.ocean || bundle.environment.terrain)) && !s.skyResources.renderer && !s.oceanResources.renderer) {
       webGPUSweepMaterialFrame(uniformState.materialFrame, meshState.pointsEntryGPUBuffers);
       webGPUSweepRetainedMeshBuffers(meshState);
       return "empty";
@@ -4736,8 +4676,9 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var instancedDrawList = hasInstancedData
       ? buildInstancedDrawList(drawState, s.device, bundle, materials)
       : { opaque: [] as any[], alpha: [] as any[], additive: [] as any[], overlay: [] as any[] };
+    var unjitteredViewProjection = new Float32Array(uniformState.scratchSelenaViewProjection);
     var gpuDriven = webGPUGPUDrivenHost(drawState, s.device);
-    gpuDriven.beginFrame(bundle, encoder, { viewProjection: uniformState.scratchSelenaViewProjection, camera: cam, width: scaledW,
+    gpuDriven.beginFrame(bundle, encoder, { viewProjection: unjitteredViewProjection, camera: cam, width: scaledW,
       height: scaledH, sampleCount: sampleCount, targetFormat: pipeState.targetFormat, specular: pipeState.selectiveBloom,
       opaque: instancedDrawList.opaque, materials: materials });
     var crowd = webGPUCrowdHost(drawState, s.device);
@@ -4830,7 +4771,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var mainColorAttachment: any = {
       view: mainColorView,
       loadOp: "clear",
-      storeOp: "store",
+      storeOp: sampleCount > 1 && mainResolveView ? "discard" : "store",
       clearValue: { r: bg[0], g: bg[1], b: bg[2], a: bg[3] },
     };
     if (mainResolveView) {
@@ -4850,7 +4791,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     };
     var mainStamps = gpuPassTimestampWrites(timingState, "main");
     if (mainStamps) mainPassDescriptor.timestampWrites = mainStamps;
-    var occlusionSplitCtx = wgpuPrepareOcclusionMainPass(mainPassDescriptor, gpuDriven, crowd);
+    var occlusionSplitCtx = wgpuPrepareOcclusionMainPass(mainPassDescriptor, gpuDriven, crowd); (window as any).__gosx_scene3d_splat_api?.prepareWebGPU?.(encoder, { owner: s, canvas: s.canvas, device: s.device, bundle, camera: cam, view: uniformState.scratchViewMatrix, proj: uniformState.scratchProjMatrix, viewProj: uniformState.scratchSelenaViewProjection, width: tw, height: th, format: pipeState.targetFormat, samples: sampleCount, specular: pipeState.selectiveBloom, depthFormat: "depth24plus", deformableHost: s.deformableHost, frameMeta });
     var mainPass = encoder.beginRenderPass(wgpuCloneRenderPassDescriptor(mainPassDescriptor));
     var skyState = "none";
     if (bundle.environment && bundle.environment.sky) {
@@ -4902,7 +4843,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var bundleReason = sceneWebGPUBundleIneligibleReason({
       // Both halves must exist. An implementation that can build a bundle but
       // not replay one would leave the frame blank.
-      disabled: Boolean(frameMeta?.frameRequest) || pipeState.selectiveBloom || hasTransmission || !!s.deformableHost?.hasActive() || (wboitEnabled && (drawList.alpha.length > 0 || instancedDrawList.alpha.length > 0)) || !webGPURenderBundlesEnabled() || Boolean(bundle.environment && bundle.environment.wind) ||
+      disabled: Boolean(frameMeta?.frameRequest) || Boolean(bundle.splats?.length) || pipeState.selectiveBloom || hasTransmission || !!s.deformableHost?.hasActive() || (wboitEnabled && (drawList.alpha.length > 0 || instancedDrawList.alpha.length > 0)) || !webGPURenderBundlesEnabled() || Boolean(bundle.environment && bundle.environment.wind) ||
         typeof s.device.createRenderBundleEncoder !== "function" ||
         typeof mainPass.executeBundles !== "function",
       gpuDrivenSplit: gpuDriven.splitsMainPass(),
@@ -5061,7 +5002,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       mainPass = s.drawComputeParticlePasses(encoder, mainPass, mainPassDescriptor, frameBindGroup, computeParticleRecords, bundle.environment, frameTimeSeconds, mainDepthTargetView);
     }
 
-    if (bundle.ribbons?.length) window.__gosx_scene3d_ribbon_api?.webgpu(mainPass, { owner: s, device: s.device, create: wgpuCreateValidatedPipeline, require: wgpuRequirePipeline, format: pipeState.targetFormat, samples: pipeState.activeSampleCount, specular: pipeState.selectiveBloom, ribbons: bundle.ribbons, view: uniformState.scratchViewMatrix, proj: uniformState.scratchProjMatrix, height: s.canvas.clientHeight || scaledH }); mainPass.end(); // Ribbons (ribbon.ts); screen widths are CSS pixels, so the height is the displayed canvas height, not the render target's draw just before the main pass ends
+    if (bundle.ribbons?.length) window.__gosx_scene3d_ribbon_api?.webgpu(mainPass, { owner: s, device: s.device, create: wgpuCreateValidatedPipeline, require: wgpuRequirePipeline, format: pipeState.targetFormat, samples: pipeState.activeSampleCount, specular: pipeState.selectiveBloom, ribbons: bundle.ribbons, view: uniformState.scratchViewMatrix, proj: uniformState.scratchProjMatrix, height: s.canvas.clientHeight || scaledH }); (window as any).__gosx_scene3d_splat_api?.drawWebGPU?.(mainPass, { owner: s, canvas: s.canvas, bundle, format: pipeState.targetFormat, samples: sampleCount, specular: pipeState.selectiveBloom, depthFormat: "depth24plus" }); mainPass.end(); // Ribbons (ribbon.ts); screen widths are CSS pixels, so the height is the displayed canvas height, not the render target's draw just before the main pass ends
 
     // GPU pick pass. Records only when a pick waits, and only ever touches
     // its own ID and depth textures. Runs after the main pass so every vertex
@@ -5102,7 +5043,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     if (s.preparedPipelineKey && !pipelineGuard.pending) s.warmPipelineKey = s.preparedPipelineKey;
     return "submitted";
   }
-  function dispose(s: any) { var timingState = s.timingState, meshState = s.meshState, uniformState = s.uniformState, pipeState = s.pipeState, selenaState = s.selenaState, waterState = s.waterState, drawState = s.drawState, telemetryState = s.telemetryState, gpuRes = s.gpuRes, ext = typeof window !== "undefined" ? window.__gosx_scene3d_asset_ext : null; s.pipelineGuard.release(s.rawDevice);
+  function dispose(s: any) { var timingState = s.timingState, meshState = s.meshState, uniformState = s.uniformState, pipeState = s.pipeState, selenaState = s.selenaState, waterState = s.waterState, drawState = s.drawState, telemetryState = s.telemetryState, gpuRes = s.gpuRes, ext = typeof window !== "undefined" ? window.__gosx_scene3d_asset_ext : null; s.pipelineGuard.release(s.rawDevice); window.__gosx_scene3d_splat_api?.dispose?.(s); window.__gosx_scene3d_splat_api?.dispose?.(s.canvas?.parentNode?.id || s.canvas?.id || "");
     if (telemetryState.rendererResourcesDisposed) return;
     s.opaqueRuns = null;
     telemetryState.rendererResourcesDisposed = true; clearTimeout(telemetryState.webGPUAttributeTimer); telemetryState.webGPUAttributeTimer = null; if (telemetryState.webGPUFrameProof) telemetryState.webGPUFrameProof.inFlight = 0;
@@ -5110,6 +5051,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       () => s.skyResources.renderer?.dispose(), () => s.terrainResources.dispose?.(), () => sceneCloudDispose(s.skyResources),
       () => s.oceanResources.renderer?.dispose(), () => s.oceanResources.fft?.dispose(), () => sceneReflectDispose(s.oceanResources),
       () => wgpuSyncElioSceneGraphs(s, null, null, null, 0, null, selenaState, true), () => uniformState.transmissionResources?.dispose(),
+      () => window.__gosx_scene3d_data_texture_api?.release?.(s.device),
       () => s.shadowAtlas?.dispose(), () => destroyGPUTimingResources(timingState.gpuTiming), () => destroyGPUPassTimingResources(timingState),
       () => s.webGPUBundleCache?.invalidate(), () => drawState.scenePicker?.dispose(), () => pipeState.nrT?.destroy(), () => pipeState.nrD?.destroy(), () => pipeState.sssT?.destroy(), () => pipeState.albT?.destroy(),
       () => ext?.uv1?.gpuDispose?.(s), () => ext?.color0?.gpuDispose?.(s), () => window.__gosx_scene3d_crowd_api?.dispose?.(s), () => window.__gosx_scene3d_crowd_api?.dispose(s.device), () => window.__gosx_scene3d_ribbon_api?.dispose(s), () => { s.deformableHost?.dispose(); s.deformableHost = drawState.deformableHost = null; },
@@ -5801,9 +5743,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       var keys = previous === signature ? groupKeys[index] : null;
       if (!keys) { changed = true; groupKeys[index] = [signature + ":0", signature + ":1", signature + ":2", signature + ":3"]; }
     }
-    // A signature retains all four layout/shadow variants. Rebuild membership
-    // only when the signature table changes. The sweep still sees fallback
-    // bindings created outside the table through their draw epoch.
+    // Retain all four layout/shadow variants. Fallback bindings use their draw epoch.
     if (changed) {
       var active = materialFrame.activeKeys || (materialFrame.activeKeys = new Set());
       active.clear();

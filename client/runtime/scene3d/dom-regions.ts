@@ -159,22 +159,22 @@
     return match ? Math.max(0, Number(match[0]) || 0) : 0;
   }
 
-  function sceneDOMRegionCornerRadius(element: any, basis: any) {
-    var style = sceneDOMRegionStyle(element);
+  function sceneDOMRegionCornerRadius(element: any, basis: any, style?: any) {
+    var computedStyle = arguments.length > 2 ? style : sceneDOMRegionStyle(element);
     var px = Math.max(
-      sceneDOMRegionPixels(sceneDOMRegionStyleValue(style, "border-top-left-radius")),
-      sceneDOMRegionPixels(sceneDOMRegionStyleValue(style, "border-radius"))
+      sceneDOMRegionPixels(sceneDOMRegionStyleValue(computedStyle, "border-top-left-radius")),
+      sceneDOMRegionPixels(sceneDOMRegionStyleValue(computedStyle, "border-radius"))
     );
     return basis > 0 ? px / basis : 0;
   }
 
-  function sceneDOMRegionHidden(element: any, rect: any) {
+  function sceneDOMRegionHidden(element: any, rect: any, style?: any) {
     if (!element) return true;
     if (rect.width <= 0 || rect.height <= 0) return true;
-    var style = sceneDOMRegionStyle(element);
-    var display = sceneDOMRegionStyleValue(style, "display");
-    var visibility = sceneDOMRegionStyleValue(style, "visibility");
-    var opacity = sceneDOMRegionNumber(sceneDOMRegionStyleValue(style, "opacity"), 1);
+    var computedStyle = arguments.length > 2 ? style : sceneDOMRegionStyle(element);
+    var display = sceneDOMRegionStyleValue(computedStyle, "display");
+    var visibility = sceneDOMRegionStyleValue(computedStyle, "visibility");
+    var opacity = sceneDOMRegionNumber(sceneDOMRegionStyleValue(computedStyle, "opacity"), 1);
     return display === "none" || visibility === "hidden" || visibility === "collapse" || opacity <= 0.001;
   }
 
@@ -207,7 +207,8 @@
     for (var i = 0; i < list.length && count < limit; i += 1) {
       var element = list[i];
       var rect = sceneDOMRegionRect(element);
-      var presence = sceneDOMRegionHidden(element, rect) ? 0 : sceneDOMRegionOverlapPresence(rect, viewport);
+      var style = sceneDOMRegionStyle(element);
+      var presence = sceneDOMRegionHidden(element, rect, style) ? 0 : sceneDOMRegionOverlapPresence(rect, viewport);
       if (hasUnion && presence > 0) {
         unionLeft = Math.min(unionLeft, Math.max(rect.left, viewport.left));
         unionTop = Math.min(unionTop, Math.max(rect.top, viewport.top));
@@ -221,7 +222,7 @@
       rects[base + 1] = centerY;
       rects[base + 2] = rect.width / width * 0.5;
       rects[base + 3] = rect.height / height * 0.5;
-      meta[base] = sceneDOMRegionCornerRadius(element, basis);
+      meta[base] = sceneDOMRegionCornerRadius(element, basis, style);
       meta[base + 1] = presence;
       meta[base + 2] = count;
       meta[base + 3] = 0;
@@ -424,7 +425,7 @@
         resizeObserver = new ResizeObserver(onGeometryChange);
       }
       if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-        window.addEventListener("scroll", onGeometryChange, true);
+        window.addEventListener("scroll", onScrollChange, { passive: true, capture: true });
         window.addEventListener("resize", onGeometryChange);
       }
     }
@@ -434,7 +435,7 @@
       resizeObserver = null;
       cancelMeasure();
       if (geometryTracking && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
-        window.removeEventListener("scroll", onGeometryChange, true);
+        window.removeEventListener("scroll", onScrollChange, true);
         window.removeEventListener("resize", onGeometryChange);
       }
       geometryTracking = false;
@@ -464,6 +465,10 @@
         return;
       }
       enableGeometryTracking();
+      scheduleMeasure();
+    }
+
+    function onScrollChange() {
       scheduleMeasure();
     }
 
@@ -771,7 +776,16 @@
     }
     if (patch.lighting && Object.keys(patch.lighting).length > 0) {
       state.environment = Object.assign({}, state.environment || {}, patch.lighting);
-      if (Array.isArray(state.lights)) {
+      if (state.lights instanceof Map) {
+        state.lights.forEach(function(light: any) {
+          if (!light || typeof light !== "object") return;
+          var isDir = String(light.kind || "").toLowerCase() === "directional";
+          if (isDir && patch.lighting.sunColor != null) light.color = patch.lighting.sunColor;
+          else if (patch.lighting.lightColor != null) light.color = patch.lighting.lightColor;
+          if (isDir && patch.lighting.sunIntensity != null) light.intensity = patch.lighting.sunIntensity;
+          else if (patch.lighting.lightIntensity != null) light.intensity = patch.lighting.lightIntensity;
+        });
+      } else if (Array.isArray(state.lights)) {
         for (var i = 0; i < state.lights.length; i += 1) {
           var light = state.lights[i];
           if (!light || typeof light !== "object") continue;

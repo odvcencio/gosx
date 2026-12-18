@@ -796,19 +796,22 @@
   }
 
   // webGPUElioSkinVertexBuffer returns the GPU copy of a mesh's packed skin input. The bytes are packed from the source
-  // attributes, uploaded once and dropped: the cache keeps only the source arrays, which rebuild them after a device loss.
+  // attributes into renderer-owned scratch, uploaded once and dropped from geometry: no CPU copy stays on the geometry.
   function webGPUElioSkinVertexBuffer(meshState: any, device: any, obj: any, count: number, paddedCount: number, jointCount: number) {
     var vertices = obj && obj.vertices;
     // Same source defaults the CPU draw path used before skinning moved to
     // the compute pass: normals fall back to +Z, tangents to (1,0,0,w=1).
     var key = [webGPUDirectAttribute(obj, "positions", count, 3), webGPUDirectAttribute(obj, "joints", count, 4),
       webGPUDirectAttribute(obj, "weights", count, 4), webGPUDefaultAttributeData(meshState, obj, "normals", count, 3, [0, 0, 1]),
-      webGPUDefaultAttributeData(meshState, obj, "tangents", count, 4, [1, 0, 0, 1]), count, paddedCount, jointCount];
+      webGPUDefaultAttributeData(meshState, obj, "tangents", count, 4, [1, 0, 0, 1]), webGPUDirectAttribute(obj, "uvs", count, 2),
+      count, paddedCount, jointCount, obj.geometryRevision];
     if (!vertices || !key[0] || !key[1] || !key[2] || !key[3] || !key[4] || count <= 0 || paddedCount <= 0) return null;
     var cache = vertices._gosxWGPUElioSkinVertexData;
     var buffer = cache && meshState.pointsEntryGPUBuffers.has(cache.buffer) ? cache.buffer : null;
     if (buffer && wgpuSameItems(cache.key, key)) return buffer;
-    var bytes = wgpuPackElioSkinVertices(key, count, paddedCount, jointCount);
+    var scratch = meshState._gosxPackedElioSkinScratch;
+    var bytes = wgpuPackElioSkinVertices(key, count, paddedCount, jointCount, scratch);
+    if (!scratch || scratch.byteLength < bytes.byteLength) meshState._gosxPackedElioSkinScratch = bytes;
     if (buffer && wgpuTrackedBufferSize(buffer) !== bytes.byteLength) { meshState.pointsEntryGPUBuffers.delete(buffer); buffer.destroy(); buffer = null; } // exact size: the kernel counts vertices by arrayLength(&verts)
     if (!buffer) buffer = wgpuCreateTrackedBuffer(meshState, device, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, bytes.byteLength);
     device.queue.writeBuffer(buffer, 0, bytes);
@@ -2154,7 +2157,6 @@
     // GOSX-01 cadence gate: skipped frames return before encoding; the first-ever shadow draw always runs (typeof guards keep this pass safe when extracted standalone).
     var cadence = typeof wgpuActiveExpensivePassCadence === "function" ? wgpuActiveExpensivePassCadence(drawState, bundle) : 1, frameSeq = drawState && drawState.timingState ? drawState.timingState.gpuTimingFrameSeq : 0;
     if (!(typeof wgpuExpensivePassDue === "function" ? wgpuExpensivePassDue(frameSeq, cadence, !(drawState && drawState._expensiveShadowDrawn)) : true)) return 0;
-    if (drawState) drawState._expensiveShadowDrawn = true;
     var shadowPassDescriptor: any = {
       colorAttachments: [],
       depthStencilAttachment: {
@@ -2169,19 +2171,12 @@
     var pass = encoder.beginRenderPass(shadowPassDescriptor);
     applyShadowPassViewport(pass, shadowResource);
     try {
-      // Only full cascade layers opt in. Atlas tiles and the static layer
-      // keep their own viewport and lifetime. Light matrices, offsets and
-      // geometry uploads are refreshed even on a matching command stream.
-      if (shadowResource.bundleOwner && !shadowResource.viewport) {
-        let count = 0;
-        const size = (bundle.meshObjects?.length || 0) + (bundle.instancedMeshes?.length || 0);
-        wgpuDrawOpaqueRun(shadowResource.bundleOwner, pass, "gosx-shadow-" + shadowResource.arenaSlot,
-          size, "depth24plus", (target: any) => {
-            count = wgpuDrawShadowCasters(drawState, device, target, lightMatrix, bundle, shadowResource, pbrBuffers);
-          });
-        return count;
-      }
-      return wgpuDrawShadowCasters(drawState, device, pass, lightMatrix, bundle, shadowResource, pbrBuffers);
+      const draw = (target: any) => wgpuDrawShadowCasters(drawState, device, target, lightMatrix, bundle, shadowResource, pbrBuffers);
+      if (!shadowResource.bundleOwner || shadowResource.viewport) return draw(pass);
+      let count = 0;
+      const size = (bundle.meshObjects?.length || 0) + (bundle.instancedMeshes?.length || 0);
+      wgpuDrawOpaqueRun(shadowResource.bundleOwner, pass, "gosx-shadow-" + shadowResource.arenaSlot, size, "depth24plus", (target: any) => { count = draw(target); });
+      return count;
     } finally {
       // A pending pipeline can submit the commands already recorded in this pass.
       wgpuShadowArenaFlush(drawState, device);
@@ -2581,16 +2576,10 @@
   }
 
   function drawInstancedMeshes(drawState: any, device: any, pass: any, meshList: any, materials: any, blendMode: any, depthWrite: any) {
-    // The pass, an intervening draw or executeBundles can reset bindings.
-    // Only consecutive draws in this call share state.
-    const bindings = { pipeline: null, instanceSlot: -1 };
-    let boundFrame, boundMaterial;
+    const materialFor = wgpuInstancedGroups(drawState, device, materials);
+    const bindings = { pipeline: null as object | null, instanceSlot: -1 };
+    let boundFrame: any, boundMaterial: any;
     const gpuDriven = webGPUGPUDrivenHost(drawState, device);
-    const groupFor = (material: any, shadows: boolean, owner: any, lean: boolean) =>
-      createMaterialBindGroup(drawState.uniformState, drawState.gpuRes, drawState.meshState, device, material, shadows, owner,
-        lean ? drawState.gpuRes._lmb : drawState.gpuRes.materialBindGroupLayout);
-    const fullGroup = (m: any, r: boolean, o: any) => groupFor(m, r, o, false);
-    const leanGroup = (m: any, r: boolean, o: any) => groupFor(m, r, o, true);
     for (var i = 0; i < meshList.length; i++) {
       var mesh = meshList[i];
       var instanceCount = instancedMeshCount(mesh);
@@ -2604,16 +2593,7 @@
       var meshDepthWrite = sceneTransmissionDepthWrite(mesh, mat, depthWrite), meshDepthState = sceneOverlayDepthState(mesh, meshDepthWrite);
       var lean = !(meshDepthWrite && gpuDriven.owns(mesh)) && wgpuPBRUsesLean(drawState.pipeState, variant);
       const frameGroup = lean ? drawState.uniformState._lfg : drawState.uniformState._ffg;
-      // The main and normal passes share the frame's signed material table.
-      // Wind packs per-mesh data and subsurface has extra uniforms outside
-      // the signature. Preserve the original owner for those and fallbacks.
-      const index = mesh.materialIndex;
-      const shared = Number.isInteger(index) && index >= 0 && materials[index] === mat &&
-        !mesh.wind && !mat.wind && !mat.subsurface;
-      const materialGroup = shared
-        ? webGPUFrameMaterialGroup(drawState.uniformState.materialFrame, index, mat, !!mesh.receiveShadow, lean, lean ? leanGroup : fullGroup)
-        : groupFor(mesh.wind ? Object.assign({}, mat, { wind: mesh.wind }) : mat, !!mesh.receiveShadow,
-            webGPUInstancedCacheOwner(drawState, device, mesh.id) || mesh, lean);
+      const materialGroup = materialFor(mesh, mat, lean);
       if (frameGroup !== boundFrame) pass.setBindGroup(0, boundFrame = frameGroup);
       if (materialGroup !== boundMaterial) pass.setBindGroup(1, boundMaterial = materialGroup, [0]);
       if (bindings.instanceSlot === 2 && (mat?.detail || surface?.groupLayout)) bindings.instanceSlot = -1;

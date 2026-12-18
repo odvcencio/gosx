@@ -219,25 +219,24 @@ function sceneWebGPUShadowCascadeMatrix(basis: any, center: number[], sphereRadi
   var cx = center[0] + r[0] * dr + u[0] * du, cy = center[1] + r[1] * dr + u[1] * du, cz = center[2] + r[2] * dr + u[2] * du;
   var gap = Math.hypot(cx - sceneCenter[0], cy - sceneCenter[1], cz - sceneCenter[2]);
   var back = Math.max(radius, gap + sceneRadius) + radius * 0.05;
-  var depth = back + radius;
-  // View: rows right, up, -forward; eye = center - forward * back.
-  var ex = cx - f[0] * back, ey = cy - f[1] * back, ez = cz - f[2] * back;
-  var view = new Float32Array([
+  var sceneWebGPUShadowCascadeScratchView = new Float32Array(16), sceneWebGPUShadowCascadeScratchProjection = new Float32Array(16), sceneWebGPUShadowCascadeScratchOutput = new Float32Array(16);
+  var depth = back + radius, ex = cx - f[0] * back, ey = cy - f[1] * back, ez = cz - f[2] * back;
+  var view = sceneWebGPUShadowCascadeScratchView; view.set([
     r[0], u[0], -f[0], 0,
     r[1], u[1], -f[1], 0,
     r[2], u[2], -f[2], 0,
     -(r[0] * ex + r[1] * ey + r[2] * ez), -(u[0] * ex + u[1] * ey + u[2] * ez), f[0] * ex + f[1] * ey + f[2] * ez, 1,
   ]);
   // Orthographic, x and y in [-radius, radius], view z in [-depth, 0].
-  var proj = new Float32Array([
+  var proj = sceneWebGPUShadowCascadeScratchProjection;
+  proj.set([
     1 / radius, 0, 0, 0,
     0, 1 / radius, 0, 0,
     0, 0, -2 / depth, 0,
     0, 0, -1, 1,
   ]);
-  var out = new Float32Array(16);
-  sceneMat4MultiplyInto(out, proj, view);
-  return out;
+  sceneMat4MultiplyInto(sceneWebGPUShadowCascadeScratchOutput, proj, view);
+  return new Float32Array(sceneWebGPUShadowCascadeScratchOutput);
 }
 
 // sceneWebGPUShadowCascadeCount is the cascade count a light gets: 2..4 for a

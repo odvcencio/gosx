@@ -16,7 +16,7 @@ const WGSL_SSR_HIZ_INIT_COMPUTE = [
   "    let dstDims = textureDimensions(hizOut);",
   "    if (gid.x >= dstDims.x || gid.y >= dstDims.y) { return; }",
   "    let srcDims = vec2i(textureDimensions(depthTex));",
-  "    let p = clamp(vec2i(gid.xy), vec2i(0), srcDims - vec2i(1));",
+  "    let p = clamp(vec2i(gid.xy * vec2u(srcDims) / dstDims), vec2i(0), srcDims - vec2i(1));",
   "    let d = textureLoad(depthTex, p, 0);",
   "    textureStore(hizOut, vec2i(gid.xy), vec4f(d, 0.0, 0.0, 0.0));",
   "}",
@@ -96,9 +96,9 @@ const WGSL_SSR_TRACE_FRAGMENT = [
   "}",
   "@fragment fn fragmentMain(@builtin(position) pos: vec4f, @location(0) uv: vec2f) -> @location(0) vec4f {",
   "    let dims = vec2i(textureDimensions(depthTex)); let px = clamp(vec2i(uv * vec2f(dims)), vec2i(0), dims - vec2i(1));", "    let centerDepth = textureLoad(depthTex, px, 0); if (centerDepth >= 0.99999) { return vec4f(0.0); }",
-  "    let nrD = vec2i(textureDimensions(normalRoughTex)); let surfRough = select(0.2, textureLoad(normalRoughTex, clamp(vec2i(uv * vec2f(nrD)), vec2i(0), nrD - vec2i(1)), 0).a, params.settings2.w > 0.5); if (surfRough >= params.settings0.z) { return vec4f(0.0); }",
+  "    let nrD = vec2i(textureDimensions(normalRoughTex)); let nr = textureLoad(normalRoughTex, clamp(vec2i(uv * vec2f(nrD)), vec2i(0), nrD - vec2i(1)), 0); let surfRough = select(0.2, nr.a, params.settings2.w > 0.5); if (surfRough >= params.settings0.z) { return vec4f(0.0); }",
   "    let viewPos = ssrViewPos(uv, centerDepth);",
-  "    let viewNormal = ssrViewNormal(uv, px, dims, viewPos);",
+  "    let depthNormal = ssrViewNormal(uv, px, dims, viewPos); let encodedNormal = nr.xyz * 2.0 - 1.0; let viewNormal = normalize(select(depthNormal, encodedNormal, params.settings2.w > 0.5 && length(nr.xyz) > 1e-4));",
   "    let V = normalize(viewPos);",
   "    let R = normalize(reflect(V, viewNormal));",
   "    if (R.z > 0.35) { return vec4f(0.0, 0.0, 0.0, 0.0); }",
@@ -107,40 +107,48 @@ const WGSL_SSR_TRACE_FRAGMENT = [
   "    let maxSteps = i32(clamp(params.settings1.x, 4.0, 64.0));",
   "    let binarySteps = i32(clamp(params.settings1.y, 0.0, 12.0));",
   "    let jitter = fract(52.9829189 * fract(dot(pos.xy + vec2f(params.settings2.z * 7.0), vec2f(0.06711056, 0.00583715))));",
+  "    let angle = 0.22 * surfRough * surfRough * sqrt(jitter);",
+  "    let phi = 6.2831853 * fract(jitter + 0.6180339);",
+  "    let tangent = normalize(cross(R, select(vec3f(0.0, 0.0, 1.0), vec3f(0.0, 1.0, 0.0), abs(R.z) > 0.9)));",
+  "    let bitangent = cross(R, tangent);",
+  "    let rayDir = normalize(R + angle * (cos(phi) * tangent + sin(phi) * bitangent));",
   "    let rayStart = viewPos + viewNormal * 0.03;",
   "    var prevT = 0.0;",
   "    var hitT = 0.0;",
   "    var hitUV = vec2f(0.0);",
   "    var hit = false;",
-  "    let hizMip = select(0, 1, params.settings2.y > 1.5);",
-  "    for (var i = 1; i <= maxSteps; i = i + 1) {",
-  "        let frac = (f32(i) - 0.5 + jitter * 0.5) / f32(maxSteps);",
-  "        let curT = frac * maxDist;",
-  "        let sampleView = rayStart + R * curT;",
+  "    let maxMip = max(0, min(4, i32(params.settings2.y) - 1));",
+  "    var mip = maxMip;",
+  "    let baseStep = maxDist / f32(maxSteps);",
+  "    var curT = baseStep * (0.5 + jitter * 0.5);",
+  "    for (var i = 0; i < maxSteps && curT <= maxDist; i = i + 1) {",
+  "        let sampleView = rayStart + rayDir * curT;",
   "        if (sampleView.z >= -0.05) { break; }",
   "        let proj = ssrProjectUVDepth(sampleView);",
   "        if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0 || proj.z < 0.0 || proj.z > 1.0) { break; }",
-  "        let hizDepth = ssrReadHiZ(proj.xy, hizMip);",
-  "        if (proj.z > hizDepth) {",
+  "        let hizDepth = ssrReadHiZ(proj.xy, mip);",
+  "        let potentialHit = proj.z > hizDepth - thickness * 0.01;",
+  "        if (potentialHit && mip > 0) {",
+  "            mip = mip - 1;",
+  "        } else if (potentialHit) {",
   "            let finePx = clamp(vec2i(proj.xy * vec2f(dims)), vec2i(0), dims - vec2i(1));",
   "            let fineDepth = textureLoad(depthTex, finePx, 0);",
   "            let sceneViewZ = ssrViewPos(proj.xy, fineDepth).z;",
   "            let deltaZ = sceneViewZ - sampleView.z;",
   "            if (deltaZ >= 0.0 && deltaZ < thickness && fineDepth < 0.99999) {",
-  "                hit = true;",
-  "                hitT = curT;",
-  "                hitUV = proj.xy;",
-  "                break;",
+  "                hit = true; hitT = curT; hitUV = proj.xy; break;",
   "            }",
+  "            prevT = curT; curT += baseStep; mip = maxMip;",
+  "        } else {",
+  "            prevT = curT; curT += baseStep * exp2(f32(mip)); mip = maxMip;",
   "        }",
-  "        prevT = curT;",
   "    }",
   "    if (hit && binarySteps > 0) {",
   "        var lo = prevT;",
   "        var hi = hitT;",
   "        for (var b = 0; b < binarySteps; b = b + 1) {",
   "            let mid = 0.5 * (lo + hi);",
-  "            let midView = rayStart + R * mid;",
+  "            let midView = rayStart + rayDir * mid;",
   "            let midProj = ssrProjectUVDepth(midView);",
   "            if (midProj.x < 0.0 || midProj.x > 1.0 || midProj.y < 0.0 || midProj.y > 1.0) { break; }",
   "            let finePx = clamp(vec2i(midProj.xy * vec2f(dims)), vec2i(0), dims - vec2i(1));",
@@ -161,7 +169,7 @@ const WGSL_SSR_TRACE_FRAGMENT = [
   "    let NoV = clamp(dot(viewNormal, -V), 0.0, 1.0);",
   "    let fresnel = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);",
   "    let rFade = 1.0 - smoothstep(params.settings0.z * 0.7, max(params.settings0.z, 0.05), surfRough); let confidence = clamp(edgeW * distW * fresnel * rFade, 0.0, 1.0);",
-  "    return vec4f(hitUV.x, hitUV.y, hitT / maxDist, confidence);",
+  "    return vec4f(hitUV.x, hitUV.y, surfRough, confidence);",
   "}",
 ].join("\n");
 
@@ -179,21 +187,30 @@ const WGSL_SSR_RESOLVE_FRAGMENT = [
   "",
   "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
   "    let baseColor = textureSampleLevel(inputTex, linearSamp, uv, 0.0);",
-  "    let hit = textureSampleLevel(ssrHitTex, linearSamp, uv, 0.0);",
+  "    let hitDims = vec2i(textureDimensions(ssrHitTex)); let hitPx = clamp(vec2i(uv * vec2f(hitDims)), vec2i(0), hitDims - vec2i(1));",
+  "    let hit = textureLoad(ssrHitTex, hitPx, 0);",
   "    let confidence = hit.a;",
   "    if (confidence <= 0.001) {",
   "        // IBL fallback: miss or off-screen rays preserve existing scene/IBL lighting.",
   "        return baseColor;",
   "    }",
-  "    let coneRadius = clamp(params.settings0.w * hit.b * 12.0, 0.0, 8.0);",
+  "    let coneRadius = clamp(params.settings0.w * hit.b * 16.0, 0.0, 12.0);",
+  "    let radius = clamp(hit.b * hit.b * params.settings0.w * 22.0, 0.0, 12.0);",
+  "    let mipLevel = clamp(hit.b * hit.b * 4.0, 0.0, 4.0);",
   "    let texel = params.settings0.xy;",
   "    var reflSum = vec3f(0.0); var wSum = 0.0;",
   "    for (var i = 0u; i < 5u; i = i + 1u) {",
-  "        let suv = clamp(hit.xy + SSR_DISK[i] * texel * coneRadius, vec2f(0.0), vec2f(1.0));",
-  "        let tap = max(textureSampleLevel(inputTex, linearSamp, suv, 0.0).rgb, vec3f(0.0)); let tw = select(1.0, 2.0, i == 0u) / (1.0 + max(tap.r, max(tap.g, tap.b))); reflSum += tap * tw; wSum += tw;",
+  "        let suv = clamp(hit.xy + SSR_DISK[i] * texel * radius, vec2f(0.0), vec2f(1.0));",
+  "        let tap = max(textureSampleLevel(inputTex, linearSamp, suv, mipLevel).rgb, vec3f(0.0));",
+  "        let spatial = select(1.0, 2.0, i == 0u);",
+  "        let luma = dot(tap, vec3f(0.2126, 0.7152, 0.0722));",
+  "        let tw = spatial / (1.0 + luma); reflSum += tap * tw; wSum += tw;",
   "    }",
   "    let reflColor = reflSum / max(wSum, 1e-4);",
-  "    let blendW = clamp(confidence * params.settings0.z, 0.0, 0.95);",
+  "    let NoV = clamp(1.0 - confidence, 0.0, 1.0);",
+  "    let fresnel = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);",
+  "    let energy = smoothstep(0.0, 0.12, confidence);",
+  "    let blendW = clamp(confidence * energy * fresnel * params.settings0.z, 0.0, 0.95);",
   "    return vec4f(mix(baseColor.rgb, reflColor, blendW), baseColor.a);",
   "}",
 ].join("\n");
@@ -262,7 +279,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
     tracePipeline: null, traceLayout: null, resolvePipeline: null, resolveLayout: null,
     paramBuffer: null, resolveParamBuffer: null, hizTexture: null, hizViews: [],
     hizAllView: null, hitTexture: null, hitView: null, linearSampler: null,
-    curW: 0, curH: 0, hizMipCount: 1, frameCounter: 0, disposed: false, bgs: {},
+    curW: 0, curH: 0, hizMipCount: 1, frameCounter: 0, latestHiZFrame: null, disposed: false, bgs: {},
   };
   const invProj = new Float32Array(16), traceParams = new Float32Array(44), resolveParams = new Float32Array(4);
   const fns = ssrCreateHelperFns(helpers);
@@ -273,7 +290,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
     if (st.hizTexture) st.hizTexture.destroy();
     if (st.hitTexture) st.hitTexture.destroy();
     st.bgs = {};
-    st.hizMipCount = Math.max(1, Math.min(2, Math.floor(Math.log2(Math.max(2, width, height)))));
+    st.hizMipCount = Math.max(1, Math.min(6, Math.floor(Math.log2(Math.max(2, width, height)))));
     st.hizTexture = device.createTexture({
       label: "gosx-ssr-hiz", size: [width, height, 1], mipLevelCount: st.hizMipCount,
       format: "r32float", usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
@@ -293,6 +310,10 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
     prepare: function(outputFormat: string = "rgba16float") {
       if (!st.disposed) ssrEnsurePipelines(st, resources().device, outputFormat, helpers);
     },
+    hizView: function() { return st.hizAllView; },
+    hizMipCount: function() { return st.hizMipCount; },
+    hizDims: function() { return [st.curW, st.curH]; },
+    hizInfo: function() { return st.latestHiZFrame; },
     apply: function(encoder: any, inputView: any, outputView: any, depthView: any, effect: any, camera: any, opts: any) {
       if (st.disposed || !encoder || !inputView || !outputView || !depthView) return false;
       const o = opts || {}, ef = effect || {}, nr = o.normalRoughnessView || st.fallbackNRView;
@@ -302,6 +323,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       ensureTargets(device, w, h);
       st.frameCounter = (st.frameCounter + 1) & 1023;
       ssrRunHiZ(st, device, encoder, depthView, w, h, requirePipeline);
+      st.latestHiZFrame = { frame: o.frameIndex ?? st.frameCounter, width: w, height: h, view: st.hizAllView, mipCount: st.hizMipCount };
 
       const proj = o.projMatrix?.length >= 16 ? o.projMatrix : wgpuGTAODefaultProjection(camera, w / Math.max(1, h));
       wgpuGTAOInvertMat4(proj, invProj);
@@ -319,7 +341,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       traceParams[43] = o.normalRoughnessView ? 1.0 : 0.0;
       device.queue.writeBuffer(st.paramBuffer, 0, traceParams);
 
-      const tracePass = encoder.beginRenderPass({ label: "gosx-ssr-trace", colorAttachments: [{ view: st.hitView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } }] });
+      const tracePass = encoder.beginRenderPass({ label: "gosx-ssr-trace", colorAttachments: [{ view: st.hitView, loadOp: "dont-care", storeOp: "store" }] });
       tracePass.setPipeline(requirePipeline(st.tracePipeline));
       tracePass.setBindGroup(0, wgpuPostCachedBG(st.bgs, "t", device, st.traceLayout, [inputView, st.linearSampler, depthView, st.hizAllView, { buffer: st.paramBuffer }, nr]));
       tracePass.draw(3); tracePass.end();
@@ -329,7 +351,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       resolveParams[3] = sceneNumber(ef.roughnessLimit, 0.65);
       device.queue.writeBuffer(st.resolveParamBuffer, 0, resolveParams);
 
-      const resolvePass = encoder.beginRenderPass({ label: "gosx-ssr-resolve", colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+      const resolvePass = encoder.beginRenderPass({ label: "gosx-ssr-resolve", colorAttachments: [{ view: outputView, loadOp: "dont-care", storeOp: "store" }] });
       resolvePass.setPipeline(requirePipeline(st.resolvePipeline));
       resolvePass.setBindGroup(0, wgpuPostCachedBG(st.bgs, "r", device, st.resolveLayout, [st.hitView, inputView, st.linearSampler, { buffer: st.resolveParamBuffer }]));
       resolvePass.draw(3); resolvePass.end();
@@ -339,7 +361,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       st.disposed = true;
       for (const r of [st.fallbackNRTex, st.hizTexture, st.hitTexture, st.paramBuffer, st.resolveParamBuffer]) r?.destroy?.();
       st.fallbackNRTex = st.fallbackNRView = st.hizTexture = st.hizAllView = st.hitTexture = st.hitView = st.paramBuffer = st.resolveParamBuffer = null;
-      st.hizViews = []; st.bgs = {};
+      st.hizViews = []; st.bgs = {}; st.latestHiZFrame = null;
       st.hizInitPipeline = st.hizMipPipeline = st.tracePipeline = st.resolvePipeline = null;
     },
   };

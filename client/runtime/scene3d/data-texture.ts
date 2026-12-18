@@ -34,6 +34,8 @@
 
   var textures = new Map();   // key -> record
   var revisions = new Map();  // key -> last applied revision; survives delete
+  var utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+  var uniformLocations = new WeakMap();
 
   // --- failures: console.error once per cause, plus a window event ---
 
@@ -66,7 +68,7 @@
       width: view.getUint32(16, true), height: view.getUint32(20, true), x: view.getUint32(24, true), y: view.getUint32(28, true),
       w: view.getUint32(32, true), h: view.getUint32(36, true), key: "", texels: u8.subarray(payload),
     };
-    try { frame.key = new TextDecoder("utf-8", { fatal: true }).decode(u8.subarray(HEADER, HEADER + keyLen)); } catch (_e) { return "key is not valid UTF-8"; }
+    try { frame.key = utf8Decoder.decode(u8.subarray(HEADER, HEADER + keyLen)); } catch (_e) { return "key is not valid UTF-8"; }
     if (!frame.key) return "empty key";
     if (frame.op > 2) return "unknown op " + frame.op;
     if (!(frame.revision > 0)) return "revision must be positive";
@@ -258,7 +260,10 @@
     gl.uniform1i(loc, unit);
     var listed = info && info.layout && info.layout.requires && info.layout.requires.glTexSizeUniforms, name = "_texSize_" + tex.name;
     if (listed && listed.indexOf(name) >= 0) {
-      var sizeLoc = gl.getUniformLocation(info.program, name);
+      var sizeLocs = uniformLocations.get(info.program);
+      if (!sizeLocs) { sizeLocs = new Map(); uniformLocations.set(info.program, sizeLocs); }
+      if (!sizeLocs.has(name)) sizeLocs.set(name, gl.getUniformLocation(info.program, name));
+      var sizeLoc = sizeLocs.get(name);
       if (sizeLoc) gl.uniform2f(sizeLoc, entry ? record.width : 1, entry ? record.height : 1);
     }
     return true;

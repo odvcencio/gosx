@@ -28,6 +28,24 @@ test("material fast path checks every snapshot field including late mutations", 
   }
 });
 
+test("a leading edit rehashes one CSS row while preserving order and nested colors", () => {
+  const api = runtime();
+  const rows = Array.from({ length: 64 }, (_, i) => ({ id: String(i), specularColor: [1, 1, 1] }));
+  const signature = () => api.sceneCSSInputSignature({ instancedMeshes: rows.map(row => ({ ...row })) });
+  const hashes = () => vm.runInContext("scenePlannerTelemetryState.cssRecordHashes", api);
+  const initial = signature(), warm = hashes();
+  rows[0].specularColor[1] = 0.5;
+  const edited = signature();
+  assert.notEqual(edited, initial);
+  assert.equal(hashes() - warm, 1);
+  assert.equal(signature(), edited);
+  assert.equal(hashes() - warm, 1);
+  rows[0].specularColor[1] = 1;
+  assert.equal(signature(), initial);
+  [rows[1], rows[2]] = [rows[2], rows[1]];
+  assert.notEqual(signature(), initial);
+});
+
 test("CSS instance slots track changed prefixes and nested edits", () => {
   const api = runtime();
   const mesh = { id: "batch", color: "var(--ink)", count: 12 };

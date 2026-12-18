@@ -2,9 +2,11 @@
 package css
 
 import (
+	"container/list"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"sync"
 )
 
 // scopeIDBytes is how many hash bytes back a scope ID.
@@ -25,6 +27,19 @@ func ScopeID(name string) string {
 	return hex.EncodeToString(sum[:scopeIDBytes])
 }
 
+const scopeCSSCacheLimit = 512
+
+type scopeCSSCacheEntry struct {
+	key   [32]byte
+	value string
+}
+
+var scopeCSSCache = struct {
+	sync.Mutex
+	items map[[32]byte]*list.Element
+	order *list.List
+}{items: make(map[[32]byte]*list.Element), order: list.New()}
+
 // ScopeCSS rewrites selectors so they stay inside the provided scope while
 // still matching the scoped root element itself.
 func ScopeCSS(source string, scopeID string) string {
@@ -32,11 +47,41 @@ func ScopeCSS(source string, scopeID string) string {
 	if source == "" || scopeID == "" {
 		return source
 	}
+	keyHash := sha256.New()
+	_, _ = keyHash.Write([]byte(scopeID))
+	_, _ = keyHash.Write([]byte{0})
+	_, _ = keyHash.Write([]byte(source))
+	var key [32]byte
+	copy(key[:], keyHash.Sum(nil))
+	scopeCSSCache.Lock()
+	if entry := scopeCSSCache.items[key]; entry != nil {
+		scopeCSSCache.order.MoveToFront(entry)
+		value := entry.Value.(scopeCSSCacheEntry).value
+		scopeCSSCache.Unlock()
+		return value
+	}
+	scopeCSSCache.Unlock()
+
 	ctx := scopeContext{
 		attrSelector: `[data-gosx-s="` + scopeID + `"]`,
 		scopeAnchor:  `:where([data-gosx-s="` + scopeID + `"])`,
 	}
-	return scopeRuleList(source, ctx)
+	value := scopeRuleList(source, ctx)
+	scopeCSSCache.Lock()
+	if entry := scopeCSSCache.items[key]; entry != nil {
+		scopeCSSCache.order.MoveToFront(entry)
+		value = entry.Value.(scopeCSSCacheEntry).value
+	} else {
+		entry := scopeCSSCache.order.PushFront(scopeCSSCacheEntry{key: key, value: value})
+		scopeCSSCache.items[key] = entry
+		if scopeCSSCache.order.Len() > scopeCSSCacheLimit {
+			oldest := scopeCSSCache.order.Back()
+			delete(scopeCSSCache.items, oldest.Value.(scopeCSSCacheEntry).key)
+			scopeCSSCache.order.Remove(oldest)
+		}
+	}
+	scopeCSSCache.Unlock()
+	return value
 }
 
 // ScopeAttr returns the HTML attribute to add to a scoped root.

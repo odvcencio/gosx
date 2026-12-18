@@ -217,8 +217,9 @@
     if (!last || k >= last.count || now - last.at > STALE_MS) return null;
     if (Math.abs(last.points[k].x - x) > 8 || Math.abs(last.points[k].z - z) > 8) return null; // the vessel jumped; the readback is for elsewhere
     const prev = probe.previous && probe.previous.count > k ? probe.previous : null;
-    const rate = prev && last.at > prev.at ? (last.heights[k] - prev.heights[k]) / ((last.at - prev.at) / 1000) : 0;
-    const h = last.heights[k] + rate * ((now - last.at) / 1000);
+    const rate = prev && last.at > prev.at ? Math.max(-20, Math.min(20, (last.heights[k] - prev.heights[k]) / ((last.at - prev.at) / 1000))) : 0;
+    const dt = Math.max(0, Math.min(0.1, (now - last.at) / 1000));
+    const h = last.heights[k] + rate * dt;
     const nx = last.nx[k], nz = last.nz[k], ny = Math.sqrt(Math.max(0, 1 - nx * nx - nz * nz));
     return { x: x, y: level + h, z: z, normal: { x: nx, y: ny, z: nz }, velocity: { x: 0, y: rate, z: 0 } };
   }
@@ -254,6 +255,7 @@
   }
   // feedProbe hands the vessel's recorded points to the graph. Points are relative to their centroid, which the graph wraps per
   // cascade in float64 (probeOriginMod<c>); a graph without the parameters (WebGL2) has no probe.
+  const probeData = new Float32Array(MAX_POINTS * 4);
   function feedProbe(runner: any, points: any[]): boolean {
     if (!runner.hasParam("probePoints")) return false;
     const n = Math.min(points.length, MAX_POINTS);
@@ -261,7 +263,8 @@
     let ox = 0, oz = 0;
     for (let i = 0; i < n; i++) { ox += points[i].x; oz += points[i].z; }
     ox /= n; oz /= n;
-    const data = new Float32Array(MAX_POINTS * 4);
+    const data = probeData;
+    data.fill(0);
     for (let i = 0; i < n; i++) { data[i * 4] = points[i].x - ox; data[i * 4 + 1] = points[i].z - oz; }
     runner.setValue("probeOriginX", ox); runner.setValue("probeOriginZ", oz); runner.setValue("probeCount", n); runner.setValue("probePoints", data);
     return true;
@@ -469,7 +472,7 @@
     let s = "#version 300 es\nprecision highp float;\nprecision highp sampler2D;\nuniform vec4 pts[" + MAX_POINTS + "], cs[4]; uniform float level;\n";
     for (let i = 0; i < 4; i++) s += "uniform sampler2D d" + i + ", s" + i + ";\n";
     s += "out vec4 o;\nvoid ev(vec2 q, out vec3 s, out vec3 dx, out vec3 dz) {\ns = vec3(0.); dx = vec3(1., 0., 0.); dz = vec3(0., 0., 1.);\n";
-    for (let i = 0; i < 4; i++) s += "if (cs[" + i + "].y > 0.5) { vec2 uv = (q - cs[" + i + "].zw) / cs[" + i + "].x; vec4 a = textureLod(d" + i + ", uv, 0.), b = textureLod(s" + i + ", uv, 0.); s += a.xyz; dx += vec3(b.z, b.x, a.w); dz += vec3(a.w, b.y, b.w); }\n";
+    for (let i = 0; i < 4; i++) s += "if (cs[" + i + "].y > 0.5) { vec2 uv = (q - cs[" + i + "].zw) / max(cs[" + i + "].x, 0.1); vec4 a = textureLod(d" + i + ", uv, 0.), b = textureLod(s" + i + ", uv, 0.); s += a.xyz; dx += vec3(b.z, b.x, a.w); dz += vec3(a.w, b.y, b.w); }\n";
     s += "}\nvoid main() {\nvec2 t = pts[int(gl_FragCoord.x)].xy, q = t; vec3 s, dx, dz;\n";
     s += "for (int k = 0; k < 8; k++) {\nev(q, s, dx, dz);\nvec2 e = q + s.xz - t; float det = dx.x * dz.z - dz.x * dx.z;\n";
     s += "if (abs(det) > 1e-4) q -= vec2(dz.z * e.x - dz.x * e.y, dx.x * e.y - dx.z * e.x) / det; else q -= e * 0.5;\n}\n";
@@ -484,7 +487,7 @@
     s += "@group(0) @binding(0) var<uniform> P0: P;\n@group(0) @binding(1) var<storage, read> pts: array<vec4<f32>>;\n@group(0) @binding(2) var<storage, read_write> outp: array<vec4<f32>>;\n@group(0) @binding(3) var smp: sampler;\n";
     for (let i = 0; i < 4; i++) s += "@group(0) @binding(" + (4 + i) + ") var d" + i + ": texture_2d<f32>;\n@group(0) @binding(" + (8 + i) + ") var s" + i + ": texture_2d<f32>;\n";
     s += "fn ev(q: vec2<f32>) -> E {\nvar e: E; e.s = vec3<f32>(0.0); e.dx = vec3<f32>(1.0,0.0,0.0); e.dz = vec3<f32>(0.0,0.0,1.0);\n";
-    for (let i = 0; i < 4; i++) s += "if (P0.cs[" + i + "].y > 0.5) { let uv = (q - P0.cs[" + i + "].zw) / P0.cs[" + i + "].x; let a = textureSampleLevel(d" + i + ", smp, uv, 0.0); let b = textureSampleLevel(s" + i + ", smp, uv, 0.0); e.s += a.xyz; e.dx += vec3<f32>(b.z, b.x, a.w); e.dz += vec3<f32>(a.w, b.y, b.w); }\n";
+    for (let i = 0; i < 4; i++) s += "if (P0.cs[" + i + "].y > 0.5) { let uv = (q - P0.cs[" + i + "].zw) / max(P0.cs[" + i + "].x, 0.1); let a = textureSampleLevel(d" + i + ", smp, uv, 0.0); let b = textureSampleLevel(s" + i + ", smp, uv, 0.0); e.s += a.xyz; e.dx += vec3<f32>(b.z, b.x, a.w); e.dz += vec3<f32>(a.w, b.y, b.w); }\n";
     s += "return e;\n}\n@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3<u32>) {\nlet i = g.x; if (i >= P0.count) { return; }\nlet t = pts[i].xy; var q = t; var e: E;\n";
     s += "for (var k = 0; k < 8; k = k + 1) {\ne = ev(q); let ex = q.x + e.s.x - t.x; let ez = q.y + e.s.z - t.y; let det = e.dx.x * e.dz.z - e.dz.x * e.dx.z;\n";
     s += "if (abs(det) > 1e-4) { q = q - vec2<f32>(e.dz.z * ex - e.dz.x * ez, e.dx.x * ez - e.dx.z * ex) / det; } else { q = q - vec2<f32>(ex, ez) * 0.5; }\n}\n";

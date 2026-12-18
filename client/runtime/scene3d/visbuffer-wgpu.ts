@@ -20,6 +20,7 @@ interface VisBufferCreateOptions {
   gpuScene?: any;
   onForwardFallback?: (encoder: any, frame: any) => boolean;
   labelPrefix?: string;
+  halfResShadow?: boolean;
 }
 
 interface VisBufferFrameInput {
@@ -36,6 +37,7 @@ interface VisBufferFrameInput {
   sunColor?: [number, number, number];
   ambientColor?: [number, number, number];
   skyColor?: [number, number, number]; groundColor?: [number, number, number]; iblStrength?: number; envIntensity?: number; vsm?: any;
+  halfResShadow?: boolean;
   inlineTiming?: boolean;
   timestampWrites?: Record<string, unknown>;
 }
@@ -310,9 +312,10 @@ interface VisBufferController {
       "    let pixelNdc = vec2f(uvScreen.x * 2.0 - 1.0, 1.0 - uvScreen.y * 2.0);",
       "    let bary = computeBarycentrics(c0, c1, c2, pixelNdc, invDim);",
       "    let worldPos = wp0 * bary.lambda.x + wp1 * bary.lambda.y + wp2 * bary.lambda.z;",
-      "    let n0 = normalize((model * vec4f(decodeOctNormal(v0.octNormal), 0.0)).xyz);",
-      "    let n1 = normalize((model * vec4f(decodeOctNormal(v1.octNormal), 0.0)).xyz);",
-      "    let n2 = normalize((model * vec4f(decodeOctNormal(v2.octNormal), 0.0)).xyz);",
+      "    let normalMatrix = mat3x3f(cross(model[1].xyz, model[2].xyz), cross(model[2].xyz, model[0].xyz), cross(model[0].xyz, model[1].xyz));",
+      "    let n0 = normalize(normalMatrix * decodeOctNormal(v0.octNormal));",
+      "    let n1 = normalize(normalMatrix * decodeOctNormal(v1.octNormal));",
+      "    let n2 = normalize(normalMatrix * decodeOctNormal(v2.octNormal));",
       "    let N = normalize(n0 * bary.lambda.x + n1 * bary.lambda.y + n2 * bary.lambda.z);",
       "    let t0 = decodeTangent(v0.tangentSnorm); let t1 = decodeTangent(v1.tangentSnorm); let t2 = decodeTangent(v2.tangentSnorm);",
       "    let tRaw = (model * vec4f(t0.xyz * bary.lambda.x + t1.xyz * bary.lambda.y + t2.xyz * bary.lambda.z, 0.0)).xyz;",
@@ -348,8 +351,29 @@ interface VisBufferController {
       "    let coatD = vbDGGX(NdotH, clearcoatRoughness); let coatF = 0.04 + 0.96 * f5v;",
       "    let coatSpec = min(clearcoat * coatD * coatF * 0.25, 64.0);",
       "    let shadowDim = textureDimensions(shadowMaskTex);",
-      "    let shadowPx = min(px, vec2i(i32(shadowDim.x) - 1, i32(shadowDim.y) - 1));",
-      "    let shadowFactor = mix(1.0, textureLoad(shadowMaskTex, shadowPx, 0).r, clamp(view.shadowParams.y, 0.0, 1.0));",
+      "    var shadowValue = 1.0;",
+      "    if (all(shadowDim == dim)) {",
+      "        shadowValue = textureLoad(shadowMaskTex, px, 0).r;",
+      "    } else {",
+      "        let shadowPos = uvScreen * vec2f(shadowDim) - vec2f(0.5);",
+      "        let shadowBase = vec2i(floor(shadowPos));",
+      "        let depthCenter = textureLoad(depthTex, px, 0);",
+      "        var bestDepthDelta = 1.0;",
+      "        for (var sy = 0; sy < 2; sy++) {",
+      "            for (var sx = 0; sx < 2; sx++) {",
+      "                let candidate = clamp(shadowBase + vec2i(sx, sy), vec2i(0), vec2i(shadowDim) - vec2i(1));",
+      "                let candidateUV = (vec2f(candidate) + vec2f(0.5)) / vec2f(shadowDim);",
+      "                let depthDim = textureDimensions(depthTex);",
+      "                let depthPx = clamp(vec2i(candidateUV * vec2f(depthDim)), vec2i(0), vec2i(depthDim) - vec2i(1));",
+      "                let depthDelta = abs(textureLoad(depthTex, depthPx, 0) - depthCenter);",
+      "                if (depthDelta < bestDepthDelta) {",
+      "                    bestDepthDelta = depthDelta;",
+      "                    shadowValue = textureLoad(shadowMaskTex, candidate, 0).r;",
+      "                }",
+      "            }",
+      "        }",
+      "    }",
+      "    let shadowFactor = mix(1.0, shadowValue, clamp(view.shadowParams.y, 0.0, 1.0));",
       "    let direct = (diff + spec + vec3f(coatSpec)) * view.sunColor.rgb * NdotL * shadowFactor;",
       "    let R = reflect(-V, N); let iblStr = max(view.skyColor.w, 0.0); let envInt = max(view.groundColor.w, 0.0);",
       "    let F_ibl = F0 + (max(vec3f(1.0 - roughness), F0) - F0) * f5n;",
@@ -358,8 +382,7 @@ interface VisBufferController {
       "    let iblDiffuse = (vec3f(1.0) - F_ibl) * (1.0 - metallic) * baseColor * irradiance * iblStr;",
       "    let iblSpecular = F_ibl * envSpecCol * (1.0 - roughness * 0.65) * envInt;",
       "    let coatIBL = clearcoat * (0.04 + 0.96 * f5n) * envSpecCol * (1.0 - clearcoatRoughness * 0.6) * envInt;",
-      "    let mipHint = clamp(0.5 * log2(max(dot(duvdx, duvdx) + dot(duvdy, duvdy), 1e-8)), -2.0, 2.0) * 0.0001;",
-      "    let hdr = direct + iblDiffuse + iblSpecular + vec3f(coatIBL) + emissive + vec3f(max(mipHint, 0.0) + (abs(B.x) + abs(uv.x)) * 0.0);",
+      "    let hdr = direct + iblDiffuse + iblSpecular + vec3f(coatIBL) + emissive;",
       "    textureStore(outColor, px, vec4f(hdr, 1.0));",
       "    textureStore(outNormalRoughness, px, vec4f(N * 0.5 + 0.5, roughness));",
       "}",
@@ -377,6 +400,7 @@ interface VisBufferController {
       visTex: null, visViewObj: null, depthTex: null, depthViewObj: null,
       colorTex: null, colorViewObj: null, normalRoughTex: null, normalRoughViewObj: null,
       shadowMaskTex: null, shadowMaskViewObj: null,
+      halfResShadow: Boolean(opts && opts.halfResShadow), curShadowW: 0, curShadowH: 0,
       curW: 0, curH: 0, renderedFrames: 0, fallbackFrames: 0, indirectCalls: 0, vsmShadowPasses: 0,
     };
   }
@@ -503,8 +527,8 @@ function visBufferShadeHelpersWGSL(): string {
     "    let d0 = vec2f(ndc1.y - ndc2.y, ndc2.x - ndc1.x) * invDet;",
     "    let d1 = vec2f(ndc2.y - ndc0.y, ndc0.x - ndc2.x) * invDet;",
     "    let d2 = vec2f(ndc0.y - ndc1.y, ndc1.x - ndc0.x) * invDet;",
-    "    let ddx2d = vec2f(d0.x, d1.x) * (2.0 * invViewport.x);",
-    "    let ddy2d = vec2f(d0.y, d1.y) * (-2.0 * invViewport.y);",
+    "    let ddxL = vec3f(d0.x, d1.x, d2.x) * (2.0 * invViewport.x) * invW;",
+    "    let ddyL = vec3f(d0.y, d1.y, d2.y) * (-2.0 * invViewport.y) * invW;",
     "    let rel0 = pixelNdc - ndc0; let l1 = dot(rel0, d1); let l2 = dot(rel0, d2); let l0 = 1.0 - l1 - l2;",
     "    let wSum = l0 * invW.x + l1 * invW.y + l2 * invW.z; let w = 1.0 / max(wSum, 1e-6);",
     "    let lambda = vec3f(l0 * invW.x * w, l1 * invW.y * w, l2 * invW.z * w);",
@@ -641,15 +665,17 @@ function visBufferVSMEvalCS(vsmTranslateSnippet: string): string {
     "",
     "@compute @workgroup_size(8, 8, 1)",
     "fn evalVSMShadowMask(@builtin(global_invocation_id) gid: vec3u) {",
-    "    let dim = textureDimensions(sceneDepth);",
+    "    let dim = textureDimensions(outShadowMask);",
     "    if (gid.x >= dim.x || gid.y >= dim.y) { return; }",
     "    let px = vec2i(gid.xy);",
-    "    let depth = textureLoad(sceneDepth, px, 0);",
+    "    let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(f32(dim.x), f32(dim.y));",
+    "    let depthDim = textureDimensions(sceneDepth);",
+    "    let depthPx = clamp(vec2i(uv * vec2f(depthDim)), vec2i(0), vec2i(depthDim) - vec2i(1));",
+    "    let depth = textureLoad(sceneDepth, depthPx, 0);",
     "    if (depth >= 0.99999 || vsm.dims.x == 0u) {",
     "        textureStore(outShadowMask, px, vec4f(1.0, 1.0, 1.0, 1.0));",
     "        return;",
     "    }",
-    "    let uv = (vec2f(gid.xy) + vec2f(0.5)) / vec2f(f32(dim.x), f32(dim.y));",
     "    let ndc = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);",
     "    let wp4 = vsm.invViewProj * ndc;",
     "    let worldPos = wp4.xyz / max(abs(wp4.w), 1e-5);",
@@ -677,16 +703,21 @@ function visBufferDestroyTargets(st: any): void {
   visBufferDestroyTex(st.shadowMaskTex);
   st.visTex = st.depthTex = st.colorTex = st.normalRoughTex = st.shadowMaskTex = null;
   st.visViewObj = st.depthViewObj = st.colorViewObj = st.normalRoughViewObj = st.shadowMaskViewObj = null;
-  st.curW = st.curH = 0;
+  st.curW = st.curH = st.curShadowW = st.curShadowH = 0;
 }
 
-function visBufferEnsureTargets(st: any, device: any, width: number, height: number): void {
+function visBufferEnsureTargets(st: any, device: any, width: number, height: number, halfResShadow = false): void {
   const w = Math.max(1, Math.floor(width));
   const h = Math.max(1, Math.floor(height));
-  if (st.visTex && st.curW === w && st.curH === h) return;
+  const shadowW = halfResShadow ? Math.max(1, Math.ceil(w / 2)) : w;
+  const shadowH = halfResShadow ? Math.max(1, Math.ceil(h / 2)) : h;
+  if (st.visTex && st.curW === w && st.curH === h && st.curShadowW === shadowW && st.curShadowH === shadowH) return;
   visBufferDestroyTargets(st);
   st.curW = w;
   st.curH = h;
+  st.curShadowW = shadowW;
+  st.curShadowH = shadowH;
+  st.halfResShadow = halfResShadow;
   st.visTex = device.createTexture({
     label: st.labelPrefix + "vis-rg32uint",
     size: { width: w, height: h, depthOrArrayLayers: 1 },
@@ -717,7 +748,7 @@ function visBufferEnsureTargets(st: any, device: any, width: number, height: num
   st.normalRoughViewObj = st.normalRoughTex.createView();
   st.shadowMaskTex = device.createTexture({
     label: st.labelPrefix + "shadow-mask",
-    size: { width: w, height: h, depthOrArrayLayers: 1 },
+    size: { width: shadowW, height: shadowH, depthOrArrayLayers: 1 },
     format: "rgba16float",
     usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
   });
@@ -836,7 +867,7 @@ function visBufferPrepareController(st: any, negotiate: () => VisBufferNegotiati
   st.gpuScene.preparePipelines();
   st.gpuScene.ensureHiZ(width, height);
   visBufferEnsurePipelines(st, device, neg, api);
-  visBufferEnsureTargets(st, device, width, height);
+  visBufferEnsureTargets(st, device, width, height, Boolean(st.halfResShadow));
   return true;
 }
 
@@ -905,7 +936,7 @@ function visBufferEncodeVSMPass(st: any, device: any, encoder: any, vsmBindings:
   const vsmPass = encoder.beginComputePass({ label: st.labelPrefix + "vsm-shadow" });
   vsmPass.setPipeline(st.vsmEvalPipeline);
   vsmPass.setBindGroup(0, vsmBG);
-  vsmPass.dispatchWorkgroups(Math.ceil(st.curW / 8), Math.ceil(st.curH / 8), 1);
+  vsmPass.dispatchWorkgroups(Math.ceil(st.curShadowW / 8), Math.ceil(st.curShadowH / 8), 1);
   vsmPass.end();
   st.vsmShadowPasses++;
   return st.shadowMaskViewObj;
@@ -990,6 +1021,7 @@ function visBufferRenderFrameInternal(
   const counts = st.gpuScene.counts();
   if (!device || counts.totalClusterDraws <= 0) return false;
 
+  st.halfResShadow = Boolean(frame.halfResShadow ?? st.opts?.halfResShadow);
   prepare(frame.width, frame.height);
   const bufs = st.gpuScene.buffers();
   if (!bufs.vertexPool || !bufs.indexPool || !bufs.meshlets || !bufs.instancesMaterials || !bufs.drawArgsAndVis) {

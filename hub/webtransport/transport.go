@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -252,7 +253,7 @@ const (
 // WebSocket message materialized by ReadMessage (including frames from
 // older peers that do not chunk).
 const (
-	fallbackStreamChunk      = 32 << 10
+	fallbackStreamChunk      = 4 << 10
 	fallbackMaxMessageBytes  = 1 << 20
 	fallbackMaxStreamBuffer  = 1 << 20
 	fallbackMaxSessionBuffer = 4 << 20
@@ -344,6 +345,7 @@ type wsStream struct {
 	removeFn func(id uint32)
 
 	mu         sync.Mutex
+	sendMu     sync.Mutex
 	buf        []byte
 	eof        bool
 	reset      bool
@@ -466,6 +468,14 @@ func (s *wsStream) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	s.mu.Lock()
+	closed = s.closed || s.writeClose || s.reset
+	s.mu.Unlock()
+	if closed {
+		return 0, ErrClosed
+	}
 	if err := s.sendFn(wsFrameStreamData, s.id, p); err != nil {
 		return 0, err
 	}
@@ -480,6 +490,8 @@ func (s *wsStream) CloseWrite() error {
 	}
 	s.writeClose = true
 	s.mu.Unlock()
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
 	return s.sendFn(wsFrameStreamClose, s.id, nil)
 }
 
@@ -499,7 +511,9 @@ func (s *wsStream) Close() error {
 	default:
 	}
 	if !alreadyWriteClosed {
+		s.sendMu.Lock()
 		_ = s.sendFn(wsFrameStreamClose, s.id, nil)
+		s.sendMu.Unlock()
 	}
 	if s.removeFn != nil {
 		s.removeFn(s.id)
@@ -512,6 +526,10 @@ func (s *wsStream) Close() error {
 type FallbackWebSocket struct {
 	conn *websocket.Conn
 	cfg  SessionConfig
+	// writeFrame is reused only while writeMu is held; recvFrame is owned by
+	// the sole reader goroutine and bounds materialized inbound messages.
+	writeFrame []byte
+	recvFrame  []byte
 
 	writeMu   sync.Mutex
 	mu        sync.Mutex
@@ -565,6 +583,8 @@ func NewFallbackWebSocket(conn *websocket.Conn, isClient bool, cfg SessionConfig
 		readLimit = want
 	}
 	conn.SetReadLimit(readLimit)
+	fb.writeFrame = make([]byte, max(cfg.MaxDatagramSize+1, fallbackStreamChunk+5))
+	fb.recvFrame = make([]byte, int(readLimit))
 	go fb.readLoop()
 	return fb
 }
@@ -619,43 +639,50 @@ func (f *FallbackWebSocket) sendFrameDeadline(kind byte, id uint32, payload []by
 	if f.isClosed() {
 		return ErrClosed
 	}
-	f.writeMu.Lock()
-	defer f.writeMu.Unlock()
-	if f.isClosed() {
-		return ErrClosed
-	}
-	if !deadline.IsZero() {
-		if err := f.conn.SetWriteDeadline(deadline); err != nil {
-			return err
+	total := len(payload)
+	for {
+		chunk := payload
+		if kind == wsFrameStreamData && len(chunk) > fallbackStreamChunk {
+			chunk = chunk[:fallbackStreamChunk]
 		}
-		defer func() { _ = f.conn.SetWriteDeadline(time.Time{}) }()
-	}
-	chunks := [][]byte{payload}
-	if kind == wsFrameStreamData && len(payload) > fallbackStreamChunk {
-		chunks = chunks[:0]
-		for len(payload) > 0 {
-			n := min(len(payload), fallbackStreamChunk)
-			chunks = append(chunks, payload[:n])
-			payload = payload[n:]
+
+		// Bound the write critical section to one frame so datagrams can
+		// interleave between chunks of a large reliable stream transfer.
+		f.writeMu.Lock()
+		if f.isClosed() {
+			f.writeMu.Unlock()
+			return ErrClosed
 		}
-	}
-	total := 0
-	for _, chunk := range chunks {
+		if !deadline.IsZero() {
+			if err := f.conn.SetWriteDeadline(deadline); err != nil {
+				f.writeMu.Unlock()
+				return err
+			}
+		}
 		var frame []byte
 		if kind == wsFrameDatagram {
-			frame = make([]byte, 1+len(chunk))
+			frame = f.writeFrame[:1+len(chunk)]
 			frame[0] = kind
 			copy(frame[1:], chunk)
 		} else {
-			frame = make([]byte, 5+len(chunk))
+			frame = f.writeFrame[:5+len(chunk)]
 			frame[0] = kind
 			binary.BigEndian.PutUint32(frame[1:5], id)
 			copy(frame[5:], chunk)
 		}
-		if err := f.conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
+		err := f.conn.WriteMessage(websocket.BinaryMessage, frame)
+		if !deadline.IsZero() {
+			_ = f.conn.SetWriteDeadline(time.Time{})
+		}
+		f.writeMu.Unlock()
+		if err != nil {
 			return err
 		}
-		total += len(chunk)
+		if len(payload) <= len(chunk) {
+			break
+		}
+		payload = payload[len(chunk):]
+		runtime.Gosched()
 	}
 	if kind == wsFrameStreamData || kind == wsFrameDatagram {
 		f.bytesSent.Add(uint64(total))
@@ -748,10 +775,27 @@ func (f *FallbackWebSocket) readLoop() {
 		_ = f.Close()
 	}()
 	for {
-		msgType, data, err := f.conn.ReadMessage()
+		msgType, reader, err := f.conn.NextReader()
 		if err != nil {
 			return
 		}
+		n, readErr := io.ReadFull(reader, f.recvFrame)
+		if readErr == nil {
+			var extra [1]byte
+			m, probeErr := reader.Read(extra[:])
+			if m != 0 {
+				if _, err := io.Copy(io.Discard, reader); err != nil {
+					return
+				}
+				continue
+			}
+			if probeErr != io.EOF {
+				return
+			}
+		} else if readErr != io.ErrUnexpectedEOF && readErr != io.EOF {
+			return
+		}
+		data := f.recvFrame[:n]
 		if msgType != websocket.BinaryMessage || len(data) < 1 {
 			continue
 		}

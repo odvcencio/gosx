@@ -99,6 +99,7 @@ let w0 = 0.5 * f * (-1.0 + f * (2.0 - f)); let w1 = 1.0 + f2 * (-2.5 + 1.5 * f);
 let md = w1 + w2; let lo = (bs - 0.5) / sz; let hi = (bs + 2.5) / sz; let ct = (bs + 0.5 + w2 / md) / sz;
 let cw = md.x * md.y; let sd = vec4f(w0.x * md.y, w3.x * md.y, md.x * w0.y, md.x * w3.y);
 let sm = taaHist(ct) * cw + taaHist(vec2f(lo.x, ct.y)) * sd.x + taaHist(vec2f(hi.x, ct.y)) * sd.y + taaHist(vec2f(ct.x, lo.y)) * sd.z + taaHist(vec2f(ct.x, hi.y)) * sd.w;
+if (!all(sm == sm)) { return vec4f(0.0); }
 return sm / (cw + dot(sd, vec4f(1.0)));
 }
 fn wA(w: vec3f) -> bool {
@@ -235,6 +236,7 @@ var fp: CF;
 if (TAA_UPSCALE) { fp = recCur(rPos, sz, px, dp); }
 else { fp = CF(textureLoad(cT, px, 0), false, dp, dp, px); }
 let cur = fp.c;
+if (!all(cur == cur)) { return reject(vec4f(0.0)); }
 if (taa.settings.z < 0.5) { return reject(cur); }
 let wUV = uv - select(taa.jitter.xy, vec2f(0.0), TAA_UPSCALE);
 let ndc = vec4f(wUV.x * 2.0 - 1.0, 1.0 - wUV.y * 2.0, dp, 1.0);
@@ -315,6 +317,7 @@ var low = vec4f(1e20); var high = vec4f(-1e20); var mean = vec4f(0.0); var squar
 for (var y = -1; y <= 1; y = y + 1) {
 for (var x = -1; x <= 1; x = x + 1) {
 let s = textureLoad(cT, cP(px + vec2i(x, y), sz), 0);
+if (!all(s == s)) { return reject(cur); }
 let c = vec4f(toYCoCg(s.rgb), s.a);
 low = min(low, c); high = max(high, c); mean = mean + c / 9.0; square = square + c * c / 9.0;
 }
@@ -327,6 +330,7 @@ if (dil) { hSm = textureLoad(hT, hTx, 0); }
 else if (reactive > 0.0) { hSm = taaHist(hU); }
 else { hSm = max(sHist(hU, vec2f(oSz)), vec4f(0.0)); }
 let hSig = vec4f(toYCoCg(hSm.rgb), hSm.a);
+if (!all(hSig == hSig)) { return reject(cur); }
 let bounded = clamp(hSig, low, high);
 var cf = 0.0; var hTr = 1.0; var cSc = 8.0;
 if (reactive == 0.0) {
@@ -769,6 +773,7 @@ function taaFullscreen(r: any, encoder: any, label: string, pipeline: any, resou
   pass.setPipeline(wgpuRequirePipeline(pipeline.pipeline)); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
 }
 
+function taaUpdateUpscaleMat(st: any) { if (st.valid && st.upscale && !st.stationary) { if (sceneWebGPUInvertMat4(st.previousViewProjection, st.previousInverse)) { sceneMat4MultiplyInto(st.previousToCurrent, st.viewProjection, st.previousInverse); st.params.set(st.previousToCurrent, 80); } else st.valid = false; } }
 // Native TAA blits to the scene. Upsampling passes read-only history to post.
 function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
   if (!encoder || !st.active || !st.velocity || (st.taa && (!st.history.length || !frame.colorView || !frame.depthView))) return effects;
@@ -792,12 +797,7 @@ function taaResolve(st: any, encoder: any, effects: any[], frame: any) {
   taaReadback(st, r, encoder);
   if (!st.taa) { taaCommitCamera(st); return effects; } // velocity only, for motion blur
   if (!sceneWebGPUInvertMat4(st.viewProjection, st.inverse)) st.valid = false;
-  if (st.valid && st.upscale && !st.stationary) {
-    if (sceneWebGPUInvertMat4(st.previousViewProjection, st.previousInverse)) {
-      sceneMat4MultiplyInto(st.previousToCurrent, st.viewProjection, st.previousInverse);
-      st.params.set(st.previousToCurrent, 80);
-    } else st.valid = false;
-  }
+  taaUpdateUpscaleMat(st);
   st.params.set(st.inverse, 0); st.params.set(st.viewProjection, 16); st.params.set(st.previousViewProjection, 32);
   st.params[48] = Math.max(0, Math.min(0.95, sceneNumber(effect.historyWeight, 0.9)));
   st.params[49] = Math.max(0.5, Math.min(3, sceneNumber(effect.clampGamma, 1)));
@@ -906,7 +906,7 @@ function wgpuCreateTemporalAA(resources: () => any) {
       if (!st.rcasBuffer) st.rcasBuffer = r.device.createBuffer({ label: "gosx-taa-rcas-params", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       const rf = st.rcasFloats || (st.rcasFloats = new Float32Array(4)); rf[0] = Math.max(0, Math.min(1, sceneNumber(strength, 0.5))); rf[1] = Math.max(0, Math.min(1, sceneNumber(clampLimit, 0.25))); r.device.queue.writeBuffer(st.rcasBuffer, 0, rf);
       taaFullscreen(r, encoder, "gosx-taa-rcas", rp, [inputView, { buffer: st.rcasBuffer }],
-        [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }]);
+        [{ view: outputView, loadOp: "dont-care", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }]);
       return true;
     },
     capturePreviousSkins: function(encoder: any, objects: any[]) { taaCapturePreviousSkins(st, encoder, objects); },

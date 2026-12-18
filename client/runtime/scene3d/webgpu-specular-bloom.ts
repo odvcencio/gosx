@@ -33,7 +33,7 @@ function sceneWebGPUSpecularTarget(device: any): any {
         key = next;
       }
       return { view: msaaView || view, resolveTarget: msaaView ? view : undefined,
-        loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } };
+        loadOp: "clear", storeOp: msaaView ? "discard" : "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } };
     },
     view: (): any => view,
     dispose,

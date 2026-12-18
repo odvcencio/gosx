@@ -295,8 +295,11 @@ fn gdDepthAt(p: vec2u) -> f32 {
   var SCENE_GPU_DRIVEN_HIZ_SEED_MS_WGSL = SCENE_GPU_DRIVEN_HIZ_WGSL.replace("GD_DEPTH_READER", `
 @group(0) @binding(2) var gdDepth: texture_depth_multisampled_2d;
 fn gdDepthAt(p: vec2u) -> f32 {
-  return max(max(textureLoad(gdDepth, p, 0), textureLoad(gdDepth, p, 1)),
-             max(textureLoad(gdDepth, p, 2), textureLoad(gdDepth, p, 3)));
+  var depth = textureLoad(gdDepth, p, 0);
+  for (var sample = 1u; sample < textureNumSamples(gdDepth); sample += 1u) {
+    depth = max(depth, textureLoad(gdDepth, p, sample));
+  }
+  return depth;
 }
 `);
 
@@ -902,8 +905,12 @@ fn gdDepthAt(p: vec2u) -> f32 {
     // uploads that range. transforms may be a Float32Array or a plain Array.
     function packInstances(entry: any) {
       var mesh = entry.mesh, transforms = mesh.transforms, colors = hooks.instancedMeshColorData(mesh, entry.count);
-      var sub = entry._fullPacked && entry.transforms === transforms && entry.colors === mesh.colors && mesh._dirtyEnd > mesh._dirtyStart && mesh._dirtyEnd <= entry.count;
-      var lo = sub ? (mesh._dirtyStart | 0) : 0, hi = sub ? (mesh._dirtyEnd | 0) : entry.count;
+      var dirty = mesh._instanceDirtyRange || mesh.instanceDirtyRange || null;
+      var dirtyStart = dirty && typeof dirty.start === "number" ? dirty.start : dirty && typeof dirty.offset === "number" ? dirty.offset : mesh._dirtyStart;
+      var dirtyEnd = dirty && typeof dirty.end === "number" ? dirty.end : dirty && typeof dirty.count === "number" ? dirtyStart + dirty.count : mesh._dirtyEnd;
+      var hasRange = typeof dirtyStart === "number" && typeof dirtyEnd === "number" && dirtyStart >= 0 && dirtyEnd > dirtyStart && dirtyEnd <= entry.count;
+      var sub = entry._fullPacked && entry.transforms === transforms && entry.colors === mesh.colors && hasRange;
+      var lo = sub ? (dirtyStart | 0) : 0, hi = sub ? (dirtyEnd | 0) : entry.count;
       for (var j = lo; j < hi; j++) {
         var w = (entry.first + j) * 24, t = j * 16;
         for (var k = 0; k < 16; k++) instanceF32[w + k] = transforms[t + k];
@@ -913,7 +920,8 @@ fn gdDepthAt(p: vec2u) -> f32 {
       }
       var off = (entry.first + lo) * SCENE_GPU_DRIVEN_INSTANCE_BYTES, bytes = Math.max(0, hi - lo) * SCENE_GPU_DRIVEN_INSTANCE_BYTES;
       if (bytes > 0) device.queue.writeBuffer(buffers.instances, off, instanceStaging, off, bytes);
-      mesh._dirtyStart = mesh._dirtyEnd = 0; entry._fullPacked = true;
+      if (!dirty) mesh._dirtyStart = mesh._dirtyEnd = 0;
+      entry._fullPacked = true;
       entry.transforms = transforms; entry.colors = mesh.colors;
       entry.revision = mesh._instanceStreamRevision || 0; entry.tRev = mesh.transformRevision || 0; entry.cRev = mesh.colorRevision || 0;
       counters.uploads += 1; counters.uploadedBytes += bytes;
@@ -1286,7 +1294,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
             splitState.hizDone = true;
             splitState.latePass = latePass;
           }
-        } else {
+        } else if (!latePass) {
           dispatchCull(encoder, 1);
         }
         cameraSlot = 1;

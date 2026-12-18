@@ -104,6 +104,7 @@ Advanced WebGPU pipelines are strictly opt-in and content-gated so standard scen
 | `pathtracer` | `scene.PathTracerConfig` | `data-gosx-scene3d-pathtracer-url` (+ `gpu-bvh`) |
 | `elio-vfx` | `scene.ElioVFXConfig` | `data-gosx-scene3d-elio-vfx-url` |
 | `elio-synth` | `scene.ElioSynthConfig` | `data-gosx-scene3d-elio-synth-url` |
+| `scene3d-splat` | `[]scene.SplatIR` (`Props.Splats`) | `data-gosx-scene3d-splat-url` (`bootstrap-feature-scene3d-splat.js`) |
 
 - **Detection & Resolution**: `scene.DetectLazyFeatures(propsJSON)` and `scene.ParseLazyFeatures(propsJSON)` scan `Scene3D` props; `island.Renderer.ResolveLazyChunks` emits `<key>-url` and `<key>-integrity` attributes only for enabled keys (plus `data-gosx-scene3d-gpu-bvh-url` when `gi` or `pathtracer` is active).
 - **Geometry & Acceleration Baking**: `assetpipe/meshlet` (`Build`, `BuildDAG`, `SelectDAGCut`) builds deterministic 64-vertex / 124-triangle meshlets and QEM LOD DAGs; `scene/gpu_bvh_pack.go` builds 16-byte-aligned `"GBVH"` v1 SAH BVH packs.

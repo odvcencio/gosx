@@ -50,25 +50,29 @@ const VOL_EXTRA_FLOATS = 24;
     "@compute @workgroup_size(4, 4, 4) fn injectMain(@builtin(global_invocation_id) gid: vec3u) {",
     "let dm = textureDimensions(rawOut); if (gid.x >= dm.x || gid.y >= dm.y || gid.z >= dm.z) { return; }",
     "let j = select(0.0, froxelIGN3(vec3f(gid), params.cameraPos.w) - 0.5, params.depthParams.w > 0.5);",
-    "let wp = froxelWorldAtSlice((vec2f(gid.xy) + 0.5) / vec2f(dm.xy), clamp(f32(gid.z) + 0.5 + j, 0.01, f32(dm.z)), params);",
+    "let wp = froxelWorldAtSlice((vec2f(gid.xy) + 0.5) / vec2f(dm.xy), clamp(f32(gid.z) + 0.5 + j, 0.5, f32(dm.z) - 0.5), params);",
     "let vv = wp - params.cameraPos.xyz; let vl = length(vv); let vd = select(vec3f(0.0, 0.0, -1.0), vv / max(vl, 1e-6), vl > 1e-6);",
     "let dn = froxelHeightDensity(wp.y, params.fogParams.x, params.fogParams.y, params.fogParams.z); let ex = dn * max(0.0, params.fogParams.w);",
     "let sl = length(params.sunDir.xyz); let sd = select(vec3f(0.0, 1.0, 0.0), params.sunDir.xyz / max(sl, 1e-6), sl > 1e-6);",
-    "let sp = froxelHenyeyGreenstein(dot(vd, sd), params.sunColor.w);",
+    "let ct = dot(vd, sd); let sp = mix(froxelHenyeyGreenstein(ct, 0.82), froxelHenyeyGreenstein(ct, -0.22), 0.25);",
     "let sc = extra.shadowMatrix * vec4f(wp, 1.0); let sn = sc.xyz / select(1.0, sc.w, abs(sc.w) > 1e-5); let suv = vec2f(sn.x * 0.5 + 0.5, 0.5 - sn.y * 0.5);",
-    "let ss = textureSampleCompareLevel(shadowMapTex, shadowSamp, clamp(suv, vec2f(0.0), vec2f(1.0)), i32(max(0.0, extra.shadowParams.y)), clamp(sn.z - extra.shadowParams.x, 0.0, 1.0));",
-    "let sh = select(1.0, ss, extra.prevCameraPos.w > 0.5 && sc.w > 1e-5 && all(suv >= vec2f(0.0)) && all(suv <= vec2f(1.0)) && sn.z >= 0.0 && sn.z <= 1.0);",
-    "let st = textureSampleLevel(skyTransmittanceLUT, skySamp, vec2f(clamp(sd.y * 0.5 + 0.5, 0.0, 1.0), clamp(max(0.0, wp.y) / 80000.0, 0.0, 1.0)), 0.0).rgb;",
-    "let sv = textureSampleLevel(skyViewLUT, skySamp, vec2f(atan2(vd.z, vd.x) / 6.2831853 + 0.5, asin(clamp(vd.y, -1.0, 1.0)) / 3.14159265 + 0.5), 0.0).rgb;",
-    "let hs = extra.shadowParams.z > 0.5; let kt = select(vec3f(1.0), clamp(st, vec3f(0.0), vec3f(4.0)), hs);",
-    "let ka = select(params.ambientColor.rgb, mix(params.ambientColor.rgb, sv, clamp(extra.shadowParams.w, 0.0, 1.0)), hs);",
-    "var sct = max(params.sunColor.rgb, vec3f(0.0)) * kt * max(0.0, params.sunDir.w) * max(0.0, params.ambientColor.w) * sp * sh + max(ka, vec3f(0.0)) * 0.07957747;",
+    "let cascadeCount = max(textureNumLayers(shadowMapTex), 1u); let firstLayer = min(u32(max(0.0, extra.shadowParams.y)), cascadeCount - 1u); let layerCount = max(cascadeCount - firstLayer, 1u);",
+    "let cascadeDepth = froxelSliceDepth(f32(gid.z) + 0.5, f32(dm.z), params.gridParams.w, params.depthParams.x, params.depthParams.y); let cascadePos = clamp(cascadeDepth / max(params.depthParams.x, 1e-3), 0.0, 0.9999) * f32(layerCount); let cascade0 = firstLayer + min(u32(cascadePos), layerCount - 1u); let cascade1 = min(cascade0 + 1u, cascadeCount - 1u); let cascadeBlend = select(0.0, fract(cascadePos), cascade1 > cascade0);",
+    "var ss = 1.0; if (extra.prevCameraPos.w > 0.5 && sc.w > 1e-5 && all(suv >= vec2f(0.0)) && all(suv <= vec2f(1.0)) && sn.z >= 0.0 && sn.z <= 1.0) { let shadowRef = clamp(sn.z - extra.shadowParams.x, 0.0, 1.0); let shadow0 = textureSampleCompareLevel(shadowMapTex, shadowSamp, suv, i32(cascade0), shadowRef); let shadow1 = textureSampleCompareLevel(shadowMapTex, shadowSamp, suv, i32(cascade1), shadowRef); ss = mix(shadow0, shadow1, cascadeBlend); }",
+    "let sh = ss;",
+    "let hs = extra.shadowParams.z > 0.5; var st = vec3f(1.0); var sv = params.ambientColor.rgb; if (hs) { st = textureSampleLevel(skyTransmittanceLUT, skySamp, vec2f(clamp(sd.y * 0.5 + 0.5, 0.0, 1.0), clamp(max(0.0, wp.y) / 80000.0, 0.0, 1.0)), 0.0).rgb; sv = textureSampleLevel(skyViewLUT, skySamp, vec2f(atan2(vd.z, vd.x) / 6.2831853 + 0.5, asin(clamp(vd.y, -1.0, 1.0)) / 3.14159265 + 0.5), 0.0).rgb; }",
+    "",
+    "let kt = select(vec3f(1.0), clamp(st, vec3f(0.0), vec3f(4.0)), hs);",
+    "let elevation = clamp(wp.y / max(params.depthParams.x, 1.0), -1.0, 1.0); let groundMix = 1.0 - smoothstep(-0.65, 0.25, elevation); let skyAmbient = vec3f(0.52, 0.68, 1.0); let groundAmbient = vec3f(1.0, 0.54, 0.28);",
+    "let verticalAmbient = mix(skyAmbient, groundAmbient, groundMix); let lowSun = 1.0 - smoothstep(0.02, 0.35, abs(sd.y)); let golden = mix(vec3f(1.0), vec3f(1.18, 0.78, 0.48), lowSun);",
+    "let ka = select(params.ambientColor.rgb * verticalAmbient, mix(params.ambientColor.rgb * verticalAmbient, sv, clamp(extra.shadowParams.w, 0.0, 1.0)), hs);",
+    "var sct = max(params.sunColor.rgb * golden, vec3f(0.0)) * kt * max(0.0, params.sunDir.w) * max(0.0, params.ambientColor.w) * sp * sh + max(ka, vec3f(0.0)) * 0.07957747;",
     "let lc = min(u32(max(0.0, params.albedoParams.w) + 0.5), 64u);",
     "for (var i = 0u; i < lc; i = i + 1u) { let l = lights[i]; let kw = l.dirSpotKind.w; let ldl = length(l.dirSpotKind.xyz); let lf = select(vec3f(0.0, -1.0, 0.0), l.dirSpotKind.xyz / max(ldl, 1e-6), ldl > 1e-6); var ld = -lf; var at = 1.0;",
     "if (kw < 2.5) { let tl = l.posRange.xyz - wp; let d = length(tl); ld = select(vec3f(0.0, 1.0, 0.0), tl / max(d, 1e-4), d > 1e-4); let rn = clamp(d / max(l.posRange.w, 0.1), 0.0, 1.0); let w = max(0.0, 1.0 - rn * rn * rn * rn); at = (w * w) / (1.0 + d * d); if (kw <= 1.0) { at *= smoothstep(kw - 0.08, kw + 0.08, dot(-ld, lf)); } }",
     "sct += max(l.colorIntensity.rgb, vec3f(0.0)) * max(0.0, l.colorIntensity.w) * at * froxelHenyeyGreenstein(dot(vd, ld), params.sunColor.w); }",
-    "let inScatter = sct * max(params.albedoParams.rgb, vec3f(0.0)) * dn;",
-    "textureStore(rawOut, vec3i(gid), vec4f(clamp(select(vec3f(0.0), inScatter, inScatter == inScatter), vec3f(0.0), vec3f(64.0)), clamp(select(0.0, ex, ex == ex), 0.0, 64.0))); }",
+    "let inScatter = sct * max(params.albedoParams.rgb, vec3f(0.0)) * dn; let sliceT = smoothstep(0.0, 0.08, (f32(gid.z) + 0.5) / f32(dm.z)); let opticalClamp = mix(0.82, 1.0, sliceT);",
+    "textureStore(rawOut, vec3i(gid), vec4f(clamp(select(vec3f(0.0), inScatter * opticalClamp, inScatter == inScatter), vec3f(0.0), vec3f(64.0)), clamp(select(0.0, ex, ex == ex), 0.0, 64.0))); }",
   ].join("\n");
 
   const WGSL_FROXEL_TEMPORAL_COMPUTE = [
@@ -79,8 +83,8 @@ const VOL_EXTRA_FLOATS = 24;
     "let currRaw = textureLoad(rawTex, vec3i(gid), 0); let c = clamp(select(vec4f(0.0), currRaw, currRaw == currRaw), vec4f(0.0), vec4f(64.0)); let bl = clamp(params.depthParams.z, 0.0, 0.98);",
     "if (bl <= 0.001 || params.cameraPos.w <= 1.0) { textureStore(accumOut, vec3i(gid), c); return; }",
     "let wp = froxelWorldAtSlice((vec2f(gid.xy) + 0.5) / vec2f(dm.xy), f32(gid.z) + 0.5, params); let pc = params.prevViewProj * vec4f(wp, 1.0); var o = c;",
-    "if (pc.w > 0.001) { let pn = pc.xyz / pc.w; let pu = vec2f(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5); let pw = froxelSliceFromViewZ(length(wp - extra.prevCameraPos.xyz), f32(dm.z), params.gridParams.w, params.depthParams.x, params.depthParams.y) / f32(dm.z);",
-    "if (all(pu >= vec2f(0.0)) && all(pu <= vec2f(1.0)) && pw >= 0.0 && pw <= 1.0) { let pr = textureSampleLevel(historyTex, linearSamp, vec3f(pu, pw), 0.0); o = clamp(mix(c, clamp(select(c, pr, pr == pr), vec4f(0.0), vec4f(64.0)), bl), vec4f(0.0), vec4f(64.0)); } }",
+    "if (pc.w > 0.001) { let pn = pc.xyz / pc.w; let pu = vec2f(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5); let prevNear = max(params.gridParams.w, 0.001); let prevFar = max(params.depthParams.x, prevNear + 0.01); let prevViewZ = prevNear * prevFar / max(prevFar - pn.z * (prevFar - prevNear), 1e-5); let pw = froxelSliceFromViewZ(prevViewZ, f32(dm.z), params.gridParams.w, params.depthParams.x, params.depthParams.y) / f32(dm.z);",
+    "if (all(pu >= vec2f(0.0)) && all(pu <= vec2f(1.0)) && pw >= 0.0 && pw <= 1.0) { let pr = textureSampleLevel(historyTex, linearSamp, vec3f(pu, pw), 0.0); let densityDelta = abs(pr.a - c.a); let densityLimit = max(0.015, max(pr.a, c.a) * 0.35); let lightingDelta = length(pr.rgb - c.rgb); let lightingLimit = max(0.08, max(length(pr.rgb), length(c.rgb)) * 0.6); let historyValid = densityDelta <= densityLimit && lightingDelta <= lightingLimit; let densityAgreement = clamp(1.0 - densityDelta / max(densityLimit, 1e-5), 0.0, 1.0); let lightingAgreement = clamp(1.0 - lightingDelta / max(lightingLimit, 1e-5), 0.0, 1.0); let historyWeight = bl * min(densityAgreement, lightingAgreement) * select(0.0, 1.0, historyValid); o = mix(c, clamp(select(c, pr, pr == pr), vec4f(0.0), vec4f(64.0)), historyWeight); } }",
     "textureStore(accumOut, vec3i(gid), o); }",
   ].join("\n");
 
@@ -226,7 +230,7 @@ const VOL_EXTRA_FLOATS = 24;
         if (disposed || !encoder || !inputView || !depthView || !outputView || !intV) return false;
         const device = resolveDevice();
         ensureComp(device, compOpts?.outputFormat || "rgba16float");
-        const pass = encoder.beginRenderPass({ label: prefix + "composite", colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
+        const pass = encoder.beginRenderPass({ label: prefix + "composite", colorAttachments: [{ view: outputView, loadOp: "dont-care", storeOp: "store" }] });
         pass.setPipeline(cP);
         pass.setBindGroup(0, volBindGroup(device, bgC, cL, [pBuf, inputView, depthView, intV, lSamp], pBuf, lBuf));
         pass.draw(3); pass.end();

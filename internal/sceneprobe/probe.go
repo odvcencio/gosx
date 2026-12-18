@@ -214,24 +214,24 @@ type Probe struct {
 
 	Controls string
 
-	Scene                                                                                                                                    *Probe
-	ParticleBursts, Timelines, ControlZoom, ModelPreparation                                                                                 bool
-	PostEffects, PostFX                                                                                                                      json.RawMessage
-	HTML                                                                                                                                     json.RawMessage `json:"html"`
-	Scene3DRules                                                                                                                             json.RawMessage `json:"scene3dRules"`
-	Scene3DBindings                                                                                                                          json.RawMessage `json:"scene3dBindings"`
-	CSSUniforms                                                                                                                              json.RawMessage `json:"cssUniforms"`
-	ForceWebGL, RequireWebGL, PreferCanvas                                                                                                   bool
-	PreferWebGL                                                                                                                              *bool
-	BackendCaps                                                                                                                              *struct{ Capable []string }
-	Compression                                                                                                                              Presence
-	ShaderWarmup                                                                                                                             WarmupProbe // gate the opt-in warm-up and text atlas chunks
-	TextAtlases                                                                                                                              Presence
-	Materials, Groups, ComputeParticles, InstancedMeshes, Points, Models, InstancedGLBMeshes, Objects, Sprites, Ribbons, WaterSystems, Nodes []Record
-	ComputeGraphs                                                                                                                            []struct{ Enabled *bool }
-	Deformables                                                                                                                              []struct{ Enabled *bool }
-	Animations                                                                                                                               []Clip
-	Environment                                                                                                                              struct {
+	Scene                                                                                                                                            *Probe
+	ParticleBursts, Timelines, ControlZoom, ModelPreparation                                                                                         bool
+	PostEffects, PostFX                                                                                                                              json.RawMessage
+	HTML                                                                                                                                             json.RawMessage `json:"html"`
+	Scene3DRules                                                                                                                                     json.RawMessage `json:"scene3dRules"`
+	Scene3DBindings                                                                                                                                  json.RawMessage `json:"scene3dBindings"`
+	CSSUniforms                                                                                                                                      json.RawMessage `json:"cssUniforms"`
+	ForceWebGL, RequireWebGL, PreferCanvas                                                                                                           bool
+	PreferWebGL                                                                                                                                      *bool
+	BackendCaps                                                                                                                                      *struct{ Capable []string }
+	Compression                                                                                                                                      Presence
+	ShaderWarmup                                                                                                                                     WarmupProbe // gate the opt-in warm-up and text atlas chunks
+	TextAtlases                                                                                                                                      Presence
+	Materials, Groups, ComputeParticles, InstancedMeshes, Points, Models, InstancedGLBMeshes, Objects, Sprites, Ribbons, Splats, WaterSystems, Nodes []Record
+	ComputeGraphs                                                                                                                                    []struct{ Enabled *bool }
+	Deformables                                                                                                                                      []struct{ Enabled *bool }
+	Animations                                                                                                                                       []Clip
+	Environment                                                                                                                                      struct {
 		LazyFields
 		EnvMap            string
 		IBL               IBLTextures
@@ -495,8 +495,10 @@ func (p *Probe) NeedsCrowds() bool {
 }
 
 // NeedsWaterSystems reports whether the scene declares at least one
-// WaterSystems entry, in either accepted props shape. Only such a scene
-// fetches bootstrap-feature-scene3d-webgpu-water.js or
+// WaterSystems entry, in either accepted props shape. This is deliberately
+// independent of NeedsOceanFFT: flat/ordinary water uses the water feature
+// chunks, while only Environment.Ocean.Spectrum opts into ocean-fft.
+// Only such a scene fetches bootstrap-feature-scene3d-webgpu-water.js or
 // bootstrap-feature-scene3d-control-forms.js.
 func (p *Probe) NeedsWaterSystems() bool {
 	return p != nil && (len(p.WaterSystems) > 0 || p.Scene.NeedsWaterSystems())
@@ -507,6 +509,70 @@ func (p *Probe) NeedsWaterSystems() bool {
 // bootstrap-feature-scene3d-ribbon.js.
 func (p *Probe) NeedsRibbons() bool {
 	return p != nil && (len(p.Ribbons) > 0 || p.Scene.NeedsRibbons())
+}
+
+// NeedsSplats reports whether the scene declares Gaussian splats directly or
+// as SceneIR splat nodes, in either accepted props shape.
+func (p *Probe) NeedsSplats() bool {
+	if p == nil {
+		return false
+	}
+	if len(p.Splats) > 0 {
+		return true
+	}
+	for _, node := range p.Nodes {
+		if strings.EqualFold(strings.TrimSpace(node.Kind), "splat") {
+			return true
+		}
+	}
+	return p.Scene.NeedsSplats()
+}
+
+// NeedsNeuralML reports whether the scene opts into neural rendering or
+// denoising features, including relit splats, in either accepted props shape.
+func (p *Probe) NeedsNeuralML() bool {
+	if p == nil {
+		return false
+	}
+	for _, raw := range []json.RawMessage{p.GI, p.PathTracer, p.Environment.GI, p.Environment.PathTracer} {
+		if hasNeuralMLToggle(raw) {
+			return true
+		}
+	}
+	for _, record := range append(append([]Record(nil), p.Splats...), p.Nodes...) {
+		kind := strings.ToLower(strings.TrimSpace(record.Kind))
+		if kind == "relit" || kind == "relit-splat" || kind == "relitsplat" {
+			return true
+		}
+	}
+	return p.Scene.NeedsNeuralML()
+}
+
+func hasNeuralMLToggle(raw json.RawMessage) bool {
+	if len(raw) == 0 || string(raw) == "null" {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return false
+	}
+	for key, value := range fields {
+		normalized := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(key, "-", ""), "_", ""))
+		switch normalized {
+		case "neuraldenoise", "nrcenabled", "neuralbrdf", "neuralbrdfenabled", "neuralibl", "neuraliblenabled":
+			var enabled bool
+			if json.Unmarshal(value, &enabled) == nil && enabled {
+				return true
+			}
+			if len(value) > 0 && string(value) != "false" && string(value) != "null" && string(value) != `""` {
+				return true
+			}
+		}
+		if hasNeuralMLToggle(value) {
+			return true
+		}
+	}
+	return false
 }
 
 // NeedsDeformable reports whether the scene declares at least one enabled
@@ -532,10 +598,11 @@ func (p *Probe) NeedsClusteredLighting() bool {
 	return p != nil && (p.Environment.ClusteredLighting || p.Scene.NeedsClusteredLighting())
 }
 
-// NeedsOceanFFT reports whether the scene's ocean carries a wave spectrum, in
-// either accepted props shape. Only such a scene fetches the spectral ocean chunk.
+// NeedsOceanFFT reports whether the scene's ocean carries an active wave
+// spectrum, in either accepted props shape. Falsy spectrum placeholders (such
+// as false or 0) do not opt into spectral simulation.
 func (p *Probe) NeedsOceanFFT() bool {
-	return p != nil && (p.Environment.Ocean.Spectrum.NonNull || p.Scene.NeedsOceanFFT())
+	return p != nil && (p.Environment.Ocean.Spectrum.Truthy || p.Scene.NeedsOceanFFT())
 }
 
 // NeedsElioGraphs reports whether the scene uses any Elio pass graph (either an

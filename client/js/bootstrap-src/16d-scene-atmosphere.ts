@@ -173,7 +173,10 @@ function sceneAtmospherePostUniforms(effect,ctx,webgpu,out) {
   return out;
 }
 
-// AgX's log-exposure fit and Rec2020 matrices follow the public three.js /
-// Filament formulation. Output here is linear sRGB; the post pass encodes once.
-// https://github.com/mrdoob/three.js/blob/dev/src/renderers/shaders/ShaderChunk/tonemapping_pars_fragment.glsl.js
-function sceneAgXSource(kind) { const g = kind === "glsl", v = g ? "vec3" : "vec3f", d = g ? "vec3 " : "let ", z = v + "(0.0)", o = v + "(1.0)", m = (a, b, c) => g ? `mat3(${a},${b},${c})` : `mat3x3f(vec3f(${a}),vec3f(${b}),vec3f(${c}))`; return `${g ? "vec3 gosxAgX(vec3 color)" : "fn gosxAgX(color: vec3f) -> vec3f"} {\n${d}c=${m("0.544812080,0.140419345,0.088817138","0.373797444,0.754107783,0.178859755","0.081380964,0.105396747,0.732315427")}*max(color,${z});\n${d}x=clamp((log2(max(c,${v}(1e-10)))+12.47393)/16.5,${z},${o});\n${d}y=((((15.5*x-40.14)*x+31.96)*x-6.868)*x+0.4298)*x*x+0.1191*x-0.00232;\n${d}display=${m("1.127100582,-0.141329763,-0.141329763","-0.110606643,1.157823702,-0.110606643","-0.016493939,-0.016493939,1.251936407")}*y;\nreturn clamp(${m("1.6605,-0.1246,-0.0182","-0.5876,1.1329,-0.1006","-0.0728,-0.0083,1.1187")}*pow(max(display,${z}),${v}(2.2)),${z},${o});\n}`; }
+// Keep the atmosphere shader's AgX fit aligned with the compose-present curve.
+// Output here is linear sRGB; the post pass encodes once.
+function sceneAgXSource(kind) {
+  const g = kind === "glsl", v = g ? "vec3" : "vec3f", d = g ? "vec3 " : "let ", z = v + "(0.0)", one = v + "(1.0)";
+  const vec = (...values) => `${v}(${values.join(",")})`;
+  return `${g ? "vec3 gosxAgX(vec3 color)" : "fn gosxAgX(color: vec3f) -> vec3f"} {\n${d}a=max(color,${z});\n${d}c=${vec(`dot(${vec("0.8425","0.0784","0.0792")},a)`,`dot(${vec("0.0423","0.8785","0.0792")},a)`,`dot(${vec("0.0424","0.0784","0.8791")},a)`)};\n${d}x=clamp((log2(max(c,${v}(1e-4)))+12.47393)/16.5,${z},${one});\n${d}y=((((15.5*x-40.14)*x+31.96)*x-6.868)*x+0.4298)*x*x+0.1191*x-0.0023;\n${d}o=${vec(`dot(${vec("1.1969","-0.0980","-0.0990")},y)`,`dot(${vec("-0.0529","1.1519","-0.0990")},y)`,`dot(${vec("-0.0530","-0.0980","1.1511")},y)`)};\nreturn pow(max(o,${z}),${v}(2.2));\n}`;
+}

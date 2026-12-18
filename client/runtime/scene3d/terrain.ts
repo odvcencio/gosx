@@ -221,12 +221,14 @@ function sceneTerrainRanges(model: any, viewportHeight: number, fovDegrees: numb
   return out;
 }
 
-// sceneTerrainPlanes extracts the left, right, bottom and top clip planes from
+// sceneTerrainPlanes extracts the left, right, bottom, top, near and far clip planes from
 // a column-major view-projection matrix. They are the same for GL and WebGPU
 // depth conventions, which differ only in the z row.
 function sceneTerrainPlanes(m: ArrayLike<number>, out: Float64Array): Float64Array {
-  for (let p = 0; p < 4; p++) {
-    const row = p >> 1, sign = p & 1 ? -1 : 1;
+  for (let p = 0; p < 6; p++) {
+    let row: number, sign: number;
+    if (p < 4) { row = p >> 1; sign = p & 1 ? -1 : 1; }
+    else { row = 2; sign = p === 4 ? 1 : -1; }
     for (let c = 0; c < 4; c++) out[p * 4 + c] = m[c * 4 + 3] + sign * m[c * 4 + row];
   }
   return out;
@@ -234,7 +236,7 @@ function sceneTerrainPlanes(m: ArrayLike<number>, out: Float64Array): Float64Arr
 
 function sceneTerrainBoxVisible(planes: Float64Array | null, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
   if (!planes) return true;
-  for (let p = 0; p < 4; p++) {
+  for (let p = 0; p < 6; p++) {
     const a = planes[p * 4], b = planes[p * 4 + 1], c = planes[p * 4 + 2], d = planes[p * 4 + 3];
     if (a * (a >= 0 ? x1 : x0) + b * (b >= 0 ? y1 : y0) + c * (c >= 0 ? z1 : z0) + d < 0) return false;
   }
@@ -248,16 +250,18 @@ function sceneTerrainSphereBox(eye: any, radius: number, x0: number, y0: number,
 
 // sceneTerrainSelect walks the quadtree (CDLOD) and writes one patch record
 // per drawn quarter node into out. It returns the patch count.
-function sceneTerrainSelect(model: any, eye: any, planes: Float64Array | null, ranges: Float64Array, out: Float32Array): number {
-  const state = { model, eye, planes, ranges, out, count: 0, max: Math.floor(out.length / 4) };
+function sceneTerrainSelect(model: any, eye: any, planes: Float64Array | null, ranges: Float64Array, out: Float32Array, status?: any): number {
+  const state = { model, eye, planes, ranges, out, count: 0, max: Math.floor(out.length / 4), overflow: false };
   sceneTerrainSelectNode(state, model.levels - 1, 0, 0);
+  if (status) status.overflow = state.overflow;
   return state.count;
 }
 
 function sceneTerrainEmit(state: any, level: number, a: number, b: number, quadrant: number): void {
   const model = state.model, half = model.nodeSize[level] / 2;
   const qa = 2 * a + (quadrant & 1), qb = 2 * b + (quadrant >> 1);
-  if (qa * half >= model.sizeX || qb * half >= model.sizeZ || state.count >= state.max) return;
+  if (qa * half >= model.sizeX || qb * half >= model.sizeZ) return;
+  if (state.count >= state.max) { state.overflow = true; return; }
   const scale = Math.pow(2, level), o = state.count * 4;
   state.out[o] = qa * SCENE_TERRAIN_PATCH_QUADS * scale;
   state.out[o + 1] = qb * SCENE_TERRAIN_PATCH_QUADS * scale;
@@ -389,14 +393,34 @@ function sceneTerrainFrame(res: any, model: any, camera: any, viewProj: ArrayLik
   if (!res.patches) {
     res.patches = new Float32Array(SCENE_TERRAIN_MAX_PATCHES * 4);
     res.ranges = new Float64Array(SCENE_TERRAIN_MAX_LEVELS);
-    res.planes = new Float64Array(16);
+    res.planes = new Float64Array(24);
   }
   const started = typeof performance !== "undefined" ? performance.now() : 0;
   const pixelError = sceneTerrainNumber(model.ir.pixelError, 1) * pixelScale;
   sceneTerrainRanges(model, viewportHeight, camera && camera.fov, pixelError, res.ranges);
   const eye = { x: sceneTerrainNumber(camera && camera.x, 0), y: sceneTerrainNumber(camera && camera.y, 0), z: sceneTerrainNumber(camera && camera.z, 0) };
   const planes = viewProj && viewProj.length >= 16 ? sceneTerrainPlanes(viewProj, res.planes) : null;
-  res.count = sceneTerrainSelect(model, eye, planes, res.ranges, res.patches);
+  res.count = sceneTerrainSelect(model, eye, planes, res.ranges, res.patches, res);
+  // Adapt the LOD globally until the selected set fits; keep the finest fitting
+  // factor so crossing the cap changes detail continuously instead of dropping patches.
+  if (res.overflow) {
+    const base = res.ranges.slice(0, model.levels - 1);
+    let coarse = 0, fine = 1, best = 0;
+    for (let retry = 0; retry < 14; retry++) {
+      const factor = (coarse + fine) * 0.5;
+      for (let level = 0; level < base.length; level++) res.ranges[level] = base[level] * factor;
+      res.count = sceneTerrainSelect(model, eye, planes, res.ranges, res.patches, res);
+      if (res.overflow) fine = factor; else { coarse = factor; best = factor; }
+    }
+    for (let level = 0; level < base.length; level++) res.ranges[level] = base[level] * best;
+    res.count = sceneTerrainSelect(model, eye, planes, res.ranges, res.patches, res);
+    // At the zero-range limit only nodes containing the eye refine; this is
+    // the coarsest complete fallback and keeps visible terrain under the cap.
+    if (res.overflow) {
+      for (let level = 0; level < base.length; level++) res.ranges[level] = 0;
+      res.count = sceneTerrainSelect(model, eye, planes, res.ranges, res.patches, res);
+    }
+  }
   res.selectMS = typeof performance !== "undefined" ? performance.now() - started : 0;
   return res.count;
 }

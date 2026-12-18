@@ -42,7 +42,8 @@ struct Params {
     let mDims = vec2i(textureDimensions(moverTex));
     let m = textureLoad(moverTex, clamp(vec2i(uv * vec2f(mDims)), vec2i(0), mDims - vec2i(1)), 0);
     let surfaceW = (P.viewProj * vec4f(world.xyz, 1.0)).w;
-    if (m.a < 0.0 && abs(m.b - surfaceW) <= 0.02 * abs(surfaceW) + 0.02) { v = m.xy; }
+    let moverDepthMatch = m.b >= 0.0 && m.b <= 1.0 && abs(m.b - depth) <= 0.02 * abs(depth) + 0.02;
+    if (m.a < 0.0 && (moverDepthMatch || abs(m.b - surfaceW) <= 0.02 * abs(surfaceW) + 0.02)) { v = m.xy; }
   }
   var vp = v * P.size.xy * P.settings.x;
   let len = length(vp);
@@ -51,7 +52,7 @@ struct Params {
   return vec4f(vp, -dot(world.xyz - P.eye.xyz, P.forward.xyz), 1.0); // view-space z: negative in front, as the gather expects
 }`;
 
-  function tileWGSL(tile: number): string {
+  function tileFragmentWGSL(tile: number): string {
     return FULLSCREEN + `
 @group(0) @binding(0) var velTex: texture_2d<f32>;
 @fragment fn fs(in: VOut) -> @location(0) vec2f {
@@ -68,6 +69,27 @@ struct Params {
     }
   }
   return best;
+}`;
+  }
+
+  function tileWGSL(tile: number): string {
+    return `
+@group(0) @binding(0) var velTex: texture_2d<f32>;
+@group(0) @binding(1) var tileOut: texture_storage_2d<rg32float, write>;
+var<workgroup> best: array<vec2f, 256>;
+@compute @workgroup_size(16, 16) fn tileMax(@builtin(local_invocation_index) index: u32, @builtin(workgroup_id) group: vec3u) {
+  let dims = vec2i(textureDimensions(velTex)); let base = vec2i(group.xy) * ${tile};
+  var chosen = vec2f(0.0);
+  for (var sample = index; sample < ${tile}u * ${tile}u; sample += 256u) {
+    let p = base + vec2i(sample % ${tile}u, sample / ${tile}u);
+    if (p.x < dims.x && p.y < dims.y) { let v = textureLoad(velTex, p, 0).xy; if (dot(v, v) > dot(chosen, chosen)) { chosen = v; } }
+  }
+  best[index] = chosen; workgroupBarrier();
+  for (var stride = 128u; stride > 0u; stride /= 2u) {
+    if (index < stride && dot(best[index + stride], best[index + stride]) > dot(best[index], best[index])) { best[index] = best[index + stride]; }
+    workgroupBarrier();
+  }
+  if (index == 0u) { textureStore(tileOut, vec2i(group.xy), vec4f(best[0], 0.0, 0.0)); }
 }`;
   }
 
@@ -111,8 +133,9 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
   let pos = vec2f(px) + 0.5;
   let jitter = fract(52.9829189 * fract(dot(in.pos.xy, vec2f(0.06711056, 0.00583715)))) - 0.5;
   let extent = max(0.25, abs(zX) * 0.1);
-  var sum = c0 * (1.0 / max(lenX, 1.0) * f32(SAMPLES) / 40.0);
-  var weight = (1.0 / max(lenX, 1.0) * f32(SAMPLES) / 40.0);
+  let w0 = 1.0 / max(lenX, 0.5) * f32(SAMPLES) / 40.0;
+  var sum = c0 * w0;
+  var weight = w0;
   for (var i = 0; i < SAMPLES; i++) {
     let t = (f32(i) + 0.5 + jitter * 0.5) / f32(SAMPLES) * 2.0 - 1.0;
     // Alternate between the neighborhood's dominant velocity and this pixel's own.
@@ -124,7 +147,8 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
     let f = softDepth(zX, zY, extent);   // Y in front of X
     let b = softDepth(zY, zX, extent);   // Y behind X
     let lenY = length(vY);
-    let alpha = f * cone(dist, lenY) + b * cone(dist, lenX) + cylinder(dist, lenY) * cylinder(dist, lenX) * 2.0;
+    let align = select(1.0, 0.35 + 0.65 * abs(dot(normalize(vY), normalize(dir))), lenY >= 0.5 && length(dir) >= 0.5);
+    let alpha = (f * cone(dist, lenY) + b * cone(dist, lenX) + cylinder(dist, lenY) * cylinder(dist, lenX) * 2.0) * align;
     sum = sum + textureLoad(colorTex, q, 0) * alpha;
     weight = weight + alpha;
   }
@@ -178,11 +202,11 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
       if (targets && targets.w === w && targets.h === h && targets.tile === tile) return targets;
       destroyTargets();
       const tw = Math.ceil(w / tile), th = Math.ceil(h / tile);
-      const make = (width: number, height: number, format: string) => {
-        const texture = device.createTexture({ size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+      const make = (width: number, height: number, format: string, extraUsage = 0) => {
+        const texture = device.createTexture({ size: [width, height], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | extraUsage });
         return { texture, view: texture.createView() };
       };
-      targets = { w, h, tile, velocity: make(w, h, "rgba16float"), tileMax: make(tw, th, "rg16float"), neighbor: make(tw, th, "rg16float") };
+      targets = { w, h, tile, velocity: make(w, h, "rgba16float"), tileMax: make(tw, th, "rg32float", GPUTextureUsage.STORAGE_BINDING), neighbor: make(tw, th, "rg16float") };
       return targets;
     }
     function destroyTargets(): void {
@@ -193,7 +217,7 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
     }
 
     function draw(encoder: any, label: string, target: any, pipe: any, group: any): void {
-      const pass = encoder.beginRenderPass({ label, colorAttachments: [{ view: target, loadOp: "clear", clearValue: { r: 0, g: 0, b: 0, a: 0 }, storeOp: "store" }] });
+      const pass = encoder.beginRenderPass({ label, colorAttachments: [{ view: target, loadOp: "dont-care", storeOp: "store" }] });
       pass.setPipeline(pipe); pass.setBindGroup(0, group); pass.draw(3); pass.end();
     }
 
@@ -223,11 +247,28 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
         const unf = (n: number) => layout("tex" + n, Array.from({ length: n }, (_v, i) => tex(i)));
         const velGroup = cachedBG("vel", velBGL, [paramsRes, depthView, moverView || dummyView]);
         draw(encoder, "gosx-motion-velocity", t.velocity.view, pipeline("velocity:" + format, VELOCITY_WGSL, velBGL, "rgba16float"), velGroup);
-        const tileBGL = unf(1);
-        draw(encoder, "gosx-motion-tilemax", t.tileMax.view, pipeline("tile:" + plan.tile, tileWGSL(plan.tile), tileBGL, "rg16float"),
-          cachedBG("tile", tileBGL, [t.velocity.view]));
-        draw(encoder, "gosx-motion-neighbor", t.neighbor.view, pipeline("neighbor", NEIGHBOR_WGSL, tileBGL, "rg16float"),
-          cachedBG("neighbor", tileBGL, [t.tileMax.view]));
+        if (typeof device.createComputePipeline === "function" && typeof encoder.beginComputePass === "function") {
+          const tileBGL = layout("tile-compute", [
+            { binding: 0, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: "unfilterable-float" } },
+            { binding: 1, visibility: GPUShaderStage.COMPUTE, storageTexture: { access: "write-only", format: "rg32float", viewDimension: "2d" } },
+          ]);
+          let tilePipe = pipelines.get("tile:" + plan.tile);
+          if (!tilePipe) {
+            const module = device.createShaderModule({ label: "gosx-motion-blur:tile", code: tileWGSL(plan.tile) });
+            tilePipe = device.createComputePipeline({ label: "gosx-motion-blur:tile", layout: device.createPipelineLayout({ bindGroupLayouts: [tileBGL] }), compute: { module, entryPoint: "tileMax" } });
+            pipelines.set("tile:" + plan.tile, tilePipe);
+          }
+          const tilePass = encoder.beginComputePass({ label: "gosx-motion-tilemax" });
+          tilePass.setPipeline(tilePipe); tilePass.setBindGroup(0, cachedBG("tile", tileBGL, [t.velocity.view, t.tileMax.view]));
+          tilePass.dispatchWorkgroups(Math.ceil(width / plan.tile), Math.ceil(height / plan.tile)); tilePass.end();
+        } else {
+          const tileFragBGL = unf(1);
+          draw(encoder, "gosx-motion-tilemax", t.tileMax.view, pipeline("tile-frag:" + plan.tile, tileFragmentWGSL(plan.tile), tileFragBGL, "rg16float"),
+            cachedBG("tile-frag", tileFragBGL, [t.velocity.view]));
+        }
+        const neighborBGL = layout("neighbor", [tex(0)]);
+        draw(encoder, "gosx-motion-neighbor", t.neighbor.view, pipeline("neighbor", NEIGHBOR_WGSL, neighborBGL, "rg16float"),
+          cachedBG("neighbor", neighborBGL, [t.tileMax.view]));
         const gatherBGL = unf(3);
         draw(encoder, "gosx-motion-gather", output, pipeline("gather:" + plan.tile + ":" + plan.samples + ":" + format, gatherWGSL(plan.tile, plan.samples), gatherBGL, format),
           cachedBG("gather", gatherBGL, [input, t.velocity.view, t.neighbor.view]));

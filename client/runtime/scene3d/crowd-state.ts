@@ -270,10 +270,10 @@ function sceneCrowdUniforms(ir: any, store: any, bake: any, model: Float32Array,
 // Frustum planes (a, b, c, d) from a column-major view-projection matrix.
 function sceneCrowdPlanes(m: any, out: Float64Array): Float64Array {
   const rows = [0, 1, 2, 3].map(function(i: number) { return [m[i], m[4 + i], m[8 + i], m[12 + i]]; });
-  const combos = [[0, 1], [0, -1], [1, 1], [1, -1], [2, 1], [2, -1]];
+  const combos = [[0, 1], [0, -1], [1, 1], [1, -1], [2, -1], [2, -1]];
   for (let p = 0; p < 6; p++) {
     const r = rows[combos[p][0]], sign = combos[p][1];
-    const a = rows[3][0] + sign * r[0], b = rows[3][1] + sign * r[1], c = rows[3][2] + sign * r[2], d = rows[3][3] + sign * r[3];
+    const a = p === 4 ? r[0] : rows[3][0] + sign * r[0], b = p === 4 ? r[1] : rows[3][1] + sign * r[1], c = p === 4 ? r[2] : rows[3][2] + sign * r[2], d = p === 4 ? r[3] : rows[3][3] + sign * r[3];
     const len = Math.hypot(a, b, c) || 1;
     out[p * 4] = a / len; out[p * 4 + 1] = b / len; out[p * 4 + 2] = c / len; out[p * 4 + 3] = d / len;
   }

@@ -60,7 +60,7 @@
   var rb: Uint8Array, ro = 0, rdv: DataView;
   var rNeed = (n: number) => { if (n > rb.length - ro) errR("truncated data"); };
   var rU16 = () => (rNeed(2), rb[ro++] | (rb[ro++] << 8));
-  var rOpen = (input: any, kind: string) => { rb = toBytes(input, kind); rdv = getDV(rb); ro = 0; rNeed(6); };
+  var rOpen = (input: any, kind: string) => { rb = toBytes(input, kind); rdv = getDV(rb); frameDV = null; ro = 0; rNeed(6); };
   var rStr = (cache: any) => {
     var length = rU16();
     if (!length) errT("invalid ID");
@@ -154,6 +154,7 @@
       batches.push(batchEntry);
     }
     if (ro !== bytes.length) errR("trailing data");
+    frameDV = null;
     return batches;
   }
 

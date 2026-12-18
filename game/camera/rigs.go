@@ -304,6 +304,9 @@ type SpringArm struct {
 	// RecoverySmoothTime smooths arm extension back toward Distance when clear.
 	RecoverySmoothTime float64
 	FOV                float64
+	// HardCollisionClamp overrides MinDistance when sweep geometry intrudes closer
+	// than MinDistance. False preserves legacy MinDistance clamping.
+	HardCollisionClamp bool
 
 	// Sweep probes along the unit direction from pivot up to maxDist with
 	// ProbeRadius. It returns (hitDistance, true) when geometry blocks the arm.
@@ -354,14 +357,22 @@ func (s *SpringArm) Update(dt float64) Pose {
 
 	armDir := Direction(s.Yaw, s.Pitch)
 	targetDist := desiredDist
+	var collisionLimit float64
+	obstructed := false
 	if s.Sweep != nil {
 		if hitDist, hit := s.Sweep(s.pivot, armDir, desiredDist, math.Max(0, s.ProbeRadius)); hit && finite(hitDist) {
 			clamped := hitDist - math.Max(0, s.CollisionMargin)
-			if clamped < minDist {
-				clamped = minDist
-			}
-			if clamped < targetDist {
-				targetDist = clamped
+			if s.HardCollisionClamp {
+				collisionLimit = math.Min(desiredDist, math.Max(0, clamped))
+				targetDist = collisionLimit
+				obstructed = true
+			} else {
+				if clamped < minDist {
+					clamped = minDist
+				}
+				if clamped < targetDist {
+					targetDist = clamped
+				}
 			}
 		}
 	}
@@ -376,7 +387,12 @@ func (s *SpringArm) Update(dt float64) Pose {
 	} else {
 		s.curDist, s.distVel = SmoothDamp(s.curDist, targetDist, s.distVel, s.RecoverySmoothTime, dt)
 	}
-	if s.curDist < minDist {
+	if s.HardCollisionClamp && obstructed {
+		if s.curDist > collisionLimit {
+			s.curDist = collisionLimit
+			s.distVel = 0
+		}
+	} else if s.curDist < minDist {
 		s.curDist = minDist
 	}
 

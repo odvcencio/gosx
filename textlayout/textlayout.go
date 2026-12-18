@@ -313,7 +313,7 @@ func Prepare(text string, opts PrepareOptions) Prepared {
 		if word.Len() == 0 {
 			return
 		}
-		tokens = append(tokens, appendWordRunTokens(word.String(), wordByteStart, wordRuneStart)...)
+		tokens = appendWordRunTokens(tokens, word.String(), wordByteStart, wordRuneStart)
 		word.Reset()
 		wordByteStart = -1
 		wordRuneStart = -1
@@ -532,12 +532,11 @@ func Measure(prepared Prepared, measurer BatchMeasurer, font string) (Measured, 
 	return measured, nil
 }
 
-func appendWordRunTokens(text string, byteStart, runeStart int) []Token {
+func appendWordRunTokens(out []Token, text string, byteStart, runeStart int) []Token {
 	if text == "" {
-		return nil
+		return out
 	}
 
-	out := make([]Token, 0, utf8.RuneCountInString(text)+2)
 	byteOffset := byteStart
 	runeOffset := runeStart
 	havePending := false
@@ -621,26 +620,23 @@ func appendWordRunTokens(text string, byteStart, runeStart int) []Token {
 }
 
 func expandPreparedTokens(tokens []Token) []Token {
-	if len(tokens) == 0 {
-		return nil
-	}
 	expanded := make([]Token, 0, len(tokens))
 	for _, token := range tokens {
-		expanded = append(expanded, expandPreparedToken(token)...)
+		expanded = appendPreparedToken(expanded, token)
 	}
 	return expanded
 }
 
-func expandPreparedToken(token Token) []Token {
+func appendPreparedToken(expanded []Token, token Token) []Token {
 	if token.Kind == TokenNewline || token.Kind == TokenTab || token.Kind == TokenSoftHyphen || token.Kind == TokenBreak || token.Text == "" {
-		return []Token{token}
+		return append(expanded, token)
 	}
 	if utf8.RuneCountInString(token.Text) <= 1 {
-		return []Token{token}
+		return append(expanded, token)
 	}
 
 	graphemes := uniseg.NewGraphemes(token.Text)
-	expanded := make([]Token, 0, utf8.RuneCountInString(token.Text))
+	start := len(expanded)
 	byteOffset := token.ByteStart
 	runeOffset := token.RuneStart
 	for graphemes.Next() {
@@ -658,8 +654,8 @@ func expandPreparedToken(token Token) []Token {
 		byteOffset += byteLen
 		runeOffset += runeLen
 	}
-	if len(expanded) == 0 {
-		return []Token{token}
+	if len(expanded) == start {
+		expanded = append(expanded, token)
 	}
 	return expanded
 }
