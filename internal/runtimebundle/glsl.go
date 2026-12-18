@@ -133,12 +133,12 @@ func shaderFunctions(tokens []shaderToken, wgsl bool) []shaderFunction {
 
 // A substitution can expand to the name of a parameter or local. Its value
 // is opaque to the packer, so preserve the entire shader in that case.
-func interpolatesWGSLBody(source string, substitutions []int) bool {
+func interpolatesShaderBody(source string, substitutions []int, wgsl bool) bool {
 	if len(substitutions) == 0 {
 		return false
 	}
 	tokens := shaderTokens(source)
-	for _, fn := range shaderFunctions(tokens, true) {
+	for _, fn := range shaderFunctions(tokens, wgsl) {
 		for _, offset := range substitutions {
 			if offset >= tokens[fn.body].end && offset < tokens[fn.end].start {
 				return true
@@ -407,7 +407,7 @@ func packBuiltinShaders(code string, wgsl bool) string {
 			// An array splice is just as opaque as a template substitution.
 			// Do not rename a light-loop variable out from under code inserted
 			// by a sibling literal, helper or spread from a different module.
-			if wgsl && kind == "array" {
+			if kind == "array" {
 				for i := 0; i < int(node.NamedChildCount()); i++ {
 					child := node.NamedChild(i)
 					switch child.Type(grammar) {
@@ -423,7 +423,7 @@ func packBuiltinShaders(code string, wgsl bool) string {
 			}
 			if kind == "string" || kind == "template_string" {
 				start, end, value := shaderLiteral(bytes, node, grammar)
-				if wgsl && kind == "template_string" {
+				if kind == "template_string" {
 					for i := 0; i < int(node.ChildCount()); i++ {
 						child := node.Child(i)
 						if child.Type(grammar) == "template_substitution" {
@@ -441,7 +441,7 @@ func packBuiltinShaders(code string, wgsl bool) string {
 			}
 		}
 		gather(constant)
-		if interpolatesWGSLBody(joined.String(), substitutions) {
+		if interpolatesShaderBody(joined.String(), substitutions, wgsl) {
 			continue
 		}
 		for _, piece := range pieces {
