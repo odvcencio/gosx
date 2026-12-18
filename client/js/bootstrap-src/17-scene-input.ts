@@ -749,7 +749,7 @@
     return closest;
   }
 
-  function sceneRaycastPickGroup(ray, objects, positions, indexOffset, uvs) {
+  function sceneRaycastPickGroup(ray, objects, positions, indexOffset, uvs, allowObject) {
     if (!Array.isArray(objects) || !objects.length) {
       return null;
     }
@@ -764,7 +764,7 @@
         // agents, which the record builds on demand, and report the hit
         // against the batch record's slot.
         if (obj.pickable === false || obj.viewCulled || typeof obj.crowdPickRecords !== "function") continue;
-        var crowdHit = sceneRaycastPickGroup(ray, obj.crowdPickRecords(), positions, 0, uvs);
+        var crowdHit = sceneRaycastPickGroup(ray, obj.crowdPickRecords(), positions, 0, uvs, allowObject);
         if (crowdHit && (!closest || crowdHit.distance < closest.distance)) {
           crowdHit.index = safeIndexOffset + i;
           closest = crowdHit;
@@ -772,7 +772,7 @@
         continue;
       }
 
-      if (!sceneObjectAllowsPointerPick(obj)) continue;
+      if (allowObject ? !allowObject(obj) || obj.pickable === false : !sceneObjectAllowsPointerPick(obj)) continue;
       if (obj.viewCulled) continue;
 
       // Broad phase: AABB test.
@@ -1073,6 +1073,13 @@
   }
 
   function sceneBundlePointerDragTarget(bundle, point, width, height) {
+    // Solid meshes have triangle positions in worldMeshPositions. The
+    // projected-segment fallback only sees the separate line-list stream.
+    if (bundle && bundle.camera && bundle.meshObjects && bundle.meshObjects.length) {
+      const ray = sceneScreenToRay(point.x, point.y, width, height, bundle.camera);
+      const hit = sceneRaycastPickGroup(ray, bundle.meshObjects, bundle.worldMeshPositions, 0, bundle.worldMeshUVs, sceneObjectAllowsPointerDrag);
+      if (hit) return hit;
+    }
     return sceneBundlePointerTarget(bundle, point, width, height, sceneObjectAllowsPointerDrag);
   }
 

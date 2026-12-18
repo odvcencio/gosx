@@ -23,6 +23,7 @@ const release = option("release");
 const scale = Number(option("scale") || 1);
 const extra = Number(option("extra") || 0);
 const cutouts = process.argv.includes("--cutouts");
+const thin = process.argv.includes("--thin");
 const solar = process.argv.includes("--sky");
 const movers = process.argv.includes("--motion");
 const passes = process.argv.includes("--passes") || movers;
@@ -31,6 +32,7 @@ const optics = process.argv.includes("--optics");
 assert.ok(!optics || (!passes && !release && !process.argv.includes("--glb-only")), "Run the material comparison independently");
 assert.ok(!solar || (!passes && !optics && !release && !process.argv.includes("--glb-only")), "Run sky lighting alone");
 assert.ok(!cutouts || (!solar && !passes && !optics && !release && !process.argv.includes("--glb-only")), "Run cutouts alone");
+assert.ok(!thin || (!cutouts && !solar && !passes && !optics && !release && !process.argv.includes("--glb-only")), "Run thin surfaces alone");
 const profile = process.argv.includes("--profile");
 if (profile) assert.ok(!release && out && !software, "Profiling needs a hardware diagnostics directory");
 assert.ok(Number.isInteger(scale) && scale >= 1 && scale <= 6);
@@ -53,7 +55,7 @@ const camera = { x: 0, y: 0, z: 6, fov: 60, near: 0.1, far: 100, rotationX: 0, r
 const materialURL = "/models/scene3d-brdf-velvet-q8.mll";
 const skyURL = "/models/scene3d-sky-ibl-q8.mll";
 const origin = "http://localhost";
-type Mode = "sh" | "area" | "sun-mask" | "spot-mask" | "sky" | "fly" | "drag" | "surface" | "bare" | "coated" | "detailed" | "no-intensity" | ImportMode;
+type Mode = "thin" | "sh" | "area" | "sun-mask" | "spot-mask" | "sky" | "fly" | "drag" | "surface" | "bare" | "coated" | "detailed" | "no-intensity" | ImportMode;
 function manifest(gpu: boolean, mode: Mode) {
   const surface = mode === "surface" || (optics && mode !== "area" && mode !== "sh");
   const objects: any[] = [{
@@ -113,6 +115,12 @@ function manifest(gpu: boolean, mode: Mode) {
         color: "#ebebeb", roughness: 0.25, metalness: 1 });
     lights.splice(0, lights.length, { id: "strip", kind: "rect-area", x: 0, y: 0, z: 3, width: 3.8, height: 0.38,
       directionX: 0, directionY: 0, directionZ: -1, color: "#ffffff", intensity: 2 });
+  }
+  if (thin) {
+    objects.splice(0, objects.length, { id: "target", kind: "box", width: 3, height: 3, depth: 0.02,
+      material: "standard", color: "#090909", metalness: 0, roughness: 1, diffuseTransmission: 0 });
+    lights.splice(0, lights.length, { id: "back", kind: "directional", directionX: 0, directionY: 0,
+      directionZ: 1, color: "#ffffff", intensity: 2 });
   }
   if (cutouts) {
     const spot = mode === "spot-mask";
@@ -177,7 +185,7 @@ async function loadRoute(page: any, gpu: boolean, mode: Mode, evidence: any) {
     `<body><div id="scene" width="${width}" height="${height}"></div><script id="gosx-manifest" type="application/json">` +
     JSON.stringify(doc) + '</script><script src="/host-compat.js"></script>' +
     '<script data-gosx-script="bootstrap" data-gosx-scene3d-hair-sss-url="/bootstrap-feature-scene3d-hair-sss.js" ' +
-    (mode === "cubic" || mode === "area" || mode === "sh" || movers || solar || cutouts ? 'data-gosx-scene3d-command-url="/bootstrap-feature-scene3d-command.js" ' : "") +
+    (mode === "cubic" || mode === "area" || mode === "sh" || movers || solar || cutouts || thin ? 'data-gosx-scene3d-command-url="/bootstrap-feature-scene3d-command.js" ' : "") +
     (passes ? ["postfx-webgpu", "postfx-webgl", "depthfx", "smaa"].map(name =>
       `data-gosx-scene3d-${name}-url="/bootstrap-feature-scene3d-${name}.js" `).join("") : "") +
     'data-gosx-scene3d-neural-ml-url="/bootstrap-feature-scene3d-neural-ml.js" src="/bootstrap.js"></script></body></html>';
@@ -583,6 +591,50 @@ function compareImages(page: any, x: string, y: string) {
 
 // The box is outside the center crop. The only part of its image that
 // reaches the receiver is its shadow. Change only coverage between frames.
+async function thinSurface(page: any, evidence: any) {
+  async function read(name: string, data?: any) {
+    if (data) await presentChange(page, () => page.evaluate(async (values: any) => {
+      const w = window as any;
+      await w.probe.h.applyCommands([{ kind: 2, objectId: "target", data: values }]);
+      const obj = w.probe.mount.__gosxScene3DState.objects.get("target");
+      if (obj.diffuseTransmission !== values.diffuseTransmission) throw new Error("Thin material was not updated");
+    }, data));
+    await settle(page);
+    const png = await page.screenshot({ clip: { x: 264, y: 124, width: 112, height: 112 } });
+    if (out) fs.writeFileSync(path.join(out, evidence.backend + "-thin-" + name + ".png"), png);
+    return page.evaluate(async (data: string) => {
+      const image = new Image();
+      image.src = "data:image/png;base64," + data;
+      await image.decode();
+      const c = document.createElement("canvas");
+      c.width = image.width; c.height = image.height;
+      const ctx = c.getContext("2d")!;
+      ctx.drawImage(image, 0, 0);
+      const rgba = ctx.getImageData(0, 0, c.width, c.height).data;
+      let r = 0, g = 0, b = 0, r2 = 0;
+      for (let i = 0; i < rgba.length; i += 4) {
+        r += rgba[i]; g += rgba[i + 1]; b += rgba[i + 2]; r2 += rgba[i] * rgba[i];
+      }
+      const n = c.width * c.height;
+      return { r: r / n, g: g / n, b: b / n, deviation: Math.sqrt(Math.max(0, r2 / n - (r / n) ** 2)) };
+    }, png.toString("base64"));
+  }
+  const white = { diffuseTransmission: 1, diffuseTransmissionColor: [1, 1, 1] };
+  const off = await read("opaque");
+  const red = await read("tint", { ...white, diffuseTransmissionColor: [1, 0, 0] });
+  const black = await read("black", { ...white, diffuseTransmissionColor: [0, 0, 0] });
+  const plain = await read("white", white);
+  const factor = await read("factor", { ...white, diffuseTransmissionMap: "/relief.png?factor" });
+  const mapped = await read("both", { ...white, diffuseTransmissionColorMap: "/relief.png?tint" });
+  const cleared = await read("cleared", { diffuseTransmission: 0, diffuseTransmissionMap: "", diffuseTransmissionColorMap: "" });
+  evidence.delta = { off, red, black, plain, factor, mapped, cleared };
+  assert.ok(red.r > off.r + 35 && red.r > red.g + 35 && red.r > red.b + 35, "Backlighting must follow the tint");
+  assert.ok(black.r < red.r - 35 && plain.g > red.g + 35, "Black and white tints must remain distinct");
+  assert.ok(factor.deviation > 8 && factor.r < plain.r - 8, "Alpha texture must modulate backlighting");
+  assert.ok(Math.abs(mapped.g - mapped.r) > 3 && mapped.b < factor.b - 5, "RGB tint texture must affect the scene");
+  assert.ok(Math.abs(cleared.r - off.r) < 2 && Math.abs(cleared.g - off.g) < 2, "Thin uniforms must reset");
+}
+
 async function cutoutShadow(page: any, evidence: any) {
   const capture = async (name: string) => {
     if (out) await page.screenshot({ path: path.join(out, evidence.backend + "-" + evidence.mode + "-" + name + "-scene.png") });
@@ -808,7 +860,7 @@ async function surface(page: any, evidence: any, backend: string) {
 
 const importsOnly = process.argv.includes("--glb-only");
 assert.ok(!importsOnly || (!release && !passes && !profile));
-const modes: Mode[] = cutouts ? ["sun-mask", "spot-mask"] : solar ? ["sky"] : optics ? ["bare", "coated", "detailed", "no-intensity", "sh"] : passes ? ["surface"] : importsOnly ? ["textured", "cubic"] :
+const modes: Mode[] = thin ? ["thin"] : cutouts ? ["sun-mask", "spot-mask"] : solar ? ["sky"] : optics ? ["bare", "coated", "detailed", "no-intensity", "sh"] : passes ? ["surface"] : importsOnly ? ["textured", "cubic"] :
   (release || software) ? ["fly", "drag", "textured", "cubic", "surface"] : ["fly", "drag", "surface"];
 
 // Build before starting any browser timeout.
@@ -816,7 +868,7 @@ builtFile("bootstrap.js");
 const browser = await openSceneBrowser();
 const report: any = { revision, dirty, release: release || null, lock: digest(lock), software,
   browser: browser.version(), viewport: [size("surface").width, size("surface").height],
-  cutouts, surfaceObjects: cutouts ? 2 : movers || solar ? 1 : 49 + extra, passes, movers, solar, cases: [] };
+  cutouts, thin, surfaceObjects: cutouts ? 2 : movers || solar || thin ? 1 : 49 + extra, passes, movers, solar, cases: [] };
 try {
   for (const gpu of [true, false]) {
     const backend = gpu ? "webgpu" : "webgl";
@@ -839,6 +891,7 @@ try {
         if (mode === "drag") evidence.input = await drag(page);
         if (mode === "area") await checkAreaLight(page, evidence, out, presentChange);
         else if (mode === "sh") await checkProbeLight(page, evidence, out, presentChange);
+        else if (thin) await thinSurface(page, evidence);
         else if (cutouts) await cutoutShadow(page, evidence);
         else if (solar) await skyLighting(page, evidence);
         else if (movers) await movingObject(page, gpu, evidence);

@@ -467,3 +467,22 @@ test("cursor signals normalize against the viewport size at publish time", () =>
 });
 
 export { createContext, baseBundle, quad };
+
+test("mesh drag hits solid triangles and skips ineligible foreground objects", () => {
+  const context = createContext();
+  const back = quad(-1), front = quad(0);
+  const bundle = baseBundle({
+    worldMeshPositions: new Float32Array([...front.worldMeshPositions, ...back.worldMeshPositions]),
+    meshObjects: [{ ...front.meshObjects[0], kind: "plane" },
+      { ...back.meshObjects[0], id: "back", vertexOffset: 6 }],
+  });
+  context.__bundle = bundle;
+  const drag = () => vm.runInContext("sceneBundlePointerDragTarget(__bundle, { x: 320, y: 180 }, 640, 360)", context);
+  assert.equal(drag().index, 1);
+  bundle.meshObjects[0].kind = "box";
+  assert.equal(drag().index, 0);
+  bundle.meshObjects[0].pickable = false;
+  assert.equal(drag().index, 1);
+  bundle.meshObjects[1].viewCulled = true;
+  assert.equal(drag(), null);
+});
