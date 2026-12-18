@@ -55,14 +55,14 @@ let _af=vec3f(select(0.0,_a.r,(_a.r==_a.r)),select(0.0,_a.g,(_a.g==_a.g)),select
 let _e=clamp(_af,vec3f(0.0,0.0,0.0),vec3f(1024.0,1024.0,1024.0));
 let _v=(0.312/_j);
 let _l=(0.22+_v);
-let _w=(0.22+(_j*_v));
+let _w=fma(_j,_v,0.22);
 let _x=(vec3f(1.0,1.0,1.0) - smoothstep(vec3f(0.0,0.0,0.0),vec3f(0.22,0.22,0.22),_e));
 let _y=vec3f(_l,_l,_l);
 let _z=step(_y,_e);
 let _ag=((vec3f(1.0,1.0,1.0) - _x) - _z);
 let _ah=(0.22*pow((_e*4.545454545454546),vec3f(1.33,1.33,1.33)));
 let _ai=(vec3f(1.0,1.0,1.0) - ((1.0 - _w)*exp((((-_j)/(1.0 - _w))*(_e - _y)))));
-let _aj=(((_ah*_x)+((vec3f(0.22,0.22,0.22)+(_j*(_e - vec3f(0.22,0.22,0.22))))*_ag))+(_ai*_z));
+let _aj=fma(_ai,_z,fma(_ah,_x,((vec3f(0.22,0.22,0.22)+(_j*(_e - vec3f(0.22,0.22,0.22))))*_ag)));
 _b=_aj;
 }else{
 if ((_c==6i)){
@@ -76,12 +76,12 @@ _b=_am;
 }else{
 if ((_c==7i)){
 let _k=min(_a.r,min(_a.g,_a.b));
-let _f=(_a - select(0.04,(_k - ((6.25*_k)*_k)),(_k<0.08)));
+let _f=(_a - select(0.04,fma((-(6.25*_k)),_k,_k),(_k<0.08)));
 let _aa=max(_f.r,max(_f.g,_f.b));
 let _o=max(_aa,0.76);
 let _g=(1.0 - (0.0576/(_o - 0.52)));
 let _an=vec3f(_g,_g,_g);
-let _ao=mix((_f*(_g/_o)),_an,(1.0 - (1.0/((0.15*(_o - _g))+1.0))));
+let _ao=mix((_f*(_g/_o)),_an,(1.0 - (1.0/fma(0.15,(_o - _g),1.0))));
 let _ap=select(_ao,_f,(_aa<0.76));
 _b=_ap;
 }else{

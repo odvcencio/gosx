@@ -124,6 +124,16 @@ fn terrainTap(layer: u32, uv: vec2f, gx: vec2f, gy: vec2f) -> vec3f {
   if (layer == 2u) { return textureSampleGrad(emissiveTex, emissiveSamp, uv, gx, gy).rgb; }
   return textureSampleGrad(specularColorTex, specularColorSamp, uv, gx, gy).rgb;
 }
+fn terrainHash(p: vec2f) -> f32 {
+  return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453);
+}
+fn terrainMacroNoise(p: vec2f) -> f32 {
+  let cell = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(terrainHash(cell), terrainHash(cell + vec2f(1.0, 0.0)), u.x),
+    mix(terrainHash(cell + vec2f(0.0, 1.0)), terrainHash(cell + vec2f(1.0, 1.0)), u.x), u.y);
+}
 fn terrainNormalTap(layer: u32, uv: vec2f, gx: vec2f, gy: vec2f) -> vec3f {
   var n: vec3f;
   if (layer == 0u) { n = textureSampleGrad(occlusionTex, occlusionSamp, uv, gx, gy).xyz; }
@@ -173,10 +183,14 @@ fn terrainSurfaceAt(in: VertexOutput, dx: vec3f, dy: vec3f, ux: vec2f, uy: vec2f
   let tri = select(0.0, smoothstep(edge - 5.0, edge + 5.0, slope), TERRAIN_TRIPLANAR_ENABLED != 0u && edge < 89.5);
   var w = pow(abs(N), vec3f(4.0));
   w = w / max(w.x + w.y + w.z, 1e-5);
+  let cliff = 1.0 - smoothstep(0.55, 0.75, abs(N.y));
+  let verticalW = abs(N.xz) / max(abs(N.x) + abs(N.z), 1e-5);
+  let projectionW = mix(w, vec3f(verticalW.x, 0.0, verticalW.y), cliff);
   let dim = max(terrain.p[3].yz, vec2f(1.0));
   let suv = (clamp((p.xz - terrain.p[0].xy) / terrain.p[0].zw, vec2f(0.0), vec2f(1.0)) * (dim - 1.0) + 0.5) / dim;
   let splat = select(vec4f(1.0), textureSampleLevel(normalTex, normalSamp, suv, 0.0), terrain.p[3].x > 0.5);
-  var albedo = terrainLayer(0u, p, dx, dy, w, tri);
+  var albedo = terrainLayer(0u, p, dx, dy, projectionW, tri);
+  let baseLuma = dot(albedo, vec3f(0.299, 0.587, 0.114));
   var rough = terrain.p[16].w;
   var normalSum = terrainLayerNormal(0u, N, p, dx, dy, w, tri);
   let count = min(u32(terrain.p[2].z), TERRAIN_LAYER_LIMIT);
@@ -187,11 +201,19 @@ fn terrainSurfaceAt(in: VertexOutput, dx: vec3f, dy: vec3f, ux: vec2f, uy: vec2f
     let paint = select(splat.b, select(splat.g, splat.r, i == 1u), i < 3u);
     let m = terrainMask(hb.x, hb.y, hb.z, p.y) * terrainMask(sb.x, sb.y, sb.z, slope) * paint;
     if (m > 0.001) {
-      albedo = mix(albedo, terrainLayer(i, p, dx, dy, w, tri), m);
-      rough = mix(rough, terrain.p[16u + i * 4u].w, m);
-      normalSum = normalize(mix(normalSum, terrainLayerNormal(i, N, p, dx, dy, w, tri), m));
+    let layerColor = terrainLayer(i, p, dx, dy, projectionW, tri);
+      let microHeight = dot(layerColor, vec3f(0.299, 0.587, 0.114)) - baseLuma;
+      let contrast = clamp(0.5 + microHeight * 2.0, 0.0, 1.0);
+      let sharpened = smoothstep(0.12, 0.88, pow(clamp(m, 0.0, 1.0), 0.75) + (contrast - 0.5) * 0.28);
+      let blend = mix(m, sharpened, 0.7);
+      albedo = mix(albedo, layerColor, blend);
+      rough = mix(rough, terrain.p[16u + i * 4u].w, blend);
+      normalSum = normalize(mix(normalSum, terrainLayerNormal(i, N, p, dx, dy, w, tri), blend));
     }
   }
+  let macroNoise = terrainMacroNoise(p.xz * 0.012) - 0.5;
+  albedo = albedo * (1.0 + macroNoise * 0.16);
+  rough = rough + macroNoise * 0.16;
   return TerrainSurface(albedo * in.instanceColor.rgb, normalSum, clamp(rough, 0.04, 1.0));
 }
 `;

@@ -14,9 +14,9 @@ var<workgroup> bins: array<atomic<u32>, 64>;
         let cell = index * 16u + k; let uv = (vec2f(f32(cell % 64u), f32(cell / 64u)) + vec2f(0.5)) / 64.0;
         let px = vec2i(min(uv * size, size - vec2f(1.0))); let color = textureLoad(scene, px, 0).rgb;
         let rawLum = dot(color, vec3f(0.2126, 0.7152, 0.0722));
-        let lum = select(0.0001, rawLum, rawLum == rawLum && abs(rawLum) < 65504.0);
+        let lum = clamp(select(0.0001, rawLum, rawLum == rawLum && abs(rawLum) < 65504.0), 0.0001, 16.0);
         let bin = u32(clamp((log2(clamp(lum, 0.0001, 64.0)) + 10.0) * 4.0, 0.0, 63.0));
-        let d = uv - vec2f(0.5); let weight = u32(round(exp(-dot(d, d) * 6.0) * 1024.0));
+        let d = uv - vec2f(0.5); let weight = u32(round(exp(-dot(d, d) * 2.2) * 1024.0));
         atomicAdd(&bins[bin], max(weight, 1u));
     }
     workgroupBarrier();

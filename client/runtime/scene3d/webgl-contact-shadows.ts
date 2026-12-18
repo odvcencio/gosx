@@ -1,5 +1,4 @@
-// Bounded screen-space contact rays supplement the authored shadow maps.
-// Off-screen casters still rely on those maps; this pass only adds local grounding.
+// Bounded screen-space contact rays supplement authored shadow maps; off-screen casters still rely on those maps.
 const SCENE_POST_CONTACT_SHADOWS_SOURCE = `#version 300 es
 precision highp float;
 precision highp sampler2D;
@@ -22,19 +21,22 @@ void main() {
     float distanceLimit = u_contactParams.x;
     float thickness = u_contactParams.y;
     float bias = u_contactParams.z;
+    float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     for (int i = 0; i < 16; i++) {
-        float distance = distanceLimit * (float(i) + 0.5) / 16.0;
+        float t = (float(i) + noise) / 16.0;
+        float distance = distanceLimit * (0.35 * t + 0.65 * t * t);
         vec3 q = p + n * bias + light * distance;
         vec4 clip = u_projection * vec4(q, 1);
         if (clip.w <= 0.0) break;
         vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
         if (any(lessThan(uv, vec2(0))) || any(greaterThan(uv, vec2(1)))) break;
+        float edgeFade = smoothstep(0.0, 0.05, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
         float d = texture(u_depthTexture, uv).r;
         if (d >= 0.999999) continue;
         float delta = postViewPosition(uv, d).z - q.z;
         float hit = smoothstep(bias, bias * 3.0, delta) *
                     (1.0 - smoothstep(thickness * 0.5, thickness, delta));
-        shadow = max(shadow, hit * (1.0 - smoothstep(0.0, distanceLimit, distance)));
+        shadow = max(shadow, hit * edgeFade * (1.0 - smoothstep(0.0, distanceLimit, distance)));
     }
     fragColor = vec4(color.rgb * (1.0 - shadow * u_contactParams.w * facing), color.a);
 }`;

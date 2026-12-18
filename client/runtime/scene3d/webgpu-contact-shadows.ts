@@ -1,6 +1,6 @@
 // Contact shadow and SSAO depth/view helpers share the WebGL2 view-space contract. WebGPU UVs point down.
 const WGSL_POST_CONTACT_SHADOWS_FRAGMENT = "struct ContactParams { projection: mat4x4f, light: vec4f, settings: vec4f };\n@group(0) @binding(3) var<uniform> params: ContactParams;" + POST_DEPTH_VIEW_WGSL + `
-@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {
+@fragment fn fragmentMain(@location(0) uv: vec2f, @builtin(position) pos: vec4f) -> @location(0) vec4f {
     let color = textureSample(inputTex, inputSamp, uv);
     let depth = depthAt(uv);
     if (depth >= 0.999999) { return color; }
@@ -8,23 +8,26 @@ const WGSL_POST_CONTACT_SHADOWS_FRAGMENT = "struct ContactParams { projection: m
     let n = normalAt(uv, p);
     let light = normalize(params.light.xyz);
     let facing = max(0.0, dot(n, light));
-    if (facing <= 0.0) { return vec4f(1.0); }
+    if (facing <= 0.0) { return color; }
     let distanceLimit = params.settings.x;
+    let noise = fract(52.9829189 * fract(dot(pos.xy, vec2f(0.06711056, 0.00583715))));
     let thickness = params.settings.y;
     let bias = params.settings.z;
     var shadow = 0.0;
     for (var i = 0; i < 16; i++) {
-        let distance = distanceLimit * (f32(i) + 0.5) / 16.0;
+        let t = (f32(i) + noise) / 16.0;
+        let distance = distanceLimit * (0.35 * t + 0.65 * t * t);
         let q = p + n * bias + light * distance;
         let clip = params.projection * vec4f(q, 1);
         if (clip.w <= 0.0) { break; }
         let sampleUV = vec2f(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
         if (any(sampleUV < vec2f(0)) || any(sampleUV > vec2f(1))) { break; }
+        let edgeFade = smoothstep(0.0, 0.05, min(min(sampleUV.x, 1.0 - sampleUV.x), min(sampleUV.y, 1.0 - sampleUV.y)));
         let d = depthAt(sampleUV);
         if (d >= 0.999999) { continue; }
         let delta = viewAt(sampleUV, d).z - q.z;
         let hit = smoothstep(bias, bias * 3.0, delta) * (1.0 - smoothstep(thickness * 0.5, thickness, delta));
-        shadow = max(shadow, hit * (1.0 - smoothstep(0.0, distanceLimit, distance)));
+        shadow = max(shadow, hit * edgeFade * (1.0 - smoothstep(0.0, distanceLimit, distance)));
     }
     return vec4f(color.rgb * (1.0 - shadow * params.settings.w * facing), color.a);
 }`;
