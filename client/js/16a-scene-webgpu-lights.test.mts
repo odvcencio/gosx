@@ -257,15 +257,16 @@ test("a hemisphere light packs sky colour and ground colour separately", () => {
   assert.equal(out[7], 1.25);
 });
 
-test("a light probe packs as an ambient term and never as a point light", () => {
+test("a directional probe marks its ambient slot for SH instead of point attenuation", () => {
   const { out, census } = packOne({
     kind: "light-probe", color: "#ffffff", intensity: 0.7,
     coefficients: [{ x: 1, y: 1, z: 1 }],
   });
-  assert.equal(out[3], 0, "a probe shades as ambient");
+  assert.equal(out[3], 0, "a probe remains a global light");
+  assert.equal(out[23], 1, "skip the flat contribution for this probe");
   assert.equal(out[11], 0, "a probe carries no range");
   assert.equal(census.lightProbe, 1);
-  assert.equal(census.lightProbeWithCoefficients, 1, "ignored coefficients must be counted");
+  assert.equal(census.lightProbeWithCoefficients, 1, "coefficient sets must be counted");
 });
 
 test("non-rect lights zero the area edge vectors", () => {
@@ -471,12 +472,12 @@ test("a rect-area light reports its approximate specular lobe", () => {
   assert.match(issues[0].message, /LTC/, "the message must name what is missing");
 });
 
-test("a light probe reports its ignored spherical-harmonic coefficients", () => {
+test("a supported spherical-harmonic probe has no fallback warning", () => {
   const codes = issueCodes(
     { ...emptyCensus, count: 1, lightProbe: 1, lightProbeWithCoefficients: 1 },
     1, 8,
   );
-  assert.deepEqual(codes, ["light-probe-sh"]);
+  assert.deepEqual(codes, []);
 });
 
 test("a probe without coefficients reports nothing", () => {
@@ -784,13 +785,21 @@ test(
     // This catches a malformed struct or a bad builtin call. It does NOT
     // check the image; no adapter exists here.
     const { context } = createContext();
-    const code = vm.runInContext("WGSL_PBR_FRAGMENT", context);
-    assert.equal(typeof code, "string");
+    const variants = [
+      ["pbr-fragment", "WGSL_PBR_FRAGMENT"],
+      ["pbr-lean", "wgpuLeanPBRFragmentWGSL(WGSL_PBR_FRAGMENT)"],
+      ["pbr-unshadowed", "wgpuUnshadowedPBRFragment(WGSL_PBR_FRAGMENT)"],
+      ["pbr-lean-unshadowed", "wgpuUnshadowedPBRFragment(wgpuLeanPBRFragmentWGSL(WGSL_PBR_FRAGMENT))"],
+    ] as const;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gosx-wgsl-"));
-    const file = path.join(dir, "pbr-fragment.wgsl");
-    fs.writeFileSync(file, code);
     try {
-      execFileSync("naga", [file], { stdio: "pipe" });
+      for (const [name, expression] of variants) {
+        const code = vm.runInContext(expression, context);
+        assert.equal(typeof code, "string");
+        const file = path.join(dir, name + ".wgsl");
+        fs.writeFileSync(file, code);
+        execFileSync("naga", [file], { stdio: "pipe", timeout: 15000 });
+      }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

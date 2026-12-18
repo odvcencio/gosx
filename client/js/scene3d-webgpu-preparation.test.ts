@@ -9,7 +9,8 @@ function loadSection(start, end, globals = {}) {
   const source = readSceneRendererBackendSrc("webgpu");
   const first = source.indexOf(start), last = source.indexOf(end, first);
   assert.ok(first >= 0 && last > first);
-  const layouts = source.slice(source.indexOf("  function wgpuBundleNeedsFullLayouts("), source.indexOf("  function wgpuBGL("));
+  const layouts = source.slice(source.indexOf("function wgpuHasLobeMaps("), source.indexOf("function wgpuLobeResources(")) +
+    source.slice(source.indexOf("  function wgpuBundleNeedsFullLayouts("), source.indexOf("  function wgpuBGL("));
   const sidedness = source.slice(source.indexOf("  function wgpuObjectIsDoubleSided("), source.indexOf("  function wgpuPBRUsesLean("));
   const code = ts.transpileModule(layouts + sidedness + source.slice(first, last), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const context = vm.createContext({ window: { __gosx_scene3d_asset_ext: { uv1: { gpuWanted: () => "" } } }, ...globals });
@@ -374,4 +375,27 @@ test("mount.ts keeps paused scenes silent on hub-event/css and paces passive ren
   assert.match(mountSrc, /if \(scheduledRender && !passiveScheduled\) \{ if \(typeof now === "number"\) lastAnimationFrameAt = now; renderFrame\(now, lastRenderReason \|\| "refresh"\); return; \}/);
   assert.match(mountSrc, /if \(!animationPaused\) scheduleRender\(reason \|\| "css"\);/);
   assert.match(mountSrc, /if \(\(cameraChanged \|\| modelChanged \|\| liveChanged\) && !animationPaused\) \{/);
+});
+
+test("enabling the point atlas prepares the shadowed variant before the first draw", () => {
+  const api = loadSection("  function prepareBundlePipelines", "  function supportsBundle", {
+    wgpuShadowCaster: (light) => light.kind !== "point" && light.castShadow,
+    wgpuShadowCasterIncludesPoint: (light) => light.castShadow,
+    getShadowPipeline: () => ({}),
+  });
+  const s = { pipeState: { targetFormat: "rgba8unorm", activeSampleCount: 1 }, warmPipelineKey: "", preparedPipelineKey: "" };
+  const bundle = { lights: [{ kind: "point", castShadow: true }], shadowAtlas: false, shadowAtlasMaxPixels: 0 };
+  const prepared = { shadowPassHash: "fixed-lights", pbrPasses: {} };
+  const prepare = () => api.prepareBundlePipelines(s, {}, bundle, prepared, [], false);
+  prepare();
+  assert.equal(s.pipeState.pbrShadowsActive, false);
+  s.warmPipelineKey = s.preparedPipelineKey;
+  bundle.shadowAtlas = true;
+  prepare();
+  assert.equal(s.pipeState.pbrShadowsActive, true);
+  assert.equal(s.warmPipelineKey, "");
+  s.warmPipelineKey = s.preparedPipelineKey;
+  bundle.shadowAtlasMaxPixels = 1;
+  prepare();
+  assert.equal(s.warmPipelineKey, "", "dropping tiles can select an unshadowed pipeline");
 });

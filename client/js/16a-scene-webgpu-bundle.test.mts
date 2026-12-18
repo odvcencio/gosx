@@ -667,3 +667,34 @@ test("alternating Selena bindings stop consecutive bundle re-encodes and recover
   const recovered = cache.plan(LAYOUT, stable);
   assert.ok(recovered.eligible, "stable commands can bundle again");
 });
+
+test("a shared GPU buffer keeps a distinct identity when crossing recorder boundaries", () => {
+  const scene = api(), external = scene.createSceneWebGPUDrawRecorder();
+  const cache = scene.createSceneWebGPUBundleCache(), old = {}, replacement = {};
+  external.setVertexBuffer(0, old);
+  const record = (buffer: object) => (pass: any) => { pass.setVertexBuffer(0, buffer); pass.draw(3); };
+  assert.equal(cache.plan("rgba", record(old)).eligible, true);
+  cache.adopt("rgba", {});
+  assert.equal(cache.plan("rgba", record(replacement)).reusable, false);
+});
+
+test("PBR stream tokens retain the exact count and all four buffer identities", () => {
+  const scene = api(), cache = scene.createSceneWebGPUBundleCache();
+  const keys = ["positions", "normals", "uvs", "tangents"];
+  const streams = Object.fromEntries(keys.map(k => [k, {buffer: {}}]));
+  const record = (buffers: object, n: number) => (pass: any) => { pass.recordPBR(buffers, n); pass.draw(3); };
+  const fresh = () => {
+    cache.plan("rgba", record(streams, 3));
+    cache.adopt("rgba", {});
+    assert.equal(cache.plan("rgba", record({...streams}, 3)).reusable, true);
+  };
+  for (const k of keys) {
+    fresh();
+    assert.equal(cache.plan("rgba", record({...streams, [k]: {buffer: {}}}, 3)).reusable, false);
+  }
+  fresh();
+  assert.equal(cache.plan("rgba", record(streams, 6)).reusable, false);
+  assert.equal(scene.createSceneWebGPUDrawRecorder(true).recordPBR, null);
+  const bad = {...streams, uvs: {buffer: Object.freeze({})}};
+  assert.equal(cache.plan("rgba", record(bad, 3)).eligible, false);
+});

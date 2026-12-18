@@ -255,6 +255,18 @@
     } });
   }
 
+  // Keep the frustum pass separate on unverified devices. On Metal (M4 Pro,
+  // Chrome 157), combining those dispatches and a frame-end timestamp loses
+  // the device. The later Hi-Z work always follows this frame's depth pass.
+  function wgpuInlineCulling(probe: any) {
+    const vendor = probe.device.adapterInfo?.vendor || probe.adapterInfo?.vendor || probe.adapter.info?.vendor;
+    return vendor === "nvidia";
+  }
+
+  function wgpuEarlyCullEncoder(s: any, bundle: any, frame: any) {
+    return bundle.gpuDriven && !s.inlineCull ? s.device.createCommandEncoder({ label: "gosx-crowd-cull" }) : frame;
+  }
+
   function wgpuGuardDevice(raw: any, guard: any): any {
     var methods = Object.create(null);
     guard.submit = raw.queue.submit.bind(raw.queue);
@@ -314,27 +326,15 @@
       gpuMS: null, frameSeq: 0, atMS: 0 }, state === "measured" ? sample : {});
   }
 
-  // webgpu.ts — WebGPU rendering backend for GoSX Scene3D.
-  // @ts-check
-  //
-  // Parallel implementation of the PBR WebGL2 renderer (16-scene-webgl.js)
-  // using the WebGPU API. Provides Cook-Torrance BRDF with per-pixel
-  // lighting, shadow maps, fog, and post-processing. Points are rendered
-  // as instanced camera-facing quads since WebGPU has no gl_PointSize.
-
+  // WebGPU uses camera-facing instanced quads for points.
   /**
    * @typedef {object} GoSXSceneWebGPURenderer
    * @property {(bundle: object, frame?: number) => void} render
    * @property {() => void} dispose
    */
 
-  // renderTruth resolves the shared render-truth helpers published by
-  // 15a-scene-postfx-shared.ts. This chunk (bootstrap-feature-scene3d-webgpu.js)
-  // is a SEPARATE <script> whose IIFE does not concatenate 15a, so the only
-  // link is the global. Resolved per call rather than cached at chunk-load
-  // time because the main scene3d bundle and this chunk race on slow networks.
-  // The no-op fallback keeps the renderer working when 15a is absent (an old
-  // cached main bundle) instead of throwing mid-frame.
+  // The shared post-FX chunk can arrive after this one. Resolve its
+  // render-truth helpers on demand and tolerate older cached bundles.
   var WEBGPU_RENDER_TRUTH_NOOP = {
     enabled: function() { return false; },
     chain: function(): any[] { return []; },
@@ -365,9 +365,7 @@
       : Math.pow((channel + 0.055) / 1.055, 2.4);
   }
 
-  // -----------------------------------------------------------------------
   // WGSL Shader Sources
-  // -----------------------------------------------------------------------
 
   var WGSL_COMMON_CONSTANTS = "const PI: f32 = 3.14159265359;";
   const WGSL_ENCODE_SRGB = `fn gosxEncodeSRGB(radiance: vec3f) -> vec3f { let c = max(radiance, vec3f(0.0)); return select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308)); }`;
@@ -386,7 +384,7 @@
     "struct FrameUniforms { viewMatrix: mat4x4f, projMatrix: mat4x4f, cameraPos: vec3f, lightCount: u32, viewportWidth: f32, viewportHeight: f32, toneMap: u32, clusteredLighting: u32, };",
     "struct FogUniforms { fogColor: vec3f, fogDensity: f32, hasFog: u32, _pad0: u32, _pad1: u32, _pad2: u32, };",
     WGSL_ENVIRONMENT_PROBE,
-    "struct EnvUniforms { ambientColor: vec3f, ambientIntensity: f32, skyColor: vec3f, skyIntensity: f32, groundColor: vec3f, groundIntensity: f32, envIntensity: f32, envRotation: f32, hasIBL: u32, radianceMipLevels: u32, hasEnvMap: u32, envMapMaxLod: f32, lightModel: u32, probeCount: u32, probes: array<GosxProbeVolume, 4>, };",
+    "struct EnvUniforms { ambientColor: vec3f, ambientIntensity: f32, skyColor: vec3f, skyIntensity: f32, groundColor: vec3f, groundIntensity: f32, envIntensity: f32, envRotation: f32, hasIBL: u32, radianceMipLevels: u32, hasEnvMap: u32, envMapMaxLod: f32, lightModel: u32, probeCount: u32, probes: array<GosxProbeVolume, 4>, probeSH: array<vec4f, 7>, };",
     WGSL_SHADOW_UNIFORMS_STRUCT,
   ].join("\n");
 
@@ -402,9 +400,7 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
 
   var WGSL_AFFINE_NORMAL = "fn gosxAffineNormal(m:mat4x4f,n:vec3f)->vec4f{let e=max(max(abs(m[0].xyz),abs(m[1].xyz)),abs(m[2].xyz));let s=max(e.x,max(e.y,e.z));if(s==0.0){return vec4f(normalize(n),1.0);}let a=m[0].xyz/s;let b=m[1].xyz/s;let c=m[2].xyz/s;let x=cross(b,c);let y=cross(c,a);let z=cross(a,b);let d=dot(a,x);if(abs(d)<=1e-12){return vec4f(normalize(n),1.0);}let o=select(-1.0,1.0,d>0.0);return vec4f(normalize(mat3x3f(x,y,z)*n*o),o);}";
 
-  // -----------------------------------------------------------------------
   // PBR Vertex Shader (WGSL)
-  // -----------------------------------------------------------------------
 
   var WGSL_PBR_VOUT = "struct VertexOutput { @builtin(position) clipPos: vec4f, @location(0) worldPos: vec3f, @location(1) normal: vec3f, @location(2) uv: vec2f, @location(3) tangent: vec3f, @location(4) bitangent: vec3f, @location(5) @interpolate(flat) instanceColor: vec4f, };";
   var WGSL_PBR_VERTEX = [
@@ -426,15 +422,9 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
   // Extends Elio's stdlib.Skin() position blend to skin normals and tangents.
   // The runtime pads each dispatch buffer to the 64-wide workgroup size.
   //
-  // One dispatch writes three contiguous regions of a single tracked output
-  // buffer, each paddedCount elements wide: positions (vec3) first, then
-  // normals (vec3), then tangents (vec4). Each invocation blends the four
-  // bone influences into ONE weighted mat4x4 blend: its translation
-  // column skins the position while the linear xyz columns skin the packed
-  // source normal and tangent, safe-normalized so degenerate vectors pass
-  // through as zero instead of NaN. Tangent w is carried through untouched so
-  // bitangent handedness survives skinning. paddedCount comes from
-  // arrayLength(&verts) to place the normal/tangent region bases.
+  // Each invocation blends four bone matrices for one vertex. The tracked output
+  // stores padded regions for position, normal and tangent (arrayLength(&verts)
+  // entries each). Normalize degenerate directions to zero and keep tangent w.
   var SCENE_ELIO_SKIN_LBS_SOURCE = [
     WGSL_AFFINE_NORMAL,
     "",
@@ -557,19 +547,10 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
       waterNormalDispatchSeq: 0,
       waterSampledStateCopies: 0,
       waterSampledStateSyncSeq: 0,
-      // M5 at-rest gating (water-parity-campaign) -- see
-      // WATER_REST_ENERGY_EPSILON's comment above for the mechanism.
-      // waterAtRestSystems: how many systems are parked (skipping sim
-      // substeps/normal/state-copy/caustics THIS frame) right now.
-      // waterRestSubstepsSkipped: cumulative solver substeps NOT dispatched
-      // because their system was at rest -- the direct measure of the win.
+      // Systems parked this frame and the cumulative solver steps saved.
       waterAtRestSystems: 0,
       waterRestSubstepsSkipped: 0,
-      // M6 per-frame churn audit -- see waterUniformSnapshotChanged's
-      // comment (near sceneWaterUniformData). Direct measure of the
-      // uniform-upload dedup: how many "commit" writeBuffer calls actually
-      // hit the GPU (waterUniformUploads) vs were skipped because nothing
-      // but the volatile time/frameIndex header changed (waterUniformUploadsSkipped).
+      // Count writes and skips when only time or frame index changed.
       waterUniformUploads: 0,
       waterUniformUploadsSkipped: 0,
       waterQualityTier: "full",
@@ -588,16 +569,8 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
       waterAuthoredComputeSystems: 0,
       waterAuthoredComputeDispatches: 0,
       waterAuthoredComputeFallbacks: 0,
-      // Compute kernels routed through the generic descriptor-driven Selena
-      // feedback-compute path (getSelenaComputePipeline/
-      // createSelenaComputeBindGroup, dispatchWaterComputeStage above).
-      // waterSelenaComputeSystems counts a system once if ANY of its 5
-      // kernels have Selena WGSL+descriptor configured (mirrors
-      // waterAuthoredComputeSystems' "was authored, not necessarily
-      // dispatched-this-frame" semantics); waterSelenaComputeDispatches/
-      // waterSelenaComputeFallbacks aggregate across all 5 kernels and every
-      // dispatch call site (continuous + one-shot events), mirroring the
-      // render passes' waterSelenaXxxPasses/waterSelenaXxxFallbacks pattern.
+      // Count a system once if any of its five kernels has a Selena descriptor
+      // and shader. Count dispatches and fallbacks per call, including bursts.
       waterSelenaComputeSystems: 0,
       waterSelenaComputeDispatches: 0,
       waterSelenaComputeFallbacks: 0,
@@ -787,9 +760,7 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
     .replace("instanceColor: vec4f,", "pickData: vec4u,")
     .replace("out.instanceColor = in.instanceColor;", "out.instanceColor = vec4f(1.0, 1.0, 1.0, 1.0);");
 
-  // -----------------------------------------------------------------------
   // PBR Fragment Shader (WGSL)
-  // -----------------------------------------------------------------------
 
   var WGSL_PBR_FRAGMENT = [
     "var<private> gosxSpecularRadiance: vec3f;",
@@ -837,34 +808,34 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
     "    return clamp((cosAngle - outerCos) / max(innerCos - outerCos, 0.001), 0.0, 1.0);",
     "}",
     "fn gsxSpecularRoughness(n: vec3f, r: f32, aa: vec2f) -> f32 { let dx = dpdx(n); let dy = dpdy(n); let kernel = min(2.0 * aa.x * (dot(dx, dx) + dot(dy, dy)), aa.y); if (kernel > 0.0) { return sqrt(sqrt(min(r*r*r*r + kernel, 1.0))); } return r; }",
-    "fn gosxLobeMap(layer: i32, uv: vec2f) -> vec4f { return vec4f(0.0); }",
+    WGSL_PBR_LOBE_MAP,
     WGSL_BRDF, WGSL_LOCAL_IMAGE_LIGHT, WGSL_CLUSTERED_LIGHTS, WGSL_TRANSMISSION,
     "fn gosxApplySheen(lit: GosxLit, NoV: f32, envDiffuse: vec3f) -> GosxLit { let pk = max(gosxSheenColor.x, max(gosxSheenColor.y, gosxSheenColor.z)); if (pk <= 0.0001) { return lit; } let sE = gosxSheenAlbedo(NoV, gosxSheenRoughness); let sS = 1.0 - pk * sE; let sI = gosxSheenColor * sE * envDiffuse; return GosxLit(lit.color * sS + sI, lit.specular * sS + sI); }",
     "fn gosxPBRColor(in: VertexOutput) -> vec4f {",
-    SCENE_WEBGPU_CUTAWAY_DISCARD_WGSL,
+    SCENE_WEBGPU_CUTAWAY_DISCARD_WGSL, WGSL_RELIEF_INPUT,
     "var albedo = material.albedo; var texAlpha = 1.0;",
-    "if (material.hasAlbedoMap != 0u) { let texAlbedo = textureSample(albedoTex, albedoSamp, in.uv); albedo = albedo * texAlbedo.rgb; texAlpha = texAlbedo.a; }",
+    "if (material.hasAlbedoMap != 0u) { let texAlbedo = textureSample(albedoTex, albedoSamp, materialUV); albedo = albedo * texAlbedo.rgb; texAlpha = texAlbedo.a; }",
     "albedo = albedo * in.instanceColor.rgb; let finalOpacity = material.opacity * clamp(in.instanceColor.a, 0.0, 1.0); let cutoff = material.alphaCutoff; let alphaEnabled = cutoff >= 0.0; let coverage = finalOpacity * texAlpha; let blendOpacity = select(finalOpacity, coverage, cutoff < -1.5);",
-    "var roughness = material.roughness; if (material.hasRoughnessMap != 0u) { roughness = roughness * textureSample(roughnessTex, roughnessSamp, in.uv).g; }",
+    "var orm = vec3f(1.0); if (material.hasRoughnessMap != 0u) { orm = textureSample(roughnessTex, roughnessSamp, materialUV).rgb; } var roughness = material.roughness * orm.g;",
     "roughness = clamp(roughness, 0.04, 1.0);",
-    "let volumePathLength = volumeThickness(in.uv) * volumeThicknessScale(gosxObject.model);",
-    "var metalness = material.metalness; if (material.hasMetalnessMap != 0u) { metalness = metalness * textureSample(metalnessTex, metalnessSamp, in.uv).b; } metalness = clamp(metalness, 0.0, 1.0);",
+    "let volumePathLength = volumeThickness(materialUV) * volumeThicknessScale(gosxObject.model);",
+    "var metalness = material.metalness; if (packedORM) { metalness *= orm.b; } else if (material.hasMetalnessMap != 0u) { metalness = metalness * textureSample(metalnessTex, metalnessSamp, materialUV).b; } metalness = clamp(metalness, 0.0, 1.0);",
     "var ambientOcclusion = 1.0;",
-    "if (material.hasOcclusionMap != 0u) { let occlusionSample = clamp(textureSample(occlusionTex, occlusionSamp, in.uv).r, 0.0, 1.0); ambientOcclusion = mix(1.0, occlusionSample, clamp(material.occlusionStrength, 0.0, 1.0)); }",
+    "if (packedORM) { ambientOcclusion = mix(1.0, orm.r, clamp(material.occlusionStrength, 0.0, 1.0)); } else if ((reliefFlags & 1u) != 0u) { let occlusionSample = clamp(textureSample(occlusionTex, occlusionSamp, materialUV).r, 0.0, 1.0); ambientOcclusion = mix(1.0, occlusionSample, clamp(material.occlusionStrength, 0.0, 1.0)); }",
     "let emissiveStrength = material.emissive; var emissiveColor: vec3f;",
-    "if (material.hasEmissiveColor != 0u) { emissiveColor = material.emissiveColor; if (material.hasEmissiveMap != 0u) { emissiveColor = emissiveColor * textureSample(emissiveTex, emissiveSamp, in.uv).rgb; } } else if (material.hasEmissiveMap != 0u) { emissiveColor = textureSample(emissiveTex, emissiveSamp, in.uv).rgb; } else { emissiveColor = albedo; }",
+    "if (material.hasEmissiveColor != 0u) { emissiveColor = material.emissiveColor; if (material.hasEmissiveMap != 0u) { emissiveColor = emissiveColor * textureSample(emissiveTex, emissiveSamp, materialUV).rgb; } } else if (material.hasEmissiveMap != 0u) { emissiveColor = textureSample(emissiveTex, emissiveSamp, materialUV).rgb; } else { emissiveColor = albedo; }",
     "if (material.unlit != 0u) { gosxLastNR = vec4f(normalize(in.normal) * 0.5 + 0.5, roughness); var color = albedo + emissiveColor * emissiveStrength; if (alphaEnabled && coverage < cutoff) { discard; } gosxLastDiffuseAlbedo = vec4f(albedo, 1.0); if (frame.toneMap != 4u && frame.toneMap != 3u) { color = gosxEncodeSRGB(color); } return vec4f(color, select(blendOpacity, 1.0, alphaEnabled)); }",
     "if (alphaEnabled && coverage < cutoff) { discard; }",
     "var N = normalize(in.normal); if (!gosxFrontFacing) { N = -N; }",
-    "if (material.hasNormalMap != 0u) { let T = normalize(in.tangent); let B = normalize(in.bitangent) * select(-1.0, 1.0, gosxFrontFacing); let TBN = mat3x3f(T, B, N); var mapNormal = textureSample(normalTex, normalSamp, in.uv * vec2f(material.modelScaleSigns.w, material.normalUVScaleV)).rgb * 2.0 - 1.0; mapNormal = vec3f(mapNormal.xy * material.normalScale, mapNormal.z); N = normalize(TBN * mapNormal); } roughness = gsxSpecularRoughness(N, roughness, vec2f(material.specularAAVariance, material.volume.w));",
+    "if (material.hasNormalMap != 0u) { let T = normalize(in.tangent); let B = normalize(in.bitangent) * select(-1.0, 1.0, gosxFrontFacing); let TBN = mat3x3f(T, B, N); var mapNormal = textureSample(normalTex, normalSamp, materialUV * vec2f(material.modelScaleSigns.w, material.normalUVScaleV)).rgb * 2.0 - 1.0; mapNormal = vec3f(mapNormal.xy * material.normalScale, mapNormal.z); N = normalize(TBN * mapNormal); } roughness = gsxSpecularRoughness(N, roughness, vec2f(material.specularAAVariance, material.volume.w));",
     "let surfaceClearcoat = material.clearcoat; var surfaceClearcoatRoughness = material.clearcoatRoughness; let surfaceSheen = material.sheen; var surfaceTransmission = material.transmission;",
     "/* @selena:frag:surface-override */ gosxLastNR = vec4f(N * 0.5 + 0.5, roughness);",
     "    let V = normalize(frame.cameraPos - in.worldPos);",
     "let NoV = max(dot(N, V), 0.0);",
-    "var specIntensity = 1.0; if (material.hasSpecularIntensityMap != 0u) { specIntensity = textureSample(specularIntensityTex, specularIntensitySamp, in.uv).a; }",
+    "var specIntensity = 1.0; if (material.hasSpecularIntensityMap != 0u) { specIntensity = textureSample(specularIntensityTex, specularIntensitySamp, materialUV).a; }",
     "var specF0 = material.specularF0 * specIntensity; let specF90 = material.specularF90 * specIntensity;",
     "if (material.hasSpecularColorMap != 0u) {",
-    "    let texColor = textureSample(specularColorTex, specularColorSamp, in.uv).rgb;",
+    "    let texColor = textureSample(specularColorTex, specularColorSamp, materialUV).rgb;",
     "    var texF0 = vec3f(0.0);",
     "    if (texColor.r == 1.0) { texF0.r = specF0.r; }",
     "    else if (texColor.r > 0.0 && material.specularColorLog.r > -1e29) { texF0.r = exp2(min(material.specularColorLog.r + log2(texColor.r), 0.0)) * specF90; }",
@@ -876,33 +847,41 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
     "}",
     "var F0 = mix(specF0, albedo, metalness); var F90 = mix(specF90, 1.0, metalness); if (metalness >= 1.0) { F0 = albedo; F90 = 1.0; }",
     "let geoN = select(-normalize(in.normal), normalize(in.normal), gosxFrontFacing);",
-    "let lobes = gosxSetupLobes(geoN, N, normalize(in.tangent), normalize(in.bitangent), in.uv, surfaceClearcoatRoughness, material.clearcoatNormalScale, material.sheenRoughness, material.sheenColor, surfaceSheen, material.iridescenceThicknessMin, material.iridescenceThicknessMax, material.anisotropy, material.anisotropyRotation, surfaceTransmission, material.pbrLobeMapMask);",
-    "surfaceClearcoatRoughness = lobes.x; let transmission = lobes.y * (1.0 - metalness); gosxLastDiffuseAlbedo = vec4f(albedo * (1.0 - metalness) * (1.0 - transmission), 1.0); let iridescence = clamp(material.iridescence, 0.0, 1.0);",
+    "let lobes = gosxSetupLobes(geoN, N, normalize(in.tangent), normalize(in.bitangent), materialUV, surfaceClearcoatRoughness, material.clearcoatNormalScale, material.sheenRoughness, material.sheenColor, surfaceSheen, material.iridescenceThicknessMin, material.iridescenceThicknessMax, material.anisotropy, material.anisotropyRotation, surfaceTransmission, material.pbrLobeMapMask);",
+    "surfaceClearcoatRoughness = lobes.x; let transmission = lobes.y * (1.0 - metalness); ",
+    "let thin = gosxDiffuseTransmission(materialUV, material.modelScaleSigns.xyz, material.pbrLobeMapMask); let frontAlbedo = albedo * (1.0 - thin.a); let tint = thin.rgb * thin.a;",
+    "let envAlbedo = frontAlbedo + tint; let back = tint * (1.0 - metalness) * (1.0 - transmission) * (1.0 - max(specF0.x, max(specF0.y, specF0.z)));",
+    "gosxLastDiffuseAlbedo = vec4f(frontAlbedo * (1.0 - metalness) * (1.0 - transmission), 1.0); let iridescence = clamp(material.iridescence, 0.0, 1.0);",
     "if (iridescence > 0.0001) { F0 = mix(F0, gosxThinFilm(mix(1.0, 1.5, clamp(surfaceClearcoat, 0.0, 1.0)), material.iridescenceIOR, lobes.z, F0, NoV), iridescence); }",
     "let gosxLayer = gosxLayerSetup(NoV, roughness, F0, surfaceClearcoat, surfaceClearcoatRoughness); var Lo = vec3f(0.0); var indirectLight = vec3f(0.0);",
+    "if (env.probeSH[6].w > 0.0) {",
+    "let linearSH = vec4f(N, 1.0); let quadraticSH = N.xyzz * N.yzzx;",
+    "let probeDiffuse = max(vec3f(0.0), vec3f(dot(env.probeSH[0], linearSH), dot(env.probeSH[1], linearSH), dot(env.probeSH[2], linearSH)) + vec3f(dot(env.probeSH[3], quadraticSH), dot(env.probeSH[4], quadraticSH), dot(env.probeSH[5], quadraticSH)) + env.probeSH[6].rgb * (N.x * N.x - N.y * N.y));",
+    "if (env.lightModel == 1u) { indirectLight += probeDiffuse; } else { Lo += envAlbedo * probeDiffuse; } }",
     "    let span = gosxLightSpan(in.clipPos.xy, in.worldPos);",
     "for (var ordinal = span.x; ordinal < span.y; ordinal++) { var i = ordinal; if (frame.clusteredLighting != 0u) { i = gosxClusterLightIndex(ordinal); }",
     "let light = lights[i]; let lightType = u32(light.position.w); let lightColor = light.color.rgb; let intensity = light.direction.w; let range = light.color.a; let decay = light.params.x;",
-    "if (lightType == 0u) { if (env.lightModel == 1u) { indirectLight = indirectLight + lightColor * intensity; } else { Lo = Lo + albedo * lightColor * intensity; } continue; }",
-    "if (lightType == 4u) { let hBlend = N.y * 0.5 + 0.5; let hemiColor = mix(light.groundPenumbra.rgb, lightColor, hBlend); if (env.lightModel == 1u) { indirectLight = indirectLight + hemiColor * intensity; } else { Lo = Lo + albedo * hemiColor * intensity; } continue; }",
-    "if (lightType == 5u) { Lo = Lo + rectAreaLightRadiance(light, in.worldPos, N, V, albedo, roughness, metalness, F0, F90, NoV); continue; }",
+    "if (lightType == 0u) { if (light.areaHalfWidth.w != 0.0) { continue; } if (env.lightModel == 1u) { indirectLight = indirectLight + lightColor * intensity; } else { Lo = Lo + envAlbedo * lightColor * intensity; } continue; }",
+    "if (lightType == 4u) { let hBlend = N.y * 0.5 + 0.5; let hemiColor = mix(light.groundPenumbra.rgb, lightColor, hBlend); Lo += (mix(lightColor, light.groundPenumbra.rgb, hBlend) - hemiColor) * intensity * tint * (1.0 - metalness) * (1.0 - transmission); if (env.lightModel == 1u) { indirectLight = indirectLight + hemiColor * intensity; } else { Lo = Lo + envAlbedo * hemiColor * intensity; } continue; }",
+    "if (lightType == 5u) { Lo = Lo + rectAreaLightRadiance(light, in.worldPos, N, V, frontAlbedo, roughness, metalness, F0, F90, NoV); if (thin.a > 0.0) { Lo += back * lightColor * intensity * rectAreaFormFactor(-N, in.worldPos, light.areaHalfWidth.xyz, light.areaHalfHeight.xyz, light.position.xyz); } continue; }",
     "var L: vec3f; var attenuation: f32 = 1.0;",
     "if (lightType == 1u) { L = normalize(-light.direction.xyz); } else { let toLight = light.position.xyz - in.worldPos; let dist = length(toLight); L = toLight / max(dist, 0.0001); attenuation = pointLightAttenuation(dist, range, decay); if (lightType == 3u) { attenuation *= spotConeAttenuation(L, light.direction.xyz, light.params.w, light.groundPenumbra.a); } }",
-    "let NdotL = max(dot(N, L), 0.0); if (attenuation == 0.0 || NdotL == 0.0) { continue; }",
+    "let NdotL = dot(N, L); if (attenuation == 0.0 || (NdotL <= 0.0 && thin.a == 0.0)) { continue; }",
     "var shadowAtten: f32 = 1.0;",
     "if (material.receiveShadow != 0u && i32(i) == shadow.lightIndex.x) { shadowAtten = shadowSlotFactor(shadowMap0, shadowSampler0, shadow.slot0, in.worldPos); }",
     "if (material.receiveShadow != 0u && i32(i) == shadow.lightIndex.y) { shadowAtten = shadowSlotFactor(shadowMap1, shadowSampler1, shadow.slot1, in.worldPos); }",
     "var atlasAtten: f32 = 1.0;",
     "if (material.receiveShadow != 0u && shadowAtlas.lightCount > 0u) { atlasAtten = gosxSampleShadowAtlas(i32(i), in.worldPos); }",
     "shadowAtten = min(shadowAtten, atlasAtten); if (shadowAtten == 0.0) { continue; }",
-    "let lit = gosxDirectBRDF(N, V, L, albedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer);",
+    "if (NdotL <= 0.0) { Lo += back * lightColor * intensity * attenuation * shadowAtten * (-NdotL / PI); continue; }",
+    WGSL_RELIEF_SHADOW, "let lit = gosxDirectBRDF(N, V, L, frontAlbedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer);",
     "let radiance = lightColor * intensity * attenuation; Lo = Lo + lit.color * radiance * NdotL * shadowAtten; gosxSpecularRadiance += lit.specular * radiance * NdotL * shadowAtten; }",
     "    // Environment hemisphere lighting.",
     "var ambient: vec3f; var specularEnvironment = vec3f(0.0);",
-    "if (env.hasIBL != 0u) { let ibl = gosxImageLight(N, V, NoV, albedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer); ambient = ibl.color * env.envIntensity; specularEnvironment = ibl.specular * env.envIntensity;",
+    "if (env.hasIBL != 0u) { let ibl = gosxImageLight(N, V, NoV, envAlbedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer); ambient = ibl.color * env.envIntensity; specularEnvironment = ibl.specular * env.envIntensity;",
     "} else if (env.hasEnvMap != 0u) {",
     "let Nr = rotateEnvY(N, env.envRotation); let Rr = rotateEnvY(reflect(-V, gosxAnisoBentNormal(N, V, gosxAnisoB, roughness, gosxAnisoStrength)), env.envRotation); let Rc = rotateEnvY(reflect(-V, gosxCoatNormal), env.envRotation); let maxLod = env.envMapMaxLod;",
-    "let envDiffuse = textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(Nr), maxLod).rgb * albedo;",
+    "var envDiffuse = textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(Nr), maxLod).rgb * frontAlbedo; if (thin.a > 0.0) { envDiffuse += textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(-Nr), maxLod).rgb * tint; }",
     "let envSpecular = textureSampleLevel(envMapTex, envMapSampler, envEquirectUV(Rr), roughness * maxLod).rgb;",
     "let Fenv = fresnelSchlickRoughness(NoV, F0, F90, roughness); let FdielEnv = fresnelSchlickRoughness(NoV, specF0, specF90, roughness);",
     "let kDenv = (1.0 - max(FdielEnv.x, max(FdielEnv.y, FdielEnv.z))) * (1.0 - metalness);",
@@ -911,11 +890,11 @@ sheenRoughness: f32, iridescenceIOR: f32, sheenColor: vec3f, iridescenceThicknes
     "ambient = envLit.color; specularEnvironment = envLit.specular;",
     "} else {",
     "let eA = env.ambientColor * env.ambientIntensity; let eS = env.skyColor * env.skyIntensity; let eG = env.groundColor * env.groundIntensity; let hemi = N.y * 0.5 + 0.5; let envDiffuse = eA + mix(eG, eS, hemi); let envHemiSpec = select(vec3f(0.0), (eA + mix(eG, eS, clamp(reflect(-V, N).y * 0.5 + 0.5, 0.0, 1.0))) * fresnelSchlickRoughness(NoV, F0, F90, roughness) * (1.0 - roughness * 0.65), env.lightModel == 1u);",
-    "let hSh = gosxApplySheen(GosxLit(envDiffuse * albedo * (1.0 - transmission) * select(1.0, 1.0 - metalness, env.lightModel == 1u) + envHemiSpec, envHemiSpec), NoV, envDiffuse);",
+    "let hSh = gosxApplySheen(GosxLit((envDiffuse * frontAlbedo + (eA + mix(eS, eG, hemi)) * tint) * (1.0 - transmission) * select(1.0, 1.0 - metalness, env.lightModel == 1u) + envHemiSpec, envHemiSpec), NoV, envDiffuse);",
     "let hemiLit = gosxCoatOver(hSh, envDiffuse, max(dot(gosxCoatNormal, V), 0.0), gosxLayer); ambient = hemiLit.color; specularEnvironment = hemiLit.specular; }",
     "if (env.hasIBL == 0u && env.hasEnvMap == 0u) { let reflectedTransmission = transmission * transmissionEnvironment(reflect(-V, N), roughness) * fresnelSchlickRoughness(NoV, specF0, specF90, roughness); ambient += reflectedTransmission; specularEnvironment += reflectedTransmission; }",
-    "if (env.probeCount > 0u) { let probeLight = gosxLocalImageLight(GosxLit(ambient, specularEnvironment), in.worldPos, N, V, NoV, albedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer); ambient = probeLight.color; specularEnvironment = probeLight.specular; }",
-    "if (env.lightModel == 1u) { ambient += indirectLight * albedo * (1.0 - metalness) * (1.0 - transmission); } ambient *= ambientOcclusion;",
+    "if (env.probeCount > 0u) { let probeLight = gosxLocalImageLight(GosxLit(ambient, specularEnvironment), in.worldPos, N, V, NoV, envAlbedo, metalness, roughness, F0, F90, specF0, specF90, transmission, gosxLayer); ambient = probeLight.color; specularEnvironment = probeLight.specular; }",
+    "if (env.lightModel == 1u) { ambient += indirectLight * envAlbedo * (1.0 - metalness) * (1.0 - transmission); } ambient *= ambientOcclusion;",
     "gosxSpecularRadiance += specularEnvironment * ambientOcclusion;",
     "let emission = emissiveColor * emissiveStrength; var color = ambient + Lo + emission;",
     "if (material.rimStrength > 0.0001) { let rim = pow(clamp(1.0 - NoV, 0.0, 1.0), max(material.rimPower, 0.0001)) * material.rimStrength; color = color + material.rimColor * rim; }",
@@ -1019,9 +998,7 @@ return vec4f(clamp(sc.rgb * material.albedo * (1.0 + max(material.emissive, 0.0)
   var WGSL_THICK_LINE_FRAGMENT = `struct ThickLineOutput { @builtin(position) clipPos: vec4f, @location(0) color: vec4f, };
 @fragment fn fragmentMain(in: ThickLineOutput) -> @location(0) vec4f { return vec4f(clamp(in.color.rgb, vec3f(0.0), vec3f(1.0)), clamp(in.color.a, 0.0, 1.0)); }`;
 
-  // -----------------------------------------------------------------------
   // Post-processing shaders (WGSL)
-  // -----------------------------------------------------------------------
 
   var WGSL_POST_VERTEX = `struct VertexOutput { @builtin(position) position: vec4f, @location(0) uv: vec2f, };
 const positions = array<vec2f, 4>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0));
@@ -1031,37 +1008,9 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
   // Complete Selena emissions, shared byte for byte with the native embeds.
   var WGSL_POST_TONEMAPPING_FRAGMENT = SCENE_SELENA_COMPOSE_PRESENT_WGSL;
   var WGSL_POST_BLOOM_BRIGHT_FRAGMENT = SCENE_SELENA_BLOOM_BRIGHT_WGSL;
-  // -----------------------------------------------------------------------
-  // shader-f16 in the post chain
-  // -----------------------------------------------------------------------
-  //
-  // Half precision cuts register pressure and lets a GPU issue two lanes of
-  // arithmetic per cycle. The win lands on the integrated and mobile parts where
-  // GoSX is weakest, and it lands hardest on a shader that is a weighted average
-  // of many texture taps.
-  //
-  // The post textures use RGBA16float. Blur and FXAA use bounded weights,
-  // while tone mapping, bright extraction, and depth reconstruction stay f32.
-  // Tests cover HDR inputs through the half and full precision variants.
-  //
-  // Where it is NOT safe, and why these shaders stay f32:
-  //
-  //   tone mapping   multiplies by exposure BEFORE clamping, so it is the one
-  //                  post stage that handles values above 1 by design.
-  //   SSAO and DOF   reconstruct view-space position from depth. A depth value
-  //                  near the far plane loses metres of precision in f16.
-  //   PBR lighting   sums an unbounded number of lights into an HDR colour, and
-  //                  the GGX distribution divides by alpha squared. At roughness
-  //                  0.02 that term is 1.6e-7, below the smallest normal f16
-  //                  (6.1e-5), so it underflows to zero and the highlight
-  //                  vanishes. This is the precision hazard f16 is famous for.
-  //
-  // vignette, colour grading, the bloom bright pass and the bloom composite are
-  // one or two taps each. They are safe, but a single tap is not bandwidth bound,
-  // so converting them would add bytes and buy nothing measurable.
-  //
-  // The variant is a two-line preamble. The body is written once against the
-  // aliases, so there is no second copy of the shader to keep in step.
+  // Blur and FXAA use bounded weights and can run in f16. Exposure, depth
+  // reconstruction and GGX stay in f32 for HDR range and precision. A single
+  // preamble switches arithmetic aliases only when shader-f16 is enabled.
   function sceneWebGPUPostPrecisionPreamble(useF16: any) {
     if (!useF16) {
       return ["alias pf = f32;", "alias pf3 = vec3f;", ""];
@@ -1095,18 +1044,9 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
 @group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSamp: sampler; @group(0) @binding(2) var<uniform> params: ColorGradeParams;
 @fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { let sampled = textureSample(inputTex, inputSamp, uv); var color = mix(vec3f(0.5), sampled.rgb * params.exposure, params.contrast); let gray = dot(color, vec3f(0.2126, 0.7152, 0.0722)); return vec4f(max(mix(vec3f(gray), color, params.saturation), vec3f(0.0)), sampled.a); }`;
 
-  // FXAA 3.11 quality-preset edge anti-aliasing — the chain-end pass. Uses
-  // the same 2-binding (texture + sampler) layout as WGSL_POST_BLIT_FRAGMENT
-  // (getPostBlitLayout) since FXAA has no tunable uniforms. Algorithm
-  // mirrors the native render/bundle FXAA pass (render/bundle/postfx.go,
-  // fxaa311WGSLTemplate) for cross-backend parity: green-channel luma edge
-  // detection, local contrast search, 2-tap + 2-tap subpixel blend.
-  // FXAA reads nine taps and blends four more. Every tap is an 8-bit UNORM in
-  // [0, 1] and every blend weight is at most 1, so half precision is exact
-  // against the storage format. The edge-direction vector stays f32: it is
-  // divided by a reduction term as small as 1/128, and its result is multiplied
-  // by the texel size, so a half-precision reciprocal would quantize the sample
-  // offsets and shift where FXAA looks.
+  // FXAA 3.11 matches render/bundle/postfx.go and reuses the blit layout.
+  // Half precision suffices for normalized taps and weights. Keep the edge
+  // direction in f32 since a divisor as small as 1/128 magnifies offset errors.
   var WGSL_POST_FXAA_BODY = [
     "@group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSamp: sampler;",
     "fn greenLuma(c: pf3) -> pf { return c.g; }",
@@ -1139,9 +1079,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     "return vec4f(src.rgb * (1.0 - clamp((occlusion * 0.2) * clamp(params.settings.y, 0.0, 2.0), 0.0, 0.92)), src.a); }",
   ].join("\n");
 
-  // -----------------------------------------------------------------------
   // Buffer / Uniform Helpers
-  // -----------------------------------------------------------------------
 
   // Align a byte count up to the specified alignment (typically 256 for uniform buffers).
   function wgpuAlignUp(size: any, alignment: any) {
@@ -1156,21 +1094,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     return buffer;
   }
 
-  // -----------------------------------------------------------------------
-  // Frustum Plane Extraction (browser-side parity with native cull.go)
-  // -----------------------------------------------------------------------
-  // extractFrustumPlanesJS + instancePassesCullTest are defined in
-  // 11-scene-math.ts (shared by both this WebGPU renderer and 16-scene-webgl.js).
-  //
-  // This renderer passes scratchSelenaViewProjection (post-depth-remap, WebGPU
-  // [0,1] clip convention) so the near=R2 half-depth formula is correct for
-  // what the GPU actually clips.
-
-  // -----------------------------------------------------------------------
-  // Pipeline Cache
-  // -----------------------------------------------------------------------
-
-  // Build a cache key from pipeline configuration parameters.
+  // Frustum extraction uses the depth-remapped WebGPU projection (near = R2).
   // Pipeline depth state: `depth` is the depth-write boolean, or "always" / "bias" for an overlay object (never writes depth).
   function wgpuDepthStencil(depth: any) { var bias = depth === "bias" ? sceneOverlayBias() : null;
     return { format: "depth24plus", depthWriteEnabled: Boolean(depth) && !bias && depth !== "always", depthCompare: depth === "always" ? "always" : "less-equal", ...(bias && { depthBias: bias.units, depthBiasSlopeScale: bias.slope }) }; }
@@ -1178,539 +1102,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     return shaderVariant + "|" + blendMode + "|" + (depthWrite === "always" || depthWrite === "bias" ? depthWrite : depthWrite ? "1" : "0") + "|" + targetFormat + "|" + (depthFormat || "") + "|" + Math.max(1, Math.floor(sampleCount || 1));
   }
 
-  // -----------------------------------------------------------------------
-  // Texture Management
-  // -----------------------------------------------------------------------
-
-  // KTX2 block-texture path.
-  //
-  // 19a-scene-ktx2.ts publishes window.__gosx_scene3d_ktx2 and ships in the
-  // lazily fetched glTF chunk, because only a model asset carries a .ktx2
-  // texture. This renderer therefore resolves the reader at call time and
-  // falls back to the image path when the chunk is absent.
-  //
-  // Registering wgpuUploadKTX2Texture on
-  // window.__gosx_scene3d_ktx2_texture_loader is what opens the variant swap in
-  // 19-scene-gltf.js. Until a renderer registers a loader, the swap keeps
-  // serving the PNG or JPEG URI, because a .ktx2 URI in an image element is a
-  // broken texture.
-  function wgpuIsKTX2URL(url: any) {
-    return typeof url === "string" && /\.ktx2(\?|#|$)/.test(url);
-  }
-
-  function wgpuKTX2API() {
-    return typeof window !== "undefined" && window.__gosx_scene3d_ktx2
-      ? window.__gosx_scene3d_ktx2
-      : null;
-  }
-  function wgpuNotifyTextureSettled(record: any) {
-    if (record && typeof notifySceneTextureLoaded === "function") {
-      notifySceneTextureLoaded(record.src, Boolean(record.loaded && !record.failed));
-    }
-    var generation = record && record.generation;
-    if (
-      !record ||
-      record.disposed ||
-      !generation ||
-      generation.disposed ||
-      typeof generation.onResourceReady !== "function"
-    ) {
-      return;
-    }
-    generation.onResourceReady();
-  }
-  // wgpuUploadKTX2Texture fetches, decodes and uploads one KTX2 container into
-  // an existing cache record.
-  //
-  // Every failure marks the record failed and warns. It never leaves the record
-  // in the loaded state with the 1x1 placeholder still bound, because a blank
-  // texture that reports success is worse than a visible failure: the three
-  // failure paths the reader raises are a fetch that does not return 200, a
-  // format this device cannot sample, and a level whose byte length disagrees
-  // with its block arithmetic.
-  // The signature is (context, url, record), the same shape the WebGL2
-  // uploader uses, because both are published on the one gate global.
-  function wgpuUploadKTX2Texture(device: any, url: any, record: any) {
-    var ktx2 = wgpuKTX2API();
-    if (!ktx2 || typeof ktx2.load !== "function" || typeof ktx2.uploadWebGPU !== "function") {
-      wgpuFailTextureRecord(record);
-      return Promise.resolve(record);
-    }
-    return ktx2.load(url).then(function(image: any) {
-      var texture = ktx2.uploadWebGPU(device, image, { label: "gosx.ktx2:" + url, copySrc: image.faces === 6 });
-      if (wgpuTextureRecordDisposed(record)) { destroyRendererGPUResource(texture); return record; }
-      destroyRendererGPUResource(record.texture);
-      Object.assign(record, {
-        texture, view: texture.createView({ dimension: image.faces === 6 ? "cube" : "2d" }),
-        width: image.width, height: image.height, faces: image.faces, layers: image.layers,
-        levels: image.levels.length, vkFormat: image.vkFormat, keyValues: image.keyValues || {},
-        ktx2: true, loaded: true, pending: false,
-      });
-      wgpuNotifyTextureSettled(record);
-      return record;
-    }).catch(function(error: any) {
-      if (wgpuTextureRecordDisposed(record)) return record;
-      wgpuFailTextureRecord(record, error?.message ? error.message : String(error));
-      try { console.warn("[gosx] KTX2 " + url + " failed: " + record.error); } catch (_e) {}
-      return record;
-    });
-  }
-  function wgpuMipStreamImage(image: any, format: string, complete: boolean) {
-    return image?.layout.webgpuFormat === format && image.depth === 1 && image.layers === 1 && image.faces === 1 &&
-      (!complete || image.levels.length === Math.floor(Math.log2(Math.max(image.width, image.height))) + 1);
-  }
-  async function wgpuPublishMipStreamTexture(device: any, ktx2: any, record: any, image: any, url: string, preview: boolean) {
-    if (wgpuTextureRecordDisposed(record)) return false;
-    let texture, view, failure;
-    device.pushErrorScope("validation");
-    try {
-      texture = ktx2.uploadWebGPU(device, image, { label: "gosx.ktx2:" + url });
-      view = texture.createView({ dimension: "2d" });
-    } catch (error) {
-      failure = error;
-    }
-    const gpuError = await device.popErrorScope();
-    if (wgpuTextureRecordDisposed(record) || failure || gpuError) {
-      destroyRendererGPUResource(texture);
-      if (failure || gpuError) throw failure || gpuError;
-      return false;
-    }
-    if (record.refining) record.generation.retiredTextures.push(record.texture);
-    else destroyRendererGPUResource(record.texture);
-    Object.assign(record, {
-      texture, view, width: image.width, height: image.height, levels: image.levels.length,
-      faces: 1, layers: 1, vkFormat: image.vkFormat, keyValues: image.keyValues,
-      ktx2: true, loaded: true, pending: preview, refining: preview,
-    });
-    wgpuNotifyTextureSettled(record);
-    return true;
-  }
-  async function wgpuLoadMipStream(device: any, ktx2: any, record: any) {
-    const { previewURI, refinementURI } = record.descriptor;
-    const controller = record.mipStreamRequest = new AbortController();
-    const load = (url: string) => ktx2.load(url, { credentials: "same-origin", signal: controller.signal });
-    const warn = (url: string, error: any) => console.warn("[gosx] KTX2 mip " + url + ": " + (error?.message || error));
-    let stage = previewURI;
-    try {
-      const preview = await load(previewURI);
-      const chain = preview?.keyValues?.GoSXMipChain;
-      if (!wgpuMipStreamImage(preview, "bc7-rgba-unorm", true) || !/^[0-9a-f]{64}$/.test(chain || "")) {
-        throw new Error("bad BC7 preview");
-      }
-      if (!await wgpuPublishMipStreamTexture(device, ktx2, record, preview, previewURI, true)) return;
-      // Defer refinement until the mount has submitted a usable preview.
-      await new Promise<void>(resolve => record.generation.textureRefinements.add(resolve));
-      if (wgpuTextureRecordDisposed(record)) return;
-      stage = refinementURI;
-      const head = await load(refinementURI);
-      const offset = head.levels.length;
-      if (!wgpuMipStreamImage(head, "bc7-rgba-unorm", false) || head.keyValues?.GoSXMipChain !== chain ||
-          Math.max(1, head.width >> offset) !== preview.width || Math.max(1, head.height >> offset) !== preview.height ||
-          head.width === preview.width && head.height === preview.height) {
-        throw new Error("BC7 refine mismatch");
-      }
-      const full = { ...head, levels: head.levels.concat(preview.levels) };
-      await wgpuPublishMipStreamTexture(device, ktx2, record, full, refinementURI, false);
-    } catch (error) {
-      if (wgpuTextureRecordDisposed(record)) return;
-      warn(stage, error);
-      try {
-        const fallback = await load(record.src);
-        if (!wgpuMipStreamImage(fallback, "rgba8unorm", true)) throw new Error("bad RGBA8 fallback");
-        await wgpuPublishMipStreamTexture(device, ktx2, record, fallback, record.src, false);
-      } catch (fallbackError) {
-        if (wgpuTextureRecordDisposed(record)) return;
-        warn(record.src, fallbackError);
-        record.pending = record.refining = false;
-        record.failed = !record.loaded;
-        record.refinementFailed = record.loaded;
-        wgpuNotifyTextureSettled(record);
-      }
-    } finally {
-      record.mipStreamRequest = null;
-    }
-  }
-  function wgpuStartTextureRefinements(generation: any) {
-    for (const start of generation.textureRefinements) start();
-    generation.textureRefinements.clear();
-  }
-  function wgpuReleaseRetiredTextures(generation: any) {
-    for (const texture of generation.retiredTextures) destroyRendererGPUResource(texture);
-    generation.retiredTextures.length = 0;
-  }
-  function wgpuTextureDescriptor(raw: any, url: any, fallbackRole: any, fallbackColorSpace: any) {
-    var descriptor = raw && typeof raw === "object" ? raw : {}, t = function(s: any) { return typeof s === "string" ? s.trim() : ""; };
-    return {
-      uri: (typeof sceneTextAtlasURL === "function" ? sceneTextAtlasURL : String)(t(descriptor.uri) || String(url || "").trim()),
-      role: typeof descriptor.role === "string" ? descriptor.role.trim().toLowerCase() : String(fallbackRole || ""),
-      colorSpace: t(descriptor.colorSpace)
-        .toLowerCase()
-        || String(fallbackColorSpace || "linear"),
-      view: t(descriptor.view).toLowerCase() || "2d",
-      format: t(descriptor.format).toLowerCase(),
-      mipLevels: Math.max(0, Math.floor(sceneNumber(descriptor.mipLevels, 0))),
-      width: Math.max(0, Math.floor(sceneNumber(descriptor.width, 0))),
-      height: Math.max(0, Math.floor(sceneNumber(descriptor.height, 0))),
-      faces: Math.max(0, Math.floor(sceneNumber(descriptor.faces, 0))),
-      previewURI: t(descriptor.previewURI),
-      refinementURI: t(descriptor.refinementURI),
-      wrapS: [33071, 33648, 10497].indexOf(descriptor.wrapS) >= 0 ? descriptor.wrapS : ((descriptor.role || fallbackRole) === "normal" ? 10497 : 33071),
-      wrapT: [33071, 33648, 10497].indexOf(descriptor.wrapT) >= 0 ? descriptor.wrapT : ((descriptor.role || fallbackRole) === "normal" ? 10497 : 33071),
-    };
-  }
-  function wgpuTextureCacheKey(descriptor: any) {
-    return [
-      descriptor.uri,
-      descriptor.role,
-      descriptor.colorSpace,
-      descriptor.view,
-      descriptor.format,
-      descriptor.width,
-      descriptor.height,
-      descriptor.faces,
-      descriptor.mipLevels,
-      descriptor.previewURI,
-      descriptor.refinementURI,
-      descriptor.wrapS,
-      descriptor.wrapT,
-    ].join("\u0000");
-  }
-  var wgpuMaterialSamplerCache = new WeakMap();
-  function wgpuMaterialSampler(device: any, linearSampler: any, rawDescriptor: any, role: any, owner?: any) {
-    var descriptor = wgpuTextureDescriptor(rawDescriptor, "", role, "linear"), keyOwner = owner || device;
-    var cache = wgpuMaterialSamplerCache.get(keyOwner);
-    if (!cache) wgpuMaterialSamplerCache.set(keyOwner, cache = new Map());
-    var key = descriptor.wrapS + ":" + descriptor.wrapT;
-    if (!cache.has(key)) {
-      const am = (w: number) => w === 33071 ? "clamp-to-edge" : (w === 33648 ? "mirror-repeat" : "repeat");
-      cache.set(key, device.createSampler({ addressModeU: am(descriptor.wrapS), addressModeV: am(descriptor.wrapT), magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 8 }));
-    }
-    return cache.get(key);
-  }
-  // Owner-keyed mip pipeline cache (falls back to device when owner omitted).
-  var wgpuTextureMipCaches = new WeakMap();
-  function wgpuGenerateTextureMips(device: any, texture: any, format: string, levels: number, owner?: any) {
-    if (levels <= 1) return Promise.resolve();
-    var keyOwner = owner || device;
-    var cache = wgpuTextureMipCaches.get(keyOwner);
-    if (!cache) wgpuTextureMipCaches.set(keyOwner, cache = new Map());
-    var resources = cache.get(format);
-    var error: any = null;
-    device.pushErrorScope("validation");
-    try {
-      if (!resources) {
-        var layout = wgpuBGL(device, "", [[_fT], [{ sampler: { type: "filtering" } }]]);
-
-
-
-        resources = {
-          layout: layout,
-          sampler: device.createSampler({ minFilter: "linear", magFilter: "linear" }),
-          pipeline: device.createRenderPipeline({
-            label: "gosx-texture-mips-" + format,
-            layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
-            vertex: { module: device.createShaderModule({ code: WGSL_POST_VERTEX }), entryPoint: "vertexMain" },
-            fragment: { module: device.createShaderModule({ code: WGSL_POST_BLIT_FRAGMENT }), entryPoint: "fragmentMain", targets: [{ format: format }] },
-            primitive: { topology: "triangle-strip" },
-          }),
-        };
-        cache.set(format, resources);
-      }
-      var encoder = device.createCommandEncoder({ label: "gosx-texture-mips" });
-      for (var level = 1; level < levels; level++) {
-        var group = device.createBindGroup({ layout: resources.layout, entries: [
-          { binding: 0, resource: texture.createView({ baseMipLevel: level - 1, mipLevelCount: 1 }) },
-          { binding: 1, resource: resources.sampler },
-        ] });
-        var pass = encoder.beginRenderPass({ label: "gosx-texture-mip-" + level, colorAttachments: [{
-          view: texture.createView({ baseMipLevel: level, mipLevelCount: 1 }),
-          loadOp: "clear", clearValue: [0, 0, 0, 0], storeOp: "store",
-        }] });
-        pass.setPipeline(resources.pipeline);
-        pass.setBindGroup(0, group);
-        pass.draw(4);
-        pass.end();
-      }
-      // Queue order keeps mip generation between upload and publication.
-      device.queue.submit([encoder.finish()]);
-    } catch (failure) { error = failure; }
-    // Pop before yielding: concurrent image loads cannot swap device scopes.
-    return Promise.resolve(device.popErrorScope()).then(function(failure) {
-      if (error || failure) throw error || failure;
-    }).catch(function(failure) {
-      if (cache.get(format) === resources) cache.delete(format);
-      throw failure;
-    });
-  }
-  function wgpuCreateImageTexture(device: any, width: number, height: number, colorSpace: string) {
-    var format = colorSpace === "srgb" ? "rgba8unorm-srgb" : "rgba8unorm";
-    var levels = Math.floor(Math.log2(Math.max(1, width, height))) + 1;
-    return { format: format, levels: levels, texture: device.createTexture({
-      size: [width, height, 1], format: format, mipLevelCount: levels,
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-    }) };
-  }
-  function wgpuTextureRecordDisposed(record: any): boolean { return !!(record.disposed || record.generation && record.generation.disposed); }
-  function wgpuEnvMapMaxLod(envMap: any): number {
-    return envMap.active ? Math.max(0, sceneNumber(envMap.record && envMap.record.levels, 1) - 1) : 0;
-  }
-  function wgpuLoadTexture(device: any, url: any, cache: any, rawDescriptor: any, fallbackRole: any, fallbackColorSpace: any, retryFailed = false) {
-    if (!cache) return null;
-    var descriptor = wgpuTextureDescriptor(rawDescriptor, url, fallbackRole, fallbackColorSpace);
-    var key = descriptor.uri;
-    if (!key) return null;
-    var cacheKey = wgpuTextureCacheKey(descriptor);
-    var cached = cache.get(cacheKey);
-    if (cached) {
-      if (retryFailed && cached.failed && !wgpuTextureRecordDisposed(cached)) {
-        cached.failed = false;
-        cached.loaded = false;
-        cached.pending = true;
-        cached.error = undefined;
-        wgpuStartTextureLoad(device, cached);
-      }
-      return cached;
-    }
-    // Placeholder: 1x1 white pixel.
-    var cube = descriptor.view === "cube";
-    var placeholderTex = cube ? wgpuCreatePlaceholderCubeTexture(device) : device.createTexture({
-      size: [1, 1, 1],
-      format: "rgba8unorm",
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-    });
-    if (!cube) {
-      device.queue.writeTexture(
-        { texture: placeholderTex },
-        new Uint8Array([255, 255, 255, 255]),
-        { bytesPerRow: 4 },
-        [1, 1, 1]
-      );
-    }
-    var record = {
-      texture: placeholderTex,
-      view: placeholderTex.createView({ dimension: cube ? "cube" : "2d" }),
-      src: key,
-      descriptor: descriptor,
-      colorSpace: "",
-      levels: 1,
-      loaded: false,
-      pending: true,
-      failed: false,
-      generation: cache._gosxGeneration || null,
-      disposed: false,
-    };
-    cache.set(cacheKey, record);
-    wgpuStartTextureLoad(device, record);
-    return record;
-  }
-  function wgpuLooksHDR(url: any): boolean {
-    var key = typeof url === "string" ? url.trim().toLowerCase() : "";
-    return key.endsWith(".hdr") || key.indexOf(".hdr?") >= 0 || key.indexOf(".hdr#") >= 0;
-  }
-  function wgpuFailTextureRecord(record: any, message?: string) {
-    record.failed = true;
-    record.pending = false;
-    if (message) record.error = message;
-    wgpuNotifyTextureSettled(record);
-  }
-  function wgpuApplyUploadedTex(record: any, tex: any, levels: number, colorSpace: string, hdr?: boolean) {
-    record.texture.destroy();
-    record.texture = tex; record.view = tex.createView(); record.levels = levels;
-    record.colorSpace = colorSpace; if (hdr) record.hdr = true;
-    record.loaded = true; record.pending = false;
-    wgpuNotifyTextureSettled(record);
-  }
-  function wgpuLoadHDRTexture(device: any, record: any): boolean {
-    var key = record.src;
-    if (record.descriptor.view === "cube" || !wgpuLooksHDR(key)) return false;
-    window.__gosx_scene3d_api.loadHDR(key).then(async function([buffer, api]: [ArrayBuffer, any]) {
-      if (wgpuTextureRecordDisposed(record)) return;
-      var half = api.half(api.parse(buffer));
-      var levels = Math.floor(Math.log2(Math.max(1, half.width, half.height))) + 1;
-      var tex = device.createTexture({
-        size: [half.width, half.height, 1], format: "rgba16float", mipLevelCount: levels,
-        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-      });
-      try {
-        device.queue.writeTexture({ texture: tex }, half.data, { bytesPerRow: half.width * 8, rowsPerImage: half.height }, [half.width, half.height, 1]);
-        await wgpuGenerateTextureMips(device, tex, "rgba16float", levels, record.generation?._owner);
-        if (wgpuTextureRecordDisposed(record)) { tex.destroy(); return; }
-        wgpuApplyUploadedTex(record, tex, levels, "linear", true);
-      } catch (err) { tex.destroy(); throw err; }
-    }).catch(function(err: any) {
-      if (!wgpuTextureRecordDisposed(record)) wgpuFailTextureRecord(record, String(err?.message || err));
-    });
-    return true;
-  }
-  function wgpuStartKTX2Load(device: any, record: any): boolean {
-    var descriptor = record.descriptor, key = record.src, ktx2 = wgpuKTX2API();
-    if (!wgpuIsKTX2URL(key) || !ktx2) return false;
-    if (descriptor.view !== "cube" && descriptor.colorSpace === "linear" && record.generation?.textureRefinements &&
-        device.features?.has("texture-compression-bc") &&
-        wgpuIsKTX2URL(descriptor.previewURI) && wgpuIsKTX2URL(descriptor.refinementURI)) {
-      void wgpuLoadMipStream(device, ktx2, record);
-      return true;
-    }
-    wgpuUploadKTX2Texture(device, key, record);
-    return true;
-  }
-  function wgpuStartTextureLoad(device: any, record: any) {
-    var descriptor = record.descriptor, key = record.src;
-    var cube = descriptor.view === "cube";
-    if (typeof wgpuLoadHDRTexture === "function" && wgpuLoadHDRTexture(device, record)) return record;
-    // KTX2 uploads supplied mips through its decoder, outside the Image path.
-    if (typeof wgpuStartKTX2Load === "function" && wgpuStartKTX2Load(device, record)) return record;
-    if (cube) {
-      wgpuFailTextureRecord(record, "cube descriptors require a KTX2 upload path");
-    } else if (typeof Image === "function") {
-      var image = new Image();
-      record.image = image;
-      image.onload = function() {
-        if (record.image !== image || wgpuTextureRecordDisposed(record)) return;
-        // Preserve base/specular RGB under transparent pixels and MASK alpha
-        // by decoding/copying these roles unpremultiplied.
-        var needsUnpremultipliedAlpha = ["specular-color", "base-color"].indexOf(descriptor.role) >= 0;
-        var w = image.width;
-        var h = image.height;
-        if (!w || !h) { image.onerror(""); return; }
-        var imageTexture = wgpuCreateImageTexture(device, w, h, descriptor.colorSpace);
-        var tex = imageTexture.texture;
-        // Canvas makes SVG foreignObject pixels readable by Chromium WebGPU.
-        var isHTMLTexture = key.indexOf("data:image/svg+xml") === 0 && key.indexOf("foreignObject") >= 0;
-        var htmlCanvas = null;
-        if (isHTMLTexture && typeof document !== "undefined" && document.createElement) {
-          htmlCanvas = document.createElement("canvas");
-          htmlCanvas.width = w; htmlCanvas.height = h;
-          var htmlContext = htmlCanvas.getContext("2d");
-          if (htmlContext) htmlContext.drawImage(image, 0, 0);
-        }
-        if (htmlCanvas && htmlContext) {
-          var imagePromise = Promise.resolve(htmlCanvas);
-        } else if (typeof createImageBitmap === "function") {
-          var bitmapOptions = needsUnpremultipliedAlpha ? { premultiplyAlpha: "none" } : undefined;
-          imagePromise = createImageBitmap(image, bitmapOptions as any) as any;
-        }
-        if (imagePromise) {
-          imagePromise.then(async function(bitmap) {
-            try {
-              if (record.image !== image || wgpuTextureRecordDisposed(record)) { tex.destroy(); return; }
-              device.queue.copyExternalImageToTexture(
-                { source: bitmap },
-                needsUnpremultipliedAlpha || isHTMLTexture ? { texture: tex, premultipliedAlpha: false } : { texture: tex },
-                [w, h]
-              );
-              await wgpuGenerateTextureMips(device, tex, imageTexture.format, imageTexture.levels, record.generation?._owner);
-              if (record.image !== image || wgpuTextureRecordDisposed(record)) { tex.destroy(); return; }
-              wgpuApplyUploadedTex(record, tex, imageTexture.levels, descriptor.colorSpace === "srgb" ? "srgb" : "linear");
-            } finally {
-              if (typeof ImageBitmap !== "undefined" && bitmap instanceof ImageBitmap) bitmap.close();
-            }
-          }).catch(function() {
-            tex.destroy();
-            if (record.image === image && !wgpuTextureRecordDisposed(record)) wgpuFailTextureRecord(record);
-          });
-        } else {
-          wgpuFailTextureRecord(record);
-        }
-      };
-      image.onerror = function() {
-        if (record.image === image && !wgpuTextureRecordDisposed(record)) wgpuFailTextureRecord(record);
-      };
-      image.crossOrigin = "anonymous";
-      image.src = key;
-    } else {
-      wgpuFailTextureRecord(record);
-    }
-  }
-  function wgpuWaterCubeMapFaceURLs(value: any) {
-    var base = typeof value === "string" ? value.trim() : "";
-    if (!base) return null;
-    if (base.indexOf("{face}") >= 0) {
-      return ["xpos", "xneg", "ypos", "yneg", "zpos", "zneg"].map(function(face) {
-        return base.replace("{face}", face);
-      });
-    }
-    if (base.charAt(base.length - 1) !== "/") base += "/";
-    return ["xpos.jpg", "xneg.jpg", "ypos.jpg", "yneg.jpg", "zpos.jpg", "zneg.jpg"].map(function(face) {
-      return base + face;
-    });
-  }
-  function wgpuCreatePlaceholderCubeTexture(device: any) {
-    var tex = device.createTexture({
-      size: [1, 1, 6],
-      format: "rgba8unorm",
-      dimension: "2d",
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-    });
-    var faces = new Uint8Array([
-      150, 190, 210, 255,
-      110, 155, 180, 255,
-      190, 220, 232, 255,
-      190, 220, 232, 255,
-      125, 170, 195, 255,
-      90, 135, 165, 255,
-    ]);
-    for (var i = 0; i < 6; i++) {
-      device.queue.writeTexture(
-        { texture: tex, origin: [0, 0, i] },
-        faces.subarray(i * 4, i * 4 + 4),
-        { bytesPerRow: 4, rowsPerImage: 1 },
-        [1, 1, 1]
-      );
-    }
-    return tex;
-  }
-  function wgpuLoadCubeTexture(device: any, value: any, cache: any) {
-    if (!cache) return null;
-    var urls = wgpuWaterCubeMapFaceURLs(value);
-    if (!urls) return null;
-    var key = "cube:" + urls.join("|");
-    if (cache.has(key)) return cache.get(key);
-    var placeholder = wgpuCreatePlaceholderCubeTexture(device);
-    var record = {
-      texture: placeholder,
-      view: placeholder.createView({ dimension: "cube" }),
-      src: key,
-      faces: urls,
-      loaded: false,
-      pending: true,
-      failed: false,
-    };
-    const fail = () => { record.failed = true; record.pending = false; wgpuNotifyTextureSettled(record); };
-    cache.set(key, record);
-    if (typeof Image !== "function" || typeof createImageBitmap !== "function") { fail(); return record; }
-    var images = new Array(6), loaded = 0, failed = false;
-    function finishIfReady() {
-      if (failed || loaded !== 6) return;
-      var w = images[0].width, h = images[0].height;
-      if (!w || !h) { fail(); return; }
-      var tex = device.createTexture({ size: [w, h, 6], format: "rgba8unorm", dimension: "2d", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
-      Promise.all(images.map((im: any) => createImageBitmap(im))).then((bitmaps: any[]) => {
-        if (wgpuTextureRecordDisposed(record)) {
-          bitmaps.forEach((bitmap) => bitmap.close());
-          tex.destroy();
-          return;
-        }
-        bitmaps.forEach((bitmap, faceIndex) => {
-          try { device.queue.copyExternalImageToTexture({ source: bitmap }, { texture: tex, origin: [0, 0, faceIndex] }, [w, h]); }
-          finally { bitmap.close(); }
-        });
-        record.texture.destroy(); record.texture = tex; record.view = tex.createView({ dimension: "cube" });
-        record.loaded = true; record.pending = false;
-        wgpuNotifyTextureSettled(record);
-      }).catch(() => { tex.destroy(); fail(); });
-    }
-    urls.forEach(function(url, index) {
-      var image = new Image();
-      image.onload = () => { images[index] = image; loaded++; finishIfReady(); };
-      image.onerror = () => { failed = true; fail(); };
-      image.crossOrigin = "anonymous"; image.src = url;
-    });
-    return record;
-  }
-  // -----------------------------------------------------------------------
   // Bind Group Layout Definitions
-  // -----------------------------------------------------------------------
   function wgpuCreateFrameBindGroupLayout(device: any, label = "gosx-frame") {
     const F = GPUShaderStage.FRAGMENT, b = (binding: number, extra: any, visibility: number = F) => Object.assign({ binding, visibility }, extra);
     const entries: any[] = [
@@ -1723,20 +1115,21 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     ];
     if (label !== "gosx-frame-lean") entries.push(b(13, { texture: { sampleType: "float", viewDimension: "2d" } }), b(14, { sampler: { type: "filtering" } }));
     if (label === "gosx-frame") entries.push(b(15, { texture: {} }), b(16, { sampler: {} }));
-    entries.push(b(17, { buffer: { type: "uniform" } }), b(18, { buffer: { type: "read-only-storage" } }), b(19, { buffer: { type: "uniform" } }));
+    entries.push(b(17, { buffer: { type: "uniform" } }), b(18, { buffer: { type: "read-only-storage" } }), b(19, { buffer: { type: "uniform" } }), b(20, { buffer: { type: "read-only-storage" } }));
     return device.createBindGroupLayout({ label, entries });
   }
-  function wgpuCreateMaterialBindGroupLayout(device: any, models = false, maxPairs = 9) {
+  function wgpuCreateMaterialBindGroupLayout(device: any, models = false, maxPairs = 9, compact = false) {
     var entries: any[] = [{ binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: "uniform" } }];
     for (var binding = 1; binding < 1 + maxPairs * 2; binding += 2) entries.push(
       { binding: binding, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "float" } },
       { binding: binding + 1, visibility: GPUShaderStage.FRAGMENT, sampler: {} });
     if (models) entries.push({ binding: 19, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
       buffer: { type: "uniform", hasDynamicOffset: true, minBindingSize: SCENE_WEBGPU_CUTAWAY_SLOT_BYTES } });
-    return device.createBindGroupLayout({ label: "gosx-material", entries: entries });
+    entries.push({ binding: 22, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage", minBindingSize: 8 } });
+    return device.createBindGroupLayout({ label: "gosx-material", entries: compact ? entries.filter(e => e.binding !== 13 && e.binding !== 14) : entries });
   }
   function wgpuLeanPBRFragmentWGSL(src: string): string {
-    return wgpuPBRWithoutScreenTransmission(src).split("\n").filter((l: string) => !/@group\((0\) @binding\(1[34]|1\) @binding\(1[3-8])\)/.test(l)).join("\n")
+    return wgpuPBRWithoutScreenTransmission(src.replace(WGSL_PBR_LOBE_MAP, WGSL_PBR_NO_LOBE_MAP)).split("\n").filter((l: string) => !/@group\((0\) @binding\(1[34]|1\) @binding\(1[3-8])\)/.test(l)).join("\n")
       .replace(/textureSample\((specularIntensity|specularColor|thickness)Tex[^)]*\)\.(a|rgb|g)/g, (_, _n, sw) => sw === "rgb" ? "vec3f(1.0)" : "1.0")
       .replace(/textureSampleLevel\(envMapTex,[^,]+,\s*envEquirectUV\([^)]*\),\s*[^)]*\)\.rgb/g, "vec3f(0.0)");
   }
@@ -1745,7 +1138,9 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     var mats = Array.isArray(bundle?.materials) ? bundle.materials : [];
     for (var i = 0; i < mats.length; i++) {
       var m = mats[i];
-      if (m && (m.specularIntensityMap || m.specularColorMap || m.thicknessMap || m.transmissionFactor > 0 || m.transmissionMap || m.detail || m.customFragmentWGSL || m.shaderBackend || m.envMap)) return true;
+      if (m && (m.specularIntensityMap || m.specularColorMap || m.thicknessMap || m.transmissionFactor > 0 || m.detail || m.customFragmentWGSL || m.shaderBackend || m.envMap ||
+        wgpuHasLobeMaps(m) || m.textureDescriptors?.specularIntensity || m.textureDescriptors?.specularColor || m.textureDescriptors?.thickness ||
+        ((m.heightMap || m.textureDescriptors?.height) && m.parallaxScale > 0 && sceneReliefBindings(m, WGPU_SURFACE_SLOTS, true)?.source === 7))) return true;
     }
     return false;
   }
@@ -1929,27 +1324,11 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     }
   }
 
-  // -----------------------------------------------------------------------
   // Shadow Resources
-  // -----------------------------------------------------------------------
 
-  // -----------------------------------------------------------------------
   // Post-Processing Manager (WebGPU)
-  // -----------------------------------------------------------------------
 
-  // onAllocationError (optional): called with an error message when the
-  // HDR/post-FX render-target allocation below (ensureFBOs) fails — e.g. a
-  // GPUOutOfMemoryError on a memory-tight browser. See ensureFBOs' error-scope
-  // guard: WebGPU resource creation never throws synchronously, so an
-  // allocation failure would otherwise silently poison sceneTex/auxTex/
-  // depthTex and get reused (and fail validation) EVERY frame thereafter —
-  // this is precisely what a memory-tight-browser "Buffer/Texture is invalid"
-  // persistent-error session looks like. Guarding makes the failure a
-  // detectable event (reported once, cache invalidated so the next
-  // ensureFBOs call retries) instead of a poisoned resource used forever.
-  // sceneWebGPUDeviceHasF16 reports whether the device negotiated shader-f16.
-  // 16z requests the feature when the page asks for optional features, so the
-  // gate already exists; this only reads the result.
+  // Only use shader-f16 when the probe negotiated it on this device.
   function sceneWebGPUDeviceHasF16(device: any) {
     var features = device && device.features;
     if (!features) return false;
@@ -1965,57 +1344,36 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     return sceneWebGPUDeviceHasF16(device) ? "f16" : "f32";
   }
 
-  // packSelenaUniforms is injected by the caller (createSceneWebGPURenderer)
-  // because the Selena uniform packer — sceneSelenaUniformData and the
-  // sceneSelenaMaterialLayout / sceneSelenaUniformValue helpers it needs — lives
-  // inside the RENDERER closure, which is a SIBLING of this factory, not an
-  // enclosing scope. Calling it by bare name from here throws ReferenceError.
-  // That crash sat undiscovered because the customPost case was unreachable:
-  // normalizeScenePostEffect lowercased the kind, so this pass never ran and
-  // never reached the uniform upload on the frame after its pipeline resolved.
+  // The renderer owns the Selena uniform packer in a sibling closure.
+  // Inject it into the post processor for custom passes.
   function sceneWebGPUPostFrameContext(frame: any) { return Array.isArray(frame) ? { lights: frame } : frame || {}; }
-  // Preserve the HDR attachment rounding and the removed present sampler.
   function wgpuIsBuiltinSelenaPost(name: string): boolean { return name === "toneMapping" || name === "bloomBright"; }
 
+  // At 1:1 a point sample copies exactly one pixel.
+  // Before writing UNORM directly, match the intermediate RGBA16F mantissa.
   function wgpuCanvasPostShader(name: string, fragmentSource: string, outputFormat: string, targetFormat: string) {
-    if (wgpuIsBuiltinSelenaPost(name) || name === "present" || outputFormat === targetFormat) return fragmentSource;
-    fragmentSource = fragmentSource.replace(
-      "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f",
-      "fn _p(uv: vec2f) -> vec4f");
+    if (name === "bloomBright" || name === "present" || outputFormat === targetFormat) return fragmentSource;
+    // Packing matches RGBA16F writes on D3D11 and SwiftShader. Their
+    // rounding differs, and quantizeToF16 can truncate on both.
     var roundSource = "\nfn _r(color: vec4f) -> vec4f {" +
-      " let bits = bitcast<vec4u>(clamp(color, vec4f(0.0), vec4f(1.0)));" +
-      " let rounded = bits + vec4u(0xfffu) + ((bits >> vec4u(13u)) & vec4u(1u));" +
-      " return bitcast<vec4f>(rounded & vec4u(0xffffe000u)); }";
-    if (name === "colorGrade") {
-      // A pointwise effect can reproduce the removed present sampler's
-      // fractional texel blend. Mip zero is the only level on post targets;
-      // explicit LOD lets aligned texels skip neighbour work safely.
-      fragmentSource = fragmentSource.replace("textureSample(inputTex, inputSamp, uv)", "textureSampleLevel(inputTex, inputSamp, uv, 0.0)");
-      fragmentSource += roundSource +
-        "\n@fragment fn fragmentMain(@location(0) uv: vec2f, @builtin(position) position: vec4f) -> @location(0) vec4f {" +
-        " let size = vec2f(textureDimensions(inputTex)); let samplePos = uv * size - vec2f(0.5);" +
-        " let delta = floor(samplePos) - floor(position.xy); let w = fract(samplePos);" +
-        " let dx = dpdx(uv); let dy = dpdy(uv); let start = uv + dx * delta.x + dy * delta.y;" +
-        " let a = _r(_p(start));" +
-        " if (all(w == vec2f(0.0))) { return a; }" +
-        " if (w.y == 0.0) { return mix(a, _r(_p(start + dx)), w.x); }" +
-        " let c = _r(_p(start + dy)); if (w.x == 0.0) { return mix(a, c, w.y); }" +
-        " let b = _r(_p(start + dx)); let d = _r(_p(start + dx + dy));" +
-        " return mix(mix(a, b, w.x), mix(c, d, w.x), w.y); }";
-    } else {
-      fragmentSource += roundSource + "\n@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { return _r(_p(uv)); }";
+      " return vec4f(unpack2x16float(pack2x16float(color.xy)),unpack2x16float(pack2x16float(color.zw))); }";
+    if (name === "toneMapping") {
+      return fragmentSource.replace(
+        "@fragment fn fragmentMain(in:PostInput)->@location(0) vec4f", "fn forCanvas(in:PostInput)->vec4f") +
+        roundSource + "\n@fragment fn fragmentMain(in:PostInput)->@location(0) vec4f { return _r(forCanvas(in)); }";
     }
-    return fragmentSource;
+    return fragmentSource.replace(
+      "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f", "fn _p(uv: vec2f) -> vec4f") +
+      roundSource + "\n@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { return _r(_p(uv)); }";
   }
 
   function wgpuPostCanPresent(kind: string, width: number, height: number, canvasWidth: number, canvasHeight: number, format: string, last: boolean, disabled: boolean = false) {
     if (disabled || !last) return false;
     if (width !== canvasWidth || height !== canvasHeight) return false;
     if (format !== "rgba8unorm" && format !== "bgra8unorm" && format !== "rgba16float") return false;
-    if (kind === SCENE_POST_TONE_MAPPING || kind === SCENE_POST_COLOR_GRADE || kind === "smaa") return true; // SMAA's passes address whole pixels
-    // Edge/UV-dependent effects require exactly representable pixel centres.
-    return (kind === SCENE_POST_FXAA || kind === "taa" || kind === SCENE_POST_VIGNETTE) &&
-      (width & (width - 1)) === 0 && (height & (height - 1)) === 0;
+    if (kind === SCENE_POST_TONE_MAPPING || kind === SCENE_POST_COLOR_GRADE || kind === "smaa" ||
+        kind === SCENE_POST_FXAA || kind === SCENE_POST_VIGNETTE) return true;
+    return kind === "taa" && (width & (width - 1)) === 0 && (height & (height - 1)) === 0;
   }
 
   function wgpuPostOutput(direct: boolean, canvasOutput: any, intermediateOutput: any) { return direct ? canvasOutput : intermediateOutput; }
@@ -2113,6 +1471,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     var depthTex: any = null, depthTexView: any = null, depthResolvePipeline: any = null, depthResolveLayout: any = null;
     var currentWidth = 0, currentHeight = 0, depthFx: any = { device: device }; // decals and motion blur: see depthfx.ts
     var linearSampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+    var pointSampler = device.createSampler({ magFilter: "nearest", minFilter: "nearest" });
     var builtinSelenaPost = wgpuCreateBuiltinSelenaPost({ device, sampler: linearSampler, getPipeline, getParamBuffer, fullscreenPass });
     var atmospherePost = createSceneAtmospherePostWebGPU({ device, format: targetFormat, sampler: linearSampler, getPipeline, getParamBuffer, fullscreenPass });
     var mipBloom = createSceneWebGPUMipBloom({ device: device, format: targetFormat, sampler: linearSampler, getPipeline: getPipeline, getParamBuffer: getParamBuffer, paramsLayout: getPostParamsLayout, compositeLayout: getBloomCompositeLayout, fullscreenPass: fullscreenPass, compositeSource: WGSL_POST_BLOOM_COMPOSITE_FRAGMENT }), extPost = wgpuCreateExtendedPostHandlers(device);
@@ -2318,15 +1677,8 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       postColors.release();
       if (depthTex) depthTex.destroy();
 
-      // Guard allocation with an out-of-memory error scope: createTexture()
-      // never throws synchronously in WebGPU (a failed allocation still
-      // returns a texture object immediately, just an invalid one), so
-      // without this the failure would be silent until something tries to
-      // USE the invalid texture — and by then it's cached and reused every
-      // frame. Nested inside whatever whole-frame scope the caller may
-      // already have open (WebGPU error scopes stack); "out-of-memory" is a
-      // distinct filter from the "validation" scope the frame loop uses, so
-      // this doesn't steal or duplicate that reporting.
+      // A failed allocation returns an invalid texture. Catch OOM separately
+      // from frame validation so the next frame can invalidate it and retry.
       var scopedAlloc = !!(device && typeof device.pushErrorScope === "function");
       if (scopedAlloc) {
         try { device.pushErrorScope("out-of-memory"); } catch (_err) { scopedAlloc = false; }
@@ -2528,7 +1880,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
               const bloomSource = effect.source === "specular" ? specularSource : currentTexView;
               if (!bloomSource) break;
               if (effect.mode === "mip") { currentTexView = mipBloom.apply({ encoder: encoder, input: currentTexView, source: bloomSource, effect: effect, output: outputView, width: scaledW, height: scaledH, index: i }); break; }
-              var bloomScale = (effect.scale > 0 && effect.scale <= 1) ? effect.scale : 0.5;
+              var bloomScale = wgpuPostBloomScale(effect.scale);
               var halfW = Math.max(1, Math.floor(scaledW * bloomScale)), halfH = Math.max(1, Math.floor(scaledH * bloomScale));
               var rgBloom = rgActive ? postRG.bloomTargets(i) : null;
               if (!rgBloom) ensureBloomPingPong(halfW, halfH);
@@ -2574,14 +1926,8 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
                 // Not yet compiled (first frame) or failed → identity passthrough.
                 // currentTexView is unchanged; the output falls through to the blit.
                 //
-                // THIS is the branch that produced zero pixels for three
-                // sessions while every health attribute read green. Distinguish
-                // the three causes explicitly: no WGSL at all (missing), still
-                // compiling (pending -- benign for a frame or two, a defect if
-                // it persists), or rejected by the browser's own WGSL compiler
-                // (failed -- and note that Selena validates with naga while
-                // Edge compiles with Tint, so "failed" here on Edge alone is a
-                // Tint/naga divergence, not necessarily a bad shader).
+                // Distinguish missing source, pending compilation and browser
+                // rejection even if the shader passed offline validation.
                 if (postChain) {
                   const cpName = (typeof effect.name === "string" && effect.name) ? effect.name : "custom";
                   const cpState = cpRes?.pending ? truth.PIPELINE_PENDING : (cpRes?.failed || customPostFailed.has(cpName)) ? truth.PIPELINE_FAILED : customPostWGSLModuleSource(effect) ? truth.PIPELINE_PENDING : truth.PIPELINE_MISSING;
@@ -2618,7 +1964,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
         if (currentTexView !== finalView) {
           var blitBG = postCachedBindGroup(postBindGroupOwners.blit, getPostBlitLayout(), [
             { binding: 0, resource: currentTexView },
-            { binding: 1, resource: linearSampler },
+            { binding: 1, resource: scaledW === canvasW && scaledH === canvasH ? pointSampler : linearSampler },
           ]);
           fullscreenPass(encoder, getPipeline("present", WGSL_POST_BLIT_FRAGMENT, getPostBlitLayout()), blitBG, finalView);
           stats.postExecutedPasses.push("post-present");
@@ -2640,54 +1986,19 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     };
   }
 
-  // -----------------------------------------------------------------------
-  // GPU picking (r32uint ID attachment + async 1x1 readback)
-  // -----------------------------------------------------------------------
-  //
-  // Port of the native design in render/bundle/pick.go. The GPU answers ONE
-  // question exactly: which pickable draw covers the pointer pixel. A separate
-  // pick pass rasterizes only pickable geometry into an r32uint ID texture with
-  // its own depth buffer. A 1x1 copyTextureToBuffer + mapAsync reads the ID
-  // back. The frame never blocks on the readback.
-  //
-  // Deviation from pick.go, stated plainly: pick.go writes the ID as a second
-  // color attachment of the main pass. This renderer keeps a SEPARATE pass
-  // instead. A second main-pass attachment forces every one of the 31 main-pass
-  // pipelines to declare a matching @location(1) u32 fragment output; one miss
-  // is a pipeline/pass format mismatch that kills the whole frame. A separate
-  // pass has the same result, costs nothing on frames with no queued pick, and
-  // needs no edit to the existing pipelines.
-  //
-  // Parity rule: the ID only resolves IDENTITY. Every geometric field
-  // (triangleIndex, uv, localPosition, worldPosition, depth, distance) comes
-  // from the SAME shared CPU raycast helpers that 17-scene-input.ts runs on
-  // WebGL2 (sceneRaycastPickGroup / sceneRaycastPickInstancedMeshes, exported
-  // on window.__gosx_scene3d_api). Both backends therefore return the same hit
-  // record shape with the same numbers. See sceneWebGPUPickResolve.
-
+  // Async ID picking narrows the CPU raycast to one draw.
   var SCENE_WEBGPU_PICK_ID_FORMAT = "r32uint";
-  // WebGPU requires bytesPerRow of a texture-to-buffer copy to be a multiple
-  // of 256. 256 is also the smallest legal copy target, so one row holds the
-  // single pixel we read.
+  // Read back one texel in a 256-byte aligned row.
   var SCENE_WEBGPU_PICK_ROW_ALIGNMENT = 256;
-  // PickUniforms is two mat4x4f values plus four u32: 144 bytes. Each draw
-  // gets its own 256-byte slot, because 256 is also the default
-  // minUniformBufferOffsetAlignment that a dynamic offset must respect.
+  // Each dynamic slot stores two matrices and four u32 fields.
   var SCENE_WEBGPU_PICK_SLOT_BYTES = 144;
-  // Upper bound on pickable draws per pass. 4096 slots is 1 MiB of uniform
-  // space. Instanced meshes cost one slot per MESH, not per instance, so real
-  // scenes stay far below this.
+  // Reserve up to 1 MiB, with one slot per instanced mesh.
   var SCENE_WEBGPU_PICK_MAX_SLOTS = 4096;
-  // Mirror of SCENE_PICK_MIN_EXTENT_X / _Y in 17-scene-input.ts. Keep the two
-  // in sync; sceneWebGPUPickAllowsObject must accept exactly the objects that
-  // sceneObjectAllowsPointerPick accepts, or the pick pass can hide a pickable
-  // object behind a non-pickable one.
+  // Keep these in sync with the input picker in 17-scene-input.ts.
   var SCENE_WEBGPU_PICK_MIN_EXTENT_X = 0.12;
   var SCENE_WEBGPU_PICK_MIN_EXTENT_Y = 0.08;
 
-  // Declarations shared by the three pick shaders. Keep them in one constant so
-  // the vertex and fragment stages cannot drift apart, and so the bundle ships
-  // one copy instead of three.
+  // Share declarations across all three pick shaders.
   var WGSL_PICK_OUTPUT_STRUCT = `struct PickOutput { @builtin(position) clipPos: vec4f, @location(0) @interpolate(flat) id: u32, };`;
   var WGSL_PICK_UNIFORM_STRUCT = `struct PickUniforms { viewProjection: mat4x4f, baseID: u32, _pad0: u32, _pad1: u32, _pad2: u32, modelMatrix: mat4x4f, };
 @group(0) @binding(0) var<uniform> pick: PickUniforms;`;
@@ -2896,21 +2207,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     return copy;
   }
 
-  // createSceneWebGPUPicker owns the pick textures, pipelines, and the single
-  // in-flight readback. The adapter supplies the renderer-scoped closures the
-  // pick pass needs; keeping the picker at module scope stops
-  // createSceneWebGPURenderer from growing further.
-  //
-  // adapter fields:
-  //   viewProjection()          -> Float32Array(16), WebGPU-convention VP
-  //   meshPositions()           -> { buffer, components } or null
-  //   bindMeshPositions(...)    -> bool, binds a vertex slice by vertex range
-  //   instancedGeometry(mesh)   -> { positions, vertexCount, ... } or null
-  //   instancedGeometryBuffer(geom, slot, data) -> GPUBuffer
-  //   instancedTransformBuffer(mesh, data)      -> GPUBuffer
-  //   instancedCount(mesh)      -> int
-  //   instancedTransforms(mesh, count) -> Float32Array or null
-  //   onError(message)          -> void
+  // The picker owns a single in-flight readback and borrows mesh buffers through the adapter.
   function createSceneWebGPUPicker(device: any, adapter: any) {
     if (!device || !adapter) return null;
 
@@ -3351,33 +2648,15 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     window.__gosx_scene3d_api.createSceneWebGPUPicker = createSceneWebGPUPicker;
   }
 
-  // -----------------------------------------------------------------------
   // Lights
-  // -----------------------------------------------------------------------
-  //
-  // GoSX declares seven light kinds. This renderer shades six of them
-  // directly and folds LightProbe into the ambient term:
-  //
-  //   ambient      -> code 0, flat term
-  //   light-probe  -> code 0, flat term (coefficients ignored)
-  //   directional  -> code 1, plus the two shadow slots
-  //   point        -> code 2, distance falloff
-  //   spot         -> code 3, cone falloff times distance falloff
-  //   hemisphere   -> code 4, sky/ground blend by normal Y
-  //   rect-area    -> code 5, polygon form factor plus representative-point
-  //                   specular
-  //
-  // Codes 0..4 are the same numbers the WebGL2 renderer writes, so a scene
-  // reads the same type on both GPU backends.
+  // WebGL2 shares codes 0..4 (ambient/probe, directional, point, spot,
+  // hemisphere). Area lights use 5 and sample the fitted GGX table once ready.
 
   // One Light is 7 * vec4f. Keep in step with the WGSL struct.
   var SCENE_WEBGPU_LIGHT_FLOATS = 28;
   var SCENE_WEBGPU_LIGHT_BYTES = SCENE_WEBGPU_LIGHT_FLOATS * 4;
 
-  // The storage buffer starts at 8 lights and doubles on demand. WGSL bounds
-  // the loop with arrayLength(&lights), so the cap below only limits how much
-  // memory one scene may claim. Exceeding it reports through reportIssue
-  // instead of dropping lights in silence.
+  // WGSL bounds the loop with arrayLength(&lights). Report overflows.
   var SCENE_WEBGPU_LIGHT_CAPACITY_MIN = 8;
   var SCENE_WEBGPU_LIGHT_CAPACITY_MAX = 256;
 
@@ -3390,12 +2669,8 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
   }
 
   // sceneWebGPULightTypeCode maps a light IR kind to its WGSL type code.
-  //
-  // light-probe maps to ambient, not point. A LightProbe carries no position,
-  // so a point light would invent a falloff the author never asked for. The
-  // WebGL2 renderer makes the same choice, which keeps the two backends equal.
-  // Neither renderer reads LightProbe.Coefficients; see the light-probe-sh
-  // cell in scene/capability/capability.go.
+  // Directionless lights share code 0. PBR accumulates probes that have
+  // coefficients separately, so their contribution varies with the normal.
   function sceneWebGPULightTypeCode(kind: any) {
     switch (kind) {
       case "ambient": return 0;
@@ -3418,18 +2693,8 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     return rgba;
   }
 
-  // sceneWebGPURectAreaBasis writes the world-space half-width and half-height
-  // vectors of a rect-area light into out[0..5].
-  //
-  // GoSX authors a RectAreaLight as a position, an emission direction, a width
-  // and a height. The WGSL form factor needs the two in-plane edge vectors, so
-  // build an orthonormal frame around the direction here, once per light per
-  // frame, instead of per fragment.
-  //
-  // Sign convention: three.js lights the side where
-  // dot(cross(halfWidth, halfHeight), P - center) < 0. Negating the up vector
-  // puts that lit side on the +direction side, so a rect-area light shines the
-  // way its Direction points, like every other GoSX light.
+  // Construct the in-plane axes once per light. Flip up so the emitting
+  // side (negative dot with the cross product) follows Direction.
   function sceneWebGPURectAreaBasis(light: any, out: any) {
     const norm3 = (x: number, y: number, z: number, fx: number, fy: number, fz: number) => {
       const l = Math.hypot(x, y, z);
@@ -3446,14 +2711,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
 
   var _sceneWebGPURectBasis = new Float32Array(6);
 
-  // sceneWebGPUPackLights writes count lights into out as SCENE_WEBGPU_LIGHT_FLOATS
-  // floats each, in the WGSL Light layout. It returns a census the caller turns
-  // into author diagnostics.
-  //
-  // Defaults match the WebGL2 renderer field for field, so neither backend
-  // invents a value the other does not have. That includes angle: an unset
-  // cone angle stays 0 on both backends, which draws nothing. The caller
-  // reports that case instead of silently widening the cone here.
+  // Mirror WebGL2 defaults and count empty spot cones for diagnostics.
   function sceneWebGPUPackLights(lightArray: any, count: any, out: any, colorCache: any, physical: any = false) {
     var census = {
       count: 0,
@@ -3486,7 +2744,10 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
       if (typeCode === 3) { census.spot += 1; if (!(sn(light.angle, 0) > 0)) census.spotEmptyCone += 1; }
       else if (typeCode === 4) census.hemisphere += 1;
       else if (typeCode === 5) census.rectArea += 1;
-      if (kind === "light-probe") { census.lightProbe += 1; if (Array.isArray(light.coefficients) && light.coefficients.length > 0) census.lightProbeWithCoefficients += 1; }
+      if (kind === "light-probe") {
+        census.lightProbe += 1;
+        if (Array.isArray(light.coefficients) && light.coefficients.length) { census.lightProbeWithCoefficients++; out[b + 23] = 1; }
+      }
     }
     return census;
   }
@@ -3527,16 +2788,10 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
         message: census.spotEmptyCone + " spot light(s) have Angle 0: the cone is empty and adds no light.",
       });
     }
-    if (census && census.rectArea > 0) {
+    if (census && census.rectArea > 0 && !census.rectLTCReady) {
       issues.push({
         code: "rect-area-specular",
-        message: census.rectArea + " rect-area light(s): diffuse is exact, specular is a representative-point approximation (no LTC tables).",
-      });
-    }
-    if (census && census.lightProbeWithCoefficients > 0) {
-      issues.push({
-        code: "light-probe-sh",
-        message: census.lightProbeWithCoefficients + " light probe(s): spherical-harmonic coefficients are ignored, the probe shades as ambient.",
+        message: census.rectArea + " rect-area light(s) use a representative point while the fitted LTC table is unavailable.",
       });
     }
     return issues;
@@ -3557,33 +2812,9 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
   // every instance.
   var SCENE_WEBGPU_BUILTIN_CULL_MIN_INSTANCES = 256;
 
-  // -----------------------------------------------------------------------
-  // Render bundles
-  // -----------------------------------------------------------------------
-  //
-  // A GPURenderBundle records a set of draws once and replays them with one
-  // executeBundles call. Replay removes every per-draw crossing into the
-  // browser's WebGPU implementation, and it removes the per-draw validation the
-  // implementation repeats on a plain pass.
-  //
-  // The hard part is invalidation. A bundle holds its pipelines, bind groups and
-  // buffers BY REFERENCE. Buffer CONTENTS may change freely — a uniform written
-  // with queue.writeBuffer between frames reaches the replayed draw, which is
-  // the whole point. What must never change is the command stream itself: the
-  // object identities and the numeric arguments. Replaying a bundle whose draw
-  // set moved on renders the wrong image, silently.
-  //
-  // This renderer does not guess at the determinants. It records the exact
-  // command stream a frame WOULD encode, using a recorder that implements the
-  // encoder subset the draw functions call, and compares that stream against the
-  // stream the cached bundle was built from. The comparison is the command
-  // stream, so it has no blind spots by construction: any change in a pipeline,
-  // a bind group, a buffer, an offset, a vertex count or an instance count
-  // changes a token and forces a re-encode.
-  //
-  // The recorder costs one walk of the draw list per frame and issues no WebGPU
-  // calls. The saving is every setPipeline, setBindGroup, setVertexBuffer and
-  // draw call the frame would otherwise make.
+  // A render bundle captures object identities, offsets and draw counts.
+  // Buffer contents may change in place. Match the next command stream
+  // before replay and record again on any identity or argument change.
 
   var SCENE_WEBGPU_BUNDLE_OP_PIPELINE = 1;
   var SCENE_WEBGPU_BUNDLE_OP_BIND_GROUP = 2;
@@ -3594,10 +2825,8 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
   var SCENE_WEBGPU_BUNDLE_OP_DRAW_INDIRECT = 7;
   var SCENE_WEBGPU_BUNDLE_OP_DRAW_INDEXED_INDIRECT = 8;
 
-  // sceneWebGPUBundleObjectID stamps a stable small integer on a GPU object so
-  // the recorder can compare identities with a number rather than a reference.
-  // A WeakMap would work too; a hidden property avoids the lookup cost on the
-  // hot path and lets a test read the id back.
+  // A resource may cross recorder boundaries. Assign stamps from a shared counter.
+  var sceneWebGPUBundleIDs = { next: 1 }, SCENE_WEBGPU_BUNDLE_OP_PBR = 9;
   function sceneWebGPUBundleObjectID(value: any, counter: any) {
     if (value === null || value === undefined) return 0;
     if (typeof value !== "object" && typeof value !== "function") return 0;
@@ -3625,7 +2854,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
   function createSceneWebGPUDrawRecorder(keepResources = false) {
     var tokens: any[] = [];
     var length = 0;
-    var counter = { next: 1 };
+    var counter = sceneWebGPUBundleIDs;
     var drawCount = 0;
     var unsupported = 0;
 
@@ -3675,6 +2904,13 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
           push(offsets.length);
           for (var i = 0; i < offsets.length; i++) push(offsets[i]);
         }
+      },
+      // Fixed PBR slots, offsets and strides are implied by the opcode.
+      // Partial passes reissue real commands and need the ordinary tokens.
+      recordPBR: keepResources ? null : function(a: any, n: number) {
+        push(SCENE_WEBGPU_BUNDLE_OP_PBR); push(n);
+        pushID(a.positions.buffer); pushID(a.normals.buffer);
+        pushID(a.uvs.buffer); pushID(a.tangents.buffer);
       },
       setVertexBuffer: function(slot: any, buffer: any, offset?: any, size?: any) {
         push(SCENE_WEBGPU_BUNDLE_OP_VERTEX_BUFFER);
@@ -3854,10 +3090,15 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     dispose: function() {},
   };
 
+  // A later loadOp of "load" needs the original samples even after resolving.
+  function wgpuStoreContinuationColors(descriptor: any, transmission: any, wboit: boolean, particles: any) {
+    if (transmission || wboit || particles?.length) for (const c of descriptor.colorAttachments) c.storeOp = "store";
+  }
   function wgpuPrepareOcclusionMainPass(descriptor: any, gpuDriven: any, crowd: any) {
     if (!gpuDriven.splitsMainPass() && !crowd.splitsMainPass()) return null;
-    var resolveTargets = descriptor.colorAttachments.map((c: any) => c.resolveTarget);
-    var timestamps = descriptor.timestampWrites;
+    var resolveTargets = descriptor.colorAttachments.map((c: any) => { c.storeOp = "store"; return c.resolveTarget; });
+    var stamps = descriptor.timestampWrites;
+    var timestamps = stamps && { querySet: stamps.querySet, endOfPassWriteIndex: stamps.endOfPassWriteIndex };
     crowd.prepareMainPass(descriptor); gpuDriven.prepareMainPass(descriptor);
     return { resolveTargets, timestamps, gpuDriven, crowd };
   }
@@ -3901,9 +3142,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     window.__gosx_scene3d_api.SCENE_WEBGPU_BUILTIN_CULL_MIN_INSTANCES = SCENE_WEBGPU_BUILTIN_CULL_MIN_INSTANCES;
   }
 
-  // -----------------------------------------------------------------------
   // WebGPU Renderer
-  // -----------------------------------------------------------------------
 
   // The pipeline prepare pass, the colour pass and every shadow pass each ask whether an object's
   // model matrix mirrors it. The answer is read once per rendered frame and kept on the draw record,
@@ -4227,7 +3466,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var staticDrawn = 0;
     if (shadowSlot.hasStatic && wgpuFitStaticShadow(shadowSlot, light, rawLightMatrix, staticBounds)) {
       // Drawn again only when the light direction, the size or a static caster changes.
-      var staticKey = sceneShadowStaticKey(frame.bundle, light, size);
+      var staticKey = (sceneShadowStaticKey(frame.bundle, light, size) ^ sceneShadowMaskKey(frame.bundle, uniformState.materialFrame?.textureRevision)) >>> 0;
       if (shadowSlot.staticKey !== staticKey) {
         // Pipeline validation can submit an interrupted pass with only its clear.
         shadowSlot.staticKey = null;
@@ -4310,13 +3549,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       f.resolvedDepthView = s.postProcessor.resolveSceneDepth(encoder, f.depthView, f.postEffects, f.samples, force) || f.depthView;
     }
   }
-  function wgpuRenderNormalRoughnessPass(s: any, encoder: any, f: any) {
-    var env = f.bundle?.environment, ps = s.pipeState;
-    var wantSSS = wgpuLazyFlag(env?.hairSSS) && env.hairSSS.subsurface !== false;
-    var wantAlb = wgpuLazyFlag(env?.gi) || Boolean(env?.areaLights?.length);
-    var needNR = f.postEffects.some((e: any) => e && (e.kind === "gtao" || e.kind === "ssr")) ||
-      wgpuHasEnvAny(env, ["gi", "hairSSS"]) || Boolean(env?.areaLights?.length);
-    if (!needNR || (!f.drawList?.opaque.length && !f.instancedDrawList?.opaque?.length)) { f.normalRoughnessView = null; f.diffuseAlbedoView = null; return; }
+  function wgpuEnsureNormalTargets(s: any, f: any, ps: any, wantSSS: boolean, wantAlb: boolean) {
     if (!ps.nrT || ps.nrW !== f.scaledW || ps.nrH !== f.scaledH) {
       ps.nrT?.destroy(); ps.nrD?.destroy(); ps.sssT?.destroy(); ps.sssT = ps.sssV = null; ps.albT?.destroy(); ps.albT = ps.albV = null;
       const mkNR = (format: string, usage: number) => s.device.createTexture({ size: [f.scaledW, f.scaledH, 1], format, usage });
@@ -4332,8 +3565,18 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       ps.albT = s.device.createTexture({ label: "gosx-diffuse-albedo", size: [f.scaledW, f.scaledH, 1], format: "rgba16float", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
       ps.albV = ps.albT.createView(); ps._albDrawn = false;
     }
-    // GOSX-01 cadence gate (NR/AO/SSR prepass): skipped frames reuse the retained NR/SSS/albedo textures; a never-drawn texture always draws.
-    var nrNeverDrawn = !ps._nrDrawn || (wantSSS && !ps._sssDrawn) || (wantAlb && !ps._albDrawn);
+  }
+  function wgpuRenderNormalRoughnessPass(s: any, encoder: any, f: any) {
+    var env = f.bundle?.environment, ps = s.pipeState;
+    var wantSSS = wgpuLazyFlag(env?.hairSSS) && env.hairSSS.subsurface !== false;
+    var view = f.meta?.inspectBuffer?.view, inspect = view === "normal" || view === "rough" || view === "albedo" || view === "sss";
+    var wantAlb = view === "albedo" || wgpuLazyFlag(env?.gi) || Boolean(env?.areaLights?.length);
+    var needNR = inspect || f.postEffects.some((e: any) => e && (e.kind === "gtao" || e.kind === "ssr")) ||
+      wgpuHasEnvAny(env, ["gi", "hairSSS"]) || Boolean(env?.areaLights?.length);
+    if (!needNR || (!f.drawList?.opaque.length && !f.instancedDrawList?.opaque?.length)) { f.normalRoughnessView = null; f.diffuseAlbedoView = null; return; }
+    wgpuEnsureNormalTargets(s, f, ps, wantSSS, wantAlb);
+    // Retained prepass targets can skip frames once each has been drawn.
+    var nrNeverDrawn = inspect || !ps._nrDrawn || (wantSSS && !ps._sssDrawn) || (wantAlb && !ps._albDrawn);
     if (!wgpuExpensivePassDue(s.timingState ? s.timingState.gpuTimingFrameSeq : 0, wgpuActiveExpensivePassCadence(s.drawState, f.bundle), nrNeverDrawn)) { f.normalRoughnessView = ps.nrV; f.sssMaskView = wantSSS ? ps.sssV : null; f.diffuseAlbedoView = wantAlb ? ps.albV : null; return; }
     var colorAttachments = [{ view: ps.nrV, loadOp: "clear", storeOp: "store", clearValue: { r: 0.5, g: 0.5, b: 1, a: 0.5 } }];
     if (wantSSS) colorAttachments.push({ view: ps.sssV, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } });
@@ -4407,12 +3650,16 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         if (expT.outputColorView) rec = expT.outputColorView;
       }
       var inlineTiming = Boolean(s.timingState?.gpuTiming && !s.timingState.gpuFrameTimerUnusable), sr = s.skyResources?.renderer;
-      var postStats = pp.apply(encoder, chain, f.scaledW, f.scaledH, f.width, f.height, screenView, b.camera, { lights: b.lights, environment: b.environment, camera: f.cam, proj: s.uniformState.scratchProjMatrix, viewMatrix: f.viewMatrix, viewProj: f.viewProj, depthView: rdv, depthResolved: dr, samples: f.samples, meta: f.meta, normalRoughnessView: f.normalRoughnessView, sceneColorView: hdrColor, shadowView: f.shadowView, shadowSampler: f.shadowSampler, shadowMatrix: f.shadowMatrix, skyTransmittanceLUT: sr?.transmittanceView?.(), skyViewLUT: sr?.skyViewLUT?.(), reconstructedColor: rec, reconstructedTexture: rec && ta.reconstructedTexture?.(), canvasTexture: s.pipelineGuard?.canvasTexture, motion: { velocityView: ta.velocityView() }, inlineTiming, computeBudgetScale: typeof b.computeBudgetScale === "number" ? b.computeBudgetScale : 1 });
+      var postStats = pp.apply(encoder, chain, f.scaledW, f.scaledH, f.width, f.height, screenView, b.camera, { lights: b.lights, environment: b.environment, camera: f.cam, proj: s.uniformState.scratchProjMatrix, viewMatrix: f.viewMatrix, viewProj: f.viewProj, depthView: rdv, depthResolved: dr, samples: f.samples, meta: f.meta, normalRoughnessView: f.normalRoughnessView, sceneColorView: hdrColor, shadowView: f.shadowView, shadowSampler: f.shadowSampler, shadowMatrix: f.shadowMatrix, shadowSlotData: s.uniformState._shadowUniformF, skyTransmittanceLUT: sr?.transmittanceView?.(), skyViewLUT: sr?.skyViewLUT?.(), reconstructedColor: rec, reconstructedTexture: rec && ta.reconstructedTexture?.(), canvasTexture: s.pipelineGuard?.canvasTexture, motion: { velocityView: ta.velocityView() }, inlineTiming, computeBudgetScale: typeof b.computeBudgetScale === "number" ? b.computeBudgetScale : 1 });
       if (postStats && Array.isArray(postStats.postExecutedPasses)) {
         if (Array.isArray(s.telemetryState?.executedPasses)) Array.prototype.push.apply(s.telemetryState.executedPasses, postStats.postExecutedPasses);
         delete postStats.postExecutedPasses;
       }
       Object.assign(s.telemetryState.frameStats, postStats, ta.stats(), s.autoExposure.stats());
+    }
+    if (f.meta?.inspectBuffer?.view) {
+      if (!screenView) wgpuRenderNormalRoughnessPass(s, encoder, f);
+      wgpuInspectBuffer(s, encoder, f, screenView || f.baseColor);
     }
     endGPUPassTimingFrame(s.timingState, encoder, screenView);
   }
@@ -4435,6 +3682,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     if (!s.shadowAtlas) s.shadowAtlas = wgpuCreateShadowAtlasRenderer(s.device, shadowAtlasSize);
     var atlasPlan = wgpuPlanShadowAtlas(lightArray, cam, opts.viewMatrix, sceneBounds, opts.aspect, shadowAtlasSize, (typeof bundle.shadowAtlasMaxPixels === "number" && bundle.shadowAtlasMaxPixels > 0) ? bundle.shadowAtlasMaxPixels : (typeof bundle.shadowMaxPixels === "number" ? bundle.shadowMaxPixels : 0));
     const casters = wgpuShadowAtlasCastersHash(bundle);
+    const masks = sceneShadowMaskKey(bundle, us?.materialFrame?.textureRevision);
+    if (masks) { casters.staticHash += ":" + masks; casters.dynamicHash += ":" + masks; }
     casters.hasDynamicCasters ||= typeof drawState.proceduralGeometry?.drawShadow === "function";
     s.shadowAtlas.renderTiles(encoder, atlasPlan, (tile: any, atlasView: any, idx: number) => renderShadowPass(drawState, s.device, encoder, tile.matrix, bundle, { view: atlasView, viewport: { x: tile.x, y: tile.y, width: tile.size, height: tile.size, loadOp: "load" }, arenaSlot: 10 + idx, arenaSlots: 10 + atlasPlan.tiles.length }, opts.pbrSceneBuffers), casters);
     if (atlasPlan?.tiles?.length) {
@@ -4594,11 +3843,12 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     pipeState.selectiveBloom = usePostProcessing && sceneSpecularBloomRequested(postEffects);
     var sampleCount = resolveWebGPUSampleCount(drawState, bundle);
     pipeState.activeSampleCount = sampleCount;
-    pipeState.detailResources = sceneWebGPUEnsureDetailResources(s.device, pipeState.detailResources, bundle.materials, gpuRes.frameBindGroupLayout, gpuRes.materialBindGroupLayout, WGSL_PBR_FRAGMENT);
+    pipeState.detailResources = sceneWebGPUEnsureDetailResources(s.device, pipeState.detailResources, bundle.materials, gpuRes.frameBindGroupLayout, gpuRes.materialBindGroupLayout, WGSL_PBR_FRAGMENT, gpuRes);
     pipeState.detailEnabled = frameMeta?.detailEnabled !== false;
     if (pipeState.detailEnabled && pipeState.detailResources) sceneWebGPUDetailBakeResources(s.device, pipeState.detailResources, gpuRes.placeholderView);
     if (drawState.scenePicker && drawState.scenePicker.hasPending()) drawState.scenePicker.preparePipelines();
     prepareBundlePipelines(s, s.device, bundle, preparedScene, postEffects, usePostProcessing, frameMeta?.warmup);
+    if (!pipeState._lp && !gpuRes.lobes?.bake) wgpuWarmLobeStack(s.device, gpuRes, bundle.materials);
     s.temporalAA.prepare(postEffects, usePostProcessing, sampleCount, temporalUpscale, bundle);
     s.autoExposure.prepare(bundle.environment, usePostProcessing, temporalUpscale);
     if (pipelineGuard.coreError) return "failed";
@@ -4609,7 +3859,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var startPipeCount = pipelineGuard.pipelinesCreated;
     pipelineGuard.framePipelinesReady = wgpuFrameReady(
       s, drawState, pipelineGuard, bundle, postEffects,
-      hasInstancedData || hasWorldLines || hasScreenLines || hasSurfaces || hasLabels || hasWaterData || hasTransmission || wboitEnabled,
+      bundle.shadowAtlas || hasInstancedData || hasWorldLines || hasScreenLines || hasSurfaces || hasLabels || hasWaterData || hasTransmission || wboitEnabled,
       hasPointsData, startPipeCount);
 
     // Upload per-frame uniforms (use scaled dims so point sprites and
@@ -4622,7 +3872,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     );
     uploadLights(uniformState, gpuRes, s.device, bundle.lights, wgpuPhysicalLights(bundle.environment));
     uploadFogUniforms(uniformState, gpuRes, s.device, bundle.environment);
-    uploadEnvUniforms(uniformState, gpuRes, s.device, selenaState.frame, bundle.environment); wgpuMirrorProbeStatus(telemetryState, uniformState.localProbes);
+
     var lazyCamera = wgpuLazyCameraBeforeJitter(bundle.environment, uniformState);
     if (s.temporalAA.beginFrame(postEffects, { postProcessing: usePostProcessing, perspective: !!cam && cam.kind !== "orthographic" && !(bundle.camera && bundle.camera.mode === "ortho2d"), width: scaledW, height: scaledH,
       outputWidth: temporalUpscale ? width : scaledW, outputHeight: temporalUpscale ? height : scaledH, bundle: bundle, samples: sampleCount,
@@ -4641,6 +3891,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     // chosen before the shadow pass opens.
     pollGPUPassTimingReadback(timingState);
     beginGPUPassTimingFrame(timingState, s.device); pipelineGuard.frameCleanup = function() { if (crowdEncoder !== encoder) { s.device.queue.submit([crowdEncoder.finish()]); crowdEncoder = encoder; } endGPUPassTimingFrame(timingState, encoder); endGPUFrameTiming(timingState, encoder, gpuTimingToken); wgpuFinishGPUDrivenEncoding(gpuDriven, encoder); };
+    uploadEnvUniforms(uniformState, gpuRes, s.device, selenaState.frame, bundle.environment, encoder);
+    wgpuMirrorProbeStatus(telemetryState, uniformState.localProbes);
     var scopedFrameErrors = beginWebGPUErrorScope(telemetryState, s.device); wgpuUpdateLightGrid(s, bundle.environment?.clusteredLighting === true, scaledW, scaledH, cam, encoder); wgpuRecordClusteredPass(telemetryState);
     // Retain ownership before an atlas bake can suspend this frame for pipeline validation.
     sceneWebGPUSelenaSurfaceFrame(pipeState.selenaSurfaces);
@@ -4676,16 +3928,13 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var instancedDrawList = hasInstancedData
       ? buildInstancedDrawList(drawState, s.device, bundle, materials)
       : { opaque: [] as any[], alpha: [] as any[], additive: [] as any[], overlay: [] as any[] };
-    var unjitteredViewProjection = new Float32Array(uniformState.scratchSelenaViewProjection);
+    // The culler copies the matrix into its own staging buffer before jitter.
     var gpuDriven = webGPUGPUDrivenHost(drawState, s.device);
-    gpuDriven.beginFrame(bundle, encoder, { viewProjection: unjitteredViewProjection, camera: cam, width: scaledW,
+    gpuDriven.beginFrame(bundle, encoder, { inlineCull: s.inlineCull, viewProjection: uniformState.scratchSelenaViewProjection, camera: cam, width: scaledW,
       height: scaledH, sampleCount: sampleCount, targetFormat: pipeState.targetFormat, specular: pipeState.selectiveBloom,
       opaque: instancedDrawList.opaque, materials: materials });
     var crowd = webGPUCrowdHost(drawState, s.device);
-    // The crowd's frustum cull passes (the camera's and each light's) go in a command buffer of their own, submitted before the
-    // frame's: on Metal (Apple M4 Pro, Chrome 157) a command buffer that holds them and the frame-end timestamp fails with "Insufficient
-    // Memory" and loses the device. Dawn records each submit as one Metal command buffer. The occlusion cull reads this frame's depth.
-    crowdEncoder = bundle.gpuDriven ? s.device.createCommandEncoder({ label: "gosx-crowd-cull" }) : encoder;
+    crowdEncoder = wgpuEarlyCullEncoder(s, bundle, encoder);
     crowd.beginFrame(bundle, crowdEncoder, { now: selenaState.frame.time, viewProjection: uniformState.scratchSelenaViewProjection, width: scaledW, height: scaledH, sampleCount: sampleCount, targetFormat: pipeState.targetFormat, specular: pipeState.selectiveBloom });
     updateInstancedCullSystems(drawState, s.device, bundle.instancedMeshes, encoder, uniformState.scratchSelenaViewProjection);
     var webGPUCullTotals = webGPUSummarizeCullSystems(drawState, s.device);
@@ -4789,6 +4038,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         depthStoreOp: "store",
       },
     };
+    wgpuStoreContinuationColors(mainPassDescriptor, uniformState.transmissionView, wboitEnabled, computeParticleRecords);
     var mainStamps = gpuPassTimestampWrites(timingState, "main");
     if (mainStamps) mainPassDescriptor.timestampWrites = mainStamps;
     var occlusionSplitCtx = wgpuPrepareOcclusionMainPass(mainPassDescriptor, gpuDriven, crowd); (window as any).__gosx_scene3d_splat_api?.prepareWebGPU?.(encoder, { owner: s, canvas: s.canvas, device: s.device, bundle, camera: cam, view: uniformState.scratchViewMatrix, proj: uniformState.scratchProjMatrix, viewProj: uniformState.scratchSelenaViewProjection, width: tw, height: th, format: pipeState.targetFormat, samples: sampleCount, specular: pipeState.selectiveBloom, depthFormat: "depth24plus", deformableHost: s.deformableHost, frameMeta });
@@ -5014,7 +4264,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       drawState.scenePicker.recordPickPass(encoder, bundle, usePostProcessing ? scaledW : width, usePostProcessing ? scaledH : height);
     }
 
-    encodeWebGPUPostAndFrameEnd(s, encoder, usePostProcessing, { ...lazyCamera, postEffects: postEffects, wboitAccumulated: wboitAlphaRes?.handledPBRAlpha, postTarget: postTarget, depthView: mainDepthTargetView, samples: sampleCount, particles: computeParticleRecords, frameGroup: frameBindGroup, bundle: bundle, cam: cam, now: frameNowMS, dt: frameMeta?.dt, time: selenaState.frame.time, scaledW: scaledW, scaledH: scaledH, width: width, height: height, meta: frameMeta, targetFormat: pipeState.targetFormat, drawList: drawList, instancedDrawList: instancedDrawList, materials: materials, pbrBuffers: pbrSceneBuffers, viewMatrix: uniformState.scratchViewMatrix, viewProj: uniformState.scratchSelenaViewProjection, shadowView: shadowView0, shadowSampler: gpuRes.comparisonSampler, shadowMatrix: drawState.shadowSlots[0]?.cascades?.[0]?.lightMatrix || shadowLightMatrices[0] });
+    encodeWebGPUPostAndFrameEnd(s, encoder, usePostProcessing, { ...lazyCamera, vis, baseColor, postEffects: postEffects, wboitAccumulated: wboitAlphaRes?.handledPBRAlpha, postTarget: postTarget, depthView: mainDepthTargetView, samples: sampleCount, particles: computeParticleRecords, frameGroup: frameBindGroup, bundle: bundle, cam: cam, now: frameNowMS, dt: frameMeta?.dt, time: selenaState.frame.time, scaledW: scaledW, scaledH: scaledH, width: width, height: height, meta: frameMeta, targetFormat: pipeState.targetFormat, drawList: drawList, instancedDrawList: instancedDrawList, materials: materials, pbrBuffers: pbrSceneBuffers, viewMatrix: uniformState.scratchViewMatrix, viewProj: uniformState.scratchSelenaViewProjection, shadowView: shadowView0, shadowSampler: gpuRes.comparisonSampler, shadowMatrix: drawState.shadowSlots[0]?.cascades?.[0]?.lightMatrix || shadowLightMatrices[0] });
     endGPUFrameTiming(timingState, encoder, gpuTimingToken);
     gpuDriven.finishEncoding(encoder);
     crowd.finishEncoding(encoder);
@@ -5022,7 +4272,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     s.device.queue.submit([encoder.finish()]);
     shadowFrame.staticKeys?.forEach((key, slot) => { slot.staticKey = key; });
     wgpuTrackInFlight(telemetryState, s.device);
-    wgpuReleaseRetiredTextures(gpuRes.textureCache._gosxGeneration);
+    if (gpuRes.lobes) wgpuReleaseLobeStacks(gpuRes, bundle.materials || []);
+    wgpuReleaseRetiredTextures(gpuRes.textureCache._gosxGeneration); if (gpuRes.neuralTables) wgpuReleaseBRDFTables(gpuRes, false, bundle.materials);
     webGPUSweepMaterialFrame(uniformState.materialFrame, meshState.pointsEntryGPUBuffers);
     Object.assign(telemetryState.frameStats, gpuDriven.endFrame(s.webGPUAttributeSink), crowd.endFrame());
     pollGPUTimingReadback(timingState, s.device);
@@ -5052,8 +4303,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       () => s.oceanResources.renderer?.dispose(), () => s.oceanResources.fft?.dispose(), () => sceneReflectDispose(s.oceanResources),
       () => wgpuSyncElioSceneGraphs(s, null, null, null, 0, null, selenaState, true), () => uniformState.transmissionResources?.dispose(),
       () => window.__gosx_scene3d_data_texture_api?.release?.(s.device),
-      () => s.shadowAtlas?.dispose(), () => destroyGPUTimingResources(timingState.gpuTiming), () => destroyGPUPassTimingResources(timingState),
-      () => s.webGPUBundleCache?.invalidate(), () => drawState.scenePicker?.dispose(), () => pipeState.nrT?.destroy(), () => pipeState.nrD?.destroy(), () => pipeState.sssT?.destroy(), () => pipeState.albT?.destroy(),
+      () => s.inspectState?.buffer.destroy(), () => s.shadowAtlas?.dispose(), () => destroyGPUTimingResources(timingState.gpuTiming), () => destroyGPUPassTimingResources(timingState),
+      () => s.webGPUBundleCache?.invalidate(), () => wgpuReleaseBRDFTables(gpuRes, true), () => wgpuReleaseNeuralSky(gpuRes), () => wgpuReleaseLobeStacks(gpuRes), () => drawState.scenePicker?.dispose(), () => pipeState.nrT?.destroy(), () => pipeState.nrD?.destroy(), () => pipeState.sssT?.destroy(), () => pipeState.albT?.destroy(),
       () => ext?.uv1?.gpuDispose?.(s), () => ext?.color0?.gpuDispose?.(s), () => window.__gosx_scene3d_crowd_api?.dispose?.(s), () => window.__gosx_scene3d_crowd_api?.dispose(s.device), () => window.__gosx_scene3d_ribbon_api?.dispose(s), () => { s.deformableHost?.dispose(); s.deformableHost = drawState.deformableHost = null; },
       () => destroyRendererGPUResource(s.vsmCasterState?.shadowFrameBuffer), () => wgpuLazyDispose(s),
     ]) wgpuSafeDispose(fn);
@@ -5066,8 +4317,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     wgpuSafeDispose(() => drainDeferredGPUResources(timingState, true));
     timingState.deferredWaterTextureRetirements.length = timingState.deferredWaterSystemRetirements.length = 0;
     meshState.retainedMeshAttributeCache.forEach((v: any, k: any) => webGPURetireRetainedMeshEntry(meshState, k, v));
-    for (const buffer of [gpuRes.frameUniformBuffer, gpuRes.lightStorageBuffer, gpuRes.fogUniformBuffer, gpuRes.envUniformBuffer, gpuRes.shadowUniformBuffer, gpuRes.dummyShadowAtlasUniformBuffer]) destroyRendererGPUResource(buffer);
-    gpuRes.frameUniformBuffer = gpuRes.lightStorageBuffer = gpuRes.fogUniformBuffer = gpuRes.envUniformBuffer = gpuRes.shadowUniformBuffer = gpuRes.dummyShadowAtlasUniformBuffer = null;
+    for (const buffer of [gpuRes.frameUniformBuffer, gpuRes.lightStorageBuffer, gpuRes.rectLTCBuffer, gpuRes.fogUniformBuffer, gpuRes.envUniformBuffer, gpuRes.shadowUniformBuffer, gpuRes.dummyShadowAtlasUniformBuffer]) destroyRendererGPUResource(buffer);
+    gpuRes.frameUniformBuffer = gpuRes.lightStorageBuffer = gpuRes.rectLTCBuffer = gpuRes.fogUniformBuffer = gpuRes.envUniformBuffer = gpuRes.shadowUniformBuffer = gpuRes.dummyShadowAtlasUniformBuffer = null;
     wgpuReleaseLightGrid(gpuRes);
     for (const rb of uniformState._retiredLightBuffers) destroyRendererGPUResource(rb);
     uniformState._retiredLightBuffers.length = 0;
@@ -5185,7 +4436,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var adapter = probe.adapter;
     var rawDevice = probe.device;
     var pipelineGuard = wgpuCreatePipelineGuard(canvas);
-    var s: any = { device: wgpuGuardDevice(rawDevice, pipelineGuard), lastDeviceLostInfo: null, canvas: canvas, rawDevice: rawDevice, pipelineGuard: pipelineGuard };
+    var s: any = { device: wgpuGuardDevice(rawDevice, pipelineGuard), lastDeviceLostInfo: null, canvas: canvas, rawDevice: rawDevice, inlineCull: wgpuInlineCulling(probe), pipelineGuard: pipelineGuard };
     var rendererOptions = options && typeof options === "object" ? options : {};
     var gpuCtx = canvas.getContext("webgpu");
     if (!gpuCtx) return sceneWebGPUFactoryFailure(canvas, "canvas-webgpu-context-unavailable");
@@ -5209,20 +4460,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       waterObjectMeshRefractionFragmentModule: null, waterObjectMeshClippedFragmentModule: null,
       detailResources: undefined, detailEnabled: true, selenaSurfaces: sceneWebGPUSelenaSurfaceResources(),
     };
-    // waterManifestShaderSourcesByID/waterState.activeWaterShaderSourcesByID remain as a
-    // generic bundle/manifest water-source diagnostic cache (see
-    // sceneWaterManifestShaderSources/updateWaterSystems below); they no
-    // longer feed any pipeline decision now that the hand-written
-    // data-prop/entry-field WGSL resolution tier has been retired in favor of
-    // Selena-primary -> builtin-fallback (see getWaterPoolPipeline /
-    // getWaterRenderPipeline / renderWaterCausticsPass / etc.).
-    // waterAuthoredCausticsPipelineLastError/waterAuthoredSurfacePipelineLastError
-    // are kept (always "") as stable no-op reads for the
-    // waterAuthoredCausticFallbackReason/waterAuthoredSurfaceFallbackReason
-    // stats fields below -- the authored render/compute pipeline tier itself
-    // (and its caches/failure sets) has been removed since Selena is now the
-    // sole primary WGSL source ahead of the builtin SCENE_WATER_*_SOURCE
-    // fallback.
+    // Keep legacy manifest and error fields for diagnostics. Water pipelines
+    // select Selena first and fall back to the built-in shaders.
 
     if (typeof window !== "undefined") { window.__gosx_scene3d_asset_ext = window.__gosx_scene3d_asset_ext || {}; window.__gosx_scene3d_asset_ext.uv1 = Object.assign({ gpuWanted() { return ""; }, gpuModules(): any { return null; }, gpuDraw() {}, gpuDispose() {} }, window.__gosx_scene3d_asset_ext.uv1); }
 
@@ -5297,29 +4536,9 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     s.webGPUAttributeSink = { setAttribute: function(name: any, value: any) { queueWebGPUAttribute(telemetryState, name, value); } };
     telemetryState.sink = s.webGPUAttributeSink;
 
-    // Cull telemetry: frame counter for throttling readback (~every 30 frames)
-    // and the last aggregated survivor snapshot written to the mount attribute.
-    // webGPUConsecutiveFrameErrors: consecutive frames (not capped, unlike
-    // webGPUErrorReportCount's 3-report emit cap above) that ended with a
-    // reported validation/OOM error — reset to 0 on the next clean frame.
-    // Drives the mount-level demote (tear down post-FX, retry raw) / backend
-    // fallback resilience in 20-scene-mount.js; see diagnostics().frameErrorStreak
-    // and disablePostProcessing() below.
-    // webGPUConsecutiveCleanFrames: the complement of webGPUConsecutiveFrameErrors
-    // above — consecutive frames that ended with NO reported validation/OOM
-    // error, reset to 0 the moment a frame errors (see reportWebGPUFrameError).
-    // Drives the mount-level RESTORE step of the resilience ladder (see
-    // diagnostics().frameCleanStreak and enablePostProcessing() below): once
-    // a demoted scene has run clean for long enough, the mount re-enables
-    // post-FX.
-    // postFXForceDisabled: set by disablePostProcessing() (the "demote" step
-    // of the frame-error resilience ladder) — once true, render() never
-    // rebuilds or uses the post-FX chain again for this renderer instance,
-    // until enablePostProcessing() (the "restore" step, called by the mount
-    // once webGPUConsecutiveCleanFrames crosses its threshold) clears it, or
-    // a fresh mount/renderer swap replaces this closure entirely.
-    // webGPUBundleCache holds the cached GPURenderBundle and the command stream
-    // it was built from. Created on the first eligible frame.
+    // Throttle visibility readback to one frame in 30. The mount uses
+    // consecutive failures and clean frames to demote and recover post FX.
+    // The bundle cache is allocated on the first eligible frame.
     s.webGPUBundleCache = null;
     s.opaqueRuns = null;
 
@@ -5367,7 +4586,6 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
         }
       },
     };
-    //
     s.skyResources = { renderer: null as any }; s.oceanResources = { renderer: null as any, failed: false }; s.terrainResources = {};
     var selenaState: any = { pipelineCache: new Map(), computePipelineCache: new Map(), postPipelineCache: new Map(), frame: { viewProjection: uniformState.scratchSelenaViewProjection, time: 0, cameraProximity: 0, environmentInfo: [0, 0, 0, 0] }, textureContext: null, waterPostBGL: null, waterPostDepthSampler: null, waterSystems: waterState.waterSystems, gpuRes: gpuRes, instancedCacheOwner: function(meshId?: any, fallback?: any, namespace?: any) { return webGPUInstancedCacheOwner(drawState, s.device, meshId, fallback, namespace); } }; waterState.selenaState = selenaState; waterState.uniformState = uniformState;
     var drawState: any = {
@@ -5392,19 +4610,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     // returned renderer is fully ready before the factory call returns.
     (function initGPUResources() {
       try {
-        // Handle device loss post-factory. Record the loss detail on THIS
-        // renderer (lastDeviceLostInfo, read back by diagnostics() below)
-        // for diagnosis, and run our own local cleanup — but do NOT also
-        // invalidate the shared probe here. 16z-scene-webgpu-probe.ts's own
-        // sceneWebGPUWatchDeviceLoss already has a `.then()` listener on
-        // this EXACT device (it is the same object handed to us as
-        // probe.device above), and is the probe's single owner for
-        // invalidation/reprobe bookkeeping. A single device.lost event
-        // resolves every listener attached to it, so having both this
-        // handler AND 16z's call sceneWebGPUInvalidateProbe counted one
-        // real loss as two against WEBGPU_LOST_REPROBE_MAX_PER_WINDOW,
-        // arming its reprobe backoff after a single device loss instead of
-        // the intended three.
+        // Record this loss and release local resources. Only the shared
+        // probe may count it or a single event would consume two retries.
         s.device.lost.then(function(info: any) {
           console.warn("[gosx] WebGPU device lost:", info && info.message);
           // Journal the loss with a timestamp. A device that mounts healthy and
@@ -5474,7 +4681,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
 
         const lin = (addressModeU: string, addressModeV: string = addressModeU) => s.device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU, addressModeV });
         gpuRes.linearSampler = lin("clamp-to-edge");
-        gpuRes.comparisonSampler = s.device.createSampler({ compare: "less", magFilter: "linear", minFilter: "linear" });
+        gpuRes.comparisonSampler = s.device.createSampler({ compare: "less-equal", magFilter: "linear", minFilter: "linear" });
         gpuRes.envMapSampler = lin("repeat", "clamp-to-edge");
         const dummyShadowTexture = s.device.createTexture({ size: [1, 1, 1], format: "depth24plus", usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
         s.startupTextures.push(dummyShadowTexture);
@@ -5560,9 +4767,10 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       setLifecycle: function(state: any) { return wgpuSetLifecycle(s, state); },
       pollPerformanceSample: function() { return pollPerformanceSample(timingState, s.device); },
       getPerformanceTimingStatus: function() { return getPerformanceTimingStatus(timingState, s.device); },
+      getGPUPassTiming: function() { return timingState.lastGPUPassSample; },
       getFrameTiming: function() { return getFrameTiming(timingState, s.device, s.lastDeviceLostInfo); },
       diagnostics: function() { return diagnostics(s); }, iblStatus: function() { return wgpuIBLStatus(s); },
-      textureReadiness: function() { return wgpuTextureReadiness(gpuRes.textureCache); }, getFrameProgress: function() { return telemetryState.webGPUFrameProof; }, shaderPrograms: function() { return { total: pipelineGuard.created, pending: pipelineGuard.pending, failed: pipelineGuard.failures.length, shaders: pipelineGuard.shadersCreated, pipelines: pipelineGuard.pipelinesCreated }; },
+      textureReadiness: function() { return wgpuSceneTextureReadiness(gpuRes); }, getFrameProgress: function() { return telemetryState.webGPUFrameProof; }, shaderPrograms: function() { return { total: pipelineGuard.created, pending: pipelineGuard.pending, failed: pipelineGuard.failures.length, shaders: pipelineGuard.shadersCreated, pipelines: pipelineGuard.pipelinesCreated }; },
       startTextureRefinements: function() { wgpuStartTextureRefinements(gpuRes.textureCache._gosxGeneration); },
       render: pipelineGuard.wrapFrame(function(bundle: any, viewport: any, frameMeta: any) { return render(s, bundle, viewport, frameMeta); }, function() { wgpuFinishWrappedFrame(s); }),
       getFailureReason: function() { return sceneWebGPUFailureReason(s); },
@@ -5577,25 +4785,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     return scenePreparedCommandSequence(prepareScene(bundle || {}, bundle && bundle.camera || {}, viewport || {}, previousPrepared || null));
   }
 
-  // -----------------------------------------------------------------------
-  // Integration
-  // -----------------------------------------------------------------------
-
-  // --- Early WebGPU adapter probe ---
-  // Adapter probe + sceneWebGPUAvailable + createSceneWebGPURendererOrFallback
-  // used to live here. They've been moved to:
-  //   - 16z-scene-webgpu-probe.ts (main scene3d bundle) — owns the
-  //     probe, the stub sceneWebGPUAvailable, and the fallback factory
-  //     that reads from window.__gosx_scene3d_webgpu_api.
-  //   - This file is now loaded only via bootstrap-feature-scene3d-webgpu.js
-  //     (the sub-feature chunk), whose suffix publishes
-  //     createSceneWebGPURenderer to the api so the stub can dispatch.
-  //
-
-  // Local availability checks the probe shared by the main bundle.
-  // _externalProbe is a function (not a snapshot) so each call sees
-  // the current probe state — the main bundle's probe is async and
-  // may still be pending when this chunk first loads.
+  // The bootstrap adapter probe can complete after this chunk loads.
   function sceneWebGPUAvailable() {
     var probe = _externalProbe();
     return probe.ready && probe.adapter !== false && probe.adapter !== null;
@@ -5603,26 +4793,13 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
 
   function sceneWebGPUUsesSharedMeshStreams(obj: any) { return obj && !obj.directVertices; }
 
-  // Open the KTX2 variant-swap gate.
-  //
-  // 19-scene-gltf.js swaps an image URI for a block variant only when
-  // sceneKTX2UploadPathReady() answers true, and that reads this global. The
-  // rule mirrors the Go side, which refuses a variant whose file was never
-  // built: a renderer that cannot upload a block container must keep serving
-  // the PNG or JPEG, or the swap trades a working texture for a broken one.
-  //
-  // Register the WebGPU uploader here, at the end of the renderer file, so the
-  // gate opens only when this renderer is really present. Reading the flag
-  // rather than the function keeps 19-scene-gltf.js free of a backend choice.
+  // Allow glTF to select block variants only after the uploader is installed.
   if (typeof window !== "undefined") {
     window.__gosx_scene3d_ktx2_texture_loader = wgpuUploadKTX2Texture;
   }
   // Exact material signatures also catch mutable callers without revisions.
-  var materialCacheFields = "kind materialKind color roughness metalness emissive opacity clearcoat clearcoatRoughness clearcoatNormalScale sheen sheenColor sheenRoughness transmission dispersion iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax anisotropy anisotropyRotation unlit normalUVScale ior alphaCutoff specularIntensity specularColor normalScale occlusionStrength emissiveColor rimPower rimStrength rimColor specularAA thickness attenuationDistance attenuationColor texture normalMap roughnessMap metalnessMap emissiveMap occlusionMap specularIntensityMap specularColorMap thicknessMap clearcoatRoughnessMap clearcoatNormalMap sheenColorMap sheenRoughnessMap iridescenceThicknessMap anisotropyMap transmissionMap textureDescriptors blendMode renderPass revision version".split(" ");
-  // The signature of a material is read from its fields every frame, so an edit of
-  // the material in place still shows. A material whose fields (an object field
-  // by its JSON) equal the last read keeps its last signature string, which
-  // spares the JSON of the whole field list and its allocations.
+  var materialCacheFields = "kind materialKind color roughness metalness emissive opacity clearcoat clearcoatRoughness clearcoatNormalScale sheen sheenColor sheenRoughness transmission diffuseTransmission diffuseTransmissionColor diffuseTransmissionMap diffuseTransmissionColorMap dispersion iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax anisotropy anisotropyRotation unlit normalUVScale ior alphaCutoff specularIntensity specularColor normalScale occlusionStrength emissiveColor rimPower rimStrength rimColor specularAA thickness attenuationDistance attenuationColor texture normalMap roughnessMap metalnessMap emissiveMap occlusionMap ormMap heightMap parallaxScale neuralBRDF specularIntensityMap specularColorMap thicknessMap clearcoatRoughnessMap clearcoatNormalMap sheenColorMap sheenRoughnessMap iridescenceThicknessMap anisotropyMap transmissionMap textureDescriptors blendMode renderPass revision version".split(" ");
+  // Reuse the serialized signature while the snapshot still matches every field.
   var webGPUSignatureReads = new WeakMap();
   function webGPUMaterialSignature(material: any): string {
     var counters = window.__gosx_scene3d_counters;
