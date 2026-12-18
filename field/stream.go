@@ -20,7 +20,7 @@ type streamState struct {
 }
 
 type fieldSubscriber struct {
-	send chan<- *Field
+	send    chan<- *Field
 	receive <-chan *Field
 }
 type topicState struct {
