@@ -58,6 +58,8 @@
     fragment: function (src: string): string {
       return src
         .replace("in vec2 v_uv;", "in vec2 v_uv;\nin vec2 v_uv1;\nuniform bool u_occlusionUV1;\nuniform bool u_emissiveUV1;")
+        .split("texture(u_occlusionMap, materialUV)").join("texture(u_occlusionMap, u_occlusionUV1 ? v_uv1 : materialUV)")
+        .split("texture(u_emissiveMap, materialUV)").join("texture(u_emissiveMap, u_emissiveUV1 ? v_uv1 : materialUV)")
         .split("texture(u_occlusionMap, v_uv)").join("texture(u_occlusionMap, u_occlusionUV1 ? v_uv1 : v_uv)")
         .split("texture(u_emissiveMap, v_uv)").join("texture(u_emissiveMap, u_emissiveUV1 ? v_uv1 : v_uv)");
     },
@@ -148,8 +150,8 @@
 
   function wgslFragment(src: string, code: string): string {
     var out = wgslUV1Varying(src);
-    if (code.indexOf("o") >= 0) out = out.split("textureSample(occlusionTex, occlusionSamp, in.uv)").join("textureSample(occlusionTex, occlusionSamp, in.uv1)");
-    if (code.indexOf("e") >= 0) out = out.split("textureSample(emissiveTex, emissiveSamp, in.uv)").join("textureSample(emissiveTex, emissiveSamp, in.uv1)");
+    if (code.indexOf("o") >= 0) out = out.split("textureSample(occlusionTex, occlusionSamp, materialUV)").join("textureSample(occlusionTex, occlusionSamp, in.uv1)").split("textureSample(occlusionTex, occlusionSamp, in.uv)").join("textureSample(occlusionTex, occlusionSamp, in.uv1)");
+    if (code.indexOf("e") >= 0) out = out.split("textureSample(emissiveTex, emissiveSamp, materialUV)").join("textureSample(emissiveTex, emissiveSamp, in.uv1)").split("textureSample(emissiveTex, emissiveSamp, in.uv)").join("textureSample(emissiveTex, emissiveSamp, in.uv1)");
     return out;
   }
 

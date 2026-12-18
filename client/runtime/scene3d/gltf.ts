@@ -961,7 +961,7 @@
         emissive: mat.emissiveTexture,
       };
       for (const [extension, ...slots] of [
-        ["KHR_materials_specular", "specular", "specularColor"],
+        ["KHR_materials_specular", "specular", "specularColor"], ["KHR_materials_diffuse_transmission", "diffuseTransmission", "diffuseTransmissionColor"],
         ["KHR_materials_clearcoat", "clearcoat", "clearcoatRoughness", "clearcoatNormal"],
         ["KHR_materials_sheen", "sheenColor", "sheenRoughness"],
         ["KHR_materials_transmission", "transmission"], ["KHR_materials_volume", "thickness"],
@@ -2163,6 +2163,7 @@
     ["baseColor", "rgba", "base-color"], ["normal", "rgb", "normal"],
     ["roughness", "g", "roughness", "metallicRoughness"], ["metalness", "b", "metalness", "metallicRoughness"],
     ["occlusion", "r", "ambient-occlusion"], ["emissive", "rgb", "emissive"],
+    ["diffuseTransmission", "a", "diffuse-transmission"], ["diffuseTransmissionColor", "rgb", "diffuse-transmission-color"],
     ["specularIntensity", "a", "specular-intensity", "specular"], ["specularColor", "rgb", "specular-color"],
     ["thickness", "g"], ["clearcoat", "r"], ["clearcoatRoughness", "g"],
     ["clearcoatNormal", "rgb", "normal"], ["sheenColor", "rgb", "albedo"],
@@ -2287,7 +2288,7 @@
       const uri = urls[slot] = gltfResolveTexture(gltf, info, binaryBuffer);
       if (!uri) continue;
       const sampler = gltf.samplers?.[gltf.textures[info.index].sampler];
-      const colorSpace = ["baseColor", "emissive", "specularColor", "sheenColor"].includes(slot) ? "srgb" : "linear";
+      const colorSpace = ["baseColor", "emissive", "specularColor", "sheenColor", "diffuseTransmissionColor"].includes(slot) ? "srgb" : "linear";
       const descriptor: any = textureDescriptors[slot] = { uri, role, colorSpace, channels, view: "2d" };
       for (const axis of ["wrapS", "wrapT"]) {
         const value = sampler?.[axis];
@@ -2325,7 +2326,7 @@
       doubleSided: mat.doubleSided || false,
     };
     for (const slot of ["clearcoat", "clearcoatRoughness", "clearcoatNormal", "sheenColor",
-        "sheenRoughness", "transmission", "iridescence", "iridescenceThickness", "anisotropy"]) {
+        "sheenRoughness", "transmission", "diffuseTransmission", "diffuseTransmissionColor", "iridescence", "iridescenceThickness", "anisotropy"]) {
       if (urls[slot]) record[slot + "Map"] = urls[slot];
     }
     if (effectiveAlphaMode === "MASK") {
@@ -2361,7 +2362,12 @@
       record.sheenRoughness = gltfExtensionFactor(sheen, "sheenRoughnessFactor", 0, 0, 1);
     }
 
-    // KHR_materials_transmission -> factor + transmissionMap.
+    const diffuse = gltfExtension(mat, "KHR_materials_diffuse_transmission");
+    if (diffuse) {
+      record.diffuseTransmission = gltfExtensionFactor(diffuse, "diffuseTransmissionFactor", 0, 0, 1);
+      const tint = gltfExtensionColor3(diffuse, "diffuseTransmissionColorFactor");
+      record.diffuseTransmissionColor = tint ? tint.map(c => Math.min(1, c)) : [1, 1, 1];
+    }
     var transmission = gltfExtension(mat, "KHR_materials_transmission");
     if (transmission) {
       record.transmission = gltfExtensionFactor(transmission, "transmissionFactor", 0, 0, 1);
@@ -3000,6 +3006,7 @@
     "KHR_materials_clearcoat",
     "KHR_materials_sheen",
     "KHR_materials_transmission",
+    "KHR_materials_diffuse_transmission",
     "KHR_materials_iridescence",
     "KHR_materials_anisotropy",
     "KHR_materials_dispersion",
@@ -3496,6 +3503,11 @@
       add(material.normalTexture, "normal", "linear");
       add(material.occlusionTexture, "mask", "linear");
       add(material.emissiveTexture, "emissive", "srgb");
+      const diffuse = gltfExtension(material, "KHR_materials_diffuse_transmission");
+      if (diffuse) {
+        add(diffuse.diffuseTransmissionTexture, "mask", "linear", true);
+        add(diffuse.diffuseTransmissionColorTexture, "base-color", "srgb");
+      }
       markExtensionImages(material.extensions);
     }
     return usages;

@@ -42,7 +42,12 @@ function environment() {
   return { context, scripts, removed: () => removed };
 }
 
-function plainDoc() {
+function plainDoc(): {
+  extensionsRequired?: string[];
+  meshes: { primitives: { attributes: { POSITION: number }; extensions?: Record<string, unknown> }[] }[];
+  buffers: { byteLength: number; uri?: string }[];
+  [key: string]: unknown;
+} {
   return { asset: { version: "2.0" }, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }], meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }], accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3" }], bufferViews: [{ buffer: 0, byteLength: 36 }], buffers: [{ byteLength: 36 }] };
 }
 
