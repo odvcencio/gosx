@@ -167,7 +167,7 @@ function wgpuPostfxVolumetrics(resources: () => any) {
       var updated = impl.update(encoder, { host: { inlineTiming }, config: wgpuBuildVolumetricConfig(effect, c),
         invViewProj: invVP || undefined, prevViewProj: (prevViewProj || vp) || undefined,
         shadowView: c.shadowView, shadowSampler: c.shadowSampler, shadowMatrix: c.shadowMatrix,
-        shadowLayer: c.shadowLayer, shadowBias: c.shadowBias,
+        shadowLayer: c.shadowLayer, shadowBias: c.shadowBias, viewMatrix: c.viewMatrix, shadowSlotData: c.shadowSlotData,
         skyTransmittanceLUT: c.skyTransmittanceLUT, skyViewLUT: c.skyViewLUT, skyLUTStrength: c.skyLUTStrength,
         cameraPos: camera ? [sceneNumber(camera.x, 0), sceneNumber(camera.y, 0), sceneNumber(camera.z, 0)] : [0, 0, 0] });
       if (vp) prevViewProj = vp;
@@ -276,10 +276,8 @@ function wgpuCreatePostRenderGraphManager(device: any, presentationFormat: strin
       const deferred = finalView && finalView === device.__gosxPipelineGuard?.canvasView;
       executor?.setExternal("final-output", deferred ? null : { view: finalView, texture: finalTexture });
     },
-    outputViewForPass: function(passIndex: number, currentTexView: any, finalView: any, directPresent: boolean): any {
-      if (directPresent) return finalView;
-      return otherColorView(currentTexView);
-    },
+    outputViewForPass: (_index: number, current: any, final: any, direct: boolean) =>
+      direct ? final : otherColorView(current),
     otherColorView,
     bloomTargets: function(passIndex: number): { aView: any; bView: any } | null {
       if (!executor) return null;
@@ -312,6 +310,8 @@ var WGSL_POST_DOF_PASSTHROUGH = "@group(0) @binding(0) var inputTex: texture_2d<
   "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { return textureSampleLevel(inputTex, inputSamp, uv, 0.0); }";
 function wgpuPostfxDOFFragment(): string { return (window as any).__gosx_scene3d_postfx_webgpu_api?.dofFragment || WGSL_POST_DOF_PASSTHROUGH; }
 function wgpuPostfxDOFParams(effect: any, camera: any, width: number, height: number): Float32Array {
-  const fn = (window as any).__gosx_scene3d_postfx_webgpu_api?.dofParams;
-  return fn ? fn(effect, camera, width, height) : new Float32Array(8);
+  return (window as any).__gosx_scene3d_postfx_webgpu_api?.dofParams?.(effect, camera, width, height) ?? new Float32Array(8);
+}
+function wgpuPostBloomScale(scale: number): number {
+  return scale > 0 && scale <= 1 ? scale : 0.5;
 }

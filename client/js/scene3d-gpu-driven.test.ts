@@ -529,6 +529,22 @@ test("S3D-48: 300 unchanged frames skip transform scans for revision-owned insta
     const afterBump = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length;
     assert.equal(afterBump, beforeBump + 1, "bumping transformRevision triggers input buffer upload");
 
+    // Equal revisions describe reuse of the same array only. A replacement
+    // array can come from a new stream with its own revision counter.
+    const replacement = new F32(revState.instancedMeshes[0].transforms);
+    replacement[12] += 8;
+    revState.instancedMeshes[0].transforms = replacement;
+    for (let i = 0; i < 2; i++) {
+      const next = api.createSceneRenderBundle(
+        64, 64, "#000000", { x: 0, y: 2, z: 20, fov: 60, near: 0.05, far: 200 },
+        [], [], [], [], [], {}, 0, [], api.sceneStateInstancedMeshesWithMaterials(revState), [], [], [], 0, false,
+      );
+      harness.renderer.render(next, { width: 64, height: 64 }, { nowMS: 5004 + i * 4, active: true });
+      assert.equal(harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length,
+        afterBump + 1, "replacement with unchanged revision uploads once");
+    }
+    assert.equal(fingerprintCalls, 0);
+
     const mutTf = new F32(transformsFor(256));
     const mutState = api.createSceneState({
       scene: { instancedMeshes: [{ id: "mutable-culled", count: 256, kind: "box", transforms: mutTf }] },

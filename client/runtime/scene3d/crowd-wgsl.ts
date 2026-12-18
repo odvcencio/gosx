@@ -233,14 +233,14 @@ function sceneCrowdGPUMaterial(res: any, device: any, gpu: any, o: any, index: n
   const data = uniform && uniform.data;
   if (!side.buffer || side.size !== data.byteLength) {
     if (side.buffer) side.buffer.destroy();
-    side.buffer = device.createBuffer({ label: "c-mat", size: Math.max(256, data.byteLength), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    side.buffer = device.createBuffer({ label: "c-mat", size: Math.max(256, data.byteLength), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE });
     side.size = data.byteLength; side.group = null;
   }
   device.queue.writeBuffer(side.buffer, 0, data);
   if (!side.group || side.layout !== o.materialLayout) {
     const entries: any[] = [{ binding: 0, resource: { buffer: side.buffer } }];
     for (let i = 0; i < 9; i++) entries.push({ binding: 2 * i + 1, resource: res.whiteView }, { binding: 2 * i + 2, resource: res.sampler });
-    entries.push({ binding: 19, resource: { buffer: res.slot, size: 112 } });
+    entries.push({ binding: 19, resource: { buffer: res.slot, size: 112 } }, { binding: 22, resource: { buffer: side.buffer, size: 8 } });
     side.group = device.createBindGroup({ label: "c-mat", layout: o.materialLayout, entries });
     side.layout = o.materialLayout;
   }

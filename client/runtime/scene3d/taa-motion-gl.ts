@@ -125,7 +125,7 @@ precision highp float;
 in vec4 v_current;
 in vec4 v_previous;
 out vec4 fragColor;
-void main() { fragColor = vec4((v_previous.xy / v_previous.w - v_current.xy / v_current.w) * 0.5, v_current.w, 1.0); }`;
+void main() { if (v_previous.w <= 0.0) discard; fragColor = vec4((v_previous.xy / v_previous.w - v_current.xy / v_current.w) * 0.5, v_current.w, 1.0); }`;
 
 // sceneWebGLTAAWaterRegions packs the ocean band and up to four pools, as
 // sceneWebGPUTAAWaterRegions does for the WebGPU resolve.
@@ -188,19 +188,26 @@ function sceneWebGLMotionTarget(st: any, w: number, h: number) {
 function sceneWebGLMotionRecord(st: any, obj: any, model: ArrayLike<number>, joints: Float32Array | null): any {
   var size = joints ? Math.min(joints.length, 1024) : 0, record = st.records.get(obj.id);
   if (!record) {
-    st.records.set(obj.id, { model: Float32Array.from(Array.prototype.slice.call(model, 0, 16)), previous: new Float32Array(16), joints: joints ? joints.slice(0, size) : null, previousJoints: null, seen: st.frame });
+    var first = new Float32Array(16);
+    for (var i = 0; i < 16; i++) first[i] = model[i];
+    st.records.set(obj.id, { model: first, previous: new Float32Array(16), joints: joints ? joints.slice(0, size) : null, previousJoints: null, seen: st.frame });
     return null;
   }
   record.seen = st.frame;
-  record.previous.set(record.model);
-  for (var k = 0; k < 16; k++) record.model[k] = model[k];
-  var moved = record.previous.some(function(v: number, i: number) { return v !== record.model[i]; });
-  if (!joints) { record.previousJoints = null; return moved ? record : null; }
+  var next = record.previous, moved = false;
+  record.previous = record.model;
+  record.model = next;
+  for (var k = 0; k < 16; k++) {
+    next[k] = model[k];
+    if (record.previous[k] !== next[k]) moved = true;
+  }
+  if (!joints) { record.previousJoints = record.joints = null; return moved ? record : null; }
   var reuse = record.previousJoints && record.previousJoints.length === size ? record.previousJoints : new Float32Array(size);
   record.previousJoints = record.joints && record.joints.length === size ? record.joints : joints.slice(0, size);
-  reuse.set(joints.subarray(0, size));
+  reuse.set(joints.length === size ? joints : joints.subarray(0, size));
   record.joints = reuse;
-  return moved || record.joints.some(function(v: number, i: number) { return v !== record.previousJoints[i]; }) ? record : null;
+  for (var j = 0; !moved && j < size; j++) moved = reuse[j] !== record.previousJoints[j];
+  return moved ? record : null;
 }
 
 // sceneWebGLMotionCollect returns the retained and skinned meshes that moved
@@ -288,36 +295,46 @@ function sceneWebGLInstancedMotionInfo(h: any, gl: any, bundle: any, mesh: any, 
 // sceneWebGLMotionCollectInstanced returns the instanced meshes whose matrices changed since last frame, each with last frame's matrices
 // (a slot a count change added is its own previous), and counts the movers it leaves untracked when tracking is off.
 function sceneWebGLMotionCollectInstanced(st: any, bundle: any, helpers: any, track: boolean) {
-  var meshes = Array.isArray(bundle && bundle.instancedMeshes) ? bundle.instancedMeshes : [], out: any[] = [], seen = new Set();
+  var meshes = Array.isArray(bundle && bundle.instancedMeshes) ? bundle.instancedMeshes : [], out: any[] = [];
   st.untracked = 0;
   for (var i = 0; i < meshes.length; i++) {
     var info = helpers && helpers.instanced ? sceneWebGLInstancedMotionInfo(helpers.instanced, st.gl, bundle, meshes[i], i) : null, id = meshes[i] && meshes[i].id || "index:" + i;
     if (!info) continue;
-    seen.add(id);
+    var seen = st.frame;
     var record = st.instanced.get(id), count = info.count, current = info.matrices;
-    if (!record) { st.instanced.set(id, { data: new Float32Array(current.subarray(0, count * 16)), count: count }); continue; }
+    if (!record) { st.instanced.set(id, { data: new Float32Array(current.subarray(0, count * 16)), count, seen }); continue; }
+    record.seen = seen;
     var changed = record.count !== count;
     for (var k = 0, n = Math.min(record.count, count) * 16; !changed && k < n; k++) changed = record.data[k] !== current[k];
     if (!changed) continue;
+    // Reuse both buffers for consecutive frames with the same instance count.
+    var nFloats = count * 16, previous = record.data;
+    var copy = record.spare?.length === nFloats ? record.spare : new Float32Array(nFloats);
+    copy.set(current.length === nFloats ? current : current.subarray(0, nFloats));
     if (track) {
-      var previous = new Float32Array(count * 16);
-      previous.set(current.subarray(0, count * 16));
-      previous.set(record.data.subarray(0, Math.min(record.count, count) * 16));
-      out.push({ mesh: meshes[i], info: info, previous: previous, id: id });
+      if (previous.length !== nFloats) {
+        var resized = copy.slice();
+        resized.set(previous.subarray(0, Math.min(record.count, count) * 16));
+        previous = resized;
+      }
+      out.push({ mesh: meshes[i], info, previous, id });
     } else st.untracked += 1;
-    record.data = new Float32Array(current.subarray(0, count * 16)); record.count = count;
+    record.spare = previous.length === nFloats ? previous : null;
+    record.data = copy; record.count = count;
   }
-  st.instanced.forEach(function(_value: any, id: any) { if (!seen.has(id)) st.instanced.delete(id); });
+  st.instanced.forEach(function(record: any, id: any) { if (record.seen !== st.frame) st.instanced.delete(id); });
   return out;
 }
 
 // sceneWebGLMotionDrawInstanced draws the instanced movers: opaque ones into the velocity target with their vectors, blended ones into the
 // reactive mask where the scene depth shows them. It returns the draws made.
 function sceneWebGLMotionDrawInstanced(st: any, movers: any[], depthTexture: any) {
-  var gl = st.gl, drawn = 0, velocity = sceneWebGLMotionInstancedProgram(st, "velocity"), mask = sceneWebGLMotionInstancedProgram(st, "mask");
+  var gl = st.gl, drawn = 0;
   st.instancedVelocityDraws = 0; st.instancedMaskDraws = 0; st.maskDrawn = false;
   for (var pass = 0; pass < 2; pass++) {
-    var info = pass === 0 ? velocity : mask;
+    var mask = pass === 1;
+    if ((mask && !depthTexture) || !movers.some(item => Boolean(item.info.blended) === mask)) continue;
+    var info = sceneWebGLMotionInstancedProgram(st, mask ? "mask" : "velocity");
     if (!info || !scenePBRProgramReady(gl, info.program)) continue;
     if (pass === 1) {
       st.maskDrawn = true;
@@ -407,11 +424,8 @@ function sceneWebGLMotionDraw(st: any, movers: any[], helpers: any, w: number, h
   return drawn;
 }
 
-// sceneWebGLMotionUpdate runs once per TAA frame after the scene draws. It
-// packs the water regions, updates the mover records, and, when helpers is
-// set (the frame has history), draws the velocity pass. Projections are the
-// jittered ones the resolve reprojects with.
-function sceneWebGLMotionUpdate(st: any, bundle: any, helpers: any, sceneDepth: any, matrices: Float32Array[], size: number[]) {
+// Seed transforms on the first frame and draw only with valid history.
+function sceneWebGLMotionUpdate(st: any, bundle: any, helpers: any, sceneDepth: any, matrices: Float32Array[], size: number[], draw = true) {
   var projection = matrices[0], view = matrices[1], previousProjection = matrices[2], previousView = matrices[3];
   sceneWebGLTAAWaterRegions(bundle, st.water);
   var movers = sceneWebGLMotionCollect(st, (bundle && bundle.meshObjects) || []);
@@ -421,7 +435,7 @@ function sceneWebGLMotionUpdate(st: any, bundle: any, helpers: any, sceneDepth: 
   sceneMat4MultiplyInto(st.currentVP, projection, view); sceneMat4MultiplyInto(st.previousVP, previousProjection, previousView);
   st.jitterPx = [(previousProjection[8] - projection[8]) / projection[11] * size[0] / 2, (previousProjection[9] - projection[9]) / projection[11] * size[1] / 2];
   var wanted = typeof window !== "undefined" && window.__gosx_scene3d_webgl_taa_readback === true && scenePBRRenderTruth().enabled();
-  var drawn = (movers.length || instanced.length || wanted) && helpers ? sceneWebGLMotionDraw(st, movers, helpers, size[0], size[1], instanced, sceneDepth) : 0;
+  var drawn = draw && (movers.length || instanced.length || wanted) && helpers ? sceneWebGLMotionDraw(st, movers, helpers, size[0], size[1], instanced, sceneDepth) : 0;
   st.active = drawn > 0;
   var gl = st.gl;
   if (scenePBRRenderTruth().enabled() && gl.canvas && gl.canvas.parentNode) {
@@ -430,6 +444,7 @@ function sceneWebGLMotionUpdate(st: any, bundle: any, helpers: any, sceneDepth: 
     gl.canvas.parentNode.setAttribute("data-gosx-scene3d-render-taa-untracked-movers", String(st.untracked));
     gl.canvas.parentNode.setAttribute("data-gosx-scene3d-render-taa-instanced-mask-draws", String(st.instancedMaskDraws));
   }
+  return st.active && st.target ? st.target.texture : null;
 }
 
 // sceneWebGLMotionBindResolve binds the velocity target to texture unit 4 and
@@ -451,15 +466,21 @@ const SCENE_WEBGL_MOTION_IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0,
 // direct streams and authored indices.
 function createSceneWebGLMotionVectors(gl: any) {
   var water = new Float32Array(20);
+  var canDraw = Boolean(gl.getExtension("EXT_color_buffer_float"));
   var st: any = { gl: gl, records: new Map(), instanced: new Map(), maskDrawn: false, track: false, untracked: 0, instancedVelocityDraws: 0, instancedMaskDraws: 0, lastHelpers: null, programs: {}, target: null, vao: null, width: 0, height: 0, frame: 0, active: false,
     current: new Float32Array(16), previous: new Float32Array(16), currentVP: new Float32Array(16), previousVP: new Float32Array(16),
     water: water, ocean: water.subarray(0, 4), pools: water.subarray(4, 20) };
   return {
     begin: function(track: boolean) { st.active = false; st.track = track === true; st.instancedVelocityDraws = st.instancedMaskDraws = 0; st.maskDrawn = false; },
-    update: function(bundle: any, helpers: any, sceneDepth: any, matrices: Float32Array[], size: number[]) { sceneWebGLMotionUpdate(st, bundle, helpers, sceneDepth, matrices, size); },
+    update: function(bundle: any, helpers: any, sceneDepth: any, matrices: Float32Array[], size: number[], draw = true) { return sceneWebGLMotionUpdate(st, bundle, helpers, sceneDepth, matrices, size, draw && canDraw); },
     stats: function() { return { taaInstancedVelocityDraws: st.instancedVelocityDraws, taaInstancedMaskDraws: st.instancedMaskDraws, taaUntrackedMovers: st.untracked }; },
     bindResolve: function(program: any) { sceneWebGLMotionBindResolve(st, program); },
     reset: function() { st.records.clear(); st.instanced.clear(); st.active = false; },
-    dispose: function() { sceneWebGLMotionRelease(st); st.records.clear(); st.instanced.clear(); if (st.vao) gl.deleteVertexArray(st.vao); st.vao = null; st.programs = {}; },
+    dispose: function() {
+      sceneWebGLMotionRelease(st); st.records.clear(); st.instanced.clear();
+      if (st.vao) gl.deleteVertexArray(st.vao);
+      for (const info of Object.values(st.programs) as any[]) info?.dispose?.();
+      st.vao = null; st.programs = {}; st.lastHelpers = null;
+    },
   };
 }
