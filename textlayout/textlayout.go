@@ -455,6 +455,11 @@ func Prepare(text string, opts PrepareOptions) Prepared {
 
 // Measure attaches widths to prepared tokens using the provided measurer.
 func Measure(prepared Prepared, measurer BatchMeasurer, font string) (Measured, error) {
+	// Measured values can be reused with any overflow mode.
+	return measure(prepared, measurer, font, true)
+}
+
+func measure(prepared Prepared, measurer BatchMeasurer, font string, needEllipsisWidth bool) (Measured, error) {
 	if measurer == nil {
 		return Measured{}, fmt.Errorf("textlayout: nil measurer")
 	}
@@ -473,7 +478,6 @@ func Measure(prepared Prepared, measurer BatchMeasurer, font string) (Measured, 
 	}
 	needSpaceWidth := false
 	needHyphenWidth := false
-	needEllipsisWidth := true
 
 	for i, token := range expanded {
 		measured.Tokens[i].Token = token
@@ -663,7 +667,7 @@ func appendPreparedToken(expanded []Token, token Token) []Token {
 // LayoutText is a convenience wrapper for Prepare + Measure + Layout.
 func LayoutText(text string, measurer BatchMeasurer, font string, prepare PrepareOptions, layout LayoutOptions) (Result, error) {
 	prepared := Prepare(text, prepare)
-	measured, err := Measure(prepared, measurer, font)
+	measured, err := measure(prepared, measurer, font, layout.MaxLines > 0 && layout.Overflow == OverflowEllipsis)
 	if err != nil {
 		return Result{}, err
 	}
@@ -673,7 +677,7 @@ func LayoutText(text string, measurer BatchMeasurer, font string, prepare Prepar
 // LayoutTextMetrics is a convenience wrapper for Prepare + Measure + LayoutMetrics.
 func LayoutTextMetrics(text string, measurer BatchMeasurer, font string, prepare PrepareOptions, layout LayoutOptions) (Metrics, error) {
 	prepared := Prepare(text, prepare)
-	measured, err := Measure(prepared, measurer, font)
+	measured, err := measure(prepared, measurer, font, layout.MaxLines > 0 && layout.Overflow == OverflowEllipsis)
 	if err != nil {
 		return Metrics{}, err
 	}
@@ -683,7 +687,7 @@ func LayoutTextMetrics(text string, measurer BatchMeasurer, font string, prepare
 // LayoutTextRanges is a convenience wrapper for Prepare + Measure + LayoutRanges.
 func LayoutTextRanges(text string, measurer BatchMeasurer, font string, prepare PrepareOptions, layout LayoutOptions) (RangeResult, error) {
 	prepared := Prepare(text, prepare)
-	measured, err := Measure(prepared, measurer, font)
+	measured, err := measure(prepared, measurer, font, layout.MaxLines > 0 && layout.Overflow == OverflowEllipsis)
 	if err != nil {
 		return RangeResult{}, err
 	}

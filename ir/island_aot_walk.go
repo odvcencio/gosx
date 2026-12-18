@@ -11,6 +11,7 @@ import (
 // payloads are separate edges; names only identify structural component calls.
 func aotWalkSource(src *Program, root Component) (map[string]bool, error) {
 	names := map[string]bool{root.Name: true}
+	var componentsByName map[string][]NodeID
 	active := map[NodeID]bool{}
 	heights := map[NodeID]int{}
 	var visit func(NodeID, int) error
@@ -61,12 +62,25 @@ func aotWalkSource(src *Program, root Component) (map[string]bool, error) {
 			}
 		}
 		if n.Kind == NodeComponent && !n.IsSyntheticConditional() {
-			for _, callee := range src.Components {
-				if callee.Name == n.Tag {
-					names[callee.Name] = true
-					if err := edge(callee.Root); err != nil {
-						return err
+			if componentsByName == nil {
+				componentsByName = make(map[string][]NodeID, len(src.Components))
+				// Most names have a single root. Back those one-element slices
+				// with one allocation, while preserving duplicate-name traversal.
+				roots := make([]NodeID, len(src.Components))
+				for i := range src.Components {
+					comp := &src.Components[i]
+					if list := componentsByName[comp.Name]; list != nil {
+						componentsByName[comp.Name] = append(list, comp.Root)
+						continue
 					}
+					roots[i] = comp.Root
+					componentsByName[comp.Name] = roots[i : i+1 : i+1]
+				}
+			}
+			for _, callee := range componentsByName[n.Tag] {
+				names[n.Tag] = true
+				if err := edge(callee); err != nil {
+					return err
 				}
 			}
 		}

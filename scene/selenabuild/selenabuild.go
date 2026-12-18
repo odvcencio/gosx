@@ -316,6 +316,11 @@ func (e *DriftError) Error() string {
 // or an artifact built from other bytes, with other options than opts, or with
 // output the linked compiler no longer emits. Library sources (functions only)
 // are skipped. A different recorded Selena version alone is not drift.
+type checkSlotResult struct {
+	problem *Problem
+	err     error
+}
+
 func Check(root string, opts Options) error {
 	targets, err := opts.targets()
 	if err != nil {
@@ -329,40 +334,78 @@ func Check(root string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	var drift DriftError
-	for _, rel := range sources {
-		source, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil {
-			return err
-		}
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(artifact.PathFor(rel))))
-		if errors.Is(err, fs.ErrNotExist) {
-			if isLibrarySource(source, rel, opts, targets) {
-				continue
+	if len(sources) == 0 {
+		return nil
+	}
+	results := make([]checkSlotResult, len(sources))
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(sources) {
+		workers = len(sources)
+	}
+	slots := make(chan int)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range slots {
+				results[i] = checkSource(root, sources[i], opts, targets, want)
 			}
-			drift.Problems = append(drift.Problems, Problem{rel, "no artifact " + artifact.PathFor(rel)})
-			continue
+		}()
+	}
+	for i := range sources {
+		slots <- i
+	}
+	close(slots)
+	wg.Wait()
+	var drift DriftError
+	for _, res := range results {
+		if res.err != nil {
+			return res.err
 		}
-		if err != nil {
-			return err
-		}
-		shipped, err := artifact.Decode(data)
-		if err != nil {
-			drift.Problems = append(drift.Problems, Problem{rel, err.Error()})
-			continue
-		}
-		if !sameOptions(shipped.Options, want) {
-			drift.Problems = append(drift.Problems, Problem{rel, fmt.Sprintf("built with %s, config wants %s", describe(shipped.Options), describe(want))})
-			continue
-		}
-		if err := builder.Check(shipped, source); err != nil {
-			drift.Problems = append(drift.Problems, Problem{rel, err.Error()})
+		if res.problem != nil {
+			drift.Problems = append(drift.Problems, *res.problem)
 		}
 	}
 	if len(drift.Problems) > 0 {
 		return &drift
 	}
 	return nil
+}
+
+func checkSource(root, rel string, opts Options, targets []result.Target, want artifact.Options) checkSlotResult {
+	source, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		return checkSlotResult{err: err}
+	}
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(artifact.PathFor(rel))))
+	if errors.Is(err, fs.ErrNotExist) {
+		if isLibrarySource(source, rel, opts, targets) {
+			return checkSlotResult{}
+		}
+		problem := Problem{rel, "no artifact " + artifact.PathFor(rel)}
+		return checkSlotResult{problem: &problem}
+	}
+	if err != nil {
+		return checkSlotResult{err: err}
+	}
+	shipped, err := artifact.Decode(data)
+	if err != nil {
+		problem := Problem{rel, err.Error()}
+		return checkSlotResult{problem: &problem}
+	}
+	if !sameOptions(shipped.Options, want) {
+		problem := Problem{rel, fmt.Sprintf("built with %s, config wants %s", describe(shipped.Options), describe(want))}
+		return checkSlotResult{problem: &problem}
+	}
+	if err := builder.Check(shipped, source); err != nil {
+		problem := Problem{rel, err.Error()}
+		return checkSlotResult{problem: &problem}
+	}
+	return checkSlotResult{}
 }
 
 func sameOptions(a, b artifact.Options) bool {

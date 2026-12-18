@@ -156,13 +156,19 @@ func packageSchemaFingerprint(path string, ctx build.Context) ([32]byte, error) 
 }
 
 func loadPackage(path string, compile func(string, []byte) (*ir.Program, error)) ([]PackageFile, error) {
+	return loadPackageSource(path, nil, compile)
+}
+
+func loadPackageSource(path string, targetSource []byte, compile func(string, []byte) (*ir.Program, error)) ([]PackageFile, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
-	targetSource, err := os.ReadFile(abs)
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", abs, err)
+	if targetSource == nil {
+		targetSource, err = os.ReadFile(abs)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", abs, err)
+		}
 	}
 	targetProgram, err := compile(abs, targetSource)
 	if err != nil {

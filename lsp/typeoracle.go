@@ -20,6 +20,7 @@ import (
 
 	"m31labs.dev/gosx/internal/typeoracle"
 	"m31labs.dev/gosx/ir"
+	"m31labs.dev/gosx/transpile"
 )
 
 type oracleCacheEntry struct {
@@ -32,6 +33,7 @@ type oracleCacheEntry struct {
 var (
 	oracleCacheMu    sync.Mutex
 	oracleCache      = make(map[string]oracleCacheEntry)
+	oracleCacheOrder []string
 	stdlibFailUntil  = make(map[string]time.Time)
 	stdlibImportWait = 400 * time.Millisecond
 	stdlibImportFn   = func(path string) (*types.Package, error) {
@@ -51,14 +53,17 @@ func loadOracleSession(path string, source []byte) *typeoracle.Session {
 	if !hasGoModAncestor(dir) {
 		return nil
 	}
-	if _, err := os.Stat(abs); err != nil {
-		return nil
+	// Hash and check the same snapshot. A completion request commonly
+	// arrives before the editor has saved its changes.
+	gsx := strings.EqualFold(filepath.Ext(abs), ".gsx")
+	if source == nil || !gsx {
+		disk, err := os.ReadFile(abs)
+		if err != nil || source != nil && !bytes.Equal(disk, source) {
+			return nil
+		}
+		source = disk
 	}
-	disk, err := os.ReadFile(abs)
-	if err != nil {
-		return nil
-	}
-	sum := sha256.Sum256(disk)
+	sum := sha256.Sum256(source)
 	stamp := directoryStamp(dir)
 
 	oracleCacheMu.Lock()
@@ -73,19 +78,43 @@ func loadOracleSession(path string, source []byte) *typeoracle.Session {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	sess, err := typeoracle.LoadFileWithOptions(ctx, abs, typeoracle.Options{GOWORK: "off"})
+	opts := typeoracle.Options{GOWORK: "off"}
+	var sess *typeoracle.Session
+	if gsx {
+		var pkg *transpile.ParsedPackage
+		pkg, err = transpile.LoadParsedPackageFromSource(abs, source)
+		if err == nil {
+			sess, err = typeoracle.LoadParsedPackage(ctx, dir, pkg, opts)
+			pkg.Release()
+		}
+	} else {
+		sess, err = typeoracle.LoadFileWithOptions(ctx, abs, opts)
+	}
 	if err != nil {
 		oracleCacheMu.Lock()
-		oracleCache[abs] = oracleCacheEntry{sourceHash: sum, dirStamp: stamp, failed: true}
+		cacheOracleEntryLocked(abs, oracleCacheEntry{sourceHash: sum, dirStamp: stamp, failed: true})
 		oracleCacheMu.Unlock()
 		return nil
 	}
-	// Only cache if buffer matches disk so subsequent saves re-load cleanly.
-	_ = bytes.Equal(disk, source)
 	oracleCacheMu.Lock()
-	oracleCache[abs] = oracleCacheEntry{sourceHash: sum, dirStamp: stamp, session: sess}
+	cacheOracleEntryLocked(abs, oracleCacheEntry{sourceHash: sum, dirStamp: stamp, session: sess})
 	oracleCacheMu.Unlock()
 	return sess
+}
+
+const oracleCacheLimit = 64
+
+// cacheOracleEntryLocked maintains FIFO order while oracleCacheMu is held.
+func cacheOracleEntryLocked(path string, entry oracleCacheEntry) {
+	if _, exists := oracleCache[path]; !exists {
+		oracleCacheOrder = append(oracleCacheOrder, path)
+	}
+	oracleCache[path] = entry
+	for len(oracleCacheOrder) > oracleCacheLimit {
+		oldest := oracleCacheOrder[0]
+		oracleCacheOrder = oracleCacheOrder[1:]
+		delete(oracleCache, oldest)
+	}
 }
 
 func hasGoModAncestor(dir string) bool {
@@ -1029,7 +1058,20 @@ func oracleDotCompletions(path string, source []byte, offset int, idx sourceInde
 	if !ok || len(chain) == 0 {
 		return nil, false
 	}
-	sess := loadOracleSession(path, source)
+	// Replace the unfinished selector with a string at the same byte
+	// offsets. Leaving just the receiver would render a struct, signal or
+	// package in strict GSX and reject the snapshot before type lookup.
+	input := source
+	dot := offset - len(prefix) - 1
+	start := dot - len(strings.Join(chain, "."))
+	if start >= 0 && offset <= len(source) && source[dot] == '.' {
+		input = bytes.Clone(source)
+		input[start], input[start+1] = '"', '"'
+		for i := start + 2; i < offset; i++ {
+			input[i] = ' '
+		}
+	}
+	sess := loadOracleSession(path, input)
 	cursorLine := strings.Count(text[:offset], "\n") + 1
 	comp := enclosingComponentAtLine(idx, text, cursorLine)
 	root := chain[0]

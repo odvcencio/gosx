@@ -23,6 +23,12 @@ type HTMLState struct {
 // is an attribute, not a child tree; document consumers parse it separately and
 // use this same walk for that document with its embedding restrictions.
 func WalkHTML(root *html.Node, visit func(*html.Node, HTMLState) error) error {
+	return walkHTML(root, true, visit)
+}
+
+// Document.Walk only exposes attributes, depth and live nodes. Its callers
+// that need executable sources already classify them in walkActiveDocuments.
+func walkHTML(root *html.Node, classify bool, visit func(*html.Node, HTMLState) error) error {
 	var walk func(*html.Node, bool, int) error
 	walk = func(node *html.Node, inert bool, depth int) error {
 		state := HTMLState{Inert: inert, Depth: depth}
@@ -38,12 +44,13 @@ func WalkHTML(root *html.Node, visit func(*html.Node, HTMLState) error) error {
 					state.Attributes[key] = attr.Val
 				}
 			}
-			if !state.Inert {
+			if classify && !state.Inert {
 				state.Script = node.DataAtom == atom.Script && ScriptExecutes(node.Namespace, state.Attributes)
 				state.Executable = state.Script
 				for key, value := range state.Attributes {
 					if strings.HasPrefix(key, "on") && len(key) > 2 || (javascriptURLAttribute(node.Data, key) && strings.HasPrefix(scriptASCIILower(strings.TrimSpace(value)), "javascript:")) {
 						state.Executable = true
+						break
 					}
 				}
 			}

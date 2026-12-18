@@ -99,15 +99,21 @@ func classifyHTML(body []byte) (htmlClassification, error) {
 	}
 	// Apply positions in source order, preserving every original byte. A marker
 	// in literal raw text is removed from tree text before nonce/hash checking.
+	positions := make([]int, 0, len(starts))
+	for start := range starts {
+		positions = append(positions, start)
+	}
+	sort.Ints(positions)
 	var annotated bytes.Buffer
-	var replacements []string
-	for i := 0; i < len(body); {
-		item, found := starts[i]
-		if !found {
-			annotated.WriteByte(body[i])
-			i++
+	annotated.Grow(len(body))
+	replacements := make([]string, 0, 2*(len(positions)+1))
+	cursor := 0
+	for _, i := range positions {
+		// Speculative raw-text tokens can overlap a previously emitted tag.
+		if i < cursor {
 			continue
 		}
+		item := starts[i]
 		stop := item.end - 1
 		if item.kind == html.SelfClosingTagToken {
 			stop--
@@ -116,21 +122,32 @@ func classifyHTML(body []byte) (htmlClassification, error) {
 		// would retain only the first root tag's source position.
 		position := strconv.Itoa(i)
 		insertion := " " + marker + "-" + position + "=" + position + " "
-		annotated.Write(body[i:stop])
+		annotated.Write(body[cursor:stop])
 		annotated.WriteString(insertion)
 		annotated.Write(body[stop:item.end])
 		replacements = append(replacements, insertion, "")
-		i = item.end
+		cursor = item.end
 	}
+	annotated.Write(body[cursor:])
 	sentinel := "<!--" + tail + "-->"
 	annotated.WriteString(sentinel)
 	replacements = append(replacements, sentinel, "")
-	replacer := strings.NewReplacer(replacements...)
+	var replacer *strings.Replacer
 	root, err := html.ParseWithOptions(bytes.NewReader(annotated.Bytes()), html.ParseOptionEnableScripting(true))
 	if err != nil {
 		return result, measureFailure("wrong-fixture", "/html")
 	}
-	strip := replacer.Replace
+	// Every injected string contains the digest. Most trees have no marker
+	// inside an attribute or text node, so skip building a replacement trie.
+	strip := func(value string) string {
+		if !strings.Contains(value, suffix) {
+			return value
+		}
+		if replacer == nil {
+			replacer = strings.NewReplacer(replacements...)
+		}
+		return replacer.Replace(value)
+	}
 	consumed := false
 	associated := map[int]bool{}
 	err = pagecaps.WalkHTML(root, func(node *html.Node, state pagecaps.HTMLState) error {

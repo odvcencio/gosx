@@ -6,7 +6,6 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
-	"golang.org/x/net/html"
 	"regexp"
 	"sort"
 	"strings"
@@ -413,40 +412,34 @@ func cspLower(s string) string {
 // Execution selection belongs to pagecaps; raw spans belong to the structural
 // classifier so byte counts and signature checks retain exact served source.
 func inspectExecutionTree(tree *pagecaps.DocumentTree, observe func(*pagecaps.Document, pagecaps.ExecutableSource)) (pagecaps.Capabilities, error) {
-	scripts := map[*pagecaps.Document][]htmlElement{}
-	for _, doc := range tree.Documents {
-		if !doc.ScriptsAllowed {
-			continue
-		}
-		hasScripts := false
-		_ = pagecaps.WalkHTML(doc.Root, func(_ *html.Node, state pagecaps.HTMLState) error {
-			hasScripts = hasScripts || state.Script
-			return nil
-		})
-		if !hasScripts {
-			continue
-		}
-		classified, err := classifyHTML(doc.Body)
-		if err != nil {
-			return pagecaps.Capabilities{}, err
-		}
-		for _, element := range classified.elements {
-			if element.executable {
-				scripts[doc] = append(scripts[doc], element)
-			}
-		}
-	}
-	offsets := map[*pagecaps.Document]int{}
-	invalid := false
+	// The first observed script is proof this document needs exact byte
+	// spans. Reuse that visit to avoid walking every DOM twice.
+	remaining := make(map[*pagecaps.Document][]htmlElement)
+	var spanErr error
 	caps, err := pagecaps.InspectDocumentTree(tree, func(doc *pagecaps.Document, source pagecaps.ExecutableSource) {
+		if spanErr != nil {
+			return
+		}
 		if source.Script {
-			offset := offsets[doc]
-			if offset >= len(scripts[doc]) {
-				invalid = true
+			scripts, found := remaining[doc]
+			if !found {
+				classified, err := classifyHTML(doc.Body)
+				if err != nil {
+					spanErr = err
+					return
+				}
+				for _, element := range classified.elements {
+					if element.executable {
+						scripts = append(scripts, element)
+					}
+				}
+			}
+			if len(scripts) == 0 {
+				spanErr = measureFailure("capability", "/html")
 				return
 			}
-			element := scripts[doc][offset]
-			offsets[doc]++
+			element := scripts[0]
+			remaining[doc] = scripts[1:]
 			source.Inline = !element.external
 			source.Body = doc.Body[element.bodyStart:element.bodyEnd]
 			source.ExactBody = true
@@ -455,7 +448,10 @@ func inspectExecutionTree(tree *pagecaps.DocumentTree, observe func(*pagecaps.Do
 			observe(doc, source)
 		}
 	})
-	if err != nil || invalid {
+	if spanErr != nil {
+		return pagecaps.Capabilities{}, spanErr
+	}
+	if err != nil {
 		return pagecaps.Capabilities{}, measureFailure("capability", "/html")
 	}
 	return caps, nil
