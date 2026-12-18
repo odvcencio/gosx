@@ -9,8 +9,9 @@ const WGSL_WBOIT_WEIGHT_FNS = [
   "fn gosxWBOITWeight(viewZ: f32, alpha: f32, weightPower: f32, depthScale: f32) -> f32 {",
   "    let a = clamp(alpha, 0.0, 1.0);",
   "    let z = clamp(abs(viewZ) * max(depthScale, 0.001) * 0.01, 0.0, 1.0);",
-  "    let w = pow(min(1.0, a * 10.0) + 0.01, 3.0) * 1e4 * pow(max(0.05, 1.0 - z * 0.9), clamp(weightPower, 0.5, 8.0));",
-  "    return clamp(w, 0.01, 500.0);",
+  "    let d = clamp(1.0 - z, 0.05, 1.0);",
+  "    let w = clamp(a * max(0.01, 3000.0 * pow(d, clamp(weightPower, 0.5, 8.0)) * (0.1 + 0.9 * a * a)), 0.01, 3000.0);",
+  "    return w;",
   "}",
 ].join("\n");
 
@@ -39,10 +40,11 @@ const WGSL_WBOIT_RESOLVE_FRAGMENT = [
   "    let opaque = textureLoad(opaqueTex, px, 0);",
   "    let accum = textureLoad(accumTex, px, 0);",
   "    let revealage = textureLoad(revealTex, px, 0).r;",
-  "    if (revealage >= 0.9999 || accum.a <= 1e-5) { return opaque; }",
-  "    let safeAccum = clamp(accum, vec4f(0.0), vec4f(65000.0));",
+  "    let safeAccum = select(vec4f(0.0), clamp(accum, vec4f(0.0), vec4f(65000.0)), all(accum == accum) && all(abs(accum) < vec4f(1e30)));",
+  "    let safeRevealage = select(1.0, clamp(revealage, 0.0, 1.0), revealage == revealage && abs(revealage) < 1e30);",
+  "    if (safeRevealage >= 0.9999 || safeAccum.a <= 1e-5) { return opaque; }",
   "    let avgColor = safeAccum.rgb / max(safeAccum.a, 1e-5);",
-  "    let coverage = clamp((1.0 - revealage) * clamp(params.opacity, 0.0, 1.0), 0.0, 1.0);",
+  "    let coverage = clamp((1.0 - safeRevealage) * clamp(params.opacity, 0.0, 1.0), 0.0, 1.0);",
   "    return vec4f(mix(opaque.rgb, avgColor, coverage), clamp(coverage + opaque.a * (1.0 - coverage), 0.0, 1.0));",
   "}",
 ].join("\n");

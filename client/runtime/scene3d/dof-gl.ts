@@ -33,7 +33,7 @@ void main() {
         if (baseRadius >= maxBlur || maxBlur < 0.5) break;
         float sector = 6.2831853 / n, sectorAngle = mod(angle + 3.14159265 / n, sector) - 3.14159265 / n;
         float rScale = BLADES >= 3.0 ? cos(3.14159265 / n) / cos(sectorAngle) : 1.0, radius = baseRadius * rScale;
-        vec2 uv = v_uv + vec2(cos(angle), sin(angle)) * texel * radius;
+        vec2 edge = abs(v_uv * 2.0 - 1.0); float edgeFactor = 1.0 - 0.35 * max(edge.x, edge.y); vec2 uv = v_uv + vec2(cos(angle), sin(angle)) * texel * radius * edgeFactor;
         vec3 rawSample = texture(u_texture, uv).rgb;
         vec3 sampleColor = clamp(mix(rawSample, vec3(0.0), isnan(rawSample)), vec3(0.0), vec3(64.0));
         float sampleDepth = linearDepth(texture(u_depthTexture, uv).r);

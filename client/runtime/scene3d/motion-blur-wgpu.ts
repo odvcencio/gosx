@@ -133,8 +133,9 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
   let pos = vec2f(px) + 0.5;
   let jitter = fract(52.9829189 * fract(dot(in.pos.xy, vec2f(0.06711056, 0.00583715)))) - 0.5;
   let extent = max(0.25, abs(zX) * 0.1);
-  var sum = c0 * (1.0 / max(lenX, 1.0) * f32(SAMPLES) / 40.0);
-  var weight = (1.0 / max(lenX, 1.0) * f32(SAMPLES) / 40.0);
+  let w0 = 1.0 / max(lenX, 0.5) * f32(SAMPLES) / 40.0;
+  var sum = c0 * w0;
+  var weight = w0;
   for (var i = 0; i < SAMPLES; i++) {
     let t = (f32(i) + 0.5 + jitter * 0.5) / f32(SAMPLES) * 2.0 - 1.0;
     // Alternate between the neighborhood's dominant velocity and this pixel's own.
@@ -146,7 +147,8 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
     let f = softDepth(zX, zY, extent);   // Y in front of X
     let b = softDepth(zY, zX, extent);   // Y behind X
     let lenY = length(vY);
-    let alpha = f * cone(dist, lenY) + b * cone(dist, lenX) + cylinder(dist, lenY) * cylinder(dist, lenX) * 2.0;
+    let align = select(1.0, 0.35 + 0.65 * abs(dot(normalize(vY), normalize(dir))), lenY >= 0.5 && length(dir) >= 0.5);
+    let alpha = (f * cone(dist, lenY) + b * cone(dist, lenX) + cylinder(dist, lenY) * cylinder(dist, lenX) * 2.0) * align;
     sum = sum + textureLoad(colorTex, q, 0) * alpha;
     weight = weight + alpha;
   }

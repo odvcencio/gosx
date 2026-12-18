@@ -88,7 +88,7 @@ void main() {
   vec2 pos = gl_FragCoord.xy;
   float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
   float extent = max(0.25, abs(zX) * 0.1);
-  float w0 = 1.0 / max(lenX, 1.0) * float(SAMPLES) / 40.0;
+  float w0 = 1.0 / max(lenX, 0.5) * float(SAMPLES) / 40.0;
   vec4 sum = c0 * w0; float weight = w0;
   for (int i = 0; i < SAMPLES; i++) {
     float t = (float(i) + 0.5 + jitter * 0.5) / float(SAMPLES) * 2.0 - 1.0;
@@ -100,7 +100,8 @@ void main() {
     float f = softDepth(zX, zY, extent);
     float b = softDepth(zY, zX, extent);
     float lenY = length(vY);
-    float alpha = f * cone(dist, lenY) + b * cone(dist, lenX) + cylinder(dist, lenY) * cylinder(dist, lenX) * 2.0;
+    float align = (lenY < 0.5 || length(dir) < 0.5) ? 1.0 : 0.35 + 0.65 * abs(dot(normalize(vY), normalize(dir)));
+    float alpha = (f * cone(dist, lenY) + b * cone(dist, lenX) + cylinder(dist, lenY) * cylinder(dist, lenX) * 2.0) * align;
     sum += texelFetch(u_color, q, 0) * alpha;
     weight += alpha;
   }

@@ -63,8 +63,7 @@ fn shColor(splatIndex: u32, direction: vec3f, base: vec3f) -> vec3f {
   let originalDeterminant = max(a0 * c0 - b * b, 0.000001);
   let a = a0 + 0.3; let c = c0 + 0.3;
   let determinant = max(a * c - b * b, 0.000001);
-  let opacityCompensation = sqrt(originalDeterminant / determinant);
-  opacityCompensation = min(opacityCompensation, 1.0);
+  let opacityCompensation = clamp(sqrt(originalDeterminant / determinant), 0.0, 1.0);
   let trace = a + c;
   let root = sqrt(max(0.0, 0.25 * (a - c) * (a - c) + b * b));
   let lambda1 = max(0.3, 0.5 * trace + root); let lambda2 = max(0.3, 0.5 * trace - root);
@@ -86,8 +85,9 @@ fn shColor(splatIndex: u32, direction: vec3f, base: vec3f) -> vec3f {
 }
 @fragment fn fs(input: VertexOut) -> @location(0) vec4f {
   let q = input.conic.x * input.offset.x * input.offset.x + 2.0 * input.conic.y * input.offset.x * input.offset.y + input.conic.z * input.offset.y * input.offset.y;
+  if (!(q == q) || abs(q) >= 1e20) { discard; }
   let alpha = input.color.a * exp(-0.5 * q);
-  if (alpha < (1.0 / 255.0)) { discard; }
+  if (!(alpha == alpha) || abs(alpha) >= 1e20 || alpha < (1.0 / 255.0)) { discard; }
   return vec4f(input.color.rgb * alpha, alpha);
 }
 `;

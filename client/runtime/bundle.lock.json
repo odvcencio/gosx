@@ -387,8 +387,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-depthfx.js",
-      "sha256": "174fafaa3209b8954228dfec4d9bf1943f77b699d86657a499cbdc1b0e079171",
-      "size": 51577,
+      "sha256": "94470b553e9d53984fa564c67da6e8f6005fa3250a21751b5a4becfb0c07b53b",
+      "size": 51878,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -539,16 +539,16 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-neural-ml.js",
-      "sha256": "3ff18b0b108007aae6963bc7856709bc3d783fe8a487c575c605cc5cc10e1b02",
-      "size": 49563,
+      "sha256": "84e42f605e1b6ae23aebcc9f2c4465d219ebf740fdee4ad391894287896d5c2e",
+      "size": 50037,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-ocean-fft.js",
-      "sha256": "b0308c3855e6dd78fc3b6c943553e2a529a548c2ee16523ea702a854f6cb9dbc",
-      "size": 279204,
+      "sha256": "a1001cea3cd128dc143e2bdf08122cd11886ac0222852e21d40b7728e5a7d986",
+      "size": 279342,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -603,16 +603,16 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-postfx-webgl.js",
-      "sha256": "d31888e6231d7ec807e856127aaad509daa2e8c8b5b809b2624a8136ef284189",
-      "size": 26414,
+      "sha256": "15e94ef039db3333b2d071a9992162af91f577daa867246deb65f9fe38ba2621",
+      "size": 26493,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-postfx-webgpu.js",
-      "sha256": "f30dc24da8fce2cd73f8daf0532ad4b3b93bc7e200f2c99fc713220ffa109b0a",
-      "size": 122418,
+      "sha256": "0de433ca51021fe66037c0a33819e1ed1af98403ec66aa12a389c1316f84a3e5",
+      "size": 122772,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -643,8 +643,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-splat.js",
-      "sha256": "dca01b92997c9f203eaaee898f0f4be4990a774bc7410d4ef31b5db07cdc7aa0",
-      "size": 64080,
+      "sha256": "0c1fcfb0650e7ae2c7e4b3738dc3fbaed6158681a36f137c1ae6d289b865dec5",
+      "size": 64370,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -659,8 +659,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-terrain.js",
-      "sha256": "26dcb3ac0dc79b5fbc21431b6b1c695a408266285f1649210a3e421b78d50477",
-      "size": 40806,
+      "sha256": "a282df9d361fd8b09b79a79ffc5b83b17e7901c282f8e1da564abebefb87316d",
+      "size": 41496,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -699,8 +699,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-vsm.js",
-      "sha256": "5973ae6aa10a541392c3ba0a0c452a6709eb49ae56304f454d2b34e6ed8e4f62",
-      "size": 25448,
+      "sha256": "123f2dcc22c5a6b236b67b937a6b15192dc472de3fc4f796c664eb384306a511",
+      "size": 25581,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -723,8 +723,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-webgl.js",
-      "sha256": "f8521b4daa63d3874b918276df25a6c5985dc4f835002d03b2fdeab0b51572ac",
-      "size": 359300,
+      "sha256": "9284a1a7a076acff1c2aef9bc09801629974b05866590ee7394e313a318d07e8",
+      "size": 359900,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -747,8 +747,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-webgpu.js",
-      "sha256": "5cd754539a5cbd1bba7dccd2617cc5c26b5c98a358656b638fc149d046237b77",
-      "size": 481993,
+      "sha256": "dae55b00c1a24a4db48fff519874f086158a154f6d1cd659cd66f80644f22626",
+      "size": 482141,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -850,8 +850,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "744afd31d7fed9799134c4b7b5e16495405b6074fa0d66a033f06e1bfa0fa297",
-      "size": 2426905,
+      "sha256": "7192f4d9ab948c94119025e1608eb4de8a70454b1828c5d6cadf67ed4858bded",
+      "size": 2427723,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true

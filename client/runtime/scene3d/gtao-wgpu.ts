@@ -18,7 +18,7 @@ const WGSL_POST_GTAO_FRAGMENT = [
   "fn gtaoTap(uv: vec2f, off: vec2f, dims: vec2i, vp: vec3f, V: vec3f, bias: f32, vr: f32, fo: f32, cur: f32) -> f32 {",
   "let u = uv + off; if (!all(u >= vec2f(0.0)) || !all(u <= vec2f(1.0))) { return cur; }",
   "let d = gtaoDepthAt(clamp(vec2i(u * vec2f(dims)), vec2i(0), dims - vec2i(1)), dims); if (d >= 0.99999) { return cur; }",
-  "let dl = gtaoViewPos(u, d) - vp; let ds = length(dl); return max(cur, mix(cur, dot(dl / max(ds, 1e-5), V) - bias, clamp(1.0 - ds / (vr * fo), 0.0, 1.0))); }",
+  "let dl = gtaoViewPos(u, d) - vp; let ds = length(dl); return max(cur, mix(cur, dot(dl / max(ds, 1e-5), V) - bias, smoothstep(0.0, 1.0, 1.0 - ds / (vr * fo)))); }",
   "@fragment fn fragmentMain(@builtin(position) pos: vec4f, @location(0) uv: vec2f) -> @location(0) vec4f {",
   "let dims = vec2i(textureDimensions(depthTex)); let px = clamp(vec2i(uv * vec2f(dims)), vec2i(0), dims - vec2i(1)); let cd = gtaoDepthAt(px, dims);",
   "if (cd >= 0.99999) { return vec4f(1.0, 1.0, 0.0, 1.0); } let vp = gtaoViewPos(uv, cd);",
@@ -34,7 +34,7 @@ const WGSL_POST_GTAO_FRAGMENT = [
   "let projNorm = vn - av * dot(vn, av); let pl = length(projNorm);",
   "let na = sign(dot(projNorm, cross(V, av))) * acos(clamp(dot(projNorm, V) / max(pl, 1e-5), -1.0, 1.0));",
   "var m1 = -1.0; var m2 = -1.0;",
-  "for (var k = 0; k < steps; k = k + 1) { let t = (f32(k) + 0.15 + sj * 0.7) / f32(steps); let so = om * (t * t * sr) * params.settings1.zw;",
+  "for (var k = 0; k < steps; k = k + 1) { let frac = (f32(k) + sj) / f32(steps); let stepDist = mix(frac, frac * frac, 0.55); let so = om * (stepDist * sr) * params.settings1.zw;",
   "m1 = gtaoTap(uv, so, dims, vp, V, bs, vr, fo, m1); m2 = gtaoTap(uv, -so, dims, vp, V, bs, vr, fo, m2); }",
   "let h1 = na + max(-acos(clamp(m2, -1.0, 1.0)) - na, -HP); let h2 = na + min(acos(clamp(m1, -1.0, 1.0)) - na, HP);",
   "let uo = gtaoIntegrateArc(na - HP, na) + gtaoIntegrateArc(na + HP, na);",
@@ -57,10 +57,10 @@ const WGSL_POST_GTAO_DENOISE_FRAGMENT = [
   "fn gtaoDecodeBent(e: vec2f) -> vec3f { let f = e * 2.0 - vec2f(1.0); var n = vec3f(f, 1.0 - abs(f.x) - abs(f.y)); if (n.z < 0.0) { n.xy = (1.0 - abs(n.yx)) * sign(n.xy); } return normalize(n); }",
   "@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f {",
   "let ca = textureSampleLevel(aoTex, linearSamp, uv, 0.0); let sc = textureSampleLevel(inputTex, linearSamp, uv, 0.0);",
-  "let cd = ca.a; let blur = clamp(params.settings.z, 0.0, 2.0); var os = ca.r; var bs = ca.gb; var ws = 1.0;",
-  "if (blur > 0.01) { let su = params.settings.xy * blur; for (var y = -1; y <= 1; y = y + 1) { for (var x = -1; x <= 1; x = x + 1) { if (x == 0 && y == 0) { continue; } let s = textureSampleLevel(aoTex, linearSamp, clamp(uv + vec2f(f32(x), f32(y)) * su, vec2f(0.0), vec2f(1.0)), 0.0); let depthDiff = abs(s.a - cd) / max(cd, 0.25); let w = exp(-0.5 * f32(x * x + y * y)) * exp(-depthDiff * 24.0); os += s.r * w; bs += s.gb * w; ws += w; } } }",
+  "let cd = ca.a; let centerBent = gtaoDecodeBent(ca.gb); let blur = clamp(params.settings.z, 0.0, 2.0); var os = ca.r; var bs = ca.gb; var ws = 1.0;",
+  "if (blur > 0.01) { let su = params.settings.xy * blur; for (var y = -1; y <= 1; y = y + 1) { for (var x = -1; x <= 1; x = x + 1) { if (x == 0 && y == 0) { continue; } let s = textureSampleLevel(aoTex, linearSamp, clamp(uv + vec2f(f32(x), f32(y)) * su, vec2f(0.0), vec2f(1.0)), 0.0); let depthDiff = abs(s.a - cd) / max(cd, 0.25); let w = exp(-0.5 * f32(x * x + y * y)) * exp(-depthDiff * 24.0) * pow(max(dot(gtaoDecodeBent(s.gb), centerBent), 0.0), 4.0); os += s.r * w; bs += s.gb * w; ws += w; } } }",
   "let ao = clamp(os / max(ws, 1e-4), 0.04, 1.0); let bent = gtaoDecodeBent(bs / max(ws, 1e-4)); let ac = max(params.ambientColor.rgb, vec3f(0.0)); let ae = min(sc.rgb, ac); let direct = max(sc.rgb - ae, vec3f(0.0)); let directProtection = clamp(params.ambientColor.w, 0.0, 1.0);",
-  "let directional = clamp(0.5 + 0.5 * bent, vec3f(0.0), vec3f(1.0)); let mb = vec3f(ao) / (vec3f(ao) + (1.0 - ao) * (1.0 - clamp(ae * directional, vec3f(0.0), vec3f(0.95)))); let occludedAmbient = mix(ae, ae * mb, clamp(params.settings.w, 0.0, 1.0) * directProtection); return vec4f(direct + occludedAmbient, sc.a); }",
+  "let directional = clamp(0.5 + 0.5 * bent, vec3f(0.0), vec3f(1.0)); let alb = clamp(ae * directional, vec3f(0.0), vec3f(0.95)); let a = 2.0404 * alb - 0.3324; let b = -4.7951 * alb + 0.6417; let c = 2.7552 * alb + 0.6903; let mb = clamp(((ao * a + b) * ao + c) * ao, vec3f(0.04), vec3f(1.0)); let occludedAmbient = mix(ae, ae * mb, clamp(params.settings.w, 0.0, 1.0) * directProtection); return vec4f(direct + occludedAmbient, sc.a); }",
 ].join("\n");
 
 function wgpuPostCachedBG(c: any, k: string, dev: any, l: any, res: any[]) {
