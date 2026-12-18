@@ -154,6 +154,13 @@ func applySceneObjectUniform(object *sceneObject, uniform string, comps []float6
 	case "transmission":
 		object.Transmission = value
 		object.HasTransmission = true
+	case "diffusetransmission":
+		object.DiffuseTransmission = clamp(value, 0, 1)
+		object.HasDiffuseTransmission = true
+	case "diffusetransmissioncolor":
+		if color := sceneThinColor(comps); color != nil {
+			object.DiffuseTransmissionColor = color
+		}
 	case "iridescence":
 		object.Iridescence = value
 		object.HasIridescence = true

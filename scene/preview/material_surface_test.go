@@ -17,9 +17,9 @@ func TestMaterialIRPreviewFields(t *testing.T) {
 	if mat.ORMMap != "orm.png" || mat.RoughnessMap != "" || mat.MetalnessMap != "" || mat.OcclusionStrength == nil || *mat.OcclusionStrength != 0 || mat.SpecularIntensity == nil || *mat.SpecularIntensity != 0 || mat.SpecularColor == nil || mat.NormalMap != "n.png" || mat.HeightMap != "h.png" || mat.EmissiveMap != "e.png" {
 		t.Fatalf("object material fields not preserved: %+v", mat)
 	}
-	inst := scene.InstancedMeshIR{MaterialKind: "standard", ORMMap: "orm.png", SpecularIntensity: &zero, SpecularColor: &color, SpecularIntensityMap: "si.png", SpecularColorMap: "sc.png", HeightMap: "h.png", EmissiveMap: "e.png", ParallaxScale: .4}
+	inst := scene.InstancedMeshIR{MaterialKind: "standard", ORMMap: "orm.png", SpecularIntensity: &zero, SpecularColor: &color, SpecularIntensityMap: "si.png", SpecularColorMap: "sc.png", DiffuseTransmission: .5, DiffuseTransmissionColor: &color, DiffuseTransmissionMap: "weight.png", DiffuseTransmissionColorMap: "thin.png", HeightMap: "h.png", EmissiveMap: "e.png", ParallaxScale: .4}
 	im := materialFromInstance(inst)
-	if im.ORMMap != "orm.png" || im.SpecularIntensityMap != "si.png" || im.SpecularColorMap != "sc.png" || im.SpecularIntensity == nil || *im.SpecularIntensity != 0 || im.HeightMap != "h.png" || im.EmissiveMap != "e.png" {
+	if im.DiffuseTransmission != .5 || im.DiffuseTransmissionColor == nil || *im.DiffuseTransmissionColor != color || im.DiffuseTransmissionMap != "weight.png" || im.DiffuseTransmissionColorMap != "thin.png" || im.ORMMap != "orm.png" || im.SpecularIntensityMap != "si.png" || im.SpecularColorMap != "sc.png" || im.SpecularIntensity == nil || *im.SpecularIntensity != 0 || im.HeightMap != "h.png" || im.EmissiveMap != "e.png" {
 		t.Fatalf("instance material fields not preserved: %+v", im)
 	}
 }

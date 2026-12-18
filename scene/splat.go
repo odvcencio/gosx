@@ -3,6 +3,7 @@ package scene
 import (
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 )
@@ -14,6 +15,7 @@ type SplatIR struct {
 	FallbackPosterURL string              `json:"fallbackPosterUrl,omitempty"`
 	Deformable        *SplatDeformConfig  `json:"deformable,omitempty"`
 	Relight           *SplatRelightConfig `json:"relight,omitempty"`
+	Stream            *SplatStreamConfig  `json:"stream,omitempty"`
 	UpAxis            string              `json:"upAxis,omitempty"`
 	Opacity           float64             `json:"opacity,omitempty"`
 	SHDegree          int                 `json:"shDegree,omitempty"`
@@ -40,6 +42,7 @@ type IRSplatNode struct {
 	FallbackPosterURL string              `json:"fallbackPosterUrl,omitempty"`
 	Deformable        *SplatDeformConfig  `json:"deformable,omitempty"`
 	Relight           *SplatRelightConfig `json:"relight,omitempty"`
+	Stream            *SplatStreamConfig  `json:"stream,omitempty"`
 	UpAxis            string              `json:"upAxis,omitempty"`
 	Opacity           float64             `json:"opacity,omitempty"`
 	SHDegree          int                 `json:"shDegree,omitempty"`
@@ -48,6 +51,28 @@ type IRSplatNode struct {
 	ClipMax           *[3]float64         `json:"clipMax,omitempty"`
 	PointScale        float64             `json:"pointScale,omitempty"`
 	Visible           *bool               `json:"visible,omitempty"`
+}
+
+// SplatStreamConfig selects range-based loading. Src identifies the binary
+// records and Manifest identifies the page index returned by splatstream.Write.
+type SplatStreamConfig struct {
+	Manifest       string          `json:"manifest"`
+	Budget         ResidencyBudget `json:"budget,omitempty"`
+	MinPixelRadius float64         `json:"minPixelRadius,omitempty"`
+	Segments       []SplatSegment  `json:"segments,omitempty"`
+}
+
+// SplatSegment applies an edit to points carrying this segment ID.
+type SplatSegment struct {
+	SegmentID uint32           `json:"segmentId"`
+	Edit      SplatSegmentEdit `json:"edit"`
+}
+
+// SplatSegmentEdit overrides visibility and opacity and scales linear RGB.
+type SplatSegmentEdit struct {
+	Visible *bool       `json:"visible,omitempty"`
+	Opacity *float64    `json:"opacity,omitempty"`
+	Tint    *[3]float64 `json:"tint,omitempty"`
 }
 
 // SplatRelightConfig bakes a trained model's response into a separate
@@ -116,7 +141,7 @@ func splatToIRNode(record SplatIR) IRNode {
 		},
 		Splat: &IRSplatNode{
 			Src: record.Src, UpAxis: record.UpAxis, Opacity: record.Opacity,
-			FallbackPosterURL: record.FallbackPosterURL, Deformable: record.Deformable, Relight: record.Relight,
+			FallbackPosterURL: record.FallbackPosterURL, Deformable: record.Deformable, Relight: record.Relight, Stream: record.Stream,
 			SHDegree: record.SHDegree, Tint: record.Tint, ClipMin: record.ClipMin,
 			ClipMax: record.ClipMax, PointScale: record.PointScale, Visible: record.Visible,
 		},
@@ -153,6 +178,34 @@ func validateSplat(splat *IRSplatNode) error {
 	}
 	if splat.Opacity < 0 || splat.PointScale < 0 {
 		return errors.New("splat opacity and pointScale must be non-negative")
+	}
+	if stream := splat.Stream; stream != nil {
+		if strings.TrimSpace(stream.Manifest) == "" {
+			return errors.New("stream manifest is required")
+		}
+		if stream.MinPixelRadius < 0 || math.IsNaN(stream.MinPixelRadius) || math.IsInf(stream.MinPixelRadius, 0) {
+			return errors.New("stream minPixelRadius must be finite and non-negative")
+		}
+		if splat.Deformable != nil && splat.Deformable.Enabled {
+			return errors.New("streamed splats cannot be deformable")
+		}
+		seen := make(map[uint32]bool, len(stream.Segments))
+		for _, segment := range stream.Segments {
+			if seen[segment.SegmentID] {
+				return fmt.Errorf("duplicate streamed splat segment id %d", segment.SegmentID)
+			}
+			seen[segment.SegmentID] = true
+			if segment.Edit.Opacity != nil && (!(*segment.Edit.Opacity >= 0 && *segment.Edit.Opacity <= 1)) {
+				return errors.New("segment opacity must be finite and in [0, 1]")
+			}
+			if segment.Edit.Tint != nil {
+				for _, channel := range segment.Edit.Tint {
+					if !(channel >= 0 && channel <= 1) {
+						return errors.New("segment tint channels must be finite and in [0, 1]")
+					}
+				}
+			}
+		}
 	}
 	return nil
 }

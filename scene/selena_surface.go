@@ -282,6 +282,7 @@ func selenaSurfaceMaterial(res result.Result, opts SelenaMaterialOptions) (Custo
 		{"MetalnessMap", opts.Standard.MetalnessMap}, {"OcclusionMap", opts.Standard.OcclusionMap},
 		{"ORMMap", opts.Standard.ORMMap}, {"HeightMap", opts.Standard.HeightMap},
 		{"SpecularIntensityMap", opts.Standard.SpecularIntensityMap}, {"SpecularColorMap", opts.Standard.SpecularColorMap},
+		{"DiffuseTransmissionMap", opts.Standard.DiffuseTransmissionMap}, {"DiffuseTransmissionColorMap", opts.Standard.DiffuseTransmissionColorMap},
 		{"NeuralBRDF", opts.Standard.NeuralBRDF},
 		{"EmissiveMap", opts.Standard.EmissiveMap},
 	} {

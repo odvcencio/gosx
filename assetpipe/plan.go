@@ -611,7 +611,7 @@ func gltfActions(info GLTFInfo, opts Options) []Action {
 			RequiredCapabilities: []string{"webgpu", "webgl2"},
 		})
 	}
-	if hasAnyExtension(info, "KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_iridescence", "KHR_materials_transmission", "KHR_materials_anisotropy", "KHR_materials_unlit") {
+	if hasAnyExtension(info, "KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_iridescence", "KHR_materials_transmission", "KHR_materials_diffuse_transmission", "KHR_materials_anisotropy", "KHR_materials_unlit") {
 		actions = append(actions, Action{
 			Name:   "preserve-pbr-extensions",
 			Status: "candidate",
@@ -1280,6 +1280,7 @@ func knownGLTFExtension(ext string) bool {
 		"KHR_materials_sheen",
 		"KHR_materials_iridescence",
 		"KHR_materials_transmission",
+		"KHR_materials_diffuse_transmission",
 		"KHR_materials_anisotropy",
 		"KHR_materials_unlit",
 		"KHR_materials_emissive_strength",

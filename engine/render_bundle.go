@@ -191,21 +191,25 @@ type RenderMaterial struct {
 	EmissiveMap       string      `json:"emissiveMap,omitempty"`
 	// ORMMap supplies linear occlusion, roughness and metalness in RGB.
 	// Parallax reads HeightMap.r or, if omitted, ORMMap.a. White is the top.
-	ORMMap               string         `json:"ormMap,omitempty"`
-	HeightMap            string         `json:"heightMap,omitempty"`
-	OcclusionMap         string         `json:"occlusionMap,omitempty"`
-	SpecularIntensityMap string         `json:"specularIntensityMap,omitempty"`
-	SpecularColorMap     string         `json:"specularColorMap,omitempty"`
-	OcclusionStrength    *float64       `json:"occlusionStrength,omitempty"`
-	ParallaxScale        float64        `json:"parallaxScale,omitempty"`
-	CustomVertex         string         `json:"customVertex,omitempty"`
-	CustomFragment       string         `json:"customFragment,omitempty"`
-	CustomVertexWGSL     string         `json:"customVertexWGSL,omitempty"`
-	CustomFragmentWGSL   string         `json:"customFragmentWGSL,omitempty"`
-	CustomUniforms       map[string]any `json:"customUniforms,omitempty"`
-	ShaderBackend        string         `json:"shaderBackend,omitempty"`
-	ShaderLayout         map[string]any `json:"shaderLayout,omitempty"`
-	Unlit                bool           `json:"unlit,omitempty"`
+	ORMMap                      string         `json:"ormMap,omitempty"`
+	HeightMap                   string         `json:"heightMap,omitempty"`
+	OcclusionMap                string         `json:"occlusionMap,omitempty"`
+	SpecularIntensityMap        string         `json:"specularIntensityMap,omitempty"`
+	SpecularColorMap            string         `json:"specularColorMap,omitempty"`
+	DiffuseTransmission         float64        `json:"diffuseTransmission,omitempty"`
+	DiffuseTransmissionColor    *[3]float64    `json:"diffuseTransmissionColor,omitempty"`
+	DiffuseTransmissionMap      string         `json:"diffuseTransmissionMap,omitempty"`
+	DiffuseTransmissionColorMap string         `json:"diffuseTransmissionColorMap,omitempty"`
+	OcclusionStrength           *float64       `json:"occlusionStrength,omitempty"`
+	ParallaxScale               float64        `json:"parallaxScale,omitempty"`
+	CustomVertex                string         `json:"customVertex,omitempty"`
+	CustomFragment              string         `json:"customFragment,omitempty"`
+	CustomVertexWGSL            string         `json:"customVertexWGSL,omitempty"`
+	CustomFragmentWGSL          string         `json:"customFragmentWGSL,omitempty"`
+	CustomUniforms              map[string]any `json:"customUniforms,omitempty"`
+	ShaderBackend               string         `json:"shaderBackend,omitempty"`
+	ShaderLayout                map[string]any `json:"shaderLayout,omitempty"`
+	Unlit                       bool           `json:"unlit,omitempty"`
 }
 
 // RenderSurface is a textured world-space quad emitted alongside line geometry.

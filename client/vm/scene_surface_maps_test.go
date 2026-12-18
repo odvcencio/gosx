@@ -13,7 +13,9 @@ func TestSceneSurfaceMaterialMapsDedup(t *testing.T) {
 			"id": "surface", "kind": "plane", "specularIntensityMap": "spec-intensity.png",
 			"specularColorMap": "spec-color.png", "heightMap": "height.png",
 			"parallaxScale": 0.125, "ormMap": "orm.png", "occlusionMap": "occlusion.png",
-			"occlusionStrength": strength,
+			"occlusionStrength":   strength,
+			"diffuseTransmission": 0.45, "diffuseTransmissionColor": []any{0.1, 0., 1.},
+			"diffuseTransmissionMap": "a.png", "diffuseTransmissionColorMap": "tint.png",
 		}}
 		return sceneObjectFromResolvedNode(0, node)
 	}
@@ -34,6 +36,10 @@ func TestSceneSurfaceMaterialMapsDedup(t *testing.T) {
 		t.Fatalf("explicit zero occlusion strength not packed: %v", material.OcclusionStrength)
 	}
 
+	if material.DiffuseTransmission != .45 || material.DiffuseTransmissionColor == nil ||
+		*material.DiffuseTransmissionColor != [3]float64{.1, 0, 1} || material.DiffuseTransmissionMap != "a.png" || material.DiffuseTransmissionColorMap != "tint.png" {
+		t.Fatalf("thin surface data was lost: %+v", material)
+	}
 	key := renderMaterialKey(material)
 	if key != renderMaterialKey(resolveRenderMaterial(makeObject())) {
 		t.Fatal("equal material pointers/values must produce the same key")
@@ -49,6 +55,10 @@ func TestSceneSurfaceMaterialMapsDedup(t *testing.T) {
 		{"specular intensity path", func(p map[string]any) { p["specularIntensityMap"] = "other.png" }},
 		{"specular color path", func(p map[string]any) { p["specularColorMap"] = "other.png" }},
 		{"height path", func(p map[string]any) { p["heightMap"] = "other.png" }},
+		{"diffuse transmission", func(p map[string]any) { p["diffuseTransmission"] = 0.0 }},
+		{"diffuse tint", func(p map[string]any) { p["diffuseTransmissionColor"] = []any{0., 0., 0.} }},
+		{"diffuse factor path", func(p map[string]any) { p["diffuseTransmissionMap"] = "other.png" }},
+		{"diffuse color path", func(p map[string]any) { p["diffuseTransmissionColorMap"] = "other.png" }},
 		{"parallax scale", func(p map[string]any) { p["parallaxScale"] = 0.25 }},
 		{"orm path", func(p map[string]any) { p["ormMap"] = "other.png" }},
 		{"occlusion path", func(p map[string]any) { p["occlusionMap"] = "other.png" }},
@@ -59,7 +69,9 @@ func TestSceneSurfaceMaterialMapsDedup(t *testing.T) {
 				"id": "surface", "kind": "plane", "specularIntensityMap": "spec-intensity.png",
 				"specularColorMap": "spec-color.png", "heightMap": "height.png",
 				"parallaxScale": 0.125, "ormMap": "orm.png", "occlusionMap": "occlusion.png",
-				"occlusionStrength": 0.0,
+				"occlusionStrength":   0.0,
+				"diffuseTransmission": 0.45, "diffuseTransmissionColor": []any{0.1, 0., 1.},
+				"diffuseTransmissionMap": "a.png", "diffuseTransmissionColorMap": "tint.png",
 			}
 			change.edit(props)
 			changed := resolveRenderMaterial(sceneObjectFromResolvedNode(0, resolvedNode{Kind: "mesh", Props: props}))

@@ -536,6 +536,8 @@ func materialFromObject(o scene.ObjectIR) engine.RenderMaterial {
 		ORMMap: o.ORMMap, HeightMap: o.HeightMap, ParallaxScale: o.ParallaxScale,
 		OcclusionMap: o.OcclusionMap, OcclusionStrength: o.OcclusionStrength,
 		SpecularIntensityMap: o.SpecularIntensityMap, SpecularColorMap: o.SpecularColorMap,
+		DiffuseTransmission: o.DiffuseTransmission, DiffuseTransmissionColor: o.DiffuseTransmissionColor,
+		DiffuseTransmissionMap: o.DiffuseTransmissionMap, DiffuseTransmissionColorMap: o.DiffuseTransmissionColorMap,
 		CustomVertex: o.CustomVertex, CustomFragment: o.CustomFragment, CustomVertexWGSL: o.CustomVertexWGSL,
 		CustomFragmentWGSL: o.CustomFragmentWGSL, CustomUniforms: o.CustomUniforms,
 		ShaderBackend: o.ShaderBackend, ShaderLayout: o.ShaderLayout,
@@ -553,6 +555,8 @@ func materialFromInstance(m scene.InstancedMeshIR) engine.RenderMaterial {
 		ORMMap: m.ORMMap, HeightMap: m.HeightMap, ParallaxScale: m.ParallaxScale,
 		OcclusionMap: m.OcclusionMap, OcclusionStrength: m.OcclusionStrength,
 		SpecularIntensityMap: m.SpecularIntensityMap, SpecularColorMap: m.SpecularColorMap,
+		DiffuseTransmission: m.DiffuseTransmission, DiffuseTransmissionColor: m.DiffuseTransmissionColor,
+		DiffuseTransmissionMap: m.DiffuseTransmissionMap, DiffuseTransmissionColorMap: m.DiffuseTransmissionColorMap,
 		CustomVertex: m.CustomVertex, CustomFragment: m.CustomFragment, CustomVertexWGSL: m.CustomVertexWGSL,
 		CustomFragmentWGSL: m.CustomFragmentWGSL, CustomUniforms: m.CustomUniforms,
 		ShaderBackend: m.ShaderBackend, ShaderLayout: m.ShaderLayout,
@@ -655,7 +659,7 @@ func (r *textureResolver) material(m engine.RenderMaterial) engine.RenderMateria
 		return m
 	}
 	changed := false
-	for _, source := range [...]*string{&m.Texture, &m.NormalMap, &m.RoughnessMap, &m.MetalnessMap, &m.EmissiveMap, &m.ORMMap, &m.HeightMap, &m.OcclusionMap, &m.SpecularColorMap, &m.SpecularIntensityMap} {
+	for _, source := range [...]*string{&m.Texture, &m.NormalMap, &m.RoughnessMap, &m.MetalnessMap, &m.EmissiveMap, &m.ORMMap, &m.HeightMap, &m.OcclusionMap, &m.SpecularColorMap, &m.SpecularIntensityMap, &m.DiffuseTransmissionMap, &m.DiffuseTransmissionColorMap} {
 		if *source == "" {
 			continue
 		}

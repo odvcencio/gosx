@@ -8,18 +8,20 @@ import "strings"
 type TextureRole string
 
 const (
-	TextureRoleBaseColor             TextureRole = "base-color"
-	TextureRoleEmissive              TextureRole = "emissive"
-	TextureRoleNormal                TextureRole = "normal"
-	TextureRoleRoughness             TextureRole = "roughness"
-	TextureRoleMetalness             TextureRole = "metalness"
-	TextureRoleAmbientOcclusion      TextureRole = "ambient-occlusion"
-	TextureRoleData                  TextureRole = "data"
-	TextureRoleSpecularIntensity     TextureRole = "specular-intensity"
-	TextureRoleSpecularColor         TextureRole = "specular-color"
-	TextureRoleEnvironmentRadiance   TextureRole = "environment-radiance"
-	TextureRoleEnvironmentIrradiance TextureRole = "environment-irradiance"
-	TextureRoleBRDFLUT               TextureRole = "brdf-lut"
+	TextureRoleBaseColor                TextureRole = "base-color"
+	TextureRoleEmissive                 TextureRole = "emissive"
+	TextureRoleNormal                   TextureRole = "normal"
+	TextureRoleRoughness                TextureRole = "roughness"
+	TextureRoleMetalness                TextureRole = "metalness"
+	TextureRoleAmbientOcclusion         TextureRole = "ambient-occlusion"
+	TextureRoleData                     TextureRole = "data"
+	TextureRoleSpecularIntensity        TextureRole = "specular-intensity"
+	TextureRoleSpecularColor            TextureRole = "specular-color"
+	TextureRoleDiffuseTransmission      TextureRole = "diffuse-transmission"
+	TextureRoleDiffuseTransmissionColor TextureRole = "diffuse-transmission-color"
+	TextureRoleEnvironmentRadiance      TextureRole = "environment-radiance"
+	TextureRoleEnvironmentIrradiance    TextureRole = "environment-irradiance"
+	TextureRoleBRDFLUT                  TextureRole = "brdf-lut"
 )
 
 // TextureColorSpace names the transfer function applied to stored texels.
@@ -55,18 +57,20 @@ func (d TextureDescriptor) IsZero() bool {
 // metallic-roughness image intentionally appears twice with different channel
 // selectors because the two semantic reads are distinct.
 type MaterialTextureDescriptors struct {
-	BaseColor         TextureDescriptor            `json:"baseColor,omitzero"`
-	Normal            TextureDescriptor            `json:"normal,omitzero"`
-	Roughness         TextureDescriptor            `json:"roughness,omitzero"`
-	Metalness         TextureDescriptor            `json:"metalness,omitzero"`
-	Occlusion         TextureDescriptor            `json:"occlusion,omitzero"`
-	Emissive          TextureDescriptor            `json:"emissive,omitzero"`
-	Thickness         TextureDescriptor            `json:"thickness,omitzero"`
-	ORM               TextureDescriptor            `json:"orm,omitzero"`
-	Height            TextureDescriptor            `json:"height,omitzero"`
-	SpecularIntensity TextureDescriptor            `json:"specularIntensity,omitzero"`
-	SpecularColor     TextureDescriptor            `json:"specularColor,omitzero"`
-	Data              map[string]TextureDescriptor `json:"data,omitempty"`
+	BaseColor                TextureDescriptor            `json:"baseColor,omitzero"`
+	Normal                   TextureDescriptor            `json:"normal,omitzero"`
+	Roughness                TextureDescriptor            `json:"roughness,omitzero"`
+	Metalness                TextureDescriptor            `json:"metalness,omitzero"`
+	Occlusion                TextureDescriptor            `json:"occlusion,omitzero"`
+	Emissive                 TextureDescriptor            `json:"emissive,omitzero"`
+	Thickness                TextureDescriptor            `json:"thickness,omitzero"`
+	ORM                      TextureDescriptor            `json:"orm,omitzero"`
+	Height                   TextureDescriptor            `json:"height,omitzero"`
+	SpecularIntensity        TextureDescriptor            `json:"specularIntensity,omitzero"`
+	SpecularColor            TextureDescriptor            `json:"specularColor,omitzero"`
+	DiffuseTransmission      TextureDescriptor            `json:"diffuseTransmission,omitzero"`
+	DiffuseTransmissionColor TextureDescriptor            `json:"diffuseTransmissionColor,omitzero"`
+	Data                     map[string]TextureDescriptor `json:"data,omitempty"`
 }
 
 // IsZero supports json:",omitzero" on material descriptor sets.
@@ -82,6 +86,8 @@ func (d MaterialTextureDescriptors) IsZero() bool {
 		d.Height.IsZero() &&
 		d.SpecularIntensity.IsZero() &&
 		d.SpecularColor.IsZero() &&
+		d.DiffuseTransmission.IsZero() &&
+		d.DiffuseTransmissionColor.IsZero() &&
 		len(d.Data) == 0
 }
 
@@ -125,19 +131,21 @@ func textureDescriptor(uri string, role TextureRole, colorSpace TextureColorSpac
 	}
 }
 
-func materialTextureDescriptors(texture, normal, roughness, metalness, occlusion, emissive, thickness, orm, height, specularIntensity, specularColor string) MaterialTextureDescriptors {
+func materialTextureDescriptors(texture, normal, roughness, metalness, occlusion, emissive, thickness, orm, height, specularIntensity, specularColor, diffuseTransmission, diffuseTransmissionColor string) MaterialTextureDescriptors {
 	return MaterialTextureDescriptors{
-		Thickness:         textureDescriptor(thickness, TextureRoleData, TextureColorSpaceLinear, "g"),
-		ORM:               textureDescriptor(orm, TextureRoleData, TextureColorSpaceLinear, "rgba"),
-		Height:            textureDescriptor(height, TextureRoleData, TextureColorSpaceLinear, "r"),
-		SpecularIntensity: textureDescriptor(specularIntensity, TextureRoleSpecularIntensity, TextureColorSpaceLinear, "a"),
-		SpecularColor:     textureDescriptor(specularColor, TextureRoleSpecularColor, TextureColorSpaceSRGB, "rgb"),
-		BaseColor:         textureDescriptor(texture, TextureRoleBaseColor, TextureColorSpaceSRGB, "rgba"),
-		Normal:            textureDescriptor(normal, TextureRoleNormal, TextureColorSpaceLinear, "rgb"),
-		Roughness:         textureDescriptor(roughness, TextureRoleRoughness, TextureColorSpaceLinear, "g"),
-		Metalness:         textureDescriptor(metalness, TextureRoleMetalness, TextureColorSpaceLinear, "b"),
-		Occlusion:         textureDescriptor(occlusion, TextureRoleAmbientOcclusion, TextureColorSpaceLinear, "r"),
-		Emissive:          textureDescriptor(emissive, TextureRoleEmissive, TextureColorSpaceSRGB, "rgb"),
+		Thickness:                textureDescriptor(thickness, TextureRoleData, TextureColorSpaceLinear, "g"),
+		ORM:                      textureDescriptor(orm, TextureRoleData, TextureColorSpaceLinear, "rgba"),
+		Height:                   textureDescriptor(height, TextureRoleData, TextureColorSpaceLinear, "r"),
+		SpecularIntensity:        textureDescriptor(specularIntensity, TextureRoleSpecularIntensity, TextureColorSpaceLinear, "a"),
+		SpecularColor:            textureDescriptor(specularColor, TextureRoleSpecularColor, TextureColorSpaceSRGB, "rgb"),
+		DiffuseTransmission:      textureDescriptor(diffuseTransmission, TextureRoleDiffuseTransmission, TextureColorSpaceLinear, "a"),
+		DiffuseTransmissionColor: textureDescriptor(diffuseTransmissionColor, TextureRoleDiffuseTransmissionColor, TextureColorSpaceSRGB, "rgb"),
+		BaseColor:                textureDescriptor(texture, TextureRoleBaseColor, TextureColorSpaceSRGB, "rgba"),
+		Normal:                   textureDescriptor(normal, TextureRoleNormal, TextureColorSpaceLinear, "rgb"),
+		Roughness:                textureDescriptor(roughness, TextureRoleRoughness, TextureColorSpaceLinear, "g"),
+		Metalness:                textureDescriptor(metalness, TextureRoleMetalness, TextureColorSpaceLinear, "b"),
+		Occlusion:                textureDescriptor(occlusion, TextureRoleAmbientOcclusion, TextureColorSpaceLinear, "r"),
+		Emissive:                 textureDescriptor(emissive, TextureRoleEmissive, TextureColorSpaceSRGB, "rgb"),
 	}
 }
 
@@ -159,6 +167,8 @@ func populateSceneTextureDescriptors(ir *SceneIR) {
 			object.HeightMap,
 			object.SpecularIntensityMap,
 			object.SpecularColorMap,
+			object.DiffuseTransmissionMap,
+			object.DiffuseTransmissionColorMap,
 		)
 	}
 	for i := range ir.Models {
@@ -175,6 +185,8 @@ func populateSceneTextureDescriptors(ir *SceneIR) {
 			model.HeightMap,
 			model.SpecularIntensityMap,
 			model.SpecularColorMap,
+			model.DiffuseTransmissionMap,
+			model.DiffuseTransmissionColorMap,
 		)
 	}
 	for i := range ir.InstancedMeshes {
@@ -191,6 +203,8 @@ func populateSceneTextureDescriptors(ir *SceneIR) {
 			mesh.HeightMap,
 			mesh.SpecularIntensityMap,
 			mesh.SpecularColorMap,
+			mesh.DiffuseTransmissionMap,
+			mesh.DiffuseTransmissionColorMap,
 		)
 	}
 }
@@ -216,6 +230,8 @@ func legacyTextureDescriptors(value MaterialTextureDescriptors) map[string]any {
 	add("height", value.Height)
 	add("specularIntensity", value.SpecularIntensity)
 	add("specularColor", value.SpecularColor)
+	add("diffuseTransmission", value.DiffuseTransmission)
+	add("diffuseTransmissionColor", value.DiffuseTransmissionColor)
 	if len(value.Data) > 0 {
 		out["data"] = value.Data
 	}

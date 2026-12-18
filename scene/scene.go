@@ -1913,18 +1913,20 @@ type StandardMaterial struct {
 	// AttenuationDistance is the Beer-Lambert reference distance; zero means no absorption.
 	AttenuationDistance float64
 	// AttenuationColor is linear RGB transmittance at AttenuationDistance; nil is white.
-	AttenuationColor        *[3]float64
-	Iridescence             float64
-	IridescenceIOR          *float64
-	IridescenceThicknessMin *float64
-	IridescenceThicknessMax *float64
-	IridescenceThicknessMap string
-	Anisotropy              float64
-	AnisotropyRotation      float64
-	AnisotropyMap           string
-	SpecularIntensity       *float64
-	SpecularColor           *[3]float64
-	IOR                     *float64
+	AttenuationColor         *[3]float64
+	Iridescence              float64
+	IridescenceIOR           *float64
+	IridescenceThicknessMin  *float64
+	IridescenceThicknessMax  *float64
+	IridescenceThicknessMap  string
+	Anisotropy               float64
+	AnisotropyRotation       float64
+	AnisotropyMap            string
+	SpecularIntensity        *float64
+	SpecularColor            *[3]float64
+	DiffuseTransmission      float64
+	DiffuseTransmissionColor *[3]float64
+	IOR                      *float64
 	// EmissiveColor is the optional glTF emissiveFactor linear RGB triple.
 	// Nil keeps the legacy scalar-emission shader behavior; an explicit black
 	// value stays present and disables that fallback.
@@ -1944,7 +1946,9 @@ type StandardMaterial struct {
 	// SpecularIntensityMap scales dielectric highlights by linear alpha.
 	SpecularIntensityMap string
 	// SpecularColorMap tints dielectric highlights with sRGB color.
-	SpecularColorMap string
+	SpecularColorMap            string
+	DiffuseTransmissionMap      string
+	DiffuseTransmissionColorMap string
 	// NeuralBRDF is a URL for a 6 → 32 → 32 → 3 .mll reflectance model.
 	// WebGPU bakes a shared lookup table. Other backends retain the standard lobe.
 	NeuralBRDF string
@@ -3692,6 +3696,14 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 		record.HeightMap, _ = mapStringValue(materialProps["heightMap"])
 		record.SpecularIntensityMap, _ = mapStringValue(materialProps["specularIntensityMap"])
 		record.SpecularColorMap, _ = mapStringValue(materialProps["specularColorMap"])
+		if dt, ok := mapFloat64OK(materialProps["diffuseTransmission"]); ok {
+			record.DiffuseTransmission = clamp01(dt)
+		}
+		if dc, ok := specularColorFromAny(materialProps["diffuseTransmissionColor"]); ok {
+			record.DiffuseTransmissionColor = &dc
+		}
+		record.DiffuseTransmissionMap, _ = mapStringValue(materialProps["diffuseTransmissionMap"])
+		record.DiffuseTransmissionColorMap, _ = mapStringValue(materialProps["diffuseTransmissionColorMap"])
 		record.NeuralBRDF, _ = mapStringValue(materialProps["neuralBRDF"])
 		if scale, ok := mapFloat64OK(materialProps["parallaxScale"]); ok {
 			record.ParallaxScale = materialParallaxScale(scale)
@@ -4276,6 +4288,10 @@ func applyMaterialToInstancedGLBIR(record *InstancedGLBMeshIR, material Material
 	record.HeightMap = object.HeightMap
 	record.SpecularIntensityMap = object.SpecularIntensityMap
 	record.SpecularColorMap = object.SpecularColorMap
+	record.DiffuseTransmission = object.DiffuseTransmission
+	record.DiffuseTransmissionColor = copySpecularColor(object.DiffuseTransmissionColor)
+	record.DiffuseTransmissionMap = object.DiffuseTransmissionMap
+	record.DiffuseTransmissionColorMap = object.DiffuseTransmissionColorMap
 	record.NeuralBRDF = object.NeuralBRDF
 	record.ParallaxScale = object.ParallaxScale
 	record.Opacity = object.Opacity
@@ -4932,6 +4948,14 @@ func applyMaterialProps(record *ObjectIR, props map[string]any) {
 	record.HeightMap, _ = mapStringValue(props["heightMap"])
 	record.SpecularIntensityMap, _ = mapStringValue(props["specularIntensityMap"])
 	record.SpecularColorMap, _ = mapStringValue(props["specularColorMap"])
+	if dt, ok := mapFloat64OK(props["diffuseTransmission"]); ok {
+		record.DiffuseTransmission = clamp01(dt)
+	}
+	if dc, ok := specularColorFromAny(props["diffuseTransmissionColor"]); ok {
+		record.DiffuseTransmissionColor = &dc
+	}
+	record.DiffuseTransmissionMap, _ = mapStringValue(props["diffuseTransmissionMap"])
+	record.DiffuseTransmissionColorMap, _ = mapStringValue(props["diffuseTransmissionColorMap"])
 	record.NeuralBRDF, _ = mapStringValue(props["neuralBRDF"])
 	if scale, ok := mapFloat64OK(props["parallaxScale"]); ok {
 		record.ParallaxScale = materialParallaxScale(scale)
@@ -5305,6 +5329,11 @@ func applyMaterialToObjectIR(record *ObjectIR, material Material) {
 		record.HeightMap = strings.TrimSpace(m.HeightMap)
 		record.SpecularIntensityMap = strings.TrimSpace(m.SpecularIntensityMap)
 		record.SpecularColorMap = strings.TrimSpace(m.SpecularColorMap)
+		record.DiffuseTransmission = clamp01(m.DiffuseTransmission)
+		record.DiffuseTransmissionColor = copySpecularColor(m.DiffuseTransmissionColor)
+		record.DiffuseTransmissionMap = strings.TrimSpace(m.DiffuseTransmissionMap)
+		record.DiffuseTransmissionColorMap = strings.TrimSpace(m.DiffuseTransmissionColorMap)
+
 		record.NeuralBRDF = strings.TrimSpace(m.NeuralBRDF)
 		record.ParallaxScale = materialParallaxScale(m.ParallaxScale)
 		record.EmissiveMap = strings.TrimSpace(m.EmissiveMap)
@@ -5403,6 +5432,11 @@ func applyStandardMaterialToObjectIR(record *ObjectIR, material StandardMaterial
 	record.HeightMap = strings.TrimSpace(material.HeightMap)
 	record.SpecularIntensityMap = strings.TrimSpace(material.SpecularIntensityMap)
 	record.SpecularColorMap = strings.TrimSpace(material.SpecularColorMap)
+	record.DiffuseTransmission = clamp01(material.DiffuseTransmission)
+	record.DiffuseTransmissionColor = copySpecularColor(material.DiffuseTransmissionColor)
+	record.DiffuseTransmissionMap = strings.TrimSpace(material.DiffuseTransmissionMap)
+	record.DiffuseTransmissionColorMap = strings.TrimSpace(material.DiffuseTransmissionColorMap)
+
 	record.NeuralBRDF = strings.TrimSpace(material.NeuralBRDF)
 	record.ParallaxScale = materialParallaxScale(material.ParallaxScale)
 	record.EmissiveMap = strings.TrimSpace(material.EmissiveMap)
@@ -5565,6 +5599,10 @@ func (m StandardMaterial) legacyMaterial() map[string]any {
 	setString(out, "heightMap", m.HeightMap)
 	setString(out, "specularIntensityMap", m.SpecularIntensityMap)
 	setString(out, "specularColorMap", m.SpecularColorMap)
+	setNumeric(out, "diffuseTransmission", clamp01(m.DiffuseTransmission))
+	setColor3Ptr(out, "diffuseTransmissionColor", m.DiffuseTransmissionColor)
+	setString(out, "diffuseTransmissionMap", m.DiffuseTransmissionMap)
+	setString(out, "diffuseTransmissionColorMap", m.DiffuseTransmissionColorMap)
 	setString(out, "neuralBRDF", m.NeuralBRDF)
 	setNumeric(out, "parallaxScale", materialParallaxScale(m.ParallaxScale))
 	setString(out, "emissiveMap", m.EmissiveMap)

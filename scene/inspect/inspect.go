@@ -197,6 +197,7 @@ func InspectDocumentWithOptions(path string, doc sceneschema.Document, validatio
 			materialMap{"occlusionMap", object.OcclusionMap}, materialMap{"emissiveMap", object.EmissiveMap},
 			materialMap{"ormMap", object.ORMMap}, materialMap{"heightMap", object.HeightMap},
 			materialMap{"specularIntensityMap", object.SpecularIntensityMap}, materialMap{"specularColorMap", object.SpecularColorMap},
+			materialMap{"diffuseTransmissionMap", object.DiffuseTransmissionMap}, materialMap{"diffuseTransmissionColorMap", object.DiffuseTransmissionColorMap},
 			materialMap{"thicknessMap", object.ThicknessMap}, materialMap{"clearcoatRoughnessMap", object.ClearcoatRoughnessMap},
 			materialMap{"clearcoatNormalMap", object.ClearcoatNormalMap}, materialMap{"sheenColorMap", object.SheenColorMap},
 			materialMap{"sheenRoughnessMap", object.SheenRoughnessMap}, materialMap{"transmissionMap", object.TransmissionMap},
@@ -235,6 +236,7 @@ func InspectDocumentWithOptions(path string, doc sceneschema.Document, validatio
 			materialMap{"occlusionMap", model.OcclusionMap}, materialMap{"emissiveMap", model.EmissiveMap},
 			materialMap{"ormMap", model.ORMMap}, materialMap{"heightMap", model.HeightMap},
 			materialMap{"specularIntensityMap", model.SpecularIntensityMap}, materialMap{"specularColorMap", model.SpecularColorMap},
+			materialMap{"diffuseTransmissionMap", model.DiffuseTransmissionMap}, materialMap{"diffuseTransmissionColorMap", model.DiffuseTransmissionColorMap},
 			materialMap{"thicknessMap", model.ThicknessMap}, materialMap{"clearcoatRoughnessMap", model.ClearcoatRoughnessMap},
 			materialMap{"clearcoatNormalMap", model.ClearcoatNormalMap}, materialMap{"sheenColorMap", model.SheenColorMap},
 			materialMap{"sheenRoughnessMap", model.SheenRoughnessMap}, materialMap{"transmissionMap", model.TransmissionMap},
@@ -266,6 +268,7 @@ func InspectDocumentWithOptions(path string, doc sceneschema.Document, validatio
 			materialMap{"occlusionMap", mesh.OcclusionMap}, materialMap{"emissiveMap", mesh.EmissiveMap},
 			materialMap{"ormMap", mesh.ORMMap}, materialMap{"heightMap", mesh.HeightMap},
 			materialMap{"specularIntensityMap", mesh.SpecularIntensityMap}, materialMap{"specularColorMap", mesh.SpecularColorMap},
+			materialMap{"diffuseTransmissionMap", mesh.DiffuseTransmissionMap}, materialMap{"diffuseTransmissionColorMap", mesh.DiffuseTransmissionColorMap},
 			materialMap{"thicknessMap", mesh.ThicknessMap}, materialMap{"clearcoatRoughnessMap", mesh.ClearcoatRoughnessMap},
 			materialMap{"clearcoatNormalMap", mesh.ClearcoatNormalMap}, materialMap{"sheenColorMap", mesh.SheenColorMap},
 			materialMap{"sheenRoughnessMap", mesh.SheenRoughnessMap}, materialMap{"transmissionMap", mesh.TransmissionMap},
@@ -292,6 +295,7 @@ func InspectDocumentWithOptions(path string, doc sceneschema.Document, validatio
 			materialMap{"occlusionMap", mesh.OcclusionMap}, materialMap{"emissiveMap", mesh.EmissiveMap},
 			materialMap{"ormMap", mesh.ORMMap}, materialMap{"heightMap", mesh.HeightMap},
 			materialMap{"specularIntensityMap", mesh.SpecularIntensityMap}, materialMap{"specularColorMap", mesh.SpecularColorMap},
+			materialMap{"diffuseTransmissionMap", mesh.DiffuseTransmissionMap}, materialMap{"diffuseTransmissionColorMap", mesh.DiffuseTransmissionColorMap},
 		)
 		if mesh.NeuralBRDF != "" {
 			addFeature("material.neuralBRDF")

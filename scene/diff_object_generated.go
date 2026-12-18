@@ -144,6 +144,10 @@ func objectProofSchemaMatchesType(t reflect.Type) bool {
 		{"HeightMap", reflect.TypeFor[string](), "json:\"heightMap,omitempty\""},
 		{"SpecularIntensityMap", reflect.TypeFor[string](), "json:\"specularIntensityMap,omitempty\""},
 		{"SpecularColorMap", reflect.TypeFor[string](), "json:\"specularColorMap,omitempty\""},
+		{"DiffuseTransmission", reflect.TypeFor[float64](), "json:\"diffuseTransmission,omitempty\""},
+		{"DiffuseTransmissionColor", reflect.TypeFor[*[3]float64](), "json:\"diffuseTransmissionColor,omitempty\""},
+		{"DiffuseTransmissionMap", reflect.TypeFor[string](), "json:\"diffuseTransmissionMap,omitempty\""},
+		{"DiffuseTransmissionColorMap", reflect.TypeFor[string](), "json:\"diffuseTransmissionColorMap,omitempty\""},
 		{"NeuralBRDF", reflect.TypeFor[string](), "json:\"neuralBRDF,omitempty\""},
 		{"ParallaxScale", reflect.TypeFor[float64](), "json:\"parallaxScale,omitempty\""},
 		{"EmissiveMap", reflect.TypeFor[string](), "json:\"emissiveMap,omitempty\""},
@@ -213,6 +217,8 @@ func materialTextureDescriptorsProofSchemaMatchesType(t reflect.Type) bool {
 		{"Height", reflect.TypeFor[TextureDescriptor](), "json:\"height,omitzero\""},
 		{"SpecularIntensity", reflect.TypeFor[TextureDescriptor](), "json:\"specularIntensity,omitzero\""},
 		{"SpecularColor", reflect.TypeFor[TextureDescriptor](), "json:\"specularColor,omitzero\""},
+		{"DiffuseTransmission", reflect.TypeFor[TextureDescriptor](), "json:\"diffuseTransmission,omitzero\""},
+		{"DiffuseTransmissionColor", reflect.TypeFor[TextureDescriptor](), "json:\"diffuseTransmissionColor,omitzero\""},
 		{"Data", reflect.TypeFor[map[string]TextureDescriptor](), "json:\"data,omitempty\""},
 	}
 	if t.NumField() != len(fields) {
@@ -681,6 +687,20 @@ func provenObjectFieldsEqual(a, b *ObjectIR, omitted objectProofOmissions) bool 
 	if a.SpecularColorMap != b.SpecularColorMap {
 		return false
 	}
+	if !provenFloatEqual(a.DiffuseTransmission, b.DiffuseTransmission) {
+		return false
+	}
+	if a.DiffuseTransmissionColor != nil || b.DiffuseTransmissionColor != nil {
+		if !provenJSONEqual(reflect.ValueOf(&a.DiffuseTransmissionColor).Elem(), reflect.ValueOf(&b.DiffuseTransmissionColor).Elem()) {
+			return false
+		}
+	}
+	if a.DiffuseTransmissionMap != b.DiffuseTransmissionMap {
+		return false
+	}
+	if a.DiffuseTransmissionColorMap != b.DiffuseTransmissionColorMap {
+		return false
+	}
 	if a.NeuralBRDF != b.NeuralBRDF {
 		return false
 	}
@@ -804,6 +824,12 @@ func provenMaterialTextureDescriptorsEqual(a, b *MaterialTextureDescriptors) boo
 		return false
 	}
 	if !provenTextureDescriptorEqual(&a.SpecularColor, &b.SpecularColor) {
+		return false
+	}
+	if !provenTextureDescriptorEqual(&a.DiffuseTransmission, &b.DiffuseTransmission) {
+		return false
+	}
+	if !provenTextureDescriptorEqual(&a.DiffuseTransmissionColor, &b.DiffuseTransmissionColor) {
 		return false
 	}
 	if a.Data != nil || b.Data != nil {

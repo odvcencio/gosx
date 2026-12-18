@@ -8,37 +8,39 @@ import (
 // MaterialProfile registers a render-material preset for the shared engine VM.
 // It lets embedders add material kinds without editing the engine VM switch.
 type MaterialProfile struct {
-	Opacity         float64
-	HasOpacity      bool
-	Wireframe       bool
-	HasWireframe    bool
-	BlendMode       string
-	HasBlendMode    bool
-	Emissive        float64
-	HasEmissive     bool
-	Roughness       float64
-	HasRoughness    bool
-	Metalness       float64
-	HasMetalness    bool
-	Clearcoat       float64
-	HasClearcoat    bool
-	Sheen           float64
-	HasSheen        bool
-	Transmission    float64
-	HasTransmission bool
-	Iridescence     float64
-	HasIridescence  bool
-	Anisotropy      float64
-	HasAnisotropy   bool
-	NormalMap       string
-	HasNormalMap    bool
-	RoughnessMap    string
-	HasRoughnessMap bool
-	MetalnessMap    string
-	HasMetalnessMap bool
-	EmissiveMap     string
-	HasEmissiveMap  bool
-	ShaderData      []float64
+	Opacity                float64
+	HasOpacity             bool
+	Wireframe              bool
+	HasWireframe           bool
+	BlendMode              string
+	HasBlendMode           bool
+	Emissive               float64
+	HasEmissive            bool
+	Roughness              float64
+	HasRoughness           bool
+	Metalness              float64
+	HasMetalness           bool
+	Clearcoat              float64
+	HasClearcoat           bool
+	Sheen                  float64
+	HasSheen               bool
+	Transmission           float64
+	HasTransmission        bool
+	DiffuseTransmission    float64
+	HasDiffuseTransmission bool
+	Iridescence            float64
+	HasIridescence         bool
+	Anisotropy             float64
+	HasAnisotropy          bool
+	NormalMap              string
+	HasNormalMap           bool
+	RoughnessMap           string
+	HasRoughnessMap        bool
+	MetalnessMap           string
+	HasMetalnessMap        bool
+	EmissiveMap            string
+	HasEmissiveMap         bool
+	ShaderData             []float64
 }
 
 var (
