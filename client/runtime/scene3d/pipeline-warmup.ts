@@ -97,48 +97,30 @@ function sceneShaderWarmupStep(mount: any, props: any, renderer: any, profile: a
   if (!spec || !mount || !renderer) return null;
   let state = sceneShaderWarmups.get(mount);
   if (!state || state.renderer !== renderer) {
-    const entries = Array.isArray(spec.materials) ? spec.materials : [];
-    const immediate: any[] = [], progressive: any[] = [];
-    entries.forEach(function(entry: any) {
-      if (entry && typeof entry === "object" && !(entry.instances > 0) && entry.skinned !== true && entry.castShadow !== true) immediate.push(entry);
-      else progressive.push(entry);
-    });
-    const batches: any[] = [];
-    if (immediate.length) batches.push({ materials: immediate });
-    progressive.forEach(function(entry: any) { batches.push({ materials: [entry] }); });
-    const extras = { postEffects: spec.postEffects, particles: spec.particles };
-    if ((Array.isArray(extras.postEffects) && extras.postEffects.length) || (Array.isArray(extras.particles) && extras.particles.length) || !batches.length) {
-      batches.push(Object.assign({ materials: [] }, extras));
-    }
-    state = { renderer, phase: "compiling", published: "", backend: String(renderer.kind || ""),
-      bundles: batches.map(function(batch: any) { return sceneShaderWarmupBundle(batch, profile); }), index: 0, mount, started: Date.now() };
-    state.bundles.forEach(function(bundle: any) { bundle.warmupState = state; });
+    state = { renderer, phase: "compiling", published: "", backend: String(renderer.kind || ""), bundle: sceneShaderWarmupBundle(spec, profile), mount, started: Date.now() };
+    state.bundle.warmupState = state;
     sceneShaderWarmups.set(mount, state);
   }
   if (state.phase === "ready") return null;
-  const counts = sceneShaderWarmupCounts(renderer);
-  if (state.index >= state.bundles.length) {
-    if (counts.pending === 0) { state.phase = "ready"; sceneShaderWarmupPublish(mount, state, counts); }
-    else if (!state.poll) sceneShaderWarmupPoll(state);
-    return null;
-  }
-  sceneShaderWarmupPublish(mount, state, counts);
-  return state.bundles[state.index];
+  sceneShaderWarmupPublish(mount, state, sceneShaderWarmupCounts(renderer));
+  return state.bundle;
 }
 
-// sceneShaderWarmupFinish advances after each submitted light bundle. Remaining
-// skinned, instanced, shadow, and post variants are queued in separate frames so
-// the renderer can keep using ready pipelines while async compilation proceeds.
+// sceneShaderWarmupFinish runs after render. A submitted frame that carried the
+// warm-up bundle proves every program it requested is linked, because both
+// backends return "pending" while any program is still compiling. Until then,
+// a poll publishes progress each animation frame: the mount itself waits for
+// the backend's ready event and starts no frames while programs link.
 function sceneShaderWarmupFinish(meta: any, outcome: any): any {
   const state = meta && meta.warmup && meta.warmup.warmupState;
   if (!state || state.phase === "ready") return outcome;
   const counts = sceneShaderWarmupCounts(state.renderer);
   if (outcome === "submitted") {
-    state.index++;
-    if (state.index >= state.bundles.length && counts.pending === 0) state.phase = "ready";
+    state.phase = "ready";
+    counts.pending = 0;
+  } else if (!state.poll) {
+    sceneShaderWarmupPoll(state);
   }
-  if (state.phase !== "ready" && !state.poll) sceneShaderWarmupPoll(state);
-  if (state.phase === "ready") counts.pending = 0;
   sceneShaderWarmupPublish(state.mount, state, counts);
   return outcome;
 }
@@ -153,11 +135,8 @@ function sceneShaderWarmupPoll(state: any) {
     // A disposed or stuck mount stops polling after two minutes; the boot
     // gate's own stall timer reports a warm-up that never finishes.
     if (state.phase === "ready" || sceneShaderWarmups.get(state.mount) !== state || state.mount.isConnected === false || Date.now() - state.started > 120000) return;
-    const counts = sceneShaderWarmupCounts(state.renderer);
-    if (state.index >= state.bundles.length && counts.pending === 0) state.phase = "ready";
-    if (state.phase === "ready") counts.pending = 0;
-    sceneShaderWarmupPublish(state.mount, state, counts);
-    if (state.phase !== "ready") sceneShaderWarmupPoll(state);
+    sceneShaderWarmupPublish(state.mount, state, sceneShaderWarmupCounts(state.renderer));
+    sceneShaderWarmupPoll(state);
   });
 }
 

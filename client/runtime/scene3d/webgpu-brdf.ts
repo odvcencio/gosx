@@ -5,9 +5,11 @@
 // sheen with directional albedo conservation, Belcour-Barla thin-film
 // iridescence, and Burley/Heitz tangent-frame anisotropic GGX.
 //
-// The rect-area diffuse term is the exact polygon form factor. Its specular
-// lobe uses an analytic LTC fit, integrated over the same polygon without
-// texture lookups or additional bindings.
+// The rect-area diffuse term is the exact polygon form factor (three.js
+// RE_Direct_RectArea_Physical with an identity LTC matrix); its specular uses
+// a representative point instead of the fitted LTC tables, which this
+// renderer does not upload. See the rect-area-specular cell in
+// scene/capability/capability.go for the recorded gap.
 //
 // Samples use explicit LOD: a coat or an ambient branch can follow a
 // per-pixel early return, which WGSL treats as non-uniform control flow.
@@ -205,21 +207,24 @@ fn rectAreaFormFactor(N: vec3f, P: vec3f, halfWidth: vec3f, halfHeight: vec3f, c
     edges = edges + ltcEdgeVectorFormFactor(c3, c0);
     return ltcClippedSphereFormFactor(edges);
 }
-fn rectAreaLtcSpecularFormFactor(P: vec3f, N: vec3f, halfWidth: vec3f, halfHeight: vec3f, center: vec3f, roughness: f32, NoV: f32) -> f32 {
-    let r0 = center + halfWidth - halfHeight; let r1 = center - halfWidth - halfHeight;
-    let r2 = center - halfWidth + halfHeight; let r3 = center + halfWidth + halfHeight;
-    var helper = vec3f(0.0, 0.0, 1.0); if (abs(N.z) > 0.999) { helper = vec3f(1.0, 0.0, 0.0); }
-    let T1 = normalize(cross(helper, N)); let T2 = cross(N, T1); let basis = transpose(mat3x3f(T1, T2, N));
-    let alpha = max(roughness * roughness, 0.0016); let stretch = 1.0 + 2.0 * alpha * (1.0 - NoV);
-    let skew = -0.5 * alpha * sqrt(max(1.0 - NoV, 0.0));
-    let c0 = normalize(basis * (r0 - P)); let c1 = normalize(basis * (r1 - P));
-    let c2 = normalize(basis * (r2 - P)); let c3 = normalize(basis * (r3 - P));
-    let l0 = normalize(vec3f(c0.x * stretch + c0.z * skew, c0.y, c0.z));
-    let l1 = normalize(vec3f(c1.x * stretch + c1.z * skew, c1.y, c1.z));
-    let l2 = normalize(vec3f(c2.x * stretch + c2.z * skew, c2.y, c2.z));
-    let l3 = normalize(vec3f(c3.x * stretch + c3.z * skew, c3.y, c3.z));
-    let edges = ltcEdgeVectorFormFactor(l0, l1) + ltcEdgeVectorFormFactor(l1, l2) + ltcEdgeVectorFormFactor(l2, l3) + ltcEdgeVectorFormFactor(l3, l0);
-    return ltcClippedSphereFormFactor(edges);
+fn rectAreaRepresentativePoint(P: vec3f, N: vec3f, V: vec3f, center: vec3f, halfWidth: vec3f, halfHeight: vec3f, planeNormal: vec3f) -> vec3f {
+    let R = reflect(-V, N);
+    var hit = center;
+    let denom = dot(planeNormal, R);
+    if (abs(denom) > 0.00001) {
+        let t = dot(planeNormal, center - P) / denom;
+        if (t > 0.0) {
+            hit = P + R * t;
+        }
+    }
+    let wLen = max(length(halfWidth), 0.00001);
+    let hLen = max(length(halfHeight), 0.00001);
+    let wDir = halfWidth / wLen;
+    let hDir = halfHeight / hLen;
+    let offset = hit - center;
+    let u = clamp(dot(offset, wDir), -wLen, wLen);
+    let v = clamp(dot(offset, hDir), -hLen, hLen);
+    return center + wDir * u + hDir * v;
 }
 fn rectAreaLightRadiance(light: Light, P: vec3f, N: vec3f, V: vec3f, albedo: vec3f, roughness: f32, metalness: f32, F0: vec3f, F90: f32, NoV: f32) -> vec3f {
     let center = light.position.xyz;
@@ -231,10 +236,21 @@ fn rectAreaLightRadiance(light: Light, P: vec3f, N: vec3f, V: vec3f, albedo: vec
     }
     let radiance = light.color.rgb * light.direction.w;
     var out = albedo * (1.0 - metalness) * radiance * formFactor;
-    let specFormFactor = rectAreaLtcSpecularFormFactor(P, N, halfWidth, halfHeight, center, roughness, NoV);
-    let F = fresnelSchlick(NoV, F0, F90);
-    out = out + radiance * F * specFormFactor;
-    gosxSpecularRadiance += radiance * F * specFormFactor;
+    let repPoint = rectAreaRepresentativePoint(P, N, V, center, halfWidth, halfHeight, light.direction.xyz);
+    let toRep = repPoint - P;
+    let repDist = length(toRep);
+    let L = toRep / max(repDist, 0.0001);
+    let NdotL = max(dot(N, L), 0.0);
+    if (NdotL > 0.0) {
+        let H = gosxHalfVector(N, V, L);
+        var specTerm: f32;
+        if (gosxAnisoStrength > 0.0001) { specTerm = gosxAnisotropicGGX(N, V, L, gosxAnisoT, gosxAnisoB, roughness, gosxAnisoStrength); }
+        else { specTerm = distributionGGX(N, H, roughness) * vSmithGGXCorrelated(NoV, NdotL, roughness); }
+        let F = fresnelSchlick(clamp(dot(H, V), 0.0, 1.0), F0, F90);
+        let brdf = specTerm * F;
+        out = out + radiance * brdf * formFactor;
+        gosxSpecularRadiance += radiance * brdf * formFactor;
+    }
     return out;
 }
 struct GosxLayer { energy: vec3f, coat: f32, coatRoughness: f32, dfg: vec2f };

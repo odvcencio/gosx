@@ -125,21 +125,14 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
     aoView: function() { return av; },
     apply: function(encoder: any, inputView: any, outputView: any, depthView: any, effect: any, camera: any, opts: any) {
       if (disposed || !encoder || !inputView || !outputView || !depthView) return false;
-      const sn = sceneNumber, w = Math.max(1, opts?.width | 0 || 1), h = Math.max(1, opts?.height | 0 || 1);
+      const w = Math.max(1, opts?.width | 0 || 1), h = Math.max(1, opts?.height | 0 || 1);
       const outputFormat = opts?.outputFormat || "rgba16float", device = resources().device;
       ensurePipes(device, outputFormat); ensureTargets(device, w, h);
       fc = (fc + 1) & 1023;
       const proj = opts?.projMatrix?.length >= 16 ? opts.projMatrix : wgpuGTAODefaultProjection(camera, w / Math.max(1, h));
       wgpuGTAOInvertMat4(proj instanceof Float32Array ? proj : new Float32Array(proj), invProj);
-      paramFloats.set(invProj.subarray(0, 16), 0); paramFloats.set(proj.subarray(0, 16), 16);
       const vm = opts?.viewMatrix?.length >= 16 ? opts.viewMatrix : identity;
-      for (let i = 0; i < 16; i++) paramFloats[32 + i] = vm[i]!;
-      paramFloats[48] = sn(effect?.radius, 4.0); paramFloats[49] = sn(effect?.intensity, 0.55);
-      paramFloats[50] = sn(effect?.bias, 0.01); paramFloats[51] = sn(effect?.falloff, 1.0);
-      paramFloats[52] = sn(effect?.slices, 3); paramFloats[53] = sn(effect?.steps, 6);
-      paramFloats[54] = 1 / w; paramFloats[55] = 1 / h;
-      paramFloats[56] = Math.max(0.001, sn(camera?.near, 0.1)); paramFloats[57] = Math.max(1.0, sn(camera?.far, 1000));
-      paramFloats[58] = fc; paramFloats[59] = opts?.normalRoughnessView ? 1.0 : 0.0;
+      wgpuGTAOPackIntegrateParams(paramFloats, invProj, proj, vm, { effect, camera, w, h, fc, hasNR: Boolean(opts?.normalRoughnessView) });
       device.queue.writeBuffer(pb, 0, paramFloats);
       const invView = new Float32Array(16); wgpuGTAOInvertMat4(vm instanceof Float32Array ? vm : new Float32Array(vm), invView);
       const prevP = historyValid ? previousProj : new Float32Array(proj), prevV = historyValid ? previousView : new Float32Array(vm);
@@ -148,13 +141,7 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
       device.queue.writeBuffer(tb, 0, temporalFloats);
       previousProj = new Float32Array(proj); previousView = new Float32Array(vm); historyValid = true;
 
-      const env = opts?.environment || {}, defAmb = [0.22, 0.25, 0.30], ambRgb = Array.isArray(env.ambientColor) ? env.ambientColor : defAmb;
-      const ambScale = Math.max(0.05, sn(env.ambientIntensity, 0.35) + sn(env.envIntensity, sn(env.iblIntensity, 0.35)) * 0.5);
-      denoiseFloats[0] = 1 / w; denoiseFloats[1] = 1 / h;
-      denoiseFloats[2] = sn(effect?.bilateralBlur, 1.0);
-      denoiseFloats[3] = sn(effect?.indirectStrength, 1.0);
-      for (let i = 0; i < 3; i++) denoiseFloats[4 + i] = Math.max(0, sn(ambRgb[i], defAmb[i]!)) * ambScale;
-      denoiseFloats[7] = 1.0;
+      wgpuGTAOPackDenoiseParams(denoiseFloats, effect, opts, w, h);
       device.queue.writeBuffer(db, 0, denoiseFloats);
       const nr = opts?.normalRoughnessView || fnv;
       const historyOut = 1 - hi;
@@ -177,6 +164,27 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
       at = av = fn = fnv = pb = tb = db = ip = tp = dp = null; ht = []; hv = []; bgs = {}; historyValid = false;
     },
   };
+}
+
+function wgpuGTAOPackIntegrateParams(paramFloats: Float32Array, invProj: Float32Array, proj: ArrayLike<number>, vm: ArrayLike<number>, cfg: { effect: any; camera: any; w: number; h: number; fc: number; hasNR: boolean }): void {
+  const sn = sceneNumber;
+  paramFloats.set(invProj.subarray(0, 16), 0);
+  for (let i = 0; i < 16; i++) { paramFloats[16 + i] = proj[i]!; paramFloats[32 + i] = vm[i]!; }
+  paramFloats[48] = sn(cfg.effect?.radius, 4.0); paramFloats[49] = sn(cfg.effect?.intensity, 0.55);
+  paramFloats[50] = sn(cfg.effect?.bias, 0.01); paramFloats[51] = sn(cfg.effect?.falloff, 1.0);
+  paramFloats[52] = sn(cfg.effect?.slices, 3); paramFloats[53] = sn(cfg.effect?.steps, 6);
+  paramFloats[54] = 1 / cfg.w; paramFloats[55] = 1 / cfg.h;
+  paramFloats[56] = Math.max(0.001, sn(cfg.camera?.near, 0.1)); paramFloats[57] = Math.max(1.0, sn(cfg.camera?.far, 1000));
+  paramFloats[58] = cfg.fc; paramFloats[59] = cfg.hasNR ? 1.0 : 0.0;
+}
+
+function wgpuGTAOPackDenoiseParams(denoiseFloats: Float32Array, effect: any, opts: any, w: number, h: number): void {
+  const sn = sceneNumber, env = opts?.environment || {}, defAmb = [0.22, 0.25, 0.30], ambRgb = Array.isArray(env.ambientColor) ? env.ambientColor : defAmb;
+  const ambScale = Math.max(0.05, sn(env.ambientIntensity, 0.35) + sn(env.envIntensity, sn(env.iblIntensity, 0.35)) * 0.5);
+  denoiseFloats[0] = 1 / w; denoiseFloats[1] = 1 / h;
+  denoiseFloats[2] = sn(effect?.bilateralBlur, 1.0); denoiseFloats[3] = sn(effect?.indirectStrength, 1.0);
+  for (let i = 0; i < 3; i++) denoiseFloats[4 + i] = Math.max(0, sn(ambRgb[i], defAmb[i]!)) * ambScale;
+  denoiseFloats[7] = 1.0;
 }
 
 function wgpuGTAOMulMat4(a: Float32Array, b: Float32Array): Float32Array {
