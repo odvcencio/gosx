@@ -272,18 +272,16 @@
       preview.replaceChildren(content);
     }
 
-    function registerPreviewEvents(component) {
+    function registerPreviewEvents(component, events) {
       var host = runtimeHost();
       var registry = window.__gosx && window.__gosx.islands;
       if (!host || !host.events || typeof host.events.setup !== "function" ||
           !registry || typeof registry.set !== "function") {
         throw new Error("GoSX island event host is unavailable");
       }
-      // The playground accepts freshly compiled programs: a handler may
-      // exist only in a branch that is not visible yet, so slots derived
-      // from the current DOM would miss its event type forever. Passing
-      // null asks the host for its full delegated event set.
-      var listeners = host.events.setup(preview, islandID, null);
+      // The compiler also sees handlers in initially hidden branches. Keep
+      // the host's legacy fallback for responses without event metadata.
+      var listeners = host.events.setup(preview, islandID, events);
       registry.set(islandID, {
         component: component,
         root: preview,
@@ -381,7 +379,7 @@
             setStatus("diagnostic", "Hydration failed");
             return;
           }
-          registerPreviewEvents(data.component);
+          registerPreviewEvents(data.component, data.events);
           preview.setAttribute("data-gosx-island", data.component);
           preview.setAttribute("data-component", data.component);
           setStatus("hydrated", data.component + " hydrated from GoSX island bytecode");

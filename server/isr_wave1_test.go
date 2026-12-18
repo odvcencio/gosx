@@ -183,6 +183,12 @@ func TestISRActionCommitAutomaticallyInvalidatesRouteTags(t *testing.T) {
 	)
 	MountTypedAction(app, "/gosx/action/save-post", savePost)
 
+	refreshed := make(chan OperationEvent, 1)
+	app.UseOperationObserver(OperationObserverFunc(func(event OperationEvent) {
+		if event.Component == "isr" && event.Operation == "refresh" {
+			refreshed <- event
+		}
+	}))
 	handler := app.Build()
 
 	// Seed fresh ISR state so /posts/ is a HIT initially.
@@ -225,18 +231,24 @@ func TestISRActionCommitAutomaticallyInvalidatesRouteTags(t *testing.T) {
 		t.Fatalf("expected STALE after action commit, got code=%d isr=%q", w2.Code, w2.Header().Get("X-GoSX-ISR"))
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		req3 := httptest.NewRequest(http.MethodGet, "/posts/", nil)
-		req3.Header.Set("Accept", "text/html")
-		w3 := httptest.NewRecorder()
-		handler.ServeHTTP(w3, req3)
-		if strings.Contains(w3.Body.String(), "fresh-v2") {
-			return
+	// HTML can be visible before the new tag versions are stored. Polling
+	// in that window can start a second refresh during test cleanup.
+	select {
+	case event := <-refreshed:
+		if event.Status != "ok" || event.Target != art.page.Path {
+			t.Fatalf("unexpected ISR refresh: %+v", event)
 		}
-		time.Sleep(15 * time.Millisecond)
+	case <-time.After(2 * time.Second):
+		t.Fatal("ISR background refresh did not complete after action tag invalidation")
 	}
-	t.Fatal("ISR background refresh did not publish fresh-v2 after action tag invalidation")
+
+	req3 := httptest.NewRequest(http.MethodGet, "/posts/", nil)
+	req3.Header.Set("Accept", "text/html")
+	w3 := httptest.NewRecorder()
+	handler.ServeHTTP(w3, req3)
+	if w3.Code != http.StatusOK || w3.Header().Get("X-GoSX-ISR") != "HIT" || !strings.Contains(w3.Body.String(), "fresh-v2") {
+		t.Fatalf("expected fresh-v2 cache HIT, got code=%d isr=%q body=%q", w3.Code, w3.Header().Get("X-GoSX-ISR"), w3.Body.String())
+	}
 }
 
 type failingSaveStateStore struct {

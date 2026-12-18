@@ -28,7 +28,7 @@ const GLC = {
   RGBA32F: 0x8814, R32F: 0x822E, RGBA16F: 0x881A, RGBA: 0x1908, FLOAT: 0x1406, NEAREST: 0x2600, LINEAR: 0x2601, LINEAR_MIPMAP_LINEAR: 0x2703, REPEAT: 0x2901,
   CLAMP_TO_EDGE: 0x812F, TEXTURE_MIN_FILTER: 0x2801, TEXTURE_MAG_FILTER: 0x2800, TEXTURE_WRAP_S: 0x2802, TEXTURE_WRAP_T: 0x2803,
   MAX_VERTEX_TEXTURE_IMAGE_UNITS: 0x8B4C, MAX_TEXTURE_IMAGE_UNITS: 0x8872, MAX_DRAW_BUFFERS: 0x8824, UNIFORM_BUFFER_OFFSET_ALIGNMENT: 0x8A34,
-  UNIFORM_BUFFER_BINDING: 0x8A2F, UNIFORM_BUFFER_OFFSET: 0x8A30, UNIFORM_BUFFER_SIZE: 0x8A31, MAX_UNIFORM_BUFFER_BINDINGS: 0x8A2E,
+  UNIFORM_BUFFER_BINDING: 0x8A28, UNIFORM_BUFFER_START: 0x8A29, UNIFORM_BUFFER_SIZE: 0x8A2A, MAX_UNIFORM_BUFFER_BINDINGS: 0x8A2F,
   PIXEL_PACK_BUFFER_BINDING: 0x88ED, PIXEL_UNPACK_BUFFER_BINDING: 0x88EF,
 };
 const FORMAT = { [GLC.RGBA32F]: "RGBA32F", [GLC.R32F]: "R32F", [GLC.RGBA16F]: "RGBA16F" };
@@ -110,9 +110,9 @@ class RecordingGL {
   getIndexedParameter(p: number, index: number) {
     const b = this.uboBindings[index];
     if (p === GLC.UNIFORM_BUFFER_BINDING) return b ? b.buffer : null;
-    if (p === GLC.UNIFORM_BUFFER_OFFSET) return b ? b.offset : 0;
+    if (p === GLC.UNIFORM_BUFFER_START) return b ? b.offset : 0;
     if (p === GLC.UNIFORM_BUFFER_SIZE) return b ? b.size : 0;
-    return null;
+    throw new Error(`unsupported indexed WebGL parameter ${p}`);
   }
   bufferData(target, size) { const b = this.buffers[target]; b.data = new Uint8Array(typeof size === "number" ? size : size.byteLength); b.target = target; }
   bufferSubData(target, offset, data) { this.buffers[target].data.set(new Uint8Array(data.buffer || data, data.byteOffset || 0, data.byteLength), offset); }

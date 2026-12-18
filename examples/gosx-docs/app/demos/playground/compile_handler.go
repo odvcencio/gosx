@@ -60,6 +60,9 @@ type CompileResult struct {
 	// tag and attribute policy used before program encoding.
 	Preview PlaygroundPreviewTree `json:"preview"`
 
+	// Events covers every branch, including handlers added by future patches.
+	Events []PlaygroundEvent `json:"events"`
+
 	// Program is the binary-encoded island VM program. Callers are expected
 	// to base64 the bytes when they travel over JSON.
 	Program []byte `json:"-"`
@@ -154,7 +157,8 @@ func compileSourceWithCountsImpl(source []byte) (CompileResult, int, int, error)
 
 	nNodes := len(island.Nodes)
 	nExprs := len(island.Exprs)
-	if err := validatePlaygroundProgram(island); err != nil {
+	events, err := validatePlaygroundProgram(island)
+	if err != nil {
 		return CompileResult{
 			Diagnostics: []Diagnostic{{Message: err.Error()}},
 			NodeCount:   nNodes,
@@ -172,6 +176,7 @@ func compileSourceWithCountsImpl(source []byte) (CompileResult, int, int, error)
 		Component: prog.Components[0].Name,
 		HTML:      renderPlaygroundSSR(prog.Components[0].Name),
 		Preview:   preview,
+		Events:    events,
 		Program:   bin,
 		NodeCount: nNodes,
 		ExprCount: nExprs,
@@ -392,6 +397,7 @@ func NewCompileAction(compiler *Compiler) func(*action.Context) error {
 			"component":   result.Component,
 			"html":        result.HTML,
 			"preview":     result.Preview,
+			"events":      result.Events,
 			"program":     base64.StdEncoding.EncodeToString(result.Program),
 			"diagnostics": result.Diagnostics,
 			"nodeCount":   result.NodeCount,
@@ -433,6 +439,7 @@ func CompileAction(ctx *action.Context) error {
 		"component":   result.Component,
 		"html":        result.HTML,
 		"preview":     result.Preview,
+		"events":      result.Events,
 		"program":     base64.StdEncoding.EncodeToString(result.Program),
 		"diagnostics": result.Diagnostics,
 		"nodeCount":   result.NodeCount,

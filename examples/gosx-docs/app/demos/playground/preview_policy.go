@@ -2,11 +2,17 @@ package playground
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	clientvm "m31labs.dev/gosx/client/vm"
 	"m31labs.dev/gosx/island/program"
 )
+
+// PlaygroundEvent names a delegated event used in the compiled component.
+type PlaygroundEvent struct {
+	EventType string `json:"eventType"`
+}
 
 // PlaygroundPreviewTree is an inert, structured initial DOM snapshot. The
 // editor builds it with DOM construction APIs; it is never parsed as HTML.
@@ -81,45 +87,51 @@ var playgroundAllowedEvents = map[string]struct{}{
 // later request. Tags and attribute names are static program metadata even
 // when their values are reactive, so checking the encoded program once covers
 // initial construction plus create/replace/set-attribute patches.
-func validatePlaygroundProgram(prog *program.Program) error {
+func validatePlaygroundProgram(prog *program.Program) ([]PlaygroundEvent, error) {
 	if prog == nil {
-		return fmt.Errorf("playground: missing island program")
+		return nil, fmt.Errorf("playground: missing island program")
 	}
 	if int(prog.Root) >= len(prog.Nodes) || prog.Nodes[prog.Root].Kind != program.NodeElement {
-		return fmt.Errorf("playground: island root must be one HTML element")
+		return nil, fmt.Errorf("playground: island root must be one HTML element")
 	}
+	// Include conditional nodes even when they are absent from the first preview.
+	events := make([]PlaygroundEvent, 0)
 	for _, node := range prog.Nodes {
 		if node.Kind != program.NodeElement {
 			continue
 		}
 		tag := strings.ToLower(strings.TrimSpace(node.Tag))
 		if _, ok := playgroundAllowedTags[tag]; !ok {
-			return fmt.Errorf("playground: element <%s> is not allowed", node.Tag)
+			return nil, fmt.Errorf("playground: element <%s> is not allowed", node.Tag)
 		}
 		for _, attr := range node.Attrs {
 			if attr.Kind == program.AttrEvent {
 				eventType := playgroundEventType(attr.Name)
 				if _, ok := playgroundAllowedEvents[eventType]; !ok {
-					return fmt.Errorf("playground: event %q is not allowed on <%s>", attr.Name, node.Tag)
+					return nil, fmt.Errorf("playground: event %q is not allowed on <%s>", attr.Name, node.Tag)
+				}
+				slot := PlaygroundEvent{EventType: eventType}
+				if !slices.Contains(events, slot) {
+					events = append(events, slot)
 				}
 				continue
 			}
 			name := strings.ToLower(strings.TrimSpace(attr.Name))
 			if strings.HasPrefix(name, "on") || name == "srcdoc" || name == "is" {
-				return fmt.Errorf("playground: attribute %q is not allowed on <%s>", attr.Name, node.Tag)
+				return nil, fmt.Errorf("playground: attribute %q is not allowed on <%s>", attr.Name, node.Tag)
 			}
 			if _, isURL := playgroundURLAttrs[name]; isURL {
 				if attr.Kind != program.AttrStatic || !playgroundStaticURLAllowed(attr.Value) {
-					return fmt.Errorf("playground: attribute %q requires a safe static URL", attr.Name)
+					return nil, fmt.Errorf("playground: attribute %q requires a safe static URL", attr.Name)
 				}
 				continue
 			}
 			if !playgroundAttributeAllowed(name) {
-				return fmt.Errorf("playground: attribute %q is not allowed on <%s>", attr.Name, node.Tag)
+				return nil, fmt.Errorf("playground: attribute %q is not allowed on <%s>", attr.Name, node.Tag)
 			}
 		}
 	}
-	return nil
+	return events, nil
 }
 
 func playgroundStaticURLAllowed(value string) bool {

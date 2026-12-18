@@ -28,6 +28,7 @@ jobs:
       scene3d: ${{ steps.paths.outputs.scene3d }}
       wasm: ${{ steps.paths.outputs.wasm }}
       browser: ${{ steps.paths.outputs.browser }}
+      browser_e2e: ${{ steps.paths.outputs.browser_e2e }}
       nested_mods: ${{ steps.paths.outputs.nested_mods }}
       fuzz: ${{ steps.paths.outputs.fuzz }}
 
@@ -91,6 +92,10 @@ jobs:
             ':(glob)client/js/*parity*'
           emit_flag browser client/ island/ server/ route/ router/ hydrate/ \
             session/ auth/ form/ scene/ examples/
+          emit_flag browser_e2e client/runtime/scene3d/ client/runtime/host/ \
+            client/js/bootstrap-src/ internal/runtimebundle/ internal/citest/ \
+            e2e/ scene/ examples/game-stress/ examples/gosx-docs/app/demos/playground/ \
+            examples/gosx-docs/public/playground-editor.js
           emit_flag nested_mods netplay/webrtc/ hub/webtransport/ editor/ build/ \
             examples/native-webgpu/ game/teamai/arbiterrules/ ':(glob)**/go.mod'
           emit_flag fuzz server/ telemetry/ session/ crdt/ physics/ route/ client/vm/
@@ -1066,12 +1071,11 @@ jobs:
 
   # browser-tests: Go + Chrome + TinyGo. The wider browser suite executes WASM
   # directly; the bounded Scene3D proof runs in its separately named job.
-  # browser-tests, -b and -c run on pushes only. They take about 60 job-minutes
-  # together, and a pull request run costs about 162. Before merge, the local
-  # gate runs the real-GPU browser checks (wasm-scene, water-gpu).
+  # Run all three Chrome shards on pushes and on ready PRs that change the
+  # renderer, host, shader packer, browser fixtures or their test harness.
   browser-tests:
     needs: changes
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.browser_e2e == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -1256,6 +1260,7 @@ jobs:
           SCENE3D: ${{ needs.changes.outputs.scene3d }}
           WASM: ${{ needs.changes.outputs.wasm }}
           BROWSER: ${{ needs.changes.outputs.browser }}
+          BROWSER_E2E: ${{ needs.changes.outputs.browser_e2e }}
           NESTED_MODS: ${{ needs.changes.outputs.nested_mods }}
           FUZZ: ${{ needs.changes.outputs.fuzz }}
         run: |
@@ -1304,7 +1309,7 @@ jobs:
                     js-tests-scene3d|js-tests-scene3d-b|scene3d-v1-browser-renderer-proof|scene3d-v1-adapter-proof) [ "$SCENE3D" = false ] && continue ;;
                     wasm-tests) [ "$WASM" = false ] && continue ;;
                     wire-gates) [ "$JS_CLIENT" = false ] && [ "$WASM" = false ] && [ "$BROWSER" = false ] && continue ;;
-                    browser-tests|browser-tests-b|browser-tests-c) continue ;;
+                    browser-tests|browser-tests-b|browser-tests-c) [ "$BROWSER_E2E" = false ] && continue ;;
                     go-nested-modules) [ "$NESTED_MODS" = false ] && continue ;;
                     go-race-cli|go-runtime-without-bundles) continue ;;
                   esac
@@ -1331,7 +1336,7 @@ jobs:
   # three run in parallel on separate runners.
   browser-tests-b:
     needs: changes
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.browser_e2e == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
@@ -1372,7 +1377,7 @@ jobs:
 
   browser-tests-c:
     needs: changes
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.browser_e2e == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
