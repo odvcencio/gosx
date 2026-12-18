@@ -1997,6 +1997,21 @@
     pass.executeBundles([run.bundle]);
   }
 
+  // Static replay requires opaque retained PBR draws and unchanged resources.
+  function wgpuStaticBundleGuard(s: any, prepared: any, ctx: any) {
+    const rows = prepared?.staticMeshes;
+    if (!rows) return null;
+    const u = s.uniformState, m = u.materialFrame, p = s.pipeState;
+    if (rows !== m.staticMeshes || rows.count !== ctx.drawList.opaque.length ||
+        ctx.bundle.instancedMeshes?.length || p._nrP || p.wboitActive || s.drawState.deformableSkipIds?.size ||
+        ctx.materials.some((mat: any) => !mat || mat.detail || mat.shaderBackend || mat.neuralBRDF)) return null;
+    const keys = [prepared, rows, ctx.drawList, ctx.frameBindGroup, u._lfg, m.buffer, m.textureRevision,
+      m.signatureRevision, p.pipelineCache, p.pbrShadowsActive, p._lp, p._lpL, s.preparedPipelineKey,
+      s.meshState.retainedMeshBufferStats.retirements];
+    for (const key of Object.keys(p.pipelineCache)) keys.push(key, p.pipelineCache[key]);
+    return { epoch: m.epoch, count: rows.count, keys };
+  }
+
   function sceneWebGPUBundleTokensMatch(tokens: any, length: any, saved: any) {
     if (!saved || saved.length !== length) return false;
     for (var i = 0; i < length; i++) {

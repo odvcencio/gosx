@@ -134,3 +134,37 @@ test('material membership retains unused layouts, drops removed signatures and e
   prep([b]);
   assert.equal(f.resources.size, 0);
 });
+
+test('static slot reuse refreshes materials and expires on a new revision or an unmarked frame', () => {
+  const c = fixture();
+  let scans = 0;
+  const matrix = new Float32Array(16);
+  matrix[0] = matrix[5] = matrix[10] = matrix[15] = 1;
+  const object = { retainedGeometry: true, materialIndex: 0, matrix };
+  const material = { kind: 'pbr', roughness: 0.2 };
+  const bundle = { meshObjects: [object], materials: [material] };
+  const a = {}, b = {};
+  c.webGPUObjectModelMatrix = () => { scans++; return matrix; };
+  let epoch = 0;
+  const prep = (token?: object) => c.webGPUPrepareMaterialFrame(c.frame, c.device, bundle, ++epoch, c.createBuffer, new Set(), token);
+  prep(a);
+  const revision = c.frame.signatureRevision;
+  prep(a);
+  assert.equal(c.frame.signatureRevision, revision);
+  material.roughness = 0.8;
+  prep(a);
+  assert.equal(scans, 1);
+  assert.ok(c.frame.signatureRevision > revision);
+  matrix[12] = 4;
+  prep(b);
+  assert.equal(scans, 2);
+  assert.equal(c.frame.data[c.frame.stride / 4 + 12], 4);
+  prep();
+  prep(b);
+  assert.equal(scans, 4);
+  bundle.materials = [];
+  prep(b);
+  prep(b);
+  assert.equal(scans, 6);
+  assert.equal(c.frame.staticMeshes, null);
+});

@@ -698,3 +698,74 @@ test("PBR stream tokens retain the exact count and all four buffer identities", 
   const bad = {...streams, uvs: {buffer: Object.freeze({})}};
   assert.equal(cache.plan("rgba", record(bad, 3)).eligible, false);
 });
+
+test("static replay requires a matched recording and consecutive epochs", () => {
+  const { cache, objects } = cacheHarness();
+  const state = baseState(objects);
+  let walks = 0;
+  const plan = (epoch: number, rows: object, texture = 1, count = 1, layout = LAYOUT) =>
+    cache.plan(layout, (encoder: any) => {
+      walks++;
+      encodeFrame(state)(encoder);
+    }, { epoch, count, keys: [rows, objects.frame, texture] });
+  const a = {}, b = {};
+  assert.equal(plan(1, a).reusable, false);
+  cache.adopt(LAYOUT, {});
+  assert.equal(plan(2, a).reason, "replay");
+  assert.equal(plan(3, a).reason, "static-replay");
+  assert.equal(plan(4, a).reason, "static-replay");
+  assert.equal(walks, 2);
+  assert.equal(plan(5, b).reason, "replay");
+  assert.equal(plan(6, b, 2).reason, "replay");
+  assert.equal(plan(8, b, 2).reason, "replay");
+  objects.frame = objects.altFrame;
+  state.frame = objects.frame;
+  assert.equal(plan(9, b, 2).reusable, false);
+  cache.adopt(LAYOUT, {});
+  assert.equal(plan(10, b, 2).reason, "replay");
+  assert.equal(plan(11, b, 2, 2).reason, "replay");
+  assert.equal(plan(12, b, 2).reason, "replay");
+  assert.equal(plan(13, b, 2, 1, "rgba8unorm|depth24plus|4").reusable, false);
+  assert.equal(cache.stats().staticReplays, 2);
+  cache.invalidate();
+  assert.equal(plan(14, b, 2).reusable, false);
+});
+
+test("static replay tracks bound resources and excludes mixed or dynamic passes", () => {
+  const start = webgpuScript.indexOf("function wgpuStaticBundleGuard(");
+  const end = webgpuScript.indexOf("function sceneWebGPUBundleTokensMatch(", start);
+  assert.ok(start >= 0 && end > start);
+  const guard = vm.runInNewContext(webgpuScript.slice(start, end) + "\nwgpuStaticBundleGuard");
+  const rows = { count: 1 };
+  const scene = { staticMeshes: rows };
+  const materialFrame = { staticMeshes: rows, epoch: 1, textureRevision: 1, signatureRevision: 1, buffer: {} };
+  const s = {
+    uniformState: { materialFrame, _lfg: {} },
+    drawState: { deformableSkipIds: new Set() },
+    pipeState: { pipelineCache: { opaque: {} }, pbrShadowsActive: false },
+    meshState: { retainedMeshBufferStats: { retirements: 0 } },
+  };
+  const ctx = { bundle: { instancedMeshes: [] as object[] }, materials: [{}] as any[],
+    drawList: { opaque: [{}] }, frameBindGroup: {} };
+  const keys = () => guard(s, scene, ctx).keys;
+  for (const mutate of [
+    () => materialFrame.textureRevision++, () => materialFrame.signatureRevision++,
+    () => { materialFrame.buffer = {}; }, () => { ctx.frameBindGroup = {}; },
+    () => { s.uniformState._lfg = {}; }, () => { s.pipeState.pipelineCache.opaque = {}; },
+    () => { s.pipeState.pbrShadowsActive = true; },
+    () => s.meshState.retainedMeshBufferStats.retirements++,
+  ]) {
+    const prior = keys();
+    mutate();
+    assert.ok(keys().some((key: unknown, i: number) => key !== prior[i]));
+  }
+  assert.equal(guard(s, {}, ctx), null);
+  ctx.bundle.instancedMeshes.push({});
+  assert.equal(guard(s, scene, ctx), null);
+  ctx.bundle.instancedMeshes.pop();
+  ctx.materials[0] = { shaderBackend: "selena" };
+  assert.equal(guard(s, scene, ctx), null);
+  ctx.materials[0] = {};
+  s.drawState.deformableSkipIds.add("cloth");
+  assert.equal(guard(s, scene, ctx), null);
+});
