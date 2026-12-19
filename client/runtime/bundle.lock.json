@@ -611,8 +611,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-postfx-webgpu.js",
-      "sha256": "f61e3270dd837245e8a97f58995882eb62822cbee8f78d2cba750732b25bc622",
-      "size": 123750,
+      "sha256": "892beadfe810ab06c80edd4374ecb8635adac3b86c025177b74b9482d194b81e",
+      "size": 123859,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -699,8 +699,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-vsm.js",
-      "sha256": "736aef07e0461ec33d79f5d69a90cebc1cbbdf9c512a409f01cadd44dfc3f763",
-      "size": 25663,
+      "sha256": "5c42ed4e2c2cdba290b93be9750fd014328f3898b10e1700285f3fcda5d31f6b",
+      "size": 25713,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -755,8 +755,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-world-stream.js",
-      "sha256": "90c4fddb5e1ca56bbf1dacefc22ee2a59bbb42103055c0f7f76d3a26054b8f26",
-      "size": 27197,
+      "sha256": "2a35e586aeba20646f615a4b6f911de68c55904f5c054fa0085d61d0c640c817",
+      "size": 27198,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -882,16 +882,16 @@
     },
     {
       "path": "client/js/relay.js",
-      "sha256": "01a309528446411336fae6d4518cee272831f89222bf9c20456036a8cab045a2",
-      "size": 10617,
+      "sha256": "909e32dd72717d6e4fe559fc8384eff7f9f2bb7999c9f7b773659c1467319dd2",
+      "size": 10720,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/relay.js.map",
-      "sha256": "38506eee87e97b445e607ce746bc5b279578d7d88923677ff9001b9d0b5df67c",
-      "size": 37517,
+      "sha256": "c3429b2242e50d563843ea59cb878e1b0807734c5fc18a52bbe9dd3e76556011",
+      "size": 37985,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -970,10 +970,10 @@
     },
     {
       "path": "client/runtime/host/relay-managed.js",
-      "sha256": "b388d9ec5ff1fc39cd6770480ab01cbd2448e58f3f7cabfe760642b204d8e616",
-      "size": 3713,
-      "gzipSize": 1407,
-      "brotliSize": 1249
+      "sha256": "132b2c30a94978d6ba2f474ff2de1226c47240879af35d7495aab9abf48d8407",
+      "size": 3816,
+      "gzipSize": 1444,
+      "brotliSize": 1291
     },
     {
       "path": "dev/devtools_inspector_motion.js",
