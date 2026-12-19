@@ -92,6 +92,62 @@ func TestEvalWorldPoseAndBoneWorldMatrix(t *testing.T) {
 	}
 }
 
+func TestFKStepRotationKeysNormalizeAtKeys(t *testing.T) {
+	const scale = 1.0001
+	s45 := math.Sqrt(0.5) * scale
+	skel, err := animgraph.NewSkeleton([]animgraph.BoneDef{
+		{Name: "root", Parent: -1, Translation: [3]float64{1, 2, 3}},
+		{Name: "tip", Parent: 0, Translation: [3]float64{1, 0, 0}},
+	})
+	if err != nil {
+		t.Fatalf("NewSkeleton: %v", err)
+	}
+	prog := (animgraph.Graph{
+		Clips: []animgraph.Clip{{Name: "turn", Duration: 1}},
+		Layers: []animgraph.Layer{{Machine: animgraph.StateMachine{States: []animgraph.State{
+			{Name: "turn", Clip: "turn", Loop: animgraph.LoopOff},
+		}}}},
+	}).MustCompile()
+	in := prog.New("step-rotation")
+	clips := []animgraph.SkeletonClip{{
+		Name:     "turn",
+		Duration: 1,
+		Channels: []animgraph.BoneChannel{{
+			Bone:          "root",
+			Property:      animgraph.TrackRotation,
+			Interpolation: "STEP",
+			Times:         []float64{0, 0.5, 1},
+			Values:        []float64{0, 0, 0, scale, 0, 0, s45, s45, 0, 0, scale, 0},
+		}},
+	}}
+
+	// Each key is deliberately slightly non-unit. Check the evaluated child
+	// world transform at the first key, the exact STEP boundary, and the last
+	// key, exercising normalization through the public graph and FK APIs.
+	cases := []struct {
+		step float64
+		want [16]float64
+	}{
+		{0, [16]float64{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 2, 3, 1}},
+		{0.5, [16]float64{0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 1, 3, 3, 1}},
+		{0.5, [16]float64{-1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 2, 3, 1}},
+	}
+	for key, tc := range cases {
+		if tc.step > 0 {
+			in.Step(tc.step)
+		}
+		mat, ok := animgraph.BoneWorldMatrix(animgraph.EvalWorldPose(skel, in, clips), "tip")
+		if !ok {
+			t.Fatal("BoneWorldMatrix(tip) returned false")
+		}
+		for i, want := range tc.want {
+			if math.Abs(mat[i]-want) > 1e-12 {
+				t.Fatalf("key %d world matrix[%d] = %.16g, want %.16g", key, i, mat[i], want)
+			}
+		}
+	}
+}
+
 func TestSkeletonValidationRejectsCycles(t *testing.T) {
 	if _, err := animgraph.NewSkeleton([]animgraph.BoneDef{
 		{Name: "a", Parent: 1},

@@ -155,6 +155,39 @@ func TestChainPointsAndShift(t *testing.T) {
 	}
 }
 
+func TestChainMovingAnchorSubsteps(t *testing.T) {
+	// Chain.Step is an integration step, not a rendered-frame delta. Keep steps
+	// at or below dt60 and split a long frame (here 250 ms) into substeps.
+	// With a force-free straight chain, translating the anchor at constant
+	// speed should translate every free point at that speed, independent of
+	// the number of substeps, without stretching the rope.
+	const frame = 0.25
+	const speed = 12.0
+	for _, steps := range []int{15, 30, 60} { // dt60, dt120 and dt240
+		dt := frame / float64(steps)
+		c := NewChain(5, 10, ChainConfig{Iterations: 2})
+		c.Reset(0, 0, 1, 0)
+		for step := 1; step <= steps; step++ {
+			ax := speed * float64(step) * dt
+			c.Step(dt, ax, 0, Env{})
+			if c.X[0] != ax || c.Y[0] != 0 {
+				t.Fatalf("%d substeps: anchor = %v,%v, want %v,0", steps, c.X[0], c.Y[0], ax)
+			}
+			chainSegmentsOK(t, c, 1)
+
+			energy := 0.0
+			for i := 1; i < c.Count(); i++ {
+				vx, vy := (c.X[i]-c.PX[i])/dt, (c.Y[i]-c.PY[i])/dt
+				energy += vx*vx + vy*vy
+			}
+			wantEnergy := float64(c.Count()-1) * speed * speed
+			if math.Abs(energy-wantEnergy) > wantEnergy*1e-9 {
+				t.Fatalf("%d substeps: kinetic energy %v, want %v", steps, energy, wantEnergy)
+			}
+		}
+	}
+}
+
 func TestChainConstructorGuards(t *testing.T) {
 	c := NewChain(0, math.NaN(), ChainConfig{})
 	if c.Count() != 2 || c.Len[0] != 0 {

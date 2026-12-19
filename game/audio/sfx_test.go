@@ -123,6 +123,48 @@ func TestSFXPerClipLimitStealsOldest(t *testing.T) {
 	}
 }
 
+func TestSFXBothVoiceLimitsStealSameClipAndCleanUp(t *testing.T) {
+	sfx, host, _ := newSFX(t, SFXConfig{MaxVoices: 2, MaxPerClip: 1}, "shot", "other")
+	shot, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "shot"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "other"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A replacement that cannot resolve must not disturb either live handle.
+	if _, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "missing"}}); err == nil {
+		t.Fatal("expected failed replacement for unknown clip")
+	}
+	if !shot.Active() || !other.Active() || sfx.Stats().Active != 2 {
+		t.Fatalf("failed replacement changed live voices: shot=%v other=%v stats=%+v", shot.Active(), other.Active(), sfx.Stats())
+	}
+
+	replacement, err := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "shot"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shot.Active() || !other.Active() || !replacement.Active() {
+		t.Fatal("same-clip replacement should steal only the old shot voice")
+	}
+	if st := sfx.Stats(); st.Active != 2 || st.Stolen != 1 {
+		t.Fatalf("after replacement stats = %+v, want two active and one steal", st)
+	}
+	if len(host.sources[0].stopped) != 1 {
+		t.Fatalf("stolen shot stop calls = %d, want 1", len(host.sources[0].stopped))
+	}
+
+	// Stopping the replacement interrupts it; ending the other source drains the
+	// pool back to its empty baseline and leaves all old handles inactive.
+	replacement.Stop()
+	host.sources[1].fire()
+	if shot.Active() || other.Active() || replacement.Active() || sfx.Stats().Active != 0 {
+		t.Fatalf("voice handles did not return to baseline: stats=%+v", sfx.Stats())
+	}
+}
+
 func TestSFXPriorityProtectsImportantVoices(t *testing.T) {
 	sfx, _, _ := newSFX(t, SFXConfig{MaxVoices: 2, MaxPerClip: 9}, "a", "b", "c")
 	hi, _ := sfx.Play(SFXRequest{Playback: game.AudioPlayback{Clip: "a"}, Priority: 5})

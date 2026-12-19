@@ -278,6 +278,30 @@ func TestRootParentsRejectsCycles(t *testing.T) {
 }
 
 func TestRootSampleTimesStayInsideTrack(t *testing.T) {
+	short, err := rootSampleTimes([]float64{0, 1e-7}, 1)
+	if err != nil {
+		t.Fatalf("short rootSampleTimes: %v", err)
+	}
+	if len(short) != 2 || short[0] != 0 || short[1] != 1e-7 {
+		t.Fatalf("short rootSampleTimes = %v, want [0 1e-7]", short)
+	}
+	shortAfterOffset, err := rootSampleTimes([]float64{1, float64(float32(1.0000001))}, 1)
+	if err != nil {
+		t.Fatalf("offset short rootSampleTimes: %v", err)
+	}
+	if len(shortAfterOffset) != 2 || shortAfterOffset[0] != 1 || shortAfterOffset[1] != float64(float32(1.0000001)) {
+		t.Fatalf("offset short rootSampleTimes = %v, want start and exact end", shortAfterOffset)
+	}
+
+	gridEnd := float64(float32(1.2))
+	onGrid, err := rootSampleTimes([]float64{0, gridEnd}, 30)
+	if err != nil {
+		t.Fatalf("on-grid rootSampleTimes: %v", err)
+	}
+	if len(onGrid) != 37 || onGrid[35] != 35.0/30 || onGrid[36] != gridEnd {
+		t.Fatalf("on-grid rootSampleTimes = %v, want 37 samples ending exactly at %v", onGrid, gridEnd)
+	}
+
 	cases := []struct {
 		name  string
 		times []float32

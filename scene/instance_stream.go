@@ -244,6 +244,9 @@ func DecodeInstanceStreamFrame(b []byte) (InstanceStreamFrame, error) {
 		return InstanceStreamFrame{}, fmt.Errorf("scene: instance stream frame has unknown kind %d", b[5])
 	}
 	revision := binary.LittleEndian.Uint64(b[8:16])
+	if revision == 0 {
+		return InstanceStreamFrame{}, errors.New("scene: instance stream revision must be positive")
+	}
 	count := binary.LittleEndian.Uint32(b[16:20])
 	idLen := int(binary.LittleEndian.Uint16(b[20:22]))
 	idEnd := instanceStreamHeaderBytes + idLen

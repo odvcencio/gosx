@@ -1,6 +1,7 @@
 package physics
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"math"
 	"math/rand"
@@ -122,5 +123,39 @@ func TestRestoreIsBitExactWithWarmStartSleepAndConstraints(t *testing.T) {
 	gotEnd, _ := json.Marshal(w.StateSnapshot())
 	if string(gotEnd) != string(expectedEnd) {
 		t.Fatalf("in-place warm-start/sleep/constraint rollback drifted:\n got %s\nwant %s", gotEnd, expectedEnd)
+	}
+}
+
+func TestDynamicCCDStateAndBinarySnapshots(t *testing.T) {
+	for _, withBody := range []bool{false, true} {
+		w := NewWorld(WorldConfig{})
+		if withBody {
+			w.AddBody(BodyConfig{Mass: 1})
+		}
+		for _, enabled := range []bool{false, true} {
+			w.SetDynamicCCD(enabled)
+			snapshot := w.Snapshot()
+			raw, err := w.MarshalBinary()
+			if err != nil || len(raw) != w.BinarySize() {
+				t.Fatalf("binary length %d, want %d, err %v", len(raw), w.BinarySize(), err)
+			}
+			version := binary.LittleEndian.Uint32(raw[4:8])
+			if enabled && version != 3 || !enabled && version != 2 {
+				t.Fatalf("dynamicCCD=%t wrote v%d", enabled, version)
+			}
+			for _, data := range [][]byte{snapshot, raw} {
+				w.SetDynamicCCD(!enabled)
+				w.Restore(data)
+				if w.DynamicCCD() != enabled {
+					t.Fatalf("restoring %.4q with body=%t: want CCD %t", data, withBody, enabled)
+				}
+			}
+			if enabled {
+				raw[binaryHeaderSize] = 2
+				if err := w.UnmarshalBinary(raw); err == nil {
+					t.Fatal("unknown flags accepted")
+				}
+			}
+		}
 	}
 }

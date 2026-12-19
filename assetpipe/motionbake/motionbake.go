@@ -252,16 +252,12 @@ func Bake(cfg BakeConfig) (*animgraph.MotionDatabase, error) {
 			cur := &samples[fi]
 			// Next sample for finite-difference root delta and velocities.
 			nextIdx := fi + 1
-			var nextRootPos [3]float64
-			var nextRootYaw float64
+			// The endpoint already includes the full cycle displacement.
+			// Only trajectory lookahead should continue into the next cycle.
+			nextRootPos, nextRootYaw := cur.rootPos, cur.rootYaw
 			if nextIdx < frameCount {
 				nextRootPos = samples[nextIdx].rootPos
 				nextRootYaw = samples[nextIdx].rootYaw
-			} else if cs.Loop {
-				nextRootPos, nextRootYaw = sampleRootAt(cur.t + dt)
-			} else {
-				nextRootPos = cur.rootPos
-				nextRootYaw = cur.rootYaw
 			}
 
 			deltaWorld := [3]float64{

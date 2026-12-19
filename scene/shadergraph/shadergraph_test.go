@@ -120,6 +120,32 @@ func TestComposeWGSLAndGLSLStructuredMarkersAndLegacyFallback(t *testing.T) {
 	}
 }
 
+func TestComposeGLSLFragmentRejectsUnsupportedHooks(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		comp HookComposition
+		want string
+	}{
+		{
+			name: "derivatives",
+			comp: HookComposition{Derivatives: "vec3 dx = dFdx(v_worldPosition);"},
+			want: "shadergraph: GLSL fragment derivatives hook is unsupported",
+		},
+		{
+			name: "surface override",
+			comp: HookComposition{SurfaceOverride: "albedo *= 0.9;"},
+			want: "shadergraph: GLSL fragment surface-override hook is unsupported",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ComposeGLSLFragment("void main() {}", tc.comp)
+			if got != "" || err == nil || err.Error() != tc.want {
+				t.Fatalf("ComposeGLSLFragment() = (%q, %v), want an empty result and error %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestOverrideSpecsRejectReservedNamesAndOutOfRangeDefaults(t *testing.T) {
 	if _, err := EmitWGSLOverrides([]OverrideSpec{BoolOverride("fn", true, StageFragment)}, StageFragment); err == nil {
 		t.Fatal("emitter accepted WGSL keyword fn as override name")

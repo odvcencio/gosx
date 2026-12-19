@@ -711,6 +711,9 @@ func (r *Room) resume(token string, now time.Duration) (ticket, bool) {
 	for _, s := range r.seats {
 		if s.human() && s.token == token {
 			if s.client == "" {
+				if s.expires != 0 && now >= s.expires {
+					return ticket{}, false
+				}
 				s.expires = max(s.expires, now+r.srv.cfg.ConnectGrace)
 			}
 			return ticket{seat: s.index, token: token}, true

@@ -564,7 +564,13 @@ func rootSampleTimes(times []float64, hz float64) ([]float64, error) {
 	for k := 0; k < count; k++ {
 		out = append(out, start+float64(k)/hz)
 	}
-	if end-out[len(out)-1] > 1e-6 {
+	// Preserve the existing near-grid tolerance for float32 glTF times, but
+	// keep a distinct endpoint when the clip has no regular sample after start.
+	const endpointTolerance = 1e-6
+	last := len(out) - 1
+	if count > 1 && math.Abs(end-out[last]) <= endpointTolerance {
+		out[last] = end
+	} else if end > out[last] {
 		out = append(out, end)
 	}
 	return out, nil

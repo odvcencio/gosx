@@ -247,6 +247,8 @@ func (r *Ring) SetFlags(flags uint32) {
 }
 
 // Len returns the number of unread records currently in the ring.
+// With concurrent writes or reads it samples the two cursors separately.
+// Len, Free and Dropped do not form an atomic snapshot.
 func (r *Ring) Len() uint32 {
 	if r == nil || len(r.buf) < RingHeaderBytes || r.capacity == 0 {
 		return 0

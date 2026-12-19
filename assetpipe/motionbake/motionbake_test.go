@@ -207,3 +207,33 @@ func TestBakeLoopingTrajectoryRotatesRemainder(t *testing.T) {
 		t.Fatalf("trajectory at 1.5s = %v, want [0.5 1]", traj)
 	}
 }
+
+func TestBakeLoopEndpointDoesNotAdvanceIntoNextCycle(t *testing.T) {
+	skel := buildTestSkeleton(t)
+	db, err := motionbake.Bake(motionbake.BakeConfig{
+		Skeleton:           skel,
+		SampleRate:         2,
+		TrajectoryHorizons: []float64{0.5},
+		Clips: []motionbake.ClipSpec{{
+			Loop: true,
+			Clip: animgraph.SkeletonClip{Name: "endpoint", Duration: 1.1},
+			RootMotion: []animgraph.RootMotionKey{
+				{T: 0, X: 0},
+				{T: 1.1, X: 1.1},
+			},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(db.Frames) != 4 || db.Frames[len(db.Frames)-1].Time != 1.1 {
+		t.Fatalf("want 4 frames ending at 1.1, got %+v", db.Frames)
+	}
+	total := 0.0
+	for _, frame := range db.Frames {
+		total += frame.RootDeltaPos[0]
+	}
+	if total < 1.099999999 || total > 1.100000001 {
+		t.Fatalf("loop root displacement = %v, want 1.1", total)
+	}
+}
