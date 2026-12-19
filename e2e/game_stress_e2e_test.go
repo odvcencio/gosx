@@ -467,10 +467,17 @@ func runStress(t *testing.T, base string, spec stressSpec) (stressSummary, stres
 		if err := key(input.KeyDown); err != nil {
 			t.Fatalf("key down: %v", err)
 		}
-		time.Sleep(350 * time.Millisecond)
+		// A single software-rendered frame can outlast a fixed key hold.
+		// Wait for the pose and the frame that recorded this press.
+		drawn := browser.pollFor(fmt.Sprintf("__stress.latency.length === %d", i+1), 15*time.Second)
 		if err := key(input.KeyUp); err != nil {
 			t.Fatalf("key up: %v", err)
 		}
+		if !drawn {
+			t.Fatalf("%s: press %d did not reach a rendered frame", spec.label(), i+1)
+		}
+		// A raised pose left over from this press cannot count for the next one.
+		browser.waitFor(t, "!__stress.markerRaised", 15*time.Second, "the marker to return to the ground")
 		time.Sleep(time.Duration(250+37*i%90) * time.Millisecond)
 	}
 	if spec.Throttle > 1 {
@@ -589,8 +596,8 @@ func TestGameStressSmoke(t *testing.T) {
 		if s.GoHook.P95 > 40 {
 			t.Errorf("%s: engine frame p95 %.1f ms, want under 40", s.Label, s.GoHook.P95)
 		}
-		if s.LatencyMS.N == 0 {
-			t.Errorf("%s: no input reached the screen in %d presses", s.Label, spec.Probes)
+		if s.LatencyMS.N != spec.Probes {
+			t.Errorf("%s: measured %d of %d presses", s.Label, s.LatencyMS.N, spec.Probes)
 		}
 		if thread == "worker" {
 			if s.TimedPosesApplied(raw) == 0 {

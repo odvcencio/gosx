@@ -120,20 +120,25 @@ if (desc && desc.set) {
 }
 // Input-to-display latency: the time from a KeyM press to the end of the
 // frame that first draws the marked figure (agent 0 lifted).
-var keyDown = 0, keyMarked = false;
-window.addEventListener("keydown", function(e) { if (e.code === "KeyM" && !e.repeat) { keyDown = performance.now(); keyMarked = false; } }, true);
+var keyDown = 0;
+S.markerRaised = false;
+window.addEventListener("keydown", function(e) { if (e.code === "KeyM" && !e.repeat) keyDown = performance.now(); }, true);
 window.addEventListener("keyup", function(e) { if (e.code === "KeyM") keyDown = 0; }, true);
 function watchPoses(handle) {
   if (!handle || handle.__stressWatched || typeof handle.applyPoseFrame !== "function") return false;
   var apply = handle.applyPoseFrame;
   handle.applyPoseFrame = function(batches) {
     var result = apply.apply(this, arguments);
-    if (keyDown && !keyMarked && Array.isArray(batches)) {
+    // Only inspect poses while a press or release is waiting to reach the screen.
+    if (!!keyDown !== S.markerRaised && Array.isArray(batches)) {
       for (var i = 0; i < batches.length; i++) {
         var b = batches[i];
-        if (b && b.id === "figures" && b.instances && b.instances[0] && b.instances[0].y > 0.5) {
-          keyMarked = true;
-          pendingLatency.push({ down: keyDown, drawInThisFrame: inRAF, seenFrame: cur ? cur.ts : -1 });
+        if (b && b.id === "figures" && b.instances && b.instances[0]) {
+          S.markerRaised = b.instances[0].y > 0.5;
+          if (keyDown && S.markerRaised) {
+            pendingLatency.push({ down: keyDown, drawInThisFrame: inRAF, seenFrame: cur ? cur.ts : -1 });
+          }
+          break;
         }
       }
     }

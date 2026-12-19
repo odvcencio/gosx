@@ -215,3 +215,49 @@ process.exit(0);
 		t.Fatalf("node harness check output: %s", out)
 	}
 }
+
+func TestHarnessWaitsForDrawAndRelease(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available")
+	}
+	script := `
+const assert = require("node:assert/strict");
+const listeners = {}, timers = [], handle = {applyPoseFrame() {}};
+const mount = {__gosxScene3DHandle: handle};
+let callback;
+globalThis.window = globalThis;
+globalThis.Worker = function() {};
+globalThis.document = {addEventListener() {}, getElementById() { return mount; }};
+globalThis.addEventListener = (type, fn) => { listeners[type] = fn; };
+globalThis.requestAnimationFrame = fn => { callback = fn; };
+globalThis.setInterval = fn => { timers.push(fn); };
+` + harnessJS + `
+for (const tick of timers) tick();
+function pose(y) { handle.applyPoseFrame([{id: "figures", instances: [{y}]}]); }
+function draw(ts, fn = () => {}) { requestAnimationFrame(fn); callback(ts); }
+const key = {code: "KeyM"};
+listeners.keydown(key);
+pose(0);
+draw(1);
+assert.equal(__stress.latency.length, 0);
+pose(1.5);
+pose(1.5);
+assert.equal(__stress.latency.length, 0);
+draw(2);
+assert.equal(__stress.latency.length, 1);
+assert.equal(__stress.latency[0].sync, false);
+listeners.keyup(key);
+pose(1.5);
+assert.equal(__stress.markerRaised, true);
+pose(0);
+assert.equal(__stress.markerRaised, false);
+listeners.keydown(key);
+draw(3, () => pose(1.5));
+assert.equal(__stress.latency.length, 2);
+assert.equal(__stress.latency[1].sync, true);
+`
+	if out, err := exec.Command(node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("latency probe: %v\n%s", err, out)
+	}
+}
