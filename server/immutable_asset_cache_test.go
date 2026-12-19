@@ -260,6 +260,98 @@ func TestImmutableAssetCacheKeepsPrivateBoundaries(t *testing.T) {
 	}
 }
 
+func TestImmutableAssetConditionalValidatorsAcrossEncodings(t *testing.T) {
+	app, cookie, urls := immutableCacheApp(t)
+	h := app.Build()
+	var url string
+	for _, candidate := range urls {
+		if strings.Contains(candidate, "/runtime/") && strings.HasSuffix(candidate, ".js") {
+			url = candidate
+			break
+		}
+	}
+	if url == "" {
+		t.Fatal("fixture has no hashed runtime JavaScript asset")
+	}
+
+	for _, encoding := range []struct {
+		name, accept, want string
+	}{
+		{"identity", "identity", ""},
+		{"gzip", "gzip", "gzip"},
+		{"br", "br", "br"},
+	} {
+		t.Run(encoding.name, func(t *testing.T) {
+			initialRequest := httptest.NewRequest(http.MethodGet, url, nil)
+			initialRequest.Header.Set("Accept-Encoding", encoding.accept)
+			initial := httptest.NewRecorder()
+			h.ServeHTTP(initial, initialRequest)
+			initialResponse := initial.Result()
+			if initialResponse.StatusCode != http.StatusOK {
+				t.Fatalf("initial status=%d", initialResponse.StatusCode)
+			}
+			if got := initialResponse.Header.Get("Content-Encoding"); got != encoding.want {
+				t.Fatalf("initial Content-Encoding=%q, want %q", got, encoding.want)
+			}
+			if !headerHasToken(initialResponse.Header, "Vary", "Accept-Encoding") {
+				t.Fatalf("initial response missing Accept-Encoding variance: %v", initialResponse.Header)
+			}
+			if got := initialResponse.Header.Get("Cache-Control"); got != immutableAssetCacheControl {
+				t.Fatalf("initial Cache-Control=%q", got)
+			}
+			lastModified := initialResponse.Header.Get("Last-Modified")
+			if lastModified == "" {
+				t.Fatalf("missing Last-Modified validator: %v", initialResponse.Header)
+			}
+
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				for _, conditional := range []struct {
+					name       string
+					setHeaders func(http.Header)
+					status     int
+				}{
+					{"if-none-match", func(header http.Header) { header.Set("If-None-Match", `*`) }, http.StatusNotModified},
+					{"if-modified-since", func(header http.Header) { header.Set("If-Modified-Since", lastModified) }, http.StatusNotModified},
+					{"if-none-match-precedence", func(header http.Header) {
+						header.Set("If-None-Match", `"not-the-current-etag"`)
+						header.Set("If-Modified-Since", lastModified)
+					}, http.StatusOK},
+				} {
+					t.Run(method+"/"+conditional.name, func(t *testing.T) {
+						r := httptest.NewRequest(method, url, nil)
+						r.Header.Set("Accept-Encoding", encoding.accept)
+						r.AddCookie(cookie)
+						conditional.setHeaders(r.Header)
+						w := httptest.NewRecorder()
+						h.ServeHTTP(w, r)
+						res := w.Result()
+						if res.StatusCode != conditional.status {
+							t.Fatalf("status=%d, want %d", res.StatusCode, conditional.status)
+						}
+						if got := res.Header.Get("Cache-Control"); got != immutableAssetCacheControl {
+							t.Fatalf("Cache-Control=%q", got)
+						}
+						if !headerHasToken(res.Header, "Vary", "Accept-Encoding") || headerHasToken(res.Header, "Vary", "Cookie") {
+							t.Fatalf("unexpected variance: %v", res.Header)
+						}
+						if conditional.status == http.StatusOK && method == http.MethodGet {
+							if got := res.Header.Get("Content-Encoding"); got != encoding.want {
+								t.Fatalf("Content-Encoding=%q, want %q", got, encoding.want)
+							}
+						}
+						if conditional.status == http.StatusNotModified && w.Body.Len() != 0 {
+							t.Fatalf("304 response has %d-byte body", w.Body.Len())
+						}
+						if method == http.MethodHead && w.Body.Len() != 0 {
+							t.Fatalf("HEAD response has %d-byte body", w.Body.Len())
+						}
+					})
+				}
+			}
+		})
+	}
+}
+
 func TestImmutableAssetConditionalAndRangeResponses(t *testing.T) {
 	app, cookie, urls := immutableCacheApp(t)
 	h := app.Build()

@@ -3,6 +3,7 @@ package pagecaps
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"unicode"
 
@@ -98,7 +99,7 @@ func InspectDocumentTree(tree *DocumentTree, observe func(*Document, ExecutableS
 						return errors.New("invalid hydration manifest")
 					}
 					if err := json.Unmarshal([]byte(raw), manifest); err != nil {
-						return errors.New("invalid hydration manifest")
+						return fmt.Errorf("invalid hydration manifest: %w", err)
 					}
 				}
 			}

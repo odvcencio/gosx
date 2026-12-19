@@ -5,11 +5,76 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/action"
+	"m31labs.dev/gosx/server"
 )
+
+func TestFilePrerenderAndLiveRouteUsePublicPageURLs(t *testing.T) {
+	root := t.TempDir()
+	writeRouteFile(t, root, "notes/route.config.json", `{"prerender":true}`)
+	writeRouteFile(t, root, "notes/page.gsx", `package app
+
+func Page() Node {
+	return <main>
+		<h1>{data.title}</h1>
+		<p>{query.tab}</p>
+		<form method="post" action={actionPath("save")}><button>Save</button></form>
+	</main>
+}
+`)
+	modules := NewFileModuleRegistry()
+	if err := modules.Register(FileModuleFor("notes/page.gsx", FileModuleOptions{
+		Load: func(*RouteContext, FilePage) (any, error) {
+			return map[string]string{"title": "My notes"}, nil
+		},
+		Metadata: func(*RouteContext, FilePage, any) (server.Metadata, error) {
+			return server.Metadata{MetadataBase: "https://example.test"}, nil
+		},
+		Actions: FileActions{"save": func(*action.Context) error { return nil }},
+	})); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOSX_STATIC_EXPORT_ONLY", "")
+	for _, tc := range []struct{ name, export, marker, tab string }{
+		{"prerender", "1", "load", "published"},
+		{"live", "", "", "drafts"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GOSX_STATIC_EXPORT", tc.export)
+			router := NewRouter()
+			if err := router.SetBasePath("/portal"); err != nil {
+				t.Fatal(err)
+			}
+			router.SetLayout(func(ctx *RouteContext, body gosx.Node) gosx.Node {
+				return server.HTMLDocument(ctx.Document("Notes", body))
+			})
+			if err := router.AddDir(root, FileRoutesOptions{Modules: modules}); err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/portal/notes?tab="+tc.tab+"&source=email", nil)
+			router.Build().ServeHTTP(w, req)
+			if w.Code != http.StatusOK || w.Header().Get("X-GoSX-Prerender") != tc.marker {
+				t.Fatalf("status %d, headers %v", w.Code, w.Header())
+			}
+			body := w.Body.String()
+			for _, want := range []string{
+				`rel="canonical" href="https://example.test/portal/notes"`,
+				`action="/portal/notes/__actions/save"`,
+				`<h1>My notes</h1>`,
+				`<p>` + tc.tab + `</p>`,
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("missing %q in %s", want, body)
+				}
+			}
+		})
+	}
+}
 
 func TestFileRoutesPrerenderUsesResolvedHooksBeforeLoading(t *testing.T) {
 	for _, tc := range []struct {

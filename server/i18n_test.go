@@ -128,3 +128,14 @@ func TestI18nMiddlewareVariesOnConfiguredHeader(t *testing.T) {
 		}
 	}
 }
+
+func TestLocaleFromAcceptLanguageRejectsInvalidWeight(t *testing.T) {
+	cfg := normalizeI18nConfig(I18nConfig{Locales: []string{"en", "fr"}, DefaultLocale: "en"})
+	for _, param := range []string{"q", "q=", "q=bad", "q=NaN", "q=+Inf", "q=1.1", "Q=-0.2", "q=0"} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("Accept-Language", "fr;"+param+", en;q=0.8")
+		if got := localeFromAcceptLanguage(req, cfg); got != "en" {
+			t.Errorf("%s selected %q, want en", param, got)
+		}
+	}
+}

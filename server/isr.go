@@ -511,7 +511,7 @@ func (a *App) regenerateISRArtifact(ctx context.Context, artifact isrArtifact, d
 	}
 
 	started := time.Now()
-	info, err := a.isr.regenerate(artifact, a.Revalidator(), dispatch)
+	info, err := a.isr.regenerate(artifact, lease, a.Revalidator(), dispatch)
 	if err != nil {
 		a.observeOperation(OperationEvent{
 			Component: "isr",
@@ -795,7 +795,7 @@ func (c *isrConfig) refresh(artifact isrArtifact, revalidator *Revalidator, disp
 				_ = lease.Release()
 			}
 		}()
-		_, err := c.regenerate(artifact, revalidator, dispatch)
+		_, err := c.regenerate(artifact, lease, revalidator, dispatch)
 		event := OperationEvent{
 			Component: "isr",
 			Operation: "refresh",
@@ -840,7 +840,7 @@ func (r *isrResponseRecorder) Write(p []byte) (int, error) {
 	return r.body.Write(p)
 }
 
-func (c *isrConfig) regenerate(artifact isrArtifact, revalidator *Revalidator, dispatch func(http.ResponseWriter, *http.Request, bool)) (ISRArtifactInfo, error) {
+func (c *isrConfig) regenerate(artifact isrArtifact, lease ISRRefreshLease, revalidator *Revalidator, dispatch func(http.ResponseWriter, *http.Request, bool)) (ISRArtifactInfo, error) {
 	if c == nil || dispatch == nil || artifact.store == nil {
 		return ISRArtifactInfo{}, fmt.Errorf("isr regenerate: dispatch and store required")
 	}
@@ -865,7 +865,7 @@ func (c *isrConfig) regenerate(artifact isrArtifact, revalidator *Revalidator, d
 	}
 
 	variants := precompressISR(rec.body.Bytes(), rec.header)
-	info, err := artifact.store.WriteArtifact(artifact.staticDir, artifact.page.Path, artifact.page.File, rec.body.Bytes())
+	info, err := c.publishRefresh(artifact, lease, rec.body.Bytes(), snapshotPathVersion, snapshotTagVersions)
 	if err != nil {
 		return ISRArtifactInfo{}, err
 	}
@@ -880,10 +880,28 @@ func (c *isrConfig) regenerate(artifact isrArtifact, revalidator *Revalidator, d
 		c.variants[artifact.variantKey()] = variants
 	}
 	c.variantsMu.Unlock()
-	if err := c.updateStateSnapshot(artifact, info.ModTime, snapshotPathVersion, snapshotTagVersions); err != nil {
-		return info, err
-	}
 	return info, nil
+}
+
+// A distributed store can check the lease and replace the body and freshness
+// state in one operation. A failed publication must never fall back to writes
+// outside the lease or populate the local cache of compressed variants.
+type isrRefreshPublisher interface {
+	PublishISR(staticDir, file string, body []byte, state ISRPageState) (ISRArtifactInfo, error)
+}
+
+func (c *isrConfig) publishRefresh(artifact isrArtifact, lease ISRRefreshLease, body []byte, pathVersion uint64, tagVersions map[string]uint64) (ISRArtifactInfo, error) {
+	if publisher, ok := lease.(isrRefreshPublisher); ok {
+		return publisher.PublishISR(artifact.staticDir, artifact.page.File, body, ISRPageState{
+			PathVersion: pathVersion,
+			TagVersions: tagVersions,
+		})
+	}
+	info, err := artifact.store.WriteArtifact(artifact.staticDir, artifact.page.Path, artifact.page.File, body)
+	if err != nil {
+		return ISRArtifactInfo{}, err
+	}
+	return info, c.updateStateSnapshot(artifact, info.ModTime, pathVersion, tagVersions)
 }
 
 func responseDisallowsSharedCache(headers http.Header) bool {

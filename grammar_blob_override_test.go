@@ -3,6 +3,7 @@
 package gosx
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
@@ -42,5 +43,20 @@ func TestSetGrammarBlobAcceptsMatchingOverride(t *testing.T) {
 	}
 	if err := SetGrammarBlob(append([]byte(nil), embeddedGrammarBlob...)); err != nil {
 		t.Fatalf("SetGrammarBlob rejected a byte-identical override: %v", err)
+	}
+}
+
+func TestGrammarRegistrationOwnsInput(t *testing.T) {
+	if len(embeddedGrammarBlob) == 0 {
+		t.Skip("no embedded grammar blob in this build")
+	}
+	var cache gosxGrammarCache
+	input := bytes.Clone(embeddedGrammarBlob)
+	if err := cache.setBlob(input, embeddedGrammarBlob); err != nil {
+		t.Fatal(err)
+	}
+	clear(input)
+	if err := cache.setBlob(embeddedGrammarBlob, embeddedGrammarBlob); err != nil {
+		t.Fatalf("reusing the registration buffer changed the grammar: %v", err)
 	}
 }

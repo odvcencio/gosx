@@ -21,6 +21,25 @@ end
 return 0
 `)
 
+// A renderer may outlive its lock. Check its token in the same operation
+// that publishes all three values, even if a successor has already released.
+var publishRefreshScript = goredis.NewScript(`
+if redis.call("GET", KEYS[1]) ~= ARGV[1] then return 0 end
+local function write(key, value, ttl)
+  if ttl == "0" then
+    redis.call("SET", key, value)
+  else
+    redis.call("SET", key, value, "PX", ttl)
+  end
+end
+write(KEYS[2], ARGV[2], ARGV[5])
+write(KEYS[3], ARGV[3], ARGV[5])
+write(KEYS[4], ARGV[4], ARGV[6])
+return 1
+`)
+
+var errRefreshLeaseLost = errors.New("redis: ISR refresh lease no longer held")
+
 // ISRStore is a Redis-backed implementation of server.ISRStore.
 type ISRStore struct {
 	client goredis.UniversalClient
@@ -42,12 +61,27 @@ func NewISRAdapter(client goredis.UniversalClient) *ISRStore {
 	return NewISRStore(client, Options{})
 }
 
+// Cluster scripts and MGET require a shared slot. Keep standalone keys
+// unchanged and distribute pages across slots when using a cluster.
+func (s *ISRStore) pageOptions(page string) Options {
+	opts := s.opts
+	if _, clustered := s.client.(*goredis.ClusterClient); clustered {
+		// Respect a caller-supplied Redis hash tag. These deployments already
+		// share a slot, and changing the prefix would strand existing cache keys.
+		if _, tail, ok := strings.Cut(opts.Prefix, "{"); ok && strings.IndexByte(tail, '}') > 0 {
+			return opts
+		}
+		opts.Prefix = "{" + digestKey(opts.Prefix, cleanCachePath(page)) + "}:" + opts.Prefix
+	}
+	return opts
+}
+
 // StatArtifact returns the modification time for a stored ISR artifact.
 func (s *ISRStore) StatArtifact(staticDir, pagePath, file string) (server.ISRArtifactInfo, error) {
 	if s == nil || s.client == nil {
 		return server.ISRArtifactInfo{}, errors.New("redis client is nil")
 	}
-	value, err := s.client.Get(context.Background(), s.opts.isrArtifactMetaKey(staticDir, pagePath, file)).Result()
+	value, err := s.client.Get(context.Background(), s.pageOptions(pagePath).isrArtifactMetaKey(staticDir, pagePath, file)).Result()
 	if errors.Is(err, goredis.Nil) {
 		return server.ISRArtifactInfo{}, server.ErrISRArtifactNotFound
 	}
@@ -66,8 +100,9 @@ func (s *ISRStore) ReadArtifact(staticDir, pagePath, file string) (server.ISRArt
 	if s == nil || s.client == nil {
 		return server.ISRArtifact{}, errors.New("redis client is nil")
 	}
-	bodyKey := s.opts.isrArtifactBodyKey(staticDir, pagePath, file)
-	metaKey := s.opts.isrArtifactMetaKey(staticDir, pagePath, file)
+	opts := s.pageOptions(pagePath)
+	bodyKey := opts.isrArtifactBodyKey(staticDir, pagePath, file)
+	metaKey := opts.isrArtifactMetaKey(staticDir, pagePath, file)
 	values, err := s.client.MGet(context.Background(), bodyKey, metaKey).Result()
 	if err != nil {
 		return server.ISRArtifact{}, err
@@ -99,8 +134,9 @@ func (s *ISRStore) WriteArtifact(staticDir, pagePath, file string, body []byte) 
 		return server.ISRArtifactInfo{}, errors.New("redis client is nil")
 	}
 	modTime := time.Now().UTC()
-	bodyKey := s.opts.isrArtifactBodyKey(staticDir, pagePath, file)
-	metaKey := s.opts.isrArtifactMetaKey(staticDir, pagePath, file)
+	opts := s.pageOptions(pagePath)
+	bodyKey := opts.isrArtifactBodyKey(staticDir, pagePath, file)
+	metaKey := opts.isrArtifactMetaKey(staticDir, pagePath, file)
 	pipe := s.client.TxPipeline()
 	pipe.Set(context.Background(), bodyKey, body, s.opts.ArtifactTTL)
 	pipe.Set(context.Background(), metaKey, strconv.FormatInt(modTime.UnixNano(), 10), s.opts.ArtifactTTL)
@@ -115,7 +151,7 @@ func (s *ISRStore) LoadState(bundleRoot, pagePath string, fallbackGeneratedAt ti
 	if s == nil || s.client == nil {
 		return server.ISRPageState{}, errors.New("redis client is nil")
 	}
-	key := s.opts.isrStateKey(bundleRoot, pagePath)
+	key := s.pageOptions(pagePath).isrStateKey(bundleRoot, pagePath)
 	payload, err := s.client.Get(context.Background(), key).Bytes()
 	if err == nil {
 		return decodeState(payload)
@@ -157,7 +193,7 @@ func (s *ISRStore) SaveState(bundleRoot, pagePath string, state server.ISRPageSt
 	if err != nil {
 		return err
 	}
-	return s.client.Set(context.Background(), s.opts.isrStateKey(bundleRoot, pagePath), encoded, s.opts.StateTTL).Err()
+	return s.client.Set(context.Background(), s.pageOptions(pagePath).isrStateKey(bundleRoot, pagePath), encoded, s.opts.StateTTL).Err()
 }
 
 // AcquireRefresh acquires a distributed refresh lease for the page.
@@ -169,22 +205,54 @@ func (s *ISRStore) AcquireRefresh(bundleRoot, pagePath string) (server.ISRRefres
 	if err != nil {
 		return nil, false, err
 	}
-	key := s.opts.isrLockKey(bundleRoot, pagePath)
+	opts := s.pageOptions(pagePath)
+	key := opts.isrLockKey(bundleRoot, pagePath)
 	acquired, err := s.client.SetNX(context.Background(), key, token, s.opts.LockTTL).Result()
 	if err != nil || !acquired {
 		return nil, acquired, err
 	}
 	return &refreshLease{
-		client: s.client,
-		key:    key,
-		token:  token,
+		client:   s.client,
+		key:      key,
+		token:    token,
+		opts:     opts,
+		page:     pagePath,
+		stateKey: opts.isrStateKey(bundleRoot, pagePath),
 	}, true, nil
 }
 
 type refreshLease struct {
-	client goredis.UniversalClient
-	key    string
-	token  string
+	client         goredis.UniversalClient
+	key            string
+	token          string
+	opts           Options
+	page, stateKey string
+}
+
+func refreshTTL(d time.Duration) int64 {
+	if d == 0 {
+		return 0
+	}
+	return max(1, d.Milliseconds())
+}
+
+func (l *refreshLease) PublishISR(staticDir, file string, body []byte, state server.ISRPageState) (server.ISRArtifactInfo, error) {
+	state.GeneratedAt = time.Now().UTC()
+	encoded, err := json.Marshal(cloneState(state))
+	if err != nil {
+		return server.ISRArtifactInfo{}, err
+	}
+	keys := []string{l.key, l.opts.isrArtifactBodyKey(staticDir, l.page, file),
+		l.opts.isrArtifactMetaKey(staticDir, l.page, file), l.stateKey}
+	ok, err := publishRefreshScript.Run(context.Background(), l.client, keys,
+		l.token, body, state.GeneratedAt.UnixNano(), encoded, refreshTTL(l.opts.ArtifactTTL), refreshTTL(l.opts.StateTTL)).Int()
+	if err != nil {
+		return server.ISRArtifactInfo{}, err
+	}
+	if ok != 1 {
+		return server.ISRArtifactInfo{}, errRefreshLeaseLost
+	}
+	return server.ISRArtifactInfo{ModTime: state.GeneratedAt}, nil
 }
 
 func (l *refreshLease) Release() error {

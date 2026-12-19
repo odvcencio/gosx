@@ -56,8 +56,8 @@ func (c *gosxGrammarCache) setBlob(data, embedded []byte) error {
 	var ranNow bool
 	c.once.Do(func() {
 		ranNow = true
-		c.blob = data
-		c.lang, c.err = loadGSXLanguageBlob(data)
+		c.blob = bytes.Clone(data)
+		c.lang, c.err = loadGSXLanguageBlob(c.blob)
 	})
 	if !ranNow {
 		if c.blob != nil && bytes.Equal(data, c.blob) {

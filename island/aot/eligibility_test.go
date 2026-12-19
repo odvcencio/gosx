@@ -565,3 +565,35 @@ func TestClassifyESModuleDuplicateSignalWithZeroInit(t *testing.T) {
 		t.Fatalf("Classify = %+v, want duplicate_name at signals index 2", r)
 	}
 }
+
+func TestEligibilityFloatFallsBackToESModule(t *testing.T) {
+	p := &program.Program{
+		Name:       "FloatFallback",
+		Nodes:      []program.Node{{Kind: program.NodeElement, Tag: "div", Children: []program.NodeID{1}}, {Kind: program.NodeExpr, Expr: 0}},
+		StaticMask: []bool{false, false},
+		Exprs:      []program.Expr{{Op: program.OpLitFloat, Type: program.TypeFloat, Value: "1.25"}},
+	}
+	contract, err := BuildESModuleContract("FloatFallback", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := NewUnit("FloatFallback", p, contract)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dom := Classify(u, ScalarDOMV1)
+	if dom.Eligible || dom.Profile != ScalarDOMV1 || dom.Reason != "type_unsupported" || dom.Table != "expressions" || dom.Index != 0 {
+		t.Fatalf("scalar DOM float fallback = %+v", dom)
+	}
+	esm := Classify(u, ESModuleV1)
+	if !esm.Eligible || esm.Profile != ESModuleV1 {
+		t.Fatalf("ES module fallback target = %+v", esm)
+	}
+	if _, err := EmitUnitESModule(u); err != nil {
+		t.Fatalf("emit ES module fallback target: %v", err)
+	}
+	if got := runESMMountedText(t, p, `{}`); got != "1.25" {
+		t.Fatalf("ES module float output = %q, want %q", got, "1.25")
+	}
+}

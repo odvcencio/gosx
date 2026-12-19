@@ -216,14 +216,19 @@ func TestEmitBooleanOrderAndLazyConditional(t *testing.T) {
 		root := addExpression(&u, program.OpCond, program.TypeInt, Int, "", predicate, 0, overflow)
 		units, roots = append(units, refreshUnit(t, u)), append(roots, root)
 	}
-	// The right boolean expression overflows; false && right must evaluate it
-	// just as the VM does, even though a Go boolean would short-circuit it.
+	// The right boolean expression overflows. The VM evaluates it only when
+	// the left operand does not already determine the result.
 	u, overflow := integerUnit(t, program.OpAdd, math.MaxInt32, 1)
 	right := addExpression(&u, program.OpEq, program.TypeBool, Bool, "", overflow, 0)
 	left := addExpression(&u, program.OpLitBool, program.TypeBool, Bool, "false")
 	root := addExpression(&u, program.OpAnd, program.TypeBool, Bool, "", left, right)
 	units, roots = append(units, refreshUnit(t, u)), append(roots, root)
 	root = addExpression(&u, program.OpOr, program.TypeBool, Bool, "", predicateTrue(&u), right)
+	units, roots = append(units, refreshUnit(t, u)), append(roots, root)
+	root = addExpression(&u, program.OpAnd, program.TypeBool, Bool, "", predicateTrue(&u), right)
+	units, roots = append(units, refreshUnit(t, u)), append(roots, root)
+	left = addExpression(&u, program.OpLitBool, program.TypeBool, Bool, "false")
+	root = addExpression(&u, program.OpOr, program.TypeBool, Bool, "", left, right)
 	units, roots = append(units, refreshUnit(t, u)), append(roots, root)
 	results := executeScalars(t, units, roots, 1)
 	for i := 0; i < 5; i++ {
@@ -236,8 +241,19 @@ func TestEmitBooleanOrderAndLazyConditional(t *testing.T) {
 			t.Fatalf("boolean %d: %+v", i, results[i])
 		}
 	}
-	if results[5].Status != 0 || results[5].Low != math.MaxInt32 || results[6].Status != statusIntegerDomain || results[7].Status != statusIntegerDomain || results[8].Status != statusIntegerDomain {
-		t.Fatalf("branch/eager results: %+v", results[5:])
+	for i, want := range map[int]bool{7: false, 8: true} {
+		reference := vm.NewVM(units[i].Program, nil).Eval(roots[i])
+		if reference.Truth() != want {
+			t.Fatalf("VM did not skip the unselected boolean operand in case %d", i)
+		}
+	}
+	if results[5].Status != 0 || results[5].Low != math.MaxInt32 ||
+		results[6].Status != statusIntegerDomain ||
+		results[7].Status != 0 || results[7].Flags != 0 ||
+		results[8].Status != 0 || results[8].Flags != 2 ||
+		results[9].Status != statusIntegerDomain || results[9].Pointer != 0 ||
+		results[10].Status != statusIntegerDomain || results[10].Pointer != 0 {
+		t.Fatalf("branch/lazy results: %+v", results[5:])
 	}
 }
 

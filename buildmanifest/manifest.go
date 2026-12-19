@@ -297,7 +297,7 @@ func Load(path string) (*Manifest, error) {
 		return nil, fmt.Errorf("validate build manifest %s: %w", path, err)
 	}
 	if err := manifest.ValidatePerfAssetUses(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("validate build manifest %s: %w", path, err)
 	}
 	return &manifest, nil
 }
