@@ -373,8 +373,12 @@ node scripts/scene3d-frame-evidence.mts "$out"
 ```
 
 The second command rechecks an extracted artifact against the current commit,
-including the raw intervals and the size of the drawing buffer. Each backend
-draws 49 objects at 640 × 360 while the camera moves. The first 90 frames
+including the raw intervals and the size of the drawing buffer. The material
+check uses physical lighting so the packed occlusion channel affects indirect
+diffuse light. It turns parallax off and back on, then checks that the original
+surface returns. The inspector stays open for all three captures.
+
+Each backend draws 49 objects at 640 × 360 while the camera moves. The first 90 frames
 warm the renderer. The next 1,800 frame intervals determine p95 and p99
 under the `scene3d` profile in `perf/budgets/default.json`. Use
 `--scale=3 --extra=1951` without `--release` to profile 2,000 objects at

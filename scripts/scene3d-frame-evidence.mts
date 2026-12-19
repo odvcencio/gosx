@@ -99,7 +99,10 @@ export function verifySceneFrameEvidence(out: string) {
       }
       if (mode === "surface") {
         assert.deepEqual(c.pixels, report.viewport);
+        assert.equal(c.lightModel, "physical");
         assert.ok(c.delta.pixels > 0 && c.delta.changed > c.delta.pixels * 0.02);
+        assert.equal(c.restored.pixels, c.delta.pixels);
+        assert.equal(c.restored.changed, 0, "Parallax did not restore the initial surface");
         if (backend === "webgpu") assert.equal(c.neuralBRDF, sha256(fs.readFileSync(model)));
         checkFrameWindow(c.timing, read(backend + "-intervals.json"), backend);
       } else if (mode === "textured") {

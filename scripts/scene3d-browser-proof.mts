@@ -141,6 +141,9 @@ function manifest(gpu: boolean, mode: Mode) {
         gizmoInputSignal: "$gizmoMode", gizmoOutputSignal: "$commit" } : {}),
       ...(mode === "drag" ? { dragToRotate: true, dragSignalNamespace: "$drag" } : {}),
       ...(solar ? { environment: { sky: { mode: "physical", turbidity: 4, sunDirection: { x: 0, y: 1, z: 0 }, neuralIBL: skyURL } } } : {}),
+      // The legacy ambient light is flat. Use indirect diffuse here so
+      // the packed red channel affects the same weave as roughness and height.
+      ...(mode === "surface" && !movers ? { environment: { lightModel: "physical" } } : {}),
       inspector: surface && !movers,
       ...(surface && passes ? { postEffects: movers ? [{ kind: "motionBlur", strength: 0.8 }] : [
         { kind: "taa" },
@@ -736,11 +739,22 @@ async function surface(page: any, evidence: any, backend: string) {
   if (passes) {
     evidence.inspectedEffects = await switchEffects(false);
     assert.ok(evidence.inspectedEffects > 0);
+    // A static surface can still present the last filtered frame as the
+    // effects switch off. Render the unfiltered view from the same pose.
+    const cam = await page.evaluate(() => (window as any).probe.h.getCamera());
+    const move = (x: number) => presentChange(page, () => page.evaluate((camera: any) =>
+      (window as any).probe.h.setCamera(camera), { ...cam, x }));
+    await move(cam.x + 0.01);
+    await move(cam.x);
   }
   if (passes && backend === "webgpu") {
     // Leave the live panel's backdrop blur, scroll bar and shadow outside the proof.
     const clean = () => page.screenshot({ clip: { x: 128 * scale, y: 72 * scale, width: 160 * scale, height: 216 * scale } });
     await probeBuffers(page, clean, evidence);
+  }
+  if (evidence.mode === "surface") {
+    evidence.lightModel = await page.evaluate(() => (window as any).probe.mount.__gosxScene3DState.environment.lightModel);
+    assert.equal(evidence.lightModel, "physical");
   }
   const a = await capture();
   if (out) await page.screenshot({ path: path.join(out, backend + "-inspector.png") });
@@ -788,9 +802,17 @@ async function surface(page: any, evidence: any, backend: string) {
   await presentChange(page, () => control.evaluate((el: HTMLInputElement) => {
     el.value = "0.07";
     el.dispatchEvent(new Event("input", { bubbles: true }));
+  }));
+  // Compare with the same panel open so its shadow cannot affect the crop.
+  if (evidence.mode === "surface") {
+    const restored = await diff(image, (await capture()).toString("base64"));
+    evidence.restored = restored;
+    assert.equal(restored.changed, 0, "Restoring parallax must reproduce the original surface");
+  }
+  await control.evaluate((el: HTMLInputElement) => {
     const top = el.closest('[aria-label="Scene3D inspector"]')?.querySelector("details");
     if (top) top.open = false;
-  }));
+  });
   if (passes) assert.equal(await switchEffects(true), evidence.inspectedEffects);
   if (passes && backend === "webgpu") {
     // Static scenes do not continuously render. Advance a real camera
