@@ -155,23 +155,19 @@
     const times = ch.times, values = ch.values, width = ch.width;
     const cubic = ch.interp === 2, stride = cubic ? width * 3 : width, off = cubic ? width : 0;
     const last = times.length - 1;
-    if (last < 1 || time <= times[0]) {
-      for (let k = 0; k < width; k++) out[k] = values[off + k];
+    const first = last < 1 || time <= times[0], end = time >= times[last];
+    const i = first ? 0 : end ? last : agSeek(ch, time);
+    const s0 = i * stride + off;
+    if (first || end || ch.interp === 1) {
+      // Clamped and STEP keys bypass interpolation. Normalize rotations here
+      // too, before a full-weight layer copies them into the local pose.
+      for (let k = 0; k < width; k++) out[k] = values[s0 + k];
+      if (ch.code === 1) agNormalizeQuat(out, 0);
       return;
     }
-    if (time >= times[last]) {
-      const start = last * stride + off;
-      for (let k = 0; k < width; k++) out[k] = values[start + k];
-      return;
-    }
-    const i = agSeek(ch, time);
     const t0 = times[i], t1 = times[i + 1], dt = t1 - t0;
     const u = dt > 0 ? (time - t0) / dt : 0;
-    const s0 = i * stride + off, s1 = (i + 1) * stride + off;
-    if (ch.interp === 1) {
-      for (let k = 0; k < width; k++) out[k] = values[s0 + k];
-      return;
-    }
+    const s1 = s0 + stride;
     if (cubic) {
       const u2 = u * u, u3 = u2 * u;
       const h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u, h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;

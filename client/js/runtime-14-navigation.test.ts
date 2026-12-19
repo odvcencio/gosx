@@ -1647,6 +1647,56 @@ test("navigation runtime aborts stale fetches and lets the newest navigation win
   assert.equal(env.context.__gosx.navigation.getFetchEpoch().applied, 2);
 });
 
+test("without AbortController a late navigation cannot change the committed page", async () => {
+  const slowURL = "http://localhost:3000/slow";
+  const fastURL = "http://localhost:3000/fast";
+  let releaseSlow!: () => void;
+  const env = createContext({
+    fetchRoutes: {
+      [slowURL]: () => new Promise(resolve => {
+        releaseSlow = () => resolve({ text: "Slow", url: slowURL });
+      }),
+      [fastURL]: { text: "Fast", url: fastURL },
+    },
+    parseHTML(title: string) {
+      const main = new FakeElement("main", null);
+      main.id = title.toLowerCase();
+      return buildNavigatedDocument({ title, bodyNodes: [main] });
+    },
+  });
+  env.context.AbortController = undefined;
+  const history: string[] = [];
+  env.context.history = {
+    pushState(_state: any, _title: string, url: string) {
+      history.push(String(url));
+      env.context.location.href = String(url);
+    },
+    replaceState() { assert.fail("neither navigation requests replacement"); },
+  };
+  runScript(navigationSource, env.context, "navigation_runtime.js");
+  const nav = env.context.__gosx.navigation;
+  const slow = nav.navigate(slowURL);
+  const fast = nav.navigate(fastURL);
+  assert.equal(nav.getState().pendingURL, fastURL);
+  assert.equal(await fast, true);
+  const focused = env.document.activeElement;
+  assert.equal(focused.id, "fast");
+  releaseSlow();
+  assert.equal(await slow, false);
+  await flushAsyncWork();
+  assert.deepEqual(history, [fastURL]);
+  assert.equal(env.context.location.href, fastURL);
+  assert.equal(env.document.title, "Fast");
+  assert.equal(env.document.activeElement, focused);
+  assert.equal(env.scrollCalls.length, 1);
+  assert.equal(nav.getState().phase, "idle");
+  assert.equal(nav.getState().pendingURL, "");
+  assert.equal(nav.getFetchEpoch().applied, 2);
+  assert.equal(env.document.querySelector("[data-gosx-announcer]").textContent, "Fast");
+  assert.deepEqual(env.document.dispatchedEvents.filter((e: any) => e.type === "gosx:navigate")
+    .map((e: any) => e.detail.url), [fastURL]);
+});
+
 test("same-target pending navigations share one fetch and let the newest caller apply", async () => {
   class TestAbortSignal {
     constructor() {

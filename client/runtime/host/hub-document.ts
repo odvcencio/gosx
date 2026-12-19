@@ -108,12 +108,17 @@
         if (value.version === lastVersion && value.text !== serverText) return;
         if (encoder.encode(value.text).byteLength > config.maxTextBytes) return;
         const changed = value.text !== serverText;
+        const duplicate = value.version === lastVersion && !changed;
         version = value.version; lastVersion = version; serverText = value.text;
         text("version", version);
         // A delayed acknowledgement or a remote edit cannot erase newer local
         // input. Rebase its next submission onto the authoritative version.
         if (composing || (dirty && source.value !== value.text)) {
-          sent = null; scheduleEdit(); status("pending"); return;
+          // Repeated sync snapshots must not release an outstanding edit guard.
+          // On reconnect sent is null, so the baseline snapshot still schedules
+          // the locally retained draft for replay.
+          if (!duplicate || !sent) { sent = null; scheduleEdit(); }
+          status("pending"); return;
         }
         dirty = false; sent = null;
         if (editTimer != null) clearTimeout(editTimer);

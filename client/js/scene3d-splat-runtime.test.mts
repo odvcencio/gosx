@@ -267,3 +267,48 @@ test('splat controller loads trained lighting once and cancels obsolete model re
     runtime.__gosx_scene3d_splat_relight_api = oldRelight;
   }
 });
+
+test('disposes a renderer and skips drawing when deferred model relighting loses node ownership', async () => {
+  const global = globalThis as any;
+  const hadWindow = Object.prototype.hasOwnProperty.call(global, 'window');
+  const oldWindow = global.window;
+  const runtime = oldWindow ?? global;
+  const oldML = runtime.__gosx_scene3d_neural_mll_api;
+  const oldRelight = runtime.__gosx_scene3d_splat_relight_api;
+  global.window = runtime;
+  try {
+    for (const action of ['remove', 'replace', 'dispose'] as const) {
+      let startLoading!: () => void, finishLoading!: () => void;
+      const loadingStarted = new Promise<void>((resolve) => { startLoading = resolve; });
+      const deferredLoading = new Promise<void>((resolve) => { finishLoading = resolve; });
+      runtime.__gosx_scene3d_splat_relight_api = {};
+      runtime.__gosx_scene3d_neural_mll_api = {
+        async loadMLShaderBytes() { startLoading(); await deferredLoading; return new Uint8Array([1, 2, 3]); },
+      };
+      let created = 0, rendered = 0, disposed = 0;
+      const controller = new Scene3DSplatController({
+        device: {}, fetchFn: async () => response(),
+        createWebGPURenderer: () => {
+          created++;
+          return { render() { rendered++; }, setRelighting() { return true; }, dispose() { disposed++; } };
+        },
+      });
+      const node = { id: `deferred-${action}`, src: `/${action}.ply`, relight: { model: '/deferred.mll' } };
+      controller.upsertNode(node);
+      const rendering = controller.render(camera, {});
+      await loadingStarted;
+      if (action === 'remove') controller.removeNode(node.id);
+      else if (action === 'replace') controller.upsertNode({ ...node, src: '/replacement.ply' });
+      else controller.dispose();
+      finishLoading();
+      await rendering;
+      assert.deepEqual({ created, rendered, disposed }, { created: 1, rendered: 0, disposed: 1 }, `${action} must release the stale pass without drawing it`);
+      controller.dispose();
+    }
+  } finally {
+    runtime.__gosx_scene3d_neural_mll_api = oldML;
+    runtime.__gosx_scene3d_splat_relight_api = oldRelight;
+    if (hadWindow) global.window = oldWindow;
+    else delete global.window;
+  }
+});

@@ -172,7 +172,7 @@ test("1. RenderGraph DAG compiles topological order, prunes dead passes, detects
     outputs: ["backbuffer"],
   }, 1280, 720);
 
-  assert.deepEqual(Array.from(plan.orderedPasses, (p) => p.pass.name), ["gbuffer", "blur-h", "blur-v", "composite"]);
+  assert.deepEqual(Array.from(plan.orderedPasses, (p: {pass: {name: string}}) => p.pass.name), ["gbuffer", "blur-h", "blur-v", "composite"]);
   assert.deepEqual(Array.from(plan.prunedPasses), ["dead-pass"]);
   assert.equal(api.validateAcyclicOrder(plan), true);
 
@@ -209,6 +209,67 @@ test("1. RenderGraph DAG compiles topological order, prunes dead passes, detects
   exec.dispose();
   assert.equal(exec.isDisposed(), true);
   assert.equal(calls.destroyed.length, 6, "dispose destroys all owned textures");
+});
+
+test("RenderGraph orders ready ties, prunes dead branches, and tracks shared-resource lifetimes", () => {
+  const { ctx, device } = loadWaveCContext();
+  const api = ctx.window.__gosx_scene3d_rendergraph_wgpu_api;
+  const spec = {
+    targets: [
+      { name: "shared", kind: "storage", format: "rgba16float", width: 64, height: 64 },
+      { name: "branch-a", kind: "storage", format: "rgba16float", width: 64, height: 64 },
+      { name: "branch-b", kind: "storage", format: "rgba16float", width: 64, height: 64 },
+      { name: "result", format: "rgba16float", lifetime: "external", width: 64, height: 64 },
+      { name: "dead", kind: "storage", format: "rgba16float", width: 64, height: 64 },
+      { name: "reuse-a", kind: "storage", format: "rgba32float", width: 32, height: 32 },
+      { name: "reuse-b", kind: "storage", format: "rgba32float", width: 32, height: 32 },
+    ],
+    passes: [
+      { name: "branch-b", kind: "compute", edges: [{ target: "shared", access: "read" }, { target: "branch-b", access: "write" }] },
+      { name: "reuse-second", kind: "compute", sideEffect: true, dependsOn: ["reuse-first"], edges: [{ target: "reuse-b", access: "write" }] },
+      { name: "dead-branch", kind: "compute", edges: [{ target: "dead", access: "write" }] },
+      { name: "shared-source", kind: "compute", edges: [{ target: "shared", access: "write" }] },
+      { name: "branch-a", kind: "compute", edges: [{ target: "shared", access: "read" }, { target: "branch-a", access: "write" }] },
+      { name: "join", kind: "compute", edges: [{ target: "branch-a", access: "read" }, { target: "branch-b", access: "read" }, { target: "result", access: "write" }] },
+      { name: "reuse-first", kind: "compute", sideEffect: true, edges: [{ target: "reuse-a", access: "write" }] },
+    ],
+    outputs: ["result"],
+  };
+  const plan = api.compile(spec, 64, 64);
+  const order = Array.from(plan.orderedPasses, (p: {pass: {name: string}}) => p.pass.name);
+  const position = Object.fromEntries(order.map((name, index) => [name, index]));
+
+  assert.deepEqual(Array.from(plan.prunedPasses), ["dead-branch"]);
+  assert.ok(position["shared-source"] < position["branch-b"]);
+  assert.ok(position["shared-source"] < position["branch-a"]);
+  assert.ok(position["branch-b"] < position["join"]);
+  assert.ok(position["branch-a"] < position["join"]);
+  assert.ok(position["branch-b"] < position["branch-a"], "equally-ready fanout readers retain their declared tie order");
+
+  const lifetimeByName = Object.fromEntries(plan.lifetimes.map((l: {name: string}) => [l.name, l]));
+  assert.deepEqual([lifetimeByName.shared.firstPass, lifetimeByName.shared.lastPass], [
+    position["shared-source"], Math.max(position["branch-a"], position["branch-b"]),
+  ]);
+  assert.deepEqual([lifetimeByName["branch-a"].firstPass, lifetimeByName["branch-a"].lastPass], [position["branch-a"], position.join]);
+  assert.deepEqual([lifetimeByName["branch-b"].firstPass, lifetimeByName["branch-b"].lastPass], [position["branch-b"], position.join]);
+  assert.notEqual(lifetimeByName.shared.aliasedSlot, lifetimeByName["branch-a"].aliasedSlot);
+  assert.notEqual(lifetimeByName["branch-a"].aliasedSlot, lifetimeByName["branch-b"].aliasedSlot);
+  assert.equal(lifetimeByName["reuse-a"].aliasedSlot, lifetimeByName["reuse-b"].aliasedSlot);
+  assert.ok(lifetimeByName["reuse-a"].lastPass < lifetimeByName["reuse-b"].firstPass);
+  const exec = api.createExecutor(device, plan);
+  assert.equal(exec.getTexture("reuse-a").id, exec.getTexture("reuse-b").id);
+  exec.dispose();
+
+  const cycleTargets = [
+    { name: "cycle-x", kind: "storage", format: "rgba16float", width: 64, height: 64 },
+    { name: "cycle-y", kind: "storage", format: "rgba16float", width: 64, height: 64 },
+  ];
+  const cyclePasses = [
+    { name: "dead-cycle-a", kind: "compute", edges: [{ target: "cycle-y", access: "read" }, { target: "cycle-x", access: "write" }] },
+    { name: "dead-cycle-b", kind: "compute", edges: [{ target: "cycle-x", access: "read" }, { target: "cycle-y", access: "write" }] },
+  ];
+  assert.throws(() => api.compile({ ...spec, targets: [...spec.targets, ...cycleTargets], passes: [...spec.passes, ...cyclePasses] }, 64, 64), /cycle/,
+    "a disconnected cycle must fail even when all of its passes would be pruned");
 });
 
 function renderDescriptor(record: { passDesc: {

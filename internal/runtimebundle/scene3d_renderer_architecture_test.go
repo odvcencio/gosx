@@ -3,8 +3,10 @@ package runtimebundle
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -131,45 +133,40 @@ func TestHDRDecoderOwnership(t *testing.T) {
 func TestRendererChunkRoleContractRejectsSpoofedRoster(t *testing.T) {
 	_, baseline := loadRendererArchitectureBaseline(t)
 	sourceSet := baseline.SourceSets["webgpu"]
+	checkRejection := func(set rendererSourceSetBaseline, reason string) {
+		t.Helper()
+		if err := validateRendererChunkRoles("webgpu", set); err == nil || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("want rejection containing %q, got %v", reason, err)
+		}
+	}
+	duplicate := cloneRendererSourceSet(sourceSet)
+	duplicate.Sources = append(duplicate.Sources, duplicate.Sources[0])
+	checkRejection(duplicate, "repeats governed source")
 
 	invented := cloneRendererSourceSet(sourceSet)
 	invented.ChunkSourceRoles["bootstrap-src/26e-feature-scene3d-webgpu-prefix.ts"] = "invented-role"
-	if err := validateRendererChunkRoles("webgpu", invented); err == nil || !strings.Contains(err.Error(), "unknown governed role") {
-		t.Fatalf("invented role was not rejected correctly: %v", err)
-	}
+	checkRejection(invented, "unknown governed role")
 
 	swapped := cloneRendererSourceSet(sourceSet)
 	swapped.ChunkSourceRoles["bootstrap-src/26e-feature-scene3d-webgpu-prefix.ts"] = "backend-support"
-	if err := validateRendererChunkRoles("webgpu", swapped); err == nil || !strings.Contains(err.Error(), "not authorized") {
-		t.Fatalf("swapped role was not rejected correctly: %v", err)
-	}
+	checkRejection(swapped, "not authorized")
 
 	stale := cloneRendererSourceSet(sourceSet)
 	stale.ChunkSourceRoles["bootstrap-src/not-in-roster.ts"] = "governed-renderer"
-	if err := validateRendererChunkRoles("webgpu", stale); err == nil || !strings.Contains(err.Error(), "must exactly match") {
-		t.Fatalf("stale role key was not rejected correctly: %v", err)
-	}
+	checkRejection(stale, "must exactly match")
 
 	camouflaged := cloneRendererSourceSet(sourceSet)
 	extra := "bootstrap-src/26e2-feature-scene3d-webgpu-core.ts"
 	camouflaged.ChunkSources = append(camouflaged.ChunkSources, extra)
 	camouflaged.ChunkSourceRoles[extra] = "backend-support"
-	if err := validateRendererChunkRoles("webgpu", camouflaged); err == nil || !strings.Contains(err.Error(), "not authorized") {
-		t.Fatalf("coordinated output/manifest/contract camouflage was not rejected correctly: %v", err)
-	}
+	checkRejection(camouflaged, "not authorized")
 }
 
-func cloneRendererSourceSet(sourceSet rendererSourceSetBaseline) rendererSourceSetBaseline {
-	clone := rendererSourceSetBaseline{
-		Chunk:            sourceSet.Chunk,
-		ChunkSources:     append([]string(nil), sourceSet.ChunkSources...),
-		ChunkSourceRoles: map[string]string{},
-		Sources:          append([]string(nil), sourceSet.Sources...),
-	}
-	for source, role := range sourceSet.ChunkSourceRoles {
-		clone.ChunkSourceRoles[source] = role
-	}
-	return clone
+func cloneRendererSourceSet(s rendererSourceSetBaseline) rendererSourceSetBaseline {
+	s.ChunkSources = slices.Clone(s.ChunkSources)
+	s.Sources = slices.Clone(s.Sources)
+	s.ChunkSourceRoles = maps.Clone(s.ChunkSourceRoles)
+	return s
 }
 
 func validateRendererChunkRoles(backend string, sourceSet rendererSourceSetBaseline) error {
@@ -191,6 +188,9 @@ func validateRendererChunkRoles(backend string, sourceSet rendererSourceSetBasel
 	}
 	governed := map[string]bool{}
 	for _, source := range sourceSet.Sources {
+		if governed[source] {
+			return fmt.Errorf("%s repeats governed source %s", sourceSet.Chunk, source)
+		}
 		governed[source] = true
 	}
 	for _, source := range sourceSet.ChunkSources {

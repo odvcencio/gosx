@@ -266,6 +266,58 @@ test("a worker crash after mount is reported and ends the worker", async () => {
   assert.equal(page.docEvents.at(-1).type, "gosx:engine:worker-error");
 });
 
+type TestWorker = FakeWorker & {
+  terminated: boolean;
+  onmessage: (event: { data: object }) => void;
+  onerror: (event: { message: string; preventDefault(): void }) => void;
+};
+
+test("a pre-mount worker failure falls back and ignores a delayed boot reply", async () => {
+  const page = bootPage();
+  const fallback = fakeFallback();
+  const resolved = page.host.resolve(ENTRY, {}, fallback);
+  await tick();
+  const workers = (FakeWorker as typeof FakeWorker & {all: TestWorker[]}).all;
+  const worker = workers[0]!;
+  const lateMessage = worker.onmessage;
+  worker.onerror({ message: "failed before mount", preventDefault() {} });
+  const out = await resolved;
+  assert.equal(worker.terminated, true);
+  assert.equal(fallback.calls.length, 1);
+  lateMessage({ data: { t: "booted", v: 1 } });
+  const ctx: { threadMode?: string; threadFallbackReason?: string } = {};
+  out.factory(ctx);
+  assert.equal(ctx.threadMode, "main");
+  assert.equal(ctx.threadFallbackReason, "worker-script-error");
+});
+
+test("a mounted worker can be explicitly restarted and rejects delayed messages from its crash", async () => {
+  const page = bootPage();
+  const { worker: deadWorker } = await mounted(page);
+  const lateMessage = deadWorker.onmessage;
+  deadWorker.onerror({ message: "canvas worker failed", preventDefault() {} });
+  assert.equal(deadWorker.terminated, true);
+  assert.equal(page.issues.at(-1).code, "worker-crashed");
+
+  const restarted = page.host.resolve(ENTRY, {}, fakeFallback());
+  await tick();
+  const workers = (FakeWorker as typeof FakeWorker & {all: TestWorker[]}).all;
+  const worker = workers[1]!;
+  worker.say({ t: "booted", v: 1 });
+  const out = await restarted;
+  const ctx = fakeCtx();
+  const handleP = out.factory(ctx);
+  await tick();
+  worker.say({ t: "mounted" });
+  const handle = await handleP;
+  const issuesBeforeLateMessage = page.issues.length;
+  lateMessage({ data: { t: "fatal", code: "late-old-worker", message: "stale failure" } });
+  assert.equal(page.issues.length, issuesBeforeLateMessage);
+  assert.deepEqual(Array.from(page.host.ids()), [ENTRY.id]);
+  assert.equal(worker.terminated, false);
+  handle.dispose();
+});
+
 test("signal batches arrive as transferred bytes and apply through the context", async () => {
   const page = bootPage();
   const { worker, ctx } = await mounted(page);

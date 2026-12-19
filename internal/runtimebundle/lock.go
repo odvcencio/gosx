@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // LockPath is relative to the GoSX module root.
@@ -16,8 +17,9 @@ const LockPath = "client/runtime/bundle.lock.json"
 
 // BundleLock records the complete inventory of browser build outputs.
 type BundleLock struct {
-	Version int          `json:"version"`
-	Outputs []LockOutput `json:"outputs"`
+	Version int               `json:"version"`
+	Outputs []LockOutput      `json:"outputs"`
+	Inputs  map[string]string `json:"inputs,omitempty"`
 }
 
 // LockOutput describes one uncompressed output and its optional wire encodings.
@@ -43,7 +45,24 @@ func bundleLock(dir string) ([]byte, error) {
 // bundleLockWith renders the lock. compiled holds bundles already built in
 // this run; a bundle missing from it is built here.
 func bundleLockWith(dir, minifier string, debugSourcemaps bool, compiled map[string]builtBundle) ([]byte, error) {
-	lock := BundleLock{Version: 1}
+	lock := BundleLock{Version: 1, Inputs: make(map[string]string)}
+	// Multiple chunks can consume the same source. Record each input once,
+	// so --check can attribute changes without access to a Git checkout.
+	for _, group := range [][]output{outputs, inlineAssets} {
+		for _, entry := range group {
+			for _, src := range entry.sources {
+				rel := filepath.ToSlash(filepath.Join("client/js", src.rel))
+				if _, ok := lock.Inputs[rel]; ok {
+					continue
+				}
+				data, err := os.ReadFile(filepath.Join(dir, src.rel))
+				if err != nil {
+					return nil, err
+				}
+				lock.Inputs[rel] = digest(data)
+			}
+		}
+	}
 	addBuilt := func(name string, data []byte) {
 		sum := sha256.Sum256(data)
 		lock.Outputs = append(lock.Outputs, LockOutput{
@@ -126,7 +145,7 @@ func updateBundleLockWith(dir string, check bool, minifier string, debugSourcema
 		return generateRuntimePaths(dir, want, check)
 	}
 	if check {
-		return fmt.Errorf("runtime bundle lock is stale: %s; run go run ./cmd/buildbootstrap", path)
+		return staleLockError(path, got, want)
 	}
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -138,4 +157,47 @@ func updateBundleLockWith(dir string, check bool, minifier string, debugSourcema
 		return err
 	}
 	return generateRuntimePaths(dir, want, check)
+}
+
+// Report inputs and compiled outputs independently. A source comment can
+// change an input digest without changing the minified output.
+func staleLockError(path string, got, want []byte) error {
+	var before, after BundleLock
+	var changed, inputs []string
+	if json.Unmarshal(got, &before) == nil && json.Unmarshal(want, &after) == nil {
+		for name, hash := range after.Inputs {
+			if before.Inputs[name] != hash {
+				inputs = append(inputs, name)
+			}
+		}
+		for name := range before.Inputs {
+			if _, ok := after.Inputs[name]; !ok {
+				inputs = append(inputs, name)
+			}
+		}
+		sort.Strings(inputs)
+		prior := make(map[string]LockOutput)
+		for _, o := range before.Outputs {
+			prior[o.Path] = o
+		}
+		for _, o := range after.Outputs {
+			if prior[o.Path] != o {
+				changed = append(changed, o.Path)
+			}
+			delete(prior, o.Path)
+		}
+		for name := range prior {
+			changed = append(changed, name)
+		}
+		sort.Strings(changed)
+	}
+	var message strings.Builder
+	fmt.Fprintf(&message, "runtime bundle lock is stale: %s", path)
+	if len(inputs) != 0 {
+		fmt.Fprintf(&message, "\nchanged sources: %s", strings.Join(inputs, ", "))
+	}
+	if len(changed) != 0 {
+		fmt.Fprintf(&message, "\nchanged outputs: %s\nrecheck client/js/testdata/perf-loader with go test ./island -run '^TestPerfLoaderCorpus$'", strings.Join(changed, ", "))
+	}
+	return fmt.Errorf("%s\nrun make build-bootstrap", message.String())
 }

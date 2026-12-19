@@ -441,22 +441,33 @@ test("5. WebGL2 Parity Helpers: Shadow Atlas, MSAA resolve & 16-sampler Detail+I
 
   // 5b. WebGL2 shadow atlas planning & FBO helper.
   const glCalls = { rbs: [], blits: [], viewports: [], scissors: [], uniforms: [] };
+  let read: unknown = null, draw: unknown = null;
+  const offscreenDraws: unknown[] = [];
   const gl = {
     FRAMEBUFFER: 0x8D40, READ_FRAMEBUFFER: 0x8CA8, DRAW_FRAMEBUFFER: 0x8CA9,
+    READ_FRAMEBUFFER_BINDING: 0x8CAA, DRAW_FRAMEBUFFER_BINDING: 0x8CA6,
     RENDERBUFFER: 0x8D41, MAX_SAMPLES: 0x8D57, RGBA16F: 0x881A, RGBA8: 0x8058,
     DEPTH_COMPONENT24: 0x81A6, DEPTH_COMPONENT: 0x1902, UNSIGNED_INT: 0x1405,
     TEXTURE_2D: 0x0DE1, TEXTURE_MIN_FILTER: 0x2801, TEXTURE_MAG_FILTER: 0x2800,
     TEXTURE_WRAP_S: 0x2802, TEXTURE_WRAP_T: 0x2803, NEAREST: 0x2600, CLAMP_TO_EDGE: 0x812F,
     COLOR_ATTACHMENT0: 0x8CE0, COLOR_ATTACHMENT1: 0x8CE1, DEPTH_ATTACHMENT: 0x8D00,
     COLOR_BUFFER_BIT: 0x4000, DEPTH_BUFFER_BIT: 0x0100, SCISSOR_TEST: 0x0C11, NONE: 0,
-    getParameter(p) { return p === 0x8D57 ? 4 : 16; },
+    getParameter(p) {
+      if (p === this.READ_FRAMEBUFFER_BINDING) return read;
+      if (p === this.DRAW_FRAMEBUFFER_BINDING) return draw;
+      return p === this.MAX_SAMPLES ? 4 : 16;
+    },
     createFramebuffer() { return { id: "fbo" }; },
     deleteFramebuffer() {},
     createRenderbuffer() { return { id: "rb" }; },
     deleteRenderbuffer() {},
     createTexture() { return { id: "tex" }; },
     deleteTexture() {},
-    bindFramebuffer() {},
+    bindFramebuffer(target: number, framebuffer: unknown) {
+      if (target !== this.DRAW_FRAMEBUFFER) read = framebuffer;
+      if (target !== this.READ_FRAMEBUFFER) draw = framebuffer;
+    },
+    drawArrays() { offscreenDraws.push(draw); },
     bindRenderbuffer() {},
     bindTexture() {},
     texImage2D() {},
@@ -498,8 +509,23 @@ test("5. WebGL2 Parity Helpers: Shadow Atlas, MSAA resolve & 16-sampler Detail+I
   assert.equal(glCalls.rbs.length, 3); // color + specular + depth
   assert.equal(glCalls.rbs[0].fmt, gl.RGBA16F);
   assert.equal(glCalls.rbs[2].fmt, gl.DEPTH_COMPONENT24);
-  assert.equal(msaa.resolve({ fbo: { id: "target" }, specularTex: { id: "spec" }, depthTex: { id: "depth" }, width: 800, height: 600 }, true), true);
+  const source = { id: "read" }, offscreen = { id: "offscreen" };
+  const target = { fbo: { id: "target" }, specularTex: { id: "spec" }, depthTex: { id: "depth" }, width: 800, height: 600 };
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, source);
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, offscreen);
+  assert.equal(msaa.resolve(target, true), true);
   assert.equal(glCalls.blits.length, 3); // color0 + specular1 + depth
+  gl.drawArrays();
+  assert.equal(offscreenDraws[0], offscreen);
+  assert.equal(read, source);
+  gl.blitFramebuffer = () => {
+    assert.equal(read, fboInfo.framebuffer);
+    assert.equal(draw, target.fbo);
+    throw new Error("interrupted blit");
+  };
+  assert.throws(() => msaa.resolve(target), /interrupted blit/);
+  assert.equal(draw, offscreen);
+  assert.equal(read, source);
   msaa.dispose();
 
   // 5d. 16-sampler budget arbitration when Detail + IBL + Shadows coexist.

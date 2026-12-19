@@ -312,8 +312,13 @@ func TestCheckReportsStaleWhenASourceChanges(t *testing.T) {
 	if err == nil {
 		t.Fatal("--check passed after a source file changed")
 	}
-	if !strings.Contains(err.Error(), "lock is stale") {
-		t.Errorf("--check does not report the stale lock; got: %v", err)
+	for _, part := range []string{"lock is stale", "bootstrap-src/20-body.js", "fixture-large.js", "client/js/testdata/perf-loader"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("missing %q in %v", part, err)
+		}
+	}
+	if strings.Contains(err.Error(), "fixture-small.js") {
+		t.Errorf("unaffected bundle reported as stale: %v", err)
 	}
 
 	// A rebuild must clear it. This is the second half of the contract: the gate

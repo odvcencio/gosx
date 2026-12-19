@@ -343,7 +343,7 @@ export class Scene3DSplatController {
       if (!runtime.__gosx_scene3d_splat_relight_api) {
         await runtime.__gosx_scene3d_api?.ensureLazyChunkLoaded?.('neural-ml');
       }
-      if (request.signal.aborted) return;
+      if (this.disposed || request.signal.aborted || entry.pass !== pass) return;
       const bytes = await runtime.__gosx_scene3d_neural_mll_api.loadMLShaderBytes(cfg.model.trim(), request.signal, this.fetchFn);
       if (this.disposed || request.signal.aborted || entry.pass !== pass) return;
       if (!pass.setRelighting(bytes, cfg)) throw new Error('Splat relighting unavailable');

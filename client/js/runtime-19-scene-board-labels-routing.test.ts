@@ -13,6 +13,7 @@ const path = require("node:path");
 const {
   flushAsyncWork,
   goBoardBundleRectsJSON,
+  callsOfType,
   mainRenderPasses,
   loadBoardLabels,
   makeBoardHost,
@@ -343,6 +344,74 @@ test("canvas2d surface with the webgpu flag mounts through 16a: RAF drives rende
   assert.equal(html.style.pointerEvents, "auto");
   assert.equal(html.innerHTML, '<h1 contenteditable data-studio-field="home.hero.headline">Hi</h1>');
   assert.equal(html.textContent, "Hi");
+});
+
+test("board labels follow the same corner through clipping, device scaling and painter replacement", async () => {
+  const bundle = JSON.parse(goBoardBundleRectsJSON);
+  const { minX: x, minY: y } = bundle.objects[0].bounds;
+  bundle.labels = [{ position: { x, y }, font: "10px monospace", text: "Corner" }];
+  const renderJSON = () => JSON.stringify(bundle);
+  const gpu = await createCanvasBoardRoutingHarness({ renderJSON });
+  gpu.env.context.devicePixelRatio = 1;
+  await gpu.mount();
+  async function frame() {
+    gpu.raf.flush(16);
+    await flushAsyncWork();
+  }
+  await frame();
+  const layer = gpu.labelLayer(), span = layer.childNodes[0];
+  assert.match(layer.style.cssText, /overflow:hidden/);
+  assert.equal(span.textContent, "Corner");
+  assert.notEqual(layer.getAttribute("aria-hidden"), "true");
+  assert.notEqual(span.getAttribute("aria-hidden"), "true");
+
+  // At 638 CSS pixels the text straddles the right edge. Only a distant
+  // anchor should hide the entire label.
+  Object.assign(bundle.camera, { x: -408, y: -8, z: .75 });
+  await frame();
+  assert.equal(span.style.transform, "translate(638px,208px)");
+  assert.notEqual(span.style.display, "none");
+  bundle.camera.x = -1200;
+  await frame();
+  assert.equal(span.style.display, "none");
+  bundle.camera.x = -16;
+  await frame();
+  assert.notEqual(span.style.display, "none");
+  assert.equal(span.style.transform, "translate(344px,208px)");
+
+  // Change only device scale. Project the same corner using the BoardFill
+  // matrix sent to the GPU, then convert its clip coordinates to CSS pixels.
+  const before = gpu.fake.state.writeBufferCalls.length;
+  gpu.env.context.devicePixelRatio = 2;
+  await frame();
+  assert.equal(gpu.canvas.width, 1280);
+  assert.equal(gpu.canvas.height, 960);
+  assert.equal(span.style.transform, "translate(344px,208px)");
+  const uploads = gpu.fake.state.writeBufferCalls.slice(before);
+  const frameUniforms = uploads.find((call: any) => call.data?.length === 40)?.data;
+  assert.ok(frameUniforms, "device scale change refreshes the frame uniforms");
+  assert.deepEqual([frameUniforms[36], frameUniforms[37]], [1280, 960], "screen effects still use physical pixels");
+  const mvp = uploads.find((call: any) => call.data?.length === 32)?.data;
+  assert.ok(mvp, "BoardFill matrix uploaded");
+  const cornerX = Math.round(320 * (1 + mvp[0] * x + mvp[12]));
+  const cornerY = Math.round(240 * (1 - mvp[5] * y - mvp[13]));
+  gpu.feature.disposePage();
+  assert.equal(gpu.labelLayer(), null);
+  assert.equal(gpu.mountParent.contains(span), false);
+
+  // A new page can mount a 2D canvas in place of the WebGPU surface.
+  const painter = await createCanvasBoardRoutingHarness({ flag: false, renderJSON });
+  painter.env.context.devicePixelRatio = 2;
+  await painter.mount();
+  painter.raf.flush(16);
+  await flushAsyncWork();
+  assert.equal(painter.labelLayer(), null);
+  const text = callsOfType(painter.ctx2d, "fillText");
+  assert.equal(text.length, 1);
+  assert.equal(text[0].text, "Corner");
+  assert.deepEqual([text[0].x, text[0].y], [344, 216]); // baseline, 8px below the DOM top
+  assert.deepEqual([cornerX, cornerY], [text[0].x, text[0].y]);
+  painter.feature.disposePage();
 });
 
 test("routed canvas2d skip-frame: an identical render JSON second frame does zero render work", async () => {

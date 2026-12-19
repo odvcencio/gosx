@@ -113,7 +113,9 @@
 
   function attach(found: Bridge) {
     bridge = found;
+    const attachedSession = session;
     found.setHandler(function(kind, id, name, json) {
+      if (attachedSession !== session) return;
       if (kind === "event") onBridgeEvent(name, json);
       else if (kind === "result") onResult(id, json);
     });
