@@ -313,17 +313,16 @@ func (r *Renderer) ensureSurfaceBuffers(index int, surface engine.RenderSurface)
 	if vertexCount <= 0 {
 		return nil, nil
 	}
-	key := surfaceCacheKey(index, surface)
-	posBytes := float64sToFloat32Bytes(surface.Positions[:vertexCount*3])
-	uvBytes := float64sToFloat32Bytes(surface.UV[:vertexCount*2])
-	pickBytes := surfacePickIDBytes(r.pickBaseForSurface(index), vertexCount)
-	if cached := r.surfaceCache[key]; cached != nil && cached.positionLen == len(posBytes) && cached.uvLen == len(uvBytes) && cached.pickIDLen == len(pickBytes) {
-		r.device.Queue().WriteBuffer(cached.positions, 0, posBytes)
-		r.device.Queue().WriteBuffer(cached.uvs, 0, uvBytes)
-		r.device.Queue().WriteBuffer(cached.pickIDs, 0, pickBytes)
+	key := surfaceBufferCacheKey(index, surface, r.pickBaseForSurface(index))
+	if cached := r.surfaceCache[key]; cached != nil {
+		// The cache key includes both source slice headers and the pick ID, so
+		// identical uploads can reuse buffers without float conversion or hashing.
 		cached.vertexCount = vertexCount
 		return cached, nil
 	}
+	posBytes := float64sToFloat32Bytes(surface.Positions[:vertexCount*3])
+	uvBytes := float64sToFloat32Bytes(surface.UV[:vertexCount*2])
+	pickBytes := surfacePickIDBytes(r.pickBaseForSurface(index), vertexCount)
 	if old := r.surfaceCache[key]; old != nil {
 		destroySurfaceResources(old)
 		delete(r.surfaceCache, key)
@@ -363,6 +362,10 @@ func (r *Renderer) ensureSurfaceBuffers(index int, surface engine.RenderSurface)
 		uvLen:       len(uvBytes),
 		pickIDLen:   len(pickBytes),
 		vertexCount: vertexCount,
+		posHash:     bytesHash64(posBytes),
+		uvHash:      bytesHash64(uvBytes),
+		pickIDHash:  bytesHash64(pickBytes),
+		haveHashes:  true,
 	}
 	r.surfaceCache[key] = res
 	r.device.Queue().WriteBuffer(posBuf, 0, posBytes)
@@ -438,7 +441,7 @@ func (r *Renderer) pruneSurfaceCache(surfaces []engine.RenderSurface) {
 		if !surfaceDrawable(surface) {
 			continue
 		}
-		live[surfaceCacheKey(i, surface)] = struct{}{}
+		live[surfaceBufferCacheKey(i, surface, r.pickBaseForSurface(i))] = struct{}{}
 	}
 	for key, res := range r.surfaceCache {
 		if _, ok := live[key]; ok {
@@ -447,6 +450,10 @@ func (r *Renderer) pruneSurfaceCache(surfaces []engine.RenderSurface) {
 		destroySurfaceResources(res)
 		delete(r.surfaceCache, key)
 	}
+}
+
+func surfaceBufferCacheKey(index int, surface engine.RenderSurface, pickID uint32) string {
+	return fmt.Sprintf("%s:%p:%d:%d:%p:%d:%d:%d", surfaceCacheKey(index, surface), surface.Positions, len(surface.Positions), cap(surface.Positions), surface.UV, len(surface.UV), cap(surface.UV), pickID)
 }
 
 func surfaceCacheKey(index int, surface engine.RenderSurface) string {

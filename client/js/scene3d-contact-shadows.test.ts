@@ -25,6 +25,10 @@ test("WebGPU contact shadows use depth, aligned camera uniforms, and an actual f
   const shader = h.fake.state.shaderModules.find(m => m.label === "post-contactShadows");
   assert.ok(shader, "the contact shadow shader is compiled");
   assert.match(shader.code, /textureLoad\(depthTex/);
+  assert.match(shader.code, /if \(facing <= 0\.0\) \{ return color; \}/);
+  assert.doesNotMatch(shader.code, /if \(facing <= 0\.0\) \{ return vec4f\(1\.0\); \}/);
+  assert.match(shader.code, /@builtin\(position\) pos: vec4f/);
+  assert.match(shader.code, /smoothstep\(0\.0, 0\.05, min\(min\(sampleUV\.x/);
   assert.ok(h.fake.state.renderPasses.flatMap(p => p.draws).some(d => d.pipeline?.desc?.fragment?.module === shader));
   h.renderer.dispose();
 });

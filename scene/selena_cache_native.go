@@ -22,6 +22,7 @@ type selenaCacheKey struct {
 	modules               string
 	mrt                   bool
 	firstInstanceLocation int
+	optimize              bool
 }
 
 type selenaCacheEntry struct {
@@ -105,6 +106,7 @@ func WarmupSelenaMaterial(source []byte, opts SelenaMaterialOptions) (bool, erro
 		SpecularMRT:           opts.SpecularMRT,
 		Targets:               selenaMaterialTargets(opts),
 		FirstInstanceLocation: opts.FirstInstanceLocation,
+		Optimize:              true,
 	}, opts.Modules, true)
 	return hit, err
 }
@@ -131,7 +133,7 @@ func compileSelenaCachedWithMode(source []byte, opts selena.CompileOptions, modu
 		targets.WriteString(string(target))
 		targets.WriteByte(0)
 	}
-	key := selenaCacheKey{sha256.Sum256(source), opts.Material, targets.String(), strings.Join(modules, "\x00"), opts.SpecularMRT, opts.FirstInstanceLocation}
+	key := selenaCacheKey{sha256.Sum256(source), opts.Material, targets.String(), strings.Join(modules, "\x00"), opts.SpecularMRT, opts.FirstInstanceLocation, opts.Optimize}
 	compiledSelena.Lock()
 	if entry := compiledSelena.entries[key]; entry != nil {
 		compiledSelena.order.MoveToFront(entry)
@@ -236,6 +238,7 @@ func cloneSelenaLayout(layout bindings.Layout) bindings.Layout {
 	if layout.Surface != nil {
 		copy := *layout.Surface
 		copy.TextureNames = slices.Clone(copy.TextureNames)
+		copy.Outputs = slices.Clone(copy.Outputs)
 		layout.Surface = &copy
 	}
 	if layout.Pipeline != nil {

@@ -88,14 +88,16 @@ type snapshot struct {
 }
 
 type Doc struct {
-	mu          stdsync.RWMutex
-	actorID     ActorID
-	objects     map[ObjID]*object
-	changes     []Change
-	changeIndex map[string]Change
-	deps        []ChangeHash
-	seq         uint64
-	maxOp       uint64
+	mu           stdsync.RWMutex
+	actorID      ActorID
+	objects      map[ObjID]*object
+	changes      []Change
+	changeChunks [][]byte   // Encoded immutable history chunks, aligned with changes.
+	changeHashes [][32]byte // Cached immutable hashes, aligned with changes.
+	changeIndex  map[string]Change
+	deps         []ChangeHash
+	seq          uint64
+	maxOp        uint64
 	// pending and pendingPatches hold the journal of the edit in progress.
 	// Commit empties both. A caller that never commits therefore holds every
 	// operation and every patch it ever made, and each slice copies itself
@@ -108,7 +110,13 @@ type Doc struct {
 	// BenchmarkTextTypeCharCommitted shows the committed cost.
 	pending        []Op
 	pendingPatches []Patch
-	changeHooks    []func([]Patch)
+	changeHooks    []changeHookEntry
+	nextHookID     uint64
+}
+
+type changeHookEntry struct {
+	id uint64
+	fn func([]Patch)
 }
 
 var fallbackActorSeq atomic.Uint64
@@ -190,14 +198,16 @@ func Load(data []byte) (*Doc, error) {
 	}
 	doc.changes = append([]Change(nil), snap.Changes...)
 	for i, change := range doc.changes {
+		chunk, hash, err := EncodeChangeChunk(change)
+		if err != nil {
+			return nil, err
+		}
 		if change.Hash == (ChangeHash{}) {
-			_, hash, err := EncodeChangeChunk(change)
-			if err != nil {
-				return nil, err
-			}
 			change.Hash = hash
 			doc.changes[i] = change
 		}
+		doc.changeChunks = append(doc.changeChunks, chunk)
+		doc.changeHashes = append(doc.changeHashes, [32]byte(change.Hash))
 		doc.changeIndex[change.Hash.String()] = change
 	}
 	if _, ok := doc.objects[Root]; !ok {
@@ -702,11 +712,22 @@ func (d *Doc) Merge(other *Doc) error {
 		}
 		patches = append(patches, applied...)
 	}
-	hooks = append([]func([]Patch){}, d.changeHooks...)
+	hooks = d.snapshotHooksLocked()
 	d.mu.Unlock()
 
 	fireHooks(hooks, patches)
 	return nil
+}
+
+func (d *Doc) snapshotHooksLocked() []func([]Patch) {
+	if len(d.changeHooks) == 0 {
+		return nil
+	}
+	out := make([]func([]Patch), len(d.changeHooks))
+	for i, e := range d.changeHooks {
+		out[i] = e.fn
+	}
+	return out
 }
 
 func (d *Doc) Fork() (*Doc, error) {
@@ -735,6 +756,28 @@ func (d *Doc) GenerateSyncMessage(state *crdtsync.State) ([]byte, bool) {
 		return nil, false
 	}
 
+	d.mu.Lock()
+	// Restore and legacy-import paths may not have populated the chunk cache.
+	// Build it once; normal commits and merges append their chunk eagerly.
+	if len(d.changeChunks) != len(d.changes) || len(d.changeHashes) != len(d.changes) {
+		d.changeChunks = make([][]byte, len(d.changes))
+		d.changeHashes = make([][32]byte, len(d.changes))
+		for i, change := range d.changes {
+			chunk, hash, err := EncodeChangeChunk(change)
+			if err != nil {
+				d.mu.Unlock()
+				return nil, false
+			}
+			if change.Hash == (ChangeHash{}) {
+				change.Hash = ChangeHash(hash)
+				d.changes[i] = change
+			}
+			d.changeChunks[i] = chunk
+			d.changeHashes[i] = [32]byte(change.Hash)
+		}
+	}
+	d.mu.Unlock()
+
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
@@ -742,25 +785,18 @@ func (d *Doc) GenerateSyncMessage(state *crdtsync.State) ([]byte, bool) {
 	for i, dep := range d.deps {
 		heads[i] = [32]byte(dep)
 	}
-	allHashes := make([][32]byte, len(d.changes))
-	for i, change := range d.changes {
-		allHashes[i] = [32]byte(change.Hash)
-	}
+	allHashes := d.changeHashes
 
 	var (
 		changes [][]byte
 		hashes  [][32]byte
 	)
-	for _, change := range d.changes {
+	for i, change := range d.changes {
 		hash := [32]byte(change.Hash)
 		if !state.HasPeerNeed(hash) && (state.HasKnown(hash) || state.HasSent(hash) || state.PeerMayHave(hash)) {
 			continue
 		}
-		chunk, _, err := EncodeChangeChunk(change)
-		if err != nil {
-			continue
-		}
-		changes = append(changes, chunk)
+		changes = append(changes, d.changeChunks[i])
 		hashes = append(hashes, hash)
 	}
 
@@ -839,7 +875,7 @@ func (d *Doc) ReceiveSyncMessage(state *crdtsync.State, msg []byte) error {
 		}
 	}
 	state.MarkPeerBloom(decoded.Bloom)
-	hooks = append([]func([]Patch){}, d.changeHooks...)
+	hooks = d.snapshotHooksLocked()
 	d.mu.Unlock()
 
 	fireHooks(hooks, patches)
@@ -847,9 +883,30 @@ func (d *Doc) ReceiveSyncMessage(state *crdtsync.State, msg []byte) error {
 }
 
 func (d *Doc) OnChange(fn func(patches []Patch)) {
+	d.OnChangeCancel(fn)
+}
+
+func (d *Doc) OnChangeCancel(fn func(patches []Patch)) func() {
+	if fn == nil {
+		return func() {}
+	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.changeHooks = append(d.changeHooks, fn)
+	d.nextHookID++
+	id := d.nextHookID
+	d.changeHooks = append(d.changeHooks, changeHookEntry{id: id, fn: fn})
+	d.mu.Unlock()
+	return func() {
+		d.mu.Lock()
+		for i, e := range d.changeHooks {
+			if e.id == id {
+				copy(d.changeHooks[i:], d.changeHooks[i+1:])
+				d.changeHooks[len(d.changeHooks)-1] = changeHookEntry{}
+				d.changeHooks = d.changeHooks[:len(d.changeHooks)-1]
+				break
+			}
+		}
+		d.mu.Unlock()
+	}
 }
 
 func (d *Doc) ActorID() ActorID {
@@ -883,30 +940,40 @@ func (d *Doc) commitPendingLocked(msg, changeGroupID string) ([]func([]Patch), [
 		ChangeGroupID: changeGroupID,
 		Ops:           append([]Op(nil), d.pending...),
 	}
-	_, hash, err := EncodeChangeChunk(change)
+	chunk, hash, err := EncodeChangeChunk(change)
 	if err != nil {
 		return nil, nil, ChangeHash{}, fmt.Errorf("encode change chunk: %w", err)
 	}
 	change.Hash = hash
 	d.seq = change.Seq
 	d.changes = append(d.changes, change)
+	d.changeChunks = append(d.changeChunks, chunk)
+	d.changeHashes = append(d.changeHashes, [32]byte(hash))
 	d.changeIndex[hash.String()] = change
 	d.deps = []ChangeHash{hash}
 
 	patches := append([]Patch(nil), d.pendingPatches...)
 	d.pending = nil
 	d.pendingPatches = nil
-	hooks := append([]func([]Patch){}, d.changeHooks...)
+	hooks := d.snapshotHooksLocked()
 	return hooks, patches, hash, nil
 }
 
 func (d *Doc) applyRemoteChangeLocked(change Change) ([]Patch, error) {
+	var encodedChunk []byte
 	if change.Hash == (ChangeHash{}) {
-		_, hash, err := EncodeChangeChunk(change)
+		chunk, hash, err := EncodeChangeChunk(change)
 		if err != nil {
 			return nil, err
 		}
 		change.Hash = hash
+		encodedChunk = chunk
+	} else {
+		chunk, _, err := EncodeChangeChunk(change)
+		if err != nil {
+			return nil, err
+		}
+		encodedChunk = chunk
 	}
 
 	// Stage the change: clone each pre-existing object before its first
@@ -957,6 +1024,8 @@ func (d *Doc) applyRemoteChangeLocked(change Change) ([]Patch, error) {
 		}
 	}
 	d.changes = append(d.changes, change)
+	d.changeChunks = append(d.changeChunks, encodedChunk)
+	d.changeHashes = append(d.changeHashes, [32]byte(change.Hash))
 	d.changeIndex[change.Hash.String()] = change
 	d.deps = d.mergeHeadsLocked(change)
 	return patches, nil

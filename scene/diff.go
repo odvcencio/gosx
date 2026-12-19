@@ -43,6 +43,7 @@ const (
 	CommandSetRibbonPoints
 	// CommandPatchUniforms patches uniform values in place (PatchUniformsCommand).
 	CommandPatchUniforms
+	CommandPatchSplat
 	// commandKindCount is one past the last declared kind. It lets a test walk
 	// every kind and prove each one is either emitted by a Diff function or
 	// recorded as constructor-only. Keep it last.
@@ -106,6 +107,7 @@ var commandKindOrigins = map[CommandKind]struct {
 	CommandSetPostEffectParams: {originConstructorOnly, "A parameter patch keeps the chain, its shader " +
 		"modules and its targets. A diff of two whole post chains cannot prove that nothing but numbers " +
 		"changed, so only the caller may claim it."},
+	CommandPatchSplat: {originDiffIR, ""},
 }
 
 // Command is a server-authored Scene3D mutation. Send a JSON array of Commands
@@ -215,6 +217,11 @@ func DiffScene(previous, next SceneIR, options DiffOptions) Diff {
 	}, func(record *SpriteIR) Command {
 		return CreateSpriteCommand(*record)
 	}, nil)
+	diffSceneRecords(&commands, previous.Splats, next.Splats, func(record *SplatIR) string {
+		return record.ID
+	}, func(record *SplatIR) Command {
+		return CreateSplatCommand(*record)
+	}, splatTransformPatch)
 	diffSceneRecords(&commands, previous.Ribbons, next.Ribbons, func(record *RibbonIR) string {
 		return record.ID
 	}, func(record *RibbonIR) Command {
@@ -361,7 +368,62 @@ func DiffIRCommands(previous, next IR) []Command {
 	if !sceneRecordJSONEqual(previous.Materials, next.Materials) {
 		commands = append(commands, SetMaterialsCommand(next.Materials))
 	}
+	commands = append(commands, diffCanonicalSplatNodes(previous.Nodes, next.Nodes)...)
 	return commands
+}
+
+func diffCanonicalSplatNodes(previous, next []IRNode) []Command {
+	before, after := map[string]IRNode{}, map[string]IRNode{}
+	ids, seen := make([]string, 0, len(previous)+len(next)), map[string]bool{}
+	for _, node := range previous {
+		if node.Kind == "splat" && node.Splat != nil && node.ID != "" {
+			before[node.ID] = node
+			if !seen[node.ID] {
+				seen[node.ID] = true
+				ids = append(ids, node.ID)
+			}
+		}
+	}
+	for _, node := range next {
+		if node.Kind == "splat" && node.Splat != nil && node.ID != "" {
+			after[node.ID] = node
+			if !seen[node.ID] {
+				seen[node.ID] = true
+				ids = append(ids, node.ID)
+			}
+		}
+	}
+	sort.Strings(ids)
+	var commands []Command
+	for _, id := range ids {
+		old, hadOld := before[id]
+		current, hasCurrent := after[id]
+		switch {
+		case !hadOld && hasCurrent:
+			commands = append(commands, CreateCanonicalSplatCommand(current))
+		case hadOld && !hasCurrent:
+			commands = append(commands, Command{Kind: CommandRemoveObject, ObjectID: id})
+		case hadOld && hasCurrent:
+			if !sceneRecordJSONEqual(old.Splat, current.Splat) {
+				commands = append(commands, PatchSplatCommand(id, *current.Splat))
+			}
+			if !sceneRecordJSONEqual(old.Transform, current.Transform) {
+				t := current.Transform
+				commands = append(commands, SetTransformCommand(id, TransformPatch{X: t.X, Y: t.Y, Z: t.Z, RotationX: t.RotationX, RotationY: t.RotationY, RotationZ: t.RotationZ, ScaleX: t.ScaleX, ScaleY: t.ScaleY, ScaleZ: t.ScaleZ}))
+			}
+		}
+	}
+	return commands
+}
+
+// CreateCanonicalSplatCommand creates a renderer node from canonical IR.
+func CreateCanonicalSplatCommand(node IRNode) Command {
+	return Command{Kind: CommandCreateObject, ObjectID: node.ID, Data: CommandPayload{Kind: "splat", Props: map[string]any{"id": node.ID, "splat": node.Splat, "transform": node.Transform}}}
+}
+
+// PatchSplatCommand updates a mounted splat's properties without remounting it.
+func PatchSplatCommand(id string, splat IRSplatNode) Command {
+	return Command{Kind: CommandPatchSplat, ObjectID: id, Data: splat}
 }
 
 // CreateObjectCommand builds a create command for mesh-like Scene3D objects.

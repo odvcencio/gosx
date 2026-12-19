@@ -10,6 +10,18 @@ interface SceneParticleBurstSpec {
 (() => {
   const mounts = new WeakMap<object, any>();
 
+  // Reuse one planning arena per mount to collect all live bursts into one
+  // particle command. Return a snapshot because command handlers may retain it.
+  function sceneParticleBurstBatch(arena: any[], base: any[], previousOwned: Set<string>, bursts: Iterable<any>, owned: Set<string>): any[] {
+    arena.length = 0;
+    for (const particle of base) if (!previousOwned.has(particle.id)) arena.push(particle);
+    for (const burst of bursts) {
+      owned.add(burst.plan.particles.id);
+      if (burst.started()) arena.push(burst.plan.particles);
+    }
+    return arena.slice();
+  }
+
   function prepare(spec: SceneParticleBurstSpec): SceneParticleBurstSpec {
     if (!spec || spec.version !== 1 || typeof spec.id !== 'string' || !spec.id.trim() || spec.id.trim() !== spec.id ||
         !Number.isFinite(spec.delay) || spec.delay < 0 || spec.delay > 60 || !Number.isFinite(spec.duration)) throw new TypeError('invalid Scene3D particle burst');
@@ -41,7 +53,7 @@ interface SceneParticleBurstSpec {
     let rec = mounts.get(handle);
     if (!rec) {
       const state = mount.__gosxScene3DState;
-      rec = { state, bursts: new Map(), owned: new Set(), generation: 0, sequence: 0, closed: false, waiters: [] };
+      rec = { state, bursts: new Map(), owned: new Set(), particleArena: [], generation: 0, sequence: 0, closed: false, waiters: [] };
       rec.originalApply = window.__gosx_scene3d_api.addCommandHook(mount, handle, 'particle-burst', 20, (commands: { kind: number }[]) => {
         if (Array.isArray(commands) && commands.some(command => command.kind === 6)) {
           rec.generation++;
@@ -73,12 +85,8 @@ interface SceneParticleBurstSpec {
       scheduler.queueWrite(rec, () => {
         const waiters = rec.waiters.splice(0);
         if (rec.closed || rec.generation !== generation || !alive() || !mount.isConnected) { for (const waiter of waiters) waiter.resolve(); return; }
-        const compute = (rec.state.computeParticles || []).filter((entry: any) => !rec.owned.has(entry.id));
-        const owned = new Set();
-        for (const burst of rec.bursts.values()) {
-          owned.add(burst.plan.particles.id);
-          if (burst.started()) compute.push(burst.plan.particles);
-        }
+        const owned = new Set<string>();
+        const compute = sceneParticleBurstBatch(rec.particleArena, rec.state.computeParticles || [], rec.owned, rec.bursts.values(), owned);
         const commands = [{ kind: 6, data: { points: rec.state.points || [], computeParticles: compute, waterSystems: rec.state.waterSystems || [] } }];
         try {
           const applied = rec.originalApply(commands);

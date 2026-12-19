@@ -234,6 +234,15 @@ var docsCatalog = []DocSection{
 				Demo:        "deformable",
 			},
 			{
+				Title:       "Gaussian splats",
+				Href:        "/docs/guides/splats",
+				Description: "Render SH3 3D Gaussian splats in WebGPU and WebGL2 with NeDO tetrahedral soft-body deformation and EOS Microcosm workflows.",
+				Section:     "visual",
+				Source:      "docs/scene3d-splats.md",
+				Keywords:    []string{"splats", "gaussian splatting", "3dgs", "ply", "point cloud", "microcosm", "nedo", "deformable", "webgpu", "scene3d"},
+				Demo:        "splat-lab",
+			},
+			{
 				Title:       "Scene3D performance",
 				Href:        "/docs/scene3d-performance",
 				Description: "Separate command, bundle, WebGPU submission and GPU costs. Measure Blackglass Coast and compare 129 material, light and environment changes against an idle scene.",

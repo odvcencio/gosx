@@ -88,7 +88,7 @@ void main() {
   vec2 pos = gl_FragCoord.xy;
   float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
   float extent = max(0.25, abs(zX) * 0.1);
-  float w0 = 1.0 / max(lenX, 1.0) * float(SAMPLES) / 40.0;
+  float w0 = 1.0 / max(lenX, 0.5) * float(SAMPLES) / 40.0;
   vec4 sum = c0 * w0; float weight = w0;
   for (int i = 0; i < SAMPLES; i++) {
     float t = (float(i) + 0.5 + jitter * 0.5) / float(SAMPLES) * 2.0 - 1.0;
@@ -100,7 +100,8 @@ void main() {
     float f = softDepth(zX, zY, extent);
     float b = softDepth(zY, zX, extent);
     float lenY = length(vY);
-    float alpha = f * cone(dist, lenY) + b * cone(dist, lenX) + cylinder(dist, lenY) * cylinder(dist, lenX) * 2.0;
+    float align = (lenY < 0.5 || length(dir) < 0.5) ? 1.0 : 0.35 + 0.65 * abs(dot(normalize(vY), normalize(dir)));
+    float alpha = (f * cone(dist, lenY) + b * cone(dist, lenX) + cylinder(dist, lenY) * cylinder(dist, lenX) * 2.0) * align;
     sum += texelFetch(u_color, q, 0) * alpha;
     weight += alpha;
   }
@@ -126,6 +127,7 @@ void main() {
     const history = fx.createMotionHistory();
     const invVP = new Float32Array(16), eye = new Float32Array(3), forward = new Float32Array(3);
     const programs = new Map<string, any>();
+    const locations = new WeakMap<any, Record<string, any>>();
     let vao: any = null;
     let targets: any = null;
     let failed = false, disposed = false;
@@ -133,9 +135,16 @@ void main() {
 
     function program(key: string, source: string): any {
       let p = programs.get(key);
-      if (!p) { p = compile(gl, source); programs.set(key, p); }
+      if (!p) {
+        p = compile(gl, source);
+        const uniforms: Record<string, any> = {};
+        for (const match of source.matchAll(/uniform\s+\w+\s+(\w+)/g)) uniforms[match[1]] = gl.getUniformLocation(p, match[1]);
+        locations.set(p, uniforms);
+        programs.set(key, p);
+      }
       return p;
     }
+    function uniform(program: any, name: string): any { return locations.get(program)[name]; }
     function makeTarget(width: number, height: number, internal: number, format: number): any {
       const texture = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -174,7 +183,7 @@ void main() {
     }
     function bind(unit: number, texture: any, program: any, name: string): void {
       gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.uniform1i(gl.getUniformLocation(program, name), unit);
+      gl.uniform1i(uniform(program, name), unit);
     }
     function pass(target: any, width: number, height: number, program: any): void {
       gl.bindFramebuffer(gl.FRAMEBUFFER, target);
@@ -202,11 +211,11 @@ void main() {
         const vel = program("velocity", VELOCITY);
         gl.useProgram(vel);
         bind(0, depthTex, vel, "u_depth");
-        gl.uniformMatrix4fv(gl.getUniformLocation(vel, "u_invViewProj"), false, invVP);
-        gl.uniformMatrix4fv(gl.getUniformLocation(vel, "u_prevViewProj"), false, prevVP);
-        gl.uniform3fv(gl.getUniformLocation(vel, "u_eye"), eye); gl.uniform3fv(gl.getUniformLocation(vel, "u_forward"), forward);
-        gl.uniform4f(gl.getUniformLocation(vel, "u_settings"), plan.strength, plan.maxBlur, 1, 0);
-        gl.uniform2f(gl.getUniformLocation(vel, "u_size"), width, height);
+        gl.uniformMatrix4fv(uniform(vel, "u_invViewProj"), false, invVP);
+        gl.uniformMatrix4fv(uniform(vel, "u_prevViewProj"), false, prevVP);
+        gl.uniform3fv(uniform(vel, "u_eye"), eye); gl.uniform3fv(uniform(vel, "u_forward"), forward);
+        gl.uniform4f(uniform(vel, "u_settings"), plan.strength, plan.maxBlur, 1, 0);
+        gl.uniform2f(uniform(vel, "u_size"), width, height);
         pass(t.velocity.fbo, width, height, vel);
 
         const tile = program("tile:" + plan.tile, tileSource(plan.tile));

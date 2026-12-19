@@ -2,7 +2,6 @@
 // metres; this module keeps the ship's pose and answers height queries in world space.
 (function() {
   const STEP = .5, ABOVE = 3.5;
-  //
   function polygon(flat: any) {
     const n = flat.length / 2;
     let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
@@ -21,13 +20,11 @@
     }
     return hit;
   }
-  //
   function onDeck(deck: any, x: any, z: any) {
     for (const h of deck.holes) if (inside(h, x, z)) return false;
     for (const w of deck.walk) if (inside(w, x, z)) return true;
     return false;
   }
-  //
   function create(config: any, physics: any) {
     //
     const list = config.map((d: any, index: any) => ({index, name: d.name || '', y: d.y, walk: (d.polygons || []).map(polygon), holes: (d.holes || []).map(polygon), ramps: d.ramps || []}));
@@ -52,15 +49,10 @@
       const ax = m[0], ay = m[1], az = m[2], bx = m[3], by = m[4], bz = m[5], cx = m[6], cy = m[7], cz = m[8];
       let best = -Infinity;
       for (const d of list) {
-        const dy = (d.y - bx * dx - bz * dz) / by, wy = o.y + dy;
+        const dy = Math.abs(by) > 1e-8 ? (d.y - bx * dx - bz * dz) / by : NaN, wy = o.y + dy;
         if (wy > limit || wy <= best) continue;
         if (onDeck(d, ax * dx + ay * dy + az * dz, cx * dx + cy * dy + cz * dz)) best = wy;
-        for (const r of d.ramps) {
-          const k = (r.toY - r.fromY) / r.sizeZ, z0 = r.z - r.sizeZ / 2;
-          const ry = (r.fromY + k * (cx * dx + cz * dz - z0) - (bx * dx + bz * dz)) / (by - k * cy), rw = o.y + ry;
-          if (rw > limit || rw <= best) continue;
-          if (Math.abs(ax * dx + ay * ry + az * dz - r.x) <= r.sizeX / 2 && Math.abs(cx * dx + cy * ry + cz * dz - r.z) <= r.sizeZ / 2) best = rw;
-        }
+        for (const r of d.ramps) best = sceneVesselRampHeight(o, m, dx, dz, limit, best, r);
       }
       return best;
     }
@@ -90,3 +82,4 @@
   }
   window.__gosx_scene3d_vessel_decks = {create, polygon, inside};
 })();
+function sceneVesselRampHeight(o: any, m: Float64Array, dx: number, dz: number, limit: number, best: number, r: any): number { if (!(Math.abs(r.sizeZ) > 1e-8) || !(Math.abs(m[4]) > 1e-8)) return best; const k = (r.toY - r.fromY) / r.sizeZ, den = m[4] - k * m[7]; if (!(Math.abs(den) > 1e-8)) return best; const ry = (r.fromY + k * (m[6] * dx + m[8] * dz - (r.z - r.sizeZ / 2)) - (m[3] * dx + m[5] * dz)) / den, rw = o.y + ry; return (rw <= limit && rw > best && Math.abs(m[0] * dx + m[1] * ry + m[2] * dz - r.x) <= r.sizeX / 2 && Math.abs(m[6] * dx + m[7] * ry + m[8] * dz - r.z) <= r.sizeZ / 2) ? rw : best; }

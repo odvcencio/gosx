@@ -127,6 +127,17 @@
     if (type === "i32") return Math.trunc(n) | 0;
     return n;
   }
+  function arrayEqual(a: any, b: any): boolean {
+    if (a === b) return true;
+    if ((!Array.isArray(a) && !ArrayBuffer.isView(a)) || (!Array.isArray(b) && !ArrayBuffer.isView(b)) || (ArrayBuffer.isView(a) && !("length" in a)) || (ArrayBuffer.isView(b) && !("length" in b))) return false;
+    const aa = a as ArrayLike<number>;
+    const bb = b as ArrayLike<number>;
+    if (aa.length !== bb.length) return false;
+    for (let i = 0; i < aa.length; i++) if (aa[i] !== bb[i]) return false;
+    return true;
+  }
+  function sameValue(a: any, b: any): boolean { return arrayEqual(a, b); }
+
   // params evaluates a graph's parameters. State (tweens, accumulators, the previous frame's values) lives here.
   function createParams(decls: any[]): any {
     const current: any = {}, prev: any = {}, tweens: any = {}, accum: any = {}, targets: any = {};
@@ -160,7 +171,7 @@
         const d = decls.find(function (x: any) { return x.name === name; });
         if (!d || (d.source && d.source.kind !== "value")) throw new Error("elio-graph: " + name + " is not a value parameter");
         const n = coerce(d.type, v);
-        if (n === targets[name]) return;
+        if (sameValue(n, targets[name])) return;
         if (typeof n !== "number") { targets[name] = n; return; } // an array parameter: a new array object marks it changed
         targets[name] = n;
         if (tweenOf(d) > 0 && !first) tweens[name] = { from: current[name], start: null };
@@ -229,7 +240,7 @@
           current[d.name] = /\[\]$/.test(d.type) ? targets[d.name] : coerce(d.type, n);
         }
         for (const id of Object.keys(poses)) if (poses[id]) lastPose[id] = { x: poses[id].x, z: poses[id].z };
-        for (const d of decls) api.changed[d.name] = first || current[d.name] !== prev[d.name];
+        for (const d of decls) api.changed[d.name] = first || !sameValue(current[d.name], prev[d.name]);
         for (const d of decls) prev[d.name] = current[d.name];
         first = false;
       },
@@ -239,6 +250,10 @@
   // holds decides whether a pass runs this frame.
   function holds(when: any, params: any, changed: any): boolean {
     if (!when || when === "always") return true;
+    if (when.indexOf("and:") === 0) {
+      const terms = JSON.parse(when.slice(4));
+      return holds(terms[0], params, changed) && holds(terms[1], params, changed);
+    }
     if (when.indexOf("param:") === 0) return Boolean(params[when.slice(6)]);
     if (when.indexOf("changed:") === 0) return when.slice(8).split(",").some(function (n: string) { return Boolean(changed[n.trim()]); });
     throw new Error("elio-graph: bad when " + when);
@@ -291,6 +306,11 @@
     for (const r of graph.resources) res[r.name] = r;
     for (const q of graph.params) declared[q.name] = true;
     const resolve = function (name: string): string { return name in alias ? alias[name] : name; };
+    const whenAnd = function (outer: string, inner: string): string {
+      if (!outer || outer === "always") return inner || "always";
+      if (!inner || inner === "always") return outer;
+      return "and:" + JSON.stringify([outer, inner]);
+    };
     const walk = function (passes: any[], env: any, prefix: string, when: string): any[] {
       const out: any[] = [];
       for (const p of passes) {
@@ -301,7 +321,7 @@
         if (!p.body || !p.body.length) throw new Error("elio-graph: repeat " + name + ": body is empty");
         if (p.index in env) throw new Error("elio-graph: repeat " + name + ": index " + p.index + " is already in use by an outer repeat");
         for (const sw of p.swap || []) if (!res[sw[0]] || !res[sw[1]]) throw new Error("elio-graph: repeat " + name + ": swap names an unknown resource");
-        const inner = p.when && p.when !== "always" ? p.when : when;
+        const inner = whenAnd(when, p.when || "always");
         for (let i = 0; i < p.count; i++) {
           const env2 = Object.assign({}, env, { [p.index]: i });
           for (const q of walk(p.body, env2, name + "[" + i + "].", inner)) out.push(q);
@@ -312,7 +332,7 @@
     };
     const plain = function (p: any, env: any, prefix: string, when: string): any {
       const q = Object.assign({}, p, { name: prefix + p.name });
-      if (when && (!p.when || p.when === "always")) q.when = when;
+      q.when = whenAnd(when, p.when || "always");
       if (p.resource) q.resource = resolve(p.resource);
       if (p.from) q.from = resolve(p.from);
       if (p.to) q.to = resolve(p.to);
@@ -357,11 +377,17 @@
     const params: any = {};
     for (const p of graph.params) params[p.name] = true;
     const ref = function (v: any) { if (typeof v === "string" && v.indexOf("param:") === 0 && !params[v.slice(6)]) throw new Error("elio-graph: undeclared parameter " + v.slice(6)); };
+    const checkWhen = function (when: string): void {
+      if (!when || when === "always") return;
+      if (when.indexOf("and:") === 0) {
+        const terms = JSON.parse(when.slice(4));
+        checkWhen(terms[0]); checkWhen(terms[1]);
+      } else if (when.indexOf("param:") === 0) ref(when);
+      else if (when.indexOf("changed:") === 0) { for (const n of when.slice(8).split(",")) if (!params[n.trim()]) throw new Error("elio-graph: undeclared parameter " + n.trim()); }
+      else throw new Error("elio-graph: bad when " + when);
+    };
     for (const p of expand(graph)) {
-      const w = p.when || "always";
-      if (w.indexOf("param:") === 0) ref(w);
-      else if (w.indexOf("changed:") === 0) { for (const n of w.slice(8).split(",")) if (!params[n.trim()]) throw new Error("elio-graph: undeclared parameter " + n.trim()); }
-      else if (w !== "always") throw new Error("elio-graph: pass " + p.name + ": bad when " + w);
+      checkWhen(p.when || "always");
       if (p.type === "mipmap") { if (!resources[p.resource]) throw new Error("elio-graph: pass " + p.name + ": unknown resource " + p.resource); continue; }
       if (p.type === "copy") {
         if (backend !== "webgl2") throw new Error("elio-graph: pass " + p.name + ": copy passes exist only on webgl2");

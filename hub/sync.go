@@ -15,6 +15,7 @@ type syncedDoc struct {
 	name   string
 	prefix byte
 	doc    *crdt.Doc
+	cancel func()
 }
 
 // BinaryAuthorizer decides whether an inbound binary CRDT sync frame
@@ -154,13 +155,26 @@ func (h *Hub) SyncDoc(name string, doc *crdt.Doc) {
 		}
 		h.syncDocName[name] = prefix
 	}
+	previous := h.syncDocs[prefix]
 	binding := &syncedDoc{name: name, prefix: prefix, doc: doc}
 	h.syncDocs[prefix] = binding
 	h.syncMu.Unlock()
 
-	doc.OnChange(func(_ []crdt.Patch) {
+	if previous != nil && previous.cancel != nil {
+		previous.cancel()
+	}
+	cancel := doc.OnChangeCancel(func(_ []crdt.Patch) {
 		h.broadcastSyncDoc(binding)
 	})
+	h.syncMu.Lock()
+	if h.syncDocs[prefix] == binding {
+		binding.cancel = cancel
+		cancel = nil
+	}
+	h.syncMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 func (h *Hub) nextFreeSyncPrefixLocked() (byte, bool) {
@@ -185,13 +199,21 @@ func (h *Hub) UnsyncDoc(name string) bool {
 	h.syncMu.Lock()
 	prefix, ok := h.syncDocName[name]
 	binding := h.syncDocs[prefix]
+	var cancel func()
 	if ok {
 		delete(h.syncDocName, name)
 		delete(h.syncDocs, prefix)
+		if binding != nil {
+			cancel = binding.cancel
+			binding.cancel = nil
+		}
 	}
 	h.syncMu.Unlock()
 	if !ok {
 		return false
+	}
+	if cancel != nil {
+		cancel()
 	}
 	h.mu.RLock()
 	clients := make([]*Client, 0, len(h.clients))

@@ -66,6 +66,11 @@ type agentNeighbor struct {
 	distSq float64
 }
 
+type obstacleGridEntry struct {
+	segment int
+	next    int
+}
+
 // Crowd simulates collision-free multi-agent velocity selection using
 // reciprocal velocity obstacles (ORCA/RVO2) backed by a deterministic spatial
 // hash grid.
@@ -78,13 +83,19 @@ type Crowd struct {
 	nextID    int
 
 	// Deterministic flat-array spatial hash (no Go map iteration).
-	cellHeads    []int
-	nextInCell   []int
-	visitedStamp []int
-	stampGen     int
-	newVels      []vec2
-	orcaScratch  []orcaLine
-	nbrScratch   []agentNeighbor
+	cellHeads     []int
+	nextInCell    []int
+	visitedStamp  []int
+	stampGen      int
+	obstacleHeads []int
+	obstacleCells []obstacleGridEntry
+	obstacleSeen  []int
+	obstacleGen   int
+	obstacleQuery []int
+	newVels       []vec2
+	projScratch   []orcaLine
+	orcaScratch   []orcaLine
+	nbrScratch    []agentNeighbor
 }
 
 // NewCrowd creates an RVO2 crowd steering simulator.
@@ -134,6 +145,83 @@ func (c *Crowd) SetObstacleSegments(segs [][2]Vec3) {
 	for _, s := range segs {
 		c.obstacles = append(c.obstacles, ObstacleSegment{A: s[0], B: s[1]})
 	}
+	c.rebuildObstacleGrid()
+}
+
+func (c *Crowd) rebuildObstacleGrid() {
+	n := len(c.obstacles)
+	if n == 0 {
+		c.obstacleHeads = c.obstacleHeads[:0]
+		c.obstacleCells = c.obstacleCells[:0]
+		c.obstacleSeen = c.obstacleSeen[:0]
+		c.obstacleGen = 0
+		c.obstacleQuery = c.obstacleQuery[:0]
+		return
+	}
+	tableSize := 64
+	for tableSize < n*2 {
+		tableSize <<= 1
+	}
+	if cap(c.obstacleHeads) < tableSize {
+		c.obstacleHeads = make([]int, tableSize)
+	} else {
+		c.obstacleHeads = c.obstacleHeads[:tableSize]
+	}
+	for i := range c.obstacleHeads {
+		c.obstacleHeads[i] = -1
+	}
+	if cap(c.obstacleSeen) < n {
+		c.obstacleSeen = make([]int, n)
+	} else {
+		c.obstacleSeen = c.obstacleSeen[:n]
+		for i := range c.obstacleSeen {
+			c.obstacleSeen[i] = 0
+		}
+	}
+	c.obstacleGen = 0
+	c.obstacleCells = c.obstacleCells[:0]
+	c.obstacleQuery = c.obstacleQuery[:0]
+	for i, seg := range c.obstacles {
+		minGX, minGZ := c.cellCoords(Vec3{X: math.Min(seg.A.X, seg.B.X), Z: math.Min(seg.A.Z, seg.B.Z)})
+		maxGX, maxGZ := c.cellCoords(Vec3{X: math.Max(seg.A.X, seg.B.X), Z: math.Max(seg.A.Z, seg.B.Z)})
+		for gz := minGZ; gz <= maxGZ; gz++ {
+			for gx := minGX; gx <= maxGX; gx++ {
+				bucket := cellBucket(gx, gz, len(c.obstacleHeads))
+				c.obstacleCells = append(c.obstacleCells, obstacleGridEntry{segment: i, next: c.obstacleHeads[bucket]})
+				c.obstacleHeads[bucket] = len(c.obstacleCells) - 1
+			}
+		}
+	}
+}
+
+func (c *Crowd) obstacleSegmentsNear(pos vec2, rangeDist float64) []int {
+	c.obstacleQuery = c.obstacleQuery[:0]
+	if len(c.obstacles) == 0 || len(c.obstacleHeads) == 0 {
+		return c.obstacleQuery
+	}
+	minGX, minGZ := c.cellCoords(Vec3{X: pos.x - rangeDist, Z: pos.z - rangeDist})
+	maxGX, maxGZ := c.cellCoords(Vec3{X: pos.x + rangeDist, Z: pos.z + rangeDist})
+	c.obstacleGen++
+	if c.obstacleGen <= 0 {
+		for i := range c.obstacleSeen {
+			c.obstacleSeen[i] = 0
+		}
+		c.obstacleGen = 1
+	}
+	for gz := minGZ; gz <= maxGZ; gz++ {
+		for gx := minGX; gx <= maxGX; gx++ {
+			bucket := cellBucket(gx, gz, len(c.obstacleHeads))
+			for entryIdx := c.obstacleHeads[bucket]; entryIdx >= 0; entryIdx = c.obstacleCells[entryIdx].next {
+				segment := c.obstacleCells[entryIdx].segment
+				if c.obstacleSeen[segment] != c.obstacleGen {
+					c.obstacleSeen[segment] = c.obstacleGen
+					c.obstacleQuery = append(c.obstacleQuery, segment)
+				}
+			}
+		}
+	}
+	sort.Ints(c.obstacleQuery)
+	return c.obstacleQuery
 }
 
 // SyncObstaclesFromDynamicNavMesh updates the crowd's navmesh pointer and
@@ -397,7 +485,7 @@ func (c *Crowd) queryNeighbors(agentIdx int) []agentNeighbor {
 	}
 
 	sort.Slice(c.nbrScratch, func(i, j int) bool {
-		if math.Abs(c.nbrScratch[i].distSq-c.nbrScratch[j].distSq) > 1e-12 {
+		if c.nbrScratch[i].distSq != c.nbrScratch[j].distSq {
 			return c.nbrScratch[i].distSq < c.nbrScratch[j].distSq
 		}
 		return c.nbrScratch[i].id < c.nbrScratch[j].id
@@ -429,7 +517,8 @@ func (c *Crowd) computeAgentVelocity(agentIdx int, dt float64) vec2 {
 	// 1. Static obstacle segment ORCA lines (full avoidance weight 1.0), filtered by vertical overlap.
 	invTimeHorizonObst := 1.0 / ag.TimeHorizonObst
 	obstRange := float64(ag.TimeHorizonObst*ag.MaxSpeed) + ag.Radius
-	for _, seg := range c.obstacles {
+	for _, segIdx := range c.obstacleSegmentsNear(posA, obstRange) {
+		seg := c.obstacles[segIdx]
 		a := vec2{x: seg.A.X, z: seg.A.Z}
 		b := vec2{x: seg.B.X, z: seg.B.Z}
 		ab := b.sub(a)
@@ -538,7 +627,7 @@ func (c *Crowd) computeAgentVelocity(agentIdx int, dt float64) vec2 {
 	result := pref
 	lineFail := linearProgram2(c.orcaScratch, ag.MaxSpeed, pref, false, &result)
 	if lineFail < len(c.orcaScratch) {
-		linearProgram3(c.orcaScratch, numObstLines, lineFail, ag.MaxSpeed, &result)
+		c.linearProgram3(c.orcaScratch, numObstLines, lineFail, ag.MaxSpeed, &result)
 	}
 	return result
 }
@@ -672,9 +761,10 @@ func linearProgram2(lines []orcaLine, radius float64, optVelocity vec2, directio
 	return len(lines)
 }
 
-func linearProgram3(lines []orcaLine, numObstLines, beginLine int, radius float64, result *vec2) {
+func (c *Crowd) linearProgram3(lines []orcaLine, numObstLines, beginLine int, radius float64, result *vec2) {
 	distance := 0.0
-	projLines := make([]orcaLine, 0, len(lines))
+	c.projScratch = c.projScratch[:0]
+	projLines := c.projScratch
 	for i := beginLine; i < len(lines); i++ {
 		if lines[i].direction.det(lines[i].point.sub(*result)) > distance {
 			projLines = projLines[:0]
@@ -700,6 +790,7 @@ func linearProgram3(lines []orcaLine, numObstLines, beginLine int, radius float6
 				}
 				projLines = append(projLines, line)
 			}
+			c.projScratch = projLines
 
 			tempResult := *result
 			optDir := vec2{x: -lines[i].direction.z, z: lines[i].direction.x}

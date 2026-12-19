@@ -71,6 +71,15 @@ func shaderType(name string) bool {
 	}
 	return false
 }
+func shaderReserved(name string) bool {
+	switch name {
+	case "in", "out", "inout", "const", "flat", "smooth", "centroid", "highp", "mediump", "lowp",
+		"struct", "return", "for", "while", "do", "if", "else", "switch", "case", "default",
+		"break", "continue", "discard", "true", "false", "uniform", "layout", "precision", "invariant":
+		return true
+	}
+	return false
+}
 func shaderPair(tokens []shaderToken, open int, left, right string) int {
 	depth := 0
 	for i := open; i < len(tokens); i++ {
@@ -185,7 +194,7 @@ func shaderLocalEditsLanguage(code string, pinned map[string]bool, wgsl bool) []
 		locals := map[string]bool{}
 		var names []string
 		add := func(name string) {
-			if len(name) <= 2 || locals[name] || globals[name] || pinned[name] || shaderType(name) || strings.HasPrefix(name, "gl_") {
+			if len(name) <= 2 || locals[name] || globals[name] || pinned[name] || shaderType(name) || (!wgsl && shaderReserved(name)) || strings.HasPrefix(name, "gl_") {
 				return
 			}
 			locals[name] = true

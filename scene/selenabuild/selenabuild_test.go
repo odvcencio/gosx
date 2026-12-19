@@ -191,3 +191,43 @@ func TestBuildReportsCompileErrorsWithThePath(t *testing.T) {
 		t.Fatalf("Build = %v, want an error naming bad.sel", err)
 	}
 }
+
+func TestBuildWave10BeautyHelpers(t *testing.T) {
+	wave10Color := `material Wave10Showcase {
+    param albedo : vec3 = vec3(0.55, 0.42, 0.28)
+    param timeSec : float = 1.0
+    surface(geo) -> color {
+        let rain = mlRainRipples(geo.worldPos.xz, timeSec, 0.7)
+        let caust = mlWaterCaustics(geo.worldPos.xz, timeSec, 1.5)
+        let sky = mlAtmosphereOzone(normalize(geo.worldNormal), normalize(vec3f(0.3, 0.6, 0.7)), 2.0)
+        let stars = mlStarfield(normalize(geo.worldNormal), 0.5, timeSec)
+        let sss = mlSubsurfaceBurley(0.4, vec3f(0.9, 0.35, 0.2))
+        let curl = mlCurlNoise2(geo.uv * 4.0, 0.02)
+        return mlToneMapACESFitted(albedo * (0.4 + 0.1 * curl.x) + sky * 0.3 + stars * 0.2 + sss * 0.1 + rain * 0.02 + vec3f(caust * 0.01, caust * 0.01, caust * 0.01))
+    }
+}
+`
+	wave10Surface := `material Wave10PatinaSurface {
+    param albedo : vec3 = vec3(0.55, 0.42, 0.28)
+    surface(geo) -> Surface {
+        let wear = mlEdgeWearMask(0.35, mlDomainWarpFBm2(geo.uv * 4.0, 0.3), 0.7)
+        return mlOxidizedPatina(albedo, 0.3, 0.9, wear, vec3f(0.2, 0.55, 0.5))
+    }
+}
+`
+	root := writeTree(t, map[string]string{"wave10_color.sel": wave10Color, "wave10_surface.sel": wave10Surface})
+	opts := Options{
+		Targets: []string{"wgsl", "gles"},
+		Modules: []string{"brdf", "procedural", "sky", "surface", "cinema"},
+	}
+	res, err := Build(root, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(res.Written, []string{"wave10_color.sel.json", "wave10_surface.sel.json"}) {
+		t.Fatalf("unexpected Written: %+v", res)
+	}
+	if err := Check(root, opts); err != nil {
+		t.Fatal(err)
+	}
+}

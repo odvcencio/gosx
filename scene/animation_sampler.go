@@ -66,10 +66,16 @@ func NewAnimationSampler(clips []AnimationClipIR, objects map[string]ObjectIR) *
 // channel's exact final key, including bounded or skipped playback. Nonfinite
 // sample times produce no commands, matching SampleAnimationCommands.
 func (s *AnimationSampler) Sample(at float64, final bool) []Command {
+	return s.SampleInto(nil, at, final)
+}
+
+// SampleInto appends complete, sorted transform commands to dst, reusing its
+// capacity when possible. Nonfinite sample times produce no commands.
+func (s *AnimationSampler) SampleInto(dst []Command, at float64, final bool) []Command {
+	commands := dst[:0]
 	if s == nil || !animationFinite(at) {
-		return nil
+		return commands
 	}
-	commands := make([]Command, 0, len(s.targets))
 	for _, target := range s.targets {
 		pose := target.base
 		for _, track := range target.tracks {

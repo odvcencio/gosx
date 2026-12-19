@@ -76,7 +76,8 @@ test("WebGL detail is a cached compile variant with nil source unchanged", () =>
   // BRDF NaN/+Inf guards: gosxHalfVector zero-length fallback, clamped VdotH, capped clearcoat weight/roughness/lobe.
   // Wave 4A: height-correlated Smith GGX BRDF, equirect V-coord fix, unlit sRGB encode, backface TBN bitangent flip.
   // Wave 5: post-normal-map gosxSpecularRoughness and high-gloss distributionGGX.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "9c91cb9bbe2c24d153d87c59aa13b90bbb366eeab0ddf32b51b52f2efe4eba66");
+  // Wave 10: screen-space IGN soft-shadow disk rotation with adaptive tap count and horizon aerial perspective blending.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "bd0751870f9fa3df3a029436ae5ccd0b47d30e89a3f5535addaa0d52e3b5dac7");
   const shader = c.sceneWebGLDetailFragment(base, true);
   const glWithUnits = units => ({ MAX_TEXTURE_IMAGE_UNITS: 1, getParameter: () => units });
   assert.match(c.scenePBRFragmentSourceForContext(glWithUnits(16), base), /#define GOSX_HDR_IBL 1/);
@@ -132,6 +133,9 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   // Wave 4A: height-correlated Smith GGX BRDF, ortho PCSS + rotated shadow disk, equirect V-coord fix, early alpha-cutoff discard, unlit sRGB encode, hemisphere specular fallback, and frosted transmission env LOD.
   // Wave 5: post-normal-map gosxSpecularRoughness and high-gloss distributionGGX.
   // The reviewed BRDF/cascade update is pixel-equivalent; keep the WebGPU digest pinned while checking its generic cascade defaults explicitly.
+  // Wave 6: remove dead shadowAtlasParaboloid branch from embedded WGSL_SHADOW_ATLAS_SAMPLE (point lights always use cube-face tiles).
+  // Wave 9: PCSS blocker search and rotated 12-tap Vogel-disk PCF in WGSL_SHADOW_ATLAS_SAMPLE.
+  // Wave 10: horizon aerial blending and shared WebGPU BRDF/shadow refinements.
   assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "9332b4a60d11318bd7d1a65c987b4834cbe238988b20197998e965d0162808b2");
   assert.ok(base.includes("const gosxHardCascadePair: bool = false;"));
   for (const offset of [0, 1, 2, 3]) assert.ok(base.includes(`kShadowHard4[${offset}]`));

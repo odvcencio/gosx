@@ -1,4 +1,6 @@
-// Selena screen host: descriptor-driven bindings, like Scene3D's Selena hosts.
+// Shared only for uploads whose byte view cannot back an aligned typed view.
+let litUploadScratch = new Uint8Array(0);
+
 function litCreateWebGL2(canvas: HTMLCanvasElement): LitDriver | null {
   const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: false, antialias: false, preserveDrawingBuffer: true });
   if (!gl) return null;
@@ -20,6 +22,19 @@ function litCreateWebGL2(canvas: HTMLCanvasElement): LitDriver | null {
     rgba32float: [gl.RGBA32F, gl.RGBA, gl.FLOAT], r32float: [gl.R32F, gl.RED, gl.FLOAT],
     depth24plus: [gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT], rg11b10ufloat: [gl.R11F_G11F_B10F, gl.RGB, gl.UNSIGNED_INT_10F_11F_11F_REV],
   };
+  function uploadData(bytes: Uint8Array, type: number): ArrayBufferView {
+    const width = type === gl!.FLOAT || type === gl!.UNSIGNED_INT_10F_11F_11F_REV ? 4 : type === gl!.HALF_FLOAT ? 2 : 1;
+    let buffer = bytes.buffer, offset = bytes.byteOffset;
+    if (width > 1 && offset % width !== 0) {
+      if (litUploadScratch.byteLength < bytes.byteLength) litUploadScratch = new Uint8Array(bytes.byteLength);
+      litUploadScratch.set(bytes);
+      buffer = litUploadScratch.buffer; offset = 0;
+    }
+    if (type === gl!.FLOAT) return new Float32Array(buffer, offset, bytes.byteLength / 4);
+    if (type === gl!.HALF_FLOAT) return new Uint16Array(buffer, offset, bytes.byteLength / 2);
+    if (type === gl!.UNSIGNED_INT_10F_11F_11F_REV) return new Uint32Array(buffer, offset, bytes.byteLength / 4);
+    return bytes;
+  }
   function shader(type: number, source: string): WebGLShader {
     const shader = gl!.createShader(type);
     if (!shader) throw new Error("lit2d: shader allocation failed");
@@ -80,7 +95,7 @@ function litCreateWebGL2(canvas: HTMLCanvasElement): LitDriver | null {
       const [, format, type] = formats[target.format];
       gl.bindTexture(gl.TEXTURE_2D, target.glTexture);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      const data = type === gl.FLOAT ? new Float32Array(bytes.slice().buffer) : type === gl.HALF_FLOAT ? new Uint16Array(bytes.slice().buffer) : type === gl.UNSIGNED_INT_10F_11F_11F_REV ? new Uint32Array(bytes.slice().buffer) : bytes;
+      const data = uploadData(bytes, type);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, target.width, target.height, format, type, data);
     },
     uploadRect(target, bytes, x, y, width, height) {
@@ -89,7 +104,7 @@ function litCreateWebGL2(canvas: HTMLCanvasElement): LitDriver | null {
       const [, format, type] = formats[target.format];
       gl.bindTexture(gl.TEXTURE_2D, target.glTexture);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      const data = type === gl.FLOAT ? new Float32Array(bytes.slice().buffer) : type === gl.HALF_FLOAT ? new Uint16Array(bytes.slice().buffer) : type === gl.UNSIGNED_INT_10F_11F_11F_REV ? new Uint32Array(bytes.slice().buffer) : bytes;
+      const data = uploadData(bytes, type);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, width, height, format, type, data);
     },
     async run(material, target, inputs, uniforms = {}, depth) {

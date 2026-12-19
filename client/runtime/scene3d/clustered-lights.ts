@@ -15,6 +15,7 @@ type SceneClusterGrid = {
 type SceneClusterResult = {
   reason: string;
   data?: Uint32Array; words?: number; cells?: number; references?: number; max?: number;
+  fallback?: Uint16Array;
   buildMS?: number;
 };
 
@@ -217,13 +218,9 @@ function sceneClusterCount(cursors: Uint32Array, accepted: Uint16Array, refs: nu
   return refs;
 }
 
-function sceneClusterFill(cursors: Uint32Array, indices: Uint16Array, accepted: Uint16Array, ends: Uint32Array, count: number) {
-  // Accepted cells are stored in light order, so the cursor fill never
-  // reevaluates the geometry or reorders a cell's light indices.
+function sceneClusterFill(cursors: Uint32Array, indices: Uint16Array, accepted: Uint16Array, ends: Uint32Array, ranked: { index: number; importance: number }[], count: number) {
   let ref = 0;
-  for (let light = 0; light < count; light++) {
-    for (; ref < ends[light]; ref++) indices[cursors[accepted[ref]]++] = light;
-  }
+  for (let rank = 0; rank < count; rank++) for (; ref < ends[rank]; ref++) indices[cursors[accepted[ref]]++] = ranked[rank].index;
 }
 
 function sceneClusterSame(a: Float32Array, b: Float32Array, count: number) {
@@ -279,42 +276,43 @@ function createSceneClusteredLights(indexBits: number) {
     }
     if (cursors.length < cells) cursors = new Uint32Array(cells);
     if (ends.length < count) ends = new Uint32Array(count);
-    // Leave room to finish one row before testing the reference cap.
     const cellCapacity = Math.min(cells * count, SCENE_CLUSTER_MAX_REFERENCES) + columns;
     if (accepted.length < cellCapacity) accepted = new Uint16Array(cellCapacity);
+    const ranked = Array.from({ length: count }, (_, index) => {
+      const offset = index * stride, power = Math.max(0, lights[offset + 7]) * Math.max(0, lights[offset + 8], lights[offset + 9], lights[offset + 10]);
+      return { index, importance: power * Math.max(0, lights[offset + 11]) ** 2 };
+    }).sort((a, b) => b.importance - a.importance || a.index - b.index);
     cursors.fill(0, 0, cells);
-    let references = 0;
-    for (let i = 0; i < count; i++) {
+    let references = 0, firstFallback = count;
+    for (let rank = 0; rank < count; rank++) {
+      const i = ranked[rank].index, before = references;
       sceneClusterExtent(bounds, grid, view, projection, lights, i * stride, spot, light);
-      references = ends[i] = sceneClusterCount(cursors, accepted, references, bounds, grid, volumes, light);
-      if (references > SCENE_CLUSTER_MAX_REFERENCES) break;
+      references = sceneClusterCount(cursors, accepted, references, bounds, grid, volumes, light);
+      if (references > SCENE_CLUSTER_MAX_REFERENCES) {
+        // Discard the partial light so no cluster contains a truncated set.
+        for (let ref = before; ref < references; ref++) cursors[accepted[ref]]--;
+        references = before;
+        firstFallback = rank;
+        break;
+      }
+      ends[rank] = references;
     }
-    if (references > SCENE_CLUSTER_MAX_REFERENCES || references > cells * count * .75) {
-      return result = { reason: references > SCENE_CLUSTER_MAX_REFERENCES ? "reference-budget" : "dense", buildMS: performance.now() - start };
-    }
-
-    // The header and offset table are full words. Offsets address 16-bit slots
-    // in the same buffer, letting adjacent clusters share a word.
-    let offset = 2 * (SCENE_CLUSTER_HEADER + cells + 1), max = 0;
-    const length = Math.ceil((offset + references) / 2);
-    if (words.length < length) {
-      words = new Uint32Array(2 ** Math.ceil(Math.log2(length)));
-      indices = new Uint16Array(words.buffer);
-    }
+    const reason = firstFallback < count ? "reference-budget" : references > cells * count * .75 ? "dense" : "";
+    if (reason === "dense") return result = { reason, buildMS: performance.now() - start };
+    const fallback = new Uint16Array(count - firstFallback); for (let i = firstFallback; i < count; i++) fallback[i - firstFallback] = ranked[i].index;
+    let offset = 2 * (SCENE_CLUSTER_HEADER + cells + 1), max = 0, length = Math.ceil((offset + references) / 2);
+    if (words.length < length) { words = new Uint32Array(2 ** Math.ceil(Math.log2(length))); indices = new Uint16Array(words.buffer); }
     words.set([columns, rows, tile, orthographic ? 1 : 0, SCENE_CLUSTER_SLICES]);
     const floats = new Float32Array(words.buffer, 5 * 4, 2);
     floats[0] = near; floats[1] = scale;
     for (let cell = 0; cell < cells; cell++) {
-      const size = cursors[cell];
-      max = Math.max(max, size);
-      words[SCENE_CLUSTER_HEADER + cell] = offset;
-      cursors[cell] = offset;
-      offset += size;
+      const size = cursors[cell]; max = Math.max(max, size); words[SCENE_CLUSTER_HEADER + cell] = offset;
+      cursors[cell] = offset; offset += size;
     }
     words[SCENE_CLUSTER_HEADER + cells] = offset;
-    sceneClusterFill(cursors, indices, accepted, ends, count);
+    sceneClusterFill(cursors, indices, accepted, ends, ranked, firstFallback);
     if (offset & 1) indices[offset] = 0;
-    return result = { reason: "", data: words, words: length, cells, references, max, buildMS: performance.now() - start };
+    return result = { reason, data: words, words: length, cells, references, max, fallback, buildMS: performance.now() - start };
   };
 }
 

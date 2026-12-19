@@ -18,7 +18,8 @@ uniform sampler2D u_scene;
 out vec4 fragColor;
 void main() {
     vec3 c = texture(u_scene, v_uv).rgb;
-    fragColor = vec4(log2(max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 0.0001)), 0.0, 0.0, 1.0);
+    float luminance = dot(c, vec3(0.2126, 0.7152, 0.0722)); luminance = (luminance == luminance && abs(luminance) < 65504.0) ? luminance : 0.0001;
+    fragColor = vec4(log2(clamp(luminance, 0.0001, 64.0)), 0.0, 0.0, 1.0);
 }`;
 
 const SCENE_AUTO_EXPOSURE_ADAPT_SOURCE = `#version 300 es
@@ -57,7 +58,7 @@ function sceneWebGLAutoExposureSettings(raw: any) {
 }
 
 function createSceneWebGLAutoExposure(gl: any) {
-  var programs: any = null, failed = false, quad: any = null;
+  var programs: any = null, uniforms: any = null, failed = false, quad: any = null;
   var luminance: any = null, adapted: any[] = [], index = 0, lastAt = -1, previousEye: number[] | null = null, active = false;
   function target(w: number, h: number, levels: number) {
     var texture = gl.createTexture();
@@ -76,6 +77,11 @@ function createSceneWebGLAutoExposure(gl: any) {
     programs = { luminance: createScenePostProgram(gl, SCENE_AUTO_EXPOSURE_LUMINANCE_SOURCE), adapt: createScenePostProgram(gl, SCENE_AUTO_EXPOSURE_ADAPT_SOURCE),
       apply: createScenePostProgram(gl, SCENE_AUTO_EXPOSURE_APPLY_SOURCE) };
     if (!programs.luminance || !programs.adapt || !programs.apply) { programs = null; failed = true; return false; }
+    uniforms = {
+      scene: gl.getUniformLocation(programs.luminance.program, "u_scene"), luminance: gl.getUniformLocation(programs.adapt.program, "u_luminance"),
+      previous: gl.getUniformLocation(programs.adapt.program, "u_previous"), settings: gl.getUniformLocation(programs.adapt.program, "u_settings"),
+      rates: gl.getUniformLocation(programs.adapt.program, "u_rates"), level: gl.getUniformLocation(programs.adapt.program, "u_level"), exposure: gl.getUniformLocation(programs.apply.program, "u_exposure"),
+    };
     quad = createSceneFullscreenQuad(gl);
     luminance = target(64, 64, 7);
     adapted = [target(1, 1, 1), target(1, 1, 1)];
@@ -84,10 +90,10 @@ function createSceneWebGLAutoExposure(gl: any) {
   function ready() {
     return scenePBRProgramReady(gl, programs.luminance.program) && scenePBRProgramReady(gl, programs.adapt.program) && scenePBRProgramReady(gl, programs.apply.program);
   }
-  function bindTexture(unit: number, texture: any, program: any, name: string) {
+  function bindTexture(unit: number, texture: any, location: any) {
     gl.activeTexture(gl.TEXTURE0 + unit);
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.uniform1i(gl.getUniformLocation(program, name), unit);
+    gl.uniform1i(location, unit);
   }
   return {
     // apply measures, adapts and multiplies the scene target. It returns false
@@ -103,37 +109,29 @@ function createSceneWebGLAutoExposure(gl: any) {
       gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
       gl.bindFramebuffer(gl.FRAMEBUFFER, luminance.fbo); gl.viewport(0, 0, 64, 64);
       gl.useProgram(programs.luminance.program);
-      bindTexture(0, renderTarget.colorTexture, programs.luminance.program, "u_scene");
+      bindTexture(0, renderTarget.colorTexture, uniforms.scene);
       drawSceneFullscreenQuad(gl, quad.vao);
       gl.bindTexture(gl.TEXTURE_2D, luminance.texture); gl.generateMipmap(gl.TEXTURE_2D);
       var next = adapted[index % 2], previous = adapted[(index + 1) % 2];
       gl.bindFramebuffer(gl.FRAMEBUFFER, next.fbo); gl.viewport(0, 0, 1, 1);
       gl.useProgram(programs.adapt.program);
-      bindTexture(0, luminance.texture, programs.adapt.program, "u_luminance");
-      bindTexture(1, previous.texture, programs.adapt.program, "u_previous");
-      gl.uniform4f(gl.getUniformLocation(programs.adapt.program, "u_settings"), settings.minExposure, settings.maxExposure, settings.key, settings.compensation);
-      gl.uniform4f(gl.getUniformLocation(programs.adapt.program, "u_rates"), settings.speedUp, settings.speedDown, dt, reset ? 1 : 0);
-      gl.uniform1f(gl.getUniformLocation(programs.adapt.program, "u_level"), 6);
+      bindTexture(0, luminance.texture, uniforms.luminance); bindTexture(1, previous.texture, uniforms.previous);
+      gl.uniform4f(uniforms.settings, settings.minExposure, settings.maxExposure, settings.key, settings.compensation);
+      gl.uniform4f(uniforms.rates, settings.speedUp, settings.speedDown, dt, reset ? 1 : 0); gl.uniform1f(uniforms.level, 6);
       drawSceneFullscreenQuad(gl, quad.vao);
       // Multiply only color attachment 0; the specular MRT target keeps its value.
       gl.bindFramebuffer(gl.FRAMEBUFFER, renderTarget.framebuffer); gl.viewport(0, 0, w, h);
-      var mrt = typeof gl.getParameter === "function" && gl.getParameter(gl.DRAW_BUFFER1) === gl.COLOR_ATTACHMENT1;
-      if (mrt) gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.NONE]);
       gl.useProgram(programs.apply.program);
-      bindTexture(0, next.texture, programs.apply.program, "u_exposure");
+      bindTexture(0, next.texture, uniforms.exposure);
       gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ZERO, gl.SRC_COLOR, gl.ZERO, gl.ONE);
       drawSceneFullscreenQuad(gl, quad.vao);
-      gl.disable(gl.BLEND);
-      if (mrt) gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
-      gl.activeTexture(gl.TEXTURE0);
-      index += 1;
-      return true;
+      gl.disable(gl.BLEND); gl.activeTexture(gl.TEXTURE0); index += 1; return true;
     },
     dispose: function() {
       for (var t of [luminance].concat(adapted)) { if (t) { gl.deleteTexture(t.texture); gl.deleteFramebuffer(t.fbo); } }
       if (programs) for (var key in programs) gl.deleteProgram(programs[key].program);
       if (quad) { gl.deleteVertexArray(quad.vao); if (quad.vbo) gl.deleteBuffer(quad.vbo); }
-      programs = null; luminance = null; adapted = []; quad = null; failed = false; active = false;
+      programs = null; luminance = null; adapted = []; quad = null; uniforms = null; failed = false; active = false;
     },
   };
 }

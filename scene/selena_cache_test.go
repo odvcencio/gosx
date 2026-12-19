@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"m31labs.dev/selena"
+	"m31labs.dev/selena/bindings"
 )
 
 func TestSelenaCacheMatchesFreshCompileAndIsolatesResults(t *testing.T) {
@@ -18,7 +19,7 @@ func TestSelenaCacheMatchesFreshCompileAndIsolatesResults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := selena.Compile(source, selena.CompileOptions{Targets: selenaMaterialTargets(opts)})
+	result, err := selena.Compile(source, selena.CompileOptions{Targets: selenaMaterialTargets(opts), Optimize: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,6 +44,26 @@ func TestSelenaCacheMatchesFreshCompileAndIsolatesResults(t *testing.T) {
 	}
 	if next.Uniforms["gain"] != float32(3) || nextLayout.UniformBlock.Defaults[0].Values[0] != expected {
 		t.Fatal("cached results or per-call overrides leaked")
+	}
+}
+
+func TestSelenaCacheClonesSurfaceOutputs(t *testing.T) {
+	orig := bindings.Layout{
+		Kind: bindings.SurfaceKindSurface,
+		Surface: &bindings.SurfaceHook{
+			ABI:          SelenaSurfaceABIv2,
+			Outputs:      []string{"sheenColor", "anisotropy"},
+			TextureNames: []string{"albedo"},
+		},
+	}
+	cloned := cloneSelenaLayout(orig)
+	cloned.Surface.Outputs[0] = "mutated"
+	cloned.Surface.TextureNames[0] = "mutated"
+	if orig.Surface.Outputs[0] != "sheenColor" {
+		t.Fatalf("cloneSelenaLayout mutated orig Outputs: %v", orig.Surface.Outputs)
+	}
+	if orig.Surface.TextureNames[0] != "albedo" {
+		t.Fatalf("cloneSelenaLayout mutated orig TextureNames: %v", orig.Surface.TextureNames)
 	}
 }
 

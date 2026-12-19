@@ -16,11 +16,15 @@ import (
 )
 
 func TestDemoCatalogContracts(t *testing.T) {
-	if len(Demos()) != 16 {
-		t.Fatalf("Demos() length = %d, want 16", len(Demos()))
+	if len(Demos()) != 17 {
+		t.Fatalf("Demos() length = %d, want 17", len(Demos()))
 	}
 	if _, ok := FindDemo("showreel"); !ok {
 		t.Fatal("the showreel route must have catalog metadata for the dock and details panel")
+	}
+	splat, ok := FindDemo("splat-lab")
+	if !ok || splat.Status != "lab" || splat.Group != "Scenes and materials" || splat.DocHref != "/docs/guides/splats" || DemoNativeNavigation("splat-lab") != "true" {
+		t.Fatalf("splat-lab catalog metadata = %+v", splat)
 	}
 	seen := make(map[string]bool, len(Demos()))
 	validStatus := map[string]bool{"featured": true, "live": true, "lab": true, "prototype": true}

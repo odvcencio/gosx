@@ -157,14 +157,13 @@ function createSceneReflectWebGL(gl: any) {
     },
     capture: function(opts: any, config: any, quality: any) {
       const main = gl.getParameter(gl.FRAMEBUFFER_BINDING);
-      const w = Math.max(1, Math.round(opts.width*config.resolution));
-      const h = Math.max(1, Math.round(opts.height*config.resolution));
+      const auxiliaryScale = Math.max(0.01, Math.min(1, sceneNumber(opts && opts.auxiliaryScale, 1))), w = Math.max(1, Math.round(opts.width*config.resolution*auxiliaryScale)), h = Math.max(1, Math.round(opts.height*config.resolution*auxiliaryScale));
       opaque = target(opaque, w, h, true);
       const matrices = sceneReflectionMatrices(opts.view, opts.proj, opts.environment.ocean.level || 0, false);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, main);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, opaque.fbo);
       gl.blitFramebuffer(0,0,opts.width,opts.height,0,0,w,h,gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT,gl.NEAREST);
-      const doPlanar = config.mode.includes("planar") && quality.planar;
+      const doPlanar = config.mode.includes("planar") && quality.planar && auxiliaryScale >= 1;
       if (doPlanar && opts.draw) {
         planar = target(planar, w, h, true);
         gl.bindFramebuffer(gl.FRAMEBUFFER, planar.fbo); gl.viewport(0,0,w,h);

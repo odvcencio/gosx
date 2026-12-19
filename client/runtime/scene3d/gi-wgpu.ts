@@ -48,6 +48,7 @@ interface GIConfig {
   sunColor: [number, number, number];
   sunIntensity: number;
   requireAlbedo?: boolean;
+  nrcEnabled?: boolean;
   cascades: GICascadeConfig;
   ddgi: GIDDGIConfig;
 }
@@ -78,6 +79,10 @@ interface GIFrameInput {
   frameIndex?: number;
   bvh?: any;
   depthView?: any;
+  sharedHiZView?: any;
+  sharedHiZMipCount?: number;
+  sharedHiZWidth?: number;
+  sharedHiZHeight?: number;
   normalView?: any;
   albedoView?: any;
   hdrColorView?: any;
@@ -235,11 +240,15 @@ interface GIController {
     "    irrAtlas: texture_2d<f32>, distAtlas: texture_2d<f32>, linearSamp: sampler,",
     "    origin: vec3f, spacing: vec3f, grid: vec3u, normalBias: f32, chebBias: f32, irrSize: u32, distSize: u32",
     ") -> vec3f {",
-    "    let biasedPos = worldPos + (normal * 0.2 + viewDir * 0.8) * normalBias;",
+    "    let n = normalize(normal);",
+    "    let v = normalize(viewDir);",
+    "    let biasedPos = worldPos + (n * 0.65 + v * 0.35) * normalBias;",
     "    let gridFloat = (biasedPos - origin) / max(spacing, vec3f(0.001));",
     "    let baseCoord = vec3i(floor(gridFloat));",
     "    let alpha = clamp(gridFloat - vec3f(baseCoord), vec3f(0.0), vec3f(1.0));",
     "    let maxCoord = vec3i(grid) - vec3i(1);",
+    "    let outDist = max(vec3f(0.0), max(-gridFloat, gridFloat - vec3f(maxCoord)));",
+    "    let volWeight = clamp(1.0 - max(outDist.x, max(outDist.y, outDist.z)), 0.0, 1.0);",
     "    let irrOct = giOctEncode(normalize(normal));",
     "    var sumIrr = vec3f(0.0);",
     "    var sumWeight = 0.0;",
@@ -262,15 +271,16 @@ interface GIController {
     "            let variance = max(abs(moments.y - moments.x * moments.x), chebBias);",
     "            let d = distToProbe - moments.x;",
     "            chebWeight = clamp(variance / (variance + d * d), 0.0, 1.0);",
-    "            chebWeight = max(chebWeight * chebWeight * chebWeight, 0.001);",
+    "            chebWeight = max(chebWeight * chebWeight * chebWeight * chebWeight, 0.0001);",
     "        }",
-    "        let w = max(0.00001, trilinear * backface * chebWeight);",
+    "        let wrap = 0.15 + 0.85 * clamp(trilinear, 0.0, 1.0);",
+    "        let w = max(0.00001, wrap * backface * chebWeight);",
     "        let irrUV = ddgiProbeCoordToAtlasUV(vec3u(probeCoord), irrOct, grid, irrSize);",
     "        let irr = textureSampleLevel(irrAtlas, linearSamp, irrUV, 0.0).rgb;",
     "        sumIrr += irr * w;",
     "        sumWeight += w;",
     "    }",
-    "    return sumIrr / max(sumWeight, 1e-5);",
+    "    return (sumIrr / max(sumWeight, 1e-5)) * volWeight;",
     "}",
   ].join("\n");
 
@@ -342,7 +352,8 @@ interface GIController {
       "            let direct = mat.baseColorOpacity.rgb * (giParams.sunColor.rgb * giParams.skyColor.w * ndl * vis / GI_PI);",
       "            let emissive = mat.emissiveColorStrength.rgb * mat.emissiveColorStrength.w;",
       "            let multiBounceIrr = ddgiSampleVolume(hitPos, surf.normal, -rayDir, prevIrradianceAtlas, prevDistanceAtlas, atlasSampler, giParams.ddgiOrigin.xyz, giParams.ddgiSpacing.xyz, giParams.ddgiGrid.xyz, giParams.ddgiSpacing.w, 0.05, giParams.atlasParams.x, giParams.atlasParams.y);",
-      "            radiance = direct + emissive + mat.baseColorOpacity.rgb * multiBounceIrr * 0.65;",
+      "            let safeBounce = min(max(multiBounceIrr, vec3f(0.0)), vec3f(1.0));",
+      "            radiance = direct + emissive + mat.baseColorOpacity.rgb * safeBounce * 0.65;",
       "        }",
       "    } else {",
       "        radiance = giSkyRadiance(rayDir, giParams);",
@@ -359,7 +370,12 @@ interface GIController {
       "@group(0) @binding(1) var<storage, read> ddgiRayResults: array<vec4f>;",
       "@group(0) @binding(2) var prevIrrAtlas: texture_2d<f32>;",
       "@group(0) @binding(3) var outIrrAtlas: texture_storage_2d<rgba16float, write>;",
-      "@compute @workgroup_size(8, 8, 1) fn updateIrradiance(@builtin(global_invocation_id) gid: vec3u) {",
+      "var<workgroup> giRayDirections: array<vec3f, 256>;",
+      "@compute @workgroup_size(8, 8, 1) fn updateIrradiance(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_index) localIdx: u32) {",
+      "    let dm = textureDimensions(outIrrAtlas);",
+      "    let raysPerProbe = min(max(giParams.ddgiGrid.w, 1u), 256u);",
+      "    for (var ray = localIdx; ray < raysPerProbe; ray += 64u) { giRayDirections[ray] = giFibonacciSphere(ray, raysPerProbe, u32(giParams.cameraPos.w)); }",
+      "    workgroupBarrier();",
       "    let probeSize = giParams.atlasParams.x;",
       "    let tileSize = probeSize + 2u;",
       "    let nx = giParams.ddgiGrid.x;",
@@ -378,18 +394,17 @@ interface GIController {
       "    if (localX == 0u || localX == tileSize - 1u || localY == 0u || localY == tileSize - 1u) {",
       "        if (localX == 0u) { innerX = 0; } else if (localX == tileSize - 1u) { innerX = i32(probeSize) - 1; }",
       "        if (localY == 0u) { innerY = 0; } else if (localY == tileSize - 1u) { innerY = i32(probeSize) - 1; }",
-      "        innerX = i32(probeSize) - 1 - innerX;",
-      "        innerY = i32(probeSize) - 1 - innerY;",
+      "        if (localX == 0u || localX == tileSize - 1u) { innerY = i32(probeSize) - 1 - innerY; }",
+      "        if (localY == 0u || localY == tileSize - 1u) { innerX = i32(probeSize) - 1 - innerX; }",
       "    }",
       "    let octUV = (vec2f(f32(innerX), f32(innerY)) + 0.5) / f32(probeSize);",
       "    let texelDir = giOctDecode(octUV);",
-      "    let raysPerProbe = max(giParams.ddgiGrid.w, 1u);",
       "    var sumIrr = vec3f(0.0);",
       "    var sumW = 0.0;",
       "    for (var r = 0u; r < raysPerProbe; r += 1u) {",
       "        let sample = ddgiRayResults[probeIdx * raysPerProbe + r];",
       "        if (sample.w < 0.0) { continue; }",
-      "        let rayDir = giFibonacciSphere(r, raysPerProbe, u32(giParams.cameraPos.w));",
+      "        let rayDir = giRayDirections[r];",
       "        let w = max(dot(texelDir, rayDir), 0.0);",
       "        sumIrr += sample.rgb * w;",
       "        sumW += w;",
@@ -397,7 +412,12 @@ interface GIController {
       "    let newIrr = sumIrr / max(sumW, 1e-4);",
       "    let prevIrr = textureLoad(prevIrrAtlas, vec2i(gid.xy), 0).rgb;",
       "    let hyst = select(giParams.ddgiOrigin.w, 0.0, giParams.cameraPos.w < 0.5);",
-      "    let blended = mix(newIrr, prevIrr, hyst);",
+      "    let luminanceDelta = abs(dot(newIrr - prevIrr, vec3f(0.2126, 0.7152, 0.0722)));",
+      "    let luminanceScale = max(dot(max(newIrr, vec3f(0.0)), vec3f(0.2126, 0.7152, 0.0722)), 0.05);",
+      "    let shift = smoothstep(0.08, 0.45, luminanceDelta / luminanceScale);",
+      "    let responsiveHyst = hyst * (1.0 - shift * 0.7);",
+      "    let cosineAdapt = clamp(1.0 - responsiveHyst, 0.08, 1.0);",
+      "    let blended = mix(prevIrr, newIrr, cosineAdapt);",
       "    textureStore(outIrrAtlas, vec2i(gid.xy), vec4f(blended, 1.0));",
       "}",
     ].join("\n");
@@ -410,7 +430,12 @@ interface GIController {
       "@group(0) @binding(1) var<storage, read> ddgiRayResults: array<vec4f>;",
       "@group(0) @binding(2) var prevDistAtlas: texture_2d<f32>;",
       "@group(0) @binding(3) var outDistAtlas: texture_storage_2d<rgba16float, write>;",
-      "@compute @workgroup_size(8, 8, 1) fn updateDistance(@builtin(global_invocation_id) gid: vec3u) {",
+      "var<workgroup> giRayDirections: array<vec3f, 256>;",
+      "@compute @workgroup_size(8, 8, 1) fn updateDistance(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_index) localIdx: u32) {",
+      "    let dm = textureDimensions(outDistAtlas);",
+      "    let raysPerProbe = min(max(giParams.ddgiGrid.w, 1u), 256u);",
+      "    for (var ray = localIdx; ray < raysPerProbe; ray += 64u) { giRayDirections[ray] = giFibonacciSphere(ray, raysPerProbe, u32(giParams.cameraPos.w)); }",
+      "    workgroupBarrier();",
       "    let probeSize = giParams.atlasParams.y;",
       "    let tileSize = probeSize + 2u;",
       "    let nx = giParams.ddgiGrid.x;",
@@ -424,11 +449,14 @@ interface GIController {
       "    let localX = gid.x % tileSize;",
       "    let localY = gid.y % tileSize;",
       "    let probeIdx = tileX + tileY * (nx * ny);",
-      "    var innerX = clamp(i32(localX) - 1, 0, i32(probeSize) - 1);",
-      "    var innerY = clamp(i32(localY) - 1, 0, i32(probeSize) - 1);",
+      "    var innerX = i32(localX) - 1;",
+      "    var innerY = i32(localY) - 1;",
+      "    if (localX == 0u) { innerX = 0; } else if (localX == tileSize - 1u) { innerX = i32(probeSize) - 1; }",
+      "    if (localY == 0u) { innerY = 0; } else if (localY == tileSize - 1u) { innerY = i32(probeSize) - 1; }",
+      "    if (localX == 0u || localX == tileSize - 1u) { innerY = i32(probeSize) - 1 - innerY; }",
+      "    if (localY == 0u || localY == tileSize - 1u) { innerX = i32(probeSize) - 1 - innerX; }",
       "    let octUV = (vec2f(f32(innerX), f32(innerY)) + 0.5) / f32(probeSize);",
       "    let texelDir = giOctDecode(octUV);",
-      "    let raysPerProbe = max(giParams.ddgiGrid.w, 1u);",
       "    let maxD = max(giParams.ddgiSpacing.x, max(giParams.ddgiSpacing.y, giParams.ddgiSpacing.z)) * 2.0;",
       "    var sumD = 0.0;",
       "    var sumD2 = 0.0;",
@@ -436,7 +464,7 @@ interface GIController {
       "    for (var r = 0u; r < raysPerProbe; r += 1u) {",
       "        let sample = ddgiRayResults[probeIdx * raysPerProbe + r];",
       "        let d = clamp(abs(sample.w), 0.0, maxD);",
-      "        let rayDir = giFibonacciSphere(r, raysPerProbe, u32(giParams.cameraPos.w));",
+      "        let rayDir = giRayDirections[r];",
       "        let w = pow(max(dot(texelDir, rayDir), 0.0), 16.0);",
       "        sumD += d * w;",
       "        sumD2 += d * d * w;",
@@ -738,7 +766,7 @@ interface GIController {
     "    }",
     "    let uv = (vec2f(px) + 0.5) / vec2f(dims);",
     "    let nr = textureLoad(normalRoughTex, px, 0);",
-    "    let N = normalize(nr.xyz * 2.0 - 1.0);",
+    "    let N = normalize(select(vec3f(0.0, 0.0, 1.0), nr.xyz * 2.0 - 1.0, dot(nr.xyz * 2.0 - 1.0, nr.xyz * 2.0 - 1.0) > 1e-8));",
     "    let roughness = clamp(select(nr.a, 0.25, nr.a <= 0.0001), 0.04, 1.0);",
     "    let worldPos = giReconstructWorld(uv, depth, ssrParams.invViewProj);",
     "    let V = normalize(ssrParams.cameraPos.xyz - worldPos);",
@@ -844,15 +872,16 @@ interface GIController {
     "    let uv = (vec2f(px) + 0.5) / vec2f(dims);",
     "    let worldPos = giReconstructWorld(uv, depth, compParams.invViewProj);",
     "    let nr = textureLoad(normalRoughTex, px, 0);",
-    "    let N = normalize(nr.xyz * 2.0 - 1.0);",
+    "    let N = normalize(select(vec3f(0.0, 0.0, 1.0), nr.xyz * 2.0 - 1.0, dot(nr.xyz * 2.0 - 1.0, nr.xyz * 2.0 - 1.0) > 1e-8));",
     "    let V = normalize(compParams.cameraPos.xyz - worldPos);",
     "    let NoV = clamp(dot(N, V), 0.0, 1.0);",
-    "    let fresnel = 0.04 + 0.96 * pow(1.0 - NoV, 5.0);",
+    "    let rough = clamp(select(nr.a, 0.25, nr.a <= 0.0001), 0.04, 1.0);",
+    "    let fresnel = vec3f(0.04) + (max(vec3f(1.0 - rough), vec3f(0.04)) - vec3f(0.04)) * pow(1.0 - NoV, 5.0);",
     "    let albedo = textureLoad(albedoTex, px, 0).rgb;",
     "    let diffGI = textureLoad(giDiffuseTex, px, 0).rgb;",
     "    let specGI = textureLoad(ssrSpecTex, px, 0).rgb;",
     "    let indirectStrength = max(compParams.sunDir.w, 0.0);",
-    "    let indirectColor = (diffGI * albedo + specGI * fresnel) * indirectStrength;",
+    "    let indirectColor = clamp((diffGI * albedo * (vec3f(1.0) - fresnel) + specGI * fresnel) * indirectStrength, vec3f(0.0), vec3f(64.0));",
     "    textureStore(hdrOutTex, px, vec4f(max(baseHDR.rgb + indirectColor, vec3f(0.0)), baseHDR.a));",
     "}",
   ].join("\n");
@@ -932,6 +961,7 @@ interface GIController {
       sunColor: [sunC[0] ?? 1.0, sunC[1] ?? 0.96, sunC[2] ?? 0.9],
       sunIntensity: Math.max(0, src.sunIntensity ?? 3.0),
       requireAlbedo: Boolean((src as any).requireAlbedo),
+      nrcEnabled: Boolean((src as any).nrcEnabled),
       cascades: buildCascadeConfig(cascadesSrc),
       ddgi: buildDDGIConfig(ddgiSrc),
     };
@@ -955,7 +985,7 @@ interface GIController {
     const uniformF32 = new Float32Array(uniformData);
     const uniformU32 = new Uint32Array(uniformData);
 
-    const uniformBuffer = device.createBuffer({
+    const mainUniformBuffer = device.createBuffer({
       label: prefix + "params",
       size: GI_UNIFORM_FLOATS * 4,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -1029,7 +1059,7 @@ interface GIController {
     let hizTex: any = null;
     let hizMips: any[] = [];
     let hizAllView: any = null;
-    let hizMipCount = 1;
+    let hizMipCount = 2;
     let fallbackDepth: { tex: any; view: any } | null = null;
     let fallbackNormal: { tex: any; view: any } | null = null;
     let fallbackAlbedo: { tex: any; view: any } | null = null;
@@ -1179,7 +1209,7 @@ interface GIController {
       };
     };
 
-    const writeParams = (frame: GIFrameInput | undefined, cascadeIdx: number, targetBuf: any): void => {
+    const writeParams = (frame: GIFrameInput | undefined, cascadeIdx: number, targetBuf: any, writeToBuffer = true): void => {
       const invVP = frame && frame.invViewProj;
       if (invVP && invVP.length >= 16) {
         for (let i = 0; i < 16; i++) uniformF32[i] = invVP[i] ?? 0;
@@ -1217,7 +1247,7 @@ interface GIController {
       uniformU32[47] = cfg.ddgi.raysPerProbe >>> 0;
 
       // Note: GI_UNIFORM_FLOATS = 48 covers up to index 47; ensure buffer >= 56 floats if rcParams/atlasParams appended.
-      device.queue.writeBuffer(targetBuf, 0, uniformData);
+      if (writeToBuffer) device.queue.writeBuffer(targetBuf, 0, uniformData);
       void cascadeIdx;
     };
 
@@ -1227,7 +1257,7 @@ interface GIController {
     const fullU32 = new Uint32Array(fullUniformData);
 
     const writeFullParams = (frame: GIFrameInput | undefined, cascadeIdx: number, targetBuf: any): void => {
-      writeParams(frame, cascadeIdx, targetBuf);
+      writeParams(frame, cascadeIdx, targetBuf, false);
       fullF32.set(uniformF32, 0);
       fullU32[48] = cfg.cascades.cascadeCount >>> 0;
       fullU32[49] = cfg.cascades.baseProbeSpacing >>> 0;
@@ -1236,25 +1266,10 @@ interface GIController {
       fullU32[52] = cfg.ddgi.irradianceProbeSize >>> 0;
       fullU32[53] = cfg.ddgi.distanceProbeSize >>> 0;
       fullU32[54] = cascadeIdx >>> 0;
-      fullU32[55] = 0;
+      fullU32[55] = typeof window !== "undefined" && Boolean((window as any).__gosx_scene3d_nrc_api?.nrcEnabled) ? 1 : 0;
       device.queue.writeBuffer(targetBuf, 0, fullUniformData);
     };
 
-    // Reallocate uniform buffers at 224 bytes
-    uniformBuffer.destroy?.();
-    const mainUniformBuffer = device.createBuffer({
-      label: prefix + "params-full",
-      size: 56 * 4,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-    for (let c = 0; c < cascadeUniformBuffers.length; c++) {
-      cascadeUniformBuffers[c].destroy?.();
-      cascadeUniformBuffers[c] = device.createBuffer({
-        label: `${prefix}rc-params-${c}`,
-        size: 56 * 4,
-        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-      });
-    }
     const mainUBufRes = { buffer: mainUniformBuffer };
     const ddgiRayRes = { buffer: ddgiRayBuffer };
     const cascadeUBufRes = cascadeUniformBuffers.map((b) => ({ buffer: b }));
@@ -1266,6 +1281,21 @@ interface GIController {
       // CRITICAL: Never attach timestampWrites to compute passes when host.inlineTiming is active.
       if (tsWrites && !inlineTiming) desc.timestampWrites = tsWrites;
       return encoder.beginComputePass(desc);
+    };
+
+    const bvhBindGroupCache = new WeakMap<object, Map<any, any>>();
+    const getBVHBindGroup = (bvh: any, layout: any): any => {
+      let byLayout = bvhBindGroupCache.get(bvh);
+      if (!byLayout) {
+        byLayout = new Map<any, any>();
+        bvhBindGroupCache.set(bvh, byLayout);
+      }
+      let bindGroup = byLayout.get(layout);
+      if (!bindGroup) {
+        bindGroup = bvh.createBindGroup(device, layout);
+        byLayout.set(layout, bindGroup);
+      }
+      return bindGroup;
     };
 
     const update = (encoder: any, frame?: GIFrameInput): boolean => {
@@ -1281,7 +1311,7 @@ interface GIController {
         const bvhBuffers = activeBVH.getBuffers();
         const tracePass = beginCompute(encoder, "ddgi-trace", frame);
         const tracePipe = pipelines.ddgiTrace;
-        const bvhBG = activeBVH.createBindGroup(device, tracePipe.getBindGroupLayout(0));
+        const bvhBG = getBVHBindGroup(activeBVH, tracePipe.getBindGroupLayout(0));
         const ddgiParity = irrA === irrInitA ? "0" : "1";
         const ddgiBG = getCachedBG("ddgi-trace:" + ddgiParity, tracePipe.getBindGroupLayout(1), [mainUBufRes, ddgiRayRes, irrA.view, distA.view, linearSampler]);
         tracePass.setPipeline(tracePipe);
@@ -1390,7 +1420,9 @@ interface GIController {
       ssrF32[40] = cfg.width;
       ssrF32[41] = cfg.height;
       ssrF32[42] = cfg.ssrMaxSteps;
-      ssrF32[43] = hizMipCount;
+      ssrF32[43] = frame && frame.sharedHiZView && typeof frame.sharedHiZMipCount === "number" && frame.sharedHiZMipCount >= 1
+        && frame.sharedHiZWidth === cfg.width && frame.sharedHiZHeight === cfg.height
+        ? Math.floor(frame.sharedHiZMipCount) : hizMipCount;
 
       const sky = (frame && frame.skyColor) || cfg.skyColor;
       ssrF32[44] = sky[0] ?? 0.35;
@@ -1474,28 +1506,29 @@ interface GIController {
       const depthView = (frame && frame.depthView) || fallbackDepth!.view;
       const normalView = (frame && frame.normalView) || fallbackNormal!.view;
       const hdrView = (frame && frame.hdrColorView) || fallbackHDR!.view;
-
-      // Build Hi-Z depth pyramid (mip 0..hizMipCount-1)
-      const initPass = beginCompute(encoder, "gi-hiz-init", frame);
-      initPass.setPipeline(pipelines.hizInit);
-      initPass.setBindGroup(0, getCachedBG("gi-hiz-init", hizInitLayout || pipelines.hizInit.getBindGroupLayout(0), [depthView, hizMips[0]]));
-      initPass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
-      initPass.end();
-
-      for (let m = 1; m < hizMipCount; m++) {
-        const mw = Math.max(1, cfg.width >> m);
-        const mh = Math.max(1, cfg.height >> m);
-        const mipPass = beginCompute(encoder, `gi-hiz-mip-${m}`, frame);
-        mipPass.setPipeline(pipelines.hizMip);
-        mipPass.setBindGroup(0, getCachedBG("gi-hiz-mip:" + m, hizMipLayout || pipelines.hizMip.getBindGroupLayout(0), [hizMips[m - 1], hizMips[m]]));
-        mipPass.dispatchWorkgroups(Math.ceil(mw / 8), Math.ceil(mh / 8), 1);
-        mipPass.end();
+      const sharedHiZ = frame && frame.sharedHiZView && typeof frame.sharedHiZMipCount === "number" && frame.sharedHiZMipCount >= 1
+        && frame.sharedHiZWidth === cfg.width && frame.sharedHiZHeight === cfg.height ? frame.sharedHiZView : null;
+      const frameHiZMips = sharedHiZ ? Math.floor(frame!.sharedHiZMipCount!) : hizMipCount;
+      if (!sharedHiZ) {
+        const initPass = beginCompute(encoder, "gi-hiz-init", frame);
+        initPass.setPipeline(pipelines.hizInit);
+        initPass.setBindGroup(0, getCachedBG("gi-hiz-init", hizInitLayout || pipelines.hizInit.getBindGroupLayout(0), [depthView, hizMips[0]]));
+        initPass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
+        initPass.end();
+        for (let m = 1; m < hizMipCount; m++) {
+          const mw = Math.max(1, cfg.width >> m);
+          const mh = Math.max(1, cfg.height >> m);
+          const mipPass = beginCompute(encoder, `gi-hiz-mip-${m}`, frame);
+          mipPass.setPipeline(pipelines.hizMip);
+          mipPass.setBindGroup(0, getCachedBG("gi-hiz-mip:" + m, hizMipLayout || pipelines.hizMip.getBindGroupLayout(0), [hizMips[m - 1], hizMips[m]]));
+          mipPass.dispatchWorkgroups(Math.ceil(mw / 8), Math.ceil(mh / 8), 1);
+          mipPass.end();
+        }
       }
-
-      // Hi-Z screen-space reflection ray-march with roughness-gated DDGI/IBL fallback
+      const traceHiZView = sharedHiZ || hizAllView;
       const ssrPass = beginCompute(encoder, "gi-ssr-trace", frame);
       ssrPass.setPipeline(pipelines.ssrTrace);
-      ssrPass.setBindGroup(0, getCachedBG("gi-ssr-trace:" + (irrA === irrInitA ? "0" : "1"), ssrTraceLayout || pipelines.ssrTrace.getBindGroupLayout(0), [ssrFullUBufRes, depthView, normalView, hizAllView, hdrView, irrA.view, distA.view, linearSampler, ssrOutput!.view]));
+      ssrPass.setBindGroup(0, getCachedBG("gi-ssr-trace:" + (irrA === irrInitA ? "0" : "1"), ssrTraceLayout || pipelines.ssrTrace.getBindGroupLayout(0), [ssrFullUBufRes, depthView, normalView, traceHiZView, hdrView, irrA.view, distA.view, linearSampler, ssrOutput!.view]));
       ssrPass.dispatchWorkgroups(Math.ceil(cfg.width / 8), Math.ceil(cfg.height / 8), 1);
       ssrPass.end();
       ssrPasses++;
@@ -1724,6 +1757,10 @@ interface GIController {
       frameIndex: ctx.frameIndex,
       bvh: activeBVH,
       depthView: ctx.depthView,
+      sharedHiZView: ctx.sharedHiZView,
+      sharedHiZMipCount: ctx.sharedHiZMipCount,
+      sharedHiZWidth: ctx.sharedHiZWidth,
+      sharedHiZHeight: ctx.sharedHiZHeight,
       normalView: ctx.normalView || ctx.normalRoughnessView,
       albedoView: ctx.albedoView,
       hdrColorView: ctx.hdrColorView || ctx.colorView,

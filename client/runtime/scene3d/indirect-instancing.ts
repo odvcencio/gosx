@@ -295,8 +295,11 @@ fn gdDepthAt(p: vec2u) -> f32 {
   var SCENE_GPU_DRIVEN_HIZ_SEED_MS_WGSL = SCENE_GPU_DRIVEN_HIZ_WGSL.replace("GD_DEPTH_READER", `
 @group(0) @binding(2) var gdDepth: texture_depth_multisampled_2d;
 fn gdDepthAt(p: vec2u) -> f32 {
-  return max(max(textureLoad(gdDepth, p, 0), textureLoad(gdDepth, p, 1)),
-             max(textureLoad(gdDepth, p, 2), textureLoad(gdDepth, p, 3)));
+  var depth = textureLoad(gdDepth, p, 0);
+  for (var sample = 1u; sample < textureNumSamples(gdDepth); sample += 1u) {
+    depth = max(depth, textureLoad(gdDepth, p, sample));
+  }
+  return depth;
 }
 `);
 
@@ -586,7 +589,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
     var occlusion = { thisFrame: false, lastFrame: false, prepared: false, split: false, resolveTargets: [] as any[], timestamps: null as any };
     var readback = { busy: false, pending: false, meshes: 0, camera: 0, late: 0, shadow: 0 };
     var counters = { dispatches: 0, uploads: 0, uploadedBytes: 0, draws: 0, shadowDraws: 0 };
-    var published = "";
+    var published = "", visibilityOnes: Uint32Array | null = null;
 
     function ensureLayouts() {
       if (layouts) return layouts;
@@ -691,15 +694,14 @@ fn gdDepthAt(p: vec2u) -> f32 {
         } : fail);
     }
 
-    function pbrKey(surface: any) {
-      return "pbr|" + target.format + "|" + target.sampleCount + "|" + (target.specular ? 1 : 0) +
+    function pbrKey(surface: any, cullMode: string) {
+      return "pbr|" + target.format + "|" + target.sampleCount + "|" + (target.specular ? 1 : 0) + "|" + cullMode +
         (surface ? "|" + surface.key : "");
     }
 
-    // ensurePBRPipeline starts the vertex-pulling PBR pipeline for the current
-    // target and surface variant. Selena's optional params own group 2.
-    function ensurePBRPipeline(surface: any) {
-      var key = pbrKey(surface);
+    function ensurePBRPipeline(surface: any, material: any) {
+      var cullMode = material && material.doubleSided ? "none" : "back";
+      var key = pbrKey(surface, cullMode);
       if (renderPipelines.has(key)) return renderPipelines.get(key);
       var l = ensureLayouts();
       var paramLayout = surface && surface.groupLayout;
@@ -717,7 +719,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
         layout: device.createPipelineLayout({ bindGroupLayouts: paramLayout ? [l.frame, l.material, paramLayout, l.instances] : [l.frame, l.material, l.instances] }),
         vertex: { module: vertex, entryPoint: "vertexMain", buffers: hooks.pbrVertexLayout.concat([SCENE_GPU_DRIVEN_SLOT_LAYOUT]) },
         fragment: { module: fragment, entryPoint: target.specular ? "fragmentMainSpecular" : "fragmentMain", targets: target.specular ? [{ format: target.format }, { format: "rgba16float" }] : [{ format: target.format }] },
-        primitive: { topology: "triangle-list", cullMode: "none" },
+        primitive: { topology: "triangle-list", cullMode },
         multisample: { count: target.sampleCount },
         depthStencil: { format: "depth24plus", depthWriteEnabled: true, depthCompare: "less-equal" },
       }, [vertex, fragment], !!surface);
@@ -853,7 +855,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
         var surface = hooks.surfaceVariant(material);
         var instanceGroup = surface && surface.groupLayout ? 3 : 2;
         if (device.limits?.maxBindGroups < instanceGroup + 1) continue;
-        var pipeline = ensurePBRPipeline(surface);
+        var pipeline = ensurePBRPipeline(surface, material);
         if (!pipeline) {
           if (pipeline === null) warming = true;
           continue;
@@ -902,36 +904,33 @@ fn gdDepthAt(p: vec2u) -> f32 {
     // packInstances writes one mesh's records into the staging copy and
     // uploads that range. transforms may be a Float32Array or a plain Array.
     function packInstances(entry: any) {
-      var mesh = entry.mesh;
-      var transforms = mesh.transforms;
-      var colors = hooks.instancedMeshColorData(mesh, entry.count);
-      for (var j = 0; j < entry.count; j++) {
-        var w = (entry.first + j) * 24;
-        var t = j * 16;
+      var mesh = entry.mesh, transforms = mesh.transforms, colors = hooks.instancedMeshColorData(mesh, entry.count);
+      var dirty = mesh._instanceDirtyRange || mesh.instanceDirtyRange || null;
+      var dirtyStart = dirty && typeof dirty.start === "number" ? dirty.start : dirty && typeof dirty.offset === "number" ? dirty.offset : mesh._dirtyStart;
+      var dirtyEnd = dirty && typeof dirty.end === "number" ? dirty.end : dirty && typeof dirty.count === "number" ? dirtyStart + dirty.count : mesh._dirtyEnd;
+      var hasRange = typeof dirtyStart === "number" && typeof dirtyEnd === "number" && dirtyStart >= 0 && dirtyEnd > dirtyStart && dirtyEnd <= entry.count;
+      var sub = entry._fullPacked && entry.transforms === transforms && entry.colors === mesh.colors && hasRange;
+      var lo = sub ? (dirtyStart | 0) : 0, hi = sub ? (dirtyEnd | 0) : entry.count;
+      for (var j = lo; j < hi; j++) {
+        var w = (entry.first + j) * 24, t = j * 16;
         for (var k = 0; k < 16; k++) instanceF32[w + k] = transforms[t + k];
-        instanceF32[w + 16] = colors ? colors[j * 4] : 1;
-        instanceF32[w + 17] = colors ? colors[j * 4 + 1] : 1;
-        instanceF32[w + 18] = colors ? colors[j * 4 + 2] : 1;
-        instanceF32[w + 19] = colors ? colors[j * 4 + 3] : 1;
-        instanceU32[w + 20] = entry.index;
-        instanceU32[w + 21] = 0;
-        instanceU32[w + 22] = 0;
-        instanceU32[w + 23] = 0;
+        instanceF32[w + 16] = colors ? colors[j * 4] : 1; instanceF32[w + 17] = colors ? colors[j * 4 + 1] : 1;
+        instanceF32[w + 18] = colors ? colors[j * 4 + 2] : 1; instanceF32[w + 19] = colors ? colors[j * 4 + 3] : 1;
+        instanceU32[w + 20] = entry.index; instanceU32[w + 21] = 0; instanceU32[w + 22] = 0; instanceU32[w + 23] = 0;
       }
-      var bytes = entry.count * SCENE_GPU_DRIVEN_INSTANCE_BYTES;
-      device.queue.writeBuffer(buffers.instances, entry.first * SCENE_GPU_DRIVEN_INSTANCE_BYTES, instanceStaging, entry.first * SCENE_GPU_DRIVEN_INSTANCE_BYTES, bytes);
-      entry.transforms = mesh.transforms;
-      entry.colors = mesh.colors;
-      entry.revision = mesh._instanceStreamRevision || 0;
-      entry.tRev = mesh.transformRevision || 0;
-      entry.cRev = mesh.colorRevision || 0;
-      counters.uploads += 1;
-      counters.uploadedBytes += bytes;
+      var off = (entry.first + lo) * SCENE_GPU_DRIVEN_INSTANCE_BYTES, bytes = Math.max(0, hi - lo) * SCENE_GPU_DRIVEN_INSTANCE_BYTES;
+      if (bytes > 0) device.queue.writeBuffer(buffers.instances, off, instanceStaging, off, bytes);
+      if (!dirty) mesh._dirtyStart = mesh._dirtyEnd = 0;
+      entry._fullPacked = true;
+      entry.transforms = transforms; entry.colors = mesh.colors;
+      entry.revision = mesh._instanceStreamRevision || 0; entry.tRev = mesh.transformRevision || 0; entry.cRev = mesh.colorRevision || 0;
+      counters.uploads += 1; counters.uploadedBytes += bytes;
     }
 
     function resetVisibility() {
       if (total <= 0) return;
-      device.queue.writeBuffer(buffers.visibility, 0, new Uint32Array(total).fill(1));
+      if (!visibilityOnes || visibilityOnes.length < total) visibilityOnes = new Uint32Array(total).fill(1);
+      device.queue.writeBuffer(buffers.visibility, 0, visibilityOnes, 0, total);
     }
 
     function writeView(v: any, view: any) {
@@ -1180,12 +1179,16 @@ fn gdDepthAt(p: vec2u) -> f32 {
 
       // drawMesh draws one owned mesh's current camera list. The caller has
       // bound the frame, material and any Selena parameters.
-      drawMesh: function(pass: any, mesh: any, depthWrite: any) {
+      drawMesh: function(pass: any, mesh: any, depthWrite: any, bindings?: any) {
         var entry = ownedEntry(mesh);
         if (!entry || depthWrite === false) return false;
         var geom = entry.geom;
-        pass.setPipeline(entry.pipeline);
-        pass.setBindGroup(entry.instanceGroup, instancesGroup);
+        if (!bindings || bindings.pipeline !== entry.pipeline) pass.setPipeline(entry.pipeline);
+        if (!bindings || bindings.instanceSlot !== entry.instanceGroup) pass.setBindGroup(entry.instanceGroup, instancesGroup);
+        if (bindings) {
+          bindings.pipeline = entry.pipeline;
+          bindings.instanceSlot = entry.instanceGroup;
+        }
         pass.setVertexBuffer(0, hooks.ensureInstancedGeometryGPUBuffer(geom, "_gosxWGPUInstancedPositionBuffer", geom.positions));
         pass.setVertexBuffer(1, hooks.ensureInstancedGeometryGPUBuffer(geom, "_gosxWGPUInstancedNormalBuffer", geom.normals));
         pass.setVertexBuffer(2, hooks.ensureInstancedGeometryGPUBuffer(geom, "_gosxWGPUInstancedUVBuffer", geom.uvs));
@@ -1223,7 +1226,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
 
       // drawShadowMesh draws one owned mesh's casters for a shadow light. The
       // caller has bound group 0 (the shadow uniform at its dynamic offset).
-      drawShadowMesh: function(pass: any, mesh: any, lightSlot: any) {
+      drawShadowMesh: function(pass: any, mesh: any, lightSlot: any, alreadyBound = false) {
         var entry = ownedEntry(mesh);
         var light = lightSlot === 1 ? 1 : 0;
         if (!entry || lightDispatched[light] !== frameSerial) return false;
@@ -1231,8 +1234,10 @@ fn gdDepthAt(p: vec2u) -> f32 {
         if (!pipeline) return false;
         var slot = 2 + light;
         var geom = entry.geom;
-        pass.setPipeline(pipeline);
-        pass.setBindGroup(1, instancesGroup);
+        if (!alreadyBound) {
+          pass.setPipeline(pipeline);
+          pass.setBindGroup(1, instancesGroup);
+        }
         pass.setVertexBuffer(0, hooks.ensureInstancedGeometryGPUBuffer(geom, "_gosxWGPUInstancedShadowPositionBuffer", geom.positions));
         pass.setVertexBuffer(1, buffers.visible, (entry.listBase + slot * entry.count) * 4, entry.count * 4);
         pass.drawIndirect(buffers.args, (entry.argsBase + slot) * 16);
@@ -1301,7 +1306,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
             splitState.hizDone = true;
             splitState.latePass = latePass;
           }
-        } else {
+        } else if (!latePass) {
           dispatchCull(encoder, 1);
         }
         cameraSlot = 1;
@@ -1353,7 +1358,7 @@ fn gdDepthAt(p: vec2u) -> f32 {
       // finishEncoding copies the indirect args to the readback buffer once
       // per frame when no earlier copy is still mapping (telemetry only).
       finishEncoding: function(encoder: any) {
-        if (!active || readback.busy || typeof encoder.copyBufferToBuffer !== "function") return false;
+        if (!active || readback.busy || typeof encoder.copyBufferToBuffer !== "function" || !(typeof window !== "undefined" && (window as any).__gosx_scene3d_gpu_driven_readback)) return false;
         if (!buffers.readback) {
           buffers.readback = device.createBuffer({ label: "gosx.gpu-driven.readback", size: capacityMeshes * 64, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
         }

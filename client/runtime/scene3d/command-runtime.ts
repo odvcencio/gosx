@@ -57,7 +57,7 @@
   var rb: Uint8Array, ro = 0, rdv: DataView;
   var rNeed = (n: number) => { if (n > rb.length - ro) errR("truncated data"); };
   var rU16 = () => (rNeed(2), rb[ro++] | (rb[ro++] << 8));
-  var rOpen = (input: any, kind: string) => { rb = toBytes(input, kind); rdv = getDV(rb); ro = 0; rNeed(6); };
+  var rOpen = (input: any, kind: string) => { frameDV = null; rb = toBytes(input, kind); rdv = getDV(rb); ro = 0; rNeed(6); };
   var rEnd = () => { if (ro !== rb.length) errR("trailing data"); };
   var rStr = (cache: any) => {
     var length = rU16();
@@ -84,8 +84,9 @@
   };
 
   var decodeInstanceFrame = (input: any, motion: boolean) => {
-    var kind = S3 + tag(motion);
-    rOpen(input, kind);
+    try {
+      var kind = S3 + tag(motion);
+      rOpen(input, kind);
     var bytes = rb;
     var version = bytes[3];
     var partial = motion && version === 53;
@@ -158,8 +159,11 @@
       if (partial) batchEntry.partial = true, batchEntry.size = batchSize;
       batches.push(batchEntry);
     }
-    rEnd();
-    return batches;
+      rEnd();
+      return batches;
+    } finally {
+      frameDV = null;
+    }
   }
 
   var decodePoseFrame = (input: any) => decodeInstanceFrame(input, false);

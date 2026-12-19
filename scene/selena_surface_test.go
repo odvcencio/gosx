@@ -120,7 +120,7 @@ func TestSelenaSurfaceArtifactMatchesCompiler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := builder.Build(source, builder.Options{Path: "surface-rock.sel", Targets: []selena.Target{selena.TargetWGSL, selena.TargetGLES}})
+	file, err := builder.Build(source, builder.Options{Path: "surface-rock.sel", Targets: []selena.Target{selena.TargetWGSL, selena.TargetGLES}, Optimize: true})
 	if err != nil {
 		t.Fatal(err)
 	}

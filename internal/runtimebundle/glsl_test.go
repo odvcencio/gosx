@@ -246,3 +246,11 @@ func TestPackBuiltinShadersFoldsMultilineArraysPreservingLines(t *testing.T) {
 		t.Fatalf("unsafe newline count changed: got %d want %d", strings.Count(gotUnsafe, "\n"), strings.Count(unsafe, "\n"))
 	}
 }
+
+func TestShaderLocalEditsPreserveOutAndInoutParameterQualifiers(t *testing.T) {
+	source := "const SCENE_TEST_BRDF_GLSL = `\nvec3 gosxDirectBRDF(float transmission, GosxLayer layer, out vec3 specular, inout float energy) {\n  specular = vec3(energy + transmission);\n  return specular;\n}\n`;\n"
+	packed := packBuiltinGLSL(source)
+	if !strings.Contains(packed, "out vec3") || !strings.Contains(packed, "inout float") {
+		t.Fatalf("expected out/inout qualifiers preserved, got: %s", packed)
+	}
+}

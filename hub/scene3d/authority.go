@@ -3,6 +3,7 @@ package scene3d
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"reflect"
 	"strings"
 
@@ -90,6 +91,11 @@ func ChangeGate(docName string, d *Doc, guard Guard, next hub.BinaryChangeAuthor
 		var create createDecoder
 		for _, change := range changes {
 			for _, op := range change.Ops {
+				if op.Obj == d.indexObj && op.Action != "delete" && op.Action != "del" {
+					if op.Value.Kind != crdt.ValueKindString || op.Value.Str == "" {
+						return fmt.Errorf("scene3d: object index entries must be non-empty strings")
+					}
+				}
 				if op.Obj != crdt.Root || op.Action == "delete" || op.Action == "del" {
 					continue
 				}
@@ -150,20 +156,29 @@ var clientPatchSchemas = map[string]reflect.Type{
 	fieldLight:     reflect.TypeFor[scene.LightIR](),
 }
 
+var clientPatchFields map[reflect.Type]map[string]struct{}
+
+func init() {
+	clientPatchFields = make(map[reflect.Type]map[string]struct{}, len(clientPatchSchemas))
+	for _, schema := range clientPatchSchemas {
+		fields := make(map[string]struct{}, schema.NumField())
+		for i := 0; i < schema.NumField(); i++ {
+			name := strings.Split(schema.Field(i).Tag.Get("json"), ",")[0]
+			if name != "" && name != "-" {
+				fields[name] = struct{}{}
+			}
+		}
+		clientPatchFields[schema] = fields
+	}
+}
+
 func validateClientPatch(payload string, schema reflect.Type) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(payload), &fields); err != nil || fields == nil {
 		return fmt.Errorf("scene3d: invalid client patch")
 	}
 	for name := range fields {
-		found := false
-		for i := 0; i < schema.NumField(); i++ {
-			if name == strings.Split(schema.Field(i).Tag.Get("json"), ",")[0] {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if _, found := clientPatchFields[schema][name]; !found {
 			return fmt.Errorf("scene3d: invalid client patch field %q", name)
 		}
 	}
@@ -171,6 +186,9 @@ func validateClientPatch(payload string, schema reflect.Type) error {
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(reflect.New(schema).Interface()); err != nil {
 		return fmt.Errorf("scene3d: invalid client patch values")
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return fmt.Errorf("scene3d: invalid client patch")
 	}
 	return nil
 }

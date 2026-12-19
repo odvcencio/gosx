@@ -25,6 +25,7 @@ import (
 	_ "m31labs.dev/gosx/examples/gosx-docs/app/demos/showcase/configurator"
 	_ "m31labs.dev/gosx/examples/gosx-docs/app/demos/showcase/studio"
 	_ "m31labs.dev/gosx/examples/gosx-docs/app/demos/showreel"
+	_ "m31labs.dev/gosx/examples/gosx-docs/app/demos/splat-lab"
 	_ "m31labs.dev/gosx/examples/gosx-docs/app/demos/water"
 	_ "m31labs.dev/gosx/examples/gosx-docs/app/docs"
 	_ "m31labs.dev/gosx/examples/gosx-docs/app/docs/auth"

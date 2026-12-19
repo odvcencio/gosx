@@ -161,12 +161,12 @@ function sceneWebGLSelenaOverrideVal(sp: any, raw: any): any {
 function sceneWebGLSelenaEmitOverrides(mat: any, stage: string, existing: string): string {
   const s = sceneWebGLSelenaSurfaceMeta(mat), specs = s?.overrides;
   if (!Array.isArray(specs) || !specs.length) return "";
-  const sc = s.stageConstants?.[stage], mc = mat?.overrideConstants;
+  const sc = s.stageConstants?.[stage], mc = mat?.shaderOverrides || mat?.overrideConstants;
   let out = "";
   for (const sp of specs) {
     const n = sp?.name?.trim?.(), stg = (sp?.stage || "fragment").toLowerCase();
     if (!n || (stg !== "both" && stg !== stage) || new RegExp("#\\s*define\\s+" + n + "\\b").test(existing)) continue;
-    const raw = mc && n in mc ? mc[n] : sc && n in sc ? sc[n] : sp.default;
+    const raw = mat?.shaderOverrides && n in mat.shaderOverrides ? mat.shaderOverrides[n] : mc && n in mc ? mc[n] : sc && n in sc ? sc[n] : sp.default;
     out += "#ifndef " + n + "\n#define " + n + " " + sceneWebGLSelenaOverrideVal(sp, raw) + "\n#endif\n";
   }
   return out;
@@ -182,7 +182,7 @@ function sceneWebGLSelenaSurfaceFragment(source: string, material: any): string 
 vec3 albedo = gosxS.baseColor${hook.indexOf("selenaGeo.color") < 0 ? " * v_instanceColor.rgb" : ""};
 float roughness = clamp(gosxS.roughness, 0.04, 1.0);
 roughness = gsxSpecularRoughness(normalize(gosxS.normal), roughness, u_specularAA);
-float volumePathLength = volumeThickness(v_uv);
+float volumePathLength = volumeThickness(v_uv) * volumeThicknessScale(u_modelMatrix);
 float metalness = clamp(gosxS.metallic, 0.0, 1.0);
 float coverage = u_opacity * clamp(v_instanceColor.a, 0.0, 1.0) * gosxS.alpha;
 bool masked = u_alphaCutoff >= 0.0;
@@ -328,7 +328,7 @@ function sceneWebGLCreateSelenaSurfaceProgram(gl: WebGL2RenderingContext, materi
 
 function sceneWebGLSelenaSurfaceProgramKey(material: any, skinned: boolean | "instanced", hook: string, vHook: string): string {
   const mode = skinned === "instanced" ? "instanced\n" : skinned ? "skinned\n" : "static\n";
-  const mc = material && material.overrideConstants ? JSON.stringify(material.overrideConstants) : "";
+  const mc = material && (material.shaderOverrides || material.overrideConstants) ? JSON.stringify([material.shaderOverrides, material.overrideConstants]) : "";
   return mode + JSON.stringify(material.shaderLayout.surface) + "\n" + mc + "\n" + hook + (vHook ? "\n#V\n" + vHook : "");
 }
 
@@ -340,7 +340,7 @@ function sceneWebGLSelenaSurfaceProgramLookup(gl: WebGL2RenderingContext, cache:
   const stats = sceneWebGLSelenaSurfaceCacheStatsRecord(cache);
   const slot = skinned === "instanced" ? "_gosxGLSurfaceInstanced" : skinned ? "_gosxGLSurfaceSkinned" : "_gosxGLSurfaceStatic";
   const memo = material[slot], surface = material.shaderLayout.surface;
-  const constants = (surface.overrides || surface.stageConstants || material.overrideConstants) ? JSON.stringify([surface.overrides, surface.stageConstants, material.overrideConstants]) : "";
+  const constants = (surface.overrides || surface.stageConstants || material.shaderOverrides || material.overrideConstants) ? JSON.stringify([surface.overrides, surface.stageConstants, material.shaderOverrides, material.overrideConstants]) : "";
   let record = memo && memo.hook === material.customFragment && memo.vertexHook === material.customVertex && memo.surface === surface && memo.constants === constants && memo.cache === cache ? memo.record : null;
   if (record) {
     stats.hits++;
@@ -383,11 +383,30 @@ function sceneWebGLAuthoredProgram(gl: WebGL2RenderingContext, cache: Map<string
   return (creators && window.__gosx_scene3d_asset_ext.uv1.use?.(gl, obj, material, skinned, creators)) || (skinned ? null : ensureCustom(material));
 }
 
+function sceneSelenaUniformValueEqual(a: any, b: any): boolean {
+  if (a === b) return true;
+  if (typeof a === "number" || typeof b === "number" || !a || !b || typeof a.length !== "number" || b.length !== a.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+function sceneSelenaSnapshotUniformValue(v: any): any {
+  return (typeof v === "number" || typeof v === "boolean") ? v : (v && typeof v.length === "number" && v.length <= 64 ? Array.from(v as any) : undefined);
+}
+
 function sceneWebGLUploadSelenaSurface(gl: WebGL2RenderingContext, info: any, material: any, resolve: any): void {
   if (!info || !info.surface) return;
   const layout = material.shaderLayout;
-  for (const param of info.surface) sceneSelenaUploadUniform(gl, param.location, param.field.type, resolve(material, layout, param.field, material), Math.floor(sceneNumber(param.field.count, 0)));
-  if (info.surfaceTime) gl.uniform1f(info.surfaceTime, sceneNumber(resolve(material, layout, { name: "time", type: "float", class: "context" }, material), 0));
+  const cache: any[] = info._lastUniforms || (info._lastUniforms = []);
+  for (let i = 0; i < info.surface.length; i++) {
+    const param = info.surface[i], val = resolve(material, layout, param.field, material);
+    if (i in cache && cache[i] !== undefined && sceneSelenaUniformValueEqual(cache[i], val)) continue;
+    sceneSelenaUploadUniform(gl, param.location, param.field.type, val, Math.floor(sceneNumber(param.field.count, 0)));
+    cache[i] = sceneSelenaSnapshotUniformValue(val);
+  }
+  if (info.surfaceTime) {
+    const t = sceneNumber(resolve(material, layout, { name: "time", type: "float", class: "context" }, material), 0);
+    if (info._lastTime !== t) { gl.uniform1f(info.surfaceTime, t); info._lastTime = t; }
+  }
 }
 
 function sceneWebGLDisposeSelenaSurfaces(cache: Map<string, any>, disposeProgram: (info: any) => void): void {

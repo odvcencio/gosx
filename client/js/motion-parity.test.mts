@@ -153,6 +153,22 @@ test("the live tween easing matches cubic_bezier_ease Go golden samples", () => 
   value.dispose();
 });
 
+test("an active scene reserves one refresh before drawing and releases it on idle", () => {
+  const runtime = createRuntime();
+  const scheduler = runtime.motion.scheduler;
+  const observed: number[] = [];
+  const registration = scheduler.registerScene(() => {
+    observed.push(runtime.frameCount());
+    if (observed.length === 2) registration.setActive(false);
+  });
+  registration.setActive(true);
+  runtime.advance(10);
+  assert.equal(runtime.frameCount(), 1);
+  runtime.advance(20);
+  assert.deepEqual(observed, [1, 1]);
+  assert.equal(runtime.frameCount(), 0);
+});
+
 test("the scheduler runs fixed phases, renders registered scenes, and sleeps when idle", () => {
   const runtime = createRuntime();
   const phases = [];

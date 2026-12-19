@@ -450,11 +450,18 @@ function sceneWebGLPackStd140MaterialUBO(scratch: SceneWebGLStd140Scratch, mater
   const a = sceneWebGLTurboColorRGBA(m.color, [0.8, 0.8, 0.8, 1]), sf = typeof scenePBRSpecularFactors === "function" ? scenePBRSpecularFactors(m) : { f0: [0.04, 0.04, 0.04], f90: 1 };
   const sl = typeof scenePBRSpecularColorLogs === "function" ? scenePBRSpecularColorLogs(m) : [-4.643856, -4.643856, -4.643856];
   const em = typeof scenePBREmissiveColor === "function" ? scenePBREmissiveColor(m) : [0, 0, 0], rm = typeof scenePBRRimColor === "function" ? scenePBRRimColor(m) : [1, 1, 1], uv = m.normalUVScale, aa = m.specularAA || {};
-  [s(a[0]), s(a[1]), s(a[2]), n(m.roughness, 0.5), em[0], em[1], em[2], n(m.metalness, 0), sf.f0[0], sf.f0[1], sf.f0[2], n(sf.f90, 1), sl[0], sl[1], sl[2], n(m.emissive, 0),
-    ...sceneWebGLTurboColorRGBA(m.sheenColor, [1, 1, 1, 1]).slice(0, 3), c(m.sheen), rm[0], rm[1], rm[2], Math.max(1e-4, n(m.rimPower, 2)),
-    c(m.clearcoat), c(m.clearcoatRoughness), n(m.clearcoatNormalScale, 1), c(m.sheenRoughness), c(m.transmission), c(m.iridescence), Math.max(1, n(m.iridescenceIOR, 1.3)), n(m.iridescenceThicknessMin, 100),
-    n(m.iridescenceThicknessMax, 400), Math.max(-1, Math.min(1, n(m.anisotropy, 0))), n(m.anisotropyRotation, 0), n(m.normalScale, 1), uv ? n(uv[0], 1) : 1, uv ? n(uv[1], 1) : 1, c(aa.variance), c(aa.threshold),
-    c(m.occlusionStrength ?? 1), Math.max(0, n(m.rimStrength, 0)), c(m.opacity ?? 1), sceneWebGLResolveMaterialAlphaCutoff(m)].forEach((v, i) => f[i] = n(v, 0));
+  f[0] = n(s(a[0]), 0); f[1] = n(s(a[1]), 0); f[2] = n(s(a[2]), 0); f[3] = n(m.roughness, 0.5);
+  f[4] = n(em[0], 0); f[5] = n(em[1], 0); f[6] = n(em[2], 0); f[7] = n(m.metalness, 0);
+  f[8] = n(sf.f0[0], 0); f[9] = n(sf.f0[1], 0); f[10] = n(sf.f0[2], 0); f[11] = n(sf.f90, 1);
+  f[12] = n(sl[0], 0); f[13] = n(sl[1], 0); f[14] = n(sl[2], 0); f[15] = n(m.emissive, 0);
+  const sheen = sceneWebGLTurboColorRGBA(m.sheenColor, [1, 1, 1, 1]);
+  f[16] = n(sheen[0], 0); f[17] = n(sheen[1], 0); f[18] = n(sheen[2], 0); f[19] = c(m.sheen);
+  f[20] = n(rm[0], 0); f[21] = n(rm[1], 0); f[22] = n(rm[2], 0); f[23] = Math.max(1e-4, n(m.rimPower, 2));
+  f[24] = c(m.clearcoat); f[25] = c(m.clearcoatRoughness); f[26] = n(m.clearcoatNormalScale, 1); f[27] = c(m.sheenRoughness);
+  f[28] = c(m.transmission); f[29] = c(m.iridescence); f[30] = Math.max(1, n(m.iridescenceIOR, 1.3)); f[31] = n(m.iridescenceThicknessMin, 100);
+  f[32] = n(m.iridescenceThicknessMax, 400); f[33] = Math.max(-1, Math.min(1, n(m.anisotropy, 0))); f[34] = n(m.anisotropyRotation, 0); f[35] = n(m.normalScale, 1);
+  f[36] = uv ? n(uv[0], 1) : 1; f[37] = uv ? n(uv[1], 1) : 1; f[38] = c(aa.variance); f[39] = c(aa.threshold);
+  f[40] = c(m.occlusionStrength ?? 1); f[41] = Math.max(0, n(m.rimStrength, 0)); f[42] = c(m.opacity ?? 1); f[43] = n(sceneWebGLResolveMaterialAlphaCutoff(m), 0);
   const hasE = typeof scenePBRHasEmissiveColor === "function" ? scenePBRHasEmissiveColor(m) : Boolean(m.emissiveColor), tm = typeof textureMask === "number" ? textureMask : sceneWebGLMaterialTextureMask(m);
   u[44] = ((m.unlit ? 1 : 0) | (hasE ? 2 : 0) | ((tm & 255) << 3)) >>> 0; u[45] = lobeMapMask >>> 0; u[46] = Math.max(0, Math.floor(n(materialIndex, 0))) >>> 0; u[47] = 0;
   return scratch;
@@ -573,9 +580,10 @@ function sceneWebGLInjectUBOSources(gl: any, vertexSource: string, fragmentSourc
   rows("lightCount lightModel toneMapMode outputLinear", i => "int(f0." + c[i] + ")");
   rows("hasFog hasEnvMap hasIBL", i => i ? "(f1." + c[i] + "!=0u)" : "int(f1.x)");
   const fMap = defs; defs = "";
-  rows("albedo roughness emissiveColor metalness specularF0 specularF90 specularColorLog emissive sheenColor sheen rimColor rimPower", i => "m[" + (i >> 1) + "]." + (i & 1 ? "w" : "xyz"));
-  rows("clearcoat clearcoatRoughness clearcoatNormalScale sheenRoughness transmission iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax anisotropy anisotropyRotation normalScale", i => "m[" + (6 + (i >> 2)) + "]." + c[i & 3]);
-  rows("normalUVScale specularAA occlusionStrength rimStrength opacity alphaCutoff", i => i < 2 ? "m[9]." + (i ? "zw" : "xy") : "m[10]." + c[i - 2]);
+  // Packed GLSL can name a local vector m. Keep injected array references out of its scope.
+  rows("albedo roughness emissiveColor metalness specularF0 specularF90 specularColorLog emissive sheenColor sheen rimColor rimPower", i => "gosxMaterialRows[" + (i >> 1) + "]." + (i & 1 ? "w" : "xyz"));
+  rows("clearcoat clearcoatRoughness clearcoatNormalScale sheenRoughness transmission iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax anisotropy anisotropyRotation normalScale", i => "gosxMaterialRows[" + (6 + (i >> 2)) + "]." + c[i & 3]);
+  rows("normalUVScale specularAA occlusionStrength rimStrength opacity alphaCutoff", i => i < 2 ? "gosxMaterialRows[9]." + (i ? "zw" : "xy") : "gosxMaterialRows[10]." + c[i - 2]);
   rows("unlit hasEmissiveColor pbrLobeMapMask", i => i > 1 ? "int(mf.y)" : "((mf.x&" + (i + 1) + "u)!=0u)");
   "Albedo Normal Roughness Metalness Emissive Occlusion SpecularIntensity SpecularColor".split(" ").forEach((s, i) => add("has" + s + "Map", "((mf.x&" + (8 << i) + "u)!=0u)"));
   "Types:int(lp#.w+0.5) Positions:lp#.xyz Directions:ld#.xyz Ranges:ld#.w Colors:lc#.rgb Intensities:lc#.w Decays:la#.x Angles:la#.y Penumbras:la#.z GroundColors:lg#.rgb".split(" ").forEach(p => {
@@ -586,7 +594,7 @@ function sceneWebGLInjectUBOSources(gl: any, vertexSource: string, fragmentSourc
   const fOut = fragmentSource.replace(new RegExp("\\buniform\\s+(?:\\w+\\s+)?\\w+\\s+u_(?:" + rm.join("|") + ")(?:\\s*\\[\\s*\\d+\\s*\\])?\\s*;", "g"), "").replace(/\bu_light([A-Za-z]+)\[([^\]]+)\]/g, (m, k, idx) => lm[k] ? lm[k].replace("#", "[" + idx + "]") : m);
   return {
     vertexSource: ins(vertexSource.replace(/\buniform\s+(?:\w+\s+)?mat4\s+u_(?:view|projection)Matrix\s*;\n?/g, ""), fH),
-    fragmentSource: ins(fOut, fH + fMap + "layout(std140) uniform SceneMaterialUBO{vec4 m[11];uvec4 mf;};\n" + defs + "layout(std140) uniform SceneLightsUBO{uvec4 lm;vec4 lp[8],ld[8],lc[8],la[8],lg[8];};\n"),
+    fragmentSource: ins(fOut, fH + fMap + "layout(std140) uniform SceneMaterialUBO{vec4 gosxMaterialRows[11];uvec4 mf;};\n" + defs + "layout(std140) uniform SceneLightsUBO{uvec4 lm;vec4 lp[8],ld[8],lc[8],la[8],lg[8];};\n"),
   };
 }
 

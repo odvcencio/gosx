@@ -285,6 +285,9 @@ type Transition struct {
 	// Interruptible lets the destination's own transitions fire before this
 	// crossfade ends. Any-state transitions can always interrupt.
 	Interruptible bool
+	// Inertialization opts into velocity-aware blending instead of a standard
+	// crossfade. The zero value preserves the standard crossfade.
+	Inertialization bool
 }
 
 // Mask selects the bones a layer affects. Bone names are canonical humanoid
@@ -543,13 +546,14 @@ type stateDef struct {
 }
 
 type transDef struct {
-	to            int
-	conds         []condDef
-	exitTime      float64
-	duration      float64
-	offset        float64
-	canSelf       bool
-	interruptible bool
+	to              int
+	conds           []condDef
+	exitTime        float64
+	duration        float64
+	offset          float64
+	canSelf         bool
+	interruptible   bool
+	inertialization bool
 }
 
 type condDef struct {
@@ -1105,7 +1109,7 @@ func (p *Program) compileTransition(t Transition, states map[string]int) (transD
 	if !finite(t.ExitTime) || t.ExitTime < 0 || !finite(t.Duration) || t.Duration < 0 || !finite(t.Offset) || t.Offset < 0 {
 		return transDef{}, fmt.Errorf("transition to %q needs finite nonnegative ExitTime, Duration and Offset", t.To)
 	}
-	def := transDef{to: to, exitTime: t.ExitTime, duration: t.Duration, offset: t.Offset, canSelf: t.CanSelf, interruptible: t.Interruptible}
+	def := transDef{to: to, exitTime: t.ExitTime, duration: t.Duration, offset: t.Offset, canSelf: t.CanSelf, interruptible: t.Interruptible, inertialization: t.Inertialization}
 	for _, c := range t.When {
 		var index int
 		var err error

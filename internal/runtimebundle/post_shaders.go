@@ -40,11 +40,11 @@ func generateSelenaPostShaders(dir string, check bool) error {
 		for i := range program.Funcs {
 			program.Funcs[i].BindLocals = true
 		}
-		result, err := selena.CompileProgram(program, selena.CompileOptions{Targets: []selena.Target{selena.TargetWGSL}})
+		result, err := selena.CompileProgram(program, selena.CompileOptions{Targets: []selena.Target{selena.TargetWGSL}, Optimize: true})
 		if err != nil {
 			return fmt.Errorf("%s: %w", source, err)
 		}
-		wgsl := omitUnusedPostDepth(result.Artifacts[0].Source)
+		wgsl := compactPostWGSL(omitUnusedPostDepth(result.Artifacts[0].Source))
 		if err := writeSharedWGSL(dir, check, "Selena post shader", source, post.browserFile, post.exportName, post.name+".wgsl", wgsl); err != nil {
 			return err
 		}
@@ -71,6 +71,43 @@ func omitUnusedPostDepth(wgsl string) string {
 		}
 	}
 	return wgsl
+}
+
+func compactPostWGSL(wgsl string) string {
+	raw := strings.Split(wgsl, "\n")
+	kept := make([]string, 0, len(raw))
+	for _, line := range raw {
+		if t := strings.TrimSpace(line); t != "" {
+			kept = append(kept, t)
+		}
+	}
+	return strings.NewReplacer(
+		"vec2<f32>", "vec2f",
+		"vec3<f32>", "vec3f",
+		"vec4<f32>", "vec4f",
+		"vec3f(0.0, 0.0, 0.0)", "vec3f(0.0)",
+		"vec3f(1.0, 1.0, 1.0)", "vec3f(1.0)",
+		"    : ", ":",
+		"  : ", ":",
+		" : ", ":",
+		": ", ":",
+		" == ", "==",
+		" != ", "!=",
+		" >= ", ">=",
+		" <= ", "<=",
+		" -> ", "->",
+		" = ", "=",
+		" =", "=",
+		" + ", "+",
+		" * ", "*",
+		" / ", "/",
+		" > ", ">",
+		" < ", "<",
+		") {", "){",
+		"} else {", "}else{",
+		", ", ",",
+		"0.31200000000000006", "0.312",
+	).Replace(strings.Join(kept, "\n"))
 }
 
 // Read constants from Selena's parsed functions, including aliases. Shader

@@ -71,22 +71,20 @@ fn terrainTint(level: u32) -> vec4f {
   let s = terrain.p[2].x;
   var index = in.tile.xy + ij * in.tile.z;
   let p0 = min(lo + index * s, hi);
-  let d = distance(frame.cameraPos, vec3f(p0.x, terrainSurface(p0), p0.y));
+  let p0Height = terrainSurface(p0);
+  let d = distance(frame.cameraPos, vec3f(p0.x, p0Height, p0.y));
   let m = terrain.p[4u + min(level, 11u)];
   let k = clamp((d - m.x) * m.y, 0.0, 1.0);
   index = index - (ij - 2.0 * floor(ij * 0.5)) * in.tile.z * k;
   let xz = min(lo + index * s, hi);
-  let texel = terrain.p[0].zw / (terrain.p[1].zw - vec2f(1.0));
-  let dx = terrainSurface(xz + vec2f(texel.x, 0.0)) - terrainSurface(xz - vec2f(texel.x, 0.0));
-  let dz = terrainSurface(xz + vec2f(0.0, texel.y)) - terrainSurface(xz - vec2f(0.0, texel.y));
-  let N = normalize(vec3f(-dx / (2.0 * texel.x), 1.0, -dz / (2.0 * texel.y)));
   var out: VertexOutput;
-  out.worldPos = vec3f(xz.x, terrainSurface(xz), xz.y);
-  out.normal = N;
+  var vertexHeight = p0Height;
+  if (k != 0.0) { vertexHeight = terrainSurface(xz); }
+  out.worldPos = vec3f(xz.x, vertexHeight, xz.y);
+  out.normal = vec3f(0.0, 1.0, 0.0);
   out.uv = (terrainGrid(xz) + vec2f(0.5)) / terrain.p[1].zw;
-  let T = normalize(vec3f(1.0, 0.0, 0.0) - N * N.x);
-  out.tangent = T;
-  out.bitangent = cross(N, T);
+  out.tangent = vec3f(1.0, 0.0, 0.0);
+  out.bitangent = vec3f(0.0, 0.0, 1.0);
   out.instanceColor = select(vec4f(1.0), terrainTint(level), TERRAIN_LOD_TINT_FORCE != 0u || terrain.p[3].w > 0.5);
   out.clipPos = frame.projMatrix * frame.viewMatrix * vec4f(out.worldPos, 1.0);
   return out;
@@ -125,6 +123,16 @@ fn terrainTap(layer: u32, uv: vec2f, gx: vec2f, gy: vec2f) -> vec3f {
   if (layer == 1u) { return textureSampleGrad(metalnessTex, metalnessSamp, uv, gx, gy).rgb; }
   if (layer == 2u) { return textureSampleGrad(emissiveTex, emissiveSamp, uv, gx, gy).rgb; }
   return textureSampleGrad(specularColorTex, specularColorSamp, uv, gx, gy).rgb;
+}
+fn terrainHash(p: vec2f) -> f32 {
+  return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453);
+}
+fn terrainMacroNoise(p: vec2f) -> f32 {
+  let cell = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(terrainHash(cell), terrainHash(cell + vec2f(1.0, 0.0)), u.x),
+    mix(terrainHash(cell + vec2f(0.0, 1.0)), terrainHash(cell + vec2f(1.0, 1.0)), u.x), u.y);
 }
 fn terrainNormalTap(layer: u32, uv: vec2f, gx: vec2f, gy: vec2f) -> vec3f {
   var n: vec3f;
@@ -175,10 +183,14 @@ fn terrainSurfaceAt(in: VertexOutput, dx: vec3f, dy: vec3f, ux: vec2f, uy: vec2f
   let tri = select(0.0, smoothstep(edge - 5.0, edge + 5.0, slope), TERRAIN_TRIPLANAR_ENABLED != 0u && edge < 89.5);
   var w = pow(abs(N), vec3f(4.0));
   w = w / max(w.x + w.y + w.z, 1e-5);
+  let cliff = 1.0 - smoothstep(0.55, 0.75, abs(N.y));
+  let verticalW = abs(N.xz) / max(abs(N.x) + abs(N.z), 1e-5);
+  let projectionW = mix(w, vec3f(verticalW.x, 0.0, verticalW.y), cliff);
   let dim = max(terrain.p[3].yz, vec2f(1.0));
   let suv = (clamp((p.xz - terrain.p[0].xy) / terrain.p[0].zw, vec2f(0.0), vec2f(1.0)) * (dim - 1.0) + 0.5) / dim;
   let splat = select(vec4f(1.0), textureSampleLevel(normalTex, normalSamp, suv, 0.0), terrain.p[3].x > 0.5);
-  var albedo = terrainLayer(0u, p, dx, dy, w, tri);
+  var albedo = terrainLayer(0u, p, dx, dy, projectionW, tri);
+  let baseLuma = dot(albedo, vec3f(0.299, 0.587, 0.114));
   var rough = terrain.p[16].w;
   var normalSum = terrainLayerNormal(0u, N, p, dx, dy, w, tri);
   let count = min(u32(terrain.p[2].z), TERRAIN_LAYER_LIMIT);
@@ -189,11 +201,19 @@ fn terrainSurfaceAt(in: VertexOutput, dx: vec3f, dy: vec3f, ux: vec2f, uy: vec2f
     let paint = select(splat.b, select(splat.g, splat.r, i == 1u), i < 3u);
     let m = terrainMask(hb.x, hb.y, hb.z, p.y) * terrainMask(sb.x, sb.y, sb.z, slope) * paint;
     if (m > 0.001) {
-      albedo = mix(albedo, terrainLayer(i, p, dx, dy, w, tri), m);
-      rough = mix(rough, terrain.p[16u + i * 4u].w, m);
-      normalSum = normalize(mix(normalSum, terrainLayerNormal(i, N, p, dx, dy, w, tri), m));
+    let layerColor = terrainLayer(i, p, dx, dy, projectionW, tri);
+      let microHeight = dot(layerColor, vec3f(0.299, 0.587, 0.114)) - baseLuma;
+      let contrast = clamp(0.5 + microHeight * 2.0, 0.0, 1.0);
+      let sharpened = smoothstep(0.12, 0.88, pow(clamp(m, 0.0, 1.0), 0.75) + (contrast - 0.5) * 0.28);
+      let blend = mix(m, sharpened, 0.7);
+      albedo = mix(albedo, layerColor, blend);
+      rough = mix(rough, terrain.p[16u + i * 4u].w, blend);
+      normalSum = normalize(mix(normalSum, terrainLayerNormal(i, N, p, dx, dy, w, tri), blend));
     }
   }
+  let macroNoise = terrainMacroNoise(p.xz * 0.012) - 0.5;
+  albedo = albedo * (1.0 + macroNoise * 0.16);
+  rough = rough + macroNoise * 0.16;
   return TerrainSurface(albedo * in.instanceColor.rgb, normalSum, clamp(rough, 0.04, 1.0));
 }
 `;
@@ -244,6 +264,7 @@ function sceneTerrainGPUDispose(res: any): void {
   sceneTerrainGPUDisposeModel(res);
   for (const key of ["index", "patchBuffer", "uniform", "material", "slot", "white"]) { if (res[key]) res[key].destroy(); res[key] = null; }
   res.pipelines = null; res.kind = ""; res.model = null; res.modelKey = "";
+  res.stageConstsKey = ""; res.materialData = null; res.materialKey = null;
 }
 
 // sceneTerrainGPUStatic creates the per-device buffers, samplers and layout.
@@ -326,7 +347,9 @@ function sceneTerrainGPUGroups(res: any, o: any): void {
 
 function sceneTerrainGPUPipeline(res: any, o: any): any {
   const stageConsts = sceneTerrainStageConstants(o);
-  const key = o.format + "|" + o.samples + "|" + (o.specular ? 1 : 0) + "|" + JSON.stringify(stageConsts);
+  const stageConstsKey = JSON.stringify(stageConsts);
+  if (res.stageConstsKey !== stageConstsKey) res.stageConstsKey = stageConstsKey;
+  const key = o.format + "|" + o.samples + "|" + (o.specular ? 1 : 0) + "|" + res.stageConstsKey;
   let pipeline = res.pipelines.get(key);
   if (pipeline) return pipeline;
   const device = o.device;
@@ -368,14 +391,19 @@ function sceneTerrainGPUDraw(res: any, pass: any, o: any): string {
     if (!model) return state;
     sceneTerrainGPUModel(res, o.device, model);
     const flags = sceneTerrainGPULayers(res, o, model);
-    const material = o.material({ color: "#ffffff", roughness: 1, metalness: 0 }, ir.receiveShadow !== false);
-    const data = material && material.data;
-    if (!res.material || res.materialSize !== data.byteLength) {
-      if (res.material) res.material.destroy();
-      res.material = o.device.createBuffer({ label: "gosx-terrain-material", size: Math.max(256, data.byteLength), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      res.materialSize = data.byteLength;
+    const materialKey = ir.receiveShadow !== false;
+    if (res.materialKey !== materialKey || !res.materialData || !res.material) {
+      const material = o.material({ color: "#ffffff", roughness: 1, metalness: 0 }, materialKey);
+      const data = material && material.data;
+      if (!data) throw new Error("terrain material data missing");
+      if (!res.material || res.materialSize !== data.byteLength) {
+        if (res.material) res.material.destroy();
+        res.material = o.device.createBuffer({ label: "gosx-terrain-material", size: Math.max(256, data.byteLength), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+        res.materialSize = data.byteLength;
+      }
+      o.device.queue.writeBuffer(res.material, 0, data);
+      res.materialData = data; res.materialKey = materialKey;
     }
-    o.device.queue.writeBuffer(res.material, 0, data);
     const pipeline = sceneTerrainGPUPipeline(res, o);
     const validation = o.validation && o.validation.get(pipeline);
     if (validation && !validation.ready) return "pending";

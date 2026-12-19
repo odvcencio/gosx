@@ -43,9 +43,9 @@ float depthAt(ivec2 t) {
   ivec2 dims = textureSize(u_depth, 0);
   return texelFetch(u_depth, clamp(t, ivec2(0), dims - ivec2(1)), 0).r;
 }
-vec3 worldAt(ivec2 t) {
+vec3 worldAt(ivec2 t, float d) {
   vec2 uv = (vec2(t) + 0.5) / vec2(textureSize(u_depth, 0));
-  vec4 w = u_invViewProj * vec4(uv * 2.0 - 1.0, depthAt(t) * 2.0 - 1.0, 1.0);
+  vec4 w = u_invViewProj * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
   return w.xyz / w.w;
 }
 void main() {
@@ -53,12 +53,16 @@ void main() {
   ivec2 tc = ivec2(gl_FragCoord.xy / u_size * dims);
   float d = depthAt(tc);
   if (d >= 0.999999) discard;
+  float dl = depthAt(tc + ivec2(-1, 0)); float dr = depthAt(tc + ivec2(1, 0));
+  float du = depthAt(tc + ivec2(0, -1)); float dd = depthAt(tc + ivec2(0, 1));
+  if (dl >= 0.99999) dl = d; if (dr >= 0.99999) dr = d;
+  if (du >= 0.99999) du = d; if (dd >= 0.99999) dd = d;
   mat4 inv = mat4(v_i0, v_i1, v_i2, v_i3);
-  vec3 p = worldAt(tc);
+  vec3 p = worldAt(tc, d);
   vec3 lp = (inv * vec4(p, 1.0)).xyz;
   if (any(greaterThan(abs(lp), vec3(0.5)))) discard;
-  vec3 pl = worldAt(tc + ivec2(-1, 0)); vec3 pr = worldAt(tc + ivec2(1, 0));
-  vec3 pu = worldAt(tc + ivec2(0, -1)); vec3 pd = worldAt(tc + ivec2(0, 1));
+  vec3 pl = worldAt(tc + ivec2(-1, 0), dl); vec3 pr = worldAt(tc + ivec2(1, 0), dr);
+  vec3 pu = worldAt(tc + ivec2(0, -1), du); vec3 pd = worldAt(tc + ivec2(0, 1), dd);
   bool useR = length(pr - p) < length(p - pl);
   bool useD = length(pd - p) < length(p - pu);
   vec3 dx = useR ? pr - p : p - pl;
@@ -66,9 +70,11 @@ void main() {
   vec3 n = normalize(cross(dx, dy));
   vec3 toEye = u_eye - p;
   if (dot(n, toEye) < 0.0) n = -n;
-  float angle = smoothstep(u_fade.y, u_fade.x, dot(n, v_az));
-  float e = u_fade.z;
-  float edge = (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.x))) * (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.y))) * (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.z)));
+  float facing = abs(dot(n, normalize(toEye)));
+  float angle = smoothstep(u_fade.y, u_fade.x, facing);
+  float e = max(u_fade.z, 1e-4);
+  vec3 edgeDist = vec3(0.5) - abs(lp);
+  float edge = smoothstep(0.0, e + fwidth(min(edgeDist.x, min(edgeDist.y, edgeDist.z))), min(edgeDist.x, min(edgeDist.y, edgeDist.z)));
   vec2 inset = 0.5 / vec2(textureSize(u_albedo, 0));
   vec2 uv = clamp(vec2(lp.x + 0.5, 0.5 - lp.y) * v_rect.zw + v_rect.xy, v_rect.xy + inset, v_rect.xy + v_rect.zw - inset);
   vec2 lx = (inv * vec4(dx + p, 1.0)).xy - lp.xy;
@@ -197,8 +203,8 @@ void main() { fragColor = texture(u_texture, v_uv); }`;
       if (failed || disposed || !depthTex || !frame || !frame.viewProj) return false;
       try {
         if (!program) setup();
-        const rebuilt = set.update(effect);
-        if (rebuilt || materialsFor !== set.materials) {
+        set.update(effect);
+        if (materialsFor !== set.materials) {
           materialsFor = set.materials;
           materialTextures = set.materials.map((m: any) => [textureFor(m.albedo, "albedo"), textureFor(m.normal, "normal"), textureFor(m.roughness, "rough"), textureFor(m.emissive, "emissive")]);
         }
@@ -217,10 +223,12 @@ void main() { fragColor = texture(u_texture, v_uv); }`;
         gl.uniform1i(blitUniforms.texture, 0);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-        gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
-        const bytes = count * STRIDE;
-        if (bytes > instanceCapacity) { instanceCapacity = Math.max(bytes, instanceCapacity * 2); gl.bufferData(gl.ARRAY_BUFFER, instanceCapacity, gl.DYNAMIC_DRAW); }
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, set.instances, 0, count * fx.DECAL_INSTANCE_FLOATS);
+        if (!set.prepareCached) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, instanceBuffer);
+          const bytes = count * STRIDE;
+          if (bytes > instanceCapacity) { instanceCapacity = Math.max(bytes, instanceCapacity * 2); gl.bufferData(gl.ARRAY_BUFFER, instanceCapacity, gl.DYNAMIC_DRAW); }
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, set.instances, 0, count * fx.DECAL_INSTANCE_FLOATS);
+        }
 
         gl.useProgram(program);
         gl.uniformMatrix4fv(uniforms.u_viewProj, false, frame.viewProj);

@@ -438,7 +438,7 @@ func resolveOAuthUser(ctx context.Context, client *http.Client, provider OAuthPr
 		return User{}, fmt.Errorf("oauth userinfo failed: %s", strings.TrimSpace(string(body)))
 	}
 	var payload map[string]any
-	decoder := json.NewDecoder(res.Body)
+	decoder := json.NewDecoder(io.LimitReader(res.Body, 1<<20))
 	decoder.UseNumber()
 	if err := decoder.Decode(&payload); err != nil {
 		return User{}, err
@@ -541,7 +541,7 @@ func githubOAuthResolver() OAuthUserResolver {
 			return User{}, fmt.Errorf("github userinfo failed: %s", strings.TrimSpace(string(body)))
 		}
 		var payload map[string]any
-		decoder := json.NewDecoder(res.Body)
+		decoder := json.NewDecoder(io.LimitReader(res.Body, 1<<20))
 		decoder.UseNumber()
 		if err := decoder.Decode(&payload); err != nil {
 			return User{}, err
@@ -574,7 +574,7 @@ func fetchGitHubPrimaryEmail(ctx context.Context, client *http.Client, accessTok
 		return ""
 	}
 	var payload []map[string]any
-	decoder := json.NewDecoder(res.Body)
+	decoder := json.NewDecoder(io.LimitReader(res.Body, 1<<20))
 	decoder.UseNumber()
 	if err := decoder.Decode(&payload); err != nil {
 		return ""

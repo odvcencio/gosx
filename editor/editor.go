@@ -450,7 +450,7 @@ func (e *Editor) renderScratchPanel() gosx.Node {
 				gosx.Attr("contenteditable", "true"),
 				gosx.Attr("data-placeholder", "Notes, links, ideas..."),
 			),
-			gosx.RawHTML(e.Options.Scratch),
+			gosx.Text(e.Options.Scratch),
 		),
 		gosx.El("textarea",
 			gosx.Attrs(

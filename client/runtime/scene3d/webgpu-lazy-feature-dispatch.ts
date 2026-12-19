@@ -7,6 +7,7 @@ function wgpuLazyWarmIDB(s: any, env: any): void {
   if (!api || typeof api.warmFromCache !== "function") return;
   s._gosxLazyIDBWarmed = true;
   const key = (typeof env.pipelineIDBCache === "object" && env.pipelineIDBCache.cacheKey) || "gosx-scene3d-default";
+  // cache warming returns a Promise so it must never block first-frame dispatch.
   try { api.warmFromCache(s.device, key, { owner: s })?.catch?.((): null => null); } catch (_err) {}
 }
 function wgpuLazyWorldOrigin(s: any, bundle: any, env: any, frame: any): void {
@@ -74,19 +75,29 @@ function wgpuLazyPostFrame(s: any, encoder: any, f: any): any {
   };
   if ((wgpuLazyFlag(env.wboit) || f.bundle.wboit === true) && !s.postProcessor?.wboitPass) step("wboit_wgpu_api", "renderTransparentPass");
   if (wgpuLazyFlag(env.hairSSS) || (env.areaLights && env.areaLights.length)) step("hair_sss_wgpu_api", "renderHairSSSFrame", { config: env.hairSSS, areaLights: env.areaLights });
-  if (wgpuLazyFlag(env.gi)) step("gi_wgpu_api", "renderGIFrame", { config: env.gi });
+  if (wgpuLazyFlag(env.gi)) {
+    const postSSR = s.postProcessor?.ssrPost || f?.ssrPost;
+    const info = postSSR?.hizInfo?.() || f?.ssrHiZInfo || null;
+    const dims = info || postSSR;
+    const mipCount = info?.mipCount || f?.sharedHiZMipCount || dims?.hizMipCount?.();
+    const width = info?.width || f?.sharedHiZWidth || dims?.hizDims?.()?.[0];
+    const height = info?.height || f?.sharedHiZHeight || dims?.hizDims?.()?.[1];
+    step("gi_wgpu_api", "renderGIFrame", { config: env.gi, sharedHiZView: info?.view || f?.sharedHiZView || dims?.hizView?.(),
+      sharedHiZMipCount: mipCount, sharedHiZWidth: width, sharedHiZHeight: height });
+  }
   if (wgpuLazyFlag(env.pathTracer)) step("pathtracer_wgpu_api", "renderPathTracerFrame", { config: env.pathTracer, historyViewProj: f.historyViewProj });
-  // Producers may own storage-only views or progressive history. All
-  // subsequent raster writes happen on the renderer's HDR attachment.
-  if (active !== hdr) s.postProcessor.copySceneColor(encoder, active, hdr);
-  if (wgpuLazyFlag(env.elioVFX)) {
+  const elioVFX = wgpuLazyFlag(env.elioVFX);
+  // Producers may own storage-only views or progressive history. Copy back
+  // only when the VFX pass needs the renderer's HDR attachment as its input.
+  if (active !== hdr && elioVFX) s.postProcessor.copySceneColor(encoder, active, hdr);
+  if (elioVFX) {
     const depth = f.samples <= 1 ? f.depthView : f.resolvedDepthView !== f.depthView ? f.resolvedDepthView : null;
     wgpuLazyGlobal("elio_vfx_api")?.stepAndRenderVFX?.(wgpuLazyCtx(s, encoder, env, f, hdr, {
       config: env.elioVFX, dt: f.dt, time: f.time, targetFormat: f.targetFormat, sampleCount: 1,
       depthView: depth, depthAttachmentView: depth,
     }));
   }
-  return hdr;
+  return elioVFX ? hdr : active;
 }
 
 function wgpuLazyCameraBeforeJitter(env: any, uniforms: any): any {

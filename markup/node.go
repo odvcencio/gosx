@@ -300,10 +300,10 @@ func renderNodeHTML(b *strings.Builder, n Node) {
 		b.WriteByte('>')
 
 	case kindText:
-		b.WriteString(html.EscapeString(n.text))
+		appendHTMLEscaped(b, n.text)
 
 	case kindExpr:
-		b.WriteString(html.EscapeString(n.text))
+		appendHTMLEscaped(b, n.text)
 
 	case kindFragment:
 		for _, child := range n.children {
@@ -381,6 +381,36 @@ func attributeLookup(attrs []Attribute, name string) string {
 	return ""
 }
 
+func appendHTMLEscaped(b *strings.Builder, value string) {
+	// The overwhelmingly common clean-text case needs no span scan.
+	if !strings.ContainsAny(value, "&'<>\"") {
+		b.WriteString(value)
+		return
+	}
+	start := 0
+	for i := 0; i < len(value); i++ {
+		var escaped string
+		switch value[i] {
+		case '&':
+			escaped = "&amp;"
+		case '\'':
+			escaped = "&#39;"
+		case '<':
+			escaped = "&lt;"
+		case '>':
+			escaped = "&gt;"
+		case '"':
+			escaped = "&#34;"
+		}
+		if escaped != "" {
+			b.WriteString(value[start:i])
+			b.WriteString(escaped)
+			start = i + 1
+		}
+	}
+	b.WriteString(value[start:])
+}
+
 func renderAttrHTML(b *strings.Builder, attr Attribute) {
 	if !attr.dispatch && !htmlattr.SafeAuthoredName(attr.name) {
 		return
@@ -392,65 +422,41 @@ func renderAttrHTML(b *strings.Builder, attr Attribute) {
 				return
 			}
 			b.WriteByte(' ')
-			b.WriteString(html.EscapeString(attr.name))
+			appendHTMLEscaped(b, attr.name)
 			return
 		}
 		b.WriteByte(' ')
-		b.WriteString(html.EscapeString(attr.name))
+		appendHTMLEscaped(b, attr.name)
 		if v {
 			b.WriteString(`="true"`)
 		} else {
 			b.WriteString(`="false"`)
 		}
 	case string:
-		// Direct byte writes instead of fmt.Fprintf — each Fprintf boxes
-		// the two string args into interface{} values (2 allocations)
-		// plus allocates a format-state scratch buffer (another 1-2
-		// allocations) for every attribute. Rendering a typical page
-		// with hundreds of attributes adds up to thousands of avoidable
-		// allocations per request. Writing bytes directly drops the
-		// per-attr cost from ~100ns / 3 allocs to ~40ns / 0 allocs for
-		// already-safe attribute names + HTML-escaped string values.
 		b.WriteByte(' ')
-		b.WriteString(html.EscapeString(attr.name))
+		appendHTMLEscaped(b, attr.name)
 		b.WriteString(`="`)
-		b.WriteString(html.EscapeString(htmlattr.FilterURL(attr.name, v)))
+		appendHTMLEscaped(b, htmlattr.FilterURL(attr.name, v))
 		b.WriteByte('"')
 	case int:
-		b.WriteByte(' ')
-		b.WriteString(html.EscapeString(attr.name))
-		b.WriteString(`="`)
-		b.WriteString(html.EscapeString(htmlattr.FilterURL(attr.name, strconv.Itoa(v))))
-		b.WriteByte('"')
+		writeEscapedAttrValue(b, attr.name, strconv.Itoa(v))
 	case int64:
-		b.WriteByte(' ')
-		b.WriteString(html.EscapeString(attr.name))
-		b.WriteString(`="`)
-		b.WriteString(html.EscapeString(htmlattr.FilterURL(attr.name, strconv.FormatInt(v, 10))))
-		b.WriteByte('"')
+		writeEscapedAttrValue(b, attr.name, strconv.FormatInt(v, 10))
 	case uint:
-		b.WriteByte(' ')
-		b.WriteString(html.EscapeString(attr.name))
-		b.WriteString(`="`)
-		b.WriteString(html.EscapeString(htmlattr.FilterURL(attr.name, strconv.FormatUint(uint64(v), 10))))
-		b.WriteByte('"')
+		writeEscapedAttrValue(b, attr.name, strconv.FormatUint(uint64(v), 10))
 	case uint64:
-		b.WriteByte(' ')
-		b.WriteString(html.EscapeString(attr.name))
-		b.WriteString(`="`)
-		b.WriteString(html.EscapeString(htmlattr.FilterURL(attr.name, strconv.FormatUint(v, 10))))
-		b.WriteByte('"')
+		writeEscapedAttrValue(b, attr.name, strconv.FormatUint(v, 10))
 	default:
-		// Non-string / non-bool values still go through fmt.Sprint for
-		// correctness (handles ints, floats, fmt.Stringer, etc.) but
-		// the outer write is direct. Rare enough on real pages that the
-		// Sprint alloc isn't worth micro-optimizing.
-		b.WriteByte(' ')
-		b.WriteString(html.EscapeString(attr.name))
-		b.WriteString(`="`)
-		b.WriteString(html.EscapeString(htmlattr.FilterURL(attr.name, fmt.Sprint(v))))
-		b.WriteByte('"')
+		writeEscapedAttrValue(b, attr.name, fmt.Sprint(v))
 	}
+}
+
+func writeEscapedAttrValue(b *strings.Builder, name, value string) {
+	b.WriteByte(' ')
+	appendHTMLEscaped(b, name)
+	b.WriteString(`="`)
+	appendHTMLEscaped(b, htmlattr.FilterURL(name, value))
+	b.WriteByte('"')
 }
 
 func writePlainText(b *strings.Builder, n Node) {

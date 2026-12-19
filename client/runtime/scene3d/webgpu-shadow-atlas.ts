@@ -11,12 +11,43 @@ var lit = 0.0;
 for (var i = 0u; i < 4u; i++) { let suv = clamp(bUV + kAtlasHard4[i] * atlasTexel * rd, uMn, uMx); lit += textureSampleCompareLevel(atlas, samp, suv, 0, receiver); }
 return lit * 0.25;
 }
+fn shadowAtlasPCSS(atlas: texture_depth_2d_array, samp: sampler_comparison, bUV: vec2f, tile: ShadowAtlasTile, worldPos: vec3f, atlasTexel: f32, receiver: f32) -> f32 {
+let h = vec2f(atlasTexel * 0.5); let uMn = tile.uvRect.xy + h; let uMx = tile.uvRect.xy + tile.uvRect.zw - h;
+let atlasDims = textureDimensions(atlas, 0);
+let tileMinPx = vec2i(floor(tile.uvRect.xy * vec2f(atlasDims)));
+let tileMaxPx = vec2i(ceil((tile.uvRect.xy + tile.uvRect.zw) * vec2f(atlasDims))) - vec2i(1, 1);
+let searchRadius = atlasTexel * (6.0 + tile.params.y * 18.0);
+var blockerSum = 0.0; var blockerCount = 0i;
+for (var i = 0u; i < 8u; i++) {
+    let fi = f32(i); let radius = sqrt((fi + 0.5) / 8.0); let angle = fi * 2.39996323;
+    let offset = vec2f(cos(angle), sin(angle)) * radius * searchRadius;
+    let suv = clamp(bUV + offset, uMn, uMx);
+    let blockerDepth = textureLoad(atlas, clamp(vec2i(suv * vec2f(atlasDims)), tileMinPx, tileMaxPx), 0, 0);
+    if (blockerDepth < receiver) { blockerSum += blockerDepth; blockerCount += 1i; }
+}
+if (blockerCount == 0i) { return 1.0; }
+let avgBlockerDepth = blockerSum / f32(blockerCount);
+let penumbra = clamp((receiver - avgBlockerDepth) / max(avgBlockerDepth, 0.02) * (6.0 + tile.params.y * 18.0), 1.0, 2.5 + tile.params.y * 14.0);
+let noisePos = worldPos.xz * 37.3 + vec2f(worldPos.y * 19.7);
+let rotation = fract(52.9829189 * fract(dot(noisePos, vec2f(0.06711056, 0.00583715)))) * 6.2831853;
+var lit = 0.0;
+for (var j = 0u; j < 12u; j++) {
+    let fj = f32(j); let radius = sqrt((fj + 0.5) / 12.0); let angle = fj * 2.39996323 + rotation;
+    let offset = vec2f(cos(angle), sin(angle)) * radius * penumbra * atlasTexel;
+    let suv = clamp(bUV + offset, uMn, uMx);
+    lit += textureSampleCompareLevel(atlas, samp, suv, 0, receiver);
+}
+return lit / 12.0;
+}
 fn shadowAtlasSampleTile(atlas: texture_depth_2d_array, samp: sampler_comparison, tile: ShadowAtlasTile, worldPos: vec3f, atlasTexel: f32) -> f32 {
 let p = tile.matrix * vec4f(worldPos, 1.0);
 if (p.w <= 0.0) { return 1.0; }
 let ndc = p.xyz / p.w; let lUV = vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
 if (lUV.x < 0.0 || lUV.x > 1.0 || lUV.y < 0.0 || lUV.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0) { return 1.0; }
-return shadowAtlasPCF4(atlas, samp, tile.uvRect.xy + lUV * tile.uvRect.zw, tile, atlasTexel, max(1.0, 1.0 + tile.params.y * 3.0), clamp(ndc.z - tile.params.x, 0.0, 1.0));
+let bUV = tile.uvRect.xy + lUV * tile.uvRect.zw;
+let receiver = clamp(ndc.z - tile.params.x, 0.0, 1.0);
+if (tile.params.y <= 0.0) { return shadowAtlasPCF4(atlas, samp, bUV, tile, atlasTexel, 1.0, receiver); }
+return shadowAtlasPCSS(atlas, samp, bUV, tile, worldPos, atlasTexel, receiver);
 }
 fn shadowAtlasPointCubeFace(d: vec3f) -> u32 {
 let a = abs(d);
@@ -24,17 +55,9 @@ if (a.x >= a.y && a.x >= a.z) { return select(1u, 0u, d.x >= 0.0); }
 if (a.y >= a.x && a.y >= a.z) { return select(3u, 2u, d.y >= 0.0); }
 return select(5u, 4u, d.z >= 0.0);
 }
-fn shadowAtlasParaboloid(atlas: texture_depth_2d_array, samp: sampler_comparison, light: ShadowAtlasLight, tileBase: u32, tiles: array<ShadowAtlasTile, 64>, worldPos: vec3f, atlasTexel: f32) -> f32 {
-let rel = worldPos - light.posRange.xyz; let dist = length(rel); let rng = max(light.posRange.w, 0.001);
-if (dist <= 0.0001 || dist >= rng) { return 1.0; }
-let dir = rel / dist; let tile = tiles[tileBase + select(1u, 0u, dir.z >= 0.0)];
-let dn = abs(dir.z) + 1.0; let pUV = vec2f(dir.x / dn * 0.5 + 0.5, 0.5 - dir.y / dn * 0.5);
-return shadowAtlasPCF4(atlas, samp, tile.uvRect.xy + pUV * tile.uvRect.zw, tile, atlasTexel, 1.0, clamp(dist / rng - tile.params.x, 0.0, 1.0));
-}
 fn shadowAtlasFactor(atlas: texture_depth_2d_array, samp: sampler_comparison, light: ShadowAtlasLight, tiles: array<ShadowAtlasTile, 64>, worldPos: vec3f, viewDepth: f32, atlasTexel: f32) -> f32 {
 if (light.tileCount == 0u) { return 1.0; }
 if (light.kind == 2u) { return shadowAtlasSampleTile(atlas, samp, tiles[light.tileStart + min(shadowAtlasPointCubeFace(worldPos - light.posRange.xyz), light.tileCount - 1u)], worldPos, atlasTexel); }
-if (light.kind == 3u) { return shadowAtlasParaboloid(atlas, samp, light, light.tileStart, tiles, worldPos, atlasTexel); }
 var c = 0u;
 if (light.kind == 0u && light.tileCount > 1u) { for (var k = 0u; k + 1u < light.tileCount; k++) { if (viewDepth >= tiles[light.tileStart + k].params.z) { c = k + 1u; } } }
 var factor = shadowAtlasSampleTile(atlas, samp, tiles[light.tileStart + c], worldPos, atlasTexel);
@@ -113,6 +136,7 @@ function wgpuCreateShadowAtlasAllocator(atlasSize: number = SCENE_WEBGPU_SHADOW_
   };
 }
 
+const WGPU_POINT_FACE_VIEW_SCRATCH = new Float32Array(16);
 function wgpuPointFaceMatrices(px: number, py: number, pz: number, range: number): Float32Array[] {
   const far = Math.max(0.5, sceneNumber(range, 25)), near = Math.min(0.1, far * 0.05), nf = 1 / (near - far);
   const dirs = [[1, 0, 0, 0, 1, 0], [-1, 0, 0, 0, 1, 0], [0, 1, 0, 0, 0, -1], [0, -1, 0, 0, 0, 1], [0, 0, 1, 0, 1, 0], [0, 0, -1, 0, 1, 0]];
@@ -121,8 +145,12 @@ function wgpuPointFaceMatrices(px: number, py: number, pz: number, range: number
   return dirs.map(([fx, fy, fz, ux0, uy0, uz0]) => {
     const rx = fy * uz0 - fz * uy0, ry = fz * ux0 - fx * uz0, rz = fx * uy0 - fy * ux0;
     const ux = ry * fz - rz * fy, uy = rz * fx - rx * fz, uz = rx * fy - ry * fx;
-    const m = new Float32Array(16);
-    sceneMat4MultiplyInto(m, proj, new Float32Array([rx, ux, -fx, 0, ry, uy, -fy, 0, rz, uz, -fz, 0, -(rx * px + ry * py + rz * pz), -(ux * px + uy * py + uz * pz), fx * px + fy * py + fz * pz, 1]));
+    const m = new Float32Array(16), v = WGPU_POINT_FACE_VIEW_SCRATCH;
+    v[0] = rx; v[1] = ux; v[2] = -fx; v[3] = 0;
+    v[4] = ry; v[5] = uy; v[6] = -fy; v[7] = 0;
+    v[8] = rz; v[9] = uz; v[10] = -fz; v[11] = 0;
+    v[12] = -(rx * px + ry * py + rz * pz); v[13] = -(ux * px + uy * py + uz * pz); v[14] = fx * px + fy * py + fz * pz; v[15] = 1;
+    sceneMat4MultiplyInto(m, proj, v);
     return m;
   });
 }
@@ -192,7 +220,7 @@ function wgpuBuildShadowTileData(req: any, size: number, cam: any, viewMatrix: F
   } else if (req.kind === "point") {
     const px = sceneNumber(req.light.x, 0), py = sceneNumber(req.light.y, 0), pz = sceneNumber(req.light.z, 0);
     const range = Math.max(0.5, sceneNumber(req.light.range, 25));
-    const faceMats = req.tileCount === 6 ? wgpuPointFaceMatrices(px, py, pz, range) : [new Float32Array(16), new Float32Array(16)];
+    const faceMats = wgpuPointFaceMatrices(px, py, pz, range);
     for (let f = 0; f < req.tileCount; f++) {
       matrices.push(faceMats[f]);
       splitFars.push(range);
@@ -252,7 +280,7 @@ function wgpuPlanShadowAtlas(lights: any[], camera: any, viewMatrix: Float32Arra
     allocatedLights.push({
       lightIndex: req.lightIndex,
       kind: req.kind,
-      kindCode: req.kind === "directional" ? 0 : (req.kind === "point" ? (req.tileCount === 2 ? 3 : 2) : 1),
+      kindCode: req.kind === "directional" ? 0 : (req.kind === "point" ? 2 : 1),
       tileStart,
       tileCount: coords.length,
       x: sceneNumber(req.light.x, 0),

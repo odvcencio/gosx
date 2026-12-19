@@ -8,6 +8,8 @@ function sceneWebGPUToneMapMode(mode: any): number {
  if (normalized === "reinhard") return 2;
  if (normalized === "filmic") return 3;
  if (normalized === "gt") return 5;
+ if (normalized === "agx") return 6;
+ if (normalized === "pbr_neutral") return 7;
  }
  return 1;
 }

@@ -8,6 +8,7 @@ interface SSSConfig {
   sssWidth?: number;
   maxDepthDelta?: number;
   numSamples?: number;
+  highQuality?: boolean;
   inlineTiming?: boolean;
   timestampWrites?: Record<string, unknown>;
 }
@@ -100,11 +101,12 @@ interface HairSSSController {
   const LTC_LUT_SIZE = 64;
   const SSS_MAX_SAMPLES = 15;
 
+  const HALF_FLOAT_SCRATCH = new Float32Array(1);
+  const HALF_UINT_SCRATCH = new Uint32Array(HALF_FLOAT_SCRATCH.buffer);
+
   function floatToHalfBits(val: number): number {
-    const f32 = new Float32Array(1);
-    const u32 = new Uint32Array(f32.buffer);
-    f32[0] = val;
-    const x = u32[0]!;
+    HALF_FLOAT_SCRATCH[0] = val;
+    const x = HALF_UINT_SCRATCH[0]!;
     const sign = (x >>> 16) & 0x8000;
     const exp = ((x >>> 23) & 0xff) - 127 + 15;
     const mant = x & 0x7fffff;
@@ -528,8 +530,8 @@ interface HairSSSController {
     "}",
     "",
     "fn ltcEvaluatePolygon(N: vec3f, V: vec3f, P: vec3f, mInv: mat3x3f, p0: vec3f, p1: vec3f, p2: vec3f, p3: vec3f, twoSided: bool) -> f32 {",
-    "    var T1 = normalize(V - N * dot(V, N));",
-    "    if (dot(T1, T1) < 1e-6) { T1 = normalize(cross(select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), abs(N.z) > 0.99), N)); }",
+    "    var T1 = V - N * dot(V, N);",
+    "    if (dot(T1, T1) < 1e-6) { T1 = normalize(cross(select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), abs(N.z) > 0.99), N)); } else { T1 = normalize(T1); }",
     "    let T2 = cross(N, T1);",
     "    let minv = mInv * transpose(mat3x3f(T1, T2, N));",
     "    var L = array<vec3f, 5>(",
@@ -613,11 +615,91 @@ interface HairSSSController {
     "@group(0) @binding(3) var normalMaskTex: texture_2d<f32>;", // a = SSS mask strength (0..1)
     "@group(0) @binding(4) var linearSamp: sampler;",
     "@group(0) @binding(5) var outputColorTex: texture_storage_2d<rgba16float, write>;",
+    "@group(0) @binding(6) var originalColorTex: texture_2d<f32>;",
+    "",
+    "fn sssLowSample(lowPx: vec2i, fullDim: vec2i) -> vec4f {",
+    "    let base = clamp(lowPx * 2, vec2i(0), fullDim - vec2i(1));",
+    "    let centerDepth = textureLoad(depthTex, base, 0);",
+    "    let centerNormal = normalize(textureLoad(normalMaskTex, base, 0).xyz * 2.0 - vec3f(1.0));",
+    "    var colorSum = vec4f(0.0);",
+    "    var weightSum = 0.0;",
+    "    for (var oy = 0; oy < 2; oy = oy + 1) {",
+    "        for (var ox = 0; ox < 2; ox = ox + 1) {",
+    "            let p = clamp(base + vec2i(ox, oy), vec2i(0), fullDim - vec2i(1));",
+    "            let d = textureLoad(depthTex, p, 0);",
+    "            let n = normalize(textureLoad(normalMaskTex, p, 0).xyz * 2.0 - vec3f(1.0));",
+    "            let w = exp(-abs(d - centerDepth) * 200.0) * pow(max(dot(n, centerNormal), 0.0), 8.0);",
+    "            colorSum += textureLoad(originalColorTex, p, 0) * w;",
+    "            weightSum += w;",
+    "        }",
+    "    }",
+    "    return colorSum / max(weightSum, 1e-5);",
+    "}",
+    "",
+    "fn lowResSSS(gid: vec3u, dim: vec2i) {",
+    "    let lowPx = vec2i(gid.xy);",
+    "    let fullDim = vec2i(i32(params.screenSize.x), i32(params.screenSize.y));",
+    "    let fullPx = clamp(lowPx * 2, vec2i(0), fullDim - vec2i(1));",
+    "    let centerDepth = textureLoad(depthTex, fullPx, 0);",
+    "    let centerColor = sssLowSample(lowPx, fullDim);",
+    "    let centerZ = 0.1 / max(1.0 - centerDepth, 1e-4);",
+    "    let mask = textureLoad(normalMaskTex, fullPx, 0).a;",
+    "    var accum = vec3f(0.0);",
+    "    var wNorm = vec3f(0.0);",
+    "    let scale = clamp(params.direction.z * mask * 4.0 / max(centerZ, 0.2), 0.25, 24.0);",
+    "    let nSamples = min(params.sampleMeta.x, 15u);",
+    "    for (var i = 0u; i < nSamples; i = i + 1u) {",
+    "        let k = params.kernel[i];",
+    "        let samplePx = clamp(lowPx + vec2i(round(params.direction.xy * k.w * scale)), vec2i(0), dim - vec2i(1));",
+    "        let sampleFullPx = clamp(samplePx * 2, vec2i(0), fullDim - vec2i(1));",
+    "        let sampleDepth = textureLoad(depthTex, sampleFullPx, 0);",
+    "        let sampleZ = 0.1 / max(1.0 - sampleDepth, 1e-4);",
+    "        let bilateral = exp(-abs(centerZ - sampleZ) / max(centerZ, 0.2) * params.direction.w);",
+    "        let sampleColor = sssLowSample(samplePx, fullDim).rgb;",
+    "        let channelScale = vec3f(1.0, 0.36, 0.22);",
+    "        let channelWeight = exp(-abs(k.w) / max(params.direction.z, 1e-4) / channelScale);",
+    "        let channelKernel = k.rgb * channelWeight;",
+    "        accum += mix(centerColor.rgb, sampleColor, bilateral) * channelKernel;",
+    "        wNorm += max(channelKernel, vec3f(1e-5));",
+    "    }",
+    "    textureStore(outputColorTex, lowPx, vec4f(max(accum / max(wNorm, vec3f(1e-4)), vec3f(0.0)), centerColor.a));",
+    "}",
+    "",
+    "fn upsampleSSS(gid: vec3u, fullDim: vec2i) {",
+    "    let px = vec2i(gid.xy);",
+    "    let lowDim = (fullDim + vec2i(1)) / 2;",
+    "    let centerDepth = textureLoad(depthTex, px, 0);",
+    "    let centerNormal = normalize(textureLoad(normalMaskTex, px, 0).xyz * 2.0 - vec3f(1.0));",
+    "    let centerMask = textureLoad(normalMaskTex, px, 0).a;",
+    "    let centerColor = textureLoad(originalColorTex, px, 0);",
+    "    if (centerMask <= 0.001 || centerDepth >= 0.99999) { textureStore(outputColorTex, px, centerColor); return; }",
+    "    let centerZ = 0.1 / max(1.0 - centerDepth, 1e-4);",
+    "    let base = px / 2;",
+    "    var colorSum = vec4f(0.0);",
+    "    var weightSum = 0.0;",
+    "    for (var oy = 0; oy < 2; oy = oy + 1) {",
+    "        for (var ox = 0; ox < 2; ox = ox + 1) {",
+    "            let lp = clamp(base + vec2i(ox, oy), vec2i(0), lowDim - vec2i(1));",
+    "            let fp = clamp(lp * 2, vec2i(0), fullDim - vec2i(1));",
+    "            let d = textureLoad(depthTex, fp, 0);",
+    "            let n = normalize(textureLoad(normalMaskTex, fp, 0).xyz * 2.0 - vec3f(1.0));",
+    "            let z = 0.1 / max(1.0 - d, 1e-4);",
+    "            let edgeWeight = exp(-abs(centerZ - z) / max(centerZ, 0.2) * params.direction.w) * pow(max(dot(centerNormal, n), 0.0), 8.0);",
+    "            let w = edgeWeight * select(0.5, 1.0, all(lp == base));",
+    "            colorSum += textureLoad(inputColorTex, lp, 0) * w;",
+    "            weightSum += w;",
+    "        }",
+    "    }",
+    "    textureStore(outputColorTex, px, colorSum / max(weightSum, 1e-5));",
+    "}",
     "",
     "@compute @workgroup_size(8, 8, 1)",
     "fn separableSSS(@builtin(global_invocation_id) gid: vec3u) {",
-    "    let dim = vec2i(i32(params.screenSize.x), i32(params.screenSize.y));",
+    "    let fullDim = vec2i(i32(params.screenSize.x), i32(params.screenSize.y));",
+    "    let dim = select(fullDim, (fullDim + vec2i(1)) / 2, params.sampleMeta.y == 1u);",
     "    if (i32(gid.x) >= dim.x || i32(gid.y) >= dim.y) { return; }",
+    "    if (params.sampleMeta.y == 1u) { lowResSSS(gid, dim); return; }",
+    "    if (params.sampleMeta.y == 2u) { upsampleSSS(gid, fullDim); return; }",
     "    let px = vec2i(gid.xy);",
     "    let centerColor = textureLoad(inputColorTex, px, 0);",
     "    let sssMask = textureLoad(normalMaskTex, px, 0).a;",
@@ -641,6 +723,8 @@ interface HairSSSController {
     "        let k = params.kernel[i];",
     "        let suv = clamp(uv + stepUV * k.w, vec2f(0.0), vec2f(1.0));",
     "        let spx = clamp(vec2i(suv * params.screenSize.xy), vec2i(0), dim - vec2i(1));",
+    "        let sampleMask = textureLoad(normalMaskTex, spx, 0).a;",
+    "        if (sampleMask <= 0.0) { continue; }",
     "        let sampleDepth = textureLoad(depthTex, spx, 0);",
     "        let sampleZ = 0.1 / max(1.0 - sampleDepth, 1e-4);",
     "        let depthDiff = abs(centerZ - sampleZ) / max(centerZ, 0.2);",
@@ -714,13 +798,13 @@ interface HairSSSController {
     "    let invCosThetaT = 1.0 / max(sqrt(1.0 - (1.0 - cosThetaD * cosThetaD) / (HAIR_IOR * HAIR_IOR)), 0.1);",
     "    let T_fiber = exp(-sigmaA * (2.0 * invCosThetaT));",
     "    let aTT = (1.0 - f0) * (1.0 - f0) * T_fiber;",
-    "    let aTRT = aTT * f0 * T_fiber;",
+    "    let aTRT = aTT * f0 * T_fiber * (1.0 - f0);",
     "",
     "    let nR = 0.25 * abs(cosHalfPhi);",
     "    let nTT = hairGaussian(betaN * 0.75, phi - HAIR_PI);",
-    "    let nTRT = hairGaussian(betaN * 1.25, phi) + 0.35 * hairGaussian(betaN * 0.35, phi - 0.65);",
+    "    let nTRT = hairGaussian(betaN * 1.25, phi - 0.15) + 0.35 * hairGaussian(betaN * 0.35, phi - 0.65);",
     "",
-    "    let invCos2 = 1.0 / max(cosThetaD * cosThetaD, 0.05);",
+    "    let invCos2 = 1.0 / max(cosThetaD * cosThetaD, 0.1);",
     "    return (mR * nR * aR + mTT * nTT * aTT + mTRT * nTRT * aTRT) * invCos2;",
     "}",
     "",
@@ -1236,15 +1320,21 @@ interface HairSSSController {
       if (!prepare(width, height) || !sssPipeline || !sssTempView) return false;
       const device = resolveDevice();
       const numSamples = Math.max(3, Math.min(SSS_MAX_SAMPLES, (cfg && cfg.numSamples) || 11)) | 1;
-      const kernel = computeSeparableSSSKernel(
-        numSamples,
-        (cfg && cfg.strength) || [0.48, 0.41, 0.28],
-        (cfg && cfg.falloff) || [1.0, 0.37, 0.3]
-      );
+      const kernelKey = `${numSamples}:${JSON.stringify((cfg && cfg.strength) || [0.48, 0.41, 0.28])}:${JSON.stringify((cfg && cfg.falloff) || [1.0, 0.37, 0.3])}`;
+      const kernelCache = (computeSeparableSSSKernel as any)._cache || ((computeSeparableSSSKernel as any)._cache = new Map<string, Float32Array>());
+      let kernel = kernelCache.get(kernelKey) as Float32Array | undefined;
+      if (!kernel) {
+        kernel = computeSeparableSSSKernel(
+          numSamples,
+          (cfg && cfg.strength) || [0.48, 0.41, 0.28],
+          (cfg && cfg.falloff) || [1.0, 0.37, 0.3]
+        );
+        kernelCache.set(kernelKey, kernel);
+      }
       const sssWidth = cfg && cfg.sssWidth !== undefined ? cfg.sssWidth : 1.5;
       const maxDepthDelta = cfg && cfg.maxDepthDelta !== undefined ? cfg.maxDepthDelta : 250.0;
 
-      const writePassParams = (targetBuf: any, dx: number, dy: number): void => {
+      const writePassParams = (targetBuf: any, dx: number, dy: number, mode = 0): void => {
         sssF32[0] = dx;
         sssF32[1] = dy;
         sssF32[2] = sssWidth;
@@ -1254,6 +1344,7 @@ interface HairSSSController {
         sssF32[6] = 1 / sssW;
         sssF32[7] = 1 / sssH;
         sssU32[8] = numSamples >>> 0;
+        sssU32[9] = mode >>> 0;
         sssF32.set(kernel, 12);
         device.queue.writeBuffer(targetBuf, 0, sssParamData);
       };
@@ -1389,10 +1480,16 @@ interface HairSSSController {
       if (tsWrites && !input.inlineTiming) passDesc.timestampWrites = tsWrites;
       const pass = encoder.beginRenderPass(passDesc);
       pass.setPipeline(hairPipelineObj);
-      pass.setBindGroup(0, device.createBindGroup({
-        layout: hairLayout,
-        entries: [{ binding: 0, resource: { buffer: hairUniformBuf } }],
-      }));
+      const hairBindGroupCache = (renderHair as any)._bindGroupCache || ((renderHair as any)._bindGroupCache = new WeakMap<object, any>());
+      let hairBindGroup = hairBindGroupCache.get(hairUniformBuf);
+      if (!hairBindGroup) {
+        hairBindGroup = device.createBindGroup({
+          layout: hairLayout,
+          entries: [{ binding: 0, resource: { buffer: hairUniformBuf } }],
+        });
+        hairBindGroupCache.set(hairUniformBuf, hairBindGroup);
+      }
+      pass.setBindGroup(0, hairBindGroup);
       pass.setVertexBuffer(0, hairPosBuf);
       pass.setVertexBuffer(1, hairTanBuf);
       pass.setVertexBuffer(2, hairUvBuf);

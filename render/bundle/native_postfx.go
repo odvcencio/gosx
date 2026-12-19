@@ -72,6 +72,13 @@ type nativePostFXResources struct {
 	vignetteFromScratch   gpu.BindGroup
 	colorGradeFromHDR     gpu.BindGroup
 	colorGradeFromScratch gpu.BindGroup
+
+	// Identity of the inputs the groups above were built from. When all four
+	// still match, the chain is up to date and a rebuild is skipped.
+	lastHDRView     gpu.TextureView
+	lastScratchView gpu.TextureView
+	lastDepthView   gpu.TextureView
+	lastSampler     gpu.Sampler
 }
 
 const ssaoWGSL = `
@@ -285,7 +292,7 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
   color = mix(vec3<f32>(0.5, 0.5, 0.5), color, max(grade.params.y, 0.0));
   let gray = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
   color = mix(vec3<f32>(gray, gray, gray), color, max(grade.params.z, 0.0));
-  return vec4<f32>(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+  return vec4<f32>(max(color, vec3<f32>(0.0)), 1.0);
 }
 `
 
@@ -528,6 +535,13 @@ func (r *Renderer) rebuildNativePostFXBindGroups(depthView gpu.TextureView) erro
 	if res == nil {
 		return nil
 	}
+	if res.ssaoFromHDR != nil &&
+		res.lastHDRView == r.hdrView &&
+		res.lastScratchView == res.view &&
+		res.lastDepthView == depthView &&
+		res.lastSampler == r.presentSampler {
+		return nil
+	}
 	destroyNativePostFXBindGroups(res)
 	var err error
 	res.ssaoFromHDR, err = r.createNativePostFXBindGroup(r.ssaoBGLayout, r.hdrView, depthView, res.ssaoUniform, "bundle.postfx.ssao.bg.hdr")
@@ -562,6 +576,10 @@ func (r *Renderer) rebuildNativePostFXBindGroups(depthView gpu.TextureView) erro
 	if err != nil {
 		return err
 	}
+	res.lastHDRView = r.hdrView
+	res.lastScratchView = res.view
+	res.lastDepthView = depthView
+	res.lastSampler = r.presentSampler
 	return nil
 }
 
@@ -734,6 +752,7 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 		label := "bundle.postfx"
 		var pipeline gpu.RenderPipeline
 		var bg gpu.BindGroup
+		var customBG gpu.BindGroup
 		switch effect.kind {
 		case nativePostFXSSAO:
 			label = "bundle.postfx.ssao"
@@ -786,7 +805,7 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 			// Custom passes use a simple 2-binding BG: sceneColor + sampler.
 			// Depth and user-uniforms are not bound on the native path — the
 			// headless draw is a no-op anyway; live rendering is browser-only.
-			customBG, bgErr := r.device.CreateBindGroup(gpu.BindGroupDesc{
+			builtBG, bgErr := r.device.CreateBindGroup(gpu.BindGroupDesc{
 				Layout: customRes.bgLayout,
 				Entries: []gpu.BindGroupEntry{
 					{Binding: 0, TextureView: func() gpu.TextureView {
@@ -802,7 +821,8 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 			if bgErr != nil {
 				continue
 			}
-			bg = customBG
+			customBG = builtBG
+			bg = builtBG
 		default:
 			continue
 		}
@@ -814,6 +834,9 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 		pass.SetBindGroup(0, bg)
 		pass.Draw(3, 1, 0, 0)
 		pass.End()
+		if customBG != nil {
+			customBG.Destroy()
+		}
 		sourceScratch = !sourceScratch
 	}
 	if sourceScratch {
@@ -852,6 +875,12 @@ func destroyNativePostFXResources(res *nativePostFXResources) {
 }
 
 func destroyNativePostFXBindGroups(res *nativePostFXResources) {
+	if res != nil {
+		res.lastHDRView = nil
+		res.lastScratchView = nil
+		res.lastDepthView = nil
+		res.lastSampler = nil
+	}
 	if res == nil {
 		return
 	}

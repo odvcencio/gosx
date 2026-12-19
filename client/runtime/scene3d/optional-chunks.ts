@@ -208,12 +208,12 @@ function sceneEnsureLazyChunkLoaded(key: string, opts?: SceneLazyLoadOptions): P
   }
 
   async function load() {
-    const retries = ["webgpu-water", "webgpu-crowd", "control-forms"].includes(key) ? 2 : 0;
+    const retries = ["webgpu-water", "webgpu-crowd", "control-forms", "overlay-dom", "dom-regions", "text-atlas"].includes(key) ? 2 : 0;
     for (let n = 0; ; n++) {
       try { return await attempt(); }
       catch (error) {
         if (n >= retries) throw error;
-        await new Promise(resolve => setTimeout(resolve, 250 * (n + 1)));
+        await new Promise(resolve => setTimeout(resolve, 250 * Math.pow(2, n)));
         const api = publishedLazyChunkAPI(spec!);
         if (api) return { key, api, status: "already-loaded" };
       }

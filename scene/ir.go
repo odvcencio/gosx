@@ -290,6 +290,7 @@ type IRNode struct {
 	Sprite        *IRSpriteNode    `json:"sprite,omitempty"`
 	Label         *IRLabelNode     `json:"label,omitempty"`
 	HTML          *IRHTMLNode      `json:"html,omitempty"`
+	Splat         *IRSplatNode     `json:"splat,omitempty"`
 	Capabilities  []string         `json:"capabilities,omitempty"`
 	Metadata      map[string]any   `json:"metadata,omitempty"`
 }
@@ -614,6 +615,11 @@ func (ir *IR) Validate() error {
 	}
 	var groups []GroupIR
 	for _, node := range ir.Nodes {
+		if node.Kind == "splat" {
+			if err := validateSplat(node.Splat); err != nil {
+				return fmt.Errorf("node %q: %w", node.ID, err)
+			}
+		}
 		if node.Kind == "group" {
 			tr := node.Transform
 			groups = append(groups, GroupIR{ID: node.ID, ParentNode: tr.ParentNode, X: tr.X, Y: tr.Y, Z: tr.Z, RotationX: tr.RotationX, RotationY: tr.RotationY, RotationZ: tr.RotationZ, SpinX: tr.SpinX, SpinY: tr.SpinY, SpinZ: tr.SpinZ, ScaleX: tr.ScaleX, ScaleY: tr.ScaleY, ScaleZ: tr.ScaleZ, ParentMatrix: tr.ParentMatrix})
@@ -622,6 +628,11 @@ func (ir *IR) Validate() error {
 	if len(groups) > 0 {
 		ids := map[string]bool{}
 		for _, node := range ir.Nodes {
+			if node.Kind == "splat" {
+				if err := validateSplat(node.Splat); err != nil {
+					return fmt.Errorf("node %q: %w", node.ID, err)
+				}
+			}
 			if ids[node.ID] && node.ID != "" {
 				problems = append(problems, "duplicate node ID: "+node.ID)
 			}

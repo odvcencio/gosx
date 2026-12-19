@@ -9,6 +9,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"math"
 	"net/url"
 	"os"
 	"strings"
@@ -83,7 +84,7 @@ func (r *Renderer) createTextureFromRGBAFormat(rgba []byte, width, height int, l
 		return nil, fmt.Errorf("bundle.createTextureFromRGBA: data len %d != %dx%dx4",
 			len(rgba), width, height)
 	}
-	mips := generateRGBAMipChain(rgba, width, height)
+	mips := generateRGBAMipChainSpace(rgba, width, height, format == gpu.FormatRGBA8UnormSRGB)
 	tex, err := r.device.CreateTexture(gpu.TextureDesc{
 		Width:         width,
 		Height:        height,
@@ -214,6 +215,31 @@ func (r *Renderer) loadImageTexture(data []byte, label string, format gpu.Textur
 		return nil, fmt.Errorf("bundle.LoadImageTexture: empty image %dx%d", width, height)
 	}
 	rgba := make([]byte, width*height*4)
+	copyDecodedImageRGBA(rgba, img, bounds)
+	if strings.TrimSpace(label) == "" {
+		label = "bundle.texture.image"
+	}
+	return r.createTextureFromRGBAFormat(rgba, width, height, label, format)
+}
+
+// copyDecodedImageRGBA expands a decoded image into straight-alpha RGBA8 rows.
+// *image.NRGBA already stores straight-alpha RGBA8 and *image.RGBA stores
+// premultiplied RGBA8, so both take a direct-copy fast path instead of paying
+// an interface call plus a colour-model conversion per pixel. Every other
+// decoded type (JPEG's YCbCr, paletted PNG, Gray) falls back to the general
+// At path.
+func copyDecodedImageRGBA(dst []byte, img image.Image, bounds image.Rectangle) {
+	width, height := bounds.Dx(), bounds.Dy()
+	switch src := img.(type) {
+	case *image.NRGBA:
+		if copyNRGBAImageRGBA(dst, src, bounds) {
+			return
+		}
+	case *image.RGBA:
+		if copyPremultipliedRGBAImageRGBA(dst, src, bounds) {
+			return
+		}
+	}
 	for y := 0; y < height; y++ {
 		for x := 0; x < width; x++ {
 			// Convert through NRGBA: Color.RGBA() returns alpha-
@@ -222,16 +248,89 @@ func (r *Renderer) loadImageTexture(data []byte, label string, format gpu.Textur
 			// translucent pixels twice.
 			nc := color.NRGBAModel.Convert(img.At(bounds.Min.X+x, bounds.Min.Y+y)).(color.NRGBA)
 			idx := (y*width + x) * 4
-			rgba[idx+0] = nc.R
-			rgba[idx+1] = nc.G
-			rgba[idx+2] = nc.B
-			rgba[idx+3] = nc.A
+			dst[idx+0] = nc.R
+			dst[idx+1] = nc.G
+			dst[idx+2] = nc.B
+			dst[idx+3] = nc.A
 		}
 	}
-	if strings.TrimSpace(label) == "" {
-		label = "bundle.texture.image"
+}
+
+// copyNRGBAImageRGBA copies straight-alpha *image.NRGBA pixels. Tightly packed
+// rows are one bulk copy; padded strides (SubImage, host-uploaded slices) copy
+// row by row. Returns false when the pixel layout does not fit the source
+// buffer, in which case the caller falls back to the general path.
+func copyNRGBAImageRGBA(dst []byte, src *image.NRGBA, bounds image.Rectangle) bool {
+	width, height := bounds.Dx(), bounds.Dy()
+	rowBytes := width * 4
+	if width <= 0 || height <= 0 || src.Stride < rowBytes {
+		return false
 	}
-	return r.createTextureFromRGBAFormat(rgba, width, height, label, format)
+	if src.Stride == rowBytes && bounds.Min == src.Rect.Min && len(src.Pix) >= rowBytes*height {
+		copy(dst[:rowBytes*height], src.Pix[:rowBytes*height])
+		return true
+	}
+	for y := 0; y < height; y++ {
+		// Pix starts at Rect.Min, so a non-zero Rect.Min only shifts which
+		// rows/columns the bounds select, never the row origin.
+		start := (bounds.Min.Y+y-src.Rect.Min.Y)*src.Stride + (bounds.Min.X-src.Rect.Min.X)*4
+		if start < 0 || start+rowBytes > len(src.Pix) {
+			return false
+		}
+		copy(dst[y*rowBytes:y*rowBytes+rowBytes], src.Pix[start:start+rowBytes])
+	}
+	return true
+}
+
+// copyPremultipliedRGBAImageRGBA converts premultiplied *image.RGBA pixels into
+// the straight-alpha RGBA8 the renderer blends with. The un-premultiply
+// reproduces color.NRGBAModel.Convert exactly so both decode paths upload
+// identical bytes. Returns false when the layout does not fit the source buffer.
+func copyPremultipliedRGBAImageRGBA(dst []byte, src *image.RGBA, bounds image.Rectangle) bool {
+	width, height := bounds.Dx(), bounds.Dy()
+	rowBytes := width * 4
+	if width <= 0 || height <= 0 || src.Stride < rowBytes {
+		return false
+	}
+	for y := 0; y < height; y++ {
+		start := (bounds.Min.Y+y-src.Rect.Min.Y)*src.Stride + (bounds.Min.X-src.Rect.Min.X)*4
+		if start < 0 || start+rowBytes > len(src.Pix) {
+			return false
+		}
+		row := src.Pix[start : start+rowBytes]
+		out := dst[y*rowBytes : y*rowBytes+rowBytes]
+		for i := 0; i < rowBytes; i += 4 {
+			a := row[i+3]
+			switch a {
+			case 0:
+				// Fully transparent: Color.RGBA() yields zero for every
+				// channel, so NRGBA conversion does too.
+				out[i+0], out[i+1], out[i+2], out[i+3] = 0, 0, 0, 0
+			case 0xff:
+				// Opaque: premultiplied and straight agree byte for byte.
+				out[i+0] = row[i+0]
+				out[i+1] = row[i+1]
+				out[i+2] = row[i+2]
+				out[i+3] = 0xff
+			default:
+				out[i+0] = unpremultipliedChannel(row[i+0], a)
+				out[i+1] = unpremultipliedChannel(row[i+1], a)
+				out[i+2] = unpremultipliedChannel(row[i+2], a)
+				out[i+3] = a
+			}
+		}
+	}
+	return true
+}
+
+// unpremultipliedChannel reverses premultiplication the way
+// color.NRGBAModel.Convert does: scale by 0xffff/alpha, then narrow to 8 bits.
+func unpremultipliedChannel(value, alpha byte) byte {
+	v := uint32(value) * 0xffff / uint32(alpha)
+	if v > 0xffff {
+		v = 0xffff
+	}
+	return byte(v >> 8)
 }
 
 type rgbaMipLevel struct {
@@ -239,7 +338,15 @@ type rgbaMipLevel struct {
 	Pixels        []byte
 }
 
+// generateRGBAMipChain builds the full mip pyramid for a linear RGBA8 base level.
 func generateRGBAMipChain(base []byte, width, height int) []rgbaMipLevel {
+	return generateRGBAMipChainSpace(base, width, height, false)
+}
+
+// generateRGBAMipChainSpace builds the full mip pyramid for an RGBA8 base level.
+// srgb selects linear-light downsampling for sRGB uploads (see
+// writeDownsampledPixel).
+func generateRGBAMipChainSpace(base []byte, width, height int, srgb bool) []rgbaMipLevel {
 	if width <= 0 || height <= 0 || len(base) != width*height*4 {
 		return nil
 	}
@@ -251,7 +358,7 @@ func generateRGBAMipChain(base []byte, width, height int) []rgbaMipLevel {
 		next := rgbaMipLevel{Width: nextW, Height: nextH, Pixels: make([]byte, nextW*nextH*4)}
 		for y := 0; y < nextH; y++ {
 			for x := 0; x < nextW; x++ {
-				writeDownsampledPixel(next.Pixels, x, y, nextW, prev.Pixels, prev.Width, prev.Height)
+				writeDownsampledPixel(next.Pixels, x, y, nextW, prev.Pixels, prev.Width, prev.Height, srgb)
 			}
 		}
 		out = append(out, next)
@@ -260,11 +367,18 @@ func generateRGBAMipChain(base []byte, width, height int) []rgbaMipLevel {
 	return out
 }
 
-func writeDownsampledPixel(dst []byte, x, y, dstW int, src []byte, srcW, srcH int) {
+// writeDownsampledPixel averages the 2x2 source block behind one destination
+// texel. Linear (data-map) textures average the integer code points directly
+// so no colour-space conversion is applied to channel data. sRGB textures
+// average in linear light: encoded sRGB bytes are decoded through
+// srgbToLinearLUT, weighted by alpha, accumulated, un-premultiplied and
+// re-encoded, because averaging encoded bytes darkens bright/dark transitions.
+func writeDownsampledPixel(dst []byte, x, y, dstW int, src []byte, srcW, srcH int, srgb bool) {
 	srcX := x * 2
 	srcY := y * 2
 	var sum [4]int
 	var samples int
+	var sumR, sumG, sumB, sumA float32
 	for oy := 0; oy < 2; oy++ {
 		sy := min(srcY+oy, srcH-1)
 		for ox := 0; ox < 2; ox++ {
@@ -273,10 +387,18 @@ func writeDownsampledPixel(dst []byte, x, y, dstW int, src []byte, srcW, srcH in
 			if idx+3 >= len(src) {
 				continue
 			}
-			sum[0] += int(src[idx+0])
-			sum[1] += int(src[idx+1])
-			sum[2] += int(src[idx+2])
-			sum[3] += int(src[idx+3])
+			if srgb {
+				a := float32(src[idx+3]) / 255.0
+				sumR += srgbToLinearLUT[src[idx+0]] * a
+				sumG += srgbToLinearLUT[src[idx+1]] * a
+				sumB += srgbToLinearLUT[src[idx+2]] * a
+				sumA += a
+			} else {
+				sum[0] += int(src[idx+0])
+				sum[1] += int(src[idx+1])
+				sum[2] += int(src[idx+2])
+				sum[3] += int(src[idx+3])
+			}
 			samples++
 		}
 	}
@@ -284,10 +406,72 @@ func writeDownsampledPixel(dst []byte, x, y, dstW int, src []byte, srcW, srcH in
 		return
 	}
 	dstIdx := (y*dstW + x) * 4
-	dst[dstIdx+0] = uint8(sum[0] / samples)
-	dst[dstIdx+1] = uint8(sum[1] / samples)
-	dst[dstIdx+2] = uint8(sum[2] / samples)
-	dst[dstIdx+3] = uint8(sum[3] / samples)
+	if !srgb {
+		dst[dstIdx+0] = uint8(sum[0] / samples)
+		dst[dstIdx+1] = uint8(sum[1] / samples)
+		dst[dstIdx+2] = uint8(sum[2] / samples)
+		dst[dstIdx+3] = uint8(sum[3] / samples)
+		return
+	}
+	// Alpha averages over every valid sample; the accumulated linear colour
+	// is un-premultiplied by that coverage so transparent texels do not drag
+	// the surviving colour toward black.
+	dst[dstIdx+3] = clampByte(sumA / float32(samples) * 255.0)
+	if sumA > 1e-6 {
+		dst[dstIdx+0] = linearToSRGBByte(sumR / sumA)
+		dst[dstIdx+1] = linearToSRGBByte(sumG / sumA)
+		dst[dstIdx+2] = linearToSRGBByte(sumB / sumA)
+	} else {
+		dst[dstIdx+0], dst[dstIdx+1], dst[dstIdx+2] = 0, 0, 0
+	}
+}
+
+// srgbToLinearLUT decodes sRGB-encoded bytes into linear light using the
+// IEC 61966-2-1 curve. Built once at package init so mip generation never
+// calls pow per texel.
+var srgbToLinearLUT = buildSRGBToLinearLUT()
+
+func buildSRGBToLinearLUT() [256]float32 {
+	var lut [256]float32
+	for i := range lut {
+		c := float64(i) / 255.0
+		if c <= 0.04045 {
+			lut[i] = float32(c / 12.92)
+		} else {
+			lut[i] = float32(math.Pow((c+0.055)/1.055, 2.4))
+		}
+	}
+	return lut
+}
+
+// linearToSRGBByte encodes linear light back to an sRGB byte with the inverse
+// IEC 61966-2-1 curve, rounded to the nearest code point.
+func linearToSRGBByte(v float32) byte {
+	if !(v > 0) {
+		return 0
+	}
+	if v >= 1 {
+		return 255
+	}
+	c := float64(v)
+	var encoded float64
+	if c <= 0.0031308 {
+		encoded = c * 12.92
+	} else {
+		encoded = 1.055*math.Pow(c, 1.0/2.4) - 0.055
+	}
+	return clampByte(float32(encoded * 255.0))
+}
+
+// clampByte narrows a float in [0, 255] to a byte, rounding to nearest.
+func clampByte(v float32) byte {
+	if !(v > 0) {
+		return 0
+	}
+	if v >= 255 {
+		return 255
+	}
+	return byte(v + 0.5)
 }
 
 // ensureFallbackTexture returns the shared 1×1 white texture used when a

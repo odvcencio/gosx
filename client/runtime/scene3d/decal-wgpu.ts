@@ -45,10 +45,10 @@ fn depthAt(t: vec2i) -> f32 {
   let dims = vec2i(textureDimensions(depthTex));
   return textureLoad(depthTex, clamp(t, vec2i(0), dims - vec2i(1)), 0);
 }
-fn worldAt(t: vec2i) -> vec3f {
+fn worldAt(t: vec2i, d: f32) -> vec3f {
   let dims = vec2f(textureDimensions(depthTex));
   let uv = (vec2f(t) + 0.5) / dims;
-  let w = frame.invViewProj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depthAt(t), 1.0);
+  let w = frame.invViewProj * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
   return w.xyz / w.w;
 }
 struct FOut { @location(0) color: vec4f };
@@ -58,21 +58,24 @@ struct FOut { @location(0) color: vec4f };
   let d = depthAt(tc);
   if (d >= 0.999999) { discard; }
   let inst = insts[in.id];
-  let p = worldAt(tc);
+  let p = worldAt(tc, d);
   let lp = (inst.inv * vec4f(p, 1.0)).xyz;
   if (any(abs(lp) > vec3f(0.5))) { discard; }
-  let pl = worldAt(tc + vec2i(-1, 0)); let pr = worldAt(tc + vec2i(1, 0));
-  let pu = worldAt(tc + vec2i(0, -1)); let pd = worldAt(tc + vec2i(0, 1));
-  let useR = length(pr - p) < length(p - pl);
-  let useD = length(pd - p) < length(p - pu);
+  let dl = depthAt(tc + vec2i(-1, 0)); let dr = depthAt(tc + vec2i(1, 0));
+  let du = depthAt(tc + vec2i(0, -1)); let dd = depthAt(tc + vec2i(0, 1));
+  let pl = worldAt(tc + vec2i(-1, 0), select(d, dl, dl < 0.999999)); let pr = worldAt(tc + vec2i(1, 0), select(d, dr, dr < 0.999999));
+  let pu = worldAt(tc + vec2i(0, -1), select(d, du, du < 0.999999)); let pd = worldAt(tc + vec2i(0, 1), select(d, dd, dd < 0.999999));
+  let useR = dr < 0.999999 && (dl >= 0.999999 || length(pr - p) < length(p - pl));
+  let useD = dd < 0.999999 && (du >= 0.999999 || length(pd - p) < length(p - pu));
   let dx = select(p - pl, pr - p, useR);
   let dy = select(p - pu, pd - p, useD);
   var n = normalize(cross(dx, dy));
   let toEye = frame.eye.xyz - p;
   if (dot(n, toEye) < 0.0) { n = -n; }
   let axisX = normalize(inst.model[0].xyz); let axisY = normalize(inst.model[1].xyz); let axisZ = normalize(inst.model[2].xyz);
-  let angle = smoothstep(mat.fade.y, mat.fade.x, dot(n, axisZ));
-  let e = mat.fade.z;
+  let localNormal = normalize((inst.inv * vec4f(n, 0.0)).xyz);
+  let angle = smoothstep(0.08, 0.35, abs(localNormal.z));
+  let e = max(mat.fade.z, 0.015);
   let edge = (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.x))) * (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.y))) * (1.0 - smoothstep(0.5 - e, 0.5, abs(lp.z)));
   let inset = 0.5 / vec2f(textureDimensions(albedoTex, 0));
   let uv = clamp(vec2f(lp.x + 0.5, 0.5 - lp.y) * inst.rect.zw + inst.rect.xy, inst.rect.xy + inset, inst.rect.xy + inst.rect.zw - inset);
@@ -263,14 +266,16 @@ struct FOut { @location(0) color: vec4f };
     function apply(effect: any, encoder: any, input: any, output: any, format: string, depthView: any, width: number, height: number, frame: any): boolean {
       if (failed || disposed || !frame || !frame.viewProj) return false;
       try {
-        const rebuilt = set.update(effect);
-        if (rebuilt || materialsFor !== set.materials) { materialsFor = set.materials; buildMaterials(); }
+        set.update(effect);
+        if (materialsFor !== set.materials) { materialsFor = set.materials; buildMaterials(); }
         const cam = frame.camera || {};
         eye[0] = +cam.x || 0; eye[1] = +cam.y || 0; eye[2] = +cam.z || 0;
         const count = set.prepare(frame.viewProj, true, eye);
         if (count === 0 || !fx.invert(invVP, frame.viewProj)) return false;
-        ensureInstanceBuffer(count * fx.DECAL_INSTANCE_FLOATS);
-        device.queue.writeBuffer(instBuffer, 0, set.instances, 0, count * fx.DECAL_INSTANCE_FLOATS);
+        if (!set.prepareCached) {
+          ensureInstanceBuffer(count * fx.DECAL_INSTANCE_FLOATS);
+          device.queue.writeBuffer(instBuffer, 0, set.instances, 0, count * fx.DECAL_INSTANCE_FLOATS);
+        }
         const sun = fx.lightSummary(frame, ambient, sunDir, sunColor);
         frameData.set(frame.viewProj, 0); frameData.set(invVP, 16);
         frameData[32] = eye[0]; frameData[33] = eye[1]; frameData[34] = eye[2];

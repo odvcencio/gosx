@@ -279,6 +279,199 @@ func unsafeStringData(s string) uintptr {
 	return uintptr(unsafe.Pointer(unsafe.StringData(s)))
 }
 
+// surfaceWorldBundle builds a bundle that exercises all three native geometry
+// upload paths at once: a shaded object mesh, a textured surface, and a world
+// line list. Object 0 is a drawable triangle, so it uploads object-mesh vertex
+// buffers; object 1 is a four-vertex legacy line list (a vertex count that is
+// not a multiple of three), so the world line path still has geometry to
+// upload while native object draws skip it.
+func surfaceWorldBundle() engine.RenderBundle {
+	const (
+		meshVerts = 3
+		lineVerts = 4
+		verts     = meshVerts + lineVerts
+	)
+	positions := make([]float64, verts*3)
+	for i := range positions {
+		positions[i] = float64(i%5) - 2
+	}
+	colors := make([]float64, verts*4)
+	for i := 0; i < verts; i++ {
+		colors[i*4+0] = 0.25
+		colors[i*4+1] = 0.5
+		colors[i*4+2] = 0.75
+		colors[i*4+3] = 1
+	}
+	normals := make([]float64, meshVerts*3)
+	for i := 0; i < meshVerts; i++ {
+		normals[i*3+2] = 1
+	}
+	return engine.RenderBundle{
+		Camera: engine.RenderCamera{Z: 5, FOV: 1, Near: 0.1, Far: 100},
+		Materials: []engine.RenderMaterial{{
+			Key:        "panel",
+			Kind:       "standard",
+			Color:      "#ffffff",
+			Opacity:    1,
+			RenderPass: "opaque",
+		}},
+		Objects: []engine.RenderObject{
+			{
+				ID:            "mesh-object",
+				Kind:          "model-mesh",
+				MaterialIndex: 0,
+				RenderPass:    "opaque",
+				VertexOffset:  0,
+				VertexCount:   meshVerts,
+			},
+			{
+				ID:            "line-list",
+				Kind:          "line-list",
+				MaterialIndex: 0,
+				RenderPass:    "opaque",
+				VertexOffset:  meshVerts,
+				VertexCount:   lineVerts,
+			},
+		},
+		Surfaces: []engine.RenderSurface{{
+			ID:            "panel",
+			Kind:          "dom",
+			SourceKind:    "dom",
+			TextureReady:  true,
+			MaterialIndex: 0,
+			RenderPass:    "opaque",
+			Positions: []float64{
+				-1, -1, 0,
+				1, -1, 0,
+				1, 1, 0,
+				-1, -1, 0,
+				1, 1, 0,
+				-1, 1, 0,
+			},
+			UV: []float64{
+				0, 1,
+				1, 1,
+				1, 0,
+				0, 1,
+				1, 0,
+				0, 0,
+			},
+			VertexCount: 6,
+			Static:      true,
+		}},
+		WorldPositions:   positions,
+		WorldColors:      colors,
+		WorldNormals:     normals,
+		WorldUVs:         []float64{0, 0, 1, 0, 0, 1},
+		WorldVertexCount: verts,
+	}
+}
+
+// TestFrameSkipsStaticObjectSurfaceWorldLineUploads pins defect B for the three
+// native geometry streams. Object-mesh, surface, and world line vertex buffers
+// hold still across frames, so only the first frame may write them; changing
+// the geometry must go back up on the very next frame.
+func TestFrameSkipsStaticObjectSurfaceWorldLineUploads(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	prefixes := []string{
+		"bundle.object.",
+		"bundle.surface.",
+		"bundle.worldLine.",
+	}
+	b := surfaceWorldBundle()
+	if err := r.Frame(b, 320, 240, 0); err != nil {
+		t.Fatalf("first Frame: %v", err)
+	}
+	// Confirm every prefix the assertions rely on really received an upload, so
+	// a renamed buffer cannot make this test pass by matching nothing.
+	for _, prefix := range prefixes {
+		if got := countWritesTo(d, prefix); got == 0 {
+			t.Fatalf("first frame wrote no %q buffers; update this test", prefix)
+		}
+	}
+
+	d.queue.writes = nil
+	for i := 1; i <= 3; i++ {
+		if err := r.Frame(b, 320, 240, float64(i)*0.016); err != nil {
+			t.Fatalf("Frame %d: %v", i, err)
+		}
+	}
+	for _, prefix := range prefixes {
+		if got := countWritesTo(d, prefix); got != 0 {
+			t.Errorf("%q buffers rewritten %d times across 3 steady frames, want 0", prefix, got)
+		}
+	}
+
+	// A moved object vertex, world line vertex, world line colour, or surface
+	// vertex must upload again on the very next frame.
+	moved := surfaceWorldBundle()
+	moved.WorldPositions[0] += 0.5        // object mesh vertex
+	moved.WorldPositions[9] += 0.5        // first world line vertex
+	moved.WorldColors[12] = 0.9           // first world line colour
+	moved.Surfaces[0].Positions[0] += 0.5 // surface vertex
+	d.queue.writes = nil
+	if err := r.Frame(moved, 320, 240, 0.1); err != nil {
+		t.Fatalf("moved Frame: %v", err)
+	}
+	for _, prefix := range prefixes {
+		if got := countWritesTo(d, prefix); got == 0 {
+			t.Errorf("changed geometry wrote %d %q buffers, want at least 1", got, prefix)
+		}
+	}
+}
+
+// TestFrameSkipsSteadyStatePostFXBindGroupRebuild pins the native post-FX half
+// of the per-frame rebuild defect: the post-FX chain's bind groups reference the
+// HDR view, the depth view, and the effect uniforms, none of which change
+// between steady-state frames, so the chain must not destroy and recreate them.
+// The recording fake device makes the churn visible as bind-group count growth.
+func TestFrameSkipsSteadyStatePostFXBindGroupRebuild(t *testing.T) {
+	d := newFakeDevice()
+	r, err := New(Config{Device: d, Surface: fakeSurface{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer r.Destroy()
+
+	b := engine.RenderBundle{
+		Camera: engine.RenderCamera{Z: 5, FOV: 1, Near: 0.1, Far: 100},
+		PostEffects: []engine.RenderPostEffect{
+			{Kind: "ssao", Intensity: 0.8, Radius: 9, Params: map[string]float64{"bias": 0.002}},
+			{Kind: "colorGrade", Params: map[string]float64{"exposure": 0.9, "contrast": 1.1, "saturation": 0.75}},
+		},
+	}
+	if err := r.Frame(b, 320, 240, 0); err != nil {
+		t.Fatalf("first Frame: %v", err)
+	}
+	// Confirm the native post-FX chain really built bind groups, so a renamed
+	// label cannot make this test pass by matching nothing.
+	postFXGroups := 0
+	for _, bg := range d.bindGroups {
+		if strings.HasPrefix(bg.desc.Label, "bundle.postfx.") {
+			postFXGroups++
+		}
+	}
+	if postFXGroups == 0 {
+		t.Fatal("native post-FX built no bind groups; update this test")
+	}
+
+	for i := 1; i <= 2; i++ {
+		before := len(d.bindGroups)
+		if err := r.Frame(b, 320, 240, float64(i)*0.016); err != nil {
+			t.Fatalf("steady Frame %d: %v", i+1, err)
+		}
+		if after := len(d.bindGroups); after > before {
+			t.Errorf("steady frame %d created %d bind groups, want 0", i+1, after-before)
+		}
+	}
+}
+
 // TestFrameSkipsCasterCullWhenShadowsTurnOff checks the caster dispatches and
 // their uniform writes stop when a mesh stops casting. The buffers stay
 // allocated, so only the per-frame work must disappear.

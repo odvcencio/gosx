@@ -5,6 +5,7 @@
     return true;
   }
 
+
   function wgpuEmitGPUTiming(sample: any) {
     if (typeof window !== "undefined" && window.__gosx_scene3d_perf === true) {
       document.dispatchEvent(new CustomEvent("gosx:scene3d:perf", { detail: sample }));
@@ -1072,7 +1073,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
 @fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { let sampled = textureSample(inputTex, inputSamp, uv); return vec4f(sampled.rgb * (1.0 - smoothstep(0.3, 0.7, length(uv - 0.5) * params.intensity)), sampled.a); }`;
   var WGSL_POST_COLORGRADE_FRAGMENT = `struct ColorGradeParams { exposure: f32, contrast: f32, saturation: f32, _pad0: f32, };
 @group(0) @binding(0) var inputTex: texture_2d<f32>; @group(0) @binding(1) var inputSamp: sampler; @group(0) @binding(2) var<uniform> params: ColorGradeParams;
-@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { let sampled = textureSample(inputTex, inputSamp, uv); var color = mix(vec3f(0.5), sampled.rgb * params.exposure, params.contrast); let gray = dot(color, vec3f(0.2126, 0.7152, 0.0722)); return vec4f(clamp(mix(vec3f(gray), color, params.saturation), vec3f(0.0), vec3f(1.0)), sampled.a); }`;
+@fragment fn fragmentMain(@location(0) uv: vec2f) -> @location(0) vec4f { let sampled = textureSample(inputTex, inputSamp, uv); var color = mix(vec3f(0.5), sampled.rgb * params.exposure, params.contrast); let gray = dot(color, vec3f(0.2126, 0.7152, 0.0722)); return vec4f(max(mix(vec3f(gray), color, params.saturation), vec3f(0.0)), sampled.a); }`;
 
   // FXAA 3.11 quality-preset edge anti-aliasing — the chain-end pass. Uses
   // the same 2-binding (texture + sampler) layout as WGSL_POST_BLIT_FRAGMENT
@@ -1589,12 +1590,12 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     var base = typeof value === "string" ? value.trim() : "";
     if (!base) return null;
     if (base.indexOf("{face}") >= 0) {
-      return ["xpos", "xneg", "ypos", "ypos", "zpos", "zneg"].map(function(face) {
+      return ["xpos", "xneg", "ypos", "yneg", "zpos", "zneg"].map(function(face) {
         return base.replace("{face}", face);
       });
     }
     if (base.charAt(base.length - 1) !== "/") base += "/";
-    return ["xpos.jpg", "xneg.jpg", "ypos.jpg", "ypos.jpg", "zpos.jpg", "zneg.jpg"].map(function(face) {
+    return ["xpos.jpg", "xneg.jpg", "ypos.jpg", "yneg.jpg", "zpos.jpg", "zneg.jpg"].map(function(face) {
       return base + face;
     });
   }
@@ -1639,7 +1640,7 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       pending: true,
       failed: false,
     };
-    const fail = () => { record.failed = true; record.pending = false; };
+    const fail = () => { record.failed = true; record.pending = false; wgpuNotifyTextureSettled(record); };
     cache.set(key, record);
     if (typeof Image !== "function" || typeof createImageBitmap !== "function") { fail(); return record; }
     var images = new Array(6), loaded = 0, failed = false;
@@ -1649,10 +1650,19 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       if (!w || !h) { fail(); return; }
       var tex = device.createTexture({ size: [w, h, 6], format: "rgba8unorm", dimension: "2d", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
       Promise.all(images.map((im: any) => createImageBitmap(im))).then((bitmaps: any[]) => {
-        bitmaps.forEach((bitmap, faceIndex) => device.queue.copyExternalImageToTexture({ source: bitmap }, { texture: tex, origin: [0, 0, faceIndex] }, [w, h]));
+        if (wgpuTextureRecordDisposed(record)) {
+          bitmaps.forEach((bitmap) => bitmap.close());
+          tex.destroy();
+          return;
+        }
+        bitmaps.forEach((bitmap, faceIndex) => {
+          try { device.queue.copyExternalImageToTexture({ source: bitmap }, { texture: tex, origin: [0, 0, faceIndex] }, [w, h]); }
+          finally { bitmap.close(); }
+        });
         record.texture.destroy(); record.texture = tex; record.view = tex.createView({ dimension: "cube" });
         record.loaded = true; record.pending = false;
-      }).catch(fail);
+        wgpuNotifyTextureSettled(record);
+      }).catch(() => { tex.destroy(); fail(); });
     }
     urls.forEach(function(url, index) {
       var image = new Image();
@@ -1823,8 +1833,16 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
     return wgpuRenderPipe(device, "gosx-points-vertex-" + blendMode, pipelineLayout, wgpuVertexStage(vertexModule, WGPU_POINTS_INSTANCE_VERTEX_LAYOUT), wgpuSimpleFragment(fragmentModule, targetFormat, blendMode), { topology: "triangle-list" }, depthWrite, sampleCount || 1);
   }
 
+  var wgpuPostVertexModules = new WeakMap();
   function wgpuCreatePostPipeline(device: any, layout: any, fragmentModule: any, targetFormat: any, name: any, selena = false) {
-    var vertModule = selena ? fragmentModule : device.createShaderModule({ label: "post-vert", code: WGSL_POST_VERTEX });
+    var vertModule = fragmentModule;
+    if (!selena) {
+      vertModule = wgpuPostVertexModules.get(device);
+      if (!vertModule) {
+        vertModule = device.createShaderModule({ label: "post-vert", code: WGSL_POST_VERTEX });
+        wgpuPostVertexModules.set(device, vertModule);
+      }
+    }
     return wgpuCreateValidatedPipeline(device, "render", {
       label: "gosx-post" + (name ? "-" + name : ""),
       layout: layout,
@@ -2002,11 +2020,11 @@ const uvs = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), v
       return outputView;
     }
     var ssaoPipeline = opts.getPipeline("ssao", WGSL_POST_SSAO_FRAGMENT, opts.getSSAOLayout());
-    var ssaoBuf = opts.getParamBuffer("ssao:" + (opts.index ?? 0), 32);
-    const d: Float32Array = ext._ssaoScratch || (ext._ssaoScratch = new Float32Array(8));
-    d[0] = sceneNumber(effect.radius, 4.0); d[1] = sceneNumber(effect.intensity, 0.55); d[2] = sceneNumber(effect.bias, 0.01); d[3] = 0;
-    d[4] = 1 / Math.max(1, opts.scaledW); d[5] = 1 / Math.max(1, opts.scaledH); d[6] = 0; d[7] = 0;
-    opts.device.queue.writeBuffer(ssaoBuf, 0, d);
+    var ssaoBuf = opts.getParamBuffer("ssao:" + (opts.index ?? 0), 96);
+    const sd = sceneWebGPUSSAOUniforms(effect, opts.camera, opts.scaledW, opts.scaledH);
+    opts.device.queue.writeBuffer(ssaoBuf, 0, sd);
+    // SSAOParams declares 96 bytes (projection mat4x4f + settings + texel).
+    // Matches WGSL_POST_SSAO_FRAGMENT binding 3 layout.
     var ssaoEntries = [{ binding: 0, resource: currentTexView }, { binding: 1, resource: opts.linearSampler }, { binding: 2, resource: depthTexView }, { binding: 3, resource: { buffer: ssaoBuf } }];
     var ssaoBG = opts.postCachedBindGroup && opts.bindGroupOwner ? opts.postCachedBindGroup(opts.bindGroupOwner, opts.getSSAOLayout(), ssaoEntries) : opts.device.createBindGroup({ layout: opts.getSSAOLayout(), entries: ssaoEntries });
     opts.fullscreenPass(encoder, ssaoPipeline, ssaoBG, outputView);
@@ -3576,7 +3594,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
   // createSceneWebGPUDrawRecorder returns an object with the GPURenderPassEncoder
   // subset the bundled draw paths use. It appends every call to a reusable
   // numeric token array. It never allocates after the first few frames.
-  function createSceneWebGPUDrawRecorder() {
+  function createSceneWebGPUDrawRecorder(keepResources = false) {
     var tokens: any[] = [];
     var length = 0;
     var counter = { next: 1 };
@@ -3588,6 +3606,9 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     }
 
     function pushID(value: any) {
+      // A partial pass also needs the resources to emit commands on a
+      // cache miss, without rerunning uploads or advancing draw counters.
+      if (keepResources) { push(value); return; }
       var id = sceneWebGPUBundleObjectID(value, counter);
       if (id === 0 && value !== null && value !== undefined) unsupported++;
       tokens[length++] = id;
@@ -3673,19 +3694,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
     };
   }
 
-  // sceneWebGPUBundleTokensMatch compares a recorder's current stream against a
-  // saved copy. It bails at the first difference.
-  function sceneWebGPUBundleTokensMatch(tokens: any, length: any, saved: any) {
-    if (!saved || saved.length !== length) return false;
-    for (var i = 0; i < length; i++) {
-      if (tokens[i] !== saved[i]) return false;
-    }
-    return true;
-  }
-
-  // sceneWebGPUCopyBundleTokens snapshots the recorder's stream. The snapshot is
-  // a plain array of numbers, so it holds no reference to a GPU object and keeps
-  // nothing alive.
+  // The numeric snapshot holds no GPU resources.
   function sceneWebGPUCopyBundleTokens(tokens: any, length: any) {
     var out = new Array(length);
     for (var i = 0; i < length; i++) out[i] = tokens[i];
@@ -3734,7 +3743,7 @@ struct PickVertexInput { @location(0) position: vec3f, @location(4) instanceMatr
           savedLayout === layoutKey &&
           sceneWebGPUBundleTokensMatch(recorder.tokens(), recorder.length(), savedTokens);
         consecutiveMisses = reusable ? 0 : consecutiveMisses + 1;
-        previousMissTokens = reusable ? null : sceneWebGPUCopyBundleTokens(recorder.tokens(), recorder.length());
+        previousMissTokens = !reusable && consecutiveMisses >= 3 ? sceneWebGPUCopyBundleTokens(recorder.tokens(), recorder.length()) : null;
         if (consecutiveMisses >= 4) return { reusable: false, eligible: false, reason: "binding-thrash" };
         return { reusable: reusable, eligible: true, reason: reusable ? "replay" : "re-encode" };
       },
@@ -4194,7 +4203,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       if (shadowSlot.staticKey !== staticKey) {
         // Pipeline validation can submit an interrupted pass with only its clear.
         shadowSlot.staticKey = null;
-        var draws = renderShadowPass(drawState, s.device, encoder, shadowSlot.staticMatrix, frame.bundle, { view: shadowSlot.staticView, lightSlot: slot, arenaSlot: 8 + slot, arenaSlots: 10, staticLayer: true }, frame.buffers);
+        var draws = renderShadowPass(drawState, s.device, encoder, shadowSlot.staticMatrix, frame.bundle, { view: shadowSlot.staticView, lightSlot: slot, arenaSlot: 8, arenaSlots: 10, staticLayer: true }, frame.buffers);
         shadowSlot.staticReady = draws > 0;
         if (shadowSlot.staticReady) {
           staticDrawn = 1;
@@ -4209,7 +4218,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     frame.crowd.lightView(frame.crowdEncoder, lightMatrix, slot);
     var casterDraws = 0;
     for (var c = 0; c < cascades; c++) {
-      casterDraws += renderShadowPass(drawState, s.device, encoder, shadowSlot.cascades[c].lightMatrix, frame.bundle, { view: shadowSlot.layerViews[c], lightSlot: slot, arenaSlot: c * 2 + slot, arenaSlots: 10, skipStatic: shadowSlot.staticReady }, frame.buffers);
+      casterDraws += renderShadowPass(drawState, s.device, encoder, shadowSlot.cascades[c].lightMatrix, frame.bundle, { view: shadowSlot.layerViews[c], lightSlot: slot, arenaSlot: c * 2 + slot, arenaSlots: 10, skipStatic: shadowSlot.staticReady, bundleOwner: s }, frame.buffers);
     }
     // Static layer passes drawn since mount (it is drawn only when its key changes), and the lights that hold one now.
     s.telemetryState.staticShadowPassesTotal = (s.telemetryState.staticShadowPassesTotal || 0) + staticDrawn;
@@ -4303,8 +4312,11 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       depthStencilAttachment: { view: ps.nrDV, depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "discard" } });
     ps._nrP = true; ps._sssP = wantSSS; ps._albP = wantAlb;
     try {
-      if (f.drawList.opaque.length) drawPBRObjects(s.drawState, s.device, pass, f.drawList.opaque, f.bundle, f.materials, f.frameGroup, "opaque", true, f.pbrBuffers, null);
-      if (f.instancedDrawList?.opaque?.length) { pass.setBindGroup(0, f.frameGroup); drawInstancedMeshes(s.drawState, s.device, pass, f.instancedDrawList.opaque, f.materials, "opaque", true); }
+      wgpuDrawOpaqueRun(s, pass, "gosx-normal-opaque", f.drawList.opaque.length + (f.instancedDrawList?.opaque?.length || 0),
+        wantSSS || wantAlb ? "" : "rgba16float", (target: any) => {
+          if (f.drawList.opaque.length) drawPBRObjects(s.drawState, s.device, target, f.drawList.opaque, f.bundle, f.materials, f.frameGroup, "opaque", true, f.pbrBuffers, null);
+          if (f.instancedDrawList?.opaque?.length) { target.setBindGroup(0, f.frameGroup); drawInstancedMeshes(s.drawState, s.device, target, f.instancedDrawList.opaque, f.materials, "opaque", true); }
+        });
     } finally {
       ps._nrP = ps._sssP = ps._albP = false; pass.end();
     }
@@ -4394,7 +4406,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var atlasPlan = wgpuPlanShadowAtlas(lightArray, cam, opts.viewMatrix, sceneBounds, opts.aspect, shadowAtlasSize, (typeof bundle.shadowAtlasMaxPixels === "number" && bundle.shadowAtlasMaxPixels > 0) ? bundle.shadowAtlasMaxPixels : (typeof bundle.shadowMaxPixels === "number" ? bundle.shadowMaxPixels : 0));
     const casters = wgpuShadowAtlasCastersHash(bundle);
     casters.hasDynamicCasters ||= typeof drawState.proceduralGeometry?.drawShadow === "function";
-    s.shadowAtlas.renderTiles(encoder, atlasPlan, (tile: any, atlasView: any, idx: number) => renderShadowPass(drawState, s.device, encoder, tile.matrix, bundle, { view: atlasView, viewport: { x: tile.x, y: tile.y, width: tile.size, height: tile.size, loadOp: "load" }, arenaSlot: 8 + idx, arenaSlots: 8 + atlasPlan.tiles.length }, opts.pbrSceneBuffers), casters);
+    s.shadowAtlas.renderTiles(encoder, atlasPlan, (tile: any, atlasView: any, idx: number) => renderShadowPass(drawState, s.device, encoder, tile.matrix, bundle, { view: atlasView, viewport: { x: tile.x, y: tile.y, width: tile.size, height: tile.size, loadOp: "load" }, arenaSlot: 10 + idx, arenaSlots: 10 + atlasPlan.tiles.length }, opts.pbrSceneBuffers), casters);
     if (atlasPlan?.tiles?.length) {
       s.shadowAtlasOwnedLights = new Set((atlasPlan?.lights || []).map((l: any) => l.lightIndex));
       s.shadowAtlasActive = true; s.shadowSlotLimit = 1; s.shadowAtlasBinding = s.shadowAtlas;
@@ -4507,7 +4519,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     webGPUPrepareMaterialFrame(uniformState.materialFrame, s.device, bundle, meshState.retainedMeshAttributeEpoch, function(usage: any, size: any) { return wgpuCreateTrackedBuffer(meshState, s.device, usage, size); }, meshState.pointsEntryGPUBuffers);
     meshState.instancedCacheOwnerEpoch += 1;
     webGPUSweepInstancedCacheOwners(drawState, s.device);
-    if (!procedural && !hasPBRData && !hasPointsData && !(Array.isArray(bundle.ribbons) && bundle.ribbons.length > 0) && !(Array.isArray(bundle.deformables) && bundle.deformables.length > 0) && !hasInstancedData && !hasWorldLines && !hasScreenLines && !hasSurfaces && !hasLabels && !hasWaterData && !(bundle.environment && (bundle.environment.sky || bundle.environment.ocean || bundle.environment.terrain)) && !s.skyResources.renderer && !s.oceanResources.renderer) {
+    if (!procedural && !hasPBRData && !hasPointsData && !(Array.isArray(bundle.ribbons) && bundle.ribbons.length > 0) && !(Array.isArray(bundle.deformables) && bundle.deformables.length > 0) && !(Array.isArray(bundle.splats) && bundle.splats.length > 0) && !hasInstancedData && !hasWorldLines && !hasScreenLines && !hasSurfaces && !hasLabels && !hasWaterData && !(bundle.environment && (bundle.environment.sky || bundle.environment.ocean || bundle.environment.terrain)) && !s.skyResources.renderer && !s.oceanResources.renderer) {
       webGPUSweepMaterialFrame(uniformState.materialFrame, meshState.pointsEntryGPUBuffers);
       webGPUSweepRetainedMeshBuffers(meshState);
       return "empty";
@@ -4634,9 +4646,10 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var instancedDrawList = hasInstancedData
       ? buildInstancedDrawList(drawState, s.device, bundle, materials)
       : { opaque: [] as any[], alpha: [] as any[], additive: [] as any[], overlay: [] as any[] };
+    var unjitteredViewProjection = new Float32Array(uniformState.scratchSelenaViewProjection);
     var gpuDriven = webGPUGPUDrivenHost(drawState, s.device);
     crowdEncoder = bundle.gpuDriven ? s.device.createCommandEncoder({ label: "gosx-crowd-cull" }) : encoder;
-    gpuDriven.beginFrame(bundle, encoder, { viewProjection: uniformState.scratchSelenaViewProjection, cullEncoder: crowdEncoder !== encoder ? crowdEncoder : null, camera: cam, width: scaledW,
+    gpuDriven.beginFrame(bundle, encoder, { viewProjection: unjitteredViewProjection, cullEncoder: crowdEncoder !== encoder ? crowdEncoder : null, camera: cam, width: scaledW,
       height: scaledH, sampleCount: sampleCount, targetFormat: pipeState.targetFormat, specular: pipeState.selectiveBloom,
       opaque: instancedDrawList.opaque, materials: materials });
     var crowd = webGPUCrowdHost(drawState, s.device);
@@ -4729,7 +4742,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var mainColorAttachment: any = {
       view: mainColorView,
       loadOp: "clear",
-      storeOp: "store",
+      storeOp: sampleCount > 1 && mainResolveView ? "discard" : "store",
       clearValue: { r: bg[0], g: bg[1], b: bg[2], a: bg[3] },
     };
     if (mainResolveView) {
@@ -4749,7 +4762,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     };
     var mainStamps = gpuPassTimestampWrites(timingState, "main");
     if (mainStamps) mainPassDescriptor.timestampWrites = mainStamps;
-    var occlusionSplitCtx = wgpuPrepareOcclusionMainPass(mainPassDescriptor, gpuDriven, crowd);
+    var occlusionSplitCtx = wgpuPrepareOcclusionMainPass(mainPassDescriptor, gpuDriven, crowd); (window as any).__gosx_scene3d_splat_api?.prepareWebGPU?.(encoder, { owner: s, canvas: s.canvas, device: s.device, bundle, camera: cam, view: uniformState.scratchViewMatrix, proj: uniformState.scratchProjMatrix, viewProj: uniformState.scratchSelenaViewProjection, width: tw, height: th, format: pipeState.targetFormat, samples: sampleCount, specular: pipeState.selectiveBloom, depthFormat: "depth24plus", deformableHost: s.deformableHost, frameMeta });
     var mainPass = encoder.beginRenderPass(wgpuCloneRenderPassDescriptor(mainPassDescriptor));
     var drawBackground = () => {
       const opts = { environment: bundle.environment, meta: frameMeta, view: uniformState.scratchViewMatrix, camera: cam, aspect: scaledW/scaledH, linear: usePostProcessing, format: pipeState.targetFormat, samples: sampleCount, specular: pipeState.selectiveBloom, timeSeconds: frameTimeSeconds };
@@ -4792,7 +4805,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     var bundleReason = sceneWebGPUBundleIneligibleReason({
       // Both halves must exist. An implementation that can build a bundle but
       // not replay one would leave the frame blank.
-      disabled: Boolean(frameMeta?.frameRequest) || pipeState.selectiveBloom || hasTransmission || !!s.deformableHost?.hasActive() || (wboitEnabled && (drawList.alpha.length > 0 || instancedDrawList.alpha.length > 0)) || !webGPURenderBundlesEnabled() || Boolean(bundle.environment && bundle.environment.wind) ||
+      disabled: Boolean(frameMeta?.frameRequest) || Boolean(bundle.splats?.length) || pipeState.selectiveBloom || hasTransmission || !!s.deformableHost?.hasActive() || (wboitEnabled && (drawList.alpha.length > 0 || instancedDrawList.alpha.length > 0)) || !webGPURenderBundlesEnabled() || Boolean(bundle.environment && bundle.environment.wind) ||
         typeof s.device.createRenderBundleEncoder !== "function" ||
         typeof mainPass.executeBundles !== "function",
       gpuDrivenSplit: gpuDriven.splitsMainPass(),
@@ -4878,9 +4891,21 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     };
     if (telemetryState.frameStats.bundleState === "direct" && (hasPBRData || hasInstancedData || hasWorldLines || hasSurfaces)) {
       var opaque = visAPI ? visAPI.forwardOpaque(vis, drawList.opaque) : drawList.opaque;
-      if (opaque.length > 0) { drawPBRObjects(drawState, s.device, mainPass, opaque, bundle, materials, frameBindGroup, "opaque", true, pbrSceneBuffers, telemetryState.frameStats, frameMeta?.frameRequest); telemetryState.executedPasses.push("main-pbr"); }
+      const runFormat = sampleCount === 1 && !specularAttachment && !vis && !frameMeta?.frameRequest &&
+        !hasTransmission && !gpuDriven.splitsMainPass() && !hasSurfaces && !hasWorldLines ? pipeState.targetFormat : "";
+      if (opaque.length > 0) {
+        wgpuDrawOpaqueRun(s, mainPass, "gosx-main-opaque", opaque.length, runFormat, (target: any) =>
+          drawPBRObjects(drawState, s.device, target, opaque, bundle, materials, frameBindGroup, "opaque", true, pbrSceneBuffers, telemetryState.frameStats, frameMeta?.frameRequest));
+        telemetryState.executedPasses.push("main-pbr");
+      }
       telemetryState.frameStats.meshDrawCalls += crowd.drawColor(mainPass, frameBindGroup, materials);
-      if (instancedDrawList.opaque.length > 0) { mainPass.setBindGroup(0, frameBindGroup); drawInstancedMeshes(drawState, s.device, mainPass, instancedDrawList.opaque, materials, "opaque", true); telemetryState.executedPasses.push("instanced-pbr"); }
+      if (instancedDrawList.opaque.length > 0) {
+        wgpuDrawOpaqueRun(s, mainPass, "gosx-instanced-opaque", instancedDrawList.opaque.length, runFormat, (target: any) => {
+          target.setBindGroup(0, frameBindGroup);
+          drawInstancedMeshes(drawState, s.device, target, instancedDrawList.opaque, materials, "opaque", true);
+        });
+        telemetryState.executedPasses.push("instanced-pbr");
+      }
       if (lateSky) { drawBackground(); mainPass.setBindGroup(0, frameBindGroup); }
       drawSurfacesAndLines("opaque");
 
@@ -4948,7 +4973,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       mainPass = s.drawComputeParticlePasses(encoder, mainPass, mainPassDescriptor, frameBindGroup, computeParticleRecords, bundle.environment, frameTimeSeconds, mainDepthTargetView);
     }
 
-    if (bundle.ribbons?.length) window.__gosx_scene3d_ribbon_api?.webgpu(mainPass, { owner: s, device: s.device, create: wgpuCreateValidatedPipeline, require: wgpuRequirePipeline, format: pipeState.targetFormat, samples: pipeState.activeSampleCount, specular: pipeState.selectiveBloom, ribbons: bundle.ribbons, view: uniformState.scratchViewMatrix, proj: uniformState.scratchProjMatrix, height: s.canvas.clientHeight || scaledH }); mainPass.end(); // Ribbons (ribbon.ts); screen widths are CSS pixels, so the height is the displayed canvas height, not the render target's draw just before the main pass ends
+    if (bundle.ribbons?.length) window.__gosx_scene3d_ribbon_api?.webgpu(mainPass, { owner: s, device: s.device, create: wgpuCreateValidatedPipeline, require: wgpuRequirePipeline, format: pipeState.targetFormat, samples: pipeState.activeSampleCount, specular: pipeState.selectiveBloom, ribbons: bundle.ribbons, view: uniformState.scratchViewMatrix, proj: uniformState.scratchProjMatrix, height: s.canvas.clientHeight || scaledH }); (window as any).__gosx_scene3d_splat_api?.drawWebGPU?.(mainPass, { owner: s, canvas: s.canvas, bundle, format: pipeState.targetFormat, samples: sampleCount, specular: pipeState.selectiveBloom, depthFormat: "depth24plus" }); mainPass.end(); // Ribbons (ribbon.ts); screen widths are CSS pixels, so the height is the displayed canvas height, not the render target's draw just before the main pass ends
 
     // GPU pick pass. Records only when a pick waits, and only ever touches
     // its own ID and depth textures. Runs after the main pass so every vertex
@@ -4989,13 +5014,15 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     if (s.preparedPipelineKey && !pipelineGuard.pending) s.warmPipelineKey = s.preparedPipelineKey;
     return "submitted";
   }
-  function dispose(s: any) { var timingState = s.timingState, meshState = s.meshState, uniformState = s.uniformState, pipeState = s.pipeState, selenaState = s.selenaState, waterState = s.waterState, drawState = s.drawState, telemetryState = s.telemetryState, gpuRes = s.gpuRes, ext = typeof window !== "undefined" ? window.__gosx_scene3d_asset_ext : null; s.pipelineGuard.release(s.rawDevice);
+  function dispose(s: any) { var timingState = s.timingState, meshState = s.meshState, uniformState = s.uniformState, pipeState = s.pipeState, selenaState = s.selenaState, waterState = s.waterState, drawState = s.drawState, telemetryState = s.telemetryState, gpuRes = s.gpuRes, ext = typeof window !== "undefined" ? window.__gosx_scene3d_asset_ext : null; s.pipelineGuard.release(s.rawDevice); window.__gosx_scene3d_splat_api?.dispose?.(s); window.__gosx_scene3d_splat_api?.dispose?.(s.canvas?.parentNode?.id || s.canvas?.id || "");
     if (telemetryState.rendererResourcesDisposed) return;
+    s.opaqueRuns = null;
     telemetryState.rendererResourcesDisposed = true; if (meshState) meshState.elioSkinUploadScratch = null; telemetryState.capacityResume = null; clearTimeout(telemetryState.webGPUAttributeTimer); telemetryState.webGPUAttributeTimer = null; if (telemetryState.webGPUFrameProof) telemetryState.webGPUFrameProof.inFlight = 0;
     for (const fn of [
       () => s.skyResources.renderer?.dispose(), () => s.terrainResources.dispose?.(), () => sceneCloudDispose(s.skyResources),
       () => s.oceanResources.renderer?.dispose(), () => s.oceanResources.fft?.dispose(), () => sceneReflectDispose(s.oceanResources),
       () => wgpuSyncElioSceneGraphs(s, null, null, null, 0, null, selenaState, true), () => uniformState.transmissionResources?.dispose(),
+      () => window.__gosx_scene3d_data_texture_api?.release?.(s.device),
       () => s.shadowAtlas?.dispose(), () => destroyGPUTimingResources(timingState.gpuTiming), () => destroyGPUPassTimingResources(timingState),
       () => s.webGPUBundleCache?.invalidate(), () => drawState.scenePicker?.dispose(), () => pipeState.nrT?.destroy(), () => pipeState.nrD?.destroy(), () => pipeState.sssT?.destroy(), () => pipeState.albT?.destroy(),
       () => ext?.uv1?.gpuDispose?.(s), () => ext?.color0?.gpuDispose?.(s), () => window.__gosx_scene3d_crowd_api?.dispose?.(s), () => window.__gosx_scene3d_crowd_api?.dispose(s.device), () => window.__gosx_scene3d_ribbon_api?.dispose(s), () => { s.deformableHost?.dispose(); s.deformableHost = drawState.deformableHost = null; },
@@ -5265,6 +5292,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     // webGPUBundleCache holds the cached GPURenderBundle and the command stream
     // it was built from. Created on the first eligible frame.
     s.webGPUBundleCache = null;
+    s.opaqueRuns = null;
 
     // Shadow pass buffer.
     s.shadowPositionBuffer = null;
@@ -5648,7 +5676,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       if (changed || cutChanged) { dirtySlots[dirtyCount] = slotIndex; dirtyBytes[dirtyCount++] = cutChanged || resized ? SCENE_WEBGPU_CUTAWAY_SLOT_BYTES : 64; }
     }
     wgpuWriteDirtyRuns(device, materialFrame.buffer, materialFrame.data, materialFrame.stride, dirtySlots, dirtyBytes, dirtyCount, true);
-    webGPUMaterialFrameRefreshSignatures(materialFrame, materials, scan.missingMaterial, epoch);
+    webGPUMaterialFrameRefreshSignatures(materialFrame, materials, scan.missingMaterial);
   }
   function webGPUMaterialFrameObjectScan(objects: any, materials: any): any {
     var required = 1, missingMaterial = false;
@@ -5709,8 +5737,8 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
     }
     return cutChanged;
   }
-  function webGPUMaterialFrameRefreshSignatures(materialFrame: any, materials: any, missingMaterial: boolean, epoch: number) {
-    var signatures = materialFrame.signatures;
+  function webGPUMaterialFrameRefreshSignatures(materialFrame: any, materials: any, missingMaterial: boolean) {
+    var signatures = materialFrame.signatures, epoch = materialFrame.epoch;
     signatures.length = materials.length + (missingMaterial ? 1 : 0);
     var groups = materialFrame.groups ||= []; groups.length = signatures.length;
     var groupKeys = materialFrame.groupKeys ||= new Map();
@@ -5818,6 +5846,7 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
   }
   function wgpuTrimTransientTargets(s: any) {
     if (!s || s.telemetryState?.rendererResourcesDisposed) return; var ps = s.pipeState;
+    s.opaqueRuns = null;
     wgpuSafeDispose(() => s.postProcessor?.trimTargets?.()); wgpuSafeDispose(() => s.specularTarget?.dispose?.());
     for (const r of [ps.mainDepthTexture, ps.mainMSAATexture, ps.nrT, ps.nrD, ps.sssT, ps.albT]) destroyRendererGPUResource(r);
     ps.mainDepthTexture = ps.mainDepthView = ps.mainMSAATexture = ps.mainMSAAView = ps.nrT = ps.nrV = ps.nrD = ps.nrDV = ps.sssT = ps.sssV = ps.albT = ps.albV = null;

@@ -336,6 +336,8 @@
       ikRotateVec(v, q[0], q[1], q[2], q[3], fx, fy, fz);
       dx = v[0]; dy = v[1]; dz = v[2];
     }
+    // Keep the clamped target unweighted here; apply input weight once to each
+    // joint's share of the requested turn below.
     const bones = chain.bones, weights = chain.weights;
     let remaining = 0;
     for (let i = 0; i < bones.length; i++) remaining += weights.length ? weights[i] : 1;
@@ -468,7 +470,6 @@
       const e = c.input, fb = c.feedback;
       ikTwoBone(m, c.a, c.b, c.c, fb[0], fb[1] + c.offset, fb[2], e.flags & 2 ? e.pole : null, 1);
       if (c.align) {
-        ikWorldRot(m.world, c.c * 16, ikP, 0);
         ikFromTo(ikQ, 0, 0, 1, 0, e.normal[0], e.normal[1], e.normal[2], e.weight);
         ikRotateNode(m, c.c, ikQ, 0);
         ikRefresh(m, c.c);

@@ -17,6 +17,10 @@ func toneMapModeCode(mode string) float32 {
 		return 3
 	case "gt":
 		return 5
+	case "agx":
+		return 6
+	case "pbr_neutral":
+		return 7
 	default:
 		return 1
 	}

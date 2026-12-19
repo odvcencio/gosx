@@ -342,6 +342,10 @@
     "               mix(shadowLit(shadowMap, t + ivec2(0, 1), layer, last, reference), shadowLit(shadowMap, t + ivec2(1, 1), layer, last, reference), f.x), f.y);",
     "}",
     "",
+    "float shadowIGN(vec2 pixel) {",
+    "    return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));",
+    "}",
+    "",
     "float shadowFactor(highp sampler2DArray shadowMap, int layer, mat4 lightSpaceMatrix, float bias, float softness, bool clampDepth) {",
     "    vec4 lightSpacePos = lightSpaceMatrix * vec4(v_worldPosition, 1.0);",
     "    if (lightSpacePos.w <= 0.0) return 1.0;",
@@ -367,11 +371,15 @@
     // Sample a disk sized by the light's shadow-space \"size\" (softness)
     // and average the depth of taps that are behind the receiver. These
     // are the occluders contributing to the penumbra.
+    "    float noiseAngle = shadowIGN(gl_FragCoord.xy) * (2.0 * PI);",
+    "    float noiseCos = cos(noiseAngle), noiseSin = sin(noiseAngle);",
     "    float blockerRadius = max(1.0, softness * 32.0);",
     "    float blockerDepthSum = 0.0;",
     "    float blockerCount = 0.0;",
     "    for (int i = 0; i < 8; i++) {",
-    "        vec2 offset = kPoissonDisk8[i] * texelSize * blockerRadius;",
+    "        vec2 disk = kPoissonDisk8[i];",
+    "        vec2 rotatedDisk = vec2(disk.x * noiseCos - disk.y * noiseSin, disk.x * noiseSin + disk.y * noiseCos);",
+    "        vec2 offset = rotatedDisk * texelSize * blockerRadius;",
     "        float d = texture(shadowMap, vec3(projCoords.xy + offset, float(layer))).r;",
     "        if (receiverDepth - bias > d) {",
     "            blockerDepthSum += d;",
@@ -393,13 +401,17 @@
     "",
     // --- PCF with penumbra-scaled radius ---
     "    float filterRadius = max(1.0, clamp(penumbra * 128.0, 1.0, softness * 96.0));",
+    "    int filterTapCount = filterRadius < 2.0 ? 4 : (filterRadius < 8.0 ? 6 : 8);",
     "    float shadow = 0.0;",
     "    for (int i = 0; i < 8; i++) {",
-    "        vec2 offset = kPoissonDisk8[i] * texelSize * filterRadius;",
+    "        if (i >= filterTapCount) break;",
+    "        vec2 disk = kPoissonDisk8[i];",
+    "        vec2 rotatedDisk = vec2(disk.x * noiseCos - disk.y * noiseSin, disk.x * noiseSin + disk.y * noiseCos);",
+    "        vec2 offset = rotatedDisk * texelSize * filterRadius;",
     "        float d = texture(shadowMap, vec3(projCoords.xy + offset, float(layer))).r;",
     "        shadow += (receiverDepth - bias > d) ? 0.0 : 1.0;",
     "    }",
-    "    return shadow / 8.0;",
+    "    return shadow / float(filterTapCount);",
     "}",
     "",
     // Cascaded-shadow dispatchers for up to 4 cascades per slot.
@@ -804,6 +816,16 @@
     "    }",
     "",
     // Exponential fog.
+    // Physical atmosphere tints distant opaque geometry toward the sky near the horizon.
+    "    if (u_lightModel == 1 && u_opacity >= 0.999) {",
+    "        float viewDistance = length(v_worldPosition - u_cameraPosition);",
+    "        float horizonWeight = 1.0 - smoothstep(0.0, 0.3, abs(V.y));",
+    "        float aerialBlend = horizonWeight * (1.0 - exp(-viewDistance * 0.00015));",
+    "        vec3 physicalSkyRadiance = u_skyColor * u_skyIntensity;",
+    "        color = mix(color, physicalSkyRadiance, aerialBlend);",
+    "        specularRadiance = mix(specularRadiance, physicalSkyRadiance, aerialBlend);",
+    "    }",
+    "",
     "    if (u_hasFog != 0) {",
     "        float fogDist = length(v_worldPosition - u_cameraPosition);",
     "        float fogFactor = exp(-u_fogDensity * u_fogDensity * fogDist * fogDist);",
@@ -1445,41 +1467,48 @@
   //     silhouette is unchanged).
   function sceneShadowPassHash(lightMatrix: any, meshObjects: any, options?: any) {
     var opts = options || {};
-    var h = 0;
-    if (lightMatrix) {
-      for (var i = 0; i < 16; i++) h += lightMatrix[i] || 0;
+    // Hash quantized float values byte-by-byte with FNV-1a. Unlike the old
+    // additive hash, this is sensitive to both values and caster ordering.
+    var h = 0x811c9dc5;
+    function mix(value: any) {
+      var n = Number(value);
+      if (!Number.isFinite(n)) n = 0;
+      var word = Math.round(n * 10000) | 0;
+      h = Math.imul(h ^ (word & 255), 0x01000193);
+      h = Math.imul(h ^ ((word >>> 8) & 255), 0x01000193);
+      h = Math.imul(h ^ ((word >>> 16) & 255), 0x01000193);
+      h = Math.imul(h ^ ((word >>> 24) & 255), 0x01000193);
     }
-    h += sceneFiniteNumber(opts.cascadeIndex, 0) * 101.0;
-    h += sceneFiniteNumber(opts.splitNear, 0) * 103.0;
-    h += sceneFiniteNumber(opts.splitFar, 0) * 107.0;
-    h += sceneFiniteNumber(opts.shadowSize, 0) * 109.0;
+    if (lightMatrix) {
+      for (var i = 0; i < 16; i++) mix(lightMatrix[i]);
+    }
+    mix(opts.cascadeIndex); mix(opts.splitNear); mix(opts.splitFar); mix(opts.shadowSize);
     var casterCount = 0;
     for (var j = 0; j < meshObjects.length; j++) {
       var o = meshObjects[j];
       if (!o || !o.castShadow || (o.shadowCulled !== undefined ? o.shadowCulled : o.viewCulled)) continue;
       if (opts.skipStatic && sceneShadowIsStaticCaster(o)) continue;
-      h += (o.vertexOffset || 0) + (o.vertexCount || 0)
-         + (o.depthNear || 0) + (o.depthFar || 0);
+      mix(o.vertexOffset); mix(o.vertexCount); mix(o.depthNear); mix(o.depthFar);
       if (o.retainedGeometry && o.modelMatrix) {
         // Retained casters draw from model-space vertices, so their
         // transform belongs in the pass hash: a spin that keeps the bounds and
         // depth metrics constant must still invalidate the shadow map.
-        for (var k = 0; k < 16; k++) h += o.modelMatrix[k] || 0;
+        for (var k = 0; k < 16; k++) mix(o.modelMatrix[k]);
       }
       // A skinned caster's pose moves its shadow without moving its bounds.
-      if (o.skin && o.skin.jointMatrices) h += sceneShadowSkinHash(o.skin.jointMatrices);
+      if (o.skin && o.skin.jointMatrices) mix(sceneShadowSkinHash(o.skin.jointMatrices));
       // A crowd batch record holds one matrix; its revision tracks every agent.
       if (o._crowdBatch === true) {
-        h += (o.crowdRevision || 0) * 13.0 + (o.instanceCount || 0) * 7.0;
+        mix(o.crowdRevision); mix(o.instanceCount);
         // The parent matrix moves every agent without changing the revision.
-        if (o.crowdParentMatrix) for (var p = 0; p < 16; p++) h += (o.crowdParentMatrix[p] || 0) * (p + 3);
-        if (o.crowdCut) for (var c = 0; c < 8; c++) h += (o.crowdCut[c] || 0) * (c + 5);
+        if (o.crowdParentMatrix) for (var p = 0; p < 16; p++) mix((o.crowdParentMatrix[p] || 0) * (p + 3));
+        if (o.crowdCut) for (var c = 0; c < 8; c++) mix((o.crowdCut[c] || 0) * (c + 5));
       }
       casterCount++;
     }
-    h += casterCount * 17.0;
-    h += sceneShadowInstancedHash(opts.instancedMeshes, opts.geometryGeneration);
-    return h;
+    mix(casterCount);
+    mix(sceneShadowInstancedHash(opts.instancedMeshes, opts.geometryGeneration));
+    return h >>> 0;
   }
 
   function sceneShadowSkinHash(m: any) {
@@ -1833,9 +1862,9 @@
   ].join("\n");
 
   const SCENE_POST_HDR = "#version 300 es\nprecision highp float;\nin vec2 v_uv;\nuniform sampler2D u_texture;\n";
-  const SCENE_POST_BLOOM_COMPOSITE_SOURCE = SCENE_POST_HDR + "uniform sampler2D u_bloomTexture;\nuniform float u_intensity;\nout vec4 fragColor;\nvoid main() {\nvec3 scene = texture(u_texture, v_uv).rgb;\nvec3 bloom = texture(u_bloomTexture, v_uv).rgb;\nfragColor = vec4(scene + bloom * u_intensity, 1.0);\n}";
-  const SCENE_POST_VIGNETTE_SOURCE = SCENE_POST_HDR + "uniform float u_intensity;\nout vec4 fragColor;\nvoid main() {\nvec3 color = texture(u_texture, v_uv).rgb;\nfloat vignette = 1.0 - smoothstep(0.3, 0.7, length(v_uv - 0.5) * u_intensity);\nfragColor = vec4(color * vignette, 1.0);\n}";
-  const SCENE_POST_COLORGRADE_SOURCE = SCENE_POST_HDR + "uniform float u_exposure;\nuniform float u_contrast;\nuniform float u_saturation;\nout vec4 fragColor;\nvoid main() {\nvec3 color = mix(vec3(0.5), texture(u_texture, v_uv).rgb * u_exposure, u_contrast);\ncolor = mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, u_saturation);\nfragColor = vec4(clamp(color, 0.0, 1.0), 1.0);\n}";
+  const SCENE_POST_BLOOM_COMPOSITE_SOURCE = SCENE_POST_HDR + "uniform sampler2D u_bloomTexture;\nuniform float u_intensity;\nout vec4 fragColor;\nvoid main() {\nvec4 base = texture(u_texture, v_uv);\nvec3 scene = base.rgb;\nvec3 bloom = texture(u_bloomTexture, v_uv).rgb;\nfragColor = vec4(scene + bloom * u_intensity, base.a);\n}";
+  const SCENE_POST_VIGNETTE_SOURCE = SCENE_POST_HDR + "uniform float u_intensity;\nout vec4 fragColor;\nvoid main() {\nvec4 sampleColor = texture(u_texture, v_uv);\nfloat vignette = 1.0 - smoothstep(0.3, 0.7, length(v_uv - 0.5) * u_intensity);\nfragColor = vec4(sampleColor.rgb * vignette, sampleColor.a);\n}";
+  const SCENE_POST_COLORGRADE_SOURCE = SCENE_POST_HDR + "uniform float u_exposure;\nuniform float u_contrast;\nuniform float u_saturation;\nout vec4 fragColor;\nvoid main() {\nvec4 sampleColor = texture(u_texture, v_uv);\nvec3 color = mix(vec3(0.5), sampleColor.rgb * u_exposure, u_contrast);\ncolor = mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, u_saturation);\nfragColor = vec4(clamp(color, 0.0, 1.0), sampleColor.a);\n}";
   const SCENE_POST_FXAA_SOURCE = [
     "#version 300 es",
     "precision highp float;",
@@ -5560,8 +5589,8 @@
     var unit = jointPalette.maxUnit !== undefined ? jointPalette.maxUnit : (jointPalette.maxUnit = Math.floor(sceneNumber(gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS), 0)) - 1);
     var fragmentUnits = jointPalette.fragUnits !== undefined ? jointPalette.fragUnits : (jointPalette.fragUnits = Math.floor(sceneNumber(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS), 0)));
     if (unit < fragmentUnits || unit < 1 || width > (jointPalette.maxTexSize !== undefined ? jointPalette.maxTexSize : (jointPalette.maxTexSize = gl.getParameter(gl.MAX_TEXTURE_SIZE)))) return false;
-    var previousActive = gl.getParameter(gl.ACTIVE_TEXTURE);
-    var previousFlip = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
+    var previousActive = gl.TEXTURE0;
+    var previousFlip = false;
     gl.activeTexture(gl.TEXTURE0 + unit);
     try {
       if (!jointPalette.texture) {
@@ -8033,9 +8062,9 @@
         }
       }
 
-      // Sort translucent passes back-to-front by depth center.
-      _drawListAlpha.sort(scenePBRDepthSort);
-      _drawListAdditive.sort(scenePBRDepthSort);
+      // Sort opaque (coarse depth band + material) and translucent passes.
+      if (_drawListOpaque.length > 1) _drawListOpaque.sort(scenePBRDepthMatSort);
+      _drawListAlpha.sort(scenePBRDepthSort); _drawListAdditive.sort(scenePBRDepthSort);
 
       return _drawListResult;
     }
@@ -8121,7 +8150,7 @@
           return surface && !(surface.sourceKind === "html" && !surface.textureReady);
         }));
       beginWebGLDirectMeshBufferFrame(bundle);
-      if (!scenePBRHasFrameData(hasPBRData, hasPointsData, hasInstancedData, hasLineData, frameMeta, oceanResources) && !(bundle.environment && (bundle.environment.sky || bundle.environment.ocean || bundle.environment.terrain)) && !skyResources.renderer) {
+      if (!scenePBRHasFrameData(hasPBRData, hasPointsData, hasInstancedData, hasLineData, frameMeta, oceanResources) && !(bundle.environment && (bundle.environment.sky || bundle.environment.ocean || bundle.environment.terrain)) && !skyResources.renderer && !bundle.splats?.length) {
         sweepWebGLDirectMeshBuffers();
         retireInstancedStreams();
         return "empty";
@@ -8367,19 +8396,23 @@
       const drawList = hasPBRData ? (preparedScene && preparedScene.pbrPasses
         ? preparedScene.pbrPasses : buildPBRDrawList(bundle)) : null;
       const materials = Array.isArray(bundle.materials) ? bundle.materials : [];
+      const viewProjMatrix = sceneMat4Multiply(projMatrix, viewMatrix, scratchSelenaViewProjection);
+      // UBO synchronization also serves instanced, terrain, and crowd-only frames.
+      bundle._gosxUBOFrameMeta = Object.assign({ exposure: uniforms._lastExposure, toneMapMode: uniforms._lastToneMapMode }, uniforms._uboEnv);
+      sceneWebGLSafeSyncFrameUBO(gl, program, viewMatrix, projMatrix, cam, bundle, frameLinear);
+      sceneWebGLSafeSyncLightsUBO(gl, program, bundle.lights, bundle.environment);
       // Only activate PBR mesh program if there are mesh objects to draw.
       if (hasPBRData) {
       gl.useProgram(program);
       if (!uniforms._hasFrameUBO) { gl.uniformMatrix4fv(uniforms.viewMatrix, false, viewMatrix); gl.uniformMatrix4fv(uniforms.projectionMatrix, false, projMatrix); gl.uniform3f(uniforms.cameraPosition, cam.x, cam.y, cam.z); }
       uploadSceneFrameTo(uniforms, bundle, viewMatrix, projMatrix, true);
-      bundle._gosxUBOFrameMeta = Object.assign({ exposure: uniforms._lastExposure, toneMapMode: uniforms._lastToneMapMode }, uniforms._uboEnv); sceneWebGLSafeSyncFrameUBO(gl, program, viewMatrix, projMatrix, cam, bundle, frameLinear); sceneWebGLSafeSyncLightsUBO(gl, program, bundle.lights, bundle.environment);
 
       // Draw opaque pass.
       applyBlendMode(gl, "opaque");
       applyDepthMode(gl, "opaque");
       drawPBRObjectList(gl, drawList.opaque, bundle, materials, frameMeta?.frameRequest);
       } // end if (hasPBRData)
-      const extraCfg = { environment: bundle.environment, camera: cam, viewProj: sceneMat4Multiply(projMatrix, viewMatrix), height: renderH, uniforms: scenePBRCacheBaseUniforms, fragment: () => scenePBRFragmentSourceForContext(gl, SCENE_PBR_FRAGMENT_SOURCE), program, mount: canvas.parentNode, textureCache, prepare: (u: any, m: any) => { uploadSceneFrameTo(u, bundle, viewMatrix, projMatrix); uploadMaterial(u, m); } };
+      const extraCfg = { environment: bundle.environment, camera: cam, viewProj: viewProjMatrix, height: renderH, uniforms: scenePBRCacheBaseUniforms, fragment: () => scenePBRFragmentSourceForContext(gl, SCENE_PBR_FRAGMENT_SOURCE), program, mount: canvas.parentNode, textureCache, prepare: (u: any, m: any) => { uploadSceneFrameTo(u, bundle, viewMatrix, projMatrix); uploadMaterial(u, m); } };
       drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "opaque"); window.__gosx_scene3d_terrain_api?.webgl(terrainResources, gl, Object.assign({ time: sceneSelenaFrameTime, load: scenePBRLoadTexture }, extraCfg));
       const oceanReflection = sceneReflectWebGL(oceanResources, gl, { environment: bundle.environment, meta: frameMeta, width: renderW, height: renderH, view: viewMatrix, proj: projMatrix, linear: frameLinear, draw: (v = viewMatrix,p = projMatrix) => sceneReflectWebGLDrawOpaque(gl, { program, uniforms, bundle, materials, camera: cam, linear: frameLinear, view: viewMatrix, proj: projMatrix, list: drawList || {opaque: []}, visibility: meshColorVisibility, batches: rigidObjectBatches, draw: (list: any[] = []) => drawPBRObjectList(gl, list, bundle, materials) }, v, p) });
       sceneWebGLSyncEngineTextures(textureCache, oceanReflection, null);
@@ -8422,14 +8455,14 @@
       activeStaticPointKeys.clear();
       drawPointsEntries(gl, Array.isArray(bundle.points) ? bundle.points : [], bundle.environment, viewMatrix, projMatrix, sceneSelenaFrameTime, renderH);
       softParticles.beginFrame(renderTarget, renderW, renderH); drawPointsEntries(gl, buildComputePointsEntries(bundle.computeParticles, frameTimeSeconds), bundle.environment, viewMatrix, projMatrix, frameTimeSeconds, renderH);
-      releaseInactiveStaticPointBuffers(); window.__gosx_scene3d_ribbon_api?.webgl(gl, { ribbons: bundle.ribbons, view: viewMatrix, proj: projMatrix, height: canvas.clientHeight || renderH, program }); // Ribbons (ribbon.ts); screen widths are CSS pixels, so the height is the displayed canvas height, not the render target's; it skips an empty list and rebinds program
+      releaseInactiveStaticPointBuffers(); window.__gosx_scene3d_ribbon_api?.webgl(gl, { ribbons: bundle.ribbons, view: viewMatrix, proj: projMatrix, height: canvas.clientHeight || renderH, program }); (window as any).__gosx_scene3d_splat_api?.drawWebGL?.(gl, { owner: gl, canvas, bundle, camera: cam, view: viewMatrix, proj: projMatrix, width: renderW, height: renderH, program, frameMeta }); // Ribbons (ribbon.ts); screen widths are CSS pixels, so the height is the displayed canvas height, not the render target's; it skips an empty list and rebinds program
       publishWebGLComputeParticleDrawStats();
 
       sceneReflectWebGLEnd(oceanResources, renderW, renderH);
 
       // Apply post-processing chain if active.
       if (usePostProcessing && postProcessor) {
-        if (temporalActive) postProcessor.temporalMotion(bundle, motionHelpers); exposureGL.apply(renderTarget, renderW, renderH, bundle.environment, cam); var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: sceneMat4Multiply(projMatrix,viewMatrix), meta: frameMeta });
+        if (temporalActive) postProcessor.temporalMotion(bundle, motionHelpers); exposureGL.apply(renderTarget, renderW, renderH, bundle.environment, cam); var postResult = postProcessor.apply(postEffects, renderW, renderH, canvas.width, canvas.height, cam, { projection: projMatrix, view: viewMatrix, lights: bundle.lights, environment: bundle.environment, camera: cam, viewProj: viewProjMatrix, meta: frameMeta });
         // Post passes replace material texture bindings, including unit zero.
         textureCache._sceneTextureEpoch++;
         if (postResult && postResult.postChain) {
@@ -9962,7 +9995,7 @@
       if (skyResources.renderer) skyResources.renderer.dispose(); sceneCloudDispose(skyResources);
       if (oceanResources.renderer) oceanResources.renderer.dispose(); terrainResources.dispose?.(); if (oceanResources.fft) oceanResources.fft.dispose(); sceneReflectDispose(oceanResources); sceneWebGLSyncElioGraphs(gl, oceanResources, null, null, textureCache, 0, true);
       skyResources.renderer = null; oceanResources.renderer = null; oceanResources.failed = false;
-      transmissionResources.dispose(); window.__gosx_scene3d_crowd_api?.dispose(gl); window.__gosx_scene3d_ribbon_api?.dispose(gl);
+      transmissionResources.dispose(); window.__gosx_scene3d_crowd_api?.dispose(gl); window.__gosx_scene3d_ribbon_api?.dispose(gl); window.__gosx_scene3d_splat_api?.dispose?.(canvas?.parentNode?.id || canvas?.id || "");
       softParticles.dispose(); exposureGL.dispose();
       scenePBRDisposeProgramQueue(gl);
 
@@ -9994,6 +10027,7 @@
         if (record) { record.disposed = true; if (record.image) record.image.onload = record.image.onerror = null; if (record.texture) gl.deleteTexture(record.texture); }
       }
       textureCache.clear();
+      if (shadowState && shadowState.skinnedProgram) { gl.deleteProgram(shadowState.skinnedProgram); shadowState.skinnedProgram = null; }
       for (var si = 0; si < shadowSlots.length; si++) { disposeShadowSlot(gl, shadowSlots[si]); shadowSlots[si] = null; }
       if (postProcessor) { postProcessor.dispose(); postProcessor = null; }
       for (const p of [rigidShadowProgram, shadowProgram, skinnedProgram, pointsProgram, instancedProgram]) disposeOwnedProgram(p);
@@ -10448,6 +10482,13 @@
     } else gl.drawArraysInstanced(gl.TRIANGLES, 0, vertexCount, instanceCount);
   }
   function sceneWebGLSetCached1i(gl: WebGL2RenderingContext, prog: any, cache: any, name: string, val: number): void { const l = name in cache ? cache[name] : (cache[name] = gl.getUniformLocation(prog, name)); if (l) gl.uniform1i(l, val); }
+  function scenePBRDepthMatSort(a: any, b: any): number {
+    const da = sceneNumber(a && a.depthCenter, 0), db = sceneNumber(b && b.depthCenter, 0);
+    const ba = Math.floor(da * 0.25), bb = Math.floor(db * 0.25);
+    if (ba !== bb) return bb - ba;
+    const ma = ((a && a.materialIndex) | 0) - ((b && b.materialIndex) | 0);
+    return ma !== 0 ? ma : db - da;
+  }
   function sceneWebGLRequestedPostAA(postEffects: any): any {
     var temporalRequested = false, spatialRequested = false;
     for (var postIndex = 0; postIndex < postEffects.length; postIndex++) {

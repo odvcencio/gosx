@@ -38,7 +38,7 @@ func TestGeneratedPostShadersMatchBrowser(t *testing.T) {
 }
 
 func TestToneMapModeCode(t *testing.T) {
-	for name, want := range map[string]float32{"linear": 0, "none": 0, "aces": 1, "reinhard": 2, "filmic": 3, "gt": 5, "": 1, "unknown": 1, " ReInHaRd ": 2} {
+	for name, want := range map[string]float32{"linear": 0, "none": 0, "aces": 1, "reinhard": 2, "filmic": 3, "gt": 5, "agx": 6, "pbr_neutral": 7, "": 1, "unknown": 1, " ReInHaRd ": 2} {
 		if got := toneMapModeCode(name); got != want {
 			t.Errorf("mode %q = %g; want %g", name, got, want)
 		}

@@ -21,7 +21,10 @@
     followsCamera: true,
     cameraKey: "",
     pose: null,
+    listenerValues: null,
     reverb: { duration: 1.8, decay: 2.5, wet: 0.35, inNode: null, convolver: null, wetNode: null },
+    impulseCache: new Map(),
+    impulseCacheLimit: 4,
   };
 
   function gosxMixerBusID(id) {
@@ -177,6 +180,14 @@
     const rate = context.sampleRate || 44100;
     const len = Math.max(1, Math.floor(rate * Math.max(0.05, gosxNumber(duration, 1.8))));
     const exp = Math.max(0.1, gosxNumber(decay, 2.5));
+    const cache = gosxMixerState.impulseCache;
+    const key = rate + ":" + len + ":" + exp;
+    if (cache.has(key)) {
+      const cached = cache.get(key);
+      cache.delete(key);
+      cache.set(key, cached);
+      return cached;
+    }
     const buf = context.createBuffer(2, len, rate);
     let seed = 0x12345678;
     for (let ch = 0; ch < 2; ch++) {
@@ -189,6 +200,10 @@
         const noise = ((seed >>> 0) / 4294967295) * 2 - 1;
         data[i] = noise * Math.pow(1 - i / len, exp);
       }
+    }
+    cache.set(key, buf);
+    while (cache.size > gosxMixerState.impulseCacheLimit) {
+      cache.delete(cache.keys().next().value);
     }
     return buf;
   }
@@ -400,8 +415,12 @@
     }
   }
 
-  function gosxMixerListenerParam(param, value, time) {
-    if (param && typeof param.setValueAtTime === "function") {
+  function gosxMixerListenerParam(param, value, time, endTime) {
+    if (param && typeof param.linearRampToValueAtTime === "function" && endTime > time) {
+      if (typeof param.cancelScheduledValues === "function") param.cancelScheduledValues(time);
+      if (typeof param.setValueAtTime === "function") param.setValueAtTime(typeof param.value === "number" ? param.value : value, time);
+      param.linearRampToValueAtTime(value, endTime);
+    } else if (param && typeof param.setValueAtTime === "function") {
       param.setValueAtTime(value, time);
     } else if (param) {
       param.value = value;
@@ -423,16 +442,21 @@
     const f = gosxAudioVector3(forward) || { x: 0, y: 0, z: -1 };
     const u = gosxAudioVector3(up) || { x: 0, y: 1, z: 0 };
     const now = context.currentTime || 0;
+    const values = [p.x, p.y, p.z, f.x, f.y, f.z, u.x, u.y, u.z];
+    const previous = gosxMixerState.listenerValues;
+    if (previous && values.every(function(value, i) { return Math.abs(value - previous[i]) < 0.0001; })) return false;
+    gosxMixerState.listenerValues = values;
+    const rampEnd = now + 0.016;
     if (listener.positionX) {
-      gosxMixerListenerParam(listener.positionX, p.x, now);
-      gosxMixerListenerParam(listener.positionY, p.y, now);
-      gosxMixerListenerParam(listener.positionZ, p.z, now);
-      gosxMixerListenerParam(listener.forwardX, f.x, now);
-      gosxMixerListenerParam(listener.forwardY, f.y, now);
-      gosxMixerListenerParam(listener.forwardZ, f.z, now);
-      gosxMixerListenerParam(listener.upX, u.x, now);
-      gosxMixerListenerParam(listener.upY, u.y, now);
-      gosxMixerListenerParam(listener.upZ, u.z, now);
+      gosxMixerListenerParam(listener.positionX, p.x, now, rampEnd);
+      gosxMixerListenerParam(listener.positionY, p.y, now, rampEnd);
+      gosxMixerListenerParam(listener.positionZ, p.z, now, rampEnd);
+      gosxMixerListenerParam(listener.forwardX, f.x, now, rampEnd);
+      gosxMixerListenerParam(listener.forwardY, f.y, now, rampEnd);
+      gosxMixerListenerParam(listener.forwardZ, f.z, now, rampEnd);
+      gosxMixerListenerParam(listener.upX, u.x, now, rampEnd);
+      gosxMixerListenerParam(listener.upY, u.y, now, rampEnd);
+      gosxMixerListenerParam(listener.upZ, u.z, now, rampEnd);
     } else {
       if (typeof listener.setPosition === "function") listener.setPosition(p.x, p.y, p.z);
       if (typeof listener.setOrientation === "function") listener.setOrientation(f.x, f.y, f.z, u.x, u.y, u.z);

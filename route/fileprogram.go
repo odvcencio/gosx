@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"m31labs.dev/gosx/internal/sceneprobe"
 
@@ -33,14 +34,16 @@ import (
 )
 
 type fileProgramRenderer struct {
-	prog           *ir.Program
-	components     map[string]*ir.Component
-	componentIndex map[string]int
-	islandPrograms map[string]*islandprogram.Program
-	islandLower    func(int) (*islandprogram.Program, error)
-	opts           fileRenderOptions
-	replaced       bool
-	err            error
+	prog              *ir.Program
+	components        map[string]*ir.Component
+	componentIndex    map[string]int
+	islandPrograms    map[string]*islandprogram.Program
+	islandLower       func(int) (*islandprogram.Program, error)
+	opts              fileRenderOptions
+	replaced          bool
+	err               error
+	currentSpan       ir.Span
+	currentExpression string
 
 	// siblings holds the components of the other .gsx files in this file's
 	// directory, loaded on the first unresolved tag of one render.
@@ -73,6 +76,17 @@ func renderFileProgramHTML(prog *ir.Program, component string, opts fileRenderOp
 		return "", false, fmt.Errorf("component %q not found", component)
 	}
 	defer func() {
+		if recovered := recover(); recovered != nil {
+			var err error
+			if recoveredErr, ok := recovered.(error); ok {
+				err = recoveredErr
+			} else {
+				err = fmt.Errorf("%v", recovered)
+			}
+			renderErr = locateRenderError(err, renderer.currentSpan, renderer.currentExpression)
+			output = ""
+			replaced = renderer.replaced
+		}
 		renderErr = locateRenderError(renderErr, comp.Span, component)
 		if renderErr != nil && opts.SourceFile != "" {
 			renderErr = renderErrorFile(renderErr, opts.SourceFile)
@@ -224,17 +238,31 @@ func fileProgramRenderSizeHint(prog *ir.Program) int {
 	return size
 }
 
+var fileProgramLookups sync.Map // immutable lookups keyed by compiled program pointer
+
+type fileProgramLookup struct {
+	components map[string]*ir.Component
+	indices    map[string]int
+}
+
 func newFileProgramRenderer(prog *ir.Program, opts fileRenderOptions) *fileProgramRenderer {
-	components := make(map[string]*ir.Component, len(prog.Components))
-	componentIndex := make(map[string]int, len(prog.Components))
-	for i := range prog.Components {
-		components[prog.Components[i].Name] = &prog.Components[i]
-		componentIndex[prog.Components[i].Name] = i
+	lookup, ok := fileProgramLookups.Load(prog)
+	if !ok {
+		created := fileProgramLookup{
+			components: make(map[string]*ir.Component, len(prog.Components)),
+			indices:    make(map[string]int, len(prog.Components)),
+		}
+		for i := range prog.Components {
+			created.components[prog.Components[i].Name] = &prog.Components[i]
+			created.indices[prog.Components[i].Name] = i
+		}
+		lookup, _ = fileProgramLookups.LoadOrStore(prog, created)
 	}
+	cached := lookup.(fileProgramLookup)
 	return &fileProgramRenderer{
 		prog:           prog,
-		components:     components,
-		componentIndex: componentIndex,
+		components:     cached.components,
+		componentIndex: cached.indices,
 		islandPrograms: make(map[string]*islandprogram.Program),
 		opts:           opts,
 	}
@@ -251,31 +279,19 @@ func (r *fileProgramRenderer) writeNode(b *strings.Builder, nodeID ir.NodeID, en
 	if node == nil {
 		return
 	}
-	defer func() {
-		expression := node.Text
-		if expression == "" && node.Tag != "" {
-			expression = "<" + node.Tag + ">"
-		}
-		span := node.Span
-		span.File = r.opts.SourceFile
-		r.err = locateRenderError(r.err, span, expression)
-		if r.err != nil && r.opts.SourceFile != "" {
-			r.err = renderErrorFile(r.err, r.opts.SourceFile)
-		}
-		if recovered := recover(); recovered != nil {
-			if err, ok := recovered.(error); ok {
-				panic(locateRenderError(err, span, expression))
-			}
-			panic(locateRenderError(fmt.Errorf("%v", recovered), span, expression))
-		}
-	}()
+	span := node.Span
+	span.File = r.opts.SourceFile
+	r.currentSpan, r.currentExpression = span, node.Text
+	if r.currentExpression == "" && node.Tag != "" {
+		r.currentExpression = "<" + node.Tag + ">"
+	}
 	switch node.Kind {
 	case ir.NodeElement:
 		r.writeElement(b, node, env)
 	case ir.NodeComponent:
 		r.writeComponent(b, node, env)
 	case ir.NodeText:
-		b.WriteString(html.EscapeString(node.Text))
+		appendHTMLEscaped(b, node.Text)
 	case ir.NodeExpr:
 		b.WriteString(renderFileEvaluatedExpr(evalFileExpr(node.Text, env)))
 	case ir.NodeFragment:
@@ -283,6 +299,40 @@ func (r *fileProgramRenderer) writeNode(b *strings.Builder, nodeID ir.NodeID, en
 	case ir.NodeRawHTML:
 		b.WriteString(node.Text)
 	}
+	if r.err != nil {
+		r.err = locateRenderError(r.err, span, r.currentExpression)
+	}
+}
+
+func appendHTMLEscaped(b *strings.Builder, value string) {
+	// Most rendered text contains no escapable bytes. This fast path avoids
+	// scanning each byte and writes the original string without intermediates.
+	if !strings.ContainsAny(value, "&'<>\"") {
+		b.WriteString(value)
+		return
+	}
+	start := 0
+	for i := 0; i < len(value); i++ {
+		var escaped string
+		switch value[i] {
+		case '&':
+			escaped = "&amp;"
+		case '\'':
+			escaped = "&#39;"
+		case '<':
+			escaped = "&lt;"
+		case '>':
+			escaped = "&gt;"
+		case '"':
+			escaped = "&#34;"
+		}
+		if escaped != "" {
+			b.WriteString(value[start:i])
+			b.WriteString(escaped)
+			start = i + 1
+		}
+	}
+	b.WriteString(value[start:])
 }
 
 func (r *fileProgramRenderer) writeElement(b *strings.Builder, node *ir.Node, env fileRenderEnv) {
@@ -533,7 +583,7 @@ func (r *fileProgramRenderer) renderLinkAttrs(b *strings.Builder, attrs []ir.Att
 		}
 		switch attr.Kind {
 		case ir.AttrStatic:
-			writeFileAttrPair(b, html.EscapeString(normalizeFileAttrName(attr.Name)), html.EscapeString(htmlattr.FilterURL(attr.Name, attr.Value)))
+			writeFileAttrPair(b, html.EscapeString(normalizeFileAttrName(attr.Name)), htmlattr.FilterURL(attr.Name, attr.Value))
 		case ir.AttrExpr:
 			renderFileEvaluatedAttr(b, normalizeFileAttrName(attr.Name), evalFileExpr(attr.Expr, env))
 		case ir.AttrBool:
@@ -1804,7 +1854,7 @@ func (r *fileProgramRenderer) renderResolvedAttrs(b *strings.Builder, tag string
 			writeFileAttrName(b, name)
 			continue
 		}
-		writeFileAttrPair(b, name, html.EscapeString(htmlattr.FilterURL(attr.Name, attr.Value)))
+		writeFileAttrPair(b, name, htmlattr.FilterURL(attr.Name, attr.Value))
 	}
 }
 
@@ -1892,7 +1942,7 @@ func writeFileAttrPair(b *strings.Builder, name, value string) {
 	b.WriteByte(' ')
 	b.WriteString(name)
 	b.WriteString(`="`)
-	b.WriteString(value)
+	appendHTMLEscaped(b, value)
 	b.WriteByte('"')
 }
 
@@ -1911,7 +1961,7 @@ func renderFileAttr(b *strings.Builder, attr ir.Attr, env fileRenderEnv, exclude
 	name := html.EscapeString(attr.Name)
 	switch attr.Kind {
 	case ir.AttrStatic:
-		writeFileAttrPair(b, name, html.EscapeString(htmlattr.FilterURL(attr.Name, attr.Value)))
+		writeFileAttrPair(b, name, htmlattr.FilterURL(attr.Name, attr.Value))
 	case ir.AttrExpr:
 		renderFileEvaluatedAttr(b, attr.Name, evalFileExpr(attr.Expr, env))
 	case ir.AttrBool:
@@ -2025,13 +2075,13 @@ func renderFileEvaluatedAttr(b *strings.Builder, name string, value any) {
 		}
 		writeFileAttrPair(b, safeName, strconv.FormatBool(v))
 	case fmt.Stringer:
-		writeFileAttrPair(b, safeName, html.EscapeString(htmlattr.FilterURL(name, v.String())))
+		writeFileAttrPair(b, safeName, htmlattr.FilterURL(name, v.String()))
 	default:
 		if text, ok := fileScalarText(value); ok {
-			writeFileAttrPair(b, safeName, html.EscapeString(htmlattr.FilterURL(name, text)))
+			writeFileAttrPair(b, safeName, htmlattr.FilterURL(name, text))
 			return
 		}
-		writeFileAttrPair(b, safeName, html.EscapeString(htmlattr.FilterURL(name, exprvalue.Format(v))))
+		writeFileAttrPair(b, safeName, htmlattr.FilterURL(name, exprvalue.Format(v)))
 	}
 }
 

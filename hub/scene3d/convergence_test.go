@@ -769,6 +769,27 @@ func TestBootstrapStreamRebuildsTheSameScene(t *testing.T) {
 
 // TestViewEmptyDetectsAnEmptyScene locks the guard every convergence test leans
 // on. A guard that always reported "not empty" would make those tests vacuous.
+func TestExtendedCommandKindsAndObjectCreates(t *testing.T) {
+	for kind := 15; kind <= 20; kind++ {
+		if int(scene.CommandKind(kind)) != kind {
+			t.Fatalf("command kind value = %d, want %d", scene.CommandKind(kind), kind)
+		}
+	}
+	for _, kind := range []string{"ribbon", "splat"} {
+		bound, err := Bind(crdt.NewDoc(), "scene")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := scene.SceneIR{Objects: []scene.ObjectIR{{ID: kind, Kind: kind}}}
+		if _, _, err := bound.DiffScene(scene.SceneIR{}, want, "create "+kind); err != nil {
+			t.Fatalf("create %s: %v", kind, err)
+		}
+		if got := objectByID(t, mustView(t, bound), kind).Kind; got != kind {
+			t.Fatalf("created kind = %q, want %q", got, kind)
+		}
+	}
+}
+
 func TestViewEmptyDetectsAnEmptyScene(t *testing.T) {
 	bound, err := Bind(crdt.NewDoc(), "scene")
 	if err != nil {

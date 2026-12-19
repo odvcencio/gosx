@@ -1488,7 +1488,7 @@ test("Scene3D postfx tonemap modes are honored by WebGL and WebGPU", () => {
   assert.match(webgl, /u_toneMapMode == 3[\s\S]*filmic\(color\)/);
   assert.match(webgl, /scenePostToneMapMode\(effect\.mode\)/);
 
-  assert.match(webgpu, /presentParams : vec4<f32>/);
+  assert.match(webgpu, /presentParams\s*:\s*vec4(?:<f32>|f)/);
   const mapper = webgpu.match(/function sceneWebGPUToneMapMode[\s\S]*?\n}/);
   assert.ok(mapper, "generated browser mode lookup is present");
   const modeCode = new Function(mapper[0] + "; return sceneWebGPUToneMapMode;")();

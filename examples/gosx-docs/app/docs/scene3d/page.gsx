@@ -1811,6 +1811,10 @@ func Page() Node {
 					<span class="scene3d-geometry-name">WaterSystem</span>
 					<span class="scene3d-geometry-fields">GPU heightfield water</span>
 				</div>
+				<div class="scene3d-geometry-card glass-panel">
+					<span class="scene3d-geometry-name">Splat</span>
+					<span class="scene3d-geometry-fields">3D Gaussian splats (.ply) with optional NeDO soft-body cage (<a href="/docs/guides/splats">guide</a> · <a href="/demos/splat-lab">demo</a>)</span>
+				</div>
 			</div>
 			<h3>Overlays</h3>
 			<div class="scene3d-geometry-grid">

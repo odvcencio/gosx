@@ -827,7 +827,8 @@
     // the compute pass: normals fall back to +Z, tangents to (1,0,0,w=1).
     var key = [webGPUDirectAttribute(obj, "positions", count, 3), webGPUDirectAttribute(obj, "joints", count, 4),
       webGPUDirectAttribute(obj, "weights", count, 4), webGPUDefaultAttributeData(meshState, obj, "normals", count, 3, [0, 0, 1]),
-      webGPUDefaultAttributeData(meshState, obj, "tangents", count, 4, [1, 0, 0, 1]), count, paddedCount, jointCount, vertices?.revision];
+      webGPUDefaultAttributeData(meshState, obj, "tangents", count, 4, [1, 0, 0, 1]), webGPUDirectAttribute(obj, "uvs", count, 2),
+      count, paddedCount, jointCount, vertices?.revision, obj.geometryRevision];
     if (!vertices || !key[0] || !key[1] || !key[2] || !key[3] || !key[4] || count <= 0 || paddedCount <= 0) return null;
     var cache = vertices._gosxWGPUElioSkinVertexData;
     var buffer = cache && meshState.pointsEntryGPUBuffers.has(cache.buffer) ? cache.buffer : null;
@@ -2187,7 +2188,6 @@
     // GOSX-01 cadence gate: skipped frames return before encoding; the first-ever shadow draw always runs (typeof guards keep this pass safe when extracted standalone).
     var cadence = typeof wgpuActiveExpensivePassCadence === "function" ? wgpuActiveExpensivePassCadence(drawState, bundle) : 1, frameSeq = drawState && drawState.timingState ? drawState.timingState.gpuTimingFrameSeq : 0;
     if (!(typeof wgpuExpensivePassDue === "function" ? wgpuExpensivePassDue(frameSeq, cadence, !(drawState && drawState._expensiveShadowDrawn)) : true)) return 0;
-    if (drawState) drawState._expensiveShadowDrawn = true;
     var shadowPassDescriptor: any = {
       colorAttachments: [],
       depthStencilAttachment: {
@@ -2202,7 +2202,12 @@
     var pass = encoder.beginRenderPass(shadowPassDescriptor);
     applyShadowPassViewport(pass, shadowResource);
     try {
-      return wgpuDrawShadowCasters(drawState, device, pass, lightMatrix, bundle, shadowResource, pbrBuffers);
+      const draw = (target: any) => wgpuDrawShadowCasters(drawState, device, target, lightMatrix, bundle, shadowResource, pbrBuffers);
+      if (!shadowResource.bundleOwner || shadowResource.viewport) return draw(pass);
+      let count = 0;
+      const size = (bundle.meshObjects?.length || 0) + (bundle.instancedMeshes?.length || 0);
+      wgpuDrawOpaqueRun(shadowResource.bundleOwner, pass, "gosx-shadow-" + shadowResource.arenaSlot, size, "depth24plus", (target: any) => { count = draw(target); });
+      return count;
     } finally {
       // A pending pipeline can submit the commands already recorded in this pass.
       wgpuShadowArenaFlush(drawState, device);
@@ -2576,7 +2581,10 @@
   }
 
   function drawInstancedMeshes(drawState: any, device: any, pass: any, meshList: any, materials: any, blendMode: any, depthWrite: any) {
-    var lastFrameGroup: any = null;
+    const materialFor = wgpuInstancedGroups(drawState, device, materials);
+    const bindings = { pipeline: null as object | null, instanceSlot: -1 };
+    let boundFrame: any, boundMaterial: any;
+    const gpuDriven = webGPUGPUDrivenHost(drawState, device);
     for (var i = 0; i < meshList.length; i++) {
       var mesh = meshList[i];
       var instanceCount = instancedMeshCount(mesh);
@@ -2588,13 +2596,17 @@
 
       var mat = instancedMeshMaterial(mesh, materials), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, mat, true), surface = wgpuInstancedSurface(variant);
       var meshDepthWrite = sceneTransmissionDepthWrite(mesh, mat, depthWrite), meshDepthState = sceneOverlayDepthState(mesh, meshDepthWrite);
-      var gpuDriven = webGPUGPUDrivenHost(drawState, device), lean = !(meshDepthWrite && gpuDriven.owns(mesh)) && wgpuPBRUsesLean(drawState.pipeState, variant);
-      var frameGroup = lean ? drawState.uniformState._lfg : drawState.uniformState._ffg;
-      if (frameGroup !== lastFrameGroup) { pass.setBindGroup(0, frameGroup); lastFrameGroup = frameGroup; }
-      pass.setBindGroup(1, createMaterialBindGroup(drawState.uniformState, drawState.gpuRes, drawState.meshState, device, mesh.wind ? Object.assign({}, mat, { wind: mesh.wind }) : mat, !!mesh.receiveShadow, webGPUInstancedCacheOwner(drawState, device, mesh.id) || mesh, lean ? drawState.gpuRes._lmb : drawState.gpuRes.materialBindGroupLayout), [0]);
+      var lean = !(meshDepthWrite && gpuDriven.owns(mesh)) && wgpuPBRUsesLean(drawState.pipeState, variant);
+      const frameGroup = lean ? drawState.uniformState._lfg : drawState.uniformState._ffg;
+      const materialGroup = materialFor(mesh, mat, lean);
+      if (frameGroup !== boundFrame) pass.setBindGroup(0, boundFrame = frameGroup);
+      if (materialGroup !== boundMaterial) pass.setBindGroup(1, boundMaterial = materialGroup, [0]);
+      if (bindings.instanceSlot === 2 && (mat?.detail || surface?.groupLayout)) bindings.instanceSlot = -1;
       if (mat && mat.detail) pass.setBindGroup(2, sceneWebGPUUploadDetail(device, drawState.pipeState.detailResources, mat, drawState.pipeState.detailEnabled));
       else wgpuBindInstancedSurfaceGroup(pass, device, drawState.pipeState.selenaSurfaces, mat, surface, drawState.selenaState.frame);
-      if (gpuDriven.drawMesh(pass, mesh, meshDepthWrite)) continue;
+      if (gpuDriven.drawMesh(pass, mesh, meshDepthWrite, bindings)) continue;
+      bindings.pipeline = null;
+      bindings.instanceSlot = -1;
 
       // Indirect draw via GPU cull (D3: ready cull record → drawIndirect;
       // not-ready / no kernel / capability absent → draw-all).
@@ -2644,17 +2656,22 @@
 
   function drawInstancedShadowMeshes(drawState: any, device: any, pass: any, bundle: any, lightSlot = 0) {
     var meshes = Array.isArray(bundle && bundle.instancedMeshes) ? bundle.instancedMeshes : [];
-    var drew = false;
+    var drew = false, indirectBound = false;
     for (var i = 0; i < meshes.length; i++) {
       var mesh = meshes[i];
       if (!mesh || (mesh.shadowCulled !== undefined ? mesh.shadowCulled : mesh.viewCulled) || !mesh.castShadow) continue;
-      if (lightSlot >= 0 && webGPUGPUDrivenHost(drawState, device).drawShadowMesh(pass, mesh, lightSlot)) { drew = false; continue; }
+      if (lightSlot >= 0 && webGPUGPUDrivenHost(drawState, device).drawShadowMesh(pass, mesh, lightSlot, indirectBound)) {
+        indirectBound = true;
+        drew = false;
+        continue;
+      }
       var instanceCount = instancedMeshCount(mesh);
       var transformData = instancedMeshTransformData(drawState, device, mesh, instanceCount);
       if (!transformData) continue;
       var geom = getInstancedGeometry(drawState, device, mesh);
       if (!geom || geom.vertexCount <= 0) continue;
       if (!drew) {
+        indirectBound = false;
         pass.setPipeline(wgpuRequirePipeline(getShadowInstancedPipeline(drawState.pipeState, device)));
         drew = true;
       }
@@ -3045,9 +3062,9 @@
     var fogDensity = sceneNumber(env.fogDensity, 0);
     var fogColorRGBA = sceneColorRGBA(env.fogColor, [0.5, 0.5, 0.5, 1]);
 
-    var _pointsModelMat = new Float32Array(16);
-    var _pointsTilt = new Float32Array(16);
-    var _pointsSpin = new Float32Array(16);
+    var _pm = drawState._pMats || (drawState._pMats = [new Float32Array(16), new Float32Array(16), new Float32Array(16)]);
+    var _pointsModelMat = _pm[0], _pointsTilt = _pm[1];
+    var _pointsSpin = _pm[2];
 
     for (var i = 0; i < pointsArray.length; i++) {
       var entry = pointsArray[i];

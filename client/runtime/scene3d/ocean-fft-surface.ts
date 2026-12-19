@@ -80,20 +80,26 @@
     // The wake first: the slick (calmer water where it churned, T = swf.w) damps the small cascades' slopes below.
     s += "  var sOp = 0.0; var sAlb = 1.0;\n";
     s += "  let swv = spWake(in.rest, ocean.p[7].xz);\n";
-    s += "  let swf = textureSample(spWakeTex, spSampler, swv.xy);\n";
+    s += "  var swf = vec4f(0.0); if (sp.k[1].y > 0.5) { swf = textureSample(spWakeTex, spSampler, swv.xy); }\n";
     s += "  let sSlick = swv.z * smoothstep(" + WAKE.slickLo.toFixed(2) + ", " + WAKE.slickHi.toFixed(2) + ", swf.w);\n";
     for (let i = 0; i < 4; i++) {
       const damp = i >= 2 ? WAKE.slickFine : i === 1 ? WAKE.slickMid : 0;
       s += "  if (sp.c[" + i + "].w > 0.5) {\n";
       s += "    let uv = (in.rest - sp.w[" + i + "].xy) / sp.c[" + i + "].x; let k = smoothstep(0.0, 1.2, in.depth0 * sp.c[" + i + "].y)" + (damp ? " * (1.0 - " + damp.toFixed(2) + " * sSlick)" : "") + ";\n";
       s += "    let a = textureSample(spDisp" + i + ", spSampler, uv); let b = textureSample(spSlope" + i + ", spSampler, uv);\n";
-      s += "    sGx += b.x * k; sGz += b.y * k; sXX += b.z * k; sZZ += b.w * k; sXZ += a.w * k;\n";
+      // Retire fine tiers with distance while keeping the coarsest tier available; near-field
+      // foam and wake sampling remain untouched, and adjacent tiers overlap during the fade.
+      const tierMask = i < 3
+        ? " * (1.0 - smoothstep(0.5 * sp.c[" + i + "].x, 1.5 * sp.c[" + i + "].x, dist))"
+        : "";
+      s += "    let tier = k" + tierMask + ";\n";
+      s += "    sGx += b.x * tier; sGz += b.y * tier; sXX += b.z * tier; sZZ += b.w * tier; sXZ += a.w * tier;\n";
       s += "  }\n";
     }
     s += "  let swm = swv.z * smoothstep(0.0, 1.2, in.depth0 * " + WAKE.k.toFixed(2) + ");\n";
     s += "  sGx += swf.y * swm * " + WAKE.slope.toFixed(2) + "; sGz += swf.z * swm * " + WAKE.slope.toFixed(2) + ";\n";
     s += "  let sJ = (1.0 + sXX) * (1.0 + sZZ) - sXZ * sXZ;\n";
-    s += "  let sFoamTex = textureSampleLevel(spFoam, spSampler, wxz * sp.f.x, 0.0);\n";
+    s += "  let sFoamTex = textureSample(spFoam, spSampler, wxz * sp.f.x);\n";
     s += "  let sPersist = sFoamTex.r;\n";
     s += "  let N = normalize(vec3f(sGz * sXZ - (1.0 + sZZ) * sGx, max(sJ, 0.1), sXZ * sGx - sGz * (1.0 + sXX)));\n";
     return s;
@@ -103,7 +109,7 @@
     "    let sJf = (1.0 + sp.f.y * sXX) * (1.0 + sp.f.y * sZZ) - sp.f.y * sp.f.y * sXZ * sXZ;\n" +
     "    let sStateless = clamp((sp.f.z - sJf) * sp.f.w, 0.0, 1.0) * lace * bu;\n" +
     "    let sKept = smoothstep(0.04, 0.6, sPersist) * (0.55 + 0.45 * lace);\n" +
-    "    foam = mix(sStateless, sKept, sNear);\n" +
+    "    foam = mix(sStateless, sKept, sNear) * mix(0.72, 1.0, smoothstep(0.15, 0.75, sJf)) * mix(0.82, 1.0, lace);\n" +
     // The wake's foam, composited after the crest foam (see the colour step): its density is the foam texture's wake lane near the camera, the
     // wake's own turbulence beyond that window. Density maps to opacity on a curve (thin foam 0.12 to 0.42, the core up to 0.75), and the lace
     // strands lift it, so the foam is translucent and its edges fade over a wide band with the strands breaking up.

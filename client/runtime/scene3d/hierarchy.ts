@@ -64,15 +64,22 @@
     }
     for (const node of frame.nodes.values()) node.mark=0;
     const layers = state._gosxMotionRuntimeBindings;
+    const motionByNode = new Map<string, any[]>();
+    if (layers) for (const layer of layers.values()) for (const item of layer.values()) {
+      if (item.binding.target !== "sceneNode") continue;
+      let entries = motionByNode.get(item.binding.node);
+      if (!entries) motionByNode.set(item.binding.node, entries = []);
+      entries.push(item);
+    }
     function evaluate(node: GroupNode): Float64Array {
       if (node.mark===2) return node.world;
       if (node.mark===1) throw new Error("Scene3D group parent cycle");
       node.mark=1;
       let group=node.group, rotationBound=false;
-      if (layers) {
+      const motionItems = motionByNode.get(group.id);
+      if (motionItems) {
         group=Object.assign({},group);
-        for (const layer of layers.values()) for (const item of layer.values()) {
-          if (item.binding.target!=="sceneNode" || item.binding.node!==group.id) continue;
+        for (const item of motionItems) {
           const parts=item.binding.property.split(".");
           const prefix=sceneGroupMotionPrefixes[parts[0]];
           if (prefix===undefined || !["x","y","z"].includes(parts[1])) continue;

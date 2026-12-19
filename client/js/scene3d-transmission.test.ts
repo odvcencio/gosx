@@ -211,7 +211,7 @@ for (const backend of ["WebGL", "WebGPU"]) {
       const output = h.fake.state.renderPasses.at(-1);
       assert.equal(output.descriptor.colorAttachments[0].view.__kind, "canvasTextureView");
       assert.equal(output.draws[0].pipeline.desc.fragment.module.label, "post-toneMapping", "the unchanged shared tone-map shader presents directly");
-      const alpha = shader.match(/select\((\w+)\.a, 1\.0, \(u\.displayParams\.z > 0\.0\)\)/);
+      const alpha = shader.match(/select\((\w+)\.a,\s*1\.0,\s*\(u\.displayParams\.z\s*>\s*0\.0\)\)/);
       assert.ok(alpha, "Selena selects input alpha unless opaque output is requested");
       const tonePass = h.fake.state.renderPasses.findLast(p => p.draws.some(d => d.pipeline?.desc?.fragment?.module?.label === "post-toneMapping"));
       const buffer = tonePass.bindGroups.at(-1).group.desc.entries.find(e => e.binding === 4).resource.buffer;

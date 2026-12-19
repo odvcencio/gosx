@@ -1,12 +1,14 @@
 package main
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"m31labs.dev/gosx/dev"
 	"m31labs.dev/gosx/scene"
@@ -33,20 +35,37 @@ func devSelenaChange(dir string) func([]string) ([]dev.SelenaUpdate, error) {
 	if err != nil || cfg.Build.Selena.Disabled {
 		return nil
 	}
+	var hashMu sync.Mutex
+	hashes := map[string][32]byte{}
 	return func(paths []string) ([]dev.SelenaUpdate, error) {
 		cfg, err := loadProjectConfig(dir)
 		if err != nil {
 			return nil, err
 		}
-		var relPaths []string
+		var changedPaths []string
 		for _, path := range paths {
 			rel, err := filepath.Rel(dir, path)
 			if err != nil || strings.HasPrefix(rel, "..") {
 				continue
 			}
-			relPaths = append(relPaths, filepath.ToSlash(rel))
+			rel = filepath.ToSlash(rel)
+			data, readErr := os.ReadFile(path)
+			if readErr != nil && !os.IsNotExist(readErr) {
+				return nil, readErr
+			}
+			hash := sha256.Sum256(data)
+			hashMu.Lock()
+			previous, known := hashes[rel]
+			if !known || previous != hash {
+				hashes[rel] = hash
+				changedPaths = append(changedPaths, rel)
+			}
+			hashMu.Unlock()
 		}
-		report, err := selenabuild.BuildFiles(dir, cfg.Build.Selena, relPaths)
+		if len(changedPaths) == 0 {
+			return nil, nil
+		}
+		report, err := selenabuild.BuildFiles(dir, cfg.Build.Selena, changedPaths)
 		if err != nil {
 			return nil, err
 		}
@@ -56,7 +75,7 @@ func devSelenaChange(dir string) func([]string) ([]dev.SelenaUpdate, error) {
 			}
 		}
 		var updates []dev.SelenaUpdate
-		for _, rel := range relPaths {
+		for _, rel := range changedPaths {
 			update, ok, err := selenaHotSwapUpdate(dir, rel)
 			if err != nil {
 				return nil, err

@@ -66,6 +66,7 @@ const SCENE_WEBGPU_CROWD_MODEL_WGSL = [
   "    let tPrev = crowdAgents[b + 9u];",
   "    let tNext = crowdAgents[b + 19u];",
   "    let now = crowdParams.timing.x;",
+  "    if (abs(tNext - tPrev) <= 1e-4) { return select(0.0, 1.0, now >= tNext); }",
   "    let span = max(tNext - tPrev, 1e-6);",
   "    if (now <= tPrev) { return 0.0; }",
   "    if (now < tNext) { return (now - tPrev) / span; }",
@@ -279,7 +280,7 @@ const SCENE_WEBGPU_CROWD_CULL_WGSL = [
   "        let plane = crowdView.planes[p];",
   "        if (dot(plane.xyz, center) + plane.w < -radius) { keep = false; break; }",
   "    }",
-  "    if (phase == 1u && keep && crowdView.control.z > 0u) {",
+  "    if (phase == 1u && keep) {",
   "        let vp = crowdView.viewProj;",
   "        var behind = false;",
   "        var firstCorner = true;",
@@ -304,20 +305,21 @@ const SCENE_WEBGPU_CROWD_CULL_WGSL = [
   "            let y0 = clamp((0.5 - maxY * 0.5) * h, 0.0, h);",
   "            let y1 = clamp((0.5 - minY * 0.5) * h, 0.0, h);",
   "            let extent = max(x1 - x0, y1 - y0);",
-  "            var level = u32(max(ceil(log2(max(extent, 1.0))) - 1.0, 0.0));",
-  "            if (level >= crowdView.control.z) { level = crowdView.control.z - 1u; }",
-  "            let lv = crowdView.levels[level];",
-  "            let texel = exp2(f32(level) + 1.0);",
-  "            let tx0 = min(u32(x0 / texel), lv.y - 1u);",
-  "            let tx1 = min(u32(x1 / texel), lv.y - 1u);",
-  "            let ty0 = min(u32(y0 / texel), lv.z - 1u);",
-  "            let ty1 = min(u32(y1 / texel), lv.z - 1u);",
-  "            let z00 = crowdHzb[lv.x + ty0 * lv.y + tx0];",
-  "            let z10 = crowdHzb[lv.x + ty0 * lv.y + tx1];",
-  "            let z01 = crowdHzb[lv.x + ty1 * lv.y + tx0];",
-  "            let z11 = crowdHzb[lv.x + ty1 * lv.y + tx1];",
-  "            let farthest = max(max(z00, z10), max(z01, z11));",
-  "            if (minZ - 0.00001 > farthest) { keep = false; }",
+  "            let lod = select(0u, select(1u, select(2u, 3u, extent >= 16.0), extent >= 4.0), extent >= 1.0);",
+  "            if (lod == 0u) { keep = false; }",
+  "            if (crowdView.control.z > 0u && lod > 0u) {",
+  "                let level = min(lod - 1u, crowdView.control.z - 1u);",
+  "                let lv = crowdView.levels[level];",
+  "                let texel = exp2(f32(level) + 1.0);",
+  "                let tx0 = min(u32(x0 / texel), lv.y - 1u); let tx1 = min(u32(x1 / texel), lv.y - 1u);",
+  "                let ty0 = min(u32(y0 / texel), lv.z - 1u); let ty1 = min(u32(y1 / texel), lv.z - 1u);",
+  "                let z00 = crowdHzb[lv.x + ty0 * lv.y + tx0];",
+  "                let z10 = crowdHzb[lv.x + ty0 * lv.y + tx1];",
+  "                let z01 = crowdHzb[lv.x + ty1 * lv.y + tx0];",
+  "                let z11 = crowdHzb[lv.x + ty1 * lv.y + tx1];",
+  "                let farthest = max(max(z00, z10), max(z01, z11));",
+  "                if (minZ - 0.00001 > farthest) { keep = false; }",
+  "            }",
   "        }",
   "    }",
   "    if (phase == 1u) {",
@@ -1048,11 +1050,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
       occlusion.split = true;
       const splitState = wgpuCrowdSplitState(descriptor);
       const depthView = descriptor.depthStencilAttachment.view;
-      if (splitState && splitState.hizDone && splitState.latePass === pass) {
-        dispatchCull(encoder, 1);
-        drawColor(pass, frameBindGroup, materials, 1);
-        return pass;
-      }
+      if (splitState && splitState.hizDone && splitState.latePass === pass) { drawColor(pass, frameBindGroup, materials, 1); return pass; }
       pass.end();
       buildHiZ(encoder, depthView); dispatchCull(encoder, 1);
       const late = { label: "gosx-crowd-late", colorAttachments: descriptor.colorAttachments.map(function(color: any, index: number) { return { ...color, loadOp: "load", storeOp: "store", resolveTarget: occlusion.resolveTargets[index] }; }), depthStencilAttachment: { view: depthView, depthLoadOp: "load", depthStoreOp: "store" }, timestampWrites: occlusion.timestamps || undefined };
@@ -1074,9 +1072,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
 
     // drawLatePass draws the late (slot 1) crowd lists into the late pass
     // the caller opened on the frame encoder.
-    drawLatePass: function(pass: any, frameBindGroup: any, materials: any): void {
-      drawColor(pass, frameBindGroup, materials, 1);
-    },
+    drawLatePass: function(pass: any, frameBindGroup: any, materials: any): void { drawColor(pass, frameBindGroup, materials, 1); },
 
     // A later color capture (transmission) opens a third pass. Restore the MSAA
     // resolve targets prepareMainPass removed.
@@ -1088,7 +1084,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     // finishEncoding copies the indirect args to a readback buffer when no
     // earlier copy is still mapping (telemetry only).
     finishEncoding: function(encoder: any): boolean {
-      if (!culling || readback.busy || typeof encoder.copyBufferToBuffer !== "function") return false;
+      if ((globalThis as any).__gosx_scene3d_gpu_driven_readback !== true || !culling || readback.busy || typeof encoder.copyBufferToBuffer !== "function") return false;
       const bytes = frameBatches.length * SCENE_WEBGPU_CROWD_ARGS_BYTES;
       if (!readback.buffer) readback.buffer = device.createBuffer({ label: "gosx.crowd.readback", size: argsCapacity, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
       if (typeof readback.buffer.mapAsync !== "function") return false;
@@ -1190,18 +1186,21 @@ function wgpuCrowdSubmitEncoder(device: any, fallback: any, label: string, encod
   encodeFn(enc); if (enc !== fallback && device.queue && typeof device.queue.submit === "function") device.queue.submit([enc.finish()]);
 }
 function wgpuCrowdCoalesceGroup(id: string, group: any[], serial: number): any {
-  const first = group[0], skin = first._crowdSkin, n = group.length, transforms = new Float32Array(n * 16), poses = new Float32Array(n * 3), colors = new Float32Array(n * 4);
-  for (let i = 0; i < n; i++) { const o = group[i], s = o._crowdSkin; transforms.set(o.modelMatrix instanceof Float32Array ? o.modelMatrix : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], i * 16); poses.set(s.rows || [0, 0, 0], i * 3); colors.set(s.tint || [1, 1, 1, 1], i * 4); }
+  const first = group[0], skin = first._crowdSkin, n = group.length, transforms = new Float32Array(n * 16), poses = new Float32Array(n * 3), colors = new Float32Array(n * 4); let bounds: any = null;
+  for (let i = 0; i < n; i++) {
+    const o = group[i], s = o._crowdSkin, b = o.bounds;
+    transforms.set(o.modelMatrix instanceof Float32Array ? o.modelMatrix : [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], i * 16); poses.set(s.rows || [0, 0, 0], i * 3); colors.set(s.tint || [1, 1, 1, 1], i * 4);
+    if (b && b.min && b.max) { if (!bounds) bounds = { min: Array.from(b.min), max: Array.from(b.max) }; else for (let axis = 0; axis < 3; axis++) { bounds.min[axis] = Math.min(bounds.min[axis], b.min[axis]); bounds.max[axis] = Math.max(bounds.max[axis], b.max[axis]); } }
+  }
   return { id, _crowdBatch: true, _crowdAgent: false, crowdMotion: false, crowdMembers: group, crowdAtlas: skin.atlas, crowdClipTable: skin.clipTable || null,
     crowdTransforms: transforms, crowdPoses: poses, crowdColors: colors, crowdRevision: serial, crowdShape: n, crowdColorGen: serial, instanceCount: n,
-    directVertices: first.directVertices, vertices: first.vertices, vertexCount: first.vertexCount, materialIndex: first.materialIndex, material: first.material, materialId: first.materialId, renderPass: first.renderPass || "opaque", castShadow: first.castShadow === true, bounds: first.bounds || null };
+    directVertices: first.directVertices, vertices: first.vertices, vertexCount: first.vertexCount, materialIndex: first.materialIndex, material: first.material, materialId: first.materialId, renderPass: first.renderPass || "opaque", castShadow: first.castShadow === true, bounds };
 }
 function wgpuCrowdChunkBatch(record: any, maxPer: number): any[] {
   const total = record.instanceCount; if (total <= maxPer) return [record];
   const out: any[] = [], motion = record.crowdMotion === true;
   for (let off = 0, idx = 0; off < total; off += maxPer, idx++) {
-    const len = Math.min(maxPer, total - off), colors = record.crowdColors ? record.crowdColors.subarray(off * 4, (off + len) * 4) : null;
-    const chunk: any = Object.assign({}, record, { id: record.id + "#chunk" + idx, instanceCount: len, crowdColors: colors });
+    const len = Math.min(maxPer, total - off), colors = record.crowdColors ? record.crowdColors.subarray(off * 4, (off + len) * 4) : null, chunk: any = Object.assign({}, record, { id: record.id + "#chunk" + idx, instanceCount: len, crowdColors: colors });
     if (motion && Array.isArray(record.crowdMembers)) { chunk.crowdMembers = record.crowdMembers.slice(off, off + len); chunk.crowdDirtyRanges = null; }
     else { chunk.crowdTransforms = record.crowdTransforms.subarray(off * 16, (off + len) * 16); chunk.crowdPoses = record.crowdPoses.subarray(off * 3, (off + len) * 3); }
     out.push(chunk);

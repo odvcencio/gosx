@@ -2,15 +2,12 @@
   type SceneSelenaTextureDescriptor = { name?: string; engine?: string; dimension?: string; format?: string; sampleMode?: string; vertexStage?: boolean; wgsl?: { textureBinding?: number; samplerBinding?: number } };
   type SceneSelenaIBLTextures = { active: boolean; radiance?: { view: unknown }; irradiance?: { view: unknown }; brdfLUT?: { view: unknown } };
   type SceneSelenaTextureBindingContext = {
-    device: Parameters<typeof wgpuLoadTexture>[0];
-    textureCache: Parameters<typeof wgpuLoadTexture>[2];
-    iblResources: SceneSelenaIBLTextures;
-    placeholderCubeView: unknown; placeholderView: unknown; placeholderDepthView?: unknown;
+    device: Parameters<typeof wgpuLoadTexture>[0]; textureCache: Parameters<typeof wgpuLoadTexture>[2]; iblResources: SceneSelenaIBLTextures;
+    placeholderCubeView: unknown; placeholderView: unknown; placeholderDepthView?: unknown; placeholderDepthTexture?: { destroy: () => void };
     envMapSampler: unknown; linearSampler: unknown; nearestSampler?: unknown; frame?: any;
     liveView: (material: SceneSelenaTextureMaterial, texture: SceneSelenaTextureDescriptor) => unknown;
     url: (material: SceneSelenaTextureMaterial, texture: SceneSelenaTextureDescriptor, index: number) => string;
   };
-
   function sceneWebGPUSelenaEnvironmentSlot(material: SceneSelenaTextureMaterial, texture: SceneSelenaTextureDescriptor): "radiance" | "irradiance" | "brdf-lut" | "" {
     let ref = texture && material?.customUniforms?.[texture.name];
     if (ref && typeof ref === "object") {
@@ -23,18 +20,22 @@
     return "";
   }
 
-  // The renderer creates this context once after GPU initialization. Texture
-  // records and IBL readiness remain live; view identity drives bind-group reuse.
+  // Destroy the owned depth placeholder when its renderer context is disposed.
+  function sceneWebGPUDestroySelenaTexturePlaceholders(context: SceneSelenaTextureBindingContext) {
+    if (context.placeholderDepthTexture) context.placeholderDepthTexture.destroy();
+    context.placeholderDepthTexture = context.placeholderDepthView = undefined;
+  }
   function sceneWebGPUAppendSelenaTextures(context: SceneSelenaTextureBindingContext, material: SceneSelenaTextureMaterial, textures: SceneSelenaTextureDescriptor[], entries: { binding: number; resource: unknown }[], cacheViews: unknown[]) {
     const { device, textureCache, iblResources, placeholderCubeView, placeholderView, envMapSampler, linearSampler } = context;
     for (var i = 0; i < textures.length; i++) {
-      var tex = textures[i] || {};
-      var isCube = tex.dimension === "cube";
-      var environmentSlot = sceneWebGPUSelenaEnvironmentSlot(material, tex);
+      var tex = textures[i] || {}, isCube = tex.dimension === "cube", environmentSlot = sceneWebGPUSelenaEnvironmentSlot(material, tex);
       var environmentRecord = environmentSlot && iblResources.active ? iblResources[environmentSlot === "brdf-lut" ? "brdfLUT" : environmentSlot] : null;
-      var eng = tex.engine, engTex = eng && context.frame?._gosxEngineTextures;
-      var engineView = eng === "opaqueDepth" ? (engTex?.opaqueDepth || context.placeholderDepthView || (context.placeholderDepthView = (device as any).createTexture({ size: [1, 1, 1], format: "depth32float", usage: GPUTextureUsage.TEXTURE_BINDING }).createView())) : (eng === "planarReflection" || eng === "opaqueColor") ? (engTex?.[eng] || placeholderView) : null;
-      var liveView = environmentSlot ? environmentRecord?.view : (sceneSelenaShadowMapView(context, tex) || engineView || sceneDataTextureView(context, material, tex) || context.liveView(material, tex));
+      var eng = tex.engine, engTex = eng && context.frame && context.frame._gosxEngineTextures;
+      var engineView = eng === "opaqueDepth" ? ((engTex && engTex.opaqueDepth) || context.placeholderDepthView || (function() {
+        const texture = (device as any).createTexture({ size: [1, 1, 1], format: "depth32float", usage: GPUTextureUsage.TEXTURE_BINDING });
+        return (context.placeholderDepthTexture = texture, context.placeholderDepthView = texture.createView());
+      })()) : (eng === "planarReflection" || eng === "opaqueColor") ? ((engTex && engTex[eng]) || placeholderView) : null;
+      var liveView = environmentSlot ? (environmentRecord && environmentRecord.view) : (sceneSelenaShadowMapView(context, tex) || engineView || sceneDataTextureView(context, material, tex) || context.liveView(material, tex));
       var url = liveView || environmentSlot || engineView ? "" : context.url(material, tex, i);
       // Keep the previous 2D image only while a distinct replacement is pending.
       let record = !url ? null : isCube ? wgpuLoadCubeTexture(device, url, textureCache) : wgpuLoadTexture(device, url, textureCache, null, undefined, undefined);

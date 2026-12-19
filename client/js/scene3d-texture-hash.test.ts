@@ -17,6 +17,50 @@ function runtime() {
   return context;
 }
 
+test("material fast path checks every snapshot field including late mutations", () => {
+  const api = runtime();
+  const keys: string[] = vm.runInContext("sceneObjectMaterialInputKeys", api);
+  const values = keys.map((_, i) => i + 1);
+  const record = Object.fromEntries(keys.map((key, i) => [key, values[i]]));
+  assert.equal(api.sceneObjectMaterialInputsMatch(record, values), true);
+  for (const key of keys) {
+    assert.equal(api.sceneObjectMaterialInputsMatch({ ...record, [key]: null }, values), false, key);
+  }
+});
+
+test("a leading edit rehashes one CSS row while preserving order and nested colors", () => {
+  const api = runtime();
+  const rows = Array.from({ length: 64 }, (_, i) => ({ id: String(i), specularColor: [1, 1, 1] }));
+  const signature = () => api.sceneCSSInputSignature({ instancedMeshes: rows.map(row => ({ ...row })) });
+  const hashes = () => vm.runInContext("scenePlannerTelemetryState.cssRecordHashes", api);
+  const initial = signature(), warm = hashes();
+  rows[0].specularColor[1] = 0.5;
+  const edited = signature();
+  assert.notEqual(edited, initial);
+  assert.equal(hashes() - warm, 1);
+  assert.equal(signature(), edited);
+  assert.equal(hashes() - warm, 1);
+  rows[0].specularColor[1] = 1;
+  assert.equal(signature(), initial);
+  [rows[1], rows[2]] = [rows[2], rows[1]];
+  assert.notEqual(signature(), initial);
+});
+
+test("CSS instance slots track changed prefixes and nested edits", () => {
+  const api = runtime();
+  const mesh: { id: string; color: string; count: number; specularColor?: number[] } = { id: "batch", color: "var(--ink)", count: 12 };
+  const sig = () => api.sceneCSSInputSignature({ instancedMeshes: [mesh] });
+  const initial = sig();
+  assert.equal(sig(), initial);
+  assert.notEqual(api.sceneCSSInputSignature({ background: "red", lights: [{ id: "sky" }], instancedMeshes: [mesh] }), initial);
+  mesh.specularColor = [0, 0, 1];
+  const nested = sig();
+  mesh.specularColor[1] = 1;
+  assert.notEqual(sig(), nested);
+  delete mesh.specularColor;
+  assert.equal(sig(), initial);
+});
+
 test("HTML rerasterization never serializes its previous generated texture into itself", () => {
   const api = runtime();
   api.document = {};
@@ -393,6 +437,24 @@ test("CSS opt-out skips CSS resolution without hiding current authored scene rec
   assert.equal(prepared.pbrPasses.opaque[0],replacement);
 });
 
+test("CSS field tags distinguish missing properties and in-place edits", () => {
+  const api = runtime();
+  for (const collection of ["materials", "meshObjects", "instancedMeshes"]) {
+    const record: { id: string; roughness?: string; metalness?: string } = { id: "panel", roughness: "var(--finish)" };
+    const hash = () => api.sceneCSSInputSignature({ [collection]: [record] });
+    const original = hash();
+    delete record.roughness;
+    const absent = hash();
+    record.metalness = "var(--finish)";
+    assert.equal(new Set([original, absent, hash()]).size, 3, collection);
+    delete record.metalness;
+    record.roughness = "var(--finish)";
+    assert.equal(hash(), original);
+    record.roughness = "var(--other)";
+    assert.notEqual(hash(), original);
+  }
+});
+
 test("producer-stamped retained meshes avoid repeated CSS string hashing without masking mutations", (t) => {
   const api = runtime();
   const makeRecord = index => ({
@@ -581,4 +643,36 @@ test("default opaque instanced batch reaches crowd staging with its resolved mat
   assert.equal(result.staged.modelSkins.length,0);
   assert.equal(api.sceneCrowdPrimitiveMaterialEligible(asset.objects[0],{materialOverride:{opacity:.5}}),false);
   assert.equal(api.sceneCrowdPrimitiveMaterialEligible(asset.objects[0],{materialOverride:{materialKind:'custom'}}),false);
+});
+
+test("CSS hot schemas match uncached hashing across replacements and in-place changes", () => {
+  const api = runtime();
+  for (const schema of ["Material", "Mesh", "Instanced"]) {
+    const keys = vm.runInContext("sceneCSS" + schema + "InputKeys", api);
+    const r = Object.fromEntries(keys.map((k: string, i: number) => [k, i + 1]));
+    r.specularColor = [1, 0, 0];
+    const check = (prefix = 17) => {
+      const expected = api.sceneCSSHashRecordKeys(api.scenePlannerHashNumber(prefix, 1), r, keys);
+      for (let i = 0; i < 2; i++) {
+        assert.equal(api.sceneCSSHashCollection(prefix, [{...r}], keys), expected, schema);
+      }
+    };
+    check();
+    r.specularColor[0] = 0.999999;
+    check();
+    check(91);
+    for (const key of keys) {
+      const old = r[key];
+      r[key] = "var(--changed)";
+      check();
+      delete r[key];
+      check();
+      r[key] = old;
+      check();
+    }
+    r.color = {nested: [1,2]};
+    check();
+    r.color.nested[1] = 3;
+    check();
+  }
 });

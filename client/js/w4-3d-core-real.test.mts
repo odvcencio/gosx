@@ -122,7 +122,8 @@ test("2. Volumetrics binds directional shadow map, stores prevCameraPos, reuses 
   const api = ctx.window.__gosx_scene3d_volumetrics_wgpu_api;
   assert.match(api.WGSL_FROXEL_INJECT_COMPUTE, /shadowMapTex/);
   assert.match(api.WGSL_FROXEL_INJECT_COMPUTE, /skyTransmittanceLUT/);
-  assert.match(api.WGSL_FROXEL_TEMPORAL_COMPUTE, /prevCameraPos\.xyz/);
+  assert.match(api.WGSL_FROXEL_TEMPORAL_COMPUTE, /prevViewProj/);
+  assert.match(api.WGSL_FROXEL_TEMPORAL_COMPUTE, /prevCameraPos/);
 
   const vol = api.createVolumetrics({ device });
   const enc = device.createCommandEncoder({ label: "vol" });

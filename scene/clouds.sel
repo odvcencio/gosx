@@ -21,6 +21,14 @@ material Clouds kind post {
         var total = 0.0
         for (var i = 0i; i < 5i; i = i + 1i) {
             if (float(i) >= drift.w) { break }
+            if (footprint >= 1.0) {
+                density = density + weight * 0.5
+                total = total + weight
+                p = p * 2.03 + vec2f(17.1, 9.2)
+                footprint = footprint * 2.03
+                weight = weight * 0.5
+                continue
+            }
             let filtered = 1.0-smoothstep(0.3,1.0,footprint)
             let q = floor(p)
             let f = fract(p)

@@ -304,6 +304,7 @@ interface ImpostorSelectionResult {
     }
     const flags = u32();
     const cellCount = u32();
+    if (cellCount > 1000000) throw new Error("world-stream: binary manifest cell count exceeds limit (1000000)");
     const cellSize = f64();
     const loadRadius = f64();
     const unloadRadius = f64();
@@ -332,6 +333,7 @@ interface ImpostorSelectionResult {
       const cellBytes = i64();
       const priority = f64();
       const objCount = u32();
+      if (objCount > 100000) throw new Error("world-stream: binary manifest object count exceeds limit (100000)");
       const objects: WorldStreamCellObject[] = new Array(objCount);
 
       for (let o = 0; o < objCount; o++) {
@@ -345,6 +347,7 @@ interface ImpostorSelectionResult {
         const hlodLevel = i32();
         const objImpostorUri = str();
         const tagCount = u32();
+        if (tagCount > 1024) throw new Error("world-stream: binary manifest tag count exceeds limit (1024)");
         const tags: string[] = new Array(tagCount);
         for (let t = 0; t < tagCount; t++) {
           tags[t] = str();
@@ -1118,6 +1121,7 @@ interface ImpostorSelectionResult {
 
     const syncReport = ctrl.evictOutOfRange(camWorld, camFwd);
     const streamPromise = ctrl.update(camWorld, camFwd);
+    if (streamPromise && typeof streamPromise.catch === "function") streamPromise.catch(() => {});
 
     if (grid) {
       const cells = ctrl.getResidentCells();

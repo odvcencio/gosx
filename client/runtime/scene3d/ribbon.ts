@@ -48,18 +48,23 @@ function sceneRibbonDepthState(mode: string): any {
 
 function sceneRibbonClamp01(value: number): number { return value < 0 ? 0 : value > 1 ? 1 : value; }
 
+const sceneRibbonColorCache = new Map<string, number[]>();
+
 // sceneRibbonColor reads "#rgb", "#rrggbb", "#rrggbbaa", rgb() and rgba(). Any
 // other text, including a color name, gives white.
 function sceneRibbonColor(text: any, out: number[]): number[] {
   out[0] = out[1] = out[2] = out[3] = 1;
   if (typeof text !== "string") return out;
   const s = text.trim();
+  const cached = sceneRibbonColorCache.get(s);
+  if (cached) { out[0] = cached[0]; out[1] = cached[1]; out[2] = cached[2]; out[3] = cached[3]; return out; }
   if (s.charCodeAt(0) === 35) {
     const hex = s.slice(1);
     const full = hex.length === 3 || hex.length === 4 ? hex.split("").map(function(c: string) { return c + c; }).join("") : hex;
     if ((full.length === 6 || full.length === 8) && /^[0-9a-fA-F]+$/.test(full)) {
       for (let i = 0; i < full.length / 2; i++) out[i] = parseInt(full.substr(i * 2, 2), 16) / 255;
     }
+    sceneRibbonColorCache.set(s, out.slice());
     return out;
   }
   const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/i.exec(s);
@@ -67,6 +72,7 @@ function sceneRibbonColor(text: any, out: number[]): number[] {
     for (let i = 0; i < 3; i++) out[i] = sceneRibbonClamp01(Number(m[i + 1]) / 255);
     if (m[4] !== undefined) out[3] = sceneRibbonClamp01(m[4].endsWith("%") ? parseFloat(m[4]) / 100 : Number(m[4]));
   }
+  sceneRibbonColorCache.set(s, out.slice());
   return out;
 }
 
@@ -172,13 +178,15 @@ function sceneRibbonCapacity(ribbon: any): number {
 // the camera changed, and returns the CPU state. st.dirty says the vertices need
 // an upload.
 function sceneRibbonPrepare(st: any, ribbon: any, view: ArrayLike<number>, proj: ArrayLike<number>, height: number): any {
-  let moved = st.rev !== ribbon.rev || st.height !== height || st.widthMode !== ribbon.widthMode;
+  let moved = st.rev !== ribbon.rev || st.height !== height || st.widthMode !== ribbon.widthMode ||
+    st.headWidth !== ribbon.headWidth || st.tailWidth !== ribbon.tailWidth || st.headAlpha !== ribbon.headAlpha || st.tailAlpha !== ribbon.tailAlpha;
   if (!moved) {
     for (let i = 0; i < 16; i++) if (st.view[i] !== view[i] || st.proj[i] !== proj[i]) { moved = true; break; }
   }
   if (!moved) { sceneRibbonStats.skippedBuilds++; st.dirty = false; return st; }
   if (st.rev !== ribbon.rev) st.n = sceneRibbonDecodePoints(ribbon.points, ribbon.count, st.capacity, st.points, st.bytes);
   st.rev = ribbon.rev; st.height = height; st.widthMode = ribbon.widthMode;
+  st.headWidth = ribbon.headWidth; st.tailWidth = ribbon.tailWidth; st.headAlpha = ribbon.headAlpha; st.tailAlpha = ribbon.tailAlpha;
   for (let i = 0; i < 16; i++) { st.view[i] = view[i]; st.proj[i] = proj[i]; }
   st.vertexCount = sceneRibbonBuildStrip(st.points, st.n, ribbon, view, proj, height, st.vertices);
   st.dirty = true;

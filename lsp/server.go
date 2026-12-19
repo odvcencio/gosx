@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	textDocumentSyncFull = 1
-	maxLSPMessageBytes   = 32 << 20
+	textDocumentSyncFull        = 1
+	textDocumentSyncIncremental = 2
+	maxLSPMessageBytes          = 32 << 20
 )
 
 type request struct {
@@ -74,12 +75,37 @@ type didOpenParams struct {
 }
 
 type textChange struct {
-	Text string `json:"text"`
+	Range *Range `json:"range,omitempty"`
+	Text  string `json:"text"`
 }
 
 type didChangeParams struct {
 	TextDocument   versionedTextDocumentIdentifier `json:"textDocument"`
 	ContentChanges []textChange                    `json:"contentChanges"`
+}
+
+// applyTextChanges applies LSP content changes in order. Positions are UTF-16
+// code units, as required by LSP; a change without a range replaces the whole
+// document. hasSource prevents applying a ranged edit to an unknown document.
+// Invalid or out-of-bounds ranges reject the update without changing source.
+func applyTextChanges(source string, hasSource bool, changes []textChange) (string, bool) {
+	for _, change := range changes {
+		if change.Range == nil {
+			source, hasSource = change.Text, true
+			continue
+		}
+		if !hasSource {
+			return source, false
+		}
+		start := positionOffset(source, change.Range.Start)
+		end := positionOffset(source, change.Range.End)
+		if positionForOffset(source, start) != change.Range.Start ||
+			positionForOffset(source, end) != change.Range.End || start > end {
+			return source, false
+		}
+		source = source[:start] + change.Text + source[end:]
+	}
+	return source, hasSource
 }
 
 type didCloseParams struct {
@@ -229,7 +255,7 @@ func (s *server) handle(req request) error {
 				// too.
 				"textDocumentSync": map[string]any{
 					"openClose": true,
-					"change":    textDocumentSyncFull,
+					"change":    textDocumentSyncIncremental,
 					"save":      map[string]any{"includeText": false},
 				},
 				"documentFormattingProvider": true,
@@ -257,12 +283,17 @@ func (s *server) handle(req request) error {
 		if err := json.Unmarshal(req.Params, &params); err != nil {
 			return s.respondError(req.ID, -32602, err.Error())
 		}
-		if sellsp.IsSelena(params.TextDocument.URI) {
-			return s.publishSelena(params.TextDocument.URI, params.TextDocument.Text)
-		}
 		uri := params.TextDocument.URI
+		if sellsp.IsSelena(uri) {
+			s.docs[uri] = params.TextDocument.Text
+			return s.publishSelena(uri, params.TextDocument.Text)
+		}
 		if path, ok := goDocumentPath(uri); ok {
-			return s.updateGoBuffer(path, &params.TextDocument.Text)
+			if err := s.updateGoBuffer(path, &params.TextDocument.Text); err != nil {
+				return err
+			}
+			s.docs[uri] = params.TextDocument.Text
+			return nil
 		}
 		s.docs[uri] = params.TextDocument.Text
 		s.openSchemaDir(uri)
@@ -272,22 +303,28 @@ func (s *server) handle(req request) error {
 		if err := json.Unmarshal(req.Params, &params); err != nil {
 			return s.respondError(req.ID, -32602, err.Error())
 		}
-		if sellsp.IsSelena(params.TextDocument.URI) {
-			if len(params.ContentChanges) == 0 {
-				return nil
-			}
-			return s.publishSelena(params.TextDocument.URI, params.ContentChanges[len(params.ContentChanges)-1].Text)
+		if len(params.ContentChanges) == 0 {
+			return nil
 		}
-		if len(params.ContentChanges) > 0 {
-			uri := params.TextDocument.URI
-			text := params.ContentChanges[len(params.ContentChanges)-1].Text
-			if path, ok := goDocumentPath(uri); ok {
-				return s.updateGoBuffer(path, &text)
+		uri := params.TextDocument.URI
+		source, exists := s.docs[uri]
+		text, ok := applyTextChanges(source, exists, params.ContentChanges)
+		if !ok {
+			return nil
+		}
+		if sellsp.IsSelena(uri) {
+			s.docs[uri] = text
+			return s.publishSelena(uri, text)
+		}
+		if path, ok := goDocumentPath(uri); ok {
+			if err := s.updateGoBuffer(path, &text); err != nil {
+				return err
 			}
 			s.docs[uri] = text
-			return s.publishDiagnostics(uri)
+			return nil
 		}
-		return nil
+		s.docs[uri] = text
+		return s.publishDiagnostics(uri)
 	case "textDocument/didSave":
 		var params didSaveParams
 		if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -309,7 +346,11 @@ func (s *server) handle(req request) error {
 			if err := s.updateGoFile(path); err != nil {
 				return err
 			}
-			return s.updateGoBuffer(path, nil)
+			if err := s.updateGoBuffer(path, nil); err != nil {
+				return err
+			}
+			delete(s.docs, params.TextDocument.URI)
+			return nil
 		}
 		delete(s.docs, params.TextDocument.URI)
 		s.closeSchemaDir(params.TextDocument.URI)

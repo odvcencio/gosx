@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 
@@ -187,6 +188,54 @@ func objectComponentRangeOK(values []float64, object engine.RenderObject, compon
 	return start >= 0 && start <= end && end <= len(values)
 }
 
+// bytesHash64 returns a 4-lane FNV-1a hash of data. Each lane starts from
+// the FNV offset basis (advanced by the prime for distinct lane seeds) and
+// folds in one 8-byte little-endian word per 32-byte block; remaining words
+// cycle through the lanes and any tail bytes fold into the first lane.
+// The lanes are then combined in order together with the length, so a
+// change to any byte changes the result (up to FNV collision odds).
+func bytesHash64(data []byte) uint64 {
+	const (
+		fnvOffset64 = 14695981039346656037
+		fnvPrime64  = 1099511628211
+	)
+	h0 := uint64(fnvOffset64)
+	h1 := h0 * fnvPrime64
+	h2 := h1 * fnvPrime64
+	h3 := h2 * fnvPrime64
+	i := 0
+	for ; i+32 <= len(data); i += 32 {
+		h0 = (h0 ^ binary.LittleEndian.Uint64(data[i:i+8])) * fnvPrime64
+		h1 = (h1 ^ binary.LittleEndian.Uint64(data[i+8:i+16])) * fnvPrime64
+		h2 = (h2 ^ binary.LittleEndian.Uint64(data[i+16:i+24])) * fnvPrime64
+		h3 = (h3 ^ binary.LittleEndian.Uint64(data[i+24:i+32])) * fnvPrime64
+	}
+	lane := 0
+	for ; i+8 <= len(data); i += 8 {
+		word := binary.LittleEndian.Uint64(data[i : i+8])
+		switch lane {
+		case 0:
+			h0 = (h0 ^ word) * fnvPrime64
+		case 1:
+			h1 = (h1 ^ word) * fnvPrime64
+		case 2:
+			h2 = (h2 ^ word) * fnvPrime64
+		default:
+			h3 = (h3 ^ word) * fnvPrime64
+		}
+		lane++
+	}
+	for _, b := range data[i:] {
+		h0 = (h0 ^ uint64(b)) * fnvPrime64
+	}
+	h := h0
+	h = (h ^ h1) * fnvPrime64
+	h = (h ^ h2) * fnvPrime64
+	h = (h ^ h3) * fnvPrime64
+	h = (h ^ uint64(len(data))) * fnvPrime64
+	return h
+}
+
 func (r *Renderer) ensureObjectMeshResources(key string, index int, b engine.RenderBundle, object engine.RenderObject) (*objectMeshResources, error) {
 	positions := objectPositionBytes(b, object)
 	colors := objectColorBytes(b, object)
@@ -202,11 +251,28 @@ func (r *Renderer) ensureObjectMeshResources(key string, index int, b engine.Ren
 		cached.normalLen == len(normals) &&
 		cached.uvLen == len(uvs) &&
 		cached.instanceLen == len(instance) {
-		r.device.Queue().WriteBuffer(cached.positions, 0, positions)
-		r.device.Queue().WriteBuffer(cached.colors, 0, colors)
-		r.device.Queue().WriteBuffer(cached.normals, 0, normals)
-		r.device.Queue().WriteBuffer(cached.uvs, 0, uvs)
-		r.device.Queue().WriteBuffer(cached.instance, 0, instance)
+		posH, colH, normH, uvH, instH := bytesHash64(positions), bytesHash64(colors), bytesHash64(normals), bytesHash64(uvs), bytesHash64(instance)
+		if !cached.haveHashes || cached.posHash != posH {
+			r.device.Queue().WriteBuffer(cached.positions, 0, positions)
+		}
+		if !cached.haveHashes || cached.colorHash != colH {
+			r.device.Queue().WriteBuffer(cached.colors, 0, colors)
+		}
+		if !cached.haveHashes || cached.normalHash != normH {
+			r.device.Queue().WriteBuffer(cached.normals, 0, normals)
+		}
+		if !cached.haveHashes || cached.uvHash != uvH {
+			r.device.Queue().WriteBuffer(cached.uvs, 0, uvs)
+		}
+		if !cached.haveHashes || cached.instanceHash != instH {
+			r.device.Queue().WriteBuffer(cached.instance, 0, instance)
+		}
+		cached.posHash = posH
+		cached.colorHash = colH
+		cached.normalHash = normH
+		cached.uvHash = uvH
+		cached.instanceHash = instH
+		cached.haveHashes = true
 		cached.vertexCount = object.VertexCount
 		return cached, nil
 	}
@@ -244,17 +310,23 @@ func (r *Renderer) ensureObjectMeshResources(key string, index int, b engine.Ren
 		return nil, err
 	}
 	res := &objectMeshResources{
-		positions:   posBuf,
-		colors:      colorBuf,
-		normals:     normalBuf,
-		uvs:         uvBuf,
-		instance:    instanceBuf,
-		positionLen: len(positions),
-		colorLen:    len(colors),
-		normalLen:   len(normals),
-		uvLen:       len(uvs),
-		instanceLen: len(instance),
-		vertexCount: object.VertexCount,
+		positions:    posBuf,
+		colors:       colorBuf,
+		normals:      normalBuf,
+		uvs:          uvBuf,
+		instance:     instanceBuf,
+		positionLen:  len(positions),
+		colorLen:     len(colors),
+		normalLen:    len(normals),
+		uvLen:        len(uvs),
+		instanceLen:  len(instance),
+		vertexCount:  object.VertexCount,
+		posHash:      bytesHash64(positions),
+		colorHash:    bytesHash64(colors),
+		normalHash:   bytesHash64(normals),
+		uvHash:       bytesHash64(uvs),
+		instanceHash: bytesHash64(instance),
+		haveHashes:   true,
 	}
 	r.objectMeshCache[key] = res
 	return res, nil

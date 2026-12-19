@@ -190,7 +190,9 @@ interface ElioSynthMaterialsResult {
     "struct SynthUniforms {",
     "    dims: vec4u,",       // x=w, y=h, z=opCount, w=tileable
     "    slots: vec4u,",      // x=heightSlot, y=albedoSlot, z=metalSlot, w=seed
-    "    derivation: vec4f,", // x=normalStrength, y=rMin, z=rMax, w=metalVal
+    "    derivation: vec4f,", // x=normalStrength, y=rMin, z=rMax
+    "    metalnessValue: f32,",
+    "    aoStrength: f32,",
     "};",
     "@group(0) @binding(0) var<uniform> u: SynthUniforms;",
     "@group(0) @binding(1) var<storage, read> ops: array<SynthOp>;",
@@ -280,7 +282,7 @@ interface ElioSynthMaterialsResult {
     "        regs[i] = res;",
     "    }",
     "    let hVal = regs[u.slots.x].x;",
-    "    let metal = select(u.derivation.w, regs[u.slots.z].x, u.slots.z < 64u);",
+    "    let metal = select(u.metalnessValue, regs[u.slots.z].x, u.slots.z < 64u);",
     "    textureStore(outHeight, vec2i(gid.xy), vec4f(hVal, metal, 0.0, 1.0));",
     "    textureStore(outAlbedo, vec2i(gid.xy), clamp(regs[u.slots.y], vec4f(0.0), vec4f(1.0)));",
     "}",
@@ -290,7 +292,9 @@ interface ElioSynthMaterialsResult {
     "struct SynthUniforms {",
     "    dims: vec4u,",
     "    slots: vec4u,",
-    "    derivation: vec4f,", // x=normalStrength, y=rMin, z=rMax, w=aoStrength
+    "    derivation: vec4f,",
+    "    metalnessValue: f32,",
+    "    aoStrength: f32,",
     "};",
     "@group(0) @binding(0) var<uniform> u: SynthUniforms;",
     "@group(0) @binding(1) var inHeight: texture_2d<f32>;",
@@ -311,7 +315,7 @@ interface ElioSynthMaterialsResult {
     "    let n = normalize(vec3f((hL - hR) * u.derivation.x, (hD - hU) * u.derivation.x, 1.0));",
     "    textureStore(outNormal, p, vec4f(n * 0.5 + 0.5, 1.0));",
     "    let hAvg = 0.25 * (loadH(p + vec2i(4, 0)).x + loadH(p + vec2i(-4, 0)).x + loadH(p + vec2i(0, 4)).x + loadH(p + vec2i(0, -4)).x);",
-    "    let ao = clamp(1.0 - max(0.0, hAvg - c.x) * u.derivation.w * 4.0, 0.0, 1.0);",
+    "    let ao = clamp(1.0 - max(0.0, hAvg - c.x) * u.aoStrength * 4.0, 0.0, 1.0);",
     "    let slope = clamp(1.0 - n.z, 0.0, 1.0);",
     "    let rough = clamp(u.derivation.y + (1.0 - c.x) * (u.derivation.z - u.derivation.y) * 0.75 + slope * 0.25, 0.0, 1.0);",
     "    textureStore(outORM, p, vec4f(ao, rough, clamp(c.y, 0.0, 1.0), 1.0));",
@@ -652,13 +656,13 @@ interface ElioSynthMaterialsResult {
       const [width, height] = r.resolution;
       const wantMips = Boolean(opts.generateMipmaps ?? defaultOpts.generateMipmaps);
       const mipLevelCount = wantMips ? Math.floor(Math.log2(Math.max(width, height))) + 1 : 1;
-      const uniformBuf = device.createBuffer({ label: prefix + compiled.key + "-uniforms", size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const uniformBuf = device.createBuffer({ label: prefix + compiled.key + "-uniforms", size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       const opStorageBuf = device.createBuffer({ label: prefix + compiled.key + "-ops", size: compiled.opBuffer.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
       owned.add(uniformBuf);
       owned.add(opStorageBuf);
       device.queue.writeBuffer(opStorageBuf, 0, compiled.opBuffer);
 
-      const uArr = new ArrayBuffer(48);
+      const uArr = new ArrayBuffer(64);
       const u32 = new Uint32Array(uArr);
       const f32 = new Float32Array(uArr);
       u32[0] = width >>> 0;
@@ -673,6 +677,8 @@ interface ElioSynthMaterialsResult {
       f32[9] = r.outputs.roughnessRange?.[0] ?? 0.35;
       f32[10] = r.outputs.roughnessRange?.[1] ?? 0.85;
       f32[11] = r.outputs.aoStrength ?? 0.75;
+      f32[12] = r.outputs.metalnessValue ?? 0.0;
+      f32[13] = r.outputs.aoStrength ?? 0.75;
       device.queue.writeBuffer(uniformBuf, 0, uArr);
 
       const STORAGE_TEX = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;

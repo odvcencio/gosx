@@ -142,14 +142,14 @@
     table = table || gpuStates;
     var k = owner || (device && device.owner) || device;
     var g = table.get(k);
-    if (!g) { g = { modules: Object.create(null), buffers: new Map() }; table.set(k, g); }
+    if (!g) { g = { modules: Object.create(null), buffers: new WeakMap(), owned: new Set() }; table.set(k, g); }
     return g;
   }
 
   function disposeGPUState(ownerOrDevice: any, table: any): void {
     var g = table.get(ownerOrDevice);
     if (!g) return;
-    g.buffers.forEach(function (entry: any) { entry.buffer.destroy(); });
+    g.owned.forEach(function (buffer: any) { buffer.destroy(); });
     table.delete(ownerOrDevice);
   }
 
@@ -160,14 +160,20 @@
     var table = color ? colorGpuStates : gpuStates;
     var g = gpuState(device, owner, table);
     var bytes = Math.max(16, count * width * 4);
-    var entry = g.buffers.get(obj.id || obj);
+    var entry = g.buffers.get(data);
+    var revision = obj.revision === undefined ? (data.revision || 0) : obj.revision;
     if (!entry || entry.size < bytes) {
-      if (entry) entry.buffer.destroy();
+      if (entry) { entry.buffer.destroy(); g.owned.delete(entry.buffer); }
       var prefix = color ? "color0-" : "uv1-";
-      entry = { size: bytes, buffer: device.createBuffer({ label: prefix + (obj.id || "mesh"), size: bytes, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) };
-      g.buffers.set(obj.id || obj, entry);
+      entry = { size: bytes, revision: null, count: 0, buffer: device.createBuffer({ label: prefix + (obj.id || "mesh"), size: bytes, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) };
+      g.buffers.set(data, entry);
+      g.owned.add(entry.buffer);
     }
-    device.queue.writeBuffer(entry.buffer, 0, data.subarray(0, count * width));
+    if (entry.revision !== revision || entry.count !== count) {
+      device.queue.writeBuffer(entry.buffer, 0, data.subarray(0, count * width));
+      entry.revision = revision;
+      entry.count = count;
+    }
     return entry.buffer;
   }
 
@@ -197,7 +203,6 @@
     { arrayStride: 16, stepMode: "vertex", attributes: [{ format: "float32x4", offset: 0, shaderLocation: 5 }] },
     gpuLayout[4],
   ]);
-
 
   uv1.wgslVertex = wgslVertex;
   uv1.wgslSkinnedVertex = wgslSkinnedVertex;
@@ -289,7 +294,6 @@
   function colorVarying(src: string): string {
     return src.replace(/(struct VertexOutput\s*\{[^}]*)(\})/, "$1    @location(7) color0: vec4f,\n$2");
   }
-
   var color0: any = {
     failed: false,
     gpuFailed: false,

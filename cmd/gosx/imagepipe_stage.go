@@ -5,8 +5,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 
 	"m31labs.dev/gosx/buildmanifest"
 	"m31labs.dev/gosx/imagepipe"
@@ -93,7 +95,8 @@ func stageImageVariantsFromPublicDir(publicDir, distDir string) ([]buildmanifest
 
 	candidates := server.AutoImageWidths(0)
 
-	var assets []buildmanifest.ImageAsset
+	type imageJob struct{ path, source, ext string }
+	var jobs []imageJob
 	walkErr := filepath.WalkDir(publicDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -115,21 +118,45 @@ func stageImageVariantsFromPublicDir(publicDir, distDir string) ([]buildmanifest
 		}
 		source := "/" + filepath.ToSlash(rel)
 
-		asset, ok, procErr := processImagePipeSource(path, source, ext, imagesDir, candidates)
-		if procErr != nil {
-			fmt.Fprintf(os.Stderr, "    Images: skip %s (%v)\n", source, procErr)
-			return nil
-		}
-		if !ok {
-			return nil
-		}
-		assets = append(assets, asset)
+		jobs = append(jobs, imageJob{path, source, ext})
 		return nil
 	})
 	if walkErr != nil {
 		return nil, fmt.Errorf("walk public images: %w", walkErr)
 	}
-
+	type imageResult struct {
+		asset buildmanifest.ImageAsset
+		ok    bool
+		err   error
+	}
+	results := make([]imageResult, len(jobs))
+	workers := min(max(runtime.GOMAXPROCS(0), 1), len(jobs))
+	work := make(chan int)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range work {
+				job := jobs[i]
+				asset, ok, err := processImagePipeSource(job.path, job.source, job.ext, imagesDir, candidates)
+				results[i] = imageResult{asset, ok, err}
+			}
+		}()
+	}
+	for i := range jobs {
+		work <- i
+	}
+	close(work)
+	wg.Wait()
+	var assets []buildmanifest.ImageAsset
+	for i, result := range results {
+		if result.err != nil {
+			fmt.Fprintf(os.Stderr, "    Images: skip %s (%v)\n", jobs[i].source, result.err)
+		} else if result.ok {
+			assets = append(assets, result.asset)
+		}
+	}
 	sort.Slice(assets, func(i, j int) bool { return assets[i].Source < assets[j].Source })
 	return assets, nil
 }

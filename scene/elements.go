@@ -112,6 +112,12 @@ type SpriteElementProps struct {
 	Sprite    IRSpriteNode
 }
 
+type SplatElementProps struct {
+	ID        string
+	Transform IRTransform
+	Splat     IRSplatNode
+}
+
 type LabelElementProps struct {
 	ID        string
 	Transform IRTransform
@@ -254,6 +260,10 @@ func LowerSprite(props SpriteElementProps) IRNode {
 		Transform: props.Transform,
 		Sprite:    &props.Sprite,
 	}
+}
+
+func LowerSplat(props SplatElementProps) IRNode {
+	return IRNode{Kind: "splat", ID: strings.TrimSpace(props.ID), Transform: props.Transform, Splat: &props.Splat}
 }
 
 func LowerLabel(props LabelElementProps) IRNode {

@@ -147,10 +147,7 @@ func DirectionToFace(d Vec3) (face int, s, t float64) {
 	return face, 0.5 * (u/major + 1), 0.5 * (v/major + 1)
 }
 
-// Sample reads the cubemap with bilinear filtering inside the selected face.
-// The filter clamps at the face border, so a seam texel blends with its own
-// face instead of the neighbouring face. The error stays below one texel and
-// disappears as the face size grows.
+// Sample reads the cubemap with bilinear filtering across face boundaries.
 func (c *Cube) Sample(d Vec3) Vec3 {
 	face, s, t := DirectionToFace(d)
 	return c.sampleFace(face, s, t)
@@ -164,16 +161,47 @@ func (c *Cube) sampleFace(face int, s, t float64) Vec3 {
 	y0 := int(math.Floor(y))
 	fx := x - float64(x0)
 	fy := y - float64(y0)
-	x1, y1 := clampInt(x0+1, size), clampInt(y0+1, size)
-	x0, y0 = clampInt(x0, size), clampInt(y0, size)
 
-	c00 := c.Get(face, x0, y0)
-	c10 := c.Get(face, x1, y0)
-	c01 := c.Get(face, x0, y1)
-	c11 := c.Get(face, x1, y1)
+	// Reproject taps outside this face onto their adjacent face rather than
+	// clamping them to the edge. This keeps bilinear filtering continuous at seams.
+	sampleTap := func(ix, iy int) Vec3 {
+		if ix >= 0 && ix < size && iy >= 0 && iy < size {
+			return c.Get(face, ix, iy)
+		}
+		u := 2*(float64(ix)+0.5)/float64(size) - 1
+		v := 2*(float64(iy)+0.5)/float64(size) - 1
+		adjFace, adjS, adjT := DirectionToFace(faceVector(face, u, v))
+		adjX := clampInt(int(math.Floor(adjS*float64(size))), size)
+		adjY := clampInt(int(math.Floor(adjT*float64(size))), size)
+		return c.Get(adjFace, adjX, adjY)
+	}
+
+	c00 := sampleTap(x0, y0)
+	c10 := sampleTap(x0+1, y0)
+	c01 := sampleTap(x0, y0+1)
+	c11 := sampleTap(x0+1, y0+1)
 	top := c00.scale(1 - fx).add(c10.scale(fx))
 	bottom := c01.scale(1 - fx).add(c11.scale(fx))
 	return top.scale(1 - fy).add(bottom.scale(fy))
+}
+
+// cubeTexelSolidAngle returns the exact projected solid angle of one face texel.
+func cubeTexelSolidAngle(x, y, size int) float64 {
+	u0 := 2*float64(x)/float64(size) - 1
+	u1 := 2*float64(x+1)/float64(size) - 1
+	v0 := 2*float64(y)/float64(size) - 1
+	v1 := 2*float64(y+1)/float64(size) - 1
+	areaElement := func(u, v float64) float64 {
+		return math.Atan2(u*v, math.Sqrt(u*u+v*v+1))
+	}
+	return areaElement(u1, v1) - areaElement(u0, v1) - areaElement(u1, v0) + areaElement(u0, v0)
+}
+
+func cubeTexelSolidAngleForDirection(d Vec3, size int) float64 {
+	_, s, t := DirectionToFace(d)
+	x := clampInt(int(math.Floor(s*float64(size))), size)
+	y := clampInt(int(math.Floor(t*float64(size))), size)
+	return cubeTexelSolidAngle(x, y, size)
 }
 
 func clampInt(v, size int) int {
@@ -190,7 +218,7 @@ func clampInt(v, size int) int {
 // following level halves the edge length down to 1x1.
 type Chain []*Cube
 
-// BuildChain box-filters cube down to a 1x1 level and returns the chain.
+// BuildChain solid-angle-filters cube down to a 1x1 level and returns the chain.
 func BuildChain(cube *Cube) Chain {
 	chain := Chain{cube}
 	current := cube
@@ -199,11 +227,17 @@ func BuildChain(cube *Cube) Chain {
 		for face := 0; face < 6; face++ {
 			for y := 0; y < next.Size; y++ {
 				for x := 0; x < next.Size; x++ {
-					sum := current.Get(face, x*2, y*2).
-						add(current.Get(face, x*2+1, y*2)).
-						add(current.Get(face, x*2, y*2+1)).
-						add(current.Get(face, x*2+1, y*2+1))
-					next.Set(face, x, y, sum.scale(0.25))
+					var sum Vec3
+					var totalSolidAngle float64
+					for oy := 0; oy < 2; oy++ {
+						for ox := 0; ox < 2; ox++ {
+							sx, sy := x*2+ox, y*2+oy
+							weight := cubeTexelSolidAngle(sx, sy, current.Size)
+							sum = sum.add(current.Get(face, sx, sy).scale(weight))
+							totalSolidAngle += weight
+						}
+					}
+					next.Set(face, x, y, sum.scale(1/totalSolidAngle))
 				}
 			}
 		}
