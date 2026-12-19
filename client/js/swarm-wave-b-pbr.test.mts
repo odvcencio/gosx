@@ -17,22 +17,22 @@ const {
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
-function runTSInNewContext(code, globals = {}) {
+function runTSInNewContext(code: string, globals: Record<string, unknown> = {}) {
   const js = ts.transpileModule(code, {
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
   }).outputText;
   const ctx = vm.createContext({
     Math, Number, Array, Object, String, Boolean, JSON, Map, Set, WeakMap, Float32Array, Uint32Array, Uint8Array, ArrayBuffer,
     GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 8, RENDER_ATTACHMENT: 16 },
-    sceneNumber(v, d) { return typeof v === "number" && Number.isFinite(v) ? v : d; },
-    clamp01(v) { const n = Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0; },
+    sceneNumber(v: unknown, d: number) { return typeof v === "number" && Number.isFinite(v) ? v : d; },
+    clamp01(v: unknown) { const n = Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0; },
     ...globals,
   });
   vm.runInContext(js, ctx);
   return ctx;
 }
 
-function compileGLSLWithValidator(source, label) {
+function compileGLSLWithValidator(source: string, label: string) {
   const validator = "/usr/bin/glslangValidator";
   if (!fs.existsSync(validator)) return;
   const res = spawnSync(validator, ["--stdin", "-S", "frag"], {
@@ -42,7 +42,7 @@ function compileGLSLWithValidator(source, label) {
   assert.equal(res.status, 0, `${label} glslangValidator failed:\n${res.stdout}\n${res.stderr}`);
 }
 
-function buildMeshObj(api, id, mat) {
+function buildMeshObj(api: { normalizeSceneObject(input: object): any }, id: string, mat: Record<string, unknown>) {
   return api.normalizeSceneObject({
     id,
     kind: "mesh",
@@ -106,9 +106,9 @@ test("SCENE_PBR_FRAGMENT_SOURCE compiles cleanly in glslangValidator across defa
   const h = createWebGLRendererForPost({ fresh: true });
   try {
     const gl = h.canvas.getContext("webgl2");
-    const shaders = [];
+    const shaders: string[] = [];
     const origShaderSource = gl.shaderSource;
-    gl.shaderSource = function(shader, src) {
+    gl.shaderSource = function(shader: unknown, src: string) {
       if (typeof src === "string" && src.includes("gosxSetupLobes")) shaders.push(src);
       return origShaderSource.call(this, shader, src);
     };

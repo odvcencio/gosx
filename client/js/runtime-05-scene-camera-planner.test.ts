@@ -81,14 +81,15 @@ test("bootstrap Scene3D PBR view matrix matches scalar camera-local transform", 
   assert.equal(typeof api.scenePBRViewMatrix, "function");
   assert.equal(typeof api.sceneCameraLocalPoint, "function");
 
-  function transformPoint(matrix, point) {
+  type CameraPoint = { x: number; y: number; z: number };
+  function transformPoint(matrix: ArrayLike<number>, point: CameraPoint) {
     return {
       x: matrix[0] * point.x + matrix[4] * point.y + matrix[8] * point.z + matrix[12],
       y: matrix[1] * point.x + matrix[5] * point.y + matrix[9] * point.z + matrix[13],
       z: matrix[2] * point.x + matrix[6] * point.y + matrix[10] * point.z + matrix[14],
     };
   }
-  function assertClose(actual, expected, label) {
+  function assertClose(actual: CameraPoint, expected: CameraPoint, label: string) {
     assert.ok(Math.abs(actual.x - expected.x) < 1e-6, label + " x got " + actual.x + " want " + expected.x);
     assert.ok(Math.abs(actual.y - expected.y) < 1e-6, label + " y got " + actual.y + " want " + expected.y);
     assert.ok(Math.abs(actual.z - expected.z) < 1e-6, label + " z got " + actual.z + " want " + expected.z);
@@ -320,7 +321,7 @@ test("bootstrap Scene3D PBR cameraPos uniforms use world eye position", () => {
 test("bootstrap resolves Scene3D CSS custom properties in the planner", async () => {
   let computedStyleCalls = 0;
   const env = createContext({
-    getComputedStyle(element) {
+    getComputedStyle(element: { computedStyle?: Record<string, string> } | null) {
       computedStyleCalls += 1;
       return element && element.computedStyle ? element.computedStyle : {};
     },
@@ -455,7 +456,7 @@ test("bootstrap Scene3D cached planner keeps current mesh identities for crowd a
     count: 3, immutable: true, revision: 0,
     positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
   };
-  function mesh(id, renderPass, row) {
+  function mesh(id: string, renderPass: string, row: number) {
     return {
       id, kind: "mesh", materialIndex: 0, renderPass, vertexOffset: 0,
       vertexCount: 3, depthCenter: 4, directVertices: true,

@@ -32,7 +32,7 @@ const { readSceneRendererBackendSrc } = rendererSourceSet;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSource(name) {
+function readSource(name: string) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
@@ -90,7 +90,7 @@ function createContext() {
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   sandbox.__gosx_scene3d_api = {};
-  sandbox.setTimeout = (fn) => { fn(); return 0; };
+  sandbox.setTimeout = (fn: () => void) => { fn(); return 0; };
   sandbox.clearTimeout = () => {};
 
   const context = vm.createContext(sandbox);
@@ -163,7 +163,15 @@ test("a frozen object refuses the stamp and makes the frame ineligible", () => {
 
 // --- The recorder -----------------------------------------------------------
 
-function recordCalls(recorder, pipeline, group, buffer) {
+type DrawRecorder = {
+  setPipeline(pipeline: object): void;
+  setBindGroup(slot: number, group: object): void;
+  setVertexBuffer(slot: number, buffer: object, offset: number, size: number): void;
+  draw(count: number, instances?: number, first?: number, base?: number): void;
+  drawIndirect(buffer: object, offset: number): void;
+};
+
+function recordCalls(recorder: DrawRecorder, pipeline: object, group: object, buffer: object) {
   recorder.setPipeline(pipeline);
   recorder.setBindGroup(0, group);
   recorder.setVertexBuffer(0, buffer, 0, 48);
@@ -217,8 +225,8 @@ function cacheHarness() {
 
 // encode builds the stream a frame would produce. The `state` object lets a test
 // vary one determinant at a time.
-function encodeFrame(state) {
-  return function(target) {
+function encodeFrame(state: ReturnType<typeof baseState>) {
+  return function(target: DrawRecorder) {
     target.setPipeline(state.pipeline);
     target.setBindGroup(0, state.frame);
     target.setBindGroup(1, state.material);
@@ -227,7 +235,7 @@ function encodeFrame(state) {
   };
 }
 
-function baseState(objects) {
+function baseState(objects: ReturnType<typeof cacheHarness>["objects"]) {
   return {
     pipeline: objects.pipeline,
     frame: objects.frame,
@@ -242,7 +250,12 @@ function baseState(objects) {
 
 const LAYOUT = "bgra8unorm|depth24plus|1";
 
-function planTwice(cache, layout, state, mutate) {
+function planTwice(
+  cache: ReturnType<typeof cacheHarness>["cache"],
+  layout: string,
+  state: ReturnType<typeof baseState>,
+  mutate: ((state: ReturnType<typeof baseState>) => void) | null,
+) {
   const first = cache.plan(layout, encodeFrame(state));
   assert.equal(first.eligible, true);
   assert.equal(first.reusable, false, "the first frame has nothing to replay");
@@ -324,7 +337,7 @@ test("an extra draw forces a re-encode even when every earlier token matches", (
   const state = baseState(objects);
   cache.plan(LAYOUT, encodeFrame(state));
   cache.adopt(LAYOUT, { __kind: "renderBundle" });
-  const verdict = cache.plan(LAYOUT, (target) => {
+  const verdict = cache.plan(LAYOUT, (target: DrawRecorder) => {
     encodeFrame(state)(target);
     target.draw(6, 1, 0, 0);
   });
@@ -334,7 +347,7 @@ test("an extra draw forces a re-encode even when every earlier token matches", (
 test("a removed draw forces a re-encode", () => {
   const { cache, objects } = cacheHarness();
   const state = baseState(objects);
-  cache.plan(LAYOUT, (target) => {
+  cache.plan(LAYOUT, (target: DrawRecorder) => {
     encodeFrame(state)(target);
     target.draw(6, 1, 0, 0);
   });
@@ -401,7 +414,7 @@ test("the cache counts encodes and replays for the diagnostics", () => {
 test("an indirect draw replays while its argument buffer contents change", () => {
   const { cache } = cacheHarness();
   const args = { label: "indirect-args" };
-  const encode = (target) => {
+  const encode = (target: DrawRecorder) => {
     target.setPipeline({ label: "instanced" });
     target.setVertexBuffer(0, args, 0, 16);
     target.drawIndirect(args, 0);
@@ -410,7 +423,7 @@ test("an indirect draw replays while its argument buffer contents change", () =>
   // guarantee for an instanced mesh under GPU cull.
   const pipeline = { label: "instanced" };
   const buffer = { label: "survivors" };
-  const stable = (target) => {
+  const stable = (target: DrawRecorder) => {
     target.setPipeline(pipeline);
     target.setVertexBuffer(0, buffer, 0, 16);
     target.drawIndirect(args, 0);
@@ -420,7 +433,7 @@ test("an indirect draw replays while its argument buffer contents change", () =>
   cache.adopt(LAYOUT, { __kind: "renderBundle" });
   assert.equal(cache.plan(LAYOUT, stable).reusable, true);
   // A changed indirect OFFSET is a different draw and must invalidate.
-  const shifted = (target) => {
+  const shifted = (target: DrawRecorder) => {
     target.setPipeline(pipeline);
     target.setVertexBuffer(0, buffer, 0, 16);
     target.drawIndirect(args, 16);
@@ -480,7 +493,7 @@ test("a frame with nothing to draw reports nothing-to-bundle", () => {
 
 test("the dynamic-mesh scan covers all three passes", () => {
   const scene = api();
-  const isDynamic = (obj) => Boolean(obj && obj.dynamic);
+  const isDynamic = (obj: { dynamic?: boolean } | null) => Boolean(obj && obj.dynamic);
   for (const pass of ["opaque", "alpha", "additive"]) {
     const drawList = { opaque: [], alpha: [], additive: [] };
     drawList[pass] = [{}, { dynamic: true }];

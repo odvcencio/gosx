@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const ts = require("../runtime/node_modules/typescript");
 
-function loadSection(start, end, globals = {}) {
+function loadSection(start: string, end: string, globals: Record<string, unknown> = {}) {
   const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
   const source = readSceneRendererBackendSrc("webgpu");
   const first = source.indexOf(start), last = source.indexOf(end, first);
@@ -20,8 +20,8 @@ function loadSection(start, end, globals = {}) {
 }
 
 function encoderFixture() {
-  const calls = [];
-  const pass = { setPipeline(...args) { calls.push(["pipeline", ...args]); }, draw(...args) { calls.push(["draw", ...args]); }, end() { calls.push(["end"]); } };
+  const calls: unknown[][] = [];
+  const pass = { setPipeline(...args: unknown[]) { calls.push(["pipeline", ...args]); }, draw(...args: unknown[]) { calls.push(["draw", ...args]); }, end() { calls.push(["end"]); } };
   const encoder = { beginRenderPass() { return pass; }, finish() { return calls; } };
   const guard = { pending: 0, framePipelinesReady: false };
   return { calls, pass, encoder, guard };
@@ -151,7 +151,7 @@ test("the skin input buffer is exactly the packed size, so a player whose gear s
     GPUBufferUsage: { STORAGE: 1, COPY_DST: 2 },
     webGPUDirectAttribute: (obj, key) => obj.vertices[key],
     webGPUDefaultAttributeData: (_state, obj, key) => obj.vertices[key],
-    wgpuSameItems: (a, b) => a.length === b.length && a.every((item, i) => item === b[i]),
+    wgpuSameItems: (a: unknown[], b: unknown[]) => a.length === b.length && a.every((item, i) => item === b[i]),
     wgpuPackElioSkinVertices: (_key, _count, padded) => new Uint8Array(padded * 72),
     wgpuTrackedBufferSize: (buffer) => buffer.size,
     wgpuCreateTrackedBuffer: (state, _device, _usage, size) => { const buffer = { size, destroyed: false, destroy() { this.destroyed = true; } }; state.pointsEntryGPUBuffers.add(buffer); return buffer; },
