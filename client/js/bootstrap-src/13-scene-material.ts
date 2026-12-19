@@ -769,7 +769,8 @@
       sceneMaterialInputEqual(object.textureDescriptors, inputs[67]) &&
       sceneMaterialInputEqual(object.renderPass, inputs[68]) &&
       sceneMaterialInputEqual(object._blendModeDerived, inputs[69]) &&
-      sceneMaterialInputEqual(object._renderPassDerived, inputs[70]);
+      sceneMaterialInputEqual(object._renderPassDerived, inputs[70]) &&
+      sceneMaterialInputEqual(object._previousMaterial, inputs[71]);
   }
 
   // sceneNormalUVScale normalizes a normal-map UV scale (a tiling detail map)

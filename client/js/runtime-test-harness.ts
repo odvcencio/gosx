@@ -4432,6 +4432,13 @@ function makeFakeGPUDevice(options) {
           state.copyBufferToTextureCalls.push({ source, destination, size });
         },
         beginRenderPass(descriptor) {
+          if (descriptor && Array.isArray(descriptor.colorAttachments)) {
+            for (const attachment of descriptor.colorAttachments) {
+              if (attachment && attachment.loadOp !== undefined && attachment.loadOp !== "clear" && attachment.loadOp !== "load") {
+                throw new TypeError(`Invalid color attachment loadOp: ${String(attachment.loadOp)}`);
+              }
+            }
+          }
           const pass = makePass(descriptor, "render");
           state.renderPasses.push(pass);
           return pass;

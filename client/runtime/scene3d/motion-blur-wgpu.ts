@@ -217,7 +217,7 @@ fn cylinder(dist: f32, len: f32) -> f32 { return 1.0 - smoothstep(0.95 * len, 1.
     }
 
     function draw(encoder: any, label: string, target: any, pipe: any, group: any): void {
-      const pass = encoder.beginRenderPass({ label, colorAttachments: [{ view: target, loadOp: "dont-care", storeOp: "store" }] });
+      const pass = encoder.beginRenderPass({ label, colorAttachments: [{ view: target, loadOp: "clear", clearValue: { r: 0, g: 0, b: 0, a: 0 }, storeOp: "store" }] });
       pass.setPipeline(pipe); pass.setBindGroup(0, group); pass.draw(3); pass.end();
     }
 

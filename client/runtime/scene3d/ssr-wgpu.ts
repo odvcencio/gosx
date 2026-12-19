@@ -341,7 +341,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       traceParams[43] = o.normalRoughnessView ? 1.0 : 0.0;
       device.queue.writeBuffer(st.paramBuffer, 0, traceParams);
 
-      const tracePass = encoder.beginRenderPass({ label: "gosx-ssr-trace", colorAttachments: [{ view: st.hitView, loadOp: "dont-care", storeOp: "store" }] });
+      const tracePass = encoder.beginRenderPass({ label: "gosx-ssr-trace", colorAttachments: [{ view: st.hitView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } }] });
       tracePass.setPipeline(requirePipeline(st.tracePipeline));
       tracePass.setBindGroup(0, wgpuPostCachedBG(st.bgs, "t", device, st.traceLayout, [inputView, st.linearSampler, depthView, st.hizAllView, { buffer: st.paramBuffer }, nr]));
       tracePass.draw(3); tracePass.end();
@@ -351,7 +351,7 @@ function wgpuCreateSSR(resources: () => any, helpers?: any) {
       resolveParams[3] = sceneNumber(ef.roughnessLimit, 0.65);
       device.queue.writeBuffer(st.resolveParamBuffer, 0, resolveParams);
 
-      const resolvePass = encoder.beginRenderPass({ label: "gosx-ssr-resolve", colorAttachments: [{ view: outputView, loadOp: "dont-care", storeOp: "store" }] });
+      const resolvePass = encoder.beginRenderPass({ label: "gosx-ssr-resolve", colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
       resolvePass.setPipeline(requirePipeline(st.resolvePipeline));
       resolvePass.setBindGroup(0, wgpuPostCachedBG(st.bgs, "r", device, st.resolveLayout, [st.hitView, inputView, st.linearSampler, { buffer: st.resolveParamBuffer }]));
       resolvePass.draw(3); resolvePass.end();

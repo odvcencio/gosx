@@ -906,7 +906,7 @@ function wgpuCreateTemporalAA(resources: () => any) {
       if (!st.rcasBuffer) st.rcasBuffer = r.device.createBuffer({ label: "gosx-taa-rcas-params", size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       const rf = st.rcasFloats || (st.rcasFloats = new Float32Array(4)); rf[0] = Math.max(0, Math.min(1, sceneNumber(strength, 0.5))); rf[1] = Math.max(0, Math.min(1, sceneNumber(clampLimit, 0.25))); r.device.queue.writeBuffer(st.rcasBuffer, 0, rf);
       taaFullscreen(r, encoder, "gosx-taa-rcas", rp, [inputView, { buffer: st.rcasBuffer }],
-        [{ view: outputView, loadOp: "dont-care", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }]);
+        [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }]);
       return true;
     },
     capturePreviousSkins: function(encoder: any, objects: any[]) { taaCapturePreviousSkins(st, encoder, objects); },

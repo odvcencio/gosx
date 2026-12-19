@@ -56,8 +56,8 @@ const chain = scene => Array.from(scene.mount.__gosxScene3DState.postEffects, ef
 // line of that program's GLSL, so the lookup does not depend on creation order.
 const POST_MARKERS = {tone: "vec3 filmic(vec3 x)", fxaa: "float greenLuma(vec3 c)"};
 // Every post program a chain can hold here, for the ordered list of passes in a frame.
-const PASS_MARKERS = {tone: ["vec3 filmic(vec3 x)"], fxaa: ["float greenLuma(vec3 c)"], vignette: ["float vignette = 1.0 - smoothstep"],
-  colorGrade: ["uniform float u_saturation"], bloom: ["brightness > u_threshold", "uniform vec2 u_direction", "uniform sampler2D u_bloomTexture"],
+const PASS_MARKERS = {tone: ["vec3 filmic(vec3 x)"], fxaa: ["float greenLuma(vec3 c)"], vignette: ["length(v_uv - 0.5) * u_intensity"],
+  colorGrade: ["uniform float u_saturation"], bloom: [" > u_threshold ? ", "uniform vec2 u_direction", "uniform sampler2D u_bloomTexture"],
   atmosphere: ["float atmosphereHash"]};
 async function renderOneFrame(scene) {
   const first = scene.gl.ops.length;

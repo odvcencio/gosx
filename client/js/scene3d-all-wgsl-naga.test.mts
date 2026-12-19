@@ -482,11 +482,12 @@ function collectStandaloneAndModuleShaders(collected) {
       sys?.stepAndRender?.(dev.createCommandEncoder(), { colorView: dev.createTexture().createView(), depthView: dev.createTexture().createView(), width: 64, height: 64, viewProj: new Float32Array(16) });
       sys?.dispose?.();
     });
-    invokeController("__gosx_scene3d_smaa_api", (api, dev) => {
-      const s = api.create?.(dev, "bgra8unorm");
-      s?.prepare?.();
-      s?.dispose?.();
-    });
+    if (file === "smaa-wgpu.ts") {
+      const wgsl = windowObj.__gosx_scene3d_smaa_api.wgsl;
+      pushCode("smaa-edges", `${wgsl.vertex}\n${wgsl.edges}`);
+      pushCode("smaa-weights", `${wgsl.vertex}\n${wgsl.weights}`);
+      pushCode("smaa-blend", `${wgsl.vertex}\n${wgsl.blend}`);
+    }
     invokeController("__gosx_scene3d_depthfx_api", (api, dev) => {
       api.createDecalPass?.(dev, "rgba16float");
       api.createMotionBlurPass?.(dev, "rgba16float");
@@ -621,6 +622,12 @@ test("all Scene3D WGSL shaders validate cleanly with Naga", (t) => {
 
   const collected = [];
   const scannedFiles = collectStandaloneAndModuleShaders(collected);
+  for (const label of ["smaa-edges", "smaa-weights", "smaa-blend"]) {
+    const shader = collected.find((entry) => entry.origin === "smaa-wgpu.ts" && entry.label === label);
+    assert.ok(shader, `expected ${label} shader to be collected`);
+    assert.match(shader.code, /@vertex\s+fn\s+vertexMain\b/);
+    assert.match(shader.code, /@fragment\s+fn\s+fragmentMain\b/);
+  }
   const backend = collectGovernedWebGPUBackendShaders(collected);
   collectBatch1ShaderVariants(collected, backend);
   // Validate every native artifact too, including kernels not collected by a

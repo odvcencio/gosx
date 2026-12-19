@@ -193,8 +193,8 @@ test("gpu-driven: shadow lights cull casters and draw from their own slot", asyn
   const fake = harness.fake;
   const before = fake.state.submitCount;
   await renderFrames(harness, api, state, 1);
-  assert.equal(fake.state.submitCount - before, 3,
-    "camera cull, joint crowd and light cull, then the timed frame");
+  assert.equal(fake.state.submitCount - before, 2,
+    "shared camera and light cull, then the timed frame");
   const culls = cullPasses(fake);
   assert.equal(culls.length, 2, "camera + one shadow light");
   const shadow = shadowPasses(fake).find((pass) => pass.drawIndirects.length > 0);

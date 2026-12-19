@@ -347,6 +347,45 @@ for (const compiled of [false, true]) {
   });
 }
 
+test("instanced detail meshes wait for parallel linking before binding and drawing", t => {
+  const h = parallelRendererHarness();
+  t.after(() => h.renderer.dispose());
+  h.setComplete(true);
+  h.raf.flush(16);
+  h.setComplete(false);
+  const api = h.env.context.__gosx_scene3d_api;
+  const objects = [{ id: "detail-material", kind: "mesh", color: "red", detail: { ground: { albedo: "/sand.png", scale: 3 } }, vertices: {
+    count: 3, positions: [-1,-1,0,1,-1,0,0,1,0], normals: [0,0,1,0,0,1,0,0,1], uvs: [0,0,1,0,0.5,1],
+  } }];
+  const bundle = api.createSceneRenderBundle(64,64,"#000000",{x:0,y:0,z:5,fov:60,near:0.1,far:100},objects,[],[],[],[],{},0,[],[],[],[],[],0,false);
+  bundle.instancedMeshes = [{
+    id: "detail-instance", kind: "box", count: 1, materialIndex: 0,
+    transforms: new (vm.runInContext("Float32Array", h.env.context))([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]),
+  }];
+  const used = [], draws = [];
+  const useProgram = h.gl.useProgram.bind(h.gl);
+  h.gl.useProgram = program => { used.push(program); return useProgram(program); };
+  for (const name of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced"]) {
+    const draw = h.gl[name].bind(h.gl);
+    h.gl[name] = (...args) => { draws.push(h.gl._activeProgram); return draw(...args); };
+  }
+  assert.doesNotThrow(() => h.renderer.render(bundle, { width: 64, height: 64 }));
+  h.setComplete(true);
+  h.raf.flush(32);
+  h.setComplete(false);
+  assert.doesNotThrow(() => h.renderer.render(bundle, { width: 64, height: 64 }));
+  const program = h.gl.programs.find(program => program.attached.some(shader =>
+    shader.source.includes("DetailResult detailResult = detailApply") && shader.source.includes("a_instanceMatrix")));
+  assert.ok(program, "the detailed instanced mesh submits its shader");
+  assert.ok(!used.includes(program), "an unfinished detail instanced shader is never bound");
+  assert.ok(!draws.includes(program), "an unfinished detail instanced shader never draws");
+  h.setComplete(true);
+  h.raf.flush(48);
+  assert.doesNotThrow(() => h.renderer.render(bundle, { width: 64, height: 64 }));
+  assert.ok(used.includes(program), "the instanced shader is bound after linking");
+  assert.ok(draws.includes(program), "the instanced mesh draws after linking");
+});
+
 test("detail meshes wait for parallel linking before uploading lights and drawing", t => {
   const h = parallelRendererHarness();
   t.after(() => h.renderer.dispose());

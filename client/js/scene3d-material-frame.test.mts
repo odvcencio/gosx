@@ -444,11 +444,14 @@ test('material membership retains unused layouts, drops removed signatures and e
     c.webGPUSweepMaterialFrame(f, new Set());
   };
   prep([a, b]);
-  const keys = [...f.groupKeys[0]];
-  for (const key of keys) f.resources.set(key, {owner: {}, seenEpoch: 1});
-  const membership = f.activeKeys;
+  const groupKeys = f.groupKeys;
+  const signature = f.signatures[0];
+  const record = f.groupKeys.get(signature);
+  assert.equal(record.slots.length, 4);
+  for (const key of record.slots) f.resources.set(key, {owner: {}, seenEpoch: 1});
   prep([a, b]);
-  assert.equal(f.activeKeys, membership);
+  assert.equal(f.groupKeys, groupKeys);
+  assert.equal(f.groupKeys.get(signature), record);
   assert.equal(f.resources.size, 4);
   prep([b, a, a]);
   assert.equal(f.resources.size, 4);

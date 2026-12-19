@@ -150,7 +150,7 @@ function wgpuCreateGTAO(resources: () => any, helpers?: any) {
       const tbg = wgpuPostCachedBG(bgs, "t", device, tl, [av, hv[hi], ls, { buffer: tb }]);
       const dbg = wgpuPostCachedBG(bgs, "d", device, dl, [hv[historyOut], inputView, ls, { buffer: db }]);
       const runPass = (label: string, pipe: any, bg: any, view: any) => {
-        const pass = encoder.beginRenderPass({ label, colorAttachments: [{ view, loadOp: "dont-care", storeOp: "store" }] });
+        const pass = encoder.beginRenderPass({ label, colorAttachments: [{ view, loadOp: "clear", storeOp: "store", clearValue: { r: 1, g: 1, b: 0, a: 1 } }] });
         pass.setPipeline(reqPipe(pipe)); pass.setBindGroup(0, bg); pass.draw(3); pass.end();
       };
       runPass("gosx-gtao-integrate", ip, ibg, av);

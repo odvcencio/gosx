@@ -9851,7 +9851,7 @@
       }
 
       var ip = ensureInstancedProgram();
-      if (!ip) return;
+      if (!scenePBRPassReady(gl, ip)) return;
 
       gl.useProgram(ip.program);
 
@@ -9894,7 +9894,7 @@
         var surfaceIP = sceneWebGLSelenaSurfaceProgram(gl, selenaSurfacePrograms, mat, "instanced");
         if (surfaceIP === false) continue;
         ip = surfaceIP || selectInstancedDetailLobeProgram(mat);
-        if (!ip) continue;
+        if (!scenePBRPassReady(gl, ip)) continue;
         gl.useProgram(ip.program); uploadInstancedFrame(ip); sceneWebGLSafeBindProgramUBOs(gl, ip.program);
         gl.depthMask(sceneTransmissionDepthWrite(mesh, mat, renderPass === "opaque"));
         uploadPBRMaterial(ip.program, ip.uniforms, mat, mesh.materialIndex); sceneWebGLWindUpload(gl, ip, mesh.wind);

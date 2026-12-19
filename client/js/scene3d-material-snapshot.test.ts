@@ -29,6 +29,13 @@ test("sceneObjectMaterialProfile revalidates a rev-bumped successor by deep equa
 
   const matchStart = source.indexOf("function sceneObjectMaterialInputsMatch(");
   assert.notEqual(matchStart, -1, "sceneObjectMaterialInputsMatch declaration not found");
+  const keysStart = source.indexOf("const sceneObjectMaterialInputKeys =");
+  assert.notEqual(keysStart, -1, "sceneObjectMaterialInputKeys declaration not found");
+  assert.ok(keysStart < matchStart, "sceneObjectMaterialInputKeys must precede the matcher");
+  const keysEnd = source.indexOf("];", keysStart);
+  assert.notEqual(keysEnd, -1, "sceneObjectMaterialInputKeys array terminator not found");
+  const extractedKeys = source.slice(keysStart, keysEnd + 2).trimEnd();
+
   const matchNextStart = source.indexOf("\n  function ", matchStart);
   assert.notEqual(matchNextStart, -1, "following declaration not found");
   const extractedMatch = source.slice(matchStart, matchNextStart).trimEnd();
@@ -39,15 +46,17 @@ test("sceneObjectMaterialProfile revalidates a rev-bumped successor by deep equa
     sceneLastMaterialProfileEntryRef: null,
     sceneObjectMaterialProfiles: profiles,
     sceneMaterialProfileRegistryVersion: 7,
-    sceneObjectMaterialInputKeys: ["customUniforms"],
     normalizeSceneMaterialKind: (kind: unknown) => {
       throw new Error(`scene-material-cache-miss:${String(kind)}`);
     },
   };
   vm.runInNewContext(
-    `${extractedMatch}\n${extractedProfile}\n;globalThis.sceneObjectMaterialProfile = sceneObjectMaterialProfile;`,
+    `${extractedKeys}\n${extractedMatch}\n${extractedProfile}\n` +
+      `;globalThis.sceneObjectMaterialInputKeys = sceneObjectMaterialInputKeys;` +
+      `globalThis.sceneObjectMaterialProfile = sceneObjectMaterialProfile;`,
     profileContext,
   );
+  const sceneObjectMaterialInputKeys = profileContext.sceneObjectMaterialInputKeys as string[];
   const sceneObjectMaterialProfile = profileContext.sceneObjectMaterialProfile as (
     material: unknown,
   ) => unknown;
@@ -56,7 +65,13 @@ test("sceneObjectMaterialProfile revalidates a rev-bumped successor by deep equa
   type Uniforms = { uColor: number[]; nested: { values: number[] } };
   const uniforms: Uniforms = { uColor: [0.25, 0.5, 1], nested: { values: [1, 2, 3] } };
   const marker = { id: "cached-profile" };
-  const seededInputs = deepFreeze([structuredClone(uniforms)]);
+  const snapshotInputs = (value: Uniforms) =>
+    deepFreeze(
+      sceneObjectMaterialInputKeys.map((key) =>
+        key === "customUniforms" ? structuredClone(value) : undefined,
+      ),
+    ) as unknown[];
+  const seededInputs = snapshotInputs(uniforms);
   const seededEntry = Object.freeze({
     registryVersion: 7,
     rev: 1,
@@ -115,7 +130,7 @@ test("sceneObjectMaterialProfile revalidates a rev-bumped successor by deep equa
     Object.freeze({
       registryVersion: 7,
       rev: 1,
-      inputs: deepFreeze([structuredClone(uniforms)]),
+      inputs: snapshotInputs(uniforms),
       profile: marker,
     }),
   );

@@ -132,11 +132,11 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   // Reviewed S3D-50 base: gosxLastDiffuseAlbedo output and MRT normal-albedo entrypoints leave detail splice points unchanged.
   // Wave 4A: height-correlated Smith GGX BRDF, ortho PCSS + rotated shadow disk, equirect V-coord fix, early alpha-cutoff discard, unlit sRGB encode, hemisphere specular fallback, and frosted transmission env LOD.
   // Wave 5: post-normal-map gosxSpecularRoughness and high-gloss distributionGGX.
-  // The reviewed BRDF/cascade update is pixel-equivalent; keep the WebGPU digest pinned while checking its generic cascade defaults explicitly.
+  // The nil-detail digest covers the combined WebGPU shadow PCSS changes and local optimized GGX, sheen, and 4-tap hard cascade.
   // Wave 6: remove dead shadowAtlasParaboloid branch from embedded WGSL_SHADOW_ATLAS_SAMPLE (point lights always use cube-face tiles).
   // Wave 9: PCSS blocker search and rotated 12-tap Vogel-disk PCF in WGSL_SHADOW_ATLAS_SAMPLE.
   // Wave 10: horizon aerial blending and shared WebGPU BRDF/shadow refinements.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "9332b4a60d11318bd7d1a65c987b4834cbe238988b20197998e965d0162808b2");
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "40529d7a1897ed61212a8bcd775ca4aa97d43dc03bcf3089d69313650ac1787e");
   assert.ok(base.includes("const gosxHardCascadePair: bool = false;"));
   for (const offset of [0, 1, 2, 3]) assert.ok(base.includes(`kShadowHard4[${offset}]`));
   const shader = c.sceneWebGPUDetailFragment(base, true);

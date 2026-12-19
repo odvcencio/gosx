@@ -231,7 +231,7 @@ const VOL_EXTRA_FLOATS = 24;
         if (disposed || !encoder || !inputView || !depthView || !outputView || !intV) return false;
         const device = resolveDevice();
         ensureComp(device, compOpts?.outputFormat || "rgba16float");
-        const pass = encoder.beginRenderPass({ label: prefix + "composite", colorAttachments: [{ view: outputView, loadOp: "dont-care", storeOp: "store" }] });
+        const pass = encoder.beginRenderPass({ label: prefix + "composite", colorAttachments: [{ view: outputView, loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
         pass.setPipeline(cP);
         pass.setBindGroup(0, volBindGroup(device, bgC, cL, [pBuf, inputView, depthView, intV, lSamp], pBuf, lBuf));
         pass.draw(3); pass.end();
