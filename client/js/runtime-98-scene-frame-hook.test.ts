@@ -200,3 +200,52 @@ test("the bundle build reuses a typed array only when its values are unchanged",
   const b = buildBaked(api, bakedScene(api, 0));
   assert.notEqual(a.worldMeshPositions, b.worldMeshPositions);
 });
+
+test("camera pans reuse mounted static meshes and never swallow a coalesced update", async () => {
+  const { mountScene } = require("./runtime-camera-test-helpers.ts");
+  let raf: any;
+  const mesh = {
+    id: "fixed", kind: "mesh", static: true, wireframe: false, unlit: true, pickable: false,
+    vertices: {
+      count: 3, immutable: true, revision: 0,
+      positions: [-1,-1,0, 1,-1,0, 0,1,0], normals: [0,0,1, 0,0,1, 0,0,1],
+      uvs: [0,0, 1,0, .5,1], tangents: [1,0,0,1, 1,0,0,1, 1,0,0,1],
+    },
+  };
+  const { mounted, env } = await mountScene({ scene: { objects: [mesh] } },
+    { enableWebGL: false, enableWebGL2: true },
+    (runtime: any) => {
+      // Let the mount recognize the recording context as WebGL2.
+      runtime.context.WebGL2RenderingContext = runtime.context.document.createWebGL2Context().constructor;
+      raf = installManualRAF(runtime.context);
+    });
+  const handle = mounted.handle;
+  try {
+    await flushSceneInitialFrameBoundary(raf);
+    raf.flush(48);
+    await flushAsyncWork();
+    const start = handle.getTelemetry().bundle;
+    const pan = (x: number) => handle.setCamera({ ...handle.getCamera(), x });
+    pan(1);
+    pan(2);
+    raf.flush(80);
+    await flushAsyncWork();
+    assert.equal(handle.getCamera().x, 2);
+    const moved = handle.getTelemetry().bundle;
+    assert.equal(moved.builds, start.builds);
+    assert.equal(moved.reuses, start.reuses + 1);
+    handle.setAnimationClock({ timeSeconds: 1 });
+    pan(3);
+    raf.flush(112);
+    await flushAsyncWork();
+    assert.equal(handle.getTelemetry().bundle.builds, start.builds + 1);
+    pan(4);
+    handle.setAnimationClock({ timeSeconds: 2 });
+    raf.flush(144);
+    await flushAsyncWork();
+    assert.equal(handle.getTelemetry().bundle.builds, start.builds + 2);
+    assert.equal(env.consoleLogs.error.length, 0);
+  } finally {
+    handle.dispose();
+  }
+});

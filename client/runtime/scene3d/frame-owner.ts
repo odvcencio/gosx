@@ -8,16 +8,15 @@
 // its simulation and streams its poses inside the frame that draws them, and
 // the page has one frame loop.
 //
-// The owner also retains the render bundle: a hook frame in which nothing
-// scheduled a render, and the renderer, viewport and camera are unchanged,
-// draws the last bundle again instead of building one. serial counts the
+// The owner retains the render bundle for idle hook frames and camera-only
+// pans or zooms of eligible static meshes. The serial counts the
 // mount's scheduleRender calls, which every scene change goes through (a static
 // scene would otherwise never show the change either). arrays is the bundle
 // build's typed-array retention object (see sceneRetentionSlot).
 //
 function createSceneFrameOwner() {
   return {
-    hook: null as any, lastMS: NaN, alpha: 0, running: false, serial: 0, builds: 0, reuses: 0, arrays: {},
+    hook: null as any, lastMS: NaN, alpha: 0, running: false, serial: 0, contentSerial: 0, builds: 0, reuses: 0, arrays: {},
     retained: { serial: -1, renderer: null as any, width: 0, height: 0, camera: null as any },
     ready: { since: 0, complete: 0, firstMS: 0, usableMS: 0, pending: 0, failed: 0, fired: false }, // readiness (sceneReadinessRecord)
   };
@@ -76,15 +75,25 @@ function sceneFrameOwnerDispose(owner: any, now: any) {
   if (hook) sceneFrameOwnerRelease(hook, now);
 }
 
-// sceneFrameOwnerCanReuse(owner, bundle, renderer, viewport, camera, moving)
-// reports whether this frame may draw bundle again. moving() reports motion
-// that runs outside scheduleRender; it is called only when everything else
-// matches.
+// Remember the last non-camera invalidation. A camera change may share an
+// animation frame with a material or geometry update, in either order.
+function sceneFrameOwnerScheduled(owner: any, reason: any) {
+  owner.serial++;
+  if (!/^(?:camera|handle-camera|signal-camera|controls|controls-pan|controls-zoom|controls-keyboard|controls-inertia|controls-reset)$/.test(reason))
+    owner.contentSerial = owner.serial;
+}
+
 function sceneFrameOwnerCanReuse(owner: any, bundle: any, renderer: any, viewport: any, camera: any, dirty: any) {
   const r = owner.retained;
-  if (!owner.hook || !bundle || r.serial !== owner.serial || r.renderer !== renderer) return false;
-  if (r.width !== viewport.cssWidth || r.height !== viewport.cssHeight || !sceneFrameOwnerSameRecord(r.camera, camera)) return false;
-  if (dirty()) return false;
+  if (!bundle || r.serial < owner.contentSerial || r.renderer !== renderer ||
+      r.width !== viewport.cssWidth || r.height !== viewport.cssHeight) return false;
+  if (r.serial === owner.serial) {
+    if (!owner.hook || !sceneFrameOwnerSameRecord(r.camera, camera) || dirty()) return false;
+  } else {
+    if (dirty() || !(window as any).__gosx_scene3d_api?.sceneTryRetainedCamera?.(bundle, camera)) return false;
+    r.serial = owner.serial;
+    r.camera = Object.assign({}, camera);
+  }
   owner.reuses++;
   return true;
 }

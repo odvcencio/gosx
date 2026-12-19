@@ -6049,6 +6049,27 @@
 
   // retention, optional, is the mount's bundle array retention object (see
   // sceneRetentionSlot); pass the same object every frame.
+  function sceneStaticMeshRow(row) {
+    return row && row.static === true && row.retainedGeometry && row.directVertices &&
+      row.vertices?.immutable === true && !row.skin && !row.computedMorph && !row.cut &&
+      !row._crowdBatch && !row._crowdSkin && !row._rigidImportedBatch && !row.crowdMotion;
+  }
+
+  // A pan or lens change can share retained mesh records when it leaves
+  // their view depths intact. Track only bundles built without LOD selection
+  // or projected overlays. A new content frame owns a fresh bundle.
+  const scenePanBundles = new WeakSet();
+  function sceneTryRetainedCamera(bundle, camera) {
+    if (!scenePanBundles.has(bundle) || bundle.ribbons?.length || bundle.deformables?.length) return false;
+    const prev = bundle.camera, next = sceneRenderCamera(camera);
+    if (prev.kind !== next.kind || prev.near !== next.near || prev.far !== next.far ||
+        prev.rotationX !== next.rotationX || prev.rotationY !== next.rotationY || prev.rotationZ !== next.rotationZ ||
+        prev.z !== next.z || ((prev.x !== next.x || prev.y !== next.y) && (prev.rotationX || prev.rotationY || prev.rotationZ))) return false;
+    bundle.camera = next;
+    if (!bundle.staticMeshRevision) bundle.staticMeshRevision = 1;
+    return true;
+  }
+
   function createSceneRenderBundle(width, height, background, camera, objects, labels, sprites, html, lights, environment, timeSeconds, points, instancedMeshes, computeParticles, waterSystems, postEffects, postFXMaxPixels, showDebugGrid, rendererCapabilities, hierarchyState, retention, splats) {
     const bundleBuildStartedAt = typeof performance !== "undefined" && typeof performance.now === "function"
       ? performance.now()
@@ -6208,6 +6229,16 @@
     bundle.worldMeshTangents = sceneFinishFloat32Builder(bundle.worldMeshTangents);
     bundle.worldMeshVertexCount = bundle.worldMeshPositions.length / 3;
     bundle.objectCount = bundle.objects.length;
+    if (bundle.retainedMeshObjectCount && bundle.retainedMeshObjectCount === objects.length &&
+        bundle.meshObjects.length === objects.length && !hierarchy && selectedObjects === objects &&
+        !showDebugGrid && !labels?.length && !sprites?.length && !html?.length &&
+        !points?.length && !instancedMeshes?.length && !computeParticles?.length &&
+        !waterSystems?.length && !splats?.length && !bundle.computeGraphs.length &&
+        !bundle.objects.length && !bundle.lines.length && !bundle.surfaces.length &&
+        !hierarchyState?.animations?.length && !hierarchyState?._gosxMotionRuntimeBindings?.size &&
+        bundle.meshObjects.every((row, i) => sceneStaticMeshRow(row) && !sceneObjectAnimated(objects[i]))) {
+      scenePanBundles.add(bundle);
+    }
     bundle.bundleBuildCPUms = Math.max(0, (
       (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()) -
       bundleBuildStartedAt
@@ -9256,6 +9287,7 @@
     sceneApplyLOD: typeof sceneApplyLOD === "function" ? sceneApplyLOD : undefined,
     sceneGeneratePointsEntry: typeof sceneGeneratePointsEntry === "function" ? sceneGeneratePointsEntry : undefined,
     sceneRenderCamera,
+    sceneTryRetainedCamera,
     sceneResolveLightingEnvironment,
     sceneSpriteAnimated,
     sceneStateLabels,
