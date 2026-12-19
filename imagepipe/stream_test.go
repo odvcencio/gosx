@@ -3,7 +3,9 @@ package imagepipe
 import (
 	"bytes"
 	"errors"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestProcessEachStreamsInInputOrder(t *testing.T) {
@@ -37,6 +39,33 @@ func TestProcessEachStreamsInInputOrder(t *testing.T) {
 	}
 }
 
+func TestProcessEachCallbacksAreSerialized(t *testing.T) {
+	path := writeTestPNG(t, t.TempDir(), "serialized", 96, 64)
+	var active atomic.Int32
+	var callbacks atomic.Int32
+	var concurrent atomic.Bool
+
+	_, err := ProcessEach(path, []int{80, 64, 48, 32, 16}, []Format{FormatPNG, FormatJPEG}, EncodeOptions{}, func(v Variant) error {
+		if active.Add(1) != 1 {
+			concurrent.Store(true)
+		}
+		defer active.Add(-1)
+		if len(v.Data) == 0 {
+			return errors.New("empty encoded variant")
+		}
+		callbacks.Add(1)
+		// Keep the callback occupied while encoders work on later variants;
+		// callback concurrency would be observable under the race detector.
+		time.Sleep(100 * time.Microsecond)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if concurrent.Load() || callbacks.Load() != 10 {
+		t.Fatalf("callbacks=%d concurrent=%v", callbacks.Load(), concurrent.Load())
+	}
+}
 func TestProcessEachStopsBeforeRemainingWidths(t *testing.T) {
 	path := writeTestPNG(t, t.TempDir(), "stop", 56, 32)
 	stop := errors.New("writer full")

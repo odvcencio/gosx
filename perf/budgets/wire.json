@@ -10,11 +10,11 @@
       "/": {
         "limits": {
           "cssWireBytes": 256,
-          "frameworkJsWireBytes": 281098,
+          "frameworkJsWireBytes": 281205,
           "htmlWireBytes": 11755,
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
-          "jsWireBytes": 281098,
+          "jsWireBytes": 281205,
           "lazyJsWireBytes": 326372,
           "requests": 10,
           "totalWireBytes": 351196,
@@ -29,7 +29,7 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%."
+        "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%. Compact culling adds 118 compressed bytes to the preloaded compute module and saves 16 bytes per visible instance."
       },
       "/capabilities/": {
         "limits": {
@@ -85,7 +85,7 @@
           "imageWireBytes": 13062,
           "inlineScriptBytes": 256,
           "jsWireBytes": 263051,
-          "lazyJsWireBytes": 360507,
+          "lazyJsWireBytes": 360672,
           "requests": 8,
           "totalWireBytes": 315710,
           "wasmWireBytes": 256
@@ -99,7 +99,7 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "The Scene3D demo includes 21,168 bytes of fonts and 12,744 bytes of images. Its total uses the existing JavaScript and HTML limits because compressed HTML varies between production builds. Matrix culling reuses the input for the first draw."
+        "raiseReason": "The Scene3D demo includes 21,168 bytes of fonts and 12,744 bytes of images. Its total uses the existing JavaScript and HTML limits because compressed HTML varies between production builds. Matrix culling reuses the input for the first draw. Volumetrics practical cascade splits and world-stream spatial index add 165 B to the lazy Scene3D chunk."
       },
       "/demos/water": {
         "limits": {

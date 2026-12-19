@@ -681,45 +681,54 @@ interface ImpostorSelectionResult {
     const impostorDistance = Math.max(hlodDistance, finiteNum(options.impostorDistance, manifest.impostorDistance));
     const floatingOrigin = options.floatingOrigin || null;
 
-    // Static XZ buckets bound work per update even in very large worlds.
-    // A regular cell spans at most two bucket widths. Its midpoint can
-    // therefore be at most two buckets from a camera within unloadRadius.
-    // Keep larger cells separately so even distant midpoints are considered.
-    const bucketSize = Math.max(manifest.cellSize, unloadRadius);
-    const buckets = new Map<number, Map<number, WorldStreamCell[]>>();
-    const wide: WorldStreamCell[] = [];
+    // Hierarchical uniform XZ buckets keep each neighborhood lookup bounded.
+    // Each cell is assigned to a level sized for its half-span plus the
+    // unload radius, so large cells remain indexed rather than overflow-scanned.
+    const baseBucketSize = Math.max(manifest.cellSize, unloadRadius);
+    const bucketFactor = 2;
+    const levels = new Map<number, { size: number; buckets: Map<number, Map<number, WorldStreamCell[]>> }>();
     const candidates: WorldStreamCell[] = [];
-    if (manifest.cells.length >= 128 && Number.isFinite(bucketSize) && bucketSize > 0) {
-      for (const cell of manifest.cells) {
-        const lo = cell.boundsMin, hi = cell.boundsMax;
-        const x = Math.floor((lo[0] + hi[0]) * 0.5 / bucketSize);
-        const z = Math.floor((lo[2] + hi[2]) * 0.5 / bucketSize);
-        if (!Number.isSafeInteger(x) || !Number.isSafeInteger(z) ||
-            hi[0] - lo[0] > 2 * bucketSize || hi[2] - lo[2] > 2 * bucketSize ||
-            hi[0] < lo[0] || hi[2] < lo[2]) {
-          wide.push(cell);
-          continue;
-        }
-        let row = buckets.get(x);
-        if (!row) buckets.set(x, row = new Map());
-        let group = row.get(z);
-        if (!group) row.set(z, group = []);
-        group.push(cell);
+    const manifestOrder = new Map<WorldStreamCell, number>();
+    for (let i = 0; i < manifest.cells.length; i++) {
+      const cell = manifest.cells[i];
+      manifestOrder.set(cell, i);
+      const lo = cell.boundsMin, hi = cell.boundsMax;
+      if (![lo[0], lo[2], hi[0], hi[2]].every(Number.isFinite) || lo[0] > hi[0] || lo[2] > hi[2]) continue;
+      const halfSpanX = hi[0] * 0.5 - lo[0] * 0.5;
+      const halfSpanZ = hi[2] * 0.5 - lo[2] * 0.5;
+      const halfSpan = Math.max(halfSpanX, halfSpanZ);
+      const requiredSpan = halfSpan + unloadRadius;
+      let level = 0;
+      let size = baseBucketSize;
+      while (size < requiredSpan && Number.isFinite(size)) {
+        size *= bucketFactor;
+        level++;
       }
+      if (!Number.isFinite(size)) size = Number.MAX_VALUE;
+      const x = Math.floor((lo[0] * 0.5 + hi[0] * 0.5) / size);
+      const z = Math.floor((lo[2] * 0.5 + hi[2] * 0.5) / size);
+      if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+      let index = levels.get(level);
+      if (!index) levels.set(level, index = { size, buckets: new Map() });
+      let row = index.buckets.get(x);
+      if (!row) index.buckets.set(x, row = new Map());
+      let group = row.get(z);
+      if (!group) row.set(z, group = []);
+      group.push(cell);
     }
 
     function nearby(cam: readonly [number, number, number]): WorldStreamCell[] {
-      if (!buckets.size) return manifest.cells;
-      const cx = Math.floor(cam[0] / bucketSize), cz = Math.floor(cam[2] / bucketSize);
-      if (!Number.isSafeInteger(cx) || !Number.isSafeInteger(cz)) return manifest.cells;
       candidates.length = 0;
-      for (const cell of wide) candidates.push(cell);
-      for (let i = -2; i <= 2; i++) {
-        const row = buckets.get(cx + i);
-        if (!row) continue;
-        for (let j = -2; j <= 2; j++) {
-          const list = row.get(cz + j);
-          if (list) for (const cell of list) candidates.push(cell);
+      for (const index of levels.values()) {
+        const cx = Math.floor(cam[0] / index.size), cz = Math.floor(cam[2] / index.size);
+        if (!Number.isFinite(cx) || !Number.isFinite(cz)) continue;
+        for (let i = -2; i <= 2; i++) {
+          const row = index.buckets.get(cx + i);
+          if (!row) continue;
+          for (let j = -2; j <= 2; j++) {
+            const list = row.get(cz + j);
+            if (list) for (const cell of list) candidates.push(cell);
+          }
         }
       }
       return candidates;
@@ -751,13 +760,12 @@ interface ImpostorSelectionResult {
       cameraWorld: readonly [number, number, number],
       cameraForward?: readonly [number, number, number]
     ): WorldStreamPlanEntry[] {
-      return rank(cameraWorld, cameraForward, false);
+      return rank(cameraWorld, cameraForward);
     }
 
     function rank(
       cameraWorld: readonly [number, number, number],
-      cameraForward: readonly [number, number, number] | undefined,
-      local: boolean
+      cameraForward: readonly [number, number, number] | undefined
     ): WorldStreamPlanEntry[] {
       const fwdRaw = cameraForward || defaultFwd;
       const fwd = normalize3(
@@ -772,11 +780,11 @@ interface ImpostorSelectionResult {
       ];
 
       const out: WorldStreamPlanEntry[] = [];
-      const cells = local ? nearby(cam) : manifest.cells;
+      const cells = nearby(cam);
       for (let i = 0; i < cells.length; i++) {
         const cell = cells[i];
         const distance = cellSurfaceDistance(cell, cam);
-        if (local && distance > unloadRadius) continue;
+        if (distance > unloadRadius) continue;
         const tier = resolveTier(distance);
         const score = computePriorityScore(cell, cam, fwd, distance);
         out.push({ key: cell.key, tier, distance, score });
@@ -786,7 +794,8 @@ interface ImpostorSelectionResult {
         if (a.distance !== b.distance) return a.distance - b.distance;
         const ca = cellsByKey.get(a.key)!;
         const cb = cellsByKey.get(b.key)!;
-        return compareCoord(ca.coord, cb.coord);
+        const coordOrder = compareCoord(ca.coord, cb.coord);
+        return coordOrder || manifestOrder.get(ca)! - manifestOrder.get(cb)!;
       });
       return out;
     }
@@ -826,7 +835,7 @@ interface ImpostorSelectionResult {
         originShifted = Boolean(shiftRes && shiftRes.shifted);
       }
 
-      const entries = rank(cameraWorld, cameraForward, true);
+      const entries = rank(cameraWorld, cameraForward);
       const entryByKey = entryByKeyScratch;
       entryByKey.clear();
       for (let i = 0; i < entries.length; i++) {
