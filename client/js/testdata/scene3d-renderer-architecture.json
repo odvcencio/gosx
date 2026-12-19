@@ -949,7 +949,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "updateInstancedCullSystems@1458:3",
+      "name": "updateInstancedCullSystems@1457:3",
       "lines": 164,
       "cyclomatic": 69,
       "cognitive": 114,
@@ -967,7 +967,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawPBRObjects@1780:3",
+      "name": "drawPBRObjects@1778:3",
       "lines": 193,
       "cyclomatic": 96,
       "cognitive": 178,
@@ -976,7 +976,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawPointsEntries@2528:3",
+      "name": "drawPointsEntries@2526:3",
       "lines": 158,
       "cyclomatic": 51,
       "cognitive": 86,
@@ -985,7 +985,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawBoardLabels@2886:3",
+      "name": "drawBoardLabels@2884:3",
       "lines": 117,
       "cyclomatic": 39,
       "cognitive": 76,
