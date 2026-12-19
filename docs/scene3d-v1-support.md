@@ -424,6 +424,12 @@ The tone-map effect applies the same display transfer as WebGL. Linear, ACES, an
 
 Set `scene.Bloom{Mode: "mip"}` to opt into mip-chain bloom on WebGL2 and WebGPU. The prefilter clamps linear RGB to 64, uses the maximum color channel for brightness, and applies a soft knee of half the threshold. `Scale` remains the prefilter resolution factor, defaulting to 0.5. Up to six levels halve each dimension, stopping before the short side would fall below eight pixels; a smaller initial target still works as one level. Each reduction uses 13 bilinear taps (outer offsets of two source texels and inner diagonals of one), with normalized weights. Upsampling adds a 3×3 tent with weights `[1, 2, 1] × [1, 2, 1] / 16` into separate scratch targets. The tent radius is `Radius / 5`, clamped to 0.25–2 source texels, with a default of one. The scene receives the resulting bloom multiplied by `Strength` in linear HDR before the following tone map. Resize and disposal release all levels and scratch targets. Empty and unknown modes retain the existing algorithm and emit no mode key from Go.
 
+### Lighting a new scene
+
+Load a model without adding any lights to preview its materials. WebGPU and WebGL2 light it from a cool sky and a warm ground, with a little ambient fill. This uses the existing hemisphere shader and takes no light slot or shadow map. Unlit materials keep their authored colors.
+
+For a dark studio or a night scene, set the environment explicitly. For example, set `Environment.AmbientColor` to `"#000000"` with zero intensity. The renderer respects an explicit black environment. Adding lights selects the normal scene lighting path. A physical sky, an explicit lighting model or auto exposure also takes precedence over preview lighting.
+
 ### Browser sky
 
 WebGPU and WebGL2 draw `Environment.Sky` behind the scene. Gradient stops are sRGB colors, blended in linear light by the world-space view direction. Camera translation does not move the sky. A sky by itself does not replace default environment lighting. Nil sky keeps the existing clear color.
