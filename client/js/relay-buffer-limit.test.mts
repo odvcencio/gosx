@@ -50,4 +50,20 @@ test("pre-WASM relay buffer caps messages and drains retained entries in order",
   assert.equal(received[0][1], "1");
   assert.ok(received.every(([, , origin]) => origin === "https://editor.example"));
   assert.equal(state.inboundBuffer.length, 0);
+  assert.equal(state.inboundLength, 0);
+
+  // Keep each individual message within its limit and fill the aggregate budget.
+  delete sandbox.__gosx_relay_dispatch_inbound;
+  const origin = "https://editor.example", name = "$preview.large";
+  const valueJSON = "1".repeat(65536 - origin.length - name.length);
+  const send = () => messageHandler!({ data: { type: "gosx:shared-signal", name, valueJSON }, origin, source });
+  for (let i = 0; i < 80; i++) send();
+  assert.equal(state.inboundBuffer.length, 64);
+  assert.equal(state.inboundLength, 4 * 1024 * 1024);
+  sandbox.__gosx_relay_dispatch_inbound = () => {};
+  sandbox.__gosx.host.relay.flushInbound();
+  delete sandbox.__gosx_relay_dispatch_inbound;
+  send();
+  assert.equal(state.inboundBuffer.length, 1);
+  assert.equal(state.inboundLength, 65536);
 });

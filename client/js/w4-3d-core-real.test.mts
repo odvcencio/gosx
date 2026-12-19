@@ -175,11 +175,17 @@ test("2. Volumetrics binds directional shadow map, stores prevCameraPos, reuses 
     const gpu = Object.assign({}, device, { limits: { maxTextureDimension3D: limit } });
     const config = { gridWidth: 512, gridHeight: 256, gridDepth: 256 };
     const fog = api.createVolumetrics({ device: gpu }, { config });
-    const expected = [limit || 256, Math.min(limit || 256, 256), Math.min(limit || 256, 256)];
+    // 128 cubed fits. The fallback and 256 cubed scale uniformly to
+    // 161 cubed. A full 512 x 256 x 256 scales by exactly one half.
+    const expected = limit === 128 ? [128, 128, 128] : limit === 512 ? [256, 128, 128] : [161, 161, 161];
     fog.prepare();
     assert.deepEqual(Array.from(fog.gridSize()), expected);
     fog.update(enc, { config });
     assert.deepEqual(Array.from(fog.gridSize()), expected);
+    const [x, y, z] = fog.gridSize();
+    assert.ok(x * y * z * 4 * 8 <= 128 * 1024 * 1024);
+    fog.update(enc, { config: { gridWidth: 120, gridHeight: 64, gridDepth: 48 } });
+    assert.deepEqual(Array.from(fog.gridSize()), [120, 64, 48]);
     fog.dispose();
   }
 });

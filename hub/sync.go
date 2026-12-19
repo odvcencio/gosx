@@ -163,7 +163,7 @@ func (h *Hub) SyncDoc(name string, doc *crdt.Doc) {
 		oldBinding.unsubscribe()
 	}
 
-	unsubscribe := doc.OnChangeHandle(func(_ []crdt.Patch) {
+	unsubscribe := doc.OnChangeCancel(func(_ []crdt.Patch) {
 		h.broadcastSyncDoc(binding)
 	})
 	h.syncMu.Lock()

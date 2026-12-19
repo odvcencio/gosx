@@ -318,7 +318,13 @@ function volNormalizeGrid(cfg: VolumetricConfigInput, device?: any): [number, nu
   const gw = Math.min(max3D, 512, Math.max(8, (cfg.gridWidth || 160) | 0));
   const gh = Math.min(max3D, 256, Math.max(8, (cfg.gridHeight || 90) | 0));
   const gd = Math.min(max3D, 256, Math.max(8, (cfg.gridDepth || 64) | 0));
-  return [gw, gh, gd];
+  // The raw volume, both history volumes and integrated light use RGBA16F.
+  // Limit their combined texels to 128 MiB, including on large adapters.
+  const budget = 256 * 128 * 128;
+  const count = gw * gh * gd;
+  if (count <= budget) return [gw, gh, gd];
+  const scale = Math.cbrt(budget / count);
+  return [Math.floor(gw * scale), Math.floor(gh * scale), Math.floor(gd * scale)];
 }
 
 function volWriteVec3(dst: Float32Array, offset: number, v: number[] | undefined, def: [number, number, number], lo: number = -1e6, hi: number = 1e6): void {

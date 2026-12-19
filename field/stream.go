@@ -24,9 +24,9 @@ type topicState struct {
 	// delivery, baseline commit) so concurrent publishers on a topic
 	// cannot emit deltas against the same predecessor.
 	mu          sync.Mutex
-	last        *Field          // privately owned reconstruction of the last publish (delta base)
-	subscribers []chan<- *Field // local in-process subscribers, guarded by mu
-	resync      bool            // a subscriber joined since the last publish; next auto publish is a keyframe
+	last        *Field        // privately owned reconstruction of the last publish (delta base)
+	subscribers []chan *Field // local in-process subscribers, guarded by mu
+	resync      bool          // a subscriber joined since the last publish; next auto publish is a keyframe
 }
 
 var streams = &streamState{topics: make(map[*hub.Hub]map[string]*topicState)}
@@ -243,14 +243,6 @@ func decodeForSubscriber(q *Quantized, base *Field) (*Field, error) {
 // Use SubscribeFieldWithCancel for subscribers with a shorter lifetime
 // than the topic.
 func SubscribeField(h *hub.Hub, topic string) <-chan *Field {
-	ch, _ := SubscribeFieldWithCancel(h, topic)
-	return ch
-}
-
-// SubscribeFieldWithCancel registers a local field subscriber and returns an
-// idempotent function that removes it. The channel is not closed on cancel;
-// this avoids racing sends from publishers that already hold the topic lock.
-func SubscribeFieldWithCancel(h *hub.Hub, topic string) (<-chan *Field, func()) {
 	ch := make(chan *Field, 4)
 	state := topicStateFor(h, topic)
 	state.mu.Lock()
@@ -264,21 +256,33 @@ func SubscribeFieldWithCancel(h *hub.Hub, topic string) (<-chan *Field, func()) 
 	}
 	state.mu.Unlock()
 
-	var once sync.Once
-	unsubscribe := func() {
-		once.Do(func() {
-			state.mu.Lock()
-			defer state.mu.Unlock()
-			for i, subscriber := range state.subscribers {
-				if subscriber == ch {
-					last := len(state.subscribers) - 1
-					state.subscribers[i] = state.subscribers[last]
-					state.subscribers[last] = nil
-					state.subscribers = state.subscribers[:last]
-					break
-				}
-			}
-		})
+	return ch
+}
+
+// UnsubscribeField stops delivery on a channel returned by SubscribeField.
+// The caller can still drain buffered updates. Repeated calls are safe.
+func UnsubscribeField(h *hub.Hub, topic string, ch <-chan *Field) {
+	streams.mu.Lock()
+	state := streams.topics[h][topic]
+	streams.mu.Unlock()
+	if state == nil || ch == nil {
+		return
 	}
-	return ch, unsubscribe
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	for i, subscriber := range state.subscribers {
+		if subscriber == ch {
+			last := len(state.subscribers) - 1
+			state.subscribers[i] = state.subscribers[last]
+			state.subscribers[last] = nil
+			state.subscribers = state.subscribers[:last]
+			return
+		}
+	}
+}
+
+// SubscribeFieldWithCancel returns a channel and a function that unsubscribes it.
+func SubscribeFieldWithCancel(h *hub.Hub, topic string) (<-chan *Field, func()) {
+	ch := SubscribeField(h, topic)
+	return ch, func() { UnsubscribeField(h, topic, ch) }
 }

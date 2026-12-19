@@ -335,7 +335,7 @@ interface ImpostorSelectionResult {
       const cellBytes = i64();
       const priority = f64();
       const objCount = u32();
-      if (objCount > 1000000 || objCount > Math.floor((payloadLen - off) / 56)) throw new Error("world-stream: invalid object count");
+      if (objCount > 100000 || objCount > Math.floor((payloadLen - off) / 56)) throw new Error("world-stream: invalid object count");
       const objects: WorldStreamCellObject[] = new Array(objCount);
 
       for (let o = 0; o < objCount; o++) {
@@ -349,7 +349,7 @@ interface ImpostorSelectionResult {
         const hlodLevel = i32();
         const objImpostorUri = str();
         const tagCount = u32();
-        if (tagCount > 100000 || tagCount > Math.floor((payloadLen - off) / 4)) throw new Error("world-stream: invalid tag count");
+        if (tagCount > 1024 || tagCount > Math.floor((payloadLen - off) / 4)) throw new Error("world-stream: invalid tag count");
         const tags: string[] = new Array(tagCount);
         for (let t = 0; t < tagCount; t++) {
           tags[t] = str();

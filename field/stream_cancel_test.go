@@ -63,3 +63,29 @@ func TestSubscribeFieldCancelConcurrentWithBroadcast(t *testing.T) {
 		}
 	}
 }
+
+func TestUnsubscribeFieldOnlyRemovesMatchingChannel(t *testing.T) {
+	h := hub.New("field-unsubscribe")
+	first := SubscribeField(h, "density")
+	second, cancel := SubscribeFieldWithCancel(h, "density")
+	defer cancel()
+	UnsubscribeField(h, "other", second)
+	UnsubscribeField(h, "density", first)
+	UnsubscribeField(h, "density", first)
+	if err := PublishField(h, "density", scalarFieldForStream(1), QuantizeOptions{BitWidth: 8}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-first:
+		t.Fatal("removed channel received a value or was closed")
+	default:
+	}
+	select {
+	case got := <-second:
+		if got == nil {
+			t.Fatal("active channel was closed")
+		}
+	default:
+		t.Fatal("active channel missed the update")
+	}
+}

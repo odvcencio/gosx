@@ -128,7 +128,10 @@ func (d *Device) CreateTexture(desc gpu.TextureDesc) (gpu.Texture, error) {
 	// A single software image must fit the address space, including all
 	// layers, optional RGBA conversion storage, and the full mip chain.
 	// Check divisions before products so malformed dimensions cannot wrap.
-	const maxBytes = 512 << 20
+	const maxBytes = 256 << 20
+	if w > 16384 || h > 16384 || layers > 16384 {
+		return nil, errors.New("headless: texture dimension exceeds 16384")
+	}
 	if mips > 32 {
 		return nil, errors.New("headless: too many mip levels")
 	}

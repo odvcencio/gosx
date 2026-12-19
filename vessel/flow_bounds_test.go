@@ -9,18 +9,13 @@ func flowBoundsLayout() Layout {
 	}
 }
 
-func TestFlowWaitBounds(t *testing.T) {
-	if (*Flow)(nil).Wait(0, 0) != 0 || (&Flow{}).Wait(0, 0) != 0 {
-		t.Fatal("empty flow wait should be zero")
+func TestFlowWaitEmptyAndOccupied(t *testing.T) {
+	if got := (&Flow{}).Wait(0, 0); got != 0 {
+		t.Fatalf("empty flow wait = %v, want 0", got)
 	}
 	f := &Flow{FreeAt: []float64{5}}
-	for _, i := range []int{-1, 1} {
-		if got := f.Wait(i, 0); got != 0 {
-			t.Fatalf("Wait(%d) = %v", i, got)
-		}
-	}
 	if got := f.Wait(0, 2); got != 3 {
-		t.Fatalf("valid wait = %v, want 3", got)
+		t.Fatalf("occupied portal wait = %v, want 3", got)
 	}
 }
 

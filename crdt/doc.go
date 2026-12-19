@@ -850,14 +850,21 @@ func (d *Doc) ReceiveSyncMessage(state *crdtsync.State, msg []byte) error {
 }
 
 func (d *Doc) OnChange(fn func(patches []Patch)) {
+	if fn == nil {
+		return
+	}
 	d.mu.Lock()
 	d.nextHookID++
 	d.changeHooks = append(d.changeHooks, changeHook{id: d.nextHookID, fn: fn})
 	d.mu.Unlock()
 }
 
-// OnChangeHandle registers fn and returns an idempotent unsubscribe function.
-func (d *Doc) OnChangeHandle(fn func(patches []Patch)) func() {
+// OnChangeCancel registers fn and returns an idempotent unsubscribe function.
+// A commit that already copied the hook list may still invoke fn.
+func (d *Doc) OnChangeCancel(fn func(patches []Patch)) func() {
+	if fn == nil {
+		return func() {}
+	}
 	d.mu.Lock()
 	d.nextHookID++
 	id := d.nextHookID

@@ -2,11 +2,13 @@ package crdt
 
 import "testing"
 
-func TestOnChangeHandleUnsubscribeAndReentrant(t *testing.T) {
+func TestOnChangeCancelUnsubscribeAndReentrant(t *testing.T) {
 	doc := NewDoc()
+	doc.OnChange(nil)
+	doc.OnChangeCancel(nil)()
 	calls := 0
 	var unsubscribe func()
-	unsubscribe = doc.OnChangeHandle(func([]Patch) {
+	unsubscribe = doc.OnChangeCancel(func([]Patch) {
 		calls++
 		unsubscribe()
 	})

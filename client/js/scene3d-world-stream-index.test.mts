@@ -54,5 +54,6 @@ test("binary counts must fit before allocating cells, objects or tags", () => {
   assert.throws(() => world.decodeBinaryManifest(manifest(124, 0xffffffff)), /cell count/);
   assert.throws(() => world.decodeBinaryManifest(manifest(284, 1, 0xffffffff)), /object count/);
   assert.throws(() => world.decodeBinaryManifest(manifest(340, 1, 1, 0xffffffff)), /tag count/);
+  assert.throws(() => world.decodeBinaryManifest(manifest(340 + 4 * 1025, 1, 1, 1025)), /tag count/);
   assert.equal(world.decodeBinaryManifest(manifest(340, 1, 1)).cells[0].objects.length, 1);
 });
