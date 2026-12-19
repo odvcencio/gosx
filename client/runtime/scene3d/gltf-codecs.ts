@@ -79,9 +79,17 @@ async function gltfPrepareCodecs(parsed: any, base: string, config: GLTFCodecs |
   const images = new Map<number,number>();
   let buffers: any[] | undefined;
   let decoded = 0;
-  function charge(n: number) {
+  function reserve(n: number) {
+    if (!Number.isSafeInteger(n) || n < 0 || decoded + n > 256 * 1024 * 1024)
+      throw new Error("Decoded glTF codecs exceed 256 MiB");
     decoded += n;
-    if (decoded > 256 * 1024 * 1024) throw new Error("Decoded glTF codecs exceed 256 MiB");
+    let active = true;
+    return () => {
+      if (active) { decoded -= n; active = false; }
+    };
+  }
+  function charge(n: number) {
+    reserve(n); // Successful outputs remain charged for the document lifetime.
   }
   function append(data: ArrayBuffer) {
     if (!buffers) {
@@ -137,11 +145,13 @@ async function gltfPrepareCodecs(parsed: any, base: string, config: GLTFCodecs |
         new Uint8Array(await (await gltfFetchModelResource(new URL(image.uri, base).href, basis, signal)).arrayBuffer());
       const module = await gltfCodec(config, "basis", signal);
       gltfThrowIfAborted(signal);
-      const pixels = gltfDecodeBasisImage(module, input);
-      charge(pixels.rgba.byteLength);
-      const data = await gltfBasisPNG(pixels);
+      const source = gltfCreateBasisSource(module, input, id, reserve);
+      (image as any)[basisKey] = source;
+      const data = await source.fallbackPNG();
       gltfThrowIfAborted(signal);
-      images.set(id, doc.images.push({ bufferView: append(data), mimeType: "image/png" }) - 1);
+      const fallbackImage: any = { bufferView: append(data), mimeType: "image/png" };
+      fallbackImage[basisKey] = source;
+      images.set(id, doc.images.push(fallbackImage) - 1);
     }
     texture.source = images.get(id);
     delete texture.extensions[basis];

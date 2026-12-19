@@ -53,6 +53,7 @@ const root = path.resolve(here, '..', '..');
 const H = require(path.join(here, 'runtime-test-harness.ts'));
 const ts = createRequire(path.join(root, 'client/runtime/package.json'))('typescript');
 const { readSceneRendererBackendSrc } = require(path.join(here, 'scene3d-renderer-source-set.ts'));
+const { webGLInstancedStreamSource } = require('./scene3d-webgl-stream-source.ts');
 
 function arg(name, fallback) {
   const index = process.argv.indexOf('--' + name);
@@ -127,7 +128,7 @@ function loadRenderer() {
     prebuiltRigidBatchRecords: new Map(), prebuiltRigidBatchEpoch: 1,
     meshColorVisibility: new Map(), rigidObjectBatches: new Map(),
   });
-  vm.runInContext(transpile(section(webgl, 'function uploadInstancedStream(', 'function bindInstancedVertexAttribute(')), context);
+  vm.runInContext(transpile(webGLInstancedStreamSource(webgl)), context);
   vm.runInContext(transpile(section(webgl, 'function boundsOutsideSidePlanes(', 'function prepareRigidMeshBatches(')), context);
   vm.runInContext(transpile(section(webgl, 'function prepareCrowdMotionRecords(', 'function bindCrowdMotionBatch(')), context);
   return { context, uploads };
