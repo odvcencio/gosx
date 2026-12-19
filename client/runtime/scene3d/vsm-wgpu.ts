@@ -347,15 +347,16 @@ interface VSMController {
       if (pageTableScratch.length !== entries) pageTableScratch = new Uint32Array(entries);
       else pageTableScratch.fill(0);
       const out = pageTableScratch;
+      const lightLimit = Math.max(0, Math.min(VSM_MAX_LIGHTS, maxLights | 0));
       for (let i = 0; i < slots.length; i++) {
         const s = slots[i]!;
-        if (!s.allocated || s.lightId < 0 || s.lightId >= maxLights) continue;
+        if (!s.allocated || s.lightId < 0 || s.lightId >= lightLimit) continue;
         let entry = PAGE_VALID_BIT | ((s.physY & 0xfff) << 12) | (s.physX & 0xfff);
         if (s.dirty) entry |= PAGE_DIRTY_BIT;
         if (s.staticCached) entry |= PAGE_STATIC_CACHED_BIT;
         out[s.lightId * perLight + s.vy * vPagesAxis + s.vx] = entry >>> 0;
       }
-      return out;
+      return pageTableScratch.subarray(0, lightLimit * perLight);
     }
 
     function translate(lightId: number, virtualU: number, virtualV: number, mip = 0) {

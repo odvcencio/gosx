@@ -412,6 +412,9 @@ export function createWebGPUSplatPass(device: any, format: string, cloud: Parsed
       externalGroups.clear();
       if (!external) splatBuffer.destroy();
       shBuffer.destroy(); cameraBuffer.destroy(); keyBuffer.destroy(); orderBuffer.destroy();
+      for (const groups of radixGroups) groups.paramsBuffer?.destroy?.();
+      radixScratchKeys?.destroy?.(); radixScratchOrder?.destroy?.();
+      radixHistogram?.destroy?.(); radixOffsets?.destroy?.();
       keyParamsBuffer?.destroy();
       pageBuffer?.destroy();
       sortParamsBuffer?.destroy();

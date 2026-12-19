@@ -66,8 +66,9 @@ func loadOracleSession(path string, source []byte) *typeoracle.Session {
 	sum := sha256.Sum256(source)
 	stamp := directoryStamp(dir)
 
+	cacheable := bytes.Equal(disk, source)
 	oracleCacheMu.Lock()
-	if cached, ok := oracleCache[abs]; ok && cached.sourceHash == sum && cached.dirStamp == stamp {
+	if cached, ok := oracleCache[abs]; cacheable && ok && cached.sourceHash == sum && cached.dirStamp == stamp {
 		oracleCacheMu.Unlock()
 		if cached.failed {
 			return nil
@@ -91,14 +92,18 @@ func loadOracleSession(path string, source []byte) *typeoracle.Session {
 		sess, err = typeoracle.LoadFileWithOptions(ctx, abs, opts)
 	}
 	if err != nil {
-		oracleCacheMu.Lock()
-		cacheOracleEntryLocked(abs, oracleCacheEntry{sourceHash: sum, dirStamp: stamp, failed: true})
-		oracleCacheMu.Unlock()
+		if cacheable {
+			oracleCacheMu.Lock()
+			cacheOracleEntryLocked(abs, oracleCacheEntry{sourceHash: sum, dirStamp: stamp, failed: true})
+			oracleCacheMu.Unlock()
+		}
 		return nil
 	}
-	oracleCacheMu.Lock()
-	cacheOracleEntryLocked(abs, oracleCacheEntry{sourceHash: sum, dirStamp: stamp, session: sess})
-	oracleCacheMu.Unlock()
+	if cacheable {
+		oracleCacheMu.Lock()
+		cacheOracleEntryLocked(abs, oracleCacheEntry{sourceHash: sum, dirStamp: stamp, session: sess})
+		oracleCacheMu.Unlock()
+	}
 	return sess
 }
 
