@@ -323,6 +323,12 @@ their dependency, byte, and certification cost:
   Native and headless bundle shadows also test texture alpha. Paths without the
   required texture or coordinates can still cast a closed silhouette.
 
+## What the hosted browser checks cover
+
+The hosted CUBICSPLINE test compares poses and rendered pixels on a private
+WebGPU texture. Actual WebGPU canvas presentation remains part of the release-pinned hardware
+check. Use the GPU procedure below to verify presentation and frame timing.
+
 ## Completion rule
 
 Scene3D v1 is ready only when the manifest has no `blocked` rows, the named CI

@@ -281,21 +281,21 @@ func Page() Node {
 						<tr>
 							<th scope="row">rect-area-light</th>
 							<td>yes</td>
-							<td>no</td>
+							<td>yes</td>
 							<td>no</td>
 							<td>no</td>
 						</tr>
 						<tr>
 							<th scope="row">rect-area-specular</th>
-							<td>no</td>
-							<td>no</td>
+							<td>yes</td>
+							<td>yes</td>
 							<td>no</td>
 							<td>no</td>
 						</tr>
 						<tr>
 							<th scope="row">light-probe-sh</th>
-							<td>no</td>
-							<td>no</td>
+							<td>yes</td>
+							<td>yes</td>
 							<td>no</td>
 							<td>no</td>
 						</tr>
