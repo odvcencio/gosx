@@ -61,6 +61,8 @@ type BuildOptions struct {
 	// StaticOnly builds the production static bundle for a host with no Go
 	// server (gosx export). Pages that cannot be exported fail the build.
 	StaticOnly bool
+	// SkipWASMSidecars skips compressed WASM asset sidecars for faster exports.
+	SkipWASMSidecars bool
 	// ZipPath, when set with StaticOnly, also writes the bundle as one archive.
 	ZipPath string
 }
@@ -574,7 +576,7 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 
 	// Explicit app modules use standard Go, independently of the compiler
 	// selected below for the shared framework runtime.
-	manifest.GoWASM, err = buildGoWASMAssetsWithOptions(dir, distDir, cfg.Build.GoWASM, !opts.Dev, opts.GoTags...)
+	manifest.GoWASM, err = buildGoWASMAssetsForOutput(dir, distDir, cfg.Build.GoWASM, !opts.Dev, !opts.SkipWASMSidecars, opts.GoTags...)
 	if err != nil {
 		return err
 	}
@@ -620,7 +622,7 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 			defer func() { _ = os.Remove(tmpPath) }()
 		}
 		writeRuntimeWASM := writeHashed
-		if opts.Dev {
+		if opts.Dev || opts.SkipWASMSidecars {
 			writeRuntimeWASM = writeHashedWithoutCompressedSidecars
 		}
 		// finish records the asset and its gzip size while data is live,
@@ -645,7 +647,7 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 				return err
 			}
 			result.compiler = string(wasmCompilerTinyGo)
-			if optimized, err := optimizeOptionalBuildWASM(optimizer, tmpPath, opts.PerfAppID == ""); err != nil {
+			if optimized, err := optimizeOptionalBuildWASM(optimizer, tmpPath, opts.PerfAppID == "" && wasmPostOptEnabled()); err != nil {
 				return err
 			} else if optimized {
 				fmt.Printf("    Applied wasm-opt -Oz (%s)\n", name)
@@ -684,7 +686,7 @@ func RunBuildWithOptions(dir string, opts BuildOptions) error {
 				return fmt.Errorf("go wasm build failed: %w\n%s", err, output)
 			}
 			result.compiler = string(wasmCompilerGo)
-			if opts.PerfAppID == "" && standardGoWASMOptEnabled() {
+			if opts.PerfAppID == "" && standardGoWASMOptEnabled() && wasmPostOptEnabled() {
 				if optimized, err := optimizer.optimize(tmpPath); err != nil {
 					return err
 				} else if optimized {
@@ -1271,6 +1273,13 @@ func standardGoWASMOptEnabled() bool {
 	default:
 		return false
 	}
+}
+
+// wasmPostOptEnabled controls optional Binaryen post-link optimization for
+// standard production WASM builds. TinyGo and Go still compile production
+// modules when post-optimization is disabled.
+func wasmPostOptEnabled() bool {
+	return !strings.EqualFold(strings.TrimSpace(os.Getenv("GOSX_WASM_POSTOPT")), "off")
 }
 
 type optionalWASMOptimizer struct {

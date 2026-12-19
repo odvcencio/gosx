@@ -37,6 +37,10 @@ func buildGoWASMAssets(projectDir, distDir string, entries map[string]string) (m
 }
 
 func buildGoWASMAssetsWithOptions(projectDir, distDir string, entries map[string]string, production bool, tags ...string) (map[string]HashedAsset, error) {
+	return buildGoWASMAssetsForOutput(projectDir, distDir, entries, production, true, tags...)
+}
+
+func buildGoWASMAssetsForOutput(projectDir, distDir string, entries map[string]string, production, precompressed bool, tags ...string) (map[string]HashedAsset, error) {
 	if err := validateGoWASMEntries(entries); err != nil {
 		return nil, err
 	}
@@ -103,6 +107,10 @@ func buildGoWASMAssetsWithOptions(projectDir, distDir string, entries map[string
 		return nil, err
 	}
 	defer os.RemoveAll(tempDir)
+	writeAsset := writeHashed
+	if !precompressed {
+		writeAsset = writeHashedWithoutCompressedSidecars
+	}
 	assets := make(map[string]HashedAsset, len(entries))
 	for _, name := range names {
 		target := filepath.Join(tempDir, name+".wasm")
@@ -112,7 +120,7 @@ func buildGoWASMAssetsWithOptions(projectDir, distDir string, entries map[string
 		if output, err := cmd.CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("build.goWASM %q: %w: %s", name, err, strings.TrimSpace(string(output)))
 		}
-		if production {
+		if production && wasmPostOptEnabled() {
 			if optimized, optErr := optimizeWASMWithWasmOptDiagnostics(target, os.Stderr); optErr != nil {
 				fmt.Fprintf(os.Stderr, "warning: wasm-opt skipped for Go WASM %q: %v\n", name, optErr)
 			} else if optimized {
@@ -126,7 +134,7 @@ func buildGoWASMAssetsWithOptions(projectDir, distDir string, entries map[string
 		if !bytes.HasPrefix(data, []byte("\x00asm\x01\x00\x00\x00")) {
 			return nil, fmt.Errorf("build.goWASM %q: compiler did not emit a WASM module", name)
 		}
-		asset, err := writeHashed(assetDir, name, ".wasm", data)
+		asset, err := writeAsset(assetDir, name, ".wasm", data)
 		if err != nil {
 			return nil, fmt.Errorf("build.goWASM %q assets: %w", name, err)
 		}
