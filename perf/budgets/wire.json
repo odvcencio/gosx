@@ -87,7 +87,7 @@
           "jsWireBytes": 263051,
           "lazyJsWireBytes": 360507,
           "requests": 8,
-          "totalWireBytes": 315305,
+          "totalWireBytes": 315710,
           "wasmWireBytes": 256
         },
         "require": [
@@ -99,7 +99,7 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%."
+        "raiseReason": "The Scene3D demo includes 21,168 bytes of fonts and 12,744 bytes of images. Its total uses the existing JavaScript and HTML limits because compressed HTML varies between production builds. Matrix culling reuses the input for the first draw."
       },
       "/demos/water": {
         "limits": {
