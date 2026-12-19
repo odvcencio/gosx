@@ -162,7 +162,11 @@ func taaRunScript(frames []string, plan []taaStep) string {
     if (i === 239) throw Error("temporal target not ready: " + attrs() + " console=" + window.__taaConsole.join("; "));
   }
   window.__gosx_scene3d_webgpu_taa_readback = false; window.__gosx_scene3d_webgl_taa_readback = false;
-  await sleep(100);
+  // beginComputePass counts encoded work. Drain the warmup frames before
+  // measuring, then give each copy its own readback window on SwiftShader.
+  const queue = computeMode && window.__gosx_scene3d_webgpu_probe().device.queue;
+  if (queue) await queue.onSubmittedWorkDone();
+  else await sleep(100);
   const out = []; let next = 0, last = readback(), step = 0;
   for (const s of plan) {
     // The renderer draws when something asks it to. A step with a stream frame asks by applying it; a step without one asks with
@@ -174,9 +178,14 @@ func taaRunScript(frames []string, plan []taaStep) string {
     if (!(await queued())) throw new Error("the renderer queued no frame at step " + step);
     pump();
     if (!s.read) { await sleep(20); continue; }
+    if (queue) await queue.onSubmittedWorkDone();
     let r = null;
     for (let i = 0; i < 300; i++) { r = readback(); if (r && r !== last) break; await sleep(10); }
-    if (!r || r === last) { out.push({ step: step, apply: s.apply, missing: true, attrs: attrs() + " console=" + window.__taaConsole.join("; ") }); continue; }
+    if (!r || r === last) {
+      out.push({ step, apply: s.apply, missing: true, computePasses: window.__taaComputePassCalls || 0,
+        attrs: attrs() + " webgpuReadPending=" + window.__gosx_scene3d_webgpu_taa_readback + " console=" + window.__taaConsole.join("; ") });
+      continue;
+    }
     last = r;
     const stats = mount.__gosxScene3DWebGPUStats || {};
     const count = (key, attr) => Number(stats[key] ?? mount.getAttribute('data-gosx-scene3d-render-taa-' + attr) ?? 0);
