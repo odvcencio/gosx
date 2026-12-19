@@ -29,7 +29,7 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, prepared material caching, and WebGPU/WebGL2 submission dedup (+1,026 B eager, +6,323 B lazy)."
+        "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, prepared material caching, and WebGPU/WebGL2 submission dedup (+1,026 B eager, +6,323 B lazy). Compact culling adds 118 compressed bytes to the preloaded compute module and saves 16 bytes per visible instance."
       },
       "/capabilities/": {
         "limits": {
@@ -123,7 +123,7 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, prepared material caching, and WebGPU/WebGL2 submission dedup (+1,026 B eager, +6,323 B lazy)."
+        "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, prepared material caching, and WebGPU/WebGL2 submission dedup (+1,026 B eager, +6,323 B lazy). Compact culling adds 118 compressed bytes to the preloaded compute module and saves 16 bytes per visible instance."
       },
       "/docs/getting-started/": {
         "limits": {

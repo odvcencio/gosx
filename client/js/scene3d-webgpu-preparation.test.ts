@@ -89,7 +89,7 @@ test("deferred canvas replay preserves optional methods and snapshots dynamic of
 });
 
 test("preparation selects drawn reflection, Selena, skin+morph and instanced cull variants", () => {
-  const calls = [];
+  const calls: unknown[][] = [];
   const pipeState = { targetFormat: "rgba8unorm", activeSampleCount: 1, selectiveBloom: false, pbrShadowsActive: false }, gpuRes = {}, device = {}, getSelenaPipeline = () => null;
   const api = loadSection("  function prepareBundlePipelines", "  function supportsBundle", {
     getSelenaPipeline,
@@ -101,7 +101,6 @@ test("preparation selects drawn reflection, Selena, skin+morph and instanced cul
     webGPUObjectIsSkinned: object => !!object.skin,
     ensureElioSkinPipeline: () => calls.push(["skin"]), ensureComputedMorphPipeline: () => calls.push(["morph"]),
     instancedMeshMaterial: (mesh, materials) => materials[mesh.materialIndex], scenePBRObjectRenderPass: () => "alpha",
-    instancedMeshUsesCull: mesh => !!mesh.cull,
     getPBRInstancedPipeline: (_ps, _dev, ...args) => calls.push(["instanced", ...args]), getPBRInstancedCullPipeline: (_ps, _dev, ...args) => calls.push(["cull", ...args]),
     getShadowInstancedPipeline: () => calls.push(["shadow-instanced"]), pipelineGuard: { pending: 0 },
     wgpuShadowCaster: light => !!light.castShadow,
@@ -115,7 +114,11 @@ test("preparation selects drawn reflection, Selena, skin+morph and instanced cul
   api.prepareBundlePipelines(s, device, bundle, prepared, [], false);
   assert.deepEqual(calls.filter(c => c[0] === "pbr"), [["pbr", "opaque", true, "ccw", false, "", false], ["pbr", "alpha", false, "cw", false, "", false]]);
   assert.ok(calls.some(c => c[0] === "skin")); assert.ok(calls.some(c => c[0] === "morph"));
-  assert.ok(calls.some(c => c[0] === "cull" && c[2] === true));
+  assert.ok(calls.some(c => c[0] === "instanced" && c[2] === true));
+  assert.equal(calls.filter(c => c[0] === "cull").length, 0, "matrix compaction shares the direct draw layout");
+  Object.assign(bundle.instancedMeshes[0], { cullKernelWGSL: "custom" });
+  api.prepareBundlePipelines(s, device, bundle, prepared, [], false);
+  assert.ok(calls.some(c => c[0] === "cull" && c[2] === true), "authored kernels need the pick-data layout");
   const first = calls.length;
   bundle.instancedMeshes[0].depthWrite = false;
   api.prepareBundlePipelines(s, device, bundle, prepared, [], false);

@@ -2111,29 +2111,21 @@
       var meshDS = wgpuObjectIsDoubleSided(mesh, mat);
       var denseDirect = wgpuDenseDirectEligible(mesh, cullRecord, gpuDriven, mat, drawState);
       if (wgpuSolidInstance(drawState.pipeState, mesh, mat, variant, blendMode, meshDepthState, meshDS)) { wgpuDrawSolidInstances(drawState, device, pass, mesh, geom, wgpuInstancedCullReady(cullSys, surface) && !denseDirect ? cullSys : null, lean, transformData); continue; }
-      if (wgpuInstancedCullReady(cullSys, surface)) {
-        if (denseDirect) { wgpuDrawDirectInstanced(drawState, device, pass, mesh, geom, { blendMode, meshDepthState, variant, meshDS, transformData, instanceCount }); continue; }
-        var useIdx = !!(cullSys.indexed && wgpuInstancedIndicesValidCached(geom) && typeof pass.drawIndexedIndirect === "function");
-        var cullGeom = useIdx ? geom : (geom.indices ? unindexInstancedGeometry(geom) : geom);
-        pass.setPipeline(wgpuRequirePipeline(meshDS ? getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthState, variant, true) : getPBRInstancedCullPipeline(drawState.pipeState, device, blendMode, meshDepthWrite, variant)));
-        pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedPositionBuffer", cullGeom.positions));
-        pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedNormalBuffer", cullGeom.normals));
-        pass.setVertexBuffer(2, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedUVBuffer", cullGeom.uvs));
-        pass.setVertexBuffer(3, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedTangentBuffer", cullGeom.tangents));
-        pass.setVertexBuffer(4, cullSys.outputBuf);
-        if (useIdx) { pass.setIndexBuffer(wgpuCachedTrackedBuffer(drawState.meshState, device, geom, "_gosxWGPUInstancedIndexBuffer", geom.indices, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, false), "uint32"); pass.drawIndexedIndirect(cullSys.drawArgsBuf, 0); }
-        else pass.drawIndirect(cullSys.drawArgsBuf, 0);
+      if (denseDirect || !wgpuInstancedCullReady(cullSys, surface)) {
+        wgpuDrawDirectInstanced(drawState, device, pass, mesh, geom, { blendMode, meshDepthState, variant, meshDS, transformData, instanceCount });
         continue;
-      } else {
-        pass.setPipeline(wgpuRequirePipeline(meshDS ? getPBRInstancedPipeline(drawState.pipeState, device, blendMode, meshDepthState, variant, true) : getPBRInstancedPipeline(drawState.pipeState, device, blendMode, meshDepthState, variant)));
-        pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedPositionBuffer", geom.positions));
-        pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedNormalBuffer", geom.normals));
-        pass.setVertexBuffer(2, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedUVBuffer", geom.uvs));
-        pass.setVertexBuffer(3, ensureInstancedGeometryGPUBuffer(drawState, device, geom, "_gosxWGPUInstancedTangentBuffer", geom.tangents));
-        pass.setVertexBuffer(4, ensureInstancedTransformGPUBuffer(drawState, device, mesh, transformData));
-        pass.setVertexBuffer(5, ensureInstancedColorGPUBuffer(drawState, device, mesh, instancedMeshColorData(drawState, device, mesh, instanceCount)));
-        wgpuDrawInstancedGeometry(drawState, device, pass, geom, instanceCount);
       }
+      var useIdx = !!(cullSys.indexed && wgpuInstancedIndicesValidCached(geom) && typeof pass.drawIndexedIndirect === "function");
+      var cullGeom = useIdx ? geom : (geom.indices ? unindexInstancedGeometry(geom) : geom);
+      const pipeline = cullSys.matrixInput ? getPBRInstancedPipeline : getPBRInstancedCullPipeline;
+      pass.setPipeline(wgpuRequirePipeline(pipeline(drawState.pipeState, device, blendMode, meshDepthState, variant, meshDS)));
+      pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedPositionBuffer", cullGeom.positions));
+      pass.setVertexBuffer(1, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedNormalBuffer", cullGeom.normals));
+      pass.setVertexBuffer(2, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedUVBuffer", cullGeom.uvs));
+      pass.setVertexBuffer(3, ensureInstancedGeometryGPUBuffer(drawState, device, cullGeom, "_gosxWGPUInstancedTangentBuffer", cullGeom.tangents));
+      wgpuBindCullOutput(drawState, device, pass, mesh, cullSys, instanceCount);
+      if (useIdx) { pass.setIndexBuffer(wgpuCachedTrackedBuffer(drawState.meshState, device, geom, "_gosxWGPUInstancedIndexBuffer", geom.indices, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, false), "uint32"); pass.drawIndexedIndirect(cullSys.drawArgsBuf, 0); }
+      else pass.drawIndirect(cullSys.drawArgsBuf, 0);
     }
   }
 
@@ -3369,7 +3361,7 @@
     var isDS = function(o: any, m: any) { return Boolean((o && (o.doubleSided || o.kind === "sprite")) || (m && (m.doubleSided || m.kind === "sprite"))); };
     var instancedVariants = (bundle.instancedMeshes || []).map(function(mesh: any) {
       var material = instancedMeshMaterial(mesh, materials), blend = scenePBRObjectRenderPass(mesh, material);
-      return [blend, sceneTransmissionDepthWrite(mesh, material, blend === "opaque"), Boolean(material && material.detail), instancedMeshUsesCull(mesh), isDS(mesh, material)].join(":");
+      return [blend, sceneTransmissionDepthWrite(mesh, material, blend === "opaque"), Boolean(material && material.detail), typeof mesh.cullKernelWGSL === "string" && !!mesh.cullKernelWGSL.trim(), isDS(mesh, material)].join(":");
     }).sort().join(",");
     var key = prepared ? [prepared.pipelineVariantHash, prepared.materialsHash, prepared.shadowPassHash, bundle.shadowAtlas, bundle.shadowAtlasSize, bundle.shadowAtlasMaxPixels, bundle.shadowMaxPixels, instancedVariants, (bundle.instancedMeshes || []).length, wgpuPointVariantKey(bundle.points, false), wgpuPointVariantKey(bundle.computeParticles, true), (bundle.waterSystems || []).length, s.pipeState.targetFormat, s.pipeState.activeSampleCount, s.pipeState._lp, s.pipeState.selectiveBloom, post, effects.map(function(effect: any) { return effect.kind + ":" + effect.mode; }).join(",")].join("|") : "";
     if (key && key === s.preparedPipelineKey) return;
@@ -3415,10 +3407,9 @@
     if (solid)
       wgpuSolidInstancePipeline(s.pipeState, device, wgpuPBRUsesLean(s.pipeState, meshDetail));
     else getPBRInstancedPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, meshDS);
-    if (instancedMeshUsesCull(mesh)) {
+    if (typeof mesh.cullKernelWGSL === "string" && mesh.cullKernelWGSL.trim()) {
       if (solid) wgpuSolidInstancePipeline(s.pipeState, device, wgpuPBRUsesLean(s.pipeState, meshDetail), true);
-      else if (meshDS) getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, true);
-      else getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail);
+      else getPBRInstancedCullPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, meshDS);
     }
     if (shadows && mesh.castShadow) getShadowInstancedPipeline(s.pipeState, device);
   }
@@ -3592,12 +3583,17 @@
   function wgpuDrawSolidInstances(s: any, device: any, pass: any, mesh: any, geom: any, sys: any, lean: boolean, data: any) {
     const indirect = !!sys, indexed = indirect && sys.indexed && wgpuInstancedIndicesValidCached(geom);
     const vertices = indirect && !indexed && geom.indices ? unindexInstancedGeometry(geom) : geom;
-    pass.setPipeline(wgpuRequirePipeline(wgpuSolidInstancePipeline(s.pipeState, device, lean, indirect)));
+    pass.setPipeline(wgpuRequirePipeline(wgpuSolidInstancePipeline(s.pipeState, device, lean, indirect && !sys.matrixInput)));
     pass.setVertexBuffer(0, ensureInstancedGeometryGPUBuffer(s, device, vertices, "_gosxWGPUInstancedPositionBuffer", vertices.positions));
     pass.setVertexBuffer(1, indirect ? sys.outputBuf : ensureInstancedTransformGPUBuffer(s, device, mesh, data));
     if (!indirect) wgpuDrawInstancedGeometry(s, device, pass, geom, instancedMeshCount(mesh), true);
     else if (!indexed) pass.drawIndirect(sys.drawArgsBuf, 0);
     else { wgpuBindInstanceIndices(s, device, pass, geom, true); pass.drawIndexedIndirect(sys.drawArgsBuf, 0); }
+  }
+  function wgpuBindCullOutput(s: any, device: any, pass: any, mesh: any, sys: any, count: number) {
+    pass.setVertexBuffer(4, sys.outputBuf);
+    // Only compact matrices use the direct PBR layout with a separate color buffer.
+    if (sys.matrixInput) pass.setVertexBuffer(5, ensureInstancedColorGPUBuffer(s, device, mesh, instancedMeshColorData(s, device, mesh, count)));
   }
   function wgpuBindInstanceIndices(drawState: any, device: any, pass: any, geom: any, solid: boolean) {
     const shared = solid && geom._box;
