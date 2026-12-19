@@ -20,8 +20,8 @@ test("direct WebGPU post output matches HDR effect plus present byte for byte", 
   const shaders = [];
   // Selena emits a full-screen triangle with its own entry points. The
   // presentation blit and legacy effects use the four-vertex strip.
-  /** @param {{ desc: { vertex: { module: { code: string }, entryPoint: string }, fragment: { module: { code: string }, entryPoint: string }, primitive: { topology: string } } }} stage */
-  const stages = ({ desc: stage }) => ({
+  type Stage = { module: { code: string }, entryPoint: string };
+  const stages = ({ desc }: { desc: { vertex: Stage, fragment: Stage, primitive: { topology: string } } }) => ({
     vertex: desc.vertex.module.code, vs: desc.vertex.entryPoint,
     fragment: desc.fragment.module.code, fs: desc.fragment.entryPoint,
     topology: desc.primitive.topology,
@@ -41,11 +41,12 @@ test("direct WebGPU post output matches HDR effect plus present byte for byte", 
       assert.ok(hdr && direct, "both variants exist for " + kind);
       shaders.push({ kind, hdr: stages(hdr), direct: stages(direct) });
     }
-    const blit = stages(h.fake.state.renderPipelines.find(p => p.desc.label === "gosx-post-present"));
+    const present = h.fake.state.renderPipelines.find(p => p.desc.label === "gosx-post-present");
     const presentPass = h.fake.state.renderPasses.find(pass =>
       pass.draws[0]?.pipeline.desc.label === "gosx-post-present");
-    blit.sampler = presentPass.bindGroups.find(bg => bg.slot === 0).group.desc.entries
+    const sampler = presentPass.bindGroups.find(bg => bg.slot === 0).group.desc.entries
       .find(entry => entry.binding === 1).resource.desc;
+    const blit = { ...stages(present), sampler };
     const { openSceneBrowser } = await import("../../scripts/scene3d-browser.mts");
     const browser = await openSceneBrowser({ useSoftware: !hardware, executablePath: process.env.GOSX_POST_PIXEL_CHROME });
     try {
