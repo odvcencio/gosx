@@ -220,12 +220,13 @@ func localeFromAcceptLanguage(r *http.Request, cfg normalizedI18nConfig) string 
 func acceptLanguageQuality(params string) float64 {
 	for _, param := range strings.Split(params, ";") {
 		key, value, ok := strings.Cut(strings.TrimSpace(param), "=")
-		if !ok || !strings.EqualFold(strings.TrimSpace(key), "q") {
+		if !strings.EqualFold(strings.TrimSpace(key), "q") {
 			continue
 		}
 		quality, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-		if err != nil {
-			return 1
+		// An explicit invalid weight must not outrank a valid preference.
+		if !ok || err != nil || !(quality >= 0 && quality <= 1) {
+			return 0
 		}
 		return quality
 	}

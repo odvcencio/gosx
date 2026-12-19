@@ -8,11 +8,13 @@ const { transpileRuntimeSource } = require("../../js/runtime-source.ts");
 const source = transpileRuntimeSource("../runtime/host/netplay.ts");
 
 class FakeChannel {
+  sendError?: Error;
   constructor(label, init) {
     this.label = label; this.init = init; this.readyState = "connecting";
     this.bufferedAmount = 0; this.sent = []; this.binaryType = "blob";
   }
   send(data) {
+    if (this.sendError) throw this.sendError;
     if (this.readyState !== "open") throw new Error("InvalidStateError");
     this.sent.push(Uint8Array.from(data));
   }
@@ -126,6 +128,10 @@ test("send and recv move datagrams once the channel is open", async () => {
   await tick();
   const out = Uint8Array.from([1, 2, 3, 4, 5]);
   assert.equal(np.send(c.id, out, 5), false, "closed channel refuses");
+  assert.deepEqual(plain(np.stats(c.id)), {
+    received: 0, receiveDropped: 0, sent: 0, sendDropped: 0,
+    sendDroppedInvalid: 0, sendDroppedCongested: 0, sendDroppedDisconnected: 1, sendDroppedError: 0, queued: 0,
+  }, "a disconnected channel is distinct from a missing connection route");
   c.pc.channel.open();
   assert.equal(np.state(c.id), "open");
   assert.deepEqual(c.states, ["open"]);
@@ -134,7 +140,13 @@ test("send and recv move datagrams once the channel is open", async () => {
   assert.equal(np.send(c.id, new Uint8Array(1201), 1201), false, "over 1200 bytes");
   c.pc.channel.bufferedAmount = 17 * 1024;
   assert.equal(np.send(c.id, out, 3), false, "congested channel drops");
-  assert.equal(np.stats(c.id).sendDropped, 2);
+  c.pc.channel.bufferedAmount = 0;
+  c.pc.channel.sendError = new Error("OperationError");
+  assert.equal(np.send(c.id, out, 3), false, "channel send errors drop");
+  assert.deepEqual(plain(np.stats(c.id)), {
+    received: 0, receiveDropped: 0, sent: 1, sendDropped: 3,
+    sendDroppedInvalid: 1, sendDroppedCongested: 1, sendDroppedDisconnected: 1, sendDroppedError: 1, queued: 0,
+  });
 
   const dst = new Uint8Array(1200);
   assert.equal(np.recv(c.id, dst), -1);
@@ -286,7 +298,10 @@ test("onDatagram pushes each datagram to the receiver instead of queueing it", a
   c.pc.channel.deliver([]);                          // empty: dropped
   assert.deepEqual(got, [[7, 8, 9]]);
   assert.equal(np.recv(c.id, new Uint8Array(1200)), -1, "nothing is queued for polling");
-  assert.deepEqual(plain(np.stats(c.id)), { received: 1, receiveDropped: 2, sent: 0, sendDropped: 0, queued: 0 });
+  assert.deepEqual(plain(np.stats(c.id)), {
+    received: 1, receiveDropped: 2, sent: 0, sendDropped: 0,
+    sendDroppedInvalid: 0, sendDroppedCongested: 0, sendDroppedDisconnected: 0, sendDroppedError: 0, queued: 0,
+  });
 });
 
 test("adopted is a no-op for a channel the page owns", async () => {

@@ -59,6 +59,9 @@ func TestPageCapsRenderedShapes(t *testing.T) {
 }
 
 func TestPageCapsRejectMalformedContracts(t *testing.T) {
+	if _, err := FromHTML([]byte(manifestHTML(`{"engines":[{"runtime":123}]}`))); err == nil || !strings.Contains(err.Error(), "engines.runtime") {
+		t.Fatalf("missing invalid field path in %v", err)
+	}
 	if _, err := FromHTML([]byte(manifestHTML(`{"engines":[{"runtime":"kernel","programRef":"app.wasm"}]}`))); err == nil {
 		t.Fatal("kernel accepted an application program")
 	}

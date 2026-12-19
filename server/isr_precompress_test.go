@@ -51,7 +51,7 @@ func TestISRPrecompressedVariants(t *testing.T) {
 	cfg := &isrConfig{}
 	artifact := isrArtifact{staticDir: root, bundleRoot: root, store: store, page: isrRoute{Path: "/", File: "index.html"}}
 	body := bytes.Repeat([]byte("<p>public ISR content</p>"), 100)
-	info, err := cfg.regenerate(artifact, nil, func(w http.ResponseWriter, r *http.Request, _ bool) {
+	info, err := cfg.regenerate(artifact, nil, nil, func(w http.ResponseWriter, r *http.Request, _ bool) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(body)
 	})
@@ -138,7 +138,7 @@ func TestISRPrecompressionEligibilityAndReplacement(t *testing.T) {
 	cfg := &isrConfig{}
 	art := isrArtifact{staticDir: root, bundleRoot: root, store: NewInMemoryISRStore(), page: isrRoute{Path: "/", File: "index.html"}}
 	render := func(data []byte) ISRArtifactInfo {
-		info, err := cfg.regenerate(art, nil, func(w http.ResponseWriter, _ *http.Request, _ bool) {
+		info, err := cfg.regenerate(art, nil, nil, func(w http.ResponseWriter, _ *http.Request, _ bool) {
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write(data)
 		})

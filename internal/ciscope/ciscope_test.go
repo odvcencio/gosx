@@ -108,6 +108,28 @@ func TestNestedModulesDerivation(t *testing.T) {
 	}
 }
 
+func TestNestedModulesDistinguishesOutputFromSource(t *testing.T) {
+	root := t.TempDir()
+	for dir, contents := range map[string]string{
+		"demo/dist":        "// Generated output boundary; this is not an application module.\nmodule gosx.invalid/build-output\n\ngo 1.26\n",
+		"demo/dist/copied": "module example.com/copied\n",
+		"source/dist":      "module example.com/dist\n",
+		"broken":           "malformed module must still reach go list\n",
+	} {
+		path := filepath.Join(root, dir)
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "go.mod"), []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := NestedModules(root)
+	if err != nil || !slices.Equal(got, []string{"./broken", "./source/dist"}) {
+		t.Fatalf("nested source modules = %v, err = %v", got, err)
+	}
+}
+
 // The lint target must take its list from the source tree. A hand-kept list
 // let seven marked packages go unlinted.
 func TestLintTargetUsesDerivedList(t *testing.T) {
@@ -478,5 +500,41 @@ func TestBrowserShardsGateRendererChanges(t *testing.T) {
 		!strings.Contains(test, `browser-tests|browser-tests-b|browser-tests-c) [ "$BROWSER_E2E" = false ] && continue ;;`) ||
 		!strings.Contains(jobBlock(t, raw, "changes"), "browser_e2e: ${{ steps.paths.outputs.browser_e2e }}") {
 		t.Error("the test aggregate must treat a skipped required Chrome shard as a failure")
+	}
+}
+
+func TestNestedModuleDiscoveryErrors(t *testing.T) {
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Skip("make unavailable")
+	}
+	dir := t.TempDir()
+	shim := filepath.Join(dir, "go-fixture")
+	script := `#!/bin/sh
+case "$1" in
+    run) [ "$FAULT" != discovery ] || exit 17; echo . ;;
+    list) [ "$FAULT" != list ] || exit 18; [ "$FAULT" = empty ] || echo example/editor ;;
+    vet) echo reached-vet ;;
+    test) echo reached-tests; [ "$FAULT" != test ] || exit 19 ;;
+    *) exit 20 ;;
+esac
+`
+	if err := os.WriteFile(shim, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		fault          string
+		success, tests bool
+	}{
+		{"none", true, true}, {"discovery", false, false}, {"list", false, false}, {"empty", true, false}, {"test", false, true},
+	} {
+		t.Run(tc.fault, func(t *testing.T) {
+			cmd := exec.Command("make", "GO="+shim, "test-nested-modules")
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "FAULT="+tc.fault, "MAKEFLAGS=")
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tc.success || strings.Contains(string(out), "reached-tests") != tc.tests {
+				t.Fatalf("make returned %v and printed %s", err, out)
+			}
+		})
 	}
 }

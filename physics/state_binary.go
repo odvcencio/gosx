@@ -11,13 +11,17 @@ import (
 const (
 	binarySnapshotMagic   = "GSXP"
 	binarySnapshotVersion = uint32(2)
-	binaryHeaderSizeV1    = 4 + 4 + 8 + 8 + 4*5  // 44 bytes
-	binaryHeaderSize      = 4 + 4 + 8 + 8 + 4*6  // 48 bytes
-	binaryBodyFixedSize   = 4 + 4 + 19*8 + 1 + 8 // 169 bytes + len(ID)
-	binaryCharFixedSize   = 4 + 4 + 19*8 + 1 + 4 + 2*8 + 1 + 8
-	binaryContactPtsHdr   = 4 + 4 + 1
-	binaryContactPtSize   = 9 * 8 // LocalA(3)+LocalB(3)+Normal(1)+Tangent(2)
-	binaryConstraintSize  = 1 + 21*8 + 1
+	// V3 appends a flags word to the V2 header. Keep writing V2 for
+	// default worlds so existing replay bytes and digests stay stable.
+	binarySnapshotV3     = uint32(3)
+	binaryDynamicCCD     = uint32(1)
+	binaryHeaderSizeV1   = 4 + 4 + 8 + 8 + 4*5  // 44 bytes
+	binaryHeaderSize     = 4 + 4 + 8 + 8 + 4*6  // 48 bytes
+	binaryBodyFixedSize  = 4 + 4 + 19*8 + 1 + 8 // 169 bytes + len(ID)
+	binaryCharFixedSize  = 4 + 4 + 19*8 + 1 + 4 + 2*8 + 1 + 8
+	binaryContactPtsHdr  = 4 + 4 + 1
+	binaryContactPtSize  = 9 * 8 // LocalA(3)+LocalB(3)+Normal(1)+Tangent(2)
+	binaryConstraintSize = 1 + 21*8 + 1
 )
 
 var (
@@ -68,6 +72,9 @@ func (w *World) BinarySize() int {
 		return 0
 	}
 	size := binaryHeaderSize
+	if w.dynamicCCD {
+		size += 4
+	}
 	for _, body := range w.bodies {
 		if body != nil {
 			size += binaryBodyFixedSize + len(body.ID)
@@ -148,7 +155,11 @@ func (w *World) AppendBinary(dst []byte) ([]byte, error) {
 	nIgnored := uint32(len(w.binaryIgnoredKeys))
 
 	dst = append(dst, binarySnapshotMagic...)
-	dst = binary.LittleEndian.AppendUint32(dst, binarySnapshotVersion)
+	version := binarySnapshotVersion
+	if w.dynamicCCD {
+		version = binarySnapshotV3
+	}
+	dst = binary.LittleEndian.AppendUint32(dst, version)
 	dst = binary.LittleEndian.AppendUint64(dst, w.steps)
 	dst = binary.LittleEndian.AppendUint64(dst, det.Float64bits(w.accumulator))
 	dst = binary.LittleEndian.AppendUint32(dst, nBodies)
@@ -157,6 +168,9 @@ func (w *World) AppendBinary(dst []byte) ([]byte, error) {
 	dst = binary.LittleEndian.AppendUint32(dst, nContacts)
 	dst = binary.LittleEndian.AppendUint32(dst, nConstraints)
 	dst = binary.LittleEndian.AppendUint32(dst, nIgnored)
+	if w.dynamicCCD {
+		dst = binary.LittleEndian.AppendUint32(dst, binaryDynamicCCD)
+	}
 
 	for _, body := range w.bodies {
 		if body == nil {
@@ -288,12 +302,21 @@ func (w *World) UnmarshalBinary(data []byte) error {
 	nIgnored := 0
 	switch version {
 	case 1:
-	case binarySnapshotVersion:
+	case binarySnapshotVersion, binarySnapshotV3:
 		if len(data) < binaryHeaderSize {
 			return errBinaryTruncated
 		}
 		nIgnored = int(binary.LittleEndian.Uint32(data[44:48]))
 		pos = binaryHeaderSize
+		if version == binarySnapshotV3 {
+			if len(data) < pos+4 {
+				return errBinaryTruncated
+			}
+			if binary.LittleEndian.Uint32(data[pos:pos+4]) != binaryDynamicCCD {
+				return errBinaryCorrupt
+			}
+			pos += 4
+		}
 	default:
 		return errBinaryVersion
 	}
@@ -361,6 +384,7 @@ func (w *World) UnmarshalBinary(data []byte) error {
 		return errBinaryTrailing
 	}
 
+	w.dynamicCCD = version == binarySnapshotV3
 	w.steps = steps
 	w.accumulator = accumulator
 	w.broadphaseStep = 0

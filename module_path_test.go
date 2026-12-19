@@ -100,6 +100,12 @@ func walkModulePathFiles(root string, visit func(string, []byte)) (int, error) {
 			return err
 		}
 		if entry.IsDir() {
+			// A linked checkout can live under any name. Its .git is a file.
+			if rel != "." && !strings.ContainsRune(rel, filepath.Separator) {
+				if info, err := os.Stat(filepath.Join(path, ".git")); err == nil && info.Mode().IsRegular() {
+					return filepath.SkipDir
+				}
+			}
 			// These top-level directories contain retained output or other
 			// checkouts, not source in the canonical repository.
 			if skippedDirs[entry.Name()] || rel == ".worktrees" || rel == "build" || rel == "tmp" {
@@ -127,7 +133,7 @@ func TestModulePathWalkSkipsRetainedArtifacts(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{
 		"app/page.go", "nested/build/source.go", ".worktrees/old/page.go",
-		"build/validation/page.go", "tmp/old/page.go",
+		"build/validation/page.go", "tmp/old/page.go", ".linked/.git", ".linked/app/page.go",
 	} {
 		path := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

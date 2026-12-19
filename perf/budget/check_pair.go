@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 )
@@ -46,7 +47,7 @@ func requiredPairTiming(file File, head, base *Report, pair *PairReport) ([]Grow
 	seen := map[string]bool{}
 	for index, row := range checked.Cells {
 		pointer := "/cells/" + strconv.Itoa(index)
-		key := growthRowKey(Row{App: row.Cell.App, RouteTemplate: row.Cell.RouteTemplate, PageType: row.Cell.PageType, Scenario: row.Cell.Scenario, Backend: row.Cell.Backend})
+		key := pairRowKey(row.Cell)
 		scope := key + "|" + row.Cell.Metric
 		if !registered[key] || seen[scope] {
 			return nil, fail(pointer + "/cell")
@@ -55,11 +56,7 @@ func requiredPairTiming(file File, head, base *Report, pair *PairReport) ([]Grow
 		if row.Decision != "regression" {
 			continue
 		}
-		declaredLook := false
-		for _, look := range checked.Looks {
-			declaredLook = declaredLook || row.StoppingLook == look
-		}
-		if !declaredLook {
+		if !slices.Contains(checked.Looks, row.StoppingLook) {
 			return nil, fail(pointer + "/stoppingLook")
 		}
 		// Looks count accepted pairs. Invalid attempts cannot fill a sample gap.
@@ -82,4 +79,51 @@ func requiredPairTiming(file File, head, base *Report, pair *PairReport) ([]Grow
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Scope < out[j].Scope })
 	return out, nil
+}
+
+func pairRowKey(cell Cell) string {
+	return growthRowKey(Row{App: cell.App, RouteTemplate: cell.RouteTemplate, PageType: cell.PageType, Scenario: cell.Scenario, Backend: cell.Backend})
+}
+
+// A configured memory budget caps each observed head value, even when the
+// base was larger. requiredPairTiming has already checked provenance, units,
+// sample domains and uniqueness. A zero cap still requires a measured zero.
+func checkMemory(pair *PairReport, samples []Memory, key string, limits Memory, gpuInitialExtra int64, fail func(string)) {
+	limits.GPUInitialBytes += gpuInitialExtra
+	if slices.ContainsFunc(samples, func(sample Memory) bool { return sample.exceeds(limits) }) {
+		fail("allocation")
+	}
+	if pair == nil {
+		if len(samples) == 0 {
+			fail("memory-incomplete")
+		}
+		return
+	}
+	remaining := map[string]int64{
+		"js_heap_settled":       limits.JSSettledBytes,
+		"js_heap_peak":          limits.JSPeakBytes,
+		"wasm_memory_peak":      limits.WASMPeakBytes,
+		"gpu_estimated_initial": limits.GPUInitialBytes,
+		"gpu_tracked_peak":      limits.GPUPeakBytes,
+		// The components can peak at different times. Require a direct sample.
+		"combined_tracked_peak": limits.CombinedPeakBytes,
+	}
+	for _, row := range pair.Cells {
+		limit, tracked := remaining[row.Cell.Metric]
+		if !tracked || pairRowKey(row.Cell) != key {
+			continue
+		}
+		// A sidecar can supply missing coverage, but cannot mask a high
+		// observation from the paired run, even if that run was incomplete.
+		if len(row.HeadSamples) != 0 && int64(slices.Max(row.HeadSamples)) > limit {
+			fail("allocation")
+		}
+		if pair.Status == "complete" && row.Decision != "inconclusive-environment" && len(row.HeadSamples) != 0 &&
+			row.Pairs == row.StoppingLook && slices.Contains(pair.Looks, row.StoppingLook) {
+			delete(remaining, row.Cell.Metric)
+		}
+	}
+	if len(samples) == 0 && len(remaining) != 0 {
+		fail("memory-incomplete")
+	}
 }

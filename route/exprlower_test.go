@@ -3,7 +3,9 @@ package route
 import (
 	"go/ast"
 	"go/parser"
+	"go/token"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -22,9 +24,14 @@ func referenceEvalFileNode(expr ast.Expr, env fileRenderEnv) any {
 	case *ast.Ident:
 		return evalIdent(node.Name, env)
 	case *ast.BinaryExpr:
-		return applyFileBinaryOp(node.Op,
-			referenceEvalFileNode(node.X, env),
-			referenceEvalFileNode(node.Y, env))
+		left := referenceEvalFileNode(node.X, env)
+		if node.Op == token.LAND && !fileLogicalTruth(left) {
+			return false
+		}
+		if node.Op == token.LOR && fileLogicalTruth(left) {
+			return true
+		}
+		return applyFileBinaryOp(node.Op, left, referenceEvalFileNode(node.Y, env))
 	case *ast.UnaryExpr:
 		return applyFileUnaryOp(node.Op, referenceEvalFileNode(node.X, env))
 	case *ast.ParenExpr:
@@ -229,6 +236,36 @@ func TestLoweredExprMatchesReferenceInterpreter(t *testing.T) {
 		if cached := evalFileExpr(src, env); !reflect.DeepEqual(want, cached) {
 			t.Errorf("expr %q: cached = %#v, reference = %#v", src, cached, want)
 		}
+	}
+}
+
+type logicalStringer func() string
+
+func (s logicalStringer) String() string { return s() }
+
+func TestLoweredLogicalOperatorsShortCircuitNestedCalls(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		want   bool
+		calls  []string
+	}{
+		{`false && (mark("inner", true) || fail())`, false, nil},
+		{`true && (mark("first", false) || mark("second", true))`, true, []string{"first", "second"}},
+		{`true || (mark("inner", false) && fail())`, true, nil},
+		{`false || (mark("first", true) && mark("second",false))`, false, []string{"first", "second"}},
+		{`empty && fail()`, false, []string{"string"}},
+	} {
+		t.Run(tc.source, func(t *testing.T) {
+			var calls []string
+			env := fileRenderEnv{values: map[string]any{"empty": logicalStringer(func() string { calls = append(calls, "string"); return "" })}, funcs: map[string]any{
+				"mark": func(name string, v bool) bool { calls = append(calls, name); return v },
+				"fail": func() bool { t.Fatal("evaluated skipped call"); return false },
+			}}
+			got := lowerFileExprSource(tc.source)(env)
+			if got != tc.want || !slices.Equal(calls, tc.calls) {
+				t.Fatalf("got %v with calls %v, want %v with %v", got, calls, tc.want, tc.calls)
+			}
+		})
 	}
 }
 

@@ -647,12 +647,12 @@
       vertexCount: vertexCount,
     };
   }
-  function uploadFrameUniforms(uniformState: any, gpuRes: any, device: any, camera: any, width: any, height: any, toneMapMode: any) {
-    var cam;
-    var camPosZ;
+  function uploadFrameUniforms(uniformState: any, gpuRes: any, device: any, camera: any, targetWidth: number, targetHeight: number, toneMapMode: any, viewport?: { width: number; height: number }) {
+    var cam, camPosZ;
     if (camera && camera.mode === "ortho2d") {
-      // Like computeMVP, read the raw board camera before sceneRenderCamera
-      // applies 3D defaults. X and Y pan the board while Z controls zoom.
+      // Board zoom is measured in CSS pixels per world unit at any render scale.
+      const width = viewport && viewport.width > 0 ? viewport.width : targetWidth;
+      const height = viewport && viewport.height > 0 ? viewport.height : targetHeight;
       sceneMat4Ortho2DView(camera, uniformState.scratchViewMatrix);
       sceneMat4Ortho2DProj(camera, width, height, uniformState.scratchProjMatrix);
       // Keep zoom out of the camera position uniform.
@@ -665,7 +665,7 @@
       camPosZ = 0;
     } else {
       cam = sceneRenderCamera(camera);
-      var aspect = Math.max(0.0001, width / Math.max(1, height));
+      var aspect = Math.max(0.0001, targetWidth / Math.max(1, targetHeight));
       scenePBRViewMatrix(cam, uniformState.scratchViewMatrix);
       if (typeof scenePBRProjectionMatrixForCamera === "function") {
         scenePBRProjectionMatrixForCamera(cam, aspect, uniformState.scratchProjMatrix);
@@ -698,8 +698,8 @@
     f[33] = cam.y;                         // cameraPos.y
     f[34] = camPosZ;                       // cameraPos.z (3D: world eye; ortho2d: 0 — z carries zoom)
     // lightCount set below in uploadLights
-    f[36] = width;                          // viewportWidth
-    f[37] = height;                         // viewportHeight
+    f[36] = targetWidth;                   // viewportWidth
+    f[37] = targetHeight;                  // viewportHeight
     u[38] = Math.max(0, Math.min(4, Math.floor(sceneNumber(toneMapMode, 1)))); // toneMap/output mode
     u[39] = 0;                              // per-view clustered-light flag
     device.queue.writeBuffer(gpuRes.frameUniformBuffer, 0, f);

@@ -592,3 +592,29 @@ test("world-stream: stepFrame retains the ownerless default controller for ident
   assert.deepEqual(evictions, []);
   second.controller.dispose();
 });
+
+test("cell packing enforces signed 32-bit bounds before serialization", () => {
+  type Packed = {cell: number[], offset: number[]};
+  type Codec = {
+    packCellOffsetBuffer(entries: ({position: number[]} | {cellRelative: Packed})[], step: number): ArrayBuffer;
+    unpackCellOffsetBuffer(buffer: ArrayBuffer): Packed[];
+    packCellRelative(position: number[], step: number): Packed;
+    unpackCellRelative(entry: Packed, step: number): number[];
+  };
+  const api = (loadWave3WorldContext() as unknown as { __gosx_scene3d_floating_origin_api: Codec }).__gosx_scene3d_floating_origin_api;
+  const step = 512;
+  const max = 2 ** 31 * step;
+  for (const x of [-max, -max + .25, -.01, .01, max - .25]) {
+    const packed = api.packCellOffsetBuffer([{position: [x, -1, 0]}], step);
+    const entry = api.unpackCellOffsetBuffer(packed)[0];
+    assert.equal(entry.cell[0], Math.floor(x / step));
+    const [actual] = api.unpackCellRelative(entry, step);
+    assert.ok(Math.abs(x - actual) <= step * 2 ** -24);
+  }
+  for (const x of [-max - .25, max, Infinity, NaN]) {
+    assert.throws(() => api.packCellRelative([x, 0, 0], step), /floating-origin/);
+  }
+  for (const cell of [2 ** 31, -(2 ** 31) - 1, 1.5]) {
+    assert.throws(() => api.packCellOffsetBuffer([{cellRelative: {cell: [cell, 0, 0], offset: [0, 0, 0]}}], step), /int32/);
+  }
+});

@@ -50,14 +50,16 @@ Usage:
   gosx budget derive --budget FILE [--root DIR] [--check | --write | --out FILE]
   gosx budget explain --budget FILE --page-type TYPE [--root DIR] [--json]
   gosx budget check --budget FILE --app ID=URL --dist ID=DIR --base-report FILE
-    [--trailers FILE] [--pair-report FILE] [--report FILE] [--markdown FILE] [--report-only]
-    [--chunks-only] [--now YYYY-MM-DD] [--root DIR]
+    [--trailers FILE] [--pair-report FILE] [--memory-report FILE] [--report FILE]
+    [--markdown FILE] [--report-only] [--chunks-only] [--now YYYY-MM-DD] [--root DIR]
   gosx budget report --report FILE --out FILE [--root DIR]
   gosx budget public-check [--format auto|json|jsonl|markdown] [--root DIR] FILE...
 
 Derive prints proposed JSON unless --check, --write or --out is supplied.
 Explain --json encodes the complete explanation text as a JSON string.
 Check uses producer-supplied fixture digest proofs from its native environment.
+Memory reports supply 5 to 20 absolute samples per route variant for configured
+memory caps. Raw samples stay local. Paired measurements also count toward caps.
 Chunks-only reports potential bytes and cannot certify routes or policies.
 `)
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -253,5 +254,56 @@ func TestRenderDeferredChunkEscapesCallerSuppliedID(t *testing.T) {
 	}))
 	if !strings.Contains(placeholder, `id="part&amp;amp;two"`) {
 		t.Fatalf("placeholder missing escaped id in %q", placeholder)
+	}
+}
+
+func TestStreamCancellationStopsDeferredWrites(t *testing.T) {
+	for _, mode := range []string{"buffered", "shell", "shell-and-body"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			reg := NewDeferredRegistry()
+			started := make(chan struct{})
+			release := make(chan struct{})
+			defer close(release)
+			shell := reg.Suspense(gosx.Text("pending"), func() (gosx.Node, error) {
+				close(started)
+				<-release
+				return gosx.Text("late"), nil
+			})
+			res := HTMLResponse{
+				Request:  httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil),
+				Deferred: reg, Node: shell, StreamShell: mode != "buffered",
+			}
+			if mode == "shell-and-body" {
+				res.Shell = shell
+				res.BodyFunc = func() gosx.Node {
+					return reg.Suspense(gosx.Text("body"), func() (gosx.Node, error) {
+						<-release
+						return gosx.Text("late body"), nil
+					})
+				}
+			}
+			w := httptest.NewRecorder()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				WriteHTML(w, res)
+			}()
+			select {
+			case <-started:
+			case <-time.After(3 * time.Second):
+				t.Fatal("deferred resolver did not start")
+			}
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("request still waiting on a canceled resolver")
+			}
+			if !w.Flushed || strings.Contains(w.Body.String(), "late") || strings.Contains(w.Body.String(), "</html>") {
+				t.Fatalf("expected only the flushed prefix, got %q", w.Body.String())
+			}
+		})
 	}
 }

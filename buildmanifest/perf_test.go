@@ -317,3 +317,15 @@ func TestPerfAssetSizeBoundaryRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestPerfAssetVersionErrorRetainsLocation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "build.json")
+	if err := os.WriteFile(path, []byte(`{"perfAssetUses":{"version":42,"assets":[]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(path)
+	var input *PerfAssetError
+	if !errors.As(err, &input) || input.Pointer != "/perfAssetUses/version" || !strings.Contains(err.Error(), path) {
+		t.Fatalf("missing manifest path or version pointer in %v", err)
+	}
+}

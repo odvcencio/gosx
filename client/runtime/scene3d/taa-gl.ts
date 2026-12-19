@@ -22,7 +22,7 @@ function createSceneTemporalHistory(gl: any, post: any) {
     function prepareMotion(size: { width: number; height: number }, projection: Float32Array, view: Float32Array) {
         if (!motionOnly || width !== size.width || height !== size.height) release();
         motionOnly = true; width = size.width; height = size.height;
-        sceneTemporalCameraSnapshot(pending, view, projection, 0, performance.now());
+        sceneTemporalFrameSnapshot(pending, previous, view, projection, 0, performance.now());
         if (sceneTemporalCameraResetReason(previous, pending)) motionValid = false;
         currentProjection = projection;
         motion.begin(false);
@@ -38,7 +38,7 @@ function createSceneTemporalHistory(gl: any, post: any) {
         if (!program) { failed = true; return false; }
         var resized = !targets || width !== size.width || height !== size.height;
         var nextStamp = JSON.stringify([upstream, upstream.some(e => e.kind === "contactShadows") ? lights : null]);
-        sceneTemporalCameraSnapshot(pending, view, projection, 0, performance.now());
+        sceneTemporalFrameSnapshot(pending, previous, view, projection, 0, performance.now());
         var reason = sceneTemporalCameraResetReason(previous, pending) || (resized ? "resize" : stamp !== nextStamp ? "chain-change" : "");
         if (reason) {
             if (valid) resets++;
@@ -54,7 +54,7 @@ function createSceneTemporalHistory(gl: any, post: any) {
         }
         // An invalid frame uses unjittered FXAA while resolve seeds fresh history.
         jitter[0] = jitter[1] = 0;
-        if (valid) post.jitter(projection, jitter, index, width, height);
+        if (valid) { post.jitter(projection, jitter, index, width, height); sceneTemporalRememberJitter(pending, projection, 0); }
         currentProjection = projection; motion.begin(effect.trackInstances === true);
         return valid;
     }

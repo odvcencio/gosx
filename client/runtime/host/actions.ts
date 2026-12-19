@@ -357,15 +357,18 @@
     formMethod: "formmethod",
   };
 
-  function actionFetch(el: any, method: any, url: any, body?: any, contractEl?: any, optimisticSpec?: any) {
+  function actionFetch(el: any, method: any, url: any, body?: any, contractEl?: any, optimisticSpec?: any, current?: () => boolean) {
     var queue = window.__gosx.editQueue;
     var queued = contractEl || el;
-    var run = function () { return actionFetchNow(el, method, url, body, contractEl, optimisticSpec); };
+    var run = function () { return actionFetchNow(el, method, url, body, contractEl, optimisticSpec, current); };
     return queue && queued && queued.hasAttribute("data-gosx-queue") ? (queue as any).run(run) : run();
   }
 
-  function actionFetchNow(el: any, method: any, url: any, body?: any, contractEl?: any, optimisticSpec?: any) {
+  function actionFetchNow(el: any, method: any, url: any, body?: any, contractEl?: any, optimisticSpec?: any, current = () => true) {
     var actionEl = contractEl || el;
+    function disable(disabled: boolean) {
+      if (el && "disabled" in el && current()) el.disabled = disabled;
+    }
     var opts: any = { method: method, headers: { Accept: "application/json" } };
     if (body !== undefined) {
       if (/^(GET|HEAD)$/i.test(method)) {
@@ -395,7 +398,7 @@
         signals: optSpec.signals || null,
       });
     }
-    if (el && "disabled" in el) el.disabled = true;
+    disable(true);
     return gosxActionRequest(url, opts)
       .then(function (r: any) {
         if (!r.ok) {
@@ -412,7 +415,7 @@
         }
         return responsePayload(r).then(function (result: any) {
           // The body is ready; enable before projection restores focus.
-          if (el && "disabled" in el) el.disabled = false;
+          disable(false);
           var committed = !!r.ok && !(result && result.ok === false);
           if (tx) {
             if (committed) {
@@ -421,7 +424,9 @@
               tx.rollback();
             }
           }
-          applyActionResult(actionEl, result, el);
+          // Superseded writes can still commit and invalidate server data.
+          // Only the current submission can patch the form's UI.
+          if (current()) applyActionResult(actionEl, result, el);
           var detail = {
             element: el,
             actionElement: actionEl,
@@ -453,7 +458,7 @@
         });
       })
       .catch(function (err: any) {
-        if (el && "disabled" in el) el.disabled = false;
+        disable(false);
         if (tx && tx.rollback()) {
           dispatchActionEvent("gosx:action:rollback", {
             element: el,
@@ -636,6 +641,7 @@
     return new URLSearchParams(formData as any);
   }
 
+  const formSubmissions = new WeakMap();
   function captureFormState(form: any) {
     if (!form || !form.getAttribute) return { pending: null, state: null };
     return {
@@ -853,16 +859,22 @@
       var submit = e.submitter || f.querySelector("[type=submit]");
       var a = formActionSpec(f, submit);
       if (!a.url) return;
-      var previous = captureFormState(f);
+      var prior = formSubmissions.get(f);
+      if (prior?.submit) prior.submit.disabled = false;
+      var submission = { submit, previous: prior ? prior.previous : captureFormState(f) };
+      formSubmissions.set(f, submission);
+      var current = () => formSubmissions.get(f) === submission;
       setFormPending(f);
-      actionFetch(submit, a.method, a.url, formBody(f, submit), formContractElement(f, submit)).then(function (r: any) {
-        if (r && r.ok && f.hasAttribute("data-gosx-reset")) {
+      actionFetch(submit, a.method, a.url, formBody(f, submit), formContractElement(f, submit), undefined, current).then(function (r: any) {
+        if (current() && r && r.ok && f.hasAttribute("data-gosx-reset")) {
           f.querySelectorAll("input[type=text]").forEach(function (i: any) {
             i.value = "";
           });
         }
       }).finally(function () {
-        restoreFormState(f, previous);
+        if (!current()) return;
+        formSubmissions.delete(f);
+        restoreFormState(f, submission.previous);
       });
     },
     true

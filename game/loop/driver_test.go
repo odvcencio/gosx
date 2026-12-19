@@ -105,6 +105,60 @@ func TestDriverSkipsStepAndRenderWhileHidden(t *testing.T) {
 	}
 }
 
+func TestDriverPauseAndHiddenResumePreservesQueuedInput(t *testing.T) {
+	var pressed []bool
+	input := game.NewInput(game.Key("jump", "Space"))
+	rt := game.New(game.Config{
+		FixedStep:   10 * time.Millisecond,
+		MaxSubsteps: 10,
+		MaxDelta:    time.Second,
+		Input:       input,
+		Systems: []game.System{
+			game.Func("input", game.PhaseFixedUpdate, func(ctx *game.Context) error {
+				pressed = append(pressed, ctx.Input.Pressed("jump"))
+				return nil
+			}),
+		},
+	})
+	source := NewManualFrameSource()
+	d := New(rt, source)
+	var frames []game.Frame
+	d.Start(func(_ float64, frame game.Frame) { frames = append(frames, frame) })
+
+	source.Fire(0)
+	rt.SetPaused(true)
+	source.Fire(10)
+	if !frames[len(frames)-1].Paused || frames[len(frames)-1].FixedSteps != 0 {
+		t.Fatalf("paused frame = %+v, want paused with no fixed steps", frames[len(frames)-1])
+	}
+
+	source.SetHidden(true)
+	source.Fire(1000)
+	rt.Input().Apply(game.InputEvent{Kind: game.EventKeyDown, Code: "Space"})
+	source.Fire(1010)
+	rt.SetPaused(false)
+	source.Fire(2000)
+
+	source.SetHidden(false)
+	source.Fire(3000)
+	firstVisible := frames[len(frames)-1]
+	if firstVisible.Delta != 0 || firstVisible.FixedSteps != 0 {
+		t.Fatalf("first visible frame = %+v, want zero delta and no catch-up steps", firstVisible)
+	}
+	if len(pressed) != 0 {
+		t.Fatalf("fixed updates on zero-delta visible frame = %d, want 0", len(pressed))
+	}
+
+	source.Fire(3010)
+	if frame := frames[len(frames)-1]; frame.Delta != 10*time.Millisecond || frame.FixedSteps != 1 {
+		t.Fatalf("next frame = %+v, want one 10ms fixed step without catch-up", frame)
+	}
+	source.Fire(3020)
+	if len(pressed) != 2 || !pressed[0] || pressed[1] {
+		t.Fatalf("fixed-step pressed edges = %v, want [true false]", pressed)
+	}
+}
+
 func TestDriverStopCancelsPendingFrame(t *testing.T) {
 	rt, _ := newCountingRuntime(t, 10*time.Millisecond)
 	source := NewManualFrameSource()

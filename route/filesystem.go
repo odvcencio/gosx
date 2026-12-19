@@ -562,6 +562,15 @@ func prepareFileRouteContext(ctx *RouteContext, page FilePage, module FileModule
 	if err := applyFileRouteConfig(ctx, page.Config); err != nil {
 		return err
 	}
+	// An error page can share its layout chain with the failed page. Start
+	// again at the original outer scope so leaf props never flow backwards.
+	if len(page.layoutModules) > 0 {
+		if base, prepared := ctx.layoutParentProps[page.layoutModules[0].page.FilePath]; prepared {
+			ctx.Data = base
+			ctx.parentData = nil
+			ctx.entryProps = nil
+		}
+	}
 	if err := applyDirModules(ctx, page, dirModules); err != nil {
 		return err
 	}
@@ -582,11 +591,14 @@ func prepareFileRouteContext(ctx *RouteContext, page FilePage, module FileModule
 		if lm.module.Load == nil {
 			continue
 		}
-		loaded, err := lm.module.Load(ctx, lm.page)
-		if err != nil {
-			return err
-		}
-		if ctx != nil {
+		// A successful loader can return nil. Only a missing key needs a load.
+		loaded, prepared := ctx.layoutData[lm.page.FilePath]
+		if !prepared {
+			var err error
+			loaded, err = lm.module.Load(ctx, lm.page)
+			if err != nil {
+				return err
+			}
 			if ctx.layoutData == nil {
 				ctx.layoutData = make(map[string]any)
 			}

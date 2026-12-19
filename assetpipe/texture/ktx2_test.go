@@ -2,6 +2,7 @@ package texture
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"testing"
 
@@ -129,6 +130,75 @@ func TestEncodeKTX2PixelRoundTripIsWithinOneCode(t *testing.T) {
 		if math.Abs(float64(src.Pix[i]-levels[0].Pix[i])) > 1e-6 {
 			t.Fatalf("pixel index %d round tripped %g to %g", i, src.Pix[i], levels[0].Pix[i])
 		}
+	}
+}
+
+// TestDecodeKTX2SingleAndDualChannelSRGBFormatsAreLinear records why R8/RG8
+// sRGB VkFormats are not supported by this pipeline: decoding currently treats
+// them as linear. The writer continues to publish only their UNORM formats.
+func TestDecodeKTX2SingleAndDualChannelSRGBFormatsAreLinear(t *testing.T) {
+	codes := []byte{0, 1, 16, 32, 64, 128, 192, 255}
+	for _, tc := range []struct {
+		channels     int
+		srgbFormat   int
+		linearFormat int
+	}{
+		{1, ktx2.VkFormatR8SRGB, ktx2.VkFormatR8Unorm},
+		{2, ktx2.VkFormatR8G8SRGB, ktx2.VkFormatR8G8Unorm},
+	} {
+		t.Run(fmt.Sprintf("%d_channels", tc.channels), func(t *testing.T) {
+			payload := make([]byte, len(codes)*tc.channels)
+			for i, code := range codes {
+				payload[i*tc.channels] = code
+				if tc.channels == 2 {
+					payload[i*tc.channels+1] = 255 - code
+				}
+			}
+			decode := func(format int) []*Image {
+				t.Helper()
+				data, err := ktx2.Encode(&ktx2.Image{
+					Format: format,
+					Width:  len(codes),
+					Height: 1,
+					Faces:  1,
+					Levels: []ktx2.Level{{
+						Width: len(codes), Height: 1, Depth: 1, Layers: 1, Faces: 1,
+						Bytes: payload,
+					}},
+				}, ktx2.EncodeOptions{Writer: "test"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				levels, _, channels, err := DecodeKTX2(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if channels != tc.channels || len(levels) != 1 {
+					t.Fatalf("decoded %d channels and %d levels, want %d and 1", channels, len(levels), tc.channels)
+				}
+				return levels
+			}
+			srgb := decode(tc.srgbFormat)[0]
+			linear := decode(tc.linearFormat)[0]
+			for i := range codes {
+				for channel := 0; channel < tc.channels; channel++ {
+					code := payload[i*tc.channels+channel]
+					wantSRGB := SRGBToLinear(code)
+					wantLinear := float32(code) / 255
+					gotSRGB := srgb.Pix[i*4+channel]
+					gotLinear := linear.Pix[i*4+channel]
+					if math.Abs(float64(gotSRGB-wantLinear)) > 1e-6 {
+						t.Fatalf("R/RG sRGB pixel %d channel %d decoded %g, want linear control %g", i, channel, gotSRGB, wantLinear)
+					}
+					if math.Abs(float64(gotLinear-wantLinear)) > 1e-6 {
+						t.Fatalf("linear pixel %d channel %d decoded %g, want %g", i, channel, gotLinear, wantLinear)
+					}
+					if i == 1 && math.Abs(float64(gotSRGB-wantSRGB)) < 1e-4 {
+						t.Fatalf("code %d did not distinguish linear decoding %g from sRGB decoding %g", code, gotSRGB, wantSRGB)
+					}
+				}
+			}
+		})
 	}
 }
 

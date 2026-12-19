@@ -84,14 +84,15 @@ func connectPlayers(t *testing.T, prefix string) *rigPeers {
 func TestChannelParameters(t *testing.T) {
 	r := connectPlayers(t, "params")
 	for i, p := range r.relay {
-		if p.dc.Ordered() {
+		dc := p.dc.(*pion.DataChannel)
+		if dc.Ordered() {
 			t.Errorf("relay peer %d: channel is ordered", i)
 		}
-		mr := p.dc.MaxRetransmits()
+		mr := dc.MaxRetransmits()
 		if mr == nil || *mr != 0 {
 			t.Errorf("relay peer %d: maxRetransmits = %v, want 0", i, mr)
 		}
-		if !p.dc.Negotiated() || p.dc.ID() == nil || *p.dc.ID() != ChannelID {
+		if !dc.Negotiated() || dc.ID() == nil || *dc.ID() != ChannelID {
 			t.Errorf("relay peer %d: channel is not negotiated id %d", i, ChannelID)
 		}
 	}

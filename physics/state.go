@@ -70,6 +70,7 @@ type WorldState struct {
 	Contacts     []ContactCacheState `json:"contacts,omitempty"`
 	Constraints  []ConstraintState   `json:"constraints,omitempty"`
 	IgnoredPairs []BodyPairState     `json:"ignoredPairs,omitempty"`
+	DynamicCCD   bool                `json:"dynamicCCD,omitempty"`
 }
 
 // Snapshot returns a restorable physics checkpoint for rollback or replay.
@@ -109,13 +110,17 @@ func (w *World) State() []byte {
 // StateSnapshot returns a typed copy of the world's dynamic body state, its
 // character states and its trigger overlaps.
 func (w *World) StateSnapshot() WorldState {
-	if w == nil || len(w.bodies) == 0 {
+	if w == nil {
 		return WorldState{}
+	}
+	if len(w.bodies) == 0 {
+		return WorldState{DynamicCCD: w.dynamicCCD}
 	}
 	state := WorldState{
 		Bodies:      make([]BodyState, 0, len(w.bodies)),
 		Steps:       w.steps,
 		Accumulator: w.accumulator,
+		DynamicCCD:  w.dynamicCCD,
 	}
 	if len(w.characters) > 0 {
 		state.Characters = make([]CharacterState, 0, len(w.characters))
@@ -206,10 +211,14 @@ func (w *World) StateSnapshot() WorldState {
 // ApplyState restores matching body transforms and velocities from a
 // snapshot, then matching character states, and replaces the trigger overlaps
 // with the snapshot's list. Bodies and characters match by index, then by ID;
-// ones the snapshot does not name keep their state. A snapshot that names no
-// body changes nothing.
+// ones the snapshot does not name keep their state. DynamicCCD is a world
+// setting and is restored even when the world has no bodies.
 func (w *World) ApplyState(state WorldState) {
-	if w == nil || len(state.Bodies) == 0 {
+	if w == nil {
+		return
+	}
+	w.dynamicCCD = state.DynamicCCD
+	if len(state.Bodies) == 0 {
 		return
 	}
 	defer w.applyCharactersAndTriggers(state)

@@ -694,6 +694,72 @@ test("data-gosx-action form exposes pending state during request and restores it
   assert.equal(form.getAttribute("data-gosx-form-state"), "idle");
 });
 
+test("a late form body cannot replace a newer result or clear subsequent edits", async () => {
+  const target = { innerHTML: "" };
+  const input = { value: "original" };
+  const button = makeEl({ type: "submit" }, { tag: "button" });
+  const form = makeEl({
+    "data-gosx-action": "POST /save", "data-gosx-reset": "",
+    "data-gosx-action-signal": "$saved", "data-gosx-action-target": "#status",
+    "data-gosx-form-state": "editing",
+  }, { tag: "form", submitBtn: button, textInputs: [input] });
+  const bodies: Array<(result: any) => void> = [];
+  const env: any = runModule({
+    targetSelector: "#status", target,
+    coreRequest: async () => ({
+      ok: true, status: 200, json: () => new Promise(resolve => bodies.push(resolve)),
+    }),
+  });
+  fire(env.listeners.submit, form);
+  fire(env.listeners.submit, form);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(bodies.length, 2);
+  bodies[1]!({ html: "new", value: "new", invalidateTags: ["new"] });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(form.getAttribute("data-gosx-pending"), null);
+  assert.equal(form.getAttribute("data-gosx-form-state"), "editing");
+  assert.equal(button.disabled, false);
+  assert.equal(input.value, "");
+  input.value = "next edit";
+  bodies[0]!({ html: "old", value: "old", invalidateTags: ["old"] });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(target.innerHTML, "new");
+  assert.deepEqual(env.signals.map((s: any) => s.payload), [JSON.stringify("new")]);
+  assert.equal(input.value, "next edit");
+  assert.deepEqual(env.dispatched.filter((e: any) => e.type === "gosx:action:invalidate")
+    .map((e: any) => e.detail.tags[0]), ["new", "old"], "both writes committed on the server");
+});
+
+test("superseded form errors keep the current submitter pending and other forms independent", async () => {
+  const responses: Array<(body: string, ok: boolean) => void> = [];
+  const targets = { "#first": { innerHTML: "" }, "#second": { innerHTML: "" } };
+  const env: any = runModule({
+    queryMap: targets,
+    coreRequest: () => new Promise(resolve => responses.push((html, ok) =>
+      resolve({ ok, status: ok ? 200 : 422, json: async () => ({ html }) }))),
+  });
+  const button = makeEl({ type: "submit" }, { tag: "button" });
+  const first = makeEl({ "data-gosx-action": "POST /save", "data-gosx-action-target": "#first" },
+    { tag: "form", submitBtn: button });
+  const second = makeEl({ "data-gosx-action": "POST /save", "data-gosx-action-target": "#second" },
+    { tag: "form" });
+  fire(env.listeners.submit, first);
+  fire(env.listeners.submit, first);
+  fire(env.listeners.submit, second);
+  responses[0]!("old validation errors", false);
+  responses[2]!("other saved", true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(targets["#second"].innerHTML, "other saved");
+  assert.equal(targets["#first"].innerHTML, "");
+  assert.equal(first.getAttribute("data-gosx-pending"), "true");
+  assert.equal(button.disabled, true);
+  responses[1]!("current validation errors", false);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(targets["#first"].innerHTML, "current validation errors");
+  assert.equal(first.getAttribute("data-gosx-pending"), null);
+  assert.equal(button.disabled, false);
+});
+
 test("data-gosx-submit-on=change requests its form submit", () => {
   const { listeners } = runModule();
   let submitted = false;

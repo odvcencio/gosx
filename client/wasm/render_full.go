@@ -129,7 +129,8 @@ func registerEngineRGBATextureRuntimeFunc() js.Func {
 
 // pickEngineRuntimeFunc wires the bundle.Renderer's GPU picking path to a
 // JS entry point: __gosx_pick_engine(engineID, x, y, eventType?) returns a
-// Promise that resolves with the object ID under the cursor.
+// Promise that resolves with the object ID under the cursor. A staging or
+// readback failure rejects the Promise and leaves the event signals alone.
 //
 // ID 0 means "background". Non-zero IDs are per-instance (instance_index+1
 // per RenderInstancedMesh) and stable within a frame — the bundle.Renderer
@@ -163,11 +164,15 @@ func pickEngineRuntimeFunc(b *bridge.Bridge) js.Func {
 		// A Promise built with a Go executor would run that executor inside
 		// the constructor, nested in this call, and the executor's js.Func
 		// would never be released. A native executor avoids both.
-		promise, resolve, _ := jsutil.NewPromiseWithResolvers()
-		if resolve.Type() != js.TypeFunction {
+		promise, resolve, reject := jsutil.NewPromiseWithResolvers()
+		if resolve.Type() != js.TypeFunction || reject.Type() != js.TypeFunction {
 			return jsErrorf("Promise did not run its executor synchronously")
 		}
-		er.renderer.QueuePickResult(x, y, func(result bundle.PickResult) {
+		er.renderer.QueuePickResultWithError(x, y, func(result bundle.PickResult, err error) {
+			if err != nil {
+				reject.Invoke(js.Global().Get("Error").New(err.Error()))
+				return
+			}
 			// Push the pick result into SceneEventSignals via the shared
 			// store, if the caller tagged the event with a known kind.
 			pushPickToSignals(b, engineID, eventType, x, y, result)

@@ -39,7 +39,9 @@ func mountPlatform(_ context.Context, cfg Config) *Guard {
 		rg.doc.On("input", onEdit),
 		rg.doc.On("change", onEdit),
 		rg.doc.On("submit", rg.onSubmit),
-		rg.doc.On("click", rg.onClick),
+		// The navigation host may have registered its document bubble
+		// listener first. It must see a canceled click before starting a fetch.
+		rg.doc.On("click", rg.onClick, browser.ListenerOptions{Capture: true}),
 	)
 	rg.bindBeforeUnload()
 	return &Guard{

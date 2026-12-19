@@ -1,6 +1,7 @@
 package webrtc
 
 import (
+	"errors"
 	"net/http/httptest"
 	"runtime"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"m31labs.dev/gosx/hub"
 	"m31labs.dev/gosx/netplay"
 	"m31labs.dev/gosx/netplay/client"
+	"m31labs.dev/gosx/netplay/dgram"
 )
 
 func recvWait(t *testing.T, name string, recv func([]byte) (int, bool)) string {
@@ -63,6 +65,9 @@ func TestLinkFollowsClientBetweenChannelAndWebSocket(t *testing.T) {
 	if got := recvWait(t, "client ws", cl.sig.bin.Pop); got != "on ws" {
 		t.Fatalf("got %q", got)
 	}
+	if got := link.Stats(); got != (LinkStats{Mode: client.ModeWebSocket}) {
+		t.Fatalf("successful fallback send: %+v", got)
+	}
 	if _, ok := cl.Recv(make([]byte, 16)); ok {
 		t.Fatal("the datagram also went over the channel")
 	}
@@ -98,6 +103,10 @@ func TestLinkBeforeAnyPathDropsAndRejectsOversize(t *testing.T) {
 	if err := l.Send(make([]byte, netplay.MaxPacketSize+1)); err != netplay.ErrPacketTooLarge {
 		t.Fatalf("oversize: %v", err)
 	}
+	want := LinkStats{Mode: client.ModeConnecting, SendDrops: SendDrops{Disconnected: 1, InvalidSize: 1}}
+	if got := l.Stats(); got != want {
+		t.Fatalf("unrouted sends: %+v, want %+v", got, want)
+	}
 	if _, ok := l.Recv(make([]byte, 8)); ok {
 		t.Fatal("recv on a fresh link returned data")
 	}
@@ -107,6 +116,74 @@ func TestLinkBeforeAnyPathDropsAndRejectsOversize(t *testing.T) {
 	s.Remove("nobody")
 	if s.Link("nobody") == l {
 		t.Fatal("Remove kept the link")
+	}
+}
+
+type testSendChannel struct {
+	buffered uint64
+	calls    int
+	err      error
+}
+
+func (c *testSendChannel) BufferedAmount() uint64 { return c.buffered }
+func (c *testSendChannel) Send([]byte) error {
+	c.calls++
+	return c.err
+}
+
+func TestLinkSendDropsFollowRouteAndPeer(t *testing.T) {
+	s, err := NewServer(Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	l := s.Link("stats")
+	dc := &testSendChannel{buffered: maxBuffered + 1}
+	p := &Peer{dc: dc, done: make(chan struct{}), in: dgram.NewQueue(1)}
+	l.peer.Store(p)
+	if err := l.Send([]byte("busy")); err != nil || dc.calls != 0 {
+		t.Fatalf("congested send: %v, %d channel calls", err, dc.calls)
+	}
+	want := LinkStats{Mode: client.ModeWebRTC, SendDrops: SendDrops{Congested: 1}}
+	if got := l.Stats(); got != want {
+		t.Fatalf("congested link: %+v, want %+v", got, want)
+	}
+
+	dc.buffered = maxBuffered // exactly at the limit is still writable
+	if err := l.Send([]byte("ok")); err != nil || dc.calls != 1 {
+		t.Fatalf("at limit: %v, %d channel calls", err, dc.calls)
+	}
+	dc.err = errors.New("send failed")
+	if err := l.Send([]byte("fail")); err != dc.err {
+		t.Fatalf("channel error: %v", err)
+	}
+	close(p.done)
+	if err := l.Send([]byte("gone")); err != nil {
+		t.Fatalf("missing route: %v", err)
+	}
+	want.Mode = client.ModeConnecting
+	want.SendDrops.ChannelError = 1
+	want.SendDrops.Disconnected = 1
+	if got := l.Stats(); got != want {
+		t.Fatalf("link after peer close: %+v, want %+v", got, want)
+	}
+
+	// The link bypassed the closed peer. Only direct calls to that peer
+	// should increment its own closed and invalid counters.
+	if got := p.SendDrops(); got != (SendDrops{Congested: 1, ChannelError: 1}) {
+		t.Fatalf("peer counted a missing route: %+v", got)
+	}
+	if err := p.Send(nil); err != ErrClosed {
+		t.Fatalf("closed peer: %v", err)
+	}
+	if err := p.Send(make([]byte, netplay.MaxPacketSize+1)); err != netplay.ErrPacketTooLarge {
+		t.Fatalf("oversize: %v", err)
+	}
+	if got := p.SendDrops(); got != (SendDrops{Congested: 1, ChannelError: 1, Disconnected: 1, InvalidSize: 1}) {
+		t.Fatalf("peer drops: %+v", got)
+	}
+	if got := p.Stats(); got != (PeerStats{Sent: 1, SendBytes: 2, SendDropped: 2}) {
+		t.Fatalf("legacy counters changed: %+v", got)
 	}
 }
 

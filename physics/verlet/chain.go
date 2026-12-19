@@ -171,6 +171,11 @@ func (c *Chain) relax() {
 // optional solid collision and the stretch limit (chain.js:128-187). The
 // anchor's motion alone makes the chain trail and overshoot. A dt that is not
 // positive does nothing.
+//
+// Use the same fixed dt in seconds on every tick. For example, split a 250 ms
+// frame into 15 steps of 1/60 s and interpolate the anchor for each step.
+// Tests cover a moving anchor at 60, 120 and 240 Hz without external forces.
+// Check stretch and stability with your own forces and iteration count.
 func (c *Chain) Step(dt, ax, ay float64, env Env) {
 	if !(dt > 0) || dt > maxFinite {
 		return

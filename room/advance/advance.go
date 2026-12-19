@@ -161,13 +161,16 @@ type Runner struct {
 	st     *store.Store
 	groups *group.Registry
 	opts   Options
-	sched  *scheduled.Scheduler
-	ownSch bool
 
 	mu       sync.Mutex // guards handlers and serializes job runs
-	startMu  sync.Mutex // serializes concurrent Start calls
 	handlers map[string]Handler
-	started  bool
+
+	// Poke and Stop must reach the scheduler while a handler holds mu.
+	startMu sync.Mutex // serializes concurrent Start calls
+	schedMu sync.Mutex // guards sched, ownSch and started
+	sched   *scheduled.Scheduler
+	ownSch  bool
+	started bool
 }
 
 // New returns a runner over st. groups is optional; when set, jobs of deleted
@@ -234,7 +237,7 @@ func (r *Runner) Schedule(j Job) (Job, error) {
 	if err := r.save(j); err != nil {
 		return Job{}, err
 	}
-	r.pokeLocked()
+	r.Poke()
 	return j, nil
 }
 
@@ -503,9 +506,9 @@ func (wake) String() string { return "advance wake" }
 func (r *Runner) Start(ctx context.Context) error {
 	r.startMu.Lock()
 	defer r.startMu.Unlock()
-	r.mu.Lock()
+	r.schedMu.Lock()
 	if r.started {
-		r.mu.Unlock()
+		r.schedMu.Unlock()
 		return nil
 	}
 	if r.sched == nil {
@@ -513,7 +516,7 @@ func (r *Runner) Start(ctx context.Context) error {
 		r.ownSch = true
 	}
 	sched := r.sched
-	r.mu.Unlock()
+	r.schedMu.Unlock()
 	err := sched.Register(scheduled.Task{
 		Name:        taskName,
 		Schedule:    wake{r},
@@ -530,10 +533,10 @@ func (r *Runner) Start(ctx context.Context) error {
 		return err
 	}
 	// Registration succeeded, so this runner owns the scan task from here.
-	r.mu.Lock()
+	r.schedMu.Lock()
 	r.started = true
 	ownSch := r.ownSch
-	r.mu.Unlock()
+	r.schedMu.Unlock()
 	if ownSch {
 		sched.Start(ctx)
 	}
@@ -544,23 +547,20 @@ func (r *Runner) Start(ctx context.Context) error {
 // Poke asks for a scan soon, for example after a match finishes. It does
 // nothing before Start.
 func (r *Runner) Poke() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.pokeLocked()
-}
-
-func (r *Runner) pokeLocked() {
-	if r.started && r.sched != nil {
-		_, _ = r.sched.Enqueue(taskName, nil)
+	r.schedMu.Lock()
+	s, started := r.sched, r.started
+	r.schedMu.Unlock()
+	if started {
+		_, _ = s.Enqueue(taskName, nil)
 	}
 }
 
 // Stop stops the private scheduler and waits for a running scan until ctx ends.
 // With a shared scheduler the owner stops it.
 func (r *Runner) Stop(ctx context.Context) error {
-	r.mu.Lock()
+	r.schedMu.Lock()
 	s, own := r.sched, r.ownSch
-	r.mu.Unlock()
+	r.schedMu.Unlock()
 	if s != nil && own {
 		return s.StopContext(ctx)
 	}

@@ -38,9 +38,42 @@ func channelInit() *pion.DataChannelInit {
 // PeerStats are counters for one Peer.
 type PeerStats struct {
 	Sent, Received       uint64
-	SendDropped          uint64 // datagrams refused because the channel was congested or closed
+	SendDropped          uint64 // congestion and data channel errors (see Peer.SendDrops)
 	ReceiveDropped       uint64 // datagrams dropped because the receive queue was full or oversize
 	SendBytes, RecvBytes uint64
+}
+
+// SendDrops counts datagrams refused locally, by reason. It cannot measure
+// losses after handing a datagram to the data channel or hub.
+type SendDrops struct {
+	Disconnected uint64 // no usable route or a closed peer
+	Congested    uint64 // the data channel had too many bytes queued
+	InvalidSize  uint64 // exceeded netplay.MaxPacketSize
+	ChannelError uint64 // the data channel returned an error
+}
+
+const (
+	dropDisconnected = iota
+	dropCongested
+	dropInvalidSize
+	dropChannelError
+	dropReasons
+)
+
+type sendDrops [dropReasons]atomic.Uint64
+
+func (d *sendDrops) snapshot() SendDrops {
+	return SendDrops{
+		Disconnected: d[dropDisconnected].Load(),
+		Congested:    d[dropCongested].Load(),
+		InvalidSize:  d[dropInvalidSize].Load(),
+		ChannelError: d[dropChannelError].Load(),
+	}
+}
+
+type sendChannel interface {
+	BufferedAmount() uint64
+	Send([]byte) error
 }
 
 // Peer is one WebRTC data channel. It implements netplay.Transport: Send hands
@@ -51,7 +84,7 @@ type Peer struct {
 	id      atomic.Pointer[string]
 	session string
 	pc      *pion.PeerConnection
-	dc      *pion.DataChannel
+	dc      sendChannel
 	in      *dgram.Queue
 
 	done      chan struct{}
@@ -60,8 +93,9 @@ type Peer struct {
 	onClose   func()
 	sig       *hubSignaler // set by DialHub; nil for a server-side Peer
 
-	sent, recv, sendDrop, sendBytes, recvBytes atomic.Uint64
-	lastRecv                                   atomic.Int64
+	sent, recv, sendBytes, recvBytes atomic.Uint64
+	drops                            sendDrops
+	lastRecv                         atomic.Int64
 }
 
 var _ netplay.Transport = (*Peer)(nil)
@@ -104,21 +138,31 @@ func (p *Peer) Err() error {
 // when the channel has too much queued; it returns an error when the channel
 // is closed or p is over netplay.MaxPacketSize.
 func (p *Peer) Send(b []byte) error {
+	return p.send(b, nil)
+}
+
+// A relay send belongs to both the captured peer and its longer-lived link.
+func (p *Peer) send(b []byte, link *sendDrops) error {
+	drop := func(reason int, err error) error {
+		p.drops[reason].Add(1)
+		if link != nil {
+			link[reason].Add(1)
+		}
+		return err
+	}
 	if len(b) > netplay.MaxPacketSize {
-		return netplay.ErrPacketTooLarge
+		return drop(dropInvalidSize, netplay.ErrPacketTooLarge)
 	}
 	select {
 	case <-p.done:
-		return ErrClosed
+		return drop(dropDisconnected, ErrClosed)
 	default:
 	}
 	if p.dc.BufferedAmount() > maxBuffered {
-		p.sendDrop.Add(1)
-		return nil
+		return drop(dropCongested, nil)
 	}
 	if err := p.dc.Send(b); err != nil {
-		p.sendDrop.Add(1)
-		return err
+		return drop(dropChannelError, err)
 	}
 	p.sent.Add(1)
 	p.sendBytes.Add(uint64(len(b)))
@@ -128,10 +172,15 @@ func (p *Peer) Send(b []byte) error {
 // Recv implements netplay.Transport.
 func (p *Peer) Recv(buf []byte) (int, bool) { return p.in.Pop(buf) }
 
+// SendDrops reports why sends on this peer were refused, including explicit
+// size and closed-peer errors excluded from the original Stats().SendDropped.
+func (p *Peer) SendDrops() SendDrops { return p.drops.snapshot() }
+
 // Stats returns the peer's counters.
 func (p *Peer) Stats() PeerStats {
 	return PeerStats{
-		Sent: p.sent.Load(), Received: p.recv.Load(), SendDropped: p.sendDrop.Load(),
+		Sent: p.sent.Load(), Received: p.recv.Load(),
+		SendDropped:    p.drops[dropCongested].Load() + p.drops[dropChannelError].Load(),
 		ReceiveDropped: p.in.Dropped(), SendBytes: p.sendBytes.Load(), RecvBytes: p.recvBytes.Load(),
 	}
 }

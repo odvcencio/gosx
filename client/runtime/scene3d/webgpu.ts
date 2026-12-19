@@ -3856,13 +3856,13 @@ struct GosxSkyOutput { @location(0) color: vec4f, @location(1) specular: vec4f }
       bundle.shadowAtlas || hasInstancedData || hasWorldLines || hasScreenLines || hasSurfaces || hasLabels || hasWaterData || hasTransmission || wboitEnabled,
       hasPointsData, startPipeCount);
 
-    // Upload per-frame uniforms (use scaled dims so point sprites and
-    // projection aspect match the actual render target, not the canvas).
+    // The render target sizes point sprites. The board projection shares
+    // the logical viewport with the DOM overlays and pointer events.
     var cam = uploadFrameUniforms(uniformState, gpuRes, s.device,
       bundle.camera,
-      scaledW,
-      scaledH,
-      wgpuToneMapMode(bundle.environment, usePostProcessing)
+      scaledW, scaledH,
+      wgpuToneMapMode(bundle.environment, usePostProcessing),
+      viewport
     );
     uploadLights(uniformState, gpuRes, s.device, bundle.lights, wgpuPhysicalLights(bundle.environment));
     uploadFogUniforms(uniformState, gpuRes, s.device, bundle.environment);

@@ -72,3 +72,55 @@ func TestServerPublishesProjectDiagnosticsOnSave(t *testing.T) {
 		t.Fatalf("expected the save-triggered diagnostic in wire output, got %s", wire)
 	}
 }
+
+// TestServerPublishesProjectDiagnosticForPageOutsideMountedTree checks that
+// saving a page outside a mounted layout tree reports the same whole-project
+// form-action diagnostic as AnalyzeProject.
+func TestServerPublishesProjectDiagnosticForPageOutsideMountedTree(t *testing.T) {
+	dir := t.TempDir()
+	mountedRoot := filepath.Join(dir, "mounted")
+	if err := os.MkdirAll(mountedRoot, 0o700); err != nil {
+		t.Fatalf("create mounted root: %v", err)
+	}
+	layout := "package main\n\nfunc Layout(children Node) Node { return children }\n"
+	if err := os.WriteFile(filepath.Join(mountedRoot, "layout.gsx"), []byte(layout), 0o600); err != nil {
+		t.Fatalf("write mounted layout: %v", err)
+	}
+
+	path := filepath.Join(dir, "outside", "page.gsx")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("create outside page directory: %v", err)
+	}
+	source := "package main\n\nfunc Page() Node {\n\treturn <form method=\"post\" action={actionPath(\"missing\")}></form>\n}\n"
+	if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		t.Fatalf("write outside page: %v", err)
+	}
+
+	foundInProject := false
+	for _, diag := range AnalyzeProject(path) {
+		if diag.Severity == SeverityError && strings.Contains(diag.Message, `actionPath("missing")`) {
+			foundInProject = true
+			break
+		}
+	}
+	if !foundInProject {
+		t.Fatal("full project check did not report the outside page's unregistered action")
+	}
+
+	uri := "file://" + filepath.ToSlash(path)
+	input := bytes.NewBuffer(nil)
+	output := bytes.NewBuffer(nil)
+	writeFramedJSON(input, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	writeFramedJSON(input, fmt.Sprintf(
+		`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":%q,"version":1,"text":%q}}}`,
+		uri, source))
+	writeFramedJSON(input, fmt.Sprintf(
+		`{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":%q}}}`, uri))
+	writeFramedJSON(input, `{"jsonrpc":"2.0","id":3,"method":"shutdown","params":{}}`)
+	if err := Serve(input, output); err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	if !strings.Contains(output.String(), `actionPath(\"missing\")`) {
+		t.Fatalf("save did not publish the outside page's project diagnostic: %s", output.String())
+	}
+}

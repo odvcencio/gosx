@@ -155,6 +155,46 @@ func TestApplyRadialDeadzoneDiagonalFullDeflection(t *testing.T) {
 	}
 }
 
+func TestPollShrinkingSampleReleasesRemovedControlsOnce(t *testing.T) {
+	input := game.NewInput(game.Button("jump", "button1"), game.Axis("move.y", "axis1", 1))
+	poller := NewPoller(Config{Deadzone: 0.1})
+	src := fakeSource{pads: []State{
+		standardPad(0, "pad-a", []float64{0, 1}, []float64{0, 1}),
+		standardPad(1, "pad-b", []float64{0, 1}, []float64{0, 1}),
+	}}
+	poller.Poll(src, input)
+	input.EndFrame()
+
+	// pad-a reports shorter arrays. Removed controls must be neutralized,
+	// without disturbing the other connected pad.
+	src.pads[0] = standardPad(0, "pad-a", []float64{0}, []float64{0})
+	poller.Poll(src, input)
+	events := input.Events()
+	if len(events) != 2 {
+		t.Fatalf("expected only the two removed controls to be released, got %+v", events)
+	}
+	releases := make(map[string]int)
+	for _, event := range events {
+		if event.DeviceID == "pad-a" && event.Value == 0 {
+			if event.Code == "button1" || event.Code == "axis1" {
+				releases[event.Code]++
+			}
+		}
+	}
+	if releases["button1"] != 1 || releases["axis1"] != 1 {
+		t.Fatalf("expected one button1 and axis1 release for pad-a, got %+v", input.Events())
+	}
+	input.EndFrame()
+
+	// Disconnect pad-a after the shrink. Its removed controls must not be
+	// released a second time, and pad-b remains present and unchanged.
+	src.pads = src.pads[1:]
+	poller.Poll(src, input)
+	if len(input.Events()) != 0 {
+		t.Fatalf("expected no duplicate release or event for pad-b, got %+v", input.Events())
+	}
+}
+
 func TestPollDropsDisconnectedSlotState(t *testing.T) {
 	input := game.NewInput(game.Button("jump", "button0"))
 	poller := NewPoller(Config{})

@@ -217,6 +217,37 @@ function near(actual, expected, tol, label) {
 
 const base = (samples, extra = {}) => ({ layers: [{ weight: 1, samples }], ...extra });
 
+test("STEP rotations produce the Go FK child world matrix at every key", () => {
+  // Match TestFKStepRotationKeysNormalizeAtKeys in motion/animgraph/fk_test.go.
+  const { api } = loadChunk();
+  const scale = 1.0001, scaled45 = Math.SQRT1_2 * scale;
+  const nodes = [
+    { name: "root", translation: [1, 2, 3], children: [1] },
+    { name: "tip", translation: [1, 0, 0] },
+  ];
+  const turn = { name: "turn", duration: 1, channels: [{
+    targetNode: 0, property: "rotation", interpolation: "STEP", times: new Float32Array([0, 0.5, 1]),
+    values: new Float32Array([0, 0, 0, scale, 0, 0, scaled45, scaled45, 0, 0, scale, 0]),
+  }] };
+  const id = "step-rotation";
+  const m = api.createModel({ id, nodes, rootNodes: [0], skins: [], model: {}, rootTransform: null }, [turn]);
+  const holder = api.holder({}, id), decode = api.createDecoder();
+  for (const [time, expected] of [
+    [0,   [ 1, 0, 0, 0,  0,  1, 0, 0, 0, 0, 1, 0, 2, 2, 3, 1]],
+    [0.5, [ 0, 1, 0, 0, -1,  0, 0, 0, 0, 0, 1, 0, 1, 3, 3, 1]],
+    [1,   [-1, 0, 0, 0,  0, -1, 0, 0, 0, 0, 1, 0, 0, 2, 3, 1]],
+  ] as const) {
+    const frame = decode(encodeFrame([{ id, ...base([{ name: turn.name, time, weight: 1, loop: false }]) }]));
+    holder.data = api.copyModel(holder.data, frame.models[0]);
+    holder.serial++;
+    api.evaluate(m, holder);
+    near(m.world.subarray(16, 32), expected, 1e-6, `tip world at ${time}s`);
+    // The first key has only a w component. Its matrix is identity even
+    // when the stored quaternion still carries the extra scale.
+    if (time === 0) near(m.r.subarray(0, 4), [0, 0, 0, 1], 1e-6, "root rotation at the first key");
+  }
+});
+
 test("decoder reads the Go encoder's golden frame", () => {
   const { api } = loadChunk();
   const hex = fs.readFileSync(path.join(here, "..", "..", "motion", "animgraph", "testdata", "frame.golden.hex"), "utf8").trim();

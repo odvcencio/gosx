@@ -22,9 +22,9 @@ import (
 //     ParseInt or ParseFloat on every render of every literal. Lowering folds
 //     each literal to its decoded value.
 //
-// Semantics match the old AST interpreter exactly, including the eager
-// evaluation of both operands of && and ||. route/exprlower_test.go holds the
-// reference interpreter and a differential test that proves the match.
+// Semantics match the island VM's short-circuit evaluation of && and ||.
+// route/exprlower_test.go holds the reference interpreter and behavioral tests
+// that compare values, call traces, and errors.
 
 // fileExprFunc evaluates one lowered expression against a render environment.
 type fileExprFunc func(env fileRenderEnv) any
@@ -77,11 +77,13 @@ func lowerFileExprTyped(expr ast.Expr, expected reflect.Type) fileExprFunc {
 		left := lowerFileExpr(node.X)
 		right := lowerFileExpr(node.Y)
 		op := node.Op
-		return func(env fileRenderEnv) any {
-			// Evaluate both sides. && and || do not short-circuit here, and
-			// the old interpreter did not either.
-			return applyFileBinaryOp(op, left(env), right(env))
+		switch op {
+		case token.LAND:
+			return func(env fileRenderEnv) any { return fileLogicalTruth(left(env)) && fileLogicalTruth(right(env)) }
+		case token.LOR:
+			return func(env fileRenderEnv) any { return fileLogicalTruth(left(env)) || fileLogicalTruth(right(env)) }
 		}
+		return func(env fileRenderEnv) any { return applyFileBinaryOp(op, left(env), right(env)) }
 
 	case *ast.UnaryExpr:
 		operand := lowerFileExpr(node.X)
@@ -297,6 +299,15 @@ func fillFileSlice(dst reflect.Value, elements []fileExprFunc, env fileRenderEnv
 		dst.Index(i).Set(value)
 	}
 	return true
+}
+
+// Logical operands use the same text conversion as other binary operators.
+// A Stringer can run user code, so convert only once and only when selected.
+func fileLogicalTruth(v any) bool {
+	if isStringLike(v) {
+		return exprsem.Truth(exprsem.Scalar{Kind: exprsem.String, S: stringifyValue(v)})
+	}
+	return exprsem.Truth(exprvalue.Scalar(v))
 }
 
 func applyFileBinaryOp(op token.Token, left, right any) any {

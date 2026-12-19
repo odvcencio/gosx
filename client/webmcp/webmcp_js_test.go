@@ -3,8 +3,16 @@
 package webmcp
 
 import (
+	"context"
+	"strings"
 	"syscall/js"
 	"testing"
+	"time"
+
+	"m31labs.dev/gosx/client/browser"
+	"m31labs.dev/gosx/client/jsutil"
+	"m31labs.dev/gosx/internal/jsreentry"
+	"m31labs.dev/gosx/webmcp/wire"
 )
 
 func TestSameOriginURL(t *testing.T) {
@@ -72,5 +80,60 @@ func TestRegisterToolsFailedRegistrationKeepsForeignTool(t *testing.T) {
 	}
 	if n := mc.Get("unregistered").Get("length").Int(); n != 1 {
 		t.Fatalf("unregistered calls = %d, want 1 (other only)", n)
+	}
+}
+
+func TestDisposeAbortsPendingToolAndRejectsPromise(t *testing.T) {
+	probe := jsreentry.Install(t)
+	// Leave the transport promise pending even on abort. The browser tool's
+	// promise must still settle independently of the transport.
+	fixture := js.Global().Get("Function").New(`
+		let started;
+		const fixture = {
+			started: new Promise(resolve => { started = resolve; }),
+			aborts: 0,
+			registerTool(tool) { this.tool = tool; },
+			unregisterTool(name) { if (this.tool.name === name) delete this.tool; },
+			execute() {
+				return Promise.resolve().then(() => this.tool.execute({}))
+					.then(() => "resolved", error => error.message);
+			},
+			fetch(url, options) {
+				options.signal.addEventListener("abort", () => { fixture.aborts++; });
+				started();
+				return new Promise(() => {});
+			}
+		};
+		return fixture;
+	`).Invoke()
+	global := js.Global()
+	defer global.Set("fetch", global.Get("fetch"))
+	global.Set("fetch", fixture.Get("fetch"))
+	if !global.Get("document").Truthy() {
+		defer global.Delete("document")
+		global.Set("document", global.Call("eval", "({querySelector() { return null; }})"))
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	b := &bridge{ctx: ctx, cancel: cancel, mc: fixture, mode: "registerTool", doc: browser.CurrentDocument()}
+	b.cfg.CSRFSelector = "input[name=csrf]"
+	defer b.dispose()
+	def, fn := b.buildToolDef(wire.ManifestTool{Name: "media"}, "/mcp", 0)
+	if !b.registerTools([]toolRegistration{{name: "media", def: def, fn: fn}}) {
+		t.Fatal("could not register media tool")
+	}
+	wait, stop := context.WithTimeout(t.Context(), 3*time.Second)
+	defer stop()
+	result := fixture.Call("execute")
+	if _, err := jsutil.AwaitPromiseContext(wait, fixture.Get("started")); err != nil {
+		t.Fatalf("waiting for fetch: %v", err)
+	}
+	b.dispose()
+	value, err := jsutil.AwaitPromiseContext(wait, result)
+	probe.AssertNone(t, "executing and disposing a pending WebMCP tool")
+	if err != nil || !strings.Contains(value.String(), context.Canceled.Error()) {
+		t.Fatalf("tool result = %v, err = %v, want cancellation rejection", value, err)
+	}
+	if fixture.Get("aborts").Int() != 1 || !fixture.Get("tool").IsUndefined() || len(b.execCallbacks) != 0 {
+		t.Fatal("dispose must abort once, unregister the tool and release its callback")
 	}
 }

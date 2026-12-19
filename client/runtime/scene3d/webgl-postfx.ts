@@ -14,14 +14,12 @@ function sceneWebGLPostfxHelpers() {
 // call after the chunk lands builds the real module from args.
 function sceneWebGLPostfxModule(name: string, inert: any, args: any[]) {
   var impl: any = null, out: any = {};
-  Object.keys(inert).forEach(function(method: string) {
-    out[method] = function() {
-      var api = (window as any).__gosx_scene3d_postfx_webgl_api;
-      if (!impl && api && api[name]) impl = api[name].apply(null, args.concat([sceneWebGLPostfxHelpers()]));
-      var target = impl || inert;
-      return target[method].apply(target, arguments);
+  for (const method of Object.keys(inert)) {
+    out[method] = (...values: any[]) => {
+      if (!impl) impl = (window as any).__gosx_scene3d_postfx_webgl_api?.[name]?.call(null, ...args, sceneWebGLPostfxHelpers());
+      return (impl || inert)[method](...values);
     };
-  });
+  }
   return out;
 }
 // A temporal pass uses the same program cache and framebuffer bindings as
@@ -76,7 +74,7 @@ function sceneWebGLPostSelectTarget(input: any, scene: any, aux: any, scratch: a
   return available(scratch) ? scratch : null;
 }
 function sceneWebGLPostfxAutoExposure(gl: any) {
-  return sceneWebGLPostfxModule("autoExposure", { apply: function() { return false; }, dispose: function() {} }, [gl]);
+  return sceneWebGLPostfxModule("autoExposure", { apply: () => false, dispose() {} }, [gl]);
 }
 // Without the chunk a "dof" effect copies its input.
 var SCENE_POST_DOF_PASSTHROUGH = "#version 300 es\nprecision highp float;\nin vec2 v_uv;\nuniform sampler2D u_texture;\nout vec4 fragColor;\n" +
@@ -141,15 +139,16 @@ function createSceneWebGLMSAAResolveHelper(gl: any) {
   var fbo: any = null, colorRB: any = null, specularRB: any = null, depthRB: any = null, curW = 0, curH = 0, curSamples = 0, curHDR = false, curSelective = false;
 
   function dispose() {
-    if (fbo) { gl.deleteFramebuffer(fbo); fbo = null; }
-    if (colorRB) { gl.deleteRenderbuffer(colorRB); colorRB = null; }
-    if (specularRB) { gl.deleteRenderbuffer(specularRB); specularRB = null; }
-    if (depthRB) { gl.deleteRenderbuffer(depthRB); depthRB = null; }
+    if (fbo) gl.deleteFramebuffer(fbo);
+    for (const rb of [colorRB, specularRB, depthRB]) if (rb) gl.deleteRenderbuffer(rb);
+    fbo = colorRB = specularRB = depthRB = null;
     curW = curH = curSamples = 0;
   }
 
   function ensure(width: number, height: number, requestedSamples: number, hdrSupported: boolean, selective: boolean, qualityOptions: any = {}) {
-    var samples = Math.max(1, Math.min(Number(gl.getParameter(gl.MAX_SAMPLES)) || 1, Math.floor(sceneNumber(qualityOptions.msaaSampleCap, Number(gl.getParameter(gl.MAX_SAMPLES)) || 1)), Math.floor(sceneNumber(requestedSamples, 4)))); selective = selective && qualityOptions.selectiveSpecular !== false;
+    const maxSamples = Number(gl.getParameter(gl.MAX_SAMPLES)) || 1;
+    const samples = Math.floor(Math.min(maxSamples, sceneNumber(qualityOptions.msaaSampleCap, maxSamples), sceneNumber(requestedSamples, 4)));
+    selective = selective && qualityOptions.selectiveSpecular !== false;
     if (samples <= 1) {
       dispose();
       return null;
@@ -185,33 +184,33 @@ function createSceneWebGLMSAAResolveHelper(gl: any) {
     if (!fbo || !targetFBO || !targetFBO.fbo) return false;
     var w = Math.min(curW, Math.max(1, Math.floor(targetFBO.width || curW)));
     var h = Math.min(curH, Math.max(1, Math.floor(targetFBO.height || curH)));
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, targetFBO.fbo);
-    gl.readBuffer(gl.COLOR_ATTACHMENT0);
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
-    gl.blitFramebuffer(0, 0, curW, curH, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-    if (specularRB && targetFBO.specularTex) {
-      gl.readBuffer(gl.COLOR_ATTACHMENT1);
-      if (targetFBO._gosxSpecularAttachment !== targetFBO.specularTex) { gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, targetFBO.specularTex, 0); targetFBO._gosxSpecularAttachment = targetFBO.specularTex; }
-      gl.drawBuffers([gl.NONE, gl.COLOR_ATTACHMENT1]);
-      gl.blitFramebuffer(0, 0, curW, curH, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+    try {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, targetFBO.fbo);
       gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+      gl.blitFramebuffer(0, 0, curW, curH, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      if (specularRB && targetFBO.specularTex) {
+        gl.readBuffer(gl.COLOR_ATTACHMENT1);
+        if (targetFBO._gosxSpecularAttachment !== targetFBO.specularTex) { gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, targetFBO.specularTex, 0); targetFBO._gosxSpecularAttachment = targetFBO.specularTex; }
+        gl.drawBuffers([gl.NONE, gl.COLOR_ATTACHMENT1]);
+        gl.blitFramebuffer(0, 0, curW, curH, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+        gl.readBuffer(gl.COLOR_ATTACHMENT0);
+      }
+      if (resolveDepth && targetFBO.depthTex) {
+        gl.blitFramebuffer(0, 0, curW, curH, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+      }
+      return true;
+    } finally {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
     }
-    if (resolveDepth && targetFBO.depthTex) {
-      gl.blitFramebuffer(0, 0, curW, curH, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
-    }
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
-    return true;
   }
 
-  return {
-    ensure: ensure,
-    resolve: resolve,
-    samples: function() { return curSamples; },
-    dispose: dispose,
-  };
+  return { ensure, resolve, samples: () => curSamples, dispose };
 }
 
 // A temporal chain can disappear while KHR_parallel_shader_compile still

@@ -95,6 +95,14 @@ test("the type checks pin their ambient types and the host check is strict", () 
   assert.equal(tests.options.erasableSyntaxOnly, true);
   assert.equal(tests.options.noEmit, true);
   assert.equal(tests.options.allowImportingTsExtensions, true);
+  // Browser tools live outside client/runtime. An optional root installation
+  // must not change which Chromium declarations the strict test program sees.
+  const runner = path.resolve(runtimeRoot, "../../engine/wasm/internal/browserworker/run.mts");
+  for (const name of ["playwright", "playwright-core"]) {
+    const result = ts.resolveModuleName(name, runner, tests.options, ts.sys);
+    assert.ok(result.resolvedModule, name + " needs local types");
+    assert.match(relative(result.resolvedModule.resolvedFileName), /^node_modules\/playwright-core\//);
+  }
 });
 
 test("the host ratchet program excludes exactly its joined fragments", () => {

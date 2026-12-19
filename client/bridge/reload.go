@@ -54,7 +54,7 @@ func (b *Bridge) ReloadProgram(islandID string, data []byte, format string) erro
 	// still hold their local initializer until bindSharedSignals below; walking
 	// here would produce an intermediate patch and lose the old DOM baseline.
 	island.InstallProgram(prog)
-	b.bindIslandHosts(islandID, island, prog)
+	b.recordIslandHosts(islandID, b.bindIslandHosts(islandID, island, prog))
 
 	// Reconnect shared signals before the single reconcile. A newly-added name
 	// may already have a live store value that differs from its program init;

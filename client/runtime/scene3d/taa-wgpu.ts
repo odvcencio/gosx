@@ -734,7 +734,7 @@ function taaBeginFrame(st: any, effects: any[], frame: any): boolean {
   st.upscale = outputWidth > frame.width || outputHeight > frame.height;
   st.jitterPhases = Math.min(32, Math.ceil(8 * outputWidth * outputHeight / (frame.width * frame.height)));
   const offset = frame.projectionOffset || 0;
-  sceneTemporalCameraSnapshot(st.pending, frame.view, frame.projection, offset, frame.now);
+  sceneTemporalFrameSnapshot(st.pending, st.cameraState, frame.view, frame.projection, offset, frame.now, frame.velocityJitter);
   const stamp = Array.isArray(effects) ? effects.map((e: any) => e ? [e.kind, +(e.enabled !== false), +!!e.upscale, e.historyWeight, e.clampGamma, e.depthThreshold, +!!e.trackInstances].join(":") : "").join("|") : "";
   const resized = st.width !== frame.width || st.height !== frame.height || st.outputWidth !== outputWidth || st.outputHeight !== outputHeight;
   const reason = sceneTemporalCameraResetReason(st.cameraState, st.pending) ||
@@ -752,6 +752,7 @@ function taaBeginFrame(st: any, effects: any[], frame: any): boolean {
   st.stationary = st.upscale && st.valid && st.previousViewProjection.every((value: number, index: number) => value === frame.viewProjection[index]);
   st.viewProjection.set(frame.viewProjection);
   st.jitter = st.valid && st.taa ? sceneWebGPUTAAJitter(frame.projection, offset, frame.width, frame.height, st.frameIndex, st.jitterPhases) : frame.velocityJitter || [0, 0];
+  if (st.valid && st.taa) sceneTemporalRememberJitter(st.pending, frame.projection, offset);
   sceneMat4MultiplyInto(st.jitteredViewProjection, frame.projection.subarray(offset, offset + 16), frame.view);
   return st.valid && st.taa;
 }

@@ -399,16 +399,20 @@ func (a *Autosaver) Update(dt time.Duration) bool {
 	if a.acc < a.Interval {
 		return false
 	}
+	name := a.Name
+	if name == "" {
+		name = "auto"
+	}
+	var expectedSeq uint64
+	if info, ok := a.Store.Info(name); ok {
+		expectedSeq = info.Seq
+	}
 	payload, label, ok := a.Capture()
 	if !ok {
 		return false // try again next frame
 	}
 	a.acc = 0
-	name := a.Name
-	if name == "" {
-		name = "auto"
-	}
-	if err := a.Store.SaveBytes(name, SaveAuto, label, payload); err != nil && a.OnError != nil {
+	if _, err := a.Store.SaveBytesIfSeq(name, expectedSeq, SaveAuto, label, payload); err != nil && a.OnError != nil {
 		a.OnError(err)
 	}
 	return true

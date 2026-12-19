@@ -523,9 +523,11 @@ lint-deterministic:
 # A module with no Go packages (build/ holds only a go.mod) is skipped, because
 # `go vet ./...` fails when the pattern matches nothing.
 test-nested-modules:
-	@set -eu; for m in $$($(GO) run ./scripts/ciscope modules); do \
+	@set -eu; modules=$$($(GO) run ./scripts/ciscope modules); \
+	for m in $$modules; do \
 		echo "== $$m"; \
-		if [ -z "$$(cd "$$m" && GOWORK=off $(GO) list ./... 2>/dev/null)" ]; then echo "no packages, skipped"; continue; fi; \
+		packages=$$(cd "$$m" && GOWORK=off $(GO) list ./...); \
+		if [ -z "$$packages" ]; then echo "no packages, skipped"; continue; fi; \
 		(cd "$$m" && GOWORK=off $(GO) vet ./... && GOWORK=off $(GO) test -count=1 ./...); \
 	done
 
