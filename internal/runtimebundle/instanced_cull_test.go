@@ -82,14 +82,16 @@ func TestInstancedCullKernel(t *testing.T) {
 				}
 			}
 
-			// The browser's contiguous-transform entry must select the same
-			// models while clearing every pick lane, including reused storage.
-			matrices := make([]any, len(tc.models))
+			// The browser compacts bare matrices into a separate storage array.
+			// Remove the record bindings to catch writes through the wrong layout.
+			matrices, visible := make([]any, len(tc.models)), make([]any, len(tc.models))
 			for i, m := range tc.models {
 				matrices[i] = m
-				output[i] = map[string]any{"model": model(0, 0), "pickData": []float64{1, 2, 3, 4}}
 			}
+			delete(mem.Vars, "input")
+			delete(mem.Vars, "output")
 			mem.Vars["matrices"] = matrices
+			mem.Vars["visibleMatrices"] = visible
 			args[1] = 0
 			if err := eliorun.RunWith(module, "cullMatrices", 128, mem, eliorun.Options{Float32: true}); err != nil {
 				t.Fatal(err)
@@ -98,9 +100,13 @@ func TestInstancedCullKernel(t *testing.T) {
 				t.Fatalf("matrix indirect args = %v, want %d survivors", args, len(tc.want))
 			}
 			for slot, index := range tc.want {
-				want := map[string]any{"model": tc.models[index], "pickData": []float64{0, 0, 0, 0}}
-				if !reflect.DeepEqual(output[slot], want) {
-					t.Errorf("matrix slot %d = %v, want model %d with zero pick data", slot, output[slot], index)
+				if !reflect.DeepEqual(visible[slot], tc.models[index]) {
+					t.Errorf("matrix slot %d = %v, want model %d", slot, visible[slot], index)
+				}
+			}
+			for _, matrix := range visible[len(tc.want):] {
+				if matrix != nil {
+					t.Error("wrote past the compacted matrices")
 				}
 			}
 		})
