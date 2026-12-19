@@ -611,7 +611,7 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-postfx-webgpu.js",
-      "sha256": "d4ad7ad8edcd6b27e7f905678c61e25b8e13d9b38f3449400a3cbcbf054a4713",
+      "sha256": "a324fbdc2104f4d43193fd8f483cfdb30e11d963ba4b9585b67c544e730f28ea",
       "size": 124337,
       "gzipSize": 0,
       "brotliSize": 0,

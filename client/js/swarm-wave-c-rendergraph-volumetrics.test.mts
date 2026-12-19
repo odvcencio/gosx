@@ -412,9 +412,9 @@ test("5. Volumetric cascade splits use practical shadow data, explicit overrides
   vol.update(device.createCommandEncoder({}), { shadowView: {}, shadowSlotData: slot, cascadeSplits: [12, Number.NaN, 90] });
 
   const readSplits = (write: number[]) => write.slice(88, 92);
-  assert.deepEqual(readSplits(extraWrites[0]), [12, 35, 90, 100], "explicit practical cascade splits override packed splits");
-  assert.deepEqual(readSplits(extraWrites[1]), [20, 60, 100, 100], "omitted override preserves practical splits packed by the renderer");
-  assert.deepEqual(readSplits(extraWrites[2]), [40, 70, 100, 100], "invalid splits fall back to linear view-depth intervals");
+  assert.deepEqual(readSplits(extraWrites[0]), [12, 35, 90, 0], "explicit practical cascade splits override packed splits");
+  assert.deepEqual(readSplits(extraWrites[1]), [20, 60, 100, 0], "omitted override preserves practical splits packed by the renderer");
+  assert.deepEqual(readSplits(extraWrites[2]), [40, 70, 100, 0], "invalid splits fall back to linear view-depth intervals");
   vol.dispose();
 });
 test("6. Volumetrics clamps NaN/Inf/zero-vector/w=0 inputs on CPU and WGSL shaders", () => {

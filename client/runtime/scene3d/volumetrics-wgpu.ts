@@ -355,7 +355,7 @@ function volCascadeSplits(source: ArrayLike<number> | undefined, offset: number,
     if (!Number.isFinite(split) || split <= previous) valid = false;
     previous = split;
   }
-  const result: [number, number, number, number] = [far, far, far, far];
+  const result: [number, number, number, number] = [0, 0, 0, 0];
   for (let i = 0; i < active; i++) {
     result[i] = valid ? source![offset + i]! : near + (far - near) * ((i + 1) / active);
   }
