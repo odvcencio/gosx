@@ -15,13 +15,15 @@ const codecsSource = fs.readFileSync(path.join(here, "../runtime/scene3d/gltf-co
 const codecs = ts.transpileModule(codecsSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
 
 function environment() {
-  const scripts: Array<{ src: string; remove(): void; onload: (() => void) | null; onerror: (() => void) | null }> = [];
+  const scripts: Array<{ src: string; nonce: string; crossOrigin: string; referrerPolicy: string; remove(): void; onload: (() => void) | null; onerror: (() => void) | null }> = [];
   const baseURI = "https://example.test/app/";
   const doc = {
     baseURI,
-    head: { appendChild(script: any) { scripts.push(script); queueMicrotask(() => script.onload?.()); } },
+    head: { appendChild(script: any) { scripts.push(script); queueMicrotask(() => script.onload?.()); },
+      removeChild(script: { remove(): void }) { script.remove(); } },
     createElement(tag: string) {
-      if (tag === "script") return { src: "", nonce: "", onload: null, onerror: null, remove() { removed++; } };
+      if (tag === "script") return { src: "", nonce: "", onload: null, onerror: null,
+        parentNode: doc.head, setAttribute() {}, remove() { removed++; } };
       return { width: 1, height: 1, getContext: () => null };
     },
   };
@@ -36,6 +38,7 @@ function environment() {
   sandbox.globalThis = sandbox;
   sandbox.URL = URL;
   const context = vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(here, "../runtime/host/host-compat.js"), "utf8"), context);
   vm.runInContext(math, context);
   vm.runInContext(loaderSource, context);
   vm.runInContext(codecs, context);
@@ -108,9 +111,14 @@ test("script codec setup cleans up after success, factory failure, and load fail
     assert.equal(locateFile("draco_decoder.wasm"), "https://example.test/codecs/draco_decoder.wasm");
     return { ready: true };
   };
-  context.__config = { baseURL: "https://example.test/codecs" };
+  context.__config = { baseURL: "https://example.test/codecs", nonce: "codec-test" };
   assert.equal((await vm.runInContext(`gltfInstantiateCodec(__config, 'draco')`, context)).ready, true);
   assert.equal(scripts[0].src, "https://example.test/codecs/draco_wasm_wrapper.js");
+  assert.equal(scripts[0].nonce, "codec-test");
+  assert.equal(scripts[0].crossOrigin, "anonymous");
+  assert.equal(scripts[0].referrerPolicy, "no-referrer");
+  assert.equal(scripts[0].onload, null);
+  assert.equal(scripts[0].onerror, null);
   assert.equal(removed(), 1);
   context.DracoDecoderModule = async () => { throw new Error("factory failed"); };
   await assert.rejects(vm.runInContext(`gltfInstantiateCodec(__config, 'draco')`, context), /factory failed/);

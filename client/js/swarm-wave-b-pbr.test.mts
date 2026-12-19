@@ -191,7 +191,12 @@ test("13-scene-material profile preserves and caches all PBR lobe inputs and lea
   const mat13 = fs.readFileSync(path.join(REPO_ROOT, "client/js/bootstrap-src/13-scene-material.ts"), "utf8");
   const math11 = fs.readFileSync(path.join(REPO_ROOT, "client/js/bootstrap-src/11-scene-math.ts"), "utf8");
   const core10 = fs.readFileSync(path.join(REPO_ROOT, "client/js/bootstrap-src/10-runtime-primitives.ts"), "utf8");
+  const sceneCore = fs.readFileSync(path.join(REPO_ROOT, "client/js/bootstrap-src/10-runtime-scene-core.ts"), "utf8");
+  const clampStart = sceneCore.indexOf("function sceneClampNumberOrCSSVar(");
+  const clampEnd = sceneCore.indexOf("\n  }", clampStart);
+  assert.ok(clampStart >= 0 && clampEnd > clampStart);
   const ctx = runTSInNewContext([
+    sceneCore.slice(clampStart, clampEnd + 4),
     core10.slice(0, core10.indexOf("// --- Geometry") > 0 ? core10.indexOf("// --- Geometry") : core10.length),
     math11,
     mat13,

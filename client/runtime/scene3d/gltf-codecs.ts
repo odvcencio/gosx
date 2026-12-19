@@ -16,15 +16,17 @@ async function gltfInstantiateCodec(config: GLTFCodecs, kind: "draco" | "basis")
   if (base.origin !== location.origin) throw new Error("glTF decoders require a same-origin directory");
   const draco = kind === "draco";
   const file = draco ? "draco_wasm_wrapper.js" : "basis_transcoder.js";
-  const script = document.createElement("script");
-  if (config.nonce) script.nonce = config.nonce;
-  script.src = new URL(file, base).href;
+  const script = await window.__gosx.host.scripts.load({
+    src: new URL(file, base).href,
+    role: "scene3d-" + kind,
+    nonce: (node: HTMLScriptElement) => {
+      if (config.nonce) node.nonce = config.nonce;
+      else if (typeof gosxApplyCurrentScriptNonce === "function") gosxApplyCurrentScriptNonce(node);
+    },
+    ready: (node: HTMLScriptElement) => node,
+    failure: () => new Error("Could not load " + file),
+  }) as HTMLScriptElement;
   try {
-    await new Promise<void>((resolve, reject) => {
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error("Could not load " + file));
-      document.head.appendChild(script);
-    });
     const factory = (globalThis as any)[draco ? "DracoDecoderModule" : "BASIS"];
     if (typeof factory !== "function") throw new Error("Missing decoder factory in " + file);
     // The glTF build of Draco hard-codes an extra _gltf suffix even
