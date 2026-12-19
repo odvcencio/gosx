@@ -7339,7 +7339,7 @@
       stream.epoch = instancedStreamEpoch;
       const change = slot === "transforms" ? mesh?._gosxTransformChange : slot === "colors" ? mesh?._gosxColorChange : null;
       const sourceIdentity = slot === "transforms" ? mesh?.transforms : slot === "colors" ? mesh?.colors : data;
-      return webglUploadInstancedStream(gl, stream, data, activeLength, dirtyRanges, webglInstancedOwnedRevision(mesh, slot, data), uploadChangedInstancedStream, change, sourceIdentity);
+      return webglUploadInstancedStream(gl, stream, data, activeLength, dirtyRanges, webglInstancedOwnedRevision(mesh, slot, data), uploadChangedInstancedStream, { sourceChange: change, sourceIdentity });
     }
     function webglInstancedOwnedRevision(mesh: any, slot: any, data: any): string | null {
       if (!mesh || !data || (slot !== "transforms" && slot !== "colors")) return null;
@@ -7348,56 +7348,8 @@
       const rev = isT ? mesh.transformRevision : mesh.colorRevision;
       return Number.isFinite(rev) && rev > 0 && (isT ? mesh.transforms : mesh.colors) === data ? "r" + rev + ":" + data.length : null;
     }
-    function webglStreamSubData(gl: any, byteOffset: number, data: any, sourceOffset: number, length: number) {
-      if (length <= 0) return;
-      if (gl.bufferSubData.length >= 5) gl.bufferSubData(gl.ARRAY_BUFFER, byteOffset, data, sourceOffset, length);
-      else gl.bufferSubData(gl.ARRAY_BUFFER, byteOffset, sourceOffset === 0 && length === data.length ? data : data.subarray(sourceOffset, sourceOffset + length));
-    }
-    function webglUploadInstancedStream(gl: any, stream: any, data: any, activeLength: any, dirtyRanges: any, ownedRev: any, uploadChangedFn: any, sourceChange: any = null, sourceIdentity: any = data): any {
-      const n = data.length, clamp = (v: number) => Math.max(0, Math.min(n, v));
-      const length = Number.isFinite(activeLength) ? clamp(Math.floor(activeLength)) : n, resized = stream.bytes !== data.byteLength;
-      const revisioned = sourceChange && Number.isFinite(sourceChange.baseRevision) && Number.isFinite(sourceChange.revision) && Array.isArray(sourceChange.ranges);
-      const changeStateMatches = revisioned && !resized && stream.changeSource === sourceIdentity && stream.changeCapacity === data.byteLength && stream.changeLength === length;
-      if (revisioned && changeStateMatches && !sourceChange.full && stream.changeRevision === sourceChange.revision) return stream.buffer;
-      if (revisioned && changeStateMatches && !sourceChange.full && stream.changeRevision === sourceChange.baseRevision) {
-        gl.bindBuffer(gl.ARRAY_BUFFER, stream.buffer);
-        for (let i = 0; i + 1 < sourceChange.ranges.length; i += 2) {
-          const start = Math.max(0, Math.min(length, Math.floor(sourceChange.ranges[i])));
-          const end = Math.max(start, Math.min(length, Math.floor(sourceChange.ranges[i + 1])));
-          if (end > start) webglStreamSubData(gl, start * data.BYTES_PER_ELEMENT, data, start, end - start);
-        }
-        stream.changeRevision = sourceChange.revision;
-        stream.ownedRev = null;
-        stream.snapshot = null;
-        return stream.buffer;
-      }
-      if (ownedRev && !dirtyRanges && !resized && stream.ownedRev === ownedRev && stream.ownedData === data && stream.ownedLen === length) return stream.buffer;
-      gl.bindBuffer(gl.ARRAY_BUFFER, stream.buffer);
-      if (resized) { gl.bufferData(gl.ARRAY_BUFFER, dirtyRanges ? data.byteLength : data, gl.DYNAMIC_DRAW); stream.bytes = data.byteLength; stream.snapshot = null; }
-      if (dirtyRanges) {
-        stream.ownedRev = stream.snapshot = stream.words = null;
-        for (let i = 0; i < dirtyRanges.length; i += 2) { const s = clamp(dirtyRanges[i]), e = Math.max(s, clamp(dirtyRanges[i + 1])); if (e > s) webglStreamSubData(gl, s * data.BYTES_PER_ELEMENT, data, s, e - s); }
-        return stream.buffer;
-      }
-      if (revisioned) {
-        if (!resized) webglStreamSubData(gl, 0, data, 0, length);
-        stream.changeSource = sourceIdentity;
-        stream.changeCapacity = data.byteLength;
-        stream.changeLength = length;
-        stream.changeRevision = sourceChange.revision;
-        stream.ownedRev = null;
-        stream.ownedData = data;
-        stream.ownedLen = length;
-        stream.snapshot = null;
-        return stream.buffer;
-      }
-      const sub = () => length === n ? data : data.subarray(0, length);
-      if (ownedRev) { if (!resized) webglStreamSubData(gl, 0, data, 0, length); stream.ownedRev = ownedRev; stream.ownedData = data; stream.ownedLen = length; stream.snapshot = null; return stream.buffer; }
-      stream.changeSource = null;
-      stream.ownedRev = null;
-      if (data.BYTES_PER_ELEMENT === 4) { uploadChangedFn(stream, data, length, resized); return stream.buffer; }
-      stream.snapshot = stream.words = null; if (!resized) webglStreamSubData(gl, 0, data, 0, length);
-      return stream.buffer;
+    function webglUploadInstancedStream(gl: any, stream: any, data: any, activeLength: any, dirtyRanges: any, ownedRev: any, uploadChangedFn: any, sourceOpt?: any): any {
+      return sceneWebGLUploadStreamImpl(gl, stream, data, activeLength, dirtyRanges, ownedRev, uploadChangedFn, sourceOpt);
     }
     //
     //
@@ -7425,7 +7377,7 @@
       while (start < end && start < valid && words[start] === snapshot[start]) start++;
       while (end > start && end <= valid && words[end - 1] === snapshot[end - 1]) end--;
       if (end > start) {
-        webglStreamSubData(gl, start * 4, data, start, end - start);
+        sceneWebGLStreamSubData(gl, start * 4, data, start, end - start);
         for (let i = start; i < end; i++) snapshot[i] = words[i];
       }
       stream.validLength = Math.max(valid, length);
@@ -9623,12 +9575,6 @@
       if (steps.length > 0) gl.depthFunc(gl.LEQUAL);
     }
 
-    function sceneWebGLSetInstancedProgram(gl: any, nextProgram: any) {
-      const state = typeof sceneWebGLGetTurboState === "function" ? sceneWebGLGetTurboState(gl) : null;
-      if (state && state.activeProgram === nextProgram) return;
-      gl.useProgram(nextProgram);
-      if (state) state.activeProgram = nextProgram;
-    }
     function drawInstancedMeshes(gl: any, bundle: any, viewMatrix: any, projMatrix: any, renderPass: any) {
       var meshes = Array.isArray(bundle.instancedMeshes) ? bundle.instancedMeshes : [];
       if (meshes.length === 0) {
@@ -9692,30 +9638,9 @@
         var instanceColorData = sceneInstancedColorBuffer(mesh, instanceCount, preparationOwner);
         if (hasCullConfig) {
           if (typeof instancePassesCullTest === "function" && typeof extractFrustumPlanesJS === "function") {
-            var cullRadius = (typeof mesh.cullRadius === "number" && mesh.cullRadius > 0) ? mesh.cullRadius : 2.0;
-            var planes = extractFrustumPlanesJS(scratchSelenaViewProjection, true);
-            var maxTFloats = instanceCount * 16;
-            if (!mesh._cpuCullScratchTransforms || mesh._cpuCullScratchTransforms.length < maxTFloats) mesh._cpuCullScratchTransforms = new Float32Array(maxTFloats);
-            var scratchT = mesh._cpuCullScratchTransforms;
-            var scratchC = null;
-            if (instanceColorData) {
-              var maxCFloats = instanceCount * 4;
-              if (!mesh._cpuCullScratchColors || mesh._cpuCullScratchColors.length < maxCFloats) mesh._cpuCullScratchColors = new Float32Array(maxCFloats);
-              scratchC = mesh._cpuCullScratchColors;
-            }
-            var survivorCount = 0;
-            for (var ci = 0; ci < instanceCount; ci++) {
-              if (!instancePassesCullTest(transformData, ci, planes, cullRadius)) continue;
-              scratchT.set(transformData.subarray(ci * 16, ci * 16 + 16), survivorCount * 16);
-              if (scratchC) scratchC.set(instanceColorData.subarray(ci * 4, ci * 4 + 4), survivorCount * 4);
-              survivorCount++;
-            }
-            if (survivorCount === 0 && !mesh.castShadow && !mesh._taaTrackInstances) continue;
-            if (survivorCount > 0 && survivorCount < instanceCount) {
-              instanceCount = survivorCount;
-              transformData = scratchT.subarray(0, instanceCount * 16);
-              instanceColorData = scratchC ? scratchC.subarray(0, instanceCount * 4) : null;
-            }
+            const culled = sceneWebGLCpuCullSurvivors(mesh, transformData, instanceColorData, instanceCount, extractFrustumPlanesJS(scratchSelenaViewProjection, true));
+            if (culled.skip) continue;
+            instanceCount = culled.instanceCount; transformData = culled.transformData; instanceColorData = culled.instanceColorData;
           }
         }
 
@@ -10223,14 +10148,44 @@
     if (geom) geom._webglValidIdx = { indices, count, vertexCount, rev, ok };
     return ok;
   }
-  function sceneWebGLDrawInstancedMeshGeometry(gl: WebGL2RenderingContext, cacheOwner: WeakMap<object, any>, ownedBuffers: Set<any>, geom: any, vertexCount: number, instanceCount: number, cachedBufferFn: any, program: any = null, drawInfo: any = null): void {
+  function sceneWebGLCpuCullSurvivors(mesh: any, transformData: any, instanceColorData: any, instanceCount: number, planes: any) {
+    var r = (typeof mesh.cullRadius === "number" && mesh.cullRadius > 0) ? mesh.cullRadius : 2.0, nT = instanceCount * 16, nC = instanceCount * 4;
+    if (!mesh._cpuCullScratchTransforms || mesh._cpuCullScratchTransforms.length < nT) mesh._cpuCullScratchTransforms = new Float32Array(nT);
+    var sT = mesh._cpuCullScratchTransforms, sC = null;
+    if (instanceColorData) { if (!mesh._cpuCullScratchColors || mesh._cpuCullScratchColors.length < nC) mesh._cpuCullScratchColors = new Float32Array(nC); sC = mesh._cpuCullScratchColors; }
+    var k = 0; for (var ci = 0; ci < instanceCount; ci++) { if (!instancePassesCullTest(transformData, ci, planes, r)) continue; sT.set(transformData.subarray(ci * 16, ci * 16 + 16), k * 16); if (sC) sC.set(instanceColorData.subarray(ci * 4, ci * 4 + 4), k * 4); k++; }
+    if (k === 0 && !mesh.castShadow && !mesh._taaTrackInstances) return { skip: true, instanceCount, transformData, instanceColorData };
+    return (k > 0 && k < instanceCount) ? { skip: false, instanceCount: k, transformData: sT.subarray(0, k * 16), instanceColorData: sC ? sC.subarray(0, k * 4) : null } : { skip: false, instanceCount, transformData, instanceColorData };
+  }
+  function sceneWebGLStreamSubData(gl: any, byteOffset: number, data: any, sourceOffset: number, length: number) { if (length <= 0) return; if (gl.bufferSubData.length >= 5) gl.bufferSubData(gl.ARRAY_BUFFER, byteOffset, data, sourceOffset, length); else gl.bufferSubData(gl.ARRAY_BUFFER, byteOffset, sourceOffset === 0 && length === data.length ? data : data.subarray(sourceOffset, sourceOffset + length)); }
+  function sceneWebGLUploadStreamImpl(gl: any, stream: any, data: any, activeLength: any, dirtyRanges: any, ownedRev: any, uploadChangedFn: any, sourceOpt?: any): any {
+    const sc = sourceOpt?.sourceChange ?? null, sid = sourceOpt?.sourceIdentity ?? data, n = data.length, clamp = (v: number) => Math.max(0, Math.min(n, v)), len = Number.isFinite(activeLength) ? clamp(Math.floor(activeLength)) : n, resized = stream.bytes !== data.byteLength;
+    const rev = sc && Number.isFinite(sc.baseRevision) && Number.isFinite(sc.revision) && Array.isArray(sc.ranges), match = rev && !resized && stream.changeSource === sid && stream.changeCapacity === data.byteLength && stream.changeLength === len;
+    if (match && !sc.full && stream.changeRevision === sc.revision) return stream.buffer;
+    if (match && !sc.full && stream.changeRevision === sc.baseRevision) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, stream.buffer);
+      for (let i = 0; i + 1 < sc.ranges.length; i += 2) { const s = clamp(Math.floor(sc.ranges[i])), e = Math.max(s, Math.min(len, Math.floor(sc.ranges[i + 1]))); if (e > s) sceneWebGLStreamSubData(gl, s * data.BYTES_PER_ELEMENT, data, s, e - s); }
+      stream.changeRevision = sc.revision; stream.ownedRev = null; stream.snapshot = null; return stream.buffer;
+    }
+    if (ownedRev && !dirtyRanges && !resized && stream.ownedRev === ownedRev && stream.ownedData === data && stream.ownedLen === len) return stream.buffer;
+    gl.bindBuffer(gl.ARRAY_BUFFER, stream.buffer);
+    if (resized) { gl.bufferData(gl.ARRAY_BUFFER, dirtyRanges ? data.byteLength : data, gl.DYNAMIC_DRAW); stream.bytes = data.byteLength; stream.snapshot = null; }
+    if (dirtyRanges) { stream.ownedRev = stream.snapshot = stream.words = null; for (let i = 0; i < dirtyRanges.length; i += 2) { const s = clamp(dirtyRanges[i]), e = Math.max(s, clamp(dirtyRanges[i + 1])); if (e > s) sceneWebGLStreamSubData(gl, s * data.BYTES_PER_ELEMENT, data, s, e - s); } return stream.buffer; }
+    if (rev) { if (!resized) sceneWebGLStreamSubData(gl, 0, data, 0, len); Object.assign(stream, { changeSource: sid, changeCapacity: data.byteLength, changeLength: len, changeRevision: sc.revision, ownedRev: null, ownedData: data, ownedLen: len, snapshot: null }); return stream.buffer; }
+    if (ownedRev) { if (!resized) sceneWebGLStreamSubData(gl, 0, data, 0, len); stream.ownedRev = ownedRev; stream.ownedData = data; stream.ownedLen = len; stream.snapshot = null; return stream.buffer; }
+    stream.changeSource = null; stream.ownedRev = null;
+    if (data.BYTES_PER_ELEMENT === 4) { uploadChangedFn(stream, data, len, resized); return stream.buffer; }
+    stream.snapshot = stream.words = null; if (!resized) sceneWebGLStreamSubData(gl, 0, data, 0, len); return stream.buffer;
+  }
+  function sceneWebGLDrawInstancedMeshGeometry(gl: WebGL2RenderingContext, cacheOwner: WeakMap<object, any>, ownedBuffers: Set<any>, geom: any, vertexCount: number, instanceCount: number, cachedBufferFn: any): void {
     if (!(vertexCount > 0) || !(instanceCount > 0)) return;
+    if (Array.isArray(geom?.multiDrawItems) && geom.multiDrawItems.length && typeof sceneWebGLTurboDrawInstancedMesh === "function" && sceneWebGLTurboDrawInstancedMesh(gl, cacheOwner, ownedBuffers, geom, vertexCount, instanceCount, cachedBufferFn)) return;
     const st = typeof sceneWebGLGetTurboState === "function" ? sceneWebGLGetTurboState(gl) : null;
-    const resolvedDrawInfo = drawInfo || st?.instancedDrawInfo || null;
+    const resolvedDrawInfo = st?.instancedDrawInfo || null;
     const indexBuffer = geom?.indices && geom.indexCount > 0
       ? cachedBufferFn((cacheOwner as any)._elem || ((cacheOwner as any)._elem = new WeakMap()), geom.indices, () => { const b = gl.createBuffer(); ownedBuffers.add(b); return b; }, (b: any, d: Uint32Array) => { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, d, gl.STATIC_DRAW); })
       : null;
-    if (indexBuffer && (vertexCount < geom.vertexCount || !sceneWebGLInstancedIndicesValid(geom.indices, geom.indexCount, vertexCount, geom))) return;
+    if (indexBuffer && (vertexCount < geom.vertexCount || (typeof sceneWebGLInstancedIndicesValid === "function" && !sceneWebGLInstancedIndicesValid(geom.indices, geom.indexCount, vertexCount, geom)))) return;
     const attributes: any[] = [];
     if (resolvedDrawInfo && st && gl.getVertexAttrib) {
       const max = Number(gl.getParameter(gl.MAX_VERTEX_ATTRIBS)) || 0;
@@ -10241,7 +10196,7 @@
         attributes.push({ location, buffer, size: gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_SIZE), type: gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_TYPE), normalized: gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_NORMALIZED), stride: gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_STRIDE), offset: gl.getVertexAttribOffset(location, gl.VERTEX_ATTRIB_ARRAY_POINTER), divisor: gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_DIVISOR), byteLength: buffer === resolvedDrawInfo.buffer ? resolvedDrawInfo.bufferByteLength : undefined });
       }
     }
-    const acq = attributes.length && st ? sceneWebGLAcquireVAO(gl, st.vaoCache, attributes, indexBuffer, indexBuffer ? geom.indices.byteLength : undefined, false, program || resolvedDrawInfo?.program || st.activeProgram) : null;
+    const acq = attributes.length && st ? sceneWebGLAcquireVAO(gl, st.vaoCache, attributes, indexBuffer, indexBuffer ? geom.indices.byteLength : undefined, false, resolvedDrawInfo?.program || st.activeProgram) : null;
     if (!acq && indexBuffer) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
     if (indexBuffer) gl.drawElementsInstanced(gl.TRIANGLES, geom.indexCount, gl.UNSIGNED_INT, 0, instanceCount);
     else gl.drawArraysInstanced(gl.TRIANGLES, 0, vertexCount, instanceCount);

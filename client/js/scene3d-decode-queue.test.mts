@@ -1137,7 +1137,7 @@ test("the shipped minified glTF chunk runs its worker against valid and malforme
     "colors", "indices", "joints", "normals", "positions", "tangents", "uvs", "uvs1", "weights",
   ]);
   assert.deepEqual(streams, geometryDigests(await loadFixture(rich).result));
-  for (const [suffix, target] of [["", 92660], [".gz", 31467], [".br", 28877]] as const) {
+  for (const [suffix, target] of [["", 99154], [".gz", 34300], [".br", 31445]] as const) {
     const size = fs.statSync(builtFile("bootstrap-feature-scene3d-gltf.js" + suffix)).size;
     t.diagnostic("glTF " + (suffix || "raw") + " bytes " + size);
     assert.ok(size <= target + Math.ceil(target * 0.05));

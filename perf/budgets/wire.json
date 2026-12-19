@@ -15,7 +15,7 @@
           "imageWireBytes": 256,
           "inlineScriptBytes": 256,
           "jsWireBytes": 282124,
-          "lazyJsWireBytes": 332231,
+          "lazyJsWireBytes": 332695,
           "requests": 10,
           "totalWireBytes": 351196,
           "wasmWireBytes": 256
@@ -29,7 +29,7 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, prepared material caching, and WebGPU/WebGL2 submission dedup (+1,026 B eager, +5,859 B lazy)."
+        "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, prepared material caching, and WebGPU/WebGL2 submission dedup (+1,026 B eager, +6,323 B lazy)."
       },
       "/capabilities/": {
         "limits": {
@@ -85,7 +85,7 @@
           "imageWireBytes": 13062,
           "inlineScriptBytes": 256,
           "jsWireBytes": 263051,
-          "lazyJsWireBytes": 366536,
+          "lazyJsWireBytes": 367000,
           "requests": 8,
           "totalWireBytes": 315710,
           "wasmWireBytes": 256
@@ -99,7 +99,7 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "The Scene3D demo includes 21,168 bytes of fonts and 12,744 bytes of images. Its total uses the existing JavaScript and HTML limits because compressed HTML varies between production builds. Matrix culling reuses the input for the first draw. Volumetrics practical cascade splits and world-stream spatial index add 165 B to the lazy Scene3D chunk. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, and submission caching (+5,864 B lazy)."
+        "raiseReason": "The Scene3D demo includes 21,168 bytes of fonts and 12,744 bytes of images. Its total uses the existing JavaScript and HTML limits because compressed HTML varies between production builds. Matrix culling reuses the input for the first draw. Volumetrics practical cascade splits and world-stream spatial index add 165 B to the lazy Scene3D chunk. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, and submission caching (+6,328 B lazy)."
       },
       "/demos/water": {
         "limits": {
@@ -109,7 +109,7 @@
           "imageWireBytes": 193942,
           "inlineScriptBytes": 256,
           "jsWireBytes": 263051,
-          "lazyJsWireBytes": 368053,
+          "lazyJsWireBytes": 368517,
           "requests": 14,
           "totalWireBytes": 531431,
           "wasmWireBytes": 256
@@ -123,7 +123,7 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, prepared material caching, and WebGPU/WebGL2 submission dedup (+1,026 B eager, +5,859 B lazy)."
+        "raiseReason": "The browser renderer adds material relief, default lighting, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlets, fitted area lights and a matrix culling kernel that reduces instance uploads by 20%. Wave 17 adds Basis GPU-compressed block/mip uploads, revisioned sparse instance streams, prepared material caching, and WebGPU/WebGL2 submission dedup (+1,026 B eager, +6,323 B lazy)."
       },
       "/docs/getting-started/": {
         "limits": {

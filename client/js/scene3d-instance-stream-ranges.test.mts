@@ -170,4 +170,3 @@ test("producer dirty hints publish instance-index ranges and do not become a des
   assert.equal(entry._dirtyStart, 0);
   assert.equal(entry._dirtyEnd, 0);
 });
-

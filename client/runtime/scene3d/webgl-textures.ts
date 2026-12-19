@@ -218,82 +218,78 @@
     });
   }
 
+  function scenePBRValidateBasisLevels(source: any, blocks: any): any[] {
+    if (!blocks || blocks.width !== source.width || blocks.height !== source.height ||
+        !Array.isArray(blocks.levels) || blocks.levels.length !== source.mipCount) {
+      throw new Error("invalid Basis levels");
+    }
+    var levels: any[] = [];
+    for (var i = 0; i < blocks.levels.length; i++) {
+      var l = blocks.levels[i], w = Math.max(1, Math.floor(source.width / Math.pow(2, i))), h = Math.max(1, Math.floor(source.height / Math.pow(2, i)));
+      var cols = Math.ceil(w / 4), rows = Math.ceil(h / 4);
+      if (!l || l.width !== w || l.height !== h || l.blockColumns !== cols || l.blockRows !== rows || !l.bytes || l.bytes.byteLength !== cols * rows * 16) {
+        throw new Error("invalid Basis level " + i);
+      }
+      levels.push({ width: w, height: h, blockColumns: cols, blockRows: rows, bytes: l.bytes });
+    }
+    return levels;
+  }
+
+  function scenePBRBasisVkFormat(target: string, colorSpace: string): number {
+    var srgb = colorSpace === "srgb";
+    if (target === "bc7") return srgb ? 146 : 145;
+    if (target === "astc4x4") return srgb ? 158 : 157;
+    return srgb ? 152 : 151;
+  }
+
+  function scenePBRSafeDeleteTexture(gl: any, texture: any) {
+    if (!texture) return;
+    try { gl.deleteTexture?.(texture); } catch (_error) {}
+  }
+
+  function scenePBRUploadBasisAttempt(gl: any, record: any, source: any, ktx2: any, target: string): boolean {
+    if (!source || !Number.isInteger(source.id) || !(source.width > 0) || !(source.height > 0) ||
+        typeof source.blocks !== "function" || !Number.isInteger(source.mipCount) || source.mipCount < 1 ||
+        source.mipCount > Math.floor(Math.log2(Math.max(source.width, source.height))) + 1) {
+      throw new Error("invalid Basis source");
+    }
+    var vkFormat = scenePBRBasisVkFormat(target, record.descriptor.colorSpace);
+    var levels = scenePBRValidateBasisLevels(source, source.blocks(target));
+    var image: any = { vkFormat, layout: ktx2.formatInfo(vkFormat), width: source.width, height: source.height, depth: 1, layers: 1, faces: 1, levels, keyValues: {} };
+    var candidate = gl.createTexture();
+    if (!candidate) throw new Error("Basis tex alloc failed");
+    try {
+      var completeLevels = Math.floor(Math.log2(Math.max(source.width, source.height))) + 1;
+      scenePBRTextureUpload(gl, gl.TEXTURE_2D, function() {
+        ktx2.uploadWebGL2(gl, image, { texture: candidate });
+        scenePBRTextureParameters(gl, levels.length > 1 && levels.length === completeLevels ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR,
+          record.descriptor.wrapS, gl.TEXTURE_2D, gl.LINEAR, record.descriptor.wrapT);
+      });
+      if (!scenePBRTextureLive(record)) { scenePBRSafeDeleteTexture(gl, candidate); return true; }
+      var previous = record.texture;
+      record.texture = candidate; candidate = null;
+      scenePBRSafeDeleteTexture(gl, previous);
+      Object.assign(record, { width: source.width, height: source.height, faces: 1, levels: levels.length, vkFormat, target: gl.TEXTURE_2D, keyValues: {}, basis: true, basisTarget: target, loaded: true, failed: false, colorSpace: record.descriptor.colorSpace });
+      scenePBRNotifyTextureSettled(record);
+      return true;
+    } catch (error) {
+      scenePBRSafeDeleteTexture(gl, candidate);
+      throw error;
+    }
+  }
+
   function scenePBRUploadBasisTexture(gl: any, record: any) {
-    const basisKey = Symbol.for("gosx.scene3d.gltf.basis.v1");
-    var source = record.descriptor[basisKey];
-    var ktx2 = scenePBRKTX2API();
-    var targets = scenePBRBasisTargets(gl);
-    var lastError: any = new Error("no supported Basis texture target");
+    var source = record.descriptor[Symbol.for("gosx.scene3d.gltf.basis.v1")];
+    var ktx2 = scenePBRKTX2API(), targets = scenePBRBasisTargets(gl);
+    var lastError: any = new Error("no Basis target");
     if (!ktx2 || typeof ktx2.formatInfo !== "function" || typeof ktx2.uploadWebGL2 !== "function") {
-      scenePBRBasisPNGFallback(gl, record, "the KTX2 WebGL2 uploader is unavailable");
+      scenePBRBasisPNGFallback(gl, record, "no KTX2 WebGL2");
       return;
     }
-    for (var targetIndex = 0; targetIndex < targets.length; targetIndex++) {
+    for (var i = 0; i < targets.length; i++) {
       if (!scenePBRTextureLive(record)) return;
-      var target = targets[targetIndex];
-      var vkFormat = target === "bc7" ? (record.descriptor.colorSpace === "srgb" ? 146 : 145)
-        : target === "astc4x4" ? (record.descriptor.colorSpace === "srgb" ? 158 : 157)
-          : (record.descriptor.colorSpace === "srgb" ? 152 : 151);
-      var candidate: any = null;
-      try {
-        if (!source || !Number.isInteger(source.id) || !Number.isInteger(source.width) || !Number.isInteger(source.height) ||
-            typeof source.blocks !== "function" || !(source.width > 0) || !(source.height > 0) ||
-            !Number.isInteger(source.mipCount) || source.mipCount < 1 ||
-            source.mipCount > Math.floor(Math.log2(Math.max(source.width, source.height))) + 1) {
-          throw new Error("Basis source has invalid dimensions or mip count");
-        }
-        var blocks = source.blocks(target);
-        if (!blocks || blocks.width !== source.width || blocks.height !== source.height ||
-            !Array.isArray(blocks.levels) || blocks.levels.length !== source.mipCount) {
-          throw new Error("Basis transcode returned an incomplete or mismatched level set");
-        }
-        var levels: any[] = [];
-        for (var levelIndex = 0; levelIndex < blocks.levels.length; levelIndex++) {
-          var blockLevel = blocks.levels[levelIndex];
-          var width = Math.max(1, Math.floor(source.width / Math.pow(2, levelIndex)));
-          var height = Math.max(1, Math.floor(source.height / Math.pow(2, levelIndex)));
-          var blockColumns = Math.ceil(width / 4), blockRows = Math.ceil(height / 4);
-          if (!blockLevel || blockLevel.width !== width || blockLevel.height !== height ||
-              blockLevel.blockColumns !== blockColumns || blockLevel.blockRows !== blockRows ||
-              !blockLevel.bytes || blockLevel.bytes.byteLength !== blockColumns * blockRows * 16) {
-            throw new Error("Basis transcode returned an invalid level " + levelIndex);
-          }
-          levels.push({ width: width, height: height, blockColumns: blockColumns,
-            blockRows: blockRows, bytes: blockLevel.bytes });
-        }
-        var image: any = { vkFormat: vkFormat, layout: ktx2.formatInfo(vkFormat),
-          width: source.width, height: source.height, depth: 1, layers: 1, faces: 1,
-          levels: levels, keyValues: {} };
-        candidate = gl.createTexture();
-        if (!candidate) throw new Error("could not allocate a Basis texture");
-        var completeLevels = Math.floor(Math.log2(Math.max(source.width, source.height))) + 1;
-        scenePBRTextureUpload(gl, gl.TEXTURE_2D, function() {
-          ktx2.uploadWebGL2(gl, image, { texture: candidate });
-          var sampler = record.descriptor;
-          var useMipmaps = levels.length > 1 && levels.length === completeLevels;
-          scenePBRTextureParameters(gl, useMipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR,
-            sampler.wrapS, gl.TEXTURE_2D, gl.LINEAR, sampler.wrapT);
-        });
-        if (!scenePBRTextureLive(record)) {
-          if (typeof gl.deleteTexture === "function") gl.deleteTexture(candidate);
-          return;
-        }
-        var previous = record.texture;
-        record.texture = candidate;
-        candidate = null;
-        if (previous && typeof gl.deleteTexture === "function") gl.deleteTexture(previous);
-        Object.assign(record, { width: source.width, height: source.height, faces: 1,
-          levels: levels.length, vkFormat: vkFormat, target: gl.TEXTURE_2D,
-          keyValues: {}, basis: true, basisTarget: target, loaded: true, failed: false,
-          colorSpace: record.descriptor.colorSpace });
-        scenePBRNotifyTextureSettled(record);
-        return;
-      } catch (error) {
-        lastError = error;
-        if (candidate && typeof gl.deleteTexture === "function") {
-          try { gl.deleteTexture(candidate); } catch (_error) {}
-        }
-      }
+      try { if (scenePBRUploadBasisAttempt(gl, record, source, ktx2, targets[i])) return; }
+      catch (error) { lastError = error; }
     }
     scenePBRBasisPNGFallback(gl, record, lastError);
   }

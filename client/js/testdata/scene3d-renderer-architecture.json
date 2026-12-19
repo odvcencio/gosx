@@ -198,7 +198,7 @@
     {"file": "client/js/bootstrap-src/chunks.json", "source": "webgl-transmission.ts", "count": 2},
     {"file": "internal/runtimebundle/main.go", "source": "webgl-transmission.ts", "count": 1},
     {"file": "internal/scenechunks/registry.go", "source": "webgl-transmission.ts", "count": 1},
-    {"file": "client/js/bootstrap-src/chunks.json", "source": "webgl-vao-ubo.ts", "count": 2},
+    {"file": "client/js/bootstrap-src/chunks.json", "source": "webgl-vao-ubo.ts", "count": 2}, {"file": "client/js/scene3d-webgl-submit-budget.test.mts", "source": "webgl-vao-ubo.ts", "count": 1},
     {"file": "client/js/swarm-wave-c-webgl2-turbo.test.mts", "source": "webgl-vao-ubo.ts", "count": 6},
     {"file": "internal/runtimebundle/main.go", "source": "webgl-vao-ubo.ts", "count": 1},
     {"file": "internal/scenechunks/registry.go", "source": "webgl-vao-ubo.ts", "count": 1},
@@ -544,7 +544,7 @@
         "../runtime/scene3d/webgpu-soft-particles.ts",
         "../runtime/scene3d/webgpu-postfx.ts"
       ],
-      "maxLines": 16996,
+      "maxLines": 17165,
       "maxFileLines": 5835
     }
   },
@@ -633,10 +633,10 @@
     "../runtime/scene3d/clustered-lights-kernel.ts": 250,
     "../runtime/scene3d/clustered-lights-elio.ts": 112,
     "../runtime/scene3d/webgl-material.ts": 443,
-    "../runtime/scene3d/webgl-textures.ts": 279,
+    "../runtime/scene3d/webgl-textures.ts": 441,
     "../runtime/scene3d/webgpu-material.ts": 371,
     "../runtime/scene3d/webgpu-timing.ts": 449,
-    "../runtime/scene3d/webgpu-textures.ts": 555,
+    "../runtime/scene3d/webgpu-textures.ts": 730,
     "../runtime/scene3d/webgpu-inspector.ts": 96
   },
   "functionDefaults": {
@@ -819,7 +819,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "uploadCustomUniforms@7675:5",
+      "name": "uploadCustomUniforms@7662:5",
       "lines": 24,
       "cyclomatic": 21,
       "cognitive": 31,
@@ -828,7 +828,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "renderFrame@7861:5",
+      "name": "renderFrame@7848:5",
       "lines": 346,
       "cyclomatic": 119,
       "cognitive": 170,
@@ -837,7 +837,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "prepareRigidMeshBatches@8655:5",
+      "name": "prepareRigidMeshBatches@8642:5",
       "lines": 148,
       "cyclomatic": 86,
       "cognitive": 198,
@@ -846,7 +846,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawPBRObjectList@8998:5",
+      "name": "drawPBRObjectList@8985:5",
       "lines": 258,
       "cyclomatic": 88,
       "cognitive": 207,
@@ -855,7 +855,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawPointsEntries@9425:5",
+      "name": "drawPointsEntries@9412:5",
       "lines": 187,
       "cyclomatic": 59,
       "cognitive": 120,
@@ -864,7 +864,7 @@
     },
     {
       "source": "../runtime/scene3d/webgl.ts",
-      "name": "drawInstancedMeshes@9591:5",
+      "name": "drawInstancedMeshes@9578:5",
       "lines": 171,
       "cyclomatic": 55,
       "cognitive": 109,
@@ -873,7 +873,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-textures.ts",
-      "name": "wgpuStartTextureLoad@376:3",
+      "name": "wgpuStartTextureLoad@553:3",
       "lines": 97,
       "cyclomatic": 39,
       "cognitive": 83,
@@ -949,7 +949,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "updateInstancedCullSystems@1457:3",
+      "name": "updateInstancedCullSystems@1426:3",
       "lines": 164,
       "cyclomatic": 69,
       "cognitive": 114,
@@ -958,7 +958,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "syncEnvironmentIBL@829:3",
+      "name": "syncEnvironmentIBL@783:3",
       "lines": 60,
       "cyclomatic": 31,
       "cognitive": 63,
@@ -967,7 +967,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawPBRObjects@1778:3",
+      "name": "drawPBRObjects@1748:3",
       "lines": 193,
       "cyclomatic": 96,
       "cognitive": 178,
@@ -976,7 +976,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawPointsEntries@2526:3",
+      "name": "drawPointsEntries@2529:3",
       "lines": 158,
       "cyclomatic": 51,
       "cognitive": 86,
@@ -985,7 +985,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-passes.ts",
-      "name": "drawBoardLabels@2884:3",
+      "name": "drawBoardLabels@2887:3",
       "lines": 117,
       "cyclomatic": 39,
       "cognitive": 76,
@@ -1044,7 +1044,7 @@
     },
     {
       "source": "../runtime/scene3d/webgpu-textures.ts",
-      "name": "wgpuLoadMipStream@106:3",
+      "name": "wgpuLoadMipStream@254:3",
       "lines": 45,
       "cyclomatic": 21,
       "cognitive": 39,
@@ -1288,7 +1288,7 @@
       ],
       "raw": 1083930,
       "gzip": 310061,
-      "brotli": 264137
+      "brotli": 264396
     },
     "base+webgpu": {
       "chunks": [
@@ -1307,8 +1307,8 @@
         "bootstrap-feature-scene3d-animation.js"
       ],
       "raw": 1211081,
-      "gzip": 350717,
-      "brotli": 300776
+      "gzip": 352471,
+      "brotli": 303888
     },
     "base+webgpu+gltf+animation": {
       "chunks": [
@@ -1328,8 +1328,8 @@
         "bootstrap-feature-scene3d-postfx-webgl.js"
       ],
       "raw": 1104725,
-      "gzip": 316936,
-      "brotli": 271074
+      "gzip": 317637,
+      "brotli": 273062
     },
     "base+webgpu+postfx-webgpu": {
       "chunks": [

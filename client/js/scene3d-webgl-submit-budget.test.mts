@@ -45,12 +45,14 @@ function streamFixture(webgl2 = true) {
     instancedStreamRecords: new Map(), pointsEntryBuffers: new Set(), instancedStreamEpoch: 1,
     Float32Array, Uint32Array, gl,
   };
-  vm.runInNewContext(source.slice(start, end), context);
+  const implStart = source.indexOf("function sceneWebGLStreamSubData(");
+  const implEnd = source.indexOf("function sceneWebGLDrawInstancedMeshGeometry(", implStart);
+  vm.runInNewContext(source.slice(start, end) + "\n" + source.slice(implStart, implEnd), context);
   const upload = (mesh: any, data: Float32Array, slot: "transforms" | "colors" = "transforms", length = data.length) => {
     const record = context.instancedStreamOwner(mesh, 0);
     if (!record[slot]) record[slot] = { buffer: gl.createBuffer(), bytes: 0, epoch: 0 };
     return context.webglUploadInstancedStream(gl, record[slot], data, length, null, null, context.uploadChangedInstancedStream,
-      slot === "transforms" ? mesh._gosxTransformChange : mesh._gosxColorChange, slot === "transforms" ? mesh.transforms : mesh.colors);
+      { sourceChange: slot === "transforms" ? mesh._gosxTransformChange : mesh._gosxColorChange, sourceIdentity: slot === "transforms" ? mesh.transforms : mesh.colors });
   };
   return { context, gl, calls, storage, upload };
 }
