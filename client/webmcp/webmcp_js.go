@@ -9,6 +9,7 @@ import (
 	"syscall/js"
 
 	"m31labs.dev/gosx/client/browser"
+	"m31labs.dev/gosx/client/jsutil"
 	"m31labs.dev/gosx/webmcp/wire"
 )
 
@@ -270,9 +271,9 @@ func (b *bridge) buildToolDef(tool wire.ManifestTool, endpoint string, refreshID
 		if len(args) > 0 && args[0].Truthy() {
 			rawArgs = stringifyJSJSON(args[0])
 		}
-		return newJSPromise(func(resolve, reject js.Value) {
-			go b.invokeTool(endpoint, toolName, rawArgs, readOnly, refreshID, resolve, reject)
-		})
+		promise, resolve, reject := jsutil.NewPromiseWithResolvers()
+		go b.invokeTool(endpoint, toolName, rawArgs, readOnly, refreshID, resolve, reject)
+		return promise
 	})
 	obj.Set("execute", execFn)
 	return obj, execFn
@@ -366,18 +367,6 @@ func (b *bridge) invokeTool(endpoint, toolName, rawArgs string, readOnly bool, r
 func mustMarshalRaw(v any) json.RawMessage {
 	b, _ := json.Marshal(v)
 	return json.RawMessage(b)
-}
-
-func newJSPromise(executor func(resolve, reject js.Value)) js.Value {
-	var fn js.Func
-	fn = js.FuncOf(func(_ js.Value, args []js.Value) any {
-		defer fn.Release()
-		if len(args) >= 2 {
-			executor(args[0], args[1])
-		}
-		return nil
-	})
-	return js.Global().Get("Promise").New(fn)
 }
 
 func rejectError(reject js.Value, msg string) {

@@ -94,3 +94,52 @@ func TestBridgeReloadRebindsReferencedHostReceiver(t *testing.T) {
 		t.Fatalf("after final dispose count = %d, want 2", disposed)
 	}
 }
+
+func TestBridgeFailedHostSetupKeepsLiveIsland(t *testing.T) {
+	b := New()
+	disposed := 0
+	live := &disposableHostRecorder{HostRecorder: vm.NewHostRecorder(), disposed: &disposed}
+	b.RegisterIslandHostFactory("probe", func(string) vm.HostReceiver { return live })
+	hydrateBatchReader(t, b, "reader", 1, true)
+	live.Reset()
+
+	// Both names use the same factory so map iteration order doesn't matter.
+	created, discarded := 0, 0
+	factory := func(string) vm.HostReceiver {
+		created++
+		if created == 2 {
+			panic("host installation failed")
+		}
+		return &disposableHostRecorder{HostRecorder: vm.NewHostRecorder(), disposed: &discarded}
+	}
+	b.RegisterIslandHostFactory("probe", factory)
+	b.RegisterIslandHostFactory("browser", factory)
+	next := batchReaderProgram(1, true)
+	next.Exprs = append(next.Exprs, program.Expr{Op: program.OpHostCall, Value: "browser.Focus", Type: program.TypeAny})
+	data, err := program.EncodeJSON(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		defer func() {
+			if got := recover(); got != "host installation failed" {
+				t.Fatalf("hydration panic = %v", got)
+			}
+		}()
+		if err := b.HydrateIsland("reader", next.Name, "{}", data, "json"); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	if b.IslandCount() != 1 || disposed != 0 || discarded != 1 {
+		t.Fatalf("islands = %d, disposed live/candidate = %d/%d", b.IslandCount(), disposed, discarded)
+	}
+	b.GetStore().SetBatch(batchValues(1, 1))
+	if len(live.Calls) != 1 || live.Calls[0].Args[0].Int64() != 1 {
+		t.Fatalf("live island did not receive exactly one update: %+v", live.Calls)
+	}
+	b.DisposeIsland("reader")
+	b.GetStore().SetBatch(batchValues(1, 2))
+	if len(live.Calls) != 1 || disposed != 1 || discarded != 1 {
+		t.Fatalf("calls = %d, disposed live/candidate = %d/%d", len(live.Calls), disposed, discarded)
+	}
+}

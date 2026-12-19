@@ -88,7 +88,7 @@ func readUpdateFeed(feedURI string) ([]byte, error) {
 func parseAppInstallerFeed(data []byte) (appInstallerFeed, error) {
 	var feed appInstallerFeed
 	if err := xml.Unmarshal(data, &feed); err != nil {
-		return appInstallerFeed{}, fmt.Errorf("%w: decode appinstaller feed: %w", ErrInvalidOptions, err)
+		return appInstallerFeed{}, fmt.Errorf("%w: decode AppInstaller XML update feed (expected AppInstaller root; direct-download JSON feeds require CheckSignedUpdate): %w", ErrInvalidOptions, err)
 	}
 	if strings.TrimSpace(feed.MainPackage.Name) == "" {
 		return appInstallerFeed{}, fmt.Errorf("%w: appinstaller main package is missing", ErrInvalidOptions)
