@@ -5,7 +5,7 @@ import { summarize } from './summarize.mts';
 function report({mode='uncapped',backend='webgpu',mutate=()=>{}}={}) {
   const trials=[];
   for (let round=0; round<3; round++) for (const engine of ['gosx','three']) {
-    const t={engine,backend,workload:'1k-unique-meshes',selectedBackend:backend,matched:true,width:640,height:480,mode,frames:20,warmup:2,fixtureHash:'fixture-hash',
+    const t={engine,backend,workload:'1k-unique-meshes',selectedBackend:backend,matched:true,width:640,height:480,mode,frames:20,warmup:2,fixtureHash:'fixture-hash',quality:'unlit-noaa',animationHash:'clock',
       device:backend+':NVIDIA:arch:vendor',browserVersion:'Chromium 1',round,status:'ok',software:false,hardware:true,
       version:engine+'-v1',inputHash:engine+'-input',frameHashes:['a'],visualMatch:true,
       cpu:{p50:engine==='gosx'?2:4,p95:engine==='gosx'?3:5,p99:engine==='gosx'?4:6},
@@ -76,4 +76,25 @@ test('rejects unverified paths, fallback renderers, invalid captures and missing
     {device:'unknown'},{workload:'dense-pbr'},{workload:'fast-camera',frameHashes:['a','a','a']}]) {
     assert.equal(summarize(report({mutate:t=>Object.assign(t,change)})).cases.length,0);
   }
+});
+
+test('pairs animated agents only with three distinct captures at the same quality and clock', () => {
+  const agents = () => report({mutate:t=>Object.assign(t, {
+    workload:'10k-animated-agents',frameHashes:['start','middle','end'],animationHash:'rigid-agents',
+  })});
+  const paired = summarize(agents());
+  assert.equal(paired.cases.length,6);
+  assert.ok(paired.cases.every(c => c.animationHash==='rigid-agents' && c.quality==='unlit-noaa'));
+  for (const change of [
+    {animationHash:undefined}, {animationHash:'different-clock'}, {quality:'lit'},
+    {frameHashes:['start']}, {frameHashes:['a','b','a']}, {frameHashes:['a','a','a']},
+    {deviceInfo:{fallback:true}},
+  ]) {
+    const input = agents();
+    Object.assign(input.trials[1],change);
+    assert.equal(summarize(input).cases.length,0,JSON.stringify(change));
+  }
+  const zero = agents();
+  zero.trials[0].gpu.p50 = 0;
+  assert.ok(!summarize(zero).cases.some(c=>c.metric==='gpu.p50'));
 });

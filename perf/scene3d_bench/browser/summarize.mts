@@ -20,13 +20,13 @@ export function summarize(report) {
   const reject = (trial, reason, extra = {}) => excluded.push({engine:trial?.engine ?? null, backend:trial?.backend ?? null,
     workload:trial?.workload ?? null, mode:trial?.mode ?? null, round:trial?.round ?? null, ...extra, reason});
   const audited = new Set(['cold-start-first-frame','1k-unique-meshes','10k-unique-meshes',
-    '100k-instances','1m-instances','10k-animated-objects','fast-camera']);
+    '100k-instances','1m-instances','10k-animated-objects','10k-animated-agents','fast-camera']);
   const nonempty = x => typeof x === 'string' && x.trim() && x !== 'unknown';
   const positive = x => Number.isSafeInteger(x) && x > 0;
   for (const t of report.trials) {
     if (!engines.has(t?.engine)) { reject(t, 'unknown engine'); continue; }
     if (t.status !== 'ok') { reject(t, t.status || 'incomplete trial'); continue; }
-    if (t.software || report.softwareRequested) { reject(t, 'software rendering'); continue; }
+    if (t.software || t.deviceInfo?.fallback === true || report.softwareRequested) { reject(t, 'software rendering'); continue; }
     if (!audited.has(t.workload)) { reject(t, 'unverified feature equivalence'); continue; }
     if (!['webgpu','webgl2'].includes(t.backend) || t.backend !== t.selectedBackend) {
       reject(t, 'wrong or unknown backend'); continue;
@@ -40,14 +40,19 @@ export function summarize(report) {
         (report.frames && report.frames !== t.frames) || (report.repeats && t.round >= report.repeats)) {
       reject(t, 'incomplete trial specification'); continue;
     }
-    const moving = ['10k-animated-objects','fast-camera'].includes(t.workload);
+    const agents = t.workload === '10k-animated-agents';
+    const moving = agents || ['10k-animated-objects','fast-camera'].includes(t.workload);
+    if (t.quality !== 'unlit-noaa' || !nonempty(t.animationHash)) {
+      reject(t, 'unverified quality or animation clock'); continue;
+    }
     if (t.matched !== true || t.visualMatch !== true || !Array.isArray(t.frameHashes) ||
         t.frameHashes.length !== (moving ? 3 : 1) || !t.frameHashes.every(nonempty) ||
-        (moving && new Set(t.frameHashes).size < 2)) {
+        (moving && new Set(t.frameHashes).size < (agents ? 3 : 2))) {
       reject(t, 'missing or incomparable captures'); continue;
     }
     const {backend,workload,width,height,mode,frames,warmup,fixtureHash,device,browserVersion,platform,browser} = t;
     const spec = {backend,workload,width,height,mode,frames,warmup,fixtureHash,device,browserVersion,platform,browser,
+      quality:t.quality, animationHash:t.animationHash,
       adapter: t.deviceInfo?.description || t.deviceInfo?.renderer || ''};
     const groupKey = key(spec);
     if (!buckets.has(groupKey)) buckets.set(groupKey, {spec, engines:new Map()});

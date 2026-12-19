@@ -65,7 +65,7 @@ export function compareHardware(reports) {
       const { cases } = summarize({...report, trials:batch});
       const best = new Map(), ratios = new Map();
       for (const c of cases) {
-        const group = key([c.metric,c.mode,c.width,c.height,c.warmup,c.frames,c.workload,c.fixtureHash]);
+        const group = key([c.metric,c.mode,c.width,c.height,c.warmup,c.frames,c.workload,c.fixtureHash,c.quality,c.animationHash]);
         if (!best.has(group) || c.engineMedian < best.get(group).engineMedian) best.set(group,c);
       }
       for (const c of best.values()) {
