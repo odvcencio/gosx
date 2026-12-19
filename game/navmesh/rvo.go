@@ -93,6 +93,7 @@ type Crowd struct {
 	obstacleGen   int
 	obstacleQuery []int
 	newVels       []vec2
+	projScratch   []orcaLine
 	orcaScratch   []orcaLine
 	nbrScratch    []agentNeighbor
 }
@@ -484,7 +485,7 @@ func (c *Crowd) queryNeighbors(agentIdx int) []agentNeighbor {
 	}
 
 	sort.Slice(c.nbrScratch, func(i, j int) bool {
-		if math.Abs(c.nbrScratch[i].distSq-c.nbrScratch[j].distSq) > 1e-12 {
+		if c.nbrScratch[i].distSq != c.nbrScratch[j].distSq {
 			return c.nbrScratch[i].distSq < c.nbrScratch[j].distSq
 		}
 		return c.nbrScratch[i].id < c.nbrScratch[j].id
@@ -626,7 +627,7 @@ func (c *Crowd) computeAgentVelocity(agentIdx int, dt float64) vec2 {
 	result := pref
 	lineFail := linearProgram2(c.orcaScratch, ag.MaxSpeed, pref, false, &result)
 	if lineFail < len(c.orcaScratch) {
-		linearProgram3(c.orcaScratch, numObstLines, lineFail, ag.MaxSpeed, &result)
+		c.linearProgram3(c.orcaScratch, numObstLines, lineFail, ag.MaxSpeed, &result)
 	}
 	return result
 }
@@ -760,9 +761,10 @@ func linearProgram2(lines []orcaLine, radius float64, optVelocity vec2, directio
 	return len(lines)
 }
 
-func linearProgram3(lines []orcaLine, numObstLines, beginLine int, radius float64, result *vec2) {
+func (c *Crowd) linearProgram3(lines []orcaLine, numObstLines, beginLine int, radius float64, result *vec2) {
 	distance := 0.0
-	projLines := make([]orcaLine, 0, len(lines))
+	c.projScratch = c.projScratch[:0]
+	projLines := c.projScratch
 	for i := beginLine; i < len(lines); i++ {
 		if lines[i].direction.det(lines[i].point.sub(*result)) > distance {
 			projLines = projLines[:0]
@@ -788,6 +790,7 @@ func linearProgram3(lines []orcaLine, numObstLines, beginLine int, radius float6
 				}
 				projLines = append(projLines, line)
 			}
+			c.projScratch = projLines
 
 			tempResult := *result
 			optDir := vec2{x: -lines[i].direction.z, z: lines[i].direction.x}

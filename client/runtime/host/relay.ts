@@ -293,6 +293,11 @@
         // WASM-side not ready yet — buffer briefly via deferred queue.
         const buffer = state.inboundBuffer || (state.inboundBuffer = []);
         buffer.push({ name: name, valueJSON: valueJSON, origin: originatingOrigin });
+        let size = buffer.reduce((n, item) => n + item.name.length + item.valueJSON.length, 0);
+        while (buffer.length > 512 || size > 4 * 1024 * 1024) {
+          const dropped = buffer.shift();
+          if (dropped) size -= dropped.name.length + dropped.valueJSON.length;
+        }
         return;
       }
       try {

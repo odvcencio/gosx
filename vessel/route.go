@@ -18,6 +18,9 @@ func (l *Layout) NewFlow() *Flow { return &Flow{FreeAt: make([]float64, len(l.Po
 // Wait returns the queueing delay in seconds that a party arriving at portal
 // index at time now would face before it starts loading.
 func (f *Flow) Wait(portal int, now float64) float64 {
+	if f == nil || portal < 0 || portal >= len(f.FreeAt) {
+		return 0
+	}
 	return det.Max(f.FreeAt[portal]-now, 0)
 }
 
@@ -31,6 +34,9 @@ func (f *Flow) Wait(portal int, now float64) float64 {
 // elevator takes Capacity people per car; each extra car waits for the first car
 // to come back, 2*TripTime apart.
 func (f *Flow) Admit(l *Layout, portal, from, to, n int, now float64) (start, arrive float64, ok bool) {
+	if f == nil || l == nil || portal < 0 || portal >= len(l.Portals) || portal >= len(f.FreeAt) {
+		return 0, 0, false
+	}
 	p := &l.Portals[portal]
 	if n < 1 || !p.CanTravel(from, to) {
 		return 0, 0, false

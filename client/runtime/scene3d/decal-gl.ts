@@ -53,12 +53,16 @@ void main() {
   ivec2 tc = ivec2(gl_FragCoord.xy / u_size * dims);
   float d = depthAt(tc);
   if (d >= 0.999999) discard;
+  float dl = depthAt(tc + ivec2(-1, 0)); float dr = depthAt(tc + ivec2(1, 0));
+  float du = depthAt(tc + ivec2(0, -1)); float dd = depthAt(tc + ivec2(0, 1));
+  if (dl >= 0.99999) dl = d; if (dr >= 0.99999) dr = d;
+  if (du >= 0.99999) du = d; if (dd >= 0.99999) dd = d;
   mat4 inv = mat4(v_i0, v_i1, v_i2, v_i3);
   vec3 p = worldAt(tc, d);
   vec3 lp = (inv * vec4(p, 1.0)).xyz;
   if (any(greaterThan(abs(lp), vec3(0.5)))) discard;
-  vec3 pl = worldAt(tc + ivec2(-1, 0), depthAt(tc + ivec2(-1, 0))); vec3 pr = worldAt(tc + ivec2(1, 0), depthAt(tc + ivec2(1, 0)));
-  vec3 pu = worldAt(tc + ivec2(0, -1), depthAt(tc + ivec2(0, -1))); vec3 pd = worldAt(tc + ivec2(0, 1), depthAt(tc + ivec2(0, 1)));
+  vec3 pl = worldAt(tc + ivec2(-1, 0), dl); vec3 pr = worldAt(tc + ivec2(1, 0), dr);
+  vec3 pu = worldAt(tc + ivec2(0, -1), du); vec3 pd = worldAt(tc + ivec2(0, 1), dd);
   bool useR = length(pr - p) < length(p - pl);
   bool useD = length(pd - p) < length(p - pu);
   vec3 dx = useR ? pr - p : p - pl;
