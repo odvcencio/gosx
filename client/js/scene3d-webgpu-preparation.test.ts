@@ -4,14 +4,15 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const ts = require("../runtime/node_modules/typescript");
 
-function loadSection(start, end, globals = {}) {
+function loadSection(start: string, end: string, globals: Record<string, any> = {}) {
   const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
   const source = readSceneRendererBackendSrc("webgpu");
   const first = source.indexOf(start), last = source.indexOf(end, first);
   assert.ok(first >= 0 && last > first);
   const layouts = source.slice(source.indexOf("function wgpuHasLobeMaps("), source.indexOf("function wgpuLobeResources(")) +
     source.slice(source.indexOf("  function wgpuBundleNeedsFullLayouts("), source.indexOf("  function wgpuBGL("));
-  const sidedness = source.slice(source.indexOf("  function wgpuObjectIsDoubleSided("), source.indexOf("  function wgpuPBRUsesLean("));
+  const sidedness = source.slice(source.indexOf("  function wgpuObjectIsDoubleSided("), source.indexOf("  function wgpuPBRUsesLean(")) +
+    source.slice(source.indexOf("  function wgpuSolidInstance("), source.indexOf("  function wgpuSolidInstancePipeline("));
   const code = ts.transpileModule(layouts + sidedness + source.slice(first, last), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const context = vm.createContext({ window: { __gosx_scene3d_asset_ext: { uv1: { gpuWanted: () => "" } } }, ...globals });
   vm.runInContext(code, context);
@@ -20,8 +21,8 @@ function loadSection(start, end, globals = {}) {
 
 function encoderFixture() {
   const calls = [];
-  const pass = { setPipeline(...args) { calls.push(["pipeline", ...args]); }, draw(...args) { calls.push(["draw", ...args]); }, end() { calls.push(["end"]); } };
-  const encoder = { beginRenderPass() { return pass; }, finish() { return calls; } };
+  const pass: any = { setPipeline(...args: any[]) { calls.push(["pipeline", ...args]); }, draw(...args: any[]) { calls.push(["draw", ...args]); }, end() { calls.push(["end"]); } };
+  const encoder: any = { beginRenderPass() { return pass; }, finish() { return calls; } };
   const guard = { pending: 0, framePipelinesReady: false };
   return { calls, pass, encoder, guard };
 }
@@ -150,7 +151,7 @@ test("the skin input buffer is exactly the packed size, so a player whose gear s
     GPUBufferUsage: { STORAGE: 1, COPY_DST: 2 },
     webGPUDirectAttribute: (obj, key) => obj.vertices[key],
     webGPUDefaultAttributeData: (_state, obj, key) => obj.vertices[key],
-    wgpuSameItems: (a, b) => a.length === b.length && a.every((item, i) => item === b[i]),
+    wgpuSameItems: (a: any[], b: any[]) => a.length === b.length && a.every((item: any, i: number) => item === b[i]),
     wgpuPackElioSkinVertices: (_key, _count, padded) => new Uint8Array(padded * 72),
     wgpuTrackedBufferSize: (buffer) => buffer.size,
     wgpuCreateTrackedBuffer: (state, _device, _usage, size) => { const buffer = { size, destroyed: false, destroy() { this.destroyed = true; } }; state.pointsEntryGPUBuffers.add(buffer); return buffer; },

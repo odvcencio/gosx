@@ -233,8 +233,8 @@ func (c *Crowd) indexObstacle(i int, s ObstacleSegment) {
 		case z == ez:
 			x += stepX
 		default:
-			tx := math.Abs(float64(x+(stepX+1)/2)*c.cellSize-s.A.X) * dz
-			tz := math.Abs(float64(z+(stepZ+1)/2)*c.cellSize-s.A.Z) * dx
+			tx := float64(math.Abs(float64(float64(x+(stepX+1)/2)*c.cellSize)-s.A.X) * dz)
+			tz := float64(math.Abs(float64(float64(z+(stepZ+1)/2)*c.cellSize)-s.A.Z) * dx)
 			switch {
 			case tx < tz:
 				x += stepX

@@ -1,5 +1,100 @@
 # Scene3D image quality
 
+## Preview a material without setting up lights
+
+In the browser, a standard material with no lights or lighting environment gets a cool sky and a softer warm reflection from below. Both WebGPU and WebGL2 use the existing hemisphere shader. The preview needs no environment texture, shadow pass or light slot.
+
+Add a light or supply your own environment to replace the preview. For a deliberately dark scene, set the ambient color to black. Unlit materials keep their authored color.
+
+## Give a surface relief
+
+Use one linear texture for occlusion, roughness and metalness. Add a height
+texture when light should catch a seam or a groove as the camera moves.
+
+```go
+surface := scene.StandardMaterial{
+    Texture:       "/textures/tile-color.png",
+    NormalMap:     "/textures/tile-normal.png",
+    ORMMap:        "/textures/tile-orm.png",
+    HeightMap:     "/textures/tile-height.png",
+    ParallaxScale: 0.035,
+}
+```
+
+WebGPU and WebGL2 read red for occlusion, green for roughness and blue for
+metalness. `ORMMap` takes precedence over the three individual maps. Keep the
+packed data and height in linear space. A separate height texture uses red.
+If you pack height into the ORM alpha channel, omit `HeightMap`.
+
+White is the top of the surface. Black is the deepest point. Start with a
+small `ParallaxScale` in UV units. Zero turns off the height search and the
+renderer caps positive values at 0.15. The shader follows the view ray
+through the height field, refines the intersection, and checks for local
+shadowing along the light direction. It offsets texture coordinates. The
+mesh outline, picking surface and collision shape stay unchanged.
+
+For dielectric highlights, use `SpecularIntensityMap` for linear intensity
+in alpha and `SpecularColorMap` for sRGB tint. These can share a texture
+when its RGB and alpha channels hold the two different signals.
+
+## Inspect a running scene
+
+Set `Inspector: scene.Bool(true)` on `scene.Props` to open the Scene3D
+inspector alongside the canvas. Try changing roughness or relief scale
+while the light stays fixed. Toggle effects individually to identify which
+pass changes the image. On WebGPU the inspector can show intermediate
+textures such as depth, surface normals, shadow cascades and probe lighting.
+A view needs its source pass to run. GPU timings require timestamp queries
+on the active device. Use a separate run with the inspector closed when
+measuring the cost of your production scene.
+
+## Shape a reflection with a rectangular light
+
+Aim the panel at the surface you want to light. For a surface in the XY
+plane at the origin, try a vertical strip facing the surface.
+
+```go
+scene.RectAreaLight{
+    Position: scene.Vec3(0, 0, 3), Direction: scene.Vec3(0, 0, -1),
+    Color: "#ffffff", Intensity: 2, Width: 3.8, Height: 0.38,
+}
+```
+
+For this direction the width follows Y and the height follows X. Swap
+them to turn the reflection sideways. Rotate the light to face positive Z
+and the surface falls outside its emitting side.
+
+Both browser renderers integrate the panel shape for diffuse light.
+For isotropic GGX highlights they use a fitted linearly transformed
+cosine (LTC) table. WebGPU uses a 64 × 64 table in 64 KiB of GPU memory.
+WebGL2 fits 31 × 31 samples into the existing lighting uniform block
+and shares the table across panels. The first panel uploads the table
+when it becomes available. Anisotropic highlights and frames rendered
+before the table loads use a representative point on the panel.
+
+## Add directional ambient light
+
+A probe can make surfaces facing positive X look warmer and surfaces facing
+negative X look cooler. This example uses a constant term and one directional
+term. The probe is global and needs no texture.
+
+```go
+scene.LightProbe{
+    Color: "#ffffff", Intensity: 1,
+    Coefficients: []scene.Vector3{
+        scene.Vec3(1, 1, 1), scene.Vec3(0, 0, 0),
+        scene.Vec3(0, 0, 0), scene.Vec3(1, 0, -1),
+    },
+}
+```
+
+For a baked probe, supply linear RGB radiance in the real spherical
+harmonic basis. The nine terms use the order 1, Y, Z, X, XY, YZ, 3Z² − 1,
+XZ and X² − Y². WebGPU and WebGL2 combine the probes and apply the
+diffuse cosine kernel once when packing the coefficients. The PBR shader
+evaluates them at the shaded world normal. Omitted terms contribute zero.
+Clear the entire list for a flat ambient light.
+
 ## Display color
 
 The built-in lit material shaders work in linear light. On a direct render, the material shader applies the tone curve and writes sRGB to the standard display target. With a tone-mapping post effect, the material shader writes linear radiance to the HDR target and the post pass applies the curve and the sRGB transfer. Both paths use the same transfer within each browser backend.

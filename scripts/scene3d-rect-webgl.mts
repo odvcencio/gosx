@@ -13,7 +13,7 @@ try {
   try {
     const page = await context.newPage();
     const errors: string[] = [];
-    page.on("pageerror", error => errors.push(error.message));
+    page.on("pageerror", (error: any) => errors.push(error.message));
     await page.setContent('<!doctype html><canvas id="scene" width="640" height="360"></canvas>');
     await page.addScriptTag({ path: path.join(root, "../runtime/host/host-compat.js") });
     await page.addScriptTag({ path: builtFile("bootstrap.js") });

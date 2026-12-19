@@ -223,7 +223,7 @@ var litSharedTerms = []sharedTerm{
 		id:     "ambient-scaled-by-base-colour",
 		effect: "Ambient light stops taking the surface colour, so every shadowed face turns grey.",
 		goPat:  `let ambient = envDiffuse \* baseColor \* ao;`,
-		jsPat:  `GosxLit\(envDiffuse \* albedo \* \(1\.0 - transmission\) \* select\(1\.0, 1\.0 - metalness, env\.lightModel == 1u\) \+ envHemiSpec, envHemiSpec\)`,
+		jsPat:  `GosxLit\(\(envDiffuse \* frontAlbedo \+ \(eA \+ mix\(eS, eG, hemi\)\) \* tint\) \* \(1\.0 - transmission\) \* select\(1\.0, 1\.0 - metalness, env\.lightModel == 1u\) \+ envHemiSpec, envHemiSpec\)`,
 	},
 	{
 		// The emissive map replaces the emissive colour. The native copy used to
@@ -294,7 +294,7 @@ var litSharedTerms = []sharedTerm{
 		id:     "ambient-light-is-flat",
 		effect: "An ambient light picks up a cosine term or a falloff on one backend.",
 		goPat:  `directSum = directSum \+ baseColor \* lightColor \* intensity;`,
-		jsPat:  `Lo = Lo \+ albedo \* lightColor \* intensity;`,
+		jsPat:  `Lo = Lo \+ envAlbedo \* lightColor \* intensity;`,
 	},
 	{
 		id:     "hemisphere-light-blend",
@@ -899,10 +899,10 @@ var litDivergentTerms = []divergentTerm{
 		// the native backend as well. Do not change that cell before the shader
 		// draws the light: a false cell that reads true is worse than a gap.
 		id:      "rect-area-light",
-		effect:  "A rect-area light lights the scene in the browser under WebGPU and contributes nothing under server side rendering, on the desktop, or in a poster.",
+		effect:  "A rect-area light adds three.js rectangular-area diffuse radiance and a representative-point specular lobe in WebGPU, while native rendering drops it.",
 		verdict: "Keep the native copy silent. The browser evaluates the exact three.js diffuse form factor plus a representative-point specular lobe. The native path has no rectangle to integrate, because engine.RenderLight carries no width and no height, so any native answer would be invented. scene/preview/coverage.go reports the drop to the author.",
 		goLine:  "if (kind == 5u) {",
-		jsLine:  "Lo = Lo + rectAreaLightRadiance(light, in.worldPos, N, V, albedo, roughness, metalness, F0, F90, NoV);",
+		jsLine:  "Lo = Lo + rectAreaLightRadiance(light, in.worldPos, N, V, frontAlbedo, roughness, metalness, F0, F90, NoV)",
 	},
 }
 
@@ -1394,7 +1394,7 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "browser stops shading a rect-area light without updating the ledger",
 		side:    "js",
-		from:    "Lo = Lo + rectAreaLightRadiance(light, in.worldPos, N, V, albedo, roughness, metalness, F0, F90, NoV);",
+		from:    "Lo = Lo + rectAreaLightRadiance(light, in.worldPos, N, V, frontAlbedo, roughness, metalness, F0, F90, NoV)",
 		to:      "Lo = Lo + vec3f(0.0);",
 		wantRow: "rect-area-light",
 	},

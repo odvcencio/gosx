@@ -98,7 +98,8 @@ test("instanced cache: owners of meshes gone for 120 frames are released", async
   const destroyedBefore = harness.fake.state.buffers.filter((buffer) => buffer.destroyed).length;
   await renderFrames(harness, api, null, 122, 3);
   const destroyedAfter = harness.fake.state.buffers.filter((buffer) => buffer.destroyed).length;
-  // The transform and colour buffers age out with the mesh. Its shared
-  // material uniform also retires when the last mesh stops using it.
-  assert.ok(destroyedAfter - destroyedBefore >= 3, `expected the three owner buffers to be destroyed, got ${destroyedAfter - destroyedBefore}`);
+  // The transform buffer ages out with the mesh, and its shared material
+  // uniform retires when the last mesh stops using it. Uniform-color meshes
+  // do not allocate a per-instance colour buffer.
+  assert.ok(destroyedAfter - destroyedBefore >= 2, `expected the two owner buffers to be destroyed, got ${destroyedAfter - destroyedBefore}`);
 });

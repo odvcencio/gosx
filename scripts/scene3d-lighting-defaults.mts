@@ -14,15 +14,15 @@ try {
     try {
       const page = await context.newPage();
       const errors: string[] = [];
-      page.on("pageerror", error => errors.push(error.message));
-      await page.route("http://localhost/", route => route.fulfill({ contentType: "text/html",
+      page.on("pageerror", (error: any) => errors.push(error.message));
+      await page.route("http://localhost/", (route: any) => route.fulfill({ contentType: "text/html",
         body: '<!doctype html><canvas id="scene" width="320" height="180"></canvas>' }));
       await page.goto("http://localhost/");
       await page.addScriptTag({ path: path.join(root, "../runtime/host/host-compat.js") });
       for (const name of ["bootstrap.js", "bootstrap-feature-scene3d-" + backend + ".js"]) {
         await page.addScriptTag({ path: builtFile(name) });
       }
-      const result = await page.evaluate(async backend => {
+      const result = await page.evaluate(async (backend: any) => {
         const w = window as any, api = w.__gosx_scene3d_api;
         const gpu = backend === "webgpu";
         if (gpu && !await w.__gosx_scene3d_webgpu_probe_ready()) throw new Error("WebGPU unavailable");
@@ -68,7 +68,7 @@ try {
       assert.ok(result.matte[0] > 90 && result.matte[0] > result.matte[1] && result.matte[1] > result.matte[2]);
       assert.ok(result.metal[0] > 70 && result.metal[0] > result.metal[1]);
       assert.ok(result.up[0] > result.down[0] + 20);
-      assert.ok(result.dark.every(channel => channel <= 1));
+      assert.ok(result.dark.every((channel: any) => channel <= 1));
       assert.deepEqual(result.unlit, result.unlitDark);
     } finally { await context.close(); }
   }

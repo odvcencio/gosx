@@ -128,7 +128,7 @@ func main() {
   }
 }
 
-function parseFeatureScriptDataset(html) {
+function parseFeatureScriptDataset(html: any) {
   const match = html.match(/<script[^>]*data-gosx-script="feature-scene3d"[^>]*>/);
   assert.ok(match, "expected <script data-gosx-script=\"feature-scene3d\"> tag");
   const tag = match[0];
@@ -142,15 +142,15 @@ function parseFeatureScriptDataset(html) {
     const suffix = m[3];
     const value = m[4];
     attrs[attrName] = value;
-    const camel = "gosxScene3d" + key.split("-").map(p => p.charAt(0).toUpperCase() + p.slice(1)).join("") + suffix.charAt(0).toUpperCase() + suffix.slice(1);
+    const camel = "gosxScene3d" + key.split("-").map((p: any) => p.charAt(0).toUpperCase() + p.slice(1)).join("") + suffix.charAt(0).toUpperCase() + suffix.slice(1);
     dataset[camel] = value;
   }
   return { dataset, attrs };
 }
 
-function createHarness(scriptMeta, opts = {}) {
+function createHarness(scriptMeta: any, opts: any = {}) {
   const code = transpileOptionalChunks();
-  const window = { __gosx_scene3d_api: {}, __gosx: { reportIssue(issue) { reportedIssues.push(issue); } } };
+  const window = { __gosx_scene3d_api: {}, __gosx: { reportIssue(issue: any) { reportedIssues.push(issue); } } };
   const reportedIssues = [];
   const appendedScripts = [];
   const dispatchedEvents = [];
@@ -158,25 +158,25 @@ function createHarness(scriptMeta, opts = {}) {
 
   const featureScriptTag = scriptMeta ? {
     dataset: scriptMeta.dataset,
-    getAttribute(name) { return scriptMeta.attrs[name] || null; },
+    getAttribute(name: any) { return scriptMeta.attrs[name] || null; },
   } : null;
 
   const document = {
-    querySelector(selector) {
+    querySelector(selector: any) {
       queryCalls++;
       if (selector === 'script[data-gosx-script="feature-scene3d"]') return featureScriptTag;
       return null;
     },
-    createElement(tag) {
+    createElement(tag: any) {
       assert.equal(tag, "script");
       const el = {
         attrs: {},
-        setAttribute(k, v) { this.attrs[k] = String(v); },
+        setAttribute(k: any, v: any) { this.attrs[k] = String(v); },
       };
       return el;
     },
     head: {
-      appendChild(scriptEl) {
+      appendChild(scriptEl: any) {
         appendedScripts.push(scriptEl);
         queueMicrotask(() => {
           if (opts.onAppend) {
@@ -207,7 +207,7 @@ function createHarness(scriptMeta, opts = {}) {
   };
 
   class FakeCustomEvent {
-    constructor(type, init) {
+    constructor(type: any, init: any) {
       this.type = type;
       this.detail = init && init.detail;
     }
@@ -221,7 +221,7 @@ function createHarness(scriptMeta, opts = {}) {
     applyScenePostUniformsCommand() {},
     CustomEvent: FakeCustomEvent,
     ensureSceneGatedFeatureLoaded() { return Promise.resolve({}); },
-    gosxApplyCurrentScriptNonce(s) { s.setAttribute("nonce", "test-nonce"); },
+    gosxApplyCurrentScriptNonce(s: any) { s.setAttribute("nonce", "test-nonce"); },
   });
   vm.runInContext(code, context);
   return {
@@ -230,14 +230,14 @@ function createHarness(scriptMeta, opts = {}) {
     appendedScripts,
     reportedIssues,
     dispatchedEvents,
-    mount: { dispatchEvent(ev) { dispatchedEvents.push(ev); } },
+    mount: { dispatchEvent(ev: any) { dispatchedEvents.push(ev); } },
     getQueryCalls: () => queryCalls,
   };
 }
 
 test("chunks.json lazy chunks match optional-chunks.ts specs", () => {
   const chunks = JSON.parse(fs.readFileSync(path.join(repoRoot, "client/js/bootstrap-src/chunks.json"), "utf8"));
-  const chunkNames = new Set(chunks.chunks.map(c => c.name));
+  const chunkNames = new Set(chunks.chunks.map((c: any) => c.name));
   const h = createHarness(null);
   for (const spec of h.api.lazyChunkSpecs) {
     const expectedFile = `bootstrap-feature-scene3d-${spec.key}.js`;
@@ -300,7 +300,7 @@ test("full round-trip Go -> SceneIR -> HTML -> optional-chunks demand loading wi
   assert.equal(h.appendedScripts.length, expectedKeys.length, "deduplication must inject each chunk script once");
 
   for (const key of expectedKeys) {
-    const scriptEl = h.appendedScripts.find(s => s.attrs["data-gosx-script"] === `feature-scene3d-${key}`);
+    const scriptEl = h.appendedScripts.find((s: any) => s.attrs["data-gosx-script"] === `feature-scene3d-${key}`);
     assert.ok(scriptEl, `missing injected script for ${key}`);
     assert.equal(scriptEl.attrs.crossorigin, "anonymous");
     assert.equal(scriptEl.attrs.referrerpolicy, "no-referrer");
@@ -314,7 +314,7 @@ test("full round-trip Go -> SceneIR -> HTML -> optional-chunks demand loading wi
   for (const key of expectedKeys) {
     assert.equal(telemetry.entries[key].status, "loaded");
   }
-  assert.ok(h.dispatchedEvents.some(e => e.type === "gosx:scene3d:lazy-chunks-ready"));
+  assert.ok(h.dispatchedEvents.some((e: any) => e.type === "gosx:scene3d:lazy-chunks-ready"));
 
   // Subsequent load after APIs are published resolves immediately as already-loaded with zero new scripts.
   const r3 = await h.api.loadLazyChunks(rt.lazyIR);
@@ -329,7 +329,7 @@ test("optional-chunks reports missing URLs and failed loads cleanly and allows r
     dataset: { gosxScene3dVisbufferUrl: "/assets/visbuffer.js", gosxScene3dVisbufferIntegrity: "sha384-vb" },
     attrs: { "data-gosx-scene3d-visbuffer-url": "/assets/visbuffer.js", "data-gosx-scene3d-visbuffer-integrity": "sha384-vb" },
   }, {
-    onAppend(scriptEl, win) {
+    onAppend(scriptEl: any, win: any) {
       if (failOnce) {
         failOnce = false;
         scriptEl.onerror({ message: "network timeout" });
@@ -357,7 +357,7 @@ test("optional-chunks reports missing URLs and failed loads cleanly and allows r
 test("XR stays opt-in and exposes the compiled stereo session adapter before a gesture", async () => {
   const { readBuilt } = await import("./built-runtime.mts");
   const h = createHarness(null, {
-    onAppend(script, window) {
+    onAppend(script: any, window: any) {
       vm.runInNewContext(readBuilt("bootstrap-feature-scene3d-xr.js", "utf8"), { window });
       script.onload();
     },

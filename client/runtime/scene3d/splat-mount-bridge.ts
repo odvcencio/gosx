@@ -202,7 +202,7 @@ function poke(sceneId: string, splatId?: string, opts: any = {}) {
 
 function unprojectPoint(inverseViewProjection: number[][], x: number, y: number, z: number): [number, number, number] | undefined {
   const clip = [x, y, z, 1];
-  const point = inverseViewProjection.map((row) => row.reduce((sum, value, index) => sum + value * clip[index]!, 0));
+  const point = inverseViewProjection.map((row: number[]) => row.reduce((sum: number, value: number, index: number) => sum + value * clip[index]!, 0));
   const w = point[3]!;
   if (!Number.isFinite(w) || Math.abs(w) < 1e-12) return undefined;
   return [point[0]! / w, point[1]! / w, point[2]! / w];
@@ -217,7 +217,7 @@ function unprojectRay(camera: SplatCameraState, x: number, y: number): { origin:
     ? Array.from(viewProjection)
     : Array.from({ length: 16 }, (_, index) => {
         const row = index % 4, column = Math.floor(index / 4);
-        return [0, 1, 2, 3].reduce((sum, k) => sum + Number(projection[k * 4 + row]) * Number(view[column * 4 + k]), 0);
+        return [0, 1, 2, 3].reduce((sum: number, k: number) => sum + Number(projection[k * 4 + row]) * Number(view[column * 4 + k]), 0);
       });
   const augmented = Array.from({ length: 4 }, (_, row) => [
     ...Array.from({ length: 4 }, (_, column) => Number(matrix[column * 4 + row])),
@@ -402,7 +402,7 @@ const api = {
     const active = mount.controller.getVisibleEntries();
     return {
       ...base,
-      streams: active.flatMap(entry => {
+      streams: active.flatMap((entry: any) => {
         const info = mount.controller.streamStats(entry.node.id);
         return info ? [{ id: entry.node.id, ...info }] : [];
       }),

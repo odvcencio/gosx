@@ -17,7 +17,7 @@ const {
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
-function runTSInNewContext(code, globals = {}) {
+function runTSInNewContext(code: string, globals: Record<string, any> = {}) {
   const js = ts.transpileModule(code, {
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
   }).outputText;
@@ -32,7 +32,7 @@ function runTSInNewContext(code, globals = {}) {
   return ctx;
 }
 
-function compileGLSLWithValidator(source, label) {
+function compileGLSLWithValidator(source: string, label: string) {
   const validator = "/usr/bin/glslangValidator";
   if (!fs.existsSync(validator)) return;
   const res = spawnSync(validator, ["--stdin", "-S", "frag"], {
@@ -42,7 +42,7 @@ function compileGLSLWithValidator(source, label) {
   assert.equal(res.status, 0, `${label} glslangValidator failed:\n${res.stdout}\n${res.stderr}`);
 }
 
-function buildMeshObj(api, id, mat) {
+function buildMeshObj(api: any, id: string, mat: Record<string, any>) {
   return api.normalizeSceneObject({
     id,
     kind: "mesh",
@@ -108,7 +108,7 @@ test("SCENE_PBR_FRAGMENT_SOURCE compiles cleanly in glslangValidator across defa
     const gl = h.canvas.getContext("webgl2");
     const shaders = [];
     const origShaderSource = gl.shaderSource;
-    gl.shaderSource = function(shader, src) {
+    gl.shaderSource = function(shader: any, src: any) {
       if (typeof src === "string" && src.includes("gosxSetupLobes")) shaders.push(src);
       return origShaderSource.call(this, shader, src);
     };
@@ -128,7 +128,7 @@ test("SCENE_PBR_FRAGMENT_SOURCE compiles cleanly in glslangValidator across defa
     for (const s of shaders) {
       compileGLSLWithValidator(s, "captured WebGL2 PBR shader");
     }
-    const baseSrc = shaders.find((s) => !s.includes("u_detailAtlas"));
+    const baseSrc = shaders.find((s: string) => !s.includes("u_detailAtlas"));
     assert.ok(baseSrc, "captured non-detail PBR fragment shader");
     compileGLSLWithValidator(
       baseSrc.replace(/#define GOSX_HDR_IBL \d/, "#define GOSX_HDR_IBL 1")
@@ -204,6 +204,7 @@ test("13-scene-material profile preserves and caches all PBR lobe inputs and lea
     sceneColorRGBA() { return [0.8, 0.8, 0.8, 1]; },
     sceneVec3Array(v) { return Array.isArray(v) && v.length >= 3 ? [v[0], v[1], v[2]] : null; },
     sceneCSSVarReference() { return false; },
+    sceneClampNumberOrCSSVar(v, d) { return typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : d; },
     sceneNonnegativeNumberOrCSSVar(v, d) { return typeof v === "number" && Number.isFinite(v) ? Math.max(0, v) : d; },
     sceneNumberOrCSSVar(v, d) { return typeof v === "number" && Number.isFinite(v) ? v : d; },
     sceneNormalizeMaterialAlphaCutoff() { return null; },

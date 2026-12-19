@@ -17,7 +17,7 @@ function findNagaBin() {
   return null;
 }
 
-test("virtual texture shader validates with Naga using its concrete bindings", (t) => {
+test("virtual texture shader validates with Naga using its concrete bindings", (t: any) => {
   const nagaBin = findNagaBin();
   if (!nagaBin) {
     if (process.env.GOSX_REQUIRE_NAGA === "1") assert.fail("GOSX_REQUIRE_NAGA=1 set but naga binary was not found");

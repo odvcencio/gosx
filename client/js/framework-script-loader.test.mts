@@ -16,6 +16,7 @@ test('framework scripts have one DOM factory; every exception has a different pu
     ['client/runtime/host/compatibility.ts:create', 'The framework script loader core, shipped first in host-compat.'],
     ['client/runtime/host/stripe-bridge.ts:ensureStripeScript', 'Third party Stripe SDK, not a framework chunk.'],
     ['client/runtime/host/navigation.ts:replayInlineNavigationScripts', 'Replays author inline code without fetching a chunk.'],
+    ['client/runtime/scene3d/gltf-codecs.ts:gltfInstantiateCodec', 'Loads trusted, same-origin Draco/Basis decoder scripts lazily from the configured codec directory.'],
   ]);
   const counts = new Map();
   function scan(dir) {

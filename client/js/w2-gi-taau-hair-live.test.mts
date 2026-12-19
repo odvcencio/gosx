@@ -912,7 +912,7 @@ test("S3D-50 PBR diffuse-albedo entrypoints compile under Naga and stage selects
   const src = readSceneRendererBackendSrc("webgpu");
   assert.match(src, /gosxLastDiffuseAlbedo: vec4f = vec4f\(0\.0, 0\.0, 0\.0, 1\.0\)/);
   assert.match(src, /gosxLastDiffuseAlbedo = vec4f\(albedo, 1\.0\)/);
-  assert.match(src, /gosxLastDiffuseAlbedo = vec4f\(albedo \* \(1\.0 - metalness\) \* \(1\.0 - transmission\), 1\.0\)/);
+  assert.match(src, /gosxLastDiffuseAlbedo = vec4f\(frontAlbedo \* \(1\.0 - metalness\) \* \(1\.0 - transmission\), 1\.0\)/);
   for (const name of ["GosxNormalAlbedo", "fragmentMainNormalAlbedo", "fragmentMainNormalAlbedoDoubleSided", "GosxNormalSSSAlbedo", "fragmentMainNormalSSSAlbedo", "fragmentMainNormalSSSAlbedoDoubleSided", "fragmentMainNormalSSSDoubleSided"]) {
     assert.ok(src.includes(name), `${name} present in WGSL_PBR_FRAGMENT / stage dispatch`);
   }

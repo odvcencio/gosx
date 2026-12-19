@@ -31,6 +31,7 @@ The hosted docs site is gosx.m31labs.dev.
 - [Character animation](scene3d-animation.md), [Clip frames](scene3d-clip-frames.md), [Post effect parameters](scene3d-post-effect-params.md), [Readiness](scene3d-readiness.md), [Timelines](scene3d-timeline.md), [Hierarchical spin](scene3d-group-spin.md), [Shared motion and shader surfaces](motion-transport.md)
 - [Prepare selected models](scene3d-model-preparation.md), [Graphics recovery and adaptive quality](scene3d-graphics-recovery.md)
 - [Powered vessels, decks and cutaway](scene3d-powered-vessels.md), [Sail a model](scene3d-vessel.md), [Query the ocean surface](scene3d-ocean-query.md)
+- [Renderer capabilities](scene3d-renderers.md), [Lazy codecs](scene3d-codecs.md), [Streaming](scene3d-streaming.md), [Splat streaming](scene3d-splat-streaming.md), [Studio](scene3d-studio.md), [Benchmarks](scene3d-benchmarks.md), [XR](scene3d-xr.md)
 
 ### Games and simulation
 

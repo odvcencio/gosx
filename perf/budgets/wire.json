@@ -29,7 +29,7 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "The browser renderer adds material relief, lighting for new scenes, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlet rendering and fitted area light tables."
+        "raiseReason": "The browser renderer adds material relief, lighting for new scenes, indexed instancing and shadow masks. Wave 13 merge adds volumetrics 3D limit clamping and VSM lightLimit slice (+216 B lazy JS, +2 B HTML hash variance in totalWireBytes). Lazy modules include the Q8 shaders, pass inspector, meshlet rendering and fitted area light tables."
       },
       "/capabilities/": {
         "limits": {
@@ -85,9 +85,9 @@
           "imageWireBytes": 13062,
           "inlineScriptBytes": 256,
           "jsWireBytes": 263051,
-          "lazyJsWireBytes": 360221,
+          "lazyJsWireBytes": 360437,
           "requests": 8,
-          "totalWireBytes": 315305,
+          "totalWireBytes": 315307,
           "wasmWireBytes": 256
         },
         "require": [
@@ -99,7 +99,7 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "The browser renderer adds material relief, lighting for new scenes, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlet rendering and fitted area light tables."
+        "raiseReason": "The browser renderer adds material relief, lighting for new scenes, indexed instancing and shadow masks. Wave 13 merge adds volumetrics 3D limit clamping and VSM lightLimit slice (+216 B lazy JS, +2 B HTML hash variance in totalWireBytes). Lazy modules include the Q8 shaders, pass inspector, meshlet rendering and fitted area light tables."
       },
       "/demos/water": {
         "limits": {
@@ -123,7 +123,7 @@
           "no-inline-runtime",
           "html-shareable"
         ],
-        "raiseReason": "The browser renderer adds material relief, lighting for new scenes, indexed instancing and shadow masks. Lazy modules include the Q8 shaders, pass inspector, meshlet rendering and fitted area light tables."
+        "raiseReason": "The browser renderer adds material relief, lighting for new scenes, indexed instancing and shadow masks. Wave 13 merge adds volumetrics 3D limit clamping and VSM lightLimit slice (+216 B lazy JS, +2 B HTML hash variance in totalWireBytes). Lazy modules include the Q8 shaders, pass inspector, meshlet rendering and fitted area light tables."
       },
       "/docs/getting-started/": {
         "limits": {

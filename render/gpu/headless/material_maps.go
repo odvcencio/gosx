@@ -11,15 +11,15 @@ func (m *materialState) surfaceFactors(uv [2]float32) (roughness, metalness, ao 
 	roughness, metalness, ao = m.roughness, m.metalness, 1
 	if m.mapFlags&litmaps.ORM != 0 {
 		orm := m.roughMap.sampleRGB(uv)
-		roughness *= orm[1]
-		metalness *= orm[2]
+		roughness = float32(roughness * orm[1])
+		metalness = float32(metalness * orm[2])
 		ao = mix(1, clamp01f(orm[0]), m.occlusionStrength)
 	} else {
 		if m.hasRoughMap {
-			roughness *= m.roughMap.sampleRGB(uv)[1]
+			roughness = float32(roughness * m.roughMap.sampleRGB(uv)[1])
 		}
 		if m.hasMetalMap {
-			metalness *= m.metalMap.sampleRGB(uv)[2]
+			metalness = float32(metalness * m.metalMap.sampleRGB(uv)[2])
 		}
 		if m.mapFlags&litmaps.Occlusion != 0 && m.occlusionStrength > 0 {
 			ao = mix(1, clamp01f(m.occlusionMap.sampleRGB(uv)[0]), m.occlusionStrength)
@@ -45,11 +45,11 @@ func (m *materialState) dielectricAt(uv [2]float32) ([3]float32, float32) {
 		for i := range f0 {
 			// The reserved emissive lanes carry F0 before clamping a tint.
 			if tint[i] != 1 {
-				f0[i] = clamp01f(m.emissive[i]*tint[i]) * m.specularF90
+				f0[i] = float32(clamp01f(float32(m.emissive[i]*tint[i])) * m.specularF90)
 			}
 		}
 	}
-	return scaleVec3(f0, scale), m.specularF90 * scale
+	return scaleVec3(f0, scale), float32(m.specularF90 * scale)
 }
 
 // An sRGB texture decodes before filtering. The intensity in alpha stays linear.
@@ -81,7 +81,7 @@ func (b textureBinding) sampleTint(uv [2]float32) [4]float32 {
 	if t.width == 1 && t.height == 1 {
 		return pixel(0, 0)
 	}
-	x, y := fract32(uv[0])*float32(t.width)-.5, fract32(uv[1])*float32(t.height)-.5
+	x, y := float32(fract32(uv[0])*float32(t.width))-.5, float32(fract32(uv[1])*float32(t.height))-.5
 	x0, y0 := int(math.Floor(float64(x))), int(math.Floor(float64(y)))
 	tx, ty := x-float32(x0), y-float32(y0)
 	c00, c10, c01, c11 := pixel(x0, y0), pixel(x0+1, y0), pixel(x0, y0+1), pixel(x0+1, y0+1)
@@ -143,9 +143,9 @@ func (p *litProgram) displace(f *fragment) {
 		gap = m.depthAt(f.uv) - f.reliefDepth
 		if gap <= 0 {
 			weight := gap / max(last-gap, 1e-6)
-			f.uv[0] += step[0] * weight
-			f.uv[1] += step[1] * weight
-			f.reliefDepth += step[2] * weight
+			f.uv[0] += float32(step[0] * weight)
+			f.uv[1] += float32(step[1] * weight)
+			f.reliefDepth += float32(step[2] * weight)
 			return
 		}
 	}
@@ -161,11 +161,11 @@ func (m *materialState) reliefShadow(f fragment, light [3]float32) float32 {
 	}
 	scale := m.parallaxScale / max(l[2], .15)
 	dz := f.reliefDepth / 6
-	dx, dy := l[0]*scale*dz, l[1]*scale*dz
+	dx, dy := float32(float32(l[0]*scale)*dz), float32(float32(l[1]*scale)*dz)
 	visible := float32(1)
 	for i := float32(1); i < 6 && visible > 0; i++ {
-		uv := [2]float32{f.uv[0] + dx*i, f.uv[1] + dy*i}
-		above := f.reliefDepth - i*dz - m.depthAt(uv)
+		uv := [2]float32{f.uv[0] + float32(dx*i), f.uv[1] + float32(dy*i)}
+		above := f.reliefDepth - float32(i*dz) - m.depthAt(uv)
 		visible = min(visible, 1-smoothstep(.025, .12, above))
 	}
 	return visible

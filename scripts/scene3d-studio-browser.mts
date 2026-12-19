@@ -9,7 +9,7 @@ import { once } from "node:events";
 import { openSceneBrowser, software } from "./scene3d-browser.mts";
 import { serveScene, waitForScene } from "./scene3d-test-route.mts";
 
-const out = process.argv.find(arg => arg.startsWith("--out="))?.slice(6);
+const out = process.argv.find((arg: any) => arg.startsWith("--out="))?.slice(6);
 if (out) fs.mkdirSync(out, { recursive: true });
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "gosx-studio-"));
 const fixture = 'package example\nvar model = Mesh{ID: "target", Roughness: 0.45, Color: "#D67B42"}\n';
@@ -75,7 +75,7 @@ try {
     const canvas = document.querySelector("#preview") as HTMLCanvasElement;
     return [canvas.width, canvas.height, canvas.clientWidth, canvas.clientHeight];
   });
-  assert.ok(sizes.every(v => v > 0) && Math.abs(sizes[0]/sizes[1] - sizes[2]/sizes[3]) < .01, String(sizes));
+  assert.ok(sizes.every((v: any) => v > 0) && Math.abs(sizes[0]/sizes[1] - sizes[2]/sizes[3]) < .01, String(sizes));
   await shot("studio-graph");
   await page.click("#language");
   assert.match(await page.locator("#code").inputValue(),/fn gosxSurface/);

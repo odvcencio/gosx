@@ -24,13 +24,13 @@ func newDepthPostFragment(bg *BindGroup, dst postTarget, ao bool) postFragment {
 	taps := center.filtered()
 	return func(uv [2]float32) [3]float32 {
 		rgb := center.at(uv)
-		radius := minF(absf(postDepth(depth, uv)-focus)*aperture*limit, limit)
+		radius := minF(float32(float32(absf(postDepth(depth, uv)-focus)*aperture)*limit), limit)
 		if radius <= 0 {
 			return rgb
 		}
-		dx, dy := radius*invW, radius*invH
+		dx, dy := float32(radius*invW), float32(radius*invH)
 		for i := range rgb {
-			rgb[i] *= 0.22
+			rgb[i] = float32(float64(rgb[i]) * 0.22)
 		}
 		for i, off := range [6][2]float32{{dx, 0}, {-dx, 0}, {0, dy}, {0, -dy}, {dx, dy}, {-dx, -dy}} {
 			sample := taps.at([2]float32{uv[0] + off[0], uv[1] + off[1]})
@@ -39,7 +39,7 @@ func newDepthPostFragment(bg *BindGroup, dst postTarget, ao bool) postFragment {
 				weight = 0.11
 			}
 			for c := range rgb {
-				rgb[c] += sample[c] * weight
+				rgb[c] = float32(float64(rgb[c]) + float64(float64(sample[c])*float64(weight)))
 			}
 		}
 		return rgb
@@ -50,8 +50,8 @@ func newOcclusionFragment(src postSampler, depth *Texture, params [4]float32, in
 	radius, intensity, bias := maxF(1, params[0]), maxF(0, params[1]), maxF(0, params[2])
 	offsets := [8][2]float32{{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {.707, .707}, {-.707, .707}, {.707, -.707}, {-.707, -.707}}
 	for i := range offsets {
-		offsets[i][0] *= invW * radius
-		offsets[i][1] *= invH * radius
+		offsets[i][0] = float32(float64(offsets[i][0]) * float64(invW*radius))
+		offsets[i][1] = float32(float64(offsets[i][1]) * float64(invH*radius))
 	}
 	return func(uv [2]float32) [3]float32 {
 		color := src.at(uv)
@@ -65,9 +65,9 @@ func newOcclusionFragment(src postSampler, depth *Texture, params [4]float32, in
 				covered++
 			}
 		}
-		scale := 1 - minF(0.85, float32(covered)*0.125*intensity)
+		scale := 1 - minF(0.85, float32(float32(float32(covered)*0.125)*intensity))
 		for i := range color {
-			color[i] *= scale
+			color[i] = float32(float64(color[i]) * float64(scale))
 		}
 		return color
 	}
@@ -97,14 +97,14 @@ func newFXAAFragment(bg *BindGroup, dst postTarget) postFragment {
 		}
 		reduce := maxF((nw+ne+sw+se)/32, 1.0/128)
 		inv := 1 / (minF(absf(dx), absf(dy)) + reduce)
-		dx, dy = clampRange(dx*inv, -8, 8)*w, clampRange(dy*inv, -8, 8)*h
-		sample := func(a float32) [3]float32 { return taps.at([2]float32{x + dx*a, y + dy*a}) }
+		dx, dy = float32(clampRange(float32(dx*inv), -8, 8)*w), float32(clampRange(float32(dy*inv), -8, 8)*h)
+		sample := func(a float32) [3]float32 { return taps.at([2]float32{x + float32(dx*a), y + float32(dy*a)}) }
 		a0, a1 := sample(-1.0/6), sample(1.0/6)
 		b0, b1 := sample(-0.5), sample(0.5)
 		var a, b [3]float32
 		for c := range a {
-			a[c] = (a0[c] + a1[c]) * 0.5
-			b[c] = a[c]*0.5 + (b0[c]+b1[c])*0.25
+			a[c] = float32(float64(a0[c]+a1[c]) * 0.5)
+			b[c] = float32(float64(a[c])*0.5 + float64(b0[c]+b1[c])*0.25)
 		}
 		if b[1] < min(mid[1], nw, ne, sw, se) || b[1] > max(mid[1], nw, ne, sw, se) {
 			return a

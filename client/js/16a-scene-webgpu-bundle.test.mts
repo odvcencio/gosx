@@ -32,7 +32,7 @@ const { readSceneRendererBackendSrc } = rendererSourceSet;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcDir = path.join(__dirname, "bootstrap-src");
 
-function readSource(name) {
+function readSource(name: string) {
   return fs.readFileSync(name.startsWith("../") ? path.join(__dirname, name) : path.join(srcDir, name), "utf8");
 }
 
@@ -90,7 +90,7 @@ function createContext() {
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   sandbox.__gosx_scene3d_api = {};
-  sandbox.setTimeout = (fn) => { fn(); return 0; };
+  sandbox.setTimeout = (fn: any) => { fn(); return 0; };
   sandbox.clearTimeout = () => {};
 
   const context = vm.createContext(sandbox);
@@ -163,7 +163,7 @@ test("a frozen object refuses the stamp and makes the frame ineligible", () => {
 
 // --- The recorder -----------------------------------------------------------
 
-function recordCalls(recorder, pipeline, group, buffer) {
+function recordCalls(recorder: any, pipeline: any, group: any, buffer: any) {
   recorder.setPipeline(pipeline);
   recorder.setBindGroup(0, group);
   recorder.setVertexBuffer(0, buffer, 0, 48);
@@ -217,8 +217,8 @@ function cacheHarness() {
 
 // encode builds the stream a frame would produce. The `state` object lets a test
 // vary one determinant at a time.
-function encodeFrame(state) {
-  return function(target) {
+function encodeFrame(state: any) {
+  return function(target: any) {
     target.setPipeline(state.pipeline);
     target.setBindGroup(0, state.frame);
     target.setBindGroup(1, state.material);
@@ -227,7 +227,7 @@ function encodeFrame(state) {
   };
 }
 
-function baseState(objects) {
+function baseState(objects: any) {
   return {
     pipeline: objects.pipeline,
     frame: objects.frame,
@@ -242,7 +242,7 @@ function baseState(objects) {
 
 const LAYOUT = "bgra8unorm|depth24plus|1";
 
-function planTwice(cache, layout, state, mutate) {
+function planTwice(cache: any, layout: any, state: any, mutate: any) {
   const first = cache.plan(layout, encodeFrame(state));
   assert.equal(first.eligible, true);
   assert.equal(first.reusable, false, "the first frame has nothing to replay");
@@ -260,7 +260,7 @@ test("an unchanged frame replays the cached bundle", () => {
 
 test("a changed pipeline forces a re-encode", () => {
   const { cache, objects } = cacheHarness();
-  const verdict = planTwice(cache, LAYOUT, baseState(objects), (state) => {
+  const verdict = planTwice(cache, LAYOUT, baseState(objects), (state: any) => {
     state.pipeline = objects.altPipeline;
   });
   assert.equal(verdict.reusable, false);
@@ -271,7 +271,7 @@ test("a changed pipeline forces a re-encode", () => {
 // used to build a new one every frame, so no bundle could ever replay.
 test("a rebuilt bind group forces a re-encode", () => {
   const { cache, objects } = cacheHarness();
-  const verdict = planTwice(cache, LAYOUT, baseState(objects), (state) => {
+  const verdict = planTwice(cache, LAYOUT, baseState(objects), (state: any) => {
     state.frame = objects.altFrame;
   });
   assert.equal(verdict.reusable, false);
@@ -281,7 +281,7 @@ test("a rebuilt bind group forces a re-encode", () => {
 // draw. A buffer that is REPLACED is not, because the bundle holds the old one.
 test("a reallocated vertex buffer forces a re-encode", () => {
   const { cache, objects } = cacheHarness();
-  const verdict = planTwice(cache, LAYOUT, baseState(objects), (state) => {
+  const verdict = planTwice(cache, LAYOUT, baseState(objects), (state: any) => {
     state.positions = objects.altPositions;
   });
   assert.equal(verdict.reusable, false);
@@ -289,7 +289,7 @@ test("a reallocated vertex buffer forces a re-encode", () => {
 
 test("a changed vertex-buffer byte offset forces a re-encode", () => {
   const { cache, objects } = cacheHarness();
-  const verdict = planTwice(cache, LAYOUT, baseState(objects), (state) => {
+  const verdict = planTwice(cache, LAYOUT, baseState(objects), (state: any) => {
     state.offset = 144;
   });
   assert.equal(verdict.reusable, false);
@@ -297,7 +297,7 @@ test("a changed vertex-buffer byte offset forces a re-encode", () => {
 
 test("a changed vertex-buffer byte size forces a re-encode", () => {
   const { cache, objects } = cacheHarness();
-  const verdict = planTwice(cache, LAYOUT, baseState(objects), (state) => {
+  const verdict = planTwice(cache, LAYOUT, baseState(objects), (state: any) => {
     state.size = 216;
   });
   assert.equal(verdict.reusable, false);
@@ -305,7 +305,7 @@ test("a changed vertex-buffer byte size forces a re-encode", () => {
 
 test("a changed vertex count forces a re-encode", () => {
   const { cache, objects } = cacheHarness();
-  const verdict = planTwice(cache, LAYOUT, baseState(objects), (state) => {
+  const verdict = planTwice(cache, LAYOUT, baseState(objects), (state: any) => {
     state.vertexCount = 24;
   });
   assert.equal(verdict.reusable, false);
@@ -313,7 +313,7 @@ test("a changed vertex count forces a re-encode", () => {
 
 test("a changed instance count forces a re-encode", () => {
   const { cache, objects } = cacheHarness();
-  const verdict = planTwice(cache, LAYOUT, baseState(objects), (state) => {
+  const verdict = planTwice(cache, LAYOUT, baseState(objects), (state: any) => {
     state.instanceCount = 2;
   });
   assert.equal(verdict.reusable, false);
@@ -324,7 +324,7 @@ test("an extra draw forces a re-encode even when every earlier token matches", (
   const state = baseState(objects);
   cache.plan(LAYOUT, encodeFrame(state));
   cache.adopt(LAYOUT, { __kind: "renderBundle" });
-  const verdict = cache.plan(LAYOUT, (target) => {
+  const verdict = cache.plan(LAYOUT, (target: any) => {
     encodeFrame(state)(target);
     target.draw(6, 1, 0, 0);
   });
@@ -334,7 +334,7 @@ test("an extra draw forces a re-encode even when every earlier token matches", (
 test("a removed draw forces a re-encode", () => {
   const { cache, objects } = cacheHarness();
   const state = baseState(objects);
-  cache.plan(LAYOUT, (target) => {
+  cache.plan(LAYOUT, (target: any) => {
     encodeFrame(state)(target);
     target.draw(6, 1, 0, 0);
   });
@@ -401,7 +401,7 @@ test("the cache counts encodes and replays for the diagnostics", () => {
 test("an indirect draw replays while its argument buffer contents change", () => {
   const { cache } = cacheHarness();
   const args = { label: "indirect-args" };
-  const encode = (target) => {
+  const encode = (target: any) => {
     target.setPipeline({ label: "instanced" });
     target.setVertexBuffer(0, args, 0, 16);
     target.drawIndirect(args, 0);
@@ -410,7 +410,7 @@ test("an indirect draw replays while its argument buffer contents change", () =>
   // guarantee for an instanced mesh under GPU cull.
   const pipeline = { label: "instanced" };
   const buffer = { label: "survivors" };
-  const stable = (target) => {
+  const stable = (target: any) => {
     target.setPipeline(pipeline);
     target.setVertexBuffer(0, buffer, 0, 16);
     target.drawIndirect(args, 0);
@@ -420,7 +420,7 @@ test("an indirect draw replays while its argument buffer contents change", () =>
   cache.adopt(LAYOUT, { __kind: "renderBundle" });
   assert.equal(cache.plan(LAYOUT, stable).reusable, true);
   // A changed indirect OFFSET is a different draw and must invalidate.
-  const shifted = (target) => {
+  const shifted = (target: any) => {
     target.setPipeline(pipeline);
     target.setVertexBuffer(0, buffer, 0, 16);
     target.drawIndirect(args, 16);
@@ -480,7 +480,7 @@ test("a frame with nothing to draw reports nothing-to-bundle", () => {
 
 test("the dynamic-mesh scan covers all three passes", () => {
   const scene = api();
-  const isDynamic = (obj) => Boolean(obj && obj.dynamic);
+  const isDynamic = (obj: any) => Boolean(obj && obj.dynamic);
   for (const pass of ["opaque", "alpha", "additive"]) {
     const drawList = { opaque: [], alpha: [], additive: [] };
     drawList[pass] = [{}, { dynamic: true }];

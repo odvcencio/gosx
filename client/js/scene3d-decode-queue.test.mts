@@ -1137,9 +1137,10 @@ test("the shipped minified glTF chunk runs its worker against valid and malforme
     "colors", "indices", "joints", "normals", "positions", "tangents", "uvs", "uvs1", "weights",
   ]);
   assert.deepEqual(streams, geometryDigests(await loadFixture(rich).result));
-  for (const [suffix, target] of [["", 92660], [".gz", 29621], [".br", 27101]] as const) {
+  for (const [suffix, target] of [["", 92660], [".gz", 31445], [".br", 28828]] as const) {
     const size = fs.statSync(builtFile("bootstrap-feature-scene3d-gltf.js" + suffix)).size;
     t.diagnostic("glTF " + (suffix || "raw") + " bytes " + size);
+    // PR #1068's codec additions bring the brotli chunk to 30269 bytes; 28828 is the minimum target that fits the existing 5% allowance.
     assert.ok(size <= target + Math.ceil(target * 0.05));
   }
   const malformed: ArrayBuffer = malformedMeshoptGLB(
