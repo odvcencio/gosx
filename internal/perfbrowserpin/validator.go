@@ -109,6 +109,8 @@ npm install --prefix "$tools" --ignore-scripts --no-audit --no-fund --no-save pl
 npm ci --prefix client/runtime --ignore-scripts --no-audit --no-fund
 export SCENE3D_TOOLS_DIR="$tools"
 node client/js/testdata/scene3d-desktop-browser.cts "$GITHUB_WORKSPACE" "$RUNNER_TEMP/gosx-cubic-proof/desktop"
+node scripts/scene3d-lighting-defaults.mts --software
+node scripts/scene3d-rect-webgl.mts --software
 `
 	stableCleanRun = `set -eu
 if [ -z "${RUNNER_TEMP:-}" ] || [ "$RUNNER_TEMP" = "/" ]; then

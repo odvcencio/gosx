@@ -583,6 +583,16 @@ func TestStableRendererProofComposition(t *testing.T) {
 			want:   "stable Scene3D desktop browser proof.run",
 		},
 		{
+			name:   "lighting test skipped",
+			mutate: replaceStableOnce("node scripts/scene3d-lighting-defaults.mts --software", "true"),
+			want:   "stable Scene3D desktop browser proof.run",
+		},
+		{
+			name:   "area light test skipped",
+			mutate: replaceStableOnce("node scripts/scene3d-rect-webgl.mts --software", "true"),
+			want:   "stable Scene3D desktop browser proof.run",
+		},
+		{
 			name: "stable renderer proof skipped",
 			mutate: insertAfter(
 				"      - name: Run Scene3D CUBICSPLINE browser renderer proof\n",
@@ -1190,6 +1200,8 @@ func ensureStableProof(t *testing.T, source string) string {
           npm ci --prefix client/runtime --ignore-scripts --no-audit --no-fund
           export SCENE3D_TOOLS_DIR="$tools"
           node client/js/testdata/scene3d-desktop-browser.cts "$GITHUB_WORKSPACE" "$RUNNER_TEMP/gosx-cubic-proof/desktop"
+          node scripts/scene3d-lighting-defaults.mts --software
+          node scripts/scene3d-rect-webgl.mts --software
 
       - name: Upload Scene3D proof diagnostics
         if: ${{ failure() }}

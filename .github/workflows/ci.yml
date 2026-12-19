@@ -991,6 +991,8 @@ jobs:
           npm ci --prefix client/runtime --ignore-scripts --no-audit --no-fund
           export SCENE3D_TOOLS_DIR="$tools"
           node client/js/testdata/scene3d-desktop-browser.cts "$GITHUB_WORKSPACE" "$RUNNER_TEMP/gosx-cubic-proof/desktop"
+          node scripts/scene3d-lighting-defaults.mts --software
+          node scripts/scene3d-rect-webgl.mts --software
 
       - name: Upload Scene3D proof diagnostics
         if: ${{ failure() }}
@@ -1473,6 +1475,8 @@ jobs:
           for mode in sky motion cutouts optics passes; do
             node scripts/scene3d-browser-proof.mts "--$mode" --out="$proof/$mode"
           done
+          node scripts/scene3d-lighting-defaults.mts | tee "$proof/lighting.log"
+          node scripts/scene3d-rect-webgl.mts | tee "$proof/rect-webgl.log"
           node scripts/scene3d-ml-gpu.mts | tee "$proof/compute.log"
           GOSX_VERIFY_POST_PIXELS=hardware node --test client/js/scene3d-webgpu-post-pixels.test.ts | tee "$proof/post.log"
           node scripts/scene3d-crowd-webgpu-bench.mts --verify agents=5000,7800 frames=240 | tee "$proof/crowd.log"
