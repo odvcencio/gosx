@@ -89,7 +89,7 @@ test("deferred canvas replay preserves optional methods and snapshots dynamic of
 });
 
 test("preparation selects drawn reflection, Selena, skin+morph and instanced cull variants", () => {
-  const calls = [];
+  const calls: unknown[][] = [];
   const pipeState = { targetFormat: "rgba8unorm", activeSampleCount: 1, selectiveBloom: false, pbrShadowsActive: false }, gpuRes = {}, device = {}, getSelenaPipeline = () => null;
   const api = loadSection("  function prepareBundlePipelines", "  function supportsBundle", {
     getSelenaPipeline,
