@@ -19,6 +19,8 @@
   var GLTF_MAX_AGGREGATE_DECODED_BYTES = 512 * 1024 * 1024;
   var GLTF_MAX_INSTANCES = 1048576;
 
+  const gltfBasisKey = Symbol.for("gosx.scene3d.gltf.basis.v1");
+
   // The worker serializes this self-contained factory. Keep DOM work,
   // fetches, node transforms and renderer ownership outside the decoder.
   function gltfDecoder(win: any, limits: () => { accessor: number; aggregate: number; instances: number }) {
@@ -2171,35 +2173,36 @@
     ["iridescenceThickness", "g"], ["anisotropy", "rg"],
   ];
 
-  function gltfResolveTexture(gltf: any, textureInfo: any, binaryBuffer: any) {
+  function gltfImageIsPortableRaster(image: any) {
+    const mime = String(image?.mimeType || "").toLowerCase();
+    const uri = String(image?.uri || "").split(/[?#]/, 1)[0].toLowerCase();
+    return mime === "image/png" || mime === "image/jpeg" ||
+      /^data:image\/(?:png|jpeg);/i.test(String(image?.uri || "")) || /\.(?:png|jpe?g)$/.test(uri);
+  }
+
+  function gltfResolveTextureSource(gltf: any, textureInfo: any, binaryBuffer: any) {
     var texture = gltf.textures?.[textureInfo?.index];
-    if (!texture) {
-      return "";
+    if (!texture) return { uri: "", basisSource: null, basisImage: null };
+    const basisExtension = gltfExtension(texture, "KHR_texture_basisu");
+    const image = texture.source == null ? null : gltf.images?.[texture.source];
+    const basisImage = Number.isInteger(basisExtension?.source) ? gltf.images?.[basisExtension.source] : null;
+    const basisSource: BasisSource | null = basisImage?.[gltfBasisKey] ?? image?.[gltfBasisKey] ?? null;
+    let fallback = image;
+    if (basisExtension && fallback && !gltfImageIsPortableRaster(fallback)) fallback = null;
+    if ((!fallback || fallback === basisImage) && basisImage && gltfImageIsPortableRaster(basisImage)) fallback = basisImage;
+    if (!fallback && !basisSource && basisExtension) {
+      console.warn("[gosx] glTF texture uses KHR_texture_basisu without a prepared source, skipping map.");
     }
-    if (texture.source == null) {
-      // Synchronous callers and optional maps without a configured decoder
-      // may reach this point without a fallback source.
-      if (gltfExtension(texture, "KHR_texture_basisu")) {
-        console.warn("[gosx] glTF texture uses KHR_texture_basisu, skipping map.");
-      }
-      return "";
+    if (!fallback) return { uri: "", basisSource, basisImage };
+    if (fallback.uri) return { uri: fallback.uri, basisSource, basisImage };
+    if (fallback.bufferView != null && (fallback !== basisImage || gltfImageIsPortableRaster(fallback))) {
+      return { uri: gltfCreateBlobURLFromBufferView(gltf, fallback, binaryBuffer), basisSource, basisImage };
     }
-    var image = gltf.images?.[texture.source];
-    if (!image) {
-      return "";
-    }
+    return { uri: "", basisSource, basisImage };
+  }
 
-    // External URI or data URI.
-    if (image.uri) {
-      return image.uri;
-    }
-
-    // Embedded image: create a blob URL from the buffer view.
-    if (image.bufferView != null) {
-      return gltfCreateBlobURLFromBufferView(gltf, image, binaryBuffer);
-    }
-
-    return "";
+  function gltfResolveTexture(gltf: any, textureInfo: any, binaryBuffer: any) {
+    return gltfResolveTextureSource(gltf, textureInfo, binaryBuffer).uri;
   }
 
   // One embedded image can feed several material slots and channel roles.
@@ -2246,50 +2249,51 @@
 
     const specular = gltfExtension(mat, "KHR_materials_specular");
     const volume = gltfExtension(mat, "KHR_materials_volume");
-    // emissiveFactor is a linear RGB colour, not a scalar — a red-only
-    // emissive on a blue albedo must glow red, never albedo-blue. Keep it as
-    // a vec3 (record.emissiveColor) and carry the KHR_materials_emissive_strength
-    // multiplier separately as record.emissive, so the shader computes
-    // emission = emissiveColor * emissive * emissiveTexture(if any) and never
-    // substitutes albedo for a missing emissive map.
     var emissiveColor = gltfColor3Property(mat.emissiveFactor, [0, 0, 0]);
     var emissiveExtension = gltfExtension(mat, "KHR_materials_emissive_strength");
     const emissiveStrength = gltfExtensionFactor(emissiveExtension, "emissiveStrength", 1, 0, 1000);
-
-    // normalTexture.scale and occlusionTexture.strength are core glTF
-    // fields (not extensions), each defaulting to 1.0 per spec and applying
-    // only when the matching map is present.
-    var normalScale = Number.isFinite(mat.normalTexture?.scale)
-      ? mat.normalTexture.scale
-      : 1.0;
+    var normalScale = Number.isFinite(mat.normalTexture?.scale) ? mat.normalTexture.scale : 1.0;
     var occlusionStrength = Number.isFinite(mat.occlusionTexture?.strength)
-      ? Math.max(0, Math.min(1, mat.occlusionTexture.strength))
-      : 1.0;
-
+      ? Math.max(0, Math.min(1, mat.occlusionTexture.strength)) : 1.0;
     var effectiveAlphaMode = mat.alphaMode || "OPAQUE";
-    // OPAQUE (explicit or omitted) ignores baseColor alpha; BLEND, MASK and
-    // unknown modes pass the authored factor through without validation.
     var effectiveOpacity = effectiveAlphaMode === "OPAQUE" ? 1 : baseColorFactor[3];
-
-    // MASK-only alpha cutoff: a finite authored numeric >= 0 (including 0
-    // and values above 1) is preserved; anything else — numeric strings,
-    // negatives, non-finite, null — takes the glTF 0.5 default. There is no
-    // numeric-string coercion in glTF, and OPAQUE/BLEND/omitted materials
-    // never receive a cutoff even when their source material carries one.
     var alphaCutoff = 0.5;
-    if (effectiveAlphaMode === "MASK" && Number.isFinite(mat.alphaCutoff) && mat.alphaCutoff >= 0) {
-      alphaCutoff = mat.alphaCutoff;
-    }
+    if (effectiveAlphaMode === "MASK" && Number.isFinite(mat.alphaCutoff) && mat.alphaCutoff >= 0) alphaCutoff = mat.alphaCutoff;
 
     const textureInfos = gltfMaterialTextureInfos(mat);
     const textureDescriptors: any = {}, perMapTransforms: any = {}, urls: any = {};
     for (const [slot, channels, role = "data", source = slot] of GLTF_TEXTURE_SLOTS) {
       const info = textureInfos[source];
-      const uri = urls[slot] = gltfResolveTexture(gltf, info, binaryBuffer);
-      if (!uri) continue;
+      if (!info) continue;
+      const resolved = gltfResolveTextureSource(gltf, info, binaryBuffer);
+      const uri = urls[slot] = resolved.uri;
+      if (!uri && !resolved.basisSource) continue;
       const sampler = gltf.samplers?.[gltf.textures[info.index].sampler];
       const colorSpace = ["baseColor", "emissive", "specularColor", "sheenColor", "diffuseTransmissionColor"].includes(slot) ? "srgb" : "linear";
       const descriptor: any = textureDescriptors[slot] = { uri, role, colorSpace, channels, view: "2d" };
+      if (resolved.basisSource) {
+        // Symbol properties survive runtime object copies but remain absent
+        // from JSON material hashes and serialized scene payloads.
+        Object.defineProperty(descriptor, gltfBasisKey, { value: resolved.basisSource, enumerable: false });
+        if (!uri) {
+          // Keep fallback creation lazy: capable native consumers can use the
+          // compressed source without allocating a PNG first. The resolver is
+          // intentionally non-enumerable for the same hash/transport reason.
+          Object.defineProperty(descriptor, "fallbackURI", {
+            enumerable: false,
+            value: async () => {
+              const png = await resolved.basisSource.fallbackPNG();
+              const fallback = URL.createObjectURL(new Blob([png], { type: "image/png" }));
+              const keeper = gltfBlobURLKeepers.get(gltf);
+              if (keeper) {
+                const embedded = gltfEmbeddedImageURLs.get(gltf);
+                if (embedded) embedded.set(resolved.basisImage || resolved.basisSource, fallback);
+              }
+              return fallback;
+            },
+          });
+        }
+      }
       for (const axis of ["wrapS", "wrapT"]) {
         const value = sampler?.[axis];
         descriptor[axis] = value === 33071 || value === 33648 ? value : 10497;
@@ -2301,67 +2305,37 @@
       }
     }
     const record: GLTFMaterial = {
-      kind: "standard",
-      color: gltfBaseColorToHex(baseColorFactor),
-      // Both factors default to 1.0 per the glTF spec (pbrMetallicRoughness
-      // omits either when the author wants the fully rough, fully metallic
-      // default look — NOT the JS-truthy 0.0 this used to fall back to,
-      // which silently turned every metal-less-authored asset into plastic).
-      roughness: pbr.roughnessFactor ?? 1,
-      metalness: pbr.metallicFactor ?? 1,
-      opacity: effectiveOpacity,
-      emissive: emissiveStrength,
-      emissiveColor: emissiveColor,
-      texture: urls.baseColor,
-      normalMap: urls.normal,
-      normalScale: normalScale,
-      roughnessMap: urls.roughness,
-      metalnessMap: urls.metalness,
-      occlusionMap: urls.occlusion,
-      occlusionStrength: occlusionStrength,
-      emissiveMap: urls.emissive,
-      specularIntensityMap: urls.specularIntensity,
-      specularColorMap: urls.specularColor,
-      alphaMode: effectiveAlphaMode,
-      doubleSided: mat.doubleSided || false,
+      kind: "standard", color: gltfBaseColorToHex(baseColorFactor),
+      roughness: pbr.roughnessFactor ?? 1, metalness: pbr.metallicFactor ?? 1,
+      opacity: effectiveOpacity, emissive: emissiveStrength, emissiveColor,
+      texture: urls.baseColor || "", normalMap: urls.normal || "", normalScale,
+      roughnessMap: urls.roughness || "", metalnessMap: urls.metalness || "",
+      occlusionMap: urls.occlusion || "", occlusionStrength, emissiveMap: urls.emissive || "",
+      specularIntensityMap: urls.specularIntensity || "", specularColorMap: urls.specularColor || "",
+      alphaMode: effectiveAlphaMode, doubleSided: mat.doubleSided || false,
     };
     for (const slot of ["clearcoat", "clearcoatRoughness", "clearcoatNormal", "sheenColor",
         "sheenRoughness", "transmission", "diffuseTransmission", "diffuseTransmissionColor", "iridescence", "iridescenceThickness", "anisotropy"]) {
       if (urls[slot]) record[slot + "Map"] = urls[slot];
     }
-    if (effectiveAlphaMode === "MASK") {
-      record.alphaCutoff = alphaCutoff;
-    }
-    if (Object.keys(textureDescriptors).length) {
-      record.textureDescriptors = textureDescriptors;
-    }
+    if (effectiveAlphaMode === "MASK") record.alphaCutoff = alphaCutoff;
+    if (Object.keys(textureDescriptors).length) record.textureDescriptors = textureDescriptors;
 
-    // KHR_materials_clearcoat -> clearcoat factor, roughness, and textures.
     var clearcoat = gltfExtension(mat, "KHR_materials_clearcoat");
     if (clearcoat) {
       record.clearcoat = gltfExtensionFactor(clearcoat, "clearcoatFactor", 0, 0, 1);
       record.clearcoatRoughness = gltfExtensionFactor(clearcoat, "clearcoatRoughnessFactor", 0, 0, 1);
-      if (Number.isFinite(clearcoat.clearcoatNormalTexture?.scale)) {
-        record.clearcoatNormalScale = clearcoat.clearcoatNormalTexture.scale;
-      } else if (urls.clearcoatNormal) {
-        record.clearcoatNormalScale = 1.0;
-      }
+      if (Number.isFinite(clearcoat.clearcoatNormalTexture?.scale)) record.clearcoatNormalScale = clearcoat.clearcoatNormalTexture.scale;
+      else if (urls.clearcoatNormal) record.clearcoatNormalScale = 1.0;
     }
-
-    // KHR_materials_sheen: preserve peak scalar `sheen` plus full color/roughness/maps.
     var sheen = gltfExtension(mat, "KHR_materials_sheen");
     if (sheen) {
       var sheenColor = sheen.sheenColorFactor;
       record.sheen = Array.isArray(sheenColor) && sheenColor.length >= 3
-        ? Math.max(0, Math.min(1, Math.max(
-            Number(sheenColor[0]) || 0,
-            Number(sheenColor[1]) || 0,
-            Number(sheenColor[2]) || 0)))
-        : 0;
+        ? Math.max(0, Math.min(1, Math.max(Number(sheenColor[0]) || 0, Number(sheenColor[1]) || 0, Number(sheenColor[2]) || 0))) : 0;
       record.sheenColor = gltfColor3Property(sheenColor, [0, 0, 0]);
       record.sheenRoughness = gltfExtensionFactor(sheen, "sheenRoughnessFactor", 0, 0, 1);
     }
-
     const diffuse = gltfExtension(mat, "KHR_materials_diffuse_transmission");
     if (diffuse) {
       record.diffuseTransmission = gltfExtensionFactor(diffuse, "diffuseTransmissionFactor", 0, 0, 1);
@@ -2369,21 +2343,13 @@
       record.diffuseTransmissionColor = tint ? tint.map(c => Math.min(1, c)) : [1, 1, 1];
     }
     var transmission = gltfExtension(mat, "KHR_materials_transmission");
-    if (transmission) {
-      record.transmission = gltfExtensionFactor(transmission, "transmissionFactor", 0, 0, 1);
-    }
-
-    // KHR_materials_volume: thicknessFactor times linear texture green.
-    if (volume) {
-      Object.assign(record, {
-        thickness: Math.max(0, Number.isFinite(volume.thicknessFactor) ? volume.thicknessFactor : 0),
-        thicknessMap: urls.thickness,
-        attenuationDistance: Math.max(0, Number.isFinite(volume.attenuationDistance) ? volume.attenuationDistance : 0),
-        attenuationColor: Array.isArray(volume.attenuationColor) ? volume.attenuationColor.slice(0, 3) : [1, 1, 1],
-      });
-    }
-
-    // KHR_materials_iridescence -> factor, IOR, thickness range, and maps.
+    if (transmission) record.transmission = gltfExtensionFactor(transmission, "transmissionFactor", 0, 0, 1);
+    if (volume) Object.assign(record, {
+      thickness: Math.max(0, Number.isFinite(volume.thicknessFactor) ? volume.thicknessFactor : 0),
+      thicknessMap: urls.thickness,
+      attenuationDistance: Math.max(0, Number.isFinite(volume.attenuationDistance) ? volume.attenuationDistance : 0),
+      attenuationColor: Array.isArray(volume.attenuationColor) ? volume.attenuationColor.slice(0, 3) : [1, 1, 1],
+    });
     var iridescence = gltfExtension(mat, "KHR_materials_iridescence");
     if (iridescence) {
       record.iridescence = gltfExtensionFactor(iridescence, "iridescenceFactor", 0, 0, 1);
@@ -2392,8 +2358,6 @@
       record.iridescenceThicknessMin = Number.isFinite(min) && min >= 0 ? min : 100;
       record.iridescenceThicknessMax = Number.isFinite(max) && max >= 0 ? max : 400;
     }
-
-    // KHR_materials_anisotropy: keep projected signed `anisotropy` plus strength, rotation, and map.
     var anisotropy = gltfExtension(mat, "KHR_materials_anisotropy");
     if (anisotropy) {
       var strength = gltfExtensionFactor(anisotropy, "anisotropyStrength", 0, 0, 1);
@@ -2402,52 +2366,19 @@
       record.anisotropyStrength = strength;
       record.anisotropyRotation = rotation;
     }
-
-    // KHR_materials_dispersion -> dispersion scalar (>= 0).
     var dispersionExt: any = gltfExtension(mat, "KHR_materials_dispersion");
-    if (dispersionExt) {
-      var dispVal = Number.isFinite(dispersionExt.dispersion) && dispersionExt.dispersion >= 0 ? dispersionExt.dispersion : 0;
-      (record as any).dispersion = dispVal;
-    }
-
-    // KHR_materials_specular -> StandardMaterial.specularIntensity and
-    // .specularColor. The intensity is the [0, 1] specular strength and the
-    // colour is the linear-space F0 tint; both import straight through with
-    // the spec defaults when missing or malformed. The texture inputs resolve
-    // through the shared descriptor path above — intensity samples the alpha
-    // channel in linear space, the colour is sRGB RGB — but the extension
-    // is on GLTF_SUPPORTED_EXTENSIONS because the loader maps it.
+    if (dispersionExt) (record as any).dispersion = Number.isFinite(dispersionExt.dispersion) && dispersionExt.dispersion >= 0 ? dispersionExt.dispersion : 0;
     if (specular) {
       record.specularIntensity = gltfExtensionStrictFactor(specular, "specularFactor", 1, 0, 1);
       record.specularColor = gltfExtensionColor3(specular, "specularColorFactor") || [1, 1, 1];
     }
-
-    // KHR_materials_ior records the index of refraction. Spec contract:
-    // finite ior >= 1 is valid with no upper clamp, an explicit 0 is the
-    // glTF compatibility mode that pins the dielectric Fresnel to 1, and
-    // everything else — missing, null, non-finite, negative or 0<ior<1 —
-    // defaults safely to 1.5 (F0 0.04). The PBR shaders turn this into the
-    // normal-incidence dielectric Fresnel and blend it with metallic albedo.
-    // Kept self-contained: the standalone loader must not depend on the
-    // scene material helpers.
     var ior = gltfExtension(mat, "KHR_materials_ior");
     if (ior) {
       const value = ior.ior;
       record.ior = value === 0 || Number.isFinite(value) && value >= 1 ? value : 1.5;
     }
-
-    // KHR_materials_unlit switches to the flat shading path. Both the WebGL and
-    // the WebGPU renderers read material.unlit already.
-    if (gltfExtension(mat, "KHR_materials_unlit")) {
-      record.unlit = true;
-    }
-
-    // KHR_texture_transform on the base colour texture. Record the matrix so
-    // gltfExtractMeshNode can bake it into the UV buffer.
+    if (gltfExtension(mat, "KHR_materials_unlit")) record.unlit = true;
     var uvMatrix = gltfTextureTransformMatrix(pbr.baseColorTexture);
-    // A normal map may tile at its own scale (a detail map) while base colour
-    // spans the mesh. Baking covers one transform, so carry a pure scale on
-    // the normal texture to the shaders as normalUVScale.
     var normalTransform = !uvMatrix && gltfExtension(mat.normalTexture, "KHR_texture_transform");
     if (normalTransform && Array.isArray(normalTransform.scale)) {
       record.normalUVScale = [0, 1].map(function(axis) {
@@ -2455,16 +2386,11 @@
         return Number.isFinite(value) ? value : 1;
       });
     }
-    if (uvMatrix) {
-      record.uvTransform = uvMatrix;
-    }
-
+    if (uvMatrix) record.uvTransform = uvMatrix;
     var uvInfo = gltfResolveUVSet(mat);
     record.uvSet = uvInfo.uvSet;
     record.texCoords = uvInfo.sets;
-    if (Object.keys(perMapTransforms).length) {
-      record.textureTransforms = perMapTransforms;
-    }
+    if (Object.keys(perMapTransforms).length) record.textureTransforms = perMapTransforms;
     if (uvInfo.secondary >= 0) {
       record.uvSet1 = uvInfo.secondary;
       record.occlusionTexCoord = uvInfo.sets.occlusion === uvInfo.secondary ? 1 : 0;
@@ -2474,7 +2400,6 @@
       Object.defineProperty(mat, "__gosxUVWarned", { value: true, enumerable: false });
       console.warn("[gosx] glTF material " + JSON.stringify(mat.name || String(materialIndex)) + " reads maps from different UV sets (" + JSON.stringify(uvInfo.sets) + "); primary TEXCOORD_" + uvInfo.uvSet + ".");
     }
-
     return record;
   }
 

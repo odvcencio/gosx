@@ -4,13 +4,10 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
-const rendererSource = readSceneRendererBackendSrc("webgl");
+const { webGLInstancedStreamSource } = require("./scene3d-webgl-stream-source.ts");
+const streamSource = webGLInstancedStreamSource(readSceneRendererBackendSrc("webgl"));
 
 function fixture() {
-  const source = rendererSource;
-  const start = source.indexOf("function uploadInstancedStream(");
-  const end = source.indexOf("function bindInstancedVertexAttribute(", start);
-  assert.ok(start > 0 && end > start);
   const calls = [], storage = new Map();
   let bound, sequence = 0, arrayAllocations = 0;
   const context = {
@@ -31,7 +28,7 @@ function fixture() {
       deleteBuffer: buffer => { storage.delete(buffer); calls.push({ kind: "delete", buffer }); },
     },
   };
-  vm.runInNewContext(source.slice(start, end), context);
+  vm.runInNewContext(streamSource, context);
   const upload = (data, options = {}) => context.uploadInstancedStream({ id: options.id || "instances" }, 0, options.slot || "transforms", data, options.length, options.dirty);
   const equalGPU = (buffer, data) => assert.deepEqual(storage.get(buffer), new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
   return { context, calls, storage, upload, equalGPU, allocations: () => arrayAllocations };

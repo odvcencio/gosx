@@ -1336,6 +1336,61 @@
   var _cullUniformF = new Float32Array(_cullUniformBytes);
   var _cullUniformU = new Uint32Array(_cullUniformBytes);
 
+  // Upload an owned instanced stream from revision ranges when the consumer is
+  // still based on the revision named by the producer. Ranges are [start,end)
+  // instance pairs; any ambiguous or stale metadata safely falls back to a full
+  // upload. The state is per GPU consumer, not per transient draw record.
+  function sceneUploadInstancedStream(device: any, buffer: any, data: any, source: any, count: any, change: any, state: any, stride: any) {
+    var rows = Math.max(0, Math.floor(sceneNumber(count, 0)));
+    var width = Math.max(1, Math.floor(sceneNumber(stride, 16)));
+    var capacity = Math.floor(sceneNumber(buffer && buffer.size, 0) / (width * 4));
+    if (!buffer || !data || rows <= 0 || data.length < rows * width || capacity < rows) return false;
+    var prior = state || (buffer._gosxInstancedUploadState || (buffer._gosxInstancedUploadState = {}));
+    if (prior.source === source && prior.capacity === capacity && prior.count === rows &&
+        ((change && change.revision !== undefined && prior.revision === change.revision) || (!change && prior.revision === null))) return true;
+    var ranges = change && change.ranges;
+    var validRanges = Array.isArray(ranges) && ranges.length > 0 && ranges.length % 2 === 0;
+    if (validRanges) {
+      var end = 0;
+      for (var ri = 0; ri < ranges.length; ri += 2) {
+        var startRow = ranges[ri], endRow = ranges[ri + 1];
+        if (!Number.isInteger(startRow) || !Number.isInteger(endRow) || startRow < end || endRow <= startRow || endRow > rows) {
+          validRanges = false; break;
+        }
+        end = endRow;
+      }
+    }
+    var canPartial = !!change && change.full !== true && validRanges && prior.source === source && prior.capacity === capacity &&
+      prior.count === rows && prior.revision === change.baseRevision && change.revision !== undefined && change.revision !== change.baseRevision;
+    if (canPartial) {
+      for (var wi = 0; wi < ranges.length; wi += 2) {
+        var first = ranges[wi], last = ranges[wi + 1];
+        var partial = data.subarray(first * width, last * width);
+        device.queue.writeBuffer(buffer, first * width * 4, partial);
+      }
+    } else device.queue.writeBuffer(buffer, 0, data.subarray(0, rows * width));
+    prior.source = source; prior.capacity = capacity; prior.count = rows;
+    prior.revision = change && change.revision !== undefined ? change.revision : null;
+    return true;
+  }
+
+  function sceneAllInstancesInsideFrustum(planes: any, transforms: any, count: any, radius: any) {
+    if (!planes || planes.length < 6 || !transforms || !(count > 0) || transforms.length < count * 16 || !(radius >= 0)) return false;
+    for (var p = 0; p < 6; p++) {
+      var plane = planes[p];
+      if (!plane || plane.length < 4) return false;
+      var nx = plane[0], ny = plane[1], nz = plane[2], d = plane[3];
+      if (![nx, ny, nz, d].every(Number.isFinite)) return false;
+      for (var i = 0; i < count; i++) {
+        var base = i * 16, x = transforms[base + 12], y = transforms[base + 13], z = transforms[base + 14];
+        var scale = sceneInstanceColumnScale(transforms, base);
+        var support = radius * scale * Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (![x, y, z, scale].every(Number.isFinite) || nx * x + ny * y + nz * z + d < support) return false;
+      }
+    }
+    return true;
+  }
+
   function createSceneInstancedCullSystem(device: any, mesh: any, options: any) {
     var createOptions = options || {};
     // Validate and extract cull parameters from the mesh entry.
@@ -1395,7 +1450,9 @@
         bufBytes > device.limits?.maxBufferSize ||
         Math.ceil(capacity / 64) > device.limits?.maxComputeWorkgroupsPerDimension)) return null;
 
-    var inputBuf = device.createBuffer({
+    var sharedInput = matrixInput && createOptions.matrixBuffer;
+    var ownsInput = !sharedInput;
+    var inputBuf = sharedInput || device.createBuffer({
       size: bufBytes,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | (matrixInput ? GPUBufferUsage.VERTEX : 0),
       label: "gosx.cull.input",
@@ -1526,16 +1583,19 @@
       // Returns true when the dispatch was encoded, false when it was skipped.
       update: function(device: any, encoder: any, planes: any, vertexCount: any, instanceRecords: any, instanceCount: any, options: any) {
         if (disposed) return false;
+        var opts = options || {};
+        if (matrixInput && opts.inputAlreadyUploaded === true) uploadedOnce = true;
         if (!ready) {
           // A direct draw can consume the matrix input while the compute
           // pipeline compiles. The first dispatch reuses that same upload.
-          if (matrixInput && instanceRecords?.byteLength) {
-            device.queue.writeBuffer(inputBuf, 0, instanceRecords);
+          if (matrixInput && instanceRecords?.byteLength && opts.inputAlreadyUploaded !== true) {
+            var notReadyOpts = options || createOptions;
+            if (notReadyOpts.uploadState) sceneUploadInstancedStream(device, inputBuf, instanceRecords, notReadyOpts.source, instanceCount, notReadyOpts.change, notReadyOpts.uploadState, 16);
+            else device.queue.writeBuffer(inputBuf, 0, instanceRecords);
             uploadedOnce = true;
           }
           return false;
         }
-        var opts = options || {};
         var fingerprint = typeof opts.transformFingerprint === "string" ? opts.transformFingerprint : null;
         var planeKey = scenePlaneFingerprint(planes);
         var radiusScale = usesBuiltinKernel
@@ -1559,8 +1619,9 @@
         device.queue.writeBuffer(drawArgsBuf, 0, resetBuf);
 
         // Upload instance records.
-        if (instanceRecords && instanceRecords.byteLength > 0) {
-          device.queue.writeBuffer(inputBuf, 0, instanceRecords);
+        if (instanceRecords && instanceRecords.byteLength > 0 && opts.inputAlreadyUploaded !== true) {
+          if (matrixInput && opts.uploadState) sceneUploadInstancedStream(device, inputBuf, instanceRecords, opts.source, instanceCount, opts.change, opts.uploadState, 16);
+          else device.queue.writeBuffer(inputBuf, 0, instanceRecords);
           uploadedOnce = true;
         }
 
@@ -1604,9 +1665,13 @@
         return true;
       },
 
+      allInsideFrustum: function(planes: any, transforms: any, count: any, radius: any) {
+        return usesBuiltinKernel && sceneAllInstancesInsideFrustum(planes, transforms, count, radius);
+      },
+
       dispose: function() {
         disposed = true;
-        if (inputBuf)      inputBuf.destroy();
+        if (inputBuf && ownsInput) inputBuf.destroy();
         if (outputBuf)     outputBuf.destroy();
         if (drawArgsBuf)   drawArgsBuf.destroy();
         if (cullUniformBuf) cullUniformBuf.destroy();
@@ -1638,6 +1703,7 @@
       createSceneParticleSystem,
       sceneWarmupComputeParticleBuiltin,
       createSceneInstancedCullSystem,
+      sceneUploadInstancedStream,
       cullSystemSignature,
       SCENE_INSTANCED_CULL_BUILTIN_WGSL,
       sceneInstanceColumnScale,

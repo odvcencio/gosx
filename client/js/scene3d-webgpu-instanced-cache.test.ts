@@ -36,7 +36,7 @@ async function renderFrames(harness, api, state, frames, startFrame) {
   const samples = [];
   for (let frame = 0; frame < frames; frame += 1) {
     const meshes = state ? api.sceneStateInstancedMeshesWithMaterials(state) : [];
-    harness.renderer.render(frameBundle(api, meshes), { width: 64, height: 64 }, { nowMS: (startFrame + frame) * 16, active: true });
+    const result = harness.renderer.render(frameBundle(api, meshes), { width: 64, height: 64 }, { nowMS: (startFrame + frame) * 16, active: true });
     await flushAsyncWork();
     samples.push({
       buffers: harness.fake.state.buffers.length,
