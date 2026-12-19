@@ -103,6 +103,7 @@ interface SceneWebGLTurboState {
   vaoCache: SceneWebGLVAOCache;
   uboPool: SceneWebGLUBOPool;
   activeProgram: object | null;
+  instancedDrawInfo?: any;
   multiDrawChecked: boolean;
   multiDrawExt: any;
   multiDrawScratch: SceneWebGLMultiDrawScratch;
@@ -642,6 +643,14 @@ function sceneWebGLInjectUBOSources(gl: any, vertexSource: string, fragmentSourc
   };
 }
 
+function sceneWebGLUseProgramCached(gl: any, program: object | null): void {
+  if (!gl || !program) return;
+  const state = sceneWebGLGetTurboState(gl);
+  if (state && state.activeProgram === program) return;
+  gl.useProgram(program);
+  if (state) state.activeProgram = program;
+}
+
 function sceneWebGLBindProgramUBOs(gl: any, program: object | null): void {
   const st = sceneWebGLGetTurboState(gl);
   if (!st || !program) return;
@@ -709,19 +718,36 @@ function sceneWebGLTurboDrawInstancedMesh(gl: any, cacheOwner: WeakMap<object, a
   const st = gl && vertexCount > 0 && instanceCount > 0 ? sceneWebGLGetTurboState(gl) : null;
   if (!st) return false;
   const multi = Array.isArray(geom?.multiDrawItems) && geom.multiDrawItems.length ? geom.multiDrawItems : null;
+  const attributes: SceneWebGLVAOAttributeSpec[] = [];
+  const maxAttribs = Number(gl.getParameter?.(gl.MAX_VERTEX_ATTRIBS)) || 0;
+  for (let location = 0; location < maxAttribs; location++) {
+    if (!gl.getVertexAttrib?.(location, gl.VERTEX_ATTRIB_ARRAY_ENABLED)) continue;
+    const buffer = gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING);
+    if (!buffer) continue;
+    attributes.push({
+      location, buffer,
+      size: gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_SIZE),
+      type: gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_TYPE),
+      normalized: gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_NORMALIZED),
+      stride: gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_STRIDE),
+      offset: gl.getVertexAttribOffset(location, gl.VERTEX_ATTRIB_ARRAY_POINTER),
+      divisor: gl.getVertexAttrib(location, gl.VERTEX_ATTRIB_ARRAY_DIVISOR),
+    });
+  }
   if (geom?.indices && geom.indexCount > 0) {
     if (vertexCount < geom.vertexCount || (typeof sceneWebGLInstancedIndicesValid === "function" && !sceneWebGLInstancedIndicesValid(geom.indices, geom.indexCount, vertexCount))) return true;
     const o: any = cacheOwner, ec = o._elem || (o._elem = new WeakMap());
     const eb = cachedBufferFn(ec, geom.indices, () => { const b = gl.createBuffer(); ownedBuffers.add(b); return b; }, (b: any, d: Uint32Array) => { gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, d, gl.STATIC_DRAW); });
-    const acq = Array.isArray(geom._vaoAttributes) ? sceneWebGLAcquireVAO(gl, st.vaoCache, geom._vaoAttributes, eb, geom.indices.byteLength, false, st.activeProgram) : null;
+    const acq = attributes.length ? sceneWebGLAcquireVAO(gl, st.vaoCache, attributes, eb, geom.indices.byteLength, false, st.activeProgram) : null;
     if (!acq) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, eb);
     if (multi) sceneWebGLMultiDrawElements(gl, multi, { instanced: true });
     else sceneWebGLDrawIndexedBatch(gl, geom.indexCount, vertexCount, instanceCount, undefined, 0, undefined, true);
-    if (acq) sceneWebGLResetVAOBinding(gl, st.vaoCache); else gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
     return true;
   }
-  sceneWebGLDrawIndexedBatch(gl, 0, vertexCount, instanceCount, undefined, 0, undefined, true);
-  return true;
+  const acq = attributes.length ? sceneWebGLAcquireVAO(gl, st.vaoCache, attributes, null, undefined, false, st.activeProgram) : null;
+  if (multi) sceneWebGLMultiDrawElements(gl, multi, { instanced: true });
+  else sceneWebGLDrawIndexedBatch(gl, 0, vertexCount, instanceCount, undefined, 0, undefined, true);
+  return Boolean(acq) || vertexCount > 0;
 }
 
 function sceneWebGLMultiDrawElements(gl: any, items: SceneWebGLMultiDrawItem[], options?: { mode?: number; indexType?: number; instanced?: boolean }): { usedMultiDraw: boolean; drawCalls: number; items: number } {

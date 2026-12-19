@@ -909,22 +909,68 @@ fn gdDepthAt(p: vec2u) -> f32 {
       var dirtyStart = dirty && typeof dirty.start === "number" ? dirty.start : dirty && typeof dirty.offset === "number" ? dirty.offset : mesh._dirtyStart;
       var dirtyEnd = dirty && typeof dirty.end === "number" ? dirty.end : dirty && typeof dirty.count === "number" ? dirtyStart + dirty.count : mesh._dirtyEnd;
       var hasRange = typeof dirtyStart === "number" && typeof dirtyEnd === "number" && dirtyStart >= 0 && dirtyEnd > dirtyStart && dirtyEnd <= entry.count;
-      var sub = entry._fullPacked && entry.transforms === transforms && entry.colors === mesh.colors && hasRange;
-      var lo = sub ? (dirtyStart | 0) : 0, hi = sub ? (dirtyEnd | 0) : entry.count;
-      for (var j = lo; j < hi; j++) {
-        var w = (entry.first + j) * 24, t = j * 16;
-        for (var k = 0; k < 16; k++) instanceF32[w + k] = transforms[t + k];
-        instanceF32[w + 16] = colors ? colors[j * 4] : 1; instanceF32[w + 17] = colors ? colors[j * 4 + 1] : 1;
-        instanceF32[w + 18] = colors ? colors[j * 4 + 2] : 1; instanceF32[w + 19] = colors ? colors[j * 4 + 3] : 1;
-        instanceU32[w + 20] = entry.index; instanceU32[w + 21] = 0; instanceU32[w + 22] = 0; instanceU32[w + 23] = 0;
+      var transformChange = mesh._gosxTransformChange;
+      var colorChange = mesh._gosxColorChange;
+      var hasChanges = !!(transformChange && Number.isFinite(transformChange.revision)) || !!(colorChange && Number.isFinite(colorChange.revision));
+      var sameSources = entry._fullPacked && entry.transforms === transforms && entry.colors === mesh.colors;
+      var ranges: number[][] = [];
+      function addRange(lo: number, hi: number) {
+        if (!(hi > lo)) return;
+        var at = 0;
+        while (at < ranges.length && ranges[at][1] < lo) at++;
+        var mergedLo = lo, mergedHi = hi, end = at;
+        while (end < ranges.length && ranges[end][0] <= mergedHi) {
+          mergedLo = Math.min(mergedLo, ranges[end][0]);
+          mergedHi = Math.max(mergedHi, ranges[end][1]);
+          end++;
+        }
+        ranges.splice(at, end - at, [mergedLo, mergedHi]);
       }
-      var off = (entry.first + lo) * SCENE_GPU_DRIVEN_INSTANCE_BYTES, bytes = Math.max(0, hi - lo) * SCENE_GPU_DRIVEN_INSTANCE_BYTES;
-      if (bytes > 0) device.queue.writeBuffer(buffers.instances, off, instanceStaging, off, bytes);
-      if (!dirty) mesh._dirtyStart = mesh._dirtyEnd = 0;
+      function addChange(change: any, previousRevision: number) {
+        if (!change || !Number.isFinite(change.revision) || change.revision === previousRevision) return;
+        if (change.full === true || change.baseRevision !== previousRevision) { addRange(0, entry.count); return; }
+        var pairs = change.ranges;
+        if (!Array.isArray(pairs) || pairs.length % 2 !== 0) { addRange(0, entry.count); return; }
+        for (var r = 0; r < pairs.length; r += 2) {
+          var lo = pairs[r], hi = pairs[r + 1];
+          if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo < 0 || hi <= lo || hi > entry.count) { addRange(0, entry.count); return; }
+          addRange(lo, hi);
+        }
+      }
+      if (!sameSources) addRange(0, entry.count);
+      else if (hasChanges) {
+        addChange(transformChange, entry._streamTransformRevision || 0);
+        addChange(colorChange, entry._streamColorRevision || 0);
+        // A legacy revision may coexist with one revisioned attribute; without
+        // metadata its dirty hint remains the only safe partial-update source.
+        if (mesh.transformRevision !== (entry.tRev || 0)) {
+          if (hasRange) addRange(dirtyStart | 0, dirtyEnd | 0); else addRange(0, entry.count);
+        }
+        if (mesh.colorRevision !== (entry.cRev || 0)) {
+          if (hasRange) addRange(dirtyStart | 0, dirtyEnd | 0); else addRange(0, entry.count);
+        }
+      } else if (entry.revision !== (mesh._instanceStreamRevision || 0) || entry.tRev !== (mesh.transformRevision || 0) || entry.cRev !== (mesh.colorRevision || 0)) {
+        if (hasRange) addRange(dirtyStart | 0, dirtyEnd | 0); else addRange(0, entry.count);
+      }
+      for (var span = 0; span < ranges.length; span++) {
+        var lo = ranges[span][0], hi = ranges[span][1];
+        for (var j = lo; j < hi; j++) {
+          var w = (entry.first + j) * 24, t = j * 16;
+          for (var k = 0; k < 16; k++) instanceF32[w + k] = transforms[t + k];
+          instanceF32[w + 16] = colors ? colors[j * 4] : 1; instanceF32[w + 17] = colors ? colors[j * 4 + 1] : 1;
+          instanceF32[w + 18] = colors ? colors[j * 4 + 2] : 1; instanceF32[w + 19] = colors ? colors[j * 4 + 3] : 1;
+          instanceU32[w + 20] = entry.index; instanceU32[w + 21] = 0; instanceU32[w + 22] = 0; instanceU32[w + 23] = 0;
+        }
+        var off = (entry.first + lo) * SCENE_GPU_DRIVEN_INSTANCE_BYTES;
+        var bytes = (hi - lo) * SCENE_GPU_DRIVEN_INSTANCE_BYTES;
+        if (bytes > 0) device.queue.writeBuffer(buffers.instances, off, instanceStaging, off, bytes);
+        counters.uploads += 1; counters.uploadedBytes += bytes;
+      }
       entry._fullPacked = true;
       entry.transforms = transforms; entry.colors = mesh.colors;
       entry.revision = mesh._instanceStreamRevision || 0; entry.tRev = mesh.transformRevision || 0; entry.cRev = mesh.colorRevision || 0;
-      counters.uploads += 1; counters.uploadedBytes += bytes;
+      entry._streamTransformRevision = transformChange && Number.isFinite(transformChange.revision) ? transformChange.revision : 0;
+      entry._streamColorRevision = colorChange && Number.isFinite(colorChange.revision) ? colorChange.revision : 0;
     }
 
     function resetVisibility() {

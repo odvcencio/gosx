@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"io"
 	"time"
 )
 
@@ -297,8 +299,8 @@ type Relay[I any] struct {
 	k     int64
 	now   time.Duration
 
-	log     [2][]byte // encoded inputs, isz bytes per frame
-	logN    [2]int64
+	log     [2][]byte // full-history mode: encoded inputs, isz bytes per frame
+	logN    [2]int64  // absolute, never-rebased frame counts
 	first   [2]time.Duration
 	hasLog  [2]bool
 	delay   [2]int
@@ -309,7 +311,11 @@ type Relay[I any] struct {
 	simFrame int64
 	cps      [relayCPSlots]relayCP
 	checks   []ReplayCheck
+	checkN   int64
 	reported [2][relayCPSlots]relayRep
+
+	history    *relayHistory
+	historyErr error
 
 	confirmedAt relayWindow
 	confN       int64
@@ -344,8 +350,329 @@ type Relay[I any] struct {
 	cmp       []byte
 }
 
-// NewRelay validates cfg and returns a Relay.
+type RelayHistoryOptions struct {
+	// HotFrames is the fixed number of frames retained in RAM. Zero chooses
+	// the minimum required by the relay's configured network and spectator windows.
+	HotFrames int
+	// MaxArchiveBytes bounds this relay's use of Archive.
+	MaxArchiveBytes int64
+	// Archive is caller-owned and must remain available for the match lifetime.
+	Archive ReplayArchive
+}
+
+type relayHistory struct {
+	archive       ReplayArchive
+	maxBytes      int64
+	frameCapacity int64
+	hotFrames     int
+	hot           [2][]byte
+	frames        [2][]int64
+	readBuf       []byte
+	replayPair    []byte
+}
+
+func checkedMulInt64(a, b int64) (int64, bool) {
+	if a < 0 || b < 0 || (a != 0 && b > int64(^uint64(0)>>1)/a) {
+		return 0, false
+	}
+	return a * b, true
+}
+
+func checkedAddInt(a, b int) (int, bool) {
+	maxInt := int(^uint(0) >> 1)
+	if a < 0 || b < 0 || a > maxInt-b {
+		return 0, false
+	}
+	return a + b, true
+}
+
+func ceilFrames(d, frame time.Duration) (int64, bool) {
+	if d < 0 || frame <= 0 {
+		return 0, false
+	}
+	n := int64(d / frame)
+	if d%frame != 0 {
+		if n == int64(^uint64(0)>>1) {
+			return 0, false
+		}
+		n++
+	}
+	return n, true
+}
+
+func historyHotFrames[I any](cfg RelayConfig[I], isz int) (int, bool) {
+	grace, ok := ceilFrames(cfg.AckLagGrace, cfg.FrameDuration)
+	if !ok {
+		return 0, false
+	}
+	spectator, ok := ceilFrames(cfg.SpectatorDelay, cfg.FrameDuration)
+	if !ok {
+		return 0, false
+	}
+	values := []int{cfg.PredictionWindow, cfg.MaxInputDelay, cfg.InputSlack, cfg.CatchUpPerTick, maxEntries(isz)}
+	total := 1
+	for _, n := range values {
+		var good bool
+		total, good = checkedAddInt(total, n)
+		if !good {
+			return 0, false
+		}
+	}
+	ackLimit := int64(cfg.PredictionWindow) + int64(cfg.MaxInputDelay) + int64(cfg.AckLagSlack)
+	if ackLimit < 0 || ackLimit > int64(^uint(0)>>1) {
+		return 0, false
+	}
+	for _, n := range []int64{ackLimit, grace, spectator} {
+		if n > int64(^uint(0)>>1) {
+			return 0, false
+		}
+		var good bool
+		total, good = checkedAddInt(total, int(n))
+		if !good {
+			return 0, false
+		}
+	}
+	return total, true
+}
+
+func (r *Relay[I]) inputOffset(p int, f int64) (int64, bool) {
+	h := r.history
+	if h == nil || p < 0 || p > 1 || f < 0 || f >= h.frameCapacity {
+		return 0, false
+	}
+	stride, ok := checkedMulInt64(h.frameCapacity, int64(r.isz))
+	if !ok {
+		return 0, false
+	}
+	base, ok := checkedMulInt64(int64(p), stride)
+	if !ok {
+		return 0, false
+	}
+	at, ok := checkedMulInt64(f, int64(r.isz))
+	if !ok || at > h.maxBytes-base {
+		return 0, false
+	}
+	return base + at, true
+}
+
+func (r *Relay[I]) pairOffset(f int64) (int64, bool) {
+	h := r.history
+	if h == nil || f < 0 || f >= h.frameCapacity {
+		return 0, false
+	}
+	stride, ok := checkedMulInt64(h.frameCapacity, int64(2*r.isz))
+	if !ok {
+		return 0, false
+	}
+	base := stride
+	at, ok := checkedMulInt64(f, int64(2*r.isz))
+	if !ok || base > h.maxBytes-at || at > h.maxBytes-base || stride > h.maxBytes-base-at {
+		return 0, false
+	}
+	return base + at, true
+}
+
+func (r *Relay[I]) checkOffset(n int64) int64 {
+	if r.history == nil || n < 0 {
+		return -1
+	}
+	pairBytes, ok := checkedMulInt64(int64(r.isz), 2)
+	if !ok {
+		return -1
+	}
+	stride, ok := checkedMulInt64(r.history.frameCapacity, pairBytes)
+	if !ok {
+		return -1
+	}
+	base, ok := checkedMulInt64(stride, 2)
+	if !ok || base > r.history.maxBytes {
+		return -1
+	}
+	checks, ok := checkedMulInt64(n, 12)
+	if !ok || checks > r.history.maxBytes-base-12 {
+		return -1
+	}
+	return base + checks
+}
+
+func (r *Relay[I]) writeArchive(off int64, b []byte) error {
+	if r.history == nil || off < 0 || int64(len(b)) > r.history.maxBytes-off {
+		return errors.New("netplay: relay history archive exhausted")
+	}
+	n, err := r.history.archive.WriteAt(b, off)
+	if n != len(b) {
+		if err == nil {
+			err = io.ErrShortWrite
+		}
+		return fmt.Errorf("netplay: relay history archive short write: %w", err)
+	}
+	if err != nil {
+		return fmt.Errorf("netplay: relay history archive write: %w", err)
+	}
+	return nil
+}
+
+func (r *Relay[I]) readArchive(off int64, b []byte) error {
+	if r.history == nil || off < 0 || int64(len(b)) > r.history.maxBytes-off {
+		return errors.New("netplay: relay history archive exhausted")
+	}
+	n, err := r.history.archive.ReadAt(b, off)
+	if n != len(b) {
+		if err == nil || err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+		return fmt.Errorf("netplay: relay history archive short read: %w", err)
+	}
+	if err != nil {
+		return fmt.Errorf("netplay: relay history archive read: %w", err)
+	}
+	return nil
+}
+
+func (r *Relay[I]) inputAt(p int, f int64) ([]byte, error) {
+	if p < 0 || p > 1 || f < 0 || f >= r.logN[p] {
+		return nil, errors.New("netplay: relay input frame unavailable")
+	}
+	if r.history == nil {
+		o := f * int64(r.isz)
+		return r.log[p][o : o+int64(r.isz)], nil
+	}
+	h := r.history
+	slot := int(f % int64(h.hotFrames))
+	if h.frames[p][slot] == f {
+		o := slot * r.isz
+		return h.hot[p][o : o+r.isz], nil
+	}
+	off, ok := r.inputOffset(p, f)
+	if !ok {
+		return nil, errors.New("netplay: relay history input offset overflow")
+	}
+	if err := r.readArchive(off, h.readBuf); err != nil {
+		r.setHistoryError(err)
+		return nil, err
+	}
+	return h.readBuf, nil
+}
+
+func (r *Relay[I]) storeInput(p int, f int64, input []byte) error {
+	h := r.history
+	if h == nil || len(input) != r.isz {
+		return errors.New("netplay: invalid relay history input")
+	}
+	off, ok := r.inputOffset(p, f)
+	if !ok {
+		return errors.New("netplay: relay history archive exhausted")
+	}
+	if err := r.writeArchive(off, input); err != nil {
+		r.setHistoryError(err)
+		return err
+	}
+	slot := int(f % int64(h.hotFrames))
+	o := slot * r.isz
+	copy(h.hot[p][o:o+r.isz], input)
+	h.frames[p][slot] = f
+	return nil
+}
+
+func (r *Relay[I]) persistConfirmed(confirmed int64) error {
+	if r.history == nil {
+		r.confN = confirmed
+		return nil
+	}
+	h := r.history
+	for f := r.confN; f < confirmed; f++ {
+		a, err := r.inputAt(0, f)
+		if err != nil {
+			return err
+		}
+		copy(h.replayPair[:r.isz], a)
+		b, err := r.inputAt(1, f)
+		if err != nil {
+			return err
+		}
+		copy(h.replayPair[r.isz:], b)
+		off, ok := r.pairOffset(f)
+		if !ok {
+			return errors.New("netplay: relay history archive exhausted")
+		}
+		if err := r.writeArchive(off, h.replayPair); err != nil {
+			return err
+		}
+	}
+	r.confN = confirmed
+	return nil
+}
+
+// HistoryError reports the first archive failure encountered by a bounded relay.
+func (r *Relay[I]) HistoryError() error { return r.historyErr }
+
+func (r *Relay[I]) setHistoryError(err error) {
+	if err != nil && r.historyErr == nil {
+		r.historyErr = err
+	}
+}
+
 func NewRelay[I any](cfg RelayConfig[I]) (*Relay[I], error) {
+	return newRelay(cfg)
+}
+
+// NewRelayWithHistory creates a relay whose fixed-size hot input ring is
+// backed by the caller-owned archive. The archive layout is private to this
+// implementation and is not a replay file; use WriteReplay to export v1.
+func NewRelayWithHistory[I any](cfg RelayConfig[I], options RelayHistoryOptions) (*Relay[I], error) {
+	r, err := newRelay(cfg)
+	if err != nil {
+		return nil, err
+	}
+	if options.Archive == nil || options.MaxArchiveBytes <= 0 {
+		return nil, errors.New("netplay: history archive and positive MaxArchiveBytes are required")
+	}
+	if r.isz <= 0 || r.isz > 65535 || r.cfg.ChecksumInterval <= 0 || r.cfg.ChecksumInterval > 65535 {
+		return nil, errors.New("netplay: invalid history input size or checksum interval")
+	}
+	if r.cfg.CatchUpPerTick <= 0 || r.cfg.PredictionWindow < 0 || r.cfg.MaxInputDelay < 0 || r.cfg.InputSlack < 0 || r.cfg.AckLagSlack < 0 {
+		return nil, errors.New("netplay: invalid history window configuration")
+	}
+	pairBytes, ok := checkedMulInt64(int64(r.isz), 2)
+	if !ok || pairBytes > (int64(^uint64(0)>>1)-12)/2 {
+		return nil, errors.New("netplay: history size overflow")
+	}
+	frameStride := 2*pairBytes + 12
+	frameCapacity := options.MaxArchiveBytes / frameStride
+	if frameCapacity < 1 || frameCapacity > int64(^uint64(0)>>1)/pairBytes {
+		return nil, errors.New("netplay: archive is too small or too large")
+	}
+	need, ok := historyHotFrames(r.cfg, r.isz)
+	if !ok {
+		return nil, errors.New("netplay: history hot window overflow")
+	}
+	hotFrames := options.HotFrames
+	if hotFrames == 0 {
+		hotFrames = need
+	}
+	if hotFrames < need {
+		return nil, errors.New("netplay: HotFrames does not cover the configured relay window")
+	}
+	if hotFrames <= 0 || hotFrames > int(^uint(0)>>1)/r.isz {
+		return nil, errors.New("netplay: hot history size overflow")
+	}
+	h := &relayHistory{
+		archive: options.Archive, maxBytes: options.MaxArchiveBytes,
+		frameCapacity: frameCapacity, hotFrames: hotFrames,
+		readBuf: make([]byte, r.isz), replayPair: make([]byte, int(pairBytes)),
+	}
+	for p := 0; p < 2; p++ {
+		h.hot[p] = make([]byte, hotFrames*r.isz)
+		h.frames[p] = make([]int64, hotFrames)
+		for i := range h.frames[p] {
+			h.frames[p][i] = -1
+		}
+	}
+	r.history = h
+	return r, nil
+}
+
+func newRelay[I any](cfg RelayConfig[I]) (*Relay[I], error) {
 	if cfg.NewGame == nil || cfg.Codec == nil || cfg.Peers[0] == nil || cfg.Peers[1] == nil {
 		return nil, errors.New("netplay: NewGame, Codec and both Peers are required")
 	}
@@ -396,10 +723,14 @@ func NewRelay[I any](cfg RelayConfig[I]) (*Relay[I], error) {
 	if cfg.EndRepeats == 0 {
 		cfg.EndRepeats = 20
 	}
+	isz := cfg.Codec.Size()
+	if isz <= 0 {
+		return nil, errors.New("netplay: Codec.Size must be positive")
+	}
 	r := &Relay[I]{
-		cfg: cfg, codec: cfg.Codec, isz: cfg.Codec.Size(), tag: idTag(&cfg.Identity),
+		cfg: cfg, codec: cfg.Codec, isz: isz, tag: idTag(&cfg.Identity),
 		k: int64(cfg.ChecksumInterval), game: cfg.NewGame(), inputs: make([]I, 2),
-		cmp: make([]byte, cfg.Codec.Size()),
+		cmp: make([]byte, isz),
 	}
 	return r, nil
 }
@@ -547,7 +878,13 @@ func (r *Relay[I]) handleInput(p int, pk *inputPkt) {
 		r.violate(p, ViolationNoResend, start)
 		trust = false
 	}
+	if r.historyErr != nil {
+		return
+	}
 	r.logInputs(p, pk)
+	if r.historyErr != nil {
+		return
+	}
 	if trust {
 		r.noteAck(p, ack)
 	} else {
@@ -619,6 +956,9 @@ func (r *Relay[I]) measureLag(p int) {
 // reports and ack, and p's logged inputs from the other player's validated
 // ack on.
 func (r *Relay[I]) forward(p int, pk *inputPkt) {
+	if r.historyErr != nil {
+		return
+	}
 	q := 1 - p
 	start := r.ack[q]
 	count := r.logN[p] - start
@@ -637,7 +977,13 @@ func (r *Relay[I]) forward(p int, pk *inputPkt) {
 	le.PutUint32(b[offStart:], uint32(start))
 	le.PutUint16(b[offCount:], uint16(count))
 	b = b[:inputHdr+int(count)*r.isz]
-	copy(b[inputHdr:], r.log[p][start*int64(r.isz):(start+count)*int64(r.isz)])
+	for i := int64(0); i < count; i++ {
+		input, err := r.inputAt(p, start+i)
+		if err != nil {
+			return
+		}
+		copy(b[inputHdr+int(i)*r.isz:], input)
+	}
 	b[offNSums] = byte(pk.nsums)
 	for i := 0; i < pk.nsums; i++ {
 		o := len(b)
@@ -681,6 +1027,9 @@ func (r *Relay[I]) updateGaps() {
 // logInputs records first-seen entries. Duplicate entries for frames the
 // relay already holds are dropped from the log only, never from forwarding.
 func (r *Relay[I]) logInputs(p int, pk *inputPkt) {
+	if r.historyErr != nil {
+		return
+	}
 	q := 1 - p
 	before := r.logN[p]
 	for i := 0; i < pk.count; i++ {
@@ -689,22 +1038,28 @@ func (r *Relay[I]) logInputs(p int, pk *inputPkt) {
 		switch {
 		case f < r.logN[p]:
 			r.players[p].DuplicateEntries++
-			if !bytes.Equal(r.log[p][f*int64(r.isz):(f+1)*int64(r.isz)], raw) {
+			old, err := r.inputAt(p, f)
+			if err != nil {
+				return
+			}
+			if !bytes.Equal(old, raw) {
 				r.players[p].ConflictingEntries++
 				r.violate(p, ViolationConflict, f)
 			}
 		case f == r.logN[p]:
+			if r.history != nil {
+				if err := r.storeInput(p, f, raw); err != nil {
+					return
+				}
+			} else {
+				r.log[p] = append(r.log[p], raw...)
+			}
 			if !r.hasLog[p] {
 				r.hasLog[p], r.first[p] = true, r.now
 			}
-			r.log[p] = append(r.log[p], raw...)
 			r.logN[p]++
 			pr := &r.players[p]
 			if r.behind[p] {
-				// This player was behind at the end of the previous Tick
-				// (the other log was longer), so the time since the later of
-				// that moment and its last log growth is time it held the
-				// match back. Both players are judged on that same snapshot.
 				since := r.behindSince[p]
 				if pr.LastLogAt > since {
 					since = pr.LastLogAt
@@ -728,8 +1083,11 @@ func (r *Relay[I]) logInputs(p int, pk *inputPkt) {
 	if r.logN[p] != before {
 		r.logAt[p].record(r.now, r.logN[p])
 		if confirmed := min(r.logN[0], r.logN[1]); confirmed > r.confN {
-			r.confN = confirmed
-			r.confirmedAt.record(r.now, confirmed)
+			if err := r.persistConfirmed(confirmed); err != nil {
+				r.setHistoryError(err)
+				return
+			}
+			r.confirmedAt.record(r.now, r.confN)
 		}
 	}
 }
@@ -768,18 +1126,32 @@ func (r *Relay[I]) onReport(p int, f int64, sum uint64, epoch uint8) {
 
 // simulate steps the native copy over confirmed frames, within the budget.
 func (r *Relay[I]) simulate() {
+	if r.historyErr != nil {
+		return
+	}
 	confirmed := r.logN[0]
 	if r.logN[1] < confirmed {
 		confirmed = r.logN[1]
 	}
 	for n := 0; n < r.cfg.CatchUpPerTick && r.simFrame < confirmed; n++ {
 		f := r.simFrame
-		r.inputs[0] = r.codec.Get(r.log[0][f*int64(r.isz):])
-		r.inputs[1] = r.codec.Get(r.log[1][f*int64(r.isz):])
+		a, err := r.inputAt(0, f)
+		if err != nil {
+			return
+		}
+		r.inputs[0] = r.codec.Get(a)
+		b, err := r.inputAt(1, f)
+		if err != nil {
+			return
+		}
+		r.inputs[1] = r.codec.Get(b)
 		r.game.Step(r.inputs)
 		r.simFrame++
 		if r.simFrame%r.k == 0 {
 			r.saveCP(r.simFrame)
+			if r.historyErr != nil {
+				return
+			}
 		}
 		if r.ended {
 			return
@@ -788,10 +1160,30 @@ func (r *Relay[I]) simulate() {
 }
 
 func (r *Relay[I]) saveCP(f int64) {
+	if r.historyErr != nil {
+		return
+	}
 	c := &r.cps[(f/r.k)%relayCPSlots]
 	c.blob = r.game.Save(c.blob[:0])
-	c.frame, c.sum, c.valid = f, Checksum(c.blob), true
-	r.checks = append(r.checks, ReplayCheck{Frame: uint32(f), Sum: c.sum})
+	sum := Checksum(c.blob)
+	if r.history != nil {
+		var record [12]byte
+		binary.LittleEndian.PutUint32(record[:4], uint32(f))
+		binary.LittleEndian.PutUint64(record[4:], sum)
+		off := r.checkOffset(r.checkN)
+		if off < 0 {
+			r.setHistoryError(errors.New("netplay: relay history archive exhausted"))
+			return
+		}
+		if err := r.writeArchive(off, record[:]); err != nil {
+			r.setHistoryError(err)
+			return
+		}
+	} else {
+		r.checks = append(r.checks, ReplayCheck{Frame: uint32(f), Sum: sum})
+	}
+	r.checkN++
+	c.frame, c.sum, c.valid = f, sum, true
 	r.judge(0, f)
 	r.judge(1, f)
 }
@@ -895,6 +1287,9 @@ func (r *Relay[I]) sendResyncs() {
 }
 
 func (r *Relay[I]) serveSpectators() {
+	if r.historyErr != nil {
+		return
+	}
 	r.specVis = r.confirmedAt.advance(r.now, r.cfg.SpectatorDelay)
 	per := (MaxPacketSize - specMaxHdr) / (2 * r.isz)
 	for _, s := range r.specs {
@@ -910,7 +1305,6 @@ func (r *Relay[I]) serveSpectators() {
 		if s.next >= r.specVis || (s.sent && r.now-s.last < r.cfg.FrameDuration) {
 			continue
 		}
-		s.sent, s.last = true, r.now
 		count := int(r.specVis - s.next)
 		if count > per {
 			count = per
@@ -921,16 +1315,26 @@ func (r *Relay[I]) serveSpectators() {
 		binary.LittleEndian.PutUint32(b[10:], uint32(s.next))
 		binary.LittleEndian.PutUint16(b[14:], uint16(count))
 		for i := 0; i < count; i++ {
-			f := (s.next + int64(i)) * int64(r.isz)
+			frame := s.next + int64(i)
 			o := specMaxHdr + i*2*r.isz
-			copy(b[o:], r.log[0][f:f+int64(r.isz)])
-			copy(b[o+r.isz:], r.log[1][f:f+int64(r.isz)])
+			a, err := r.inputAt(0, frame)
+			if err != nil {
+				return
+			}
+			copy(b[o:o+r.isz], a)
+			bb, err := r.inputAt(1, frame)
+			if err != nil {
+				return
+			}
+			copy(b[o+r.isz:o+2*r.isz], bb)
 		}
-		_ = s.tr.Send(b)
+		if err := s.tr.Send(b); err != nil {
+			return
+		}
+		s.sent, s.last = true, r.now
 	}
 }
 
-// Report returns the match report so far.
 func (r *Relay[I]) Report() MatchReport {
 	rep := MatchReport{
 		Identity: r.cfg.Identity, ConfirmedFrames: r.confN, VerifiedFrames: r.simFrame,
@@ -953,19 +1357,166 @@ func (r *Relay[I]) Report() MatchReport {
 
 // Replay builds a replay of the confirmed frames logged so far.
 func (r *Relay[I]) Replay() *Replay {
-	n := int(r.confN)
-	rp := &Replay{Identity: r.cfg.Identity, InputSize: r.isz, Interval: int(r.k), Frames: n,
-		Inputs: make([]byte, 0, n*2*r.isz)}
-	for f := 0; f < n; f++ {
-		rp.Inputs = append(rp.Inputs, r.log[0][f*r.isz:(f+1)*r.isz]...)
-		rp.Inputs = append(rp.Inputs, r.log[1][f*r.isz:(f+1)*r.isz]...)
+	rp, _ := r.replay()
+	return rp
+}
+
+// WriteReplay exports the confirmed match without constructing an in-memory Replay.
+func (r *Relay[I]) WriteReplay(w io.Writer) error {
+	if w == nil {
+		return errors.New("netplay: nil replay writer")
 	}
-	for _, c := range r.checks {
-		if int(c.Frame) <= n {
-			rp.Checks = append(rp.Checks, c)
+	return r.writeReplay(w)
+}
+
+func (r *Relay[I]) replay() (*Replay, error) {
+	if r.historyErr != nil {
+		return nil, r.historyErr
+	}
+	if r.isz <= 0 || r.isz > 65535 || r.k <= 0 || r.k > 65535 || r.confN < 0 ||
+		uint64(r.confN) > uint64(^uint32(0)) || r.checkN < 0 || uint64(r.checkN) > uint64(^uint32(0)) || r.checkN > int64(maxIntValue()) {
+		return nil, ErrReplayFormat
+	}
+	inputBytes, ok := checkedReplayMul(uint64(r.confN), uint64(2)*uint64(r.isz))
+	if !ok || inputBytes > uint64(maxIntValue()) {
+		return nil, ErrReplayFormat
+	}
+	if r.history == nil && (r.confN > int64(len(r.log[0])/r.isz) || r.confN > int64(len(r.log[1])/r.isz) || r.checkN > int64(len(r.checks))) {
+		return nil, ErrReplayFormat
+	}
+	rp := &Replay{Identity: r.cfg.Identity, InputSize: r.isz, Interval: int(r.k), Frames: int(r.confN), Inputs: make([]byte, int(inputBytes)), Checks: make([]ReplayCheck, int(r.checkN))}
+	for f := int64(0); f < r.confN; f++ {
+		o := int(f) * 2 * r.isz
+		if r.history != nil {
+			off, valid := r.pairOffset(f)
+			if !valid {
+				return nil, ErrReplayFormat
+			}
+			if err := r.readArchive(off, r.history.replayPair); err != nil {
+				r.setHistoryError(err)
+				return nil, err
+			}
+			copy(rp.Inputs[o:o+2*r.isz], r.history.replayPair)
+		} else {
+			for p := 0; p < 2; p++ {
+				start := f * int64(r.isz)
+				copy(rp.Inputs[o+p*r.isz:o+(p+1)*r.isz], r.log[p][start:start+int64(r.isz)])
+			}
 		}
 	}
-	return rp
+	for i := range rp.Checks {
+		if r.history == nil {
+			rp.Checks[i] = r.checks[i]
+			continue
+		}
+		var rec [12]byte
+		off := r.checkOffset(int64(i))
+		if off < 0 {
+			return nil, ErrReplayFormat
+		}
+		if err := r.readArchive(off, rec[:]); err != nil {
+			r.setHistoryError(err)
+			return nil, err
+		}
+		rp.Checks[i] = ReplayCheck{Frame: binary.LittleEndian.Uint32(rec[:4]), Sum: binary.LittleEndian.Uint64(rec[4:])}
+	}
+	return rp, nil
+}
+
+func (r *Relay[I]) writeReplay(w io.Writer) error {
+	if r.historyErr != nil {
+		return r.historyErr
+	}
+	if r.isz <= 0 || r.isz > 65535 || r.k <= 0 || r.k > 65535 ||
+		r.confN < 0 || uint64(r.confN) > uint64(^uint32(0)) ||
+		r.checkN < 0 || uint64(r.checkN) > uint64(^uint32(0)) || r.checkN > int64(maxIntValue()) {
+		return ErrReplayFormat
+	}
+	if r.history == nil && (r.confN > int64(len(r.log[0])/r.isz) || r.confN > int64(len(r.log[1])/r.isz) || r.checkN > int64(len(r.checks))) {
+		return ErrReplayFormat
+	}
+	var header [replayHdr]byte
+	copy(header[:], replayMagic)
+	le := binary.LittleEndian
+	le.PutUint16(header[8:], replayVersion)
+	le.PutUint16(header[10:], 0)
+	copy(header[12:44], r.cfg.Identity[:])
+	le.PutUint16(header[44:], uint16(r.isz))
+	le.PutUint16(header[46:], uint16(r.k))
+	le.PutUint32(header[48:], uint32(r.confN))
+	le.PutUint32(header[52:], uint32(r.checkN))
+	sum := uint64(14695981039346656037)
+	if err := writeReplayPart(w, &sum, header[:], true); err != nil {
+		return err
+	}
+	for f := int64(0); f < r.confN; f++ {
+		if r.history != nil {
+			off, ok := r.pairOffset(f)
+			if !ok {
+				return ErrReplayFormat
+			}
+			if err := r.readArchive(off, r.history.replayPair); err != nil {
+				r.setHistoryError(err)
+				return err
+			}
+			if err := writeReplayPart(w, &sum, r.history.replayPair, true); err != nil {
+				return err
+			}
+		} else {
+			o := f * int64(r.isz)
+			for p := 0; p < 2; p++ {
+				if err := writeReplayPart(w, &sum, r.log[p][o:o+int64(r.isz)], true); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for i := int64(0); i < r.checkN; i++ {
+		var record [12]byte
+		if r.history != nil {
+			off := r.checkOffset(i)
+			if off < 0 {
+				return ErrReplayFormat
+			}
+			if err := r.readArchive(off, record[:]); err != nil {
+				r.setHistoryError(err)
+				return err
+			}
+		} else {
+			c := r.checks[i]
+			le.PutUint32(record[:4], c.Frame)
+			le.PutUint64(record[4:], c.Sum)
+		}
+		if err := writeReplayPart(w, &sum, record[:], true); err != nil {
+			return err
+		}
+	}
+	var trailer [8]byte
+	le.PutUint64(trailer[:], sum)
+	return writeReplayPart(w, nil, trailer[:], false)
+}
+
+func writeReplayPart(w io.Writer, sum *uint64, p []byte, hash bool) error {
+	for len(p) != 0 {
+		n, err := w.Write(p)
+		if n < 0 || n > len(p) {
+			return errors.New("netplay: replay writer returned an invalid byte count")
+		}
+		if hash {
+			for _, b := range p[:n] {
+				*sum ^= uint64(b)
+				*sum *= 1099511628211
+			}
+		}
+		p = p[n:]
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+	}
+	return nil
 }
 
 // ---- spectator ----

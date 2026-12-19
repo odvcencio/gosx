@@ -151,9 +151,157 @@
     scenePBRNotifyTextureSettled(record);
   }
 
+  function scenePBRBasisTargets(gl: any) {
+    const targetCache = scenePBRBasisTargets as any;
+    if (gl._gosxBasisContextID == null) {
+      targetCache.contextCounter = (targetCache.contextCounter || 0) + 1;
+      gl._gosxBasisContextID = targetCache.contextCounter;
+    }
+    if (!gl._gosxBasisTargets) {
+      var extensions: any = {
+        bc7: "EXT_texture_compression_bptc",
+        astc4x4: "WEBGL_compressed_texture_astc",
+        etc2rgba: "WEBGL_compressed_texture_etc",
+      };
+      var supported: string[] = [];
+      Object.keys(extensions).forEach(function(target: any) {
+        try {
+          if (typeof gl.getExtension === "function" && gl.getExtension(extensions[target])) supported.push(target);
+        } catch (_error) {}
+      });
+      gl._gosxBasisTargets = supported;
+    }
+    return gl._gosxBasisTargets as string[];
+  }
+
+  function scenePBRBasisPNGFallback(gl: any, record: any, cause: any) {
+    const basisKey = Symbol.for("gosx.scene3d.gltf.basis.v1");
+    if (record.basisFallbackAttempted) {
+      scenePBRNotifyTextureSettled(record, record.src, cause || "Basis PNG fallback was already attempted");
+      return;
+    }
+    record.basisFallbackAttempted = true;
+    record.loaded = false;
+    record.failed = false;
+    var source = record.descriptor[basisKey];
+    if (!source || typeof source.fallbackPNG !== "function") {
+      scenePBRNotifyTextureSettled(record, record.src, cause || "Basis PNG fallback is unavailable");
+      return;
+    }
+    Promise.resolve().then(function() { return source.fallbackPNG(); }).then(function(buffer: ArrayBuffer) {
+      if (!scenePBRTextureLive(record)) return;
+      var win: any = typeof window !== "undefined" ? window : {};
+      if (typeof win.Image !== "function" || typeof win.Blob !== "function" || !win.URL || typeof win.URL.createObjectURL !== "function") {
+        throw new Error("this browser cannot decode the Basis PNG fallback");
+      }
+      var image = new win.Image();
+      var objectURL = win.URL.createObjectURL(new win.Blob([buffer], { type: "image/png" }));
+      var revoke = function() {
+        try { win.URL.revokeObjectURL(objectURL); } catch (_error) {}
+      };
+      record.image = image;
+      image.onload = function() {
+        revoke();
+        if (record.image !== image || !scenePBRTextureLive(record)) return;
+        record.basisFallback = true;
+        scenePBRUploadImageTexture(gl, record, image);
+      };
+      image.onerror = function() {
+        revoke();
+        if (record.image !== image || !scenePBRTextureLive(record)) return;
+        scenePBRNotifyTextureSettled(record, record.src, "Basis PNG fallback could not be decoded");
+      };
+      image.crossOrigin = "anonymous";
+      image.src = objectURL;
+    }).catch(function(error: any) {
+      if (scenePBRTextureLive(record)) scenePBRNotifyTextureSettled(record, record.src, error || cause);
+    });
+  }
+
+  function scenePBRUploadBasisTexture(gl: any, record: any) {
+    const basisKey = Symbol.for("gosx.scene3d.gltf.basis.v1");
+    var source = record.descriptor[basisKey];
+    var ktx2 = scenePBRKTX2API();
+    var targets = scenePBRBasisTargets(gl);
+    var lastError: any = new Error("no supported Basis texture target");
+    if (!ktx2 || typeof ktx2.formatInfo !== "function" || typeof ktx2.uploadWebGL2 !== "function") {
+      scenePBRBasisPNGFallback(gl, record, "the KTX2 WebGL2 uploader is unavailable");
+      return;
+    }
+    for (var targetIndex = 0; targetIndex < targets.length; targetIndex++) {
+      if (!scenePBRTextureLive(record)) return;
+      var target = targets[targetIndex];
+      var vkFormat = target === "bc7" ? (record.descriptor.colorSpace === "srgb" ? 146 : 145)
+        : target === "astc4x4" ? (record.descriptor.colorSpace === "srgb" ? 158 : 157)
+          : (record.descriptor.colorSpace === "srgb" ? 152 : 151);
+      var candidate: any = null;
+      try {
+        if (!source || !Number.isInteger(source.id) || !Number.isInteger(source.width) || !Number.isInteger(source.height) ||
+            typeof source.blocks !== "function" || !(source.width > 0) || !(source.height > 0) ||
+            !Number.isInteger(source.mipCount) || source.mipCount < 1 ||
+            source.mipCount > Math.floor(Math.log2(Math.max(source.width, source.height))) + 1) {
+          throw new Error("Basis source has invalid dimensions or mip count");
+        }
+        var blocks = source.blocks(target);
+        if (!blocks || blocks.width !== source.width || blocks.height !== source.height ||
+            !Array.isArray(blocks.levels) || blocks.levels.length !== source.mipCount) {
+          throw new Error("Basis transcode returned an incomplete or mismatched level set");
+        }
+        var levels: any[] = [];
+        for (var levelIndex = 0; levelIndex < blocks.levels.length; levelIndex++) {
+          var blockLevel = blocks.levels[levelIndex];
+          var width = Math.max(1, Math.floor(source.width / Math.pow(2, levelIndex)));
+          var height = Math.max(1, Math.floor(source.height / Math.pow(2, levelIndex)));
+          var blockColumns = Math.ceil(width / 4), blockRows = Math.ceil(height / 4);
+          if (!blockLevel || blockLevel.width !== width || blockLevel.height !== height ||
+              blockLevel.blockColumns !== blockColumns || blockLevel.blockRows !== blockRows ||
+              !blockLevel.bytes || blockLevel.bytes.byteLength !== blockColumns * blockRows * 16) {
+            throw new Error("Basis transcode returned an invalid level " + levelIndex);
+          }
+          levels.push({ width: width, height: height, blockColumns: blockColumns,
+            blockRows: blockRows, bytes: blockLevel.bytes });
+        }
+        var image: any = { vkFormat: vkFormat, layout: ktx2.formatInfo(vkFormat),
+          width: source.width, height: source.height, depth: 1, layers: 1, faces: 1,
+          levels: levels, keyValues: {} };
+        candidate = gl.createTexture();
+        if (!candidate) throw new Error("could not allocate a Basis texture");
+        var completeLevels = Math.floor(Math.log2(Math.max(source.width, source.height))) + 1;
+        scenePBRTextureUpload(gl, gl.TEXTURE_2D, function() {
+          ktx2.uploadWebGL2(gl, image, { texture: candidate });
+          var sampler = record.descriptor;
+          var useMipmaps = levels.length > 1 && levels.length === completeLevels;
+          scenePBRTextureParameters(gl, useMipmaps ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR,
+            sampler.wrapS, gl.TEXTURE_2D, gl.LINEAR, sampler.wrapT);
+        });
+        if (!scenePBRTextureLive(record)) {
+          if (typeof gl.deleteTexture === "function") gl.deleteTexture(candidate);
+          return;
+        }
+        var previous = record.texture;
+        record.texture = candidate;
+        candidate = null;
+        if (previous && typeof gl.deleteTexture === "function") gl.deleteTexture(previous);
+        Object.assign(record, { width: source.width, height: source.height, faces: 1,
+          levels: levels.length, vkFormat: vkFormat, target: gl.TEXTURE_2D,
+          keyValues: {}, basis: true, basisTarget: target, loaded: true, failed: false,
+          colorSpace: record.descriptor.colorSpace });
+        scenePBRNotifyTextureSettled(record);
+        return;
+      } catch (error) {
+        lastError = error;
+        if (candidate && typeof gl.deleteTexture === "function") {
+          try { gl.deleteTexture(candidate); } catch (_error) {}
+        }
+      }
+    }
+    scenePBRBasisPNGFallback(gl, record, lastError);
+  }
+
   function scenePBRTextureDescriptor(raw: any, url: any, fallbackRole: any, fallbackColorSpace: any) {
+    const basisKey = Symbol.for("gosx.scene3d.gltf.basis.v1");
     var descriptor = raw && typeof raw === "object" ? raw : {}; const wrap = (value: any) => [33071, 33648, 10497].indexOf(value) >= 0 ? value : ((descriptor.role || fallbackRole) === "normal" ? 10497 : 33071);
-    return {
+    var normalized: any = {
       uri: (typeof sceneTextAtlasURL === "function" ? sceneTextAtlasURL : String)(typeof descriptor.uri === "string" && descriptor.uri.trim() ? descriptor.uri.trim() : String(url || "").trim()),
       role: typeof descriptor.role === "string" ? descriptor.role.trim().toLowerCase() : String(fallbackRole || ""),
       colorSpace: typeof descriptor.colorSpace === "string" && descriptor.colorSpace.trim()
@@ -168,6 +316,8 @@
       wrapS: wrap(descriptor.wrapS),
       wrapT: wrap(descriptor.wrapT),
     };
+    if (basisKey in descriptor) normalized[basisKey] = descriptor[basisKey];
+    return normalized;
   }
 
   function scenePBRTextureCacheKey(descriptor: any) {
@@ -183,12 +333,20 @@
       descriptor.mipLevels,
       descriptor.wrapS,
       descriptor.wrapT,
+      descriptor.basisID == null ? "" : descriptor.basisID,
+      descriptor.basisContextID == null ? "" : descriptor.basisContextID,
+      descriptor.basisTarget || "",
     ].join("\u0000");
   }
 
   function scenePBRStartTextureLoad(gl: any, record: any) {
+    const basisKey = Symbol.for("gosx.scene3d.gltf.basis.v1");
     const key = record.src, target = record.target, texture = record.texture;
     if (scenePBRTextureLooksHDR(key) && scenePBRLoadHDRTexture(gl, key, texture, record)) return;
+    if (record.descriptor[basisKey]) {
+      scenePBRUploadBasisTexture(gl, record);
+      return;
+    }
     if (scenePBRIsKTX2URL(key) && scenePBRKTX2API()) {
       scenePBRUploadKTX2Texture(gl, key, record);
       return;
@@ -214,7 +372,15 @@
   function scenePBRLoadTexture(gl: any, url: any, cache: any, rawDescriptor: any, fallbackRole: any = undefined, fallbackColorSpace: any = undefined, retryFailed = false) {
     if (!cache) return null;
     const textureMap = cache;
+    const basisKey = Symbol.for("gosx.scene3d.gltf.basis.v1");
     var descriptor = scenePBRTextureDescriptor(rawDescriptor, url, fallbackRole, fallbackColorSpace);
+    var basisSource = descriptor[basisKey];
+    if (basisSource) {
+      var availableBasisTargets = scenePBRBasisTargets(gl);
+      descriptor.basisID = basisSource.id;
+      descriptor.basisContextID = gl._gosxBasisContextID;
+      descriptor.basisTarget = availableBasisTargets[0] || "png";
+    }
     const key = descriptor.uri;
     if (!key) {
       return null;
