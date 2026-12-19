@@ -81,6 +81,28 @@ func TestInstancedCullKernel(t *testing.T) {
 					t.Error("wrote past the compacted survivors")
 				}
 			}
+
+			// The browser's contiguous-transform entry must select the same
+			// models while clearing every pick lane, including reused storage.
+			matrices := make([]any, len(tc.models))
+			for i, m := range tc.models {
+				matrices[i] = m
+				output[i] = map[string]any{"model": model(0, 0), "pickData": []float64{1, 2, 3, 4}}
+			}
+			mem.Vars["matrices"] = matrices
+			args[1] = 0
+			if err := eliorun.RunWith(module, "cullMatrices", 128, mem, eliorun.Options{Float32: true}); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(args, []float64{36, float64(len(tc.want)), 7, 9}) {
+				t.Fatalf("matrix indirect args = %v, want %d survivors", args, len(tc.want))
+			}
+			for slot, index := range tc.want {
+				want := map[string]any{"model": tc.models[index], "pickData": []float64{0, 0, 0, 0}}
+				if !reflect.DeepEqual(output[slot], want) {
+					t.Errorf("matrix slot %d = %v, want model %d with zero pick data", slot, output[slot], index)
+				}
+			}
 		})
 	}
 }

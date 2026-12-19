@@ -1482,17 +1482,14 @@
       var sig = (sigFn ? sigFn(mesh) : "") + (useIndexed ? "|idx" : "");
       var existing = drawState.instancedCullSystems.get(meshId);
       if (!existing || existing.signature !== sig) {
-        if (existing && existing.system && typeof existing.system.dispose === "function") {
-          existing.system.dispose();
-        }
-        var newSystem = createCullFn(device, mesh, { fallbackRadius: webGPUInstancedCullRadius(mesh), indexed: useIndexed });
-        drawState.instancedCullSystems.set(meshId, { system: newSystem, signature: sig });
-        existing = drawState.instancedCullSystems.get(meshId);
+        existing?.system?.dispose?.();
+        var system = createCullFn(device, mesh, { fallbackRadius: webGPUInstancedCullRadius(mesh), indexed: useIndexed, matrixInput: !wgsl });
+        existing = { system, signature: sig };
+        systems.set(meshId, existing);
       }
 
-      if (!existing || !existing.system) continue;
-      var sys = existing.system;
-      if (!sys.isReady()) continue;
+      var sys = existing?.system;
+      if (!sys?.isReady()) continue;
 
       // A revision is local to its array. Replacing the array invalidates the records.
       var instanceCount = instancedMeshCount(mesh);
@@ -1510,18 +1507,21 @@
         : existing.uploadedTransforms !== transforms;
       if (transforms && instanceCount > 0 && contentsChanged) {
         var tf = (transforms instanceof Float32Array) ? transforms : new Float32Array(transforms);
-        var recF = existing.recordScratch && existing.recordScratch.length === instanceCount * 20
-          ? existing.recordScratch
-          : new Float32Array(instanceCount * 20); // 20 f32 slots = 80B per record
-        existing.recordScratch = recF;
-        // Keep the four pick lanes clear. A short last matrix is zero-padded.
-        var live = Math.min(instanceCount * 16, tf.length);
-        if (live < instanceCount * 16) recF.fill(0, Math.floor(live / 16) * 20);
-        for (var src = 0, dst = 0; src < live; src += 16, dst += 20) {
-          var end = Math.min(16, live - src);
-          for (var k = 0; k < end; k++) recF[dst + k] = tf[src + k];
+        // Keep spare transforms out of the live buffer binding.
+        var live = instanceCount * 16;
+        if (sys.matrixInput && tf.length >= live) {
+          records = tf.length === live ? tf : tf.subarray(0, live);
+        } else {
+          // Custom kernels retain 80-byte records. Pad a short final matrix with zeros.
+          var stride = sys.matrixInput ? 16 : 20;
+          var recF = existing.recordScratch;
+          if (recF?.length !== instanceCount * stride) existing.recordScratch = recF = new Float32Array(instanceCount * stride);
+          if (tf.length < live) recF.fill(0, Math.floor(tf.length / 16) * stride);
+          for (var src = 0, dst = 0; src < Math.min(live, tf.length); src += 16, dst += stride) {
+            for (var k = 0; k < 16 && src + k < tf.length; k++) recF[dst + k] = tf[src + k];
+          }
+          records = recF;
         }
-        records = recF;
         existing.uploadedTransforms = transforms;
       }
       if (contentsChanged) {

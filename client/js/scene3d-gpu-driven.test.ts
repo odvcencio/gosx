@@ -628,6 +628,10 @@ test("S3D-48: built-in indexed indirect cull uses 20B drawIndexedIndirect while 
     await renderOnce(16);
     await renderOnce(32);
     assert.deepEqual(scans, [256], "only the custom kernel needs a CPU radius bound, once per revision");
+    const inputs = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input");
+    assert.deepEqual(inputs.map((c: any) => c.data.byteLength), [256 * 64, 256 * 80], "built-in uploads matrices and custom uploads records");
+    assert.equal(inputs[0].buffer.size, 320 * 64);
+    assert.equal(inputs[1].buffer.size, 320 * 80);
   } finally {
     api.sceneInstancedMaxTransformScale = maxScale;
   }

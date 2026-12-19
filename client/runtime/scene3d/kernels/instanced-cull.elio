@@ -18,6 +18,10 @@ struct InstanceRecord {
 @group(0) @binding(2) storage read_write output: []InstanceRecord;
 @group(0) @binding(3) storage read_write drawArgs: [4]atomic_u32;
 
+// Browser uploads already contain contiguous model matrices. Keep main's
+// 80-byte input for native rendering and callers with per-instance pick IDs.
+@group(0) @binding(4) storage read matrices: []mat4;
+
 @workgroup(64) kernel main(gid: global_invocation_id) {
   let i = gid.x;
   // Capacity includes spare zero-filled records, which must never survive.
@@ -36,4 +40,25 @@ struct InstanceRecord {
   }
   let slot = atomicAdd(&drawArgs[1], 1u);
   output[slot] = record;
+}
+
+// Match the record kernel's frustum tests, writing zero IDs for matrix-only draws.
+@workgroup(64) kernel cullMatrices(gid: global_invocation_id) {
+  let i = gid.x;
+  // Capacity includes spare zero-filled records, which must never survive.
+  if i >= min(cull.instanceCount, arrayLength(&matrices)) { return; }
+  let m = matrices[i];
+  let center = m[3].xyz;
+  // The Frobenius bound is conservative under shear as well as scaling.
+  let scale = sqrt(dot(m[0].xyz, m[0].xyz) + dot(m[1].xyz, m[1].xyz) + dot(m[2].xyz, m[2].xyz));
+  var radius = cull.radius;
+  if scale > 0.0 { radius = radius * scale; }
+  for (var p: i32 = 0; p < 6; p = p + 1) {
+    let plane = cull.planes[p];
+    let d = dot(plane.xyz, center) + plane.w;
+    if d < -radius { return; }
+  }
+  let slot = atomicAdd(&drawArgs[1], 1u);
+  output[slot].model = m;
+  output[slot].pickData = vec4u(0u);
 }
