@@ -625,12 +625,23 @@ test("S3D-48: built-in indexed indirect cull uses 20B drawIndexedIndirect while 
   };
   try {
     await renderOnce(0);
+    const direct = mainPasses(harness.fake).at(-1);
+    const buffers = harness.fake.state.buffers;
+    const matrices = buffers.find((b: any) => label(b) === "gosx.cull.input");
+    const visible = buffers.find((b: any) => label(b) === "gosx.cull.output");
+    assert.ok(direct.vertexBuffers.some((v: any) => v.buffer === matrices),
+      "the initial direct draw must bind the same matrices as the subsequent cull");
+    assert.ok(!direct.vertexBuffers.some((v: any) => v.buffer === visible), "the first draw cannot read the unfilled output");
+    assert.equal(matrices.size, 256 * 64, "the built-in input holds just the live matrices");
+    assert.equal(visible.size, 256 * 80, "the built-in output cannot exceed the live count");
+    assert.equal(harness.fake.state.writeBufferCalls.filter((c: any) => c.buffer === matrices).length, 1,
+      "the warm-up draw needs initialized transforms");
     await renderOnce(16);
     await renderOnce(32);
     assert.deepEqual(scans, [256], "only the custom kernel needs a CPU radius bound, once per revision");
     const inputs = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input");
     assert.deepEqual(inputs.map((c: any) => c.data.byteLength), [256 * 64, 256 * 80], "built-in uploads matrices and custom uploads records");
-    assert.equal(inputs[0].buffer.size, 320 * 64);
+    assert.equal(inputs[0].buffer, matrices, "pipeline readiness must not cause a second matrix upload");
     assert.equal(inputs[1].buffer.size, 320 * 80);
   } finally {
     api.sceneInstancedMaxTransformScale = maxScale;
@@ -643,5 +654,27 @@ test("S3D-48: built-in indexed indirect cull uses 20B drawIndexedIndirect while 
   assert.ok(main.drawIndexedIndirects[0].indexBuffer, "index buffer is bound before drawIndexedIndirect");
   assert.equal(main.drawIndexedIndirects[0].buffer.size, 20);
   assert.ok(main.drawIndirects.some((d: any) => d.buffer.size === 16), "custom-kernel indexed mesh keeps 16B drawIndirect");
+  harness.renderer.dispose();
+});
+
+test("built-in culling falls back before allocating buffers beyond device limits", async () => {
+  const { harness, api } = await gpuDrivenHarness({});
+  const fake = harness.fake;
+  const before = fake.state.buffers.length;
+  for (const limits of [
+    { maxStorageBufferBindingSize: 257 * 80 - 1 },
+    { maxBufferSize: 257 * 80 - 1 },
+    { maxComputeWorkgroupsPerDimension: 4 },
+  ]) {
+    const device = { ...fake.device, limits };
+    const sys = api.createSceneInstancedCullSystem(device, { id: "large", count: 257 }, { matrixInput: true });
+    assert.equal(sys, null, JSON.stringify(limits));
+    assert.equal(fake.state.buffers.length, before, "an unsupported cull must not partially allocate");
+  }
+  const limits = { maxStorageBufferBindingSize: 257 * 80, maxBufferSize: 257 * 80, maxComputeWorkgroupsPerDimension: 5 };
+  const exact = api.createSceneInstancedCullSystem({ ...fake.device, limits }, { count: 257 }, { matrixInput: true });
+  assert.equal(exact.capacity, 257);
+  assert.equal(exact.outputBuf.size, limits.maxStorageBufferBindingSize);
+  exact.dispose();
   harness.renderer.dispose();
 });

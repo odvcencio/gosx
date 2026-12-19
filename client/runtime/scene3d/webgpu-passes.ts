@@ -1489,7 +1489,7 @@
       }
 
       var sys = existing?.system;
-      if (!sys?.isReady()) continue;
+      if (!sys?.matrixInput && !sys?.isReady()) continue;
 
       // A revision is local to its array. Replacing the array invalidates the records.
       var instanceCount = instancedMeshCount(mesh);
@@ -2033,11 +2033,11 @@
     return host;
   }
 
-  // Share content snapshots or engine-owned revisions across passes.
   function ensureInstancedTransformGPUBuffer(drawState: any, device: any, mesh: any, data: any) {
+    const cull = mesh?.id && drawState.instancedCullSystems?.get(mesh.id);
+    if (cull?.system?.matrixInput && cull.uploadedTransforms === data) return cull.system.inputBuf;
     return wgpuStablePBRAttributeBuffer(drawState.meshState, device, "_gosxWGPUInstanceTransformSnapshot", data, webGPUInstancedCacheOwner(drawState, device, mesh && mesh.id) || mesh, "_gosxWGPUInstanceTransformBuffer", wgpuInstancedOwnedRevision(mesh, "transforms", data));
   }
-
   function ensureInstancedColorGPUBuffer(drawState: any, device: any, mesh: any, data: any) {
     return wgpuStablePBRAttributeBuffer(drawState.meshState, device, "_gosxWGPUInstanceColorSnapshot", data, webGPUInstancedCacheOwner(drawState, device, mesh && mesh.id) || mesh, "_gosxWGPUInstanceColorBuffer", wgpuInstancedOwnedRevision(mesh, "colors", data));
   }

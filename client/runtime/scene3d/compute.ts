@@ -1369,7 +1369,9 @@
     // sized for the real instance count, not 1.
     var instanceCount = sceneNumber(mesh.instanceCount, sceneNumber(mesh.count, 0));
     if (instanceCount <= 0) instanceCount = 1;
-    var capacity = Math.max(32, instanceCount + Math.floor(instanceCount / 4));
+    // The renderer recreates matrix systems on a count change. Each thread
+    // emits at most one survivor, so neither buffer needs growth space.
+    var capacity = matrixInput ? Math.ceil(instanceCount) : Math.max(32, instanceCount + Math.floor(instanceCount / 4));
 
     var disposed = false;
     var ready = false;
@@ -1387,10 +1389,15 @@
     var lastDispatchInstanceCount = -1;
 
     var bufBytes = capacity * INSTANCED_CULL_RECORD_STRIDE;
+    // A direct draw only needs the 64-byte vertex stream. Prefer it when
+    // the larger storage binding or one-dimensional dispatch would fail.
+    if (matrixInput && (bufBytes > device.limits?.maxStorageBufferBindingSize ||
+        bufBytes > device.limits?.maxBufferSize ||
+        Math.ceil(capacity / 64) > device.limits?.maxComputeWorkgroupsPerDimension)) return null;
 
     var inputBuf = device.createBuffer({
       size: capacity * inputStride,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | (matrixInput ? GPUBufferUsage.VERTEX : 0),
       label: "gosx.cull.input",
     });
     var outputBuf = device.createBuffer({
@@ -1518,7 +1525,16 @@
       //   kernel may ignore scale, so the uniform radius carries the bound.
       // Returns true when the dispatch was encoded, false when it was skipped.
       update: function(device: any, encoder: any, planes: any, vertexCount: any, instanceRecords: any, instanceCount: any, options: any) {
-        if (!ready) return false;
+        if (disposed) return false;
+        if (!ready) {
+          // A direct draw can consume the matrix input while the compute
+          // pipeline compiles. The first dispatch reuses that same upload.
+          if (matrixInput && instanceRecords?.byteLength) {
+            device.queue.writeBuffer(inputBuf, 0, instanceRecords);
+            uploadedOnce = true;
+          }
+          return false;
+        }
         var opts = options || {};
         var fingerprint = typeof opts.transformFingerprint === "string" ? opts.transformFingerprint : null;
         var planeKey = scenePlaneFingerprint(planes);
