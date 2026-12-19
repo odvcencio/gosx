@@ -374,8 +374,9 @@ test("instanced detail meshes wait for parallel linking before binding and drawi
   h.raf.flush(32);
   h.setComplete(false);
   assert.doesNotThrow(() => h.renderer.render(bundle, { width: 64, height: 64 }));
-  const program = h.gl.programs.find(program => program.attached.some(shader =>
-    shader.source.includes("DetailResult detailResult = detailApply") && shader.source.includes("a_instanceMatrix")));
+  const program = h.gl.programs.find(program =>
+    program.attached.some(shader => shader.source.includes("DetailResult detailResult = detailApply")) &&
+    program.attached.some(shader => shader.source.includes("a_instanceMatrix")));
   assert.ok(program, "the detailed instanced mesh submits its shader");
   assert.ok(!used.includes(program), "an unfinished detail instanced shader is never bound");
   assert.ok(!draws.includes(program), "an unfinished detail instanced shader never draws");
