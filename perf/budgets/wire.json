@@ -85,7 +85,7 @@
           "imageWireBytes": 13062,
           "inlineScriptBytes": 256,
           "jsWireBytes": 263051,
-          "lazyJsWireBytes": 360273,
+          "lazyJsWireBytes": 360304,
           "requests": 8,
           "totalWireBytes": 315305,
           "wasmWireBytes": 256
