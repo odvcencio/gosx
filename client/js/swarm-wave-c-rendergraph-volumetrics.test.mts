@@ -391,7 +391,33 @@ test("4. Volumetric froxel RenderGraph aliases froxel-raw and froxel-integrated 
   assert.ok(plan.memorySavedBytes > 0);
 });
 
-test("5. Volumetrics clamps NaN/Inf/zero-vector/w=0 inputs on CPU and WGSL shaders", () => {
+test("5. Volumetric cascade splits use practical shadow data, explicit overrides, and linear fallback", () => {
+  const { ctx, device } = loadWaveCContext();
+  const volApi = (ctx.window as any).__gosx_scene3d_volumetrics_wgpu_api;
+  const vol = volApi.createVolumetrics(() => ({ device }), {
+    config: { gridWidth: 8, gridHeight: 8, gridDepth: 8, near: 10, far: 100 },
+  });
+  const extraWrites: number[][] = [];
+  const originalWrite = device.queue.writeBuffer.bind(device.queue);
+  device.queue.writeBuffer = (buffer: any, offset: number, data: any) => {
+    if (offset === 64 * 48) extraWrites.push(Array.from(new Float32Array(data.buffer, data.byteOffset, data.byteLength / 4)));
+    originalWrite(buffer, offset, data);
+  };
+  const slot = new Float32Array(100);
+  slot.set([20, 60, 100], 64);
+  slot[68] = 3;
+
+  vol.update(device.createCommandEncoder({}), { shadowView: {}, shadowSlotData: slot, cascadeSplits: [12, 35, 90] });
+  vol.update(device.createCommandEncoder({}), { shadowView: {}, shadowSlotData: slot });
+  vol.update(device.createCommandEncoder({}), { shadowView: {}, shadowSlotData: slot, cascadeSplits: [12, Number.NaN, 90] });
+
+  const readSplits = (write: number[]) => write.slice(88, 92);
+  assert.deepEqual(readSplits(extraWrites[0]), [12, 35, 90, 100], "explicit practical cascade splits override packed splits");
+  assert.deepEqual(readSplits(extraWrites[1]), [20, 60, 100, 100], "omitted override preserves practical splits packed by the renderer");
+  assert.deepEqual(readSplits(extraWrites[2]), [40, 70, 100, 100], "invalid splits fall back to linear view-depth intervals");
+  vol.dispose();
+});
+test("6. Volumetrics clamps NaN/Inf/zero-vector/w=0 inputs on CPU and WGSL shaders", () => {
   const { ctx, device } = loadWaveCContext();
   const volApi = ctx.window.__gosx_scene3d_volumetrics_wgpu_api;
   assert.ok(!/sign\((farClip|nearClip|wp)\.w\)/.test(volApi.WGSL_FROXEL_INJECT_COMPUTE));

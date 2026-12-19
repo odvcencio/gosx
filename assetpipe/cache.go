@@ -17,8 +17,16 @@ import (
 
 const buildCacheVersion = 1
 
+// BlobStore reads and writes content-addressed build artifact blobs.
+type BlobStore interface {
+	Get(key string) ([]byte, bool, error)
+	Put(key string, data []byte) error
+}
+
 type buildCache struct {
-	dir string
+	dir    string
+	blobs  BlobStore
+	shared bool
 }
 
 type cachedBlobRef struct {
@@ -46,6 +54,10 @@ type cachedModelEntry struct {
 }
 
 func openBuildCache(cacheDir string, disabled bool) *buildCache {
+	return openBuildCacheWithBlobStore(cacheDir, disabled, nil)
+}
+
+func openBuildCacheWithBlobStore(cacheDir string, disabled bool, blobs BlobStore) *buildCache {
 	if disabled {
 		return nil
 	}
@@ -56,7 +68,11 @@ func openBuildCache(cacheDir string, disabled bool) *buildCache {
 	if dir == "" {
 		return nil
 	}
-	return &buildCache{dir: dir}
+	shared := blobs != nil
+	if blobs == nil {
+		blobs = filesystemBlobStore{dir: dir}
+	}
+	return &buildCache{dir: dir, blobs: blobs, shared: shared}
 }
 
 func defaultBuildCacheDir() string {
@@ -94,21 +110,70 @@ func (c *buildCache) entryPath(kind, key string) string {
 	return filepath.Join(c.dir, kind, key+".json")
 }
 
-func (c *buildCache) blobPath(hash string) string {
-	if len(hash) < 4 {
-		return filepath.Join(c.dir, "blobs", hash)
+func (c *buildCache) sharedEntryKey(kind, key string) string {
+	return "entry:" + kind + ":" + key
+}
+
+func (c *buildCache) loadEntry(kind, key string) ([]byte, bool) {
+	raw, err := os.ReadFile(c.entryPath(kind, key))
+	if err == nil {
+		return raw, true
 	}
-	return filepath.Join(c.dir, "blobs", hash[:2], hash)
+	if !c.shared {
+		return nil, false
+	}
+	raw, ok, err := c.blobs.Get(c.sharedEntryKey(kind, key))
+	if err != nil || !ok {
+		return nil, false
+	}
+	_ = writeFileAtomic(c.entryPath(kind, key), raw)
+	return raw, true
+}
+
+func (c *buildCache) storeEntry(kind, key string, data []byte) error {
+	if err := writeFileAtomic(c.entryPath(kind, key), data); err != nil {
+		return err
+	}
+	if c.shared {
+		return c.blobs.Put(c.sharedEntryKey(kind, key), data)
+	}
+	return nil
+}
+
+type filesystemBlobStore struct {
+	dir string
+}
+
+func (s filesystemBlobStore) blobPath(hash string) string {
+	if len(hash) < 4 {
+		return filepath.Join(s.dir, "blobs", hash)
+	}
+	return filepath.Join(s.dir, "blobs", hash[:2], hash)
+}
+
+func (s filesystemBlobStore) Get(key string) ([]byte, bool, error) {
+	data, err := os.ReadFile(s.blobPath(key))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return data, true, nil
+}
+
+func (s filesystemBlobStore) Put(key string, data []byte) error {
+	dst := s.blobPath(key)
+	if info, err := os.Stat(dst); err == nil && info.Size() == int64(len(data)) {
+		return nil
+	}
+	return writeFileAtomic(dst, data)
 }
 
 func (c *buildCache) storeBlob(data []byte) (string, error) {
 	sum := sha256.Sum256(data)
 	hash := hex.EncodeToString(sum[:])
-	dst := c.blobPath(hash)
-	if info, err := os.Stat(dst); err == nil && info.Size() == int64(len(data)) {
-		return hash, nil
-	}
-	if err := writeFileAtomic(dst, data); err != nil {
+	if err := c.blobs.Put(hash, data); err != nil {
 		return "", err
 	}
 	return hash, nil
@@ -132,9 +197,12 @@ func (c *buildCache) materializeBlobs(outDir string, blobs []cachedBlobRef) erro
 				}
 			}
 		}
-		data, err := os.ReadFile(c.blobPath(b.SHA256))
+		data, ok, err := c.blobs.Get(b.SHA256)
 		if err != nil {
 			return err
+		}
+		if !ok {
+			return fmt.Errorf("assetpipe cache: blob %s not found", b.SHA256)
 		}
 		sum := sha256.Sum256(data)
 		if hex.EncodeToString(sum[:]) != b.SHA256 {
@@ -151,8 +219,8 @@ func (c *buildCache) loadAction(key, outDir string) (actionOutcome, []string, bo
 	if c == nil || key == "" {
 		return actionOutcome{}, nil, false
 	}
-	raw, err := os.ReadFile(c.entryPath("actions", key))
-	if err != nil {
+	raw, ok := c.loadEntry("actions", key)
+	if !ok {
 		return actionOutcome{}, nil, false
 	}
 	var entry cachedActionEntry
@@ -209,15 +277,15 @@ func (c *buildCache) storeAction(key, action string, outcome actionOutcome, file
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(c.entryPath("actions", key), raw)
+	return c.storeEntry("actions", key, raw)
 }
 
 func (c *buildCache) loadModel(key, outDir string) (manifest.Model, []string, bool) {
 	if c == nil || key == "" {
 		return manifest.Model{}, nil, false
 	}
-	raw, err := os.ReadFile(c.entryPath("models", key))
-	if err != nil {
+	raw, ok := c.loadEntry("models", key)
+	if !ok {
 		return manifest.Model{}, nil, false
 	}
 	var entry cachedModelEntry
@@ -259,7 +327,7 @@ func (c *buildCache) storeModel(key string, model manifest.Model, warnings []str
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(c.entryPath("models", key), raw)
+	return c.storeEntry("models", key, raw)
 }
 
 func writeFileAtomic(target string, data []byte) error {

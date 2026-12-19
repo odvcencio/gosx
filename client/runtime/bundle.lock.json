@@ -611,8 +611,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-postfx-webgpu.js",
-      "sha256": "9dddde7f0a55f978932931c3b787bf28ca06d5476c4d3b0b781101d2b879a0bd",
-      "size": 123906,
+      "sha256": "d4ad7ad8edcd6b27e7f905678c61e25b8e13d9b38f3449400a3cbcbf054a4713",
+      "size": 124337,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -755,8 +755,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-world-stream.js",
-      "sha256": "2a35e586aeba20646f615a4b6f911de68c55904f5c054fa0085d61d0c640c817",
-      "size": 27198,
+      "sha256": "0d7e6868b988573f3efdd1b3bfb0fe109e9dfb42dccbfd16db0c63e87239775f",
+      "size": 27408,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true

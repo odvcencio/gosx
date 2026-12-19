@@ -58,8 +58,10 @@ type BinaryChangeAuthorizer func(client *Client, docName string, changes []crdt.
 type BinaryMessageHandler func(client *Client, data []byte) bool
 
 type peerDocument struct {
-	binding *syncedDoc
-	state   *crdtsync.State
+	binding     *syncedDoc
+	state       *crdtsync.State
+	cursor      uint64
+	cursorKnown bool
 }
 type peerSyncState struct {
 	mu    sync.Mutex
@@ -97,8 +99,45 @@ func (p *peerSyncState) docState(binding *syncedDoc) *crdtsync.State {
 		return v.state
 	}
 	value := crdtsync.NewState()
-	p.state[binding.prefix] = peerDocument{binding, value}
+	p.state[binding.prefix] = peerDocument{binding: binding, state: value}
 	return value
+}
+
+// deltaState returns a peer's outbound delta state and its last queued history
+// cursor. If compaction has passed that cursor, discard all incremental peer
+// knowledge so the next message bootstraps the complete retained history.
+func (p *peerSyncState) deltaState(binding *syncedDoc) (*crdtsync.State, uint64, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	value := p.state[binding.prefix]
+	if value.binding != binding {
+		value = peerDocument{binding: binding, state: crdtsync.NewState()}
+		p.state[binding.prefix] = value
+	}
+	return value.state, value.cursor, value.cursorKnown
+}
+
+func (p *peerSyncState) resetDelta(binding *syncedDoc, previous *crdtsync.State) *crdtsync.State {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	value := p.state[binding.prefix]
+	if value.binding != binding || value.state != previous {
+		return value.state
+	}
+	value.state = crdtsync.NewState()
+	value.cursor, value.cursorKnown = 0, false
+	p.state[binding.prefix] = value
+	return value.state
+}
+
+func (p *peerSyncState) noteCursor(binding *syncedDoc, state *crdtsync.State, cursor uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	value := p.state[binding.prefix]
+	if value.binding == binding && value.state == state && (!value.cursorKnown || cursor > value.cursor) {
+		value.cursor, value.cursorKnown = cursor, true
+		p.state[binding.prefix] = value
+	}
 }
 
 func (p *peerSyncState) forget(binding *syncedDoc) {
@@ -327,9 +366,16 @@ func (h *Hub) queueSyncMessageResult(client *Client, binding *syncedDoc) syncQue
 		h.syncMu.RUnlock()
 		return syncDone
 	}
-	state := client.syncStates.docState(binding)
+	state, peerCursor, cursorKnown := client.syncStates.deltaState(binding)
 	h.syncMu.RUnlock()
-	msg, ok := binding.doc.GenerateSyncMessage(state)
+	msg, ok, minCursor, cursor := binding.doc.GenerateSyncMessageWithCursor(state)
+	if cursorKnown && peerCursor < minCursor {
+		// A stale peer cursor requires a complete bootstrap. Replaying retained
+		// changes is the available wire fallback; it only carries entries in
+		// the retained history window.
+		state = client.syncStates.resetDelta(binding, state)
+		msg, ok, _, cursor = binding.doc.GenerateSyncMessageWithCursor(state)
+	}
 	if !ok {
 		return syncDone
 	}
@@ -344,6 +390,7 @@ func (h *Hub) queueSyncMessageResult(client *Client, binding *syncedDoc) syncQue
 	client.reportOffer(true, dropped, event, publish, nil)
 	switch {
 	case sent:
+		client.syncStates.noteCursor(binding, state, cursor)
 		return syncQueued
 	case dropped:
 		client.syncStates.forget(binding)

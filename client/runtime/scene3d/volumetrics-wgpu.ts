@@ -11,7 +11,7 @@ interface VolumetricsCreateOptions { host?: VolumetricsHostOptions; config?: Vol
 interface VolumetricsFrameInput {
   host?: VolumetricsHostOptions; config?: VolumetricConfigInput; invViewProj?: Float32Array | number[]; prevViewProj?: Float32Array | number[];
   cameraPos?: number[]; prevCameraPos?: number[]; shadowView?: any; shadowSampler?: any; shadowMatrix?: Float32Array | number[];
-  viewMatrix?: ArrayLike<number>; shadowSlotData?: Float32Array;
+  viewMatrix?: ArrayLike<number>; shadowSlotData?: Float32Array; cascadeSplits?: ArrayLike<number>;
   shadowLayer?: number; shadowBias?: number; skyTransmittanceLUT?: any; skyTransmittanceView?: any; skyViewLUT?: any; skyAerialLUT?: any; skyScatteringView?: any; skyLUTStrength?: number;
   timestampWrites?: Record<string, unknown>;
 }
@@ -346,6 +346,22 @@ function volSkyViews(frame: VolumetricsFrameInput | undefined, fb: any): [any, a
   return [st || fb, sv || fb, Boolean(st && sv)];
 }
 
+function volCascadeSplits(source: ArrayLike<number> | undefined, offset: number, count: number, near: number, far: number): [number, number, number, number] {
+  const active = Math.max(0, Math.min(4, Math.floor(count)));
+  let valid = Boolean(source && source.length >= offset + active && active > 0);
+  let previous = 0;
+  for (let i = 0; valid && i < active; i++) {
+    const split = source![offset + i]!;
+    if (!Number.isFinite(split) || split <= previous) valid = false;
+    previous = split;
+  }
+  const result: [number, number, number, number] = [far, far, far, far];
+  for (let i = 0; i < active; i++) {
+    result[i] = valid ? source![offset + i]! : near + (far - near) * ((i + 1) / active);
+  }
+  return result;
+}
+
 function volPackParams(
   out: Float32Array,
   extra: Float32Array,
@@ -396,6 +412,12 @@ function volPackParams(
   } else {
     extra[3] = 0;
   }
+  const splitCount = Math.max(0, Math.min(4, Math.floor(Number(extra[92]) || 0)));
+  const explicitSplits = frame?.cascadeSplits;
+  const splitSource = explicitSplits !== undefined ? explicitSplits : (packed ? slot : undefined);
+  const splitOffset = explicitSplits !== undefined || !packed ? 0 : 64;
+  const cascadeSplits = volCascadeSplits(splitSource, splitOffset, splitCount, nearZ, out[56]!);
+  for (let i = 0; i < 4; i++) extra[88 + i] = cascadeSplits[i];
   extra[20] = vc(frame?.shadowBias, 0, 0.1, 0.002); extra[21] = vc(frame?.shadowLayer, 0, 16, 0);
   extra[22] = volSkyViews(frame, null)[2] ? 1 : 0; extra[23] = vc(frame?.skyLUTStrength, 0, 4, 1);
 }
