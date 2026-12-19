@@ -487,11 +487,30 @@ func (p *Probe) NeedsTerrain() bool {
 }
 
 // NeedsCrowds reports whether the scene declares at least one
-// Environment.Crowds entry, in either accepted props shape. Only such a scene
-// fetches bootstrap-feature-scene3d-crowd.js or
-// bootstrap-feature-scene3d-webgpu-crowd.js.
+// Environment.Crowds entry, in either accepted props shape.
 func (p *Probe) NeedsCrowds() bool {
 	return p != nil && (p.Environment.Crowds.Any || p.Scene.NeedsCrowds())
+}
+
+// NeedsWebGPUCrowd also covers animated GLB instances. Model hydration
+// decides whether the asset has a compatible skin before fetching the shader.
+func (p *Probe) NeedsWebGPUCrowd() bool {
+	if p.NeedsCrowds() {
+		return true
+	}
+	if p == nil || !p.WebGPU {
+		return false
+	}
+	for s := p; s != nil; s = s.Scene {
+		for i := range s.InstancedGLBMeshes {
+			for _, instance := range s.InstancedGLBMeshes[i].Instances {
+				if strings.TrimSpace(instance.Animation) != "" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // NeedsWaterSystems reports whether the scene declares at least one
