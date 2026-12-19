@@ -121,6 +121,61 @@ func TestBatch(t *testing.T) {
 	}
 }
 
+func TestBatchUnsubscribeAndResubscribe(t *testing.T) {
+	s := New(0)
+	var calls []string
+	unsubscribeA := s.Subscribe(func() { calls = append(calls, "a") })
+	unsubscribeB := s.Subscribe(func() { calls = append(calls, "b") })
+	s.Subscribe(func() { calls = append(calls, "c") })
+
+	Batch(func() {
+		s.Set(1)
+		unsubscribeB()
+		s.Subscribe(func() { calls = append(calls, "b-new") })
+		Batch(func() { s.Set(2) })
+		unsubscribeA()
+	})
+
+	want := []string{"c", "c", "b-new"}
+	if len(calls) != len(want) {
+		t.Fatalf("callbacks = %v, want %v", calls, want)
+	}
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Fatalf("callbacks = %v, want %v", calls, want)
+		}
+	}
+
+	s.Set(3)
+	want = append(want, "c", "b-new")
+	if len(calls) != len(want) {
+		t.Fatalf("callbacks after resubscription = %v, want %v", calls, want)
+	}
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Fatalf("callbacks after resubscription = %v, want %v", calls, want)
+		}
+	}
+}
+
+func TestBatchDoesNotRunDisposedEffect(t *testing.T) {
+	s := New(0)
+	var runs int
+	effect := Watch(func() {
+		s.Get()
+		runs++
+	})
+
+	Batch(func() {
+		s.Set(1)
+		effect.Dispose()
+	})
+
+	if runs != 1 {
+		t.Fatalf("effect runs = %d, want 1 after disposal", runs)
+	}
+}
+
 func TestEffect(t *testing.T) {
 	s := New(0)
 	var lastSeen int

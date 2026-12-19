@@ -157,6 +157,85 @@ func TestDeclareBatchAtomicAndSeal(t *testing.T) {
 	}
 }
 
+func TestConcurrentDeclareBatchAtomicAtCapacity(t *testing.T) {
+	r, err := NewRegistry(RegistryOptions{MaxSeries: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vectors := make([]*CounterVec, 5)
+	for i := range vectors {
+		vectors[i], err = r.NewCounter(CounterOptions{
+			Name:   fmt.Sprintf("concurrent_%d", i),
+			Labels: []Label{{Name: "kind", MaxValues: 1}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	batches := [][]TupleDeclaration{
+		{{vectors[0], []string{"first"}}, {vectors[1], []string{"first"}}},
+		{{vectors[2], []string{"second"}}, {vectors[3], []string{"second"}}},
+	}
+	ready := make(chan struct{}, len(batches))
+	start := make(chan struct{})
+	type result struct {
+		writer int
+		err    error
+	}
+	results := make(chan result, len(batches))
+	for writer, batch := range batches {
+		go func(writer int, batch []TupleDeclaration) {
+			ready <- struct{}{}
+			<-start
+			results <- result{writer: writer, err: r.DeclareBatch(batch)}
+		}(writer, batch)
+	}
+	for range batches {
+		<-ready
+	}
+	close(start)
+	failed := -1
+	succeeded := 0
+	for range batches {
+		result := <-results
+		if result.err == nil {
+			succeeded++
+			continue
+		}
+		if !errors.Is(result.err, ErrCapacity) || failed >= 0 {
+			t.Fatalf("writer %d: %v", result.writer, result.err)
+		}
+		failed = result.writer
+	}
+	if failed < 0 || succeeded != 1 {
+		t.Fatalf("batch outcomes: succeeded=%d failed_writer=%d", succeeded, failed)
+	}
+	for writer, indexes := range [][]int{{0, 1}, {2, 3}} {
+		want := 1
+		if writer == failed {
+			want = 0
+		}
+		for _, index := range indexes {
+			family := vectors[index].family
+			if got := len(family.labels[0].values); got != want {
+				t.Fatalf("writer %d domain count=%d, want %d", writer, got, want)
+			}
+			if got := len(family.ordered); got != want {
+				t.Fatalf("writer %d series count=%d, want %d", writer, got, want)
+			}
+		}
+	}
+	if got := r.Usage().Samples; got != 2 {
+		t.Fatalf("failed batch partially reserved samples: %d", got)
+	}
+	if err := r.DeclareBatch([]TupleDeclaration{{vectors[4], []string{"last"}}}); err != nil {
+		t.Fatalf("remaining capacity was lost: %v", err)
+	}
+	if got := r.Usage().Samples; got != 3 {
+		t.Fatalf("usage at limit=%d, want 3", got)
+	}
+}
+
 func TestTupleAuthorityCopiesAndCollisions(t *testing.T) {
 	r := &Registry{}
 	labels := []Label{{Name: "kind", Values: []string{"a", "b"}}, {Name: "status", Values: []string{"x", "y"}}}
