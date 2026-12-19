@@ -2003,27 +2003,27 @@
     drawState.gpuDrivenHosts.set("crowd", host);
     return host;
   }
-
   function ensureInstancedTransformGPUBuffer(drawState: any, device: any, mesh: any, data: any, label?: string, forceUpload?: boolean) {
-    var owner = webGPUInstancedCacheOwner(drawState, device, mesh && mesh.id, mesh) || mesh; if (!owner || !data) return null;
-    var count = instancedMeshCount(mesh), needed = count * 64, buffer = owner._gosxWGPUInstanceTransformBuffer;
-    if (!buffer || !drawState.meshState.pointsEntryGPUBuffers.has(buffer) || wgpuTrackedBufferSize(buffer) < needed) {
-      if (buffer && drawState.meshState.pointsEntryGPUBuffers.has(buffer)) { drawState.meshState.pointsEntryGPUBuffers.delete(buffer); try { buffer.destroy(); } catch (_err) {} }
-      var size = wgpuAlignUp(Math.max(64, needed), 4);
-      buffer = label ? device.createBuffer({ label, size, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }) : wgpuCreateBuffer(device, GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, size);
-      try { buffer._gosxByteLength = size; } catch (_err) {} drawState.meshState.pointsEntryGPUBuffers.add(buffer);
-      owner._gosxWGPUInstanceTransformBuffer = buffer; owner._gosxWGPUInstanceTransformUpload = { source: null, capacity: Math.floor(size / 64), count: 0, revision: null, ownedTransformRev: null };
+    var owner = webGPUInstancedCacheOwner(drawState, device, mesh?.id, mesh), state = drawState.meshState; if (!owner || !data) return null;
+    var count = instancedMeshCount(mesh), size = Math.max(64, count * 64), buffer = owner._gosxWGPUInstanceTransformBuffer;
+    if (!state.pointsEntryGPUBuffers.has(buffer) || wgpuTrackedBufferSize(buffer) < size) {
+      if (state.pointsEntryGPUBuffers.delete(buffer)) try { buffer.destroy(); } catch (_err) {}
+      buffer = owner._gosxWGPUInstanceTransformBuffer = device.createBuffer({ label, size, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      try { buffer._gosxByteLength = size; } catch (_err) {} state.pointsEntryGPUBuffers.add(buffer);
+      owner._gosxWGPUInstanceTransformUpload = { source: null, capacity: size / 64, count: 0, revision: null, ownedTransformRev: null };
     }
-    var change = mesh && mesh._gosxTransformChange, revChange = change && Number.isFinite(change.revision) ? change : null;
-    var upload = owner._gosxWGPUInstanceTransformUpload, ownedRev = wgpuInstancedOwnedRevision(mesh, "transforms", data);
+    var upload = owner._gosxWGPUInstanceTransformUpload, ownedRev = wgpuInstancedOwnedRevision(mesh, "transforms", data), revChange = Number.isFinite(mesh._gosxTransformChange?.revision) ? mesh._gosxTransformChange : null;
+    if (!revChange && ownedRev === null && forceUpload === undefined) {
+      if (upload.cullEpoch === state.instancedCacheOwnerEpoch && upload.source === mesh.transforms && upload.count === count) return buffer;
+      upload.source = null; return wgpuStablePBRAttributeBuffer(state, device, "snapshot", data.length === count * 16 ? data : data.subarray(0, count * 16), upload.mutable ||= { buffer }, "buffer");
+    }
     if (revChange && typeof window !== "undefined" && window.__gosx_scene3d_api?.sceneUploadInstancedStream) { window.__gosx_scene3d_api.sceneUploadInstancedStream(device, buffer, data, mesh.transforms, count, revChange, upload, 16); upload.revision = revChange.revision; }
-    else if (forceUpload || upload.source !== mesh.transforms || upload.count !== count || (ownedRev !== null && upload.ownedTransformRev !== ownedRev)) { device.queue.writeBuffer(buffer, 0, data, 0, count * 16); upload.capacity = Math.floor(wgpuTrackedBufferSize(buffer) / 64); upload.revision = null; }
-    upload.source = mesh.transforms; upload.count = count; upload.ownedTransformRev = ownedRev; return buffer;
+    else if (forceUpload || upload.source !== mesh.transforms || upload.count !== count || upload.ownedTransformRev !== ownedRev) { device.queue.writeBuffer(buffer, 0, data, 0, count * 16); upload.revision = null; }
+    upload.mutable = null; upload.cullEpoch = forceUpload === undefined ? -1 : state.instancedCacheOwnerEpoch; upload.source = mesh.transforms; upload.count = count; upload.ownedTransformRev = ownedRev; return buffer;
   }
   function ensureInstancedColorGPUBuffer(drawState: any, device: any, mesh: any, data: any) {
     return wgpuStablePBRAttributeBuffer(drawState.meshState, device, "_gosxWGPUInstanceColorSnapshot", data, webGPUInstancedCacheOwner(drawState, device, mesh && mesh.id) || mesh, "_gosxWGPUInstanceColorBuffer", wgpuInstancedOwnedRevision(mesh, "colors", data));
   }
-
   // Overlay phase: runs after the alpha and additive passes (see sceneOverlaySteps).
   function wgpuDrawOverlayPass(ctx: any, pass: any, drawList: any, instancedDrawList: any, bundle: any, materials: any) {
     for (var step of sceneOverlaySteps(drawList && drawList.overlay, instancedDrawList && instancedDrawList.overlay, materials)) {
@@ -2053,13 +2053,10 @@
     additive.sort(scenePBRDepthSort);
     return { opaque: opaque, alpha: alpha, additive: additive, overlay: overlay };
   }
-
-  var wgpuPassBindingCache = new WeakMap<object, any>();
   function wgpuCachePassBindings(pass: any) {
-    if (!pass || (typeof pass !== "object" && typeof pass !== "function")) return pass;
-    var prior = wgpuPassBindingCache.get(pass); if (prior && prior.target === pass) return pass;
-    var c: any = { target: pass, pipeline: null, groups: new Map(), vertices: new Map(), index: null }, f: any = Object.create(Object.getPrototypeOf(pass));
-    Object.keys(pass).forEach(k => { if (k !== "setPipeline" && k !== "setBindGroup" && k !== "setVertexBuffer" && k !== "setIndexBuffer") f[k] = pass[k]; });
+    if (!pass) return pass;
+    const c: any = { pipeline: null, groups: new Map(), vertices: new Map(), index: null }, f = Object.create(null);
+    if (typeof pass.executeBundles === "function") f.executeBundles = (bundles: any) => { pass.executeBundles(bundles); c.pipeline = c.index = null; c.groups.clear(); c.vertices.clear(); };
     var wrap = (name: string, key: (a: any[]) => any, same: (x: any, y: any) => boolean) => {
       var fn = pass[name]; if (typeof fn !== "function") return;
       f[name] = (...a: any[]) => {
@@ -2072,9 +2069,12 @@
     wrap("setBindGroup", a => ({ slot: a[0], value: a[1], offsets: Array.from(a[2] || []) }), (x, y) => !!x && x.value === y.value && x.offsets.length === y.offsets.length && x.offsets.every((v: any, i: number) => v === y.offsets[i]));
     wrap("setVertexBuffer", a => ({ slot: a[0], value: a[1], offset: a[2] || 0, size: a[3] }), (x, y) => !!x && x.value === y.value && x.offset === y.offset && x.size === y.size);
     wrap("setIndexBuffer", a => ({ value: a[0], format: a[1], offset: a[2] || 0, size: a[3] }), (x, y) => !!x && x.value === y.value && x.format === y.format && x.offset === y.offset && x.size === y.size);
-    Object.setPrototypeOf(f, pass); wgpuPassBindingCache.set(f, c); return f;
+    // Native commands and getters require the original GPURenderPassEncoder receiver.
+    return new Proxy(f, { get(methods, key) {
+      if (key in methods) return methods[key];
+      const value = pass[key]; return typeof value === "function" ? methods[key] = value.bind(pass) : value;
+    } });
   }
-
   function wgpuDenseDirectEligible(mesh: any, cullRecord: any, gpuDriven: any, mat: any, drawState: any): boolean { return !!cullRecord?.denseDirect && !gpuDriven.owns(mesh) && webGPUBuiltinCullEligible(mesh) && !mat?.detail && !mesh.castShadow && !drawState.taaEnabled; }
   function wgpuDrawDirectInstanced(drawState: any, device: any, pass: any, mesh: any, geom: any, opts: any) {
     pass.setPipeline(wgpuRequirePipeline(opts.meshDS ? getPBRInstancedPipeline(drawState.pipeState, device, opts.blendMode, opts.meshDepthState, opts.variant, true) : getPBRInstancedPipeline(drawState.pipeState, device, opts.blendMode, opts.meshDepthState, opts.variant)));

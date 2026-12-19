@@ -278,3 +278,32 @@ test("unsupported Basis targets use exactly one PNG fallback", async () => {
   assert.equal(calls.image.filter(args => args.length === 6 && args[5] === images[0]).length, 1, "the PNG path uploads once after decode");
   assert.equal(record.failed, false);
 });
+
+test("retrying a failed WebGL2 Basis texture allows one new PNG fallback", async () => {
+  const { win, context, loader } = loadTextureLoader();
+  installKTX2(win);
+  const { gl } = makeGL([]);
+  gl.generateMipmap = function() {};
+  const cache = vm.runInContext("new Map()", context);
+  const source = makeBasisSource(102);
+  const images = [];
+  win.Image = class { constructor() { images.push(this); } };
+  win.Blob = Blob;
+  win.URL = { createObjectURL() { return "blob:basis"; }, revokeObjectURL() {} };
+  const record = loadBasis(loader, gl, cache, source);
+  await new Promise(resolve => setImmediate(resolve));
+  images[0].onerror();
+  assert.equal(record.failed, true);
+  assert.equal(loadBasis(loader, gl, cache, source), record);
+  assert.equal(source.options.fallbackCalls, 1);
+  const retry = () => loader(gl, record.src, cache, record.descriptor, "base-color", "linear", true);
+  assert.equal(retry(), record);
+  assert.equal(retry(), record);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(source.options.fallbackCalls, 2);
+  assert.equal(images.length, 2);
+  images[1].width = images[1].height = 8;
+  images[1].onload();
+  assert.equal(record.loaded, true);
+  assert.equal(record.failed, false);
+});

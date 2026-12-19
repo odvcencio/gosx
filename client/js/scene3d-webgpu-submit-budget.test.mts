@@ -2,10 +2,62 @@
 "use strict";
 import test from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
-const { createBoardWebGPUHarness, flushAsyncWork, makeFakeGPUDeviceForCompute, createCullSystemHarness } = require("./runtime-test-harness.ts");
+const { createBoardWebGPUHarness, flushAsyncWork, makeFakeGPUDeviceForCompute, createCullSystemHarness, freshFeatureBundleSource } = require("./runtime-test-harness.ts");
+
+test("cached render commands use the native pass receiver and rebind after bundles", () => {
+  const source = freshFeatureBundleSource("scene3d-webgpu");
+  const end = source.lastIndexOf("})();");
+  assert.ok(end >= 0);
+  const window = { __gosx_scene3d_api: {} };
+  vm.runInNewContext(source.slice(0, end) + "window.cachePass = wgpuCachePassBindings;" + source.slice(end), { window });
+
+  const calls = [];
+  const prototype = {};
+  const pass = Object.create(prototype);
+  const setters = ["setPipeline", "setBindGroup", "setVertexBuffer", "setIndexBuffer"];
+  const draws = ["draw", "drawIndexed", "drawIndirect", "drawIndexedIndirect"];
+  const other = ["setViewport", "setScissorRect", "pushDebugGroup", "insertDebugMarker", "popDebugGroup", "executeBundles", "end"];
+  for (const name of [...setters, ...draws, ...other]) {
+    Object.defineProperty(prototype, name, { writable: true, value(...args) {
+      if (this !== pass) throw new TypeError("Illegal invocation of " + name);
+      calls.push([name, ...args]);
+    } });
+  }
+  Object.defineProperty(prototype, "label", { get() { assert.equal(this, pass); return "main"; } });
+  const wrapped = window.cachePass(pass);
+  const buffer = {}, pipeline = {}, group = {};
+  const bind = () => {
+    wrapped.setPipeline(pipeline);
+    wrapped.setBindGroup(0, group, [0]);
+    wrapped.setVertexBuffer(0, buffer);
+    wrapped.setIndexBuffer(buffer, "uint32");
+  };
+  bind();
+  bind();
+  wrapped.draw(3, 4);
+  wrapped.drawIndexed(6, 4);
+  wrapped.drawIndirect(buffer, 16);
+  wrapped.drawIndexedIndirect(buffer, 32);
+  assert.equal(wrapped.label, "main");
+  assert.equal(wrapped.draw, wrapped.draw);
+  assert.equal(wrapped.beginOcclusionQuery, undefined);
+  wrapped.setViewport(0, 0, 64, 64, 0, 1);
+  wrapped.setScissorRect(0, 0, 64, 64);
+  wrapped.pushDebugGroup("instances");
+  wrapped.insertDebugMarker("drawn");
+  wrapped.popDebugGroup();
+  wrapped.executeBundles([]);
+  bind();
+  wrapped.end();
+  assert.deepEqual(calls.map(call => call[0]), [...setters, ...draws, ...other.slice(0, -1), ...setters, "end"]);
+  assert.deepEqual(calls.slice(4, 8), [
+    ["draw", 3, 4], ["drawIndexed", 6, 4], ["drawIndirect", buffer, 16], ["drawIndexedIndirect", buffer, 32],
+  ]);
+});
 
 test("dense 60k rigid instance submission stays within the byte and repack budgets", async t => {
   const harness = await createBoardWebGPUHarness({ fresh: true, fakeDeviceOptions: { renderBundles: false } });

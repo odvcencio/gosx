@@ -176,11 +176,7 @@
 
   function scenePBRBasisPNGFallback(gl: any, record: any, cause: any) {
     const basisKey = Symbol.for("gosx.scene3d.gltf.basis.v1");
-    if (record.basisFallbackAttempted) {
-      scenePBRNotifyTextureSettled(record, record.src, cause || "Basis PNG fallback was already attempted");
-      return;
-    }
-    record.basisFallbackAttempted = true;
+    // One fallback per load. Only an explicit retry can restart a failed cache entry.
     record.loaded = false;
     record.failed = false;
     var source = record.descriptor[basisKey];

@@ -169,13 +169,15 @@ func (s *Server) Handler() http.Handler {
 		})
 	}
 
-	mux.HandleFunc("GET "+inspectorMotionPath, func(w http.ResponseWriter, r *http.Request) {
+	// These embedded scripts bypass the app's normal compression middleware.
+	compressScript := server.CompressionMiddleware()
+	mux.Handle("GET "+inspectorMotionPath, compressScript(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Write(inspectorMotionJS)
-	})
+	})))
 	mux.HandleFunc("GET /gosx/dev/studio/origins", s.serveMotionOrigins)
-	mux.HandleFunc("GET "+server.DevtoolsInspectorPath, server.ServeDevtoolsInspector)
+	mux.Handle("GET "+server.DevtoolsInspectorPath, compressScript(http.HandlerFunc(server.ServeDevtoolsInspector)))
 	mux.Handle("GET /gosx/islands/", http.StripPrefix("/gosx/islands/", s.buildDirFileServer("islands")))
 	mux.Handle("GET /gosx/css/", http.StripPrefix("/gosx/css/", s.buildDirFileServer("css")))
 	mux.HandleFunc("GET /gosx/assets/", s.serveAssetFile)
