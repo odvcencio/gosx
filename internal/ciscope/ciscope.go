@@ -94,7 +94,7 @@ func fileMarked(path string) (bool, error) {
 
 // NestedModules returns the directories under root, as "./a/b" paths in sorted
 // order, that hold a go.mod below the root module's own. Testdata, vendor,
-// hidden directories and node_modules are skipped.
+// hidden directories, node_modules and generated app outputs are skipped.
 func NestedModules(root string) ([]string, error) {
 	var out []string
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -110,13 +110,24 @@ func NestedModules(root string) ([]string, error) {
 		if skipDir(d.Name()) {
 			return filepath.SkipDir
 		}
-		if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
-			rel, err := filepath.Rel(root, path)
-			if err != nil {
-				return err
-			}
-			out = append(out, "./"+filepath.ToSlash(rel))
+		mod, err := os.ReadFile(filepath.Join(path, "go.mod"))
+		if os.IsNotExist(err) {
+			return nil
 		}
+		if err != nil {
+			return err
+		}
+		// cmd/gosx writes this boundary around copied app sources. A source
+		// module can also be named dist, so identify the generated file.
+		const output = "// Generated output boundary; this is not an application module.\nmodule gosx.invalid/build-output\n"
+		if strings.HasPrefix(string(mod), output) {
+			return filepath.SkipDir
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		out = append(out, "./"+filepath.ToSlash(rel))
 		return nil
 	})
 	sort.Strings(out)

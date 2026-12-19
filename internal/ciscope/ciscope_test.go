@@ -108,6 +108,28 @@ func TestNestedModulesDerivation(t *testing.T) {
 	}
 }
 
+func TestNestedModulesDistinguishesOutputFromSource(t *testing.T) {
+	root := t.TempDir()
+	for dir, contents := range map[string]string{
+		"demo/dist":        "// Generated output boundary; this is not an application module.\nmodule gosx.invalid/build-output\n\ngo 1.26\n",
+		"demo/dist/copied": "module example.com/copied\n",
+		"source/dist":      "module example.com/dist\n",
+		"broken":           "malformed module must still reach go list\n",
+	} {
+		path := filepath.Join(root, dir)
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "go.mod"), []byte(contents), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := NestedModules(root)
+	if err != nil || !slices.Equal(got, []string{"./broken", "./source/dist"}) {
+		t.Fatalf("nested source modules = %v, err = %v", got, err)
+	}
+}
+
 // The lint target must take its list from the source tree. A hand-kept list
 // let seven marked packages go unlinted.
 func TestLintTargetUsesDerivedList(t *testing.T) {
