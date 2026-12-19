@@ -28,18 +28,20 @@ FUZZ_PARALLEL ?= 2
 # Prune retained checkouts and generated output before descending into them.
 # In particular, fmt must never rewrite source in another checkout.
 SOURCE_PRUNE := -type d \( -name '.git' -o -name '.canopy' -o -name '.worktrees' -o -name 'dist' -o -name 'build' -o -name 'tmp' -o -name 'node_modules' \) -prune
-GOFILES := $(shell find . $(SOURCE_PRUNE) -o -type f -name '*.go' -print)
+# Let find batch path arguments. Expanding every path into one shell
+# command can exceed the kernel's per-argument limit on large checkouts.
+FIND_GO_FILES = find . $(SOURCE_PRUNE) -o -type f -name '*.go'
 DMJFILES := $(shell find . $(SOURCE_PRUNE) -o -type f -name '*.dmj' -print)
 DMJGOFILES := $(patsubst %.dmj,%_danmuji_test.go,$(DMJFILES))
 
 .PHONY: fmt fmt-check verify-fmt verify-danmuji canopy-index canopy-stats canopy-clean build-bootstrap test test-unit test-cli test-race-cli test-ci-partitions test-race test-race-pr test-fuzz-smoke test-js test-js-node test-runtime-types test-editor test-wasm test-wasm-islands wasm-size-budget wasm-heap-gate test-e2e test-perf-browser test-ouroboros-smoke test-water-prod test-water-profile-evidence water-profile-evidence test-desktop test-desktop-windows-smoke test-desktop-windows-shipping-smoke test-desktop-windows-update-smoke test-desktop-macos test-docs-deploy test-release-workflow test-release-ancestry test-repo-hygiene test-perf-budget-ci perf-budget perf-budget-ci wire-gate wire-gate-update build-cli build-desktop-windows build-desktop-macos build-runtime ci test-motion-parity test-physics-parity test-vm-parity test-det-parity test-det-parity-arm64-remote build-det-parity-darwin-arm64 lint-deterministic test-nested-modules release-gate
 
 fmt:
-	$(GOFMT) -w $(GOFILES)
+	$(FIND_GO_FILES) -exec $(GOFMT) -w {} +
 	$(GO) run ./cmd/gosx fmt .
 
 fmt-check:
-	@unformatted="$$( $(GOFMT) -l $(GOFILES) )"; \
+	@unformatted="$$( $(FIND_GO_FILES) -exec $(GOFMT) -l {} + )" || exit 1; \
 	if [ -n "$$unformatted" ]; then \
 		echo "unformatted files:"; \
 		echo "$$unformatted"; \
@@ -380,7 +382,7 @@ endif
 # go.work". The module reaches gosx through a replace directive to the parent
 # directory, so this target tests the editor against the working tree.
 #
-# fmt-check already covers these files: GOFILES walks the whole tree with find,
+# fmt-check already covers these files. FIND_GO_FILES walks the whole tree,
 # which crosses the module boundary.
 test-editor:
 	cd editor && GOWORK=off $(GO) build ./...
