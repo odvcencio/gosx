@@ -480,3 +480,39 @@ func TestBrowserShardsGateRendererChanges(t *testing.T) {
 		t.Error("the test aggregate must treat a skipped required Chrome shard as a failure")
 	}
 }
+
+func TestNestedModuleDiscoveryErrors(t *testing.T) {
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Skip("make unavailable")
+	}
+	dir := t.TempDir()
+	shim := filepath.Join(dir, "go-fixture")
+	script := `#!/bin/sh
+case "$1" in
+    run) [ "$FAULT" != discovery ] || exit 17; echo . ;;
+    list) [ "$FAULT" != list ] || exit 18; [ "$FAULT" = empty ] || echo example/editor ;;
+    vet) echo reached-vet ;;
+    test) echo reached-tests; [ "$FAULT" != test ] || exit 19 ;;
+    *) exit 20 ;;
+esac
+`
+	if err := os.WriteFile(shim, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		fault          string
+		success, tests bool
+	}{
+		{"none", true, true}, {"discovery", false, false}, {"list", false, false}, {"empty", true, false}, {"test", false, true},
+	} {
+		t.Run(tc.fault, func(t *testing.T) {
+			cmd := exec.Command("make", "GO="+shim, "test-nested-modules")
+			cmd.Dir = root
+			cmd.Env = append(os.Environ(), "FAULT="+tc.fault, "MAKEFLAGS=")
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tc.success || strings.Contains(string(out), "reached-tests") != tc.tests {
+				t.Fatalf("make returned %v and printed %s", err, out)
+			}
+		})
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -47,6 +48,24 @@ func writeDeploymentFixtureManifest(t *testing.T, dir string, manifest *buildman
 		t.Fatal(err)
 	}
 	mustWriteFile(t, filepath.Join(dir, "build.json"), string(data))
+}
+
+func TestPerfAssetVersionDiagnosticsAcrossCommands(t *testing.T) {
+	dir, _ := deploymentFixture(t)
+	path := filepath.Join(dir, "build.json")
+	mustWriteFile(t, path, `{"perfAssetUses":{"version":42,"assets":[]}}`)
+	_, loadErr := buildmanifest.Load(path)
+	_, sizeErr := buildSizeReport(dir)
+	report, deployErr := checkDeploymentBundle(dir)
+	for name, err := range map[string]error{"load": loadErr, "size": sizeErr, "deploy": deployErr} {
+		var input *buildmanifest.PerfAssetError
+		if !errors.As(err, &input) || input.Pointer != "/perfAssetUses/version" || !strings.Contains(err.Error(), "build.json") {
+			t.Errorf("%s lost the manifest name or field path: %v", name, err)
+		}
+	}
+	if report.OK || len(report.Errors) != 1 || !strings.Contains(report.Errors[0], "/perfAssetUses/version") {
+		t.Errorf("deployment report lost the field path: %+v", report)
+	}
 }
 
 func TestDeploymentCheckValidatesCopiedBundle(t *testing.T) {

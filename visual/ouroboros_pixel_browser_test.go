@@ -87,6 +87,17 @@ setInterval(() => {
 	}
 }
 
+func TestOuroborosRejectsFallbackBeforeSampling(t *testing.T) {
+	meta := pagePixelMetadata{
+		Selected: SelectedSceneEvidence{CanvasCount: 1, MountCount: 1, MountID: "scene"},
+		Truth:    sceneTruthEvidence{Parsed: true, GPU: true, Implementation: "webgl2", FallbackReason: "device lost"},
+	}
+	err := validateSelectedMeta(PixelEvidenceOptions{}, meta)
+	if err == nil || !strings.Contains(err.Error(), `fallback reason "device lost"`) {
+		t.Fatalf("validateSelectedMeta = %v, want the reported fallback", err)
+	}
+}
+
 func TestOuroborosBackendSelectionBrowserSmoke(t *testing.T) {
 	if os.Getenv("GOSX_OUROBOROS_PIXEL_BROWSER_SMOKE") != "1" {
 		t.Skip("set GOSX_OUROBOROS_PIXEL_BROWSER_SMOKE=1 to run the browser smoke")
@@ -112,6 +123,7 @@ func TestOuroborosBackendSelectionBrowserSmoke(t *testing.T) {
 		if err == nil {
 			t.Fatalf("synthetic WebGL backend selection certified")
 		}
+		t.Logf("webgl evidence rejected with %v", err)
 		assertBackendSelectionSmokeCaptured(t, manifest, "webgl", true)
 		if manifest.BackendSelection.RuntimeObservedBackend != "webgl" {
 			t.Fatalf("observed backend = %q, want webgl", manifest.BackendSelection.RuntimeObservedBackend)
@@ -137,6 +149,7 @@ func TestOuroborosBackendSelectionBrowserSmoke(t *testing.T) {
 		if err == nil {
 			t.Fatalf("synthetic WebGPU backend selection certified")
 		}
+		t.Logf("webgpu evidence rejected with %v", err)
 		assertBackendSelectionSmokeCaptured(t, manifest, "webgpu", false)
 		if manifest.BackendSelection.RuntimeObservedBackend != "webgpu" {
 			t.Fatalf("observed backend = %q, want webgpu", manifest.BackendSelection.RuntimeObservedBackend)
@@ -197,6 +210,7 @@ func TestOuroborosBackendSelectionBrowserSmoke(t *testing.T) {
 		if err == nil {
 			t.Fatalf("sample-time backend flip passed")
 		}
+		t.Logf("flipped evidence rejected with %v", err)
 		if manifest.BackendSelection.RuntimeObservedBackend != "webgpu" {
 			t.Fatalf("observed backend = %q, want newest webgpu", manifest.BackendSelection.RuntimeObservedBackend)
 		}
@@ -303,6 +317,13 @@ func assertBackendSelectionSmokeCaptured(t *testing.T, manifest PixelEvidenceMan
 	if manifest.BackendSelection.ForceWebGL != forced {
 		t.Fatalf("forceWebGL = %v, want %v", manifest.BackendSelection.ForceWebGL, forced)
 	}
+	implementation := "webgl2"
+	if backend == "webgpu" {
+		implementation = "dawn"
+	}
+	if manifest.BackendSelection.RuntimeObservedBackend != backend {
+		t.Fatalf("observed backend = %q, want %s", manifest.BackendSelection.RuntimeObservedBackend, backend)
+	}
 	if len(manifest.States) != 2 {
 		t.Fatalf("states = %d, want 2", len(manifest.States))
 	}
@@ -310,8 +331,22 @@ func assertBackendSelectionSmokeCaptured(t *testing.T, manifest PixelEvidenceMan
 		if len(state.Captures) != 3 {
 			t.Fatalf("%s captures = %d, want 3", state.State, len(state.Captures))
 		}
-		if state.Captures[0].Backend != backend {
-			t.Fatalf("%s backend = %q, want %s", state.State, state.Captures[0].Backend, backend)
+		for _, capture := range state.Captures {
+			if capture.Backend != backend {
+				t.Fatalf("%s sample %d backend = %q, want %s", state.State, capture.Index, capture.Backend, backend)
+			}
+			if !capture.RuntimeTruthParsed {
+				t.Fatalf("%s sample %d has no parsed backend truth", state.State, capture.Index)
+			}
+			if !capture.RuntimeGPU || capture.Implementation != implementation {
+				t.Fatalf("%s sample %d gpu=%v implementation=%q, want gpu=true and %s", state.State, capture.Index, capture.RuntimeGPU, capture.Implementation, implementation)
+			}
+			if capture.FallbackReason != "" {
+				t.Fatalf("%s sample %d fallback reason = %q", state.State, capture.Index, capture.FallbackReason)
+			}
+			if capture.FrameSeq <= 0 {
+				t.Fatalf("%s sample %d frame sequence = %d, want rendered frame evidence", state.State, capture.Index, capture.FrameSeq)
+			}
 		}
 	}
 }

@@ -112,6 +112,9 @@ func Check(opts CheckOptions) (*Report, error) {
 		if row.NormalizedBytes > row.AllocationBytes+allowance.TotalBytes || row.PhaseBytes.AfterReady > page.AfterReadyAllocation.TotalBytes {
 			rowFail("allocation")
 		}
+		if page.Memory != nil {
+			checkMemory(opts.Pair, key, *page.Memory, allowance.GPUInitialBytes, rowFail)
+		}
 		if row.FrameworkBytes > row.FrameworkCeilingBytes {
 			rowFail("framework-share")
 		}

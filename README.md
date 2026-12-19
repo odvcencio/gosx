@@ -318,12 +318,29 @@ tutorial, and docs deployment identity checks also use disposable secrets.
 These secrets are supplied only to local processes and are never saved in
 deployment bundles.
 
-Minimal server without the CLI:
+### Run a minimal server without the CLI
+
+Start in an empty directory.
+
+```bash
+go mod init example.com/hello
+go get m31labs.dev/gosx/server@latest
+```
+
+Save this as `main.go`.
 
 ```go
 package main
 
 import (
+    "context"
+    "errors"
+    "log"
+    "net/http"
+    "os"
+    "os/signal"
+    "time"
+
     "m31labs.dev/gosx"
     "m31labs.dev/gosx/server"
 )
@@ -333,9 +350,30 @@ func main() {
     app.Page("/", func(ctx *server.Context) gosx.Node {
         return gosx.El("h1", gosx.Text("Hello from GoSX"))
     })
-    app.ListenAndServe(":8080")
+    stop, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+    defer cancel()
+    done := make(chan error, 1)
+    go func() { done <- app.ListenAndServe("127.0.0.1:8080") }()
+
+    select {
+    case err := <-done:
+        log.Fatal(err)
+    case <-stop.Done():
+        ctx, finish := context.WithTimeout(context.Background(), 10*time.Second)
+        defer finish()
+        if err := app.Shutdown(ctx); err != nil {
+            log.Fatal(err)
+        }
+        if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+            log.Fatal(err)
+        }
+    }
 }
 ```
+
+Run `go run .` and visit [the local page](http://127.0.0.1:8080/).
+The page shows **Hello from GoSX**. Press Ctrl-C to stop the server.
+Unset `PORT` and `GOSX_LISTEN_ADDR` if you want the example address.
 
 ## File-Based Routing
 
