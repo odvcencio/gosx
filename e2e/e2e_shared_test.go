@@ -245,20 +245,33 @@ func startDevApp(t *testing.T, appDir, baseURL string) *docsApp {
 	return app
 }
 
-// startProductionDocsApp builds the docs application with the same hashed
-// runtime contract used in production, then starts the generated server on a
-// free local port. Interactive island regressions must use this path: dev-mode
-// compatibility URLs intentionally do not prove immutable runtime metadata.
+// All production docs tests in a shard use the same sources. Share the
+// immutable build within this process, including a failure, so a failed build
+// can never fall back to stale files from an earlier run.
+var productionDocsBuild struct {
+	once sync.Once
+	err  error
+}
+
+// startProductionDocsApp gives each test its own server and cleanup. The
+// production build exercises hashed runtime URLs and immutable metadata.
 func startProductionDocsApp(t *testing.T) *docsApp {
 	t.Helper()
 	root := e2eRepoRoot(t)
 	dist := os.Getenv("GOSX_E2E_DOCS_DIST")
 	if dist == "" {
-		build := exec.Command("go", "run", "./cmd/gosx", "build", "--prod", "./examples/gosx-docs")
-		build.Dir = root
-		build.Env = os.Environ()
-		if output, err := build.CombinedOutput(); err != nil {
-			t.Fatalf("build production docs: %v\n%s", err, output)
+		productionDocsBuild.once.Do(func() {
+			started := time.Now()
+			build := exec.Command("go", "run", "./cmd/gosx", "build", "--prod", "./examples/gosx-docs")
+			build.Dir = root
+			if output, err := build.CombinedOutput(); err != nil {
+				productionDocsBuild.err = fmt.Errorf("build production docs: %w\n%s", err, output)
+				return
+			}
+			t.Logf("built production docs in %s", time.Since(started).Round(time.Millisecond))
+		})
+		if productionDocsBuild.err != nil {
+			t.Fatal(productionDocsBuild.err)
 		}
 		dist = filepath.Join(root, "examples", "gosx-docs", "dist")
 	}
