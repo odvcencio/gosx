@@ -1453,8 +1453,7 @@
   }
 
 
-  // Cull after uploading the view-projection matrix and before the first draw.
-  // The projection uses WebGPU depth [0,1], so the near plane is row 2.
+  // Cull before drawing. WebGPU depth [0,1] puts the near plane in row 2.
   function updateInstancedCullSystems(drawState: any, device: any, instancedMeshes: any, encoder: any, vp: any) {
     const systems = drawState.instancedCullSystems;
     if (!instancedMeshes?.length) {
@@ -1495,8 +1494,7 @@
       var sys = existing.system;
       if (!sys.isReady()) continue;
 
-      // Stream revisions are local to a transform array. Replacing the array
-      // at the same revision must invalidate the cached 80-byte records.
+      // A revision is local to its array. Replacing the array invalidates the records.
       var instanceCount = instancedMeshCount(mesh);
       var transforms = mesh.transforms;
       var ownedRev = wgpuInstancedOwnedRevision(mesh, "transforms", transforms);
@@ -1516,23 +1514,23 @@
           ? existing.recordScratch
           : new Float32Array(instanceCount * 20); // 20 f32 slots = 80B per record
         existing.recordScratch = recF;
-        for (var j = 0; j < instanceCount; j++) {
-          var src = j * 16;
-          var dst = j * 20;
-          for (var k = 0; k < 16; k++) recF[dst + k] = (src + k < tf.length) ? tf[src + k] : 0;
+        // Keep the four pick lanes clear. A short last matrix is zero-padded.
+        var live = Math.min(instanceCount * 16, tf.length);
+        if (live < instanceCount * 16) recF.fill(0, Math.floor(live / 16) * 20);
+        for (var src = 0, dst = 0; src < live; src += 16, dst += 20) {
+          var end = Math.min(16, live - src);
+          for (var k = 0; k < end; k++) recF[dst + k] = tf[src + k];
         }
         records = recF;
         existing.uploadedTransforms = transforms;
       }
       if (contentsChanged) {
         existing.uploadedFingerprint = fingerprint;
-        existing.maxInstanceScale = maxScaleFn && transforms
-          ? maxScaleFn(transforms, instanceCount)
-          : 1;
+        // The built-in kernel already measures every transform in parallel.
+        existing.maxInstanceScale = !sys.usesBuiltinKernel && maxScaleFn && transforms ? maxScaleFn(transforms, instanceCount) : 1;
       }
 
-      // Indexed kernels reset indexCount in a 20-byte DrawIndexedIndirect
-      // packet. Custom kernels use vertexCount in a 16-byte DrawIndirect packet.
+      // Indexed draws use a 20-byte argument buffer. Custom kernels use 16 bytes.
       var vertexCount = useIndexed ? geom.indexCount : wgpuInstancedCullVertexCount(geom);
 
       sys.update(device, encoder, planes, vertexCount, records, instanceCount, {

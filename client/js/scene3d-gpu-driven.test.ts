@@ -488,6 +488,12 @@ test("S3D-48: 300 unchanged frames skip transform scans for revision-owned insta
   const { harness, api } = await gpuDrivenHarness({});
   const F32 = require("node:vm").runInContext("Float32Array", harness.env.context);
   let fingerprintCalls = 0;
+  const origScale = api.sceneInstancedMaxTransformScale;
+  let scaleScans = 0;
+  api.sceneInstancedMaxTransformScale = (tf: Float32Array, count: number) => {
+    scaleScans++;
+    return origScale(tf, count);
+  };
   const origFingerprint = api.sceneInstanceTransformFingerprint;
   api.sceneInstanceTransformFingerprint = function(tf: any, count: any) {
     fingerprintCalls += 1;
@@ -570,7 +576,9 @@ test("S3D-48: 300 unchanged frames skip transform scans for revision-owned insta
     assert.ok(fingerprintCalls >= 2, "unowned mutable transforms must keep fingerprinting");
     const mutAfter = harness.fake.state.writeBufferCalls.filter((c: any) => label(c.buffer) === "gosx.cull.input").length;
     assert.equal(mutAfter, mutBefore + 1, "in-place mutation without transformRevision must upload via fingerprint");
+    assert.equal(scaleScans, 0, "the built-in kernel scales each sphere on the GPU");
   } finally {
+    api.sceneInstancedMaxTransformScale = origScale;
     api.sceneInstanceTransformFingerprint = origFingerprint;
     harness.renderer.dispose();
   }
@@ -609,8 +617,20 @@ test("S3D-48: built-in indexed indirect cull uses 20B drawIndexedIndirect while 
     harness.renderer.render(bundle, { width: 64, height: 64 }, { nowMS: tMS, active: true });
     await flushAsyncWork();
   };
-  await renderOnce(0);
-  await renderOnce(16);
+  const maxScale = api.sceneInstancedMaxTransformScale;
+  const scans: number[] = [];
+  api.sceneInstancedMaxTransformScale = (tf: Float32Array, count: number) => {
+    scans.push(count);
+    return maxScale(tf, count);
+  };
+  try {
+    await renderOnce(0);
+    await renderOnce(16);
+    await renderOnce(32);
+    assert.deepEqual(scans, [256], "only the custom kernel needs a CPU radius bound, once per revision");
+  } finally {
+    api.sceneInstancedMaxTransformScale = maxScale;
+  }
   const drawArgsBufs = harness.fake.state.buffers.filter((b: any) => label(b) === "gosx.cull.drawArgs");
   assert.ok(drawArgsBufs.some((b: any) => b.size === 20), "built-in indexed cull allocates 20B DrawIndexedIndirect args");
   assert.ok(drawArgsBufs.some((b: any) => b.size === 16), "custom-kernel cull preserves 16B drawIndirect args");
