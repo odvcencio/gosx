@@ -1308,7 +1308,7 @@
       ],
       "raw": 1211081,
       "gzip": 350717,
-      "brotli": 300726
+      "brotli": 300776
     },
     "base+webgpu+gltf+animation": {
       "chunks": [
