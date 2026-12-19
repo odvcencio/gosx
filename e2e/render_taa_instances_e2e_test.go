@@ -31,12 +31,11 @@ import (
 	"testing"
 	"time"
 
-	"m31labs.dev/gosx/runtimetest"
-
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+	"m31labs.dev/gosx/browsertest"
 	"m31labs.dev/gosx/scene"
 )
 
@@ -52,7 +51,7 @@ const (
 )
 
 // taaBallScene is one bright sphere, 12 px across, on a dark background, with TAA and TrackInstances as asked.
-func taaBallScene(t *testing.T, track bool) json.RawMessage {
+func taaBallScene(t *testing.T, track, compute bool) json.RawMessage {
 	t.Helper()
 	no := false
 	props := scene.Props{
@@ -65,6 +64,10 @@ func taaBallScene(t *testing.T, track bool) json.RawMessage {
 			scene.InstancedMesh{ID: "ball", Count: 1, Geometry: scene.SphereGeometry{Radius: taaBallDiameter / 2 / taaBallPxPerUnit, Segments: 24},
 				Material: scene.StandardMaterial{Color: "#ffffff", Roughness: 1}, Positions: []scene.Vector3{taaBallAt(0)}},
 		),
+	}
+	if compute {
+		props.PreferWebGPU = scene.Bool(true)
+		props.Environment.TAAU = &scene.TAAUConfig{Enabled: true, RenderScale: 0.75}
 	}
 	data, err := json.Marshal(props)
 	if err != nil {
@@ -100,7 +103,7 @@ func taaBallServer(t *testing.T, sceneJSON json.RawMessage) (string, func()) {
 	attrs := renderUpgradeChunkAttrs(t)
 	markup := fmt.Sprintf(smaaPage, taaBallW, taaBallH, attrs, strings.ReplaceAll(string(sceneJSON), "%", "%%"))
 	mux := http.NewServeMux()
-	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(filepath.Join(runtimetest.Root(t), "static", "gosx")))))
+	mux.Handle("/gosx/", http.StripPrefix("/gosx/", http.FileServer(http.Dir(renderUpgradeBundles(t)))))
 	mux.HandleFunc("/", func(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = rw.Write([]byte(markup))
@@ -140,16 +143,22 @@ func taaRunScript(frames []string, plan []taaStep) string {
   const attrs = () => Array.from(mount.attributes).filter((a) => /taa|antialiasing|render-backend-truth|render-shader-errors/i.test(a.name)).map((a) => a.name.replace('data-gosx-scene3d-', '') + '=' + a.value).join(' ');
   const queued = async () => { for (let i = 0; i < 400 && window.__rafQueue.size === 0; i++) await sleep(5); return window.__rafQueue.size > 0; };
   const pump = () => { const callbacks = Array.from(window.__rafQueue.values()); window.__rafQueue.clear(); const now = window.__taaAdvance(); callbacks.forEach(cb => cb(now)); };
+  const computeMode = window.__taaComputePassCalls !== undefined;
   // Drive startup through shader readiness on the same clock as the take.
-  // Await each copy so a warm-up result cannot be mistaken for a plan result.
+  // Compute warmup counts accumulation passes. Its legacy velocity target has
+  // no TAA frame number, so never let a warmup copy race the measured steps.
   for (let i = 0; i < 240; i++) {
     if (window.handle) {
-      window.__gosx_scene3d_webgpu_taa_readback = true; window.__gosx_scene3d_webgl_taa_readback = true;
+      window.__gosx_scene3d_webgpu_taa_readback = !computeMode; window.__gosx_scene3d_webgl_taa_readback = true;
       window.handle.setAnimationClock({ timeSeconds: 0, paused: true });
     }
     pump(); await sleep(80);
     if (window.mountError) throw Error(window.mountError);
-    const ready = readback(); if (window.mounted && ready && ready.frame >= 8 && ready.frame %% 8 === 0) break;
+    const ready = readback();
+    if (computeMode && window.mounted && mount.__gosxScene3DWebGLTAAReadback) {
+      throw Error("compute upscale fell back to WebGL: " + attrs() + " console=" + window.__taaConsole.join("; "));
+    }
+    if (window.mounted && (computeMode ? window.__taaComputePassCalls >= 8 : ready && ready.frame >= 8 && ready.frame %% 8 === 0)) break;
     if (i === 239) throw Error("temporal target not ready: " + attrs() + " console=" + window.__taaConsole.join("; "));
   }
   window.__gosx_scene3d_webgpu_taa_readback = false; window.__gosx_scene3d_webgl_taa_readback = false;
@@ -174,7 +183,7 @@ func taaRunScript(frames []string, plan []taaStep) string {
     const velocityDraws = count('taaInstancedVelocityDraws', 'instanced-velocity-draws'), maskDraws = count('taaInstancedMaskDraws', 'instanced-mask-draws'), untracked = count('taaUntrackedMovers', 'untracked-movers');
     let n = 0, sx = 0, sy = 0, mask = 0;
     for (let i = 0; i < r.data.length; i += 4) { const a = r.data[i + 3]; if (a < 0 || (a > 0.5 && a < 1.5)) { n++; sx += r.data[i]; sy += r.data[i + 1]; } else if (a > 1.5) mask++; }
-    out.push({ step: step, apply: s.apply, frame: r.frame, velocityDraws, maskDraws, untracked, n: n, vx: n ? sx / n * r.width : 0, vy: n ? sy / n * r.height : 0, mask: mask, read: r.read || "texture copy", jitter: r.jitterPx || [0, 0], attrs: attrs(), format: r.format, rowsTopFirst: r.rowsTopFirst, channels: r.channels });
+    out.push({ step: step, apply: s.apply, frame: r.frame, velocityDraws, maskDraws, computePasses: window.__taaComputePassCalls || 0, width: r.width, height: r.height, n: n, vx: n ? sx / n * r.width : 0, vy: n ? sy / n * r.height : 0, mask: mask, read: r.read || "texture copy", jitter: r.jitterPx || [0, 0], attrs: attrs(), format: r.format, rowsTopFirst: r.rowsTopFirst, channels: r.channels });
   }
   return out;
 })()`, f, p)
@@ -187,6 +196,9 @@ type taaStep struct {
 
 // taaReading is the summary of one step's readback.
 type taaReading struct {
+	ComputePasses int        `json:"computePasses"`
+	Width         int        `json:"width"`
+	Height        int        `json:"height"`
 	VelocityDraws int        `json:"velocityDraws"`
 	MaskDraws     int        `json:"maskDraws"`
 	Untracked     int        `json:"untracked"`
@@ -212,9 +224,15 @@ type taaReading struct {
 // taaBallReadings runs the plan on one backend and returns the summarised readbacks.
 func taaBallRun(t *testing.T, backend, mode string, plan []taaStep) ([]taaReading, []byte) {
 	t.Helper()
-	ctx, closeBrowser := decalBrowser(t, backend)
+	compute := strings.HasPrefix(mode, "compute-")
+	var flags []string
+	if compute && !waterRequireWebGPU() && !e2eWindowsRelay() {
+		// Use the same Vulkan backing for Dawn and the headless compositor.
+		flags = append(browsertest.SwiftShaderWebGPUFlags(), "--use-gpu-in-tests", "--enable-features=Vulkan,UseSkiaRenderer", "--use-vulkan=swiftshader")
+	}
+	ctx, closeBrowser := decalBrowser(t, backend, flags...)
 	defer closeBrowser()
-	data := taaBallScene(t, mode == "on")
+	data := taaBallScene(t, mode == "on" || mode == "compute-on", compute)
 	if mode == "off" {
 		data = bytes.ReplaceAll(data, []byte(`"kind":"taa"`), []byte(`"kind":"taa","trackInstances":false`))
 	}
@@ -224,6 +242,20 @@ func taaBallRun(t *testing.T, backend, mode string, plan []taaStep) ([]taaReadin
 	url, stop := taaBallServer(t, data)
 	defer stop()
 	if err := chromedp.Run(ctx, emulation.SetDeviceMetricsOverride(taaBallW, taaBallH, 1, false), chromedp.ActionFunc(func(ctx context.Context) error {
+		if compute {
+			_, err := page.AddScriptToEvaluateOnNewDocument(`(() => {
+  window.__taaComputePassCalls = 0;
+  const begin = GPUCommandEncoder.prototype.beginComputePass;
+  GPUCommandEncoder.prototype.beginComputePass = function(desc) {
+    const pass = begin.apply(this, arguments);
+    if (desc?.label === "gosx-taau-accumulate") window.__taaComputePassCalls++;
+    return pass;
+  };
+})();`).Do(ctx)
+			if err != nil {
+				return err
+			}
+		}
 		_, err := page.AddScriptToEvaluateOnNewDocument(taaClockInit).Do(ctx)
 		return err
 	})); err != nil {
@@ -274,6 +306,38 @@ func taaExpectedVector(backend string) (x, y float64) {
 		return -taaBallStepX, -taaBallStepUp
 	}
 	return -taaBallStepX, taaBallStepUp
+}
+
+// TestTAAInstancedComputeUpscaleMotion checks the rendered motion texture on
+// either the regular Chrome shard or a hardware runner. The expected UV offset
+// covers three quarters of the full-resolution step on each axis.
+func TestTAAInstancedComputeUpscaleMotion(t *testing.T) {
+	plan := []taaStep{{Apply: true}, {Apply: true}, {Apply: true, Read: true}, {Read: true}, {Apply: true, Read: true}}
+	for _, mode := range []string{"compute-on", "compute-off"} {
+		t.Run(mode, func(t *testing.T) {
+			reads, _ := taaBallRun(t, "webgpu", mode, plan)
+			if len(reads) != 3 {
+				t.Fatalf("got %d readbacks, want 3", len(reads))
+			}
+			previous := 8
+			for _, r := range reads {
+				t.Logf("step %d, pass %d, %dx%d, %d moving pixels, vector (%0.3f, %0.3f) px", r.Step, r.ComputePasses, r.Width, r.Height, r.N, r.VX, r.VY)
+				if r.Missing || r.Format != "rgba16float" || r.Width != 480 || r.Height != 270 || r.ComputePasses <= previous {
+					t.Fatalf("expected a fresh compute frame at 75%% scale, got %+v", r)
+				}
+				previous = r.ComputePasses
+				if mode == "compute-off" || !r.Apply {
+					if r.N != 0 || r.Mask != 0 || r.VX != 0 || r.VY != 0 {
+						t.Errorf("step %d yielded motion with no tracked change", r.Step)
+					}
+					continue
+				}
+				if r.N == 0 || math.Abs(r.VX+7.5) > 0.25 || math.Abs(r.VY-4.5) > 0.25 {
+					t.Errorf("step %d expected a moving sphere with vector (-7.5, 4.5) px", r.Step)
+				}
+			}
+		})
+	}
 }
 
 // With a static camera the readback of a ball that moves one step per rendered frame equals that step to 0.25 px on every reading, and the
