@@ -288,9 +288,9 @@ without a jump:
 | `gltf-multi-buffer-external` | enforced | Indexed data-URI and same-origin external buffers are tested. |
 | `glb-bin-plus-external` | enforced | GLB BIN buffer 0 plus external buffer 1 is tested. |
 | `gltf-sparse-embedded-image` | enforced | Sparse overlays and embedded bufferView images are tested. |
-| `gltf-meshopt-rejection` | enforced | Meshopt input fails closed with a named error. |
+| `gltf-meshopt-rejection` | enforced | The loader decodes compressed GLBs to the same mesh as uncompressed GLBs. If the decoder is missing, the error names `EXT_meshopt_compression`. |
 | `gltf-draco-rejection` | enforced | A required Draco primitive fails with a named error when no decoder is configured. |
-| `gltf-basis-ktx2-policy` | enforced | Basis import degradation and renderer KTX2 upload are separate browser facts; the asset pipeline owns that policy separately. |
+| `gltf-basis-ktx2-policy` | enforced | The loader initializes the optional Basis decoder on demand. Separate checks cover missing decoders and direct KTX2 upload. |
 | `gltf-cubic-trs-morph` | enforced | Hosted checks compare TRS and morph channels to the cubic fixture. Hardware checks compare the projected silhouette to the analytic pose at three clip times. Seeking back to zero must restore the same pixels. |
 | `nested-group-scale-pick` | enforced | Nesting is proven in Go: scene lowering and `scene.RaycastGraph` handle nested non-uniform scale (`scene/group_scale_affine_test.go`), and VM lowering does too (`client/vm/scene_group_scale_test.go`). Rendering and pick are proven per backend. WebGPU and WebGL2 (hosted Chrome, `scene3d-v1-browser-renderer-proof`): the renderer draws one triangle under a scaled, reflected parent matrix, and a pointer pick at a pixel only the scaled triangle covers reports the world point and depth derived from that matrix; the check fails if the pick ignores the scale. Native preview (Go test `TestHeadlessNestedGroupScaleNormalsWindingAndPick`): the lit path shades with the inverse-transpose normal, discards fragments whose winding disagrees with the matrix's orientation, and its pick agrees with `scene.RaycastGraph`, under nested non-uniform scale, a reflection and nested uniform scale. Not proven: the browser fixture hand-writes one pre-composed parent matrix instead of nesting groups, the browser proof checks pick and transforms but not normals, and the native shadow depth pass does not yet discard by orientation. |
 | `desktop-controls-picking` | enforced | Orbit/first-person controls and picking stay inside the v1 boundary. |
@@ -303,22 +303,36 @@ without a jump:
 | `static-shadow-layer` | enforced | `StaticShadow` meshes cast into one extra depth layer per directional light, fitted to the marked meshes and drawn only when the light direction or a marked mesh changes. Proven by layer: the Go IR carries the flag (`scene/static_shadow_test.go`); the native renderer draws the layer once and keeps marked meshes out of the cascades (`render/bundle/static_shadow_test.go`), and the headless rasterizer shades geometry the cascades miss (`TestStaticShadowShadowsGeometryTheCascadesMiss`); the WebGPU and WebGL2 passes, layer counts and uniforms are Node contract tests on the fake device (`client/js/scene3d-static-shadow.test.ts`). Pixels on a real GPU: `TestStaticShadowOnTheGPU` (`e2e/scene3d_static_shadow_e2e_test.go`) compares both browser backends with a cascade-shadowed reference and the native oracle; it runs on a GPU runner and is not a CI lane. Not supported, and not drawn silently: spot lights, skinned, crowd and instanced meshes ignore the flag, and custom Selena materials that sample the cascades by hand do not read the layer. |
 | `generic-adapter-command-envelope` | enforced | ABI 4 returns a strict versioned initial-command envelope; real WebGL2/WebGPU WASM mounts prove stale suppression, targeted hub application, and atomic remount rejection. |
 
+## Features beyond the v1 checks
+
+Use the table above to see which behaviors CI verifies for v1. Several other
+features have narrower tests or require application code.
+
+- The [animation graph](scene3d-animation.md) blends masked layers and can
+  retarget clips. The [rig tests](../client/js/scene3d-animation-graph.test.mts)
+  check two-bone IK, foot placement and retargeting across different rigs.
+- [GoSX Studio](scene3d-studio.md) can preview materials locally or connect to
+  a running project. Editing a preview and saving a source file are separate
+  operations.
+- The [WebXR helper](scene3d-xr.md) supplies a view and projection for each
+  eye on WebGL2. The application draws each view. Test it on the target headset.
+- [Draco and Basis](scene3d-codecs.md) require self-hosted decoders for assets
+  without an ordinary fallback. The browser ships its meshopt decoder with the
+  glTF loader.
+
 ## Explicit non-goals
 
-The following are outside the Scene3D v1 contract unless a later decision adds
-their dependency, byte, and certification cost:
+The v1 release checks do not require the following features.
 
-- generic Three.js feature parity or generic performance superiority;
-- WebXR/XR;
-- bundled Draco and Basis decoders or compressed texture passthrough from glTF,
-- IK, retargeting, broad animation state machines, CSG, NURBS, Studio, or a
-  modeling kernel;
-- advanced TAA, SSR, or motion-blur pipelines;
-- full native visual parity or macOS/Linux native renderer parity;
-- general mobile touch/pinch/gamepad Scene3D controls;
-- SH light probes, custom vertex attributes, and point shadows as v1 completion
-  requirements;
-- alpha-mask-aware shadows across every caster path. WebGPU and WebGL2 apply a
+- Feature or performance parity with other engines across all workloads.
+- WebXR headset certification.
+- Bundled Draco and Basis decoders or compressed texture passthrough from glTF.
+- Comprehensive animation and Studio workflows, CSG, NURBS or a modeling kernel.
+- Advanced TAA, SSR or motion blur.
+- Full visual parity among native renderers on macOS and Linux.
+- General mobile touch, pinch and gamepad controls.
+- SH light probes, custom vertex attributes and point shadows.
+- Alpha-mask-aware shadows across every caster path. WebGPU and WebGL2 apply a
   material's cutoff on supported meshes with UVs and a ready base texture.
   Native and headless bundle shadows also test texture alpha. Paths without the
   required texture or coordinates can still cast a closed silhouette.

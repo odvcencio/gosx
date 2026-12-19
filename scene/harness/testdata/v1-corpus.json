@@ -74,33 +74,39 @@
       "requirement": "Meshopt-compressed buffer views decode, and fail closed with a named diagnostic when the decoder is absent.",
       "targetBackends": ["webgpu", "webgl2"],
       "ciOwners": [
+        {"label": "js-tests-scene3d", "job": "js-tests-scene3d", "step": "Scene3D renderer contract tests", "command": "make test-js-node NODE_TEST_GROUP=scene3d"},
         {"label": "js-tests-b", "job": "js-tests-b", "step": "JavaScript runtime contract tests (other suites)", "command": "make test-js-node NODE_TEST_GROUP=other"}
       ],
       "evidence": [
+        {"kind": "node-test", "path": "client/js/scene3d-meshopt.test.mts", "contains": "the loader reads a meshopt-compressed GLB as the uncompressed mesh", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-scene3d"},
         {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mts", "contains": "EXT_meshopt_compression names the extension when its decoder is not loaded", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
       ]
     },
     {
       "id": "gltf-draco-rejection",
       "state": "enforced",
-      "requirement": "Draco-compressed primitives fail closed with a named diagnostic.",
+      "requirement": "The loader reports missing decoders for required Draco primitives and can use ordinary attributes for optional ones.",
       "targetBackends": ["webgpu", "webgl2"],
       "ciOwners": [
+        {"label": "js-tests-scene3d", "job": "js-tests-scene3d", "step": "Scene3D renderer contract tests", "command": "make test-js-node NODE_TEST_GROUP=scene3d"},
         {"label": "js-tests-b", "job": "js-tests-b", "step": "JavaScript runtime contract tests (other suites)", "command": "make test-js-node NODE_TEST_GROUP=other"}
       ],
       "evidence": [
+        {"kind": "node-test", "path": "client/js/scene3d-gltf-codecs.test.mts", "contains": "codec-free optional compressed inputs degrade while required inputs explain configuration", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-scene3d"},
         {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mts", "contains": "KHR_draco_mesh_compression raises a named error", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"}
       ]
     },
     {
       "id": "gltf-basis-ktx2-policy",
       "state": "enforced",
-      "requirement": "glTF Basis degradation and renderer KTX2 block upload are reported as distinct browser capabilities.",
+      "requirement": "The optional Basis decoder loads on demand. The glTF fallback and direct KTX2 upload have separate tests.",
       "targetBackends": ["webgpu", "webgl2"],
       "ciOwners": [
+        {"label": "js-tests-scene3d", "job": "js-tests-scene3d", "step": "Scene3D renderer contract tests", "command": "make test-js-node NODE_TEST_GROUP=scene3d"},
         {"label": "js-tests-b", "job": "js-tests-b", "step": "JavaScript runtime contract tests (other suites)", "command": "make test-js-node NODE_TEST_GROUP=other"}
       ],
       "evidence": [
+        {"kind": "node-test", "path": "client/js/scene3d-gltf-codecs.test.mts", "contains": "same configured factory initializes lazily once and concurrent codec requests share it", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-scene3d"},
         {"kind": "node-test", "path": "client/js/19-scene-gltf.test.mts", "contains": "KHR_texture_basisu degrades to no texture and warns", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"},
         {"kind": "node-test", "path": "client/js/19a-scene-ktx2-renderer-upload.test.mts", "contains": "both renderer chunks open the KTX2 upload gate", "backends": ["webgpu", "webgl2"], "ciLabel": "js-tests-b"},
         {"kind": "node-test", "path": "client/js/19a-scene-ktx2-renderer-upload.test.mts", "contains": "a successful upload swaps the texture and clears pending", "backends": ["webgpu"], "ciLabel": "js-tests-b"}

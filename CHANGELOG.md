@@ -6,6 +6,17 @@
 
 ### Added
 
+- [Scene3D material relief](docs/scene3d-image-quality.md) on WebGPU and WebGL2.
+  `StandardMaterial` accepts packed `ORMMap` textures, `HeightMap` and
+  `ParallaxScale`. Models with no lights or lighting environment now get
+  preview lighting. For a deliberately dark scene, set
+  `Environment.AmbientColor` to `"#000000"` with zero ambient intensity.
+- [Optional Draco and Basis decoders](docs/scene3d-codecs.md) for the browser
+  glTF loader. Serve the codec files with your application.
+- [GoSX Studio](docs/scene3d-studio.md) for editing scenes and materials,
+  and a [browser benchmark runner](docs/scene3d-benchmarks.md) that records
+  the selected backend and separates software and hardware runs.
+
 - **Scene3D Gaussian Splatting & Soft-Body NeDO Cages (`scene`, `hub/scene3d`, `server`, `client/runtime/scene3d`):**
   - Declarative `scene.Props.Splats` (`scene.SplatIR`, `scene.SplatDeformConfig`, `scene.IRSplatNode`, `scene.LowerSplat`) with content-gated lazy loading (`bootstrap-feature-scene3d-splat.js` via `data-gosx-scene3d-splat-url`) so scenes without splats pay zero script bytes or GPU overhead.
   - Native browser rendering on **WebGPU** (compute bitonic depth sort, SH0–SH3 instanced splatting, MSAA sample count and selective-bloom MRT alignment, shared `depth24plus` testing, and behind-camera culling) and **WebGL2** fallback.
