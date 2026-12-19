@@ -1344,6 +1344,8 @@ func minifyESBuildWithMap(entry output, built builtBundle, needMap bool) (builtB
 		code = packBuiltinGLSL(code)
 	} else if entry.name == "bootstrap-feature-scene3d-webgpu.js" || entry.name == "bootstrap-feature-scene3d-webgpu-water.js" || entry.name == "bootstrap-feature-scene3d-compute.js" || entry.name == "bootstrap-feature-scene3d-postfx-webgpu.js" {
 		code = packBuiltinWGSL(code)
+	} else if entry.name == "bootstrap.js" {
+		code = packBuiltinGLSL(packBuiltinWGSL(code))
 	}
 	input := code
 	sourcemap := esbuild.SourceMapNone
@@ -1377,6 +1379,10 @@ func minifyESBuildWithMap(entry output, built builtBundle, needMap bool) (builtB
 		options.MangleQuoted = esbuild.MangleQuotedTrue
 	} else if entry.name == "bootstrap-feature-scene3d-animation-graph.js" {
 		options.MangleProps = graphInternalPropertyPattern
+		options.MangleQuoted = esbuild.MangleQuotedTrue
+	} else if entry.name == "bootstrap.js" {
+		// The monolith carries the same private fields as the split scene chunks.
+		options.MangleProps = strings.Join([]string{webGLPrivatePropertyPattern, webGPUPrivatePropertyPattern, sceneInternalPropertyPattern, graphInternalPropertyPattern}, "|")
 		options.MangleQuoted = esbuild.MangleQuotedTrue
 	}
 	result := esbuild.Transform(input, options)

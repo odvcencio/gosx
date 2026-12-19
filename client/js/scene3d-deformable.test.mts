@@ -1210,6 +1210,104 @@ test("batchComputePass + fusedFastPath encodes one compute pass with dirty-track
   sys.dispose();
 });
 
+test("batchComputePass shared pass preserves cached dispatches and leaves pass ownership to caller", () => {
+  const { api, mock } = loadDeformableChunk({ timestampQuery: true });
+  const { positions, triangles, pinned } = makeClothGrid3x3();
+  const cloth = api.buildClothMeshData(positions, triangles, pinned);
+  const sys = api.createDeformableSystem(mock.device, cloth, {
+    substeps: 1,
+    iterations: 10,
+    solverMode: "nedo",
+    collisionMode: "dat",
+    latentDim: 32,
+    batchComputePass: true,
+    fusedFastPath: true,
+    host: { inlineTiming: true },
+  });
+  const input = {
+    dt: 1 / 60,
+    wind: [1.0, 0, 0.2],
+    dragCoeff: 0.002,
+    skipSubstepCopy: true,
+    simTime: 0.25,
+  };
+  const capture = (pass: (typeof mock.state.computePasses)[number]) => ({
+    bindGroups: pass.bindGroups.map((b) => String(b.bg.desc.label ?? "")),
+    dispatches: pass.dispatches.map((d) => [...d]),
+    dispatchCount: pass.dispatches.length,
+  });
+  const ownedEncoder = mock.device.createCommandEncoder({ label: "owned-pass" });
+  assert.equal(sys.step(ownedEncoder, input), true);
+  assert.equal(ownedEncoder.passes.length, 1);
+  const owned = capture(ownedEncoder.passes[0]);
+  assert.ok(owned.dispatchCount > 1);
+
+  const bindGroupCount = mock.state.bindGroups.length;
+  const makeSharedPass = (encoder: ReturnType<typeof mock.device.createCommandEncoder>) => {
+    const target = encoder.beginComputePass({ label: "caller-owned-pass" });
+    const reads = { setPipeline: 0, setBindGroup: 0, dispatchWorkgroups: 0 };
+    let proxy: typeof target;
+    proxy = new Proxy(target, {
+      get(obj, prop, receiver) {
+        const value = Reflect.get(obj, prop, receiver);
+        if ((prop === "setPipeline" || prop === "setBindGroup" || prop === "dispatchWorkgroups") && typeof value === "function") {
+          reads[prop] += 1;
+          return function(this: unknown, ...args: unknown[]) {
+            assert.equal(this, proxy);
+            return Reflect.apply(value, obj, args);
+          };
+        }
+        return value;
+      },
+    });
+    return { proxy, reads, record: encoder.passes[0] };
+  };
+  const assertOneReadPerMethod = (reads: { setPipeline: number; setBindGroup: number; dispatchWorkgroups: number }) => {
+    assert.ok(reads.setPipeline <= 1);
+    assert.ok(reads.setBindGroup <= 1);
+    assert.ok(reads.dispatchWorkgroups <= 1);
+  };
+
+  const sharedEncoder1 = mock.device.createCommandEncoder({ label: "shared-pass-1" });
+  const shared1 = makeSharedPass(sharedEncoder1);
+  assert.equal(sys.step(sharedEncoder1, { ...input, sharedComputePass: shared1.proxy }), true);
+  const sharedSnapshot1 = capture(shared1.record);
+  assert.deepEqual(sharedSnapshot1, owned);
+  assertOneReadPerMethod(shared1.reads);
+  assert.equal(shared1.record.ended, false);
+  assert.equal(mock.state.bindGroups.length, bindGroupCount);
+  shared1.proxy.end();
+  assert.equal(shared1.record.ended, true);
+
+  const sharedEncoder2 = mock.device.createCommandEncoder({ label: "shared-pass-cache-hit" });
+  const shared2 = makeSharedPass(sharedEncoder2);
+  const writesBeforeSimTimeChange = mock.state.writeBufferCalls.length;
+  assert.equal(sys.step(sharedEncoder2, { ...input, sharedComputePass: shared2.proxy }), true);
+  const sharedSnapshot2 = capture(shared2.record);
+  assert.deepEqual(sharedSnapshot2, sharedSnapshot1);
+  assertOneReadPerMethod(shared2.reads);
+  assert.equal(mock.state.writeBufferCalls.length, writesBeforeSimTimeChange);
+  assert.equal(mock.state.bindGroups.length, bindGroupCount);
+  assert.equal(shared2.record.ended, false);
+  shared2.proxy.end();
+  assert.equal(shared2.record.ended, true);
+
+  const sharedEncoder3 = mock.device.createCommandEncoder({ label: "shared-pass-sim-time" });
+  const shared3 = makeSharedPass(sharedEncoder3);
+  const writesBefore = mock.state.writeBufferCalls.length;
+  assert.equal(sys.step(sharedEncoder3, { ...input, simTime: 0.5, sharedComputePass: shared3.proxy }), true);
+  const sharedSnapshot3 = capture(shared3.record);
+  assert.deepEqual(sharedSnapshot3, sharedSnapshot2);
+  assertOneReadPerMethod(shared3.reads);
+  assert.ok(mock.state.writeBufferCalls.length > writesBefore);
+  assert.equal(mock.state.bindGroups.length, bindGroupCount);
+  assert.equal(shared3.record.ended, false);
+  shared3.proxy.end();
+  assert.equal(shared3.record.ended, true);
+
+  sys.dispose();
+});
+
 test("dispatch plan cache: 3 tick slots across catch-up rounds, finalTick strain gating, quality change, invalidation", () => {
   const { api, mock } = loadDeformableChunk({ timestampQuery: true });
   const { positions, triangles, pinned } = makeClothGrid3x3();
@@ -1476,6 +1574,54 @@ test("deferred synthetic NeDO weights: 2->1 uploads vs eager on real eos-nedo mo
     assert.equal(deferred.trainedByteLength, eager.trainedByteLength);
     assert.equal(deferred.dispatches, eager.dispatches, `identical dispatch count dim=${dim}`);
   }
+});
+
+test("deferred synthetic NeDO weights fallback: GPU upload transposes encoder, aggregator and direction matrices", () => {
+  const { api, mock } = loadDeformableChunk();
+  const { positions, triangles, pinned } = makeClothGrid3x3();
+  const cloth = api.buildClothMeshData(positions, triangles, pinned);
+  const sys = api.createDeformableSystem(mock.device, cloth, {
+    latentDim: 32, deferNeDOPipelines: true, substeps: 1, iterations: 2,
+    solverMode: "nedo", collisionMode: "dat", batchComputePass: true, fusedFastPath: true,
+  });
+  assert.equal(sys.step(mock.device.createCommandEncoder(), { dt: 1 / 60 }), true);
+
+  const upload = nedoWeightUploads(mock.state)[0];
+  assert.ok(upload);
+  const uploaded = new Float32Array(upload.bytes.buffer, upload.bytes.byteOffset, upload.byteLength / 4);
+  const weights = api.buildDefaultNeDOWeights(32);
+  const source = weights.packedWeights;
+  const expected = Float32Array.from(source);
+  const transpose = (base: number, rows: number, cols: number) => {
+    for (let o = 0; o < rows; o++) {
+      for (let k = 0; k < cols; k++) {
+        expected[base + k * rows + o] = source[base + o * cols + k]!;
+      }
+    }
+  };
+  const h = 32;
+  const transposeLayer = (offsets: { w1: number; w2: number }) => {
+    transpose(offsets.w1, 4 * h, 3 * h);
+    transpose(offsets.w2, h, 4 * h);
+  };
+  transpose(weights.offsets.encW1, h, weights.config.input_dim);
+  transpose(weights.offsets.encW2, h, h);
+  transpose(weights.offsets.dirW1, h, h);
+  transpose(weights.offsets.aggW1, 4 * h, 3 * h);
+  transpose(weights.offsets.aggW2, h, 4 * h);
+  for (const offsets of weights.offsets.extraAgg ?? []) transposeLayer(offsets);
+
+  assert.equal(uploaded.length, expected.length, "uploaded float count must match default weights");
+  let mismatchCount = 0;
+  let firstMismatch = -1;
+  for (let i = 0; i < expected.length; i++) {
+    if (uploaded[i] !== expected[i]) {
+      mismatchCount++;
+      if (firstMismatch < 0) firstMismatch = i;
+    }
+  }
+  assert.equal(mismatchCount, 0, `GPU weight layout mismatches=${mismatchCount}, first index=${firstMismatch}`);
+  sys.dispose();
 });
 
 test("deferred synthetic NeDO weights fallback (no loadWeights): nedo-weights uploads 0->1->1 across two steps", (t: { diagnostic(message: string): void }) => {

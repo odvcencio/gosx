@@ -16,30 +16,38 @@ import (
 // as an infinity, and NaN or an infinity fails to encode as it always has.
 type vertexStream []float64
 
-func (s vertexStream) MarshalJSON() ([]byte, error) {
-	if s == nil {
-		return []byte("null"), nil
+func narrowVertexStream(s []float64) any {
+	if len(s) == 0 {
+		return nil
 	}
 	narrow := make([]float32, len(s))
 	for i, v := range s {
 		f := float32(v)
 		if math.IsInf(float64(f), 0) && !math.IsInf(v, 0) {
-			return json.Marshal([]float64(s))
+			return []float64(s)
 		}
 		narrow[i] = f
 	}
-	return json.Marshal(narrow)
+	return narrow
 }
 
-// MarshalJSON narrows only the encoded streams. The public slices keep
-// their []float64 types for Go callers, including those using reflection.
+func (s vertexStream) MarshalJSON() ([]byte, error) {
+	if len(s) == 0 {
+		return json.Marshal([]float64(s))
+	}
+	return json.Marshal(narrowVertexStream(s))
+}
+
+// MarshalJSON narrows only the encoded streams. Converting directly avoids
+// encoding and validating each stream twice; the public slices keep their
+// []float64 types for Go callers, including those using reflection.
 func (v MeshVertices) MarshalJSON() ([]byte, error) {
 	type fields MeshVertices
 	return json.Marshal(struct {
-		Positions vertexStream `json:"positions,omitempty"`
-		Normals   vertexStream `json:"normals,omitempty"`
-		UVs       vertexStream `json:"uvs,omitempty"`
-		Tangents  vertexStream `json:"tangents,omitempty"`
+		Positions any `json:"positions,omitempty"`
+		Normals   any `json:"normals,omitempty"`
+		UVs       any `json:"uvs,omitempty"`
+		Tangents  any `json:"tangents,omitempty"`
 		*fields
-	}{v.Positions, v.Normals, v.UVs, v.Tangents, (*fields)(&v)})
+	}{narrowVertexStream(v.Positions), narrowVertexStream(v.Normals), narrowVertexStream(v.UVs), narrowVertexStream(v.Tangents), (*fields)(&v)})
 }

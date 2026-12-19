@@ -194,6 +194,19 @@ test("gpu-driven: shadow lights cull casters and draw from their own slot", asyn
   assert.equal(shadow.drawIndirects[0].pipeline.desc.label, "gosx-gpu-driven-shadow");
 });
 
+test("gpu-driven: frustum camera and shadow light share the pre-frame cull buffer", async () => {
+  const { harness, api } = await gpuDrivenHarness();
+  const state = sceneState(api, {}, { light: true });
+  await renderFrames(harness, api, state, 3);
+  const fake = harness.fake;
+  const submitsBefore = fake.state.submitCount;
+  const cullsBefore = cullPasses(fake).length;
+  harness.renderer.render(frameBundle(api, state), { width: 64, height: 64 }, { nowMS: 3 * 16, active: true });
+  await flushAsyncWork();
+  assert.equal(fake.state.submitCount - submitsBefore, 2, "one shared pre-frame cull buffer plus main submission");
+  assert.equal(cullPasses(fake).length - cullsBefore, 2, "camera + one shadow light");
+});
+
 test("gpu-driven: frustum mode keeps render bundles replaying and uploads only on change", async () => {
   const { harness, api } = await gpuDrivenHarness({ device: { renderBundles: true } });
   const state = sceneState(api, {});

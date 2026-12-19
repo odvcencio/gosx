@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -174,12 +175,24 @@ func TestSingleFileRunsFromDiskAndOverHTTPInChrome(t *testing.T) {
 	chrome := chromeForBrowserTest(t)
 	static := filepath.Join(t.TempDir(), "static")
 	singleFileFixture(t, static)
+	padding := make([]byte, 768<<10)
+	if _, err := rand.New(rand.NewSource(2112)).Read(padding); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(static, "padding.bin"), padding, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	packed := filepath.Join(t.TempDir(), "game dir", "game.html") // a space: the path is percent-encoded in the URL
 	if _, err := writeSingleFile(static, packed); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Stat(packed); err == nil {
-		t.Logf("packed fixture: %d bytes", info.Size())
+	info, err := os.Stat(packed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("packed fixture: %d bytes", info.Size())
+	if info.Size() <= 2*(256<<10) {
+		t.Fatalf("packed fixture is %d bytes, want more than %d to exercise several payload chunks", info.Size(), 2*(256<<10))
 	}
 
 	t.Run("file with all http and https requests blocked", func(t *testing.T) {
@@ -188,6 +201,27 @@ func TestSingleFileRunsFromDiskAndOverHTTPInChrome(t *testing.T) {
 			t.Errorf("title = %q", title)
 		}
 		// Not bundled, no network: the real fetch runs and fails.
+		wantFixtureResults(t, results, func(s string) bool { return strings.HasPrefix(s, "error") })
+	})
+
+	t.Run("file uses atob when fromBase64 is unavailable", func(t *testing.T) {
+		data, err := os.ReadFile(packed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		modified := strings.Replace(string(data), "Uint8Array.fromBase64", "false", 1)
+		if modified == string(data) {
+			t.Fatal("packed file does not contain the Uint8Array.fromBase64 condition")
+		}
+		fallback := filepath.Join(t.TempDir(), "fallback.html")
+		if err := os.WriteFile(fallback, []byte(modified), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		title, results := openPacked(t, chrome, "file://"+filepath.ToSlash(fallback), true)
+		if title != "Fixture & Page" {
+			t.Errorf("title = %q", title)
+		}
 		wantFixtureResults(t, results, func(s string) bool { return strings.HasPrefix(s, "error") })
 	})
 

@@ -186,8 +186,14 @@ test("crowd shaders keep their bindings and vertex inputs consistent", async () 
   await draw(harness, bundleOf(harness.api, agents));
   const color = harness.fake.state.renderPipelines.find((p) => p.desc.label === "gosx-crowd-color-pose");
   assert.ok(color, "pose color pipeline");
+  const opaqueFragment = color.desc.fragment.module.code;
+  assert.doesNotMatch(opaqueFragment, /coverage\s*<\s*cutoff/);
+  assert.doesNotMatch(opaqueFragment, /gosxObject\.cut\[/);
   assert.equal(harness.fake.state.renderPipelines.find((p) => p.desc.label === "gosx-crowd-shadow-pose"), undefined, "no shadow pipeline before a shadow pass");
   const code = color.desc.vertex.module.code;
+  assert.match(code, /0x80000000u/);
+  assert.match(code, /crowdSlot\s*&\s*0x7fffffffu/);
+  assert.match(code, /crowdTints\[[^\]]*0x7fffffffu[^\]]*\]/);
   assert.match(code, /@group\(2\) @binding\(0\) var<uniform> crowdParams: CrowdParams;/);
   assert.match(code, /@group\(2\) @binding\(1\) var crowdAtlas: texture_2d<f32>;/);
   assert.match(code, /@group\(2\) @binding\(2\) var<storage, read> crowdAgents: array<f32>;/);
@@ -196,6 +202,9 @@ test("crowd shaders keep their bindings and vertex inputs consistent", async () 
   assert.match(code, /@location\(4\) crowdSlot: u32,/);
   assert.match(code, /@location\(5\) joints: vec4f,/);
   assert.match(code, /@location\(6\) weights: vec4f,/);
+  assert.match(code, /all\(weights == vec4f\(1\.0, 0\.0, 0\.0, 0\.0\)\)/);
+  assert.match(code, /a \* \(1\.0 - pose\.z\) \+ b \* pose\.z;/);
+  assert.match(code, /weights\[i\]/);
   assert.equal(code.split("{").length, code.split("}").length, "braces balance");
   const layouts = color.desc.layout.desc.bindGroupLayouts;
   assert.equal(layouts.length, 3);
@@ -205,6 +214,58 @@ test("crowd shaders keep their bindings and vertex inputs consistent", async () 
   assert.deepEqual(Array.from(buffers, (b) => b.stepMode), ["vertex", "vertex", "vertex", "vertex", "instance", "vertex", "vertex"]);
   assert.deepEqual(Array.from(buffers, (b) => b.attributes[0].shaderLocation), [0, 1, 2, 3, 4, 5, 6]);
   assert.equal(buffers[4].attributes[0].format, "uint32");
+});
+
+test("crowd color draws sort around the sky by render pass", async () => {
+  for (const renderPass of ["opaque", "alpha", "additive"]) {
+    const harness = await setup();
+    harness.fake.device.createRenderBundleEncoder = undefined;
+    const { agents, atlas } = crowd(harness.api, 12);
+    harness.renderer.prepareCrowdAtlas(atlas);
+    const ordinary = harness.api.normalizeSceneObject({ id: "box", kind: "box", width: 1, height: 1, depth: 1, z: -3, depthWrite: true, color: "#113355", wireframe: false }, 12);
+    const bundle = bundleOf(harness.api, [...agents, ordinary]);
+    bundle.environment.sky = { mode: "physical" };
+    const crowdMeshes = bundle.meshObjects.filter((mesh) => mesh._crowdBatch);
+    assert.ok(crowdMeshes.length > 0, `${renderPass} crowd meshes`);
+    for (const mesh of crowdMeshes) mesh.renderPass = renderPass;
+
+    await draw(harness, bundle);
+
+    const labels = harness.fake.state.renderPasses.flatMap((pass) => pass.draws.map((draw) => draw.pipeline?.desc?.label));
+    const skyDraws = labels.map((label, index) => ({ label, index })).filter((entry) => entry.label === "gosx-sky");
+    const crowdDraws = labels.map((label, index) => ({ label, index })).filter((entry) => entry.label === "gosx-crowd-color-pose" + (renderPass === "opaque" ? "" : "-" + renderPass));
+    assert.ok(labels.includes("gosx-pbr-opaque"), `${renderPass} ordinary opaque mesh draw`);
+    assert.equal(skyDraws.length, 1, `${renderPass} sky draw`);
+    assert.equal(crowdDraws.length, 1, `${renderPass} crowd color-pose draw`);
+    if (renderPass === "opaque") assert.ok(crowdDraws[0].index < skyDraws[0].index, "opaque crowd draws before sky");
+    else assert.ok(skyDraws[0].index < crowdDraws[0].index, `${renderPass} crowd draws after sky`);
+    harness.renderer.dispose();
+  }
+});
+
+
+test("masked crowd shaders restore alpha coverage in the same renderer", async () => {
+  const harness = await setup();
+  const { agents, atlas } = crowd(harness.api, 4);
+  harness.renderer.prepareCrowdAtlas(atlas);
+  await draw(harness, bundleOf(harness.api, agents));
+  const opaque = harness.fake.state.renderPipelines.find((p) => p.desc.label === "gosx-crowd-color-pose");
+  assert.ok(opaque, "opaque pose color pipeline");
+  assert.doesNotMatch(opaque.desc.fragment.module.code, /coverage\s*<\s*cutoff/);
+  assert.doesNotMatch(opaque.desc.fragment.module.code, /gosxObject\.cut\[/);
+
+  agents.forEach((agent) => { agent.alphaCutoff = 0.5; });
+  const maskedBundle = bundleOf(harness.api, agents);
+  Object.values(maskedBundle.materials || {}).forEach((material) => { material.alphaCutoff = 0.5; });
+  await draw(harness, maskedBundle);
+
+  const crowdPipelines = harness.fake.state.renderPipelines.filter((p) => p.desc.label === "gosx-crowd-color-pose");
+  const masked = crowdPipelines[crowdPipelines.length - 1];
+  assert.ok(masked, "masked pose color pipeline");
+  assert.notEqual(masked, opaque, "masked material gets a distinct fragment pipeline");
+  assert.match(masked.desc.fragment.module.code, /coverage\s*<\s*cutoff/);
+  assert.doesNotMatch(masked.desc.fragment.module.code, /gosxObject\.cut\[/);
+  assert.match(masked.desc.vertex.module.code, /crowdCulled\(agentModel\)/);
 });
 
 test("prepareCrowdAtlas uploads the palette once and rejects an atlas the device cannot hold", async () => {
@@ -287,10 +348,12 @@ test("the parent matrix reaches the batch uniform every frame", async () => {
   const params = bufferWithLabel(harness, "params")[0];
   const first = writesTo(harness, params).pop().data;
   assert.deepEqual(Array.from(first.slice(0, 16)), [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+  assert.equal(first[19], 1);
   ship.parentMatrix.set([0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 5, 0.5, -2, 1]);
   await draw(harness, bundleOf(harness.api, [ship, ...agents]));
   const moved = writesTo(harness, params).pop().data;
   assert.deepEqual(Array.from(moved.slice(0, 16)), [0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 5, 0.5, -2, 1]);
+  assert.equal(moved[19], 0);
   // A moving parent uploads one uniform, not a stream.
   assert.equal(writesTo(harness, bufferWithLabel(harness, "agents")[0]).length, 1);
 });

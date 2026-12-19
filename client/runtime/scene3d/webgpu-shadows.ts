@@ -72,6 +72,7 @@ const WGSL_SHADOW_UNIFORMS_STRUCT = [
 // fragment's view depth. softness 0 is a 4-tap 1-texel PCF; softness > 0 runs
 // WebGL's 8-tap PCSS. kShadowHard4 sums to zero; WebGL's copy has y turned over.
 const WGSL_SHADOW_CASCADE_FNS = [
+  "const gosxHardCascadePair: bool = false;",
   "const kShadowHard4 = array<vec2f, 4>(vec2f(0.85, 0.35), vec2f(-0.85, -0.35), vec2f(-0.35, 0.85), vec2f(0.35, -0.85));",
   "const kShadowDisk8 = array<vec2f, 8>(",
   "    vec2f(-0.94201624, -0.39906216), vec2f(0.94558609, -0.76890725),",
@@ -80,9 +81,8 @@ const WGSL_SHADOW_CASCADE_FNS = [
   "    vec2f(0.38277543, 0.27676845), vec2f(0.97484398, 0.75648379),",
   ");",
   "",
-  // One sampling loop: 4 taps one texel apart for hard shadows, or 8 taps over
-  // the PCSS penumbra after a blocker search. Keeping one copy of the tap code
-  // matters on CPU rasterizers such as SwiftShader, which pay for shader size.
+  // Soft shadows use 8-tap PCSS loops after a blocker search. The hard path
+  // spells out its four taps so shader compilers do not select dynamic offsets.
   "fn shadowCascadeTaps(map: texture_depth_2d_array, samp: sampler_comparison, slot: ShadowCascades, c: u32, worldPos: vec3f) -> f32 {",
   "    let p = slot.matrices[c] * vec4f(worldPos, 1.0);",
   "    if (p.w <= 0.0) { return 1.0; }",
@@ -106,11 +106,10 @@ const WGSL_SHADOW_CASCADE_FNS = [
   "    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { return 1.0; }",
   "    let texel = slot.texel.x;",
   "    let receiver = clamp(ndc.z - slot.params.y * biasScale, 0.0, 1.0);",
-  "    let softness = slot.params.z;",
-  "    var radius = 1.0; var taps = 4u; var rot = mat2x2f(1.0, 0.0, 0.0, 1.0);",
+  "    let softness = select(slot.params.z, 0.0, gosxHardCascadePair);",
   "    if (softness > 0.0001) {",
   "        let size = vec2f(slot.texel.y); let ang = fract(sin(dot(floor(uv * size), vec2f(12.9898, 78.233))) * 43758.5453) * 6.2831853;",
-  "        let cs = cos(ang); let sn = sin(ang); rot = mat2x2f(cs, sn, -sn, cs);",
+  "        let cs = cos(ang); let sn = sin(ang); let rot = mat2x2f(cs, sn, -sn, cs);",
   "        let blockerRadius = max(1.0, softness * 32.0); var blockerSum = 0.0; var blockers = 0.0;",
   "        for (var i = 0u; i < 8u; i = i + 1u) {",
   "            let tap = clamp(uv + (rot * kShadowDisk8[i]) * texel * blockerRadius, vec2f(0.0), vec2f(1.0));",
@@ -120,47 +119,45 @@ const WGSL_SHADOW_CASCADE_FNS = [
   "        if (blockers < 0.5) { return 1.0; }",
   "        let blocker = blockerSum / blockers;",
   "        let penumbra = (receiver - blocker) * softness;",
-  "        radius = max(1.0, clamp(penumbra * 128.0, 1.0, softness * 96.0));",
-  "        taps = 8u;",
+  "        let radius = max(1.0, clamp(penumbra * 128.0, 1.0, softness * 96.0));",
+  "        var lit = 0.0;",
+  "        for (var i = 0u; i < 8u; i = i + 1u) {",
+  "            lit = lit + textureSampleCompareLevel(map, samp, clamp(uv + (rot * kShadowDisk8[i]) * texel * radius, vec2f(0.0), vec2f(1.0)), layer, receiver);",
+  "        }",
+  "        return lit / 8.0;",
   "    }",
-  "    var lit = 0.0;",
-  "    for (var i = 0u; i < taps; i = i + 1u) {",
-  "        lit = lit + textureSampleCompareLevel(map, samp, clamp(uv + (rot * select(kShadowHard4[i], kShadowDisk8[i], taps == 8u)) * texel * radius, vec2f(0.0), vec2f(1.0)), layer, receiver);",
-  "    }",
-  "    return lit / f32(taps);",
+  "    var hardLit = textureSampleCompareLevel(map, samp, clamp(uv + kShadowHard4[0] * texel, vec2f(0.0), vec2f(1.0)), layer, receiver);",
+  "    hardLit = hardLit + textureSampleCompareLevel(map, samp, clamp(uv + kShadowHard4[1] * texel, vec2f(0.0), vec2f(1.0)), layer, receiver);",
+  "    hardLit = hardLit + textureSampleCompareLevel(map, samp, clamp(uv + kShadowHard4[2] * texel, vec2f(0.0), vec2f(1.0)), layer, receiver);",
+  "    hardLit = hardLit + textureSampleCompareLevel(map, samp, clamp(uv + kShadowHard4[3] * texel, vec2f(0.0), vec2f(1.0)), layer, receiver);",
+  "    return hardLit / 4.0;",
   "}",
   "",
   // Pick the cascade by view depth, blend across the seam into the next
   // cascade (past the last one the blend fades to lit), and fade to lit at the
   // end of the shadow distance. One tap call serves both cascades.
   "fn shadowSlotCascadeFactor(map: texture_depth_2d_array, samp: sampler_comparison, slot: ShadowCascades, worldPos: vec3f) -> f32 {",
-  "    let count = u32(slot.params.x);",
-  "    if (count == 0u) { return 1.0; }",
+  "    let count = select(u32(slot.params.x), 2u, gosxHardCascadePair);",
+  "    if (count == 0u) { return 1.0; } if (count == 1u) { return shadowCascadeTaps(map, samp, slot, 0u, worldPos); }",
   "    let viewDepth = -(frame.viewMatrix * vec4f(worldPos, 1.0)).z;",
-  "    if (count > 1u && viewDepth >= slot.splits[count - 1u]) { return 1.0; }",
+  "    if (viewDepth >= slot.splits[count - 1u]) { return 1.0; }",
   "    var c = 0u;",
   "    for (var k = 0u; k + 1u < count; k = k + 1u) { if (viewDepth >= slot.splits[k]) { c = k + 1u; } }",
-  "    var t = 0.0;",
-  "    if (count > 1u) {",
-  "        let far = slot.splits[c];",
-  "        let near = select(0.0, slot.splits[max(c, 1u) - 1u], c > 0u);",
-  "        let band = max((far - near) * slot.params.w, 0.0001);",
-  "        t = clamp((viewDepth - (far - band)) / band, 0.0, 1.0);",
+  "    let far = slot.splits[c]; let near = select(0.0, slot.splits[max(c, 1u) - 1u], c > 0u);",
+  "    let band = max((far - near) * slot.params.w, 0.0001); let t = clamp((viewDepth - (far - band)) / band, 0.0, 1.0);",
+  "    if (gosxHardCascadePair) {",
+  "        if (c == 0u) { let first = shadowCascadeTaps(map, samp, slot, 0u, worldPos); if (t <= 0.0) { return first; } return mix(first, shadowCascadeTaps(map, samp, slot, 1u, worldPos), t); }",
+  "        let last = shadowCascadeTaps(map, samp, slot, 1u, worldPos); if (t > 0.0) { return mix(last, 1.0, t); }",
+  "        return last;",
   "    }",
-  "    var factor = 1.0;",
-  "    let layers = select(1u, 2u, t > 0.0);",
-  "    for (var n = 0u; n < layers; n = n + 1u) {",
-  "        var taps = 1.0;",
-  "        if (c + n < count) { taps = shadowCascadeTaps(map, samp, slot, c + n, worldPos); }",
-  "        if (n == 0u) { factor = taps; } else { factor = mix(factor, taps, t); }",
-  "    }",
-  "    return factor;",
+  "    let current = shadowCascadeTaps(map, samp, slot, c, worldPos); if (t <= 0.0) { return current; }",
+  "    if (c + 1u < count) { return mix(current, shadowCascadeTaps(map, samp, slot, c + 1u, worldPos), t); } return mix(current, 1.0, t);",
   "}",
   "",
   // The cascades and the static layer each return 1 when they have nothing to say; the darker one wins.
   "fn shadowSlotFactor(map: texture_depth_2d_array, samp: sampler_comparison, slot: ShadowCascades, worldPos: vec3f) -> f32 {",
   "    var factor = shadowSlotCascadeFactor(map, samp, slot, worldPos);",
-  "    if (slot.staticParams.x > 0.5) { factor = min(factor, shadowStaticTaps(map, samp, slot, worldPos)); }",
+  "    if (factor != 0.0 && slot.staticParams.x > 0.5) { factor = min(factor, shadowStaticTaps(map, samp, slot, worldPos)); }",
   "    return factor;",
   "}",
 ].join("\n");
@@ -334,6 +331,10 @@ function wgpuFitShadowSlot(slot: any, light: any, rawMatrix: Float32Array, frame
 function wgpuShadowCaster(light: any): boolean {
   var kind = light && typeof light.kind === "string" ? light.kind.toLowerCase() : "";
   return Boolean(light && light.castShadow) && (kind === "directional" || kind === "spot");
+}
+
+function wgpuHardCascadePair(count: number, atlas: any, slot: any, light: any): boolean {
+  return count === 1 && atlas === false && slot?.numCascades === 2 && light?.kind === "directional" && light.castShadow === true && (light.shadowSoftness == null || light.shadowSoftness === 0);
 }
 
 // wgpuUnshadowedPBRFragment removes the shadow-slot calls from the PBR

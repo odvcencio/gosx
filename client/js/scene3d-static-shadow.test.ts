@@ -161,9 +161,19 @@ test("the WGSL reads the static layer after the cascades and keeps the darker re
   const wgsl = csm.WGSL_SHADOW_CASCADE_FNS;
   assert.match(wgsl, /fn shadowSlotFactor\(map: texture_depth_2d_array, samp: sampler_comparison, slot: ShadowCascades, worldPos: vec3f\) -> f32/);
   assert.match(wgsl, /fn shadowSlotCascadeFactor\(/);
-  assert.match(wgsl, /if \(slot\.staticParams\.x > 0\.5\) \{ factor = min\(factor, shadowStaticTaps\(map, samp, slot, worldPos\)\); \}/);
+  assert.match(wgsl, /if \(factor != 0\.0 && slot\.staticParams\.x > 0\.5\) \{\s*factor = min\(factor, shadowStaticTaps\(map, samp, slot, worldPos\)\);\s*\}/);
   assert.match(wgsl, /shadowMapTaps\(map, samp, slot, ndc, slot\.staticParams\.y, i32\(slot\.params\.x\)\)/, "the layer index is the cascade count");
   assert.match(wgsl, /ndc\.z = clamp\(ndc\.z, 0\.0, 1\.0\);/, "a receiver past the far plane clamps instead of leaving the map");
+  for (const cascade of [0, 1 / 4, 0.5, 1]) {
+    for (const staticFactor of [0, 0.25, 0.5, 1]) {
+      const minFactor = Math.min(cascade, staticFactor);
+      const guardedFactor = cascade === 0 ? cascade : Math.min(cascade, staticFactor);
+      assert.equal(guardedFactor, minFactor, `cascade ${cascade}, static ${staticFactor}`);
+    }
+  }
+  const tinyPositiveCascade = 1e-7;
+  assert.equal(tinyPositiveCascade === 0 ? tinyPositiveCascade : Math.min(tinyPositiveCascade, 0), 0,
+    "a tiny positive cascade still samples a zero static factor; there is no epsilon guard");
 });
 
 function staticBundle(api: any, lights: any, { casterX = -60, staticShadow = true } = {}) {

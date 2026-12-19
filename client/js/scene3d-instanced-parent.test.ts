@@ -124,6 +124,36 @@ test("an instanced mesh without a parentNode keeps its transforms untouched", as
   assert.equal(entry.transforms[12], 1);
 });
 
+test("instanced entries are fresh enumerable-field snapshots across bundles", async () => {
+  const api = await makeSceneApiEnv();
+  const mesh = windows(api);
+  const marker = Symbol("marker");
+  mesh.label = "windows";
+  mesh[marker] = "original";
+  const first = bundleOf(api, [], [mesh]).instancedMeshes[0];
+  const second = bundleOf(api, [], [mesh]).instancedMeshes[0];
+
+  assert.notEqual(first, mesh);
+  assert.notEqual(first, second);
+  for (const entry of [first, second]) {
+    assert.equal(entry.label, "windows");
+    assert.equal(entry[marker], "original");
+    assert.ok(Object.keys(entry).includes("label"));
+    assert.equal(Object.getOwnPropertyDescriptor(entry, marker).enumerable, true);
+    assert.equal(entry.transforms, mesh.transforms);
+  }
+
+  first.count = 99;
+  first.label = "changed";
+  first[marker] = "changed";
+  assert.equal(mesh.count, 2);
+  assert.equal(mesh.label, "windows");
+  assert.equal(mesh[marker], "original");
+  assert.equal(second.count, 2);
+  assert.equal(second.label, "windows");
+  assert.equal(second[marker], "original");
+});
+
 test("a parented instanced mesh named under its node's id does not parent itself", async () => {
   const api = await makeSceneApiEnv();
   const mesh = windows(api, { parentNode: "ship" });

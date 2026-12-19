@@ -5,7 +5,7 @@ function createSceneCrowdImplementation(host: any) {
     sceneWebGPUColorFragment, sceneWebGPUColorTarget, webGPUCutawayCrowdParams, wgpuBlendState,
     wgpuCreateFrameBindGroupLayout, wgpuCreateMaterialBindGroupLayout,
     wgpuCreateShadowBindGroupLayout, wgpuCreateValidatedPipeline, wgpuPipelineValidation,
-    wgpuRequirePipeline,
+    wgpuRequirePipeline, sceneWebGPUSelenaSurfaceHost,
   } = host;
 // Instanced crowd batches store agent transforms or GPU motion records, pose
 // atlas coordinates and linear tint in group 2 (group 1 for shadows). The
@@ -96,15 +96,14 @@ const SCENE_WEBGPU_CROWD_SKIN_WGSL = [
   "    return mat4x4f(textureLoad(crowdAtlas, vec2i(x, row), 0), textureLoad(crowdAtlas, vec2i(x + 1, row), 0),",
   "        textureLoad(crowdAtlas, vec2i(x + 2, row), 0), textureLoad(crowdAtlas, vec2i(x + 3, row), 0));",
   "}",
-  "fn crowdSkin(joints: vec4f, weights: vec4f, pose: vec3f) -> mat4x4f {",
-  "    var m = mat4x4f(vec4f(0.0), vec4f(0.0), vec4f(0.0), vec4f(0.0));",
+  "fn crowdSkin(joints: vec4f, weights: vec4f, pose: vec3f) -> mat4x4f {", "    // Skip the weighted loop for rigid vertices.", "    if (all(weights == vec4f(1.0, 0.0, 0.0, 0.0))) {", "        let a = crowdJoint(i32(joints.x), i32(pose.x));", "        if (pose.z == 0.0) { return a; }", "        let b = crowdJoint(i32(joints.x), i32(pose.y));", "        return a * (1.0 - pose.z) + b * pose.z;", "    }",  "    var m = mat4x4f(vec4f(0.0), vec4f(0.0), vec4f(0.0), vec4f(0.0));",
   "    var total = 0.0;",
   "    for (var i = 0; i < 4; i++) {",
   "        let w = weights[i];",
   "        if (w > 0.0) {",
   "            let a = crowdJoint(i32(joints[i]), i32(pose.x));",
-  "            let b = crowdJoint(i32(joints[i]), i32(pose.y));",
-  "            m = m + (a * (1.0 - pose.z) + b * pose.z) * w;",
+  "            if (pose.z == 0.0) { m = m + a * w; }",
+  "            else { let b = crowdJoint(i32(joints[i]), i32(pose.y)); m = m + (a * (1.0 - pose.z) + b * pose.z) * w; }",
   "            total = total + w;",
   "        }",
   "    }",
@@ -129,26 +128,26 @@ const SCENE_WEBGPU_CROWD_SKIN_WGSL = [
   "}",
 ].join("\n");
 
-function sceneWebGPUCrowdModelFn(motion: boolean): string {
-  return motion
-    ? [
-      "fn crowdModel(slot: u32, joints: vec4f, weights: vec4f) -> mat4x4f {",
-      "    let b = slot * " + SCENE_WEBGPU_CROWD_RECORD_FLOATS + "u;",
-      "    return crowdParams.parent * crowdMotionModel(b) * crowdSkin(joints, weights, crowdMotionPoseRows(b));",
-      "}",
-    ].join("\n")
-    : [
-      "fn crowdModel(slot: u32, joints: vec4f, weights: vec4f) -> mat4x4f {",
-      "    let o = slot * 3u;",
-      "    let pose = vec3f(crowdPoses[o], crowdPoses[o + 1u], crowdPoses[o + 2u]);",
-      "    return crowdParams.parent * crowdPoseModel(slot) * crowdSkin(joints, weights, pose);",
-      "}",
-    ].join("\n");
+function sceneWebGPUCrowdModelFn(motion: boolean, color: boolean = false): string {
+  return [
+    "fn crowdModel(encodedSlot: u32, joints: vec4f, weights: vec4f) -> mat4x4f {",
+    "    let slot = encodedSlot & 0x7fffffffu;",
+    motion ? "    let b = slot * " + SCENE_WEBGPU_CROWD_RECORD_FLOATS + "u;" : "    let o = slot * 3u;",
+    motion ? "    let pose = crowdMotionPoseRows(b);\n    var model = crowdMotionModel(b);\n    if (crowdParams.timing.w < 0.5) { model = crowdParams.parent * model; }\n    var skinPose = pose;" : "    let pose = vec3f(crowdPoses[o], crowdPoses[o + 1u], crowdPoses[o + 2u]);\n    var model = crowdPoseModel(slot);\n    if (crowdParams.timing.w < 0.5) { model = crowdParams.parent * model; }\n    var skinPose = pose;",
+    ...(color ? [
+      "    if ((encodedSlot & 0x80000000u) != 0u) {",
+      "        let nearest = select(pose.x, pose.y, pose.z >= 0.5);",
+      "        skinPose = vec3f(nearest, nearest, 0.0);",
+      "    }",
+    ] : []),
+    "    return model * crowdSkin(joints, weights, " + (color ? "skinPose" : "pose") + ");",
+    "}",
+  ].join("\n");
 }
 
 function sceneWebGPUCrowdBlock(group: number, motion: boolean, tints: boolean = false): string {
   return [SCENE_WEBGPU_CROWD_STRUCTS, sceneWebGPUCrowdDecls(group, tints), SCENE_WEBGPU_CROWD_MODEL_WGSL,
-    SCENE_WEBGPU_CROWD_SKIN_WGSL, sceneWebGPUCrowdModelFn(motion), SCENE_WEBGPU_CUTAWAY_CROWD_WGSL].join("\n");
+    SCENE_WEBGPU_CROWD_SKIN_WGSL, sceneWebGPUCrowdModelFn(motion, tints), SCENE_WEBGPU_CUTAWAY_CROWD_WGSL].join("\n");
 }
 
 // The color shader is the instanced PBR vertex shader with the instance matrix
@@ -200,7 +199,7 @@ function sceneWebGPUCrowdColorVertexWGSL(motion: boolean): string {
     "    out.tangent = T;",
     "    out.bitangent = cross(N, T) * in.tangent.w * an.w;",
     "    out.instanceColor = vec4f(1.0);",
-    "    if (crowdParams.timing.z > 0.5) { out.instanceColor = crowdTints[in.crowdSlot]; }",
+    "    if (crowdParams.timing.z > 0.5) { out.instanceColor = crowdTints[in.crowdSlot & 0x7fffffffu]; }",
     "    out.clipPos = frame.projMatrix * frame.viewMatrix * world;",
     "    return out;",
     "}",
@@ -263,8 +262,8 @@ const SCENE_WEBGPU_CROWD_CULL_WGSL = [
   "    let slot = crowdView.control.x;",
   "    let phase = crowdView.control.y;",
   "    var model: mat4x4f;",
-  "    if (crowdParams.counts.y == 1u) { model = crowdParams.parent * crowdMotionModel(i * " + SCENE_WEBGPU_CROWD_RECORD_FLOATS + "u); }",
-  "    else { model = crowdParams.parent * crowdPoseModel(i); }",
+  "    if (crowdParams.counts.y == 1u) { model = crowdMotionModel(i * " + SCENE_WEBGPU_CROWD_RECORD_FLOATS + "u); } else { model = crowdPoseModel(i); }",
+  "    if (crowdParams.timing.w < 0.5) { model = crowdParams.parent * model; }",
   "    let ls = crowdParams.sphere;",
   "    let center = (model * vec4f(ls.xyz, 1.0)).xyz;",
   "    let c0 = model[0].xyz; let c1 = model[1].xyz; let c2 = model[2].xyz;",
@@ -331,7 +330,7 @@ const SCENE_WEBGPU_CROWD_CULL_WGSL = [
   "    }",
   "    if (keep) {",
   "        let n = atomicAdd(&crowdArgs[crowdParams.counts.w + slot * 8u + 1u], 1u);",
-  "        crowdVisible[slot * count + n] = i;",
+  "        let vp = crowdView.viewProj; let depth = (vp * vec4f(center, 1.0)).w; let scaleY = length(vec3f(vp[0].y, vp[1].y, vp[2].y)); let perspective = length(vec3f(vp[0].w, vp[1].w, vp[2].w)) > 0.99; let farPose = phase != 2u && crowdParams.counts.z == 0u && radius > 0.0 && depth > radius && crowdView.viewport.y > 1.0 && scaleY * radius * crowdView.viewport.y < 48.0 * (depth - radius) && perspective; crowdVisible[slot * count + n] = i | select(0u, 0x80000000u, farPose);",
   "    }",
   "}",
 ].join("\n");
@@ -505,10 +504,10 @@ function sceneWebGPUCrowdSlotLayouts(): any[] {
 }
 
 // Color and shadow share layout lifetime, topology and depth policy.
-function sceneWebGPUCrowdRenderPipeline(device: any, target: any, l: any, pipelines: any, module: (name: string, code: string) => any, motion: boolean, shadow: boolean, blendMode?: string): any {
+function sceneWebGPUCrowdRenderPipeline(device: any, target: any, l: any, pipelines: any, module: (name: string, code: string) => any, motion: boolean, shadow: boolean, blendMode?: string, noCutout = false): any {
   const mode = !shadow && (blendMode === "alpha" || blendMode === "additive") ? blendMode : "opaque";
   const name = (shadow ? "shadow-" : "color-") + (motion ? "motion" : "pose") + (mode !== "opaque" ? "-" + mode : "");
-  const key = shadow ? name : name + "|" + target.format + "|" + target.sampleCount + "|" + (target.specular ? 1 : 0);
+  const key = shadow ? name : name + "|" + target.format + "|" + target.sampleCount + "|" + (target.specular ? 1 : 0) + (noCutout ? "|solid" : "");
   if (pipelines[key]) return pipelines[key];
   return pipelines[key] = wgpuCreateValidatedPipeline(device, "render", {
     label: "gosx-crowd-" + name,
@@ -519,7 +518,7 @@ function sceneWebGPUCrowdRenderPipeline(device: any, target: any, l: any, pipeli
       buffers: (shadow ? [WGPU_SHADOW_VERTEX_LAYOUT[0]] : WGPU_PBR_VERTEX_LAYOUT).concat(sceneWebGPUCrowdSlotLayouts()),
     },
     fragment: shadow ? { module: module("shadow-fragment", WGSL_SHADOW_FRAGMENT), entryPoint: "fragmentMain", targets: [] }
-      : sceneWebGPUColorFragment(module("color-fragment", WGSL_PBR_FRAGMENT), sceneWebGPUColorTarget(target.format, target.specular), wgpuBlendState(mode)),
+      : sceneWebGPUColorFragment(module(noCutout ? "color-fragment-solid" : "color-fragment", sceneWebGPUSelenaSurfaceHost(WGSL_PBR_FRAGMENT, noCutout, true)), sceneWebGPUColorTarget(target.format, target.specular), wgpuBlendState(mode)),
     primitive: { topology: "triangle-list", cullMode: "none", frontFace: "ccw" },
     multisample: { count: shadow ? 1 : Math.max(1, target.sampleCount) },
     depthStencil: { format: "depth24plus", depthWriteEnabled: shadow || mode === "opaque", depthCompare: "less-equal" },
@@ -536,7 +535,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
   let pipelines: any = {};
   const shaderModules: any = {};
   let target: any = { format: "", sampleCount: 1, specular: false };
-  let config: any = null;
+  let config: any = null, visOnes: Uint32Array | null = null;
   let argsBuffer: any = null;
   let argsCapacity = 0;
   let hzb: any = null;
@@ -720,8 +719,9 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
   function writeParams(state: any, record: any, frame: any, atlas: any): void {
     const f = paramsF32, u = paramsU32;
     const parent = record.crowdParentMatrix;
-    for (let k = 0; k < 16; k++) f[k] = parent ? parent[k] : (k % 5 === 0 ? 1 : 0);
-    f[16] = frame.now; f[17] = SCENE_WEBGPU_CROWD_EXTRAPOLATION_SECONDS; f[18] = state.tinted ? 1 : 0; f[19] = 0;
+    var identityParent = true;
+    for (let k = 0; k < 16; k++) { f[k] = parent ? parent[k] : (k % 5 === 0 ? 1 : 0); if (f[k] !== (k % 5 === 0 ? 1 : 0)) identityParent = false; }
+    f[16] = frame.now; f[17] = SCENE_WEBGPU_CROWD_EXTRAPOLATION_SECONDS; f[18] = state.tinted ? 1 : 0; f[19] = identityParent ? 1 : 0;
     const b = state.localBounds;
     f[20] = b.cx; f[21] = b.cy; f[22] = b.cz; f[23] = b.r;
     u[24] = record.instanceCount; u[25] = state.motion ? 1 : 0; u[26] = record.castShadow ? 1 : 0; u[27] = state.argsIndex * (SCENE_WEBGPU_CROWD_ARGS_BYTES / 4);
@@ -839,9 +839,9 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
   }
 
   function resetVisibility(): void {
-    for (let i = 0; i < frameBatches.length; i++) {
-      const state = frameBatches[i];
-      device.queue.writeBuffer(state.visibility, 0, new Uint32Array(state.count).fill(1));
+    for (let i = 0; i < frameBatches.length; i++) { const state = frameBatches[i];
+      if (!visOnes || visOnes.length < state.count) visOnes = new Uint32Array(state.count).fill(1);
+      device.queue.writeBuffer(state.visibility, 0, visOnes, 0, state.count);
     }
   }
 
@@ -916,11 +916,11 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
 
   // bind: which list of survivors a draw reads. Slot 0 is the early camera
   // list, 1 the late camera list, 2 and 3 the two shadow lights.
-  function drawBatch(pass: any, state: any, slot: number, shadow: boolean): boolean {
+  function drawBatch(pass: any, state: any, slot: number, shadow: boolean, noCutout = false): boolean {
     const record = state.record;
     const motion = state.motion;
     const indexed = record.vertices && record.vertices.indices instanceof Uint32Array && record.vertices.indices.length >= 3;
-    const pipeline = wgpuRequirePipeline(sceneWebGPUCrowdRenderPipeline(device, target, ensureLayouts(), pipelines, module, motion, shadow, record.renderPass));
+    const pipeline = wgpuRequirePipeline(sceneWebGPUCrowdRenderPipeline(device, target, ensureLayouts(), pipelines, module, motion, shadow, record.renderPass, noCutout));
     pass.setPipeline(pipeline);
     pass.setBindGroup(shadow ? 1 : 2, state.group);
     const attributes = shadow ? [["positions", 3, 0]] : [["positions", 3, 0], ["normals", 3, 1], ["uvs", 2, 2], ["tangents", 4, 3]];
@@ -941,16 +941,16 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
     else pass.draw(record.vertexCount, state.count);
     return true;
   }
-
   function drawColor(pass: any, frameBindGroup: any, materials: any, slot: number): number {
     if (!frameBatches.length) return 0;
     pass.setBindGroup(0, frameBindGroup);
-    let drawn = 0;
+    let drawn = 0, previousMaterialGroup: any, hasMaterialGroup = false;
     for (let i = 0; i < frameBatches.length; i++) {
       const state = frameBatches[i];
       if (state.hidden) continue;
-      pass.setBindGroup(1, hooks.materialGroup(state.record, materials), [0]);
-      if (drawBatch(pass, state, slot, false)) { drawn += 1; counters.draws += 1; }
+      const materialGroup = hooks.materialGroup(state.record, materials);
+      if (!hasMaterialGroup || materialGroup !== previousMaterialGroup) { pass.setBindGroup(1, materialGroup, [0]); previousMaterialGroup = materialGroup; hasMaterialGroup = true; }
+      if (drawBatch(pass, state, slot, false, hooks.crowdHasNoCutout(state.record, materials))) { drawn += 1; counters.draws += 1; }
     }
     return drawn;
   }
@@ -1006,7 +1006,7 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
       return true;
     },
 
-    // drawColor draws the early (or only) camera list into the main pass.
+    opaqueOnly: () => frameBatches.every(s => s.record.renderPass !== "alpha" && s.record.renderPass !== "additive"),
     drawColor: function(pass: any, frameBindGroup: any, materials: any): number {
       return drawColor(pass, frameBindGroup, materials, 0);
     },

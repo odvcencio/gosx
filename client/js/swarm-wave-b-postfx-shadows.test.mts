@@ -292,6 +292,29 @@ test("3. N-Light Shadow Atlas & Alpha-Cutout Depth-Discard Shadow Pass", () => {
   assert.ok(calls.renderPasses.some((p) => p.label === "gosx-shadow-atlas-tile-clear"));
   atlasRenderer.dispose();
 
+  const bufferWritesBeforeUpload = calls.bufferWrites.length;
+  atlasRenderer.uploadPlan(plan);
+  const writesAfterFirstUpload = calls.bufferWrites.length;
+  assert.ok(writesAfterFirstUpload > bufferWritesBeforeUpload);
+  atlasRenderer.uploadPlan(plan);
+  assert.equal(calls.bufferWrites.length, writesAfterFirstUpload);
+
+  const originalTiles = plan.tiles;
+  const originalBias = plan.tiles[0].bias;
+  plan.tiles = plan.tiles.map((tile, index) => index === 0 ? { ...tile, bias: (originalBias ?? 0) + 0.01 } : tile);
+  atlasRenderer.uploadPlan(plan);
+  const writesAfterBiasChange = calls.bufferWrites.length;
+  assert.ok(writesAfterBiasChange > writesAfterFirstUpload);
+  plan.tiles = originalTiles;
+  atlasRenderer.uploadPlan(plan);
+  assert.ok(calls.bufferWrites.length > writesAfterBiasChange);
+
+  const writesBeforePostDisposeUpload = calls.bufferWrites.length;
+  atlasRenderer.dispose();
+  atlasRenderer.uploadPlan(plan);
+  assert.ok(calls.bufferWrites.length > writesBeforePostDisposeUpload);
+  atlasRenderer.dispose();
+
   // Alpha-cutout WGSL & helpers.
   assert.match(vm.runInContext("WGSL_SHADOW_ALPHA_CUTOUT_FRAGMENT", ctx), /discard;/);
   assert.equal(ctx.wgpuShadowMaterialAlphaCutoff({ alphaCutoff: 0.5 }), 0.5);

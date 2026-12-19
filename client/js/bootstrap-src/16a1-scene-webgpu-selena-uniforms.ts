@@ -12,7 +12,14 @@
   }
 
   function sceneSelenaFloatCount(type) {
-    return ({ float: 1, vec2: 2, vec3: 3, vec4: 4, mat3: 9, mat4: 16 } as any)[String(type || "")] || 1;
+    switch (String(type || "")) {
+      case "vec2": return 2;
+      case "vec3": return 3;
+      case "vec4": return 4;
+      case "mat3": return 9;
+      case "mat4": return 16;
+      default: return 1;
+    }
   }
 
   function sceneSelenaUniformDefault(layout, name) {
@@ -58,17 +65,17 @@
     }
     if (name === "modelMatrix") return webGPUSelenaObjectModelMatrix(owner);
     if (name === "normalMatrix") return owner && owner.directVertices === true ? sceneAffineNormalMatrix(webGPUObjectModelMatrix(owner)) : selenaIdentityMatrix3;
-    var contextValue = sceneSelenaRenderContextUniformValue(renderContext, field);
-    if (contextValue !== undefined) return contextValue;
+    if (renderContext) {
+      var contextValue = sceneSelenaRenderContextUniformValue(renderContext, field);
+      if (contextValue !== undefined) return contextValue;
+    }
     // time/cameraProximity are renderer-owned: forced before material values/defaults so declared defaults cannot shadow the clock.
     if (name === "time") return sceneNumber(frame && frame.time, 0);
-    if (name === "cameraProximity") {
-      return Math.max(0, Math.min(1, sceneNumber(frame && frame.cameraProximity, 0)));
-    }
-    var lightingValue = sceneSelenaLightingValue(frame && frame._gosxSelenaLighting, field);
-    if (lightingValue !== undefined) return lightingValue;
-    if (field && field.class === "context" && name === "environmentInfo") {
-      return (frame && frame.environmentInfo) || [0, 0, 0, 0];
+    if (name === "cameraProximity") return Math.max(0, Math.min(1, sceneNumber(frame && frame.cameraProximity, 0)));
+    if (field && field.class === "context") {
+      var lightingValue = sceneSelenaLightingValue(frame && frame._gosxSelenaLighting, field);
+      if (lightingValue !== undefined) return lightingValue;
+      if (name === "environmentInfo") return (frame && frame.environmentInfo) || [0, 0, 0, 0];
     }
     var value = sceneSelenaMaterialValue(material, name);
     if (value !== undefined) return value;
@@ -114,7 +121,7 @@
     selenaHexCache.set(value, out);
     return out.slice();
   }
-  function sceneSelenaColorComponents(value, size) { var c = sceneSelenaDecodeHexColor(value); if (!c) return null; c = c.slice(); while (c.length < size) c.push(size === 4 ? 1 : 0); return c.slice(0, size); }
+  function sceneSelenaColorComponents(value, size) { var c = sceneSelenaDecodeHexColor(value); if (!c) return null; while (c.length < size) c.push(size === 4 ? 1 : 0); return c.length === size ? c : c.slice(0, size); }
   function sceneSelenaElementComponents(value, size) { var hex = typeof value === "string" ? sceneSelenaColorComponents(value, size) : null; if (hex) return hex; var arr = value && typeof value !== "string" && typeof value.length === "number", out = []; for (var i = 0; i < size; i++) out.push(sceneNumber(arr ? value[i] : (i === 0 ? sceneSelenaScalar(value) : 0), 0)); return out; }
 
   // G1 -- array uniform packing: `count > 1` fields are ARRAY uniforms; std140 pads each element to its stride (element i at base+i*(stride/4)). `value` is flat count*componentsPerElement (see sceneWaterSpheresContextArray in 16a).
@@ -155,10 +162,7 @@
     }
     var count = sceneSelenaFloatCount(type);
     if (type === "int" || type === "uint" || type === "bool") { sceneSelenaWriteTypedWord(f32, base, type, value); return; }
-    if (type === "float") {
-      f32[base] = sceneSelenaScalar(value);
-      return;
-    }
+    if (type === "float") { f32[base] = sceneSelenaScalar(value); return; }
     if (type === "mat3") {
       for (var c = 0; c < 3; c++) {
         f32[base + c * 4] = sceneNumber(value && value[c * 3], c === 0 ? 1 : 0);
@@ -175,14 +179,10 @@
     var vectorValue = Array.isArray(value) || (value && typeof value !== "string" && typeof value.length === "number");
     if (!vectorValue) {
       f32[base] = sceneSelenaScalar(value);
-      for (var zeroIndex = 1; zeroIndex < count; zeroIndex++) {
-        f32[base + zeroIndex] = 0;
-      }
+      for (var zeroIndex = 1; zeroIndex < count; zeroIndex++) f32[base + zeroIndex] = 0;
       return;
     }
-    for (var i = 0; i < count; i++) {
-      f32[base + i] = sceneNumber(value[i], 0);
-    }
+    for (var i = 0; i < count; i++) f32[base + i] = sceneNumber(value[i], 0);
   }
 
   function sceneSelenaUniformData(material, owner, renderContext, frame) {

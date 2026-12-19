@@ -37,6 +37,23 @@ type MotionBatch struct {
 	Instances []MotionInstanceIR
 }
 
+// DispatchWithTints submits frame through DispatchMotionFrameAfterCommands,
+// carrying tints as a prerequisite CommandSetInstancedGLBMeshes command so
+// the renderer applies them with this motion update. The map keys are named
+// animated batch IDs with fixed membership, and each slice holds one CSS
+// color string per instance in mounted instance order; an empty string
+// clears that instance's tint. Empty tints send no prerequisite command.
+// Structural changes (adding, removing, or reordering instances) must still
+// use SetInstancedGLBMeshesCommand; DispatchWithTints only updates tints and
+// motion for batches that are already mounted.
+func (frame MotionFrame) DispatchWithTints(target string, tints map[string][]string, fallback *PoseFrame) error {
+	if len(tints) == 0 {
+		return DispatchMotionFrameAfterCommands(target, nil, frame, nil, fallback)
+	}
+	prerequisites := []Command{{Kind: CommandSetInstancedGLBMeshes, Data: map[string]any{"instanceTints": tints}}}
+	return DispatchMotionFrameAfterCommands(target, prerequisites, frame, nil, fallback)
+}
+
 // MotionInstanceIR holds one instance's motion key (a previous and a next
 // transform, each with a scene-clock timestamp) and its GPU-evaluated
 // animation state. The transform fields mirror MeshInstanceIR's X/Y/Z,

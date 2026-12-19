@@ -25,8 +25,30 @@ __THEME_META__<title>__TITLE__</title>
     const toBytes = text => Uint8Array.fromBase64
       ? Uint8Array.fromBase64(text)
       : Uint8Array.from(atob(text), c => c.charCodeAt(0));
-    const packed = toBytes(document.getElementById("package").textContent.trim());
-    const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const packageNode = document.getElementById("package");
+    let packed = packageNode.textContent.trim();
+    packageNode.textContent = "";
+    // Decode in chunks to avoid a large contiguous buffer and flaky large-blob reads.
+    const packedLength = packed.length;
+    let offset = 0;
+    const packedStream = new ReadableStream({
+      pull(controller) {
+        if (offset >= packedLength) {
+          packed = "";
+          controller.close();
+          return;
+        }
+        const end = Math.min(offset + 256 * 1024, packedLength);
+        controller.enqueue(toBytes(packed.slice(offset, end)));
+        offset = end;
+        if (offset >= packedLength) {
+          packed = "";
+          controller.close();
+        }
+      },
+      cancel() { packed = ""; },
+    });
+    const stream = packedStream.pipeThrough(new DecompressionStream("gzip"));
     const {page, assets} = await new Response(stream).json();
     window.gosxSingleFileAssets = new Set(Object.keys(assets));
 

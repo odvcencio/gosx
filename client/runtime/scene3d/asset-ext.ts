@@ -27,13 +27,33 @@
   var ext: any = win.__gosx_scene3d_asset_ext || (win.__gosx_scene3d_asset_ext = {});
   var perContext: WeakMap<any, any> = new WeakMap();
 
-  function state(gl: any) {
-    var s = perContext.get(gl);
+  function state(gl: any, table?: any) {
+    table = table || perContext;
+    var s = table.get(gl);
     if (!s) {
       s = { programs: Object.create(null), buffer: null, locations: new WeakMap() };
-      perContext.set(gl, s);
+      table.set(gl, s);
     }
     return s;
+  }
+
+  function disposeGLState(gl: any, table: any): void {
+    var s = table.get(gl);
+    if (!s) return;
+    for (var key in s.programs) {
+      var p = s.programs[key];
+      if (p) { gl.deleteProgram(p.program); gl.deleteShader(p.vertexShader); gl.deleteShader(p.fragmentShader); }
+    }
+    if (s.buffer) gl.deleteBuffer(s.buffer);
+    table.delete(gl);
+  }
+
+  function uploadGLBuffer(gl: any, s: any, attrib: number, data: any, width: number): void {
+    if (!s.buffer) s.buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, s.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(attrib);
+    gl.vertexAttribPointer(attrib, width, gl.FLOAT, false, 0, 0);
   }
 
   // The second stream of an object: a per-object array for world-baked meshes,
@@ -96,22 +116,11 @@
       if (cached.emissive) gl.uniform1i(cached.emissive, mat && mat.emissiveTexCoord === 1 ? 1 : 0);
       var data = streamOf(obj);
       if (cached.attrib < 0 || !data) return;
-      if (!s.buffer) s.buffer = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, s.buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-      gl.enableVertexAttribArray(cached.attrib);
-      gl.vertexAttribPointer(cached.attrib, 2, gl.FLOAT, false, 0, 0);
+      uploadGLBuffer(gl, s, cached.attrib, data, 2);
     },
 
     dispose: function (gl: any): void {
-      var s = perContext.get(gl);
-      if (!s) return;
-      for (var key in s.programs) {
-        var p = s.programs[key];
-        if (p) { gl.deleteProgram(p.program); gl.deleteShader(p.vertexShader); gl.deleteShader(p.fragmentShader); }
-      }
-      if (s.buffer) gl.deleteBuffer(s.buffer);
-      perContext.delete(gl);
+      disposeGLState(gl, perContext);
     },
   };
 
@@ -129,11 +138,37 @@
   ];
   var gpuStates: WeakMap<any, any> = new WeakMap();
 
-  function gpuState(device: any, owner?: any) {
+  function gpuState(device: any, owner?: any, table?: any) {
+    table = table || gpuStates;
     var k = owner || (device && device.owner) || device;
-    var g = gpuStates.get(k);
-    if (!g) { g = { modules: Object.create(null), buffers: new Map() }; gpuStates.set(k, g); }
+    var g = table.get(k);
+    if (!g) { g = { modules: Object.create(null), buffers: new Map() }; table.set(k, g); }
     return g;
+  }
+
+  function disposeGPUState(ownerOrDevice: any, table: any): void {
+    var g = table.get(ownerOrDevice);
+    if (!g) return;
+    g.buffers.forEach(function (entry: any) { entry.buffer.destroy(); });
+    table.delete(ownerOrDevice);
+  }
+
+  function ensureGPUBuffer(device: any, obj: any, count: number, owner?: any, color?: boolean): any {
+    var width = color ? 4 : 2;
+    var data = color ? colorStreamOf(obj) : retainedStreamOf(obj);
+    if (!data || data.length < count * width) return null;
+    var table = color ? colorGpuStates : gpuStates;
+    var g = gpuState(device, owner, table);
+    var bytes = Math.max(16, count * width * 4);
+    var entry = g.buffers.get(obj.id || obj);
+    if (!entry || entry.size < bytes) {
+      if (entry) entry.buffer.destroy();
+      var prefix = color ? "color0-" : "uv1-";
+      entry = { size: bytes, buffer: device.createBuffer({ label: prefix + (obj.id || "mesh"), size: bytes, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) };
+      g.buffers.set(obj.id || obj, entry);
+    }
+    device.queue.writeBuffer(entry.buffer, 0, data.subarray(0, count * width));
+    return entry.buffer;
   }
 
   function wgslUV1Varying(src: string): string {
@@ -163,20 +198,6 @@
     gpuLayout[4],
   ]);
 
-  function ensureUV1GPUBuffer(device: any, obj: any, count: number, owner?: any): any {
-    var data = retainedStreamOf(obj);
-    if (!data || data.length < count * 2) return null;
-    var g = gpuState(device, owner);
-    var bytes = Math.max(16, count * 8);
-    var entry = g.buffers.get(obj.id || obj);
-    if (!entry || entry.size < bytes) {
-      if (entry) entry.buffer.destroy();
-      entry = { size: bytes, buffer: device.createBuffer({ label: "uv1-" + (obj.id || "mesh"), size: bytes, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) };
-      g.buffers.set(obj.id || obj, entry);
-    }
-    device.queue.writeBuffer(entry.buffer, 0, data.subarray(0, count * 2));
-    return entry.buffer;
-  }
 
   uv1.wgslVertex = wgslVertex;
   uv1.wgslSkinnedVertex = wgslSkinnedVertex;
@@ -184,39 +205,41 @@
   uv1.gpuLayout = gpuLayout;
   uv1.gpuSkinnedLayout = gpuSkinnedLayout;
 
-  uv1.gpuWanted = function (obj: any, mat: any): string {
-    if (uv1.gpuFailed || !obj || !mat || !obj.uvs1 || obj.directVertices || obj.retainedGeometry || obj.computedMorph || obj.skin) return "";
+  function gpuUV1Code(mat: any): string {
     if (mat.detail || mat.customVertexWGSL || mat.customFragmentWGSL || mat.shaderBackend) return "";
     return (mat.occlusionTexCoord === 1 ? "o" : "") + (mat.emissiveTexCoord === 1 ? "e" : "");
+  }
+
+  uv1.gpuWanted = function (obj: any, mat: any): string {
+    if (uv1.gpuFailed || !obj || !mat || !obj.uvs1 || obj.directVertices || obj.retainedGeometry || obj.computedMorph || obj.skin) return "";
+    return gpuUV1Code(mat);
   };
 
   // Extended WebGPU selector covering retained, indexed, and skinned meshes.
   uv1.gpuWantedForMesh = function (obj: any, mat: any): string {
     if (uv1.gpuFailed || !obj || !mat || !retainedStreamOf(obj)) return "";
-    if (mat.detail || mat.customVertexWGSL || mat.customFragmentWGSL || mat.shaderBackend) return "";
-    return (mat.occlusionTexCoord === 1 ? "o" : "") + (mat.emissiveTexCoord === 1 ? "e" : "");
+    return gpuUV1Code(mat);
   };
 
-  uv1.gpuModules = function (device: any, vertexSource: string, fragmentSource: string, code: string, owner?: any): any {
+  function gpuUV1Modules(device: any, vertexSource: string, fragmentSource: string, code: string, skinned: boolean, owner?: any): any {
     var g = gpuState(device, owner);
-    var entry = g.modules[code];
+    var key = (skinned ? "skin:" : "") + code;
+    var entry = g.modules[key];
     if (!entry || entry.vertexSource !== vertexSource || entry.fragmentSource !== fragmentSource) {
-      var vertex = device.createShaderModule({ label: "pbr-vert-uv1" + code, code: wgslVertex(vertexSource) });
-      vertex.gosxVertexLayout = gpuLayout;
-      g.modules[code] = { vertexSource, fragmentSource, vertex, fragment: device.createShaderModule({ label: "pbr-frag-uv1" + code, code: wgslFragment(fragmentSource, code) }) };
+      var prefix = skinned ? "pbr-skin-" : "pbr-";
+      var vertex = device.createShaderModule({ label: prefix + "vert-uv1" + code, code: skinned ? wgslSkinnedVertex(vertexSource) : wgslVertex(vertexSource) });
+      vertex.gosxVertexLayout = skinned ? gpuSkinnedLayout : gpuLayout;
+      g.modules[key] = { vertexSource, fragmentSource, vertex, fragment: device.createShaderModule({ label: prefix + "frag-uv1" + code, code: wgslFragment(fragmentSource, code) }) };
     }
-    return g.modules[code];
+    return g.modules[key];
+  }
+
+  uv1.gpuModules = function (device: any, vertexSource: string, fragmentSource: string, code: string, owner?: any): any {
+    return gpuUV1Modules(device, vertexSource, fragmentSource, code, false, owner);
   };
 
   uv1.gpuSkinnedModules = function (device: any, vertexSource: string, fragmentSource: string, code: string, owner?: any): any {
-    var g = gpuState(device, owner);
-    var key = "skin:" + code;
-    if (!g.modules[key]) {
-      var vertex = device.createShaderModule({ label: "pbr-skin-vert-uv1" + code, code: wgslSkinnedVertex(vertexSource) });
-      vertex.gosxVertexLayout = gpuSkinnedLayout;
-      g.modules[key] = { vertex: vertex, fragment: device.createShaderModule({ label: "pbr-skin-frag-uv1" + code, code: wgslFragment(fragmentSource, code) }) };
-    }
-    return g.modules[key];
+    return gpuUV1Modules(device, vertexSource, fragmentSource, code, true, owner);
   };
 
   uv1.gpuBind = function (device: any, pass: any, obj: any, slot?: number, owner?: any): boolean {
@@ -224,7 +247,7 @@
     if (!data) return false;
     var count = Math.floor(data.length / 2);
     if (count <= 0) return false;
-    var buf = ensureUV1GPUBuffer(device, obj, count, owner);
+    var buf = ensureGPUBuffer(device, obj, count, owner);
     if (!buf) return false;
     pass.setVertexBuffer(typeof slot === "number" ? slot : 4, buf, 0, count * 8);
     return true;
@@ -237,7 +260,7 @@
     if (!buffers || !data || data.length < count * 2) { uv1.gpuFailed = true; return false; }
     if (!bindRange(pass, 0, buffers.positions, offset, count) || !bindRange(pass, 1, buffers.normals, offset, count) ||
         !bindRange(pass, 2, buffers.uvs, offset, count) || !bindRange(pass, 3, buffers.tangents, offset, count)) return false;
-    var buf = ensureUV1GPUBuffer(device, obj, count, owner);
+    var buf = ensureGPUBuffer(device, obj, count, owner);
     if (!buf) { uv1.gpuFailed = true; return false; }
     pass.setVertexBuffer(4, buf, 0, count * 8);
     pass.draw(count);
@@ -252,10 +275,7 @@
   };
 
   uv1.gpuDispose = function (ownerOrDevice: any): void {
-    var g = gpuStates.get(ownerOrDevice);
-    if (!g) return;
-    g.buffers.forEach(function (entry: any) { entry.buffer.destroy(); });
-    gpuStates.delete(ownerOrDevice);
+    disposeGPUState(ownerOrDevice, gpuStates);
   };
 
   // --- COLOR_0 (WebGL + WebGPU for static, retained, indexed & skinned) ---
@@ -266,32 +286,8 @@
   ]);
   var colorGpuSkinnedLayout: any[] = gpuSkinnedLayout.slice(0, 6).concat(colorGpuLayout[4]);
 
-  function colorGLState(gl: any): any {
-    var s = colorPerContext.get(gl);
-    if (!s) { s = { programs: Object.create(null), buffer: null, locations: new WeakMap() }; colorPerContext.set(gl, s); }
-    return s;
-  }
-
-  function colorGPUState(device: any, owner?: any): any {
-    var k = owner || (device && device.owner) || device;
-    var g = colorGpuStates.get(k);
-    if (!g) { g = { modules: Object.create(null), buffers: new Map() }; colorGpuStates.set(k, g); }
-    return g;
-  }
-
-  function ensureColorGPUBuffer(device: any, obj: any, count: number, owner?: any): any {
-    var data = colorStreamOf(obj);
-    if (!data || data.length < count * 4) return null;
-    var g = colorGPUState(device, owner);
-    var bytes = Math.max(16, count * 16);
-    var entry = g.buffers.get(obj.id || obj);
-    if (!entry || entry.size < bytes) {
-      if (entry) entry.buffer.destroy();
-      entry = { size: bytes, buffer: device.createBuffer({ label: "color0-" + (obj.id || "mesh"), size: bytes, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }) };
-      g.buffers.set(obj.id || obj, entry);
-    }
-    device.queue.writeBuffer(entry.buffer, 0, data.subarray(0, count * 4));
-    return entry.buffer;
+  function colorVarying(src: string): string {
+    return src.replace(/(struct VertexOutput\s*\{[^}]*)(\})/, "$1    @location(7) color0: vec4f,\n$2");
   }
 
   var color0: any = {
@@ -318,7 +314,7 @@
 
     use: function (gl: any, obj: any, mat: any, skinned: boolean, creators: any): any {
       if (!color0.wanted(obj, mat) || mat.customVertex || mat.customFragment || mat.shaderBackend) return null;
-      var s = colorGLState(gl);
+      var s = state(gl, colorPerContext);
       var key = skinned ? "skin" : "base";
       if (!(key in s.programs)) {
         s.programs[key] = (skinned ? creators.skinned : creators.base)(gl, false, color0);
@@ -328,7 +324,7 @@
     },
 
     bind: function (gl: any, program: any, obj: any): void {
-      var s = colorGLState(gl);
+      var s = state(gl, colorPerContext);
       var cached = s.locations.get(program);
       if (!cached) {
         cached = { attrib: gl.getAttribLocation(program, "a_color0"), flag: gl.getUniformLocation(program, "u_hasColor0") };
@@ -338,22 +334,11 @@
       if (cached.flag !== null) gl.uniform1i(cached.flag, data ? 1 : 0);
       if (cached.attrib < 0) return;
       if (!data) { gl.disableVertexAttribArray(cached.attrib); return; }
-      if (!s.buffer) s.buffer = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, s.buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
-      gl.enableVertexAttribArray(cached.attrib);
-      gl.vertexAttribPointer(cached.attrib, 4, gl.FLOAT, false, 0, 0);
+      uploadGLBuffer(gl, s, cached.attrib, data, 4);
     },
 
     dispose: function (gl: any): void {
-      var s = colorPerContext.get(gl);
-      if (!s) return;
-      for (var key in s.programs) {
-        var p = s.programs[key];
-        if (p) { gl.deleteProgram(p.program); gl.deleteShader(p.vertexShader); gl.deleteShader(p.fragmentShader); }
-      }
-      if (s.buffer) gl.deleteBuffer(s.buffer);
-      colorPerContext.delete(gl);
+      disposeGLState(gl, colorPerContext);
     },
 
     gpuWanted: function (obj: any, mat: any): string {
@@ -363,30 +348,21 @@
     },
 
     wgslVertex: function (src: string): string {
-      return src
-        .replace("    @location(3) tangent: vec4f,\n};", "    @location(3) tangent: vec4f,\n    @location(10) color0: vec4f,\n};")
-        .replace("    @location(5) @interpolate(flat) instanceColor: vec4f,\n};", "    @location(5) @interpolate(flat) instanceColor: vec4f,\n    @location(7) color0: vec4f,\n};")
-        .replace("    out.uv = in.uv;\n", "    out.uv = in.uv;\n    out.color0 = in.color0;\n");
+      return colorVarying(src)
+        .replace(/(struct VertexInput\s*\{[^}]*)(\})/, "$1    @location(10) color0: vec4f,\n$2")
+        .replace("out.uv = in.uv;", "out.uv = in.uv;\n    out.color0 = in.color0;");
     },
 
     wgslSkinnedVertex: function (src: string): string {
-      var out = color0.wgslVertex(src);
-      if (out.indexOf("color0:") < 0) {
-        out = out
-          .replace("    @location(5) weights: vec4f,\n};", "    @location(5) weights: vec4f,\n    @location(10) color0: vec4f,\n};")
-          .replace("    out.uv = in.uv;", "    out.uv = in.uv;\n    out.color0 = in.color0;");
-      }
-      return out;
+      return color0.wgslVertex(src);
     },
 
     wgslFragment: function (src: string): string {
-      return src
-        .replace("    @location(5) @interpolate(flat) instanceColor: vec4f,\n};", "    @location(5) @interpolate(flat) instanceColor: vec4f,\n    @location(7) color0: vec4f,\n};")
-        .replace("in.instanceColor", "(in.instanceColor * in.color0)");
+      return colorVarying(src).replace("in.instanceColor", "(in.instanceColor * in.color0)");
     },
 
     gpuModules: function (device: any, vertexSource: string, fragmentSource: string, skinned?: boolean, owner?: any): any {
-      var g = colorGPUState(device, owner);
+      var g = gpuState(device, owner, colorGpuStates);
       var key = skinned ? "skin" : "base";
       if (!g.modules[key]) {
         var vertex = device.createShaderModule({ label: "pbr-vert-color0-" + key, code: skinned ? color0.wgslSkinnedVertex(vertexSource) : color0.wgslVertex(vertexSource) });
@@ -401,7 +377,7 @@
       if (!data) return false;
       var count = Math.floor(data.length / 4);
       if (count <= 0) return false;
-      var buf = ensureColorGPUBuffer(device, obj, count, owner);
+      var buf = ensureGPUBuffer(device, obj, count, owner, true);
       if (!buf) return false;
       pass.setVertexBuffer(typeof slot === "number" ? slot : 4, buf, 0, count * 16);
       return true;
@@ -412,7 +388,7 @@
       if (!buffers || !data || data.length < count * 4) { color0.gpuFailed = true; return false; }
       if (!bindRange(pass, 0, buffers.positions, offset, count) || !bindRange(pass, 1, buffers.normals, offset, count) ||
           !bindRange(pass, 2, buffers.uvs, offset, count) || !bindRange(pass, 3, buffers.tangents, offset, count)) return false;
-      var buf = ensureColorGPUBuffer(device, obj, count, owner);
+      var buf = ensureGPUBuffer(device, obj, count, owner, true);
       if (!buf) { color0.gpuFailed = true; return false; }
       pass.setVertexBuffer(4, buf, 0, count * 16);
       pass.draw(count);
@@ -427,10 +403,7 @@
     },
 
     gpuDispose: function (ownerOrDevice: any): void {
-      var g = colorGpuStates.get(ownerOrDevice);
-      if (!g) return;
-      g.buffers.forEach(function (entry: any) { entry.buffer.destroy(); });
-      colorGpuStates.delete(ownerOrDevice);
+      disposeGPUState(ownerOrDevice, colorGpuStates);
     },
   };
 

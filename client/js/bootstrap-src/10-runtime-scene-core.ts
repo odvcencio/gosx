@@ -3189,9 +3189,14 @@
   // Keep authored desktop composition while widening the vertical view on portrait screens.
   function sceneViewportCamera(camera, sourceCamera, viewport) {
     const portraitFOV = sceneNumber(sourceCamera && sourceCamera.portraitFOV, 0);
-    return !camera._gosxZoomFOV && portraitFOV > 0 && viewport.cssWidth < viewport.cssHeight
-      ? Object.assign({}, camera, { fov: Math.min(120, Math.max(1, portraitFOV)) })
-      : camera;
+    const width = sceneNumber(viewport && viewport.cssWidth, 0);
+    const height = sceneNumber(viewport && viewport.cssHeight, 0);
+    const aspect = width > 0 && height > 0 && Number.isFinite(width / height) ? width / height : 0;
+    const result = Object.assign({}, camera, { _gosxCullAspect: aspect });
+    if (!camera._gosxZoomFOV && portraitFOV > 0 && viewport.cssWidth < viewport.cssHeight) {
+      result.fov = Math.min(120, Math.max(1, portraitFOV));
+    }
+    return result;
   }
 
   function normalizeSceneTextureDescriptor(raw, fallback) {
@@ -3530,8 +3535,28 @@
     return state;
   }
 
-  function sceneStateObjects(state) {
-    return Array.from(state.objects.values());
+  function sceneStateObjects(state, scratch = null) {
+    const table = state.objects;
+    if (typeof table.revision === 'number' && typeof table.forEach === 'function') {
+      const objects = Array.isArray(scratch) ? scratch : new Array(table.size);
+      let index = 0;
+      table.forEach(function(object) { objects[index++] = object; });
+      if (objects.length !== index) {
+        objects.length = index;
+      }
+      return objects;
+    }
+    if (Array.isArray(scratch)) {
+      let index = 0;
+      for (const object of table.values()) {
+        scratch[index++] = object;
+      }
+      if (scratch.length !== index) {
+        scratch.length = index;
+      }
+      return scratch;
+    }
+    return Array.from(table.values());
   }
 
   // sceneObjectTable is the scene state's object map. Every write advances
@@ -3556,19 +3581,19 @@
     return table;
   }
 
-  function sceneStateObjectsWithMaterials(state) {
-    const objects = sceneStateObjects(state);
+  function sceneStateObjectsWithMaterials(state, scratch = null) {
+    const objects = sceneStateObjects(state, scratch);
     const lookup = sceneMaterialLookup(state);
     if (!lookup.size) {
       return objects;
     }
-    return objects.map(function(object) {
-      const material = sceneNamedMaterialForRecord(lookup, object);
-      if (!material) {
-        return object;
+    for (let i = 0; i < objects.length; i += 1) {
+      const material = sceneNamedMaterialForRecord(lookup, objects[i]);
+      if (material) {
+        objects[i] = sceneApplyNamedMaterialToObject(objects[i], material);
       }
-      return sceneApplyNamedMaterialToObject(object, material);
-    });
+    }
+    return objects;
   }
 
   function sceneStatePointsWithMaterials(state) {
@@ -4596,22 +4621,66 @@
   const SCENE_CMD_SET_RIBBON_POINTS = 18;
   const SCENE_CMD_PATCH_UNIFORMS = 19;
 
-  function scenePreviousMaterialSnapshot(prev) {
+  const sceneMaterialTextureSlots = [
+    ["texture", "baseColor"], ["normalMap", "normal"], ["roughnessMap", "roughness"],
+    ["metalnessMap", "metalness"], ["emissiveMap", "emissive"], ["occlusionMap", "occlusion"],
+    ["specularIntensityMap", "specularIntensity"], ["specularColorMap", "specularColor"], ["thicknessMap", "thickness"],
+  ];
+
+  function sceneSnapshotTextureURI(value) {
+    const candidate = value && typeof value === "object" ? value.uri : value;
+    if (typeof candidate !== "string") return "";
+    const uri = candidate.trim();
+    return uri.startsWith("gosx:") ? "" : uri;
+  }
+
+  function scenePreviousMaterialSnapshotEffective(material, prop, descriptor) {
+    const descriptors = material && material.textureDescriptors;
+    return sceneSnapshotTextureURI(descriptors && descriptors[descriptor]) ? descriptors[descriptor] :
+      (sceneSnapshotTextureURI(material && material[prop]) ? material[prop] : undefined);
+  }
+
+  function scenePreviousMaterialSnapshotSelect(oldValue, newValue, prior) {
+    const oldURI = sceneSnapshotTextureURI(oldValue), newURI = sceneSnapshotTextureURI(newValue);
+    return !newURI ? undefined : oldURI && oldURI !== newURI ? oldValue : oldURI === newURI ? prior : undefined;
+  }
+
+  function scenePreviousMaterialSnapshot(prev, next) {
     if (!prev || typeof prev !== "object") return null;
-    return {
-      texture: prev.texture,
-      normalMap: prev.normalMap,
-      roughnessMap: prev.roughnessMap,
-      metalnessMap: prev.metalnessMap,
-      emissiveMap: prev.emissiveMap,
-      occlusionMap: prev.occlusionMap,
-      specularIntensityMap: prev.specularIntensityMap,
-      specularColorMap: prev.specularColorMap,
-      thicknessMap: prev.thicknessMap,
-      textureDescriptors: prev.textureDescriptors,
-      customUniforms: prev.customUniforms,
-      shaderLayout: prev.shaderLayout,
-    };
+    const pending = prev._previousMaterial && typeof prev._previousMaterial === "object" ? prev._previousMaterial : null;
+    let result = null;
+    for (let i = 0; i < sceneMaterialTextureSlots.length; i++) {
+      const prop = sceneMaterialTextureSlots[i][0];
+      const name = sceneMaterialTextureSlots[i][1];
+      const descriptors = prev.textureDescriptors;
+      if (!Object.prototype.hasOwnProperty.call(prev, prop) && !(descriptors && Object.prototype.hasOwnProperty.call(descriptors, name))) continue;
+      const value = scenePreviousMaterialSnapshotSelect(
+        scenePreviousMaterialSnapshotEffective(prev, prop, name),
+        scenePreviousMaterialSnapshotEffective(next, prop, name),
+        scenePreviousMaterialSnapshotEffective(pending, prop, name)
+      );
+      if (value === undefined) continue;
+      if (!result) result = {};
+      if (typeof value === "object") {
+        result.textureDescriptors = result.textureDescriptors || {};
+        result.textureDescriptors[name] = Object.assign({}, value, { uri: sceneSnapshotTextureURI(value) });
+      } else {
+        result[prop] = sceneSnapshotTextureURI(value);
+      }
+    }
+    const oldUniforms = prev.customUniforms, newUniforms = next && next.customUniforms, layout = prev.shaderLayout && prev.shaderLayout.textures;
+    if (Array.isArray(layout) && oldUniforms && typeof oldUniforms === "object") {
+      for (let i = 0; i < layout.length; i++) {
+        const name = layout[i] && layout[i].name;
+        if (typeof name !== "string" || !name || name === "__proto__" || name === "prototype" || name === "constructor") continue;
+        const value = scenePreviousMaterialSnapshotSelect(oldUniforms[name], newUniforms && newUniforms[name], pending && pending.customUniforms && pending.customUniforms[name]);
+        if (typeof value !== "string") continue;
+        if (!result) result = {};
+        if (!result.customUniforms) result.customUniforms = Object.create(null);
+        result.customUniforms[name] = sceneSnapshotTextureURI(value);
+      }
+    }
+    return result;
   }
 
   function applySceneCommands(state, commands) {
@@ -4922,9 +4991,107 @@
     return sceneRehydrateModelsAfterCommand(state);
   }
 
+  // Tint-only update for the mounted instanced GLB batches. instanceTints maps
+  // each named mounted batch id to one colour string per mounted instance, in
+  // mounted order; "" clears that instance's tint. Everything is validated
+  // and staged before the declarations are touched. Live crowd skins are
+  // updated in place only when every membership still resolves to the same
+  // staged records; otherwise the validated declarations are rehydrated.
+  function applySceneInstancedGLBInstanceTintsCommand(state, instanceTints) {
+    if (!sceneIsPlainObject(instanceTints)) throw new Error("scene instanceTints must be a plain object");
+    const batches = Array.isArray(state.instancedGLBMeshes) ? state.instancedGLBMeshes : [];
+    const seen = new Set();
+    const plans = [];
+    for (const batch of batches) {
+      if (!batch || typeof batch !== "object" || typeof batch.id !== "string" || !batch.id || !sceneHasOwn(instanceTints, batch.id)) {
+        continue;
+      }
+      if (seen.has(batch.id) || !Array.isArray(batch.instances)) {
+        throw new Error("scene instanceTints must name existing batches exactly once");
+      }
+      seen.add(batch.id);
+      const colors = instanceTints[batch.id];
+      if (!Array.isArray(colors) || colors.length !== batch.instances.length) {
+        throw new Error("scene instanceTints length must match mounted batch " + batch.id);
+      }
+      for (const instance of batch.instances) {
+        if (!instance || typeof instance !== "object") throw new Error("scene instanceTints must match mounted batch " + batch.id);
+      }
+      const palette = [];
+      const paletteIndexByColor = new Map();
+      const tintIndexes = [];
+      for (const color of colors) {
+        if (typeof color !== "string") throw new Error("scene instanceTints colors must be strings");
+        if (!color) tintIndexes.push(0);
+        else {
+          let paletteIndex = paletteIndexByColor.get(color);
+          if (paletteIndex === undefined) { paletteIndex = palette.length; paletteIndexByColor.set(color, paletteIndex); palette.push(color); }
+          tintIndexes.push(paletteIndex + 1);
+        }
+      }
+      plans.push({ batch: batch, palette: palette, tintIndexes: tintIndexes, paletteTints: sceneInstancedGLBPaletteTints(palette) });
+    }
+    if (Object.keys(instanceTints).length !== seen.size) {
+      throw new Error("scene instanceTints must name existing batches exactly once");
+    }
+    const records = state._hydratedModelRecords;
+    let live = plans.length === 0 || Boolean(!state._modelHydrationPromise && !state._modelHydrationUncommitted && (!state._modelOwner || state._modelOwner()) && state.objects && typeof state.objects.get === "function" && records && records.rigidInstancesByID && records.rigidInstances &&
+      typeof records.rigidInstancesByID.get === "function" && typeof records.rigidInstances.get === "function");
+    const liveUpdates = [];
+    if (live) {
+      for (const plan of plans) {
+        if (!live) break;
+        for (let index = 0; index < plan.batch.instances.length; index += 1) {
+          const instance = plan.batch.instances[index];
+          const member = instance ? records.rigidInstancesByID.get(plan.batch.id + "/" + instance.id) : null;
+          const staged = member ? member.staged : null;
+          const tintIndex = plan.tintIndexes[index];
+          const tint = tintIndex > 0 && plan.paletteTints ? plan.paletteTints[tintIndex - 1] : null;
+          if (!member || !staged || (tintIndex > 0 && !tint) || records.rigidInstances.get(member.key) !== staged) {
+            live = false;
+            break;
+          }
+          const objects = staged.objects;
+          if (!Array.isArray(objects) || !objects.length) { live = false; break; }
+          let valid = true;
+          for (const object of objects) {
+            if (!object || !object._crowdSkin || state.objects.get(object.id) !== object) { valid = false; break; }
+          }
+          if (!valid) { live = false; break; }
+          liveUpdates.push({ staged: staged, tint: tint, objects: objects });
+        }
+      }
+    }
+    for (const plan of plans) {
+      plan.batch.palette = plan.palette;
+      for (let index = 0; index < plan.batch.instances.length; index += 1) {
+        plan.batch.instances[index].tint = plan.tintIndexes[index];
+      }
+    }
+    if (!live) return sceneRehydrateModelsAfterCommand(state);
+    for (const update of liveUpdates) {
+      for (const model of [update.staged.model, update.staged.rigidInstanceModel]) {
+        if (!model) continue;
+        if (update.tint) sceneInstancedGLBTints.set(model, update.tint);
+        else sceneInstancedGLBTints.delete(model);
+      }
+      for (const object of update.objects) {
+        object._crowdSkin.tint = update.tint;
+        sceneCrowdBatchTouch(object);
+      }
+    }
+    return null;
+  }
+
   function applySceneInstancedGLBMeshesCommand(state, data) {
     if (!state) return null;
     const payload = sceneIsPlainObject(data) ? data : {};
+    if (sceneHasOwn(payload, "instanceTints") && payload.instanceTints !== undefined) {
+      if (sceneHasOwn(payload, "instancedGLBMeshes") && payload.instancedGLBMeshes !== undefined) {
+        throw new Error("scene instanceTints cannot be combined with instancedGLBMeshes");
+      }
+      return applySceneInstancedGLBInstanceTintsCommand(state, payload.instanceTints);
+    }
     const rawMeshes = Array.isArray(data)
       ? data
       : (Array.isArray(payload.instancedGLBMeshes) ? payload.instancedGLBMeshes : []);
@@ -4943,7 +5110,7 @@
     // Rigid actors retain their local vertex buffers. A pose update changes
     // only their model matrices; asset loading and geometry staging are for
     // membership/material changes, not every animation frame.
-    if (typeof sceneUpdateRigidInstancePoses === "function" && sceneUpdateRigidInstancePoses(state, hydrationModels)) {
+    if (typeof sceneUpdateRigidInstancePoses === "function" && sceneUpdateRigidInstancePoses(state, hydrationModels, "instanced-only")) {
       return null;
     }
     if (typeof sceneReconcileRigidInstanceMembership === "function") {
@@ -5327,7 +5494,8 @@
     if (next) {
       const prev = state._batchRemovedObjects && state._batchRemovedObjects.get(key);
       if (prev) {
-        next._previousMaterial = scenePreviousMaterialSnapshot(prev);
+        const previousMaterial = scenePreviousMaterialSnapshot(prev, next);
+        if (previousMaterial) next._previousMaterial = previousMaterial;
       }
       state.objects.set(key, next);
     }
@@ -5456,12 +5624,13 @@
         }
       }
       if (next) {
-        next._previousMaterial = scenePreviousMaterialSnapshot(current);
+        const previousMaterial = scenePreviousMaterialSnapshot(current, next);
+        if (previousMaterial) next._previousMaterial = previousMaterial;
         // The material profile cache validates itself against the object's
         // current inputs on every use, so the replacement can keep it. Without
         // this each patched object rebuilt its profile and key every frame.
         const profile = sceneObjectMaterialProfiles.get(current);
-        if (profile !== undefined && !sceneObjectMaterialProfiles.has(next)) sceneObjectMaterialProfiles.set(next, profile);
+        if (next._previousMaterial === current._previousMaterial && profile !== undefined && !sceneObjectMaterialProfiles.has(next)) sceneObjectMaterialProfiles.set(next, profile);
         // A direct object/material command replaces an imported wrapper with
         // a public mutable record. Never carry the internal rigid snapshot
         // trust marker across that supported update route.
@@ -5626,6 +5795,7 @@
     target.zoom = Math.max(0.0001, sceneNumber(camera && camera.zoom, 1));
     target.near = sceneNumber(camera && camera.near, 0.05);
     target.far = sceneNumber(camera && camera.far, 128);
+    target._gosxCullAspect = sceneNumber(camera && camera._gosxCullAspect, 0);
     return target;
   }
 
@@ -5720,6 +5890,8 @@
       const sz = Math.sin(-cam.rotationZ), cz = Math.cos(-cam.rotationZ);
       view = { x: cam.x, y: cam.y, z: cam.z,
         a: sx*sz-cx*sy*cz, b: sx*cz+cx*sy*sz, c: cx*cy,
+        rx: cy*cz, ry: -cy*sz, rz: sy,
+        ux: cx*sz+sx*sy*cz, uy: cx*cz-sx*sy*sz, uz: -sx*cy,
         ix: owner ? owner.x : undefined, iy: owner ? owner.y : undefined, iz: owner ? owner.z : undefined,
         irx: owner ? owner.rotationX : undefined, iry: owner ? owner.rotationY : undefined, irz: owner ? owner.rotationZ : undefined };
       if (owner) sceneDepthCameraCache.set(owner, view);
@@ -5738,7 +5910,25 @@
     const depth = sceneBoundsDepthMetrics(bounds, camera, cacheOwner, _sceneBoundsDepthScratch);
     const near = sceneNumber(camera && camera.near, 0.05);
     const far = sceneNumber(camera && camera.far, 128);
-    return depth.far <= near || depth.near >= far;
+    if (depth.far <= near || depth.near >= far) return true;
+    if (depth.near <= near || !cacheOwner || cacheOwner.castShadow || cacheOwner.skin || cacheOwner.computedMorph || cacheOwner._crowdSkin || cacheOwner._morphAnim) return false;
+    const aspect = sceneNumber(camera && camera._gosxCullAspect, 0);
+    const fov = sceneNumber(camera && camera.fov, 0);
+    if (!(aspect > 0) || !Number.isFinite(aspect) || !(fov > 0 && fov < 180) || normalizeSceneCameraKind(camera && camera.kind, "perspective") !== "perspective") return false;
+    const viewOwner = camera && typeof camera === "object" ? sceneDepthCameraCache.get(camera) : null;
+    if (!viewOwner) return false;
+    const tangent = Math.tan(fov * Math.PI / 360);
+    if (!(tangent > 0) || !Number.isFinite(tangent)) return false;
+    const x = (bounds.minX + bounds.maxX) * .5, y = (bounds.minY + bounds.maxY) * .5, z = (bounds.minZ + bounds.maxZ) * .5;
+    const hx = (bounds.maxX - bounds.minX) * .5, hy = (bounds.maxY - bounds.minY) * .5, hz = (bounds.maxZ - bounds.minZ) * .5;
+    const dx = x - viewOwner.x, dy = y - viewOwner.y, dz = z - viewOwner.z;
+    const projectedX = viewOwner.rx*dx + viewOwner.ry*dy + viewOwner.rz*dz;
+    const projectedY = viewOwner.ux*dx + viewOwner.uy*dy + viewOwner.uz*dz;
+    const radiusX = Math.abs(viewOwner.rx)*hx + Math.abs(viewOwner.ry)*hy + Math.abs(viewOwner.rz)*hz;
+    const radiusY = Math.abs(viewOwner.ux)*hx + Math.abs(viewOwner.uy)*hy + Math.abs(viewOwner.uz)*hz;
+    const halfHeight = depth.far * tangent * 1.04;
+    if (Math.abs(projectedX) - radiusX > halfHeight * aspect || Math.abs(projectedY) - radiusY > halfHeight) return true;
+    return false;
   }
 
   function sceneLODDistance(object, camera) {
@@ -6237,12 +6427,13 @@
       }
       const material = sceneObjectMaterialProfile(mesh);
       const materialIndex = sceneBundleMaterialIndex(bundle, materialLookup, material);
-      const entry = Object.assign({}, mesh, {
+      const entry = {
+        ...mesh,
         materialIndex,
         materialKind: material.kind || mesh.materialKind,
         renderPass: material.renderPass || mesh.renderPass,
         _renderPassDerived: (mesh && mesh._renderPassDerived) === true,
-      });
+      };
       if (typeof mesh.parentNode === "string" && mesh.parentNode !== "") {
         const retained = hierarchy && hierarchy.get(mesh.parentNode);
         const node = retained ? null : sceneCrowdBatchParentObject(objects, mesh.parentNode, mesh.id);

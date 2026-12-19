@@ -263,6 +263,80 @@ test("WebGPU frame timer that writes zero stamps falls back to the render-pass s
   } finally { h.renderer.dispose(); }
 });
 
+test("WebGPU mapped timestamp readbacks use the returned range without copying", async () => {
+  const h = await setup({ timing: true, post: true, optIn: true });
+  try {
+    for (let i = 0; i < 8; i++) await h.frame(192 + i * 16);
+    const observations = [];
+    let copies = 0;
+    const wrappedRanges = new WeakMap();
+    for (const buffer of h.fake.state.buffers) {
+      if (!(buffer.usage & h.env.context.GPUBufferUsage.MAP_READ) || !buffer._backing || typeof buffer.getMappedRange !== "function") continue;
+      const observation = { buffer, size: buffer.size, reads: 0, unmaps: 0 };
+      observations.push(observation);
+      const mapAsync = buffer.mapAsync;
+      buffer.mapAsync = function(...args) { observation.reads++; return mapAsync.apply(this, args); };
+      const unmap = buffer.unmap;
+      buffer.unmap = function(...args) { observation.unmaps++; return unmap.apply(this, args); };
+      const getMappedRange = buffer.getMappedRange;
+      buffer.getMappedRange = function(...args) {
+        const range = getMappedRange.apply(this, args);
+        if (range && typeof range.slice === "function" && !wrappedRanges.has(range)) {
+          const slice = range.slice;
+          wrappedRanges.set(range, slice);
+          range.slice = function(...sliceArgs) { copies++; return slice.apply(this, sliceArgs); };
+        }
+        return range;
+      };
+    }
+    for (let i = 0; i < 24; i++) await h.frame(512 + i * 16);
+    const reads = observations.filter(observation => observation.reads > 0);
+    assert.ok(reads.some(observation => observation.size === 16), "frame-sized readbacks are mapped");
+    assert.ok(reads.some(observation => observation.size >= 64), "pass-sized readbacks are mapped");
+    for (const observation of reads) assert.equal(observation.unmaps, observation.reads, `every map of size ${observation.size} is unmapped`);
+    assert.equal(copies, 0, "mapped ArrayBuffers are read without slice copies");
+  } finally { h.renderer.dispose(); }
+});
+
+test("WebGPU pass readback unmaps and reuses a buffer when reading its range throws", async () => {
+  const h = await setup({ timing: true, zeroFrameStamps: true, post: true, optIn: true });
+  try {
+    for (let i = 0; i < 8; i++) await h.frame(192 + i * 16);
+    let thrown = false;
+    let faulty = null;
+    const passSlots = [];
+    for (const buffer of h.fake.state.buffers) {
+      if (!(buffer.usage & h.env.context.GPUBufferUsage.MAP_READ) || !buffer._backing || typeof buffer.getMappedRange !== "function") continue;
+      if (buffer.size < 64) continue;
+      const observation = { buffer, size: buffer.size, reads: 0, unmaps: 0, ranges: 0 };
+      passSlots.push(observation);
+      const mapAsync = buffer.mapAsync;
+      buffer.mapAsync = function(...args) { if (!faulty) faulty = observation; observation.reads++; return mapAsync.apply(this, args); };
+      const unmap = buffer.unmap;
+      buffer.unmap = function(...args) { observation.unmaps++; return unmap.apply(this, args); };
+      const getMappedRange = buffer.getMappedRange;
+      buffer.getMappedRange = function(...args) {
+        observation.ranges++;
+        if (observation === faulty && !thrown) { thrown = true; throw new Error("injected mapped-range failure"); }
+        return getMappedRange.apply(this, args);
+      };
+    }
+    assert.ok(passSlots.length > 0, "a pass readback slot is available to exercise");
+    const samples = [];
+    for (let i = 0; i < 32; i++) {
+      await h.frame(512 + i * 16);
+      const sample = h.renderer.pollPerformanceSample();
+      if (sample && sample.source === "gpu-pass-timestamp") samples.push(sample);
+    }
+    assert.equal(thrown, true, "the injected failure follows a successful map");
+    assert.ok(faulty.reads >= 2, "the failed readback slot is mapped again");
+    assert.ok(faulty.ranges >= 2, "the reused slot is read successfully after the one failure");
+    assert.equal(faulty.unmaps, faulty.reads, "the failed map and every later map are unmapped");
+    assert.ok(passSlots.every(observation => observation.reads > 0), "each pass readback slot is exercised");
+    assert.ok(samples.length > 0, "later pass timing samples continue after the failure");
+  } finally { h.renderer.dispose(); }
+});
+
 test("WebGPU frame timer with real stamps keeps the frame scope", async () => {
   const h = await setup({ timing: true });
   try {
@@ -290,6 +364,43 @@ test("WebGPU pass timing ends the frame with a marker that loads the presented i
     assert.equal(marker.colorAttachments[0].storeOp, "store");
     const post = passes.filter(p => p.descriptor && p.descriptor.label !== "gosx-frame-end-marker").at(-1).descriptor;
     assert.equal(marker.colorAttachments[0].view, post.colorAttachments[0].view, "it loads the view post-processing wrote last");
+  } finally { h.renderer.dispose(); }
+});
+
+test("WebGPU automatic Metal pass timing samples alternating frame parity without skipping draws", async () => {
+  const h = await setup({ timing: true, zeroFrameStamps: true, post: true });
+  try {
+    for (let i = 0; i < 8; i++) await h.frame(192 + i * 16);
+    const sampledParities = new Set();
+    let markerCount = 0;
+    for (let i = 0; i < 15; i++) {
+      const before = h.fake.state.renderPasses.length;
+      await h.frame(320 + i * 16);
+      const passes = h.fake.state.renderPasses.slice(before);
+      assert.ok(passes.length > 0, `draw ${i + 1} still renders`);
+      if (passes.some(pass => pass.descriptor && pass.descriptor.label === "gosx-frame-end-marker")) {
+        markerCount++;
+        sampledParities.add(i % 2);
+      }
+    }
+    assert.equal(markerCount, 3, "automatic timing samples at the five-frame interval");
+    assert.deepEqual([...sampledParities].sort(), [0, 1], "both frame parities receive samples");
+  } finally { h.renderer.dispose(); }
+});
+
+test("WebGPU opted-in Metal pass timing samples every frame without skipping draws", async () => {
+  const h = await setup({ timing: true, zeroFrameStamps: true, post: true, optIn: true });
+  try {
+    for (let i = 0; i < 8; i++) await h.frame(192 + i * 16);
+    let markerCount = 0;
+    for (let i = 0; i < 15; i++) {
+      const before = h.fake.state.renderPasses.length;
+      await h.frame(320 + i * 16);
+      const passes = h.fake.state.renderPasses.slice(before);
+      assert.ok(passes.length > 0, `draw ${i + 1} still renders`);
+      if (passes.some(pass => pass.descriptor && pass.descriptor.label === "gosx-frame-end-marker")) markerCount++;
+    }
+    assert.equal(markerCount, 15);
   } finally { h.renderer.dispose(); }
 });
 

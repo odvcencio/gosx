@@ -131,19 +131,19 @@ function sceneWebGPUPrepareDetail(device: any, resources: any, material: any, te
   return entry;
 }
 
-function sceneWebGPUUploadDetail(device: any, resources: any, material: any, enabled: boolean) {
-  const entry = resources.materials.get(sceneWebGPUDetailMaterialKey(material.detail));
-  device.queue.writeBuffer(entry.buffer, 0, sceneDetailUniformData(material.detail, entry.atlas.masks, enabled));
+function sceneWebGPUUploadDetail(device: any, resources: any, material: any, enabled: boolean, entry?: any) {
+  entry = entry || resources.materials.get(sceneWebGPUDetailMaterialKey(material.detail));
+  const data = sceneDetailUniformData(material.detail, entry.atlas.masks, enabled), previous = entry.uploaded;
+  if (!previous || data.length !== previous.length || data.some((value: number, index: number) => !Object.is(value, previous[index]))) { device.queue.writeBuffer(entry.buffer, 0, data); entry.uploaded = data.slice(); }
   return entry.group;
 }
-
 function sceneWebGPUPrepareDetailFrame(device: any, resources: any, materials: any[], textureCache: any, options: any) {
   if (!resources) return resources;
   sceneWebGPUBeginDetailFrame(resources);
   for (const material of materials) {
     if (!material || !material.detail) continue;
-    sceneWebGPUPrepareDetail(device, resources, material, textureCache, options.placeholderView);
-    sceneWebGPUUploadDetail(device, resources, material, options.enabled);
+    const entry = sceneWebGPUPrepareDetail(device, resources, material, textureCache, options.placeholderView);
+    sceneWebGPUUploadDetail(device, resources, material, options.enabled, entry);
   }
   sceneWebGPUPruneDetail(resources);
   return resources;

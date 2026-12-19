@@ -251,8 +251,35 @@ test("WebGPU resolves lighting uniforms and shadow-map array views", () => {
     "WebGPU now supplies the key light like WebGL");
   assert.equal(ctx.sceneSelenaUniformValue({}, {}, field("cameraPos"), null, {uniforms: {cameraPos: [9, 9, 9]}}, frame)[0], 9,
     "a render context still wins");
-  assert.equal(ctx.sceneSelenaUniformValue({customUniforms: {lights: 7}}, {}, {name: "lights", type: "vec4"}, null, null, frame), 7,
-    "author params named like engine inputs keep their values");
+  const originalRenderContextValue = ctx.sceneSelenaRenderContextUniformValue;
+  const originalLightingValue = ctx.sceneSelenaLightingValue;
+  let renderContextCalls = 0, lightingCalls = 0;
+  ctx.sceneSelenaRenderContextUniformValue = (...args) => { renderContextCalls++; return originalRenderContextValue(...args); };
+  ctx.sceneSelenaLightingValue = (...args) => { lightingCalls++; return originalLightingValue(...args); };
+  try {
+    const paramMaterial = {
+      shaderLayout: {uniformBlock: {fields: [{name: "lights", class: "param", type: "float"}]}},
+      customUniforms: {lights: 7},
+    };
+    const paramField = paramMaterial.shaderLayout.uniformBlock.fields[0];
+    assert.equal(ctx.sceneSelenaUniformValue(paramMaterial, paramMaterial.shaderLayout, paramField, null, null, frame), 7,
+      "author params named like engine inputs keep their values");
+    assert.equal(renderContextCalls, 0, "params skip render-context lookup");
+    assert.equal(lightingCalls, 0, "params skip engine lighting lookup");
+
+    assert.equal(ctx.sceneSelenaUniformValue({}, {}, field("lights"), null, null, frame), frame._gosxSelenaLighting.lights,
+      "context fields still read engine lighting");
+    assert.equal(renderContextCalls, 0);
+    assert.equal(lightingCalls, 1);
+
+    assert.deepEqual(ctx.sceneSelenaUniformValue({}, {}, field("lights"), null, {uniforms: {lights: [9, 9, 9, 9]}}, frame), [9, 9, 9, 9],
+      "an explicit render context still wins over lighting");
+    assert.equal(renderContextCalls, 1);
+    assert.equal(lightingCalls, 1, "an explicit render-context value returns before lighting lookup");
+  } finally {
+    ctx.sceneSelenaRenderContextUniformValue = originalRenderContextValue;
+    ctx.sceneSelenaLightingValue = originalLightingValue;
+  }
 
   const device = {createTexture: (desc) => { created.push(desc); return {createView: (v) => ({placeholder: true, v})}; }};
   const context = {device, frame};

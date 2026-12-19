@@ -17,6 +17,449 @@ function loadSection(start: string, end: string, globals: any = {}): any {
   return context;
 }
 
+test("drawPBRObjects reuses actual frame and material groups across pipeline changes", () => {
+  const frameGroup = { name: "frame" }, leanFrameGroup = { name: "lean-frame" };
+  const sharedMaterialGroup = { name: "shared-material" }, changedMaterialGroup = { name: "changed-material" };
+  const api = loadSection("function drawPBRObjects(", "\n  function", {
+    sceneNumber: (value: any, fallback: any) => Number.isFinite(Number(value)) ? Number(value) : fallback,
+    sceneOverlayDepthState: (_obj: any, value: any) => value,
+    sceneTransmissionDepthWrite: (_obj: any, _mat: any, value: any) => value,
+    webGPUObjectIsSkinned: (obj: any) => !!obj.skinned,
+    webGPUObjectComputedMorphDrawRecord: () => null,
+    sceneWebGPUObjectReflected: (obj: any) => !!obj.reflected,
+    getObjectSelenaPipeline: () => null,
+    sceneWebGPUPipelineKind: (reflected: any, kind: any) => `${reflected}:${kind}`,
+    pbrVariant: (_state: any, _resources: any, _device: any, material: any) => material?.lean ? "lean" : true,
+    wgpuObjectIsDoubleSided: (_obj: any, material: any) => !!material?.doubleSided,
+    wgpuRequirePipeline: (pipeline: any) => pipeline,
+    getPBRPipeline: (_state: any, _device: any, _blend: any, _depth: any, winding: any, variant: any, _uv: any, doubleSided: any) => ({ winding, variant, doubleSided }),
+    wgpuPBRUsesLean: (_state: any, variant: any) => variant === "lean",
+    webGPUFrameMaterialGroup: (_state: any, _index: any, material: any) => material.group,
+    webGPUBindElioSkinnedBuffers: () => true,
+    webGPUBindRetainedMeshIndexBuffer: () => 0,
+    sceneWebGPUSelenaPipelineSuffix: () => "",
+    window: { __gosx_scene3d_asset_ext: { uv1: { gpuWanted: () => "" } } },
+  });
+  const makePass = () => ({
+    bindings: [] as any[], pipelines: [] as any[], draws: 0,
+    setBindGroup(index: number, group: any, offsets?: any) { this.bindings.push({ index, group, offsets }); },
+    setPipeline(pipeline: any) { this.pipelines.push(pipeline); },
+    setVertexBuffer() {}, draw() { this.draws++; }, drawIndexed() { this.draws++; },
+  });
+  const run = (pass: any, objectList: any[], materials: any[], leanFrame: any = leanFrameGroup) => {
+    const state: any = {
+      pipeState: { wboitActive: false, _nrP: true },
+      uniformState: { materialFrame: {}, _lfg: leanFrame },
+      gpuRes: {}, meshState: {}, modelDynamicOffsets: [0],
+      selenaState: {},
+    };
+    api.drawPBRObjects(state, {}, pass, objectList, null, materials, frameGroup, "opaque", true, {}, {}, null);
+  };
+  const firstPair = [
+    { id: "skin-a", skinned: true, materialIndex: 0, vertexCount: 3, vertexOffset: 0 },
+    { id: "skin-b", skinned: true, reflected: true, materialIndex: 1, vertexCount: 3, vertexOffset: 0 },
+  ];
+  const materials = [
+    { group: sharedMaterialGroup },
+    { group: sharedMaterialGroup, doubleSided: true },
+    { group: changedMaterialGroup, lean: true },
+  ];
+  const pass = makePass();
+  run(pass, firstPair, materials);
+  assert.equal(pass.bindings.filter((binding: any) => binding.index === 0 && binding.group === frameGroup).length, 1);
+  assert.equal(pass.bindings.filter((binding: any) => binding.index === 1 && binding.group === sharedMaterialGroup).length, 1);
+
+  run(pass, [{ id: "skin-c", skinned: true, materialIndex: 2, vertexCount: 3, vertexOffset: 0 }], materials);
+  assert.equal(pass.bindings.filter((binding: any) => binding.index === 0 && binding.group === leanFrameGroup).length, 1);
+  assert.equal(pass.bindings.filter((binding: any) => binding.index === 1 && binding.group === changedMaterialGroup).length, 1);
+
+  const freshPass = makePass();
+  run(freshPass, firstPair, materials);
+  assert.equal(freshPass.bindings.filter((binding: any) => binding.index === 0 && binding.group === frameGroup).length, 1);
+  assert.equal(freshPass.bindings.filter((binding: any) => binding.index === 1 && binding.group === sharedMaterialGroup).length, 1);
+});
+
+test("shared skinned shadow caster restores the base after a retained caster", () => {
+  const calls: any[] = [];
+  const api = loadSection("function drawSharedBufferShadowCaster(", "function drawPBRObjects(", {
+    webGPUObjectIsSkinned: (obj: any) => !!obj.skinned,
+    webGPUObjectComputedMorphDrawRecord: () => null,
+    wgpuRequirePipeline: (pipeline: any) => pipeline,
+    webGPUBindRetainedMeshIndexBuffer: () => 0,
+    sceneWebGPUObjectReflected: () => false,
+    sceneWebGPUPipelineKind: (_reflected: any, kind: any) => kind,
+    getShadowPipeline: () => "retained-shadow-pipeline",
+    webGPUBindRetainedMeshAttribute: () => true,
+    wgpuShadowArenaSet: (_state: any, offset: any, matrix: any) => {
+      calls.push(["arena", offset, matrix]);
+    },
+  });
+  const pass: any = {
+    setPipeline: (pipeline: any) => calls.push(["pipeline", pipeline]),
+    setBindGroup: (index: any, group: any, offsets: any) => calls.push(["bind", index, group, offsets]),
+    setVertexBuffer: (...args: any[]) => calls.push(["vertex", ...args]),
+    draw: (...args: any[]) => calls.push(["draw", ...args]),
+    drawIndexed: (...args: any[]) => calls.push(["drawIndexed", ...args]),
+  };
+  const shadowState: any = { atBase: true, pipeline: null };
+  const drawState: any = { meshState: {}, pipeState: {}, shadowFrameBufferStride: 256 };
+  const baseGroup = { name: "shadow" };
+  const retained = { vertexCount: 3, positions: {}, materialIndex: 0 };
+  assert.equal(api.drawRetainedShadowCaster(drawState, {}, pass, shadowState, [], retained, {
+    casterMat: null, matrixSlot: 2, shadowBG: baseGroup,
+  }), true);
+  assert.equal(shadowState.atBase, false);
+  assert.ok(calls.some((call: any[]) => call[0] === "bind" && call[1] === 0 && call[3][0] === 512));
+
+  const shared = { skinned: true, _gosxWGPUElioSkinOutputBuffer: { name: "skin-buffer" }, vertexCount: 3 };
+  assert.equal(api.drawSharedBufferShadowCaster(drawState, {}, pass, baseGroup, 0, "shared-shadow-pipeline", shadowState, shared), 1);
+  assert.equal(shadowState.atBase, true);
+  assert.ok(calls.some((call: any[]) => call[0] === "bind" && call[1] === 0 && call[3][0] === 0));
+  assert.equal(api.drawSharedBufferShadowCaster(drawState, {}, pass, baseGroup, 0, "shared-shadow-pipeline", shadowState, shared), 1);
+  assert.deepEqual(calls.filter((call: any[]) => call[0] === "bind" && call[1] === 0).map((call: any[]) => call[3][0]), [512, 0]);
+});
+
+test("retained skinned direct entries survive the grace window and retire on invalidation", () => {
+  const api = loadSection("function webGPURetireRetainedMeshAttribute(", "function webGPURetainedMeshBufferStats(");
+  const makeEntry = (id: string, options: any = {}) => {
+    const vertices: any = { immutable: options.immutable !== false, revision: options.vertexRevision ?? id };
+    if (options.dynamic === true) vertices.dynamic = true;
+    const skinBuffer: any = { destroyed: false };
+    if (options.skin !== false) {
+      const inputs = new Array(8);
+      inputs[7] = options.inputRevision === undefined ? vertices.revision : options.inputRevision;
+      vertices._gosxWGPUElioSkinVertexData = { buffer: skinBuffer, inputs };
+    }
+    const makeBuffer = () => ({ destroyed: false, destroy() { this.destroyed = true; } });
+    const uvs = makeBuffer(), indices = makeBuffer();
+    const entry: any = {
+      revision: options.entryRevision,
+      lastSeenEpoch: 0,
+      attributes: {
+        uvs: { buffer: uvs, byteLength: 4 },
+        indices: { buffer: indices, byteLength: 8 },
+      },
+    };
+    return { vertices, entry, skinBuffer, uvs, indices };
+  };
+  const makeState = (meshes: any[]) => {
+    const retainedMeshAttributeCache = new Map();
+    const pointsEntryGPUBuffers = new Set();
+    let liveBytes = 0;
+    for (const mesh of meshes) {
+      retainedMeshAttributeCache.set(mesh.vertices, mesh.entry);
+      pointsEntryGPUBuffers.add(mesh.uvs);
+      pointsEntryGPUBuffers.add(mesh.indices);
+      if (mesh.vertices._gosxWGPUElioSkinVertexData) pointsEntryGPUBuffers.add(mesh.skinBuffer);
+      liveBytes += 12;
+    }
+    return {
+      retainedMeshAttributeEpoch: 0,
+      retainedMeshAttributeCache,
+      pointsEntryGPUBuffers,
+      retainedMeshBufferStats: { liveBytes, retirements: 0, rebuilds: 0, revisionInvalidations: 0 },
+    };
+  };
+
+  const expiring = makeEntry("expiring"), rebound = makeEntry("rebound");
+  const meshState = makeState([expiring, rebound]);
+  const initialStats = { ...meshState.retainedMeshBufferStats };
+  for (let age = 0; age < 480; age += 1) {
+    api.webGPUBeginRetainedMeshFrame(meshState, { meshObjects: [] });
+    api.webGPUSweepRetainedMeshBuffers(meshState);
+  }
+  assert.equal(meshState.retainedMeshAttributeEpoch, 480);
+  assert.equal(expiring.entry.lastSeenEpoch, 0);
+  assert.equal(rebound.entry.lastSeenEpoch, 0);
+  assert.equal(meshState.retainedMeshAttributeCache.get(expiring.vertices), expiring.entry);
+  assert.equal(meshState.retainedMeshAttributeCache.get(rebound.vertices), rebound.entry);
+  assert.equal(expiring.uvs.destroyed, false);
+  assert.equal(expiring.indices.destroyed, false);
+  assert.deepEqual(meshState.retainedMeshBufferStats, initialStats);
+
+  api.webGPUBeginRetainedMeshFrame(meshState, { meshObjects: [{ vertices: rebound.vertices, directVertices: true }] });
+  api.webGPUSweepRetainedMeshBuffers(meshState);
+  assert.equal(meshState.retainedMeshAttributeCache.get(rebound.vertices), rebound.entry);
+  assert.equal(rebound.entry.lastSeenEpoch, 481);
+  assert.equal(rebound.uvs.destroyed, false);
+  assert.equal(rebound.indices.destroyed, false);
+  assert.equal(meshState.pointsEntryGPUBuffers.has(rebound.uvs), true);
+  assert.equal(meshState.pointsEntryGPUBuffers.has(rebound.indices), true);
+  assert.equal(meshState.retainedMeshAttributeCache.has(expiring.vertices), false);
+  assert.equal(expiring.uvs.destroyed, true);
+  assert.equal(expiring.indices.destroyed, true);
+  assert.equal(meshState.retainedMeshBufferStats.liveBytes, 12);
+  assert.equal(meshState.retainedMeshBufferStats.retirements, 2);
+
+  const staleRevision = makeEntry("revision", { entryRevision: "old-revision" });
+  const untrackedSkin = makeEntry("untracked");
+  const rigid = makeEntry("rigid", { skin: false });
+  const mutable = makeEntry("mutable", { immutable: false });
+  const invalidState = makeState([staleRevision, untrackedSkin, rigid, mutable]);
+  invalidState.pointsEntryGPUBuffers.delete(untrackedSkin.skinBuffer);
+  api.webGPUBeginRetainedMeshFrame(invalidState, { meshObjects: [] });
+  api.webGPUSweepRetainedMeshBuffers(invalidState);
+  for (const mesh of [staleRevision, untrackedSkin, rigid, mutable]) {
+    assert.equal(invalidState.retainedMeshAttributeCache.has(mesh.vertices), false);
+    assert.equal(mesh.uvs.destroyed, true);
+    assert.equal(mesh.indices.destroyed, true);
+    assert.equal(invalidState.pointsEntryGPUBuffers.has(mesh.uvs), false);
+    assert.equal(invalidState.pointsEntryGPUBuffers.has(mesh.indices), false);
+  }
+  assert.equal(invalidState.retainedMeshBufferStats.liveBytes, 0);
+  assert.equal(invalidState.retainedMeshBufferStats.retirements, 8);
+
+  const numericMatch = makeEntry("numeric-match", { vertexRevision: 4, entryRevision: 4 });
+  const staleInputs = makeEntry("stale-inputs", { vertexRevision: 4, entryRevision: 4, inputRevision: 3 });
+  const staleNumericRevision = makeEntry("stale-numeric-revision", { vertexRevision: 4, entryRevision: 3 });
+  const explicitlyDynamic = makeEntry("dynamic", { vertexRevision: 4, entryRevision: 4, dynamic: true });
+  const cameraState = makeState([numericMatch, staleInputs, staleNumericRevision, explicitlyDynamic]);
+  assert.equal(numericMatch.vertices._gosxWGPUElioSkinVertexData.inputs[7], 4);
+  for (let age = 0; age < 480; age += 1) {
+    api.webGPUBeginRetainedMeshFrame(cameraState, { meshObjects: [] });
+    api.webGPUSweepRetainedMeshBuffers(cameraState);
+  }
+  api.webGPUBeginRetainedMeshFrame(cameraState, {
+    meshObjects: [{ vertices: numericMatch.vertices, directVertices: true }],
+  });
+  api.webGPUSweepRetainedMeshBuffers(cameraState);
+  assert.equal(cameraState.retainedMeshAttributeCache.get(numericMatch.vertices), numericMatch.entry);
+  assert.equal(numericMatch.entry.lastSeenEpoch, 481);
+  for (const mesh of [staleInputs, staleNumericRevision, explicitlyDynamic]) {
+    assert.equal(cameraState.retainedMeshAttributeCache.has(mesh.vertices), false);
+    assert.equal(mesh.uvs.destroyed, true);
+    assert.equal(mesh.indices.destroyed, true);
+  }
+});
+
+test("retained skinned entries obey per-sweep count and byte caps with exact resource accounting", () => {
+  const api = loadSection("function webGPURetireRetainedMeshAttribute(", "function webGPURetainedMeshBufferStats(");
+  const makeMesh = (id: string, byteLength: number) => {
+    const vertices: any = { immutable: true, revision: id };
+    const inputs = new Array(8);
+    inputs[7] = vertices.revision;
+    const skinBuffer: any = { destroyed: false };
+    vertices._gosxWGPUElioSkinVertexData = { buffer: skinBuffer, inputs };
+    const makeBuffer = () => ({ destroyed: false, destroy() { this.destroyed = true; } });
+    const uvs = makeBuffer(), indices = makeBuffer();
+    const entry = {
+      revision: undefined,
+      lastSeenEpoch: 0,
+      attributes: {
+        uvs: { buffer: uvs, byteLength: Math.floor(byteLength / 2) },
+        indices: { buffer: indices, byteLength: byteLength - Math.floor(byteLength / 2) },
+      },
+    };
+    return { vertices, entry, skinBuffer, uvs, indices, byteLength };
+  };
+  const makeState = (meshes: any[]) => {
+    const retainedMeshAttributeCache = new Map();
+    const pointsEntryGPUBuffers = new Set();
+    for (const mesh of meshes) {
+      retainedMeshAttributeCache.set(mesh.vertices, mesh.entry);
+      pointsEntryGPUBuffers.add(mesh.skinBuffer);
+      pointsEntryGPUBuffers.add(mesh.uvs);
+      pointsEntryGPUBuffers.add(mesh.indices);
+    }
+    return {
+      retainedMeshAttributeEpoch: 0,
+      retainedMeshAttributeCache,
+      pointsEntryGPUBuffers,
+      retainedMeshBufferStats: {
+        liveBytes: meshes.reduce((total, mesh) => total + mesh.byteLength, 0),
+        retirements: 0,
+        rebuilds: 0,
+        revisionInvalidations: 0,
+      },
+    };
+  };
+
+  const many = Array.from({ length: 82 }, (_, index) => makeMesh(`many-${index}`, 8));
+  const manyState = makeState(many);
+  api.webGPUBeginRetainedMeshFrame(manyState, { meshObjects: [] });
+  api.webGPUSweepRetainedMeshBuffers(manyState);
+  assert.equal(manyState.retainedMeshAttributeCache.size, 80);
+  assert.equal(manyState.retainedMeshBufferStats.liveBytes, 80 * 8);
+  assert.equal(manyState.retainedMeshBufferStats.retirements, 4);
+  assert.equal(many.filter((mesh) => !manyState.retainedMeshAttributeCache.has(mesh.vertices)).length, 2);
+  for (const mesh of many) {
+    const retained = manyState.retainedMeshAttributeCache.has(mesh.vertices);
+    assert.equal(mesh.uvs.destroyed, !retained);
+    assert.equal(mesh.indices.destroyed, !retained);
+    assert.equal(manyState.pointsEntryGPUBuffers.has(mesh.uvs), retained);
+    assert.equal(manyState.pointsEntryGPUBuffers.has(mesh.indices), retained);
+  }
+
+  const eightMiB = 8 * 1024 * 1024;
+  const orderedLarge = [
+    makeMesh("ordered-old", eightMiB),
+    makeMesh("ordered-new", eightMiB),
+    makeMesh("ordered-middle", eightMiB),
+  ];
+  const orderedLargeState = makeState(orderedLarge);
+  orderedLarge[0].entry.lastSeenEpoch = 1;
+  orderedLarge[1].entry.lastSeenEpoch = 3;
+  orderedLarge[2].entry.lastSeenEpoch = 2;
+  orderedLargeState.retainedMeshAttributeEpoch = 4;
+  api.webGPUBeginRetainedMeshFrame(orderedLargeState, { meshObjects: [] });
+  api.webGPUSweepRetainedMeshBuffers(orderedLargeState);
+  assert.equal(orderedLargeState.retainedMeshAttributeCache.size, 2);
+  assert.equal(orderedLargeState.retainedMeshBufferStats.liveBytes, 16 * 1024 * 1024);
+  assert.equal(orderedLargeState.retainedMeshBufferStats.retirements, 2);
+  assert.equal(orderedLargeState.retainedMeshAttributeCache.has(orderedLarge[0].vertices), false);
+  assert.equal(orderedLargeState.retainedMeshAttributeCache.has(orderedLarge[1].vertices), true);
+  assert.equal(orderedLargeState.retainedMeshAttributeCache.has(orderedLarge[2].vertices), true);
+  for (const mesh of orderedLarge) {
+    const retained = orderedLargeState.retainedMeshAttributeCache.has(mesh.vertices);
+    assert.equal(mesh.uvs.destroyed, !retained);
+    assert.equal(mesh.indices.destroyed, !retained);
+    assert.equal(orderedLargeState.pointsEntryGPUBuffers.has(mesh.uvs), retained);
+    assert.equal(orderedLargeState.pointsEntryGPUBuffers.has(mesh.indices), retained);
+  }
+
+  const slotPressure = [
+    makeMesh("slot-pressure-old", 220 * 1024),
+    ...Array.from({ length: 80 }, (_, index) => makeMesh(`slot-pressure-new-${index}`, 1024)),
+  ];
+  const slotPressureState = makeState(slotPressure);
+  assert.equal(slotPressureState.retainedMeshBufferStats.liveBytes, 300 * 1024);
+  slotPressure[0].entry.lastSeenEpoch = 1;
+  for (let index = 1; index < slotPressure.length; index++) {
+    slotPressure[index].entry.lastSeenEpoch = 2;
+  }
+  slotPressureState.retainedMeshAttributeEpoch = 4;
+  api.webGPUBeginRetainedMeshFrame(slotPressureState, { meshObjects: [] });
+  api.webGPUSweepRetainedMeshBuffers(slotPressureState);
+  assert.equal(slotPressureState.retainedMeshAttributeCache.size, 80);
+  assert.equal(slotPressureState.retainedMeshBufferStats.liveBytes, 299 * 1024);
+  assert.equal(slotPressureState.retainedMeshBufferStats.retirements, 2);
+  assert.equal(slotPressureState.retainedMeshAttributeCache.has(slotPressure[0].vertices), true);
+  assert.equal(slotPressureState.retainedMeshAttributeCache.has(slotPressure[80].vertices), false);
+  for (const mesh of slotPressure) {
+    const retained = slotPressureState.retainedMeshAttributeCache.has(mesh.vertices);
+    assert.equal(mesh.uvs.destroyed, !retained);
+    assert.equal(mesh.indices.destroyed, !retained);
+    assert.equal(slotPressureState.pointsEntryGPUBuffers.has(mesh.uvs), retained);
+    assert.equal(slotPressureState.pointsEntryGPUBuffers.has(mesh.indices), retained);
+  }
+
+  const bytePressure = [
+    makeMesh("byte-pressure-stale", 12 * 1024 * 1024),
+    makeMesh("byte-pressure-recent", 5 * 1024 * 1024),
+    makeMesh("byte-pressure-middle", 5 * 1024 * 1024),
+  ];
+  const bytePressureState = makeState(bytePressure);
+  assert.equal(bytePressureState.retainedMeshBufferStats.liveBytes, 22 * 1024 * 1024);
+  bytePressure[0].entry.lastSeenEpoch = 1;
+  bytePressure[1].entry.lastSeenEpoch = 3;
+  bytePressure[2].entry.lastSeenEpoch = 2;
+  bytePressureState.retainedMeshAttributeEpoch = 4;
+  api.webGPUBeginRetainedMeshFrame(bytePressureState, { meshObjects: [] });
+  api.webGPUSweepRetainedMeshBuffers(bytePressureState);
+  assert.equal(bytePressureState.retainedMeshAttributeCache.size, 2);
+  assert.equal(bytePressureState.retainedMeshBufferStats.liveBytes, 10 * 1024 * 1024);
+  assert.equal(bytePressureState.retainedMeshBufferStats.retirements, 2);
+  assert.equal(bytePressureState.retainedMeshAttributeCache.has(bytePressure[0].vertices), false);
+  assert.equal(bytePressureState.retainedMeshAttributeCache.has(bytePressure[1].vertices), true);
+  assert.equal(bytePressureState.retainedMeshAttributeCache.has(bytePressure[2].vertices), true);
+  for (const mesh of bytePressure) {
+    const retained = bytePressureState.retainedMeshAttributeCache.has(mesh.vertices);
+    assert.equal(mesh.uvs.destroyed, !retained);
+    assert.equal(mesh.indices.destroyed, !retained);
+    assert.equal(bytePressureState.pointsEntryGPUBuffers.has(mesh.uvs), retained);
+    assert.equal(bytePressureState.pointsEntryGPUBuffers.has(mesh.indices), retained);
+  }
+
+  const orderedMany = Array.from({ length: 81 }, (_, index) => makeMesh(`ordered-many-${index}`, 8));
+  const orderedManyState = makeState(orderedMany);
+  for (let index = 1; index < orderedMany.length - 1; index++) {
+    orderedMany[index].entry.lastSeenEpoch = 2;
+  }
+  orderedMany[0].entry.lastSeenEpoch = 1;
+  orderedMany[orderedMany.length - 1].entry.lastSeenEpoch = 3;
+  orderedManyState.retainedMeshAttributeEpoch = 4;
+  api.webGPUBeginRetainedMeshFrame(orderedManyState, { meshObjects: [] });
+  api.webGPUSweepRetainedMeshBuffers(orderedManyState);
+  assert.equal(orderedManyState.retainedMeshAttributeCache.size, 80);
+  assert.equal(orderedManyState.retainedMeshBufferStats.liveBytes, 80 * 8);
+  assert.equal(orderedManyState.retainedMeshBufferStats.retirements, 2);
+  assert.equal(orderedManyState.retainedMeshAttributeCache.has(orderedMany[0].vertices), false);
+  assert.equal(orderedManyState.retainedMeshAttributeCache.has(orderedMany[orderedMany.length - 1].vertices), true);
+  assert.equal(orderedMany[0].uvs.destroyed, true);
+  assert.equal(orderedMany[0].indices.destroyed, true);
+  assert.equal(orderedMany[orderedMany.length - 1].uvs.destroyed, false);
+  assert.equal(orderedMany[orderedMany.length - 1].indices.destroyed, false);
+
+  const large = Array.from({ length: 3 }, (_, index) => makeMesh(`large-${index}`, eightMiB));
+  const largeState = makeState(large);
+  api.webGPUBeginRetainedMeshFrame(largeState, { meshObjects: [] });
+  api.webGPUSweepRetainedMeshBuffers(largeState);
+  assert.equal(largeState.retainedMeshAttributeCache.size, 2);
+  assert.equal(largeState.retainedMeshBufferStats.liveBytes, 16 * 1024 * 1024);
+  assert.equal(largeState.retainedMeshBufferStats.retirements, 2);
+  assert.equal(large.filter((mesh) => !largeState.retainedMeshAttributeCache.has(mesh.vertices)).length, 1);
+  for (const mesh of large) {
+    const retained = largeState.retainedMeshAttributeCache.has(mesh.vertices);
+    assert.equal(mesh.uvs.destroyed, !retained);
+    assert.equal(mesh.indices.destroyed, !retained);
+    assert.equal(largeState.pointsEntryGPUBuffers.has(mesh.uvs), retained);
+    assert.equal(largeState.pointsEntryGPUBuffers.has(mesh.indices), retained);
+  }
+});
+
+test("skinned mesh dispatches are deduplicated until submission and track changed inputs", () => {
+  const record: any = { bindGroup: {}, count: 1, paddedCount: 1, workgroups: 1 };
+  const obj: any = {
+    skin: { _gosxElioPoseRevision: 1 },
+    vertices: { _gosxWGPUElioSkinVertexData: {} },
+  };
+  const meshState: any = {};
+  const encoder = {
+    beginComputePass: () => ({
+      setPipeline: () => {},
+      setBindGroup: () => {},
+      dispatchWorkgroups: () => {},
+      end: () => {},
+    }),
+  };
+  const context = loadSection("function updateElioSkinnedMeshes(", "function webGPUComputedMorphData(", {
+    webGPUObjectIsSkinned: () => true,
+    webGPUElioSkinRecord: () => record,
+    wgpuRequirePipeline: (value: any) => value,
+  });
+
+  const dispatch = () => context.updateElioSkinnedMeshes(meshState, {}, { meshObjects: [obj] }, encoder).elioSkinningDispatches;
+  assert.equal(dispatch(), 1);
+  assert.equal(dispatch(), 1);
+
+  const pending = meshState.elioPending;
+  assert.equal(pending[0], record);
+  record.submittedGroup = pending[1];
+  record.submittedPose = pending[2];
+  record.submittedVertices = pending[3];
+
+  assert.equal(dispatch(), 0);
+
+  const acceptPending = () => {
+    const entry = meshState.elioPending;
+    assert.equal(entry[0], record);
+    record.submittedGroup = entry[1];
+    record.submittedPose = entry[2];
+    record.submittedVertices = entry[3];
+  };
+
+  obj.vertices._gosxWGPUElioSkinVertexData = {};
+  assert.equal(dispatch(), 1);
+  acceptPending();
+
+  record.bindGroup = {};
+  assert.equal(dispatch(), 1);
+  acceptPending();
+
+  obj.skin._gosxElioPoseRevision++;
+  assert.equal(dispatch(), 1);
+});
+
 test("the skin input packer matches the byte layout of the per-field DataView packer it replaced", () => {
   const sceneNumber = (value: any, fallback: any) => { const number = Number(value); return Number.isFinite(number) ? number : fallback; };
   // The earlier packer, kept as the reference: one DataView write per field.
@@ -36,7 +479,7 @@ test("the skin input packer matches the byte layout of the per-field DataView pa
     }
     return bytes;
   }
-  const api = loadSection("  function wgpuPackElioSkinVertices", "  function wgpuEmitGPUTiming", { sceneNumber });
+  const api = loadSection("  function wgpuPackElioSkinVertices", "  function sceneWebGPUCanvasAlphaMode", { sceneNumber });
   let seed = 12345;
   const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
   const count = 37, padded = 64;
@@ -46,10 +489,60 @@ test("the skin input packer matches the byte layout of the per-field DataView pa
   weights.set([0, 0, 0, 0], 0); weights.set([-1, -2, 0, 0], 4); weights.set([NaN, 1, Infinity, 2], 8);
   positions[3] = NaN; normals[4] = -Infinity; tangents[0] = NaN; tangents[3] = NaN; tangents[5] = Infinity; joints[0] = 99; joints[1] = -3; joints[2] = NaN; joints[3] = 2.9;
   const arrays = [positions, joints, weights, normals, tangents];
+  const reusableState: any = {};
+  const initial = api.wgpuPackElioSkinVertices(arrays, 2, 3, 5, reusableState);
+  assert.equal(initial.byteLength, 3 * 72, "the returned view is exactly the requested byte length");
+  assert.deepEqual(Array.from(initial), Array.from(reference(arrays, 2, 3, 5)));
+  const packed = api.wgpuPackElioSkinVertices(arrays, count, padded, 5, reusableState);
+  assert.equal(packed.byteLength, padded * 72, "a larger request still returns an exact-length view");
+  assert.ok(packed.byteOffset + packed.byteLength <= packed.buffer.byteLength, "the view never extends beyond its backing buffer");
+  assert.deepEqual(Array.from(packed), Array.from(reference(arrays, count, padded, 5)));
+  const reusableBuffer = packed.buffer;
+  new Uint8Array(reusableBuffer).fill(0xa5);
+  const fewerLive = api.wgpuPackElioSkinVertices(arrays, 2, padded, 5, reusableState);
+  assert.equal(fewerLive.buffer, reusableBuffer, "a reusable allocation serves a smaller live count");
+  assert.equal(fewerLive.byteLength, padded * 72);
+  assert.deepEqual(Array.from(fewerLive), Array.from(reference(arrays, 2, padded, 5)), "padding is clean after poisoning and repacking fewer live vertices");
+  new Uint8Array(reusableBuffer).fill(0xa5);
+  const fewerPadded = api.wgpuPackElioSkinVertices(arrays, 1, 3, 5, reusableState);
+  assert.equal(fewerPadded.buffer, reusableBuffer, "a reusable allocation serves a smaller padded count");
+  assert.equal(fewerPadded.byteLength, 3 * 72);
+  assert.deepEqual(Array.from(fewerPadded), Array.from(reference(arrays, 1, 3, 5)), "the smaller padded output matches the reference after poisoning");
+  const isolatedState: any = {};
+  const isolated = api.wgpuPackElioSkinVertices(arrays, 2, 3, 5, isolatedState);
+  assert.notEqual(isolated.buffer, initial.buffer, "separate states do not share reusable storage");
+  assert.deepEqual(Array.from(isolated), Array.from(reference(arrays, 2, 3, 5)));
+
   assert.deepEqual(Array.from(api.wgpuPackElioSkinVertices(arrays, count, padded, 5)), Array.from(reference(arrays, count, padded, 5)));
   const plain = arrays.map((a: any) => Array.from(a, (v: number, i: number) => (i % 7 === 0 ? String(v) : v)));
   assert.deepEqual(Array.from(api.wgpuPackElioSkinVertices(plain, count, padded, 5)), Array.from(reference(plain, count, padded, 5)));
   assert.deepEqual(Array.from(api.wgpuPackElioSkinVertices(arrays, count, padded, 0)), Array.from(reference(arrays, count, padded, 0)));
+  const uncachedA = api.wgpuPackElioSkinVertices(arrays, 2, 3, 5);
+  const uncachedB = api.wgpuPackElioSkinVertices(arrays, 2, 3, 5);
+  assert.notEqual(uncachedA.buffer, uncachedB.buffer, "calls without a state do not reuse storage");
+
+  const oversizedState: any = {};
+  const oversized = api.wgpuPackElioSkinVertices(arrays, 0, 116509, 5, oversizedState);
+  assert.equal(oversized.byteLength, 116509 * 72);
+  const afterOversized = api.wgpuPackElioSkinVertices(arrays, 0, 1, 5, oversizedState);
+  assert.notEqual(afterOversized.buffer, oversized.buffer, "an allocation over 8 MiB is not retained for the next small request");
+
+  const edgeCount = 3, edgePadded = 5;
+  const edgeTyped = [
+    new Float32Array([-0, -0, 0, 1.25, -0, -2.5, 7, 8, 9]),
+    new Float32Array([1.9, 2.9, Infinity, -Infinity, 3.75, 0.5, 99, -2]),
+    new Float32Array([0.4e-6, 0.4e-6, 0.4e-6, 0, 0.2e-6, 0.3e-6, 0.1e-6, 0]),
+    new Float32Array([-0, 0.25]),
+    new Float32Array([0.5, -0]),
+  ];
+  const edgeGeneric = edgeTyped.map((a: any) => Array.from(a, (v: number, i: number) => i % 2 === 0 ? String(v) : v));
+  new Uint8Array(reusableBuffer).fill(0xa5);
+  const edgeTypedPacked = api.wgpuPackElioSkinVertices(edgeTyped, edgeCount, edgePadded, 5, reusableState);
+  assert.equal(edgeTypedPacked.buffer, reusableBuffer, "edge inputs reuse scratch after a previous full upload");
+  assert.deepEqual(Array.from(edgeTypedPacked), Array.from(reference(edgeTyped, edgeCount, edgePadded, 5)), "typed arrays preserve signed zero, normalize mixed sub-epsilon weights, clamp fractional and infinite joints, default short normal/tangent inputs, and clear padding");
+  const edgeGenericPacked = api.wgpuPackElioSkinVertices(edgeGeneric, edgeCount, edgePadded, 5, reusableState);
+  assert.equal(edgeGenericPacked.buffer, reusableBuffer);
+  assert.deepEqual(Array.from(edgeGenericPacked), Array.from(reference(edgeGeneric, edgeCount, edgePadded, 5)), "generic arrays with numeric strings match the reference for edge inputs and padding");
 });
 
 test("bone matrices are recomputed and flagged changed only when the model or a joint matrix changed", () => {
@@ -112,6 +605,91 @@ test("first-use skin staging builds rigs within the budget, keeps waiting while 
   assert.equal(api.webGPUStageSkinFirstUse(meshState, {}, failing, 1), false, "a rig that cannot build spends nothing and does not hold up the next one");
   assert.deepEqual(built.slice(5), ["bad", "d"]);
   assert.equal(api.webGPUStageSkinFirstUse(meshState, {}, { meshObjects: [rig("e"), rig("f")] }), false, "the default budget covers small scenes in one frame");
+});
+
+test("first-use skin staging detects replaced vertex streams, rebuilt weights, and joint-count changes", () => {
+  const tracked = new Set<any>();
+  const meshState = { pointsEntryGPUBuffers: tracked };
+  const built: string[] = [];
+  const api = loadSection("  // First use of a skinned rig", "  // stamps, when given", {
+    webGPUObjectIsSkinned: (obj: any) => !!obj.skin,
+    webGPUObjectVertexCount: (obj: any) => obj.vertices.count,
+    webGPUElioSkinRecord: (state: any, _device: any, obj: any) => {
+      built.push(obj.id);
+      const buffer = { id: obj.id };
+      state.pointsEntryGPUBuffers.add(buffer);
+      obj.vertices._gosxWGPUElioSkinVertexData = { buffer, inputs: [obj.vertices.positions, obj.vertices.joints, obj.vertices.weights, obj.vertices.normals, obj.vertices.tangents, 64, Math.floor(obj.skin.jointMatrices.length / 16)] };
+      return {};
+    },
+  });
+  const stream = (tag: string) => [tag];
+  const makeRig = (id: string): any => {
+    const positions = stream(`${id}-positions`);
+    const joints = stream(`${id}-joints`);
+    const weights = stream(`${id}-weights`);
+    const normals = stream(`${id}-normals`);
+    const tangents = stream(`${id}-tangents`);
+    const jointMatrices = new Float32Array(16);
+    const obj: any = {
+      id,
+      skin: { jointMatrices },
+      vertices: { count: 64, positions, joints, weights, normals, tangents },
+    };
+    const cacheBuffer = { id: `${id}-cache` };
+    tracked.add(cacheBuffer);
+    obj.vertices._gosxWGPUElioSkinVertexData = { buffer: cacheBuffer, inputs: [positions, joints, weights, normals, tangents, 64, 1] };
+    return obj;
+  };
+  const a = makeRig("a");
+  const b = makeRig("b");
+  const bundle = { meshObjects: [a, b] };
+  const budget = 64 * 72;
+  const firstUseBytes = (obj: any) => api.webGPUElioSkinFirstUseBytes(meshState, obj);
+
+  const revised = makeRig("revised");
+  assert.equal(firstUseBytes(revised), 0, "unchanged revision does not count as first-use work");
+  revised.vertices.revision = 1;
+  assert.equal(firstUseBytes(revised), budget, "a changed vertex revision counts at the full rig size");
+  revised.vertices._gosxWGPUElioSkinVertexData.inputs[7] = 1;
+  assert.equal(firstUseBytes(revised), 0, "a staged vertex revision does not count as first-use work");
+
+  assert.equal(firstUseBytes(a), 0, "unchanged cache does not count as first-use work");
+  assert.equal(firstUseBytes(b), 0, "unchanged cache does not count as first-use work");
+  assert.equal(api.webGPUStageSkinFirstUse(meshState, {}, bundle, budget), false, "unchanged rigs build none");
+  assert.deepEqual(built, []);
+
+  a.skin.jointMatrices = new Float32Array(16).fill(7);
+  b.skin.jointMatrices = new Float32Array(16).fill(9);
+  assert.equal(firstUseBytes(a), 0, "bone-only update does not count as first-use work");
+  assert.equal(firstUseBytes(b), 0, "bone-only update does not count as first-use work");
+  assert.equal(api.webGPUStageSkinFirstUse(meshState, {}, bundle, budget), false, "bone-only updates build none");
+  assert.deepEqual(built, []);
+
+  a.vertices.positions = stream("a-positions-new");
+  b.vertices.positions = stream("b-positions-new");
+  assert.equal(firstUseBytes(a), budget, "replaced positions count at the full rig size");
+  assert.equal(firstUseBytes(b), budget, "replaced positions count at the full rig size");
+  assert.equal(api.webGPUStageSkinFirstUse(meshState, {}, bundle, budget), true, "one rig builds and one is pending");
+  assert.deepEqual(built, ["a"]);
+  assert.equal(firstUseBytes(a), 0, "built rig has its cache inputs refreshed");
+  assert.equal(firstUseBytes(b), budget, "pending rig still counts");
+  a.vertices.positions = stream("a-positions-again");
+  assert.equal(firstUseBytes(a), 0, "built rig remains zero until the next rig has built");
+  assert.equal(api.webGPUStageSkinFirstUse(meshState, {}, bundle, budget), false, "second call completes the pending rig");
+  assert.deepEqual(built, ["a", "b"], "no skipped work");
+  assert.equal(firstUseBytes(a), budget, "rig replaced during the pending cycle is charged on the next standalone call");
+  assert.equal(firstUseBytes(b), 0);
+  assert.equal(api.webGPUStageSkinFirstUse(meshState, {}, bundle, budget), false, "no further work pending");
+  assert.deepEqual(built, ["a", "b", "a"]);
+  assert.equal(firstUseBytes(a), 0);
+  assert.equal(firstUseBytes(b), 0);
+
+  a.vertices.weights = stream("a-weights-new");
+  assert.equal(firstUseBytes(a), budget, "changed weight stream counts via webGPUElioSkinFirstUseBytes");
+
+  b.skin.jointMatrices = new Float32Array(32);
+  assert.equal(a.vertices._gosxWGPUElioSkinVertexData.inputs.at(-1), 1, "record stub is expected to refresh cache inputs after a build");
+  assert.equal(firstUseBytes(b), budget, "changed joint count counts via webGPUElioSkinFirstUseBytes");
 });
 
 test("an interrupted shadow pass uploads the matrices its recorded draws will read", () => {

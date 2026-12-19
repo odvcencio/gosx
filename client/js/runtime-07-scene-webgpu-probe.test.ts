@@ -76,7 +76,10 @@ test("Scene3D WebGPU PBR meshes cull opaque backfaces while keeping doubleSided 
   assert.match(webgpu, /multisample: \{ count: Math\.max\(1, Math\.floor\(Math\.abs\(signedSampleCount\) \|\| 1\)\) \}/);
   assert.match(webgpu, /function getPBRInstancedPipeline\([^)]*\)\s*\{\s*return getInstancedPBRShared\([^)]*, false\)/);
   assert.match(webgpu, /target\.instance = isCull \? "instanced-cull" : "instanced";/);
-  assert.match(webgpu, /bindPBRPipeline\(reflectedDirect, mat(?:, obj)?\)/);
+  assert.match(webgpu, /selenaObj = defRec\?\.owner \|\| obj/);
+  assert.match(webgpu, /ds = wgpuObjectIsDoubleSided\(selenaObj, material\)/);
+  assert.match(webgpu, /bindPBRPipeline\(reflectedDirect, mat, "", true\);/);
+  assert.match(webgpu, /bindPBRPipeline\(reflectedDirect, mat, uv1Key, modelOffset === 0\);/);
   assert.match(webgpu, /wgpuCreatePBRPipeline\([^\n]+reflected \? -samples : samples\)/);
   assert.match(webgpu, /ds \? getPBRPipeline\(drawState\.pipeState, device, blendMode, objectDepthWrite, reflected \? "cw" : "ccw", variant, uv1, true\)/);
 });

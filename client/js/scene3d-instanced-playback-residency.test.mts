@@ -165,6 +165,28 @@ function packedFixture() {
   return {c,run,expanded,fullExpansions:()=>fullExpansions};
 }
 
+test('instanced-only rigid updates skip animated ordinary models and remain transactional', () => {
+  const {run}=packedFixture();
+  run("ordinary.animation='Walk'");
+  const ordinaryMatrix=run("state.objects.get('ordinary/primitive').parentMatrix");
+  const ordinaryValues=Array.from(ordinaryMatrix);
+  run("actors.instances[0].x=21");
+  assert.equal(run('sceneUpdateRigidInstancePoses(state,sceneHydrationModels(state,null),"instanced-only")'),true);
+  assert.equal(run("state.objects.get('actors/a/primitive').parentMatrix[12]"),21);
+  assert.equal(run("state.objects.get('ordinary/primitive').parentMatrix"),ordinaryMatrix);
+  assert.deepEqual(Array.from(run("state.objects.get('ordinary/primitive').parentMatrix")),ordinaryValues);
+  run("actors.instances[0].x=44; actors.instances[1].id='missing-identity'");
+  assert.equal(run('sceneUpdateRigidInstancePoses(state,sceneHydrationModels(state,null),"instanced-only")'),false);
+  assert.equal(run("state.objects.get('actors/a/primitive').parentMatrix[12]"),21);
+});
+
+test('generic rigid updates fail when an ordinary model is animated', () => {
+  const {run}=packedFixture();
+  run("ordinary.animation='Walk'");
+  run("actors.instances[0].x=21");
+  assert.equal(run('sceneUpdateRigidInstancePoses(state)'),false);
+});
+
 test('packed actor poses leave a thousand props, effects and ordinary models unexpanded and unchanged', () => {
   const {run,expanded,fullExpansions}=packedFixture();
   const untouched=run("Array.from(records.rigidInstances.values()).filter(s=>!s.model.id.startsWith('actors/')).map(s=>({staged:s,model:s.model,matrix:s.objects[0].parentMatrix,revision:s._poseRevision}))");
@@ -639,4 +661,50 @@ test('generation reuse syncs _crowdSkin.tint and marks the batch dirty when stag
   assert.equal(run('object._crowdSkin.tint[0]'), run('gold[0]'));
   assert.equal(touched.length, 1);
   assert.equal(touched[0], run('object'));
+});
+
+test('instanced GLB instance tints apply in place without rehydration or motion loss', () => {
+  const {run}=packedFixture();addGenericSkinPrimitives(run);
+  if(run("typeof applySceneInstancedGLBMeshesCommand")!=='function') {
+    const core=fs.readFileSync(path.join(root,'client/js/bootstrap-src/10-runtime-scene-core.ts'),'utf8');
+    run(core.slice(core.indexOf('  function applySceneModelsCommand('),core.indexOf('  function applySceneAnimationsCommand(')));
+  }
+  const ids=['actors/a','actors/b'],stateBefore=run('state'),recordsBefore=run('records');
+  const stagedBefore=ids.map(id=>run(`records.rigidInstancesByID.get('${id}').staged`));
+  const objectsBefore=stagedBefore.flatMap(staged=>Array.from(staged.objects));
+  run(`function stagedAt(index){return records.rigidInstancesByID.get(['actors/a','actors/b'][index]).staged;}var touches=[];sceneCrowdBatchTouch=object=>touches.push(object);`);
+  run(`for(const [agent,id] of ['actors/a','actors/b'].entries())for(const [primitive,object] of records.rigidInstancesByID.get(id).staged.objects.entries())object._crowdMotion={agent,primitive};`);
+  const motionsBefore=objectsBefore.map(object=>object._crowdMotion);
+  const tintSnapshot=()=>run("['actors/a','actors/b'].flatMap(id=>records.rigidInstancesByID.get(id).staged.objects.map(object=>object._crowdSkin.tint?Array.from(object._crowdSkin.tint).slice(0,3).join(','):'null')).join('|')");
+  const beforeTint=tintSnapshot(),beforeX=run("actors.instances.map(instance=>instance.x+':'+instance.tint).join(',')+';'+actors.palette");
+  for(const payload of ["{instanceTints:{missing:['#ff0000']}}","{instanceTints:{actors:['#ff0000']}}","{instanceTints:{actors:['#ff0000','#00ff00'],missing:['#0000ff']}}"]) assert.throws(()=>run(`applySceneInstancedGLBMeshesCommand(state,${payload})`));
+  assert.equal(tintSnapshot(),beforeTint);
+  assert.equal(run("actors.instances.map(instance=>instance.x+':'+instance.tint).join(',')+';'+actors.palette"),beforeX);
+  objectsBefore.forEach((object,index)=>assert.equal(object._crowdMotion,motionsBefore[index]));assert.equal(run('touches.length'),0);
+  run("applySceneInstancedGLBMeshesCommand(state,{instanceTints:{actors:['#ff0000','#00ff00']}})");
+  assert.equal(run('state'),stateBefore);assert.equal(run('records'),recordsBefore);
+  assert.equal(run("state.instancedGLBMeshes.find(batch=>batch.id==='actors')"),run('actors'));
+  assert.equal(run('state.instancedGLBMeshes.includes(scenery)'),true);
+  assert.equal(run('records.rigidInstances'),recordsBefore.rigidInstances);assert.equal(run('records.rigidInstancesByID'),recordsBefore.rigidInstancesByID);
+  const expected=[[1,0,0],[0,1,0]];
+  for(let agent=0;agent<2;agent++) {
+    const staged=run(`stagedAt(${agent})`);assert.equal(staged,stagedBefore[agent]);assert.equal(run(`records.rigidInstances.get(records.rigidInstancesByID.get('${ids[agent]}').key)`),staged);assert.equal(run(`actors.instances[${agent}].tint`),agent+1);
+    assert.deepEqual(Array.from(run(`sceneInstancedGLBTints.get(stagedAt(${agent}).model)`)).slice(0,3),expected[agent]);
+    for(let primitive=0;primitive<2;primitive++) {
+      const object=staged.objects[primitive];assert.equal(object,objectsBefore[agent*2+primitive]);assert.equal(object._crowdMotion,motionsBefore[agent*2+primitive]);
+      assert.deepEqual(Array.from(object._crowdSkin.tint).slice(0,3),expected[agent]);assert.equal(run(`touches.includes(stagedAt(${agent}).objects[${primitive}])`),true);
+    }
+  }
+  assert.deepEqual([run('actors.palette[0]'),run('actors.palette[1]')],['#ff0000','#00ff00']);
+  run('actors.instances[0].x=30;actors.instances[1].x=31;');assert.equal(run('sceneUpdateRigidInstancePoses(state)'),true);
+  for(let agent=0;agent<2;agent++) {
+    const staged=run(`stagedAt(${agent})`);assert.equal(staged.objects[0].parentMatrix?.[12]===30+agent||staged.modelSkins?.[0]?.rootTransform?.[12]===30+agent,true);
+    for(const object of Array.from(staged.objects)) assert.deepEqual(Array.from(object._crowdSkin.tint).slice(0,3),expected[agent]);
+  }
+  run("applySceneInstancedGLBMeshesCommand(state,{instanceTints:{actors:['','']}})");
+  for(let agent=0;agent<2;agent++) {
+    const staged=run(`stagedAt(${agent})`);
+    assert.equal(run(`sceneInstancedGLBTints.get(stagedAt(${agent}).model)`),undefined);assert.equal(run(`sceneInstancedGLBTints.get(stagedAt(${agent}).rigidInstanceModel)`),undefined);
+    assert.equal(staged.objects[0]._crowdSkin.tint,null);assert.equal(staged.objects[1]._crowdSkin.tint,null);
+  }
 });

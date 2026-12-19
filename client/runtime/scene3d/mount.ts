@@ -180,7 +180,9 @@
     let disposePresentation = () => {};
     let publishMetrics = () => {};
     let clockLastFrameMS = NaN;
+    let objectScratch: any[] | null = null;
     const frameOwner = createSceneFrameOwner(); // the engine frame hook and the retained bundle (frame-owner.ts)
+    let sceneFrameGeneration = 0;
     sceneReadinessReset(frameOwner, sceneFrameNowMS());
     let animationPaused = false;
     let animationToggle: any = null;
@@ -1045,29 +1047,11 @@
       return true;
     }
 
-    // checkSceneWebGPUFrameErrorResilience reacts to PERSISTENT per-frame
-    // WebGPU validation/OOM errors — the failure mode a stalled-frame-seq
-    // watchdog (checkSceneRenderWatchdog below) cannot see, because the
-    // render loop keeps completing and advancing frame-seq every frame even
-    // though every frame is invalid (a memory-tight browser session that
-    // failed to allocate a post-FX/HDR target once and then reused the
-    // poisoned resource forever — "Buffer with '' label is invalid" on
-    // every frame, black canvas, no recovery).
-    //
-    // Three-step ladder, cheapest/least-disruptive first:
-    //   1. DEMOTE: tear down the post-FX chain (disablePostProcessing) and
-    //      retry raw rendering — the base scene without post-FX was fine for
-    //      the whole session up to the point post-FX's allocation failed, so
-    //      this alone recovers the common case.
-    //   2. RESTORE: once a demoted scene runs clean for long enough (see
-    //      checkSceneWebGPUPostFXRestore above), re-enable post-FX. This is
-    //      the additive "way back" — DEMOTE alone left a scene permanently
-    //      without post effects for the rest of the session.
-    //   3. FALLBACK: if raw rendering (post-FX already torn down) STILL
-    //      errors persistently instead of settling into a clean streak,
-    //      escalate to the WebGL backend (escalateSceneWebGPUToFallback).
-    // Returns true when it took an action this poll (caller should skip the
-    // rest of the stall-detection logic for this cycle).
+    // Recover persistent per-frame WebGPU errors that frame-sequence watchdogs
+    // miss while invalid frames keep completing. Demote post-FX first; restore
+    // it after a clean streak (checkSceneWebGPUPostFXRestore), then fall back
+    // to WebGL only if raw rendering remains persistently unhealthy.
+    // Returns true when this poll acted, so the caller skips stall detection.
     function checkSceneWebGPUFrameErrorResilience(diagnostics: any) {
       if (!diagnostics || !renderer || renderer.kind !== "webgpu") {
         return false;
@@ -1281,24 +1265,11 @@
       }, WEBGL_VOLUNTARY_RESTORE_WATCHDOG_MS);
     }
 
-    // Watchdog-driven recovery for a WebGL-preferring scene stuck without
-    // its GPU backend. Two ways to get stuck for good, both real on content
-    // routes (fixed-position ForceWebGL starfields):
-    //   - An involuntary context loss installs the "lost" stub and recovery
-    //     then waits on `webglcontextrestored` — an event Chrome only
-    //     guarantees when IT chooses to restore. After a GPU process crash
-    //     the page is expected to rebuild on its own; nothing here did.
-    //   - The loss ladder swapped in the Canvas2D stand-in. In a real
-    //     browser the original canvas is context-tainted, so the stand-in
-    //     lives on a REPLACEMENT canvas and commitSceneCanvasReplacement
-    //     detached the original's listeners — a later restored event on the
-    //     original canvas has no audience, and nothing retries WebGL.
-    // The poll retries a real WebGL renderer with capped, backed-off
-    // attempts whenever such a scene is visible: first on the current
-    // canvas, then on a fresh replacement canvas (a 2d-tainted stand-in can
-    // never hand back a webgl context). Also covers a transient failure of
-    // the INITIAL WebGL context creation, which used to settle on Canvas2D
-    // permanently.
+    // Retry WebGL for visible WebGL-preferring scenes stranded on a lost stub
+    // or Canvas2D fallback: context restoration is not guaranteed after GPU
+    // process crashes, and a 2D-tainted canvas cannot regain WebGL. Retry the
+    // current canvas, then a fresh replacement, with capped backoff. This
+    // also recovers transient failure of initial WebGL context creation.
     const SCENE_WEBGL_RECOVERY_BASE_DELAY_MS = 4000;
     const SCENE_WEBGL_RECOVERY_MAX_DELAY_MS = 32000;
     const SCENE_WEBGL_RECOVERY_MAX_ATTEMPTS = 4;
@@ -1399,23 +1370,12 @@
       });
     }
 
-    // Viewport-dirty flag: when false, renderFrame skips the per-frame
-    // sceneViewportFromMount + applySceneViewport calls and reuses the
-    // cached `viewport` object. Both helpers are layout-flushing — they
-    // call mount/canvas.getBoundingClientRect(), forcing the browser to
-    // recompute layout synchronously. Doing that every frame burns 1-3 ms
-    // on a busy page where no DOM has actually changed. The dirty flag
-    // is set to true on:
-    //   - initial mount (first frame must measure)
-    //   - ResizeObserver fire (canvas or mount size changed)
-    //   - window resize fallback
-    //   - environment / capability change (DPR update)
-    //   - lifecycle / motion observer refresh (safer to re-measure)
-    //   - visibility transitions
-    // Scroll events do NOT mark the viewport dirty — scrolling doesn't
-    // change a fixed-positioned canvas's rect, and non-fixed scenes
-    // also don't care about scroll-time position unless the consumer
-    // explicitly schedules a refresh.
+    // Cache viewport measurements: rect helpers flush layout, so renderFrame
+    // remeasures only when dirty instead of paying that cost every frame.
+    // Mark dirty on mount, resize/ResizeObserver, DPR or capability changes,
+    // lifecycle refresh, and visibility transitions. Scroll alone does not
+    // change fixed-canvas bounds; other scenes need an explicit refresh for
+    // scroll-position changes.
     let viewportDirty = true;
     let lastAnimationFrameAt = 0;
     let animationIntervalMS = 0;
@@ -1506,17 +1466,46 @@
 
     function runSceneFrame() { return sceneRunFrameGuard(runSceneFrameInner, arguments, function() { return frameHandle === -1; }, function() { frameHandle = 0; }); }
     function runSceneFrameInner() {
+        sceneFrameGeneration += 1;
         const now = motionScheduler && typeof motionScheduler.now === "function" ? motionScheduler.now() : arguments[0];
         sceneObserveAdaptiveQualityRAF(adaptiveQuality, now);
         if (frameHandle !== -1) frameHandle = 0;
-        const scheduledRender = renderHandle === -1;
-        if (scheduledRender) renderHandle = null;
+        const scheduledRender = renderHandle === -1; if (scheduledRender) renderHandle = null;
         if (disposed) return;
         const animation = sceneAnimationState();
         if (initPending || (!animation.wants && !scheduledRender) || !sceneCanRender()) { if (sceneFrameRegistration) sceneFrameRegistration.setActive(false); if (frameHandle === -1) frameHandle = 0; applySceneRenderLoopState(animation.reason); return; }
         const passiveScheduled = scheduledRender && animation.wants && (lastRenderReason === "hub-event" || lastRenderReason === "hub-motion" || lastRenderReason === "css");
+        if (scheduledRender && !passiveScheduled && animation.reason === "frame-hook" && sceneWebGPUInFlightBusy(renderer)) { renderHandle = -1; scheduleNextAnimationFrame(); return; } // Coalesce the eager hook's pending refresh at the same two-frame bound as ordinary ticks.
         if (scheduledRender && !passiveScheduled) { if (typeof now === "number") lastAnimationFrameAt = now; renderFrame(now, lastRenderReason || "refresh"); return; }
-        if (sceneWebGPUInFlightBusy(renderer)) { scheduleNextAnimationFrame(); return; }
+        if (sceneWebGPUInFlightBusy(renderer)) {
+          const busyDeltaMS = typeof now === "number" ? now - lastAnimationFrameAt : NaN;
+          const capacityBudgetMS = sceneCapacityBudgetMS(busyDeltaMS);
+          if (capacityBudgetMS > 0 && !scheduledRender && animation.reason === "frame-hook" && !framePacingEnabled &&
+              !sceneAnimationFrameIntervalMS(animation.reason) && frameHandle === -1 &&
+              sceneFrameRegistration && typeof sceneFrameRegistration.active === "function" && sceneFrameRegistration.active() && typeof now === "number") {
+            // Try one bounded same-tick wake while retaining the ordinary rAF loop.
+            const generation = sceneFrameGeneration;
+            const busyRenderer = renderer;
+            const busyHook = frameOwner.hook;
+            const busyRegistration = sceneFrameRegistration;
+            const ownerLastMS = frameOwner.lastMS;
+            sceneRequestFrameCapacity(busyRenderer, sceneFrameNowMS, function() {
+              return sceneFrameGeneration === generation && renderer === busyRenderer &&
+                Boolean(busyHook) && frameOwner.hook && frameOwner.hook === busyHook &&
+                sceneFrameRegistration === busyRegistration && typeof busyRegistration.active === "function" && busyRegistration.active() &&
+                !frameOwner.running && !disposed && !initPending &&
+                sceneCanRender() && frameHandle === -1 && renderHandle === null &&
+                !framePacingEnabled && !sceneAnimationFrameIntervalMS(animation.reason) &&
+                frameOwner.lastMS === ownerLastMS;
+            }, function() {
+              lastAnimationFrameAt = now;
+              animationIntervalMS = 0;
+              renderFrame(now, undefined);
+            }, capacityBudgetMS);
+          }
+          scheduleNextAnimationFrame();
+          return;
+        }
         if (animation.wants && framePacingEnabled) {
           var rawTickDeltaMS = lastAnimationFrameAt > 0 && typeof now === "number" ? Math.max(0, now - lastAnimationFrameAt) : 0;
           if (typeof now === "number") {
@@ -2063,20 +2052,10 @@
         return;
       }
       if (sceneFrameRegistration) { renderHandle = -1; sceneFrameRegistration.invalidate(); applySceneRenderLoopState(lastRenderReason); return; }
-      // Defer the viewport read+write into the RAF callback. The old
-      // code called sceneViewportFromMount / applySceneViewport
-      // synchronously, which meant every scroll event forced two
-      // layout flushes (one read pair before the write, one read pair
-      // after, because applySceneViewport both mutates canvas size and
-      // reads bounding rects for the label layer). Firefox coalesces
-      // scroll events at 30Hz during active touch-scroll, so the
-      // flushes stacked up and the browser had to reflow mid-scroll —
-      // visible as jank and a frame of stale canvas content after the
-      // scroll stopped. iOS Safari has the same symptom.
-      //
-      // Inside RAF the browser is already in a read phase (style+
-      // layout has been resolved), so rect reads are cheap and the
-      // subsequent canvas writes batch naturally into the following
+      // Defer viewport reads and writes to RAF: synchronous scroll handling
+      // flushed layout before and after canvas writes, causing touch-scroll
+      // jank and stale frames (Firefox and iOS Safari). In RAF, rect reads
+      // reuse resolved layout and canvas writes batch into the next
       // compositor pass.
       renderHandle = engineFrame(function(now: any) {
         renderHandle = null;
@@ -3213,12 +3192,14 @@
       const computeQualityScale = sceneQualityLadderComputeBudgetScale(adaptiveQuality);
       const computeQualitySourceInstances = sceneComputeParticlesInstanceCount(sceneState.computeParticles);
       const computeQualityActiveInstances = sceneComputeParticlesInstanceCount(qualityScaledComputeParticles);
+      const objectList: any[] = objectScratch || [];
+      objectScratch = null; // Re-entry must get a different array.
       latestBundle = applySceneMotionBindings(createSceneRenderBundle(
         viewport.cssWidth,
         viewport.cssHeight,
         sceneState.background,
         activeCamera,
-        sceneFilterObjectsByQualityGroups(sceneMotionObjects.call(null, sceneStateObjectsWithMaterials(sceneState), sceneState, timeSeconds), sceneQualityLadderAdmittedGroups(adaptiveQuality)),
+        sceneFilterObjectsByQualityGroups(sceneMotionObjects.call(null, sceneStateObjectsWithMaterials(sceneState, objectList), sceneState, timeSeconds), sceneQualityLadderAdmittedGroups(adaptiveQuality)),
         sceneStateLabels(sceneState),
         sceneStateSprites(sceneState),
         sceneStateHTML(sceneState),
@@ -3241,6 +3222,7 @@
           meshWireframeFallback: renderer?.kind === "canvas",
         }, sceneState, frameOwner.arrays,
       ), sceneState, sceneControlHandle);
+      if (objectList.length <= 16384) objectScratch = objectList.fill(null);
       sceneFrameOwnerRetain(frameOwner, bundleSerial, renderer, viewport, activeCamera);
       latestBundle.ribbons = sceneStateRibbons(sceneState);
       latestBundle.deformables = Array.isArray(sceneState.deformables) ? sceneState.deformables : [];
@@ -3644,34 +3626,13 @@
           },
         });
       },
-      // updateSceneProps merges a partial props object into the mount's
-      // live props in place. Most Scene3D state (models, points, postFX,
-      // camera, ...) is already reachable through applyCommands(), which
-      // re-derives sceneState from the command payload. A handful of
-      // fields are instead read once at mount time into closure-captured
-      // derived state — currently just maxDevicePixelRatio/maxPixelRatio,
-      // baked into viewportBase — so patching props alone would not take
-      // effect. This is the minimal escape hatch for those: it mutates the
-      // live props object and, for viewport-affecting keys, recomputes
-      // viewportBase and forces a re-measured render. Used by progressive
-      // single-engine upgrades (preview -> full in place, no re-mount) to
-      // restore the full-quality device pixel ratio after the preview
-      // phase intentionally capped it for a cheap first paint.
-      //
-      // G1: postFXMaxPixels is a second escape-hatch key, live-patched
-      // WITHOUT going through applyCommands()'s CommandSetPostEffects path
-      // (applyScenePostEffectsCommand in 10-runtime-scene-core.js) — that
-      // command rebuilds sceneState.postEffects from a caller-supplied raw
-      // effects array, and when the caller only wants to change the pixel
-      // cap (no effects payload in hand) it destructively rebuilds an EMPTY
-      // effects list, dropping any compiled custom Selena pass source.
-      // Writing sceneState.postFXMaxPixels directly, here, leaves
-      // sceneState.postEffects completely untouched — non-destructive by
-      // construction — and is sufficient on its own: both postfx backends
-      // already read sceneState.postFXMaxPixels fresh off the render bundle
-      // every frame and resize their offscreen targets when the scaled dims
-      // change (createScenePostProcessor.begin in 16-scene-webgl.js;
-      // ensureFBOs/getSceneTarget in 16a-scene-webgpu.js).
+      // Merge partial props in place; applyCommands already handles most
+      // scene state. Recompute viewportBase and remeasure for mount-captured
+      // pixel-ratio keys, enabling preview-to-full upgrades without remount.
+      // G1: patch postFXMaxPixels directly, not CommandSetPostEffects in
+      // 10-runtime-scene-core.js, which can erase compiled Selena passes when
+      // callers only have a cap update. Both backends read the cap per frame
+      // and resize targets as needed (16-scene-webgl.js, 16a-scene-webgpu.js).
       updateSceneProps(partial: any) {
         if (disposed || !partial || typeof partial !== "object") {
           return;
@@ -4013,7 +3974,30 @@ function sceneFramePacingAdvanceOnTick(vsyncSampleMS = 0, vsyncEstimateMS = 0, c
   var gate = sceneFramePacingObserveTickGate(ticksSinceRender, nextActiveK);
   return { vsyncEstimateMS: nextVsyncEstimateMS, activeK: nextActiveK, pendingK: observed.pendingK, pendingStreak: observed.pendingStreak, ticksSinceRender: gate.ticksSinceRender, shouldRender: gate.shouldRender };
 }
-function sceneWebGPUInFlightBusy(r: any): boolean {
+function sceneWebGPUInFlightBusy(r: any, limit = 2): boolean {
   const fp = r && typeof r.getFrameProgress === "function" ? r.getFrameProgress() : null;
-  return Boolean(fp && fp.inFlight >= 2 && (Date.now() - fp.inFlightAt) < 1500);
+  const busy = Boolean(fp && fp.inFlight >= limit && (Date.now() - fp.inFlightAt) < 1500);
+  if (busy && typeof r.recordBackpressure === "function") r.recordBackpressure();
+  return busy;
+}
+
+function sceneCapacityBudgetMS(deltaMS: number): number {
+  return Number.isFinite(deltaMS) && deltaMS >= 6 && deltaMS <= 20 ? Math.min(2, deltaMS * 0.18) : 0;
+}
+
+function sceneRequestFrameCapacity(r: any, clock: () => number, current: () => boolean, render: () => void, budgetMS = 2) {
+  const capacityBudgetMS = Number.isFinite(budgetMS) ? Math.min(2, Math.max(0, budgetMS)) : 0;
+  if (capacityBudgetMS <= 0 || !r || typeof r.onFrameCapacity !== "function") return;
+  const start = clock();
+  let consumed = false;
+  r.onFrameCapacity(function() {
+    if (consumed) return;
+    consumed = true;
+    const elapsed = clock() - start;
+    if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed > capacityBudgetMS || !current() ||
+        typeof r.getFrameProgress !== "function") return;
+    const progress = r.getFrameProgress();
+    if (!progress || !(progress.inFlight < 2)) return;
+    render();
+  });
 }

@@ -18,10 +18,21 @@
   // Math.hypot is several times slower than a square root in V8.
   function ikLen3(x: number, y: number, z: number) { return Math.sqrt(x * x + y * y + z * z); }
 
+  function ikCapsuleDistanceSq(px: number, py: number, pz: number) {
+    const sx = ikCapsule[3] - ikCapsule[0], sy = ikCapsule[4] - ikCapsule[1], sz = ikCapsule[5] - ikCapsule[2];
+    const lenSq = sx * sx + sy * sy + sz * sz;
+    const t = lenSq > IK_EPS * IK_EPS ? Math.max(0, Math.min(1, ((px - ikCapsule[0]) * sx + (py - ikCapsule[1]) * sy + (pz - ikCapsule[2]) * sz) / lenSq)) : 0;
+    ikCapsule[7] = px - (ikCapsule[0] + sx * t);
+    ikCapsule[8] = py - (ikCapsule[1] + sy * t);
+    ikCapsule[9] = pz - (ikCapsule[2] + sz * t);
+    return ikCapsule[7] * ikCapsule[7] + ikCapsule[8] * ikCapsule[8] + ikCapsule[9] * ikCapsule[9];
+  }
+
   const ikV = new Float64Array(16);
   const ikQ = new Float64Array(8);
   const ikP = new Float64Array(4);
   const ikTarget = new Float64Array(3);
+  const ikCapsule = new Float64Array(10);
   const ikA = new Float64Array(16);
   const ikH = new Float64Array(4);
   const ikO = new Float64Array(4);
@@ -40,10 +51,10 @@
   }
 
   // Rotation part of a 4x4 world matrix, scale removed, as a quaternion.
-  function ikWorldRot(mat: ArrayLike<number>, base: number, out: Float64Array, o: number) {
-    const sx = ikLen3(mat[base], mat[base + 1], mat[base + 2]) || 1;
-    const sy = ikLen3(mat[base + 4], mat[base + 5], mat[base + 6]) || 1;
-    const sz = ikLen3(mat[base + 8], mat[base + 9], mat[base + 10]) || 1;
+  function ikWorldRot(mat: ArrayLike<number>, base: number, out: Float64Array, o: number, bind = false) {
+    const sx = (bind ? Math.hypot(mat[base], mat[base + 1], mat[base + 2]) : ikLen3(mat[base], mat[base + 1], mat[base + 2])) || 1;
+    const sy = (bind ? Math.hypot(mat[base + 4], mat[base + 5], mat[base + 6]) : ikLen3(mat[base + 4], mat[base + 5], mat[base + 6])) || 1;
+    const sz = (bind ? Math.hypot(mat[base + 8], mat[base + 9], mat[base + 10]) : ikLen3(mat[base + 8], mat[base + 9], mat[base + 10])) || 1;
     const m00 = mat[base] / sx, m10 = mat[base + 1] / sx, m20 = mat[base + 2] / sx;
     const m01 = mat[base + 4] / sy, m11 = mat[base + 5] / sy, m21 = mat[base + 6] / sy;
     const m02 = mat[base + 8] / sz, m12 = mat[base + 9] / sz, m22 = mat[base + 10] / sz;
@@ -62,8 +73,13 @@
       const s = 2 * Math.sqrt(1 + m22 - m00 - m11);
       w = (m10 - m01) / s; x = (m02 + m20) / s; y = (m12 + m21) / s; z = 0.25 * s;
     }
-    const len = Math.sqrt(x * x + y * y + z * z + w * w) || 1;
-    out[o] = x / len; out[o + 1] = y / len; out[o + 2] = z / len; out[o + 3] = w / len;
+    if (bind) {
+      out[o] = x; out[o + 1] = y; out[o + 2] = z; out[o + 3] = w;
+      agNormalizeQuat(out, o);
+    } else {
+      const len = Math.sqrt(x * x + y * y + z * z + w * w) || 1;
+      out[o] = x / len; out[o + 1] = y / len; out[o + 2] = z / len; out[o + 3] = w / len;
+    }
   }
 
   // Rotation taking direction (ax, ay, az) toward (bx, by, bz) by weight
@@ -75,7 +91,8 @@
     ax /= la; ay /= la; az /= la; bx /= lb; by /= lb; bz /= lb;
     let x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx;
     const d = ax * bx + ay * by + az * bz;
-    let s = ikLen3(x, y, z);
+    const sinAngle = ikLen3(x, y, z);
+    let s = sinAngle;
     if (s < 1e-9) {
       if (d > 0) { out[o] = 0; out[o + 1] = 0; out[o + 2] = 0; out[o + 3] = 1; return; }
       // Opposite directions: any axis perpendicular to a.
@@ -83,7 +100,7 @@
       if (ikLen3(y, z, 0) < IK_EPS) { x = az; y = 0; z = -ax; }
       s = ikLen3(x, y, z);
     }
-    const half = 0.5 * weight * Math.atan2(ikLen3(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx), d);
+    const half = 0.5 * weight * Math.atan2(sinAngle, d);
     const k = Math.sin(half) / s;
     out[o] = x * k; out[o + 1] = y * k; out[o + 2] = z * k; out[o + 3] = Math.cos(half);
   }
@@ -113,9 +130,11 @@
   // position blends from its animated position by weight. The bend plane
   // contains the pole when given, else the animated mid joint. Out-of-reach
   // targets stretch the chain straight toward the target.
-  function ikTwoBone(m: any, a: number, b: number, c: number, tx: number, ty: number, tz: number, pole: Float64Array | null, weight: number) {
+  function ikTwoBone(m: any, a: number, b: number, c: number, tx: number, ty: number, tz: number, pole: Float64Array | null, weight: number, clearance = 0, fadePole = false) {
     const v = ikV;
     ikPos(m, a, v, 0); ikPos(m, b, v, 3); ikPos(m, c, v, 6);
+    // Zero-reach entries only run when the animated endpoint needs clearance.
+    if (weight === 0 && (clearance <= 0 || ikCapsuleDistanceSq(v[6], v[7], v[8]) >= clearance * clearance)) return;
     const ax = v[0], ay = v[1], az = v[2];
     const l1 = ikLen3(v[3] - ax, v[4] - ay, v[5] - az), l2 = ikLen3(v[6] - v[3], v[7] - v[4], v[8] - v[5]);
     if (l1 < IK_EPS || l2 < IK_EPS) return;
@@ -124,7 +143,60 @@
     let d = ikLen3(ux, uy, uz);
     if (d < IK_EPS) return;
     ux /= d; uy /= d; uz /= d;
-    d = Math.min(Math.max(d, Math.abs(l1 - l2) + 1e-4), l1 + l2 - 1e-4);
+    const minD = Math.abs(l1 - l2) + 1e-4;
+    d = Math.min(Math.max(d, minD), l1 + l2 - 1e-4);
+    // Apply capsule clearance to the blended end position, not the raw target:
+    // the chain only moves toward that interpolated endpoint by the requested weight.
+    if (clearance > 0) {
+      const radiusSq = clearance * clearance;
+      const distSq = ikCapsuleDistanceSq(ax + ux * d, ay + uy * d, az + uz * d);
+      if (distSq < radiusSq) {
+        let projected = false;
+        if (distSq > IK_EPS * IK_EPS) {
+          const scale = clearance / Math.sqrt(distSq) - 1;
+          const px = ux * d + ikCapsule[7] * scale, py = uy * d + ikCapsule[8] * scale, pz = uz * d + ikCapsule[9] * scale;
+          const pd = ikLen3(px, py, pz);
+          if (pd >= minD && pd <= l1 + l2 - 1e-4) {
+            d = pd; ux = px / pd; uy = py / pd; uz = pz / pd;
+            projected = true;
+          } else if (pd > l1 + l2 - 1e-4) {
+            // Near full reach, slide along the reach sphere instead of retracting sharply.
+            const nx = ikCapsule[7], ny = ikCapsule[8], nz = ikCapsule[9];
+            const nd = nx * ux + ny * uy + nz * uz;
+            let tx = nx - nd * ux, ty = ny - nd * uy, tz = nz - nd * uz;
+            const tl = ikLen3(tx, ty, tz);
+            if (tl > IK_EPS) {
+              tx /= tl; ty /= tl; tz /= tl;
+              let outside = 1;
+              if (ikCapsuleDistanceSq(ax + (ux * Math.sqrt(1 - outside * outside) + tx * outside) * d,
+                ay + (uy * Math.sqrt(1 - outside * outside) + ty * outside) * d,
+                az + (uz * Math.sqrt(1 - outside * outside) + tz * outside) * d) >= radiusSq) {
+                let inside = 0;
+                for (let i = 0; i < 12; i++) {
+                  const mid = (inside + outside) * 0.5, cos = Math.sqrt(1 - mid * mid);
+                  if (ikCapsuleDistanceSq(ax + (ux * cos + tx * mid) * d,
+                    ay + (uy * cos + ty * mid) * d,
+                    az + (uz * cos + tz * mid) * d) >= radiusSq) outside = mid;
+                  else inside = mid;
+                }
+                const cos = Math.sqrt(1 - outside * outside);
+                ux = ux * cos + tx * outside; uy = uy * cos + ty * outside; uz = uz * cos + tz * outside;
+                projected = true;
+              }
+            }
+          }
+        }
+        if (!projected && ikCapsuleDistanceSq(ax + ux * minD, ay + uy * minD, az + uz * minD) >= radiusSq) {
+          let outside = minD, inside = d;
+          for (let i = 0; i < 10; i++) {
+            const mid = (outside + inside) * 0.5;
+            if (ikCapsuleDistanceSq(ax + ux * mid, ay + uy * mid, az + uz * mid) >= radiusSq) outside = mid;
+            else inside = mid;
+          }
+          d = outside;
+        }
+      }
+    }
     // Bend direction: with a pole, the part of (pole - a) perpendicular to
     // u. Without one, keep the animated bend: the part of (b - a)
     // perpendicular to the animated a -> c line, reprojected onto the new
@@ -153,6 +225,20 @@
       if (lv < IK_EPS) { vx = -uy; vy = ux; vz = 0; lv = ikLen3(vx, vy, 0); if (lv < IK_EPS) { vx = 0; vy = -uz; vz = uy; lv = ikLen3(vy, vz, 0) || 1; } }
     }
     vx /= lv; vy /= lv; vz /= lv;
+    if (fadePole && pole && weight < 1) {
+      // Late overrides fade the bend from its animated direction to avoid a knee pop.
+      let ox = v[3] - ax, oy = v[4] - ay, oz = v[5] - az;
+      const od = ox * ux + oy * uy + oz * uz;
+      ox -= ux * od; oy -= uy * od; oz -= uz * od;
+      const ol = ikLen3(ox, oy, oz);
+      if (ol > IK_EPS) {
+        ox /= ol; oy /= ol; oz /= ol;
+        const tx0 = uy * oz - uz * oy, ty0 = uz * ox - ux * oz, tz0 = ux * oy - uy * ox;
+        const angle = Math.atan2(tx0 * vx + ty0 * vy + tz0 * vz, ox * vx + oy * vy + oz * vz) * weight;
+        const ca = Math.cos(angle), sa = Math.sin(angle);
+        vx = ox * ca + tx0 * sa; vy = oy * ca + ty0 * sa; vz = oz * ca + tz0 * sa;
+      }
+    }
     const cos = Math.max(-1, Math.min(1, (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d)));
     const sin = Math.sqrt(1 - cos * cos);
     const bx = ax + l1 * (cos * ux + sin * vx), by = ay + l1 * (cos * uy + sin * vy), bz = az + l1 * (cos * uz + sin * vz);
@@ -257,9 +343,14 @@
       const share = weights.length ? weights[i] : 1;
       const f = i === bones.length - 1 || remaining <= IK_EPS ? 1 : share / remaining;
       remaining -= share;
-      ikWorldRot(m.world, pivot * 16, ikP, 0);
-      ikRotateVec(v, ikP[0], ikP[1], ikP[2], ikP[3], al[0], al[1], al[2]);
-      ikFromTo(q, 0, v[0], v[1], v[2], dx, dy, dz, f * weight);
+      if (i === 0) {
+        // The first bone uses the original forward; clamping may mutate v.
+        ikFromTo(q, 0, fx, fy, fz, dx, dy, dz, f * weight);
+      } else {
+        ikWorldRot(m.world, pivot * 16, ikP, 0);
+        ikRotateVec(v, ikP[0], ikP[1], ikP[2], ikP[3], al[0], al[1], al[2]);
+        ikFromTo(q, 0, v[0], v[1], v[2], dx, dy, dz, f * weight);
+      }
       ikRotateNode(m, bones[i], q, 0);
       // Only the path down to the pivot matters for the next bone; the full
       // subtree refreshes once after the loop.
@@ -285,6 +376,19 @@
     return current + (target - current) * (1 - Math.exp(-dt / IK_SMOOTH_SECONDS));
   }
 
+  function ikSolveTarget(m: any, holder: any, c: any, e: any, late: boolean) {
+    const t = ikTarget;
+    if (e.flags & 8) {
+      // A bone of another model: resolved from its pose this frame.
+      if (!agBoneTarget(holder, e, t)) return;
+    } else {
+      t[0] = e.target[0]; t[1] = e.target[1]; t[2] = e.target[2];
+    }
+    c.feedback[6] = t[0]; c.feedback[7] = t[1]; c.feedback[8] = t[2];
+    ikTwoBone(m, c.a, c.b, c.c, t[0], t[1], t[2], e.flags & 2 ? e.pole : null, e.weight, (e.flags & 64) ? ikCapsule[6] : 0, late);
+    if (c.palm && (e.flags & 16) && e.aim[3] > 0) ikAimChain(m, c, e.aim);
+  }
+
   // agSolveIK runs after layering and root-motion handling, on current world
   // matrices. Order: pelvis drop, foot chains, other two-bone chains, look-at
   // chains. Smoothing advances only on a new frame (holder.serial).
@@ -301,7 +405,7 @@
     for (let i = 0; i < looks.length; i++) looks[i].input = null;
     for (let k = 0; k < data.ikCount; k++) {
       const e = data.ik[k], c = chains[e.chain];
-      if (c && c.valid && e.weight > 0) c.input = e;
+      if (c && c.valid && (e.weight > 0 || (e.flags & 64))) c.input = e;
     }
     for (let k = 0; k < data.lookCount; k++) {
       const e = data.look[k], c = looks[e.chain];
@@ -372,22 +476,23 @@
     }
     for (let i = 0; i < chains.length; i++) {
       const c = chains[i], e = c.input;
-      if (!c.valid || !e || !(e.flags & 9) || (c.foot && (e.flags & 4))) continue;
-      const t = ikTarget;
-      if (e.flags & 8) {
-        // A bone of another model: resolved from its pose this frame.
-        if (!agBoneTarget(holder, e, t)) continue;
-      } else {
-        t[0] = e.target[0]; t[1] = e.target[1]; t[2] = e.target[2];
-      }
-      c.feedback[6] = t[0]; c.feedback[7] = t[1]; c.feedback[8] = t[2];
-      ikTwoBone(m, c.a, c.b, c.c, t[0], t[1], t[2], e.flags & 2 ? e.pole : null, e.weight);
-      if (c.palm && (e.flags & 16) && e.aim[3] > 0) ikAimChain(m, c, e.aim);
+      if (!c.valid || !e || !(e.flags & 9) || (data.overrideCount > 0 && (e.flags & 32)) || (c.foot && (e.flags & 4))) continue;
+      ikSolveTarget(m, holder, c, e, false);
     }
     for (let i = 0; i < looks.length; i++) {
       const c = looks[i];
       if (!c.valid) continue;
       if (c.input) ikLookAt(m, c, c.input.target[0], c.input.target[1], c.input.target[2], c.input.weight);
+    }
+  }
+
+  function agSolveLateIK(m: any, holder: any, rig: any) {
+    if (!rig) return;
+    const chains = rig.ik;
+    for (let i = 0; i < chains.length; i++) {
+      const c = chains[i], e = c.input;
+      if (!c.valid || !e || !(e.flags & 32) || !(e.flags & 9)) continue;
+      ikSolveTarget(m, holder, c, e, true);
     }
   }
 

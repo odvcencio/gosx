@@ -2513,7 +2513,19 @@ test("16a skinned meshes keep no CPU copy of the packed skin input and rebuild i
   assert.equal(input.size, packedBytes);
   assert.deepEqual(held(vertices, 0, []).filter((n) => n === packedBytes), [], "no packed copy stays on the geometry after the upload");
   const from = first.fake.state.computePasses.length;
-  for (let frame = 0; frame < 2; frame += 1) await renderPreparedFrame(first.renderer, bundle(), {});
+  const staticRenderFrom = first.fake.state.renderPasses.length;
+  await renderPreparedFrame(first.renderer, bundle(), {});
+  assert.equal(inputBuffer(first.fake.state, from), null, "an unchanged pose skips a fresh LBS dispatch");
+  const outputBuffer = owner._gosxWGPUElioSkinRecord.outputBuffer;
+  assert.ok(mainRenderPasses({ state: { renderPasses: first.fake.state.renderPasses.slice(staticRenderFrom) } })
+    .some((pass) => pass.vertexBuffers.some((vb) => vb.buffer === outputBuffer)),
+  "the stationary draw still binds the owner's retained LBS output buffer");
+  for (let frame = 0; frame < 2; frame += 1) {
+    const frameStart = first.fake.state.computePasses.length;
+    skin.jointMatrices[12] = (frame + 1) * 0.03;
+    await renderPreparedFrame(first.renderer, bundle(), {});
+    assert.strictEqual(inputBuffer(first.fake.state, frameStart), input, "animated frame " + frame + " reuses the uploaded input");
+  }
   assert.strictEqual(inputBuffer(first.fake.state, from), input, "later frames reuse the uploaded input");
   assert.equal(first.fake.state.writeBufferCalls.filter((c) => c.buffer === input).length, 1, "the input uploads once");
   first.renderer.dispose();
@@ -2568,9 +2580,10 @@ test("16a skinned draw records rebuilt every frame keep one LBS output, bind gro
     const harness = await createBoardWebGPUHarness({ fresh: true });
     const state = harness.fake.state;
     const owners = [{ id: label + "-a" }, { id: label + "-b" }];
-    const skins = owners.map(() => ({ jointMatrices: identity }));
+    const skins = owners.map(() => ({ jointMatrices: new Float32Array(identity) }));
     const frames = [];
     for (let frame = 0; frame < 4; frame += 1) {
+      for (let i = 0; i < skins.length; i += 1) skins[i].jointMatrices[12] = frame * 0.02 * (i + 1);
       const start = { compute: state.computePasses.length, render: state.renderPasses.length,
         bindGroups: state.bindGroups.length, writes: state.writeBufferCalls.length };
       const bundle = {

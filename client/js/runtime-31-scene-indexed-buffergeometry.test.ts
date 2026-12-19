@@ -535,6 +535,107 @@ test("exact CPU picking misses off the indexed quad", () => {
 
 // --- Source-level backend contract ------------------------------------------
 
+test("WebGPU retained index binding packs safe uint32 streams in isolation", () => {
+  const ts = require("../runtime/node_modules/typescript");
+  const webgpu = readSceneRendererBackendSrc("webgpu");
+  const bindStart = webgpu.indexOf("function webGPUBindRetainedMeshIndexBuffer(");
+  const end = webgpu.indexOf("function webGPUSelenaIndexCount", bindStart);
+  assert.ok(bindStart >= 0 && end > bindStart, "retained index binding source is present");
+  const helperStart = webgpu.indexOf("function webGPUCompactRetainedMeshIndices(");
+  assert.ok(helperStart >= 0 && helperStart < bindStart, "index packing helper precedes retained index binding");
+  const isolatedSource = webgpu.slice(helperStart, end);
+  const compiled = ts.transpileModule(
+    `${isolatedSource}\nglobalThis.__testBindRetainedIndexBuffer = webGPUBindRetainedMeshIndexBuffer;\nglobalThis.__testCompactRetainedMeshIndices = webGPUCompactRetainedMeshIndices;`,
+    { compilerOptions: { target: ts.ScriptTarget.ES2020 } },
+  ).outputText;
+
+  const createdBuffers = [];
+  const writes = [];
+  const bindings = [];
+  const entry = { attributes: {} };
+  const meshState = {
+    retainedMeshBufferStats: {
+      rebuilds: 0, misses: 0, allocations: 0, uploadCalls: 0,
+      uploadBytes: 0, liveBytes: 0, hits: 0,
+    },
+  };
+  const context = {
+    Uint32Array,
+    GPUBufferUsage: { INDEX: 1, COPY_DST: 2 },
+    webGPUDirectMeshEntry: () => entry,
+    webGPURetireRetainedMeshAttribute: (_state, target, name) => { delete target.attributes[name]; },
+    wgpuCreateTrackedBuffer: (_state, _device, usage, size) => {
+      const buffer = { usage, size };
+      createdBuffers.push(buffer);
+      return buffer;
+    },
+  };
+  vm.runInNewContext(compiled, context);
+  const bindRetainedIndexBuffer = context.__testBindRetainedIndexBuffer;
+  const compactRetainedMeshIndices = context.__testCompactRetainedMeshIndices;
+  for (let lane = 0; lane < 4; lane += 1) {
+    const laneIndices = new Uint32Array(256).fill(7);
+    laneIndices[252 + lane] = lane % 2 === 0 ? 65536 : 0x80000000;
+    assert.equal(compactRetainedMeshIndices(laneIndices), null, `out-of-range unrolled lane ${lane} keeps uint32 fallback`);
+  }
+  for (let tailLength = 1; tailLength <= 3; tailLength += 1) {
+    const tailIndices = new Uint32Array(256 + tailLength).fill(1);
+    tailIndices[tailIndices.length - 1] = tailLength % 2 === 0 ? 0x80000000 : 65536;
+    assert.equal(compactRetainedMeshIndices(tailIndices), null, `out-of-range trailing lane ${tailLength} keeps uint32 fallback`);
+  }
+  const validOddPacked = compactRetainedMeshIndices(new Uint32Array(257).fill(65535));
+  assert.equal(validOddPacked.length, 258, "valid odd index counts retain zero padding");
+  assert.deepEqual(Array.from(validOddPacked), [...new Array(257).fill(65535), 0], "valid odd packed indices are preserved with zero padding");
+  assert.equal(validOddPacked[257], 0, "valid odd index counts retain zero padding");
+  const scratchOwner = {};
+  const evenScratchPacked = compactRetainedMeshIndices(new Uint32Array(270).fill(1234), scratchOwner);
+  assert.equal(evenScratchPacked.length, 270, "even owner-backed indices retain their exact length");
+  const oddScratchPacked = compactRetainedMeshIndices(new Uint32Array(257).fill(4321), scratchOwner);
+  assert.strictEqual(oddScratchPacked.buffer, evenScratchPacked.buffer, "odd owner-backed indices reuse the even backing buffer");
+  assert.equal(oddScratchPacked.length, 258, "odd owner-backed indices retain exact padded length");
+  assert.equal(oddScratchPacked[257], 0, "reused odd owner-backed indices zero the padding tail");
+  const invalidScratchIndices = new Uint32Array(270).fill(1);
+  invalidScratchIndices[269] = 65536;
+  assert.equal(compactRetainedMeshIndices(invalidScratchIndices, scratchOwner), null, "invalid owner-backed indices keep uint32 fallback");
+  const otherOwnerPacked = compactRetainedMeshIndices(new Uint32Array(257).fill(4321), {});
+  assert.notStrictEqual(otherOwnerPacked.buffer, oddScratchPacked.buffer, "different owners do not alias retained index scratch");
+  const standalonePacked = compactRetainedMeshIndices(new Uint32Array(257).fill(4321));
+  assert.notStrictEqual(standalonePacked.buffer, oddScratchPacked.buffer, "standalone compaction does not alias owner scratch");
+  const oversizedScratchPacked = compactRetainedMeshIndices(new Uint32Array(524289).fill(1), scratchOwner);
+  assert.notStrictEqual(oversizedScratchPacked.buffer, oddScratchPacked.buffer, "oversized indices are not retained in the owner scratch buffer");
+  const afterOversizedPacked = compactRetainedMeshIndices(new Uint32Array(257).fill(4321), scratchOwner);
+  assert.strictEqual(afterOversizedPacked.buffer, oddScratchPacked.buffer, "oversized indices do not replace retained owner scratch");
+  const device = { queue: { writeBuffer: (buffer, offset, data) => writes.push({ buffer, offset, data: new data.constructor(data) }) } };
+  const pass = { setIndexBuffer: (buffer, format) => bindings.push({ buffer, format }) };
+  const indices = new Uint32Array(261);
+  indices[0] = 65535;
+  const original = Array.from(indices);
+  const obj = { vertices: { indices } };
+
+  assert.equal(bindRetainedIndexBuffer(meshState, device, pass, obj), 261);
+  assert.equal(bindRetainedIndexBuffer(meshState, device, pass, obj), 261);
+  assert.equal(bindings[0].format, "uint16");
+  assert.equal(bindings[1].format, "uint16");
+  assert.equal(bindings[1].buffer, bindings[0].buffer, "the packed buffer is reused across draws");
+  assert.equal(createdBuffers.length, 1);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].data.length, 262, "the packed upload is padded to an even index count");
+  assert.equal(writes[0].data[0], 65535);
+  assert.equal(writes[0].data[261], 0, "the final packed slot is zero-padded");
+  assert.deepEqual(Array.from(indices), original, "packing leaves the source index stream unchanged");
+  assert.equal(meshState.retainedMeshBufferStats.uploadBytes, 524);
+  assert.equal(meshState.retainedMeshBufferStats.liveBytes, 524);
+  assert.equal(meshState.retainedMeshBufferStats.uploadCalls, 1);
+
+  const highIndices = new Uint32Array(indices);
+  highIndices[0] = 65536;
+  obj.vertices.indices = highIndices;
+  assert.equal(bindRetainedIndexBuffer(meshState, device, pass, obj), 261);
+  assert.equal(bindings[2].format, "uint32");
+  assert.equal(writes[1].data[0], 65536, "indices above uint16 range remain intact");
+  assert.equal(highIndices[0], 65536, "the high-index source remains unchanged");
+});
+
 test("backends wire uint32 index buffers and indexed draws for indexed direct meshes", () => {
   const webgl = readSceneRendererBackendSrc("webgl");
   assert.match(webgl, /function bindScenePBRDirectIndexBuffer\(/);

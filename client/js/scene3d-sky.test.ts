@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   createBoardWebGPUHarness, createWebGLRendererForPost, makePointsBundle,
+  bundleBoxes, bundleMeshScene,
 } = require("./runtime-test-harness.ts");
 
 test("sky fields survive normalization, bundle construction, updates, and removal", async () => {
@@ -27,6 +28,42 @@ test("sky fields survive normalization, bundle construction, updates, and remova
   assert.equal(api.normalizeSceneEnvironment({ sky: { mode: "gradient" } }).specified, false,
     "a background alone does not replace default environment lighting");
   h.renderer.dispose();
+});
+
+test("WebGPU renders opaque depth-writing meshes before sky and clouds at far-plane depth", async () => {
+  const h = await createBoardWebGPUHarness({ fresh: true });
+  const api = h.env.context.__gosx_scene3d_api;
+  h.canvas.width = h.canvas.height = 64;
+  h.fake.device.createRenderBundleEncoder = undefined;
+  for (const depthWrite of [true, false]) {
+    const objects = bundleBoxes(1, 1);
+    objects[0].depthWrite = depthWrite;
+    const bundle = bundleMeshScene(api, objects);
+    if (bundle.meshObjects?.[0]) bundle.meshObjects[0].depthWrite = depthWrite;
+    bundle.environment.sky = {
+      mode: "physical",
+      clouds: { coverage: 0.45, altitude: 1500, scale: 3000, speed: 8, direction: 90, opacity: 0.85 },
+    };
+    const start = h.fake.state.renderPasses.length;
+    h.renderer.render(bundle, { active: true, nowMS: 0 });
+    const draws = h.fake.state.renderPasses.slice(start).flatMap(pass => pass.draws);
+    const opaque = draws.map((draw, index) => ({ draw, index })).filter(({ draw }) => draw.pipeline?.desc?.label === "gosx-pbr-opaque");
+    const sky = draws.map((draw, index) => ({ draw, index })).filter(({ draw }) => draw.pipeline?.desc?.label === "gosx-sky");
+    const clouds = draws.map((draw, index) => ({ draw, index })).filter(({ draw }) => draw.pipeline?.desc?.label === "gosx-clouds");
+    assert.equal(opaque.length, 1, "the opaque PBR mesh draws once");
+    assert.equal(sky.length, 1, "the sky draws once");
+    assert.equal(clouds.length, 1, "the clouds draw once");
+    assert.equal(opaque[0].draw.pipeline.desc.depthStencil.depthWriteEnabled, depthWrite);
+    if (depthWrite) {
+      assert.ok(opaque[0].index < sky[0].index && sky[0].index < clouds[0].index, "opaque meshes precede sky and clouds");
+    } else {
+      assert.ok(sky[0].index < clouds[0].index && clouds[0].index < opaque[0].index, "sky and clouds precede opaque meshes");
+    }
+    for (const background of [sky[0].draw, clouds[0].draw]) {
+      assert.equal(background.pipeline.desc.depthStencil.depthCompare, "equal");
+      assert.equal(background.pipeline.desc.depthStencil.depthWriteEnabled, false);
+    }
+  }
 });
 
 test("WebGPU draws a sky-only scene, keeps depth, and caches format-specific pipelines", async () => {

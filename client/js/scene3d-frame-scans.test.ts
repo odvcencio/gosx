@@ -276,6 +276,77 @@ function plainRecords(bundle: { meshObjects: { _crowdBatch?: boolean }[] }) {
   return JSON.parse(JSON.stringify(bundle.meshObjects.filter((record) => record._crowdBatch !== true)));
 }
 
+test("scene material object scans reuse a cleared scratch array without stale slots", async () => {
+  const { api, F32, state, groups } = await crowdScene(24, 2);
+  // Remove the two factory demo objects so this scan contains only the 24 fans, 2 players, and ball.
+  state.objects.clear();
+  for (const agent of groups.fans.concat(groups.players)) state.objects.set(agent.id, agent);
+  state.objects.set("ball", ball(api, F32, "ball", 0));
+  const scratch: any[] = [];
+  const older = api.sceneStateObjectsWithMaterials(state);
+  const olderIDs = Array.from(older, (object: any) => object.id);
+  assert.notEqual(older, api.sceneStateObjectsWithMaterials(state), "the default always returns a fresh array");
+
+  const mountBuild = () => {
+    let ids: string[] = [];
+    const bundle = build(api, state, () => {
+      const objects = api.sceneStateObjectsWithMaterials(state, scratch);
+      assert.equal(objects, scratch);
+      ids = Array.from(objects, (object: any) => object.id);
+      return objects;
+    });
+    scratch.fill(null);
+    return { bundle, ids };
+  };
+  const assertCrowdIDs = (bundle: any, fanIDs: string[]) => {
+    const found = batches(bundle);
+    assert.deepEqual(Array.from(found.fans.members, (member: any) => member.id), fanIDs);
+    assert.deepEqual(Array.from(found.players.members, (member: any) => member.id), groups.players.map((member: any) => member.id));
+    assert.deepEqual(Array.from(bundle.meshObjects.filter((record: any) => record._crowdBatch !== true), (record: any) => record.id), ["ball"]);
+  };
+
+  const initial = mountBuild();
+  assert.deepEqual(initial.ids, olderIDs);
+  assert.equal(initial.ids.length, 27);
+  assert.equal(scratch.length, 27);
+  assertCrowdIDs(initial.bundle, groups.fans.map((member: any) => member.id));
+
+  const originalBall = state.objects.get("ball");
+  state.objects.set("ball", ball(api, F32, "ball", 5));
+  const replaced = mountBuild();
+  assert.deepEqual(replaced.ids, olderIDs, "replacing a value keeps its table position");
+  assert.equal(scratch.length, 27);
+  assert.equal(older[26], originalBall, "the older default snapshot keeps its original contents");
+  assertCrowdIDs(replaced.bundle, groups.fans.map((member: any) => member.id));
+  assert.equal(replaced.bundle.meshObjects.find((record: any) => record.id === "ball").modelMatrix[12], 5);
+
+  state.objects.delete(groups.fans[0].id);
+  const deleted = mountBuild();
+  assert.deepEqual(deleted.ids, olderIDs.slice(1), "deletion keeps the remaining table order");
+  assert.equal(deleted.ids.length, 26);
+  assert.equal(scratch.length, 26, "the reused array shrinks instead of retaining a stale slot");
+  assertCrowdIDs(deleted.bundle, groups.fans.slice(1).map((member: any) => member.id));
+  assert.deepEqual(Array.from(older, (object: any) => object.id), olderIDs, "later builds do not alter the default snapshot");
+
+  const named = api.createSceneState({ scene: { materials: [{ id: "m", color: "#113355" }], objects: [{ id: "box", kind: "box", material: "m" }] } });
+  named.objects = new Map(named.objects);
+  const table = named.objects, tableValue = table.get("box"), tableColor = tableValue.color, namedScratch: any[] = [];
+  const reused = api.sceneStateObjectsWithMaterials(named, namedScratch);
+  const fresh = api.sceneStateObjectsWithMaterials(named);
+  assert.equal(reused, namedScratch);
+  assert.notEqual(reused, fresh);
+  assert.equal(reused.length, 1);
+  assert.equal(fresh.length, 1);
+  assert.equal(reused[0].id, "box");
+  assert.equal(reused[0].kind, fresh[0].kind);
+  assert.deepEqual(reused[0].material, fresh[0].material);
+  assert.equal(reused[0].color, fresh[0].color);
+  assert.equal(table, named.objects);
+  assert.equal(table.size, 1);
+  assert.equal(table.get("box"), tableValue, "the plain Map table remains unchanged");
+  assert.equal(tableValue.color, tableColor, "material resolution does not mutate the table value");
+});
+
 test("patching ordinary objects between frames keeps the crowd's walk and the same bundle", async () => {
   const { api, F32, state, reads } = await crowdScene(500, 22);
   state.objects.set("ball", ball(api, F32, "ball", 0));

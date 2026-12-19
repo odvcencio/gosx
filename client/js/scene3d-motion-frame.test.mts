@@ -65,6 +65,39 @@ test("GSP3 decoder carries motion keys, timestamps, and animation state", () => 
   assert.equal(instance.playbackRate, 1);
 });
 
+test("GSP3 decoded instances preserve field order and do not alias", () => {
+  const { bridge } = runtime();
+  const bytes = frame(2, { loop: true, clipStartTime: 8.25, rate: 1.5 });
+  const firstDecode = bridge.decodeMotionFrame(bytes);
+  const first = firstDecode[0].instances[0];
+  const sibling = firstDecode[0].instances[1];
+  assert.deepEqual(Object.keys(first), [
+    "id",
+    "prevX", "prevY", "prevZ", "prevRotationX", "prevRotationY", "prevRotationZ", "prevScaleX", "prevScaleY", "prevScaleZ", "tPrev",
+    "nextX", "nextY", "nextZ", "nextRotationX", "nextRotationY", "nextRotationZ", "nextScaleX", "nextScaleY", "nextScaleZ", "tNext",
+    "animation", "clipStartTime", "animationLoop", "playbackRate",
+  ]);
+  assert.deepEqual([
+    first.prevX, first.prevY, first.prevZ, first.prevRotationX, first.prevRotationY, first.prevRotationZ,
+    first.prevScaleX, first.prevScaleY, first.prevScaleZ, first.tPrev,
+    first.nextX, first.nextY, first.nextZ, first.nextRotationX, first.nextRotationY, first.nextRotationZ,
+    first.nextScaleX, first.nextScaleY, first.nextScaleZ, first.tNext,
+  ], [1, 0, 0, 0, 0, 0, 1, 1, 1, 10, 2, 0, 0, 0, 0, 0, 1, 1, 1, Math.fround(10.1)]);
+  assert.deepEqual([first.animation, first.clipStartTime, first.animationLoop, first.playbackRate], ["run", 8.25, true, 1.5]);
+  assert.equal(first.id, "hero");
+  assert.equal(sibling.id, "actor-1");
+
+  first.prevX = 99;
+  first.animation = "changed";
+  assert.equal(sibling.prevX, 1);
+  assert.equal(sibling.animation, "run");
+  const freshDecode = bridge.decodeMotionFrame(bytes);
+  const fresh = freshDecode[0].instances[0];
+  assert.notEqual(fresh, first);
+  assert.equal(fresh.prevX, 1);
+  assert.equal(fresh.animation, "run");
+});
+
 test("GSP3 decoder rejects truncated frames and unknown clip indices", () => {
   const { bridge } = runtime();
   assert.throws(() => bridge.decodeMotionFrame(frame().subarray(0, -1)), /truncated/);

@@ -250,12 +250,26 @@ test("the box figure's meshes are byte-identical to the pinned ones", () => {
   }
 });
 
+function assertCrowdGlow(wgsl) {
+  const shader = wgsl.replace(/\s+/g, " ");
+  const expected = [
+    "out.crowdGlow = vec4f(0.0);",
+    "if (slot == 4u) {",
+    "let flicker = 0.8 + 0.2 * sin(now * 7.0 + seed * 40.0);",
+    "out.crowdGlow = vec4f(color * crowd.v[4].w * flicker, 1.0); }",
+  ].join(" ");
+  assert.ok(shader.includes(expected));
+  assert.equal((wgsl.match(/let\s+flicker\s*=/g) || []).length, 1);
+}
+
 test("the shaders of a crowd without shade variation are the pinned text", () => {
   const { c } = runtime();
   const sha = (t) => crypto.createHash("sha256").update(t).digest("hex").slice(0, 16);
   assert.equal(sha(c.SCENE_CROWD_GLSL_VERTEX), "a9a68e64cb6e25a4", "the GLSL vertex text moved");
-  assert.equal(sha(c.sceneCrowdVertexWGSL("FRAMESTRUCTS")), "ab1a6b5e715649f1", "the WGSL vertex text moved");
-  assert.equal(sha(c.sceneCrowdVertexWGSL("FRAMESTRUCTS", false)), "ab1a6b5e715649f1");
+  assert.equal(sha(c.sceneCrowdVertexWGSL("FRAMESTRUCTS")), "a6f04e4af52ce50b", "the WGSL vertex text moved");
+  assert.equal(sha(c.sceneCrowdVertexWGSL("FRAMESTRUCTS", false)), "a6f04e4af52ce50b");
+  const wgsl = c.sceneCrowdVertexWGSL("FRAMESTRUCTS", false);
+  assertCrowdGlow(wgsl);
   assert.equal(c.sceneCrowdShadeGLSL(c.SCENE_CROWD_GLSL_VERTEX, false), c.SCENE_CROWD_GLSL_VERTEX);
 });
 
@@ -266,8 +280,7 @@ test("shade variation scales the colour from the seed in both shader languages",
   assert.match(wgsl, /color \* \(1\.0 - shadeV \+ 1\.5 \* shadeV \* shadeH\)/);
   assert.match(glsl, /u_crowd\[4\]\.z/);
   assert.match(glsl, /color \* \(1\.0 - shadeV \+ 1\.5 \* shadeV \* shadeH\)/);
-  // The glow keeps the palette colour, and the factor depends on the seed only (no tier term).
-  assert.match(wgsl, /crowdGlow = select\(vec4f\(0\.0\), vec4f\(color \*/);
+  assertCrowdGlow(wgsl);
   assert.doesNotMatch(wgsl.split("shadeH =")[1].split(";")[0], /CROWD_TIER/);
   const { c: d } = runtime();
   const u = d.sceneCrowdUniforms({ rotation: 0, shadeVariation: 0.25, sections: [], fan: {} }, { waves: new Float32Array(32) }, { clips: new Float32Array(36) }, new Float32Array(16), 0, new Float32Array(128));

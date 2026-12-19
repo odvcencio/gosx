@@ -437,11 +437,29 @@
     // Tangent computation (simplified MikkTSpace)
     // ---------------------------------------------------------------------------
 
-    function gltfComputeTangents(positions: any, normals: any, uvs: any, indices?: any) {
+    var gltfTangentScratch: Float32Array | null = null;
+    const GLTF_TANGENT_SCRATCH_BYTES = 1024 * 1024;
+
+    function gltfComputeTangents(positions: any, normals: any, uvs: any, indices?: any, destination?: Float32Array) {
       var vertexCount = positions.length / 3;
-      var tangents = new Float32Array(vertexCount * 4);
-      var tan1 = new Float32Array(vertexCount * 3);
-      var tan2 = new Float32Array(vertexCount * 3);
+      var tangents = destination && destination.length === vertexCount * 4 ? destination : new Float32Array(vertexCount * 4);
+      var scratchLength = vertexCount * 3;
+      var scratchBytes = scratchLength * 2 * Float32Array.BYTES_PER_ELEMENT;
+      var scratch: Float32Array | null = null;
+      var scratchBuffer: Float32Array;
+      var tan1: Float32Array, tan2: Float32Array;
+      if (scratchBytes <= GLTF_TANGENT_SCRATCH_BYTES) {
+        // Detach the shared scratch while computing so reentrant calls get their own buffer.
+        scratch = gltfTangentScratch;
+        gltfTangentScratch = null;
+        if (!scratch || scratch.length < scratchLength * 2) scratch = new Float32Array(scratchLength * 2);
+        else scratch.fill(0, 0, scratchLength * 2);
+        scratchBuffer = scratch;
+      } else {
+        scratchBuffer = new Float32Array(scratchLength * 2);
+      }
+      tan1 = scratchBuffer.subarray(0, scratchLength);
+      tan2 = scratchBuffer.subarray(scratchLength, scratchLength * 2);
 
       const corners = indices?.length || vertexCount;
       for (let i = 0; i + 2 < corners; i += 3) {
@@ -491,6 +509,7 @@
         tangents[i * 4 + 3] = w;
       }
 
+      if (scratch && !gltfTangentScratch) gltfTangentScratch = scratch;
       return tangents;
     }
 
@@ -1397,25 +1416,12 @@
   } = gltfDecoder(typeof window === "undefined" ? globalThis : window, gltfDecodeLimits);
 
   // Read a scalar factor from an extension object, clamped to [min, max].
-  function gltfExtensionFactor(extension: any, key: any, fallback: any, min: any, max: any) {
+  // Strict mode preserves the raw type and accepts only finite numbers.
+  function gltfExtensionFactor(extension: any, key: any, fallback: any, min: any, max: any, strict = false) {
     if (!extension || extension[key] == null) {
       return fallback;
     }
-    var value = Number(extension[key]);
-    if (!isFinite(value)) {
-      return fallback;
-    }
-    return Math.max(min, Math.min(max, value));
-  }
-
-  // Read a strictly typed scalar factor. Unlike gltfExtensionFactor this
-  // never coerces: Number("0.5") or Number(true) would silently accept a
-  // malformed asset and change how it renders. Only finite numbers qualify;
-  // they clamp to [min, max], so an explicit zero stays zero and out-of-range
-  // values saturate. Everything else — missing, null, boolean, string, object
-  // or non-finite — returns the fallback.
-  function gltfExtensionStrictFactor(extension: any, key: any, fallback: any, min: any, max: any) {
-    var value = extension ? extension[key] : undefined;
+    var value = strict ? extension[key] : Number(extension[key]);
     if (!Number.isFinite(value)) {
       return fallback;
     }
@@ -1563,11 +1569,8 @@
   // animated node TRS) must re-apply even when the sampled weights did not
   // change, so the apply tracks the last node/model matrices per entry.
   function gltfMatrixChanged(last: any, current: any) {
-    if (!last && !current) {
-      return false;
-    }
     if (!last || !current) {
-      return true;
+      return Boolean(last) !== Boolean(current);
     }
     for (var i = 0; i < 16; i++) {
       if (last[i] !== current[i]) {
@@ -1607,7 +1610,7 @@
     var names = meta.targetNames, out = null;
     for (var t = 0; t < meta.defaults.length; t++) {
       var key = names ? names[t] : String(t);
-      if (typeof key !== "string" || !Object.prototype.hasOwnProperty.call(weights, key)) continue;
+      if (typeof key !== "string" || !Object.hasOwn(weights, key)) continue;
       var value = weights[key];
       if (!Number.isFinite(value)) continue;
       if (!out) out = new Array(meta.defaults.length).fill(NaN);
@@ -1653,31 +1656,39 @@
 
   // Fold the weighted target deltas into FRESH primitive-local streams from
   // the immutable base — repeated applications can never accumulate.
-  function gltfFoldAnimatedMorphStreams(meta: any, weights: any) {
-    var positions = new Float32Array(meta.basePositions);
-    var normals = meta.baseNormals ? new Float32Array(meta.baseNormals) : null;
-    var tangents = meta.baseTangents ? new Float32Array(meta.baseTangents) : null;
+  function gltfFoldAnimatedMorphStreams(meta: any, weights: any, backings?: Map<string, Float32Array | Uint32Array>) {
+    function copyFoldBuffer(key: string, source: any): Float32Array {
+      var buffer = backings?.get(key);
+      if (!(buffer instanceof Float32Array) || buffer.length !== source.length) {
+        buffer = new Float32Array(source);
+        backings?.set(key, buffer);
+      } else {
+        buffer.set(source);
+      }
+      return buffer;
+    }
+    var positions = copyFoldBuffer("fold-positions", meta.basePositions);
+    var normals = meta.baseNormals ? copyFoldBuffer("fold-normals", meta.baseNormals) : null;
+    var tangents = meta.baseTangents ? copyFoldBuffer("fold-tangents", meta.baseTangents) : null;
+    function addTarget(dst: any, target: any, weight: number) {
+      if (!target) {
+        return;
+      }
+      for (var i = 0; i < dst.length; i++) {
+        dst[i] += weight * target[i];
+      }
+    }
     for (var t = 0; t < weights.length; t++) {
       var weight = weights[t];
       if (!isFinite(weight) || weight === 0) {
         continue;
       }
-      var target = meta.targetPositions[t];
-      if (target) {
-        for (var i = 0; i < positions.length; i++) {
-          positions[i] += weight * target[i];
-        }
-      }
+      addTarget(positions, meta.targetPositions[t], weight);
       if (normals) {
-        target = meta.targetNormals[t];
-        if (target) {
-          for (var n = 0; n < normals.length; n++) {
-            normals[n] += weight * target[n];
-          }
-        }
+        addTarget(normals, meta.targetNormals[t], weight);
       }
       if (tangents) {
-        target = meta.targetTangents[t];
+        const target = meta.targetTangents[t];
         if (target) {
           for (var v = 0; v < meta.vertexCount; v++) {
             tangents[v * 4] += weight * target[v * 3];
@@ -1691,7 +1702,10 @@
       normals = gltfGenerateFlatNormals(positions);
     }
     if (!tangents) {
-      tangents = gltfComputeTangents(positions, normals, meta.baseUVs || gltfGenerateDefaultUVs(meta.vertexCount), meta.indices);
+      var uvs = meta.baseUVs || gltfGenerateDefaultUVs(meta.vertexCount);
+      var tangentDestination = backings?.get("fold-tangents");
+      tangents = gltfComputeTangents(positions, normals, uvs, meta.indices, tangentDestination instanceof Float32Array ? tangentDestination : undefined);
+      backings?.set("fold-tangents", tangents);
     }
     return { positions: positions, normals: normals, tangents: tangents, indices: meta.indices || null };
   }
@@ -1791,6 +1805,12 @@
     gltfRebuildMerged(entry);
   }
 
+  // The merged stream layouts are shared by skinned morph-prefix validation and copying.
+  const GLTF_MERGED_STREAMS = [["positions", 3], ["normals", 3], ["tangents", 4]] as const;
+
+  // The entry owns these private backings; fresh views preserve revision-based cache invalidation while avoiding per-merge allocation.
+  const GLTF_MERGE_BACKINGS = new WeakMap<object, Map<string, Float32Array | Uint32Array>>();
+
   function gltfRebuildMerged(entry: any) {
     var v = entry.vertices, body = entry.body, parts: any[] = [body].concat(entry.tail || []);
     let total = 0, length = 0;
@@ -1798,28 +1818,68 @@
       total += part.count;
       length += part.indices?.length || part.count;
     }
+    if (parts.length === 1) {
+      for (const [name] of GLTF_MERGE_STREAMS) v[name] = body[name];
+      v.indices = body.indices;
+      v.count = body.count;
+      GLTF_MERGE_BACKINGS.delete(entry);
+      v.immutable && v.revision++;
+      gltfDropVertexCaches(v);
+      return;
+    }
+    const reusable = entry.skinned === true && v.immutable;
+    let backings = reusable ? GLTF_MERGE_BACKINGS.get(entry) : undefined;
+    if (reusable && !backings) {
+      backings = new Map();
+      GLTF_MERGE_BACKINGS.set(entry, backings);
+    }
+    const mergedArray = (name: string, size: number, ArrayType: Float32ArrayConstructor | Uint32ArrayConstructor): Float32Array | Uint32Array => {
+      let out: Float32Array | Uint32Array;
+      if (backings) {
+        let backing = backings.get(name);
+        const aliases = backing && parts.some(part => part[name]?.buffer === backing!.buffer);
+        if (!backing || backing.length < size || size < backing.length * 2 / 3 || aliases) {
+          backing = new ArrayType(size + Math.floor(size / 16));
+          backings.set(name, backing);
+        }
+        out = backing.subarray(0, size);
+      } else out = new ArrayType(size);
+      return out;
+    };
     for (const [name, stride] of GLTF_MERGE_STREAMS) {
-      if (name === "uvs1" && !body.uvs1 || name === "colors" && !parts.some(part => part.colors)) continue;
-      if (parts.length === 1) { v[name] = body[name]; continue; }
-      const out = new Float32Array(total * stride);
+      if (name === "uvs1" && !body.uvs1) continue;
+      if (name === "colors" && !parts.some(part => part.colors)) { v.colors = body.colors; backings?.delete(name); continue; }
+      const size = total * stride;
+      const out = mergedArray(name, size, Float32Array) as Float32Array;
       let at = 0;
       for (const part of parts) {
         const src = part[name], n = part.count * stride;
         if (src && src.length >= n) out.set(n === src.length ? src : src.subarray(0, n), at);
-        else if (name === "colors") out.fill(1, at, at + n);
-        else if (name === "tangents") for (let i = at; i < at + n; i += 4) out[i] = out[i + 3] = 1;
-        else if (name === "normals") for (let i = at + 1; i < at + n; i += 3) out[i] = 1;
+        else {
+          out.fill(name === "colors" ? 1 : 0, at, at + n);
+          if (name === "tangents") for (let i = at; i < at + n; i += 4) out[i] = out[i + 3] = 1;
+          else if (name === "normals") for (let i = at + 1; i < at + n; i += 3) out[i] = 1;
+        }
         at += n;
       }
       v[name] = out;
     }
-    if (parts.length === 1 || !parts.some(part => part.indices?.length)) v.indices = body.indices;
+    if (!parts.some(part => part.indices?.length)) { v.indices = body.indices; backings?.delete("indices"); }
     else {
-      const idx = new Uint32Array(length);
+      const idx = mergedArray("indices", length, Uint32Array) as Uint32Array;
       let at = 0, base = 0;
       for (const part of parts) {
         const indices = part.indices;
-        for (let i = 0; i < (indices?.length || part.count); i++) idx[at++] = base + (indices?.length ? indices[i] : i);
+        if (indices?.length) {
+          if (base === 0 && (indices instanceof Uint32Array || indices instanceof Uint16Array)) {
+            idx.set(indices, at);
+            at += indices.length;
+          } else {
+            for (let i = 0; i < indices.length; i++) idx[at++] = base + indices[i];
+          }
+        } else {
+          for (let i = 0; i < part.count; i++) idx[at++] = base + i;
+        }
         base += part.count;
       }
       v.indices = idx;
@@ -1834,7 +1894,7 @@
 
   function gltfDropVertexCaches(vertices: any) {
     for (var i = 0; i < GLTF_MORPH_CACHE_KEYS.length; i++) {
-      if (Object.prototype.hasOwnProperty.call(vertices, GLTF_MORPH_CACHE_KEYS[i])) {
+      if (Object.hasOwn(vertices, GLTF_MORPH_CACHE_KEYS[i])) {
         delete vertices[GLTF_MORPH_CACHE_KEYS[i]];
       }
     }
@@ -1992,13 +2052,47 @@
           entry.overrideFrom = undefined;
           continue;
         }
-        var skinnedFold = gltfFoldAnimatedMorphStreams(meta, effective);
+        var foldBackings = entry.skinned === true && entry.body && entry.tail?.length && entry.vertices?.immutable ? GLTF_MERGE_BACKINGS.get(entry) : undefined;
+        var skinnedFold = gltfFoldAnimatedMorphStreams(meta, effective, foldBackings);
         if (entry.body) {
           // Gear is merged into the vertices: the fold is the body part.
-          entry.body.positions = skinnedFold.positions;
-          entry.body.normals = skinnedFold.normals;
-          entry.body.tangents = skinnedFold.tangents;
-          gltfRebuildMerged(entry);
+          var bodyCount = entry.body.count;
+          // With a previously merged gear tail, entry.vertices already holds
+          // body+tail; rebuilding it per pose would reallocate every stream
+          // and rewrite the unchanged tail. The fold only changes the body
+          // prefix, so copy just that prefix into the existing merged streams
+          // (preserving tail and stream identities). Anything unexpected --
+          // no tail, missing folded tangent, wrong lengths or short merged
+          // buffers -- falls back to the rebuild, which restores defaults.
+          var merged = entry.vertices;
+          var mergedCount = bodyCount;
+          if (entry.tail && entry.tail.length) {
+            for (var tailIndex = 0; tailIndex < entry.tail.length; tailIndex++) {
+              var tailPiece = entry.tail[tailIndex];
+              mergedCount += tailPiece && typeof tailPiece.count === "number" ? tailPiece.count : NaN;
+            }
+          }
+          if (!(mergedCount >= 0)) mergedCount = merged.positions?.length / 3;
+          var canCopy = !!(entry.tail?.length);
+          for (const [streamName, streamWidth] of GLTF_MERGED_STREAMS) {
+            const foldedStream = skinnedFold[streamName];
+            const mergedStream = merged[streamName];
+            const expected = typeof bodyCount === "number" && bodyCount >= 0
+              ? bodyCount * streamWidth : entry.body[streamName]?.length;
+            if (!(expected >= 0 && foldedStream?.length === expected
+              && mergedStream?.length === mergedCount * streamWidth
+              && typeof mergedStream?.set === "function")) canCopy = false;
+            entry.body[streamName] = foldedStream;
+          }
+          if (canCopy) {
+            for (const [streamName] of GLTF_MERGED_STREAMS) {
+              merged[streamName].set(skinnedFold[streamName], 0);
+            }
+            merged.immutable && merged.revision++;
+            gltfDropVertexCaches(merged);
+          } else {
+            gltfRebuildMerged(entry);
+          }
         } else {
           entry.vertices.positions = skinnedFold.positions;
           entry.vertices.normals = skinnedFold.normals;
@@ -2125,10 +2219,10 @@
       : 1.055 * Math.pow(value, 1 / 2.4) - 0.055;
   }
 
-  function gltfBaseColorToHex(factor: any) {
+  function gltfBaseColorToHex(factor: any, linear = true) {
     let hex = "#";
     for (let i = 0; i < 3; i++)
-      hex += Math.round(gltfLinearToSRGB(factor[i]) * 255).toString(16).padStart(2, "0");
+      hex += Math.round((linear ? gltfLinearToSRGB(factor[i]) : factor[i]) * 255).toString(16).padStart(2, "0");
     return hex;
   }
 
@@ -2412,7 +2506,7 @@
     // channel in linear space, the colour is sRGB RGB — but the extension
     // is on GLTF_SUPPORTED_EXTENSIONS because the loader maps it.
     if (specular) {
-      record.specularIntensity = gltfExtensionStrictFactor(specular, "specularFactor", 1, 0, 1);
+      record.specularIntensity = gltfExtensionFactor(specular, "specularFactor", 1, 0, 1, true);
       record.specularColor = gltfExtensionColor3(specular, "specularColorFactor") || [1, 1, 1];
     }
 
@@ -2749,14 +2843,7 @@
   // -Z axis. The scene light takes world position and direction from the node
   // world matrix. Intensity converts from lux or candela (see below).
   function gltfLightHex(color: any) {
-    var rgb = Array.isArray(color) && color.length >= 3 ? color : [1, 1, 1];
-    var out = "#";
-    for (var i = 0; i < 3; i++) {
-      var v = Number(rgb[i]);
-      var byte = Math.round(Math.max(0, Math.min(1, isFinite(v) ? v : 1)) * 255);
-      out += byte.toString(16).padStart(2, "0");
-    }
-    return out;
+    return gltfBaseColorToHex(gltfColor3Property(color, [1, 1, 1]), false);
   }
 
   function gltfExtractNodeLight(gltf: any, node: any, nodeIndex: any, worldTransform: any, result: any) {
@@ -2896,13 +2983,12 @@
       return [];
     }
     var animations = [];
-    for (var a = 0; a < gltf.animations.length; a++) {
-      var anim = gltf.animations[a];
+    var float32 = (values: any) => values instanceof Float32Array ? values : new Float32Array(values);
+    for (var anim of gltf.animations) {
       var channels = [];
       var maxTime = 0;
 
-      for (var c = 0; c < anim.channels.length; c++) {
-        var ch = anim.channels[c];
+      for (var ch of anim.channels) {
         var sampler = anim.samplers[ch.sampler];
         var times = gltfReadAccessor(gltf, sampler.input, binaryBuffer);
         var values = gltfReadAccessor(gltf, sampler.output, binaryBuffer);
@@ -2926,8 +3012,8 @@
           property: ch.target.path,
           componentCount: componentCount,
           interpolation: sampler.interpolation || "LINEAR",
-          times: times instanceof Float32Array ? times : new Float32Array(times),
-          values: values instanceof Float32Array ? values : new Float32Array(values),
+          times: float32(times),
+          values: float32(values),
         });
       }
 
@@ -3340,8 +3426,8 @@
       return null;
     }
     var set: Record<string, any> = {};
-    for (var i = 0; i < context.tokens.length; i++) {
-      set[gltfLowerToken(context.tokens[i])] = true;
+    for (var rawToken of context.tokens) {
+      set[gltfLowerToken(rawToken)] = true;
     }
     return set;
   }
@@ -3389,20 +3475,23 @@
     var required = Array.isArray(variant.requiredCapabilities) ? variant.requiredCapabilities : [];
     var block = false;
     var container = false, format = false;
-    var bc5 = gltfLowerToken(variant.format).indexOf("bc5") === 0;
     var variantFormat = gltfLowerToken(variant.format);
-    for (var i = 0; i < required.length; i++) {
-      var token = gltfLowerToken(required[i]);
+    var bc5 = variantFormat.startsWith("bc5");
+    for (var rawToken of required) {
+      var token = gltfLowerToken(rawToken);
       if (token === "container:ktx2") container = true;
-      if (token.indexOf("texture-format:") === 0) format = true;
-      if (token.indexOf("texture-format:bc5") === 0) bc5 = true;
-      if (!variantFormat && token.indexOf("texture-format:") === 0) variantFormat = token.slice(15);
+      if (token.startsWith("texture-format:")) {
+        var requiredFormat = token.slice(15);
+        format = true;
+        if (requiredFormat.startsWith("bc5")) bc5 = true;
+        if (!variantFormat) variantFormat = requiredFormat;
+      }
       // Tier is selected by the mount profile, not by a page-global device hint.
-      if (token.indexOf("budget:") === 0 && profile) continue;
+      if (token.startsWith("budget:") && profile) continue;
       if (!tokens[token]) {
         return false;
       }
-      if (token.indexOf("device-feature:texture-compression-") === 0) {
+      if (token.startsWith("device-feature:texture-compression-")) {
         block = true;
       }
     }
@@ -3413,9 +3502,11 @@
     if (usage && usage.ambiguous) return false;
     // Transparent base colour needs a built four-channel encoding. BC1 and
     // three-channel portable variants can discard authored blend/mask alpha.
-    if (usage && usage.requiresAlpha &&
-        (gltfLowerToken(variant.channels) !== "4" && gltfLowerToken(variant.channels) !== "rgba" ||
-         !(/^(bc3-|bc7-|rgba8unorm)/).test(variantFormat))) return false;
+    if (usage && usage.requiresAlpha) {
+      var channels = gltfLowerToken(variant.channels);
+      if (channels !== "4" && channels !== "rgba" ||
+          !(/^(bc3-|bc7-|rgba8unorm)/).test(variantFormat)) return false;
+    }
     // Current WebGL/WebGPU material shaders read normal.rgb directly. BC5 has
     // only RG; selecting it would require reconstructing tangent-space Z.
     if (bc5 && usage && usage.role === "normal") return false;
@@ -3447,8 +3538,7 @@
       return null;
     }
     var best = null;
-    for (var i = 0; i < variants.length; i++) {
-      var variant = variants[i];
+    for (var variant of variants) {
       if (!gltfVariantEligible(variant, tokens, profile, usage)) {
         continue;
       }
@@ -3488,7 +3578,7 @@
         if (!usages[index]) usages[index] = { role: "", colorSpace: "", ambiguous: true, requiresAlpha: false };
         else usages[index].ambiguous = true;
       }
-      for (var key in value) if (Object.prototype.hasOwnProperty.call(value, key)) markExtensionImages(value[key]);
+      for (var key in value) if (Object.hasOwn(value, key)) markExtensionImages(value[key]);
     }
     for (var material of Array.isArray(gltf.materials) ? gltf.materials : []) {
       var pbr = material.pbrMetallicRoughness || {};
@@ -3529,8 +3619,8 @@
     var table = tokens ? gltfTextureVariantTable() : null;
     var profile = context && context.profile;
     if (profile === "auto") {
-      profile = tokens && Object.prototype.hasOwnProperty.call(tokens, "budget:low") ? "low" :
-        tokens && Object.prototype.hasOwnProperty.call(tokens, "budget:high") ? "high" : "standard";
+      profile = tokens && Object.hasOwn(tokens, "budget:low") ? "low" :
+        tokens && Object.hasOwn(tokens, "budget:high") ? "high" : "standard";
     }
     // Empty preserves the former block-only selection. Explicit bounded
     // profiles must not claim readiness with an authored full-size fallback.

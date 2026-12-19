@@ -331,11 +331,12 @@ var litSharedTerms = []sharedTerm{
 		jsPat:  `return 1\.0 / max\(pow\(distance, decay\), ([0-9.]+)\);`,
 		want:   "0.0001",
 	},
+	// CPU pack cosine parity is tested numerically in 16a-scene-webgpu-lights.test.mts.
 	{
 		id:     "spot-cone-angles",
 		effect: "A spot light cone changes width, or its penumbra fades from the wrong edge.",
 		goPat:  `let outerCos = cos\(angle\);\nlet innerCos = cos\(angle \* \(1\.0 - penumbra\)\);`,
-		jsPat:  `let outerCos = cos\(angle\);\nlet innerCos = cos\(angle \* \(1\.0 - penumbra\)\);`,
+		jsPat:  `fn spotConeAttenuation\(L: vec3f, spotDir: vec3f, outerCos: f32, innerCos: f32\) -> f32`,
 	},
 	{
 		id:     "spot-cone-clamp",
@@ -348,7 +349,7 @@ var litSharedTerms = []sharedTerm{
 		id:     "spot-attenuation-is-cone-times-distance",
 		effect: "A spot light loses its distance falloff, so it stays as bright far away as near.",
 		goPat:  `attenuation = pointLightAttenuation\(dist, range, decay\) \* cone;`,
-		jsPat:  `attenuation = pointLightAttenuation\(dist, range, decay\); if \(lightType == 3u\) \{ attenuation \*= spotConeAttenuation\(L, light\.direction\.xyz, light\.params\.w, light\.groundPenumbra\.a\); \}`,
+		jsPat:  `var cone: f32 = 1\.0; if \(lightType == 3u\) \{ cone = spotConeAttenuation\(L, light\.areaHalfHeight\.xyz, light\.areaHalfWidth\.x, light\.areaHalfWidth\.y\); if \(cone == 0\.0\) \{ continue; \} \} attenuation = pointLightAttenuation\(dist, range, decay\); if \(lightType == 3u\) \{ attenuation \*= cone; \}`,
 	},
 	{
 		id:     "radiance-includes-attenuation",
@@ -802,7 +803,7 @@ var litDivergentTerms = []divergentTerm{
 		effect:  "Rough surfaces, rough metals most, read brighter in the browser than under server side rendering. Single scattering GGX loses the light that bounces between microfacets; the browser adds it back.",
 		verdict: "Keep the browser form. It follows Fdez-Aguera 2019: image light adds Fms * Ems lit by irradiance, and direct light scales the lobe by 1 + F0 * (1 / Ess - 1). The white-furnace test in e2e/selena_surface_e2e_test.go reads one uniform value across every roughness on both browser backends. Port gosxLayerSetup and gosxMultiscatter into litWGSL to close this row; the native copy has no lookup table, so it would use gosxDFGApprox.",
 		goLine:  "let specular = D * G * F;",
-		jsLine:  "let specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;",
+		jsLine:  "let specular = ndfVis * (F0 + (vec3f(F90) - F0) * fresnelWeight) * layer.energy;",
 	},
 	{
 		// Opened 2026-11-09 together with the row above. Until then both
@@ -812,7 +813,7 @@ var litDivergentTerms = []divergentTerm{
 		effect:  "A clear coat highlight sits in a different place. The browser coat follows the light; the native coat is brightest wherever the surface faces the camera.",
 		verdict: "Keep the browser form. Its coat is a second GGX lobe with F0 0.04 (IOR 1.5) and its own roughness, evaluated per light and per image light. The native lobe pow(NdotV, mix(12, 96, 1 - roughness)) ignores the light direction and reads the base roughness. Port gosxDirectBRDF and gosxCoatOver from WGSL_BRDF into litWGSL to close this row and the next.",
 		goLine:  "let clearcoatPower = mix(12.0, 96.0, 1.0 - roughness);",
-		jsLine:  "let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * layer.coat;",
+		jsLine:  "let Fc = (0.04 + 0.96 * fresnelWeight) * layer.coat;",
 	},
 	{
 		id:      "clearcoat-energy",
@@ -830,10 +831,10 @@ var litDivergentTerms = []divergentTerm{
 	},
 	{
 		id:      "sheen-lobe",
-		effect:  "Fabric sheen grazes with Charlie/Estevez-Kulla microflake scattering in browser WebGPU instead of a view-facing pow3 tint.",
-		verdict: "Keep the browser form. Browser WebGPU evaluates gosxSheenLobe with directional albedo conservation; native lit.go uses a pow(1 - NdotV, 3) * 0.55 approximation.",
+		effect:  "Fabric sheen reuses the view/light half vector H and grazes with Charlie/Estevez-Kulla microflake scattering in browser WebGPU instead of a view-facing pow3 tint.",
+		verdict: "Keep the browser form. Browser WebGPU reuses H = normalize(V + L) as the fourth gosxSheenLobe argument and evaluates Charlie/Estevez-Kulla with directional albedo conservation; native lit.go uses a pow(1 - NdotV, 3) * 0.55 approximation.",
 		goLine:  "color = color + baseColor * velvet * 0.55;",
-		jsLine:  "let sheenSpec = gosxSheenLobe(N, V, L, gosxSheenColor, gosxSheenRoughness);",
+		jsLine:  "let sheenSpec = gosxSheenLobe(N, V, L, H, gosxSheenColor, gosxSheenRoughness, layer.sheenViewLambda);",
 	},
 	{
 		id:      "iridescence-lobe",
@@ -926,6 +927,11 @@ func TestLitWGSLKnownDivergenceFromJSWebGPU(t *testing.T) {
 	for _, problem := range checkDivergentTerms(litDivergentTerms, goLitWhere, goSrc, jsLitWhere, jsSrc) {
 		t.Error(problem)
 	}
+	for _, term := range litDivergentTerms {
+		if term.id == "clearcoat-lobe" && !strings.Contains(jsSrc, "let fresnelWeight = gosxPow5(clamp(1.0 - VdotH, 0.0, 1.0));") {
+			t.Errorf("%s is missing the hoisted fresnelWeight definition required by clearcoat-lobe", jsLitWhere)
+		}
+	}
 }
 
 // litShaderCopies returns the normalized source of both lit fragment copies.
@@ -942,6 +948,15 @@ func litShaderCopies(t *testing.T) (goSrc, jsSrc string) {
 // mutated copy and prove the guard fires. A guard nobody has seen fail is a
 // guard nobody should trust.
 func checkSharedTerms(terms []sharedTerm, goWhere, goSrc, jsWhere, jsSrc string) []string {
+	// Canonicalize two exact, equivalent WGSL spellings on the browser copy so
+	// the pinned rows compare the math, not the spelling. gosxPow5(x) is
+	// x*x*x*x*x, which is pow(x, 5.0) for x >= 0; the clamp keeps the base
+	// non-negative. The falloff fragment is (d/r)^4 written with an
+	// intermediate square, equal to pow(d/r, 4.0) for d/r >= 0.
+	if strings.Contains(jsSrc, "fn gosxPow5(x: f32) -> f32 {\nlet xx = x * x;\nreturn xx * xx * x;\n}") {
+		jsSrc = strings.ReplaceAll(jsSrc, "gosxPow5(clamp(1.0 - cosTheta, 0.0, 1.0))", "pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0)")
+	}
+	jsSrc = strings.ReplaceAll(jsSrc, "let fraction = distance / range; let squared = fraction * fraction; let ratio = clamp(1.0 - squared * squared, 0.0, 1.0);", "let ratio = clamp(1.0 - pow(distance / range, 4.0), 0.0, 1.0);")
 	var problems []string
 	seen := map[string]bool{}
 	for _, term := range terms {
@@ -1070,7 +1085,7 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "browser reverts the scalar diffuse weight to the componentwise form",
 		side:    "js",
-		from:    "let Fdiel = fresnelSchlick(VdotH, specF0, specF90);\nlet kD = (1.0 - max(Fdiel.x, max(Fdiel.y, Fdiel.z))) * (1.0 - metalness);",
+		from:    "let Fdiel = specF0 + (vec3f(specF90) - specF0) * fresnelWeight;\nlet kD = (1.0 - max(Fdiel.x, max(Fdiel.y, Fdiel.z))) * (1.0 - metalness);",
 		to:      "let kD = (vec3f(1.0) - F) * (1.0 - metalness);",
 		wantRow: "diffuse-weight-scalar-dielectric",
 	},
@@ -1198,6 +1213,20 @@ var litSharedGuardMutations = []litGuardMutation{
 		wantRow: "hemisphere-light-colour-order",
 	},
 	{
+		name:    "browser drops the third squaring from the fresnel exponent",
+		side:    "js",
+		from:    "return xx * xx * x;",
+		to:      "return xx * xx;",
+		wantRow: "fresnel-schlick-exponent",
+	},
+	{
+		name:    "browser drops a squaring from the point light falloff",
+		side:    "js",
+		from:    "let ratio = clamp(1.0 - squared * squared, 0.0, 1.0);",
+		to:      "let ratio = clamp(1.0 - squared, 0.0, 1.0);",
+		wantRow: "point-light-windowed-falloff",
+	},
+	{
 		name:    "native renderer changes the point light window exponent",
 		side:    "go",
 		from:    "let ratio = clamp(1.0 - pow(dist / range, 4.0), 0.0, 1.0);",
@@ -1289,8 +1318,8 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "browser drops the multiple-scattering energy without updating the ledger",
 		side:    "js",
-		from:    "let specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;",
-		to:      "let specular = ndfVis * fresnelSchlick(VdotH, F0, F90);",
+		from:    "let specular = ndfVis * (F0 + (vec3f(F90) - F0) * fresnelWeight) * layer.energy;",
+		to:      "let specular = ndfVis * (F0 + (vec3f(F90) - F0) * fresnelWeight);",
 		wantRow: "specular-multiple-scattering",
 	},
 	{
@@ -1303,7 +1332,7 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "browser reverts the clear coat to a view-facing power lobe without updating the ledger",
 		side:    "js",
-		from:    "let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * layer.coat;",
+		from:    "let Fc = (0.04 + 0.96 * fresnelWeight) * layer.coat;",
 		to:      "let Fc = pow(NoV, mix(12.0, 96.0, 1.0 - roughness)) * layer.coat;",
 		wantRow: "clearcoat-lobe",
 	},
@@ -1352,7 +1381,7 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "browser drops Charlie sheen lobe without updating the ledger",
 		side:    "js",
-		from:    "let sheenSpec = gosxSheenLobe(N, V, L, gosxSheenColor, gosxSheenRoughness);",
+		from:    "let sheenSpec = gosxSheenLobe(N, V, L, H, gosxSheenColor, gosxSheenRoughness, layer.sheenViewLambda);",
 		to:      "let sheenSpec = vec3f(0.0);",
 		wantRow: "sheen-lobe",
 	},

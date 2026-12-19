@@ -102,6 +102,71 @@ test("WebGPU and WebGL2 shaders eliminate all PBR lobe stand-ins and carry physi
   assert.ok(gpu.includes("volumeThicknessScale(gosxObject.model)"), "WebGPU uses object transform scale in thickness");
 });
 
+const brdfSrc = fs.readFileSync(path.join(REPO_ROOT, "client/runtime/scene3d/webgpu-brdf.ts"), "utf8");
+
+test("WebGPU BRDF reuses its half-vector and cached base Smith view term without changing coat visibility", () => {
+  const wgsl = brdfSrc.slice(brdfSrc.indexOf("const WGSL_BRDF = `"), brdfSrc.indexOf("`;\n\n// WebGPU PBR lobe"));
+
+  assert.match(wgsl, /fn gosxAnisotropicGGX\([^)]*H: vec3f\) -> f32/);
+  assert.equal((wgsl.match(/gosxAnisotropicGGX\(N, V, L, gosxAnisoT, gosxAnisoB, roughness, gosxAnisoStrength, H\)/g) || []).length, 2);
+  assert.doesNotMatch(wgsl.slice(wgsl.indexOf("fn gosxAnisotropicGGX"), wgsl.indexOf("fn gosxAnisoBentNormal")), /gosxHalfVector\(/);
+  const sheenLobe = wgsl.slice(wgsl.indexOf("fn gosxSheenLobe"), wgsl.indexOf("fn gosxSheenAlbedo"));
+  assert.match(sheenLobe, /fn gosxSheenLobe\(N: vec3f, V: vec3f, L: vec3f, H: vec3f,/);
+  assert.doesNotMatch(sheenLobe, /gosxHalfVector\(/, "sheen reuses the direct BRDF half-vector");
+  assert.match(sheenLobe, /let NdotH = clamp\(dot\(N, H\), 0\.0, 1\.0\);/, "sheen evaluates NdotH from supplied H");
+  assert.match(sheenLobe, /if \(invR == 4\.0\)\s*\{[^}]*sin2h\s*\*\s*sin2h[^}]*\}\s*else\s*\{[^}]*pow\(sin2h,\s*invR\s*\*\s*0\.5\)/, "sheen specializes the invR=4 fit and uses pow for other roughnesses");
+  assert.ok(wgsl.includes("const gosxUseAnisotropy: bool = true;"), "anisotropy is enabled by default");
+  assert.equal((wgsl.match(/if \(gosxUseAnisotropy && gosxAnisoStrength > 0\.0001\)/g) || []).length, 2, "direct and rect anisotropy branches are gated by the enabled-and-strength check");
+  const directBRDF = wgsl.slice(wgsl.indexOf("fn gosxDirectBRDF"), wgsl.indexOf("fn gosxCoatOver"));
+  assert.match(directBRDF, /let H = gosxHalfVector\(N, V, L\);/);
+  assert.match(directBRDF, /gosxSheenLobe\(N, V, L, H, gosxSheenColor,/);
+  assert.match(wgsl, /let a = roughness \* roughness; let a2 = a \* a;\n    let smithViewSqrt = sqrt\(NoV \* NoV \* \(1\.0 - a2\) \+ a2\);/);
+  assert.match(wgsl, /let lv = NdotL \* layer\.smithViewSqrt;\n        let ll = NdotV \* sqrt\(NdotL \* NdotL \* \(1\.0 - layer\.smithA2\) \+ layer\.smithA2\);\n        ndfVis = distributionGGX\(N, H, roughness\) \* \(0\.5 \/ max\(lv \+ ll, 0\.00001\)\);/);
+  assert.ok(wgsl.includes("vSmithGGXCorrelated(NcDotV, NcDotL, coatR)"), "coat retains correlated Smith visibility");
+  assert.ok(wgsl.includes("vSmithGGXCorrelated(NoV, NdotL, roughness)"), "area light retains correlated Smith visibility");
+});
+
+test("WebGPU sheen direct light reuses cached sheen fit and selects albedo symmetrically", () => {
+  const wgsl = brdfSrc;
+  const layerSetupStart = wgsl.indexOf("fn gosxLayerSetup");
+  const directBRDFStart = wgsl.indexOf("fn gosxDirectBRDF");
+  assert.ok(layerSetupStart >= 0, "WGSL defines gosxLayerSetup");
+  assert.ok(directBRDFStart > layerSetupStart, "gosxLayerSetup precedes gosxDirectBRDF");
+  const layerSetup = wgsl.slice(layerSetupStart, directBRDFStart);
+  const directBRDF = wgsl.slice(directBRDFStart, wgsl.indexOf("fn gosxCoatOver", directBRDFStart));
+
+  assert.ok(layerSetup.includes("gosxSheenAlbedoFit("), "gosxLayerSetup computes the sheen fit");
+  assert.match(layerSetup, /sheenFit/, "gosxLayerSetup stores the fit in its sheenFit member");
+  const sheenBranchStart = directBRDF.indexOf("if (NdotL < NdotV)");
+  const lowerAlbedoCall = directBRDF.indexOf("gosxSheenAlbedoAt(NdotL, layer.sheenFit)");
+  assert.ok(sheenBranchStart >= 0, "direct sheen branches on NdotL < NdotV");
+  assert.ok(lowerAlbedoCall > sheenBranchStart, "lower-angle branch uses cached layer.sheenFit");
+  assert.ok(layerSetup.includes("sheenViewAlbedo = gosxSheenAlbedoAt(NoV, sheenFit)"), "the view albedo is evaluated during layer setup");
+  assert.ok(directBRDF.includes("var sheenBound = layer.sheenViewAlbedo;"), "the other branch uses the cached view albedo");
+  assert.ok(!directBRDF.includes("gosxSheenAlbedoFit("), "gosxDirectBRDF does not recompute the sheen fit");
+
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  for (const roughness of [-0.5, 0.07, 0.15, 0.3, 0.5, 0.75, 1, 1.5]) {
+    const r = clamp(roughness, 0.07, 1);
+    const a = 0.008 + (0.32 - 0.008) * r * r;
+    const b = 0.92 + (0.56 - 0.92) * Math.sqrt(r);
+    const exponent = 5 + (1.6 - 5) * r;
+    const albedo = (x) => clamp(a + (b - a) * Math.pow(1 - clamp(x, 0, 1), exponent), 0, 1);
+
+    for (let viewStep = 0; viewStep <= 10; viewStep++) {
+      const NoV = viewStep / 10;
+      for (let lightStep = 0; lightStep <= 10; lightStep++) {
+        const NoL = lightStep / 10;
+        assert.equal(
+          Math.max(albedo(NoV), albedo(NoL)),
+          NoL < NoV ? albedo(NoL) : albedo(NoV),
+          `sheen albedo max identity for r=${r}, NoV=${NoV}, NoL=${NoL}`,
+        );
+      }
+    }
+  }
+});
+
 test("SCENE_PBR_FRAGMENT_SOURCE compiles cleanly in glslangValidator across default, HDR_IBL, lobeMap, and detail variants", () => {
   const h = createWebGLRendererForPost({ fresh: true });
   try {
@@ -265,7 +330,6 @@ test("13-scene-material profile preserves and caches all PBR lobe inputs and lea
 });
 
 test("WebGPU packs 336-byte uniform words 72..83 accurately and resets to neutral on null", () => {
-  const brdfSrc = fs.readFileSync(path.join(REPO_ROOT, "client/runtime/scene3d/webgpu-brdf.ts"), "utf8");
   const packSlice = brdfSrc.slice(brdfSrc.indexOf("const SCENE_WEBGPU_PBR_LOBE_SLOTS"));
   const ctx = runTSInNewContext(packSlice, {
     wgpuCreateValidatedPipeline() { return {}; },

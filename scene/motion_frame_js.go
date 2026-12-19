@@ -97,24 +97,32 @@ func dispatchMotionBytes(target string, beforeCommands []Command, fallbackComman
 		}
 		options.Set("fallbackCommands", commands)
 	}
+	fallbackData := []byte(nil)
 	if fallbackPoseFrame != nil {
 		poseEncoder := poseEncoderPool.Get().(*PoseFrameEncoder)
-		poseData, encodeErr := poseEncoder.Encode(*fallbackPoseFrame)
-		if encodeErr == nil {
-			// Copy out before the pooled encoder's buffer is reused.
-			copied := jsutil.NewUint8ArrayFromBytes(append([]byte(nil), poseData...))
-			options.Set("fallbackPoseFrame", copied)
-		}
-		poseEncoderPool.Put(poseEncoder)
+		defer poseEncoderPool.Put(poseEncoder)
+		var encodeErr error
+		fallbackData, encodeErr = poseEncoder.Encode(*fallbackPoseFrame)
 		if encodeErr != nil {
 			return fmt.Errorf("encode Scene3D fallback pose frame: %w", encodeErr)
 		}
 	}
-	promise := api.Call("dispatchMotionFrame", target, jsutil.NewUint8ArrayFromBytes(data), options)
+	frameJS, fallbackJS, lease := newMotionTransfer(data, fallbackData)
+	defer func() {
+		if lease != nil {
+			lease.retire()
+		}
+	}()
+	if fallbackPoseFrame != nil {
+		options.Set("fallbackPoseFrame", fallbackJS)
+	}
+	promise := api.Call("dispatchMotionFrame", target, frameJS, options)
 	if promise.IsUndefined() || promise.IsNull() || promise.Get("catch").Type() != js.TypeFunction {
 		return errors.New("Scene3D motion frame dispatch did not return a Promise")
 	}
 	promise.Call("catch", motionFrameRejectionHandler())
+	lease.releaseAfter(promise)
+	lease = nil
 	return nil
 }
 

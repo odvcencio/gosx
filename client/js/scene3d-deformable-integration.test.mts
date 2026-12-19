@@ -612,6 +612,47 @@ test("getDrawRecord exposes live GPU buffers, Selena identity owner, and tangent
   assert.ok(state.destroyed.includes(rec.tangents));
 });
 
+test("repeated frames retain GPU buffers for unchanged mutable descriptor references and rebuild only on structural changes", () => {
+  const { device, state } = makeMockWebGPUDevice();
+  const ctx = loadDeformableHostSandbox();
+  const { s } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  const enc = device.createCommandEncoder();
+  const pinnedVertices = [0, 20];
+  const material = { density: 220, friction: 0.35 };
+  const deformable = { id: "b1", targetObjectId: "banner", kind: "cloth", windCoupling: 0.5, pinnedVertices, material };
+  const bundle = {
+    meshObjects: [{ id: "banner", kind: "plane", bounds: { minX: -1, minY: 0, minZ: 0, maxX: 1, maxY: 2, maxZ: 0.01 } }],
+    environment: { wind: { speed: 2.0, directionX: 1, directionY: 0, directionZ: 0 } },
+    deformables: [deformable],
+  };
+
+  host.syncAndStep(enc, bundle, 1 / 60, {});
+  const destroyedAfterFrame1 = state.destroyed.length;
+  host.syncAndStep(enc, bundle, 1 / 60, {});
+  assert.equal(state.destroyed.length, destroyedAfterFrame1, "repeated unchanged bundle must keep GPU buffers live");
+
+  pinnedVertices[1] = 10;
+  host.syncAndStep(enc, bundle, 1 / 60, {});
+  assert.ok(state.destroyed.length > destroyedAfterFrame1, "changing pinnedVertices in place must rebuild buffers");
+  const destroyedAfterPinChange = state.destroyed.length;
+
+  host.syncAndStep(enc, bundle, 1 / 60, {});
+  assert.equal(state.destroyed.length, destroyedAfterPinChange, "repeated frame after pin change must remain stable");
+
+  material.density = 230;
+  host.syncAndStep(enc, bundle, 1 / 60, {});
+  assert.ok(state.destroyed.length > destroyedAfterPinChange, "changing material density in place must rebuild buffers");
+  const destroyedAfterDensityChange = state.destroyed.length;
+
+  deformable.windCoupling = 1.0;
+  material.friction = 0.6;
+  host.syncAndStep(enc, bundle, 1 / 60, {});
+  assert.equal(state.destroyed.length, destroyedAfterDensityChange, "live-updating windCoupling/friction must not rebuild buffers");
+
+  host.dispose();
+});
+
 test("structural configKey rebuilds on pin/material change while live-updating windCoupling/friction, and reads s.canvas.parentNode timeScale/wind", () => {
   const { device, state } = makeMockWebGPUDevice();
   const ctx = loadDeformableHostSandbox();
@@ -1153,6 +1194,41 @@ test("boneCapsules: capped at 64 records in declaration order", () => {
   fx.host.dispose();
 });
 
+test("bonePins: attachment slot 0 scales tiny indexed quad DAT cap, unattached tiny and 1m attached quads retain 0.25 cap", () => {
+  const readDatCap = (side: number, attachment: boolean): number => {
+    const fx = bonePinSetup();
+    const { state, host, bundle, enc } = fx;
+    const L = side;
+    const quad: any = {
+      id: "banner",
+      kind: "buffer",
+      vertices: {
+        positions: new Float32Array([0, 0, 0, L, 0, 0, 0, L, 0, L, L, 0]),
+        indices: new Uint32Array([0, 1, 2, 2, 1, 3]),
+      },
+      resourceOwner: attachment ? { _attachmentJoint: 0 } : {},
+    };
+    bundle.meshObjects[0] = quad;
+    try {
+      host.syncAndStep(enc, bundle, { sceneTime: 10 });
+      host.syncAndStep(enc, bundle, { sceneTime: 10 + 1 / 60 });
+      const write = state.writeBufferCalls.filter((w: any) => String(w.buf.label).endsWith("-u-dat")).at(-1);
+      return required(boneFloats(write), "missing DAT")[12]!;
+    } finally {
+      host.dispose();
+    }
+  };
+
+  const tinyAttached = readDatCap(0.02, true);
+  assert.ok(
+    Math.abs(tinyAttached - 0.02 / Math.sqrt(3)) < 1e-5,
+    `tiny attached quad DAT cap ${tinyAttached} should be within 1e-5 of ${0.02 / Math.sqrt(3)}`,
+  );
+  const tinyUnattached = readDatCap(0.02, false);
+  assert.ok(Math.abs(tinyUnattached - 0.25) < 1e-5, `tiny unattached quad DAT cap ${tinyUnattached} should retain 0.25`);
+  const largeAttached = readDatCap(1, true);
+  assert.ok(Math.abs(largeAttached - 0.25) < 1e-5, `1m attached quad DAT cap ${largeAttached} should be capped at 0.25`);
+});
 test("bonePins: falsy attachment slot 0 on explicit indexed quad, small modelMatrix move without rebuild, large teleport rebuilds", () => {
   const fx = bonePinSetup();
   const { state, host, skinOwner, bundle, enc } = fx;
@@ -1527,9 +1603,10 @@ test("catchup stats sum all ticks, shared pass counts once per tick, finalTick f
   const ctx = loadDeformableHostSandbox();
   const systems = stubHostSystems(ctx);
   const { s, mountNode } = makeRendererState(device);
+  const runningSlot = { deformableTicks: 0 };
   const host = createHost(ctx, s);
   const enc = device.createCommandEncoder();
-  host.syncAndStep(enc, stubBundle(), 3 / 60, {});
+  host.syncAndStep(enc, stubBundle(), 3 / 60, {}, runningSlot);
   assert.equal(systems.length, 2);
   for (const sys of systems) {
     assert.deepEqual(sys.frames.map((f: any) => f.tickIndex), [0, 1, 2]);
@@ -1538,11 +1615,73 @@ test("catchup stats sum all ticks, shared pass counts once per tick, finalTick f
   }
   assert.equal(host.stats.lastDispatchesEncoded, 30); // 2 systems * 5 * 3 ticks
   assert.equal(host.stats.lastPassesEncoded, 3); // shared pass once per tick * 3
+  assert.equal(runningSlot.deformableTicks, 3); // once per tick across both systems
   // Paused: time scale 0 -> zero ticks, both counters cleared
+  const pausedSlot = { deformableTicks: 0 };
   mountNode.__gosxScene3DDeformableTimeScale = 0;
-  host.syncAndStep(enc, stubBundle(), 1 / 60, {});
+  host.syncAndStep(enc, stubBundle(), 1 / 60, {}, pausedSlot);
   assert.equal(host.stats.lastDispatchesEncoded, 0);
   assert.equal(host.stats.lastPassesEncoded, 0);
+  assert.equal(pausedSlot.deformableTicks, 0);
+  assert.equal(runningSlot.deformableTicks, 3);
+  host.dispose();
+});
+
+test("60 Hz displayDeltaMS follows sceneTime without creating time", () => {
+  const { device } = makeMockWebGPUDevice();
+  const ctx = loadDeformableHostSandbox();
+  const systems = stubHostSystems(ctx);
+  const { s } = makeRendererState(device);
+  const host = createHost(ctx, s);
+  const enc = device.createCommandEncoder();
+  const slot: any = { deformableTicks: 0, sceneTime: 10 };
+  const bundle = stubBundle();
+
+  host.syncAndStep(enc, bundle, { sceneTime: slot.sceneTime, displayDeltaMS: 0 }, undefined, slot);
+  assert.equal(slot.deformableTicks, 0);
+  assert.deepEqual(systems.map((sys) => sys.frames.length), [0, 0]);
+
+  const deltas = [16.6, 16.7, 16.7];
+  for (let i = 0; i < 60; i++) {
+    const beforeTicks = slot.deformableTicks;
+    const beforeFrames = systems.map((sys) => sys.frames.length);
+    const displayDeltaMS = deltas[i % deltas.length];
+    slot.sceneTime += displayDeltaMS / 1000;
+    host.syncAndStep(enc, bundle, { sceneTime: slot.sceneTime, displayDeltaMS }, undefined, slot);
+    assert.equal(slot.deformableTicks - beforeTicks, 1, `render ${i} ticks once`);
+    assert.deepEqual(systems.map((sys, j) => sys.frames.length - beforeFrames[j]), [1, 1]);
+  }
+  assert.equal(slot.deformableTicks, 60);
+
+  for (let i = 0; i < 10; i++) {
+    const beforeTicks = slot.deformableTicks;
+    const beforeFrames = systems.map((sys) => sys.frames.length);
+    slot.sceneTime += 16.5 / 1000;
+    host.syncAndStep(enc, bundle, { sceneTime: slot.sceneTime, displayDeltaMS: 16.5 }, undefined, slot);
+    assert.deepEqual(systems.map((sys, j) => sys.frames.length - beforeFrames[j]), [
+      slot.deformableTicks - beforeTicks,
+      slot.deformableTicks - beforeTicks,
+    ]);
+  }
+  assert.equal(slot.deformableTicks, 69);
+  const beforeTenTickFrames = systems.map((sys) => sys.frames.length);
+  slot.sceneTime += 1.666666667 / 1000;
+  host.syncAndStep(enc, bundle, { sceneTime: slot.sceneTime, displayDeltaMS: 1.666666667 }, undefined, slot);
+  assert.equal(slot.deformableTicks, 70);
+  assert.deepEqual(systems.map((sys, j) => sys.frames.length - beforeTenTickFrames[j]), [1, 1]);
+
+  const beforeFrozen = slot.deformableTicks;
+  const frozenFrames = systems.map((sys) => sys.frames.length);
+  host.syncAndStep(enc, bundle, { sceneTime: slot.sceneTime, displayDeltaMS: 0 }, undefined, slot);
+  assert.equal(slot.deformableTicks, beforeFrozen);
+  assert.deepEqual(systems.map((sys, j) => sys.frames.length - frozenFrames[j]), [0, 0]);
+
+  const beforeThirtyHz = slot.deformableTicks;
+  const thirtyHzFrames = systems.map((sys) => sys.frames.length);
+  slot.sceneTime += 1 / 30;
+  host.syncAndStep(enc, bundle, { sceneTime: slot.sceneTime, displayDeltaMS: 1000 / 30 }, undefined, slot);
+  assert.equal(slot.deformableTicks - beforeThirtyHz, 2);
+  assert.deepEqual(systems.map((sys, j) => sys.frames.length - thirtyHzFrames[j]), [2, 2]);
   host.dispose();
 });
 

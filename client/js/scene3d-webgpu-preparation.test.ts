@@ -67,6 +67,60 @@ test("pass wrappers are cached and preserve missing optional methods", () => {
   assert.equal(pass.setScissorRect, undefined);
 });
 
+test("lazy native render and compute pass methods preserve receivers, results, and errors", () => {
+  const api = loadSection("  function wgpuReplayFrameCommands", "  function wgpuGuardDevice");
+  for (const [begin, method] of [["beginRenderPass", "draw"], ["beginComputePass", "dispatchWorkgroups"]]) {
+    const calls: unknown[][] = [];
+    const result = {};
+    const failure = new Error(`${begin} failure`);
+    const nativePass = {
+      setPipeline(value: unknown) { assert.equal(this, nativePass); calls.push(["pipeline", value]); return result; },
+      [method](...args: unknown[]) { assert.equal(this, nativePass); calls.push([method, ...args]); return result; },
+      setBindGroup(...args: unknown[]) { assert.equal(this, nativePass); calls.push(["group", ...args]); throw failure; },
+      end() { assert.equal(this, nativePass); calls.push(["end"]); return result; },
+    };
+    const encoder = {
+      [begin](descriptor: unknown) { assert.equal(this, encoder); calls.push([begin, descriptor]); return nativePass; },
+      finish() { assert.equal(this, encoder); return calls; },
+    };
+    const guard = { _lazyNext: 1, framePipelinesReady: true };
+    const tracked = api.wgpuTrackFrameEncoder(encoder, guard);
+    const pass = tracked[begin]({});
+    assert.equal(pass.setPipeline, pass.setPipeline);
+    assert.equal(pass[method], pass[method]);
+    assert.equal(pass.executeBundles, undefined);
+    assert.equal(pass.setScissorRect, undefined);
+    assert.equal(pass.setPipeline("pipeline"), result);
+    assert.equal(pass[method](1, 2, 3), result);
+    assert.throws(() => pass.setBindGroup(0, {}), (error: unknown) => error === failure);
+    assert.deepEqual(calls.slice(1, 4), [["pipeline", "pipeline"], [method, 1, 2, 3], ["group", 0, {}]]);
+  }
+});
+
+test("lazy pass cleanup does not end a pass twice after a late pipeline abort", () => {
+  const api = loadSection("  function wgpuSubmitPendingFrame", "  function wgpuGuardDevice");
+  for (const begin of ["beginRenderPass", "beginComputePass"]) {
+    const calls: string[] = [];
+    let open = false;
+    const pass = { end() { assert.equal(open, true, `${begin} ended twice`); open = false; calls.push("end"); } };
+    const encoder = {
+      [begin]() { open = true; return pass; },
+      finish() { assert.equal(open, false); calls.push("finish"); return calls; },
+    };
+    const guard = {
+      _lazyNext: 1,
+      framePipelinesReady: true,
+      frameCleanup() { assert.equal(open, false); calls.push("resolve"); },
+      submit(commands: unknown[]) { assert.equal(commands.length, 1); calls.push("submit"); },
+      fail(scope: string, message: string) { throw new Error(`${scope}: ${message}`); },
+    };
+    const tracked = api.wgpuTrackFrameEncoder(encoder, guard);
+    tracked[begin]({}).end();
+    api.wgpuSubmitPendingFrame(guard, { pipelineValidation: true });
+    assert.deepEqual(calls, ["end", "resolve", "finish", "submit"], `${begin} cleanup`);
+  }
+});
+
 test("pipeline preparation hits across orbit and resize and invalidates material variants", () => {
   let pbrCalls = 0;
   const api = loadSection("  function prepareBundlePipelines", "  function supportsBundle", {
@@ -75,7 +129,7 @@ test("pipeline preparation hits across orbit and resize and invalidates material
     pbrVariant: (_ps, _gr, _dev, material) => Boolean(material && material.detail),
     sceneAffineDeterminant: () => 1, sceneWebGPUObjectReflected: () => false,
     sceneTransmissionDepthWrite: (_object, _material, depth) => depth, sceneOverlayDepthState: (_object: any, depth: any) => depth, scenePBRObjectBlendPass: () => "opaque",
-    webGPUObjectIsSkinned: () => false, pipelineGuard: { pending: 0 },
+    webGPUObjectIsSkinned: () => false, webGPUCutawayHasSlot: object => Boolean(object && (object.retainedGeometry || object.cut)), pipelineGuard: { pending: 0 },
   });
   const s = { initialPipelinesPrepared: false, preparedPipelineKey: "", pipeState: { targetFormat: "rgba8unorm", activeSampleCount: 1, selectiveBloom: false, pbrShadowsActive: false }, gpuRes: {}, meshState: {}, telemetryState: {} }, device = {};
   const bundle = { materials: [{}], lights: [], instancedMeshes: [], waterSystems: [] };
@@ -122,6 +176,7 @@ test("preparation selects drawn reflection, Selena, skin+morph and instanced cul
     sceneWebGPUObjectReflected: object => !!object.directVertices && object.negative,
     sceneTransmissionDepthWrite: (object, _material, depth) => object.depthWrite ?? depth, sceneOverlayDepthState: (_object: any, depth: any) => depth, scenePBRObjectBlendPass: () => "alpha",
     webGPUObjectIsSkinned: object => !!object.skin,
+    webGPUCutawayHasSlot: object => Boolean(object && (object.retainedGeometry || object.cut)),
     ensureElioSkinPipeline: () => calls.push(["skin"]), ensureComputedMorphPipeline: () => calls.push(["morph"]),
     instancedMeshMaterial: (mesh, materials) => materials[mesh.materialIndex], scenePBRObjectRenderPass: () => "alpha",
     instancedMeshUsesCull: mesh => !!mesh.cull,
@@ -145,6 +200,34 @@ test("preparation selects drawn reflection, Selena, skin+morph and instanced cul
   assert.ok(calls.length > first, "instanced variant changes invalidate preparation at the same mesh count");
 });
 
+test("preparation specializes zero slots only for unretained uncut meshes", () => {
+  const zeroSlots: unknown[] = [];
+  const api = loadSection("  function prepareBundlePipelines", "  function supportsBundle", {
+    getSelenaPipeline: () => null,
+    getObjectSelenaPipeline: () => null,
+    getPBRPipeline: () => ({}),
+    getShadowPipeline: () => ({}),
+    pbrVariant: (_ps: unknown, _gr: unknown, _dev: unknown, _material: unknown, zeroSlot: unknown) => { zeroSlots.push(zeroSlot); return false; },
+    sceneAffineDeterminant: () => 1,
+    sceneWebGPUObjectReflected: () => false,
+    sceneTransmissionDepthWrite: (_object: unknown, _material: unknown, depth: unknown) => depth,
+    sceneOverlayDepthState: (_object: unknown, depth: unknown) => depth,
+    scenePBRObjectBlendPass: () => "opaque",
+    webGPUObjectIsSkinned: () => false,
+    webGPUCutawayHasSlot: object => Boolean(object && (object.retainedGeometry || object.cut)),
+    pipelineGuard: { pending: 0 },
+  });
+  const state = { initialPipelinesPrepared: false, preparedPipelineKey: "", pipeState: { targetFormat: "rgba8unorm", activeSampleCount: 1, selectiveBloom: false, pbrShadowsActive: false }, gpuRes: {}, meshState: {}, telemetryState: {} };
+  const bundle = { materials: [{}], lights: [], instancedMeshes: [], waterSystems: [] };
+  const prepared = { signature: "slots", materialsHash: "materials", shadowPassHash: "shadow", pipelineVariantHash: "opaque-ccw", pbrPasses: { opaque: [
+    { materialIndex: 0 },
+    { materialIndex: 0, retainedGeometry: {} },
+    { materialIndex: 0, cut: true },
+  ], alpha: [], additive: [] } };
+  api.prepareBundlePipelines(state, {}, bundle, prepared, [], false);
+  assert.deepEqual(zeroSlots, [true, false, false]);
+});
+
 test("fake async pipeline compilation settles and rejects in a microtask", async () => {
   const { makeFakeGPUDevice, makeFakeGPUDeviceForPoints } = require("./runtime-test-harness.ts");
   const fake = makeFakeGPUDevice();
@@ -166,6 +249,7 @@ test("the skin input buffer is exactly the packed size, so a player whose gear s
   // padded count it packed. A buffer left larger after the count shrank (gear
   // taken off in a substitution) made the two disagree: flat, blocky shading.
   const written = [];
+  const packed = [];
   const tracked = new Set();
   const meshState = { pointsEntryGPUBuffers: tracked };
   const stream = (count, tuple) => new Float32Array(count * tuple);
@@ -175,7 +259,7 @@ test("the skin input buffer is exactly the packed size, so a player whose gear s
     webGPUDirectAttribute: (obj, key) => obj.vertices[key],
     webGPUDefaultAttributeData: (_state, obj, key) => obj.vertices[key],
     wgpuSameItems: (a, b) => a.length === b.length && a.every((item, i) => item === b[i]),
-    wgpuPackElioSkinVertices: (_key, _count, padded) => new Uint8Array(padded * 72),
+    wgpuPackElioSkinVertices: (_key, _count, padded, _jointCount, state) => { packed.push([state, written.length]); return new Uint8Array(padded * 72); },
     wgpuTrackedBufferSize: (buffer) => buffer.size,
     wgpuCreateTrackedBuffer: (state, _device, _usage, size) => { const buffer = { size, destroyed: false, destroy() { this.destroyed = true; } }; state.pointsEntryGPUBuffers.add(buffer); return buffer; },
   });
@@ -183,6 +267,24 @@ test("the skin input buffer is exactly the packed size, so a player whose gear s
   const object = { vertices: vertices(100) };
   const first = api.webGPUElioSkinVertexBuffer(meshState, device, object, 100, 128, 5);
   assert.equal(first.size, 128 * 72);
+  assert.equal(packed.length, 1);
+  assert.equal(packed[0][0], meshState, "meshState is passed as the fifth packer argument");
+  assert.equal(packed[0][1], 0, "packing receives meshState before the first queue upload");
+  const cached = api.webGPUElioSkinVertexBuffer(meshState, device, object, 100, 128, 5);
+  assert.equal(cached, first, "identical inputs reuse the cached buffer");
+  assert.equal(packed.length, 1, "cached inputs are not repacked");
+  assert.equal(written.length, 1, "cached inputs do not cause a duplicate queue upload");
+  const cachedSkinData = object.vertices._gosxWGPUElioSkinVertexData;
+  object.vertices.positions[0] = 1;
+  object.vertices.revision = ((object.vertices as any).revision ?? 0) + 1;
+  const revised = api.webGPUElioSkinVertexBuffer(meshState, device, object, 100, 128, 5);
+  assert.equal(revised, first, "in-place vertex edits reuse the buffer when its dimensions are unchanged");
+  assert.equal(written.length, 2, "a revision change triggers one full queue upload");
+  assert.deepEqual(written.at(-1), [first.size, first.size]);
+  assert.notEqual(object.vertices._gosxWGPUElioSkinVertexData, cachedSkinData, "a revision change replaces the cached skin data record");
+  const sameRevision = api.webGPUElioSkinVertexBuffer(meshState, device, object, 100, 128, 5);
+  assert.equal(sameRevision, first);
+  assert.equal(written.length, 2, "the same revision does not upload again");
   object.vertices = Object.assign(vertices(60), { _gosxWGPUElioSkinVertexData: object.vertices._gosxWGPUElioSkinVertexData });
   const smaller = api.webGPUElioSkinVertexBuffer(meshState, device, object, 60, 64, 5);
   assert.equal(smaller.size, 64 * 72, "the buffer is the new packed size, not the old larger one");
@@ -208,6 +310,7 @@ test("prepareBundlePipelines pre-warms points and compute-particle variants and 
     sceneOverlayDepthState: (_o: unknown, depth: unknown) => depth,
     scenePBRObjectBlendPass: () => "opaque",
     webGPUObjectIsSkinned: () => false,
+    webGPUCutawayHasSlot: object => Boolean(object && (object.retainedGeometry || object.cut)),
     wgpuShadowCaster: () => false,
   });
   const s = {
@@ -296,6 +399,7 @@ test("empty-to-populated point layer invalidates warmPipelineKey and uses guarde
     sceneTransmissionDepthWrite: (_o: unknown, _m: unknown, d: boolean) => d,
     sceneOverlayDepthState: () => ({ depthWrite: false }),
     scenePBRObjectRenderPass: () => "opaque", scenePBRObjectBlendPass: () => "opaque",
+    webGPUCutawayHasSlot: object => Boolean(object && (object.retainedGeometry || object.cut)),
     instancedMeshMaterial: () => null, instancedMeshUsesCull: () => false,
     getPBRInstancedPipeline: () => ({}), getPBRInstancedCullPipeline: () => ({}), getShadowInstancedPipeline: () => ({}),
     buildDrawList: () => ({ opaque: [], alpha: [], additive: [], overlay: [] }),
@@ -347,8 +451,12 @@ test("wgpuTrackInFlight and wgpuTrimTransientTargets pace GPU submits and free i
   const destroyed: string[] = [];
   let postTrimmed = 0, specDisposed = 0;
   const code = ts.transpileModule(webgpuSrc.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  let now = 1_000;
+  class FakeDate extends Date {
+    static now(): number { return now; }
+  }
   const ctx = vm.createContext({
-    Date,
+    Date: FakeDate,
     Math,
     Promise,
     wgpuSafeDispose: (fn: () => void) => { try { fn(); } catch (_e) {} },
@@ -360,14 +468,105 @@ test("wgpuTrackInFlight and wgpuTrimTransientTargets pace GPU submits and free i
     wgpuTrackInFlight: (t: Record<string, unknown>, d: Record<string, unknown>) => void;
     wgpuSetLifecycle: (s: Record<string, unknown>, st: Record<string, unknown>) => unknown;
   };
-  let resolveWork!: () => void;
-  const telemetry = { webGPUFrameProof: {} as { inFlight?: number; inFlightAt?: number } };
-  api.wgpuTrackInFlight(telemetry, { queue: { onSubmittedWorkDone: () => new Promise<void>((r) => { resolveWork = r; }) } });
+  const telemetry = { webGPUFrameProof: {} as {
+    inFlight?: number;
+    inFlightAt?: number;
+    queueCompletionMS?: number;
+    queueCompletions?: number;
+    queueTotalMS?: number;
+    slowCompletions?: number;
+    submissionGaps?: number;
+  } };
+  const queued: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
+  const queue = { onSubmittedWorkDone: () => new Promise<void>((resolve, reject) => { queued.push({ resolve, reject }); }) };
+  api.wgpuTrackInFlight(telemetry, { queue });
   assert.equal(telemetry.webGPUFrameProof.inFlight, 1);
-  resolveWork();
+  assert.equal(telemetry.webGPUFrameProof.submissionGaps, undefined, "the first submission has no previous timestamp to gap against");
+  now += 26;
+  queued[0].resolve();
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(telemetry.webGPUFrameProof.inFlight, 0);
+  assert.equal(typeof telemetry.webGPUFrameProof.queueCompletionMS, "number");
+  assert.ok(Number.isFinite(telemetry.webGPUFrameProof.queueCompletionMS) && telemetry.webGPUFrameProof.queueCompletionMS! >= 0);
+  assert.equal(telemetry.webGPUFrameProof.queueCompletions, 1, "a successful queue completion is counted once");
+  assert.equal(telemetry.webGPUFrameProof.queueTotalMS, telemetry.webGPUFrameProof.queueCompletionMS);
+  assert.equal(telemetry.webGPUFrameProof.slowCompletions, 1, "completion times over 25 ms are slow");
+
+  telemetry.webGPUFrameProof.inFlightAt = now - 26;
+  api.wgpuTrackInFlight(telemetry, { queue });
+  assert.equal(telemetry.webGPUFrameProof.submissionGaps, 1, "a later submission records a gap over 25 ms");
+  queued[1].reject(new Error("queue work failed"));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(telemetry.webGPUFrameProof.inFlight, 0, "rejected queue work still releases in-flight accounting");
+  assert.equal(telemetry.webGPUFrameProof.queueCompletions, 1, "rejected queue work is not a completion");
+  assert.equal(telemetry.webGPUFrameProof.slowCompletions, 1, "rejected queue work is not a slow completion");
+
+  now += 10;
+  api.wgpuTrackInFlight(telemetry, { queue });
+  now += 10;
+  queued[2].resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(telemetry.webGPUFrameProof.inFlight, 0);
+  assert.equal(telemetry.webGPUFrameProof.queueCompletions, 2, "successful completions accumulate");
+  assert.equal(telemetry.webGPUFrameProof.slowCompletions, 1, "completions of 25 ms or less are not slow");
+  assert.equal(telemetry.webGPUFrameProof.queueCompletionMS, 10);
+  assert.equal(telemetry.webGPUFrameProof.queueTotalMS, 36);
+  assert.equal(telemetry.webGPUFrameProof.submissionGaps, 1, "a gap of 25 ms or less is not counted");
+
+  api.wgpuTrackInFlight(telemetry, { queue });
+  now += 25;
+  queued[3].resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(telemetry.webGPUFrameProof.inFlight, 0);
+  assert.equal(telemetry.webGPUFrameProof.queueCompletions, 3);
+  assert.equal(telemetry.webGPUFrameProof.slowCompletions, 1, "a completion of exactly 25 ms is not slow");
+  assert.equal(telemetry.webGPUFrameProof.queueCompletionMS, 25);
+  assert.equal(telemetry.webGPUFrameProof.queueTotalMS, 61);
+
+  const resumeQueueCallbacks: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
+  const resumeQueue = { onSubmittedWorkDone: () => new Promise<void>((resolve, reject) => { resumeQueueCallbacks.push({ resolve, reject }); }) };
+  let resumeCalls = 0;
+  let observedFlight: number | undefined;
+  let observedCleared: unknown;
+  const resumeTelemetry: any = { webGPUFrameProof: {}, capacityResume: () => {
+    resumeCalls++;
+    observedFlight = resumeTelemetry.webGPUFrameProof.inFlight;
+    observedCleared = resumeTelemetry.capacityResume;
+  } };
+  api.wgpuTrackInFlight(resumeTelemetry, { queue: resumeQueue });
+  api.wgpuTrackInFlight(resumeTelemetry, { queue: resumeQueue });
+  resumeQueueCallbacks[0].resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(resumeCalls, 1, "a successful release invokes the one-shot resume exactly once");
+  assert.equal(observedFlight, 1, "resume runs after in-flight accounting is decremented");
+  assert.equal(observedCleared, null, "the one-shot resume is cleared before it runs");
+  assert.equal(resumeTelemetry.webGPUFrameProof.inFlight, 1);
+  resumeQueueCallbacks[1].resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(resumeCalls, 1, "a second completion does not invoke the one-shot resume again");
+
+  let rejectedResumeCalls = 0;
+  const rejectedTelemetry: any = { webGPUFrameProof: {}, capacityResume: () => { rejectedResumeCalls++; } };
+  api.wgpuTrackInFlight(rejectedTelemetry, { queue: resumeQueue });
+  resumeQueueCallbacks[2].reject(new Error("queue rejected"));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(rejectedResumeCalls, 0, "a rejected completion never resumes frame production");
+
+  let disposedResumeCalls = 0;
+  const disposedTelemetry: any = { webGPUFrameProof: {}, rendererResourcesDisposed: false, capacityResume: () => { disposedResumeCalls++; } };
+  api.wgpuTrackInFlight(disposedTelemetry, { queue: resumeQueue });
+  disposedTelemetry.rendererResourcesDisposed = true;
+  resumeQueueCallbacks[3].resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(disposedResumeCalls, 0, "a disposed continuation is not invoked");
 
   const mkTex = (name: string) => ({ destroy: () => { destroyed.push(name); } });
   const ps: Record<string, unknown> = {
@@ -399,4 +598,84 @@ test("mount.ts keeps paused scenes silent on hub-event/css and paces passive ren
   assert.match(mountSrc, /if \(scheduledRender && !passiveScheduled\) \{ if \(typeof now === "number"\) lastAnimationFrameAt = now; renderFrame\(now, lastRenderReason \|\| "refresh"\); return; \}/);
   assert.match(mountSrc, /if \(!animationPaused\) scheduleRender\(reason \|\| "css"\);/);
   assert.match(mountSrc, /if \(\(cameraChanged \|\| modelChanged \|\| liveChanged\) && !animationPaused\) \{/);
+});
+
+test("sceneWebGPUInFlightBusy throttles proven WebGPU submissions and recovers stale work", () => {
+  const fs = require("node:fs") as typeof import("node:fs");
+  const path = require("node:path") as typeof import("node:path");
+  let now = 2_000;
+  const mountSrc = fs.readFileSync(path.join(__dirname, "../runtime/scene3d/mount.ts"), "utf8");
+  assert.ok(mountSrc.includes('animation.reason === "frame-hook" && sceneWebGPUInFlightBusy(renderer)) { renderHandle = -1; scheduleNextAnimationFrame(); return; }'), "the eager frame hook should preserve the pending retry at the normal queue bound");
+  const start = mountSrc.indexOf("function sceneWebGPUInFlightBusy(");
+  assert.notEqual(start, -1, "mount.ts should define sceneWebGPUInFlightBusy");
+  const section = mountSrc.slice(start);
+  const compiled = ts.transpileModule(section, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None },
+  }).outputText;
+  class FakeDate extends Date {
+    static now(): number { return now; }
+  }
+  const context: Record<string, unknown> = { Date: FakeDate };
+  vm.runInNewContext(compiled, context);
+  const isBusy = context.sceneWebGPUInFlightBusy as (renderer: unknown, limit?: number) => boolean;
+  assert.equal(typeof isBusy, "function");
+
+  const renderer = (inFlight: number, age: number, recordBackpressure?: () => void) => ({ getFrameProgress: () => ({ inFlight, inFlightAt: now - age }), recordBackpressure });
+
+  let backpressureTicks = 0;
+  const busyProof = renderer(2, 1_499, () => { backpressureTicks++; });
+  assert.equal(isBusy(busyProof), true, "two in-flight submissions are blocked before 1,500 ms");
+  assert.equal(backpressureTicks, 1, "a busy proof records one backpressure tick");
+  assert.equal(isBusy(busyProof), true);
+  assert.equal(backpressureTicks, 2, "each busy tick records exactly once");
+  assert.equal(isBusy(renderer(1, 0, () => { backpressureTicks++; })), false, "one in-flight submission is allowed");
+  assert.equal(isBusy({}), false, "an absent in-flight proof is allowed");
+  assert.equal(isBusy(renderer(2, 1_500, () => { backpressureTicks++; })), false, "stale work allows recovery at 1,500 ms");
+  assert.equal(backpressureTicks, 2, "stale and non-busy proofs do not record backpressure");
+  assert.equal(isBusy(renderer(2, 10), 3), false, "two submissions are allowed with a limit of three");
+  assert.equal(isBusy(renderer(3, 10), 3), true, "three submissions are blocked with a limit of three");
+  assert.equal(isBusy(renderer(6, 10), 3), true, "work above the limit is blocked");
+  assert.equal(isBusy(renderer(3, 1_500), 3), false, "stale work allows recovery with a limit of three");
+  assert.equal(backpressureTicks, 2, "non-callback proofs leave backpressure unchanged");
+
+  const capacity = context.sceneRequestFrameCapacity as (r: unknown, clock: () => number, current: () => boolean, render: () => void, budgetMS?: number) => void;
+  const capacityBudget = context.sceneCapacityBudgetMS as (deltaMS: number) => number;
+  assert.equal(typeof capacity, "function", "mount.ts exposes the bounded frame-capacity resume");
+  assert.equal(typeof capacityBudget, "function", "mount.ts exposes a refresh-rate-aware frame budget");
+  assert.equal(capacityBudget(1000 / 60), 2, "60Hz retains the inclusive two-millisecond budget");
+  assert.ok(Math.abs(capacityBudget(1000 / 100) - 1.8) < 1e-12, "100Hz uses a 1.8ms budget");
+  assert.ok(Math.abs(capacityBudget(1000 / 120) - 1.5) < 1e-12, "120Hz uses a 1.5ms budget");
+  assert.ok(Math.abs(capacityBudget(1000 / 144) - (1000 / 144) * 0.18) < 1e-12, "144Hz scales its budget");
+  assert.ok(Math.abs(capacityBudget(6) - 1.08) < 1e-12, "the six-millisecond interval is eligible");
+  assert.equal(capacityBudget(20), 2, "the twenty-millisecond interval is eligible");
+  for (const deltaMS of [NaN, Infinity, -Infinity, -1, 0, 5.99, 20.01]) {
+    assert.equal(capacityBudget(deltaMS), 0, `invalid or unsupported frame interval ${deltaMS} gets no budget`);
+  }
+  const capacityCase = (age: number, inFlight: number, current = true, budgetMS = 2) => {
+    let release: (() => void) | undefined;
+    let rendered = 0;
+    let clockMS = now;
+    const r = {
+      onFrameCapacity: (cb: () => void) => { release = cb; },
+      getFrameProgress: () => ({ inFlight, inFlightAt: now }),
+    };
+    capacity(r, () => clockMS, () => current, () => { rendered++; }, budgetMS);
+    assert.equal(typeof release, "function", "capacity wait registers a deterministic release callback");
+    clockMS += age;
+    release!();
+    release!();
+    return rendered;
+  };
+  assert.equal(capacityCase(0, 1), 1, "a fresh release renders once");
+  assert.equal(capacityCase(2, 1), 1, "the inclusive two-millisecond bound renders");
+  assert.equal(capacityCase(2.01, 1), 0, "a late release is ignored");
+  assert.equal(capacityCase(1.79, 1, true, 1.8), 1, "a release under the 1.8ms budget renders");
+  assert.equal(capacityCase(1.81, 1, true, 1.8), 0, "a release over the 1.8ms budget is ignored");
+  assert.equal(capacityCase(2.01, 1, true, 3), 0, "a budget above two milliseconds cannot extend the hard release bound");
+  assert.equal(capacityCase(-1, 1), 0, "a negative age is ignored");
+  assert.equal(capacityCase(0, 1, false), 0, "a stale current predicate is ignored");
+  assert.equal(capacityCase(0, 2), 0, "remaining at the in-flight limit is ignored");
+  let missingRender = 0;
+  capacity({}, () => now, () => true, () => { missingRender++; });
+  assert.equal(missingRender, 0, "missing frame-capacity API does not render");
 });

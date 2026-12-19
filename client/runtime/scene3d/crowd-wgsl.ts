@@ -165,8 +165,11 @@ fn crowdPhase(a: i32, synced: bool, t1: vec4f, t2: vec4f, now: f32, seed: f32, v
   else if (slot == 2u) { color = crowd.v[5].rgb; }
   else if (slot == 3u || slot == 4u) { color = crowdSection(s, 7 + i32(in.look.y)).rgb; }
   out.instanceColor = vec4f(color, 1.0);
-  let flicker = 0.8 + 0.2 * sin(now * 7.0 + seed * 40.0);
-  out.crowdGlow = select(vec4f(0.0), vec4f(color * crowd.v[4].w * flicker, 1.0), slot == 4u);
+  out.crowdGlow = vec4f(0.0);
+  if (slot == 4u) {
+    let flicker = 0.8 + 0.2 * sin(now * 7.0 + seed * 40.0);
+    out.crowdGlow = vec4f(color * crowd.v[4].w * flicker, 1.0);
+  }
   out.clipPos = frame.projMatrix * frame.viewMatrix * world;
   if (hidden) { out.clipPos = vec4f(2.0, 2.0, 2.0, 1.0); }
   return out;

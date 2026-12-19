@@ -176,6 +176,37 @@ test("patched color reaches the render bundle (appearance change)", async (t: Te
   assert.ok(result === "pending" || result === "submitted", "patched object still renders: " + result);
 });
 
+test("scene material objects are fresh ordered snapshots of live state", async (t: TestContext) => {
+  const h = await colorPatchHarness();
+  t.after(() => h.renderer.dispose());
+  const first = h.add(eligibleObject(h.api, "scenery/first"));
+  const second = h.add(eligibleObject(h.api, "scenery/second"));
+  const third = h.add(eligibleObject(h.api, "scenery/third"));
+
+  const snapshot = h.api.sceneStateObjectsWithMaterials(h.state);
+  const anotherSnapshot = h.api.sceneStateObjectsWithMaterials(h.state);
+  assert.notEqual(snapshot, anotherSnapshot, "each read returns a fresh array");
+  assert.deepEqual(snapshot, [first, second, third]);
+  assert.equal(snapshot[0], first, "objects retain their original identity");
+  assert.equal(snapshot[1], second);
+  assert.equal(snapshot[2], third);
+  snapshot.reverse();
+  snapshot.pop();
+  assert.deepEqual(h.api.sceneStateObjectsWithMaterials(h.state), [first, second, third],
+    "changing a returned array does not change state or later snapshots");
+
+  const replacement = eligibleObject(h.api, second.id);
+  h.add(replacement);
+  assert.deepEqual(h.api.sceneStateObjectsWithMaterials(h.state), [first, replacement, third],
+    "replacing an existing key preserves its order and exposes the new object");
+
+  const objects = h.state.objects as unknown as Map<string, SceneObject>;
+  objects.delete(first.id);
+  h.add(first);
+  assert.deepEqual(h.api.sceneStateObjectsWithMaterials(h.state), [replacement, third, first],
+    "deleting and reinserting a key moves it to the end");
+});
+
 test("mixed, empty and invalid-color patches fall back with identical results", async (t: TestContext) => {
   const h = await colorPatchHarness();
   t.after(() => h.renderer.dispose());

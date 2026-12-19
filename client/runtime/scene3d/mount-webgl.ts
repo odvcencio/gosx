@@ -2616,12 +2616,25 @@
       }
     }
     const memberships = records.rigidInstancesByID instanceof Map ? records.rigidInstancesByID : null;
+    // "instanced-only" replaces only the instanced suffix, so skip the
+    // identical ordinary prefix and leave regular declarations/playback alone.
+    const instancedOnly = poseBatches === "instanced-only";
+    let start = 0;
+    if (instancedOnly) {
+      if (!Array.isArray(hydrationModels) || !Array.isArray(state.models) || !memberships ||
+          memberships.size !== models.length - state.models.length) return false;
+      for (let prefixIndex = 0; prefixIndex < state.models.length; prefixIndex++) {
+        if (models[prefixIndex] !== state.models[prefixIndex]) return false;
+      }
+      start = state.models.length;
+    }
     const scope = sceneRigidMembershipScopeKey(state);
     const patches = [];
     const keys = new Set();
-    for (let index = 0; index < models.length; index++) {
+    for (let index = start; index < models.length; index++) {
       const model = models[index];
       const id = sceneRigidMembershipModelID(model);
+      if (instancedOnly && !id) return false;
       if (requested && !requested.has(id)) continue;
       const matrix = sceneModelTransformMatrix(model);
       const template = id && sceneInstancedGLBHydrationTemplates.get(model);

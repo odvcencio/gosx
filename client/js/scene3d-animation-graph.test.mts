@@ -146,13 +146,14 @@ export function encodeFrame(models) {
     }
     u8((m.ik || []).length);
     for (const k of m.ik || []) {
-      const flags = k.rawFlags ?? ((k.target ? 1 : 0) | (k.pole ? 2 : 0) | (k.ground ? 4 : 0) | (k.bone ? 8 : 0) | (k.aim ? 16 : 0));
+      const flags = k.rawFlags ?? ((k.target ? 1 : 0) | (k.pole ? 2 : 0) | (k.ground ? 4 : 0) | (k.bone ? 8 : 0) | (k.aim ? 16 : 0) | (k.capsule ? 64 : 0));
       u8(k.chain); u8(flags); f32(k.weight);
       if (k.target) k.target.forEach(f32);
       if (k.pole) k.pole.forEach(f32);
       if (k.ground) { f32(k.ground.height); (k.ground.normal || [0, 1, 0]).forEach(f32); }
       if (k.bone) { u16(k.bone.model); u8(k.bone.index); (k.bone.offset || [0, 0, 0]).forEach(f32); }
       if (k.aim) { k.aim.normal.forEach(f32); f32(k.aim.weight); }
+      if (k.capsule) { u8(k.capsule[0]); u8(k.capsule[1]); f32(k.capsule[2]); f32(k.capsule[3]); }
     }
     u8((m.look || []).length);
     for (const k of m.look || []) { u8(k.chain); f32(k.weight); k.target.forEach(f32); }
@@ -332,6 +333,118 @@ test("decoder reads root placements and placement-only models from the Go golden
   assert.deepEqual([distant.layerCount, distant.ikCount, distant.lookCount], [0, 0, 0]);
 });
 
+test("decoder and copyModel grow slots lazily and reuse them", () => {
+  const { api } = loadChunk();
+  const decode = api.createDecoder();
+  const frame = (model) => decode(encodeFrame([{ id: "slots", ...model }])).models[0];
+  const sample = (name, time, weight) => ({ name, time, weight, loop: false });
+  const refs = (model) => [
+    model.layers, ...model.layers.flatMap((layer) => [layer, layer.samples, ...layer.samples]),
+    model.ik, ...model.ik.flatMap((item) => [item, item.target, item.pole]),
+    model.look, ...model.look.flatMap((item) => [item, item.target]),
+    model.overrides, ...model.overrides.flatMap((item) => [item, item.t, item.r]),
+  ];
+  const sameRefs = (models, saved, count = Infinity) => models.forEach((model, i) =>
+    refs(model).slice(0, count).forEach((value, j) => assert.strictEqual(value, saved[i][j])));
+  const distinctRefs = (left, right) => refs(left).forEach((value, i) => assert.notStrictEqual(value, refs(right)[i]));
+  const initial = frame(base([sample("A", 0.1, 1)]));
+  let copied = api.copyModel(null, initial);
+  for (const model of [initial, copied]) {
+    assert.equal(model.layers.length, 1);
+    assert.equal(model.layers[0].samples.length, 1);
+    assert.equal(model.ik.length, 0);
+    assert.equal(model.look.length, 0);
+    assert.equal(model.overrides.length, 0);
+  }
+  assert.notStrictEqual(copied.layers, initial.layers);
+  assert.notStrictEqual(copied.layers[0].samples[0], initial.layers[0].samples[0]);
+
+  let decoded = frame({
+    layers: [
+      { weight: 0.6, samples: [sample("B", 0.2, 0.7), sample("C", 0.3, 0.3)] },
+      { weight: 0.4, samples: [sample("D", 0.4, 1)] },
+    ],
+    ik: [{ chain: 0, weight: 0.8, target: [1, 2, 3], pole: [4, 5, 6] }],
+    look: [{ chain: 0, weight: 0.75, target: [10, 11, 12] }],
+    overrides: [{ bone: "Hand", weight: 0.5, translation: [1, 2, 3], rotation: [0, 0, 0, 1], worldSpace: true }],
+  });
+  copied = api.copyModel(copied, decoded);
+  const models = [decoded, copied];
+  for (const model of models) {
+    assert.equal(model.layerCount, 2);
+    assert.equal(model.layers.length, 2);
+    assert.deepEqual(Array.from(model.layers, (layer) => layer.count), [2, 1]);
+    assert.deepEqual(Array.from(model.layers, (layer) => layer.samples.length), [2, 1]);
+    assert.equal(model.ikCount, 1);
+    assert.equal(model.ik.length, 1);
+    assert.equal(model.lookCount, 1);
+    assert.equal(model.look.length, 1);
+    assert.equal(model.overrides.length, 1);
+  }
+  distinctRefs(decoded, copied);
+  const grownRefs = models.map(refs);
+  assert.notStrictEqual(copied.layers[1], decoded.layers[1]);
+  assert.notStrictEqual(copied.layers[1].samples[0], decoded.layers[1].samples[0]);
+  assert.notStrictEqual(copied.ik[0].target, decoded.ik[0].target);
+  assert.notStrictEqual(copied.look[0].target, decoded.look[0].target);
+  assert.notStrictEqual(copied.overrides[0].t, decoded.overrides[0].t);
+  assert.deepEqual(Array.from(copied.ik[0].target), [1, 2, 3]);
+  assert.deepEqual(Array.from(copied.look[0].target), [10, 11, 12]);
+
+  decoded = frame(base([sample("E", 0.9, 1)]));
+  copied = api.copyModel(copied, decoded);
+  for (const model of [decoded, copied]) {
+    assert.equal(model.layerCount, 1);
+    assert.equal(model.layers.length, 2);
+    assert.equal(model.layers[0].count, 1);
+    assert.equal(model.layers[0].samples.length, 2);
+    assert.equal(model.ikCount, 0);
+    assert.equal(model.ik.length, 1);
+    assert.equal(model.lookCount, 0);
+    assert.equal(model.look.length, 1);
+    assert.equal(model.overrideCount, 0);
+    assert.equal(model.overrides.length, 1);
+    assert.equal(model.layers[0].samples[0].name, "E");
+  }
+  sameRefs([decoded, copied], grownRefs);
+  decoded = frame({
+    layers: [
+      { weight: 0.25, samples: [sample("F", 0.6, 0.25), sample("G", 0.7, 0.75)] },
+      { weight: 0.75, samples: [sample("H", 0.8, 1)] },
+    ],
+    ik: [{ chain: 0, weight: 0.25, target: [-1, -2, -3], pole: [-4, -5, -6] }],
+    look: [{ chain: 0, weight: 0.25, target: [-10, -11, -12] }],
+    overrides: [{ bone: "Foot", weight: 0.75, translation: [-1, -2, -3], rotation: [0, 0.5, 0, 0.5] }],
+  });
+  copied = api.copyModel(copied, decoded);
+  sameRefs([decoded, copied], grownRefs);
+  for (const model of [decoded, copied]) {
+    assert.equal(model.layerCount, 2);
+    assert.deepEqual(Array.from(model.layers, (layer) => layer.count), [2, 1]);
+    assert.equal(model.ikCount, 1);
+    assert.equal(model.lookCount, 1);
+    assert.equal(model.overrides.length, 1);
+    assert.equal(model.layers[0].samples[0].name, "F");
+    assert.deepEqual(Array.from(model.ik[0].target), [-1, -2, -3]);
+    assert.deepEqual(Array.from(model.look[0].target), [-10, -11, -12]);
+    assert.equal(model.overrides[0].bone, "Foot");
+    assert.deepEqual(Array.from(model.overrides[0].t), [-1, -2, -3]);
+  }
+  decoded = frame({
+    layers: Array.from({ length: 16 }, (_, i) => ({ weight: 1, samples: [sample(`L${i}`, i / 16, 1)] })),
+    ik: Array.from({ length: 8 }, (_, chain) => ({ chain, weight: 1 })),
+  });
+  copied = api.copyModel(copied, decoded);
+  for (const model of [decoded, copied]) {
+    assert.equal(model.layerCount, 16);
+    assert.equal(model.layers.length, 16);
+    assert.equal(model.ikCount, 8);
+    assert.equal(model.ik.length, 8);
+  }
+  assert.throws(() => frame({ layers: Array.from({ length: 17 }, () => ({ weight: 1, samples: [] })) }), /too many animation graph layers/);
+  assert.throws(() => frame({ layers: [], ik: Array.from({ length: 9 }, (_, chain) => ({ chain, weight: 1 })) }), /too many animation graph IK/);
+});
+
 test("decoder rejects malformed frames", () => {
   const { api } = loadChunk();
   const decode = api.createDecoder();
@@ -350,12 +463,17 @@ test("decoder rejects malformed frames", () => {
   assert.equal(sixteen.models[0].layerCount, 16);
   assert.throws(() => decode(encodeFrame([{ id: "a", layers: Array.from({ length: 17 }, () => ({ weight: 1, samples: [] })) }])), /too many animation graph layers/);
   assert.throws(() => decode(encodeFrame([{ id: "a", ...base([{ name: "Bob", time: -1, weight: 1 }]) }])), /invalid animation graph sample/);
-  // IK flags use bits 0 to 4 (4 is the palm aim); bit 5 is not defined.
+  // IK flags use bits 0 to 4 (4 is the palm aim), bit 5 solves after bone overrides, and bit 6 is capsule clearance.
   const aimed = decode(encodeFrame([{ id: "a", ...base([], { ik: [{ chain: 0, weight: 1, target: [0, 1, 0], aim: { normal: [0, 1, 0], weight: 0.5 } }] }) }]));
   assert.equal(aimed.models[0].ik[0].flags, 17);
   assert.deepEqual(Array.from(aimed.models[0].ik[0].aim), [0, 1, 0, 0.5]);
   assert.throws(() => decode(encodeFrame([{ id: "a", ...base([], { ik: [{ chain: 0, weight: 1, rawFlags: 32 }] }) }])), /invalid animation graph IK entry/);
   assert.throws(() => decode(encodeFrame([{ id: "a", ...base([], { ik: [{ chain: 0, weight: 1, rawFlags: 16 }] }) }])), /truncated|trailing|invalid/);
+  assert.throws(() => decode(encodeFrame([{ id: "a", ...base([], { ik: [{ chain: 0, weight: 1, rawFlags: 64 }] }) }])), /invalid animation graph IK entry/);
+  assert.throws(() => decode(encodeFrame([{ id: "a", ...base([], { ik: [{ chain: 0, weight: 1, bone: { model: 1, index: 0 }, capsule: [0, 0, 0.5, 0] }] }) }, { id: "b", ...base([]) }])), /invalid animation graph IK/);
+  assert.throws(() => decode(encodeFrame([{ id: "a", ...base([], { ik: [{ chain: 0, weight: 1, bone: { model: 1, index: 0 }, capsule: [0, 0, 1.1, 0.1] }] }) }, { id: "b", ...base([]) }])), /invalid animation graph IK/);
+  assert.throws(() => decode(encodeFrame([{ id: "a", ...base([], { ik: [{ chain: 0, weight: 1, bone: { model: 1, index: 0 }, capsule: [0, 0, 1, -0.1] }] }) }, { id: "b", ...base([]) }])), /invalid animation graph IK/);
+  assert.throws(() => decode(encodeFrame([{ id: "a", ...base([], { ik: [{ chain: 0, weight: 1, bone: { model: 1, index: 0 }, capsule: [255, 0, 1, 0.1] }] }) }, { id: "b", ...base([]) }])), /invalid animation graph IK/);
 });
 
 test("single sample poses the rig and resolves Blender action names", () => {
@@ -408,6 +526,22 @@ test("an additive layer inside its mask adds rotation to the base pose", () => {
   near([h[0] - s[0], h[1] - s[1], h[2] - s[2]], [z * Math.SQRT1_2, y, z * Math.SQRT1_2], 1e-5, "half lean");
 });
 
+test("a zero-mask channel is not sampled while fractional mask channels still evaluate", () => {
+  const { api } = loadChunk();
+  const rig = {
+    ...RIG,
+    masks: [{ ...RIG.masks[0], weights: { hips: 0, spine: 0.5 } }],
+    layers: [{ ...RIG.layers[0], mask: 0 }],
+  };
+  const { m, holder } = setup(api, base([{ name: "Bob", time: 1, weight: 1 }]), { rig });
+  const hips = m.clips.list[0].channels.find(ch => ch.node === 1);
+  Object.defineProperty(hips, "times", { get() { throw new Error("zero-mask channel was sampled"); } });
+
+  api.evaluate(m, holder);
+  assert.equal(m.flags[1], 0, "excluded hips channel does not mark pose scratch");
+  assert.ok(m.flags[8] & 2, "fractionally masked spine channel is still evaluated");
+});
+
 test("an override layer only touches bones inside its mask", () => {
   const { api } = loadChunk();
   const rig = { ...RIG, layers: [RIG.layers[0], { ...RIG.layers[1], additive: false }] };
@@ -444,6 +578,25 @@ test("two-bone IK reaches the target, keeps bone lengths, and bends toward the p
   const hip = pos(third.m, 2), foot = pos(third.m, 4);
   near(dist(hip, foot), l1 + l2, 1e-3, "fully extended");
   near((foot[2] - hip[2]) / dist(hip, foot), 1, 1e-3, "pointing at the target");
+});
+
+test("two-bone IK fades pole influence when requested", () => {
+  const { api } = loadChunk();
+  const { m, holder } = setup(api, base([]));
+  api.evaluate(m, holder);
+  const target = [0.1, 0.55, 0.3];
+  api.solveTwoBone(m, 2, 3, 4, 0.1, 0.55, 0.3, new Float64Array([1, 1, 0]), 1);
+  const bentKnee = pos(m, 3);
+  const end = pos(m, 4);
+
+  const pole = new Float64Array([0.1, 0.6, -2]);
+  api.solveTwoBone(m, 2, 3, 4, ...target, pole, 0.001, 0, true);
+  assert.ok(dist(pos(m, 3), bentKnee) < 0.003, "low weight preserves the original knee");
+  near(pos(m, 4), end, 1e-5, "foot remains at the same target");
+
+  api.solveTwoBone(m, 2, 3, 4, ...target, pole, 1, 0, true);
+  assert.ok(dist(pos(m, 3), bentKnee) > 0.10, "full weight moves the knee toward the pole");
+  near(pos(m, 4), end, 1e-5, "foot remains at the same target");
 });
 
 test("foot placement lifts a foot onto higher ground and drops the pelvis for lower ground", () => {
@@ -978,6 +1131,81 @@ test("IK reaches a bone of another model posed in the same frame", () => {
   // a's spine sits at (0, 1.1, 0); the target is 0.1 in front: (0, 1.1, 0.1).
   near(out.subarray(9, 12), [0, 1.1, 0.1], 1e-6, "resolved target");
   near(out.subarray(6, 9), [0, 1.1, 0.1], 1e-5, "b's foot reached it");
+
+  const clearanceFrame = encodeFrame([
+    { id: "b", rigHash: 7, ...base([], { ik: [{ chain: 0, weight: 1, bone: { model: 1, index: spine, offset: [0, 0, 0.1] }, capsule: [spine, spine, 1, 0.18] }] }) },
+    { id: "a", rigHash: 7, ...base([]) },
+  ]);
+  assert.equal(scene3d.dispatchAnimationFrame("scene", clearanceFrame).applied, true);
+  scene3d.animationFeedback("scene", "b", out);
+  assert.ok(Math.hypot(out[6], out[7] - 1.1, out[8]) >= 0.179, "b's foot clears a's spine capsule");
+  near(out.subarray(6, 9), [0, 1.1, 0.18], 0.0001, "reach stops on the nearest surface without jumping back toward the hip");
+
+  const lateFadeFrame = encodeFrame([
+    { id: "b", rigHash: 7, ...base([], { ik: [{ chain: 0, weight: 0.8, rawFlags: 104, bone: { model: 1, index: spine, offset: [-0.1, 0.4, 0] }, capsule: [spine, api.bones.indexOf("head"), 0.65, 0.18] }] }), overrides: [{ bone: "leftLowerLeg", rotation: [0, 0, 0, 1], weight: 1 }] },
+    { id: "a", rigHash: 7, ...base([]) },
+  ]);
+  assert.equal(scene3d.dispatchAnimationFrame("scene", lateFadeFrame).applied, true);
+  scene3d.animationFeedback("scene", "b", out);
+  // Retract [0, 1.22, 0] toward root [0.4, 1, 0] until x = 0.18.
+  near(out.subarray(6, 9), [0.18, 1 + (1 - 0.18 / 0.4) * 0.22, 0], 0.002, "late-fade reach retracts toward the chain root");
+  const segmentDistance = Math.hypot(out[6], Math.max(1.1 - out[7], 0, out[7] - 1.425), out[8]);
+  near([segmentDistance], [0.18], 0.002, "late-fade foot reaches capsule surface without overshooting");
+
+  const midJointBatch = new Float64Array(512);
+  assert.equal(scene3d.dispatchAnimationFrame("scene", lateFadeFrame, midJointBatch, true).applied, true);
+  scene3d.animationFeedback("scene", "b", out);
+  const midJointRecordB = 5;
+  const midJointChains = midJointBatch[midJointRecordB + 1];
+  const midJointLooks = midJointBatch[midJointRecordB + 2];
+  const midJointLegacyLength = 3 + 9 * midJointChains + 6 * midJointLooks + 4;
+  assert.equal(midJointBatch[4], midJointLegacyLength + 1 + 3 * midJointChains);
+  assert.equal((midJointBatch[midJointRecordB + midJointLegacyLength] & 1) === 1, true, "mid-joint mask enables chain 0");
+  const midJointWorld = midJointBatch.subarray(midJointRecordB + midJointLegacyLength + 1, midJointRecordB + midJointLegacyLength + 4);
+  near([Math.hypot(midJointWorld[0] - 0.4, midJointWorld[1] - 1, midJointWorld[2])], [0.45], 0.003, "middle joint is 0.45 from the upper leg");
+  near([Math.hypot(midJointWorld[0] - out[6], midJointWorld[1] - out[7], midJointWorld[2] - out[8])], [0.45], 0.003, "middle joint is 0.45 from the solved foot");
+  assert.equal(midJointBatch[5 + midJointBatch[4]], midJointLegacyLength, "second model has no mid-joint override");
+
+  scene3d.dispatchAnimationFrame("scene", lateFadeFrame, midJointBatch);
+  assert.equal(midJointBatch[4], midJointLegacyLength, "legacy dispatch omits mid-joint data");
+
+  const lateFadeOffAxisFrame = encodeFrame([
+    { id: "b", rigHash: 7, ...base([], { ik: [{ chain: 0, weight: 0.8, rawFlags: 104, bone: { model: 1, index: spine, offset: [-0.1, 0.4, 0.125] }, capsule: [spine, api.bones.indexOf("head"), 0.65, 0.18] }] }), overrides: [{ bone: "leftLowerLeg", rotation: [0, 0, 0, 1], weight: 1 }] },
+    { id: "a", rigHash: 7, ...base([]) },
+  ]);
+  assert.equal(scene3d.dispatchAnimationFrame("scene", lateFadeOffAxisFrame).applied, true);
+  scene3d.animationFeedback("scene", "b", out);
+  // The blended endpoint [0, 1.22, 0.10] projects to the nearest radial surface.
+  near(out.subarray(6, 9), [0, 1.22, 0.18], 0.0001, "late-fade off-axis reach projects to nearest capsule surface");
+
+  for (const radius of [0.35, 0.2]) {
+    const collisionOnlyFrame = encodeFrame([
+      { id: "b", rigHash: 7, ...base([], { ik: [{ chain: 0, weight: 0, rawFlags: 104, bone: { model: 1, index: spine, offset: [-0.1, 0.4, 0] }, capsule: [api.bones.indexOf("leftFoot"), api.bones.indexOf("leftFoot"), 1, radius] }] }), overrides: [{ bone: "leftLowerLeg", rotation: [0, 0, 0, 1], weight: 1 }] },
+      { id: "a", rigHash: 7, ...base([]) },
+    ]);
+    assert.equal(scene3d.dispatchAnimationFrame("scene", collisionOnlyFrame).applied, true);
+    scene3d.animationFeedback("scene", "b", out);
+    if (radius === 0.35) {
+      // Collision-only clearance moves b's animated foot from [0.4, 0.1, 0] to the near surface at x = 0.45, without seeking the spine.
+      near(out.subarray(6, 9), [0.45, 0.1, 0], 0.002, "collision-only foot clears a's left-foot capsule");
+    } else {
+      near(out.subarray(6, 9), [0.4, 0.1, 0], 0.0001, "collision-only foot stays animated when already clear");
+    }
+  }
+
+  const nearStraightClearanceFrame = encodeFrame([
+    { id: "b", rigHash: 7, ...base([], { ik: [{ chain: 0, weight: 1, bone: { model: 1, index: api.bones.indexOf("head"), offset: [-0.34, -0.1, 0.125] }, capsule: [api.bones.indexOf("head"), api.bones.indexOf("head"), 1, 0.45] }] }) },
+    { id: "a", rigHash: 7, ...base([]) },
+  ]);
+  assert.equal(scene3d.dispatchAnimationFrame("scene", nearStraightClearanceFrame).applied, true);
+  scene3d.animationFeedback("scene", "b", out);
+  assert.ok(Math.hypot(out[6], out[7] - 1.6, out[8]) >= 0.449, "near-straight foot clears a's head capsule");
+  assert.ok(Math.hypot(out[6] - 0.4, out[7] - 1, out[8]) >= 0.899, "near-straight foot slides sideways while maintaining reach");
+
+  assert.equal(scene3d.dispatchAnimationFrame("scene", frame).applied, true);
+  scene3d.animationFeedback("scene", "b", out);
+  near(out.subarray(6, 9), [0, 1.1, 0.1], 1e-5, "original solution restored");
+
   // A target model outside the frame is rejected by the decoder.
   assert.match(scene3d.dispatchAnimationFrame("scene", encodeFrame([{ id: "b", rigHash: 7, ...base([], { ik: [{ chain: 0, weight: 1, bone: { model: 3, index: spine } }] }) }])).reason, /target model/);
 });

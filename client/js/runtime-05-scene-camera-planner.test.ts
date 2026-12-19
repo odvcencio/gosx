@@ -24,6 +24,37 @@ const {
   makeSceneApiEnv,
 } = require("./runtime-test-harness.ts");
 
+test("bootstrap Scene3D bounds culling respects camera horizontal aspect", async () => {
+  const api = await makeSceneApiEnv();
+  const camera: Record<string, number> = { x: 0, y: 0, z: 0, fov: 90, near: 0.05, far: 128, _gosxCullAspect: 2 };
+  const bounds = (minX: number, maxX: number, minY = 0, maxY = 1) => ({
+    minX,
+    minY,
+    minZ: -11,
+    maxX,
+    maxY,
+    maxZ: -10,
+  });
+
+  assert.equal(api.sceneBoundsViewCulled(bounds(25, 26), camera, {}), true);
+  assert.equal(api.sceneBoundsViewCulled(bounds(-26, -25), camera, {}), true);
+  assert.equal(api.sceneBoundsViewCulled(bounds(19, 26), camera, {}), false);
+  assert.equal(api.sceneBoundsViewCulled(bounds(0, 1, 13, 14), camera, {}), true);
+
+  camera._gosxCullAspect = 3;
+  assert.equal(api.sceneBoundsViewCulled(bounds(25, 26), camera, {}), false);
+  delete camera._gosxCullAspect;
+  assert.equal(api.sceneBoundsViewCulled(bounds(25, 26), camera, {}), false);
+  camera._gosxCullAspect = 2;
+  assert.equal(api.sceneBoundsViewCulled(bounds(25, 26), camera, { castShadow: true }), false);
+  assert.equal(api.sceneBoundsViewCulled(bounds(25, 26), { ...camera, kind: "orthographic" }, {}), false);
+  assert.equal(api.sceneBoundsViewCulled(bounds(25, 26), camera, { skin: {} }), false);
+
+  camera.rotationY = Math.PI / 2;
+  assert.equal(api.sceneBoundsViewCulled(bounds(-11, -10), camera, {}), false);
+  assert.equal(api.sceneBoundsViewCulled(bounds(10, 11), camera, {}), true);
+});
+
 test("bootstrap Scene3D bounds depth uses PBR camera forward depth", async () => {
   const api = await makeSceneApiEnv();
   const camera = { x: 0, y: 0, z: 500, fov: 72, near: 0.05, far: 2000 };

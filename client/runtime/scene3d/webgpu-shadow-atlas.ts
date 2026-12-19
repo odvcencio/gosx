@@ -294,11 +294,18 @@ function wgpuPackShadowAtlasUniforms(plan: any, buffer?: ArrayBuffer): ArrayBuff
   return out;
 }
 
+function wgpuSameAtlasUniforms(a: Uint32Array, b: Uint32Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = SCENE_WEBGPU_SHADOW_ATLAS_DEFAULT_SIZE) {
   let tex: any = null, view: any = null, rView: any = null, allocSize = 0, uBuf: any = null, init = false, clearPipe: any = null;
-  const scratchU = new ArrayBuffer(6672);
+  const scratchU = new ArrayBuffer(6672), scratchU32 = new Uint32Array(scratchU), uploadedU32 = new Uint32Array(scratchU32.length);
+  let uniformUploadDirty = true;
   let tileCache: Record<string, string> = {}, lastStats = { totalTiles: 0, renderedTiles: 0, cachedTiles: 0 };
-  const resetCache = () => { init = false; tileCache = {}; };
+  const resetCache = () => { init = false; tileCache = {}; uniformUploadDirty = true; };
   function ensureAtlas(size: number) {
     const limit = (device.limits && device.limits.maxTextureDimension2D) || 8192;
     const want = wgpuNormalizeShadowAtlasSize(Math.min(limit, maxSize, size));
@@ -319,7 +326,13 @@ function wgpuCreateShadowAtlasRenderer(device: any, maxSize: number = SCENE_WEBG
     ensureAtlas,
     renderView: () => rView, atlasView: () => view, atlasSize: () => allocSize,
     uniformBuffer: () => uBuf || (uBuf = device.createBuffer({ label: "gosx-shadow-atlas-uniforms", size: 6672, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })),
-    uploadPlan: function(plan: any) { wgpuPackShadowAtlasUniforms(plan, scratchU); device.queue.writeBuffer(this.uniformBuffer(), 0, scratchU); },
+    uploadPlan: function(plan: any) {
+      wgpuPackShadowAtlasUniforms(plan, scratchU);
+      if (!uniformUploadDirty && wgpuSameAtlasUniforms(scratchU32, uploadedU32)) return;
+      device.queue.writeBuffer(this.uniformBuffer(), 0, scratchU);
+      uploadedU32.set(scratchU32);
+      uniformUploadDirty = false;
+    },
     renderTiles: function(encoder: any, plan: any, renderTileFn: (tile: any, atlasView: any, index: number) => void, opts?: { staticHash?: string; dynamicHash?: string; hasDynamicCasters?: boolean }) {
       const tiles = plan && plan.tiles;
       if (!encoder || !tiles || !tiles.length) return 0;

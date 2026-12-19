@@ -131,7 +131,11 @@
       const shown = list[a] && !list[a].hidden && host._gearPieces[list[a].name];
       if (shown) for (let p = 0; p < shown.length; p += 1) pieces.push(shown[p]);
     }
-    api.mergeGear(host._morphAnim, pieces);
+    const entry = host._morphAnim, previous = entry.tail;
+    // Visibility of separate accessories never changes the immutable tail. The
+    // first merge, changed order/count or revised/mutable pieces still go through.
+    if (entry.body && Array.isArray(previous) && pieces.length === previous.length && pieces.every((piece, index) => piece === previous[index] && piece?.immutable === true && piece.revision === 0)) return;
+    api.mergeGear(entry, pieces);
   }
 
   // True when object is an attachment its model hides.

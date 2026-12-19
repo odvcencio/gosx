@@ -1074,6 +1074,8 @@ fn gdDepthAt(p: vec2u) -> f32 {
       // records, resets the indirect args and culls the camera view. frame:
       // { viewProjection, camera, width, height, sampleCount, targetFormat,
       // materials, opaque } where opaque is the renderer's opaque instanced list.
+      // Optional frame.cullEncoder must be separate from the stamped main
+      // encoder and submitted by the caller before the main encoder.
       beginFrame: function(bundle: any, encoder: any, frame: any) {
         frameSerial += 1;
         counters.dispatches = 0;
@@ -1161,11 +1163,12 @@ fn gdDepthAt(p: vec2u) -> f32 {
         lightDispatched = [0, 0];
         active = true;
         reason = occlusion.thisFrame ? "occlusion" : "frustum";
-        var cullEnc = typeof device.createCommandEncoder === "function"
+        const sharedCull = !occlusion.thisFrame && frame.cullEncoder && frame.cullEncoder !== encoder ? frame.cullEncoder : null;
+        var cullEnc = sharedCull || (typeof device.createCommandEncoder === "function"
           ? device.createCommandEncoder({ label: "gosx-gpu-driven-cull" })
-          : encoder;
+          : encoder);
         dispatchCull(cullEnc, 0);
-        if (cullEnc !== encoder && device.queue && typeof device.queue.submit === "function") {
+        if (!sharedCull && cullEnc !== encoder && device.queue && typeof device.queue.submit === "function") {
           device.queue.submit([cullEnc.finish()]);
         }
         return true;
@@ -1195,8 +1198,10 @@ fn gdDepthAt(p: vec2u) -> f32 {
 
       // lightView culls every shadow caster for one shadow light. Call it
       // before the light's shadow pass. With shadow culling off the planes
-      // accept everything, so casters still draw from one list.
-      lightView: function(encoder: any, lightMatrix: any, lightSlot: any) {
+      // accept everything, so casters still draw from one list. An optional
+      // cullEncoder must be separate from the stamped main encoder and is
+      // submitted by the caller before the main encoder.
+      lightView: function(encoder: any, lightMatrix: any, lightSlot: any, cullEncoder?: any) {
         if (!active || !lightMatrix) return false;
         var light = lightSlot === 1 ? 1 : 0;
         var v = 2 + light;
@@ -1204,11 +1209,12 @@ fn gdDepthAt(p: vec2u) -> f32 {
           viewProj: lightMatrix, passAll: !config.shadowCulling, width: target.width, height: target.height,
           eye: null, total: total, slot: v, phase: 2, levels: null,
         });
-        var lightEnc = typeof device.createCommandEncoder === "function"
+        const sharedCull = !occlusion.thisFrame && cullEncoder && cullEncoder !== encoder ? cullEncoder : null;
+        var lightEnc = sharedCull || (typeof device.createCommandEncoder === "function"
           ? device.createCommandEncoder({ label: "gosx-gpu-driven-cull" })
-          : encoder;
+          : encoder);
         dispatchCull(lightEnc, v);
-        if (lightEnc !== encoder && device.queue && typeof device.queue.submit === "function") {
+        if (!sharedCull && lightEnc !== encoder && device.queue && typeof device.queue.submit === "function") {
           device.queue.submit([lightEnc.finish()]);
         }
         lightDispatched[light] = frameSerial;

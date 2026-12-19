@@ -553,8 +553,10 @@ type decodedIK struct {
 	Bone   int
 	Offset [3]float32
 	// EndNormal and EndWeight are the palm aim (flags bit 4).
-	EndNormal [3]float32
-	EndWeight float32
+	EndNormal                      [3]float32
+	EndWeight                      float32
+	CapsuleFrom, CapsuleTo         int
+	CapsuleFraction, CapsuleRadius float32
 }
 
 type decodedLook struct {
@@ -620,10 +622,35 @@ func decodeFrame(t *testing.T, b []byte) decodedFrame {
 				ik.EndNormal = [3]float32{f32(), f32(), f32()}
 				ik.EndWeight = f32()
 			}
+			if ik.Flags&64 != 0 {
+				ik.CapsuleFrom, ik.CapsuleTo = int(u8()), int(u8())
+				ik.CapsuleFraction, ik.CapsuleRadius = f32(), f32()
+			}
 			model.IK = append(model.IK, ik)
 		}
 		for k := u8(); k > 0; k-- {
 			model.Look = append(model.Look, decodedLook{Chain: int(u8()), Weight: f32(), Target: [3]float32{f32(), f32(), f32()}})
+		}
+		if model.Flags&frameFlagBoneOverrides != 0 {
+			for k := u8(); k > 0; k-- {
+				bone := u16()
+				if bone >= len(names) {
+					t.Fatalf("bone override reference %d out of range for %d names", bone, len(names))
+				}
+				opFlags := u8()
+				_ = f32() // weight
+				if opFlags&1 != 0 {
+					f32()
+					f32()
+					f32()
+				}
+				if opFlags&2 != 0 {
+					f32()
+					f32()
+					f32()
+					f32()
+				}
+			}
 		}
 		f.Models = append(f.Models, model)
 	}
@@ -727,6 +754,48 @@ func TestFeedbackDecoding(t *testing.T) {
 	}
 	if f.DecodeFeedback(vals[:10]) || f.Valid {
 		t.Fatal("short feedback accepted")
+	}
+}
+
+func TestSolvedMidFeedback(t *testing.T) {
+	legacy := []float64{
+		7, 2, 0,
+		1, 2, 3, 4, 5, 6, 7, 8, 9,
+		10, 11, 12, 13, 14, 15, 16, 17, 18,
+		0, 0, 0, 42,
+	}
+	extended := append(append([]float64(nil), legacy...),
+		2, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5,
+	)
+
+	var f Feedback
+	if !f.DecodeFeedback(extended) {
+		t.Fatal("valid extended feedback rejected")
+	}
+	if mid, ok := f.SolvedMid(1); !ok || mid != [3]float64{4.5, 5.5, 6.5} {
+		t.Fatalf("SolvedMid(1) = %v, %t; want [4.5 5.5 6.5], true", mid, ok)
+	}
+	if _, ok := f.SolvedMid(0); ok {
+		t.Fatal("SolvedMid(0) reported an unsolved midpoint")
+	}
+	if _, ok := f.SolvedMid(-1); ok {
+		t.Fatal("SolvedMid(-1) reported a midpoint")
+	}
+	if _, ok := f.SolvedMid(2); ok {
+		t.Fatal("SolvedMid(2) reported a midpoint")
+	}
+
+	if !f.DecodeFeedback(legacy) {
+		t.Fatal("valid legacy feedback rejected")
+	}
+	if _, ok := f.SolvedMid(1); ok {
+		t.Fatal("legacy feedback retained an extended midpoint")
+	}
+
+	truncated := append(append([]float64(nil), legacy...), 2, 1, 2, 3, 4, 5)
+	f.DecodeFeedback(truncated)
+	if _, ok := f.SolvedMid(1); ok {
+		t.Fatal("truncated midpoint tail was reported")
 	}
 }
 

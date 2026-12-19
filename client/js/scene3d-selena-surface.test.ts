@@ -240,6 +240,290 @@ test("WebGL picks the surface program, waits for it, and uploads prefixed params
   c.sceneWebGLUploadSelenaSurface(upload, { uniforms: {} }, material, () => { throw new Error("a non-surface program uploads nothing"); });
 });
 
+test("WebGPU surface alpha cutoff is an explicit fragment variant", (t) => {
+  const c = rendererContext("webgpu");
+  const base = vm.runInContext("WGSL_PBR_FRAGMENT", c);
+  c.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
+  c.GPUBufferUsage = { UNIFORM: 64, COPY_DST: 8 };
+  const device = {
+    createBuffer: (desc) => ({ desc, destroyed: false, destroy() { this.destroyed = true; } }),
+    createBindGroupLayout: (desc) => ({ desc }), createPipelineLayout: (desc) => ({ desc }),
+    createShaderModule: (desc) => ({ desc }), createBindGroup: (desc) => ({ desc }),
+  };
+  const resources = c.sceneWebGPUSelenaSurfaceResources();
+  const material = surfaceMaterial();
+  const variant = (source) => c.sceneWebGPUSelenaSurfaceVariant(device, resources, material, "frame", "material", source);
+
+  const defaultVariant = variant(base);
+  const defaultCode = defaultVariant.fragment.desc.code;
+  const alphaCheck = "if (alphaEnabled && coverage < cutoff) { discard; }";
+  assert.ok(!defaultCode.includes(alphaCheck));
+
+  material.alphaCutoff = 0;
+  const explicitZero = variant(base);
+  const explicitCode = explicitZero.fragment.desc.code;
+  assert.notEqual(explicitCode, defaultCode);
+  assert.ok(explicitCode.includes(alphaCheck));
+
+  material.alphaCutoff = 0.5;
+  const explicitHalf = variant(base);
+  assert.strictEqual(explicitHalf, explicitZero, "explicit alpha cutoff values share a fragment variant");
+  assert.equal(explicitHalf.fragment.desc.code, explicitCode);
+
+  delete material.alphaCutoff;
+  const zeroSlotDefault = c.sceneWebGPUSelenaSurfaceVariantLookup(device, resources, material, ["frame", "material"], { fragment: base, vertex: "", instanced: "" }, false, true);
+  const zeroSlotDefaultCode = zeroSlotDefault.fragment.desc.code;
+  assert.ok(!zeroSlotDefaultCode.includes("discard"));
+  assert.ok(defaultCode.includes("gosxObject.cut[1]"), "default variant retains cutaway handling");
+  assert.strictEqual(variant(base), defaultVariant, "removing the alpha cutoff returns the original variant");
+
+  material.alphaCutoff = 0.5;
+  const zeroSlotHalf = c.sceneWebGPUSelenaSurfaceVariantLookup(device, resources, material, ["frame", "material"], { fragment: base, vertex: "", instanced: "" }, false, true);
+  const zeroSlotHalfCode = zeroSlotHalf.fragment.desc.code;
+  assert.ok(zeroSlotHalfCode.includes(alphaCheck));
+  assert.ok(!zeroSlotHalfCode.includes("gosxObject.cut[1]"));
+
+  validate(t, "naga", [], defaultCode, ".wgsl");
+  validate(t, "naga", [], explicitCode, ".wgsl");
+  validate(t, "naga", [], zeroSlotDefaultCode, ".wgsl");
+  validate(t, "naga", [], zeroSlotHalfCode, ".wgsl");
+});
+
+test("WebGPU surface variants simplify lobes only when anisotropy and iridescence are unused", () => {
+  const c = rendererContext("webgpu");
+  const base = vm.runInContext("WGSL_PBR_FRAGMENT", c);
+  c.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
+  c.GPUBufferUsage = { UNIFORM: 64, COPY_DST: 8 };
+  const device = {
+    createBuffer: (desc) => ({ desc, destroyed: false, destroy() { this.destroyed = true; } }),
+    createBindGroupLayout: (desc) => ({ desc }), createPipelineLayout: (desc) => ({ desc }),
+    createShaderModule: (desc) => ({ desc }), createBindGroup: (desc) => ({ desc }),
+  };
+  const resources = c.sceneWebGPUSelenaSurfaceResources();
+  const material = surfaceMaterial();
+  const variant = () => c.sceneWebGPUSelenaSurfaceVariant(device, resources, material, "frame", "material", base);
+  const simplified = "const gosxUseAnisotropy: bool = false;";
+
+  const original = variant();
+  assert.ok(original.fragment.desc.code.includes(simplified), "v1's explicit outputs simplify unused lobes");
+  assert.ok(original.fragment.desc.code.includes("let iridescence = clamp(0.0, 0.0, 1.0)"), "the simplified variant specializes unused iridescence");
+  material.iridescence = 0.4;
+  const generic = variant();
+  assert.ok(generic.fragment.desc.code.includes("let iridescence = clamp(material.iridescence, 0.0, 1.0)"), "the generic variant reads material iridescence");
+  delete material.iridescence;
+  material.anisotropy = 0;
+  material.iridescence = 0;
+  assert.strictEqual(variant(), original, "zero-valued surface scalars share the simplified cache entry");
+  delete material.anisotropy;
+  delete material.iridescence;
+  for (const [field, value] of [["anisotropy", 0.4], ["iridescence", 0.4]]) {
+    material[field] = value;
+    assert.ok(!variant().fragment.desc.code.includes(simplified), field + " keeps general lobes");
+    material[field] = 0;
+    assert.strictEqual(variant(), original, field + " returning to zero reuses the simplified cache entry");
+    delete material[field];
+  }
+  material.anisotropyMap = "/anisotropy.png";
+  assert.ok(!variant().fragment.desc.code.includes(simplified), "an anisotropy map keeps general lobes");
+  delete material.anisotropyMap;
+
+  const explicitOutput = surfaceMaterial();
+  explicitOutput.shaderLayout.surface.outputs = ["baseColor"];
+  assert.ok(c.sceneWebGPUSelenaSurfaceVariantOptions(explicitOutput, explicitOutput.shaderLayout.surface, false).simpleLobes, "explicit outputs without either lobe allow simplification");
+  for (const output of ["anisotropy", "iridescence"]) {
+    const withLobe = surfaceMaterial();
+    withLobe.shaderLayout.surface.outputs = [output];
+    assert.equal(c.sceneWebGPUSelenaSurfaceVariantOptions(withLobe, withLobe.shaderLayout.surface, false).simpleLobes, false, "explicit " + output + " output preserves general lobes");
+  }
+  for (const [abi, version] of [["selena.surface.v2", 2], ["selena.surface.v3", 3]]) {
+    const omitted = surfaceMaterial();
+    omitted.shaderLayout.surface.abi = abi;
+    omitted.shaderLayout.surface.version = version;
+    delete omitted.shaderLayout.surface.outputs;
+    const omittedOptions = c.sceneWebGPUSelenaSurfaceVariantOptions(omitted, omitted.shaderLayout.surface, false);
+    assert.equal(omittedOptions.simpleLobes, false, abi + " with omitted outputs preserves general lobes");
+    assert.equal(c.sceneWebGPUSelenaSurfaceMeta(omitted).version, version, abi + " omitted metadata selects version " + version);
+    const explicit = surfaceMaterial();
+    explicit.shaderLayout.surface.abi = abi;
+    explicit.shaderLayout.surface.version = version;
+    explicit.shaderLayout.surface.outputs = ["baseColor"];
+    const explicitOptions = c.sceneWebGPUSelenaSurfaceVariantOptions(explicit, explicit.shaderLayout.surface, false);
+    assert.equal(explicitOptions.simpleLobes, true, abi + " explicit outputs permit simplification");
+    assert.equal(c.sceneWebGPUSelenaSurfaceMeta(explicit).version, version, abi + " explicit metadata selects version " + version);
+  }
+});
+
+test("WebGPU Selena hard-cascade-pair resource specializes and reuses fragment variants", () => {
+  const c = rendererContext("webgpu");
+  const base = vm.runInContext("WGSL_PBR_FRAGMENT", c);
+  c.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
+  c.GPUBufferUsage = { UNIFORM: 64, COPY_DST: 8 };
+  const device = {
+    createBuffer: (desc) => ({ desc, destroyed: false, destroy() { this.destroyed = true; } }),
+    createBindGroupLayout: (desc) => ({ desc }), createPipelineLayout: (desc) => ({ desc }),
+    createShaderModule: (desc) => ({ desc }), createBindGroup: (desc) => ({ desc }),
+  };
+  const resources = c.sceneWebGPUSelenaSurfaceResources();
+  const material = surfaceMaterial();
+  const layouts = ["frame", "material"];
+  const modules = { fragment: base, vertex: "", instanced: "" };
+  const lookup = () => c.sceneWebGPUSelenaSurfaceVariantLookup(device, resources, material, layouts, modules, false, true);
+  const condition = (enabled) => "const gosxHardCascadePair: bool = " + enabled + ";";
+
+  const original = lookup();
+  const originalCode = original.fragment.desc.code;
+  assert.ok(originalCode.includes(condition("false")), "the default variant disables hard cascade pairs");
+
+  resources.hardCascadePair = true;
+  const paired = lookup();
+  const pairedCode = paired.fragment.desc.code;
+  assert.notStrictEqual(paired, original, "enabling hard cascade pairs compiles a fresh variant");
+  assert.ok(pairedCode.includes(condition("true")));
+  assert.strictEqual(lookup(), paired, "the enabled variant is reused");
+  assert.match(pairedCode, /if \(material\.receiveShadow != 0u && i32\(i\) == shadow\.lightIndex\.x\) \{ shadowAtten = shadowSlotFactor\(shadowMap0, shadowSampler0, shadow\.slot0, in\.worldPos\); \}/, "primary shadow map sampling is gated by material.receiveShadow");
+  assert.match(pairedCode, /if \(!gosxHardCascadePair && material\.receiveShadow != 0u && i32\(i\) == shadow\.lightIndex\.y\) \{ shadowAtten = shadowSlotFactor\(shadowMap1, shadowSampler1, shadow\.slot1, in\.worldPos\); \}/, "secondary shadow map sampling is guarded by hard-cascade-pair mode");
+  assert.ok(pairedCode.includes("var atlasAtten: f32 = 1.0;"), "atlas attenuation is initialized");
+  assert.match(pairedCode, /if \(!gosxHardCascadePair && material\.receiveShadow != 0u && shadowAtlas\.lightCount > 0u\) \{ atlasAtten = gosxSampleShadowAtlas\(i32\(i\), in\.worldPos\); \}/, "atlas sampling is guarded by hard-cascade-pair mode");
+  assert.ok(pairedCode.includes("    if (gosxHardCascadePair) {"), "paired variant specializes cascade selection");
+  assert.match(pairedCode, /if \(c == 0u\) \{ let first = shadowCascadeTaps\(map, samp, slot, 0u, worldPos\); if \(t <= 0\.0\) \{ return first; \} return mix\(first, shadowCascadeTaps\(map, samp, slot, 1u, worldPos\), t\); \}/, "cascade taps for 0u and 1u are mixed");
+  assert.ok(pairedCode.includes("shadowCascadeTaps(map, samp, slot, 1u, worldPos); if (t > 0.0) { return mix(last, 1.0, t); }"), "the second cascade tap blends to fully lit");
+  for (let i = 0; i < 4; i++) {
+    assert.ok(pairedCode.includes(`textureSampleCompareLevel(map, samp, clamp(uv + kShadowHard4[${i}] * texel`), `hard-shadow tap ${i} remains available`);
+  }
+
+  resources.hardCascadePair = false;
+  assert.strictEqual(lookup(), original, "disabling hard cascade pairs returns the exact original variant");
+  resources.hardCascadePair = undefined;
+  assert.strictEqual(lookup(), original, "an undefined resource also returns the original variant");
+});
+
+test("WebGPU surface rect-area census specializes variants only after confirmation", () => {
+  const c = rendererContext("webgpu");
+  const base = vm.runInContext("WGSL_PBR_FRAGMENT", c).replaceAll("lightType", "_l");
+  c.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
+  c.GPUBufferUsage = { UNIFORM: 64, COPY_DST: 8 };
+  const device = {
+    createBuffer: (desc) => ({ desc, destroyed: false, destroy() { this.destroyed = true; } }),
+    createBindGroupLayout: (desc) => ({ desc }), createPipelineLayout: (desc) => ({ desc }),
+    createShaderModule: (desc) => ({ desc }), createBindGroup: (desc) => ({ desc }),
+  };
+  const resources = c.sceneWebGPUSelenaSurfaceResources();
+  const material = surfaceMaterial();
+  const layouts = ["frame", "material"];
+  const modules = { fragment: base, vertex: "", instanced: "" };
+  const lookup = () => c.sceneWebGPUSelenaSurfaceVariantLookup(device, resources, material, layouts, modules, false, true);
+  const fullCondition = "const gosxUseRectArea: bool = true;";
+  const simplifiedCondition = "const gosxUseRectArea: bool = false;";
+
+  const original = lookup();
+  const originalCode = original.fragment.desc.code;
+  assert.ok(originalCode.includes(fullCondition), "before census confirmation the full rect-area code is retained");
+  assert.ok(!originalCode.includes(simplifiedCondition));
+  const unknownResources = c.sceneWebGPUSelenaSurfaceResources();
+  const unknownMaterial = surfaceMaterial();
+  const unknownLookup = () => c.sceneWebGPUSelenaSurfaceVariantLookup(device, unknownResources, unknownMaterial, layouts, modules, false, true);
+  const unknownOriginal = unknownLookup();
+  c.sceneWebGPUSelenaSurfaceFrame(unknownResources, {});
+  assert.strictEqual(unknownLookup(), unknownOriginal, "an unknown host does not specialize or stale the memo");
+  c.sceneWebGPUSelenaSurfaceFrame(unknownResources, { rectArea: null });
+  assert.strictEqual(unknownLookup(), unknownOriginal, "an unknown rect-area count keeps the full variant");
+
+  c.sceneWebGPUSelenaSurfaceFrame(resources, { rectArea: 0 });
+  const noRect = lookup();
+  const noRectCode = noRect.fragment.desc.code;
+  assert.notStrictEqual(noRect, original);
+  assert.ok(noRectCode.includes(simplifiedCondition), "a confirmed zero count compiles the rect-area branch away");
+  assert.ok(noRectCode.includes("gosxUseRectArea && _l == 5u"), "specialization preserves the rect-area guard under local minification");
+  for (let i = 0; i < 3; i++) {
+    c.sceneWebGPUSelenaSurfaceFrame(resources, { rectArea: 0 });
+    assert.strictEqual(lookup(), noRect, "repeated zero frames reuse the simplified variant");
+  }
+
+  c.sceneWebGPUSelenaSurfaceFrame(resources, { rectArea: 1 });
+  const withRect = lookup();
+  assert.notStrictEqual(withRect, noRect);
+  assert.strictEqual(withRect, original, "a positive count returns to the original full variant");
+  assert.ok(withRect.fragment.desc.code.includes(fullCondition));
+  assert.ok(!withRect.fragment.desc.code.includes(simplifiedCondition));
+  for (let i = 0; i < 3; i++) {
+    c.sceneWebGPUSelenaSurfaceFrame(resources, { rectArea: 0 });
+    assert.strictEqual(lookup(), withRect, "the full variant stays sticky after a positive count");
+  }
+
+  const unconfirmedResources = c.sceneWebGPUSelenaSurfaceResources();
+  const unconfirmedMaterial = surfaceMaterial();
+  c.sceneWebGPUSelenaSurfaceFrame(unconfirmedResources);
+  const unconfirmed = c.sceneWebGPUSelenaSurfaceVariantLookup(device, unconfirmedResources, unconfirmedMaterial, layouts, modules, false, true);
+  assert.ok(unconfirmed.fragment.desc.code.includes(fullCondition), "a resource with no census remains full");
+  assert.ok(!unconfirmed.fragment.desc.code.includes(simplifiedCondition));
+});
+
+test("WebGPU reuses surface variants by hook string without retaining hook text in cache keys", () => {
+  const c = rendererContext("webgpu");
+  c.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
+  c.GPUBufferUsage = { UNIFORM: 64, COPY_DST: 8 };
+  const device = {
+    queue: { writeBuffer() {} },
+    createBuffer: (desc) => ({ desc, destroyed: false, destroy() { this.destroyed = true; } }),
+    createBindGroupLayout: (desc) => ({ desc }), createPipelineLayout: (desc) => ({ desc }),
+    createShaderModule: (desc) => ({ desc }), createBindGroup: (desc) => ({ desc }),
+  };
+  const resources = c.sceneWebGPUSelenaSurfaceResources();
+  const base = vm.runInContext("WGSL_PBR_FRAGMENT", c);
+  const hook = surfaceMaterial().customFragmentWGSL.trim();
+  const variant = (hookText) => {
+    const material = { ...surfaceMaterial(), customFragmentWGSL: hookText };
+    return c.sceneWebGPUSelenaSurfaceVariant(device, resources, material, "frame", "material", base);
+  };
+  const first = variant(hook);
+  assert.equal(variant((" " + hook).slice(1)), first, "identical cloned hook strings share the cached variant");
+  const changed = variant(hook + "\n// distinct");
+  assert.notEqual(changed, first, "a changed fragment hook gets a distinct variant");
+  assert.equal(variant(hook), first, "switching back to the original hook reuses its variant");
+  assert.ok(Array.from(resources.variants.keys()).every((key) => !String(key).includes(hook)), "variant cache keys do not retain the full customFragmentWGSL text");
+  c.sceneWebGPUDisposeSelenaSurfaces(resources);
+});
+
+test("WebGPU retires idle Selena surface state and clears hook IDs on disposal", () => {
+  const c = rendererContext("webgpu");
+  c.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
+  c.GPUBufferUsage = { UNIFORM: 64, COPY_DST: 8 };
+  const device = {
+    queue: { writeBuffer() {} },
+    createBuffer: (desc) => ({ desc, destroyed: false, destroy() { this.destroyed = true; } }),
+    createBindGroupLayout: (desc) => ({ desc }), createPipelineLayout: (desc) => ({ desc }),
+    createShaderModule: (desc) => ({ desc }), createBindGroup: (desc) => ({ desc }),
+  };
+  const resources = c.sceneWebGPUSelenaSurfaceResources();
+  const base = vm.runInContext("WGSL_PBR_FRAGMENT", c);
+  const idleMaterial = surfaceMaterial();
+  const liveMaterial = surfaceMaterial();
+  const variant = (material) => c.sceneWebGPUSelenaSurfaceVariant(device, resources, material, "frame", "material", base);
+  const frame = { time: 0 };
+  const idleGroup = c.sceneWebGPUSelenaSurfaceGroup(device, resources, idleMaterial, variant(idleMaterial), frame);
+  const liveVariant = variant(liveMaterial);
+  const liveGroup = c.sceneWebGPUSelenaSurfaceGroup(device, resources, liveMaterial, liveVariant, frame);
+  const bufferOf = (group) => group.desc.entries.find((entry) => entry.resource && entry.resource.buffer).resource.buffer;
+  const idleBuffer = bufferOf(idleGroup);
+  const liveBuffer = bufferOf(liveGroup);
+  let invalidations = 0;
+  const bundles = { invalidate() { invalidations++; } };
+  for (let i = 0; i < 193; i++) {
+    assert.equal(c.sceneWebGPUSelenaSurfaceGroup(device, resources, liveMaterial, liveVariant, frame), liveGroup, "the active material keeps its bind group stable");
+    c.sceneWebGPUSelenaSurfaceFrame(resources, undefined, bundles);
+  }
+  assert.equal(idleBuffer.destroyed, true, "the idle material's state buffer is retired");
+  assert.equal(liveBuffer.destroyed, false, "the active material's state buffer remains live");
+  assert.ok(invalidations > 0, "retiring cached state invalidates render bundles");
+  assert.equal(c.sceneWebGPUSelenaSurfaceGroup(device, resources, liveMaterial, liveVariant, frame), liveGroup, "the live bind group remains stable after retirement");
+  const rebound = c.sceneWebGPUSelenaSurfaceGroup(device, resources, idleMaterial, variant(idleMaterial), frame);
+  assert.notEqual(rebound, idleGroup, "rebinding a retired material creates a fresh group");
+  assert.equal(bufferOf(rebound).destroyed, false, "the new group's state buffer is usable");
+  assert.ok(resources.hookIds.size > 0);
+  c.sceneWebGPUDisposeSelenaSurfaces(resources);
+  assert.equal(resources.hookIds.size, 0, "disposing surfaces clears the hook ID map");
+});
+
 test("WebGPU retains one @group(2) buffer and uploads changed surface parameters", () => {
   const c = rendererContext("webgpu");
   c.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
@@ -263,7 +547,16 @@ test("WebGPU retains one @group(2) buffer and uploads changed surface parameters
   const frame = { time: 0 };
   c.sceneWebGPUSelenaSurfaceFrame(resources);
   const group = c.sceneWebGPUSelenaSurfaceGroup(device, resources, material, variant, frame);
+  const layout = material.shaderLayout;
+  let layoutReads = 0;
+  Object.defineProperty(material, "shaderLayout", {
+    configurable: true,
+    enumerable: true,
+    get() { layoutReads++; return layout; },
+  });
   assert.equal(c.sceneWebGPUSelenaSurfaceGroup(device, resources, material, variant, frame), group);
+  assert.equal(layoutReads, 0, "a repeated same-frame call does not read the shader layout");
+  Object.defineProperty(material, "shaderLayout", { configurable: true, enumerable: true, writable: true, value: layout });
   assert.equal(writes.length, 1, "one upload per frame");
   const fields = Object.fromEntries(material.shaderLayout.uniformBlock.fields.map((f) => [f.name, f.offset / 4]));
   const data = writes[0][2];
@@ -278,6 +571,25 @@ test("WebGPU retains one @group(2) buffer and uploads changed surface parameters
   assert.equal(c.sceneWebGPUSelenaSurfaceGroup(device, resources, material, variant, frame), group);
   assert.equal(writes.length, 2);
   assert.deepEqual(writes[1], [buffer, fields.roughness * 4, [0.25]]);
+  for (let i = 0; i < 20; i++) {
+    c.sceneWebGPUSelenaSurfaceFrame(resources);
+    assert.equal(c.sceneWebGPUSelenaSurfaceGroup(device, resources, material, variant, frame), group);
+  }
+  assert.equal(writes.length, 2, "many unchanged frames reuse the same group without uploads");
+  material.customUniforms.tint[1] = 0.5;
+  c.sceneWebGPUSelenaSurfaceFrame(resources);
+  assert.equal(c.sceneWebGPUSelenaSurfaceGroup(device, resources, material, variant, frame), group);
+  assert.equal(writes.length, 3, "an in-place uniform mutation uploads once");
+  assert.deepEqual(writes[2], [buffer, (fields.tint + 1) * 4, [0.5]]);
+  material.customUniforms = { ...material.customUniforms, roughness: 0.4 };
+  c.sceneWebGPUSelenaSurfaceFrame(resources);
+  assert.equal(c.sceneWebGPUSelenaSurfaceGroup(device, resources, material, variant, frame), group);
+  assert.equal(writes.length, 4, "replacing the uniforms object uploads its changed value");
+  assert.deepEqual(writes[3], [buffer, fields.roughness * 4, [Math.fround(0.4)]]);
+  material.shaderLayout.uniformBlock.fields.push(null, {});
+  material.customUniforms.roughness = 0.3;
+  c.sceneWebGPUSelenaSurfaceFrame(resources);
+  assert.equal(c.sceneWebGPUSelenaSurfaceGroup(device, resources, material, variant, frame), group, "malformed appended fields are skipped during changed uploads");
   c.sceneWebGPUDisposeSelenaSurfaces(resources);
   assert.equal(buffer.destroyed, true);
 });
@@ -512,4 +824,68 @@ test("RemoveObject + CreateObject preserves previous texture metadata without ch
   assert.equal(updated.texture, "/new-board.png");
   assert.equal(updated._previousMaterial.texture, "/old-board.png");
   assert.equal(updated._previousMaterial._previousMaterial, undefined);
+
+  const updatedProfile = c.sceneObjectMaterialProfile(updated);
+  assert.equal(updatedProfile._previousMaterial.texture, "/old-board.png");
+  const withoutHistory = { ...updated };
+  delete withoutHistory._previousMaterial;
+  const withoutHistoryProfile = c.sceneObjectMaterialProfile(withoutHistory);
+  assert.notEqual(c.sceneMaterialProfileKey(updatedProfile), c.sceneMaterialProfileKey(withoutHistoryProfile));
+  assert.equal(withoutHistoryProfile._previousMaterial, undefined);
+
+  const unrelated = { ...updated, _previousMaterial: { ...updated._previousMaterial, texture: "/other-old-board.png" } };
+  const unrelatedProfile = c.sceneObjectMaterialProfile(unrelated);
+  assert.equal(unrelated.texture, "/new-board.png");
+  assert.notEqual(c.sceneMaterialProfileKey(updatedProfile), c.sceneMaterialProfileKey(unrelatedProfile));
+  assert.equal(updated._previousMaterial.texture, "/old-board.png");
+
+  const old = {
+    textureDescriptors: {
+      baseColor: { uri: "/old-albedo.png", sampler: { wrapS: "repeat", wrapT: "clamp" } },
+    },
+    shaderLayout: { textures: [{ name: "albedo" }, { name: "normal" }] },
+    customUniforms: {
+      albedo: "/old-custom-albedo.png",
+      normal: "/shared-normal.png",
+      label: "old-label",
+      strength: 2,
+      external: "gosx:data:external",
+    },
+  };
+  const next = {
+    texture: "/new-albedo.png",
+    shaderLayout: { textures: [{ name: "albedo" }, { name: "normal" }] },
+    customUniforms: {
+      albedo: "/new-custom-albedo.png",
+      normal: "/shared-normal.png",
+      label: "new-label",
+      strength: 4,
+      external: "gosx:data:external",
+    },
+  };
+  const previous = c.scenePreviousMaterialSnapshot(old, next);
+  assert.equal(previous.textureDescriptors.baseColor.uri, "/old-albedo.png");
+  assert.deepEqual(previous.textureDescriptors.baseColor.sampler, { wrapS: "repeat", wrapT: "clamp" });
+  assert.equal(previous.customUniforms.albedo, "/old-custom-albedo.png");
+  assert.equal(previous.customUniforms.normal, undefined);
+  assert.equal(previous.customUniforms.label, undefined);
+  assert.equal(previous.customUniforms.strength, undefined);
+  assert.equal(previous.customUniforms.external, undefined);
+  assert.equal(previous._previousMaterial, undefined);
+
+  const current = { ...next, _previousMaterial: previous };
+  const recolored = { ...current, color: "red" };
+  assert.deepEqual(c.scenePreviousMaterialSnapshot(current, recolored), previous);
+  assert.deepEqual(c.scenePreviousMaterialSnapshot(current, current), previous);
+  assert.equal(c.scenePreviousMaterialSnapshot({ color: "blue" }, { color: "red" }), null);
+  assert.equal(c.scenePreviousMaterialSnapshot({ color: "blue" }, { color: "blue" }), null);
+  assert.equal(c.scenePreviousMaterialSnapshot(current, {
+    ...current,
+    texture: "",
+    customUniforms: { ...current.customUniforms, albedo: "", normal: "" },
+  }), null);
+  const changedAgain = c.scenePreviousMaterialSnapshot(current, { ...current, texture: "/another-albedo.png" });
+  assert.equal(changedAgain.texture, "/new-albedo.png");
+  assert.equal(changedAgain.textureDescriptors, undefined);
+  assert.equal(changedAgain._previousMaterial, undefined);
 });

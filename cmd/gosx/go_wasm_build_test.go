@@ -440,3 +440,39 @@ func TestGoWASMBuildVCS(t *testing.T) {
 	mustWriteFile(t, filepath.Join(dir, ".git", "HEAD"), "ref: refs/heads/main\n")
 	check(dir, false)
 }
+
+func TestGoWASMBuildEnvExplicitWorkspace(t *testing.T) {
+	ambient := filepath.Join(t.TempDir(), "ambient", "go.work")
+	t.Setenv("GOWORK", ambient)
+
+	for _, tc := range []struct{ name, workspace string }{
+		{"empty", ""},
+		{"relative", "relative/go.work"},
+		{"off", "off"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GOSX_GO_WASM_WORKSPACE", tc.workspace)
+			env := goWASMBuildEnv(t.TempDir())
+			if got := envValue(env, "GOWORK"); got != "off" {
+				t.Fatalf("GOWORK = %q, want off", got)
+			}
+			if flags := envValue(env, "GOFLAGS"); !strings.Contains(flags, "-mod=mod") {
+				t.Fatalf("GOFLAGS = %q, want -mod=mod", flags)
+			}
+		})
+	}
+
+	workspace := filepath.Join(t.TempDir(), "go.work")
+	t.Setenv("GOSX_GO_WASM_WORKSPACE", workspace)
+	env := goWASMBuildEnv(t.TempDir())
+	if got := envValue(env, "GOWORK"); got != workspace {
+		t.Fatalf("GOWORK = %q, want %q", got, workspace)
+	}
+	flags := envValue(env, "GOFLAGS")
+	if !strings.Contains(flags, "-mod=readonly") {
+		t.Fatalf("GOFLAGS = %q, want -mod=readonly", flags)
+	}
+	if strings.Contains(flags, "-buildvcs=false") {
+		t.Fatalf("GOFLAGS = %q, must not contain -buildvcs=false", flags)
+	}
+}

@@ -124,6 +124,25 @@
     };
   }
 
+  // Limit each solver correction to half the RMS rest edge length on small skinned cloth.
+  function attachmentClothStepLimit(positions: Float32Array, indices?: Uint32Array): number | undefined {
+    if (!indices) return undefined;
+    let sum = 0;
+    let count = 0;
+    for (let t = 0; t + 2 < indices.length; t += 3) {
+      for (let e = 0; e < 3; e++) {
+        const a = indices[t + e]! * 3;
+        const b = indices[t + ((e + 1) % 3)]! * 3;
+        const dx = positions[b]! - positions[a]!;
+        const dy = positions[b + 1]! - positions[a + 1]!;
+        const dz = positions[b + 2]! - positions[a + 2]!;
+        const lenSq = dx * dx + dy * dy + dz * dz;
+        if (lenSq > 0 && Number.isFinite(lenSq)) { sum += lenSq; count++; }
+      }
+    }
+    return count > 0 ? Math.min(0.25, 0.5 * Math.sqrt(sum / count)) : undefined;
+  }
+
   function computePositionBounds(positions: Float32Array): Bounds3D {
     const count = (positions.length / 3) | 0;
     if (count <= 0) {
@@ -865,41 +884,57 @@
     }
     return count;
   }
-  function buildStructuralConfigKey(geomKey: string, targetId: string, defKind: string, def: any, matIn: any, solverIn: any, num: (v: any, f: number) => number): string {
+  function buildStructuralConfigKey(
+    geomKey: string,
+    targetId: string,
+    defKind: string,
+    def: any,
+    matIn: any,
+    solverIn: any,
+    num: (v: any, f: number) => number,
+    scratch: unknown[],
+    prior: readonly unknown[] | undefined,
+  ): readonly unknown[] {
     const pinned = Array.isArray(def.pinnedVertices) ? def.pinnedVertices.join(",") : "";
     const solverMode = (solverIn.mode || solverIn.solverMode || (typeof def.solver === "string" ? def.solver : "")) === "gd" ? "gd" : "nedo";
     const collisionMode = String(solverIn.collisionMode || def.collisionMode || "").toLowerCase() === "analytical" ? "analytical" : "dat";
     const modelUrl = String(solverIn.optimizerModel ?? def.optimizerModel ?? "").trim();
     const inferredDim = inferLatentDimFromURL(modelUrl);
     const latentDim = Number(solverIn.latentDim ?? def.latentDim) || inferredDim;
-    return [
-      geomKey,
-      targetId,
-      defKind,
-      pinned,
-      num(matIn.density ?? def.density, 0),
-      num(matIn.mu ?? def.mu, 0),
-      num(matIn.lambda ?? def.lambda, 0),
-      num(matIn.thickness ?? def.thickness, 0),
-      num(matIn.bendingStiffness ?? def.bendingStiffness, 0),
-      num(matIn.plasticYieldAngle ?? def.plasticYield ?? def.plasticYieldAngle, 0),
-      num(matIn.plasticHardening ?? def.plasticHardening, 0),
-      num(def.damping ?? matIn.damping, 0),
-      num(def.youngsModulus, 0),
-      num(def.poissonRatio, 0),
-      collisionMode,
-      String(solverIn.historyAtStepStart || def.historyAtStepStart || ""),
-      String(solverIn.initialization || def.initialization || ""),
-      String(solverIn.scaleResponse || def.scaleResponse || ""),
-      Number(solverIn.substeps ?? def.substeps) || 0,
-      Number(solverIn.iterations ?? def.iterations) || 0,
-      solverMode,
-      latentDim,
-      num(solverIn.selfContactRadius ?? def.selfContactRadius, 0),
-      num(solverIn.queryRadius ?? def.queryRadius, 0),
-      num(solverIn.datRelaxation ?? def.datRelaxation, 0),
-      bonePinKeyPart(def),
-    ].join("|");
+    scratch[0] = geomKey;
+    scratch[1] = targetId;
+    scratch[2] = defKind;
+    scratch[3] = pinned;
+    scratch[4] = num(matIn.density ?? def.density, 0);
+    scratch[5] = num(matIn.mu ?? def.mu, 0);
+    scratch[6] = num(matIn.lambda ?? def.lambda, 0);
+    scratch[7] = num(matIn.thickness ?? def.thickness, 0);
+    scratch[8] = num(matIn.bendingStiffness ?? def.bendingStiffness, 0);
+    scratch[9] = num(matIn.plasticYieldAngle ?? def.plasticYield ?? def.plasticYieldAngle, 0);
+    scratch[10] = num(matIn.plasticHardening ?? def.plasticHardening, 0);
+    scratch[11] = num(def.damping ?? matIn.damping, 0);
+    scratch[12] = num(def.youngsModulus, 0);
+    scratch[13] = num(def.poissonRatio, 0);
+    scratch[14] = collisionMode;
+    scratch[15] = String(solverIn.historyAtStepStart || def.historyAtStepStart || "");
+    scratch[16] = String(solverIn.initialization || def.initialization || "");
+    scratch[17] = String(solverIn.scaleResponse || def.scaleResponse || "");
+    scratch[18] = Number(solverIn.substeps ?? def.substeps) || 0;
+    scratch[19] = Number(solverIn.iterations ?? def.iterations) || 0;
+    scratch[20] = solverMode;
+    scratch[21] = latentDim;
+    scratch[22] = num(solverIn.selfContactRadius ?? def.selfContactRadius, 0);
+    scratch[23] = num(solverIn.queryRadius ?? def.queryRadius, 0);
+    scratch[24] = num(solverIn.datRelaxation ?? def.datRelaxation, 0);
+    scratch[25] = bonePinKeyPart(def);
+    if (prior && prior.length === 26) {
+      let equal = true;
+      for (let i = 0; i < 26; i++) {
+        if (prior[i] !== scratch[i]) { equal = false; break; }
+      }
+      if (equal) return prior;
+    }
+    return scratch.slice();
   }
 
   function createDeformableHost(deps: DeformableHostDeps) {
@@ -925,6 +960,7 @@
     const num = deps.number || defaultNum;
 
     const entries = new Map<string, any>();
+    const structuralKeyScratch: unknown[] = new Array(26);
     const targetEntries = new Map<string, any>();
     const activeTargets = new Set<string>();
     const weightCache = new Map<string, { state: string; buffer: ArrayBuffer | null; parsed: any; controller: any; startedAt: number }>();
@@ -1132,11 +1168,13 @@
     }> = [];
     const FIXED_STEP_DT = 1 / 60;
     const MAX_TICKS_PER_FRAME = 3;
+    // Permit a bounded 250us early tick only when both frame and scene clocks advance near 60Hz.
+    const NEAR_TICK_TOLERANCE_SECONDS = 0.00025;
     let simAccumulator = 0;
     let simClockTime = 0;
     let lastSceneTime: number | null = null;
 
-    function syncAndStep(encoder: any, bundle: any, dtOrMeta?: any, frameMetaArg?: any): number {
+    function syncAndStep(encoder: any, bundle: any, dtOrMeta?: any, frameMetaArg?: any, timingSlot?: any): number {
       const frameMeta = dtOrMeta && typeof dtOrMeta === "object" ? dtOrMeta : frameMetaArg;
       const explicitDt = typeof dtOrMeta === "number" ? dtOrMeta : undefined;
       if (disposed || !s || !s.device || !encoder) return 0;
@@ -1260,13 +1298,13 @@
           if (switched || jumped) { destroyEntry(entry); entries.delete(item.key); entry = undefined; }
         }
         const peekKey = entry ? peekDeformableGeometryKey(obj, bundle, defKind, def, num) : null;
-        const peekConfigKey = entry && peekKey ? buildStructuralConfigKey(peekKey, targetId, defKind, def, matIn, solverIn, num) : "";
+        const peekConfigKey = entry && peekKey ? buildStructuralConfigKey(peekKey, targetId, defKind, def, matIn, solverIn, num, structuralKeyScratch, entry?.configKey) : undefined;
 
         let geom: ReturnType<typeof extractDeformableGeometry> | null = null;
         let nextConfigKey = peekConfigKey;
         if (!entry || !peekKey || entry.configKey !== peekConfigKey) {
           geom = extractDeformableGeometry(jointWorld ? { ...obj, modelMatrix: jointWorld } : obj, bundle, defKind, def, num);
-          nextConfigKey = buildStructuralConfigKey(geom.geometryKey, targetId, defKind, def, matIn, solverIn, num);
+          nextConfigKey = buildStructuralConfigKey(geom.geometryKey, targetId, defKind, def, matIn, solverIn, num, structuralKeyScratch, entry?.configKey);
         }
 
         if (!entry || entry.configKey !== nextConfigKey) {
@@ -1329,6 +1367,7 @@
             solverMode,
             collisionMode: String(solverIn.collisionMode || def.collisionMode || "").toLowerCase() === "analytical" ? "analytical" : "dat",
             contactRadius: Number(solverIn.contactRadius ?? def.contactRadius) || undefined,
+            maxStepLen: isAttachment && defKind === "cloth" && bonePins.length > 0 ? attachmentClothStepLimit(geom.positions, geom.indices) : undefined,
             selfContactRadius,
             queryRadius: Number(solverIn.queryRadius ?? def.queryRadius) || undefined,
             datRelaxation: Number(solverIn.datRelaxation ?? def.datRelaxation) || undefined,
@@ -1525,11 +1564,15 @@
         simAccumulator = Math.min(FIXED_STEP_DT * MAX_TICKS_PER_FRAME, simAccumulator + scaledDelta);
       }
       let ticksToRun = Math.min(MAX_TICKS_PER_FRAME, Math.floor((simAccumulator + 1e-6) / FIXED_STEP_DT));
+      const nearTick = defTimeScale === 1 && Number.isFinite(frameMeta?.sceneTime) && Number.isFinite(frameMeta?.displayDeltaMS) && Math.abs(frameMeta.displayDeltaMS * 0.001 - FIXED_STEP_DT) <= NEAR_TICK_TOLERANCE_SECONDS && Math.abs(scaledDelta - FIXED_STEP_DT) <= NEAR_TICK_TOLERANCE_SECONDS;
+      if (nearTick && ticksToRun === 0 && simAccumulator >= FIXED_STEP_DT - NEAR_TICK_TOLERANCE_SECONDS) {
+        ticksToRun = 1;
+      }
       if (defTimeScale <= 0) {
         ticksToRun = 0;
         simAccumulator = 0;
       } else if (ticksToRun > 0) {
-        simAccumulator = Math.max(0, simAccumulator - ticksToRun * FIXED_STEP_DT);
+        simAccumulator = Math.max(nearTick ? -NEAR_TICK_TOLERANCE_SECONDS : 0, simAccumulator - ticksToRun * FIXED_STEP_DT);
       }
       if (ticksToRun === 0) {
         hostStats.lastPassesEncoded = 0;
@@ -1675,6 +1718,7 @@
           sharedComputePass.end();
         }
         if (steppedThisTick) {
+          if (timingSlot) timingSlot.deformableTicks = (timingSlot.deformableTicks ?? 0) + 1;
           totalDispatches += tickDispatches;
           totalPasses += canSharePass ? 1 : tickPasses;
         }

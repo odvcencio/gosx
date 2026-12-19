@@ -86,6 +86,31 @@ test("the no-softness path takes four taps of a hand-made 2 by 2 comparison and 
   assert.match(hard, /clamp\(receiverDepth - bias, 0\.0, 1\.0\)/, "the reference is WebGPU's: receiver depth less the bias, clamped to 0..1");
 });
 
+test("the WebGPU hard path explicitly samples the original four offsets and keeps soft PCSS separate", () => {
+  const source = wgslSource();
+  const start = source.indexOf('"fn shadowMapTaps(');
+  const end = source.indexOf('"fn shadowSlotCascadeFactor', start);
+  assert.ok(start >= 0 && end > start, "shadowMapTaps is present");
+  const body = source.slice(start, end);
+  const hardStart = body.indexOf('"    var hardLit =');
+  const softStart = body.indexOf('"    if (softness > 0.0001) {');
+  assert.ok(hardStart >= 0 && softStart >= 0 && softStart < hardStart, "both hard and soft branches are present");
+  const hardEnd = body.indexOf('"    return hardLit / 4.0;"', hardStart) + '"    return hardLit / 4.0;"'.length;
+  const hard = body.slice(hardStart, hardEnd);
+  const soft = body.slice(softStart, hardStart);
+  assert.deepEqual([...hard.matchAll(/kShadowHard4\[(\d)\]/g)].map((m) => Number(m[1])), [0, 1, 2, 3], "the hard taps add in the original order");
+  assert.equal((hard.match(/clamp\(uv \+/g) || []).length, 4, "each hard tap clamps its UV");
+  assert.equal((hard.match(/textureSampleCompareLevel/g) || []).length, 4, "the hard branch has four explicit comparison taps");
+  assert.match(hard, /return hardLit \/ 4\.0/);
+  assert.doesNotMatch(hard, /for\s*\(|select\(|mat2x2f/, "the hard taps have no loop, dynamic select or identity matrix");
+  assert.match(soft, /if \(softness > 0\.0001\)/);
+  assert.match(soft, /kShadowDisk8\[i\]/, "blocker and PCF searches use the disk offsets");
+  assert.match(soft, /for \(var i = 0u; i < 8u;/, "the soft PCF remains eight taps");
+  assert.match(soft, /return lit \/ 8\.0/);
+  assert.doesNotMatch(soft, /kShadowHard4/, "the soft branch does not select between hard and soft offsets");
+  assert.match(source, /factor != 0\.0 && slot\.staticParams\.x > 0\.5/, "static taps are skipped only when the cascade factor is exactly zero");
+});
+
 // samplerCount counts the sampler uniforms a GLSL source declares once its
 // "#if GOSX_HDR_IBL" blocks are resolved for the value the source defines.
 function samplerCount(source) {

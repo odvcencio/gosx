@@ -1168,7 +1168,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
   // carry skin weights remapped onto the host skin's bind pose. Either way the
   // joint matrices that pose the body pose it, on the same frame, with no
   // per-frame work.
-  async function sceneInstantiateModelAttachments(state: any, generation: any, model: any, asset: any, skinInstances: any, prefix: any, staged: any, objectIDs: any) {
+  async function sceneInstantiateModelAttachments(state: any, generation: any, model: any, asset: any, skinInstances: any, prefix: any, staged: any, objectIDs: any, mergedGear?: WeakMap<object, Map<number, any>>) {
     const list = Array.isArray(model.attachments) ? model.attachments : [];
     const hostObject = staged.objects.find(function(o: any) { return o && o._morphAnim && o.skin && o.vertices; });
     const gltfApi = window.__gosx_scene3d_gltf_api;
@@ -1192,12 +1192,38 @@ function createSceneModelHydration(host: any, ...values: any[]) {
       for (let i = 0; i < objects.length; i += 1) {
         const raw = objects[i];
         if (!raw || !raw.vertices || (raw.skin && !attach.mesh) || (attach.mesh && String(raw.id || "").indexOf(attach.mesh + "-prim-") !== 0)) continue;
+        // Rigid gear vertex streams are immutable, so reuse the cached stream for the same joint slot.
+        let cachedGearVertices: any = undefined;
+        let cachedGearBySlot: Map<number, any> | undefined;
+        let gearCacheEligible = false;
+        if (mergedGear && merging && !attach.material && !raw.skin && !raw._nodeAnim && !raw._morphAnim && !raw.dynamicMesh && typeof raw.id === "string" && raw.id !== "") {
+          const gearPrefix = prefix + "/" + attach.name + "/";
+          let hasDeformablePiece = false;
+          deformableTargetIds.forEach(function(targetId: string) { if (targetId.indexOf(gearPrefix) === 0) hasDeformablePiece = true; });
+          if (!hasDeformablePiece) {
+            gearCacheEligible = true;
+            cachedGearBySlot = mergedGear.get(raw);
+            cachedGearVertices = cachedGearBySlot ? cachedGearBySlot.get(bind.slot) : undefined;
+            if (cachedGearVertices !== undefined) {
+              const pieces = hostObject._gearPieces || (hostObject._gearPieces = Object.create(null));
+              (pieces[attach.name] || (pieces[attach.name] = [])).push(cachedGearVertices);
+              continue;
+            }
+          }
+        }
         const bound = raw.skin ? sceneAttachmentSkin(raw, gear, asset, skinInstances[bind.skin], bind, attach.name) : sceneAttachmentBound(raw, bind);
         if (!bound) continue;
         const object = sceneInstantiateModelObject(bound, owner, prefix + "/" + attach.name, i, skinInstances);
         if (!object) continue;
         if (merging && !attach.material && !deformableTargetIds.has(object.id)) {
           const pieces = hostObject._gearPieces || (hostObject._gearPieces = Object.create(null));
+          if (gearCacheEligible && mergedGear) {
+            if (!cachedGearBySlot) {
+              cachedGearBySlot = new Map<number, any>();
+              mergedGear.set(raw, cachedGearBySlot);
+            }
+            cachedGearBySlot.set(bind.slot, object.vertices);
+          }
           (pieces[attach.name] || (pieces[attach.name] = [])).push(object.vertices);
           continue;
         }
@@ -1290,7 +1316,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
     return Object.assign({}, raw, { skinIndex: bind.skin, vertices: Object.assign({}, raw.vertices, { joints, weights }) });
   }
 
-  async function sceneStageModelHydration(state: any, model: any, modelIndex: any, generation: any, _sampledClipSnapshots?: WeakMap<object, any[]>) {
+  async function sceneStageModelHydration(state: any, model: any, modelIndex: any, generation: any, _sampledClipSnapshots?: WeakMap<object, any[]>, mergedGear?: WeakMap<object, Map<number, any>>) {
     const staged = {
       model,
       modelIndex,
@@ -1420,7 +1446,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
       stage = "attachments";
       if (Array.isArray(instanceModel.attachments)) {
         if (namedSceneInstantiateModelAttachments) await namedSceneInstantiateModelAttachments(state, generation, instanceModel, asset, skinInstances, prefix, staged, objectIDs);
-        else await sceneInstantiateModelAttachments(state, generation, instanceModel, asset, skinInstances, prefix, staged, objectIDs);
+        else await sceneInstantiateModelAttachments(state, generation, instanceModel, asset, skinInstances, prefix, staged, objectIDs, mergedGear);
       }
       stage = "points";
       for (let i = 0; i < asset.points.length; i += 1) {
@@ -1499,6 +1525,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
 
   async function hydrateGeneration(state: any, generation: number, models: any[], counts: any) {
     const sampledClipSnapshots = new WeakMap<object, any[]>();
+    const mergedGear = new WeakMap<object, Map<number, any>>();
     if (typeof AbortController !== "undefined") modelGenerationSignal(state, generation);
     const previousStaticModels = state._hydratedModelRecords && state._hydratedModelRecords.staticModels;
     const previousRigidInstances = state._hydratedModelRecords && state._hydratedModelRecords.rigidInstances;
@@ -1531,7 +1558,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
           _pendingRigidPoseRevision: rigid._poseRevision || 0,
         }) };
       }
-      return sceneStageModelHydration(state, model, modelIndex, generation, sampledClipSnapshots);
+      return sceneStageModelHydration(state, model, modelIndex, generation, sampledClipSnapshots, mergedGear);
     }));
 
     if (!sceneModelHydrationIsCurrent({ state, generation })) {

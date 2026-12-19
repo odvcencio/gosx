@@ -105,6 +105,52 @@
     if (timingState.mount) timingState.queue("data-gosx-scene3d-webgpu-gpu-timing", "pass-span");
   }
 
+  async function pollGPUReadback(timingState: any, activeTiming: any, activeSlot: any, frameTiming: boolean) {
+    const readback = activeSlot.readback;
+    activeSlot.mapping = true;
+    try {
+      await readback.mapAsync((typeof GPUMapMode !== "undefined" && GPUMapMode.READ) || 1);
+      try {
+        if (activeSlot.readback !== readback || typeof readback.getMappedRange !== "function") return;
+        const values = new BigUint64Array(readback.getMappedRange());
+        if (frameTiming) recordGPUFrameSample(timingState, activeTiming, activeSlot, values);
+        else if (timingState.gpuPassTiming === activeTiming) recordGPUPassSample(timingState, activeSlot, values);
+      } finally {
+        readback.unmap?.();
+      }
+    } catch (error) {
+      if (frameTiming && timingState.gpuTiming === activeTiming && activeSlot.readback === readback) disableGPUTiming(timingState, activeTiming);
+    } finally {
+      if (activeSlot.readback === readback) {
+        activeSlot.pending = false;
+        activeSlot.mapping = false;
+      }
+    }
+  }
+
+  function recordGPUFrameSample(timingState: any, activeTiming: any, slot: any, values: any) {
+    if (timingState.gpuTiming !== activeTiming) return;
+    if (values.length >= 2 && values[1] <= values[0]) {
+      noteGPUFrameTimerMiss(timingState);
+    }
+    if (values.length >= 2 && values[1] > values[0]) {
+      timingState.gpuFrameTimerZeroReads = 0;
+      timingState.lastGPUPerformanceSample = {
+        source: "gpu-timestamp",
+        scope: "frame",
+        frameSeq: slot.frameSeq,
+        gpuMS: Number(values[1] - values[0]) / 1000000,
+        atMS: (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now(),
+      };
+      wgpuEmitGPUTiming(timingState.lastGPUPerformanceSample);
+      timingState.lastGPUCompletionSample = sceneLatestGPUCompletion(timingState.lastGPUCompletionSample, timingState.lastGPUPerformanceSample);
+      if (timingState.mount) {
+        timingState.queue("data-gosx-scene3d-webgpu-gpu-ms", timingState.lastGPUPerformanceSample.gpuMS.toFixed(3));
+        timingState.queue("data-gosx-scene3d-webgpu-gpu-timing", "measured");
+      }
+    }
+  }
+
   function pollGPUTimingReadback(timingState: any, device: any) {
     var timing = ensureGPUTiming(timingState, device);
     if (!timing) return;
@@ -112,40 +158,7 @@
       var slot = timing.slots[i];
       if (!slot.pending || slot.mapping) continue;
       if (!slot.readback || typeof slot.readback.mapAsync !== "function") continue;
-      slot.mapping = true;
-      (function(activeTiming, activeSlot) {
-        activeSlot.readback.mapAsync((typeof GPUMapMode !== "undefined" && GPUMapMode.READ) || 1).then(function() {
-          if (!activeSlot.readback || typeof activeSlot.readback.getMappedRange !== "function") return;
-          var values = new BigUint64Array(activeSlot.readback.getMappedRange().slice(0));
-          if (timingState.gpuTiming === activeTiming && values.length >= 2 && values[1] <= values[0]) {
-            noteGPUFrameTimerMiss(timingState);
-          }
-          if (timingState.gpuTiming === activeTiming && values.length >= 2 && values[1] > values[0]) {
-            timingState.gpuFrameTimerZeroReads = 0;
-            timingState.lastGPUPerformanceSample = {
-              source: "gpu-timestamp",
-              scope: "frame",
-              frameSeq: activeSlot.frameSeq,
-              gpuMS: Number(values[1] - values[0]) / 1000000,
-              atMS: (typeof performance !== "undefined" && typeof performance.now === "function") ? performance.now() : Date.now(),
-            };
-            wgpuEmitGPUTiming(timingState.lastGPUPerformanceSample);
-            //
-            timingState.lastGPUCompletionSample = sceneLatestGPUCompletion(timingState.lastGPUCompletionSample, timingState.lastGPUPerformanceSample);
-            if (timingState.mount) {
-              timingState.queue("data-gosx-scene3d-webgpu-gpu-ms", timingState.lastGPUPerformanceSample.gpuMS.toFixed(3));
-              timingState.queue("data-gosx-scene3d-webgpu-gpu-timing", "measured");
-            }
-          }
-          activeSlot.readback.unmap();
-          activeSlot.pending = false;
-          activeSlot.mapping = false;
-        }).catch(function() {
-          activeSlot.pending = false;
-          activeSlot.mapping = false;
-          if (timingState.gpuTiming === activeTiming) disableGPUTiming(timingState, activeTiming);
-        });
-      })(timing, slot);
+      pollGPUReadback(timingState, timing, slot, true);
       break;
     }
   }
@@ -228,9 +241,9 @@
   // returns null when no slot is free, so a frame never overwrites a slot whose
   // readback is still in flight.
   function beginGPUPassTimingFrame(timingState: any, device: any) {
-    timingState.gpuPassTimingSlot = null;
-    timingState.gpuPassTimingShadowUsed = false;
-    var timing = ensureGPUPassTiming(timingState, device);
+    timingState.gpuPassTimingSlot = null; timingState.gpuPassTimingShadowUsed = false;
+    // Back off automatic fallback stamps; a five-frame cadence avoids phase-locking alternating passes.
+    var timing = timingState.gpuFrameTimerUnusable === true && timingState.gpuTimingFrameSeq > 16 && timingState.gpuTimingFrameSeq % 5 !== 0 && !(typeof window !== "undefined" && window.__gosx_scene3d_webgpu_pass_timing === true) && !webGPUPerformanceTelemetry() ? null : ensureGPUPassTiming(timingState, device);
     if (!timing) return;
     var start = timingState.gpuTimingFrameSeq % timing.slots.length;
     for (var i = 0; i < timing.slots.length; i++) {
@@ -240,7 +253,7 @@
       slot.hasShadow = false;
       slot.hasFrameEnd = false;
       slot.hasSkin = false;
-      slot.hasCluster = false;
+      slot.hasCluster = false; slot.deformableTicks = 0;
       timingState.gpuPassTimingSlot = { timing: timing, slot: slot, index: index };
       return;
     }
@@ -324,21 +337,7 @@
       var slot = timing.slots[i];
       if (!slot.pending || slot.mapping || timingState.gpuTimingFrameSeq - slot.frameSeq < 2) continue;
       if (!slot.readback || typeof slot.readback.mapAsync !== "function") continue;
-      slot.mapping = true;
-      (function(activeTiming, activeSlot) {
-        activeSlot.readback.mapAsync((typeof GPUMapMode !== "undefined" && GPUMapMode.READ) || 1).then(function() {
-          if (activeSlot.readback && typeof activeSlot.readback.getMappedRange === "function") {
-            var values = new BigUint64Array(activeSlot.readback.getMappedRange().slice(0));
-            recordGPUPassSample(timingState, activeSlot, values);
-            activeSlot.readback.unmap();
-          }
-          activeSlot.pending = false;
-          activeSlot.mapping = false;
-        }).catch(function() {
-          activeSlot.pending = false;
-          activeSlot.mapping = false;
-        });
-      })(timing, slot);
+      pollGPUReadback(timingState, timing, slot, false);
       break;
     }
   }
@@ -375,7 +374,7 @@
     var skinMS = slot.hasSkin ? toMS(values[6], values[7]) : -1;
     var submittedMS = skinMS >= 0 && markerEnd && values[6] < values[5] ? toMS(values[6], values[5]) : -1;
     timingState.lastGPUPassSample = {
-      source: "gpu-timestamp", scope: "passes", frameSeq: slot.frameSeq,
+      source: "gpu-timestamp", scope: "passes", frameSeq: slot.frameSeq, deformableTicks: slot.deformableTicks ?? 0,
       shadowMS: shadowMS < 0 ? 0 : shadowMS,
       mainMS: mainMS,
       sceneMS: sceneMS < 0 ? mainMS : sceneMS,
@@ -404,7 +403,7 @@
       }
       if (skinMS >= 0) timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-skin-ms", skinMS.toFixed(3));
       if (submittedMS > 0) timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-submitted-ms", submittedMS.toFixed(3));
-      timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-timing", "measured");
+      timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-timing", "measured"); timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-deformable-ticks", String(timingState.lastGPUPassSample.deformableTicks)); timingState.queue("data-gosx-scene3d-webgpu-gpu-pass-frame-seq", String(slot.frameSeq));
     }
 
   }
@@ -495,14 +494,9 @@
   }
   function wgpuCachedTrackedBuffer(meshState: any, device: any, owner: any, slot: any, typedArray: any, usage: any, dynamic: any) {
     if (!owner || !typedArray) return null;
-    // Cross-renderer staleness guard: if the buffer cached at owner[slot] was
-    // created by a prior renderer (not in this renderer's pointsEntryGPUBuffers
-    // set), the underlying GPU resource was destroyed when that renderer was
-    // disposed or lost its device. Clear the stale JS reference so that the
-    // alloc path below creates a fresh buffer on the current device. Without
-    // this, sceneCachedSlotBuffer would blindly reuse the dead buffer (its .size
-    // property survives .destroy()), causing "Buffer with '' label is invalid"
-    // errors on every frame after device-loss recovery until the page is reloaded.
+    // Cross-renderer staleness guard (see wgpuCachedTrackedBuffer): absence from this renderer's
+    // pointsEntryGPUBuffers means owner[slot] is dead; clear it so allocation recreates the buffer.
+    // Its .size survives destroy(), so a live-looking reference cannot be reused.
     var staleCandidate = owner[slot];
     if (staleCandidate && !meshState.pointsEntryGPUBuffers.has(staleCandidate)) {
       owner[slot] = null;
@@ -595,10 +589,25 @@
   }
 
   function webGPUSweepRetainedMeshBuffers(meshState: any) {
-    for (const pair of Array.from(meshState.retainedMeshAttributeCache.entries())) {
-      if ((pair as any)[1].lastSeenEpoch !== meshState.retainedMeshAttributeEpoch) {
-        webGPURetireRetainedMeshEntry(meshState, (pair as any)[0], (pair as any)[1]);
+    var kept = 0, bytes = 0, epoch = meshState.retainedMeshAttributeEpoch, cache = meshState.retainedMeshAttributeCache;
+    // Keep <=80 hidden immutable inputs / <=16 MiB; prioritize upload savings only when slots run out, capped at 256 KiB so huge inputs tie by recency.
+    cache.forEach(function(entry: any, vertices: any) {
+      if (entry.lastSeenEpoch === epoch) return;
+      var age = epoch - entry.lastSeenEpoch, vertexCache = vertices && vertices._gosxWGPUElioSkinVertexData, size = 0;
+      if (vertices && vertices.dynamic !== true && vertices.immutable === true && (entry.revision === undefined || entry.revision === vertices.revision) && age >= 1 && age <= 480 && vertexCache && vertexCache.buffer && meshState.pointsEntryGPUBuffers.has(vertexCache.buffer) && vertexCache.inputs && vertexCache.inputs[7] === vertices.revision) {
+        var attributes = entry.attributes || {};
+        for (var key in attributes) if (Object.prototype.hasOwnProperty.call(attributes, key)) size += attributes[key].byteLength || 0;
+        entry.retainedBytes = size; kept += 1; bytes += size; return;
       }
+      webGPURetireRetainedMeshEntry(meshState, vertices, entry);
+    });
+    if (kept <= 80 && bytes <= 16 * 1024 * 1024) return;
+    var candidates = []; cache.forEach(function(entry: any, vertices: any) { if (entry.lastSeenEpoch !== epoch) candidates.push(vertices); });
+    candidates.sort(function(a: any, b: any) { var x = cache.get(a), y = cache.get(b), priority = kept > 80 ? Math.min(262144, y.retainedBytes) - Math.min(262144, x.retainedBytes) : 0; return priority || y.lastSeenEpoch - x.lastSeenEpoch; });
+    kept = 0; bytes = 0; for (var i = 0; i < candidates.length; i++) {
+      var vertices = candidates[i], entry = cache.get(vertices), size = entry.retainedBytes || 0;
+      if (kept < 80 && bytes + size <= 16 * 1024 * 1024) { kept += 1; bytes += size; continue; }
+      webGPURetireRetainedMeshEntry(meshState, vertices, entry);
     }
   }
 
@@ -747,38 +756,53 @@
   // change and retire with their attribute buffers; non-retained direct
   // geometry (skinned draws) reuses while the Uint32Array identity is stable.
   // Returns 0 when there are no valid indices so callers keep draw().
+  function webGPUCompactRetainedMeshIndices(data: Uint32Array, meshState?: any): Uint16Array | null {
+    if (data.length < 256) return null;
+    var i = 0;
+    var end = data.length - (data.length % 4);
+    for (; i < end; i += 4) {
+      if (((data[i] | data[i + 1] | data[i + 2] | data[i + 3]) & 0xffff0000) !== 0) return null;
+    }
+    for (; i < data.length; i += 1) if (data[i] > 65535) return null;
+    var length = data.length + (data.length % 2), compact: Uint16Array;
+    if (meshState && length <= 524288) {
+      var scratch = meshState.retainedMeshIndexScratch;
+      if (!(scratch instanceof Uint16Array) || scratch.length < length || scratch.buffer === data.buffer) {
+        scratch = new Uint16Array(Math.min(524288, length + Math.ceil(length / 8)));
+        meshState.retainedMeshIndexScratch = scratch;
+      }
+      compact = scratch.subarray(0, length);
+    } else compact = new Uint16Array(length);
+    // queue.writeBuffer snapshots synchronously, so reuse renderer-owned upload scratch.
+    compact.set(data); if (data.length % 2) compact[data.length] = 0;
+    return compact;
+  }
+
   function webGPUBindRetainedMeshIndexBuffer(meshState: any, device: any, pass: any, obj: any) {
-    if (!pass) return 0;
-    var vertices = obj && obj.vertices;
+    if (!pass) return 0; var vertices = obj && obj.vertices;
     if (!vertices) return 0;
     var data = vertices.indices;
-    if (!(data instanceof Uint32Array) || data.length < 3 || data.length % 3 !== 0) {
-      return 0;
-    }
-    var entry = webGPUDirectMeshEntry(meshState, obj);
-    var record = entry.attributes.indices;
+    if (!(data instanceof Uint32Array) || data.length < 3 || data.length % 3 !== 0) return 0;
+    var entry = webGPUDirectMeshEntry(meshState, obj), record = entry.attributes.indices;
     if (!record || record.data !== data) {
       if (record) {
         meshState.retainedMeshBufferStats.rebuilds += 1;
         webGPURetireRetainedMeshAttribute(meshState, entry, "indices");
       }
-      var buffer = wgpuCreateTrackedBuffer(meshState, device,
-        GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
-        data.byteLength || 4
-      );
+      var compact = webGPUCompactRetainedMeshIndices(data, meshState), uploadData = compact || data;
+      var buffer = wgpuCreateTrackedBuffer(meshState, device, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST, uploadData.byteLength || 4);
       if (!buffer) return 0;
-      device.queue.writeBuffer(buffer, 0, data);
-      record = { buffer: buffer, data: data, components: 1, byteLength: data.byteLength };
+      device.queue.writeBuffer(buffer, 0, uploadData);
+      record = { buffer: buffer, data: data, compact: !!compact, components: 1, byteLength: uploadData.byteLength };
       entry.attributes.indices = record;
-      meshState.retainedMeshBufferStats.misses += 1;
-      meshState.retainedMeshBufferStats.allocations += 1;
-      meshState.retainedMeshBufferStats.uploadCalls += 1;
-      meshState.retainedMeshBufferStats.uploadBytes += data.byteLength;
-      meshState.retainedMeshBufferStats.liveBytes += data.byteLength;
+      meshState.retainedMeshBufferStats.misses += 1; meshState.retainedMeshBufferStats.allocations += 1;
+      meshState.retainedMeshBufferStats.uploadCalls += 1; meshState.retainedMeshBufferStats.uploadBytes += uploadData.byteLength; meshState.retainedMeshBufferStats.liveBytes += uploadData.byteLength;
+    } else meshState.retainedMeshBufferStats.hits += 1;
+    if (record.compact) {
+      pass.setIndexBuffer(record.buffer, "uint16");
     } else {
-      meshState.retainedMeshBufferStats.hits += 1;
+      pass.setIndexBuffer(record.buffer, "uint32");
     }
-    pass.setIndexBuffer(record.buffer, "uint32");
     return data.length;
   } function webGPUSelenaIndexCount(meshState: any, device: any, pass: any, obj: any): number { return obj.directVertices || webGPUObjectIsSkinned(obj) ? webGPUBindRetainedMeshIndexBuffer(meshState, device, pass, obj) : 0; } // World-baked streams are already index-expanded
 
@@ -795,38 +819,33 @@
     return data.subarray(0, count * stride);
   }
 
-  // webGPUElioSkinVertexBuffer returns the GPU copy of a mesh's packed skin input. The bytes are packed from the source
-  // attributes, uploaded once and dropped: the cache keeps only the source arrays, which rebuild them after a device loss.
+  // webGPUElioSkinVertexBuffer returns the GPU copy of a mesh's packed skin input. The bytes are packed into reusable staging
+  // storage, uploaded once and dropped: the cache keeps only the source arrays, which rebuild them after a device loss.
   function webGPUElioSkinVertexBuffer(meshState: any, device: any, obj: any, count: number, paddedCount: number, jointCount: number) {
     var vertices = obj && obj.vertices;
     // Same source defaults the CPU draw path used before skinning moved to
     // the compute pass: normals fall back to +Z, tangents to (1,0,0,w=1).
     var key = [webGPUDirectAttribute(obj, "positions", count, 3), webGPUDirectAttribute(obj, "joints", count, 4),
       webGPUDirectAttribute(obj, "weights", count, 4), webGPUDefaultAttributeData(meshState, obj, "normals", count, 3, [0, 0, 1]),
-      webGPUDefaultAttributeData(meshState, obj, "tangents", count, 4, [1, 0, 0, 1]), count, paddedCount, jointCount];
+      webGPUDefaultAttributeData(meshState, obj, "tangents", count, 4, [1, 0, 0, 1]), count, paddedCount, jointCount, vertices?.revision];
     if (!vertices || !key[0] || !key[1] || !key[2] || !key[3] || !key[4] || count <= 0 || paddedCount <= 0) return null;
     var cache = vertices._gosxWGPUElioSkinVertexData;
     var buffer = cache && meshState.pointsEntryGPUBuffers.has(cache.buffer) ? cache.buffer : null;
     if (buffer && wgpuSameItems(cache.key, key)) return buffer;
-    var bytes = wgpuPackElioSkinVertices(key, count, paddedCount, jointCount);
+    var bytes = wgpuPackElioSkinVertices(key, count, paddedCount, jointCount, meshState);
     if (buffer && wgpuTrackedBufferSize(buffer) !== bytes.byteLength) { meshState.pointsEntryGPUBuffers.delete(buffer); buffer.destroy(); buffer = null; } // exact size: the kernel counts vertices by arrayLength(&verts)
     if (!buffer) buffer = wgpuCreateTrackedBuffer(meshState, device, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, bytes.byteLength);
     device.queue.writeBuffer(buffer, 0, bytes);
-    vertices._gosxWGPUElioSkinVertexData = { key: key, buffer: buffer };
+    // Raw refs let the first-use budget detect changed geometry behind a stale tracked buffer.
+    vertices._gosxWGPUElioSkinVertexData = { key: key, buffer: buffer, inputs: [vertices.positions, vertices.joints, vertices.weights, vertices.normals, vertices.tangents, count, jointCount, vertices.revision] };
     return buffer;
   }
 
   function webGPUElioEnsureOutputBuffer(meshState: any, device: any, record: any, paddedCount: any) {
     var bytes = Math.max(4, paddedCount * 10 * 4);
-    // Cross-renderer staleness guard: scene objects retain their skin records
-    // across renderer rebuilds, but dispose() destroys every buffer tracked in
-    // pointsEntryGPUBuffers. A cached outputBuffer absent from THIS renderer's
-    // set belongs to a dead device — drop the stale JS reference WITHOUT calling
-    // destroy() again (dispose already destroyed it), so the alloc path below
-    // creates a fresh buffer on the current device. Mirrors the owner[slot] guard
-    // in sceneCachedTrackedBuffer. The bind group is invalidated too: it was
-    // created on the dead device and references the destroyed buffer, so no cache
-    // path below may return with a live-looking bindGroup around the dead buffer.
+    // Cross-renderer staleness guard (see wgpuCachedTrackedBuffer): absence from this
+    // renderer's pointsEntryGPUBuffers means the buffer belongs to a disposed/lost device.
+    // Drop it without destroying twice and invalidate its dead-device bind group so allocation recreates it.
     if (record.outputBuffer && !meshState.pointsEntryGPUBuffers.has(record.outputBuffer)) {
       record.outputBuffer = null;
       record.bindGroup = null;
@@ -901,37 +920,57 @@
   // frame that draws shows every rig. A frame that adds a few rigs fits the budget. At least one rig builds per frame.
   var SCENE_WEBGPU_SKIN_FIRST_USE_BYTES = 8 * 1024 * 1024;
   function webGPUElioSkinFirstUseBytes(meshState: any, obj: any) {
-    var cache = obj && obj.vertices && obj.vertices._gosxWGPUElioSkinVertexData;
-    return cache && cache.buffer && meshState.pointsEntryGPUBuffers.has(cache.buffer) ? 0 : Math.max(64, Math.ceil(webGPUObjectVertexCount(obj) / 64) * 64) * 72;
+    var vertices = obj?.vertices;
+    var cache = vertices?._gosxWGPUElioSkinVertexData;
+    if (cache?.buffer && meshState.pointsEntryGPUBuffers.has(cache.buffer)) {
+      // Already charged this pending cycle: a continuously changing source is not charged twice.
+      if (vertices && meshState.elioSkinPendingVertices?.has(vertices)) return 0;
+      var inputs = cache.inputs;
+      // Legacy caches and unchanged raw inputs are free; bone values may animate, only joint count matters.
+      if (!inputs || (inputs[0] === vertices?.positions && inputs[1] === vertices?.joints &&
+          inputs[2] === vertices?.weights && inputs[3] === vertices?.normals && inputs[4] === vertices?.tangents &&
+          inputs[5] === webGPUObjectVertexCount(obj) && inputs[6] === Math.floor((obj.skin?.jointMatrices?.length || 0) / 16) && inputs[7] === vertices?.revision)) return 0;
+    }
+    return Math.max(64, Math.ceil(webGPUObjectVertexCount(obj) / 64) * 64) * 72;
   }
   function webGPUStageSkinFirstUse(meshState: any, device: any, bundle: any, budget?: number) {
     var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [], limit = budget == null ? SCENE_WEBGPU_SKIN_FIRST_USE_BYTES : budget, spent = 0, waiting = false;
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i], cost = obj && !obj.viewCulled && webGPUObjectIsSkinned(obj) ? webGPUElioSkinFirstUseBytes(meshState, obj) : 0;
       if (cost <= 0) continue;
-      if (spent > 0 && spent + cost > limit) waiting = true;
-      else if (webGPUElioSkinRecord(meshState, device, obj)) spent += cost;
+      if (spent > 0 && spent + cost > limit) {
+        waiting = true;
+        continue;
+      }
+      if (!webGPUElioSkinRecord(meshState, device, obj)) continue;
+      spent += cost;
+      // Charge each vertex owner once per pending cycle even if its inputs change.
+      if (!obj.vertices) continue;
+      if (!(meshState.elioSkinPendingVertices instanceof WeakSet)) meshState.elioSkinPendingVertices = new WeakSet();
+      meshState.elioSkinPendingVertices.add(obj.vertices);
     }
+    // Null ends cycle; WeakSet is lazily allocated when a new skin record is built.
+    if (!waiting && meshState?.elioSkinPendingVertices) meshState.elioSkinPendingVertices = null;
     return waiting;
   }
 
   // stamps, when given, returns the skinning pass's timestampWrites (or null);
   // it is asked only when the pass is really begun.
   function updateElioSkinnedMeshes(meshState: any, device: any, bundle: any, encoder: any, stamps?: () => any) {
-    var stats = { elioSkinningDispatches: 0, elioSkinningVertices: 0, elioSkinningOutputBytes: 0, elioSkinningKernel: "m31labs.dev/elio/stdlib.Skin" };
+    var pending = meshState.elioPending; if (!Array.isArray(pending)) meshState.elioPending = pending = []; else pending.length = 0; var stats = { elioSkinningDispatches: 0, elioSkinningVertices: 0, elioSkinningOutputBytes: 0, elioSkinningKernel: "m31labs.dev/elio/stdlib.Skin" };
     var objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
     var pass = null;
     for (var i = 0; i < objects.length; i++) {
       var obj = objects[i];
       if (!obj || obj.viewCulled || !webGPUObjectIsSkinned(obj)) continue;
       var record = webGPUElioSkinRecord(meshState, device, obj);
-      if (!record) continue;
+      if (!record) continue; var pose = obj.skin._gosxElioPoseRevision; var vertices = obj.vertices._gosxWGPUElioSkinVertexData; if (record.submittedGroup === record.bindGroup && record.submittedPose === pose && record.submittedVertices === vertices && pose !== undefined && vertices !== undefined && record.bindGroup) continue;
       if (!pass) {
         var skinWrites = stamps ? stamps() : null;
         pass = encoder.beginComputePass(skinWrites ? { label: "gosx-elio-skin-lbs", timestampWrites: skinWrites } : { label: "gosx-elio-skin-lbs" });
         pass.setPipeline(wgpuRequirePipeline(meshState.elioSkinPipeline));
       }
-      pass.setBindGroup(0, record.bindGroup);
+      meshState.elioPending.push(record, record.bindGroup, pose, vertices); pass.setBindGroup(0, record.bindGroup);
       pass.dispatchWorkgroups(record.workgroups);
       stats.elioSkinningDispatches += 1;
       stats.elioSkinningVertices += record.count;
@@ -973,16 +1012,9 @@
   function webGPUComputedMorphEnsureOutputBuffer(meshState: any, device: any, record: any, slot: any, count: any, components: any) {
     var bytes = Math.max(4, Math.max(0, Math.floor(sceneNumber(count, 0))) * Math.max(1, components) * 4);
     var buffer = record && record[slot];
-    // Cross-renderer staleness guard: scene objects retain their morph
-    // records across renderer rebuilds, but dispose() destroys every buffer
-    // tracked in pointsEntryGPUBuffers. A cached output buffer absent from
-    // THIS renderer's set belongs to a dead device — drop the stale JS
-    // reference WITHOUT calling destroy() again (dispose already destroyed
-    // it), so the alloc path below creates a fresh buffer on the current
-    // device. The bind group is invalidated too: it was created on the dead
-    // device and references the destroyed output buffers, so no cache path
-    // may return with a live-looking bindGroup around a dead buffer.
-    // Mirrors the guard in webGPUElioEnsureOutputBuffer.
+    // Cross-renderer staleness guard (see wgpuCachedTrackedBuffer): absence from this
+    // renderer's pointsEntryGPUBuffers means these buffers belong to a disposed/lost device.
+    // Drop them without destroying twice and invalidate their dead-device bind group so allocation recreates them.
     if (buffer && !meshState.pointsEntryGPUBuffers.has(buffer)) {
       record[slot] = null;
       record.bindGroup = null;
@@ -1806,7 +1838,7 @@
     return wgpuPBRTarget(sceneWebGPUColorTarget(pipeState.targetFormat, pipeState.selectiveBloom), doubleSided);
   }
 
-  function pbrVariant(pipeState: any, gpuRes: any, device: any, material: any) { return material && material.detail ? true : sceneWebGPUSelenaSurfaceVariant(device, pipeState.selenaSurfaces, material, gpuRes.frameBindGroupLayout, gpuRes.materialBindGroupLayout, WGSL_PBR_FRAGMENT) || false; }
+  function pbrVariant(pipeState: any, gpuRes: any, device: any, material: any, zeroSlot = false) { return material && material.detail ? true : sceneWebGPUSelenaSurfaceVariantLookup(device, pipeState.selenaSurfaces, material, [gpuRes.frameBindGroupLayout, gpuRes.materialBindGroupLayout], { fragment: WGSL_PBR_FRAGMENT, vertex: "", instanced: "" }, false, zeroSlot) || false; }
   function wgpuObjectIsDoubleSided(obj: any, mat: any): boolean { return Boolean((obj && (obj.doubleSided || obj.kind === "sprite")) || (mat && (mat.doubleSided || mat.kind === "sprite"))); }
 
   function wgpuPBRUsesLean(pipeState: any, variant: any): boolean {
@@ -2084,7 +2116,7 @@
       pass.setPipeline(wgpuRequirePipeline(sp));
       shadowState.pipeline = "static";
     }
-    pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
+    if (!shadowState.atBase) { pass.setBindGroup(0, shadowBG, [baseMatrixOffset]); shadowState.atBase = true; }
     if (skinnedBuffer) pass.setVertexBuffer(0, skinnedBuffer);
     else if (!webGPUBindComputedMorphBuffer(pass, 0, morphRecord.positionBuffer, obj.vertexCount, 3)) return 0;
     var indexCount = webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj);
@@ -2130,6 +2162,7 @@
     var casterMatrixOffset = opts.matrixSlot * drawState.shadowFrameBufferStride;
     wgpuShadowArenaSet(drawState, casterMatrixOffset, casterMatrix);
     pass.setBindGroup(0, opts.shadowBG, [casterMatrixOffset]);
+    shadowState.atBase = false;
     if (casterIndexCount > 0) pass.drawIndexed(casterIndexCount); else pass.draw(obj.vertexCount);
     return true;
   }
@@ -2144,7 +2177,7 @@
     } else {
       bindShadowCasterPipeline(drawState, device, pass, shadowState, "static", sp, null);
     }
-    pass.setBindGroup(0, opts.shadowBG, [opts.baseMatrixOffset]);
+    if (!shadowState.atBase) { pass.setBindGroup(0, opts.shadowBG, [opts.baseMatrixOffset]); shadowState.atBase = true; }
     if (!webGPUBindSceneMeshVertexBuffer(pass, 0, pbrBuffers && pbrBuffers.positions, obj.vertexOffset, obj.vertexCount)) return 0;
     pass.draw(obj.vertexCount);
     return 1;
@@ -2190,7 +2223,7 @@
     wgpuShadowArenaSet(drawState, baseMatrixOffset, lightMatrix);
     var shadowBG = wgpuShadowFrameBindGroup(device, drawState.shadowFrameBindGroups, drawState.pipeState.shadowBindGroupLayout, drawState.shadowFrameBuffer);
     pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
-    var shadowState = { pipeline: "" }, retainedShadowMatrixSlot = baseSlot + 1, casterDraws = 0;
+    var shadowState = { pipeline: "", atBase: true }, retainedShadowMatrixSlot = baseSlot + 1, casterDraws = 0;
     var materials = Array.isArray(bundle && bundle.materials) ? bundle.materials : [];
     // The static layer pass draws only the static casters, and the cascade passes
     // leave them out while that layer holds a map (shadowResource.skipStatic).
@@ -2211,7 +2244,7 @@
     }
 
     if (staticLayer) return casterDraws;
-    pass.setBindGroup(0, shadowBG, [baseMatrixOffset]);
+    if (!shadowState.atBase) { pass.setBindGroup(0, shadowBG, [baseMatrixOffset]); shadowState.atBase = true; }
     var lightSlot = Math.floor(sceneNumber(shadowResource.lightSlot, 0));
     webGPUCrowdHost(drawState, device).drawShadow(pass, lightSlot);
     drawInstancedShadowMeshes(drawState, device, pass, bundle, lightSlot); if (drawState?.deformableHost?.hasActive()) { pass.setBindGroup(0, shadowBG, [baseMatrixOffset]); casterDraws += drawState.deformableHost.drawShadows(pass, lightMatrix, drawState, device); }
@@ -2241,29 +2274,24 @@
   }
 
   function drawPBRObjects(drawState: any, device: any, pass: any, objectList: any, bundle: any, materials: any, frameBindGroup: any, blendMode: any, depthWrite: any, pbrBuffers: any, stats: any, frameRequest: any = null) {
-    var lastMaterialIndex = -1;
-    var lastReceiveShadow = null;
-    var lastMaterialOwner = null;
-    var lastModelOffset = -1;
+    var lastFrameGroup: any = null, lastMaterialGroup: any = null, lastModelOffset = -1;
     var currentPipelineKind = "";
     var objectDepthWrite = depthWrite, worldBuffersBound = false, lean = false;
     function bindMeshAttribute(attr: any, obj: any, offset: any, count: any) {
       if (defRec) { if (defRec.bind(pass, attr)) return true; if (attr.source !== "custom") return false; }
       return webGPUBindPBRObjectAttribute(drawState.meshState, device, pass, pbrBuffers, attr, obj, offset, count);
     }
-    function bindPBRPipeline(reflected: any, material = Object.create(null), uv1 = "") {
-      var hasDetail = Boolean(material && material.detail), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material), surface = variant === true ? null : variant, ds = wgpuObjectIsDoubleSided(selenaObj, material);
+    function bindPBRPipeline(reflected: any, material = Object.create(null), uv1 = "", zeroSlot = false) {
+      var hasDetail = Boolean(material && material.detail), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, material, zeroSlot), surface = variant === true ? null : variant, ds = wgpuObjectIsDoubleSided(selenaObj, material);
       var kind = hasDetail ? sceneDetailVariantKey(sceneWebGPUPipelineKind(reflected, "pbr"), true) : (surface ? surface.key + ":" : "") + sceneWebGPUPipelineKind(reflected, "pbr");
       kind += ":" + objectDepthWrite + uv1 + (ds ? ":ds" : "");
       if (surface && surface.groupLayout) pass.setBindGroup(2, sceneWebGPUSelenaSurfaceGroup(device, drawState.pipeState.selenaSurfaces, material, surface, drawState.selenaState.frame));
       if (currentPipelineKind === kind) return;
       pass.setPipeline(wgpuRequirePipeline(ds ? getPBRPipeline(drawState.pipeState, device, blendMode, objectDepthWrite, reflected ? "cw" : "ccw", variant, uv1, true) : getPBRPipeline(drawState.pipeState, device, blendMode, objectDepthWrite, reflected ? "cw" : "ccw", variant, uv1)));
       lean = wgpuPBRUsesLean(drawState.pipeState, variant);
-      pass.setBindGroup(0, lean ? drawState.uniformState._lfg : frameBindGroup);
+      var desiredFrameGroup = lean ? drawState.uniformState._lfg : frameBindGroup;
+      if (desiredFrameGroup !== lastFrameGroup) { pass.setBindGroup(0, desiredFrameGroup); lastFrameGroup = desiredFrameGroup; }
       currentPipelineKind = kind;
-      lastMaterialIndex = -1;
-      lastReceiveShadow = null;
-      lastMaterialOwner = null;
     }
     const recDraw = () => { if (frameRequest) frameRequest.record(obj.id); if (stats) stats.meshDrawCalls = (stats.meshDrawCalls || 0) + 1; };
     for (var i = 0; i < objectList.length; i++) {
@@ -2280,44 +2308,22 @@
       var isSkinned = !defRec && webGPUObjectIsSkinned(obj);
       var computedMorphRecord = !isSkinned ? webGPUObjectComputedMorphDrawRecord(obj) : null;
       if (isSkinned || computedMorphRecord || obj.retainedGeometry || defRec) worldBuffersBound = false;
-      // cullMode: "back" is getSelenaPipeline's own default (every OTHER
-      // caller passes no options and relies on it -- see the comment on
-      // pipelineCullMode there). obj.doubleSided opts a single mesh object
-      // out of that default; anything absent/false resolves to the exact
-      // same "back" value the hardcoded default produced before this line
-      // existed. obj.doubleSided opts a mesh out; cullMode:"none" draws both
-      // faces regardless of winding, so it is safe under any convention.
+      // "back" is getSelenaPipeline's default; doubleSided opts this mesh out with "none",
+      // drawing both faces under any winding. Absent/false preserves the default behavior.
       //
-      // HISTORY, because the previous comment here inverted the truth and a
-      // reader must not restore it. It warned that "back" facing DEPENDED on
-      // box/sphere winding their triangles with the right-hand normal
-      // OPPOSITE the declared shading normal. That was a real measurement of
-      // a real state, but it described a defect rather than a requirement:
-      // 12-scene-geometry.ts wound its solid meshes clockwise while
-      // 16c-scene-shared-pbr.ts and scene/geom both wound counter-clockwise,
-      // so the same authored shape had opposite winding depending only on
-      // whether it was instanced.
+      // Winding history: 12-scene-geometry.ts formerly wound solids clockwise, while
+      // 16c-scene-shared-pbr.ts and scene/geom wound counter-clockwise, so direct and
+      // instanced copies disagreed. 12-scene-geometry.ts now winds counter-clockwise;
+      // all producers agree, with geometric normals aligned to shading normals. The old
+      // warning described a defect, not a requirement. Native evidence: render/bundle
+      // uses CullBack + FrontFaceCCW (renderer.go); render/gpu/jsgpu maps that to
+      // cullMode "back" + frontFace "ccw" without inversion, and its golden frames pass.
+      // Confirm on real hardware that a non-doubleSided Selena mesh shows its exterior.
       //
-      // 12-scene-geometry.ts now winds counter-clockwise, so all three
-      // producers agree and every generator's geometric normal points the
-      // same way as its shading normal. The native renderer is the evidence
-      // that this is the correct sense: render/bundle draws scene/geom with
-      // CullBack plus FrontFaceCCW (renderer.go), render/gpu/jsgpu maps that
-      // pair to cullMode "back" plus frontFace "ccw" with no inversion, and
-      // its golden frames pass. So "back" here now culls the same faces the
-      // native path culls.
-      //
-      // UNVERIFIED ON HARDWARE. Confirm on a real GPU that a non-doubleSided
-      // Selena mesh still shows its exterior.
-      //
-      // This is not the only path the winding change moved, and an earlier
-      // note here said it was. Three SHADOW sites cull as well: the two
-      // gosx-shadow pipelines above and the WebGL2 shadow pass. They cull the
-      // FRONT face, so the winding change moved each of them from recording
-      // the near surface of a caster to recording the far one.
-      // render/bundle/shadow_drift_test.go measures that move and pins all
-      // three settings. See client/js/12-scene-geometry-winding.test.mjs for
-      // the winding numbers.
+      // Winding also changes three front-culling shadow paths (two gosx-shadow pipelines
+      // above and WebGL2) from recording near to far caster surfaces. The drift test
+      // pins all three settings (render/bundle/shadow_drift_test.go); the winding test
+      // checks winding numbers (client/js/12-scene-geometry-winding.test.mjs).
       var reflectedDirect = !defRec && sceneWebGPUObjectReflected(obj), selenaObj = defRec?.owner || obj;
       var selenaResource = drawState.pipeState.wboitActive || drawState.pipeState._nrP ? null : getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(drawState.pipeState, drawState.selenaState, device, m, b, d, o); }, selenaObj, mat, blendMode, sceneOverlayDepthState(obj, depthWrite));
       if (selenaResource) {
@@ -2330,6 +2336,7 @@
         var selenaBG = createSelenaBindGroup(drawState.meshState, drawState.selenaState, device, mat, selenaResource, selenaObj);
         if (selenaBG) {
           pass.setBindGroup(0, selenaBG);
+          lastFrameGroup = selenaBG; lastMaterialGroup = null; lastModelOffset = -1;
           var allBound = true;
           for (var ai = 0; ai < selenaResource.attrs.length; ai++) {
             if (!bindMeshAttribute(selenaResource.attrs[ai], obj, offset, count)) {
@@ -2349,10 +2356,10 @@
       const getMatBG = (m: any, r: any, o: any) => createMaterialBindGroup(drawState.uniformState, drawState.gpuRes, drawState.meshState, device, m, r, o, lean ? drawState.gpuRes._lmb : drawState.gpuRes.materialBindGroupLayout);
       const uv1 = window.__gosx_scene3d_asset_ext.uv1;
       if (isSkinned || defRec) {
-        bindPBRPipeline(reflectedDirect, mat);
-        var dynBG = webGPUFrameMaterialGroup(drawState.uniformState.materialFrame, matIndex, mat, receiveShadow, lean, getMatBG), dynOwner = defRec ? dynBG : (mat || obj);
-        if (matIndex !== lastMaterialIndex || receiveShadow !== lastReceiveShadow || dynOwner !== lastMaterialOwner || lastModelOffset !== 0) {
-          pass.setBindGroup(1, dynBG, [0]); lastModelOffset = 0; lastMaterialIndex = matIndex; lastReceiveShadow = receiveShadow; lastMaterialOwner = dynOwner;
+        bindPBRPipeline(reflectedDirect, mat, "", true);
+        var dynBG = webGPUFrameMaterialGroup(drawState.uniformState.materialFrame, matIndex, mat, receiveShadow, lean, getMatBG);
+        if (dynBG !== lastMaterialGroup || lastModelOffset !== 0) {
+          pass.setBindGroup(1, dynBG, [0]); lastMaterialGroup = dynBG; lastModelOffset = 0;
         }
         if (defRec) { defRec.draw(pass); recDraw(); }
         else if (webGPUBindElioSkinnedBuffers(drawState.meshState, device, pass, obj, count)) {
@@ -2363,13 +2370,13 @@
         continue;
       }
       var uv1Key = uv1.gpuWanted(obj, mat);
-      bindPBRPipeline(reflectedDirect, mat, uv1Key);
-      var matBG = webGPUFrameMaterialGroup(drawState.uniformState.materialFrame, matIndex, mat, receiveShadow, lean, getMatBG);
       var modelOffset = webGPUCutawayOffset(drawState.uniformState.materialFrame, obj);
-      if (matIndex !== lastMaterialIndex || receiveShadow !== lastReceiveShadow || matBG !== lastMaterialOwner || modelOffset !== lastModelOffset) {
+      bindPBRPipeline(reflectedDirect, mat, uv1Key, modelOffset === 0);
+      var matBG = webGPUFrameMaterialGroup(drawState.uniformState.materialFrame, matIndex, mat, receiveShadow, lean, getMatBG);
+      if (matBG !== lastMaterialGroup || modelOffset !== lastModelOffset) {
         drawState.modelDynamicOffsets[0] = modelOffset;
         pass.setBindGroup(1, matBG, drawState.modelDynamicOffsets);
-        lastMaterialIndex = matIndex; lastReceiveShadow = receiveShadow; lastMaterialOwner = matBG; lastModelOffset = modelOffset;
+        lastMaterialGroup = matBG; lastModelOffset = modelOffset;
       }
       if (computedMorphRecord) {
         if (!webGPUBindComputedMorphBuffer(pass, 0, computedMorphRecord.positionBuffer, count, 3) ||
@@ -2486,7 +2493,7 @@
       instancedMeshCount: instancedMeshCount,
       instancedMeshMaterial: instancedMeshMaterial,
       surfaceVariant: function(material: any) {
-        return wgpuInstancedSurface(pbrVariant(drawState.pipeState, drawState.gpuRes, device, material));
+        return wgpuInstancedSurface(pbrVariant(drawState.pipeState, drawState.gpuRes, device, material, true));
       },
       instancedMeshColorData: function(mesh: any, count: any) { return instancedMeshColorData(drawState, device, mesh, count); },
       getInstancedGeometry: function(mesh: any) { return getInstancedGeometry(drawState, device, mesh); }, unindexInstancedGeometry: function(geom: any) { return unindexInstancedGeometry(geom); },
@@ -2500,7 +2507,7 @@
 
   const sceneIdleWebGPUCrowd = {
     present: () => false, beginFrame() {}, lightView() {}, drawShadow() {}, prepareMainPass() {}, splitsMainPass: () => false, encodeLateCull: () => false, drawLatePass() {},
-    drawColor: () => 0, splitMainPass: (_encoder: any, pass: any) => pass, resumeMainPass() {},
+    opaqueOnly: () => true, drawColor: () => 0, splitMainPass: (_encoder: any, pass: any) => pass, resumeMainPass() {},
     finishEncoding() {}, endFrame: () => SCENE_WEBGPU_CROWD_IDLE_STATS, dispose() {},
   };
   const SCENE_WEBGPU_CROWD_IDLE_STATS = Object.freeze({});
@@ -2517,7 +2524,7 @@
     sceneWebGPUColorFragment, sceneWebGPUColorTarget, webGPUCutawayCrowdParams, wgpuBlendState,
     wgpuCreateFrameBindGroupLayout, wgpuCreateMaterialBindGroupLayout,
     wgpuCreateShadowBindGroupLayout, wgpuCreateValidatedPipeline, wgpuPipelineValidation,
-    wgpuRequirePipeline,
+    wgpuRequirePipeline, sceneWebGPUSelenaSurfaceHost, crowdHasNoCutout: (record: any, materials: any) => materials[sceneNumber(record.materialIndex, 0)]?.alphaCutoff == null,
       bindAttribute: function(pass: any, slot: number, obj: any, key: string, components: number) { return webGPUBindRetainedMeshAttribute(drawState.meshState, device, pass, slot, obj, key, components); },
       bindIndex: function(pass: any, obj: any) { return webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj); },
       materialGroup: function(record: any, materials: any) {
@@ -2569,6 +2576,7 @@
   }
 
   function drawInstancedMeshes(drawState: any, device: any, pass: any, meshList: any, materials: any, blendMode: any, depthWrite: any) {
+    var lastFrameGroup: any = null;
     for (var i = 0; i < meshList.length; i++) {
       var mesh = meshList[i];
       var instanceCount = instancedMeshCount(mesh);
@@ -2578,10 +2586,11 @@
       var geom = getInstancedGeometry(drawState, device, mesh);
       if (!geom || geom.vertexCount <= 0) continue;
 
-      var mat = instancedMeshMaterial(mesh, materials), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, mat), surface = wgpuInstancedSurface(variant);
+      var mat = instancedMeshMaterial(mesh, materials), variant = pbrVariant(drawState.pipeState, drawState.gpuRes, device, mat, true), surface = wgpuInstancedSurface(variant);
       var meshDepthWrite = sceneTransmissionDepthWrite(mesh, mat, depthWrite), meshDepthState = sceneOverlayDepthState(mesh, meshDepthWrite);
       var gpuDriven = webGPUGPUDrivenHost(drawState, device), lean = !(meshDepthWrite && gpuDriven.owns(mesh)) && wgpuPBRUsesLean(drawState.pipeState, variant);
-      pass.setBindGroup(0, lean ? drawState.uniformState._lfg : drawState.uniformState._ffg);
+      var frameGroup = lean ? drawState.uniformState._lfg : drawState.uniformState._ffg;
+      if (frameGroup !== lastFrameGroup) { pass.setBindGroup(0, frameGroup); lastFrameGroup = frameGroup; }
       pass.setBindGroup(1, createMaterialBindGroup(drawState.uniformState, drawState.gpuRes, drawState.meshState, device, mesh.wind ? Object.assign({}, mat, { wind: mesh.wind }) : mat, !!mesh.receiveShadow, webGPUInstancedCacheOwner(drawState, device, mesh.id) || mesh, lean ? drawState.gpuRes._lmb : drawState.gpuRes.materialBindGroupLayout), [0]);
       if (mat && mat.detail) pass.setBindGroup(2, sceneWebGPUUploadDetail(device, drawState.pipeState.detailResources, mat, drawState.pipeState.detailEnabled));
       else wgpuBindInstancedSurfaceGroup(pass, device, drawState.pipeState.selenaSurfaces, mat, surface, drawState.selenaState.frame);
@@ -3584,20 +3593,9 @@
     ].join("|");
   }
 
-  // configureWebGPUCanvas reconfigures the canvas swapchain ONLY when the surface
-  // it depends on actually changed (size, format, alpha mode, colour space, tone
-  // mapping, device).
-  //
-  // This used to be called unconditionally on every rendered frame, under a comment
-  // that claimed it reconfigured "if canvas resized" — there was no such check.
-  // GPUCanvasContext.configure() re-creates the drawable; on Metal that is an
-  // expensive, synchronising driver operation, so the water demo paid a fixed
-  // per-frame stall that no amount of reducing its workload could touch: disabling
-  // caustics, reflection, refraction, or cutting the mesh to a quarter of its
-  // vertices all changed the frame rate by nothing, because the cost was never in
-  // the work being drawn. It pinned frames to a multiple of the display refresh on
-  // Apple hardware while D3D12/NVIDIA drivers, which make a redundant configure()
-  // nearly free, showed no symptom at all.
+  // Reconfigure the canvas swapchain only when its surface key changes: size, format,
+  // alpha mode, colour space, tone mapping, or device. Recreating drawables on Metal
+  // is an expensive synchronising operation that can stall every frame.
   function configureWebGPUCanvas(telemetryState: any, device: any, canvas?: any) {
     var target = canvas || (telemetryState.gpuCtx && telemetryState.gpuCtx.canvas) || null;
     var key = sceneWebGPUSurfaceKey(telemetryState, device, target);
@@ -3650,6 +3648,14 @@
     telemetryState.staticShadowLayers = 0;
   }
 
+  function takeWebGPUQueueStats(telemetryState: any, published: any) {
+    published.busyTicks = telemetryState.webGPUFrameProof?.busyTicks || 0;
+    published.submissionGaps = telemetryState.webGPUFrameProof?.submissionGaps || 0;
+    published.queueCompletions = telemetryState.webGPUFrameProof?.queueCompletions || 0;
+    published.queueTotalMS = telemetryState.webGPUFrameProof?.queueTotalMS || 0;
+    published.slowCompletions = telemetryState.webGPUFrameProof?.slowCompletions || 0;
+  }
+
   function publishWebGPUFrameStats(telemetryState: any, stats: any) {
     var mount = telemetryState.canvas && telemetryState.canvas.parentNode;
     if (!mount) return;
@@ -3660,7 +3666,8 @@
     // Render only into the unpublished buffer, including frames that abort.
     telemetryState.frameStats = telemetryState.lastWebGPUFrameStats || telemetryState.spareFrameStats;
     published.lastError = telemetryState.webGPULastError || undefined; published.frameErrorStreak = telemetryState.webGPUConsecutiveFrameErrors || undefined;
-    published.frameSeq = telemetryState.timing.webGPUFrameSeq; published.frameAt = wgpuNowMS();
+    published.frameSeq = telemetryState.timing.webGPUFrameSeq; published.frameAt = wgpuNowMS(); published.inFlight = telemetryState.webGPUFrameProof?.inFlight || 0; published.queueCompletionMS = telemetryState.webGPUFrameProof?.queueCompletionMS || 0;
+    takeWebGPUQueueStats(telemetryState, published);
     telemetryState.lastWebGPUFrameStats = published; mount.__gosxScene3DWebGPUStats = published;
     wgpuUpdateFrameProof(published, telemetryState.webGPUFrameProof); mount.__gosxScene3DWebGPUProof = telemetryState.webGPUFrameProof;
     mirrorWebGPUFrameAttributes(telemetryState);
@@ -3716,7 +3723,8 @@
         queueWebGPUAttribute(telemetryState, attr, String(published[p || attr.replace(/^data-gosx-scene3d-(?:webgpu-)?/, "").replace(/-([a-z])/g, (_: string, c: string) => c.toUpperCase())] || def));
       }
     };
-    emit("data-gosx-scene3d-webgpu-frame-seq,data-gosx-scene3d-webgpu-frame-at,data-gosx-scene3d-webgpu-water-systems,data-gosx-scene3d-webgpu-water-compute-dispatches,data-gosx-scene3d-webgpu-water-draw-calls,data-gosx-scene3d-webgpu-water-tick-seq:waterSimulationTickSeq,data-gosx-scene3d-webgpu-water-substep-seq:waterSolverSubstepSeq,data-gosx-scene3d-webgpu-water-dropped-ticks,data-gosx-scene3d-webgpu-water-normal-seq:waterNormalDispatchSeq,data-gosx-scene3d-webgpu-water-state-sync-seq:waterSampledStateSyncSeq,data-gosx-scene3d-webgpu-water-at-rest-systems");
+    emit("data-gosx-scene3d-webgpu-busy-ticks,data-gosx-scene3d-webgpu-submission-gaps,data-gosx-scene3d-webgpu-queue-completions,data-gosx-scene3d-webgpu-queue-total-ms:queueTotalMS,data-gosx-scene3d-webgpu-slow-completions");
+    emit("data-gosx-scene3d-webgpu-frame-seq,data-gosx-scene3d-webgpu-frame-at,data-gosx-scene3d-webgpu-in-flight,data-gosx-scene3d-webgpu-queue-completion-ms:queueCompletionMS,data-gosx-scene3d-webgpu-water-systems,data-gosx-scene3d-webgpu-water-compute-dispatches,data-gosx-scene3d-webgpu-water-draw-calls,data-gosx-scene3d-webgpu-water-tick-seq:waterSimulationTickSeq,data-gosx-scene3d-webgpu-water-substep-seq:waterSolverSubstepSeq,data-gosx-scene3d-webgpu-water-dropped-ticks,data-gosx-scene3d-webgpu-water-normal-seq:waterNormalDispatchSeq,data-gosx-scene3d-webgpu-water-state-sync-seq:waterSampledStateSyncSeq,data-gosx-scene3d-webgpu-water-at-rest-systems");
     emit("data-gosx-scene3d-webgpu-bundle-state", "direct"); emit("data-gosx-scene3d-webgpu-bundle-reason", "");
     emit("data-gosx-scene3d-webgpu-bundle-encodes,data-gosx-scene3d-webgpu-bundle-replays,data-gosx-scene3d-webgpu-bundle-draws,data-gosx-scene3d-retained-mesh-objects,data-gosx-scene3d-retained-mesh-vertices,data-gosx-scene3d-world-baked-mesh-objects,data-gosx-scene3d-world-baked-mesh-vertices,data-gosx-scene3d-retained-cache-entries,data-gosx-scene3d-retained-cache-hits,data-gosx-scene3d-retained-cache-misses,data-gosx-scene3d-retained-upload-bytes,data-gosx-scene3d-retained-allocations,data-gosx-scene3d-retained-rebuilds,data-gosx-scene3d-retained-retirements,data-gosx-scene3d-retained-live-bytes,data-gosx-scene3d-bundle-build-cpu-ms:bundleBuildCPUms,data-gosx-scene3d-planner-cpu-ms:plannerCPUms,data-gosx-scene3d-planner-full-vertex-hash-scans,data-gosx-scene3d-webgpu-cull-dispatches,data-gosx-scene3d-webgpu-cull-skipped-dispatches,data-gosx-scene3d-webgpu-cull-builtin-systems");
     emit("data-gosx-scene3d-webgpu-post-precision", "none");
@@ -3930,7 +3938,7 @@
     var reflected = sceneWebGPUObjectReflected(object);
     if (!getObjectSelenaPipeline(function(m: any, b: any, d: any, o: any) { return getSelenaPipeline(s.pipeState, s.selenaState, device, m, b, d, o); }, object, material, blend, sceneOverlayDepthState(object, depth))) {
       var ds = wgpuObjectIsDoubleSided(object, material);
-      var objDepth = sceneOverlayDepthState(object, sceneTransmissionDepthWrite(object, material, depth)), objVar = pbrVariant(s.pipeState, s.gpuRes, device, material);
+      var objDepth = sceneOverlayDepthState(object, sceneTransmissionDepthWrite(object, material, depth)), objVar = pbrVariant(s.pipeState, s.gpuRes, device, material, webGPUObjectIsSkinned(object) || !webGPUCutawayHasSlot(object));
       var uv1 = window.__gosx_scene3d_asset_ext.uv1.gpuWanted(object, material);
       getPBRPipeline(s.pipeState, device, blend, objDepth, reflected ? "cw" : "ccw", objVar, uv1, ds);
     }
@@ -3940,7 +3948,7 @@
   }
   function prepareBundleInstancedPipeline(s: any, device: any, mesh: any, materials: any, shadows: boolean) {
     var material = instancedMeshMaterial(mesh, materials), meshBlend = scenePBRObjectBlendPass(mesh, material);
-    var meshDepth = sceneOverlayDepthState(mesh, sceneTransmissionDepthWrite(mesh, material, meshBlend === "opaque")), meshDetail = pbrVariant(s.pipeState, s.gpuRes, device, material);
+    var meshDepth = sceneOverlayDepthState(mesh, sceneTransmissionDepthWrite(mesh, material, meshBlend === "opaque")), meshDetail = pbrVariant(s.pipeState, s.gpuRes, device, material, true);
     var meshDS = Boolean((mesh && (mesh.doubleSided || mesh.kind === "sprite")) || (material && (material.doubleSided || material.kind === "sprite")));
     if (meshDS) getPBRInstancedPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail, true);
     else getPBRInstancedPipeline(s.pipeState, device, meshBlend, meshDepth, meshDetail);

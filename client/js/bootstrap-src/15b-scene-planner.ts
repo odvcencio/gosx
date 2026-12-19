@@ -57,20 +57,26 @@
     const fullVertexHashScansBefore = scenePlannerTelemetryState.fullVertexHashScans;
     scenePlannerTelemetryState.plans += 1;
     const initialSource = ir && typeof ir === "object" ? ir : {};
-    const css = sceneCSSResolverContext(cssContext);
-    css.nowMs = typeof cssContext === "object" && cssContext && cssContext.nowMs ? cssContext.nowMs : Date.now();
-    const cssInputSignature = sceneCSSInputSignature(initialSource);
-    const cssCache = lastPrepared && lastPrepared.cssCache;
-    // Pass previous cache so var transitions can interpolate from old values
-    css.prevCache = cssCache || null;
-    const hasActiveVarTransitions = cssCache && Array.isArray(cssCache.varTransitions) && cssCache.varTransitions.length > 0;
-    const cssResolved = cssCache
-      && cssCache.inputSignature === cssInputSignature
-      && cssCache.revision === css.revision
-      && cssCache.transitionFrame === css.transitionFrame
-      && !hasActiveVarTransitions
-        ? sceneCSSApplyCachedResolution(initialSource, cssCache)
-        : sceneResolveCSSBundleWithContext(initialSource, css, cssInputSignature);
+    let cssResolved;
+    // Opt out for scenes without CSS var sources or material overrides.
+    if (cssContext?.mount?.getAttribute?.("data-gosx-scene3d-css") === "off") {
+      cssResolved = { ir: initialSource, dynamic: false, cache: null };
+    } else {
+      const css = sceneCSSResolverContext(cssContext);
+      css.nowMs = typeof cssContext === "object" && cssContext && cssContext.nowMs ? cssContext.nowMs : Date.now();
+      const cssInputSignature = sceneCSSInputSignature(initialSource);
+      const cssCache = lastPrepared && lastPrepared.cssCache;
+      // Pass previous cache so var transitions can interpolate from old values
+      css.prevCache = cssCache || null;
+      const hasActiveVarTransitions = cssCache && Array.isArray(cssCache.varTransitions) && cssCache.varTransitions.length > 0;
+      cssResolved = cssCache
+        && cssCache.inputSignature === cssInputSignature
+        && cssCache.revision === css.revision
+        && cssCache.transitionFrame === css.transitionFrame
+        && !hasActiveVarTransitions
+          ? sceneCSSApplyCachedResolution(initialSource, cssCache)
+          : sceneResolveCSSBundleWithContext(initialSource, css, cssInputSignature);
+    }
     const source = cssResolved.ir;
     const resolvedCamera = camera || source.camera || {};
     const signature = scenePreparedSignature(source, resolvedCamera, viewport);
@@ -1423,6 +1429,8 @@
     return true;
   }
 
+  const sceneOpaquePBRKeys = [];
+
   function prepareScenePBRPasses(bundle, reuse) {
     const objects = Array.isArray(bundle && bundle.meshObjects) ? bundle.meshObjects : [];
     const materials = Array.isArray(bundle && bundle.materials) ? bundle.materials : [];
@@ -1435,7 +1443,7 @@
     let pipelineVariants = 0;
     const pipelineMaterials = new Set();
     const indexByObject = new Map();
-    const reflectedByObject = new Map();
+    const keys = new Array(objects.length);
 
     for (let index = 0; index < objects.length; index += 1) {
       const object = objects[index];
@@ -1448,8 +1456,29 @@
         ? scenePBRObjectRenderPass(object, material)
         : scenePlannerObjectRenderPass(object, material);
       const reflected = Boolean(object.directVertices && sceneAffineDeterminant(object.modelMatrix, 0) < 0);
-      // The sort key below needs the same answer; do not recompute the determinant.
-      reflectedByObject.set(object, reflected);
+      const opaquePass = pass !== "alpha" && pass !== "additive" && pass !== "overlay";
+      if (opaquePass) {
+        if (object.depthWrite != null || sceneNumber(material && material.transmission, 0) > 0) {
+          keys[index] = null;
+        } else {
+          const backend = material && material.shaderBackend || "pbr";
+          const customVertex = material && (material.customVertex || material.customVertexWGSL) || "";
+          const customFragment = material && (material.customFragment || material.customFragmentWGSL) || "";
+          if (backend === "pbr" && !customVertex && !customFragment) {
+            const tuple = (material && material.detail ? 8 : 0) | (object.skin ? 4 : 0) | (object.doubleSided ? 2 : 0) | (reflected ? 1 : 0);
+            if (sceneOpaquePBRKeys[tuple] === undefined) {
+              sceneOpaquePBRKeys[tuple] = "pbr:" + ((tuple & 8) ? "1" : "0") + ":" +
+                ((tuple & 4) ? "1" : "0") + ":" + ((tuple & 2) ? "1" : "0") + ":" +
+                ((tuple & 1) ? "1" : "0") + "::";
+            }
+            keys[index] = sceneOpaquePBRKeys[tuple];
+          } else {
+            keys[index] = backend + ":" + (material && material.detail ? "1" : "0") + ":" +
+              (object.skin ? "1" : "0") + ":" + (object.doubleSided ? "1" : "0") + ":" + (reflected ? "1" : "0") + ":" +
+              customVertex + ":" + customFragment;
+          }
+        }
+      }
       const depthWrite = typeof sceneTransmissionDepthWrite === "function" ? sceneTransmissionDepthWrite(object, material, pass === "opaque") : pass === "opaque";
       const variant = (reflected ? 1 : 0) | (depthWrite ? 2 : 0) | (material && material.detail ? 4 : 0);
       pipelineVariants |= 1 << ((pass === "alpha" ? 8 : pass === "additive" ? 16 : 0) + variant);
@@ -1468,28 +1497,14 @@
       }
     }
 
-    // Stable sorting preserves authored order within a pipeline/material group
-    // when depths match, orders front-to-back within each bucket, and keeps
-    // explicit depth-mask draws last in authored order.
-    const pipelineKey = function(object) {
-      const material = materials[object.materialIndex] || {};
-      const reflected = reflectedByObject.get(object);
-      return (material.shaderBackend || "pbr") + ":" + (material.detail ? "1" : "0") + ":" +
-        (object.skin ? "1" : "0") + ":" + (object.doubleSided ? "1" : "0") + ":" + (reflected ? "1" : "0") + ":" +
-        (material.customVertex || material.customVertexWGSL || "") + ":" +
-        (material.customFragment || material.customFragmentWGSL || "");
-    };
-    const isDepthOverride = function(object) {
-      return object.depthWrite != null || sceneNumber((materials[object.materialIndex] || {}).transmission, 0) > 0;
-    };
-    const keys = new Map();
-    for (const object of opaque) keys.set(object, pipelineKey(object));
+    const keyOf = object => keys[indexByObject.get(object)];
     // Board wire bundles omit depth metadata and require painter order.
     if (scenePlannerAllFiniteDepth(opaque)) opaque.sort(function(a, b) {
-      const aOverride = isDepthOverride(a);
-      const bOverride = isDepthOverride(b);
-      if (aOverride || bOverride) return Number(aOverride) - Number(bOverride);
-      const aKey = keys.get(a), bKey = keys.get(b);
+      const aKey = keyOf(a), bKey = keyOf(b);
+      if (aKey === null || bKey === null) {
+        if (aKey !== bKey) return aKey === null ? 1 : -1;
+        return 0;
+      }
       if (aKey !== bKey) return aKey < bKey ? -1 : 1;
       const ma = a.materialIndex || 0, mb = b.materialIndex || 0;
       if (ma !== mb) return ma - mb;
@@ -1506,10 +1521,10 @@
 
     const opaqueSpans = [];
     for (let i = 0; i < opaque.length;) {
-      if (isDepthOverride(opaque[i])) { i += 1; continue; }
-      const k = keys.get(opaque[i]), m = opaque[i].materialIndex || 0;
+      if (keyOf(opaque[i]) === null) { i += 1; continue; }
+      const k = keyOf(opaque[i]), m = opaque[i].materialIndex || 0;
       let j = i + 1;
-      while (j < opaque.length && !isDepthOverride(opaque[j]) && keys.get(opaque[j]) === k && (opaque[j].materialIndex || 0) === m) j += 1;
+      while (j < opaque.length && keyOf(opaque[j]) !== null && keyOf(opaque[j]) === k && (opaque[j].materialIndex || 0) === m) j += 1;
       if (j - i > 1) opaqueSpans.push(i, j);
       i = j;
     }

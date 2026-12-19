@@ -72,9 +72,9 @@ interface PerfBrowserEntry extends PerformanceEntry {
     sceneTelemetryEvents: []     // {type, detail, startTime, phase}
   };
 
-  document.addEventListener("visibilitychange", function() {
+  function _handleVisibilityChange(_event: Event) {
     if (document.visibilityState === "hidden") perf.wasHidden = true;
-  });
+  }
 
   function _supportsEntry(type: string) {
     return typeof PerformanceObserver === "function" &&
@@ -98,9 +98,12 @@ interface PerfBrowserEntry extends PerformanceEntry {
   };
 
   // --- 1. Bridge gosx:ready CustomEvent → performance mark ---
-  document.addEventListener("gosx:ready", function() {
+  var _readyEventHandled = false;
+  function _handleReadyEvent(_event: Event) {
+    if (_readyEventHandled) return;
+    _readyEventHandled = true;
     performance.mark("gosx:ready");
-  }, { once: true });
+  }
 
   // --- 2. Enable Scene3D frame instrumentation ---
   window.__gosx_scene3d_perf = true;
@@ -211,12 +214,16 @@ interface PerfBrowserEntry extends PerformanceEntry {
   }
   try {
     var sceneAttributeObserver = new MutationObserver(function(records) {
+      var documentRootChanged = false;
       for (var i = 0; i < records.length; i++) {
         var record = records[i];
         if (record.type === "attributes") {
           _recordSceneAttribute(record.target as Element, record.attributeName || "");
+        } else if (record.type === "childList" && record.target === document) {
+          documentRootChanged = true;
         }
       }
+      if (documentRootChanged) _registerSceneEventListeners();
     });
     sceneAttributeObserver.observe(document, {
       attributes: true,
@@ -243,13 +250,11 @@ interface PerfBrowserEntry extends PerformanceEntry {
       phase: _phaseAt(at)
     });
   }
-  document.addEventListener("gosx:scene3d:telemetry", _recordSceneTelemetryEvent);
-  document.addEventListener("gosx:scene3d:perf", _recordSceneTelemetryEvent);
 
   // Keep the first settled frame per mount for this navigation, across
   // renderer recovery and later frame timing samples.
   var _firstCompleteFrames = new WeakMap<EventTarget, PerfFirstFrame>();
-  document.addEventListener("gosx:scene3d:first-complete-frame", function(event) {
+  function _handleFirstCompleteFrame(event: Event) {
     var mount = event.target as Element;
     var detail = (event as CustomEvent).detail;
     if (!mount || mount.nodeType !== 1 || _firstCompleteFrames.has(mount) || !detail ||
@@ -260,7 +265,15 @@ interface PerfBrowserEntry extends PerformanceEntry {
       rendererElapsedMs: detail.firstCompleteFrameMs,
       failedResources: detail.failedResources
     });
-  }, true); // Scene3D dispatches on the mount without bubbling.
+  }
+  function _registerSceneEventListeners() {
+    document.addEventListener("visibilitychange", _handleVisibilityChange);
+    document.addEventListener("gosx:ready", _handleReadyEvent);
+    document.addEventListener("gosx:scene3d:telemetry", _recordSceneTelemetryEvent);
+    document.addEventListener("gosx:scene3d:perf", _recordSceneTelemetryEvent);
+    document.addEventListener("gosx:scene3d:first-complete-frame", _handleFirstCompleteFrame, true);
+  }
+  _registerSceneEventListeners(); // Scene3D dispatches on the mount without bubbling.
 
   window.__gosx_perf_scene_snapshot = function() {
     var mounts = _sceneMounts();

@@ -1,33 +1,93 @@
-  function sceneWebGPUCanvasAlphaMode(value: any) {
+  // wgpuPackElioSkinVertices packs the Elio skin kernel's input: per vertex, position, normalized weights, clamped joint
+  // indices, normal and tangent, 72 bytes. src is [positions, joints, weights, normals, tangents]; padding vertices get weight 1.
+  function wgpuPackElioSkinVertices(src: any[], count: number, paddedCount: number, jointCount: number, meshState?: any) {
+    var [positions, joints, weights, normals, tangents] = src, stride = 18, needed = paddedCount * stride * 4, bytes: Uint8Array;
+    if (meshState && needed <= 8 * 1024 * 1024) {
+      var scratch = meshState.elioSkinUploadScratch;
+      if (!(scratch instanceof Uint8Array) || scratch.byteOffset !== 0 || scratch.byteLength !== scratch.buffer.byteLength || scratch.byteLength < needed) {
+        var capacity = 1;
+        while (capacity < needed) capacity *= 2;
+        scratch = new Uint8Array(capacity);
+        meshState.elioSkinUploadScratch = scratch;
+      }
+      bytes = scratch.subarray(0, needed);
+      // queue.writeBuffer snapshots synchronously, so the renderer-private scratch can be reused after upload.
+      bytes.fill(0, count * stride * 4);
+    } else bytes = new Uint8Array(needed);
+    var f32 = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4), u32 = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4), maxJoint = Math.max(0, jointCount - 1);
+    if (positions instanceof Float32Array && joints instanceof Float32Array && weights instanceof Float32Array && normals instanceof Float32Array && tangents instanceof Float32Array) {
+      wgpuPackElioSkinVerticesFloat32(src, count, paddedCount, f32, u32, maxJoint, stride);
+      return bytes;
+    }
+    var num = function(v: any, d: number) { if (typeof v !== "number") v = Number(v); return v - v === 0 ? v : d; };
+    for (var i = 0; i < paddedCount; i++) {
+      var o = i * stride;
+      if (i >= count) { f32[o + 3] = 1; continue; }
+      var p = i * 3, q = i * 4, w0 = Math.max(0, num(weights[q], 0)), w1 = Math.max(0, num(weights[q + 1], 0)), w2 = Math.max(0, num(weights[q + 2], 0)), w3 = Math.max(0, num(weights[q + 3], 0));
+      var sum = w0 + w1 + w2 + w3, flat = sum <= 1e-6;
+      f32[o] = num(positions[p], 0); f32[o + 1] = num(positions[p + 1], 0); f32[o + 2] = num(positions[p + 2], 0);
+      f32[o + 3] = flat ? 1 : w0 / sum; f32[o + 4] = flat ? 0 : w1 / sum; f32[o + 5] = flat ? 0 : w2 / sum; f32[o + 6] = flat ? 0 : w3 / sum;
+      for (var k = 0; k < 4; k++) u32[o + 7 + k] = Math.min(maxJoint, Math.max(0, Math.floor(num(joints[q + k], 0))));
+      f32[o + 11] = num(normals[p], 0); f32[o + 12] = num(normals[p + 1], 0); f32[o + 13] = num(normals[p + 2], 0);
+      f32[o + 14] = num(tangents[q], 1); f32[o + 15] = num(tangents[q + 1], 0); f32[o + 16] = num(tangents[q + 2], 0); f32[o + 17] = num(tangents[q + 3], 1);
+    }
+    return bytes;
+  }
+
+  function wgpuPackElioSkinVerticesFloat32(src: Float32Array[], count: number, paddedCount: number, f32: Float32Array, u32: Uint32Array, maxJoint: number, stride = 18) {
+    var [positions, joints, weights, normals, tangents] = src;
+    for (var i = 0; i < count; i++) {
+      var o = i * stride, p = i * 3, q = i * 4;
+      var w0 = Number.isFinite(weights[q]) ? Math.max(0, weights[q]) : 0;
+      var w1 = Number.isFinite(weights[q + 1]) ? Math.max(0, weights[q + 1]) : 0;
+      var w2 = Number.isFinite(weights[q + 2]) ? Math.max(0, weights[q + 2]) : 0;
+      var w3 = Number.isFinite(weights[q + 3]) ? Math.max(0, weights[q + 3]) : 0;
+      var sum = w0 + w1 + w2 + w3;
+      if (sum <= 1e-6) {
+        f32[o + 3] = 1; f32[o + 4] = 0; f32[o + 5] = 0; f32[o + 6] = 0;
+      } else {
+        f32[o + 3] = w0 / sum; f32[o + 4] = w1 / sum; f32[o + 5] = w2 / sum; f32[o + 6] = w3 / sum;
+      }
+      var v = positions[p]; f32[o] = Number.isFinite(v) ? v : 0;
+      v = positions[p + 1]; f32[o + 1] = Number.isFinite(v) ? v : 0;
+      v = positions[p + 2]; f32[o + 2] = Number.isFinite(v) ? v : 0;
+      v = joints[q]; u32[o + 7] = Math.min(maxJoint, Math.max(0, Math.floor(Number.isFinite(v) ? v : 0)));
+      v = joints[q + 1]; u32[o + 8] = Math.min(maxJoint, Math.max(0, Math.floor(Number.isFinite(v) ? v : 0)));
+      v = joints[q + 2]; u32[o + 9] = Math.min(maxJoint, Math.max(0, Math.floor(Number.isFinite(v) ? v : 0)));
+      v = joints[q + 3]; u32[o + 10] = Math.min(maxJoint, Math.max(0, Math.floor(Number.isFinite(v) ? v : 0)));
+      v = normals[p]; f32[o + 11] = Number.isFinite(v) ? v : 0;
+      v = normals[p + 1]; f32[o + 12] = Number.isFinite(v) ? v : 0;
+      v = normals[p + 2]; f32[o + 13] = Number.isFinite(v) ? v : 0;
+      v = tangents[q]; f32[o + 14] = Number.isFinite(v) ? v : 1;
+      v = tangents[q + 1]; f32[o + 15] = Number.isFinite(v) ? v : 0;
+      v = tangents[q + 2]; f32[o + 16] = Number.isFinite(v) ? v : 0;
+      v = tangents[q + 3]; f32[o + 17] = Number.isFinite(v) ? v : 1;
+    }
+    for (var i = count; i < paddedCount; i++) f32[i * stride + 3] = 1;
+  }
+
+  function sceneWebGPUCanvasOption(value: any, first: string, second: string, fallback = "") {
     var normalized = String(value || "").trim().toLowerCase();
-    if (normalized === "opaque" || normalized === "premultiplied") {
+    if (normalized === first || normalized === second) {
       return normalized;
     }
-    return "premultiplied";
+    return fallback;
+  }
+
+  function sceneWebGPUCanvasAlphaMode(value: any) {
+    return sceneWebGPUCanvasOption(value, "opaque", "premultiplied", "premultiplied");
   }
 
   function sceneWebGPUCanvasColorSpace(value: any) {
-    var normalized = String(value || "").trim().toLowerCase();
-    if (normalized === "display-p3" || normalized === "srgb") {
-      return normalized;
-    }
-    return "srgb";
+    return sceneWebGPUCanvasOption(value, "display-p3", "srgb", "srgb");
   }
 
   function sceneWebGPUCanvasToneMappingMode(value: any) {
-    var normalized = String(value || "").trim().toLowerCase();
-    if (normalized === "extended" || normalized === "standard") {
-      return normalized;
-    }
-    return "";
+    return sceneWebGPUCanvasOption(value, "extended", "standard");
   }
 
   function sceneWebGPUCanvasPowerPreference(value: any) {
-    var normalized = String(value || "").trim().toLowerCase();
-    if (normalized === "high-performance" || normalized === "low-power") {
-      return normalized;
-    }
-    return "";
+    return sceneWebGPUCanvasOption(value, "high-performance", "low-power");
   }
 
   // Environment.LightModel "physical": light and environment colours decode from sRGB to linear.
@@ -583,9 +643,11 @@
     var same = !!data && !!inputs && data.length === total && inputs.length === total + 16; // same: model and joints equal last frame's
     if (!same) { skin._gosxWGPUElioBoneData = data = new Float32Array(total); skin._gosxWGPUElioBoneInputs = inputs = new Float32Array(total + 16); }
     for (var m = 0; same && m < total + 16; m++) if (inputs[m] !== (m < 16 ? model[m] : jm[m - 16])) same = false;
-    if (!(skin._gosxWGPUElioBoneChanged = !same)) return data;
+    if (!(skin._gosxWGPUElioBoneChanged = !same)) return data; skin._gosxElioPoseRevision = (skin._gosxElioPoseRevision || 0) + 1;
     for (var c = 0; c < total + 16; c++) inputs[c] = c < 16 ? model[c] : jm[c - 16];
-    var modelValues = webGPUMat4Sanitized(new Float64Array(16), model);
+    var modelScratch = skin._gosxWGPUElioModelScratch;
+    if (!modelScratch || modelScratch.length !== 16) skin._gosxWGPUElioModelScratch = modelScratch = new Float64Array(16);
+    var modelValues = webGPUMat4Sanitized(modelScratch, model);
     for (var i = 0; i < jointCount; i++) webGPUMat4MultiplyInto(data, i * 16, modelValues, jm, i * 16);
     return data;
   }

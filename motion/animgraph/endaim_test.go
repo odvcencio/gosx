@@ -110,6 +110,204 @@ func TestCompileRejectsInvalidPalm(t *testing.T) {
 	}
 }
 
+func TestFrameEncodingIKAfterOverrides(t *testing.T) {
+	p := mustProgram(t, palmGraph())
+	chain := p.IKID("rightHand")
+	build := func(withOverride, after bool) *Instance {
+		in := p.New("hero")
+		in.Step(0.1)
+		in.SetIKWeight(chain, 0.5)
+		in.SetIKTarget(chain, [3]float64{1, 1.5, 0.3})
+		in.SetIKAfterOverrides(chain, after)
+		if withOverride {
+			in.SetBonePoseOverride(BonePoseOverride{
+				Bone: "rightHand", Rotation: [4]float64{0, 0, 0.1, 0.995},
+				HasRotation: true, Weight: 0.5,
+			})
+		}
+		return in
+	}
+	flags := func(in *Instance) byte {
+		t.Helper()
+		encoded, err := new(FrameEncoder).Encode(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := decodeFrame(t, encoded)
+		for _, ik := range f.Models[0].IK {
+			if ik.Chain == chain {
+				return ik.Flags
+			}
+		}
+		t.Fatalf("chain %d missing from decoded frame", chain)
+		return 0
+	}
+
+	if got := flags(build(false, false)); got != 1 {
+		t.Fatalf("default flags = %d, want existing point-target flags 1", got)
+	}
+	if got := flags(build(false, true)); got != 1 {
+		t.Fatalf("after-overrides without override flags = %d, want existing point-target flags 1", got)
+	}
+	if got := flags(build(true, false)); got != 1 {
+		t.Fatalf("disabled flags = %d, want existing point-target flags 1", got)
+	}
+	if got := flags(build(true, true)); got != 1|32 {
+		t.Fatalf("after-overrides flags = %d, want point-target and bit 32", got)
+	}
+
+	// Out-of-range indices are ignored just like SetIKWeight.
+	in := build(true, true)
+	in.SetIKAfterOverrides(-1, false)
+	in.SetIKAfterOverrides(len(in.ik), false)
+	if got := flags(in); got != 1|32 {
+		t.Fatalf("invalid chain changed flags to %d", got)
+	}
+}
+
+func TestFrameEncodingIKBoneTargetAfterOverrides(t *testing.T) {
+	p := mustProgram(t, palmGraph())
+	chain := p.IKID("rightHand")
+	build := func(withOverride, after bool) (*Instance, *Instance) {
+		in := p.New("hero")
+		other := p.New("other")
+		in.Step(0.1)
+		in.SetIKWeight(chain, 0.5)
+		if !in.SetIKTargetBone(chain, other, "hips", [3]float64{}) {
+			t.Fatal("SetIKTargetBone failed")
+		}
+		in.SetIKAfterOverrides(chain, after)
+		if withOverride {
+			in.SetBonePoseOverride(BonePoseOverride{
+				Bone: "rightHand", Rotation: [4]float64{0, 0, 0.1, 0.995},
+				HasRotation: true, Weight: 0.5,
+			})
+		}
+		return in, other
+	}
+	flags := func(in, other *Instance) byte {
+		t.Helper()
+		encoded, err := new(FrameEncoder).Encode(in, other)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := decodeFrame(t, encoded)
+		for _, ik := range f.Models[0].IK {
+			if ik.Chain == chain {
+				return ik.Flags
+			}
+		}
+		t.Fatalf("chain %d missing from decoded frame", chain)
+		return 0
+	}
+
+	in, other := build(false, true)
+	if got := flags(in, other); got != 8 {
+		t.Fatalf("after-overrides without override flags = %d, want bone-target flag 8", got)
+	}
+	in, other = build(true, false)
+	if got := flags(in, other); got != 8 {
+		t.Fatalf("disabled flags = %d, want bone-target flag 8", got)
+	}
+	in, other = build(true, true)
+	if got := flags(in, other); got != 8|32 {
+		t.Fatalf("after-overrides flags = %d, want bone-target and bit 32", got)
+	}
+}
+
+func TestFrameEncodingIKBoneCapsule(t *testing.T) {
+	p := mustProgram(t, palmGraph())
+	chain := p.IKID("rightHand")
+	in := p.New("hero")
+	other := p.New("other")
+	in.Step(0.1)
+	in.SetIKWeight(chain, 0.5)
+	if !in.SetIKTargetBone(chain, other, "hips", [3]float64{}) {
+		t.Fatal("SetIKTargetBone failed")
+	}
+
+	if in.SetIKBoneCapsule(chain, "unknown", "head", 0.5, 0.25) {
+		t.Fatal("SetIKBoneCapsule accepted an unknown bone")
+	}
+	if in.SetIKBoneCapsule(chain, "chest", "head", 0.5, -0.25) {
+		t.Fatal("SetIKBoneCapsule accepted a negative radius")
+	}
+	if in.SetIKBoneCapsule(chain, "chest", "head", 1.01, 0.25) {
+		t.Fatal("SetIKBoneCapsule accepted a fraction greater than one")
+	}
+	if !in.SetIKBoneCapsule(chain, "chest", "head", 0.5, 0.25) {
+		t.Fatal("SetIKBoneCapsule failed")
+	}
+
+	decode := func() decodedIK {
+		t.Helper()
+		encoded, err := new(FrameEncoder).Encode(in, other)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := decodeFrame(t, encoded)
+		for _, ik := range f.Models[0].IK {
+			if ik.Chain == chain {
+				return ik
+			}
+		}
+		t.Fatalf("chain %d missing from decoded frame", chain)
+		return decodedIK{}
+	}
+
+	ik := decode()
+	if ik.Flags != 8|64 {
+		t.Fatalf("capsule flags = %d, want bone-target and capsule flags 8|64", ik.Flags)
+	}
+	if ik.CapsuleFrom != HumanoidBoneID("chest") || ik.CapsuleTo != HumanoidBoneID("head") {
+		t.Fatalf("capsule bones = (%d, %d), want chest and head (%d, %d)", ik.CapsuleFrom, ik.CapsuleTo, HumanoidBoneID("chest"), HumanoidBoneID("head"))
+	}
+	if ik.CapsuleFraction != 0.5 || ik.CapsuleRadius != 0.25 {
+		t.Fatalf("capsule fraction/radius = %v/%v, want 0.5/0.25", ik.CapsuleFraction, ik.CapsuleRadius)
+	}
+
+	in.SetIKWeight(chain, 0)
+	if ik = decode(); ik.Flags != 8|64 || ik.Weight != 0 {
+		t.Fatalf("zero-weight capsule flags/weight = %d/%v, want 8|64/0", ik.Flags, ik.Weight)
+	}
+	if !in.SetIKBoneCapsule(chain, "", "", 0, 0) {
+		t.Fatal("clearing SetIKBoneCapsule failed")
+	}
+	encoded, err := new(FrameEncoder).Encode(in, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ik := range decodeFrame(t, encoded).Models[0].IK {
+		if ik.Chain == chain {
+			t.Fatal("zero-weight IK chain was not omitted from decoded frame")
+		}
+	}
+	if !in.SetIKBoneCapsule(chain, "chest", "head", 0.5, 0.25) {
+		t.Fatal("restoring SetIKBoneCapsule failed")
+	}
+	in.SetIKWeight(chain, 0.5)
+
+	in.ClearIKTarget(chain)
+	in.SetIKTarget(chain, [3]float64{1, 2, 3})
+	if ik = decode(); ik.Flags != 1 {
+		t.Fatalf("point-target flags = %d, want 1", ik.Flags)
+	}
+	if !in.SetIKTargetBone(chain, other, "hips", [3]float64{}) {
+		t.Fatal("SetIKTargetBone failed")
+	}
+	if ik = decode(); ik.Flags != 8|64 {
+		t.Fatalf("restored capsule flags = %d, want bone-target and capsule flags 8|64", ik.Flags)
+	}
+
+	if !in.SetIKBoneCapsule(chain, "", "", 0, 0) {
+		t.Fatal("clearing SetIKBoneCapsule failed")
+	}
+	ik = decode()
+	if ik.Flags != 8 {
+		t.Fatalf("cleared capsule flags = %d, want bone-target flag 8", ik.Flags)
+	}
+}
+
 func TestFrameEncodingEndNormal(t *testing.T) {
 	p := mustProgram(t, palmGraph())
 	hand, plain := p.IKID("rightHand"), p.IKID("leftFoot")

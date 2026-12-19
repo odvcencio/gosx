@@ -84,7 +84,7 @@ func Dispatch(target string, models ...*Instance) error {
 	// The runtime writes every model's feedback into fb, so one call carries
 	// the frame and brings the feedback back.
 	d.ensureFeedback(batchHeader + len(models)*(1+feedbackFloats))
-	result := api.Call("dispatchAnimationFrame", target, view, d.fb)
+	result := api.Call("dispatchAnimationFrame", target, view, d.fb, true)
 	js.CopyBytesToGo(d.fbGo, d.fbBytes)
 	d.decodeFloats(len(d.fbGo) / 8)
 	batched := d.vals[3] == 1 && result.Type() == js.TypeObject
@@ -105,7 +105,7 @@ func Dispatch(target string, models ...*Instance) error {
 		// fb was too small for this frame: have the runtime write the same
 		// records into a larger one.
 		d.ensureFeedback(int(d.vals[1]))
-		if api.Call("animationFeedbackBatch", target, d.fb).Int() <= 0 {
+		if api.Call("animationFeedbackBatch", target, d.fb, true).Int() <= 0 {
 			return nil
 		}
 		js.CopyBytesToGo(d.fbGo, d.fbBytes)
@@ -163,7 +163,7 @@ func (d *dispatcher) applyFeedback(target string, models []*Instance) {
 		}
 		n := int(d.vals[at])
 		at++
-		if n <= 0 || n > feedbackFloats || at+n > len(d.vals) {
+		if n <= 0 || n > feedbackFloats+1+3*MaxIK || at+n > len(d.vals) {
 			at += max(n, 0)
 			continue
 		}

@@ -198,6 +198,69 @@ function loadFixture(context, meshWeights, nodeTransforms) {
   `);
 }
 
+test("indexed and unindexed gear preserve the active morph through rebasing and removal", () => {
+  for (const IndexArray of [Uint32Array, Uint16Array]) {
+    const { context } = createLoaderContext();
+    loadFixture(context, { mesh: [0.5, 0.25], node: null });
+    const r = plain(call(context, `
+      morphDoc.meshes[0].extras = { targetNames: ["mass", "belly"] };
+      var meta = gltfExtractScene(morphDoc, buffer, true).objects[0]._morphAnim;
+      var f0 = gltfFoldAnimatedMorphStreams(meta, meta.defaults);
+      var n = f0.positions.length / 3;
+      var bodyIndices = new ${IndexArray.name}([2, 0, 1]);
+      var vertices = { count: n, positions: f0.positions, normals: f0.normals, tangents: f0.tangents, uvs: new Float32Array(n * 2).fill(0.5),
+        joints: new Float32Array(n * 4), weights: new Float32Array(n * 4).fill(1), indices: bodyIndices, immutable: true, revision: 0 };
+      var entry = { meta: meta, vertices: vertices, skinned: true, lastWeights: meta.defaults.slice() };
+      var indexed = { count: 3, positions: new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9]), normals: new Float32Array(9).fill(0.25), uvs: new Float32Array(6).fill(0.75),
+        joints: new Float32Array(12).fill(2), weights: new Float32Array(12).fill(1), tangents: null, indices: new Uint16Array([2, 0, 1]) };
+      var unindexed = { count: 3, positions: new Float32Array([11, 12, 13, 14, 15, 16, 17, 18, 19]), normals: new Float32Array(9), uvs: new Float32Array(6),
+        joints: new Float32Array(12), weights: new Float32Array(12).fill(1), tangents: null, indices: null };
+      var empty = { count: 0, positions: new Float32Array(0), normals: new Float32Array(0), uvs: new Float32Array(0),
+        joints: new Float32Array(0), weights: new Float32Array(0), tangents: null, indices: null };
+      var inputPositions = Array.from(indexed.positions);
+      var unindexedPositions = Array.from(unindexed.positions);
+      gltfMergeGear(entry, [indexed, empty, unindexed]);
+      var mergedPositions = vertices.positions;
+      var mergedJoints = vertices.joints;
+      var merged = { count: vertices.count, indices: Array.from(vertices.indices), positions: Array.from(vertices.positions), tail: Array.from(vertices.positions.slice(n * 3)),
+        tailJoints: Array.from(vertices.joints.slice(n * 4, n * 4 + 4)), tailUV: Array.from(vertices.uvs.slice(n * 2, n * 2 + 2)),
+        tailTangent: Array.from(vertices.tangents.slice(n * 4, n * 4 + 4)), revision: vertices.revision, n: n, body: Array.from(f0.positions),
+        bodyIndices: Array.from(bodyIndices), indexedInput: inputPositions, inputPositions: Array.from(indexed.positions), inputIndices: Array.from(indexed.indices),
+        unindexedPositions: Array.from(unindexed.positions), unindexedInput: unindexedPositions };
+      gltfApplyAnimatedMorphPose([entry], null, null, { mass: 1 });
+      var heavy = gltfFoldAnimatedMorphStreams(meta, [1, 0.25]);
+      var folded = { count: vertices.count, head: Array.from(vertices.positions.slice(0, n * 3)), tail: Array.from(vertices.positions.slice(n * 3)),
+        revision: vertices.revision, want: Array.from(heavy.positions), positionsSameAfterFold: vertices.positions === mergedPositions,
+        jointsSameAfterFold: vertices.joints === mergedJoints };
+      gltfMergeGear(entry, []);
+      var restored = { count: vertices.count, indices: Array.from(vertices.indices), positions: Array.from(vertices.positions), revision: vertices.revision };
+      ({ merged: merged, folded: folded, restored: restored });
+    `));
+    const r6 = (a) => a.map((v) => Math.round(v * 1e6) / 1e6);
+    assert.equal(r.merged.count, r.merged.n + 6);
+    assert.deepEqual(r.merged.indices, [2, 0, 1, 5, 3, 4, 6, 7, 8], "indexed gear rebases and unindexed gear gets sequential indices");
+    assert.deepEqual(r6(r.merged.positions.slice(0, r.merged.n * 3)), r6(r.merged.body), "the body part is untouched");
+    assert.deepEqual(r.merged.tail, [1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19], "gear follows the body");
+    assert.deepEqual(r.merged.tailJoints, [2, 2, 2, 2], "the gear keeps its own joint");
+    assert.deepEqual(r.merged.tailUV, [0.75, 0.75]);
+    assert.deepEqual(r.merged.tailTangent, [1, 0, 0, 1], "pieces without tangents get a default");
+    assert.equal(r.merged.revision, 1);
+    assert.deepEqual(r.merged.inputPositions, r.merged.indexedInput, "merging never overwrites caller position inputs");
+    assert.deepEqual(r.merged.inputIndices, [2, 0, 1], "merging never overwrites caller indices");
+    assert.deepEqual(r.merged.unindexedPositions, r.merged.unindexedInput);
+    assert.equal(r.folded.count, r.merged.n + 6);
+    assert.deepEqual(r6(r.folded.head), r6(r.folded.want), "a fold rewrites the body part");
+    assert.deepEqual(r.folded.tail, r.merged.tail, "folding leaves the gear alone");
+    assert.equal(r.folded.revision, 2);
+    assert.equal(r.folded.positionsSameAfterFold, true);
+    assert.equal(r.folded.jointsSameAfterFold, true);
+    assert.equal(r.restored.count, r.merged.n);
+    assert.deepEqual(r.restored.indices, r.merged.bodyIndices);
+    assert.deepEqual(r6(r.restored.positions), r6(r.folded.want), "removing gear preserves the active morph");
+    assert.equal(r.restored.revision, 3);
+  }
+});
+
 // Extracted flat corners after the [1, 2, 0] index fan-out: corner k carries
 // source vertex indices[k].
 const FLAT_TARGET0_POSITIONS = [0, 0.5, 0, 0, 0, 0.5, 0.5, 0, 0];
@@ -1014,6 +1077,132 @@ test("a skinned morph snapshot advances its revision only when a fold writes new
   assert.equal(result.looseRevision, undefined, "a mutable stream keeps no revision");
 });
 
+test("gear merge reuses per-entry stream buffers and clears missing same-size gear attributes", () => {
+  const { context } = createLoaderContext();
+  const r = plain(call(context, `
+    function makeEntry(base) {
+      var body = { count: 1, positions: new Float32Array([base, 2, 3]), normals: new Float32Array([0, 1, 0]),
+        uvs: new Float32Array([0.25, 0.5]), tangents: new Float32Array([1, 0, 0, 1]), joints: new Float32Array([1, 0, 0, 0]),
+        weights: new Float32Array([1, 0, 0, 0]), indices: new Uint16Array([0]) };
+      var vertices = Object.assign({ immutable: true, revision: 0 }, body);
+      return { body: body, vertices: vertices, entry: { body: body, vertices: vertices, skinned: true } };
+    }
+    var a = makeEntry(10);
+    var first = { count: 2, positions: new Float32Array([4, 5, 6, 7, 8, 9]), normals: new Float32Array(6).fill(0.5),
+      uvs: new Float32Array(4).fill(0.75), tangents: new Float32Array(8).fill(0.5), joints: new Float32Array(8).fill(2),
+      weights: new Float32Array(8).fill(1), colors: new Float32Array(8).fill(0.25), indices: new Uint16Array([0, 1]) };
+    gltfMergeGear(a.entry, [first]);
+    var posBuffer = a.vertices.positions.buffer, indexBuffer = a.vertices.indices.buffer;
+    var oldPositions = a.vertices.positions, oldIndices = a.vertices.indices;
+    var second = { count: 2, positions: new Float32Array([14, 15, 16, 17, 18, 19]), indices: new Uint16Array([0, 1]) };
+    gltfMergeGear(a.entry, [second]);
+    var sameSize = { positions: Array.from(a.vertices.positions), normals: Array.from(a.vertices.normals), uvs: Array.from(a.vertices.uvs),
+      tangents: Array.from(a.vertices.tangents), joints: Array.from(a.vertices.joints), colorsAbsent: a.vertices.colors === undefined,
+      freshViews: a.vertices.positions !== oldPositions && a.vertices.indices !== oldIndices,
+      exactLengths: a.vertices.positions.length === 9 && a.vertices.indices.length === 3,
+      sameBuffers: a.vertices.positions.buffer === posBuffer && a.vertices.indices.buffer === indexBuffer };
+    var smaller = { count: 1, positions: new Float32Array([20, 21, 22]), indices: new Uint16Array([0]) };
+    var oldSmallPositions = a.vertices.positions, oldSmallIndices = a.vertices.indices;
+    gltfMergeGear(a.entry, [smaller]);
+    var shrink = { positionsLength: a.vertices.positions.length, indicesLength: a.vertices.indices.length,
+      freshViews: a.vertices.positions !== oldSmallPositions && a.vertices.indices !== oldSmallIndices,
+      sameBuffers: a.vertices.positions.buffer === posBuffer && a.vertices.indices.buffer === indexBuffer };
+    var b = makeEntry(100), other = { count: 2, positions: new Float32Array([104, 105, 106, 107, 108, 109]), indices: new Uint16Array([0, 1]) };
+    gltfMergeGear(b.entry, [other]);
+    ({ sameSize: sameSize, shrink: shrink, revision: a.vertices.revision, independent: a.vertices.positions.buffer !== b.vertices.positions.buffer,
+      otherHead: Array.from(b.vertices.positions.slice(0, 3)), noAliases: a.vertices.positions !== a.body.positions && a.vertices.positions !== smaller.positions &&
+        a.vertices.indices !== a.body.indices && a.vertices.indices !== first.indices && a.vertices.indices !== second.indices && a.vertices.indices !== smaller.indices });
+  `));
+  assert.deepEqual(r.sameSize.positions, [10, 2, 3, 14, 15, 16, 17, 18, 19]);
+  assert.deepEqual(r.sameSize.normals, [0, 1, 0, 0, 1, 0, 0, 1, 0]);
+  assert.deepEqual(r.sameSize.uvs, [0.25, 0.5, 0, 0, 0, 0]);
+  assert.deepEqual(r.sameSize.tangents, [1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1]);
+  assert.deepEqual(r.sameSize.joints, [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.equal(r.sameSize.colorsAbsent, true);
+  assert.equal(r.sameSize.freshViews, true);
+  assert.equal(r.sameSize.exactLengths, true);
+  assert.equal(r.sameSize.sameBuffers, true);
+  assert.deepEqual(r.shrink, { positionsLength: 6, indicesLength: 2, freshViews: true, sameBuffers: true });
+  assert.equal(r.revision, 3);
+  assert.equal(r.independent, true);
+  assert.deepEqual(r.otherHead, [100, 2, 3]);
+  assert.equal(r.noAliases, true);
+});
+
+test("gear merge protects aliased piece views and retires oversized backing buffers", () => {
+  const { context } = createLoaderContext();
+  const r = plain(call(context, `
+    var body = { count: 1, positions: new Float32Array([1, 2, 3]), indices: new Uint16Array([0]) };
+    var vertices = Object.assign({ immutable: true, revision: 0 }, body);
+    var entry = { body: body, vertices: vertices, skinned: true };
+    gltfMergeGear(entry, [{ count: 2, positions: new Float32Array([4, 5, 6, 7, 8, 9]), indices: new Uint16Array([0, 1]) }]);
+    var oldPositions = vertices.positions, oldIndices = vertices.indices;
+    var oldPositionValues = Array.from(oldPositions), oldIndexValues = Array.from(oldIndices);
+    var positionPiece = oldPositions.subarray(3, 9), indexPiece = oldIndices.subarray(1, 3);
+    var positionPieceValues = Array.from(positionPiece), indexPieceValues = Array.from(indexPiece);
+    gltfMergeGear(entry, [{ count: 2, positions: positionPiece, indices: indexPiece }]);
+    var aliasedMerge = {
+      pieceViewsUseOldBuffers: positionPiece.buffer === oldPositions.buffer && indexPiece.buffer === oldIndices.buffer,
+      oldViewsUnchanged: JSON.stringify(Array.from(oldPositions)) === JSON.stringify(oldPositionValues) &&
+        JSON.stringify(Array.from(oldIndices)) === JSON.stringify(oldIndexValues),
+      pieceViewsUnchanged: JSON.stringify(Array.from(positionPiece)) === JSON.stringify(positionPieceValues) &&
+        JSON.stringify(Array.from(indexPiece)) === JSON.stringify(indexPieceValues),
+      outputBuffersDetached: vertices.positions.buffer !== positionPiece.buffer && vertices.indices.buffer !== indexPiece.buffer
+    };
+    gltfMergeGear(entry, [{ count: 127, positions: new Float32Array(381), indices: new Uint16Array(127) }]);
+    var largePositionBuffer = vertices.positions.buffer, largeIndexBuffer = vertices.indices.buffer;
+    var largeSizes = { positions: vertices.positions.length, indices: vertices.indices.length,
+      positionBytes: largePositionBuffer.byteLength, indexBytes: largeIndexBuffer.byteLength };
+    gltfMergeGear(entry, [{ count: 2, positions: new Float32Array([20, 21, 22, 23, 24, 25]), indices: new Uint16Array([0, 1]) }]);
+    ({ aliasedMerge: aliasedMerge, largeSizes: largeSizes,
+      shrunk: { positions: vertices.positions.length, indices: vertices.indices.length,
+        retiredPositionBacking: vertices.positions.buffer !== largePositionBuffer,
+        retiredIndexBacking: vertices.indices.buffer !== largeIndexBuffer } });
+  `));
+  assert.deepEqual(r.aliasedMerge, {
+    pieceViewsUseOldBuffers: true,
+    oldViewsUnchanged: true,
+    pieceViewsUnchanged: true,
+    outputBuffersDetached: true
+  });
+  assert.equal(r.largeSizes.positions, 384);
+  assert.equal(r.largeSizes.indices, 128);
+  assert.ok(r.largeSizes.positionBytes >= 1536);
+  assert.ok(r.largeSizes.indexBytes >= 256);
+  assert.deepEqual(r.shrunk, { positions: 9, indices: 3, retiredPositionBacking: true, retiredIndexBacking: true });
+});
+
+test("gear merge preserves indexed and non-indexed offsets across shrink, grow, and restore", () => {
+  const { context } = createLoaderContext();
+  const r = plain(call(context, `
+    var body = { count: 2, positions: new Float32Array([1, 2, 3, 4, 5, 6]), indices: new Uint16Array([0, 1]) };
+    var vertices = Object.assign({ immutable: true, revision: 0 }, body);
+    var entry = { body: body, vertices: vertices, skinned: true };
+    var piece = { count: 2, positions: new Float32Array(6), indices: null };
+    gltfMergeGear(entry, [piece]);
+    var nonindexed = Array.from(vertices.indices);
+    piece = { count: 1, positions: new Float32Array(3), indices: new Uint16Array([0]) };
+    gltfMergeGear(entry, [piece]);
+    var shrunk = Array.from(vertices.indices);
+    piece = { count: 3, positions: new Float32Array(9), indices: new Uint16Array([2, 0]) };
+    gltfMergeGear(entry, [piece]);
+    var grown = Array.from(vertices.indices);
+    gltfMergeGear(entry, []);
+    var restored = { count: vertices.count, indicesSame: vertices.indices === body.indices, positionsSame: vertices.positions === body.positions,
+      indices: Array.from(vertices.indices), revision: vertices.revision };
+    var plainBody = { count: 2, positions: new Float32Array(6), indices: null };
+    var plainVertices = Object.assign({ immutable: true, revision: 0 }, plainBody);
+    var plainEntry = { body: plainBody, vertices: plainVertices, skinned: true };
+    gltfMergeGear(plainEntry, [{ count: 2, positions: new Float32Array(6), indices: new Uint16Array([1]) }]);
+    ({ nonindexed: nonindexed, shrunk: shrunk, grown: grown, restored: restored, plainBodyIndices: Array.from(plainVertices.indices) });
+  `));
+  assert.deepEqual(r.nonindexed, [0, 1, 2, 3]);
+  assert.deepEqual(r.shrunk, [0, 1, 2]);
+  assert.deepEqual(r.grown, [0, 1, 4, 2]);
+  assert.deepEqual(r.restored, { count: 2, indicesSame: true, positionsSame: true, indices: [0, 1], revision: 4 });
+  assert.deepEqual(r.plainBodyIndices, [0, 1, 3]);
+});
+
 test("gear merged into a skinned morph entry rides after the body and survives a fold", () => {
   const { context } = createLoaderContext();
   loadFixture(context, { mesh: [0.5, 0.25], node: null });
@@ -1028,13 +1217,16 @@ test("gear merged into a skinned morph entry rides after the body and survives a
     var piece = { count: 3, positions: new Float32Array([1, 2, 3, 4, 5, 6, 7, 8, 9]), normals: new Float32Array(9).fill(0.25), uvs: new Float32Array(6).fill(0.75),
       joints: new Float32Array(12).fill(2), weights: new Float32Array(12).fill(1), tangents: null, indices: null };
     gltfMergeGear(entry, [piece]);
+    var mergedPositions = vertices.positions;
+    var mergedJoints = vertices.joints;
     var merged = { count: vertices.count, positions: Array.from(vertices.positions), tail: Array.from(vertices.positions.slice(n * 3)),
       tailJoints: Array.from(vertices.joints.slice(n * 4, n * 4 + 4)), tailUV: Array.from(vertices.uvs.slice(n * 2, n * 2 + 2)),
       tailTangent: Array.from(vertices.tangents.slice(n * 4, n * 4 + 4)), revision: vertices.revision, n: n, body: Array.from(f0.positions) };
     gltfApplyAnimatedMorphPose([entry], null, null, { mass: 1 });
     var heavy = gltfFoldAnimatedMorphStreams(meta, [1, 0.25]);
     var folded = { count: vertices.count, head: Array.from(vertices.positions.slice(0, n * 3)), tail: Array.from(vertices.positions.slice(n * 3)),
-      revision: vertices.revision, want: Array.from(heavy.positions) };
+      revision: vertices.revision, want: Array.from(heavy.positions), positionsSameAfterFold: vertices.positions === mergedPositions,
+      jointsSameAfterFold: vertices.joints === mergedJoints };
     gltfMergeGear(entry, []);
     var restored = { count: vertices.count, positions: Array.from(vertices.positions), revision: vertices.revision };
     ({ merged: merged, folded: folded, restored: restored });
@@ -1051,6 +1243,8 @@ test("gear merged into a skinned morph entry rides after the body and survives a
   assert.deepEqual(r6(r.folded.head), r6(r.folded.want), "a fold rewrites the body part");
   assert.deepEqual(r.folded.tail, [1, 2, 3, 4, 5, 6, 7, 8, 9], "and leaves the gear alone");
   assert.equal(r.folded.revision, 2);
+  assert.equal(r.folded.positionsSameAfterFold, true, "a fold keeps the merged positions array");
+  assert.equal(r.folded.jointsSameAfterFold, true, "a fold keeps the merged joints array");
   assert.equal(r.restored.count, r.merged.n, "no gear leaves the body alone");
   assert.deepEqual(r6(r.restored.positions), r6(r.folded.want));
   assert.equal(r.restored.revision, 3);
@@ -1080,6 +1274,83 @@ test("a frame folds at most four skinned morph entries and the rest fold on the 
   `));
   assert.equal(r.first, 4, "four fold in the first frame");
   assert.equal(r.second, 6, "the other two fold in the next frame");
+});
+
+test("a shared morph meta folds two merged skinned entries without touching gear or old bare buffers", () => {
+  const { context } = createLoaderContext();
+  loadFixture(context, { mesh: [0.5, 0.25], node: null });
+  const r = plain(call(context, `
+    morphDoc.meshes[0].extras = { targetNames: ["mass", "belly"] };
+    var meta = gltfExtractScene(morphDoc, buffer, true).objects[0]._morphAnim;
+    meta.baseTangents = null;
+    var initialA = gltfFoldAnimatedMorphStreams(meta, meta.defaults);
+    var initialB = gltfFoldAnimatedMorphStreams(meta, meta.defaults);
+    var probeA = gltfFoldAnimatedMorphStreams(meta, meta.defaults);
+    var probeB = gltfFoldAnimatedMorphStreams(meta, meta.defaults);
+    var n = initialA.positions.length / 3;
+    function entryFor(folded) {
+      var vertices = { count: n, positions: folded.positions, normals: folded.normals, tangents: folded.tangents,
+        uvs: new Float32Array(n * 2).fill(0.5), joints: new Float32Array(n * 4), weights: new Float32Array(n * 4).fill(1),
+        indices: null, immutable: true, revision: 0 };
+      return { meta: meta, vertices: vertices, skinned: true, lastWeights: meta.defaults.slice() };
+    }
+    function gear(offset) {
+      return { count: 3, positions: new Float32Array([1 + offset, 2, 3, 4 + offset, 5, 6, 7 + offset, 8, 9]),
+        normals: new Float32Array(9).fill(0.25), uvs: new Float32Array(6).fill(0.75), joints: new Float32Array(12).fill(2 + offset),
+        weights: new Float32Array(12).fill(1), tangents: null, indices: null };
+    }
+    var entryA = entryFor(initialA), entryB = entryFor(initialB);
+    var pieceA = gear(0), pieceB = gear(20);
+    gltfMergeGear(entryA, [pieceA]);
+    gltfMergeGear(entryB, [pieceB]);
+    var verticesA = entryA.vertices, verticesB = entryB.vertices;
+    var positionsBacking = verticesA.positions, normalsBacking = verticesA.normals, tangentsBacking = verticesA.tangents;
+    var otherBefore = { positions: Array.from(verticesB.positions), normals: Array.from(verticesB.normals), tangents: Array.from(verticesB.tangents),
+      positionBacking: verticesB.positions, normalBacking: verticesB.normals, tangentBacking: verticesB.tangents };
+    gltfApplyAnimatedMorphPose([entryA], null, null, { mass: 0.5 });
+    gltfApplyAnimatedMorphPose([entryA], null, null, { mass: 1 });
+    var expected = gltfFoldAnimatedMorphStreams(meta, [1, 0.25]);
+    var afterSecond = { headPositions: Array.from(verticesA.positions.slice(0, n * 3)),
+      headNormals: Array.from(verticesA.normals.slice(0, n * 3)), headTangents: Array.from(verticesA.tangents.slice(0, n * 4)),
+      tailPositions: Array.from(verticesA.positions.slice(n * 3)), tailNormals: Array.from(verticesA.normals.slice(n * 3)),
+      tailTangents: Array.from(verticesA.tangents.slice(n * 4)), samePositions: verticesA.positions === positionsBacking,
+      sameNormals: verticesA.normals === normalsBacking, sameTangents: verticesA.tangents === tangentsBacking,
+      expectedPositions: Array.from(expected.positions), expectedNormals: Array.from(expected.normals), expectedTangents: Array.from(expected.tangents),
+      otherUnchanged: verticesB.positions === otherBefore.positionBacking && verticesB.normals === otherBefore.normalBacking &&
+        verticesB.tangents === otherBefore.tangentBacking && JSON.stringify(Array.from(verticesB.positions)) === JSON.stringify(otherBefore.positions) &&
+        JSON.stringify(Array.from(verticesB.normals)) === JSON.stringify(otherBefore.normals) &&
+        JSON.stringify(Array.from(verticesB.tangents)) === JSON.stringify(otherBefore.tangents) };
+    gltfMergeGear(entryA, []);
+    var barePositions = verticesA.positions, bareNormals = verticesA.normals, bareTangents = verticesA.tangents;
+    var bareSnapshot = { positions: Array.from(barePositions), normals: Array.from(bareNormals), tangents: Array.from(bareTangents) };
+    gltfMergeGear(entryA, [pieceA]);
+    gltfApplyAnimatedMorphPose([entryA], null, null, { mass: 0.75 });
+    var bareUnchanged = JSON.stringify(Array.from(barePositions)) === JSON.stringify(bareSnapshot.positions) &&
+      JSON.stringify(Array.from(bareNormals)) === JSON.stringify(bareSnapshot.normals) &&
+      JSON.stringify(Array.from(bareTangents)) === JSON.stringify(bareSnapshot.tangents);
+    ({ n: n, tailA: afterSecond.tailPositions, tailNormals: afterSecond.tailNormals, tailTangents: afterSecond.tailTangents,
+      afterSecond: afterSecond, bareUnchanged: bareUnchanged,
+      probeNoAlias: probeA.positions !== probeB.positions && probeA.positions.buffer !== probeB.positions.buffer &&
+        probeA.normals !== probeB.normals && probeA.normals.buffer !== probeB.normals.buffer &&
+        probeA.tangents !== probeB.tangents && probeA.tangents.buffer !== probeB.tangents.buffer,
+      tailWant: Array.from(pieceA.positions), tailNormalWant: Array.from(pieceA.normals),
+      tailTangentWant: [1, 0, 0, 1], otherTail: Array.from(otherBefore.positions.slice(n * 3)),
+      otherTailWant: Array.from(pieceB.positions) });
+  `));
+  const r6 = (a) => a.map((v) => Math.round(v * 1e6) / 1e6);
+  assert.deepEqual(r6(r.afterSecond.headPositions), r6(r.afterSecond.expectedPositions), "the second weight fold rewrites the body positions");
+  assert.deepEqual(r6(r.afterSecond.headNormals), r6(r.afterSecond.expectedNormals), "body normals follow the shared morph meta");
+  assert.deepEqual(r6(r.afterSecond.headTangents), r6(r.afterSecond.expectedTangents), "generated body tangents follow the fold");
+  assert.deepEqual(r.afterSecond.tailPositions, r.tailWant, "the first actor's gear stays after its body");
+  assert.deepEqual(r.afterSecond.tailNormals, new Array(9).fill(0.25));
+  assert.deepEqual(r.afterSecond.tailTangents, [1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1], "gear without tangents keeps the generated default");
+  assert.equal(r.afterSecond.samePositions, true);
+  assert.equal(r.afterSecond.sameNormals, true);
+  assert.equal(r.afterSecond.sameTangents, true, "generated tangents retain their merged backing through the second true fold");
+  assert.equal(r.afterSecond.otherUnchanged, true, "folding one actor leaves the other actor unchanged");
+  assert.deepEqual(r.otherTail, r.otherTailWant, "the other actor's distinct gear remains in place");
+  assert.equal(r.bareUnchanged, true, "re-equipping and folding does not mutate the old bare buffers");
+  assert.equal(r.probeNoAlias, true, "standalone folds return independent position, normal and tangent buffers");
 });
 
 test("merged normals and tangents equal the unmerged ones for the body and for the gear, after a merge, a fold and a substitution", () => {

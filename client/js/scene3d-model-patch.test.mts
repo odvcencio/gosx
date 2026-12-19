@@ -358,6 +358,60 @@ test('a patch with joint scales and a new scale poses once, at the new placement
   assert.deepEqual([...run('poses')], [1.05], 'one pose, after the scale');
 });
 
+test('sceneMergeModelGear only reuses unchanged immutable gear pieces', () => {
+  const run = attachFixture();
+  run("window.__mergeCount = 0; window.__gosx_scene3d_gltf_api = { mergeGear(entry, pieces) { window.__mergeCount += 1; entry.body = {}; entry.tail = pieces; } }");
+  run("var maskPiece = { immutable: true, revision: 0 }, glovePiece = { immutable: true, revision: 0 }; var visor = { name: 'visor', hidden: true }; var host = { _gearPieces: { mask: [maskPiece], glove: [glovePiece] }, _morphAnim: {} }; model.attachments = [{ name: 'mask', hidden: false }, { name: 'glove', hidden: false }, visor]");
+  run('sceneMergeModelGear(host, model.attachments)');
+  assert.equal(run('window.__mergeCount'), 1, 'the first merge runs');
+
+  run('visor.hidden = false; sceneMergeModelGear(host, model.attachments)');
+  assert.equal(run('window.__mergeCount'), 1, 'an unrelated separately rendered visor does not invalidate the gear merge');
+
+  run('host._gearPieces.mask = [glovePiece]; host._gearPieces.glove = [maskPiece]; sceneMergeModelGear(host, model.attachments)');
+  assert.equal(run('window.__mergeCount'), 2, 'a permutation forces a merge');
+  run("var replacement = { immutable: true, revision: 0 }; host._gearPieces.mask = [replacement]; sceneMergeModelGear(host, model.attachments)");
+  assert.equal(run('window.__mergeCount'), 3, 'replacement identity forces a merge');
+  run('model.attachments[0].hidden = true; sceneMergeModelGear(host, model.attachments)');
+  assert.equal(run('window.__mergeCount'), 4, 'hiding a piece forces a merge');
+
+  run('model.attachments[0].hidden = false; sceneMergeModelGear(host, model.attachments)');
+  run('replacement.immutable = false; sceneMergeModelGear(host, model.attachments)');
+  run('sceneMergeModelGear(host, model.attachments)');
+  assert.equal(run('window.__mergeCount'), 7, 'a mutable piece forces each repeated merge');
+  run('replacement.immutable = true; replacement.revision = 1; sceneMergeModelGear(host, model.attachments)');
+  assert.equal(run('window.__mergeCount'), 8, 'a nonzero revision forces a merge');
+  run('sceneMergeModelGear(host, model.attachments)');
+  assert.equal(run('window.__mergeCount'), 9, 'a revisioned piece forces a merge even on repeat');
+});
+
+test('rigid gear streams are cached per generation by raw object and joint slot', async () => {
+  const run = attachFixture();
+  run("window.__gosx_scene3d_gltf_api = { mergeGear(entry, pieces) { entry.merged.push(pieces.map(p => p.count)); } }");
+  run("cache = new WeakMap()");
+  run("state = { deformables: [] }");
+  run("staged1 = { objects: [{ id: 'home-00/body', skin: skins[0], vertices: { count: 6 }, _morphAnim: { merged: [] } }] }, ids1 = []");
+  run("staged2 = { objects: [{ id: 'home-00/body', skin: skins[0], vertices: { count: 6 }, _morphAnim: { merged: [] } }] }, ids2 = []");
+  await run('sceneInstantiateModelAttachments(state, 1, model, asset, skins, "home-00", staged1, ids1, cache)');
+  await run('sceneInstantiateModelAttachments(state, 1, model, asset, skins, "home-00", staged2, ids2, cache)');
+  assert.equal(run('staged1.objects[0]._gearPieces.mask[0] === staged2.objects[0]._gearPieces.mask[0]'), true, 'the same rigid gear stream is reused for the same raw object and joint slot');
+  assert.equal(run('staged1.objects[0]._gearPieces !== staged2.objects[0]._gearPieces'), true, 'each host keeps its own gear-piece container');
+  assert.equal(run('staged1.objects.find(function(o) { return o.id.indexOf("home-00/visor/") === 0; }) !== staged2.objects.find(function(o) { return o.id.indexOf("home-00/visor/") === 0; })'), true, 'separate visor objects are not reused from the cache');
+  run("staged3 = { objects: [{ id: 'home-00/body', skin: skins[0], vertices: { count: 6 }, _morphAnim: { merged: [] } }] }, ids3 = []");
+  run("state = { deformables: [{ enabled: true, targetObjectId: 'home-00/mask/0' }] }");
+  await run('sceneInstantiateModelAttachments(state, 1, model, asset, skins, "home-00", staged3, ids3, cache)');
+  assert.deepEqual([...run('ids3')], ['home-00/mask/0', 'home-00/visor/1'], 'with a warmed cache the deformable-targeted mask still stays a separate object');
+  assert.equal(run('staged3.objects.find(function(o) { return o.id === "home-00/mask/0"; }) !== staged3.objects[0]'), true, 'the warmed-cache mask is not merged into its host');
+  run("model.attachments[0].joint = 'chest'");
+  run("state = { deformables: [] }");
+  run("staged4 = { objects: [{ id: 'home-00/body', skin: skins[0], vertices: { count: 6 }, _morphAnim: { merged: [] } }] }, ids4 = []");
+  await run('sceneInstantiateModelAttachments(state, 1, model, asset, skins, "home-00", staged4, ids4, cache)');
+  assert.equal(run('staged4.objects[0]._gearPieces.mask[0] !== staged1.objects[0]._gearPieces.mask[0]'), true, 'a different joint slot gets a different rigid gear stream');
+  run("staged5 = { objects: [{ id: 'home-00/body', skin: skins[0], vertices: { count: 6 }, _morphAnim: { merged: [] } }] }, ids5 = []");
+  run("state = { deformables: [{ enabled: true, targetObjectId: 'home-00/mask/0' }] }");
+  await run('sceneInstantiateModelAttachments(state, 1, model, asset, skins, "home-00", staged5, ids5, cache)');
+  assert.equal(run('staged5.objects.find(function(o) { return o.id === "home-00/mask/0"; })._attachmentJoint'), 1, 'the chest attachment carries joint slot 1');
+});
 
 test('gear targeted by an enabled deformable stays a separate object at its original id', async () => {
   const run = attachFixture();
@@ -402,11 +456,13 @@ test('gear in the model\'s own material joins the body mesh; gear with its own m
 
 test('the WebGPU material signature is rebuilt only when a field of the material changed, in place or nested', () => {
   const source = createRequire(import.meta.url)('./scene3d-renderer-source-set.ts').readSceneRendererBackendSrc('webgpu');
-  const from = source.indexOf('  var webGPUSignatureReads');
+  const from = source.indexOf('  function webGPUTextureDescriptorSnapshot(');
   const to = source.indexOf('  function webGPUPrepareMaterialFrame(');
   assert.ok(from > 0 && to > from);
   const context = vm.createContext({ window: { __gosx_scene3d_counters: {} }, JSON, Object, WeakMap, Array });
-  vm.runInContext('var materialCacheFields = ["color", "roughness", "textureDescriptors"];' + source.slice(from, to).replace(/: any\)/g, ')').replace(/\): string \{/g, ') {').replace(/value: any/g, 'value'), context);
+  const fragment = 'var materialCacheFields = ["color", "roughness", "textureDescriptors"];' + source.slice(from, to);
+  const transpiled = ts.transpileModule(fragment, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  vm.runInContext(transpiled, context);
   const sign = (m: any) => vm.runInContext('webGPUMaterialSignature', context)(m);
   const builds = () => context.window.__gosx_scene3d_counters.materialSignatures;
   const material = { color: '#fff', roughness: 0.5, textureDescriptors: { albedo: { wrap: 'repeat' } } };

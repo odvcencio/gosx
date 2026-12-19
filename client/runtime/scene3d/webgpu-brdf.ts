@@ -1,25 +1,20 @@
-// WebGPU standard-lighting BRDF, the twin of the WebGL2 BRDF module: keep
-// their math identical. The GGX lobe, Smith visibility, Schlick Fresnel and
-// the rect-area light live here, plus multiple-scattering energy (Fdez-Aguera
-// 2019), clear coat with roughness/normal perturbation, Charlie/Estevez-Kulla
-// sheen with directional albedo conservation, Belcour-Barla thin-film
-// iridescence, and Burley/Heitz tangent-frame anisotropic GGX.
-//
-// The rect-area diffuse term is the exact polygon form factor (three.js
-// RE_Direct_RectArea_Physical with an identity LTC matrix); its specular uses
-// a representative point instead of the fitted LTC tables, which this
-// renderer does not upload. See the rect-area-specular cell in
-// scene/capability/capability.go for the recorded gap.
-//
-// Samples use explicit LOD: a coat or an ambient branch can follow a
-// per-pixel early return, which WGSL treats as non-uniform control flow.
+// WebGPU standard-lighting BRDF twin of WebGL2; keep their math identical.
+// GGX/Smith/Schlick, Fdez-Aguera 2019 multiple scattering, clear coat,
+// Charlie/Estevez-Kulla sheen, Belcour-Barla iridescence and Burley/Heitz
+// tangent-frame anisotropic GGX live here.
+// Rect-area diffuse is the exact polygon form factor (three.js RE_Direct_RectArea_Physical with identity LTC);
+// specular uses a representative point, not uploaded fitted LTCs (gap in scene/capability/capability.go); explicit LOD avoids non-uniform early-return control flow.
 const WGSL_BRDF = `
+const gosxUseAnisotropy: bool = true;
+const gosxUseRectArea: bool = true;
 var<private> gosxCoatNormal: vec3f = vec3f(0.0, 1.0, 0.0);
 var<private> gosxAnisoT: vec3f = vec3f(1.0, 0.0, 0.0);
 var<private> gosxAnisoB: vec3f = vec3f(0.0, 0.0, 1.0);
 var<private> gosxAnisoStrength: f32 = 0.0;
 var<private> gosxSheenColor: vec3f = vec3f(0.0);
 var<private> gosxSheenRoughness: f32 = 0.5;
+var<private> gosxSheenLambdaABCD: vec4f = vec4f(0.0);
+var<private> gosxSheenLambdaELhalf: vec2f = vec2f(0.0);
 
 fn distributionGGX(N: vec3f, H: vec3f, roughness: f32) -> f32 {
     let a = max(roughness * roughness, 0.0016);
@@ -34,19 +29,22 @@ fn vSmithGGXCorrelated(NdotV: f32, NdotL: f32, roughness: f32) -> f32 {
     let ll = NdotV * sqrt(NdotL * NdotL * (1.0 - a2) + a2);
     return 0.5 / max(lv + ll, 0.00001);
 }
+fn gosxPow5(x: f32) -> f32 {
+    let xx = x * x;
+    return xx * xx * x;
+}
 fn fresnelSchlick(cosTheta: f32, F0: vec3f, F90: f32) -> vec3f {
-    return F0 + (vec3f(F90) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+    return F0 + (vec3f(F90) - F0) * gosxPow5(clamp(1.0 - cosTheta, 0.0, 1.0));
 }
 fn fresnelSchlickRoughness(cosTheta: f32, F0: vec3f, F90: f32, roughness: f32) -> vec3f {
-    return F0 + (max(vec3f(1.0 - roughness) * F90, F0) - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+    return F0 + (max(vec3f(1.0 - roughness) * F90, F0) - F0) * gosxPow5(clamp(1.0 - cosTheta, 0.0, 1.0));
 }
 fn gosxHalfVector(N: vec3f, V: vec3f, L: vec3f) -> vec3f {
     let vl = V + L;
     let vlLen = length(vl);
     return select(N, vl / max(vlLen, 1e-5), vlLen > 1e-5);
 }
-fn gosxAnisotropicGGX(N: vec3f, V: vec3f, L: vec3f, T: vec3f, B: vec3f, roughness: f32, anisotropyStrength: f32) -> f32 {
-    let H = gosxHalfVector(N, V, L);
+fn gosxAnisotropicGGX(N: vec3f, V: vec3f, L: vec3f, T: vec3f, B: vec3f, roughness: f32, anisotropyStrength: f32, H: vec3f) -> f32 {
     let a = roughness * roughness;
     let s = clamp(anisotropyStrength, 0.0, 1.0);
     let at = max(mix(a, 1.0, s * s), 0.0016);
@@ -64,7 +62,7 @@ fn gosxAnisotropicGGX(N: vec3f, V: vec3f, L: vec3f, T: vec3f, B: vec3f, roughnes
 }
 fn gosxAnisoBentNormal(N: vec3f, V: vec3f, B: vec3f, roughness: f32, anisotropyStrength: f32) -> vec3f {
     let s = clamp(anisotropyStrength, 0.0, 1.0);
-    if (s <= 0.0001) { return N; }
+    if (s <= 0.0001 || !gosxUseAnisotropy) { return N; }
     let anisoDir = cross(B, V);
     if (dot(anisoDir, anisoDir) < 1e-6) { return N; }
     let bentT = cross(anisoDir, B);
@@ -72,38 +70,46 @@ fn gosxAnisoBentNormal(N: vec3f, V: vec3f, B: vec3f, roughness: f32, anisotropyS
     let weight = s * clamp(1.0 - roughness, 0.0, 1.0);
     return normalize(mix(N, normalize(bentT), weight));
 }
-fn gosxSheenLambda(x: f32, alphaG: f32) -> f32 {
+fn gosxSheenLambdaSetup(alphaG: f32) { // Cache fitted coefficients per fragment.
     let w = (1.0 - alphaG) * (1.0 - alphaG);
-    let a = mix(21.5473, 25.3245, w);
-    let b = mix(3.82987, 3.32435, w);
-    let c = mix(0.19823, 0.16801, w);
-    let d = mix(-1.97760, -1.27393, w);
+    gosxSheenLambdaABCD = vec4f(mix(21.5473, 25.3245, w), mix(3.82987, 3.32435, w), mix(0.19823, 0.16801, w), mix(-1.97760, -1.27393, w));
     let e = mix(-4.32054, -4.85967, w);
-    let lx = a / (1.0 + b * pow(max(x, 0.0001), c)) + d * x + e;
-    let lhalf = a / (1.0 + b * pow(0.5, c)) + d * 0.5 + e;
-    let l1mx = a / (1.0 + b * pow(max(1.0 - x, 0.0001), c)) + d * (1.0 - x) + e;
-    return select(exp(2.0 * lhalf - l1mx), exp(lx), x < 0.5);
+    let lhalf = gosxSheenLambdaABCD.x / (1.0 + gosxSheenLambdaABCD.y * pow(0.5, gosxSheenLambdaABCD.z)) + gosxSheenLambdaABCD.w * 0.5 + e;
+    gosxSheenLambdaELhalf = vec2f(e, lhalf);
 }
-fn gosxSheenLobe(N: vec3f, V: vec3f, L: vec3f, sheenColor: vec3f, sheenRoughness: f32) -> vec3f {
+fn gosxSheenLambda(x: f32) -> f32 {
+    let u = min(x, 1.0 - x);
+    let lu = gosxSheenLambdaABCD.x / (1.0 + gosxSheenLambdaABCD.y * pow(max(u, 0.0001), gosxSheenLambdaABCD.z)) + gosxSheenLambdaABCD.w * u + gosxSheenLambdaELhalf.x;
+    return exp(select(2.0 * gosxSheenLambdaELhalf.y - lu, lu, x < 0.5));
+}
+fn gosxSheenLobe(N: vec3f, V: vec3f, L: vec3f, H: vec3f, sheenColor: vec3f, sheenRoughness: f32, viewLambda: f32) -> vec3f {
     let r = clamp(sheenRoughness, 0.07, 1.0);
     let alphaG = r * r;
     let invR = 1.0 / alphaG;
-    let H = gosxHalfVector(N, V, L);
     let NdotH = clamp(dot(N, H), 0.0, 1.0);
     let NdotV = max(dot(N, V), 0.0001);
     let NdotL = max(dot(N, L), 0.0001);
     let cos2h = NdotH * NdotH;
     let sin2h = max(1.0 - cos2h, 0.0078125);
-    let D = (2.0 + invR) * pow(sin2h, invR * 0.5) / (2.0 * PI);
-    let vis = 1.0 / ((1.0 + gosxSheenLambda(NdotV, alphaG) + gosxSheenLambda(NdotL, alphaG)) * max(4.0 * NdotV * NdotL, 0.0001));
+    var distributionPower: f32;
+    if (invR == 4.0) { distributionPower = sin2h * sin2h; }
+    else { distributionPower = pow(sin2h, invR * 0.5); }
+    let D = (2.0 + invR) * distributionPower / (2.0 * PI);
+    let vis = 1.0 / ((1.0 + viewLambda + gosxSheenLambda(NdotL)) * max(4.0 * NdotV * NdotL, 0.0001));
     return sheenColor * (D * vis);
 }
-fn gosxSheenAlbedo(NoV: f32, sheenRoughness: f32) -> f32 {
+fn gosxSheenAlbedoFit(sheenRoughness: f32) -> vec3f {
     let r = clamp(sheenRoughness, 0.07, 1.0);
-    let c = 1.0 - clamp(NoV, 0.0, 1.0);
     let a = mix(0.008, 0.32, r * r);
     let b = mix(0.92, 0.56, sqrt(r));
-    return clamp(a + (b - a) * pow(c, mix(5.0, 1.6, r)), 0.0, 1.0);
+    return vec3f(a, b - a, mix(5.0, 1.6, r));
+}
+fn gosxSheenAlbedoAt(NoV: f32, fit: vec3f) -> f32 {
+    let c = 1.0 - clamp(NoV, 0.0, 1.0);
+    return clamp(fit.x + fit.y * pow(c, fit.z), 0.0, 1.0);
+}
+fn gosxSheenAlbedo(NoV: f32, sheenRoughness: f32) -> f32 {
+    return gosxSheenAlbedoAt(NoV, gosxSheenAlbedoFit(sheenRoughness));
 }
 fn gosxIorToF0(eta1: f32, eta2: f32) -> f32 {
     let r = (eta2 - eta1) / max(eta2 + eta1, 0.0001);
@@ -244,7 +250,7 @@ fn rectAreaLightRadiance(light: Light, P: vec3f, N: vec3f, V: vec3f, albedo: vec
     if (NdotL > 0.0) {
         let H = gosxHalfVector(N, V, L);
         var specTerm: f32;
-        if (gosxAnisoStrength > 0.0001) { specTerm = gosxAnisotropicGGX(N, V, L, gosxAnisoT, gosxAnisoB, roughness, gosxAnisoStrength); }
+        if (gosxUseAnisotropy && gosxAnisoStrength > 0.0001) { specTerm = gosxAnisotropicGGX(N, V, L, gosxAnisoT, gosxAnisoB, roughness, gosxAnisoStrength, H); }
         else { specTerm = distributionGGX(N, H, roughness) * vSmithGGXCorrelated(NoV, NdotL, roughness); }
         let F = fresnelSchlick(clamp(dot(H, V), 0.0, 1.0), F0, F90);
         let brdf = specTerm * F;
@@ -253,7 +259,7 @@ fn rectAreaLightRadiance(light: Light, P: vec3f, N: vec3f, V: vec3f, albedo: vec
     }
     return out;
 }
-struct GosxLayer { energy: vec3f, coat: f32, coatRoughness: f32, dfg: vec2f };
+struct GosxLayer { energy: vec3f, coat: f32, coatRoughness: f32, dfg: vec2f, sheenViewLambda: f32, sheenViewAlbedo: f32, smithA2: f32, smithViewSqrt: f32, sheenFit: vec3f };
 struct GosxLit { color: vec3f, specular: vec3f };
 fn gosxDFGApprox(NoV: f32, roughness: f32) -> vec2f {
     let r = roughness * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04);
@@ -266,7 +272,19 @@ fn gosxDFG(NoV: f32, roughness: f32) -> vec2f {
 }
 fn gosxLayerSetup(NoV: f32, roughness: f32, F0: vec3f, coat: f32, coatRoughness: f32) -> GosxLayer {
     let dfg = gosxDFG(NoV, roughness);
-    return GosxLayer(vec3f(1.0) + F0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0), clamp(coat, 0.0, 1.0), clamp(coatRoughness, 0.04, 1.0), dfg);
+    let a = roughness * roughness; let a2 = a * a;
+    let smithViewSqrt = sqrt(NoV * NoV * (1.0 - a2) + a2);
+    var sheenViewLambda: f32 = 0.0;
+    var sheenViewAlbedo: f32 = 0.0;
+    var sheenFit: vec3f = vec3f(0.0);
+    if (max(gosxSheenColor.x, max(gosxSheenColor.y, gosxSheenColor.z)) > 0.0001) {
+        let r = clamp(gosxSheenRoughness, 0.07, 1.0);
+        gosxSheenLambdaSetup(r * r);
+        sheenViewLambda = gosxSheenLambda(max(NoV, 0.0001));
+        sheenFit = gosxSheenAlbedoFit(gosxSheenRoughness);
+        sheenViewAlbedo = gosxSheenAlbedoAt(NoV, sheenFit);
+    }
+    return GosxLayer(vec3f(1.0) + F0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0), clamp(coat, 0.0, 1.0), clamp(coatRoughness, 0.04, 1.0), dfg, sheenViewLambda, sheenViewAlbedo, a2, smithViewSqrt, sheenFit);
 }
 fn gosxSetupLobes(
     geoN: vec3f, N: vec3f, baseT: vec3f, baseB: vec3f, uv: vec2f,
@@ -297,22 +315,24 @@ fn gosxSetupLobes(
     gosxSheenRoughness = sr;
     var iriThick = iriMax;
     if ((lobeMask & 16u) != 0u) { iriThick = mix(iriMin, iriMax, gosxLobeMap(4, uv).g); }
-    let tOrtho = normalize(baseT - N * dot(N, baseT));
-    let bOrtho = cross(N, tOrtho) * select(-1.0, 1.0, dot(cross(N, baseT), baseB) >= 0.0);
-    let rot = anisoRot + select(0.0, PI * 0.5, aniso < 0.0);
-    var dir = vec2f(cos(rot), sin(rot));
     gosxAnisoStrength = abs(aniso);
-    if ((lobeMask & 32u) != 0u) {
-        let am = gosxLobeMap(5, uv).rgb;
-        let md = am.rg * 2.0 - 1.0;
-        if (dot(md, md) > 1e-6) {
-            let cR = cos(anisoRot); let sR = sin(anisoRot);
-            dir = normalize(vec2f(cR * md.x - sR * md.y, sR * md.x + cR * md.y));
+    if (gosxUseAnisotropy && (gosxAnisoStrength > 0.0 || (lobeMask & 32u) != 0u)) {
+        let tOrtho = normalize(baseT - N * dot(N, baseT));
+        let bOrtho = cross(N, tOrtho) * select(-1.0, 1.0, dot(cross(N, baseT), baseB) >= 0.0);
+        let rot = anisoRot + select(0.0, PI * 0.5, aniso < 0.0);
+        var dir = vec2f(cos(rot), sin(rot));
+        if ((lobeMask & 32u) != 0u) {
+            let am = gosxLobeMap(5, uv).rgb;
+            let md = am.rg * 2.0 - 1.0;
+            if (dot(md, md) > 1e-6) {
+                let cR = cos(anisoRot); let sR = sin(anisoRot);
+                dir = normalize(vec2f(cR * md.x - sR * md.y, sR * md.x + cR * md.y));
+            }
+            gosxAnisoStrength *= am.b;
         }
-        gosxAnisoStrength *= am.b;
+        gosxAnisoT = normalize(tOrtho * dir.x + bOrtho * dir.y);
+        gosxAnisoB = cross(N, gosxAnisoT);
     }
-    gosxAnisoT = normalize(tOrtho * dir.x + bOrtho * dir.y);
-    gosxAnisoB = cross(N, gosxAnisoT);
     var trans = clamp(surfaceTransmission, 0.0, 1.0);
     if ((lobeMask & 64u) != 0u) { trans *= gosxLobeMap(6, uv).r; }
     return vec3f(clamp(cr, 0.04, 1.0), trans, iriThick);
@@ -322,31 +342,39 @@ fn gosxMultiscatter(FssEss: vec3f, F0: vec3f, dfg: vec2f) -> vec3f {
     let Favg = F0 + (vec3f(1.0) - F0) / 21.0;
     return Ems * FssEss * Favg / (vec3f(1.0) - Ems * Favg);
 }
-fn gosxDirectBRDF(N: vec3f, V: vec3f, L: vec3f, albedo: vec3f, metalness: f32, roughness: f32, F0: vec3f, F90: f32, specF0: vec3f, specF90: f32, transmission: f32, layer: GosxLayer) -> GosxLit {
+fn gosxDirectBRDF(N: vec3f, V: vec3f, L: vec3f, albedo: vec3f, metalness: f32, roughness: f32, F0: vec3f, F90: f32, specF0: vec3f, specF90: f32, transmission: f32, layer: GosxLayer, NdotV: f32, NdotL: f32) -> GosxLit {
     let H = gosxHalfVector(N, V, L);
-    let NdotV = max(dot(N, V), 0.0);
-    let NdotL = max(dot(N, L), 0.0);
     let VdotH = clamp(dot(H, V), 0.0, 1.0);
     var ndfVis: f32;
-    if (gosxAnisoStrength > 0.0001) { ndfVis = gosxAnisotropicGGX(N, V, L, gosxAnisoT, gosxAnisoB, roughness, gosxAnisoStrength); }
-    else { ndfVis = distributionGGX(N, H, roughness) * vSmithGGXCorrelated(NdotV, NdotL, roughness); }
-    let specular = ndfVis * fresnelSchlick(VdotH, F0, F90) * layer.energy;
-    let Fdiel = fresnelSchlick(VdotH, specF0, specF90);
+    if (gosxUseAnisotropy && gosxAnisoStrength > 0.0001) { ndfVis = gosxAnisotropicGGX(N, V, L, gosxAnisoT, gosxAnisoB, roughness, gosxAnisoStrength, H); }
+    else {
+        let lv = NdotL * layer.smithViewSqrt;
+        let ll = NdotV * sqrt(NdotL * NdotL * (1.0 - layer.smithA2) + layer.smithA2);
+        ndfVis = distributionGGX(N, H, roughness) * (0.5 / max(lv + ll, 0.00001));
+    }
+    let fresnelWeight = gosxPow5(clamp(1.0 - VdotH, 0.0, 1.0));
+    let specular = ndfVis * (F0 + (vec3f(F90) - F0) * fresnelWeight) * layer.energy;
+    let Fdiel = specF0 + (vec3f(specF90) - specF0) * fresnelWeight;
     let kD = (1.0 - max(Fdiel.x, max(Fdiel.y, Fdiel.z))) * (1.0 - metalness);
     var base = kD * albedo * (1.0 - transmission) / PI + specular;
     var specOut = specular;
     let sheenPeak = max(gosxSheenColor.x, max(gosxSheenColor.y, gosxSheenColor.z));
     if (sheenPeak > 0.0001) {
-        let sheenSpec = gosxSheenLobe(N, V, L, gosxSheenColor, gosxSheenRoughness);
-        let sheenScale = 1.0 - sheenPeak * max(gosxSheenAlbedo(NdotV, gosxSheenRoughness), gosxSheenAlbedo(NdotL, gosxSheenRoughness));
-base = base * sheenScale + sheenSpec;
+        let sheenSpec = gosxSheenLobe(N, V, L, H, gosxSheenColor, gosxSheenRoughness, layer.sheenViewLambda);
+        // a <= 0.32, b >= 0.56, and the exponent is positive, so albedo is monotone nonincreasing in NoV.
+        var sheenBound = layer.sheenViewAlbedo;
+        if (NdotL < NdotV) {
+            sheenBound = gosxSheenAlbedoAt(NdotL, layer.sheenFit);
+        }
+        let sheenScale = 1.0 - sheenPeak * sheenBound;
+        base = base * sheenScale + sheenSpec;
         specOut = specOut * sheenScale + sheenSpec;
     }
     if (layer.coat <= 0.0) { return GosxLit(base, specOut); }
     let Nc = gosxCoatNormal;
     let NcDotV = max(dot(Nc, V), 0.0);
     let NcDotL = max(dot(Nc, L), 0.0);
-    let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * layer.coat;
+    let Fc = (0.04 + 0.96 * fresnelWeight) * layer.coat;
     let coatWeight = min(select(0.0, NcDotL / max(NdotL, 0.01), NdotL > 0.0001), 4.0);
     let coatR = max(layer.coatRoughness, 0.06);
     let coat = min(vec3f(distributionGGX(Nc, H, coatR) * vSmithGGXCorrelated(NcDotV, NcDotL, coatR) * Fc * coatWeight), vec3f(64.0));
@@ -392,8 +420,6 @@ fn gosxImageLight(N: vec3f, V: vec3f, NoV: f32, albedo: vec3f, metalness: f32, r
 `;
 
 // WebGPU PBR lobe uniform packing and 7-layer texture array atlas helpers.
-// Layers: 0 clearcoatRoughnessMap, 1 clearcoatNormalMap, 2 sheenColorMap,
-// 3 sheenRoughnessMap, 4 iridescenceThicknessMap, 5 anisotropyMap, 6 transmissionMap.
 const SCENE_WEBGPU_PBR_LOBE_SLOTS = [
   { prop: "clearcoatRoughnessMap", descriptor: "clearcoatRoughness", role: "data" },
   { prop: "clearcoatNormalMap", descriptor: "clearcoatNormal", role: "normal" },
@@ -416,9 +442,7 @@ function wgpuPackPBRMaterialExtra(uniformState: any, material: any): number {
   const sheenScalar = clamp01(sceneNumber(mat.sheen, 0));
   const hasSheenColor = Array.isArray(mat.sheenColor) && mat.sheenColor.length >= 3;
   const sheenScale = hasSheenColor ? (sheenScalar > 0 ? sheenScalar : 1) : (sheenScalar > 0 ? sheenScalar : (mat.sheenColorMap ? 1 : 0));
-  f[76] = (hasSheenColor ? Math.max(0, sceneNumber(mat.sheenColor[0], 1)) : 1) * sheenScale;
-  f[77] = (hasSheenColor ? Math.max(0, sceneNumber(mat.sheenColor[1], 1)) : 1) * sheenScale;
-  f[78] = (hasSheenColor ? Math.max(0, sceneNumber(mat.sheenColor[2], 1)) : 1) * sheenScale;
+  for (let i = 0; i < 3; i++) f[76 + i] = (hasSheenColor ? Math.max(0, sceneNumber(mat.sheenColor[i], 1)) : 1) * sheenScale;
   f[79] = mat.iridescenceThicknessMin != null ? Math.max(0, sceneNumber(mat.iridescenceThicknessMin, 100)) : 100;
   f[80] = mat.iridescenceThicknessMax != null ? Math.max(0, sceneNumber(mat.iridescenceThicknessMax, 400)) : 400;
   f[81] = sceneNumber(mat.anisotropyRotation, 0);
@@ -429,9 +453,7 @@ function wgpuPackPBRMaterialExtra(uniformState: any, material: any): number {
 
 function wgpuCreatePBRLobeResources(device: any): any {
   const placeholder = device.createTexture({
-    label: "gosx-pbr-lobes-placeholder",
-    size: [1, 1, 7],
-    format: "rgba8unorm",
+    label: "gosx-pbr-lobes-placeholder", size: [1, 1, 7], format: "rgba8unorm",
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
   });
   const pixel = new Uint8Array([255, 255, 255, 255]);
@@ -444,13 +466,9 @@ function wgpuCreatePBRLobeResources(device: any): any {
 
 function wgpuDisposePBRLobeResources(res: any): void {
   if (!res) return;
-  if (res.placeholder) res.placeholder.destroy();
-  if (res.atlases) {
-    for (const atlas of res.atlases.values()) {
-      if (atlas && atlas.texture) atlas.texture.destroy();
-    }
-    res.atlases.clear();
-  }
+  res.placeholder?.destroy();
+  for (const atlas of res.atlases?.values() ?? []) atlas?.texture?.destroy();
+  res.atlases?.clear();
   res.placeholder = null; res.placeholderView = null; res.bake = null;
 }
 
@@ -467,8 +485,7 @@ function wgpuPBRLobeBakeResources(device: any, res: any, placeholderView: any): 
     @fragment fn fragmentMain(in: Out) -> @location(0) vec4f { return textureSample(src, samp, in.uv); }`;
   const module = device.createShaderModule({ label: "gosx-lobe-bake", code: WGSL_PBR_LOBE_BAKE });
   const pipeline = wgpuCreateValidatedPipeline(device, "render", {
-    label: "gosx-lobe-bake",
-    layout: "auto",
+    label: "gosx-lobe-bake", layout: "auto",
     vertex: { module, entryPoint: "vertexMain" },
     fragment: { module, entryPoint: "fragmentMain", targets: [{ format: "rgba8unorm" }] },
     primitive: { topology: "triangle-list" },
@@ -496,9 +513,7 @@ function wgpuResolvePBRLobeAtlas(device: any, gpuRes: any, res: any, material: a
   let atlas = res.atlases.get(key);
   if (!atlas) {
     const texture = device.createTexture({
-      label: "gosx-pbr-lobe-atlas",
-      size: [512, 512, 7],
-      format: "rgba8unorm",
+      label: "gosx-pbr-lobe-atlas", size: [512, 512, 7], format: "rgba8unorm",
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT,
     });
     atlas = { texture, view: texture.createView({ dimension: "2d-array" }), mask: -1, views: [] };

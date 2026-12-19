@@ -238,6 +238,14 @@ test("a spot light packs its direction, cone angle and penumbra", () => {
   assert.equal(out[19], f32(0.25), "the penumbra rides in groundPenumbra.a");
   assert.equal(census.spot, 1);
   assert.equal(census.spotEmptyCone, 0);
+
+  for (const angle of [0, 0.2, 0.6, 1, Math.PI / 2]) {
+    for (const penumbra of [0, 0.25, 0.5, 1]) {
+      const { out: packed } = packOne({ kind: "spot", angle, penumbra });
+      assert.ok(Math.abs(packed[20] - Math.cos(packed[15])) <= 2e-7);
+      assert.ok(Math.abs(packed[21] - Math.cos(packed[15] * (1 - packed[19]))) <= 2e-7);
+    }
+  }
 });
 
 test("a spot penumbra outside 0..1 clamps instead of inverting the cone", () => {
@@ -268,9 +276,22 @@ test("a light probe packs as an ambient term and never as a point light", () => 
   assert.equal(census.lightProbeWithCoefficients, 1, "ignored coefficients must be counted");
 });
 
-test("non-rect lights zero the area edge vectors", () => {
-  const { out } = packOne({ kind: "directional", directionX: 1, directionY: -1 });
-  assert.deepEqual(Array.from(out.slice(20, 28)), [0, 0, 0, 0, 0, 0, 0, 0]);
+test("a directional light packs the normalized negative direction as its area edge vector", () => {
+  const direction = [1, -1, 0];
+  const { out } = packOne({ kind: "directional", directionX: direction[0], directionY: direction[1] });
+  assert.deepEqual(Array.from(out.slice(20, 24)), [0, 0, 0, 0]);
+  assert.deepEqual(Array.from(out.slice(27, 28)), [0]);
+  assert.deepEqual(Array.from(out.slice(4, 7)), direction);
+  const expected = direction.map((value) => -value / Math.hypot(...direction));
+  for (let index = 0; index < 3; index += 1) {
+    assert.ok(Math.abs(out[24 + index] - expected[index]) <= 1e-6);
+  }
+  const spot = packOne({ kind: "spot", directionX: 3, directionY: 0, directionZ: -4 }).out;
+  for (const [index, expected] of [-0.6, 0, 0.8].entries()) {
+    assert.ok(Math.abs(spot[24 + index] - expected) <= 1e-6);
+  }
+  const zero = packOne({ kind: "directional", directionX: 0, directionY: 0, directionZ: 0 }).out;
+  assert.ok(Array.from(zero.slice(24, 27)).every(Number.isFinite));
 });
 
 test("packing stops at the requested count and leaves later slots untouched", () => {
@@ -714,6 +735,111 @@ test("uploadLights does not grow when the light count falls back", () => {
   assert.equal(harness.capacity(), 16);
 });
 
+test("local spot/point lights are rejected by squared distance before normalization without changing falloff", () => {
+  const anchor = webgpuSource.indexOf("let span = gosxLightSpan(in.clipPos.xy, in.worldPos);");
+  assert.notEqual(anchor, -1, "main PBR loop anchor");
+  const environmentAt = webgpuSource.indexOf("// Environment hemisphere lighting.", anchor);
+  assert.notEqual(environmentAt, -1, "main PBR loop end");
+
+  const lightDist2At = webgpuSource.indexOf("let lightDist2 = dot(toLight, toLight);", anchor);
+  assert.notEqual(lightDist2At, -1, "squared light distance");
+  const facingGuardAt = webgpuSource.indexOf("dot(N, toLight) <= 0.0", lightDist2At);
+  assert.notEqual(facingGuardAt, -1, "facing guard on unnormalized toLight");
+  const rangeGuardAt = webgpuSource.indexOf("(range > 0.0 && lightDist2 >= range * range)", facingGuardAt);
+  assert.notEqual(rangeGuardAt, -1, "bounded-range guard on squared distance");
+  const continueAt = webgpuSource.indexOf("continue;", rangeGuardAt);
+  assert.notEqual(continueAt, -1, "local-light rejection");
+  const sqrtAt = webgpuSource.indexOf("let dist = sqrt(lightDist2);", rangeGuardAt);
+  assert.notEqual(sqrtAt, -1, "distance derived from squared distance after rejection");
+  const attenuationAt = webgpuSource.indexOf("attenuation = pointLightAttenuation", sqrtAt);
+  assert.notEqual(attenuationAt, -1, "point-light attenuation after distance");
+  assert.ok(continueAt < sqrtAt, "rejection must happen before sqrt normalization");
+  assert.ok(sqrtAt < attenuationAt, "distance must be available before attenuation");
+  assert.ok(attenuationAt < environmentAt, "attenuation belongs to the main light loop");
+
+  const body = webgpuSource.slice(anchor, environmentAt);
+  assert.match(body, /\bspotConeAttenuation\s*\(/, "spot cone attenuation is called");
+  const coneValue = body.match(/\b([A-Za-z_]\w*)\s*=\s*spotConeAttenuation\s*\(/);
+  assert.ok(coneValue, "spot cone attenuation result is captured");
+  const coneRejectAt = body.search(new RegExp(`if\\s*\\(\\s*${coneValue[1]}\\s*==\\s*0(?:\\.0+)?\\s*\\)\\s*(?:\\{\\s*)?continue\\s*;`));
+  assert.ok(coneRejectAt >= 0, "zero cone rejection continues");
+  const coneRejectAbsoluteAt = anchor + coneRejectAt;
+  assert.ok(sqrtAt < coneRejectAbsoluteAt, "zero cone rejection must occur after sqrt");
+  assert.ok(coneRejectAbsoluteAt < attenuationAt, "zero cone rejection must occur before point-light attenuation");
+  assert.match(body, /\bgosxDirectBRDF\s*\([\s\S]*?\bgosxLayer\s*,\s*NoV\s*,\s*NdotL\s*\)/, "gosxDirectBRDF ends with gosxLayer, NoV, NdotL");
+  const helperAt = webgpuSource.indexOf("fn pointLightAttenuation(");
+  const helperEndAt = helperAt === -1 ? -1 : webgpuSource.indexOf('"fn ', helperAt + 1);
+  const shadowAtlasAt = webgpuSource.indexOf("fn gosxSampleShadowAtlas(");
+  assert.notEqual(shadowAtlasAt, -1, "shadow atlas sampling helper");
+  const shadowAtlasEndAt = webgpuSource.indexOf('"fn ', shadowAtlasAt + 1);
+  const shadowAtlasBody = webgpuSource.slice(shadowAtlasAt, shadowAtlasEndAt === -1 ? undefined : shadowAtlasEndAt);
+  assert.match(
+    shadowAtlasBody,
+    /for\s*\([^)]*\ba\b[^)]*\)[\s\S]*?\b(?:let|var|const)\s+al\s*=\s*shadowAtlas\.lights\s*\[\s*a\s*\]\s*;[\s\S]*?if\s*\(\s*al\.lightIndex\s*==\s*lightIdx\s*\)/,
+    "shadow atlas sampling iterates and checks the light index after loading al",
+  );
+  const helper = helperAt === -1 ? "" : webgpuSource.slice(helperAt, helperEndAt === -1 ? helperAt + 1200 : helperEndAt);
+  const falloffSource = body + "\n" + helper;
+  assert.match(falloffSource, /\bfraction\s*\*\s*fraction\b/, "squared falloff multiplication");
+  assert.ok(!/pow\([^)]*\/\s*range\b/.test(falloffSource), "pow(distance / range, 4) must be replaced by multiplication");
+
+  const normal = [0, 0, 1];
+  const dot = (left, right) => left[0] * right[0] + left[1] * right[1] + left[2] * right[2];
+  const clamp01 = (value) => Math.min(1, Math.max(0, value));
+  const originalFalloff = (distance, range) => {
+    if (range <= 0) return 1;
+    const fraction = clamp01(1 - Math.pow(distance / range, 4));
+    return fraction * fraction;
+  };
+  const optimizedFalloff = (distance, range) => {
+    if (range <= 0) return 1;
+    const ratio = distance / range;
+    const ratioSquared = ratio * ratio;
+    const fraction = clamp01(1 - ratioSquared * ratioSquared);
+    return fraction * fraction;
+  };
+  const originalRejects = (toLight, range) => {
+    const distance = Math.sqrt(dot(toLight, toLight));
+    const direction = toLight.map((component) => component / Math.max(distance, 0.001));
+    return dot(normal, direction) <= 0 || (range > 0 && distance >= range);
+  };
+  const optimizedRejects = (toLight, range) => {
+    const lightDist2 = dot(toLight, toLight);
+    return dot(normal, toLight) <= 0 || (range > 0 && lightDist2 >= range * range);
+  };
+
+  const directions = [
+    { name: "front", vector: [0, 0, 1] },
+    { name: "back", vector: [0, 0, -1] },
+  ];
+  for (const range of [8, 120]) {
+    for (const distance of [0, 0.001, 0.5, 7.99, 8, 20, 120, 130]) {
+      for (const direction of directions) {
+        const toLight = direction.vector.map((component) => component * distance);
+        const original = originalFalloff(distance, range);
+        const optimized = optimizedFalloff(distance, range);
+        const tolerance = Math.max(1e-8, 1e-6 * Math.max(Math.abs(original), Math.abs(optimized)));
+        assert.ok(
+          Math.abs(original - optimized) <= tolerance,
+          direction.name + " falloff at distance " + distance + " range " + range + ": got " + optimized + ", want " + original,
+        );
+        assert.equal(
+          optimizedRejects(toLight, range),
+          originalRejects(toLight, range),
+          direction.name + " rejection at distance " + distance + " range " + range,
+        );
+      }
+    }
+  }
+
+  for (const distance of [0.001, 0.5, 7.99, 8, 20, 120, 130]) {
+    const toLight = [0, 0, distance];
+    assert.equal(optimizedRejects(toLight, 0), false, "unbounded range must not reject a front light at distance " + distance);
+    assert.equal(optimizedFalloff(distance, 0), 1, "unbounded falloff at distance " + distance);
+    assert.equal(originalFalloff(distance, 0), 1, "original unbounded falloff at distance " + distance);
+  }
+});
+
 // --- WGSL shading paths -----------------------------------------------------
 
 test("the fragment shader carries a branch for every light type it declares", () => {
@@ -725,7 +851,7 @@ test("the fragment shader carries a branch for every light type it declares", ()
   assert.match(body, /lightType == 4u/, "hemisphere");
   assert.match(body, /lightType == 5u/, "rect-area");
   assert.match(body, /lightType == 3u/, "spot");
-  assert.match(body, /spotConeAttenuation\(L, light\.direction\.xyz, light\.params\.w, light\.groundPenumbra\.a\)/);
+  assert.match(body, /spotConeAttenuation\(L, light\.areaHalfHeight\.xyz, light\.areaHalfWidth\.x, light\.areaHalfWidth\.y\)/);
   assert.match(body, /mix\(light\.groundPenumbra\.rgb, lightColor, hBlend\)/);
   assert.match(body, /rectAreaLightRadiance\(light, in\.worldPos, N, V, albedo, roughness, metalness, F0, F90, NoV\)/);
 });
@@ -735,8 +861,7 @@ test("the WGSL spot cone reproduces the WebGL2 cone, term for term", () => {
   const gpuStart = webgpuSource.indexOf('"fn spotConeAttenuation(');
   assert.notEqual(gpuStart, -1);
   const gpu = webgpuSource.slice(gpuStart, webgpuSource.indexOf('"}",', gpuStart));
-  assert.match(gpu, /let outerCos = cos\(angle\);/);
-  assert.match(gpu, /let innerCos = cos\(angle \* \(1\.0 - penumbra\)\);/);
+  assert.doesNotMatch(gpu, /\bcos\s*\(/);
   assert.match(gpu, /clamp\(\(cosAngle - outerCos\) \/ max\(innerCos - outerCos, 0\.001\), 0\.0, 1\.0\)/);
 
   // The same three lines in the WebGL fragment shader.

@@ -543,7 +543,26 @@ interface DeformableSystem {
     "  let laneC = lid.x - laneR * h;",
     "  var pAcc: f32 = 0.0;",
     "  if (laneR < nRows) {",
-    "    for (var i: u32 = laneR; i < u.num_verts; i = i + nRows) {",
+    "    var i: u32 = laneR;",
+    "    for (; i + 7u * nRows < u.num_verts; i = i + 8u * nRows) {",
+    "      let x0 = v1[(i + 0u * nRows) * h + laneC];",
+    "      let x1 = v1[(i + 1u * nRows) * h + laneC];",
+    "      let x2 = v1[(i + 2u * nRows) * h + laneC];",
+    "      let x3 = v1[(i + 3u * nRows) * h + laneC];",
+    "      let x4 = v1[(i + 4u * nRows) * h + laneC];",
+    "      let x5 = v1[(i + 5u * nRows) * h + laneC];",
+    "      let x6 = v1[(i + 6u * nRows) * h + laneC];",
+    "      let x7 = v1[(i + 7u * nRows) * h + laneC];",
+    "      pAcc = pAcc + x0;",
+    "      pAcc = pAcc + x1;",
+    "      pAcc = pAcc + x2;",
+    "      pAcc = pAcc + x3;",
+    "      pAcc = pAcc + x4;",
+    "      pAcc = pAcc + x5;",
+    "      pAcc = pAcc + x6;",
+    "      pAcc = pAcc + x7;",
+    "    }",
+    "    for (; i < u.num_verts; i = i + nRows) {",
     "      pAcc = pAcc + v1[i * h + laneC];",
     "    }",
     "  }",
@@ -863,12 +882,12 @@ fn nedo_v4_encode_mlp(
   let f4 = f & ~3u;
   for (var o: u32 = lid.x; o < h; o = o + 32u) {
     var acc = weights[u.off_enc_b1 + o];
-    let row = u.off_enc_w1 + o * f;
+    let row = u.off_enc_w1 + o;
     for (var k: u32 = 0u; k < f4; k = k + 4u) {
-      acc = acc + weights[row + k] * smem_feat[k] + weights[row + k + 1u] * smem_feat[k + 1u] + weights[row + k + 2u] * smem_feat[k + 2u] + weights[row + k + 3u] * smem_feat[k + 3u];
+      acc = acc + weights[row + k * h] * smem_feat[k] + weights[row + (k + 1u) * h] * smem_feat[k + 1u] + weights[row + (k + 2u) * h] * smem_feat[k + 2u] + weights[row + (k + 3u) * h] * smem_feat[k + 3u];
     }
     for (var k: u32 = f4; k < f; k = k + 1u) {
-      acc = acc + weights[row + k] * smem_feat[k];
+      acc = acc + weights[row + k * h] * smem_feat[k];
     }
     smem_h1[o] = gelu_tanh(acc);
   }
@@ -877,12 +896,12 @@ fn nedo_v4_encode_mlp(
   let hAligned4 = h & ~3u;
   for (var o: u32 = lid.x; o < h; o = o + 32u) {
     var acc = weights[u.off_enc_b2 + o];
-    let row = u.off_enc_w2 + o * h;
+    let row = u.off_enc_w2 + o;
     for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {
-      acc = acc + weights[row + k] * smem_h1[k] + weights[row + k + 1u] * smem_h1[k + 1u] + weights[row + k + 2u] * smem_h1[k + 2u] + weights[row + k + 3u] * smem_h1[k + 3u];
+      acc = acc + weights[row + k * h] * smem_h1[k] + weights[row + (k + 1u) * h] * smem_h1[k + 1u] + weights[row + (k + 2u) * h] * smem_h1[k + 2u] + weights[row + (k + 3u) * h] * smem_h1[k + 3u];
     }
     for (var k: u32 = hAligned4; k < h; k = k + 1u) {
-      acc = acc + weights[row + k] * smem_h1[k];
+      acc = acc + weights[row + k * h] * smem_h1[k];
     }
     v0[v0_base + o] = acc;
   }
@@ -899,7 +918,77 @@ fn nedo_global_mean(@builtin(global_invocation_id) gid: vec3<u32>) {
   let c = gid.x;
   if (c >= u.latent_dim || u.num_verts == 0u) { return; }
   var sum: f32 = 0.0;
-  for (var i: u32 = 0u; i < u.num_verts; i = i + 1u) {
+  // Independent reads preserve exact vertex accumulation order.
+  var i: u32 = 0u;
+  for (; u.num_verts - i >= 32u; i = i + 32u) {
+    let base = i * u.latent_dim + c;
+    let stride = u.latent_dim;
+    let x0 = v_in[base + 0u * stride];
+    let x1 = v_in[base + 1u * stride];
+    let x2 = v_in[base + 2u * stride];
+    let x3 = v_in[base + 3u * stride];
+    let x4 = v_in[base + 4u * stride];
+    let x5 = v_in[base + 5u * stride];
+    let x6 = v_in[base + 6u * stride];
+    let x7 = v_in[base + 7u * stride];
+    let x8 = v_in[base + 8u * stride];
+    let x9 = v_in[base + 9u * stride];
+    let x10 = v_in[base + 10u * stride];
+    let x11 = v_in[base + 11u * stride];
+    let x12 = v_in[base + 12u * stride];
+    let x13 = v_in[base + 13u * stride];
+    let x14 = v_in[base + 14u * stride];
+    let x15 = v_in[base + 15u * stride];
+    let x16 = v_in[base + 16u * stride];
+    let x17 = v_in[base + 17u * stride];
+    let x18 = v_in[base + 18u * stride];
+    let x19 = v_in[base + 19u * stride];
+    let x20 = v_in[base + 20u * stride];
+    let x21 = v_in[base + 21u * stride];
+    let x22 = v_in[base + 22u * stride];
+    let x23 = v_in[base + 23u * stride];
+    let x24 = v_in[base + 24u * stride];
+    let x25 = v_in[base + 25u * stride];
+    let x26 = v_in[base + 26u * stride];
+    let x27 = v_in[base + 27u * stride];
+    let x28 = v_in[base + 28u * stride];
+    let x29 = v_in[base + 29u * stride];
+    let x30 = v_in[base + 30u * stride];
+    let x31 = v_in[base + 31u * stride];
+    sum = sum + x0;
+    sum = sum + x1;
+    sum = sum + x2;
+    sum = sum + x3;
+    sum = sum + x4;
+    sum = sum + x5;
+    sum = sum + x6;
+    sum = sum + x7;
+    sum = sum + x8;
+    sum = sum + x9;
+    sum = sum + x10;
+    sum = sum + x11;
+    sum = sum + x12;
+    sum = sum + x13;
+    sum = sum + x14;
+    sum = sum + x15;
+    sum = sum + x16;
+    sum = sum + x17;
+    sum = sum + x18;
+    sum = sum + x19;
+    sum = sum + x20;
+    sum = sum + x21;
+    sum = sum + x22;
+    sum = sum + x23;
+    sum = sum + x24;
+    sum = sum + x25;
+    sum = sum + x26;
+    sum = sum + x27;
+    sum = sum + x28;
+    sum = sum + x29;
+    sum = sum + x30;
+    sum = sum + x31;
+  }
+  for (; i < u.num_verts; i = i + 1u) {
     sum = sum + v_in[i * u.latent_dim + c];
   }
   g_mean[c] = sum / f32(u.num_verts);
@@ -936,19 +1025,18 @@ fn nedo_v4_csr_agg_ffn(
   let end = csr_row_ptr[i + 1u];
   let deg = end - start;
   let v_base = i * h;
-  var w_sum: f32 = 0.0;
-  for (var e: u32 = start; e < end; e = e + 1u) {
-    w_sum = w_sum + sqrt_diag[csr_col_idx[e]];
-  }
   for (var c: u32 = lid.x; c < h; c = c + 64u) {
+    var w_sum: f32 = 0.0;
+    var acc: f32 = 0.0;
+    for (var e: u32 = start; e < end; e = e + 1u) {
+      let nb = csr_col_idx[e];
+      let weight = sqrt_diag[nb];
+      w_sum = w_sum + weight;
+      acc = acc + weight * v0[nb * h + c];
+    }
     if (deg == 0u || w_sum <= 0.0) {
       smem_m[c] = v0[v_base + c];
     } else {
-      var acc: f32 = 0.0;
-      for (var e: u32 = start; e < end; e = e + 1u) {
-        let nb = csr_col_idx[e];
-        acc = acc + sqrt_diag[nb] * v0[nb * h + c];
-      }
       smem_m[c] = acc / w_sum;
     }
   }
@@ -994,21 +1082,65 @@ fn nedo_v4_csr_agg_ffn(
     smem_m[c] = (smem_m[c] - mean) * inv_std * weights[u.off_agg_ln_w + c] + weights[u.off_agg_ln_b + c];
   }
   workgroupBarrier();
+  // For h=32, each lane computes two W1 outputs and a 4-way unrolled W2 output.
+  if (h == 32u) {
+    let j = lid.x;
+    var pre0 = weights[u.off_agg_b1 + j];
+    var pre1 = weights[u.off_agg_b1 + j + 64u];
+    for (var k: u32 = 0u; k < 96u; k = k + 4u) {
+      let input0 = smem_m[k];
+      let input1 = smem_m[k + 1u];
+      let input2 = smem_m[k + 2u];
+      let input3 = smem_m[k + 3u];
+      let row = u.off_agg_w1 + k * 128u + j;
+      let w00 = weights[row];
+      let w10 = weights[row + 64u];
+      let w01 = weights[row + 128u];
+      let w11 = weights[row + 128u + 64u];
+      let w02 = weights[row + 256u];
+      let w12 = weights[row + 256u + 64u];
+      let w03 = weights[row + 384u];
+      let w13 = weights[row + 384u + 64u];
+      pre0 = pre0 + w00 * input0;
+      pre1 = pre1 + w10 * input0;
+      pre0 = pre0 + w01 * input1;
+      pre1 = pre1 + w11 * input1;
+      pre0 = pre0 + w02 * input2;
+      pre1 = pre1 + w12 * input2;
+      pre0 = pre0 + w03 * input3;
+      pre1 = pre1 + w13 * input3;
+    }
+    smem_act[j] = gelu_tanh(pre0);
+    smem_act[j + 64u] = gelu_tanh(pre1);
+    workgroupBarrier();
+    if (j < 32u) {
+      var acc = weights[u.off_agg_b2 + j];
+      let row2 = u.off_agg_w2 + j;
+      for (var k: u32 = 0u; k < 128u; k = k + 4u) {
+        acc = acc + weights[row2 + k * 32u] * smem_act[k];
+        acc = acc + weights[row2 + (k + 1u) * 32u] * smem_act[k + 1u];
+        acc = acc + weights[row2 + (k + 2u) * 32u] * smem_act[k + 2u];
+        acc = acc + weights[row2 + (k + 3u) * 32u] * smem_act[k + 3u];
+      }
+      v1[v_base + j] = v0[v_base + j] + acc;
+    }
+    return;
+  }
   let h4 = 4u * h;
   for (var j: u32 = lid.x; j < h4; j = j + 64u) {
     var pre = weights[u.off_agg_b1 + j];
-    let row1 = u.off_agg_w1 + j * agg_in;
+    let row1 = u.off_agg_w1 + j;
     for (var k: u32 = 0u; k < agg_in; k = k + 1u) {
-      pre = pre + weights[row1 + k] * smem_m[k];
+      pre = pre + weights[row1 + k * h4] * smem_m[k];
     }
     smem_act[j] = gelu_tanh(pre);
   }
   workgroupBarrier();
   for (var o: u32 = lid.x; o < h; o = o + 64u) {
     var acc = weights[u.off_agg_b2 + o];
-    let row2 = u.off_agg_w2 + o * h4;
+    let row2 = u.off_agg_w2 + o;
     for (var k: u32 = 0u; k < h4; k = k + 1u) {
-      acc = acc + weights[row2 + k] * smem_act[k];
+      acc = acc + weights[row2 + k * h] * smem_act[k];
     }
     v1[v_base + o] = v0[v_base + o] + acc;
   }
@@ -1086,12 +1218,12 @@ fn nedo_v4_dir_head(
   var p4: f32 = 0.0;
   for (var j: u32 = lid.x; j < h; j = j + 32u) {
     var pre = weights[u.off_dir_b1 + j];
-    let row1 = u.off_dir_w1 + j * h;
+    let row1 = u.off_dir_w1 + j;
     for (var k: u32 = 0u; k < hAligned4; k = k + 4u) {
-      pre = pre + weights[row1 + k] * smem_v[k] + weights[row1 + k + 1u] * smem_v[k + 1u] + weights[row1 + k + 2u] * smem_v[k + 2u] + weights[row1 + k + 3u] * smem_v[k + 3u];
+      pre = pre + weights[row1 + k * h] * smem_v[k] + weights[row1 + (k + 1u) * h] * smem_v[k + 1u] + weights[row1 + (k + 2u) * h] * smem_v[k + 2u] + weights[row1 + (k + 3u) * h] * smem_v[k + 3u];
     }
     for (var k: u32 = hAligned4; k < h; k = k + 1u) {
-      pre = pre + weights[row1 + k] * smem_v[k];
+      pre = pre + weights[row1 + k * h] * smem_v[k];
     }
     let act = gelu_tanh(pre);
     p0 = p0 + weights[u.off_dir_w2 + j] * act;
@@ -3547,6 +3679,32 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
     };
   }
 
+  // Transpose encoder, aggregation, and direction-head matrices into GPU-friendly contiguous reduction lanes.
+  function gpuNeDOWeights(parsed: ParsedNeDOWeights): Float32Array {
+    const dst = parsed.packedWeights.slice();
+    const h = parsed.config.latent_dim;
+    const transpose = (base: number, rows: number, cols: number): void => {
+      const src = parsed.packedWeights;
+      for (let o = 0; o < rows; o++) {
+        for (let k = 0; k < cols; k++) {
+          dst[base + k * rows + o] = src[base + o * cols + k];
+        }
+      }
+    };
+    transpose(parsed.offsets.encW1, h, parsed.config.input_dim);
+    transpose(parsed.offsets.encW2, h, h);
+    transpose(parsed.offsets.dirW1, h, h);
+    const layers = [
+      { w1: parsed.offsets.aggW1, w2: parsed.offsets.aggW2 },
+      ...(parsed.offsets.extraAgg ?? []).map((layer) => ({ w1: layer.w1, w2: layer.w2 })),
+    ];
+    for (const layer of layers) {
+      transpose(layer.w1, 4 * h, 3 * h);
+      transpose(layer.w2, h, 4 * h);
+    }
+    return dst;
+  }
+
   function parseMLLContainer(data: Uint8Array, cfgOverride: Partial<NeDOConfig> | null): ParsedNeDOWeights {
     if (data.byteLength < MLL_HEADER_SIZE) {
       throw new Error("deformable: MLL file too small (" + data.byteLength + " bytes)");
@@ -4878,7 +5036,7 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
     let allocatedLatentDim = activeWeights.config.latent_dim;
     const deferSyntheticWeights = solverMode === "nedo" && Boolean(options.deferNeDOPipelines) && !options.weights;
     let syntheticWeightsPending = deferSyntheticWeights;
-    let weightsBuf = makeBuffer("nedo-weights", activeWeights.packedWeights.byteLength, STORAGE_RW, deferSyntheticWeights ? undefined : activeWeights.packedWeights);
+    let weightsBuf = makeBuffer("nedo-weights", activeWeights.packedWeights.byteLength, STORAGE_RW, deferSyntheticWeights ? undefined : gpuNeDOWeights(activeWeights));
     let v0Buf = makeBuffer("nedo-v0", numVerts * allocatedLatentDim * 4, STORAGE_RW);
     let v1Buf = makeBuffer("nedo-v1", numVerts * allocatedLatentDim * 4, STORAGE_RW);
     let poolPartialsBuf = makeBuffer("nedo-pool-partials", allocatedLatentDim * poolNumGroups * 4, STORAGE_RW);
@@ -5149,7 +5307,8 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
     // built uncached and never stored. Fixed-size arrays: no allocation
     // on a cache hit or a steady-state rebuild.
     type DispatchPlan = Array<{ label: string; pipe: any; bg: any; gx: number; gy: number; gz: number }>;
-    const cachedDispatchKeys: string[] = ["", "", ""];
+    type DispatchKey = { substeps: number; iterations: number; solverMode: string; arch: unknown; latentDim: number; flags: number };
+    const cachedDispatchKeys: (DispatchKey | null)[] = [null, null, null];
     const cachedDispatchPlans: (DispatchPlan | null)[] = [null, null, null];
 
     function invalidateBindGroupsWithPrefix(pfx: string): void {
@@ -5157,7 +5316,7 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
         if (k.startsWith(pfx)) bgCache.delete(k);
       });
       for (let i = 0; i < 3; i++) {
-        cachedDispatchKeys[i] = "";
+        cachedDispatchKeys[i] = null;
         cachedDispatchPlans[i] = null;
       }
     }
@@ -5320,10 +5479,10 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
       const needWeightResize = !weightsBuf || weightsBuf.size < parsed.packedWeights.byteLength;
       if (needWeightResize) {
         destroyOwnedBuffer(weightsBuf);
-        weightsBuf = makeBuffer("nedo-weights", parsed.packedWeights.byteLength, STORAGE_RW, parsed.packedWeights);
+        weightsBuf = makeBuffer("nedo-weights", parsed.packedWeights.byteLength, STORAGE_RW, gpuNeDOWeights(parsed));
         invalidateBindGroupsWithPrefix("nedo-");
       } else {
-        device.queue.writeBuffer(weightsBuf, 0, parsed.packedWeights);
+        device.queue.writeBuffer(weightsBuf, 0, gpuNeDOWeights(parsed));
       }
       syntheticWeightsPending = false;
 
@@ -5442,7 +5601,7 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
 
       if (syntheticWeightsPending && solverMode === "nedo") {
-        device.queue.writeBuffer(weightsBuf, 0, activeWeights.packedWeights);
+        device.queue.writeBuffer(weightsBuf, 0, gpuNeDOWeights(activeWeights));
         syntheticWeightsPending = false;
       }
 
@@ -5612,144 +5771,6 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
       uStrainF32[11] = speedScale;
       writeUniformIfChanged(strainUniformBuf, uStrainArr, uStrainU32);
 
-      // Prepare cached bind groups.
-      const bgInertial = cachedBindGroup("inertial", pipeInertial, [
-        { binding: 0, resource: { buffer: inertialUniformBuf } },
-        { binding: 1, resource: { buffer: positionsBuf } },
-        { binding: 2, resource: { buffer: velBuf } },
-        { binding: 3, resource: { buffer: posPrevBuf } },
-        { binding: 4, resource: { buffer: posYBuf } },
-        { binding: 5, resource: { buffer: invMassBuf } },
-        { binding: 6, resource: { buffer: targetPosBuf } },
-        { binding: 7, resource: { buffer: velPrevBuf } },
-        { binding: 8, resource: { buffer: scaleStateBuf } },
-      ]);
-
-      const bgGradInertial = cachedBindGroup("grad-inertial-" + tickIndex, pipeGradInertial, [
-        { binding: 0, resource: { buffer: gradInertialUniformBuf } },
-        { binding: 1, resource: { buffer: positionsBuf } },
-        { binding: 2, resource: { buffer: posPrevBuf } },
-        { binding: 3, resource: { buffer: posYBuf } },
-        { binding: 4, resource: { buffer: normalsBuf } },
-        { binding: 5, resource: { buffer: invMassBuf } },
-        { binding: 6, resource: { buffer: targetPosBuf } },
-        { binding: 7, resource: { buffer: targetWeightBuf } },
-        { binding: 8, resource: { buffer: gradBuf } },
-      ]);
-
-      const bgGradTri = pipeGradTri
-        ? cachedBindGroup("grad-tri", pipeGradTri, [
-            { binding: 0, resource: { buffer: triUniformBuf } },
-            { binding: 1, resource: { buffer: positionsBuf } },
-            { binding: 2, resource: { buffer: triRowPtrBuf } },
-            { binding: 3, resource: { buffer: triIncIdxBuf } },
-            { binding: 4, resource: { buffer: triLocalSlotBuf } },
-            { binding: 5, resource: { buffer: triVBuf } },
-            { binding: 6, resource: { buffer: triDmInvBuf } },
-            { binding: 7, resource: { buffer: triAreaBuf } },
-            { binding: 8, resource: { buffer: gradBuf } },
-          ])
-        : null;
-
-      const bgGradHinge = pipeGradHinge
-        ? cachedBindGroup("grad-hinge", pipeGradHinge, [
-            { binding: 0, resource: { buffer: hingeGradUniformBuf } },
-            { binding: 1, resource: { buffer: positionsBuf } },
-            { binding: 2, resource: { buffer: hingeRowPtrBuf } },
-            { binding: 3, resource: { buffer: hingeIncIdxBuf } },
-            { binding: 4, resource: { buffer: hingeLocalSlotBuf } },
-            { binding: 5, resource: { buffer: hingeVBuf } },
-            { binding: 6, resource: { buffer: hingeWeightBuf } },
-            { binding: 7, resource: { buffer: hingeStateBuf } },
-            { binding: 8, resource: { buffer: gradBuf } },
-          ])
-        : null;
-
-      const bgCommitHinge = pipeGradHinge
-        ? cachedBindGroup("commit-hinge", pipeGradHinge, [
-            { binding: 0, resource: { buffer: hingeCommitUniformBuf } },
-            { binding: 1, resource: { buffer: positionsBuf } },
-            { binding: 2, resource: { buffer: hingeRowPtrBuf } },
-            { binding: 3, resource: { buffer: hingeIncIdxBuf } },
-            { binding: 4, resource: { buffer: hingeLocalSlotBuf } },
-            { binding: 5, resource: { buffer: hingeVBuf } },
-            { binding: 6, resource: { buffer: hingeWeightBuf } },
-            { binding: 7, resource: { buffer: hingeStateBuf } },
-            { binding: 8, resource: { buffer: gradBuf } },
-          ])
-        : null;
-
-      const bgGradTet = pipeGradTet
-        ? cachedBindGroup("grad-tet", pipeGradTet, [
-            { binding: 0, resource: { buffer: tetUniformBuf } },
-            { binding: 1, resource: { buffer: positionsBuf } },
-            { binding: 2, resource: { buffer: tetRowPtrBuf } },
-            { binding: 3, resource: { buffer: tetIncIdxBuf } },
-            { binding: 4, resource: { buffer: tetLocalSlotBuf } },
-            { binding: 5, resource: { buffer: tetVBuf } },
-            { binding: 6, resource: { buffer: tetDmInvBuf } },
-            { binding: 7, resource: { buffer: tetVolBuf } },
-            { binding: 8, resource: { buffer: gradBuf } },
-          ])
-        : null;
-
-      const bgContact = cachedBindGroup("contact", pipeGradContact, [
-        { binding: 0, resource: { buffer: contactUniformBuf } },
-        { binding: 1, resource: { buffer: positionsBuf } },
-        { binding: 2, resource: { buffer: posPrevBuf } },
-        { binding: 3, resource: { buffer: collidersBuf } },
-        { binding: 4, resource: { buffer: gradBuf } },
-      ]);
-
-      const warmStartBindings = pipeContactWarmStart ? [
-        { binding: 0, resource: { buffer: datUniformBuf } },
-        { binding: 1, resource: { buffer: positionsBuf } },
-        { binding: 2, resource: { buffer: posPrevBuf } },
-        { binding: 3, resource: { buffer: invMassBuf } },
-        { binding: 4, resource: { buffer: collidersBuf } },
-        { binding: 5, resource: { buffer: posAnchorBuf } },
-        { binding: 6, resource: { buffer: colliderMotionBuf } },
-      ] : null;
-      const bgWarmStart = warmStartBindings ? cachedBindGroup("contact-warm-start", pipeContactWarmStart, warmStartBindings) : null;
-      const bgSweptContact = pipeSweptContact && warmStartBindings
-        ? cachedBindGroup("contact-swept-warm-start", pipeSweptContact, warmStartBindings)
-        : null;
-      const bgDAT = cachedBindGroup(pipeContactWarmStart ? "dat-warm-anchor" : "dat", pipeDAT, [
-        { binding: 0, resource: { buffer: datUniformBuf } },
-        { binding: 1, resource: { buffer: positionsBuf } },
-        { binding: 2, resource: { buffer: datAnchor } },
-        { binding: 3, resource: { buffer: dxPredBuf } },
-        { binding: 4, resource: { buffer: gradBuf } },
-        { binding: 5, resource: { buffer: invMassBuf } },
-        { binding: 6, resource: { buffer: collidersBuf } },
-        { binding: 7, resource: { buffer: planesBuf } },
-        { binding: 8, resource: { buffer: histBuf } },
-      ]);
-
-      const bgVelNormal = cachedBindGroup("vel-normal", pipeVelNormal, [
-        { binding: 0, resource: { buffer: velNormalUniformBuf } },
-        { binding: 1, resource: { buffer: positionsBuf } },
-        { binding: 2, resource: { buffer: posPrevBuf } },
-        { binding: 3, resource: { buffer: triRowPtrBuf } },
-        { binding: 4, resource: { buffer: triIncIdxBuf } },
-        { binding: 5, resource: { buffer: triVBuf } },
-        { binding: 6, resource: { buffer: velBuf } },
-        { binding: 7, resource: { buffer: velPrevBuf } },
-        { binding: 8, resource: { buffer: normalsBuf } },
-      ]);
-
-      const bgStrainWrinkle = cachedBindGroup("strain-wrinkle", pipeStrainWrinkle, [
-        { binding: 0, resource: { buffer: strainUniformBuf } },
-        { binding: 1, resource: { buffer: positionsBuf } },
-        { binding: 2, resource: { buffer: restPosBuf } },
-        { binding: 3, resource: { buffer: normalsBuf } },
-        { binding: 4, resource: { buffer: velBuf } },
-        { binding: 5, resource: { buffer: strainTopoBuf } },
-        { binding: 6, resource: { buffer: strainAOBuf } },
-        { binding: 7, resource: { buffer: uvBuf } },
-        { binding: 8, resource: { buffer: tangentsBuf } },
-      ]);
-
       if (solverMode === "nedo" && diagHUniformBuf) {
         if (isCloth) {
           uDiagHU32[0] = numVerts >>> 0;
@@ -5801,24 +5822,163 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
       // no physics pass reads them, so intermediate catch-up ticks skip it.
       const finalTick = frameInput.finalTick !== false;
       const cacheSlot = tickIndex === 0 || tickIndex === 1 || tickIndex === 2 ? tickIndex : -1;
-      const dispatchKey = [
-        tickIndex,
-        substeps,
-        iterations,
-        solverMode,
-        activeWeights.config.arch,
-        activeWeights.config.latent_dim,
-        useFusedClothGrad ? 1 : 0,
-        useFusedTetGrad ? 1 : 0,
-        useV4StatsSingle ? 1 : 0,
-        useFusedNedoScale ? 1 : 0,
-        colliderCount > 0 ? 1 : 0,
-        pipeSweptContact ? 1 : 0,
-        finalTick ? 1 : 0,
-      ].join("|");
+      const dispatchFlags = (useFusedClothGrad ? 1 : 0) |
+        (useFusedTetGrad ? 2 : 0) |
+        (useV4StatsSingle ? 4 : 0) |
+        (useFusedNedoScale ? 8 : 0) |
+        (colliderCount > 0 ? 16 : 0) |
+        (pipeSweptContact ? 32 : 0) |
+        (finalTick ? 64 : 0);
 
-      let dispatches = cacheSlot >= 0 && cachedDispatchKeys[cacheSlot] === dispatchKey ? cachedDispatchPlans[cacheSlot] : null;
+      const cachedKey = cacheSlot >= 0 ? cachedDispatchKeys[cacheSlot] : null;
+      let dispatches = cacheSlot >= 0 && cachedKey !== null &&
+        cachedKey.substeps === substeps &&
+        cachedKey.iterations === iterations &&
+        cachedKey.solverMode === solverMode &&
+        cachedKey.arch === activeWeights.config.arch &&
+        cachedKey.latentDim === activeWeights.config.latent_dim &&
+        cachedKey.flags === dispatchFlags
+        ? cachedDispatchPlans[cacheSlot]
+        : null;
       if (!dispatches) {
+        // Prepare cached bind groups.
+        const bgInertial = cachedBindGroup("inertial", pipeInertial, [
+          { binding: 0, resource: { buffer: inertialUniformBuf } },
+          { binding: 1, resource: { buffer: positionsBuf } },
+          { binding: 2, resource: { buffer: velBuf } },
+          { binding: 3, resource: { buffer: posPrevBuf } },
+          { binding: 4, resource: { buffer: posYBuf } },
+          { binding: 5, resource: { buffer: invMassBuf } },
+          { binding: 6, resource: { buffer: targetPosBuf } },
+          { binding: 7, resource: { buffer: velPrevBuf } },
+          { binding: 8, resource: { buffer: scaleStateBuf } },
+        ]);
+
+        const bgGradInertial = cachedBindGroup("grad-inertial-" + tickIndex, pipeGradInertial, [
+          { binding: 0, resource: { buffer: gradInertialUniformBuf } },
+          { binding: 1, resource: { buffer: positionsBuf } },
+          { binding: 2, resource: { buffer: posPrevBuf } },
+          { binding: 3, resource: { buffer: posYBuf } },
+          { binding: 4, resource: { buffer: normalsBuf } },
+          { binding: 5, resource: { buffer: invMassBuf } },
+          { binding: 6, resource: { buffer: targetPosBuf } },
+          { binding: 7, resource: { buffer: targetWeightBuf } },
+          { binding: 8, resource: { buffer: gradBuf } },
+        ]);
+
+        const bgGradTri = pipeGradTri
+          ? cachedBindGroup("grad-tri", pipeGradTri, [
+              { binding: 0, resource: { buffer: triUniformBuf } },
+              { binding: 1, resource: { buffer: positionsBuf } },
+              { binding: 2, resource: { buffer: triRowPtrBuf } },
+              { binding: 3, resource: { buffer: triIncIdxBuf } },
+              { binding: 4, resource: { buffer: triLocalSlotBuf } },
+              { binding: 5, resource: { buffer: triVBuf } },
+              { binding: 6, resource: { buffer: triDmInvBuf } },
+              { binding: 7, resource: { buffer: triAreaBuf } },
+              { binding: 8, resource: { buffer: gradBuf } },
+            ])
+          : null;
+
+        const bgGradHinge = pipeGradHinge
+          ? cachedBindGroup("grad-hinge", pipeGradHinge, [
+              { binding: 0, resource: { buffer: hingeGradUniformBuf } },
+              { binding: 1, resource: { buffer: positionsBuf } },
+              { binding: 2, resource: { buffer: hingeRowPtrBuf } },
+              { binding: 3, resource: { buffer: hingeIncIdxBuf } },
+              { binding: 4, resource: { buffer: hingeLocalSlotBuf } },
+              { binding: 5, resource: { buffer: hingeVBuf } },
+              { binding: 6, resource: { buffer: hingeWeightBuf } },
+              { binding: 7, resource: { buffer: hingeStateBuf } },
+              { binding: 8, resource: { buffer: gradBuf } },
+            ])
+          : null;
+
+        const bgCommitHinge = pipeGradHinge
+          ? cachedBindGroup("commit-hinge", pipeGradHinge, [
+              { binding: 0, resource: { buffer: hingeCommitUniformBuf } },
+              { binding: 1, resource: { buffer: positionsBuf } },
+              { binding: 2, resource: { buffer: hingeRowPtrBuf } },
+              { binding: 3, resource: { buffer: hingeIncIdxBuf } },
+              { binding: 4, resource: { buffer: hingeLocalSlotBuf } },
+              { binding: 5, resource: { buffer: hingeVBuf } },
+              { binding: 6, resource: { buffer: hingeWeightBuf } },
+              { binding: 7, resource: { buffer: hingeStateBuf } },
+              { binding: 8, resource: { buffer: gradBuf } },
+            ])
+          : null;
+
+        const bgGradTet = pipeGradTet
+          ? cachedBindGroup("grad-tet", pipeGradTet, [
+              { binding: 0, resource: { buffer: tetUniformBuf } },
+              { binding: 1, resource: { buffer: positionsBuf } },
+              { binding: 2, resource: { buffer: tetRowPtrBuf } },
+              { binding: 3, resource: { buffer: tetIncIdxBuf } },
+              { binding: 4, resource: { buffer: tetLocalSlotBuf } },
+              { binding: 5, resource: { buffer: tetVBuf } },
+              { binding: 6, resource: { buffer: tetDmInvBuf } },
+              { binding: 7, resource: { buffer: tetVolBuf } },
+              { binding: 8, resource: { buffer: gradBuf } },
+            ])
+          : null;
+
+        const bgContact = cachedBindGroup("contact", pipeGradContact, [
+          { binding: 0, resource: { buffer: contactUniformBuf } },
+          { binding: 1, resource: { buffer: positionsBuf } },
+          { binding: 2, resource: { buffer: posPrevBuf } },
+          { binding: 3, resource: { buffer: collidersBuf } },
+          { binding: 4, resource: { buffer: gradBuf } },
+        ]);
+
+        const warmStartBindings = pipeContactWarmStart ? [
+          { binding: 0, resource: { buffer: datUniformBuf } },
+          { binding: 1, resource: { buffer: positionsBuf } },
+          { binding: 2, resource: { buffer: posPrevBuf } },
+          { binding: 3, resource: { buffer: invMassBuf } },
+          { binding: 4, resource: { buffer: collidersBuf } },
+          { binding: 5, resource: { buffer: posAnchorBuf } },
+          { binding: 6, resource: { buffer: colliderMotionBuf } },
+        ] : null;
+        const bgWarmStart = warmStartBindings ? cachedBindGroup("contact-warm-start", pipeContactWarmStart, warmStartBindings) : null;
+        const bgSweptContact = pipeSweptContact && warmStartBindings
+          ? cachedBindGroup("contact-swept-warm-start", pipeSweptContact, warmStartBindings)
+          : null;
+        const bgDAT = cachedBindGroup(pipeContactWarmStart ? "dat-warm-anchor" : "dat", pipeDAT, [
+          { binding: 0, resource: { buffer: datUniformBuf } },
+          { binding: 1, resource: { buffer: positionsBuf } },
+          { binding: 2, resource: { buffer: datAnchor } },
+          { binding: 3, resource: { buffer: dxPredBuf } },
+          { binding: 4, resource: { buffer: gradBuf } },
+          { binding: 5, resource: { buffer: invMassBuf } },
+          { binding: 6, resource: { buffer: collidersBuf } },
+          { binding: 7, resource: { buffer: planesBuf } },
+          { binding: 8, resource: { buffer: histBuf } },
+        ]);
+
+        const bgVelNormal = cachedBindGroup("vel-normal", pipeVelNormal, [
+          { binding: 0, resource: { buffer: velNormalUniformBuf } },
+          { binding: 1, resource: { buffer: positionsBuf } },
+          { binding: 2, resource: { buffer: posPrevBuf } },
+          { binding: 3, resource: { buffer: triRowPtrBuf } },
+          { binding: 4, resource: { buffer: triIncIdxBuf } },
+          { binding: 5, resource: { buffer: triVBuf } },
+          { binding: 6, resource: { buffer: velBuf } },
+          { binding: 7, resource: { buffer: velPrevBuf } },
+          { binding: 8, resource: { buffer: normalsBuf } },
+        ]);
+
+        const bgStrainWrinkle = cachedBindGroup("strain-wrinkle", pipeStrainWrinkle, [
+          { binding: 0, resource: { buffer: strainUniformBuf } },
+          { binding: 1, resource: { buffer: positionsBuf } },
+          { binding: 2, resource: { buffer: restPosBuf } },
+          { binding: 3, resource: { buffer: normalsBuf } },
+          { binding: 4, resource: { buffer: velBuf } },
+          { binding: 5, resource: { buffer: strainTopoBuf } },
+          { binding: 6, resource: { buffer: strainAOBuf } },
+          { binding: 7, resource: { buffer: uvBuf } },
+          { binding: 8, resource: { buffer: tangentsBuf } },
+        ]);
+
         let bgNedoPoolPart: any = null;
         let bgNedoScaleFin: any = null;
         let bgNedoScaleFused: any = null;
@@ -6078,7 +6238,14 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
           enqueue("strain-wrinkle", pipeStrainWrinkle, bgStrainWrinkle, wgVerts);
         }
         if (cacheSlot >= 0) {
-          cachedDispatchKeys[cacheSlot] = dispatchKey;
+          cachedDispatchKeys[cacheSlot] = {
+            substeps,
+            iterations,
+            solverMode,
+            arch: activeWeights.config.arch,
+            latentDim: activeWeights.config.latent_dim,
+            flags: dispatchFlags,
+          };
           cachedDispatchPlans[cacheSlot] = dispatches;
         }
       }
@@ -6097,15 +6264,18 @@ fn diag_h_tet(@builtin(global_invocation_id) gid: vec3<u32>) {
           encoder.copyBufferToBuffer(positionsBuf, 0, prevPositionsBuf, 0, vertVecBytes);
         }
         const cp = frameInput.sharedComputePass || encoder.beginComputePass(makePassDesc(prefix + "batched-step", !inlineTiming, frameInput.timestampWrites));
+        const setPipeline = cp.setPipeline;
+        const setBindGroup = cp.setBindGroup;
+        const dispatchWorkgroups = cp.dispatchWorkgroups;
         let lastPipe: any = null;
         for (let i = 0; i < dispatches.length; i++) {
           const d = dispatches[i];
           if (d.pipe !== lastPipe) {
-            cp.setPipeline(d.pipe);
+            setPipeline.call(cp, d.pipe);
             lastPipe = d.pipe;
           }
-          cp.setBindGroup(0, d.bg);
-          cp.dispatchWorkgroups(d.gx, d.gy, d.gz);
+          setBindGroup.call(cp, 0, d.bg);
+          dispatchWorkgroups.call(cp, d.gx, d.gy, d.gz);
         }
         if (!frameInput.sharedComputePass) {
           cp.end();

@@ -248,6 +248,54 @@ test("gpuModules builds each variant once and gives the vertex module a five slo
   assert.equal(JSON.stringify(a.vertex.gosxVertexLayout[4].attributes[0]), JSON.stringify({ format: "float32x2", offset: 0, shaderLocation: 9 }));
 });
 
+test("gpuSkinnedModules caches by owner and shader sources while preserving the original labels", () => {
+  const { uv1 } = loadExt();
+  const created = [];
+  const device = { createShaderModule: (d) => (created.push(d.label), { label: d.label, code: d.code }) };
+  const a = uv1.gpuSkinnedModules(device, "vertex", "fragment", "o");
+  assert.equal(a.vertex.label, "pbr-skin-vert-uv1o");
+  assert.equal(uv1.gpuSkinnedModules(device, "vertex", "fragment", "o"), a);
+
+  const otherOwner = uv1.gpuSkinnedModules(device, "vertex", "fragment", "o", {});
+  assert.notEqual(otherOwner, a);
+  assert.equal(uv1.gpuSkinnedModules(device, "vertex", "fragment", "o"), a, "another owner does not evict the cached modules");
+  assert.notEqual(uv1.gpuSkinnedModules(device, "vertex", "changed fragment", "o"), a);
+  assert.notEqual(uv1.gpuSkinnedModules(device, "changed vertex", "changed fragment", "o"), a);
+  assert.equal(created.filter((label) => label === "pbr-skin-vert-uv1o").length, 4);
+  assert.equal(created.filter((label) => label === "pbr-skin-vert-uv1e").length, 0);
+  assert.equal(created.filter((label) => label === "pbr-skin-frag-uv1o").length, 4);
+});
+
+test("the skinned WGSL color0 rewrite adds the color interface and one assignment", () => {
+  const { color0 } = loadExt();
+  const source = `struct VertexInput {
+  @location(0) position: vec3f,
+  @location(1) normal: vec3f,
+  @location(2) uv: vec2f,
+  @location(3) joints: vec4u,
+  @location(4) weights0: vec4f,
+  @location(5) weights: vec4f,
+}
+struct VertexOutput {
+  @builtin(position) position: vec4f,
+  @location(0) uv: vec2f,
+  @location(1) normal: vec3f,
+  @location(2) worldPosition: vec3f,
+  @location(3) tangent: vec4f,
+  @location(4) joints: vec4u,
+  @location(5) @interpolate(flat) instanceColor: vec4f,
+}
+fn vertexMain(in: VertexInput) -> VertexOutput {
+  var out: VertexOutput;
+  out.uv = in.uv;
+  return out;
+}`;
+  const out = color0.wgslSkinnedVertex(source);
+  assert.match(out, /@location\(10\) color0: vec4f/);
+  assert.match(out, /@location\(7\) color0: vec4f/);
+  assert.equal(out.split("out.color0 = in.color0;").length - 1, 1);
+});
+
 test("gpuDraw binds four sub-ranges, uploads UV1 and draws once", () => {
   const { uv1 } = loadExt();
   const calls = [];

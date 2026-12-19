@@ -181,6 +181,36 @@ func checkRenamedPropertiesStayInside(t *testing.T, chunkName, pattern string) {
 	}
 }
 
+// TestMonolithCompactsOnlyGovernedPrivateProperties guards property
+// compaction in the monolith without allowing it to spread to other entries.
+func TestMonolithCompactsOnlyGovernedPrivateProperties(t *testing.T) {
+	code := "globalThis.bundleCheck = {detailSerial:globalThis.example.detailSerial,rawFrag:globalThis.example.rawFrag,_namedMaterialCache:globalThis.example._namedMaterialCache,publicField:globalThis.example.publicField};"
+	monolith, err := minifyESBuildWithMap(output{name: "bootstrap.js"}, builtBundle{code: code}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"detailSerial", "rawFrag", "_namedMaterialCache"} {
+		if strings.Contains(monolith.code, name) {
+			t.Errorf("monolith retained governed private property %q: %s", name, monolith.code)
+		}
+	}
+	for _, name := range []string{"bundleCheck", "publicField"} {
+		if !strings.Contains(monolith.code, name) {
+			t.Errorf("monolith removed public property %q: %s", name, monolith.code)
+		}
+	}
+
+	unrelated, err := minifyESBuildWithMap(output{name: "unrelated.js"}, builtBundle{code: code}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"detailSerial", "rawFrag", "_namedMaterialCache"} {
+		if !strings.Contains(unrelated.code, name) {
+			t.Errorf("unrelated entry renamed property %q: %s", name, unrelated.code)
+		}
+	}
+}
+
 // TestWebGLRenameListHasNoUnusedName keeps the list honest in the other
 // direction: a name the WebGL chunk no longer uses renames nothing, and it
 // would start renaming the day another file adopts the word.

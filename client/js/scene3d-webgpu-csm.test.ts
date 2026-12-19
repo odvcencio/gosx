@@ -30,7 +30,7 @@ function loadCSM() {
     ts.transpileModule(extract("bootstrap-src/16c-scene-shared-pbr.ts", "sceneShadowCascadeBiasScale"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
     ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
     "globalThis.csm = { sceneWebGPUShadowCascadeSplits, sceneWebGPUShadowSphere, wgpuFitShadowSlot, wgpuPackShadowUniforms,",
-    "  sceneWebGPUShadowCascadeCount, wgpuEnsureShadowSlot, WGSL_SHADOW_UNIFORMS_STRUCT, WGSL_SHADOW_CASCADE_FNS, SCENE_WEBGPU_SHADOW_UNIFORM_BYTES };",
+    "  sceneWebGPUShadowCascadeCount, wgpuEnsureShadowSlot, wgpuHardCascadePair, WGSL_SHADOW_UNIFORMS_STRUCT, WGSL_SHADOW_CASCADE_FNS, SCENE_WEBGPU_SHADOW_UNIFORM_BYTES };",
   ].join("\n"), context);
   return context.csm;
 }
@@ -191,6 +191,43 @@ test("the cascade WGSL declares the documented struct and samples array layers",
   assert.match(csm.WGSL_SHADOW_CASCADE_FNS, /fn shadowSlotFactor\(map: texture_depth_2d_array, samp: sampler_comparison, slot: ShadowCascades, worldPos: vec3f\) -> f32/);
   assert.match(csm.WGSL_SHADOW_CASCADE_FNS, /textureLoad\(map, vec2i\([^;]*\), layer, 0\)/);
   assert.doesNotMatch(csm.WGSL_SHADOW_CASCADE_FNS, /select\([^;]*shadowCascadeTaps/, "the next cascade is sampled only inside its blend band");
+  assert.match(csm.WGSL_SHADOW_CASCADE_FNS, /const gosxHardCascadePair: bool = false;/);
+  assert.match(csm.WGSL_SHADOW_CASCADE_FNS, /shadowCascadeTaps\(map, samp, slot, 0u, worldPos\)/);
+  assert.match(csm.WGSL_SHADOW_CASCADE_FNS, /shadowCascadeTaps\(map, samp, slot, 1u, worldPos\)/);
+});
+
+test("single-cascade shadow sampling bypasses cascade matrix math", () => {
+  const wgsl = csm.WGSL_SHADOW_CASCADE_FNS;
+  const noCascades = wgsl.indexOf("if (count == 0u) { return 1.0; }");
+  const singleCascade = wgsl.indexOf("if (count == 1u) { return shadowCascadeTaps(map, samp, slot, 0u, worldPos); }");
+  const viewDepth = wgsl.indexOf("let viewDepth = -(frame.viewMatrix * vec4f(worldPos, 1.0)).z;");
+  assert.ok(noCascades >= 0 && singleCascade > noCascades && viewDepth > singleCascade, "zero-count check precedes the single-cascade return, which bypasses view-depth math");
+});
+
+test("hard cascade pairing is limited to a single hard-shadow directional light", () => {
+  const slot = { numCascades: 2 };
+  const directional = { kind: "directional", castShadow: true };
+  assert.equal(csm.wgpuHardCascadePair(1, false, slot, directional), true);
+  for (const softness of [undefined, null, 0]) {
+    assert.equal(csm.wgpuHardCascadePair(1, false, slot, { ...directional, shadowSoftness: softness }), true);
+  }
+  const rejected = [
+    [0, false, slot, directional],
+    [2, false, slot, directional],
+    [1, false, null, directional],
+    [1, false, slot, null],
+    [1, false, slot, { ...directional, castShadow: false }],
+    [1, false, slot, { ...directional, shadowSoftness: 0.1 }],
+    [1, false, slot, { ...directional, kind: "spot" }],
+    [1, false, { numCascades: 1 }, directional],
+    [1, false, { numCascades: 3 }, directional],
+    [1, false, { numCascades: 4 }, directional],
+    [1, true, slot, directional],
+    [1, undefined, slot, directional],
+    [1, null, slot, directional],
+    [1, {}, slot, directional],
+  ];
+  for (const args of rejected) assert.equal(csm.wgpuHardCascadePair(...args), false, `rejected: ${args}`);
 });
 
 function cascadeBundle(api, lights, extra = {}) {

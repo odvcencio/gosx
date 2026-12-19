@@ -14,7 +14,7 @@
   // nothing allocated per frame once a model is bound.
 
   const AG_MAX_LAYERS = 16, AG_MAX_SAMPLES = 16, AG_MAX_IK = 8, AG_MAX_LOOK = 4, AG_MAX_OVERRIDES = 64;
-  const AG_FEEDBACK_FLOATS = 3 + 9 * AG_MAX_IK + 6 * AG_MAX_LOOK + 4;
+  const AG_FEEDBACK_FLOATS = 3 + 9 * AG_MAX_IK + 6 * AG_MAX_LOOK + 4 + 1 + 3 * AG_MAX_IK;
   // Joint-detail fades (level of detail) last this long, in seconds.
   const AG_DETAIL_FADE = 0.25;
   const AG_MARKER = "__gosxAnimationGraph";
@@ -268,6 +268,27 @@
   // Frame decoder
   // ---------------------------------------------------------------------------
 
+  // Slot arrays grow only as used and retain their bounded high-water allocations.
+  function agLayerAt(m: any, i: number) {
+    return m.layers[i] || (m.layers[i] = { weight: 0, count: 0, samples: [] as any[] });
+  }
+
+  function agSampleAt(layer: any, i: number) {
+    return layer.samples[i] || (layer.samples[i] = { name: "", time: 0, weight: 0, loop: false, clip: -1 });
+  }
+
+  function agIKAt(m: any, i: number) {
+    return m.ik[i] || (m.ik[i] = { chain: 0, flags: 0, weight: 0, target: new Float64Array(3), pole: new Float64Array(3), height: 0, normal: new Float64Array(3), other: 0, otherID: "", bone: 0, offset: new Float64Array(3), aim: new Float64Array(4), capsuleFrom: 0, capsuleTo: 0, capsuleFraction: 0, capsuleRadius: 0 });
+  }
+
+  function agLookAt(m: any, i: number) {
+    return m.look[i] || (m.look[i] = { chain: 0, weight: 0, target: new Float64Array(3) });
+  }
+
+  function agOverrideAt(m: any, i: number) {
+    return m.overrides[i] || (m.overrides[i] = { bone: "", node: -1, clipList: null, flags: 0, weight: 0, t: new Float64Array(3), r: new Float64Array(4) });
+  }
+
   // createDecoder returns decode(bytes) -> frame. The frame object and every
   // nested object are reused by the next call. Strings are interned by bytes,
   // so steady-state decoding allocates nothing. The whole frame validates
@@ -312,14 +333,6 @@
       let m = frame.models[i];
       if (!m) {
         m = { id: "", rigHash: 0, dt: 0, detail: 0, hasRoot: false, hold: false, root: new Float64Array(4), springEpoch: 0, layerCount: 0, layers: [] as any[], ikCount: 0, ik: [] as any[], lookCount: 0, look: [] as any[], morphCount: 0, morphs: [] as any[], overrideCount: 0, overrides: [] as any[] };
-        for (let l = 0; l < AG_MAX_LAYERS; l++) {
-          const layer = { weight: 0, count: 0, samples: [] as any[] };
-          for (let s = 0; s < AG_MAX_SAMPLES; s++) layer.samples.push({ name: "", time: 0, weight: 0, loop: false });
-          m.layers.push(layer);
-        }
-        for (let k = 0; k < AG_MAX_IK; k++) m.ik.push({ chain: 0, flags: 0, weight: 0, target: new Float64Array(3), pole: new Float64Array(3), height: 0, normal: new Float64Array(3), other: 0, bone: 0, offset: new Float64Array(3), aim: new Float64Array(4) });
-        for (let k = 0; k < AG_MAX_LOOK; k++) m.look.push({ chain: 0, weight: 0, target: new Float64Array(3) });
-        for (let k = 0; k < AG_MAX_OVERRIDES; k++) m.overrides.push({ bone: "", flags: 0, weight: 0, t: new Float64Array(3), r: new Float64Array(4) });
         frame.models[i] = m;
       }
       return m;
@@ -368,12 +381,12 @@
         m.layerCount = u8();
         if (m.layerCount > AG_MAX_LAYERS) throw new RangeError("too many animation graph layers");
         for (let l = 0; l < m.layerCount; l++) {
-          const layer = m.layers[l];
+          const layer = agLayerAt(m, l);
           layer.weight = f();
           layer.count = u8();
           if (layer.count > AG_MAX_SAMPLES) throw new RangeError("too many animation graph samples");
           for (let s = 0; s < layer.count; s++) {
-            const sample = layer.samples[s];
+            const sample = agSampleAt(layer, s);
             const ref = u16();
             if (ref >= nameCount) throw new RangeError("unknown animation graph clip name");
             sample.name = names[ref];
@@ -388,9 +401,9 @@
         m.ikCount = u8();
         if (m.ikCount > AG_MAX_IK) throw new RangeError("too many animation graph IK entries");
         for (let k = 0; k < m.ikCount; k++) {
-          const ik = m.ik[k];
+          const ik = agIKAt(m, k);
           ik.chain = u8(); ik.flags = u8(); ik.weight = f();
-          if (ik.chain >= AG_MAX_IK || ik.flags > 31 || ik.weight < 0) throw new RangeError("invalid animation graph IK entry");
+          if (ik.chain >= AG_MAX_IK || ik.flags > 127 || ik.weight < 0 || ((ik.flags & 64) && (ik.flags & 13) !== 8) || ((ik.flags & 32) && ((ik.flags & 4) || !((ik.flags & 9) === 1 || (ik.flags & 9) === 8)))) throw new RangeError("invalid animation graph IK entry");
           if (ik.flags & 1) { ik.target[0] = f(); ik.target[1] = f(); ik.target[2] = f(); }
           if (ik.flags & 2) { ik.pole[0] = f(); ik.pole[1] = f(); ik.pole[2] = f(); }
           if (ik.flags & 4) { ik.height = f(); ik.normal[0] = f(); ik.normal[1] = f(); ik.normal[2] = f(); }
@@ -402,11 +415,15 @@
             if (ik.bone >= RIG_BONES.length) throw new RangeError("unknown animation graph target bone");
           }
           if (ik.flags & 16) { ik.aim[0] = f(); ik.aim[1] = f(); ik.aim[2] = f(); ik.aim[3] = f(); }
+          if (ik.flags & 64) {
+            ik.capsuleFrom = u8(); ik.capsuleTo = u8(); ik.capsuleFraction = f(); ik.capsuleRadius = f();
+            if (ik.capsuleFrom >= RIG_BONES.length || ik.capsuleTo >= RIG_BONES.length || ik.capsuleFraction < 0 || ik.capsuleFraction > 1 || ik.capsuleRadius <= 0) throw new RangeError("invalid animation graph IK capsule");
+          }
         }
         m.lookCount = u8();
         if (m.lookCount > AG_MAX_LOOK) throw new RangeError("too many animation graph look-at entries");
         for (let k = 0; k < m.lookCount; k++) {
-          const look = m.look[k];
+          const look = agLookAt(m, k);
           look.chain = u8(); look.weight = f();
           look.target[0] = f(); look.target[1] = f(); look.target[2] = f();
           if (look.chain >= AG_MAX_LOOK || look.weight < 0) throw new RangeError("invalid animation graph look-at entry");
@@ -435,7 +452,7 @@
           m.overrideCount = u8();
           if (m.overrideCount > AG_MAX_OVERRIDES) throw new RangeError("too many animation graph bone overrides");
           for (let k = 0; k < m.overrideCount; k++) {
-            const ov = m.overrides[k];
+            const ov = agOverrideAt(m, k);
             const boneRef = u16();
             if (boneRef >= nameCount) throw new RangeError("unknown animation graph override bone name");
             ov.bone = names[boneRef];
@@ -467,7 +484,7 @@
     const holders = state._animGraphHolders || (state._animGraphHolders = new Map());
     let holder = holders.get(id);
     if (!holder) {
-      holder = { id, serial: 0, data: null as any, state, feedback: new Float64Array(AG_FEEDBACK_FLOATS), feedbackCount: 0, root: new Float64Array(4), hasRoot: false, springEpoch: 0, springResetCount: 0 };
+      holder = { id, serial: 0, data: null as any, state, feedback: new Float64Array(AG_FEEDBACK_FLOATS), feedbackCount: 0, midCount: 0, root: new Float64Array(4), hasRoot: false, springEpoch: 0, springResetCount: 0 };
       holders.set(id, holder);
     }
     return holder;
@@ -477,39 +494,32 @@
   function agCopyModel(dst: any, src: any, frame?: any) {
     if (!dst) {
       dst = { rigHash: 0, dt: 0, detail: 0, springEpoch: 0, layerCount: 0, layers: [] as any[], ikCount: 0, ik: [] as any[], lookCount: 0, look: [] as any[], morphCount: 0, morphs: [] as any[], overrideCount: 0, overrides: [] as any[] };
-      for (let l = 0; l < AG_MAX_LAYERS; l++) {
-        const layer = { weight: 0, count: 0, samples: [] as any[] };
-        for (let s = 0; s < AG_MAX_SAMPLES; s++) layer.samples.push({ name: "", time: 0, weight: 0, loop: false, clip: -1 });
-        dst.layers.push(layer);
-      }
-      for (let k = 0; k < AG_MAX_IK; k++) dst.ik.push({ chain: 0, flags: 0, weight: 0, target: new Float64Array(3), pole: new Float64Array(3), height: 0, normal: new Float64Array(3), otherID: "", bone: 0, offset: new Float64Array(3), aim: new Float64Array(4) });
-      for (let k = 0; k < AG_MAX_LOOK; k++) dst.look.push({ chain: 0, weight: 0, target: new Float64Array(3) });
-      for (let k = 0; k < AG_MAX_OVERRIDES; k++) dst.overrides.push({ bone: "", node: -1, clipList: null, flags: 0, weight: 0, t: new Float64Array(3), r: new Float64Array(4) });
     }
     dst.rigHash = src.rigHash; dst.dt = src.dt; dst.detail = src.detail || 0; dst.springEpoch = src.springEpoch || 0;
     dst.layerCount = src.layerCount;
     for (let l = 0; l < src.layerCount; l++) {
-      const a = src.layers[l], b = dst.layers[l];
+      const a = src.layers[l], b = agLayerAt(dst, l);
       b.weight = a.weight; b.count = a.count;
       for (let s = 0; s < a.count; s++) {
-        const x = a.samples[s], y = b.samples[s];
+        const x = a.samples[s], y = agSampleAt(b, s);
         if (y.name !== x.name) { y.name = x.name; y.clip = -1; }
         y.time = x.time; y.weight = x.weight; y.loop = x.loop;
       }
     }
     dst.ikCount = src.ikCount;
     for (let k = 0; k < src.ikCount; k++) {
-      const a = src.ik[k], b = dst.ik[k];
+      const a = src.ik[k], b = agIKAt(dst, k);
       b.chain = a.chain; b.flags = a.flags; b.weight = a.weight; b.height = a.height;
       b.target.set(a.target); b.pole.set(a.pole); b.normal.set(a.normal);
       b.otherID = (a.flags & 8) && frame ? frame.models[a.other].id : "";
       b.bone = a.bone || 0;
       if (a.offset) b.offset.set(a.offset);
       b.aim.set(a.aim);
+      b.capsuleFrom = a.capsuleFrom; b.capsuleTo = a.capsuleTo; b.capsuleFraction = a.capsuleFraction; b.capsuleRadius = a.capsuleRadius;
     }
     dst.lookCount = src.lookCount;
     for (let k = 0; k < src.lookCount; k++) {
-      const a = src.look[k], b = dst.look[k];
+      const a = src.look[k], b = agLookAt(dst, k);
       b.chain = a.chain; b.weight = a.weight; b.target.set(a.target);
     }
     dst.morphCount = src.morphCount || 0;
@@ -524,7 +534,7 @@
     }
     dst.overrideCount = src.overrideCount || 0;
     for (let k = 0; k < dst.overrideCount; k++) {
-      const a = src.overrides[k], b = dst.overrides[k];
+      const a = src.overrides[k], b = agOverrideAt(dst, k);
       if (b.bone !== a.bone) { b.bone = a.bone; b.node = -1; b.clipList = null; }
       b.flags = a.flags; b.weight = a.weight;
       if (a.flags & 1) b.t.set(a.t);
@@ -827,6 +837,7 @@
       const layer = data.layers[l];
       if (!(layer.weight > 0) || layer.count === 0) continue;
       const cfg = rig && rig.layers[l];
+      const mask = cfg ? cfg.mask : null;
       const additive = Boolean(cfg && cfg.additive);
       const refPose = additive && cfg.refClip >= 0 ? agRefPose(m, cfg) : null;
       m.lflags.fill(0);
@@ -839,6 +850,7 @@
         const channels = clip.channels;
         for (let c = 0; c < channels.length; c++) {
           const ch = channels[c];
+          if (mask && mask[ch.node] === 0) continue;
           if (ch.code === 3) {
             if (goMorphs) continue;
             if (m.v.length < ch.width) m.v = new Float64Array(ch.width);
@@ -853,9 +865,8 @@
         }
       }
       const lw = Math.min(1, layer.weight);
-      agLayerApply(m, lw, cfg ? cfg.mask : null, additive);
+      agLayerApply(m, lw, mask, additive);
       if (!goMorphs) {
-        const mask = cfg ? cfg.mask : null;
         for (let node = 0; node < n; node++) {
           if (!m.morphLayerHas[node]) continue;
           const w = mask ? lw * mask[node] : lw;
@@ -924,6 +935,7 @@
     agWorldRange(m, 0, m.order.length, root);
     agSolveIK(m, holder, rig);
     agApplyOverrides(m, holder, rig, root);
+    if (data.overrideCount > 0) agSolveLateIK(m, holder, rig);
     agSolveSprings(m, holder, rig);
     // Read final transforms after overrides/springs so IK/look-at feedback is not stale.
     agReadSolvedPose(m, rig);
@@ -933,7 +945,7 @@
     m.posedRig = data.rigHash;
     agRememberRoot(m, root);
     m.evalMicros = typeof performance !== "undefined" ? (performance.now() - start) * 1000 : 0;
-    agWriteFeedback(m, holder, rig);
+    agWriteFeedback(m, holder, rig, data.overrideCount > 0);
   }
 
   // A model is settled when its pose carries no state from frame to frame: the
@@ -1334,7 +1346,7 @@
     }
   }
 
-  function agWriteFeedback(m: any, holder: any, rig: any) {
+  function agWriteFeedback(m: any, holder: any, rig: any, overridden: boolean) {
     const fb = holder.feedback;
     const chains = rig ? rig.ik.length : 0, looks = rig ? rig.lookAt.length : 0;
     fb[0] = rig ? m.rigHash : 0;
@@ -1356,6 +1368,23 @@
     fb[at] = o >= 0 ? w[o + 12] : 0; fb[at + 1] = o >= 0 ? w[o + 13] : 0; fb[at + 2] = o >= 0 ? w[o + 14] : 0;
     fb[at + 3] = m.evalMicros;
     holder.feedbackCount = at + 4;
+    holder.midCount = 0;
+    if (overridden && chains > 0) {
+      const midAt = holder.feedbackCount, w = m.world;
+      let mask = 0;
+      fb[midAt] = 0;
+      for (let i = 0; i < chains; i++) {
+        const node = rig.ik[i].b, o = node * 16, xyzAt = midAt + 1 + i * 3;
+        if (node >= 0 && node % 1 === 0 && o + 14 < w.length) {
+          mask |= 1 << i;
+          fb[xyzAt] = w[o + 12]; fb[xyzAt + 1] = w[o + 13]; fb[xyzAt + 2] = w[o + 14];
+        } else {
+          fb[xyzAt] = 0; fb[xyzAt + 1] = 0; fb[xyzAt + 2] = 0;
+        }
+      }
+      fb[midAt] = mask;
+      if (mask) holder.midCount = 1 + 3 * chains;
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1567,6 +1596,19 @@
     ikWorldRot(other.world, node * 16, q, 0);
     ikRotateVec(out, q[0], q[1], q[2], q[3], entry.offset[0], entry.offset[1], entry.offset[2]);
     out[0] += other.world[node * 16 + 12]; out[1] += other.world[node * 16 + 13]; out[2] += other.world[node * 16 + 14];
+    if (entry.flags & 64) {
+      ikCapsule[6] = 0;
+      const from = other.rig.map.bone.get(RIG_BONES[entry.capsuleFrom]);
+      const to = other.rig.map.bone.get(RIG_BONES[entry.capsuleTo]);
+      if (from !== undefined && to !== undefined && other.reached[from] && other.reached[to]) {
+        const ax = other.world[from * 16 + 12], ay = other.world[from * 16 + 13], az = other.world[from * 16 + 14];
+        const bx = other.world[to * 16 + 12], by = other.world[to * 16 + 13], bz = other.world[to * 16 + 14];
+        const fraction = entry.capsuleFraction;
+        ikCapsule[0] = ax; ikCapsule[1] = ay; ikCapsule[2] = az;
+        ikCapsule[3] = ax + fraction * (bx - ax); ikCapsule[4] = ay + fraction * (by - ay); ikCapsule[5] = az + fraction * (bz - az);
+        ikCapsule[6] = entry.capsuleRadius;
+      }
+    }
     return true;
   }
   const agBoneQuat = new Float64Array(4);
@@ -1648,9 +1690,9 @@
   // It returns {applied, pending} or {applied: false, reason}; "not-ready"
   // means retry with the next frame (the command bridge or the target mount is
   // still loading).
-  function agDispatch(target: any, bytes: any, out?: any) {
+  function agDispatch(target: any, bytes: any, out?: any, mids = false) {
     const result = agDispatchFrame(target, bytes);
-    if (out && typeof out.length === "number" && out.length >= AG_BATCH_HEADER) agWriteFeedbackBatch(target, result, out);
+    if (out && typeof out.length === "number" && out.length >= AG_BATCH_HEADER) agWriteFeedbackBatch(target, result, out, mids);
     return result;
   }
 
@@ -1699,14 +1741,14 @@
   // The last applied frame's target and model IDs, reused every frame.
   const agLastBatch = { target: null as any, ids: [] as string[], count: 0 };
 
-  function agWriteFeedbackBatch(target: any, result: any, out: any) {
+  function agWriteFeedbackBatch(target: any, result: any, out: any, mids = false) {
     out[0] = result && result.applied ? 0 : 1;
     out[1] = AG_BATCH_HEADER; out[2] = 0; out[3] = 1;
     if (out[0] !== 0) return;
-    agFillFeedbackBatch(out);
+    agFillFeedbackBatch(out, mids);
   }
 
-  function agFillFeedbackBatch(out: any) {
+  function agFillFeedbackBatch(out: any, mids = false) {
     const last = agLastBatch;
     const handle = last.count > 0 ? agHandle(last.target) : null;
     const state = handle ? agStates.get(handle) : null;
@@ -1714,13 +1756,13 @@
     let need = AG_BATCH_HEADER;
     for (let i = 0; i < last.count; i++) {
       const holder = holders ? holders.get(last.ids[i]) : null;
-      need += 1 + (holder ? holder.feedbackCount : 0);
+      need += 1 + (holder ? holder.feedbackCount + (mids === true ? (holder.midCount || 0) : 0) : 0);
     }
     if (need > out.length) { out[1] = need; return; }
     let at = AG_BATCH_HEADER;
     for (let i = 0; i < last.count; i++) {
       const holder = holders ? holders.get(last.ids[i]) : null;
-      const n = holder ? holder.feedbackCount : 0;
+      const n = holder ? holder.feedbackCount + (mids === true ? (holder.midCount || 0) : 0) : 0;
       out[at++] = n;
       for (let k = 0; k < n; k++) out[at++] = holder.feedback[k];
     }
@@ -1728,10 +1770,10 @@
     out[2] = last.count;
   }
 
-  function agFeedbackBatch(target: any, out: any) {
+  function agFeedbackBatch(target: any, out: any, mids = false) {
     if (!out || typeof out.length !== "number" || out.length < AG_BATCH_HEADER || agLastBatch.target !== target) return 0;
     out[0] = 0; out[1] = AG_BATCH_HEADER; out[2] = 0; out[3] = 1;
-    agFillFeedbackBatch(out);
+    agFillFeedbackBatch(out, mids);
     return out[1];
   }
 

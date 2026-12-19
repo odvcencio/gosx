@@ -99,6 +99,8 @@ function setupWebGLRenderer() {
     sliceBetween(source, "function scenePBRSRGBChannelToLinear", "const SCENE_PBR_VERTEX_SOURCE"),
     sliceBetween(source, "function scenePBRDielectricF0", "function scenePBRCacheBaseUniforms"),
     sliceBetween(source, "function scenePBRTextureLive", "// scenePBRUploadKTX2Texture"),
+    sliceBetween(source, "function scenePBRBindMaterialSlot(", "function sceneWebGLLoadSelenaTexWithPrev("),
+    sliceBetween(source, "function sceneWebGLRetainPrevPBRTex(", "\n  }") + "\n  }",
     sliceBetween(source, "function scenePBRUploadImageTexture", "function scenePBRTextureDescriptor"),
     sliceBetween(source, "var sceneGLConstantCache", "function scenePBRHDRIBLAvailable"),
     sliceBetween(source, "function scenePBRHDRIBLTextureMinimum", "function scenePBRFragmentSourceForContext"),
@@ -424,7 +426,13 @@ test("WebGL specular-intensity map is neutral when missing, pending or failed", 
   callIn(context, "setTextureState('pending.png', 'pending')");
   result = upload("{ specularIntensityMap: 'pending.png' }");
   assert.equal(result.gl.ints.get("hasSpecularIntensityMap"), 0);
-  assert.equal(result.gl.binds.size, 0);
+  assert.equal(result.gl.binds.size, 1);
+  assert.equal(result.gl.ints.get("specularIntensityMap"), 6);
+  const pendingBind = result.gl.binds.get(6);
+  assert.ok(pendingBind);
+  assert.equal(pendingBind.target, result.gl.TEXTURE_2D);
+  assert.strictEqual(pendingBind.texture,
+    callIn(context, "textureRecords().get('pending.png').texture"));
   assert.equal(result.uniforms._lastMaterialTexturesReady, false);
   const pendingRecord = callIn(context, "textureRecords().get('pending.png').record");
   assert.equal(pendingRecord.loaded, false);
@@ -436,7 +444,13 @@ test("WebGL specular-intensity map is neutral when missing, pending or failed", 
   callIn(context, "setTextureState('failed.png', 'failed')");
   result = upload("{ specularIntensityMap: 'failed.png' }");
   assert.equal(result.gl.ints.get("hasSpecularIntensityMap"), 0);
-  assert.equal(result.gl.binds.size, 0);
+  assert.equal(result.gl.binds.size, 1);
+  assert.equal(result.gl.ints.get("specularIntensityMap"), 6);
+  const failedBind = result.gl.binds.get(6);
+  assert.ok(failedBind);
+  assert.equal(failedBind.target, result.gl.TEXTURE_2D);
+  assert.strictEqual(failedBind.texture,
+    callIn(context, "textureRecords().get('failed.png').texture"));
   assert.equal(result.uniforms._lastMaterialTexturesReady, true);
   const failedRecord = callIn(context, "textureRecords().get('failed.png').record");
   assert.equal(failedRecord.loaded, false);
@@ -507,9 +521,11 @@ test("WebGL pending specular-intensity map blocks the fast path and a late load 
   let gl = uploadPersisted();
   assert.equal(callIn(context, "persistUniforms._lastMaterialTexturesReady"), false);
   assert.equal(gl.ints.get("hasSpecularIntensityMap"), 0);
-  assert.equal(gl.binds.size, 0);
-
-  // Repeating the same material still re-issues the readiness work while
+  assert.equal(gl.binds.size, 1);
+  assert.strictEqual(gl.binds.get(6).texture,
+    callIn(context, "textureRecords().get('late.png').texture"));
+  assert.equal(gl.binds.get(6).target, gl.TEXTURE_2D);
+  assert.equal(gl.ints.get("specularIntensityMap"), 6);
   // the texture is pending.
   uploadPersisted();
   assert.equal(callIn(context, "persistUniforms._lastMaterialTexturesReady"), false);
@@ -848,13 +864,21 @@ test("WebGL specular-color map stays neutral when missing, pending or failed", (
   // Pending: neutral now, fast path blocked so a late load takes effect.
   result = upload("{ specularColorMap: 'pending-color.png' }");
   assert.equal(result.gl.ints.get("hasSpecularColorMap"), 0);
-  assert.equal(result.gl.binds.get(7), undefined);
+  assert.equal(result.gl.binds.size, 1);
+  assert.strictEqual(result.gl.binds.get(7).texture,
+    callIn(context, "textureRecords().get('pending-color.png').texture"));
+  assert.equal(result.gl.binds.get(7).target, result.gl.TEXTURE_2D);
+  assert.equal(result.gl.ints.get("specularColorMap"), 7);
   assert.equal(result.uniforms._lastMaterialTexturesReady, false);
 
   // Failed: neutral, and it must not block the ready cache.
   result = upload("{ specularColorMap: 'failed-color.png' }");
   assert.equal(result.gl.ints.get("hasSpecularColorMap"), 0);
-  assert.equal(result.gl.binds.get(7), undefined);
+  assert.equal(result.gl.binds.size, 1);
+  assert.strictEqual(result.gl.binds.get(7).texture,
+    callIn(context, "textureRecords().get('failed-color.png').texture"));
+  assert.equal(result.gl.binds.get(7).target, result.gl.TEXTURE_2D);
+  assert.equal(result.gl.ints.get("specularColorMap"), 7);
   assert.equal(result.uniforms._lastMaterialTexturesReady, true);
 });
 
@@ -921,8 +945,11 @@ test("WebGL specular-color late load takes effect and the loaded cache short-cir
   let gl = uploadPersisted();
   assert.equal(callIn(context, "colorUniforms._lastMaterialTexturesReady"), false);
   assert.equal(gl.ints.get("hasSpecularColorMap"), 0);
-  assert.equal(gl.binds.size, 0);
-
+  assert.equal(gl.binds.size, 1);
+  assert.strictEqual(gl.binds.get(7).texture,
+    callIn(context, "textureRecords().get('late-color.png').texture"));
+  assert.equal(gl.binds.get(7).target, gl.TEXTURE_2D);
+  assert.equal(gl.ints.get("specularColorMap"), 7);
   callIn(context, "setTextureState('late-color.png', 'loaded')");
   gl = uploadPersisted();
   assert.equal(callIn(context, "colorUniforms._lastMaterialTexturesReady"), true);
@@ -931,7 +958,7 @@ test("WebGL specular-color late load takes effect and the loaded cache short-cir
   assert.strictEqual(gl.binds.get(7).texture,
     callIn(context, "textureRecords().get('late-color.png').texture"));
 
-  // Same-material ready caching: the identical reference short-circuits.
+  // Same-material ready caching: the identical reference short-circuits on repeat.
   gl = uploadPersisted();
   assert.equal(gl.ints.size, 0);
   assert.equal(gl.binds.size, 0);
@@ -1075,7 +1102,9 @@ test("WebGPU material scratch buffer resets and neighbor slots stay put", () => 
 test("WebGPU fragment shaders pin coverage discard and corrected alpha selects", () => {
   const { source } = setupWebGPURenderer();
   assert.match(source, /texAlpha = texAlbedo\.a;/);
-  assert.ok((source.match(/coverage < cutoff/g) || []).length === 2 && source.includes("if (ae && cov < cutoff) { discard; }"),
+  const coverageDiscards = source.split("\n").filter(line =>
+    line.trimStart().startsWith('"') && line.includes("coverage < cutoff")).length;
+  assert.ok(coverageDiscards === 2 && source.includes("if (ae && cov < cutoff) { discard; }"),
     "strictly-less discard in unlit, main, and water paths");
   assert.doesNotMatch(source, /(?:coverage|cov) <= cutoff/);
   assert.strictEqual(
@@ -1224,10 +1253,13 @@ test("WebGPU WGSL consumes the uploaded factors in direct and IBL paths", () => 
   assert.match(source, /var F90 = mix\(specF90, 1\.0, metalness\);/);
   // Direct Schlick carries F90: an omitted intensity must scale the lobe.
   assert.match(source, /fn fresnelSchlick\(cosTheta: f32, F0: vec3f, F90: f32\) -> vec3f \{/);
-  assert.match(source, /return F0 \+ \(vec3f\(F90\) - F0\) \* pow/);
-  assert.match(source, /ndfVis \* fresnelSchlick\(VdotH, F0, F90\) \* layer\.energy;/);
+  assert.match(source, /return F0 \+ \(vec3f\(F90\) - F0\) \* gosxPow5\(clamp\(1\.0 - cosTheta, 0\.0, 1\.0\)\)/);
+  assert.match(source, /let fresnelWeight = gosxPow5\(clamp\(1\.0 - VdotH, 0\.0, 1\.0\)\);/);
+  assert.match(source, /let specular = ndfVis \* \(F0 \+ \(vec3f\(F90\) - F0\) \* fresnelWeight\) \* layer\.energy;/);
+  assert.match(source, /let Fdiel = specF0 \+ \(vec3f\(specF90\) - specF0\) \* fresnelWeight;/);
   // The implicit-F90 Schlick form must not come back anywhere.
   assert.doesNotMatch(source, /return F0 \+ \(1\.0 - F0\) \* pow/);
+  assert.doesNotMatch(source, /return F0 \+ \(1\.0 - F0\) \* gosxPow5/);
   // Scalar dielectric diffuse, never the inverse RGB tint.
   assert.match(source, /let kD = \(1\.0 - max\(Fdiel\.x, max\(Fdiel\.y, Fdiel\.z\)\)\) \* \(1\.0 - metalness\);/);
   assert.doesNotMatch(source, /let kD = \(vec3f\(1\.0\) - F\) \* \(1\.0 - metalness\);/);
@@ -1294,6 +1326,7 @@ function setupWebGPUMaterialBinding() {
     sliceBetween(source, "function materialUniformData", "function wgpuCachedBindGroup"),
     sliceBetween(source, "function wgpuCachedBindGroup", "function createMaterialBindGroup"),
     sliceBetween(source, "function createMaterialBindGroup", "function createFrameBindGroup"),
+    sliceBetween(source, "function wgpuLoadMaterialTextureWithPrev(", "\n  }") + "\n  }",
   ].join("\n"), "webgpu-material-bind-extract.js");
   return { source, context };
 }

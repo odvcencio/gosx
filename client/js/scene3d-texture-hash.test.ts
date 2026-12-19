@@ -330,6 +330,69 @@ test("numeric camera depths and poses reuse CSS resolution while the draw plan s
   assert.notEqual(api.sceneCSSInputSignature(source),numeric);
 });
 
+test("CSS opt-out skips CSS resolution without hiding current authored scene records", () => {
+  const api = runtime();
+  let reads = 0, tint = "#123456", cssMode = "off";
+  api.window.getComputedStyle = () => ({getPropertyValue: name => {
+    reads++; return name === "--shell" ? tint : "";
+  }});
+  vm.runInContext(`globalThis.__cssSignatureCalls = 0;
+    const originalCSSInputSignature = sceneCSSInputSignature;
+    sceneCSSInputSignature = function(bundle) {
+      globalThis.__cssSignatureCalls++;
+      return originalCSSInputSignature(bundle);
+    };`, api);
+  const mount = {getAttribute: name => name === "data-gosx-scene3d-css" ? cssMode : null};
+  const camera = {x:0,y:0,z:10}, viewport = {width:800,height:600};
+  const source = {
+    materials: [{kind:"standard",color:"var(--shell)",opacity:1,roughness:.5}],
+    objects: [{id:"pilot",kind:"box",materialIndex:0,x:0,y:0,z:0}],
+    meshObjects: [{id:"bug",kind:"mesh",materialIndex:0,renderPass:"opaque",
+      depthCenter:4,vertexOffset:0,vertexCount:3}],
+  };
+  let prepared = api.prepareScene(source,camera,viewport,null,{mount,revision:0});
+  assert.equal(api.__cssSignatureCalls,0,"explicit opt-out bypasses CSS input hashing");
+  assert.equal(reads,0,"explicit opt-out does not query computed styles");
+  assert.equal(prepared.ir.materials[0].color,"var(--shell)");
+
+  // Mutate authored material data in place and replace records while CSS is
+  // disabled; neither operation may be masked by the CSS fast path.
+  source.materials[0].roughness=.25;
+  source.objects[0].x=7;
+  const replacement = {...source.meshObjects[0],id:"replacement",depthCenter:9};
+  source.meshObjects[0]=replacement;
+  camera.x=1;
+  prepared=api.prepareScene(source,camera,viewport,prepared,{mount,revision:0});
+  assert.equal(api.__cssSignatureCalls,0);
+  assert.equal(reads,0);
+  assert.equal(prepared.ir.materials[0].roughness,.25);
+  assert.equal(prepared.ir.objects[0].x,7);
+  assert.equal(prepared.ir.meshObjects[0],replacement);
+  assert.equal(prepared.pbrPasses.opaque[0],replacement,"PBR passes follow replacement records");
+
+  // Missing and non-off values both resume live CSS resolution on this same
+  // bundle and revision. Returning to off must expose authored data, not a
+  // color retained by the prior CSS-resolved prepared bundle.
+  cssMode=null;
+  prepared=api.prepareScene(source,camera,viewport,prepared,{mount,revision:0});
+  assert.equal(prepared.ir.materials[0].color,tint);
+  assert.ok(api.__cssSignatureCalls>0);
+  assert.ok(reads>0);
+  cssMode="off";
+  prepared=api.prepareScene(source,camera,viewport,prepared,{mount,revision:0});
+  assert.equal(prepared.ir.materials[0].color,"var(--shell)","opting out drops the resolved CSS patch");
+  const readsBeforeReenable = reads;
+  cssMode="on";
+  tint="#abcdef";
+  prepared=api.prepareScene(source,camera,viewport,prepared,{mount,revision:0});
+  assert.equal(prepared.ir.materials[0].color,tint);
+  assert.ok(reads>readsBeforeReenable,"re-enabling CSS reads the updated computed style");
+  cssMode="off";
+  prepared=api.prepareScene(source,camera,viewport,prepared,{mount,revision:0});
+  assert.equal(prepared.ir.materials[0].color,"var(--shell)");
+  assert.equal(prepared.pbrPasses.opaque[0],replacement);
+});
+
 test("producer-stamped retained meshes avoid repeated CSS string hashing without masking mutations", (t) => {
   const api = runtime();
   const makeRecord = index => ({

@@ -142,14 +142,23 @@ func buildGoWASMAssetsWithOptions(projectDir, distDir string, entries map[string
 
 // goWASMBuildEnv builds application WASM with automatic VCS stamping so
 // debug.ReadBuildInfo() reports the project revision; only an empty .git
-// placeholder (which Go would reject) disables stamping.
+// placeholder (which Go would reject) disables stamping. Workspace use is
+// explicit opt-in only: when GOSX_GO_WASM_WORKSPACE is a non-empty absolute
+// path, that workspace is used (with -mod=readonly) so an opt-in consumer
+// export can compile its WASM against the same local GoSX as the exporter;
+// ambient GOWORK is never inferred.
 func goWASMBuildEnv(projectDir string) []string {
 	env := execEnvWithoutGoFlags()
+	goWork := "off"
 	goFlags := "-mod=mod"
+	if workspace := os.Getenv("GOSX_GO_WASM_WORKSPACE"); workspace != "" && filepath.IsAbs(workspace) {
+		goWork = workspace
+		goFlags = "-mod=readonly"
+	}
 	if installerBuildHasEmptyGitPlaceholder(projectDir) {
 		goFlags += " -buildvcs=false"
 	}
-	for key, value := range map[string]string{"GOOS": "js", "GOARCH": "wasm", "CGO_ENABLED": "0", "GOWORK": "off", "GOFLAGS": goFlags} {
+	for key, value := range map[string]string{"GOOS": "js", "GOARCH": "wasm", "CGO_ENABLED": "0", "GOWORK": goWork, "GOFLAGS": goFlags} {
 		env = setEnv(env, key, value)
 	}
 	return env

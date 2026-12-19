@@ -131,7 +131,10 @@ test("WebGPU detail preserves the nil shader and uses a separate array binding",
   // Reviewed S3D-50 base: gosxLastDiffuseAlbedo output and MRT normal-albedo entrypoints leave detail splice points unchanged.
   // Wave 4A: height-correlated Smith GGX BRDF, ortho PCSS + rotated shadow disk, equirect V-coord fix, early alpha-cutoff discard, unlit sRGB encode, hemisphere specular fallback, and frosted transmission env LOD.
   // Wave 5: post-normal-map gosxSpecularRoughness and high-gloss distributionGGX.
-  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "1c9b797809ebf268ea74e64eba1da0d5116ed2a31d61edb5ee3dc4d38b5e3553");
+  // The reviewed BRDF/cascade update is pixel-equivalent; keep the WebGPU digest pinned while checking its generic cascade defaults explicitly.
+  assert.equal(crypto.createHash("sha256").update(base).digest("hex"), "9332b4a60d11318bd7d1a65c987b4834cbe238988b20197998e965d0162808b2");
+  assert.ok(base.includes("const gosxHardCascadePair: bool = false;"));
+  for (const offset of [0, 1, 2, 3]) assert.ok(base.includes(`kShadowHard4[${offset}]`));
   const shader = c.sceneWebGPUDetailFragment(base, true);
   assert.match(shader, /textureSampleGrad\(detailAtlas/);
   assert.match(shader, /@group\(2\) @binding\(1\) var detailAtlas: texture_2d_array/);
@@ -190,6 +193,22 @@ test("WebGPU updates a stable detail group when quality changes", () => {
   assert.equal(writes[0].buffer, entry.buffer); assert.equal(writes[0].data[0], 4);
   assert.deepEqual(writes[0].data.slice(8, 10), [6, 13]);
   assert.equal(writes[0].data[19], 1); assert.equal(writes[1].data[19], 0);
+  assert.equal(c.sceneWebGPUUploadDetail(device, resources, material, false), entry.group);
+  assert.equal(writes.length, 2);
+
+  material.detail.ground.scale = 9;
+  assert.equal(c.sceneWebGPUUploadDetail(device, resources, material, true, entry), entry.group);
+  assert.equal(writes.length, 3);
+  assert.equal(writes[2].data[0], 9);
+  assert.equal(writes[2].data[19], 1);
+  assert.equal(c.sceneWebGPUUploadDetail(device, resources, material, true, entry), entry.group);
+  assert.equal(writes.length, 3);
+
+  entry.atlas.masks[0] = 0;
+  assert.equal(c.sceneWebGPUUploadDetail(device, resources, material, true, entry), entry.group);
+  assert.equal(writes.length, 4);
+  const changed = writes[3].data.map((value, index) => value === writes[2].data[index] ? -1 : index).filter(index => index >= 0);
+  assert.ok(changed.length > 0);
 });
 
 function modelOverrideContext() {

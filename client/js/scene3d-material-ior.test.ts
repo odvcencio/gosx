@@ -552,6 +552,8 @@ test("WebGL PBR shaders upload and consume the effective specular factors", () =
     sliceBetween(source, "function scenePBRDielectricF0", "function scenePBRCacheBaseUniforms"),
     sliceBetween(source, "function uploadCustomUniforms", "function uploadMaterial"),
     sliceBetween(source, "function scenePBRUploadLegacyMaterial", "function sceneWebGLObjectReflected"),
+    sliceBetween(source, "function scenePBRBindMaterialSlot", "function sceneWebGLLoadSelenaTexWithPrev"),
+    sliceBetween(source, "function sceneWebGLRetainPrevPBRTex", "\n}") + "\n}",
     "function uploadMaterial(gl, uniforms, material, textureCache) {",
     sliceBetween(source, "function uploadMaterial", "function applyBlendMode"),
     "return uploadMaterial(uniforms, material); }",

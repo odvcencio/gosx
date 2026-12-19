@@ -13,9 +13,6 @@
   var selector = 'script[type="application/json"][data-gosx-scene-commands]';
   var poseTransformFields = "x y z rotationX rotationY rotationZ scaleX scaleY scaleZ".split(" ");
   var poseFields = [...poseTransformFields, "animation", "animationTime", "animationLoop"];
-  var prefixFields = (prefix: string) => poseTransformFields.map(f => prefix + f[0].toUpperCase() + f.slice(1));
-  var motionPrevFields = prefixFields("prev");
-  var motionNextFields = prefixFields("next");
   var utf8FatalDecoder: any;
   var utf8 = () => utf8FatalDecoder ||= new TextDecoder("utf-8", { fatal: true });
   var poseQueues = new Map();
@@ -61,6 +58,7 @@
   var rNeed = (n: number) => { if (n > rb.length - ro) errR("truncated data"); };
   var rU16 = () => (rNeed(2), rb[ro++] | (rb[ro++] << 8));
   var rOpen = (input: any, kind: string) => { rb = toBytes(input, kind); rdv = getDV(rb); ro = 0; rNeed(6); };
+  var rEnd = () => { if (ro !== rb.length) errR("trailing data"); };
   var rStr = (cache: any) => {
     var length = rU16();
     if (!length) errT("invalid ID");
@@ -86,7 +84,7 @@
   };
 
   var decodeInstanceFrame = (input: any, motion: boolean) => {
-    var kind = S3 + (motion ? "motion" : "pose");
+    var kind = S3 + tag(motion);
     rOpen(input, kind);
     var bytes = rb;
     var version = bytes[3];
@@ -116,24 +114,31 @@
       var lastSlot = -1;
       for (var j = 0; j < instanceCount; j++) {
         var instance: any;
+        var slot = 0, instanceID = "";
         if (partial) {
-          var slot = rU16();
+          slot = rU16();
           if (slot <= lastSlot) errR("slots must ascend strictly");
           if (slot >= batchSize) errR("slot outside its batch");
           lastSlot = slot;
-          instance = { slot: slot };
         } else {
-          var instanceID = rStr(null);
+          instanceID = rStr(null);
           addUnique(instanceIDs, instanceID, kind + " instance ID");
-          instance = { id: instanceID };
         }
         if (motion) {
-          readFields(motionPrevFields, instance, rNum);
-          instance.tPrev = rNum();
-          readFields(motionNextFields, instance, rNum);
-          instance.tNext = rNum();
+          instance = {
+            [partial ? "slot" : "id"]: partial ? slot : instanceID,
+            prevX: rNum(), prevY: rNum(), prevZ: rNum(),
+            prevRotationX: rNum(), prevRotationY: rNum(), prevRotationZ: rNum(),
+            prevScaleX: rNum(), prevScaleY: rNum(), prevScaleZ: rNum(),
+            tPrev: rNum(),
+            nextX: rNum(), nextY: rNum(), nextZ: rNum(),
+            nextRotationX: rNum(), nextRotationY: rNum(), nextRotationZ: rNum(),
+            nextScaleX: rNum(), nextScaleY: rNum(), nextScaleZ: rNum(),
+            tNext: rNum()
+          };
           if (!(instance.tNext > instance.tPrev)) errR("requires tNext after tPrev");
         } else {
+          instance = { id: instanceID };
           readFields(poseTransformFields, instance, rNum);
           instance.animationTime = rNum();
           if (instance.animationTime < 0) errT("negative value");
@@ -153,7 +158,7 @@
       if (partial) batchEntry.partial = true, batchEntry.size = batchSize;
       batches.push(batchEntry);
     }
-    if (ro !== bytes.length) errR("trailing data");
+    rEnd();
     return batches;
   }
 
@@ -718,7 +723,7 @@
         model.layers.length = layerCount;
       }
       models.length = count;
-      if (ro !== bytes.length) errR("trailing data");
+      rEnd();
       return models;
     };
   };

@@ -184,6 +184,74 @@ window.__gosx_action("counter-1", "increment", "{}");
 	}
 }
 
+func TestInjectFollowsDocumentReplacement(t *testing.T) {
+	d := requireDriver(t, 10*time.Second)
+
+	if err := InjectDriver(d); err != nil {
+		t.Fatalf("InjectDriver: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, minimalGosxPage)
+	}))
+	defer srv.Close()
+
+	if err := d.Navigate(srv.URL); err != nil {
+		t.Fatalf("Navigate: %v", err)
+	}
+	if err := d.WaitReady(); err != nil {
+		t.Fatalf("WaitReady: %v", err)
+	}
+
+	var instrumented bool
+	if err := d.Evaluate(`window.__gosx_scene3d_perf === true`, &instrumented); err != nil {
+		t.Fatalf("check initial instrumentation: %v", err)
+	}
+	if !instrumented {
+		t.Fatal("scene telemetry instrumentation was not enabled")
+	}
+
+	if err := d.Evaluate(`document.open(); document.write('<!doctype html><html><body><div id="replacement-one"></div></body></html>'); document.close(); true`, new(bool)); err != nil {
+		t.Fatalf("replace document first time: %v", err)
+	}
+	if err := d.Evaluate(`document.dispatchEvent(new CustomEvent("gosx:scene3d:perf", {detail: {marker: 123.5}})); true`, new(bool)); err != nil {
+		t.Fatalf("dispatch telemetry after first replacement: %v", err)
+	}
+
+	first, err := QuerySceneTelemetry(d)
+	if err != nil {
+		t.Fatalf("query telemetry after first replacement: %v", err)
+	}
+	if len(first.TelemetryEvents) != 1 {
+		t.Fatalf("telemetry events after first replacement = %d, want 1: %+v", len(first.TelemetryEvents), first.TelemetryEvents)
+	}
+	if first.TelemetryEvents[0].Type != "gosx:scene3d:perf" || first.TelemetryEvents[0].Detail["marker"] != 123.5 {
+		t.Fatalf("first telemetry event = %+v, want marker 123.5", first.TelemetryEvents[0])
+	}
+
+	if err := d.Evaluate(`document.open(); document.write('<!doctype html><html><body><div id="replacement-two"></div></body></html>'); document.close(); true`, new(bool)); err != nil {
+		t.Fatalf("replace document second time: %v", err)
+	}
+	if err := d.Evaluate(`document.dispatchEvent(new CustomEvent("gosx:scene3d:perf", {detail: {marker: 456.75}})); true`, new(bool)); err != nil {
+		t.Fatalf("dispatch telemetry after second replacement: %v", err)
+	}
+
+	second, err := QuerySceneTelemetry(d)
+	if err != nil {
+		t.Fatalf("query telemetry after second replacement: %v", err)
+	}
+	if len(second.TelemetryEvents) != 2 {
+		t.Fatalf("telemetry events after second replacement = %d, want 2 (one per dispatch): %+v", len(second.TelemetryEvents), second.TelemetryEvents)
+	}
+	if second.TelemetryEvents[0].Type != "gosx:scene3d:perf" || second.TelemetryEvents[0].Detail["marker"] != 123.5 {
+		t.Fatalf("first retained telemetry event = %+v, want marker 123.5", second.TelemetryEvents[0])
+	}
+	if second.TelemetryEvents[1].Type != "gosx:scene3d:perf" || second.TelemetryEvents[1].Detail["marker"] != 456.75 {
+		t.Fatalf("second telemetry event = %+v, want marker 456.75", second.TelemetryEvents[1])
+	}
+}
+
 func TestInjectReadyHandlerChaining(t *testing.T) {
 	d := requireDriver(t, 10*time.Second)
 	if err := InjectDriver(d); err != nil {

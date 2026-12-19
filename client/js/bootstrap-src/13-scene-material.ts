@@ -666,7 +666,7 @@
     "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout",
     "shaderSource", "shaderSourceFiles", "normalMap", "roughnessMap", "metalnessMap",
     "occlusionMap", "emissiveMap", "textureDescriptors", "renderPass",
-    "_blendModeDerived", "_renderPassDerived",
+    "_blendModeDerived", "_renderPassDerived", "_previousMaterial",
   ];
 
   function sceneMaterialInputEqual(value, snapshot) {
@@ -854,6 +854,9 @@
     // (computed) routes from authored ones after CSS resolution.
     profile._blendModeDerived = blendDerived;
     profile._renderPassDerived = passDerived;
+    if (object && object._previousMaterial) {
+      profile._previousMaterial = Object.assign({}, object._previousMaterial);
+    }
     profile.key = sceneMaterialProfileKey(profile);
     profile.shaderData = sceneMaterialShaderData(profile);
     const registered = sceneRegisteredMaterialProfile(kind);
@@ -978,6 +981,9 @@
       JSON.stringify(profile && profile.textureDescriptors || null),
     ];
     if (profile && profile.detail) parts.push("detail:" + JSON.stringify(profile.detail));
+    if (profile && profile._previousMaterial) {
+      parts.push("previous:" + JSON.stringify(profile._previousMaterial));
+    }
     if (registryProfile) {
       parts.push("profile:" + registryProfile.version + ":" + String(registryProfile.key || ""));
     }

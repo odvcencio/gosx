@@ -306,6 +306,41 @@ test("opaque planner groups pipelines and materials stably and keeps depth overr
 });
 
 
+test("opaque planner sorts mixed pipelines and leaves depth overrides last", () => {
+  const api = sceneCore();
+  const obj = (id, materialIndex, extra = {}) => ({ id, materialIndex, vertexOffset: 0, vertexCount: 3, depthCenter: 1, ...extra });
+  const materials = [
+    { shaderBackend: "pbr" },
+    { shaderBackend: "pbr", detail: {} },
+    { shaderBackend: "pbr" },
+    { shaderBackend: "pbr" },
+    { shaderBackend: "pbr" },
+    { shaderBackend: "pbr", customVertex: "v" },
+    { shaderBackend: "pbr", customFragment: "f" },
+    { shaderBackend: "zeta" },
+  ];
+  const objects = [
+    obj("override-false", 0, { depthWrite: false }),
+    obj("base-far", 0, { depthCenter: 8 }),
+    obj("detail", 1),
+    obj("zeta", 7),
+    obj("reflected", 4, { directVertices: true, modelMatrix: [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] }),
+    obj("base-near", 0, { depthCenter: 2 }),
+    obj("custom-fragment", 6),
+    obj("override-true", 0, { depthWrite: true }),
+    obj("double-sided", 3, { doubleSided: true }),
+    obj("custom-vertex", 5),
+    obj("skin", 2, { skin: true }),
+  ];
+  const passes = api.prepareScenePBRPasses({ materials, meshObjects: objects });
+  assert.deepEqual(Array.from(passes.opaque, o => o.id), [
+    "base-near", "base-far", "custom-fragment", "custom-vertex", "reflected", "double-sided", "skin", "detail", "zeta", "override-false", "override-true",
+  ]);
+  assert.deepEqual(Array.from(passes._cachePlan.opaqueIndices), [5, 1, 6, 9, 4, 8, 10, 2, 3, 0, 7]);
+  assert.deepEqual(Array.from(passes._cachePlan.opaqueSpans), [0, 2]);
+});
+
+
 test("opaque planner preserves painter order without depth metadata", () => {
   const api = sceneCore();
   const objects = [{ id: "fill", materialIndex: 0, vertexOffset: 0, vertexCount: 6 },
