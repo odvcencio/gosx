@@ -407,7 +407,10 @@ func TestSelenaSurfaceKTX2WithoutModels(t *testing.T) {
 	props := scene.Props{
 		Width: 128, Height: 128, Background: "#000000",
 		Camera: scene.PerspectiveCamera{Position: scene.Vector3{Z: 3}, FOV: 45, Near: 0.1, Far: 10},
-		Graph:  scene.NewGraph(scene.Mesh{ID: "paint", Geometry: scene.BoxGeometry{Width: 2, Height: 2, Depth: 0.5}, Material: material}),
+		// Measure the KTX2 emission alone. Preview lighting adds a specular
+		// reflection even to a black dielectric.
+		Environment: scene.Environment{AmbientColor: "#000000"},
+		Graph:       scene.NewGraph(scene.Mesh{ID: "paint", Geometry: scene.BoxGeometry{Width: 2, Height: 2, Depth: 0.5}, Material: material}),
 	}
 	for _, backend := range e2eSceneBackends() {
 		t.Run(backend, func(t *testing.T) {
