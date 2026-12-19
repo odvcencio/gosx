@@ -221,7 +221,9 @@ the order of its instances stable. Both browser backends compare the current
 transform with the previous transform in the same slot. A new slot starts
 with camera motion. Blended movers mark the reactive mask so TAA can reduce
 the weight of history there. WebGL2 needs floating-point targets for object
-velocities. The separate WebGPU compute upscaler uses its own velocity input.
+velocities. The WebGPU compute upscaler keeps the tracking setting when it builds
+its velocity input. When the renderer supplies velocities directly, the
+upscaler reads that texture and skips the extra pass.
 
 The page decides from each scene's initial props. An effect that a later
 `SetPostEffectsCommand` adds to a scene that started without it falls back:

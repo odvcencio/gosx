@@ -63,7 +63,7 @@ function stubEncoder(log) {
 }
 
 // scene: one instanced mesh whose matrices the test changes between frames.
-function scene({ trackInstances = true, blend = "opaque", motionBlur = false, taa = true } = {}) {
+function scene({ trackInstances = true, blend = "opaque", motionBlur = false, taa = true, velocityOnly = false } = {}) {
   const writes = [], log = [], modules = [], mount = {};
   const device = stubDevice(writes, modules);
   const mesh = { id: "ball", count: 2, matrices: new Float32Array(32), blend };
@@ -74,7 +74,7 @@ function scene({ trackInstances = true, blend = "opaque", motionBlur = false, ta
     instanced: { count: (m) => m.count, data: (m, n) => m.matrices.subarray(0, n * 16), geometry: () => ({ vertexCount: 36, positions: [] }), positions: () => ({ tag: "positions" }) },
   }));
   const effects = [
-    ...(motionBlur ? [{ kind: "motionBlur" }] : []),
+    ...(motionBlur ? [{ kind: "motionBlur", trackInstances: velocityOnly && trackInstances }] : []),
     ...(taa ? [{ kind: "taa", trackInstances }] : []),
   ];
   const projection = new Float32Array(32);
@@ -203,5 +203,19 @@ test("motion blur receives a moving opaque instance's velocity when TAA tracks i
     assert.equal(commands.includes("pipeline:gosx-taa-velocity-instanced"), tracked);
     assert.equal(s.temporal.stats().taaInstancedVelocityDraws, tracked ? 1 : 0);
     assert.equal(instancedDraws(commands).length, tracked ? 1 : 0);
+  }
+});
+
+test("the upscaler's velocity-only pass tracks an opaque mover without accumulating TAA history", () => {
+  for (const trackInstances of [true, false]) {
+    const s = scene({ trackInstances, taa: false, motionBlur: true, velocityOnly: true });
+    s.step();
+    s.step();
+    s.mesh.matrices[12] += 0.25;
+    const commands = s.step();
+    assert.equal(instancedDraws(commands).length, trackInstances ? 1 : 0);
+    assert.equal(commands.includes("pipeline:gosx-taa-velocity-instanced"), trackInstances);
+    assert.ok(!commands.some(c => c.startsWith("pass:gosx-taa-resolve")));
+    assert.ok(s.temporal.velocityView());
   }
 });

@@ -1435,3 +1435,37 @@ test("taau: scale steps keep output history and replace only render-sized resour
   ctrl.dispose();
   assert.ok(next.createdTextures.every((t:any)=>t.destroyed));
 });
+
+test("compute upscaling retains TAA instance tracking through the velocity-only pass", () => {
+  const { ctx, device, encoder } = postFixture();
+  for (const file of ["temporal-camera", "taau-wgpu"]) loadInto(ctx, "client/runtime/scene3d/" + file + ".ts");
+  const calls: string[] = [];
+  const velocity = device.createTexture({ size: [64, 64], format: "rgba16float", usage: 20 }).createView();
+  const record = (phase: string, chain: any[]) => {
+    assert.equal(chain.length, 1);
+    assert.equal(chain[0].kind, "motionBlur");
+    calls.push(phase + ":" + (chain[0].trackInstances === true));
+  };
+  ctx.wgpuPostfxModule = (_name: string, inert: any) => ({
+    ...inert,
+    prepare(chain: any[]) { record("prepare", chain); },
+    beginFrame(chain: any[]) { record("begin", chain); },
+    resolve(_encoder: any, chain: any[]) { record("resolve", chain); },
+    velocityView() { return velocity; },
+  });
+  const taa = ctx.wgpuPostfxTemporalAA(() => ({ device }));
+  const bundle = { environment: { taau: { enabled: true, renderScale: 0.5 } } };
+  let now = 0;
+  for (const trackInstances of [true, false, true]) {
+    const effects = [{ kind: "taa", trackInstances }];
+    const frame = { bundle, width: 64, height: 64, outputWidth: 128, outputHeight: 128, samples: 1,
+      postProcessing: true, perspective: true, projection: perspective(1), view: identityView(),
+      colorView: {}, depthView: {}, now: (now += 16) };
+    calls.length = 0;
+    taa.prepare(effects, true, 1, false, bundle);
+    assert.ok(taa.beginFrame(effects, frame));
+    assert.equal(taa.resolve(encoder, effects, frame).length, 0);
+    assert.deepEqual(calls, ["prepare", "begin", "resolve"].map(key => key + ":" + trackInstances));
+  }
+  taa.dispose();
+});
