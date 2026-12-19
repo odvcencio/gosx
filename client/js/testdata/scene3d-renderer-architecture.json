@@ -1288,7 +1288,7 @@
       ],
       "raw": 1083930,
       "gzip": 310061,
-      "brotli": 264396
+      "brotli": 264709
     },
     "base+webgpu": {
       "chunks": [
@@ -1307,8 +1307,8 @@
         "bootstrap-feature-scene3d-animation.js"
       ],
       "raw": 1211081,
-      "gzip": 352471,
-      "brotli": 303888
+      "gzip": 352762,
+      "brotli": 304053
     },
     "base+webgpu+gltf+animation": {
       "chunks": [
@@ -1328,8 +1328,8 @@
         "bootstrap-feature-scene3d-postfx-webgl.js"
       ],
       "raw": 1104725,
-      "gzip": 317637,
-      "brotli": 273062
+      "gzip": 317881,
+      "brotli": 273281
     },
     "base+webgpu+postfx-webgpu": {
       "chunks": [

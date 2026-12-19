@@ -47,6 +47,8 @@ Select `--backends=webgpu` or `--backends=webgl2` explicitly. Compare only match
 
 The GoSX adapter marks a fixed mesh list with a positive `bundle.staticMeshRevision`. Set it only when the mesh objects, visibility, bounds and transforms stay fixed between frames. Increment it after changes. Materials and lights update independently. Leave the revision unset for mutable geometry.
 
+The `fast-camera` fixture pans across a fixed scene. It uses the same retained camera update as a mounted scene. A pan parallel to the image plane of an unrotated camera, a field-of-view change or an orthographic zoom can reuse immutable mesh records. A rotation, a change in view depth or clipping planes, a level-of-detail group or a projected overlay requires a fresh bundle. Use `profile.mts --case=fast-camera --mutable-meshes` to measure full rebuilds.
+
 Run the same profile with and without `--mutable-meshes` to compare planner costs. Use separate output directories.
 
 ```sh
@@ -70,7 +72,7 @@ node perf/scene3d_bench/browser/matrix.mts scene3d-audited/report.json
 
 ## Measurements and cautions
 
-The runner defaults to five engines including Bevy, four fixtures, two modes, WebGPU, 1280 by 720, 60 warmup frames, 240 measured frames and three trials. Engine names are `gosx`, `three`, `babylon`, `playcanvas` and `bevy`. Unknown names and malformed options are rejected. Reserved names including `500-skinned-rigs`, `pbr-postfx-hero`, `10k-animated-agents`, `10m-splats`, `streamed-world`, `dynamic-indoor-gi`, `vegetation-overdraw` and `ocean-weather` are reported unsupported because they have no fixture. Unsupported combinations are not performance results.
+The runner defaults to five engines including Bevy, four fixtures, two modes, WebGPU, 1280 by 720, 60 warmup frames, 240 measured frames and three trials. Engine names are `gosx`, `three`, `babylon`, `playcanvas` and `bevy`. Unknown names and malformed options are rejected. Reserved names including `500-skinned-rigs`, `pbr-postfx-hero`, `10m-splats`, `streamed-world`, `dynamic-indoor-gi`, `vegetation-overdraw` and `ocean-weather` are reported unsupported because they have no fixture. Unsupported combinations are not performance results.
 
 Normal trials retain every measured CPU and frame-time observation. `--soak-seconds=N` extends the trial to at least N seconds while retaining a bounded, paired reservoir of up to 8192 CPU/frame samples. Soak monitor records are separately bounded. Use identical soak lengths when comparing sustained runs.
 
