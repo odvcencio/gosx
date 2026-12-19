@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultGraph } from './shader.mjs';
-import { addGraphNode, removeGraphNode, wireGraphNode, layoutGraph } from './node-editor.mjs';
+import { defaultGraph } from './shader.mts';
+import { addGraphNode, removeGraphNode, wireGraphNode, layoutGraph } from './node-editor.mts';
 
 test('add uses shader operation identifiers, stable collision-free IDs, and ordered inputs', () => {
   const g = defaultGraph();

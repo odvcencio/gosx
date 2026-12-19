@@ -96,11 +96,11 @@ func (s *Server) serveSceneStudioMaterial(w http.ResponseWriter, r *http.Request
 // project assets have separate handlers.
 //
 //go:embed studio_ui/index.html studio_ui/node-editor.css studio_ui/profiler.css studio_ui/timeline.css studio_ui/studio.css
-//go:embed studio_ui/assets.mjs studio_ui/bridge.mjs studio_ui/geometry.mjs studio_ui/node-editor.mjs
-//go:embed studio_ui/presets.mjs studio_ui/profiler.mjs studio_ui/project.mjs studio_ui/session.mjs
-//go:embed studio_ui/shader.mjs studio_ui/spatial.mjs studio_ui/splat-edit.mjs studio_ui/stage.mjs
-//go:embed studio_ui/sync.mjs studio_ui/telemetry.mjs studio_ui/timeline.mjs studio_ui/tracks.mjs
-//go:embed studio_ui/app.mjs studio_ui/copper-weave.webp
+//go:embed studio_ui/assets.mts studio_ui/bridge.mts studio_ui/geometry.mts studio_ui/node-editor.mts
+//go:embed studio_ui/presets.mts studio_ui/profiler.mts studio_ui/project.mts studio_ui/session.mts
+//go:embed studio_ui/shader.mts studio_ui/spatial.mts studio_ui/splat-edit.mts studio_ui/stage.mts
+//go:embed studio_ui/sync.mts studio_ui/telemetry.mts studio_ui/timeline.mts studio_ui/tracks.mts
+//go:embed studio_ui/app.mts studio_ui/copper-weave.webp
 var sceneStudioFiles embed.FS
 
 func serveStudioUI(w http.ResponseWriter, r *http.Request) {
@@ -112,10 +112,24 @@ func serveStudioUI(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	body, err := sceneStudioFiles.ReadFile("studio_ui/" + file)
-	if err != nil {
-		http.NotFound(w, r)
-		return
+	var body []byte
+	var err error
+	if compile := studioModules()[file]; compile != nil {
+		body, err = compile()
+		if err != nil {
+			http.Error(w, "Studio module failed to compile", http.StatusInternalServerError)
+			return
+		}
+	} else {
+		if strings.HasSuffix(file, ".mts") {
+			http.NotFound(w, r)
+			return
+		}
+		body, err = sceneStudioFiles.ReadFile("studio_ui/" + file)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	kind := "text/html; charset=utf-8"
 	switch {

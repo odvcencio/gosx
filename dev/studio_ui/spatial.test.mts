@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inspectSpatial } from './spatial.mjs';
+import { inspectSpatial } from './spatial.mts';
 
 test('normalizes bounded collider, navmesh and agents', () => {
   const result=inspectSpatial({physics:{colliders:[{id:'box',type:'box',center:[0,0,0],halfExtents:[1,2,3]},{type:'sphere',center:[4,0,0],radius:1}]},navmesh:{vertices:[[0,0,0],[1,0,0],[0,0,1]],indices:[0,1,2]},agents:[{id:7,position:[0,0,0],radius:1,velocity:[1,0,0]}]});

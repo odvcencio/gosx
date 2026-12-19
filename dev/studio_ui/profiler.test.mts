@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizeFrame} from './profiler.mjs';
+import {normalizeFrame} from './profiler.mts';
 
 test('normalizes nested live mount snapshots and pass durations', () => {
   const f = normalizeFrame({snapshot:{id:'s1',backend:'WebGL2',rendererStats:{frameTiming:{frameSeq:7,frameIntervalMS:16.7,cpuSubmitMS:2,gpuMS:3,passes:[{name:'shadow',startMS:900,durationMS:1.25},{kind:'main',gpuMS:4}]},counts:{drawCalls:12,triangles:400},gpuResources:{htmlTextures:{count:2,bytes:2048},bufferBytes:8192}}}});

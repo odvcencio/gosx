@@ -1,5 +1,5 @@
-import {parseScenePatch} from './presets.mjs';
-import {projectPath} from './project.mjs';
+import {parseScenePatch} from './presets.mts';
+import {projectPath} from './project.mts';
 
 const MAX_BYTES = 1024 * 1024;
 const byteLength = text => new TextEncoder().encode(text).length;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { arity, connect, createPreview, defaultGraph } from './shader.mjs';
+import { arity, connect, createPreview, defaultGraph } from './shader.mts';
 
 test('default material graph is linked, dynamic and uses expected operations', () => {
   const graph = defaultGraph();

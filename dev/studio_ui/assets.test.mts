@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assetType, inspectDrop, LocalAssets } from './assets.mjs';
+import { assetType, inspectDrop, LocalAssets } from './assets.mts';
 
 const enc = new TextEncoder();
 function glb(doc = { asset: { version: '2.0' }, scenes: [{}], nodes: [{}, {}], meshes: [{}], materials: [], animations: [{}] }) {

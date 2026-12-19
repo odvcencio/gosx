@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {projectPath, sourceBatch, saveSource} from './project.mjs';
+import {projectPath, sourceBatch, saveSource} from './project.mts';
 
 const rows = [{id: 'n', fields: {position: [1, 2, 3], rotation: [0, 0, 0], scale: [1, 1, 1], visible: true}, source: {file: 'scene/main.gsx', line: 4, column: 2}}];
 

@@ -100,7 +100,7 @@ func TestSceneStudioEmbeddedUI(t *testing.T) {
 			t.Errorf("missing entry module for %q", file)
 		}
 	}
-	for _, file := range []string{"bridge.test.mjs", "server.go", ".env", "stage.mjs%2findex.html", "missing.css"} {
+	for _, file := range []string{"app.mts", "bridge.mts", "bridge.test.mts", "bridge.test.mjs", "server.go", ".env", "stage.mjs%2findex.html", "missing.css"} {
 		r := httptest.NewRecorder()
 		h.ServeHTTP(r, httptest.NewRequest("GET", StudioCommitPath+"/"+file, nil))
 		if r.Code != http.StatusNotFound {
@@ -114,5 +114,32 @@ func TestStudioStartsWithoutAssetDirectories(t *testing.T) {
 	sceneStudioHandler(&Server{Dir: t.TempDir()}).ServeHTTP(r, httptest.NewRequest("GET", StudioCommitPath+"/assets", nil))
 	if r.Code != http.StatusOK || strings.TrimSpace(r.Body.String()) != `{"assets":[]}` {
 		t.Fatalf("empty project returned %d %s", r.Code, r.Body)
+	}
+}
+
+func TestStudioBundlesEmbeddedModules(t *testing.T) {
+	for _, file := range []string{"app.mjs", "bridge.mjs", "stage.mjs"} {
+		t.Run(file, func(t *testing.T) {
+			compile := studioModules()[file]
+			if compile == nil {
+				t.Fatal("missing module")
+			}
+			body, err := compile()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(body) == 0 || strings.Contains(string(body), ".mts\"") || strings.Contains(string(body), ".mts'") {
+				t.Fatal("expected a self-contained browser module")
+			}
+			again, err := compile()
+			if err != nil || len(again) == 0 || &again[0] != &body[0] {
+				t.Fatal("module was not cached")
+			}
+		})
+	}
+	for _, file := range []string{"../scene_studio.go", "./../scene_studio.go", "missing.mts", "app.test.mts"} {
+		if _, err := buildStudioModule(file); err == nil {
+			t.Errorf("compiled unlisted file %q", file)
+		}
 	}
 }

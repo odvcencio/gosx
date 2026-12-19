@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createKnotGeometry, fitCamera } from './stage.mjs';
+import { createKnotGeometry, fitCamera } from './stage.mts';
 
 test('trefoil tube has wrapped seam, valid triangles, and unit normals', () => {
   const longitudinal = 24, radial = 12;

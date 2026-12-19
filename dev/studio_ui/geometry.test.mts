@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readGeometry } from './geometry.mjs';
+import { readGeometry } from './geometry.mts';
 const enc=new TextEncoder();
 function ply(format='ascii',limit=8){
  const head=`ply\nformat ${format} 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n`;

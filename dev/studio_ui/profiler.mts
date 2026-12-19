@@ -1,4 +1,4 @@
-import {normalizeTelemetry, FrameSeries} from './telemetry.mjs';
+import {normalizeTelemetry, FrameSeries} from './telemetry.mts';
 
 const number = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
 const fmt = (value, digits = 2) => number(value) === null ? '—' : Number(value).toFixed(digits);

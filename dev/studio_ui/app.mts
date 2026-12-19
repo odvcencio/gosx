@@ -1,18 +1,18 @@
-import {assetType, LocalAssets} from './assets.mjs';
-import {openScene} from './bridge.mjs';
-import {readGeometry} from './geometry.mjs';
-import {mountGraph} from './node-editor.mjs';
-import {parseScenePatch, serializeScenePatch} from './presets.mjs';
-import {mountProfiler} from './profiler.mjs';
-import {projectPath, saveSource} from './project.mjs';
-import {sessionStore, buildPreviewBundle} from './session.mjs';
-import {createPreview,defaultGraph} from './shader.mjs';
-import {drawSpatial} from './spatial.mjs';
-import {selectSplats,editSplats,encodePLY} from './splat-edit.mjs';
-import {mountStage} from './stage.mjs';
-import {joinStudio} from './sync.mjs';
-import {mountTimeline} from './timeline.mjs';
-import {StudioHistory} from './tracks.mjs';
+import {assetType, LocalAssets} from './assets.mts';
+import {openScene} from './bridge.mts';
+import {readGeometry} from './geometry.mts';
+import {mountGraph} from './node-editor.mts';
+import {parseScenePatch, serializeScenePatch} from './presets.mts';
+import {mountProfiler} from './profiler.mts';
+import {projectPath, saveSource} from './project.mts';
+import {sessionStore, buildPreviewBundle} from './session.mts';
+import {createPreview,defaultGraph} from './shader.mts';
+import {drawSpatial} from './spatial.mts';
+import {selectSplats,editSplats,encodePLY} from './splat-edit.mts';
+import {mountStage} from './stage.mts';
+import {joinStudio} from './sync.mts';
+import {mountTimeline} from './timeline.mts';
+import {StudioHistory} from './tracks.mts';
 
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{

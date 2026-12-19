@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readGeometry } from './geometry.mjs';
-import { selectSplats, editSplats, encodePLY } from './splat-edit.mjs';
+import { readGeometry } from './geometry.mts';
+import { selectSplats, editSplats, encodePLY } from './splat-edit.mts';
 
 const mesh = { mode: 'points', positions: new Float32Array([0, 1, 2, 3, 4, 5, -1, 0, 1]), colors: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]), bounds: { min: [-1, 0, 1], max: [3, 4, 5] } };
 

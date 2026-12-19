@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {joinStudio} from './sync.mjs';
+import {joinStudio} from './sync.mts';
 
 class Hub {
   channels = [];

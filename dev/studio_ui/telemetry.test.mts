@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {FrameSeries, normalizeTelemetry} from './telemetry.mjs';
+import {FrameSeries, normalizeTelemetry} from './telemetry.mts';
 
 test('normalizes mount telemetry and inspector frame/resource fields', () => {
   const result = normalizeTelemetry({

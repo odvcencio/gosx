@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {StudioHistory, sample, upsertKey} from './tracks.mjs';
+import {StudioHistory, sample, upsertKey} from './tracks.mts';
 
 test('upsert keys immutably and samples playback modes', () => {
   const keys = upsertKey([], 0, 0);

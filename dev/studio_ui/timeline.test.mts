@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {moveKey, nearestKey, quantizeTime} from './timeline.mjs';
+import {moveKey, nearestKey, quantizeTime} from './timeline.mts';
 
 test('timeline quantizes to 60Hz and reorders while replacing duplicate positions', () => {
   assert.equal(quantizeTime(1.001), 1);

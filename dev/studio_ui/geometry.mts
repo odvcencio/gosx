@@ -1,4 +1,4 @@
-import { inspectDrop } from './assets.mjs';
+import { inspectDrop } from './assets.mts';
 
 const fail = message => { throw new TypeError(message); };
 const finite = value => { if (!Number.isFinite(value)) fail('nonfinite geometry value'); return value; };

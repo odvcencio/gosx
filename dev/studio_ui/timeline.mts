@@ -1,4 +1,4 @@
-import {sample, upsertKey} from './tracks.mjs';
+import {sample, upsertKey} from './tracks.mts';
 
 export const quantizeTime = seconds => Math.max(0, Math.round(seconds * 60) / 60);
 export function moveKey(keys, from, to) {

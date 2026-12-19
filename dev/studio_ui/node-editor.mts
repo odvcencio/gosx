@@ -1,4 +1,4 @@
-import { arity, defaultGraph, connect } from './shader.mjs';
+import { arity, defaultGraph, connect } from './shader.mts';
 
 const ops = Object.keys(arity);
 const clone = (graph) => ({ nodes: graph.nodes.map((n) => ({ id: n.id, op: n.op, inputs: [...n.inputs], value: [...n.value] })), output: graph.output });

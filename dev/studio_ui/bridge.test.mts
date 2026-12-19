@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {openScene} from './bridge.mjs';
+import {openScene} from './bridge.mts';
 
 function fake() {
   const state = {objects: new Map([['a', {id:'a',name:'A',x:1,y:2,z:3,visible:true}], ['b',{id:'b',x:9}]]), lights:new Map(), models:[],instancedMeshes:[]};

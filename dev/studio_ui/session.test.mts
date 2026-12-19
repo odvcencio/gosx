@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildPreviewBundle, sessionStore} from './session.mjs';
-import {serializeScenePatch} from './presets.mjs';
+import {buildPreviewBundle, sessionStore} from './session.mts';
+import {serializeScenePatch} from './presets.mts';
 
 const patch = (sceneId = 'scene', edits = []) => serializeScenePatch({sceneId, edits, graph: null, tracks: []});
 function memoryStorage() {

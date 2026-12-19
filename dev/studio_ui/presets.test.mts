@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {parseScenePatch, serializeScenePatch} from './presets.mjs';
+import {parseScenePatch, serializeScenePatch} from './presets.mts';
 
 const sample = {sceneId: 'demo', edits: [{nodeId: 'n1', field: 'color', expected: [0, 0, 0], value: [1, 0.5, 0]}], graph: {nodes: [{id: 'c', op: 'constant', inputs: [], value: [1, 1, 1]}], output: 'c'}, tracks: [{nodeId: 'n1', field: 'opacity', mode: 'smooth', keys: [{time: 0, value: 0}, {time: 1, value: 1}]}]};
 
