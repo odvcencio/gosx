@@ -116,6 +116,11 @@ interface VSMController {
 
   const VSM_MAX_VIRTUAL_PAGES = 1 << 20; // CPU budget: virtual pages across all lights
 
+  // Fractional counts give the shader and the page table different strides.
+  function vsmLightCount(value: number): number {
+    return Math.min(VSM_MAX_LIGHTS, Math.max(0, Math.floor(value) || 0));
+  }
+
   function clampVSMVirtualAxis(requested: number, maxLights: number, device?: any): number {
     let axis = Math.max(4, Math.floor(Number(requested) || VSM_VIRTUAL_PAGES_PER_AXIS));
     const lights = Math.max(1, maxLights | 0);
@@ -342,6 +347,7 @@ interface VSMController {
     }
 
     function packPageTable(maxLights = VSM_MAX_LIGHTS): Uint32Array {
+      maxLights = vsmLightCount(maxLights);
       const perLight = vPagesAxis * vPagesAxis;
       const entries = maxLights * perLight;
       if (pageTableScratch.length !== entries) pageTableScratch = new Uint32Array(entries);
@@ -604,7 +610,7 @@ interface VSMController {
     const labelPrefix = (opts && opts.labelPrefix) || "gosx-vsm-";
     const poolSize = normalizePoolSize(opts?.physicalPoolSize);
     const depthFormat = opts?.depthFormat || "depth32float";
-    const maxLights = Math.min(VSM_MAX_LIGHTS, Math.max(1, (opts && opts.maxLights) || VSM_MAX_LIGHTS));
+    const maxLights = Math.max(1, vsmLightCount(opts?.maxLights || VSM_MAX_LIGHTS));
     const virtualPagesPerAxis = clampVSMVirtualAxis((opts && opts.virtualPagesPerAxis) || VSM_VIRTUAL_PAGES_PER_AXIS, maxLights, resolveDevice());
     const alloc = createVSMPageAllocator(poolSize, virtualPagesPerAxis);
 
@@ -1127,7 +1133,7 @@ interface VSMController {
     const config = ctx.environment.vsm;
     const bounds = host.computeBounds(owner.drawState, device, bundle);
     const vsmLights: VSMVirtualLight[] = [];
-    const maxLights = Math.min(VSM_MAX_LIGHTS, config.maxLights || 4);
+    const maxLights = vsmLightCount(config.maxLights || 4);
     for (const light of bundle.lights || []) {
       if (!host.castsShadow(light) || vsmLights.length >= maxLights) continue;
       const matrix = host.fitLight(light, bounds);

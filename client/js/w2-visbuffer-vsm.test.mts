@@ -993,6 +993,9 @@ test('VSM page-table packing scales with light count and includes requested page
 
   alloc.requestPage(3, 0, 1, 1, 1);
   assert.notEqual(alloc.packPageTable(4)[3 * 64 + 9], 0);
+  for (const [request, count] of [[-1, 0], [NaN, 0], [3.75, 3], [17, 16], [Infinity, 16]] as const) {
+    assert.equal(alloc.packPageTable(request).length, count * 64);
+  }
 });
 
 test('VSM AABB invalidation conservatively handles a w crossing', () => {
