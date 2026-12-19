@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { summarize } from './summarize.mjs';
+import { summarize } from './summarize.mts';
 
 function report({mode='uncapped',backend='webgpu',mutate=()=>{}}={}) {
   const trials=[];

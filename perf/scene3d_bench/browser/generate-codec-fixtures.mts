@@ -10,7 +10,7 @@ import zlib from 'node:zlib';
 const require = createRequire(import.meta.url);
 const draco = require('draco3dgltf');
 const args = process.argv.slice(2);
-if (args.length !== 1) throw new Error('usage: node generate-codec-fixtures.mjs OUTDIR');
+if (args.length !== 1) throw new Error('usage: node generate-codec-fixtures.mts OUTDIR');
 if (!process.env.BASISU) throw new Error('BASISU must name an installed basisu encoder');
 const outDir = path.resolve(args[0]);
 await mkdir(outDir, { recursive: true });
@@ -38,7 +38,7 @@ encoder.destroy(mesh);
 encoder.destroy(builder);
 
 const json = {
-  asset: { version: '2.0', generator: 'generate-codec-fixtures.mjs' },
+  asset: { version: '2.0', generator: 'generate-codec-fixtures.mts' },
   extensionsUsed: ['KHR_draco_mesh_compression'],
   extensionsRequired: ['KHR_draco_mesh_compression'],
   scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }],

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { auditProfile } from './hardware-profile.mjs';
+import { auditProfile } from './hardware-profile.mts';
 
 const ua = {
   windows: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0 Safari/537.36',

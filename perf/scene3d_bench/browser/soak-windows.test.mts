@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSoakWindows } from './soak-windows.mjs';
+import { createSoakWindows } from './soak-windows.mts';
 
 const points = Array.from({ length: 11 }, (_, i) => ({ elapsedMs: i * 1000, frameMs: 10 + i, ...(i % 2 ? { cpuMs: 4 + i } : {}), ...(i > 2 ? { gpuMs: 3 } : {}), memoryBytes: 100 + i, ...(i % 3 ? { residentBytes: 50 + i } : {}), deviceLost: i === 8, ...(i > 5 ? { shaderStalls: 1 } : {}) }));
 function run(series, partition) {

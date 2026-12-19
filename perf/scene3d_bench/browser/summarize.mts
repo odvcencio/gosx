@@ -92,7 +92,7 @@ export function summarize(report) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.length !== 3) { console.error('Usage: node summarize.mjs report.json'); process.exitCode = 2; }
+  if (process.argv.length !== 3) { console.error('Usage: node summarize.mts report.json'); process.exitCode = 2; }
   else { try { console.log(JSON.stringify(summarize(JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))), null, 2)); }
     catch (error) { console.error(error.message); process.exitCode = 1; } }
 }

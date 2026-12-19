@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyDevice, hardwareMatrix } from './check-device.mjs';
+import { classifyDevice, hardwareMatrix } from './check-device.mts';
 
 test('classifies WebGPU adapter metadata and ANGLE renderers', () => {
   const chromium = classifyDevice({ backend: 'webgpu', vendor: '0x10de', architecture: 'NVIDIA GeForce RTX 4090', description: '', fallback: false, renderer: '', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36' });

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareTrials } from './report.mjs';
+import { compareTrials } from './report.mts';
 
 const base = {
   backend: 'webgpu', workload: 'orbit', device: 'gpu-a', browser: 'chrome', quality: 'high',

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { liveFixture, makeFixture, partsPerAgent, specFor, updateAgents, workloads } from './fixture.mjs';
+import { liveFixture, makeFixture, partsPerAgent, specFor, updateAgents, workloads } from './fixture.mts';
 
 test('prescribed workload specs', () => {
   assert.deepEqual(workloads.map(({ id, count, lightCount, shadowCount }) => [id, count, lightCount, shadowCount]), [

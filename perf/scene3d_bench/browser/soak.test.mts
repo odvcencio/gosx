@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSoakMonitor } from './soak.mjs';
+import { createSoakMonitor } from './soak.mts';
 
 test('soak monitor bounds samples and preserves duration and latest counters', () => {
   const monitor = createSoakMonitor({ maxSamples: 16 });

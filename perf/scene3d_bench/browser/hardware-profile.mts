@@ -1,4 +1,4 @@
-import { classifyDevice } from './check-device.mjs';
+import { classifyDevice } from './check-device.mts';
 
 const required = ['target', 'os', 'browser', 'driver', 'gpu', 'device'];
 const text = value => typeof value === 'string' ? value.trim() : '';

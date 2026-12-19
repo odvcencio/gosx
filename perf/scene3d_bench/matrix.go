@@ -64,7 +64,7 @@ type BrowserMatrixTrial struct {
 	Version         string             `json:"version"`
 }
 
-// RunBrowserMatrix runs browser/run.mjs without a shell and rejects reports that
+// RunBrowserMatrix runs browser/run.mts without a shell and rejects reports that
 // do not describe exactly the requested matrix inputs.
 func RunBrowserMatrix(ctx context.Context, cfg BrowserMatrixConfig) (BrowserMatrixReport, error) {
 	var report BrowserMatrixReport
@@ -121,7 +121,7 @@ func RunBrowserMatrix(ctx context.Context, cfg BrowserMatrixConfig) (BrowserMatr
 	}
 	runner := cfg.RunnerPath
 	if runner == "" {
-		runner = filepath.Join("perf", "scene3d_bench", "browser", "run.mjs")
+		runner = filepath.Join("perf", "scene3d_bench", "browser", "run.mts")
 	}
 	runner, err := filepath.Abs(runner)
 	if err != nil {

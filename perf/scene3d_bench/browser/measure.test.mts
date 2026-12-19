@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareFrames, geometricMean, summarize, temporalError } from './measure.mjs';
+import { compareFrames, geometricMean, summarize, temporalError } from './measure.mts';
 
 test('summarize uses nearest-rank percentiles and original units', () => {
   assert.deepEqual(summarize([4, 1, 3, 2]), {

@@ -1,11 +1,11 @@
 // A fresh document drives exactly one backend, scene and measured run.
-import { liveFixture } from './fixture.mjs';
-import { installMeter } from './gpu-meter.mjs';
-import { installTimer } from './gpu-timer.mjs';
-import { summarize } from './measure.mjs';
-import { classifyDevice } from './check-device.mjs';
-import { createSoakMonitor } from './soak.mjs';
-import { createSoakWindows } from './soak-windows.mjs';
+import { liveFixture } from './fixture.mts';
+import { installMeter } from './gpu-meter.mts';
+import { installTimer } from './gpu-timer.mts';
+import { summarize } from './measure.mts';
+import { classifyDevice } from './check-device.mts';
+import { createSoakMonitor } from './soak.mts';
+import { createSoakWindows } from './soak-windows.mts';
 
 const tick = () => new Promise(resolve => requestAnimationFrame(resolve));
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));

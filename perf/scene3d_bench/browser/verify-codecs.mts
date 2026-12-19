@@ -9,7 +9,7 @@ import { stripTypeScriptTypes } from 'node:module';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tools = path.join(here, 'node_modules');
 const args = process.argv.slice(2);
-if (args.length !== 2) throw new Error('usage: node verify-codecs.mjs input.glb input.ktx2');
+if (args.length !== 2) throw new Error('usage: node verify-codecs.mts input.glb input.ktx2');
 const [glbPath, ktxPath] = args.map(p => path.resolve(p));
 
 // Resolve only the pinned local Three.js toolchain; no network or package installation.

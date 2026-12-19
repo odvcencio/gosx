@@ -10,7 +10,7 @@ const root = path.resolve(here, '../../..');
 const require = createRequire(import.meta.url);
 const { builtFile } = require('../../../client/js/built-runtime.ts');
 const argv = process.argv.slice(2).filter(x => x !== '--software');
-if (argv.length !== 3 || argv.some(x => x.startsWith('--'))) throw new Error('usage: verify-gltf.mjs triangle.glb color.ktx2 etc1s.ktx2 [--software]');
+if (argv.length !== 3 || argv.some(x => x.startsWith('--'))) throw new Error('usage: verify-gltf.mts triangle.glb color.ktx2 etc1s.ktx2 [--software]');
 const [glb, uastc, etc1s] = argv.map(name => fs.readFileSync(name));
 if (glb.toString('ascii',0,4) !== 'glTF' || glb.readUInt32LE(4) !== 2) throw Error('Expected a version 2 GLB');
 const end = 20 + glb.readUInt32LE(12), model = JSON.parse(glb.toString('utf8',20,end));

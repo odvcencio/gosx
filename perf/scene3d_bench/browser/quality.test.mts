@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { temporalQuality } from './quality.mjs';
+import { temporalQuality } from './quality.mts';
 
 const frame = (values, width = values.length) => {
   const data = new Uint8Array(width * 4);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { specFor } from './fixture.mjs';
-import { trial } from './trial.mjs';
+import { specFor } from './fixture.mts';
+import { trial } from './trial.mts';
 
 // Exercise the actual trial entry point with a two-pixel canvas. This catches
 // missing driver imports before a long reservation on a hardware runner.

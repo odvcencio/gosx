@@ -17,7 +17,7 @@ The runner uses Playwright Core. Set `SCENE3D_TOOLS_DIR` to the browser tooling 
 Return to the repository root. This software smoke test checks the runner and output images.
 
 ```sh
-node perf/scene3d_bench/browser/run.mjs --software \
+node perf/scene3d_bench/browser/run.mts --software \
   --engines=gosx,three --cases=1k-unique-meshes --modes=uncapped \
   --backends=webgpu --warmup=1 --frames=2 --trials=1 \
   --out=scene3d-smoke
@@ -30,13 +30,13 @@ node perf/scene3d_bench/browser/run.mjs --software \
 This command runs the same workload, backend, frame settings, modes and trial counts for each selected engine. Use a fresh output path for every run.
 
 ```sh
-node perf/scene3d_bench/browser/run.mjs \
+node perf/scene3d_bench/browser/run.mts \
   --engines=gosx,three,babylon,playcanvas \
   --cases=cold-start-first-frame,1k-unique-meshes,100k-instances,10k-animated-objects,10k-animated-agents,fast-camera \
   --modes=uncapped,presented --backends=webgpu --trials=5 \
   --width=1280 --height=720 --warmup=60 --frames=240 \
   --out=scene3d-hardware-run
-node perf/scene3d_bench/browser/summarize.mjs scene3d-hardware-run/report.json
+node perf/scene3d_bench/browser/summarize.mts scene3d-hardware-run/report.json
 ```
 
 Select `--backends=webgpu` or `--backends=webgl2` explicitly. Compare only matching backends, dimensions, fixtures, browser/device, quality and software/hardware conditions. GoSX must be built for its selected backend. Bevy is optional and WebGPU-only. Build its pinned wasm target and wasm-bindgen output in `perf/scene3d_bench/bevy` if including it, then pass `--bevy=...` or set `GOSX_BEVY_DIR`.
@@ -50,8 +50,8 @@ The GoSX adapter marks a fixed mesh list with a positive `bundle.staticMeshRevis
 Run the same profile with and without `--mutable-meshes` to compare planner costs. Use separate output directories.
 
 ```sh
-node perf/scene3d_bench/browser/profile.mjs --software --case=10k-unique-meshes --out=retained
-node perf/scene3d_bench/browser/profile.mjs --software --case=10k-unique-meshes --mutable-meshes --out=mutable
+node perf/scene3d_bench/browser/profile.mts --software --case=10k-unique-meshes --out=retained
+node perf/scene3d_bench/browser/profile.mts --software --case=10k-unique-meshes --mutable-meshes --out=mutable
 ```
 
 ## Audited hardware and matrix
@@ -59,14 +59,14 @@ node perf/scene3d_bench/browser/profile.mjs --software --case=10k-unique-meshes 
 To supply a hardware profile, save JSON with nonempty `target`, `os`, `browser`, `driver`, `gpu` and `device` strings. Choose one of `NVIDIA-high Windows`, `NVIDIA-mid Windows`, `AMD Windows`, `AMD Linux`, `Intel integrated`, `Apple Silicon Chrome`, `Apple Silicon Safari`, `iPhone Safari`, `Adreno Chrome` or `Mali Chrome`. The runner checks the OS, browser family, selected backend and GPU family against captured evidence. Record the device model, driver and performance tier separately from the machine’s own system information. A browser may hide those details. The runner rejects software rendering and fallback adapters for hardware profiles.
 
 ```sh
-node perf/scene3d_bench/browser/run.mjs \
+node perf/scene3d_bench/browser/run.mts \
   --engines=gosx,three,babylon,playcanvas --cases=1k-unique-meshes \
   --modes=presented --backends=webgpu --trials=5 \
   --hardware-profile=hardware-profile.json --out=scene3d-audited
-node perf/scene3d_bench/browser/matrix.mjs scene3d-audited/report.json
+node perf/scene3d_bench/browser/matrix.mts scene3d-audited/report.json
 ```
 
-`matrix.mjs` groups evidence by target, backend, browser and renderer. It marks missing profiles as unassigned. For each workload it uses the fastest peer with at least three paired trials. A `peerOverGoSX` value of 1.25 means the peer took 25% longer. The matrix keeps presented and uncapped means separate.
+`matrix.mts` groups evidence by target, backend, browser and renderer. It marks missing profiles as unassigned. For each workload it uses the fastest peer with at least three paired trials. A `peerOverGoSX` value of 1.25 means the peer took 25% longer. The matrix keeps presented and uncapped means separate.
 
 ## Measurements and cautions
 

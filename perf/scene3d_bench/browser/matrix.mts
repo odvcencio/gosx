@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { summarize } from './summarize.mjs';
+import { summarize } from './summarize.mts';
 import { pathToFileURL } from 'node:url';
 
 const targets = ['NVIDIA-high Windows', 'NVIDIA-mid Windows', 'AMD Windows', 'AMD Linux',
@@ -87,7 +87,7 @@ export function compareHardware(reports) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const files=process.argv.slice(2);
-    if(!files.length) throw new Error('Usage: node matrix.mjs report.json ...');
+    if(!files.length) throw new Error('Usage: node matrix.mts report.json ...');
     const reports=files.map(file=>JSON.parse(fs.readFileSync(file,'utf8')));
     console.log(JSON.stringify(compareHardware(reports),null,2));
   } catch(error) { console.error(error.message); process.exitCode=1; }

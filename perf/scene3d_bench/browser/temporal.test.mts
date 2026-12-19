@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareSequence } from './temporal.mjs';
+import { compareSequence } from './temporal.mts';
 
 const frame = (r, g = r, b = r, a = 255) => new Uint8Array([r, g, b, a]);
 

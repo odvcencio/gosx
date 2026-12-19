@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openSceneBrowser, software } from '../../../scripts/scene3d-browser.mts';
-import { specFor } from './fixture.mjs';
+import { specFor } from './fixture.mts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../../..');
@@ -32,7 +32,15 @@ for (const [name, file] of [['/host.js', path.join(root, 'client/runtime/host/ho
     builtFile('bootstrap-feature-scene3d-' + (backend === 'webgpu' ? 'webgpu' : 'webgl') + '.js')]]) {
   files.set(name, fs.readFileSync(file));
 }
-files.set('/engine.js', fs.readFileSync(path.join(here, 'gosx.mjs')));
+// Compile browser entry points the same way as the full suite. Only Node
+// can load the typed sources directly.
+async function browserModule(source: string): Promise<Uint8Array> {
+  const { build } = await import('esbuild');
+  const result = await build({ absWorkingDir: here, entryPoints: [source], bundle: true,
+    format: 'esm', target: 'es2022', platform: 'browser', write: false });
+  return Buffer.from(result.outputFiles[0].contents);
+}
+files.set('/engine.js', await browserModule('gosx.mts'));
 const browser = await openSceneBrowser({ useSoftware: software });
 let context, session;
 try {
@@ -50,7 +58,7 @@ try {
   for (const script of ['/host.js', '/bootstrap.js', '/bootstrap-feature-scene3d-' + (backend === 'webgpu' ? 'webgpu' : 'webgl') + '.js']) {
     await page.addScriptTag({ url: script });
   }
-  files.set('/fixture.js', fs.readFileSync(path.join(here, 'fixture.mjs')));
+  files.set('/fixture.js', await browserModule('fixture.mts'));
   await page.evaluate(async spec => {
     const { liveFixture } = await import('/fixture.js');
     const fixture = liveFixture(spec);

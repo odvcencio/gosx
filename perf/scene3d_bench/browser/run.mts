@@ -10,13 +10,13 @@ import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, constants } from 'node:zlib';
 import { build } from 'esbuild';
 import { openSceneBrowser, software } from '../../../scripts/scene3d-browser.mts';
-import { specFor, workloads, makeFixture } from './fixture.mjs';
-import { temporalQuality } from './quality.mjs';
-import { compareFrames, temporalError } from './measure.mjs';
-import { compareTrials } from './report.mjs';
-import { hardwareMatrix } from './check-device.mjs';
-import { auditProfile } from './hardware-profile.mjs';
-import { compareSequence } from './temporal.mjs';
+import { specFor, workloads, makeFixture } from './fixture.mts';
+import { temporalQuality } from './quality.mts';
+import { compareFrames, temporalError } from './measure.mts';
+import { compareTrials } from './report.mts';
+import { hardwareMatrix } from './check-device.mts';
+import { auditProfile } from './hardware-profile.mts';
+import { compareSequence } from './temporal.mts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -52,20 +52,20 @@ const git = (...opts) => execFileSync('git', opts, {cwd:root,encoding:'utf8'}).t
 const buildID = git('rev-parse','HEAD');
 const runtimeID = engines.includes('gosx') ? path.basename(builtRoot()) : null;
 const driverID = hash(JSON.stringify(fs.readdirSync(here).sort()
-  .filter(name => name.endsWith('.mjs') || name === 'pnpm-lock.yaml')
+  .filter(name => name.endsWith('.mts') || name === 'pnpm-lock.yaml')
   .map(name => [name,hash(fs.readFileSync(path.join(here,name)))])));
 const versions = { gosx:buildID, three:revisions.three, babylon:revisions['@babylonjs/core'], playcanvas:revisions.playcanvas, bevy:'0.20.1' };
 const profileFile = option('hardware-profile', null);
 const hardwareProfile = profileFile ? JSON.parse(fs.readFileSync(path.resolve(profileFile), 'utf8')) : null;
 const bufferHashes = new WeakMap();
-function hashBuffer(body) {
+function hashBuffer(body: Uint8Array): string {
   if (!bufferHashes.has(body)) bufferHashes.set(body, hash(body));
   return bufferHashes.get(body);
 }
 const cache = new Map();
-async function bundle(name) {
+async function bundle(name: string): Promise<Buffer> {
   if (!cache.has(name)) {
-    const b = await build({absWorkingDir:here, entryPoints:[name+'.mjs'],bundle:true,platform:'browser',
+    const b = await build({absWorkingDir:here, entryPoints:[name+'.mts'],bundle:true,platform:'browser',
       format:'esm',target:'es2022', minify:true, write:false,external:['/engine.js','/bevy/bevy.js']});
     cache.set(name,Buffer.from(b.outputFiles[0].contents));
   }

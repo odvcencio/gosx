@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareHardware } from './matrix.mjs';
+import { compareHardware } from './matrix.mts';
 const profile={target:'AMD Windows',os:'Windows',gpu:'AMD GPU',browser:'Chrome',driver:'driver 1',device:'device 1'};
 const trial=(extra={})=>({engine:'gosx',backend:'webgpu',workload:'fast-camera',width:1280,height:720,mode:'presented',frames:240,warmup:60,round:0,fixtureHash:'fixture',quality:'unlit-noaa',version:'build',inputHash:'input',status:'ok',software:false,browser:'Chrome',adapter:'adapter',...extra});
 const report=(trials,extra={})=>({trials,hardwareProfile:profile,...extra});

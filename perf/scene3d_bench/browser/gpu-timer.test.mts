@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { installTimer } from './gpu-timer.mjs';
+import { installTimer } from './gpu-timer.mts';
 
 test('reports unsupported when WebGPU is absent', async () => {
   const old = globalThis.navigator;
